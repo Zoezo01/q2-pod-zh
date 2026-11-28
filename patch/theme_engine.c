@@ -360,7 +360,6 @@ const char *ipod_home_shortcut(void) {
  * folders of these names, case aside, browsed in folder_page from there; Photos opens photos.c.
  * The Library's rows (home.c) show them translated. */
 const char *const MEDIA[] = { N_("Podcasts"), N_("Audiobooks"), N_("Photos") };
-int rated_albums(void *, event_t *), rated_artists(void *, event_t *);
 int home_shortcut_open(void *ctx, event_t *event) {
     int s = shortcut_target();
     if (s == SHORTCUT_APP) { /* the app's row pressed, wherever it is */
