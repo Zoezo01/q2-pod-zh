@@ -1687,6 +1687,43 @@ def test_an_album_s_rating_is_kept_apart_from_its_songs(fw, ui, song, st, qm):
     assert ALBUM_RATINGS in files.files
 
 
+def test_a_lookup_answers_as_the_linear_rule_over_duplicate_keys_before_and_after_a_keep(fw):
+    """rate_slot's index: over random tables whose keys repeat with hearts that differ, the lookup finds the slot a
+    scan would, free or not, and rate_kept the hearts there, before and after rate_keep changes a table."""
+    rng = random.Random(9)
+    bases = [0] + [rng.getrandbits(32) & ~7 for _ in range(24)]
+    paths = [RATINGS, ALBUM_RATINGS, ARTIST_RATINGS]
+    tables = [[rng.choice(bases) | rng.randrange(1, 8) if rng.random() < 0.6 else 0 for _ in range(RATE_SLOTS)]
+              for _ in paths]
+    files = Files(fw, {path: struct.pack(f'<{RATE_SLOTS}I', *words) for path, words in zip(paths, tables)})
+    slot = fw.fn('ratings__rate_slot', C.c_int, C.c_int, C.c_uint, C.c_int)
+    kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
+    keep = fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)
+    changes = [(bases[3] | 2, 2), (bases[3] | 5, 0), (bases[7] | 1, 4), (rng.getrandbits(32), 3), (bases[0] | 6, 1)]
+    keys = [b | h for b in bases for h in range(8)] + [rng.getrandbits(32) for _ in range(40)] + [k for k, _ in changes]
+
+    def linear(words, key, free):  # the scan's rule: the first matching word, else the first free one
+        first = next((i for i, w in enumerate(words) if w and (w ^ key) < 8), -1)
+        if first >= 0 or not free:
+            return first
+        return next((i for i, w in enumerate(words) if not w), -1)
+
+    def check():
+        for k, path in enumerate(paths):
+            words = list(struct.unpack(f'<{RATE_SLOTS}I', files.files[path]))
+            for key in keys:
+                assert [slot(k, key, free) for free in (0, 1)] == [linear(words, key, free) for free in (0, 1)]
+                i = linear(words, key, 0)
+                n = words[i] & 7 if i >= 0 else 0
+                assert kept(k, key) == (n if n <= 4 + (k != 0) else 0)
+
+    check()  # the index is built by these lookups
+    for k in range(3):
+        for key, n in changes:
+            assert keep(k, key, n) in (0, 1)
+    check()  # after the keeps: the index is rebuilt, with the same answers
+
+
 @pytest.mark.parametrize('album, table', [(0, RATINGS), (1, ALBUM_RATINGS), (2, '/mnt/data/ringnav-artist-ratings')])
 def test_a_rating_is_written_beside_its_table_then_renamed_over_it(fw, album, table):
     """Hearts can't be made again from the music, so their table is never the file opened for writing: a power cut

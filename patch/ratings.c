@@ -2,6 +2,11 @@
  * Ratings lists, and the card's copy of the ratings. */
 #include "navigation.h"
 
+/* A table's kept word and its slot, sorted by the word without its hearts, then slot (rate_index).
+ */
+typedef struct {
+    unsigned key, slot;
+} rate_ix_t;
 /* Ratings: the songs' 1-4 and albums' and artists' 1-5 heart tables (calloc'd on first use); Now
  * Playing's heart and the heart's stock click context, the 1-4 fill, the hearts picked, the heart's
  * hold timer (rate_held once it fired), and the album or artist rated (its table and key, 0 for the
@@ -25,6 +30,8 @@ static struct {
     widget_t *ar_page;
     char **ar_names; /* Ratings → Artists' rows, each name after its hearts' digit */
     unsigned ar_n;
+    rate_ix_t *ix[3]; /* each table's index, 0 until a lookup builds it (rate_index) */
+    unsigned ixn[3];
 } ra __attribute__((section(".scratch")));
 
 /* Ratings (docs/internals.md#ratings): 0 to 5 hearts a song. 5 is stock's My Fav, so Now Playing's
@@ -75,12 +82,49 @@ static unsigned *rates_load(int k, unsigned *fails) {
 }
 static unsigned *rates(int k) { return rates_load(k, 0); }
 
-/* key's slot; with free, the first free one when it has none; -1 when neither. */
+static int rate_ix_cmp(const void *a, const void *b) {
+    const rate_ix_t *x = a, *y = b;
+    int c = key_cmp(&x->key, &y->key);
+    return c ? c : key_cmp(&x->slot, &y->slot);
+}
+/* Table k's index, built when it has none: each kept word's key and slot, sorted. 0 when memory
+ * runs out, and rate_slot scans then. rate_keep drops it after each change. */
+static rate_ix_t *rate_index(int k) {
+    unsigned *t = *rate_table(k), n = 0;
+    if (!ra.ix[k]) {
+        for (unsigned i = 0; i < RATE_SLOTS; i++) n += t[i] != 0;
+        rate_ix_t *v = calloc(n + 1, sizeof *v);
+        for (unsigned i = 0, j = 0; v && i < RATE_SLOTS; i++)
+            if (t[i]) v[j].key = t[i] & ~7u, v[j++].slot = i;
+        if (v) qsort(v, n, sizeof *v, rate_ix_cmp);
+        ra.ix[k] = v, ra.ixn[k] = n;
+    }
+    return ra.ix[k];
+}
+/* The first slot of v (n words) whose key is key's, -1 for none: the match a scan finds first. */
+static int rate_find(const rate_ix_t *v, unsigned n, unsigned key) {
+    unsigned want = key & ~7u, lo = 0, hi = n;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (v[mid].key < want)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < n && v[lo].key == want ? (int)v[lo].slot : -1;
+}
+/* key's slot: the first whose word matches key above its hearts; with free, the first free one when
+ * none does; -1 when neither. */
 static int rate_slot(int k, unsigned key, int free) {
     unsigned *t = rates(k);
+    rate_ix_t *v = t ? rate_index(k) : 0;
+    if (v) {
+        int i = rate_find(v, ra.ixn[k], key);
+        if (i >= 0 || !free) return i;
+    }
     int empty = -1;
     for (int i = 0; t && i < RATE_SLOTS; i++) {
-        if (t[i] && (t[i] ^ key) < 8) return i;
+        if (!v && t[i] && (t[i] ^ key) < 8) return i; /* no index: the scan's own match */
         if (!t[i] && empty < 0) empty = i;
     }
     return free ? empty : -1;
@@ -102,6 +146,7 @@ int rate_keep(int k, unsigned key, int n) {
     if (i < 0) return !some;
     unsigned *t = rates(k), old = t[i];
     t[i] = some ? (key & ~7u) | (unsigned)n : 0;
+    free(ra.ix[k]), ra.ix[k] = 0; /* the next lookup rebuilds it */
     if (rate_io(k)) {
         ratings_copy_due();
         return 1;
