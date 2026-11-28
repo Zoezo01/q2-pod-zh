@@ -45,7 +45,8 @@ def _arc(p0, rx, ry, phi, large, sweep, p1, steps=48):
 
 
 def path(d):
-    """An SVG path's d (M L H V C Q A Z, absolute or relative, an M's further pairs lines) as closed polylines."""
+    """An SVG path's d (M L H V C Q A Z, absolute or relative, an M's further pairs lines) as closed polylines. Not
+    fontTools' parse_path: it turns arcs into cubics, which changes the drawn art's bytes."""
     tokens = re.findall(r'[MLHVCQAZmlhvcqaz]|-?[0-9]*\.?[0-9]+', d)
     polys, pts, i, cmd = [], [], 0, None
     cur = (0.0, 0.0)

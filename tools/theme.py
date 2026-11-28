@@ -447,7 +447,8 @@ class Node:
 
 # A strict XML subset: comments, elements with double-quoted lowercase attributes, and whitespace. Not expat or etree:
 # the regex is the subset, so single quotes, DTDs, PIs, CDATA, text and numeric references stop the build at the file's
-# line, and test_tokenizer_matches_etree checks that every accepted file reads the same through etree.
+# line, and test_tokenizer_matches_etree checks that every accepted file reads the same through etree. etree or expat
+# would need this regex as well: once parsed, neither shows a value's quotes or a numeric reference.
 # WS, not \s, which also accepts \xa0 and other characters XML calls text.
 WS = '[ \t\r\n]'
 # Values exclude controls (etree folds \t\r\n to spaces) and comments '--' (etree rejects it).
