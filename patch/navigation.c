@@ -4105,7 +4105,7 @@ int theme_font(widget_t *w, int role, int was) {
         was = widget_get_prop_int(w, "_font", -1);
     }
     const unsigned *text = face ? widget_get_text(w) : (void *)0, none[1] = { 0 };
-    if (face && !text) text = none; /* no text yet: keeps the face, as bold_label did */
+    if (face && !text) text = none; /* no text yet: keeps the face */
     face = script_face(face, text, -1, &px);
     /* Keep weight separately from face/size: a cached answer or a reused row can change its
      * bold intent even when its fallback face and size stay the same. */
