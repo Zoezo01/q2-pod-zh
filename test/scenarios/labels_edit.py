@@ -96,7 +96,7 @@ for yoyo in (0,1):
 # Stock's label attributes (set_hscroll_label_attribute, run from the image): its speed, lull and ellipsis. Since V1.36 it
 # also gives the label a loop_interval_distance of its width, with which a pass has no end to hold: HSCROLL_GAP drops that
 # call, stock makes it. In Menu Mode alone it sets only_parent_focus, and WHEEL_MODE keeps stock out of Menu Mode.
-from build import HSCROLL_GAP, ALBUM_LABELS, FOCUS_RESTORE
+from build import ALBUM_LABELS, FOCUS_RESTORE
 for patched in (True,False):
     m=Machine(patched); m.handlers.pop(syms['set_hscroll_label_attribute'],None)
     m.mock('hscroll_label_set_speed','hscroll_label_set_lull','hscroll_label_set_ellipses','widget_set_prop_int','hscroll_label_set_only_parent_focus')
