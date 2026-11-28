@@ -42,10 +42,10 @@ int ringnav_usb_charge(int on) {
 
 /* Stock's USB DAC charging choice is PLAYSET USBDAC_CHARGE (config_init: toolsReadConfig's default
  * "1", 0 or 1 kept, anything else 1), which the DAC screen's switch writes; the config.ini stock
- * copies in at first boot or a reset says 0, Off. 1.8.2 to 1.8.6 turned every Q2 On once and
- * marked it Q2POD DACCHARGEOWN 1; mark 2 turns it Off once again, then the key is the user's.
- * ponytail: an On chosen since 1.8.2 is turned Off once, as nothing tells it from the one 1.8.2
- * set; the changelog says so. */
+ * copies in at first boot or a reset says 0, Off. Until Q2POD DACCHARGEOWN is 2 it is turned Off
+ * once and the mark written 2; then the key is the user's (docs/internals.md).
+ * ponytail: a user's On from before the mark is turned Off once too, as nothing on the Q2 tells it
+ * from the On Q2 Pod once set. */
 static void dac_default(void) {
     usb_charge.never = config_value("Q2POD", "DACCHARGENEVER", 2, 0);
     if (config_value("Q2POD", "DACCHARGEOWN", 3, 0) == 2) return;
