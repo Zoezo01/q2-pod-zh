@@ -503,8 +503,7 @@ int lockscreen_init(widget_t *win, void *ctx) {
 int lockscreen_cover(widget_t *win) {
     int result = stock_savercover_trampoline(win);
     widget_t *img = widget_lookup(win, "img_playcover", 1);
-    if (img) widget_invalidate_force(img, 0);
-    if (img) glance_cover(img);
+    if (img) widget_invalidate_force(img, 0), glance_cover(img);
     return result;
 }
 
