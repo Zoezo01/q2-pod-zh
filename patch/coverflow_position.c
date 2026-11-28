@@ -18,9 +18,12 @@ static struct {
     int finger;      /* held: the thumb's x along the travel, under the finger, not the covers' */
 } position;
 
+static int position_stale(void) { /* its covers and slide aren't Cover Flow's now */
+    return position.parent != cf.covers || position.slide != cf.slide;
+}
 static void position_reset(int redraw) {
     stop_timer(&position.timer);
-    if (redraw && position.parent == cf.covers && position.slide == cf.slide && position.r[2])
+    if (redraw && !position_stale() && position.r[2])
         widget_invalidate_force(position.parent, position.r);
     memset(&position, 0, sizeof position);
 }
@@ -36,7 +39,7 @@ static int position_live(void) {
 static int position_tick(const void *unused) {
     if (position.held && !window_manager_get_pointer_pressed(window_manager()))
         coverflow_position_lift(); /* its release went elsewhere */
-    if (!position_live() || position.parent != cf.covers || position.slide != cf.slide) {
+    if (!position_live() || position_stale()) {
         position.timer = position.alpha = 0;
         return 0;
     }
@@ -113,7 +116,7 @@ void coverflow_position_paint(widget_t *w, canvas_t *canvas) {
     if (position.held)
         x = position.finger; /* under the finger, however far behind the covers are */
     if (w == cf.slide) {
-        if (position.parent != cf.covers || position.slide != cf.slide) {
+        if (position_stale()) {
             position_reset(0);
             position.parent = cf.covers, position.slide = cf.slide, position.pos = pos;
         }
@@ -130,7 +133,7 @@ void coverflow_position_paint(widget_t *w, canvas_t *canvas) {
         position.x = x;
         return;
     }
-    if (!position.alpha || position.parent != cf.covers || position.slide != cf.slide) return;
+    if (!position.alpha || position_stale()) return;
     void *lcd = P(canvas, CANVAS_LCD);
     if (!lcd) return;
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR);
@@ -144,7 +147,7 @@ void coverflow_position_paint(widget_t *w, canvas_t *canvas) {
     unsigned ink = ipod_light() ? 0x808080 : 0xaaaaaa, alpha = position.alpha * 220 / 255;
     stock_canvas_set_fill_color(canvas, (RGBA(ink) & 0xffffffu) | alpha << 24);
     for (int j = 0; j < h; ++j) {
-        int inset = h > 2 && (j == 0 || j == h - 1);
+        int inset = j == 0 || j == h - 1;
         canvas_fill_rect(canvas, tx + inset, ty + j, POSITION_THUMB_W - 2 * inset, 1);
     }
     stock_canvas_set_fill_color(canvas, fill);
@@ -204,7 +207,7 @@ int coverflow_position_press(int x, int y) {
     if (xy[1] < bottom || xy[1] >= I(cf.covers, W_H) || xy[0] < left - POSITION_REACH ||
         xy[0] >= left + ART_SIZE + POSITION_REACH)
         return 0;
-    if (position.parent != cf.covers || position.slide != cf.slide) {
+    if (position_stale()) {
         position_reset(0);
         position.parent = cf.covers, position.slide = cf.slide;
     }
@@ -222,7 +225,7 @@ int coverflow_position_press(int x, int y) {
 void coverflow_position_lift(void) {
     if (!position.held) return;
     position.held = 0;
-    if (!position_live() || position.parent != cf.covers || position.slide != cf.slide) return;
+    if (!position_live() || position_stale()) return;
     widget_invalidate_force(cf.slide, 0);
     position_wake();
 }
@@ -238,7 +241,7 @@ int coverflow_position_touch(int type, int x, int y) {
         return 1;
     }
     if (type != EVT_POINTER_MOVE_BEFORE) return 0;
-    if (!position_live() || position.parent != cf.covers || position.slide != cf.slide) {
+    if (!position_live() || position_stale()) {
         coverflow_position_lift(); /* the covers went (a load, the panel): nothing to scrub */
         return 1;
     }
