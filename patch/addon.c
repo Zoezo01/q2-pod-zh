@@ -143,7 +143,7 @@ typedef struct {
     int takeover; /* q2app's takeover=1: it runs in demo's place (takeover) */
     int player;   /* q2app's player=1: the player's state and requests (addon_player.c) */
     int lang;     /* q2app's lang=1: a language pack, picked in System settings' Language row */
-    char needs[NEEDS_MAX][APP_ID]; /* q2app's needs: the ids of the apps it needs (needs_read) */
+    char needs[NEEDS_MAX][APP_ID]; /* q2app's needs: the ids of the apps it needs (needs_ids) */
     int nneeds;
     int bt;      /* q2app's bt=1: started while Bluetooth is on, stopped when it goes off */
     int secrets; /* q2app's secrets=1: it keeps Q2 Pod's scrobbling logins (secrets.c) */
@@ -185,8 +185,6 @@ int needs_ids(const char *raw, char ids[][APP_ID]) {
     }
     return n;
 }
-
-static void needs_read(app_t *a, const char *raw) { a->nneeds = needs_ids(raw, a->needs); }
 
 #define PLAY_RAW 192 /* an app's .play as far as it is read */
 /* An app's .play into raw, PLAY_RAW bytes: the bytes read, and *h their hash | 1 (0: none). */
@@ -251,7 +249,7 @@ static void slots_read(void) {
         a->takeover = number(raw, "takeover") == 1;
         a->player = number(raw, "player") == 1;
         a->lang = number(raw, "lang") == 1;
-        needs_read(a, raw);
+        a->nneeds = needs_ids(raw, a->needs);
         a->bt = number(raw, "bt") == 1;
         a->secrets = number(raw, "secrets") == 1;
         /* its row where row says, else as firmware without the key lists it: Games for a game,
