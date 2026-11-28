@@ -14,7 +14,11 @@
  *            addon_wifi.c), bt (1: it runs while Bluetooth is on, hidden or not: addon_wifi.c),
  *            root (1: it runs as root; without it, as APP_UID, app_user.c) and takeover (1: its
  *            row ends demo and S90play runs q2-<id> as root in its place, demo starting again when
- *            it exits: takeover);
+ *            it exits: takeover), player (1: it reads what the Q2 plays and controls it,
+ *            docs/internals.md#card-apps-1), lang (1: a language pack,
+ *            docs/internals.md#languages), needs (the ids of the apps it needs,
+ *            docs/internals.md#card-apps-1), secrets (1: it keeps the scrobbling logins,
+ *            docs/internals.md#scrobbling);
  *   run      its launcher, which copies the app to /tmp and runs it there in a restart loop, so
  *            the card is never kept busy, leaving the loop's pid in /tmp/q2-<id>;
  *   q2-<id>  the app;
