@@ -269,8 +269,6 @@ static void list_copy(list_t *to, const list_t *from) {
 static const char *name_of(const list_t *l, int i) { return l->buf + l->name[i]; }
 static const char *url_of(const list_t *l, int i) { return l->buf + l->url[i]; }
 
-extern void ringnav_sort_key(char *s);
-
 /* a before b A-Z, as the library sorts: without a leading article, ASCII case ignored. */
 static int before(const char *a, const char *b) {
     char x[64], y[64];

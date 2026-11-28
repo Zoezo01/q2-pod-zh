@@ -6,7 +6,6 @@
 #include "navigation.h"
 
 #define PICK_SLOT 16
-void coverflow_home_layout(void); /* coverflow.c */
 
 static int shortcut_pick(void *ctx, event_t *event) {
     int c = (int)(long)ctx;

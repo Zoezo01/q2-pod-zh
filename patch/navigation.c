@@ -168,7 +168,7 @@ extern int coverflow_wheel_live(void), coverflow_wheel_poll(int usable, int gate
 extern int coverflow_turning(void), land_key(unsigned key);
 extern unsigned coverflow_scope(widget_t *page);
 extern void coverflow_home_art(widget_t *top);
-extern void coverflow_home_layout(void), coverflow_home_sync(void);
+extern void coverflow_home_sync(void);
 extern int ringnav_reboot(void);
 extern void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin);
 extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),

@@ -903,7 +903,6 @@ static int sort_next(int dir) {
     return i == n ? o[0] : o[(i + (unsigned)dir) % n];
 }
 extern void album_plays(int (*album_of)(void *), unsigned *sum);
-extern void ringnav_sort_key(char *s);
 extern int rate_kept(int album, unsigned key); /* ratings.c: an album's kept hearts */
 #define ARTIST_KEY 96
 

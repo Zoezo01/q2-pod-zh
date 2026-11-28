@@ -878,6 +878,8 @@ int spot_running(void), scrobble_busy(void), tidal_busy(void), addon_running(voi
 int addon_offline(void);               /* addon.c: the card app's page open is a wifi=0 app's */
 void netupdate_poll(void);             /* power_poll: a newer release told on Home (netupdate.c) */
 const char *coverflow_sort_name(void); /* coverflow.c */
+void coverflow_home_layout(void);      /* coverflow.c: Home laid out for its HOME and rows */
+void ringnav_sort_key(char *s);        /* navigation.c: a name made to sort without its article */
 void coverflow_sort_step(void), coverflow_refresh_art(void);
 void coverflow_clean_end(void); /* coverflow.c: a clean end mid-build strikes no album */
 /* Playlists as Cover Flow: coverflow.c's covers of lists (p_deque_playlist), 0 when it has none,
