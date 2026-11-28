@@ -115,8 +115,8 @@ def opt(setting, default=-1, preset=-1, keep=-1, values=0):
     return {'setting': setting, 'def': default, 'preset': preset, 'keep': keep, 'values': values}
 
 
-def own(key, label, names, sets, default=-1, preset=-1, keep=-1):  # a theme's own option, as resolve() keeps it
-    return {**opt('SETTING_OWN', default, preset, keep), 'key': key, 'label': label, 'names': list(names), 'sets': sets and list(sets)}
+def own(key, label, names, sets, default=-1, preset=-1):  # a theme's own option, as resolve() keeps it
+    return {**opt('SETTING_OWN', default, preset), 'key': key, 'label': label, 'names': list(names), 'sets': sets and list(sets)}
 HOMELIB, ROWPREVIEW = (own(k, label, ('Off', 'On'), None, default=1, preset=1) for k, label in (('HOMELIB', 'Library on Home'), ('ROWPREVIEW', 'Row Preview')))
 STATUSBAR = own('STATUSBAR', 'Status Bar', ('Theme', 'Minimal', 'Modern', 'Classic'), None, default=0, preset=0)
 SHOWQ2POD = own('SHOWQ2POD', 'Show Wordmark', ('Off', 'On'), None, default=1)
