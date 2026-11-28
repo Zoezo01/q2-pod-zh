@@ -436,6 +436,10 @@ def fail(file, line, message) -> NoReturn:
     raise ThemeError(f'{file}:{line}: {message}')
 
 
+def err(node, message) -> NoReturn:
+    fail(node.file, node.line, message)
+
+
 @dataclasses.dataclass
 class Node:
     tag: str
@@ -695,7 +699,6 @@ PLAIN_KEYS = {'HOMELIB', 'ROWPREVIEW', 'STATUSBAR', 'SHOWQ2POD'}  # the plain ow
 def own_option(c, known):
     """A theme's own <option key label>: its values, each naming the geometry set it boots, one of known, or
     none of them naming one: a plain choice the payload reads as st.own[OWN_<KEY>]."""
-    def err(node, message): fail(node.file, node.line, message)
     key = own_key(c, c.attrs['key'])
     if 'values' in c.attrs:
         err(c, f'{key}: its <value>s are its values')
@@ -733,7 +736,6 @@ def scheme_names(t):
 
 def resolve(root, by_id, seen=()):
     """C field -> value for one theme: the defaults or its base, then its body, then ROLE_MACROS."""
-    def err(node, message): fail(node.file, node.line, message)
     a = root.attrs
     for k in a:
         if k not in ('format', 'id', 'name', 'index', 'extends'):
