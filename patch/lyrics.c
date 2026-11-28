@@ -1,5 +1,5 @@
 /* Lyrics: the loader (stock's .lrc, else the track's tags, with milliseconds and word stamps),
- * then Now Playing's lyrics page (docs/ipod.md#lyrics,
+ * then Now Playing's lyrics page (docs/ipod.md#now-playing,
  * docs/internals.md#word-timed-lyrics): large lines, the playing one in the middle, lit word by
  * word as it is sung. Stock's rows stay, one blank label a line as high as it, so its scroll view,
  * the wheel and the follow move them as before (np_lyrics.c); each row's line is painted over it

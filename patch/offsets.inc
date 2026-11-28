@@ -359,7 +359,7 @@ static inline int arc_out(int r, int y) {
 #define HSCROLL_PACE 0x3d4ccccd
 #define TIMER_CTX 0x20          /* timer_info_t.ctx: stock's hscroll lull reads its label there */
 #define IDLE_CTX 0x20           /* idle_info_t.ctx: dialog_modal's close reads its dialog there */
-/* iPod Now Playing's lyrics (lyrics.c, docs/ipod.md#lyrics): a line of one row is LYRIC_SLOT high,
+/* iPod Now Playing's lyrics (lyrics.c, docs/ipod.md#now-playing): a line of one row is LYRIC_SLOT high,
  * its text and the gap to the next, a longer one more; the first after a blank LYRIC_SLOT
  * (tools/ipod.py's list layout) so it can sit in the middle as the playing line does; text LYRIC_X
  * from the left, as the art. The sung part LYRIC_LIT, the rest of the playing line LYRIC_DIM, the
@@ -806,7 +806,7 @@ static inline int arc_out(int r, int y) {
 #define CF_ANGLE 60 /* the tilt coverflow.c's first sine table turns to, degrees */
 #define CF_THIRD 1    /* 1: the third out stays, gone half a step past it */
 #define CF_TEXT_Y 212 /* the album caption's top, under the frame; the artist follows */
-/* Touch on the covers (coverflow.c, docs/internals.md#coverflow-touch) */
+/* Touch on the covers (coverflow.c, docs/internals.md#coverflow-depth) */
 #define CF_DRAG_PX 90      /* finger travel per album: about the centre cover's own on screen */
 #define CF_SLOP 8          /* px a touch moves before it is a drag, not a tap */
 #define CF_PROJECT_MS 400  /* a flick's reach: the finger's speed carried on for this long */

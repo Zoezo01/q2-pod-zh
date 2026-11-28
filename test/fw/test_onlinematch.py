@@ -884,7 +884,7 @@ def test_our_covers_go_before_stocks_kugou_search(fw):
 # Stock's records, its queue and library, and the card, for the lyrics save and Download Album Lyrics.
 BOM = b'\xef\xbb\xbf'
 THREAD = 0x7e57
-FMT = b'cp -rf %s "/mnt/mmc/.downpic/%s"'  # stock's accept command (docs/internals.md#lyrics-search)
+FMT = b'cp -rf %s "/mnt/mmc/.downpic/%s"'  # stock's accept command (docs/internals.md#scrub-ipod)
 
 
 class Records:
@@ -1051,7 +1051,7 @@ def test_an_accepted_lrclib_match_is_what_the_next_load_shows(fw, mcl, records):
 
 @pytest.fixture
 def more_rows():
-    """Stock's PLAYMORE_ROWS, each ⋯ row's kind by position (docs/internals.md#album-lyrics), in conftest's
+    """Stock's PLAYMORE_ROWS, each ⋯ row's kind by position (docs/internals.md#scrub-ipod), in conftest's
     map: put back after."""
     at, size = O['PLAYMORE_ROWS'], 4 * O['PLAYMORE_COUNT']
     saved = C.string_at(at, size)

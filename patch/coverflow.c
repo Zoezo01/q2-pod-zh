@@ -2889,7 +2889,7 @@ void coverflow_paint(widget_t *w, canvas_t *canvas) {
     canvas_draw_image(canvas, fx.frame, r, r);
 }
 
-/* Touch (docs/internals.md#coverflow-touch). The slide_menu stays insensitive: the covers' view
+/* Touch (docs/internals.md#coverflow-depth). The slide_menu stays insensitive: the covers' view
  * takes the touch and moves the offset itself, so stock's drag and throw never run. A drag follows
  * the finger, CF_DRAG_PX an album; the release glides on at the finger's speed, decelerating,
  * through the wheel's own animator (carousel_glide), to the cover that speed reaches; a tap brings
@@ -3204,7 +3204,7 @@ static void covers(int dir) {
             widget_on(img, EVT_CLICK, pick, (void *)(long)i);
         }
         /* Album over artist under the frame, white and larger, then grey, clear of the rounded
-         * glass (docs/ipod.md#coverflow). */
+         * glass (docs/ipod.md#cover-flow). */
         cf.name = text(cf.covers, CF_EDGE, cfs.text_y, 375 - 2 * CF_EDGE, CF_NAME_H);
         widget_set_prop_int(cf.name, "style:normal:font_size", cfs.name_px);
         cf.artist =
