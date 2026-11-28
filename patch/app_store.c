@@ -200,7 +200,7 @@ static void paint_strip(widget_t *w, canvas_t *canvas) {
 }
 
 /* An app's row: its state, a word at the row's end, after stock drew its labels. Update is in the
- * accent (Minimal: white) and the others muted; on the selected row, the row's ink (lit_ink). The
+ * accent (Minimal: white) and the others muted; on the selected row, the row's ink (row_look). The
  * accent goes through Light Mode's flip, which keeps a colour and turns a neutral accent dark. */
 static void paint_row(widget_t *w, canvas_t *canvas, int state) {
     static const char *const words[3] = { N_("INSTALL"), N_("UPDATE"), N_("INSTALLED") };
