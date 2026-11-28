@@ -14,11 +14,11 @@ static void pose_at(int xc, int zc, int deg16, int eye, int bright, pose_t *p) {
     if (deg16 < 0) p->s = -p->s;
 }
 
-/* The shelf's cover t (16.16) albums out, in the arch as far as it has formed (th.arch; after
- * #329's Parameter Lab): at speed every cover within arch_span albums of the middle is back at the
- * side covers' depth, the facing one too, so none swings towards the eye, and turned by smoothstep
- * of its share of the span, so the row bends in to the middle. Its place across and its brightness
- * stay the shelf's; unformed, or arch_span out, it is pose()'s to the byte. */
+/* The shelf's cover t (16.16) albums out, in the arch as far as it has formed (th.arch): at speed
+ * every cover within arch_span albums of the middle is back at the side covers' depth, the facing
+ * one too, so none swings towards the eye, and turned by smoothstep of its share of the span, so
+ * the row bends in to the middle. Its place across and its brightness stay the shelf's; unformed,
+ * or arch_span out, it is pose()'s to the byte. */
 void arch_pose(int t, pose_t *p) {
     float f = th.on ? th.arch : 0, a = (float)t / CF_ONE, span = cfs.arch_span / 100.f;
     pose(t, p);

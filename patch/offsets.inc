@@ -787,7 +787,7 @@ static inline int arc_out(int r, int y) {
 /* Coverflow depth (docs/internals.md#coverflow-depth): the covers are drawn in software into one
  * CF_VIEW_W x CF_VIEW_H frame, the top of the client area. The selected cover is ART_SIZE (160)
  * square with its top CF_TOP from the frame's; where the side covers stand and how far they turn
- * is the theme's (coverflow.shelf: Minimal's theme.xml, after #329's Parameter Lab). Brightness (of
+ * is the theme's (coverflow.shelf: Minimal's theme.xml). Brightness (of
  * 256) is 256 at the centre, CF_BRIGHT1
  * one cover out and CF_BRIGHT2 two and three out, reaching 0 half a step past the third, as the row
  * draws it while the wheel holds the covers. Each cover's reflection is CF_REFLECT px high at native
