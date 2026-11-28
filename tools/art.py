@@ -6,6 +6,7 @@ import operator
 import re
 import struct
 import zlib
+from fontTools.pens.basePen import BasePen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -490,36 +491,34 @@ def butt_stroke(poly, width, closed=False):
         tip = [(b[0] + mx * scale, b[1] + my * scale)] if 2 * scale <= 16 else []
         out.append([b, (b[0] + ax, b[1] + ay), *tip, (b[0] + bx, b[1] + by)])
     return out
+class FlatPen(BasePen):
+    """A glyph's contours as polygons of at(point), each curve in steps lines."""
+    def __init__(self, glyphs, at, steps):
+        super().__init__(glyphs)
+        self.at, self.steps, self.polys = at, steps, []
+    def _moveTo(self, p):
+        self.polys.append([self.at(p)])
+    def _lineTo(self, p):
+        self.polys[-1].append(self.at(p))
+    def _curveToOne(self, a, b, c):
+        p0, ctrl = self.polys[-1][-1], [self.at(q) for q in (a, b, c)]
+        for t in (i / self.steps for i in range(1, self.steps + 1)):
+            u = 1 - t
+            self.polys[-1].append(tuple(u**3 * p0[n] + 3 * u * u * t * ctrl[0][n] + 3 * u * t * t * ctrl[1][n] + t**3 * ctrl[2][n] for n in (0, 1)))
 def qs_text(lines):
     """Text lines' outlines from the theme's face, centred on the button, QS_LINE apart. One polygon a glyph: its contours
     joined, each edge between them walked twice, so that coverage's even-odd keeps the counters."""
-    from fontTools.pens.basePen import BasePen
     font = classic_light_font()
     glyphs, cmap, k = font.getGlyphSet(), font.getBestCmap(), QS_FONT_PX / font['head'].unitsPerEm
     hhea = font['hhea']
     out = []
-    class Flat(BasePen):
-        def __init__(self, x, y):
-            super().__init__(glyphs)
-            self.x, self.y, self.polys = x, y, []
-        def at(self, p):
-            return self.x + p[0] * k, self.y - p[1] * k
-        def _moveTo(self, p):
-            self.polys.append([self.at(p)])
-        def _lineTo(self, p):
-            self.polys[-1].append(self.at(p))
-        def _curveToOne(self, a, b, c):
-            p0, ctrl = self.polys[-1][-1], [self.at(q) for q in (a, b, c)]
-            for t in (i / 12 for i in range(1, 13)):
-                u = 1 - t
-                self.polys[-1].append(tuple(u**3 * p0[n] + 3 * u * u * t * ctrl[0][n] + 3 * u * t * t * ctrl[1][n] + t**3 * ctrl[2][n] for n in (0, 1)))
     for i, line in enumerate(lines):
         width = sum(glyphs[cmap[ord(c)]].width for c in line) * k
         # the line box's baseline, as CSS centres the face's ascent and descent in it
         y = 30 - len(lines) * QS_LINE / 2 + i * QS_LINE + (QS_LINE + (hhea.ascent + hhea.descent) * k) / 2
         x = 30 - width / 2
         for c in line:
-            pen = Flat(x, y)
+            pen = FlatPen(glyphs, lambda p: (x + p[0] * k, y - p[1] * k), 12)
             glyphs[cmap[ord(c)]].draw(pen)
             out.append([p for contour in pen.polys for p in (*contour, contour[0])] + [pen.polys[0][0]])
             x += glyphs[cmap[ord(c)]].width * k
@@ -614,33 +613,15 @@ def orb(side, usb):
 CLOCK_DARK_PX = 96
 def outlines(text, size, cx, baseline):
     """text's glyphs centred on cx, in the theme's face at size, as one even-odd polygon per glyph."""
-    from fontTools.pens.basePen import BasePen
     font = classic_light_font()
     glyphs, cmap, k = font.getGlyphSet(), font.getBestCmap(), size / font['head'].unitsPerEm
     names = [cmap[ord(c)] for c in text]
     x = cx - sum(glyphs[n].width for n in names) * k / 2
-
-    class Flat(BasePen):
-        def __init__(self):
-            super().__init__(glyphs)
-            self.parts = []
-
-        def _moveTo(self, p):
-            self.parts.append([p])
-
-        def _lineTo(self, p):
-            self.parts[-1].append(p)
-
-        def _curveToOne(self, a, b, c):
-            p0 = self.parts[-1][-1]
-            for i in range(1, 9):
-                t = i / 8
-                self.parts[-1].append(tuple((1 - t)**3 * p0[j] + 3 * (1 - t)**2 * t * a[j] + 3 * (1 - t) * t**2 * b[j] + t**3 * c[j] for j in (0, 1)))
     out = []
     for name in names:
-        pen = Flat()
+        pen = FlatPen(glyphs, lambda p: p, 8)  # font units, placed after: placed in the pen, the curves' floats differ
         glyphs[name].draw(pen)
-        placed = [[(x + px * k, baseline - py * k) for px, py in part] for part in pen.parts]
+        placed = [[(x + px * k, baseline - py * k) for px, py in part] for part in pen.polys]
         if placed:
             out.append([q for part in placed for q in (*part, part[0], placed[0][0])])
         x += glyphs[name].width * k
