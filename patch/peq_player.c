@@ -714,6 +714,10 @@ static int ao_playing(void) {
 #define AO_OUTBURST (*(volatile unsigned *)0xafb1b0u)
 #define AO_BUFFERSIZE (*(volatile unsigned *)0xafb1b4u) /* the ring, in bytes */
 #define AO_BYTES (*(volatile unsigned *)0xb22530u)
+#define PCM_DROP ((int (*)(void *))0xadb7a0u)
+#define PCM_STATUS ((int (*)(void *, void *))0xadb400u)
+#define DAC_HELPER                                                                                 \
+    ((void (*)(int))0x43b004u) /* stock's: checks the way and the fd, clears the flag */
 static volatile int ao_natural, ao_draining; /* ao_natural: the way a natural end was on, plus 1 */
 static int ao_wait;   /* the reopen under way is a natural one, by ao_init's branch or a DSD end in
                          ao_uninit: dac_ioctl waits for the line */
@@ -727,7 +731,7 @@ static int dac_word(int pressed);
  * forwards nothing. */
 static unsigned ao_avail(void *pcm) {
     char status[256] __attribute__((aligned(8)));
-    if (((int (*)(void *, void *))0xadb400u)(pcm, status) < 0) return ~0u;
+    if (PCM_STATUS(pcm, status) < 0) return ~0u;
     return ((unsigned (*)(void *))0xadc020u)(status);
 }
 void ao_uninit(int immed) {
@@ -806,9 +810,9 @@ static void ao_cut(void) { /* a press during ao_init's drain, on the command thr
     if (__sync_val_compare_and_swap(&ao_draining, 1, 2) != 1) return;
     void *pcm = ALSA_PCM; /* mcl-orderstop's close may have run */
     if (OUTPUT_WAY != 2)
-        ((void (*)(int))0x43b004u)(1);
+        DAC_HELPER(1);
     else if (pcm)
-        ((int (*)(void *))0xadb7a0u)(pcm); /* snd_pcm_drop */
+        PCM_DROP(pcm);
     __atomic_store_n(&ao_draining, 0, __ATOMIC_SEQ_CST);
 }
 
@@ -835,8 +839,6 @@ static void ao_cut(void) { /* a press during ao_init's drain, on the command thr
 /* clang-format on */
 #define DAC_FD (*(volatile int *)0xb22524u)
 #define DAC_MUTED (*(volatile int *)0xb12514u)
-#define DAC_HELPER                                                                                 \
-    ((void (*)(int))0x43b004u) /* stock's: checks the way and the fd, clears the flag */
 /* Whether PRESS_FILE holds a fresh stamp, each used once, so a short track's natural change after
  * the press's own start doesn't wait. Stale, from the future, 0 or no file: no. Read only at these
  * sites, never per block. */
@@ -896,9 +898,7 @@ void dac_unmute(int value) {
 /* clang-format on */
 #define PCM_WRITEI ((long (*)(void *, const void *, unsigned long))0xadba80u)
 #define PCM_PAUSE ((int (*)(void *, int))0xadb530u)
-#define PCM_DROP ((int (*)(void *))0xadb7a0u)
 #define PCM_PREPARE ((int (*)(void *))0xadbb10u)
-#define PCM_STATUS ((int (*)(void *, void *))0xadb400u)
 #define PCM_PAUSED 6
 #define SEEK_PENDING                                                                               \
     (*(volatile int *)0xb11c40u) /* mcl-seek's, set before the mcl-play demo sends after it */
