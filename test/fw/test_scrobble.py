@@ -674,3 +674,178 @@ def test_link_last_fm_shows_its_code_once_stock_made_it(fw, made, said):
     fw.mock('widget_set_text_utf8', lambda w, s, *_: text.__setitem__(w, C.string_at(s).decode()))
     assert fw.fn('lastfm_link__link_poll', C.c_int, C.c_void_p)(None) == 0
     assert text[79] == said and fm.token == (b'tok' if made > 0 else b'')
+
+
+PAIR = {('LASTFM', 'API_KEY'): 'key', ('LASTFM', 'API_SECRET'): 'sec'}
+SAVED = [(INI, 'LASTFM', 'SESSION_KEY', 'new')]
+REFUSED = ('Could not save to this card', 'Retry')
+
+
+class Link:
+    """Link Last.fm's page on top, its request answered (fm's fields as given, a session key 'new' by default), and
+    .scrobble.ini by (section, key) as stock's toolsReadConfig and toolsWriteConfig see it. write: 'saves', 'refused'
+    (stock's nonzero) or 'cut' (written short). What followed: the INI writes, the page's status and button texts,
+    toasts, navigator_back and the threads started (an upload's)."""
+    def __init__(self, fw, ini, write='saves', usb=False, **fields):
+        self.fw, self.ini, self.write = fw, dict(ini), write
+        self.writes, self.text, self.toasts, self.threads = [], {}, [], []
+        self.fm = fw.var('lastfm_link__fm', Fm)
+        state = {**dict(page=77, code=78, status=79, button=80, finished=1, api=b'key', secret=b'sec', token=b'tok',
+                        session=b'new'), **fields}
+        for name, value in state.items():
+            setattr(self.fm, name, value)
+        config(fw, self.ini)
+        fw.mock('toolsWriteConfig', self.put)
+        fw.mock('navigator_window_is_exist', lambda name, *_: usb and C.string_at(name) == b'usbmode_page')
+        fw.mock('window_manager_get_top_window', lambda *_: 77)
+        fw.mock('widget_set_text_utf8', lambda w, s, *_: self.text.__setitem__(w, C.string_at(s).decode()))
+        fw.mock('navigator_to_with_context', lambda path, info, *_: self.toasts.append(C.string_at(info + 8).decode()))
+        fw.mock('widget_get_prop_str', lambda w, name, default, *_: default)  # Smart Wi-Fi asks the top page's name
+        fw.mock('get_wifisignal', lambda *_: 1)
+        fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: self.threads.append(fn) or 0)
+
+    def put(self, path, section, key, value, *_):
+        self.writes.append(tuple(C.string_at(a).decode() for a in (path, section, key, value)))
+        if self.write != 'refused':
+            self.ini[self.writes[-1][1:3]] = self.writes[-1][3][:-1 if self.write == 'cut' else None]
+        return self.write == 'refused'
+
+    def poll(self):
+        return self.fw.fn('lastfm_link__link_poll', C.c_int, C.c_void_p)(None)
+
+    def shown(self):
+        return self.text.get(79), self.text.get(80)
+
+    def linked(self):
+        """The page left and Upload Scrobbles started, with nothing said on the page."""
+        return len(self.fw.calls('navigator_back')) == 1 and self.toasts == ['Uploading scrobbles'] and \
+            len(self.threads) == 1 and self.shown() == (None, None)
+
+
+@pytest.mark.parametrize('ini, previous, usb, write, writes, linked', [
+    ({}, b'', False, 'saves', SAVED, True),  # the first link: written, read back, then the upload
+    ({('LASTFM', 'SESSION_KEY'): 'old'}, b'old', False, 'saves', SAVED, True),  # over the key the page opened with
+    ({('LASTFM', 'SESSION_KEY'): 'new'}, b'', False, 'saves', [], True),  # already there: nothing written
+    ({('LASTFM', 'API_KEY'): 'other'}, b'', False, 'saves', [], False),  # the pair changed since: the key is another's
+    ({('LASTFM', 'API_SECRET'): 'other'}, b'', False, 'saves', [], False),
+    ({}, b'', True, 'saves', [], False),  # USB storage has the card
+    ({('LASTFM', 'SESSION_KEY'): 'theirs'}, b'', False, 'saves', [], False),  # another key saved meanwhile stays
+    ({}, b'', False, 'refused', SAVED, False),  # the writer failed
+    ({}, b'', False, 'cut', SAVED, False),  # read back, it isn't the key
+], ids=['first', 'replaced', 'already saved', 'api key changed', 'secret changed', 'usb storage', 'changed meanwhile',
+        'write refused', 'read back differs'])
+def test_a_session_key_is_saved_and_uploads_start_only_when_it_reads_back(fw, ini, previous, usb, write, writes,
+                                                                          linked):
+    """Done's exchange came back with a key. save_session writes it only while the card's API pair is the page's,
+    the card isn't USB storage's and the key there is still the one the page opened with (previous), and counts it
+    saved once it reads back; then the page leaves and Upload Scrobbles starts. Each refusal differs from the first
+    row by that one condition."""
+    link = Link(fw, {**PAIR, **ini}, write=write, usb=usb, previous=previous)
+    assert link.poll() == 0 and link.writes == writes
+    if linked:
+        assert link.linked() and link.ini[('LASTFM', 'SESSION_KEY')] == 'new'
+    else:
+        assert link.shown() == REFUSED and not fw.calls('navigator_back') and not link.toasts and not link.threads
+        if write != 'cut':
+            assert link.ini.get(('LASTFM', 'SESSION_KEY')) == ini.get(('LASTFM', 'SESSION_KEY'))
+
+
+def test_retry_after_a_failed_save_saves_the_same_key_without_asking_last_fm_again(fw):
+    link = Link(fw, PAIR, write='refused')
+    assert link.poll() == 0 and link.shown() == REFUSED
+    link.write, link.text = 'saves', {}
+    assert fw.fn('lastfm_link__proceed', C.c_int, C.c_void_p, C.c_void_p)(None, None) == 0  # Retry's press
+    assert link.writes == SAVED * 2 and link.linked()  # its one thread the upload's, no new request
+
+
+@pytest.mark.parametrize('token, error, said, kept', [
+    (b'tok', 4, ('This code is no longer valid', 'New code'), b''),  # refused or expired: a new code
+    (b'tok', 15, ('This code is no longer valid', 'New code'), b''),
+    (b'tok', 14, ('Approve access on your phone first', 'Done'), b'tok'),  # an early Done keeps the code
+    (b'tok', -1, ('Last.fm link failed', 'Done'), b'tok'),  # Done tries the same code again
+    (b'', -1, ('Last.fm link failed', 'Retry'), b''),  # no code yet: Retry asks for one
+])
+def test_a_refused_reply_says_what_to_do_next_and_keeps_the_code_only_while_it_can_still_be_approved(
+        fw, token, error, said, kept):
+    link = Link(fw, PAIR, token=token, error=error, session=b'')
+    assert link.poll() == 0 and link.shown() == said and link.fm.token == kept
+    assert not link.writes and not fw.calls('navigator_back') and not link.threads
+
+
+def test_the_poll_waits_for_the_reply_and_for_the_page_to_be_on_top(fw):
+    link = Link(fw, PAIR, finished=0)
+    assert link.poll() == 8 and not fw.calls('fw_pthread_join')  # RET_REPEAT: the request is still out
+    link.fm.finished = 1
+    fw.mock('window_manager_get_top_window', lambda *_: 99)  # a page over it
+    assert link.poll() == 8 and not link.writes and link.shown() == (None, None)
+    fw.mock('window_manager_get_top_window', lambda *_: 77)
+    assert link.poll() == 0 and link.writes == SAVED and link.linked()
+
+
+@pytest.mark.parametrize('running', [1, 0])
+def test_leaving_the_page_drops_its_reply_and_its_code(fw, running):
+    """The page closed while its request was out: the reply is dropped once it comes, and nothing of the link is
+    kept, the QR code's file neither; with no request out, at once."""
+    link = Link(fw, PAIR, running=running, finished=1 - running)
+    fw.fn('lastfm_link__link_closed', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert [C.string_at(a[0]) for _, a in fw.calls('fw_unlink')] == [b'/tmp/q2-lastfm-link.png']
+    if running:
+        link.fm.finished = 1
+        assert link.poll() == 0
+    assert not link.writes and link.shown() == (None, None) and not link.threads
+    assert bytes(link.fm) == bytes(C.sizeof(Fm))
+
+
+@pytest.mark.parametrize('key, valid', [
+    (b'a' * 63, 1), (b'a' * 64, 0), (b'', 0), (None, 0),  # whole in the page's 64-byte token and key, NUL and all
+    (b'Az09-_', 1),
+    *((b'ab' + c + b'cd', 0) for c in (b'&', b'=', b'?', b'#', b'%', b';', b' ', b'\n', b'"')),  # URL or INI delimiters
+])
+def test_a_key_must_fit_whole_with_no_url_or_ini_delimiter(fw, key, valid):
+    assert fw.fn('lastfm_link__valid_key', C.c_int, C.c_char_p)(key) == valid
+
+
+class Json:
+    """stock cJSON over json.loads: an item has its valuestring at byte 16 and valueint at 20, as the Q2's."""
+    def __init__(self, fw):
+        self.items, self.keep = {}, []
+        fw.mock('cJSON_Parse', lambda text, *_: self.item(json.loads(C.string_at(text))))
+        fw.mock('cJSON_GetObjectItem', lambda item, key, *_: self.member(item, C.string_at(key).decode()))
+
+    def item(self, value):
+        raw = C.create_string_buffer(40)
+        if isinstance(value, str):
+            self.keep.append(C.create_string_buffer(value.encode()))
+            C.c_void_p.from_buffer(raw, 16).value = C.addressof(self.keep[-1])
+        elif isinstance(value, int):
+            C.c_int.from_buffer(raw, 20).value = value
+        self.keep.append(raw)
+        self.items[C.addressof(raw)] = value
+        return C.addressof(raw)
+
+    def member(self, item, key):
+        value = self.items[item]
+        return self.item(value[key]) if isinstance(value, dict) and key in value else 0
+
+
+@pytest.mark.parametrize('token, code, reply, error, kept', [
+    (b'', 200, '{"token":"abc"}', 0, ('abc', '')),  # auth.getToken: the code to show
+    (b'abc', 200, '{"session":{"name":"u","key":"SK1","subscriber":0}}', 0, ('abc', 'SK1')),  # auth.getSession
+    (b'abc', 403, '{"error":14,"message":"This token has not been authorized"}', 14, ('abc', '')),
+    (b'abc', 403, '{"error":15,"message":"This token has expired"}', 15, ('abc', '')),
+    (b'abc', 403, '{"error":4,"message":"Invalid authentication token supplied"}', 4, ('abc', '')),
+    (b'abc', 403, '{"error":9,"message":"Invalid session key"}', -1, ('abc', '')),  # any other: a failure
+    (b'abc', 200, '{"session":{"name":"u","key":"SK1\\n[LASTFM]"}}', -1, ('abc', '')),  # no key with a delimiter
+    (b'', 200, '{"token":"a&b"}', -1, ('', '')),
+], ids=['token', 'session', 'not approved', 'expired', 'refused', 'other error', 'key with a newline',
+        'token with an ampersand'])
+def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error_code(fw, token, code, reply, error,
+                                                                                      kept):
+    """authorize, the page's worker, run in place: a token to show while the page has none, then the session key
+    for it, each only whole and without a delimiter; Last.fm's 4, 14 and 15 for the page to act on, -1 for the rest."""
+    Net(fw, lambda url, body: (code, reply))
+    Json(fw)
+    fm = fw.var('lastfm_link__fm', Fm)
+    fm.api, fm.secret, fm.token = b'key', b'sec', token
+    fw.fn('lastfm_link__authorize', C.c_void_p, C.c_void_p)(None)
+    assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
