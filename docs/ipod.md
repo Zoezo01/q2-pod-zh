@@ -454,8 +454,8 @@ mocks the window manager.
 Over a prompt (`confirminfo_dialog` in front: Shut Down?, and Q2 Pod's own) the hold cancels it
 with `dialog_quit(top, 4)`, the prompt's own Return (`0x499bdc`). `usable` is true there, so the
 hold used to open Now Playing under the prompt's modal loop, and the prompt came back over it: a
-second Shut Down? (#303). That it was the same prompt back, not a new one, is inferred from a
-tester's video and stock's handlers; the emulator mocks the window manager.
+second Shut Down? (#303). That it was the same prompt back, not a new one, is inferred from
+stock's handlers; the emulator mocks the window manager.
 
 **System settings → Controls → Hold Return** (`Q2POD HOLDRETURN`) picks the
 destination: Recent (0, the default) is the behaviour above; Home (1) calls the stock Home
