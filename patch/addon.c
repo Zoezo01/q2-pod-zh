@@ -1518,11 +1518,12 @@ static void game_poll(void) {
      * the last such input. ponytail: a stamp ahead of a clock set back counts for none, and a clock
      * stepped on over GAME_IDLE_MS since the touch reads it as old. */
     unsigned st[36];
-    if (!__xstat(3, SEEN_FILE, st) &&
-        (unsigned long)(time((void *)0) - (long)st[16]) < GAME_IDLE_MS / 1000) {
-        gm.seen =
-            time_now_ms() - (unsigned)(time((void *)0) - (long)st[16]) * 1000; /* from the touch */
-        return;
+    if (!__xstat(3, SEEN_FILE, st)) {
+        unsigned long age = (unsigned long)(time((void *)0) - (long)st[16]);
+        if (age < GAME_IDLE_MS / 1000) {
+            gm.seen = time_now_ms() - (unsigned)age * 1000; /* from the touch */
+            return;
+        }
     }
     if (!ringnav_smart_awake()) game_end();
     gm.seen = time_now_ms(); /* Smart Awake: asked again GAME_IDLE_MS on */
