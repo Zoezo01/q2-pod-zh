@@ -185,7 +185,7 @@ static int entry_window(const entry_t *n) {
     return a + dir * CF_WIDE_REACH;
 }
 /* The row's window: entry_window's into letters, held, and at speed with Fast Navigation on; at
- * speed with it off, 1.7.6's, round the facing cover */
+ * speed with it off, round the facing cover */
 static int row_window(const entry_t *n) {
     return th.jump || pod_value(POD_BIG_LIB) ? entry_window(n) : cf_round(n->lead);
 }
