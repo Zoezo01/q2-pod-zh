@@ -770,7 +770,7 @@ static inline int arc_out(int r, int y) {
 #define BOOTVOL_CHANGED 0x4b7110  /* slider_bootvol's EVT_VALUE_CHANGED */
 #define SCAN_THREAD 0xa3b0c8
 /* byte, 1 for the whole library's scan, 0 for a folder's (the same init): our reading of stock's
- * code, not checked on a device */
+ * code */
 #define SCAN_WHOLE 0xa3b0c0
 #define SCAN_DONE 0xa3b0c4
 /* Coverflow text: every label, captions included, sits CF_EDGE from the sides, where the lowest
