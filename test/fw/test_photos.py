@@ -996,12 +996,6 @@ def test_no_window_no_page(fw):
 SCREEN_W, SCREEN_H = 375, 320
 
 
-def classic(fw):
-    """THEME 1, Classic: the bar holds a page's title (page_title_h 0) and lists slide in place. Before anything reads
-    the theme."""
-    Config(fw, THEME='1')
-
-
 def classic_bar(fw, page):
     """Classic's status bar over page, the top window: its title label, found where navigation.c looks for it
     (bar_state_sync: label_title), and AWTK's answers to what the title's paint (bar_title_sync, page_caption) asks of
@@ -1110,7 +1104,7 @@ def test_the_grid_scrolls_whole_rows_of_four(fw, n, rows):
 def test_the_grid_scrolls_up_and_down_below_its_title(fw, bar_titles):
     """Under a title row (Minimal), three whole rows; where the bar holds the title (Classic), on to the page's foot."""
     if bar_titles:
-        classic(fw)
+        Config(fw, THEME='1')
     page = Page(fw, Card(fw, files(*[f'{i:02}.jpg' for i in range(10)])))
     title = page.w.children(page.ph.grid)[0]
     x, y, w, h = box(page.ph.view)
@@ -1132,7 +1126,7 @@ def test_a_tile_is_styled_as_a_list_row(fw):
 
 
 def test_classic_s_bar_reads_the_folder_s_name_over_no_photos(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     page = Page(fw, Card(fw, folders=[ROOT]))
     label = bar_label(page)
     assert page.w.texts[label] == media_name(fw) and visible(fw, label) == 0
@@ -1142,7 +1136,7 @@ def test_classic_s_bar_reads_the_folder_s_name_over_no_photos(fw):
 
 
 def test_classic_s_bar_names_an_album_s_grid_by_its_album(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     page = Page(fw, Card(fw, files('Trip/1.jpg', 'Beach/2.png')))
     page.clicks()[2][1]()
     page.fire()
@@ -1152,7 +1146,7 @@ def test_classic_s_bar_names_an_album_s_grid_by_its_album(fw):
 def test_classic_s_bar_names_an_album_s_grid_as_it_opens(fw):
     """The bar finds a window's title label once, and the albums' stays alive under the grid, hidden: opening the grid
     has the bar drop it and read the grid's, at once."""
-    classic(fw)
+    Config(fw, THEME='1')
     page = Page(fw, Card(fw, files('Trip/1.jpg', 'Beach/2.png')))
     bar = classic_bar(fw, page)
     fw.fn('bar_title_sync', None, C.c_void_p)(page.ph.page)  # the bar's paint over the albums
@@ -1164,7 +1158,7 @@ def test_classic_s_bar_names_an_album_s_grid_as_it_opens(fw):
 
 
 def test_classic_slides_an_album_s_grid_in_and_the_albums_back(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     page = Page(fw, Card(fw, files('Trip/1.jpg', 'Beach/2.png')))
     def start(w):  # where its slide starts: its first move
         return [C.c_int(a[1]).value for _, a in fw.calls('widget_move_resize') if a[0] == w][:1]
@@ -1177,7 +1171,7 @@ def test_classic_slides_an_album_s_grid_in_and_the_albums_back(fw):
 
 
 def test_classic_opens_a_folder_without_albums_on_its_grid_still(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     page = Page(fw, Card(fw, files('a.jpg')))
     assert page.ph.screen == GRID and not [a for _, a in fw.calls('widget_move_resize') if a[0] == page.ph.grid]
 

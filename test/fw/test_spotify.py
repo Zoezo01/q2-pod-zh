@@ -117,11 +117,6 @@ class Timers:
         return C.CFUNCTYPE(C.c_int, C.c_void_p)(fn)(None)
 
 
-def classic(fw):
-    """Classic, theme 1, from the config; every other key its default."""
-    Config(fw, THEME='1')
-
-
 # spot_poll: the hold on the player and the timers.
 
 class Librespot:
@@ -725,14 +720,14 @@ def test_paint_draws_on_the_open_page_s_bar_and_glyph_only(fw):
 
 
 def test_classic_s_page_takes_the_local_now_playing_s_places(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     np = Np(fw, **TRACK)
     name = np.w.kids[np.ui.info][0]  # the label over the art naming the page
     assert np.w.text.get(name) and np.ui.ipod == 1 and np.w.shown[name] == 0 and np.w.shown[np.ui.glyph] == 0  # the title bar names it
 
 
 def test_classic_s_bar_carries_the_scrub_s_cue_at_the_played_end(fw):
-    classic(fw)
+    Config(fw, THEME='1')
     np = Np(fw, **TRACK | dict(position=100500, playing=0))
     width(np.ui.bar, 300)
     canvas = Canvas(fw)
