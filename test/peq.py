@@ -2995,7 +2995,7 @@ def shelf_check(tmp, lib):
                  1: zip_of(tmp/'themes.zip', [('INSTALL.txt', b'readme'), ('.rockbox/._fonts', b'mac'), (font, b'th'),
                                               ('.rockbox/wps/Big Theme.wps', b'w'), ('.rockbox/themes/._x.cfg', b'mac'),
                                               ('__MACOSX/.rockbox/._wps', b'mac')]),
-                 2: zip_of(tmp/'spotify.zip', [('.spotify/run', b'#!/bin/sh'), ('.spotify/librespot', b'ELF'),
+                 3: zip_of(tmp/'spotify.zip', [('.spotify/run', b'#!/bin/sh'), ('.spotify/librespot', b'ELF'),
                                                ('.spotify/cache/credentials.json', b'theirs'), ('.spotify/.cache-size', b'1M')])}
     # sources.list's lines into the apps: the id less "q2-", Q2 Pod's own by their repo's name.
     class App(C.Structure):
@@ -3020,8 +3020,8 @@ def shelf_check(tmp, lib):
            for m in re.findall(r'(?:mmc/|CARD "/)\.([a-z0-9-]+)["/]', f.read_text())} - {'rockbox', 'spotify'}  # card apps the firmware knows by path
     assert own and not [x for x in own if sources(f'a/q2-{x}\n', scratch)], own  # every card folder of the firmware's
     C.c_int.in_dll(lib, 'shelf_n').value = len(sources((ROOT/'sources.list').read_text()))
-    ids = [a.id.decode() for a in apps[:6]]
-    assert ids == ['rockbox', 'themes', 'spotify', 'deezer', 'soulseek', 'filebrowser'], ids
+    ids = [a.id.decode() for a in apps[:7]]
+    assert ids == ['rockbox', 'themes', 'rockwheel', 'spotify', 'deezer', 'soulseek', 'filebrowser'], ids
     def install(i, zip_path):
         shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True); (card/'.q2/apps').mkdir(exist_ok=True)
         shutil.copy(zip_path, staging/f'{ids[i]}.part')
@@ -3035,19 +3035,19 @@ def shelf_check(tmp, lib):
     shutil.rmtree(card, ignore_errors=True); (card/'.rockbox').mkdir(parents=True); (card/'.spotify/cache').mkdir(parents=True)
     (card/'.rockbox/config.cfg').write_bytes(b'mine'); (card/'.spotify/cache/credentials.json').write_bytes(b'login')
     (card/'.spotify/.cache-size').write_bytes(b'4096M'); (card/'Music').mkdir(); (card/'Music/a.flac').write_bytes(b'song')
-    for i in range(3): assert install(i, synthetic[i]) == 0, i
+    for i in synthetic: assert install(i, synthetic[i]) == 0, i
     have = tree()
     assert '.rockbox/rockbox' in have and '.spotify/librespot' in have and font in have and 'INSTALL.txt' not in have
     assert not [f for f in have if '/._' in f or f.startswith('__MACOSX')] and not list(staging.parent.glob('staging'))
     assert (card/'.rockbox/config.cfg').read_bytes() == b'mine' and (card/'.spotify/cache/credentials.json').read_bytes() == b'login'
-    assert (card/'.spotify/.cache-size').read_bytes() == b'4096M' and not [f for f in files(2) if 'cache' in f]
-    assert set(files(0)) | set(files(1)) | set(files(2)) == set(have) - {'.rockbox/config.cfg', '.spotify/cache/credentials.json', '.spotify/.cache-size', 'Music/a.flac'}
+    assert (card/'.spotify/.cache-size').read_bytes() == b'4096M' and not [f for f in files(3) if 'cache' in f]
+    assert set(files(0)) | set(files(1)) | set(files(3)) == set(have) - {'.rockbox/config.cfg', '.spotify/cache/credentials.json', '.spotify/.cache-size', 'Music/a.flac'}
     assert font in files(0) and font in files(1)
     assert install(0, synthetic[0]) == 0 and tree() == have  # an update: the same files again
     lib.shelf_remove(1)  # the themes: the font Rockbox lists stays, and so does Rockbox
     assert font in tree() and '.rockbox/rockbox' in tree() and not set(files(1) if (card/'.q2/apps/themes.files').exists() else []) and \
         not [f for f in tree() if f in set(have) - set(files(0)) and f.startswith('.rockbox/') and f != '.rockbox/config.cfg']
-    lib.shelf_remove(0); lib.shelf_remove(2)
+    lib.shelf_remove(0); lib.shelf_remove(3)
     assert tree() == ['.rockbox/config.cfg', '.spotify/.cache-size', '.spotify/cache/credentials.json', 'Music/a.flac']
     assert [d.name for d in (card/'.rockbox').iterdir()] == ['config.cfg'] and not list((card/'.q2/apps').iterdir())
     # A failed codec replacement must leave the old binary and installed file list intact.
@@ -3065,10 +3065,10 @@ def shelf_check(tmp, lib):
     # What each saved (Deezer's sign-in, settings and queue; Soulseek's settings, transfers and
     # share index; File Browser's settings), never in a release, survives an install over it and an
     # update; a remove takes the whole folder, and nothing outside it.
-    saved = {3: ['.deezer/arl', '.deezer/quality', '.deezer/organize', '.deezer/mode', '.deezer/layout',
+    saved = {4: ['.deezer/arl', '.deezer/quality', '.deezer/organize', '.deezer/mode', '.deezer/layout',
                  '.deezer/queue.json'],
-             4: ['.soulseek/config.json', '.soulseek/downloads.json', '.soulseek/shares.cache'],
-             5: ['.filebrowser/config.json']}
+             5: ['.soulseek/config.json', '.soulseek/downloads.json', '.soulseek/shares.cache'],
+             6: ['.filebrowser/config.json']}
     shutil.rmtree(card); (card/'Music').mkdir(parents=True); (card/'Music/a.flac').write_bytes(b'song')
     for i, kept in saved.items():
         d = '.' + ids[i]
