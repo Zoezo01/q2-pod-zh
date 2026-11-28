@@ -211,7 +211,7 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-deck">Deck</a></b></td>
-    <td>Play the Q2 from your phone, tablet or computer: open <b>Library → Apps → Deck</b> and scan the code with a phone on the same Wi-Fi. Browse and search the library, see the cover and lyrics, change the queue, and use the Q2's own screen and click wheel from the page. Needs Q2 Pod 1.9.6.</td>
+    <td>Play the Q2 from your phone, tablet or computer: open <b>Library → Apps → Deck</b> and scan the code with a phone on the same Wi-Fi. Browse and search the library, see the cover and lyrics, change the queue, and use the Q2's own screen and click wheel from the page.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -235,8 +235,13 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/js-surya/q2-vault">Vault</a></b></td>
+    <td>Keeps other card apps' logins sealed on the card, with the key in the Q2's own storage, so a card read in another device shows none of them. Tailscale's keys go into it. In <b>Library → Apps → Vault</b>.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-devices">Devices</a></b></td>
-    <td>An Xbox controller turns the wheel and presses the Q2's buttons, a Bluetooth remote plays, pauses and skips, and card games can read the whole controller. Pair it in <b>System settings → Bluetooth</b>; it runs while Bluetooth is on. Needs Q2 Pod 1.9.6.</td>
+    <td>An Xbox controller turns the wheel and presses the Q2's buttons, a Bluetooth remote plays, pauses and skips, and card games can read the whole controller. Pair it in <b>System settings → Bluetooth</b>; it runs while Bluetooth is on.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -351,7 +356,7 @@ On the App Store's **Games** tab. Each plays in **Library → Games**.
   </tr>
 </table>
 
-**Controllers:** with [Devices](https://github.com/DiamondBond/q2-devices) from the Apps tab (Q2 Pod 1.9.6 and later), an Xbox controller over Bluetooth turns the wheel and presses the buttons, in games too.
+**Controllers:** with [Devices](https://github.com/DiamondBond/q2-devices) from the Apps tab, an Xbox controller over Bluetooth turns the wheel and presses the buttons, in games too.
 
 </details>
 
