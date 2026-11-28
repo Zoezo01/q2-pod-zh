@@ -1,6 +1,7 @@
 # Changelog
 
 - **1.9.7**:
+  - Library: the **Link Last.fm** row is gone, as linking stopped at **Retry**. **Upload Scrobbles** still opens Link Last.fm while the card has Last.fm's API key and secret and no password or session key, and [lastfm_key.py](manual/guide.html#lastfm-link) links an account from a computer.
   - App Store: **Update All**, under **Check for Updates** while an app can be updated, updates every app and game that can be, one after another (#543). An app pressed while another installs waits its turn and shows **Waiting…**, where the App Store said **Wait for the one in progress**; press it again to take it out.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
