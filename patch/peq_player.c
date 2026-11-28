@@ -704,8 +704,6 @@ static int ao_playing(void) {
  * drain. ponytail: a USB stream hung during this drain runs to the kernel's 10 s, past the
  * heartbeat's 6 ticks (0x42d9bc), and hciplayer exits; stock's 0x438028 has the same exposure. A
  * close always stays under stock's mute, and the PCM only stops unmuted once drained. */
-#define NEXT_FLAG (*(volatile int *)0xb11e6cu)
-#define STOP_FLAG (*(volatile int *)0xb11e70u)
 #define DSD_FILE (*(volatile int *)0xb11e5cu)
 #define KEEP_GAPLESS (*(volatile int *)0xb11e58u)
 #define PREV_FORMAT                                                                                \
