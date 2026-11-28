@@ -120,6 +120,9 @@ typedef struct {
     int frac, lean, focus, after;
     float lead, run, xrun, at; /* the facing point's run (albums), the shelf's (1/16 px), and it */
 } entry_t;
+static void entry_face(entry_t *n, float at) { /* the facing point at, its album and its side */
+    n->at = at, n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+}
 
 static void entry_at(entry_t *n, int frac, float lead, float enter, int lean) {
     int dir = -lean, len = cfs.enter_albums, m;
@@ -147,8 +150,7 @@ static void entry_at(entry_t *n, int frac, float lead, float enter, int lean) {
     n->frac = frac + dir * (int)(gone * (float)(len * CF_ONE) + .5f), n->lead = lead,
     n->lean = lean;
     n->run = (float)dir * run, n->xrun = n->run * step; /* step, the guarded spacing */
-    n->at = (float)n->frac / CF_ONE + lead + n->run;
-    n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+    entry_face(n, (float)n->frac / CF_ONE + lead + n->run);
 }
 
 /* Cover a (from frac's centre) of the entry n, into r; whether any of it is on the screen. */
@@ -212,8 +214,7 @@ static int hold_quad(int at16, cf_quad_t *q) {
 static void row_at(entry_t *n, int frac) {
     if (!th.jump) {
         n->frac = frac, n->lead = th.lead, n->lean = th.lead < 0 ? 1 : -1, n->run = n->xrun = 0;
-        n->at = (float)frac / CF_ONE + th.lead;
-        n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+        entry_face(n, (float)frac / CF_ONE + th.lead);
     } else if (th.enter > 0)
         entry_at(n, frac, th.lead, th.enter, th.lean < 0 ? -1 : 1);
     else {
@@ -222,8 +223,7 @@ static void row_at(entry_t *n, int frac) {
          * screen's middle. */
         n->frac = frac - th.hold_k, n->lean = th.lean < 0 ? -1 : 1;
         n->lead = th.hold_lead, n->run = th.hold_run, n->xrun = th.hold_xrun;
-        n->at = (float)n->frac / CF_ONE + n->lead + n->run;
-        n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+        entry_face(n, (float)n->frac / CF_ONE + n->lead + n->run);
     }
 }
 
