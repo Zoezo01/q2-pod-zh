@@ -37,7 +37,8 @@ class App:
 
     def clock(self, which, ts, *_):
         self.now += 1
-        C.cast(ts, C.POINTER(C.c_long))[0] = self.now
+        t = C.cast(ts, C.POINTER(C.c_long))  # now_ms's timespec: its nanoseconds too, or stack garbage
+        t[0], t[1] = self.now, 0
 
     def stat(self, ver, path, st, *_):
         if C.string_at(path) != SOCK or not self.up:
