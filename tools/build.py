@@ -1668,7 +1668,7 @@ FUNCTIONS = {
  'navigator_back': ('int', 'void'),
  'write_int_config': ('int', 'int, const char *, const char *'),
  'toolsWriteConfig': ('int', 'const char *, const char *, const char *, const char *'),
- 'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode
+ 'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode: > 0 written, -1 not
  'toolsReadConfig': ('int', 'const char *, const char *, const char *, char *, const char *'),
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),

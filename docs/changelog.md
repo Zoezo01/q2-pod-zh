@@ -2,6 +2,7 @@
 
 - **1.9.7**:
   - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**. It shows there while `.scrobble.ini` has your Last.fm API key and secret.
+  - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.
   - App Store: **Update All**, under **Check for Updates** while an app can be updated, updates every app and game that can be, one after another (#543). An app pressed while another installs waits its turn and shows **Waiting…**, where the App Store said **Wait for the one in progress**; press it again to take it out.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.

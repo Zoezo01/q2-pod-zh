@@ -107,9 +107,10 @@ static int link_poll(const void *unused) {
                     fm.token);
         unlink(LINK_PNG);
         /* Claim the name in sticky /tmp before stock opens it for writing. MIPS
-         * O_WRONLY|O_CREAT|O_EXCL. */
+         * O_WRONLY|O_CREAT|O_EXCL. Stock's toolsMakeQrcode is above 0 once the PNG is written, -1
+         * when it isn't. */
         int fd = open(LINK_PNG, 0x501, 0600);
-        if (fd >= 0 && !close(fd) && !toolsMakeQrcode(url, LINK_PNG) &&
+        if (fd >= 0 && !close(fd) && toolsMakeQrcode(url, LINK_PNG) > 0 &&
             image_show(fm.code, "file://" LINK_PNG, 0)) {
             widget_set_visible(fm.code, 1, 0);
             prompt(tr("Scan and approve on your phone"), tr("Done"));

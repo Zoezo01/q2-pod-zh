@@ -651,3 +651,26 @@ def test_no_thread_is_no_upload(fw):
     fw.mock('fw_pthread_create', lambda *_: 11)  # EAGAIN
     assert fw.fn('scrobble_start', C.c_int)() == -1
     assert fw.fn('scrobble_poll', C.c_int, C.POINTER(C.c_int))(C.byref(C.c_int())) == 0  # nothing to report
+
+
+class Fm(C.Structure):
+    """lastfm_link.c's fm: Link Last.fm's page."""
+    _fields_ = [('page', C.c_void_p), ('code', C.c_void_p), ('status', C.c_void_p), ('button', C.c_void_p),
+                ('thread', C.c_ulong), ('running', C.c_int), ('finished', C.c_int), ('api', C.c_char * 256),
+                ('secret', C.c_char * 256), ('token', C.c_char * 64), ('session', C.c_char * 64),
+                ('previous', C.c_char * 256), ('error', C.c_int)]
+
+
+@pytest.mark.parametrize('made, said', [(1, 'Scan and approve on your phone'), (-1, 'Could not display the code')])
+def test_link_last_fm_shows_its_code_once_stock_made_it(fw, made, said):
+    """A request token come back: the code is shown once stock's toolsMakeQrcode wrote it, which it says above 0 (-1
+    when it couldn't). 1.9.6 took 0 for written, so every code failed and the page offered Retry."""
+    fm = fw.var('lastfm_link__fm', Fm)
+    fm.page, fm.code, fm.status, fm.button, fm.finished, fm.api, fm.token = 77, 78, 79, 80, 1, b'key', b'tok'
+    text = {}
+    fw.mock('window_manager_get_top_window', lambda *_: 77)
+    fw.mock('fw_open', lambda *_: 5)
+    fw.mock('toolsMakeQrcode', lambda *_: made)
+    fw.mock('widget_set_text_utf8', lambda w, s, *_: text.__setitem__(w, C.string_at(s).decode()))
+    assert fw.fn('lastfm_link__link_poll', C.c_int, C.c_void_p)(None) == 0
+    assert text[79] == said and fm.token == (b'tok' if made > 0 else b'')
