@@ -207,7 +207,7 @@ stock font at 16 pixels.
 **Time in Title.** Display → Appearance's **Time in Title** switch (`IPOD TIMETITLE`, on unless chosen; Minimal's and Classic's presets turn it on, Modern's off) is the iPod's own. Under Minimal and Modern, off, `label_clock` names the page in front instead of the time, as an iPod's title bar does (`bar_title`): "Now Playing" or "Cover Flow", Home by `coverflow_home_title` as Classic's bar names it ("Q2 Pod", or nothing with Show Wordmark off: Home has no clock either way), else stock's title in the page's hidden navbar (`scrlabel_title`, or a settings page's unnamed first child). A page showing its navbar and a page with no title keep the clock, and a pop-up or keyboard leaves the bar as it is. A title past the clock's width ends in an ellipsis. Classic's bar names the page in a title of its own, and the switch decides only its clock ([Theme](#theme)). ponytail: the payload's other pages (Games, Photos) have no navbar, so the bar stays on the clock there, most with a heading on the page; naming them means reading each page's caption.
 
 **Codec.** The Bluetooth images are 42-pixel canvases with their ink at the right: the glyph takes
-10 pixels, while stock's codec badges take up to 40 (aptX HD). A new badge shows for a second
+10 pixels, while stock's codec badges take up to 41 (aptX HD). A new badge shows for a second
 (`CODEC_MS`), then fades out and the white Bluetooth glyph (`bar_btcon`) fades in at the same place,
 150 ms each way; the glyph then stays until the codec changes or Bluetooth goes off.
 
@@ -323,7 +323,7 @@ Wi-Fi builders and the Display rows, then checks both positions).
 ### Settings icons
 
 Scaling the 52-pixel artwork down on the device left jagged edges, so the build pre-sizes it
-instead. `settings_icons` in `ipod.json` pins the 39 settings icons by hash: `system_*`,
+instead. `settings_icons` in `ipod.json` pins the 40 settings icons by hash: `system_*`,
 `playset_*`, `display_*`, `wifiset_*`, `netservice_*`, `usb_chargeswitch` and `bt_adjvol`, 52-pixel
 RGBA PNGs that only native settings code names (top level and nested pages such as Display,
 Wi-Fi, Bluetooth and Network services); no UI asset or other screen uses them. For each one the
@@ -392,7 +392,7 @@ In every theme the wheel holds the covers directly ([internals](internals.md#cov
 
 Under Classic (`classic_pages()`), Centre on a cover turns it over: the album's query and its panel come first, so a slow album waits at the cover, and then over 270 ms, eased out (fastest at the press, a cubic), the cover turns 180 degrees about the vertical axis on the centre line, right edge toward the viewer, growing from its 160 × 160 place to the panel at (40, 35), while the side covers and their reflections part 24 pixels each way. The caption goes on the first frame and the turning cover has no reflection. Return runs the same path backwards, eased out as well, from the panel as it then stands. A key during the turn waits or does nothing: the wheel's ticks land after it, a Centre or Return is dropped. The covers stay insensitive behind the panel, parted.
 
-The panel is 294 × 285 on paper, framed by a flat 1-pixel border just outside it, `#B4B9C0` in light and `#333333` in dark, the same on all four sides. Its 57-row header doesn't scroll: fill rows `#6d8db2` to `#8bacd0` at alpha `0xf0`, darker on top, the album in the theme's 22-pixel face, the artist in stock's regular 16 pixels at alpha `0xc0`, both white in either half, and a soft shadow over rows 55 to 62 falling on the rows. Rows are the theme's 32 pixels and 294 wide in a list from row 57, seven showing and 4 pixels of the eighth, none of its text: the title in the theme's 18-pixel face, to 282. A song's length shows right of its title, stock's `03:45` in the default face at 20 px and `#AAAAAA`, 66 pixels wide (88 from an hour), the title then ending before it; the database keeps none, so a length is one [Long Songs](internals.md#long-songs) or Scan Song Durations measured ([Song durations](internals.md#song-durations)), shown only with Scan Song Durations on, and a song without one keeps its title to 282. When every song of the panel has a length, the header's second line ends with their total, after `·` ("Artist · 42:10", a playlist's "12 songs · 42:10"); one song without, or the switch off, leaves it as it was, and an artist too long for the line's 266 pixels cuts the total with its ellipsis. The turn reads only that cache, never the card. The bar says Cover Flow; there is no caption row. Its bottom corners sit under the glass by design; no text crosses it. With no depth (no memory for the shelf's frame or the turn's), with no covers under the tracks (Go to Album), or under Minimal, Centre opens the text list as before ([internals](internals.md#coverflow-depth)).
+The panel is 294 × 285 on paper, framed by a flat 1-pixel border just outside it, `#B4B9C0` in light and `#333333` in dark, the same on all four sides. Its 57-row header doesn't scroll: fill rows `#6d8db2` to `#8bacd0` at alpha `0xf0`, darker on top, the album in the theme's 31-pixel face, the artist in stock's regular 18 pixels at alpha `0xc0`, both white in either half, and a soft shadow over rows 55 to 62 falling on the rows. Rows are the theme's 32 pixels and 294 wide in a list from row 57, seven showing and 4 pixels of the eighth, none of its text: the title in the theme's 25-pixel face, to 282. A song's length shows right of its title, stock's `03:45` in the default face at 20 px and `#AAAAAA`, 66 pixels wide (88 from an hour), the title then ending before it; the database keeps none, so a length is one [Long Songs](internals.md#long-songs) or Scan Song Durations measured ([Song durations](internals.md#song-durations)), shown only with Scan Song Durations on, and a song without one keeps its title to 282. When every song of the panel has a length, the header's second line ends with their total, after `·` ("Artist · 42:10", a playlist's "12 songs · 42:10"); one song without, or the switch off, leaves it as it was, and an artist too long for the line's 266 pixels cuts the total with its ellipsis. The turn reads only that cache, never the card. The bar says Cover Flow; there is no caption row. Its bottom corners sit under the glass by design; no text crosses it. With no depth (no memory for the shelf's frame or the turn's), with no covers under the tracks (Go to Album), or under Minimal, Centre opens the text list as before ([internals](internals.md#coverflow-depth)).
 
 Under Classic Modern the panel is the hold menu's round card ([Classic Modern](#classic-modern)), a pixel inside the same 294 × 285 so it turns with its border: the album and artist in the half's ink on the paper, the card's line under the header and no shadow, and only whole rows, six of 32 pixels (a playlist's four of 45) over 10 pixels of paper, so its border stays clear of the glass's corners as the hold menu's does.
 
@@ -833,7 +833,7 @@ calls it: `(path, section, key, out, default)`. It reads the file line by line
 (`strcasecmp` on the section and the key), copies the trimmed value to `out` and returns 1; a
 missing key copies the default and returns -1. The default must not be null (stock reads its
 first byte). The payload passes `"0"`, so a missing or unreadable entry, or any value that is not
-one valid digit, is Split, Icon and Minimal (a stored `THEME=4` or past reads as Minimal); a missing `MINIMAL_ACCENT` is Ivory (7), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` Square. A
+one valid digit, is Split, Icon and Minimal (a stored `THEME=4` or past reads as Minimal); a missing `MINIMAL_ACCENT` is Graphite (0), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` round on Minimal, square otherwise. A
 card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Minimal card from before
 1.4.6 keeps its off-white look whatever `ACCENT` holds.
 
@@ -855,7 +855,7 @@ turned to) are Graphite `#424242`, Crimson `#E8123F`, Tidal `#13838D`, Champagne
 `#2A6AD8`, Tangerine `#C45400` (the orange Q2), Plum `#903868` (the purple Q2) and Green `#647F34`
 (the green Q2). Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
 and no shade of theirs reads as stock red to the mapper, so nothing is mapped twice. Ivory (7) is
-Minimal's only and its default: Classic's cycle goes from Plum to Green, and a stored `CLASSIC_LIGHT_ACCENT` of 7
+Minimal's only, and Graphite its default: Classic's cycle goes from Plum to Green, and a stored `CLASSIC_LIGHT_ACCENT` of 7
 reads as Classic Blue. Green is row 8, after Ivory, so cards that saved 7 keep Ivory. Classic Blue
 (9) is Classic's own and its default: Cobalt's tones under its own gloss band.
 
@@ -876,7 +876,7 @@ from its own geometry sets ([internals.md](internals.md#themes)): Cancel changes
 saves the theme and its preset ([Display settings](#display-settings)) and restarts the Q2.
 Classic and Classic Modern share their sets, so a change between them applies at once, as between Minimal and Modern. Status Bar's values stay Theme, Minimal, Modern and Classic.
 
-Corners is Minimal's and Modern's setting, Square until chosen; Classic's covers are always square. Every theme insets an album grid's cover inside the tile (`album_children`), so the selection card frames it; Classic's and Modern's card is in the accent's colour, Classic's square.
+Corners is Minimal's and Modern's setting, round on Minimal and square on Modern until chosen; Classic's covers are always square. Every theme insets an album grid's cover inside the tile (`album_children`), so the selection card frames it; Classic's and Modern's card is in the accent's colour, Classic's square.
 
 Each theme keeps its own accent, and the Accent row follows Theme in each. Minimal's
 (`MINIMAL_ACCENT`) cycles Ivory, Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green;
