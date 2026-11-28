@@ -147,16 +147,6 @@ static void lyric_snap(widget_t *lrc) {
     lyric_glide(lrc, to);
 }
 
-/* Every UI loop pass (ringnav_sleep). On the lyrics page in front, while the track has lyrics, the
- * wheel posts no ticks (wheel_raw) and its raw travel, 200 units a turn, glides them a pixel at a
- * time: a tick's worth of travel at the Wheel Sensitivity moves them LYRIC_ROW_PX, stock's row, as
- * far as a tick did. No key event comes, so the travel times the loop's idle and the screen's
- * timeout itself. While a finger stays on the wheel they stay where it put them; let go, they glide
- * to the nearest row top (lyric_snap). A finger that came down on the lyrics and dragged them holds
- * them as the wheel does; stock's scroll animation stops as it lands, so only the finger moves
- * them, and a swipe that brings the page in holds nothing. A swipe to another page and back keeps
- * the hold; leaving Now Playing drops it (np_gone). Another song starts at the top, its hold
- * gone. The lyrics page's rows are its lines, a tick's worth a line. */
 #define LYRIC_ROW_PX 20
 
 /* Now Playing's lyrics are the lyrics page's (lyrics.c): the rows full width after a blank
@@ -230,6 +220,16 @@ void np_full(int on) {
     st.lyric_held = 0, nl.lyric_drag_y = I(st.np_lrc, SCROLL_Y);
 }
 
+/* Every UI loop pass (ringnav_sleep). On the lyrics page in front, while the track has lyrics, the
+ * wheel posts no ticks (wheel_raw) and its raw travel, 200 units a turn, glides them a pixel at a
+ * time: a tick's worth of travel at the Wheel Sensitivity moves them LYRIC_ROW_PX, stock's row, as
+ * far as a tick did. No key event comes, so the travel times the loop's idle and the screen's
+ * timeout itself. While a finger stays on the wheel they stay where it put them; let go, they glide
+ * to the nearest row top (lyric_snap). A finger that came down on the lyrics and dragged them holds
+ * them as the wheel does; stock's scroll animation stops as it lands, so only the finger moves
+ * them, and a swipe that brings the page in holds nothing. A swipe to another page and back keeps
+ * the hold; leaving Now Playing drops it (np_gone). Another song starts at the top, its hold
+ * gone. The lyrics page's rows are its lines, a tick's worth a line. */
 void lyric_poll(void) {
     widget_t *lrc = st.np_lrc, *wm = window_manager();
     unsigned song = lrc ? np_track() : st.lyric_song;
