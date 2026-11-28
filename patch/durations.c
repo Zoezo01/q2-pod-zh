@@ -162,10 +162,14 @@ static void duration_jobs_free(void) {
     ds.jobs = 0;
     ds.total = ds.cap = 0;
 }
+/* Whether path can have a job: a whole absolute path that fits. */
+static int duration_path_ok(const char *path) {
+    return path && path[0] == '/' && strlen(path) < 4096;
+}
 /* A job for path, seeded with what the cache has; 0 when there is no room. UI thread. */
 static int duration_job(const char *path) {
     if (ds.total >= DUR_SONGS) return 0; /* its cache would be over DUR_MAX, refused at boot */
-    if (!path || path[0] != '/' || strlen(path) >= 4096) return 1;
+    if (!duration_path_ok(path)) return 1;
     if (ds.total == ds.cap) {
         unsigned cap = ds.cap ? ds.cap * 2 : 1024;
         job_t *grown = realloc(ds.jobs, cap * sizeof(job_t));
@@ -231,6 +235,16 @@ int durations_busy(int *done, int *total) {
     return ds.running;
 }
 
+/* Whether every song in songs has a length in the cache, or no job to make (see duration_path_ok):
+ * then nothing is measured, and no path is copied. */
+static int duration_all_known(void *songs) {
+    for (unsigned i = 0, size = deque_size(songs); i < size; ++i) {
+        const char *path = P(deque_at(songs, i), REC_PATH);
+        if (duration_path_ok(path) && !duration_find(duration_key(path))) return 0;
+    }
+    return 1;
+}
+
 /* Long Songs' pass over songs, its own copy of the library, whatever the switch: none when a whole
  * pass already ran over this library or every song has a length, so a restart walks nothing but
  * songs gone unmeasured. The caller's deque never crosses the thread boundary; a running pass is
@@ -244,6 +258,7 @@ int durations_start(void *songs) {
     duration_jobs_free(); /* an update's waiting jobs: these records are the library too */
     duration_read();
     ds.pass = library_gen + 1; /* the generation goes with the read, not the worker's start */
+    if (duration_all_known(songs)) return 0; /* the jobs below would all be dropped again */
     unsigned size = deque_size(songs);
     for (unsigned i = 0; i < size; ++i)
         if (!duration_job(P(deque_at(songs, i), REC_PATH))) {

@@ -189,6 +189,18 @@ def test_long_songs_walks_nothing_when_every_song_has_a_length(fw, ui, song):
     assert not state.jobs and not state.total
 
 
+def test_a_walk_over_cached_songs_makes_no_job_and_an_uncached_one_still_gets_its_job(fw, ui, song):
+    """Every song cached: no job is made, as before. The host build's malloc is libc's, so the copies it saves
+    (strdup of each path) are not counted here; this pins the results alone."""
+    Files(fw, {LENGTHS: lengths((b'/m/a', 225))})
+    probe = Probe(fw, {})
+    assert not start(fw, ui, [song(b'/m/a'), song(b'/m/a')]) and not probe.threads
+    state = fw.var('durations__ds', Ds)
+    assert not state.jobs and not state.total and not state.running
+    assert start(fw, ui, [song(b'/m/a'), song(b'/m/b')]) and len(probe.threads) == 1
+    assert state.total == 2 and state.running
+
+
 def test_cancel_preserves_cached_records_and_does_not_join_a_running_worker(fw, ui, song):
     files = Files(fw, {LENGTHS: lengths((b'/m/a', 225))})
     probe = Probe(fw, {b'/m/b': 900})
