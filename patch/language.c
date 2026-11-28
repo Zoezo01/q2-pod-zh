@@ -1,6 +1,6 @@
 /* Languages (docs/internals.md#languages). Q2 Pod is English. A card app whose q2app says lang=1
  * carries translations, lang/<code>.tsv: a first line "# " and the language's own name, then a line
- * a text, three fields tab apart: its key, the English it was written for and the translation
+ * per text, three fields tab apart: its key, the English it was written for and the translation
  * (\n, \t and \\ escaped). System settings' Language row shows while such an app is on the card;
  * its page (stock's, its rows replaced) lists English and each table, and a pick copies the table
  * to /mnt/data, names it in config.ini and restarts. Every start reads the copy, so the card can
@@ -30,7 +30,8 @@ static struct {
     unsigned n;
     char *raw;
     lang_line_t *line;
-    int picks; /* the page's tables: code, own name, the card file */
+    int picks;
+    /* the page's tables: code, own name, the card file */
     char code[LANG_PICKS][12], name[LANG_PICKS][48], file[LANG_PICKS][96];
     int zh; /* the language in use is Chinese: its code starts "zh" */
 } lg;
