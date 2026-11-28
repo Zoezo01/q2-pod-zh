@@ -1020,6 +1020,36 @@ def test_download_all_names_and_tags_a_song_from_its_own_copy_of_the_queue(fw, q
     assert card.listing() == ['123-0 Artist - Song.flac']
 
 
+def test_download_all_thumbnails_an_album_s_cover_once_until_it_changes(fw, queue, mcl):
+    cover = '/tmp/tidal/cover.jpg'
+    card = Card(fw, {cover: b'jpeg'})
+    Cdn(fw, {URL: b'fLaC-1', NEXT: b'fLaC-2', 'https://cdn.example/c/0.flac': b'fLaC-3'})
+    covers = []
+
+    def thumb(src, dst, w, h, *_):  # stock's thumbnailer: its output is TIDAL_COVER, as the job reads it
+        covers.append(C.string_at(src))
+        card.files[C.string_at(dst).decode()] = b'thumb'
+        return 1
+    fw.mock('toolsThumbSpecCover', thumb)
+    Ffmpeg(fw, card)
+    a = All(fw, queue, mcl, card, [])
+    for tidal_id in '11', '22', '33':
+        queue.row(tidal_id, 'Song', 'Artist', 'Album', cover)
+    a.row(press=1)
+    for tidal_id, url in ('11', URL), ('22', NEXT):
+        a.poll()
+        assert a.answer(url, tidal_id) == 1
+        a.t.run()
+    assert covers == [cover.encode()]  # the second song's job thumbnails nothing: same file, size and mtime
+    assert card.listing() == ['11-0 Artist - Song.flac', '22-0 Artist - Song.flac']
+    assert all(card.files[cached(name)] == b'TAGGED' for name in card.listing())
+    card.ages[cover] = 7  # the cover was rewritten: the next song's thumbnail is made again
+    a.poll()
+    assert a.answer('https://cdn.example/c/0.flac', '33') == 1
+    a.t.run()
+    assert covers == [cover.encode(), cover.encode()] and card.listing()[-1] == '33-0 Artist - Song.flac'
+
+
 def test_download_all_passes_the_songs_already_on_the_card_at_the_streaming_quality(fw, queue, mcl):
     card = Card(fw, {cached('11-3 A - One.flac'): b'', cached('22-3.m4a'): b'', cached('33-3 C.flac.tmp'): b'', cached('33-1 C.flac'): b''})
     a = All(fw, queue, mcl, card, ['11', '22', '33'], level=5)  # HiRes and above is asked for as 3, as stock's thread does

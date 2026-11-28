@@ -184,6 +184,30 @@ static void tag(const char *tmp, char (*tags)[TIDAL_TAG], int pic) {
     if (!access(out, 0)) unlink(out);
 }
 
+/* The cover last thumbnailed into TIDAL_COVER: its source's path, and the size and mtime it had
+ * then. Download All's songs of one album share their cover, so each song after the first keeps
+ * the thumbnail as it is. Only the download thread reads or writes these. */
+static char thumbed[sizeof td.cover];
+static unsigned thumbed_st[2];
+
+/* cover's thumbnail in TIDAL_COVER, 1 when there is one. A source that can't be statted, or whose
+ * thumbnail failed, is never kept. */
+static int cover_thumb(const char *cover) {
+    unsigned st[36], now[2] = { 0, 0 };
+    int seen = *cover == '/' && !__xstat(3, cover, st);
+    if (seen) now[0] = st[12], now[1] = st[16];
+    if (seen && !strcmp(cover, thumbed) && !memcmp(now, thumbed_st, sizeof now) &&
+        !access(TIDAL_COVER, 0))
+        return 1;
+    *thumbed = 0;
+    int pic = *cover == '/' && thumb(cover, TIDAL_COVER, 640, 640);
+    if (pic && seen) {
+        tk_snprintf(thumbed, sizeof thumbed, "%s", cover);
+        memcpy(thumbed_st, now, sizeof now);
+    }
+    return pic;
+}
+
 /* Downloads tidal_play's job, then the job a track started meanwhile left, until none waits. */
 static void *download(void *unused) {
     char url[sizeof td.url], path[sizeof td.path], tmp[sizeof td.path + 4], tags[3][TIDAL_TAG],
@@ -201,7 +225,7 @@ static void *download(void *unused) {
         pthread_mutex_unlock(td.lock);
         if (!job) return 0;
         /* now, while it's there: stock removes a page's covers as another opens */
-        int pic = *cover == '/' && thumb(cover, TIDAL_COVER, 640, 640);
+        int pic = cover_thumb(cover);
         tk_snprintf(tmp, sizeof tmp, "%s.tmp", path);
         unsigned stopped_at[2] = { 0, (unsigned)all };
         long code = 0;
