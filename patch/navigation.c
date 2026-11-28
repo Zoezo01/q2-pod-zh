@@ -3660,16 +3660,16 @@ unsigned np_track(void) {
 int seek_position(int to) {
     unsigned at, n;
     void *r = mclGetPlayStatus() == 3 ? queue_now(&at, &n) : 0;
+    int ret = 0;
     if (r) {
         int sec = -1, total;
         player_playtime_and_length(&sec, &total);
         mclSetSeek(to + I(r, REC_CUE_START));
-        btmeta_seek(to);
-        return sec + 1;
-    }
-    player_seek_time(to);
+        ret = sec + 1;
+    } else
+        player_seek_time(to);
     btmeta_seek(to);
-    return 0;
+    return ret;
 }
 
 /***************************************************************************************************
