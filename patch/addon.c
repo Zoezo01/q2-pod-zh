@@ -1157,9 +1157,8 @@ const char *addon_where(const char *id) {
     static const char *const where[] = { N_("Streaming"), N_("Library's Games"),
                                          N_("Library's Apps"), N_("Network settings") };
     slots_read();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !strcmp(ap.a[i].id, id))
-            return ap.a[i].lang ? tr("System settings") : tr(where[ap.a[i].row]);
+    app_t *a = found(id);
+    if (a && a->present) return a->lang ? tr("System settings") : tr(where[a->row]);
     return tr(where[ROW_STREAMING]);
 }
 
@@ -1684,11 +1683,9 @@ void addon_card_away(void) {
  * row starts the new one (or none). An update that failed or was cancelled before it stopped the
  * app leaves it running and tracked. */
 void addon_forget(const char *dir) {
-    for (int i = 0; dir && dir[0] == '.' && i < ap.n; ++i)
-        if (!strcmp(ap.a[i].id, dir + 1))
-            /* wifi_off too: the App Store's stop isn't the user's, nor the app ending itself */
-            ap.a[i].launched = ap.a[i].hold = ap.a[i].relaunch = ap.a[i].restart =
-                ap.a[i].wifi_off = 0;
+    app_t *a = dir && dir[0] == '.' ? found(dir + 1) : 0;
+    /* wifi_off too: the App Store's stop isn't the user's, nor the app ending itself */
+    if (a) a->launched = a->hold = a->relaunch = a->restart = a->wifi_off = 0;
 }
 void addon_quit(const char *dir) { /* addon_card_away's wait, libc's clock and sleep, one app */
     char pid[32], cmd[96];
@@ -3007,13 +3004,12 @@ int addon_network_open(void *ctx, event_t *event) {
  * page left open under Now Playing, as addon_more's. */
 void addon_open_id(const char *id) {
     addon_scan();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !strcmp(ap.a[i].id, id)) {
-            widget_t *old = pg.page;
-            if (old) closed(old, 0), window_manager_close_window_force(window_manager(), old);
-            page_at(i, "menu", "", ap.a[i].name, 1);
-            return;
-        }
+    app_t *a = found(id);
+    if (a && a->present) {
+        widget_t *old = pg.page;
+        if (old) closed(old, 0), window_manager_close_window_force(window_manager(), old);
+        page_at((int)(a - ap.a), "menu", "", a->name, 1);
+    }
 }
 
 /* Home's Shortcut (theme_engine.c): addon_open_app presses the row of the present, unhidden app
@@ -3024,21 +3020,21 @@ void addon_open_id(const char *id) {
  * (shortcut_pick.c): how many. */
 int addon_open_app(const char *id) {
     addon_scan();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !ap.a[i].hidden && !strcmp(ap.a[i].id, id)) {
-            if (ap.a[i].row == ROW_STREAMING)
-                addon_open((void *)(long)i, 0);
-            else
-                press(i);
-            return 0;
-        }
+    app_t *a = found(id);
+    if (a && a->present && !a->hidden) {
+        int i = (int)(a - ap.a);
+        if (a->row == ROW_STREAMING)
+            addon_open((void *)(long)i, 0);
+        else
+            press(i);
+        return 0;
+    }
     return -1;
 }
 const char *addon_name_of(const char *id) {
     if (!ap.n) slots_read();
-    for (int i = 0; i < ap.n; ++i)
-        if (!strcmp(ap.a[i].id, id) && ap.a[i].name[0]) return ap.a[i].name;
-    return id;
+    app_t *a = found(id);
+    return a && a->name[0] ? a->name : id;
 }
 int addon_sorted(int game, int *slots) {
     int n = 0;
