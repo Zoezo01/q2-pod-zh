@@ -2016,6 +2016,19 @@ def test_a_hidden_row_is_mapped_after_it_shows(fw, st, geometry, stand_in):
     assert item.children[0].box == (0, 0, 375, lst.g['V_SET_ROW'])
 
 
+@pytest.mark.parametrize('geom', ['GEOM_IPOD', 'GEOM_CLASSIC_LIGHT'])
+def test_stocks_rows_at_stocks_pitch_centre_their_button_in_the_row(fw, st, geometry, stand_in, geom):
+    # More and Update Library under Minimal and Modern: stock's 70 px button in the 78 px row the selection fills
+    ui = Ui(fw)
+    lst = SettingsList(fw, ui, st, geometry, stand_in, geom=geom, theme=b'1' if geom != 'GEOM_IPOD' else b'0', item_height=STOCK_ROW)
+    item = lst.row(STOCK_ICON, STOCK_LABEL)
+    speed = lst.row(STOCK_LABEL, ('image', (160, 5, 42, 61), 'img_forward_0'))  # More's speed row: its buttons fill it already
+    lst()
+    lst()  # once
+    y = (STOCK_ROW - STOCK_BODY) // 2 if geom == 'GEOM_IPOD' else 0  # Classic re-pitches its rows
+    assert item.children[0].box == (SET_X, y, SET_W, STOCK_BODY) and speed.children[0].box[1] == 0
+
+
 def test_rows_another_builder_made_keep_their_own(fw, st, geometry, stand_in):
     ui = Ui(fw)
     lst = SettingsList(fw, ui, st, geometry, stand_in)

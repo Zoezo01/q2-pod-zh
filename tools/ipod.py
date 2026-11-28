@@ -1156,8 +1156,6 @@ def patch_asset(path, data, g=SET0):  # pragma: no mutate block
     pitch, body, inset = page_rows(g, PAGE_KIND.get(path, 'text'))
     stock = path in STOCK_ROWS
     check(sha(data) == (STOCK_ROWS if stock else UI_ASSETS)[path], f'{path}: unaudited UI asset')
-    if stock and g.toolbar and g.stock_row == SET0.stock_row:
-        return data
     if stock:
         pitch, body = g.stock_row, g.stock_body
     plain = not g.toolbar and path not in KEEP_TOOLBAR  # the bar holds the title, a switch moves to a row (navigation.c switch_row)
@@ -1165,6 +1163,11 @@ def patch_asset(path, data, g=SET0):  # pragma: no mutate block
     settings = (path in NAVBAR_ONLY and (fits or not plain or path != LOCK_SCREEN)) or (stock and plain and fits and path != 'playerqueue_page.bin')
     root = decode(data)
     check(encode(root) == data, f'{path}: UI round trip differs')
+    if stock and g.toolbar and g.stock_row == SET0.stock_row:  # stock's page, but a list with nothing under it reaches the screen's foot
+        for n in root[3]:
+            if n[0] in ('list_view', 'table_view') and not any(m[1][1] > n[1][1] for m in root[3]):
+                n[1][3] = geo.BOTTOM - n[1][1]
+        return encode(root)
     if path == ARTIST_PAGE:
         artist_tabs(root)
     whole: dict = {HOME_PAGE: functools.partial(ipod_home, g=g), STATUS_BAR: functools.partial(status_bar, g=g),

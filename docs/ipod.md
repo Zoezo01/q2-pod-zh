@@ -244,9 +244,11 @@ keys do what they did (`immediates` in `ipod.json`). A set with `toolbar` 0 (Cla
 too, Startup volume's aside: `navigation.c`'s `switch_row` makes the switch a row whose click is
 `img_switch`'s, hidden with its toolbar, a loop pass later. The set's `stock_row`, `stock_body`,
 `stock_title_y` and `stock_title_h` re-pitch stock's own pages (`stock_rows` in `ipod.json`), which
-other sets get back byte for byte: Lock Screen, Update Library and More as settings rows, Queue, Go to and
+other sets get back as stock made them: Lock Screen, Update Library and More as settings rows, Queue, Go to and
 Special Folders through their row constructors' immediates. More's Speed row keeps 78 pixels: its
-four 42 x 61 buttons don't fit (`stock_more_speed`). Lists hold
+four 42 x 61 buttons don't fit (`stock_more_speed`). Under a set at stock's pitch, a list there with
+nothing under it reaches the screen's foot, and a stock row's 70 px button is centred in its 78 px
+row, which the selection fills (`ipod_list_layout`). Lists hold
 settings rows (see [Settings](#settings)); other panels move up 50 pixels and keep
 their size. The settings inits never move or resize
 these widgets. Left out: `wifitransport_page` (its image starts above the

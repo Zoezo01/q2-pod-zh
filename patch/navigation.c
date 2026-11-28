@@ -7091,6 +7091,19 @@ int ipod_list_layout(void *layout, widget_t *view) {
         widget_t *item = widget_get_child(view, i);
         if (widget_get_visible(item)) set_row(item);
     }
+    /* A set at stock's pitch (Minimal, Modern) keeps stock's lists of its 78 px rows (More, Update
+     * Library, Lock Screen): each row's button, at the top of the row, is centred in the row the
+     * selection fills. */
+    for (unsigned i = 0, k = list && !row && geom_val(V_STOCK_ROW) == SET_STOCK_ROW &&
+                                     I(list, LIST_DEFAULT_ITEM_HEIGHT) == SET_STOCK_ROW
+                                 ? widget_count_children(view)
+                                 : 0;
+         i < k; ++i) {
+        widget_t *item = widget_get_child(view, i),
+                 *b = I(item, W_H) == SET_STOCK_ROW ? set_button(item) : (void *)0;
+        if (b && !I(b, W_Y))
+            widget_move_resize(b, I(b, W_X), (SET_STOCK_ROW - I(b, W_H)) / 2, I(b, W_W), I(b, W_H));
+    }
     return ret;
 }
 
