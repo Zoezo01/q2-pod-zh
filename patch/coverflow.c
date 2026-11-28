@@ -1967,7 +1967,7 @@ void pose(int t, pose_t *p) {
 int project(const pose_t *p, int u) {
     return (p->xc + (u * p->c >> 16)) * p->eye / (p->eye + p->zc - (u * p->s >> 16));
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the follower's state, and a lead (< 0: none) to render at. */
 void cf_thumb(float *out) {
     out[0] = th.pos, out[1] = th.vel, out[2] = th.goal, out[3] = th.lead, out[4] = th.rate;
@@ -2091,7 +2091,7 @@ static void column(shelf_t *f, int col, const unsigned *tex, int h, int bright, 
     f->solid_top[col] = (short)s0, f->solid_bottom[col] = (short)s1;
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* test/coverflow.py's column_fuzz: column() alone, on the caller's frame and solid span (solid[0]
  * its top, solid[1] its bottom, kept), the open page's values, the light half's paper as the
  * render takes it. */
@@ -2193,7 +2193,7 @@ static int fx_reach(void) { return cfs.thumb ? CF_WIDE_REACH : CF_REACH; }
  * ring, fx_reach each side: the cover coming in at either edge is whole from its first pixel, its
  * reflection too, and the ring's ends add nothing to the frame. */
 static int cf_still, fx_still; /* fx_still: the frame's, drawn */
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST                /* host build only: the host tests' reach into this file's statics */
 void cf_shelf_still(int still) { cf_still = still; }
 #endif
 static int shelf_draws(int t) { return !cf_still || ABS(t) <= CF_REACH * CF_ONE; }
@@ -2541,7 +2541,7 @@ static void fx_window(int c, int n, const unsigned **ring) {
     }
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: album a's art in the pool: 0 none, 1 its half copy, 2 its own, 3 the
  * placeholder. */
 int cf_fx_has(int a) {

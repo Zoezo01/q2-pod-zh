@@ -29,7 +29,7 @@ void arch_pose(int t, pose_t *p) {
             p);
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: cover t's pose in the arch formed arch: its depth, its near and far edges'
  * screen x, its sine and its place across. */
 void cf_arch_pose(int t, float arch, int *out) {
@@ -437,7 +437,7 @@ void draw_fold(shelf_t *f, const unsigned *const *ring, int t16, int lean, int o
     }
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the entry's covers, as entry_quads, each a, xl, xr, hl, hr, bright. */
 int cf_enter_quads(int frac, float lead, float enter, int lean, int *centre, int (*out)[6]) {
     cf_quad_t q[CF_WIDE];

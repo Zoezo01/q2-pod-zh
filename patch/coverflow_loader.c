@@ -240,7 +240,7 @@ void coverflow_halves(void) {
         return;
     }
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* The loader: its thread's body, one step of it, and album a's request (LD_*, -1 none), or with a
  * -1 how many are in hand. */
 void *(*cf_loader(void))(void *) { return loader; }

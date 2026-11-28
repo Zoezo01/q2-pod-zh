@@ -541,7 +541,7 @@ int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex) {
     cf_lift_hz = 0;
     return 1;
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the way back running (on) at ms, the art's top left at x, y. */
 void cf_back_test(int on, int ms, int x, int y) {
     bk.on = on, bk.ms = ms, bk.x = x * 256, bk.y = y * 256;
