@@ -1366,7 +1366,8 @@ static void sh_rows(void) {
     sh_refresh();
 }
 
-/* The open tab, 0 Apps or 1 Games: the strip's tap (app_store.c) or shelf_key. */
+/* The open tab, 0 Apps or 1 Games: the strip's tap, or Previous and Next (store_tabs_key in
+ * app_store.c). */
 void shelf_tab(int tab) {
     if (!sh.page || tab == sh.tab) return;
     sh.tab = tab, sh.armed = 0;
