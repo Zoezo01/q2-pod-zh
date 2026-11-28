@@ -2955,8 +2955,6 @@ def ratings_albums(m):
     m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=50_000_000); m.advance(0)
     return menu_page
 
-def cf_geometry(m,w): return tuple(signed(m.get(w+O[k])) for k in ('W_X','W_Y','W_W','W_H'))
-
 # Execute stock sibling selection and playback scheduling; mock filesystem enumeration,
 # tag decoder and image codec boundaries, never the resulting player globals.
 class RolloverMachine(CoverflowMachine):
@@ -3293,7 +3291,7 @@ class FlipMachine(DepthMachine):
         self.calls.append((name,a,b,c))
         self.returns(ret,clobber=True)
     def covers(self): return self.get(self.slide+O['W_PARENT'])
-    def panel(self): return next((w for w in self.nodes[self.page]['children'] if cf_geometry(self,w)[2]==294),0)
+    def panel(self): return next((w for w in self.nodes[self.page]['children'] if wbox(self,w)[2]==294),0)
     def frame(self):
         self.draws=[]; self.call(address=HOOKS['widget_on_paint_border'][0],args=(self.covers(),self.canvas,0,0),gap=0,clear=False,count=50_000_000)
         assert len(self.draws)==1 and self.draws[0][2]==self.draws[0][3]==(0,0,375,294) and self.draws[0][4]&1
