@@ -33,7 +33,7 @@ def config(fw, values=None):
 
 
 class Card(BaseCard):
-    """Names as latin1, as misc.c reads them."""
+    """Names as latin1."""
     def name(self, path):
         return C.string_at(path).decode('latin1')
 

@@ -1073,7 +1073,7 @@ def test_save_counts_bytes_for_curl(fw):
 
 
 class Stream:
-    """tidal_progress's clock and the player's status."""
+    """tidal__progress's clock and the player's status."""
     def __init__(self, fw):
         self.ms, self.status, self.at = 1000, 2, (C.c_uint * 2)()  # when it stopped; 1 for Download All's
         def clock(which, ts, *_):
