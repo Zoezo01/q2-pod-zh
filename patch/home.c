@@ -28,12 +28,17 @@ enum {
     L_STOCK
 };
 
+/* 1 when the Library leads with Search, in a set without Library icons (Classic): the pull-down's
+ * own stock search (0x5350d4, which ignores its arguments) shown, as Home's Split list hides the
+ * pull. Home's pane counts Shuffle's row from it (coverflow.c coverflow_home_row). */
+int library_search(void) { return !geom_val(V_LIB_ART); }
+
 /* Every Library row, stock's and the added ones: its label takes the list titles' role. In a set
  * without Library icons (Classic) it also drops its icon and starts its label at the set's
  * text inset on screen, its right edge kept. */
 static void library_look(widget_t *view) {
     const theme_t *T = theme();
-    int bare = !geom_val(V_LIB_ART);
+    int bare = library_search();
     if (!bare && !T->font[ROLE_TITLE] && !T->font_px[ROLE_TITLE]) return;
     for (unsigned i = 0, n = widget_count_children(view); i < n; ++i) {
         widget_t *row = widget_get_child(view, i);
@@ -53,11 +58,6 @@ static void library_look(widget_t *view) {
         }
     }
 }
-
-/* 1 when the Library leads with Search, in a set without Library icons (Classic): the pull-down's
- * own stock search (0x5350d4, which ignores its arguments) shown, as Home's Split list hides the
- * pull. Home's pane counts Shuffle's row from it (coverflow.c coverflow_home_row). */
-int library_search(void) { return !geom_val(V_LIB_ART); }
 
 /* The Library: Search (library_search), one Shuffle row opening its menu, browsing, the user's own
  * lists, listening history, the card's other media, Apps (the card apps whose q2app says
