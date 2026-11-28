@@ -165,7 +165,7 @@ static int entry_quad(const entry_t *n, int a, cf_quad_t *r) {
  * screen is behind nearer covers but for its reflection, which shows through theirs a level or so
  * for three covers more (Classic's barely formed row has covers on the screen far back, all
  * hidden). Not a theme's to tune: it is how far the renderer's reflections let a hidden cover
- * through, measured (test/coverflow.py edge_drawn and enter_frames fail with 3). */
+ * through; at 3 a cover would join or leave the window while its reflection still shows. */
 #define CF_SHOW_PAST 4
 static int entry_shows(const entry_t *n, int a) {
     cf_quad_t r, o;
