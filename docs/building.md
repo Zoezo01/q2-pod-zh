@@ -109,6 +109,7 @@ Q2_FW_SANITIZE=1 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 LD_PREL
     python3 -m pytest test/fw --basetemp ~/.cache/q2-pytest/fw-asan  # AddressSanitizer and UBSan
 Q2_FW_COVERAGE=1 python3 -m pytest test/fw  # .gcda files for gcov
 Q2_FW_STRICT=1 python3 -m pytest test/fw    # fail a test that reaches a stub tools/ doesn't declare, unmocked
+Q2_FW_PSEUDO=1 python3 -m pytest test/fw    # every text tr() knows three times its bytes; with Q2_FW_SANITIZE, what a long translation overflows
 ```
 
 - **Where it writes:** each test loads its own copy of the library (about 20 MB, more under ASan), deleted as soon as it's loaded, and a passing test's directory goes (`tmp_path_retention_policy`); a run leaves the session's build, a few MB. pytest's default base is under `/tmp`, which is RAM on many systems, so `--basetemp` on disk is the safer habit. A test that crashes the C (a segfault, a divide by zero) ends the whole run: `-v` names it.
