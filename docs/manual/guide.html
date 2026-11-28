@@ -993,7 +993,9 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     </tbody>
   </table>
   <p>The Q2 skips other photo formats, such as WebP.</p>
-  <p><b>Videos</b> is an app. Install it from Library → App Store (<a href="#apps">Install apps</a>), then open it from Library → Apps. It plays the videos in the card’s <code>Videos</code> folder.</p>
+  <p><b>Videos</b> is an app. Install it from Library → App Store (<a href="#apps">Install apps</a>), then open it from Library → Apps. It plays the videos in the card’s <code>Videos</code> folder and its subfolders.</p>
+  <p>Videos plays <code>.mp4</code>, <code>.m4v</code>, <code>.mov</code>, <code>.mkv</code>, <code>.webm</code>, <code>.avi</code>, <code>.mpg</code>, <code>.mpeg</code>, <code>.wmv</code>, <code>.flv</code>, <code>.ts</code>, <code>.m2ts</code>, <code>.3gp</code> and <code>.ogv</code> files. It cannot play AV1. A 1080p or 10-bit video can be too large for the Q2. To make a video for the Q2’s screen, use this command:</p>
+  <pre>ffmpeg -i film.mkv -vf scale=-2:320 -pix_fmt yuv420p -c:v libx264 film.mp4</pre>
   <p><b>Books</b> is also an app. Install it from Library → App Store, then open it from Library → Apps. It reads the books in the card’s <code>Books</code> folder. As a game does, it closes after two minutes without a touch. To stay on a page longer, set <b>Smart Awake</b> to on (<a href="#display">Display</a>).</p>
   </div>
 
