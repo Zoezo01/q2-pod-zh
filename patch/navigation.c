@@ -4557,7 +4557,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     /* The page opens fitted when the length is known; a track just picked reports 0 until stock's
      * status poll (mclSyncPlayerStatus) has it, so it opens on the build's widest bar and np_sync
      * narrows it for a long track.
-     * ponytail: inferred, not traced on the device; a 10:00+ track picked from a list still narrows
+     * ponytail: inferred; a 10:00+ track picked from a list still narrows
      * once after the open. Fit from the file's own length at open if that shows. */
     np_fit_due((void *)0);
     np_sync(win);
