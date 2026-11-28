@@ -9223,7 +9223,6 @@ static int tick_gate(event_t *e) {
         return 0;
     }
     st.tick_drop |= bit;
-    if (Q2POD_DEV && !muted) wheel_gate_note();
     return 1;
 }
 /* A wheel tick's step of the volume, as stock's dialog makes it (volume_dialog_on_keyup): within 0

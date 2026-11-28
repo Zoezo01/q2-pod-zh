@@ -846,7 +846,7 @@ import random,zlib
 # The encoder thread whole, with no finger assumed: stock's own loop (0x6388c8, get_direction's tail,
 # with ringnav_ts_read in it) reads a mock ts_read and posts to a 20-event queue that drops its oldest,
 # as main_loop_simple_queue_event does. A UI that drains after each read is one keeping up.
-INPUT=HOOKS['window_manager_dispatch_input_event'][0]; LOG='/mnt/data/q2-wheel.log'; DEV=manifest['dev']
+INPUT=HOOKS['window_manager_dispatch_input_event'][0]
 class EncoderMachine(PlaybackMachine):
     GP=0xa3aae0
     def __init__(self,pct=50):
@@ -858,11 +858,6 @@ class EncoderMachine(PlaybackMachine):
         # the path a button takes, ringnav_queue_event, posting through the loop's own poster
         self.loop=self.alloc(0x60); self.word(self.loop+O['LOOP_POST'],0x1000020); self.handlers[0x1000020]='enc:loop'; self.loop_posts=[]
         self.handlers[ps['stock_input_trampoline']]='stock_input'
-        self.log=b''; self.log_opens=0; self.synced=0; self.log_fail=False; self.threads=[]; self.spawned=0; self.hold=False; self.thread_fail=0
-        for name,short in (('fopen@GLIBC_2.2','fopen'),('fclose@GLIBC_2.2','fclose'),('fputs@GLIBC_2.0','fputs'),('fseek@GLIBC_2.0','fseek'),
-                           ('ftell@GLIBC_2.0','ftell'),('fflush@GLIBC_2.0','fflush'),('fileno@GLIBC_2.0','fileno'),('fsync@GLIBC_2.0','fsync'),
-                           ('pthread_create@GLIBC_2.2','thread'),('pthread_detach@GLIBC_2.0','detach')):
-            self.handlers[syms[name]]='enc:'+short
         self.sync(); self.fn('wheel_set_pct',pct)
         self.start=self.now; self.now=1<<30  # long past any frame's stamp, which is what the gate is about
     def sync(self):
@@ -882,26 +877,14 @@ class EncoderMachine(PlaybackMachine):
             x,p,ret=self.sample
             for i,v in enumerate((x,0,p,self.now//1000,self.now%1000*1000)): self.word(b+4*i,v)
         elif name=='enc:loop': self.loop_posts.append((self.get(b),self.get(b+O['EVENT_KEY'])))
-        elif name=='enc:fopen':
-            assert self.text(a)==LOG and self.text(b)=='ab'
-            self.log_opens+=1; ret=0 if self.log_fail else 0x777
-        elif name=='enc:fputs': self.log+=self.text(a).encode()
-        elif name=='enc:ftell': ret=len(self.log)
-        elif name=='enc:fsync': self.synced+=1
-        elif name=='enc:thread':
-            ret=self.thread_fail
-            if not ret: self.threads.append(c); self.spawned+=1
         return self.returns(ret)
-    def run_threads(self):  # a flush's thread, once its creator is off the emulator
-        if self.hold: return
-        while self.threads: self.call(address=self.threads.pop(),args=(0,0,0,0),gap=0,clear=False)
     def read(self,x,p,ret=1,gap=10):  # one pass of the thread's loop: the ticks it posted
         self.now+=gap; self.sample=(x,p,ret); self.keys=[]
         for r,v in ((UC_MIPS_REG_SP,self.sp),(UC_MIPS_REG_GP,self.GP),(UC_MIPS_REG_S0,O['WHEEL_POST']),(UC_MIPS_REG_S1,self.info),
                     (UC_MIPS_REG_S4,self.get(self.GP-0x7f44)),(UC_MIPS_REG_RA,0x1000000),(REGS[0],1)): self.u.reg_write(r,v)
         self.u.emu_start(0x6388cc,0x6388c8,count=500000)
         assert self.u.reg_read(UC_MIPS_REG_PC)==0x6388c8 and self.u.reg_read(UC_MIPS_REG_SP)==self.sp
-        keys=self.keys; self.run_threads(); return keys
+        keys=self.keys; return keys
     def turn(self,n,step,gap,x=100):  # a finger going round: the ticks, stamped
         ticks=[]
         if x: self.read(x,1,gap=gap); self.x=x
@@ -911,10 +894,10 @@ class EncoderMachine(PlaybackMachine):
         return ticks
     def press(self,key=O['KEY_RETURN'],kind=0x110):  # a button's event, as its thread posts it
         r=self.alloc(0x40); self.word(r,kind); self.word(r+O['EVENT_KEY'],key)
-        self.call(address=ps['ringnav_queue_event'],args=(self.loop,r,0,0),gap=0,clear=False); self.run_threads()
+        self.call(address=ps['ringnav_queue_event'],args=(self.loop,r,0,0),gap=0,clear=False)
     def input(self,kind,key):  # what ringnav_input lets on to stock's window manager
         self.call(key,address=INPUT,args=(self.wm,self.event,0,0),event_type=kind,gap=0)
-        n=sum(c[0]=='stock_input' for c in self.calls); self.run_threads(); return n
+        n=sum(c[0]=='stock_input' for c in self.calls); return n
     def gated(self):  # the queue, through ringnav_input only
         through=[(kind,key) for kind,key in self.q if self.input(kind,key)]
         self.drain(); return through
@@ -1020,13 +1003,12 @@ w,_=m.page_list(); m.animating=1; m.call(N,gap=0); assert any(v[1]==ps['replay_w
 before=m.selected(w); m.animating=0; m.word(ps['wheel_frame_at'],0); m.advance(100); assert m.selected(w)!=before and not m.timers
 checks+=1
 # A real finger, however long: ten minutes at 21 ticks a second one way (and a minute the other), every
-# frame's ticks through the gate: never a tick lost or a stop, and a --dev log writes once, past 30 s.
+# frame's ticks through the gate: never a tick lost or a stop.
 for step,minutes in ((6,10),(-6,1)):
     m=EncoderMachine(); m.read(100,1); m.x=100; n=0; frames=minutes*6000
     for i in range(frames):
         m.x=(m.x+step-1)%200+1; m.read(m.x,1,gap=10); q=len(m.q); assert len(m.gated())==q; n+=q//2
     assert not m.mute() and abs(n-frames*abs(step)//U)<=1 and 21<=n/(frames/100)<22,(n,frames)
-    assert m.log_opens==(1 if DEV else 0) and m.log.count(b'== wheel: a run past 30 s')==(1 if DEV else 0)
 # A turn slower than any tick gap, the thumb resting up to 999 ms between frames: every tick arrives.
 m=EncoderMachine(); m.read(100,1); m.x=100; n=0
 for i in range(100):
@@ -1058,7 +1040,6 @@ m.read(100,1); m.x=100; ghost(m,20,5); m.press(); assert not m.mute() and ghost(
 m=EncoderMachine()
 for i in range(20):                                                                          # scroll and Back, over and over
     m.read(100,1); m.x=100; assert ghost(m,20,5); m.drain(); m.press(); m.read(m.x,0); assert not m.mute()
-assert m.log_opens==0
 # A ghost, ring reporting pressure and a moving x with no lift, on a list, on Home each way and under
 # Now Playing's volume_dialog. The first Return does its job and ticks carry on; the second, its press
 # posted as ever, stops them: what is queued goes nowhere, and no tick for as long as the frames run. A
@@ -1105,9 +1086,8 @@ m=EncoderMachine(); m.read(100,1); m.x=100; m.press(kind=UP_); m.press(O['KEY_CE
 m=EncoderMachine(); m.press(); m.read(100,1); m.x=100; since(m,STOP); m.press(); assert not m.mute() and m.loop_posts==[(DOWN_,R),(DOWN_,R)]  # nothing on the ring
 m=EncoderMachine(); m.read(100,1); m.x=100; since(m,STOP); m.read(m.x,0); m.press(); m.read(100,1); m.x=100; since(m,STOP); m.press(); assert not m.mute()  # Back between touches: no first press
 m=armed(); since(m,STOP); m.press(); assert m.mute(); m.loop_posts=[]; m.press(); ghost(m,60,5); m.press(); ghost(m,20,5); assert m.mute() and len(m.loop_posts)==2
-if DEV: assert m.get(ps['wl_stops'])==1
 # The stop ends at a real lift, or a rest in frames from the very first frame after it, however long,
-# and with the log's flush done or not: 999 ms is the ghost going on, 1000 a run that ended with no
+# and 999 ms is the ghost going on, 1000 a run that ended with no
 # lift seen. Then it takes two Returns again.
 def stopped():
     m=armed(); since(m,STOP); m.press(); assert m.mute(); return m
@@ -1134,47 +1114,12 @@ m=armed(); m.word(ps['wheel_raw'],1); m.x=100; m.turn(STOP*U,1,20); m.press(); a
 m=armed(); m.word(ps['wheel_raw'],2); m.turn(STOP*U-1,1,20); m.press(); assert not m.mute()
 m.x=100; m.turn(1,1,20); assert not m.q; m.press(); assert m.mute() and not m.q; m.word(ps['wheel_raw'],0)
 checks+=1
-# A normal build keeps no trace: none of the log's state, and no thread or file for a stop or a drop.
-if not DEV:
-    assert not {'wl_frames','wl_flush','wheel_gate_note','wl_stops'}&set(ps)
-    m=stopped(); m.drain(); m.read(m.x,0); m.now+=FRESH; assert not m.input(DOWN_,N)
-    assert m.spawned==0 and m.log_opens==0 and not m.log
-else:
-    # The frame log. A frame is stores: no call but the clock; x is noted as it came, whatever it is.
-    m=EncoderMachine(); m.read(100,1); m.read(255,1); m.read(0,0); assert m.spawned==0 and not m.log
-    # The stop writes once, off the wheel's thread, synced, with the frames in order, the oldest of the
-    # last 64, and the counts.
-    m=EncoderMachine(); m.read(100,1); m.x=100; ghost(m,99,5); m.read(250,1); m.read(100,1); m.x=100; m.press(); since(m,STOP); m.press(); assert m.mute() and m.spawned==1 and m.log_opens==1 and m.synced==1
-    rows=m.log.decode().splitlines(); assert rows[0].startswith('== wheel: Return stopped a run') and 'stops 1' in rows[0] and len(rows)==65
-    ms=[int(l.split()[0]) for l in rows[1:]]; assert ms==sorted(ms) and 'x=250 p=1' in m.log.decode()
-    ghost(m,3100,5); assert m.log_opens==1  # past 30 s, the same run: nothing more
-    # One writer: a flush while one writes is lost, not raced; the next after it goes. A thread that can't
-    # start leaves the way clear.
-    m=EncoderMachine(); m.hold=True; m.read(100,1); m.x=100; ghost(m,20,5); m.press(); since(m,STOP); m.press(); assert m.spawned==1 and not m.log
-    m.read(m.x,0); m.read(100,1); m.x=100; ghost(m,20,5); m.press(); since(m,STOP); m.press(); assert m.spawned==1 and m.mute()
-    m.hold=False; m.run_threads(); assert m.log_opens==1
-    m.read(m.x,0); m.read(100,1); m.x=100; ghost(m,20,5); m.press(); since(m,STOP); m.press(); assert m.spawned==2 and m.log_opens==2
-    m=EncoderMachine(); m.thread_fail=11; m.read(100,1); m.x=100; ghost(m,20,5); m.press(); since(m,STOP); m.press(); assert m.mute() and m.spawned==0
-    m.thread_fail=0; m.read(m.x,0); m.read(100,1); m.x=100; ghost(m,20,5); m.press(); since(m,STOP); m.press(); assert m.spawned==1
-    # A run past 30 s writes once; a lift and another, up to eight a boot, never past the size; gaps of a
-    # second in ticks never get there; a log it cannot open costs nothing else.
-    m=EncoderMachine(); m.read(100,1); m.x=100; assert ghost(m,2999,5); assert m.log_opens==0; ghost(m,300,5); assert m.log_opens==1 and m.log.startswith(b'== wheel: a run past 30 s')
-    for i in range(20):
-        m.drain(); m.read(m.x,0); m.read(100,1); m.x=100; ghost(m,3300,5)
-    assert m.log_opens==8 and len(m.log)<=32768+64*40
-    m=EncoderMachine(); m.log=b'x'*32768; m.read(100,1); m.x=100; ghost(m,3300,5); assert m.log_opens==1 and m.log==b'x'*32768 and not m.synced
-    m=EncoderMachine(); m.read(100,1); m.x=100
-    for _ in range(6): ghost(m,1000,5); m.now+=FRESH
-    assert m.log_opens==0
-    m=EncoderMachine(); m.log_fail=True; m.read(100,1); m.x=100; assert ghost(m,3300,5) and m.log_opens==1
-    # The gate's first drop of a run leaves its own line, once a run however many follow; a second's quiet
-    # is a new run; the ticks a stop refuses are the stop's, not the gate's.
-    m=EncoderMachine(); m.read(100,1); m.now+=FRESH
-    for _ in range(50):
-        assert not m.input(DOWN_,N) and not m.input(UP_,N); m.now+=50
-    assert m.log_opens==1 and m.log.startswith(b'== wheel: a tick with no ring frame') and m.get(ps['wl_drops'])==50
-    m.now+=FRESH; assert not m.input(DOWN_,N); assert m.log_opens==2
-    m=stopped(); n=m.log_opens; m.read(m.x,1,gap=1); assert not m.input(DOWN_,N) and not m.input(UP_,N) and m.log_opens==n and m.get(ps['wl_drops'])==0
+# No frame behind a tick: the gate drops it and its release, stopped or not.
+m=EncoderMachine(); m.read(100,1); m.now+=FRESH
+for _ in range(50):
+    assert not m.input(DOWN_,N) and not m.input(UP_,N); m.now+=50
+m=stopped(); m.drain(); m.read(m.x,0); m.now+=FRESH; assert not m.input(DOWN_,N)
+m=stopped(); m.read(m.x,1,gap=1); assert not m.input(DOWN_,N) and not m.input(UP_,N)
 checks+=1
 # Volume guard on (Q2POD VOLGUARD, #46), screen off: a touch's first WHEEL_DARK_GUARD units one way
 # tick nothing and are dropped; then it ticks as lit, reversals and new touches too, until WHEEL_DARK_IDLE_MS without travel. A
