@@ -385,28 +385,27 @@ def check_set(g):
 
 def declare(node, known):
     """One <geometry name> over its extends= set (default ipod), checked, as a Geometry; known: the sets it can name."""
-    def err(message): fail(node.file, node.line, message)
     name = node.attrs['name']
     if not GEOM_NAME.fullmatch(name):
-        err('geometry.name: expected [a-z][a-z0-9-]*, 1..24 bytes, not n')
+        err(node, 'geometry.name: expected [a-z][a-z0-9-]*, 1..24 bytes, not n')
     if name in known:
-        err(f'geometry set {name} declared twice')
+        err(node, f'geometry set {name} declared twice')
     ints = {}
     for k, text in node.attrs.items():
         if k in ('name', 'extends'):
             continue
         if k not in GEOM_RANGES:
-            err(f'unknown key geometry.{k}')
+            err(node, f'unknown key geometry.{k}')
         if not re.fullmatch('-?[0-9]+', text):
-            err(f'geometry.{k}: expected an integer')
+            err(node, f'geometry.{k}: expected an integer')
         ints[k] = int(text)
     base = node.attrs.get('extends', SET0.name)
     if base not in known:
-        err(f'unknown geometry set "{base}"')
+        err(node, f'unknown geometry set "{base}"')
     g = dataclasses.replace(known[base], name=name, **ints)
     message = check_set(g)
     if message:
-        err(message)
+        err(node, message)
     return g
 
 
@@ -600,55 +599,54 @@ def ranged(node, k, v):
 
 def value(node, path, text, macros):
     """SCHEMA[path]'s value for an attribute's text."""
-    def err(message) -> NoReturn: fail(node.file, node.line, message)
     k = SCHEMA.get(path)
     if not k:
-        err(f'unknown key {path}')
+        err(node, f'unknown key {path}')
     # ponytail: a final colour's 0 means unset (theme.h), so it has no black; a role needs #010101 until one wants a flag
     if k in FINAL and k.type == 'color' and text.lower() == '#000000':
-        err(f'{path}: #000000 reads as unset; use #010101')
+        err(node, f'{path}: #000000 reads as unset; use #010101')
     if k.field in macros:
-        err(f'{path} comes from patch/offsets.inc')
+        err(node, f'{path} comes from patch/offsets.inc')
     if k.type == 'bool':
         if text not in ('0', '1'):
-            err(f'{path}: expected 0 or 1')
+            err(node, f'{path}: expected 0 or 1')
         v = int(text)
     elif k.type == 'enum':
         names = list(CHOICES[path])
         if text not in names:
-            err(f'{path}: unknown value {text}')
+            err(node, f'{path}: unknown value {text}')
         v = names.index(text)
     elif k.type in ('easing', 'anim'):
         names = EASINGS if k.type == 'easing' else ANIMS
         if text not in names:
-            err(f'{path}: {text} is not one of {", ".join(names)}')
+            err(node, f'{path}: {text} is not one of {", ".join(names)}')
         v = names.index(text)
     elif k.type == 'color':
         if not re.fullmatch('#[0-9a-fA-F]{6}', text):
-            err(f'{path}: expected #rrggbb')
+            err(node, f'{path}: expected #rrggbb')
         v = int(text[1:], 16)
     elif k.type == 'alphas':  # "N N ...": 1 to 32 alphas of 255
         if not re.fullmatch(r'[0-9]{1,3}( [0-9]{1,3}){0,31}', text) or any(int(a) > 255 for a in text.split()):
-            err(f'{path}: expected up to 32 alphas 0..255')
+            err(node, f'{path}: expected up to 32 alphas 0..255')
         return tuple(map(int, text.split()))
     elif k.type == 'rows':  # "#rrggbb[aa] ...": 1 to 31 pixel rows, each its colour, 0xAARRGGBB
         rows = text.split()
         if not 1 <= len(rows) <= 31 or not all(re.fullmatch('#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?', r) for r in rows):
-            err(f'{path}: expected up to 31 of #rrggbb or #rrggbbaa')
+            err(node, f'{path}: expected up to 31 of #rrggbb or #rrggbbaa')
         return tuple(int(r[1:], 16) << 8 >> 8 | 0xff000000 if len(r) == 7 else int(r[7:], 16) << 24 | int(r[1:7], 16) for r in rows)
     elif k.type == 'stops':  # "#rrggbb N, ...": 2 to 13 stops (stops_t), N rising from 0 to 100
         stops = [re.fullmatch(r'#([0-9a-fA-F]{6}) ([0-9]{1,3})', s.strip()) for s in text.split(',')]
         if not all(stops):
-            err(f'{path}: expected "#rrggbb N, ..."')
+            err(node, f'{path}: expected "#rrggbb N, ..."')
         v = tuple((int(m[2]), int(m[1], 16)) for m in stops if m)
         if not 2 <= len(v) <= 13:
-            err(f'{path}: 2 to 13 stops')
+            err(node, f'{path}: 2 to 13 stops')
         if v[0][0] != 0 or v[-1][0] != 100 or any(a[0] >= b[0] for a, b in zip(v, v[1:])):
-            err(f'{path}: positions must rise from 0 to 100')
+            err(node, f'{path}: positions must rise from 0 to 100')
         return v
     else:
         if not re.fullmatch('-?[0-9]+', text):
-            err(f'{path}: expected an integer')
+            err(node, f'{path}: expected an integer')
         v = int(text)
     return ranged(node, k, v)
 
