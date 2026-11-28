@@ -4346,7 +4346,7 @@ extern int ipod_home(void), ipod_home_shown(void), shortcut_is_app(void),
     show_q2pod(void), library_search(void);
 extern void library_rows(widget_t *list), stream_rows(widget_t *list);
 extern void home_pane_read(int *services, int *games, int *free_tenths);
-extern int library_count(const char *sql), msg_counting(void);
+extern int msg_counting(void);
 extern const unsigned flat_ink[2]; /* flat.c */
 extern const char *ipod_home_shortcut(void), *shortcut_app(void);
 /* Split's menu width; the art fills the rest. */

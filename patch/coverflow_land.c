@@ -180,7 +180,7 @@ int land_turning(void) {
  * shown as it is: no first paint within LAND_FIRST_PAINT_MS of the open, another window on top,
  * another song, a touch on it, the wheel or Return (ringnav, land_key). */
 extern int np_layout(void), np_art_ready(void);
-extern void ringnav_light(widget_t *list, int index), drop_held(void);
+extern void drop_held(void);
 #define LAND_HOLD_TICK_MS 50
 #define LAND_FIRST_PAINT_MS 2000 /* open to Now Playing's first paint; about 700 ms on the Q2 */
 
