@@ -775,6 +775,16 @@ def test_each_release_groups_front_once_at_most_four(fw):
     assert covers.added == ['https://archive.org/x.jpg'] * 4
 
 
+def test_the_release_groups_share_one_handle_and_covers_cleans_it_up(fw):
+    net = Net(fw, {'https://musicbrainz': groups(ID % 1, ID % 2, ID % 3), 'https://coverartarchive': b'', ITUNES: b'{}'})
+    redirects(net, fw)
+    Covers(fw, album=b'Al', artist=b'Ar').fn()
+    names = [n for n, _ in fw.calls() if n.startswith('fw_curl_easy_')]
+    # MusicBrainz, the release groups' one handle, iTunes: each handle made once and cleaned up once
+    assert names.count('fw_curl_easy_init') == 3 and names.count('fw_curl_easy_cleanup') == 3
+    assert len([u for u in net.urls if 'coverartarchive' in u]) == 3
+
+
 def test_the_album_falls_back_to_the_title(fw):
     net = Net(fw, {'https://musicbrainz': b'{}', ITUNES: b'{}'})
     Covers(fw, title=b'Ti').fn()
@@ -812,8 +822,8 @@ def test_a_full_cover_list_stops_both_searches(fw):
 
 def caa(fw, net, code=307, to='https://archive.org/x.jpg'):
     redirects(net, fw, code, to)
-    out = block(fw, size=0x200)
-    ok = fw.fn('onlinematch__caa', C.c_int, C.c_char_p, C.c_void_p)(b'id', out)
+    out, keep = block(fw, size=0x200), C.c_void_p(None)  # keep: no handle yet, so caa makes one
+    ok = fw.fn('onlinematch__caa', C.c_int, C.c_char_p, C.c_void_p, C.c_void_p)(b'id', out, C.addressof(keep))
     return ok, C.string_at(out)
 
 
