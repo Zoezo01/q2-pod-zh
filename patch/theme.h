@@ -229,7 +229,7 @@ typedef struct {
     short page_row, page_detail, page_title_h, page_x, page_cap_y, page_cap_h, page_det_y,
         page_det_h;
 } theme_t;
-const theme_t *theme(void); /* accent(); return &themes[st.theme]; */
+const theme_t *theme(void);
 /* Classic's own pages: Quick Settings, sliders, rating, dialogs' pages, T9 and Search, Set Time,
  * message screens, the lock info screen, Cover Flow's flip; those the flat look doesn't draw where
  * it has both */
