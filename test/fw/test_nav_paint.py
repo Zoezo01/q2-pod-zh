@@ -1235,6 +1235,19 @@ def test_the_prompt_fills_the_space_above_the_rows_centred(fw, world, check, bot
         assert world.at(box) == (30, 124, 315, 20)
 
 
+def test_a_two_line_prompt_keeps_its_lines_apart(fw, world):
+    """A card put in: stock's "TF Card Inserted" (y 79) over "Scan music?" (y 124), 45 px apart, centred."""
+    theme(fw, MINIMAL)
+    win = world.window('confirminfo_dialog', 'dialog')
+    title, text = (world.add(win, name, 'hscroll_label', box=(10, y, 355, 24)) for name, y in (('t', 79), ('s', 124)))
+    world.add(win, 'img_cancel', 'button', box=(0, 208, 375, 48))
+    paint_bg(fw, win, Canvas(fw))
+    assert world.at(title) == (0, 59, 375, 45) and world.at(text) == (0, 104, 375, 45)
+    moves = len(fw.calls('widget_move_resize'))
+    paint_bg(fw, win, Canvas(fw))
+    assert len(fw.calls('widget_move_resize')) == moves  # placed once
+
+
 def test_another_dialog_s_labels_stay(fw, world):
     theme(fw, MINIMAL)
     win = world.window('msginfo_dialog', 'dialog')

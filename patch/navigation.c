@@ -5157,9 +5157,16 @@ int bright_tone(unsigned tone) {
     return ((tone >> 16) * 299 + (tone >> 8 & 255) * 587 + (tone & 255) * 114) / 1000 >
            GLYPH_LIGHT_MAX;
 }
+/* A line of the confirm's prompt: not a button or the delete check, and above the rows. */
+static int confirm_line(widget_t *c, widget_t *check) {
+    return c != check && tk_strcmp(widget_get_type(c), "button") &&
+           I(c, W_Y) + I(c, W_H) <= CONFIRM_TOP;
+}
 /* The confirm pop-up's prompt (stock's own child, "Shut Down?"): CONFIRM_PROMPT_PX, centred in the
  * space above its rows, or above Delete File's "Also delete source file" (stock's check_button
- * msg_delcheckbutton at y 124, centred 20px), which keeps its stock place and style.
+ * msg_delcheckbutton at y 124, centred 20px), which keeps its stock place and style. Stock's
+ * two-line prompt (a card put in: "TF Card Inserted", "Scan music?", at y 79 and 124) keeps
+ * stock's 45 px between its lines, the pair centred.
  * ponytail: by position, any other non-button child above CONFIRM_TOP. */
 static void confirm_prompt(widget_t *w, canvas_t *canvas) {
     if (tk_strcmp(widget_get_prop_str(w, "name", ""), "confirminfo_dialog")) return;
@@ -5170,14 +5177,17 @@ static void confirm_prompt(widget_t *w, canvas_t *canvas) {
         return;
     }
     widget_t *check = widget_lookup(w, "msg_delcheckbutton", 0);
-    int bottom = check ? I(check, W_Y) : CONFIRM_TOP;
-    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
+    unsigned n = widget_count_children(w);
+    int bottom = check ? I(check, W_Y) : CONFIRM_TOP, lines = 0;
+    for (unsigned i = 0; i < n; ++i) lines += confirm_line(widget_get_child(w, i), check);
+    int h = lines > 1 ? 45 : bottom, y = (bottom - lines * h) / 2;
+    for (unsigned i = 0; i < n; ++i) {
         widget_t *c = widget_get_child(w, i);
-        if (c == check || !tk_strcmp(widget_get_type(c), "button") ||
-            I(c, W_Y) + I(c, W_H) > CONFIRM_TOP ||
-            (!I(c, W_X) && !I(c, W_Y) && I(c, W_W) == I(w, W_W)))
-            continue;
-        widget_move_resize(c, 0, 0, I(w, W_W), bottom);
+        if (!confirm_line(c, check)) continue;
+        int top = y;
+        y += h;
+        if (!I(c, W_X) && I(c, W_Y) == top && I(c, W_W) == I(w, W_W)) continue;
+        widget_move_resize(c, 0, top, I(w, W_W), h);
         widget_set_prop_int(c, "style:normal:font_size", CONFIRM_PROMPT_PX);
         widget_set_prop_str(c, "style:normal:text_align_h", "center");
         widget_set_prop_str(c, "style:normal:text_align_v", "middle");
