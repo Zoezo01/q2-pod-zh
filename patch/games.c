@@ -504,7 +504,8 @@ struct best {
 };
 static struct game {
     widget_t *page, *list, *view, *sheet;
-    unsigned timer, frame, at, acc; /* frame: Bricks' timer, at its last run, acc 1/60000 s due */
+    unsigned timer, frame, at, acc; /* frame: Bricks' and Snake's timer, at its last run, acc due:
+                                       Bricks' in 1/60000 s, Snake's in ms */
     int h, screen, target, picking, pick, confirm, paused, choice, carry;
     int dirty; /* unsaved: 1 Sudoku, 2 Solitaire */
     struct sudoku sud;
@@ -674,7 +675,7 @@ static int pick_game(void *ctx, event_t *event) {
     return 0;
 }
 static int pick_card_game(void *ctx, event_t *event) { /* the card's, over the whole screen */
-    if (g->screen == CHOOSER) addon_game_start((int)(long)ctx - 4);
+    if (g->screen == CHOOSER) addon_game_start((int)(long)ctx - GAMES_BUILTIN);
     return 0;
 }
 
@@ -1091,7 +1092,7 @@ static void dot(vgcanvas_t *vg, float x, float y, float r, unsigned color) {
 #define STARS 32            /* the theme's own Bricks: its sky's */
 #define BRICKS_SKY 0x0c1735 /* its sky, one navy (the old gradient's mean) */
 /* The rings shaded from the tone inwards, a broken brick flashing white as it goes, the paddle
- * round-ended, the ball with a fading trail in the tone, and the lives as balls under Best. The
+ * round-ended, the ball with a fading trail in the tone, and the lives as balls bottom right. The
  * theme's own: a flat night sky, each ring its own colour with a light along its outer edge, the
  * paddle and the ball in a glow. ponytail: the light is a second arc a brick, 96 strokes a frame at
  * most; drop it (BRICKS_SHINE 0) if a Q2 can't hold the frame rate. */
@@ -1351,7 +1352,7 @@ int games_open(void *ctx, event_t *event) {
     page_row_into(g->view, 2, tr("Solitaire"), pick_game);
     page_row_into(g->view, 3, tr("Snake"), pick_game);
     for (int k = 0; k < cards; ++k)
-        page_row_into(g->view, 4 + k, addon_game_name(k), pick_card_game);
+        page_row_into(g->view, GAMES_BUILTIN + k, addon_game_name(k), pick_card_game);
     if (!BLOB_IO(GAMES_SUDOKU, g->sud, 0) || !games_ok(&g->sud, sizeof g->sud, SUD_MAGIC) ||
         g->sud.cur > 80)
         sud_new(&g->sud);
