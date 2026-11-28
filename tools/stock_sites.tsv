@@ -138,6 +138,7 @@ demo	0x4b3b64	0x4	localmusic_localclass_row_build	`addiu $7, $zero, 0x32` (1st o
 demo	0x4b48a8	0x4	localmusic_playlist_row_on_click	`bne $21, $2, +56 words`, before the only call to batch_set_selectitem; patch/playlists.c pl_pick
 demo	0x4b4950	0x4	localmusic_playlist_row_on_click	`lw $2, GOT[a page]` (2nd of 9 such), before the only call to set_allchoice_img, after "mulselect"; patch/offsets.inc G_ALLSELECT_FLAG
 demo	0x4b4988	0x4	localmusic_playlist_row_on_click	`lw $2, 0x18($17)`, after "unselect"; patch/playlists.c pl_pick
+demo	0x4b4b60	0x4	localmusic_playlist_row_on_click	the only call to tk_thread_create, after "scroll_view"; tools/build.py PLAYLIST_ADD_THREAD
 demo	0x4b4f04	0x4	localmusic_playlist_row_build	`addiu $19, $zero, 0x46`; patch/ipod.json immediates body (row background, hit target and full-height children)
 demo	0x4b4fdc	0x4	localmusic_playlist_row_build	the only call to widget_set_children_layout, after "s_btn_listitem"; patch/ipod.json row_layout_calls (fit ordinary row titles and their containers on every native relayout)
 demo	0x4b50dc	0x4	localmusic_playlist_row_build	`addiu $23, $zero, 0x46`, before 2nd of 3 calls to image_create, after "mulselect"; patch/ipod.json immediates body (row background, hit target and full-height children)

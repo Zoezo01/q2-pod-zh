@@ -2096,6 +2096,24 @@ def test_a_pick_after_the_queue_changed_adds_nothing(hold, recs, ui, st, fw):
     assert ui.click(row) == 0 and ui.toasts == ['Queue unchanged'] and log[0] == 0
 
 
+@pytest.mark.parametrize('kinds, marked, alone', [((4, 8, 8), {2}, True), ((8, 8), {0, 1}, False), ((4, 8), {0}, False),
+                                                  ((8, 8), set(), False)])
+def test_one_marked_song_is_added_at_once_and_more_on_stocks_thread(fw, recs, kinds, marked, alone):
+    """ringnav_playlist_add stands where stock's row click called tk_thread_create(add, arg) (tools/build.py
+    PLAYLIST_ADD_THREAD). One marked song (a record of type 8) is added there and then: stock's add has run, once, with
+    its argument, and no thread comes back for tk_thread_start. Two marks, an album or none get stock's thread, made
+    with stock's arguments, and the add is left to it."""
+    fw.var('fw_ctx_p_deque_showlist', C.c_uint).value = Deques(fw).new([recs(kind=k) for k in kinds])
+    fw.mock('batch_get_selectitem', lambda i, *_: int(C.c_int(i).value in marked))
+    fw.mock('tk_thread_create', lambda *_: 0x7ead)
+    ran = []
+    entry = C.CFUNCTYPE(C.c_void_p, C.c_void_p)(lambda arg: ran.append(arg))
+    add = C.cast(entry, C.c_void_p).value
+    got = fw.fn('ringnav_playlist_add', C.c_void_p, C.c_void_p, C.c_void_p)(add, 0x5678)
+    made = [a[:2] for _, a in fw.calls('tk_thread_create')]
+    assert (ran, made, got) == (([0x5678], [], None) if alone else ([], [(add, 0x5678)], 0x7ead))
+
+
 # Add to Playlist's own add (pl_add_songs): a cover, an album, a group or a folder row.
 def picker(hold, recs, ui, fw, playlists=2):
     """Add to Playlist's picker as stock builds it in add mode: a button a playlist, bound to stock's pick and named
