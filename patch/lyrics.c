@@ -201,7 +201,9 @@ static void lrc_push(const lrc_line *l, unsigned n, int clear) {
  * wait for ringnav_lyric, which reads them again as a tag's, with their milliseconds and word
  * stamps and without blank lines. */
 static char *lrc_file;
-/* A file's text, NUL-ended, its first LYRIC_TAG_MAX bytes; 0 when it can't be read. */
+/* A file's text, NUL-ended, its first LYRIC_TAG_MAX bytes; 0 when it can't be read. Not
+ * scrobble.c's read_head, sized to the file: always LYRIC_TAG_MAX + 1 bytes, so the 3-byte BOM
+ * tests in ringnav_lyric stay inside a file shorter than that. */
 static char *file_text(const char *path) {
     void *f = fopen(path, "rb");
     char *t = f ? calloc(1, LYRIC_TAG_MAX + 1) : 0;

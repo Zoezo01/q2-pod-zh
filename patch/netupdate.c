@@ -134,6 +134,9 @@ int shelf_sources(const char *text, shelf_app *out, int max) {
     return n;
 }
 
+/* GitHub's release JSON is read by hand, not with demo's cJSON (a pre-1.0 one: recursive, keys
+ * matched without case, the whole reply parsed or none of it): only these keys are read, nothing is
+ * allocated, and nothing else in a reply can fail them. */
 /* The value after key in json, past its colon; 0 if none. */
 static const char *json_at(const char *json, const char *key) {
     const char *p = json ? strstr(json, key) : 0;
