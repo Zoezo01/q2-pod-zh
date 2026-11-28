@@ -115,7 +115,7 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
         widget_restack(library_row(view, "local_games", games_open, 0, tr("Games"), 1), n++);
     if (!pod_value(POD_HIDE_STORE))
         widget_restack(library_row(view, "local_store", shelf_open, 0, tr("App Store"), 1), n++);
-    /* No Link Last.fm row: Upload Scrobbles opens it while only the API pair is there. */
+    /* Link Last.fm is System settings → Network's row (netservice.c) */
     int linkable, ready = scrobble_ready(&linkable);
     if (ready || linkable)
         widget_restack(
