@@ -322,6 +322,37 @@ def test_a_remove_under_advanced_play_keeps_its_play_next(fw, mcl, records):
     assert p.ask(b'y\nremove 1\n') == b'y ok\n' and p.paths() == [A, C3, D] and p.state()['upnext'] == '2,1'
 
 
+def named(p, i):
+    """The song queue index i names: None for none (-1), its number when no row is there."""
+    return None if i == -1 else p.paths()[i] if 0 <= i < len(p.paths()) else i
+
+
+@pytest.mark.parametrize('last, at, kept', [(3, 0, D), (3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3)],
+                         ids=['before the song playing', 'between', 'the last pick', 'the last pick, the last row',
+                              'after it'])
+def test_a_remove_keeps_stocks_last_pick_on_its_song(fw, mcl, records, last, at, kept):
+    """Two playing, stock's last pick (what its Shuffle's Previous plays) at last: a row out moves it down past the
+    row, so it still names its song; the last pick taken out is none (-1)."""
+    p = Player(fw, mcl, records, paths=(A, B, C3, D), pos=1)
+    mcl.lastpos = last
+    assert p.ask(b'x\nremove %d\n' % at) == b'x ok\n'
+    assert named(p, mcl.pos) == B and named(p, mcl.lastpos) == kept
+
+
+@pytest.mark.parametrize('left, at, back', [(3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3)],
+                         ids=['before the one previous left', 'the one previous left',
+                              'the one previous left, the last row', 'after it'])
+def test_a_remove_after_the_song_playing_keeps_next_going_back_to_the_one_previous_left(fw, mcl, records, left, at, back):
+    """Stock Shuffle's Previous from left to Two: Next goes back to left's song (playback_back) whichever row after
+    Two leaves the queue; with that song itself gone, Next draws as stock's does (-1)."""
+    p = Player(fw, mcl, records, paths=(A, B, C3, D), pos=left)
+    mcl.mode = 2
+    fw.mock('stock_prev_trampoline', lambda *_: setattr(mcl, 'pos', 1))
+    fw.fn('ringnav_prev', C.c_int)()
+    assert p.ask(b'x\nremove %d\n' % at) == b'x ok\n'
+    assert named(p, fw.fn('playback_back', C.c_int)()) == back
+
+
 def test_load_plays_the_list_from_its_index(fw, player):
     player.tmp.files[LIST] = b'/mnt/mmc/B/03 Three.flac\r\n\n/mnt/mmc/missing.flac\n/mnt/mmc/A/02 Two.flac\n/mnt/mmc/A/01 One.flac'
     assert player.ask(b'x\nload 2\n') == b'x ok\n'
