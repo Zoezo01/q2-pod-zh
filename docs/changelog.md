@@ -17,6 +17,7 @@
   - Power: **Boot to** lists every app on the card that takes over the Q2, by name, not only Rockbox, and the Q2 starts the one picked at power-on. Tap or Centre goes from **Q2 Pod** to each app, then back to **Q2 Pod**. A Boot to: Rockbox saved before still starts Rockbox 3.24 or later; with Rockbox 3.23 or earlier, the Q2 starts Q2 Pod until Rockbox is updated in the App Store.
   - Apps: a card app can name apps it needs: Q2 Pod starts them first and the App Store installs them with it.
   - Minimal: when a card is put in, the prompt shows **TF Card Inserted** above **Scan music?**. The two lines were drawn over each other.
+  - Advanced EQ: a preset imported from the card's `/EQ` folder uses **Auto** preamp, as other presets do, unless you pick a preamp from the list. The `Preamp:` line in its file is no longer used. A preset imported before keeps its preamp until you pick one.
 - **1.9.5**:
   - Ratings: artists take 0 to 5 hearts, as albums do. Hold Play/Pause on an artist in **Artists** and choose **Rate Artist**, or **Add to Favourites** for five; the artist's songs stay as they are. **Library → Ratings → Artists** lists the rated artists, most hearts first, and opens one. **Rated Artists** joins the **Shortcut** list in **Display → Appearance**, and `.ratings.tsv` on the card lists the rated artists too.
   - Display: **Show Sample Rate** is gone from the status bar; Now Playing's info pane shows the rate.
