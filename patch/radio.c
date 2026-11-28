@@ -835,8 +835,7 @@ const char *radio_hold(widget_t *top) {
 
 static int leave(const void *unused) {
     ui.leave = 0;
-    if (ui.edit) /* the search box emptied, so no search; its blur shuts the keyboard, then the box
-                  */
+    if (ui.edit) /* the box emptied, so no search; its blur shuts the keyboard and the box */
         widget_set_text_utf8(ui.edit, ""), widget_set_focused(ui.edit, 0);
     else if (ui.note)
         fetch_cancel(), show(ui.level);
