@@ -3200,7 +3200,7 @@ static struct {
 } qp __attribute__((section(".scratch")));
 
 static void set(widget_t *w, const char *s) {
-    if (tk_strcmp(widget_get_prop_str(w, "text", ""), s)) widget_set_text_utf8(w, s);
+    if (text_differs(w, s)) widget_set_text_utf8(w, s);
 }
 
 /* Classic's QR page: its layout, and a label in the info role's face for the text it holds now,
