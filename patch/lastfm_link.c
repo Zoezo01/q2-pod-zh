@@ -1,4 +1,5 @@
-/* Library's Link Last.fm. The phone approves the request token; the card keeps the session key. */
+/* System settings → Network's Link Last.fm. The phone approves the request token; the card keeps
+ * the session key. */
 #include "navigation.h"
 
 #define SCROBBLE_INI "/mnt/mmc/.scrobble.ini"
