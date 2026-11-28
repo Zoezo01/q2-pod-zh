@@ -1305,7 +1305,7 @@ def j(addr): return 0x08000000 | addr >> 2  # MIPS j
 def jal(addr): return 0x0c000000 | addr >> 2  # MIPS jal
 def check(condition, message):
     if not condition: raise ValueError(message)
-_T = TypeVar('_T')
+_T = TypeVar('_T')  # not PEP 695's need[T]: tools/ parses on Python 3.10 and 3.11, which can't read it
 def need(value: _T | None, message: str) -> _T:
     """value, or check's ValueError(message) where a search or lookup came back None."""
     if value is None: raise ValueError(message)
