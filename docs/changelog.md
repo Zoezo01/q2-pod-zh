@@ -5,6 +5,11 @@
   - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.
   - App Store: **Update All**, under **Check for Updates** while an app can be updated, updates every app and game that can be, one after another (#543). An app pressed while another installs waits its turn and shows **Waiting…**, where the App Store said **Wait for the one in progress**; press it again to take it out.
   - Minimal and Modern: Now Playing's **More** page, **View Queue**, **Go to Album** and **Update Library** reach the bottom of the screen, where an empty band cut off the last row. The rows of **More**, **Update Library** and **Lock Screen** sit in the middle of their highlight, not at its top (#545).
+  - Tidal: Download All makes each album's cover once, not once per song.
+  - Tidal: Download All opens one connection for a run's songs, not one per song.
+  - Cover art: Now Playing's cover search (⋯ menu) makes its Cover Art Archive lookups over one connection, not one per release.
+  - Long Songs: when every song's length is already known, opening it again no longer copies each song's path first.
+  - Ratings: sorting albums by hearts, and listing the rated albums, does less work on a big library.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
   - Library: **Songs**, **Albums**, **Artists**, **Genres**, Search and other long lists open faster on a big library, in the same order.
