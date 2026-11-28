@@ -29,7 +29,7 @@ NU_IDLE, NU_RUNNING, NU_DONE, NU_LATEST, NU_NET, NU_MISSING, NU_CARD, NU_CANCELL
 JOB_CHECK, JOB_INSTALL, JOB_REMOVE, JOB_ERASE = 1, 2, 3, 4
 ST_INSTALL, ST_UPDATE, ST_INSTALLED = range(3)
 STATES = ['Install', 'Update', 'Installed']
-ROW_CHECK = SH_MAX
+ROW_CHECK, ROW_ALL = SH_MAX, SH_MAX + 1
 STAGING = '/mnt/mmc/.q2/staging'
 JSON_PATH = b'/tmp/q2-shelf.json'
 SHELF = pathlib.Path(__file__).resolve().parents[1]/'shelf'
@@ -43,9 +43,10 @@ class App(C.Structure):
 
 class Sh(C.Structure):
     _fields_ = [('thread', C.c_ulong), *((n, C.c_int) for n in ('running', 'cancel', 'percent', 'stage', 'result', 'job', 'app', 'armed', 'rows', 'n')),
-                ('map', C.c_int * (SH_MAX + 1)), ('manual', C.c_int), ('need', C.c_uint), ('checked', C.c_ulonglong), ('next', App * SH_MAX),
-                ('page', C.c_void_p), ('row', C.c_void_p * (SH_MAX + 1)), ('tab', C.c_int), ('strip', C.c_void_p),
-                ('clicks', C.c_int), ('queue', C.c_int * 4), ('queued', C.c_int), ('chained', C.c_int), ('needer', C.c_char * 32)]
+                ('map', C.c_int * (SH_MAX + 2)), ('manual', C.c_int), ('need', C.c_uint), ('checked', C.c_ulonglong), ('next', App * SH_MAX),
+                ('page', C.c_void_p), ('row', C.c_void_p * (SH_MAX + 2)), ('tab', C.c_int), ('strip', C.c_void_p),
+                ('clicks', C.c_int), ('queue', C.c_int * 4), ('queued', C.c_int), ('chained', C.c_int), ('needer', C.c_char * 32),
+                ('wait', C.c_int * SH_MAX), ('waiting', C.c_int), ('updates', C.c_int)]
 
 
 class Nu(C.Structure):
@@ -1428,8 +1429,15 @@ def test_file_mode_is_its_type_bits(fw):
     assert mode(b'/f') == 0o100000 and mode(b'/missing') == 0
 
 
+def app_rows(sh):
+    """The rows' indexes as the tests count them: Check for Updates, then the apps', past Update All's while it
+    shows (ROW_ALL, between them)."""
+    return [r for r in range(sh.rows) if sh.map[r] != ROW_ALL]
+
+
 class Page:
-    """The Apps page: its rows' text and toasts, with no thread run. Row 0 is Check for Updates."""
+    """The Apps page: its rows' text and toasts, with no thread run. Row 0 is Check for Updates, the apps under it
+    (app_rows)."""
     def __init__(self, fw, *lines):
         self.fw, self.text, self.toasts, self.props = fw, {}, [], {}
         self.table = apps(fw, *lines)
@@ -1451,11 +1459,20 @@ class Page:
 
     def label(self, r):
         """Row r's state (app_store.c draws it at the row's end), or with none its second line."""
+        r = app_rows(self.sh)[r]
         state = self.props.get((self.sh.row[r], '_state'), -1) if r else -1
         return STATES[state] if state >= 0 else self.text[self.sh.row[r]]
 
     def click(self, r=1):
-        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(r, None)
+        rows = app_rows(self.sh)
+        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(rows[r] if r < len(rows) else r, None)
+
+    def all_label(self):
+        """Update All's second line, None with no such row."""
+        return next((self.text[self.sh.row[r]] for r in range(self.sh.rows) if self.sh.map[r] == ROW_ALL), None)
+
+    def click_all(self):
+        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(list(self.sh.map).index(ROW_ALL), None)
 
     def checked(self, *latest, manual=0, result=SH_OK):
         """A check that found these latest tags, one an app, ended: sh_wait's toasts."""
@@ -1504,7 +1521,7 @@ def test_an_installed_app_is_removed_on_a_second_press(fw):
 def test_a_press_on_the_running_install_cancels_it_until_it_moves(fw):
     p = Page(fw, b'me/foo', b'me/bar')
     p.click(1)
-    p.click(2)
+    p.click(0)  # Check for Updates waits for it
     assert p.toasts == ['Wait for the one in progress'] and p.sh.cancel == 0
     p.click(1)
     assert p.sh.cancel == 1 and p.label(1) == 'Cancelling…'
@@ -1599,6 +1616,16 @@ def test_no_toast_when_the_page_is_left_covered_or_the_check_stopped(fw):
     assert p.checked(manual=1) == []
 
 
+def test_an_app_pressed_while_another_installs_waits_and_a_second_press_takes_it_out(fw):
+    p = Page(fw, b'me/foo', b'me/bar', b'me/baz')
+    p.click(1)
+    p.click(2)
+    p.click(3)
+    assert p.toasts == [] and list(p.sh.wait)[:p.sh.waiting] == [1, 2] and p.label(2) == p.label(3) == 'Waiting…'
+    p.click(2)  # waiting no more
+    assert list(p.sh.wait)[:p.sh.waiting] == [2] and p.label(2) == 'Install' and p.sh.job == JOB_INSTALL
+
+
 def test_the_next_check_isnt_check_for_updates_unless_pressed_again(fw):
     p = Page(fw, b'me/foo')
     p.click(0)
@@ -1613,7 +1640,7 @@ def test_rockbox_themes_show_only_with_rockbox(fw):
     assert p.sh.rows == 2
     p.card.files[b'/mnt/mmc/.rockbox/rockbox'] = b''
     fw.fn('netupdate__sh_rows', None)()
-    assert p.sh.rows == 3
+    assert p.sh.rows == 4 and p.sh.map[1] == ROW_ALL  # Rockbox put there by hand offers Update: Update All shows too
 
 
 def test_a_press_while_checking_stops_the_check(fw):
@@ -2501,7 +2528,7 @@ def test_without_a_newer_release_the_row_keeps_its_name(fw):
 class Store:
     """The App Store opened for real on a Disk, on top while open: each row's detail, the toasts, the wait timer, the
     worker, the standby holds, the clocks (now_ms, boot_ms), the card's free bytes (statfs) and the card mounted (/proc/mounts,
-    card_mounted). Row 0 is Check for Updates, the list's apps under it."""
+    card_mounted). Row 0 is Check for Updates, the list's apps under it (app_rows)."""
     def __init__(self, fw, card, wifi=1, thread=0, free=1 << 30):
         self.fw, self.card, self.wifi, self.free, self.seconds, self.slept = fw, card, wifi, free, 5000, 0
         self.text, self.toasts, self.timers, self.workers, self.held, self.props = {}, [], [], [], [], {}
@@ -2549,23 +2576,31 @@ class Store:
         return self.wait()
 
     def click(self, r=1):
-        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(r, None)
+        rows = app_rows(self.sh)
+        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(rows[r] if r < len(rows) else r, None)
+
+    def click_all(self):
+        self.fw.fn('netupdate__sh_click', C.c_int, C.c_void_p, C.c_void_p)(list(self.sh.map).index(ROW_ALL), None)
 
     def check_label(self):
         return self.text.get(self.sh.row[0])
+
+    def all_label(self):
+        """Update All's second line, None with no such row."""
+        return next((self.text.get(self.sh.row[r]) for r in range(self.sh.rows) if self.sh.map[r] == ROW_ALL), None)
 
     def labels(self):
         """The open tab's apps' rows, under Check for Updates: each one's state (app_store.c draws it at the row's
         end), or with none its second line, saying what is happening to it."""
         assert self.sh.map[0] == ROW_CHECK
-        return [STATES[self.state(r)] if self.state(r) >= 0 else self.text.get(self.sh.row[r]) for r in range(1, self.sh.rows)]
+        return [STATES[self.state(r)] if self.state(r) >= 0 else self.text.get(self.sh.row[r]) for r in app_rows(self.sh)[1:]]
 
     def state(self, r):
         return self.props.get((self.sh.row[r], '_state'), -1)
 
     def details(self):
         """The open tab's apps' second lines."""
-        return [self.text.get(self.sh.row[r]) for r in range(1, self.sh.rows)]
+        return [self.text.get(self.sh.row[r]) for r in app_rows(self.sh)[1:]]
 
 
 def test_the_store_loads_its_list_then_not_again_for_ten_minutes(fw):
@@ -3360,6 +3395,23 @@ def test_a_tabs_badge_counts_its_own_updates(fw):
     card.files[b'/mnt/mmc/.foo/q2-foo'] = b''  # installed by hand: no tag, its row says Update
     fw.fn('netupdate__sh_rows', None)()
     assert (s.props[(88, '_b0')], s.props[(88, '_b1')]) == (1, 1)  # the count is the rows'
+
+
+def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\nme/q2-qux Qux\n[Games]\nyou/q2-bar Bar\n',
+                     b'/mnt/mmc/.q2/apps/foo.tag': b'1.0', b'/mnt/mmc/.q2/apps/bar.tag': b'1.0'})
+    store_net(fw)
+    s = Store(fw, card, wifi=0)
+    assert s.all_label() is None  # nothing to update: no row
+    table = fw.var('shelf_apps', App * SH_MAX)
+    table[0].latest = table[2].latest = b'2.0'
+    fw.fn('netupdate__sh_rows', None)()
+    assert s.all_label() == '2 updates' and s.labels() == ['Update', 'Install']  # Bar's is the Games tab's
+    s.wifi = 1
+    s.click_all()
+    assert s.sh.job == JOB_INSTALL and s.sh.app == 0 and list(s.sh.wait)[:s.sh.waiting] == [2]
+    s.click(2)  # Qux, pressed meanwhile, waits after Bar
+    assert list(s.sh.wait)[:s.sh.waiting] == [2, 1] and s.labels() == ['Checking…', 'Waiting…']
 
 
 def test_a_check_keeps_the_games_section_in_the_cards_list(fw):

@@ -1013,8 +1013,9 @@ class GitHub:
 
 
 class AppStore:
-    """Library's App Store page: Check for Updates, then a row per app in the list."""
-    CHECK = 'Check for Updates'
+    """Library's App Store page: Check for Updates, Update All while an app offers Update, then a row per app in the
+    list."""
+    CHECK, ALL = 'Check for Updates', 'Update All'
 
     def __init__(self, w):
         self.w = w
@@ -1034,10 +1035,14 @@ class AppStore:
         return out
 
     def rows(self):
-        """The open tab's apps' rows, under Check for Updates."""
+        """The open tab's apps' rows, under Check for Updates and Update All."""
         first, *apps = self.all_rows()
         assert first[0] == self.CHECK
-        return apps
+        return apps[1:] if apps and apps[0][0] == self.ALL else apps
+
+    def update_all(self):
+        """Update All's second line, None with no such row."""
+        return dict(self.all_rows()[1:2]).get(self.ALL)
 
     def detail(self, name):
         return dict(self.all_rows())[name]
@@ -1101,9 +1106,11 @@ def test_the_app_store_updates_an_app_stopping_it_first_and_keeping_what_it_save
     store = AppStore(w)
     w.ui.run(500)
     assert store.rows() == [('Foo', 'Update')] and w.ui.toasts == ['1 app can be updated']  # the opening check's count
+    assert store.update_all() == '1 update'
     store.press('Foo')
     w.ui.run(500)
     assert w.ui.toasts[1:] == ['Foo is ready in Streaming'] and store.rows() == [('Foo', 'Installed')]
+    assert store.update_all() is None
     card = w.card.tree()
     assert card['.foo/q2-foo'] == b'binary 2' and card['.foo/lib.so'] == b'new' and card['.foo/settings.cfg'] == b'volume=3'
     assert card['.q2/apps/foo.tag'] == b'1.1' and '.foo/lib.so' in card['.q2/apps/foo.files'].decode().split('\n')
@@ -1207,6 +1214,7 @@ def test_an_install_cut_off_midway_leaves_the_card_as_it_was(w):
 
 
 def test_a_second_press_cancels_an_install_and_another_app_waits(w):
+    """Bar, pressed while Foo downloads, waits its turn, and Foo cancelled, Bar installs after it."""
     w.ui.wifi = 3
     hub = GitHub(w, 'me/q2-foo Foo\nme/q2-bar Bar\n')
     hub.release('me/q2-bar', '1.0', {'.bar/q2-bar': 'b'})
@@ -1216,15 +1224,39 @@ def test_a_second_press_cancels_an_install_and_another_app_waits(w):
         if not seen:
             store.press('Bar')
             store.press('Foo')
-            seen.append(store.detail('Foo'))
+            seen.append((store.detail('Foo'), store.detail('Bar')))
     hub.release('me/q2-foo', '1.0', app_zip('x' * 40000), during=during)
     w.ui.run(500)
     store.press('Foo')
     w.ui.run(500)
-    assert seen == ['Cancelling…'] and w.ui.toasts == ['Wait for the one in progress', 'Download cancelled']
-    assert store.rows() == [('Foo', 'Install'), ('Bar', 'Install')]
-    assert set(w.card.tree()) == {'.q2/sources.list'} and STAGING not in w.card.dirs
-    assert not [u for u in w.net.asked if 'q2-bar.zip' in u]
+    assert seen == [('Cancelling…', 'Waiting…')] and w.ui.toasts == ['Download cancelled']
+    assert store.rows() == [('Foo', 'Install'), ('Bar', 'Checking…')]  # its turn
+    w.ui.run(500)
+    assert w.ui.toasts == ['Download cancelled', 'Bar is ready in Streaming']
+    assert store.rows() == [('Foo', 'Install'), ('Bar', 'Installed')]
+    assert '.foo/q2-foo' not in w.card.tree() and '.bar/q2-bar' in w.card.tree() and STAGING not in w.card.dirs
+    assert [u for u in w.net.asked if 'q2-bar.zip' in u]
+
+
+def test_update_all_updates_each_app_in_turn(w):
+    """Update All under Check for Updates: every app with an update, one after another, and the row gone after."""
+    w.ui.wifi = 3
+    installed(w, sources='me/q2-foo Foo\nme/q2-bar Bar\n')
+    for name, data in {'.bar/q2-bar': b'binary 1', '.q2/apps/bar.files': b'.bar/q2-bar\n', '.q2/apps/bar.tag': b'1.0'}.items():
+        w.card.put('/mnt/mmc/' + name, data, count=False)
+    hub = GitHub(w, 'me/q2-foo Foo\nme/q2-bar Bar\n')
+    hub.release('me/q2-foo', '1.1', app_zip('binary 2'))
+    hub.release('me/q2-bar', '1.1', {'.bar/q2-bar': 'binary 2'})
+    store = AppStore(w)
+    w.ui.run(500)
+    assert store.rows() == [('Foo', 'Update'), ('Bar', 'Update')] and store.update_all() == '2 updates'
+    store.press(AppStore.ALL)
+    assert store.rows() == [('Foo', 'Checking…'), ('Bar', 'Waiting…')]
+    w.ui.run(500)
+    assert w.ui.toasts[1:] == ['Foo is ready in Streaming'] and store.rows() == [('Foo', 'Installed'), ('Bar', 'Checking…')]
+    w.ui.run(500)
+    assert w.ui.toasts[1:] == ['Foo is ready in Streaming', 'Bar is ready in Streaming']
+    assert store.rows() == [('Foo', 'Installed'), ('Bar', 'Installed')] and store.update_all() is None
 
 
 # An installed card app from Streaming: its page over Q2SPOT/1, and the library update its sync asks for
@@ -1557,6 +1589,7 @@ def test_updating_spotify_in_the_app_store_stops_librespot_keeps_its_login_and_s
     store = AppStore(w)
     w.ui.run(500)
     assert store.rows() == [('Spotify', 'Update')] and w.ui.toasts == ['1 app can be updated']  # the opening check's count
+    assert store.update_all() == '1 update'
     store.press('Spotify')
     assert sp.lib.kills == 1 and not sp.lib.listening()  # stopped on the UI thread as the job starts
     w.ui.run(500)

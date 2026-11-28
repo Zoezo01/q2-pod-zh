@@ -851,6 +851,15 @@ def test_card_apps_with_a_network_row_follow_stocks_network_rows(fw):
     assert 'Alpha' not in titles(Settings(fw, ui).view)
 
 
+def test_link_last_fm_follows_stocks_network_rows_while_the_api_pair_is_there(fw):
+    ui = Ui(fw)
+    Config(fw, API_KEY='key', API_SECRET='secret')  # .scrobble.ini's [LASTFM]
+    page = Network(fw, ui)
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    link = C.cast(fw.lib.lastfm_link, C.c_void_p).value
+    assert [fn for w, evt, fn, ctx in ui.handlers if w == button_of(page.view, 'Link Last.fm').addr] == [link]
+
+
 def test_network_without_card_apps_is_stocks(fw):
     ui = Ui(fw)
     Config(fw)

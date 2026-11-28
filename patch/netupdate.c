@@ -1094,7 +1094,7 @@ static void sh_text(int r) {
     else if (i == ROW_CHECK)
         snprintf(s, sizeof s, min < 60 ? tr("Checked %u min ago") : tr("Checked %u h ago"),
                  min < 60 ? min : min / 60);
-    else if (i == ROW_ALL)
+    else if (!app) /* Update All */
         snprintf(s, sizeof s, sh.updates == 1 ? tr("%d update") : tr("%d updates"), sh.updates);
     else if (busy && sh.cancel)
         t = tr("Cancelling…");
@@ -1153,7 +1153,7 @@ static int needs_missing(int i, int *out) {
 }
 
 /* The next app waiting (sh.wait), unless a job runs: the first that still offers Install or
- * Update. One that fails to start takes the rest with it. */
+ * Update, its row saying so at once. One that fails to start takes the rest with it. */
 static void sh_next(void) {
     while (sh.waiting > 0 && !sh.job) {
         int i = sh.wait[0];
@@ -1161,6 +1161,7 @@ static void sh_next(void) {
         if (!sh_shown(i) || sh_state(i) == ST_INSTALLED) continue; /* installed by now */
         sh_start(JOB_INSTALL, i);
         if (!sh.job) sh.waiting = 0;
+        sh_refresh();
     }
 }
 
@@ -1302,8 +1303,9 @@ static int sh_click(void *ctx, event_t *event) {
         if (sh.stage < 3) sh.cancel = 1, sh.queued = 0; /* not once moving */
     } else if (k >= 0) {                                /* waiting no more */
         memmove(sh.wait + k, sh.wait + k + 1, (--sh.waiting - k) * sizeof *sh.wait);
-    } else if (sh.job && i == ROW_ALL) {
-        sh_all();
+    } else if (!app && i != ROW_CHECK) {
+        /* Update All: after the job running, else once Wi-Fi's link is up */
+        if (sh.job || need_link(sh_held, (void *)(long)i)) sh_all();
     } else if (sh.job && app && sh.app != i && sh_state(i) != ST_INSTALLED) {
         sh.wait[sh.waiting++] = i; /* its turn when the jobs before it end */
     } else if (sh.job) {
@@ -1319,8 +1321,6 @@ static int sh_click(void *ctx, event_t *event) {
         sh_told(1, 0);
     else if (i == ROW_CHECK)
         sh_start(JOB_CHECK, 0), sh.manual = 1;
-    else if (i == ROW_ALL)
-        sh_all();
     else if (is(i, "themes") && !rockbox_available())
         toast(tr("Install Rockbox first"));
     else
