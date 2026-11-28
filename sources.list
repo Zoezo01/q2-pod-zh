@@ -6,6 +6,7 @@
 # Firmware 1.9.0 and older reads only the first 32 entries, with a user's own lines after them.
 DiamondBond/q2-rockbox Rockbox
 DiamondBond/q2-rockbox-themes Rockbox Themes
+DiamondBond/q2-rockwheel RockWheel
 DiamondBond/q2-librespot Spotify
 group-a-study/q2-deezer Deezer
 group-a-study/q2-soulseek Soulseek
