@@ -6,6 +6,8 @@
 Reads [LASTFM]'s API_KEY and API_SECRET and opens Last.fm in your browser. Approve access for the account you
 scrobble to, then press Enter here. The helper saves SESSION_KEY and removes any PASSWORD lines from [LASTFM].
 Run it again to link a different account or replace a revoked key.
+The Q2's own System settings → Network → Link Last.fm (patch/lastfm_link.c) does the same; this stays for a Q2
+that can't get on Wi-Fi, or a phone that can't scan its code.
 
 The key lets whoever holds the card scrobble to the account, but not sign in to last.fm or change the account. It
 doesn't expire; Last.fm's Settings > Applications withdraws it. Neither the password nor the key is shown, and the
