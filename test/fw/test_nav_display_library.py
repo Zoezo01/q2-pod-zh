@@ -2683,7 +2683,27 @@ def test_albums_cover_tasks_take_the_split_keys_and_find_their_art_again(fw, rec
         lib.task_blocks[i][0] = b'\1'
     covers(lib.show)  # the same keys again: the art found stays
     assert [lib.task(i)[1][0] for i in range(4)] == [b'\1'] * 4
-    assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 2  # under aclist_mutex
+    assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 3  # under aclist_mutex
+
+
+def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
+    """Albums back on top (ringnav_albumcovers) over the cover tasks its list made, library_gen as it was: they stay, ready
+    flags and all, so the covers made show at once. A step of library_gen (a scan, Refresh Cover Flow, which empties
+    .sldp) or another list's tasks build them again (stock's albumcoverinfo_init, its flags clear)."""
+    lib = Library(fw)
+    lib.d[lib.show][:] = albums(records)
+    built = []
+    fw.mock('albumcoverinfo_init', lambda *_: built.append(1) or 9)
+    covers, gen = fw.fn('ringnav_albumcovers', C.c_int, C.c_void_p), fw.var('library_gen', C.c_uint)
+    lib.tasks(*SPLIT_KEYS)  # as this list's last build left them, both covers made
+    gen.value += 2
+    assert covers(lib.show) == 9 and len(built) == 1
+    assert covers(lib.show) == 0 and len(built) == 1
+    assert [lib.task(i) for i in range(4)] == [(k, (b'\1', b'\1')) for k in SPLIT_KEYS]
+    gen.value += 2
+    assert covers(lib.show) == 9 and len(built) == 2
+    lib.tasks(b'Blue', b'Court and Spark', *SPLIT_KEYS[2:])
+    assert covers(lib.show) == 9 and len(built) == 3
 
 
 @pytest.mark.parametrize('row, big, key, marked', [(2, 0, b'Greatest Hits\x1fQueen', (1, 0)), (2, 1, b'Greatest Hits\x1fQueen', (0, 1)),

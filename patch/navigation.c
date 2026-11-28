@@ -7344,8 +7344,36 @@ static int rename_covers(void *list, const char *(*key)(char *, void *, unsigned
 static const char *split_key(char *buf, void *list, unsigned i) {
     return art_key(buf, list, i) == buf ? buf : 0;
 }
-/* The Albums page's albumcoverinfo_init calls. */
-int ringnav_albumcovers(void *list) { return rename_covers(list, split_key); }
+/* Whether the cover list already holds list's tasks as rename_covers would name them: a task a
+ * row, its name the row's key, else its album. A ready flag says its name's cache file is made,
+ * and a key is one album's (art_key), so such a list's flags hold for list. */
+static int covers_hold(void *list, const char *(*key)(char *, void *, unsigned)) {
+    void *covers = P(pdeq_albumcoverlist, 0);
+    unsigned n = deque_size(list);
+    char buf[256];
+    pthread_mutex_lock((void *)aclist_mutex);
+    int same = n && deque_size(covers) == n;
+    for (unsigned i = 0; same && i < n; ++i) {
+        const char *k = key(buf, list, i) ?: P(deque_at(list, i), REC_ALBUM);
+        const char *name = P(deque_at(covers, i), 4);
+        same = k && name ? !strcmp(k, name) : k == name;
+    }
+    pthread_mutex_unlock((void *)aclist_mutex);
+    return same;
+}
+/* The Albums page's albumcoverinfo_init calls: at its init, and each time it comes back on top
+ * (0x4a5b88), when an album's songs, Now Playing or a menu leave its cover list as it was. The
+ * same list, with library_gen as it was then (Refresh Cover Flow, which empties .sldp, and a scan
+ * step it), keeps its ready flags, so the rows show the covers made at once rather than the
+ * placeholder until the worker marks each again; the cover tasks that follow skip rows marked.
+ * ponytail: a cover file removed otherwise (over USB, with no scan) stays marked, its row on the
+ * placeholder until another page's list replaces the cover tasks; a stat per row would see it. */
+static unsigned covers_gen __attribute__((section(".scratch")));
+int ringnav_albumcovers(void *list) {
+    if (covers_gen == library_gen && covers_hold(list, split_key)) return 0;
+    covers_gen = library_gen;
+    return rename_covers(list, split_key);
+}
 
 /* A job can finish after navigation rebuilt the list: its row number now belongs to another
  * album. Compare the key copied by the worker before setting either cover-ready flag. */

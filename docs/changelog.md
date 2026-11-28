@@ -13,6 +13,7 @@
   - Ratings: sorting albums by hearts, and listing the rated albums, does less work on a big library.
   - Artists: with **Artist View** set to **List**, going back from an artist's albums shows the list you came from, such as Search, at once. Its two halves slid back together from the sides, as when you leave Cover Flow.
   - Library: opening an album from **Albums** in List view no longer restarts the Q2 now and then. It began in 1.9.5.
+  - Library: going back to **Albums** keeps the covers on show, where they went blank and loaded again each time.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
   - Library: **Songs**, **Albums**, **Artists**, **Genres**, Search and other long lists open faster on a big library, in the same order.
