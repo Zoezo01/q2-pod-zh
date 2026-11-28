@@ -1,6 +1,7 @@
 /* Card apps: programs that run from the card beside Q2 Pod, installed by Library's
  * App Store from their own GitHub releases (netupdate.c) or unzipped to the card by hand, as
- * Spotify's librespot is. Q2 Pod knows none of them by name: each is a card folder .<id> holding
+ * Spotify's librespot is. Q2 Pod knows none of them by name, except its own builds in
+ * netupdate.c's special[]: each is a card folder .<id> holding
  *   q2app    its manifest, key=value lines: name (its Streaming row's), search (the search box's
  *            hint), qr (1: its row turns it on and shows its QR code once it answers), scrobble
  *            (0: its songs stay out of the scrobble log, addon_scrobbles), stop (0: its page has no
