@@ -1,18 +1,18 @@
-"""tools/flac.py: the words the FLAC fast paths patch."""
+"""tools/peq.py flac_words: the words the FLAC fast paths patch."""
 import build
-import flac
+import peq
 
 SYMBOLS = {'flac_sync_check': 0x00b01234, 'flac_lpc32': 0x00b12340, 'flac_lpc64': 0x00b22340,
            'flac_output_s16i': 0x00b30000, 'flac_output_s32i': 0x00b40000,
            'flac_output_s16p': 0x00b50000, 'flac_output_s32p': 0x00b60000}
 
 
-def test_patch_words_none():
-    assert flac.patch_words(False, {}) == ()
+def test_flac_words_none():
+    assert peq.flac_words(False, {}) == ()
 
 
-def test_patch_words_all_in_order():
-    words = flac.patch_words(True, SYMBOLS)
+def test_flac_words_all_in_order():
+    words = peq.flac_words(True, SYMBOLS)
     assert words[:5] == tuple(
         (site, 0x0c10adc4, build.jal(0xb01234)) for site in (0x5b69c4, 0x5b6a78, 0x5b6c60, 0x5b6cc0, 0x5b6d30))
     assert words[5:9] == (

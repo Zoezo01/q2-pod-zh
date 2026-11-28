@@ -33,7 +33,7 @@ The build replaces the stock equalizer page with a 30-band PEQ editor (bands, sh
 
 ### FLAC fast paths
 
-On by default: all three (sync, LPC and output, `tools/flac.py`). `--stock-flac` builds the stock decoder paths instead. Each is checked against the pinned V1.36 player.
+On by default: all three (sync, LPC and output, `flac_words` in `tools/peq.py`). `--stock-flac` builds the stock decoder paths instead. Each is checked against the pinned V1.36 player.
 
 ### Versioning
 

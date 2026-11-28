@@ -868,12 +868,12 @@ def test_judge_refuses_what_is_no_address(views):
 def test_about():
     A = lambda rel: tuple(rebase.about(rel).values())
     assert A('tools/build.py') == ('demo', True, False) and A('tools/ipod.py') == ('demo', True, False) and A('patch/ipod.json') == ('demo', True, False)
-    assert A('tools/peq.py') == ('hciplayer', True, False) and A('tools/flac.py') == ('hciplayer', True, False)
+    assert A('tools/peq.py') == ('hciplayer', True, False)
     assert A('patch/peq_player.c') == ('hciplayer', False, False) and A('patch/flac_frame.c') == ('hciplayer', False, False)
     assert A('patch/mp3_gapless.c') == ('hciplayer', False, False) and A('patch/lavf_gapless.c') == ('hciplayer', False, False)
     assert A('tools/bt_resample.S') == ('bluealsa', False, False) and A('patch/navigation.c') == ('demo', False, False)
     assert A('docs/internals.md') == (None, False, True) and A('test/patch.py') == (None, False, False) and A('tools/buildx.py') == (None, False, False)
-    assert A('xtools/build.py') == (None, False, False) and A('tools/flacs.py') == (None, False, False) and A('patch/flac_.c') == ('demo', False, False)
+    assert A('xtools/build.py') == (None, False, False) and A('tools/peqs.py') == (None, False, False) and A('patch/flac_.c') == ('demo', False, False)
     assert list(rebase.about('x')) == ['home', 'table', 'prose']
 
 
