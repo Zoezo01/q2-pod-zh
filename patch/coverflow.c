@@ -668,7 +668,7 @@ static void *worker(void *unused) {
  * (unless its cover is there: a death between the rename and the next note) until Refresh Cover
  * Flow. A clean end mid-build removes the note (coverflow_clean_end), as a power-off is no album's
  * fault. The note is synced in place, a sync per album, and not through a rename, whose directory
- * write a reset could lose: a tester's log (2026-11-09) showed the restart it must outlive is the
+ * write a reset could lose: the restart it must outlive is the
  * watchdog's, demo still alive and nothing flushed, with no "last art" line, so the note carries
  * the track and the strike appends it to the card's q2-crash.log, that restart's own by now (the
  * boot hook moved it there). A torn note reads short and strikes nothing, or names part of a path.
