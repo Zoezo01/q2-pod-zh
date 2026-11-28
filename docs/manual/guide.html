@@ -217,6 +217,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#display">Display</a><span class="n">{{p:display}}</span></li>
     <li><a class="t" href="#cfset">Cover Flow settings</a><span class="n">{{p:cfset}}</span></li>
     <li><a class="t" href="#power">Power and battery</a><span class="n">{{p:power}}</span></li>
+    <li><a class="t" href="#powerset">Power settings</a><span class="n">{{p:powerset}}</span></li>
     <li><a class="t" href="#libset">Library &amp; Folders</a><span class="n">{{p:libset}}</span></li>
 
     <li><a class="t" href="#lock">Lock Screen</a><span class="n">{{p:lock}}</span></li>
@@ -291,7 +292,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="centre">Sleep, shutdown and restart</h2>
-  <div class="note"><p><span class="label">Sleep and shutdown:</span> In sleep, the screen is off and the music continues. Shutdown stops the Q2. With <b>Standby Limit</b>, a Q2 in sleep can shut down after a time (<a href="#power">Power and battery</a>).</p></div>
+  <div class="note"><p><span class="label">Sleep and shutdown:</span> In sleep, the screen is off and the music continues. Shutdown stops the Q2. With <b>Standby Limit</b>, a Q2 in sleep can shut down after a time (<a href="#powerset">Power settings</a>).</p></div>
   <p class="task">If the Q2 does not start, or the screen stays black and no button operates:</p>
   <ol class="steps">
     <li>Connect the Q2 to the charger.</li>
@@ -1167,7 +1168,11 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Auto-shutdown (Power → Standby)</td><td>After 1, 3, 5 or 10 minutes without playback, the Q2 shuts down. When you set this on, Auto-standby goes off, and the opposite.</td></tr>
     </tbody>
   </table>
-  <p>Also in <b>System settings → Power</b>:</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="powerset">Power settings</h2>
+  <p>In <b>System settings → Power</b>:</p>
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
