@@ -611,7 +611,7 @@ static void crash_log(const char *head, const char *track) {
 }
 
 /* One album's art, written to .tmp and renamed. An empty file marks "no art", so the placeholder
- * shows and the album is not retried until Refresh Coverflow; a run ffmpeg did not finish leaves
+ * shows and the album is not retried until Refresh Cover Flow; a run ffmpeg did not finish leaves
  * none, and with Log Failed Artwork on, its track in q2-crash.log, at every open.
  * ponytail: an album whose ffmpeg is killed every time costs one kill per open; ff_kills is any
  * thread's, so the log can name an album whose picture was fine (a per-run flag from ff_thumb if
@@ -3277,7 +3277,7 @@ static void cf_cold(unsigned t0) {
 
 /* On open: the albums, then art for the ones with no cache file (PictureFlow's first-launch build;
  * later opens resume). The albums are queried again only after the library changed (or Refresh
- * Coverflow): stock's sort converts both names to pinyin on every comparison. */
+ * Cover Flow): stock's sort converts both names to pinyin on every comparison. */
 static void load_albums(unsigned t0);
 static void load(void) {
     unsigned t0 = time_now_ms();
@@ -3914,7 +3914,7 @@ static int play_all(const void *unused) {
     return 0;
 }
 
-/* Display settings' Refresh Coverflow (navigation.c): the art cache emptied and the albums queried
+/* Display settings' Refresh Cover Flow (navigation.c): the art cache emptied and the albums queried
  * again, both at Coverflow's next open (a page open under Settings keeps what it shows). Stock's
  * Library covers (.sldp, made once per album name, which only a settings reset clears) go too,
  * and AWTK's cached bitmaps with them, as the cover thread writes them again at the same names as

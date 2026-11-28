@@ -192,7 +192,7 @@ void ld_ask(const int *want, int k) {
 }
 
 /* Request s's copy into pool slot i (album a): asked for again unless it is still this album's,
- * read since the last Refresh Coverflow; then spread there, or its own art decoded when it has
+ * read since the last Refresh Cover Flow; then spread there, or its own art decoded when it has
  * none whole. */
 void ld_take(int s, int i, int a) {
     unsigned *buf = fx_buf(i);
