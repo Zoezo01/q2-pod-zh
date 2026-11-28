@@ -874,6 +874,13 @@ for _ in range(20): m.call()
 assert m.selected(w)==20
 m.page_list(3,name='albuminfo_page'); m.nodes[m.top]['anim_hint']='htranslate'; m.albums=12; cards=len(m.rounded); m.paint(w,gap=0)
 assert m.selected(w)==20 and len(m.rounded)>cards and m.rounded[-1]['rect'][0]==14+118*2+ti,m.rounded[cards:]; passed()
+# Albums' list form binds no row past the showlist's end (ALBUM_ROW_BOUND): stock's on_load_data (0x4a5658) bound the row
+# at the list's size too, which read past an album's songs while they held the showlist (the reported crash).
+def album_row_bound():
+    k=QueueMachine(page='album_page',rows=10); k.word(syms['album_modetype'],0); r=k.node('table_row')
+    def bind(i): k.calls=[]; k.call(address=0x4a5658,args=(0,i,r,0),gap=0); return [c[0] for c in k.calls]
+    assert bind(9)==['deque_size','widget_lookup'] and bind(10)==bind(11)==['deque_size']
+album_row_bound(); passed()
 # A list that loads more at its end (stock's Tidal lists whose scroll-end handler fetches the next page) keeps hard ends;
 # one-row lists never wrap.
 for name in ('tidal_viewall_page','tidal_search_dialog'):

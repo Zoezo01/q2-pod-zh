@@ -739,6 +739,11 @@ COVER_PUSH = ((0x4f79c4, 0x4f79b8), (0x4f7b6c, 0x4f7b64))  # the jalr, the lw t9
 CLASS_ICON = 0x4b37e4
 # Album grids' and Songs' scroll start no longer pauses the cover worker (sw $3,0($2) -> nop); see docs/internals.md.
 COVER_PAUSE = ((0x4ace50, 0xac430000, 0), (0x4a3930, 0xac430000, 0), (0x4a9c20, 0xac430000, 0))
+# Albums' list form binds a row only while its index is under the showlist's size, as the grid form does: stock's
+# on_load_data (0x4a5658) bound one past the end (sltu $2,size,index; beqz). See docs/internals.md#albums-row-bound.
+# ponytail: stock's other table binds with that bound are left; no list of its own is swapped in under them.
+ALBUM_ROW_BOUND = ((0x4a56a8, 0x0050102b, 0x0202102b),   # sltu $2,$2,$16 -> sltu $2,$16,$2
+                   (0x4a56ac, 0x10400009, 0x14400009))   # beqz $2,bind -> bnez $2,bind
 # The playlist, album and favourite-tracks threads' done store (sb $3,0($2) -> nop): their hooks
 # (tidal.c tidal_pages) run them once per page and set the page's flag after the last.
 TIDAL_PAGE_DONE = ((0x48c31c, 0xa0430000, 0), (0x48c4ac, 0xa0430000, 0), (0x4891d4, 0xa0430000, 0))
@@ -2409,6 +2414,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                jal(ps['ringnav_class_icon']), 'Artists rows without the head picture')
     for entry in COVER_PAUSE:
         patch_word(patched, *entry, 'album grids never pause the cover worker')
+    for entry in ALBUM_ROW_BOUND:
+        patch_word(patched, *entry, "Albums' list binds no row past the showlist's end")
     for entry in TIDAL_PAGE_DONE:
         patch_word(patched, *entry, 'Tidal lists load every page')
     patch_word(patched, *TIDAL_NO_URL, 'the Tidal URL thread answers without a URL too')
