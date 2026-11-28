@@ -3805,12 +3805,11 @@ m.word(payload_syms['wheel_held'],1); m.word(m.lrc+O['SCROLL_Y'],30); loop(m); m
 assert settle(m)[-1]==30; passed()  # not the wheel's doing: no snap
 # Another window, the screen off, a finger down or no lyrics hand the wheel back to the ticks,
 # dropping travel from before; on the page again the wheel is the lyrics' once more.
-def other(m): m.top=m.node('window','home_page')
 def back(m): m.top=m.win
 def dark(m,on=0): m.byte(syms['g_backlight_status'],on)
 def touch(m,on=1): m.pressed=on
 def no_lyrics(m,on=0): m.lyric_size=9 if on else 0
-for off,on in ((other,back),(dark,lambda m: dark(m,1)),(touch,lambda m: touch(m,0)),(no_lyrics,lambda m: no_lyrics(m,1))):
+for off,on in ((to_other,back),(dark,lambda m: dark(m,1)),(touch,lambda m: touch(m,0)),(no_lyrics,lambda m: no_lyrics(m,1))):
     m=lyric_page(); loop(m); assert raw(m)==1
     off(m); loop(m,-28); settle(m); assert raw(m)==0 and y(m)==0,off
     m.word(payload_syms['wheel_travel'],-99&0xffffffff); on(m); loop(m); assert raw(m)==1 and settle(m)[-1]==0,off
