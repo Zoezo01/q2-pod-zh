@@ -1050,6 +1050,23 @@ def test_download_all_thumbnails_an_album_s_cover_once_until_it_changes(fw, queu
     assert covers == [cover.encode(), cover.encode()] and card.listing()[-1] == '33-0 Artist - Song.flac'
 
 
+def test_download_all_s_songs_share_one_libcurl_handle_until_the_run_ends(fw, queue, mcl):
+    card, cdn = Card(fw), Cdn(fw, {URL: b'fLaC-1', NEXT: b'fLaC-2'})
+    a = All(fw, queue, mcl, card, ['11', '22'])
+    a.row(press=1)
+    a.poll()
+    assert a.answer(URL, '11') == 1
+    a.t.run()  # each song's download is a thread of its own, the run's handle serves both
+    a.poll()
+    assert a.answer(NEXT, '22') == 1
+    a.t.run()
+    assert len(a.t.threads) == 2
+    assert len(fw.calls('fw_curl_easy_init')) == 1 and fw.calls('fw_curl_easy_cleanup') == []
+    assert card.listing() == ['11-0.flac', '22-0.flac'] and cdn.fetched == [URL, NEXT]
+    a.poll()  # the run's end: nothing else keeps the handle
+    assert len(fw.calls('fw_curl_easy_cleanup')) == 1 and a.busy() == 0
+
+
 def test_download_all_passes_the_songs_already_on_the_card_at_the_streaming_quality(fw, queue, mcl):
     card = Card(fw, {cached('11-3 A - One.flac'): b'', cached('22-3.m4a'): b'', cached('33-3 C.flac.tmp'): b'', cached('33-1 C.flac'): b''})
     a = All(fw, queue, mcl, card, ['11', '22', '33'], level=5)  # HiRes and above is asked for as 3, as stock's thread does
