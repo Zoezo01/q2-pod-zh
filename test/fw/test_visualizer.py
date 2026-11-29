@@ -1209,7 +1209,7 @@ def test_the_pulsar_hides_a_line_behind_one_in_front(fw):
 
 
 def pulsar_lines(fw, rows=(), width=375):
-    """The Pulsar drawn over the newest ridge rows (rows[0] the newest), the rest flat: each stroke's colour and its
+    """The Pulsar drawn over the newest ridge rows (rows[0] the newest), the rest flat: each stroke's state and its
     sub-paths as their points, as drawn."""
     now = Now(fw, width=width, style='4')
     paint(fw, now.win, Canvas(fw))  # the first paint starts the timer, from rest
@@ -1219,7 +1219,7 @@ def pulsar_lines(fw, rows=(), width=375):
             now.v.ridge[-r % ROWS][b] = x
     pen = Pen(fw)
     paint(fw, now.win, Canvas(fw))
-    return [(state['stroke_color'], [[a[:2] for _, a in sub] for sub in path])
+    return [(state, [[a[:2] for _, a in sub] for sub in path])
             for kind, path, state in pen.marks() if kind == 'stroke']
 
 
@@ -1254,21 +1254,8 @@ def test_the_pulsar_s_lines_further_back_are_flatter_and_darker(fw):
     front, behind = strokes[0][1][0], strokes[0][1][1]  # the newest, then the left part of the one behind it
     rise = [max(y for _, y in line) - min(y for _, y in line) for line in (front, behind)]
     assert 0 < rise[1] < rise[0] - 2
-    colours = [c for c, _ in strokes]
+    colours = [s['stroke_color'] for s, _ in strokes]
     assert len(colours) == ROWS // 4 and all(lighter(a, b) for a, b in zip(colours, colours[1:]))
-
-
-def pulsar_marks(fw, rows=(), width=375):
-    """pulsar_lines' frame as Pen.marks() gives it: each stroke with the state it drew in."""
-    now = Now(fw, width=width, style='4')
-    paint(fw, now.win, Canvas(fw))
-    now.v.row = 0
-    for r, levels in enumerate(rows):
-        for b, x in enumerate(levels):
-            now.v.ridge[-r % ROWS][b] = x
-    pen = Pen(fw)
-    paint(fw, now.win, Canvas(fw))
-    return [(state, [[a[:2] for _, a in sub] for sub in path]) for kind, path, state in pen.marks() if kind == 'stroke']
 
 
 @pytest.mark.parametrize('rows', [[], [[1.0] * HALO] * ROWS], ids=['at rest', 'at full'])
@@ -1276,7 +1263,7 @@ def test_the_pulsar_stays_on_its_page_in_strokes_that_show(fw, rows):
     """docs/ipod.md: drawn within the 375x186 page, 16-pixel side margins. At rest and at full, each of the Pulsar's
     strokes (four lines a shade) has a colour that shows and a width, and every point stays on the page. A pixel more
     of rise or rest height takes a line off it, so a re-tuning that needs more room fails here first."""
-    marks = pulsar_marks(fw, rows)
+    marks = pulsar_lines(fw, rows)
     assert len(marks) == ROWS // 4
     for state, subs in marks:
         assert state['stroke_color'] >> 24 and state.get('line_width', 0) > 0
@@ -1556,11 +1543,10 @@ def test_the_mids_lift_a_mound_of_their_own(fw, spin):
 
 
 def contour_frame(fw, width=375, kick=0.0, **fields):
-    """A contour frame: its strokes (contour_marks), and what it worked out for them, each ridgeline's heights and
-    shades, as many points as the page is wide."""
+    """A contour frame: its strokes (contour_marks), and what it worked out for them, each ridgeline's heights, as many points as the page is wide."""
     marks = contour_marks(fw, width=width, kick=kick, **fields)
     n = (width - 2 * MARGIN - 1) // CONTOUR_STEP + 2
-    return marks, [list(line)[:n] for line in cz(fw).ridge], [list(line)[:n] for line in cz(fw).shade]
+    return marks, [list(line)[:n] for line in cz(fw).ridge]
 
 
 def flat(points):
@@ -1571,7 +1557,7 @@ def flat(points):
 def test_each_ridgeline_is_drawn_whole_once(fw, width):
     """The frame the contour works out is the frame it draws: every ridgeline's every step, point to point every
     CONTOUR_STEP px and to the page's right edge, is drawn once, and nothing else."""
-    marks, ridge, _ = contour_frame(fw, width=width, kick=1.0, level=[0.6] * HALO, bass=0.7)
+    marks, ridge = contour_frame(fw, width=width, kick=1.0, level=[0.6] * HALO, bass=0.7)
     n = len(ridge[0])
     xs = [MARGIN + i * CONTOUR_STEP for i in range(n - 1)] + [width - MARGIN]
     drawn = sorted(seg for _, _, segs in marks for seg in segs)
@@ -1610,7 +1596,7 @@ def test_the_mids_stir_the_ripples_far_from_their_mound(fw):
 def test_a_mound_is_high_in_one_place_and_falls_away_to_the_page_s_edges(fw, loud):
     """The bass's mound and the mids' each rise over 25 px in one place and fall away from it: the first and the last
     ridgeline, far up and down the page, and the tallest ridgeline's two ends, far across it, rise under three quarters
-    of the peak (measured: under half)."""
+    of the peak."""
     still, lifted = contour_frame(fw)[1], contour_frame(fw, **loud)[1]
     rise = [[a - b for a, b in zip(p, q)] for p, q in zip(still, lifted)]
     peak = max(max(line) for line in rise)

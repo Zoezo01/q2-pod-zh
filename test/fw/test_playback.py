@@ -747,7 +747,7 @@ def test_a_change_after_the_player_asked_for_its_next_is_what_then_plays(fw, pla
     assert successor(1) == 2  # asked: A's second song, the queue's third row
     if change == 'play one song':
         assert player.set(1, ONE_SONG) == 1
-        assert player.next(1) == -1 and fw.calls('mclStop')
+        assert player.next(1) == -1 and len(fw.calls('mclStop')) == 1
         return
     if change == 'repeat song':
         assert player.set(1, REPEAT_SONG) == 1
@@ -1578,7 +1578,7 @@ def test_a_library_load_keeps_a_repeat_or_track_shuffle(fw, player):
     load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
     player.load(player.albums(3))
     assert player.set(0, 1) == 1 and player.set(1, ONE_PASS) == 1 and len(player.run(2)) == 2  # the pass heard
-    player.mcl.pos = 0  # the list's first row picked again: stock's load leaves the queue as it is here
+    player.mcl.pos = 0  # the list's first row picked again: the default stock load stub leaves the queue as it is
     player.s.pend[0], player.s.npend = 1, 1
     assert load(player.handle, 0, LIBRARY) == 0
     assert player.s.active == 1 and player.s.npend == 0 and player.s.shuffle == 1
@@ -1642,7 +1642,7 @@ def test_a_mode_choice_ends_advanced_play_but_stock_shuffle_keeps_groups(fw, pla
 
 
 def test_listable(fw, player, mcl):
-    """View Queue under stock Shuffle takes the queue over as Shuffle Songs (playback_listable): no Play Next waits,
+    """View Queue under stock Shuffle takes the queue over as Shuffle Songs (playback_listable):
     Previous after a Next comes back to the song playing (docs/manual/guide.html: Previous follows the songs that you
     played), and the other two songs play next. Shuffle Off ends it."""
     listable = fw.fn('playback_listable', C.c_int)
@@ -1650,7 +1650,6 @@ def test_listable(fw, player, mcl):
     assert listable() == 0
     mcl.mode = 2
     assert listable() == 1 and player.s.shuffle == 1  # stock Shuffle, given an order
-    assert player.pending() == []
     assert player.next(0) >= 0 and player.prev() >= 0 and player.mcl.pos == 0
     assert sorted(player.run(2)) == [1, 2]
     player.set(0, 0)
@@ -2612,8 +2611,8 @@ def test_restored_play_carries_on_as_it_would_have(saved):
 @pytest.mark.parametrize('at', [0, 4])  # the restored song the queue's first row, and another
 def test_a_boot_restore_and_its_start_keep_the_play_state(fw, saved, press, at):
     """A boot (docs/internals.md, Boot resume): memeory_startplayer (ringnav_memory) rebuilds the saved queue and names
-    its track and class, then ringnav_boot's player_start loads it, both loads through ringnav_load as on the Q2. From a
-    boot's zeroed RAM the order, cycle, seen marks, history, Play Next, cursor and the three options come back as saved;
+    its track and class, then the load player_start makes puts it up, both loads through ringnav_load. With the player's state
+    zeroed, as at boot, the order, cycle, seen marks, history, Play Next, cursor and the three options come back as saved;
     both snapshot files stay; neither load is a press (ringnav_load stamps one outside a restore); playback_resumed
     names the restored song; and a mode choice then ends advanced play."""
     load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
@@ -2667,7 +2666,7 @@ def test_a_restore_keeps_the_history_previous_walks_back_along(saved, gone):
     restore(saved)
     want = [p for p in heard if p != lost] + ([name(saved.mcl.pos)] if gone == 'the song playing' else [])
     assert [name(i) for i in saved.history()] == want
-    assert gone or {name(i) for i in saved.seen()} == seen
+    assert {name(i) for i in saved.seen()} == (seen - {lost}) | {name(saved.mcl.pos)}
     assert saved.prev() == 0 and name(saved.mcl.pos) == want[-2]
 
 

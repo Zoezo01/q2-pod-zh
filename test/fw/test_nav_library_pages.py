@@ -2184,8 +2184,8 @@ def test_clear_all_asks_first_and_cancel_keeps_them(fw, ui, song):
 
 
 def test_return_on_the_question_is_cancel(fw, ui, song):
-    """Return on the question is its Cancel, and only Return: Centre leaves the question up. On the list, Return
-    leaves the page."""
+    """Return on the question is its Cancel, and only Return: another key is left to the page (Centre clicks the
+    row selected, which is Cancel). On the list, Return leaves the page."""
     Card(fw, ui, song, TIDAL_SONGS)
     call(fw, 'tidal_downloads')
     page = ui.top()

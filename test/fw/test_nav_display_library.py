@@ -2716,12 +2716,12 @@ def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
     assert [lib.task(i) for i in range(4)] == [(k, (b'\1', b'\1')) for k in SPLIT_KEYS]
     gen.value += 2
     assert covers(lib.show) == 9 and len(built) == 2
-    for row in (0, 1, 3):  # the first row, a middle one, the last
+    for row in range(4):
         names = list(SPLIT_KEYS)
         names[row] = b'Court and Spark'
         lib.tasks(*names)
         assert covers(lib.show) == 9
-    assert len(built) == 5
+    assert len(built) == 6
 
 
 @pytest.mark.parametrize('row, big, key, marked', [(2, 0, b'Greatest Hits\x1fQueen', (1, 0)), (2, 1, b'Greatest Hits\x1fQueen', (0, 1)),

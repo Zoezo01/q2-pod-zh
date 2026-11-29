@@ -148,8 +148,9 @@ def test_a_duplicate_key_takes_the_line_for_stocks_english(fw, lang):
 
 ROWS = (('Saved', 'Saved', 'Gespeichert'), ('local_genre', 'Genres', 'Genres DE'), ('OK', 'OK', 'Ja'))  # each a line
 LF = lines(*ROWS)
-LINE_ENDS = {'lf': LF, 'crlf': LF.replace(b'\n', b'\r\n'), 'no final newline': LF[:-1],
-             'crlf, no final newline': LF.replace(b'\n', b'\r\n')[:-2], 'a blank first line': b'\n' + LF,
+CRLF = LF.replace(b'\n', b'\r\n')
+LINE_ENDS = {'lf': LF, 'crlf': CRLF, 'no final newline': LF[:-1],
+             'crlf, no final newline': CRLF[:-2], 'a blank first line': b'\n' + LF,
              'no name line, no final newline': LF.split(b'\n', 1)[1][:-1]}
 
 
