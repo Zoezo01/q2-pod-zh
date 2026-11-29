@@ -1239,10 +1239,14 @@ static int sh_wait(const void *unused) {
         toast(tr(said[r]));
     else if (job == JOB_INSTALL && is(i, "themes"))
         toast(tr("Rockbox Themes are ready in Rockbox's Theme Settings"));
-    else if (job == JOB_INSTALL) /* addon_where's place, translated there */
-        snprintf(s, sizeof s, tr("%s is ready in %s"), apps[i].name, addon_where(apps[i].id)),
-            toast(s);
-    else if (job == JOB_REMOVE)
+    else if (job == JOB_INSTALL) { /* addon_where's place, translated there; none: no row */
+        const char *where = addon_where(apps[i].id);
+        if (where)
+            snprintf(s, sizeof s, tr("%s is ready in %s"), apps[i].name, where);
+        else
+            snprintf(s, sizeof s, tr("%s is ready"), apps[i].name);
+        toast(s);
+    } else if (job == JOB_REMOVE)
         snprintf(s, sizeof s, tr("%s removed"), apps[i].name), toast(s);
     else if (job == JOB_ERASE) /* rows first: toast blocks */
         stream_erased(), toast(tr("Spotify's login and cache erased"));

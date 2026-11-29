@@ -2785,7 +2785,7 @@ def test_card_games_are_games_rows_by_name_not_streaming_rows(fw):
     assert fw.fn('addon_games_last', C.c_int)() == 2 and [name(k) for k in range(-1, 3)] == [None, b'chess', b'Snake', None]
     assert scan(fw) == 1 and names(fw, 'addon_name') == [None, b'Foo', None]
     where = fw.fn('addon_where', C.c_char_p, C.c_char_p)
-    assert (where(b'snake'), where(b'chess')) == (b"Library's Games",) * 2 and (where(b'foo'), where(b'none')) == (b'Streaming',) * 2
+    assert (where(b'snake'), where(b'chess')) == (b"Library's Games",) * 2 and (where(b'foo'), where(b'none')) == (b'Streaming', None)
 
 
 @pytest.mark.parametrize('row, press', [(b'library', 'addon_lib_open'), (b'streaming', 'addon_open')])

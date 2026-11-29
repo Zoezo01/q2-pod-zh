@@ -3265,8 +3265,8 @@ def test_rockbox_installs_keeping_its_config_and_says_where_its_row_is(fw):
     s = Store(fw, card, wifi=0)
     s.wifi = 1
     s.click()
-    # its q2app (row=library) isn't in this zip: the generic toast's place is Streaming's, as for any app without one
-    assert s.run() == 0 and s.toasts == ['Rockbox is ready in Streaming'] and s.labels() == ['Installed']
+    # its q2app (row=library) isn't in this zip: no row to name, as for any app without one
+    assert s.run() == 0 and s.toasts == ['Rockbox is ready'] and s.labels() == ['Installed']
     assert card.files[b'/mnt/mmc/.rockbox/config.cfg'] == b'mine' and card.files[b'/mnt/mmc/.rockbox/rockbox'] == b'bin'
     assert card.moves(b'/mnt/mmc/.rockbox/') == [b'/mnt/mmc/.rockbox/fonts/a.fnt', b'/mnt/mmc/.rockbox/rockbox']
 
