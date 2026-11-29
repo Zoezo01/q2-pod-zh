@@ -154,6 +154,29 @@ static void mark_place(const font_t *font, unsigned chr, unsigned size, glyph_t 
     b->y = g->y;
 }
 
+static font_t *pack_font(void) {
+    if (!gf.tried) {
+        unsigned n = 0;
+        gf.tried = 1;
+        gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
+        if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
+            free(gf.bytes), gf.bytes = 0;
+            unlink(GLYPH_FONT);
+        }
+        gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
+    }
+    return gf.font;
+}
+
+/* The v1 Tamil pack has a visible, zero-advance U+E7FF glyph. Ask the pack directly,
+ * since the stock font and older packs cannot supply this marker. */
+int tamil_font_ready(void) {
+    font_t *font = pack_font();
+    int (*get)(font_t *, unsigned, unsigned, void *) = font ? P(font, FONT_GET_GLYPH) : (void *)0;
+    glyph_t mark = { 0 };
+    return get && !get(font, 0xe7ff, 32, &mark) && mark.w && mark.h && !mark.advance;
+}
+
 /* font_get_glyph, which the build jumps here from (a leaf: FONT_GLYPH_LEAF), the whole of it: the
  * font's get_glyph, the pack's font's for a character it is for, stock's default.ttf's for one a
  * subset face lacks, a combining mark placed over its letter (mark_place). Bad params (0x10) as
@@ -161,17 +184,8 @@ static void mark_place(const font_t *font, unsigned chr, unsigned size, glyph_t 
 int ringnav_font_glyph(font_t *font, unsigned chr, unsigned size, void *glyph) {
     const font_t *asked = font;
     if (in_ranges(chr, glyph_ranges, sizeof glyph_ranges / sizeof *glyph_ranges)) {
-        if (!gf.tried) {
-            unsigned n = 0;
-            gf.tried = 1;
-            gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
-            if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
-                free(gf.bytes), gf.bytes = 0;
-                unlink(GLYPH_FONT);
-            }
-            gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
-        }
-        if (gf.font) font = gf.font;
+        font_t *pack = pack_font();
+        if (pack) font = pack;
     } else if (font && subset_lacks(font, chr)) {
         font_t *stock = font_manager_get_font(font_manager(), "default", size);
         if (stock) font = stock;

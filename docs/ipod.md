@@ -697,6 +697,8 @@ highlight go on, a swipe to another page and back included, until Now Playing cl
 song starts at the top. A tap shows them full screen, on either layout, and another brings the
 page back. See [internals.md](internals.md#scrub-ipod) and [Word-timed lyrics](internals.md#word-timed-lyrics).
 
+The Languages app supplies Tamil glyphs for this pane. Tamil lyrics display in any interface language.
+
 ### Visualizer
 
 The slide_view gains a fourth page, after the art, lyrics and info pages, and the page dots a fourth

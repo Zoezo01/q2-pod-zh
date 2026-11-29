@@ -408,6 +408,24 @@ def test_a_packs_font_draws_what_no_face_has(fw, lang, copied):
     assert glyph(None, 65, 20, g) == glyph(C.addressof(stock), 65, 20, None) == 0x10  # stock's bad params
 
 
+@pytest.mark.parametrize('marker', [False, True])
+def test_tamil_lyrics_require_the_marker_in_the_pack(fw, lang, marker):
+    pack = C.create_string_buffer(b'pack', 0x40)
+
+    @GLYPH
+    def get(_font, code, _size, glyph):
+        assert code == 0xE7FF
+        # Width and height at +4/+6, advance at +8. An older font returns
+        # its missing-character glyph with an advance.
+        C.memmove(glyph + 4, b'\x05\0\x09\0' + (b'\0\0' if marker else b'\x04\0'), 6)
+        return 0
+
+    C.c_void_p.from_buffer(pack, 0x24).value = C.cast(get, C.c_void_p).value
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt()
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    assert fw.fn('tamil_font_ready', C.c_int)() == marker
+
+
 SHORT = b'\0\1\0\0\0\x05' + b'\0' * 6
 BAD_FONTS = [
     b'', SHORT, sfnt()[:20], sfnt()[:14], sfnt(b'ttcf'), sfnt(b'abcd'),

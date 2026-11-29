@@ -429,7 +429,28 @@ static int ly_wrap(ly_line *l, const unsigned *s, const unsigned short *adv) {
     return rows;
 }
 
+/* After ly_take matches the original text to the stock rows, compact the display text
+ * in place. A timestamp inside a Tamil syllable follows that syllable's first glyph. */
+static void ly_tamil(ly_line *l) {
+    unsigned *s = ly.tab->text + l->text, first = 0;
+    while (first < l->n && (s[first] < 0xb80 || s[first] > 0xbff)) ++first;
+    if (first == l->n || !tamil_font_ready()) return;
+    unsigned i = first, out = first;
+    ly_mark *mark = ly.tab->mark + l->mark, *end = mark + l->marks;
+    while (mark < end && mark->at < first) ++mark;
+    while (i < l->n) {
+        unsigned used;
+        s[out] = tamil_cluster(s + i, l->n - i, &used);
+        i += used;
+        for (; mark < end && mark->at < i; ++mark) mark->at = out;
+        ++out;
+    }
+    for (; mark < end; ++mark) mark->at = out;
+    l->n = out;
+}
+
 static void ly_layout(canvas_t *canvas, ly_line *l) {
+    ly_tamil(l);
     const unsigned *s = ly.tab->text + l->text;
     unsigned short *adv = ly.tab->adv + l->text;
     canvas_set_font(canvas, (const char *)0, LYRIC_PX); /* the system default font */
