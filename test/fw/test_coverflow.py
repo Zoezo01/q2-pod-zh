@@ -149,6 +149,21 @@ class Rec:
         self.p = C.addressof(self.raw)
 
 
+def test_hash_bytes_is_fnv1a_by_its_published_vectors(fw):
+    g = api(fw)
+    for data, want in ((b'', 0x811c9dc5), (b'a', 0xe40c292c), (b'foobar', 0xbf9cf968)):
+        assert g.hash_bytes(FNV, data, len(data)) == want
+    assert g.hash_bytes(g.hash_bytes(FNV, b'foo', 3), b'bar', 3) == 0xbf9cf968  # it chains
+
+
+def test_hash_bytes_hostile_sweep(fw):
+    g, rng = api(fw), random.Random(1)
+    for _ in range(2000):
+        data = rng.randbytes(rng.randrange(0, 64))
+        p = block(fw, data, len(data))
+        assert g.hash_bytes(FNV, p, len(data)) == fnv1a(data)
+
+
 # Home's cubic filter
 
 def test_bspline_weights_sum_to_256_and_are_never_negative(fw):

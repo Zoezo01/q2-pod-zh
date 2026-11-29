@@ -1,38 +1,20 @@
 import ctypes as C
 import itertools
-import random
 from types import SimpleNamespace
 
 import pytest
 
-from conftest import O, Card, Config, Dirent, block, channels_low_first as rgb, fnv1a, rgba
+from conftest import O, Card, Config, Dirent, channels_low_first as rgb, rgba
 
-SEED = 2166136261
 NEXT, RETURN = 173, 170
 MINIMAL, CLASSIC, MODERN = b'0', b'1', b'2'
 PAGE = 0x7000
 
 
 def api(fw):
-    ptr, i, u = C.c_void_p, C.c_int, C.c_uint
-    fns = {'hash_bytes': (u, u, ptr, u), 'games_open': (i, ptr, ptr), 'games__closed': (i, ptr, ptr),
-           'games__leave': (i, ptr)}
+    ptr, i = C.c_void_p, C.c_int
+    fns = {'games_open': (i, ptr, ptr), 'games__closed': (i, ptr, ptr), 'games__leave': (i, ptr)}
     return SimpleNamespace(**{k.replace('games__', ''): fw.fn(k, v[0], *v[1:]) for k, v in fns.items()})
-
-
-def test_hash_bytes_is_fnv1a_by_its_published_vectors(fw):
-    g = api(fw)
-    for data, want in ((b'', 0x811c9dc5), (b'a', 0xe40c292c), (b'foobar', 0xbf9cf968)):
-        assert g.hash_bytes(SEED, data, len(data)) == want
-    assert g.hash_bytes(g.hash_bytes(SEED, b'foo', 3), b'bar', 3) == 0xbf9cf968  # it chains
-
-
-def test_hash_bytes_hostile_sweep(fw):
-    g, rng = api(fw), random.Random(1)
-    for _ in range(2000):
-        data = rng.randbytes(rng.randrange(0, 64))
-        p = block(fw, data, len(data))
-        assert g.hash_bytes(SEED, p, len(data)) == fnv1a(data)
 
 
 class Page:
@@ -244,18 +226,6 @@ def test_return_in_the_chooser_goes_back_to_the_library_from_the_next_pass(fw):
     assert fw.calls('navigator_back')
 
 
-def themed(fw, theme, **keys):
-    """The settings a pop-up's colours are read from, set before they are asked for."""
-    Config(fw, THEME=theme, **keys)
-
-
-def popup_env(fw):
-    """games.c's Q2_POPUP: the text addon_game_start hands a card game."""
-    out = C.create_string_buffer(512)
-    fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
-    return out.value.decode()
-
-
 # What popup_env writes for each theme and Light Mode (accent 0, or Cobalt under Modern). popup_env's code is
 # unchanged since, so a change here is a change to every card game's menus.
 POPUP = {
@@ -271,5 +241,7 @@ POPUP = {
 @pytest.mark.parametrize('light_mode', (b'0', b'1'))
 @pytest.mark.parametrize('theme, accent', ((MINIMAL, b'0'), (MODERN, b'4'), (CLASSIC, b'0')))
 def test_a_card_game_s_q2_popup_is_unchanged(fw, theme, accent, light_mode):
-    themed(fw, theme, ACCENT=accent, LIGHT=light_mode)
-    assert popup_env(fw) == POPUP[theme, accent, light_mode]
+    Config(fw, THEME=theme, ACCENT=accent, LIGHT=light_mode)
+    out = C.create_string_buffer(512)
+    fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
+    assert out.value.decode() == POPUP[theme, accent, light_mode]
