@@ -1,4 +1,5 @@
-"""An artist's albums: the grid, its membership, the folder-cover path and Return after touch."""
+"""An artist's albums: the grid and its toolbar, membership, the MIPS query path, cover jobs and readiness,
+scroll end, row opens, Cover Flow handoff, Return after touch and page slides."""
 from q2emu import *
 
 # Artist albums: Grid shows the artist page's hidden stock toolbar (its multi-select) on either

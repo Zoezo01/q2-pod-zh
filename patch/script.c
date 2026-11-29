@@ -76,6 +76,7 @@ static struct {
  * ponytail: stops a cut or short file and everything init reads; a file made to deceive can still
  * fault at draw time, where stb follows offsets and counts inside the cmap subtables, hmtx, kern,
  * GPOS, loca and glyf. A walk of each table stb reads would lift it. */
+#define BE16(p) ((unsigned)(p)[0] << 8 | (p)[1])
 #define BE32(p) ((unsigned)(p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3])
 int sfnt_whole(const unsigned char *b, unsigned n) {
     static const struct {
@@ -87,7 +88,7 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
     if (n < 12) return 0;
     v = BE32(b);
     if (v != 0x10000 && v != 0x74727565) return 0;
-    t = b[4] << 8 | b[5];
+    t = BE16(b + 4);
     if (12 + 16 * t > n) return 0;
     for (i = 0; i < t; ++i) {
         const unsigned char *r = b + 12 + 16 * i;
@@ -102,8 +103,7 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
             continue;
         }
         if (BE32(r + 12) < need[k].min) return 0;
-        if (k == 0 && BE32(r + 12) < 4 + 8u * (b[BE32(r + 8) + 2] << 8 | b[BE32(r + 8) + 3]))
-            return 0;
+        if (k == 0 && BE32(r + 12) < 4 + 8u * BE16(b + BE32(r + 8) + 2)) return 0;
     }
     return 1;
 }
@@ -176,7 +176,6 @@ static font_t *pack_font(void) {
  * private-use code, and these give a syllable's code and how many characters it takes (*used, 1 at
  * least); a character with no glyph is its own code. docs/internals.md#tamil-and-hindi-lyrics has
  * the codes and the table. */
-#define BE16(p) ((unsigned)(p)[0] << 8 | (p)[1])
 
 /* 1 when the pack's font has the Tamil glyphs: its U+E7FF inks with no advance, where an older
  * font's missing glyph advances. Asked once, as the font is read once. */

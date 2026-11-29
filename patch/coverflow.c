@@ -4144,7 +4144,8 @@ static const char *const joins[] = {
 };
 static int letter(int c) { return (unsigned)((c | 32) - 'a') < 26u; }
 /* Tag's start, or a join, before p (after 0), or its end, or a join, from p (after 1), spaces
- * aside; a word's join has no letter beside it. */
+ * aside. A word's join ("feat", "with") has no letter on its far side from the name: the near side
+ * is not checked here; the GLOB term (coverflow_artist_songs) keeps the name a whole word. */
 static int joined(const char *tag, const char *p, int after) {
     if (after)
         while (*p == ' ') ++p;
