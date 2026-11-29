@@ -2889,11 +2889,11 @@ static void finish(int n) { usleep(20000); gate = 0; wait_for(&ended, n); usleep
 /* The transfer has asked the play status since this call. progress() reads the clock before it asks, so the stop it
  * stamps or measures then is at the clock as it was: no sleep is long enough for that on a loaded machine. */
 static void polled(void) { int n = polls; for (int i = 0; i < 3000 && polls == n; i++) usleep(1000); assert(polls != n); }
-/* The transfer held between two progress calls until hold = 0, so what the test does meanwhile is one step to it. */
+/* The transfer held between two progress calls until hold = 0, so the test's calls all run before its next progress() call. */
 static void park(void) { hold = 1; wait_for(&parked, 1); }
 int main(void) {
-    gate = 1; play("A"); wait_for(&performing, 1); /* stopped 2 s between tracks, then playing: kept */
-    polled(); clk += 2000; polled(); status = 2; finish(1); assert(has("A"));
+    gate = 1; play("A"); wait_for(&performing, 1); /* stopped 2.5 s between tracks, then playing: kept */
+    polled(); clk += 2500; polled(); polled(); status = 2; finish(1); assert(has("A"));
     gate = 1; play("B"); wait_for(&performing, 1); /* stopped 3 s: Stop, dropped */
     status = 1; polled(); clk += 3001; wait_for(&ended, 2); assert(!has("B"));
     status = 2; gate = 1; play("C"); wait_for(&performing, 1); /* the same id again: one transfer */
@@ -2908,7 +2908,8 @@ int main(void) {
      * finishes is dropped, not renamed into place. */
     FILE *f = fopen(TIDAL_DIR "/.cache-size", "w"); fputs("2048M", f); fclose(f);
     gate = 1; play("H"); wait_for(&performing, 1);
-    park(); tidal_clear(); int e = ended; hold = 0; /* counted before the transfer's own drop can be */
+    park(); tidal_clear(); int e = ended; hold = 0; /* read before the transfer's own drop is counted */
+    wait_for(&performing, 0); /* Clear All stopped it itself */
     finish(e + 1);
     int left = 0; DIR *d = opendir(TIDAL_DIR);
     for (struct dirent *x; (x = readdir(d));) left += strcmp(x->d_name, ".") && strcmp(x->d_name, "..");
