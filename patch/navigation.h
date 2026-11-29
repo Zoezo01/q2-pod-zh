@@ -784,6 +784,7 @@ void *click_bound(widget_t *w, const void *fn); /* w's EVT_CLICK item bound to f
 void qm_playlist_bind(widget_t *w, int depth, int (*pick)(void *, event_t *));
 void qm_select(void);
 int qm_own_songs(void); /* queue_menu.c: the class a row of songs' own add takes them as, else 0 */
+int search_rows(widget_t *win, widget_t *view); /* library_lists.c: Search's tab, for a hold */
 /* The most songs one Add to Playlist adds (playlists.c pl_add_songs): the editor's PLE_ROWS, and
  * the bound on how long an add runs behind the picker, a slice a pass of the UI's loop. Stock's add
  * has no limit: batch_add_file (0x4ff344) runs a copy check, a highest-id read and an insert

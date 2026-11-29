@@ -4,6 +4,7 @@
   - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.
   - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.
   - Display: **Show Sample Rate** is back, under **Show Wordmark** in **Display → Appearance**, off unless you had it on before 1.9.5. It shows the rate the Q2 is sending in the status bar wherever the bar has room, now under Classic and Classic Modern too, after a short title or beside the icons. Thanks to js-surya.
+  - Search: hold Play/Pause on a song, album, artist or genre in the results for its options, as in the Library: queue it or add it to a playlist, shuffle an album, artist or genre, or go to a song's album, artist or folder. Thanks to gruvw for the request.
   - Playlists: **Add to Playlist** on one song adds it at once, so leaving the page while it adds can no longer touch the list being added. Thanks to karanthakakr04 for the report.
   - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**. It shows there while `.scrobble.ini` has your Last.fm API key and secret.
   - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.
