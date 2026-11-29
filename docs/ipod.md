@@ -486,6 +486,7 @@ Cover Flow shows between them, still; Return closes it the same way back. Its co
 first frame draws them, placeholders where a cover isn't decoded yet, and the status bar stays
 still, as for a slide. An artist's covers and the playlists' (Display's Artist View and Playlist
 View) open at once, as before, as the page under them opened unseen; they close with the split.
+Artist View's List shows rows, never the covers, so it opens and closes at once, with no split.
 The split is the payload's own animation, which stock's window manager runs as it runs its slides
 ([internals.md](internals.md#themes), Motion).
 

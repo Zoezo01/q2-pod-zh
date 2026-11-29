@@ -11,6 +11,7 @@
   - Cover art: Now Playing's cover search (⋯ menu) makes its Cover Art Archive lookups over one connection, not one per release.
   - Long Songs: when every song's length is already known, opening it again no longer copies each song's path first.
   - Ratings: sorting albums by hearts, and listing the rated albums, does less work on a big library.
+  - Artists: with **Artist View** set to **List**, going back from an artist's albums shows the list you came from, such as Search, at once. Its two halves slid back together from the sides, as when you leave Cover Flow.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
   - Library: **Songs**, **Albums**, **Artists**, **Genres**, Search and other long lists open faster on a big library, in the same order.

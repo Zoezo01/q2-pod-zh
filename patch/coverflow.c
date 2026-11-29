@@ -4129,13 +4129,16 @@ int coverflow_artist(void *albums) {
         deque_destroy(music);
         return 0;
     }
-    cut_in();
+    cf.text_albums = pod_value(POD_ARTIST_CF) == 2;
+    if (cf.text_albums) /* List: rows, never the flow, so no split in or out (empties both hints) */
+        widget_set_prop_str(cf.page, "anim_hint", "");
+    else
+        cut_in();
     deque_destroy(albums);
     albums = music;
     cf.all_albums = cf.albums;
     cf.albums = albums;
     cf.scoped = ARTIST_ALBUMS;
-    cf.text_albums = pod_value(POD_ARTIST_CF) == 2;
     load();
     return 1;
 }
