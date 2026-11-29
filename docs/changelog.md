@@ -6,7 +6,7 @@
   - Display: **Show Sample Rate** is back, under **Show Wordmark** in **Display → Appearance**, off unless you had it on before 1.9.5. It shows the rate the Q2 is sending in the status bar wherever the bar has room, now under Classic and Classic Modern too, after a short title or beside the icons. Thanks to js-surya.
   - Search: hold Play/Pause on a song, album, artist or genre in the results for its options, as in the Library: queue it or add it to a playlist, shuffle an album, artist or genre, or go to a song's album, artist or folder. Thanks to gruvw for the request.
   - Playlists: **Add to Playlist** on one song adds it at once, so leaving the page while it adds can no longer touch the list being added. Thanks to karanthakakr04 for the report.
-  - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**. It shows there while `.scrobble.ini` has your Last.fm API key and secret.
+  - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**.
   - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.
   - Scrobbling: Last.fm needs no API key. **System settings → Network → Link Last.fm** uses Q2 Pod's own: scan the code, approve on Last.fm, press **Done**, and your listens upload to your account. From December 1, Last.fm gives new API keys only to Pro accounts. A file with your own `API_KEY` and `API_SECRET` keeps using them.
   - Scrobbling: when Last.fm refuses the password in `.scrobble.ini`, **Upload Scrobbles** opens **Link Last.fm**, where it said **Upload failed**. From December 1, Last.fm's sign-in with a password is not on the list of calls it keeps free without Pro. Your listens stay on the card until you link.
