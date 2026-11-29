@@ -268,7 +268,7 @@ static int ple_run(const void *unused) {
                 ple_reload();
                 int added = (int)deque_size(ple.songs) > before;
                 if (added) ple_tick(widget_get_child(ple.view, (unsigned)action));
-                toast(added ? "已加入播放列表" : "无法保存播放列表");
+                toast(added ? "已添加到播放列表" : "无法保存播放列表");
             }
             return 0; /* picker stays on its selected song */
         }
@@ -655,7 +655,7 @@ static int pl_add_pass(const void *unused) {
     pa.timer = 0;
     int after = pl_count(pa.dest), in = checkPlayListExist(deque_at(songs, pa.first), pa.dest);
     int added = after > pa.before || (after < 0 && in);
-    const char *said = added ? "已加入播放列表"
+    const char *said = added ? "已添加到播放列表"
                        : in  ? "已在播放列表中"
                              : "无法保存播放列表";
     if (added)
