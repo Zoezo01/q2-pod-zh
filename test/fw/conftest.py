@@ -389,6 +389,9 @@ class Files:
 
     def fopen(self, path, mode, *_):
         path, mode = C.string_at(path).decode(), C.string_at(mode).decode()
+        if mode[:1] not in ('r', 'w', 'a'):  # glibc refuses a mode that names no access: EINVAL
+            self.errno()[0] = 22
+            return 0
         if 'r' in mode and (self.fail_open or path not in self.files):
             self.errno()[0] = self.fail_open or 2
             return 0
