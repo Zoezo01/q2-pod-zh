@@ -7,6 +7,7 @@ import struct
 import pytest
 
 from conftest import O, Config, Files, block
+from test_e2e_system import Screen
 
 langpack = importlib.import_module('tools.langpack')
 
@@ -243,6 +244,19 @@ def test_the_row_needs_a_pack_with_a_table(fw, lang):
     lang.dirs['/mnt/mmc/.langs/lang'] += ['README.md', 'de.tsv.bak']
     assert offered() == 1 and picks(fw) == 3  # de, zh_CN and notes
 
+
+@pytest.mark.parametrize('name, listed', [
+    ('de.tsv', 1), ('es_AR.tsv', 1), ('en_ZA.tsv', 1), ('ab.tsv', 1), ('abcdefghijk.tsv', 1),
+    ('x.tsv', 0), ('abcdefghijkl.tsv', 0), ('1de.tsv', 0), ('pt-BR.tsv', 0), ('de^.tsv', 0), ('a[b].tsv', 0),
+    ('de~.tsv', 0), ('de.tsv.bak', 0), ('README.md', 0), ('.tsv', 0)])
+def test_a_table_is_named_by_a_code_of_2_to_11_letters_and_underscores(fw, lang, name, listed):
+    """docs/internals.md, Languages: a pack's tables are lang/<code>.tsv, a code letters and _, 2 to 11 of them. Each
+    name here is alone in its pack and holds a table, so the rule alone decides; one table is enough for the row."""
+    Config(fw)
+    lang.pack('langs')
+    lang.files['/mnt/mmc/.langs/lang/' + name] = lines(('Saved', 'Saved', 'Gespeichert'))
+    lang.dirs['/mnt/mmc/.langs/lang'].append(name)
+    assert fw.fn('language_offered', C.c_int)() == listed and picks(fw) == listed
 
 
 def test_every_table_of_a_big_pack_is_listed(fw, lang):
@@ -788,3 +802,57 @@ def test_another_keyboard_is_not_touched(fw, lang):
     chinese(fw, lang)
     kb = Keyboard(fw, b'kb_ascii_t9')
     assert kb.open() == ([], []) and not kb.renamed and not kb.text
+
+
+# System settings' Language page (ringnav_language), stock's page with its rows replaced.
+def language_page(fw, screen):
+    """Stock's Language page as systemset_language_page_init leaves it, its thirteen rows, then the hook: each row's
+    text and icon, from the top."""
+    win = screen.window('language_page', 'scroll_view_language')
+    view = screen.lookup(win, 'scroll_view_language')
+    for i in range(13):
+        screen.texts[screen.new(view, 'hscroll_label', 0, 70 * i, 260, 70)] = 'stock %d' % i
+    fw.mock('stock_language_trampoline', lambda *_: 7)
+    assert fw.fn('ringnav_language', C.c_int, C.c_void_p, C.c_void_p)(win, None) == 7  # stock's answer
+    return [(text, screen.icon(text)) for text in screen.rows()]
+
+
+@pytest.mark.parametrize('lang_value, copy, ticked', [('', 0, 'English'), ('fr', 1, 'Français'), ('fr', 0, 'English')])
+def test_the_language_page_lists_english_then_each_table_by_its_name_the_one_in_use_ticked(fw, lang, lang_value,
+                                                                                            copy, ticked):
+    """docs/internals.md, Languages: stock's rows give way to English, then each table by its own name (its first
+    line's after "# ", else its code: picks_add), the one in use ticked as Theme's rows are; LANG naming a table whose
+    copy is gone is English. The tables come in the card's order, which nothing documents, so they are compared
+    sorted."""
+    Config(fw, LANG=lang_value)
+    if copy:
+        lang.files['/mnt/data/q2-lang-fr.tsv'] = lines(name='Français')
+    lang.pack('langs', {'de': lines(), 'fr': lines(name='Français'), 'it': b'# Italiano', 'nl': b'k\te\tt\n',
+                        'pt': b'# \n', 'sv': b'#Svenska\n'})
+    rows = language_page(fw, Screen(fw))
+    assert rows[0][0] == 'English' and (
+        sorted(name for name, _ in rows[1:]) == ['Deutsch', 'Français', 'Italiano', 'nl', 'pt', 'sv'])
+    assert [name for name, icon in rows if icon == 'select'] == [ticked]
+    assert {icon for name, icon in rows if name != ticked} == {'unselect'}
+
+
+def test_a_language_row_picks_its_table_and_the_next_page_ticks_it(fw, lang):
+    """A row's pick, Restart to apply? answered yes, copies its table and names it in LANG; the page built after reads
+    LANG back and ticks that table. One store answers config.ini by file, section and key, so the writer and the
+    reader have to agree on all three."""
+    store = {}
+
+    def read(path, section, key, out, default, *_):
+        value = store.get((C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(default))
+        C.memmove(out, value + b'\0', len(value) + 1)
+    fw.mock('toolsReadConfig', read)
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: store.__setitem__(
+        (C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(value)))
+    lang.pack('langs', {'de': lines(), 'fr': lines(('Saved', 'Saved', 'Enregistré'), name='Français')})
+    screen = Screen(fw)
+    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['English']
+    fw.mock('navigator_to_with_context', lambda *_: 10)  # Restart to apply? yes
+    screen.click('Français')
+    assert lang.files['/mnt/data/q2-lang-fr.tsv'] == lang.files['/mnt/mmc/.langs/lang/fr.tsv']
+    assert len(fw.calls('stock_reboot_trampoline')) == 1
+    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['Français']
