@@ -1244,6 +1244,33 @@ def test_the_automatic_upload_ends(fw, ok, pending):
     assert scrobbler.sa.running == 0 and scrobbler.sa.pending == pending  # sent listens no longer wait
 
 
+@pytest.mark.parametrize('usb', [False, True])
+def test_three_failed_automatic_uploads_in_a_row_turn_auto_off(fw, ui, usb):
+    """SA_FAILS (3) in a row write AUTO=0 and say so; a success between them starts the count over. Not while a
+    computer has the card: the next failure tries again."""
+    scrobbler = Scrobbler(fw, auto=b'1')
+    fw.mock('time_now_ms', lambda *_: 10 ** 9)
+    fw.mock('navigator_window_is_exist', lambda name, *_: usb and C.string_at(name) == b'usbmode_page')
+    writes = []
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: writes.append(
+        (C.string_at(path), C.string_at(section), C.string_at(key), C.string_at(value))) or 0)
+    auto = fw.fn('scrobble_auto', None)
+
+    def upload(ok):
+        scrobbler.up.running, scrobbler.sa.running = 1, 1
+        scrobbler.ends(ok, 0)
+        auto()
+    for ok in (0, 0, 1, 0, 0):
+        upload(ok)
+    assert not writes and not ui.toasts and scrobbler.sa.failed == 2
+    upload(0)
+    if usb:
+        assert not writes and not ui.toasts and scrobbler.sa.failed == 3
+    else:
+        assert writes == [(b'/mnt/mmc/.scrobble.ini', b'SCROBBLE', b'AUTO', b'0')]
+        assert ui.toasts == ['3 uploads failed: automatic uploads off'] and scrobbler.sa.failed == 0
+
+
 @pytest.mark.parametrize('why', ['failed', 'off'])
 def test_the_automatic_upload_tries_again_30_minutes_on(fw, why):
     """A failure tries again SA_RETRY_MIN (30) minutes on (docs/internals.md#scrobbling), and a due upload that

@@ -329,7 +329,8 @@ extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(voi
     stock_netservice_row_trampoline(widget_t *, event_t *), stock_online_match_trampoline(void *);
 extern int scrobble_ready(int *linkable), scrobble_start(void), scrobble_poll(int *sent),
     scrobble_flag(const char *key), scrobble_value(const char *key);
-extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missing(void);
+extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missing(void),
+    scrobble_auto_off(void);
 int scrobble_auth(const char *key, const char *secret, const char *token, char *json, unsigned cap);
 int lastfm_link(void *ctx, event_t *event);
 extern const char *now_tag(void *r, int field);

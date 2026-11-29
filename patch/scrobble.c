@@ -106,6 +106,9 @@ int scrobble_value(const char *key) {
  * (scrobble_ui.c's scrobble_auto). */
 int scrobble_flag(const char *key) { return scrobble_value(key) == 1; }
 
+/* [SCROBBLE] AUTO=0, when automatic uploads failed too often (scrobble_ui.c); 1 once written. */
+int scrobble_auto_off(void) { return !toolsWriteConfig(INI_FILE, "SCROBBLE", "AUTO", "0"); }
+
 /* The UI thread's listen; the upload's rewrite holds the same lock. 0 when the card didn't take
  * it whole: the log is cut back to what it was (or removed, if this was its start), so no torn
  * line joins the next listen. Cut after the close, which may still write the buffer's rest. */
