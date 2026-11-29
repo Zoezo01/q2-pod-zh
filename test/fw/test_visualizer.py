@@ -1242,12 +1242,12 @@ def test_at_rest_the_pulsar_s_lines_lie_flat_each_further_back_higher(fw):
 
 
 def test_the_pulsar_s_lines_further_back_are_flatter_and_darker(fw):
-    """The same loud bands on the newest line and the one behind it, where the front lies flat (nothing hides them):
+    """A loud run on the newest line, another further left on the line behind it, so nothing hides it:
     the line behind rises less, and each stroke of four lines is darker than the one in front of it."""
     strokes = pulsar_lines(fw, [bands_up(40, 48), bands_up(4, 12)])
     front, behind = strokes[0][1][0], strokes[0][1][1]  # the newest, then the left part of the one behind it
     rise = [max(y for _, y in line) - min(y for _, y in line) for line in (front, behind)]
-    assert 0 < rise[1] < rise[0]
+    assert 0 < rise[1] < rise[0] - 2
     colours = [c for c, _ in strokes]
     assert len(colours) == ROWS // 4 and all(lighter(a, b) for a, b in zip(colours, colours[1:]))
 
@@ -1423,6 +1423,7 @@ def test_the_contour_draws_its_lines_in_6_shades_dark_to_bright(fw):
     assert all(w == 1.25 for w, _, _ in lines)
     shades = [rgb(c) for _, c, _ in lines]
     assert all(sum(channels(a)) < sum(channels(b)) for a, b in zip(shades, shades[1:]))
+    assert lines[-1][2]  # a loud frame reaches the brightest shade
     points = (W - 1) // CONTOUR_STEP + 2  # every CONTOUR_STEP px, and the page's right edge
     assert sum(len(s) for _, _, s in lines) == CONTOUR_LINES * (points - 1)  # each segment in one shade
 
@@ -1469,18 +1470,11 @@ def test_the_highs_ripple_the_contour(fw):
 
 
 def test_the_mids_lift_a_mound_of_their_own(fw):
-    """As the bass lifts its mound, the mids lift a second: with the bass still, some ridgeline rises by far more than
-    a ripple moves it."""
+    """As the bass lifts its mound, the mids lift a second: with the bass still, some ridgeline rises by over 25 px."""
     def tops(mid):
         styled(fw, CONTOUR, level=[mid if 16 <= b < 40 else 0.0 for b in range(HALO)])
         return [min(line) for line in cz(fw).ridge]
     assert max(a - b for a, b in zip(tops(0.0), tops(1.0))) > 25
-
-
-def test_a_loud_frame_climbs_to_the_brightest_shade(fw):
-    """Dark low to bright high (docs/ipod.md): at rest the lines lie in the darkest shades; the peak of a loud frame
-    reaches the brightest."""
-    assert contour_marks(fw, kick=1.0, level=[0.7] * HALO, bass=0.8)[-1][2]
 
 
 # The drawing itself, as vgcanvas is given it, in the slide area's coordinates.
