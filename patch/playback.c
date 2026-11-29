@@ -1340,9 +1340,12 @@ unsigned playback_queue_insert(void *queue, void *add, int next) {
 }
 /* A card app's remove (addon_player.c): the queue's row at, not the playing one, leaves it. The row
  * is turned to the end and popped, and every index after it moves down, as playback_queue_insert
- * moves them up: the position, the shuffle pool (at's own entry out), the last pick and the
- * previous index; the preload closes, as its index may name at or one after it. Advanced play
- * follows as it follows stock's own delete. 0 when at is no row or the playing one. */
+ * moves them up: the position (with where Previous landed), the shuffle pool (at's own entry out),
+ * the last pick and the previous index; the preload closes, as its index may name at or one after
+ * it. Advanced play follows as it follows stock's own delete. ponytail: stock's own delete under
+ * stock Shuffle moves the position but not where Previous landed, so Next after Previous and such a
+ * delete draws anew; hooking stock's delete would carry it. 0 when at is no row or the playing one.
+ */
 int playback_queue_remove(unsigned at) {
     void *q = queue(), *pool = P(MCL_POOL, 0);
     unsigned size = q ? deque_size(q) : 0, pos = (unsigned)M(MCL_POS), k = 0;

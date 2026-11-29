@@ -1224,7 +1224,7 @@ def bands_up(lo, hi):
 
 @pytest.mark.parametrize('width', [375, 225])
 def test_the_pulsar_s_newest_line_is_drawn_whole_in_front_across_the_page(fw, width):
-    """A point a band at pulsr's axis across the page; it stands where its bands are loud, lies flat where they
+    """A point per band, on the Pulsar's axis across the page; it stands where its bands are loud, lies flat where they
     aren't, and every line behind it is drawn above it."""
     loud = bands_up(24, 40)
     front, *behind = [line for _, subs in pulsar_lines(fw, [loud], width) for line in subs]
