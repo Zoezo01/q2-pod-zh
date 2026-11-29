@@ -577,11 +577,12 @@ def test_repeat_song_next_at_a_rounds_end_moves_on(player):
     assert played == [2, 0, 1]
 
 
-def test_repeat_songs_own_replays_keep_their_round(player):
+@pytest.mark.parametrize('shuffle', range(5))
+def test_repeat_songs_own_replays_keep_their_round(player, shuffle):
     """Repeat Song's replay of the song at its end stays in its round: the round's order isn't drawn again."""
     player.load(player.albums(6))
     player.rng(7)
-    assert player.set(0, 1) == 1 and player.set(1, REPEAT_SONG) == 1
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_SONG) == 1
     order, at = player.order(), player.mcl.pos
     assert player.run(3) == [at] * 3 and player.order() == order
 
@@ -623,7 +624,7 @@ def test_play_one_album_plays_the_rest_of_its_album_once_then_stops(player, shuf
     assert len(played) == len(set(played)) and set(played) | before == album and not set(played) & before
     if shuffle in (0, 3):
         assert [player.track(i) for i in played] == list(range(track + 1, 5))
-    if shuffle == 1:
+    if shuffle in (1, 2, 4):
         assert before == {pos}
 
 
