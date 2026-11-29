@@ -177,7 +177,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#lyrics">Lyrics and the visualizer</a><span class="n">{{p:lyrics}}</span></li>
 
     <li class="chap" data-n="4"><a class="t" href="#c4">Ratings, Playlists and Shuffle</a><span class="n">{{p:c4}}</span></li>
-    <li><a class="t" href="#ratings">Rate songs and albums</a><span class="n">{{p:ratings}}</span></li>
+    <li><a class="t" href="#ratings">Rate songs, albums and artists</a><span class="n">{{p:ratings}}</span></li>
     <li><a class="t" href="#playlists">Playlists</a><span class="n">{{p:playlists}}</span></li>
     <li><a class="t" href="#import">Import playlists</a><span class="n">{{p:import}}</span></li>
     <li><a class="t" href="#shuffle">Shuffle the library</a><span class="n">{{p:shuffle}}</span></li>
@@ -202,6 +202,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
     <li class="chap" data-n="7"><a class="t" href="#c7">Podcasts, Audiobooks and More</a><span class="n">{{p:c7}}</span></li>
     <li><a class="t" href="#pods">Podcasts and audiobooks</a><span class="n">{{p:pods}}</span></li>
+    <li><a class="t" href="#longbooks">Long audiobooks</a><span class="n">{{p:longbooks}}</span></li>
     <li><a class="t" href="#pbv">Photos and videos</a><span class="n">{{p:pbv}}</span></li>
     <li><a class="t" href="#games">Games</a><span class="n">{{p:games}}</span></li>
 
@@ -212,6 +213,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li class="chap" data-n="9"><a class="t" href="#c9">Settings</a><span class="n">{{p:c9}}</span></li>
     <li><a class="t" href="#settings-controls">Controls</a><span class="n">{{p:settings-controls}}</span></li>
     <li><a class="t" href="#appearance">Appearance</a><span class="n">{{p:appearance}}</span></li>
+    <li><a class="t" href="#hide">Hide</a><span class="n">{{p:hide}}</span></li>
     <li><a class="t" href="#display">Display</a><span class="n">{{p:display}}</span></li>
     <li><a class="t" href="#cfset">Cover Flow settings</a><span class="n">{{p:cfset}}</span></li>
     <li><a class="t" href="#power">Power and battery</a><span class="n">{{p:power}}</span></li>
@@ -369,7 +371,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li>Scroll with a wheel that follows your finger, in menus that keep your position</li>
     <li>Change the sound with three tone sliders, or with a maximum of 30 EQ bands, a live curve and AutoEQ presets</li>
     <li>Stream Spotify (Premium), AirPlay and Internet Radio, and install apps and updates through Wi-Fi</li>
-    <li>Rate songs and albums, edit playlists, shuffle by song, album or folder, and crossfade between albums</li>
+    <li>Rate songs, albums and artists, edit playlists, shuffle by song, album or folder, and crossfade between albums</li>
     <li>Read synced lyrics, download lyrics and covers, and send your listens to Last.fm or ListenBrainz</li>
     <li>Continue podcasts and audiobooks from where you stopped, and keep photos and games on the card</li>
     <li>Use AirPods stem controls, ear detection and two-way volume</li>
@@ -583,19 +585,21 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <p class="lead">Rate your songs, put songs into playlists, and select how your music plays.</p>
 
   <div class="sec">
-  <h2 id="ratings">Rate songs and albums</h2>
-  <p>Each song and album can have 0 to 5 hearts. Five hearts is a favourite: <b>Add to Favourites</b> gives five hearts, and a rating of five adds a favourite.</p>
+  <h2 id="ratings">Rate songs, albums and artists</h2>
+  <p>Each song, album and artist can have 0 to 5 hearts. Five hearts is a favourite: <b>Add to Favourites</b> gives five hearts, and a rating of five adds a favourite.</p>
   <table>
     <thead><tr><th>To</th><th>Do this</th></tr></thead>
     <tbody>
       <tr><td>Rate a song</td><td>On Now Playing, hold the heart, or hold Play/Pause and select <b>Rate</b>. Turn the wheel, then push Centre to save or Return to cancel. Or tap a heart. Tap the current one to clear it.</td></tr>
       <tr><td>Add a song to favourites, or remove it</td><td>Tap the heart on Now Playing. A song with a rating of 1 to 4 fills the bottom of the empty heart: one fifth of it for each heart.</td></tr>
       <tr><td>Rate an album</td><td>Hold Play/Pause on it in Cover Flow, Albums or an artist’s albums, then select <b>Rate Album</b>. <b>Add to Favourites</b> gives it five hearts and adds all its songs to favourites. <b>Remove from Favourites</b> cancels the two.</td></tr>
+      <tr><td>Rate an artist</td><td>Hold Play/Pause on it in Artists, then select <b>Rate Artist</b>. <b>Add to Favourites</b> gives it five hearts; its songs stay as they are. <b>Unknown Artist</b> can’t be rated.</td></tr>
     </tbody>
   </table>
   <ul>
     <li><b>Library → Ratings</b> shows <b>Top Rated</b> (4 and 5 hearts), <b>Loved</b> (5), <b>All Rated</b> and <b>Disliked</b> (1). A row plays the list from that song. To shuffle a list, hold Play/Pause on it. The <b>Favourites</b> shortcut on Home shows the Loved songs.</li>
     <li><b>Library → Ratings → Albums</b> shows your rated albums in Cover Flow. Its <b>Sort</b> card changes between Rating, Album, Artist, Year and Most Played.</li>
+    <li><b>Library → Ratings → Artists</b> lists your rated artists, most hearts first. Select one to open it.</li>
     <li>Update Library keeps ratings. A move, rename or retag of the file or album does not.</li>
     <li>The card keeps a copy as <code>.ratings.tsv</code>, to read on a computer. Edits to it do not change the Q2.</li>
     <li>In a card app such as Jellyfin, the heart also adds the song to the app’s favourites.</li>
@@ -889,11 +893,9 @@ http://stream.radioparadise.com/mp3-128</pre>
   <div class="sub">
   <h3>Last.fm</h3>
   <pre>[LASTFM]
-USER=q2listener
-PASSWORD=ExamplePassword123
 API_KEY=0123456789abcdef0123456789abcdef
 API_SECRET=fedcba9876543210fedcba9876543210</pre>
-  <p>Your Last.fm username and password, and your own API key and secret from last.fm/api/account/create (with an application name of your selection).</p>
+  <p>Use your own Last.fm API key and secret. From December 1, 2026, creating a new key at last.fm/api/account/create requires Pro. Existing keys can still scrobble for free. If your file already has a working <code>SESSION_KEY</code>, keep it. Otherwise, follow <a href="#lastfm-link">Link your Last.fm account</a> before uploading.</p>
   </div>
   <div class="sub">
   <h3>ListenBrainz</h3>
@@ -903,7 +905,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </div>
   <p class="task">To upload your listens:</p>
   <ol class="steps">
-    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> shows if the file has a ListenBrainz token or all four Last.fm fields. If not, examine the file.</li>
+    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> appears when the file has a ListenBrainz token or your Last.fm API key and secret.</li>
     <li>Set the Q2’s date, time and time zone. An incorrect clock can stop uploads.</li>
     <li>Connect to Wi-Fi, then select <b>Upload Scrobbles</b>.</li>
   </ol>
@@ -925,12 +927,13 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </table>
   </div>
   <div class="sub">
-  <h3>Keep your password off the card</h3>
-  <p>Put the card in a computer with Python 3.9 or newer. Download <code>lastfm_key.py</code> from github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py and use this command:</p>
+  <h3 id="lastfm-link">Link your Last.fm account</h3>
+  <p>Connect the Q2 to Wi-Fi and open <b>Library → Link Last.fm</b>. Scan the code with your phone, approve access on Last.fm, then press <b>Done</b> on the Q2. It saves <code>SESSION_KEY</code> on the card and uploads your queued listens. You can now remove any old <code>PASSWORD</code> line from <code>[LASTFM]</code>.</p>
+  <p>For setup on a computer, download <a href="https://github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py">lastfm_key.py</a> and run it with Python 3.9 or newer and the path to your card’s file. On Windows, use <code>py</code>.</p>
   <pre>python3 lastfm_key.py /path/to/card/.scrobble.ini</pre>
-  <p>(On Windows, use <code>py</code>, not <code>python3</code>.) It signs in one time and replaces <code>PASSWORD</code> with a <code>SESSION_KEY</code>. Without a <code>PASSWORD</code> line, it shows a password prompt. The key cannot sign in or change your password, but it can scrobble and edit your profile. If somebody gets your card, revoke the application in <b>Settings → Applications</b> on last.fm. Somebody can possibly read a password that was on the card before, thus change it if this is important.</p>
+  <p>Approve access in your browser, then press Enter in the terminal. If the browser does not open, use the printed link. The helper saves <code>SESSION_KEY</code> and removes any old Last.fm password from the file. If you lose the card, revoke the app in <b>Settings → Applications</b> on Last.fm. A password previously stored on the card may still be recoverable.</p>
   </div>
-  <div class="note important"><p><span class="label">Caution:</span> Keep the card safe. <code>.scrobble.ini</code> contains your credentials in plain text.</p></div>
+  <div class="note important"><p><span class="label">Caution:</span> Keep the card safe. <code>.scrobble.ini</code> contains your credentials in plain text. If you install an app that keeps logins, <b>Upload Scrobbles</b> moves your password, session key and token into the app and asks if it can remove them from the card. Your API key and secret stay in the file.</p></div>
   </div>
 
 </section>
@@ -967,6 +970,16 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   <h3>Books divided by a CUE sheet</h3>
   <p>A book that a <code>.cue</code> sheet divides into chapters keeps one position for the full book. A chapter that you select plays from its start, and becomes your position after 30 seconds. To continue, open the book’s chapters, hold Play/Pause on a chapter and select <b>Resume</b>. Music albums with a CUE sheet do not continue where you stopped.</p>
   </div>
+  </div>
+
+  <div class="sec">
+  <h2 id="longbooks">Long audiobooks</h2>
+  <p>Before an <code>.m4b</code> plays, the Q2 puts a list of all its audio frames in memory. If the list is too large, the book does not play, and the Q2 shows “Too long to play on the Q2: split it into parts”. A book that is almost too large can show this message at some chapters, or freeze the Q2.</p>
+  <p>The limit is not one number. A longer book, or a higher sample rate, gives more frames, and the free memory changes with what the Q2 does. As a guide, a 44.1 or 48 kHz book of more than approximately 24 hours possibly does not play. At 22 kHz, a book can be approximately two times as long. The file size has no effect, but an <code>.m4b</code> of 2 GB or more never plays.</p>
+  <p>To play a long book, divide it into parts on a computer with ffmpeg. Select a chapter start near the middle (HH:MM:SS). These commands copy the audio and do not encode it again:</p>
+  <pre>ffmpeg -i book.m4b -map 0:a -c copy -t HH:MM:SS "book part 1.m4b"
+ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
+  <p>Embedded chapters go into each part. A CUE sheet does not: make one for each part, and in the sheet of part 2, subtract the split time from each chapter time.</p>
   </div>
 
   <div class="sec">
@@ -1014,7 +1027,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
 
   <div class="sec">
   <h2 id="bt">Bluetooth headphones</h2>
-  <p>To pair headphones, hold Bluetooth in quick settings to open its settings. When they connect, the status bar shows the codec (AAC, LDAC…) for a short time. Music, Spotify and Internet Radio all play through Bluetooth.</p>
+  <p>To pair headphones, hold Bluetooth in quick settings to open its settings. When they connect, the status bar shows the codec (AAC, LDAC…) for a short time. Music, Spotify and Internet Radio all play through Bluetooth. The Q2 keeps the volume of each device. A new device starts at the wired volume or lower.</p>
   <table>
     <thead><tr><th>LDAC quality</th><th>Bitrate</th></tr></thead>
     <tbody>
@@ -1090,7 +1103,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
       <tr><td>Status Bar</td><td>Theme (default) agrees with your theme. Or Minimal, Modern or Classic: that bar in all themes.</td></tr>
       <tr><td>Rounded Corners</td><td>Minimal and Modern. On: pill-shaped bars and rounded tiles. Off: full-width bars and square tiles.</td></tr>
       <tr><td>Home</td><td>Split (default): the menu adjacent to the cover. Full: only the menu. Carousel: the Shanling home carousel of eight cards. The wheel moves between them, and Centre opens one.</td></tr>
-      <tr><td>Shortcut</td><td>The shortcut row on Home. Push it to see a list: Favourites, Shuffle, Rated Albums, Playlists, Artists, Albums, Games, Podcasts, Audiobooks and None, then the card apps, then the card games. Select one.</td></tr>
+      <tr><td>Shortcut</td><td>The shortcut row on Home. Push it to see a list: Favourites, Shuffle, Rated Albums, Rated Artists, Playlists, Artists, Albums, Games, Podcasts, Audiobooks and None, then the card apps, then the card games. Select one.</td></tr>
       <tr><td>Battery</td><td>Icon (default), Percent, Icon + Percent (not in Classic) or Percent Inside.</td></tr>
       <tr><td>Time in Title</td><td>On: the title bar shows the time. Off: it shows the page name, and Home shows Q2 Pod. In Classic, it always shows the page name, and On adds the time.</td></tr>
       <tr><td>Show Wordmark</td><td>On (default): the Home title shows Q2 Pod, where an iPod shows iPod. Off: it stays empty.</td></tr>
@@ -1098,9 +1111,13 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
       <tr><td>Library on Home</td><td>Classic, Home: Split. On (default): Library opens on Home, adjacent to the pane. Off: it opens its own page.</td></tr>
       <tr><td>Row Preview</td><td>Classic, Home: Split. On (default): the pane shows the highlighted row. Off: it shows the current song.</td></tr>
       <tr><td>Row Art</td><td>Classic. On (default): album covers in taller rows. Off: one-line rows. A change starts the Q2 again.</td></tr>
-      <tr><td>Hide</td><td>A page of switches: Hide Streaming, Hide Folder, Hide Apps, Hide Games, Hide App Store, Hide Hi-Res. On: removes that row from the Home or Library list. Home: Carousel keeps its card.</td></tr>
     </tbody>
   </table>
+  </div>
+
+  <div class="sec">
+  <h2 id="hide">Hide</h2>
+  <p><b>System settings → Display → Appearance → Hide</b> is a page of switches: Hide Streaming, Hide Folder, Hide Apps, Hide Games, Hide App Store and Hide Hi-Res. On: removes that row from the Home or Library list. Home: Carousel keeps its card.</p>
   </div>
 
   <div class="sec">
@@ -1161,7 +1178,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
       <tr><td>Smart Wi-Fi</td><td>Off by default. On: Wi-Fi goes off after 5 minutes without use, and comes on again when you open Streaming or the Wi-Fi settings. Functions that use it wait some seconds for it. It stays on while a USB cable is connected. It also stays on while one of these uses it: a stream, a card app, a download, AirPlay, DLNA, SyncLink, Wi-Fi File Transfer. Quick Settings then shows Wi-Fi off. Your Wi-Fi setting does not change.</td></tr>
       <tr><td>In-Vehicle Mode</td><td>On: plays when the Q2 starts.</td></tr>
       <tr><td>Battery History</td><td>The battery since the last disconnection from the charger: a graph, then the time of each percent, such as <b>99% | 12:00</b> (<b>+1:15</b> if the clock is not set). It stays through Standby and shutdown. <b>Export Log</b> saves <code>battery-log.txt</code> to the card.</td></tr>
-      <tr><td>Boot to</td><td>With Rockbox on the card: start Rockbox or Q2 Pod.</td></tr>
+      <tr><td>Boot to</td><td>With Rockbox, or another app that takes over the Q2, on the card: start that app or Q2 Pod.</td></tr>
     </tbody>
   </table>
   </div>

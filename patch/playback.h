@@ -15,12 +15,15 @@ unsigned playback_upcoming(unsigned *out, unsigned max); /* Up Next: queue indic
 /* Play Next / Add: the tracks land at pos+1 (next) or the end; returns that index */
 unsigned playback_queue_insert(void *queue, void *add, int next);
 void playback_insert(unsigned at, unsigned n, int next); /* the advanced part alone */
+int playback_queue_remove(unsigned at); /* a row out, not the playing one; 0 when none goes */
 int playback_move(unsigned from); /* Up Next's hold: from plays next; its new index, else -1 */
 void playback_poll(void);
 void playback_speed_start(void);
 void playback_track_speed(void);         /* a track's start: the folder's speed, to the decoder */
 int playback_start_fits(void);           /* 0: the track at MCL_POS is too long to open */
 void xfade_poll(int next, int shuffled); /* crossfade.c */
+void btmeta_poll(void);                  /* btmeta.c */
+void btmeta_seek(int target);            /* explicit track-relative seek, including while paused */
 void xfade_boot(void);                   /* crossfade.c */
 void xfade_save(void);                   /* crossfade.c: the slider page's change, written now */
 void mono_sync(void);                    /* crossfade.c */
@@ -34,6 +37,9 @@ extern unsigned playback_loads;
 int wheel_pct(void);     /* Wheel sensitivity, WHEEL_PCT_MIN-200%, 50 unless set */
 void wheel_set_pct(int n);
 void wheel_guard_reset(void);
+int wheel_remote(int n); /* a card app's n ticks, clockwise for n > 0; how many were posted */
+int ringnav_post_key(void *loop, int pressed, int key); /* navigation.c: SyncLink's keys' poster */
+int ringnav_queue_event(void *loop, const unsigned *r); /* the UI loop's queue's one way in */
 extern int wheel_guard; /* Volume guard: the screen-off wheel's guard, 0 off */
 /* iPod: while wheel_raw is set the wheel posts no ticks and adds its raw travel to wheel_travel,
  * 200 units a turn, rising anticlockwise (games.c's Bricks, Now Playing's lyrics, 2: Cover Flow's

@@ -734,12 +734,18 @@ static void stop(void) {
 
 static void fx_close(void);
 
+/* A playlist's rows whose file is gone (a moved or renamed file's row, which stock's playlist table
+ * keeps), one flag a row of cf.tracks, read once as its songs load (to_tracks): marked Missing and
+ * left out of the queue a row plays. 0 for an album's tracks, or with no memory for it. */
+static unsigned char *gone __attribute__((section(".scratch")));
+
 static void drop(void) {
     land_drop(); /* its shelf is fx.frame */
     stop();
     fx_close();
     if (cf.tracks) deque_destroy(cf.tracks);
     cf.tracks = 0;
+    free(gone), gone = 0;
 }
 
 /* The Year sort's years, 0 undated, album by album as years_of (the library's sorted() list) has
@@ -844,6 +850,11 @@ unsigned album_id(void *r) {
     unsigned unknown = fnv(FNV_SEED, (const unsigned char *)"?");
     if (I(r, REC_ID) == -1) return unknown | !unknown;
     return album_ident(P(r, REC_ALBUM), P(r, REC_ALBUM_ARTIST), P(r, REC_PATH));
+}
+/* An artist's name, ASCII case aside, hashed for ratings.c's artist ratings; 0 for no name. */
+unsigned artist_id(const char *name) {
+    unsigned h = fnv_lower(FNV_SEED, name);
+    return name && *name ? h | !h : 0;
 }
 
 /* Sort, Cover Flow settings' Sort and the rated albums' card
@@ -3438,10 +3449,18 @@ static unsigned cover_load __attribute__((section(".scratch"))); /* playback_loa
 /* A track row plays its queue (cf.tracks) from there: a playlist's songs as a song list
  * (0xf001), as 0xff10 would resume the first song's album and its own list's 0xff13 needs stock's
  * playlist set (docs/internals.md, Cover Flow scope), its load marked for Now Playing's More
- * (coverflow_playlist_queue). */
+ * (coverflow_playlist_queue). A playlist's gone rows stay out of it, the row itself aside (its file
+ * was there at the press); play_folder's copy is made before the filtered deque goes. */
 void coverflow_play(int row) {
-    int cls = cf.scoped == PLAYLISTS ? 0xf001 : 0xff10;
-    play_folder(cf.tracks, row, cls);
+    int cls = cf.scoped == PLAYLISTS ? 0xf001 : 0xff10, at = row;
+    void *q = gone ? song_list() : cf.tracks;
+    for (int i = 0, n = gone ? (int)deque_size(cf.tracks) : 0; i < n; ++i)
+        if (gone[i] && i != row)
+            at -= i < row;
+        else
+            _deque_push_back(q, deque_at(cf.tracks, (unsigned)i));
+    play_folder(q, at, cls);
+    if (q != cf.tracks) deque_destroy(q);
     if (cls == 0xf001) cover_load = playback_loads; /* its load, play_folder's */
     back_arm();
 }
@@ -3491,8 +3510,10 @@ static int play(void *ctx, event_t *event) {
     if (coverflow_landing()) return 0; /* picked already: its press runs */
     int i = (int)(long)ctx;
     void *t = deque_at(cf.tracks, (unsigned)i);
-    if (!t || access(P(t, REC_PATH), 0)) {
-        page_retitle(cf.page, cf.title, tr("存储不可用"));
+    if (!t || access(P(t, REC_PATH), 0)) { /* a gone file, or the card */
+        page_retitle(cf.page, cf.title,
+                     t && !access("/tmp/mmc_add", 0) ? "未找到文件"
+                                                     : "存储不可用");
         title_rules();
         return 0;
     }
@@ -3556,14 +3577,15 @@ void *coverflow_album_tracks(void *r) {
     int n;
     return in_order(staged_music(albums, r, &n), r);
 }
-/* Hide Duplicate Songs: the disc, the number and the title tag (ASCII case aside), so an album
- * held twice (a FLAC and an MP3 copy tagged alike, one card) lists each song once. A song with no
- * title is never a copy (its path and CUE start tell it apart): disc folders' 01.flac are two. */
+/* Hide Duplicate Songs: the title tag, then the artist (ASCII case aside), so a card's copies of a
+ * song list it once, whatever their disc and track numbers (one copy's DISCNUMBER missing, or its
+ * number a playlist's position). A song with no title is never a copy (its path and CUE start tell
+ * it apart): disc folders' 01.flac are two. */
 static int song_cmp(void *a, void *b) {
-    const char *x = P(a, REC_TITLE), *y = P(b, REC_TITLE);
-    int d = I(a, REC_DISC) - I(b, REC_DISC);
-    if (!d) d = I(a, REC_TRACK) - I(b, REC_TRACK);
-    if (!d) d = strcasecmp(x ? x : "", y ? y : "");
+    const char *x = P(a, REC_TITLE), *y = P(b, REC_TITLE), *s = P(a, REC_ARTIST),
+               *t = P(b, REC_ARTIST);
+    int d = strcasecmp(x ? x : "", y ? y : "");
+    if (!d && x && *x) d = strcasecmp(s ? s : "", t ? t : "");
     if (d || (x && *x)) return d;
     d = strcmp(P(a, REC_PATH) ? P(a, REC_PATH) : "", P(b, REC_PATH) ? P(b, REC_PATH) : "");
     return d ? d : I(a, REC_CUE_START) - I(b, REC_CUE_START);
@@ -3687,6 +3709,13 @@ static void flip_shelf(int on) {
     widget_set_visible(cf.artist, on, 0);
 }
 
+/* Row i's length, as duration_text has it, or Missing for a gone row. */
+static const char *row_time(char *buf, unsigned size, int i) {
+    if (!gone || !gone[i]) return duration_text(buf, size, deque_at(cf.tracks, (unsigned)i));
+    tk_snprintf(buf, size, "%s", "缺失");
+    return buf;
+}
+
 /* The album's panel and its first turn, or 0: not this theme or page, or no room, so the text list.
  * Nothing starts until the panel is built and painted: a slow album waits at the cover. Stock's
  * hit test skips insensitive widgets, and the wheel a hidden slide_menu. A playlist's: its name
@@ -3709,13 +3738,15 @@ static int flip_open(void *r, int n) {
         widget_t *item = list_item_create(view, 0, i * row, BACK_W, row);
         widget_use_style(item, "s_listitem_black");
         char duration[24];
-        duration_text(duration, sizeof duration, t);
+        row_time(duration, sizeof duration, i);
         int sec =
             *duration ? duration_seconds(t) : 0; /* empty: switch off, unmeasured or unreadable */
         timed &= sec > 0, total += sec;
         int time_w = strlen(duration) > 5 ? 88 : 66; /* h:mm:ss */
         widget_t *title = panel_label(item, 12, 0, *duration ? 260 - time_w : 270, pl ? 26 : row,
                                       track_name(name, sizeof name, t), 25, 1);
+        if (gone && gone[i])
+            widget_set_prop_int(title, "style:normal:text_color", (int)PANEL_MUTED);
         if (*duration) {
             widget_t *label =
                 panel_label(item, BACK_W - 12 - time_w, 0, time_w, pl ? 26 : row, duration, 20, 0);
@@ -3730,7 +3761,7 @@ static int flip_open(void *r, int n) {
         }
         widget_on(item, EVT_CLICK, play, (void *)(long)i);
     }
-    /* cf.title: where a row's "存储不可用" goes */
+    /* cf.title: where a row's "File not found" or "Storage unavailable" goes */
     char songs[64], sub[300];
     const char *by = pl ? songs_text(songs, sizeof songs, (unsigned)n) : cover_artist(r);
     if (timed && by) { /* ponytail: a long artist's ellipsis hides the total; a separate label would
@@ -3794,6 +3825,7 @@ static int to_tracks(const void *unused) {
     void *r = deque_at(cf.albums, (unsigned)cf.album);
     widget_t *under;
     if (cf.tracks) deque_destroy(cf.tracks), cf.tracks = 0;
+    free(gone), gone = 0;
     if (cf.scoped == PLAYLISTS) {
         /* Classic's turn: the songs as the playlist's own list shows them, spoken ones left out.
          * Minimal's and Modern's Centre, or a longer playlist (by its count, or, not read yet, by
@@ -3808,6 +3840,9 @@ static int to_tracks(const void *unused) {
             if ((under = page_under())) playlist_open(under, I(r, REC_DISC));
             return 0;
         }
+        if ((gone = calloc((unsigned)n + 1, 1))) /* an access() a row, here alone */
+            for (int i = 0; i < n; ++i)
+                gone[i] = !!access(P(deque_at(cf.tracks, (unsigned)i), REC_PATH), 0);
     } else {
         if (!cf.scoped) {
             cf.saved_album = album_key(r);
@@ -3832,7 +3867,7 @@ static int to_tracks(const void *unused) {
     int tall = 0;
     for (int i = 0; i < n && !tall; ++i)
         /* NOLINTNEXTLINE(bugprone-signed-char-misuse): only tested for 0, an empty text */
-        tall = *duration_text(name, sizeof name, deque_at(cf.tracks, (unsigned)i));
+        tall = *row_time(name, sizeof name, i);
     const char *title = P(r, cf.scoped == PLAYLISTS ? REC_TITLE : REC_ALBUM);
     widget_t *view = tall ? page_list(cf.page, cf.body, &cf.title, title, n, 64) : list(title, n);
     if (centred) widget_set_prop_int(cf.title, "style:normal:font_size", cfs.name_px);
@@ -3847,7 +3882,7 @@ static int to_tracks(const void *unused) {
          * own; "" for none, and under a theme's own rows (centred 0). */
         const char *by = *aa || !centred ? aa : P(song, REC_ARTIST), *line = duration;
         by = by ? by : "";
-        duration_text(duration, sizeof duration, song);
+        row_time(duration, sizeof duration, i);
         if (*by && tall) {
             tk_snprintf(detail, sizeof detail, "%s%s%s", by, *duration ? " · " : "", duration);
             line = detail;
@@ -4070,6 +4105,21 @@ static int scoped_open(void) {
     return 1;
 }
 
+/* An artist's and the playlists' covers open over their page, which opened unseen and shows again
+ * under them at once (navigation.c's cf_veil): an open animation's snapshot of the page underneath
+ * would be that page, never seen, not the list they were picked from. So they cut in, and take the
+ * theme's hint back once open, for their close. */
+static int cut_in_done(void *page, event_t *event) {
+    motion_open(page, "coverflow_page");
+    return 7; /* RET_REMOVE: once */
+}
+static void cut_in(void) {
+    const char *hint = widget_get_prop_str(cf.page, "anim_hint", (void *)0); /* a window's: 0 */
+    if (!hint || !*hint) return;
+    widget_set_prop_str(cf.page, "open_anim_hint", "");
+    widget_on(cf.page, EVT_WINDOW_OPEN, cut_in_done, cf.page);
+}
+
 /* Display settings' Artist albums: Coverflow (navigation.c): albums, coverflow_split's, as the
  * covers, which the page owns; 0 when there are none, and albums is the caller's. */
 int coverflow_artist(void *albums) {
@@ -4081,6 +4131,7 @@ int coverflow_artist(void *albums) {
         deque_destroy(music);
         return 0;
     }
+    cut_in();
     deque_destroy(albums);
     albums = music;
     cf.all_albums = cf.albums;
@@ -4204,6 +4255,7 @@ int coverflow_playlists(void *lists) {
         deque_destroy(mine);
         return 0;
     }
+    cut_in();
     cf.all_albums = cf.albums;
     cf.albums = mine;
     cf.scoped = PLAYLISTS;
@@ -4272,6 +4324,11 @@ static struct {
         *row_label; /* a Streaming row's image and name widgets, found once per row */
     void *svc;      /* a card app's icon at the pane's size (pane_scaled), its name */
     char svc_name[72];
+    /* the Shortcut's card app's pane.png in the theme's look (pane_app), its file and look; look
+     * -1: the file can't be drawn */
+    void *app;
+    char app_name[72];
+    int app_look;
     int kind;
     /* the pane's captions, read off the wheel's path (home_counts), 0 unknown; counted: songs and
      * albums answer asked, the library_gen they were asked at; counting: 1 count_worker runs, 2 it
@@ -4292,7 +4349,8 @@ extern int ipod_home(void), ipod_home_shown(void), shortcut_is_app(void),
 extern void library_rows(widget_t *list), stream_rows(widget_t *list);
 extern void home_pane_read(int *services, int *games, int *free_tenths);
 extern int library_count(const char *sql), msg_counting(void);
-extern const char *ipod_home_shortcut(void);
+extern const unsigned flat_ink[2]; /* flat.c */
+extern const char *ipod_home_shortcut(void), *shortcut_app(void);
 /* Split's menu width; the art fills the rest. */
 
 /* player_parsecover_thd writes the playing track's cover and then sets g_playcover_type, as Now
@@ -4851,6 +4909,84 @@ static void pane_service(canvas_t *canvas, int x, int y) {
         draw_centred(canvas, s, n, box, (unsigned)px, RGBA(ipod_light() ? 0u : 0xffffffu));
 }
 
+#define PANE_APP_PX 96 /* the pane's icons' box (tools/art.py ICON_BOX) */
+/* t, 1/256 of the way along the Classic icons' gradient (tools/art.py ICON_GRADIENT, in their box
+ * from 2, -2 to 80, 92), to its alpha out of 256: 1, .9 at .42, .5 at .52, .3 at the end. */
+static unsigned pane_fade(unsigned t) {
+    static const unsigned short at[] = { 0, 108, 133, 256 }, a[] = { 256, 230, 128, 77 };
+    unsigned i = t < at[1] ? 0 : t < at[2] ? 1 : 2;
+    return a[i] - (a[i] - a[i + 1]) * (t - at[i]) / (at[i + 1] - at[i]);
+}
+
+/* home.app from a card app's pane.png: its alpha drawn as the theme's own icons are (pane_art),
+ * look 0 Classic's white gradient with a 1 px outline at .42, 1 the flat look's white, 2 its ink on
+ * the light half's pane, centred in their box. 0 when the file isn't 32-bit or doesn't fit. */
+static int pane_tint(void *bitmap, int look) {
+    static const unsigned char at[4][4] = BITMAP_RGBA_AT;
+    unsigned *b = bitmap, w = b[0], h = b[1], format = ((unsigned short *)bitmap)[7] - 1u,
+             n = PANE_APP_PX;
+    if (format >= 4 || !w || !h || w > n || h > n) return 0;
+    if (!home.app) home.app = bitmap_create_ex(n, n, n * 4, 1 /* RGBA8888 */);
+    const unsigned char *data = home.app ? bitmap_lock_buffer_for_read(bitmap) : 0;
+    unsigned *d = data ? (unsigned *)bitmap_lock_buffer_for_write(home.app) : 0;
+    if (!d) {
+        if (data) bitmap_unlock_buffer(bitmap);
+        return 0;
+    }
+    unsigned stride = bitmap_get_line_length(bitmap), line = bitmap_get_line_length(home.app) / 4;
+    unsigned ox = (n - w) / 2, oy = (n - h) / 2, ink = look ? flat_ink[look - 1] : 0xffffffu;
+    unsigned rgb = (ink & 255) << 16 | (ink & 0xff00) | (ink >> 16 & 255); /* its bytes r, g, b */
+    const unsigned char *o = at[format];
+#define PANE_A(x, y) ((x) < w && (y) < h ? data[(y) * stride + (x) * 4 + o[3]] : 0u)
+    for (unsigned y = 0; y < n; ++y)
+        for (unsigned x = 0; x < n; ++x) {
+            unsigned sx = x - ox, sy = y - oy, a = PANE_A(sx, sy);
+            if (a && !look) {
+                /* along the gradient from the pixel's centre, of 2 * (78² + 94²) */
+                int dot = (2 * (int)x - 3) * 78 + (2 * (int)y + 5) * 94;
+                unsigned t = dot <= 0 ? 0 : dot >= 29840 ? 256 : (unsigned)dot * 256 / 29840;
+                unsigned fill = a * pane_fade(t) >> 8;
+                /* the outline: a pixel by the clear */
+                if (PANE_A(sx - 1, sy) < 128 || PANE_A(sx + 1, sy) < 128 ||
+                    PANE_A(sx, sy - 1) < 128 || PANE_A(sx, sy + 1) < 128)
+                    fill += a * 107 / 255 * (255 - fill) / 255;
+                a = fill;
+            }
+            d[y * line + x] = a ? a << 24 | rgb : 0;
+        }
+#undef PANE_A
+    bitmap_unlock_buffer(home.app);
+    bitmap_unlock_buffer(bitmap);
+    return 1;
+}
+
+/* The Shortcut row's card app's own image in its pane: pane.png in its folder, white on clear and
+ * at most PANE_APP_PX either way, in the theme's icons' look and place (pane_tint). Read once for
+ * the app and look, and again after home_counts' card read; 0 when it has none, for the Games icon.
+ * ponytail: a file that isn't there is looked for at each paint until that read. */
+static int pane_app(canvas_t *canvas, int x, int y) {
+    const theme_t *T = theme();
+    int flat = flat_pages(), look = flat ? 1 + ipod_light() : 0, w = 0, h = 0;
+    unsigned bitmap[64]; /* bitmap_t */
+    char name[72];
+    if (flat && !T->pane_icon_x) return 0; /* a flat pane that doesn't follow the rows */
+    tk_snprintf(name, sizeof name, "file:///mnt/mmc/.%s/pane.png", shortcut_app());
+    if (tk_strcmp(home.app_name, name) || (home.app_look != look && home.app_look >= 0)) {
+        home.app_look = -1;
+        tk_snprintf(home.app_name, sizeof home.app_name, "%s", name);
+        if (picture_size(name + 7, &w, &h) && w && h && w <= PANE_APP_PX && h <= PANE_APP_PX &&
+            !widget_load_image(home.art, name, bitmap)) {
+            if (pane_tint(bitmap, look)) home.app_look = look;
+            widget_unload_image(home.art, bitmap);
+        }
+    }
+    if (home.app_look < 0) return 0;
+    int src[4] = { 0, 0, PANE_APP_PX, PANE_APP_PX },
+        dst[4] = { x + T->pane_icon_x, y + T->pane_icon_y, PANE_APP_PX, PANE_APP_PX };
+    canvas_draw_image(canvas, home.app, src, dst);
+    return 1;
+}
+
 /* Split's panel in the theme's home_pane, the half's: the stops, its light, a shadow down its left
  * edge, the row's image from the theme (tools/art.py) and its caption. Raw colours, but the
  * caption's: ui_ink flips black to the light half's white paper, and the dark half draws white as
@@ -4874,7 +5010,8 @@ void home_pane_paint(canvas_t *canvas, int x, int y, int w, int h) {
     }
     int flat = flat_pages(), light = ipod_light();
     char name[40];
-    if (!widget_load_image(home.art, pane_art(home.kind, name, sizeof name), bitmap)) {
+    int app = home.kind == PANE_ROCKBOX && shortcut_is_app() && pane_app(canvas, x, y);
+    if (!app && !widget_load_image(home.art, pane_art(home.kind, name, sizeof name), bitmap)) {
         int note = home.kind <= PANE_SHUFFLE;
         int src[4] = { 0, 0, (int)bitmap[0], (int)bitmap[1] },
             dst[4] = { x + (note ? T->pane_note_x : T->pane_icon_x),
@@ -5001,7 +5138,8 @@ static int home_counts(const void *unused) {
     if (!home.pane_read || now - home.pane_read >= PANE_READ_MS) {
         home.pane_read = now | 1;
         home_pane_read(&home.services, &home.games, &home.free_tenths);
-        unsigned bitmap[64]; /* bitmap_t: decoded once, so no row's first show reads it */
+        home.app_name[0] = 0; /* the Shortcut app's pane.png, read again */
+        unsigned bitmap[64];  /* bitmap_t: decoded once, so no row's first show reads it */
         char name[40];
         for (unsigned i = 0; i < sizeof pane_icons / sizeof *pane_icons; ++i)
             widget_load_image(home.art, pane_art(i, name, sizeof name), bitmap);

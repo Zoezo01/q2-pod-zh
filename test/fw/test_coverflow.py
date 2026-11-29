@@ -45,6 +45,7 @@ class Home(C.Structure):
                 *((k, C.c_uint) for k in 'key repaint drift drift_ms drift_last'.split()),
                 ('tex', C.c_void_p), ('frame', C.c_void_p), *((k, C.c_int) for k in 'tw rx ry u0 v0 du dv pane'.split()),
                 *((k, C.c_void_p) for k in 'row row_image row_label svc'.split()), ('svc_name', C.c_char * 72),
+                ('app', C.c_void_p), ('app_name', C.c_char * 72), ('app_look', C.c_int),
                 *((k, C.c_int) for k in 'kind songs albums services games free_tenths counted counting got_songs got_albums'.split()),
                 ('count_thread', C.c_ulong), *((k, C.c_uint) for k in 'asked pane_read count_timer pane_timer'.split()),
                 ('ring', (C.c_uint * HOME_PW) * 4), ('clip', C.c_int * 4), ('clipped', C.c_int), ('playing', C.c_int)]
@@ -3062,7 +3063,7 @@ def test_the_streaming_row_opens_the_page_in_full(fw, stock_bg):
 @pytest.mark.parametrize('home', ('0', '1', '2'))
 @pytest.mark.parametrize('theme', (MINIMAL, CLASSIC, MODERN))
 @pytest.mark.parametrize('shortcut, shown, label', (('0', 0, 'rockbox'), ('6', 1, 'Games'), ('11', 0, 'Favourites'),
-                                                    ('12', 1, 'Favourites')))
+                                                    ('12', 1, 'Rated Artists'), ('13', 1, 'Favourites')))
 def test_the_shortcut_row_sits_after_folder_unless_rockbox_is_missing_or_none(fw, theme, home, shortcut, shown, label):
     # None hides the row in every layout and theme; the carousel's card stays, naming the default as with no choice. A
     # card app not on the card hides it too, named by its id
@@ -3609,6 +3610,60 @@ def test_a_card_app_s_icon_is_scaled_to_the_pane_once_and_its_file_let_go(fw):
     assert canvas.images == [(home.svc, *icon_at(t, side))] and b.loads == [ICON] and len(b.made) == 1
 
 
+PANE = 'file:///mnt/mmc/.mixtape/pane.png'
+CLASSIC_MODERN = 3
+
+
+def png_head(w, h):
+    return b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + struct.pack('>II', w, h)
+
+
+def app_rig(fw, theme=CLASSIC, w=10, h=6, light=0, files=True):
+    """Home's pane on the Shortcut row with a card app as the Shortcut, its pane.png a w x h white bar on clear."""
+    t, ui, h_, home = home_open(fw, theme, SHORTCUT='0', SHORTCUT_APP='mixtape', LIGHT=str(light))
+    home.kind = PANE_ROCKBOX
+    Files(fw, {PANE[7:]: png_head(w, h)} if files else {})
+    bitmaps, canvas = Bitmaps(fw, {PANE: (w, h, rgba(w, h, lambda x, y: (255, 255, 255, 255 if 0 < x < w - 1 else 0)))}), Canvas(fw)
+
+    def paint():
+        canvas.images.clear()
+        fw.fn('home_pane_paint', None, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int)(canvas.p, 5, -3, HOME_PW, 294)
+    return t, home, bitmaps, canvas, paint
+
+
+def test_a_card_app_s_pane_png_takes_the_games_icon_s_place_in_classic_s_look(fw):
+    t, home, b, canvas, paint = app_rig(fw)
+    paint()
+    assert canvas.images == [(home.app, (0, 0, 96, 96), (5 + t['pane_icon_x'], -3 + t['pane_icon_y'], 96, 96))]
+    assert b.loads == [PANE] and len(b.unloads) == 1  # the file leaves the image cache
+    rows = pixels_of(b, home.app)
+    bar = [p for p in rows[48][43:53]]  # the 10 x 6 bar, centred in the 96 px box: x 43-52, y 45-50
+    assert bar[0] == 0 and bar[-1] == 0 and all(p & 0xffffff == 0xffffff for p in bar[1:-1])
+    assert all(p == 0 for row in rows[:45] + rows[51:] for p in row)
+    inner, edge = rows[47][47] >> 24, rows[47][44] >> 24
+    assert 0 < inner < edge <= 255  # the gradient's fill, the outline over it at the clear's side
+    paint()
+    assert b.loads == [PANE] and len(canvas.images) == 1  # drawn from its copy
+
+
+@pytest.mark.parametrize('light, ink', ((0, 0xffffff), (1, 0x1e1c1c)))
+def test_a_card_app_s_pane_png_in_the_flat_look_is_the_ink_whole(fw, light, ink):
+    t, home, b, canvas, paint = app_rig(fw, CLASSIC_MODERN, light=light)
+    paint()
+    assert len(canvas.images) == 1 and canvas.images[0][0] == home.app
+    assert {p for row in pixels_of(b, home.app) for p in row} == {0, 0xff000000 | ink}  # RGBA8888's bytes r, g, b, a
+
+
+@pytest.mark.parametrize('w, h, files', ((97, 6, True), (10, 97, True), (10, 6, False)))
+def test_a_card_app_without_a_pane_png_that_fits_keeps_the_games_icon(fw, w, h, files):
+    t, home, b, canvas, paint = app_rig(fw, w=w, h=h, files=files)
+    b.images['classic_light_icon_game'] = (96, 96, rgba(1, 1, lambda x, y: (0, 0, 0, 0)))
+    paint()
+    assert b.loads == ['classic_light_icon_game'] and not home.app
+    paint()
+    assert b.loads == ['classic_light_icon_game'] * 2  # its file not looked for again
+
+
 def test_a_service_icon_that_won_t_load_shows_the_card_apps_own(fw):
     t, ui, home, b, canvas, paint = service_rig(fw, 'stream_gone', images={'classic_light_stream_app': (90, 80, rgba(1, 1, lambda x, y: (0, 0, 0, 0)))})
     paint()
@@ -3918,6 +3973,64 @@ def test_a_panel_length_too_wide_for_its_reserve_keeps_it(fw):
 def test_a_panel_row_keeps_its_reserve_with_no_canvas(fw):
     _, resize, move, *_ = panel_row(fw, '4:01', canvas=0)
     assert not resize and not move
+
+
+# A playlist's songs whose file is gone (a moved or renamed file's old row, which stock's playlist table keeps)
+
+PLAYLISTS, PANEL_MUTED = 4, C.c_int(0xffaaaaaa).value
+
+
+def playlist_panel(fw, files, card=True):
+    """Classic's panel over a playlist of five songs, the files on the card those in files; its Ui, items, songs and
+    their Songs, which keeps the records alive."""
+    from test_nav_library_pages import Songs, Ui as PageUi
+    ui = PageUi(fw)
+    song = Songs()
+    themed(fw, CLASSIC)
+    tracks = [song(b'/mnt/mmc/%d.flac' % i, b'Song %d' % i) for i in range(5)]
+    staging = fw.var('fw_ctx_tools_pdeq_directory', C.c_uint)
+    fw.mock('getMusicByPlayList', lambda *_: ui.deques[staging.value].extend(tracks) or len(tracks))
+    have = {f'/mnt/mmc/{i}.flac' for i in files} | ({'/tmp/mmc_add'} if card else set())
+    fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in have else -1)
+    fw.mock('bitmap_create_ex', lambda *_: libc.calloc(1, 0x48))
+    c = cf(fw)
+    page = ui.new('window_create', 0, 0, 0, 0, 0)
+    c.page, c.body, c.covers, c.scoped, c.album = page, page, ui.new('view', page, 0, 0, 0, 0), PLAYLISTS, 0
+    fw.var('fx', Fx).frame = 1
+    c.albums = ui.deques.new([song(title=b'Mix', disc=3)])
+    fw.fn('coverflow__to_tracks', C.c_int, C.c_void_p)(None)
+    items = ui.kids[ui.view(page)]
+    assert len(items) == 5
+    return ui, items, tracks, song
+
+
+def test_a_playlist_s_gone_song_is_dimmed_and_marked_missing(fw):
+    ui, items, *_ = playlist_panel(fw, files=(0, 2, 4))
+    assert [ui.text[ui.kids[w][1]] for w in items] == ['', 'Missing', '', 'Missing', '']  # else the artist's line
+    titles = [ui.kids[w][0] for w in items]
+    assert [ui.props.get((t, 'style:normal:text_color')) for t in titles] == [None, PANEL_MUTED, None, PANEL_MUTED, None]
+    assert len([c for c in fw.calls('fw_access') if C.string_at(c[1][0]).startswith(b'/mnt/mmc/')]) == 5  # once a row
+
+
+def test_a_playlist_song_plays_the_playlist_without_its_gone_ones(fw):
+    ui, items, tracks, _ = playlist_panel(fw, files=(0, 2, 4))
+    ui.handler(items[2], EVT_CLICK)()
+    assert ui.played == [([tracks[0], tracks[2], tracks[4]], 1, 0xf001)]  # the row's own place among those left
+    assert len([c for c in fw.calls('fw_access') if C.string_at(c[1][0]).startswith(b'/mnt/mmc/')]) == 6  # its own file
+
+
+def test_a_playlist_song_back_since_its_panel_opened_plays_too(fw):
+    ui, items, tracks, _ = playlist_panel(fw, files=(0, 4))
+    fw.mock('fw_access', lambda *_: 0)  # 2 is back
+    ui.handler(items[2], EVT_CLICK)()
+    assert ui.played == [([tracks[0], tracks[2], tracks[4]], 1, 0xf001)]
+
+
+@pytest.mark.parametrize('card, said', [(True, 'File not found'), (False, 'Storage unavailable')])
+def test_a_gone_playlist_song_says_why_it_doesn_t_play(fw, card, said):
+    ui, items, *_ = playlist_panel(fw, files=(0,), card=card)
+    ui.handler(items[1], EVT_CLICK)()
+    assert not ui.played and ui.text[cf(fw).title] == said
 
 
 # Classic's landing (coverflow_land.c): its state from the click to the hand-over, on the device path. test/coverflow.py

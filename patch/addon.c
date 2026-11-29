@@ -11,15 +11,17 @@
  *            its row is: library, games, network or streaming; without it, Games for a game and
  *            Streaming for any other), wifi (0: it never uses the network, so Smart Wi-Fi keeps
  *            no radio on for it: addon_running, addon_offline; 1: it follows the Wi-Fi link,
- *            addon_wifi.c), root (1: it runs as root; without it, as APP_UID, app_user.c) and
- *            takeover (1: its row ends demo and S90play runs q2-<id> as root in its place, demo
- *            starting again when it exits: takeover);
+ *            addon_wifi.c), bt (1: it runs while Bluetooth is on, hidden or not: addon_wifi.c),
+ *            root (1: it runs as root; without it, as APP_UID, app_user.c) and takeover (1: its
+ *            row ends demo and S90play runs q2-<id> as root in its place, demo starting again when
+ *            it exits: takeover);
  *   run      its launcher, which copies the app to /tmp and runs it there in a restart loop, so
  *            the card is never kept busy, leaving the loop's pid in /tmp/q2-<id>;
  *   q2-<id>  the app;
  *   icon-40.png, icon.png
  *            its Streaming row's icon, 40 px (SET_ICON), drawn 1:1, else 52 px, scaled to fit;
- *            one over ART_MAX px either way counts as none; without them, the shared stream_app.
+ *            one over ART_MAX px either way counts as none; without them, the shared stream_app;
+ *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow.c pane_app).
  * Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says the
  * Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
  * addon_page, a list the app draws over Q2SPOT/1 (docs/librespot.md) on /tmp/q2-<id>.browse.sock:
@@ -61,9 +63,10 @@
  * key the row's URI, a tab and its context, hashed FNV-1a 32 (hash_bytes from FNV_SEED) and written
  * as 8 lowercase hex digits. A list with a cover for any of its rows is drawn as stock Tidal's
  * lists are (art_row): ART_ROW_H rows, the cover at the left, the title and subtitle beside it; a
- * row without one keeps the cover's room empty. The app sizes the covers: one over ART_MAX px
- * either way counts as none. The protocol is unchanged, so an app without covers, or firmware
- * without "art", shows the plain rows.
+ * row without one keeps the cover's room empty when a row of its uri has one (a song whose cover
+ * is missing), else is a plain row's height, its text in the same column (art_tall). The app sizes
+ * the covers: one over ART_MAX px either way counts as none. The protocol is unchanged, so an app
+ * without covers, or firmware without "art", shows the plain rows.
  *
  * The card-app features this firmware has are words in /tmp/q2-addon.caps (ADDON_CAPS), written at
  * every Streaming scan. */
@@ -99,11 +102,12 @@
 #define QR_RAW 1536      /* an app's status file as far as it is read (poll_one, qr_refresh) */
 #define CARD "/mnt/mmc"
 #define CAPS_FILE "/tmp/q2-addon.caps"
+#define SEEN_FILE "/tmp/q2-addon.seen" /* any app's: the user is using it (game_poll) */
 /* This firmware's card-app features, space-separated; a feature adds its word. */
 #define ADDON_CAPS                                                                                 \
     "playlist progress pages library goto sleep game audio sections art window urls sort field "   \
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
-    "playkept playing takeover"
+    "playkept playing takeover player input needs bt seen secrets"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -111,6 +115,7 @@
 #define ART_PX 64         /* its cover, square, centred in the row's height */
 #define ART_MAX 128 /* the most a cover's or an icon's file may be, either way; larger is none */
 #define ART_KEEP 24 /* the rows' covers kept decoded around the list's scroll position */
+#define ART_URIS 8  /* a cover list's uris with a cover told apart (art_tall); more: all tall */
 #define ART_URL (APP_ID + 32) /* art_file's file:// URL, its NUL included */
 #define BAR_ICON_W 40 /* the most an app's status bar icon may be: wider or higher is none */
 #define BAR_ICON_H 20
@@ -126,8 +131,9 @@ typedef struct {
     int nowifi;   /* q2app's wifi=0: it never uses the network */
     int row;      /* where its row is: a ROW_ */
     int wifi;     /* q2app's wifi=1: started with the Wi-Fi link, stopped once it is gone */
-    int wifi_off; /* a wifi app the user stopped (or that ended itself): not started again until
-                   * Wi-Fi is back after being gone 10 s or more (addon_wifi_release) */
+    int wifi_off; /* a wifi (or bt) app the user stopped (or that ended itself): not started again
+                   * until Wi-Fi is back after being gone 10 s or more (or Bluetooth is turned on
+                   * again: addon_follow_release) */
     unsigned polled, launch_at, restart_at, play; /* play: its .play as read last (play_read) */
     /* its status file's bar= (bar_read): the word as read last, and file:// of the icon it names
      * (bar.png for 1, bar-<word>.png else) if one fits BAR_ICON_W x BAR_ICON_H; else "" */
@@ -135,13 +141,20 @@ typedef struct {
     int barw;     /* the icon's width, for its slot in the bar */
     int root;     /* q2app's root=1: it runs as root, not as APP_UID (app_user.c) */
     int takeover; /* q2app's takeover=1: it runs in demo's place (takeover) */
+    int player;   /* q2app's player=1: the player's state and requests (addon_player.c) */
+    int lang;     /* q2app's lang=1: a language pack, picked in System settings' Language row */
+    char needs[NEEDS_MAX][APP_ID]; /* q2app's needs: the ids of the apps it needs (needs_read) */
+    int nneeds;
+    int bt;      /* q2app's bt=1: started while Bluetooth is on, stopped when it goes off */
+    int secrets; /* q2app's secrets=1: it keeps Q2 Pod's scrobbling logins (secrets.c) */
 } app_t;
 enum { ROW_STREAMING, ROW_GAMES, ROW_LIBRARY, ROW_NETWORK }; /* as addon_scan's rows[] names them */
 
 static struct {
     app_t a[APPS_MAX];
     int n, cnt[4],
-        rows[4][APPS_MAX]; /* by ROW_*: how many rows, and their slots on the card by name */
+        rows[4][APPS_MAX];     /* by ROW_*: how many rows, and their slots on the card by name */
+    int boots, boot[APPS_MAX]; /* the takeover apps' slots by name (addon_takeovers) */
 } ap __attribute__((section(".scratch")));
 
 /* An id goes into shell commands: lowercase letters, digits and '-' only. */
@@ -154,6 +167,27 @@ int valid_id(const char *s) {
     return k > 0;
 }
 
+/* raw's needs= into ids: comma-separated, spaces trimmed, a bad id skipped, NEEDS_MAX kept; how
+ * many. */
+int needs_ids(const char *raw, char ids[][APP_ID]) {
+    char list[96];
+    int n = 0;
+    field(raw, "needs", list, sizeof list);
+    for (char *p = list; *p && n < NEEDS_MAX;) {
+        char *e = p;
+        while (*e && *e != ',') ++e;
+        char *next = *e ? e + 1 : e;
+        *e = 0;
+        while (*p == ' ') ++p;
+        while (e > p && (e[-1] == ' ' || e[-1] == '\r')) *--e = 0;
+        if (valid_id(p)) tk_snprintf(ids[n++], APP_ID, "%s", p);
+        p = next;
+    }
+    return n;
+}
+
+static void needs_read(app_t *a, const char *raw) { a->nneeds = needs_ids(raw, a->needs); }
+
 #define PLAY_RAW 192 /* an app's .play as far as it is read */
 /* An app's .play into raw, PLAY_RAW bytes: the bytes read, and *h their hash | 1 (0: none). */
 static unsigned play_read(const char *id, char *raw, unsigned *h) {
@@ -164,9 +198,16 @@ static unsigned play_read(const char *id, char *raw, unsigned *h) {
     return got;
 }
 
-static app_t *slot(const char *id) {
+/* The slot of app id, if it has one. */
+static app_t *found(const char *id) {
     for (int i = 0; i < ap.n; ++i)
         if (!strcmp(ap.a[i].id, id)) return &ap.a[i];
+    return 0;
+}
+
+static app_t *slot(const char *id) {
+    app_t *had = found(id);
+    if (had) return had;
     if (ap.n == APPS_MAX) return 0;
     app_t *a = &ap.a[ap.n++];
     tk_snprintf(a->id, sizeof a->id, "%s", id);
@@ -208,6 +249,11 @@ static void slots_read(void) {
         a->hidden = number(raw, "hidden") == 1;
         a->root = number(raw, "root") == 1;
         a->takeover = number(raw, "takeover") == 1;
+        a->player = number(raw, "player") == 1;
+        a->lang = number(raw, "lang") == 1;
+        needs_read(a, raw);
+        a->bt = number(raw, "bt") == 1;
+        a->secrets = number(raw, "secrets") == 1;
         /* its row where row says, else as firmware without the key lists it: Games for a game,
          * Streaming for any other */
         static const char *const rows[] = { "streaming", "games", "library", "network" };
@@ -275,6 +321,20 @@ int addon_scan(void) {
     return ap.cnt[ROW_STREAMING];
 }
 
+/* The first present app with secrets=1 and root=1 (a uid 1000 app can't shadow it), for
+ * scrobble.c's scrobble_start, on the UI thread: the slots as the last scan left them, so no card
+ * read unless scan and none has run (an automatic upload before Home's first). */
+int addon_secrets(char *id, char *name, int scan) {
+    if (scan && !ap.n) slots_read();
+    for (int i = 0; i < ap.n; ++i)
+        if (ap.a[i].present && ap.a[i].secrets && ap.a[i].root) {
+            tk_snprintf(id, APP_ID, "%s", ap.a[i].id);
+            tk_snprintf(name, 32, "%s", ap.a[i].name);
+            return 1;
+        }
+    return 0;
+}
+
 const char *addon_name(int k) {
     return k >= 0 && k < ap.cnt[ROW_STREAMING] ? ap.a[ap.rows[ROW_STREAMING][k]].name : 0;
 }
@@ -309,6 +369,25 @@ const char *addon_network_icon(int k) {
     return k >= 0 && k < ap.cnt[ROW_NETWORK] ? ap.a[ap.rows[ROW_NETWORK][k]].icon : 0;
 }
 
+/* Power's Boot to (navigation.c boot_row): how many takeover apps the card has, read again, by name
+ * as the rows are, hidden ones too; then one's id and name, 0 past them. */
+int addon_takeovers(void) {
+    addon_scan();
+    ap.boots = 0;
+    for (int i = 0; i < ap.n; ++i) {
+        if (!ap.a[i].present || !ap.a[i].takeover) continue;
+        int k = ap.boots++;
+        for (; k && strcasecmp(ap.a[ap.boot[k - 1]].name, ap.a[i].name) > 0; --k)
+            ap.boot[k] = ap.boot[k - 1];
+        ap.boot[k] = i;
+    }
+    return ap.boots;
+}
+const char *addon_takeover_id(int k) { return k >= 0 && k < ap.boots ? ap.a[ap.boot[k]].id : 0; }
+const char *addon_takeover_name(int k) {
+    return k >= 0 && k < ap.boots ? ap.a[ap.boot[k]].name : 0;
+}
+
 /* Whether an image's name is a card app's Streaming icon, file:///mnt/mmc/.<id>/icon*.png
  * (navigation.c ringnav_image_add: Minimal greys it as Streaming's own icons). */
 int addon_is_icon(const char *name) {
@@ -338,7 +417,7 @@ static void stop_cmd(const char *pid, char *cmd, unsigned n) {
         snprintf(cmd, n, "rm -f %s", pid);
 }
 
-static void launch(app_t *a) {
+static void launch_one(app_t *a) {
     const char *busy = shelf_busy();
     if (busy && !strcmp(busy + 1, a->id)) return; /* the Apps page is replacing its files */
     a->launched = 1;
@@ -347,6 +426,40 @@ static void launch(app_t *a) {
         system(a->run);
     else
         app_system(a->run);
+}
+
+/* No pid file, and not started in the last ADDON_START_MS (its pid file is not written yet): not
+ * running, as addon_wake and launch take it. */
+static int idle(const app_t *a) {
+    return access(a->pid, 0) && (!a->launched || time_now_ms() - a->launch_at >= ADDON_START_MS);
+}
+
+/* The apps a's q2app needs start first, those on the card and not running (one level: a needed
+ * app's own needs are not followed), then a. */
+static void launch(app_t *a) {
+    const char *busy = shelf_busy();
+    if (busy && !strcmp(busy + 1, a->id)) return; /* being replaced: neither it nor what it needs */
+    for (int i = 0; i < a->nneeds; ++i) {
+        if (!strcmp(a->needs[i], a->id)) continue;
+        app_t *n = found(a->needs[i]);
+        /* one marked to start again (USB storage's relaunch, Retry's restart) is its own
+         * poll_one's: started here as well, it would start twice before its pid file is there.
+         * ponytail: a wifi=1 one started with Wi-Fi down runs until its next stop event */
+        if (n && !n->relaunch && !n->restart && !access(n->bin, 0) && idle(n)) launch_one(n);
+    }
+    launch_one(a);
+}
+
+/* Whether an app that was started and still runs (its pid file) lists id in its needs: one that
+ * came after it (the App Store's chained install) is for addon_wake to start. */
+int addon_needed(const char *id) {
+    for (int i = 0; i < ap.n; ++i) {
+        const app_t *a = &ap.a[i];
+        if (!a->nneeds || !a->launched || access(a->pid, 0) || !strcmp(a->id, id)) continue;
+        for (int k = 0; k < a->nneeds; ++k)
+            if (!strcmp(a->needs[k], id)) return 1;
+    }
+    return 0;
 }
 
 /* On the card and not running: its page starts it (page_at), and once more when it ended itself
@@ -367,15 +480,11 @@ static int startable(const app_t *a) {
  * browse socket, the first keeps the relay port, and the pid file names only one. page_at taking
  * the same window, or a lock in the app's run, would close both. */
 int addon_wake(const char *id) {
-    app_t *a = 0;
-    for (int i = 0; i < ap.n && !a; ++i)
-        if (!strcmp(ap.a[i].id, id)) a = &ap.a[i];
+    app_t *a = found(id);
     if (!a) return 0;
     /* a Retry's restart or USB storage's relaunch pending: poll_one starts it, the song waits */
     int pending = (a->restart || a->relaunch) && !access(a->bin, 0);
-    if (!pending && access(a->pid, 0) && !access(a->bin, 0) &&
-        (!a->launched || time_now_ms() - a->launch_at >= ADDON_START_MS))
-        launch(a);
+    if (!pending && idle(a) && !access(a->bin, 0)) launch(a);
     return pending || (a->launched && time_now_ms() - a->launch_at < ADDON_START_MS);
 }
 
@@ -953,7 +1062,7 @@ static void poll_one(app_t *a) {
     sleep_read(a);
     addon_eq_poll((int)(a - ap.a), a->id);
     if (access(a->pid, 0) && now - a->launch_at > ADDON_START_MS) {
-        if (a->launched) a->wifi_off = a->wifi; /* ended by itself: held off (wifi_off) */
+        if (a->launched) a->wifi_off = a->wifi | a->bt; /* ended by itself: held off (wifi_off) */
         a->launched = a->hold = 0;
     }
 }
@@ -976,7 +1085,8 @@ static void poll_one(app_t *a) {
  * (headset.c media_key, media_set_playing), and the idle quit below is left to the game, which
  * alone knows whether it is playing. Music stays stopped when it ends. The game
  * ends itself (from its Return menu); Return held GAME_HOLD_MS ends it (TERM, and its release is
- * dropped so stock's Games stays), as does GAME_IDLE_MS without input unless Smart Awake is on;
+ * dropped so stock's Games stays), as does GAME_IDLE_MS without input unless Smart Awake is on
+ * (any app's SEEN_FILE touched counts as input, caps word seen);
  * one still there GAME_KILL_MS after a TERM is KILLed. demo repaints when it has gone. Stock makes
  * a held key's long press after this hook, so the hold is timed here, from the game's key-down.
  * ponytail: the screen stays on while it is in front, and the idle quit is what
@@ -1040,7 +1150,8 @@ static void game_end(void) {
     chapter_kill(gm.pid, 15);
 }
 
-/* netupdate.c's toast once app id is installed: where its row is, as the screen names it. The
+/* netupdate.c's toast once app id is installed: where its row is, as the screen names it (a
+ * language pack's place System settings, whose Language row lists it). The
  * slots are read again, not the lists' order: the toast comes over whatever page is open, and the
  * Apps page's and Games' rows hold their places by name, so a new app sorted in would move each
  * after it on a row. */
@@ -1049,7 +1160,8 @@ const char *addon_where(const char *id) {
                                          "网络设置" };
     slots_read();
     for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !strcmp(ap.a[i].id, id)) return tr(where[ap.a[i].row]);
+        if (ap.a[i].present && !strcmp(ap.a[i].id, id))
+            return ap.a[i].lang ? "系统设置" : tr(where[ap.a[i].row]);
     return tr(where[ROW_STREAMING]);
 }
 
@@ -1403,6 +1515,18 @@ static void game_poll(void) {
         return;
     }
     if (gm.native || time_now_ms() - gm.seen < GAME_IDLE_MS) return;
+    /* an app's input demo can't see (a controller it reads): SEEN_FILE touched under
+     * GAME_IDLE_MS ago, by the clock (o32 stat, st_mtime word 16), counts as input; one stat each
+     * GAME_IDLE_MS. The count restarts from the touch, so the quit comes GAME_IDLE_MS after
+     * the last such input. ponytail: a stamp ahead of a clock set back counts for none, and a clock
+     * stepped on over GAME_IDLE_MS since the touch reads it as old. */
+    unsigned st[36];
+    if (!__xstat(3, SEEN_FILE, st) &&
+        (unsigned long)(time((void *)0) - (long)st[16]) < GAME_IDLE_MS / 1000) {
+        gm.seen =
+            time_now_ms() - (unsigned)(time((void *)0) - (long)st[16]) * 1000; /* from the touch */
+        return;
+    }
     if (!ringnav_smart_awake()) game_end();
     gm.seen = time_now_ms(); /* Smart Awake: asked again GAME_IDLE_MS on */
 }
@@ -1433,10 +1557,12 @@ int addon_bar_width(void) {
  * storage counts once it starts again: the cable holds the radio meanwhile, and an app deleted from
  * the computer, which never starts again, holds nothing. One whose q2app says wifi=0 never uses the
  * network and never counts, nor does its page (addon_offline); a wifi=1 app follows the link, it
- * doesn't hold it. */
+ * doesn't hold it, nor does a bt=1 app, which follows Bluetooth. */
 int addon_running(void) {
     for (int i = 0; i < ap.n; ++i)
-        if ((ap.a[i].launched || ap.a[i].restart) && !ap.a[i].nowifi && !ap.a[i].wifi) return 1;
+        if ((ap.a[i].launched || ap.a[i].restart) && !ap.a[i].nowifi && !ap.a[i].wifi &&
+            !ap.a[i].bt)
+            return 1;
     return 0;
 }
 
@@ -1449,6 +1575,13 @@ void addon_poll(void) {
     library_poll();
     addon_wifi_poll();
     addon_playing_poll();
+    int player = 0; /* an app with player=1 launched or restarting: the state is kept */
+    for (int i = 0; i < ap.n; ++i)
+        if (ap.a[i].player && (ap.a[i].launched || ap.a[i].restart)) {
+            player = 1;
+            if (ap.a[i].launched) addon_player_ask(i, ap.a[i].id);
+        }
+    addon_player_poll(player);
     /* the status bar picks its icon as it paints (bar_sync): an app starting, stopping or changing
      * its bar= repaints nothing else, so the bar is repainted when the icon changes */
     static char bar_was[sizeof ap.a[0].baricon] __attribute__((section(".scratch")));
@@ -1476,7 +1609,7 @@ void addon_stop(void) {
         app_t *a = &ap.a[i];
         if (a->launched || !access(a->pid, 0)) stop_cmd(a->pid, cmd, sizeof cmd), system(cmd);
         a->launched = a->hold = a->relaunch = a->restart = 0;
-        a->wifi_off = a->wifi;
+        a->wifi_off = a->wifi | a->bt;
     }
     /* a takeover kills demo next, /tmp kept; Stop Streaming Services stops a URL queue too */
     if (nw.live) now_write(1, nw.sec, nw.total);
@@ -1490,16 +1623,18 @@ static int loop_alive(const app_t *a) {
     tk_snprintf(proc, sizeof proc, "/proc/%d", pid);
     return pid > 0 && !access(proc, 0);
 }
-/* The wifi=1 apps (addon_wifi.c follows the link for them): each on the card started that isn't
- * running, held off or about to start again, each running one (or one waiting to start again after
- * USB storage) stopped, and the user's stops forgotten for a new link. */
-void addon_wifi_start(void) {
+/* The wifi=1 apps (bt 0) or the bt=1 apps (bt 1), which addon_wifi.c follows the link or Bluetooth
+ * for: each on the card started that isn't running, held off or about to start again (a hidden one
+ * only for Bluetooth), each running one (or one waiting to start again after USB storage) stopped,
+ * and the user's stops forgotten for a new link or Bluetooth on. */
+static int follows(const app_t *a, int bt) { return bt ? a->bt : a->wifi && !a->bt; } /* bt wins */
+void addon_follow_start(int bt) {
     for (int i = 0; i < ap.n; ++i) {
         app_t *a = &ap.a[i];
         /* its loop still running: a stop not yet done (run would exit at once, and the loop's end
          * then read as the app ending itself); started once it is gone */
-        if (a->wifi && a->present && !a->hidden && !a->wifi_off && !a->launched && !a->relaunch &&
-            !a->restart && !loop_alive(a)) {
+        if (follows(a, bt) && a->present && (bt || !a->hidden) && !a->wifi_off && !a->launched &&
+            !a->relaunch && !a->restart && !loop_alive(a)) {
             /* the card as it is now: an App Store remove, or a link before the card mounts, can
              * leave present from an older scan */
             if (access(a->bin, 0))
@@ -1509,13 +1644,14 @@ void addon_wifi_start(void) {
         }
     }
 }
-void addon_wifi_stop(void) {
+void addon_follow_stop(int bt) {
     for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].wifi && (ap.a[i].launched || ap.a[i].restart || ap.a[i].relaunch))
+        if (follows(&ap.a[i], bt) && (ap.a[i].launched || ap.a[i].restart || ap.a[i].relaunch))
             app_stop(&ap.a[i], 0);
 }
-void addon_wifi_release(void) {
-    for (int i = 0; i < ap.n; ++i) ap.a[i].wifi_off = 0;
+void addon_follow_release(int bt) {
+    for (int i = 0; i < ap.n; ++i)
+        if (follows(&ap.a[i], bt)) ap.a[i].wifi_off = 0;
 }
 
 /* usbmode_page_init's hook (navigation.c), before stock unmounts the card for USB storage: every
@@ -1706,6 +1842,10 @@ static struct {
     char *sort[6];      /* the sort icon's row (take_sort), its fields in the shown reply */
     int field;          /* the box open is field row field - 1's; 0, a search's */
     int up;             /* the app has answered this page since its last start (got, revive) */
+    /* a cover list's rows with a cover's room (art_tall), a bit each, the rest plain rows; and the
+     * uris with a cover, hashed: art_uris of them, -1 past ART_URIS */
+    unsigned tall[(ADDON_PAGES * ADDON_ROWS + 31) / 32], art_uri[ART_URIS];
+    int art_uris;
 } pg __attribute__((section(".scratch")));
 
 static void qr_open(const char *state, const char *title);
@@ -1844,6 +1984,12 @@ static void page_next(lv_t *l) {
         req_send(app()->browse, l->op, a), l->id = req.id;
 }
 
+static unsigned uri_hash(int i) {
+    return hash_bytes(FNV_SEED, (const unsigned char *)cell(i, 1), strlen(cell(i, 1)));
+}
+
+static int is_tall(int i) { return i < ADDON_PAGES * ADDON_ROWS && pg.tall[i / 32] >> i % 32 & 1; }
+
 /* How many of the first count rows have covers, so the list is drawn with them; 0 too with a
  * progress row among them, whose bar is page_row_detail's. */
 static int art_rows(int count) {
@@ -1856,28 +2002,83 @@ static int art_rows(int count) {
     return art;
 }
 
-static int row_h(const lv_t *l) { return l->art ? ART_ROW_H : page_h(64); }
+/* Which rows from from to count of a cover list have a cover's room (pg.tall): a row with a cover,
+ * and one without whose uri a row with a cover has, so a song whose cover is missing lines up with
+ * the rest; from 0 starts the list again, a later page (append) adds its rows. Past ART_URIS such
+ * uris, every row from there. */
+static void art_tall(int from, int count) {
+    char url[ART_URL];
+    if (count > ADDON_PAGES * ADDON_ROWS) count = ADDON_PAGES * ADDON_ROWS;
+    if (!from) memset(pg.tall, 0, sizeof pg.tall), pg.art_uris = 0;
+    for (int i = from; i < count && pg.art_uris >= 0; ++i) {
+        if (!art_file(i, url)) continue;
+        unsigned h = uri_hash(i);
+        int k = 0;
+        while (k < pg.art_uris && pg.art_uri[k] != h) ++k;
+        if (k == pg.art_uris) pg.art_uris = k < ART_URIS ? (pg.art_uri[k] = h, k + 1) : -1;
+    }
+    for (int i = from; i < count; ++i) {
+        unsigned h = uri_hash(i);
+        int tall = pg.art_uris < 0;
+        for (int k = 0; k < pg.art_uris && !tall; ++k) tall = pg.art_uri[k] == h;
+        if (tall) pg.tall[i / 32] |= 1u << i % 32;
+    }
+}
 
-/* A stock Tidal list row, page_row_detail's item moved over: the cover (url, or room for one) at
- * the theme's left, the theme's label boxes beside it, centred in the taller row, an empty detail
- * centring the caption, and the chevron when it opens a page. The image goes before row_into, whose
- * chevron stays the last child (navigation.c into_mark), and is sized after it. */
+/* Row i's top in the list, its rows before it each a plain row's height or, tall, ART_ROW_H. */
+static int row_top(int i) {
+    int tall = 0;
+    for (int k = 0; k < i; ++k) tall += is_tall(k);
+    return i * page_h(64) + tall * (ART_ROW_H - page_h(64));
+}
+
+/* The row under y, the list's content from its top, of n rows: clamped to 0 to n - 1. */
+static int row_at(int y, int n) {
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if (row_top(mid) <= y)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo > 0 ? lo : 0;
+}
+
+/* A cover list's n rows each its own height: the list_view's item_height, which stock's layout
+ * forces on every row, cleared, and a short list shrunk to its rows, as page_list shrinks one. */
+static void rows_fit(int n) {
+    int h = row_top(n);
+    widget_set_prop_int(P(pg.view, W_PARENT), "item_height", 0);
+    if (h < I(pg.view, W_H)) {
+        widget_resize(P(pg.view, W_PARENT), I(pg.view, W_W), h);
+        widget_resize(pg.view, I(pg.view, W_W), h);
+    }
+    widget_set_prop_int(pg.view, "virtual_h", h);
+}
+
+/* A stock Tidal list row, page_row_detail's item moved over: the cover (url, or room for one when
+ * tall) at the theme's left, the theme's label boxes beside it, centred in the row, an empty detail
+ * centring the caption, and the chevron when it opens a page; not tall (art_tall), a plain row's
+ * height, its text in the covers' column. The image goes before row_into, whose chevron stays the
+ * last child (navigation.c into_mark), and is sized after it. */
 static widget_t *art_row(int index, const char *caption, const char *detail, const char *url,
                          int into) {
-    int x = page_x(), tx = x + ART_PX + 12, w = 375 - x - tx, dy = (ART_ROW_H - page_h(64)) / 2;
+    int x = page_x(), tx = x + ART_PX + 12, w = 375 - x - tx;
+    int h = is_tall(index) ? ART_ROW_H : page_h(64), dy = (h - page_h(64)) / 2, y = row_top(index);
     widget_t *item = page_row_detail(pg.view, index, caption, detail, clicked), *img = 0;
     widget_t *t = widget_get_child(item, 0), *s = widget_get_child(item, 1);
-    widget_move_resize(item, 0, index * ART_ROW_H, 375, ART_ROW_H);
-    widget_move_resize(t, tx, *detail ? I(t, W_Y) + dy : 0, w, *detail ? I(t, W_H) : ART_ROW_H);
+    widget_move_resize(item, 0, y, 375, h);
+    widget_move_resize(t, tx, *detail ? I(t, W_Y) + dy : 0, w, *detail ? I(t, W_H) : h);
     widget_move_resize(s, tx, I(s, W_Y) + dy, w, I(s, W_H));
     if (url) {
-        img = image_create(item, x, (ART_ROW_H - ART_PX) / 2, ART_PX, ART_PX);
+        img = image_create(item, x, (h - ART_PX) / 2, ART_PX, ART_PX);
         image_set_draw_type(img, 4); /* scaled to fit, as Cover Flow's covers */
         image_manager_unload_bitmap_by_name(image_manager(), url); /* a file written since */
         image_base_set_image(img, url);
     }
-    if (into) row_into(item, ART_ROW_H);
-    if (img) widget_move_resize(img, x, (ART_ROW_H - ART_PX) / 2, ART_PX, ART_PX);
+    if (into) row_into(item, h);
+    if (img) widget_move_resize(img, x, (h - ART_PX) / 2, ART_PX, ART_PX);
     return item;
 }
 
@@ -1917,11 +2118,12 @@ static void row(lv_t *l, int i) {
 static void art_window(void) {
     const lv_t *l = top();
     if (!pg.view || !l->art || l->state != K_READY) return;
-    int rh = row_h(l), y = widget_get_prop_int(pg.view, "yoffset", 0);
+    int y = widget_get_prop_int(pg.view, "yoffset", 0);
     if (y < 0)
         y = 0; /* a drag past the top: stock's rubber band reads to minus the view's height */
     /* a row either side of the view, which stock paints when it's within 4 px of the edge */
-    int first = y / rh ? y / rh - 1 : 0, last = (y + I(pg.view, W_H) + rh - 1) / rh + 1;
+    int first = row_at(y, l->n), last = row_at(y + I(pg.view, W_H) - 1, l->n) + 2;
+    if (first) --first;
     if (last > l->n) last = l->n;
     if (first > last) first = last;
     int lo = (first + last - ART_KEEP) / 2;
@@ -2013,14 +2215,14 @@ static void append(lv_t *l, int from) {
     if (cur == from && l->sel > from) cur = l->sel;
     if (n && cur >= n) cur = n - 1; /* past an empty last page: its last row */
     if (cur < n - 1 || !pg.paging || l->sel < cur) l->sel = cur; /* unless still on its way */
-    if ((from + 1) * row_h(l) <=
-        I(pg.view, W_H)) { /* page_list shrank a short first page: rebuilt */
+    if (row_top(from + 1) <= I(pg.view, W_H)) { /* page_list shrank a short first page: rebuilt */
         show();
         return;
     }
     widget_destroy(widget_get_child(pg.view, (unsigned)from));
+    if (l->art) art_tall(from, l->n);
     for (int i = from; i < n; ++i) row(l, i);
-    widget_set_prop_int(pg.view, "virtual_h", n * row_h(l));
+    widget_set_prop_int(pg.view, "virtual_h", row_top(n));
     ringnav_select(pg.view, cur, n);
 }
 
@@ -2129,9 +2331,11 @@ static void show(void) {
          * its pages there (a short first page, the search box closing) counts them */
         art_forget(); /* the rows are built anew: nothing of theirs decoded yet */
         l->art = art_rows(l->n);
+        art_tall(0, l->art ? l->n : 0);
         pg.view = page_list(pg.page, pg.page, 0, l->title, n = l->n + (pg.f[3][0] != 0),
                             l->art ? ART_ROW_H : 64);
         for (int i = 0; i < n; ++i) row(l, i);
+        if (l->art) rows_fit(n);
         if (l->find) find_icon(l->sort);
         page_push(pg.view, pg.moved), pg.moved = 0;
     }
@@ -2331,7 +2535,7 @@ static void got(void) {
             pg.up = 0; /* asked to end: its level's reload starts nothing */
         if (ok && !strcmp(pg.aop, "stop")) {
             app()->launched = app()->hold = 0;
-            app()->wifi_off = app()->wifi;
+            app()->wifi_off = app()->wifi | app()->bt;
             navigator_back();
         } else if (ok && l == top() && l->state == K_READY && l->live)
             keep_sel(), fetch(l); /* a live level stays shown, asked again now: no Loading… page */
@@ -2577,7 +2781,7 @@ static int go(const void *unused) {
         char t[48];
         tk_snprintf(t, sizeof t, "%s 已停止", app()->name);
         app_stop(app(), 0);
-        app()->wifi_off = app()->wifi;
+        app()->wifi_off = app()->wifi | app()->bt;
         toast(t);
         navigator_back();
     } else if (l->state == K_ERROR) {
@@ -2812,25 +3016,23 @@ void addon_open_id(const char *id) {
         }
 }
 
-/* Home's Shortcut (theme_engine.c): the present, unhidden app with this id, the card read again,
- * or -1. addon_open_app presses its row (a Streaming row's waiting for Smart Wi-Fi's link, as
+/* Home's Shortcut (theme_engine.c): addon_open_app presses the row of the present, unhidden app
+ * with this id, the card read again (a Streaming row's waiting for Smart Wi-Fi's link, as
  * addon_open does): -1 with none. addon_name_of names it as the last read found it (the card read
  * once when nothing has read it yet: it is asked as Home paints), its id with none. addon_sorted
  * puts the games' (game 1) or the other apps' slots in slots by name, for the Shortcut picker
  * (shortcut_pick.c): how many. */
-static int app_of(const char *id) {
+int addon_open_app(const char *id) {
     addon_scan();
     for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !ap.a[i].hidden && !strcmp(ap.a[i].id, id)) return i;
+        if (ap.a[i].present && !ap.a[i].hidden && !strcmp(ap.a[i].id, id)) {
+            if (ap.a[i].row == ROW_STREAMING)
+                addon_open((void *)(long)i, 0);
+            else
+                press(i);
+            return 0;
+        }
     return -1;
-}
-int addon_open_app(const char *id) {
-    int i = app_of(id);
-    if (i >= 0 && ap.a[i].row == ROW_STREAMING)
-        addon_open((void *)(long)i, 0);
-    else if (i >= 0)
-        press(i);
-    return i < 0 ? -1 : 0;
 }
 const char *addon_name_of(const char *id) {
     if (!ap.n) slots_read();

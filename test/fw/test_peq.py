@@ -1316,7 +1316,7 @@ def test_import_a_file(fw):
     g = api(fw)
     Card(fw, {'/mnt/mmc/EQ/a.txt': b'Preamp: -3 dB\n'})
     p, err = Preset(), Error()
-    assert g.peq_import_file(b'/mnt/mmc/EQ/a.txt', r(p), r(err)) and p.preamp == -3
+    assert g.peq_import_file(b'/mnt/mmc/EQ/a.txt', r(p), r(err)) and p.automatic == 1  # its Preamp: line unused
 
 
 def test_import_no_file_says_so(fw):

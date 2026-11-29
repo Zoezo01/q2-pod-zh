@@ -32,6 +32,22 @@ static int ple_checked(void *ctx, int n, char **v, char **names) {
     c->seen++;
     return 0;
 }
+/* One song into playlist dest through stock's add (batch_add_file, 0x4ff344), as class cls: in a
+ * list of its own, since stock rewrites the added record's ID and cd_num, under ple_add_select.
+ * 0 with no memory for the list. Stock's insert fails without a word. */
+static int pl_add_one(int cls, void *r, int dest) {
+    void *one = _create_deque("stSongInfo");
+    if (!one) return 0;
+    deque_init(one);
+    _deque_push_back(one, r);
+    if (!ple_add_select && (ple_add_select = _create_vector("int"))) {
+        vector_init(ple_add_select);
+        _vector_push_back(ple_add_select, 1);
+    }
+    if (ple_add_select) batch_add_file(cls, 0xf00b, one, ple_add_select, dest);
+    deque_destroy(one);
+    return 1;
+}
 static int ple_changed(void *ctx, int n, char **v, char **names) {
     return n != 1 || !v[0] || atoi(v[0]) != 1;
 }
@@ -245,22 +261,10 @@ static int ple_run(const void *unused) {
                 toast("已在播放列表中");
             else {
                 int before = (int)deque_size(ple.songs);
-                void *one = _create_deque("stSongInfo");
-                if (!one) {
+                if (!pl_add_one(0xf001, r, ple.dest)) {
                     toast("无法保存播放列表");
                     return 0;
                 }
-                deque_init(one);
-                _deque_push_back(one, r); /* stock rewrites the added record's ID and cd_num */
-                if (!ple_add_select) {
-                    ple_add_select = _create_vector("int");
-                    if (ple_add_select) {
-                        vector_init(ple_add_select);
-                        _vector_push_back(ple_add_select, 1);
-                    }
-                }
-                if (ple_add_select) batch_add_file(0xf001, 0xf00b, one, ple_add_select, ple.dest);
-                deque_destroy(one);
                 ple_reload();
                 int added = (int)deque_size(ple.songs) > before;
                 if (added) ple_tick(widget_get_child(ple.view, (unsigned)action));
@@ -559,36 +563,129 @@ int ringnav_playlistsmore(widget_t *win, void *ctx) {
     return result;
 }
 
-/* The row alone selected in the stock batch record, as player_addplayList (0x517d68) does. */
+/* The row alone selected in the stock batch record, as player_addplayList (0x517d68) does. Never
+ * an index outside the record just sized: stock's batch_set_selectitem (0x4ff0c8) writes there
+ * unchecked, and a record of none has no storage (a write through NULL). A cover's hold names no
+ * row, so its menu leaves qm_idx and qm_rows as they were: both 0 after boot. */
 void qm_select(void) {
     batch_init_selectrecord((int)st.qm_rows);
-    batch_set_selectitem((int)st.qm_idx);
+    if (st.qm_idx < st.qm_rows) batch_set_selectitem((int)st.qm_idx);
 }
 
 /* Stock playlist rows use the queue in add mode 2. Guard their final dispatch as well. */
 #define PLAYLIST_PICK ((int (*)(void *, event_t *))0x4b4840)
-static int pl_at(widget_t *button);
-/* An album's songs (qm_own_songs, taken as the picker opened: qm_songs) into the picked playlist,
- * in qm_collect's order, every one selected, through batch_add_file as the editor's add; then the
- * toast and the picker's close, as stock's pick. ponytail: an album's tracks, so no cap; stock's
- * add runs on the UI thread. */
-static int pl_add_songs(widget_t *button, void *songs) {
-    void *lists = P(p_deque_playlist, 0);
-    int at = pl_at(button);
-    void *r = lists && (unsigned)at < deque_size(lists) ? deque_at(lists, (unsigned)at) : 0;
-    unsigned n = songs ? deque_size(songs) : 0;
-    if (r && n) {
-        batch_init_selectrecord((int)n);
-        for (unsigned i = 0; i < n; ++i) batch_set_selectitem((int)i);
-        batch_add_file(0xf001, 0xf00b, songs, P(p_vector_select_record, 0), I(r, REC_DISC));
+static void *pl_record(widget_t *button);
+/* A row of songs' own (qm_own_songs, taken as the picker opened: qm_songs) into the picked
+ * playlist, in qm_collect's order. The pick starts the add and writes nothing; pl_add_pass adds a
+ * slice of the songs a pass of the UI's loop, each as the editor adds one (pl_add_one) as class
+ * cls, so the loop paints, takes keys, runs stock's idle tick (0x51f958: a song that ends plays
+ * the next) and feeds the watchdog between slices. pa is the add under way: its timer (0 none),
+ * the next song, the first there was to add, the playlist's cd_num, the class and the playlist's
+ * count before.
+ * The pick is refused, with nothing written, for a row that is no playlist of the list (its index,
+ * and a cd_num of 0-99: the table's rows above them are songs), a scan running (it writes on
+ * stock's shared connection from its own thread), a count that can't be read, no song to add, or
+ * no timer; one while an add is under way does nothing. A song is a record of type 8 whose file
+ * is there: stock's add reads a folder file's tags without a look at the file (0x522e30) and
+ * writes a NULL path as text (0x5da894).
+ * A pass adds songs until PL_ADD_SLICE_MS is used, one at least, and asks for the next after
+ * PL_ADD_GAP_MS; under a scan it adds none and looks again after PL_ADD_WAIT_MS, and so does the
+ * end, which asks stock of the first song on that connection (checkPlayListExist). The picker going
+ * (qm_playlist_gone) stops the add: what was written stays, and nothing is said. No menu opens
+ * while the picker is up (qm_hold), so no other add starts and nothing else frees the songs.
+ * The end waits, a look every PL_ADD_WAIT_MS, for the picker on top and still: under a lock
+ * screen, another's toast or its own close's slide the toast would nest and the close meet a
+ * window that is going. Stock's insert fails without a word, so the count before and after tells,
+ * as the editor's add: grown, Added to Playlist and the picker closes; unread, the same when the
+ * playlist has the first song; else Already in playlist when it has it, or Could not save
+ * playlist, the picker left with the songs for another playlist. The songs go before the toast,
+ * whose loop may close the picker or bring a second pick. The title reads Working… meanwhile
+ * (pl_title).
+ * ponytail: an add that wrote only some of its songs reads as added, as does one whose count
+ * can't be read after when the playlist had the first song before. The slice and the gap are feel
+ * numbers, to tune on a Q2: a longer slice adds sooner and answers the wheel later. Classic's
+ * rebuild of the rows (pl_rows, after New Playlist…) writes Playlists over Working… mid-add. */
+#define PL_ADD_SLICE_MS 100
+#define PL_ADD_GAP_MS 10
+#define PL_ADD_WAIT_MS 250
+static struct {
+    unsigned timer, at, first;
+    int dest, cls, before;
+} pa __attribute__((section(".scratch")));
+static int pl_song(void *t) {
+    return I(t, REC_TYPE) == 8 && P(t, REC_PATH) && !access(P(t, REC_PATH), 0);
+}
+static int pl_count(int dest) {
+    char sql[80];
+    tk_snprintf(sql, sizeof sql, "select count(*) from playlist where id>100 and cd_num=%d", dest);
+    return library_count(sql);
+}
+/* The picker's title, Working… while an add runs, else stock's (0x4b4ecc): Classic's bar is its
+ * navbar's label (bar_title_of), written with it as pl_rows does. */
+static void pl_title(widget_t *win, int adding) {
+    widget_t *title = widget_lookup(win, "scrlabel_title", 1);
+    if (adding)
+        widget_set_text_utf8(title, "处理中…");
+    else
+        widget_set_tr_text(title, "local_playlist");
+    bar_title_sync(win);
+}
+static int pl_add_pass(const void *unused) {
+    void *songs = qm_songs();
+    widget_t *wm = window_manager(), *win = st.qm_playlist;
+    unsigned start = (unsigned)time_now_ms(), n = songs ? deque_size(songs) : 0;
+    if (!songs) return 0; /* the picker went */
+    while (!library_scanning() && pa.at < n) {
+        void *t = deque_at(songs, pa.at++);
+        if (pl_song(t)) pl_add_one(pa.cls, t, pa.dest);
+        if ((unsigned)time_now_ms() - start >= PL_ADD_SLICE_MS) break;
     }
-    toast(r && n ? "已加入播放列表" : "无法保存播放列表");
-    if (r && n) window_close(window_of(button));
+    /* nothing to add this pass: it waits for the scan's end, or the picker on top and still */
+    int scan = library_scanning(), wait = scan || pa.at >= n;
+    widget_t *top = window_manager_get_top_window(wm);
+    int blocked = scan || top != win || window_manager_is_animating(wm);
+    if (blocked || pa.at < n) {
+        unsigned next = timer_add(pl_add_pass, (void *)0, wait ? PL_ADD_WAIT_MS : PL_ADD_GAP_MS);
+        if (next) {
+            pa.timer = next;
+            return 0;
+        }
+        if (blocked) return 8; /* RET_REPEAT: keep this timer until finishing is safe */
+    }
+    pa.timer = 0;
+    int after = pl_count(pa.dest), in = checkPlayListExist(deque_at(songs, pa.first), pa.dest);
+    int added = after > pa.before || (after < 0 && in);
+    const char *said = added ? "已加入播放列表"
+                       : in  ? "已在播放列表中"
+                             : "无法保存播放列表";
+    if (added)
+        qm_songs_free();
+    else
+        pl_title(win, 0);
+    toast(said);
+    if (added && st.qm_playlist) window_close(st.qm_playlist);
+    return 0;
+}
+static int pl_add_songs(widget_t *button, int cls) {
+    void *songs = qm_songs(), *r = pl_record(button);
+    unsigned n = songs ? deque_size(songs) : 0;
+    if (!songs || pa.timer) return 0; /* added already, under its toast; or an add under way */
+    pa.dest = r ? I(r, REC_DISC) : -1;
+    pa.cls = cls;
+    pa.at = (unsigned)pa.dest < 100 && !library_scanning() ? 0 : n; /* else no song is looked for */
+    while (pa.at < n && !pl_song(deque_at(songs, pa.at))) ++pa.at;
+    pa.first = pa.at;
+    if (pa.at < n && (pa.before = pl_count(pa.dest)) >= 0 &&
+        (pa.timer = timer_add(pl_add_pass, (void *)0, PL_ADD_GAP_MS)))
+        pl_title(st.qm_playlist, 1);
+    else
+        toast("无法保存播放列表");
     return 0;
 }
 int qm_playlist_pick(void *ctx, event_t *event) {
     char click[0x30];
-    if (qm_own_songs()) return pl_add_songs(ctx, qm_songs());
+    int cls = qm_own_songs();
+    if (cls) return pl_add_songs(ctx, cls);
     if (!qm_record()) {
         toast("队列未更改");
         return 0; /* a STOP would leave the list's scroll_view holding its grab */
@@ -601,6 +698,7 @@ int qm_playlist_pick(void *ctx, event_t *event) {
 
 int qm_playlist_gone(void *ctx, event_t *event) {
     st.qm_playlist = 0;
+    stop_timer(&pa.timer);
     qm_songs_free();
     return 0;
 }

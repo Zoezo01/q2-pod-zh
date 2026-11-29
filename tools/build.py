@@ -11,7 +11,7 @@ ZIP_SHA = '4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e'
 # 钉住（重新打的 ZIP 永远对不上官方那个）。
 TAR_SHA = '7f57884420e324ac3263571d96a35f04bbef79f35dac34162655c5822bdaa684'
 DEMO_SHA = 'e65d638d6e70332b4c3193af8ac2044941ec0157d20e41e40233aac5b0c2c59f'
-VERSION = '1.9.4'  # major.minor.patch, single digits, shown as is (About and release tag)
+VERSION = '1.9.6'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
 # 本分支的 Release 由自己发：网络更新读这个仓库的 releases/latest，release_zh.py 也往这里传。
 # 所以 Release 的 tag 必须正好等于 RELEASE_TAG（A 线是裸 VERSION，之后是 VERSION 点位），
@@ -56,7 +56,7 @@ REPO = 'Zoezo01/q2-pod-zh'  # whose releases Network Update fetches (--update-re
 # 1.8.7 这条线字母重新从 A 起：A 并入上游 1.8.5（语言/状态栏/USB/About）、1.8.6（性能）与 1.8.7（文件拆分），
 # 中文版不打 LANGUAGE_EN，语言保持简体中文；经典百分比对齐暂用上游实现，我们 V182C 的版本备份在
 # tag zh/batt-ours-v184b 与 .workbuddy/backup/statusbar-ours-v184b.txt，实机对比后再决定。
-LETTER = 'A'  # 1.9.4 线首个包：锁屏一览、显示采样率、快捷入口选择页、年代分年份、Rockbox 变应用、百度网盘恢复
+LETTER = 'A'  # 1.9.6 线首个包：表演者评分、Last.fm 关联、Boot to 任意应用、Cover Flow 分屏、曲库提速
 TAG = 'V' + VERSION.replace('.', '') + LETTER
 RELEASE_TAG = VERSION if LETTER == 'A' else f'{VERSION}.{ord(LETTER) - 64}'  # 1.8.3, 1.8.3.2, 1.8.3.3…
 
@@ -99,6 +99,8 @@ HOOKS = {
     # Library lists: an Unknown row with no songs is dropped
     'load_localclass_list': (0x51357c, 'ringnav_localclass', 'localclass'),
     'toolsQueryDbTableAndSort': (0x5daf44, 'ringnav_sorted_query', 'sorted_query'),
+    'library_name_cmp_pinyin': (0x5cc870, 'ringnav_name_cmp_pinyin', 'name_cmp_pinyin'),
+    'library_name_cmp': (0x5cd188, 'ringnav_name_cmp', 'name_cmp'),
     'toolsQueryDbTable': (0x5dad14, 'ringnav_library_query', 'dbquery'),
     # An artist's albums tab (getAlbumByAlbumArtist): the same album-artist rewrite
     'toolsQueryContentDbTable': (0x5db30c, 'ringnav_content_query', 'content_query'),
@@ -179,6 +181,12 @@ HOOKS = {
     'playermore_page_init': (0x539f60, 'ringnav_playermore', 'playermore'),
     # Classic's Search: its tabs' words, after stock's init writes them (navigation.c)
     'dialog_search_dialog_init': (0x49ff6c, 'ringnav_search_init', 'search_init'),
+    # Search (stock_map.tsv's names): what a tab's query was asked and left; the dialog coming back on top, which
+    # leaves the tab's rows alone while a new query would list the same records (library_lists.c search_kept);
+    # and stock's confirm, whose own build is then the only one
+    'search_load_results': (0x49c924, 'ringnav_search_query', 'search_query'),
+    'search_dialog_on_foreground': (0x49f924, 'ringnav_search_foreground', 'search_foreground'),
+    'search_run_query': (0x49fc68, 'ringnav_search_confirm', 'search_confirm'),
     # The sleep timer's switch as a row, under a set that hides its toolbar (navigation.c)
     'systemset_sleepshutdown_page_init': (0x4d1224, 'ringnav_sleeptimer', 'sleeptimer'),
     # Classic's Set Date and Set Time: the title and the selectors' changes, after stock's init (clock.c)
@@ -286,17 +294,21 @@ GLYPH_FALLBACK_MACRO = '#define GLYPH_FALLBACK_RANGES {' + ','.join(f'0x{u:x}' f
 # rootfs's own libraries, with display_logo's inode metadata.
 HELPER, HELPER_LIKE = 'usr/bin/q2video', 'usr/bin/display_logo'
 HELPER_LIBS = ['lib/libc-2.28.so', 'lib/libpthread-2.28.so', 'usr/lib/libasound.so.2.0.0']
-# Rockbox dual boot (docs/boot.md#rockbox): S90play starts Rockbox when boot-target says rockbox (Power's Boot to)
-# and the card has it. Play/Pause held at power-on (patch/boot.c reads the key) or Rockbox's
-# exit 0x51 (Boot stock OS) starts Q2 Pod for that session only. ponytail: the card's mount is awaited (up to 3 s
-# without a card) once Rockbox was asked for, as the card probe can't tell "no card" from "not yet". Rockbox runs
-# with the launcher contract in its tools/shanlingq2/README; demo starts when it exits, or when the
-# card has none. demo keeps its argv[0], which checkappprocess.sh pgreps for. A takeover card app's row
+# Dual boot (docs/boot.md#rockbox): S90play starts the takeover app whose id boot-target holds (Power's Boot to)
+# when the card has it, its q2app still saying takeover=1, as the row lists them. Play/Pause held at power-on
+# (patch/boot.c reads the key) or the app's exit (Rockbox's Boot stock OS) starts Q2 Pod for that session only.
+# ponytail: the card's mount is awaited (up to 3 s without a card) once an app was asked for, as the card probe can't
+# tell "no card" from "not yet". The app runs as a takeover does, its .<id>/q2-<id>; demo starts when it exits, or
+# when the card has none. demo keeps its argv[0], which checkappprocess.sh pgreps for. A takeover card app's row
 # (addon.c takeover, docs/boot.md#apps-that-take-over-the-device) leaves its id in TAKEOVER_FLAG and kills demo:
 # app() runs its .<id>/q2-<id>, the watchdog stopped in case demo's kill was not reached, then demo once more. Any
 # other end of demo ends the loop, so the watchdog reboots as stock's would. Wi-Fi is off while an app runs (WIFI_OFF).
 BOOT = 'usr/bin/q2boot'
 REMOTE = 'usr/bin/q2remote'
+# Bluetooth track information (docs/internals.md#bluetooth-track-information): BOOT_HOOK's loop starts q2mpris beside
+# each demo and ends it, its player withdrawn, before an app takes over.
+MPRIS = 'usr/bin/q2mpris'
+MPRIS_LIBS = ['lib/libc-2.28.so', 'lib/libpthread-2.28.so', 'usr/lib/libdbus-1.so.3.19.15']
 S90PLAY = 'etc/init.d/S90play'
 TAKEOVER_FLAG = '/tmp/q2pod-takeover'
 # An app in demo's place has no Wi-Fi (Rockbox can't use it) and the radio costs battery, so app() below stops it.
@@ -354,14 +366,18 @@ BOOT_HOOK = (b'    /release/bin/demo &\n', f'''    (
             rm -f /tmp/rtk_init_success /tmp/bt_startup
             /usr/bin/cmd_gpio set_func PD20 output0
         }}
-        rockbox() {{ app rockbox rockbox; }}
-        if [ "$(cat /mnt/data/boot-target 2>/dev/null)" = rockbox ] && ! /usr/bin/q2boot; then
+        # Boot to's app: an id as valid_id passes it (addon.c), as it goes in a path; q2pod or else, Q2 Pod
+        t=$(cat /mnt/data/boot-target 2>/dev/null)
+        case $t in q2pod|*[!a-z0-9-]*|'') t= ;; esac
+        if [ "$t" ] && ! /usr/bin/q2boot; then
             for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
                 [ -e /tmp/mmc_add ] && break
                 usleep 200000
             done
-            rockbox
+            # a takeover app's, as addon.c's number() reads takeover=1 and the row lists it
+            grep -qE '^takeover=0*1([^0-9]|$)' /mnt/mmc/.$t/q2app 2>/dev/null && app $t q2-$t
         fi
+        mkdir -m 700 -p /tmp/q2-bt  # btmeta.c's record for q2mpris (MPRIS)
         # Every register in the kernel log when a signal ends demo or a helper (show_regs), where a fault otherwise
         # leaves its address, epc and ra alone; the crash log keeps the log's end (docs/boot.md#apps-that-take-over-the-device)
         echo 1 > /proc/sys/kernel/print-fatal-signals
@@ -371,8 +387,11 @@ BOOT_HOOK = (b'    /release/bin/demo &\n', f'''    (
         # log. stdout stays on the console as stock's; --dev takes both (LOG_HOOK)
         (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.err); [ "${{n:-0}}" -gt 524288 ] && : >/tmp/q2-demo.err; done) &
         while :; do
+            /usr/bin/q2mpris 2>>/tmp/q2-demo.err &
             /release/bin/demo 2>>/tmp/q2-demo.err
             s=$?
+            kill $! 2>/dev/null; wait $! 2>/dev/null
+            rm -f /tmp/q2-bt/nowplaying
             [ -e {TAKEOVER_FLAG} ] || break
             id=$(cat {TAKEOVER_FLAG})
             rm -f {TAKEOVER_FLAG}
@@ -418,10 +437,10 @@ REMOTE_HOOK = (b'/usr/bin/dbus-daemon --config-file=/etc/dbus-1/system.conf\n',
 # file and its cap. In BOOT_HOOK's start path. The log is a link into an 8 MB tmpfs of its own, twice the trim, so a
 # flood between trims fills that and not /tmp; a failed mkdir, mount or ln leaves no link and the file is /tmp's.
 LOG_HOOK = (b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.err); [ "${n:-0}" -gt 524288 ] && : >/tmp/q2-demo.err; done) &\n'
-            b'        while :; do\n            /release/bin/demo 2>>/tmp/q2-demo.err\n',
+            b'        while :; do\n            /usr/bin/q2mpris 2>>/tmp/q2-demo.err &\n            /release/bin/demo 2>>/tmp/q2-demo.err\n',
             b'        mkdir /tmp/q2-log && mount -t tmpfs -o size=8m q2-log /tmp/q2-log && ln -s /tmp/q2-log/demo.log /tmp/q2-demo.log\n'
             b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.log); [ "${n:-0}" -gt 4000000 ] && : >/tmp/q2-demo.log; done) &\n'
-            b'        while :; do\n            /release/bin/demo >>/tmp/q2-demo.log 2>&1\n')
+            b'        while :; do\n            /usr/bin/q2mpris >>/tmp/q2-demo.log 2>&1 &\n            /release/bin/demo >>/tmp/q2-demo.log 2>&1\n')
 # --dev only: the wheel's frame log (playback.c wl_flush) and stale-press notes (navigation.c stale_note) go to the
 # card's q2-wheel.log, appended, when the card is up, up to 256 KB. In BOOT_HOOK's start path.
 WHEEL_LOG_HOOK = (b'        # card folder .$1\'s binary $2 in demo\'s place, its log $2.log beside it\n',
@@ -706,6 +725,10 @@ SCAN_REFRESH = (0x5dc4d8, 0x0411fd8d)  # toolsLoadAllFile's existing-song check,
 AUDIO_EXTENSION_CALLS = (0x5d4cac, 0x5d69fc)  # toolsLoadDirectory and recursive scan
 M3U_DIR_CALL = 0x518768  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
 SORT_TRIMS = (0x5cc968, 0x5cc9d4, 0x5cd280, 0x5cd2ec)
+# The jalr algo_sort_if of toolsQueryDbTable, toolsQueryDbTableAndSort and toolsQueryContentDbTable, each on the
+# list its query just read: they become jal ringnav_record_sort, libcstl's sort with each row moved by its bytes
+# (patch/record_sort.c).
+RECORD_SORTS = (0x5dae90, 0x5db0c8, 0x5db494)
 # Tag text as tagged (docs/internals.md#tag-text): toolsFixId3ErrorCode (0x5d8950), which toolsGetMusicInfo
 # runs on each of its six fields, took any field whose every character TagLib decoded below U+0100 ("Lo que
 # la música me enseñó") for GBK bytes when they went to UTF-8 and back unchanged, and showed it in Chinese
@@ -1485,6 +1508,11 @@ FUNCTIONS = {
  'label_create': ('widget_t *', 'widget_t *, int, int, int, int'),
  'label_resize_to_content': ('int', 'widget_t *, unsigned, unsigned, unsigned, unsigned'),  # Classic's toast (navigation.c toast_paint)
  'stock_search': ('int', 'void *, event_t *'),
+ 'search_track_highlight_playing': ('int', 'widget_t *'),
+ 'get_albumcover_listsize': ('int', 'void'),  # the cover list's rows
+ 'local_songercover_task': ('int', 'int, int'),  # covers asked for the cover list's rows from a row on, a count
+ 'local_albumsmallcover_task': ('int', 'int, int'),
+ 'search_timer_start': ('int', 'widget_t *'),
  'widget_set_children_layout': ('int', 'widget_t *, const char *'),
  'widget_get_canvas': ('canvas_t *', 'widget_t *'),  # the lyrics page measures its lines (lyrics.c)
  'widget_resize': ('int', 'widget_t *, int, int'),
@@ -1682,6 +1710,7 @@ FUNCTIONS = {
  'navigator_back': ('int', 'void'),
  'write_int_config': ('int', 'int, const char *, const char *'),
  'toolsWriteConfig': ('int', 'const char *, const char *, const char *, const char *'),
+ 'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode
  'toolsReadConfig': ('int', 'const char *, const char *, const char *, char *, const char *'),
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),
@@ -1712,6 +1741,12 @@ FUNCTIONS = {
  'canvas_offline_end_draw': ('int', 'canvas_t *'),
  'canvas_offline_destroy': ('int', 'canvas_t *'),
  'canvas_translate': ('int', 'canvas_t *, int, int'),
+ # A theme's anim="split" (window_split.c): stock's window animator factory, given one more animator, and the
+ # snapshot blit its slides draw with (a canvas's lcd, a bitmap, rectf_t source and destination)
+ 'window_animator_factory': ('window_animator_factory_t *', 'void'),
+ 'window_animator_factory_register': ('int', 'window_animator_factory_t *, const char *, window_animator_t *(*)(int, void *)'),
+ 'window_animator_create': ('window_animator_t *', 'int, const void *'),
+ 'lcd_draw_image': ('int', 'void *, void *, const void *, const void *'),
  'widget_vtable_on_paint_self': ('int', 'widget_t *, canvas_t *'),  # native foreground for fallback weight
  'widget_on_paint_children': ('int', 'widget_t *, canvas_t *'),  # a wallpaper thumbnail's check badge (lockscreen.c)
  'slide_menu_set_spacer': ('int', 'widget_t *, int'),
@@ -1738,6 +1773,7 @@ FUNCTIONS = {
  'album_covermode': ('int', 'void *, event_t *'),  # album_page's list/grid switch's click (library_lists.c album_view_toggle)
  # q2video's start (radio.c radio_start): the output in use, the music stopped, the DAC's power, and the standby timeouts held off
  'mclGetOutputWay': ('int', 'void'),
+ 'awake_screen': ('int', 'void'),  # the screen lit if dark, no lock window (a card app's wake)
  'mclGetLyricSize': ('int', 'void'),  # the playing track's lyric lines, 0 without
  'player_play_pause': ('int', 'void'),
  'player_next_music': ('int', 'void'), 'player_prev_music': ('int', 'void'),
@@ -1804,12 +1840,19 @@ FUNCTIONS = {
 }
 # Local stock routines in the SHA-256-pinned V1.36 executable.
 PRIVATE_FUNCTIONS = {
+    'library_name_cmp_pinyin': 0x5cc870,
+    'library_name_cmp': 0x5cd188,
     "playlist_delete_click": 0x4b62c8,
     'keylock_rows': HOOKS['keylock_rows'][0],
     'timezone_row': HOOKS['timezone_row'][0],
     'quick_lock': HOOKS['quick_lock'][0],
     "playlist_rebuild": HOOKS['playlist_rebuild'][0],  # picker init and re-entry rebuild all rows
     "stock_search": 0x5350d4,
+    'search_load_results': HOOKS['search_load_results'][0],
+    'search_dialog_on_foreground': HOOKS['search_dialog_on_foreground'][0],
+    'search_run_query': HOOKS['search_run_query'][0],
+    'search_track_highlight_playing': 0x49c6b8,  # the Songs tab's rows restyled, the playing song's as playing (widget_foreach)
+    'search_timer_start': 0x49dd94,  # the dialog's 500 ms refresh timer, started if none is stored
     "slide_menu_item_width": 0x605ed0,
     "slide_menu_on_scroll_done": 0x6064e4,
     "mcl_preload": HOOKS['mcl_preload'][0],
@@ -1874,6 +1917,7 @@ CONTEXT_DATA = {'bt_showcoding': 4, 'g_memory_info': 3476, 'g_folder_path': 1024
                 'g_local_classinfo_save': 912, 'g_artist_type': 4, 'album_modetype': 4, 'g_sort_flag': 4,
                 'g_playlistsort_flag': 4,  # a playlist's Sort (PLAYLISTSORT): 0 by name, else Time added
                 'p_deque_playlist': 4, 'p_deque_showlist': 4, 'tools_pdeq_directory': 4, 'mcl_pdeqplaylist': 4,
+                'p_deque_searchshowlist': 4, 'g_historical_record': 256,  # Search's list and the text it was asked for
                 'parse_cover_mutex': 24, 'g_playcover_mutex': 24, 'system_bar': 4, 'g_lastcover_url': 1024,
                 'g_dacoff_time': 4, 'p_vector_select_record': 4,
                 'g_play_id3_info': 2716,
@@ -1932,7 +1976,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'samplerate.c', 'shortcut_pick.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c']
 
 def compile_payload(out):  # pragma: no mutate block
     """Compile and link the payload."""
@@ -1954,7 +1998,7 @@ def compile_payload(out):  # pragma: no mutate block
     run('clang',*FLAGS,'-c',out/'trampoline.S','-o',out/'trampoline.o')
     run('ld.lld','-m','elf32ltsmip','--gc-sections','-O2','--icf=safe','-T',ROOT/'patch/link.ld','-e','ringnav',
         *[f'--undefined={name}' for _, name, _ in HOOKS.values()], f'--undefined={GRADIENT_LEAF[2]}', '--undefined=ringnav_lrc_open',
-        f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_audio_extension', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
+        f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_audio_extension', '--undefined=ringnav_record_sort', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
         '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', f'--undefined={COVERINFO_CALL[2]}',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
         '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
@@ -2243,7 +2287,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     patch_word(patched, *STANDBY_WAKE, 'Standby resume stays dark')
     patch_word(patched, *NAV_SHOWN, "stock's navigation bar stays shown")
     patch_word(patched, *WHEEL_MODE, "stock's wheel stays in Volume Mode")
-    # LANGUAGE_EN (upstream 1.8.5, forces en_US) is not applied: the default stays Simplified Chinese.
+    patch_word(patched, *JAPANESE_ORDER, "a Japanese pick keeps the lists' usual order")
     patch_word(patched, *HOME_KEYUP, 'Home binds no key-up of its own')
     patch_word(patched, *NP_CENTRE, "Now Playing leaves Centre to stock's power-key handling")
     patch_word(patched, *SCAN_CENTRE, "Update Library's dialog leaves Centre to stock's power-key handling")
@@ -2388,6 +2432,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, M3U_DIR_CALL-4) == 0x8f99bb64,
           'playlist import: expected toolsGetDirectoryM3u8 call')  # lw t9, -0x452c(gp)
     patch_word(patched, M3U_DIR_CALL, 0x0320f809, jal(ps['addon_m3u_dir']), "card apps import only their own playlists")
+    for address in RECORD_SORTS:
+        check(word(raw_demo, address-4) == 0x8f99fa34, 'record sort: expected the algo_sort_if import')  # lw t9, -0x5cc(gp)
+        patch_word(patched, address, 0x0320f809, jal(ps['ringnav_record_sort']), "sort a list's rows by moving their bytes")
     for address in SORT_TRIMS:
         patch_word(patched, address, branch(0x04110000, address, syms['toolsTrimLeft']),
                    jal(ps['ringnav_sort_key']), 'sort without a leading article')
@@ -2539,6 +2586,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     for path, (like, data) in {**{xx+n: (xx+l, d) for n, (l, d) in icons.items()}, **pages, **drawn,
                                'etc/init.d/S12usbcharge': ('etc/init.d/S20urandom', (ROOT/'patch/usb_charge.sh').read_bytes()),
                                HELPER: (HELPER_LIKE, compile_helper(out, cat, 'video', 'q2video', HELPER_LIBS)),
+                               MPRIS: (HELPER_LIKE, compile_helper(out, cat, 'mpris', 'q2mpris', MPRIS_LIBS)),
                                SCROBBLE_CA: ('etc/hosts', (ROOT/'assets/scrobble-ca.pem').read_bytes()),
                                Q2MOUNT: ('etc/init.d/S20urandom', Q2MOUNT_SH),  # an executable script's (wifi_connect.sh's is swapped)
                                BOOT: (HELPER_LIKE, compile_helper(out, cat, 'boot', 'q2boot', HELPER_LIBS[:1])),
@@ -2549,7 +2597,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                                **({REMOTE: (HELPER_LIKE, compile_helper(out, cat, 'remote', 'q2remote', HELPER_LIBS[:1]))} if dev else {})}.items():
         stock = need(inode(p, like.encode()), f'Missing stock inode for {path}')
         name = path.rsplit('/', 1)[-1]
-        if path not in (HELPER, BOOT, REMOTE): (out/name).write_bytes(data)  # package the hashed bytes, as the logo
+        if path not in (HELPER, BOOT, REMOTE, MPRIS): (out/name).write_bytes(data)  # package the hashed bytes, as the logo
         if inode(p, path.encode()):  # stock has a file of that name (V1.36's own menu_coverflow*.png): ours takes its inode
             changed_assets[path] = dict(original_sha256=sha(cat(path)), sha256=sha(data))
             p = swap_inode(p, path.encode(), out/name)
@@ -2636,7 +2684,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
             if data is not None: m.size=len(data)
             t.addfile(m,io.BytesIO(data) if data is not None else None)
     manifest = dict(input_zip_sha256=ZIP_SHA, stock_demo_sha256=DEMO_SHA, source_sha256=source,
-        input_kind=input_kind, input_sha256=input_sha,  # this build's real stock input (tar or ZIP)
+        q2mpris_sha256=sha((out/'q2mpris').read_bytes()),
         demo_sha256=sha(patched), patch_sha256=sha(payload), update_sha256=sha((out/'update.tar').read_bytes()),
         rootfs_sha256=sha(newsq.read_bytes()), kernel_sha256=sha(blobs['recovery-update/xImage']),
         patch_bytes=len(payload), ring_step_pixels=RING_STEP,

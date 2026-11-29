@@ -6,6 +6,7 @@
 # Firmware 1.9.0 and older reads only the first 32 entries, with a user's own lines after them.
 DiamondBond/q2-rockbox Rockbox
 DiamondBond/q2-rockbox-themes Rockbox Themes
+DiamondBond/q2-rockwheel RockWheel
 DiamondBond/q2-librespot Spotify
 group-a-study/q2-deezer Deezer
 group-a-study/q2-soulseek Soulseek
@@ -15,15 +16,19 @@ A4Link/q2-jellyfin Jellyfin
 lampsonlnguyen/q2-plex Plex
 m-d-e-v/q2-podcasts Podcasts
 harpmudd/q2-lma Live Music Archive
+DiamondBond/q2-piss PISS
 DiamondBond/q2-airplay AirPlay
 lampsonlnguyen/q2-utilities-app Utilities
 lampsonlnguyen/q2-weather Weather
 lampsonlnguyen/q2-books Books
 DiamondBond/q2-eq-studio EQ Studio
+# DiamondBond/q2-deck Deck
 DiamondBond/q2-mixtape Mixtape
 DiamondBond/q2-groovebox Groovebox
 DiamondBond/q2-videos Videos
 js-surya/q2-tailscale Tailscale
+# js-surya/q2-vault Vault
+# DiamondBond/q2-devices Devices
 [Games]
 DiamondBond/q2-fidget Buddy
 lampsonlnguyen/q2-arcade Arcade Games

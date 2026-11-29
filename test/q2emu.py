@@ -176,6 +176,7 @@ class Machine:
                      'widget_animator_scroll_set_params','slide_menu_set_value','toolsTimeItoa','on_wm_keyup_fun','table_client_get_virtual_h',
                      'mclGetPlayType','networkGetConnectStatus','wifi_switch',  # Smart Wi-Fi's: stock's, as before it named them
                      'bitmap_get_physical_line_length','bitmap_get_physical_height',  # the flush's: stock's, as before it named them
+                     'get_albumcover_listsize','local_songercover_task','local_albumsmallcover_task',  # Search's kept rows': stock's, as before it named them
                      'tk_sha256_init','tk_sha256_hash','tk_sha256_done'):  # Network Update's read-back: stock's own SHA-256
             self.handlers.pop(syms[name],None)
         self.mock('widget_is_instance_of','widget_animator_scroll_create','widget_animator_on',
@@ -184,6 +185,7 @@ class Machine:
             for name in ('paint','dispatch','paint_bg'):
                 self.handlers[int(manifest['patch_symbols']['stock_'+name+'_trampoline'],16)]='stock_'+name
         self.mock('pthread_create@GLIBC_2.2','pthread_detach@GLIBC_2.0','pthread_self@GLIBC_2.0')  # pthread_self: playback_poll's UI thread
+        self.mock('clock_gettime@GLIBC_2.2')  # btmeta.c's record stamp (peq.c now_ms)
         self.mock('reset_poweroptions_timer','screen_action','enable_fb','usleep@GLIBC_2.0','sprintf@GLIBC_2.0','snprintf@GLIBC_2.0',
                   'airplayGetFlag','playpause_quick_click','time@GLIBC_2.0','localtime@GLIBC_2.0','tzset@GLIBC_2.0',
                   'strlen@GLIBC_2.0','strncpy@GLIBC_2.0','strrchr@GLIBC_2.0','strcasecmp@GLIBC_2.0','strncasecmp@GLIBC_2.0','strncmp@GLIBC_2.0',
@@ -205,6 +207,7 @@ class Machine:
         self.stats={}  # paths stat finds, with their mtime (songs on the card: a card app's)
         self.image_size=(50,50)  # what widget_load_image decodes
         self.image_draws=[]; self.image_loads=[]
+        self.lcd_draws=[]  # lcd_draw_image's: (lcd, bitmap, rectf_t source, rectf_t destination)
         self.style_ints={}  # (a style, its name): what style_get_int answers; else the fallback
         self.clock=(18,14)  # local (hour, minute) for time/localtime, or the one of them that fails
         self.clock_minutes=False; self.marquee=False
@@ -571,6 +574,7 @@ class Machine:
         elif name=='pointer_event_init':
             self.word(a,b); self.word(a+0x10,c); self.word(a+O['EVENT_X'],d); self.word(a+O['EVENT_Y'],self.get(u.reg_read(UC_MIPS_REG_SP)+16)); ret=a
         elif name=='time_now_ms': ret=self.now & 0xffffffff
+        elif name=='clock_gettime@GLIBC_2.2': self.word(b,self.now//1000); self.word(b+4,self.now%1000*1000000); ret=0
         elif name=='timer_add':
             ret=0 if self.timer_fail else self.next_timer
             if ret:
@@ -656,6 +660,7 @@ class Machine:
                 ret=0
         elif name=='style_get_int': ret=self.style_ints.get((a,self.text(b)),c)
         elif name=='canvas_draw_image': self.image_draws.append(tuple(tuple(signed(self.get(r+4*i)) for i in range(4)) for r in (c,d))); ret=0
+        elif name=='lcd_draw_image': self.lcd_draws.append((a,b,*(struct.unpack('<4f',self.u.mem_read(r,16)) for r in (c,d)))); ret=0
         elif name=='widget_load_image':  # list_into is 50x50; image_size None fails the load
             self.image_loads.append(self.text(b)); ret=1 if self.image_size is None or self.text(b) in getattr(self,'image_fail',()) else 0
             if not ret: self.word(c,self.image_size[0]); self.word(c+4,self.image_size[1]); self.u.mem_write(c+8,bytes(16))  # no pixels
@@ -876,7 +881,7 @@ assert [render(t,c,v) for c,v in (('n',w),('n',0x1234),('s',t.string('Songs')),(
         '1.5','ringnav_paint','ringnav_paint','P','S','%08x'%(BASE-4),'%08x'%(SCRATCH+SCRATCH_MAX)]
 for r,v in zip((*REGS,UC_MIPS_REG_SP,UC_MIPS_REG_T9),(t.canvas,text,2,10,0x7000f000,syms['canvas_draw_text'])): t.u.reg_write(r,v)
 t.word(0x7000f010,-20); t.hook(t.u,syms['canvas_draw_text'],4,None)
-t.rockbox_mode=0; t.call(address=payload_syms['ipod_home_shortcut'],args=(0,0,0,0),gap=0)  # "Favourites", a literal: P
+t.call(address=payload_syms['ipod_home_shortcut'],args=(0,0,0,0),gap=0)  # "Favourites", a literal: P
 assert TRACE.getvalue().splitlines()==['canvas_draw_text\t"OK"\t10\t-20','ret\tipod_home_shortcut\tP']
 COVER=r'(vg:vgcanvas_|canvas_|widget_set_prop|widget_move_resize$|widget_resize$|widget_set_opacity$|widget_use_style$|image_)'
 assert {n for n in t.handlers.values() if re.match(COVER,n) and n.removeprefix('vg:') in FUNCTIONS}|{'canvas_set_global_alpha'}<=TRACE_ARGS.keys()
@@ -1712,19 +1717,24 @@ a_mac,b_mac='AA:AA:AA:AA:AA:AA','BB:BB:BB:BB:BB:BB'
 # Bluetooth volume runs through the shared hook. Mock only headset I/O
 # and stock gain; device_set_volume itself executes its native output routing.
 class OutputVolumeMachine(Machine):
-    def __init__(self,config=()):
+    def __init__(self,config=(),links=()):  # links: stock's Bluetooth link list, (MAC, status)
         super().__init__(); self.way=0; self.config.update(config); self.present.add('/mnt/data/config.ini')
+        self.links=[list(x) for x in links]
         self.byte(syms['g_volume'],20); self.byte(syms['g_maxvolume'],100)
         self.handlers.pop(syms['write_int_config'])
         for name,label in (('mclSetOutputWay','output'),('write_int_config','write_config')):
             self.handlers[HOOKS[name][0]+12]='stock_'+label
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
-        if name not in ('mclGetOutputWay','stock_output','stock_write_config'):
+        if name not in ('mclGetOutputWay','stock_output','stock_write_config','getBtLinkSize','getBtLinkItem'):
             return super().hook(u,address,size,unused)
         a,b,c=[u.reg_read(r) for r in REGS[:3]]
         self.calls.append((name,a,b,c))
-        if name=='stock_output': self.way=a; ret=1
+        if name=='getBtLinkSize': ret=len(self.links)
+        elif name=='getBtLinkItem':
+            if 0<=signed(a)<len(self.links): self.word(b,self.links[a][1]); self.u.mem_write(c,self.links[a][0].encode()+b'\0')
+            ret=0
+        elif name=='stock_output': self.way=a; ret=1
         elif name=='stock_write_config': self.config[self.text(c)]=str(a); ret=0
         else: ret=self.way
         self.returns(ret)
@@ -1840,7 +1850,7 @@ class SortMachine(Machine):
         super().__init__(); self.handlers.pop(syms['toolsTrimLeft']); self.mock('strlen@GLIBC_2.0','snprintf@GLIBC_2.0')
         for n in ('__ctype_b_loc@GLIBC_2.3','__ctype_tolower_loc@GLIBC_2.3','strncmp@GLIBC_2.0','atoi@GLIBC_2.0',
                   'strcasecmp@GLIBC_2.0','strcmp@GLIBC_2.0','strncpy@GLIBC_2.0'): self.handlers[syms[n]]='s:'+n
-        b=self.alloc(0x400); t=self.alloc(0x400)  # glibc's tables from -128: the digit class, ASCII lowercase
+        b=self.alloc(0x400); t=self.alloc(0x600)  # glibc's tables from -128 to 255: the digit class, ASCII lowercase
         for c in range(-128,256):
             self.u.mem_write(b+256+2*c,struct.pack('<H',0x800*(48<=c<58)))
             self.word(t+512+4*c,ord(chr(c).lower()) if 0<=c<128 else c)
@@ -5324,9 +5334,12 @@ class BootMachine(ResumeMachine):
             if self.failure==fail and (fail!='fopen' or self.text(u.reg_read(UC_MIPS_REG_A1))=='wb'):
                 self.returns(0 if fail in ('fopen','fwrite') else 0xffffffff); return
         return super().hook(u,address,size,unused)
-def boot_row(value=None,mode=0o100755):
+BOOT_APP='/mnt/mmc/.beat/q2-beat'  # boot_row's takeover app
+def boot_row(value=None,app=True):
     path='/mnt/data/boot-target'
-    m=BootMachine({} if value is None else {path:value}); m.rockbox_mode=mode; m.restack=True
+    m=BootMachine({} if value is None else {path:value}); m.restack=True
+    if app:  # a takeover app on the card, as Boot to lists them (addon_takeovers)
+        m.scope_tree['/mnt/mmc']=[('.beat',4)]; m.files['/mnt/mmc/.beat/q2app']=b'name=Beat\ntakeover=1\n'; m.files[BOOT_APP]=b''
     m.handlers[syms['memcmp@GLIBC_2.0']]='boot_memcmp'
     m.handlers[int(manifest['patch_symbols']['stock_power_trampoline'],16)]='stock_power'
     m.mock('ferror@GLIBC_2.0','fflush@GLIBC_2.0','fsync@GLIBC_2.0','fileno@GLIBC_2.0','navigator_to_with_context')
@@ -5336,7 +5349,7 @@ def boot_row(value=None,mode=0o100755):
     assert m.call(address=HOOKS['systemset_powermanager_page_init'][0],args=(m.top,5,0,0),gap=0)==0
     assert m.calls[0][:3]==('stock_power',m.top,5)
     kids=m.nodes[view]['children']
-    if mode!=0o100755:  # no Boot to
+    if not app:  # no Boot to
         assert len(kids)==8  # stock's two, then Standby Limit, Charge Limit, USB DAC Charging, Smart Wi-Fi, In-Vehicle and Battery History
         return m,None,None
     assert len(kids)==9

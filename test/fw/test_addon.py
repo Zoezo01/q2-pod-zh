@@ -10,10 +10,10 @@ import struct
 import pytest
 
 import host
-from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent, Game, block, card_fread, claim, high_halves, libc, text
+from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent, Game, block, card_fread, claim, fake_lists, high_halves, libc, text
 from fuzz import hostile
 from test_coverflow import png  # an icon's header
-from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh  # test_netupdate.py keeps netupdate.c's App Store mirror
+from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh, Store, needing  # test_netupdate.py keeps netupdate.c's App Store mirror
 from test_radio import Rd, execl, mixer  # noqa: F401  the mirror; the child's execl calls; USB_MIXER, for a USB DAC's volume
 from test_tidal import Au, Queue, free_stubbed  # test_tidal.py keeps tidal.c's au mirror
 from test_nav_loop import toasts
@@ -43,11 +43,12 @@ class App(C.Structure):
                 *((n, C.c_int) for n in ('qr', 'game', 'audio', 'view', 'hidden', 'present', 'launched', 'hold', 'relaunch', 'restart', 'nostop',
                                          'nowifi', 'row', 'wifi', 'wifi_off')),
                 *((n, C.c_uint) for n in ('polled', 'launch_at', 'restart_at', 'play')), ('baricon', C.c_char * 56),
-                ('barword', C.c_char * 12), ('barw', C.c_int), ('root', C.c_int), ('takeover', C.c_int)]
+                ('barword', C.c_char * 12), ('barw', C.c_int), ('root', C.c_int), ('takeover', C.c_int), ('player', C.c_int), ('lang', C.c_int),
+                ('needs', (C.c_char * 16) * 4), ('nneeds', C.c_int), ('bt', C.c_int), ('secrets', C.c_int)]
 
 
 class Ap(C.Structure):
-    _fields_ = [('a', App * APPS_MAX), ('n', C.c_int), ('cnt', C.c_int * 4), ('rows', (C.c_int * APPS_MAX) * 4)]
+    _fields_ = [('a', App * APPS_MAX), ('n', C.c_int), ('cnt', C.c_int * 4), ('rows', (C.c_int * APPS_MAX) * 4), ('boots', C.c_int), ('boot', C.c_int * APPS_MAX)]
 
 
 class Sm(C.Structure):
@@ -79,7 +80,7 @@ class Pg(C.Structure):
                 ('f', C.POINTER(C.c_char_p)), ('pages', C.c_int), ('paging', C.c_int), ('moved', C.c_byte),
                 ('sec', C.c_void_p), ('nsec', C.c_byte), ('cur', C.c_byte), ('sx', C.c_int), ('sy', C.c_int),
                 *((n, C.c_byte) for n in ('sdown', 'sclaim')), ('art_lo', C.c_int), ('art_hi', C.c_int),
-                ('sort', C.c_char_p * 6), ('field', C.c_int), ('up', C.c_int)]
+                ('sort', C.c_char_p * 6), ('field', C.c_int), ('up', C.c_int), ('tall', C.c_uint * 16), ('art_uri', C.c_uint * 8), ('art_uris', C.c_int)]
 
 
 class Qp(C.Structure):
@@ -371,6 +372,181 @@ def test_a_drop_that_doesn_t_take_ends_the_child_before_anything_runs(fw, fails)
     assert os.waitpid(child, 0)[1] == 126 << 8  # the next drop (97) and the exec (99) never came
 
 
+def wake_with_needs(fw, apps, wake=b'a', files=(), replacing=None):
+    """The runs (their /bin/sh lines) addon_wake(wake) starts on a card of apps (all root=1, so system() records them)."""
+    world = card(fw, **apps)
+    world.files.update({k: b'1' for k in files})
+    scan(fw)
+    if replacing:  # the App Store installing it
+        table = C.addressof(C.c_char.in_dll(fw.lib, 'shelf_apps'))
+        fw.var('shelf_n', C.c_int).value = fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(b'me/' + replacing, table, 1)
+        sh = fw.var('netupdate__sh', Sh)
+        sh.running, sh.job, sh.app = 1, JOB_INSTALL, 0
+    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(wake) == 1
+    return [r[0].split(b'/')[-2].lstrip(b'.') for r in world.of('system')]
+
+
+def test_a_needed_app_starts_first(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=v\n', 'v': b'root=1\n'}) == [b'v', b'a']
+
+
+def test_a_running_needed_app_isn_t_started_again(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=v\n', 'v': b'root=1\n'}, files=[b'/tmp/q2-v']) == [b'a']
+
+
+def test_a_needed_app_not_on_the_card_is_skipped(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=v\n'}) == [b'a']
+
+
+def test_needs_are_followed_one_level(fw):
+    apps = {'a': b'root=1\nneeds=v\n', 'v': b'root=1\nneeds=w\n', 'w': b'root=1\n'}
+    assert wake_with_needs(fw, apps) == [b'v', b'a']
+
+
+def test_an_app_needing_itself_starts_once(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=a\n'}) == [b'a']
+
+
+def test_a_needed_app_the_user_stopped_still_starts(fw):
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\nwifi=1\n')
+    scan(fw)
+    ap(fw).a[1].wifi_off = 1
+    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 1
+    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.v/run', b'/bin/sh /mnt/mmc/.a/run']
+    assert ap(fw).a[1].launched == 1
+
+
+def test_a_needed_app_named_twice_starts_once(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=v,v\n', 'v': b'root=1\n'}) == [b'v', b'a']
+
+
+def test_a_needed_app_starts_when_its_app_is_relaunched_after_usb_storage(fw):
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\n')
+    scan(fw)
+    a = ap(fw).a[0]
+    a.relaunch = 1
+    fw.mock('navigator_window_is_exist', lambda *_: 0)
+    world.ms = 2000
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.v/run', b'/bin/sh /mnt/mmc/.a/run']
+
+
+def test_a_needed_app_whose_binary_has_gone_since_the_scan_is_skipped(fw):
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\n')
+    scan(fw)
+    del world.files[b'/mnt/mmc/.v/q2-v']
+    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 1
+    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.a/run']
+
+
+def test_a_needed_app_being_replaced_isn_t_started_but_the_app_is(fw):
+    assert wake_with_needs(fw, {'a': b'root=1\nneeds=v\n', 'v': b'root=1\n'}, replacing=b'v') == [b'a']
+
+
+def test_after_usb_storage_a_needed_app_starts_once(fw):
+    """Both marked to start again with the card (addon_card_away), the app's slot first: launch() leaves the needed
+    app to its own poll_one, which starts it once."""
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\n')
+    scan(fw)
+    a, v = ap(fw).a[0], ap(fw).a[1]
+    a.relaunch = v.relaunch = 1
+    fw.mock('navigator_window_is_exist', lambda *_: 0)
+    world.ms = 2000
+    poll = fw.fn('addon__poll_one', None, C.POINTER(App))
+    poll(C.pointer(a))
+    poll(C.pointer(v))
+    runs = [r[0] for r in world.of('system')]
+    assert runs.count(b'/bin/sh /mnt/mmc/.v/run') == 1 and runs.count(b'/bin/sh /mnt/mmc/.a/run') == 1
+
+
+def test_an_app_being_replaced_starts_nothing_it_needs(fw):
+    """A wifi=1 app the App Store is updating isn't started, and neither is what it needs, at every Wi-Fi pass."""
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\n')
+    scan(fw)
+    table = C.addressof(C.c_char.in_dll(fw.lib, 'shelf_apps'))
+    fw.var('shelf_n', C.c_int).value = fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(b'me/a', table, 1)
+    sh = fw.var('netupdate__sh', Sh)
+    sh.running, sh.job, sh.app = 1, JOB_INSTALL, 0
+    fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a')
+    assert world.of('system') == []
+
+
+def running_needer(fw, **needing_args):
+    """The App Store over Plex (needs=vault) and Vault, Plex installed and its chained install of Vault under way, Plex
+    running (launched, its pid file there) when Vault's install is to end. Returns the Store, the card."""
+    s, card = needing(fw, **needing_args)
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.app == 1 and s.sh.chained == 1
+    scan(fw)
+    ap(fw).a[0].launched = 1
+    card.files[b'/tmp/q2-plex'] = b'1'
+    return s, card
+
+
+def vault_runs(card):
+    return [c[0] for c in card.of('system') if b'/.vault/run' in c[0]]
+
+
+def test_a_needed_app_installed_after_its_app_started_starts_when_its_install_ends(fw):
+    s, card = running_needer(fw)
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Vault is ready in Streaming'
+    assert len(vault_runs(card)) == 1 and [a.id for a in list(ap(fw).a)[:ap(fw).n] if a.launched] == [b'plex', b'vault']
+
+
+def test_a_chained_install_nothing_running_needs_isn_t_started(fw):
+    s, card = running_needer(fw)
+    del card.files[b'/tmp/q2-plex']  # Plex ended meanwhile
+    assert s.run() == 0 and s.sh.job == 0 and vault_runs(card) == []
+
+
+def test_a_chained_install_no_running_app_needs_isn_t_started(fw):
+    s, card = running_needer(fw)
+    ap(fw).a[0].nneeds = 0  # what Plex is running with does not name Vault
+    assert s.run() == 0 and s.sh.job == 0 and vault_runs(card) == []
+
+
+def user_installs_a_needed_app(fw, installed):
+    """Plex (needs=vault) installed and running, the user's own install of Vault from its row (an update when
+    `installed` has it): Vault's runs after the install ends."""
+    from test_netupdate import Disk, NEEDS_LIST, SOURCES, app_zip, github, one_app, store_net
+    tags = {b'/mnt/mmc/.q2/apps/%s.tag' % n: b'1.0' for n in installed}
+    bins = {b'/mnt/mmc/.q2/apps/%s.files' % n: b'.%s/q2-%s\n' % (n, n) for n in installed}
+    bins.update({b'/mnt/mmc/.%s/q2-%s' % (n, n): b'ELF' for n in installed})
+    card = Disk(fw, {SOURCES: NEEDS_LIST, **tags, **bins, b'/mnt/mmc/.plex/q2app': b'name=Plex\nneeds=vault\n'})
+    z = app_zip(one_app('vault', b''))  # 2.0: an update over an installed 1.0
+    s = Store(fw, card)
+    s.net = store_net(fw, listed=NEEDS_LIST, api=[(0, 200, None, github('2.0', ('app.zip', len(z))))] * 3,
+                      zip=[(0, 200, None, z)])
+    s.run()
+    scan(fw)
+    ap(fw).a[0].launched = 1
+    card.files[b'/tmp/q2-plex'] = b'1'
+    s.click(2)  # Vault's row: the user's own install or update
+    assert s.sh.chained == 0
+    assert s.run() == 0 and s.sh.job == 0
+    return vault_runs(card)
+
+
+def test_a_user_s_install_of_a_needed_app_starts_it_for_the_app_that_runs(fw):
+    assert len(user_installs_a_needed_app(fw, [b'plex'])) == 1
+
+
+def test_an_update_of_a_needed_app_starts_it_again_for_the_app_that_runs(fw):
+    """Stage 3 stops the old one (addon_quit); with no wake after, it stayed stopped while Plex ran."""
+    assert len(user_installs_a_needed_app(fw, [b'plex', b'vault'])) == 1
+
+
+def test_with_the_card_away_nothing_needed_starts(fw):
+    world = card(fw, a=b'root=1\nneeds=v\n', v=b'root=1\n')
+    scan(fw)
+    for k in [k for k in world.files if k.startswith(b'/mnt/mmc/')]:
+        del world.files[k]
+    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 0
+    assert world.of('system') == []
+
+
 def test_an_app_the_card_doesn_t_hold_isn_t_woken(fw):
     slots(fw, b'a')
     assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'b') == 0
@@ -538,15 +714,35 @@ def test_caps_has_wifi_and_network(fw):
     assert b'wifi' in words and b'network' in words
 
 
+def test_caps_has_needs(fw):
+    world = card(fw, one=b'name=N\n')
+    scan(fw)
+    words = world.files[b'/tmp/q2-addon.caps'].split()
+    assert b'needs' in words
+
+
+@pytest.mark.parametrize('manifest,ids', [
+    (b'needs=vault\n', [b'vault']), (b'needs=vault,b\r\n', [b'vault', b'b']), (b'needs= vault , b \n', [b'vault', b'b']),
+    (b'name=A\n', []), (b'needs=\n', []), (b'needs=Bad!,x y,,c-d,,UPPER,\n', [b'c-d']),
+    (b'needs=,,,a b,c-d,UPPER,x/../y,aaaaaaaaaaaaaaaaaaaaa\n', [b'c-d']),
+    (b'needs=a,b,c,d,e\n', [b'a', b'b', b'c', b'd'])])
+def test_needs_lists_the_ids(fw, manifest, ids):
+    card(fw, foo=manifest)
+    scan(fw)
+    a = ap(fw).a[0]
+    assert a.id == b'foo'
+    assert [a.needs[i].value for i in range(a.nneeds)] == ids
+
+
 def test_a_wifi_app_does_not_hold_the_radio(fw):
     world = card(fw, vpn=b'name=Tunnel\nwifi=1\n', foo=b'name=Foo\n')
     scan(fw)
     running = fw.fn('addon_running', C.c_int)
-    fw.fn('addon_wifi_start', None)()
+    fw.fn('addon_follow_start', None, C.c_int)(0)
     vpn = [ap(fw).a[i] for i in range(2) if ap(fw).a[i].id == b'vpn'][0]
     assert vpn.launched == 1 and world.of('system') == [(b'/bin/sh /mnt/mmc/.vpn/run',)]
     assert running() == 0
-    fw.fn('addon_wifi_start', None)()  # already running: no second start
+    fw.fn('addon_follow_start', None, C.c_int)(0)  # already running: no second start
     assert len(world.of('system')) == 1
     foo = [ap(fw).a[i] for i in range(2) if ap(fw).a[i].id == b'foo'][0]
     foo.launched = 1
@@ -556,26 +752,26 @@ def test_a_wifi_app_does_not_hold_the_radio(fw):
 def test_a_user_stop_marks_a_wifi_app_off_until_released(fw):
     world = card(fw, vpn=b'name=Tunnel\nwifi=1\n')
     scan(fw)
-    fw.fn('addon_wifi_start', None)()
+    fw.fn('addon_follow_start', None, C.c_int)(0)
     fw.fn('addon_stop', None)()  # Stop Streaming Services
     a = ap(fw).a[0]
     assert (a.launched, a.wifi_off) == (0, 1)
-    fw.fn('addon_wifi_start', None)()
+    fw.fn('addon_follow_start', None, C.c_int)(0)
     assert len(world.of('system')) == 2  # the start and the stop: no second start
-    fw.fn('addon_wifi_release', None)()
-    fw.fn('addon_wifi_start', None)()
+    fw.fn('addon_follow_release', None, C.c_int)(0)
+    fw.fn('addon_follow_start', None, C.c_int)(0)
     assert a.wifi_off == 0 and a.launched == 1 and len(world.of('system')) == 3
 
 
 def test_the_follower_stop_leaves_wifi_off_clear(fw):
     world = card(fw, vpn=b'name=Tunnel\nwifi=1\n', foo=b'name=Foo\n')
     scan(fw)
-    fw.fn('addon_wifi_start', None)()
+    fw.fn('addon_follow_start', None, C.c_int)(0)
     for i in range(2):
         if ap(fw).a[i].id == b'foo':
             ap(fw).a[i].launched = 1
     world.files[b'/tmp/q2-vpn'] = b'1234'
-    fw.fn('addon_wifi_stop', None)()
+    fw.fn('addon_follow_stop', None, C.c_int)(0)
     vpn, foo = sorted((ap(fw).a[i] for i in range(2)), key=lambda a: a.id != b'vpn')
     assert (vpn.launched, vpn.wifi_off, foo.launched) == (0, 0, 1)  # a plain app is not the follower's
 
@@ -794,7 +990,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -2781,6 +2977,33 @@ def test_a_game_left_idle_two_minutes_is_ended(fw):
     assert g.kills() == [(4242, 15)]
 
 
+SEEN_FILE = b'/tmp/q2-addon.seen'
+
+
+def test_an_apps_seen_file_touched_in_the_last_two_minutes_counts_as_input(fw):
+    g = CardGame(fw)
+    g.start()
+    g.world.files[SEEN_FILE] = b''
+    g.world.mtime[SEEN_FILE] = g.world.now - 30  # a controller another app reads, used 30 s ago
+    g.poll(120000)
+    assert g.kills() == []
+    g.world.now += 90  # the app stopped touching it: idle from the touch, 90 s after the look
+    g.poll(89999)
+    assert g.kills() == []
+    g.poll(1)
+    assert g.kills() == [(4242, 15)]
+
+
+@pytest.mark.parametrize('ago', [120, 200, -5])  # as old as the idle time, older, ahead of the clock
+def test_a_seen_file_not_touched_lately_is_no_input(fw, ago):
+    g = CardGame(fw)
+    g.start()
+    g.world.files[SEEN_FILE] = b''
+    g.world.mtime[SEEN_FILE] = g.world.now - ago
+    g.poll(120000)
+    assert g.kills() == [(4242, 15)]
+
+
 def test_smart_awake_keeps_an_idle_game(fw):
     Config(fw, KEEPLIT=b'1')
     g = CardGame(fw)
@@ -2838,30 +3061,8 @@ class Page:
         self.world.files[b'/tmp/q2-foo'] = b'1234'
         self.page, self.view = block(fw, size=4096), block(fw, size=4096)  # widgets' bytes, all zero
         self.ap, self.pg, self.req = ap(fw), fw.var('addon__pg', Pg), fw.var('addon__req', Req)
-        def timer(*_):
-            self.timers += 1
-            return self.timers
-        def lists(*_):
-            self.drawn = 0
-            return self.view
-        def row(*_):
-            self.drawn += 1
-            return self.view
-        def toast(path, info, *_):
-            self.toasts.append(C.string_at(info + 8))
-        def prop(w, name, default, *_):
-            key = C.string_at(name)
-            return self.sel if key == b'_ringnav_index' else self.y if key == b'yoffset' else default
-        fw.mock('fw_pthread_create', lambda *_: 0)
-        fw.mock('timer_add', timer)
-        fw.mock('window_create', lambda *_: self.page)
-        fw.mock('scroll_view_create', lists)
-        fw.mock('list_item_create', row)
-        fw.mock('widget_get_child', lambda *_: self.view)
-        fw.mock('widget_lookup', lambda *_: self.view)
-        fw.mock('navigator_to_with_context', toast)
+        fake_lists(self, fw)
         fw.mock('navigator_back', lambda *_: setattr(self, 'backs', self.backs + 1))
-        fw.mock('widget_get_prop_int', prop)
         scan(fw)
         if opens:
             fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
@@ -3337,11 +3538,12 @@ def test_a_rows_bitmap_is_let_go_before_its_image_and_at_the_level_end(fw):
 
 
 def scrolled(fw, count):
-    """A list of count rows with a cover in row 0, 390 px high (five 78 px rows); its unload names; a row's URL."""
+    """A list of count rows with a cover each, 390 px high (five 78 px rows); its unload names; a row's URL."""
     p = Page(fw)
     names = unloads(fw)
     C.c_int.from_address(p.view + W_H).value = 390
-    p.world.files[art_path(b'op0', b'')] = jpeg()
+    for k in range(count):
+        p.world.files[art_path(b'op%d' % k, b'')] = jpeg()
     p.answer(rows=[item(k) for k in range(count)])
     del names[:]
     return p, names, lambda k: b'file://' + art_path(b'op%d' % k, b'')
@@ -3537,14 +3739,29 @@ def test_a_press_with_a_page_in_flight_asks_for_the_window(fw):
 
 
 def test_a_page_row_in_a_list_with_covers_is_as_high_as_its_rows(fw):
-    """addon.c row: a page row takes art_row's path, 78 px, its cover's room empty, as the trailing row."""
+    """addon.c row: a page row takes art_row's path, a plain row's height under the cover's, as the trailing row."""
     p = Page(fw)
     p.world.files[art_path(b'op0', b'')] = jpeg()
     moved, images = [], []
     fw.mock('widget_move_resize', lambda _, x, y, w, h, *__: moved.append((x, y, w, h)) or 0)
     fw.mock('image_create', lambda *_: images.append(1) or 0)
     p.answer(rows=[item(0), NEXT])
-    assert p.top.art == 1 and (0, 0, 375, 78) in moved and (0, 78, 375, 78) in moved and len(images) == 1
+    plain = fw.fn('page_h', C.c_int, C.c_int)(64)
+    assert p.top.art == 1 and (0, 0, 375, 78) in moved and (0, 78, 375, plain) in moved and len(images) == 1
+
+
+def test_a_row_without_a_cover_is_plain_unless_a_row_of_its_uri_has_one(fw):
+    """addon.c art_tall: a song whose cover is missing keeps the cover's room, as a row of its uri has one; a row
+    of another uri (an info line, an action) is a plain row's height, and the rows under it move up."""
+    p = Page(fw)
+    p.world.files[art_path(b'song', b'1')] = jpeg()
+    moved = []
+    fw.mock('widget_move_resize', lambda _, x, y, w, h, *__: moved.append((x, y, w, h)) or 0)
+    p.answer(rows=[(b'action', b'song', b'One', b'sub', b'1', b''), (b'info', b'', b'Artists', b'sub', b'', b''),
+                   (b'action', b'song', b'Two', b'sub', b'2', b''), (b'action', b'save', b'Save', b'sub', b'', b'')])
+    plain = fw.fn('page_h', C.c_int, C.c_int)(64)
+    rows = [m for m in moved if m[0] == 0 and m[2] == 375]
+    assert rows == [(0, 0, 375, 78), (0, 78, 375, plain), (0, 78 + plain, 375, 78), (0, 156 + plain, 375, plain)]
 
 
 def test_more_is_a_level_of_its_own_at_the_newest_cursor(fw):

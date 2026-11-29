@@ -157,6 +157,23 @@ static volatile unsigned wh_tick_at __attribute__((section(".scratch"))),
     wh_since __attribute__((section(".scratch"))), wh_armed_at __attribute__((section(".scratch")));
 static volatile int wh_armed __attribute__((section(".scratch")));
 volatile int wheel_mute __attribute__((section(".scratch")));
+/* A card app's wheel (addon_player.c): n ticks, clockwise (KEY_NEXT, down a list) for n > 0, each
+ * a press and a release posted as SyncLink's keys are (ringnav_post_key, so Buttons Lock passes
+ * them), as many as leave WHEEL_QUEUE_FREE slots, wheel_post's guard; each stamps a ring frame, so
+ * tick_gate takes it as a finger's. Returns the ticks posted. */
+int wheel_remote(int n) {
+    unsigned char *loop = main_loop();
+    unsigned short *q = loop ? *(unsigned short **)(loop + LOOP_QUEUE) : 0;
+    int key = n > 0 ? KEY_NEXT : KEY_PREV, k = 0;
+    for (n = n < 0 ? -n : n; q && k < n; ++k) {
+        int used = q[2] ? q[3] : (q[1] - q[0] + q[3]) % q[3];
+        if (q[3] - used < WHEEL_QUEUE_FREE + 2) break;
+        wheel_frame_at = (unsigned)time_now_ms();
+        ringnav_post_key(loop, 1, key);
+        ringnav_post_key(loop, 0, key);
+    }
+    return k;
+}
 #if Q2POD_DEV
 /* ponytail: temporary, --dev builds only, comes out once the runaway report is explained. The last
  * WL_FRAMES ring frames in RAM, a store per frame; a copy goes to /mnt/data/q2-wheel.log, synced to
@@ -1268,7 +1285,7 @@ void playback_np(void) {
 /* The same row of the same list: nothing starts. SyncLink's (0x5264c4, 0x5266b4), off the UI
  * thread, stays silent, the track playing on. From another list stock loads it, and the poll goes
  * back to the place. Not a press: an app's .play (press_natural), Shuffle Albums' load, DLNA and
- * online. */
+ * online. An album's Play All then opens Now Playing, as a song's row does. */
 int ringnav_player_start(void *q, int at, int cls, int mode) {
     void *from = __builtin_return_address(0);
     if (!press_natural && !s.grouping && local_class(cls) && playback_keeps(q, at)) {
@@ -1282,7 +1299,9 @@ int ringnav_player_start(void *q, int at, int cls, int mode) {
             return 1;
         }
     }
-    return stock_player_start_trampoline(q, at, cls, mode);
+    int result = stock_player_start_trampoline(q, at, cls, mode);
+    if (from == (void *)ALBUM_PLAY_RET) playback_np();
+    return result;
 }
 int playback_group_skip(int forward) {
     if (!s.active && !playback_set(2, s.folder)) return 0;
@@ -1420,6 +1439,38 @@ unsigned playback_queue_insert(void *queue, void *add, int next) {
     }
     playback_insert(at, n, next);
     return at;
+}
+/* A card app's remove (addon_player.c): the queue's row at, not the playing one, leaves it. The row
+ * is turned to the end and popped, and every index after it moves down, as playback_queue_insert
+ * moves them up: the position, the shuffle pool (at's own entry out), the last pick and the
+ * previous index; the preload closes, as its index may name at or one after it. Advanced play
+ * follows as it follows stock's own delete. 0 when at is no row or the playing one. */
+int playback_queue_remove(unsigned at) {
+    void *q = queue(), *pool = P(MCL_POOL, 0);
+    unsigned size = q ? deque_size(q) : 0, pos = (unsigned)M(MCL_POS), k = 0;
+    if (at >= size || at == pos) return 0;
+    close_preload();
+    reverse_rows(q, at, size);
+    reverse_rows(q, at, size - 1);
+    deque_pop_back(q);
+    unsigned n = pool ? deque_size(pool) : 0;
+    for (unsigned i = 0; i < n; ++i) {
+        int x = *(int *)deque_at(pool, i);
+        if ((unsigned)x != at) *(int *)deque_at(pool, k++) = (unsigned)x > at ? x - 1 : x;
+    }
+    for (; n > k; --n) deque_pop_back(pool);
+    if (pos > at && pos < size) M(MCL_POS) = (int)pos - 1;
+    if (M(MCL_LASTPOS) != -1 && (unsigned)M(MCL_LASTPOS) >= at)
+        M(MCL_LASTPOS) = (unsigned)M(MCL_LASTPOS) == at ? -1 : M(MCL_LASTPOS) - 1;
+    if (back_to && (unsigned)back_to - 1 >= at)
+        back_to = (unsigned)back_to - 1 == at ? 0 : back_to - 1;
+    if (!s.active) {
+        s.dirty = 1; /* the plain snapshot, on the next UI pass */
+        return 1;
+    }
+    follow_queue();
+    playback_save();
+    return 1;
 }
 /* Up Next's hold: the queue's track at from plays next, ahead of any pending Play Next. Only the
  * pending list changes: from joins its front (out of its old place there), so the queue, its
@@ -1856,6 +1907,7 @@ static int playback_next(void) {
     return (mode == 0 || mode == 3) && at + 1 < n ? (int)at + 1 : -1;
 }
 void playback_poll(void) {
+    btmeta_poll();
     ui_thread = pthread_self();
     wheel_pct(); /* the saved sensitivity from the first UI pass */
     if (too_long) {

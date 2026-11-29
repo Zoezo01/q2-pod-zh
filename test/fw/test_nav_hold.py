@@ -344,15 +344,18 @@ class Ui:
         return C.cast(getattr(self.fw.lib, name if '__' in name or name.startswith('ringnav') else ui_name(self.fw.lib, name)), C.c_void_p).value
 
     def due(self, name=None):
-        """The next loop pass: every timer pending now (or only name's) runs once, as stock's one-shots do."""
+        """The next loop pass: every timer pending now (or only name's) runs once, keeping timers that return RET_REPEAT."""
         ran = []
         for t, (fn, ctx, ms) in list(self.timers.items()):
             if name is not None and fn != self.fn(name):
                 continue
-            del self.timers[t]
+            if t not in self.timers:
+                continue
             info = C.create_string_buffer(0x40)
             C.c_void_p.from_address(C.addressof(info) + TIMER_CTX).value = ctx or None
             ran.append(C.CFUNCTYPE(C.c_int, C.c_void_p)(fn)(C.addressof(info)))
+            if ran[-1] != 8:
+                self.timers.pop(t, None)
         return ran
 
     def pending(self):
@@ -2093,6 +2096,569 @@ def test_a_pick_after_the_queue_changed_adds_nothing(hold, recs, ui, st, fw):
     assert ui.click(row) == 0 and ui.toasts == ['Queue unchanged'] and log[0] == 0
 
 
+# Add to Playlist's own add (pl_add_songs): a cover, an album, a group or a folder row.
+def picker(hold, recs, ui, fw, playlists=2):
+    """Add to Playlist's picker as stock builds it in add mode: a button a playlist, bound to stock's pick and named
+    by its index in p_deque_playlist. Its rows, there once it opens, and the playlists' records."""
+    headers = [recs(name=f'List {i}', id_=i + 1, disc=i + 1) for i in range(playlists)]
+    fw.var('fw_ctx_p_deque_playlist', C.c_uint).value = hold.deques.new(headers)
+    rows = []
+
+    def open_(ctx):
+        win = ui.window('playlist_page')
+        nav = ui.child(win, 'view')
+        ui.nodes[nav].name = 'view_navbar'
+        title = ui.child(nav, 'hscroll_label')
+        ui.nodes[title].name, ui.nodes[title].text = 'scrlabel_title', 'local_playlist'  # stock's tr_text (0x4b4ecc)
+        for i in range(playlists):
+            rows.append(ui.child(win, 'button'))
+            ui.nodes[rows[-1]].name = str(i)
+            ui.bind(rows[-1], EVT_CLICK, PLAYLIST_PICK, rows[-1])
+    ui.routes['localmusic/playlist_page'] = open_
+    return rows, headers
+
+
+def answers(hold, fw, query, songs):
+    """Stock's library query answering songs into the staging deque, as its getMusicBy... do."""
+    fw.mock(query, lambda *_: hold.deques[fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value].extend(songs) or 0)
+
+
+def selections(fw):
+    """Stock's batch selection as the calls left it: (size, the indices set) a batch_init_selectrecord."""
+    made: list[tuple[int, list[int]]] = []
+    for name, args in fw.calls():
+        if name == 'batch_init_selectrecord':
+            made.append((C.c_int(args[0]).value, []))
+        elif name == 'batch_set_selectitem':
+            made[-1][1].append(C.c_int(args[0]).value)  # one before any record was sized has no record at all
+    return made
+
+
+class Lists:
+    """The playlist table under the menu's own add: batch_add_file writing its list's one song unless the playlist has
+    it (stock's copy check), checkPlayListExist, and the count pl_add_songs reads before and after on a connection of
+    its own (library_count). full: stock's insert fails, without a word, as it does; unread: the count can't be had;
+    gone: the songs' files that aren't there, None every one (the card away). calls: (class, the song, cd_num) an
+    add; during runs inside one. The clock moves a millisecond a read and cost more a song added."""
+    def __init__(self, hold, fw):
+        self.hold, self.fw, self.rows, self.calls = hold, fw, [], []
+        self.full = self.unread = False
+        self.during, self.gone, self.now, self.cost = None, set(), 0, 0
+        fw.mock('fw_access', lambda path, *_: -1 if self.gone is None or cstr(path) in self.gone else 0)
+        fw.mock('batch_add_file', self.add)
+        fw.mock('_create_vector', lambda *_: 0x7e)  # the one private selection (pl_add_one)
+        fw.mock('time_now_ms', self.clock)
+        fw.mock('checkPlayListExist', lambda r, dest, *_: (C.c_int(dest).value, field(r, REC_PATH)) in self.rows)
+        fw.mock('sqlite3_open', lambda path, db, *_: setattr(C.c_void_p.from_address(db), 'value', 0x5d))
+        fw.mock('sqlite3_exec', self.exec)
+
+    def clock(self, *_):
+        self.now += 1
+        return self.now
+
+    def add(self, cls, into, songs, select, dest, *_):
+        records, dest = list(self.hold.deques[songs]), C.c_int(dest).value
+        assert into == 0xf00b and select == 0x7e and len(records) == 1
+        self.calls += [(cls, r, dest) for r in records]
+        self.now += self.cost * len(records)
+        if self.during:
+            self.during()
+        for r in records:
+            if not self.full and (dest, field(r, REC_PATH)) not in self.rows:
+                self.rows.append((dest, field(r, REC_PATH)))
+        return 1
+
+    def exec(self, db, sql, callback, ctx, *_):
+        m = re.fullmatch(r'select count\(\*\) from playlist where id>100 and cd_num=(\d+)', cstr(sql))
+        if not m:
+            return 0  # the connection's pragmas
+        if self.unread:
+            return 1
+        row = (C.c_char_p * 1)(b'%d' % sum(dest == int(m[1]) for dest, _ in self.rows))
+        C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.POINTER(C.c_char_p), C.c_void_p)(callback)(ctx, 1, row, None)
+        return 0
+
+    def paths(self, dest):
+        return [p for d, p in self.rows if d == dest]
+
+
+def passes(ui, most=600):
+    """The add's timer run to its end, a pass a turn of the UI's loop: how many it took. An add that never ends fails
+    here, at once."""
+    for n in range(most):
+        if not ui.due('pl_add_pass'):
+            return n
+    raise AssertionError('the add never ends')
+
+
+def pick(ui, row):
+    """A playlist's row picked in the picker, and the add it starts run to its end: the passes it took."""
+    assert ui.click(row) == 0
+    return passes(ui)
+
+
+def adding(ui):
+    """The add's pass as it waits its turn: the gap it asked for, None with no add under way."""
+    waits = [ms for fn, _, ms in ui.timers.values() if fn == ui.fn('pl_add_pass')]
+    assert len(waits) < 2
+    return waits[0] if waits else None
+
+
+def title(ui, row):
+    """The picker's title, as its navbar's label has it: (the text, whether stock's own, set by its key)."""
+    label = ui.nodes[ui.lookup(ui.nodes[row].parent, 'scrlabel_title', 1)]
+    return label.text, bool(getattr(label, 'tr', False))
+
+
+def held_cover(hold, recs, ui, fw, songs):
+    """Cover Flow's covers with a cover held, its album's songs getMusicByAlbum's answer; the menu up."""
+    album = recs(path='/mnt/mmc/Music/a', album='Abbey Road', artist='The Beatles', kind=4, id_=1)
+    cf = cover_flow(fw, ui, 1)  # COVERS
+    hold.slide = C.create_string_buffer(0x100)
+    cf.slide, cf.albums = C.addressof(hold.slide), hold.deques.new([album])
+    answers(hold, fw, 'getMusicByAlbum', songs)
+    hold.hold()
+    hold.menu()
+    return album
+
+
+def test_a_covers_add_to_playlist_never_selects_outside_the_record_it_sized(hold, recs, ui, fw):
+    """The first hold since boot: no row was ever selected, so the menu's index and row count are both 0, and stock's
+    batch_set_selectitem(0) on a record of none writes through its empty vector's NULL."""
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    rows, headers = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    held_cover(hold, recs, ui, fw, songs)
+    hold.pick('Add to Playlist')
+    assert selections(fw) == []  # a cover is no row of any list: nothing to select as the picker opens
+    pick(ui, rows[1])
+    assert selections(fw) == [] and lists.calls == [(0xf001, r, 2) for r in songs]  # nor does its add: a selection of its own
+    assert ui.toasts == ['Added to Playlist'] and ui.top() != ui.nodes[rows[1]].parent
+
+
+@pytest.mark.parametrize('idx, rows, chosen', [(5, 3, []), (3, 3, []), (0, 0, []), (2, 3, [2]), (0, 1, [0])])
+def test_the_rows_selection_never_names_an_index_outside_its_record(fw, st, idx, rows, chosen):
+    """0 of 0 is a cover's first hold since boot: stock's set would write through the empty record's NULL."""
+    st('qm_idx', C.c_uint).value, st('qm_rows', C.c_uint).value = idx, rows
+    fw.fn('qm_select', None)()
+    assert selections(fw) == [(rows, chosen)]
+
+
+def test_a_song_rows_add_to_playlist_stays_stocks_with_the_row_selected(hold, recs, ui, st, fw):
+    rows, headers = picker(hold, recs, ui, fw)
+    hold.songs_page('allmusic_page', [song(recs, i) for i in range(3)], sel=1)
+    made = len(hold.deques.lists)
+    hold.hold()
+    hold.menu()
+    hold.pick('Add to Playlist')
+    assert selections(fw) == [(3, [1])] and ui.contexts[-1] == ('localmusic/playlist_page', 0x10000 | 0xf001)
+    assert not st('qm_playlist', C.c_void_p).value and len(hold.deques.lists) == made  # its pick is stock's own
+    assert ui.handlers(rows[0], EVT_CLICK) == [PLAYLIST_PICK]
+
+
+# Every row of more than a song adds its own songs, as Play Next queues them.
+def held_row(hold, recs, ui, fw, kind, songs):
+    """A held row of kind whose songs stock's query for it answers; the menu up. The class stock's add takes them as."""
+    if kind == 'folder':
+        C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/Music\0', 15)
+        hold.songs_page('folder_page', [recs(name=n, kind=4) for n in ('Jazz', 'Rock')], sel=0)
+        fw.mock('toolsLoadDirectory', lambda path, *_: hold.deques[fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value]
+                .extend(songs if cstr(path) == '/mnt/mmc/Music/Jazz' else []) or 0)
+    elif kind == 'artist albums':
+        struct.pack_into('<I', classinfo(fw), 0, 0xff01)
+        albums = [recs(album=a, artist='The Beatles', kind=4, id_=i + 1) for i, a in enumerate(('Help!', 'Revolver'))]
+        hold.songs_page('artistinfo_page', albums, sel=0, cls=0xf004)
+        answers(hold, fw, 'getMusicByAlbumAndSonger', songs)
+    elif kind == 'albums':
+        albums = [recs(path='/mnt/mmc/Music/a', album=a, artist='The Beatles', kind=4, id_=i + 1)
+                  for i, a in enumerate(('Abbey Road', 'Revolver'))]
+        hold.songs_page('localclass_page', albums, sel=0, cls=0xf003)
+        answers(hold, fw, 'getMusicByAlbum', songs)
+    else:
+        cls, tag, query = {'artist': (0xf004, 'artist', 'getMusicBySonger'),
+                           'composer': (0xf005, 'composer', 'getMusicByComposer'),
+                           'genre': (0xf006, 'genre', 'getMusicByGenre')}[kind]
+        hold.songs_page('localclass_page', [recs(kind=4, **{tag: f'{tag} {i}'}) for i in range(2)], sel=1, cls=cls)
+        answers(hold, fw, query, songs)
+    hold.hold()
+    hold.menu()
+    return 1 if kind == 'folder' else 0xf001
+
+
+ROWS_OF_SONGS = ('artist', 'composer', 'genre', 'artist albums', 'albums', 'folder')
+
+
+@pytest.mark.parametrize('kind', ROWS_OF_SONGS)
+def test_a_row_of_songs_adds_the_songs_play_next_would_queue(hold, recs, ui, st, fw, kind):
+    """Not stock's add of the selected row, which reads the list and the staging deque from a thread of its own while
+    the UI thread's queries point that deque elsewhere."""
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    rows, headers = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    cls = held_row(hold, recs, ui, fw, kind, songs)
+    hold.pick('Add to Playlist')
+    assert selections(fw) == [] and st('qm_playlist', C.c_void_p).value == ui.top()
+    assert all(ui.handlers(r, EVT_CLICK) == [ui.fn('qm_playlist_pick')] for r in rows)  # never stock's pick
+    pick(ui, rows[0])
+    assert lists.calls == [(cls, r, 1) for r in songs] and lists.paths(1) == [field(r, REC_PATH) for r in songs]
+    assert ui.toasts == ['Added to Playlist'] and not st('qm_playlist', C.c_void_p).value
+
+
+@pytest.mark.parametrize('kind', ROWS_OF_SONGS + ('cover',))
+@pytest.mark.parametrize('count, toast', [(0, 'No songs yet'), (500, None), (501, 'Too many songs to add')])
+def test_add_to_playlist_is_refused_before_the_picker_for_no_songs_or_too_many(hold, recs, ui, st, fw, kind, count, toast):
+    songs = [song(recs, 0)] * count
+    rows, headers = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    made = len(hold.deques.lists)
+    if kind == 'cover':
+        held_cover(hold, recs, ui, fw, songs)
+        made += 1  # its covers' list
+    else:
+        held_row(hold, recs, ui, fw, kind, songs)
+        made += 1  # its page's list
+    hold.pick('Add to Playlist')
+    assert ui.toasts == ([toast] if toast else [])
+    assert ('localmusic/playlist_page' in ui.went) == (not toast)
+    assert bool(st('qm_playlist', C.c_void_p).value) == (not toast)
+    assert toast is None or (len(hold.deques.lists) == made and not lists.calls)  # its songs let go, nothing written
+
+
+def added(hold, recs, ui, fw, songs, playlists=2):
+    """A cover's Add to Playlist with its picker up: the picker's rows, the playlists' records and the table."""
+    rows, headers = picker(hold, recs, ui, fw, playlists)
+    lists = Lists(hold, fw)
+    held_cover(hold, recs, ui, fw, songs)
+    hold.pick('Add to Playlist')
+    return rows, headers, lists
+
+
+@pytest.mark.parametrize('name, cd_num, adds', [('0', 1, True), ('7', 1, False), ('', 1, False), ('0', 100, False),
+                                                ('0', -1, False), ('0', 0, True), ('0', 99, True)])
+def test_the_picked_row_must_be_a_playlist_of_the_list(hold, recs, ui, fw, name, cd_num, adds):
+    """Its index within p_deque_playlist and its cd_num a playlist's (0-99: above them the table's rows are songs)."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    ui.nodes[rows[0]].name = name
+    struct.pack_into('<i', (C.c_char * 0x60).from_address(headers[0]), O['REC_DISC'], cd_num)
+    pick(ui, rows[0])
+    assert bool(lists.calls) == adds and ui.toasts == ['Added to Playlist' if adds else 'Could not save playlist']
+    assert (ui.nodes[rows[0]].parent in ui.stack) == (not adds)  # a refusal leaves the picker for another pick
+
+
+def test_only_songs_with_a_file_there_are_added(hold, recs, ui, fw):
+    good = [song(recs, i, track=i + 1) for i in (0, 3)]
+    folder = recs(path='/mnt/mmc/Music/1', album='Abbey Road', artist='The Beatles', kind=4, track=2)
+    gone = song(recs, 2, track=3)
+    songs = [good[0], folder, gone, good[1]]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.gone = {field(gone, REC_PATH)}
+    pick(ui, rows[0])
+    assert lists.calls == [(0xf001, r, 1) for r in good] and ui.toasts == ['Added to Playlist']
+
+
+def test_songs_with_no_file_there_write_nothing(hold, recs, ui, fw):
+    """The card taken out under the picker: stock's tag read never meets a file that isn't there."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    lists.gone = None
+    pick(ui, rows[0])
+    assert not lists.calls and ui.toasts == ['Could not save playlist'] and ui.nodes[rows[0]].parent in ui.stack
+
+
+def test_an_add_that_wrote_nothing_says_so_and_leaves_the_picker_for_another(hold, recs, ui, st, fw):
+    songs = [song(recs, i, track=i + 1) for i in range(2)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.full = True
+    pick(ui, rows[0])
+    assert ui.toasts == ['Could not save playlist'] and st('qm_playlist', C.c_void_p).value == ui.top()
+    assert title(ui, rows[0]) == ('local_playlist', True)  # stock's again
+    lists.full = False
+    pick(ui, rows[1])
+    assert ui.toasts[1:] == ['Added to Playlist'] and lists.paths(2) == [field(r, REC_PATH) for r in songs]
+    assert not st('qm_playlist', C.c_void_p).value and [dest for _, _, dest in lists.calls] == [1, 1, 2, 2]
+
+
+def test_songs_the_playlist_holds_already_say_so(hold, recs, ui, st, fw):
+    songs = [song(recs, i, track=i + 1) for i in range(2)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.rows = [(1, field(r, REC_PATH)) for r in songs]
+    pick(ui, rows[0])
+    assert ui.toasts == ['Already in playlist'] and len(lists.rows) == 2 and st('qm_playlist', C.c_void_p).value == ui.top()
+
+
+def test_a_playlist_table_that_cant_be_read_is_not_written(hold, recs, ui, fw):
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    lists.unread = True
+    pick(ui, rows[0])
+    assert not lists.calls and ui.toasts == ['Could not save playlist']
+
+
+def test_a_scan_under_the_picker_refuses_the_add(hold, recs, ui, fw):
+    """A scan writes the library on stock's shared connection, from its own thread: an add's inserts would land in its
+    transaction, unseen by the count until it commits."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    claim(O['SCAN_THREAD'])
+    saved = C.string_at(O['SCAN_DONE'], 8)
+    try:
+        C.c_int.from_address(O['SCAN_THREAD']).value, C.c_int.from_address(O['SCAN_DONE']).value = 1, 0
+        pick(ui, rows[0])
+        assert not lists.calls and ui.toasts == ['Could not save playlist'] and ui.nodes[rows[0]].parent in ui.stack
+    finally:
+        C.memmove(O['SCAN_DONE'], saved, 8)
+
+
+def test_the_add_asks_for_no_long_watchdog_span(hold, recs, ui, fw):
+    """A pass is a slice's work and the loop feeds the watchdog between them."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    wdt = Watchdog(fw)
+    wdt.poll()
+    pick(ui, rows[0])
+    assert lists.calls and wdt.calls == [(5, WDT_START, WDT_MS)]
+
+
+SLICE_MS, GAP_MS, WAIT_MS = 100, 10, 250  # playlists.c PL_ADD_SLICE_MS, PL_ADD_GAP_MS, PL_ADD_WAIT_MS
+
+
+def test_the_pick_writes_nothing_and_the_add_runs_a_slice_a_pass(hold, recs, ui, st, fw):
+    """Each pass adds songs, a list of one each, until its slice is used, then asks for the next after the loop's
+    turn: paints, keys, stock's idle tick and the watchdog's feed run between them."""
+    songs = [song(recs, i, track=i + 1) for i in range(7)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.cost = 40  # ms a song: the third ends a pass's 100
+    assert ui.click(rows[0]) == 0
+    assert not lists.calls and not ui.toasts and adding(ui) == GAP_MS and title(ui, rows[0]) == ('Working…', False)
+    took = []
+    while ui.due('pl_add_pass'):
+        took.append((len(lists.calls), adding(ui), list(ui.toasts)))
+        assert len(took) < 9
+    assert took == [(3, GAP_MS, []), (6, GAP_MS, []), (7, None, ['Added to Playlist'])]
+    assert lists.calls == [(0xf001, r, 1) for r in songs] and selections(fw) == []
+    assert not st('qm_playlist', C.c_void_p).value and ui.nodes[rows[0]].parent not in ui.stack
+
+
+def test_a_pass_adds_a_song_however_long_one_takes(hold, recs, ui, fw):
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(3)])
+    lists.cost = 5 * SLICE_MS
+    assert pick(ui, rows[0]) == 3 and len(lists.calls) == 3 and ui.toasts == ['Added to Playlist']
+
+
+def test_a_pick_while_an_add_is_under_way_does_nothing(hold, recs, ui, fw):
+    songs = [song(recs, i, track=i + 1) for i in range(4)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.cost = SLICE_MS
+    ui.click(rows[0])
+    ui.due('pl_add_pass')
+    assert ui.click(rows[1]) == 0 and adding(ui) == GAP_MS and not ui.toasts
+    passes(ui)
+    assert [dest for _, _, dest in lists.calls] == [1] * 4 and not lists.paths(2) and ui.toasts == ['Added to Playlist']
+
+
+def test_the_picker_going_stops_the_add_and_frees_its_songs(hold, recs, ui, st, fw):
+    """Return, Home held, anything: what was written stays, and nothing is said."""
+    made = len(hold.deques.lists) + 2  # the playlists', the covers'
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(4)])
+    lists.cost = SLICE_MS
+    ui.click(rows[0])
+    ui.due('pl_add_pass')
+    ui.close(ui.top())
+    assert adding(ui) is None and len(hold.deques.lists) == made and not st('qm_playlist', C.c_void_p).value
+    assert passes(ui) == 0 and len(lists.paths(1)) == 1 and not ui.toasts and not ui.errors
+
+
+def test_a_scan_starting_under_an_add_holds_it_until_the_scan_ends(hold, recs, ui, fw):
+    """The scan writes on stock's shared connection from its own thread."""
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    lists.cost = SLICE_MS
+    ui.click(rows[0])
+    ui.due('pl_add_pass')
+    claim(O['SCAN_THREAD'])
+    saved = C.string_at(O['SCAN_DONE'], 8)
+    try:
+        C.c_int.from_address(O['SCAN_THREAD']).value, C.c_int.from_address(O['SCAN_DONE']).value = 1, 0
+        ui.due('pl_add_pass'), ui.due('pl_add_pass')
+        assert len(lists.calls) == 1 and adding(ui) == WAIT_MS and not ui.toasts
+    finally:
+        C.memmove(O['SCAN_DONE'], saved, 8)
+    passes(ui)
+    assert lists.calls == [(0xf001, r, 1) for r in songs] and ui.toasts == ['Added to Playlist']
+
+
+@pytest.mark.parametrize('rearm', [True, False])
+def test_a_scan_starting_as_the_last_song_lands_holds_the_adds_end(hold, recs, ui, fw, rearm):
+    """The end asks stock whether the playlist has the first song, on that connection."""
+    songs = [song(recs, i, track=i + 1) for i in range(2)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    claim(O['SCAN_THREAD'])
+    saved = C.string_at(O['SCAN_DONE'], 8)
+
+    def scan():
+        if len(lists.calls) == len(songs):
+            C.c_int.from_address(O['SCAN_THREAD']).value, C.c_int.from_address(O['SCAN_DONE']).value = 1, 0
+    lists.during = scan
+    try:
+        ui.click(rows[0])
+        if not rearm:
+            fw.mock('timer_add', lambda *_: 0)
+        ui.due('pl_add_pass'), ui.due('pl_add_pass')
+        assert len(lists.calls) == 2 and adding(ui) == (WAIT_MS if rearm else GAP_MS) and not ui.toasts and not fw.calls('checkPlayListExist')
+    finally:
+        C.memmove(O['SCAN_DONE'], saved, 8)
+    assert passes(ui) == 1 and ui.toasts == ['Added to Playlist']
+
+
+def test_classics_bar_reads_the_pickers_title_as_it_changes(fw, ui, st, recs, mcl):
+    """Classic hides the navbar: its bar is the title on show, written with the label, not at the bar's next paint."""
+    use_set(st, CLASSIC)
+    hold = Hold(fw, ui, st, recs, mcl)
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    st('bar_title', C.c_void_p).value = bar = ui.child(0, 'label')
+    lists.full = True
+    ui.click(rows[0])
+    assert ui.nodes[bar].text == 'Working…'
+    passes(ui)
+    assert ui.nodes[bar].text == 'local_playlist' and ui.toasts == ['Could not save playlist']
+
+
+@pytest.mark.parametrize('how', ['covered', 'sliding'])
+@pytest.mark.parametrize('rearm', [True, False])
+def test_the_adds_end_waits_for_the_picker_on_top_and_still(hold, recs, ui, st, fw, how, rearm):
+    """Under the lock screen, another toast or the picker's own close as it slides, the songs go on being added; the
+    toast would nest in theirs, and the close meet a window that is going."""
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    rows, headers, lists = added(hold, recs, ui, fw, songs)
+    win, over = ui.top(), 0
+    ui.click(rows[0])
+    if not rearm:
+        fw.mock('timer_add', lambda *_: 0)
+    if how == 'covered':
+        over = ui.window('saverscreen_page')
+    else:
+        fw.mock('window_manager_is_animating', lambda *_: 1)
+    ui.due('pl_add_pass'), ui.due('pl_add_pass')
+    assert lists.calls == [(0xf001, r, 1) for r in songs] and not ui.toasts and win in ui.stack
+    assert adding(ui) == (WAIT_MS if rearm else GAP_MS)
+    if over:
+        ui.close(over)
+    fw.mock('window_manager_is_animating', lambda *_: 0)
+    assert passes(ui) == 1 and ui.toasts == ['Added to Playlist'] and win not in ui.stack and adding(ui) is None
+
+
+def test_an_add_whose_pass_cant_be_asked_for_says_so(hold, recs, ui, fw):
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    fw.mock('timer_add', lambda *_: 0)
+    pick(ui, rows[0])
+    assert not lists.calls and ui.toasts == ['Could not save playlist'] and title(ui, rows[0]) == ('local_playlist', False)
+    assert ui.nodes[rows[0]].parent in ui.stack
+
+
+def test_an_add_whose_next_pass_cant_be_asked_for_ends_with_what_it_wrote(hold, recs, ui, fw):
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(3)])
+    lists.cost = SLICE_MS
+    ui.click(rows[0])
+    fw.mock('timer_add', lambda *_: 0)
+    assert passes(ui) == 1 and len(lists.calls) == 1 and ui.toasts == ['Added to Playlist'] and adding(ui) is None
+
+
+@pytest.mark.parametrize('full, toast', [(False, 'Added to Playlist'), (True, 'Could not save playlist')])
+def test_a_count_that_cant_be_read_after_the_add_goes_by_its_first_song(hold, recs, ui, fw, full, toast):
+    """Not a refusal's words over songs that were written."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    lists.full = full
+    lists.during = lambda: setattr(lists, 'unread', True)
+    pick(ui, rows[0])
+    assert ui.toasts == [toast] and (ui.nodes[rows[0]].parent in ui.stack) == full
+
+
+@pytest.mark.parametrize('row, listed', [('Add to Playlist', 3), ('Play Next', 4)])
+def test_a_folders_walk_stops_past_the_most_add_to_playlist_adds(hold, recs, ui, fw, mcl, row, listed):
+    """Jazz's three folders of 300 songs: the third is never listed for an add of 500 at most. Play Next takes all."""
+    C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/Music\0', 15)
+    hold.songs_page('folder_page', [recs(name='Jazz', kind=4)], sel=0)
+    tree = {'/mnt/mmc/Music/Jazz': [recs(name=n, kind=4) for n in 'abc']}
+    tree.update({f'/mnt/mmc/Music/Jazz/{n}': [song(recs, 0)] * 300 for n in 'abc'})
+    read, loaded = [], []
+
+    def directory(path, *_):
+        read.append(cstr(path))
+        hold.deques[fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value].extend(tree[cstr(path)])
+        return 0
+    fw.mock('toolsLoadDirectory', directory)
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = hold.deques.new()
+    mcl.type = 1
+    fw.mock('mclLoadPlayList', lambda q, at, cls, *_: loaded.append(len(hold.deques[q])))
+    hold.hold()
+    hold.menu()
+    hold.pick(row)
+    assert len(read) == listed and (loaded == [900] if row == 'Play Next' else ui.toasts == ['Too many songs to add'])
+
+
+def during_the_toast(ui, act):
+    """The toast's dialog runs the UI's loop until it closes: act, once, as something that loop ran."""
+    go = ui.go
+
+    def toasted(name, ctx):
+        result = go(name, ctx)
+        if name == 'dialog/msginfo_dialog' and len(ui.toasts) == 1:
+            act()
+        return result
+    ui.go = toasted
+
+
+def test_a_picker_closed_under_the_adds_toast_is_not_closed_again(hold, recs, ui, st, qm, fw):
+    """Home held while the toast shows: the picker and its rows are gone when the toast's loop returns."""
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    win, songs = ui.top(), qm('qm_songs', C.c_void_p).value & 0xffffffff
+    during_the_toast(ui, lambda: ui.close(win))
+    pick(ui, rows[0])
+    assert ui.toasts == ['Added to Playlist'] and win not in [a[0] for _, a in fw.calls('window_close')]
+    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')].count(songs) == 1 and not ui.errors
+
+
+def test_a_second_pick_under_the_adds_toast_adds_nothing(hold, recs, ui, st, fw):
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    during_the_toast(ui, lambda: pick(ui, rows[1]))
+    pick(ui, rows[0])
+    assert ui.toasts == ['Added to Playlist'] and [dest for _, _, dest in lists.calls] == [1, 1] and not lists.paths(2)
+
+
+def test_a_picker_that_did_not_open_keeps_no_songs(hold, recs, ui, st, fw):
+    made = len(hold.deques.lists) + 1  # the covers' list
+    held_cover(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    hold.pick('Add to Playlist')  # no route: the page under stays on top
+    assert 'localmusic/playlist_page' in ui.went and not st('qm_playlist', C.c_void_p).value
+    assert len(hold.deques.lists) == made
+
+
+def test_leaving_the_picker_lets_the_songs_go(hold, recs, ui, st, fw):
+    made = len(hold.deques.lists) + 2  # the playlists', the covers'
+    rows, headers, lists = added(hold, recs, ui, fw, [song(recs, i, track=i + 1) for i in range(2)])
+    assert len(hold.deques.lists) == made + 1
+    ui.close(ui.top())  # Return, or Home
+    assert len(hold.deques.lists) == made and not st('qm_playlist', C.c_void_p).value and not lists.calls
+
+
+def test_an_albums_rows_add_leaves_the_kept_albums_list_as_it_was(hold, recs, ui, st, fw):
+    """library_lists.c keeps Albums' list while the library is unchanged (albums_again): the add reads the row, stages
+    its songs in a deque of its own and writes the playlist table, so the page coming back shows the rows kept."""
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    rows, headers = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    held_row(hold, recs, ui, fw, 'albums', songs)
+    show = fw.var('fw_ctx_p_deque_showlist', C.c_uint).value
+    fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value = hold.deques.new()  # stock's staging deque, empty
+    fw.fn('albums_made', None, C.c_int, C.c_uint)(1, fw.var('library_gen', C.c_uint).value)
+    was = [C.string_at(r, O['REC_SIZE']) for r in hold.deques[show]]
+    load = fw.fn('ringnav_localclass', C.c_int, C.c_int)
+    hold.pick('Add to Playlist')
+    load(0xf00b)  # the picker's own load, as its init runs it: Playlists', which fills another deque
+    pick(ui, rows[0])
+    assert lists.calls == [(0xf001, r, 1) for r in songs] and ui.toasts == ['Added to Playlist']
+    assert load(0xf003) == 2  # the album page back on top: its load again, served from the rows kept
+    assert [a[0] for _, a in fw.calls('stock_localclass_trampoline')] == [0xf00b]
+    assert fw.var('fw_ctx_p_deque_showlist', C.c_uint).value == show
+    assert [C.string_at(r, O['REC_SIZE']) for r in hold.deques[show]] == was
+
+
 # The hold on a list's row.
 def test_holding_play_on_a_song_row_opens_the_songs_menu(hold, recs, ui):
     songs = [song(recs, i) for i in range(3)]
@@ -2189,7 +2755,59 @@ def test_an_artist_composer_or_genre_row_is_titled_by_its_own_tag(hold, recs, ui
     rows = [recs(kind=4, **{field_: f'{field_} {i}'}) for i in range(2)]
     hold.songs_page('localclass_page', rows, sel=1, cls=cls)
     hold.hold()
-    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist'] and hold.title() == f'{field_} 1'
+    rated = ['Add to Favourites', 'Rate Artist'] if field_ == 'artist' else []  # artists alone are rated
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', *rated, 'Add to Playlist']
+    assert hold.title() == f'{field_} 1'
+
+
+def test_an_artists_favourite_is_kept_by_its_name_and_leaves_its_songs(hold, recs, ui, fw):
+    artists = [recs(artist=a, kind=4, id_=i + 1) for i, a in enumerate(('The Beatles', 'Wings'))]
+    hold.songs_page('localclass_page', artists, sel=0, cls=0xf004)
+    hold.hold()
+    hold.menu()
+    hold.pick('Add to Favourites')
+    assert not ui.toasts and '/mnt/data/ringnav-artist-ratings' in hold.card.files
+    assert not fw.calls('batch_add_file')  # five hearts puts no song in My Fav
+    kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
+    artist_id = fw.fn('artist_id', C.c_uint, C.c_char_p)
+    assert kept(2, artist_id(b'the beatles')) == 5 and kept(1, artist_id(b'The Beatles')) == 0
+    hold.hold()
+    rows = hold.menu()
+    assert 'Remove from Favourites' in rows and 'Rate Artist  ' + '♥' * 5 in rows
+    hold.pick('Remove from Favourites')
+    assert kept(2, artist_id(b'The Beatles')) == 0 and not fw.calls('deleteMusicFromFav')
+
+
+def test_rate_artist_opens_the_picker_and_rates_that_artist(hold, recs, ui, st, fw):
+    artists = [recs(artist=a, kind=4, id_=i + 1) for i, a in enumerate(('The Beatles', 'Wings'))]
+    hold.songs_page('localclass_page', artists, sel=1, cls=0xf004)
+    hold.hold()
+    hold.menu()
+    hold.pick('Rate Artist')
+    assert st('rate_on', C.c_void_p).value == hold.page
+    key = fw.fn('rate_key', C.c_int, C.c_void_p, C.c_uint)
+    for k in ('KEY_NEXT', 'KEY_NEXT', 'KEY_NEXT', 'KEY_CENTER'):
+        assert key(hold.page, O[k])
+    hold.hold()
+    assert 'Rate Artist  ♥♥♥♡♡' in hold.menu() and hold.title() == 'Wings'
+
+
+def test_an_artist_changed_under_the_picker_is_not_rated(hold, recs, ui, st, fw):
+    artists = [recs(artist=a, kind=4, id_=i + 1) for i, a in enumerate(('The Beatles', 'Wings'))]
+    hold.songs_page('localclass_page', artists, sel=0, cls=0xf004)
+    hold.hold()
+    hold.menu()
+    hold.pick('Rate Artist')
+    C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/x\0', 11)  # browsing moved on
+    key = fw.fn('rate_key', C.c_int, C.c_void_p, C.c_uint)
+    assert key(hold.page, O['KEY_NEXT']) and key(hold.page, O['KEY_CENTER'])
+    assert ui.toasts == ['Artist changed'] and '/mnt/data/ringnav-artist-ratings' not in hold.card.files
+
+
+def test_unknown_artists_row_has_no_rating(hold, recs, ui):
+    hold.songs_page('localclass_page', [recs(artist='Wings', kind=4, id_=1), recs(kind=4, id_=-1)], sel=1, cls=0xf004)
+    hold.hold()
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist']
 
 
 def test_a_folder_rows_menu(hold, recs, ui, fw):
@@ -2204,10 +2822,11 @@ def test_an_artists_albums_tab_holds_as_albums_from_its_own_class(hold, recs, ui
     struct.pack_into('<I', classinfo(fw), 0, 0xff01)  # load_localartist_list's: g_class_type stays the Artists list's
     albums = [recs(album=a, kind=4, id_=i + 1) for i, a in enumerate(('Help!', 'Revolver'))]
     hold.songs_page('artistinfo_page', albums, sel=0, cls=0xf004)
+    answers(hold, fw, 'getMusicByAlbumAndSonger', [song(recs, 0)])
     hold.hold()
     assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist'] and hold.title() == 'Help!'
     hold.pick('Add to Playlist')
-    assert ui.contexts[-1] == ('localmusic/playlist_page', 0x10000 | 0xff01)  # stock's add, from the tab's albums
+    assert ui.contexts[-1] == ('localmusic/playlist_page', 0x10000 | 0xff01)  # the picker, for the tab's class
 
 
 def test_a_playlist_rows_more_opens_its_dots_page(hold, recs, ui, st, fw, stock_globals):
@@ -2246,16 +2865,21 @@ def test_most_playeds_tracks_hold_as_its_songs(hold, recs, ui, st, fw):
     assert (cls, kind, tracks & 0xffffffff) == (0xf001, 0xf00a, mp)  # its own tracks, as songs whatever the Library
 
 
-@pytest.mark.parametrize('sel, held', [(-1, 0), (0, 0), (1, 1), (3, 2), (4, 3)])  # -1: no turn yet, the first row
+@pytest.mark.parametrize('sel, held', [(-1, 0), (0, 0), (1, 1), (4, 2)])  # -1: no turn yet, the first row
 def test_a_ratings_list_s_row_held_shuffles_that_list(hold, recs, ui, fw, rates, sel, held):
-    hold.songs_page('ratings_page', [song(recs, i) for i in range(5)], sel=sel, showlist=False, cls=0)
+    hold.songs_page('ratings_page', [song(recs, i) for i in range(6)], sel=sel, showlist=False, cls=0)
     rates('rt_menu', C.c_void_p).value = hold.page
     assert hold.hold() == STOP and ui.pending() == [ui.fn('ratings__rt_shuffle')]
     assert rates('rt_held').value == held and not fw.calls('stock_keylong_trampoline')
 
 
-def test_the_ratings_albums_row_held_is_stocks(hold, recs, ui, fw, rates):
-    hold.songs_page('ratings_page', [song(recs, i) for i in range(5)], sel=2, showlist=False, cls=0)
+def test_the_ratings_menus_rows_after_albums_and_artists_are_its_last_lists(fw):
+    assert [fw.fn('ratings__rt_list_of', C.c_int, C.c_int)(row) for row in (0, 1, 4, 5)] == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize('sel', [2, 3])  # Albums, Artists
+def test_the_ratings_albums_and_artists_rows_held_are_stocks(hold, recs, ui, fw, rates, sel):
+    hold.songs_page('ratings_page', [song(recs, i) for i in range(6)], sel=sel, showlist=False, cls=0)
     rates('rt_menu', C.c_void_p).value = hold.page
     fw.mock('stock_keylong_trampoline', lambda *_: 0x77)
     assert hold.hold() == 0x77 and ui.pending() == []

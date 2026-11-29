@@ -323,11 +323,10 @@ STATE = {'THEME': 'theme', 'LIGHT': 'light', 'ACCENT': 'accent', 'ROUNDED': 'rou
 
 
 def appearance_titles(t):
-    """Appearance's rows under theme t: Theme, t's options in its theme.xml's order with Show Sample Rate after Show
-    Wordmark (last for a theme without it), then the Hide page's row every theme has."""
+    """Appearance's rows under theme t: Theme, t's options in its theme.xml's order, then the Hide page's row every
+    theme has."""
     rows = ['Theme'] + [o['label'] if o['setting'] == 'SETTING_OWN' else PAYLOAD[o['setting']][0] for o in t['opts']]
-    at = rows.index('Show Wordmark') + 1 if 'Show Wordmark' in rows else len(rows)
-    return rows[:at] + ['Show Sample Rate'] + rows[at:] + ['Hide']
+    return rows + ['Hide']
 
 
 def stored_key(t, o):
@@ -380,7 +379,7 @@ def test_appearance_lists_theme_then_minimals_options_in_its_order(fw):
     assert titles(page.view()) == appearance_titles(t)
     # no set_text: a row reads "Title: value", a switch its On or Off
     switches = [PAYLOAD[o['setting']][0] for o in t['opts'] if o['setting'] in PAYLOAD and PAYLOAD[o['setting']][2]]
-    switches = [r for r in appearance_titles(t) if r in switches or r == 'Show Sample Rate']
+    switches = [r for r in appearance_titles(t) if r in switches]
     assert switches and [row[0] for row in rows(page.view()) if row[1] is not None] == switches
     read = readings(page.view())
     # the running theme's name, and Accent at Minimal's own default, under its own key
@@ -462,7 +461,7 @@ def test_classic_accent_takes_classic_blue_after_green_and_skips_ivory(fw):
 
 
 # The Shortcut row's picker: the fixed ones, then the card's apps by name, then its games by name.
-FIXED = ['Favourites', 'Shuffle', 'Rated Albums', 'Playlists', 'Artists', 'Albums', 'Games', 'Podcasts', 'Audiobooks', 'None']
+FIXED = ['Favourites', 'Shuffle', 'Rated Albums', 'Rated Artists', 'Playlists', 'Artists', 'Albums', 'Games', 'Podcasts', 'Audiobooks', 'None']
 
 
 def shortcut_page(fw, ui, **config):
@@ -879,24 +878,21 @@ def test_controls_opens_display_as_its_own_page(fw, keytone):
     assert opened == ['systemset/keylock_page']
 
 
-# Power's Boot to row: /mnt/data/boot-target, which the boot script reads with $(cat ...).
-BOOT = '/mnt/data/boot-target'
-
-
-def rockbox(fw, on):
-    """The card's /mnt/mmc/.rockbox/rockbox: a regular file, or none."""
-    def stat(version, path, info, *_):
-        struct.pack_into('<I', (C.c_char * 144).from_address(info), 20, 0o100755)
-        return 0 if on['card'] else -1
-    fw.mock('fw___xstat', stat)
+# Power's Boot to row: /mnt/data/boot-target, which the boot script reads with $(cat ...): Q2 Pod or a
+# takeover app's id.
+BOOT = b'/mnt/data/boot-target'
+BEAT = b'name=Beat\ntakeover=1\n'
 
 
 class Power:
-    """Settings' Power page: stock's rows, then ringnav_powermanager's, Boot to last."""
-    def __init__(self, fw, ui, files, card=True):
-        self.card = {'card': card}
-        rockbox(fw, self.card)
-        self.files = Files(fw, files)
+    """Settings' Power page: stock's rows, then ringnav_powermanager's, Boot to last; a card of apps (test_addon.card),
+    those in bare without their binary."""
+    def __init__(self, fw, ui, saved=None, bare=(), **apps):
+        self.card = card(fw, **apps)
+        if saved is not None:
+            self.card.files[BOOT] = saved
+        for a in bare:
+            self.card.files.pop(f'/mnt/mmc/.{a}/q2-{a}'.encode())
         Config(fw)
         self.prompts = Prompts(fw)
         self.win = ui.window('powermanager_page')
@@ -911,56 +907,64 @@ class Power:
 
 @pytest.mark.parametrize('saved, shown', [
     (None, 'Q2 Pod'),  # no choice saved: the boot script's own default
-    (b'rockbox', 'Rockbox'), (b'rockbox\n', 'Rockbox'), (b'rockbox' + b'\n' * 40, 'Rockbox'),  # $(cat) drops trailing newlines
-    (b'q2pod', 'Q2 Pod'), (b'rockbo', 'Q2 Pod'), (b'rockboxx', 'Q2 Pod'), (b'rockbox\nx', 'Q2 Pod'), (b'\nrockbox', 'Q2 Pod'),
+    (b'beat', 'Beat'), (b'beat\n', 'Beat'), (b'beat' + b'\n' * 40, 'Beat'),  # $(cat) drops trailing newlines
+    (b'q2pod', 'Q2 Pod'), (b'bea', 'Q2 Pod'), (b'beatx', 'Q2 Pod'), (b'beat\nx', 'Q2 Pod'), (b'\nbeat', 'Q2 Pod'),
+    (b'beat\0', 'Q2 Pod'), (b'Beat', 'Q2 Pod'), (b'a' * 16, 'Q2 Pod'),
+    (b'gone', 'Q2 Pod'), (b'plain', 'Q2 Pod'),  # an id, but no app of it on the card, or one that doesn't take over
 ])
 def test_boot_to_reads_what_the_boot_script_would(fw, saved, shown):
-    ui = Ui(fw)
-    page = Power(fw, ui, {} if saved is None else {BOOT: saved})
-    assert page.boot().text == f'默认启动：{shown}'  # f-string: the table cannot rewrite it
+    page = Power(fw, Ui(fw), saved, beat=BEAT, plain=b'name=Plain\n')
+    assert page.boot().text == f'Boot to: {shown}'
 
 
 def test_boot_to_a_file_that_fails_to_read_is_q2_pod(fw):
     ui = Ui(fw)
     fw.mock('fw_ferror', lambda *_: 1)
-    assert Power(fw, ui, {BOOT: b'rockbox'}).boot().text == '默认启动：Q2 Pod'
+    assert Power(fw, ui, b'beat', beat=BEAT).boot().text == 'Boot to: Q2 Pod'
 
 
-def test_no_rockbox_no_boot_row(fw):
+def test_no_takeover_app_no_boot_row(fw):
     ui = Ui(fw)
-    assert Power(fw, ui, {BOOT: b'q2pod'}, card=False).boot() is None
+    page = Power(fw, ui, b'q2pod', plain=b'name=Plain\n', zero=b'name=Zero\ntakeover=0\n', ten=b'name=Ten\ntakeover=10\n')
+    assert page.boot() is None
 
 
-def test_boot_to_flips_and_saves_through_a_temporary_file(fw):
+def test_boot_to_without_its_binary_no_boot_row(fw):
+    assert Power(fw, Ui(fw), b'beat', bare=('beat',), beat=BEAT).boot() is None
+
+
+def test_boot_to_steps_through_the_apps_by_name_and_saves_through_a_temporary_file(fw):
     ui = Ui(fw)
-    page = Power(fw, ui, {})
+    page = Power(fw, ui, None, zeta=b'name=Zeta\ntakeover=1\n', alpha=b'name=alpha\ntakeover=1\r\n', plain=b'name=Plain\n')
     label = page.boot()
-    ui.click(label.parent)
-    assert label.text == 'Boot to: Rockbox' and page.files.files == {BOOT: b'rockbox'}
-    ui.click(label.parent)
-    assert label.text == 'Boot to: Q2 Pod' and page.files.files == {BOOT: b'q2pod'}
-    assert {C.string_at(a[0]) for _, a in fw.calls('fw_fopen')} >= {(BOOT + '.tmp').encode()}
+    seen = []
+    for _ in range(3):
+        ui.click(label.parent)
+        seen.append((label.text, page.card.files[BOOT]))
+    assert seen == [('Boot to: alpha', b'alpha'), ('Boot to: Zeta', b'zeta'), ('Boot to: Q2 Pod', b'q2pod')]
+    assert ('rename', BOOT + b'.tmp', BOOT) in page.card.log
 
 
 def test_boot_to_not_saved_says_so_and_stays(fw):
     ui = Ui(fw)
-    page = Power(fw, ui, {BOOT: b'rockbox'})
-    page.files.fail_rename = True
+    page = Power(fw, ui, b'beat', beat=BEAT)
+    rename = page.card.rename
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(a) == BOOT + b'.tmp' else rename(a, b))
     label = page.boot()
     ui.click(label.parent)
-    assert label.text == 'Boot to: Rockbox' and page.files.files[BOOT] == b'rockbox'
+    assert label.text == 'Boot to: Beat' and page.card.files[BOOT] == b'beat'
     assert [p[3] for p in page.prompts.seen] == ['Could not save boot choice']
-    assert [C.string_at(a[0]).decode() for _, a in fw.calls('fw_unlink')] == [BOOT + '.tmp']
+    assert (BOOT + b'.tmp',) in page.card.of('unlink')
 
 
-def test_boot_to_after_rockbox_left_the_card(fw):
+def test_boot_to_after_the_app_left_the_card(fw):
     ui = Ui(fw)
-    page = Power(fw, ui, {})
-    page.card['card'] = False
+    page = Power(fw, ui, b'beat', beat=BEAT)
     label = page.boot()
+    assert label.text == 'Boot to: Beat'
+    page.card.files.pop(b'/mnt/mmc/.beat/q2-beat')
     ui.click(label.parent)
-    assert label.text == 'Boot to: Q2 Pod' and page.files.files == {}
-    assert [p[3] for p in page.prompts.seen] == ['Rockbox is not on the card']
+    assert label.text == 'Boot to: Q2 Pod' and page.card.files[BOOT] == b'beat'  # nothing saved: back on the card, it's the choice
 
 
 # Now Playing's info page.
@@ -3383,15 +3387,58 @@ def test_the_unknown_check_tests_the_tag_before_the_music_filter(fw, records):
     query(None, b'select * from songtable where album="" order by id', none, 0)
     query(None, b'select * from songtable where album="" or 1', none, 0)
     tag_first, wrapped, spaced = db.sent[-3:]
-    assert tag_first.startswith('select * from songtable where album="" and (fileurl not like') and tag_first.endswith(') limit 1')
+    assert tag_first.startswith('select * from songtable where album="" collate nocase and (fileurl not like') and tag_first.endswith(') limit 1')
     assert wrapped.startswith('select * from (select * from songtable where fileurl not like') and wrapped.endswith('order by id limit 1')
     assert spaced.startswith('select * from (select * from songtable where fileurl not like') and spaced.endswith(' or 1 limit 1')
     query(None, b'select * from songtable where albumsonger=""', none, 0)  # Album Artist's, after its rewrite
-    assert db.sent[-1].startswith("select * from songtable where ifnull(nullif(albumsonger,''),songer)=\"\" and (fileurl not like")
+    assert db.sent[-1].startswith("select * from songtable where ifnull(nullif(albumsonger,''),songer)=\"\" collate nocase and (fileurl not like")
     assert db.sent[-1].endswith(') limit 1')
+    query(None, b'select * from songtable where id=9', none, 0)  # one term, but no tag's ="": wrapped, compared as it is
+    assert db.sent[-1].startswith('select * from (select * from songtable where fileurl not like') and db.sent[-1].endswith(') where id=9 limit 1')
+    first.value = 0
+    query(None, b'select * from songtable where album=""', none, 0)  # the row's own songs: the same query without the limit
+    songs = db.sent[-1]
+    assert songs + ' limit 1' == tag_first
+    music_where = tag_first[tag_first.index(' and (') + 6:-len(') limit 1')]
+    as_wrapped = 'select * from (select * from songtable where ' + music_where + ') where album=""'  # as it was sent before
+    db.db.executemany("insert into songtable(id, fileurl, album) values (?, ?, '')", [
+        (1000, '/mnt/mmc/Music/Loose/b.flac'), (1001, '/mnt/mmc/Podcasts/Show/1.mp3'), (1002, '/mnt/mmc/Music/Loose/a.flac')])
+    assert [r[0] for r in db.rows(songs)] == [r[0] for r in db.rows(as_wrapped)] == [b'9', b'1000', b'1002']
+    db.db.execute('create index songtable_album on songtable(album collate nocase)')
+    assert [r[0] for r in db.rows(songs)] == [r[0] for r in db.rows(as_wrapped)] == [b'9', b'1000', b'1002']
+    assert [r[0] for r in db.rows(tag_first)] == [b'9']  # the first loose song
+    db.db.execute("update songtable set album = 'Loose' where id in (9, 1000, 1002)")
+    assert db.rows(tag_first) == db.rows(songs) == []  # no untagged music song: the spoken and the hidden ones aren't found
+
+
+def test_the_unknown_check_compares_the_tag_nocase_and_albums_searches_its_index(fw, records):
+    """An Unknown row's tag test is compared NOCASE, in its check and in its songs. It finds the songs stock's own
+    comparison finds, whatever a tag holds, and with songtable_album, which any scanned library has, Albums' two search
+    that index, not the table."""
+    db = Songtable(fw, Library(fw), records, index=True)
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    music, first = fw.var('navigation__library_music', C.c_int), fw.var('navigation__library_first', C.c_int)
+    none = C.cast(ROW(lambda *_: 0), C.c_void_p)
+    music.value = first.value = 1
+    query(None, b'select * from songtable where album=""', none, 0)
+    query(None, b'select * from songtable where songer=""', none, 0)
+    album, artist = db.sent[-2:]
     first.value = 0
     query(None, b'select * from songtable where album=""', none, 0)
-    assert 'from (select * from songtable where' in db.sent[-1] and 'limit' not in db.sent[-1]
-    assert [r[0] for r in db.rows(tag_first)] == [r[0] for r in db.rows(db.sent[-1])][:1] == [b'9']  # the loose song
-    db.db.execute("update songtable set album = 'Loose' where id = 9")
-    assert db.rows(tag_first) == []  # no untagged music song: the audiobook and the hidden one aren't found
+    songs = db.sent[-1]
+    stock = album.replace(' collate nocase', '')  # the tag compared as stock's own text compares it
+    assert stock != album and ' collate nocase and (' in artist and songs + ' limit 1' == album
+
+    def plan(sql):
+        return ' '.join(str(step[-1]) for step in db.db.execute('explain query plan ' + sql))
+    assert 'USING INDEX songtable_album' in plan(album) and 'USING INDEX songtable_album' in plan(songs)
+    assert 'songtable_album' not in plan(stock) and 'songtable_album' not in plan(artist)  # no index answers these
+    # one row at a time, each value: only the empty text is "no tag", compared either way, with the index and without it
+    values = ['', ' ', 'a', 'A', '0', 0, None, b'', '\0', 'a\0', chr(0xc9), chr(0xe9), chr(0x200b)]
+    for index in (True, False):
+        if not index:
+            db.db.execute('drop index songtable_album')
+        for value in values:
+            db.db.execute('delete from songtable')
+            db.db.execute("insert into songtable(id, fileurl, album) values (1, '/mnt/mmc/Music/x.flac', ?)", (value,))
+            assert db.rows(album) == db.rows(songs) == db.rows(stock) and bool(db.rows(album)) == (value == ''), (index, value)

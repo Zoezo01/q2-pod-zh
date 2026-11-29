@@ -386,7 +386,7 @@ def test_display_settings(fw, clock, st, values, theme, home, light):
     (dict(SHORTCUT=b'4'), b'Rated Albums'), (dict(SHORTCUT=b'5'), b'Shuffle'), (dict(SHORTCUT=b'6'), b'Games'),
     (dict(SHORTCUT=b'7'), b'Playlists'), (dict(SHORTCUT=b'8'), b'Podcasts'), (dict(SHORTCUT=b'9'), b'Audiobooks'),
     (dict(SHORTCUT=b'11'), b'Favourites'),  # None: the carousel's card takes the default
-    (dict(SHORTCUT=b'12'), b'Favourites'), (dict(SHORTCUT=b'1x'), b'Favourites'),
+    (dict(SHORTCUT=b'12'), b'Rated Artists'), (dict(SHORTCUT=b'13'), b'Favourites'), (dict(SHORTCUT=b'1x'), b'Favourites'),
 ])
 def test_shortcut(fw, clock, values, name):
     """A card app not on the card is named by its id (no slot has its name)."""
@@ -396,7 +396,7 @@ def test_shortcut(fw, clock, values, name):
 
 
 @pytest.mark.parametrize('value, there, shown', [
-    (b'0', 1, 1), (b'0', 0, 0), (b'3', 0, 1), (b'11', 1, 0), (b'12', 0, 1),  # None hides it, an unknown value is the default
+    (b'0', 1, 1), (b'0', 0, 0), (b'3', 0, 1), (b'11', 1, 0), (b'13', 0, 1),  # None hides it, an unknown value is the default
 ])
 def test_the_shortcut_row_hides_without_its_app(fw, clock, st, value, there, shown):
     Config(fw, SHORTCUT=value, SHORTCUT_APP=b'mixtape')
@@ -438,16 +438,113 @@ def test_a_lock_choice_comes_back(fw, choice):
     assert [c[1][0] for c in fw.calls('write_int_config')] == [fw.var('g_keylock_mode', C.c_ubyte).value, int(choice > 0)]
 
 
+def bt_device(fw, mac):
+    """Stock's Bluetooth link list: mac connected (status 3), or none."""
+    fw.mock('getBtLinkSize', lambda *_: int(bool(mac)))
+    def item(i, status, out, *_):
+        C.c_int.from_address(status).value = 3
+        C.memmove(out, mac.encode() + b'\0', len(mac) + 1)
+        return 0
+    fw.mock('getBtLinkItem', item)
+
+
+A_MAC, B_MAC = '00:11:22:33:44:55', 'AA:BB:CC:DD:EE:FF'
+A_KEY, B_KEY = b'BTV001122334455', b'BTVAABBCCDDEEFF'
+
+
 @pytest.mark.parametrize('saved, volume, top, want', [
-    (b'50', 20, 100, 50), (b'0', 20, 100, 0), (b'100', 20, 100, 100), (b'101', 20, 100, 20), (b'', 20, 100, 20),
-    (b'abc', 20, 100, 20), (b'1000', 20, 100, 20), (b'5x', 20, 100, 20), (b'90', 20, 80, 80),
+    (b'50', 20, 100, 20), (b'10', 20, 100, 10), (b'0', 20, 100, 0), (b'100', 20, 100, 20), (b'101', 20, 100, 20),
+    (b'', 20, 100, 20), (b'abc', 20, 100, 20), (b'1000', 20, 100, 20), (b'5x', 20, 100, 20), (b'90', 85, 80, 80),
 ])
-def test_a_new_output_takes_its_saved_volume(fw, saved, volume, top, want):
+def test_bluetooth_with_no_device_known_takes_the_lower_of_the_shared_and_the_wired_level(fw, saved, volume, top, want):
     Config(fw, BT_VOLUME=saved)
     fw.var('g_volume', C.c_ubyte).value, fw.var('g_maxvolume', C.c_ubyte).value = volume, top
     fw.mock('mclGetOutputWay', lambda *_: 0)
     fw.fn('ringnav_output', C.c_int, C.c_int)(1)
     assert fw.var('g_volume', C.c_ubyte).value == want and fw.calls('device_set_volume')[-1][1][0] == want
+
+
+@pytest.mark.parametrize('own, shared, wired, top, want', [
+    (b'30', b'100', 50, 100, 30), (b'90', b'10', 20, 100, 90),  # its own, under or over the others
+    (b'90', None, 20, 60, 60),  # in Max Volume
+    (None, b'100', 40, 100, 40), (b'x', b'25', 40, 100, 25),  # none of its own: the lower of the shared and the wired
+])
+def test_each_bluetooth_device_takes_its_own_level(fw, own, shared, wired, top, want):
+    bt_device(fw, A_MAC)
+    Config(fw, **{k: v for k, v in (('BTV001122334455', own), ('BT_VOLUME', shared)) if v is not None})
+    fw.var('g_volume', C.c_ubyte).value, fw.var('g_maxvolume', C.c_ubyte).value = wired, top
+    fw.mock('mclGetOutputWay', lambda *_: 0)
+    fw.fn('ringnav_output', C.c_int, C.c_int)(1)
+    assert fw.var('g_volume', C.c_ubyte).value == want and fw.calls('device_set_volume')[-1][1][0] == want
+
+
+def test_a_bluetooth_level_is_saved_under_its_device_and_comes_back_with_it(fw):
+    config, way, now = Config(fw), [0], [1000]
+    fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: config.values.__setitem__(C.string_at(k), b'%d' % v) or 0)
+    save = fw.fn('ringnav_write_config', C.c_int, C.c_int, C.c_char_p, C.c_char_p)
+    fw.mock('write_int_config', lambda v, s, k, *_: save(C.c_int(v).value, C.string_at(s), C.string_at(k)))
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    fw.mock('time_now_ms', lambda *_: now[0])
+    fw.var('g_maxvolume', C.c_ubyte).value = 100
+    volume, poll = fw.var('g_volume', C.c_ubyte), fw.fn('bt_device_poll', None)
+    output, flush = fw.fn('ringnav_output', C.c_int, C.c_int), fw.fn('volume_save_flush', None)
+
+    def turn(v):
+        volume.value = v
+        save(v, b'PLAYSET', b'VOLUME')
+
+    def look():
+        now[0] += 500
+        poll()
+
+    volume.value = 20
+    bt_device(fw, A_MAC)
+    output(1)
+    way[0] = 1
+    assert volume.value == 20  # new: the wired level, none shared
+    turn(33)
+    flush()
+    assert config.values[A_KEY] == b'33' and b'BT_VOLUME' not in config.values
+    turn(44)  # held as B takes over, the output still Bluetooth
+    bt_device(fw, B_MAC)
+    look()
+    assert config.values[A_KEY] == b'44' and volume.value == 20 and fw.calls('device_set_volume')[-1][1][0] == 20
+    turn(70)
+    look()  # the same device: nothing loaded
+    assert volume.value == 70
+    flush()
+    assert config.values[B_KEY] == b'70'
+    bt_device(fw, A_MAC)
+    look()
+    assert volume.value == 44
+    output(0)  # A goes: its level saved under it, the wired one back
+    way[0] = 0
+    assert volume.value == 20 and config.values[A_KEY] == b'44'
+    bt_device(fw, B_MAC)
+    output(1)
+    assert volume.value == 70
+
+
+def test_the_device_look_waits_and_leaves_the_wire_alone(fw):
+    now, way = [1000], [0]
+    bt_device(fw, A_MAC)
+    Config(fw, BTV001122334455=b'61')
+    fw.mock('time_now_ms', lambda *_: now[0])
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    fw.var('g_volume', C.c_ubyte).value, fw.var('g_maxvolume', C.c_ubyte).value = 20, 100
+    poll = fw.fn('bt_device_poll', None)
+    poll()  # the wire
+    assert fw.var('g_volume', C.c_ubyte).value == 20
+    way[0] = 1
+    bt_device(fw, '')
+    poll()  # Bluetooth, no device in the list yet: a look, nothing loaded
+    bt_device(fw, A_MAC)
+    now[0] += 499
+    poll()
+    assert fw.var('g_volume', C.c_ubyte).value == 20  # under 500 ms since the last look
+    now[0] += 1
+    poll()
+    assert fw.var('g_volume', C.c_ubyte).value == 61
 
 
 def test_a_saved_volume_any_text(fw):
@@ -457,10 +554,10 @@ def test_a_saved_volume_any_text(fw):
     output = fw.fn('ringnav_output', C.c_int, C.c_int)
     for data in hostile(random.Random(0x701), [b'50', b'100', b'101', b'007', b'1000', b'5x'], 1500, 240):
         config.values[b'BT_VOLUME'] = data
-        fw.var('g_volume', C.c_ubyte).value = 20
+        fw.var('g_volume', C.c_ubyte).value = 100  # the wired level, over any good one
         output(1)
         good = re.fullmatch(rb'\d{1,3}', data) and int(data) <= 100
-        assert fw.var('g_volume', C.c_ubyte).value == (int(data) if good else 20)
+        assert fw.var('g_volume', C.c_ubyte).value == (int(data) if good else 100)
 
 
 def test_a_same_kind_output_leaves_the_volume(fw):
@@ -2114,10 +2211,13 @@ class EraRow(C.Structure):
     _fields_ = [('album', C.c_void_p), ('artist', C.c_void_p), ('path', C.c_void_p), ('year', C.c_int)]
 
 
+class EraRows(C.Structure):
+    _fields_ = [('at', C.c_int * 128), ('count', C.c_int * 128), ('n', C.c_int)]
+
+
 class Era(C.Structure):
-    _fields_ = [('page', C.c_void_p), ('albums', C.c_void_p), ('decade', C.c_int * 32), ('count', C.c_int * 32), ('n', C.c_int),
-                ('v', C.POINTER(EraRow)), ('m', C.c_uint), ('cap', C.c_uint), ('year', C.c_int * 128), ('ycount', C.c_int * 128),
-                ('ny', C.c_int), ('tab', C.c_int), ('from_', C.c_int), ('to', C.c_int)]
+    _fields_ = [('page', C.c_void_p), ('albums', C.c_void_p), ('rows', EraRows * 2), ('v', C.POINTER(EraRow)), ('m', C.c_uint),
+                ('cap', C.c_uint), ('tab', C.c_int), ('from_', C.c_int), ('to', C.c_int)]
 
 
 def row(*values):
@@ -2135,35 +2235,28 @@ def era(fw, heap):
     return state
 
 
-def test_era_decades_in_order(fw):
+def test_era_rows_in_order_per_tab(fw):
     state = fw.var('library_lists__era', Era)
-    add = fw.fn('library_lists__era_decade_row', *ROW)
-    assert add(None, 2, row(b'1970', b'4'), None) == 0 and add(None, 2, row(b'2000', b'11'), None) == 0
-    assert state.n == 2 and list(state.decade[:2]) == [1970, 2000] and list(state.count[:2]) == [4, 11]
+    add, decades, years = fw.fn('library_lists__era_row', *ROW), C.addressof(state.rows[0]), C.addressof(state.rows[1])
+    assert add(decades, 2, row(b'1970', b'4'), None) == 0 and add(decades, 2, row(b'2000', b'11'), None) == 0
+    assert add(years, 2, row(b'2003', b'2'), None) == 0
+    first, second = state.rows
+    assert first.n == 2 and list(first.at[:2]) == [1970, 2000] and list(first.count[:2]) == [4, 11]
+    assert second.n == 1 and second.at[0] == 2003 and second.count[0] == 2
 
 
-def test_era_years_in_order_up_to_128(fw):
+def test_era_keeps_at_most_128_rows(fw):
     state = fw.var('library_lists__era', Era)
-    add = fw.fn('library_lists__era_year_row', *ROW)
-    assert add(None, 2, row(b'2003', b'2'), None) == 0 and add(None, 2, row(b'1991', b'5'), None) == 0
-    assert state.ny == 2 and list(state.year[:2]) == [2003, 1991] and list(state.ycount[:2]) == [2, 5]
+    add = fw.fn('library_lists__era_row', *ROW)
     for i in range(200):
-        add(None, 2, row(b'%d' % (1990 - i), b'1'), None)
-    assert state.ny == 128 and state.year[127] == 1990 - 125  # the newest kept, as the query gives them
+        add(C.addressof(state.rows[1]), 2, row(b'%d' % (1990 - i), b'1'), None)
+    assert state.rows[1].n == 128 and state.rows[1].at[127] == 1990 - 127  # the query's first, newest years kept
 
 
 @pytest.mark.parametrize('n, values', [(1, (b'1970', b'4')), (3, (b'1970', b'4', b'x')), (2, (None, b'4')), (2, (b'1970', None))])
-def test_era_ignores_a_bad_decade_row(fw, n, values):
+def test_era_ignores_a_bad_count_row(fw, n, values):
     state = fw.var('library_lists__era', Era)
-    assert fw.fn('library_lists__era_decade_row', *ROW)(None, n, row(*values), None) == 0 and state.n == 0
-
-
-def test_era_keeps_at_most_32_decades(fw):
-    state = fw.var('library_lists__era', Era)
-    add = fw.fn('library_lists__era_decade_row', *ROW)
-    for i in range(40):
-        add(None, 2, row(b'%d' % (1000 + i), b'1'), None)
-    assert state.n == 32 and state.decade[31] == 1031
+    assert fw.fn('library_lists__era_row', *ROW)(C.addressof(state.rows[0]), n, row(*values), None) == 0 and state.rows[0].n == 0
 
 
 def test_era_album_row_copies_its_strings(fw, era):
@@ -2188,14 +2281,14 @@ def test_era_ignores_a_bad_album_row(fw, era, n, values):
 
 def test_era_any_row_text(fw, heap):
     state = fw.var('library_lists__era', Era)
-    decade, album = fw.fn('library_lists__era_decade_row', *ROW), fw.fn('library_lists__era_album_row', *ROW)
+    count, album = fw.fn('library_lists__era_row', *ROW), fw.fn('library_lists__era_album_row', *ROW)
     rng = random.Random(0xe4a)
     for data in hostile(rng, [b'1975', b'2000', b'-1', b'99999999999', b'12x'], 1500):
         state.v = C.cast(heap.calloc(2, C.sizeof(EraRow)), C.POINTER(EraRow))
-        state.cap, state.n = 1, 0
+        state.cap, state.rows[0].n = 1, 0
         album(None, 4, row(data, data or None, data, data), None)
-        decade(None, 2, row(data, data), None)
-        assert state.m == 1 and C.string_at(state.v[0].album) == data and state.n == 1
+        count(C.addressof(state.rows[0]), 2, row(data, data), None)
+        assert state.m == 1 and C.string_at(state.v[0].album) == data and state.rows[0].n == 1
         fw.fn('library_lists__era_free', None)()
 
 
@@ -2744,10 +2837,10 @@ def test_the_key_is_its_low_byte(fw, post):
     assert remote_key(fw, KEY_PLAY, 1001) == 1
 
 
-def test_the_oldest_of_five_posts_is_gone(fw, post):
-    for key in (1, 2, 3, 4, 5):
+def test_the_oldest_post_past_128_is_gone(fw, post):
+    for key in range(1, 130):
         post(key)
-    assert remote_key(fw, 1, 1001) == 0 and remote_key(fw, 5, 1009) == 1
+    assert remote_key(fw, 1, 1001) == 0 and remote_key(fw, 2, 1003) == 1 and remote_key(fw, 129, 1257) == 1
 
 
 def test_a_post_across_the_clocks_wrap(fw):

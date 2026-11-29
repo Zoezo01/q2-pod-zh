@@ -52,6 +52,8 @@ extern int stock_dbquery_trampoline(const char *, const char *, void *, int),
  **************************************************************************************************/
 
 static int library_music __attribute__((section(".scratch")));
+/* failed library reads: an Albums load or a Search query one touched isn't kept, library_lists.c */
+unsigned library_failed __attribute__((section(".scratch")));
 static int library_first __attribute__((section(".scratch")));
 
 /* Failed exec in a forked child must not flush demo's copied stdio or run its exit handlers. */
@@ -77,7 +79,6 @@ void child_oom_first(void) {
  * Coverflow's grouping (ifnull(albumsonger,'')) keeps the tag. Then restrict the Library's category
  * queries, including Unknown and split albums, before grouping. Coverflow and folder queries keep
  * their own scope. */
-#define ALBUM_ARTIST_OR_ARTIST "ifnull(nullif(albumsonger,''),songer)"
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
  * (getAlbumByAlbumArtist) runs with its row's arg and the name sort on the stack. */
 static int library_query(int content, const char *db, const char *sql, void *row, void *arg,
@@ -96,19 +97,25 @@ static int library_query(int content, const char *db, const char *sql, void *row
     }
     const char *from = library_music && sql ? strstr(sql, " from songtable") : 0;
     if (from) { /* library_first: the Unknown row's check, which one song answers */
-        const char *rest = from + 15;
-        /* Stock's check is a bare where: a flattened subquery's where comes ahead of stock's, and
-         * SQLite tests the terms in order, so the music filter's three LIKEs, dearer a row than the
-         * tag test, go after it, not before it. ponytail: the speed-up needs stock's where (Album
-         * Artist's after its rewrite) to be one term with no space (the five NULL queries are,
-         * internals.md Unknown rows); any other shape is wrapped as before. With every song tagged
-         * this still reads the whole table, which only an index the tag's ="" can use would end. */
-        int n =
-            library_first && strstr(rest, " where ") == rest && !strstr(rest + 7, " ")
-                ? tk_snprintf(filtered, sizeof filtered, "%s and (%s) limit 1", sql, MUSIC_WHERE)
-                : tk_snprintf(filtered, sizeof filtered,
-                              "%.*s from (select * from songtable where %s)%s%s", (int)(from - sql),
-                              sql, MUSIC_WHERE, rest, library_first ? " limit 1" : "");
+        const char *rest = from + 15, *limit = library_first ? " limit 1" : "";
+        /* An Unknown row's check and its songs are stock's bare where <tag>="": a flattened
+         * subquery's where comes ahead of stock's, and SQLite tests the terms in order, so the
+         * music filter's three LIKEs, dearer a row than the tag test, go after it, not before it.
+         * The tag's ="" is compared NOCASE: '' equals only '' as it does compared BINARY, so the
+         * same songs in the same order, and Albums' check and songs search songtable_album
+         * (coverflow.c) where they read the table. The other tags have no index: theirs read the
+         * table, the check to the first such song. ponytail: this needs stock's where (Album
+         * Artist's after its rewrite) to be one term with no space that ends ="" (the five NULL
+         * queries are, internals.md Unknown rows); any other shape is wrapped as before. Albums'
+         * search fetches each untagged song's row for the filter: dearer than the scan where most
+         * songs have no album tag, or most untagged ones are spoken. */
+        int n = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
+                        !strcmp(rest + strlen(rest) - 3, "=\"\"")
+                    ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
+                                  MUSIC_WHERE, limit)
+                    : tk_snprintf(filtered, sizeof filtered,
+                                  "%.*s from (select * from songtable where %s)%s%s",
+                                  (int)(from - sql), sql, MUSIC_WHERE, rest, limit);
         if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
         sql = filtered;
     }
@@ -141,6 +148,7 @@ static int library_query(int content, const char *db, const char *sql, void *row
                  : content    ? stock_content_query_trampoline(db, query, row, arg, sort)
                               : stock_dbquery_trampoline(db, query, row, (int)arg);
     free(expanded);
+    if (result < 0) ++library_failed;
     return result;
 }
 int ringnav_library_query(const char *db, const char *sql, void *row, int sort) {
@@ -458,6 +466,7 @@ static int slides(widget_t *win) {
 static void motion_hint(widget_t *win, int kind) {
     const char *hint = theme()->motion[kind].hint;
     if (!hint) return;
+    window_split_register(); /* the payload's own animation, which a hint may name */
     const char *prop = kind == MOTION_PLAYING ? "close_anim_hint" : "anim_hint";
     if (tk_strcmp(widget_get_prop_str(win, prop, ""), hint)) widget_set_prop_str(win, prop, hint);
 }
@@ -1584,7 +1593,7 @@ static int clip_surface(canvas_t *canvas, menu_t *m, rect_t *old) {
 
 /* Library sorting ignores a leading "The ", "A " or "An " (Apple's rule) when a name follows it:
  * the length to skip, else 0. */
-static unsigned article(const char *s) {
+unsigned article(const char *s) {
     for (const char *a = "the a an "; *a;) {
         unsigned n = 0;
         while (a[n] != ' ' && (s[n] | 32) == a[n]) ++n;
@@ -2141,31 +2150,33 @@ static int confirm_form(widget_t *win) {
     if (theme()->painter[PAINT_CONFIRM] == CONFIRM_STOCK) return FORM_NONE;
     return st.confirm_tray && win == st.confirm_win ? FORM_TRAY : FORM_PAGE;
 }
-/* The confirm's second cell names what it does, in every theme: the verb confirm_over gave,
- * Shut Down?'s (the top window while g_poweroff_state is 1: a held power key opens it over any
- * prompt, which keeps its own word) or a delete's (stock's context kind 3, the only one with
- * msg_delcheckbutton: Local Music's album, all-songs and album-info deletes, Now Playing's). Any
- * other keeps the asset's tr_text, OK as the pack has it, and a prompt that was top when the power
- * key set the state gets it back.
+/* The confirm's second cell names what it does, in every theme: the verb confirm_over gave
+ * or a delete's (stock's context kind 3, the only one with msg_delcheckbutton). All others
+ * keep their tr_text, set for Shut Down as its asset loads.
  * ponytail: stock's kind-1 prompts (its playlist Add and Delete, Remove from Playlist) and the
  * Line Out warning open with nothing to tell them by but their translated text; a hook on their
  * callers would name theirs. Runs in paints, so only if it differs. */
 static void confirm_verb(widget_t *w) {
+    const char *verb = w == st.confirm_win                         ? st.confirm_verb
+                       : widget_lookup(w, "msg_delcheckbutton", 0) ? "删除"
+                                                                   : (const char *)0;
+    if (!verb) return;
     widget_t *ok = widget_lookup(w, "img_enter", 0);
-    const char *down = "关机",
-               *verb =
-                   w == st.confirm_win ? st.confirm_verb
-                   : g_poweroff_state == 1 && w == window_manager_get_top_window(window_manager())
-                       ? down
-                   : widget_lookup(w, "msg_delcheckbutton", 0) ? "删除"
-                                                               : (const char *)0;
+    const char *verb = w == st.confirm_win ? st.confirm_verb
+                       : g_poweroff_state == 1 && w == window_manager_get_top_window(window_manager())
+                           ? "关机"
+                       : widget_lookup(w, "msg_delcheckbutton", 0) ? "删除"
+                                                                   : (const char *)0;
+    if (!verb) return;
+    widget_t *ok = widget_lookup(w, "img_enter", 0);
     char now[64] = "";
     if (!ok) return;
     widget_get_text_utf8(ok, now, sizeof now);
-    if (verb && strncmp(now, verb, sizeof now - 1))
-        widget_set_text_utf8(ok, verb);
-    else if (!verb && !tk_strcmp(now, down))
-        widget_set_tr_text(ok, widget_get_prop_str(ok, "tr_text", "OK"));
+    if (strncmp(now, verb, sizeof now - 1)) widget_set_text_utf8(ok, verb);
+    char now[64] = "";
+    if (!ok) return;
+    widget_get_text_utf8(ok, now, sizeof now);
+    if (strncmp(now, verb, sizeof now - 1)) widget_set_text_utf8(ok, verb);
 }
 /* An inset shadow from above (0, 2, blur 2): of its alpha a, what a gaussian leaves on each row. */
 void inset_top(canvas_t *canvas, const rect_t *r, int R, unsigned a) {
@@ -3206,7 +3217,6 @@ static const struct {
              { &cf_art_log, "CFARTLOG" },
              { &cf_dups[0], "CFDUPALBUMS" },
              { &cf_dups[1], "CFDUPSONGS" },
-             { &sr_setting, "SAMPLERATE" },
              { &lock_rows[0], "LOCKLAYOUT" },
              { &lock_rows[1], "LOCKGROUND" },
              { &lock_rows[2], "LOCKSLIDER" },
@@ -3281,7 +3291,7 @@ static void pod_text(int i) {
         { 0 }, /* EQ per Output: a switch */
         { "按键音" },
         { "车载模式" },
-        { "Smart Wi-Fi" },
+        { N_("Smart Wi-Fi") },
         { "放大专辑封面" },
         { "文件夹专辑封面" },
         { "快速导航" },
@@ -3300,9 +3310,9 @@ static void pod_text(int i) {
         { "记录失败封面" },
         { "隐藏重复专辑" },
         { "隐藏重复歌曲" },
-        { "显示采样率" },
         { "锁屏布局：默认", "锁屏布局：一览" },
-        { "锁屏背景：封面主色", "锁屏背景：纯色", "锁屏背景：模糊封面" },
+        { "锁屏背景：封面主色", "锁屏背景：纯色",
+          "锁屏背景：模糊封面" },
         { "经典滑块" },
         { "返回键解锁" },
         { "转轮解锁" },
@@ -3398,7 +3408,6 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
         if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
-        if (i == POD_SAMPLERATE) sr_forget(); /* the bar's next paint reads again */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
         if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(st.pod_label[i]));
@@ -3695,16 +3704,18 @@ unsigned np_track(void) {
 }
 
 /* Stock's seek resumes playback; a paused seek must wait for Play instead. */
-static int seek_position(int to) {
+int seek_position(int to) {
     unsigned at, n;
     void *r = mclGetPlayStatus() == 3 ? queue_now(&at, &n) : 0;
     if (r) {
         int sec = -1, total;
         player_playtime_and_length(&sec, &total);
         mclSetSeek(to + I(r, REC_CUE_START));
+        btmeta_seek(to);
         return sec + 1;
     }
     player_seek_time(to);
+    btmeta_seek(to);
     return 0;
 }
 
@@ -4081,30 +4092,8 @@ static void bar_sync(widget_t *bar) {
         int fall = classic_light && mode == 2 ? 3 : 0;
         if (reach[mode] > BATT_ROOM || reach[fall] + app <= BATT_ROOM) mode = fall;
     }
-    int app_shown = app && reach[mode] + app <= BATT_ROOM,
-        used = reach[mode] + (app_shown ? app : 0);
+    int app_shown = app && reach[mode] + app <= BATT_ROOM;
     bar_addon_sync(app_shown);
-    /* Show Sample Rate's text: under Minimal and Modern after the play state and EQ on the left, up
-     * to the widest clock (RATE_CLOCK_LEFT); under Classic, whose left is the wordmark, left of
-     * what the right-hand group uses, in the room after it */
-    if (!classic_row && st.bar_state) {
-        /* the bar's x past whatever the left shows: the play state and EQ in the row, or, with
-         * neither (AirPlay, USB DAC mode), the Q2 mark, which sits on the bar itself */
-        widget_t *l = P(st.bar_state, W_PARENT), *const lefts[] = { st.bar_state, st.bar_eq };
-        int end = 0;
-        for (unsigned k = 0; k < sizeof lefts / sizeof *lefts; ++k)
-            if (lefts[k] && P(lefts[k], W_PARENT) == l && widget_get_visible(lefts[k]) &&
-                I(l, W_X) + I(lefts[k], W_X) + I(lefts[k], W_W) > end)
-                end = I(l, W_X) + I(lefts[k], W_X) + I(lefts[k], W_W);
-        if (!end && st.bar_idle && widget_get_visible(st.bar_idle))
-            end = I(st.bar_idle, W_X) + I(st.bar_idle, W_W);
-        int x = end ? end + STATUS_GAP : I(l, W_X) + I(st.bar_state, W_X);
-        bar_rate_sync(1, x, RATE_CLOCK_LEFT - x);
-    } else
-        bar_rate_sync(0,
-                      I(P(st.bar_slot, W_PARENT), W_X) + I(st.bar_slot, W_X) + I(st.bar_slot, W_W) -
-                          used - STATUS_GAP,
-                      BATT_ROOM - used - STATUS_GAP);
     widget_set_visible(st.bar_icon, 0, 0);
     widget_set_visible(st.bar_pct, 0, 0);
     widget_set_visible(st.bar_slot, 1, 0);
@@ -4147,8 +4136,6 @@ int ringnav_showface(widget_t *bar) {
             widget_invalidate_force(bar, (void *)0);
         }
     }
-    /* a new rate repaints the bar now, not at the clock's next minute on a still page */
-    if (g_backlight_status && bar_rate_stale()) widget_invalidate_force(bar, (void *)0);
     return result;
 }
 
@@ -5295,6 +5282,7 @@ static int usb_poll(const void *info) {
     return 7; /* RET_REMOVE */
 }
 
+static int shutdown_opening;
 widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
     char path[64]; /* this call's own: a window stock loads inside this one keeps its name */
     /* application_init's first window; accent() makes theme() final */
@@ -5306,6 +5294,11 @@ widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
     int np = name && !tk_strcmp(name, "playing_page");
     if (np) name = np_pages[np_layout()];
     widget_t *root = stock_ui_load_trampoline(ui_redirect(name, path), parent);
+    if (shutdown_opening && name && !tk_strcmp(name, "dialog/confirminfo_dialog")) {
+        shutdown_opening = 0;
+        widget_t *ok = root ? widget_lookup(root, "img_enter", 0) : (void *)0;
+        if (ok) widget_set_tr_text(ok, "关机");
+    }
     /* the two small dialogs stock leaves dimming what's under them; its others clear it themselves
      */
     if (root && classic_dialogs() &&
@@ -5399,9 +5392,16 @@ int bright_tone(unsigned tone) {
     return ((tone >> 16) * 299 + (tone >> 8 & 255) * 587 + (tone & 255) * 114) / 1000 >
            GLYPH_LIGHT_MAX;
 }
+/* A line of the confirm's prompt: not a button or the delete check, and above the rows. */
+static int confirm_line(widget_t *c, widget_t *check) {
+    return c != check && tk_strcmp(widget_get_type(c), "button") &&
+           I(c, W_Y) + I(c, W_H) <= CONFIRM_TOP;
+}
 /* The confirm pop-up's prompt (stock's own child, "Shut Down?"): CONFIRM_PROMPT_PX, centred in the
  * space above its rows, or above Delete File's "Also delete source file" (stock's check_button
- * msg_delcheckbutton at y 124, centred 20px), which keeps its stock place and style.
+ * msg_delcheckbutton at y 124, centred 20px), which keeps its stock place and style. Stock's
+ * two-line prompt (a card put in: "TF Card Inserted", "Scan music?", at y 79 and 124) keeps
+ * stock's 45 px between its lines, the pair centred.
  * ponytail: by position, any other non-button child above CONFIRM_TOP. */
 static void confirm_prompt(widget_t *w, canvas_t *canvas) {
     if (tk_strcmp(widget_get_prop_str(w, "name", ""), "confirminfo_dialog")) return;
@@ -5412,14 +5412,17 @@ static void confirm_prompt(widget_t *w, canvas_t *canvas) {
         return;
     }
     widget_t *check = widget_lookup(w, "msg_delcheckbutton", 0);
-    int bottom = check ? I(check, W_Y) : CONFIRM_TOP;
-    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
+    unsigned n = widget_count_children(w);
+    int bottom = check ? I(check, W_Y) : CONFIRM_TOP, lines = 0;
+    for (unsigned i = 0; i < n; ++i) lines += confirm_line(widget_get_child(w, i), check);
+    int h = lines > 1 ? 45 : bottom, y = (bottom - lines * h) / 2;
+    for (unsigned i = 0; i < n; ++i) {
         widget_t *c = widget_get_child(w, i);
-        if (c == check || !tk_strcmp(widget_get_type(c), "button") ||
-            I(c, W_Y) + I(c, W_H) > CONFIRM_TOP ||
-            (!I(c, W_X) && !I(c, W_Y) && I(c, W_W) == I(w, W_W)))
-            continue;
-        widget_move_resize(c, 0, 0, I(w, W_W), bottom);
+        if (!confirm_line(c, check)) continue;
+        int top = y;
+        y += h;
+        if (!I(c, W_X) && I(c, W_Y) == top && I(c, W_W) == I(w, W_W)) continue;
+        widget_move_resize(c, 0, top, I(w, W_W), h);
         widget_set_prop_int(c, "style:normal:font_size", CONFIRM_PROMPT_PX);
         widget_set_prop_str(c, "style:normal:text_align_h", "center");
         widget_set_prop_str(c, "style:normal:text_align_v", "middle");
@@ -5544,11 +5547,12 @@ int title_gone(void *w, event_t *event) {
     return 0;
 }
 
-/* Songs' action bar as a plain row (a set's action_row, its view tools/ipod.py sizes). Stock
- * rebuilds its children on each refresh (0x4a9e78): the label first, then Play All's image and
- * maybe Sort's, each bound as it is made. They stay as hit areas: the label at the list's text x in
- * the row's face and size, Play All's image over the row's left without its icon, Sort's three bars
- * (tools/art.py) over the right. Their first child's height says they are done. */
+/* Songs' action bar, and an album page's, as a plain row (a set's action_row, its view
+ * tools/ipod.py sizes). Stock rebuilds its children on each refresh (0x4a9e78, an album page's
+ * 0x4a8494): the label first, then Play All's image and maybe Sort's, each bound as it is made.
+ * They stay as hit areas: the label at the list's text x in the row's face and size, Play All's
+ * image over the row's left without its icon, Sort's three bars (tools/art.py) over the right.
+ * Their first child's height says they are done. */
 static void action_row(widget_t *view) {
     int h = geom_val(V_ACTION_ROW), n = widget_count_children(view);
     if (n < 2 || I(widget_get_child(view, 0), W_H) == h) return;
@@ -6714,17 +6718,10 @@ int ringnav_display(widget_t *win, void *ctx) {
         return result;
     }
     if (sub == DISPLAY_APPEARANCE) {
-        /* Theme, then the active theme's options in order, Show Sample Rate after the bar's rows
-         * (Show Wordmark ends them; at the end for a theme without it), and Hide last */
+        /* Theme, then the active theme's options in order, and Hide last */
         const theme_t *T = theme();
-        int rate = 0;
         setting_row(view, SETTING_THEME);
-        for (int k = 0; k < T->n_opts; ++k) {
-            setting_row(view, T->opts[k].setting);
-            if (T->opts[k].setting == SETTING_OWN + OWN_SHOWQ2POD && !rate++)
-                pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
-        }
-        if (!rate) pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
+        for (int k = 0; k < T->n_opts; ++k) setting_row(view, T->opts[k].setting);
         widget_set_text_utf8(
             list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), "隐藏");
         return result;
@@ -6749,39 +6746,52 @@ int ringnav_display(widget_t *win, void *ctx) {
     return result;
 }
 
+/* Power's Boot to: Q2 Pod or a takeover card app (addon_takeovers), saved as the app's id or q2pod,
+ * which S90play reads at power-on (build.py BOOT_HOOK). Its code is here with the row's. */
 #define BOOT_TARGET "/mnt/data/boot-target"
-static int boot_rockbox __attribute__((section(".scratch")));
-static void boot_text(widget_t *label) {
-    widget_set_text_utf8(label, boot_rockbox ? "默认启动：Rockbox" : "默认启动：Q2 Pod");
+static char boot_id[16] __attribute__((section(".scratch"))); /* the app's id, "": Q2 Pod */
+/* boot_id's place among the takeover apps as the last addon_takeovers read them, -1: none */
+static int boot_place(void) {
+    for (int k = 0; addon_takeover_id(k); ++k)
+        if (!strcmp(addon_takeover_id(k), boot_id)) return k;
+    return -1;
 }
+static void boot_text(widget_t *label) {
+    const char *name = addon_takeover_name(boot_place());
+    char text[64];
+    if (name) tk_snprintf(text, sizeof text, "默认启动：%s", name);
+    widget_set_text_utf8(label, name ? text : "默认启动：Q2 Pod");
+}
+/* The next app by name, Q2 Pod after the last, the card read again; none there, nothing saved */
 static int boot_click(void *label, event_t *event) {
-    if (!rockbox_available()) {
-        toast("卡内未安装 Rockbox");
-        return 0;
-    }
-    const char *value = boot_rockbox ? "q2pod" : "rockbox";
+    if (!addon_takeovers()) return boot_text(label), 0;
+    int k = boot_place() + 1;
+    const char *id = addon_takeover_id(k), *value = id ? id : "q2pod";
     if (!blob_io(BOOT_TARGET, BOOT_TARGET ".tmp", (void *)value, strlen(value), 1)) {
         unlink(BOOT_TARGET ".tmp");
         toast("无法保存启动选项");
         return 0;
     }
-    boot_rockbox = !boot_rockbox;
+    tk_snprintf(boot_id, sizeof boot_id, "%s", id ? id : "");
     boot_text(label);
     return 0;
 }
 static void boot_row(widget_t *view) {
-    if (!view || !rockbox_available()) return;
-    char value[16];
+    if (!view || !addon_takeovers()) return;
+    char value[sizeof boot_id];
     void *f = fopen(BOOT_TARGET, "rb");
-    boot_rockbox = 0; /* missing or invalid: Q2 Pod, as S90play reads it */
+    boot_id[0] = 0; /* missing, invalid or not a takeover app's: Q2 Pod, as S90play reads it */
     if (f) {
-        unsigned n = fread(value, 1, 7, f);
-        int rockbox = n == 7 && !memcmp(value, "rockbox", 7);
-        /* Shell command substitution strips all trailing newlines. */
-        while (rockbox && (n = fread(value, 1, sizeof value, f)))
-            for (unsigned i = 0; i < n; ++i)
-                if (value[i] != '\n') rockbox = 0;
-        boot_rockbox = rockbox && !ferror(f);
+        unsigned n = fread(value, 1, sizeof value, f), i = 0;
+        while (i < n && value[i] && value[i] != '\n') ++i; /* a NUL ends it: not an id */
+        /* Shell command substitution strips all trailing newlines: only those may follow */
+        int ok = i < sizeof value;
+        for (unsigned j = i; j < n; ++j) ok &= value[j] == '\n';
+        for (char c; ok && fread(&c, 1, 1, f) == 1;) ok &= c == '\n';
+        if (ok && !ferror(f)) {
+            value[i] = 0;
+            if (valid_id(value) && strcmp(value, "q2pod")) memcpy(boot_id, value, i + 1);
+        }
         fclose(f);
     }
     widget_t *label = list_row(view, "system_powermanager", 0, 0);
@@ -7919,9 +7929,12 @@ static int songs_load(void) {
 
 int ringnav_localclass(int cls) {
     I(g_artist_type, 0) = I(artist_type, 0) == 1;
+    int n = albums_again(cls); /* library_lists.c: Albums as its last whole load left it */
+    if (n) return n;
+    unsigned gen = library_gen, failed = library_failed;
     int saved = library_music;
     library_music = 1;
-    int n = cls == 0xf001 ? songs_load() : stock_localclass_trampoline(cls);
+    n = cls == 0xf001 ? songs_load() : stock_localclass_trampoline(cls);
     void *list = P(p_deque_showlist, 0), *dir = P(tools_pdeq_directory, 0), *a = album_opened();
     if (n > 0 && cls == 0xff20) n = music_records(list, 0);
     /* These stored lists bypass songtable too. Keep Discovery out of their displayed copies,
@@ -7955,6 +7968,7 @@ int ringnav_localclass(int cls) {
         if (empty) deque_pop_back(list), n--;
     }
     library_music = saved;
+    if (cls == CLASS_ALBUMS) albums_made(n > 0 && failed == library_failed, gen);
     if (n <= 0) { /* say so, not a black page; once the page that loads it is up */
         st.empty_kind = cls - CLASS_ALBUMS;
         timer_add(empty_toast, (void *)0, 0);
@@ -8617,6 +8631,14 @@ int ringnav_keylong(void *ctx, event_t *event) {
     if (event &&
         (ple_key((unsigned)I(event, EVENT_KEY), 3) || side_seek((unsigned)I(event, EVENT_KEY), 3)))
         return STOP;
+    /* Stock wakes the screen, then opens a modal confirm. Give that button its translation
+     * key at load time so it keeps its name through a wake or another window painting over it. */
+    if (event && I(event, EVENT_KEY) == KEY_CENTER && !g_poweroff_state) {
+        shutdown_opening = 1;
+        int ret = stock_keylong_trampoline(ctx, event);
+        shutdown_opening = 0;
+        return ret;
+    }
     if (!event || I(event, EVENT_KEY) != KEY_PLAY) return stock_keylong_trampoline(ctx, event);
     widget_t *top = window_manager_get_top_window(window_manager());
     const char *fav = radio_hold(top);
@@ -8913,11 +8935,13 @@ static void resume_poll(void) {
  * gone) and hciplayer (which holds the DAC's PCM) are stopped, and demo is killed outright, so no
  * exit handler can hang it. */
 void ringnav_hand_over(void) {
+    int quiet_bt = bt_handover_route(); /* latch the output before stopping its producer */
     playback_save();
     save_memoryplay_info();
     player_stop();
     radio_stop();
     addon_stop(); /* the card apps' loops run on past demo: each asked to end */
+    bt_handover_quiet(quiet_bt);
     if (st.charge_held) switch_charge_enable(1);
     /* An app's software mixer would be capped by the headset's absolute volume, left at the Q2's:
      * open it to the maximum volume limit. Demo syncs it back on return. */
@@ -8963,24 +8987,26 @@ static int np_animating(void) {
  * whole settings file (a small file of its own) would lift it. */
 #define VOLUME_SAVE_MS 3000 /* over BT_VOLUME_SLOW_MS, so a key held dark is one save too */
 static struct {
-    int key, value; /* key: 0 none held, 1 PLAYSET VOLUME, 2 PLAYSET BT_VOLUME, 3 Q2POD AIRVOL */
+    int key, value; /* key: 0 none held, 1 PLAYSET VOLUME, 2 Bluetooth's, 3 Q2POD AIRVOL */
     unsigned at;
+    char bt[16]; /* key 2's device as the save came (bt_volume_key): "" PLAYSET BT_VOLUME */
 } vsave __attribute__((section(".scratch")));
 void volume_save_flush(void) {
     int key = vsave.key;
     if (!key) return;
     vsave.key = 0;
     if (access("/mnt/data/config.ini", 0)) return;
-    const char *name = key == 1 ? "VOLUME" : key == 2 ? "BT_VOLUME" : "AIRVOL";
-    stock_write_config_trampoline(vsave.value, key == 3 ? "Q2POD" : "PLAYSET", name);
+    int shared = key == 1 || (key == 2 && !vsave.bt[0]);
+    const char *name = key == 1 ? "VOLUME" : key == 3 ? "AIRVOL" : shared ? "BT_VOLUME" : vsave.bt;
+    stock_write_config_trampoline(vsave.value, shared ? "PLAYSET" : "Q2POD", name);
 }
 static void volume_save_poll(void) {
     if (vsave.key && (unsigned)time_now_ms() - vsave.at >= VOLUME_SAVE_MS) volume_save_flush();
 }
 
-/* Keep stock VOLUME for wired/USB and boot; Bluetooth saves its own level, and an AirPlay speaker
- * its own while it plays (airplay.c). Smart Wi-Fi's own toggles of the Wi-Fi switch save nothing
- * (smart_config). */
+/* Keep stock VOLUME for wired/USB and boot; Bluetooth saves its own level (bt_volume.c: each
+ * device's), and an AirPlay speaker its own while it plays (airplay.c). Smart Wi-Fi's own toggles
+ * of the Wi-Fi switch save nothing (smart_config). */
 int ringnav_write_config(int value, const char *section, const char *key) {
     if (smart_config(section, key)) return 0;
     int volume = 0; /* vsave's key */
@@ -8989,21 +9015,22 @@ int ringnav_write_config(int value, const char *section, const char *key) {
     else if (!tk_strcmp(section, "Q2POD") && !tk_strcmp(key, "AIRVOL"))
         volume = 3; /* airplay.c's own, as a speaker stops */
     if (!volume) return stock_write_config_trampoline(value, section, key);
-    if (vsave.key != volume) volume_save_flush();
+    const char *bt = bt_volume_key();
+    if (vsave.key != volume || (volume == 2 && tk_strcmp(vsave.bt, bt))) volume_save_flush();
     vsave.key = volume, vsave.value = value, vsave.at = (unsigned)time_now_ms();
+    memcpy(vsave.bt, bt, sizeof vsave.bt);
     return 0;
 }
 
 int ringnav_output(int way) {
     int old = mclGetOutputWay();
     int changed = (old == 1) != (way == 1);
+    if (changed && way == 1) bt_volume_device(); /* during a cast too, for airplay.c's end */
     if (changed &&
         !airplay_on()) { /* a speaker's level stays its own; airplay.c swaps back at its end */
         write_int_config(g_volume, "PLAYSET", "VOLUME");
         volume_save_flush();
-        int v = config_value("PLAYSET", way == 1 ? "BT_VOLUME" : "VOLUME", 101, g_volume);
-        if (v > g_maxvolume) v = g_maxvolume;
-        g_volume = (unsigned char)v;
+        g_volume = (unsigned char)output_volume(way, g_volume);
         headset_volume_reset();
     }
     int result = stock_output_trampoline(way);
@@ -9167,13 +9194,14 @@ int ringnav_mainscheduling(void) {
 /* Cover Flow's thumb, every UI loop pass before lyric_poll, so a wheel handed between them ends up
  * the lyrics' or, rewritten next pass, the covers'. The gates ticks have, for raw travel: stock's
  * lockout after Centre or Return, as ringnav keeps it; Return's stop; no frame in WHEEL_FRESH_MS.
- * No key event comes, so a turn times the loop's idle and the screen's timeout itself. */
+ * No key event comes, so a turn times the loop's idle and the screen's timeout itself. The rating
+ * picker over the covers (the hold menu's Rate Album) takes the wheel back as ticks (rate_key). */
 static void thumb_poll(void) {
     if (!coverflow_wheel_live()) return;
     unsigned now = (unsigned)time_now_ms();
     int gated = *(volatile signed char *)KEY_LOCKOUT > 8 - LOCKOUT_KEEP || wheel_mute ||
                 (int)(now - wheel_frame_at) >= WHEEL_FRESH_MS;
-    int r = coverflow_wheel_poll(usable(), gated);
+    int r = coverflow_wheel_poll(usable() && !st.rate_on, gated);
     if (r) st.last_input = now;
     if (r & THUMB_TURNED) reset_poweroptions_timer(1, 1, 1);
     if (r & THUMB_CLICK) buzzeer_switch(1);
@@ -9186,6 +9214,7 @@ int ringnav_sleep(void *loop) {
     if (library_fill_active() && st.pod_label[POD_LIBRARY_FILL]) pod_text(POD_LIBRARY_FILL);
     headset_poll();
     headset_eq_poll();
+    bt_device_poll();
     bt_volume_poll();
     volume_save_poll();
     spot_poll();
@@ -9381,16 +9410,19 @@ static int rim_centre(unsigned key) {
 
 /* main_loop_post_key_event: its one caller, on_wm_idle_status, posts SyncLink's (Eddict Player's)
  * play/pause, previous and next as a press and a release for the loop to dispatch later, stamped
- * with time_now_ms. Each post keeps its key and the time around it, so ringnav_input knows it. */
+ * with time_now_ms; a card app's keys and wheel come here too (addon_player.c, wheel_remote). Each
+ * post keeps its key and the time around it, so ringnav_input knows it: POSTED of them, a request's
+ * 50 wheel ticks and its keys. */
+#define POSTED 128
 static struct {
     unsigned key, from, to;
-} posted[4] __attribute__((section(".scratch")));
+} posted[POSTED] __attribute__((section(".scratch")));
 extern int stock_post_key_trampoline(void *, int, int);
 int ringnav_post_key(void *loop, int pressed, int key) {
     static unsigned next __attribute__((section(".scratch")));
     unsigned from = time_now_ms();
     int ret = stock_post_key_trampoline(loop, pressed, key);
-    next = (next + 1) % 4;
+    next = (next + 1) % POSTED;
     posted[next].key = key & 255;
     posted[next].from = from;
     posted[next].to = time_now_ms();
@@ -9398,7 +9430,7 @@ int ringnav_post_key(void *loop, int pressed, int key) {
 }
 static int remote_key(event_t *e) {
     unsigned key = (unsigned)I(e, EVENT_KEY), t = (unsigned)I(e, EVENT_TIME);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < POSTED; i++)
         if (posted[i].key == key && t - posted[i].from <= posted[i].to - posted[i].from)
             return posted[i].key = 0, 1;
     return 0;

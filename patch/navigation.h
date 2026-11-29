@@ -331,8 +331,11 @@ extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(voi
     stock_stream_row_trampoline(widget_t *, event_t *),
     stock_standby_row_trampoline(widget_t *, event_t *),
     stock_netservice_row_trampoline(widget_t *, event_t *), stock_online_match_trampoline(void *);
-extern int scrobble_ready(void), scrobble_start(void), scrobble_poll(int *sent),
+extern int scrobble_ready(int *linkable), scrobble_start(void), scrobble_poll(int *sent),
     scrobble_flag(const char *key), scrobble_value(const char *key);
+extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missing(void);
+int scrobble_auth(const char *key, const char *secret, const char *token, char *json, unsigned cap);
+int lastfm_link(void *ctx, event_t *event);
 extern const char *now_tag(void *r, int field);
 extern void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing record, or 0 */
 extern int queue_loaded(void);
@@ -347,6 +350,8 @@ extern const char *const ink_state[];
 extern const unsigned standby_hours[4];
 #define COUNT "_ringnav_count"
 #define SEL "_ringnav_index"
+/* library_query's rewrite of albumsonger: an Artists row's name under Album Artist */
+#define ALBUM_ARTIST_OR_ARTIST "ifnull(nullif(albumsonger,''),songer)"
 enum { SLIDER_LIGHT, SLIDER_MAX, SLIDER_BALANCE, SLIDER_BOOT }; /* st.slider_kind */
 #define ROUND_RIGHT 2
 #define ROUND_LEFT 1
@@ -369,6 +374,7 @@ int bar_repaint(const void *info);
 void clock_text(widget_t *label, int negative, int t);
 widget_t *list_row(widget_t *view, const char *icon, int (*click)(void *, event_t *), void *ctx);
 int language_offered(void); /* language.c */
+int language_zh(void);      /* language.c: the language pack in use is Chinese */
 widget_t *list_row_core(widget_t *view, const char *icon, int (*click)(void *, event_t *),
                         void *ctx, int w, int into);
 int media_find(int kind, char *path);
@@ -416,6 +422,7 @@ void drop_input(void);
 int pointer_down(void);
 char *scrobble_tag(char *o, char *end, const char *s);
 unsigned np_track(void);
+int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
 void scrub_end(void);
 void view_still(widget_t *w);
 extern const char *const lock_names[4];
@@ -508,8 +515,10 @@ int hold_taken(const void *key); /* navigation.c: a Play/Pause hold taken: latch
 int qm_hold(void);
 void *qm_record(void);
 void *qm_collect(void *r);
-void *qm_songs(void), qm_songs_free(void); /* queue_menu.c: Add to Playlist's album songs */
-unsigned qm_album_id(void *r);
+void *qm_songs(void), qm_songs_free(void); /* queue_menu.c: Add to Playlist's own songs */
+unsigned qm_album_id(void *r), qm_artist_id(void *r);
+void artist_page(unsigned cls, void *r);
+void qm_insert(void *queue, void *add, int next); /* Play Next (next) or Add to Queue's insert */
 
 /* clock.c */
 long clock_back(long long wall);
@@ -598,7 +607,7 @@ int shortcut(void);
 const char *shortcut_app(void);
 extern const char *const shortcut_names[];
 void shortcut_set(int v, const char *id);
-int shortcut_is_app(void), shortcut_app_there(void), ipod_home_shown(void);
+int shortcut_app_there(void);
 unsigned tone_of(const unsigned *a, int tone);
 extern const char *const accent_names[];
 extern const char *const np_pages[];
@@ -639,16 +648,12 @@ int ringnav_netservice(void *win, void *ctx);
 
 /* addon_bar.c: a card app's status bar icon, shown while room (bar_sync) */
 void bar_addon_sync(int room);
-/* samplerate.c: Show Sample Rate's setting (pod_values), its text now, a fresh read, and the bar's
- * label, its right edge at right (the bar's x) and shown only within room px */
-extern int sr_setting;
-int sr_now(int mode, char *buf, unsigned size);
-void sr_forget(void);
-void bar_rate_sync(int left, int x, int room);
-int bar_rate_stale(void); /* the rate now differs from what the bar last took: repaint it */
-/* tools/ipod.py's widest clock (CLOCK_TEXT, 70) centred on the 375 px bar, less CLOCK_GAP (4):
- * where the left group's text must end */
-#define RATE_CLOCK_LEFT (375 / 2 - 70 / 2 - 4)
+
+/* bt_volume.c: Bluetooth's level for each device; the key a save goes under ("" the shared
+ * one), the connected device taken as the one that plays, and the look for another */
+const char *bt_volume_key(void);
+void bt_volume_device(void);
+void bt_device_poll(void);
 
 /* smart_wifi.c */
 void smart_wake(void); /* Smart Wi-Fi's radio back now, if it had it off */
@@ -658,6 +663,9 @@ void smart_poll(void);
 /* the automatic scrobble upload's smart_wifi_wait, and its try over */
 int smart_wifi_auto(void);
 void smart_wifi_release(void);
+
+/* navigation.c: the length of a leading "The ", "A " or "An " that library sorting skips, else 0 */
+unsigned article(const char *s);
 
 /* battery.c */
 void battery_tick(int level, int cable);
@@ -677,6 +685,9 @@ int told_once(const char *src, const char *seen, const char *tmp);
 /* side_seek.c: a dark hold of Previous or Next (ple_key's phases) */
 int side_seek(unsigned key, int phase);
 
+/* window_split.c: a theme's anim="split", given to stock's window animator factory (motion_hint) */
+void window_split_register(void);
+
 /* usb_charge.c: wrappers for charging, configuration loading and USB gadget dispatch. */
 int ringnav_usb_charge(int on), usb_charge_held(void), usb_charge_wanted(void);
 void usb_charge_row(widget_t *win, widget_t *view); /* Power's USB DAC Charging */
@@ -689,6 +700,11 @@ int stock_usb_status_trampoline(void);
 
 /* library_lists.c */
 void album_view_toggle(void);
+/* ringnav_localclass's: Albums' kept list for a load of cls (its size, else 0), and after an Albums
+ * load from library_gen gen, whole when no read failed */
+int albums_again(int cls);
+void albums_made(int whole, unsigned gen);
+extern unsigned library_failed; /* navigation.c: failed library reads, as albums_made's */
 int era_menu(void *ctx, event_t *event);
 int era_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ctx);
 int long_songs(void *ctx, event_t *event);
@@ -707,17 +723,18 @@ int tidal_downloads(void *ctx, event_t *event);
 int scan_quote(char *sql, unsigned cap, unsigned *n, const char *s);
 
 /* ratings.c */
+enum { RATE_SONGS, RATE_ALBUMS, RATE_ARTISTS }; /* the tables rate_keep and rate_kept take */
 const char *hearts_text(char *s, int n);
-int rate_keep(int album, unsigned key, int n);
-int rate_kept(int album, unsigned key);
+int rate_keep(int k, unsigned key, int n);
+int rate_kept(int k, unsigned key);
 int rate_key(widget_t *top, unsigned key);
 int rate_open(void);
 int rate_saved(int k);
 void rate_album_favs(void *album, int on);
 int fav_told(void *r, int on); /* ratings: a My Fav change told to the song's card app */
-int rate_show(widget_t *win, int pick, unsigned album);
+int rate_show(widget_t *win, int pick, int k, unsigned key);
 void rate_bind(widget_t *win); /* ratings: Now Playing's heart */
-int rated_albums(void *ctx, event_t *event);
+int rated_albums(void *ctx, event_t *event), rated_artists(void *ctx, event_t *event);
 int rt_closed(void *ctx, event_t *event);
 int ratings_menu(void *ctx, event_t *event), rated_hold(widget_t *top);
 void ratings_copy_due(void);
@@ -762,12 +779,22 @@ int confirm_over(const char *text, const char *verb, int tray);
 void *click_bound(widget_t *w, const void *fn); /* w's EVT_CLICK item bound to fn, or any if 0 */
 void qm_playlist_bind(widget_t *w, int depth, int (*pick)(void *, event_t *));
 void qm_select(void);
-int qm_own_songs(void);
+int qm_own_songs(void); /* queue_menu.c: the class a row of songs' own add takes them as, else 0 */
+/* The most songs one Add to Playlist adds (playlists.c pl_add_songs): the editor's PLE_ROWS, and
+ * the bound on how long an add runs behind the picker, a slice a pass of the UI's loop. Stock's add
+ * has no limit: batch_add_file (0x4ff344) runs a copy check, a highest-id read and an insert
+ * committed on its own for each song, and reads a folder file's tags first. ponytail: the
+ * editor's number, to tune on a Q2. */
+#define PL_ADD_MAX 500
 int qm_playlist_gone(void *ctx, event_t *event);
 int qm_playlist_pick(void *ctx, event_t *event);
 int ple_key(unsigned key, int phase);
 int ple_listing(void);
 int pl_first(menu_t *m, int cur);
 void pl_fit(widget_t *button);
+
+/* bt_handover.c: best-effort silence before a takeover's existing gain increase and exit. */
+int bt_handover_route(void);
+void bt_handover_quiet(int routed);
 
 #endif

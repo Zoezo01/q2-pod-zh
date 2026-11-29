@@ -87,13 +87,26 @@ static int upload_wait(const void *unused) {
     char s[96]; /* in any language */
     tk_snprintf(s, sizeof s, done < 0 ? tr("上传失败，已发送 %d 条") : tr("已上传 %d 条听歌记录"),
                 sent);
-    toast(done > 0 && !sent ? tr("没有待上传记录") : s);
+    toast(done > 0 && !sent    ? "没有待上传记录"
+          : scrobble_missing() ? "登录信息缺失：请重新添加到 .scrobble.ini"
+                               : s);
+    /* the logins now in a secrets app (scrobble.c secrets_save), after an upload that sent some:
+     * Remove takes them off the card; any other answer asks again after the next one */
+    const char *app;
+    if (done > 0 && sent && scrobble_ask(&app)) {
+        char ask[160];
+        tk_snprintf(ask, sizeof ask, "登录信息已保存到 %s。\n从卡上移除？", app);
+        if (confirm_over(ask, "移除", 0) == 10)
+            toast(scrobble_strip() ? "登录信息已从卡上移除"
+                                   : "无法修改 .scrobble.ini");
+    }
     return 0;
 }
 
 int upload_scrobbles(void *ctx, event_t *event) {
     if (!need_link(upload_scrobbles, ctx)) return 0; /* held for Smart Wi-Fi's link, or none */
     int started = scrobble_start();
+    if (started == -2) return lastfm_link(ctx, event);
     if (!started && sa.running) sa.running = 0, started = 1; /* the automatic one: report it */
     if (started > 0) timer_add(upload_wait, (void *)0, 500);
     toast(started > 0 ? "正在上传听歌记录" : !started ? "正在上传中" : "上传失败");

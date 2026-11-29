@@ -3,7 +3,6 @@ removing and checking apps, with the card and the network stubbed; then System U
 Store's jobs end to end, a press to the toast, on a card whose busybox runs on its files."""
 import ctypes as C
 import fnmatch
-import hashlib
 import io
 import pathlib
 import random
@@ -46,7 +45,7 @@ class Sh(C.Structure):
     _fields_ = [('thread', C.c_ulong), *((n, C.c_int) for n in ('running', 'cancel', 'percent', 'stage', 'result', 'job', 'app', 'armed', 'rows', 'n')),
                 ('map', C.c_int * (SH_MAX + 1)), ('manual', C.c_int), ('need', C.c_uint), ('checked', C.c_ulonglong), ('next', App * SH_MAX),
                 ('page', C.c_void_p), ('row', C.c_void_p * (SH_MAX + 1)), ('tab', C.c_int), ('strip', C.c_void_p),
-                ('clicks', C.c_int)]
+                ('clicks', C.c_int), ('queue', C.c_int * 4), ('queued', C.c_int), ('chained', C.c_int), ('needer', C.c_char * 32)]
 
 
 class Nu(C.Structure):
@@ -306,8 +305,7 @@ def test_each_real_release_truncated(fw):
             release(fw, data[:k])
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
+sha = host.tools_build.sha
 
 
 def digest(data):
@@ -2507,6 +2505,7 @@ class Store:
     def __init__(self, fw, card, wifi=1, thread=0, free=1 << 30):
         self.fw, self.card, self.wifi, self.free, self.seconds, self.slept = fw, card, wifi, free, 5000, 0
         self.text, self.toasts, self.timers, self.workers, self.held, self.props = {}, [], [], [], [], {}
+        self.net = None  # a test's Net, kept so its mocks live
         fw.mock('get_wifisignal', lambda *_: self.wifi)
         fw.mock('window_create', lambda *_: 77)
         fw.mock('window_manager_get_top_window', lambda *_: 77)
@@ -2791,8 +2790,9 @@ def test_an_install_cancelled_while_it_asks_for_the_list_installs_nothing(fw):
     assert net.urls == [LIST_URL] and FOO_APP not in card.files
 
 
-@pytest.mark.parametrize('q2app, where', [(b'name=Foo\n', '流媒体'), (b'name=Foo\ngame=1\n', '游戏'),
-                                          (b'name=Foo\nrow=library\n', '资料库的应用')])
+@pytest.mark.parametrize('q2app, where', [(b'name=Foo\n', 'Streaming'), (b'name=Foo\ngame=1\n', "Library's Games"),
+                                          (b'name=Foo\nrow=library\n', "Library's Apps"),
+                                          (b'name=Foo\nhidden=1\nlang=1\n', 'System settings')])  # its Language row
 def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where):
     card = Disk(fw)
     store_net(fw, {**FOO, '.foo/q2app': q2app})
@@ -2821,6 +2821,188 @@ def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where
     assert s.labels() == ['Removing…']
     assert s.run() == 0 and s.toasts[-1] == 'Foo removed' and s.labels() == ['安装']
     assert on_card() == before and looked.count((77, b'library_apps')) == 2
+
+
+# An app whose q2app says needs= brings those apps with it, one install after the other.
+NEEDS_LIST = b'me/q2-plex Plex\nme/q2-vault Vault\nme/q2-x X\n'
+
+
+def one_app(name, needs=b''):
+    return {f'.{name}/q2-{name}': b'\x7fELF ' + name.encode(), f'.{name}/q2app': b'name=%s\n' % name.capitalize().encode() + needs}
+
+
+def needing(fw, plex=b'needs=vault\n', vault=b'', x=b'', installed=(), listed=NEEDS_LIST):
+    """The App Store over `listed` with the apps in `installed` already on the card, and each install's zip in turn: Plex's,
+    then Vault's. Returns the Store, the card."""
+    tags = {b'/mnt/mmc/.q2/apps/%s.tag' % n: b'2.0' for n in installed}
+    bins = {b'/mnt/mmc/.q2/apps/%s.files' % n: b'.%s/q2-%s\n' % (n, n) for n in installed}
+    bins.update({b'/mnt/mmc/.%s/q2-%s' % (n, n): b'ELF' for n in installed})
+    card = Disk(fw, {SOURCES: listed, **tags, **bins})
+    zips = [app_zip(one_app('plex', plex)), app_zip(one_app('vault', vault)), app_zip(one_app('x', x))]
+    net = store_net(fw, listed=listed,
+                    api=[(0, 200, None, github('2.0', ('app.zip', len(z)))) for z in zips],
+                    zip=[(0, 200, None, z) for z in zips])
+    s = Store(fw, card)
+    s.net = net
+    return s, card
+
+
+def test_an_install_brings_what_it_needs(fw):
+    s, card = needing(fw)
+    s.run()
+    s.click(1)
+    assert s.run() == 0 and s.toasts[-2:] == ['Plex is ready in Streaming', 'Also installing Vault, which Plex needs']
+    assert s.sh.job == JOB_INSTALL and s.sh.app == 1 and s.sh.chained == 1
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Vault is ready in Streaming'
+    assert s.labels() == ['Installed', 'Installed', 'Install'] and b'/mnt/mmc/.vault/q2-vault' in card.files
+
+
+def test_an_update_brings_the_needs_it_adds(fw):
+    s, card = needing(fw, plex=b'needs=vault\n', installed=[b'plex'])
+    card.files[b'/mnt/mmc/.plex/q2app'] = b'name=Plex\n'  # the installed Plex needs nothing yet
+    card.files[b'/mnt/mmc/.q2/apps/plex.tag'] = b'1.0'  # listed at 2.0: an update
+    s.run()
+    s.click(1)
+    assert s.run() == 0 and s.toasts[-2:] == ['Plex is ready in Streaming', 'Also installing Vault, which Plex needs']
+    assert s.sh.job == JOB_INSTALL and s.sh.app == 1 and s.sh.chained == 1
+    assert s.run() == 0 and s.sh.job == 0 and b'/mnt/mmc/.vault/q2-vault' in card.files
+
+
+def test_a_needed_app_already_installed_isn_t_installed_again(fw):
+    s, card = needing(fw, installed=[b'vault'])
+    s.run()
+    s.click(1)
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Plex is ready in Streaming'
+
+
+def test_a_needed_app_not_listed_is_skipped(fw):
+    s, card = needing(fw, plex=b'needs=nothere\n')
+    s.run()
+    s.click(1)
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Plex is ready in Streaming'
+
+
+@pytest.mark.parametrize('how', ['no network', 'cancelled'])
+def test_a_failed_or_cancelled_install_brings_nothing(fw, how):
+    s, card = needing(fw)
+    s.run()
+    s.click(1)
+    if how == 'cancelled':
+        s.click(1)
+    else:
+        fw.mock('fw_curl_easy_perform', lambda *_: 7)
+    s.run()
+    assert s.sh.job == 0 and s.sh.queued == 0 and not [t for t in s.toasts if t.startswith('Also')]
+
+
+def test_a_chained_install_doesn_t_chain_further(fw):
+    s, card = needing(fw, vault=b'needs=x\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.job == JOB_INSTALL and s.sh.app == 1
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Vault is ready in Streaming'
+    assert s.labels() == ['Installed', 'Installed', 'Install']
+
+
+def test_an_app_naming_a_need_twice_installs_it_once(fw):
+    s, card = needing(fw, plex=b'needs=vault, vault ,vault\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.queued == 0 and s.sh.job == JOB_INSTALL
+    s.run()
+    assert s.sh.job == 0 and len([t for t in s.toasts if t.startswith('Also')]) == 1
+
+
+def test_a_need_installed_while_the_first_ends_is_skipped(fw):
+    s, card = needing(fw, plex=b'needs=vault,x\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.app == 1 and s.sh.queued == 1
+    card.files[b'/mnt/mmc/.q2/apps/x.tag'] = b'2.0'  # Vault's end finds X installed by now
+    s.run()
+    assert s.sh.job == 0 and s.toasts[-1] == 'Vault is ready in Streaming'
+
+
+def test_two_apps_needing_one_install_it_once(fw):
+    s, card = needing(fw, x=b'needs=vault\n')
+    s.run()
+    s.click(1)
+    s.run()
+    s.run()
+    assert s.sh.job == 0 and s.labels() == ['Installed', 'Installed', 'Install']
+    s.click(3)
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'X is ready in Streaming'
+    assert len([t for t in s.toasts if t.startswith('Also')]) == 1
+    assert len([u for u in s.net.urls if u.startswith(b'https://h/')]) == 3  # plex, vault, x: no second vault
+
+
+def test_a_dropped_needed_app_isn_t_brought_along(fw):
+    s, card = needing(fw, listed=b'me/q2-plex Plex\n-me/q2-vault Vault\n')
+    s.run()
+    s.click(1)
+    assert s.run() == 0 and s.sh.job == 0 and s.toasts[-1] == 'Plex is ready in Streaming'
+
+
+def test_cancelling_a_chained_install_stops_the_chain(fw):
+    s, card = needing(fw, plex=b'needs=vault,x\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.app == 1 and s.sh.chained == 1 and s.sh.queued == 1
+    s.click(2)  # Vault's row
+    assert s.sh.cancel == 1 and s.sh.queued == 0
+    assert s.run() == 0 and s.sh.job == 0 and s.labels()[2] == 'Install'
+
+
+def test_an_install_that_fails_part_way_brings_nothing(fw):
+    s, card = needing(fw, plex=b'needs=vault\n')
+    s.run()
+    card.unpack_fails = 1
+    s.click(1)
+    assert s.run() == 0 and s.sh.job == 0 and s.sh.queued == 0
+    assert s.toasts[-1] == "Can't write to the card" and not [t for t in s.toasts if t.startswith('Also')]
+
+
+def test_a_chained_install_without_wifi_doesn_t_start_the_next(fw):
+    s, card = needing(fw, plex=b'needs=vault,x\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.app == 1 and s.sh.queued == 1
+    s.net.replies[b'https://raw'] = (7, 0, None)
+    assert s.run() == 0 and s.sh.job == 0 and s.sh.queued == 0
+    assert s.toasts[-1] == "Can't reach GitHub"
+
+
+def test_a_press_with_no_job_running_clears_the_queue(fw):
+    s, card = needing(fw, installed=[b'plex'])
+    s.run()
+    s.sh.queued = 2
+    s.click(1)  # Plex's row: arms Remove, starts no job
+    assert s.sh.queued == 0 and s.sh.job == 0
+
+
+def test_a_failed_chained_install_is_followed_by_the_next(fw):
+    s, card = needing(fw, plex=b'needs=vault,x\n')
+    s.run()
+    s.click(1)
+    s.run()
+    assert s.sh.app == 1 and s.sh.queued == 1
+    card.unpack_fails = 1
+    unzip = card.unzip
+
+    def once(args):  # Vault's unpack fails, X's doesn't
+        r = unzip(args)
+        card.unpack_fails = card.unpack_fails and '-l' in args
+        return r
+
+    card.unzip = once
+    assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == 2 and s.sh.chained == 1
+    assert s.toasts[-1] == 'Also installing X, which Plex needs'
+    assert s.run() == 0 and s.sh.job == 0 and b'/mnt/mmc/.x/q2-x' in card.files
 
 
 # A remove leaves no login behind, even from an app that saves it on its TERM, after 3 s too.

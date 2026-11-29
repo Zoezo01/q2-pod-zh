@@ -471,8 +471,7 @@ int songs_open(const char *path, const char *title, int album) {
  * tab a row per year, newest first, and a decade's or year's albums by year. An album's year is its
  * tracks' latest, as Coverflow's Year sort; undated albums and the untagged have none. ponytail: no
  * covers, and the album rows have no hold menu; the decade as a scoped Coverflow, if asked for. */
-#define ERA_DECADES 32
-#define ERA_YEARS 128 /* the newest kept */
+#define ERA_ROWS 128 /* a tab's rows: the oldest decades kept, or the newest years */
 /* Albums counted per key (year/10*10 a decade, year a year), each album dated as the albums query
  * dates it. */
 #define ERA_COUNT(key, order)                                                                      \
@@ -482,12 +481,12 @@ int songs_open(const char *path, const char *title, int album) {
     "select album,ifnull(nullif(albumsonger,''),songer)," ALBUM_YEAR                               \
     " as release_year," ALBUM_TRACK " from songtable "                                             \
     "where " MUSIC_WHERE " and ifnull(album,'')<>''"
-/* Only a name with a song dated in the decade can make one of its groups, so era_open_decade and
+/* Only a name with a song dated in the decade can make one of its groups, so era_open and
  * era_shuffle_songs group only those names' songs, as of_names does (coverflow.c). SONG_YEAR holds
  * no '%', so it sits in the format; MUSIC_WHERE's like patterns do, so it stays an argument.
  * ponytail: the names' subquery reads the table once more, so a decade holding most of the library
  * groups nearly every song anyway and takes a little longer than with no filter; skip the filter
- * when era.count shows the decade holds most of the albums. */
+ * when the row's count shows the decade holds most of the albums. */
 #define ERA_NAMES                                                                                  \
     " and album collate nocase in (select album from songtable where " SONG_YEAR                   \
     " between %d and %d)"
@@ -495,13 +494,17 @@ typedef struct {
     char *album, *artist, *path;
     int year;
 } era_t;
+/* A tab's rows: each decade's or year's first year (at) and its albums (count). */
+typedef struct {
+    int at[ERA_ROWS], count[ERA_ROWS], n;
+} era_rows_t;
 static struct {
     widget_t *page, *albums; /* the decades page, a decade's page */
-    int decade[ERA_DECADES], count[ERA_DECADES], n;
+    /* the Decades tab's, oldest first, read at the page's open; the Years tab's, newest first,
+     * read at its first open */
+    era_rows_t rows[2];
     era_t *v; /* the open decade's albums, oldest first, room for cap */
     unsigned m, cap;
-    int year[ERA_YEARS], ycount[ERA_YEARS],
-        ny;            /* the Years tab's, newest first, read at its open */
     int tab, from, to; /* the page's tab (0 Decades, 1 Years); the open albums page's years */
 } era __attribute__((section(".scratch")));
 
@@ -527,14 +530,11 @@ int library_count(const char *sql) {
     int n = 0;
     return era_sql(sql, count_row, &n) ? n : -1;
 }
-static int era_decade_row(void *ctx, int n, char **v, char **c) {
-    if (n == 2 && v[0] && v[1] && era.n < ERA_DECADES)
-        era.decade[era.n] = atoi(v[0]), era.count[era.n++] = atoi(v[1]);
-    return 0;
-}
-static int era_year_row(void *ctx, int n, char **v, char **c) {
-    if (n == 2 && v[0] && v[1] && era.ny < ERA_YEARS)
-        era.year[era.ny] = atoi(v[0]), era.ycount[era.ny++] = atoi(v[1]);
+/* A row of ERA_COUNT's into ctx, an era_rows_t. */
+static int era_row(void *ctx, int n, char **v, char **c) {
+    era_rows_t *r = ctx;
+    if (n == 2 && v[0] && v[1] && r->n < ERA_ROWS)
+        r->at[r->n] = atoi(v[0]), r->count[r->n++] = atoi(v[1]);
     return 0;
 }
 static int era_album_row(void *ctx, int n, char **v, char **c) {
@@ -561,12 +561,14 @@ static int era_closed(void *ctx, event_t *event) {
     if (ctx == era.albums) era.albums = 0, era_free();
     return 0;
 }
-/* "60s" to "90s", then "2000s" on, in the language's words. */
-static const char *era_name(char *buf, unsigned size, int decade) {
-    if (decade < 2000)
-        tk_snprintf(buf, size, "%02d 年代", decade % 100);
+/* A row's name: "60s" to "90s", then "2000s" on, in the language's words; a year on Years. */
+static const char *era_name(char *buf, unsigned size, int at) {
+    if (era.tab)
+        tk_snprintf(buf, size, "%d", at);
+    else if (at < 2000)
+        tk_snprintf(buf, size, "%02d 年代", at % 100);
     else
-        tk_snprintf(buf, size, "%d 年代", decade);
+        tk_snprintf(buf, size, "%d 年代", at);
     return buf;
 }
 
@@ -683,42 +685,34 @@ static void era_open(int from, int to, int count, const char *name) {
         page_row_detail_into(view, (int)i + 2, era.v[i].album, detail, era_pick);
     }
 }
-static int era_open_decade(void *ctx, event_t *event) {
+/* The open tab's row ctx: its decade's or year's albums. */
+static int era_open_row(void *ctx, event_t *event) {
     char name[48];
-    int k = (int)(long)ctx;
-    era_open(era.decade[k], era.decade[k] + 9, era.count[k],
-             era_name(name, sizeof name, era.decade[k]));
-    return 0;
-}
-static int era_open_year(void *ctx, event_t *event) {
-    char name[16];
-    int k = (int)(long)ctx;
-    tk_snprintf(name, sizeof name, "%d", era.year[k]);
-    era_open(era.year[k], era.year[k], era.ycount[k], name);
+    const era_rows_t *r = &era.rows[era.tab];
+    int k = (int)(long)ctx, at = r->at[k];
+    era_open(at, era.tab ? at : at + 9, r->count[k], era_name(name, sizeof name, at));
     return 0;
 }
 static const char *const era_tabs[2] = { "年代", "年份" };
 static void era_tab(int tab);
 /* The open tab's rows under the tabs: a decade's or a year's name, its album count under it. */
 static void era_rows(void) {
-    int years = era.tab, n = years ? era.ny : era.n;
-    widget_t *view = page_list(era.page, era.page, 0, "年代", n, 64);
+    const era_rows_t *r = &era.rows[era.tab];
+    widget_t *view = page_list(era.page, era.page, 0, "年代", r->n, 64);
     static const int no_badges[2];
     store_tabs_set(store_tabs(era.page, view, era_tabs, era_tab), era.tab, no_badges);
     char name[48], detail[64];
-    for (int i = 0; i < n; ++i) {
-        unsigned count = (unsigned)(years ? era.ycount[i] : era.count[i]);
+    for (int i = 0; i < r->n; ++i) {
+        unsigned count = (unsigned)r->count[i];
         tk_snprintf(detail, sizeof detail, count == 1 ? "%u 张专辑" : "%u 张专辑s", count);
-        if (years) tk_snprintf(name, sizeof name, "%d", era.year[i]);
-        page_row_detail_into(view, i, years ? name : era_name(name, sizeof name, era.decade[i]),
-                             detail, years ? era_open_year : era_open_decade);
+        page_row_detail_into(view, i, era_name(name, sizeof name, r->at[i]), detail, era_open_row);
     }
 }
 /* 0 Decades, 1 Years: the tab's tap or Previous and Next (app_store.c). The years are read at the
  * Years tab's first open, so Era opens as fast as before. */
 static void era_tab(int tab) {
     if (!era.page || tab == era.tab) return;
-    if (tab && !era.ny && !era_sql(ERA_COUNT("year", " desc"), era_year_row, 0)) {
+    if (tab && !era.rows[1].n && !era_sql(ERA_COUNT("year", " desc"), era_row, &era.rows[1])) {
         toast("年代不可用");
         return;
     }
@@ -727,12 +721,12 @@ static void era_tab(int tab) {
 }
 int era_menu(void *ctx, event_t *event) {
     if (era.page) return 0;
-    era.n = era.ny = era.tab = 0;
-    if (!era_sql(ERA_COUNT("year/10*10", ""), era_decade_row, 0)) {
+    era.rows[0].n = era.rows[1].n = era.tab = 0;
+    if (!era_sql(ERA_COUNT("year/10*10", ""), era_row, &era.rows[0])) {
         toast("年代不可用");
         return 0;
     }
-    if (!era.n) {
+    if (!era.rows[0].n) {
         toast("暂无带年份的专辑");
         return 0;
     }
@@ -890,4 +884,179 @@ void album_view_toggle(void) {
     if (I(album_modetype, 0) != was) return;
     I(album_modetype, 0) = !was;
     write_int_config(!was, "PLAYSET", "ALBUMTYPE");
+}
+
+/* Library -> Albums as its last whole load made it (navigation.c ringnav_localclass), with the
+ * library_gen that load read. Stock's album page loads its list again each time it comes back on
+ * top (0x4a5b88): after an album's songs, and after Now Playing, the hold menu or a toast closes
+ * over it, grouping the whole library twice and sorting it each time. With songtable unchanged and
+ * no scan running, that load would make the same list, so the rows still on show serve again: a row
+ * owns its strings, and nothing writes them after the load. Their size, and at an Albums load an
+ * FNV-1a hash of every byte of them, pointers included, catch another list written over the shared
+ * deque by code that doesn't come through here; the hash is 32 bits, so a list of the same size
+ * could match by chance. An album's songs (0xff10) take the shared list, so while an Albums page is
+ * open under them the Albums list's deque waits aside for its Return and p_deque_showlist names a
+ * new one, nothing copied: as staged_into points tools_pdeq_directory elsewhere, since stock reads
+ * that pointer afresh at each use and keeps it nowhere (its 124 loads, docs/internals.md). The
+ * deque aside goes when that page closes or another list loads, Playlists' excepted. A load during
+ * a scan, or one a failed query touched, is not kept, and a writer's step of library_gen retires
+ * any list kept. ponytail: the list aside is held while pages opened over the album's songs are
+ * up, as much memory again (internals.md). */
+static struct {
+    void *aside;
+    widget_t *page; /* the Albums page the deque aside waits for: its EVT_DESTROY frees it */
+    unsigned gen, n, hash;
+} al __attribute__((section(".scratch")));
+static unsigned albums_hash(void *list) {
+    unsigned h = FNV_SEED;
+    for (unsigned i = 0, n = deque_size(list); i < n; ++i)
+        h = hash_bytes(h, deque_at(list, i), REC_SIZE);
+    return h;
+}
+static int albums_gone(void *page, event_t *event) {
+    if (page != al.page) return 0;
+    if (al.aside) deque_destroy(al.aside);
+    al.aside = 0, al.page = 0;
+    return 0;
+}
+int albums_again(int cls) {
+    if (cls == 0xf00b) return 0; /* Playlists: stock fills p_deque_playlist, not the showlist */
+    void **show = &P(p_deque_showlist, 0);
+    /* a scan rereads the card's folder markers before its writer moves library_gen */
+    int same = al.n && al.gen == library_gen && !library_scanning();
+    if (al.aside) { /* the Albums list back on show (read below if stale), or gone */
+        if (same && cls == 0xff10) return 0; /* its songs again: it waits on */
+        if (cls == CLASS_ALBUMS)
+            deque_destroy(*show), *show = al.aside;
+        else
+            deque_destroy(al.aside);
+        al.aside = 0;
+    }
+    if (!same || (cls != CLASS_ALBUMS && cls != 0xff10) || deque_size(*show) != al.n ||
+        (cls == CLASS_ALBUMS && albums_hash(*show) != al.hash))
+        return 0;
+    if (cls == 0xff10) { /* the album's songs are to take the shared list: it waits for its page */
+        widget_t *page = widget_lookup(window_manager(), "album_page", 0);
+        if (!page) return 0; /* none to come back to: stock's load frees it */
+        if (page != al.page) widget_on(al.page = page, EVT_DESTROY, albums_gone, page);
+        al.aside = *show, *show = song_list();
+        return 0;
+    }
+    /* as stock's load leaves them: the staging deque empty, the page's title its own again */
+    deque_clear(P(tools_pdeq_directory, 0));
+    music_nagvation_title(cls);
+    return (int)al.n;
+}
+/* Kept at gen, the generation it was read from: one a writer ran across never matches again. */
+void albums_made(int whole, unsigned gen) {
+    void *list = P(p_deque_showlist, 0);
+    al.n = whole && !library_scanning() ? deque_size(list) : 0;
+    if (al.n) al.gen = gen, al.hash = albums_hash(list);
+}
+
+/* Search's rows as its last query left them (ringnav_search_foreground below). A tab's
+ * builder destroys the tab's rows, runs stock's search_load_results for the tab and the box's text,
+ * and makes a row for each record of p_deque_searchshowlist: a widget tree a record, about half of
+ * what a search costs, the query and the name sort the rest. Stock's foreground handler runs the
+ * builder each time the dialog comes back on top: after an album's or artist's page or Now Playing,
+ * when a toast closes over it, and when the keyboard closes inside a confirm, whose own build
+ * follows, so every search is built twice. With the tab, the text, Artists' source and songtable
+ * unchanged and no scan running, the query would leave the same list and the builder the same rows,
+ * so they stay. The list's size and albums_hash's hash catch another list in the deque, and the
+ * tab's row count rows that are not this list's (a new dialog has none): a row's click reads its
+ * record from the list by the row's number. With no text there is nothing to ask for: stock's
+ * like '%%' is every song, which that handler builds when a window closes over an empty box (the
+ * keyword toast does). Rows that are still their query's are then left, as stock's own tab click
+ * leaves them, but as no text's rows: a text that comes back without a query (Tidal's search shares
+ * the buffer) builds. Rows that are no longer their query's go with their list, since nothing can
+ * be asked in their place. A query during a scan, or one a failed read touched, is not noted, and a
+ * writer's step of library_gen retires the note. */
+static struct {
+    int type, made;
+    unsigned artists, gen, n, hash;
+    char text[256]; /* g_historical_record's size */
+} sr __attribute__((section(".scratch")));
+static void search_made(int type, int whole, unsigned gen) {
+    void *list = P(p_deque_searchshowlist, 0);
+    const char *text = (const char *)g_historical_record;
+    unsigned len = strlen(text);
+    sr.made = whole && !library_scanning() && len < sizeof sr.text && (unsigned)(type - 0xff15) < 4;
+    if (!sr.made) return;
+    sr.type = type, sr.artists = (unsigned)I(artist_type, 0), sr.gen = gen;
+    sr.n = deque_size(list), sr.hash = albums_hash(list);
+    memcpy(sr.text, text, len + 1);
+}
+/* by type, 0xff15 on: Songs, Albums, Artists, Genres */
+static const char *const search_views[] = { "scroll_view_track", "scroll_view_album",
+                                            "scroll_view_artist", "scroll_view_genre" };
+/* Whether the dialog win's rows are still what a new query would list: 0 no, 1 the Songs tab's,
+ * 2 another tab's or no text to ask for */
+static int search_kept(widget_t *win) {
+    void *list = P(p_deque_searchshowlist, 0);
+    const char *text = (const char *)g_historical_record;
+    widget_t *view = 0;
+    int same = sr.made && sr.artists == (unsigned)I(artist_type, 0) && sr.gen == library_gen &&
+               !library_scanning() && deque_size(list) == sr.n && albums_hash(list) == sr.hash &&
+               (view = widget_lookup(win, search_views[sr.type - 0xff15], 1)) &&
+               (unsigned)widget_count_children(view) == sr.n;
+    if (*text && (!same || strcmp(sr.text, text))) return 0;
+    if (!same) { /* no text to ask for, and rows that are no longer their query's: they go */
+        for (unsigned i = 0; i < 4; ++i)
+            if ((view = widget_lookup(win, search_views[i], 1)) && widget_count_children(view))
+                widget_destroy_children(view);
+        deque_clear(list);
+        albumcoverinfo_init(list); /* as stock's builder leaves the cover list for no results */
+        return 2;
+    }
+    if (!*text) *sr.text = 0;
+    /* The art of the Songs and Albums rows comes through one cover list for whichever page is on
+     * show: stock's builder sets it up for the search list (albumcoverinfo_init) and asks for the
+     * first rows' covers, and a page opened over Search has since set it up for its own rows. As
+     * the builder, for the rows on show: 78 px a row, stock's own division at its scroll end
+     * (search_scroll_on_scroll_end, 0x49e4ac). */
+    if (sr.n && sr.type <= 0xff16) {
+        int y = widget_get_prop_int(view, "yoffset", 0), first = y > 0 ? y / 78 : 0;
+        albumcoverinfo_init(list);
+        if (first < get_albumcover_listsize()) {
+            if (sr.type == 0xff15)
+                local_songercover_task(first, 9);
+            else
+                local_albumsmallcover_task(first, 9);
+        }
+    }
+    return sr.type == 0xff15 ? 1 : 2;
+}
+
+/* Search's hooks. A tab's query (stock's search_load_results, 0x49c924) is noted with what it was
+ * asked and left. The dialog's foreground handler (search_dialog_on_foreground, 0x49f924) builds
+ * the tab on show again each time the dialog comes back on top; while that would list the same
+ * records the rows stay (search_kept), and stock's two steps after a build run as they do: the
+ * playing song's row marked, on the Songs tab alone as in stock, and the dialog's refresh timer,
+ * which its background handler stops, started again. Stock's confirm (search_run_query, 0x49fc68,
+ * the keyboard's OK) closes the keyboard and then builds the tab and marks the playing row; the
+ * close brings the dialog to the foreground first, so that handler built the same tab a moment
+ * earlier. While the confirm runs the build and the mark are left to it; the timer is started
+ * here, which the confirm itself never does. */
+extern int stock_search_query_trampoline(int type),
+    stock_search_foreground_trampoline(widget_t *win, event_t *event),
+    stock_search_confirm_trampoline(void *ctx, event_t *event);
+static int search_confirming __attribute__((section(".scratch")));
+int ringnav_search_confirm(void *ctx, event_t *event) {
+    search_confirming = 1;
+    int result = stock_search_confirm_trampoline(ctx, event);
+    search_confirming = 0;
+    return result;
+}
+int ringnav_search_query(int type) {
+    unsigned gen = library_gen, failed = library_failed;
+    int n = stock_search_query_trampoline(type);
+    search_made(type, failed == library_failed, gen);
+    return n;
+}
+int ringnav_search_foreground(widget_t *win, event_t *event) {
+    int kept = search_confirming ? 2 : search_kept(win);
+    if (!kept) return stock_search_foreground_trampoline(win, event);
+    if (kept == 1) search_track_highlight_playing(win);
+    search_timer_start(win);
+    return 0;
 }

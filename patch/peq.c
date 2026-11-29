@@ -215,6 +215,9 @@ int peq_import_file(const char *path, peq_preset *out, peq_error *error) {
     int bad = ferror(f);
     if (fclose(f)) bad = 1;
     int ok = bad ? error_at(error, 1, "文件读取失败") : peq_parse(text, n, out, error);
+    /* A card file's Preamp: line is the exporter's, not a pick: Auto, until one is picked. A card
+     * app's text (addon_eq.c) keeps it. */
+    if (ok) out->automatic = 1;
     free(text);
     return ok;
 }

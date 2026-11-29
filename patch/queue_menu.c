@@ -76,14 +76,22 @@ static widget_t *qm_under(void) {
                                           : window_manager_get_top_window(window_manager());
 }
 
-/* An album the picker adds as Play Next queues it (qm_collect), not as stock's add would: a
- * Coverflow cover, which has no showlist row, and an Albums row, whose stock add takes every album
- * of the name. */
+/* A row of more than a song, which the picker adds as Play Next queues it (qm_collect) on the UI
+ * thread (playlists.c pl_add_songs), not as stock's add of the selected row would: that runs on a
+ * thread of stock's (0x4b4750), where batch_add_file (0x4ff344) fills and reads the staging deque
+ * staged_into points elsewhere from the UI thread, adds without a limit, and for an Albums row
+ * takes every album of the name; a Coverflow cover has no showlist row at all. The class stock's
+ * add takes the songs as: a folder's files 1, their tags read from each file as stock's folder
+ * add reads them (0x4ff918), any other row's 0xf001. 0 for a song's own row, in a list or
+ * playing, whose add stays stock's. */
 int qm_own_songs(void) {
-    return qm.qm_kind == QM_COVERALBUM || (qm.qm_kind == QM_ALBUM && qm.qm_cls == CLASS_ALBUMS);
+    return qm.qm_kind == QM_SONG || qm.qm_kind == QM_PLAYING ? 0
+           : qm.qm_kind == QM_FOLDER                         ? 1
+                                                             : 0xf001;
 }
 
-/* Add to Playlist's album songs (qm_own_songs), kept from the menu until the picker goes. */
+/* Add to Playlist's songs for such a row (qm_own_songs), kept from the menu until they are added
+ * or the picker goes. */
 void *qm_songs(void) { return qm.qm_songs; }
 void qm_songs_free(void) {
     if (qm.qm_songs) deque_destroy(qm.qm_songs);
@@ -129,6 +137,13 @@ unsigned qm_album_id(void *r) {
                ? st.art_ids[st.qm_idx]
                : 0;
 }
+/* The queue menu's artist's artist_id, 0 when not an artist it rates: a Library Artists row by the
+ * name it shows, not Unknown Artist's. */
+unsigned qm_artist_id(void *r) {
+    return qm.qm_kind == QM_GROUP && qm.qm_cls == 0xf004 && I(r, REC_ID) != -1
+               ? artist_id(P(r, REC_ARTIST))
+               : 0;
+}
 
 /* A blink cut short, whichever way the menu goes: its timer, and the selection shown as before the
  * press, as qm_blinked puts it back at a blink's end. The change is made already. */
@@ -171,7 +186,9 @@ static int qm_query(void *r) {
 static void folder_tracks(const char *path, void *add, int depth) {
     int n;
     void *rows = staged(directory, (void *)path, &n);
-    for (unsigned i = 0; i < deque_size(rows); ++i) {
+    /* Add to Playlist takes PL_ADD_MAX at most: one past it, the rest of the tree isn't listed */
+    unsigned most = qm.qm_action == QA_PLAYLIST ? PL_ADD_MAX : ~0u;
+    for (unsigned i = 0; i < deque_size(rows) && deque_size(add) <= most; ++i) {
         void *t = deque_at(rows, i);
         const char *name = P(t, REC_NAME);
         if (I(t, REC_TYPE) == 8)
@@ -222,7 +239,7 @@ void *qm_collect(void *r) {
 
 /* Insert at pos+1 or append; playback_queue_insert keeps every queue index right. Shuffle picks at
  * random, so the first inserted track is forced once (ringnav_shuffle). */
-static void qm_insert(void *queue, void *add, int next) {
+void qm_insert(void *queue, void *add, int next) {
     unsigned at = playback_queue_insert(queue, add, next);
     if (next) {
         /* stock Shuffle's only: advanced Shuffle Songs (also MCL_MODE 2) plays its own order */
@@ -252,6 +269,22 @@ static int qm_restore(void *page, event_t *event) {
     memcpy((void *)g_local_classinfo_save, qm.qm_classinfo, sizeof qm.qm_classinfo);
     return 0;
 }
+static void qm_restore_on(widget_t *page) {
+    widget_t *top = window_manager_get_top_window(window_manager());
+    if (top != page) widget_on(top, EVT_WINDOW_CLOSE, qm_restore, top);
+}
+
+/* Artist info's page for r: artistinfo_page with {class, record} (Ratings → Artists' rows too). */
+void artist_page(unsigned cls, void *r) {
+    widget_t *page = window_manager_get_top_window(window_manager());
+    struct {
+        int cls;
+        void *r;
+    } context = { (int)cls, r };
+    memcpy(qm.qm_classinfo, (void *)g_local_classinfo_save, sizeof qm.qm_classinfo);
+    navigator_to_with_context("localmusic/artistinfo_page", &context);
+    qm_restore_on(page);
+}
 
 /* Now Playing's More rows, for this record: Album info (0x5397cc) fills the album query and opens
  * playerjumpinfo_page; Artist info opens artistinfo_page with {class, record}. A song played in
@@ -260,29 +293,24 @@ static int qm_restore(void *page, event_t *event) {
  * (addon.c addon_goto). */
 static void qm_goto(void *r, int album) {
     unsigned char *info = (unsigned char *)g_local_classinfo_save;
-    widget_t *wm = window_manager(), *page = window_manager_get_top_window(wm);
+    widget_t *page = window_manager_get_top_window(window_manager());
     /* a card app's song (Qobuz's): the app's own page for its album or artist, when it says so */
     if (addon_goto(P(r, REC_PATH), P(r, album ? REC_ALBUM : REC_ARTIST), album)) return;
     if (album && (navigator_window_is_exist("coverflow_page") || pod_value(POD_ARTIST_CF)) &&
         coverflow_goto_album(r))
         return;
-    memcpy(qm.qm_classinfo, info, sizeof qm.qm_classinfo);
-    if (album) {
-        info[9] = 0;
-        tk_snprintf((char *)info + 0xd, 0x100, "%s", (const char *)P(r, REC_ALBUM));
-        tk_snprintf((char *)info + 0x10d, 0x100, "%s", (const char *)P(r, REC_ARTIST));
-        *(int *)info = 0xff10;
-        album_open(r);
-        navigator_to("playerjumpinfo_page");
-    } else {
-        struct {
-            int cls;
-            void *r;
-        } context = { (int)qm.qm_cls, r };
-        navigator_to_with_context("localmusic/artistinfo_page", &context);
+    if (!album) {
+        artist_page(qm.qm_cls, r);
+        return;
     }
-    widget_t *top = window_manager_get_top_window(wm);
-    if (top != page) widget_on(top, EVT_WINDOW_CLOSE, qm_restore, top);
+    memcpy(qm.qm_classinfo, info, sizeof qm.qm_classinfo);
+    info[9] = 0;
+    tk_snprintf((char *)info + 0xd, 0x100, "%s", (const char *)P(r, REC_ALBUM));
+    tk_snprintf((char *)info + 0x10d, 0x100, "%s", (const char *)P(r, REC_ARTIST));
+    *(int *)info = 0xff10;
+    album_open(r);
+    navigator_to("playerjumpinfo_page");
+    qm_restore_on(page);
 }
 
 /* Deferred so the dialog is never closed under its own click dispatch. */
@@ -330,7 +358,9 @@ static int qm_run(const void *unused) {
     if (qm.qm_action != QA_NEXT && qm.qm_action != QA_ADD) qm_close(); /* they may blink first */
     void *r = qm_record();
     int a = qm.qm_action, cls = qm.qm_kind == QM_COVERFLOW ? 0xf001 : (int)qm.qm_cls;
-    unsigned aid = r ? qm_album_id(r) : 0; /* an album's own Favourites and Rate */
+    /* an album's or artist's own Favourites and Rate */
+    unsigned artist = r ? qm_artist_id(r) : 0, aid = artist ? artist : r ? qm_album_id(r) : 0;
+    int k = artist ? RATE_ARTISTS : RATE_ALBUMS;
     if (r && a >= 100) {
         if (!playback_set(qm.qm_choice - 1, a - 100)) toast("队列未更改");
         qm.qm_choice = 0;
@@ -361,9 +391,10 @@ static int qm_run(const void *unused) {
     } else if (r && (a == QA_NEXT_GROUP || a == QA_PREV_GROUP)) {
         if (!playback_group_skip(a == QA_NEXT_GROUP)) toast("没有其他分组");
     } else if (aid && a == QA_RATE) {
-        rate_show(window_manager_get_top_window(window_manager()), rate_kept(1, aid), aid);
+        rate_show(window_manager_get_top_window(window_manager()), rate_kept(k, aid), k, aid);
     } else if (aid && (a == QA_FAV || a == QA_UNFAV)) {
-        if (rate_saved(rate_keep(1, aid, a == QA_FAV ? 5 : 0))) rate_album_favs(r, a == QA_FAV);
+        if (rate_saved(rate_keep(k, aid, a == QA_FAV ? 5 : 0)) && !artist)
+            rate_album_favs(r, a == QA_FAV);
     } else if (r && a == QA_RATE) {
         rate_open();
     } else if (r && a >= QA_ADV_SHUFFLE && a <= QA_GROUP) {
@@ -383,21 +414,30 @@ static int qm_run(const void *unused) {
         if (cls == 0xf00a)
             g_delete_flag = 1;          /* My Fav reloads, as Now Playing's heart (0x53cafc) */
     } else if (r && a == QA_PLAYLIST) { /* the playlist page's add mode adds the selected row */
+        unsigned n = 1;
         qm_songs_free();
-        /* an album's songs now: the picker covers its page, so its row can't be read at the pick */
-        if (qm_own_songs()) qm.qm_songs = qm_collect(r);
-        qm_select();
+        /* a row of songs' own now: the picker covers its page, so its row can't be read at the
+         * pick. None, or more than one add writes (PL_ADD_MAX), is refused before the picker. */
+        if (qm_own_songs())
+            n = deque_size(qm.qm_songs = qm_collect(r));
+        else
+            qm_select();
+        if (!n || n > PL_ADD_MAX) {
+            qm_songs_free();
+            toast(n ? "歌曲过多，无法添加" : "暂无歌曲");
+            return 0;
+        }
         navigator_to_with_context(
             "localmusic/playlist_page",
             (void *)(long)((qm.qm_kind == QM_PLAYING ? 0x20000 : 0x10000) | cls));
-        if (qm.qm_kind == QM_PLAYING || qm_own_songs()) {
-            widget_t *top = window_manager_get_top_window(window_manager());
-            if (!tk_strcmp(widget_get_prop_str(top, "name", ""), "playlist_page")) {
-                st.qm_playlist = top;
-                qm_playlist_bind(top, 0, qm_playlist_pick);
-                widget_on(top, EVT_DESTROY, qm_playlist_gone, top);
-            }
-        }
+        widget_t *top = window_manager_get_top_window(window_manager());
+        if (qm.qm_kind != QM_SONG &&
+            !tk_strcmp(widget_get_prop_str(top, "name", ""), "playlist_page")) {
+            st.qm_playlist = top;
+            qm_playlist_bind(top, 0, qm_playlist_pick);
+            widget_on(top, EVT_DESTROY, qm_playlist_gone, top);
+        } else /* no picker came up to pick their playlist */
+            qm_songs_free();
     } else if (r && a == QA_RESUME) { /* the list's songs from the chapter; the poll seeks */
         int at = 0, off = 0;
         void *list = qm_list(), *t = book_place(list, r, &at, &off), *songs;
@@ -600,9 +640,10 @@ static int qm_open(const void *unused) {
     }
     if (!song) acts[n++] = QA_SHUFFLE;
     if (song) acts[n++] = checkFavExist(r) ? QA_UNFAV : QA_FAV;
-    /* an album's own hearts, 5 its favourite */
-    unsigned aid = song ? 0 : qm_album_id(r);
-    int album_hearts = aid ? rate_kept(1, aid) : 0;
+    /* an album's or artist's own hearts, 5 its favourite */
+    unsigned by_artist = song ? 0 : qm_artist_id(r);
+    unsigned aid = by_artist ? by_artist : song ? 0 : qm_album_id(r);
+    int album_hearts = aid ? rate_kept(by_artist ? RATE_ARTISTS : RATE_ALBUMS, aid) : 0;
     if (aid) acts[n++] = album_hearts == 5 ? QA_UNFAV : QA_FAV, acts[n++] = QA_RATE;
     if (qm.qm_kind < QM_COVERFLOW || qm.qm_kind == QM_PLAYING || qm.qm_kind == QM_COVERALBUM)
         acts[n++] = QA_PLAYLIST;
@@ -664,7 +705,7 @@ static int qm_open(const void *unused) {
         widget_use_style(label, "s_scrlabel_white24l");
         if (acts[i] == QA_RATE) {
             int h = aid ? album_hearts : checkFavExist(r) ? 5 : rate_kept(0, listen_key(r));
-            const char *row = aid ? tr("专辑评价") : tr("评价");
+            const char *row = by_artist ? "评价表演者" : aid ? "评价专辑" : "评价";
             char hs[16];
             tk_snprintf(rated, sizeof rated, h ? "%s  %s" : "%s", row, hearts_text(hs, h));
         }
