@@ -1154,8 +1154,8 @@ static void game_end(void) {
 }
 
 /* netupdate.c's toast once app id is installed: where its row is, as the screen names it (a
- * language pack's place System settings, whose Language row lists it), or 0 for a hidden app or
- * one not on the card, which has no row to name. The
+ * language pack's place System settings, whose Language row lists it), or 0 for a hidden app,
+ * which has no row to name; Streaming for one with no q2app, as Spotify's built-in row. The
  * slots are read again, not the lists' order: the toast comes over whatever page is open, and the
  * Apps page's and Games' rows hold their places by name, so a new app sorted in would move each
  * after it on a row. */
@@ -1164,7 +1164,7 @@ const char *addon_where(const char *id) {
                                          N_("Library's Apps"), N_("Network settings") };
     slots_read();
     app_t *a = found(id);
-    if (!a || !a->present) return 0;
+    if (!a || !a->present) return tr(where[ROW_STREAMING]);
     if (a->lang) return tr("System settings");
     return a->hidden ? 0 : tr(where[a->row]);
 }
