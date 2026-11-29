@@ -45,9 +45,10 @@ static struct {
     /* A secrets app (secrets.c) for this upload, by its id and name, or a SECRETS=1 in the file:
      * marks, by section bit (1 ListenBrainz, 2 Last.fm), the file's SECRETS=1; own its sections
      * with a login of the file's own; ask those the app now keeps (scrobble_ui.c offers them off
-     * the card); missing: a marked section left without its logins, so nothing went */
+     * the card); missing: a marked section left without its logins, so nothing went; refused:
+     * Last.fm turned the password down, so Upload Scrobbles opens Link Last.fm */
     char app[16], name[32];
-    int marks, own, ask, missing;
+    int marks, own, ask, missing, refused;
 } up __attribute__((section(".scratch")));
 
 static const char header[] = "#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n";
@@ -334,14 +335,20 @@ int scrobble_auth(const char *key, const char *secret, const char *token, char *
 }
 
 /* auth.getMobileSession: the session key for the batches, once per upload, when the file has
- * none: the one call that carries the password. */
+ * none: the one call that carries the password. Any refusal but Last.fm's passing ones (8 try
+ * again, 11 offline, 16 unavailable, 29 rate limit) is refused: a wrong password, or none taken
+ * (the call is off Last.fm's 1 December 2026 list of methods free without Pro). */
 static int session(char *sk, buf_t *b, reply_t *r) {
     param_t p[5];
     int n = 0;
     add(p, &n, "method", -1, "auth.getMobileSession");
     add(p, &n, "username", -1, up.cfg[FM_USER]);
     add(p, &n, "password", -1, up.cfg[FM_PASS]);
+    r->s[0] = 0; /* post returns without clearing it when it gets no handle */
     const char *k = lastfm(p, n, b, r) ? strstr(r->s, "\"key\":\"") : 0;
+    const char *e = k ? 0 : strstr(r->s, "\"error\":");
+    int code = e ? atoi(e + 8) : 0;
+    up.refused = code && code != 8 && code != 11 && code != 16 && code != 29;
     unsigned i = 0;
     for (; k && k[7 + i] && k[7 + i] != '"' && i < 63; i++) sk[i] = k[7 + i];
     sk[i] = 0;
@@ -584,7 +591,7 @@ int scrobble_start(void) {
     up.done = 0;
     /* with no secrets app on the card and no SECRETS=1, none of secrets.c runs: the upload as ever
      */
-    up.marks = marks, up.ask = up.missing = 0;
+    up.marks = marks, up.ask = up.missing = up.refused = 0;
     /* woken here, on the UI thread, which owns addon.c's table; the upload's tries wait for it */
     if (!addon_secrets(up.app, up.name, marks))
         up.app[0] = 0;
@@ -599,11 +606,12 @@ int scrobble_start(void) {
  * keeps the radio on. */
 int scrobble_busy(void) { return up.running; }
 
-/* 0 while running or idle; when it ends, 1 or -1 (a batch failed) once, with the scrobbles sent. */
+/* 0 while running or idle; when it ends, once, with the scrobbles sent: 1, -1 (a batch failed) or
+ * -2 (Last.fm refused the password). */
 int scrobble_poll(int *sent) {
     if (!up.running || !up.done) return 0;
     pthread_join(up.thread, 0);
     up.running = 0;
     *sent = up.sent;
-    return up.ok ? 1 : -1;
+    return up.ok ? 1 : up.refused ? -2 : -1;
 }

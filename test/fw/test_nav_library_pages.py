@@ -1143,7 +1143,8 @@ def test_a_file_two_cue_tracks_run_to_the_end_of_is_kept_once(fw, ui, song, cloc
 class Up(C.Structure):
     _fields_ = [('lock', C.c_uint * 16), ('thread', C.c_ulong), ('running', C.c_int), ('done', C.c_int), ('ok', C.c_int),
                 ('sent', C.c_int), ('cfg', (C.c_char * 256) * 6), ('app', C.c_char * 16), ('name', C.c_char * 32),
-                ('marks', C.c_int), ('own', C.c_int), ('ask', C.c_int), ('missing', C.c_int)]
+                ('marks', C.c_int), ('own', C.c_int), ('ask', C.c_int), ('missing', C.c_int),
+                ('refused', C.c_int)]
 
 
 class Scrobbler:
@@ -1187,6 +1188,16 @@ def test_upload_reports_how_it_went(fw, ui, ok, sent, toast, pending):
     scrobbler.ends(ok, sent)
     assert ui.fire('upload_wait') == 0 and ui.toasts[1:] == [toast]
     assert scrobbler.sa.pending == pending  # listens sent no longer count toward the automatic upload
+
+
+def test_upload_scrobbles_opens_link_last_fm_when_last_fm_refuses_the_password(fw, ui):
+    scrobbler = Scrobbler(fw)
+    scrobbler.sa.pending = 5
+    call(fw, 'upload_scrobbles')
+    scrobbler.ends(0, 0)
+    scrobbler.up.refused = 1
+    assert ui.fire('upload_wait') == 0 and scrobbler.sa.pending == 5
+    assert ui.toasts[1:] == ['Check the Last.fm API key and secret']  # Link Last.fm's, with no API pair here
 
 
 @pytest.mark.parametrize('ok, misses', [(1, 0), (0, 3)])

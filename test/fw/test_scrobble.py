@@ -468,6 +468,20 @@ def test_a_batch_a_service_refuses_stays_in_the_log(fw, why, reply):
     assert (result, sent) == (-1, 0) and card.files[LOG] == log and LOG + '.sent' not in card.files
 
 
+@pytest.mark.parametrize('code, result', ((4, -2), (26, -2), (8, -1), (11, -1), (16, -1), (29, -1)))
+def test_a_password_last_fm_refuses_asks_for_the_link_and_a_passing_error_does_not(fw, code, result):
+    """A refused auth.getMobileSession (a wrong password, or Last.fm no longer taking one) is scrobble_poll's -2, for
+    Upload Scrobbles to open Link Last.fm; Last.fm busy or offline fails as any other try. Both keep the log, and the
+    next upload starts without the refusal."""
+    reply = failing(lambda url, body, c, text: (403, f'{{"error":{code},"message":"No"}}') if 'getMobile' in body
+                    else (c, text))
+    log = HEADER + line()
+    (_, got, sent), card, net = upload(fw, log, reply=reply)
+    assert (got, sent) == (result, 0) and card.files[LOG] == log and not net.to('listenbrainz')
+    net.reply = Net.ok
+    assert Upload(fw).run()[1:] == (1, 1)
+
+
 def utf8_only(url, body):
     """The services reading a body as their servers do: as UTF-8, a 400 when it isn't. ListenBrainz's submit-listens
     decodes the JSON so before reading it; Last.fm's form is %-escaped, and its bytes are read the same way."""

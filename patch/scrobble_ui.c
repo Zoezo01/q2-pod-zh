@@ -83,6 +83,8 @@ void scrobble_auto(void) {
 static int upload_wait(const void *unused) {
     int sent = 0, done = scrobble_poll(&sent);
     if (!done) return 8; /* RET_REPEAT */
+    /* Last.fm refused the password: linked as with none, the listens kept */
+    if (done == -2) return lastfm_link(0, 0);
     if (done > 0) sa.pending = 0, sa.misses = 0;
     char s[96]; /* in any language */
     tk_snprintf(s, sizeof s, done < 0 ? tr("Upload failed, %d sent") : tr("Scrobbles sent: %d"),

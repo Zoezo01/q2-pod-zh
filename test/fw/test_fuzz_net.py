@@ -159,8 +159,9 @@ def test_fuzz_scrobble_response(fw):
         card.files, key = {LOG: log}, answered(data)
         del forms[:]
         _, result, sent = up.run()
-        if not key:  # the listen waits, and no batch went without a key
-            assert (result, sent, card.files[LOG], len(forms)) == (-1, 0, log, 1)
+        if not key:  # the listen waits, and no batch went without a key; a refusal only from Last.fm's "error"
+            assert result in (-1, -2) and (result == -1 or b'"error":' in data)
+            assert (sent, card.files[LOG], len(forms)) == (0, log, 1)
             continue
         assert (result, sent, card.files[LOG], len(forms)) == (1, 1, HEADER, 2)
         # the key's bytes in the batch's form, all but the unreserved percent-encoded: none can end its field
