@@ -2702,7 +2702,8 @@ def test_albums_cover_tasks_take_the_split_keys_and_find_their_art_again(fw, rec
 def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
     """Albums back on top (ringnav_albumcovers) over the cover tasks its list made, library_gen as it was: they stay, ready
     flags and all, so the covers made show at once. A step of library_gen (a scan, Refresh Cover Flow, which empties
-    .sldp) or another list's tasks build them again (stock's albumcoverinfo_init, its flags clear)."""
+    .sldp) or another list's tasks, differing in any one row, build them again (stock's albumcoverinfo_init, its flags
+    clear)."""
     lib = Library(fw)
     lib.d[lib.show][:] = albums(records)
     built = []
@@ -2715,8 +2716,12 @@ def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
     assert [lib.task(i) for i in range(4)] == [(k, (b'\1', b'\1')) for k in SPLIT_KEYS]
     gen.value += 2
     assert covers(lib.show) == 9 and len(built) == 2
-    lib.tasks(b'Blue', b'Court and Spark', *SPLIT_KEYS[2:])
-    assert covers(lib.show) == 9 and len(built) == 3
+    for row in (0, 1, 3):  # the first row, a middle one, the last
+        names = list(SPLIT_KEYS)
+        names[row] = b'Court and Spark'
+        lib.tasks(*names)
+        assert covers(lib.show) == 9
+    assert len(built) == 5
 
 
 @pytest.mark.parametrize('row, big, key, marked', [(2, 0, b'Greatest Hits\x1fQueen', (1, 0)), (2, 1, b'Greatest Hits\x1fQueen', (0, 1)),
