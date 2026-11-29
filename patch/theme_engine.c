@@ -357,7 +357,8 @@ const char *ipod_home_shortcut(void) {
 /* Podcasts and Audiobooks (docs/internals.md#podcasts-and-audiobooks): the card's top-level
  * folders of these names, case aside, browsed in folder_page from there; Photos opens photos.c.
  * The Library's rows (home.c) show them translated. */
-const char *const MEDIA[] = { "播客", "有声读物", "照片" };
+const char *const MEDIA[] = { "Podcasts", "Audiobooks", "Photos" };
+const char *const MEDIA_LABELS[] = { "播客", "有声读物", "照片" };
 int rated_albums(void *, event_t *), rated_artists(void *, event_t *);
 int home_shortcut_open(void *ctx, event_t *event) {
     int s = shortcut_target();

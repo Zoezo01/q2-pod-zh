@@ -2157,11 +2157,6 @@ static int confirm_form(widget_t *win) {
  * Line Out warning open with nothing to tell them by but their translated text; a hook on their
  * callers would name theirs. Runs in paints, so only if it differs. */
 static void confirm_verb(widget_t *w) {
-    const char *verb = w == st.confirm_win                         ? st.confirm_verb
-                       : widget_lookup(w, "msg_delcheckbutton", 0) ? "删除"
-                                                                   : (const char *)0;
-    if (!verb) return;
-    widget_t *ok = widget_lookup(w, "img_enter", 0);
     const char *verb = w == st.confirm_win ? st.confirm_verb
                        : g_poweroff_state == 1 && w == window_manager_get_top_window(window_manager())
                            ? "关机"
@@ -2169,10 +2164,6 @@ static void confirm_verb(widget_t *w) {
                                                                    : (const char *)0;
     if (!verb) return;
     widget_t *ok = widget_lookup(w, "img_enter", 0);
-    char now[64] = "";
-    if (!ok) return;
-    widget_get_text_utf8(ok, now, sizeof now);
-    if (strncmp(now, verb, sizeof now - 1)) widget_set_text_utf8(ok, verb);
     char now[64] = "";
     if (!ok) return;
     widget_get_text_utf8(ok, now, sizeof now);

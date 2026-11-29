@@ -596,6 +596,9 @@ NAV_SHOWN = (0x504b5c, 0xa0620000, 0xa0600000)
 WHEEL_MODE = (0x504ba4, 0x0003100a, 0x24020001)
 # 中文版不打上游 1.8.5 的 LANGUAGE_EN：那条把 config_init 读 SYSSET LANGUAGE 的 atoi 改成 li $v0, 2（en_US），
 # 让所有设备启动英文。我们要保留原厂中文界面，缺省 0 就是简体中文，所以这里不放补丁。
+# 上游 1.9.6：日文选择会把 stock 的排序切到日文比较器（三个都不可靠，可能判定一个名字在它自己之前）；
+# 这条把 set_jplanguage 的 sb $a0 换成 sb $zero，让排序保持平时的顺序。中文版同样需要。
+JAPANESE_ORDER = (0x5cb494, 0xa044011d, 0xa040011d)
 # V1.36's home_page_init binds a key-up of its own on Home (0x534a74: Return opens Now Playing and stops there; its wheel and
 # Centre act only outside Volume Mode). Home's keys are ringnav's and on_wm_keyup_fun's, as they were: the widget_on call goes.
 HOME_KEYUP = (0x534c28, 0x0320f809, 0)
