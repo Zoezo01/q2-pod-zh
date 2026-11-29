@@ -1070,7 +1070,7 @@ static void poll_one(app_t *a) {
     }
 }
 
-/* Card games: Library's Games lists them after its own (games.c); a row runs the game's binary
+/* Card games: Library's Games lists them (games.c); a row runs the game's binary
  * from its folder, with no launcher, over the whole screen while demo goes on without painting
  * (navigation.c ringnav_wm_paint) or input (ringnav_input). Each input
  * event reaches the game instead as a text datagram on /tmp/q2-<id>.input.sock:
@@ -2987,15 +2987,18 @@ int addon_apps(void *ctx, event_t *event) {
 }
 /* win back on top (the Library's, Home's or the Apps page), or 0: an App Store install's or
  * remove's end, for the top window. The Library's Apps row there (home.c list_row_show) shown
- * while the card has an app for it, the Apps page's rows built again. The card is read again only
- * after such a job or USB storage: a return from Artists takes the last scan's count. */
+ * while the card has an app for it, its Games row while the card has a game, the Apps page's rows
+ * built again. The card is read again only after such a job or USB storage: a return from Artists
+ * takes the last scan's count. */
 int addon_apps_sync(void *win, event_t *event) {
     if (!win) apps_stale = 1, win = window_manager_get_top_window(window_manager());
     widget_t *row = win ? widget_lookup(win, "library_apps", 1) : (void *)0;
-    if (!row && (!win || win != la.page)) return 0;
-    int n = apps_stale ? addon_libs() : ap.cnt[ROW_LIBRARY];
+    widget_t *games = win ? widget_lookup(win, "library_games", 1) : (void *)0;
+    if (!row && !games && (!win || win != la.page)) return 0;
+    int n = apps_stale ? addon_libs() : ap.cnt[ROW_LIBRARY]; /* a scan counts every row */
     apps_stale = 0;
     if (row) list_row_show(row, n > 0);
+    if (games) list_row_show(games, ap.cnt[ROW_GAMES] > 0);
     if (win == la.page) apps_rows(n);
     return 0;
 }

@@ -179,7 +179,6 @@ extern void coverflow_home_row(widget_t *surface, widget_t *row, int id, int pai
 extern void lockscreen_paint(widget_t *w, canvas_t *canvas);
 extern void coverflow_paint(widget_t *w, canvas_t *canvas),
     photos_paint(widget_t *w, canvas_t *canvas), photos_open(const char *root);
-extern void games_paint(widget_t *w, canvas_t *canvas);
 extern void spot_poll(void), spot_paint(widget_t *w, canvas_t *canvas);
 extern widget_t *spot_art(void);
 extern int un_hold(widget_t *top);
@@ -193,7 +192,7 @@ extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsig
 extern int eq_key(widget_t *top, unsigned key); /* peq_ui.c */
 extern const char *radio_hold(widget_t *top);
 extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
-extern int visualizer_live(void), games_live(void);
+extern int visualizer_live(void);
 extern unsigned char now_cover(void *r, const char **file);
 extern unsigned now_cover_written(const char *file);
 extern int scrobble_append(const char *line, unsigned n);
@@ -2865,7 +2864,6 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     peq_paint(w, canvas);
     battery_paint(w, canvas);
     visualizer_paint(w, canvas);
-    games_paint(w, canvas);
     /* Even a page with no navigable pane must end pending input when it is painted. */
     if (st.center_timer || st.home_surface) {
         widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
@@ -5255,8 +5253,7 @@ static int pressed_pill(widget_t *w, canvas_t *canvas) {
 }
 
 /* A payload page's caption, 48 px or page_title's: a child of win, or the first in one of its
- * children (Games' list comes after its sheet). The one on show, else the first: a hidden caption
- * still names the page, and Games writes a game's name into its own (games.c show). */
+ * children. The one on show, else the first: a hidden caption still names the page. */
 static widget_t *page_caption(widget_t *win) {
     widget_t *first = 0;
     for (unsigned i = 0, n = widget_count_children(win); i < n; ++i) {
@@ -8753,10 +8750,10 @@ static int now_playing(void) {
 
 /* Now Playing's visualizer repainting, its album marquee moving or its lyrics gliding: their 40 and
  * 50 ms timers and the glide's steps would run late on an idle pass. Its progress and the lyrics'
- * follow tick every 250 ms and keep up. A game's 33 ms frame timer too: Bricks' raw wheel posts no
- * input to stamp, nor does a card game's, whose travel goes once a pass. */
+ * follow tick every 250 ms and keep up. A card game in front too: its raw wheel posts no input to
+ * stamp, and its travel goes once a pass. */
 static int np_animating(void) {
-    return games_live() || addon_game_front() ||
+    return addon_game_front() ||
            (now_playing() && (visualizer_live() || st.lyric_glide ||
                               (st.np_marquee && st.np_off > 0 && st.np_off < st.np_over)));
 }
@@ -9672,8 +9669,6 @@ int ringnav(void *ctx, event_t *event) {
     }
     /* The rating picker's keys, before the page's own (its Return would leave it) */
     if (usable() && rate_key(window_manager_get_top_window(window_manager()), key)) return STOP;
-    /* A game's keys, before stock's lock filter, media keys and screen-off double Centre */
-    if (usable() && games_key(window_manager_get_top_window(window_manager()), key)) return STOP;
     /* The landing's wheel and Return end it (land_key). */
     if (land_key(key)) return STOP;
     /* Return or Centre closes quick settings, as its swipe up does (dialog_quit); stock leaves

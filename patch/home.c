@@ -61,11 +61,11 @@ static void library_look(widget_t *view) {
 
 /* The Library: Search (library_search), one Shuffle row opening its menu, browsing, the user's own
  * lists, listening history, the card's other media, Apps (the card apps whose q2app says
- * row=library, addon.c addon_apps), Games and App Store (netupdate.c), each unless Appearance hides
- * it, then upkeep. Apps shows while it lists an app: addon_apps_sync finds it by name, as the page
- * comes back on top (one handler, should stock build the page twice) or an App Store job ends. The
- * added rows' buttons have no name, so stock's row click (atoi of the name, 0x53510c) never sees
- * them. */
+ * row=library, addon.c addon_apps), Games (the card games, addon_games) and App Store
+ * (netupdate.c), each unless Appearance hides it, then upkeep. Apps and Games show while the card
+ * has one: addon_apps_sync finds them by name, as the page comes back on top (one handler, should
+ * stock build the page twice) or an App Store job ends. The added rows' buttons have no name, so
+ * stock's row click (atoi of the name, 0x53510c) never sees them. */
 int ringnav_localmusic(widget_t *win, void *ctx) {
     int result = stock_localmusic_trampoline(win, ctx);
     widget_t *view = win ? widget_lookup(win, "scroll_view_localmusic", 1) : (void *)0;
@@ -103,16 +103,21 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
             widget_restack(
                 library_row(view, icons[k], media_click, (void *)(long)(k + 1), tr(MEDIA[k]), 1),
                 n++);
+    int libs = addon_libs(); /* the card read once, for Apps' and Games' rows */
     if (!pod_value(POD_HIDE_APPS)) {
         widget_t *apps = library_row(view, "local_apps", addon_apps, 0, tr("Apps"), 1);
         widget_set_name(apps, "library_apps");
-        widget_set_visible(apps, addon_libs() > 0, 0);
+        widget_set_visible(apps, libs > 0, 0);
         widget_restack(apps, n++);
-        widget_off_by_func(win, EVT_WINDOW_FOREGROUND, addon_apps_sync, win);
-        widget_on(win, EVT_WINDOW_FOREGROUND, addon_apps_sync, win);
     }
-    if (!pod_value(POD_HIDE_GAMES))
-        widget_restack(library_row(view, "local_games", games_open, 0, tr("Games"), 1), n++);
+    if (!pod_value(POD_HIDE_GAMES)) {
+        widget_t *games = library_row(view, "local_games", games_open, 0, tr("Games"), 1);
+        widget_set_name(games, "library_games");
+        widget_set_visible(games, addon_games_last() > 0, 0);
+        widget_restack(games, n++);
+    }
+    widget_off_by_func(win, EVT_WINDOW_FOREGROUND, addon_apps_sync, win);
+    widget_on(win, EVT_WINDOW_FOREGROUND, addon_apps_sync, win);
     if (!pod_value(POD_HIDE_STORE))
         widget_restack(library_row(view, "local_store", shelf_open, 0, tr("App Store"), 1), n++);
     /* Link Last.fm is System settings → Network's row (netservice.c) */
@@ -165,7 +170,7 @@ static int shows_image(widget_t *w, const char *name) {
 /* Home pane's Streaming and Games captions, and the card's free space in tenths of a GB (0: no card
  * mounted, whose dir shares /mnt's device), read with home_counts, never on a wheel move: the
  * Streaming page's rows with the app scan it makes, less Configuration and those hidden; and the
- * Games page's built-ins and card games. */
+ * Games page's card games. */
 void home_pane_read(int *services, int *games, int *free_tenths) {
     char hide[SVC_HIDE];
     unsigned card[36], mnt[36], fs[32];
@@ -174,7 +179,7 @@ void home_pane_read(int *services, int *games, int *free_tenths) {
     for (int i = 0; i < total; ++i)
         if (!svc_find(hide, i)) ++n;
     *services = n;
-    *games = GAMES_BUILTIN + addon_games_last();
+    *games = addon_games_last();
     /* statfs on MIPS o32: f_bsize word 1, f_bavail word 7 (netupdate.c). In binary GB, as About's
      * Remaining: 209715 blocks of 512 B to a tenth, so 32 bits hold a 2 TB card's. */
     *free_tenths = !__xstat(3, "/mnt/mmc", card) && !__xstat(3, "/mnt", mnt) && card[0] != mnt[0] &&

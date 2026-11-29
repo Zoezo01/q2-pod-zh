@@ -2480,16 +2480,16 @@ def test_home_counts_the_shown_services(fw, hide, services):
 
 
 def test_home_counts_the_games_page_s_rows(fw, ui):
-    """Home's Games caption is what Games lists: its own games and the card's, one fewer once a card game goes."""
+    """Home's Games caption is what Games lists: the card's games, none once the card has none."""
     disk = Disk(fw, {**deezer(), **BLOCKS})
     Config(fw)
     fw.fn('games_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     rows = ui.captions(ui.top())
-    assert rows[-1] == 'Blocks' and 'Deezer' not in rows and home_pane(fw)[1] == len(rows)
+    assert rows == ['Blocks'] and home_pane(fw)[1] == len(rows)
     ui.close(ui.top())
     for path in BLOCKS:
         del disk.files[path]
-    assert home_pane(fw)[1] == len(rows) - 1
+    assert home_pane(fw)[1] == 0
 
 
 def statfs(fw, device=(1, 2), bsize=4096, bavail=0):
@@ -2547,8 +2547,8 @@ def test_the_library_s_rows_in_their_order(fw, ui, st, theme, lead):
     boot(fw, st, theme)
     win, view = library(fw, ui)
     # My Fav and Frequent hidden, kept in the page for stock's index: Ratings and Most Played list theirs; Apps
-    # hidden with no app for it
-    assert page_rows(ui, view) == [(c, c not in ('My Fav', 'Frequent', 'Apps')) for c in lead + [
+    # and Games hidden with no app or card game for them
+    assert page_rows(ui, view) == [(c, c not in ('My Fav', 'Frequent', 'Apps', 'Games')) for c in lead + [
         'Shuffle', 'Artist', 'Album', 'All Songs', 'Genre', 'Era', 'Playlist', 'Ratings', 'My Fav', 'Recently Added', 'Recent',
         'Most Played', 'Frequent', 'Hi-Res', 'Long Songs', 'Apps', 'Games', 'App Store', 'Update Library']]
 
@@ -2588,6 +2588,25 @@ def test_apps_lists_the_card_apps_whose_row_is_the_library_s_by_name_above_games
     assert [(fn, ctx) for item in ui.kids[ui.view(page)] for w, e, fn, ctx in ui.handlers
             if w == item and e == EVT_CLICK] == [(ui.fn('addon_lib_open'), 0), (ui.fn('addon_lib_open'), 1)]
     assert ui.key(page, KEY_RETURN) == STOP and ui.backs == 1  # back to the Library
+
+
+def test_games_shows_while_the_card_has_a_game_and_follows_it_as_apps_does(fw, ui):
+    """The Games row is shown while the card has a card game, as the Apps row while it has an app: read when the
+    Library is built, and again when an App Store job ends on it."""
+    disk = Disk(fw, {}).files
+    Config(fw)
+    fw.mock('stock_localmusic_trampoline', lambda *_: 9)
+    win, view = stock_page(ui, 'scroll_view_localmusic', *[(c, None, str(i)) for i, c in enumerate(LIBRARY_STOCK)])
+    fw.fn('ringnav_localmusic', C.c_int, C.c_void_p, C.c_void_p)(win, None)
+    sync = lambda w: CLICK(ui.fn('addon_apps_sync'))(w, 0)
+    assert ('Games', False) in page_rows(ui, view)
+    disk.update(BLOCKS)
+    sync(0)  # an App Store job's end on the Library
+    assert ('Games', True) in page_rows(ui, view)
+    for path in BLOCKS:
+        del disk[path]
+    sync(0)
+    assert ('Games', False) in page_rows(ui, view)
 
 
 def test_apps_shows_once_an_app_is_there_and_its_page_follows_the_card(fw, ui):
@@ -2688,11 +2707,10 @@ def test_the_library_s_apps_handler_is_set_once(fw, ui):
 
 @pytest.mark.parametrize('key, gone', [('HIDEAPPS', 'Apps'), ('HIDEGAMES', 'Games'), ('HIDESTORE', 'App Store')])
 def test_each_hide_switch_takes_its_row_off_the_library(fw, ui, key, gone):
-    win, view = library(fw, ui, files=TAPE, **{key: b'1'})
+    win, view = library(fw, ui, files={**TAPE, **BLOCKS}, **{key: b'1'})
     rows = [c for c, shown in page_rows(ui, view) if shown]
     assert rows[rows.index('Long Songs'):] == [c for c in ('Long Songs', 'Apps', 'Games', 'App Store', 'Update Library')
                                                if c != gone]
-    assert (gone == 'Apps') == (not [h for h in ui.handlers if h[0] == win and h[1] == EVT_WINDOW_FOREGROUND])
 
 
 @pytest.mark.parametrize('config, shown', [({}, True), ({'HIDEHIRES': b'1'}, False)])
