@@ -592,6 +592,41 @@ def test_play_one_song_stops_after_it(player):
     assert player.next(1) == -1 and len(player.fw.calls('mclStop')) == 1
 
 
+# The repeats that stop or go round at a song or an album, under each shuffle: the shuffle orders the round, the
+# repeat alone says where a song's natural end goes.
+@pytest.mark.parametrize('shuffle', range(5))
+def test_play_one_song_stops_after_it_under_every_shuffle(player, shuffle):
+    player.load(player.albums(3, 4, 2), 2)
+    assert player.set(0, shuffle) == 1 and player.set(1, ONE_SONG) == 1
+    assert player.run(4) == [] and len(player.fw.calls('mclStop')) == 1
+
+
+@pytest.mark.parametrize('shuffle', range(5))
+def test_repeat_song_plays_its_song_again_under_every_shuffle(player, shuffle):
+    player.load(player.albums(3, 4, 2), 2)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_SONG) == 1
+    assert player.run(3) == [2] * 3
+
+
+@pytest.mark.parametrize('shuffle', range(5))
+@pytest.mark.parametrize('track', [1, 2, 4], ids=['first', 'middle', 'last'])
+def test_play_one_album_plays_the_rest_of_its_album_once_then_stops(player, shuffle, track):
+    """From a song of the 4-song album B: each of B's songs not yet played this round plays once, no other album's,
+    then the queue stops. Off and Albums keep the album's track order; under All Songs nothing else of it has
+    played yet."""
+    player.load(player.albums(3, 4, 2))
+    pos = player.mcl.pos = next(i for i in range(9) if player.album(i) == b'B' and player.track(i) == track)
+    assert player.set(0, shuffle) == 1 and player.set(1, ONE_GROUP) == 1
+    album = {i for i in range(9) if player.album(i) == b'B'}
+    before = player.seen() & album  # pos, and what this round's order counts as played before it
+    played = player.run(9)
+    assert len(played) == len(set(played)) and set(played) | before == album and not set(played) & before
+    if shuffle in (0, 3):
+        assert [player.track(i) for i in played] == list(range(track + 1, 5))
+    if shuffle == 1:
+        assert before == {pos}
+
+
 def test_a_preloaded_next_goes_through_stock(player):
     player.load(player.albums(2, 2))
     assert player.set(0, 0) == 1
