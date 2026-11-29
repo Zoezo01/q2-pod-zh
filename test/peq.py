@@ -2532,8 +2532,10 @@ def scrobble_check(tmp):
             '__attribute__((weak)) int addon_secrets(char *id, char *name, int scan) { (void)id, (void)name, (void)scan; return 0; }',
             '__attribute__((weak)) int secrets_get(const char *app, char *out, unsigned max) { (void)app, (void)out, (void)max; return -1; }',
             '__attribute__((weak)) int addon_wake(const char *id) { (void)id; return 0; }',
-            '__attribute__((weak)) int secrets_put(const char *app, const char *body, unsigned len) { (void)app, (void)body, (void)len; return 0; }']
-    shim += [f'{PROTOTYPES[n][0]} {n}({PROTOTYPES[n][1]});' for n in PROTOTYPES if n.startswith(('curl_', 'MD5_', 'toolsReadConfig'))]
+            '__attribute__((weak)) int secrets_put(const char *app, const char *body, unsigned len) { (void)app, (void)body, (void)len; return 0; }',
+            # scrobble_auto_off's, which scrobble_ui.c calls (test/fw has it)
+            '__attribute__((weak)) int toolsWriteConfig(const char *p, const char *s, const char *k, const char *v) { (void)p, (void)s, (void)k, (void)v; return -1; }']
+    shim += [f'{PROTOTYPES[n][0]} {n}({PROTOTYPES[n][1]});' for n in PROTOTYPES if n.startswith(('curl_', 'MD5_', 'toolsReadConfig', 'toolsWriteConfig'))]
     (tmp/'scrobble_shim.h').write_text('\n'.join(shim) + '\n')
     (tmp/'scrobble_test.c').write_text(SCROBBLE)
     binary = tmp/'scrobble_test'
