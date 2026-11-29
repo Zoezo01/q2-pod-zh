@@ -32,7 +32,7 @@ def lib():
         so.root = d/'root'
         so.sr_parse_hw_params.argtypes = [C.c_char_p, C.POINTER(Out)]
         so.sr_dop.argtypes = [C.POINTER(Out), C.c_int]
-        so.sr_format.argtypes = [C.POINTER(Out), C.c_int, C.c_char_p, C.c_uint]
+        so.sr_format.argtypes = [C.POINTER(Out), C.c_char_p, C.c_uint]
         yield so
 
 
@@ -47,9 +47,9 @@ def parse(lib, text):
     return ok, (o.rate, o.bits, o.dsd)
 
 
-def text(lib, rate, bits=0, dsd=0, mode=1):
+def text(lib, rate, bits=0, dsd=0):
     o, buf = Out(rate, bits, dsd), C.create_string_buffer(32)
-    n = lib.sr_format(C.byref(o), mode, buf, len(buf))
+    n = lib.sr_format(C.byref(o), buf, len(buf))
     assert n == len(buf.value)
     return buf.value.decode()
 
@@ -103,13 +103,12 @@ def test_dsd_is_its_multiple(lib):
 
 
 def test_off_or_no_rate_is_empty(lib):
-    assert text(lib, 44100, 16, mode=0) == ''  # Off
-    assert text(lib, 0, 16, mode=1) == ''
+    assert text(lib, 0, 16) == ''
 
 
 def test_a_small_buffer_is_cut_not_overrun(lib):
     o, buf = Out(352800, 24, 0), C.create_string_buffer(b'\xff' * 8, 8)
-    lib.sr_format(C.byref(o), 1, buf, 4)
+    lib.sr_format(C.byref(o), buf, 4)
     assert buf.raw[3] == 0 and buf.raw[4:] == b'\xff' * 4
 
 

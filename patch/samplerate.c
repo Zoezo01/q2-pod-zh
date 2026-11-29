@@ -9,7 +9,8 @@
 #endif
 
 typedef struct {
-    unsigned rate, bits, dsd; /* dsd: 64, 128, 256, 512, else 0; bits: 0 when unknown */
+    unsigned rate, bits,
+        dsd; /* dsd: the DSD multiple (64 for DSD64), 0 for none; bits: 0 when unknown */
 } sr_out;
 
 static unsigned sr_number(const char *s) {
@@ -56,15 +57,15 @@ void sr_dop(sr_out *o, int song_is_dsd) {
     if (song_is_dsd && !o->dsd && o->rate >= 176400 && o->bits >= 24) o->dsd = o->rate * 16 / 44100;
 }
 
-/* The bar's text while mode is on, the rate alone as a USB DAC's display shows it (the bits are the
+/* The bar's text, the rate alone as a USB DAC's display shows it (the bits are the
  * container's, not the music's), cut to size: its length, else 0. */
-int sr_format(const sr_out *o, int mode, char *buf, unsigned size) {
+int sr_format(const sr_out *o, char *buf, unsigned size) {
     char t[32];
     unsigned n = 0;
     if (!size) return 0;
-    if (mode && o->dsd)
+    if (o->dsd)
         n = (unsigned)snprintf(t, sizeof t, "DSD%u", o->dsd);
-    else if (mode && o->rate) {
+    else if (o->rate) {
         unsigned k = o->rate / 1000, frac = o->rate % 1000, digits = 3;
         while (frac && frac % 10 == 0) frac /= 10, --digits;
         n = frac ? (unsigned)snprintf(t, sizeof t, "%u.%0*uk", k, (int)digits, frac)
@@ -88,14 +89,14 @@ static int sr_song_is_dsd(void) { return 0; }
 #else
 /* Bluetooth shows nothing, as a USB DAC's display shows only what comes over its cable. */
 static int sr_bluetooth(void) { return mclGetOutputWay() == 1; }
-/* The playing song's file is a DSF or DSDIFF, so a fast enough PCM is DoP (crossfade.c's test).
- * ponytail: no lock on the queue, as queue_now's other readers on the UI thread (np_sync) take
- * none. */
+/* The playing song's file is a DSF, DSDIFF or SACD ISO, so a fast enough PCM is DoP (the list is
+ * crossfade.c's). ponytail: no lock on the queue, as queue_now's other readers on the UI thread
+ * (np_sync) take none. */
 static int sr_song_is_dsd(void) {
     unsigned at, n;
     void *r = queue_now(&at, &n);
     const char *p = r ? P(r, REC_PATH) : 0, *e = p ? strrchr(p, '.') : 0;
-    return e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff"));
+    return e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff") || !strcasecmp(e, ".iso"));
 }
 #endif
 
@@ -130,11 +131,12 @@ static int sr_alsa(sr_out *o) {
 }
 
 /* The bar's text now while mode (Show Sample Rate) is on, none on Bluetooth: its length, 0 for
- * none. It reads the PCMs each call; only the bar's tick calls it (bar_rate_stale). */
+ * none. It reads the PCMs each call; bar_rate_stale calls it on the tick and on the switch's click
+ * (navigation.c); paints never do. */
 int sr_now(int mode, char *buf, unsigned size) {
     sr_out o = { 0, 0, 0 };
     if (mode && !sr_bluetooth() && sr_alsa(&o)) sr_dop(&o, sr_song_is_dsd());
-    return sr_format(&o, mode, buf, size);
+    return sr_format(&o, buf, size);
 }
 
 /***************************************************************************************************
