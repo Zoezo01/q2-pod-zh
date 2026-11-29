@@ -2527,8 +2527,8 @@ def test_a_song_off_the_library_comes_from_its_folder(saved):
     assert rows[8] in saved.deques[saved.handle] and asked == [b'/m/C']  # /m/C/08.flac's folder
 
 
-def snapshot_words(saved):
-    full_queue(saved)
+def snapshot_words(saved, n=9):
+    full_queue(saved, n=n)
     saved.s.dirty = 1
     saved.save()
     return bytearray(saved.queue_file())
@@ -2602,9 +2602,9 @@ def packed(h, songs=None, tail=b''):
     return sealed(struct.pack(HEADER, *head) + body)
 
 
-def whole(saved):
+def whole(saved, n=9):
     """A saved snapshot's fields, which packed() makes the same file of."""
-    data = bytes(snapshot_words(saved))
+    data = bytes(snapshot_words(saved, n))
     h = snapshot(data)
     assert packed(h) == data
     return h
@@ -2612,10 +2612,11 @@ def whole(saved):
 
 @pytest.mark.parametrize('held, most', [('history', 4096), ('pending', 64)])
 def test_a_list_as_long_as_a_save_writes_restores_and_one_longer_is_refused(saved, held, most):
-    h = whole(saved)
-    h[held] = [k % 9 for k in range(most)]
+    h = whole(saved, most if held == 'pending' else 9)
+    h[held] = list(range(most)) if held == 'pending' else [k % 9 for k in range(most)]  # 64 distinct queue indices
     saved.disk.files[QUEUE_FILE] = packed(h)
     assert restore(saved) == h['pos']
+    assert saved.pending() == h['pending'] if held == 'pending' else saved.s.hn == most
     h[held].append(0)
     saved.disk.files[QUEUE_FILE] = packed(h)
     assert restore(saved) == -7
@@ -2676,7 +2677,7 @@ def test_a_lost_current_track_with_none_left_after_it_starts_the_queue_s_first(s
     saved.save()
     order, cursor = saved.order(), saved.s.cursor
     lost = order[cursor:]  # the current track and every one after it in the order
-    assert 0 < cursor and len(lost) < 9
+    assert 0 < cursor
     saved.fw.mock('fw_access', lambda path, *_: any(b'/%02d.' % i in C.string_at(path) for i in lost))
     assert restore(saved) == 0 and len(saved.deques[saved.handle]) == cursor
     assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 0
