@@ -85,7 +85,7 @@ canvas_draw_image slide_menu_set_spacer window_manager window_manager_get_top_wi
 widget_to_local widget_animator_pause window_manager_get_pointer_pressed image_manager image_manager_unload_bitmap_by_name image_manager_unload_all
 on_home_music_onclick on_home_stream_onclick widget_layout widget_destroy widget_paint canvas_translate widget_set_prop_str
 canvas_offline_create canvas_offline_begin_draw canvas_offline_end_draw canvas_offline_destroy
-sqlite3_open sqlite3_exec sqlite3_close reset_poweroptions_timer getMusicByPlayList getAllPlayList
+sqlite3_open sqlite3_exec sqlite3_close reset_poweroptions_timer getMusicByPlayList getAllPlayList db_song_row_callback
 """.split() for r, a in [PROTOTYPES[n]]) + r"""
 int stock_canvas_set_fill_color(void *, unsigned);
 void *shim_calloc(size_t, size_t);
@@ -135,7 +135,7 @@ TEST = r"""
 #undef sem_post
 #undef memcpy
 int coverflow_home(void *, void *), coverflow_player_cover(const char *, const char *, int, int);
-int coverflow_artist(void *albums);
+int coverflow_artist(void *albums, void *guests);
 const char *track_name(char *, unsigned, void *);
 
 /* Cache boundary: the duration service has its own tests, test/fw/test_durations.py. */
@@ -153,7 +153,7 @@ const char *duration_text(char *text, unsigned size, void *song) {
 /* Widgets: raw memory first, so the payload's field reads (SLIDE_INDEX) land in it. */
 typedef struct { char raw[0x100]; int parent, visible, numb, kids[1024], nkids, bg, fg, right; char type[32], text[160], image[600];
                  handler click; void *ctx; } widget;
-static widget w[8192];
+static widget w[16384]; /* the tests' widgets, never reused; the last two the page's handlers */
 static int nw;
 static widget *W(void *p) { return (widget *)p; }
 static void *make(void *parent, const char *type) {
@@ -279,7 +279,7 @@ unsigned widget_on(void *x, unsigned type, handler f, void *ctx) {
     if (type == EVT_VALUE_CHANGED) changed_fn = f;
     if (type == EVT_WINDOW_FOREGROUND) foreground_fn = f;
     if (type == EVT_CLICK || type == EVT_KEY_UP || type == EVT_DESTROY) {
-        widget *h = type == EVT_CLICK ? W(x) : &w[0] + (type == EVT_KEY_UP ? 8190 : 8191); /* page handlers */
+        widget *h = type == EVT_CLICK ? W(x) : &w[0] + (type == EVT_KEY_UP ? 16382 : 16383); /* page handlers */
         h->click = f; h->ctx = ctx;
     }
     return 1;
@@ -804,6 +804,8 @@ int album_row(void *a, int n, char **v, char **c) {
     ((deque *)shim_dir)->at[((deque *)shim_dir)->n++] = r;
     return 0;
 }
+/* stock's song row maker: an artist's songs' read (coverflow_artist_songs) runs here only in test/fw */
+int db_song_row_callback(void *a, int n, char **v, char **c) { return 0; }
 int toolsUpdateDbTable(const char *db, const char *sql) { return 1; } /* only a drop-flag scan writes */
 int toolsGetUserStop(void) { return 0; }
 int msg_counting(void) { return 0; }
@@ -920,8 +922,8 @@ static void open_page(void) {
     home.click(home.ctx, 0);
     run();
 }
-static void key(int k) { int e[16] = {0}; e[EVENT_KEY / 4] = k; w[8190].click(0, e); run(); }
-static void close_page(void) { w[8191].click(w[8191].ctx, 0); }
+static void key(int k) { int e[16] = {0}; e[EVENT_KEY / 4] = k; w[16382].click(0, e); run(); }
+static void close_page(void) { w[16383].click(w[16383].ctx, 0); }
 static void mid_write(void) { open_page(); close_page(); }
 unsigned fnv(unsigned h, const unsigned char *s);
 static int last_album(int i) { /* the card holds album i's key as the one to reopen on */
@@ -2215,7 +2217,7 @@ static void depth(void) {
             playing.at[0] = records[8];
             shim_queue = k ? &playing : 0;
             page = &w[nw + 1];
-            assert(coverflow_artist(theirs));
+            assert(coverflow_artist(theirs, 0));
             run();
             at[k] = *(int *)(slide()->raw + SLIDE_INDEX);
             close_page();
@@ -2384,7 +2386,7 @@ static void artist_only(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d));
+    assert(coverflow_artist(d, 0));
     run();
     assert(slide()->nkids == 3);
     order_is((const char *const[]){ "B", "Tight", 0 });
@@ -2405,7 +2407,7 @@ static void artist_only(void) {
     deque *again = _create_deque(0);
     again->at[again->n++] = records[0];
     page = &w[nw + 1];
-    assert(coverflow_artist(again)); /* a scoped page replaces the open one (#73) and owns the list */
+    assert(coverflow_artist(again, 0)); /* a scoped page replaces the open one (#73) and owns the list */
     run();
     order_is((const char *const[]){ "Cover", 0 });
     close_page();
@@ -2414,7 +2416,7 @@ static void artist_only(void) {
     order_is((const char *const[]){ "Cover", "Folder", 0 });
     close_page();
     deque *none = _create_deque(0);
-    assert(!coverflow_artist(none));
+    assert(!coverflow_artist(none, 0));
     free(none);
     assert(loads == unloads);
     artist_view = 2;
@@ -2422,7 +2424,7 @@ static void artist_only(void) {
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
     int before = loads;
-    assert(coverflow_artist(d));
+    assert(coverflow_artist(d, 0));
     run();
     assert(loads == before); /* text mode never decodes artwork */
     widget *row = 0;
@@ -2529,7 +2531,7 @@ static void audiobooks(void) {
     deque *artist = _create_deque(0);
     artist->at[artist->n++] = records[music + 1];
     artist->at[artist->n++] = records[music + 4];
-    assert(!coverflow_artist(artist) && artist->n == 2);
+    assert(!coverflow_artist(artist, 0) && artist->n == 2);
     free(artist);
     assert(coverflow_rated());
     run();
@@ -3109,7 +3111,7 @@ static void thumb_wheel(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d));
+    assert(coverflow_artist(d, 0));
     run();
     s = slide(), top_window = page;
     index = (int *)(s->raw + SLIDE_INDEX), n = s->nkids;
@@ -4675,7 +4677,7 @@ static void scoped_pages(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d));
+    assert(coverflow_artist(d, 0));
     run();
     widget *s = slide(), *cv = &w[s->parent];
     assert(s->nkids == 3);
@@ -4745,6 +4747,61 @@ static void scoped_pages(void) {
     assert(deque_at(mine, 0) == records[7] && deque_at(mine, 1) == records[5]);
     ranked[0] = 0;
     free(mine);
+}
+
+/* An artist's Also Appears On… card (coverflow_artist's guests, the songs that credit the artist besides): there only
+   while a guest is on an album that isn't the artist's, first after the covers. Its press shows those albums, one each,
+   with no card for one; Return the artist's own, centred on the card, then the Artists list, and All albums still
+   plays the artist's own. A guest on the artist's own album alone, or none, makes no card: All albums as before. */
+static void also_appears(void) {
+    rescan();
+    deque *d = _create_deque(0), *guests = _create_deque(0);
+    d->at[d->n++] = records[6], d->at[d->n++] = records[8];
+    guests->at[guests->n++] = records[8], guests->at[guests->n++] = records[0], guests->at[guests->n++] = records[0];
+    page = &w[nw + 1];
+    assert(coverflow_artist(d, guests));
+    free(guests); /* the caller's */
+    run();
+    widget *s = slide();
+    assert(s->nkids == 4);
+    w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
+    run();
+    s = slide();
+    assert(s->nkids == 1);
+    order_is((const char *const[]){ "Cover", 0 });
+    key(KEY_RETURN);
+    s = slide();
+    assert(s->nkids == 4 && *(int *)(s->raw + SLIDE_INDEX) == 2);
+    assert(!strcmp(album_caption(&w[s->parent]), "Also Appears On\xe2\x80\xa6"));
+    order_is((const char *const[]){ "B", "Tight", 0 });
+    navs = 0;
+    w[s->kids[3]].click(w[s->kids[3]].ctx, 0);
+    run();
+    assert(navs == 1 && nav_n == 2 && nav_queue[0] == records[6] && nav_queue[1] == records[8]);
+    widget *artist_page = make(0, "artistinfo_page");
+    wm_stack[0] = artist_page, wm_stack[1] = page, wm_n = 2;
+    backs = force_closes = 0;
+    key(KEY_RETURN);
+    assert(force_closes == 1 && backs == 1);
+    wm_n = 0;
+    close_page();
+    for (int own = 0; own < 2; ++own) {
+        d = _create_deque(0), guests = _create_deque(0);
+        d->at[d->n++] = records[6], d->at[d->n++] = records[8];
+        if (own) guests->at[guests->n++] = records[6];
+        page = &w[nw + 1];
+        assert(coverflow_artist(d, own ? guests : 0));
+        free(guests);
+        run();
+        s = slide();
+        assert(s->nkids == 3);
+        navs = 0;
+        w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
+        run();
+        assert(navs == 1 && nav_n == 2);
+        close_page();
+    }
+    assert(loads == unloads);
 }
 
 /* The build's Cancel row, as Return: the album in hand finishes, the rest wait for the next open. */
@@ -8275,7 +8332,7 @@ int main(void) {
     while (!blocked) usleep(1000);
     assert(!strncmp(title(), "Preparing artwork", 17));
     int e[16] = {0}; e[EVENT_KEY / 4] = KEY_RETURN;
-    w[8190].click(0, e);
+    w[16382].click(0, e);
     pthread_t t;
     joining = 0;
     pthread_create(&t, 0, release, 0); /* finish the album in hand once the cancel is set */
@@ -8370,6 +8427,7 @@ int main(void) {
     land_clock();
     land_fallbacks();
     scoped_pages();
+    also_appears();
     cancel_build();
     unknown_resume();
     playlist_art_files();

@@ -15,12 +15,13 @@
 #include "xiph.h"
 
 enum { ARTIST_ALBUMS = 1, RATED_ALBUMS, ALBUM_TRACKS, PLAYLISTS }; /* cf.scoped */
-/* after the albums: an artist's Also Appears On… (not on those albums) and All albums (two or
- * more), the rated albums' Sort; none after the library's, whose Sort and Refresh are Cover Flow
- * settings' Sort and Refresh Cover Flow (coverflow_sort_step, coverflow_refresh_art), nor after
- * the playlists */
+/* an artist's covers, its own, with albums it appears on: the Also Appears On… card, first */
+#define ALSO_CARD (cf.also && !cf.appearing)
+/* after the albums: an artist's Also Appears On… and All albums (two or more), the rated albums'
+ * Sort; none after the library's, whose Sort and Refresh are Cover Flow settings' Sort and Refresh
+ * Cover Flow (coverflow_sort_step, coverflow_refresh_art), nor after the playlists */
 #define CARDS                                                                                      \
-    (cf.scoped == ARTIST_ALBUMS ? !cf.also + (deque_size(cf.albums) > 1)                           \
+    (cf.scoped == ARTIST_ALBUMS ? ALSO_CARD + (deque_size(cf.albums) > 1)                          \
                                 : cf.scoped && cf.scoped != PLAYLISTS)
 #define ABS(x) ((x) < 0 ? -(x) : (x))
 
@@ -52,7 +53,10 @@ typedef struct {
      * No saved album. */
     int scoped, all_sort;
     void *all_albums, *all_stock;
-    void *also; /* the artist's own albums while albums is those it also appears on (appears) */
+    /* An artist's covers: the albums it appears on, or (appearing) its own, while albums is the
+     * other (appears); 0 when it appears on none. */
+    void *also;
+    int appearing;
 } cf_page_t;
 extern cf_page_t cf;
 
@@ -274,6 +278,7 @@ int back_frame(void);
 int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex);
 extern int cf_lift_y, cf_lift_hz;
 void flip_done(void); /* coverflow.c: the panel's turn over; at rest, the panel shut */
+extern const char *cf_guests_where; /* coverflow.c: an artist's guests' where term, or 0 */
 
 /* Optional browsing position, and its scrub by touch. */
 void coverflow_position_paint(widget_t *w, canvas_t *canvas);

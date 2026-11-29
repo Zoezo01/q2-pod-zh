@@ -79,6 +79,8 @@ void child_oom_first(void) {
  * Coverflow's grouping (ifnull(albumsonger,'')) keeps the tag. Then restrict the Library's category
  * queries, including Unknown and split albums, before grouping. Coverflow and folder queries keep
  * their own scope. */
+extern const char *cf_guests_where; /* coverflow.c */
+extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
  * (getAlbumByAlbumArtist) runs with its row's arg and the name sort on the stack. */
 static int library_query(int content, const char *db, const char *sql, void *row, void *arg,
@@ -109,14 +111,18 @@ static int library_query(int content, const char *db, const char *sql, void *row
          * queries are, internals.md Unknown rows); any other shape is wrapped as before. Albums'
          * search fetches each untagged song's row for the filter: dearer than the scan where most
          * songs have no album tag, or most untagged ones are spoken. */
-        int n = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
-                        !strcmp(rest + strlen(rest) - 3, "=\"\"")
-                    ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
-                                  MUSIC_WHERE, limit)
-                    : tk_snprintf(filtered, sizeof filtered,
-                                  "%.*s from (select * from songtable where %s)%s%s",
-                                  (int)(from - sql), sql, MUSIC_WHERE, rest, limit);
+        int bare = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
+                   !strcmp(rest + strlen(rest) - 3, "=\"\"");
+        /* an artist's songs read for Cover Flow: its guests' term after stock's where, their rows
+         * through coverflow.c's maker (coverflow_artist_songs) */
+        const char *guests = !bare && cf_guests_where ? cf_guests_where : "";
+        int n = bare ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
+                                   MUSIC_WHERE, limit)
+                     : tk_snprintf(filtered, sizeof filtered,
+                                   "%.*s from (select * from songtable where %s)%s%s%s",
+                                   (int)(from - sql), sql, MUSIC_WHERE, rest, guests, limit);
         if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
+        if (*guests) row = (void *)coverflow_guest_row;
         sql = filtered;
     }
     if (sql && strstr(sql, "select * from playlist where id > 100 and cd_num=") == sql &&
@@ -7423,18 +7429,24 @@ static int artist_album(void *all, void *r) {
         }
     return -1;
 }
-extern int coverflow_artist(void *albums);
+extern int coverflow_artist(void *albums, void *guests);
 extern void coverflow_by_year(void *albums);
+extern void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests);
+static const char *artist_name(void) {
+    return g_local_classinfo_save[0xa] ? (const char *)0
+                                       : (const char *)g_local_classinfo_save + 0x10d;
+}
 static int artist_songs(void *unused) {
-    return (I(artist_type, 0) == 1 ? getMusicByAlbumArtist : getMusicBySonger)(
-        g_local_classinfo_save[0xa] ? (const char *)0
-                                    : (const char *)g_local_classinfo_save + 0x10d);
+    return (I(artist_type, 0) == 1 ? getMusicByAlbumArtist : getMusicBySonger)(artist_name());
 }
 /* Split artwork keys use every album of the tab's names, other artists' too; the layout uses only
- * this artist's albums. */
-static void *artist_albums(void *all) {
+ * this artist's albums. With guests, the songs that credit the artist besides, from the same read
+ * (coverflow_artist_songs), into *guests. */
+static void *artist_albums(void *all, void **guests) {
     int n;
-    void *songs = staged_music(artist_songs, 0, &n), *out = song_list();
+    void *songs = guests ? coverflow_artist_songs(artist_songs, artist_name(), guests)
+                         : staged_music(artist_songs, 0, &n),
+         *out = song_list();
     for (unsigned i = 0; i < deque_size(all); ++i) {
         void *a = deque_at(all, i);
         for (unsigned j = 0; j < deque_size(songs); ++j) {
@@ -7484,14 +7496,15 @@ void cf_veil(widget_t *win, int on) {
 }
 static int artist_cf_open(const void *unused) {
     widget_t *top = window_manager_get_top_window(window_manager());
-    void *all = st.art_cf_list;
+    void *all = st.art_cf_list, *guests = st.art_cf_guests;
     widget_t *veiled = st.art_cf_veil;
     st.art_cf_timer = 0;
-    st.art_cf_list = st.art_cf_veil = (void *)0;
-    if (veiled && top == veiled && coverflow_artist(all))
+    st.art_cf_list = st.art_cf_veil = st.art_cf_guests = (void *)0;
+    if (veiled && top == veiled && coverflow_artist(all, guests))
         st.art_cf_win = top;
     else
         deque_destroy(all);
+    if (guests) deque_destroy(guests);
     if (veiled) cf_veil(veiled, 0);
     return 0;
 }
@@ -7537,9 +7550,17 @@ static int artist_list(int tab) {
     all = _create_deque("stSongInfo");
     deque_init_copy(all, list);
     coverflow_split_artist(all);
+    /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
+     * so coming back from it shows the stock grid; the covers' Also Appears On… card's songs come
+     * from the same read. */
+    pod_settings();
+    widget_t *top = window_manager_get_top_window(window_manager());
+    int hand = st.artist_cf && !st.art_cf_list && top && top != st.art_cf_win &&
+               !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page");
+    void *guests = 0;
     /* The artist's albums by year (Playback settings' Year order) or A-Z, the grid's rows in
      * theirs. */
-    void *mine = artist_albums(all);
+    void *mine = artist_albums(all, hand && st.artist_cf == 1 ? &guests : 0);
     coverflow_by_year(mine);
     artist_order(list, mine);
     for (unsigned i = 0; i < st.art_n && i < deque_size(list); ++i) {
@@ -7550,13 +7571,8 @@ static int artist_list(int tab) {
         if (j >= 0 && (k = split_key(buf, all, (unsigned)j))) st.art_keys[i] = strdup(k);
         if (j >= 0 && st.art_ids) st.art_ids[i] = album_id(deque_at(all, (unsigned)j));
     }
-    /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
-     * so coming back from it shows the stock grid. */
-    pod_settings();
-    widget_t *top = window_manager_get_top_window(window_manager());
-    if (st.artist_cf && !st.art_cf_list && top && top != st.art_cf_win &&
-        !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page")) {
-        st.art_cf_list = mine, mine = 0;
+    if (hand) {
+        st.art_cf_list = mine, st.art_cf_guests = guests, mine = 0;
         st.art_cf_veil = top;
         cf_veil(top, 1);
         widget_on(top, EVT_DESTROY, artist_cf_gone, top);

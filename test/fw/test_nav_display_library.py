@@ -3207,11 +3207,11 @@ def test_cover_flow_for_a_page_no_longer_on_top_drops_its_albums(fw, st, stand_i
     timers = []
     fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(fn) or 3)
     fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1)
-    pending = st('art_cf_list', C.c_void_p).value
+    pending, guests = st('art_cf_list', C.c_void_p).value, st('art_cf_guests', C.c_void_p).value
     ui.window('playing_page')
     destroyed = len(fw.calls('fw_deque_destroy'))
     run(timers[0])
-    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending]
+    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending, guests]
     assert page.win.props['anim_hint'] == b'htranslate'
 
 
@@ -3404,6 +3404,95 @@ def test_an_artists_long_list_of_names_is_sent_whole(fw, st, stand_in, records):
         assert len(NAMED.findall(sql)) == 1 and "'Rock ''n'' Mix 007'" in sql and 'Album 00' not in sql, sql
         assert_of_names(db, sql, names)
     assert len(page) == len(flow) == len(tab) and page[-1][0] is None and flow[-1][3] == -1
+
+
+GUESTS = [  # songs with Queen in their Artist tag beside LIBRARY's, as credits or not
+    (40, '/mnt/mmc/Music/OST/Highlander/01.flac', 'Highlander', 'Queen', 'Various Artists', 1986, 1, 1),
+    (41, '/mnt/mmc/Music/Bowie/Duets/01.flac', 'Duets', 'David Bowie & Queen', 'David Bowie', 1982, 1, 1),
+    (42, '/mnt/mmc/Music/Comp/Hot Space/01.flac', 'Hot Space', 'Queen feat. David Bowie', 'Queen', 1982, 2, 1),
+    (43, '/mnt/mmc/Music/Queen/Opera/03.flac', 'A Night at the Opera', 'Queen & Guest', 'Queen', 1975, 3, 1),
+    (44, '/mnt/mmc/Music/Latifah/01.flac', 'Black Reign', 'Queen Latifah', 'Queen Latifah', 1993, 1, 1),
+    (45, '/mnt/mmc/Music/QR/01.flac', 'Empire', 'Queensryche', 'Queensryche', 1990, 1, 1),
+    (46, '/mnt/mmc/Audiobooks/Q/01.mp3', 'Story', 'Queen & Narrator', 'Narrator', 2001, 1, 1),
+    (47, '/mnt/mmc/Hidden/Q/01.flac', 'Hidden', 'Queen & Guest', 'Guest', 2001, 1, 1)]
+
+
+def guest_read(fw, records, artist_type, name=b'Queen'):
+    """coverflow_artist_songs over LIBRARY and GUESTS with stock's own query of the page's artist (Queen), its SQL
+    through library_query as stock sends it and each row through the C's row maker, as sqlite3_exec hands it: the
+    artist's songs' ids, the guests' (None for no deque) and the SQL sent."""
+    lib = Library(fw)
+    db = Songtable(fw, lib, records, library=LIBRARY + GUESTS)
+    classinfo(fw, artist=b'Queen')
+    fw.var('fw_ctx_artist_type', C.c_int).value = artist_type
+    hook = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    maker = C.cast(fw.lib.db_song_row_callback, C.c_void_p).value
+    where = b'albumsonger' if artist_type else b'songer'
+    fw.mock('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger', lambda who, *_: hook(
+        b'/mnt/data/database.db', b"select * from songtable where %s like '%s'" % (where, C.string_at(who)), maker, 0))
+
+    def song(ctx, n, v, c, *_):
+        col = C.cast(v, C.POINTER(C.c_char_p))
+        lib.staging().append(records.song(id_=int(col[0]), path=col[2], album=col[3], artist=col[4], album_artist=col[8]))
+        return 0
+    fw.mock('db_song_row_callback', song)
+    guests = C.c_void_p()
+    songs = fw.fn('coverflow_artist_songs', C.c_void_p, C.c_void_p, C.c_char_p, C.POINTER(C.c_void_p))(
+        C.cast(fw.lib.navigation__artist_songs, C.c_void_p), name, C.byref(guests))
+    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('navigation__library_music', C.c_int).value == 0
+    return lib, songs, guests.value, db.sent[-1]
+
+
+def ids(lib, q):
+    return {C.c_int.from_address(r + O['REC_ID']).value for r in lib.d[q]}
+
+
+# An artist's covers' Also Appears On… card reads its songs from the artist's own query (the songs' read already reads
+# the whole table, no index has the Artist tag): stock's where, then a LIKE and a whole-word GLOB on the tag, and the
+# rows each its own: the artist's as stock's where has them (Album Artist's by the album artist, else the Artist), a
+# song that credits it besides a guest (not Queen Latifah, nor Queensryche), the rest none. Music alone, outside the
+# hidden folders. The guests' albums with no song of the artist's own covers, one each, are the card's.
+@pytest.mark.parametrize('artist_type, own, guests, also', (
+    (0, {1, 2, 3, 4, 5, 6, 7, 8, 9, 40}, {41, 42, 43}, [b'Duets', b'Hot Space']),
+    (1, {1, 2, 3, 4, 5, 6, 7, 8, 9, 42, 43}, {40, 41}, [b'Duets', b'Highlander'])))
+def test_an_artists_covers_read_the_songs_that_credit_it_with_its_own(fw, records, artist_type, own, guests, also):
+    lib, mine, theirs, sql = guest_read(fw, records, artist_type)
+    assert ids(lib, mine) == own and ids(lib, theirs) == guests
+    assert sql.count(" or (songer like '%Queen%' and ' '||lower(songer)||' ' glob '*[^a-z0-9]queen[^a-z0-9]*')") == 1
+    covers = lib.d.new(records.song(id_=i, album=a, album_artist=aa, path=p, kind=4) for a, aa, p, i in QUEEN_FLOW)
+    appearances = fw.fn('coverflow__appearances', C.c_void_p, C.c_void_p, C.c_void_p)
+    assert sorted(field(r, 'album') for r in lib.d[appearances(theirs, covers)]) == also
+    on_own = lib.d.new(r for r in lib.d[theirs] if C.c_int.from_address(r + O['REC_ID']).value == 43)
+    assert not appearances(on_own, covers) and not appearances(lib.d.new(), covers)  # its own album alone, none
+
+
+# No guests, and stock's query alone, for an empty name or one with LIKE's % or _: stock's where matches them as
+# wildcards, so the songs it calls the artist's would not be the ones it names.
+@pytest.mark.parametrize('name', (b'', b'100%', b'Sun_Ra'))
+def test_an_artist_whose_name_like_would_misread_has_no_guests(fw, records, name):
+    lib, mine, theirs, sql = guest_read(fw, records, 0, name)
+    assert theirs is None and ids(lib, mine) == {1, 2, 3, 4, 5, 6, 7, 8, 9, 40} and 'glob' not in sql
+
+
+# The name in the term: ' doubled for SQL, and in the GLOB lower case with * ? [ bracketed, so it is matched as written.
+@pytest.mark.parametrize('name, like, glob', (
+    (b"Guns N' Roses", b"%Guns N'' Roses%", b"*[^a-z0-9]guns n'' roses[^a-z0-9]*"),
+    (b'*NSYNC?[1]', b'%*NSYNC?[1]%', b'*[^a-z0-9][*]nsync[?][[]1][^a-z0-9]*')))
+def test_an_artists_term_quotes_its_name_as_written(fw, records, name, like, glob):
+    *_, sql = guest_read(fw, records, 0, name)  # Songtable runs it: a quoting slip fails there
+    assert b" or (songer like '%s' and ' '||lower(songer)||' ' glob '%s')" % (like, glob) in sql.encode()
+
+
+@pytest.mark.parametrize('tag, name, credited', (
+    (b'Queen', b'Queen', 1), (b'QUEEN', b'queen', 1), (b'David Bowie & Queen', b'Queen', 1),
+    (b'Queen feat. David Bowie', b'David Bowie', 1), (b'A ft B', b'B', 1), (b'A featuring B', b'B', 1),
+    (b'A, B, C', b'B', 1), (b'A / B', b'B', 1), (b'A; B', b'B', 1), (b'A (with B)', b'B', 1), (b'B (feat. A)', b'B', 1),
+    ('周杰伦、费玉清'.encode(), '费玉清'.encode(), 1),
+    (b'Earth, Wind & Fire feat. The Emotions', b'Earth, Wind & Fire', 1), (b'Queen Latifah', b'Queen', 0),
+    (b'Queensryche', b'Queen', 0), (b'Avalanche', b'Ava', 0), (b'The Queen Is Dead', b'Queen', 0),
+    (b'A feather B', b'A', 0), (b'Simon and Garfunkel', b'Simon', 0), (None, b'Queen', 0)))
+def test_a_tag_credits_a_name_it_holds_whole_or_joins_to_others(fw, tag, name, credited):
+    assert fw.fn('coverflow__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
 
 
 def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records):

@@ -3134,8 +3134,8 @@ void titles(unsigned c) {
     if (r && cf.scoped == PLAYLISTS)
         name = P(r, REC_TITLE),
         by = songs_text(songs, sizeof songs, playlist_songs(I(r, REC_DISC)));
-    const char *card = !cf.also && c == deque_size(cf.albums) ? N_("Also Appears On\xe2\x80\xa6")
-                                                              : N_("All albums");
+    const char *card = ALSO_CARD && c == deque_size(cf.albums) ? N_("Also Appears On\xe2\x80\xa6")
+                                                               : N_("All albums");
     widget_set_text_utf8(cf.name, r                            ? name ?: ""
                                   : cf.scoped == ARTIST_ALBUMS ? tr(card)
                                                                : tr(sort_names[cf.sort]));
@@ -3916,48 +3916,14 @@ static int play_all(const void *unused) {
     return 0;
 }
 
-/* The Also Appears On… card: the albums with a song whose Artist tag holds the artist's name (so
- * "A feat. B" counts for B), the artist's own covers left out, as covers in their place; Return
- * comes back to the card (own_albums). ponytail: each press scans the songs' artists, and a % or _
- * in the name matches as LIKE's wildcard. */
-static int appears_query(void *like) {
-    char sql[1100] = "select * from songtable where songer like ";
-    unsigned n = strlen(sql);
-    return scan_quote(sql, sizeof sql, &n, like)
-               ? toolsQueryDbTable("/mnt/data/database.db", sql, (void *)db_song_row_callback, 0)
-               : -1;
-}
+/* The Also Appears On… card and Return from its albums: the albums it appears on (cf.also,
+ * coverflow_artist's) and the artist's own trade places, the own centred on the card again. */
 static int appears(const void *unused) {
+    void *shown = cf.albums;
     cf.timer = 0;
-    char like[520];
-    int n;
-    tk_snprintf(like, sizeof like, "%%%s%%", (const char *)ARTIST_TITLE);
-    void *songs = staged_music(appears_query, like, &n), *out = song_list();
-    for (unsigned i = 0; i < deque_size(songs); ++i) { /* a song a new album, one of each */
-        void *s = deque_at(songs, i);
-        int seen = 0;
-        for (unsigned j = 0; !seen && j < deque_size(cf.albums); ++j)
-            seen = !album_cmp(deque_at(cf.albums, j), s);
-        for (unsigned j = 0; !seen && j < deque_size(out); ++j)
-            seen = !album_cmp(deque_at(out, j), s);
-        if (!seen) _deque_push_back(out, s);
-    }
-    deque_destroy(songs);
-    out = album_copies(music_albums(out, 1)); /* each song's album row, its art's track */
-    if (!deque_size(out)) {
-        deque_destroy(out);
-        widget_set_text_utf8(cf.name, tr("No other albums"));
-        return 0;
-    }
-    coverflow_by_year(out);
-    cf.also = cf.albums, cf.albums = out;
-    load();
-    return 0;
-}
-static int own_albums(const void *unused) {
-    cf.timer = 0;
-    deque_destroy(cf.albums);
-    cf.albums = cf.also, cf.also = 0, cf.on_sort = 1; /* centred on the card again */
+    cf.albums = cf.also, cf.also = shown;
+    cf.appearing = !cf.appearing;
+    cf.on_sort = !cf.appearing;
     load();
     return 0;
 }
@@ -4027,7 +3993,7 @@ static int resort(const void *unused) {
 static int pick(void *ctx, event_t *event) {
     int i = (int)(long)ctx, n = (int)deque_size(cf.albums);
     if (i >= n && cf.scoped == ARTIST_ALBUMS)
-        rearm(&cf.timer, i == n && !cf.also ? appears : play_all, 0);
+        rearm(&cf.timer, i == n && ALSO_CARD ? appears : play_all, 0);
     else if (i == n)
         rearm(&cf.timer, resort, 0);
     else {
@@ -4068,8 +4034,8 @@ static int keyup(void *ctx, event_t *event) {
     }
     if ((cf.screen == TRACKS && cf.scoped != ALBUM_TRACKS) || cf.screen == PREPARING)
         rearm(&cf.timer, to_covers, 0);
-    else if (cf.also)
-        rearm(&cf.timer, own_albums, 0);
+    else if (cf.appearing)
+        rearm(&cf.timer, appears, 0);
     else if (cf.scoped) {
         /* An artist's covers: the unseen artist page under them closes first, unanimated (its
          * own Return is navigator_back too; its cleanup runs on EVT_WINDOW_CLOSE), so Return
@@ -4115,6 +4081,7 @@ static int closed(void *ctx, event_t *event) {
     } else if (cf.scoped)
         deque_destroy(cf.albums);
     if (cf.also) deque_destroy(cf.also), cf.also = 0;
+    cf.appearing = 0;
     if (cf.scoped) cf.albums = cf.all_albums;
     if (cf.scoped == PLAYLISTS && playlist_art_ready == playlist_ready) playlist_art_ready = 0;
     cf.scoped = 0;
@@ -4169,9 +4136,129 @@ static void cut_in(void) {
     widget_on(cf.page, EVT_WINDOW_OPEN, cut_in_done, cf.page);
 }
 
+/* The words and marks that join the names an Artist tag credits: "A, B & C feat. D", "E / F",
+ * "G (with H)", "I、J". ponytail: a name that is part of a duo's ("Hall" in "Hall & Oates") reads
+ * as credited too, and "and", "x" and "vs" join nothing, so "A and B" credits neither. */
+static const char *const joins[] = {
+    ",", "&", ";", "/", "(", ")", "\xe3\x80\x81", "feat.", "feat", "ft.", "ft", "featuring", "with"
+};
+static int letter(int c) { return (unsigned)((c | 32) - 'a') < 26u; }
+/* Tag's start, or a join, before p (after 0), or its end, or a join, from p (after 1), spaces
+ * aside; a word's join has no letter beside it. */
+static int joined(const char *tag, const char *p, int after) {
+    if (after)
+        while (*p == ' ') ++p;
+    else
+        while (p > tag && p[-1] == ' ') --p;
+    if (after ? !*p : p == tag) return 1;
+    for (unsigned k = 0; k < sizeof joins / sizeof *joins; ++k) {
+        unsigned n = strlen(joins[k]);
+        const char *at = after ? p : p - n;
+        if ((after || (unsigned)(p - tag) >= n) && !strncasecmp(at, joins[k], n) &&
+            (!letter(joins[k][0]) || (after ? !letter(at[n]) : at == tag || !letter(at[-1]))))
+            return 1;
+    }
+    return 0;
+}
+/* Tag credits name: all of it, or one of the names it joins (joins), ASCII case aside, so "A feat.
+ * B" credits B and neither "Avalanche" Ava nor "Queen Latifah" Queen. */
+static int credits(const char *tag, const char *name) {
+    unsigned n = strlen(name);
+    for (const char *p = tag; tag && (p = strcasestr(p, name)); ++p)
+        if (joined(tag, p, 0) && joined(tag, p + n, 1)) return 1;
+    return 0;
+}
+/* An artist's songs as coverflow_artist_songs reads them: its name, as Album Artist's (artist_type
+ * 1) or Artist's, and the deque of the songs that credit it besides. */
+static struct {
+    const char *name;
+    int album_artist;
+    void *songs;
+} guest;
+/* That read's where term, which navigation.c's library_query adds to stock's, and gives its rows
+ * to coverflow_guest_row, while set. */
+const char *cf_guests_where;
+/* That read's rows (select *'s: songer the fifth column, albumsonger the ninth): the artist's own,
+ * as stock's where matches them (its Artist, under Album Artist its album artist else its Artist,
+ * the name ASCII case aside, as LIKE), to stock's row maker, as before; a song whose Artist tag
+ * credits the name (credits) the same into guest.songs; any other, nothing. */
+int coverflow_guest_row(void *ctx, int n, char **v, char **c) {
+    if (n < 9) return db_song_row_callback(ctx, n, v, c);
+    const char *own = guest.album_artist && v[8] && *v[8] ? v[8] : v[4];
+    if (own && !strcasecmp(own, guest.name)) return db_song_row_callback(ctx, n, v, c);
+    if (!credits(v[4], guest.name)) return 0;
+    void *dir = P(tools_pdeq_directory, 0);
+    P(tools_pdeq_directory, 0) = guest.songs;
+    n = db_song_row_callback(ctx, n, v, c);
+    P(tools_pdeq_directory, 0) = dir;
+    return n;
+}
+/* The longest name with guests: past it the where could outgrow library_query's 2 KB. */
+#define GUEST_NAME 160
+/* name for a LIKE (glob 0) or a GLOB, in lower case as lower() puts the tag and its * ? [ in
+ * brackets; ' doubled for SQL. */
+static void pattern(char *q, const char *name, int glob) {
+    for (const unsigned char *s = (const void *)name; *s; ++s) {
+        unsigned c = *s;
+        if (glob && (c == '*' || c == '?' || c == '['))
+            *q++ = '[', *q++ = (char)c, c = ']';
+        else if (c == '\'')
+            *q++ = '\'';
+        *q++ = (char)(glob && c - 'A' < 26u ? c + 32 : c);
+    }
+    *q = 0;
+}
+/* navigation.c's artist_albums on the load that hands an artist's albums to its covers: query
+ * (artist_songs, stock's name query) staged as staged_music, and in *guests (the caller's) the
+ * songs whose Artist tag credits name besides (coverflow_guest_row), from the same read. There is
+ * no songer index, so stock's where reads the whole table already; ORed onto it, a LIKE and a
+ * whole-word GLOB, the GLOB only past the LIKE, pass C only the tags that could credit it, so a
+ * one-letter name makes no row of every tag with its letter in. *guests 0, and stock's query
+ * alone, for an empty name, one past GUEST_NAME, or one with % or _, which stock's where matches as
+ * LIKE's wildcards, so the songs it calls the artist's would not be those it names. ponytail: such
+ * an artist has no Also Appears On… card, and case is ASCII's alone, as LIKE's: "BJÖRK" is not
+ * "Björk"; escaping the wildcards (LIKE … ESCAPE) in stock's where would give those names one. */
+void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests) {
+    char like[GUEST_NAME * 2 + 1], glob[GUEST_NAME * 3 + 1], where[GUEST_NAME * 5 + 80];
+    unsigned n = name ? strlen(name) : 0;
+    int count;
+    *guests = 0;
+    if (n && n <= GUEST_NAME && !strrchr(name, '%') && !strrchr(name, '_')) {
+        pattern(like, name, 0), pattern(glob, name, 1);
+        tk_snprintf(where, sizeof where,
+                    " or (songer like '%%%s%%' and ' '||lower(songer)||' ' glob "
+                    "'*[^a-z0-9]%s[^a-z0-9]*')",
+                    like, glob);
+        guest.name = name, guest.album_artist = I(artist_type, 0) == 1;
+        guest.songs = *guests = song_list();
+        cf_guests_where = where;
+    }
+    void *songs = staged_music(query, 0, &count);
+    cf_guests_where = 0;
+    return songs;
+}
+/* The Also Appears On… card's albums: guests' albums with no song in own (the artist's albums,
+ * album_cmp), one each, as Coverflow's rows less copies (music_albums, album_copies), in the
+ * artist page's order (coverflow_by_year); 0 for none, so no card. */
+static void *appearances(void *guests, void *own) {
+    unsigned m = 0, k = 0;
+    row_t *v = guests && deque_size(guests) ? album_rows(own, &m, album_cmp, 0) : 0,
+          *w = v ? album_rows(guests, &k, album_cmp, 0) : 0;
+    void *out = song_list();
+    for (unsigned i = 0; w && i < k; ++i)
+        if ((!i || album_cmp(w[i - 1].a, w[i].a)) && album_in(v, m, w[i].a) < 0)
+            _deque_push_back(out, w[i].a);
+    free(v), free(w);
+    if (deque_size(out)) out = album_copies(music_albums(out, 1));
+    if (deque_size(out)) return coverflow_by_year(out), out;
+    deque_destroy(out);
+    return 0;
+}
+
 /* Display settings' Artist albums: Coverflow (navigation.c): albums, coverflow_split's, as the
- * covers, which the page owns; 0 when there are none, and albums is the caller's. */
-int coverflow_artist(void *albums) {
+ * covers, which the page owns, with the albums of guests (coverflow_artist_songs', or 0; the
+ * caller's) as its Also Appears On… card's; 0 when there are none, and albums is the caller's. */
+int coverflow_artist(void *albums, void *guests) {
     if (!deque_size(albums)) return 0;
     void *music = _create_deque("stSongInfo");
     deque_init_copy(music, albums);
@@ -4185,6 +4272,7 @@ int coverflow_artist(void *albums) {
         widget_set_prop_str(cf.page, "anim_hint", "");
     else
         cut_in();
+    cf.also = appearances(guests, albums);
     deque_destroy(albums);
     albums = music;
     cf.all_albums = cf.albums;

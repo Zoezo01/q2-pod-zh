@@ -125,6 +125,7 @@ typedef struct {
     widget_t *pod_label[POD_COUNT];
     widget_t *art_cf_win;
     void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
+    void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
     widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
     char art_cf_hint[64];
     unsigned art_cf_timer;
