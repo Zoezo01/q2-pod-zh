@@ -1,6 +1,7 @@
 # Changelog
 
 - **1.9.7**:
+  - Lyrics: with the updated Languages app, songs with Tamil or Hindi lyrics can show their original text in Now Playing.
   - Playlists: **Add to Playlist** on one song adds it at once, so leaving the page while it adds can no longer touch the list being added. Thanks to karanthakakr04 for the report.
   - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**. It shows there while `.scrobble.ini` has your Last.fm API key and secret.
   - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.

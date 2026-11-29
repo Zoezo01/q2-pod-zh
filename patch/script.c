@@ -72,6 +72,7 @@ static struct {
  * ponytail: stops a cut or short file and everything init reads; a file made to deceive can still
  * fault at draw time, where stb follows offsets and counts inside the cmap subtables, hmtx, kern,
  * GPOS, loca and glyf. A walk of each table stb reads would lift it. */
+#define BE32(p) ((unsigned)(p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3])
 int sfnt_whole(const unsigned char *b, unsigned n) {
     static const struct {
         char tag[5];
@@ -79,7 +80,6 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
     } need[] = { { "cmap", 4 }, { "head", 54 }, { "hhea", 36 }, { "hmtx", 0 },
                  { "loca", 0 }, { "glyf", 0 },  { "maxp", 6 } };
     unsigned v, t, i, k;
-#define BE32(p) ((unsigned)(p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3])
     if (n < 12) return 0;
     v = BE32(b);
     if (v != 0x10000 && v != 0x74727565) return 0;
@@ -102,7 +102,6 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
             return 0;
     }
     return 1;
-#undef BE32
 }
 
 /* 1 iff font (font_t's name heads it) is a face the build cut to a few scripts and lacks chr: a
@@ -154,24 +153,56 @@ static void mark_place(const font_t *font, unsigned chr, unsigned size, glyph_t 
     b->y = g->y;
 }
 
+static font_t *pack_font(void) {
+    if (!gf.tried) {
+        unsigned n = 0;
+        gf.tried = 1;
+        gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
+        if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
+            free(gf.bytes), gf.bytes = 0;
+            unlink(GLYPH_FONT);
+        }
+        gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
+    }
+    return gf.font;
+}
+
+/* pack_font has already checked that all sfnt table slices are within the buffer. */
+void devanagari_prepare(void) {
+    static int tried;
+    if (tried) return;
+    tried = 1;
+    if (!pack_font()) return;
+    const unsigned char *bytes = gf.bytes;
+    unsigned count = (unsigned)bytes[4] << 8 | bytes[5];
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned char *record = bytes + 12 + 16 * i;
+        if (!memcmp(record, "q2DV", 4)) {
+            devanagari_map(bytes + BE32(record + 8), BE32(record + 12));
+            return;
+        }
+    }
+}
+
+/* The v1 Tamil pack has a visible, zero-advance U+E7FF glyph. Ask the pack directly,
+ * since the stock font and older packs cannot supply this marker. */
+int tamil_font_ready(void) {
+    font_t *font = pack_font();
+    int (*get)(font_t *, unsigned, unsigned, void *) = font ? P(font, FONT_GET_GLYPH) : (void *)0;
+    glyph_t mark = { 0 };
+    return get && !get(font, 0xe7ff, 32, &mark) && mark.w && mark.h && !mark.advance;
+}
+
 /* font_get_glyph, which the build jumps here from (a leaf: FONT_GLYPH_LEAF), the whole of it: the
  * font's get_glyph, the pack's font's for a character it is for, stock's default.ttf's for one a
  * subset face lacks, a combining mark placed over its letter (mark_place). Bad params (0x10) as
  * stock's for no font, no get_glyph or no glyph. */
 int ringnav_font_glyph(font_t *font, unsigned chr, unsigned size, void *glyph) {
     const font_t *asked = font;
-    if (in_ranges(chr, glyph_ranges, sizeof glyph_ranges / sizeof *glyph_ranges)) {
-        if (!gf.tried) {
-            unsigned n = 0;
-            gf.tried = 1;
-            gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
-            if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
-                free(gf.bytes), gf.bytes = 0;
-                unlink(GLYPH_FONT);
-            }
-            gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
-        }
-        if (gf.font) font = gf.font;
+    if (chr - DEVA_GLYPH < DEVA_GLYPH_COUNT ||
+        in_ranges(chr, glyph_ranges, sizeof glyph_ranges / sizeof *glyph_ranges)) {
+        font_t *pack = pack_font();
+        if (pack) font = pack;
     } else if (font && subset_lacks(font, chr)) {
         font_t *stock = font_manager_get_font(font_manager(), "default", size);
         if (stock) font = stock;

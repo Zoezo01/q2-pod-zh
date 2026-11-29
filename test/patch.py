@@ -4071,6 +4071,22 @@ def lit(m): return m.ink(0)[-1][5][2]-16
 def at13125(m): m.at_ms(); m.at_ms(275); m.playtime=13; m.at_ms(); loop(m,ms=0)
 m=karaoke([],tags={'LYRICS':tag}); m.load(); m.show(12); at13125(m); assert lit(m)==51+51*225//500
 m.advance(675,clear=False); loop(m,ms=0); assert lit(m)==102+85*400//800; passed()  # 800 ms: "world" is 450
+# Packs produce one glyph per syllable. Word stamps follow the compacted text, including after a resize.
+for first, second, expected in [('கோ','டி','\ue95a\ue9f2'), ('कि','ना','\U000f0000\U000f0001')]:
+    indic_tag=f'[00:12.50]<00:12.50>{first}<00:12.90>{second} <00:13.40>world\n[00:15.00]Next\n'
+    tm=karaoke([],tags={'LYRICS':indic_tag})
+    tamil_ready=payload_syms['tamil_font_ready']
+    tm.u.hook_add(UC_HOOK_CODE,lambda *_: tm.returns(1),begin=tamil_ready,end=tamil_ready)
+    table=struct.pack('>7H',1,2,0,2,4,0,1)+bytes.fromhex('153f283e')  # कि, ना
+    addr=tm.alloc(len(table)); tm.u.mem_write(addr,table)
+    tm.call(address=payload_syms['devanagari_map'],args=(addr,len(table),0,0),gap=0)
+    tm.load(); tm.show(12); at13125(tm)
+    assert {x[0] for x in tm.ink(0)}=={expected+' world'}
+    assert lit(tm)==17+34*225//500
+    tm.word(tm.lrc+O['W_W'],225)
+    assert tm.call(address=payload_syms['lyrics_fit'],args=(tm.lrc,0,0,0),gap=0)
+    assert {x[0] for x in tm.ink(0)}=={expected+' world'}
+    assert lit(tm)==17+34*225//500; passed()
 # Its row repaints as the lit width moves, at most every LYRIC_PAINT_MS (66 ms): 33 passes 8 ms apart, at
 # the first pass past each, 3 times (it moved on most).
 m.calls=[]; [loop(m) for _ in range(33)]; assert m.dirty().count(m.lyric_row(0))==3,m.dirty(); passed()

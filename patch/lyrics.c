@@ -429,7 +429,42 @@ static int ly_wrap(ly_line *l, const unsigned *s, const unsigned short *adv) {
     return rows;
 }
 
+/* After ly_take matches the original text to the stock rows, compact the display text
+ * in place. A timestamp inside a shaped syllable follows that syllable's first glyph. */
+static unsigned lyric_script(unsigned c) {
+    if (c >= 0xb80 && c <= 0xbff) return 1;
+    if (c >= 0x900 && c <= 0x97f) return 2;
+    return 0;
+}
+
+static void ly_shape(ly_line *l) {
+    unsigned *s = ly.tab->text + l->text, first = 0;
+    while (first < l->n && !lyric_script(s[first])) ++first;
+    if (first == l->n) return;
+    int tamil = -1;
+    unsigned i = first, out = first;
+    ly_mark *mark = ly.tab->mark + l->mark, *end = mark + l->marks;
+    while (mark < end && mark->at < first) ++mark;
+    while (i < l->n) {
+        unsigned used = 1, c = s[i], script = lyric_script(c);
+        if (script == 1) {
+            if (tamil < 0) tamil = tamil_font_ready();
+            if (tamil) c = tamil_cluster(s + i, l->n - i, &used);
+        } else if (script == 2) {
+            devanagari_prepare();
+            c = devanagari_cluster(s + i, l->n - i, &used);
+        }
+        s[out] = c;
+        i += used;
+        for (; mark < end && mark->at < i; ++mark) mark->at = out;
+        ++out;
+    }
+    for (; mark < end; ++mark) mark->at = out;
+    l->n = out;
+}
+
 static void ly_layout(canvas_t *canvas, ly_line *l) {
+    ly_shape(l);
     const unsigned *s = ly.tab->text + l->text;
     unsigned short *adv = ly.tab->adv + l->text;
     canvas_set_font(canvas, (const char *)0, LYRIC_PX); /* the system default font */

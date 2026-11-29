@@ -408,6 +408,50 @@ def test_a_packs_font_draws_what_no_face_has(fw, lang, copied):
     assert glyph(None, 65, 20, g) == glyph(C.addressof(stock), 65, 20, None) == 0x10  # stock's bad params
 
 
+@pytest.mark.parametrize('marker', [False, True])
+def test_tamil_lyrics_require_the_marker_in_the_pack(fw, lang, marker):
+    pack = C.create_string_buffer(b'pack', 0x40)
+
+    @GLYPH
+    def get(_font, code, _size, glyph):
+        assert code == 0xE7FF
+        # Width and height at +4/+6, advance at +8. An older font returns
+        # its missing-character glyph with an advance.
+        C.memmove(glyph + 4, b'\x05\0\x09\0' + (b'\0\0' if marker else b'\x04\0'), 6)
+        return 0
+
+    C.c_void_p.from_buffer(pack, 0x24).value = C.cast(get, C.c_void_p).value
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt()
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    assert fw.fn('tamil_font_ready', C.c_int)() == marker
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_devanagari_lyrics_read_the_pack_map(fw, lang, valid):
+    # q, q + nukta, q + halant, and kshi in sorted Devanagari order.
+    records = [bytes.fromhex(s) for s in ('15', '153c', '154d', '154d3740')]
+    offsets = [0, 1, 3, 5, 9 if valid else 99]
+    table = struct.pack('>11H', 1, 4, *offsets, 0, 1, 2, 3) + b''.join(records)
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt(tables=TABLES + [('q2DV', len(table))])[:-len(table)] + table
+    got = []
+    pack = font(got, 'pack')
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    fw.fn('devanagari_prepare', None)()
+    cluster = fw.fn('devanagari_cluster', C.c_uint, C.POINTER(C.c_uint), C.c_uint, C.POINTER(C.c_uint))
+    for text, expected, consumed in [
+        ('क़', 0xf0001, 2), ('क़', 0xf0001, 1), ('क्षी', 0xf0003, 4), ('क्च', 0xf0002, 2),
+        ('क क', 0xf0000, 1),
+    ]:
+        buf = (C.c_uint * len(text))(*map(ord, text))
+        n = C.c_uint()
+        assert cluster(buf, len(text), C.byref(n)) == (expected if valid else ord(text[0]))
+        assert n.value == (consumed if valid else 1)
+    if valid:
+        draw = fw.fn('ringnav_font_glyph', C.c_int, C.c_void_p, C.c_uint, C.c_uint, C.c_void_p)
+        assert draw(C.addressof(pack), 0xf0003, 20, C.create_string_buffer(32)) == 0
+        assert got == [('pack', 0xf0003, 20)]
+
+
 SHORT = b'\0\1\0\0\0\x05' + b'\0' * 6
 BAD_FONTS = [
     b'', SHORT, sfnt()[:20], sfnt()[:14], sfnt(b'ttcf'), sfnt(b'abcd'),
