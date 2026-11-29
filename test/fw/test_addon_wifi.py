@@ -3,7 +3,7 @@ gone ADDON_WIFI_DOWN_MS; a user's Stop holds until Wi-Fi is back after being gon
 ADDON_WIFI_DOWN_MS or more."""
 import ctypes as C
 
-from test_addon import MOUNTED, App, ap, card, scan
+from test_addon import MOUNTED, App, ap, card
 from test_netupdate import JOB_INSTALL, Sh, apps
 
 DOWN_MS = 10000
