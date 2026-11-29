@@ -268,12 +268,14 @@ def test_remove_takes_the_copy(fw, lang):
     lang.files[COPY] = lines(('a', 'a', 'b'))
     lang.files['/mnt/data/q2-lang-fr.tsv'] = b'#'
     lang.files['/mnt/data/config.ini'] = b'x'
-    lang.dirs['/mnt/data'] = ['config.ini', 'q2-lang-de.tsv', 'q2-lang-fr.tsv', 'q2-lang-.tsv', 'q2-lang-de.tsv.new']
+    others = ['q2-lang-de.txt', 'my-lang-de.tsv']  # a copy's start with another end, and its end with another start
+    lang.files.update({'/mnt/data/' + name: b'x' for name in others})
+    lang.dirs['/mnt/data'] = ['config.ini', 'q2-lang-de.tsv', 'q2-lang-fr.tsv', 'q2-lang-.tsv', 'q2-lang-de.tsv.new', *others]
     removing(b'.other')
     assert COPY in lang.files
     removing(b'.langs')
     assert COPY not in lang.files and '/mnt/data/q2-lang-fr.tsv' not in lang.files
-    assert '/mnt/data/config.ini' in lang.files
+    assert '/mnt/data/config.ini' in lang.files and all('/mnt/data/' + name in lang.files for name in others)
     assert lang.written == []  # config.ini is the UI thread's
 
 
@@ -352,14 +354,57 @@ def test_the_language_in_use_or_a_no_is_no_change(fw, picking):
     assert picking.written == [] and set(picking.files) >= {COPY} and '/mnt/data/q2-lang-fr.tsv' not in picking.files
 
 
+def picked(fw, picking, i):
+    """A pick of row i of the page as it last listed the tables: the toasts it shows, and how often it restarts."""
+    toasts = []
+
+    def to(path, info, *_):
+        if C.string_at(path) == b'dialog/msginfo_dialog':
+            toasts.append(C.string_at(info + 8).decode())
+        return picking.answer[0]
+    fw.mock('navigator_to_with_context', to)
+    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(i, None)
+    return toasts, len(fw.calls('stock_reboot_trampoline'))
+
+
 def test_a_failed_copy_says_so_and_keeps_the_language(fw, picking):
     Config(fw, LANG='de')
     picking.files[COPY] = b'# Deutsch\n'
-    del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since the page was built
+    fw.fn('language_offered', C.c_int)()  # the page lists de and fr
+    del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since: the card out, or its pack removed
+    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n' and '/mnt/data/q2-lang-fr.tsv' not in picking.files
+
+
+def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
+    Config(fw, LANG='de')
+    picking.files[COPY] = b'# Deutsch\n'
     fw.fn('language_offered', C.c_int)()
-    picking.dirs['/mnt/mmc/.langs/lang'] = ['de.tsv', 'fr.tsv']
-    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(1, None)
-    assert picking.written == [] and COPY in picking.files  # and a toast says so
+    Files(fw, picking.files).fail_rename = True  # the copy's .new can't be put in its place
+    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n'
+    assert not [name for name in picking.files if name.startswith('/mnt/data/q2-lang-fr')]
+
+
+def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_restarts_last(fw, picking):
+    """language.c's order, so that a cut at any point keeps the old language, or English: LANG never names a table that
+    isn't on flash yet, and the copy in use goes only once LANG names another."""
+    Config(fw, LANG='de')
+    picking.files[COPY] = b'# Deutsch\n'
+    fw.fn('language_offered', C.c_int)()
+    files, steps = Files(fw, picking.files), []
+
+    def step(what, path=None):  # the copies' own steps: the restart's save of the queue is playback.c's
+        if path is None or C.string_at(path).startswith(b'/mnt/data/q2-lang-'):
+            steps.append(what if path is None else (what, C.string_at(path).decode()))
+    fw.mock('fw_rename', lambda old, new, *_: step('in place', new) or files.rename(old, new))
+    fw.mock('fw_unlink', lambda path, *_: step('gone', path) or picking.files.pop(C.string_at(path).decode(), None) and 0)
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: step(
+        tuple(C.string_at(s).decode() for s in (path, section, key, value))))
+    fw.mock('stock_reboot_trampoline', lambda *_: step('restart'))
+    picked(fw, picking, 1)
+    assert steps == [('in place', '/mnt/data/q2-lang-fr.tsv'), ('/mnt/data/config.ini', 'Q2POD', 'LANG', 'fr'),
+                     ('gone', COPY), 'restart']
 
 
 def test_sync_copies_a_packs_font_in_any_language(fw, lang):
