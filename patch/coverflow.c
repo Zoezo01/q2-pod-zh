@@ -4176,8 +4176,10 @@ static struct {
     void *songs;
 } guest;
 /* That read's where term, which navigation.c's library_query adds to stock's, and gives its rows
- * to coverflow_guest_row, while set. */
+ * to coverflow_guest_row, while set, on the reading thread alone: stock's Add to Playlist thread
+ * (batch_add_file) runs its own queries through library_query meanwhile. */
 const char *cf_guests_where;
+unsigned long cf_guests_thread;
 /* That read's rows (select *'s: songer the fifth column, albumsonger the ninth): the artist's own,
  * as stock's where matches them (its Artist, under Album Artist its album artist else its Artist,
  * the name ASCII case aside, as LIKE), to stock's row maker, as before; a song whose Artist tag
@@ -4231,7 +4233,7 @@ void *coverflow_artist_songs(int (*query)(void *), const char *name, void **gues
                     like, glob);
         guest.name = name, guest.album_artist = I(artist_type, 0) == 1;
         guest.songs = *guests = song_list();
-        cf_guests_where = where;
+        cf_guests_where = where, cf_guests_thread = pthread_self();
     }
     void *songs = staged_music(query, 0, &count);
     cf_guests_where = 0;

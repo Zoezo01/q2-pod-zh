@@ -80,6 +80,7 @@ void child_oom_first(void) {
  * queries, including Unknown and split albums, before grouping. Coverflow and folder queries keep
  * their own scope. */
 extern const char *cf_guests_where; /* coverflow.c */
+extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
  * (getAlbumByAlbumArtist) runs with its row's arg and the name sort on the stack. */
@@ -114,8 +115,9 @@ static int library_query(int content, const char *db, const char *sql, void *row
         int bare = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
                    !strcmp(rest + strlen(rest) - 3, "=\"\"");
         /* an artist's songs read for Cover Flow: its guests' term after stock's where, their rows
-         * through coverflow.c's maker (coverflow_artist_songs) */
-        const char *guests = !bare && cf_guests_where ? cf_guests_where : "";
+         * through coverflow.c's maker (coverflow_artist_songs); another thread's query, stock's */
+        const char *guests =
+            !bare && cf_guests_where && pthread_self() == cf_guests_thread ? cf_guests_where : "";
         int n = bare ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
                                    MUSIC_WHERE, limit)
                      : tk_snprintf(filtered, sizeof filtered,

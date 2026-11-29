@@ -5,6 +5,7 @@ import ctypes as C
 import re
 import sqlite3
 import struct
+import threading
 
 import pytest
 
@@ -3417,10 +3418,10 @@ GUESTS = [  # songs with Queen in their Artist tag beside LIBRARY's, as credits 
     (47, '/mnt/mmc/Hidden/Q/01.flac', 'Hidden', 'Queen & Guest', 'Guest', 2001, 1, 1)]
 
 
-def guest_read(fw, records, artist_type, name=b'Queen'):
+def guest_read(fw, records, artist_type, name=b'Queen', during=lambda db: None):
     """coverflow_artist_songs over LIBRARY and GUESTS with stock's own query of the page's artist (Queen), its SQL
     through library_query as stock sends it and each row through the C's row maker, as sqlite3_exec hands it: the
-    artist's songs' ids, the guests' (None for no deque) and the SQL sent."""
+    artist's songs' ids, the guests' (None for no deque) and the SQL sent. during(db) runs as stock's query starts."""
     lib = Library(fw)
     db = Songtable(fw, lib, records, library=LIBRARY + GUESTS)
     classinfo(fw, artist=b'Queen')
@@ -3428,7 +3429,7 @@ def guest_read(fw, records, artist_type, name=b'Queen'):
     hook = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
     maker = C.cast(fw.lib.db_song_row_callback, C.c_void_p).value
     where = b'albumsonger' if artist_type else b'songer'
-    fw.mock('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger', lambda who, *_: hook(
+    fw.mock('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger', lambda who, *_: during(db) or hook(
         b'/mnt/data/database.db', b"select * from songtable where %s like '%s'" % (where, C.string_at(who)), maker, 0))
 
     def song(ctx, n, v, c, *_):
@@ -3464,6 +3465,25 @@ def test_an_artists_covers_read_the_songs_that_credit_it_with_its_own(fw, record
     assert sorted(field(r, 'album') for r in lib.d[appearances(theirs, covers)]) == also
     on_own = lib.d.new(r for r in lib.d[theirs] if C.c_int.from_address(r + O['REC_ID']).value == 43)
     assert not appearances(on_own, covers) and not appearances(lib.d.new(), covers)  # its own album alone, none
+
+
+# Stock's Add to Playlist thread (batch_add_file) queries through library_query while an artist's read runs: its SQL
+# has no guests' term and its rows go to the row maker it gave. The music filter is library_music's, as before.
+def test_another_threads_query_during_the_read_gets_stocks_sql_and_row_maker(fw, records):
+    hook = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    maker, seen = C.cast(fw.lib.db_song_row_callback, C.c_void_p).value, []
+    fw.mock('fw_pthread_self', lambda *_: threading.get_ident())  # the calling thread's, as glibc's
+
+    def add_thread(db):
+        fw.mock('stock_dbquery_trampoline', lambda _, sql, row, *__: seen.append((C.string_at(sql), row)) or 0)
+        t = threading.Thread(target=hook, args=(b'/mnt/data/database.db', b"select * from songtable where album like 'Duets'",
+                                                maker, 0))
+        t.start(), t.join()
+        fw.mock('stock_dbquery_trampoline', db.query)
+    lib, mine, theirs, sql = guest_read(fw, records, 0, during=add_thread)
+    assert ids(lib, theirs) == {41, 42, 43} and " or (songer like" in sql  # the read's own query kept its term
+    [(other, row)] = seen
+    assert b" or (songer like" not in other and other.endswith(b") where album like 'Duets'") and row == maker
 
 
 # No guests, and stock's query alone, for an empty name or one with LIKE's % or _: stock's where matches them as
