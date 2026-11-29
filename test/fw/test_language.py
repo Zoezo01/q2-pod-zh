@@ -352,7 +352,6 @@ def test_the_language_in_use_or_a_no_is_no_change(fw, picking):
     pick(fw, 1)
     pick(fw, 5)  # past the tables
     assert picking.written == [] and set(picking.files) >= {COPY} and '/mnt/data/q2-lang-fr.tsv' not in picking.files
-    assert picked(fw, picking, 2) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
 
 
 def picked(fw, picking, i):
@@ -375,6 +374,7 @@ def test_a_failed_copy_says_so_and_keeps_the_language(fw, picking):
     del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since: the card out, or its pack removed
     assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
     assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n' and '/mnt/data/q2-lang-fr.tsv' not in picking.files
+    assert picked(fw, picking, 2) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
 
 
 def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
