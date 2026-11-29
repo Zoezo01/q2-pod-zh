@@ -438,6 +438,7 @@ enum {
                        flat */
     POD_LOCKRETURN, /* the Lock Screen's Return Unlocks: 1 (default) Return unlocks, 0 nothing */
     POD_LOCKWHEEL, /* At a Glance's Wheel Unlocks: 1 the wheel moves the knob, 0 (default) volume */
+    POD_SAMPLERATE, /* Appearance: show the audio output rate when it fits */
     POD_COUNT
 };
 int pod_value(int i);
