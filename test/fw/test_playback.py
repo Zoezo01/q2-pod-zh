@@ -1436,6 +1436,47 @@ def test_next_and_previous_album_in_a_one_album_queue_move_nothing(fw, player, s
     assert (player.mcl.pos, player.order(), player.seen(), player.history()) == state
 
 
+def test_previous_album_under_shuffle_off_brings_back_the_album_left_after_it(fw, player):
+    """Albums from C's first song, Next Album, then Shuffle Off under Play All, then Previous Album. It lands on C's
+    first song with nothing left behind: when Off's order puts C after the album left, Previous Album moves C in front
+    of the song left (docs/internals.md, Manual skip; only a plain ordered Repeat All round is left as it was). C's
+    other song plays next, then the album left's other song, and the song heard there doesn't come again this pass."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    rows = [r for name in (b'A', b'B', b'C', b'D') for r in album_songs(player, name, (1, 2))]
+    tried = 0
+    for seed in range(1, 17):
+        player.clear(), player.load(rows, 4), player.rng(seed)
+        assert player.set(0, 3) == 1 and player.set(1, ONE_PASS) == 1 and skip(1) == 1
+        left = player.mcl.pos  # the album left's first song, heard
+        tried += left < 6  # A or B, which Off sorts before C: C moves; D after C leaves nothing to move
+        assert player.set(0, 0) == 1 and skip(0) == 1
+        assert player.mcl.pos == 4 and not left_behind(player)
+        rest = player.run(8)
+        assert rest[:2] == [5, left + 1] and left not in rest
+    assert tried >= 3
+
+
+@pytest.mark.parametrize('first, change', [(3, (0, 4)), (4, (2, 1)), (3, (1, REPEAT_ALL))])
+def test_previous_album_after_a_change_plays_that_album_then_the_one_left(fw, player, first, change):
+    """A's first song (queue row 0), Next Album, then a Shuffle, Group by or Repeat change that draws the order again
+    with the album playing first: Previous Album moves A in front of the song left, a whole order still; A plays on,
+    then the album left's other song; the song heard there doesn't come again this pass; and Next Album then plays Up
+    Next's first song of another album."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    rows = [r for name in (b'A', b'B', b'C', b'D') for r in album_songs(player, name, (1, 2))]
+    for seed in range(1, 11):
+        player.clear(), player.load(rows, 0), player.rng(seed)
+        assert player.set(0, first) == 1 and player.set(1, ONE_PASS) == 1 and skip(1) == 1
+        left = player.mcl.pos
+        assert player.set(*change) == 1 and skip(0) == 1
+        at = player.mcl.pos
+        assert at in (0, 1)
+        check_order(player, player.s.shuffle, at)
+        ahead = player.up_next()
+        assert ahead[:2] == [1 - at, left ^ 1] and left not in ahead[:6]
+        assert skip(1) == 1 and player.mcl.pos == left ^ 1
+
+
 # A load.
 def names(rng, seeds, count=2000):
     """Random names without a NUL, and the seeds cut short and bitten."""
