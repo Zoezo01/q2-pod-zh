@@ -61,16 +61,22 @@ class Page:
         self.g.closed(None, None)
 
 
-def test_opening_twice_keeps_the_first_and_a_failed_page_leaves_none(fw):
+def test_a_second_open_opens_no_page_a_failed_page_leaves_it_closed_and_closing_reopens(fw):
     g = api(fw)
+    opened = fw.var('games__g', C.c_uint * 2)  # the timer, then whether the page is open
     p = Page(fw)
-    first = fw.var('games__g', C.c_void_p).value
+    assert opened[1] == 1
+    pages = len(fw.calls('window_create'))
     g.games_open(None, None)
-    assert fw.var('games__g', C.c_void_p).value == first
+    assert len(fw.calls('window_create')) == pages
     p.close()
+    assert opened[1] == 0
     fw.mock('window_create', lambda *_: 0)
     g.games_open(None, None)
-    assert fw.var('games__g', C.c_void_p).value is None
+    assert opened[1] == 0
+    fw.mock('window_create', lambda *_: PAGE)
+    g.games_open(None, None)
+    assert opened[1] == 1
 
 
 def test_leaving_the_chooser_goes_back_to_the_library(fw):

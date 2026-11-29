@@ -1,13 +1,8 @@
 /* Games (docs/internals.md#games), iPod: the Games chooser that the Library's Games row and Home's
  * Shortcut open, listing the card games (addon.c addon_games) by name, and the look of the pop-up a
  * card game's own menus get (popup_env, its Q2_POPUP). A card game runs over the whole screen from
- * the chooser (addon_game_start). The chooser's state is on the heap only while the page is open;
- * the scratch holds its pointer. */
+ * the chooser (addon_game_start). The chooser's state is in the scratch. */
 #include "navigation.h" /* the theme, its scheme and the final-colour rows */
-
-/* A grey v (0 to 255) that Light Mode's flip (ui_ink) leaves at v, so a white stays white in either
- * mode. */
-static unsigned unflipped(unsigned v) { return unflip(v) * 0x010101u; }
 
 /* s (UTF-8, its first 40 characters) in the theme's face at px, h rows from y: from x, centred on
  * it or ending at it. A theme with capitals on Home (Minimal) takes them here too, SUDO_TRACK
@@ -66,18 +61,19 @@ void popup_env(char *out, unsigned size) {
     int own = pop_own(T, S), band = T->painter[PAINT_SELECTION] != SEL_CARD;
     unsigned paper = ipod_light() ? S->paper : 0, ink = ipod_light() ? S->ink : 0xffffff;
     /* the band's stops are read only under own: a scheme without them divides by zero */
-    const unsigned *c = own ? (const unsigned[6]){ paper,
-                                                   S->bar_line,
-                                                   ink,
-                                                   ink,
-                                                   pop_band(S, POP_ROW / 2),
-                                                   S->sel_text ? S->sel_text : 0xffffff }
-                            : (const unsigned[6]){ drawn(band ? 0x1c1c1c : 0),
-                                                   drawn(band ? 0x3a3a3a : 0x4a4a4a),
-                                                   drawn(0xffffff),
-                                                   drawn(band ? 0xaaaaaa : SUDO_MUTED),
-                                                   drawn(band ? accent_tone(0) : 0xffffff),
-                                                   drawn(band ? unflipped(0xff) : 0xffffff) };
+    const unsigned *c =
+        own ? (const unsigned[6]){ paper,
+                                   S->bar_line,
+                                   ink,
+                                   ink,
+                                   pop_band(S, POP_ROW / 2),
+                                   S->sel_text ? S->sel_text : 0xffffff }
+            : (const unsigned[6]){ drawn(band ? 0x1c1c1c : 0),
+                                   drawn(band ? 0x3a3a3a : 0x4a4a4a),
+                                   drawn(0xffffff),
+                                   drawn(band ? 0xaaaaaa : SUDO_MUTED),
+                                   drawn(band ? accent_tone(0) : 0xffffff),
+                                   drawn(band ? unflip(0xff) * 0x010101u : 0xffffff) };
     int n = tk_snprintf(out, size, "%s %06x %06x %06x %06x %06x %06x",
                         own    ? "classic"
                         : band ? "modern"
@@ -88,19 +84,19 @@ void popup_env(char *out, unsigned size) {
                          i < POP_ROW ? stops_row(&S->bar, i, POP_ROW) : pop_band(S, i - POP_ROW));
 }
 
-/* The chooser's state: its timer for Return's leave. */
-static struct game {
-    unsigned timer;
-} *g __attribute__((section(".scratch")));
+/* The chooser's state: its timer for Return's leave, and whether its page is open. */
+static struct {
+    unsigned timer, open;
+} g __attribute__((section(".scratch")));
 
 /* Return leaves the chooser for the Library, from the next loop pass (return_key). */
 static int leave(const void *unused) {
-    g->timer = 0;
+    g.timer = 0;
     navigator_back();
     return 0;
 }
 
-static int keyup(void *ctx, event_t *event) { return return_key(event, &g->timer, leave); }
+static int keyup(void *ctx, event_t *event) { return return_key(event, &g.timer, leave); }
 
 static int pick_card_game(void *ctx, event_t *event) { /* the card's, over the whole screen */
     addon_game_start((int)(long)ctx);
@@ -108,22 +104,18 @@ static int pick_card_game(void *ctx, event_t *event) { /* the card's, over the w
 }
 
 static int closed(void *ctx, event_t *event) {
-    stop_timer(&g->timer);
-    free(g);
-    g = 0;
+    stop_timer(&g.timer);
+    g.open = 0;
     return 0;
 }
 
 /* The Library's Games row and Home's Shortcut at Games: the card games by name, "No games" with
  * none. */
 int games_open(void *ctx, event_t *event) {
-    if (g || !(g = calloc(1, sizeof *g))) return 0;
+    if (g.open) return 0;
     widget_t *page = page_open("games_page", closed, keyup);
-    if (!page) {
-        free(g);
-        g = 0;
-        return 0;
-    }
+    if (!page) return 0;
+    g.open = 1;
     int h = widget_get_prop_int(page, "h", client_h());
     widget_t *list = widget_factory_create_widget(widget_factory(), "view", page, 0, 0, 375, h);
     int cards = addon_games();
