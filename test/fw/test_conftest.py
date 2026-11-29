@@ -21,6 +21,17 @@ def test_files_open_together_never_share_a_handle(fw):
     assert files.files == {'/a': b'first', '/b': b'second', '/c': b'third'} and files.open == {}
 
 
+def test_files_refuses_a_mode_glibc_refuses(fw):
+    """Files opens what glibc's fopen opens: a mode starting with r, w or a. Any other fails with EINVAL, so a read
+    through a mode the Q2 can't open fails here too."""
+    Files(fw, {'/a': b'x'})
+    fopen = fw.fn('fw_fopen', C.c_void_p, C.c_char_p, C.c_char_p)
+    errno = fw.fn('fw___errno_location', C.POINTER(C.c_int))
+    assert all(fopen(b'/a', m) for m in (b'r', b'rb', b'r+b', b'w', b'wb', b'a', b'ab'))
+    for m in (b'', b'Xb', b'b', b'+r'):
+        assert fopen(b'/a', m) is None and errno()[0] == 22
+
+
 def test_a_forked_test_cut_short_leaves_no_child(monkeypatch):
     """pytest-timeout's alarm raises in the parent's read of the child's pipe; the child never gets it."""
     pids, fork = [], os.fork
