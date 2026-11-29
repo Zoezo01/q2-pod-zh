@@ -994,16 +994,51 @@ def clock_text(fw):
 
 
 def test_long_songs_lists_those_over_ten_minutes_longest_first(fw, ui, song, clock_text):
+    """The songs longer than ten minutes, longest first, from four in the library's order that is sorted neither way;
+    one of exactly ten minutes is left out."""
     a, b, c = song(b'/m/a.flac', b'A', b'X'), song(b'/m/b.flac', b'B'), song(b'/m/c.flac', b'C', b'Z')
-    Library(fw, ui, [a, b, c])
-    Files(fw, {LENGTHS: lengths((b'/m/a.flac', 700), (b'/m/b.flac', 1200), (b'/m/c.flac', LONG_SONG_S))})
+    d, e = song(b'/m/d.flac', b'D'), song(b'/m/e.flac', b'E')
+    Library(fw, ui, [d, a, e, b, c])
+    Files(fw, {LENGTHS: lengths((b'/m/a.flac', 700), (b'/m/b.flac', 1200), (b'/m/c.flac', LONG_SONG_S),
+                                (b'/m/d.flac', 900), (b'/m/e.flac', 1500))})
     probe = Probe(fw, {})
     call(fw, 'long_songs')
     page = ui.top()
-    assert ui.name[page] == 'longsongs_page' and ui.rows(page) == [('B', '20:00'), ('A', f'X {DOT} 11:40')]
+    assert ui.name[page] == 'longsongs_page'
+    assert ui.rows(page) == [('E', '25:00'), ('B', '20:00'), ('D', '15:00'), ('A', f'X {DOT} 11:40')]
     assert not probe.threads  # every length known
     ui.click(page, 1)
-    assert ui.played == [([b, a], 1, LIBRARY)]
+    assert ui.played == [([e, b, d, a], 1, LIBRARY)]
+
+
+@pytest.mark.parametrize('use', ['shuffle songs', 'long songs', 'most played', 'era play all'])
+def test_a_row_used_again_keeps_no_more_lists(fw, ui, song, clock_text, use):
+    """Shuffle Songs, Long Songs, Most Played and Era's Play All each make lists of their own, up to a copy of the whole
+    library, which they destroy: used four times, the lists held are as many as after the first use."""
+    a = song(b'/m/a.flac', b'A')
+    if use == 'shuffle songs':
+        Library(fw, ui, [a, song(b'/m/b.flac', b'B')])
+        call(fw, 'shuffle_menu')
+        page = ui.top()
+        once = lambda: ui.click(page, 0)  # noqa: E731
+    elif use == 'long songs':
+        Library(fw, ui, [a])
+        Files(fw, {LENGTHS: lengths((b'/m/a.flac', 700))})
+        Probe(fw, {})
+        once = lambda: (call(fw, 'long_songs'), ui.close(ui.top()))  # noqa: E731  closed with its list shown
+    elif use == 'most played':
+        Files(fw, {PLAYS_FILE: plays((b'/m/a.flac', 1))})
+        Library(fw, ui, [a])
+        once = lambda: (call(fw, 'most_played'), ui.close(ui.top()))  # noqa: E731
+    else:
+        Albums(fw, ui, song)
+        page = era_decade(fw, ui)[1]
+        once = lambda: ui.click(page, 0)  # noqa: E731
+    once()
+    held = len(ui.deques.lists)
+    for _ in range(3):
+        once()
+    assert len(ui.deques.lists) == held
 
 
 def test_long_songs_with_none_says_so(fw, ui, song):
@@ -2149,11 +2184,14 @@ def test_clear_all_asks_first_and_cancel_keeps_them(fw, ui, song):
 
 
 def test_return_on_the_question_is_cancel(fw, ui, song):
+    """Return on the question is its Cancel, and only Return: Centre leaves the question up. On the list, Return
+    leaves the page."""
     Card(fw, ui, song, TIDAL_SONGS)
     call(fw, 'tidal_downloads')
     page = ui.top()
     ui.click(page, 4)
     ui.fire('td_show')
+    assert ui.key(page, KEY_CENTER) == 0 and not ui.pending('td_show') and len(ui.rows(page)) == 3
     assert ui.key(page, KEY_RETURN) == STOP and ui.backs == 0
     ui.fire('td_show')
     assert len(ui.rows(page)) == 5
@@ -2173,11 +2211,14 @@ def test_remove_clears_every_download(fw, ui, song):
 
 
 def test_one_download_is_a_track(fw, ui, song):
-    Card(fw, ui, song, {b'/mnt/mmc/.tidal/1-HIGH A.flac': 5})
+    """One download: Clear All asks first, its question counting "1 track", and the download stays on the card while
+    it asks."""
+    card = Card(fw, ui, song, {b'/mnt/mmc/.tidal/1-HIGH A.flac': 5})
     call(fw, 'tidal_downloads')
     ui.click(ui.top(), 2)
     ui.fire('td_show')
     assert ui.rows(ui.top())[0] == ('1 track', 'Keeps settings')
+    assert list(card.files) == ['/mnt/mmc/.tidal/1-HIGH A.flac']
 
 
 def test_leaving_the_page_drops_the_question(fw, ui, lists, song):
@@ -2210,11 +2251,13 @@ def test_a_card_app_s_folder_lists_newest_first(fw, ui, song):
     assert ui.captions(ui.top()) == ['02 - Second', '03 - Third', '01 - First']
 
 
-def test_a_card_app_s_song_plays_its_folder_from_it(fw, ui, song):
+@pytest.mark.parametrize('name, row', [(b'/01 - First [11].flac', 0), (b'/03 - Third.flac', 2)])
+def test_a_card_app_s_song_plays_its_folder_from_it(fw, ui, song, name, row):
+    """A song plays its folder from it: the folder's first song and its last."""
     card = Card(fw, ui, song, APP_SONGS)
-    fw.fn('songs_open', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(APP + b'/03 - Third.flac', b'', 1)
+    fw.fn('songs_open', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(APP + name, b'', 1)
     (queue, at, cls), = ui.played
-    assert card.paths(queue) == sorted(APP_SONGS) and at == 2 and cls == LIBRARY and not ui.windows
+    assert card.paths(queue) == sorted(APP_SONGS) and at == row and cls == LIBRARY and not ui.windows
 
 
 def test_a_card_app_s_song_no_longer_there_says_so(fw, ui, song):
@@ -3152,6 +3195,19 @@ def test_a_decade_query_groups_only_the_names_dated_in_it(fw, ui):
     assert lib.execute(sent).fetchall() == rows
 
 
+def test_a_dated_song_with_no_album_is_in_no_decade(fw, ui):
+    """Era groups named albums (docs/internals.md, Era: `album` not empty): on a real songtable, dated songs whose album
+    is NULL or empty change neither the decades' counts nor a decade's albums."""
+    db, _ = era_decade(fw, ui)
+    decades = next(sql for sql in db.asked if sql.startswith('select year/10*10,count(*)'))
+    albums, lib, more = db.asked[-1], era_library(), era_library()
+    more.executemany('insert into songtable(id, fileurl, album, songer, albumsonger, year, track, cd_num) '
+                     'values (?, ?, ?, ?, ?, ?, ?, ?)', [(13, '/m/loose/1.flac', None, 'Band', '', 1993, 1, 1),
+                                                         (14, '/m/loose/2.flac', '', 'Band', '', 1994, 1, 1)])
+    for sql in (decades, albums):
+        assert more.execute(sql).fetchall() == lib.execute(sql).fetchall()
+
+
 def test_the_years_tab_lists_each_year_newest_first_and_a_year_opens_its_albums(fw, ui):
     """Next opens Years: its query run on a real songtable counts albums per year as the decades do, newest first; a
     year's row opens that year's albums."""
@@ -3178,6 +3234,42 @@ def test_the_years_tab_lists_each_year_newest_first_and_a_year_opens_its_albums(
     assert ui.rows(era) == [('90s', '3 albums')]
     fw.fn('store_tabs_key', C.c_int, C.c_void_p, C.c_uint)(era, O['KEY_FWD_BTN'])
     assert len(ui.rows(era)) == 7 and len(db.asked) == asked  # the years are read once a page
+
+
+def test_era_opened_again_lists_each_decade_once_and_reads_its_years_again(fw, ui):
+    """Decades are read at the page's open, Years at their first open on the page (docs/internals.md, Era): Era closed
+    and opened again lists its one decade once, and its Years tab shows the years the library holds now."""
+    db = EraDb(fw, decades=[(b'1990', b'3')])
+    years, run = [(b'1995', b'2'), (b'1991', b'1')], db.run
+
+    def exec_(d, sql, *a):
+        if b'select year,count(*)' in C.string_at(sql):
+            decades, db.decades = db.decades, years
+            try:
+                return run(d, sql, *a)
+            finally:
+                db.decades = decades
+        return run(d, sql, *a)
+    fw.mock('sqlite3_exec', exec_)
+    tab = fw.fn('store_tabs_key', C.c_int, C.c_void_p, C.c_uint)
+    call(fw, 'era_menu')
+    assert tab(ui.top(), O['KEY_FWD_BTN']) == 1 and ui.rows(ui.top()) == [('1995', '2 albums'), ('1991', '1 album')]
+    ui.close(ui.top())
+    years = [(b'1999', b'1')]
+    call(fw, 'era_menu')
+    era = ui.top()
+    assert ui.rows(era) == [('90s', '3 albums')]
+    assert tab(era, O['KEY_FWD_BTN']) == 1 and ui.rows(era) == [('1999', '1 album')]
+
+
+def test_a_failing_years_query_says_era_unavailable_and_stays_on_decades(fw, ui):
+    """A failing Years query toasts "Era unavailable" and stays on Decades (docs/internals.md, Era)."""
+    db = EraDb(fw, decades=[(b'1990', b'3')])
+    call(fw, 'era_menu')
+    era, run = ui.top(), db.run
+    fw.mock('sqlite3_exec', lambda d, sql, *a: 1 if b'select year,count(*)' in C.string_at(sql) else run(d, sql, *a))
+    fw.fn('store_tabs_key', C.c_int, C.c_void_p, C.c_uint)(era, O['KEY_FWD_BTN'])
+    assert ui.toasts == ['Era unavailable'] and ui.rows(era) == [('90s', '3 albums')]
 
 
 def test_a_decade_s_albums_stop_at_its_count(fw, ui):
@@ -3299,6 +3391,7 @@ def test_shuffle_plays_the_decade_s_songs_shuffled(fw, ui, song, mcl):
     ui.click(page, 1)
     (queue, at, cls), = ui.played
     assert queue == songs[1:] and cls == LIBRARY and library.asked == []  # the library itself is never read
+    assert [c[1][:2] for c in fw.calls('config_playmode')] == [(2, 1)]  # Shuffle Songs: stock's Shuffle mode saved
 
 
 def test_shuffle_s_query_groups_only_the_names_dated_in_the_decade(fw, ui):
