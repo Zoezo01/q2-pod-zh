@@ -327,9 +327,9 @@ def named(p, i):
     return None if i == -1 else p.paths()[i] if 0 <= i < len(p.paths()) else i
 
 
-@pytest.mark.parametrize('last, at, kept', [(3, 0, D), (3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3)],
+@pytest.mark.parametrize('last, at, kept', [(3, 0, D), (3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3), (-1, 0, None)],
                          ids=['before the song playing', 'between', 'the last pick', 'the last pick, the last row',
-                              'after it'])
+                              'after it', 'no last pick'])
 def test_a_remove_keeps_stocks_last_pick_on_its_song(fw, mcl, records, last, at, kept):
     """Two playing, stock's last pick (what its Shuffle's Previous plays) at last: a row out moves it down past the
     row, so it still names its song; the last pick taken out is none (-1)."""
@@ -339,18 +339,19 @@ def test_a_remove_keeps_stocks_last_pick_on_its_song(fw, mcl, records, last, at,
     assert named(p, mcl.pos) == B and named(p, mcl.lastpos) == kept
 
 
-@pytest.mark.parametrize('left, at, back', [(3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3)],
-                         ids=['before the one previous left', 'the one previous left',
+@pytest.mark.parametrize('left, at, back', [(3, 0, D), (3, 2, D), (2, 2, None), (3, 3, None), (2, 3, C3)],
+                         ids=['before the song playing', 'before the one previous left', 'the one previous left',
                               'the one previous left, the last row', 'after it'])
-def test_a_remove_after_the_song_playing_keeps_next_going_back_to_the_one_previous_left(fw, mcl, records, left, at, back):
-    """Stock Shuffle's Previous from left to Two: Next goes back to left's song (playback_back) whichever row after
-    Two leaves the queue; with that song itself gone, Next draws as stock's does (-1)."""
+def test_a_remove_keeps_playback_back_on_the_one_previous_left(fw, mcl, records, left, at, back):
+    """Stock Shuffle's Previous from left to Two: playback_back names left's song whichever row leaves the queue,
+    before Two or after it."""
     p = Player(fw, mcl, records, paths=(A, B, C3, D), pos=left)
     mcl.mode = 2
     fw.mock('stock_prev_trampoline', lambda *_: setattr(mcl, 'pos', 1))
     fw.fn('ringnav_prev', C.c_int)()
+    assert fw.var('playback__back_to', C.c_int).value == left + 1
     assert p.ask(b'x\nremove %d\n' % at) == b'x ok\n'
-    assert named(p, fw.fn('playback_back', C.c_int)()) == back
+    assert named(p, mcl.pos) == B and named(p, fw.fn('playback_back', C.c_int)()) == back
 
 
 def test_load_plays_the_list_from_its_index(fw, player):

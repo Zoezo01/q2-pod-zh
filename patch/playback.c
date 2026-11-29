@@ -1357,7 +1357,10 @@ int playback_queue_remove(unsigned at) {
         if ((unsigned)x != at) *(int *)deque_at(pool, k++) = (unsigned)x > at ? x - 1 : x;
     }
     for (; n > k; --n) deque_pop_back(pool);
-    if (pos > at && pos < size) M(MCL_POS) = (int)pos - 1;
+    if (pos > at && pos < size) {
+        M(MCL_POS) = (int)pos - 1;
+        if (back_at == (int)pos) back_at--;
+    }
     if (M(MCL_LASTPOS) != -1 && (unsigned)M(MCL_LASTPOS) >= at)
         M(MCL_LASTPOS) = (unsigned)M(MCL_LASTPOS) == at ? -1 : M(MCL_LASTPOS) - 1;
     if (back_to && (unsigned)back_to - 1 >= at)
