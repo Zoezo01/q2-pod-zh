@@ -146,6 +146,24 @@ def test_a_duplicate_key_takes_the_line_for_stocks_english(fw, lang):
     assert lang.stock('msg_delfile') == 'Datei löschen?'
 
 
+ROWS = (('Saved', 'Saved', 'Gespeichert'), ('local_genre', 'Genres', 'Genres DE'), ('OK', 'OK', 'Ja'))  # each a line
+LF = lines(*ROWS)
+LINE_ENDS = {'lf': LF, 'crlf': LF.replace(b'\n', b'\r\n'), 'no final newline': LF[:-1],
+             'crlf, no final newline': LF.replace(b'\n', b'\r\n')[:-2], 'a blank first line': b'\n' + LF,
+             'no name line, no final newline': LF.split(b'\n', 1)[1][:-1]}
+
+
+@pytest.mark.parametrize('table', LINE_ENDS.values(), ids=list(LINE_ENDS))
+def test_a_tables_line_ends_change_none_of_its_texts(fw, lang, table):
+    """A table saved on Windows (CRLF), without a newline at its end, after a blank line or without its name line holds
+    the same rows to tools/langpack.py's reader, so the Q2 shows the same texts."""
+    assert langpack.read_lines(table.decode()) == langpack.read_lines(LF.decode())  # one table, six spellings
+    Config(fw, LANG='de')
+    lang.en['local_genre'] = 'Genres'
+    lang.files[COPY] = table
+    assert lang.tr('Saved') == 'Gespeichert' and lang.stock('local_genre') == 'Genres DE' and lang.tr('OK') == 'Ja'
+
+
 CONVERSIONS = [
     ('%d of %d', '%d von %d'), ('%s', '%d'), ('%d', ''), ('', '%d'), ('%5.1f dB', '%5.1f dB'), ('%5.1f dB', '%.1f dB'),
     ('100%%', '100 %%'), ('%lu', '%lu'), ('%', '%'), ('%s %d', '%d %s'), ('音量 50%（最大）', '50%'), ('%02x', '%02x'),
@@ -153,7 +171,8 @@ CONVERSIONS = [
     ('%d%%', '%d% Stufe'), ('%d', '%d %1$s'), ('', "%'d"), ('%1$s', '%1$s'), ('%d', '%Id'), ('%.d', '%.d'),
     ('%d', '%Zd'), ('%s', '%S'), ('%m', '%m'), ('%m', ''), ('%5%%d', '%d'), ('%5%%d', '%5%%d'), ('%*1$d', '%*d'),
     ('%d', '%٣d %d'), ('%d', '%1٣$d %d'), ('%d', '%.３d %d'), ('%*音', '%*香'), ('%1$音', '%1$香'), ('%*ä', '%*å'),
-    ('50%', '%50'), ('50', '50%'), ('', '%5'), ('%d', '%d%'), ('音量 50%（最大）', '50%'), ('', '%99999999999d')]
+    ('50%', '%50'), ('50', '50%'), ('', '%5'), ('%d', '%d%'), ('音量 50%（最大）', '50%'), ('', '%99999999999d'),
+    ('%lld', ''), ('%d 50%', '%d %5'), ('%0$d', ''), ('%01$d', '')]
 
 
 @pytest.mark.parametrize('a, b', CONVERSIONS)
@@ -295,17 +314,35 @@ def test_remove_takes_the_copy(fw, lang):
 
 
 def test_sync_copies_a_changed_table(fw, lang):
+    """A changed table on the card is copied whole, no .new left; the texts the run has read stay the copy's of the
+    start (docs/internals.md: kept for the run, a pack's update shows from the next start); a card without the table
+    leaves the copy."""
     sync = fw.fn('language_sync', None)
     Config(fw, LANG='de')
     new = lines(('a', 'a', 'neu'))
     lang.pack('langs', {'de': new, 'fr': lines(name='Français')})
     lang.files[COPY] = lines(('a', 'a', 'alt'))
+    assert lang.tr('a') == 'alt' and lang.stock('a') == 'alt'
     sync()
     assert lang.files[COPY] == new and COPY + '.new' not in lang.files
+    assert lang.tr('a') == 'alt' and lang.stock('a') == 'alt'
     del lang.files['/mnt/mmc/.langs/lang/de.tsv']
     lang.dirs['/mnt/mmc/.langs/lang'].remove('de.tsv')
     sync()
     assert lang.files[COPY] == new  # a card without it: the copy is the Q2's
+
+
+def test_sync_takes_the_table_from_the_first_app_that_has_it(fw, lang):
+    """Two packs hold the table in use: the sync copies the first app's in the card's order (language.c: the first
+    lang folder's), passing over an app before it without the table."""
+    Config(fw, LANG='de')
+    first = lines(('a', 'a', 'neu'))
+    lang.pack('fonts', {})
+    lang.pack('langs', {'de': first})
+    lang.pack('more', {'de': lines(('a', 'a', 'andere'))})
+    lang.files[COPY] = lines(('a', 'a', 'alt'))
+    fw.fn('language_sync', None)()
+    assert lang.files[COPY] == first
 
 
 def test_sync_leaves_english(fw, lang):
@@ -313,6 +350,28 @@ def test_sync_leaves_english(fw, lang):
     lang.pack('langs', {'de': lines()})
     fw.fn('language_sync', None)()
     assert COPY not in lang.files
+
+
+def test_sync_writes_the_flash_only_for_a_change_and_only_whole(fw, lang):
+    """language_sync runs at every card mount: a pack whose table and font the flash already holds writes nothing; a
+    changed table whose write the flash doesn't confirm (fsync fails) leaves the old copy and no .new; once the write
+    goes through, the update is in place."""
+    Config(fw, LANG='de')
+    table = lines(('a', 'a', 'neu'))
+    lang.pack('langs', {'de': table})
+    lang.files['/mnt/mmc/.langs/lang/font.ttf'] = sfnt()
+    lang.dirs['/mnt/mmc/.langs/lang'].append('font.ttf')
+    lang.files[COPY], lang.files['/mnt/data/q2-font.ttf'] = table, sfnt()
+    sync = fw.fn('language_sync', None)
+    sync()
+    assert not fw.calls('fw_rename')  # the same bytes: nothing written, boot after boot
+    old = lang.files[COPY] = lines(('a', 'a', 'alt'))
+    fw.mock('fw_fsync', lambda *_: -1)
+    sync()
+    assert lang.files[COPY] == old and COPY + '.new' not in lang.files
+    fw.mock('fw_fsync', lambda *_: 0)
+    sync()
+    assert lang.files[COPY] == table
 
 
 @pytest.fixture
@@ -770,16 +829,20 @@ def test_a_chinese_packs_keyboard_starts_in_pinyin_and_its_case_key_leads_there(
     kb = Keyboard(fw)
     assert kb.open() == ([(kb.W['panel'], 'chinese')], [(C.addressof(kb.im), 'zh_cn')])  # stock's own key's two calls
     assert kb.renamed == {kb.W['page:lower']: 'page:chinese'} and kb.text == {kb.W['page:lower']: '中'}
+    assert fw.fn('language_zh', C.c_int)() == 1
 
 
-@pytest.mark.parametrize('code, copy', [('', None), ('de', COPY), ('zh_CN', None)])
+@pytest.mark.parametrize('code, copy', [('', None), ('de', COPY), ('th', '/mnt/data/q2-lang-th.tsv'),
+                                        ('zu', '/mnt/data/q2-lang-zu.tsv'), ('zh_CN', None)])
 def test_any_other_keyboard_stays_letters(fw, lang, code, copy):
-    """No pack, a German one, or a Chinese LANG whose copy is gone (English): nothing called, nothing renamed."""
+    """No pack, a German, Thai or Zulu one, or a Chinese LANG whose copy is gone (English): nothing called, nothing
+    renamed, and the language is not Chinese (language_zh)."""
     if copy:
         lang.files[copy] = lines(('OK', 'OK', 'OK DE'))
     Config(fw, LANG=code)
     kb = Keyboard(fw)
     assert kb.open() == ([], []) and not kb.renamed and not kb.text
+    assert fw.fn('language_zh', C.c_int)() == 0
 
 
 @pytest.mark.parametrize('kind, window', [(7, b'kbwifipass_dialog'), (7, b'searchbox_dialog'), (6, b'search_dialog'),
