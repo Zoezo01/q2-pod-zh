@@ -3205,7 +3205,8 @@ static const struct {
              { &lock_rows[1], "LOCKGROUND" },
              { &lock_rows[2], "LOCKSLIDER" },
              { &lock_rows[3], "LOCKRETURN" },
-             { &lock_rows[4], "LOCKWHEEL" } };
+             { &lock_rows[4], "LOCKWHEEL" },
+             { &sr_setting, "SAMPLERATE" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* a row's choices: Artist albums and the lock screen's Background three, Standby limit four,
  * every other row two */
@@ -3299,6 +3300,7 @@ static void pod_text(int i) {
         { N_("Classic Slider") },
         { N_("Return Unlocks") },
         { N_("Wheel Unlocks") },
+        { N_("Show Sample Rate") },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
@@ -3373,6 +3375,7 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
         if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
+        if (i == POD_SAMPLERATE) bar_repaint(0);
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
         if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(st.pod_label[i]));
@@ -3909,6 +3912,7 @@ int ringnav_showface(widget_t *bar) {
             widget_invalidate_force(bar, (void *)0);
         }
     }
+    if (g_backlight_status && bar_rate_stale()) widget_invalidate_force(bar, (void *)0);
     return result;
 }
 
@@ -5534,6 +5538,7 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
         bar_sync(bar);
         bar_title_sync(top);
         bar_title(bar, top);
+        if (w == bar && P(canvas, CANVAS_LCD)) bar_rate_paint(bar, canvas);
         if (st.action_view) action_row(st.action_view);
         if (np_sync(top) && np_beside()) rearm(&st.np_remain_timer, remain_due, 0); /* mid-paint */
         if (w == top) vol_paint(top, canvas);
@@ -6482,6 +6487,7 @@ int ringnav_display(widget_t *win, void *ctx) {
         const theme_t *T = theme();
         setting_row(view, SETTING_THEME);
         for (int k = 0; k < T->n_opts; ++k) setting_row(view, T->opts[k].setting);
+        pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
         widget_set_text_utf8(
             list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), tr("Hide"));
         return result;
