@@ -976,9 +976,8 @@ static int search_kept(widget_t *win) {
     void *list = P(p_deque_searchshowlist, 0);
     const char *text = (const char *)g_historical_record;
     widget_t *view = noted_rows(win);
-    int same = view != 0;
-    if (*text && (!same || strcmp(sr.text, text))) return 0;
-    if (!same) { /* no text to ask for, and rows that are no longer their query's: they go */
+    if (*text && (!view || strcmp(sr.text, text))) return 0;
+    if (!view) { /* no text to ask for, and rows that are no longer their query's: they go */
         for (unsigned i = 0; i < 4; ++i)
             if ((view = widget_lookup(win, search_views[i], 1)) && widget_count_children(view))
                 widget_destroy_children(view);

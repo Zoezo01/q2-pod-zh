@@ -800,7 +800,7 @@ int qm_hold(void) {
     int coverflow = list != 0;
     widget_t *w = surface_under(top, (void *)0, (void *)0, 0);
     /* Search's tab on show, while its rows are still its query's list; no position memory */
-    int search = w && !tk_strcmp(name, "search_dialog") ? search_rows(top, w) : 0;
+    int search = !tk_strcmp(name, "search_dialog") ? search_rows(top, w) : 0;
     if ((!coverflow && !search && kind < CTX_FOLDER) || !w || !load(&g_menu, w, 1) ||
         (g_menu.ctx < 0 && !search) || g_menu.kind == 3)
         return 0;
@@ -817,10 +817,10 @@ int qm_hold(void) {
                             key, 0);
     }
     if (!coverflow) list = search ? P(p_deque_searchshowlist, 0) : P(p_deque_showlist, 0);
-    if (!list) return 0;
     /* Search's rows are its list's (search_rows), past the wheel's MAX_ENTRIES too */
-    unsigned rows = search ? deque_size(list) : (unsigned)g_menu.rows;
-    if (deque_size(list) != rows || (unsigned)g_menu.id[cur] >= rows) return 0;
+    if (!list || (!search && deque_size(list) != (unsigned)g_menu.rows) ||
+        (unsigned)g_menu.id[cur] >= deque_size(list))
+        return 0;
     void *r = deque_at(list, g_menu.id[cur]);
     /* Search's tabs, 0xff15 on: Songs, Albums, Artists, Genres. Songs as Local Songs', not
      * stock's 0xff15, which Go to Album leaves out as an album's own list. */
@@ -844,7 +844,7 @@ int qm_hold(void) {
     if (!qm.qm_kind || !(qm.qm_timer = timer_add(qm_open, (void *)0, 0))) return 0;
     qm.qm_cls = cls;
     st.qm_idx = (unsigned)g_menu.id[cur];
-    st.qm_rows = rows;
+    st.qm_rows = deque_size(list);
     qm.qm_search = search != 0;
     qm.qm_hash = rec_hash(r);
     qm.qm_browse = browse_hash();
