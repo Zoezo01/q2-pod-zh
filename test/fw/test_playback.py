@@ -2485,10 +2485,10 @@ def test_a_song_off_the_library_comes_from_its_folder(saved):
     saved.save()
     pos = saved.mcl.pos
     saved.deques[saved.library][:] = rows[:8]
-    folder = saved.deques.new(rows)
-    saved.fw.mock('toolsLoadDirectory', lambda path, *_: saved.fill(folder))
+    folder, asked = saved.deques.new(rows), []
+    saved.fw.mock('toolsLoadDirectory', lambda path, *_: asked.append(C.string_at(path)) or saved.fill(folder))
     assert restore(saved) == pos
-    assert rows[8] in saved.deques[saved.handle]
+    assert rows[8] in saved.deques[saved.handle] and asked == [b'/m/C']  # /m/C/08.flac's folder
 
 
 def snapshot_words(saved):
@@ -2547,6 +2547,103 @@ def test_a_cursor_off_the_current_track_is_refused(saved):
     struct.pack_into('<I', data, 10 * 4, (cursor + 1) % 9)
     saved.disk.files[QUEUE_FILE] = sealed(data)
     assert restore(saved) == -7
+
+
+# One rule broken in a snapshot right in every other way, its size, counts and checksum agreeing with what it holds:
+# a field changed alone above is refused by whichever rule meets it first, as often the size's as its own.
+
+def identity(path, start=0, end=0):
+    """A song as the snapshot holds it: its path's size with the NUL, its CUE times, the path."""
+    return struct.pack('<3I', len(path) + 1, start, end) + path + b'\0'
+
+
+def packed(h, songs=None, tail=b''):
+    """snapshot()'s inverse, sealed: h's lists, and songs (h's own unless given, each an identity) then tail."""
+    words = h['order'] + h['cycle'] + h['seen'] + h['history'] + h['pending']
+    body = struct.pack(f'<{len(words)}I', *words) + b''.join(songs or [identity(*s) for s in h['songs']]) + tail
+    head = [h[k] for k in 'magic version size checksum n pos elapsed shuffle repeat folder cursor hn npend type'.split()]
+    head[2], head[11], head[12] = 56 + len(body), len(h['history']), len(h['pending'])
+    return sealed(struct.pack(HEADER, *head) + body)
+
+
+def whole(saved):
+    """A saved snapshot's fields, which packed() makes the same file of."""
+    data = bytes(snapshot_words(saved))
+    h = snapshot(data)
+    assert packed(h) == data
+    return h
+
+
+@pytest.mark.parametrize('held, most', [('history', 4096), ('pending', 64)])
+def test_a_list_as_long_as_a_save_writes_restores_and_one_longer_is_refused(saved, held, most):
+    h = whole(saved)
+    h[held] = [k % 9 for k in range(most)]
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == h['pos']
+    h[held].append(0)
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == -7
+
+
+@pytest.mark.parametrize('mode, last', [('shuffle', 4), ('repeat', 5), ('folder', 1)])
+def test_the_last_of_each_mode_a_save_writes_restores(saved, mode, last):
+    h = whole(saved)
+    h[mode] = last
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == h['pos'] and getattr(saved.s, mode) == last
+
+
+@pytest.mark.parametrize('broken', ['a path too long', 'a NUL inside the path', 'a CUE start out of range',
+                                    'a CUE end out of range', 'a byte after the last song'])
+def test_a_song_that_is_no_identity_refuses_the_whole_snapshot(saved, broken):
+    h = whole(saved)
+    path, start, end = h['songs'][3]
+    songs = [identity(*s) for s in h['songs']]
+    songs[3] = {'a path too long': identity(b'/' + b'x' * 1023, start, end),
+                'a NUL inside the path': struct.pack('<3I', len(path) + 1, start, end) + path[:4] + b'\0' + path[5:] + b'\0',
+                'a CUE start out of range': identity(path, 0x80000000, end),
+                'a CUE end out of range': identity(path, start, 0x80000000)}.get(broken, songs[3])
+    saved.disk.files[QUEUE_FILE] = packed(h, songs, b'\0' if broken == 'a byte after the last song' else b'')
+    assert restore(saved) == -7
+
+
+def test_a_path_of_the_longest_size_is_no_reason_to_refuse(saved):
+    h = whole(saved)
+    songs = [identity(*s) for s in h['songs']]
+    songs[3] = identity(b'/' + b'x' * 1022)  # 1024 with its NUL; no such file's song is in the library, so it is dropped
+    saved.disk.files[QUEUE_FILE] = packed(h, songs)
+    assert restore(saved) >= 0 and len(saved.deques[saved.handle]) == 8
+
+
+@pytest.mark.parametrize('other', ['another snapshot', 'an elapsed out of range'])
+def test_a_checkpoint_with_its_own_sum_right_is_still_ignored_when_it_is(saved, other):
+    """A cut between the two files' writes leaves the snapshot before's checkpoint beside the new snapshot, its own
+    checksum right: it names another snapshot, so the snapshot's own second stands."""
+    full_queue(saved)
+    saved.sec, saved.s.dirty = 10, 1
+    saved.save()
+    before = saved.disk.files[CHECKPOINT]
+    assert saved.set(1, REPEAT_GROUP) == 1  # another snapshot of the same track
+    saved.sec, saved.s.dirty = 61, 1
+    saved.save()
+    now = struct.unpack('<4I', saved.disk.files[CHECKPOINT])
+    assert struct.unpack('<4I', before)[1] != now[1] and struct.unpack('<4I', before)[2] == now[2]
+    past = struct.pack('<3I', now[1], now[2], 0x80000000)
+    saved.disk.files[CHECKPOINT] = before if other == 'another snapshot' else struct.pack('<I', fnv1a(past)) + past
+    restore(saved)
+    assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 61
+
+
+def test_a_lost_current_track_with_none_left_after_it_starts_the_queue_s_first(saved):
+    full_queue(saved)
+    saved.sec, saved.s.dirty = 44, 1
+    saved.save()
+    order, cursor = saved.order(), saved.s.cursor
+    lost = order[cursor:]  # the current track and every one after it in the order
+    assert 0 < cursor and len(lost) < 9
+    saved.fw.mock('fw_access', lambda path, *_: any(b'/%02d.' % i in C.string_at(path) for i in lost))
+    assert restore(saved) == 0 and len(saved.deques[saved.handle]) == cursor
+    assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 0
 
 
 def version2(data):
