@@ -1347,6 +1347,72 @@ def test_a_group_skip_back_at_a_rounds_start_leaves_no_album_behind(fw, player):
         assert player.album(player.run(1)[0]) == player.album(landed)
 
 
+# Next Album where the hold menu offers it: Shuffle Albums, and Albums and Songs (docs/manual/guide.html).
+def next_album_rows(player):
+    """Album A at queue rows 0, 4 and 9, the first and the last, its last song first; B, C and D between."""
+    a = album_songs(player, b'A', (1, 2, 3))
+    return [a[2], *album_songs(player, b'B', (1, 2, 3)), a[0], *album_songs(player, b'C', (1, 2)),
+            *album_songs(player, b'D', (1, 2)), a[1]]
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+@pytest.mark.parametrize('seed', SEEDS)
+@pytest.mark.parametrize('then', ['play on', 'add to queue', 'repeat all'])
+def test_next_album_under_the_album_shuffles_lands_on_up_next_s_next_album(fw, player, press, shuffle, seed, then):
+    """With no Play Next waiting, Next Album plays the first song Up Next lists that isn't of the album playing, and
+    is a press. The album left counts as played whole: the rest of the pass is every other song not yet heard, as Up
+    Next then lists it, also after an Add to Queue redraws the order. Under Repeat All it is this pass's next album."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    player.load(next_album_rows(player), 4)  # A's first song playing
+    player.mcl.type = LIBRARY
+    player.rng(seed)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_ALL if then == 'repeat all' else ONE_PASS) == 1
+    album = {0, 4, 9}
+    want = next(i for i in player.up_next() if i not in album)
+    assert skip(1) == 1 and player.mcl.pos == want and press.value == 5001
+    if then == 'add to queue':
+        queue_insert(fw, player, album_songs(player, b'Z', (1,)), 0)
+    rest = set(range(len(player.deques[player.handle]))) - album - {want}
+    ahead = player.up_next()
+    promised = ahead[:len(rest)]
+    assert set(promised) == rest and (then == 'repeat all' or ahead == promised) and player.run(len(rest)) == promised
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+@pytest.mark.parametrize('repeat', [ONE_PASS, REPEAT_SONG, REPEAT_ALL])
+def test_next_album_at_a_pass_s_last_album(fw, player, shuffle, repeat):
+    """Under Play All there is no album after the last, so nothing moves. Under Repeat All it is Up Next's first song
+    of another album, in the next pass, whose album then plays on. Under Repeat Song it goes round too (the code's
+    s.repeat >= 3, as Next does) to another album, which Next stays in. Some draws start the next pass with the album
+    playing, which the skip has to pass over."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    rows = player.load(player.albums(2, 2, 2))
+    start, wrapped = next(i for i in range(6) if player.track(i) == 1), 0
+    for seed in range(1, 31):  # about a third of the draws start the next pass with the album playing
+        player.clear(), player.load(rows, start), player.rng(seed)
+        assert player.set(0, shuffle) == 1 and player.set(1, repeat) == 1 and skip(1) == skip(1) == 1
+        album, ahead = player.album(player.mcl.pos), player.up_next()
+        state = (player.mcl.pos, player.order(), player.seen(), player.history())
+        if repeat == ONE_PASS:
+            assert skip(1) == 0 and (player.mcl.pos, player.order(), player.seen(), player.history()) == state
+            continue
+        wrapped += player.album(player.cycle()[0]) == album
+        assert skip(1) == 1 and player.album(player.mcl.pos) != album
+        assert repeat != REPEAT_ALL or player.mcl.pos == next(i for i in ahead if player.album(i) != album)
+        landed = player.album(player.mcl.pos)
+        assert player.next(0) >= 0 and player.album(player.mcl.pos) == landed
+    assert repeat == ONE_PASS or wrapped
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+def test_next_and_previous_album_in_a_one_album_queue_move_nothing(fw, player, shuffle):
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    player.load(player.albums(3), 0)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_ALL) == 1
+    state = (player.mcl.pos, player.order(), player.seen(), player.history())
+    assert skip(1) == skip(0) == 0 and (player.mcl.pos, player.order(), player.seen(), player.history()) == state
+
+
 # A load.
 def names(rng, seeds, count=2000):
     """Random names without a NUL, and the seeds cut short and bitten."""
