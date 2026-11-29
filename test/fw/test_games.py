@@ -35,8 +35,6 @@ def test_hash_bytes_hostile_sweep(fw):
         assert g.hash_bytes(SEED, p, len(data)) == fnv1a(data)
 
 
-
-
 class Page:
     """The Games chooser open on stubs: a timer list and the card."""
     def __init__(self, fw, files=None):
@@ -246,7 +244,6 @@ def test_return_in_the_chooser_goes_back_to_the_library_from_the_next_pass(fw):
     assert fw.calls('navigator_back')
 
 
-
 def themed(fw, theme, **keys):
     """The settings a pop-up's colours are read from, set before they are asked for."""
     Config(fw, THEME=theme, **keys)
@@ -259,9 +256,8 @@ def popup_env(fw):
     return out.value.decode()
 
 
-# What popup_env writes for each theme and Light Mode (accent 0, or Cobalt under Modern), as the built-in games'
-# pop-ups were drawn beside it. popup_env's code is unchanged since, so a change here is a change to every card
-# game's menus.
+# What popup_env writes for each theme and Light Mode (accent 0, or Cobalt under Modern). popup_env's code is
+# unchanged since, so a change here is a change to every card game's menus.
 POPUP = {
     (MINIMAL, b'0', b'0'): 'minimal 000000 4a4a4a ffffff 8c8c8c ffffff ffffff',
     (CLASSIC, b'0', b'0'): 'classic 000000 333333 ffffff ffffff 0081de ffffff 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 1c1c1c 08a6e7 06a3e5 04a1e3 039fe1 019ce0 009ade 0098de 0095de 0093de 0090de 008ede 008bde 0089de 0087de 0085de 0083de 0081de 007fde 007cdd 007adc 0078db 0075da 0073d9 0070d7 006ed6 006cd6 006bd6 0069d6 0068d6 0067d6 0066d6 004184',

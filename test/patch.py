@@ -12659,7 +12659,7 @@ for config,on in (({},0),({'EQOUTPUT':'1'},1)):
     assert m.forgets==on and m.call(address=payload_syms['pod_value'],args=(POD['POD_EQ_OUTPUT'],0,0,0),gap=0)==1-on,config
 passed()
 
-# Light Mode's inverse flip (games.c's card faces) follows the scheme's paper and ink, clamped as tools/theme.py's;
+# Light Mode's inverse flip (Cover Flow's panel ink in coverflow.c, the pop-up band in games.c's popup_env) follows the scheme's paper and ink, clamped as tools/theme.py's;
 # Classic's flip returns a face's grey exactly; dark: v itself.
 for own,v,want in ((False,0x40,(0xf4-0x40)*255//(0xf4-0x16)),(False,0x10,255),(False,0xf8,0),(True,0x40,0xbf),(True,0,0xff),(True,0xff,0)):
     um=Machine(); um.config.update(THEME='0',LIGHT='1')
