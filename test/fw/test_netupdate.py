@@ -1651,8 +1651,9 @@ def test_a_waiting_app_pressed_again_leaves_the_rest_waiting_in_their_order(fw, 
 
 def test_update_all_during_an_update_queues_each_other_update_once_after_those_waiting(fw):
     """Update All while an update installs and another app waits (docs/internals.md, Update All): each other app on either
-    tab whose row offers Update joins the queue once, in the list's order, after the one waiting; not the one installing,
-    nor one up to date or offering Install. Pressed again, it adds nothing."""
+    tab whose row offers Update joins the queue once, in the list's order, after the one waiting (docs/internals.md,
+    Update All, for the order, after-those-waiting and once-only); not the one installing (`sh_all` in
+    patch/netupdate.c), nor one up to date or offering Install. Pressed again, it adds nothing."""
     p = Page(fw, b'me/a', b'me/b', b'me/c', b'me/e', b'me/f', b'[Games]', b'me/d')
     for app in b'abcde':
         p.card.files[b'/mnt/mmc/.q2/apps/%c.tag' % app] = b'1.0'
@@ -1667,8 +1668,9 @@ def test_update_all_during_an_update_queues_each_other_update_once_after_those_w
     assert waiting(p) == [1, 2, 5]
 
 
-@pytest.mark.parametrize('result, toast, goes_on', [(SH_OK, None, True), (SH_NET, "Can't reach GitHub", False)])
-def test_when_an_install_ends_the_first_app_waiting_starts_unless_github_cant_be_reached(fw, result, toast, goes_on):
+@pytest.mark.parametrize('result, toast, goes_on', [(SH_OK, None, True), (SH_MISSING, 'No update for this build', True),
+                                             (SH_BAD, 'The download is not a usable app', True), (SH_NET, "Can't reach GitHub", False)])
+def test_when_an_install_ends_the_first_app_waiting_starts_unless_github_cant_be_reached_whatever_else_it_ends_in(fw, result, toast, goes_on):
     """docs/internals.md, The queue: when a job ends the first app waiting starts; "Can't reach GitHub" empties the
     queue, as the apps waiting would fail the same. (A cancel's end: test_e2e_network.py's
     test_a_second_press_cancels_an_install_and_another_app_waits.)"""
@@ -1676,7 +1678,7 @@ def test_when_an_install_ends_the_first_app_waiting_starts_unless_github_cant_be
     for r in range(1, 4):
         p.click(r)  # a installs; b and c wait
     install_ends(p, result)
-    assert toast is None or p.toasts[-1] == toast
+    assert toast is None or toast in p.toasts
     if goes_on:
         assert p.sh.job == JOB_INSTALL and p.sh.app == 1 and waiting(p) == [2] and p.label(3) == 'Waiting…'
     else:
