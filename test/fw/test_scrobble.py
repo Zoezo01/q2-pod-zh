@@ -690,8 +690,8 @@ class Link:
         self.fw, self.ini, self.write = fw, dict(ini), write
         self.writes, self.text, self.toasts, self.threads = [], {}, [], []
         self.fm = fw.var('lastfm_link__fm', Fm)
-        state = {**dict(page=77, code=78, status=79, button=80, finished=1, api=b'key', secret=b'sec', token=b'tok',
-                        session=b'new'), **fields}
+        state = {**dict(page=77, code=78, status=79, button=80, running=1, finished=1, api=b'key', secret=b'sec',
+                        token=b'tok', session=b'new'), **fields}
         for name, value in state.items():
             setattr(self.fm, name, value)
         config(fw, self.ini)
@@ -741,13 +741,14 @@ def test_a_session_key_is_saved_and_uploads_start_only_when_it_reads_back(fw, in
     saved once it reads back; then the page leaves and Upload Scrobbles starts. Each refusal differs from the first
     row by that one condition."""
     link = Link(fw, {**PAIR, **ini}, write=write, usb=usb, previous=previous)
-    assert link.poll() == 0 and link.writes == writes
+    assert link.poll() == 0 and link.writes == writes and link.fm.running == 0
     if linked:
         assert link.linked() and link.ini[('LASTFM', 'SESSION_KEY')] == 'new'
     else:
         assert link.shown() == REFUSED and not fw.calls('navigator_back') and not link.toasts and not link.threads
         if write != 'cut':
             assert link.ini.get(('LASTFM', 'SESSION_KEY')) == ini.get(('LASTFM', 'SESSION_KEY'))
+    assert len(fw.calls('fw_pthread_join')) == 1
 
 
 def test_retry_after_a_failed_save_saves_the_same_key_without_asking_last_fm_again(fw):
@@ -768,7 +769,7 @@ def test_retry_after_a_failed_save_saves_the_same_key_without_asking_last_fm_aga
 def test_a_refused_reply_says_what_to_do_next_and_keeps_the_code_only_while_it_can_still_be_approved(
         fw, token, error, said, kept):
     link = Link(fw, PAIR, token=token, error=error, session=b'')
-    assert link.poll() == 0 and link.shown() == said and link.fm.token == kept
+    assert link.poll() == 0 and link.shown() == said and link.fm.token == kept and link.fm.running == 0
     assert not link.writes and not fw.calls('navigator_back') and not link.threads
 
 
@@ -798,11 +799,25 @@ def test_leaving_the_page_drops_its_reply_and_its_code(fw, running):
 
 @pytest.mark.parametrize('key, valid', [
     (b'a' * 63, 1), (b'a' * 64, 0), (b'', 0), (None, 0),  # whole in the page's 64-byte token and key, NUL and all
-    (b'Az09-_', 1),
+    (b'AZaz09-_', 1),
     *((b'ab' + c + b'cd', 0) for c in (b'&', b'=', b'?', b'#', b'%', b';', b' ', b'\n', b'"')),  # URL or INI delimiters
 ])
 def test_a_key_must_fit_whole_with_no_url_or_ini_delimiter(fw, key, valid):
     assert fw.fn('lastfm_link__valid_key', C.c_int, C.c_char_p)(key) == valid
+
+
+@pytest.mark.parametrize('ini, opened, toasts', [
+    ({**PAIR, ('LASTFM', 'SESSION_KEY'): 'old'}, 1, []),
+    ({}, 0, ['Check the Last.fm API key and secret']),
+], ids=['pair', 'no pair'])
+def test_opening_the_page_loads_the_api_pair_and_the_key_it_may_replace(fw, ini, opened, toasts):
+    link = Link(fw, ini)
+    C.memset(C.addressof(link.fm), 0, C.sizeof(Fm))
+    fw.mock('window_create', lambda *_: 77)  # page_open's page
+    fw.fn('lastfm_link', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert len(fw.calls('window_create')) == opened and link.toasts[:1] == toasts[:1]
+    if opened:
+        assert (link.fm.api, link.fm.secret, link.fm.previous) == (b'key', b'sec', b'old')
 
 
 class Json:
@@ -843,9 +858,11 @@ def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error
                                                                                       kept):
     """authorize, the page's worker, run in place: a token to show while the page has none, then the session key
     for it, each only whole and without a delimiter; Last.fm's 4, 14 and 15 for the page to act on, -1 for the rest."""
-    Net(fw, lambda url, body: (code, reply))
+    net = Net(fw, lambda url, body: (code, reply))
     Json(fw)
     fm = fw.var('lastfm_link__fm', Fm)
     fm.api, fm.secret, fm.token = b'key', b'sec', token
     fw.fn('lastfm_link__authorize', C.c_void_p, C.c_void_p)(None)
+    assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'} if token else
+                           {'api_key': 'key', 'method': 'auth.getToken'}]
     assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
