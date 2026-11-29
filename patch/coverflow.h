@@ -15,11 +15,13 @@
 #include "xiph.h"
 
 enum { ARTIST_ALBUMS = 1, RATED_ALBUMS, ALBUM_TRACKS, PLAYLISTS }; /* cf.scoped */
-/* after the albums: an artist's All albums (two or more), the rated albums' Sort; none after the
- * library's, whose Sort and Refresh are Cover Flow settings' Sort and Refresh Cover Flow
- * (coverflow_sort_step, coverflow_refresh_art), nor after the playlists */
+/* after the albums: an artist's Also Appears On… (not on those albums) and All albums (two or
+ * more), the rated albums' Sort; none after the library's, whose Sort and Refresh are Cover Flow
+ * settings' Sort and Refresh Cover Flow (coverflow_sort_step, coverflow_refresh_art), nor after
+ * the playlists */
 #define CARDS                                                                                      \
-    (cf.scoped == ARTIST_ALBUMS ? deque_size(cf.albums) > 1 : cf.scoped && cf.scoped != PLAYLISTS)
+    (cf.scoped == ARTIST_ALBUMS ? !cf.also + (deque_size(cf.albums) > 1)                           \
+                                : cf.scoped && cf.scoped != PLAYLISTS)
 #define ABS(x) ((x) < 0 ? -(x) : (x))
 
 typedef struct {
@@ -50,6 +52,7 @@ typedef struct {
      * No saved album. */
     int scoped, all_sort;
     void *all_albums, *all_stock;
+    void *also; /* the artist's own albums while albums is those it also appears on (appears) */
 } cf_page_t;
 extern cf_page_t cf;
 

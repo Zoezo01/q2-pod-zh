@@ -33,7 +33,7 @@ class Cf(C.Structure):
                 ('jobs', C.c_void_p), ('thread', C.c_ulong), ('timer', C.c_uint), ('title_timer', C.c_uint), ('titled', C.c_int),
                 ('saved_album', C.c_uint), ('albums_gen', C.c_uint),
                 *((k, C.c_int) for k in 'screen album running text_albums done total cancel scoped all_sort'.split()),
-                *((k, C.c_void_p) for k in 'all_albums all_stock'.split())]
+                *((k, C.c_void_p) for k in 'all_albums all_stock also'.split())]
 
 
 class Touch(C.Structure):
@@ -3801,15 +3801,15 @@ class Th(C.Structure):
                 ('hold_k', C.c_int), ('arch', C.c_float), ('seen_arch', C.c_float)]
 
 
-def captions(fw, theme, scoped=0, albums=(('Abbey', 'Beatles'), ('Help', 'Beatles'))):
+def captions(fw, theme, scoped=0, albums=(('Abbey', 'Beatles'), ('Help', 'Beatles')), also=0):
     t = themed(fw, theme)
     ui = Ui(fw)
     recs = [Rec(n, artist=a) for n, a in albums]
     deque_of(fw, recs)
     c = cf(fw)
-    c.albums, c.scoped, c.screen = 0x5000, scoped, COVERS
+    c.albums, c.scoped, c.screen, c.also = 0x5000, scoped, COVERS, also
     c.slide = ui.make(0, 'slide_menu')
-    for _ in range(len(recs) + (scoped != 0)):
+    for _ in range(len(recs) + (2 - bool(also) if scoped == ARTIST_ALBUMS else scoped != 0)):
         ui.make(c.slide, 'image')
     c.name, c.artist = ui.make(0, 'hscroll_label'), ui.make(0, 'hscroll_label')
     return t, ui, c, fw.fn('titles', None, C.c_uint)
@@ -3826,11 +3826,12 @@ def test_the_captions_name_the_centre_album_and_its_artist(fw):
     assert 'style:normal:font_name' not in ui[c.name].props  # Minimal's captions keep the style's face
 
 
-@pytest.mark.parametrize('scoped, card', ((ARTIST_ALBUMS, 'All albums'), (2, 'Sort: Rating')))
-def test_the_card_after_the_albums_is_named_for_what_it_does(fw, scoped, card):
-    _, ui, c, titles = captions(fw, MINIMAL, scoped)
+@pytest.mark.parametrize('scoped, also, at, card', ((ARTIST_ALBUMS, 0, 2, 'Also Appears On\u2026'), (ARTIST_ALBUMS, 0, 3, 'All albums'),
+                                                    (ARTIST_ALBUMS, 0x6000, 2, 'All albums'), (2, 0, 2, 'Sort: Rating')))
+def test_the_card_after_the_albums_is_named_for_what_it_does(fw, scoped, also, at, card):
+    _, ui, c, titles = captions(fw, MINIMAL, scoped, also=also)
     c.sort = SORT_RATING
-    titles(2)
+    titles(at)
     assert (ui[c.name].text, ui[c.artist].text) == (card, '')
 
 
