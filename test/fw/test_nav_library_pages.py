@@ -3642,8 +3642,9 @@ def test_the_editor_s_close_frees_all_but_the_held_key(fw, ui):
 
 class Playlists:
     """playlist's rows by id: (cd_num, fileurl, time, time_end), in stock's table on SQLite, which runs what ple_mutate
-    sends as sqlite3_exec does, each statement in turn to the first that fails: its statements, a failure where
-    asked, and the rows as the database has them."""
+    sends as sqlite3_exec does: its statements, a failure where asked (which refuses the batch before it runs), and
+    the rows as the database has them. It runs the host's SQLite, so a statement only the device's 3.19.3 refuses
+    isn't caught."""
     def __init__(self, fw, rows, fail=(), opens=True):
         self.fail, self.opens, self.log, self.keep = fail, opens, [], []
         self.db = sqlite3.connect(':memory:', isolation_level=None)  # the statements' own begin, commit and rollback
@@ -3674,7 +3675,7 @@ class Playlists:
             try:
                 found = self.db.execute(statement).fetchall()
             except sqlite3.Error as e:
-                return e.sqlite_errorcode
+                return e.sqlite_errorcode & 0xFF  # the primary code, as sqlite3_exec returns
             for values in found if callback else ():
                 cells = (C.c_char_p * len(values))(*[None if v is None else str(v).encode() for v in values])
                 self.keep.append(cells)
@@ -3707,6 +3708,7 @@ def test_removing_a_playlist_song_deletes_its_row(fw, song):
 @pytest.mark.parametrize('rows', [
     {201: (3, b'/m/other.flac', 0, 0), 202: (3, b'/m/b.flac', 0, 0)},  # another song there since
     {201: (3, b'/m/a.flac', 5, 0), 202: (3, b'/m/b.flac', 0, 0)},  # another CUE track of the file
+    {201: (3, b'/m/a.flac', 0, 5), 202: (3, b'/m/b.flac', 0, 0)},  # another CUE end
     {201: (4, b'/m/a.flac', 0, 0), 202: (3, b'/m/b.flac', 0, 0)},  # in another playlist
     {202: (3, b'/m/b.flac', 0, 0)},  # gone
 ])
