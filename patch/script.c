@@ -52,11 +52,15 @@ static int face_has(int face, const unsigned *c, int n) {
 }
 
 /* A language pack's font, for the characters GLYPH_FALLBACK_RANGES lists: right-to-left scripts and
- * their joining and direction controls, which no face here has (build.py checks stock's maps none).
- * language.c copies it to the Q2; it is read at the first such character drawn or measured, the
- * UI thread's. Without it they stay as before: stock's blank .notdef. */
+ * their joining and direction controls, which no face here has (build.py checks stock's maps none),
+ * and the shaped Tamil syllables; and for the shaped Devanagari ones. language.c copies it to the
+ * Q2; it is read at the first such character drawn or measured, the UI thread's. Without it they
+ * stay as before: stock's blank .notdef. */
 #define GLYPH_FONT PEQ_ROOT "/mnt/data/q2-font.ttf"
 #define GLYPH_FONT_BYTES (4u << 20)
+/* The shaped Devanagari syllables' codes (devanagari_cluster), past GLYPH_FALLBACK's 16 bits */
+#define DEVA_GLYPH 0xf0000
+#define DEVA_GLYPH_COUNT 0x4000
 static struct {
     int tried;
     font_t *font;
@@ -72,6 +76,7 @@ static struct {
  * ponytail: stops a cut or short file and everything init reads; a file made to deceive can still
  * fault at draw time, where stb follows offsets and counts inside the cmap subtables, hmtx, kern,
  * GPOS, loca and glyf. A walk of each table stb reads would lift it. */
+#define BE32(p) ((unsigned)(p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3])
 int sfnt_whole(const unsigned char *b, unsigned n) {
     static const struct {
         char tag[5];
@@ -79,7 +84,6 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
     } need[] = { { "cmap", 4 }, { "head", 54 }, { "hhea", 36 }, { "hmtx", 0 },
                  { "loca", 0 }, { "glyf", 0 },  { "maxp", 6 } };
     unsigned v, t, i, k;
-#define BE32(p) ((unsigned)(p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3])
     if (n < 12) return 0;
     v = BE32(b);
     if (v != 0x10000 && v != 0x74727565) return 0;
@@ -102,7 +106,6 @@ int sfnt_whole(const unsigned char *b, unsigned n) {
             return 0;
     }
     return 1;
-#undef BE32
 }
 
 /* 1 iff font (font_t's name heads it) is a face the build cut to a few scripts and lacks chr: a
@@ -154,24 +157,199 @@ static void mark_place(const font_t *font, unsigned chr, unsigned size, glyph_t 
     b->y = g->y;
 }
 
+static font_t *pack_font(void) {
+    if (!gf.tried) {
+        unsigned n = 0;
+        gf.tried = 1;
+        gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
+        if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
+            free(gf.bytes), gf.bytes = 0;
+            unlink(GLYPH_FONT);
+        }
+        gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
+    }
+    return gf.font;
+}
+
+/* Tamil and Devanagari lyrics (lyrics.c ly_shape): stb_truetype draws a code point a glyph and
+ * reads no GSUB or GPOS, so a language pack's font carries each syllable shaped, one glyph at a
+ * private-use code, and these give a syllable's code and how many characters it takes (*used, 1 at
+ * least); a character with no glyph is its own code. docs/internals.md#tamil-and-hindi-lyrics has
+ * the codes and the table. */
+#define BE16(p) ((unsigned)(p)[0] << 8 | (p)[1])
+
+/* 1 when the pack's font has the Tamil glyphs: its U+E7FF inks with no advance, where an older
+ * font's missing glyph advances. Asked once, as the font is read once. */
+int tamil_font_ready(void) {
+    static int ready = -1;
+    if (ready < 0) {
+        font_t *font = pack_font();
+        int (*get)(font_t *, unsigned, unsigned, void *) =
+            font ? P(font, FONT_GET_GLYPH) : (void *)0;
+        glyph_t mark = { 0 };
+        ready = get && !get(font, 0xe7ff, 32, &mark) && mark.w && mark.h && !mark.advance;
+    }
+    return ready;
+}
+
+/* A dependent vowel or the pulli after a consonant: its place in the consonant's 16 (1-12), split
+ * vowels (ொ ோ ௌ as two signs) as their single sign; 0 and *used 0 for none. */
+static unsigned tamil_suffix(const unsigned *s, unsigned n, unsigned *used) {
+    *used = 0;
+    if (!n) return 0;
+    unsigned c = s[0];
+    if (n > 1) {
+        if ((c == 0xbc6 || c == 0xbc7) && s[1] == 0xbbe) {
+            *used = 2;
+            return c == 0xbc6 ? 9 : 10;
+        }
+        if (c == 0xbc6 && s[1] == 0xbd7) {
+            *used = 2;
+            return 11;
+        }
+    }
+    *used = 1;
+    if (c >= 0xbbe && c <= 0xbc2) return c - 0xbbd;
+    if (c >= 0xbc6 && c <= 0xbc8) return c - 0xbc0;
+    if (c >= 0xbca && c <= 0xbcd) return c - 0xbc1;
+    *used = 0;
+    return 0;
+}
+
+/* A Tamil character at U+E800 + 16 * its place in the block, a consonant's vowels and pulli in the
+ * 15 after it; க்ஷ and its vowels from U+E7E0, ஸ்ரீ U+E7F0, ஶ்ரீ U+E7F1. Outside the block, s[0]. */
+unsigned tamil_cluster(const unsigned *s, unsigned n, unsigned *used) {
+    unsigned c = s[0], suffix = 0;
+    *used = 1;
+    if (c < 0xb80 || c > 0xbff) return c;
+    if (c == 0xb92 && n > 1 && s[1] == 0xbd7) c = 0xb94, *used = 2;
+    if (n >= 4 && (c == 0xbb6 || c == 0xbb8) && s[1] == 0xbcd && s[2] == 0xbb0 && s[3] == 0xbc0) {
+        *used = 4;
+        return c == 0xbb8 ? 0xe7f0 : 0xe7f1;
+    }
+    unsigned code = 0xe800 + (c - 0xb80) * 16;
+    if (c == 0xb95 && n >= 3 && s[1] == 0xbcd && s[2] == 0xbb7) code = 0xe7e0, *used = 3;
+    if (c >= 0xb95 && c <= 0xbb9) code += tamil_suffix(s + *used, n - *used, &suffix);
+    *used += suffix;
+    return code;
+}
+
+/* The pack font's q2DV table, v1, big-endian words: 1, the count, count + 1 offsets of the keys
+ * (from 0, rising, a key 1-DEVA_KEY_MAX bytes), count glyph indices (each DEVA_GLYPH + it), then
+ * the keys, sorted bytewise: each character less U+0900, ZWNJ and ZWJ 128 and 129, decomposed
+ * (NFD). */
+#define DEVA_KEY_MAX 12
+static struct {
+    int tried;
+    unsigned count;
+    const unsigned char *map; /* the offsets; the indices and keys after them */
+} dv;
+
+/* dv the table's when the whole of it checks; else none (count 0). */
+void devanagari_map(const unsigned char *table, unsigned size) {
+    dv.count = 0;
+    if (size < 6 || BE16(table) != 1) return;
+    unsigned count = BE16(table + 2), header = 6 + 4 * count, end = 0;
+    if (header > size || BE16(table + 4)) return;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned next = BE16(table + 6 + 2 * i);
+        if (next <= end || next - end > DEVA_KEY_MAX || next > size - header ||
+            BE16(table + 6 + 2 * (count + i)) >= DEVA_GLYPH_COUNT)
+            return;
+        end = next;
+    }
+    dv.map = table + 4;
+    dv.count = count;
+}
+
+/* The pack font's q2DV table, at the first Devanagari (sfnt_whole checked its directory). */
+static void dv_load(void) {
+    dv.tried = 1;
+    if (!pack_font()) return;
+    const unsigned char *b = gf.bytes;
+    for (unsigned i = 0, t = BE16(b + 4); i < t; ++i)
+        if (!memcmp(b + 12 + 16 * i, "q2DV", 4)) {
+            devanagari_map(b + BE32(b + 12 + 16 * i + 8), BE32(b + 12 + 16 * i + 12));
+            return;
+        }
+}
+
+/* The glyph of key's n bytes, 0 for none. */
+static unsigned dv_find(const unsigned char *key, unsigned n) {
+    const unsigned char *codes = dv.map + 2 * (dv.count + 1), *data = codes + 2 * dv.count;
+    unsigned lo = 0, hi = dv.count;
+    while (lo < hi) {
+        unsigned i = lo + (hi - lo) / 2, start = BE16(dv.map + 2 * i),
+                 len = BE16(dv.map + 2 * (i + 1)) - start;
+        int order = memcmp(key, data + start, n < len ? n : len);
+        if (!order) order = (int)n - (int)len;
+        if (!order) return DEVA_GLYPH + BE16(codes + 2 * i);
+        if (order < 0)
+            hi = i;
+        else
+            lo = i + 1;
+    }
+    return 0;
+}
+
+/* A nukta letter's consonant (its key is that and the nukta, as NFD), 0 for another character. */
+static unsigned nukta_base(unsigned c) {
+    static const unsigned char bases[] = { 0x15, 0x16, 0x17, 0x1c, 0x21, 0x22, 0x2b, 0x2f };
+    if (c >= 0x58 && c <= 0x5f) return bases[c - 0x58];
+    if (c == 0x29 || c == 0x31 || c == 0x34) return c - 1;
+    return 0;
+}
+
+/* The longest key at text in dv: a syllable's characters go on past a halant, a sign (nukta,
+ * vowel, halant, candrabindu, anusvara, visarga) or a ZWNJ/ZWJ (which ends it), DEVA_KEY_MAX bytes
+ * at most, and a match never ends inside a nukta letter. Without one, text[0]. */
+unsigned devanagari_cluster(const unsigned *text, unsigned n, unsigned *used) {
+    unsigned char key[DEVA_KEY_MAX], ends[DEVA_KEY_MAX];
+    *used = 1;
+    if (!dv.tried) dv_load();
+    if (!dv.count) return text[0];
+    unsigned k = 0;
+    for (unsigned i = 0; i < n && k < DEVA_KEY_MAX; ++i) {
+        unsigned c = text[i] - 0x900;
+        if (c >= 128) {
+            if (text[i] != 0x200c && text[i] != 0x200d) break;
+            c = 128 + (text[i] - 0x200c);
+        }
+        unsigned base = nukta_base(c);
+        if (base) {
+            if (k + 1 == DEVA_KEY_MAX) break;
+            key[k] = (unsigned char)base;
+            ends[k++] = 0;
+            c = 0x3c;
+        }
+        key[k] = (unsigned char)c;
+        ends[k++] = (unsigned char)(i + 1);
+        if (c >= 128) break;
+        if (i + 1 >= n || c == 0x4d) continue;
+        unsigned next = text[i + 1];
+        if (next != 0x93c && !(next >= 0x93e && next <= 0x94d) && !(next >= 0x900 && next <= 0x903))
+            break;
+    }
+    for (; k; --k) {
+        unsigned glyph = ends[k - 1] ? dv_find(key, k) : 0;
+        if (glyph) {
+            *used = ends[k - 1];
+            return glyph;
+        }
+    }
+    return text[0];
+}
+
 /* font_get_glyph, which the build jumps here from (a leaf: FONT_GLYPH_LEAF), the whole of it: the
  * font's get_glyph, the pack's font's for a character it is for, stock's default.ttf's for one a
  * subset face lacks, a combining mark placed over its letter (mark_place). Bad params (0x10) as
  * stock's for no font, no get_glyph or no glyph. */
 int ringnav_font_glyph(font_t *font, unsigned chr, unsigned size, void *glyph) {
     const font_t *asked = font;
-    if (in_ranges(chr, glyph_ranges, sizeof glyph_ranges / sizeof *glyph_ranges)) {
-        if (!gf.tried) {
-            unsigned n = 0;
-            gf.tried = 1;
-            gf.bytes = read_all(GLYPH_FONT, GLYPH_FONT_BYTES, &n);
-            if (gf.bytes && !sfnt_whole(gf.bytes, n)) {
-                free(gf.bytes), gf.bytes = 0;
-                unlink(GLYPH_FONT);
-            }
-            gf.font = gf.bytes ? font_stb_create("q2-font", gf.bytes) : (font_t *)0;
-        }
-        if (gf.font) font = gf.font;
+    if (chr - DEVA_GLYPH < DEVA_GLYPH_COUNT ||
+        in_ranges(chr, glyph_ranges, sizeof glyph_ranges / sizeof *glyph_ranges)) {
+        font_t *pack = pack_font();
+        if (pack) font = pack;
     } else if (font && subset_lacks(font, chr)) {
         font_t *stock = font_manager_get_font(font_manager(), "default", size);
         if (stock) font = stock;

@@ -744,6 +744,13 @@ void font_weight_paint(widget_t *w,
 int script_face(int face, const unsigned *s, int n, int *px); /* the FONT_* that draws s */
 /* canvas text's face, 0: the system font; *px, unless 0: the px to draw it at */
 const char *theme_face(const unsigned *s, int n, int *px);
+/* A Tamil or Devanagari syllable at s as a language pack's shaped glyph (lyrics.c ly_shape): its
+ * code and the characters it takes (*used); s[0] and 1 without one. tamil_font_ready: 1 when the
+ * pack's font has Tamil's; devanagari_map: the q2DV table devanagari_cluster reads. */
+int tamil_font_ready(void);
+unsigned tamil_cluster(const unsigned *s, unsigned n, unsigned *used);
+unsigned devanagari_cluster(const unsigned *s, unsigned n, unsigned *used);
+void devanagari_map(const unsigned char *table, unsigned size);
 /* 1 for a character lyrics break a line beside and time as three: CJK ideographs, kana, Hangul
  * and full-width forms. */
 static inline int script_cjk(unsigned c) {
