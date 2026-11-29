@@ -1212,6 +1212,8 @@ int playback_group_skip(int forward) {
                 next = s.order[i].index;
                 break;
             }
+        /* ponytail: a next round drawn to begin with this group skips it for that round
+         * (docs/internals.md) */
         if (next == s.n && s.repeat >= 3)
             for (unsigned i = 0; i < s.n; ++i)
                 if (s.groups[s.cycle[i].index] != group) {
