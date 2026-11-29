@@ -327,7 +327,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   </div>
   <p><b>Home</b> shows Now Playing (while a song is loaded), Library, Cover Flow, Folder, a shortcut, Streaming and Settings, adjacent to the current song’s cover. The list goes around at the two ends. On Home, push Return one time to select Now Playing. Push it again to open Now Playing. Playback does not change.</p>
   <ul>
-    <li><b>Library:</b> your music in Artists, Albums, Songs, Genres, Era and other lists, plus Playlists, Ratings, Shuffle and Games (<a href="#browse">The Library</a>).</li>
+    <li><b>Library:</b> your music in Artists, Albums, Songs, Genres, Era and other lists, plus Playlists, Ratings, Shuffle and Games (<a href="#browse">The Library</a>). Games shows when a card game is installed.</li>
     <li><b>Cover Flow:</b> your albums as covers (<a href="#cf">Cover Flow</a>).</li>
     <li><b>Folder:</b> the folders on the card. If an OTG drive is connected, select SD or OTG first.</li>
     <li><b>Shortcut:</b> Favourites. To change it, use <b>Shortcut</b> in <a href="#appearance">Appearance</a>. It can also open a card app or game. <b>None</b> removes the row.</li>
@@ -496,7 +496,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Shuffle</td><td>Shuffles the full library (<a href="#shuffle">Shuffle the library</a>)</td></tr>
       <tr><td>Podcasts, Audiobooks, Photos</td><td>Show when the card has these folders (<a href="#c7">Chapter 7</a>)</td></tr>
       <tr><td>Apps</td><td>Installed apps that open here, after you install one</td></tr>
-      <tr><td>Games</td><td>Sudoku, Bricks, Solitaire, Snake and your installed games</td></tr>
+      <tr><td>Games</td><td>Installed card games, by name, after you install one</td></tr>
       <tr><td>App Store, Upload Scrobbles, Update Library</td><td>See <a href="#apps">Install apps</a>, <a href="#scrobble">Last.fm and ListenBrainz</a> and <a href="#addmusic">Add music</a></td></tr>
     </tbody>
   </table>
@@ -942,11 +942,10 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
 <!-- ============ 7 PODCASTS ETC ============ -->
 <section class="chapter" style="page: ch7">
   <div class="opener"><h1 id="c7">Podcasts, Audiobooks and More</h1><div class="num">7</div></div>
-  <p class="lead">Add a folder to the card and the Q2 adds it to the Library: spoken word that continues where you stopped, photos and games.</p>
+  <p class="lead">Add a folder to the card and the Q2 adds it to the Library: spoken word that continues where you stopped, and photos.</p>
   <div class="icons">
     <figure><img src="../../assets/icons/local_podcasts.png" alt="">Podcasts</figure>
     <figure><img src="../../assets/icons/local_audiobooks.png" alt="">Audiobooks</figure>
-    <figure><img src="../../assets/icons/local_games.png" alt="">Games</figure>
   </div>
 
   <div class="sec">
@@ -1001,20 +1000,14 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 
   <div class="sec">
   <h2 id="games">Games</h2>
-  <p><b>Library → Games</b> has Sudoku, Bricks, Solitaire and Snake. The music continues. The Q2 keeps open games and Bricks’ and Snake’s best scores, also through shutdown.</p>
-  <table class="three">
-    <thead><tr><th>Game</th><th>Wheel</th><th>Centre</th><th>Other keys</th></tr></thead>
-    <tbody>
-      <tr><td>Sudoku</td><td>Moves through the cells, or selects the digit</td><td>Opens the digit, then writes it</td><td>Previous and Next move a row. Play/Pause starts a new game. Return cancels or goes back.</td></tr>
-      <tr><td>Bricks</td><td>Turns the paddle</td><td>Sends the ball</td><td>Play/Pause pauses. Return gives Continue or Quit.</td></tr>
-      <tr><td>Solitaire</td><td>Moves between the piles</td><td>Draws, picks up, then drops cards. Two pushes on a pile send its top card home.</td><td>Previous and Next change rows. Play/Pause starts a new game. Return puts cards back or goes back.</td></tr>
-      <tr><td>Snake</td><td>Not used</td><td>Starts a new game after a crash</td><td>Previous and Next turn. Play/Pause pauses. Return gives Continue or Quit.</td></tr>
-    </tbody>
-  </table>
+  <p><b>Library → Games</b> shows when a card game is installed. It lists the card games by name. Select a game to start it.</p>
+  <p>To get a card game, select <b>Library → App Store</b>, then the <b>Games</b> tab (<a href="#apps">Install apps</a>). <b>Arcade</b> is a card app with many games.</p>
   <ul>
-    <li><b>Sudoku</b> clues are on grey, and a digit that clashes becomes red. <b>Solitaire</b> is Klondike, with one card for each draw. A column’s face-up cards move together.</li>
-    <li><b>Snake</b> becomes longer and faster with each apple. Walls and its own body stop the game. <b>Bricks</b> pauses when the screen goes off.</li>
-    <li><b>App Store games</b> (<a href="#apps">Install apps</a>) come after Snake and fill the screen. Play/Pause, Next and Previous control the music. Hold Return to close the game. A game closes after two minutes without a touch, unless <b>Smart Awake</b> is on.</li>
+    <li><b>Hide Games</b> (<a href="#appearance">Appearance</a>) removes the row from the Library.</li>
+    <li>If <b>Shortcut</b> is set to <b>Games</b> and no card game is installed, the page says “No games”.</li>
+    <li>Play/Pause, Next and Previous control the music, unless the game uses them.</li>
+    <li>Hold Return to close the game. A game closes after two minutes without a touch, unless <b>Smart Awake</b> is on.</li>
+    <li><b>Sudoku</b>, <b>Bricks</b>, <b>Solitaire</b> and <b>Snake</b> are no longer in Q2 Pod. Their saved games and best scores are not kept. <b>Arcade</b> has them, with more games.</li>
   </ul>
   </div>
 
@@ -1100,7 +1093,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td>Theme</td><td><b>Minimal</b>. <b>Modern</b>: Minimal with full-width bars in the accent colour. <b>Classic</b>: the iPod look: a glossy bar and smaller rows. <b>Classic Modern</b>: Classic with flat Quick Settings and prompts. Minimal and Modern change immediately, as do the Classics. Others cause a restart. Tidal, games and photos stay Minimal.</td></tr>
+      <tr><td>Theme</td><td><b>Minimal</b>. <b>Modern</b>: Minimal with full-width bars in the accent colour. <b>Classic</b>: the iPod look: a glossy bar and smaller rows. <b>Classic Modern</b>: Classic with flat Quick Settings and prompts. Minimal and Modern change immediately, as do the Classics. Others cause a restart. Tidal and photos stay Minimal.</td></tr>
       <tr><td>Light Mode</td><td>Off (dark), On (light), or Auto: light from 7:00 to 19:00. Classic and Modern set it on, but not when it is Auto.</td></tr>
       <tr><td>Accent</td><td>Graphite (default), Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green or Ivory (Minimal only). Classic starts on Classic Blue, Modern on Cobalt. The Classics use one.</td></tr>
       <tr><td>Status Bar</td><td>Theme (default) agrees with your theme. Or Minimal, Modern or Classic: that bar in all themes.</td></tr>

@@ -256,7 +256,7 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
 <details>
 <summary><h2>Games</h2></summary>
 
-On the App Store's **Games** tab. Each plays in **Library → Games**.
+On the App Store's **Games** tab. Each plays in **Library → Games**, which shows once one is installed.
 
 <table>
   <tr valign="top">

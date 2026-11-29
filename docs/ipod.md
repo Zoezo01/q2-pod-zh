@@ -916,7 +916,7 @@ selection staying on Theme.
 
 **Theme: Classic** takes its rows from its own geometry sets, so its lists, settings, Home and
 status bar have their own layout, and it has its own Now Playing, Cover Flow shelf, Quick Settings and
-dialogs. A screen it does not theme yet (Tidal's pages, which keep their navbars, its dialogs, and the games and
+dialogs. A screen it does not theme yet (Tidal's pages, which keep their navbars, its dialogs, and the card games' and
 photo pages' own drawing) keeps Minimal's layout under this theme's colours and font.
 
 - **The bar.** A gloss bar (the dark half's flat `#1c1c1c` over a hairline) with the page's title on the left, the clock centred, and Bluetooth, Wi-Fi, the play state and the battery on the right (no EQ mark), on every page, Home's own list included. The title and clock are 21 px, three quarters of a row's caps; the title has 105 px of text beside the clock, so the Library's Update Library page shows whole. Under this bar **Time in Title** decides the clock alone (on unless chosen, and choosing Classic turns it on): off, the clock makes way while the page has a title, so the bar names the page once, and the title takes the clock's room; on Home it makes way with Show Wordmark off too, though the title is then empty, and a pop-up over Home keeps that. The play state is a blue gloss triangle or pair of bars with a dark edge and no halo, as an iPod's. The battery has five states: low (a red sliver), part full, full, charging (a bolt) and full on power (a plug). **Battery** is Icon, Percent or Percent Inside (Icon by default); a stored Icon + Percent reads as Percent Inside.
@@ -963,7 +963,7 @@ mostly glyph: under 1/`LIGHT_SURFACE` of its area opaque and darker than `LIGHT_
 chevrons, spinners and status icons turn dark, while a grey or dark disc keeps its white glyph.
 Quick Settings' inactive discs (`drop_*`) flip whole, to light discs under dark glyphs, and the
 active ones keep the accent. An image the accent mapped is final, and `switch_off` keeps its white
-knob, as `switch_on` does. Cover Flow's frame composites over paper instead of black, its side covers and reflections fading to paper. Solitaire's face-up cards stay light with black suits (`unflipped`). The status bar's stock
+knob, as `switch_on` does. Cover Flow's frame composites over paper instead of black, its side covers and reflections fading to paper. The status bar's stock
 black border is cleared so it does not flip to a paper line; Minimal's bar is paper, Classic's its gloss's light half. Album art,
 photos and wallpapers are never changed.
 
@@ -972,15 +972,7 @@ inside its square (`cf_decode`).
 
 ## Games
 
-**Library → Games** opens Sudoku, Bricks, Solitaire and Snake ([internals](internals.md#games)). A game
-takes every key but Power and a held Return, so the music keeps playing untouched.
-
-| Game      | Wheel                                    | Centre                                          | Play/Pause            | Previous/Next                                                           | Return                              |
-| --------- | ---------------------------------------- | ----------------------------------------------- | --------------------- | ----------------------------------------------------------------------- | ----------------------------------- |
-| Sudoku    | Moves through the cells; picks the digit | Opens the digit, then writes it                 | New game (asks first) | Up or down a row                                                        | Cancels the digit; back to Games    |
-| Bricks    | Turns the paddle                         | Launches; plays again after a game              | Pauses and resumes    |                                                                         | Pause menu: Continue or Quit        |
-| Solitaire | Moves between the piles                  | Draws; picks up, drops; twice sends a card home | New game (asks first) | Up or down a row                                                        | Drops the held cards; back to Games |
-| Snake     | Disabled                                 | Plays again after a crash                       | Pauses and resumes    | Turn left/right; wheel or Previous/Next picks Continue/Quit in the menu | Pause menu: Continue or Quit        |
+**Library → Games** shows while a card game is installed, and **Hide Games** takes it out. It lists the card games by name, and the page says “No games” when there are none. A card game takes every key but Play/Pause and the side buttons, which stay the music's unless the game takes them ([Card games](internals.md#card-apps)). The rule, the chooser and the pop-up look are in [internals](internals.md#games).
 
 ## Review sheets
 

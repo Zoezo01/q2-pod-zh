@@ -16,6 +16,7 @@
   - Library: going back to **Albums** keeps the covers on show, where they went blank and loaded again each time.
   - **Go to Album** and **Era**: an album's songs open at once, and Return goes back at once. The screen split down the middle and slid apart, and back, as it does for Cover Flow, though no covers show.
   - Apps: an app that removes a song from the queue above the one playing no longer makes **Next**, after **Previous** under Shuffle, play a random song in place of the one **Previous** left.
+  - Games: **Sudoku**, **Bricks**, **Solitaire** and **Snake** left Q2 Pod. The **Arcade** card app, on the App Store's **Games** tab, has them with more games. **Games** shows in the Library once a card game is installed. Saved games and best scores aren't carried over.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
   - Library: **Songs**, **Albums**, **Artists**, **Genres**, Search and other long lists open faster on a big library, in the same order.
