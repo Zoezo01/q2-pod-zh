@@ -4156,6 +4156,8 @@ int coverflow_goto_album(void *r) {
         deque_destroy(one);
         return 0;
     }
+    /* no covers, so no split in or out: an empty anim_hint is both hints */
+    widget_set_prop_str(cf.page, "anim_hint", "");
     cf.all_albums = cf.albums;
     cf.albums = one;
     cf.scoped = ALBUM_TRACKS;

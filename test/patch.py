@@ -8435,6 +8435,10 @@ def split_cut_in():
     for t,f,ctx in m.nodes[page]['handlers']:
         if t==O['EVT_WINDOW_OPEN']: m.call(address=f,args=(ctx,m.event,0,0),gap=0)
     assert m.nodes[page]['anim_hint']=='' and not m.nodes[page].get('open_anim_hint')
+    # So are Go to Album's and Era's one album's tracks (coverflow_goto_album).
+    m=at_theme('1',CoverflowMachine); m.handlers[syms['widget_set_prop_str']]='widget_set_prop_str'; top=m.top
+    assert m.call(address=payload_syms['coverflow_goto_album'],args=(m.albums[0],0,0,0),gap=0)==1 and m.top!=top
+    assert m.nodes[m.top]['anim_hint']=='' and not m.nodes[m.top].get('open_anim_hint')
 split_cut_in(); passed()
 # Now Playing stays instant under Classic. A theme with a hint pushes it back on Return only.
 m=motion_machine('1'); np=motion_load(m,'playing_page'); assert not {'anim_hint','open_anim_hint','close_anim_hint'}&set(m.nodes[np])
