@@ -245,8 +245,8 @@ QUEUE_LEAF = ('main_loop_queue_event', 0x65c418, 'ringnav_queue_event', (0x10800
 FONT_GLYPH_LEAF = ('font_get_glyph', 0x6548e0, 'ringnav_font_glyph', (0x10800008, 0, 0x8c990024))
 # Right-to-left scripts (Hebrew to Arabic Extended-A, both blocks of presentation forms) and the zero-width,
 # joining and direction controls FriBidi leaves in a visual string (U+FEFF its lam-alef filler): no face here
-# has one (font_quotes checks default.ttf), so a language pack's font draws them. E7E0–EFFF
-# holds the pack's shaped Tamil lyric glyphs. script.c also routes the supplementary Devanagari glyphs.
+# has one (font_quotes checks default.ttf), so a language pack's font draws them; and U+E7E0-EFFF, its shaped
+# Tamil syllables (script.c tamil_cluster). Its Devanagari ones, from U+F0000, are script.c's DEVA_GLYPH.
 GLYPH_FALLBACK = ((0x0590, 0x08ff), (0x200b, 0x200f), (0x2066, 0x2069), (0xe7e0, 0xefff), (0xfb1d, 0xfdff), (0xfe70, 0xfeff))
 GLYPH_FALLBACK_MACRO = '#define GLYPH_FALLBACK_RANGES {' + ','.join(f'0x{u:x}' for r in GLYPH_FALLBACK for u in r) + '}'
 # Internet Radio's player and Spotify's sink (patch/video.c): a separate executable against the
@@ -1944,7 +1944,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'tamil.c', 'devanagari.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c']
 
 def compile_payload(out):  # pragma: no mutate block
     """Compile and link the payload."""

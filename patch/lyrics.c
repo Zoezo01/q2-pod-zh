@@ -429,31 +429,24 @@ static int ly_wrap(ly_line *l, const unsigned *s, const unsigned short *adv) {
     return rows;
 }
 
-/* After ly_take matches the original text to the stock rows, compact the display text
- * in place. A timestamp inside a shaped syllable follows that syllable's first glyph. */
-static unsigned lyric_script(unsigned c) {
-    if (c >= 0xb80 && c <= 0xbff) return 1;
-    if (c >= 0x900 && c <= 0x97f) return 2;
-    return 0;
-}
-
+/* Line l's Tamil and Devanagari as a language pack's shaped syllables, a glyph each (script.c),
+ * in place: its text and n shrink, and a word stamp inside a syllable moves to its glyph. The sum
+ * the rows match by is the text's as loaded. Laid out again at a new width, nothing is left to
+ * shape: what found no glyph finds none again. A line with neither is left as it is. */
+static int ly_indic(unsigned c) { return c - 0x900 < 0x80 || c - 0xb80 < 0x80; }
 static void ly_shape(ly_line *l) {
-    unsigned *s = ly.tab->text + l->text, first = 0;
-    while (first < l->n && !lyric_script(s[first])) ++first;
-    if (first == l->n) return;
-    int tamil = -1;
-    unsigned i = first, out = first;
+    unsigned *s = ly.tab->text + l->text, i = 0;
+    while (i < l->n && !ly_indic(s[i])) ++i;
+    if (i == l->n) return;
     ly_mark *mark = ly.tab->mark + l->mark, *end = mark + l->marks;
-    while (mark < end && mark->at < first) ++mark;
+    while (mark < end && mark->at < i) ++mark;
+    unsigned out = i;
     while (i < l->n) {
-        unsigned used = 1, c = s[i], script = lyric_script(c);
-        if (script == 1) {
-            if (tamil < 0) tamil = tamil_font_ready();
-            if (tamil) c = tamil_cluster(s + i, l->n - i, &used);
-        } else if (script == 2) {
-            devanagari_prepare();
+        unsigned used = 1, c = s[i];
+        if (c - 0xb80 < 0x80 && tamil_font_ready())
+            c = tamil_cluster(s + i, l->n - i, &used);
+        else if (c - 0x900 < 0x80)
             c = devanagari_cluster(s + i, l->n - i, &used);
-        }
         s[out] = c;
         i += used;
         for (; mark < end && mark->at < i; ++mark) mark->at = out;

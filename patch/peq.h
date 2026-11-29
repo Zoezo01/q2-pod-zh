@@ -666,13 +666,6 @@ typedef struct {
  * lyrics_sec its whole second (off the page), lyrics_line the playing line there (-1 before the
  * first), repainting it while page shows; lyrics_paint draws a row's line. */
 void lyrics_publish(const lrc_line *l, unsigned n, const lrc_mark *m);
-int tamil_font_ready(void);
-#define DEVA_GLYPH 0xf0000
-#define DEVA_GLYPH_COUNT 0x4000
-void devanagari_prepare(void);
-void devanagari_map(const unsigned char *table, unsigned size);
-unsigned devanagari_cluster(const unsigned *text, unsigned n, unsigned *used);
-unsigned tamil_cluster(const unsigned *text, unsigned length, unsigned *used);
 int lyrics_rows(widget_t *lrc), lyrics_fit(widget_t *lrc), lyrics_on(widget_t *lrc),
     lyrics_now(void), lyrics_sec(void), lyrics_line(widget_t *lrc, int ms, int page);
 void lyrics_paint(widget_t *row, canvas_t *canvas), lyrics_gone(void);
@@ -752,6 +745,13 @@ void font_weight_paint(widget_t *w,
 int script_face(int face, const unsigned *s, int n, int *px); /* the FONT_* that draws s */
 /* canvas text's face, 0: the system font; *px, unless 0: the px to draw it at */
 const char *theme_face(const unsigned *s, int n, int *px);
+/* A Tamil or Devanagari syllable at s as a language pack's shaped glyph (lyrics.c ly_shape): its
+ * code and the characters it takes (*used); s[0] and 1 without one. tamil_font_ready: 1 when the
+ * pack's font has Tamil's; devanagari_map: the q2DV table devanagari_cluster reads. */
+int tamil_font_ready(void);
+unsigned tamil_cluster(const unsigned *s, unsigned n, unsigned *used);
+unsigned devanagari_cluster(const unsigned *s, unsigned n, unsigned *used);
+void devanagari_map(const unsigned char *table, unsigned size);
 /* 1 for a character lyrics break a line beside and time as three: CJK ideographs, kana, Hangul
  * and full-width forms. */
 static inline int script_cjk(unsigned c) {
