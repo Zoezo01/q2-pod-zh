@@ -1543,7 +1543,8 @@ def test_the_mids_lift_a_mound_of_their_own(fw, spin):
 
 
 def contour_frame(fw, width=375, kick=0.0, **fields):
-    """A contour frame: its strokes (contour_marks), and what it worked out for them, each ridgeline's heights, as many points as the page is wide."""
+    """A contour frame: its strokes (contour_marks), and what it worked out for them, each ridgeline's heights, as
+    many points as the page is wide."""
     marks = contour_marks(fw, width=width, kick=kick, **fields)
     n = (width - 2 * MARGIN - 1) // CONTOUR_STEP + 2
     return marks, [list(line)[:n] for line in cz(fw).ridge]

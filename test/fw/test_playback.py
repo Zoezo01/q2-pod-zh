@@ -2611,10 +2611,10 @@ def test_restored_play_carries_on_as_it_would_have(saved):
 @pytest.mark.parametrize('at', [0, 4])  # the restored song the queue's first row, and another
 def test_a_boot_restore_and_its_start_keep_the_play_state(fw, saved, press, at):
     """A boot (docs/internals.md, Boot resume): memeory_startplayer (ringnav_memory) rebuilds the saved queue and names
-    its track and class, then the load player_start makes puts it up, both loads through ringnav_load. With the player's state
-    zeroed, as at boot, the order, cycle, seen marks, history, Play Next, cursor and the three options come back as saved;
-    both snapshot files stay; neither load is a press (ringnav_load stamps one outside a restore); playback_resumed
-    names the restored song; and a mode choice then ends advanced play."""
+    its track and class, then player_start's load puts it up, both loads through ringnav_load. With the player's
+    state zeroed, as at boot, the order, cycle, seen marks, history, Play Next, cursor and the three options come back
+    as saved; both snapshot files stay; neither load is a press (ringnav_load stamps one outside a restore);
+    playback_resumed names the restored song; and a mode choice then ends advanced play."""
     load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
     rows = saved.load(saved.albums(3, 3, 3), at)
     saved.mcl.type = LIBRARY
