@@ -735,6 +735,29 @@ def test_a_new_setting_drops_the_pending_list_and_the_preload(player):
     assert [c[1][0] for c in player.fw.calls('fw_send')] == [9]
 
 
+@pytest.mark.parametrize('change', ['play one song', 'repeat song', 'play next'])
+def test_a_change_after_the_player_asked_for_its_next_is_what_then_plays(fw, player, change):
+    """The player asks ahead for the track after this one (Crossfade's ask each UI pass, the preload's). A change made
+    after the ask is what then plays: Play One Song stops after the song (docs/manual/guide.html), Repeat Song plays it
+    again, a Play Next song comes next. A and B take turns in the queue, so Shuffle Off's next is not the next row."""
+    successor = fw.fn('playback_successor', C.c_int, C.c_int)
+    a, b = album_songs(player, b'A', (1, 2)), album_songs(player, b'B', (1, 2))
+    player.load([a[0], b[0], a[1], b[1]], 0)
+    assert player.set(0, 0) == 1 and player.set(1, ONE_PASS) == 1
+    assert successor(1) == 2  # asked: A's second song, the queue's third row
+    if change == 'play one song':
+        assert player.set(1, ONE_SONG) == 1
+        assert player.next(1) == -1 and fw.calls('mclStop')
+        return
+    if change == 'repeat song':
+        assert player.set(1, REPEAT_SONG) == 1
+        want = b'/m/A/01.flac'
+    else:
+        queue_insert(fw, player, album_songs(player, b'Z', (1,)), 1)
+        want = b'/m/Z/01.flac'
+    assert player.next(1) >= 0 and paths([player.deques[player.handle][player.mcl.pos]]) == [want]
+
+
 def test_close_preload_sends_only_with_a_preload_and_a_socket(fw, mcl):
     close = fw.fn('playback__close_preload', None)
     mcl.preload, mcl.fd = 0, 5
@@ -1508,12 +1531,17 @@ def test_a_load_ends_advanced_play_and_counts(fw, player):
 
 
 def test_a_library_load_keeps_a_repeat_or_track_shuffle(fw, player):
+    """A library pick keeps advanced play's song shuffle (ringnav_load) and drops Play Next. It starts a new pass, as a
+    new load does: only the pick counts as played, so the pass then plays each other song once (docs/manual/guide.html:
+    a shuffle plays all songs one time)."""
     load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
     player.load(player.albums(3))
-    assert player.set(0, 1) == 1
+    assert player.set(0, 1) == 1 and player.set(1, ONE_PASS) == 1 and len(player.run(2)) == 2  # the pass heard
+    player.mcl.pos = 0  # the list's first row picked again: stock's load leaves the queue as it is here
     player.s.pend[0], player.s.npend = 1, 1
     assert load(player.handle, 0, LIBRARY) == 0
     assert player.s.active == 1 and player.s.npend == 0 and player.s.shuffle == 1
+    assert player.history() == [0] and sorted([0] + player.run(10)) == [0, 1, 2]
 
 
 @pytest.mark.parametrize('shuffle, grouping, active', [(3, 0, 0), (4, 0, 0), (3, 1, 1)])
@@ -1573,11 +1601,17 @@ def test_a_mode_choice_ends_advanced_play_but_stock_shuffle_keeps_groups(fw, pla
 
 
 def test_listable(fw, player, mcl):
+    """View Queue under stock Shuffle takes the queue over as Shuffle Songs (playback_listable): no Play Next waits,
+    Previous after a Next comes back to the song playing (docs/manual/guide.html: Previous follows the songs that you
+    played), and the other two songs play next. Shuffle Off ends it."""
     listable = fw.fn('playback_listable', C.c_int)
     player.load(player.albums(3))
     assert listable() == 0
     mcl.mode = 2
     assert listable() == 1 and player.s.shuffle == 1  # stock Shuffle, given an order
+    assert player.pending() == []
+    assert player.next(0) >= 0 and player.prev() >= 0 and player.mcl.pos == 0
+    assert sorted(player.run(2)) == [1, 2]
     player.set(0, 0)
     assert listable() == 0
 
@@ -2381,6 +2415,31 @@ def test_advanced_plays_track_change_writes_the_snapshot(saved):
     check[0:4] = struct.pack('<I', fnv1a(bytes(check[4:])))
     saved.disk.files[CHECKPOINT] = bytes(check)
     assert restore(saved) == now
+
+
+@pytest.mark.parametrize('change', ['shuffle', 'repeat', 'group by', 'add to queue', 'its save failed'])
+def test_a_change_while_a_song_plays_is_in_the_snapshot_by_the_next_clean_end(fw, saved, change):
+    """Queue and traversal changes commit the queue snapshot at the latest at a clean end, which writes a save still
+    held (docs/internals.md, Audio writes and the queue checkpoint; playback_flush): after the flush the file's options,
+    size, position and order equal the live ones (docs/manual/guide.html: options come back after a restart), after a
+    failed write too."""
+    full_queue(saved)
+    saved.sec, saved.s.dirty = 20, 1
+    saved.save()  # written; the song plays on at 20 s
+    saved.disk.fail_rename = change == 'its save failed'
+    if change in ('shuffle', 'its save failed'):
+        assert saved.set(0, 3) == 1
+    elif change == 'repeat':
+        assert saved.set(1, REPEAT_SONG) == 1
+    elif change == 'group by':
+        assert saved.set(2, 1) == 1
+    else:
+        queue_insert(fw, saved, [saved.song(b'/m/N/01.flac', b'N', track=1)], 0)
+    saved.disk.fail_rename = False
+    fw.fn('playback_flush', None)()  # a clean end (ringnav_clean_end) or Standby
+    h = snapshot(saved.queue_file())
+    assert (h['shuffle'], h['repeat'], h['folder'], h['n'], h['pos'], h['order']) == (
+        saved.s.shuffle, saved.s.repeat, saved.s.folder, saved.s.n, saved.mcl.pos, saved.order())
 
 
 def test_a_snapshot_dropped_while_memory_playback_was_off_is_written_again(saved):
