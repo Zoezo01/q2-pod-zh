@@ -1626,6 +1626,75 @@ def test_an_app_pressed_while_another_installs_waits_and_a_second_press_takes_it
     assert list(p.sh.wait)[:p.sh.waiting] == [2] and p.label(2) == 'Install' and p.sh.job == JOB_INSTALL
 
 
+def waiting(p):
+    return list(p.sh.wait)[:p.sh.waiting]
+
+
+def install_ends(p, result=SH_OK):
+    """The running install's worker has returned result: sh_wait's end of the job, no thread run."""
+    p.sh.running, p.sh.result = 0, result
+    p.fw.fn('netupdate__sh_wait', C.c_int, C.c_void_p)(None)
+
+
+@pytest.mark.parametrize('out, left', [(2, [2, 3]), (3, [1, 3]), (4, [1, 2])])
+def test_a_waiting_app_pressed_again_leaves_the_rest_waiting_in_their_order(fw, out, left):
+    """Pressed again, an app stops waiting (docs/internals.md, The queue): from the queue's front, middle or end alike,
+    the others keep their places."""
+    p = Page(fw, b'me/a', b'me/b', b'me/c', b'me/d')
+    for r in range(1, 5):
+        p.click(r)  # a installs; b, c and d wait
+    assert waiting(p) == [1, 2, 3]
+    p.click(out)
+    assert waiting(p) == left
+    assert [p.label(r) for r in range(2, 5)] == ['Install' if r == out else 'Waiting…' for r in range(2, 5)]
+
+
+def test_update_all_during_an_update_queues_each_other_update_once_after_those_waiting(fw):
+    """Update All while an update installs and another app waits (docs/internals.md, Update All): each other app on either
+    tab whose row offers Update joins the queue once, in the list's order, after the one waiting; not the one installing,
+    nor one up to date or offering Install. Pressed again, it adds nothing."""
+    p = Page(fw, b'me/a', b'me/b', b'me/c', b'me/e', b'me/f', b'[Games]', b'me/d')
+    for app in b'abcde':
+        p.card.files[b'/mnt/mmc/.q2/apps/%c.tag' % app] = b'1.0'
+    assert p.checked(b'2.0', b'2.0', b'2.0', b'1.0', b'', b'2.0') == ['4 apps can be updated']  # d is the Games tab's
+    p.click(1)  # a's update
+    p.click(2)  # b waits
+    assert p.sh.app == 0 and waiting(p) == [1]
+    p.click_all()
+    assert p.sh.job == JOB_INSTALL and p.sh.app == 0 and waiting(p) == [1, 2, 5]
+    assert [p.label(r) for r in range(2, 6)] == ['Waiting…', 'Waiting…', 'Installed', 'Install']
+    p.click_all()
+    assert waiting(p) == [1, 2, 5]
+
+
+@pytest.mark.parametrize('result, toast, goes_on', [(SH_OK, None, True), (SH_NET, "Can't reach GitHub", False)])
+def test_when_an_install_ends_the_first_app_waiting_starts_unless_github_cant_be_reached(fw, result, toast, goes_on):
+    """docs/internals.md, The queue: when a job ends the first app waiting starts; "Can't reach GitHub" empties the
+    queue, as the apps waiting would fail the same. (A cancel's end: test_e2e_network.py's
+    test_a_second_press_cancels_an_install_and_another_app_waits.)"""
+    p = Page(fw, b'me/a', b'me/b', b'me/c')
+    for r in range(1, 4):
+        p.click(r)  # a installs; b and c wait
+    install_ends(p, result)
+    assert toast is None or p.toasts[-1] == toast
+    if goes_on:
+        assert p.sh.job == JOB_INSTALL and p.sh.app == 1 and waiting(p) == [2] and p.label(3) == 'Waiting…'
+    else:
+        assert p.sh.job == 0 and waiting(p) == [] and [p.label(r) for r in (2, 3)] == ['Install', 'Install']
+
+
+def test_an_app_installed_while_it_waited_is_skipped_at_its_turn(fw):
+    """The first app waiting that still offers Install or Update starts (docs/internals.md, The queue): one installed
+    meanwhile, as an app the install before it needs can be, is skipped rather than installed again."""
+    p = Page(fw, b'me/a', b'me/b', b'me/c')
+    for r in range(1, 4):
+        p.click(r)  # a installs; b and c wait
+    p.card.files[b'/mnt/mmc/.q2/apps/b.tag'] = b'1.0'  # b installed meanwhile
+    install_ends(p)
+    assert p.sh.job == JOB_INSTALL and p.sh.app == 2 and waiting(p) == []
+    assert [p.label(r) for r in (2, 3)] == ['Installed', 'Checking…']
+
+
 def test_the_next_check_isnt_check_for_updates_unless_pressed_again(fw):
     p = Page(fw, b'me/foo')
     p.click(0)
