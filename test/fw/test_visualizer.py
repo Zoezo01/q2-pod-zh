@@ -1202,6 +1202,72 @@ def test_the_pulsar_hides_a_line_behind_one_in_front(fw):
     assert behind and not [p for p in behind if tall[0] + 1 < p[0] < tall[1] - 1]
 
 
+def pulsar_lines(fw, rows=(), width=375):
+    """The Pulsar drawn over the newest ridge rows (rows[0] the newest), the rest flat: each stroke's colour and its
+    sub-paths as their points, as drawn."""
+    now = Now(fw, width=width, style='4')
+    paint(fw, now.win, Canvas(fw))  # the first paint starts the timer, from rest
+    now.v.row = 0
+    for r, levels in enumerate(rows):
+        for b, x in enumerate(levels):
+            now.v.ridge[-r % ROWS][b] = x
+    pen = Pen(fw)
+    paint(fw, now.win, Canvas(fw))
+    return [(state['stroke_color'], [[a[:2] for _, a in sub] for sub in path])
+            for kind, path, state in pen.marks() if kind == 'stroke']
+
+
+def bands_up(lo, hi):
+    """A ridge row at full height over bands lo to hi - 1, flat elsewhere."""
+    return [1.0 if lo <= b < hi else 0.0 for b in range(HALO)]
+
+
+@pytest.mark.parametrize('width', [375, 225])
+def test_the_pulsar_s_newest_line_is_drawn_whole_in_front_across_the_page(fw, width):
+    """A point a band at pulsr's axis across the page; it stands where its bands are loud, lies flat where they
+    aren't, and every line behind it is drawn above it."""
+    loud = bands_up(24, 40)
+    front, *behind = [line for _, subs in pulsar_lines(fw, [loud], width) for line in subs]
+    assert [x for x, _ in front] == pytest.approx([MARGIN + (width - 2 * MARGIN) * axis(b) for b in range(HALO)])
+    tall, flat = ({y for (_, y), up in zip(front, loud) if up == on} for on in (1.0, 0.0))
+    assert len(tall) == len(flat) == 1 and max(tall) < min(flat)
+    assert behind and all(y < min(flat) for line in behind for _, y in line)
+
+
+def test_at_rest_the_pulsar_s_lines_lie_flat_each_further_back_higher(fw):
+    lines = [line for _, subs in pulsar_lines(fw) for line in subs]
+    assert len(lines) == ROWS and all(len(line) == HALO and len({y for _, y in line}) == 1 for line in lines)
+    ys = [line[0][1] for line in lines]
+    assert ys == sorted(set(ys), reverse=True)  # front to back, each higher than the one before
+
+
+def test_the_pulsar_s_lines_further_back_are_flatter_and_darker(fw):
+    """The same loud bands on the newest line and the one behind it, where the front lies flat (nothing hides them):
+    the line behind rises less, and each stroke of four lines is darker than the one in front of it."""
+    strokes = pulsar_lines(fw, [bands_up(40, 48), bands_up(4, 12)])
+    front, behind = strokes[0][1][0], strokes[0][1][1]  # the newest, then the left part of the one behind it
+    rise = [max(y for _, y in line) - min(y for _, y in line) for line in (front, behind)]
+    assert 0 < rise[1] < rise[0]
+    colours = [c for c, _ in strokes]
+    assert len(colours) == ROWS // 4 and all(lighter(a, b) for a, b in zip(colours, colours[1:]))
+
+
+def test_a_line_behind_is_cut_where_it_meets_the_one_in_front_2_px_clear(fw):
+    """The floating horizon: the line behind a front line standing tall in the middle stops on that line's outline
+    raised 2 px and starts again where it comes out from behind it: it neither crosses the front line nor leaves a
+    gap short of it."""
+    front, left, right = pulsar_lines(fw, [bands_up(24, 40)])[0][1][:3]
+    xs, ys = zip(*front)
+
+    def horizon(x):  # 2 px over the front line, between its points
+        k = max(i for i in range(HALO - 1) if xs[i] <= x)
+        return ys[k] + (ys[k + 1] - ys[k]) * (x - xs[k]) / (xs[k + 1] - xs[k]) - 2
+    assert left[0][0] == pytest.approx(MARGIN) and right[-1][0] == pytest.approx(375 - MARGIN)
+    for x, y in (left[-1], right[0]):  # where it goes behind, and where it comes out
+        assert xs[23] < x < xs[40] and y == pytest.approx(horizon(x), abs=1e-3)
+    assert all(y <= horizon(x) + 1e-3 for x, y in left + right)
+
+
 # The contour: ridgelines over a height field the bass lifts.
 
 def contour_marks(fw, width=375, kick=0.0, **fields):
@@ -1391,6 +1457,30 @@ def test_the_contour_stays_on_its_page_clear_of_the_name(fw, width):
     ys = [y for _, _, segs in marks for seg in segs for _, y in seg]
     assert min(xs) == pytest.approx(MARGIN) and max(xs) == pytest.approx(MARGIN + page)
     assert 0 <= min(ys) and max(ys) <= PAGE_H - 24  # the style's and the track's name below
+
+
+def test_the_highs_ripple_the_contour(fw):
+    """docs/ipod.md: the highs ripple. Louder highs alone, the bass and the mids as they were: every ridgeline
+    moves."""
+    def ridges(high):
+        styled(fw, CONTOUR, level=[high if b >= 40 else 0.3 for b in range(HALO)], bass=0.5)
+        return [list(line) for line in cz(fw).ridge]
+    assert all(max(abs(a - b) for a, b in zip(q, h)) > 1 for q, h in zip(ridges(0.0), ridges(1.0)))
+
+
+def test_the_mids_lift_a_mound_of_their_own(fw):
+    """As the bass lifts its mound, the mids lift a second: with the bass still, some ridgeline rises by far more than
+    a ripple moves it."""
+    def tops(mid):
+        styled(fw, CONTOUR, level=[mid if 16 <= b < 40 else 0.0 for b in range(HALO)])
+        return [min(line) for line in cz(fw).ridge]
+    assert max(a - b for a, b in zip(tops(0.0), tops(1.0))) > 25
+
+
+def test_a_loud_frame_climbs_to_the_brightest_shade(fw):
+    """Dark low to bright high (docs/ipod.md): at rest the lines lie in the darkest shades; the peak of a loud frame
+    reaches the brightest."""
+    assert contour_marks(fw, kick=1.0, level=[0.7] * HALO, bass=0.8)[-1][2]
 
 
 # The drawing itself, as vgcanvas is given it, in the slide area's coordinates.
