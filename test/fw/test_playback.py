@@ -2279,6 +2279,17 @@ def test_a_snapshot_restores_only_at_a_size_the_save_keeps(saved, n):
     assert restore(saved) == (0 if kept else -7)
 
 
+def test_a_snapshot_whose_paths_hold_quotes_restores_whole(saved):
+    """Paths hold apostrophes ("Guns N' Roses", "Don't"): the restore finds the songs by songs_by_path's SQL, which the
+    host's SQLite reads here. A snapshot of 30 songs whose paths hold 60 apostrophes restores all 30, in its order."""
+    paths = [b"/m/Guns N' Roses/%02d Don't Cry.flac" % i for i in range(30)]
+    rows = saved.load([saved.song(p) for p in paths])
+    saved.mcl.type = LIBRARY
+    saved.deques[saved.library][:] = rows
+    saved.disk.files[QUEUE_FILE] = plain_snapshot(paths)
+    assert restore(saved) == 0 and saved.deques[saved.out] == rows
+
+
 def test_a_position_past_the_queue_keeps_the_last_snapshot(saved):
     full_queue(saved)
     saved.s.dirty, saved.disk.files[QUEUE_FILE] = 1, b'old'
@@ -2498,6 +2509,68 @@ def test_restored_play_carries_on_as_it_would_have(saved):
     assert saved.up_next() == expected
 
 
+@pytest.mark.parametrize('at', [0, 4])  # the restored song the queue's first row, and another
+def test_a_boot_restore_and_its_start_keep_the_play_state(fw, saved, press, at):
+    """A boot (docs/internals.md, Boot resume): memeory_startplayer (ringnav_memory) rebuilds the saved queue and names
+    its track and class, then ringnav_boot's player_start loads it, both loads through ringnav_load as on the Q2. From a
+    boot's zeroed RAM the order, cycle, seen marks, history, Play Next, cursor and the three options come back as saved;
+    both snapshot files stay; neither load is a press (ringnav_load stamps one outside a restore); playback_resumed
+    names the restored song; and a mode choice then ends advanced play."""
+    load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
+    rows = saved.load(saved.albums(3, 3, 3), at)
+    saved.mcl.type = LIBRARY
+    saved.deques[saved.library][:] = rows
+    saved.rng(0xbeef)
+    assert saved.set(0, 3) == 1 and saved.set(1, REPEAT_ALL) == 1 and saved.set(2, 1) == 1
+    saved.s.pend[0], saved.s.npend = (at + 1) % 9, 1  # a Play Next song waiting
+    saved.sec, saved.s.dirty = 30, 1
+    saved.save()
+    state = lambda: (saved.order(), saved.cycle(), saved.seen(), saved.history(), saved.pending(), saved.s.cursor,
+                     saved.s.shuffle, saved.s.repeat, saved.s.folder)
+    want, files = state(), dict(saved.disk.files)
+    saved.forget()  # its release() unlinks both files; a power-off keeps them
+    saved.disk.files.clear(), saved.disk.files.update(files)
+    saved.disk.files['/tmp/q2press.tmp'] = b''  # the press fixture's file, so a stamp's rename lands in press
+    C.memset(C.addressof(saved.s), 0, C.sizeof(State))  # a boot's RAM: .scratch starts zeroed
+    fw.mock('stock_load_trampoline', saved.stock_load)
+    fw.mock('mclLoadPlayList', lambda q, i, kind, *_: load(q, i, kind))  # stock's load runs through the hook
+    info = fw.var('fw_ctx_g_memory_info', C.c_int)
+    info.value = 0
+    assert saved.memory(saved.out) == at and info.value == LIBRARY
+    load(saved.out, at, info.value)  # Home's start of it: ringnav_boot's player_start
+    assert state() == want and {QUEUE_FILE, CHECKPOINT} <= set(saved.disk.files) and press.value == 0
+    assert fw.fn('playback_resumed', C.c_int, C.c_void_p)(saved.deques[saved.handle][at]) == 1
+    fw.fn('ringnav_mode', C.c_int, C.c_int)(0)
+    assert saved.s.active == 0
+
+
+@pytest.mark.parametrize('gone', [None, 'a song heard', 'the song playing'])
+def test_a_restore_keeps_the_history_previous_walks_back_along(saved, gone):
+    """Previous follows the songs played, and the history comes back after a restart without missing files
+    (docs/manual/guide.html). The history here is Shuffle Songs', no prefix of the order Shuffle Off then sorts,
+    and queue row 0 is among the songs heard, not the one playing."""
+    start = saved.fw.fn('ringnav_start_queue', C.c_int, C.c_int)
+    full_queue(saved)  # Shuffle Songs, Repeat All: three songs heard
+    if 0 not in saved.seen():
+        start(0)
+        saved.mcl.pos = 0
+        saved.run(1)
+    assert saved.set(0, 0) == 1
+    assert saved.history() != saved.order()[:saved.s.hn] and 0 in saved.seen() and saved.mcl.pos != 0
+    saved.sec, saved.s.dirty = 20, 1
+    saved.save()
+    name = lambda i: paths([saved.deques[saved.handle][i]])[0]
+    heard, seen = [name(i) for i in saved.history()], {name(i) for i in saved.seen()}
+    lost = {None: None, 'a song heard': heard[1], 'the song playing': heard[-1]}[gone]
+    if lost:
+        saved.fw.mock('fw_access', lambda path, *_: -1 if C.string_at(path) == lost else 0)
+    restore(saved)
+    want = [p for p in heard if p != lost] + ([name(saved.mcl.pos)] if gone == 'the song playing' else [])
+    assert [name(i) for i in saved.history()] == want
+    assert gone or {name(i) for i in saved.seen()} == seen
+    assert saved.prev() == 0 and name(saved.mcl.pos) == want[-2]
+
+
 def test_the_checkpoint_elapsed_wins_when_it_matches(saved):
     full_queue(saved)
     saved.sec, saved.s.dirty = 10, 1
@@ -2526,6 +2599,21 @@ def test_memory_playback_off_seeks_nowhere(saved):
     saved.fw.var('g_memory_play', C.c_ubyte).value = 1
     restore(saved)
     assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 0
+
+
+@pytest.mark.parametrize('queue', ['advanced', 'plain'])
+def test_in_vehicle_mode_alone_restores_the_queue_at_its_second(fw, saved, queue):
+    """Car mode alone, Memory Playback off, resumes an advanced queue and a plain one, which playback_save keeps, at
+    the saved second (docs/internals.md, Boot resume: with Memory Playback or car mode, at the saved second with
+    Location or in car mode)."""
+    fw.var('g_memory_play', C.c_ubyte).value = 0
+    fw.var('g_carmode', C.c_ubyte).value = 1
+    (full_queue if queue == 'advanced' else plain_queue)(saved)
+    saved.sec, saved.s.dirty = 33, 1
+    saved.save()
+    pos = saved.mcl.pos
+    assert restore(saved) == pos and fw.calls('mclSetStartSeekTime')[-1][1][0] == 33
+    assert fw.fn('playback_resumed', C.c_int, C.c_void_p)(saved.deques[saved.handle][pos]) == 1
 
 
 def test_no_memory_playback_is_stocks(saved):
