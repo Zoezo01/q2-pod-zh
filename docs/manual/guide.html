@@ -890,17 +890,19 @@ http://stream.radioparadise.com/mp3-128</pre>
 
   <div class="sec">
   <h2 id="scrobble">Last.fm and ListenBrainz</h2>
-  <p>The Q2 records each listen on the card. For Last.fm, link your account on the Q2. For ListenBrainz, save a plain-text file named <code>.scrobble.ini</code> (with the dot, no <code>.txt</code>) at the card’s root, with the section below. Do not add a service that you do not use: a placeholder counts as an account, and its failures stop all uploads.</p>
+  <p>The Q2 records each listen on the card, and uploads them to Last.fm, ListenBrainz or both. Do not add a service that you do not use: a placeholder counts as an account, and its failures stop all uploads.</p>
   <div class="sub">
-  <h3>Last.fm</h3>
-  <p>You do not need an API key or a file. Follow <a href="#lastfm-link">Link your Last.fm account</a>. The Q2 saves your session key in <code>.scrobble.ini</code>. If your file already has a working <code>SESSION_KEY</code>, keep it.</p>
-  <p>To use your own Last.fm API key and secret in place of the Q2’s, put them in the file:</p>
-  <pre>[LASTFM]
-API_KEY=0123456789abcdef0123456789abcdef
-API_SECRET=fedcba9876543210fedcba9876543210</pre>
+  <h3 id="lastfm-link">Link your Last.fm account</h3>
+  <p>You do not need an API key or a file.</p>
+  <ol class="steps">
+    <li>Connect the Q2 to Wi-Fi, then open <b>System settings → Network → Link Last.fm</b>.</li>
+    <li>Scan the code with your phone, then approve access on Last.fm.</li>
+    <li>Select <b>Done</b> on the Q2. It saves your session key in <code>.scrobble.ini</code> and uploads your listens.</li>
+  </ol>
   </div>
   <div class="sub">
   <h3>ListenBrainz</h3>
+  <p>Save a plain-text file named <code>.scrobble.ini</code> (with the dot, no <code>.txt</code>) at the card’s root, with this section:</p>
   <pre>[LISTENBRAINZ]
 TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   <p>Copy your user token from listenbrainz.org/settings.</p>
@@ -929,13 +931,17 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </table>
   </div>
   <div class="sub">
-  <h3 id="lastfm-link">Link your Last.fm account</h3>
-  <p>Connect the Q2 to Wi-Fi and open <b>System settings → Network → Link Last.fm</b>. The Q2 uses its own Last.fm API key, or yours when <code>[LASTFM]</code> has <code>API_KEY</code> and <code>API_SECRET</code>. Scan the code with your phone, approve access on Last.fm, then press <b>Done</b> on the Q2. It saves <code>SESSION_KEY</code> on the card and uploads your queued listens. You can now remove any old <code>PASSWORD</code> line from <code>[LASTFM]</code>. If Last.fm refuses the password in the file, <b>Upload Scrobbles</b> opens <b>Link Last.fm</b>.</p>
-  <p>For setup on a computer with your own API key and secret in the file, download <a href="https://github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py">lastfm_key.py</a> and run it with Python 3.9 or newer and the path to your card’s file. On Windows, use <code>py</code>.</p>
+  <h3 id="lastfm-own">Your own Last.fm API key (legacy)</h3>
+  <p>Earlier setups put a Last.fm API key and secret in the file. The Q2 uses them in place of its own key:</p>
+  <pre>[LASTFM]
+API_KEY=0123456789abcdef0123456789abcdef
+API_SECRET=fedcba9876543210fedcba9876543210</pre>
+  <p>To get a session key with your key, use <b>Link Last.fm</b>. Or, on a computer, download <a href="https://github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py">lastfm_key.py</a> and run it with Python 3.9 or newer and the path to your card’s file. On Windows, use <code>py</code>.</p>
   <pre>python3 lastfm_key.py /path/to/card/.scrobble.ini</pre>
-  <p>Approve access in your browser, then press Enter in the terminal. If the browser does not open, use the printed link. The helper saves <code>SESSION_KEY</code> and removes any old Last.fm password from the file. If you lose the card, revoke the app in <b>Settings → Applications</b> on Last.fm. A password previously stored on the card may still be recoverable.</p>
+  <p>Approve access in your browser, then press Enter in the terminal. If the browser does not open, use the printed link. The helper saves <code>SESSION_KEY</code> and removes any old Last.fm password from the file.</p>
+  <p>A <code>PASSWORD</code> line works only with your own key. If Last.fm refuses it, <b>Upload Scrobbles</b> opens <b>Link Last.fm</b>. After you link, remove the line. To use the Q2’s key, remove <code>API_KEY</code> and <code>API_SECRET</code>, then link again.</p>
   </div>
-  <div class="note important"><p><span class="label">Caution:</span> Keep the card safe. <code>.scrobble.ini</code> contains your credentials in plain text. If you install an app that keeps logins, <b>Upload Scrobbles</b> moves your password, session key and token into the app and asks if it can remove them from the card. Your API key and secret stay in the file.</p></div>
+  <div class="note important"><p><span class="label">Caution:</span> Keep the card safe. <code>.scrobble.ini</code> contains your credentials in plain text. If you lose the card, revoke the app in <b>Settings → Applications</b> on Last.fm. A password previously stored on the card may still be recoverable. If you install an app that keeps logins, <b>Upload Scrobbles</b> moves your session key, password and token into the app and asks if it can remove them from the card. Your own API key and secret stay in the file.</p></div>
   </div>
 
 </section>
@@ -1101,9 +1107,10 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Rounded Corners</td><td>Minimal and Modern. On: pill-shaped bars and rounded tiles. Off: full-width bars and square tiles.</td></tr>
       <tr><td>Home</td><td>Split (default): the menu adjacent to the cover. Full: only the menu. Carousel: the Shanling home carousel of eight cards. The wheel moves between them, and Centre opens one.</td></tr>
       <tr><td>Shortcut</td><td>The shortcut row on Home. Push it to see a list: Favourites, Shuffle, Rated Albums, Rated Artists, Playlists, Artists, Albums, Games, Podcasts, Audiobooks and None, then the card apps, then the card games. Select one.</td></tr>
-      <tr><td>Battery</td><td>Icon (default), Percent, Icon + Percent (not in Classic) or Percent Inside.</td></tr>
+      <tr><td>Battery</td><td>Icon (default), Percent, Icon + Percent (not Classic) or Percent Inside.</td></tr>
       <tr><td>Time in Title</td><td>On: the title bar shows the time. Off: it shows the page name, and Home shows Q2 Pod. In Classic, it always shows the page name, and On adds the time.</td></tr>
       <tr><td>Show Wordmark</td><td>On (default): the Home title shows Q2 Pod, where an iPod shows iPod. Off: it stays empty.</td></tr>
+      <tr><td>Show Sample Rate</td><td>Off by default. On: the status bar shows the output rate, for example 44.1k or DSD64, when it has space. Not for Bluetooth.</td></tr>
       <tr><td>Centred Now Playing</td><td>Minimal and Modern. On: the art large and centred.</td></tr>
       <tr><td>Library on Home</td><td>Classic, Home: Split. On (default): Library opens on Home, adjacent to the pane. Off: it opens its own page.</td></tr>
       <tr><td>Row Preview</td><td>Classic, Home: Split. On (default): the pane shows the highlighted row. Off: it shows the current song.</td></tr>
@@ -1141,7 +1148,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td>Sort</td><td>Album (default), Artist (then year), Year, Recently Added, Most Played or Random. Random shuffles again each time.</td></tr>
-      <tr><td>Artist View</td><td>An artist’s albums as Cover Flow (default), a Grid or a List of names. In Cover Flow, an <b>All albums</b> card plays them all, and Return goes back to Artists.</td></tr>
+      <tr><td>Artist View</td><td>An artist’s albums as Cover Flow (default), a Grid or a List of names. In Cover Flow, an <b>Also Appears On…</b> card shows other albums with the artist’s songs, for example a soundtrack. An <b>All albums</b> card plays them all, and Return goes back to Artists.</td></tr>
       <tr><td>Playlist View</td><td>List (default), or Cover Flow: playlists as covers (<a href="#playlists">Playlists</a>).</td></tr>
       <tr><td>Fast Navigation</td><td>Off by default. On: when you turn quickly, the Year sort also goes by years. The large letter stays until you lift your thumb. It keeps small copies of the covers on the card.</td></tr>
       <tr><td>Position Bar</td><td>Off by default. On: a thin bar shows your position. Move it with your finger to go through your albums.</td></tr>

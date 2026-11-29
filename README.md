@@ -20,7 +20,7 @@
 <table>
   <tr valign="top">
     <td width="200"><b>Interface</b></td>
-    <td>Home in a Split, Full or Carousel layout. Menus, Now Playing (regular or Centred), Cover Flow you can swipe, six visualizers and Games. Quick Settings with a swipe down from the top of the screen.</td>
+    <td>Home in a Split, Full or Carousel layout. Menus, Now Playing (regular or Centred), Cover Flow you can swipe and six visualizers. Quick Settings with a swipe down from the top of the screen.</td>
   </tr>
   <tr valign="top">
     <td><b>Display</b></td>
@@ -60,7 +60,7 @@
   </tr>
   <tr valign="top">
     <td><b>Scrobbling</b></td>
-    <td>Send your listens to Last.fm or ListenBrainz over Wi-Fi, by hand or automatically, and choose how much of a song counts.</td>
+    <td>Send your listens to Last.fm or ListenBrainz over Wi-Fi, by hand or automatically, and choose how much of a song counts. Link Last.fm on the Q2 with your phone, no API key needed.</td>
   </tr>
   <tr valign="top">
     <td><b>Podcasts and audiobooks</b></td>
@@ -216,7 +216,7 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-mixtape">Mixtape</a></b></td>
-    <td>Mixes from your own music, 5 minutes to an hour long: a shuffle, your most played, forgotten favourites, songs that sound like an album or artist, or Last.fm's and ListenBrainz's picks. In <b>Library → Apps → Mixtape</b>.</td>
+    <td>Mixes from your own music, 5 minutes to an hour long: a shuffle, your most played, forgotten favourites, songs that sound like an album or artist, artists like your most played, or ListenBrainz's picks. In <b>Library → Apps → Mixtape</b>.</td>
     <td></td>
   </tr>
   <tr valign="top">
