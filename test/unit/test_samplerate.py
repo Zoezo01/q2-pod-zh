@@ -29,7 +29,6 @@ def lib():
                         '-Werror', str(ROOT/'patch/samplerate.c'), '-o', str(d/'rate.so')], check=True)
         so = Lib(str(d/'rate.so'))
         so.sr_now.argtypes = [C.c_int, C.c_char_p, C.c_uint]
-        so.sr_forget.argtypes = []
         so.root = d/'root'
         so.sr_parse_hw_params.argtypes = [C.c_char_p, C.POINTER(Out)]
         so.sr_dop.argtypes = [C.POINTER(Out), C.c_int]
@@ -125,7 +124,6 @@ def pcm(root, card, dev, state, params):
 def root(lib):
     import shutil
     shutil.rmtree(lib.root, ignore_errors=True)
-    lib.sr_forget()
     yield lib.root
     shutil.rmtree(lib.root, ignore_errors=True)
 
@@ -142,11 +140,6 @@ def test_nothing_open_shows_nothing(lib, root):
     assert now(lib) == ''
 
 
-def test_the_open_pcm_shows(lib, root):
-    pcm(root, 0, 0, 'RUNNING', hw('S16_LE', 44100))
-    assert now(lib) == '44.1k'
-
-
 def test_a_usb_dac_beside_a_closed_headphone_dac(lib, root):
     pcm(root, 0, 0, '', b'closed\n')
     pcm(root, 1, 0, 'RUNNING', hw('S24_3LE', 96000))
@@ -161,15 +154,6 @@ def test_the_running_pcm_wins_over_one_only_prepared(lib, root):
 
 def test_a_paused_pcm_keeps_its_rate(lib, root):
     pcm(root, 0, 0, 'PAUSED', hw('S24_LE', 48000))
-    assert now(lib) == '48k'
-
-
-def test_a_read_is_kept_half_a_second(lib, root):
-    pcm(root, 0, 0, 'RUNNING', hw('S16_LE', 44100))
-    assert now(lib) == '44.1k'
-    pcm(root, 0, 0, 'RUNNING', hw('S16_LE', 48000))
-    assert now(lib) == '44.1k'  # cached
-    lib.sr_forget()
     assert now(lib) == '48k'
 
 

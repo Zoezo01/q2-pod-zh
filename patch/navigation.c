@@ -3375,7 +3375,7 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
         if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
-        if (i == POD_SAMPLERATE) bar_repaint(0);
+        if (i == POD_SAMPLERATE && bar_rate_stale()) bar_repaint(0); /* the tick's read, now */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
         if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(st.pod_label[i]));
@@ -3870,6 +3870,8 @@ static void bar_sync(widget_t *bar) {
     }
     int app_shown = app && reach[mode] + app <= BATT_ROOM;
     bar_addon_sync(app_shown);
+    /* Show Sample Rate's room ends where the group's ink starts */
+    bar_rate_room(reach[mode] + (app_shown ? app : 0));
     widget_set_visible(st.bar_icon, 0, 0);
     widget_set_visible(st.bar_pct, 0, 0);
     widget_set_visible(st.bar_slot, 1, 0);
@@ -3912,6 +3914,7 @@ int ringnav_showface(widget_t *bar) {
             widget_invalidate_force(bar, (void *)0);
         }
     }
+    /* Show Sample Rate's one read, so a new rate shows now, not at the clock's next minute */
     if (g_backlight_status && bar_rate_stale()) widget_invalidate_force(bar, (void *)0);
     return result;
 }

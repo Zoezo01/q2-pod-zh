@@ -366,8 +366,12 @@ void paint_panel(widget_t *w, canvas_t *canvas, const rect_t *r, const char *sha
 #define PANEL_DROP 2
 unsigned stops_row(const stops_t *s, int j, int h) __attribute__((pure));
 int bar_repaint(const void *info);
+/* samplerate.c: Show Sample Rate's setting (pod_values); the tick's read of the rate, 1 when the
+ * bar's text changed; bar_sync's px the right-hand group's ink reaches from the battery's right
+ * edge; the bar's paint, which draws the text the tick read */
 extern int sr_setting;
 int bar_rate_stale(void);
+void bar_rate_room(int used);
 void bar_rate_paint(widget_t *bar, canvas_t *canvas);
 void clock_text(widget_t *label, int negative, int t);
 widget_t *list_row(widget_t *view, const char *icon, int (*click)(void *, event_t *), void *ctx);

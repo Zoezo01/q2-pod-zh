@@ -80,36 +80,23 @@ int sr_format(const sr_out *o, int mode, char *buf, unsigned size) {
  * The live reading
  **************************************************************************************************/
 
-#define SR_EVERY_MS 500 /* a read at most this often while shown */
 #define SR_CARDS 8
 
-static struct {
-    unsigned at; /* the last read's time, never 0 once read */
-    int mode;
-    char text[16];
-} sr __attribute__((section(".scratch")));
-
 #ifdef PEQ_HOST
-static unsigned sr_clock(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (unsigned)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
-}
 static int sr_bluetooth(void) { return 0; }
 static int sr_song_is_dsd(void) { return 0; }
 #else
-#define sr_clock time_now_ms
 /* Bluetooth shows nothing, as a USB DAC's display shows only what comes over its cable. */
 static int sr_bluetooth(void) { return mclGetOutputWay() == 1; }
-/* The playing song's file is a DSF or DSDIFF, so a fast enough PCM is DoP (crossfade.c's test). */
+/* The playing song's file is a DSF or DSDIFF, so a fast enough PCM is DoP (crossfade.c's test).
+ * ponytail: no lock on the queue, as queue_now's other readers on the UI thread (np_sync) take
+ * none. */
 static int sr_song_is_dsd(void) {
-    void *q = P(mcl_pdeqplaylist, 0);
-    unsigned pos = (unsigned)I(MCL_POS, 0);
-    const char *p = q && pos < deque_size(q) ? P(deque_at(q, pos), REC_PATH) : 0,
-               *e = p ? strrchr(p, '.') : 0;
+    unsigned at, n;
+    void *r = queue_now(&at, &n);
+    const char *p = r ? P(r, REC_PATH) : 0, *e = p ? strrchr(p, '.') : 0;
     return e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff"));
 }
-
 #endif
 
 /* The open playback PCM's: one RUNNING, else the first open (prepared or paused), cards 0 to 7. */
@@ -142,123 +129,114 @@ static int sr_alsa(sr_out *o) {
     return found != 0;
 }
 
-/* Forget the last read, so the next sr_now reads again (a setting change, the tests). */
-void sr_forget(void) { sr.at = 0, sr.text[0] = 0; }
-
-/* The bar's text now while mode (Show Sample Rate) is on, none on Bluetooth: read at most every
- * SR_EVERY_MS. Its length, 0 for none. */
+/* The bar's text now while mode (Show Sample Rate) is on, none on Bluetooth: its length, 0 for
+ * none. It reads the PCMs each call; only the bar's tick calls it (bar_rate_stale). */
 int sr_now(int mode, char *buf, unsigned size) {
-    if (!size) return 0;
-    buf[0] = 0;
-    if (!mode) return 0;
-    unsigned now = sr_clock();
-    if (!sr.at || now - sr.at >= SR_EVERY_MS || mode != sr.mode) {
-        sr_out o = { 0, 0, 0 };
-        int ok = !sr_bluetooth() && sr_alsa(&o);
-        if (ok) sr_dop(&o, sr_song_is_dsd());
-        if (!ok) o.rate = 0, o.dsd = 0;
-        sr_format(&o, mode, sr.text, sizeof sr.text);
-        sr.at = now | !now, sr.mode = mode;
-    }
-    unsigned n = (unsigned)strlen(sr.text);
-    if (n >= size) n = size - 1;
-    memcpy(buf, sr.text, n);
-    buf[n] = 0;
-    return (int)n;
+    sr_out o = { 0, 0, 0 };
+    if (mode && !sr_bluetooth() && sr_alsa(&o)) sr_dop(&o, sr_song_is_dsd());
+    return sr_format(&o, mode, buf, size);
 }
 
 /***************************************************************************************************
- * The status bar's label
+ * The status bar's text
  **************************************************************************************************/
 
 int sr_setting
     __attribute__((section(".scratch"))); /* POD_SAMPLERATE's value, pod_settings reads it */
 
 #ifndef PEQ_HOST
-static char painted_rate[16] __attribute__((section(".scratch")));
-
-int bar_rate_stale(void) {
+/* The text the tick read and how far bar_sync's right-hand group reaches; the widths drawn by,
+ * measured again only when key (the text, Classic's title, their faces, the clock's form) changes:
+ * the text's, the widest clock's and the title's; at, the x + 1 the last paint drew it at, 0 none.
+ */
+static struct {
     char text[16];
+    int used, at, w, clock, title;
+    unsigned key;
+} rb __attribute__((section(".scratch")));
+
+/* ringnav_showface's tick while lit, and the switch: the rate read now, 1 when the bar's text
+ * changes. Paints draw what this read. */
+int bar_rate_stale(void) {
+    char text[sizeof rb.text] = { 0 }; /* whole, as memcpy copies all of it */
     sr_now(pod_value(POD_SAMPLERATE), text, sizeof text);
-    return strcmp(text, painted_rate) != 0;
+    if (!strcmp(text, rb.text)) return 0;
+    memcpy(rb.text, text, sizeof text);
+    return 1;
+}
+void bar_rate_room(int used) { rb.used = used; }
+
+/* s's width at px in the face draw_centred draws it in. */
+static int measure(canvas_t *canvas, const unsigned *s, unsigned n, int px) {
+    canvas_set_font(canvas, theme_face(s, (int)n, &px), px);
+    return (int)(canvas_measure_text(canvas, s, n) + 0.5f);
 }
 
-/* Add a visible widget's footprint, in bar coordinates, to the appropriate side. The Classic
- * layout parks the stock EQ and other unused widgets off-screen. */
-static void occupy(widget_t *bar, widget_t *w, int *left, int *right) {
-    if (!w || !widget_get_visible(w)) return;
-    widget_t *parent = P(w, W_PARENT);
-    int x = I(w, W_X), y = I(w, W_Y), width = I(w, W_W);
-    if (parent != bar) {
-        x += I(parent, W_X);
-        y += I(parent, W_Y);
-    }
-    if (y + I(w, W_H) <= 0 || y >= I(bar, W_H) || x < 0 || x + width > I(bar, W_W)) return;
-    if (x + width / 2 < I(bar, W_W) / 2) {
-        if (x + width > *left) *left = x + width;
-    } else if (x < *right) {
-        *right = x;
-    }
-}
-
+/* The bar's background paint: the text at the battery number's size and ink, in the room nothing
+ * else takes, never over the widest clock or a title in its place. Minimal and Modern try after
+ * the play state and EQ (or the Q2 mark) first, Classic left of its icons, then after its title's
+ * ink. A new place repaints the bar after this frame, which may still show the old one.
+ * ponytail: the clock's room is its widest text in English's 12-hour form: a language whose PM
+ * or AM is wider may reach the text. */
 void bar_rate_paint(widget_t *bar, canvas_t *canvas) {
-    char text[sizeof painted_rate];
-    int n = sr_now(pod_value(POD_SAMPLERATE), text, sizeof text);
-    memcpy(painted_rate, text, n + 1);
-    if (!n || !st.bar_slot) return;
-
-    widget_t *clock = widget_lookup(bar, "label_clock", 1), *row = P(st.bar_slot, W_PARENT);
-    if (!clock) return;
-    int left = 24, right = I(bar, W_W) - 24;
-    occupy(bar, st.bar_idle, &left, &right);
-    occupy(bar, st.bar_state, &left, &right);
-    occupy(bar, st.bar_eq, &left, &right);
-    int bar_px = theme()->font_px[ROLE_BAR];
-    widget_t *title = st.bar_title;
-    const unsigned *caption = title ? widget_get_text(title) : (const unsigned *)0;
-    if (caption && *caption && widget_get_visible(title)) {
-        /* Classic's left-aligned title has two 2 px margins. Short captions never scroll,
-         * so their unused box can take the rate. Keep the full box for scrolling and RTL. */
-        int width = I(title, W_W), px = bar_px;
-        unsigned len = wide_len(caption);
-        if (!bidi_rtl(caption, len)) {
-            const char *face = theme_face(caption, (int)len, &px);
-            canvas_set_font(canvas, face, px);
-            int ink = (int)canvas_measure_text(canvas, caption, len) + 5;
-            if (ink < width) width = ink;
+    if (!*rb.text && !rb.at) return;
+    unsigned label[sizeof rb.text], n = wide_text(label, sizeof label / sizeof *label, rb.text);
+    widget_t *row = st.bar_slot ? P(st.bar_slot, W_PARENT) : (void *)0, *t = st.bar_title;
+    int at = 0;
+    if (n && row && rb.used) {
+        static const unsigned none = 0;
+        const unsigned *title = t && widget_get_visible(t) ? widget_get_text(t) : (void *)0;
+        if (!title) title = &none;
+        /* clock_show's forms: AM or PM only under Minimal and Modern's 12-hour clock */
+        int bar_px = theme()->font_px[ROLE_BAR], full = g_time24h_flag || t;
+        unsigned tn = wide_len(title),
+                 form[3] = { (unsigned)bar_px, (unsigned)full,
+                             (unsigned)theme()->font[ROLE_TITLE] },
+                 key = hash_bytes(fnv(FNV_SEED, (const unsigned char *)rb.text),
+                                  (const unsigned char *)title, tn * sizeof *title);
+        key = hash_bytes(key, (const unsigned char *)form, sizeof form);
+        if (key != rb.key) {
+            char s[48];
+            unsigned wide[48];
+            tk_snprintf(s, sizeof s, full ? "%d:%02d" : tr("%d:%02d PM"), 12, 59);
+            rb.key = key;
+            rb.w = measure(canvas, label, n, BATT_PX);
+            /* label_clock's own size: Classic's bar size, else the 16 tools/ipod.py gives it */
+            rb.clock = measure(canvas, wide, wide_text(wide, 48, s), bar_px ? bar_px : 16);
+            /* a right-to-left title: all of its box, wherever AWTK puts the text */
+            rb.title = !tn ? 0 : bidi_rtl(title, tn) ? 1 << 16 : measure(canvas, title, tn, bar_px);
         }
-        int end = I(title, W_X) + width;
-        if (end > left) left = end;
+        int left, mid = I(bar, W_W) / 2, c0 = mid - rb.clock / 2, c1 = c0 + rb.clock;
+        if (t) { /* Classic: the title's ink, 2 px into its box, or all of a box it overflows */
+            left = I(t, W_X) + (!tn ? 0 : rb.title + 4 > I(t, W_W) ? I(t, W_W) : 2 + rb.title);
+            if (st.bar_titled) c0 = c1 = left; /* the clock made way for the title */
+        } else {
+            widget_t *const lefts[] = { st.bar_state, st.bar_eq, st.bar_idle };
+            left = st.bar_idle ? I(st.bar_idle, W_X) - STATUS_GAP : 0; /* the Q2 mark's column */
+            for (unsigned k = 0; k < sizeof lefts / sizeof *lefts; ++k) {
+                widget_t *w = lefts[k], *p = w ? P(w, W_PARENT) : (void *)0;
+                int end = w && widget_get_visible(w)
+                              ? I(w, W_X) + I(w, W_W) + (p != bar ? I(p, W_X) : 0)
+                              : 0;
+                if (end > left) left = end;
+            }
+            /* Time in Title off: the page's title in the clock's box */
+            widget_t *clock = st.bar_titled ? widget_lookup(bar, "label_clock", 1) : (void *)0;
+            if (clock) c0 = I(clock, W_X), c1 = c0 + I(clock, W_W);
+        }
+        int lx = left + STATUS_GAP,
+            rx = I(row, W_X) + I(st.bar_slot, W_X) + I(st.bar_slot, W_W) - rb.used - STATUS_GAP -
+                 rb.w,
+            fit_l = lx + rb.w + STATUS_GAP <= c0,
+            fit_r = rx - STATUS_GAP >= (c1 > left ? c1 : left);
+        if (fit_l || fit_r) {
+            int x = fit_r && (t || !fit_l) ? rx : lx;
+            rect_t r = { x, I(row, W_Y), rb.w, I(row, W_H) };
+            draw_centred(canvas, label, n, &r, BATT_PX, RGBA(0xffffff)); /* as paint_battery */
+            at = x + 1;
+        }
     }
-    for (unsigned i = 0; i < widget_count_children(row); ++i)
-        occupy(bar, widget_get_child(row, i), &left, &right);
-
-    const char *clock_face = bar_px ? "classic-light" : "default";
-    int clock_w = I(clock, W_W);
-    /* A page title can scroll inside the clock widget. Give it the entire box. The time is
-     * centred. Reserve its widest form so a tick can't move the rate out of the dirty region. */
-    if (!st.bar_titled) {
-        static const unsigned widest[] = { '0', '0', ':', '0', '0', ' ', 'P', 'M', 0 };
-        canvas_set_font(canvas, clock_face, bar_px ?: 16);
-        int ink =
-            (int)canvas_measure_text(canvas, widest, st.bar_title || g_time24h_flag ? 5 : 8) + 2;
-        if (ink < clock_w) clock_w = ink;
-    }
-    int clock_x = I(clock, W_X) + (I(clock, W_W) - clock_w) / 2;
-    int clock_end = clock_x + clock_w;
-    const int gap = STATUS_GAP, px = 15;
-    int classic = bar_theme()->painter[PAINT_BAR] == BAR_GLOSS;
-    const char *face = classic ? "classic-light" : "default";
-    unsigned label[sizeof text];
-    wide_text(label, sizeof label / sizeof *label, text);
-    canvas_set_font(canvas, face, px);
-    int w = (int)canvas_measure_text(canvas, label, n) + 2;
-    int fits_left = left + 2 * gap + w <= clock_x;
-    int fits_right = clock_end + 2 * gap + w <= right;
-    int prefer_right = bar_px != 0;
-    if (!fits_left && !fits_right) return;
-    int x = fits_right && (prefer_right || !fits_left) ? right - gap - w : left + gap;
-    final_text(canvas, face, label, &(rect_t){ x, 0, w, I(bar, W_H) }, px,
-               ipod_light() ? 0xff000000u : 0xffffffffu);
+    if (at != rb.at && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
+    rb.at = at;
 }
 #endif
