@@ -352,6 +352,7 @@ def test_the_language_in_use_or_a_no_is_no_change(fw, picking):
     pick(fw, 1)
     pick(fw, 5)  # past the tables
     assert picking.written == [] and set(picking.files) >= {COPY} and '/mnt/data/q2-lang-fr.tsv' not in picking.files
+    assert picked(fw, picking, 2) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
 
 
 def picked(fw, picking, i):
@@ -379,11 +380,12 @@ def test_a_failed_copy_says_so_and_keeps_the_language(fw, picking):
 def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
     Config(fw, LANG='de')
     picking.files[COPY] = b'# Deutsch\n'
+    picking.files['/mnt/data/q2-lang-fr.tsv'] = b'# Old\n'  # a copy already in place
     fw.fn('language_offered', C.c_int)()
     Files(fw, picking.files).fail_rename = True  # the copy's .new can't be put in its place
     assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
     assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n'
-    assert not [name for name in picking.files if name.startswith('/mnt/data/q2-lang-fr')]
+    assert picking.files['/mnt/data/q2-lang-fr.tsv'] == b'# Old\n' and '/mnt/data/q2-lang-fr.tsv.new' not in picking.files
 
 
 def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_restarts_last(fw, picking):
