@@ -60,15 +60,16 @@ static void prompt(const char *status, const char *action) {
 }
 
 static int save_session(void) {
-    char current[256];
-    fm_setting("API_KEY", current);
-    if (strcmp(current, fm.api)) return 0;
-    fm_setting("API_SECRET", current);
-    if (strcmp(current, fm.secret)) return 0;
+    char current[256], secret[256];
+    scrobble_pair(current, secret);
+    if (strcmp(current, fm.api) || strcmp(secret, fm.secret)) return 0;
     fm_setting("SESSION_KEY", current);
     if (navigator_window_is_exist("usbmode_page")) return 0;
     if (!strcmp(current, fm.session)) return 1;
     if (strcmp(current, fm.previous)) return 0;
+    /* a card without the file, linked with Q2 Pod's pair: its section first, for stock's writer */
+    void *f = access(SCROBBLE_INI, 0) ? fopen(SCROBBLE_INI, "wb") : 0;
+    if (f) fwrite("[LASTFM]\n", 9, 1, f), fclose(f);
     if (toolsWriteConfig(SCROBBLE_INI, "LASTFM", "SESSION_KEY", fm.session)) return 0;
     fm_setting("SESSION_KEY", current);
     return !strcmp(current, fm.session);
@@ -164,8 +165,7 @@ int lastfm_link(void *ctx, event_t *event) {
         toast(tr("Finishing Last.fm request"));
         return 0;
     }
-    fm_setting("API_KEY", fm.api);
-    fm_setting("API_SECRET", fm.secret);
+    scrobble_pair(fm.api, fm.secret);
     fm_setting("SESSION_KEY", fm.previous);
     if (!valid_key(fm.api) || !fm.secret[0]) {
         toast(tr("Check the Last.fm API key and secret"));

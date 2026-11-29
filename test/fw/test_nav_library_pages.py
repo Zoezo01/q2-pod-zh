@@ -2600,6 +2600,17 @@ def test_the_library_adds_the_card_s_media_folders_and_upload(fw, ui):
                                                'Upload Scrobbles', 'Update Library']
 
 
+@pytest.mark.parametrize('config, shown', [({}, False), ({'SESSION_KEY': b'sk'}, True),
+                                          ({'API_KEY': b'key', 'API_SECRET': b'sec'}, True)])
+def test_upload_scrobbles_waits_for_a_login_with_only_q2_pods_api_pair(fw, ui, config, shown):
+    """Q2 Pod's own pair alone is Network's Link Last.fm, not an Upload Scrobbles row; a session key it saved, or the
+    card's own pair (whose press opens Link Last.fm), is."""
+    from test_scrobble import app_pair
+    app_pair(fw)
+    win, view = library(fw, ui, **config)
+    assert ('Upload Scrobbles' in [c for c, _ in page_rows(ui, view)]) == shown
+
+
 TAPE = {'/mnt/mmc/.tape/q2app': b'name=Mixtape\nrow=library\n', '/mnt/mmc/.tape/q2-tape': b'ELF'}
 TOOLS = {'/mnt/mmc/.tools/q2app': b'name=Utilities\nrow=library\n', '/mnt/mmc/.tools/q2-tools': b'ELF'}
 

@@ -31,6 +31,8 @@ Rebuilt firmware uses `assets/boot-logo.jpg` as the boot splash. Pass another 32
 
 The build replaces the stock equalizer page with a 30-band PEQ editor (bands, shelves, preamp, on/off, presets, stock's built-in genre presets, `/EQ` import) and patch `hciplayer`'s equalizer filter with the matching DSP. Both also clear the 44.1 kHz AAC capability bit in `bluealsa` (see [internals.md](internals.md#bluetooth-aac)).
 
+Q2 Pod's own Last.fm API pair, which Link Last.fm and the uploads use on a card without one, comes from a file outside the repo: `~/.config/q2-pod/lastfm.ini`, or the file `Q2_LASTFM` names, with `API_KEY=` and `API_SECRET=` lines. A build without it has no pair of its own, so its Link Last.fm needs the card's; the manifest's `lastfm_app` says which, and `tools/release.py` refuses a release without one ([internals.md](internals.md#scrobbling)).
+
 ### FLAC fast paths
 
 On by default: all three (sync, LPC and output, `flac_words` in `tools/peq.py`). `--stock-flac` builds the stock decoder paths instead. Each is checked against the pinned V1.36 player.

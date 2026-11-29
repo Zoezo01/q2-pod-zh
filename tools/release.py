@@ -43,6 +43,7 @@ def validate(directory):
     m = json.loads((directory/'manifest.json').read_text())
     check(m['version'] == TAG, 'Wrong build identity')
     check(m['update_repo'] == REPO, f"Network Update fetches {m['update_repo']}'s releases, not {REPO}'s")
+    check(m.get('lastfm_app'), "No Q2 Pod Last.fm pair built in: ~/.config/q2-pod/lastfm.ini needs API_KEY and API_SECRET")
     check(m['input_zip_sha256'] == ZIP_SHA and m['stock_demo_sha256'] == DEMO_SHA, 'Wrong stock identity')
     # test/patch.py (below) checks the sources and the demo, stock-demo and patch.bin hashes.
     for name, key in [('rootfs.squashfs', 'rootfs_sha256'), ('update.tar', 'update_sha256')]:

@@ -3,9 +3,9 @@
 #include "navigation.h"
 
 /* Stock's DLNA, AirPlay and Wi-Fi File Transfer, then Link Last.fm while .scrobble.ini has
- * Last.fm's API pair (lastfm_link.c), then card apps whose q2app says row=network, by name, such as
- * a VPN. A Q2 with neither shows stock's page as is. Hooked on stock's
- * systemset_netservice_page_init (tools/build.py). */
+ * Last.fm's API pair or the build has Q2 Pod's own (lastfm_link.c), then card apps whose q2app says
+ * row=network, by name, such as a VPN. A Q2 with neither shows stock's page as is. Hooked on
+ * stock's systemset_netservice_page_init (tools/build.py). */
 int ringnav_netservice(void *win, void *ctx) {
     int result = stock_netservice_trampoline(win, ctx), linkable = 0;
     void *view = win ? widget_lookup(win, "scroll_view_netservice", 1) : (void *)0;

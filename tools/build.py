@@ -3,7 +3,7 @@
 
 --logo swaps the boot splash JPEG (320x375); it defaults to assets/boot-logo.jpg.
 """
-import argparse, hashlib, io, json, pathlib, re, shlex, struct, subprocess, tarfile, zipfile
+import argparse, hashlib, io, json, os, pathlib, re, shlex, struct, subprocess, tarfile, zipfile
 from typing import TypeVar
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ZIP_SHA = '4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e'
@@ -1946,9 +1946,28 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
 NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c']
 
+def lastfm_app(out):
+    """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
+    out/lastfm_app.h: from the file Q2_LASTFM names, else ~/.config/q2-pod/lastfm.ini (API_KEY= and
+    API_SECRET= lines), never from the repo. Each is XORed with a pad made from the pair, so a build
+    comes out the same every time and neither is found by a string search (no more than that:
+    docs/internals.md#scrobbling). Without both, no header: the build has no pair of its own."""
+    path = pathlib.Path(os.environ.get('Q2_LASTFM', '~/.config/q2-pod/lastfm.ini')).expanduser()
+    pair = dict(re.findall(r'^\s*(API_KEY|API_SECRET)\s*=\s*(\S+)', path.read_text(), re.M)) if path.is_file() else {}
+    if len(pair) < 2:
+        if pair: print(f'{path} has no API_SECRET: no Last.fm pair built in')
+        return
+    key, secret = pair['API_KEY'].encode(), pair['API_SECRET'].encode()
+    check(all(re.fullmatch(rb'[0-9a-f]{32}', v) for v in (key, secret)), f'{path}: API_KEY and API_SECRET are 32 hex digits')
+    pad = hashlib.sha256(key + secret).digest()
+    rows = [pad, bytes(a ^ b for a, b in zip(key, pad)), bytes(a ^ b for a, b in zip(secret, pad))]
+    (out/'lastfm_app.h').write_text('static const unsigned char fm_app[3][32] = {' +
+                                    ', '.join('{' + ','.join(map(str, r)) + '}' for r in rows) + '};\n')
+
 def compile_payload(out):  # pragma: no mutate block
     """Compile and link the payload."""
     from peq import compile_common
+    lastfm_app(out)
     extra = compile_common(out, out/'stock-demo')  # also writes the libc/libcstl imports navigation.c uses
     nav = [out/f'{name[:-2]}.o' for name in NAVIGATION]
     for name, o in zip(NAVIGATION, nav):
@@ -2653,7 +2672,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         rootfs_sha256=sha(newsq.read_bytes()), kernel_sha256=sha(blobs['recovery-update/xImage']),
         patch_bytes=len(payload), ring_step_pixels=RING_STEP,
         audio_extension_calls=[dict(address=hex(a), original='0x0320f809', replacement=hex(jal(ps['ringnav_audio_extension']))) for a in AUDIO_EXTENSION_CALLS],
-        version=version, dev=dev, update_repo=repo, peq=audio, bluealsa_sha256=sha(bluealsa), q2video_sha256=sha((out/'q2video').read_bytes()), q2boot_sha256=sha((out/'q2boot').read_bytes()), **({'q2remote_sha256': sha((out/'q2remote').read_bytes())} if dev else {}), compact_code=code_changes, changed_assets=changed_assets, logo_sha256=sha(logo_data),
+        version=version, dev=dev, lastfm_app=(out/'lastfm_app.h').exists(), update_repo=repo, peq=audio, bluealsa_sha256=sha(bluealsa), q2video_sha256=sha((out/'q2video').read_bytes()), q2boot_sha256=sha((out/'q2boot').read_bytes()), **({'q2remote_sha256': sha((out/'q2remote').read_bytes())} if dev else {}), compact_code=code_changes, changed_assets=changed_assets, logo_sha256=sha(logo_data),
         patch_symbols={n:hex(v) for n,v in ps.items() if n.startswith('stock_')},
         tools={t:run(t,'--version').splitlines()[0] for t in ['clang','ld.lld','llvm-objcopy']} |
               {'imagemagick': imagemagick('-version', data=b'').decode().splitlines()[0]})

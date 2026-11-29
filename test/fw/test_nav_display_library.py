@@ -865,6 +865,14 @@ def test_link_last_fm_follows_stocks_network_rows_while_the_api_pair_is_there(fw
     assert [fn for w, evt, fn, ctx in ui.handlers if w == button_of(page.view, 'Link Last.fm').addr] == [link]
 
 
+def test_link_last_fm_shows_with_only_q2_pods_own_api_pair(fw):
+    from test_scrobble import app_pair
+    ui = Ui(fw)
+    Config(fw)
+    app_pair(fw)
+    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+
+
 def test_network_without_card_apps_is_stocks(fw):
     ui = Ui(fw)
     Config(fw)

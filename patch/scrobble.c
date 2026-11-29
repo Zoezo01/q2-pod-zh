@@ -59,8 +59,19 @@ static const char *const keys[] = { "TOKEN",   "USER",       "PASSWORD",
 #define BIT(i) ((i) ? 2 : 1) /* a key's section, as up.marks' bits */
 #define BLANK(c) ((unsigned char)(c) <= ' ')
 /* the logins a secrets app keeps and Remove takes off the card; Last.fm's API pair names the API
- * application, not the account, and stays in the file (Link Last.fm reads it there) */
+ * application, not the account, and stays in the file (Link Last.fm reads it there, else takes Q2
+ * Pod's) */
 #define KEPT(i) ((i) == LB_TOKEN || (i) == FM_PASS || (i) == FM_SK)
+
+/* Q2 Pod's own Last.fm API pair, for a card whose file has none: tools/build.py's lastfm_app.h,
+ * made only from a file kept out of the repo, key and secret each XORed with the pad (row 0). That
+ * keeps them out of a string search, no more: anything shipped can be read (docs/internals.md).
+ * Without the header, as in every other build, the pair is empty. */
+#if __has_include("lastfm_app.h")
+#include "lastfm_app.h"
+#else
+static unsigned char fm_app[3][32];
+#endif
 
 static int fm_ready(char c[][256]) {
     return c[FM_KEY][0] && c[FM_SECRET][0] && (c[FM_SK][0] || (c[FM_USER][0] && c[FM_PASS][0]));
@@ -69,13 +80,22 @@ static int fm_ready(char c[][256]) {
 /* Bit 0 ListenBrainz, bit 1 Last.fm: its API pair with a session key (SESSION_KEY, which
  * tools/lastfm_key.py puts in the password's place) or with the user and password that fetch one
  * at each upload. toolsReadConfig leaves the value alone for a missing file. A section the file
- * doesn't complete counts with SECRETS=1 too, its logins in a secrets app (*marks). */
-static int read_config(char c[][256], int *marks) {
+ * doesn't complete counts with SECRETS=1 too, its logins in a secrets app (*marks). *own: the file
+ * has its own API pair; a file with neither half takes Q2 Pod's, which signs only a session key: a
+ * password without a pair of the file's own was no Last.fm before it, and stays none. */
+static int read_config(char c[][256], int *marks, int *own) {
     for (int i = 0; i < CONFIG_N; i++) {
         c[i][0] = 0;
         toolsReadConfig(INI_FILE, i ? "LASTFM" : "LISTENBRAINZ", keys[i], c[i], "");
     }
-    int on = (c[LB_TOKEN][0] != 0) | fm_ready(c) << 1;
+    *own = c[FM_KEY][0] && c[FM_SECRET][0];
+    if (!c[FM_KEY][0] && !c[FM_SECRET][0]) {
+        for (int i = 0; i < 32; i++)
+            c[FM_KEY][i] = (char)(fm_app[1][i] ^ fm_app[0][i]),
+            c[FM_SECRET][i] = (char)(fm_app[2][i] ^ fm_app[0][i]);
+        c[FM_KEY][32] = c[FM_SECRET][32] = 0;
+    }
+    int on = (c[LB_TOKEN][0] != 0) | (fm_ready(c) && (*own || c[FM_SK][0])) << 1;
     *marks = 0;
     for (int bit = 1; bit < 4; bit <<= 1) {
         char v[256] = "";
@@ -85,12 +105,22 @@ static int read_config(char c[][256], int *marks) {
     return on | *marks;
 }
 
-/* The Library also offers linking with just the API pair, before an upload is possible. */
+/* *linkable: 1 the file has Last.fm's API pair, 2 only Q2 Pod's own. Network's Link Last.fm shows
+ * with either; the Library's Upload Scrobbles, before an upload is possible, only with the file's
+ * (a press opens Link Last.fm). */
 int scrobble_ready(int *linkable) {
     char c[CONFIG_N][256];
-    int marks, ready = read_config(c, &marks);
-    if (linkable) *linkable = c[FM_KEY][0] && c[FM_SECRET][0];
+    int marks, own, ready = read_config(c, &marks, &own);
+    if (linkable) *linkable = own ? 1 : c[FM_KEY][0] && c[FM_SECRET][0] ? 2 : 0;
     return ready;
+}
+
+/* Link Last.fm's API pair: the file's, else Q2 Pod's own; empty without either. */
+void scrobble_pair(char *key, char *secret) {
+    char c[CONFIG_N][256];
+    int marks, own;
+    read_config(c, &marks, &own);
+    memcpy(key, c[FM_KEY], 256), memcpy(secret, c[FM_SECRET], 256);
 }
 
 /* [SCROBBLE] key's number, 0 when missing. PERCENT: the share of a song heard that logs a listen
@@ -586,9 +616,10 @@ static void *worker(void *unused) {
 /* 1 started, 0 already running, -1 no thread, -2 awaiting Last.fm approval. */
 int scrobble_start(void) {
     if (up.running) return 0;
-    int marks, on = read_config(up.cfg, &marks);
-    /* A configured API pair awaiting approval keeps the backlog for both services. */
-    if (!(on & 2) && up.cfg[FM_KEY][0] && up.cfg[FM_SECRET][0]) return -2;
+    int marks, own, on = read_config(up.cfg, &marks, &own);
+    /* The file's API pair awaiting approval keeps the backlog for both services; Q2 Pod's own
+     * alone, with no Last.fm login, is no Last.fm at all. */
+    if (!(on & 2) && own) return -2;
     if (!on) return -1;
     if (!(on & 2)) up.cfg[FM_KEY][0] = 0; /* an incomplete Last.fm is off */
     up.done = 0;

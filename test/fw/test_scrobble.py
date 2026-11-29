@@ -15,6 +15,7 @@ BODY_MAX = 384 << 10
 ACCOUNT = {('LISTENBRAINZ', 'TOKEN'): 'tok', ('LASTFM', 'USER'): 'u', ('LASTFM', 'PASSWORD'): 'p&w',
            ('LASTFM', 'API_KEY'): 'key', ('LASTFM', 'API_SECRET'): 'sec'}
 LB_ONLY = {('LISTENBRAINZ', 'TOKEN'): 'tok'}
+PAIR = {('LASTFM', 'API_KEY'): 'key', ('LASTFM', 'API_SECRET'): 'sec'}
 
 libc = C.CDLL(None)
 libc.free.argtypes = [C.c_void_p]
@@ -418,6 +419,45 @@ def test_a_session_key_last_fm_refuses_fails_the_upload_and_the_password_is_not_
     assert [f['method'] for f in net.forms()] == ['track.scrobble']
 
 
+def app_pair(fw, key=b'appkey', secret=b'sec'):
+    """Q2 Pod's own API pair, as a build with lastfm_app.h has it: the pad, then each value XORed with it."""
+    rows = fw.var('scrobble__fm_app', (C.c_ubyte * 32) * 3)
+    pad = hashlib.sha256(b'pad').digest()
+    for row, value in zip(rows, (bytes(32), key.ljust(32, b'\0'), secret.ljust(32, b'\0'))):
+        row[:] = bytes(a ^ b for a, b in zip(value, pad))
+
+
+def test_a_card_without_its_own_api_pair_signs_with_q2_pods(fw):
+    """A file with a session key and no API pair (Link Last.fm with Q2 Pod's pair saved it): the batches go signed
+    with Q2 Pod's pair, which Net.forms checks against the secret 'sec'."""
+    app_pair(fw)
+    log = HEADER + line()
+    (_, result, sent), card, net = upload(fw, log, {('LASTFM', 'SESSION_KEY'): 'SK9'})
+    assert (result, sent) == (1, 1) and net.forms() == [dict(net.forms()[0], api_key='appkey', sk='SK9')]
+
+
+def test_a_card_s_own_api_pair_wins_over_q2_pods(fw):
+    app_pair(fw, key=b'other', secret=b'nope')
+    (_, result, sent), _, net = upload(fw, HEADER + line(), {**ACCOUNT, **KEYED})
+    assert (result, sent) == (1, 1) and [f['api_key'] for f in net.forms()] == ['key']
+
+
+@pytest.mark.parametrize('values, linkable', [(LB_ONLY, 2), ({**LB_ONLY, **PAIR}, 1),
+    ({**LB_ONLY, ('LASTFM', 'USER'): 'u', ('LASTFM', 'PASSWORD'): 'p'}, 2)])  # a password: Q2 Pod's pair signs none
+def test_q2_pods_pair_alone_is_no_last_fm(fw, values, linkable):
+    """With no session key, Q2 Pod's pair leaves ListenBrainz uploading on its own (the file's pair waits for its
+    approval, -2), and only Network's Link Last.fm shows for it (linkable 2), not the Library's Upload Scrobbles."""
+    app_pair(fw)
+    got = C.c_int()
+    config(fw, values)
+    assert fw.fn('scrobble_ready', C.c_int, C.POINTER(C.c_int))(C.byref(got)) == 1 and got.value == linkable
+    (started, result, sent), _, net = upload(fw, HEADER + line(), values)
+    if linkable == 2:
+        assert (started, result, sent) == (1, 1, 1) and net.to('listenbrainz') and not net.to('audioscrobbler')
+    else:
+        assert started == -2 and not net.requests
+
+
 def test_a_line_still_being_written_stays_in_the_log(fw):
     partial = b'Art\tAl\tSo'
     (_, result, sent), card, _ = upload(fw, HEADER + line() + partial)
@@ -430,6 +470,20 @@ def test_an_api_pair_awaiting_approval_keeps_the_batch_for_both_services(fw):
     assert result == (-2, None, None) and not net.requests and card.files == {LOG: HEADER + line()}
     linkable = C.c_int()
     assert fw.fn('scrobble_ready', C.c_int, C.POINTER(C.c_int))(C.byref(linkable)) == 1 and linkable.value
+
+
+def test_linking_a_card_without_the_file_writes_its_section_first(fw):
+    """Q2 Pod's pair and no .scrobble.ini: save_session makes the file with its [LASTFM] header before stock's writer
+    adds the key, then the upload starts with that key."""
+    app_pair(fw, key=b'key', secret=b'sec')
+    made = []
+    fw.mock('fw_access', lambda path, mode, *_: -1)
+    fw.mock('fw_fopen', lambda path, mode, *_: made.append([C.string_at(path), C.string_at(mode), b'']) or 0x6000)
+    fw.mock('fw_fwrite', lambda p, size, n, f, *_: made[-1].__setitem__(2, made[-1][2] + C.string_at(p, size * n)) or n)
+    fw.mock('fw_fclose', lambda f, *_: 0)
+    link = Link(fw, {})
+    assert link.poll() == 0 and link.writes == SAVED and link.linked()
+    assert made[0] == [b'/mnt/mmc/.scrobble.ini', b'wb', b'[LASTFM]\n']
 
 
 def test_link_signs_both_calls_and_only_the_exchange_sends_the_token(fw):
@@ -690,7 +744,6 @@ def test_link_last_fm_shows_its_code_once_stock_made_it(fw, made, said):
     assert text[79] == said and fm.token == (b'tok' if made > 0 else b'')
 
 
-PAIR = {('LASTFM', 'API_KEY'): 'key', ('LASTFM', 'API_SECRET'): 'sec'}
 SAVED = [(INI, 'LASTFM', 'SESSION_KEY', 'new')]
 REFUSED = ('Could not save to this card', 'Retry')
 

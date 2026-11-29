@@ -122,7 +122,8 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
         widget_restack(library_row(view, "local_store", shelf_open, 0, tr("App Store"), 1), n++);
     /* Link Last.fm is System settings → Network's row (netservice.c) */
     int linkable, ready = scrobble_ready(&linkable);
-    if (ready || linkable)
+    /* not with only Q2 Pod's API pair: Network's Link Last.fm is where that starts */
+    if (ready || linkable == 1)
         widget_restack(
             library_row(view, "local_scrobble", upload_scrobbles, 0, tr("Upload Scrobbles"), 0),
             n++);
