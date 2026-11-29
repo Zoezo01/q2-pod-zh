@@ -496,6 +496,27 @@ def test_shuffle_albums_really_shuffles_the_albums(player, shuffle):
     assert len(orders) > 1
 
 
+@pytest.mark.parametrize('shuffle', [2, 4])  # Songs in Album, Albums and Songs
+@pytest.mark.parametrize('sizes', [(5, 5, 5), (6,)])
+def test_the_song_shuffles_shuffle_each_album_s_songs(player, shuffle, sizes):
+    """docs/manual/guide.html: Songs in Album, "the songs of each shuffled"; Albums and Songs, "Albums shuffled, and
+    the songs of each shuffled". Over ten draws some album is out of track order, and every album leads, and ends,
+    with more than one of its songs. Each draw is read in its next pass (the cycle), as in this one the playing song
+    leads its album."""
+    rows = player.albums(*sizes)
+    leads, ends, in_order = {}, {}, True
+    for seed in range(1, 11):
+        player.clear(), player.load(rows, 0), player.rng(seed)
+        assert player.set(0, shuffle) == 1
+        check_order(player, shuffle, 0)
+        for a in set(map(player.album, range(len(rows)))):
+            tracks = [player.track(i) for i in player.cycle() if player.album(i) == a]
+            leads.setdefault(a, set()).add(tracks[0])
+            ends.setdefault(a, set()).add(tracks[-1])
+            in_order &= tracks == sorted(tracks)
+    assert not in_order and all(len(t) > 1 for t in [*leads.values(), *ends.values()])
+
+
 @pytest.mark.parametrize('shuffle', range(5))
 @pytest.mark.parametrize('seed', SEEDS)
 def test_up_next_is_what_then_plays(player, shuffle, seed):
@@ -3260,6 +3281,17 @@ def test_shuffle_groups_starts_at_an_albums_first_track(saved, fw):
     assert fw.fn('playback_groups', C.c_int, C.c_void_p, C.c_int)(all_, 0) == 1
     assert seen[0][0] == b'playing_page' and seen[0][1] == all_ and seen[0][3] == 1 and saved.s.grouping == 0
     assert saved.track(seen[0][2]) == 1 and saved.s.shuffle == 3 and saved.s.active == 1
+
+
+def test_a_shuffle_albums_pick_starts_with_a_drawn_album(saved):
+    """docs/manual/guide.html, Library: Shuffle Albums plays "All albums one time, in a shuffled sequence": over ten
+    draws the first album is not always the list's first row's."""
+    rows, first = saved.albums(2, 2, 2, 2), set()
+    for seed in range(1, 11):
+        saved.clear(), saved.rng(seed)
+        shuffle_pick(saved, rows, 0)
+        first.add(saved.album(saved.mcl.pos))
+    assert len(first) > 1
 
 
 def test_an_empty_list_has_no_groups(fw, player):
