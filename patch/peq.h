@@ -667,6 +667,11 @@ typedef struct {
  * first), repainting it while page shows; lyrics_paint draws a row's line. */
 void lyrics_publish(const lrc_line *l, unsigned n, const lrc_mark *m);
 int tamil_font_ready(void);
+#define DEVA_GLYPH 0xf0000
+#define DEVA_GLYPH_COUNT 0x4000
+void devanagari_prepare(void);
+void devanagari_map(const unsigned char *table, unsigned size);
+unsigned devanagari_cluster(const unsigned *text, unsigned n, unsigned *used);
 unsigned tamil_cluster(const unsigned *text, unsigned length, unsigned *used);
 int lyrics_rows(widget_t *lrc), lyrics_fit(widget_t *lrc), lyrics_on(widget_t *lrc),
     lyrics_now(void), lyrics_sec(void), lyrics_line(widget_t *lrc, int ms, int page);
