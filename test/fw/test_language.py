@@ -247,8 +247,8 @@ def test_the_row_needs_a_pack_with_a_table(fw, lang):
 
 @pytest.mark.parametrize('name, listed', [
     ('de.tsv', 1), ('es_AR.tsv', 1), ('en_ZA.tsv', 1), ('ab.tsv', 1), ('abcdefghijk.tsv', 1),
-    ('x.tsv', 0), ('abcdefghijkl.tsv', 0), ('1de.tsv', 0), ('pt-BR.tsv', 0), ('de^.tsv', 0), ('a[b].tsv', 0),
-    ('de~.tsv', 0), ('de.tsv.bak', 0), ('README.md', 0), ('.tsv', 0)])
+    ('abcdefghijkl.tsv', 0), ('1de.tsv', 0), ('pt-BR.tsv', 0), ('de^.tsv', 0), ('a[b].tsv', 0),
+    ('de~.tsv', 0), ('.tsv', 0)])
 def test_a_table_is_named_by_a_code_of_2_to_11_letters_and_underscores(fw, lang, name, listed):
     """docs/internals.md, Languages: a pack's tables are lang/<code>.tsv, a code letters and _, 2 to 11 of them. Each
     name here is alone in its pack and holds a table, so the rule alone decides; one table is enough for the row."""

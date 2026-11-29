@@ -1411,7 +1411,8 @@ def test_next_album_at_a_pass_s_last_album(fw, player, shuffle, repeat):
     start, wrapped = next(i for i in range(6) if player.track(i) == 1), 0
     for seed in range(1, 31):  # about a third of the draws start the next pass with the album playing
         player.clear(), player.load(rows, start), player.rng(seed)
-        assert player.set(0, shuffle) == 1 and player.set(1, repeat) == 1 and skip(1) == skip(1) == 1
+        assert player.set(0, shuffle) == 1 and player.set(1, repeat) == 1 and skip(1) == 1
+        assert skip(1) == 1  # to the last album, the pass's last
         album, ahead = player.album(player.mcl.pos), player.up_next()
         state = (player.mcl.pos, player.order(), player.seen(), player.history())
         if repeat == ONE_PASS:
@@ -1431,7 +1432,8 @@ def test_next_and_previous_album_in_a_one_album_queue_move_nothing(fw, player, s
     player.load(player.albums(3), 0)
     assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_ALL) == 1
     state = (player.mcl.pos, player.order(), player.seen(), player.history())
-    assert skip(1) == skip(0) == 0 and (player.mcl.pos, player.order(), player.seen(), player.history()) == state
+    assert skip(1) == 0 and skip(0) == 0
+    assert (player.mcl.pos, player.order(), player.seen(), player.history()) == state
 
 
 # A load.
@@ -3351,7 +3353,7 @@ def test_shuffle_groups_starts_at_an_albums_first_track(saved, fw):
 
 def test_a_shuffle_albums_pick_starts_with_a_drawn_album(saved):
     """docs/manual/guide.html, Library: Shuffle Albums plays "All albums one time, in a shuffled sequence": over ten
-    draws the first album is not always the list's first row's."""
+    draws the first album varies."""
     rows, first = saved.albums(2, 2, 2, 2), set()
     for seed in range(1, 11):
         saved.clear(), saved.rng(seed)
