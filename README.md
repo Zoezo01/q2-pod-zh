@@ -266,7 +266,7 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/lampsonlnguyen/q2-arcade">Arcade Games</a></b></td>
-    <td>Pong, Blocks, Breakout, Tic-Tac-Toe, Connect Four, Battleship, Road Dodge and Catch.</td>
+    <td>Sudoku, Bricks, Solitaire, Snake, Pong, Blocks, Breakout, Battleship and Minesweeper.</td>
     <td></td>
   </tr>
   <tr valign="top">
