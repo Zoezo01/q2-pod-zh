@@ -3134,8 +3134,10 @@ void titles(unsigned c) {
     if (r && cf.scoped == PLAYLISTS)
         name = P(r, REC_TITLE),
         by = songs_text(songs, sizeof songs, playlist_songs(I(r, REC_DISC)));
+    const char *card = !cf.also && c == deque_size(cf.albums) ? N_("Also Appears On\xe2\x80\xa6")
+                                                              : N_("All albums");
     widget_set_text_utf8(cf.name, r                            ? name ?: ""
-                                  : cf.scoped == ARTIST_ALBUMS ? tr("All albums")
+                                  : cf.scoped == ARTIST_ALBUMS ? tr(card)
                                                                : tr(sort_names[cf.sort]));
     widget_set_text_utf8(cf.artist, by); /* NULL leaves the old one */
     if (caption_bold()) {                /* by its text */
@@ -3914,6 +3916,52 @@ static int play_all(const void *unused) {
     return 0;
 }
 
+/* The Also Appears On… card: the albums with a song whose Artist tag holds the artist's name (so
+ * "A feat. B" counts for B), the artist's own covers left out, as covers in their place; Return
+ * comes back to the card (own_albums). ponytail: each press scans the songs' artists, and a % or _
+ * in the name matches as LIKE's wildcard. */
+static int appears_query(void *like) {
+    char sql[1100] = "select * from songtable where songer like ";
+    unsigned n = strlen(sql);
+    return scan_quote(sql, sizeof sql, &n, like)
+               ? toolsQueryDbTable("/mnt/data/database.db", sql, (void *)db_song_row_callback, 0)
+               : -1;
+}
+static int appears(const void *unused) {
+    cf.timer = 0;
+    char like[520];
+    int n;
+    tk_snprintf(like, sizeof like, "%%%s%%", (const char *)ARTIST_TITLE);
+    void *songs = staged_music(appears_query, like, &n), *out = song_list();
+    for (unsigned i = 0; i < deque_size(songs); ++i) { /* a song a new album, one of each */
+        void *s = deque_at(songs, i);
+        int seen = 0;
+        for (unsigned j = 0; !seen && j < deque_size(cf.albums); ++j)
+            seen = !album_cmp(deque_at(cf.albums, j), s);
+        for (unsigned j = 0; !seen && j < deque_size(out); ++j)
+            seen = !album_cmp(deque_at(out, j), s);
+        if (!seen) _deque_push_back(out, s);
+    }
+    deque_destroy(songs);
+    out = album_copies(music_albums(out, 1)); /* each song's album row, its art's track */
+    if (!deque_size(out)) {
+        deque_destroy(out);
+        widget_set_text_utf8(cf.name, tr("No other albums"));
+        return 0;
+    }
+    coverflow_by_year(out);
+    cf.also = cf.albums, cf.albums = out;
+    load();
+    return 0;
+}
+static int own_albums(const void *unused) {
+    cf.timer = 0;
+    deque_destroy(cf.albums);
+    cf.albums = cf.also, cf.also = 0, cf.on_sort = 1; /* centred on the card again */
+    load();
+    return 0;
+}
+
 /* Display settings' Refresh Cover Flow (navigation.c): the art cache emptied and the albums queried
  * again, both at Coverflow's next open (a page open under Settings keeps what it shows). Stock's
  * Library covers (.sldp, made once per album name, which only a settings reset clears) go too,
@@ -3978,8 +4026,8 @@ static int resort(const void *unused) {
 /* Clicks only schedule: a screen change never destroys the widget whose click is running. */
 static int pick(void *ctx, event_t *event) {
     int i = (int)(long)ctx, n = (int)deque_size(cf.albums);
-    if (i == n && cf.scoped == ARTIST_ALBUMS)
-        rearm(&cf.timer, play_all, 0);
+    if (i >= n && cf.scoped == ARTIST_ALBUMS)
+        rearm(&cf.timer, i == n && !cf.also ? appears : play_all, 0);
     else if (i == n)
         rearm(&cf.timer, resort, 0);
     else {
@@ -4020,6 +4068,8 @@ static int keyup(void *ctx, event_t *event) {
     }
     if ((cf.screen == TRACKS && cf.scoped != ALBUM_TRACKS) || cf.screen == PREPARING)
         rearm(&cf.timer, to_covers, 0);
+    else if (cf.also)
+        rearm(&cf.timer, own_albums, 0);
     else if (cf.scoped) {
         /* An artist's covers: the unseen artist page under them closes first, unanimated (its
          * own Return is navigator_back too; its cleanup runs on EVT_WINDOW_CLOSE), so Return
@@ -4064,6 +4114,7 @@ static int closed(void *ctx, event_t *event) {
         cf.sort = cf.all_sort;
     } else if (cf.scoped)
         deque_destroy(cf.albums);
+    if (cf.also) deque_destroy(cf.also), cf.also = 0;
     if (cf.scoped) cf.albums = cf.all_albums;
     if (cf.scoped == PLAYLISTS && playlist_art_ready == playlist_ready) playlist_art_ready = 0;
     cf.scoped = 0;

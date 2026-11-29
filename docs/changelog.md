@@ -1,6 +1,7 @@
 # Changelog
 
 - **1.9.7**:
+  - Cover Flow: an artist's covers end with **Also Appears On…** before **All albums**. It shows the albums the artist sings on by the songs' Artist tag, such as soundtracks and compilations whose album artist is someone else. Return goes back to the artist's own albums.
   - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.
   - Display: **Show Sample Rate** is back, under **Show Wordmark** in **Display → Appearance**, off unless you had it on before 1.9.5. It shows the rate the Q2 is sending in the status bar wherever the bar has room, now under Classic and Classic Modern too, after a short title or beside the icons. Thanks to js-surya.
   - Playlists: **Add to Playlist** on one song adds it at once, so leaving the page while it adds can no longer touch the list being added. Thanks to karanthakakr04 for the report.
