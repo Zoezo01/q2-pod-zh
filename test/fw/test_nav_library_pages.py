@@ -12,6 +12,7 @@ import struct
 import pytest
 
 import host
+import messy_playlists
 from conftest import FNV_PRIME, O, Deques, Files, dir_readdir, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name, stock_stub
 from conftest import Rows as HeldRows  # Rows here is Folder view's list
 from test_addon import Pg  # test_addon.py keeps the mirror
@@ -3640,60 +3641,46 @@ def test_the_editor_s_close_frees_all_but_the_held_key(fw, ui):
 
 
 class Playlists:
-    """playlist's rows by id: (cd_num, fileurl, time, time_end), and SQLite as ple_mutate speaks to it: its
-    statements, a failure where asked, and the rows' state after a commit (a rollback puts them back)."""
+    """playlist's rows by id: (cd_num, fileurl, time, time_end), in stock's table on SQLite, which runs what ple_mutate
+    sends as sqlite3_exec does, each statement in turn to the first that fails: its statements, a failure where
+    asked, and the rows as the database has them."""
     def __init__(self, fw, rows, fail=(), opens=True):
-        self.rows, self.fail, self.opens, self.log, self.keep = dict(rows), fail, opens, [], []
-        self.saved = dict(rows)
+        self.fail, self.opens, self.log, self.keep = fail, opens, [], []
+        self.db = sqlite3.connect(':memory:', isolation_level=None)  # the statements' own begin, commit and rollback
+        self.db.execute(messy_playlists.DDL)
+        self.db.executemany('insert into playlist(id, cd_num, fileurl, time, time_end) values (?, ?, ?, ?, ?)',
+                            [(i, cd, url.decode(), cue, end) for i, (cd, url, cue, end) in rows.items()])
         fw.mock('sqlite3_open', lambda path, db, *_: 14 if not self.opens else C.c_void_p.from_address(db).__setattr__('value', 0xdb) or 0)
         fw.mock('sqlite3_exec', self.run)
-        fw.mock('sqlite3_close', lambda *_: self.log.append('close') and 0)
+        fw.mock('sqlite3_close', self.close)
 
-    def rows_to(self, callback, ctx, rows):
-        call = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.POINTER(C.c_char_p), C.c_void_p)(callback)
-        for values in rows:
-            cells = (C.c_char_p * len(values))(*values)
-            self.keep.append(cells)
-            if call(ctx, len(values), cells, None):
-                return 4  # SQLITE_ABORT
-        return 0
+    def close(self, *_):
+        """sqlite3_close: a transaction left open goes back, as SQLite's own close does."""
+        self.log.append('close')
+        if self.db.in_transaction:
+            self.db.execute('rollback')
+
+    @property
+    def rows(self):
+        return {i: (cd, url.encode(), cue, end)
+                for i, cd, url, cue, end in self.db.execute('select id, cd_num, fileurl, time, time_end from playlist')}
 
     def run(self, db, sql, callback, ctx, *_):
         sql = C.string_at(sql).decode()
         self.log.append(sql)
         if any(f in sql for f in self.fail):
             return 1
-        if sql == 'begin immediate':
-            self.saved = dict(self.rows)
-            return 0
-        if sql == 'rollback':
-            self.rows = dict(self.saved)
-            return 0
-        if sql == 'commit':
-            return 0
-        if sql.startswith('select id,fileurl'):
-            dest, a, b = map(int, re.findall(r'-?\d+', sql)[-3:])
-            found = [(b'%d' % i, r[1], b'%d' % r[2], b'%d' % r[3]) for i, r in sorted(self.rows.items())
-                     if r[0] == dest and i in (a, b)]
-            return self.rows_to(callback, ctx, found)
-        if sql.startswith('select case'):
-            top = max(self.rows, default=100)
-            return self.rows_to(callback, ctx, [(None if top >= 2 ** 31 - 1 else b'%d' % (max(100, top) + 1),)])
-        status = 0
-        for statement in sql.split(';'):
-            if m := re.fullmatch(r'update playlist set id=(-?\d+) where cd_num=(\d+) and id=(-?\d+)', statement):
-                to, dest, at = map(int, m.groups())
-                changed = at in self.rows and self.rows[at][0] == dest
-                if changed:
-                    self.rows[to] = self.rows.pop(at)
-            elif m := re.fullmatch(r'delete from playlist where cd_num=(\d+) and id=(-?\d+)', statement):
-                dest, at = map(int, m.groups())
-                changed = at in self.rows and self.rows[at][0] == dest
-                if changed:
-                    del self.rows[at]
-            elif statement == 'select changes()':
-                status = status or self.rows_to(callback, ctx, [(b'%d' % changed,)])
-        return status
+        for statement in filter(str.strip, sql.split(';')):  # ple_mutate's hold no quoted ';'
+            try:
+                found = self.db.execute(statement).fetchall()
+            except sqlite3.Error as e:
+                return e.sqlite_errorcode
+            for values in found if callback else ():
+                cells = (C.c_char_p * len(values))(*[None if v is None else str(v).encode() for v in values])
+                self.keep.append(cells)
+                if ROW(callback)(ctx, len(values), cells, None):
+                    return 4  # SQLITE_ABORT
+        return 0
 
 
 def entry(song, id_, path, cue=0, end=0):
@@ -3747,6 +3734,16 @@ def test_a_database_that_refuses_leaves_the_playlist(fw, song, fail, rolled):
 def test_a_database_that_will_not_open_is_left(fw, song):
     db = Playlists(fw, {}, opens=False)
     assert mutate(fw, 3, entry(song, 201, b'/m/a.flac')) == 0 and db.log == []
+
+
+def test_a_move_takes_the_ids_as_they_are_and_parks_a_song_at_the_top_id_there_is_room_for(fw, song):
+    """A playlist's songs keep the ids stock gave them, gaps and all, from 101 (the playlists' own rows are 100 and
+    under). The swap parks one above every id in the table, here the last a 32-bit id has (2147483647), and leaves
+    no id behind."""
+    rows = {101: (3, b'/m/a.flac', 0, 0), 405: (3, b'/m/b.flac', 0, 0), 2 ** 31 - 2: (9, b'/m/z.flac', 0, 0)}
+    db = Playlists(fw, rows)
+    assert mutate(fw, 3, entry(song, 101, b'/m/a.flac'), entry(song, 405, b'/m/b.flac')) == 1
+    assert db.rows == {101: (3, b'/m/b.flac', 0, 0), 405: (3, b'/m/a.flac', 0, 0), 2 ** 31 - 2: (9, b'/m/z.flac', 0, 0)}
 
 
 # After Upload Scrobbles, with a secrets app keeping the logins (scrobble.c secrets_save sets ask).
