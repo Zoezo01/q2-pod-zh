@@ -2899,7 +2899,8 @@ def test_an_install_cancelled_while_it_asks_for_the_list_installs_nothing(fw):
 
 @pytest.mark.parametrize('q2app, where', [(b'name=Foo\n', 'Streaming'), (b'name=Foo\ngame=1\n', "Library's Games"),
                                           (b'name=Foo\nrow=library\n', "Library's Apps"),
-                                          (b'name=Foo\nhidden=1\nlang=1\n', 'System settings')])  # its Language row
+                                          (b'name=Foo\nhidden=1\nlang=1\n', 'System settings'),  # its Language row
+                                          (b'name=Foo\nhidden=1\n', None)])  # no row to name
 def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where):
     card = Disk(fw)
     store_net(fw, {**FOO, '.foo/q2app': q2app})
@@ -2914,7 +2915,7 @@ def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where
     s.click()
     assert s.sh.job == JOB_INSTALL and s.labels() == ['Checking…']
     assert s.wait() == RET_REPEAT and s.held == [(1, 1, 0)]  # standby and power-off held through a job
-    assert s.run() == 0 and s.toasts == [f'Foo is ready in {where}'] and s.labels() == ['Installed']
+    assert s.run() == 0 and s.toasts == [f'Foo is ready in {where}' if where else 'Foo is ready'] and s.labels() == ['Installed']
     assert looked.count((77, b'library_apps')) == 1
     placed = {k: v for k, v in card.files.items() if k.startswith(b'/mnt/mmc/.foo/')}
     assert placed == {b'/mnt/mmc/.foo/q2-foo': b'\x7fELF foo', b'/mnt/mmc/.foo/q2app': q2app, b'/mnt/mmc/.foo/lib/x.so': b'lib'}
@@ -3265,8 +3266,8 @@ def test_rockbox_installs_keeping_its_config_and_says_where_its_row_is(fw):
     s = Store(fw, card, wifi=0)
     s.wifi = 1
     s.click()
-    # its q2app (row=library) isn't in this zip: no row to name, as for any app without one
-    assert s.run() == 0 and s.toasts == ['Rockbox is ready'] and s.labels() == ['Installed']
+    # its q2app (row=library) isn't in this zip: the generic toast's place is Streaming's, as for any app without one
+    assert s.run() == 0 and s.toasts == ['Rockbox is ready in Streaming'] and s.labels() == ['Installed']
     assert card.files[b'/mnt/mmc/.rockbox/config.cfg'] == b'mine' and card.files[b'/mnt/mmc/.rockbox/rockbox'] == b'bin'
     assert card.moves(b'/mnt/mmc/.rockbox/') == [b'/mnt/mmc/.rockbox/fonts/a.fnt', b'/mnt/mmc/.rockbox/rockbox']
 
