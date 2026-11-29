@@ -383,8 +383,8 @@ for n in range(0, 10 * 48000, 1024):
     k, got = block(af, 1024, n, 1.0, 48000)
     assert k == 1024 and got[0] == (float(n), 1.0)
 uninit(af)
-# The EQ: a 10-band PEQ's 1,024 stereo frames, its memory settled, run each channel's bands over the block
-# (patch/peq.c steady) rather than sample()'s tests at every sample and band.
+# The EQ: a 10-band PEQ's 1,024 stereo frames, its memory settled, go through in runs with both channels in step and
+# two bands a pass (patch/peq.c stereo) rather than a channel and a band at a time, or sample()'s tests at each.
 preset, eq = alloc(992), alloc(15720)  # a peq_preset, a peq_dsp
 u.mem_write(preset, struct.pack('<iid', 10, 0, -6.0))
 for i, (f, gain) in enumerate(zip((31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000), (3, 2.5, -1, -2, 1.5, -3, 2, 4, -2.5, 3.5))):
@@ -399,7 +399,7 @@ hook = u.hook_add(UC_HOOK_CODE, lambda *_: steps.__setitem__(0, steps[0] + 1), b
 u.mem_write(BUF, pcm), call(ps['peq_process'], eq, BUF, 1024)
 u.hook_del(hook)
 assert bytes(u.mem_read(BUF, len(pcm))) != pcm  # the EQ ran: a bypassed block would pass the budget too
-assert steps[0] < 750_000, steps[0]  # 605,226 measured (clang 17), 949,647 with sample() at every sample: losing the fast path fails
+assert steps[0] < 420_000, steps[0]  # 290,616 measured (clang 23), 535,530 a channel and a band at a time: losing stereo() fails
 print('Player crossfade (MIPS build): the hold window, half-rate emission in order, the equal-power '
       'mix at the same and another rate and between mono and stereo, after a cold start, through a pause and a skip, '
       'a hold finished after the flag clears, the ring cap, a short track, DSD out, the stop, stale and mid-mix '

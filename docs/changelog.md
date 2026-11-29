@@ -14,6 +14,7 @@
   - Cover art: Now Playing's cover search (⋯ menu) makes its Cover Art Archive lookups over one connection, not one per release.
   - Long Songs: when every song's length is already known, opening it again no longer copies each song's path first.
   - Ratings: sorting albums by hearts, and listing the rated albums, does less work on a big library.
+  - EQ: on stereo music a ten-band **Advanced EQ** takes 44% less of the processor's time, and **3EQ** a third less, measured on a Q2. The sound is bit for bit the same. Thanks to tyleree (#547).
   - Artists: with **Artist View** set to **List**, going back from an artist's albums shows the list you came from, such as Search, at once. Its two halves slid back together from the sides, as when you leave Cover Flow.
   - Library: opening an album from **Albums** in List view no longer restarts the Q2 now and then. It began in 1.9.5.
   - Library: going back to **Albums** keeps the covers on show, where they went blank and loaded again each time.

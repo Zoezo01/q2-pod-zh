@@ -591,9 +591,10 @@ def by_sample(g, e, samples, channels):
 
 
 def test_a_steady_block_is_sample_s_bits(fw):
-    """With no ramp or update waiting, each channel runs its own bands over the whole block: bit for bit what sample()
-    gives a sample at a time, output and filter memory, with memory carried in (the other channel's of a one-channel
-    band too), a band past Nyquist or draining, bad samples, after edits and bypass. No frames change nothing."""
+    """With no ramp or update waiting, each channel runs its own bands over the whole block, and stereo with every band
+    on both channels goes in runs, the two channels in step and two bands a pass: bit for bit what sample() gives a
+    sample at a time, output and filter memory, with memory carried in (the other channel's of a one-channel band
+    too), a band past Nyquist or draining, bad samples, after edits and bypass. No frames change nothing."""
     g, rng = api(fw), random.Random(3)
     ten = [(PK, f, gain, 1.41) for f, gain in zip((31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
                                                   (3, 2.5, -1, -2, 1.5, -3, 2, 4, -2.5, 3.5))]
@@ -601,7 +602,8 @@ def test_a_steady_block_is_sample_s_bits(fw):
     cases: list[tuple[list, int, int]] = [
         ([(LS, 155, 4, .707), (PK, 900, -3, .707), (HS, 5000, 5, .707)], 44100, 2), (ten, 48000, 2), (ten, 48000, 1),
         (sides, 44100, 2), (sides, 96000, 8), ([(PK, 18000, 6, 1, 3), (PK, 1000, 3, 1)], 32000, 2),  # past Nyquist
-        ([(PK, 1000, 6, 1), (PK, 3000, 0, 1), (HS, 8000, -4, .7)], 44100, 2)]  # the 0 dB band drains
+        ([(PK, 1000, 6, 1), (PK, 3000, 0, 1), (HS, 8000, -4, .7)], 44100, 2),  # the 0 dB band drains
+        ([(PK, 1000, 6, 1)], 44100, 2)]  # stereo's odd band with no pair before it
     cases += [([(rng.randrange(3), 10 ** rng.uniform(1.31, 4.3), rng.choice((0, rng.uniform(-24, 24))), rng.uniform(.1, 10),
                  rng.randrange(4)) for _ in range(rng.randrange(1, BANDS + 1))], rng.choice((8000, 22050, 44100, 96000)),
                rng.choice((1, 2, 6, 8))) for _ in range(6)]

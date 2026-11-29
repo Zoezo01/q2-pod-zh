@@ -517,16 +517,79 @@ static double sample(peq_engine *e, const int *list, int n, double x, int ch) {
     return x * e->gain[ch]; /* after the cascade, so filter memory is independent of preamp */
 }
 
+/* A band's coefficients and both channels' memory, in registers while it runs over a run. */
+typedef struct {
+    peq_coeff c;
+    double z[2][2];
+} pair;
+
+static inline __attribute__((always_inline)) pair take(const peq_engine *e, int i) {
+    return (pair){ e->c[i],
+                   { { e->z[0][i][0], e->z[0][i][1] }, { e->z[1][i][0], e->z[1][i][1] } } };
+}
+
+static inline __attribute__((always_inline)) void keep(peq_engine *e, int i, const pair *p) {
+    for (int ch = 0; ch < 2; ++ch) e->z[ch][i][0] = p->z[ch][0], e->z[ch][i][1] = p->z[ch][1];
+}
+
+/* The band's step on the stereo frame at t. */
+static inline __attribute__((always_inline)) void frame(pair *p, double *t) {
+    /* NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage): stereo() fills t[0..run * 2) first */
+    t[0] = biquad(&p->c, p->z[0], t[0]), t[1] = biquad(&p->c, p->z[1], t[1]);
+}
+
+/* steady() for two channels with every listed band on both. The X2000's FPU takes five cycles for a
+ * multiply or an add, and ones that don't wait on each other overlap, so a run of 64 frames goes
+ * through as four such chains: both channels in step, and two bands a pass, the second a frame
+ * behind the first. Each band still gets its channel's samples in order, so the bits are the
+ * same. */
+static void stereo(peq_engine *e, const int *list, int n, float *audio, unsigned frames) {
+    enum { RUN = 64 };
+    double t[RUN * 2], left = e->gain[0], right = e->gain[1];
+    for (unsigned run; frames; frames -= run, audio += run * 2) {
+        run = frames < RUN ? frames : RUN;
+        for (unsigned i = 0; i < run * 2; ++i) {
+            double x = audio[i];
+            t[i] = __builtin_isfinite(x) ? x : 0;
+        }
+        for (int k = 0; k < n; k += 2) {
+            pair p = take(e, list[k]);
+            if (k + 1 == n) { /* the odd band, on its own */
+                for (unsigned i = 0; i < run; ++i) frame(&p, t + i * 2);
+            } else {
+                pair q = take(e, list[k + 1]);
+                frame(&p, t);
+                for (unsigned i = 1; i < run; ++i) frame(&p, t + i * 2), frame(&q, t + i * 2 - 2);
+                frame(&q, t + run * 2 - 2);
+                keep(e, list[k + 1], &q);
+            }
+            keep(e, list[k], &p);
+        }
+        for (unsigned i = 0; i < run; ++i) {
+            /* NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult): as frame() */
+            audio[i * 2] = (float)(t[i * 2] * left);
+            audio[i * 2 + 1] = (float)(t[i * 2 + 1] * right);
+        }
+    }
+}
+
 /* A steady block (no ramp, no update waiting): unless a listed band is at identity (draining to
  * rest, or a one-channel band past Nyquist), sample()'s tests answer the same all block, so each
  * channel runs its own bands over the block instead. 0: sample() runs it.
  * ponytail: a one-channel band at or above half the rate (a stream at 40 kHz or less) stays listed
  * at identity, so its preset takes sample() every block; skipping an identity band with no memory
- * here, as sample() does, would lift it. */
+ * here, as sample() does, would lift it.
+ * ponytail: mono, more than two channels and a preset with a one-channel band take the loop below,
+ * which waits on each multiply and add in turn, about 80% more time a sample than stereo(); give
+ * each channel stereo()'s runs, two bands a pass, if such music is common. */
 static int steady(peq_engine *e, const int *list, int n, float *audio, unsigned frames,
                   int channels) {
-    for (int k = 0; k < n; ++k)
+    int both = channels == 2;
+    for (int k = 0; k < n; ++k) {
         if (identity(&e->c[list[k]])) return 0;
+        both &= !e->only[list[k]];
+    }
+    if (both) return stereo(e, list, n, audio, frames), 1;
     for (int ch = 0; ch < channels; ++ch) {
         const peq_coeff *c[PEQ_BANDS];
         double *z[PEQ_BANDS];
