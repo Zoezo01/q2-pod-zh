@@ -1669,10 +1669,11 @@ def test_update_all_during_an_update_queues_each_other_update_once_after_those_w
 
 
 @pytest.mark.parametrize('result, toast, goes_on', [(SH_OK, None, True), (SH_MISSING, 'No update for this build', True),
-                                             (SH_BAD, 'The download is not a usable app', True), (SH_NET, "Can't reach GitHub", False)])
+                                             (SH_BAD, 'The download is not a usable app', True), (SH_NET, "Can't reach GitHub", False),
+                                             (SH_BUSY, 'GitHub is busy, try later', False)])
 def test_when_an_install_ends_the_first_app_waiting_starts_unless_github_cant_be_reached_whatever_else_it_ends_in(fw, result, toast, goes_on):
-    """docs/internals.md, The queue: when a job ends the first app waiting starts; "Can't reach GitHub" empties the
-    queue, as the apps waiting would fail the same. (A cancel's end: test_e2e_network.py's
+    """docs/internals.md, The queue: when a job ends the first app waiting starts; "Can't reach GitHub" or "GitHub is
+    busy" empties the queue, as the apps waiting would fail the same. (A cancel's end: test_e2e_network.py's
     test_a_second_press_cancels_an_install_and_another_app_waits.)"""
     p = Page(fw, b'me/a', b'me/b', b'me/c')
     for r in range(1, 4):
@@ -3072,15 +3073,17 @@ def test_an_install_that_fails_part_way_brings_nothing(fw):
     assert s.toasts[-1] == "Can't write to the card" and not [t for t in s.toasts if t.startswith('Also')]
 
 
-def test_a_chained_install_without_wifi_doesn_t_start_the_next(fw):
+@pytest.mark.parametrize('url, reply, said', [(b'https://raw', (7, 0, None), "Can't reach GitHub"),
+                                              (b'https://api', (0, 403, None, b'{}'), 'GitHub is busy, try later')])
+def test_a_chained_install_without_wifi_or_with_github_busy_doesn_t_start_the_next(fw, url, reply, said):
     s, card = needing(fw, plex=b'needs=vault,x\n')
     s.run()
     s.click(1)
     s.run()
     assert s.sh.app == 1 and s.sh.queued == 1
-    s.net.replies[b'https://raw'] = (7, 0, None)
+    s.net.replies[url] = reply
     assert s.run() == 0 and s.sh.job == 0 and s.sh.queued == 0
-    assert s.toasts[-1] == "Can't reach GitHub"
+    assert s.toasts[-1] == said
 
 
 def test_a_press_with_no_job_running_clears_the_queue(fw):

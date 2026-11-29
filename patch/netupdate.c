@@ -1205,10 +1205,11 @@ static int sh_wait(const void *unused) {
         sh.queued = needs_missing(i, sh.queue);
         snprintf(sh.needer, sizeof sh.needer, "%s", apps[i].name);
     }
-    if (job == JOB_INSTALL && (r == SH_NET || r == SH_CANCELLED))
-        sh.queued = 0; /* no Wi-Fi, or stopped: not a failure toast for each app left. ponytail:
-                        * the apps left are installed from their rows */
-    if (job == JOB_INSTALL && r == SH_NET) sh.waiting = 0; /* those waiting would fail the same */
+    if (job == JOB_INSTALL && (r == SH_NET || r == SH_BUSY || r == SH_CANCELLED))
+        sh.queued = 0; /* no Wi-Fi, GitHub busy, or stopped: not a failure toast for each app left.
+                        * ponytail: the apps left are installed from their rows */
+    if (job == JOB_INSTALL && (r == SH_NET || r == SH_BUSY))
+        sh.waiting = 0; /* those waiting would fail the same */
     sh.chained = 0;
     /* its files replaced or gone: an update that failed or was cancelled before it stopped its app
      * leaves it running, still tracked, and a remove cut off by USB storage leaves it marked to
@@ -1245,9 +1246,9 @@ static int sh_wait(const void *unused) {
         snprintf(s, sizeof s, tr("%s removed"), apps[i].name), toast(s);
     else if (job == JOB_ERASE) /* rows first: toast blocks */
         stream_erased(), toast(tr("Spotify's login and cache erased"));
-    /* the next needed app, one at a time and whatever the last one's result (but SH_NET and
-     * SH_CANCELLED, above); not if a press during a toast started a job (which also cleared the
-     * queue, sh_start) */
+    /* the next needed app, one at a time and whatever the last one's result (but SH_NET,
+     * SH_BUSY and SH_CANCELLED, above); not if a press during a toast started a job (which also
+     * cleared the queue, sh_start) */
     while (job == JOB_INSTALL && sh.queued > 0 && !sh.job) {
         int j = sh.queue[0];
         memmove(sh.queue, sh.queue + 1, --sh.queued * sizeof *sh.queue);
