@@ -3164,7 +3164,7 @@ static int cf_art_log __attribute__((section(".scratch")));
 /* Display's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS): coverflow.c
  * music_albums and coverflow_cover_tracks. */
 static int cf_dups[2] __attribute__((section(".scratch")));
-/* The Lock Screen's Layout, Background, Classic Slider, Return Unlocks and Wheel Unlocks
+/* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
  * (LOCKLAYOUT, LOCKGROUND, LOCKSLIDER, LOCKRETURN, LOCKWHEEL): lockscreen.c and lock_glance.c read
  * them as each lock window opens, Return Unlocks at each Return and Wheel Unlocks at each tick. */
 static int lock_rows[5] __attribute__((section(".scratch")));
@@ -3214,10 +3214,11 @@ static const struct {
              { &lock_rows[4], "LOCKWHEEL" },
              { &sr_setting, "SAMPLERATE" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
-/* a row's choices: Artist albums and the lock screen's Background three, Standby limit four,
- * every other row two */
+/* a row's choices: Artist albums and the lock screen's Background and Slider three, Standby limit
+ * four, every other row two */
 static int pod_choices(unsigned i) {
-    return i == POD_ARTIST_CF || i == POD_LOCKGROUND ? 3 : i == POD_STANDBY ? 4 : 2;
+    if (i == POD_STANDBY) return 4;
+    return i == POD_ARTIST_CF || i == POD_LOCKGROUND || i == POD_LOCKSLIDER ? 3 : 2;
 }
 void pod_settings(void) {
     if (st.pod_read) return;
@@ -3303,7 +3304,7 @@ static void pod_text(int i) {
         { N_("Layout: Default"), N_("Layout: At a Glance") },
         { N_("Background: Cover Colour"), N_("Background: Plain"),
           N_("Background: Blurred Cover") },
-        { N_("Classic Slider") },
+        { N_("Slider: Flat"), N_("Slider: Classic"), N_("Slider: Off") },
         { N_("Return Unlocks") },
         { N_("Wheel Unlocks") },
         { N_("Show Sample Rate") },

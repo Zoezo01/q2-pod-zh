@@ -513,7 +513,7 @@ static widget_t *rows_win __attribute__((section(".scratch")));
 
 /* The Lock screen page's list (stock 0x4cff00), rebuilt whole when its switch turns: Time show and
  * About, then the picture grid with the switch on. Layout (navigation.c's POD_LOCKLAYOUT) follows
- * Time show, then Clock under Default, or Background and Classic Slider under At a Glance, then
+ * Time show, then Clock under Default, or Background and Slider under At a Glance, then
  * Return Unlocks, and Wheel Unlocks under At a Glance, 78 high as stock's rows, and the built-ins'
  * thumbnails are found for lockscreen_paint.
  */

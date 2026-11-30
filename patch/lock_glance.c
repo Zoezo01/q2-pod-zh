@@ -47,6 +47,10 @@ static const struct {
 #define GL_OPEN_MS 16      /* the unlock, after the knob's release */
 #define GL_WHEEL_TICKS 3   /* Wheel Unlocks: the ticks forward that take the knob past GL_DONE */
 #define GL_WHEEL_REST 1000 /* ... and the knob goes back this long after a tick short of it */
+/* Slider: Off: the cover this wide, the song's card this far down in the room the slider left.
+ * ponytail: starting points; tune on the device. */
+#define GL_BARE_COVER 160
+#define GL_BARE_CARD_Y 104
 /* the shine's bands, outermost first: px wide, and how far each lifts the words' ink to full, of
  * 112 */
 static const unsigned char shine_w[] = { 96, 60, 28 }, shine_a[] = { 64, 80, 112 };
@@ -58,7 +62,7 @@ static struct {
     widget_t *card, *cover, *title, *artist, *album, *place, *count;
     widget_t *time, *ampm, *day, *date, *battery, *words;
     void *full; /* the built-in picture lockscreen.c rendered, 0 for none */
-    int picture, mode, minute, queue, clock, background, shiny;
+    int picture, mode, minute, queue, clock, background, shiny, bare;
     unsigned timer;
     /* slide to unlock: its view, the knob's px along the track, the shine's px along its run and
      * the words' width; a finger on the knob (drag, drag_dx its x less the knob's), and unlocking
@@ -411,7 +415,9 @@ void glance_poll(void) {
  * shade and slide hint hide (a label of its own shows stock's percent); its song card (stock shows
  * it only with a queue) takes the screen's width under the time; the time, date, the song's other
  * lines, the slider and the flip's veil are added. Time show off (stock's init hid view_timeinfo)
- * leaves the clock out. The flip stays for the next lock. */
+ * leaves the clock out. The flip stays for the next lock. Slider: Off, with Return or the wheel
+ * to unlock, hides the slider and no finger moves its knob; the song's card grows into its room,
+ * the cover GL_BARE_COVER square. With neither, the flat slider shows. */
 void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
     static const char *const hidden[] = { "view_timeinfo", "clock_time",  "clock_date",
                                           "label_battery", "img_battery", "pgbar_battery",
@@ -423,7 +429,10 @@ void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
         if (w) widget_set_visible(w, 0, 0);
     }
     gl.win = win, gl.img = img, gl.picture = picture, gl.full = full;
-    gl.background = pod_value(POD_LOCKGROUND), gl.shiny = pod_value(POD_LOCKSLIDER);
+    int style = pod_value(POD_LOCKSLIDER); /* 0 Flat, 1 Classic, 2 Off */
+    gl.background = pod_value(POD_LOCKGROUND), gl.shiny = style == 1;
+    gl.bare = style == 2 && (pod_value(POD_LOCKRETURN) || pod_value(POD_LOCKWHEEL));
+    int grow = gl.bare ? GL_BARE_COVER - G.cover_px : 0;
     widget_on(img, EVT_DESTROY, forget, img);
     widget_t *top = P(img, W_PARENT), *card = widget_lookup(win, "view_playinfo", 1);
     gl.card = card;
@@ -432,29 +441,30 @@ void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
     gl.artist = widget_lookup(win, "scrlabel_artist", 1);
     gl.album = gl.place = gl.count = 0;
     if (card) {
-        widget_move_resize(card, 0, G.card_y, GL_W, G.card_h);
+        widget_move_resize(card, 0, gl.bare ? GL_BARE_CARD_Y : G.card_y, GL_W, G.card_h + grow);
         widget_set_prop_int(card, "style:normal:bg_color", 0);
         widget_set_prop_int(card, "style:normal:round_radius", 0);
         gl.album = new_label(card), gl.place = new_label(card), gl.count = new_label(card);
     }
     if (gl.cover) { /* square: stock rounds this one */
-        widget_move_resize(gl.cover, G.x, G.cover_y, G.cover_px, G.cover_px);
+        widget_move_resize(gl.cover, G.x, G.cover_y, G.cover_px + grow, G.cover_px + grow);
         widget_set_prop_int(gl.cover, "style:normal:round_radius", 0);
         widget_set_prop_int(gl.cover, "style:pressed:round_radius", 0);
         widget_set_prop_int(gl.cover, "style:selected:round_radius", 0);
     }
-    int tx = G.text_x, tw = G.right - tx;
+    int tx = G.text_x + grow, tw = G.right - tx, py = G.place_y + grow;
     /* the title and artist 6 px over their fonts, the rest 22 high (a label draws nothing in a box
      * shorter than its font); the place and count 90 wide, at either end */
     put(gl.title, tx, G.title_y, tw, G.title_px + 6, G.title_px, ROLE_NP, "left", 0xff);
     put(gl.artist, tx, G.artist_y, tw, G.artist_px + 6, G.artist_px, ROLE_NP, "left", 0xff);
     put(gl.album, tx, G.album_y, tw, 22, G.album_px, ROLE_INFO, "left", GL_TEXT_A);
-    put(gl.place, tx, G.place_y, 90, 22, G.place_px, ROLE_INFO, "left", GL_TEXT_A);
-    put(gl.count, G.right - 90, G.place_y, 90, 22, G.place_px, ROLE_INFO, "right", GL_TEXT_A);
+    put(gl.place, tx, py, 90, 22, G.place_px, ROLE_INFO, "left", GL_TEXT_A);
+    put(gl.count, G.right - 90, py, 90, 22, G.place_px, ROLE_INFO, "right", GL_TEXT_A);
     gl.time = new_label(top), gl.ampm = new_label(top), gl.day = new_label(top);
     gl.date = new_label(top), gl.battery = new_label(top);
     gl.slider = widget_factory_create_widget(widget_factory(), "view", top, G.x, G.track_y,
                                              G.right - G.x, G.track_h);
+    if (gl.slider && gl.bare) widget_set_visible(gl.slider, 0, 0);
     gl.words = gl.slider ? new_label(gl.slider) : 0; /* the words' text alone: the slider draws */
     if (gl.words) {
         widget_set_text_utf8(gl.words, tr("slide to unlock"));
@@ -688,8 +698,8 @@ int lockscreen_touch(widget_t *wm, event_t *e, unsigned type) {
     int was = gl.knob, drag = gl.drag, hold = gl.hold;
     if (type == EVT_POINTER_FIRST) {
         int kx = G.x + G.knob_in + gl.knob, ky = G.track_y + (G.track_h - G.knob_h) / 2;
-        gl.drag = x >= kx - GL_GRAB && x < kx + G.knob_w + GL_GRAB && y >= ky - GL_GRAB &&
-                  y < ky + G.knob_h + GL_GRAB;
+        gl.drag = !gl.bare && x >= kx - GL_GRAB && x < kx + G.knob_w + GL_GRAB &&
+                  y >= ky - GL_GRAB && y < ky + G.knob_h + GL_GRAB;
         gl.drag_dx = x - kx;
         /* the clock, top left, or large in the middle with no picture */
         gl.hold = !gl.drag && gl.queue == 1 &&
