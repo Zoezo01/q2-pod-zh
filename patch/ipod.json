@@ -467,6 +467,12 @@
       ["0x53fd48", "0x0320f809"]
     ]
   },
+  "stock_row_title_calls": {
+    "purpose": "Queue's rows: a record with no title is named by its file, not \"(null)\"",
+    "sites": [
+      ["0x53af70", "0x0320f809"]
+    ]
+  },
   "navbar_resize_calls": {
     "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing",
     "sites": [

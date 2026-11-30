@@ -1,5 +1,7 @@
 # Changelog
 
+- **1.9.8**:
+  - View Queue: songs added from **Folders** with **Play Next** or **Add to Queue** show their file names. They said **(null)**.
 - **1.9.7**:
   - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.
   - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.

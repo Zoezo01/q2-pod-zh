@@ -6907,6 +6907,14 @@ int stock_row_text(widget_t *label, const char *text) {
     return ret;
 }
 
+/* Queue's title, which stock prints with "%s" (stock_row_title_calls) outside a folder play: a
+ * song queued from Folders into another queue (folder_tracks) has a record with none, and glibc
+ * prints a NULL as "(null)". Empty, it takes stock's own way for an untagged file, the row named
+ * by its file name. */
+int stock_row_title(char *buf, unsigned size, const char *fmt, const char *title) {
+    return tk_snprintf(buf, size, "%s", title ? title : "");
+}
+
 /* ... whose style stock then picks, after the title on each bind: the playing row's red, which the
  * build turns white for every theme (ipod.json), so a play mark goes before its title: every face
  * a row takes has one (the build draws Classic's: tools/build.py play_mark), so the title keeps the

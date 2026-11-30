@@ -1342,6 +1342,15 @@ def test_the_playing_rows_mark_keeps_its_titles_face_under_classic(fw, st, ui, r
     assert face == first_face(ranges, text) and (px == TITLE_PX if face == b'classic-light' else px < TITLE_PX)
 
 
+def test_a_queue_row_with_no_title_prints_empty(fw):
+    """View Queue's title print (stock_row_title): a song queued from Folders into another queue has a NULL title,
+    printed empty so stock names the row by its file name, not "(null)"; a title prints as it is."""
+    buf = C.create_string_buffer(16)
+    title = fw.fn('stock_row_title', C.c_int, C.c_char_p, C.c_uint, C.c_char_p, C.c_char_p)
+    assert title(buf, 16, b'%s', None) == 0 and buf.value == b''
+    assert title(buf, 16, b'%s', b'Unfair') == 6 and buf.value == b'Unfair'
+
+
 # Now Playing (ringnav_playing): the iPod labels bound, the bar and its fill, the times, scrub.
 def clock(sec):
     """Seconds as stock's toolsTimeItoa writes them: 1:05."""

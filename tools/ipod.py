@@ -1328,7 +1328,8 @@ def patch_code(data, symbols):
     for address, instruction in group['sites']:
         word(int(address, 16), int(instruction, 16),
              jal(symbols['compact_set_row_layout']), group['purpose'])
-    for name, call in (('stock_row_layout_calls', 'stock_set_row_layout'), ('stock_row_text_calls', 'stock_row_text'), ('stock_row_style_calls', 'stock_row_style')):
+    for name, call in (('stock_row_layout_calls', 'stock_set_row_layout'), ('stock_row_text_calls', 'stock_row_text'), ('stock_row_style_calls', 'stock_row_style'),
+                       ('stock_row_title_calls', 'stock_row_title')):
         for address, instruction in AUDIT[name]['sites']:
             word(int(address, 16), int(instruction, 16), jal(symbols[call]), AUDIT[name]['purpose'])
     word(0x532d3c, 0x0320f809, 0, 'folder rebind retains the width owned by its row layouter')
