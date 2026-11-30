@@ -724,6 +724,13 @@ DIALOG_CLOSE = 0x652874
 # slot) becomes jal ringnav_scan_dir, which skips every hidden folder, as Folder view's list does: a card
 # app's own (q2-deezer's stream cache) never joins the Library.
 SCAN_DIRS = (0x5d6864, 0x0320f809)
+# An artist's albums tab (getAlbumByAlbumArtist, Album Artist mode) finds its albums by albumsonger like the name,
+# case aside, as Artists groups the names (COLLATE NOCASE). Its row callback (0x5070c0) then kept a row only if
+# strcmp(name, the row's albumsonger) was 0, so an album artist spelled "Florence + the Machine" on some albums and
+# "Florence + The Machine" on others showed one spelling's albums. The callback's lw $25 of strcmp's GOT slot
+# becomes a load of strcasecmp's slot, STRCASECMP_GOT from GP, which demo already imports, so the match is case aside.
+ARTIST_ALBUM_MATCH = (0x507134, 0x8f99f8dc)  # lw $25, -0x724($gp)
+STRCASECMP_GOT = -0x8d4
 # Library Albums' cover cache names (navigation.c art_key): the row renderer's snprintf of the name,
 # with a2 the row (addiu a2,"%s" becomes move a2,s3), the Albums page's albumcoverinfo_init calls
 # and the album page's big cover snprintf become jal to the payload; so do an artist page's albums
@@ -2348,6 +2355,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, SCAN_DIRS[0] + 4) == 0x24a59870,
           'library scan: expected the "." exclusion')
     patch_word(patched, *SCAN_DIRS, jal(ps['ringnav_scan_dir']), 'the library scan skips hidden folders')
+    check(word(raw_demo, GP + STRCASECMP_GOT) == syms['strcasecmp@GLIBC_2.0'], "artist albums: expected strcasecmp's GOT slot")
+    patch_word(patched, *ARTIST_ALBUM_MATCH, 0x8f990000 | (STRCASECMP_GOT & 0xffff), "an artist's albums match its name case aside")
     for address, old, new in DROP_CACHES:
         patch_word(patched, address, old, new, 'keep the page cache')
     for address, old, new in BT_INPUT:
