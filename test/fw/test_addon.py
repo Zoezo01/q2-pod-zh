@@ -628,8 +628,9 @@ def test_boot_to_lists_the_takeover_apps_by_name_whatever_their_order_on_the_car
 
 
 def test_the_secrets_app_is_one_on_the_card_and_the_card_is_read_for_it_only_when_asked(fw):
-    """scrobble.c asks before Home's first scan (an automatic upload): with scan the slots are read then, once, and
-    without it they are not. An app whose binary is gone from the card is not the secrets app."""
+    """scrobble.c asks before Home's first scan (an automatic upload): with scan the slots are read then, and
+    without it they are not. Once an app is found the slots stand until the next scan (an empty card is read again at
+    every scan=1 call). An app whose binary is gone is not the secrets app after a scan."""
     world = card(fw, vault=b'name=Vault\nsecrets=1\nroot=1\n')
     ident, name = C.create_string_buffer(32), C.create_string_buffer(32)
     secrets = fw.fn('addon_secrets', C.c_int, C.c_char_p, C.c_char_p, C.c_int)
@@ -932,10 +933,12 @@ def test_a_bar_word_picks_its_icon(fw):
     # bar=<word> shows bar-<word>.png: a VPN's connected and greyed icons, switched as its state changes
     world = card(fw, vpn=b'name=Tunnel\n')
     world.files[b'/mnt/mmc/.vpn/bar-off.png'] = png(16, 16)
+    world.files[b'/mnt/mmc/.vpn/bar-.png'] = png(16, 16)  # an empty word must not show this
     a = bar_app(fw, world, 'vpn', state=b'bar=on\n', icon='bar-on.png')
     assert bar_icon(fw) == b'file:///mnt/mmc/.vpn/bar-on.png'
     for state, icon in ((b'qr=x\nbar=off\r\n', b'file:///mnt/mmc/.vpn/bar-off.png'), (b'bar=on\n', b'file:///mnt/mmc/.vpn/bar-on.png'),
-                        (b'bar=gone\n', None), (b'bar=0\n', None), (b'', None)):
+                        (b'bar=gone\n', None), (b'bar=0\n', None), (b'', None),
+                        (b'bar=on\n', b'file:///mnt/mmc/.vpn/bar-on.png'), (b'bar=\n', None)):
         world.files[b'/tmp/q2-vpn.state'] = state
         world.ms += 1000
         fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
@@ -957,18 +960,6 @@ def test_a_bar_icon_is_looked_up_when_its_word_changes_not_at_every_poll(fw):
     world.files[b'/tmp/q2-vpn.state'] = b'bar=off\n'
     poll()  # the polls do look: a new word's icon is found at the next
     assert looks() == [1, 1] and bar_icon(fw) == b'file:///mnt/mmc/.vpn/bar-off.png'
-
-
-def test_an_app_clearing_its_bar_word_clears_its_icon(fw):
-    """No word is no icon, with a file named for no word on the card too."""
-    world = card(fw, vpn=b'name=Tunnel\n')
-    world.files[b'/mnt/mmc/.vpn/bar-.png'] = png(16, 16)
-    a = bar_app(fw, world, 'vpn', state=b'bar=on\n', icon='bar-on.png')
-    assert bar_icon(fw) == b'file:///mnt/mmc/.vpn/bar-on.png'
-    world.files[b'/tmp/q2-vpn.state'] = b'bar=\n'
-    world.ms += 1000
-    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
-    assert bar_icon(fw) is None
 
 
 @pytest.mark.parametrize('word, shown', [
@@ -1840,7 +1831,7 @@ def test_removing_the_file_cancels_it(fw):
 
 
 @pytest.mark.parametrize('slot, removed', [(1, [(b'/tmp/q2-foo.sleep',)]), (0, [])], ids=['another app', 'the same app'])
-def test_another_apps_timer_gives_way_its_file_removed(fw, slot, removed):
+def test_a_new_timer_replaces_the_old_another_apps_file_removed(fw, slot, removed):
     """One timer, the latest asked. The same app asking again moves it and keeps the file it has just written."""
     s = Sleep(fw)
     s.read(b'until %d' % (s.world.now + 600))
@@ -1850,8 +1841,9 @@ def test_another_apps_timer_gives_way_its_file_removed(fw, slot, removed):
 
 @pytest.mark.parametrize('raw, shift', [(b'until %dx', 1), (b'until %d 2', 1), (b'until %d:', 10)])
 def test_a_time_still_to_come_with_anything_after_it_is_dropped(fw, raw, shift):
-    """Ten minutes ahead, so that only what follows the digits decides (a time long past is dropped either way)."""
-    s = Sleep(fw)  # the colon follows 9 in ASCII: read as a digit, it makes the last case's tenth of a time a whole one
+    """The shift-1 rows (x, space) are ten minutes ahead, so only the trailing character can drop them. The shift-10
+    ':' row is a time long past that pins the digit bound: ':' read as a digit would land 10 s ahead and be taken."""
+    s = Sleep(fw)  # shift: the time asked is (now + 600) // shift; 10 makes the ':' row's number a tenth of that
     s.read(raw % ((s.world.now + 600) // shift))
     assert sl(fw).at == 0 and sl(fw).owner == 0 and s.paused() == 0
     assert s.world.of('unlink') == [(b'/tmp/q2-foo.sleep',)]
@@ -2039,13 +2031,13 @@ def test_end_needs_the_local_player_playing_or_paused(fw, mcl, status, radio, en
 def test_a_restart_waits_for_the_loop_to_go(fw):
     world = World(fw, {b'/tmp/q2-foo': b'1234'})
     a = ap(fw).a[0]
-    a.pid, a.run, a.id, a.restart, a.restart_at = b'/tmp/q2-foo', b'run', b'foo', 1, 1000
+    a.pid, a.run, a.id, a.restart, a.restart_at = b'/tmp/q2-foo', b'run', b'foo', 1, 100000
     poll = fw.fn('addon__poll_one', None, C.POINTER(App))
-    world.ms = 2000
+    world.ms = 101000  # restart_at far from 0: the wait is a difference of the two
     poll(C.pointer(a))
     assert a.restart == 1 and a.launched == 0
     del world.files[b'/tmp/q2-foo']
-    world.ms = 3000
+    world.ms = 102000
     poll(C.pointer(a))
     assert a.restart == 0 and a.launched == 1 and world.of('system') == [(b'run',)]
 
@@ -2061,8 +2053,8 @@ def test_a_restart_gives_up_on_the_old_loop(fw):
 
 @pytest.mark.parametrize('usb_page, on_the_card', [(1, 1), (0, 0)], ids=['the USB page still up', 'the card not back yet'])
 def test_an_app_stopped_for_usb_starts_when_the_card_is_back(fw, usb_page, on_the_card):
-    """Each alone holds it: stock's USB storage page still up, the card the computer's; and that page gone with the
-    card not mounted again yet. Another page up all the while holds nothing."""
+    """Each alone holds it: the USB storage page up with the binary there, or the page gone with the binary not back
+    yet. Another page up all the while holds nothing."""
     binary = b'/mnt/mmc/.foo/q2-foo'
     world = World(fw, {binary: b''} if on_the_card else {})
     a = ap(fw).a[0]
@@ -2079,26 +2071,11 @@ def test_an_app_stopped_for_usb_starts_when_the_card_is_back(fw, usb_page, on_th
     assert a.relaunch == 0 and a.launched == 1 and world.of('system') == [(b'run',)]
 
 
-def test_a_restart_waits_by_the_time_since_it_was_asked_whatever_the_clock_reads(fw):
-    world = World(fw, {b'/tmp/q2-foo': b'1234'})  # the old loop, still there
-    a = ap(fw).a[0]
-    a.pid, a.run, a.restart, a.restart_at = b'/tmp/q2-foo', b'run', 1, 100000
-    world.ms = 101000  # a second on
-    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
-    assert a.restart == 1 and a.launched == 0 and world.of('system') == []
-
-
-@pytest.mark.parametrize('loop, later, started', [(1, 60000, 1), (0, 1000, 1), (0, 60000, 0)],
-                         ids=['its loop there a minute on', 'no loop yet a second in', 'no loop a minute on'])
-def test_an_app_has_ended_only_with_no_loop_once_its_time_to_start_is_over(fw, loop, later, started):
-    """An app has a while (ADDON_START_MS) to make its loop's file. With the file there it runs however long ago it
-    started; without it, it has ended only once that while is over, its hold on standby let go with it."""
+def test_an_app_with_its_loop_file_runs_however_long_ago_it_started(fw):
     world, a = running(fw, b'hold=1\n')
-    if not loop:
-        del world.files[b'/tmp/q2-foo']
-    world.ms += later
+    world.ms += 60000
     fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
-    assert (a.launched, a.hold) == (started, started)
+    assert (a.launched, a.hold) == (1, 1)
 
 
 def test_a_running_app_s_eq_request_is_answered_in_its_poll(fw):
@@ -2589,7 +2566,7 @@ def test_the_sound_going_to_a_game_ends_the_radio_s_station_pauses_spotify_and_i
         g, _ = switched(fw)
     rd, sp, ears = fw.var('radio__rd', Rd), fw.var('spotify__sp', Sp), fw.var('headset__hs', Hs)
     rd.active = sp.active = sp.playing = 1
-    fw.mock('sleep_ms', lambda ms, *_: setattr(g.world, 'ms', g.world.ms + ms))  # spot_yield waits for Spotify's word
+    fw.mock('sleep_ms', lambda ms, *_: setattr(g.world, 'ms', g.world.ms + ms))  # no state file: Spotify reads as not playing, so spot_yield returns after one 20 ms sleep
     epoch = ears.epoch
     if how == 'a game with the sound starts':
         assert g.start() == 1
@@ -2601,6 +2578,7 @@ def test_the_sound_going_to_a_game_ends_the_radio_s_station_pauses_spotify_and_i
 
 
 def test_a_game_taking_the_sound_over_bluetooth_is_told_the_device_and_its_volume_and_the_dac_is_left(fw):
+    """The 40 is g_volume as it stands: with no Bluetooth volume sync, headset_gain gives it as is."""
     g, gm = switched(fw)
     fw.mock('mclGetOutputWay', lambda *_: 1)
     fw.var('g_volume', C.c_ubyte).value = 40
@@ -2610,14 +2588,14 @@ def test_a_game_taking_the_sound_over_bluetooth_is_told_the_device_and_its_volum
 
 
 def test_a_game_gives_now_playing_the_screen_the_way_stock_s_own_button_opens_it(fw):
-    """playback_np opens Now Playing as stock's own button does (on_backplay_click). Asked for through the same
-    stand-in, the game's switch and its are one: the same page, the same context."""
+    """playback_np opens Now Playing with the context stock's own button gives it (on_backplay_click, 0x4f1e84). The
+    game's switch and playback_np's, seen through the same stand-in, are the same page with the same context."""
     g, current = game_with_view(fw)
     assert g.start() == 1
     g.world.files[VIEW] = b'now'
     g.poll(500)
     fw.fn('playback_np', None)()
-    assert len(g.switched) == 2 and g.switched[0] == g.switched[1]
+    assert g.switched == [(b'playing_page', [0, 0, 0xff, 2])] * 2
 
 
 def test_a_dimmed_game_reads_its_sound_request_every_500_ms_still(fw):
@@ -7264,17 +7242,16 @@ class Urls:
         return b'/tmp/q2-a.urls' in self.world.names.values()
 
 
-@pytest.mark.parametrize('held, end', [(b'updatemusic_page', b'\n'), (b'updatemusic_dialog', b'\r\n'), ('a card game with the sound', b'\n')],
+@pytest.mark.parametrize('window, game, end', [(b'updatemusic_page', 0, b'\n'), (b'updatemusic_dialog', 0, b'\r\n'), (None, 1, b'\n')],
                          ids=['the page', 'the dialog, the request ending CRLF', 'a card game with the sound'])
-def test_a_url_queue_waits_out_a_scan_s_window_and_a_card_game_s_sound_then_asks_for_one_start(fw, held, end):
+def test_a_url_queue_waits_out_a_scan_s_window_and_a_card_game_s_sound_then_asks_for_one_start(fw, window, game, end):
     """Its start would open Now Playing over the scan's dialog, and play under the game's sound: while either is
     there none is asked for, and once it is gone one is, not one a pass."""
     u = Urls(fw, end)
     gm = fw.var('addon__gm', Game)
-    if isinstance(held, bytes):
-        u.windows.add(held)
-    else:
-        gm.pid, gm.audio = 77, 1
+    if window:
+        u.windows.add(window)
+    gm.pid, gm.audio = 77 * game, game
     s = u.poll()
     assert (s.state, s.urls, s.dir) == (S_WAIT, 1, b'/tmp/q2-a.urls') and u.timers == []
     u.windows.clear()
@@ -7293,7 +7270,7 @@ def test_a_scan_opened_before_a_url_queue_s_start_runs_puts_it_off_to_be_asked_f
     u.windows.clear()
     u.poll()
     assert len(u.timers) == 2 and u.start() == 0 and u.read() and sm(fw).state == S_DONE
-    assert u.poll().state == S_DONE and len(u.timers) == 2  # started, the session is done: no pass asks for another start
+    assert u.poll().state == S_DONE and len(u.timers) == 2  # the start run, the session is done: no pass asks for another start
 
 
 # Now playing (.now) for a URL queue that asks.

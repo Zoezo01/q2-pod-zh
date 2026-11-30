@@ -153,8 +153,8 @@ def test_the_output(player, way, word):
 
 @pytest.mark.parametrize('word, game, radio, spotify', [('game', 1, 9, 1), ('radio', 0, 9, 1), ('spotify', 0, 0, 1)])
 def test_the_owner_is_a_card_game_with_the_sound_then_the_radio_then_spotify(fw, player, word, game, radio, spotify):
-    """Whoever holds the sound (headset.c media_owner's order, a card game before it), not the Q2's own player with
-    its song loaded."""
+    """Whoever holds the sound (addon_player.c state_text's order: a card game, the Radio, then Spotify), not the Q2's
+    own player with its song loaded."""
     gm = fw.var('addon__gm', Game)
     gm.pid, gm.audio = 4321 * game, game
     players(fw, radio=radio, spotify=spotify)  # radio: the station's pid
@@ -309,6 +309,7 @@ def test_a_skip_with_nothing_loaded_is_refused_unless_another_player_has_the_sou
     assert not fw.calls('player_next_music') and not fw.calls('player_prev_music')
     players(fw, spotify=1)  # Spotify plays: the key is its to take
     assert player.ask(b'y\n' + cmd + b'\n') == b'y ok\n'
+    assert not fw.calls('player_next_music') and not fw.calls('player_prev_music')  # Spotify's, not stock's skip
 
 
 @pytest.mark.parametrize('status, ms, call, sec', [
@@ -572,6 +573,11 @@ def test_a_command_s_line_may_end_as_windows_ends_it_and_the_last_needs_no_end(f
     player.now['status'] = PAUSED
     assert player.ask(b'abcd\nplay\r\nnext\r\nprev') == b'abcd ok\n'
     assert [len(fw.calls(c)) for c in ('player_play_pause', 'player_next_music', 'player_prev_music')] == [1, 1, 1]
+
+
+def test_the_longest_seq_is_23_bytes(fw, player):
+    player.now['status'] = PAUSED
+    assert player.ask(b'a' * 23 + b'\nplay\n') == b'a' * 23 + b' ok\n' and len(fw.calls('player_play_pause')) == 1
 
 
 @pytest.mark.parametrize('raw', [b'\nplay\n', b'a b\nplay\n', b'a-1\nplay\n', b'a' * 24 + b'\nplay\n', b'play',

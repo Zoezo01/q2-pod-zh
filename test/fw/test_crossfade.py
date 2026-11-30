@@ -260,9 +260,10 @@ def test_a_play_next_changes_the_answer_mid_track(fade):
     assert fade.fade() == 0
 
 
-@pytest.mark.parametrize('next_, shuffled', [(0, 0), (1, 0), (-2, 1)], ids=['a row', 'past the end', 'a draw not made yet'])
+@pytest.mark.parametrize('next_, shuffled', [(0, 0), (1, 0), (-2, 1)], ids=['a row', 'past the end', 'no draw found'])
 def test_a_position_past_the_queue_s_last_row_asks_no_fade(fw, fade, next_, shuffled):
-    """A shorter queue under the same position (a new one loading) names no pair of songs, whatever next is."""
+    """xfade_poll's own guards for a position past the queue's end (the player's playback_next gives -1 there): no
+    pair of songs, so no fade, whichever next it is handed (-2: shuffle_peek found none)."""
     fade.load('A', 'B')
     assert fade.fade() == 7000
     fade.load('C', pos=1)  # one song now, the position still 1

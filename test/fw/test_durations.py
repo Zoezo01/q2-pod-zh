@@ -83,7 +83,7 @@ A = path_key(b'/m/a')
 
 
 @pytest.mark.parametrize('data', [b'', b'old hash-only cache', b'Q2DUR1\0\0' + record(A, 1),  # #347's first format
-                                  lengths((b'/m/a', 1))[:-1], lengths((b'/m/a', 1)) + bytes(3),  # a record cut, either way
+                                  lengths((b'/m/a', 1))[:-1], lengths((b'/m/a', 1)) + bytes(3),  # a record cut; a whole record, then 3 stray bytes
                                   b'Q2DUR2\0\0' + record(A, 1) + record(A, 2),
                                   b'Q2DUR2\0\0' + record(A + 1, 1) + record(A, 2), b'Q2DUR2\0\0' + record(A, -1)])
 def test_bad_cache_is_rejected_whole(fw, song, data):
@@ -258,8 +258,7 @@ def moded(fw, probe, mode):
                          ids=['a folder', 'a FIFO', 'a character device', 'a block device', 'a socket', 'executable', 'no bits', 'every bit'])
 def test_only_a_regular_file_is_opened_to_measure_whatever_its_permission_bits(fw, ui, song, mode, measured):
     """A library row can outlive its file. With anything but a regular file at its path now, TagLib is not given it
-    (a FIFO's open would not come back) and it has no length. The type alone decides: the card's files read as
-    executable under some mount options."""
+    (a FIFO's open would not come back) and it has no length. The type alone decides."""
     Files(fw)
     probe = Probe(fw, {b'/m/a.flac': 300})
     moded(fw, probe, mode)
@@ -269,8 +268,8 @@ def test_only_a_regular_file_is_opened_to_measure_whatever_its_permission_bits(f
 
 
 def test_a_path_that_isn_t_absolute_gets_no_job(fw, ui, song):
-    """A job is a path stat and TagLib can be handed whole, so an absolute one. A row with any other is passed over,
-    the rows beside it measured as ever."""
+    """Only an absolute path gets a job (duration_path_ok); a row with any other is passed over and never statted,
+    and the rows beside it are measured as ever."""
     Files(fw)
     probe = Probe(fw, {b'm/a.flac': 300, b'/m/b.flac': 200})
     stat, statted = probe.stat, set()
