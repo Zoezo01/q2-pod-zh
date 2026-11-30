@@ -829,7 +829,7 @@ int toolsQueryDbTable(const char *db, const char *sql, void *row, int sort) {
     rank_sql = sql;
     /* each row's columns as text, as SQLite hands them: id, album, songer, the art track,
        albumsonger, and YEAR_SQL's year */
-    int cols = strstr(sql, "else 0 end) from") ? 6 : 5;
+    int cols = strstr(sql, ALBUM_YEAR " from") ? 6 : 5;
     rank_n = 0;
     for (int i = 0; ranked[i]; ++i) {
         char id[12], year[12];
@@ -2321,12 +2321,12 @@ static void sorting(void) {
     assert(coverflow_jump(slide(), 2, -1, &letter) == 1 && letter == (CF_YEAR | 1994));
     assert(coverflow_jump(slide(), 2, 1, &letter) == albums - 2 && !letter);
     rank_year[0] = rank_year[1] = rank_year[2] = 0;
-    assert(strstr(rank_sql, "else 0 end) desc"));
+    assert(strstr(rank_sql, ALBUM_DATE " desc"));
     /* Year order: Oldest first: the next open ranks again, ascending (the query's order still). */
     close_page();
     year_old = 1, q = queries;
     open_page();
-    assert(queries == q + 1 && strstr(rank_sql, "else 0 end),album") && !strstr(rank_sql, "desc"));
+    assert(queries == q + 1 && strstr(rank_sql, ALBUM_DATE ",album") && !strstr(rank_sql, "desc"));
     order_is((const char *const[]){ "New", "A", "Cover", 0 });
     q = queries;
     close_page();
