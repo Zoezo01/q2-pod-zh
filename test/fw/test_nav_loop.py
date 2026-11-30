@@ -824,6 +824,80 @@ def test_a_copy_that_cant_be_written_leaves_the_old_one(fw, st):
     assert lib.run() and lib.copy() == RC_HEADER and RC_FILE + '.tmp' not in lib.card.files
 
 
+def test_a_rating_changed_to_one_as_long_is_written_and_keeps_no_dot_1(fw, st):
+    """The card's copy is compared byte for byte, not by its size: three hearts made four leave the file as long as it
+    was, and it is written again. As many lines as before is no shorter copy: nothing goes to .1."""
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n'
+    lib.rate(b'/mnt/mmc/a.flac', 4)
+    fw.fn('ratings_copy_due', None)()
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t4\t/mnt/mmc/a.flac\t\n'
+    assert RC_FILE + '.1' not in lib.card.files and RC_FILE + '.tmp' not in lib.card.files
+
+
+def test_a_dot_1_with_as_many_lines_gives_way_to_the_longer_copy(fw, st):
+    """.1 is kept only while it has more lines still: with as many, the copy being replaced takes its place."""
+    longer, dot1 = RC_HEADER + b'x\n' * 3, RC_HEADER + b'y\n' * 3
+    lib = Library(fw, {RC_FILE: longer, RC_FILE + '.1': dot1})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    assert lib.run() and lib.card.files[RC_FILE + '.1'] == longer
+    assert lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n'
+
+
+def test_a_copy_written_whole_that_cant_take_the_old_one_s_place_leaves_it_and_no_tmp(fw, st):
+    """The new copy is on the card as .tmp when the rename over the old one fails: the .tmp goes, and the old copy,
+    here a shorter one that never went to .1, is still the copy."""
+    lib = Library(fw, {RC_FILE: RC_HEADER})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    rename = lib.card.rename
+    fw.mock('fw_rename', lambda old, new, *_: -1 if C.string_at(new).decode() == RC_FILE else rename(old, new))
+    assert lib.run() and lib.copy() == RC_HEADER and RC_FILE + '.tmp' not in lib.card.files
+
+
+@pytest.mark.parametrize('rated', ['favourites', 'a song', 'an album', 'an artist'])
+def test_the_copy_reads_past_its_first_page_of_rows(fw, st, rated):
+    """The rows come a page at a time. My Fav is read to its end, so its last favourite is in the copy; the library is
+    read on while a song, an album or an artist rated is still to find, so one found at its 70th song is too."""
+    lib = Library(fw)
+    for i in range(70 if rated == 'favourites' else 0):
+        lib.song(b'/mnt/mmc/F/%02d.flac' % i, table=lib.myfav)
+    for i in range(69):
+        lib.song(b'/mnt/mmc/L/%02d.flac' % i, b'Other', b'Band', songer=b'Band')
+    lib.song(b'/mnt/mmc/L/69.flac', b'Last', b'Band', songer=b'Guest')
+    if rated == 'a song':
+        lib.rate(b'/mnt/mmc/L/69.flac', 3)
+    elif rated == 'an album':
+        lib.rate_album(b'Last', b'Band', b'/mnt/mmc/L/69.flac', 4)
+    elif rated == 'an artist':
+        assert lib.keep_fn(2, fw.fn('artist_id', C.c_uint, C.c_char_p)(b'Guest'), 2) == 1
+    assert lib.run()
+    assert lib.copy() == RC_HEADER + {
+        'favourites': b''.join(b'song\t5\t/mnt/mmc/F/%02d.flac\t\n' % i for i in range(70)),
+        'a song': b'song\t3\t/mnt/mmc/L/69.flac\t\n', 'an album': b'album\t4\tLast\tBand\t\n',
+        'an artist': b'artist\t2\tGuest\n'}[rated]
+    table = ' from myfav ' if rated == 'favourites' else ' from songtable '
+    pages = [q for q in lib.sql if table in q]  # the fixture's 70 rows are more than a page, whatever its size
+    assert len(pages) >= 2 and int(re.findall(r'limit (\d+)', pages[0])[0]) < 70
+
+
+def test_a_library_rewritten_after_a_copy_makes_another_and_none_comes_unasked(fw, st):
+    """library_gen moving on makes the copy due again, as a rescan can rename what the ratings name; with nothing
+    changed, a dozen passes of the UI loop start none."""
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac', b'Album', b'Artist')
+    lib.rate_album(b'Album', b'Artist', b'/mnt/mmc/a.flac', 4)
+    assert lib.run() and lib.copy() == RC_HEADER + b'album\t4\tAlbum\tArtist\t\n'
+    passes = len(fw.calls('sqlite3_open'))
+    assert not lib.run(12) and len(fw.calls('sqlite3_open')) == passes
+    C.c_uint.in_dll(fw.lib, 'library_gen').value += 1
+    assert lib.run() and len(fw.calls('sqlite3_open')) == passes + 1
+    assert lib.copy() == RC_HEADER + b'album\t4\tAlbum\tArtist\t\n'
+
+
 def test_a_card_gone_by_the_end_makes_the_copy_due_again(fw, st):
     lib = Library(fw)
     lib.song(b'/mnt/mmc/a.flac')
