@@ -1698,6 +1698,28 @@ def test_an_app_installed_while_it_waited_is_skipped_at_its_turn(fw):
     assert [p.label(r) for r in (2, 3)] == ['Installed', 'Checking…']
 
 
+def test_an_installed_app_s_row_pressed_while_a_job_runs_is_told_to_wait_and_queues_nothing(fw):
+    """The queue (docs/internals.md): only an Install or Update waits its turn. An installed app's press is Remove's,
+    which still says "Wait for the one in progress" while a job runs."""
+    p = Page(fw, b'me/a', b'me/b')
+    p.card.files[b'/mnt/mmc/.q2/apps/b.tag'] = b'1.0'
+    p.click(1)
+    p.click(2)
+    assert p.toasts == ['Wait for the one in progress'] and waiting(p) == [] and p.label(2) == 'Installed'
+
+
+def test_a_job_that_can_t_start_at_its_turn_takes_the_rest_of_the_queue_with_it(fw):
+    """sh_next: with no thread to be had for the first app waiting, the apps after it stop waiting too, told once:
+    no row is left saying Waiting… for a turn that will not come."""
+    p = Page(fw, b'me/a', b'me/b', b'me/c')
+    for r in range(1, 4):
+        p.click(r)  # a installs; b and c wait
+    fw.mock('fw_pthread_create', lambda *_: 11)  # EAGAIN
+    install_ends(p)
+    assert p.sh.job == 0 and waiting(p) == [] and p.toasts.count("Can't start the download") == 1
+    assert [p.label(r) for r in (2, 3)] == ['Install', 'Install']
+
+
 def test_the_next_check_isnt_check_for_updates_unless_pressed_again(fw):
     p = Page(fw, b'me/foo')
     p.click(0)
@@ -3115,6 +3137,42 @@ def test_a_failed_chained_install_is_followed_by_the_next(fw):
     assert s.run() == 0 and s.sh.job == 0 and b'/mnt/mmc/.x/q2-x' in card.files
 
 
+def four(fw, **needs):
+    """needing() over Plex, Vault, X and a fourth app, Y. Each install takes the next release and zip in turn, so
+    Y's are the fourth: a test installs in the order Plex, Vault, X, Y. The opening check has run."""
+    s, card = needing(fw, listed=NEEDS_LIST + b'me/q2-y Y\n', **needs)
+    y = app_zip(one_app('y'))
+    s.net.replies[b'https://api'].append((0, 200, None, github('2.0', ('app.zip', len(y)))))
+    s.net.replies[b'https://h/'].append((0, 200, None, y))
+    s.run()
+    return s, card
+
+
+def test_the_install_after_a_chain_is_the_user_s_own_again_and_brings_what_it_needs(fw):
+    """The queue (docs/internals.md): a chained install brings nothing of its own, but the chain ends with it. The next
+    install pressed is the user's, and the app it needs follows it as Vault followed Plex."""
+    s, card = four(fw, x=b'needs=y\n')
+    s.click(1)
+    assert s.run() == 0 and s.sh.app == 1 and s.sh.chained == 1  # Plex is in; Vault, which it needs, installs
+    assert s.run() == 0 and s.sh.job == 0
+    s.click(3)
+    assert s.run() == 0 and s.toasts[-2:] == ['X is ready in Streaming', 'Also installing Y, which X needs']
+    assert s.run() == 0 and s.sh.job == 0 and s.labels() == ['Installed'] * 4
+
+
+def test_an_app_pressed_while_a_chain_runs_waits_and_the_rest_of_the_chain_still_comes(fw):
+    """Only a press with no job running drops the apps still to install. One made while a chained install runs
+    waits its turn: the chain's last app first, then the app pressed."""
+    s, card = four(fw, plex=b'needs=vault,x\n')
+    s.click(1)
+    assert s.run() == 0 and s.sh.app == 1 and s.sh.queued == 1  # Vault installs; X is still to come
+    s.click(4)
+    assert s.sh.queued == 1 and list(s.sh.wait)[:s.sh.waiting] == [3] and s.labels()[3] == 'Waiting…'
+    assert s.run() == 0 and s.sh.app == 2 and s.toasts[-1] == 'Also installing X, which Plex needs'
+    assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == 3 and s.sh.waiting == 0
+    assert s.run() == 0 and s.sh.job == 0 and s.labels() == ['Installed'] * 4
+
+
 # A remove leaves no login behind, even from an app that saves it on its TERM, after 3 s too.
 @pytest.mark.parametrize('save_ms', [1000, 3500])
 def test_a_remove_leaves_nothing_an_app_saves_on_its_way_out(fw, save_ms):
@@ -3487,6 +3545,21 @@ def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
     assert s.sh.job == JOB_INSTALL and s.sh.app == 0 and list(s.sh.wait)[:s.sh.waiting] == [2]
     s.click(2)  # Qux, pressed meanwhile, waits after Bar
     assert list(s.sh.wait)[:s.sh.waiting] == [2, 1] and s.labels() == ['Checking…', 'Waiting…']
+
+
+def test_update_all_without_wifi_asks_for_it_and_queues_nothing(fw):
+    """With no job running Update All needs the link as an Install does: without Wi-Fi it says so, and no app is left
+    waiting for an install that would only fail."""
+    p = Page(fw, b'me/a', b'me/b')
+    for name in (b'a', b'b'):
+        p.card.files[b'/mnt/mmc/.q2/apps/%s.tag' % name] = b'1.0'
+    p.table[0].latest = p.table[1].latest = b'2.0'
+    fw.fn('netupdate__sh_rows', None)()
+    assert p.all_label() == '2 updates'
+    p.wifi = 0
+    p.click_all()
+    assert p.toasts == ['Connect to Wi-Fi first'] and p.sh.job == 0 and waiting(p) == []
+    assert [p.label(r) for r in (1, 2)] == ['Update', 'Update']
 
 
 def test_a_check_keeps_the_games_section_in_the_cards_list(fw):
