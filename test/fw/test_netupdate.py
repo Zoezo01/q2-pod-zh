@@ -1577,6 +1577,29 @@ def test_check_for_updates_while_checking_or_busy(fw):
     assert p.sh.job == 0 and p.toasts[-1] == 'Connect to Wi-Fi first'
 
 
+def test_netupdate_busy_is_1_through_each_kind_of_job_and_a_network_update_and_0_after(fw):
+    """netupdate_busy, which Smart Wi-Fi asks before it lets the radio go: 1 through an install, a remove, an erase
+    and a check, and while Network Update's state is running; 0 once each has ended and in its every other state."""
+    p, busy = Page(fw, b'me/a', b'me/b'), fw.fn('netupdate_busy', C.c_int)
+    p.card.files[b'/mnt/mmc/.q2/apps/b.tag'] = b'1.0'
+    for job, start in ((JOB_INSTALL, lambda: p.click(1)), (JOB_REMOVE, lambda: (p.click(2), p.click(2))),
+                       (JOB_ERASE, lambda: fw.fn('shelf_erase', C.c_int, C.c_int)(1))):
+        assert busy() == 0
+        start()
+        assert p.sh.job == job and busy() == 1
+        install_ends(p)
+        assert p.sh.job == 0
+    p.click(0)
+    assert p.sh.job == JOB_CHECK and busy() == 1
+    p.sh.running = 0  # its worker has returned
+    p.checked()
+    assert p.sh.job == 0 and busy() == 0
+    nu = fw.var('netupdate__nu', Nu)
+    for state in range(NU_BAD + 1):
+        nu.state = state
+        assert busy() == (state == NU_RUNNING)
+
+
 def test_a_check_says_how_many_rows_offer_update(fw):
     p = Page(fw, b'me/a', b'me/b', b'me/c', b'me/d')
     for app in b'abc':
@@ -2698,6 +2721,22 @@ def test_the_store_loads_its_list_then_not_again_for_ten_minutes(fw):
     assert s.sh.job == JOB_CHECK and len(s.workers) == 1
 
 
+def test_the_page_opened_again_while_a_job_runs_shows_it_and_starts_no_check(fw):
+    """Leaving the page leaves its job running. Opened again, even with the last check long stale, the page starts no
+    check beside the job: its row shows it, and its end joins its worker and is told as ever."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    store_net(fw)
+    s = Store(fw, card)
+    assert s.run() == 0 and len(fw.calls('fw_pthread_join')) == 1  # the opening check ended, its worker joined
+    s.click(1)
+    s.close()
+    s.seconds += 3600  # an hour on: an open with no job running would check again
+    s.open()
+    assert s.sh.job == JOB_INSTALL and len(s.workers) == 1 and s.labels() == ['Checking…']
+    assert s.run() == 0 and s.toasts[-1] == 'Foo is ready in Streaming' and s.labels() == ['Installed']
+    assert s.sh.job == 0 and len(fw.calls('fw_pthread_join')) == 2
+
+
 def toast_ends_the_job(fw, s):
     """toast() as its 2 s modal loop runs it: the first one, said inside a press, lets the job's worker end and runs
     sh_wait's timer, as the Q2's UI loop does. The list returned gets what sh_wait returned there and how many times
@@ -3389,6 +3428,22 @@ def test_erase_while_checking_stops_the_check(fw):
     assert s.sh.cancel == 1 and s.toasts == ['Stopped checking for updates'] and s.sh.job == JOB_CHECK
 
 
+@pytest.mark.parametrize('running', [0, JOB_CHECK, JOB_INSTALL])
+def test_asking_whether_an_erase_runs_starts_and_stops_nothing(fw, running):
+    """shelf_erase(0) only asks (Configuration's row, drawing itself). With no job, a check or an install running it
+    answers 0, starts no erase, stops no check and says nothing."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    store_net(fw)
+    s = Store(fw, card)  # its opening check running
+    if running != JOB_CHECK:
+        assert s.run() == 0
+    if running == JOB_INSTALL:
+        s.click(1)
+    workers = len(s.workers)
+    assert s.sh.job == running and fw.fn('shelf_erase', C.c_int, C.c_int)(0) == 0
+    assert (s.sh.job, s.sh.cancel, len(s.workers)) == (running, 0, workers) and s.toasts == []
+
+
 def test_a_job_that_can_t_start_says_so_and_the_row_stays(fw):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
     s = Store(fw, card, wifi=0, thread=11)
@@ -3653,16 +3708,15 @@ def test_an_armed_line_runs_to_the_rows_end_with_no_state_beside_it(fw):
     assert moved[501] == (x, 375 - 16 - 84 - 8 - x) and moved[500] == moved[501]  # clear of the state, as the name
 
 
-def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
-    """sh_click's own hold (need_link) keeps sh_held and the app, not sh_click and the row: run after a tab switch,
-    the row that now holds another app is never pressed."""
-    class Sw(C.Structure):
-        _fields_ = [('at', C.c_uint), ('busy_at', C.c_uint), ('woke_at', C.c_uint), ('hold_timer', C.c_uint),
-                    ('off', C.c_int), ('quiet', C.c_int), ('armed', C.c_int), ('up', C.c_int), ('held', C.c_int),
-                    ('lone', C.c_int), ('hold_fn', C.c_void_p), ('hold_ctx', C.c_void_p), ('hold_win', C.c_void_p), ('hold_name', C.c_char * 32)]
-    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
-    store_net(fw)
-    s = Store(fw, card, wifi=0)
+class Sw(C.Structure):
+    """smart_wifi.c's state: the action held for the link is hold_fn(hold_ctx), on the page named hold_name."""
+    _fields_ = [('at', C.c_uint), ('busy_at', C.c_uint), ('woke_at', C.c_uint), ('hold_timer', C.c_uint),
+                ('off', C.c_int), ('quiet', C.c_int), ('armed', C.c_int), ('up', C.c_int), ('held', C.c_int),
+                ('lone', C.c_int), ('hold_fn', C.c_void_p), ('hold_ctx', C.c_void_p), ('hold_win', C.c_void_p), ('hold_name', C.c_char * 32)]
+
+
+def waking(fw):
+    """Smart Wi-Fi bringing the radio back with the App Store the page in use: what needs the link is held for it."""
     name = C.create_string_buffer(b'apps_page')
     fw.mock('window_manager', lambda *_: 66)  # its one child, the page (Store's widget_get_child)
     fw.mock('widget_count_children', lambda *_: 1)
@@ -3670,7 +3724,17 @@ def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
     fw.mock('tk_strcmp', lambda a, b, *_: C.string_at(a) != C.string_at(b))  # the page in use isn't a toast
     fw.mock('time_now_ms', lambda *_: 2)
     sw = fw.var('smart_wifi__sw', Sw)
-    sw.woke_at = 1  # Smart Wi-Fi bringing the radio back
+    sw.woke_at = 1
+    return sw
+
+
+def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
+    """sh_click's own hold (need_link) keeps sh_held and the app, not sh_click and the row: run after a tab switch,
+    the row that now holds another app is never pressed."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
+    store_net(fw)
+    s = Store(fw, card, wifi=0)
+    sw = waking(fw)
     s.click(1)  # Foo's Install
     assert sw.hold_fn and s.sh.job == 0 and s.toasts[-1] == 'Connecting to Wi-Fi…'
     fn, ctx = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(sw.hold_fn), sw.hold_ctx
@@ -3684,6 +3748,30 @@ def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
     sw.held = 1  # as hold_link runs it
     fn(ctx, None)
     assert s.sh.job == JOB_INSTALL and s.sh.app == 0  # back on Apps: the press kept was Foo's
+
+
+@pytest.mark.parametrize('wifi, remove, job', [(3, 0, JOB_CHECK), (0, 0, 0), (3, 1, JOB_REMOVE)])
+def test_the_opening_check_waits_for_smart_wifis_link(fw, wifi, remove, job):
+    """Opened while Smart Wi-Fi brings the radio back, the page shows the card's list and holds its check for the link
+    (sh_check): the opening check, not Check for Updates' own. It starts only with a link, and never beside a job
+    started meanwhile: a Remove's two presses need no link, so they don't take the held check's place."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', b'/mnt/mmc/.q2/apps/foo.tag': b'1.0',
+                     b'/mnt/mmc/.q2/apps/foo.files': b'.foo/q2-foo\n', FOO_APP: b'\x7fELF foo'})
+    store_net(fw)
+    sw = waking(fw)
+    s = Store(fw, card, wifi=0)
+    assert sw.hold_fn and sw.hold_name == b'apps_page' and s.toasts == ['Connecting to Wi-Fi…']
+    assert s.sh.job == 0 and not s.workers and s.labels() == ['Installed']  # the card's list meanwhile, no check yet
+    held = sw.hold_fn
+    if remove:
+        s.click(1)
+        s.click(1)
+    assert sw.hold_fn == held and len(s.workers) == remove
+    s.wifi = wifi
+    sw.held = 1  # as hold_link runs it, the link up or given up on
+    C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(sw.hold_fn)(sw.hold_ctx, None)
+    assert s.sh.job == job and len(s.workers) == (job != 0) and s.sh.manual == 0  # one worker at most, the first
+    assert (s.check_label() == 'Checking…') == (job == JOB_CHECK) and s.toasts == ['Connecting to Wi-Fi…']
 
 
 def test_next_through_ringnav_opens_games_before_stocks_skip(fw):
