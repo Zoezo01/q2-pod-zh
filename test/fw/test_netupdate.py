@@ -580,6 +580,8 @@ class Card:
         self.written, self.system = {}, lambda cmd: 0
         def fopen(path, mode, *_):
             name, how = C.string_at(path), C.string_at(mode)
+            if how[:1] not in (b'r', b'w', b'a'):  # glibc refuses a mode that names no access (EINVAL)
+                return 0
             if b'r' in how and name not in self.files:
                 return 0
             f = len(self.names) + 1
@@ -2076,6 +2078,8 @@ class Disk(Card):
 
     def fopen(self, path, mode, *_):
         name, how = C.string_at(path), C.string_at(mode)
+        if how[:1] not in (b'r', b'w', b'a'):  # as Card's
+            return 0
         if b'r' in how and name not in self.files and not self.folder(name):
             return 0
         f = len(self.names) + 1
@@ -2140,6 +2144,17 @@ class Disk(Card):
 
     def commands(self):
         return [e[1] for e in self.log if e[0] == 'system']
+
+
+@pytest.mark.parametrize('fake', [Card, Disk])
+def test_the_card_fakes_open_what_glibc_s_fopen_opens(fw, fake):
+    """A mode starts with r, w or a; glibc refuses any other. A fake that opened it would pass a production fopen with
+    a broken mode: the card's root, opened "r" to sync the downloaded update's directory entry, would have opened
+    here as "X" or "" too."""
+    fake(fw, {b'/mnt/mmc/a': b'x'})
+    fopen = fw.fn('fw_fopen', C.c_void_p, C.c_char_p, C.c_char_p)
+    assert all(fopen(b'/mnt/mmc/a', m) for m in (b'r', b'rb', b'r+b', b'w', b'wb', b'a', b'ab'))
+    assert [fopen(b'/mnt/mmc/a', m) for m in (b'', b'X', b'Xb', b'b', b'+r')] == [None] * 5
 
 
 class UpdateRow:
