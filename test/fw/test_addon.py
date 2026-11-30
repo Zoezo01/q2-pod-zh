@@ -14,7 +14,7 @@ from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent,
 from fuzz import hostile
 from test_coverflow import png  # an icon's header
 from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh, Store, needing  # test_netupdate.py keeps netupdate.c's App Store mirror
-from test_radio import Rd, execl, mixer  # noqa: F401  the mirror; the child's execl calls; USB_MIXER, for a USB DAC's volume
+from test_radio import SPOT_SOCK, Hs, Rd, Sp, execl, mixer  # noqa: F401  the mirrors; the child's execl calls; USB_MIXER, for a USB DAC's volume
 from test_tidal import Au, Queue, free_stubbed  # test_tidal.py keeps tidal.c's au mirror
 from test_nav_loop import toasts
 
@@ -2251,7 +2251,7 @@ class CardGame:
     def __init__(self, fw, world=None, **games):
         self.fw = fw
         self.world = world or card(fw, **(games or {'snake': b'name=Snake\ngame=1\n'}))  # world: a Page's, for its screen rows
-        self.sent, self.toasts, self.status, self.exited = [], [], 0, False
+        self.sent, self.toasts, self.switched, self.status, self.exited = [], [], [], 0, False  # switched: game_with_view's
         fw.mock('fw_fork', lambda *_: self.PID)
         fw.mock('fw_socket', lambda *_: 9)
         fw.mock('fw_sendto', lambda sock, buf, n, flags, to, *_: self.sent.append((C.string_at(to + 2), C.string_at(buf, n))))
@@ -2306,7 +2306,12 @@ def game_with_view(fw):
     fw.mock('widget_get_prop_str', lambda w, *_: C.addressof(names[w - 1]))
     fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) == b'playing_page' and current[0] in (2, 4))
     fw.var('g_backlight_status', C.c_ubyte).value = 1
-    fw.mock('navigator_switch_to_with_context', lambda *_: current.__setitem__(0, 2) or 0)
+
+    def switch(name, context, *_):  # each switch asked for is kept: its page and context
+        g.switched.append((C.string_at(name), list((C.c_int * 4).from_address(context)) if context else None))
+        current[0] = 2
+        return 0
+    fw.mock('navigator_switch_to_with_context', switch)
     fw.mock('navigator_back', lambda *_: current.__setitem__(0, 1) or 0)
     return g, current
 
@@ -2572,6 +2577,47 @@ def test_the_game_has_the_sound_through_the_take(fw):
     g.world.files[SOUND] = b'game\n'
     g.poll(500)
     assert seen == [1]
+
+
+@pytest.mark.parametrize('how', ['a game with the sound starts', 'a running game takes it'])
+def test_the_sound_going_to_a_game_ends_the_radio_s_station_pauses_spotify_and_is_a_manual_change(fw, how):
+    """The Radio's station ends, a playing Spotify is told to pause as before any local start (spot_yield), and the
+    headset counts a manual change (headset_manual)."""
+    if how == 'a game with the sound starts':
+        g = CardGame(fw, snake=b'name=Snake\ngame=1\naudio=1\n')
+    else:
+        g, _ = switched(fw)
+    rd, sp, ears = fw.var('radio__rd', Rd), fw.var('spotify__sp', Sp), fw.var('headset__hs', Hs)
+    rd.active = sp.active = sp.playing = 1
+    fw.mock('sleep_ms', lambda ms, *_: setattr(g.world, 'ms', g.world.ms + ms))  # spot_yield waits for Spotify's word
+    epoch = ears.epoch
+    if how == 'a game with the sound starts':
+        assert g.start() == 1
+    else:
+        g.world.files[SOUND] = b'game'
+        g.poll(500)
+    assert fw.fn('addon_game_audio', C.c_int)() == 1
+    assert (rd.active, sp.active) == (0, 0) and (SPOT_SOCK.encode(), b's') in g.sent and ears.epoch > epoch
+
+
+def test_a_game_taking_the_sound_over_bluetooth_is_told_the_device_and_its_volume_and_the_dac_is_left(fw):
+    g, gm = switched(fw)
+    fw.mock('mclGetOutputWay', lambda *_: 1)
+    fw.var('g_volume', C.c_ubyte).value = 40
+    g.world.files[SOUND] = b'game'
+    g.poll(500)
+    assert g.world.files[SOUND] == b'plug:bluealsa 40\n' and not fw.calls('mclSetMute')  # no DAC to ready: that is the jack's
+
+
+def test_a_game_gives_now_playing_the_screen_the_way_stock_s_own_button_opens_it(fw):
+    """playback_np opens Now Playing as stock's own button does (on_backplay_click). Asked for through the same
+    stand-in, the game's switch and its are one: the same page, the same context."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    fw.fn('playback_np', None)()
+    assert len(g.switched) == 2 and g.switched[0] == g.switched[1]
 
 
 def test_a_dimmed_game_reads_its_sound_request_every_500_ms_still(fw):
