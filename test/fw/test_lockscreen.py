@@ -1637,34 +1637,69 @@ def test_the_info_screen_repaints_on_each_percent_and_on_charging(fw, clock, st,
 
 # Screen-off (lockscreen_dark, screen_action(0)'s disable_fb): black under the next lock screen.
 
-def screen_off(fw, mode, locked, fb_bytes=32):
-    """lockscreen_dark over a fake framebuffer of fb_bytes (4 x 2 x 32 bpp), first all 0xff: its answer, the
-    framebuffer after and the stubbed calls made, in order."""
+def screen_off(fw, mode, locked, fb_bytes=32, geometry=(4, 2, 32), fails=None):
+    """lockscreen_dark over a fake framebuffer of fb_bytes, first all 0xff, whose screen is geometry (xres_virtual,
+    yres_virtual, bits_per_pixel): its answer, the framebuffer after and the stubbed calls made, in order. The
+    stand-ins are stricter than the kernel: /dev/fb0 opens only to read and write, FBIOGET_VSCREENINFO (0x4600) is the
+    one request, and only the whole frame maps, shared and writable, from offset 0; no bytes map nothing, as in the
+    kernel (EINVAL). fails: 'ioctl' or 'mmap'."""
     fb = block(fw, size=fb_bytes)
     C.memset(fb, 0xff, fb_bytes)
     fw.var('g_screensaver_mode', C.c_ubyte).value = mode
     fw.var('g_lockscreen_pageflag', C.c_ubyte).value = locked
     order = []
 
+    frame = geometry[0] * geometry[1] * (geometry[2] // 8)
+
+    def opened(path, flags, *_):
+        order.append('open')
+        return 7 if (C.string_at(path), flags & 3) == (b'/dev/fb0', 2) else -1  # O_RDWR
+
     def ioctl(fd, req, arg, *_):
-        v = (C.c_uint * 40).from_address(arg)
-        v[2], v[3], v[6] = 4, 2, 32  # xres_virtual, yres_virtual, bits_per_pixel
         order.append('ioctl')
+        if (fd, req) != (7, 0x4600) or fails == 'ioctl':
+            return -1
+        v = (C.c_uint * 40).from_address(arg)
+        v[2], v[3], v[6] = geometry
         return 0
-    fw.mock('fw_open', lambda *_: order.append('open') or 7)
+
+    def mmap(at, size, prot, flags, fd, offset, *_):
+        order.append('mmap')
+        whole = (at, size, C.c_int(fd).value, offset) == (0, frame, 7, 0) and 0 < frame <= fb_bytes
+        shared = prot & 2 and (flags & 0xf) == 1  # PROT_WRITE, MAP_SHARED: a private map would clear a copy
+        return fb if whole and shared and fails != 'mmap' else -1  # MAP_FAILED
+
+    def munmap(at, size, *_):
+        order.append('munmap' if (at, size) == (fb, frame) else f'munmap of {size} at {at or 0:#x}')
+        return 0
+    fw.mock('fw_open', opened)
     fw.mock('fw_ioctl', ioctl)
-    fw.mock('fw_mmap', lambda *_: order.append('mmap') or fb)
-    fw.mock('fw_munmap', lambda *_: order.append('munmap') or 0)
-    fw.mock('fw_close', lambda *_: order.append('close') or 0)
+    fw.mock('fw_mmap', mmap)
+    fw.mock('fw_munmap', munmap)
+    fw.mock('fw_close', lambda fd, *_: order.append('close' if C.c_int(fd).value == 7 else f'close of {fd}') or 0)
     fw.mock('disable_fb', lambda *_: order.append('disable_fb') or 5)
     ret = fw.fn('lockscreen_dark', C.c_int)()
     return ret, C.string_at(fb, fb_bytes), order
 
 
-def test_screen_off_with_the_lock_screen_on_clears_the_framebuffer_first(fw):
-    ret, fb, order = screen_off(fw, 1, 0)
-    assert ret == 5 and fb == bytes(32)
+@pytest.mark.parametrize('geometry', [(4, 2, 32), (4, 2, 16), (2, 2, 24), (4, 2, 8)])
+def test_screen_off_with_the_lock_screen_on_clears_the_framebuffer_first(fw, geometry):
+    """The frame, xres_virtual x yres_virtual pixels of bits_per_pixel / 8 bytes, and not a byte past it."""
+    frame = geometry[0] * geometry[1] * geometry[2] // 8
+    ret, fb, order = screen_off(fw, 1, 0, geometry=geometry)
+    assert ret == 5 and fb == bytes(frame) + b'\xff' * (32 - frame)
     assert order == ['open', 'ioctl', 'mmap', 'munmap', 'close', 'disable_fb']
+
+
+@pytest.mark.parametrize('geometry, fails', [
+    ((4, 2, 32), 'ioctl'),             # the screen's size can't be read
+    ((0, 2, 32), None), ((4, 0, 32), None), ((4, 2, 4), None),  # no width, no height, under a byte a pixel: no frame
+    ((4, 2, 32), 'mmap')])             # the frame can't be mapped
+def test_a_framebuffer_that_cant_be_sized_or_mapped_is_left_and_the_screen_still_goes_off(fw, geometry, fails):
+    """Nothing is written and nothing unmapped; the file is closed and stock's screen-off runs as ever."""
+    ret, fb, order = screen_off(fw, 1, 0, geometry=geometry, fails=fails)
+    assert ret == 5 and fb == b'\xff' * 32 and order[0] == 'open' and order[-2:] == ['close', 'disable_fb']
+    assert not [call for call in order if call.startswith('munmap')]
 
 
 @pytest.mark.parametrize('mode, locked', [(0, 0), (1, 1)])
@@ -1672,3 +1707,60 @@ def test_screen_off_without_a_lock_screen_to_come_is_stocks_alone(fw, mode, lock
     """The lock screen off, or its window already up: the framebuffer keeps the page."""
     ret, fb, order = screen_off(fw, mode, locked)
     assert ret == 5 and fb == b'\xff' * 32 and order == ['disable_fb']
+
+
+# lockscreen_input: ringnav_input's first look at every event while the lock screen is up.
+
+DOWN, MOVE, ABORT = O['EVT_POINTER_FIRST'], 0x101, O['EVT_POINTER_ABORT']  # offsets.inc: "down 0xff, move 0x101"
+KEY_DOWN, KEY_LONG, KEY_DOWN_BEFORE, KEY_UP = O['EVT_KEY_DOWN'], O['EVT_KEY_LONG'], O['EVT_KEY_DOWN_BEFORE'], O['EVT_KEY_UP']
+KEY_RETURN, KEY_PLAY = O['KEY_RETURN'], O['KEY_PLAY']
+
+
+def lock_input(fw, top, kind, key=0, locked=1, **config):
+    """lockscreen_input for one event of kind (and key) with the lock screen up (locked) and the window named top in
+    front (None: no window): its answer, 1 for an event stock never sees, and the windows it closed."""
+    Config(fw, **config)
+    fw.var('g_lockscreen_pageflag', C.c_ubyte).value = locked
+    name, closed, event = C.create_string_buffer((top or '').encode()), [], C.create_string_buffer(0x40)
+    fw.mock('window_manager_get_top_window', lambda *_: 0x5100 if top else 0)
+    fw.mock('widget_get_prop_str', lambda w, k, d, *_: C.addressof(name) if w == 0x5100 and C.string_at(k) == b'name' else d)
+    fw.mock('tk_strcmp', lambda a, b, *_: C.string_at(a) != C.string_at(b))
+    fw.mock('window_close', lambda w, *_: closed.append(w) or 0)
+    C.c_int.from_buffer(event, O['EVENT_TYPE']).value = kind
+    C.c_int.from_buffer(event, O['EVENT_KEY']).value = key
+    return fw.fn('lockscreen_input', C.c_int, C.c_void_p, C.c_void_p)(0x4400, C.addressof(event)), closed
+
+
+@pytest.mark.parametrize('top, kind, closes', [
+    ('volume_dialog', DOWN, 1),                              # a finger down puts the wheel's volume panel away
+    ('volume_dialog', MOVE, 0), ('volume_dialog', ABORT, 0),  # only the down does, and no key
+    ('volume_dialog', KEY_DOWN, 0),
+    ('saverscreen_page', DOWN, 0),                           # never the lock window itself,
+    ('msginfo_dialog', DOWN, 0), (None, DOWN, 0)])           # nor a prompt over it; no window, nothing to close
+def test_a_finger_down_on_the_lock_screen_closes_the_volume_panel_and_no_other_window(fw, top, kind, closes):
+    """The panel is a full-screen window over the slider, so the touch that reaches it is put through to the lock
+    window under it: with At a Glance off that is stock's, and the event is not taken."""
+    assert lock_input(fw, top, kind) == (0, [0x5100] * closes)
+
+
+@pytest.mark.parametrize('top, kind, key, unlocks, taken', [
+    *(('saverscreen_page', kind, KEY_RETURN, '0', 1) for kind in (KEY_DOWN, KEY_LONG, KEY_UP)),  # press, hold, release
+    ('volume_dialog', KEY_UP, KEY_RETURN, '0', 1),     # its volume panel is in front of the lock window
+    ('saverscreen_page', KEY_UP, KEY_PLAY, '0', 0),    # another key is stock's
+    ('saverscreen_page', KEY_DOWN_BEFORE, KEY_RETURN, '0', 0),  # not a key event of the three
+    ('msginfo_dialog', KEY_UP, KEY_RETURN, '0', 0),    # a prompt (Shut Down?, a scan's) keeps its Return
+    (None, KEY_UP, KEY_RETURN, '0', 0),
+    ('saverscreen_page', KEY_UP, KEY_RETURN, '1', 0)])  # Return Unlocks on: stock's
+def test_with_return_unlocks_off_only_return_on_the_lock_window_or_its_volume_panel_is_dropped(fw, top, kind, key, unlocks, taken):
+    assert lock_input(fw, top, kind, key, LOCKRETURN=unlocks) == (taken, [])
+
+
+@pytest.mark.parametrize('top, kind, key', [('volume_dialog', DOWN, 0), ('saverscreen_page', KEY_UP, KEY_RETURN)])
+def test_with_the_lock_screen_not_up_nothing_is_closed_or_taken(fw, top, kind, key):
+    """Unlocked, the volume panel keeps the finger that lands on it, and Return is stock's whatever is in front."""
+    assert lock_input(fw, top, kind, key, locked=0, LOCKRETURN='0') == (0, [])
+
+
+def test_no_event_takes_nothing(fw):
+    fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
+    assert fw.fn('lockscreen_input', C.c_int, C.c_void_p, C.c_void_p)(0x4400, None) == 0  # ringnav_input's own call

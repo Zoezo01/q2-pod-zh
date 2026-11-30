@@ -752,15 +752,17 @@ def test_dark_or_under_a_prompt_the_wheel_is_the_volume(fw, mcl, now, lit, front
     assert wheel(fw) == 0 and knob(fw, g) == KNOB_X
 
 
+@pytest.mark.parametrize('key', [KEY_NEXT, KEY_PREV])
 @pytest.mark.parametrize('saved, taken', [(None, 0), ('0', 0), ('1', 1)])
-def test_wheel_unlocks_is_off_until_set(fw, mcl, now, saved, taken):
-    """Off (the default): lockscreen_input leaves the tick to stock, the volume as ever."""
+def test_wheel_unlocks_is_off_until_set(fw, mcl, now, key, saved, taken):
+    """Off (the default, or saved as 0): lockscreen_input leaves a tick either way to stock, the volume as ever. On,
+    it takes both."""
     Glance(fw, mcl, queue=1, **({} if saved is None else {'LOCKWHEEL': saved}))
     fronted(fw)
     fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
     e = C.create_string_buffer(0x40)
     C.c_int.from_address(C.addressof(e) + O['EVENT_TYPE']).value = KEY_DOWN
-    C.c_int.from_address(C.addressof(e) + O['EVENT_KEY']).value = KEY_NEXT
+    C.c_int.from_address(C.addressof(e) + O['EVENT_KEY']).value = key
     assert fw.fn('lockscreen_input', C.c_int, C.c_void_p, C.c_void_p)(0x4400, C.addressof(e)) == taken
 
 
