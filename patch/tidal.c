@@ -667,6 +667,7 @@ int app_lyrics(const char *id, char *out, unsigned size) {
     if (!id || !tk_str_start_with(id, "app:")) return 0;
     char *c;
     unsigned gen = (unsigned)strtol(id + 4, &c, 10);
+    if (*c != ':') return 0;
     unsigned n = (unsigned)strtol(c + 1, 0, 10);
     pthread_mutex_lock(au.lock);
     int ok = gen == au.gen;
