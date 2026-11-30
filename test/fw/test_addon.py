@@ -5706,6 +5706,8 @@ def test_a_url_queue_marks_its_queue_the_apps(fw, mcl, songs):
         C.memmove(free_rec, saved, 1)
     qa = fw.var('addon__qa', Qa)
     assert s.loaded.value == loads + 1 and qa.app == C.addressof(ap(fw).a[0]) and qa.loads == s.loaded.value
+    # handed to stock as a start nobody pressed: press_natural up as Now Playing loads the queue, down again after
+    assert [natural for _, natural in s.loads] == [1] and fw.var('press_natural', C.c_int).value == 0
 
 
 def test_a_stream_session_marks_its_queue_the_apps(fw, mcl, songs):
@@ -7058,6 +7060,63 @@ def test_a_url_queue_waiting_leaves_a_queue_loaded_since(fw, how):
     else:
         fw.fn('addon__urls_start', C.c_int, C.c_void_p)(None)
     assert s.state == S_DONE and b'/tmp/q2-a.urls' not in world.names.values()
+
+
+class Urls:
+    """App a's URL queue asked for in its .play (an empty queue: nothing plays), stream_poll's passes and the starts
+    it asks the UI loop for; a library scan's window up, or a card game holding the sound, when the test says."""
+    def __init__(self, fw, end=b'\n'):
+        self.fw = fw
+        self.world = World(fw, {b'/tmp/q2-a.play': b'1 /tmp/q2-a.urls' + end, b'/tmp/q2-a.urls': b'#Q2URLS/1\n'}, now=500)
+        self.timers, self.windows = [], set()
+        fw.mock('timer_add', lambda fn, *_: self.timers.append(fn) or len(self.timers))
+        fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) in self.windows)
+        self.app = ap(fw).a[0]
+        self.app.id = b'a'
+
+    def poll(self, passes=2):
+        for _ in range(passes):
+            self.fw.fn('addon__stream_poll', None, C.POINTER(App))(C.pointer(self.app))
+        return sm(self.fw)
+
+    def start(self):
+        """The UI loop running the start it was asked for."""
+        return self.fw.fn('addon__urls_start', C.c_int, C.c_void_p)(None)
+
+    def read(self):
+        return b'/tmp/q2-a.urls' in self.world.names.values()
+
+
+@pytest.mark.parametrize('held, end', [(b'updatemusic_page', b'\n'), (b'updatemusic_dialog', b'\r\n'), ('a card game with the sound', b'\n')],
+                         ids=['the page', 'the dialog, the request ending CRLF', 'a card game with the sound'])
+def test_a_url_queue_waits_out_a_scan_s_window_and_a_card_game_s_sound_then_asks_for_one_start(fw, held, end):
+    """Its start would open Now Playing over the scan's dialog, and play under the game's sound: while either is
+    there none is asked for, and once it is gone one is, not one a pass."""
+    u = Urls(fw, end)
+    gm = fw.var('addon__gm', Game)
+    if isinstance(held, bytes):
+        u.windows.add(held)
+    else:
+        gm.pid, gm.audio = 77, 1
+    s = u.poll()
+    assert (s.state, s.urls, s.dir) == (S_WAIT, 1, b'/tmp/q2-a.urls') and u.timers == []
+    u.windows.clear()
+    gm.pid = gm.audio = 0
+    assert u.poll().state == S_WAIT and len(u.timers) == 1 and not u.read()
+
+
+def test_a_scan_opened_before_a_url_queue_s_start_runs_puts_it_off_to_be_asked_for_again(fw):
+    u = Urls(fw)
+    u.poll()
+    assert len(u.timers) == 1
+    u.windows.add(b'updatemusic_page')  # the user opened Update Library meanwhile
+    assert u.start() == 0 and sm(fw).state == S_WAIT and not u.read()
+    u.poll()
+    assert len(u.timers) == 1  # nothing asked under the window
+    u.windows.clear()
+    u.poll()
+    assert len(u.timers) == 2 and u.start() == 0 and u.read() and sm(fw).state == S_DONE
+    assert u.poll().state == S_DONE and len(u.timers) == 2  # started, the session is done: no pass asks for another start
 
 
 # Now playing (.now) for a URL queue that asks.
