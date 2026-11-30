@@ -7,6 +7,7 @@ import struct
 import pytest
 
 from conftest import O, Deques, Files, block, libc, rgba, text, opus
+from test_tidal import Au  # tidal.c's URL queue: its generation and lyrics folder
 
 FAR = 0x7fffffff
 TAG_MAX = 65536
@@ -964,13 +965,14 @@ class Loader:
         self.list.append((row.time, row.text))
 
     def playing(self, path, kind=8, queue=0xf001, pos=0):
-        """The queue's one song: its record's path and type."""
+        """The queue's one song: its record's path and type. The record, for a test to add a field."""
         record, chars = C.create_string_buffer(0x60), C.create_string_buffer(path)
         struct.pack_into('<Q', record, O['REC_PATH'], C.addressof(chars))
         struct.pack_into('<i', record, O['REC_TYPE'], kind)
         self.keep += [record, chars]
         self.deques[self.queue][:] = [C.addressof(record)]
         self.mcl.pos, self.mcl.type = pos, queue
+        return record
 
 
 def lines_of(t, codes=False):
@@ -1497,3 +1499,27 @@ def test_a_word_timed_lrc_lights_its_page_word_by_word(fw, mcl, stock_words):
     assert edges == [X, X + 20, X + 40, X + 40 + 30 * 400 // 800]
     page.line(2800)
     assert [(ink[0][2], ink[1]) for ink in page.paint(0)[0]] == [(375, rgba(O['LYRIC_LIT']))]
+
+
+@pytest.mark.parametrize('queue, tidal_id, lines', [
+    (0xf1, b'app:3:1', [(1, b'one'), (2, b'two')]),  # 1.lrc, a BOM first
+    (0xf1, b'app:3:2', [(3, b'three')]),             # 2.lrc, none
+    (0xf1, b'app:3:5', []),     # the app left no file for this song
+    (0xf1, b'app:2:1', []),     # an older queue's song: the file with its number is another song's now
+    (0xf1, b'app:4:1', []),     # nor a queue's that isn't loaded
+    (0xf1, b'12343', []),       # Tidal's own song, whatever digits its id holds
+    (0xf001, b'app:3:1', [])])  # not a stream's queue
+def test_a_card_apps_streamed_song_shows_the_lyrics_its_app_left_for_this_queue(fw, mcl, stock_words, queue, tidal_id, lines):
+    """A card app's streamed song (a 0xf1 queue) has no file on the card for stock or the tags to read. Its lines are
+    the <n>.lrc its app left in the folder beside this queue's urls file (tidal.c app_lyrics), a BOM passed over, and
+    only while the queue in the song's id is the one loaded."""
+    loader = Loader(fw, mcl)
+    fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
+    au = fw.var('tidal__au', Au)
+    au.gen, au.lyr = 3, b'/tmp/q2-a.lyrics'
+    loader.files.files['/tmp/q2-a.lyrics/0.lrc'] = b'[00:01.00]the song before\n'
+    loader.files.files['/tmp/q2-a.lyrics/1.lrc'] = BOM + b'[00:02.00]two\n[00:01.00]one\n'
+    loader.files.files['/tmp/q2-a.lyrics/2.lrc'] = b'[00:03.00]three\n'
+    record, name = loader.playing(b'https://x/b.flac', queue=queue), C.create_string_buffer(tidal_id, 32)
+    struct.pack_into('<Q', record, O['REC_TIDAL_ID'], C.addressof(name))
+    assert loader.load() == bool(lines) and loader.list == lines
