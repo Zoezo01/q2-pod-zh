@@ -607,6 +607,64 @@ def names(fw, fn):
     return [get(k) for k in range(-1, ap(fw).cnt[0] + 1)]
 
 
+def test_only_a_dot_folder_with_a_valid_id_is_an_app(fw):
+    """A card holds the user's folders too. One is an app's only when its name is a dot and a valid id: a q2app in any
+    other is nobody's, and no slot is made for it."""
+    world = card(fw, ok=b'name=Ok\n')
+    for folder in (b'Music', b'.bad_id', b'.UPPER', b'.', b'..'):
+        world.dirs[b'/mnt/mmc'].append(folder)
+        world.files[b'/mnt/mmc/' + folder + b'/q2app'] = b'name=Intruder\n'
+    assert scan(fw) == 1 and ap(fw).n == 1 and names(fw, 'addon_name') == [None, b'Ok', None]
+
+
+def test_boot_to_lists_the_takeover_apps_by_name_whatever_their_order_on_the_card(fw):
+    """Three of them, listed on the card last name first, a hidden one among them; an app without the key is not one."""
+    card(fw, zed=b'name=Zed\ntakeover=1\n', mid=b'name=mid\ntakeover=1\nhidden=1\n', alpha=b'name=Alpha\ntakeover=1\n',
+         plain=b'name=Beta\n')
+    ident, name = fw.fn('addon_takeover_id', C.c_char_p, C.c_int), fw.fn('addon_takeover_name', C.c_char_p, C.c_int)
+    assert fw.fn('addon_takeovers', C.c_int)() == 3
+    assert [(ident(k), name(k)) for k in range(-1, 4)] == [(None, None), (b'alpha', b'Alpha'), (b'mid', b'mid'),
+                                                           (b'zed', b'Zed'), (None, None)]
+
+
+def test_the_secrets_app_is_one_on_the_card_and_the_card_is_read_for_it_only_when_asked(fw):
+    """scrobble.c asks before Home's first scan (an automatic upload): with scan the slots are read then, once, and
+    without it they are not. An app whose binary is gone from the card is not the secrets app."""
+    world = card(fw, vault=b'name=Vault\nsecrets=1\nroot=1\n')
+    ident, name = C.create_string_buffer(32), C.create_string_buffer(32)
+    secrets = fw.fn('addon_secrets', C.c_int, C.c_char_p, C.c_char_p, C.c_int)
+    assert secrets(ident, name, 0) == 0 and not world.lists  # no scan yet, and none asked for
+    assert secrets(ident, name, 1) == 1 and (ident.value, name.value) == (b'vault', b'Vault')
+    listed = len(world.lists)
+    assert secrets(ident, name, 1) == 1 and len(world.lists) == listed  # the slots stand: the card is not read again
+    del world.files[b'/mnt/mmc/.vault/q2-vault']
+    assert scan(fw) == 0 and secrets(ident, name, 1) == 0
+
+
+def test_a_streaming_row_s_slot_stops_at_its_ends_and_a_slot_s_id_is_a_shown_app_s(fw):
+    """addon_slot is a Streaming row's slot, by the rows' order, and none past either end; addon_slot_id a slot's
+    app while it is on the card with a row, wherever the row is: not a hidden app's, nor one whose binary is gone."""
+    world = card(fw, one=b'name=B\n', two=b'name=A\n', lib=b'name=L\nrow=library\n', gone=b'name=G\n', hid=b'name=H\nhidden=1\n')
+    del world.files[b'/mnt/mmc/.gone/q2-gone']
+    assert scan(fw) == 2
+    slot, ident = fw.fn('addon_slot', C.c_int, C.c_int), fw.fn('addon_slot_id', C.c_char_p, C.c_int)
+    rows = [slot(k) for k in range(-1, 3)]
+    assert rows[0] == rows[3] == -1 and [ident(i) for i in rows[1:3]] == [b'two', b'one']
+    assert ap(fw).n == 5 and sorted(i for i in map(ident, range(5)) if i) == [b'lib', b'one', b'two']
+    assert ident(-1) is None and ident(5) is None
+
+
+@pytest.mark.parametrize('name, bar', [
+    (b'file:///mnt/mmc/.vpn/bar.png', 1), (b'file:///mnt/mmc/.vpn/bar-on.png', 1),
+    (b'file:///mnt/mmc/Music/bar.png', 0),   # not an app's folder
+    (b'file:///tmp/.vpn/bar.png', 0),        # not the card
+    (b'file:///mnt/mmc/.bar/icon.png', 0),   # an app called bar: its Streaming icon is no bar icon
+    (b'file:///mnt/mmc/.vpn/icon.png', 0), (b'file:///mnt/mmc/.vpn/bar.jpg', 0), (b'bar.png', 0), (None, 0)])
+def test_a_bar_icon_is_a_bar_png_in_an_app_s_folder_on_the_card(fw, name, bar):
+    World(fw)
+    assert fw.fn('addon_is_bar_icon', C.c_int, C.c_char_p)(name) == bar
+
+
 def test_scan_finds_apps_by_name(fw):
     card(fw, one=b'name=zed\n', two=b'name=Alpha\n', three=b'name=beta\n')
     assert scan(fw) == 3
