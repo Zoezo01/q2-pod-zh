@@ -942,12 +942,47 @@ def test_a_bar_word_picks_its_icon(fw):
         assert bar_icon(fw) == icon, state
 
 
-@pytest.mark.parametrize('word', [b'../x', b'On', b'a' * 9, b'a b', b'x.y'])
-def test_a_bar_word_outside_its_letters_is_none(fw, word):
+def test_a_bar_icon_is_looked_up_when_its_word_changes_not_at_every_poll(fw):
     world = card(fw, vpn=b'name=Tunnel\n')
-    world.files[b'/mnt/mmc/.vpn/bar-' + word + b'.png'] = png(16, 16)
-    bar_app(fw, world, 'vpn', size=None, state=b'bar=' + word + b'\n')
+    world.files[b'/mnt/mmc/.vpn/bar-off.png'] = png(16, 16)
+    a = bar_app(fw, world, 'vpn', state=b'bar=on\n', icon='bar-on.png')
+    looks = lambda: [list(world.names.values()).count(b'/mnt/mmc/.vpn/bar-%s.png' % word) for word in (b'on', b'off')]
+
+    def poll():
+        world.ms += 1000
+        fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+    for _ in range(3):
+        poll()
+    assert looks() == [1, 0]
+    world.files[b'/tmp/q2-vpn.state'] = b'bar=off\n'
+    poll()  # the polls do look: a new word's icon is found at the next
+    assert looks() == [1, 1] and bar_icon(fw) == b'file:///mnt/mmc/.vpn/bar-off.png'
+
+
+def test_an_app_clearing_its_bar_word_clears_its_icon(fw):
+    """No word is no icon, with a file named for no word on the card too."""
+    world = card(fw, vpn=b'name=Tunnel\n')
+    world.files[b'/mnt/mmc/.vpn/bar-.png'] = png(16, 16)
+    a = bar_app(fw, world, 'vpn', state=b'bar=on\n', icon='bar-on.png')
+    assert bar_icon(fw) == b'file:///mnt/mmc/.vpn/bar-on.png'
+    world.files[b'/tmp/q2-vpn.state'] = b'bar=\n'
+    world.ms += 1000
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
     assert bar_icon(fw) is None
+
+
+@pytest.mark.parametrize('word, shown', [
+    (b'../x', 0), (b'On', 0), (b'a' * 9, 0), (b'a b', 0), (b'x.y', 0), (b'o-n', 0),
+    (b'a`', 0), (b'a{', 0), (b'a/', 0), (b'a:', 0),  # the characters beside a to z and 0 to 9
+    (b'abcdefgh', 1), (b'a0z9', 1)])                 # eight of them; the ranges' own ends
+def test_a_bar_word_is_one_to_eight_of_a_to_z_and_0_to_9_and_any_other_is_none(fw, word, shown):
+    """The word becomes part of a file's name, bar-<word>.png in the app's own folder. A file of that very name is
+    on the card in every case: only the word decides."""
+    world = card(fw, vpn=b'name=Tunnel\n')
+    icon = b'/mnt/mmc/.vpn/bar-' + word + b'.png'
+    world.files[icon] = png(16, 16)
+    bar_app(fw, world, 'vpn', size=None, state=b'bar=' + word + b'\n')
+    assert bar_icon(fw) == (b'file://' + icon if shown else None)
 
 
 def test_the_bar_icon_s_width_is_its_own(fw):
@@ -1804,11 +1839,22 @@ def test_removing_the_file_cancels_it(fw):
     assert sl(fw).at == 0 and sl(fw).owner == 0 and s.world.of('unlink') == []
 
 
-def test_another_apps_timer_gives_way_its_file_removed(fw):
+@pytest.mark.parametrize('slot, removed', [(1, [(b'/tmp/q2-foo.sleep',)]), (0, [])], ids=['another app', 'the same app'])
+def test_another_apps_timer_gives_way_its_file_removed(fw, slot, removed):
+    """One timer, the latest asked. The same app asking again moves it and keeps the file it has just written."""
     s = Sleep(fw)
     s.read(b'until %d' % (s.world.now + 600))
-    s.read(b'until %d' % (s.world.now + 900), slot=1)
-    assert sl(fw).owner == 2 and sl(fw).at == s.boot + 900 and s.world.of('unlink') == [(b'/tmp/q2-foo.sleep',)]
+    s.read(b'until %d' % (s.world.now + 900), slot=slot)
+    assert sl(fw).owner == slot + 1 and sl(fw).at == s.boot + 900 and s.world.of('unlink') == removed
+
+
+@pytest.mark.parametrize('raw, shift', [(b'until %dx', 1), (b'until %d 2', 1), (b'until %d:', 10)])
+def test_a_time_still_to_come_with_anything_after_it_is_dropped(fw, raw, shift):
+    """Ten minutes ahead, so that only what follows the digits decides (a time long past is dropped either way)."""
+    s = Sleep(fw)  # the colon follows 9 in ASCII: read as a digit, it makes the last case's tenth of a time a whole one
+    s.read(raw % ((s.world.now + 600) // shift))
+    assert sl(fw).at == 0 and sl(fw).owner == 0 and s.paused() == 0
+    assert s.world.of('unlink') == [(b'/tmp/q2-foo.sleep',)]
 
 
 def test_an_app_removing_a_file_that_isnt_the_timer_leaves_it(fw):
