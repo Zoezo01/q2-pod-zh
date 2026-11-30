@@ -898,6 +898,7 @@ http://stream.radioparadise.com/mp3-128</pre>
     <li>Connect the Q2 to Wi-Fi, then open <b>System settings → Network → Link Last.fm</b>.</li>
     <li>Scan the code with your phone, then approve access on Last.fm.</li>
     <li>Select <b>Done</b> on the Q2. It saves your session key in <code>.scrobble.ini</code> and uploads your listens.</li>
+    <li>To upload automatically, turn on <b>Automatic Uploads</b> below <b>Link Last.fm</b>.</li>
   </ol>
   </div>
   <div class="sub">
@@ -924,7 +925,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   <table>
     <thead><tr><th>Line</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td><code>AUTO=1</code></td><td>Uploads automatically while on Wi-Fi: one listen in less than approximately three hours. More listens upload sooner, to a minimum of one hour. It does not set Wi-Fi on. After three automatic uploads in a row fail, the Q2 sets <code>AUTO=0</code>. Set it to 1 again to turn automatic uploads back on.</td></tr>
+      <tr><td><code>AUTO=1</code></td><td>Uploads automatically while on Wi-Fi: one listen in less than approximately three hours. More listens upload sooner, to a minimum of one hour. It does not set Wi-Fi on. After three automatic uploads in a row fail, the Q2 sets <code>AUTO=0</code>. Set it to 1 again, or turn on <b>Automatic Uploads</b>.</td></tr>
       <tr><td><code>ALBUM_ARTIST=1</code></td><td>Scrobbles the Album Artist, not the Artist, (“Artist feat. Guest”). Songs without an Album Artist use the Artist.</td></tr>
       <tr><td><code>PERCENT=50</code></td><td>Scrobbles a song after you hear that percentage of it, 1 to 100. Most Played counts as usual.</td></tr>
     </tbody>

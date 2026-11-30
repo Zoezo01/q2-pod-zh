@@ -860,7 +860,7 @@ def test_link_last_fm_follows_stocks_network_rows_while_the_api_pair_is_there(fw
     ui = Ui(fw)
     Config(fw, API_KEY='key', API_SECRET='secret')  # .scrobble.ini's [LASTFM]
     page = Network(fw, ui)
-    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm', 'Automatic Uploads']
     link = C.cast(fw.lib.lastfm_link, C.c_void_p).value
     assert [fn for w, evt, fn, ctx in ui.handlers if w == button_of(page.view, 'Link Last.fm').addr] == [link]
 
@@ -870,7 +870,50 @@ def test_link_last_fm_shows_with_only_q2_pods_own_api_pair(fw):
     ui = Ui(fw)
     Config(fw)
     app_pair(fw)
-    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm', 'Automatic Uploads']
+
+
+def test_automatic_uploads_shows_once_linked_and_its_switch_is_what_the_card_saved(fw):
+    """Automatic Uploads ([SCROBBLE] AUTO) under Link Last.fm: hidden until the card can upload, shown as Link
+    Last.fm comes back to Network linked; Centre writes AUTO, and the switch reads it back, a refused write too."""
+    from test_scrobble import app_pair
+    ui = Ui(fw)
+    config = Config(fw)
+    app_pair(fw)
+    stored = [0]
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_:
+            -1 if not stored[0] else config.values.__setitem__(C.string_at(key), C.string_at(value)) or 0)
+    page = Network(fw, ui)
+    button = button_of(page.view, 'Automatic Uploads')
+    label = button.labels()[0]
+
+    def front():  # Network on top again
+        for w, evt, fn, ctx in ui.handlers:
+            if w == page.win.addr and evt == O['EVT_WINDOW_FOREGROUND']:
+                C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(fn)(ctx, None)
+    assert not button.parent.visible and row_of(label) == ('Automatic Uploads', 'Off')  # Q2 Pod's pair, no key
+    front()
+    assert not button.parent.visible
+    config.values[b'SESSION_KEY'] = b'sk'  # linked
+    front()
+    assert button.parent.visible
+    ui.click(button)
+    assert row_of(label) == ('Automatic Uploads', 'Off')  # the write refused: as the card has it
+    stored[0] = 1
+    ui.click(button)
+    assert row_of(label) == ('Automatic Uploads', 'On') and config.values[b'AUTO'] == b'1'
+    config.values[b'AUTO'] = b'0'  # three failed uploads turned it off
+    front()
+    assert row_of(label) == ('Automatic Uploads', 'Off')
+
+
+def test_automatic_uploads_shows_with_listenbrainz_alone(fw):
+    ui = Ui(fw)
+    Config(fw, TOKEN='tok', AUTO=1)  # .scrobble.ini's [LISTENBRAINZ], no Last.fm pair in this build
+    page = Network(fw, ui)
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Automatic Uploads']
+    button = button_of(page.view, 'Automatic Uploads')
+    assert button.parent.visible and row_of(button.labels()[0]) == ('Automatic Uploads', 'On')
 
 
 def test_network_without_card_apps_is_stocks(fw):

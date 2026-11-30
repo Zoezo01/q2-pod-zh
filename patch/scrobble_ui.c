@@ -52,7 +52,7 @@ void scrobble_auto(void) {
             sa_retry(now);
             /* not while a computer has the card, which demo has taken out of /mnt/mmc */
             if (++sa.failed >= SA_FAILS && !navigator_window_is_exist("usbmode_page") &&
-                scrobble_auto_off())
+                scrobble_auto_set(0))
                 sa.failed = 0, toast(tr("3 uploads failed: automatic uploads off"));
         }
         return;
