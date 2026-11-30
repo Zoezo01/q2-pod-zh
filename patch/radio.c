@@ -140,7 +140,8 @@ void url_escape(const char *s, char *out, unsigned n) {
 #ifndef PEQ_HOST
 /* The output in use for q2video (radio_start), librespot's sink (spotify.c) and a card game's
  * sound (addon.c): 0 for the headphone DAC, which keeps the volume set. Bluetooth's is hciplayer's
- * soft volume, so the helper gets g_volume in vol (5 bytes) to apply it the same way, on
+ * soft volume, so the helper gets headset_gain() in vol (5 bytes: g_volume, or 100 for a volume
+ * above 0 while the headset's own is synced) to apply it the same way, on
  * hciplayer's own plug:bluealsa (the device demo writes to /mnt/data/asound.conf). A USB DAC is
  * "usb", which the helper finds in /proc/asound/cards (plughw, for its rate): with g_volume when
  * its volume is soft, else "h" and the volume, which the helper leaves to the DAC. */
