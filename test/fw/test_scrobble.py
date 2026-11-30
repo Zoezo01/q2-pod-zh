@@ -8,6 +8,8 @@ import urllib.parse
 
 import pytest
 
+from conftest import O
+
 LOG, INI, CA = '/mnt/mmc/.scrobbler.log', '/mnt/mmc/.scrobble.ini', '/etc/scrobble-ca.pem'
 HEADER = b'#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n'
 LB_URL, FM_URL = 'https://api.listenbrainz.org/1/submit-listens', 'https://ws.audioscrobbler.com/2.0/'
@@ -848,6 +850,20 @@ def test_the_poll_waits_for_the_reply_and_for_the_page_to_be_on_top(fw):
     assert link.poll() == 8 and not link.writes and link.shown() == (None, None)
     fw.mock('window_manager_get_top_window', lambda *_: 77)
     assert link.poll() == 0 and link.writes == SAVED and link.linked()
+
+
+@pytest.mark.parametrize('lit', [1, 0])
+def test_centre_asks_only_while_lit_and_dark_goes_on_to_wake_the_screen(fw, lit):
+    """Centre's release on the page is Done or Retry with the screen on. Dark, it goes on (0) to stock's
+    on_wm_keyup_fun, which wakes the screen: the page stopped every one, so a Q2 that went dark on the code stayed
+    dark until a reset."""
+    fw.var('g_backlight_status', C.c_ubyte).value = lit
+    link = Link(fw, PAIR, running=0, finished=0, session=b'')
+    fw.mock('timer_add', lambda *_: 5)
+    event = (C.c_uint * 16)()
+    event[O['EVENT_KEY'] // 4] = 218  # KEY_CENTER
+    assert fw.fn('lastfm_link__link_key', C.c_int, C.c_void_p, C.c_void_p)(None, event) == (11 if lit else 0)
+    assert len(link.threads) == link.fm.running == lit  # Checking approval's request, lit only
 
 
 @pytest.mark.parametrize('running', [1, 0])
