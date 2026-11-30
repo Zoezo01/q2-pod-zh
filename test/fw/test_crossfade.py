@@ -87,7 +87,7 @@ class Fade:
         fw.mock('fw_access', lambda path, *_: -(C.string_at(path).decode() in self.missing))
         fw.mock('fw___xstat', self.stat)
         fw.mock('mclGetPlayStatus', lambda *_: self.status)
-        fw.mock('navigator_window_is_exist', lambda *_: self.toast)
+        fw.mock('navigator_window_is_exist', lambda name, *_: self.toast and C.string_at(name) == b'msginfo_dialog')
         self.gapless(1)
         self.poll = fw.fn('playback_poll', None)
 
@@ -258,6 +258,16 @@ def test_a_play_next_changes_the_answer_mid_track(fade):
     assert fade.fade() == 7000
     fade.deques[fade.queue][:] = rows
     assert fade.fade() == 0
+
+
+@pytest.mark.parametrize('next_, shuffled', [(0, 0), (1, 0), (-2, 1)], ids=['a row', 'past the end', 'a draw not made yet'])
+def test_a_position_past_the_queue_s_last_row_asks_no_fade(fw, fade, next_, shuffled):
+    """A shorter queue under the same position (a new one loading) names no pair of songs, whatever next is."""
+    fade.load('A', 'B')
+    assert fade.fade() == 7000
+    fade.load('C', pos=1)  # one song now, the position still 1
+    fw.fn('xfade_poll', None, C.c_int, C.c_int)(next_, shuffled)
+    assert fade.shared[XFADE] == 0
 
 
 def test_a_file_that_cannot_be_made_is_tried_next_pass(fade):
