@@ -586,8 +586,16 @@ def shared(fw):
 
 
 def test_a_shared_int_is_made_whole_then_renamed(fw):
-    flags, cells = int_files(fw)
+    """hciplayer maps the same file, so the word reaches it only through a shared, writable map of the file's start,
+    which needs the file created and open to read and write (MIPS's flag values, as the Q2 numbers them). A private
+    map would be demo's own copy."""
+    flags, cells = int_files(fw, fd=7)
     assert shared(fw) == C.addressof(cells[0]) and flags == {'closed': 1}
+    (path, how, *_), = [a for _, a in fw.calls('fw_open')]
+    assert C.string_at(path) == b'/tmp/a.tmp' and how & 3 == 2 and how & 0x100  # O_RDWR, O_CREAT
+    (_, size, prot, kind, fd, offset), = [a[:6] for _, a in fw.calls('fw_mmap')]
+    assert size >= 4 and (fd, offset) == (7, 0) and prot & 2 and kind & 0xf == 1 and not kind & 0x800  # the int whole; PROT_WRITE, MAP_SHARED, not MAP_ANONYMOUS
+    assert [(C.string_at(a[0]), C.string_at(a[1])) for _, a in fw.calls('fw_rename')] == [(b'/tmp/a.tmp', b'/tmp/a')]
 
 
 @pytest.mark.parametrize('how', ('fail_open', 'fail_write', 'fail_map', 'fail_rename'))
