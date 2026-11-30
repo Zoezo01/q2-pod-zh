@@ -448,6 +448,7 @@ def test_a_card_game_with_the_sound_takes_the_skip_keys_and_pauses_nothing(fw, k
     """Only Play/Pause pauses what plays beside the game: Next and Previous neither pause it nor skip stock's player.
     A game without the sound leaves them stock's: one skip."""
     player = Player(fw, status=PLAYING)
+    fw.mock('check_forbid_play_no_headset', lambda *_: 0)
     gm = fw.var('addon__gm', Game)
     gm.pid, gm.audio = 4321, audio
     fw.fn('media_key', None, C.c_uint)(key)
@@ -1524,8 +1525,7 @@ def test_autolink_only_when_nothing_is_connected(fw, items, paired, result):
 def test_a_bluetooth_device_s_volume_key_is_btv_and_its_address_s_twelve_digits(fw, items, key):
     """bt_volume.c keeps a level for each device under this key: BTV, then the connected link's address without its
     colons. No key with none connected or an address that is not 17 characters; fifteen characters and their NUL are
-    all it writes. (test_e2e_system.py's per-device volumes pass through it with addresses like 00:11:22:.., whose two
-    digits an octet are the same.)"""
+    all it writes."""
     links(fw, *items)
     out = C.create_string_buffer(b'x' * 31)
     fw.fn('headset_volume_key', None, C.c_char_p)(out)

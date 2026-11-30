@@ -83,6 +83,7 @@ def test_the_ticks_read_says_when_the_text_changes(fw):
     second."""
     pcm, stale = Pcm(fw), fw.fn('bar_rate_stale', C.c_int)
     setting = fw.var('sr_setting', C.c_int)
+    # pod_value reads the config on its first call, so the setting is written after it
     assert stale() == 0  # Show Sample Rate off: no text, as before
     setting.value = 1
     assert (stale(), stale()) == (1, 0)

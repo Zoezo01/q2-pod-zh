@@ -188,8 +188,8 @@ def test_tags_past_the_track_file_s_buffer_are_cut_inside_it_with_a_newline_last
     assert out.startswith(head + title + b'\n')
 
 
-def test_a_length_the_player_doesnt_know_is_0(fw, mcl, records):
-    """The player answers -1 for a length it hasn't read yet: the file says 0, never a negative number."""
+def test_a_negative_length_is_written_as_0(fw, mcl, records):
+    """A negative length from the player is written as length=0, never a negative number."""
     tap, files = Tap(fw), Files(fw)
     Queue(fw, mcl, [records.song(b'/m/b.flac')])
     fw.mock('player_playtime_and_length', lambda sec, total, *_: C.memmove(total, struct.pack('<i', -1), 4) and 0)

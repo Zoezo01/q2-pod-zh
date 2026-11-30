@@ -1503,7 +1503,8 @@ def test_a_word_timed_lrc_lights_its_page_word_by_word(fw, mcl, stock_words):
 
 @pytest.mark.parametrize('queue, tidal_id, lines', [
     (0xf1, b'app:3:1', [(1, b'one'), (2, b'two')]),  # 1.lrc, a BOM first
-    (0xf1, b'app:3:2', [(3, b'three')]),             # 2.lrc, none
+    (0xf1, b'app:3:2', [(3, b'three')]),             # 2.lrc, no BOM
+    (0xf1, b'app:3', []),       # no second colon: no number to read
     (0xf1, b'app:3:5', []),     # the app left no file for this song
     (0xf1, b'app:2:1', []),     # an older queue's song: the file with its number is another song's now
     (0xf1, b'app:4:1', []),     # nor a queue's that isn't loaded

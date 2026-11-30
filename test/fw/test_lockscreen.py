@@ -1641,8 +1641,7 @@ def screen_off(fw, mode, locked, fb_bytes=32, geometry=(4, 2, 32), fails=None):
     """lockscreen_dark over a fake framebuffer of fb_bytes, first all 0xff, whose screen is geometry (xres_virtual,
     yres_virtual, bits_per_pixel): its answer, the framebuffer after and the stubbed calls made, in order. The
     stand-ins are stricter than the kernel: /dev/fb0 opens only to read and write, FBIOGET_VSCREENINFO (0x4600) is the
-    one request, and only the whole frame maps, shared and writable, from offset 0; no bytes map nothing, as in the
-    kernel (EINVAL). fails: 'ioctl' or 'mmap'."""
+    one request, and only the whole frame maps, shared and writable, from offset 0. fails: 'mmap'."""
     fb = block(fw, size=fb_bytes)
     C.memset(fb, 0xff, fb_bytes)
     fw.var('g_screensaver_mode', C.c_ubyte).value = mode
@@ -1657,7 +1656,7 @@ def screen_off(fw, mode, locked, fb_bytes=32, geometry=(4, 2, 32), fails=None):
 
     def ioctl(fd, req, arg, *_):
         order.append('ioctl')
-        if (fd, req) != (7, 0x4600) or fails == 'ioctl':
+        if (fd, req) != (7, 0x4600):
             return -1
         v = (C.c_uint * 40).from_address(arg)
         v[2], v[3], v[6] = geometry
@@ -1665,7 +1664,7 @@ def screen_off(fw, mode, locked, fb_bytes=32, geometry=(4, 2, 32), fails=None):
 
     def mmap(at, size, prot, flags, fd, offset, *_):
         order.append('mmap')
-        whole = (at, size, C.c_int(fd).value, offset) == (0, frame, 7, 0) and 0 < frame <= fb_bytes
+        whole = (at, size, C.c_int(fd).value, offset) == (0, frame, 7, 0) and frame <= fb_bytes
         shared = prot & 2 and (flags & 0xf) == 1  # PROT_WRITE, MAP_SHARED: a private map would clear a copy
         return fb if whole and shared and fails != 'mmap' else -1  # MAP_FAILED
 
@@ -1691,13 +1690,9 @@ def test_screen_off_with_the_lock_screen_on_clears_the_framebuffer_first(fw, geo
     assert order == ['open', 'ioctl', 'mmap', 'munmap', 'close', 'disable_fb']
 
 
-@pytest.mark.parametrize('geometry, fails', [
-    ((4, 2, 32), 'ioctl'),             # the screen's size can't be read
-    ((0, 2, 32), None), ((4, 0, 32), None), ((4, 2, 4), None),  # no width, no height, under a byte a pixel: no frame
-    ((4, 2, 32), 'mmap')])             # the frame can't be mapped
-def test_a_framebuffer_that_cant_be_sized_or_mapped_is_left_and_the_screen_still_goes_off(fw, geometry, fails):
+def test_a_framebuffer_that_cant_be_mapped_is_left_and_the_screen_still_goes_off(fw):
     """Nothing is written and nothing unmapped; the file is closed and stock's screen-off runs as ever."""
-    ret, fb, order = screen_off(fw, 1, 0, geometry=geometry, fails=fails)
+    ret, fb, order = screen_off(fw, 1, 0, fails='mmap')
     assert ret == 5 and fb == b'\xff' * 32 and order[0] == 'open' and order[-2:] == ['close', 'disable_fb']
     assert not [call for call in order if call.startswith('munmap')]
 

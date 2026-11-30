@@ -140,7 +140,7 @@ def test_many_ticks_come_and_go(fw):
 
 @pytest.mark.parametrize('x, row, inside, folders, column', [
     (81, 0, 3, False, True), (300, 0, 3, False, True),  # an album's folder, songs alone inside: the tap ticks it
-    (81, 0, 0, True, True), (81, 0, -1, True, True),    # nothing listed (empty, or unreadable): whatever the last listing held
+    (81, 0, 0, True, True), (81, 0, -1, True, True),    # nothing listed (empty or unreadable): the check is never asked
     (81, 1, 3, True, False),     # a folder inside: stock opens it
     (80, 0, 3, False, False),    # on the column already
     (300, None, 3, False, False)])  # not on a row
@@ -166,4 +166,4 @@ def test_a_tap_on_a_folder_with_no_folder_inside_ticks_it(fw, x, row, inside, fo
     (ctx, at), = seen
     assert ctx == 0x77 and asked[0] == 0x5150 and (0 <= at < 81 if column else at == x)
     if x >= 81 and row is not None:  # the folder asked about is the tapped row's; what it lists, for folders (type 4)
-        assert asked[1] == rows[row] and asked[2:] in ([4], [4][:inside > 0])
+        assert asked[1] == rows[row] and asked[2:] == ([4] if inside > 0 else [])

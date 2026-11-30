@@ -174,8 +174,6 @@ def test_zero_pdr_refuses_anything_but_a_pdr_of_its_own_outside_every_segment(da
 # name ends or starts with the key's.
 RESET_CONFIG = (b'[SYSTEM]\nLANGUAGE=1\nCOVERMODE=1\nXCOVERMODE=1\nSTANDBYMODE=1\nSTANDBYMODE2=1\n'
                 b'[PLAY]\nWHEELMODE=1\nPLAYMODE=1\nNAVHIDE=0')
-# A line of each key's own section, apart from the key's: a second copy of the key goes after it
-RESET_APART = {b'COVERMODE': b'\nSTANDBYMODE2=1\n', b'STANDBYMODE': b'\nLANGUAGE=1\n', b'WHEELMODE': b'\nPLAYMODE=1\n'}
 
 
 def test_default_config():
@@ -190,11 +188,11 @@ def test_default_config():
 @pytest.mark.parametrize('key', [b'COVERMODE', b'STANDBYMODE', b'WHEELMODE'])
 @pytest.mark.parametrize('wrong', ['gone', 'off already', 'twice'])
 def test_default_config_refuses_a_config_without_each_key_on_once(key, wrong):
-    # One key's line gone, off already or there a second time in its section, the other two as stock has them: the
+    # One key's line gone, off already or there a second time, on the next line, the other two as stock has them: the
     # build stops
-    line, apart = b'\n%s=1\n' % key, RESET_APART[key]
+    line = b'\n%s=1\n' % key
     config = {'gone': RESET_CONFIG.replace(line, b'\n'), 'off already': RESET_CONFIG.replace(line, b'\n%s=0\n' % key),
-              'twice': RESET_CONFIG.replace(apart, apart + b'%s=1\n' % key)}[wrong]
+              'twice': RESET_CONFIG.replace(line, line + line[1:])}[wrong]
     assert config != RESET_CONFIG
     with pytest.raises(ValueError, match=r'^Unexpected default config\.ini$'):
         build.default_config(config)
