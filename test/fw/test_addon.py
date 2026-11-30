@@ -2013,19 +2013,46 @@ def test_a_restart_gives_up_on_the_old_loop(fw):
     assert a.launched == 1
 
 
-def test_an_app_stopped_for_usb_starts_when_the_card_is_back(fw):
-    world = World(fw, {b'/bin': b''})
+@pytest.mark.parametrize('usb_page, on_the_card', [(1, 1), (0, 0)], ids=['the USB page still up', 'the card not back yet'])
+def test_an_app_stopped_for_usb_starts_when_the_card_is_back(fw, usb_page, on_the_card):
+    """Each alone holds it: stock's USB storage page still up, the card the computer's; and that page gone with the
+    card not mounted again yet. Another page up all the while holds nothing."""
+    binary = b'/mnt/mmc/.foo/q2-foo'
+    world = World(fw, {binary: b''} if on_the_card else {})
     a = ap(fw).a[0]
-    a.bin, a.run, a.relaunch = b'/bin', b'run', 1
-    window = [1]
-    fw.mock('navigator_window_is_exist', lambda *_: window[0])
+    a.bin, a.run, a.relaunch = binary, b'run', 1
+    up = {b'updatemusic_page'} | ({b'usbmode_page'} if usb_page else set())
+    fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) in up)
     poll = fw.fn('addon__poll_one', None, C.POINTER(App))
     world.ms = 2000
     poll(C.pointer(a))
-    assert a.relaunch == 1
-    window[0], world.ms = 0, 3000
+    assert a.relaunch == 1 and a.launched == 0 and world.of('system') == []
+    up.discard(b'usbmode_page')
+    world.files[binary], world.ms = b'', 3000
     poll(C.pointer(a))
-    assert a.relaunch == 0 and a.launched == 1
+    assert a.relaunch == 0 and a.launched == 1 and world.of('system') == [(b'run',)]
+
+
+def test_a_restart_waits_by_the_time_since_it_was_asked_whatever_the_clock_reads(fw):
+    world = World(fw, {b'/tmp/q2-foo': b'1234'})  # the old loop, still there
+    a = ap(fw).a[0]
+    a.pid, a.run, a.restart, a.restart_at = b'/tmp/q2-foo', b'run', 1, 100000
+    world.ms = 101000  # a second on
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+    assert a.restart == 1 and a.launched == 0 and world.of('system') == []
+
+
+@pytest.mark.parametrize('loop, later, started', [(1, 60000, 1), (0, 1000, 1), (0, 60000, 0)],
+                         ids=['its loop there a minute on', 'no loop yet a second in', 'no loop a minute on'])
+def test_an_app_has_ended_only_with_no_loop_once_its_time_to_start_is_over(fw, loop, later, started):
+    """An app has a while (ADDON_START_MS) to make its loop's file. With the file there it runs however long ago it
+    started; without it, it has ended only once that while is over, its hold on standby let go with it."""
+    world, a = running(fw, b'hold=1\n')
+    if not loop:
+        del world.files[b'/tmp/q2-foo']
+    world.ms += later
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+    assert (a.launched, a.hold) == (started, started)
 
 
 def test_a_running_app_s_eq_request_is_answered_in_its_poll(fw):
