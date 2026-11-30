@@ -659,9 +659,8 @@ static void era_open(int from, int to, int count, const char *name) {
     if (era.albums) return;
     char sql[2048], detail[300];
     tk_snprintf(sql, sizeof sql,
-                "%s" ERA_NAMES
-                "%s having release_year between %d and %d order by release_year,album "
-                "COLLATE NOCASE",
+                "%s" ERA_NAMES "%s having release_year between %d and %d order by " ALBUM_DATE
+                ",album COLLATE NOCASE",
                 ERA_ALBUMS, from, to, ALBUM_GROUP, from, to);
     era.from = from, era.to = to;
     era.v = calloc((unsigned)count + 1, sizeof *era.v);

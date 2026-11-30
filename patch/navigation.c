@@ -6376,6 +6376,11 @@ int ringnav_np_info(widget_t *win) {
             continue;
         while (*v == ' ') ++v;
         if (!strcmp(v, "Unknown Artist")) v = tr("Unknown");
+        char date[16];
+        unsigned ymd = i == 3 ? (unsigned)atoi(v) : 0; /* stock's %d: a full date (tags.c) */
+        if (ymd - 10000000 < 90000000)
+            tk_snprintf(date, sizeof date, "%u-%02u-%02u", ymd / 10000, ymd / 100 % 100, ymd % 100),
+                v = date;
         const char *unit = *units[i] ? units[i] + 1 : units[i];
         int len = (int)strlen(v), u = (int)strlen(unit);
         int split = u && len > u && !strcmp(v + len - u, unit) && v[len - u - 1] >= '0' &&

@@ -5,6 +5,7 @@
   - Scrobbling: when the screen goes off on **Link Last.fm**, Centre wakes it again. It stayed dark, with only the click, until a reset.
   - Card apps: a sleep timer whose line ends in CRLF, as Windows writes it, is taken. It was dropped.
   - View Queue: songs added from **Folders** with **Play Next** or **Add to Queue** show their file names. They said **(null)**.
+  - Library: albums from the same year are listed in the order of their full release dates, then by name, when the tags have a full date such as `2022-05-10`. This applies to an artist's albums, Cover Flow's **Year** and **Artist** sorts, and the **Years** tab. **Now Playing → Info** shows the full date. Run **Update Library** once to read the dates. Thanks to vzwicky for the request.
 - **1.9.7**:
   - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.
   - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.

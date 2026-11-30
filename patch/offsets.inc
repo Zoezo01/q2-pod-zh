@@ -696,7 +696,11 @@ static inline int arc_out(int r, int y) {
 #define MUSIC_WHERE "fileurl not like '/mnt/mmc/audiobooks/%' and fileurl not like '/mnt/mmc/podcasts/%' and fileurl not like '%.m4b' and " LIBRARY_SCOPE_TOKEN
 /* Tags may store a full date (20220510 or 2022-05-10); compare the year before aggregating. */
 #define SONG_YEAR "case when cast(year as text) glob '[1-9][0-9][0-9][0-9]*' then cast(substr(year,1,4) as integer) else 0 end"
-#define ALBUM_YEAR "max(" SONG_YEAR ")"
+/* The album's full date as YYYYMMDD (tags.c ringnav_tag_year), a year alone as YYYY0000: albums of
+ * one year in date order before their names, a year-only album first. Its year is the same max(),
+ * so a query has no second one: SQLite takes an album's name from the last min() or max()'s row. */
+#define ALBUM_DATE "max(case when year between 10000000 and 99999999 then year else (" SONG_YEAR ")*10000 end)"
+#define ALBUM_YEAR "(" ALBUM_DATE "/10000)"
 /* One row per album, as album_cmp tells them apart (coverflow.c; library_lists.c's Era). */
 /* An album group's art track: its lowest disc then track then path, as Coverflow lists it. A bare
  * fileurl would be whichever row SQLite saw last, so an album whose tracks carry different covers

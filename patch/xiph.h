@@ -61,4 +61,6 @@ void flac_album_artist(const char *path, char *out);
  * latin1 (unless 0) takes libtag_c's Latin-1 copy (String::to8Bit(false)): each UTF-16 unit's low
  * byte, up to the first zero one. */
 int utf8_latin1(const char *s, char *latin1);
+/* A date tag that starts "YYYY-MM-DD" as YYYYMMDD, else 0. */
+unsigned tag_date(const char *s);
 #endif

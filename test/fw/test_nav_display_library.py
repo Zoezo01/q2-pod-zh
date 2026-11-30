@@ -1102,6 +1102,15 @@ def test_info_units_only_after_a_number(fw, stock, shown):
     assert Info(fw, ui, {'label_kbps': stock})()['label_kbps'] == shown
 
 
+@pytest.mark.parametrize('stock, shown', [
+    ('Year:20220510', 'Year: 2022-05-10'),  # a full date (tags.c ringnav_tag_year)
+    ('Year:2022', 'Year: 2022'), ('Year:99999999', 'Year: 9999-99-99'), ('Year:100000000', 'Year: 100000000'),
+])
+def test_info_year_shows_a_full_date_with_dashes(fw, stock, shown):
+    ui = Ui(fw)
+    assert Info(fw, ui, {'label_year': stock})()['label_year'] == shown
+
+
 @pytest.mark.parametrize('stock, location, shown', [
     ('Location:/mnt/mmc/A', b'Location', 'Location: /mnt/mmc/A'),  # already named
     ('/mnt/mmc/A', b'Ort', 'Ort: /mnt/mmc/A'),  # the language's word
@@ -3391,7 +3400,7 @@ def test_an_artists_page_groups_only_its_tabs_names(fw, st, stand_in, records):
     # their queries: the tab's names alone (none of the twenty)
     assert {n.lower() for n in db.named} == TAB_NAMES
     split, year, cover_flow, again = db.sent
-    assert cover_flow == again and 'else 0 end) desc,album' in year
+    assert cover_flow == again and '*10000 end) desc,album' in year
     hidden = "case when substr(fileurl,1,16)='/mnt/mmc/Hidden/' collate nocase then 0 else 1 end"
     for sql in (split, year, cover_flow):
         assert " and (album collate nocase in (" in sql and "'Rock ''n'' Roll'" in sql and 'Album 00' not in sql, sql

@@ -879,10 +879,10 @@ static const unsigned char all_sorts[] = { SORT_ALBUM, SORT_ARTIST, SORT_YEAR,
     "case when ifnull(album,'')='' then 'Unknown Album' else album end,"                           \
     "songer," ALBUM_TRACK ",albumsonger from songtable where " MUSIC_WHERE ALBUM_GROUP
 #define SORT_SQL ALBUM_SQL " order by "
-/* ALBUM_SQL with each album's year after (split_row's REC_YEAR), by year, undated last. */
+/* ALBUM_SQL with each album's year after (split_row's REC_YEAR), by date, undated last. */
 #define YEAR_SQL                                                                                   \
     "select id,album,songer," ALBUM_TRACK ",albumsonger," ALBUM_YEAR " from songtable" ALBUM_GROUP \
-    " order by " ALBUM_YEAR "=0," ALBUM_YEAR
+    " order by " ALBUM_YEAR "=0," ALBUM_DATE
 /* Albums by year, Playback settings' Year order (navigation.c): newest or oldest first, undated
  * last. */
 static const char *year_sql(void) {

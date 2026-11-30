@@ -125,9 +125,19 @@ static void xiph_parse(xiph_in *o, unsigned rem, xiph_tags *t, char *raw) {
         if (!*v || !utf8_latin1(v, 0)) continue;
         if (k < XIPH_TEXTS)
             join(t->text[k], &t->used[k], v, strlen(v));
-        else if (!t->has[k - XIPH_TEXTS])
-            t->has[k - XIPH_TEXTS] = 1, t->num[k - XIPH_TEXTS] = (int)strtol(v, 0, 10);
+        else if (!t->has[k - XIPH_TEXTS]) {
+            unsigned date = k == XIPH_TEXTS + XIPH_DATE ? tag_date(v) : 0; /* as ringnav_tag_year */
+            t->has[k - XIPH_TEXTS] = 1;
+            t->num[k - XIPH_TEXTS] = date ? (int)date : (int)strtol(v, 0, 10);
+        }
     }
+}
+
+unsigned tag_date(const char *s) {
+    for (int i = 0; i < 10; ++i)
+        if (i == 4 || i == 7 ? s[i] != '-' : (unsigned)(s[i] - '0') > 9) return 0;
+    unsigned y = (unsigned)atoi(s), m = (unsigned)atoi(s + 5), d = (unsigned)atoi(s + 8);
+    return y >= 1000 && m - 1 < 12 && d - 1 < 31 ? y * 10000 + m * 100 + d : 0;
 }
 
 static int pick(const xiph_tags *t, int a, int b, int none) {

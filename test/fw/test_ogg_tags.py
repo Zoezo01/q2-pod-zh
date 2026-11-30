@@ -9,6 +9,7 @@ import pytest
 
 import host
 from conftest import O, Files, block
+from test_lyrics import FILE, stock_words, taglib  # noqa: F401  libtag_c's property calls, bound or not
 
 CAP = 4 << 20  # OGG_TAGS_MAX
 TEXT = 512  # XIPH_TEXT
@@ -82,7 +83,7 @@ def test_an_oversized_opus_header_is_read_here_field_by_field(fw):
     assert [text(t, k) for k in range(7)] == ['Born Dead Buried Alive', 'Hypocrisy', 'The Arrival', 'Death Metal / Melodic',
                                               'Peter Tägtgren', 'Hypocrisy', 'foobar']
     assert [t.used[k] for k in range(7)] == [len(text(t, k).encode()) for k in range(7)]
-    assert (t.year, t.track, t.disc, t.mqa) == (2004, 1, 2, 0)  # String::toInt: the number a value starts with
+    assert (t.year, t.track, t.disc, t.mqa) == (20040322, 1, 2, 0)  # a full date whole (tags.c ringnav_tag_year)
 
 
 @pytest.mark.parametrize('segs', (255, 17))  # full pages, and libogg's small ones: thousands of them
@@ -107,6 +108,9 @@ def test_vorbis_takes_its_rate_from_its_identification_header(fw):
     ((b'DATE=2001', b'YEAR=1999', b'TRACKNUMBER=7', b'DISCNUMBER=4', b'MQAENCODER='), (2001, 7, 4, 0)),  # an empty one is none
     ((b'TITLE=x',), (0, 0, 1000, 0)),  # TagLib's own when none: no year, no track, disc 1000
     ((b'DATE=abc', b'TRACKNUMBER=-2', b'disc=0x10'), (0, -2, 0, 0)),  # base 10, as String::toInt
+    ((b'DATE=1999-12-31T10:00', b'YEAR=1998'), (19991231, 0, 1000, 0)),  # a full date with a time after it
+    ((b'DATE=2004-13-22',), (2004, 0, 1000, 0)),  # no 13th month: String::toInt's year
+    ((b'DATE=2004-3-22',), (2004, 0, 1000, 0)),  # the month not two digits
 ])
 def test_the_numbers_are_taglib_s_first_values_by_its_precedence(fw, items, want):
     big, t = read(fw, opus(BIG, *items))
@@ -327,3 +331,16 @@ def test_the_library_scan_leaves_a_header_under_the_cap_to_stock(fw):
     info = block(fw, size=INFO)
     fw.fn('ringnav_music_info', C.c_int, C.c_int, C.c_void_p, C.c_char_p)(1, info, b'/mnt/mmc/a.opus')
     assert given == [] and len(fw.calls('stock_music_info_trampoline')) == 1
+
+
+@pytest.mark.parametrize('date, bound, want', [
+    (b'2022-05-10', True, 20220510),  # DATE whole: SONG_YEAR still reads 2022, ALBUM_DATE orders the year's albums
+    (b'2022', True, 2022), (None, True, 2022),  # a year alone, or no DATE: TagLib's year
+    (b'2022-05-10', False, 2022),  # libtag_c not bound yet: no property call
+])
+def test_the_scan_keeps_a_full_date_as_the_year(fw, taglib, date, bound, want):
+    lib = taglib({} if date is None else {'DATE': date}, bound)
+    fw.mock('taglib_tag_year', lambda tag, *_: 2022)
+    assert fw.fn('ringnav_tag_year', C.c_uint, C.c_void_p, C.c_void_p)(0x7a67, FILE) == want
+    assert [c for c in lib.calls if c[0] == 'get'] == ([('get', FILE, 'DATE')] if bound else [])
+    assert lib.calls.count(('free',)) == (date is not None and bound)

@@ -98,6 +98,19 @@ int ringnav_music_info(int a, char *info, const char *path) {
         flac_album_artist(path, info + MUSIC_INFO_ALBUM_ARTIST);
     return r;
 }
+/* toolsGetMusicInfo's taglib_tag_year(tag) (TAG_YEAR in tools/build.py), file its TagLib file:
+ * TagLib's year() keeps a DATE of 2022-05-10 as 2022, so the library's year column holds
+ * tag_date's 20220510 instead. Its first four digits still read as the year (SONG_YEAR); the
+ * full date orders one year's albums (ALBUM_DATE). The property call as lyrics.c finds it. */
+unsigned ringnav_tag_year(void *tag, void *file) {
+    unsigned year = taglib_tag_year(tag), at = (unsigned)I(TAGLIB_NEW_GOT, 0), lib, date;
+    if (at == (unsigned)taglib_file_new) return year; /* an unbound entry still holds demo's stub */
+    lib = at - TAGLIB_FILE_NEW;
+    char **v = ((char **(*)(void *, const char *))(lib + TAGLIB_PROPERTY_GET))(file, "DATE");
+    date = v && *v ? tag_date(*v) : 0;
+    if (v) ((void (*)(char **))(lib + TAGLIB_PROPERTY_FREE))(v);
+    return date ? date : year;
+}
 /* A card app's song (its folder's listing, or an .m3u, reads no tags) in a library queue: stock
  * parses only a folder play's file (player_get_id3info, MCL_TYPE 1) and copies any other queue's
  * record, so its title was its file's name and its artist Unknown. As it starts, the playing

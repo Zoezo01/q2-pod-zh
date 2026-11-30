@@ -3195,6 +3195,18 @@ def test_a_decade_query_groups_only_the_names_dated_in_it(fw, ui):
     assert lib.execute(sent).fetchall() == rows
 
 
+def test_a_years_albums_go_by_their_full_dates_then_their_names(fw, ui):
+    """One year's albums in the order of their full dates (tags.c ringnav_tag_year), a year-only album first, then by
+    name: the decade's query on a real songtable."""
+    db, _ = era_decade(fw, ui)
+    lib = era_library()
+    lib.executemany('insert into songtable(id, fileurl, album, songer, albumsonger, year, track, cd_num) values (?, ?, ?, ?, ?, ?, ?, ?)', [
+        (13, '/m/z/1.flac', 'Zebra', 'Band', '', 19930301, 1, 1), (14, '/m/a/1.flac', 'Apple', 'Band', '', 19931105, 1, 1),
+        (15, '/m/m/1.flac', 'Mango', 'Band', '', 1993, 1, 1)])
+    assert [(album, year) for album, _, year, _ in lib.execute(db.asked[-1]).fetchall()] == [
+        ('Mixed', 1991), ('The Wall', 1991), ('HITS', 1992), ('Mango', 1993), ('Zebra', 1993), ('Apple', 1993), ('Dated', 1995)]
+
+
 def test_a_dated_song_with_no_album_is_in_no_decade(fw, ui):
     """Era groups named albums (docs/internals.md, Era: `album` not empty): on a real songtable, dated songs whose album
     is NULL or empty change neither the decades' counts nor a decade's albums."""
