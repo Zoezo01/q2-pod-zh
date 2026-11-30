@@ -3,6 +3,7 @@
 - **1.9.8**:
   - Scrobbling: **System settings → Network** has an **Automatic Uploads** switch once Last.fm or ListenBrainz is set up, under **Link Last.fm**. It turns automatic uploads on and off, so you no longer add `AUTO=1` to `.scrobble.ini` by hand.
   - Scrobbling: when the screen goes off on **Link Last.fm**, Centre wakes it again. It stayed dark, with only the click, until a reset.
+  - Card apps: a sleep timer whose line ends in CRLF, as Windows writes it, is taken. It was dropped.
   - View Queue: songs added from **Folders** with **Play Next** or **Add to Queue** show their file names. They said **(null)**.
 - **1.9.7**:
   - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.

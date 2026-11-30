@@ -1785,9 +1785,10 @@ class Sleep:
         return len(self.fw.calls('player_play_pause'))
 
 
-def test_a_timer_runs_on_the_boot_clock(fw):
+@pytest.mark.parametrize('end', [b'\n', b'\r\n'], ids=['LF', 'CRLF'])
+def test_a_timer_runs_on_the_boot_clock(fw, end):
     s = Sleep(fw)
-    s.read(b'until %d\n' % (s.world.now + 600))
+    s.read(b'until %d' % (s.world.now + 600) + end)
     assert sl(fw).at == s.boot + 600 and sl(fw).owner == 1 and s.paused() == 0
 
 
@@ -1839,7 +1840,7 @@ def test_a_new_timer_replaces_the_old_another_apps_file_removed(fw, slot, remove
     assert sl(fw).owner == slot + 1 and sl(fw).at == s.boot + 900 and s.world.of('unlink') == removed
 
 
-@pytest.mark.parametrize('raw, shift', [(b'until %dx', 1), (b'until %d 2', 1), (b'until %d:', 10)])
+@pytest.mark.parametrize('raw, shift', [(b'until %dx', 1), (b'until %d 2', 1), (b'until %d\r', 1), (b'until %d:', 10)])
 def test_a_time_still_to_come_with_anything_after_it_is_dropped(fw, raw, shift):
     """The shift-1 rows (x, space) are ten minutes ahead, so only the trailing character can drop them. The shift-10
     ':' row is a time long past that pins the digit bound: ':' read as a digit would land 10 s ahead and be taken."""

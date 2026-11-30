@@ -958,7 +958,8 @@ static void sleep_read(app_t *a) {
         long long at = 0, now = time((void *)0);
         const char *c = req + 6;
         for (; *c >= '0' && *c <= '9' && c < req + 6 + 11; ++c) at = at * 10 + (*c - '0');
-        if (c == req + 6 || (*c && *c != '\n') || at - now > SLEEP_MAX_S) {
+        if (c == req + 6 || (*c && *c != '\n' && (*c != '\r' || c[1] != '\n')) ||
+            at - now > SLEEP_MAX_S) {
             sleep_done(); /* no time, or none this app could mean: dropped, nothing paused */
             return;
         }
