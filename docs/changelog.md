@@ -1,5 +1,6 @@
 # Changelog
 
+- **1.9.9**:
 - **1.9.8**:
   - Scrobbling: **System settings → Network** has an **Automatic Uploads** switch once Last.fm or ListenBrainz is set up, under **Link Last.fm**. It turns automatic uploads on and off, so you no longer add `AUTO=1` to `.scrobble.ini` by hand.
   - Scrobbling: when the screen goes off on **Link Last.fm**, Centre wakes it again. It stayed dark, with only the click, until a reset.
