@@ -122,9 +122,14 @@ class World:
                          ('fw_unlink', self.unlink), ('fw_system', self.system), ('chapter_kill', self.chapter_kill), ('fw_access', self.access), ('fw___xstat', self.stat),
                          ('fw_opendir', self.opendir), ('fw_readdir', self.readdir)):
             fw.mock(stub, fn)
-        fw.mock('fw_time', lambda *_: self.now)
+        fw.mock('fw_time', self.time)
         fw.mock('time_now_ms', lambda *_: self.ms)
         fw.mock('fw_clock_gettime', self.clock)
+
+    def time(self, t, *_):
+        if t:  # libc's time() stores its answer through a non-null pointer too
+            C.c_long.from_address(t).value = self.now
+        return self.now
 
     def clock(self, which, ts, *_):
         t = C.cast(ts, C.POINTER(C.c_long))  # now_ms's and boot_s's: a struct of two longs
@@ -169,16 +174,25 @@ class World:
     def chapter_kill(self, pid, sig, *_):
         self.log.append(('chapter_kill', pid, sig))
 
-    def access(self, p, *_):
+    def mode(self, name):
+        """A folder 0755; a card file 0755 too (exFAT and vfat keep no modes, so the mount gives every file the
+        execute bits); any other file 0644, as demo and the apps make theirs."""
+        if name not in self.files:
+            return 0o040755
+        return 0o100755 if name.startswith(b'/mnt/mmc/') else 0o100644
+
+    def access(self, p, mode=0, *_):
         name = C.string_at(p)
-        return 0 if name in self.files or name in self.dirs else -1
+        if mode & ~7 or name not in self.files and name not in self.dirs:  # a mode past R_OK|W_OK|X_OK is EINVAL
+            return -1
+        return -1 if mode & 1 and not self.mode(name) & 0o111 else 0  # root: X_OK needs an execute bit, R_OK and W_OK none
 
     def stat(self, version, path, info, *_):
         name = C.string_at(path)
         if name not in self.files and name not in self.dirs:
             return -1
         st = C.cast(info, C.POINTER(C.c_uint))
-        st[5] = 0o100644 if name in self.files else 0o040755
+        st[5] = self.mode(name)
         st[7] = self.owner.get(name, 0)
         st[16] = self.mtime.get(name, 1)
 
