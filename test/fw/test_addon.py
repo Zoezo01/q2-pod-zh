@@ -9,6 +9,7 @@ import struct
 
 import pytest
 
+import faults
 import host
 from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent, Game, block, card_fread, claim, fake_lists, fnv1a, high_halves, libc, text
 from fuzz import hostile
@@ -1343,6 +1344,29 @@ def test_no_list_ends(fw):
     sm(fw).dir = b'/mnt/mmc/none.m3u'
     fw.fn('addon__m3u_songs', C.c_void_p)()
     assert sm(fw).next == 0 and sm(fw).want == b''
+
+
+class TestNoRoom:
+    """A playlist with no room for its text, and what its read leaves held: the firmware's calloc, realloc, strdup and
+    free through faults.py's shim, failing the call the firmware makes today. m3u_songs reads the list into a buffer it
+    frees; without one it has no lines."""
+    @pytest.fixture(scope='class')
+    @classmethod
+    def library(cls, library, tmp_path_factory):
+        return faults.wrapped(library, tmp_path_factory.mktemp('faults'))
+
+    def test_a_playlist_with_no_room_for_its_text_is_an_empty_one(self, fw):
+        world = World(fw)
+        failed = faults.failed(fw)
+        faults.arm(fw, calloc_from=M3U_MAX // 2)  # the list's own buffer (M3U_MAX) and no other a read asks for
+        assert m3u(fw, SONG + b'\n', world) == (0, b'', 0) and faults.failed(fw) == failed + 1
+        faults.arm(fw)
+        assert m3u(fw, SONG + b'\n', world) == (0, SONG, 0)
+
+    def test_a_playlist_s_read_leaves_nothing_held(self, fw):
+        world = World(fw)
+        held = faults.held(fw)
+        assert m3u(fw, SONG + b'\n', world) == (0, SONG, 0) and faults.held(fw) == held
 
 
 def test_a_list_past_its_limit_drops_its_cut_last_line(fw):

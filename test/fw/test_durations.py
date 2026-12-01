@@ -6,6 +6,7 @@ import struct
 
 import pytest
 
+import faults
 from conftest import O, Files, claim
 from test_coverflow import OGG_TAGS_MAX, ogg, style  # noqa: F401
 from test_nav_library_pages import Config, LENGTHS, Probe, lengths, path_key, song, ui  # noqa: F401
@@ -428,6 +429,86 @@ def test_a_thread_that_cannot_start_releases_its_jobs(fw, ui, song):
     assert not start(fw, ui, [song(b'/m/a')])
     state = fw.var('durations__ds', Ds)
     assert not state.jobs and not state.running and not state.total
+
+
+class TestNoRoom:
+    """An allocation that fails, and what a pass leaves held: the firmware's calloc, realloc, strdup and free through
+    faults.py's shim, each test failing the call the firmware makes for it today. A job is "0 when there is no room"
+    (duration_job), and start drops every job when one can't be made; the worker writes its table only if it has one,
+    and a pass is joined (probe.run, on this thread: the thread is mocked) before its table replaces the cache."""
+    @pytest.fixture(scope='class')
+    @classmethod
+    def library(cls, library, tmp_path_factory):
+        return faults.wrapped(library, tmp_path_factory.mktemp('faults'))
+
+    def test_no_room_for_a_job_list_starts_no_pass_and_holds_nothing(self, fw, ui, song):
+        Files(fw)
+        probe = Probe(fw, {b'/m/a': 225})
+        held, failed = faults.held(fw), faults.failed(fw)
+        faults.arm(fw, realloc=1)
+        assert not start(fw, ui, [song(b'/m/a')])
+        state = fw.var('durations__ds', Ds)
+        assert faults.failed(fw) == failed + 1 and not state.jobs and not state.total and not probe.threads
+        assert faults.held(fw) == held
+        faults.arm(fw)
+        assert start(fw, ui, [song(b'/m/a')])
+        finish(fw, probe)
+        assert seconds(fw, song(b'/m/a')) == 225
+
+    def test_no_room_to_grow_the_job_list_starts_no_pass(self, fw, ui):
+        """5,000 songs, more than any first list holds: its growth fails, and no pass starts over the jobs made."""
+        Files(fw)
+        probe, keep = Probe(fw, {}), []
+        songs = [bare(b'/m/%05d' % i, keep) for i in range(5000)]
+        held, failed = faults.held(fw), faults.failed(fw)
+        faults.arm(fw, realloc=2)
+        assert not start(fw, ui, songs)
+        state = fw.var('durations__ds', Ds)
+        assert faults.failed(fw) > failed and not state.jobs and not state.total and not probe.threads
+        assert faults.held(fw) == held
+        faults.arm(fw)
+        assert start(fw, ui, songs) and len(probe.threads) == 1
+
+    def test_a_path_that_cannot_be_kept_drops_every_job(self, fw, ui, song):
+        Files(fw)
+        probe = Probe(fw, {b'/m/a': 225, b'/m/b': 100})
+        held, failed = faults.held(fw), faults.failed(fw)
+        faults.arm(fw, strdup_of=b'/m/b')
+        assert not start(fw, ui, [song(b'/m/a'), song(b'/m/b')])
+        state = fw.var('durations__ds', Ds)
+        assert faults.failed(fw) == failed + 1 and not state.jobs and not state.total and not probe.threads
+        assert faults.held(fw) == held  # /m/a's job, path and list let go too
+        faults.arm(fw)
+        assert start(fw, ui, [song(b'/m/a'), song(b'/m/b')])
+        finish(fw, probe)
+        assert [seconds(fw, song(p)) for p in (b'/m/a', b'/m/b')] == [225, 100]
+
+    def test_no_room_for_a_pass_s_table_keeps_the_cache_it_had(self, fw, ui, song):
+        files = Files(fw, {LENGTHS: lengths((b'/m/a', 100))})
+        probe = Probe(fw, {b'/m/b': 300})
+        assert seconds(fw, song(b'/m/a')) == 100
+        assert start(fw, ui, [song(b'/m/a'), song(b'/m/b')])
+        failed = faults.failed(fw)
+        faults.arm(fw, calloc_from=1)
+        probe.run()
+        faults.arm(fw)
+        assert faults.failed(fw) == failed + 1 and busy(fw) == 0  # the table, the one block the worker asks for
+        assert seconds(fw, song(b'/m/a')) == 100 and seconds(fw, song(b'/m/b')) == -1
+        assert files.files[LENGTHS] == lengths((b'/m/a', 100))
+
+    def test_a_pass_leaves_the_firmware_holding_its_table_alone(self, fw, ui, song):
+        Files(fw, {LENGTHS: lengths((b'/m/a', 100))})
+        probe = Probe(fw, {b'/m/b': 300, b'/m/c': 400})
+        held = faults.held(fw)
+        assert seconds(fw, song(b'/m/a')) == 100 and faults.held(fw) == held + 1  # the cache read: its table, one block
+        assert start(fw, ui, [song(b'/m/a'), song(b'/m/b'), song(b'/m/c')])
+        finish(fw, probe)
+        assert seconds(fw, song(b'/m/c')) == 400 and faults.held(fw) == held + 1  # the new table in the old one's place
+
+    def test_a_cache_it_rejects_is_let_go(self, fw, song):
+        Files(fw, {LENGTHS: b'Q2DUR2\0\0' + bytes(5)})
+        held = faults.held(fw)
+        assert seconds(fw, song(b'/m/a')) == -1 and faults.held(fw) == held
 
 
 def test_a_missing_cache_is_looked_for_once(fw, song):
