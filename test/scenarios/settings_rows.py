@@ -53,7 +53,7 @@ passed()
 m,rows,texts,icons,click=settings_page('display','scroll_view_display',{'WHEELQS':'1'},stock_rows=3,sub=3)
 assert 'Wheel QS' not in texts() and texts()[:2]==['Wheel Sensitivity: 50%','Hold Return: Recent'] and click(1)==[(1,'Q2POD','HOLDRETURN')]; passed()
 # Its row opens stock's Boot volume page re-dressed (crossfade.c): titled, no switch, the percent
-# beside the slider, which runs 50-200 in tens. The wheel and +/- step 10%, live, the slider snaps to a ten, a drag
+# beside the slider, which runs 10-200 in tens. The wheel and +/- step 10%, live, the slider snaps to a ten, a drag
 # is live, nothing is saved until the page closes, and Centre goes back (edit_key, as on Brightness).
 m,rows,texts,icons,click=settings_page('display','scroll_view_display',stock_rows=3,sub=3)
 display_page=m.top; m.stack=[m.top]; m.nodes[m.wm]=dict(type='window_manager',name='',children=m.stack,visible=1)
