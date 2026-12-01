@@ -376,7 +376,7 @@ def validate_assets(directory):
                       QS_LABEL_W, QS_ROW_GAP, QS_PITCH, QS_BAR, QS_TOUCH, QS_EDGE, QS_SUN, HOME_LABEL_END, HOME_LIST_W, HOME_TEXT_X, HOME_TOP, PITCH, ARTIST_PAGE, HOME_OURS, HOME_PAGE, HOME_ROWS, NAVBAR_ONLY, PLAYING_PAGE, SET_ROW, SET_ROWS, SET_TOP, UI_ASSETS,
                       NP_BAR, NP_TOUCH, NP_MARGIN, NP_POS_X, NP_TOP, STATUS_BAR, STATUS_HIDDEN, STATUS_LEFT, STATUS_MARGIN, STATUS_RIGHT, CLOCK_MIN, CLOCK_TEXT, corner_inset, corner_x,
                       STATUS_ICONS, status_icon, QUIET_ICONS, quiet_icon, SET_ICON, SET_STOCK_ICON, SETTINGS_ICONS, SETTINGS_SLIDERS, decode, slider_plain, imagemagick, inc, png_header, settings_icon, walk,
-                      patch_asset, patch_code, patch_style, style_props, SLIDE, SET0, status_metrics, CLASSIC_LIGHT_FONT_SRC, NP_IPOD_TIME_WS)
+                      patch_asset, patch_code, patch_style, style_props, SLIDE, SET0, STOCK_ROWS, status_metrics, CLASSIC_LIGHT_FONT_SRC, NP_IPOD_TIME_WS)
     manifest = json.loads((directory/'manifest.json').read_text())
     stock = (directory/'stock-demo').read_bytes()
     demo = (directory/'demo').read_bytes()
@@ -449,7 +449,7 @@ def validate_assets(directory):
     upper = next(n for n in walk(decode(read('rootfs.squashfs', ui+'kb_default_t9.bin'))) if n[2].get('name') == 'upper')
     assert next(n for n in walk(upper) if n[2].get('name') == 'page:lower')[2].get('text') == 'abc'
     patched_ui = set(UI_ASSETS)
-    assert set(changed) == {ui+p for p in patched_ui | chinese} | {
+    assert set(changed) == {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
         'release/assets/default/raw/styles/'+p for p in AUDIT['styles']} | {
         xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, *WEB} | {
         'usr/share/web/cgi-bin/%s.cgi' % n for n in ('create', 'delete', 'list', 'download', 'upload')} | {
@@ -811,7 +811,7 @@ def validate_assets(directory):
             else: assert name in SETTINGS_ICONS and new==settings_icon(name,original)
             continue
         short = rel.split('/raw/ui/')[1]
-        edited = patch_asset(short, original) if short in patched_ui else original
+        edited = patch_asset(short, original) if short in patched_ui or short in STOCK_ROWS else original
         assert new == (english_ui(short, edited) if short in chinese else edited), short
         if short not in patched_ui:
             continue

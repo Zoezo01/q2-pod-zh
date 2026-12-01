@@ -2169,7 +2169,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     from ipod import (AUDIT, ARTIST_ALBUMS, SETTINGS_ICONS, inc, UI_ASSETS, patch_asset,
                       QUIET_ICONS, quiet_icon, imagemagick, patch_code, CLOSE_LOAD, DUMMY_LOAD, patch_style, patch_word, branch, settings_icon,
                       STATUS_ICONS, status_icon, row_icon, pane_icon, ART_PLACEHOLDERS, sized_art, PLAYING_STOCK, PLAYING_PAGE, playing_stock,
-                      set_assets)
+                      set_assets, STOCK_ROWS)
     contexts = re.findall(r'"([^"]+)"', (ROOT/'patch/contexts.inc').read_text())
     check(contexts, 'No navigation contexts audited')
     windows, chinese = set(), set()  # chinese: the UI assets english_ui rewrites
@@ -2632,7 +2632,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         path = 'usr/share/web/cgi-bin/%s.cgi' % n
         changed_assets[path] = dict(original_sha256=sha(cat(path)), sha256=sha(q2cgi))
         p = swap_inode(p, path.encode(), out/'q2cgi')
-    patched_ui = list(UI_ASSETS)
+    patched_ui = list(UI_ASSETS) + list(STOCK_ROWS)  # stock's pages too: a list reaching the screen's foot
     check(chinese, 'No Chinese UI text found')
     assets = ['ui/'+rel for rel in patched_ui + sorted(chinese - set(patched_ui))] + ['strings/en_US.bin']
     assets += ['styles/'+rel for rel in AUDIT['styles']]

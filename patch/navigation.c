@@ -1108,6 +1108,12 @@ void reveal(menu_t *m, int id, int immediate) {
         rect_t r = bounds(m, i);
         y = r.y + top;
         h = r.h;
+        /* A speed button in its row brings the whole row, the note under the buttons too (#607). */
+        widget_t *button = speed_stop(m->at[i]) ? P(m->at[i], W_PARENT) : (void *)0;
+        if (button && P(button, W_PARENT) != m->w) {
+            y -= I(m->at[i], W_Y) + I(button, W_Y);
+            h = I(P(button, W_PARENT), W_H);
+        }
     }
     /* A tall row cannot fit: show its title consistently instead of alternating edges. */
     int height = sel_height(m), margin = clamp_step((height - h) / 2, SCROLL_MARGIN, 0);

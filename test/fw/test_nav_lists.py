@@ -2162,6 +2162,24 @@ def test_a_speed_buttons_row_is_its_visible_button(fw, ui, style, scrolls):
     assert view.props[SEL] == 1 and (view.int(SCROLL_Y) > 0) == scrolls
 
 
+def test_the_wheel_on_a_speed_button_brings_its_whole_row(fw, ui):
+    # More's last row: 42 x 61 speed buttons over the note at the foot of their 78 px row (#607)
+    win = ui.widget('window', ui.wm, (0, 30, 375, 290), name='playset_page')
+    view = ui.widget('scroll_view', win, (0, 0, 375, 240))
+    view.byte(O['VIEW_VERTICAL'], 1)
+    view.int(O['VIEW_CONTENT_H'], 78 * 6)
+    for i in range(5):
+        ui.widget('button', ui.widget('list_item', view, (0, 78 * i, 375, 78)), (20, 0, 335, 70), click=True, text=f'Row {i}')
+    speed = ui.widget('button', ui.widget('list_item', view, (0, 78 * 5, 375, 78)), (20, 0, 335, 70))
+    speed.props[b'style'] = b's_btn_forwardspeed'
+    for x in (120, 177, 231, 283):
+        ui.widget('image', speed, (x, 9, 42, 61), click=True)
+    ui.top = win
+    for _ in range(5):
+        key(fw, ui, KEY_NEXT, ui.now + SLOW)
+    assert view.props[SEL] == 5 and view.int(SCROLL_Y) == 78 * 6 - 240  # the list's end, not 33 px short
+
+
 @pytest.mark.parametrize('holder, tall', [('list_item', True), ('view', False)])
 def test_a_button_over_the_top_of_its_list_row_is_selected_as_the_whole_row(fw, ui, holder, tall):
     win = ui.widget('window', ui.wm, (0, 30, 375, 290), name='allmusic_page')
