@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import Files
+from conftest import O, Files
 from test_nav_loop import bt_link, hand_over, toasts
 
 COMMAND = b'head -c 32768 /dev/zero | aplay -q -D bluealsa -t raw -f S16_LE -r 48000 -c 2'
@@ -156,6 +156,34 @@ def test_quiet_keeps_the_callers_errno(fw):
     fw.mock('fw_fork', refused_fork)
     fw.fn('bt_handover_quiet', None, C.c_int)(1)
     assert errno[0] == 17
+
+
+def test_the_child_scores_itself_first_execs_the_silence_and_ends_there(fw):
+    """With fork answering 0 this is the child: it makes itself the OOM killer's first choice (child_oom_first), execs
+    the silence's pipeline once, and ends there if the exec fails, never going back into demo."""
+    bt_link(fw)
+    fw.mock('fw_fork', lambda *_: 0)
+    fw.mock('fw_open', lambda path, *_: 9 if C.string_at(path) == b'/proc/self/oom_score_adj' else -1)
+    fw.mock('fw_execl', lambda *_: -1)  # the exec failed
+    fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    seen = ('fw_open', 'fw_write', 'fw_execl', 'child_exit', 'fw_waitpid', 'chapter_kill')
+    calls = [(n, a) for n, a in fw.calls() if n in seen]
+    assert [n for n, _ in calls] == ['fw_open', 'fw_write', 'fw_execl', 'child_exit']  # whatever its code: the parent asks if 0
+    (_, opened), (_, wrote), (_, execd), _ = calls
+    assert C.string_at(opened[0]) == b'/proc/self/oom_score_adj' and (wrote[0], C.string_at(wrote[1], wrote[2])) == (9, b'1000')
+    assert [C.string_at(a) for a in execd[:5]] == [b'/usr/bin/setsid', b'setsid', b'/bin/sh', b'-c', COMMAND] and execd[5] == 0
+
+
+def test_a_stuck_child_gets_the_whole_grace_after_its_kill(fw):
+    """Stuck: the 3 s budget waited out in 20 ms steps (150), then the kill and FF_GRACE_MS more for it to go."""
+    slept = []
+    bt_link(fw)
+    fw.mock('fw_fork', lambda *_: PID)
+    fw.mock('sleep_ms', lambda ms, *_: slept.append(ms))
+    fw.mock('chapter_kill', lambda *_: 0)
+    fw.mock('fw_waitpid', lambda *_: 0)  # never reaped
+    fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    assert sum(slept) == 150 * 20 + O['FF_GRACE_MS'] and set(slept) == {20}
 
 
 @pytest.mark.parametrize('mode', ['ok', 'failed', 'hung', 'shell_killed', 'exec_failed'])
