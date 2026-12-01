@@ -310,11 +310,6 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
     <td></td>
   </tr>
   <tr valign="top">
-    <td><b><a href="https://github.com/Carbon-66/Q2-ChallengerDeep">Challenger Deep</a></b></td>
-    <td>Sail one of nine ships and sink wave after wave of pirate and navy ships, steering with the wheel and firing with Centre; its art and sound are read from your own copy of the iPod game Pirates of the Caribbean.</td>
-    <td></td>
-  </tr>
-  <tr valign="top">
     <td><b><a href="https://github.com/Carbon-66/Q2-Hero">Q2 Hero</a></b></td>
     <td>A guitar game played to the music on your card: pick a song and a difficulty, and hit the notes coming down three lanes with Previous, Centre and Next.</td>
     <td></td>
@@ -322,11 +317,6 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
   <tr valign="top">
     <td><b><a href="https://github.com/lampsonlnguyen/q2-pico8">PICO-8</a></b></td>
     <td>Play PICO-8 games on a port of the FAKE-08 emulator.</td>
-    <td></td>
-  </tr>
-  <tr valign="top">
-    <td><b><a href="https://github.com/Carbon-66/Q2-Vortex">Vortex</a></b></td>
-    <td>Breakout down a tube, your bat running round the rim on the wheel; its art, levels and sound are read from your own copy of the iPod game Vortex.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -347,6 +337,11 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
   <tr valign="top">
     <td><b><a href="https://github.com/Carbon-66/Q2-ChessCheckers">Chess &amp; Checkers</a></b></td>
     <td>Chess and checkers against the Q2 at six levels, or a friend on the same Q2.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/Carbon-66/Q2-iPodGames">iPod Classic: Collection</a></b></td>
+    <td>Installs, updates and starts the Q2 ports of the click-wheel iPod games, such as Vortex and Challenger Deep; each game reads its art and sound from your own copy of the iPod game.</td>
     <td></td>
   </tr>
 </table>
