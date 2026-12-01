@@ -3315,6 +3315,7 @@ static void pod_text(int i) {
         { "返回键解锁" },
         { "转轮解锁" },
         { "显示采样率" },
+        { "补全封面与歌词" }, /* 中文分支自有 action：行上会显示补全过程 */
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */

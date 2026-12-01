@@ -911,6 +911,7 @@ static int kg_cover_save(const char *album, const char *artist, const char *path
  * groups, else iTunes' first 600 px artwork. 1 if written, 0 otherwise. */
 static int lf_cover_save(const char *album, const char *artist, const char *path, volatile int *cancel) {
     char url[3 * 0x300 + 128];
+    static void *caa_curl; /* the Cover Art Archive's connection, kept for the covers after */
     if (kg_cover_save(album, artist, path, cancel)) return 1;
     char *body = mb_url(url, sizeof url, album, artist) ? get(url, COVER_MAX, cancel) : 0;
     void *json = body ? cJSON_Parse(body) : 0, *list = json ? cJSON_GetObjectItem(json, "releases") : 0;
@@ -918,7 +919,7 @@ static int lf_cover_save(const char *album, const char *artist, const char *path
     for (int i = 0; i < n && i < 4 && !done && !*cancel; ++i) {
         const char *id = str(cJSON_GetObjectItem(cJSON_GetArrayItem(list, i), "release-group"), "id");
         char art[0x200];
-        if (!id || strlen(id) != 36 || !caa(id, art)) continue;
+        if (!id || strlen(id) != 36 || !caa(id, art, &caa_curl)) continue;
         unsigned len = 0;
         char *img = get_len(art, LF_COVER_MAX, cancel, 0, &len);
         if (img && len) done = lf_write(path, img, len);
