@@ -2,10 +2,12 @@
 Crossfade's page and the pages and rows that share it, and the words demo leaves the player: Swap L/R and
 the wired start's stamps. What each should do is docs/internals.md's (Crossfade, Wired start) and the code's comments."""
 import ctypes as C
+import re
 import struct
 
 import pytest
 
+import host
 from conftest import O, Deques, libc
 from test_misc import xf  # test_misc.py keeps the mirror
 
@@ -13,6 +15,9 @@ XFADE, PRESS, MUTE, SWAP, MONO = '/tmp/q2xfade', '/tmp/q2press', '/tmp/q2mute', 
 XF_STOPS = 16  # peq.h: the fade's ms in the low bits, the count of stops above, as the filter reads them
 LOCAL, LIBRARY, DLNA, ONLINE = 1, 0xf001, 2, 0xf1
 PAGE, BELOW, WM = 0x7000, 0x6000, 0x9000
+CAPTION = PAGE + 0x300  # slider_open's caption, under a theme with its own slider pages, and what it says first
+FINISHED = host.tools_build.need(re.search(r'slider_caption\(c, tr\("([^"]+)"\)\);', (host.ROOT/'patch/navigation.c').read_text()),
+                                 'No slider_open caption')[1]
 CLICK, CHANGING, CHANGED, DESTROY = O['EVT_CLICK'], O['EVT_VALUE_CHANGING'], O['EVT_VALUE_CHANGED'], O['EVT_DESTROY']
 CENTER, NEXT, PREV = O['KEY_CENTER'], O['KEY_NEXT'], O['KEY_PREV']
 HANDLER = C.CFUNCTYPE(C.c_int, C.c_long, C.c_long)  # an AWTK event handler: (ctx, event)
@@ -427,9 +432,12 @@ class Page:
     NAMES = 'view_navbar img_bootswitch view_bootvol slider_bootvol img_dec img_add label_vol'.split()
     NESTED = {'img_bootswitch', 'slider_bootvol', 'img_dec', 'img_add', 'label_vol'}  # in one of the two views
 
-    def __init__(self, fw, values=None, name=b'bootvol_page', missing=(), opens=True):
+    def __init__(self, fw, values=None, name=b'bootvol_page', missing=(), opens=True, own=None):
+        """own: conftest's st, for a theme with its own slider pages: as stock's navigator loads the page, before it
+        returns, navigation.c's loader hook (slider_open) takes the window (st.slider_win) and makes its caption
+        (FINISHED); crossfade.c's open then finds both."""
         self.fw, self.config = fw, Config(fw, values)
-        self.top, self.opens = BELOW, opens
+        self.top, self.opens, self.own, self.caption = BELOW, opens, own, []
         self.widgets = {n: PAGE + 0x100 + 0x10 * i for i, n in enumerate(self.NAMES) if n not in missing}
         self.title = PAGE + 0x200
         self.rows, self.text, self.images, self.hidden, self.enabled, self.bound = {}, {}, {}, set(), set(), []
@@ -438,14 +446,15 @@ class Page:
         self.name = C.create_string_buffer(name)
         fw.mock('window_manager', lambda *_: WM)
         fw.mock('window_manager_get_top_window', lambda *_: self.top)
-        fw.mock('navigator_to', lambda *_: self.opens and setattr(self, 'top', PAGE))
+        fw.mock('navigator_to', self.to)
+        fw.mock('widget_set_text', lambda w, text, *_: w == CAPTION and self.caption.append(C.wstring_at(text)))
         fw.mock('widget_lookup', self.lookup)
         fw.mock('widget_get_child', lambda w, i, *_: self.title if w == self.widgets.get('view_navbar') and i == 0 else 0)
         fw.mock('widget_get_prop_str', lambda w, key, default, *_:
                 C.addressof(self.name) if w == PAGE and C.string_at(key) == b'name' else default)
         fw.mock('widget_get_prop_int', lambda w, key, default, *_:
                 self.shows if w == self.widgets.get('slider_bootvol') and C.string_at(key) == b'value' else default)
-        fw.mock('widget_set_text_utf8', lambda w, t, *_: self.text.__setitem__(w, C.string_at(t).decode()))
+        fw.mock('widget_set_text_utf8', self.set_text_utf8)
         fw.mock('image_base_set_image', lambda w, image, *_: self.images.__setitem__(w, C.string_at(image).decode()))
         fw.mock('widget_set_visible', lambda w, visible, *_: (self.hidden.discard if visible else self.hidden.add)(w))
         fw.mock('widget_set_enable', lambda w, on, *_: (self.enabled.add if on else self.enabled.discard)(w))
@@ -453,10 +462,25 @@ class Page:
         fw.mock('widget_set_name', lambda w, row, *_: self.rows.__setitem__(C.string_at(row).decode(), w))
         fw.mock('slider_set_value', lambda w, *_: self.moved.append(w))  # its value is a double, out of the mock's reach
 
+    def set_text_utf8(self, w, text, *_):
+        self.text[w] = C.string_at(text).decode()
+        if w == CAPTION:
+            self.caption.append(self.text[w])
+
+    def to(self, name, *_):
+        """Stock's navigator opens the page by its name, nothing for another."""
+        if self.opens and C.string_at(name) == b'playset/bootvol_page':
+            self.top = PAGE
+            if self.own:
+                self.own('slider_win', C.c_void_p).value = PAGE
+                self.caption.append(FINISHED)
+
     def lookup(self, parent, name, deep, *_):
         """AWTK's: a name among parent's children, or anywhere under it when deep. A row is in a window, never one
         of the window manager's own children."""
         name = C.string_at(name).decode()
+        if parent == PAGE and deep and name == 'caption' and self.own:
+            return CAPTION
         if parent == PAGE:
             return self.widgets.get(name, 0) if deep or name not in self.NESTED else 0
         return self.rows.get(name, 0) if parent == WM and deep else 0
@@ -541,6 +565,27 @@ def test_a_page_that_never_opened_is_left_alone(fw):
 def test_an_open_page_is_not_opened_again(fw):
     page = opened(fw)
     assert page.open(2) == 0 and len(fw.calls('navigator_to')) == 1 and xf(fw).ctx == 0
+
+
+@pytest.mark.parametrize('mode, hint', [(0, 'Press Centre to Turn On or Off'), (3, 'Press Centre to Change Mode'), (1, None), (2, None)],
+                         ids=['crossfade', 'night shift', 'wheel sensitivity', 'resume songs'])
+def test_a_page_with_a_switch_says_what_centre_does_where_the_theme_has_its_own_slider_pages(fw, st, mode, hint):
+    """Crossfade's and Night Shift's Centre stays on the page and switches: their caption says so. Wheel Sensitivity
+    and Resume Songs have no switch: their Centre goes back, as slider_open's caption says."""
+    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)  # Classic: its own slider pages
+    assert page.open(mode) == 0
+    assert page.caption[-1:] == [hint or FINISHED]
+
+
+@pytest.mark.parametrize('mode', [0, 3], ids=['crossfade', 'night shift'])
+def test_a_change_on_a_switched_page_repaints_its_tray(fw, st, mode):
+    """The value and the switch are drawn on the page's tray: a change repaints it, once (slider_tray_dirty, today an
+    invalidate of the page, which this holds)."""
+    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)
+    page.open(mode)
+    repaints = lambda: [a for _, a in fw.calls('widget_invalidate_force') if a[0] == PAGE]
+    before = len(repaints())
+    assert page.key(NEXT) == 1 and len(repaints()) == before + 1
 
 
 def test_plus_and_minus_play_each_step_and_the_close_saves_the_last(fw):
