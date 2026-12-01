@@ -3674,8 +3674,8 @@ def test_a_list_of_33_keeps_them_all_and_the_cards_own_lines_after(fw):
 
 
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
-def test_app_store_paints_a_rows_state_as_a_word_and_the_tabs_badges(fw, theme):
-    from test_games import Canvas, grey, rgba, tone, words
+def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
+    from test_games import Canvas, grey, tone, words
     Config(fw, THEME=theme)
     props, strs = {}, {}
     fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
@@ -3707,19 +3707,151 @@ def test_app_store_paints_a_rows_state_as_a_word_and_the_tabs_badges(fw, theme):
     assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, -1)
     assert painted(row)[0] == []  # busy: the second line says it
-    strip = widget(48 if theme != b'1' else 44)
-    fw.fn('store_tabs_set', None, C.c_void_p, C.c_int, C.POINTER(C.c_int))(strip, 1, (C.c_int * 2)(0, 2))
-    ops, texts = painted(strip)
-    texts = ' '.join(texts)
-    assert 'APPS' in texts and 'GAMES' in texts and '2' in texts
-    # the disc ends 10 px inside its half (14 + 2 * 173), clear of the name beside it; Minimal has none
-    assert (theme == b'0') != any(o.rect and (o.rect[0], o.rect[2]) == (350 - 16, 16) for o in ops)
-    if theme != b'0':  # the open half in the selected row's colour: Classic Blue's band's middle stop, Modern's bar's
-        band = rgba(0x007dde) if theme == b'1' else tone(fw, 0)
-        assert any(o.kind == 'fill' and o.rect[0] == 14 + 173 and o.color == band for o in ops)
-    assert {o.px for o in ops if o.kind == 'text'} == {b'0': {17, 12}, b'1': {23, 15}, b'2': {16, 11}}[theme]  # names, count
     fw.var('app_store__tabs_page', C.c_void_p).value = 0
     assert painted(row)[0] == []  # the page closed: nothing
+
+
+BLACK, WHITE, LCD_FILL = 0xff000000, 0xffffffff, 0xff123456  # LCD_FILL: stock's fill colour as a paint finds it
+
+
+class Strip:
+    """The App Store's tab strip as store_paint finds it under a theme: the tabs open, the widget's props kept (asked:
+    each one read), and what painting it at a tab with the two tabs' update counts draws."""
+    def __init__(self, fw, theme, **settings):
+        self.fw = fw
+        Config(fw, THEME=theme, **settings)
+        self.props, self.asked = {}, []
+        fw.mock('widget_set_prop_int', lambda w, k, v, *_: self.props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+        fw.mock('widget_get_prop_int', lambda w, k, d, *_: self.asked.append(C.string_at(k)) or self.props.get((w, C.string_at(k)), d))
+        fw.var('app_store__tabs_page', C.c_void_p).value = 1
+        self.names = fw.var('app_store__tab_names', C.c_void_p)
+        self.names.value = C.addressof(fw.var('netupdate__sh_tabs', C.c_void_p * 2))
+        self.h = 44 if theme == b'1' else 48  # the strip's own height: Classic's bar, the others' title row
+        self.w = self.widget(self.h)
+
+    def widget(self, h):
+        w = block(self.fw, size=0x200)
+        C.c_int.from_address(w + O['W_H']).value = h
+        return w
+
+    def paint(self, tab, counts, w=None):
+        from test_games import Canvas
+        self.fw.fn('store_tabs_set', None, C.c_void_p, C.c_int, C.POINTER(C.c_int))(self.w, tab, (C.c_int * 2)(*counts))
+        canvas = Canvas(self.fw, fill=LCD_FILL)
+        self.fw.fn('store_paint', None, C.c_void_p, C.c_void_p)(w or self.w, canvas.p)
+        self.fill = canvas.fill
+        return canvas.ops
+
+
+def switch(s, tab, band, rim, paper=BLACK, rule=None):
+    """The switch's boxes as (kind, rect, colour), in the order they are laid over one another: the paper, Classic's
+    hairline (rule), the rim and its inside a px in, the open half (the two tile the inside, 15 to 186 and 187 to 359)
+    and its inner end squared 8 px."""
+    y = (s.h - 30) // 2
+    halves = [(15, y + 1, 172, 28), (187, y + 1, 173, 28)]
+    return [('fill', (0, 0, 375, s.h), paper), *([('fill', (0, s.h - 1, 375, 1), rule)] if rule else []),
+            ('round', (14, y, 347, 30), rim), ('round', (15, y + 1, 345, 28), paper), ('round', halves[tab], band),
+            ('fill', (187 if tab else 179, y + 1, 8, 28), band)]
+
+
+def discs(s, counts):
+    """Where each tab's count is drawn, None for a tab with nothing to update: a disc ending 10 px inside its half
+    (at 177 and 350), 16 px high about the switch's middle, 22 px wide for two digits and 16 for one."""
+    y = (s.h - 30) // 2
+    return [(right - (22 if n > 9 else 16), y + 7, 22 if n > 9 else 16, 16) if n else None for n, right in zip(counts, (177, 350))]
+
+
+@pytest.mark.parametrize('counts', [(12, 1), (0, 0)])
+@pytest.mark.parametrize('tab', (0, 1))
+@pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
+def test_the_strip_s_switch_is_drawn_whole(fw, theme, tab, counts):
+    """Classic's and Modern's look, pinned: a deliberate restyle updates these numbers. The open half is the selected
+    row's colour (Classic Blue's band's middle stop, Modern's bar's); Classic's rim is grey over a hairline, Modern's
+    the row's colour. Each name is centred in its half, the open one in the row's ink, the other white (Classic) or
+    the row's colour. A tab with updates has their count: a disc in the badge's red with white digits, the open half's
+    turned round (the row's ink under digits in the row's colour). Stock's fill colour is put back."""
+    from test_games import rgba, tone, words
+    s = Strip(fw, theme)
+    classic = theme == b'1'
+    band = rgba(0x007dde) if classic else tone(fw, 0)
+    ops = s.paint(tab, counts)
+    boxes = switch(s, tab, band, rgba(0x717171) if classic else band, rule=rgba(0x2f2f2f) if classic else None)
+    places = discs(s, counts)
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    assert drawn[:len(boxes)] == boxes
+    assert {r: c for _, r, c in drawn[len(boxes):]} == {r: WHITE if i == tab else rgba(0xe0261b) for i, r in enumerate(places) if r}
+    y, other = (s.h - 30) // 2, WHITE if classic else band
+    texts = {'Apps': (other if tab else WHITE, (14, y, 173, 30)), 'Games': (WHITE if tab else other, (187, y, 173, 30))}
+    texts.update({str(n): (band if i == tab else WHITE, r) for i, (n, r) in enumerate(zip(counts, places)) if r})
+    assert {t: (c, r) for t, c, r in words(ops)} == texts
+    # names, then counts: Classic's face draws smaller at a px, so its 17 and 11 take its rows' step, 27 to 20
+    assert {o.px for o in ops if o.kind == 'text'} == ({23} if classic else {16}) | (({15} if classic else {11}) if any(counts) else set())
+    assert s.fill == LCD_FILL
+
+
+@pytest.mark.parametrize('theme, accent', ((b'1', b'0'), (b'2', b'2')))  # Classic Blue; Modern in Tidal, a coloured accent
+def test_light_mode_turns_the_strip_s_paper_and_keeps_the_open_half_s_colours(fw, theme, accent):
+    """Light Mode flips what is drawn in the dark half's terms (the paper, Classic's rim and hairline, Classic's other
+    name) and leaves the selected row's own colours as they are: the open half, its name and its count, the badge."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, theme, ACCENT=accent, LIGHT=b'1')
+    classic = theme == b'1'
+    band = rgba(0x007dde) if classic else rgba(fw.fn('accent_tone', C.c_uint, C.c_int)(0))
+    paper = ink(fw, BLACK)
+    ops = s.paint(1, (3, 2))
+    boxes = switch(s, 1, band, ink(fw, rgba(0x717171)) if classic else band, paper, ink(fw, rgba(0x2f2f2f)) if classic else None)
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    assert paper != BLACK and drawn[:len(boxes)] == boxes
+    assert [(r, c) for _, r, c in drawn[len(boxes):]] == list(zip(discs(s, (3, 2)), (rgba(0xe0261b), WHITE)))
+    assert {t: c for t, c, _ in words(ops)} == {'Apps': ink(fw, WHITE) if classic else band, 'Games': WHITE, '3': WHITE, '2': band}
+
+
+@pytest.mark.parametrize('tab, counts, said', [(0, (0, 0), None), (1, (0, 0), None), (0, (1, 0), '1 UPDATE'), (1, (0, 2), '2 UPDATES'),
+                                               (0, (12, 1), '13 UPDATES')])
+def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counted(fw, tab, counts, said):
+    """Minimal's look, pinned: the paper; the names from 36 and 120 px (text_at's box starts a px before and ends one
+    after), the open one white behind a 5 px dot 14 px before it, the other grey; both tabs' updates as one muted
+    count ending 20 px from the right edge, none for none; nothing else."""
+    from test_games import rgba, words
+    s = Strip(fw, b'0')
+    ops = s.paint(tab, counts)
+    assert [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text'] == [('fill', (0, 0, 375, s.h), BLACK),
+                                                                            ('round', (120 - 14 if tab else 36 - 14, s.h // 2 - 2, 5, 5), WHITE)]
+    texts, grey = [(t.upper(), c, r) for t, c, r in words(ops)], rgba(0x5c5c5c)
+    assert [(t, c, r[0]) for t, c, r in texts[:2]] == [('APPS', grey if tab else WHITE, 36 - 1), ('GAMES', WHITE if tab else grey, 120 - 1)]
+    assert [(t, c, r[0] + r[2]) for t, c, r in texts[2:]] == ([(said, rgba(0x8c8c8c), 375 - 20 + 1)] if said else [])
+    assert {o.px for o in ops if o.kind == 'text'} == ({17, 12} if said else {17}) and s.fill == LCD_FILL
+
+
+def test_a_long_first_name_moves_minimal_s_second_name_and_its_taps_with_it(fw):
+    """A first name that runs past the second's place puts it 34 px after the name's end (its box ends a px later), and
+    a tap picks the second from 20 px before wherever it was painted."""
+    from test_games import words
+    s = Strip(fw, b'0')
+    names = [C.create_string_buffer(n) for n in (b'Applications and more', b'Games')]
+    table = (C.c_void_p * 2)(*map(C.addressof, names))
+    s.names.value = C.addressof(table)
+    first, second = [r for _, _, r in words(s.paint(1, (0, 0)))]
+    at = fw.var('app_store__second_x', C.c_int).value
+    assert first[0] + first[2] > 120 and at == first[0] + first[2] - 1 + 34 and second[0] == at - 1
+    event, want = block(fw, size=0x40), fw.var('app_store__tab_want', C.c_int)
+    for x, tab in ((at - 20, 1), (at - 21, 0)):
+        C.c_int.from_address(event + O['EVENT_X']).value = x
+        fw.fn('app_store__tab_touch', C.c_int, C.c_void_p, C.c_void_p)(s.w, event)
+        assert want.value == tab
+
+
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))
+def test_only_the_open_app_store_s_strip_and_rows_are_looked_at(fw, theme):
+    """store_paint runs after every widget's paint: a widget of neither the strip's height nor a row's costs no prop
+    lookup, nor does any once the App Store has closed."""
+    s = Strip(fw, theme)
+    other = s.widget(30)  # no theme's strip (44, 48) nor row (52, 64)
+    s.asked.clear()
+    assert s.paint(0, (1, 1), w=other) == [] and s.asked == []
+    fw.var('app_store__tabs_page', C.c_void_p).value = 0
+    s.asked.clear()
+    assert s.paint(0, (1, 1)) == [] and s.asked == []
 
 
 def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
@@ -3750,19 +3882,67 @@ def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
 
 @pytest.mark.parametrize('theme, x, tab', ((b'0', 105, 1), (b'0', 95, 0), (b'2', 105, 0), (b'2', 200, 1)))
 def test_a_tap_on_the_tabs_switches_after_its_own_event(fw, theme, x, tab):
-    """The new rows replace the strip, so the switch waits for a timer; Minimal's Games name starts at 120."""
+    """The new rows replace the strip, so the switch waits for a timer; Minimal's Games name starts at 120. The tap
+    goes through the handler the strip binds for its own pointer-down, which lets the event go on (0); the timer runs
+    once (0) and the strip is repainted when its tab changes; a tap after the timer has run starts another without
+    removing one: the id it held may be another's by then."""
     Config(fw, THEME=theme)
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
     store_net(fw)
     fw.mock('widget_factory_create_widget', lambda *_: 88)
     s = Store(fw, card, wifi=0)
+    (touch, strip), = [a[2:4] for _, a in fw.calls('widget_on') if a[:2] == (88, O['EVT_POINTER_DOWN'])]
+    tap = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(touch)
     event = block(fw, size=0x40)
     C.c_int.from_address(event + O['EVENT_X']).value = x
     timers = len(s.timers)
-    fw.fn('app_store__tab_touch', C.c_int, C.c_void_p, C.c_void_p)(88, event)
+    assert tap(strip, event) == 0 and strip == 88
     assert s.sh.tab == 0 and len(s.timers) == timers + 1  # nothing yet: the strip is the event's
-    C.CFUNCTYPE(C.c_int, C.c_void_p)(s.timers[-1])(None)
+    painted = [a[0] for _, a in fw.calls('widget_invalidate_force')].count(88)
+    assert C.CFUNCTYPE(C.c_int, C.c_void_p)(s.timers[-1])(None) == 0
     assert s.sh.tab == tab and s.details() == [[b'me', b'you'][tab].decode()]
+    assert ([a[0] for _, a in fw.calls('widget_invalidate_force')].count(88) > painted) == bool(tab)
+    removed = len(fw.calls('timer_remove'))
+    tap(strip, event)
+    assert len(s.timers) == timers + 2 and len(fw.calls('timer_remove')) == removed
+
+
+def test_a_tap_s_timer_left_when_the_page_closes_picks_nothing(fw):
+    """Closing the page leaves the strip no pick: the tap's timer, run after it, switches nothing."""
+    Config(fw, THEME=b'2')
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
+    store_net(fw)
+    fw.mock('widget_factory_create_widget', lambda *_: 88)
+    s = Store(fw, card, wifi=0)
+    (touch, strip), = [a[2:4] for _, a in fw.calls('widget_on') if a[:2] == (88, O['EVT_POINTER_DOWN'])]
+    event = block(fw, size=0x40)
+    C.c_int.from_address(event + O['EVENT_X']).value = 300
+    C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(touch)(strip, event)
+    switch = s.timers[-1]
+    s.close()
+    assert not fw.var('app_store__tab_pick', C.c_void_p).value
+    assert C.CFUNCTYPE(C.c_int, C.c_void_p)(switch)(None) == 0 and s.sh.tab == 0
+
+
+def test_a_row_s_state_is_laid_out_once_its_detail_to_the_row_s_end_only_with_no_state(fw):
+    """store_state under Modern, whose rows start at 36: the name (at 4, 32 high) stops at 267, 8 px before the state
+    word's place at 275 (84 px, 16 from the edge); so does the detail under it (at 36, 24 high), unless there is no
+    word (-1), when it runs to 359. A row's first state is laid out whatever it is, -1 too; the same one again is not;
+    each change repaints the row."""
+    Config(fw, THEME=b'2')
+    props, moves = {}, []
+    fw.mock('widget_get_prop_int', lambda w, k, d, *_: props.get((w, C.string_at(k)), d))
+    fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+    fw.mock('widget_get_child', lambda w, i, *_: 500 + i)
+    fw.mock('widget_move_resize', lambda w, *box: moves.append((w, *(C.c_int(v).value for v in box[:4]))) or 0)
+    state = fw.fn('store_state', None, C.c_void_p, C.c_int)
+    state(9, -1)
+    assert moves == [(500, 36, 4, 231, 32), (501, 36, 36, 323, 24)] and props[(9, b'_state')] == -1
+    state(9, -1)
+    assert len(moves) == 2 and [a[0] for _, a in fw.calls('widget_invalidate_force')] == [9]
+    state(9, 1)
+    assert moves[2:] == [(500, 36, 4, 231, 32), (501, 36, 36, 231, 24)] and props[(9, b'_state')] == 1
+    assert len(fw.calls('widget_invalidate_force')) == 2
 
 
 def test_a_checks_age_counts_the_time_slept_in_standby(fw):

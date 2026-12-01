@@ -13,7 +13,8 @@ import test_nav_loop as NL  # Now Playing's update (NP_UPDATE) and the window ma
 from conftest import O, Deques, Files, Rows, claim, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name
 from test_nav_display_library import Ple  # playlists.c's editor state
 from test_navigation import directory
-from test_coverflow import Cf  # coverflow.c's state
+from test_coverflow import PLAYLISTS, Cf  # coverflow.c's state, and its scope for the playlists' covers
+from test_e2e_library import QA  # queue_menu.c's actions by name
 
 W_X, W_PARENT, W_EMITTER = O['W_X'], O['W_PARENT'], O['W_EMITTER']
 EMIT_TYPE, EMIT_PENDING_REMOVE, EMIT_NEXT = O['EMIT_TYPE'], O['EMIT_PENDING_REMOVE'], O['EMIT_NEXT']
@@ -1222,6 +1223,47 @@ def test_a_row_run_after_the_page_went_does_nothing(classic, ui):
     ui.click(p.action('New Playlist…'))
     ui.window('home_page')
     ui.due()
+    assert not ui.dispatched
+
+
+def menu_over_the_covers(fw, ui, classic, st, qm, action):
+    """The menu's state as the hold leaves it, set by hand: the playlists' covers over Classic's Playlists page, and
+    the menu over them with a row picked."""
+    p = classic()
+    p.ring(p.win)
+    covers = ui.window('coverflow_page')
+    ui.nodes[ui.wm].children = ui.stack  # the window manager's children are its windows, as the covers walk them
+    cf = fw.var('cf', Cf)
+    cf.page, cf.scoped = covers, PLAYLISTS
+    dialog = ui.window('dialog')
+    st('qm_dialog', C.c_void_p).value = dialog
+    qm('qm_action').value = QA[action]
+    return covers, dialog, cf
+
+
+@pytest.mark.parametrize('action, stock', [('NEW_PLAYLIST', PL_NEW), ('EDIT_PLAYLISTS', PL_EDIT)])
+def test_the_covers_menu_runs_the_page_s_own_row_once_the_menu_has_gone(fw, ui, classic, st, qm, action, stock):
+    """New Playlist and Select Playlists… from the hold's menu over the covers: nothing runs inside the menu's close;
+    the pass after, the covers close over the Playlists page; the pass after that, the page's own row runs stock's
+    handler, as a click on it does."""
+    covers, dialog, _ = menu_over_the_covers(fw, ui, classic, st, qm, action)
+    fw.fn('queue_menu__qm_run', C.c_int, C.c_void_p)(None)
+    assert dialog not in ui.stack and covers in ui.stack and not ui.dispatched
+    assert ui.fn('queue_menu__qm_edit_run') in ui.pending()
+    ui.due('queue_menu__qm_edit_run')
+    assert covers not in ui.stack and not ui.dispatched
+    ui.due('pl_due')
+    assert [ui.handlers(t, EVT_CLICK) for t, _ in ui.dispatched] == [[PL_STOCK[stock]]]
+
+
+def test_the_covers_gone_before_the_pass_after_the_menu_runs_nothing(fw, ui, classic, st, qm):
+    covers, dialog, cf = menu_over_the_covers(fw, ui, classic, st, qm, 'NEW_PLAYLIST')
+    fw.fn('queue_menu__qm_run', C.c_int, C.c_void_p)(None)
+    ui.close(covers)
+    cf.page, cf.scoped = None, 0  # as the covers' own close leaves them
+    assert ui.fn('queue_menu__qm_edit_run') in ui.pending()
+    ui.due('queue_menu__qm_edit_run')
+    ui.due('pl_due')
     assert not ui.dispatched
 
 

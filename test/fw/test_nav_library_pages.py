@@ -938,14 +938,16 @@ def test_rated_artists_close_with_their_page(fw, ui, library):
 # Long Songs.
 class Probe:
     """Stock's TagLib, one file's seconds each (None: TagLib can't open it), and the worker's thread, run when
-    the test says."""
+    the test says. taglib_file_new's second argument asks for the audio properties (TagLib's vendor ABI, as
+    test/patch.py has it): a file opened without it has none, and a handle no open gave fails the test, as stock's
+    TagLib would crash on it."""
     def __init__(self, fw, seconds):
         self.fw, self.seconds, self.opened, self.threads = fw, dict(seconds), [], []
-        self.keep, self.files, self.stamps = [], {}, {}
+        self.keep, self.files, self.stamps, self.asked = [], {}, {}, {}
         fw.mock('ringnav_statx', self.stat)
         self.length = C.CFUNCTYPE(C.c_int, C.c_void_p)(lambda p: self.seconds[self.files[p]])
         fw.mock('taglib_file_new', self.open)
-        fw.mock('taglib_file_audioproperties', lambda f, *_: f)
+        fw.mock('taglib_file_audioproperties', lambda f, *_: f if self.asked[f] else 0)
         fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: self.threads.append(fn) or 0)
 
     def stat(self, dirfd, path, flags, mask, out, *_):
@@ -967,7 +969,7 @@ class Probe:
         vtable = (C.c_void_p * 4)(0, 0, 0, C.cast(self.length, C.c_void_p).value)
         props = C.c_void_p(C.addressof(vtable))
         self.keep += [vtable, props]
-        self.files[C.addressof(props)] = path
+        self.files[C.addressof(props)], self.asked[C.addressof(props)] = path, kind
         return C.addressof(props)
 
     def run(self):

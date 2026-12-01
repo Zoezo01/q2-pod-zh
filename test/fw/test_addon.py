@@ -507,6 +507,39 @@ def test_a_chained_install_no_running_app_needs_isn_t_started(fw):
     assert s.run() == 0 and s.sh.job == 0 and vault_runs(card) == []
 
 
+def needed(fw, id_):
+    return fw.fn('addon_needed', C.c_int, C.c_char_p)(id_)
+
+
+def slot(fw, id_):
+    return next(a for a in list(ap(fw).a)[:ap(fw).n] if a.id == id_)
+
+
+def test_needs_hold_an_app_only_for_an_app_this_demo_started_that_still_runs_and_only_what_it_names(fw):
+    """addon_needed: a (needs=v,w,a), launched and its pid file there, holds v and w; not x, nor itself; nor once its
+    pid file is one this demo didn't start, nor once it has ended."""
+    world = card(fw, a=b'needs=v,w,a\n', v=b'name=V\n', w=b'name=W\n', x=b'name=X\n')
+    scan(fw)
+    a = slot(fw, b'a')
+    a.launched, world.files[b'/tmp/q2-a'] = 1, b'1'
+    assert [needed(fw, i) for i in (b'v', b'w', b'x', b'a')] == [1, 1, 0, 0]
+    a.launched = 0  # its pid file left from before this demo
+    assert not needed(fw, b'v')
+    a.launched = 1
+    del world.files[b'/tmp/q2-a']  # it ended
+    assert not needed(fw, b'v')
+
+
+def test_needs_a_rescan_shortened_hold_only_what_they_name_now(fw):
+    world = card(fw, a=b'needs=v,w\n', v=b'name=V\n', w=b'name=W\n')
+    scan(fw)
+    world.files[b'/mnt/mmc/.a/q2app'] = b'needs=v\n'
+    scan(fw)
+    a = slot(fw, b'a')
+    a.launched, world.files[b'/tmp/q2-a'] = 1, b'1'
+    assert (needed(fw, b'v'), needed(fw, b'w')) == (1, 0)
+
+
 def user_installs_a_needed_app(fw, installed):
     """Plex (needs=vault) installed and running, the user's own install of Vault from its row (an update when
     `installed` has it): Vault's runs after the install ends."""
@@ -607,6 +640,12 @@ def names(fw, fn):
     return [get(k) for k in range(-1, ap(fw).cnt[0] + 1)]
 
 
+def test_a_scan_closes_the_card_s_folder(fw):
+    card(fw, a=b'name=A\n')
+    scan(fw)
+    assert len(fw.calls('fw_closedir')) == len(fw.calls('fw_opendir')) > 0
+
+
 def test_only_a_dot_folder_with_a_valid_id_is_an_app(fw):
     """A card holds the user's folders too. One is an app's only when its name is a dot and a valid id: a q2app in any
     other is nobody's, and no slot is made for it."""
@@ -674,12 +713,14 @@ def test_scan_finds_apps_by_name(fw):
 
 
 def test_a_manifests_keys_and_defaults(fw):
-    card(fw, one=b'name=N\nsearch=Find it\nqr=1\ngame=1\naudio=1\n', two=b'other=1\n')
+    card(fw, one=b'name=N\nsearch=Find it\nqr=1\ngame=1\naudio=1\n', two=b'other=1\n', three=b'game=1\naudio=2\n',
+         four=b'game=1\naudio=3\n')
     scan(fw)
     one, two = ap(fw).a[0], ap(fw).a[1]
     assert (one.name, one.tips, one.qr, one.game, one.audio) == (b'N', b'Find it', 1, 1, 1)
     assert (two.name, two.tips, two.qr, two.game, two.audio) == (b'two', b'Search', 0, 0, 0)
     assert (one.nostop, one.more, two.nostop, two.more) == (0, b'', 0, b'')
+    assert (slot(fw, b'three').audio, slot(fw, b'four').audio) == (2, 0)  # audio=3 is no sound of the game's own
 
 
 @pytest.mark.parametrize('manifest,nostop,more', [
@@ -896,6 +937,17 @@ def test_bar_icon_at_its_limits(fw):
     assert bar_icon(fw) == b'file:///mnt/mmc/.foo/bar.png'
 
 
+def test_bar_0_is_no_icon_though_a_bar_0_png_is_there(fw):
+    world = card(fw, foo=b'name=Foo\n')
+    world.files[b'/mnt/mmc/.foo/bar-0.png'] = png(16, 16)
+    a = bar_app(fw, world, 'foo')
+    assert bar_icon(fw) == b'file:///mnt/mmc/.foo/bar.png'
+    world.files[b'/tmp/q2-foo.state'] = b'bar=0\n'
+    world.ms += 1000
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+    assert bar_icon(fw) is None and fw.fn('addon_bar_width', C.c_int)() == 0
+
+
 def test_the_bar_is_repainted_when_its_icon_comes_or_goes(fw):
     # the bar's own paint picks the icon (bar_sync); an app starting, stopping or flipping bar= repaints nothing else
     bar = C.c_void_p(0x5000)
@@ -988,9 +1040,9 @@ def test_the_bar_icon_s_width_is_its_own(fw):
 
 def test_bar_icon_first_by_name(fw):
     world = card(fw, zz=b'name=Zed\n', aa=b'name=alpha\n')
-    bar_app(fw, world, 'zz')
-    bar_app(fw, world, 'aa')
-    assert bar_icon(fw) == b'file:///mnt/mmc/.aa/bar.png'
+    bar_app(fw, world, 'zz', (30, 20))
+    bar_app(fw, world, 'aa', (16, 16))
+    assert bar_icon(fw) == b'file:///mnt/mmc/.aa/bar.png' and fw.fn('addon_bar_width', C.c_int)() == 16
 
 
 def test_library_s_apps_are_by_name(fw):
@@ -1381,6 +1433,15 @@ PLAYLIST = b'/mnt/mmc/.foo/queue.m3u'
 M3U_BATCH = 32
 
 
+def test_an_empty_queue_is_never_the_stream_session_s(fw):
+    """stream_queue: a queue with no song is no session's."""
+    deques = Deques(fw)
+    s = fw.var('addon__sm', Sm)
+    s.dir, s.m3u = b'/mnt/mmc/Stream', 0
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = deques.new()
+    assert fw.fn('addon__stream_queue', C.c_void_p)() is None
+
+
 class Stream:
     """Stream mode end to end: card apps whose .play names a folder (or playlist) they fill; stock's listing of a
     folder (toolsLoadDirectory); Now Playing loading into stock's queue what play_folder hands it, which
@@ -1497,6 +1558,14 @@ def test_a_stream_session_plays_its_folder_as_it_fills(fw, mcl, songs):
     mcl.pos = 1
     s.step()
     assert s.playing() == later[0] + b'\n'
+    last = SESSION + b'/04 - Four [4].flac'
+    s.land(last)  # a later download: after the rest, once
+    s.step()
+    assert s.queued() == [first, *later, last]
+    renames = len(s.world.of('rename'))
+    mcl.pos = 4  # past the queue's last row: nothing more to tell
+    s.step()
+    assert len(s.world.of('rename')) == renames and s.playing() == later[0] + b'\n' and s.queued() == [first, *later, last]
 
 
 def test_downloads_in_progress_and_hidden_files_list_nothing(fw, mcl, songs):
@@ -1514,7 +1583,7 @@ PLAY_READ = 192 - 2  # stream_poll's raw[192] less state_read's leading newline 
 
 @pytest.mark.parametrize('raw', [
     b'1 /tmp/s1\n', b'1 /mnt/mmc/Music\n', b'1 /mnt/mmc/.foo/../Music\n', b'1 /mnt/mmcx/.foo\n', b'1' + SESSION + b'\n',
-    b'1 /tmp/queue.m3u\n',
+    b'1 /tmp/queue.m3u\n', b'1 /mnt/mmcx/queue.m3u\n',  # a playlist off the card, and one beside it
     b'1 /mnt/mmc/.foo/' + b'a' * 160 + b'\n',  # longer than the session's folder can hold
     b'1 /mnt/mmc/.foo/' + b'b' * 180 + b'\n',  # longer than its read of .play, and than the folder
     # the read ends exactly where the session's folder name does: whole in sm.dir, but .play names s12
@@ -1586,15 +1655,43 @@ def test_a_scan_starting_before_the_first_song_plays_puts_it_off(fw, mcl, songs,
     assert len(s.loads) == 1
 
 
-def test_songs_landing_during_a_scan_join_after_it(fw, mcl, songs):
-    s = started(fw, mcl, songs)
+@pytest.mark.parametrize('kind', ['folder', 'playlist'])
+def test_songs_landing_during_a_scan_join_after_it(fw, mcl, songs, kind):
+    """No folder is listed while the scan's window is up, for a folder session or a playlist's."""
+    if kind == 'folder':
+        s, later = started(fw, mcl, songs), SESSION + b'/02.flac'
+    else:
+        s, later = playlist(fw, mcl, songs, A, B), B
+        s.land(A)
+        s.play(b'1 ' + PLAYLIST + b'\n')
+        s.step()
+        s.step()
+    listed = len(fw.calls('toolsLoadDirectory'))
     s.windows.add(b'updatemusic_dialog')
-    s.land(SESSION + b'/02.flac')
+    s.land(later)
     s.step()
-    assert len(s.queued()) == 1
+    assert len(s.queued()) == 1 and len(fw.calls('toolsLoadDirectory')) == listed
     s.windows.clear()
     s.step()
-    assert s.queued()[1:] == [SESSION + b'/02.flac']
+    assert s.queued()[1:] == [later]
+
+
+@pytest.mark.parametrize('kind', ['folder', 'playlist'])
+def test_every_list_a_session_makes_is_destroyed(fw, mcl, songs, kind):
+    """Stock's queue copies what it is handed: a folder's listing and the songs to play or add are destroyed in the
+    pass that made them, the start's too."""
+    s = playlist(fw, mcl, songs, A, B) if kind == 'playlist' else Stream(fw, mcl, songs)
+    first, second = (A, B) if kind == 'playlist' else (SESSION + b'/01.flac', SESSION + b'/02.flac')
+    s.land(first)
+    s.play(b'1 ' + (PLAYLIST if kind == 'playlist' else SESSION) + b'\n')
+    lists = len(s.deques.lists)
+    s.step()
+    s.step()
+    assert s.queued() == [first] and len(s.deques.lists) == lists
+    s.land(second)
+    s.step()
+    s.step()
+    assert s.queued() == [first, second] and len(s.deques.lists) == lists
 
 
 def test_another_apps_play_file_left_in_tmp_never_takes_the_queue_back(fw, mcl, songs):
@@ -1610,6 +1707,7 @@ def test_another_apps_play_file_left_in_tmp_never_takes_the_queue_back(fw, mcl, 
     s.step()
     s.step()
     assert s.queued() == [two, b'/mnt/mmc/.bar/s/02.flac'] and len(s.loads) == 2
+    assert s.playing(b'bar') == two + b'\n' and s.playing(b'foo') == one + b'\n'  # each told its own session's song alone
     s.play(b'2 /mnt/mmc/.foo/s\n', b'foo')  # a new session of its own does
     s.step()
     assert s.queued() == [one, b'/mnt/mmc/.foo/s/02.flac'] and len(s.loads) == 3
@@ -1658,6 +1756,7 @@ A, B, C3 = b'/mnt/mmc/.foo/A/1.flac', b'/mnt/mmc/.foo/B/2.flac', b'/mnt/mmc/.foo
 
 def test_a_playlist_session_queues_its_songs_in_its_order_as_they_land(fw, mcl, songs):
     s = playlist(fw, mcl, songs, A, B, C3)
+    s.loaded.value = 5  # queues the user played before the app asked: the session counts from its own asking
     s.land(A)
     s.play(b'1 ' + PLAYLIST + b'\n')
     s.step()
@@ -1688,6 +1787,34 @@ def test_a_playlist_rewritten_past_its_entries_so_far_adds_the_new_ones(fw, mcl,
     s.world.mtime[PLAYLIST] = 2
     s.step()
     assert s.queued() == [A, B]
+
+
+def test_a_second_playlist_session_starts_at_its_own_first_entry(fw, mcl, songs):
+    s = playlist(fw, mcl, songs, A, B)
+    s.land(A, B, C3)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    assert s.queued() == [A, B]
+    other = b'/mnt/mmc/.foo/other.m3u'
+    s.world.files[other] = C3 + b'\n' + A + b'\n'
+    s.play(b'2 ' + other + b'\n')
+    s.step()
+    s.step()
+    assert s.queued() == [C3, A]  # none of the first one's count of entries passed over
+    assert s.playing() == C3 + b'\n'
+
+
+@pytest.mark.parametrize('size, plays', [(511, 1), (512, 0)])
+def test_the_longest_path_a_playlist_can_name_is_told_whole(fw, mcl, songs, size, plays):
+    """An entry of 512 bytes or more is passed over as too long to be a path here; one of 511 plays, and is told whole."""
+    folder = b'/mnt/mmc/.foo/' + b'd' * 200 + b'/' + b'e' * 200
+    first = folder + b'/' + b'a' * (size - len(folder) - 6) + b'.flac'
+    s = playlist(fw, mcl, songs, first)
+    s.land(first)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    s.step()
+    assert len(first) == size and s.queued() == [first] * plays and s.playing() == (first + b'\n' if plays else None)
 
 
 def test_a_long_playlist_lists_a_batch_of_folders_a_pass(fw, mcl, songs):
@@ -1801,9 +1928,15 @@ def test_the_furthest_timer_allowed_and_one_past_it(fw):
     assert sl(fw).at == 0 and sl(fw).owner == 0 and (b'/tmp/q2-foo.sleep',) in s.world.of('unlink')
 
 
-@pytest.mark.parametrize('raw', [b'until ', b'until x', b'until 12x', b'until 1 2', b'until 123456789012', b'whatever', b'untilx 5'])
-def test_a_request_this_app_cant_mean_is_dropped(fw, raw):
-    s = Sleep(fw)
+@pytest.mark.parametrize('raw', [b'until ', b'until x', b'until 12x', b'until 1 2', b'until 123456789012', b'whatever', b'untilx 5',
+                                 b'xxxxx 1000600', b'until 18446744073710552216'])
+@pytest.mark.parametrize('now', [1000000, 30])
+def test_a_request_this_app_cant_mean_is_dropped(fw, raw, now):
+    """With the clock at 1000000, 1000600 is ten minutes on, a time until would take: behind another word of its
+    length it is none. The last is that time and 2^64: twenty digits, past the eleven a time may have, so it is no
+    time, not that time wrapped. With the clock unset, thirty seconds past 1970, a time of 0 would be half a minute
+    late, which still pauses: "until" with no time is none there too."""
+    s = Sleep(fw, now=now)
     s.read(raw)
     assert sl(fw).at == 0 and sl(fw).owner == 0 and s.paused() == 0
     assert s.world.of('unlink') == [(b'/tmp/q2-foo.sleep',)]
@@ -1814,6 +1947,8 @@ def test_a_time_a_minute_back_pauses_only_just_past(fw, ago, paused):
     s = Sleep(fw)
     s.read(b'until %d' % (s.world.now - ago))
     assert s.paused() == paused and sl(fw).owner == 0
+    check(fw)  # the pass after: done with, not paused again
+    assert s.paused() == paused
 
 
 def test_the_same_file_read_again_changes_nothing(fw):
@@ -1928,6 +2063,8 @@ def test_end_takes_the_next_track_from_its_last_two_seconds_as_its_end(fw, mcl, 
     s, t = Sleep(fw), Track(fw, mcl)
     s.read(b'end')
     t.at(last)
+    t.at(last)  # a further pass in the same track, in its last seconds or not: nothing yet
+    assert s.paused() == 0
     t.at(0, pos=4)  # not counted as ended by itself: picked, or the next one's start seen first
     assert s.paused() == paused and sl(fw).end == 1 - paused
 
@@ -1963,10 +2100,19 @@ def test_end_pauses_a_track_starting_over_under_repeat_one(fw, mcl):
     assert s.paused() == 1
 
 
-def test_end_with_no_length_known_takes_any_move_on(fw, mcl):
+def test_end_asked_and_another_track_picked_before_any_pass_waits_for_that_one(fw, mcl):
+    """The track playing when "end" was asked was never seen at any place: a pick straight after is no end of it."""
     s, t = Sleep(fw), Track(fw, mcl, total=0)
     s.read(b'end')
-    t.at(30)
+    t.at(0, pos=4)
+    assert s.paused() == 0 and sl(fw).end == 1 and sl(fw).pos == 4
+
+
+@pytest.mark.parametrize('seen', [30, 0])  # the track seen well in, or only at its very start
+def test_end_with_no_length_known_takes_any_move_on(fw, mcl, seen):
+    s, t = Sleep(fw), Track(fw, mcl, total=0)
+    s.read(b'end')
+    t.at(seen)
     t.at(0, pos=4)
     assert s.paused() == 1
 
@@ -1993,6 +2139,26 @@ def stopped(fw, *passes):
     return s
 
 
+def test_the_same_request_written_again_after_its_timer_ended_starts_a_new_one(fw, mcl):
+    """Done, the timer's file is removed and its read forgotten: the app's next "end", in the same words, is new."""
+    s, t = Sleep(fw), Track(fw, mcl)
+    s.read(b'end\n')
+    t.at(150)
+    t.ends()
+    assert s.paused() == 1 and sl(fw).end == 0
+    s.read(b'end\n')
+    assert sl(fw).end == 1 and sl(fw).owner == 1
+
+
+def test_a_cancelled_timer_leaves_no_end_to_wait_for(fw, mcl):
+    s, t = Sleep(fw), Track(fw, mcl)
+    s.read(b'end\n')
+    s.read(None)  # the app cancels it
+    t.at(150)
+    t.ends()
+    assert s.paused() == 0 and sl(fw).end == 0
+
+
 def test_playback_stopped_three_seconds_lets_end_go(fw, mcl):
     Track(fw, mcl)
     s = stopped(fw, (1001, 1), (4000, 1))
@@ -2005,6 +2171,21 @@ def test_playback_stopped_three_seconds_lets_end_go(fw, mcl):
 def test_a_moment_stopped_between_tracks_keeps_end(fw, mcl):
     Track(fw, mcl)
     stopped(fw, (1001, 1), (3001, 2), (3501, 1), (6000, 1))
+    assert sl(fw).end == 1
+
+
+def test_a_new_end_does_not_inherit_the_stopped_time_of_one_let_go(fw, mcl):
+    """An "end" let go after three seconds stopped leaves the time it was first seen stopped; one asked later, while
+    something plays, starts its own count at its first stopped pass. It guards a status flip within one pass."""
+    Track(fw, mcl)
+    s = stopped(fw, (1001, 1), (4001, 1))
+    assert sl(fw).end == 0
+    status = [2]
+    fw.mock('mclGetPlayStatus', lambda *_: status[0])
+    s.read(b'end\n')
+    assert sl(fw).end == 1
+    status[0], s.world.ms = 1, 9000  # a moment between tracks, long after the first one's stop
+    check(fw)
     assert sl(fw).end == 1
 
 
@@ -2421,6 +2602,57 @@ def test_game_force_close_uses_both_buttons_and_can_be_disabled(fw, off):
         assert g.key(KEY_UP, RETURN) == g.key(KEY_UP, CENTRE) == 1
 
 
+@pytest.mark.parametrize('view', [False, True])
+def test_a_hold_let_go_before_its_time_ends_nothing(fw, view):
+    """Return held GAME_HOLD_MS ends a game, Return and Centre GAME_CHORD_MS a gameview game: let go sooner, it
+    plays on."""
+    g = game_with_view(fw)[0] if view else CardGame(fw)
+    assert g.start() == 1
+    g.world.ms = 1001  # an odd ms: the press is stamped as it is (| 1), as held() does
+    g.key(KEY_DOWN, RETURN)
+    if view:
+        g.key(KEY_DOWN, CENTRE)
+    g.poll(600 if view else 300)
+    g.key(KEY_UP, CENTRE if view else RETURN)
+    g.poll(1000)
+    assert not g.kills()
+
+
+@pytest.mark.parametrize('view', [False, True])
+def test_a_hold_runs_through_its_repeats(fw, view):
+    """A held key repeats as more presses; none starts its hold again."""
+    g = game_with_view(fw)[0] if view else CardGame(fw)
+    assert g.start() == 1
+    g.world.ms = 1001  # an odd ms: the press is stamped as it is (| 1), as held() does
+    keys = (RETURN, CENTRE) if view else (RETURN,)
+    for key in keys:
+        g.key(KEY_DOWN, key)
+    for _ in range(11 if view else 6):
+        g.poll(100)
+        for key in keys:
+            g.key(KEY_DOWN, key)
+        assert not g.kills()
+    g.poll(100)
+    assert g.kills() == [(4242, 15)]
+
+
+def test_keys_pressed_on_now_playing_are_its_to_their_releases(fw):
+    """Every key pressed while Now Playing is over the game is Now Playing's until it is let go, the game in front
+    again or not. It pins addon_game_input's own answer: the input gates before it are not run here."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    sent = len(g.sent)
+    assert g.key(KEY_DOWN, RETURN) == g.key(KEY_UP, RETURN) == 0
+    assert g.key(KEY_DOWN, CENTRE) == g.key(KEY_DOWN, RETURN) == 0
+    current[0] = 1
+    g.poll()
+    assert fw.fn('addon_game_front', C.c_int)() == 1
+    assert g.key(KEY_UP, CENTRE) == g.key(KEY_UP, RETURN) == 0 and len(g.sent) == sent
+    assert g.key(KEY_DOWN, CENTRE) == g.key(KEY_UP, CENTRE) == 1 and len(g.sent) == sent + 2
+
+
 def test_a_gameview_game_keeps_returns_ghost_filter(fw):
     g, _ = game_with_view(fw)
     assert g.start() == 1
@@ -2432,6 +2664,18 @@ def test_a_gameview_game_keeps_returns_ghost_filter(fw):
     sent = len(g.sent)
     ringnav_key(fw, KEY_DOWN, RETURN)
     assert len(g.sent) == sent  # the hold's ghost, dropped as for any game
+
+
+@pytest.mark.parametrize('view', [True, False])  # the same app with gameview=1, and without
+def test_a_view_game_s_view_and_quit_files_go_at_its_end(fw, view):
+    """A gameview game's two files are removed as it ends; a game without gameview=1 has none of its own, and files of
+    those names are left."""
+    g = game_with_view(fw)[0] if view else CardGame(fw, switch=SWITCH)
+    assert g.start() == 1
+    g.world.files[VIEW], g.world.files[QUIT] = b'later', b''
+    g.exited = True
+    g.poll()
+    assert g.on() == 0 and (VIEW in g.world.files, QUIT in g.world.files) == (not view, not view)
 
 
 def test_a_centre_dropped_on_now_playing_stays_dropped_after_the_hand_back(fw):
@@ -2475,6 +2719,35 @@ def test_a_return_held_on_now_playing_as_the_game_ends_is_not_the_next_games(fw)
     assert g.start() == 1 and g.key(KEY_DOWN, RETURN) == 1
 
 
+@pytest.mark.parametrize('asked', [b'now', b'now\r\n'])  # a Windows line end allowed too
+def test_a_view_is_answered_through_its_tmp_file_and_stays_up_while_its_file_is_there(fw, asked):
+    """The answer is written whole to <file>.tmp beside the file and renamed over it, and the window manager repainted
+    over what the game drew. Now Playing then stays up while the file is there, and "now" written again under it opens
+    nothing more."""
+    g, current = game_with_view(fw)
+    fw.mock('window_manager', lambda *_: 0x9000)
+    assert g.start() == 1
+    g.world.files[VIEW] = asked
+    g.poll(500)
+    assert g.world.files[VIEW] == b'open' and current[0] == 2 and [old for old, new in g.world.of('rename') if new == VIEW] == [VIEW + b'.tmp']
+    assert [a[0] for _, a in fw.calls('widget_invalidate_force')] == [0x9000]
+    g.poll(500)
+    g.poll(500)
+    assert fw.fn('addon_game_front', C.c_int)() == 0 and len(g.switched) == 1
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    assert len(g.switched) == 1 and g.world.files[VIEW] == b'now'
+
+
+def test_a_view_answer_that_can_t_be_written_opens_nothing(fw):
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.fail_write = lambda name: name == VIEW + b'.tmp'
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    assert fw.fn('addon_game_front', C.c_int)() == 1 and g.switched == [] and current[0] == 1
+
+
 def switched(fw, playing=2):
     """An audio=2 game running over local music that plays (2), is paused (3) or stopped (1)."""
     g = CardGame(fw, switch=SWITCH)
@@ -2509,6 +2782,16 @@ def test_a_game_takes_the_sound_and_gives_it_back_the_music_where_it_was(fw, pla
     assert gm.audio == 0 and SOUND not in g.world.files
     assert [a[:1] for _, a in fw.calls('player_save_start')] == resumed
     assert g.key(KEY_DOWN, O['KEY_PLAY']) == 0
+
+
+def test_a_switching_game_that_never_took_the_sound_leaves_paused_music_paused_at_its_end(fw):
+    """Only a game that has the sound gives it back (sound_back): music paused under one that never took it stays
+    paused, not stopped."""
+    g, gm = switched(fw, 3)
+    assert gm.audio == 0
+    g.status, g.exited = 0, True
+    g.poll()
+    assert not fw.calls('player_stop') and not fw.calls('player_save_start') and not fw.calls('mclSetSavePlayStatus')
 
 
 def test_a_game_that_ends_with_the_sound_gives_it_back(fw):
@@ -2664,6 +2947,7 @@ def test_the_sound_s_request(fw, text, takes):
     assert gm.audio == takes and len(fw.calls('player_save_stop')) == takes
     assert (SOUND in g.world.files) == (text != b'music\n')
     assert chowned() == [SOUND] * takes  # the answer: the game's to replace
+    assert [old for old, new in g.world.of('rename') if new == SOUND] == [SOUND + b'.tmp'] * takes  # written whole beside it, then put in place
 
 
 @pytest.mark.parametrize('manifest', [b'name=Snake\ngame=1\n', b'name=Snake\ngame=1\naudio=1\n', b'name=Snake\ngame=1\naudio=3\n'])
@@ -2797,13 +3081,23 @@ def test_a_game_with_the_sound_sets_the_volume_as_the_wheel_does(fw, text):
 
 
 @pytest.mark.parametrize('most, asked, level', [(60, b'80', 60), (60, b'60', 60), (60, b'59', 59), (100, b'150', 100), (100, b'100', 100),
-                                                (100, b'999999', 100), (100, b'0', 0), (0, b'5', 0), (120, b'110', 100)])
+                                                (100, b'999999', 100), (100, b'0', 0), (0, b'5', 0), (120, b'110', 100),
+                                                (120, b'101', 100)])
 def test_a_level_is_never_over_100_nor_the_maximum_volume(fw, most, asked, level):
     g = loud(fw, most=most)
     g.world.files[VOLUME] = asked
     g.poll()
     assert fw.var('g_volume', C.c_ubyte).value == level and g.sent == [(SNAKE_SOCK, b'v %d' % level)]
     assert volumes(fw) == ([(level, 1)], [(level, b'PLAYSET', b'VOLUME')])
+
+
+@pytest.mark.parametrize('left, kept', [(1, 0), (-1, -1)])  # -1: the DAC was off at the start; dac_take powered it on and left the flag, as radio_poll does
+def test_a_game_with_the_sound_clears_a_dac_off_countdown_and_leaves_a_flag_of_minus_one_alone(fw, left, kept):
+    g = loud(fw)
+    dac = fw.var('fw_ctx_g_dacoff_time', C.c_int)
+    dac.value = left
+    g.poll()
+    assert dac.value == kept
 
 
 @pytest.mark.parametrize('text', [b'', b'\n', b'41x', b'x41', b'-1', b'+41', b' 41', b'4 1', b'4\n1', b'??', b'? 41', b'v 41', b'41.5', b'1234567'])
@@ -2815,6 +3109,19 @@ def test_a_volume_request_that_means_nothing_is_ignored(fw, text):
     g.poll(500)
     ignored = text != b'1234567'  # its first six digits: a number over the limit, clamped
     assert (g.sent == []) == ignored and (volumes(fw) == ([], [])) == ignored and g.world.files[VOLUME] == text
+
+
+@pytest.mark.parametrize('text', [b'', b'\n'])
+def test_a_volume_file_emptied_after_a_level_sets_nothing(fw, text):
+    """Not the request already acted on, and no number: the level stays where the request put it."""
+    g = loud(fw)
+    g.world.files[VOLUME] = b'41'
+    g.poll()
+    g.world.files[VOLUME] = text
+    g.poll()
+    g.poll(500)
+    assert fw.var('g_volume', C.c_ubyte).value == 41 and volumes(fw) == ([(41, 1)], [(41, b'PLAYSET', b'VOLUME')])
+    assert g.sent == [(SNAKE_SOCK, b'v 41')]
 
 
 def test_the_same_volume_request_is_acted_on_once(fw):
@@ -2961,10 +3268,11 @@ def test_the_shortcut_finds_a_game_whose_row_is_elsewhere(fw):
     assert opened(b'snake') == 0 and g.on() == g.PID
 
 
-@pytest.mark.parametrize('manifest, drops', [(b'name=Snake\ngame=1\n', True), (b'name=Snake\ngame=1\nroot=1\n', False)])
-def test_a_games_child_drops_root_after_closing_demos_files_unless_root_1(fw, manifest, drops):
+@pytest.mark.parametrize('manifest, owner, drops', [(b'name=Snake\ngame=1\n', APP_UID, True), (b'name=Snake\ngame=1\nroot=1\n', APP_UID, False),
+                                                    (b'name=Snake\ngame=1\n', 0, False)])  # the card not mounted for the apps' uid: root, as an app's run
+def test_a_games_child_drops_root_after_closing_demos_files_unless_root_1(fw, manifest, owner, drops):
     g = CardGame(fw, snake=manifest)
-    g.world.owner[b'/mnt/mmc'] = APP_UID
+    g.world.owner[b'/mnt/mmc'] = owner
     g.world.dirs[b'/dev/snd'] = [b'.', b'..', *SND]
     fw.mock('fw_fork', lambda *_: 0)
     made = syscalls(fw)
@@ -3015,15 +3323,17 @@ def test_a_game_off_the_card_says_so(fw):
     assert g.start() == 0 and g.toasts == [b"It isn't on the card"] and not fw.calls('fw_fork')
 
 
-def test_a_game_the_app_store_is_replacing_waits_for_it(fw):
+@pytest.mark.parametrize('repo, waits', [(b'me/snake', 1), (b'me/other', 0)])  # the App Store's job is this game, or another app
+def test_a_game_the_app_store_is_replacing_waits_for_it(fw, repo, waits):
     g = CardGame(fw)
     table = C.addressof(C.c_char.in_dll(fw.lib, 'shelf_apps'))
-    fw.var('shelf_n', C.c_int).value = fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(b'me/snake', table, 1)
+    fw.var('shelf_n', C.c_int).value = fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(repo, table, 1)
     sh = fw.var('netupdate__sh', Sh)
-    sh.running, sh.job, sh.app = 1, JOB_INSTALL, 0  # installing app 0, snake
-    assert g.start() == 0 and g.toasts == [b'Wait until the App Store finishes'] and not fw.calls('fw_fork')
-    sh.running = 0
-    assert g.start() == 1
+    sh.running, sh.job, sh.app = 1, JOB_INSTALL, 0  # installing app 0
+    assert g.start() == 1 - waits and g.toasts == [b'Wait until the App Store finishes'] * waits and len(fw.calls('fw_fork')) == 1 - waits
+    if waits:
+        sh.running = 0
+        assert g.start() == 1
 
 
 def test_a_fork_that_fails_runs_nothing(fw):
@@ -3086,12 +3396,40 @@ def held(g):
     return g.world.ms
 
 
-def test_return_held_ends_the_game_and_its_long_press_and_release_are_dropped(fw):
+@pytest.mark.parametrize('quit_file', [False, True])  # a quit file is a gameview game's say over the hold: no say of this game's
+def test_return_held_ends_the_game_and_its_long_press_and_release_are_dropped(fw, quit_file):
     g = CardGame(fw)
+    if quit_file:
+        g.world.files[b'/tmp/q2-snake.quit'] = b''
     held(g)
     assert g.key(KEY_LONG, RETURN) == 1 and g.key(KEY_UP, RETURN) == 1
     assert g.sent == [(SNAKE_SOCK, b'k d 170')] * 2  # neither sent: the game was told to end
     assert g.key(KEY_DOWN, RETURN) == 1 and g.sent[-1] == (SNAKE_SOCK, b'k d 170')  # still running: the next is its
+
+
+@pytest.mark.parametrize('x', [RETURN, O['KEY_PLAY'], O['KEY_BACK_BTN'], O['KEY_FWD_BTN']])
+def test_a_touch_whose_x_is_a_key_s_code_is_still_a_touch(fw, x):
+    """A touch's x sits where a key's code does (EVENT_KEY is EVENT_X). With Return eaten (held to end the game, the
+    game still there) a finger at x 170 is the game's all the same, and so is one at Play's or a side button's code."""
+    g = CardGame(fw)
+    held(g)
+    n = len(g.sent)
+    assert g.touch(0xff, x, 0) == 1 and g.touch(0x103, x, 0) == 1
+    assert g.sent[n:] == [(SNAKE_SOCK, b't d 0 %d' % (319 - x)), (SNAKE_SOCK, b't u 0 %d' % (319 - x))]
+
+
+def test_an_eaten_return_s_release_frees_return_alone(fw):
+    """Centre's press, while Return is eaten and still down, goes to the game; its release, after the game has ended, is
+    eaten as any key down at its end is: Return's release between the two has not cleared it. Its own release is no
+    page's, and its next press stock's."""
+    g = CardGame(fw)
+    held(g)
+    n = len(g.sent)
+    assert g.key(KEY_DOWN, CENTRE) == 1 and g.sent[n:] == [(SNAKE_SOCK, b'k d %d' % CENTRE)]  # the game's: never eaten
+    assert g.key(KEY_UP, RETURN) == 1
+    g.exited = True
+    g.poll()
+    assert g.on() == 0 and g.key(KEY_UP, CENTRE) == 1 and g.key(KEY_DOWN, CENTRE) == 0 and g.key(KEY_DOWN, RETURN) == 0
 
 
 def test_the_held_returns_release_after_the_game_has_gone_stays_out_of_stocks_games(fw):
@@ -3109,6 +3447,19 @@ def test_a_game_still_there_three_seconds_after_its_term_is_killed(fw):
     assert g.kills() == [(4242, 15)] and g.world.ms == term + 2999
     g.poll(1)
     assert g.kills() == [(4242, 15), (4242, 9)]
+
+
+def test_a_game_started_after_one_told_to_end_is_not_killed_for_it(fw):
+    """A game's start clears the time of the last one's TERM: three seconds on from it, nothing is killed."""
+    g = CardGame(fw)
+    held(g)
+    g.exited = True
+    g.poll()
+    assert g.on() == 0
+    g.exited = False
+    assert g.start() == 1
+    g.poll(3000)
+    assert g.kills() == [(4242, 15)] and g.on() == g.PID
 
 
 def test_the_wheels_travel_reaches_the_game_once_a_pass(fw):
@@ -3133,21 +3484,62 @@ def test_a_game_left_idle_two_minutes_is_ended(fw):
     assert g.kills() == [(4242, 15)]
 
 
-SEEN_FILE = b'/tmp/q2-addon.seen'
-
-
-def test_an_apps_seen_file_touched_in_the_last_two_minutes_counts_as_input(fw):
+def test_the_wheel_s_travel_is_input_for_the_idle_count(fw):
+    """GAME_IDLE_MS, two minutes, counts from the last travel sent to the game, as from a key."""
     g = CardGame(fw)
     g.start()
-    g.world.files[SEEN_FILE] = b''
-    g.world.mtime[SEEN_FILE] = g.world.now - 30  # a controller another app reads, used 30 s ago
-    g.poll(120000)
-    assert g.kills() == []
-    g.world.now += 90  # the app stopped touching it: idle from the touch, 90 s after the look
-    g.poll(89999)
+    g.poll(119999)
+    fw.var('wheel_travel', C.c_int).value = 3
+    g.poll(1)
+    g.poll(119999)
     assert g.kills() == []
     g.poll(1)
     assert g.kills() == [(4242, 15)]
+
+
+@pytest.mark.parametrize('manifest, count, ended', [(b'name=Snake\ngame=1\naudio=1\n', 0, []), (b'name=Snake\ngame=1\n', 7, [(4242, 15)])])
+def test_a_game_with_the_sound_keeps_the_dac_on_and_its_idle_end_is_its_own(fw, manifest, count, ended):
+    """With the sound (audio=1) each pass sets a positive count to 0, so the DAC stays on, and two idle minutes end
+    nothing: that quit is the game's own. A game without the sound leaves the count, and is ended then."""
+    g = CardGame(fw, snake=manifest)
+    g.start()
+    dac = fw.var('fw_ctx_g_dacoff_time', C.c_int)
+    dac.value = 7  # stock's count, started
+    g.poll()
+    assert dac.value == count
+    g.poll(120000)
+    assert g.kills() == ended
+
+
+SEEN_FILE = b'/tmp/q2-addon.seen'
+
+
+@pytest.mark.parametrize('ago', [30, 119])  # used half a minute ago; a second under the two minutes
+def test_an_apps_seen_file_touched_in_the_last_two_minutes_counts_as_input(fw, ago):
+    g = CardGame(fw)
+    g.start()
+    g.world.files[SEEN_FILE] = b''
+    g.world.mtime[SEEN_FILE] = g.world.now - ago  # a controller another app reads
+    g.poll(120000)
+    assert g.kills() == []
+    g.world.now += 120 - ago  # the app stopped touching it: idle from the touch, two minutes after it
+    g.poll((120 - ago) * 1000 - 1)
+    assert g.kills() == []
+    g.poll(1)
+    assert g.kills() == [(4242, 15)]
+
+
+def test_the_seen_file_is_statted_with_the_q2_s_stat_version(fw):
+    """Every __xstat in patch/ passes 3; another value counts no touch."""
+    STAT_VER = 3
+    g = CardGame(fw)
+    stat = g.world.stat
+    fw.mock('fw___xstat', lambda version, path, info, *_: stat(version, path, info) if version == STAT_VER else -1)
+    g.start()
+    g.world.files[SEEN_FILE] = b''
+    g.world.mtime[SEEN_FILE] = g.world.now - 30
+    g.poll(120000)
+    assert g.kills() == []
 
 
 @pytest.mark.parametrize('ago', [120, 200, -5])  # as old as the idle time, older, ahead of the clock
@@ -3167,6 +3559,30 @@ def test_smart_awake_keeps_an_idle_game(fw):
     g.poll(120000)
     g.poll(120000)
     assert g.kills() == [] and g.on() == g.PID
+
+
+def test_a_game_s_input_socket_is_a_unix_datagram_one(fw):
+    AF_UNIX, SOCK_DGRAM = 1, 1  # MIPS numbering (asm/socket.h): SOCK_DGRAM is 2 on x86
+    g = CardGame(fw)
+    made = []
+    fw.mock('fw_socket', lambda domain, kind, protocol, *_: made.append((domain, kind, protocol)) or 9)
+    g.start()
+    assert made == [(AF_UNIX, SOCK_DGRAM, 0)]
+
+
+def test_the_seen_file_is_statted_once_each_idle_time(fw):
+    """One __xstat of the seen file each GAME_IDLE_MS: kept awake, it is statted again a whole idle time on."""
+    Config(fw, KEEPLIT=b'1')
+    g = CardGame(fw)
+    g.start()
+    looks = lambda: sum(C.string_at(a[1]) == SEEN_FILE for _, a in fw.calls('fw___xstat'))
+    g.poll(120000)
+    assert looks() == 1
+    g.poll(16)
+    g.poll(16)
+    assert looks() == 1
+    g.poll(120000)
+    assert looks() == 2 and g.kills() == []
 
 
 @pytest.mark.parametrize('status,toast', [(0, []), (127 << 8, [b"It couldn't start"]), (9, [])])
@@ -7310,12 +7726,12 @@ class Now:
         sm(self.fw).seq = seq
         self.fw.fn('addon__now_start', None, C.POINTER(App))(C.pointer(ap(self.fw).a[slot]))
 
-    def step(self, sec=None, status=None, pos=None):
-        """A UI pass ADDON_POLL_MS on."""
+    def step(self, sec=None, status=None, pos=None, ms=500):
+        """A UI pass ms on: ADDON_POLL_MS unless said."""
         self.sec = self.sec if sec is None else sec
         self.status = self.status if status is None else status
         self.mcl.pos = self.mcl.pos if pos is None else pos
-        self.world.ms += 500
+        self.world.ms += ms
         self.fw.fn('addon_poll', None)()
 
     def now(self, app=b'foo'):
@@ -7340,11 +7756,16 @@ def test_a_url_queue_tells_its_app_which_song_plays_and_how_far_in(fw, mcl):
     assert len(n.writes()) == 3  # nothing changed: nothing written
     n.step(sec=40)
     assert n.now() == b'4\t1\tpaused\t40\t200\n'  # a seek while paused, at once
+    n.step(sec=42)
+    assert n.now() == b'4\t1\tpaused\t42\t200\n'  # under NOW_STEP_S on too, while paused
     n.step(status=PLAYING, sec=41)
     n.step(sec=20)
     assert n.now() == b'4\t1\tplaying\t20\t200\n'  # a seek back, at once
     n.step(sec=0, pos=2)
     assert n.now() == b'4\t2\tplaying\t0\t200\n'  # the next song, at once
+    n.total = 230
+    n.step()
+    assert n.now() == b'4\t2\tplaying\t0\t230\n'  # its length changed, at once
     assert n.now(b'bar') is None
 
 
@@ -7409,6 +7830,25 @@ def test_a_queue_that_didnt_ask_tells_nothing(fw, mcl):
     assert n.writes() == []
 
 
+def test_no_song_is_told_before_its_queue_starts(fw, mcl):
+    n = Now(fw, mcl)
+    for sec in (0, 10, 20):
+        n.step(sec=sec, pos=1)
+    assert n.writes() == []
+
+
+def test_a_change_between_two_looks_is_told_at_the_next(fw, mcl):
+    """now_poll looks every ADDON_POLL_MS, not every UI pass."""
+    n = Now(fw, mcl)
+    n.start()
+    n.step(sec=10, pos=1)
+    n.step(status=PAUSED, ms=100)
+    n.step(ms=399)
+    assert n.now() == b'4\t1\tplaying\t10\t200\n'
+    n.step(ms=1)
+    assert n.now() == b'4\t1\tpaused\t10\t200\n'
+
+
 def test_another_apps_url_queue_stops_the_one_before(fw, mcl):
     n = Now(fw, mcl, rows=('app:7:0', 'app:8:0'))
     n.start()
@@ -7453,13 +7893,21 @@ def test_a_restart_tells_a_stop_for_every_song_left_playing(fw):
              b'/tmp/q2-baz.now': b'3\t1\tstopped\t8\t90\n', b'/tmp/q2-foo.playing': b'4\t2\tplaying\t77\t200\n',
              b'/tmp/q2-Bad!.now': b'4\t2\tplaying\t77\t200\n', b'/tmp/q2-odd.now': b'playing\t1\tplaying\t1\t1\n',
              b'/tmp/q2-.now': b'1\t1\tplaying\t1\t1\n'}
+    playing = b'4\t2\tplaying\t77\t200\n'
+    edges = [b'/tmp/q2-a.now', b'/tmp/q2-' + b'i' * 15 + b'.now']  # an id's one byte, and its fifteen
+    # left: another prefix or ending, an id with a bad last byte or a sixteenth, and a file with no tab or one
+    files.update({**dict.fromkeys(edges, playing), b'/tmp/xx-foo.now': playing, b'/tmp/q2-abc.nox': playing, b'/tmp/q2-ok!.now': playing,
+                  b'/tmp/q2-' + b'i' * 16 + b'.now': playing, b'/tmp/q2-nt.now': b'playing', b'/tmp/q2-ot.now': b'4\tplaying'})
+    told = (b'/tmp/q2-foo.now', b'/tmp/q2-bar.now', b'/tmp/q2-odd.now', *edges)
     world = World(fw, dict(files), {b'/tmp': [p[5:] for p in files]})
     fw.fn('addon_poll', None)()
     assert world.files[b'/tmp/q2-foo.now'] == b'4\t2\tstopped\t77\t200\n'
     assert world.files[b'/tmp/q2-bar.now'] == b'x9\t0\tstopped\t5\t0\n'
     assert world.files[b'/tmp/q2-odd.now'] == b'playing\t1\tstopped\t1\t1\n'  # the third field is the state
-    assert {p: world.files[p] for p in files if p not in (b'/tmp/q2-foo.now', b'/tmp/q2-bar.now', b'/tmp/q2-odd.now')} == \
-        {p: files[p] for p in files if p not in (b'/tmp/q2-foo.now', b'/tmp/q2-bar.now', b'/tmp/q2-odd.now')}
+    assert [world.files[p] for p in edges] == [b'4\t2\tstopped\t77\t200\n'] * 2
+    assert {p: world.files[p] for p in files if p not in told} == {p: files[p] for p in files if p not in told}
+    # each written whole through the one temporary file in /tmp, and the folder closed
+    assert [a for a, _ in world.of('rename')] == [b'/tmp/q2-now.tmp'] * len(told) and len(fw.calls('fw_closedir')) == 1
     renames = len(world.of('rename'))
     world.files[b'/tmp/q2-foo.now'] = b'5\t0\tplaying\t1\t200\n'  # this demo's own, from now on
     world.ms += 500
@@ -7487,6 +7935,19 @@ def test_a_url_queue_started_is_told_under_its_play_seq(fw, play, seq):
     fw.fn('addon__stream_poll', None, C.POINTER(App))(C.pointer(ap(fw).a[0]))
     free_stubbed(lambda: fw.fn('addon__urls_start', C.c_int, C.c_void_p)(None))
     assert nw.owner == 0
+
+
+def test_a_shorter_seq_replaces_a_longer_one_whole(fw):
+    world = World(fw, {b'/tmp/q2-a.play': b'4242 /tmp/q2-a.urls\n', b'/tmp/q2-a.urls': b'#Q2URLS/1\tnow=1\nhttps://x/a.flac\tA\n'}, now=500)
+    fw.mock('timer_add', lambda *_: 5)
+    Deques(fw)
+    ap(fw).a[0].id, ap(fw).n = b'a', 1
+    poll = fw.fn('addon__stream_poll', None, C.POINTER(App))
+    poll(C.pointer(ap(fw).a[0]))
+    assert sm(fw).seq == b'4242'
+    world.files[b'/tmp/q2-a.play'] = b'7 /tmp/q2-a.urls\n'
+    poll(C.pointer(ap(fw).a[0]))
+    assert sm(fw).seq == b'7'  # none of the last one's bytes after it
 
 
 @pytest.mark.parametrize('audio, timers', [(1, 0), (0, 1)])

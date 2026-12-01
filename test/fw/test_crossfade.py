@@ -9,7 +9,7 @@ import pytest
 from conftest import O, Deques, libc
 from test_misc import xf  # test_misc.py keeps the mirror
 
-XFADE, PRESS, MUTE, SWAP = '/tmp/q2xfade', '/tmp/q2press', '/tmp/q2mute', '/tmp/q2swap'
+XFADE, PRESS, MUTE, SWAP, MONO = '/tmp/q2xfade', '/tmp/q2press', '/tmp/q2mute', '/tmp/q2swap', '/tmp/q2mono'
 XF_STOPS = 16  # peq.h: the fade's ms in the low bits, the count of stops above, as the filter reads them
 LOCAL, LIBRARY, DLNA, ONLINE = 1, 0xf001, 2, 0xf1
 PAGE, BELOW, WM = 0x7000, 0x6000, 0x9000
@@ -37,9 +37,10 @@ class Config:
 
 class Shared:
     """The ints in tmpfs demo shares with hciplayer: made under `.tmp`, written whole, mapped and renamed
-    into place. files: each renamed path's mapped cell, which reads as the file's zero until written."""
+    into place. files: each renamed path's mapped cell, which reads as the file's zero until written; renamed:
+    each rename's (old, new)."""
     def __init__(self, fw):
-        self.made, self.files, self.full = {}, {}, False
+        self.made, self.files, self.full, self.renamed = {}, {}, False, []
         fw.mock('fw_open', self.open)
         fw.mock('fw_write', lambda fd, data, n, *_: -1 if self.full else n)
         fw.mock('fw_mmap', lambda at, n, prot, flags, fd, *_: C.addressof(self.made[fd][1]))
@@ -52,7 +53,12 @@ class Shared:
 
     def rename(self, old, new, *_):
         old, new = C.string_at(old).decode(), C.string_at(new).decode()
+        self.renamed.append((old, new))
         self.files[new] = [cell for path, cell in self.made.values() if path == old][-1]
+
+    def apart(self, path):
+        """path was renamed onto from another name in its own folder, so a reader never maps it cut short."""
+        return any(n == path and o != n and o.rpartition('/')[0] == n.rpartition('/')[0] for o, n in self.renamed)
 
     def __getitem__(self, path):
         """The word as its reader sees it: no file reads as 0."""
@@ -139,7 +145,7 @@ def test_nothing_playing_on_reads_no_setting_and_makes_no_file(fade):
 def test_another_albums_next_fades_by_the_saved_seconds_in_ms(fade):
     fade.load('A', 'A', 'B')
     assert fade.fade(0) == 0 and not fade.shared.made  # an album stays gapless, and no file is made for it
-    assert fade.fade(1) == 7000 and XFADE in fade.shared.files
+    assert fade.fade(1) == 7000 and fade.shared.apart(XFADE)
     assert fade.fade(0) == 0  # written back to none, the file kept
 
 
@@ -327,6 +333,59 @@ def test_under_two_in_the_pool_the_draw_is_unknown_and_still_fades(fw, fade):
     assert fade.fade() == 7000 and fw.fn('playback_peek', C.c_int, C.c_uint)(0) == -1
 
 
+INI = b'/mnt/data/config.ini'
+
+
+class Ini:
+    """config.ini by file, section and key: a value is found only where it was saved, and a write says where it goes
+    (written: value, section, key). Config above answers by key alone."""
+    def __init__(self, fw, values):
+        self.values, self.written = {k: str(v).encode() for k, v in values.items()}, []
+        fw.mock('toolsReadConfig', self.read)
+        fw.mock('write_int_config', lambda v, section, key, *_: self.written.append((C.c_int(v).value, C.string_at(section), C.string_at(key))))
+
+    def read(self, path, section, key, out, default, *_):
+        v = self.values.get((C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(default))
+        C.memmove(out, v + b'\0', len(v) + 1)
+
+
+def q2pod(**values):
+    return {(INI, b'Q2POD', k.encode()): v for k, v in values.items()}
+
+
+def test_crossfade_and_its_length_are_read_from_q2pod(fw, mcl, low):
+    fade = Fade(fw, mcl, low, {})
+    Ini(fw, q2pod(XFADE=1, XFADESEC=7))
+    fade.load('A', 'B')
+    assert fade.fade(0) == 7000
+
+
+@pytest.mark.parametrize('section, minutes', [(b'Q2POD', 45), (b'PLAYSET', 30)])
+def test_resume_s_minutes_are_read_from_q2pod(fw, section, minutes):
+    """45 saved under Q2POD is 45; saved under another section it is not found, and Resume has its half hour."""
+    Ini(fw, {(INI, section, b'RESUMEMIN'): 45})
+    assert fw.fn('resume_min', C.c_int)() == minutes
+
+
+@pytest.mark.parametrize('gapless, saved', [(1, []), (0, [(1, b'PLAYSET', b'GAPLESS')])])
+def test_boot_reads_and_saves_stock_s_gapless_under_playset(fw, gapless, saved):
+    """Stock's own key in stock's own section: one of that name under Q2POD, saying the opposite, is not it."""
+    ini = Ini(fw, {**q2pod(XFADE=1, GAPLESS=1 - gapless), (INI, b'PLAYSET', b'GAPLESS'): gapless})
+    loaded = []
+    fw.mock('config_playmode', lambda *_: loaded.append(list(ini.written)) or 0)
+    fw.fn('ringnav_bootmode', C.c_int, C.c_int, C.c_int)(0, 0)
+    assert loaded[0] == saved  # before stock loads it
+
+
+def test_the_page_saves_under_q2pod(fw):
+    page = opened(fw, 0, {'XFADE': 1, 'XFADESEC': 5})
+    ini = Ini(fw, {})
+    page.fire('img_add', CLICK)
+    page.fire('img_bootswitch', CLICK)
+    page.fire('page', DESTROY)
+    assert sorted(ini.written) == [(0, b'Q2POD', b'XFADE'), (6, b'Q2POD', b'XFADESEC')]
+
+
 # The settings rows: each names its label, so a change on the page shows on it.
 def digits(text):
     return ''.join(ch for ch in text if ch.isdigit())
@@ -338,9 +397,9 @@ def test_the_crossfade_row_shows_its_length_or_off(fw, values, shown):
     assert digits(Page(fw, values).row_text('xfade_row')) == shown
 
 
-@pytest.mark.parametrize('values, shown', [({}, '30'), ({'RESUMEMIN': '45'}, '45'), ({'RESUMEMIN': '0'}, '')])
+@pytest.mark.parametrize('values, shown', [({}, '30'), ({'RESUMEMIN': '45'}, '45'), ({'RESUMEMIN': '0'}, ''), ({'RESUMEMIN': '5'}, '30')])
 def test_the_resume_row_shows_its_minutes_or_off(fw, values, shown):
-    assert digits(Page(fw, values).row_text('resume_row')) == shown  # unset: the default half hour
+    assert digits(Page(fw, values).row_text('resume_row')) == shown  # unset, or not 0 and not 20-120 in fives: the default half hour
 
 
 def test_the_night_shift_row_shows_off_its_temperature_or_auto(fw):
@@ -362,8 +421,11 @@ def test_the_wheel_row_shows_its_sensitivity(fw):
 # The page: stock's Boot volume page, re-dressed.
 class Page:
     """Stock's Boot volume page as xfade_open finds it once navigator_to has it on top, and the settings rows
-    on the window manager. shows: the value stock's slider reads."""
+    on the window manager. shows: the value stock's slider reads. Laid out as stock's (test/q2emu.py bootvol):
+    view_navbar holds the title and img_bootswitch, view_bootvol the slider, +/- and label_vol, and is loaded
+    hidden and disabled."""
     NAMES = 'view_navbar img_bootswitch view_bootvol slider_bootvol img_dec img_add label_vol'.split()
+    NESTED = {'img_bootswitch', 'slider_bootvol', 'img_dec', 'img_add', 'label_vol'}  # in one of the two views
 
     def __init__(self, fw, values=None, name=b'bootvol_page', missing=(), opens=True):
         self.fw, self.config = fw, Config(fw, values)
@@ -371,6 +433,7 @@ class Page:
         self.widgets = {n: PAGE + 0x100 + 0x10 * i for i, n in enumerate(self.NAMES) if n not in missing}
         self.title = PAGE + 0x200
         self.rows, self.text, self.images, self.hidden, self.enabled, self.bound = {}, {}, {}, set(), set(), []
+        self.hidden.update(w for n, w in self.widgets.items() if n == 'view_bootvol')
         self.shows, self.moved = 0, []
         self.name = C.create_string_buffer(name)
         fw.mock('window_manager', lambda *_: WM)
@@ -378,8 +441,10 @@ class Page:
         fw.mock('navigator_to', lambda *_: self.opens and setattr(self, 'top', PAGE))
         fw.mock('widget_lookup', self.lookup)
         fw.mock('widget_get_child', lambda w, i, *_: self.title if w == self.widgets.get('view_navbar') and i == 0 else 0)
-        fw.mock('widget_get_prop_str', lambda w, key, default, *_: C.addressof(self.name) if w == PAGE else default)
-        fw.mock('widget_get_prop_int', lambda w, key, default, *_: self.shows if w == self.widgets.get('slider_bootvol') else default)
+        fw.mock('widget_get_prop_str', lambda w, key, default, *_:
+                C.addressof(self.name) if w == PAGE and C.string_at(key) == b'name' else default)
+        fw.mock('widget_get_prop_int', lambda w, key, default, *_:
+                self.shows if w == self.widgets.get('slider_bootvol') and C.string_at(key) == b'value' else default)
         fw.mock('widget_set_text_utf8', lambda w, t, *_: self.text.__setitem__(w, C.string_at(t).decode()))
         fw.mock('image_base_set_image', lambda w, image, *_: self.images.__setitem__(w, C.string_at(image).decode()))
         fw.mock('widget_set_visible', lambda w, visible, *_: (self.hidden.discard if visible else self.hidden.add)(w))
@@ -388,9 +453,13 @@ class Page:
         fw.mock('widget_set_name', lambda w, row, *_: self.rows.__setitem__(C.string_at(row).decode(), w))
         fw.mock('slider_set_value', lambda w, *_: self.moved.append(w))  # its value is a double, out of the mock's reach
 
-    def lookup(self, parent, name, *_):
+    def lookup(self, parent, name, deep, *_):
+        """AWTK's: a name among parent's children, or anywhere under it when deep. A row is in a window, never one
+        of the window manager's own children."""
         name = C.string_at(name).decode()
-        return self.widgets.get(name, 0) if parent == PAGE else self.rows.get(name, 0) if parent == WM else 0
+        if parent == PAGE:
+            return self.widgets.get(name, 0) if deep or name not in self.NESTED else 0
+        return self.rows.get(name, 0) if parent == WM and deep else 0
 
     def row_text(self, maker, label=0x7400):
         self.fw.fn(maker, None, C.c_void_p)(label)
@@ -436,14 +505,24 @@ def test_the_page_swaps_stock_boot_volumes_handlers_for_its_own(fw):
     assert is_page(PAGE) == 1 and is_page(BELOW) == 0 and is_page(0) == 0
 
 
-@pytest.mark.parametrize('mode, maker, switched', [(0, 'xfade_row', True), (1, 'wheel_row', False),
-                                                    (2, 'resume_row', False), (3, 'night_row', True)])
-def test_each_row_opens_the_page_under_its_own_name(fw, mode, maker, switched):
-    page = Page(fw, {})
-    row = page.row_text(maker)
-    assert page.open(mode) == 0
-    assert row.startswith(page.text[page.title])  # the row's name is the page's title
-    assert (page.widgets['img_bootswitch'] in page.hidden) == (not switched)
+# Each row's words and the page it opens, its title, value and switch, as docs/internals.md and the emulator's run of
+# these pages (test/scenarios/settings_rows.py) have them.
+ROWS = [(0, 'xfade_row', {'XFADE': 1, 'XFADESEC': 5}, 'Crossfade: 5 s', 'Crossfade', '5 s', 'switch_on'),
+        (0, 'xfade_row', {'XFADE': 0, 'XFADESEC': 5}, 'Crossfade: Off', 'Crossfade', 'Off', 'switch_off'),
+        (1, 'wheel_row', {}, 'Wheel Sensitivity: 50%', 'Wheel Sensitivity', '50%', None),
+        (2, 'resume_row', {}, 'Resume Songs: 30 min', 'Resume Songs', '30 min', None),
+        (2, 'resume_row', {'RESUMEMIN': '0'}, 'Resume Songs: Off', 'Resume Songs', 'Off', None),
+        (3, 'night_row', {'NIGHTSHIFT': 0}, 'Night Shift: Off', 'Night Shift', 'Off', 'switch_off'),
+        (3, 'night_row', {'NIGHTSHIFT': 1}, 'Night Shift: 3400K', 'Night Shift', '3400K', 'switch_on'),
+        (3, 'night_row', {'NIGHTSHIFT': 2}, 'Night Shift: Auto', 'Night Shift', 'Auto', 'switch_on')]
+
+
+@pytest.mark.parametrize('mode, maker, values, row, title, value, switch', ROWS)
+def test_each_row_opens_the_page_under_its_own_name(fw, mode, maker, values, row, title, value, switch):
+    page = Page(fw, values)
+    assert page.row_text(maker) == row
+    assert page.open(mode) == 0 and (page.text[page.title], page.label()) == (title, value)
+    assert (page.widgets['img_bootswitch'] in page.hidden) == (switch is None) and switch in (None, page.switch())
 
 
 @pytest.mark.parametrize('how', ['name', *Page.NAMES])
@@ -476,11 +555,11 @@ def test_plus_and_minus_play_each_step_and_the_close_saves_the_last(fw):
 
 def test_the_switch_turns_it_on_and_off_and_keeps_the_length(fw):
     page = opened(fw, 0, {'XFADE': 0, 'XFADESEC': 8})
-    off, off_switch = page.label(), page.switch()
+    assert (page.label(), page.switch()) == ('Off', 'switch_off')
     page.fire('img_bootswitch', CLICK)
-    assert xf(fw).on == 1 and '8' in page.label() and page.switch() != off_switch
+    assert xf(fw).on == 1 and (page.label(), page.switch()) == ('8 s', 'switch_on')
     page.fire('img_bootswitch', CLICK)
-    assert (page.label(), page.switch()) == (off, off_switch)
+    assert (page.label(), page.switch()) == ('Off', 'switch_off')
     page.fire('page', DESTROY)
     assert not page.config.written  # back where it began: nothing to save
 
@@ -592,6 +671,18 @@ def test_a_change_left_on_the_page_after_reset_settings_removed_config_ini_is_dr
     assert not page.config.written
 
 
+@pytest.mark.parametrize('key', ['MONO', 'SWAPLR'])
+def test_mono_or_swap_set_past_1_is_off(fw, key):
+    """config_value's count, 2: a switch is 0 or 1, any other value its default."""
+    Config(fw, {key: 2})
+    assert fw.fn('opt_on', C.c_int, C.c_int)(key == 'SWAPLR') == 0
+
+
+def test_crossfade_set_past_1_is_off(fw):
+    opened(fw, 0, {'XFADE': 2, 'XFADESEC': 5})
+    assert xf(fw).on == 0
+
+
 def test_with_no_page_open_an_end_writes_nothing_of_it(fw):
     page = opened(fw, 0, {'XFADE': 1, 'XFADESEC': 5})
     page.key(NEXT)
@@ -615,16 +706,20 @@ def test_the_slider_moves_only_to_a_new_value_and_its_own_move_is_no_release(fw)
     assert len(page.moved) == 1 and xf(fw).seconds == 6 and not page.config.written
 
 
-def test_the_rows_follow_the_page(fw):
-    page = Page(fw, {'XFADE': 1, 'XFADESEC': 5})
-    rows = {maker: 0x7300 + 0x10 * i for i, maker in enumerate(('xfade_row', 'wheel_row', 'resume_row', 'night_row'))}
+@pytest.mark.parametrize('mode, shown', [(0, 'Crossfade: 6 s'), (1, 'Wheel Sensitivity: 60%'), (2, 'Resume Songs: 35 min'),
+                                         (3, 'Night Shift: 2900K')])
+def test_the_rows_follow_the_page(fw, mode, shown):
+    """Plus on each guise's page shows at once on its own row, and on no other."""
+    page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 3000})
+    makers = ('xfade_row', 'wheel_row', 'resume_row', 'night_row')
+    rows = {maker: 0x7300 + 0x10 * i for i, maker in enumerate(makers)}
     for maker, label in rows.items():
         page.row_text(maker, label)
-    before = {label: page.text[label] for label in rows.values()}
-    assert page.open() == 0
+    before = {maker: page.text[label] for maker, label in rows.items()}
+    assert page.open(mode) == 0
     page.fire('img_add', CLICK)
-    assert '6' in page.text[rows['xfade_row']] and page.text[rows['xfade_row']] != before[rows['xfade_row']]
-    assert all(page.text[rows[m]] == before[rows[m]] for m in ('wheel_row', 'resume_row', 'night_row'))
+    after = {maker: page.text[label] for maker, label in rows.items()}
+    assert after.pop(makers[mode]) == shown and before.pop(makers[mode]) != shown and after == before
 
 
 def test_the_wheel_sets_the_sensitivity_a_ten_a_tick(fw):
@@ -658,8 +753,7 @@ def test_night_shifts_switch_cycles_off_on_and_auto(fw):
         seen.append((page.label(), page.switch()))
     page.fire('page', DESTROY)
     assert not page.config.written  # Off again, as it opened: nothing to save
-    assert seen[3] == seen[0] and len({label for label, _ in seen[:3]}) == 3 and '3000' in seen[1][0]
-    assert seen[1][1] == seen[2][1] != seen[0][1]  # On and Auto both light the switch
+    assert seen == [('Off', 'switch_off'), ('3000K', 'switch_on'), ('Auto', 'switch_on'), ('Off', 'switch_off')]
 
 
 def test_night_shifts_wheel_warms_a_step_a_tick_and_turns_it_on(fw):
@@ -669,6 +763,27 @@ def test_night_shifts_wheel_warms_a_step_a_tick_and_turns_it_on(fw):
     one = kelvin()
     assert one < 3000 and fw.fn('night_on', C.c_int)() == 1 and str(one) in page.label()
     assert page.key(NEXT) == 1 and 3000 - kelvin() == 2 * (3000 - one) and str(kelvin()) in page.label()
+
+
+# The slider in each guise: its range, its step and the value it is put at, stock's setters' doubles (Fw.doubles).
+# docs/internals.md: Crossfade 1-15 s, 0 its Off; Wheel Sensitivity 10-200% in tens; Resume Songs 20-120 min in fives
+# and Off below, its notch crossfade.c's RS_MIN - 5; Night Shift 5000K at the left to 2000K at the right, 100K a
+# step, the slider's 0 to 30 as test/scenarios/settings_rows.py moves it.
+@pytest.mark.parametrize('mode, low, high, step, at, ends', [(0, 0, 15, 1, 5, ('Off', '15 s')),
+                                                           (1, 10, 200, 10, 50, ('10%', '200%')),
+                                                           (2, 15, 120, 5, 30, ('Off', '120 min')),
+                                                           (3, 0, 30, 1, 26, ('5000K', '2000K'))])
+def test_the_slider_spans_its_guise_s_values(fw, mode, low, high, step, at, ends):
+    page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 2400})
+    page.shows = -1
+    assert page.open(mode) == 0
+    setters = ('slider_set_min', 'slider_set_max', 'slider_set_step', 'slider_set_value')
+    assert [fw.doubles(f) for f in setters] == [[low], [high], [step], [at]]
+    assert {a[0] for f in setters for _, a in fw.calls(f)} == {page.widgets['slider_bootvol']}
+    for value, word in zip((low, high), ends):
+        page.shows = value
+        page.fire('slider_bootvol', CHANGING)
+        assert page.label() == word
 
 
 # Crossfade fades only with stock's Gapless on: turning it on turns Gapless on, as Gapless's row does, and while it
@@ -850,16 +965,43 @@ class Row:
         return dict(self.shown)
 
 
-def test_swap_click_saves_and_tells_the_player(fw):
+@pytest.mark.parametrize('kind, word, key', [('swap', SWAP, 'SWAPLR'), ('mono', MONO, 'MONO')])
+def test_swap_click_saves_and_tells_the_player(fw, kind, word, key):
     config, shared = Config(fw), Shared(fw)
     fw.var('g_equalizer_flag', C.c_ubyte).value = 1
-    row = Row(fw, 'swap_row')
+    row = Row(fw, kind + '_row')
     off = row.state()
-    click = fw.fn('swap_click', C.c_int, C.c_void_p, C.c_void_p)
+    click = fw.fn(kind + '_click', C.c_int, C.c_void_p, C.c_void_p)
     click(None, None)
-    assert config.written == [('SWAPLR', 1)] and shared[SWAP] == 1 and row.state() != off
+    assert config.written == [(key, 1)] and shared[word] == 1 and shared.apart(word) and row.state() != off
     click(None, None)
-    assert config.written[-1] == ('SWAPLR', 0) and shared[SWAP] == 0 and row.state() == off and len(shared.made) == 1
+    assert config.written[-1] == (key, 0) and shared[word] == 0 and row.state() == off and len(shared.made) == 1
+
+
+@pytest.mark.parametrize('maker, click, key', [('mono_row', 'mono_click', 'MONO'), ('swap_row', 'swap_click', 'SWAPLR')])
+def test_mono_or_swap_alone_puts_the_filter_in_the_chain(fw, maker, click, key):
+    """The filter mixes them (peq_chain): with stock's EQ off and something playing, either alone puts it in."""
+    config = Config(fw)
+    Shared(fw)
+    fw.var('g_equalizer_flag', C.c_ubyte).value = 0
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    Row(fw, maker)
+    fw.fn(click, C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert config.written == [(key, 1)] and fw.var('peq_chained', C.c_int).value == 1
+    assert len(fw.calls('stock_eq_trampoline')) == 1
+
+
+def test_swap_s_file_is_made_once_so_hciplayer_sees_it_turned_off(fw):
+    """hciplayer maps the file it finds: one made again under it would never be seen. Swap on through two syncs,
+    then off: the first file says off."""
+    config, shared = Config(fw, {'SWAPLR': 1}), Shared(fw)
+    fw.var('g_equalizer_flag', C.c_ubyte).value = 1
+    fw.fn('mono_sync', None)()
+    seen = shared.files[SWAP]  # what hciplayer mapped
+    fw.fn('mono_sync', None)()
+    Row(fw, 'swap_row')
+    fw.fn('swap_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert config.written == [('SWAPLR', 0)] and seen.value == 0
 
 
 # The wired start: a press stamps PRESS_FILE odd; a natural start skips stock's mute and sleep and leaves an
@@ -890,13 +1032,26 @@ def wired(fw, mcl):
 def test_a_press_stamps_only_a_local_queue(fw, mcl, kind, stamps):
     wired = Wired(fw, mcl, kind)
     fw.fn('press_stamp', None)()
-    assert (PRESS in wired.shared.files) == stamps and wired.shared[PRESS] == (5001 if stamps else 0)
+    assert wired.shared.apart(PRESS) == stamps and wired.shared[PRESS] == (5001 if stamps else 0)
 
 
 def test_a_press_stamp_is_the_clocks_low_32_bits_made_odd(fw, mcl):
     wired = Wired(fw, mcl, ms=(1 << 32) + 1002)
     fw.fn('press_stamp', None)()
     assert wired.shared[PRESS] == 1003
+
+
+def test_a_second_press_and_a_second_mute_go_into_the_files_made_once(fw, mcl):
+    """press_word and mute_stamp make each file once: a second stamp is the path's word, and no page is mapped for it."""
+    shared = Shared(fw)
+    mcl.type = LOCAL
+    clock(fw, 5000)
+    fw.fn('press_stamp', None)()
+    fw.fn('mute_stamp', None)()
+    clock(fw, 7000)
+    fw.fn('press_stamp', None)()
+    fw.fn('mute_stamp', None)()
+    assert len(shared.made) == 2 and shared[PRESS] == shared[MUTE] == 7001
 
 
 def test_nothing_stamps_inside_a_natural_change(wired):
@@ -959,4 +1114,5 @@ def test_play_from_a_stop_stamps_the_press_and_pause_the_mute(fw, wired, status,
     fw.mock('mclGetPlayStatus', lambda *_: status)
     fw.fn('ringnav_play_pause', C.c_int)()
     assert set(wired.shared.files) == ({word} if word else set()) and (not word or wired.shared[word] == 5001)
+    assert not word or wired.shared.apart(word)
     assert len(fw.calls('stock_pause_trampoline')) == 1

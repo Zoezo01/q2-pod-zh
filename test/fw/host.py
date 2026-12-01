@@ -99,14 +99,19 @@ def stubs_source(names, data):
             f'    if (fw_mock_tk_strcmp) return fw_mock_tk_strcmp({call});',
             '    return a0 && a1 ? strcmp((const char *)a0, (const char *)a1) : a0 != a1;', '}']
     # And libc's errno, which every caller reads through the pointer: unmocked it is fw_errno, 0 at each load, not NULL.
-    out += ['int fw_errno;']
+    # And a call's double, for a stock function tools/build.py declares with one: its caller put it in the first float
+    # register, which this build's ABIs (x86-64 SysV, AArch64) keep apart from the integer ones a stub's six longs read.
+    out += ['int fw_errno;', 'double fw_log_double[8192];']
     for name in names:
         if name in ('tk_snprintf', 'tk_strcmp'):
             continue
         ret = types.get(name, 'long')
         kind = ret if ret in FLOATS else 'long'
         unmocked = '(long)&fw_errno' if name == 'fw___errno_location' else '0'
-        out += [f'{kind} (*fw_mock_{name})({args});', f'{"void" if ret == "void" else kind} {name}({args}) {{',
+        double = 'double' in tools_build.FUNCTIONS.get(name, ('', ''))[1]
+        out += [f'{kind} (*fw_mock_{name})({args});',
+                f'{"void" if ret == "void" else kind} {name}({args}{", double d" if double else ""}) {{',
+                *(['    if (fw_log_n < 8192) fw_log_double[fw_log_n] = d;'] if double else []),
                 f'    long saved[] = {{ {call} }}; note("{name}", saved, fw_mock_{name} != 0);',
                 f'    {"" if ret == "void" else "return "}fw_mock_{name} ? fw_mock_{name}({call}) : {unmocked};', '}']
     out += [f'unsigned char {name}[{size}];' for name, size in data.items()]
@@ -250,6 +255,13 @@ class Fw:
         assert name is None or name in self.stubs, f'{name} is no stub: a renamed call would pass every negative assert'
         rows = [(r.name.decode(), tuple(r.args)) for r in self.log()]
         return [r for r in rows if name is None or r[0] == name]
+
+    def doubles(self, name):
+        """The one double each call of `name` was given, for a stub tools/build.py declares with one (a mock never sees
+        it)."""
+        assert tools_build.FUNCTIONS.get(name, ('', ''))[1].count('double') == 1, f'{name} takes no single double'
+        cells = (ctypes.c_double * 8192).in_dll(self.lib, 'fw_log_double')
+        return [cells[i] for i, r in enumerate(self.log()) if r.name.decode() == name]
 
     def unknown(self):
         """The stubs this test reached unmocked that tools/build.py and tools/peq.py don't declare: their
