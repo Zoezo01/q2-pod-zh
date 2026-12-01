@@ -344,7 +344,7 @@ static const char *run(char *l, const char *id) {
         if (refused()) return NO_OUTPUT;
         media_key(l[0] == 'n' ? KEY_FWD_BTN : KEY_BACK_BTN);
     } else if (!strcmp(l, "seek")) {
-        int sec = -1, len = -1, status = mclGetPlayStatus();
+        int sec, len = -1, status = mclGetPlayStatus();
         if (v < 0) return BAD;
         if (!r || media_owner() != 1 || (status != 2 && status != 3)) return NOTHING;
         player_playtime_and_length(&sec, &len);

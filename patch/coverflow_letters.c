@@ -14,11 +14,11 @@ static void pose_at(int xc, int zc, int deg16, int eye, int bright, pose_t *p) {
     if (deg16 < 0) p->s = -p->s;
 }
 
-/* The shelf's cover t (16.16) albums out, in the arch as far as it has formed (th.arch; after
- * #329's Parameter Lab): at speed every cover within arch_span albums of the middle is back at the
- * side covers' depth, the facing one too, so none swings towards the eye, and turned by smoothstep
- * of its share of the span, so the row bends in to the middle. Its place across and its brightness
- * stay the shelf's; unformed, or arch_span out, it is pose()'s to the byte. */
+/* The shelf's cover t (16.16) albums out, in the arch as far as it has formed (th.arch): at speed
+ * every cover within arch_span albums of the middle is back at the side covers' depth, the facing
+ * one too, so none swings towards the eye, and turned by smoothstep of its share of the span, so
+ * the row bends in to the middle. Its place across and its brightness stay the shelf's; unformed,
+ * or arch_span out, it is pose()'s to the byte. */
 void arch_pose(int t, pose_t *p) {
     float f = th.on ? th.arch : 0, a = (float)t / CF_ONE, span = cfs.arch_span / 100.f;
     pose(t, p);
@@ -29,7 +29,7 @@ void arch_pose(int t, pose_t *p) {
             p);
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: cover t's pose in the arch formed arch: its depth, its near and far edges'
  * screen x, its sine and its place across. */
 void cf_arch_pose(int t, float arch, int *out) {
@@ -120,6 +120,9 @@ typedef struct {
     int frac, lean, focus, after;
     float lead, run, xrun, at; /* the facing point's run (albums), the shelf's (1/16 px), and it */
 } entry_t;
+static void entry_face(entry_t *n, float at) { /* the facing point at, its album and its side */
+    n->at = at, n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+}
 
 static void entry_at(entry_t *n, int frac, float lead, float enter, int lean) {
     int dir = -lean, len = cfs.enter_albums, m;
@@ -147,8 +150,7 @@ static void entry_at(entry_t *n, int frac, float lead, float enter, int lean) {
     n->frac = frac + dir * (int)(gone * (float)(len * CF_ONE) + .5f), n->lead = lead,
     n->lean = lean;
     n->run = (float)dir * run, n->xrun = n->run * step; /* step, the guarded spacing */
-    n->at = (float)n->frac / CF_ONE + lead + n->run;
-    n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+    entry_face(n, (float)n->frac / CF_ONE + lead + n->run);
 }
 
 /* Cover a (from frac's centre) of the entry n, into r; whether any of it is on the screen. */
@@ -163,7 +165,7 @@ static int entry_quad(const entry_t *n, int a, cf_quad_t *r) {
  * screen is behind nearer covers but for its reflection, which shows through theirs a level or so
  * for three covers more (Classic's barely formed row has covers on the screen far back, all
  * hidden). Not a theme's to tune: it is how far the renderer's reflections let a hidden cover
- * through, measured (test/coverflow.py edge_drawn and enter_frames fail with 3). */
+ * through; at 3 a cover would join or leave the window while its reflection still shows. */
 #define CF_SHOW_PAST 4
 static int entry_shows(const entry_t *n, int a) {
     cf_quad_t r, o;
@@ -183,7 +185,7 @@ static int entry_window(const entry_t *n) {
     return a + dir * CF_WIDE_REACH;
 }
 /* The row's window: entry_window's into letters, held, and at speed with Fast Navigation on; at
- * speed with it off, 1.7.6's, round the facing cover */
+ * speed with it off, round the facing cover */
 static int row_window(const entry_t *n) {
     return th.jump || pod_value(POD_BIG_LIB) ? entry_window(n) : cf_round(n->lead);
 }
@@ -212,8 +214,7 @@ static int hold_quad(int at16, cf_quad_t *q) {
 static void row_at(entry_t *n, int frac) {
     if (!th.jump) {
         n->frac = frac, n->lead = th.lead, n->lean = th.lead < 0 ? 1 : -1, n->run = n->xrun = 0;
-        n->at = (float)frac / CF_ONE + th.lead;
-        n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+        entry_face(n, (float)frac / CF_ONE + th.lead);
     } else if (th.enter > 0)
         entry_at(n, frac, th.lead, th.enter, th.lean < 0 ? -1 : 1);
     else {
@@ -222,8 +223,7 @@ static void row_at(entry_t *n, int frac) {
          * screen's middle. */
         n->frac = frac - th.hold_k, n->lean = th.lean < 0 ? -1 : 1;
         n->lead = th.hold_lead, n->run = th.hold_run, n->xrun = th.hold_xrun;
-        n->at = (float)n->frac / CF_ONE + n->lead + n->run;
-        n->focus = cf_round(n->at), n->after = n->at < (float)n->focus;
+        entry_face(n, (float)n->frac / CF_ONE + n->lead + n->run);
     }
 }
 
@@ -437,7 +437,7 @@ void draw_fold(shelf_t *f, const unsigned *const *ring, int t16, int lean, int o
     }
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the entry's covers, as entry_quads, each a, xl, xr, hl, hr, bright. */
 int cf_enter_quads(int frac, float lead, float enter, int lean, int *centre, int (*out)[6]) {
     cf_quad_t q[CF_WIDE];

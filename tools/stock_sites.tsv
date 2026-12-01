@@ -138,6 +138,7 @@ demo	0x4b3b64	0x4	localmusic_localclass_row_build	`addiu $7, $zero, 0x32` (1st o
 demo	0x4b48a8	0x4	localmusic_playlist_row_on_click	`bne $21, $2, +56 words`, before the only call to batch_set_selectitem; patch/playlists.c pl_pick
 demo	0x4b4950	0x4	localmusic_playlist_row_on_click	`lw $2, GOT[a page]` (2nd of 9 such), before the only call to set_allchoice_img, after "mulselect"; patch/offsets.inc G_ALLSELECT_FLAG
 demo	0x4b4988	0x4	localmusic_playlist_row_on_click	`lw $2, 0x18($17)`, after "unselect"; patch/playlists.c pl_pick
+demo	0x4b4b60	0x4	localmusic_playlist_row_on_click	the only call to tk_thread_create, after "scroll_view"; tools/build.py PLAYLIST_ADD_THREAD
 demo	0x4b4f04	0x4	localmusic_playlist_row_build	`addiu $19, $zero, 0x46`; patch/ipod.json immediates body (row background, hit target and full-height children)
 demo	0x4b4fdc	0x4	localmusic_playlist_row_build	the only call to widget_set_children_layout, after "s_btn_listitem"; patch/ipod.json row_layout_calls (fit ordinary row titles and their containers on every native relayout)
 demo	0x4b50dc	0x4	localmusic_playlist_row_build	`addiu $23, $zero, 0x46`, before 2nd of 3 calls to image_create, after "mulselect"; patch/ipod.json immediates body (row background, hit target and full-height children)
@@ -432,17 +433,17 @@ demo	0x6b35fc	0x4	input_device_status_handle_event	`beqz $2, +18 words` (6th of 
 demo	0x6b3658	0x4	input_device_status_handle_event	the load of $25 for the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b3668	0x4	input_device_status_handle_event	the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b39b8	0x4	input_device_status_on_long_press_timer	the only call to input_device_status_find_key_long_press_info; tools/build.py HOLD_KEYS
-hciplayer	0x40a1e4	0x4	ff_flacdsp_init	`addiu $2, $2, -0x5124, forming flac_lpc_16_c` (1st of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a1ec	0x4	ff_flacdsp_init	`lui $2, 0x5c` (2nd of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a1f0	0x4	ff_flacdsp_init	`addiu $2, $2, -0x4fa4, forming flac_lpc_32_c` (2nd of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a24c	0x4	ff_flacdsp_init	`lui $2, 0x5c` (5th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a250	0x4	ff_flacdsp_init	`addiu $2, $2, -0x6dc8, forming flac_decorrelate_indep_c_32` (5th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a280	0x4	ff_flacdsp_init	`lui $2, 0x5c` (9th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a284	0x4	ff_flacdsp_init	`addiu $2, $2, -0x52a4, forming flac_decorrelate_indep_c_32p` (9th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a2b4	0x4	ff_flacdsp_init	`lui $2, 0x5c` (13th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a2b8	0x4	ff_flacdsp_init	`addiu $2, $2, -0x7c60, forming flac_decorrelate_indep_c_16` (13th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a2e8	0x4	ff_flacdsp_init	`lui $2, 0x5c` (17th of 20 such); tools/flac.py POINTERS
-hciplayer	0x40a2ec	0x4	ff_flacdsp_init	`addiu $2, $2, -0x6f40, forming flac_decorrelate_indep_c_16p` (17th of 20 such); tools/flac.py POINTERS
+hciplayer	0x40a1e4	0x4	ff_flacdsp_init	`addiu $2, $2, -0x5124, forming flac_lpc_16_c` (1st of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a1ec	0x4	ff_flacdsp_init	`lui $2, 0x5c` (2nd of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a1f0	0x4	ff_flacdsp_init	`addiu $2, $2, -0x4fa4, forming flac_lpc_32_c` (2nd of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a24c	0x4	ff_flacdsp_init	`lui $2, 0x5c` (5th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a250	0x4	ff_flacdsp_init	`addiu $2, $2, -0x6dc8, forming flac_decorrelate_indep_c_32` (5th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a280	0x4	ff_flacdsp_init	`lui $2, 0x5c` (9th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a284	0x4	ff_flacdsp_init	`addiu $2, $2, -0x52a4, forming flac_decorrelate_indep_c_32p` (9th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a2b4	0x4	ff_flacdsp_init	`lui $2, 0x5c` (13th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a2b8	0x4	ff_flacdsp_init	`addiu $2, $2, -0x7c60, forming flac_decorrelate_indep_c_16` (13th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a2e8	0x4	ff_flacdsp_init	`lui $2, 0x5c` (17th of 20 such); tools/peq.py FLAC_POINTERS
+hciplayer	0x40a2ec	0x4	ff_flacdsp_init	`addiu $2, $2, -0x6f40, forming flac_decorrelate_indep_c_16p` (17th of 20 such); tools/peq.py FLAC_POINTERS
 hciplayer	0x421a9c	0x4	mplayer_main	`sw $zero, 0x1de8($3)` (3rd of 9 such), after " '%s'"; patch/peq_player.c preload_failed, tools/peq.py COLD_CLEAR
 hciplayer	0x422734	0x4	mplayer_main	`lui $4, 0x89` (26th of 37 such), after "xit}"; patch/peq_player.c exit_hold_c, tools/peq.py EXIT_HOLD
 hciplayer	0x42331c	0x4	mplayer_main	`sw $5, 0x14($4)`, after "key_events"; patch/peq_player.c AUDIO_DEMUXER, patch/peq_player.c forced_eof_c, tools/peq.py FORCED_EOF
@@ -554,11 +555,11 @@ hciplayer	0x4eeb3c	0x4	dsf_read_header	`sw $20, 0x1e70($2)`, after "block_align 
 hciplayer	0x508890	0x4	iff_read_header	`sw $4, 0x1e70($2)` (5th of 5 such), after "compression %d and bit depth %d"; patch/peq_player.c PROBE_LOOP_RA
 hciplayer	0x516e18	0x4	mov_read_trak	7th of 8 calls to av_freep; tools/peq.py MOV_EDITS
 hciplayer	0x5b6780	0x4	flac_parse	`sw $2, 0x1e70($4)` (3rd of 3 such); patch/peq_player.c PROBE_LOOP_RA
-hciplayer	0x5b69c4	0x4	decode_residuals	1st of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/flac.py SYNC_CALLS
-hciplayer	0x5b6a78	0x4	decode_residuals	2nd of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/flac.py SYNC_CALLS
-hciplayer	0x5b6c60	0x4	decode_residuals	3rd of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/flac.py SYNC_CALLS
-hciplayer	0x5b6cc0	0x4	decode_residuals	4th of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/flac.py SYNC_CALLS
-hciplayer	0x5b6d30	0x4	decode_residuals	5th of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/flac.py SYNC_CALLS
+hciplayer	0x5b69c4	0x4	decode_residuals	1st of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/peq.py FLAC_SYNC_CALLS
+hciplayer	0x5b6a78	0x4	decode_residuals	2nd of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/peq.py FLAC_SYNC_CALLS
+hciplayer	0x5b6c60	0x4	decode_residuals	3rd of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/peq.py FLAC_SYNC_CALLS
+hciplayer	0x5b6cc0	0x4	decode_residuals	4th of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/peq.py FLAC_SYNC_CALLS
+hciplayer	0x5b6d30	0x4	decode_residuals	5th of 5 calls to heartbeat_set_check_cancel; patch/flac_sync.c flac_sync_check, tools/peq.py FLAC_SYNC_CALLS
 hciplayer	0x5b6fcc	0x4	flac_decode_frame	`c.lt.s $f0, $f1`; patch/peq_player.c flac_last
 hciplayer	0x5b6fd8	0x4	flac_decode_frame	`lw $2, 0xc($16)` (2nd of 29 such); patch/peq_player.c flac_last
 hciplayer	0x5b7648	0x4	flac_decode_frame	`move $2, $20` (1st of 5 such); patch/peq_player.c flac_last

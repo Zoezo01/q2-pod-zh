@@ -14,6 +14,7 @@ typedef struct image_manager image_manager_t;     /* image_manager()'s */
 typedef struct input_method input_method_t;       /* input_method()'s */
 typedef struct font font_t; /* a face, as font_stb_create makes it (script.c's glyphs) */
 typedef struct font_manager font_manager_t; /* font_manager()'s */
+typedef struct tk_thread tk_thread_t;       /* tk_thread_create()'s, tk_thread_start() starts it */
 /* window_animator_factory()'s */
 typedef struct window_animator_factory window_animator_factory_t;
 #endif

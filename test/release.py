@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Release failure paths without network access or proprietary firmware."""
+"""Release failure paths without network access or proprietary firmware: what test/unit/test_release.py lacks, a
+failed build, a failed upload, view or download, a nested changelog entry, and a missing update.tar refused before gh."""
 import json
 import pathlib
 import subprocess

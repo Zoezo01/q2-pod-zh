@@ -3,7 +3,7 @@
 
 --logo swaps the boot splash JPEG (320x375); it defaults to assets/boot-logo.jpg.
 """
-import argparse, hashlib, io, json, pathlib, re, shlex, struct, subprocess, tarfile, zipfile
+import argparse, hashlib, io, json, os, pathlib, re, shlex, struct, subprocess, tarfile, zipfile
 from typing import TypeVar
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ZIP_SHA = '4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e'
@@ -11,7 +11,7 @@ ZIP_SHA = '4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e'
 # 钉住（重新打的 ZIP 永远对不上官方那个）。
 TAR_SHA = '7f57884420e324ac3263571d96a35f04bbef79f35dac34162655c5822bdaa684'
 DEMO_SHA = 'e65d638d6e70332b4c3193af8ac2044941ec0157d20e41e40233aac5b0c2c59f'
-VERSION = '1.9.6'  # major.minor.patch, single digits, shown as is (About and release tag)
+VERSION = '1.9.7'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
 # 本分支的 Release 由自己发：网络更新读这个仓库的 releases/latest，release_zh.py 也往这里传。
 # 所以 Release 的 tag 必须正好等于 RELEASE_TAG（A 线是裸 VERSION，之后是 VERSION 点位），
@@ -56,7 +56,7 @@ REPO = 'Zoezo01/q2-pod-zh'  # whose releases Network Update fetches (--update-re
 # 1.8.7 这条线字母重新从 A 起：A 并入上游 1.8.5（语言/状态栏/USB/About）、1.8.6（性能）与 1.8.7（文件拆分），
 # 中文版不打 LANGUAGE_EN，语言保持简体中文；经典百分比对齐暂用上游实现，我们 V182C 的版本备份在
 # tag zh/batt-ours-v184b 与 .workbuddy/backup/statusbar-ours-v184b.txt，实机对比后再决定。
-LETTER = 'A'  # 1.9.6 线首个包：表演者评分、Last.fm 关联、Boot to 任意应用、Cover Flow 分屏、曲库提速
+LETTER = 'A'  # 1.9.7 线首个包：客串艺术家卡片、搜索长按菜单、Last.fm 移到网络页免密钥、应用商店全部更新
 TAG = 'V' + VERSION.replace('.', '') + LETTER
 RELEASE_TAG = VERSION if LETTER == 'A' else f'{VERSION}.{ord(LETTER) - 64}'  # 1.8.3, 1.8.3.2, 1.8.3.3…
 
@@ -287,8 +287,9 @@ QUEUE_LEAF = ('main_loop_queue_event', 0x65c418, 'ringnav_queue_event', (0x10800
 FONT_GLYPH_LEAF = ('font_get_glyph', 0x6548e0, 'ringnav_font_glyph', (0x10800008, 0, 0x8c990024))
 # Right-to-left scripts (Hebrew to Arabic Extended-A, both blocks of presentation forms) and the zero-width,
 # joining and direction controls FriBidi leaves in a visual string (U+FEFF its lam-alef filler): no face here
-# has one (font_quotes checks default.ttf), so a language pack's font draws them.
-GLYPH_FALLBACK = ((0x0590, 0x08ff), (0x200b, 0x200f), (0x2066, 0x2069), (0xfb1d, 0xfdff), (0xfe70, 0xfeff))
+# has one (font_quotes checks default.ttf), so a language pack's font draws them; and U+E7E0-EFFF, its shaped
+# Tamil syllables (script.c tamil_cluster). Its Devanagari ones, from U+F0000, are script.c's DEVA_GLYPH.
+GLYPH_FALLBACK = ((0x0590, 0x08ff), (0x200b, 0x200f), (0x2066, 0x2069), (0xe7e0, 0xefff), (0xfb1d, 0xfdff), (0xfe70, 0xfeff))
 GLYPH_FALLBACK_MACRO = '#define GLYPH_FALLBACK_RANGES {' + ','.join(f'0x{u:x}' for r in GLYPH_FALLBACK for u in r) + '}'
 # Internet Radio's player and Spotify's sink (patch/video.c): a separate executable against the
 # rootfs's own libraries, with display_logo's inode metadata.
@@ -441,8 +442,8 @@ LOG_HOOK = (b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.er
             b'        mkdir /tmp/q2-log && mount -t tmpfs -o size=8m q2-log /tmp/q2-log && ln -s /tmp/q2-log/demo.log /tmp/q2-demo.log\n'
             b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.log); [ "${n:-0}" -gt 4000000 ] && : >/tmp/q2-demo.log; done) &\n'
             b'        while :; do\n            /usr/bin/q2mpris >>/tmp/q2-demo.log 2>&1 &\n            /release/bin/demo >>/tmp/q2-demo.log 2>&1\n')
-# --dev only: the wheel's frame log (playback.c wl_flush) and stale-press notes (navigation.c stale_note) go to the
-# card's q2-wheel.log, appended, when the card is up, up to 256 KB. In BOOT_HOOK's start path.
+# --dev only: the stale-press notes (navigation.c stale_note) go to /mnt/data/q2-wheel.log, which the next boot
+# appends to the card's q2-wheel.log, when the card is up, up to 256 KB. In BOOT_HOOK's start path.
 WHEEL_LOG_HOOK = (b'        # card folder .$1\'s binary $2 in demo\'s place, its log $2.log beside it\n',
                   b'        w=/mnt/data/q2-wheel.log\n'
                   b'        [ -f $w ] && (\n'
@@ -727,6 +728,9 @@ PNG_GRAY_WORDS = ((0x5cb93c, (0xafa20054,)), (0x5cba0c, (0xafa2004c,)),
 SCAN_REFRESH = (0x5dc4d8, 0x0411fd8d)  # toolsLoadAllFile's existing-song check, folder scans only
 AUDIO_EXTENSION_CALLS = (0x5d4cac, 0x5d69fc)  # toolsLoadDirectory and recursive scan
 M3U_DIR_CALL = 0x518768  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
+# localmusic_playlist_row_on_click's tk_thread_create(localmusic_playlist_add_selected, 0), the picker's add of the
+# marked rows: jal ringnav_playlist_add (playlists.c), which adds one marked song on the UI thread.
+PLAYLIST_ADD_THREAD = 0x4b4b60
 SORT_TRIMS = (0x5cc968, 0x5cc9d4, 0x5cd280, 0x5cd2ec)
 # The jalr algo_sort_if of toolsQueryDbTable, toolsQueryDbTableAndSort and toolsQueryContentDbTable, each on the
 # list its query just read: they become jal ringnav_record_sort, libcstl's sort with each row moved by its bytes
@@ -770,6 +774,11 @@ COVER_PUSH = ((0x4f79c4, 0x4f79b8), (0x4f7b6c, 0x4f7b64))  # the jalr, the lw t9
 CLASS_ICON = 0x4b37e4
 # Album grids' and Songs' scroll start no longer pauses the cover worker (sw $3,0($2) -> nop); see docs/internals.md.
 COVER_PAUSE = ((0x4ace50, 0xac430000, 0), (0x4a3930, 0xac430000, 0), (0x4a9c20, 0xac430000, 0))
+# Albums' list form binds a row only while its index is under the showlist's size, as the grid form does: stock's
+# on_load_data (0x4a5658) bound one past the end (sltu $2,size,index; beqz). See docs/internals.md#albums-row-bound.
+# ponytail: stock's other table binds with that bound are left; no list of its own is swapped in under them.
+ALBUM_ROW_BOUND = ((0x4a56a8, 0x0050102b, 0x0202102b),   # sltu $2,$2,$16 -> sltu $2,$16,$2
+                   (0x4a56ac, 0x10400009, 0x14400009))   # beqz $2,bind -> bnez $2,bind
 # The playlist, album and favourite-tracks threads' done store (sb $3,0($2) -> nop): their hooks
 # (tidal.c tidal_pages) run them once per page and set the page's flag after the last.
 TIDAL_PAGE_DONE = ((0x48c31c, 0xa0430000, 0), (0x48c4ac, 0xa0430000, 0), (0x4891d4, 0xa0430000, 0))
@@ -1347,7 +1356,7 @@ def j(addr): return 0x08000000 | addr >> 2  # MIPS j
 def jal(addr): return 0x0c000000 | addr >> 2  # MIPS jal
 def check(condition, message):
     if not condition: raise ValueError(message)
-_T = TypeVar('_T')
+_T = TypeVar('_T')  # not PEP 695's need[T]: tools/ parses on Python 3.10 and 3.11, which can't read it
 def need(value: _T | None, message: str) -> _T:
     """value, or check's ValueError(message) where a search or lookup came back None."""
     if value is None: raise ValueError(message)
@@ -1679,6 +1688,7 @@ FUNCTIONS = {
  'batch_set_selectitem': ('int', 'int'),
  'batch_get_selectitem': ('int', 'int'),
  'batch_add_file': ('int', 'int, int, void *, void *, int'),
+ 'tk_thread_create': ('tk_thread_t *', 'void *(*)(void *), void *'),  # the picker's add of more than a song (playlists.c ringnav_playlist_add)
  'navigator_window_is_exist': ('int', 'const char *'),
  'mclStartPlayer': ('int', 'void'),
  'player_start_queue': ('int', 'int'),
@@ -1713,7 +1723,7 @@ FUNCTIONS = {
  'navigator_back': ('int', 'void'),
  'write_int_config': ('int', 'int, const char *, const char *'),
  'toolsWriteConfig': ('int', 'const char *, const char *, const char *, const char *'),
- 'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode
+ 'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode: > 0 written, -1 not
  'toolsReadConfig': ('int', 'const char *, const char *, const char *, char *, const char *'),
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),
@@ -1979,11 +1989,30 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c']
+
+def lastfm_app(out):
+    """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
+    out/lastfm_app.h: from the file Q2_LASTFM names, else ~/.config/q2-pod/lastfm.ini (API_KEY= and
+    API_SECRET= lines), never from the repo. Each is XORed with a pad made from the pair, so a build
+    comes out the same every time and neither is found by a string search (no more than that:
+    docs/internals.md#scrobbling). Without both, no header: the build has no pair of its own."""
+    path = pathlib.Path(os.environ.get('Q2_LASTFM', '~/.config/q2-pod/lastfm.ini')).expanduser()
+    pair = dict(re.findall(r'^\s*(API_KEY|API_SECRET)\s*=\s*(\S+)', path.read_text(), re.M)) if path.is_file() else {}
+    if len(pair) < 2:
+        if pair: print(f'{path} has no API_SECRET: no Last.fm pair built in')
+        return
+    key, secret = pair['API_KEY'].encode(), pair['API_SECRET'].encode()
+    check(all(re.fullmatch(rb'[0-9a-f]{32}', v) for v in (key, secret)), f'{path}: API_KEY and API_SECRET are 32 hex digits')
+    pad = hashlib.sha256(key + secret).digest()
+    rows = [pad, bytes(a ^ b for a, b in zip(key, pad)), bytes(a ^ b for a, b in zip(secret, pad))]
+    (out/'lastfm_app.h').write_text('static const unsigned char fm_app[3][32] = {' +
+                                    ', '.join('{' + ','.join(map(str, r)) + '}' for r in rows) + '};\n')
 
 def compile_payload(out):  # pragma: no mutate block
     """Compile and link the payload."""
     from peq import compile_common
+    lastfm_app(out)
     extra = compile_common(out, out/'stock-demo')  # also writes the libc/libcstl imports navigation.c uses
     nav = [out/f'{name[:-2]}.o' for name in NAVIGATION]
     for name, o in zip(NAVIGATION, nav):
@@ -2002,7 +2031,7 @@ def compile_payload(out):  # pragma: no mutate block
     run('ld.lld','-m','elf32ltsmip','--gc-sections','-O2','--icf=safe','-T',ROOT/'patch/link.ld','-e','ringnav',
         *[f'--undefined={name}' for _, name, _ in HOOKS.values()], f'--undefined={GRADIENT_LEAF[2]}', '--undefined=ringnav_lrc_open',
         f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_audio_extension', '--undefined=ringnav_record_sort', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
-        '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', f'--undefined={COVERINFO_CALL[2]}',
+        '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', '--undefined=ringnav_playlist_add', f'--undefined={COVERINFO_CALL[2]}',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
         '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
         *nav,out/'trampoline.o',*extra,'-o',out/'patch.elf')
@@ -2435,6 +2464,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, M3U_DIR_CALL-4) == 0x8f99bb64,
           'playlist import: expected toolsGetDirectoryM3u8 call')  # lw t9, -0x452c(gp)
     patch_word(patched, M3U_DIR_CALL, 0x0320f809, jal(ps['addon_m3u_dir']), "card apps import only their own playlists")
+    check(word(raw_demo, PLAYLIST_ADD_THREAD-4) == 0x8f99ad38 and word(raw_demo, PLAYLIST_ADD_THREAD+4) == 0x24844750,
+          'playlist add: expected tk_thread_create(localmusic_playlist_add_selected)')  # lw t9, -0x52c8(gp); addiu a0, a0, 0x4750
+    patch_word(patched, PLAYLIST_ADD_THREAD, 0x0320f809, jal(ps['ringnav_playlist_add']), "one song's add runs on the UI thread")
     for address in RECORD_SORTS:
         check(word(raw_demo, address-4) == 0x8f99fa34, 'record sort: expected the algo_sort_if import')  # lw t9, -0x5cc(gp)
         patch_word(patched, address, 0x0320f809, jal(ps['ringnav_record_sort']), "sort a list's rows by moving their bytes")
@@ -2453,6 +2485,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                jal(ps['ringnav_class_icon']), 'Artists rows without the head picture')
     for entry in COVER_PAUSE:
         patch_word(patched, *entry, 'album grids never pause the cover worker')
+    for entry in ALBUM_ROW_BOUND:
+        patch_word(patched, *entry, "Albums' list binds no row past the showlist's end")
     for entry in TIDAL_PAGE_DONE:
         patch_word(patched, *entry, 'Tidal lists load every page')
     patch_word(patched, *TIDAL_NO_URL, 'the Tidal URL thread answers without a URL too')
@@ -2692,7 +2726,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         rootfs_sha256=sha(newsq.read_bytes()), kernel_sha256=sha(blobs['recovery-update/xImage']),
         patch_bytes=len(payload), ring_step_pixels=RING_STEP,
         audio_extension_calls=[dict(address=hex(a), original='0x0320f809', replacement=hex(jal(ps['ringnav_audio_extension']))) for a in AUDIO_EXTENSION_CALLS],
-        version=version, dev=dev, update_repo=repo, peq=audio, bluealsa_sha256=sha(bluealsa), q2video_sha256=sha((out/'q2video').read_bytes()), q2boot_sha256=sha((out/'q2boot').read_bytes()), **({'q2remote_sha256': sha((out/'q2remote').read_bytes())} if dev else {}), compact_code=code_changes, changed_assets=changed_assets, logo_sha256=sha(logo_data),
+        version=version, dev=dev, lastfm_app=(out/'lastfm_app.h').exists(), update_repo=repo, peq=audio, bluealsa_sha256=sha(bluealsa), q2video_sha256=sha((out/'q2video').read_bytes()), q2boot_sha256=sha((out/'q2boot').read_bytes()), **({'q2remote_sha256': sha((out/'q2remote').read_bytes())} if dev else {}), compact_code=code_changes, changed_assets=changed_assets, logo_sha256=sha(logo_data),
         patch_symbols={n:hex(v) for n,v in ps.items() if n.startswith('stock_')},
         tools={t:run(t,'--version').splitlines()[0] for t in ['clang','ld.lld','llvm-objcopy']} |
               {'imagemagick': imagemagick('-version', data=b'').decode().splitlines()[0]})

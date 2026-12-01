@@ -1,4 +1,4 @@
-/* Online match (docs/internals.md#lyrics-search, #cover-search): Now Playing's ⋯ lyrics match asks
+/* Online match (docs/internals.md#scrub-ipod): Now Playing's ⋯ lyrics match asks
  * LRCLIB alone (no Kugou or NetEase), and its cover match MusicBrainz's Cover Art Archive and
  * iTunes before stock's Kugou search. */
 #include "peq.h"
@@ -149,7 +149,7 @@ int lrc_fold(char *out, unsigned n, const char *s) {
 }
 
 /* Where stock's Download Cover & Lyrics saved lyrics: .downpic/<name>, which its loader tries
- * before the .lrc beside the song, so a copy there hides ours (docs/internals.md#lyrics-search). */
+ * before the .lrc beside the song, so a copy there hides ours (docs/internals.md#scrub-ipod). */
 #define DOWNPIC "/mnt/mmc/.downpic/"
 
 /* stock's name there for a song's file name (modifystringtolrcsuffix @0x51caa8): its last '.' on
@@ -164,7 +164,7 @@ int lrc_name(char *out, unsigned n, const char *name) {
     return 1;
 }
 
-/* Download Album Lyrics (docs/internals.md#album-lyrics): the tracks it copies off stock's records,
+/* Download Album Lyrics (docs/internals.md#scrub-ipod): the tracks it copies off stock's records,
  * and its job, which the row's timer reads while the worker runs. */
 typedef struct {
     char path[0x200], title[0x200], artist[0x100]; /* keyinfo's sizes */
@@ -487,7 +487,7 @@ int ringnav_cover_copy(char *cmd, unsigned n, const char *fmt, const char *from,
     return snprintf(cmd, n, ":");
 }
 
-/* Download Album Lyrics (docs/internals.md#album-lyrics): a row under stock's Download Cover &
+/* Download Album Lyrics (docs/internals.md#scrub-ipod): a row under stock's Download Cover &
  * Lyrics on Now Playing's ⋯ page saves LRCLIB's lyrics beside every song of the playing song's
  * album, found as that search finds them, on a thread of its own that outlives the page. */
 extern widget_t *list_row(widget_t *view, const char *icon, int (*click)(void *, event_t *),
@@ -654,21 +654,24 @@ int ringnav_playermore(widget_t *win, void *ctx) {
 }
 
 /* The Cover Art Archive's 500 px front (a JPEG thumbnail) of release group id, as the archive.org
- * URL its 307 names, to out (0x200, online_addcoverlist's size); 0 without one (404). */
-static int caa(const char *id, char *out) {
+ * URL its 307 names, to out (0x200, online_addcoverlist's size); 0 without one (404). The handle is
+ * *keep's, made there if none, and stays there for covers to clean up: the next group goes on its
+ * connection. */
+static int caa(const char *id, char *out, void **keep) {
     char url[128], *to = 0;
     long code = 0;
     int ok = 0;
-    void *c;
     snprintf(url, sizeof url, "https://coverartarchive.org/release-group/%s/front-500", id);
-    if (!(c = easy(url))) return 0;
-    curl_easy_setopt(c, 44, 1L); /* NOBODY: the redirect alone; stock's download follows it */
+    void *c = *keep ? *keep : easy(url);
+    if (!c) return 0;
+    *keep = c;
+    curl_easy_setopt(c, 10002, url); /* URL: a kept handle has the last one */
+    curl_easy_setopt(c, 44, 1L);     /* NOBODY: the redirect alone; stock's download follows it */
     curl_easy_setopt(c, 13, 5L); /* TIMEOUT: four of these at most, so a slow search stays short */
     if (!curl_easy_perform(c) && !curl_easy_getinfo(c, 0x200002, &code) &&
         code / 100 == 3 &&                                                /* RESPONSE_CODE */
         !curl_easy_getinfo(c, 0x10001f, &to) && to && strlen(to) < 0x200) /* REDIRECT_URL */
         memcpy(out, to, strlen(to) + 1), ok = 1;
-    curl_easy_cleanup(c);
     return ok;
 }
 
@@ -686,7 +689,8 @@ static void covers(void) {
     if (mb && !body) return;
     void *json = cJSON_Parse(body), *list = json ? cJSON_GetObjectItem(json, "releases") : 0;
     n = list ? cJSON_GetArraySize(list) : 0;
-    /* a release group's chosen front once; at most 4 groups asked */
+    /* a release group's chosen front once; at most 4 groups asked, on one handle */
+    void *caa_curl = 0;
     for (int i = 0; i < n && groups < 4 && online_getsize_coverlist() < COVER_FILL; ++i) {
         const char *id =
             str(cJSON_GetObjectItem(cJSON_GetArrayItem(list, i), "release-group"), "id");
@@ -695,8 +699,9 @@ static void covers(void) {
         while (j < groups && strcmp(seen[j], id)) ++j;
         if (j < groups) continue;
         memcpy(seen[groups++], id, 37);
-        if (caa(id, url)) online_addcoverlist(url);
+        if (caa(id, url, &caa_curl)) online_addcoverlist(url);
     }
+    if (caa_curl) curl_easy_cleanup(caa_curl);
     cJSON_Delete(json);
     free(body);
     body = itunes_url(url, sizeof url, album, artist) ? get(url, COVER_MAX, 0) : 0;

@@ -1,4 +1,5 @@
-"""An artist's albums: the grid, its membership, the folder-cover path and Return after touch."""
+"""An artist's albums: the grid and its toolbar, membership, the MIPS query path, cover jobs and readiness,
+scroll end, row opens, Cover Flow handoff, Return after touch and page slides."""
 from q2emu import *
 
 # Artist albums: Grid shows the artist page's hidden stock toolbar (its multi-select) on either
@@ -43,6 +44,59 @@ m=ArtistCoverflow(page='localclass_page',cls=0xff01,rows=1); m.handed=[]; m.conf
 m.artist_page('artistinfo_page'); m.call(address=HOOKS['load_localartist_list'][0],args=(1,0,0,0),gap=0)
 m.advance(0)
 assert m.handed==[0] and m.shown(); passed()  # coverflow_artist rejects the empty list (test/coverflow.py)
+# Cover Flow's read of the artist's songs, all MIPS: stock's getMusicBySonger or getMusicByAlbumArtist (its quote
+# doubling, its SQL) calls toolsQueryDbTable, library_query adds the guests' term and their row maker
+# (coverflow_guest_row), and SQLite runs that SQL over a songtable whose select * rows go to that maker, which hands
+# the artist's own to stock's (db_song_row_callback, 0x506428) and a song that credits it into the guests.
+COLS=('id','filename','fileurl','album','songer','style','name','composer','albumsonger','year','track','cd_num',
+      'time','time_end','time_create','Initial','bitdepth','samprate')  # songtable's, select *'s order
+class GuestMachine(QueueMachine):
+    tramp=int(manifest['patch_symbols']['stock_dbquery_trampoline'],16)
+    def __init__(self,rows):
+        super().__init__(rows=0); self.sent=[]
+        for n in ('getMusicBySonger','getMusicByAlbumArtist','db_song_row_callback','toolsQueryDbTable'): self.handlers.pop(syms[n])
+        self.word(0xa3a0e8,0x1000014); self.handlers[0x1000014]='g:malloc'  # malloc's GOT slot, lazy-bound
+        self.handlers[syms['strcpy@GLIBC_2.0']]='g:strcpy'; self.handlers[syms['sprintf@GLIBC_2.0']]='g:sprintf'
+        self.db=sqlite3.connect(':memory:'); self.db.execute(f'create table songtable({",".join(COLS)})')
+        self.db.executemany(f'insert into songtable({",".join(COLS)}) values({",".join("?"*len(COLS))})',
+                            [tuple(r.get(k,'') for k in COLS) for r in rows])
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,''); a,b,c,d=[u.reg_read(r) for r in REGS]
+        if address==self.tramp:  # stock's toolsQueryDbTable body: sqlite3_exec's rows to the callback it was given
+            self.sent.append((self.text(b),c)); found=self.db.execute(self.text(b)).fetchall()
+            for row in found:
+                argv=self.alloc(4*len(row))
+                for i,v in enumerate(row): self.word(argv+4*i,self.string(str(v)))
+                self.nested(c,0,len(row),argv,0)
+            self.returns(len(found)); return
+        if not name.startswith('g:'): return super().hook(u,address,size,unused)
+        if name=='g:malloc': ret=self.alloc((a+3)&~3)
+        elif name=='g:strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
+        else: v=iter((c,d)); u.mem_write(a,re.sub('%s',lambda _:self.text(next(v)),self.text(b)).encode()+b'\0'); ret=a
+        self.returns(ret)
+def guest_read(name,mode,rows):
+    m=GuestMachine(rows); m.word(syms['artist_type'],mode)
+    info=syms['g_local_classinfo_save']; m.byte(info+0xa,0); m.u.mem_write(info+0x10d,name.encode()+b'\0')
+    out=m.alloc(4); m.word(out,0)
+    songs=m.call(address=payload_syms['coverflow_artist_songs'],args=(payload_syms['artist_songs'],info+0x10d,out,0),gap=0)
+    [(sql,row)]=m.sent; assert row==payload_syms['coverflow_guest_row'],sql
+    assert m.get(payload_syms['cf_guests_where'])==0 and m.get(payload_syms['library_music'])==0  # put back
+    return sql,m.names(songs),m.names(m.get(out))
+ROWS=[dict(id=1,filename='own.flac',fileurl='/mnt/mmc/Music/Queen/own.flac',album='Opera',songer='Queen',albumsonger='Queen'),
+      dict(id=2,filename='ost.flac',fileurl='/mnt/mmc/Music/OST/ost.flac',album='Highlander',songer='Queen',albumsonger='Various Artists'),
+      dict(id=3,filename='duet.flac',fileurl='/mnt/mmc/Music/Bowie/duet.flac',album='Duets',songer='David Bowie & Queen',albumsonger='David Bowie'),
+      dict(id=4,filename='feat.flac',fileurl='/mnt/mmc/Music/Queen/feat.flac',album='Hot Space',songer='Queen feat. David Bowie',albumsonger='Queen'),
+      dict(id=5,filename='latifah.flac',fileurl='/mnt/mmc/Music/QL/latifah.flac',album='Black Reign',songer='Queen Latifah',albumsonger='Queen Latifah'),
+      dict(id=6,filename='qr.flac',fileurl='/mnt/mmc/Music/QR/qr.flac',album='Empire',songer='Queensryche',albumsonger='Queensryche'),
+      dict(id=7,filename='book.mp3',fileurl='/mnt/mmc/Audiobooks/Q/book.mp3',album='Story',songer='Queen & Narrator',albumsonger='Narrator')]
+for mode,own,guests in ((0,['own.flac','ost.flac'],['duet.flac','feat.flac']),(1,['own.flac','feat.flac'],['ost.flac','duet.flac'])):
+    sql,mine,theirs=guest_read('Queen',mode,ROWS)
+    assert " or (songer like '%Queen%' and ' '||lower(songer)||' ' glob '*[^a-z0-9]queen[^a-z0-9]*')" in sql,sql
+    assert mine==own and theirs==guests,(mode,mine,theirs); passed()
+# A quote in the name: stock's where doubles it (toolsReplceQuote), and so does the guests' term.
+sql,mine,theirs=guest_read("Guns N' Roses",0,[dict(id=1,filename='own.flac',fileurl='/mnt/mmc/Music/G/own.flac',songer="Guns N' Roses"),
+                                             dict(id=2,filename='feat.flac',fileurl='/mnt/mmc/Music/S/feat.flac',songer="Slash, Guns N' Roses")])
+assert "songer like 'Guns N'' Roses' or (songer like '%Guns N'' Roses%'" in sql and mine==['own.flac'] and theirs==['feat.flac'],(sql,mine,theirs); passed()
 # A local art job that finishes after a list rebuild must not mark the new row ready.
 # Run the worker's real completion call site, including its stack-buffer argument, then stock's
 # readiness check (used by the renderer and by the request queue to skip completed covers).

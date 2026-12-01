@@ -180,7 +180,7 @@ int land_turning(void) {
  * shown as it is: no first paint within LAND_FIRST_PAINT_MS of the open, another window on top,
  * another song, a touch on it, the wheel or Return (ringnav, land_key). */
 extern int np_layout(void), np_art_ready(void);
-extern void ringnav_light(widget_t *list, int index), drop_held(void);
+extern void drop_held(void);
 #define LAND_HOLD_TICK_MS 50
 #define LAND_FIRST_PAINT_MS 2000 /* open to Now Playing's first paint; about 700 ms on the Q2 */
 
@@ -541,7 +541,7 @@ int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex) {
     cf_lift_hz = 0;
     return 1;
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the way back running (on) at ms, the art's top left at x, y. */
 void cf_back_test(int on, int ms, int x, int y) {
     bk.on = on, bk.ms = ms, bk.x = x * 256, bk.y = y * 256;

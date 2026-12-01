@@ -217,6 +217,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#display">Display</a><span class="n">{{p:display}}</span></li>
     <li><a class="t" href="#cfset">Cover Flow settings</a><span class="n">{{p:cfset}}</span></li>
     <li><a class="t" href="#power">Power and battery</a><span class="n">{{p:power}}</span></li>
+    <li><a class="t" href="#powerset">Power settings</a><span class="n">{{p:powerset}}</span></li>
     <li><a class="t" href="#libset">Library &amp; Folders</a><span class="n">{{p:libset}}</span></li>
 
     <li><a class="t" href="#lock">Lock Screen</a><span class="n">{{p:lock}}</span></li>
@@ -291,7 +292,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="centre">Sleep, shutdown and restart</h2>
-  <div class="note"><p><span class="label">Sleep and shutdown:</span> In sleep, the screen is off and the music continues. Shutdown stops the Q2. With <b>Standby Limit</b>, a Q2 in sleep can shut down after a time (<a href="#power">Power and battery</a>).</p></div>
+  <div class="note"><p><span class="label">Sleep and shutdown:</span> In sleep, the screen is off and the music continues. Shutdown stops the Q2. With <b>Standby Limit</b>, a Q2 in sleep can shut down after a time (<a href="#powerset">Power settings</a>).</p></div>
   <p class="task">If the Q2 does not start, or the screen stays black and no button operates:</p>
   <ol class="steps">
     <li>Connect the Q2 to the charger.</li>
@@ -326,7 +327,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   </div>
   <p><b>Home</b> shows Now Playing (while a song is loaded), Library, Cover Flow, Folder, a shortcut, Streaming and Settings, adjacent to the current song’s cover. The list goes around at the two ends. On Home, push Return one time to select Now Playing. Push it again to open Now Playing. Playback does not change.</p>
   <ul>
-    <li><b>Library:</b> your music in Artists, Albums, Songs, Genres, Era and other lists, plus Playlists, Ratings, Shuffle and Games (<a href="#browse">The Library</a>).</li>
+    <li><b>Library:</b> your music in Artists, Albums, Songs, Genres, Era and other lists, plus Playlists, Ratings, Shuffle and Games (<a href="#browse">The Library</a>). Games shows when a card game is installed.</li>
     <li><b>Cover Flow:</b> your albums as covers (<a href="#cf">Cover Flow</a>).</li>
     <li><b>Folder:</b> the folders on the card. If an OTG drive is connected, select SD or OTG first.</li>
     <li><b>Shortcut:</b> Favourites. To change it, use <b>Shortcut</b> in <a href="#appearance">Appearance</a>. It can also open a card app or game. <b>None</b> removes the row.</li>
@@ -339,7 +340,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   </div>
   <div class="sub">
   <h3>When the Q2 starts</h3>
-  <p>The Q2 opens on Home. With <b>Memory Playback → Location</b>, your queue comes back, but it does not play. With <b>Track</b>, the song plays from its start, but a podcast or audiobook continues from its position. <b>In-Vehicle Mode</b> starts playback. If <b>Require Output (Beta)</b> is on and no output is connected, the queue comes back but does not play.</p>
+  <p>The Q2 opens on Home. With <b>Memory Playback → Location</b>, your queue comes back, but it does not play. With <b>Track</b>, the song is paused at its start, but a podcast or audiobook resumes where it stopped. <b>In-Vehicle Mode</b> starts playback. If <b>Require Output (Beta)</b> is on and no output is connected, the queue comes back but does not play.</p>
   </div>
   </div>
 
@@ -495,13 +496,13 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Shuffle</td><td>Shuffles the full library (<a href="#shuffle">Shuffle the library</a>)</td></tr>
       <tr><td>Podcasts, Audiobooks, Photos</td><td>Show when the card has these folders (<a href="#c7">Chapter 7</a>)</td></tr>
       <tr><td>Apps</td><td>Installed apps that open here, after you install one</td></tr>
-      <tr><td>Games</td><td>Sudoku, Bricks, Solitaire, Snake and your installed games</td></tr>
+      <tr><td>Games</td><td>Installed card games, by name, after you install one</td></tr>
       <tr><td>App Store, Upload Scrobbles, Update Library</td><td>See <a href="#apps">Install apps</a>, <a href="#scrobble">Last.fm and ListenBrainz</a> and <a href="#addmusic">Add music</a></td></tr>
     </tbody>
   </table>
   <div class="sub">
   <h3>Search</h3>
-  <p>Pull the Library list down until “Release to search” shows, then type. In the Classic theme, select <b>Search</b>, the first row. Search finds songs, artists, albums and genres. In Cover Flow, turn quickly to go one letter at a time.</p>
+  <p>Pull the Library list down until “Release to search” shows, then type. In the Classic theme, select <b>Search</b>, the first row. Search finds songs, artists, albums and genres. Hold Play/Pause on a result to see its options. In Cover Flow, turn quickly to go one letter at a time.</p>
   </div>
   </div>
 
@@ -889,13 +890,14 @@ http://stream.radioparadise.com/mp3-128</pre>
 
   <div class="sec">
   <h2 id="scrobble">Last.fm and ListenBrainz</h2>
-  <p>The Q2 records each listen on the card. To upload them, save a plain-text file named <code>.scrobble.ini</code> (with the dot, no <code>.txt</code>) at the card’s root, with the section for your service below, or the two sections. Do not add a service that you do not use: a placeholder counts as an account, and its failures stop all uploads.</p>
+  <p>The Q2 records each listen on the card. For Last.fm, link your account on the Q2. For ListenBrainz, save a plain-text file named <code>.scrobble.ini</code> (with the dot, no <code>.txt</code>) at the card’s root, with the section below. Do not add a service that you do not use: a placeholder counts as an account, and its failures stop all uploads.</p>
   <div class="sub">
   <h3>Last.fm</h3>
+  <p>You do not need an API key or a file. Follow <a href="#lastfm-link">Link your Last.fm account</a>. The Q2 saves your session key in <code>.scrobble.ini</code>. If your file already has a working <code>SESSION_KEY</code>, keep it.</p>
+  <p>To use your own Last.fm API key and secret in place of the Q2’s, put them in the file:</p>
   <pre>[LASTFM]
 API_KEY=0123456789abcdef0123456789abcdef
 API_SECRET=fedcba9876543210fedcba9876543210</pre>
-  <p>Use your own Last.fm API key and secret. From December 1, 2026, creating a new key at last.fm/api/account/create requires Pro. Existing keys can still scrobble for free. If your file already has a working <code>SESSION_KEY</code>, keep it. Otherwise, follow <a href="#lastfm-link">Link your Last.fm account</a> before uploading.</p>
   </div>
   <div class="sub">
   <h3>ListenBrainz</h3>
@@ -905,7 +907,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </div>
   <p class="task">To upload your listens:</p>
   <ol class="steps">
-    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> appears when the file has a ListenBrainz token or your Last.fm API key and secret.</li>
+    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> appears when the file has a ListenBrainz token, a Last.fm session key, or your own Last.fm API key and secret.</li>
     <li>Set the Q2’s date, time and time zone. An incorrect clock can stop uploads.</li>
     <li>Connect to Wi-Fi, then select <b>Upload Scrobbles</b>.</li>
   </ol>
@@ -920,7 +922,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   <table>
     <thead><tr><th>Line</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td><code>AUTO=1</code></td><td>Uploads automatically while on Wi-Fi: one listen in less than approximately three hours. More listens upload sooner, to a minimum of one hour. It does not set Wi-Fi on.</td></tr>
+      <tr><td><code>AUTO=1</code></td><td>Uploads automatically while on Wi-Fi: one listen in less than approximately three hours. More listens upload sooner, to a minimum of one hour. It does not set Wi-Fi on. After three automatic uploads in a row fail, the Q2 sets <code>AUTO=0</code>. Set it to 1 again to turn automatic uploads back on.</td></tr>
       <tr><td><code>ALBUM_ARTIST=1</code></td><td>Scrobbles the Album Artist, not the Artist, (“Artist feat. Guest”). Songs without an Album Artist use the Artist.</td></tr>
       <tr><td><code>PERCENT=50</code></td><td>Scrobbles a song after you hear that percentage of it, 1 to 100. Most Played counts as usual.</td></tr>
     </tbody>
@@ -928,8 +930,8 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </div>
   <div class="sub">
   <h3 id="lastfm-link">Link your Last.fm account</h3>
-  <p>Connect the Q2 to Wi-Fi and open <b>Library → Link Last.fm</b>. Scan the code with your phone, approve access on Last.fm, then press <b>Done</b> on the Q2. It saves <code>SESSION_KEY</code> on the card and uploads your queued listens. You can now remove any old <code>PASSWORD</code> line from <code>[LASTFM]</code>.</p>
-  <p>For setup on a computer, download <a href="https://github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py">lastfm_key.py</a> and run it with Python 3.9 or newer and the path to your card’s file. On Windows, use <code>py</code>.</p>
+  <p>Connect the Q2 to Wi-Fi and open <b>System settings → Network → Link Last.fm</b>. The Q2 uses its own Last.fm API key, or yours when <code>[LASTFM]</code> has <code>API_KEY</code> and <code>API_SECRET</code>. Scan the code with your phone, approve access on Last.fm, then press <b>Done</b> on the Q2. It saves <code>SESSION_KEY</code> on the card and uploads your queued listens. You can now remove any old <code>PASSWORD</code> line from <code>[LASTFM]</code>. If Last.fm refuses the password in the file, <b>Upload Scrobbles</b> opens <b>Link Last.fm</b>.</p>
+  <p>For setup on a computer with your own API key and secret in the file, download <a href="https://github.com/DiamondBond/q2-pod/raw/main/tools/lastfm_key.py">lastfm_key.py</a> and run it with Python 3.9 or newer and the path to your card’s file. On Windows, use <code>py</code>.</p>
   <pre>python3 lastfm_key.py /path/to/card/.scrobble.ini</pre>
   <p>Approve access in your browser, then press Enter in the terminal. If the browser does not open, use the printed link. The helper saves <code>SESSION_KEY</code> and removes any old Last.fm password from the file. If you lose the card, revoke the app in <b>Settings → Applications</b> on Last.fm. A password previously stored on the card may still be recoverable.</p>
   </div>
@@ -941,18 +943,17 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
 <!-- ============ 7 PODCASTS ETC ============ -->
 <section class="chapter" style="page: ch7">
   <div class="opener"><h1 id="c7">Podcasts, Audiobooks and More</h1><div class="num">7</div></div>
-  <p class="lead">Add a folder to the card and the Q2 adds it to the Library: spoken word that continues where you stopped, photos and games.</p>
+  <p class="lead">Add a folder to the card and the Q2 adds it to the Library: spoken word that continues where you stopped, and photos.</p>
   <div class="icons">
     <figure><img src="../../assets/icons/local_podcasts.png" alt="">Podcasts</figure>
     <figure><img src="../../assets/icons/local_audiobooks.png" alt="">Audiobooks</figure>
-    <figure><img src="../../assets/icons/local_games.png" alt="">Games</figure>
   </div>
 
   <div class="sec">
   <h2 id="pods">Podcasts and audiobooks</h2>
   <p>Put one folder for each show or book in <code>Podcasts</code> or <code>Audiobooks</code> at the card’s root.</p>
   <ul>
-    <li><b>Each file continues</b> where you stopped (the Q2 keeps the 512 most recent), but not in its last 30 seconds. It does not count as a play.</li>
+    <li><b>Each file continues</b> where you stopped (the Q2 keeps the latest 512), but not in its first or last 30 s. It does not count as a play.</li>
     <li><b>Speed:</b> set it for each folder on Now Playing (<a href="#np">Now Playing</a>).</li>
     <li><b>Spoken tracks</b> can be favourites and show in Ratings, but not in your music lists, Cover Flow or shuffle.</li>
     <li><b>Start again:</b> after 30 seconds of a file, Previous (or Next, if it is the only file in the queue) shows “Press again to restart”. Push again in less than 3 seconds.</li>
@@ -992,26 +993,22 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     </tbody>
   </table>
   <p>The Q2 skips other photo formats, such as WebP.</p>
-  <p><b>Videos</b> is an app. Install it from Library → App Store (<a href="#apps">Install apps</a>), then open it from Library → Apps. It plays the videos in the card’s <code>Videos</code> folder.</p>
+  <p><b>Videos</b> is an app. Install it from Library → App Store (<a href="#apps">Install apps</a>), then open it from Library → Apps. It plays the videos in the card’s <code>Videos</code> folder and its subfolders.</p>
+  <p>Videos plays <code>.mp4</code>, <code>.m4v</code>, <code>.mov</code>, <code>.mkv</code>, <code>.webm</code>, <code>.avi</code>, <code>.mpg</code>, <code>.mpeg</code>, <code>.wmv</code>, <code>.flv</code>, <code>.ts</code>, <code>.m2ts</code>, <code>.3gp</code> and <code>.ogv</code> files. It cannot play AV1. A 1080p or 10-bit video can be too large for the Q2. To make a video for the Q2’s screen, use this command:</p>
+  <pre>ffmpeg -i film.mkv -vf scale=-2:320 -pix_fmt yuv420p -c:v libx264 film.mp4</pre>
   <p><b>Books</b> is also an app. Install it from Library → App Store, then open it from Library → Apps. It reads the books in the card’s <code>Books</code> folder. As a game does, it closes after two minutes without a touch. To stay on a page longer, set <b>Smart Awake</b> to on (<a href="#display">Display</a>).</p>
   </div>
 
   <div class="sec">
   <h2 id="games">Games</h2>
-  <p><b>Library → Games</b> has Sudoku, Bricks, Solitaire and Snake. The music continues. The Q2 keeps open games and Bricks’ and Snake’s best scores, also through shutdown.</p>
-  <table class="three">
-    <thead><tr><th>Game</th><th>Wheel</th><th>Centre</th><th>Other keys</th></tr></thead>
-    <tbody>
-      <tr><td>Sudoku</td><td>Moves through the cells, or selects the digit</td><td>Opens the digit, then writes it</td><td>Previous and Next move a row. Play/Pause starts a new game. Return cancels or goes back.</td></tr>
-      <tr><td>Bricks</td><td>Turns the paddle</td><td>Sends the ball</td><td>Play/Pause pauses. Return gives Continue or Quit.</td></tr>
-      <tr><td>Solitaire</td><td>Moves between the piles</td><td>Draws, picks up, then drops cards. Two pushes on a pile send its top card home.</td><td>Previous and Next change rows. Play/Pause starts a new game. Return puts cards back or goes back.</td></tr>
-      <tr><td>Snake</td><td>Not used</td><td>Starts a new game after a crash</td><td>Previous and Next turn. Play/Pause pauses. Return gives Continue or Quit.</td></tr>
-    </tbody>
-  </table>
+  <p><b>Library → Games</b> shows when a card game is installed. It lists the card games by name. Select a game to start it.</p>
+  <p>To get a card game, select <b>Library → App Store</b>, then the <b>Games</b> tab (<a href="#apps">Install apps</a>). <b>Arcade</b> is a card app with many games.</p>
   <ul>
-    <li><b>Sudoku</b> clues are on grey, and a digit that clashes becomes red. <b>Solitaire</b> is Klondike, with one card for each draw. A column’s face-up cards move together.</li>
-    <li><b>Snake</b> becomes longer and faster with each apple. Walls and its own body stop the game. <b>Bricks</b> pauses when the screen goes off.</li>
-    <li><b>App Store games</b> (<a href="#apps">Install apps</a>) come after Snake and fill the screen. Play/Pause, Next and Previous control the music. Hold Return to close the game. A game closes after two minutes without a touch, unless <b>Smart Awake</b> is on.</li>
+    <li><b>Hide Games</b> (<a href="#appearance">Appearance</a>) removes the row from the Library.</li>
+    <li>If <b>Shortcut</b> is set to <b>Games</b> and no card game is installed, the page says “No games”.</li>
+    <li>Play/Pause, Next and Previous control the music, unless the game uses them.</li>
+    <li>Hold Return to close the game. A game closes after two minutes without a touch, unless <b>Smart Awake</b> is on.</li>
+    <li><b>Sudoku</b>, <b>Bricks</b>, <b>Solitaire</b> and <b>Snake</b> are no longer in Q2 Pod. Their saved games and best scores are not kept. <b>Arcade</b> has them, with more games.</li>
   </ul>
   </div>
 
@@ -1097,7 +1094,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td>Theme</td><td><b>Minimal</b>. <b>Modern</b>: Minimal with full-width bars in the accent colour. <b>Classic</b>: the iPod look: a glossy bar and smaller rows. <b>Classic Modern</b>: Classic with flat Quick Settings and prompts. Minimal and Modern change immediately, as do the Classics. Others cause a restart. Tidal, games and photos stay Minimal.</td></tr>
+      <tr><td>Theme</td><td><b>Minimal</b>. <b>Modern</b>: Minimal with full-width bars in the accent colour. <b>Classic</b>: the iPod look: a glossy bar and smaller rows. <b>Classic Modern</b>: Classic with flat Quick Settings and prompts. Minimal and Modern change immediately, as do the Classics. Others cause a restart. Tidal and photos stay Minimal.</td></tr>
       <tr><td>Light Mode</td><td>Off (dark), On (light), or Auto: light from 7:00 to 19:00. Classic and Modern set it on, but not when it is Auto.</td></tr>
       <tr><td>Accent</td><td>Graphite (default), Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green or Ivory (Minimal only). Classic starts on Classic Blue, Modern on Cobalt. The Classics use one.</td></tr>
       <tr><td>Status Bar</td><td>Theme (default) agrees with your theme. Or Minimal, Modern or Classic: that bar in all themes.</td></tr>
@@ -1167,7 +1164,11 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Auto-shutdown (Power → Standby)</td><td>After 1, 3, 5 or 10 minutes without playback, the Q2 shuts down. When you set this on, Auto-standby goes off, and the opposite.</td></tr>
     </tbody>
   </table>
-  <p>Also in <b>System settings → Power</b>:</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="powerset">Power settings</h2>
+  <p>In <b>System settings → Power</b>:</p>
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
@@ -1251,6 +1252,8 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <thead><tr><th>To</th><th>Do this</th></tr></thead>
     <tbody>
       <tr><td>Install or update an app</td><td>Push Centre on it, and again to cancel. You can go out of the page: a message tells you when it is ready. Updates keep the app’s settings and logins.</td></tr>
+      <tr><td>Install more than one app</td><td>While an app installs, push Centre on others. Each shows <b>Waiting…</b> and installs in turn. To take one out, push it again.</td></tr>
+      <tr><td>Update all apps</td><td>Select <b>Update All</b>, under <b>Check for Updates</b> when an app has an update. It updates the apps and games on both tabs, one at a time.</td></tr>
       <tr><td>Check for updates</td><td>Select <b>Check for Updates</b>. The page also looks for updates when it opens, a maximum of one time in 10 minutes.</td></tr>
       <tr><td>Remove an app</td><td>Push an installed app’s row two times. This also removes a card app’s login and settings, but not music that it saved.</td></tr>
     </tbody>

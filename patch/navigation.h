@@ -125,6 +125,7 @@ typedef struct {
     widget_t *pod_label[POD_COUNT];
     widget_t *art_cf_win;
     void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
+    void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
     widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
     char art_cf_hint[64];
     unsigned art_cf_timer;
@@ -303,8 +304,8 @@ extern const char *track_name(char *buf, unsigned size, void *t);
 extern void *staged(int (*query)(void *), void *arg, int *count);
 extern int spot_media(unsigned key), spot_key(widget_t *top, unsigned key),
     spot_open(void *ctx, event_t *event), spot_hold(widget_t *top);
-extern int radio_media(unsigned key), radio_open(void *ctx, event_t *event);
-extern int games_key(widget_t *top, unsigned key), games_open(void *ctx, event_t *event);
+extern int radio_open(void *ctx, event_t *event);
+extern int games_open(void *ctx, event_t *event);
 extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(void *, event_t *),
     stock_output_trampoline(int), stock_write_config_trampoline(int, const char *, const char *),
     stock_paint_trampoline(widget_t *, canvas_t *),
@@ -333,8 +334,10 @@ extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(voi
     stock_netservice_row_trampoline(widget_t *, event_t *), stock_online_match_trampoline(void *);
 extern int scrobble_ready(int *linkable), scrobble_start(void), scrobble_poll(int *sent),
     scrobble_flag(const char *key), scrobble_value(const char *key);
-extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missing(void);
+extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missing(void),
+    scrobble_auto_off(void);
 int scrobble_auth(const char *key, const char *secret, const char *token, char *json, unsigned cap);
+void scrobble_pair(char *key, char *secret);
 int lastfm_link(void *ctx, event_t *event);
 extern const char *now_tag(void *r, int field);
 extern void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing record, or 0 */
@@ -371,6 +374,13 @@ void paint_panel(widget_t *w, canvas_t *canvas, const rect_t *r, const char *sha
 #define PANEL_DROP 2
 unsigned stops_row(const stops_t *s, int j, int h) __attribute__((pure));
 int bar_repaint(const void *info);
+/* samplerate.c: Show Sample Rate's setting (pod_value); the tick's read of the rate, 1 when the
+ * bar's text changed; bar_sync's px the right-hand group's ink reaches from the battery's right
+ * edge; the bar's paint, which draws the text the tick read */
+extern int sr_setting;
+int bar_rate_stale(void);
+void bar_rate_room(int used);
+void bar_rate_paint(widget_t *bar, canvas_t *canvas);
 void clock_text(widget_t *label, int negative, int t);
 widget_t *list_row(widget_t *view, const char *icon, int (*click)(void *, event_t *), void *ctx);
 int language_offered(void); /* language.c */
@@ -780,6 +790,7 @@ void *click_bound(widget_t *w, const void *fn); /* w's EVT_CLICK item bound to f
 void qm_playlist_bind(widget_t *w, int depth, int (*pick)(void *, event_t *));
 void qm_select(void);
 int qm_own_songs(void); /* queue_menu.c: the class a row of songs' own add takes them as, else 0 */
+int search_rows(widget_t *win, widget_t *view); /* library_lists.c: Search's tab, for a hold */
 /* The most songs one Add to Playlist adds (playlists.c pl_add_songs): the editor's PLE_ROWS, and
  * the bound on how long an add runs behind the picker, a slice a pass of the UI's loop. Stock's add
  * has no limit: batch_add_file (0x4ff344) runs a copy check, a highest-id read and an insert

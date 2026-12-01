@@ -63,6 +63,11 @@ static int vol_poll(const void *info) {
     return 8; /* RET_REPEAT */
 }
 
+/* The part of w a volume of level fills, of max (0 with no max). */
+static int vol_part(int w, int level, int max) {
+    return max > 0 ? w * clamp_step(0, max, level) / max : 0;
+}
+
 #define VOL_CL_X 28 /* Classic's and the flat panel: its ring and corners clear the glass */
 /* The volume, drawn by stock's dialog/volume_dialog itself: transparent and full-screen (its
  * dimming highlight removed at build time, tools/ipod.py), it opens on the wheel's volume and
@@ -139,7 +144,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     if (gloss) { /* no number */
         int L = ipod_light(), bx = 68, bw = 243, y = 271;
         paint_panel(top, canvas, &area, "classic_light_panel_shadow", 0);
-        paint_rows_bar(canvas, bx, y, bw, 17, max > 0 ? bw * clamp_step(0, max, level) / max : 0);
+        paint_rows_bar(canvas, bx, y, bw, 17, vol_part(bw, level, max));
         limit_mark(canvas, RGBA(scheme()->ink), bx, bw, y + 17, max);
         paint_art(top, canvas, L ? "classic_light_spk_quiet_l" : "classic_light_spk_quiet_d", 52,
                   y + 2);
@@ -150,7 +155,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     }
     if (flat) { /* no number */
         rect_t track = { area.x + 40, area.y + area.h / 2 - 2, area.w - 92, 4 }, on = track;
-        on.w = max > 0 ? track.w * clamp_step(0, max, level) / max : 0;
+        on.w = vol_part(track.w, level, max);
         if (on.w && on.w < 4) on.w = 4; /* the least it shows is its own round ends */
         flat_box(canvas, &area, TOAST_RGBA, 12);
         round_fill(canvas, &track, 0x6b6b6b, 2);
@@ -161,7 +166,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
-    int w = max > 0 ? bar.w * clamp_step(0, max, level) / max : 0;
+    int w = vol_part(bar.w, level, max);
     if (beside) { /* paper over the times alone; ponytail: the elapsed time's box also takes the
                    * reflection's faint last rows (internals.md) */
         canvas_set_fill_color(canvas, RGBA(0));
@@ -205,7 +210,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         rect_t pct = { 0, dy + I(dots, W_Y) + I(dots, W_H) / 2 - VOL_PCT_PX / 2 - 2,
                        I(st.np_win, W_W), VOL_PCT_PX + 4 },
                clip;
-        k = put_num(s, max > 0 ? (unsigned)(100 * clamp_step(0, max, level) / max) : 0);
+        k = put_num(s, (unsigned)vol_part(100, level, max));
         s[k++] = '%';
         /* White, which the text setter (ui_ink) flips to the ink on Light Mode's paper, as the
          * image hook flips the speakers: flipped here too, it came back white on white. */

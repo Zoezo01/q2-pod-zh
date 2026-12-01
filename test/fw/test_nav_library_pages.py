@@ -12,6 +12,7 @@ import struct
 import pytest
 
 import host
+import messy_playlists
 from conftest import FNV_PRIME, O, Deques, Files, dir_readdir, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name, stock_stub
 from conftest import Rows as HeldRows  # Rows here is Folder view's list
 from test_addon import Pg  # test_addon.py keeps the mirror
@@ -1142,7 +1143,8 @@ def test_a_file_two_cue_tracks_run_to_the_end_of_is_kept_once(fw, ui, song, cloc
 class Up(C.Structure):
     _fields_ = [('lock', C.c_uint * 16), ('thread', C.c_ulong), ('running', C.c_int), ('done', C.c_int), ('ok', C.c_int),
                 ('sent', C.c_int), ('cfg', (C.c_char * 256) * 6), ('app', C.c_char * 16), ('name', C.c_char * 32),
-                ('marks', C.c_int), ('own', C.c_int), ('ask', C.c_int), ('missing', C.c_int)]
+                ('marks', C.c_int), ('own', C.c_int), ('ask', C.c_int), ('missing', C.c_int),
+                ('refused', C.c_int)]
 
 
 class Scrobbler:
@@ -1188,6 +1190,16 @@ def test_upload_reports_how_it_went(fw, ui, ok, sent, toast, pending):
     assert scrobbler.sa.pending == pending  # listens sent no longer count toward the automatic upload
 
 
+def test_upload_scrobbles_opens_link_last_fm_when_last_fm_refuses_the_password(fw, ui):
+    scrobbler = Scrobbler(fw)
+    scrobbler.sa.pending = 5
+    call(fw, 'upload_scrobbles')
+    scrobbler.ends(0, 0)
+    scrobbler.up.refused = 1
+    assert ui.fire('upload_wait') == 0 and scrobbler.sa.pending == 5
+    assert ui.toasts[1:] == ['Check the Last.fm API key and secret']  # Link Last.fm's, with no API pair here
+
+
 @pytest.mark.parametrize('ok, misses', [(1, 0), (0, 3)])
 def test_upload_scrobbles_success_starts_the_automatic_uploads_waits_over(fw, ui, ok, misses):
     """Three automatic tries in a row sent nothing, so the next wake waits two hours; Upload Scrobbles that
@@ -1230,6 +1242,33 @@ def test_the_automatic_upload_ends(fw, ok, pending):
     scrobbler.ends(ok, 3)
     auto()
     assert scrobbler.sa.running == 0 and scrobbler.sa.pending == pending  # sent listens no longer wait
+
+
+@pytest.mark.parametrize('usb', [False, True])
+def test_three_failed_automatic_uploads_in_a_row_turn_auto_off(fw, ui, usb):
+    """SA_FAILS (3) in a row write AUTO=0 and say so; a success between them starts the count over. Not while a
+    computer has the card: the next failure tries again."""
+    scrobbler = Scrobbler(fw, auto=b'1')
+    fw.mock('time_now_ms', lambda *_: 10 ** 9)
+    fw.mock('navigator_window_is_exist', lambda name, *_: usb and C.string_at(name) == b'usbmode_page')
+    writes = []
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: writes.append(
+        (C.string_at(path), C.string_at(section), C.string_at(key), C.string_at(value))) or 0)
+    auto = fw.fn('scrobble_auto', None)
+
+    def upload(ok):
+        scrobbler.up.running, scrobbler.sa.running = 1, 1
+        scrobbler.ends(ok, 0)
+        auto()
+    for ok in (0, 0, 1, 0, 0):
+        upload(ok)
+    assert not writes and not ui.toasts and scrobbler.sa.failed == 2
+    upload(0)
+    if usb:
+        assert not writes and not ui.toasts and scrobbler.sa.failed == 3
+    else:
+        assert writes == [(b'/mnt/mmc/.scrobble.ini', b'SCROBBLE', b'AUTO', b'0')]
+        assert ui.toasts == ['3 uploads failed: automatic uploads off'] and scrobbler.sa.failed == 0
 
 
 @pytest.mark.parametrize('why', ['failed', 'off'])
@@ -1685,6 +1724,43 @@ def test_an_album_s_rating_is_kept_apart_from_its_songs(fw, ui, song, st, qm):
     kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
     assert kept(1, 0xa1b0) == 5 and kept(0, 0xa1b0) == 0 and RATINGS not in files.files
     assert ALBUM_RATINGS in files.files
+
+
+def test_a_lookup_answers_as_the_linear_rule_over_duplicate_keys_before_and_after_a_keep(fw):
+    """rate_slot's index: over random tables whose keys repeat with hearts that differ, the lookup finds the slot a
+    scan would, free or not, and rate_kept the hearts there, before and after rate_keep changes a table."""
+    rng = random.Random(9)
+    bases = [0] + [rng.getrandbits(32) & ~7 for _ in range(24)]
+    paths = [RATINGS, ALBUM_RATINGS, ARTIST_RATINGS]
+    tables = [[rng.choice(bases) | rng.randrange(1, 8) if rng.random() < 0.6 else 0 for _ in range(RATE_SLOTS)]
+              for _ in paths]
+    files = Files(fw, {path: struct.pack(f'<{RATE_SLOTS}I', *words) for path, words in zip(paths, tables)})
+    slot = fw.fn('ratings__rate_slot', C.c_int, C.c_int, C.c_uint, C.c_int)
+    kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
+    keep = fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)
+    changes = [(bases[3] | 2, 2), (bases[3] | 5, 0), (bases[7] | 1, 4), (rng.getrandbits(32), 3), (bases[0] | 6, 1)]
+    keys = [b | h for b in bases for h in range(8)] + [rng.getrandbits(32) for _ in range(40)] + [k for k, _ in changes]
+
+    def linear(words, key, free):  # the scan's rule: the first matching word, else the first free one
+        first = next((i for i, w in enumerate(words) if w and (w ^ key) < 8), -1)
+        if first >= 0 or not free:
+            return first
+        return next((i for i, w in enumerate(words) if not w), -1)
+
+    def check():
+        for k, path in enumerate(paths):
+            words = list(struct.unpack(f'<{RATE_SLOTS}I', files.files[path]))
+            for key in keys:
+                assert [slot(k, key, free) for free in (0, 1)] == [linear(words, key, free) for free in (0, 1)]
+                i = linear(words, key, 0)
+                n = words[i] & 7 if i >= 0 else 0
+                assert kept(k, key) == (n if n <= 4 + (k != 0) else 0)
+
+    check()  # the index is built by these lookups
+    for k in range(3):
+        for key, n in changes:
+            assert keep(k, key, n) in (0, 1)
+    check()  # after the keeps: the index is rebuilt, with the same answers
 
 
 @pytest.mark.parametrize('album, table', [(0, RATINGS), (1, ALBUM_RATINGS), (2, '/mnt/data/ringnav-artist-ratings')])
@@ -2444,16 +2520,16 @@ def test_home_counts_the_shown_services(fw, hide, services):
 
 
 def test_home_counts_the_games_page_s_rows(fw, ui):
-    """Home's Games caption is what Games lists: its own games and the card's, one fewer once a card game goes."""
+    """Home's Games caption is what Games lists: the card's games, none once the card has none."""
     disk = Disk(fw, {**deezer(), **BLOCKS})
     Config(fw)
     fw.fn('games_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     rows = ui.captions(ui.top())
-    assert rows[-1] == 'Blocks' and 'Deezer' not in rows and home_pane(fw)[1] == len(rows)
+    assert rows == ['Blocks'] and home_pane(fw)[1] == len(rows)
     ui.close(ui.top())
     for path in BLOCKS:
         del disk.files[path]
-    assert home_pane(fw)[1] == len(rows) - 1
+    assert home_pane(fw)[1] == 0
 
 
 def statfs(fw, device=(1, 2), bsize=4096, bavail=0):
@@ -2511,8 +2587,8 @@ def test_the_library_s_rows_in_their_order(fw, ui, st, theme, lead):
     boot(fw, st, theme)
     win, view = library(fw, ui)
     # My Fav and Frequent hidden, kept in the page for stock's index: Ratings and Most Played list theirs; Apps
-    # hidden with no app for it
-    assert page_rows(ui, view) == [(c, c not in ('My Fav', 'Frequent', 'Apps')) for c in lead + [
+    # and Games hidden with no app or card game for them
+    assert page_rows(ui, view) == [(c, c not in ('My Fav', 'Frequent', 'Apps', 'Games')) for c in lead + [
         'Shuffle', 'Artist', 'Album', 'All Songs', 'Genre', 'Era', 'Playlist', 'Ratings', 'My Fav', 'Recently Added', 'Recent',
         'Most Played', 'Frequent', 'Hi-Res', 'Long Songs', 'Apps', 'Games', 'App Store', 'Update Library']]
 
@@ -2524,6 +2600,17 @@ def test_the_library_adds_the_card_s_media_folders_and_upload(fw, ui):
     rows = [c for c, _ in page_rows(ui, view)]
     assert rows[rows.index('Long Songs'):] == ['Long Songs', 'Podcasts', 'Audiobooks', 'Apps', 'Games', 'App Store',
                                                'Upload Scrobbles', 'Update Library']
+
+
+@pytest.mark.parametrize('config, shown', [({}, False), ({'SESSION_KEY': b'sk'}, True),
+                                          ({'API_KEY': b'key', 'API_SECRET': b'sec'}, True)])
+def test_upload_scrobbles_waits_for_a_login_with_only_q2_pods_api_pair(fw, ui, config, shown):
+    """Q2 Pod's own pair alone is Network's Link Last.fm, not an Upload Scrobbles row; a session key it saved, or the
+    card's own pair (whose press opens Link Last.fm), is."""
+    from test_scrobble import app_pair
+    app_pair(fw)
+    win, view = library(fw, ui, **config)
+    assert ('Upload Scrobbles' in [c for c, _ in page_rows(ui, view)]) == shown
 
 
 TAPE = {'/mnt/mmc/.tape/q2app': b'name=Mixtape\nrow=library\n', '/mnt/mmc/.tape/q2-tape': b'ELF'}
@@ -2552,6 +2639,25 @@ def test_apps_lists_the_card_apps_whose_row_is_the_library_s_by_name_above_games
     assert [(fn, ctx) for item in ui.kids[ui.view(page)] for w, e, fn, ctx in ui.handlers
             if w == item and e == EVT_CLICK] == [(ui.fn('addon_lib_open'), 0), (ui.fn('addon_lib_open'), 1)]
     assert ui.key(page, KEY_RETURN) == STOP and ui.backs == 1  # back to the Library
+
+
+def test_games_shows_while_the_card_has_a_game_and_follows_it_as_apps_does(fw, ui):
+    """The Games row is shown while the card has a card game, as the Apps row while it has an app: read when the
+    Library is built, and again when an App Store job ends on it."""
+    disk = Disk(fw, {}).files
+    Config(fw)
+    fw.mock('stock_localmusic_trampoline', lambda *_: 9)
+    win, view = stock_page(ui, 'scroll_view_localmusic', *[(c, None, str(i)) for i, c in enumerate(LIBRARY_STOCK)])
+    fw.fn('ringnav_localmusic', C.c_int, C.c_void_p, C.c_void_p)(win, None)
+    sync = lambda w: CLICK(ui.fn('addon_apps_sync'))(w, 0)
+    assert ('Games', False) in page_rows(ui, view)
+    disk.update(BLOCKS)
+    sync(0)  # an App Store job's end on the Library
+    assert ('Games', True) in page_rows(ui, view)
+    for path in BLOCKS:
+        del disk[path]
+    sync(0)
+    assert ('Games', False) in page_rows(ui, view)
 
 
 def test_apps_shows_once_an_app_is_there_and_its_page_follows_the_card(fw, ui):
@@ -2652,11 +2758,10 @@ def test_the_library_s_apps_handler_is_set_once(fw, ui):
 
 @pytest.mark.parametrize('key, gone', [('HIDEAPPS', 'Apps'), ('HIDEGAMES', 'Games'), ('HIDESTORE', 'App Store')])
 def test_each_hide_switch_takes_its_row_off_the_library(fw, ui, key, gone):
-    win, view = library(fw, ui, files=TAPE, **{key: b'1'})
+    win, view = library(fw, ui, files={**TAPE, **BLOCKS}, **{key: b'1'})
     rows = [c for c, shown in page_rows(ui, view) if shown]
     assert rows[rows.index('Long Songs'):] == [c for c in ('Long Songs', 'Apps', 'Games', 'App Store', 'Update Library')
                                                if c != gone]
-    assert (gone == 'Apps') == (not [h for h in ui.handlers if h[0] == win and h[1] == EVT_WINDOW_FOREGROUND])
 
 
 @pytest.mark.parametrize('config, shown', [({}, True), ({'HIDEHIRES': b'1'}, False)])
@@ -3605,60 +3710,47 @@ def test_the_editor_s_close_frees_all_but_the_held_key(fw, ui):
 
 
 class Playlists:
-    """playlist's rows by id: (cd_num, fileurl, time, time_end), and SQLite as ple_mutate speaks to it: its
-    statements, a failure where asked, and the rows' state after a commit (a rollback puts them back)."""
+    """playlist's rows by id: (cd_num, fileurl, time, time_end), in stock's table on SQLite, which runs what ple_mutate
+    sends as sqlite3_exec does: its statements, a failure where asked (which refuses the batch before it runs), and
+    the rows as the database has them. It runs the host's SQLite, so a statement only the device's 3.19.3 refuses
+    isn't caught."""
     def __init__(self, fw, rows, fail=(), opens=True):
-        self.rows, self.fail, self.opens, self.log, self.keep = dict(rows), fail, opens, [], []
-        self.saved = dict(rows)
+        self.fail, self.opens, self.log, self.keep = fail, opens, [], []
+        self.db = sqlite3.connect(':memory:', isolation_level=None)  # the statements' own begin, commit and rollback
+        self.db.execute(messy_playlists.DDL)
+        self.db.executemany('insert into playlist(id, cd_num, fileurl, time, time_end) values (?, ?, ?, ?, ?)',
+                            [(i, cd, url.decode(), cue, end) for i, (cd, url, cue, end) in rows.items()])
         fw.mock('sqlite3_open', lambda path, db, *_: 14 if not self.opens else C.c_void_p.from_address(db).__setattr__('value', 0xdb) or 0)
         fw.mock('sqlite3_exec', self.run)
-        fw.mock('sqlite3_close', lambda *_: self.log.append('close') and 0)
+        fw.mock('sqlite3_close', self.close)
 
-    def rows_to(self, callback, ctx, rows):
-        call = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.POINTER(C.c_char_p), C.c_void_p)(callback)
-        for values in rows:
-            cells = (C.c_char_p * len(values))(*values)
-            self.keep.append(cells)
-            if call(ctx, len(values), cells, None):
-                return 4  # SQLITE_ABORT
-        return 0
+    def close(self, *_):
+        """sqlite3_close: a transaction left open goes back, as SQLite's own close does."""
+        self.log.append('close')
+        if self.db.in_transaction:
+            self.db.execute('rollback')
+
+    @property
+    def rows(self):
+        return {i: (cd, url.encode(), cue, end)
+                for i, cd, url, cue, end in self.db.execute('select id, cd_num, fileurl, time, time_end from playlist')}
 
     def run(self, db, sql, callback, ctx, *_):
         sql = C.string_at(sql).decode()
         self.log.append(sql)
         if any(f in sql for f in self.fail):
             return 1
-        if sql == 'begin immediate':
-            self.saved = dict(self.rows)
-            return 0
-        if sql == 'rollback':
-            self.rows = dict(self.saved)
-            return 0
-        if sql == 'commit':
-            return 0
-        if sql.startswith('select id,fileurl'):
-            dest, a, b = map(int, re.findall(r'-?\d+', sql)[-3:])
-            found = [(b'%d' % i, r[1], b'%d' % r[2], b'%d' % r[3]) for i, r in sorted(self.rows.items())
-                     if r[0] == dest and i in (a, b)]
-            return self.rows_to(callback, ctx, found)
-        if sql.startswith('select case'):
-            top = max(self.rows, default=100)
-            return self.rows_to(callback, ctx, [(None if top >= 2 ** 31 - 1 else b'%d' % (max(100, top) + 1),)])
-        status = 0
-        for statement in sql.split(';'):
-            if m := re.fullmatch(r'update playlist set id=(-?\d+) where cd_num=(\d+) and id=(-?\d+)', statement):
-                to, dest, at = map(int, m.groups())
-                changed = at in self.rows and self.rows[at][0] == dest
-                if changed:
-                    self.rows[to] = self.rows.pop(at)
-            elif m := re.fullmatch(r'delete from playlist where cd_num=(\d+) and id=(-?\d+)', statement):
-                dest, at = map(int, m.groups())
-                changed = at in self.rows and self.rows[at][0] == dest
-                if changed:
-                    del self.rows[at]
-            elif statement == 'select changes()':
-                status = status or self.rows_to(callback, ctx, [(b'%d' % changed,)])
-        return status
+        for statement in filter(str.strip, sql.split(';')):  # ple_mutate's hold no quoted ';'
+            try:
+                found = self.db.execute(statement).fetchall()
+            except sqlite3.Error as e:
+                return e.sqlite_errorcode & 0xFF  # the primary code, as sqlite3_exec returns
+            for values in found if callback else ():
+                cells = (C.c_char_p * len(values))(*[None if v is None else str(v).encode() for v in values])
+                self.keep.append(cells)
+                if ROW(callback)(ctx, len(values), cells, None):
+                    return 4  # SQLITE_ABORT
+        return 0
 
 
 def entry(song, id_, path, cue=0, end=0):
@@ -3685,6 +3777,7 @@ def test_removing_a_playlist_song_deletes_its_row(fw, song):
 @pytest.mark.parametrize('rows', [
     {201: (3, b'/m/other.flac', 0, 0), 202: (3, b'/m/b.flac', 0, 0)},  # another song there since
     {201: (3, b'/m/a.flac', 5, 0), 202: (3, b'/m/b.flac', 0, 0)},  # another CUE track of the file
+    {201: (3, b'/m/a.flac', 0, 5), 202: (3, b'/m/b.flac', 0, 0)},  # another CUE end
     {201: (4, b'/m/a.flac', 0, 0), 202: (3, b'/m/b.flac', 0, 0)},  # in another playlist
     {202: (3, b'/m/b.flac', 0, 0)},  # gone
 ])
@@ -3712,6 +3805,16 @@ def test_a_database_that_refuses_leaves_the_playlist(fw, song, fail, rolled):
 def test_a_database_that_will_not_open_is_left(fw, song):
     db = Playlists(fw, {}, opens=False)
     assert mutate(fw, 3, entry(song, 201, b'/m/a.flac')) == 0 and db.log == []
+
+
+def test_a_move_takes_the_ids_as_they_are_and_parks_a_song_at_the_top_id_there_is_room_for(fw, song):
+    """A playlist's songs keep the ids stock gave them, gaps and all, from 101 (the playlists' own rows are 100 and
+    under). The swap parks one above every id in the table, here the last a 32-bit id has (2147483647), and leaves
+    no id behind."""
+    rows = {101: (3, b'/m/a.flac', 0, 0), 405: (3, b'/m/b.flac', 0, 0), 2 ** 31 - 2: (9, b'/m/z.flac', 0, 0)}
+    db = Playlists(fw, rows)
+    assert mutate(fw, 3, entry(song, 101, b'/m/a.flac'), entry(song, 405, b'/m/b.flac')) == 1
+    assert db.rows == {101: (3, b'/m/b.flac', 0, 0), 405: (3, b'/m/a.flac', 0, 0), 2 ** 31 - 2: (9, b'/m/z.flac', 0, 0)}
 
 
 # After Upload Scrobbles, with a secrets app keeping the logins (scrobble.c secrets_save sets ask).

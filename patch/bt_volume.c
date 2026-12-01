@@ -10,7 +10,7 @@
  * takes its own level.
  *
  * ponytail: a key for every device ever connected, never removed (about 20 bytes of config.ini
- * each). Inferred from stock's callers, not seen on a Q2: the device is in the link list by the
+ * each). Inferred from stock's callers: the device is in the link list by the
  * time stock moves the output to it (handleBluetoothLink, checkBluetoothStatus); if it isn't,
  * the lower level plays until bt_device_poll's next look, at most 500 ms. */
 static struct {

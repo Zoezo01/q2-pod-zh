@@ -42,14 +42,13 @@ int ringnav_post_key(void *loop, int pressed, int key); /* navigation.c: SyncLin
 int ringnav_queue_event(void *loop, const unsigned *r); /* the UI loop's queue's one way in */
 extern int wheel_guard; /* Volume guard: the screen-off wheel's guard, 0 off */
 /* iPod: while wheel_raw is set the wheel posts no ticks and adds its raw travel to wheel_travel,
- * 200 units a turn, rising anticlockwise (games.c's Bricks, Now Playing's lyrics, 2: Cover Flow's
+ * 200 units a turn, rising anticlockwise (a card game, Now Playing's lyrics, 2: Cover Flow's
  * thumb, whose travel still counts towards Return's stop and which reads wheel_mute); wheel_held is
  * set while a finger is on the wheel */
 extern volatile int wheel_raw, wheel_travel, wheel_held, wheel_mute;
 enum { WHEEL_TICKS, WHEEL_RAW, WHEEL_THUMB }; /* wheel_raw's values: off, 1, 2 */
 extern volatile unsigned wheel_frame_at;      /* the wheel's last frame with pressure */
 enum { THUMB_MOVED = 1, THUMB_TURNED = 2, THUMB_CLICK = 4 }; /* coverflow_wheel_poll's answer */
-void wheel_gate_note(void); /* --dev: tick_gate dropped a tick for want of a frame */
 int playback_keeps(void *q, int at), restart_armed(int key);
 void playback_np(void);
 #endif

@@ -11,7 +11,7 @@ import sys; sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first
 from build import FUNCTIONS, ROOT
 from peq import LIBC
 sys.path.insert(0, str(ROOT/'test/fw'))  # the EQ structs, one copy: test/fw/test_peq.py's
-from test_peq import Band, Coeff, Dsp as DSP, Engine, EqState as State, EQ_OFF, EQ_3, EQ_PEQ, Error, Preset, V2  # noqa: E402
+from test_peq import Band, Dsp as DSP, Engine, EqState as State, EQ_OFF, EQ_3, EQ_PEQ, Error, Preset, V2  # noqa: E402
 
 PROTOTYPES = {**FUNCTIONS, **LIBC}  # the stock calls the host shims stand in for
 
@@ -2532,8 +2532,10 @@ def scrobble_check(tmp):
             '__attribute__((weak)) int addon_secrets(char *id, char *name, int scan) { (void)id, (void)name, (void)scan; return 0; }',
             '__attribute__((weak)) int secrets_get(const char *app, char *out, unsigned max) { (void)app, (void)out, (void)max; return -1; }',
             '__attribute__((weak)) int addon_wake(const char *id) { (void)id; return 0; }',
-            '__attribute__((weak)) int secrets_put(const char *app, const char *body, unsigned len) { (void)app, (void)body, (void)len; return 0; }']
-    shim += [f'{PROTOTYPES[n][0]} {n}({PROTOTYPES[n][1]});' for n in PROTOTYPES if n.startswith(('curl_', 'MD5_', 'toolsReadConfig'))]
+            '__attribute__((weak)) int secrets_put(const char *app, const char *body, unsigned len) { (void)app, (void)body, (void)len; return 0; }',
+            # scrobble_auto_off's, which scrobble_ui.c calls (test/fw has it)
+            '__attribute__((weak)) int toolsWriteConfig(const char *p, const char *s, const char *k, const char *v) { (void)p, (void)s, (void)k, (void)v; return -1; }']
+    shim += [f'{PROTOTYPES[n][0]} {n}({PROTOTYPES[n][1]});' for n in PROTOTYPES if n.startswith(('curl_', 'MD5_', 'toolsReadConfig', 'toolsWriteConfig'))]
     (tmp/'scrobble_shim.h').write_text('\n'.join(shim) + '\n')
     (tmp/'scrobble_test.c').write_text(SCROBBLE)
     binary = tmp/'scrobble_test'
@@ -2800,10 +2802,10 @@ static int addon_answers(const char *id) { return 1; }
 static int media_owner(void) { return 1; }
 static int media_playing(void) { return 0; }
 static int addon_game_audio(void) { return 0; }
-static _Atomic int status = 1, gate, performing, performs, ended;
+static _Atomic int status = 1, gate, performing, performs, ended, polls, hold, parked;
 static _Atomic unsigned long long clk = 1000;
 static char last[64];
-static int mclGetPlayStatus(void) { return status; }
+static int mclGetPlayStatus(void) { ++polls; return status; }
 static unsigned long long now_ms(void) { return clk; }
 static unsigned time_now_ms(void) { return (unsigned)clk; }
 static void sleep_ms(unsigned ms) { usleep(ms * 1000); }
@@ -2867,7 +2869,11 @@ static int curl_easy_setopt(void *c, int o, ...) {
 }
 static int curl_easy_perform(void *c) {
     snprintf(last, sizeof last, "%s", h.url); ++performs; performing = 1;
-    while (gate) if (h.prog(h.pdata, 0, 0, 0, 0)) { performing = 0; return 42; } else usleep(1000);
+    while (gate) {
+        while (hold) { parked = 1; usleep(1000); } /* held between two progress calls (park) */
+        parked = 0;
+        if (h.prog(h.pdata, 0, 0, 0, 0)) { performing = 0; return 42; } else usleep(1000);
+    }
     h.sink("data", 1, 4, h.data); performing = 0; return 0;
 }
 static int curl_easy_getinfo(void *c, int i, long *code) { *code = 200; return 0; }
@@ -2882,23 +2888,31 @@ static void wait_for(_Atomic int *v, int want) { for (int i = 0; i < 3000 && *v 
 static int has(const char *id) { char p[300]; snprintf(p, sizeof p, TIDAL_DIR "/%s-27.flac", id); return !access(p, 0); }
 static void play(const char *id) { char u[64]; snprintf(u, sizeof u, "https://x/%s.flac", id); tidal_play(u, id, 0); }
 static void finish(int n) { usleep(20000); gate = 0; wait_for(&ended, n); usleep(20000); }
+/* The transfer has asked the play status since this call. progress() reads the clock before it asks, so the stop it
+ * stamps or measures then is at the clock as it was: no sleep is long enough for that on a loaded machine. */
+static void polled(void) { int n = polls; for (int i = 0; i < 3000 && polls == n; i++) usleep(1000); assert(polls != n); }
+/* The transfer held between two progress calls until hold = 0, so the test's calls all run before its next progress() call. */
+static void park(void) { hold = 1; wait_for(&parked, 1); }
 int main(void) {
-    gate = 1; play("A"); wait_for(&performing, 1); /* stopped 2 s between tracks, then playing: kept */
-    clk += 2000; usleep(20000); status = 2; finish(1); assert(has("A"));
+    gate = 1; play("A"); wait_for(&performing, 1); /* stopped 2.5 s between tracks, then playing: kept */
+    polled(); clk += 2500; polled(); polled(); status = 2; finish(1); assert(has("A"));
     gate = 1; play("B"); wait_for(&performing, 1); /* stopped 3 s: Stop, dropped */
-    status = 1; usleep(20000); clk += 3001; wait_for(&ended, 2); assert(!has("B"));
+    status = 1; polled(); clk += 3001; wait_for(&ended, 2); assert(!has("B"));
     status = 2; gate = 1; play("C"); wait_for(&performing, 1); /* the same id again: one transfer */
     play("C"); finish(3); assert(has("C") && performs == 3);
     gate = 1; play("D"); wait_for(&performing, 1); /* a skip: D dropped, the same worker takes E */
     play("E"); wait_for(&ended, 4); wait_for(&performing, 1); assert(!strcmp(last, "https://x/E.flac"));
     finish(5); assert(!has("D") && has("E"));
     gate = 1; play("F"); wait_for(&performing, 1); /* G's job overtaken by a cached play: dropped */
-    play("G"); play("A"); finish(6); usleep(50000); assert(!has("F") && !has("G") && performs == 6);
+    park(); play("G"); play("A"); hold = 0; /* both before the transfer looks: else it may start G's first */
+    finish(6); usleep(50000); assert(!has("F") && !has("G") && performs == 6);
     /* Clear All under a running download: every file but .cache-size goes, and the copy that then
      * finishes is dropped, not renamed into place. */
     FILE *f = fopen(TIDAL_DIR "/.cache-size", "w"); fputs("2048M", f); fclose(f);
     gate = 1; play("H"); wait_for(&performing, 1);
-    tidal_clear(); int e = ended; finish(e + 1);
+    park(); tidal_clear(); int e = ended; hold = 0; /* read before the transfer's own drop is counted */
+    wait_for(&performing, 0); /* Clear All stopped it itself */
+    finish(e + 1);
     int left = 0; DIR *d = opendir(TIDAL_DIR);
     for (struct dirent *x; (x = readdir(d));) left += strcmp(x->d_name, ".") && strcmp(x->d_name, "..");
     closedir(d); assert(left == 1 && !access(TIDAL_DIR "/.cache-size", 0) && !has("H"));

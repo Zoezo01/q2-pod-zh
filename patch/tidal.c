@@ -184,6 +184,36 @@ static void tag(const char *tmp, char (*tags)[TIDAL_TAG], int pic) {
     if (!access(out, 0)) unlink(out);
 }
 
+/* The cover last thumbnailed into TIDAL_COVER: its source's path, and the size and mtime it had
+ * then. Download All's songs of one album share their cover, so each song after the first keeps
+ * the thumbnail as it is. Only the download thread reads or writes these. */
+static char thumbed[sizeof td.cover];
+static unsigned thumbed_st[2];
+
+/* cover's thumbnail in TIDAL_COVER, 1 when there is one. A source that can't be statted, or whose
+ * thumbnail failed, is never kept. */
+static int cover_thumb(const char *cover) {
+    unsigned st[36], now[2] = { 0, 0 };
+    int seen = *cover == '/' && !__xstat(3, cover, st);
+    if (seen) now[0] = st[12], now[1] = st[16];
+    if (seen && !strcmp(cover, thumbed) && !memcmp(now, thumbed_st, sizeof now) &&
+        !access(TIDAL_COVER, 0))
+        return 1;
+    *thumbed = 0;
+    int pic = *cover == '/' && thumb(cover, TIDAL_COVER, 640, 640);
+    if (pic && seen) {
+        tk_snprintf(thumbed, sizeof thumbed, "%s", cover);
+        memcpy(thumbed_st, now, sizeof now);
+    }
+    return pic;
+}
+
+/* download()'s libcurl handle, kept from one job to the next: a Download All run's songs each come
+ * on a thread of their own, so the handle lives while the run does, and one TLS handshake serves
+ * them all. It goes once no job waits and no run is on (download's exit, all_drop), and only the
+ * download thread uses it, while td.busy is set. */
+static void *dl_curl;
+
 /* Downloads tidal_play's job, then the job a track started meanwhile left, until none waits. */
 static void *download(void *unused) {
     char url[sizeof td.url], path[sizeof td.path], tmp[sizeof td.path + 4], tags[3][TIDAL_TAG],
@@ -193,20 +223,25 @@ static void *download(void *unused) {
         /* a later track's start drops it, unless it is Download All's */
         int all = td.job_all, job = td.job && (all || td.job_gen == td.gen);
         unsigned cleared = td.cleared;
+        void *left = 0; /* the handle, when no job or run needs it */
         td.busy = job, td.job = 0;
+        if (!job && !td.all) left = dl_curl, dl_curl = 0;
         if (job)
             memcpy(url, td.url, sizeof url), memcpy(path, td.path, sizeof path),
                 td.want = td.job_gen;
         if (job) memcpy(tags, td.tags, sizeof tags), memcpy(cover, td.cover, sizeof cover);
         pthread_mutex_unlock(td.lock);
+        if (left) curl_easy_cleanup(left);
         if (!job) return 0;
         /* now, while it's there: stock removes a page's covers as another opens */
-        int pic = *cover == '/' && thumb(cover, TIDAL_COVER, 640, 640);
+        int pic = cover_thumb(cover);
         tk_snprintf(tmp, sizeof tmp, "%s.tmp", path);
         unsigned stopped_at[2] = { 0, (unsigned)all };
         long code = 0;
         int ok = 0;
-        void *f = fopen(tmp, "wb"), *c = f ? curl_easy_init() : 0;
+        void *f = fopen(tmp, "wb");
+        if (f && !dl_curl) dl_curl = curl_easy_init();
+        void *c = f ? dl_curl : 0;
         if (c) {
             curl_easy_setopt(c, 10002, url);        /* CURLOPT_URL */
             curl_easy_setopt(c, 20011, curl_save);  /* WRITEFUNCTION */
@@ -226,7 +261,6 @@ static void *download(void *unused) {
             curl_easy_setopt(c, 81, 0L); /* SSL_VERIFYHOST */
             ok = !curl_easy_perform(c) && !curl_easy_getinfo(c, 0x200002, &code) &&
                  code == 200; /* RESPONSE_CODE */
-            curl_easy_cleanup(c);
         }
         if (f) {
             ok = ok && !fflush(f) && !fsync(fileno(f)) && !ferror(f);
@@ -269,6 +303,8 @@ static int cached(const char *key, const char *ext, char *path, unsigned n) {
 static void all_drop(void) {
     if (td.all) deque_destroy(td.all);
     td.all = 0;
+    /* no download running: the handle goes now, else the running download's exit takes it */
+    if (!td.busy && dl_curl) curl_easy_cleanup(dl_curl), dl_curl = 0;
 }
 
 /* Tidal Downloads' Clear All Downloads: every file in TIDAL_DIR, finished copies and .tmp ones;

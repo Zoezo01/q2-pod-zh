@@ -1,11 +1,13 @@
 """language.c: the copy's lines and their English fallbacks, the card's language packs, Remove and sync."""
 import ctypes as C
 import importlib
+import random
 import struct
 
 import pytest
 
-from conftest import O, Config, Files
+from conftest import O, Config, Files, block
+from test_e2e_system import Screen
 
 langpack = importlib.import_module('tools.langpack')
 
@@ -243,6 +245,19 @@ def test_the_row_needs_a_pack_with_a_table(fw, lang):
     assert offered() == 1 and picks(fw) == 3  # de, zh_CN and notes
 
 
+@pytest.mark.parametrize('name, listed', [
+    ('de.tsv', 1), ('es_AR.tsv', 1), ('en_ZA.tsv', 1), ('ab.tsv', 1), ('abcdefghijk.tsv', 1),
+    ('abcdefghijkl.tsv', 0), ('1de.tsv', 0), ('pt-BR.tsv', 0), ('de^.tsv', 0), ('a[b].tsv', 0),
+    ('de~.tsv', 0), ('.tsv', 0)])
+def test_a_table_is_named_by_a_code_of_2_to_11_letters_and_underscores(fw, lang, name, listed):
+    """docs/internals.md, Languages: a pack's tables are lang/<code>.tsv, a code letters and _, 2 to 11 of them. Each
+    name here is alone in its pack and holds a table, so the rule alone decides; one table is enough for the row."""
+    Config(fw)
+    lang.pack('langs')
+    lang.files['/mnt/mmc/.langs/lang/' + name] = lines(('Saved', 'Saved', 'Gespeichert'))
+    lang.dirs['/mnt/mmc/.langs/lang'].append(name)
+    assert fw.fn('language_offered', C.c_int)() == listed and picks(fw) == listed
+
 
 def test_every_table_of_a_big_pack_is_listed(fw, lang):
     Config(fw)
@@ -268,12 +283,14 @@ def test_remove_takes_the_copy(fw, lang):
     lang.files[COPY] = lines(('a', 'a', 'b'))
     lang.files['/mnt/data/q2-lang-fr.tsv'] = b'#'
     lang.files['/mnt/data/config.ini'] = b'x'
-    lang.dirs['/mnt/data'] = ['config.ini', 'q2-lang-de.tsv', 'q2-lang-fr.tsv', 'q2-lang-.tsv', 'q2-lang-de.tsv.new']
+    others = ['q2-lang-de.txt', 'my-lang-de.tsv']  # a copy's start with another end, and its end with another start
+    lang.files.update({'/mnt/data/' + name: b'x' for name in others})
+    lang.dirs['/mnt/data'] = ['config.ini', 'q2-lang-de.tsv', 'q2-lang-fr.tsv', 'q2-lang-.tsv', 'q2-lang-de.tsv.new', *others]
     removing(b'.other')
     assert COPY in lang.files
     removing(b'.langs')
     assert COPY not in lang.files and '/mnt/data/q2-lang-fr.tsv' not in lang.files
-    assert '/mnt/data/config.ini' in lang.files
+    assert '/mnt/data/config.ini' in lang.files and all('/mnt/data/' + name in lang.files for name in others)
     assert lang.written == []  # config.ini is the UI thread's
 
 
@@ -352,14 +369,59 @@ def test_the_language_in_use_or_a_no_is_no_change(fw, picking):
     assert picking.written == [] and set(picking.files) >= {COPY} and '/mnt/data/q2-lang-fr.tsv' not in picking.files
 
 
+def picked(fw, picking, i):
+    """A pick of row i of the page as it last listed the tables: the toasts it shows, and how often it restarts."""
+    toasts = []
+
+    def to(path, info, *_):
+        if C.string_at(path) == b'dialog/msginfo_dialog':
+            toasts.append(C.string_at(info + 8).decode())
+        return picking.answer[0]
+    fw.mock('navigator_to_with_context', to)
+    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(i, None)
+    return toasts, len(fw.calls('stock_reboot_trampoline'))
+
+
 def test_a_failed_copy_says_so_and_keeps_the_language(fw, picking):
     Config(fw, LANG='de')
     picking.files[COPY] = b'# Deutsch\n'
-    del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since the page was built
+    fw.fn('language_offered', C.c_int)()  # the page lists de and fr
+    del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since: the card out, or its pack removed
+    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n' and '/mnt/data/q2-lang-fr.tsv' not in picking.files
+    assert picked(fw, picking, 2) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
+
+
+def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
+    Config(fw, LANG='de')
+    picking.files[COPY] = b'# Deutsch\n'
+    picking.files['/mnt/data/q2-lang-fr.tsv'] = b'# Old\n'  # a copy already in place
     fw.fn('language_offered', C.c_int)()
-    picking.dirs['/mnt/mmc/.langs/lang'] = ['de.tsv', 'fr.tsv']
-    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(1, None)
-    assert picking.written == [] and COPY in picking.files  # and a toast says so
+    Files(fw, picking.files).fail_rename = True  # the copy's .new can't be put in its place
+    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n'
+    assert picking.files['/mnt/data/q2-lang-fr.tsv'] == b'# Old\n' and '/mnt/data/q2-lang-fr.tsv.new' not in picking.files
+
+
+def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_restarts_last(fw, picking):
+    """language.c's order, so that a cut at any point keeps the old language, or English: LANG never names a table that
+    isn't on flash yet, and the copy in use goes only once LANG names another."""
+    Config(fw, LANG='de')
+    picking.files[COPY] = b'# Deutsch\n'
+    fw.fn('language_offered', C.c_int)()
+    files, steps = Files(fw, picking.files), []
+
+    def step(what, path=None):  # the copies' own steps: the restart's save of the queue is playback.c's
+        if path is None or C.string_at(path).startswith(b'/mnt/data/q2-lang-'):
+            steps.append(what if path is None else (what, C.string_at(path).decode()))
+    fw.mock('fw_rename', lambda old, new, *_: step('in place', new) or files.rename(old, new))
+    fw.mock('fw_unlink', lambda path, *_: step('gone', path) or picking.files.pop(C.string_at(path).decode(), None) and 0)
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: step(
+        tuple(C.string_at(s).decode() for s in (path, section, key, value))))
+    fw.mock('stock_reboot_trampoline', lambda *_: step('restart'))
+    picked(fw, picking, 1)
+    assert steps == [('in place', '/mnt/data/q2-lang-fr.tsv'), ('/mnt/data/config.ini', 'Q2POD', 'LANG', 'fr'),
+                     ('gone', COPY), 'restart']
 
 
 def test_sync_copies_a_packs_font_in_any_language(fw, lang):
@@ -406,6 +468,171 @@ def test_a_packs_font_draws_what_no_face_has(fw, lang, copied):
     assert got == [('stock', 65, 20), (to, 0x627, 20), (to, 0xfefb, 18), (to, 0x5d0, 20), (to, 0x200f, 20)]
     assert made == ([(b'q2-font', b'\0\1\0\0')] if copied else [])  # read at the first, once
     assert glyph(None, 65, 20, g) == glyph(C.addressof(stock), 65, 20, None) == 0x10  # stock's bad params
+
+
+def marked(marker=True):
+    """A font_t whose get_glyph gives U+E7FF ink and no advance (a font with the Tamil glyphs), else the advance
+    an older font's missing glyph has. Width and height at +4/+6, advance at +8."""
+    pack = C.create_string_buffer(b'pack', 0x40)
+
+    def get(_font, code, _size, glyph):
+        C.memmove(glyph + 4, b'\x05\0\x09\0' + (b'\0\0' if marker and code == 0xE7FF else b'\x04\0'), 6)
+        return 0
+    KEPT.append(GLYPH(get))
+    C.c_void_p.from_buffer(pack, 0x24).value = C.cast(KEPT[-1], C.c_void_p).value
+    return pack
+
+
+def with_q2dv(table):
+    """A pack's font file: sfnt()'s tables and a q2DV table at its end."""
+    return sfnt(tables=TABLES + [('q2DV', len(table))])[:-len(table)] + table
+
+
+def q2dv(keys, codes=None):
+    """A q2DV v1 table of these keys (bytes, sorted), glyph indices 0 up unless given."""
+    offsets = [0]
+    for k in keys:
+        offsets.append(offsets[-1] + len(k))
+    codes = list(range(len(keys))) if codes is None else codes
+    return struct.pack(f'>{2 + len(offsets) + len(codes)}H', 1, len(keys), *offsets, *codes) + b''.join(keys)
+
+
+def cluster_fn(fw, name):
+    fn = fw.fn(name, C.c_uint, C.POINTER(C.c_uint), C.c_uint, C.POINTER(C.c_uint))
+
+    def run(text):
+        buf, n = (C.c_uint * max(len(text), 1))(*map(ord, text)), C.c_uint()
+        return fn(buf, len(text), C.byref(n)), n.value
+    return run
+
+
+@pytest.mark.parametrize('marker', [False, True])
+def test_tamil_lyrics_need_the_marker_in_the_packs_font(fw, lang, marker):
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt()
+    pack = marked(marker)
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    assert fw.fn('tamil_font_ready', C.c_int)() == marker
+
+
+def test_no_packs_font_no_tamil(fw, lang):
+    assert fw.fn('tamil_font_ready', C.c_int)() == 0
+
+
+@pytest.mark.parametrize('text, code, consumed', [
+    ('A', ord('A'), 1), ('漢', ord('漢'), 1), ('ش', ord('ش'), 1), (' ', 32, 1),
+    ('அ', 0xE850, 1), ('க', 0xE950, 1), ('கி', 0xE952, 2), ('கீ', 0xE953, 2),
+    ('கு', 0xE954, 2), ('கூ', 0xE955, 2), ('கெ', 0xE956, 2), ('கே', 0xE957, 2),
+    ('கை', 0xE958, 2), ('கொ', 0xE959, 2), ('கோ', 0xE95A, 2), ('கௌ', 0xE95B, 2),
+    ('க்', 0xE95C, 2), ('கொ', 0xE959, 3), ('கோ', 0xE95A, 3), ('கௌ', 0xE95B, 3),
+    ('ஔ', 0xE940, 2), ('ஔ', 0xE940, 1), ('க்ஷோ', 0xE7EA, 4),
+    ('ஸ்ரீ', 0xE7F0, 4), ('ஶ்ரீ', 0xE7F1, 4), ('க் க', 0xE95C, 2),
+])
+def test_a_tamil_syllable_is_one_shaped_glyph(fw, text, code, consumed):
+    assert cluster_fn(fw, 'tamil_cluster')(text) == (code, consumed)
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_devanagari_lyrics_read_the_packs_q2dv_table(fw, lang, valid):
+    # q, q + nukta, q + halant, and kshi in sorted Devanagari order; a table whose last key runs past it is none.
+    table = bytearray(q2dv([bytes.fromhex(s) for s in ('15', '153c', '154d', '154d3740')]))
+    if not valid:
+        table[12:14] = struct.pack('>H', 99)
+    lang.files['/mnt/data/q2-font.ttf'] = with_q2dv(bytes(table))
+    got = []
+    pack = font(got, 'pack')
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    cluster = cluster_fn(fw, 'devanagari_cluster')
+    for text, expected, consumed in [
+        ('क़', 0xf0001, 2), ('क़', 0xf0001, 1), ('क्षी', 0xf0003, 4), ('क्च', 0xf0002, 2),
+        ('क क', 0xf0000, 1), ('ख', ord('ख'), 1),
+    ]:
+        assert cluster(text) == ((expected, consumed) if valid else (ord(text[0]), 1))
+    if valid:
+        draw = fw.fn('ringnav_font_glyph', C.c_int, C.c_void_p, C.c_uint, C.c_uint, C.c_void_p)
+        assert draw(C.addressof(pack), 0xf0003, 20, C.create_string_buffer(32)) == 0
+        assert got == [('pack', 0xf0003, 20)]
+
+
+def test_a_packs_font_without_q2dv_leaves_devanagari_as_it_is(fw, lang):
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt()
+    pack = font([], 'pack')
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    assert cluster_fn(fw, 'devanagari_cluster')('कि') == (ord('क'), 1)
+
+
+DV_KEYS = sorted(bytes.fromhex(s) for s in ('15', '153c', '153f', '153c3f', '154d', '154d81', '154d37', '154d3740', '2f', '3e',
+                                            '303f02', '304d15', '304d153f', '65'))
+DV_TEXTS = ['क़ि', 'क़ि', 'क्‍', 'क्षी', 'र्कि', 'रि',
+            'य़', 'क‌ि', 'ािं', '॥', 'क्', 'क्ष्', '‍क', 'x']
+
+
+def test_a_hostile_q2dv_table_reads_nothing_outside_it(fw, lang):
+    """Every cut and random changes of a table, each in a heap block of its own size (ASan sees a byte past it):
+    devanagari_map takes it whole or not at all, and a syllable is a code it holds or its first character."""
+    good = q2dv(DV_KEYS)
+    put = fw.fn('devanagari_map', None, C.c_void_p, C.c_uint)
+    free = fw.fn('free', None, C.c_void_p)
+    cluster = cluster_fn(fw, 'devanagari_cluster')
+    r = random.Random(7)
+    tables = [good[:k] for k in range(len(good) + 1)] + [r.randbytes(r.randrange(80)) for _ in range(300)]
+    for _ in range(1500):
+        b = bytearray(good)
+        for _ in range(r.randrange(1, 5)):
+            b[r.randrange(len(b))] = r.randrange(256)
+        tables.append(bytes(b[:r.randrange(len(b) + 1)] if r.random() < 0.3 else b))
+    for raw in tables:
+        p = block(fw, raw, len(raw))
+        put(p, len(raw))
+        for text in DV_TEXTS:
+            code, used = cluster(text)
+            assert 1 <= used <= len(text)
+            assert code == ord(text[0]) and used == 1 or 0xf0000 <= code < 0xf4000
+        put(None, 0)
+        free(p)
+    put(good, len(good))
+    assert [cluster(t) for t in DV_TEXTS[:5]] == [(0xf0002, 2), (0xf0002, 3), (0xf0007, 3), (0xf0006, 4), (0xf000b, 4)]
+
+
+INDIC = ([*range(0x900, 0x980)] + [*range(0xb80, 0xc00)] + [0x200c, 0x200d] * 8 + [0x20, 0x61, 0x627, 0x4f60, 0xe950, 0xf0001]
+         + [ord(c) for c in 'कक़्षिीरं்கொோஸரீ'] * 6)
+
+
+def test_hostile_indic_lyrics_shape_in_place(fw, lang):
+    """lyrics.c ly_shape on random lines of both scripts with word stamps, in tables sized exactly (ly_alloc): the
+    line only shrinks, its stamps stay in order within it, shaping again changes nothing, and a line with neither
+    script is left as it was."""
+    from test_lyrics import LyLine, Tab, state
+    lang.files['/mnt/data/q2-font.ttf'] = with_q2dv(q2dv(DV_KEYS))
+    pack = marked()
+    fw.mock('font_stb_create', lambda *_: C.addressof(pack))
+    alloc = fw.fn('lyrics__ly_alloc', C.POINTER(Tab), C.c_uint, C.c_uint, C.c_uint)
+    shape = fw.fn('lyrics__ly_shape', None, C.POINTER(LyLine))
+    free = fw.fn('free', None, C.c_void_p)
+    ly, r, made = state(fw), random.Random(11), set()
+    for _ in range(3000):
+        chars = [r.choice(INDIC) for _ in range(r.randrange(41))]
+        plain = not any(0x900 <= c < 0x980 or 0xb80 <= c < 0xc00 for c in chars)
+        ats = sorted(r.randrange(len(chars) + 1) for _ in range(r.randrange(9)))
+        t = alloc(1, len(ats), len(chars))
+        line = t.contents.line[0]
+        line.n, line.marks = len(chars), len(ats)
+        for k, c in enumerate(chars):
+            t.contents.text[k] = c
+        for k, at in enumerate(ats):
+            t.contents.mark[k].ms, t.contents.mark[k].at = 1000 * k, at
+        ly.tab = t
+        seen = []
+        for _ in range(2):
+            shape(C.pointer(line))
+            seen.append(([t.contents.text[k] for k in range(line.n)], [t.contents.mark[k].at for k in range(len(ats))]))
+        text, marks = seen[0]
+        assert seen[1] == seen[0] and len(text) <= len(chars)
+        assert marks == sorted(marks) and all(m <= len(text) for m in marks)
+        assert not plain or (text, marks) == (chars, ats)
+        made |= {c >> 16 or c >> 12 for c in set(text) - set(chars)}
+        ly.tab = None
+        free(t)
+    assert made == {14, 15}  # both scripts' glyphs: U+E7E0-EFFF and U+F0000 up
 
 
 SHORT = b'\0\1\0\0\0\x05' + b'\0' * 6
@@ -575,3 +802,57 @@ def test_another_keyboard_is_not_touched(fw, lang):
     chinese(fw, lang)
     kb = Keyboard(fw, b'kb_ascii_t9')
     assert kb.open() == ([], []) and not kb.renamed and not kb.text
+
+
+# System settings' Language page (ringnav_language), stock's page with its rows replaced.
+def language_page(fw, screen):
+    """Stock's Language page as systemset_language_page_init leaves it, its thirteen rows, then the hook: each row's
+    text and icon, from the top."""
+    win = screen.window('language_page', 'scroll_view_language')
+    view = screen.lookup(win, 'scroll_view_language')
+    for i in range(13):
+        screen.texts[screen.new(view, 'hscroll_label', 0, 70 * i, 260, 70)] = 'stock %d' % i
+    fw.mock('stock_language_trampoline', lambda *_: 7)
+    assert fw.fn('ringnav_language', C.c_int, C.c_void_p, C.c_void_p)(win, None) == 7  # stock's answer
+    return [(text, screen.icon(text)) for text in screen.rows()]
+
+
+@pytest.mark.parametrize('lang_value, copy, ticked', [('', 0, 'English'), ('fr', 1, 'Français'), ('fr', 0, 'English')])
+def test_the_language_page_lists_english_then_each_table_by_its_name_the_one_in_use_ticked(fw, lang, lang_value,
+                                                                                            copy, ticked):
+    """docs/internals.md, Languages: stock's rows give way to English, then each table by its own name (its first
+    line's after "# ", else its code: picks_add), the one in use ticked as Theme's rows are; LANG naming a table whose
+    copy is gone is English. The tables come in the card's order, which nothing documents, so they are compared
+    sorted."""
+    Config(fw, LANG=lang_value)
+    if copy:
+        lang.files['/mnt/data/q2-lang-fr.tsv'] = lines(name='Français')
+    lang.pack('langs', {'de': lines(), 'fr': lines(name='Français'), 'it': b'# Italiano', 'nl': b'k\te\tt\n',
+                        'pt': b'# \n', 'sv': b'#Svenska\n'})
+    rows = language_page(fw, Screen(fw))
+    assert rows[0][0] == 'English' and (
+        sorted(name for name, _ in rows[1:]) == ['Deutsch', 'Français', 'Italiano', 'nl', 'pt', 'sv'])
+    assert [name for name, icon in rows if icon == 'select'] == [ticked]
+    assert {icon for name, icon in rows if name != ticked} == {'unselect'}
+
+
+def test_a_language_row_picks_its_table_and_the_next_page_ticks_it(fw, lang):
+    """A row's pick, Restart to apply? answered yes, copies its table and names it in LANG; the page built after reads
+    LANG back and ticks that table. One store answers config.ini by file, section and key, so the writer and the
+    reader have to agree on all three."""
+    store = {}
+
+    def read(path, section, key, out, default, *_):
+        value = store.get((C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(default))
+        C.memmove(out, value + b'\0', len(value) + 1)
+    fw.mock('toolsReadConfig', read)
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: store.__setitem__(
+        (C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(value)))
+    lang.pack('langs', {'de': lines(), 'fr': lines(('Saved', 'Saved', 'Enregistré'), name='Français')})
+    screen = Screen(fw)
+    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['English']
+    fw.mock('navigator_to_with_context', lambda *_: 10)  # Restart to apply? yes
+    screen.click('Français')
+    assert lang.files['/mnt/data/q2-lang-fr.tsv'] == lang.files['/mnt/mmc/.langs/lang/fr.tsv']
+    assert len(fw.calls('stock_reboot_trampoline')) == 1
+    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['Français']

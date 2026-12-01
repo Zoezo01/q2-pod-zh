@@ -5,6 +5,7 @@ import ctypes as C
 import re
 import sqlite3
 import struct
+import threading
 
 import pytest
 
@@ -323,10 +324,11 @@ STATE = {'THEME': 'theme', 'LIGHT': 'light', 'ACCENT': 'accent', 'ROUNDED': 'rou
 
 
 def appearance_titles(t):
-    """Appearance's rows under theme t: Theme, t's options in its theme.xml's order, then the Hide page's row every
-    theme has."""
+    """Appearance's rows under theme t: Theme, t's options in its theme.xml's order with Show Sample Rate after Show
+    Wordmark (last for a theme without it), then the Hide page's row every theme has."""
     rows = ['Theme'] + [o['label'] if o['setting'] == 'SETTING_OWN' else PAYLOAD[o['setting']][0] for o in t['opts']]
-    return rows + ['Hide']
+    at = rows.index('Show Wordmark') + 1 if 'Show Wordmark' in rows else len(rows)
+    return rows[:at] + ['Show Sample Rate'] + rows[at:] + ['Hide']
 
 
 def stored_key(t, o):
@@ -379,7 +381,7 @@ def test_appearance_lists_theme_then_minimals_options_in_its_order(fw):
     assert titles(page.view()) == appearance_titles(t)
     # no set_text: a row reads "Title: value", a switch its On or Off
     switches = [PAYLOAD[o['setting']][0] for o in t['opts'] if o['setting'] in PAYLOAD and PAYLOAD[o['setting']][2]]
-    switches = [r for r in appearance_titles(t) if r in switches]
+    switches = [r for r in appearance_titles(t) if r in switches or r == 'Show Sample Rate']
     assert switches and [row[0] for row in rows(page.view()) if row[1] is not None] == switches
     read = readings(page.view())
     # the running theme's name, and Accent at Minimal's own default, under its own key
@@ -388,6 +390,9 @@ def test_appearance_lists_theme_then_minimals_options_in_its_order(fw):
     assert (read['Light Mode'], read['Rounded Corners'], read['Home'], read['Shortcut'], read['Time in Title']) == \
         ('Off', 'On' if t['name'] == 'Minimal' else 'Off', 'Split', 'Favourites', 'On')
     assert read['Show Wordmark'] == 'On'
+    assert read['Show Sample Rate'] == 'Off'
+    ui.click(button_of(page.view(), 'Show Sample Rate'))
+    assert readings(page.view())['Show Sample Rate'] == 'On' and writes(fw) == [('SAMPLERATE', 1)]
 
 
 def test_appearances_hide_row_opens_the_hide_switches_all_off(fw):
@@ -850,6 +855,23 @@ def test_card_apps_with_a_network_row_follow_stocks_network_rows(fw):
         assert [(fn, ctx) for w, evt, fn, ctx in ui.handlers if w == button.addr] == [(open_fn, k)]
     # and System settings is as without them
     assert 'Alpha' not in titles(Settings(fw, ui).view)
+
+
+def test_link_last_fm_follows_stocks_network_rows_while_the_api_pair_is_there(fw):
+    ui = Ui(fw)
+    Config(fw, API_KEY='key', API_SECRET='secret')  # .scrobble.ini's [LASTFM]
+    page = Network(fw, ui)
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    link = C.cast(fw.lib.lastfm_link, C.c_void_p).value
+    assert [fn for w, evt, fn, ctx in ui.handlers if w == button_of(page.view, 'Link Last.fm').addr] == [link]
+
+
+def test_link_last_fm_shows_with_only_q2_pods_own_api_pair(fw):
+    from test_scrobble import app_pair
+    ui = Ui(fw)
+    Config(fw)
+    app_pair(fw)
+    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
 
 
 def test_network_without_card_apps_is_stocks(fw):
@@ -2009,6 +2031,19 @@ def test_a_hidden_row_is_mapped_after_it_shows(fw, st, geometry, stand_in):
     assert item.children[0].box == (0, 0, 375, lst.g['V_SET_ROW'])
 
 
+@pytest.mark.parametrize('geom', ['GEOM_IPOD', 'GEOM_CLASSIC_LIGHT'])
+def test_stocks_rows_at_stocks_pitch_centre_their_button_in_the_row(fw, st, geometry, stand_in, geom):
+    # More and Update Library under Minimal and Modern: stock's 70 px button in the 78 px row the selection fills
+    ui = Ui(fw)
+    lst = SettingsList(fw, ui, st, geometry, stand_in, geom=geom, theme=b'1' if geom != 'GEOM_IPOD' else b'0', item_height=STOCK_ROW)
+    item = lst.row(STOCK_ICON, STOCK_LABEL)
+    speed = lst.row(STOCK_LABEL, ('image', (160, 5, 42, 61), 'img_forward_0'))  # More's speed row: its buttons fill it already
+    lst()
+    lst()  # once
+    y = (STOCK_ROW - STOCK_BODY) // 2 if geom == 'GEOM_IPOD' else 0  # Classic re-pitches its rows
+    assert item.children[0].box == (SET_X, y, SET_W, STOCK_BODY) and speed.children[0].box[1] == 0
+
+
 def test_rows_another_builder_made_keep_their_own(fw, st, geometry, stand_in):
     ui = Ui(fw)
     lst = SettingsList(fw, ui, st, geometry, stand_in)
@@ -2663,7 +2698,27 @@ def test_albums_cover_tasks_take_the_split_keys_and_find_their_art_again(fw, rec
         lib.task_blocks[i][0] = b'\1'
     covers(lib.show)  # the same keys again: the art found stays
     assert [lib.task(i)[1][0] for i in range(4)] == [b'\1'] * 4
-    assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 2  # under aclist_mutex
+    assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 3  # under aclist_mutex
+
+
+def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
+    """Albums back on top (ringnav_albumcovers) over the cover tasks its list made, library_gen as it was: they stay, ready
+    flags and all, so the covers made show at once. A step of library_gen (a scan, Refresh Cover Flow, which empties
+    .sldp) or another list's tasks build them again (stock's albumcoverinfo_init, its flags clear)."""
+    lib = Library(fw)
+    lib.d[lib.show][:] = albums(records)
+    built = []
+    fw.mock('albumcoverinfo_init', lambda *_: built.append(1) or 9)
+    covers, gen = fw.fn('ringnav_albumcovers', C.c_int, C.c_void_p), fw.var('library_gen', C.c_uint)
+    lib.tasks(*SPLIT_KEYS)  # as this list's last build left them, both covers made
+    gen.value += 2
+    assert covers(lib.show) == 9 and len(built) == 1
+    assert covers(lib.show) == 0 and len(built) == 1
+    assert [lib.task(i) for i in range(4)] == [(k, (b'\1', b'\1')) for k in SPLIT_KEYS]
+    gen.value += 2
+    assert covers(lib.show) == 9 and len(built) == 2
+    lib.tasks(b'Blue', b'Court and Spark', *SPLIT_KEYS[2:])
+    assert covers(lib.show) == 9 and len(built) == 3
 
 
 @pytest.mark.parametrize('row, big, key, marked', [(2, 0, b'Greatest Hits\x1fQueen', (1, 0)), (2, 1, b'Greatest Hits\x1fQueen', (0, 1)),
@@ -3163,11 +3218,11 @@ def test_cover_flow_for_a_page_no_longer_on_top_drops_its_albums(fw, st, stand_i
     timers = []
     fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(fn) or 3)
     fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1)
-    pending = st('art_cf_list', C.c_void_p).value
+    pending, guests = st('art_cf_list', C.c_void_p).value, st('art_cf_guests', C.c_void_p).value
     ui.window('playing_page')
     destroyed = len(fw.calls('fw_deque_destroy'))
     run(timers[0])
-    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending]
+    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending, guests]
     assert page.win.props['anim_hint'] == b'htranslate'
 
 
@@ -3360,6 +3415,114 @@ def test_an_artists_long_list_of_names_is_sent_whole(fw, st, stand_in, records):
         assert len(NAMED.findall(sql)) == 1 and "'Rock ''n'' Mix 007'" in sql and 'Album 00' not in sql, sql
         assert_of_names(db, sql, names)
     assert len(page) == len(flow) == len(tab) and page[-1][0] is None and flow[-1][3] == -1
+
+
+GUESTS = [  # songs with Queen in their Artist tag beside LIBRARY's, as credits or not
+    (40, '/mnt/mmc/Music/OST/Highlander/01.flac', 'Highlander', 'Queen', 'Various Artists', 1986, 1, 1),
+    (41, '/mnt/mmc/Music/Bowie/Duets/01.flac', 'Duets', 'David Bowie & Queen', 'David Bowie', 1982, 1, 1),
+    (42, '/mnt/mmc/Music/Comp/Hot Space/01.flac', 'Hot Space', 'Queen feat. David Bowie', 'Queen', 1982, 2, 1),
+    (43, '/mnt/mmc/Music/Queen/Opera/03.flac', 'A Night at the Opera', 'Queen & Guest', 'Queen', 1975, 3, 1),
+    (44, '/mnt/mmc/Music/Latifah/01.flac', 'Black Reign', 'Queen Latifah', 'Queen Latifah', 1993, 1, 1),
+    (45, '/mnt/mmc/Music/QR/01.flac', 'Empire', 'Queensryche', 'Queensryche', 1990, 1, 1),
+    (46, '/mnt/mmc/Audiobooks/Q/01.mp3', 'Story', 'Queen & Narrator', 'Narrator', 2001, 1, 1),
+    (47, '/mnt/mmc/Hidden/Q/01.flac', 'Hidden', 'Queen & Guest', 'Guest', 2001, 1, 1)]
+
+
+def guest_read(fw, records, artist_type, name=b'Queen', during=lambda db: None):
+    """coverflow_artist_songs over LIBRARY and GUESTS with stock's own query of the page's artist (Queen), its SQL
+    through library_query as stock sends it and each row through the C's row maker, as sqlite3_exec hands it: the
+    artist's songs' ids, the guests' (None for no deque) and the SQL sent. during(db) runs as stock's query starts."""
+    lib = Library(fw)
+    db = Songtable(fw, lib, records, library=LIBRARY + GUESTS)
+    classinfo(fw, artist=b'Queen')
+    fw.var('fw_ctx_artist_type', C.c_int).value = artist_type
+    hook = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    maker = C.cast(fw.lib.db_song_row_callback, C.c_void_p).value
+    where = b'albumsonger' if artist_type else b'songer'
+    fw.mock('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger', lambda who, *_: during(db) or hook(
+        b'/mnt/data/database.db', b"select * from songtable where %s like '%s'" % (where, C.string_at(who)), maker, 0))
+
+    def song(ctx, n, v, c, *_):
+        col = C.cast(v, C.POINTER(C.c_char_p))
+        lib.staging().append(records.song(id_=int(col[0]), path=col[2], album=col[3], artist=col[4], album_artist=col[8]))
+        return 0
+    fw.mock('db_song_row_callback', song)
+    guests = C.c_void_p()
+    songs = fw.fn('coverflow_artist_songs', C.c_void_p, C.c_void_p, C.c_char_p, C.POINTER(C.c_void_p))(
+        C.cast(fw.lib.navigation__artist_songs, C.c_void_p), name, C.byref(guests))
+    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('navigation__library_music', C.c_int).value == 0
+    return lib, songs, guests.value, db.sent[-1]
+
+
+def ids(lib, q):
+    return {C.c_int.from_address(r + O['REC_ID']).value for r in lib.d[q]}
+
+
+# An artist's covers' Also Appears On… card reads its songs from the artist's own query (the songs' read already reads
+# the whole table, no index has the Artist tag): stock's where, then a LIKE and a whole-word GLOB on the tag, and the
+# rows each its own: the artist's as stock's where has them (Album Artist's by the album artist, else the Artist), a
+# song that credits it besides a guest (not Queen Latifah, nor Queensryche), the rest none. Music alone, outside the
+# hidden folders. The guests' albums with no song of the artist's own covers, one each, are the card's.
+@pytest.mark.parametrize('artist_type, own, guests, also', (
+    (0, {1, 2, 3, 4, 5, 6, 7, 8, 9, 40}, {41, 42, 43}, [b'Duets', b'Hot Space']),
+    (1, {1, 2, 3, 4, 5, 6, 7, 8, 9, 42, 43}, {40, 41}, [b'Duets', b'Highlander'])))
+def test_an_artists_covers_read_the_songs_that_credit_it_with_its_own(fw, records, artist_type, own, guests, also):
+    lib, mine, theirs, sql = guest_read(fw, records, artist_type)
+    assert ids(lib, mine) == own and ids(lib, theirs) == guests
+    assert sql.count(" or (songer like '%Queen%' and ' '||lower(songer)||' ' glob '*[^a-z0-9]queen[^a-z0-9]*')") == 1
+    covers = lib.d.new(records.song(id_=i, album=a, album_artist=aa, path=p, kind=4) for a, aa, p, i in QUEEN_FLOW)
+    appearances = fw.fn('coverflow__appearances', C.c_void_p, C.c_void_p, C.c_void_p)
+    assert sorted(field(r, 'album') for r in lib.d[appearances(theirs, covers)]) == also
+    on_own = lib.d.new(r for r in lib.d[theirs] if C.c_int.from_address(r + O['REC_ID']).value == 43)
+    assert not appearances(on_own, covers) and not appearances(lib.d.new(), covers)  # its own album alone, none
+
+
+# Stock's Add to Playlist thread (batch_add_file) queries through library_query while an artist's read runs: its SQL
+# has no guests' term and its rows go to the row maker it gave. The music filter is library_music's, as before.
+def test_another_threads_query_during_the_read_gets_stocks_sql_and_row_maker(fw, records):
+    hook = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    maker, seen = C.cast(fw.lib.db_song_row_callback, C.c_void_p).value, []
+    fw.mock('fw_pthread_self', lambda *_: threading.get_ident())  # the calling thread's, as glibc's
+
+    def add_thread(db):
+        fw.mock('stock_dbquery_trampoline', lambda _, sql, row, *__: seen.append((C.string_at(sql), row)) or 0)
+        t = threading.Thread(target=hook, args=(b'/mnt/data/database.db', b"select * from songtable where album like 'Duets'",
+                                                maker, 0))
+        t.start(), t.join()
+        fw.mock('stock_dbquery_trampoline', db.query)
+    lib, mine, theirs, sql = guest_read(fw, records, 0, during=add_thread)
+    assert ids(lib, theirs) == {41, 42, 43} and " or (songer like" in sql  # the read's own query kept its term
+    [(other, row)] = seen
+    assert b" or (songer like" not in other and other.endswith(b") where album like 'Duets'") and row == maker
+
+
+# No guests, and stock's query alone, for an empty name or one with LIKE's % or _: stock's where matches them as
+# wildcards, so the songs it calls the artist's would not be the ones it names.
+@pytest.mark.parametrize('name', (b'', b'100%', b'Sun_Ra'))
+def test_an_artist_whose_name_like_would_misread_has_no_guests(fw, records, name):
+    lib, mine, theirs, sql = guest_read(fw, records, 0, name)
+    assert theirs is None and ids(lib, mine) == {1, 2, 3, 4, 5, 6, 7, 8, 9, 40} and 'glob' not in sql
+
+
+# The name in the term: ' doubled for SQL, and in the GLOB lower case with * ? [ bracketed, so it is matched as written.
+@pytest.mark.parametrize('name, like, glob', (
+    (b"Guns N' Roses", b"%Guns N'' Roses%", b"*[^a-z0-9]guns n'' roses[^a-z0-9]*"),
+    (b'*NSYNC?[1]', b'%*NSYNC?[1]%', b'*[^a-z0-9][*]nsync[?][[]1][^a-z0-9]*')))
+def test_an_artists_term_quotes_its_name_as_written(fw, records, name, like, glob):
+    *_, sql = guest_read(fw, records, 0, name)  # Songtable runs it: a quoting slip fails there
+    assert b" or (songer like '%s' and ' '||lower(songer)||' ' glob '%s')" % (like, glob) in sql.encode()
+
+
+@pytest.mark.parametrize('tag, name, credited', (
+    (b'Queen', b'Queen', 1), (b'QUEEN', b'queen', 1), (b'David Bowie & Queen', b'Queen', 1),
+    (b'Queen feat. David Bowie', b'David Bowie', 1), (b'A ft B', b'B', 1), (b'A featuring B', b'B', 1),
+    (b'A, B, C', b'B', 1), (b'A / B', b'B', 1), (b'A; B', b'B', 1), (b'A (with B)', b'B', 1), (b'B (feat. A)', b'B', 1),
+    ('周杰伦、费玉清'.encode(), '费玉清'.encode(), 1),
+    (b'Earth, Wind & Fire feat. The Emotions', b'Earth, Wind & Fire', 1), (b'Queen Latifah', b'Queen', 0),
+    (b'Queensryche', b'Queen', 0), (b'Avalanche', b'Ava', 0), (b'The Queen Is Dead', b'Queen', 0),
+    (b'A feather B', b'A', 0), (b'Simon and Garfunkel', b'Simon', 0), (None, b'Queen', 0)))
+def test_a_tag_credits_a_name_it_holds_whole_or_joins_to_others(fw, tag, name, credited):
+    assert fw.fn('coverflow__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
 
 
 def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records):

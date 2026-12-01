@@ -78,26 +78,26 @@ m=CoverflowMachine(); page=m.open(); labels=[w for w in m.nodes[m.get(m.slide+O[
 name,artist=labels
 E=O['CF_EDGE']; y=O['CF_TEXT_Y']
 assert y>=O['CF_TOP']+160 and y+O['CF_NAME_H']+O['CF_ARTIST_H']<=290
-assert [cf_geometry(m,w) for w in labels]==[(E,y,375-2*E,O['CF_NAME_H']),(E,y+O['CF_NAME_H'],375-2*E,O['CF_ARTIST_H'])]
+assert [wbox(m,w) for w in labels]==[(E,y,375-2*E,O['CF_NAME_H']),(E,y+O['CF_NAME_H'],375-2*E,O['CF_ARTIST_H'])]
 assert m.nodes[name]['style:normal:font_size']==O['CF_NAME_PX']==24 and m.nodes[artist]['style:normal:font_size']==O['CF_ARTIST_PX']==20
 assert m.nodes[artist]['style:normal:text_color']==signed(O['CF_GREY']) and 'style:normal:text_color' not in m.nodes[name]
 for w,px in ((name,O['CF_NAME_PX']),(artist,O['CF_ARTIST_PX'])):
-    x,top,wd,h=cf_geometry(m,w); assert clear(x,top+(h-px)//2,wd,px)
+    x,top,wd,h=wbox(m,w); assert clear(x,top+(h-px)//2,wd,px)
 view=m.tracks(); lv=m.get(view+O['W_PARENT']); title=next(w for w in m.nodes[m.get(lv+O['W_PARENT'])]['children'] if m.nodes[w]['type']=='hscroll_label')
-assert cf_geometry(m,title)[::2]==(E,375-2*E) and clear(E,14,375-2*E,20)
+assert wbox(m,title)[::2]==(E,375-2*E) and clear(E,14,375-2*E,20)
 items=m.nodes[view]['children']
 for item in items:
-    label=m.nodes[item]['children'][0]; assert cf_geometry(m,label)[::2]==(E,375-2*E)
-h=cf_geometry(m,items[0])[3]; rows=(290-48)//h; base=48+(rows-1)*h  # the list's own row height, title and detail
+    label=m.nodes[item]['children'][0]; assert wbox(m,label)[::2]==(E,375-2*E)
+h=wbox(m,items[0])[3]; rows=(290-48)//h; base=48+(rows-1)*h  # the list's own row height, title and detail
 for w,px in zip(m.nodes[items[0]]['children'],(20,16)):  # the title, and a length's line when there is one
-    _,y,_,lh=cf_geometry(m,w); assert clear(E,base+y+(lh-px)//2,375-2*E,px)  # in the lowest full row
+    _,y,_,lh=wbox(m,w); assert clear(E,base+y+(lh-px)//2,375-2*E,px)  # in the lowest full row
 passed()
 
 # Cover Flow's caption, Classic: album and artist both in its face at 27 px, their middles on screen rows 262 and 286, each box holding the font; the artist the album's ink in
 # the light half, #8a8a8a in the dark. A Cyrillic title falls to bold, by its text. Minimal's stays as above.
 for half,ink in (('1',0xffffffff),('0',O['CF_GREY_BOLD'])):
     CONFIG['LIGHT']=half; m=classic_light_new(CoverflowMachine); del CONFIG['LIGHT']; m.open(); name,artist=[w for w in m.nodes[m.get(m.slide+O['W_PARENT'])]['children'] if m.nodes[w]['type']=='hscroll_label']
-    ng,ag=cf_geometry(m,name),cf_geometry(m,artist)
+    ng,ag=wbox(m,name),wbox(m,artist)
     assert 26+ng[1]+ng[3]//2==262 and 26+ag[1]+ag[3]//2==286 and ng[3]>=27 and ag[3]>=27
     for w in (name,artist): assert m.nodes[w]['style:normal:font_name']=='classic-light' and m.nodes[w]['style:normal:font_size']==27
     assert m.nodes[artist]['style:normal:text_color']&0xffffffff==ink&0xffffffff,half

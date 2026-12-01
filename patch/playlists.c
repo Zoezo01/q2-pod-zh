@@ -572,6 +572,24 @@ void qm_select(void) {
     if (st.qm_idx < st.qm_rows) batch_set_selectitem((int)st.qm_idx);
 }
 
+/* The picker's add of the marked rows (stock's add, 0x4b4750), called where the row click started
+ * a thread for it (tools/build.py PLAYLIST_ADD_THREAD). That thread reads the shown list by index,
+ * and writes the song's id and cd_num into its row, while Return can reload the list. One marked
+ * song is added here, on the UI thread, as stock adds from Now Playing: no thread comes back, so
+ * tk_thread_start starts none, and the page's timer finds the add done at its next tick. Anything
+ * else starts stock's thread, as stock did.
+ * ponytail: more than a song (the artist page's Grid multi-select, touch only) still races a reload
+ * on that thread; a sliced add as pl_add_pass's would end it. */
+tk_thread_t *ringnav_playlist_add(void *(*add)(void *), void *arg) {
+    void *list = P(p_deque_showlist, 0), *row = 0;
+    unsigned marks = 0, n = list ? deque_size(list) : 0;
+    for (unsigned i = 0; i < n && marks < 2; ++i)
+        if (batch_get_selectitem((int)i)) row = deque_at(list, i), ++marks;
+    if (marks != 1 || I(row, REC_TYPE) != 8) return tk_thread_create(add, arg);
+    add(arg);
+    return 0;
+}
+
 /* Stock playlist rows use the queue in add mode 2. Guard their final dispatch as well. */
 #define PLAYLIST_PICK ((int (*)(void *, event_t *))0x4b4840)
 static void *pl_record(widget_t *button);

@@ -45,9 +45,10 @@ static struct {
     /* A secrets app (secrets.c) for this upload, by its id and name, or a SECRETS=1 in the file:
      * marks, by section bit (1 ListenBrainz, 2 Last.fm), the file's SECRETS=1; own its sections
      * with a login of the file's own; ask those the app now keeps (scrobble_ui.c offers them off
-     * the card); missing: a marked section left without its logins, so nothing went */
+     * the card); missing: a marked section left without its logins, so nothing went; refused:
+     * Last.fm turned the password down, so Upload Scrobbles opens Link Last.fm */
     char app[16], name[32];
-    int marks, own, ask, missing;
+    int marks, own, ask, missing, refused;
 } up __attribute__((section(".scratch")));
 
 static const char header[] = "#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n";
@@ -58,8 +59,19 @@ static const char *const keys[] = { "TOKEN",   "USER",       "PASSWORD",
 #define BIT(i) ((i) ? 2 : 1) /* a key's section, as up.marks' bits */
 #define BLANK(c) ((unsigned char)(c) <= ' ')
 /* the logins a secrets app keeps and Remove takes off the card; Last.fm's API pair names the API
- * application, not the account, and stays in the file (Link Last.fm reads it there) */
+ * application, not the account, and stays in the file (Link Last.fm reads it there, else takes Q2
+ * Pod's) */
 #define KEPT(i) ((i) == LB_TOKEN || (i) == FM_PASS || (i) == FM_SK)
+
+/* Q2 Pod's own Last.fm API pair, for a card whose file has none: tools/build.py's lastfm_app.h,
+ * made only from a file kept out of the repo, key and secret each XORed with the pad (row 0). That
+ * keeps them out of a string search, no more: anything shipped can be read (docs/internals.md).
+ * Without the header, as in every other build, the pair is empty. */
+#if __has_include("lastfm_app.h")
+#include "lastfm_app.h"
+#else
+static unsigned char fm_app[3][32];
+#endif
 
 static int fm_ready(char c[][256]) {
     return c[FM_KEY][0] && c[FM_SECRET][0] && (c[FM_SK][0] || (c[FM_USER][0] && c[FM_PASS][0]));
@@ -68,13 +80,22 @@ static int fm_ready(char c[][256]) {
 /* Bit 0 ListenBrainz, bit 1 Last.fm: its API pair with a session key (SESSION_KEY, which
  * tools/lastfm_key.py puts in the password's place) or with the user and password that fetch one
  * at each upload. toolsReadConfig leaves the value alone for a missing file. A section the file
- * doesn't complete counts with SECRETS=1 too, its logins in a secrets app (*marks). */
-static int read_config(char c[][256], int *marks) {
+ * doesn't complete counts with SECRETS=1 too, its logins in a secrets app (*marks). *own: the file
+ * has its own API pair; a file with neither half takes Q2 Pod's, which signs only a session key: a
+ * password without a pair of the file's own was no Last.fm before it, and stays none. */
+static int read_config(char c[][256], int *marks, int *own) {
     for (int i = 0; i < CONFIG_N; i++) {
         c[i][0] = 0;
         toolsReadConfig(INI_FILE, i ? "LASTFM" : "LISTENBRAINZ", keys[i], c[i], "");
     }
-    int on = (c[LB_TOKEN][0] != 0) | fm_ready(c) << 1;
+    *own = c[FM_KEY][0] && c[FM_SECRET][0];
+    if (!c[FM_KEY][0] && !c[FM_SECRET][0]) {
+        for (int i = 0; i < 32; i++)
+            c[FM_KEY][i] = (char)(fm_app[1][i] ^ fm_app[0][i]),
+            c[FM_SECRET][i] = (char)(fm_app[2][i] ^ fm_app[0][i]);
+        c[FM_KEY][32] = c[FM_SECRET][32] = 0;
+    }
+    int on = (c[LB_TOKEN][0] != 0) | (fm_ready(c) && (*own || c[FM_SK][0])) << 1;
     *marks = 0;
     for (int bit = 1; bit < 4; bit <<= 1) {
         char v[256] = "";
@@ -84,12 +105,22 @@ static int read_config(char c[][256], int *marks) {
     return on | *marks;
 }
 
-/* The Library also offers linking with just the API pair, before an upload is possible. */
+/* *linkable: 1 the file has Last.fm's API pair, 2 only Q2 Pod's own. Network's Link Last.fm shows
+ * with either; the Library's Upload Scrobbles, before an upload is possible, only with the file's
+ * (a press opens Link Last.fm). */
 int scrobble_ready(int *linkable) {
     char c[CONFIG_N][256];
-    int marks, ready = read_config(c, &marks);
-    if (linkable) *linkable = c[FM_KEY][0] && c[FM_SECRET][0];
+    int marks, own, ready = read_config(c, &marks, &own);
+    if (linkable) *linkable = own ? 1 : c[FM_KEY][0] && c[FM_SECRET][0] ? 2 : 0;
     return ready;
+}
+
+/* Link Last.fm's API pair: the file's, else Q2 Pod's own; empty without either. */
+void scrobble_pair(char *key, char *secret) {
+    char c[CONFIG_N][256];
+    int marks, own;
+    read_config(c, &marks, &own);
+    memcpy(key, c[FM_KEY], 256), memcpy(secret, c[FM_SECRET], 256);
 }
 
 /* [SCROBBLE] key's number, 0 when missing. PERCENT: the share of a song heard that logs a listen
@@ -104,6 +135,9 @@ int scrobble_value(const char *key) {
  * artist, for tags whose artist carries "feat." guests. AUTO: uploads start by themselves
  * (scrobble_ui.c's scrobble_auto). */
 int scrobble_flag(const char *key) { return scrobble_value(key) == 1; }
+
+/* [SCROBBLE] AUTO=0, when automatic uploads failed too often (scrobble_ui.c); 1 once written. */
+int scrobble_auto_off(void) { return !toolsWriteConfig(INI_FILE, "SCROBBLE", "AUTO", "0"); }
 
 /* The UI thread's listen; the upload's rewrite holds the same lock. 0 when the card didn't take
  * it whole: the log is cut back to what it was (or removed, if this was its start), so no torn
@@ -334,14 +368,20 @@ int scrobble_auth(const char *key, const char *secret, const char *token, char *
 }
 
 /* auth.getMobileSession: the session key for the batches, once per upload, when the file has
- * none: the one call that carries the password. */
+ * none: the one call that carries the password. Any refusal but Last.fm's passing ones (8 try
+ * again, 11 offline, 16 unavailable, 29 rate limit) is refused: a wrong password, or none taken
+ * (the call is off Last.fm's 1 December 2026 list of methods free without Pro). */
 static int session(char *sk, buf_t *b, reply_t *r) {
     param_t p[5];
     int n = 0;
     add(p, &n, "method", -1, "auth.getMobileSession");
     add(p, &n, "username", -1, up.cfg[FM_USER]);
     add(p, &n, "password", -1, up.cfg[FM_PASS]);
+    r->s[0] = 0; /* post returns without clearing it when it gets no handle */
     const char *k = lastfm(p, n, b, r) ? strstr(r->s, "\"key\":\"") : 0;
+    const char *e = k ? 0 : strstr(r->s, "\"error\":");
+    int code = e ? atoi(e + 8) : 0;
+    up.refused = code && code != 8 && code != 11 && code != 16 && code != 29;
     unsigned i = 0;
     for (; k && k[7 + i] && k[7 + i] != '"' && i < 63; i++) sk[i] = k[7 + i];
     sk[i] = 0;
@@ -576,15 +616,16 @@ static void *worker(void *unused) {
 /* 1 started, 0 already running, -1 no thread, -2 awaiting Last.fm approval. */
 int scrobble_start(void) {
     if (up.running) return 0;
-    int marks, on = read_config(up.cfg, &marks);
-    /* A configured API pair awaiting approval keeps the backlog for both services. */
-    if (!(on & 2) && up.cfg[FM_KEY][0] && up.cfg[FM_SECRET][0]) return -2;
+    int marks, own, on = read_config(up.cfg, &marks, &own);
+    /* The file's API pair awaiting approval keeps the backlog for both services; Q2 Pod's own
+     * alone, with no Last.fm login, is no Last.fm at all. */
+    if (!(on & 2) && own) return -2;
     if (!on) return -1;
     if (!(on & 2)) up.cfg[FM_KEY][0] = 0; /* an incomplete Last.fm is off */
     up.done = 0;
     /* with no secrets app on the card and no SECRETS=1, none of secrets.c runs: the upload as ever
      */
-    up.marks = marks, up.ask = up.missing = 0;
+    up.marks = marks, up.ask = up.missing = up.refused = 0;
     /* woken here, on the UI thread, which owns addon.c's table; the upload's tries wait for it */
     if (!addon_secrets(up.app, up.name, marks))
         up.app[0] = 0;
@@ -599,11 +640,12 @@ int scrobble_start(void) {
  * keeps the radio on. */
 int scrobble_busy(void) { return up.running; }
 
-/* 0 while running or idle; when it ends, 1 or -1 (a batch failed) once, with the scrobbles sent. */
+/* 0 while running or idle; when it ends, once, with the scrobbles sent: 1, -1 (a batch failed) or
+ * -2 (Last.fm refused the password). */
 int scrobble_poll(int *sent) {
     if (!up.running || !up.done) return 0;
     pthread_join(up.thread, 0);
     up.running = 0;
     *sent = up.sent;
-    return up.ok ? 1 : -1;
+    return up.ok ? 1 : up.refused ? -2 : -1;
 }

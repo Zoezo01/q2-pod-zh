@@ -59,8 +59,7 @@ DBusDispatchStatus dbus_connection_get_dispatch_status(DBusConnection *);
 dbus_bool_t dbus_connection_send(DBusConnection *, DBusMessage *, unsigned *);
 DBusMessage *dbus_connection_send_with_reply_and_block(DBusConnection *, DBusMessage *, int,
                                                        DBusError *);
-void dbus_connection_flush(DBusConnection *), dbus_connection_close(DBusConnection *),
-    dbus_connection_unref(DBusConnection *);
+void dbus_connection_flush(DBusConnection *), dbus_connection_unref(DBusConnection *);
 dbus_bool_t dbus_connection_get_is_connected(DBusConnection *);
 void dbus_error_init(DBusError *), dbus_error_free(DBusError *);
 dbus_bool_t dbus_error_is_set(const DBusError *),

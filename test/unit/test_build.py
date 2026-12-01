@@ -1252,3 +1252,21 @@ def test_build_refuses_a_version_not_of_three_single_digits(tmp_path, monkeypatc
                                              ('17.6', 0, False), ('1.8.0', 10, False)])
 def test_version_ok(version, beta, ok):
     assert build.version_ok(version, beta) == ok
+
+
+@pytest.mark.parametrize('lines, built', [('API_KEY=' + 'ab' * 16 + '\nAPI_SECRET=' + '0f' * 16 + '\n', True),
+                                          ('API_KEY=' + 'ab' * 16 + '\n', False), (None, False)])
+def test_lastfm_app_builds_in_the_pair_xored_with_its_pad_or_nothing(tmp_path, monkeypatch, lines, built):
+    """lastfm_app.h's rows are the pad, then the key and the secret XORed with it: neither is in the header as text.
+    Half a pair, or no file, writes no header."""
+    ini = tmp_path/'lastfm.ini'
+    if lines is not None:
+        ini.write_text(lines)
+    monkeypatch.setenv('Q2_LASTFM', str(ini))
+    build.lastfm_app(tmp_path)
+    header = tmp_path/'lastfm_app.h'
+    assert header.exists() == built
+    if built:
+        pad, key, secret = (bytes(map(int, r.split(','))) for r in re.findall(r'\{([0-9,]+)\}', header.read_text()))
+        assert bytes(a ^ b for a, b in zip(key, pad)) == b'ab' * 16 and bytes(a ^ b for a, b in zip(secret, pad)) == b'0f' * 16
+        assert 'abab' not in header.read_text() and '0f0f' not in header.read_text()

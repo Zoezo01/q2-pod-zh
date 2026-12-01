@@ -1,7 +1,7 @@
 """The firmware's C as one host library, freshly loaded for each test (host.py).
 
 Q2_FW_SANITIZE=1 builds it with AddressSanitizer and UBSan: run pytest with LD_PRELOAD set to
-`cc -print-file-name=libasan.so` and ASAN_OPTIONS=detect_leaks=0. Q2_FW_COVERAGE=1 builds it for gcov.
+`cc -print-file-name=libasan.so` and ASAN_OPTIONS=detect_leaks=0.
 Q2_FW_STRICT=1 fails a test that reached a stub tools/ doesn't declare, unmocked (host.Fw.unknown):
 its 0 is a guess at what stock would answer. Q2_FW_PSEUDO=1 gives every text tr() knows (langpack.py's
 own_strings) a translation three times its bytes, and Q2_FW_PSEUDO=lang/xx.tsv a pack's table, so a run with

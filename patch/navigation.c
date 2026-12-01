@@ -79,6 +79,9 @@ void child_oom_first(void) {
  * Coverflow's grouping (ifnull(albumsonger,'')) keeps the tag. Then restrict the Library's category
  * queries, including Unknown and split albums, before grouping. Coverflow and folder queries keep
  * their own scope. */
+extern const char *cf_guests_where; /* coverflow.c */
+extern unsigned long cf_guests_thread;
+extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
  * (getAlbumByAlbumArtist) runs with its row's arg and the name sort on the stack. */
 static int library_query(int content, const char *db, const char *sql, void *row, void *arg,
@@ -109,14 +112,19 @@ static int library_query(int content, const char *db, const char *sql, void *row
          * queries are, internals.md Unknown rows); any other shape is wrapped as before. Albums'
          * search fetches each untagged song's row for the filter: dearer than the scan where most
          * songs have no album tag, or most untagged ones are spoken. */
-        int n = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
-                        !strcmp(rest + strlen(rest) - 3, "=\"\"")
-                    ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
-                                  MUSIC_WHERE, limit)
-                    : tk_snprintf(filtered, sizeof filtered,
-                                  "%.*s from (select * from songtable where %s)%s%s",
-                                  (int)(from - sql), sql, MUSIC_WHERE, rest, limit);
+        int bare = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
+                   !strcmp(rest + strlen(rest) - 3, "=\"\"");
+        /* an artist's songs read for Cover Flow: its guests' term after stock's where, their rows
+         * through coverflow.c's maker (coverflow_artist_songs); another thread's query, stock's */
+        const char *guests =
+            !bare && cf_guests_where && pthread_self() == cf_guests_thread ? cf_guests_where : "";
+        int n = bare ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
+                                   MUSIC_WHERE, limit)
+                     : tk_snprintf(filtered, sizeof filtered,
+                                   "%.*s from (select * from songtable where %s)%s%s%s",
+                                   (int)(from - sql), sql, MUSIC_WHERE, rest, guests, limit);
         if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
+        if (*guests) row = (void *)coverflow_guest_row;
         sql = filtered;
     }
     if (sql && strstr(sql, "select * from playlist where id > 100 and cd_num=") == sql &&
@@ -168,7 +176,7 @@ extern int coverflow_wheel_live(void), coverflow_wheel_poll(int usable, int gate
 extern int coverflow_turning(void), land_key(unsigned key);
 extern unsigned coverflow_scope(widget_t *page);
 extern void coverflow_home_art(widget_t *top);
-extern void coverflow_home_layout(void), coverflow_home_sync(void);
+extern void coverflow_home_sync(void);
 extern int ringnav_reboot(void);
 extern void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin);
 extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),
@@ -179,7 +187,6 @@ extern void coverflow_home_row(widget_t *surface, widget_t *row, int id, int pai
 extern void lockscreen_paint(widget_t *w, canvas_t *canvas);
 extern void coverflow_paint(widget_t *w, canvas_t *canvas),
     photos_paint(widget_t *w, canvas_t *canvas), photos_open(const char *root);
-extern void games_paint(widget_t *w, canvas_t *canvas);
 extern void spot_poll(void), spot_paint(widget_t *w, canvas_t *canvas);
 extern widget_t *spot_art(void);
 extern int un_hold(widget_t *top);
@@ -193,7 +200,7 @@ extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsig
 extern int eq_key(widget_t *top, unsigned key); /* peq_ui.c */
 extern const char *radio_hold(widget_t *top);
 extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
-extern int visualizer_live(void), games_live(void);
+extern int visualizer_live(void);
 extern unsigned char now_cover(void *r, const char **file);
 extern unsigned now_cover_written(const char *file);
 extern int scrobble_append(const char *line, unsigned n);
@@ -2867,7 +2874,6 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     peq_paint(w, canvas);
     battery_paint(w, canvas);
     visualizer_paint(w, canvas);
-    games_paint(w, canvas);
     /* Even a page with no navigable pane must end pending input when it is painted. */
     if (st.center_timer || st.home_surface) {
         widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
@@ -3213,6 +3219,7 @@ static const struct {
              { &lock_rows[2], "LOCKSLIDER" },
              { &lock_rows[3], "LOCKRETURN" },
              { &lock_rows[4], "LOCKWHEEL" },
+             { &sr_setting, "SAMPLERATE" },
              { 0, 0 } }; /* POD_LIBRARY_FILL: 中文分支自有 action，排在末尾，无值无 key */
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* a row's choices: Artist albums and the lock screen's Background three, Standby limit four,
@@ -3307,7 +3314,7 @@ static void pod_text(int i) {
         { "经典滑块" },
         { "返回键解锁" },
         { "转轮解锁" },
-        { "补全封面与歌词" }, /* 中文分支自有 action：行上会显示补全过程 */
+        { "显示采样率" },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
@@ -3353,7 +3360,7 @@ static int fill_go(void *ctx, event_t *unused) {
  * (power_poll), Smart Wi-Fi within SMART_POLL_MS; Artists on the next load of an artist list, as
  * the artist page's switch does; Album View at Albums' next open, or at once on one that is open;
  * Fast Navigation's letters at the next spin, its half copies at Cover Flow's next idle pass;
- * Standby limit at the next Standby; Sort and Refresh Coverflow at Coverflow's next open
+ * Standby limit at the next Standby; Sort and Refresh Cover Flow at Cover Flow's next open
  * (coverflow.c), Refresh with a toast, as it changes nothing in view. */
 static int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
@@ -3399,6 +3406,7 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
         if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
+        if (i == POD_SAMPLERATE && bar_rate_stale()) bar_repaint(0); /* the tick's read, now */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
         if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(st.pod_label[i]));
@@ -3698,16 +3706,16 @@ unsigned np_track(void) {
 int seek_position(int to) {
     unsigned at, n;
     void *r = mclGetPlayStatus() == 3 ? queue_now(&at, &n) : 0;
+    int ret = 0;
     if (r) {
         int sec = -1, total;
         player_playtime_and_length(&sec, &total);
         mclSetSeek(to + I(r, REC_CUE_START));
-        btmeta_seek(to);
-        return sec + 1;
-    }
-    player_seek_time(to);
+        ret = sec + 1;
+    } else
+        player_seek_time(to);
     btmeta_seek(to);
-    return 0;
+    return ret;
 }
 
 /***************************************************************************************************
@@ -4085,6 +4093,8 @@ static void bar_sync(widget_t *bar) {
     }
     int app_shown = app && reach[mode] + app <= BATT_ROOM;
     bar_addon_sync(app_shown);
+    /* Show Sample Rate's room ends where the group's ink starts */
+    bar_rate_room(reach[mode] + (app_shown ? app : 0));
     widget_set_visible(st.bar_icon, 0, 0);
     widget_set_visible(st.bar_pct, 0, 0);
     widget_set_visible(st.bar_slot, 1, 0);
@@ -4127,6 +4137,8 @@ int ringnav_showface(widget_t *bar) {
             widget_invalidate_force(bar, (void *)0);
         }
     }
+    /* Show Sample Rate's one read, so a new rate shows now, not at the clock's next minute */
+    if (g_backlight_status && bar_rate_stale()) widget_invalidate_force(bar, (void *)0);
     return result;
 }
 
@@ -4328,7 +4340,7 @@ int theme_font(widget_t *w, int role, int was) {
         was = widget_get_prop_int(w, "_font", -1);
     }
     const unsigned *text = face ? widget_get_text(w) : (void *)0, none[1] = { 0 };
-    if (face && !text) text = none; /* no text yet: keeps the face, as bold_label did */
+    if (face && !text) text = none; /* no text yet: keeps the face */
     face = script_face(face, text, -1, &px);
     /* The bar's CJK fell to stock's face, whose hanzi read a third taller than the clock's digits
      * at the same px (BAR_CJK_PX): step down to their ink height, as the page names read the
@@ -4784,7 +4796,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     /* The page opens fitted when the length is known; a track just picked reports 0 until stock's
      * status poll (mclSyncPlayerStatus) has it, so it opens on the build's widest bar and np_sync
      * narrows it for a long track.
-     * ponytail: inferred, not traced on the device; a 10:00+ track picked from a list still narrows
+     * ponytail: inferred; a 10:00+ track picked from a list still narrows
      * once after the open. Fit from the file's own length at open if that shows. */
     np_fit_due((void *)0);
     np_sync(win);
@@ -5481,8 +5493,7 @@ static int pressed_pill(widget_t *w, canvas_t *canvas) {
 }
 
 /* A payload page's caption, 48 px or page_title's: a child of win, or the first in one of its
- * children (Games' list comes after its sheet). The one on show, else the first: a hidden caption
- * still names the page, and Games writes a game's name into its own (games.c show). */
+ * children. The one on show, else the first: a hidden caption still names the page. */
 static widget_t *page_caption(widget_t *win) {
     widget_t *first = 0;
     for (unsigned i = 0, n = widget_count_children(win); i < n; ++i) {
@@ -5766,6 +5777,7 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
         bar_sync(bar);
         bar_title_sync(top);
         bar_title(bar, top);
+        if (w == bar && P(canvas, CANVAS_LCD)) bar_rate_paint(bar, canvas);
         if (st.action_view) action_row(st.action_view);
         if (np_sync(top) && np_beside()) rearm(&st.np_remain_timer, remain_due, 0); /* mid-paint */
         if (w == top) vol_paint(top, canvas);
@@ -6709,10 +6721,17 @@ int ringnav_display(widget_t *win, void *ctx) {
         return result;
     }
     if (sub == DISPLAY_APPEARANCE) {
-        /* Theme, then the active theme's options in order, and Hide last */
+        /* Theme, then the active theme's options in order, Show Sample Rate after the bar's rows
+         * (Show Wordmark ends them; at the end for a theme without it), and Hide last */
         const theme_t *T = theme();
+        int rate = 0;
         setting_row(view, SETTING_THEME);
-        for (int k = 0; k < T->n_opts; ++k) setting_row(view, T->opts[k].setting);
+        for (int k = 0; k < T->n_opts; ++k) {
+            setting_row(view, T->opts[k].setting);
+            if (T->opts[k].setting == SETTING_OWN + OWN_SHOWQ2POD && !rate++)
+                pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
+        }
+        if (!rate) pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
         widget_set_text_utf8(
             list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), "隐藏");
         return result;
@@ -7322,6 +7341,19 @@ int ipod_list_layout(void *layout, widget_t *view) {
         widget_t *item = widget_get_child(view, i);
         if (widget_get_visible(item)) set_row(item);
     }
+    /* A set at stock's pitch (Minimal, Modern) keeps stock's lists of its 78 px rows (More, Update
+     * Library, Lock Screen): each row's button, at the top of the row, is centred in the row the
+     * selection fills. */
+    for (unsigned i = 0, k = list && !row && geom_val(V_STOCK_ROW) == SET_STOCK_ROW &&
+                                     I(list, LIST_DEFAULT_ITEM_HEIGHT) == SET_STOCK_ROW
+                                 ? widget_count_children(view)
+                                 : 0;
+         i < k; ++i) {
+        widget_t *item = widget_get_child(view, i),
+                 *b = I(item, W_H) == SET_STOCK_ROW ? set_button(item) : (void *)0;
+        if (b && !I(b, W_Y))
+            widget_move_resize(b, I(b, W_X), (SET_STOCK_ROW - I(b, W_H)) / 2, I(b, W_W), I(b, W_H));
+    }
     return ret;
 }
 
@@ -7562,8 +7594,36 @@ static int rename_covers(void *list, const char *(*key)(char *, void *, unsigned
 static const char *split_key(char *buf, void *list, unsigned i) {
     return art_key(buf, list, i) == buf ? buf : 0;
 }
-/* The Albums page's albumcoverinfo_init calls. */
-int ringnav_albumcovers(void *list) { return rename_covers(list, split_key); }
+/* Whether the cover list already holds list's tasks as rename_covers would name them: a task a
+ * row, its name the row's key, else its album. A ready flag says its name's cache file is made,
+ * and a key is one album's (art_key), so such a list's flags hold for list. */
+static int covers_hold(void *list, const char *(*key)(char *, void *, unsigned)) {
+    void *covers = P(pdeq_albumcoverlist, 0);
+    unsigned n = deque_size(list);
+    char buf[256];
+    pthread_mutex_lock((void *)aclist_mutex);
+    int same = n && deque_size(covers) == n;
+    for (unsigned i = 0; same && i < n; ++i) {
+        const char *k = key(buf, list, i) ?: P(deque_at(list, i), REC_ALBUM);
+        const char *name = P(deque_at(covers, i), 4);
+        same = k && name ? !strcmp(k, name) : k == name;
+    }
+    pthread_mutex_unlock((void *)aclist_mutex);
+    return same;
+}
+/* The Albums page's albumcoverinfo_init calls: at its init, and each time it comes back on top
+ * (0x4a5b88), when an album's songs, Now Playing or a menu leave its cover list as it was. The
+ * same list, with library_gen as it was then (Refresh Cover Flow, which empties .sldp, and a scan
+ * step it), keeps its ready flags, so the rows show the covers made at once rather than the
+ * placeholder until the worker marks each again; the cover tasks that follow skip rows marked.
+ * ponytail: a cover file removed otherwise (over USB, with no scan) stays marked, its row on the
+ * placeholder until another page's list replaces the cover tasks; a stat per row would see it. */
+static unsigned covers_gen __attribute__((section(".scratch")));
+int ringnav_albumcovers(void *list) {
+    if (covers_gen == library_gen && covers_hold(list, split_key)) return 0;
+    covers_gen = library_gen;
+    return rename_covers(list, split_key);
+}
 
 /* A job can finish after navigation rebuilt the list: its row number now belongs to another
  * album. Compare the key copied by the worker before setting either cover-ready flag. */
@@ -7601,18 +7661,24 @@ static int artist_album(void *all, void *r) {
         }
     return -1;
 }
-extern int coverflow_artist(void *albums);
+extern int coverflow_artist(void *albums, void *guests);
 extern void coverflow_by_year(void *albums);
+extern void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests);
+static const char *artist_name(void) {
+    return g_local_classinfo_save[0xa] ? (const char *)0
+                                       : (const char *)g_local_classinfo_save + 0x10d;
+}
 static int artist_songs(void *unused) {
-    return (I(artist_type, 0) == 1 ? getMusicByAlbumArtist : getMusicBySonger)(
-        g_local_classinfo_save[0xa] ? (const char *)0
-                                    : (const char *)g_local_classinfo_save + 0x10d);
+    return (I(artist_type, 0) == 1 ? getMusicByAlbumArtist : getMusicBySonger)(artist_name());
 }
 /* Split artwork keys use every album of the tab's names, other artists' too; the layout uses only
- * this artist's albums. */
-static void *artist_albums(void *all) {
+ * this artist's albums. With guests, the songs that credit the artist besides, from the same read
+ * (coverflow_artist_songs), into *guests. */
+static void *artist_albums(void *all, void **guests) {
     int n;
-    void *songs = staged_music(artist_songs, 0, &n), *out = song_list();
+    void *songs = guests ? coverflow_artist_songs(artist_songs, artist_name(), guests)
+                         : staged_music(artist_songs, 0, &n),
+         *out = song_list();
     for (unsigned i = 0; i < deque_size(all); ++i) {
         void *a = deque_at(all, i);
         for (unsigned j = 0; j < deque_size(songs); ++j) {
@@ -7662,14 +7728,15 @@ void cf_veil(widget_t *win, int on) {
 }
 static int artist_cf_open(const void *unused) {
     widget_t *top = window_manager_get_top_window(window_manager());
-    void *all = st.art_cf_list;
+    void *all = st.art_cf_list, *guests = st.art_cf_guests;
     widget_t *veiled = st.art_cf_veil;
     st.art_cf_timer = 0;
-    st.art_cf_list = st.art_cf_veil = (void *)0;
-    if (veiled && top == veiled && coverflow_artist(all))
+    st.art_cf_list = st.art_cf_veil = st.art_cf_guests = (void *)0;
+    if (veiled && top == veiled && coverflow_artist(all, guests))
         st.art_cf_win = top;
     else
         deque_destroy(all);
+    if (guests) deque_destroy(guests);
     if (veiled) cf_veil(veiled, 0);
     return 0;
 }
@@ -7715,9 +7782,17 @@ static int artist_list(int tab) {
     all = _create_deque("stSongInfo");
     deque_init_copy(all, list);
     coverflow_split_artist(all);
+    /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
+     * so coming back from it shows the stock grid; the covers' Also Appears On… card's songs come
+     * from the same read. */
+    pod_settings();
+    widget_t *top = window_manager_get_top_window(window_manager());
+    int hand = st.artist_cf && !st.art_cf_list && top && top != st.art_cf_win &&
+               !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page");
+    void *guests = 0;
     /* The artist's albums by year (Playback settings' Year order) or A-Z, the grid's rows in
      * theirs. */
-    void *mine = artist_albums(all);
+    void *mine = artist_albums(all, hand && st.artist_cf == 1 ? &guests : 0);
     coverflow_by_year(mine);
     artist_order(list, mine);
     for (unsigned i = 0; i < st.art_n && i < deque_size(list); ++i) {
@@ -7728,13 +7803,8 @@ static int artist_list(int tab) {
         if (j >= 0 && (k = split_key(buf, all, (unsigned)j))) st.art_keys[i] = strdup(k);
         if (j >= 0 && st.art_ids) st.art_ids[i] = album_id(deque_at(all, (unsigned)j));
     }
-    /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
-     * so coming back from it shows the stock grid. */
-    pod_settings();
-    widget_t *top = window_manager_get_top_window(window_manager());
-    if (st.artist_cf && !st.art_cf_list && top && top != st.art_cf_win &&
-        !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page")) {
-        st.art_cf_list = mine, mine = 0;
+    if (hand) {
+        st.art_cf_list = mine, st.art_cf_guests = guests, mine = 0;
         st.art_cf_veil = top;
         cf_veil(top, 1);
         widget_on(top, EVT_DESTROY, artist_cf_gone, top);
@@ -8955,10 +9025,10 @@ static int now_playing(void) {
 
 /* Now Playing's visualizer repainting, its album marquee moving or its lyrics gliding: their 40 and
  * 50 ms timers and the glide's steps would run late on an idle pass. Its progress and the lyrics'
- * follow tick every 250 ms and keep up. A game's 33 ms frame timer too: Bricks' raw wheel posts no
- * input to stamp, nor does a card game's, whose travel goes once a pass. */
+ * follow tick every 250 ms and keep up. A card game in front too: its raw wheel posts no input to
+ * stamp, and its travel goes once a pass. */
 static int np_animating(void) {
-    return games_live() || addon_game_front() ||
+    return addon_game_front() ||
            (now_playing() && (visualizer_live() || st.lyric_glide ||
                               (st.np_marquee && st.np_off > 0 && st.np_off < st.np_over)));
 }
@@ -9455,7 +9525,6 @@ static int tick_gate(event_t *e) {
         return 0;
     }
     st.tick_drop |= bit;
-    if (Q2POD_DEV && !muted) wheel_gate_note();
     return 1;
 }
 /* A wheel tick's step of the volume, as stock's dialog makes it (volume_dialog_on_keyup): within 0
@@ -9877,8 +9946,6 @@ int ringnav(void *ctx, event_t *event) {
     }
     /* The rating picker's keys, before the page's own (its Return would leave it) */
     if (usable() && rate_key(window_manager_get_top_window(window_manager()), key)) return STOP;
-    /* A game's keys, before stock's lock filter, media keys and screen-off double Centre */
-    if (usable() && games_key(window_manager_get_top_window(window_manager()), key)) return STOP;
     /* The landing's wheel and Return end it (land_key). */
     if (land_key(key)) return STOP;
     /* Return or Centre closes quick settings, as its swipe up does (dialog_quit); stock leaves

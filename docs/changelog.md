@@ -1,5 +1,30 @@
 # Changelog
 
+- **1.9.7**:
+  - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.
+  - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.
+  - Display: **Show Sample Rate** is back, under **Show Wordmark** in **Display → Appearance**, off unless you had it on before 1.9.5. It shows the rate the Q2 is sending in the status bar wherever the bar has room, now under Classic and Classic Modern too, after a short title or beside the icons. Thanks to js-surya.
+  - Search: hold Play/Pause on a song, album, artist or genre in the results for its options, as in the Library: queue it or add it to a playlist, shuffle an album, artist or genre, or go to a song's album, artist or folder. Thanks to gruvw for the request.
+  - Playlists: **Add to Playlist** on one song adds it at once, so leaving the page while it adds can no longer touch the list being added. Thanks to karanthakakr04 for the report.
+  - Scrobbling: **Link Last.fm** moved from the Library to **System settings → Network**.
+  - Scrobbling: **Link Last.fm** shows its code. It said **Could not display the code** every time, so linking stopped at **Retry**.
+  - Scrobbling: Last.fm needs no API key. **System settings → Network → Link Last.fm** uses Q2 Pod's own: scan the code, approve on Last.fm, press **Done**, and your listens upload to your account. From December 1, Last.fm gives new API keys only to Pro accounts. A file with your own `API_KEY` and `API_SECRET` keeps using them.
+  - Scrobbling: when Last.fm refuses the password in `.scrobble.ini`, **Upload Scrobbles** opens **Link Last.fm**, where it said **Upload failed**. From December 1, Last.fm's sign-in with a password is not on the list of calls it keeps free without Pro. Your listens stay on the card until you link.
+  - Scrobbling: after three automatic uploads in a row fail, the Q2 turns automatic uploads off (`AUTO=0` in `.scrobble.ini`) and says **3 uploads failed: automatic uploads off**. It kept trying every half hour, so a password Last.fm refuses was sent again and again. Set `AUTO=1` to turn them back on.
+  - App Store: **Update All**, under **Check for Updates** while an app can be updated, updates every app and game that can be, one after another (#543). An app pressed while another installs waits its turn and shows **Waiting…**, where the App Store said **Wait for the one in progress**; press it again to take it out. When GitHub can't be reached or says it's busy, the apps still waiting are taken out, so you see the message once.
+  - Minimal and Modern: Now Playing's **More** page, **View Queue**, **Go to Album** and **Update Library** reach the bottom of the screen, where an empty band cut off the last row. The rows of **More**, **Update Library** and **Lock Screen** sit in the middle of their highlight, not at its top (#545).
+  - Tidal: Download All makes each album's cover once, not once per song.
+  - Tidal: Download All opens one connection for a run's songs, not one per song.
+  - Cover art: Now Playing's cover search (⋯ menu) makes its Cover Art Archive lookups over one connection, not one per release.
+  - Long Songs: when every song's length is already known, opening it again no longer copies each song's path first.
+  - Ratings: sorting albums by hearts, and listing the rated albums, does less work on a big library.
+  - EQ: on stereo music a ten-band **Advanced EQ** takes 44% less of the processor's time, and **3EQ** a third less, measured on a Q2. The sound is bit for bit the same. Thanks to tyleree (#547).
+  - Artists: with **Artist View** set to **List**, going back from an artist's albums shows the list you came from, such as Search, at once. Its two halves slid back together from the sides, as when you leave Cover Flow.
+  - Library: opening an album from **Albums** in List view no longer restarts the Q2 now and then. It began in 1.9.5.
+  - Library: going back to **Albums** keeps the covers on show, where they went blank and loaded again each time.
+  - **Go to Album** and **Era**: an album's songs open at once, and Return goes back at once. The screen split down the middle and slid apart, and back, as it does for Cover Flow, though no covers show.
+  - Apps: an app that removes a song from the queue above the one playing no longer makes **Next**, after **Previous** under Shuffle, play a random song in place of the one **Previous** left.
+  - Games: **Sudoku**, **Bricks**, **Solitaire** and **Snake** left Q2 Pod. The **Arcade** card app, on the App Store's **Games** tab, has them with more games. **Games** shows in the Library once a card game is installed. Saved games and best scores aren't carried over.
 - **1.9.6**:
   - Scrobbling: with a card app that keeps logins installed, your Last.fm and ListenBrainz logins move into it at the next upload, and **Upload Scrobbles** offers to remove them from the card.
   - Library: **Songs**, **Albums**, **Artists**, **Genres**, Search and other long lists open faster on a big library, in the same order.

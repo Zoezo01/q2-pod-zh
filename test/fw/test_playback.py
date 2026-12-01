@@ -496,6 +496,27 @@ def test_shuffle_albums_really_shuffles_the_albums(player, shuffle):
     assert len(orders) > 1
 
 
+@pytest.mark.parametrize('shuffle', [2, 4])  # Songs in Album, Albums and Songs
+@pytest.mark.parametrize('sizes', [(5, 5, 5), (6,)])
+def test_the_song_shuffles_shuffle_each_album_s_songs(player, shuffle, sizes):
+    """docs/manual/guide.html: Songs in Album, "the songs of each shuffled"; Albums and Songs, "Albums shuffled, and
+    the songs of each shuffled". Over ten draws some album is out of track order, and every album leads, and ends,
+    with more than one of its songs. Each draw is read in its next pass (the cycle), as in this one the playing song
+    leads its album."""
+    rows = player.albums(*sizes)
+    leads, ends, in_order = {}, {}, True
+    for seed in range(1, 11):
+        player.clear(), player.load(rows, 0), player.rng(seed)
+        assert player.set(0, shuffle) == 1
+        check_order(player, shuffle, 0)
+        for a in set(map(player.album, range(len(rows)))):
+            tracks = [player.track(i) for i in player.cycle() if player.album(i) == a]
+            leads.setdefault(a, set()).add(tracks[0])
+            ends.setdefault(a, set()).add(tracks[-1])
+            in_order &= tracks == sorted(tracks)
+    assert not in_order and all(len(t) > 1 for t in [*leads.values(), *ends.values()])
+
+
 @pytest.mark.parametrize('shuffle', range(5))
 @pytest.mark.parametrize('seed', SEEDS)
 def test_up_next_is_what_then_plays(player, shuffle, seed):
@@ -577,11 +598,12 @@ def test_repeat_song_next_at_a_rounds_end_moves_on(player):
     assert played == [2, 0, 1]
 
 
-def test_repeat_songs_own_replays_keep_their_round(player):
+@pytest.mark.parametrize('shuffle', range(5))
+def test_repeat_songs_own_replays_keep_their_round(player, shuffle):
     """Repeat Song's replay of the song at its end stays in its round: the round's order isn't drawn again."""
     player.load(player.albums(6))
     player.rng(7)
-    assert player.set(0, 1) == 1 and player.set(1, REPEAT_SONG) == 1
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_SONG) == 1
     order, at = player.order(), player.mcl.pos
     assert player.run(3) == [at] * 3 and player.order() == order
 
@@ -590,6 +612,41 @@ def test_play_one_song_stops_after_it(player):
     player.load(player.albums(2, 2))
     assert player.set(1, ONE_SONG) == 1
     assert player.next(1) == -1 and len(player.fw.calls('mclStop')) == 1
+
+
+# The repeats that stop or go round at a song or an album, under each shuffle: the shuffle orders the round, the
+# repeat alone says where a song's natural end goes.
+@pytest.mark.parametrize('shuffle', range(5))
+def test_play_one_song_stops_after_it_under_every_shuffle(player, shuffle):
+    player.load(player.albums(3, 4, 2), 2)
+    assert player.set(0, shuffle) == 1 and player.set(1, ONE_SONG) == 1
+    assert player.run(4) == [] and len(player.fw.calls('mclStop')) == 1
+
+
+@pytest.mark.parametrize('shuffle', range(5))
+def test_repeat_song_plays_its_song_again_under_every_shuffle(player, shuffle):
+    player.load(player.albums(3, 4, 2), 2)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_SONG) == 1
+    assert player.run(3) == [2] * 3
+
+
+@pytest.mark.parametrize('shuffle', range(5))
+@pytest.mark.parametrize('track', [1, 2, 4], ids=['first', 'middle', 'last'])
+def test_play_one_album_plays_the_rest_of_its_album_once_then_stops(player, shuffle, track):
+    """From a song of the 4-song album B: each of B's songs not yet played this round plays once, no other album's,
+    then the queue stops. Off and Albums keep the album's track order; under All Songs nothing else of it has
+    played yet."""
+    player.load(player.albums(3, 4, 2))
+    pos = player.mcl.pos = next(i for i in range(9) if player.album(i) == b'B' and player.track(i) == track)
+    assert player.set(0, shuffle) == 1 and player.set(1, ONE_GROUP) == 1
+    album = {i for i in range(9) if player.album(i) == b'B'}
+    before = player.seen() & album  # pos, and what this round's order counts as played before it
+    played = player.run(9)
+    assert len(played) == len(set(played)) and set(played) | before == album and not set(played) & before
+    if shuffle in (0, 3):
+        assert [player.track(i) for i in played] == list(range(track + 1, 5))
+    if shuffle in (1, 2, 4):
+        assert before == {pos}
 
 
 def test_a_preloaded_next_goes_through_stock(player):
@@ -1309,6 +1366,74 @@ def test_a_group_skip_back_at_a_rounds_start_leaves_no_album_behind(fw, player):
         assert skip(0) == 1 and not left_behind(player)
         landed = player.mcl.pos
         assert player.album(player.run(1)[0]) == player.album(landed)
+
+
+# Next Album where the hold menu offers it: Shuffle Albums, and Albums and Songs (docs/manual/guide.html).
+def next_album_rows(player):
+    """Album A at queue rows 0, 4 and 9, the first and the last, its last song first; B, C and D between."""
+    a = album_songs(player, b'A', (1, 2, 3))
+    return [a[2], *album_songs(player, b'B', (1, 2, 3)), a[0], *album_songs(player, b'C', (1, 2)),
+            *album_songs(player, b'D', (1, 2)), a[1]]
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+@pytest.mark.parametrize('seed', SEEDS)
+@pytest.mark.parametrize('then', ['play on', 'add to queue', 'repeat all'])
+def test_next_album_under_the_album_shuffles_lands_on_up_next_s_next_album(fw, player, press, shuffle, seed, then):
+    """With no Play Next waiting, Next Album plays the first song Up Next lists that isn't of the album playing, and
+    is a press. The album left counts as played whole: the rest of the pass is every other song not yet heard, as Up
+    Next then lists it, also after an Add to Queue redraws the order. Under Repeat All it is this pass's next album."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    player.load(next_album_rows(player), 4)  # A's first song playing
+    player.mcl.type = LIBRARY
+    player.rng(seed)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_ALL if then == 'repeat all' else ONE_PASS) == 1
+    album = {0, 4, 9}
+    want = next(i for i in player.up_next() if i not in album)
+    assert skip(1) == 1 and player.mcl.pos == want and press.value == 5001
+    if then == 'add to queue':
+        queue_insert(fw, player, album_songs(player, b'Z', (1,)), 0)
+    rest = set(range(len(player.deques[player.handle]))) - album - {want}
+    ahead = player.up_next()
+    promised = ahead[:len(rest)]
+    assert set(promised) == rest and (then == 'repeat all' or ahead == promised) and player.run(len(rest)) == promised
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+@pytest.mark.parametrize('repeat', [ONE_PASS, REPEAT_SONG, REPEAT_ALL])
+def test_next_album_at_a_pass_s_last_album(fw, player, shuffle, repeat):
+    """Under Play All there is no album after the last, so nothing moves. Under Repeat All it is Up Next's first song
+    of another album, in the next pass, whose album then plays on. Under Repeat Song it goes round too (the code's
+    s.repeat >= 3, as Next does) to another album, which Next stays in. Some draws start the next pass with the album
+    playing, which the skip has to pass over."""
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    rows = player.load(player.albums(2, 2, 2))
+    start, wrapped = next(i for i in range(6) if player.track(i) == 1), 0
+    for seed in range(1, 31):  # about a third of the draws start the next pass with the album playing
+        player.clear(), player.load(rows, start), player.rng(seed)
+        assert player.set(0, shuffle) == 1 and player.set(1, repeat) == 1 and skip(1) == 1
+        assert skip(1) == 1  # to the last album, the pass's last
+        album, ahead = player.album(player.mcl.pos), player.up_next()
+        state = (player.mcl.pos, player.order(), player.seen(), player.history())
+        if repeat == ONE_PASS:
+            assert skip(1) == 0 and (player.mcl.pos, player.order(), player.seen(), player.history()) == state
+            continue
+        wrapped += player.album(player.cycle()[0]) == album
+        assert skip(1) == 1 and player.album(player.mcl.pos) != album
+        assert repeat != REPEAT_ALL or player.mcl.pos == next(i for i in ahead if player.album(i) != album)
+        landed = player.album(player.mcl.pos)
+        assert player.next(0) >= 0 and player.album(player.mcl.pos) == landed
+    assert repeat == ONE_PASS or wrapped
+
+
+@pytest.mark.parametrize('shuffle', [3, 4])
+def test_next_and_previous_album_in_a_one_album_queue_move_nothing(fw, player, shuffle):
+    skip = fw.fn('playback_group_skip', C.c_int, C.c_int)
+    player.load(player.albums(3), 0)
+    assert player.set(0, shuffle) == 1 and player.set(1, REPEAT_ALL) == 1
+    state = (player.mcl.pos, player.order(), player.seen(), player.history())
+    assert skip(1) == 0 and skip(0) == 0
+    assert (player.mcl.pos, player.order(), player.seen(), player.history()) == state
 
 
 # A load.
@@ -2485,14 +2610,14 @@ def test_a_song_off_the_library_comes_from_its_folder(saved):
     saved.save()
     pos = saved.mcl.pos
     saved.deques[saved.library][:] = rows[:8]
-    folder = saved.deques.new(rows)
-    saved.fw.mock('toolsLoadDirectory', lambda path, *_: saved.fill(folder))
+    folder, asked = saved.deques.new(rows), []
+    saved.fw.mock('toolsLoadDirectory', lambda path, *_: asked.append(C.string_at(path)) or saved.fill(folder))
     assert restore(saved) == pos
-    assert rows[8] in saved.deques[saved.handle]
+    assert rows[8] in saved.deques[saved.handle] and asked == [b'/m/C']  # /m/C/08.flac's folder
 
 
-def snapshot_words(saved):
-    full_queue(saved)
+def snapshot_words(saved, n=9):
+    full_queue(saved, n=n)
     saved.s.dirty = 1
     saved.save()
     return bytearray(saved.queue_file())
@@ -2547,6 +2672,104 @@ def test_a_cursor_off_the_current_track_is_refused(saved):
     struct.pack_into('<I', data, 10 * 4, (cursor + 1) % 9)
     saved.disk.files[QUEUE_FILE] = sealed(data)
     assert restore(saved) == -7
+
+
+# One rule broken in a snapshot right in every other way, its size, counts and checksum agreeing with what it holds:
+# a field changed alone above is refused by whichever rule meets it first, as often the size's as its own.
+
+def identity(path, start=0, end=0):
+    """A song as the snapshot holds it: its path's size with the NUL, its CUE times, the path."""
+    return struct.pack('<3I', len(path) + 1, start, end) + path + b'\0'
+
+
+def packed(h, songs=None, tail=b''):
+    """snapshot()'s inverse, sealed: h's lists, and songs (h's own unless given, each an identity) then tail."""
+    words = h['order'] + h['cycle'] + h['seen'] + h['history'] + h['pending']
+    body = struct.pack(f'<{len(words)}I', *words) + b''.join(songs or [identity(*s) for s in h['songs']]) + tail
+    head = [h[k] for k in 'magic version size checksum n pos elapsed shuffle repeat folder cursor hn npend type'.split()]
+    head[2], head[11], head[12] = 56 + len(body), len(h['history']), len(h['pending'])
+    return sealed(struct.pack(HEADER, *head) + body)
+
+
+def whole(saved, n=9):
+    """A saved snapshot's fields, which packed() makes the same file of."""
+    data = bytes(snapshot_words(saved, n))
+    h = snapshot(data)
+    assert packed(h) == data
+    return h
+
+
+@pytest.mark.parametrize('held, most', [('history', 4096), ('pending', 64)])
+def test_a_list_as_long_as_a_save_writes_restores_and_one_longer_is_refused(saved, held, most):
+    h = whole(saved, most if held == 'pending' else 9)
+    h[held] = list(range(most)) if held == 'pending' else [k % 9 for k in range(most)]  # 64 distinct queue indices
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == h['pos']
+    assert saved.pending() == h['pending'] if held == 'pending' else saved.s.hn == most
+    h[held].append(0)
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == -7
+
+
+@pytest.mark.parametrize('mode, last', [('shuffle', 4), ('repeat', 5), ('folder', 1)])
+def test_the_last_of_each_mode_a_save_writes_restores(saved, mode, last):
+    h = whole(saved)
+    h[mode] = last
+    saved.disk.files[QUEUE_FILE] = packed(h)
+    assert restore(saved) == h['pos'] and getattr(saved.s, mode) == last
+
+
+@pytest.mark.parametrize('broken', ['a path too long', 'a NUL inside the path', 'a CUE start out of range',
+                                    'a CUE end out of range', 'a byte after the last song'])
+def test_a_song_that_is_no_identity_refuses_the_whole_snapshot(saved, broken):
+    h = whole(saved)
+    path, start, end = h['songs'][3]
+    songs = [identity(*s) for s in h['songs']]
+    songs[3] = {'a path too long': identity(b'/' + b'x' * 1023, start, end),
+                'a NUL inside the path': struct.pack('<3I', len(path) + 1, start, end) + path[:4] + b'\0' + path[5:] + b'\0',
+                'a CUE start out of range': identity(path, 0x80000000, end),
+                'a CUE end out of range': identity(path, start, 0x80000000)}.get(broken, songs[3])
+    saved.disk.files[QUEUE_FILE] = packed(h, songs, b'\0' if broken == 'a byte after the last song' else b'')
+    assert restore(saved) == -7
+
+
+def test_a_path_of_the_longest_size_is_no_reason_to_refuse(saved):
+    h = whole(saved)
+    songs = [identity(*s) for s in h['songs']]
+    songs[3] = identity(b'/' + b'x' * 1022)  # 1024 with its NUL; no such file's song is in the library, so it is dropped
+    saved.disk.files[QUEUE_FILE] = packed(h, songs)
+    assert restore(saved) >= 0 and len(saved.deques[saved.handle]) == 8
+
+
+@pytest.mark.parametrize('other', ['another snapshot', 'an elapsed out of range'])
+def test_a_checkpoint_with_its_own_sum_right_is_still_ignored_when_it_is(saved, other):
+    """A cut between the two files' writes leaves the snapshot before's checkpoint beside the new snapshot, its own
+    checksum right: it names another snapshot, so the snapshot's own second stands."""
+    full_queue(saved)
+    saved.sec, saved.s.dirty = 10, 1
+    saved.save()
+    before = saved.disk.files[CHECKPOINT]
+    assert saved.set(1, REPEAT_GROUP) == 1  # another snapshot of the same track
+    saved.sec, saved.s.dirty = 61, 1
+    saved.save()
+    now = struct.unpack('<4I', saved.disk.files[CHECKPOINT])
+    assert struct.unpack('<4I', before)[1] != now[1] and struct.unpack('<4I', before)[2] == now[2]
+    past = struct.pack('<3I', now[1], now[2], 0x80000000)
+    saved.disk.files[CHECKPOINT] = before if other == 'another snapshot' else struct.pack('<I', fnv1a(past)) + past
+    restore(saved)
+    assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 61
+
+
+def test_a_lost_current_track_with_none_left_after_it_starts_the_queue_s_first(saved):
+    full_queue(saved)
+    saved.sec, saved.s.dirty = 44, 1
+    saved.save()
+    order, cursor = saved.order(), saved.s.cursor
+    lost = order[cursor:]  # the current track and every one after it in the order
+    assert 0 < cursor
+    saved.fw.mock('fw_access', lambda path, *_: any(b'/%02d.' % i in C.string_at(path) for i in lost))
+    assert restore(saved) == 0 and len(saved.deques[saved.handle]) == cursor
+    assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 0
 
 
 def version2(data):
@@ -3126,6 +3349,17 @@ def test_shuffle_groups_starts_at_an_albums_first_track(saved, fw):
     assert fw.fn('playback_groups', C.c_int, C.c_void_p, C.c_int)(all_, 0) == 1
     assert seen[0][0] == b'playing_page' and seen[0][1] == all_ and seen[0][3] == 1 and saved.s.grouping == 0
     assert saved.track(seen[0][2]) == 1 and saved.s.shuffle == 3 and saved.s.active == 1
+
+
+def test_a_shuffle_albums_pick_starts_with_a_drawn_album(saved):
+    """docs/manual/guide.html, Library: Shuffle Albums plays "All albums one time, in a shuffled sequence": over ten
+    draws the first album varies."""
+    rows, first = saved.albums(2, 2, 2, 2), set()
+    for seed in range(1, 11):
+        saved.clear(), saved.rng(seed)
+        shuffle_pick(saved, rows, 0)
+        first.add(saved.album(saved.mcl.pos))
+    assert len(first) > 1
 
 
 def test_an_empty_list_has_no_groups(fw, player):

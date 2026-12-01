@@ -204,6 +204,32 @@ def function_macros(address):
     """Each stock function in address (name -> its C address) as a macro calling it there."""
     return [f'#define {name} (({ret} (*)({args})){address[name]})' for name, (ret, args) in FUNCTIONS.items() if name in address]
 
+# The FLAC fast paths for the pinned V1.36 player: all of them, or none (--stock-flac).
+FLAC_SOURCES = ('flac_sync.c', 'flac_lpc.c', 'flac_output.c')
+FLAC_EXPORTS = ('flac_sync_check', 'flac_lpc32', 'flac_lpc64',
+                'flac_output_s16i', 'flac_output_s32i', 'flac_output_s16p', 'flac_output_s32p')
+FLAC_SYNC_CALLS = (0x5b69c4, 0x5b6a78, 0x5b6c60, 0x5b6cc0, 0x5b6d30)
+# (export, lui address/stock word, addiu address/stock word). Preserve the
+# original function entries, which remain callable fallbacks.
+FLAC_POINTERS = (
+    ('flac_lpc32', 0x40a1dc, 0x3c02005c, 0x40a1e4, 0x2442aedc),
+    ('flac_lpc64', 0x40a1ec, 0x3c02005c, 0x40a1f0, 0x2442b05c),
+    ('flac_output_s16i', 0x40a2b4, 0x3c02005c, 0x40a2b8, 0x244283a0),
+    ('flac_output_s32i', 0x40a24c, 0x3c02005c, 0x40a250, 0x24429238),
+    ('flac_output_s16p', 0x40a2e8, 0x3c02005c, 0x40a2ec, 0x244290c0),
+    ('flac_output_s32p', 0x40a280, 0x3c02005c, 0x40a284, 0x2442ad5c),
+)
+
+def flac_words(on, syms):
+    if not on:
+        return ()
+    words = [(a, 0x0c10adc4, jal(syms['flac_sync_check'])) for a in FLAC_SYNC_CALLS]
+    for symbol, hi, old_hi, lo, old_lo in FLAC_POINTERS:
+        target = syms[symbol]
+        words.extend(((hi, old_hi, 0x3c020000 | (target >> 16)),
+                      (lo, old_lo, 0x34420000 | (target & 0xffff))))
+    return tuple(words)
+
 def compile_common(out, binary, player=False, flac_fast_paths=False):  # pragma: no mutate block
     got = {}
     for line in run('readelf', '-AW', binary).splitlines():
@@ -272,7 +298,6 @@ def compile_common(out, binary, player=False, flac_fast_paths=False):  # pragma:
     flags = [*FLAGS, '-fno-math-errno', '-ffunction-sections', '-fdata-sections']
     if player: flags += ['-mnan=2008']
     objects = []
-    from flac import SOURCES as FLAC_SOURCES
     for name in (['peq.c', 'peq_player.c', 'mp3_gapless.c', 'lavf_gapless.c'] + (list(FLAC_SOURCES) if flac_fast_paths else [])) if player else UI_SOURCES:
         obj = out/(name+'.o')
         run('clang', *flags, '-I', out, '-c', ROOT/'patch'/name, '-o', obj)
@@ -282,7 +307,6 @@ def compile_common(out, binary, player=False, flac_fast_paths=False):  # pragma:
     return [*objects, obj]
 
 def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
-    from flac import EXPORTS, patch_words
     check(sha(raw) == PLAYER_SHA, 'Unexpected hciplayer')
     out.mkdir(exist_ok=True)
     binary = out/'stock-hciplayer'
@@ -305,7 +329,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
         '--undefined=hci_idle_wait',
         '--undefined=hci_pause_wait', '--undefined=hci_command', '--undefined=rs_open', '--undefined=ao_init', '--undefined=ao_uninit',
         *(f'--undefined={name}' for _, _, name in (*jal_hooks, *j_hooks)),
-        *(f'--undefined={symbol}' for symbol in EXPORTS if flac_fast_paths),
+        *(f'--undefined={symbol}' for symbol in FLAC_EXPORTS if flac_fast_paths),
         *objects, '-o', out/'peq.elf')
     run('llvm-objcopy', '-O', 'binary', out/'peq.elf', out/'peq.bin')
     ps = symbols(out/'peq.elf')
@@ -335,7 +359,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
     patch_word(data, MP3_FILL, DEMUX_FILL, ps['mp3_fill'], 'MP3 tail tags')
     for address in ID3_CALLS:
         patch_word(data, address, jal(STOCK_ID3), jal(ps['id3_gain']), 'MP3 ReplayGain')
-    for address, stock, patched in patch_words(flac_fast_paths, ps):
+    for address, stock, patched in flac_words(flac_fast_paths, ps):
         patch_word(data, address, stock, patched, 'Experimental FLAC')
     append_payload(data, payload, PLAYER_BASE, max(len(payload), ps['__end']-PLAYER_BASE), 'player')
     data = zero_pdr(data, 'hciplayer')

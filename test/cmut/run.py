@@ -356,8 +356,7 @@ order = None  # --fw: an Order
 reach = None  # --fw: a Reach, unless the test file forks, as a child's gcov counts end with it unwritten
 
 def counted(summary):
-    """The tests a pytest summary line says passed, failed as they were meant to, or skipped themselves (one of
-    test_games.py's does where the process can't take stock's address)."""
+    """The tests a pytest summary line says passed, failed as they were meant to, or skipped themselves."""
     return sum(int(n) for n, _ in re.findall(r'(\d+) (passed|xfailed|skipped)', summary))
 
 def coverage_build(worker):

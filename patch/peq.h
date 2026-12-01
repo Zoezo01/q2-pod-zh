@@ -438,6 +438,7 @@ enum {
                        flat */
     POD_LOCKRETURN, /* the Lock Screen's Return Unlocks: 1 (default) Return unlocks, 0 nothing */
     POD_LOCKWHEEL, /* At a Glance's Wheel Unlocks: 1 the wheel moves the knob, 0 (default) volume */
+    POD_SAMPLERATE, /* Appearance: show the audio output rate when it fits */
     /* 中文分支自有的行一律排在 upstream 成员之后：上游的 POD_* 索引、它的 _Static_assert 和
      * netupdate.c 里 pod_rows 的硬编码就不用每次合并都跟着挪。pod_keys 按名字读写，顺序无关。 */
     POD_LIBRARY_FILL, /* 补全封面与歌词, an action: onlinematch.c's library_fill_* over the card */
@@ -537,7 +538,6 @@ void tidal_all(int press, char *out, unsigned size), tidal_poll(void), tidal_all
 #define APPS_MAX 64
 int addon_scan(void), addon_open(void *ctx, event_t *event), addon_hold(widget_t *top);
 int addon_games_last(void); /* the card's games as the last addon_scan found them */
-#define GAMES_BUILTIN 4     /* games.c's Sudoku, Bricks, Solitaire and Snake */
 const char *addon_name(int a), *addon_id(int a), *addon_icon(int a);
 int addon_slot(int a);
 const char *addon_slot_id(int i); /* slot i's app's id while it has a row anywhere, else 0 */
@@ -757,6 +757,12 @@ void font_weight_paint(widget_t *w,
 int script_face(int face, const unsigned *s, int n, int *px); /* the FONT_* that draws s */
 /* canvas text's face, 0: the system font; *px, unless 0: the px to draw it at */
 const char *theme_face(const unsigned *s, int n, int *px);
+/* A Tamil or Devanagari syllable at s as a language pack's shaped glyph (lyrics.c ly_shape): its
+ * code and the characters it takes (*used); s[0] and 1 without one. tamil_font_ready: 1 when the
+ * pack's font has Tamil's. */
+int tamil_font_ready(void);
+unsigned tamil_cluster(const unsigned *s, unsigned n, unsigned *used);
+unsigned devanagari_cluster(const unsigned *s, unsigned n, unsigned *used);
 /* 1 for a character lyrics break a line beside and time as three: CJK ideographs, kana, Hangul
  * and full-width forms. */
 static inline int script_cjk(unsigned c) {
@@ -890,6 +896,8 @@ int spot_running(void), scrobble_busy(void), tidal_busy(void), addon_running(voi
 int addon_offline(void);               /* addon.c: the card app's page open is a wifi=0 app's */
 void netupdate_poll(void);             /* power_poll: a newer release told on Home (netupdate.c) */
 const char *coverflow_sort_name(void); /* coverflow.c */
+void coverflow_home_layout(void);      /* coverflow.c: Home laid out for its HOME and rows */
+void ringnav_sort_key(char *s);        /* navigation.c: a name made to sort without its article */
 void coverflow_sort_step(void), coverflow_refresh_art(void);
 void coverflow_clean_end(void); /* coverflow.c: a clean end mid-build strikes no album */
 /* Playlists as Cover Flow: coverflow.c's covers of lists (p_deque_playlist), 0 when it has none,

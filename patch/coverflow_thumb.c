@@ -108,7 +108,7 @@ static void th_name(widget_t *s, int album, int n) {
                          (int)th_album(album - (int)th_album(th_aim(), (unsigned)n), (unsigned)n));
 }
 
-/* Fast Navigation off, 1.7.6's letters: a letter on, Minimal's jump (coverflow_letter_next): the
+/* Fast Navigation off, th_beat's letters: a letter on, Minimal's jump (coverflow_letter_next): the
  * spin names the first album of the letter after the last one named, or the previous letter's
  * turning back, round the ends as the covers go, its letter shown over the covers for LETTER_MS.
  * From the last one named, not where the flow has got to: that passes over a letter the flow has
@@ -171,7 +171,7 @@ static int th_letter(widget_t *s, int n, int first) {
 /* travel raw units: the goal on by a share of an album that grows with the thumb's speed, at most
  * top_speed albums a second; turning back drops what's queued, and the speed with it. Going by
  * letters, the travel counts towards the next one instead, or the one before from a turn back's
- * first jump_ticks; the row keeps its lean. 1.7.6's letters count it too, and a turn back ends
+ * first jump_ticks; the row keeps its lean. th_beat's letters count it too, and a turn back ends
  * them. An artist's albums stop at the ends:
  * the first push past one kicks the covers out, and they spring back. */
 static void th_turn(widget_t *s, int travel, unsigned now, int n, int ms) {
@@ -182,7 +182,7 @@ static void th_turn(widget_t *s, int travel, unsigned now, int n, int ms) {
             th.goal = th.pos + (l > m ? m : l < -m ? -m : l);
         th.rate = 0;
         th.stretch = 0;
-        if (!pod_value(POD_BIG_LIB)) th.beat = th.capped = 0; /* 1.7.6's: the covers move back */
+        if (!pod_value(POD_BIG_LIB)) th.beat = th.capped = 0; /* th_beat's: the covers move back */
     }
     th.dir = dir;
     /* Wheel Sensitivity scales the travel, 50% as the theme has it */
@@ -234,8 +234,8 @@ static void th_arch(float ms) {
 }
 
 /* Album by album, since ms after the last tick: part-way is for a slow thumb that stays; a lift,
- * the hold's timeout or a stop from speed goes to the album named, in 1.7.6's letters the letter's
- * first album. The row follows the goal, and the facing point leads it. */
+ * the hold's timeout or a stop from speed goes to the album named, in th_beat's letters the
+ * letter's first album. The row follows the goal, and the facing point leads it. */
 static void th_albums(widget_t *s, int n, int since, int ms) {
     int idle = since > cfs.hold_ms;
     float left = ABS(th.goal - th.pos);
@@ -277,7 +277,7 @@ static void th_albums(widget_t *s, int n, int since, int ms) {
         th.lead = l, th.lead_v = -th.vel;
 }
 
-/* Fast Navigation off, 1.7.6's letters, since ms after the last tick: time at jump_at or more
+/* Fast Navigation off, th_beat's letters, since ms after the last tick: time at jump_at or more
  * counts towards jump_ms, at most that, and time under it comes off, so a dip costs only its own
  * ms. Then the spin goes by letters, where the sort has them: the covers flow on as any fast turn's
  * do, and each jump_ticks of travel, the first at once and none sooner than jump_pace after the
@@ -387,8 +387,8 @@ int coverflow_wheel_poll(int usable, int gated) {
         r |= THUMB_TURNED;
     }
     /* the thumb's rate, ticks/s: quick to fall, so slowing down gives control back at once. In
-     * 1.7.6's letters, a lifted thumb leaves it: a re-grip isn't a slow thumb. */
-    float inst = th.ticks * 1000 / i2f(ms), tc = inst > th.rate ? cfs.rate_up : cfs.rate_down;
+     * th_beat's letters, a lifted thumb leaves it: a re-grip isn't a slow thumb. */
+    float inst = th.ticks * 1000 / (float)ms, tc = inst > th.rate ? cfs.rate_up : cfs.rate_down;
     if (!th.beat || (th.finger && th.held))
         th.rate += (inst - th.rate) * (1 - ff_decay(i2f(ms) / tc));
     th.ticks = 0;
@@ -396,8 +396,8 @@ int coverflow_wheel_poll(int usable, int gated) {
      * each jump_ticks of travel at any rate and either way, the first once the row is in (above),
      * the row leaning against the way the spin went, as the covers the facing point left behind do.
      * Only a lift ends them (above): slowing, resting on the wheel or turning back is reading
-     * them, so a false start costs more than 1.7.6's and takes a faster spin of its own. That is
-     * Fast Navigation's; off, 1.7.6's (th_beat), at jump_at for jump_ms. */
+     * them, so a false start costs more than th_beat's and takes a faster spin of its own. That is
+     * Fast Navigation's; off, th_beat's, at jump_at for jump_ms. */
     int since = (int)(now - th.tick_at), big = pod_value(POD_BIG_LIB);
     /* big_jump_at counts towards big_jump_ms; a dip under it, still at fast_at (a thumb
      * re-gripping), drains the count rather than dropping it; a lift or under fast_at drops it. */

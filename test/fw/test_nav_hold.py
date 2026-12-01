@@ -2096,6 +2096,24 @@ def test_a_pick_after_the_queue_changed_adds_nothing(hold, recs, ui, st, fw):
     assert ui.click(row) == 0 and ui.toasts == ['Queue unchanged'] and log[0] == 0
 
 
+@pytest.mark.parametrize('kinds, marked, alone', [((4, 8, 8), {2}, True), ((8, 8), {0, 1}, False), ((4, 8), {0}, False),
+                                                  ((8, 8), set(), False)])
+def test_one_marked_song_is_added_at_once_and_more_on_stocks_thread(fw, recs, kinds, marked, alone):
+    """ringnav_playlist_add stands where stock's row click called tk_thread_create(add, arg) (tools/build.py
+    PLAYLIST_ADD_THREAD). One marked song (a record of type 8) is added there and then: stock's add has run, once, with
+    its argument, and no thread comes back for tk_thread_start. Two marks, an album or none get stock's thread, made
+    with stock's arguments, and the add is left to it."""
+    fw.var('fw_ctx_p_deque_showlist', C.c_uint).value = Deques(fw).new([recs(kind=k) for k in kinds])
+    fw.mock('batch_get_selectitem', lambda i, *_: int(C.c_int(i).value in marked))
+    fw.mock('tk_thread_create', lambda *_: 0x7ead)
+    ran = []
+    entry = C.CFUNCTYPE(C.c_void_p, C.c_void_p)(lambda arg: ran.append(arg))
+    add = C.cast(entry, C.c_void_p).value
+    got = fw.fn('ringnav_playlist_add', C.c_void_p, C.c_void_p, C.c_void_p)(add, 0x5678)
+    made = [a[:2] for _, a in fw.calls('tk_thread_create')]
+    assert (ran, made, got) == (([0x5678], [], None) if alone else ([], [(add, 0x5678)], 0x7ead))
+
+
 # Add to Playlist's own add (pl_add_songs): a cover, an album, a group or a folder row.
 def picker(hold, recs, ui, fw, playlists=2):
     """Add to Playlist's picker as stock builds it in add mode: a button a playlist, bound to stock's pick and named
@@ -2808,6 +2826,115 @@ def test_unknown_artists_row_has_no_rating(hold, recs, ui):
     hold.songs_page('localclass_page', [recs(artist='Wings', kind=4, id_=1), recs(kind=4, id_=-1)], sel=1, cls=0xf004)
     hold.hold()
     assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist']
+
+
+# Search's results: a row of the tab on show, held as its Library list's row, read from Search's own list
+# (library_lists.c search_rows).
+SEARCH_VIEWS = {0xff15: 'scroll_view_track', 0xff16: 'scroll_view_album', 0xff17: 'scroll_view_artist',
+                0xff18: 'scroll_view_genre'}
+SEARCH_MENUS = {0xff15: ['Play Next', 'Add to Queue', 'Add to Favourites', 'Add to Playlist', 'Go to Album',
+                         'Go to Artist'],
+                0xff16: ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist', 'Go to Artist'],  # no rating
+                0xff17: ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Favourites', 'Rate Artist', 'Add to Playlist'],
+                0xff18: ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Playlist']}
+
+
+def search_results(recs, tab):
+    """Two results of the tab's, as its stock query's row callback fills them: songs, else type-4 rows of an album
+    (its artist and a song's path), an artist or a genre."""
+    if tab == 0xff15:
+        return [song(recs, i) for i in range(2)]
+    if tab == 0xff16:
+        return [recs(path='/mnt/mmc/Music/a', album=a, artist='The Beatles', kind=4, id_=i + 1)
+                for i, a in enumerate(('Abbey Road', 'Revolver'))]
+    tag = 'artist' if tab == 0xff17 else 'genre'
+    return [recs(kind=4, id_=i + 1, **{tag: f'{tag} {i}'}) for i in range(2)]
+
+
+def search_page(hold, fw, ui, records, tab=0xff15, sel=0, noted=None):
+    """Search with the tab's rows on show, a row a record of its list, and a query of noted's (the tab's) noted as
+    ringnav_search_query notes it."""
+    hold.songs_page('search_dialog', records, sel=sel, showlist=False)
+    ui.nodes[hold.list].name = SEARCH_VIEWS[tab]
+    hold.results = hold.deques.new(records)
+    fw.var('fw_ctx_p_deque_searchshowlist', C.c_uint).value = hold.results
+    C.memmove(C.addressof(fw.var('fw_ctx_g_historical_record', C.c_char)), b'be\0', 3)
+    fw.mock('stock_search_query_trampoline', lambda *_: len(records))
+    fw.fn('ringnav_search_query', C.c_int, C.c_int)(noted or tab)
+    return hold
+
+
+@pytest.mark.parametrize('tab', SEARCH_VIEWS)
+def test_a_search_results_menu_is_its_library_rows(hold, recs, ui, fw, tab):
+    search_page(hold, fw, ui, search_results(recs, tab), tab, sel=1)
+    assert hold.hold() == STOP and hold.menu() == SEARCH_MENUS[tab]
+    assert hold.title() == {0xff15: 'Song 1', 0xff16: 'Revolver', 0xff17: 'artist 1', 0xff18: 'genre 1'}[tab]
+
+
+@pytest.mark.parametrize('tab, query, cls', [(0xff15, None, 0xf001), (0xff16, 'getMusicByAlbum', 0xf003),
+                                             (0xff17, 'getMusicBySonger', 0xf004), (0xff18, 'getMusicByGenre', 0xf006)])
+def test_a_search_results_add_to_queue_loads_its_songs_as_its_library_row(hold, recs, ui, fw, mcl, tab, query, cls):
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    results = search_results(recs, tab)
+    if query:
+        answers(hold, fw, query, songs)
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = hold.deques.new()
+    mcl.type = 1
+    loaded = []
+    fw.mock('mclLoadPlayList', lambda q, at, cls, *_: loaded.append((list(hold.deques[q]), at, cls)))
+    search_page(hold, fw, ui, results, tab)
+    hold.hold()
+    hold.menu()
+    hold.pick('Add to Queue')
+    assert not ui.toasts and loaded == [(songs if query else results[:1], 0, cls)] and not fw.calls('mclStartPlayer')
+
+
+def test_a_search_artist_takes_its_songs_by_the_setting_its_query_read(hold, recs, ui, fw, mcl):
+    fw.var('fw_ctx_artist_type', C.c_int).value = 1  # Album Artist
+    fw.var('fw_ctx_g_artist_type', C.c_int).value = 0  # no Library list loaded since it changed
+    songs = [song(recs, i) for i in range(2)]
+    answers(hold, fw, 'getMusicByAlbumArtist', songs)
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = hold.deques.new()
+    mcl.type = 1
+    loaded = []
+    fw.mock('mclLoadPlayList', lambda q, at, cls, *_: loaded.append((list(hold.deques[q]), cls)))
+    search_page(hold, fw, ui, search_results(recs, 0xff17), 0xff17)
+    hold.hold()
+    hold.menu()
+    hold.pick('Add to Queue')
+    assert loaded == [(songs, 0xf004)] and not fw.calls('getMusicBySonger')
+
+
+def test_a_search_songs_add_to_playlist_adds_that_song_not_the_showlists(hold, recs, ui, st, fw):
+    """Stock's pick adds the showlist's row at the index, another page's under Search: the song goes as its own."""
+    rows, headers = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    results = [song(recs, i) for i in range(3)]
+    search_page(hold, fw, ui, results, sel=1)
+    fw.var('fw_ctx_p_deque_showlist', C.c_uint).value = hold.deques.new([song(recs, i) for i in range(7, 10)])
+    hold.hold()
+    hold.menu()
+    hold.pick('Add to Playlist')
+    assert selections(fw) == [] and all(ui.handlers(r, EVT_CLICK) == [ui.fn('qm_playlist_pick')] for r in rows)
+    pick(ui, rows[0])
+    assert lists.calls == [(0xf001, results[1], 1)] and ui.toasts == ['Added to Playlist']
+
+
+def test_a_search_hold_reaches_past_the_rows_the_wheel_lists(hold, recs, ui, st, fw):
+    search_page(hold, fw, ui, [song(recs, 0)] * 600)
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, 3, 512)  # the wheel reads MAX_ENTRIES rows
+    assert hold.hold() == STOP and hold.menu()[:2] == ['Play Next', 'Add to Queue']
+    assert st('qm_idx', C.c_uint).value == 3 and st('qm_rows', C.c_uint).value == 600
+
+
+@pytest.mark.parametrize('change', ('another tab', 'another list', 'a library update'))
+def test_a_search_hold_opens_nothing_on_rows_not_their_querys(hold, recs, ui, fw, change):
+    search_page(hold, fw, ui, [song(recs, i) for i in range(3)], noted=0xff16 if change == 'another tab' else None)
+    if change == 'another list':
+        hold.deques[hold.results].pop()
+    if change == 'a library update':
+        fw.var('library_gen', C.c_uint).value += 2
+    assert hold.hold() == 0 and hold.menu() is None
 
 
 def test_a_folder_rows_menu(hold, recs, ui, fw):

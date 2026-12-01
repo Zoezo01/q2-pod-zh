@@ -989,18 +989,33 @@ static void search_made(int type, int whole, unsigned gen) {
 /* by type, 0xff15 on: Songs, Albums, Artists, Genres */
 static const char *const search_views[] = { "scroll_view_track", "scroll_view_album",
                                             "scroll_view_artist", "scroll_view_genre" };
+/* The noted query's tab view in the dialog win while its rows are still that query's list, a row a
+ * record in order; else 0. */
+static widget_t *noted_rows(widget_t *win) {
+    void *list = P(p_deque_searchshowlist, 0);
+    widget_t *view = 0;
+    return sr.made && sr.artists == (unsigned)I(artist_type, 0) && sr.gen == library_gen &&
+                   !library_scanning() && deque_size(list) == sr.n &&
+                   albums_hash(list) == sr.hash &&
+                   (view = widget_lookup(win, search_views[sr.type - 0xff15], 1)) &&
+                   (unsigned)widget_count_children(view) == sr.n
+               ? view
+               : 0;
+}
+/* The queue menu's Search row (queue_menu.c qm_hold): the noted query's type, 0xff15 Songs to
+ * 0xff18 Genres, when view, the tab on show, holds its rows still, row i the list's record i as
+ * the row's click reads it; else 0. */
+int search_rows(widget_t *win, widget_t *view) {
+    return view && view == noted_rows(win) ? sr.type : 0;
+}
 /* Whether the dialog win's rows are still what a new query would list: 0 no, 1 the Songs tab's,
  * 2 another tab's or no text to ask for */
 static int search_kept(widget_t *win) {
     void *list = P(p_deque_searchshowlist, 0);
     const char *text = (const char *)g_historical_record;
-    widget_t *view = 0;
-    int same = sr.made && sr.artists == (unsigned)I(artist_type, 0) && sr.gen == library_gen &&
-               !library_scanning() && deque_size(list) == sr.n && albums_hash(list) == sr.hash &&
-               (view = widget_lookup(win, search_views[sr.type - 0xff15], 1)) &&
-               (unsigned)widget_count_children(view) == sr.n;
-    if (*text && (!same || strcmp(sr.text, text))) return 0;
-    if (!same) { /* no text to ask for, and rows that are no longer their query's: they go */
+    widget_t *view = noted_rows(win);
+    if (*text && (!view || strcmp(sr.text, text))) return 0;
+    if (!view) { /* no text to ask for, and rows that are no longer their query's: they go */
         for (unsigned i = 0; i < 4; ++i)
             if ((view = widget_lookup(win, search_views[i], 1)) && widget_count_children(view))
                 widget_destroy_children(view);
@@ -1048,6 +1063,9 @@ int ringnav_search_confirm(void *ctx, event_t *event) {
     return result;
 }
 int ringnav_search_query(int type) {
+    /* Artists asks by artist_type, the queue menu's class_query by g_artist_type: one setting, as
+     * ringnav_localclass keeps it */
+    I(g_artist_type, 0) = I(artist_type, 0) == 1;
     unsigned gen = library_gen, failed = library_failed;
     int n = stock_search_query_trampoline(type);
     search_made(type, failed == library_failed, gen);

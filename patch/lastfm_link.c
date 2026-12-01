@@ -1,4 +1,5 @@
-/* Library's Link Last.fm. The phone approves the request token; the card keeps the session key. */
+/* System settings → Network's Link Last.fm. The phone approves the request token; the card keeps
+ * the session key. */
 #include "navigation.h"
 
 #define SCROBBLE_INI "/mnt/mmc/.scrobble.ini"
@@ -59,15 +60,16 @@ static void prompt(const char *status, const char *action) {
 }
 
 static int save_session(void) {
-    char current[256];
-    fm_setting("API_KEY", current);
-    if (strcmp(current, fm.api)) return 0;
-    fm_setting("API_SECRET", current);
-    if (strcmp(current, fm.secret)) return 0;
+    char current[256], secret[256];
+    scrobble_pair(current, secret);
+    if (strcmp(current, fm.api) || strcmp(secret, fm.secret)) return 0;
     fm_setting("SESSION_KEY", current);
     if (navigator_window_is_exist("usbmode_page")) return 0;
     if (!strcmp(current, fm.session)) return 1;
     if (strcmp(current, fm.previous)) return 0;
+    /* a card without the file, linked with Q2 Pod's pair: its section first, for stock's writer */
+    void *f = access(SCROBBLE_INI, 0) ? fopen(SCROBBLE_INI, "wb") : 0;
+    if (f) fwrite("[LASTFM]\n", 9, 1, f), fclose(f);
     if (toolsWriteConfig(SCROBBLE_INI, "LASTFM", "SESSION_KEY", fm.session)) return 0;
     fm_setting("SESSION_KEY", current);
     return !strcmp(current, fm.session);
@@ -107,9 +109,10 @@ static int link_poll(const void *unused) {
                     fm.token);
         unlink(LINK_PNG);
         /* Claim the name in sticky /tmp before stock opens it for writing. MIPS
-         * O_WRONLY|O_CREAT|O_EXCL. */
+         * O_WRONLY|O_CREAT|O_EXCL. Stock's toolsMakeQrcode is above 0 once the PNG is written, -1
+         * when it isn't. */
         int fd = open(LINK_PNG, 0x501, 0600);
-        if (fd >= 0 && !close(fd) && !toolsMakeQrcode(url, LINK_PNG) &&
+        if (fd >= 0 && !close(fd) && toolsMakeQrcode(url, LINK_PNG) > 0 &&
             image_show(fm.code, "file://" LINK_PNG, 0)) {
             widget_set_visible(fm.code, 1, 0);
             prompt("用手机扫码并确认", "完成");
@@ -162,8 +165,7 @@ int lastfm_link(void *ctx, event_t *event) {
         toast("正在完成 Last.fm 请求");
         return 0;
     }
-    fm_setting("API_KEY", fm.api);
-    fm_setting("API_SECRET", fm.secret);
+    scrobble_pair(fm.api, fm.secret);
     fm_setting("SESSION_KEY", fm.previous);
     if (!valid_key(fm.api) || !fm.secret[0]) {
         toast("请检查 Last.fm 的 API key 与 secret");

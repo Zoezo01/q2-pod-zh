@@ -354,11 +354,6 @@ def title(p):
     return p.w.text[p.w.under(ui(p.fw).page, 'hscroll_label_create')[-1]]
 
 
-def classic(fw):
-    """The Classic theme (THEME=1 in the config)."""
-    Config(fw, THEME='1')
-
-
 # The menu and the built-in lists.
 
 def test_the_menu_without_a_station_played_has_no_now_playing(fw):
@@ -451,7 +446,7 @@ def test_a_list_shorter_than_its_kept_row_selects_its_last(fw):
 def test_no_favourites_under_classic_is_an_empty_page_its_bar_names_favourites(fw):
     """page_empty: Classic's bar holds the title, so the empty list's caption stays its first line and the bar reads
     the list's name; a list with rows has no such page, and an empty one selects no row."""
-    classic(fw)
+    Config(fw, THEME='1')
     p = page(fw)
     fw.mock('widget_get_child', lambda w, i, *_: (p.w.under(w) + [0] * (i + 1))[i])
     p.menu('Featured')
@@ -1979,7 +1974,7 @@ def test_the_heart_is_a_flat_mark_under_the_flat_themes(fw, theme_, flat):
 @pytest.mark.parametrize('for_s, box', [(65, 'NP_IPOD_TIME_W2'), (3599, 'NP_IPOD_TIME_W2'), (3600, 'NP_IPOD_TIME_W')])
 def test_classic_s_running_time_box(fw, for_s, box):
     """Classic: boxes for "-59:59" (NP_IPOD_TIME_W2) until the stream has played an hour, then for the hours."""
-    classic(fw)
+    Config(fw, THEME='1')
     p = page(fw)
     play(fw, p).ends = False
     p.clock.now = 10_000_000
@@ -1992,7 +1987,7 @@ def test_classic_s_running_time_box(fw, for_s, box):
 def test_classic_s_rows_are_the_local_page_s_four(fw):
     """The station, artist, song and stream (the "3 of 12" row) in one column, each wholly under the one before, the
     station in the theme's face for the local page's title (theme_font)."""
-    classic(fw)
+    Config(fw, THEME='1')
     p = page(fw)
     play(fw, p)
     np = np_(fw)

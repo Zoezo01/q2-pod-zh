@@ -134,6 +134,9 @@ int shelf_sources(const char *text, shelf_app *out, int max) {
     return n;
 }
 
+/* GitHub's release JSON is read by hand, not with demo's cJSON (a pre-1.0 one: recursive, keys
+ * matched without case, the whole reply parsed or none of it): only these keys are read, nothing is
+ * allocated, and nothing else in a reply can fail them. */
 /* The value after key in json, past its colon; 0 if none. */
 static const char *json_at(const char *json, const char *key) {
     const char *p = json ? strstr(json, key) : 0;
@@ -766,11 +769,13 @@ void netupdate_poll(void) {
 }
 
 /* The App Store (Library's row): its Apps and Games tabs (app_store.c draws them), then Check for
- * Updates and a row per app of the open tab, in sources.list's order: its name over its GitHub
- * owner, or what is happening to it, and its state at the row's end. One job at a time on one
- * thread: a check (the list, then the latest tags) on opening or from Check for Updates, an
- * install, a remove or Spotify's erase (Streaming → Configuration's, shelf_erase). Leaving the page
- * leaves it running; its progress shows when the page opens again. */
+ * Updates, Update All while an app offers Update, and a row per app of the open tab, in
+ * sources.list's order: its name over its GitHub owner, or what is happening to it, and its state
+ * at the row's end. One job at a time on one thread: a check (the list, then the latest tags) on
+ * opening or from Check for Updates, an install, a remove or Spotify's erase (Streaming →
+ * Configuration's, shelf_erase). An install or update pressed while a job runs, and Update All's,
+ * wait their turn (sh.wait). Leaving the page leaves them running; their progress shows when the
+ * page opens again. */
 #define SH_JSON "/tmp/q2-shelf.json"
 #define SH_LIST SH_DIR "/sources.list" /* the last list fetched, for the page offline */
 /* Upstream's App Shelf list, not ours: the card apps are the same ones the English
@@ -783,23 +788,26 @@ void netupdate_poll(void) {
 #define SH_LOST 2 /* apps in a row with no answer from GitHub: a check ends there */
 enum { JOB_CHECK = 1, JOB_INSTALL, JOB_REMOVE, JOB_ERASE };
 enum { ST_INSTALL, ST_UPDATE, ST_INSTALLED };
-enum { ROW_CHECK = SH_MAX }; /* map's row that is no app: Check for Updates, the first */
+/* map's rows that are no app: Check for Updates, the first, and Update All under it */
+enum { ROW_CHECK = SH_MAX, ROW_ALL };
 
 static struct {
     unsigned long thread;
     volatile int running, cancel, percent, stage, result; /* cancel, percent: progress()'s pair */
-    int job, app, armed, rows, n, map[SH_MAX + 1];        /* map: a row's app or ROW_CHECK */
+    int job, app, armed, rows, n, map[SH_MAX + 2];        /* map: a row's app or ROW_CHECK/ALL */
     int manual;                                           /* the check is Check for Updates' */
     unsigned need;                                        /* SH_SPACE's MB */
     unsigned long long checked;                           /* boot_ms of the last whole check */
     shelf_app next[SH_MAX]; /* the check's list (n apps), the page's once the check ends */
-    widget_t *page, *row[SH_MAX + 1];
+    widget_t *page, *row[SH_MAX + 2];
     int tab;                      /* the open tab: 0 Apps, 1 Games; kept while the Q2 is on */
     widget_t *strip;              /* the tabs (app_store.c store_tabs) */
     int clicks;                   /* sh_click's running, which a job's end waits for (sh_wait) */
     int queue[NEEDS_MAX], queued; /* the apps a finished install needs, not yet installed */
     int chained;                  /* the job running is one of those, not the user's */
     char needer[32];              /* the app that needs them */
+    int wait[SH_MAX], waiting;    /* installs pressed while a job ran, and Update All's, in turn */
+    int updates;                  /* the apps whose rows offer Update, both tabs' (sh_rows) */
 } sh __attribute__((section(".scratch")));
 
 static int is(int i, const char *id) { return i >= 0 && i < shelf_n && !strcmp(apps[i].id, id); }
@@ -1060,11 +1068,19 @@ static int sh_shown(int i) {
  * install's too (no tag, so its version is unknown), so the numbers are the rows'. */
 static int sh_updatable(int i) { return sh_shown(i) && sh_state(i) == ST_UPDATE; }
 
+/* App i's place in sh.wait, else -1. */
+static int sh_waits(int i) {
+    for (int k = 0; k < sh.waiting; ++k)
+        if (sh.wait[k] == i) return k;
+    return -1;
+}
+
 static void sh_text(int r) {
-    static const char *const stages[] = { "检查中…", "下载中", "解包中…", "安装中…",
-                                          "移除中…" };
-    int i = sh.map[r], armed = sh.armed == r + 1,
-        busy = (sh.job == JOB_INSTALL || sh.job == JOB_REMOVE) && sh.app == i;
+    static const char *const stages[] = { "检查中…", "下载中", "解包中…",
+                                          "安装中…", "移除中…" };
+    int i = sh.map[r], armed = sh.armed == r + 1, app = i < ROW_CHECK,
+        busy = (sh.job == JOB_INSTALL || sh.job == JOB_REMOVE) && sh.app == i,
+        waits = app && sh_waits(i) >= 0;
     char s[96];
     const char *t = s;
     unsigned min =
@@ -1080,12 +1096,16 @@ static void sh_text(int r) {
     else if (i == ROW_CHECK)
         snprintf(s, sizeof s, min < 60 ? "已检查 %u 分钟前" : "已检查 %u 小时前",
                  min < 60 ? min : min / 60);
+    else if (!app) /* Update All */
+        snprintf(s, sizeof s, sh.updates == 1 ? "%d 个更新" : "%d 个更新", sh.updates);
     else if (busy && sh.cancel)
         t = "正在取消…";
     else if (busy && sh.stage == 1 && sh.percent)
         snprintf(s, sizeof s, "正在下载 %d%%", sh.percent);
     else if (busy)
         t = tr(stages[sh.stage]);
+    else if (waits)
+        t = "等待中…";
     else if (armed)
         t = "再按一次以移除";
     else { /* its GitHub owner, as an app's developer: 39 bytes at most, as GitHub's names are */
@@ -1093,7 +1113,7 @@ static void sh_text(int r) {
         snprintf(s, sizeof s, "%.*s", k < 39 ? k : 39, apps[i].repo);
     }
     widget_set_text_utf8(widget_get_child(sh.row[r], 1), t);
-    if (i != ROW_CHECK) store_state(sh.row[r], busy || armed ? -1 : sh_state(i));
+    if (app) store_state(sh.row[r], busy || armed || waits ? -1 : sh_state(i));
 }
 
 static void sh_rows(void);
@@ -1132,6 +1152,28 @@ static int needs_missing(int i, int *out) {
     return n;
 }
 
+/* The next app waiting (sh.wait), unless a job runs: the first that still offers Install or
+ * Update, its row saying so at once. One that fails to start takes the rest with it. */
+static void sh_next(void) {
+    while (sh.waiting > 0 && !sh.job) {
+        int i = sh.wait[0];
+        memmove(sh.wait, sh.wait + 1, --sh.waiting * sizeof *sh.wait);
+        if (!sh_shown(i) || sh_state(i) == ST_INSTALLED) continue; /* installed by now */
+        sh_start(JOB_INSTALL, i);
+        if (!sh.job) sh.waiting = 0;
+        sh_refresh();
+    }
+}
+
+/* Update All: every app on either tab whose row offers Update, after those already waiting and
+ * not the one installing, then the first of them unless a job runs. */
+static void sh_all(void) {
+    for (int i = 0; i < shelf_n; ++i)
+        if (sh_updatable(i) && sh_waits(i) < 0 && !(sh.job == JOB_INSTALL && sh.app == i))
+            sh.wait[sh.waiting++] = i;
+    sh_next();
+}
+
 static int sh_wait(const void *unused) {
     static const char *const said[] = {
         [SH_NET] = "无法连接 GitHub",           [SH_CARD] = "无法写入存储卡",
@@ -1157,16 +1199,19 @@ static int sh_wait(const void *unused) {
         sh.queued = needs_missing(i, sh.queue);
         snprintf(sh.needer, sizeof sh.needer, "%s", apps[i].name);
     }
-    if (job == JOB_INSTALL && (r == SH_NET || r == SH_CANCELLED))
-        sh.queued = 0; /* no Wi-Fi, or stopped: not a failure toast for each app left. ponytail:
-                        * the apps left are installed from their rows */
+    if (job == JOB_INSTALL && (r == SH_NET || r == SH_BUSY || r == SH_CANCELLED))
+        sh.queued = 0; /* no Wi-Fi, GitHub busy, or stopped: not a failure toast for each app left.
+                        * ponytail: the apps left are installed from their rows */
+    if (job == JOB_INSTALL && (r == SH_NET || r == SH_BUSY))
+        sh.waiting = 0; /* those waiting would fail the same */
     sh.chained = 0;
     /* its files replaced or gone: an update that failed or was cancelled before it stopped its app
      * leaves it running, still tracked, and a remove cut off by USB storage leaves it marked to
      * start again with the card */
     if (r == SH_OK && (job == JOB_REMOVE || job == JOB_INSTALL)) addon_forget(apps[i].dir);
-    if (job == JOB_CHECK) /* the rows built again: the list may have changed */
-        memcpy(apps, sh.next, sizeof apps), shelf_n = sh.n, sh.rows = -1;
+    if (job == JOB_CHECK) /* the rows built again: the list may have changed, and with it what
+                           * sh.wait's indexes name (a check started during a toast between) */
+        memcpy(apps, sh.next, sizeof apps), shelf_n = sh.n, sh.rows = -1, sh.waiting = 0;
     if (job == JOB_ERASE || (job != JOB_CHECK && is(i, "spotify")))
         spot_stop(); /* spotify.c forgets the old one */
     sh_rows();
@@ -1195,9 +1240,9 @@ static int sh_wait(const void *unused) {
         snprintf(s, sizeof s, tr("%s 已移除"), apps[i].name), toast(s);
     else if (job == JOB_ERASE) /* rows first: toast blocks */
         stream_erased(), toast("Spotify 登录信息与缓存已清除");
-    /* the next needed app, one at a time and whatever the last one's result (but SH_NET and
-     * SH_CANCELLED, above); not if a press during a toast started a job (which also cleared the
-     * queue, sh_start) */
+    /* the next needed app, one at a time and whatever the last one's result (but SH_NET,
+     * SH_BUSY and SH_CANCELLED, above); not if a press during a toast started a job (which also
+     * cleared the queue, sh_start) */
     while (job == JOB_INSTALL && sh.queued > 0 && !sh.job) {
         int j = sh.queue[0];
         memmove(sh.queue, sh.queue + 1, --sh.queued * sizeof *sh.queue);
@@ -1209,6 +1254,7 @@ static int sh_wait(const void *unused) {
         sh_start(JOB_INSTALL, j);
         if (!sh.job) sh.chained = 0; /* none started */
     }
+    sh_next(); /* then those waiting */
     return 0;
 }
 
@@ -1225,9 +1271,11 @@ static void sh_start(int job, int i) {
         timer_add(sh_wait, (void *)0, 500);
 }
 
-/* Install and Update at once; Installed's Remove on a second press of the same row. Pressed again,
- * the running install cancels. Check for Updates checks now (loading the list, with none yet),
- * unless the last whole check is under SH_RECHECK_MS old: then it says that check's count again. */
+/* Install and Update at once, or while a job runs after it (sh.wait: pressed again, it stops
+ * waiting); Installed's Remove on a second press of the same row. Pressed again, the running
+ * install cancels. Update All waits every update its turn (sh_all). Check for Updates checks now
+ * (loading the list, with none yet), unless the last whole check is under SH_RECHECK_MS old: then
+ * it says that check's count again. */
 static int sh_click(void *ctx, event_t *event);
 
 /* A press held for Smart Wi-Fi's link (need_link) by its app, ROW_CHECK for Check for Updates: made
@@ -1239,7 +1287,8 @@ static int sh_held(void *ctx, event_t *unused) {
 }
 
 static int sh_click(void *ctx, event_t *event) {
-    int r = (int)(long)ctx, i = sh.map[r], armed = sh.armed == r + 1;
+    int r = (int)(long)ctx, i = sh.map[r], armed = sh.armed == r + 1, app = i < ROW_CHECK,
+        k = app ? sh_waits(i) : -1;
     ++sh.clicks; /* a count: a held press (sh_held) can run inside another's toast */
     sh.armed = 0;
     if (!sh.job) sh.queued = 0; /* a press of its own: the apps still to install are not wanted */
@@ -1248,12 +1297,18 @@ static int sh_click(void *ctx, event_t *event) {
     } else if (sh.job == JOB_CHECK) { /* needs no answer: stopped, so the next press acts */
         sh.cancel = 1;
         toast("已停止检查更新");
+    } else if (sh.job == JOB_INSTALL && sh.app == i) {
+        if (sh.stage < 3) sh.cancel = 1, sh.queued = 0; /* not once moving */
+    } else if (k >= 0) {                                /* waiting no more */
+        memmove(sh.wait + k, sh.wait + k + 1, (--sh.waiting - k) * sizeof *sh.wait);
+    } else if (!app && i != ROW_CHECK) {
+        /* Update All: after the job running, else once Wi-Fi's link is up */
+        if (sh.job || need_link(sh_held, (void *)(long)i)) sh_all();
+    } else if (sh.job && app && sh.app != i && sh_state(i) != ST_INSTALLED) {
+        sh.wait[sh.waiting++] = i; /* its turn when the jobs before it end */
     } else if (sh.job) {
-        if (sh.job == JOB_INSTALL && sh.app == i && sh.stage < 3)
-            sh.cancel = 1, sh.queued = 0; /* not once moving */
-        else if (sh.job != JOB_INSTALL || sh.app != i)
-            toast("请等待当前任务完成");
-    } else if (i != ROW_CHECK && sh_state(i) == ST_INSTALLED) {
+        toast("请等待当前任务完成");
+    } else if (app && sh_state(i) == ST_INSTALLED) {
         if (!armed)
             sh.armed = r + 1;
         else
@@ -1280,15 +1335,15 @@ static int sh_closed(void *ctx, event_t *event) {
 
 static const char *const sh_tabs[2] = { "应用", "游戏" };
 
-/* The rows: Check for Updates, then the open tab's apps (sh_shown) in the list's order; built again
- * when a job's end or the tab changes which. The tabs' badges are counted here too, as only a job's
- * end changes them. */
+/* The rows: Check for Updates, Update All while an app on either tab offers Update, then the open
+ * tab's apps (sh_shown) in the list's order; built again when a job's end or the tab changes which.
+ * The tabs' badges and Update All's count are counted here too: only a job's end changes them. */
 static void sh_rows(void) {
-    int map[SH_MAX + 1] = { ROW_CHECK }, n = 1, updates[2] = { 0, 0 };
-    for (int i = 0; i < shelf_n; ++i) {
+    int map[SH_MAX + 2] = { ROW_CHECK }, n = 1, updates[2] = { 0, 0 };
+    for (int i = 0; i < shelf_n; ++i) updates[(int)apps[i].game] += sh_updatable(i);
+    if ((sh.updates = updates[0] + updates[1])) map[n++] = ROW_ALL;
+    for (int i = 0; i < shelf_n; ++i)
         if (sh_shown(i) && apps[i].game == sh.tab) map[n++] = i;
-        updates[(int)apps[i].game] += sh_updatable(i);
-    }
     if (sh.page && (n != sh.rows || memcmp(map, sh.map, sizeof map))) {
         memcpy(sh.map, map, sizeof map);
         sh.rows = 0;
@@ -1297,9 +1352,11 @@ static void sh_rows(void) {
         for (int r = 0; r < n; ++r) {
             int i = map[r];
             /* sh_text writes the detail: a blank one, or a theme would centre the name over it */
-            sh.row[r] =
-                page_row_detail(view, r, i == ROW_CHECK ? "检查更新" : apps[i].name,
-                                theme()->sep[0].n ? " " : "", sh_click);
+            sh.row[r] = page_row_detail(view, r,
+                                        i == ROW_CHECK ? "检查更新"
+                                        : i == ROW_ALL ? "全部更新"
+                                                       : apps[i].name,
+                                        theme()->sep[0].n ? " " : "", sh_click);
         }
         sh.rows = n;
     }
@@ -1307,7 +1364,8 @@ static void sh_rows(void) {
     sh_refresh();
 }
 
-/* The open tab, 0 Apps or 1 Games: the strip's tap (app_store.c) or shelf_key. */
+/* The open tab, 0 Apps or 1 Games: the strip's tap, or Previous and Next (store_tabs_key in
+ * app_store.c). */
 void shelf_tab(int tab) {
     if (!sh.page || tab == sh.tab) return;
     sh.tab = tab, sh.armed = 0;

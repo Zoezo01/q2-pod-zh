@@ -804,8 +804,8 @@ class Emu:
         self.u.mem_write(buf, d)
         return len(d)
     def sys_recvfrom(self, fd, buf, n, flags): return self.sys_recv(fd, buf, n, flags)
-    def sys_send(self, fd, buf, n, flags): return self.sys_write(fd, buf, n, 0)
     def sys_sendto(self, fd, buf, n, flags): return self.sys_write(fd, buf, n, 0)
+    sys_send = sys_sendto
     def sys_ioctl(self, fd, req, arg, _):
         f = self.fds.get(fd, {})
         self.ioctls.append((self.clock, f.get('dev', fd), req, arg))

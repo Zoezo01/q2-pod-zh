@@ -141,13 +141,11 @@ def flags():
     extra = []
     if os.environ.get('Q2_FW_SANITIZE'):
         extra += ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-sanitize=alignment']
-    if os.environ.get('Q2_FW_COVERAGE'):
-        extra += ['--coverage']
     return extra
 
 
 def build(out, extra=()):
-    """Compile everything into out/fw.so, extra going to cc (test/fw/conftest.py's coverage and sanitizers).
+    """Compile everything into out/fw.so, extra going to cc (test/fw/conftest.py's sanitizers).
     Every static gains a global <file>__<name> a test can reach."""
     headers(out)
     with concurrent.futures.ThreadPoolExecutor(8) as pool:

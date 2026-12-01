@@ -269,8 +269,6 @@ static void list_copy(list_t *to, const list_t *from) {
 static const char *name_of(const list_t *l, int i) { return l->buf + l->name[i]; }
 static const char *url_of(const list_t *l, int i) { return l->buf + l->url[i]; }
 
-extern void ringnav_sort_key(char *s);
-
 /* a before b A-Z, as the library sorts: without a leading article, ASCII case ignored. */
 static int before(const char *a, const char *b) {
     char x[64], y[64];
@@ -833,8 +831,7 @@ const char *radio_hold(widget_t *top) {
 
 static int leave(const void *unused) {
     ui.leave = 0;
-    if (ui.edit) /* the search box emptied, so no search; its blur shuts the keyboard, then the box
-                  */
+    if (ui.edit) /* the box emptied, so no search; its blur shuts the keyboard and the box */
         widget_set_text_utf8(ui.edit, ""), widget_set_focused(ui.edit, 0);
     else if (ui.note)
         fetch_cancel(), show(ui.level);

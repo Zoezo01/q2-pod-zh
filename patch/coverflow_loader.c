@@ -192,7 +192,7 @@ void ld_ask(const int *want, int k) {
 }
 
 /* Request s's copy into pool slot i (album a): asked for again unless it is still this album's,
- * read since the last Refresh Coverflow; then spread there, or its own art decoded when it has
+ * read since the last Refresh Cover Flow; then spread there, or its own art decoded when it has
  * none whole. */
 void ld_take(int s, int i, int a) {
     unsigned *buf = fx_buf(i);
@@ -240,7 +240,7 @@ void coverflow_halves(void) {
         return;
     }
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* The loader: its thread's body, one step of it, and album a's request (LD_*, -1 none), or with a
  * -1 how many are in hand. */
 void *(*cf_loader(void))(void *) { return loader; }

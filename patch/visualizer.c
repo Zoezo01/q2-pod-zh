@@ -269,7 +269,8 @@ static void halo_art(int on) {
     }
 }
 
-/* The tap, mapped read-only; demo makes the file whole under another name first (peq.h). */
+/* The tap, mapped to read and write (capture raises want); demo makes the file whole under another
+ * name first (peq.h). */
 static vis_tap *tap(void) {
     if (vz.tap) return vz.tap;
     int fd = open(VIS_FILE, 2); /* O_RDWR */
@@ -675,7 +676,7 @@ void visualizer_paint(widget_t *w, canvas_t *canvas) {
         x; /* the slide area's origin, for the vector drawing and the text alike */
     I(canvas, CANVAS_Y) += y;
     vgcanvas_t *vg = canvas_get_vgcanvas(canvas);
-    unsigned tone = accent_tone(2), now = time_now_ms();
+    unsigned tone = accent_tone(2), now = time_now_ms(); /* 2: TONE_LIGHT (navigation.h) */
     if (vg) {
         vgcanvas_save(vg);
         vgcanvas_translate(vg, (float)I(canvas, CANVAS_X), (float)I(canvas, CANVAS_Y));

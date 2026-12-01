@@ -33,7 +33,7 @@ class Cf(C.Structure):
                 ('jobs', C.c_void_p), ('thread', C.c_ulong), ('timer', C.c_uint), ('title_timer', C.c_uint), ('titled', C.c_int),
                 ('saved_album', C.c_uint), ('albums_gen', C.c_uint),
                 *((k, C.c_int) for k in 'screen album running text_albums done total cancel scoped all_sort'.split()),
-                *((k, C.c_void_p) for k in 'all_albums all_stock'.split())]
+                *((k, C.c_void_p) for k in 'all_albums all_stock also'.split()), ('appearing', C.c_int)]
 
 
 class Touch(C.Structure):
@@ -147,6 +147,21 @@ class Rec:
                 self.keep.append(C.create_string_buffer(s))
                 struct.pack_into('<Q', self.raw, off, C.addressof(self.keep[-1]))
         self.p = C.addressof(self.raw)
+
+
+def test_hash_bytes_is_fnv1a_by_its_published_vectors(fw):
+    g = api(fw)
+    for data, want in ((b'', 0x811c9dc5), (b'a', 0xe40c292c), (b'foobar', 0xbf9cf968)):
+        assert g.hash_bytes(FNV, data, len(data)) == want
+    assert g.hash_bytes(g.hash_bytes(FNV, b'foo', 3), b'bar', 3) == 0xbf9cf968  # it chains
+
+
+def test_hash_bytes_hostile_sweep(fw):
+    g, rng = api(fw), random.Random(1)
+    for _ in range(2000):
+        data = rng.randbytes(rng.randrange(0, 64))
+        p = block(fw, data, len(data))
+        assert g.hash_bytes(FNV, p, len(data)) == fnv1a(data)
 
 
 # Home's cubic filter
@@ -3856,15 +3871,16 @@ class Th(C.Structure):
                 ('hold_k', C.c_int), ('arch', C.c_float), ('seen_arch', C.c_float)]
 
 
-def captions(fw, theme, scoped=0, albums=(('Abbey', 'Beatles'), ('Help', 'Beatles'))):
+def captions(fw, theme, scoped=0, albums=(('Abbey', 'Beatles'), ('Help', 'Beatles')), also=0, appearing=0):
     t = themed(fw, theme)
     ui = Ui(fw)
     recs = [Rec(n, artist=a) for n, a in albums]
     deque_of(fw, recs)
     c = cf(fw)
-    c.albums, c.scoped, c.screen = 0x5000, scoped, COVERS
+    c.albums, c.scoped, c.screen, c.also, c.appearing = 0x5000, scoped, COVERS, also, appearing
     c.slide = ui.make(0, 'slide_menu')
-    for _ in range(len(recs) + (scoped != 0)):
+    cards = (bool(also) and not appearing) + (len(recs) > 1) if scoped == ARTIST_ALBUMS else scoped != 0
+    for _ in range(len(recs) + cards):
         ui.make(c.slide, 'image')
     c.name, c.artist = ui.make(0, 'hscroll_label'), ui.make(0, 'hscroll_label')
     return t, ui, c, fw.fn('titles', None, C.c_uint)
@@ -3881,11 +3897,16 @@ def test_the_captions_name_the_centre_album_and_its_artist(fw):
     assert 'style:normal:font_name' not in ui[c.name].props  # Minimal's captions keep the style's face
 
 
-@pytest.mark.parametrize('scoped, card', ((ARTIST_ALBUMS, 'All albums'), (2, 'Sort: Rating')))
-def test_the_card_after_the_albums_is_named_for_what_it_does(fw, scoped, card):
-    _, ui, c, titles = captions(fw, MINIMAL, scoped)
+# An artist's covers: Also Appears On… only while there are albums it appears on and its own show, then All
+# albums; with none, All albums alone, as before; their own All albums while those albums show.
+@pytest.mark.parametrize('scoped, also, appearing, at, card', ((ARTIST_ALBUMS, 0x6000, 0, 2, 'Also Appears On\u2026'),
+                                                               (ARTIST_ALBUMS, 0x6000, 0, 3, 'All albums'),
+                                                               (ARTIST_ALBUMS, 0, 0, 2, 'All albums'),
+                                                               (ARTIST_ALBUMS, 0x6000, 1, 2, 'All albums'), (2, 0, 0, 2, 'Sort: Rating')))
+def test_the_card_after_the_albums_is_named_for_what_it_does(fw, scoped, also, appearing, at, card):
+    _, ui, c, titles = captions(fw, MINIMAL, scoped, also=also, appearing=appearing)
     c.sort = SORT_RATING
-    titles(2)
+    titles(at)
     assert (ui[c.name].text, ui[c.artist].text) == (card, '')
 
 

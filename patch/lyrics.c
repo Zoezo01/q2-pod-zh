@@ -1,5 +1,5 @@
 /* Lyrics: the loader (stock's .lrc, else the track's tags, with milliseconds and word stamps),
- * then Now Playing's lyrics page (docs/ipod.md#lyrics,
+ * then Now Playing's lyrics page (docs/ipod.md#now-playing,
  * docs/internals.md#word-timed-lyrics): large lines, the playing one in the middle, lit word by
  * word as it is sung. Stock's rows stay, one blank label a line as high as it, so its scroll view,
  * the wheel and the follow move them as before (np_lyrics.c); each row's line is painted over it
@@ -201,7 +201,9 @@ static void lrc_push(const lrc_line *l, unsigned n, int clear) {
  * wait for ringnav_lyric, which reads them again as a tag's, with their milliseconds and word
  * stamps and without blank lines. */
 static char *lrc_file;
-/* A file's text, NUL-ended, its first LYRIC_TAG_MAX bytes; 0 when it can't be read. */
+/* A file's text, NUL-ended, its first LYRIC_TAG_MAX bytes; 0 when it can't be read. Not
+ * scrobble.c's read_head, sized to the file: always LYRIC_TAG_MAX + 1 bytes, so the 3-byte BOM
+ * tests in ringnav_lyric stay inside a file shorter than that. */
 static char *file_text(const char *path) {
     void *f = fopen(path, "rb");
     char *t = f ? calloc(1, LYRIC_TAG_MAX + 1) : 0;
@@ -427,7 +429,35 @@ static int ly_wrap(ly_line *l, const unsigned *s, const unsigned short *adv) {
     return rows;
 }
 
+/* Line l's Tamil and Devanagari as a language pack's shaped syllables, a glyph each (script.c),
+ * in place: its text and n shrink, and a word stamp inside a syllable moves to its glyph. The sum
+ * the rows match by is the text's as loaded. Laid out again at a new width, nothing is left to
+ * shape: what found no glyph finds none again. A line with neither is left as it is. */
+static int ly_indic(unsigned c) { return c - 0x900 < 0x80 || c - 0xb80 < 0x80; }
+static void ly_shape(ly_line *l) {
+    unsigned *s = ly.tab->text + l->text, i = 0;
+    while (i < l->n && !ly_indic(s[i])) ++i;
+    if (i == l->n) return;
+    ly_mark *mark = ly.tab->mark + l->mark, *end = mark + l->marks;
+    while (mark < end && mark->at < i) ++mark;
+    unsigned out = i;
+    while (i < l->n) {
+        unsigned used = 1, c = s[i];
+        if (c - 0xb80 < 0x80 && tamil_font_ready())
+            c = tamil_cluster(s + i, l->n - i, &used);
+        else if (c - 0x900 < 0x80)
+            c = devanagari_cluster(s + i, l->n - i, &used);
+        s[out] = c;
+        i += used;
+        for (; mark < end && mark->at < i; ++mark) mark->at = out;
+        ++out;
+    }
+    for (; mark < end; ++mark) mark->at = out;
+    l->n = out;
+}
+
 static void ly_layout(canvas_t *canvas, ly_line *l) {
+    ly_shape(l);
     const unsigned *s = ly.tab->text + l->text;
     unsigned short *adv = ly.tab->adv + l->text;
     canvas_set_font(canvas, (const char *)0, LYRIC_PX); /* the system default font */

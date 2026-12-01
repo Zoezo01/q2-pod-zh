@@ -612,7 +612,7 @@ static void crash_log(const char *head, const char *track) {
 }
 
 /* One album's art, written to .tmp and renamed. An empty file marks "no art", so the placeholder
- * shows and the album is not retried until Refresh Coverflow; a run ffmpeg did not finish leaves
+ * shows and the album is not retried until Refresh Cover Flow; a run ffmpeg did not finish leaves
  * none, and with Log Failed Artwork on, its track in q2-crash.log, at every open.
  * ponytail: an album whose ffmpeg is killed every time costs one kill per open; ff_kills is any
  * thread's, so the log can name an album whose picture was fine (a per-run flag from ff_thumb if
@@ -669,7 +669,7 @@ static void *worker(void *unused) {
  * (unless its cover is there: a death between the rename and the next note) until Refresh Cover
  * Flow. A clean end mid-build removes the note (coverflow_clean_end), as a power-off is no album's
  * fault. The note is synced in place, a sync per album, and not through a rename, whose directory
- * write a reset could lose: a tester's log (2026-11-09) showed the restart it must outlive is the
+ * write a reset could lose: the restart it must outlive is the
  * watchdog's, demo still alive and nothing flushed, with no "last art" line, so the note carries
  * the track and the strike appends it to the card's q2-crash.log, that restart's own by now (the
  * boot hook moved it there). A torn note reads short and strikes nothing, or names part of a path.
@@ -903,7 +903,6 @@ static int sort_next(int dir) {
     return i == n ? o[0] : o[(i + (unsigned)dir) % n];
 }
 extern void album_plays(int (*album_of)(void *), unsigned *sum);
-extern void ringnav_sort_key(char *s);
 extern int rate_kept(int album, unsigned key); /* ratings.c: an album's kept hearts */
 #define ARTIST_KEY 96
 
@@ -1968,7 +1967,7 @@ void pose(int t, pose_t *p) {
 int project(const pose_t *p, int u) {
     return (p->xc + (u * p->c >> 16)) * p->eye / (p->eye + p->zc - (u * p->s >> 16));
 }
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: the follower's state, and a lead (< 0: none) to render at. */
 void cf_thumb(float *out) {
     out[0] = th.pos, out[1] = th.vel, out[2] = th.goal, out[3] = th.lead, out[4] = th.rate;
@@ -2092,7 +2091,7 @@ static void column(shelf_t *f, int col, const unsigned *tex, int h, int bright, 
     f->solid_top[col] = (short)s0, f->solid_bottom[col] = (short)s1;
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* test/coverflow.py's column_fuzz: column() alone, on the caller's frame and solid span (solid[0]
  * its top, solid[1] its bottom, kept), the open page's values, the light half's paper as the
  * render takes it. */
@@ -2194,7 +2193,7 @@ static int fx_reach(void) { return cfs.thumb ? CF_WIDE_REACH : CF_REACH; }
  * ring, fx_reach each side: the cover coming in at either edge is whole from its first pixel, its
  * reflection too, and the ring's ends add nothing to the frame. */
 static int cf_still, fx_still; /* fx_still: the frame's, drawn */
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST                /* host build only: the host tests' reach into this file's statics */
 void cf_shelf_still(int still) { cf_still = still; }
 #endif
 static int shelf_draws(int t) { return !cf_still || ABS(t) <= CF_REACH * CF_ONE; }
@@ -2542,7 +2541,7 @@ static void fx_window(int c, int n, const unsigned **ring) {
     }
 }
 
-#ifdef PEQ_HOST
+#ifdef PEQ_HOST /* host build only: the host tests' reach into this file's statics */
 /* For test/coverflow.py: album a's art in the pool: 0 none, 1 its half copy, 2 its own, 3 the
  * placeholder. */
 int cf_fx_has(int a) {
@@ -2889,7 +2888,7 @@ void coverflow_paint(widget_t *w, canvas_t *canvas) {
     canvas_draw_image(canvas, fx.frame, r, r);
 }
 
-/* Touch (docs/internals.md#coverflow-touch). The slide_menu stays insensitive: the covers' view
+/* Touch (docs/internals.md#coverflow-depth). The slide_menu stays insensitive: the covers' view
  * takes the touch and moves the offset itself, so stock's drag and throw never run. A drag follows
  * the finger, CF_DRAG_PX an album; the release glides on at the finger's speed, decelerating,
  * through the wheel's own animator (carousel_glide), to the cover that speed reaches; a tap brings
@@ -3136,8 +3135,10 @@ void titles(unsigned c) {
     if (r && cf.scoped == PLAYLISTS)
         name = P(r, REC_TITLE),
         by = songs_text(songs, sizeof songs, playlist_songs(I(r, REC_DISC)));
+    const char *card = ALSO_CARD && c == deque_size(cf.albums) ? N_("也出现在…")
+                                                               : "全部专辑";
     widget_set_text_utf8(cf.name, r                            ? name ?: ""
-                                  : cf.scoped == ARTIST_ALBUMS ? tr("全部专辑")
+                                  : cf.scoped == ARTIST_ALBUMS ? tr(card)
                                                                : tr(sort_names[cf.sort]));
     widget_set_text_utf8(cf.artist, by); /* NULL leaves the old one */
     if (caption_bold()) {                /* by its text */
@@ -3205,7 +3206,7 @@ static void covers(int dir) {
             widget_on(img, EVT_CLICK, pick, (void *)(long)i);
         }
         /* Album over artist under the frame, white and larger, then grey, clear of the rounded
-         * glass (docs/ipod.md#coverflow). */
+         * glass (docs/ipod.md#cover-flow). */
         cf.name = text(cf.covers, CF_EDGE, cfs.text_y, 375 - 2 * CF_EDGE, CF_NAME_H);
         widget_set_prop_int(cf.name, "style:normal:font_size", cfs.name_px);
         cf.artist =
@@ -3279,7 +3280,7 @@ static void cf_cold(unsigned t0) {
 
 /* On open: the albums, then art for the ones with no cache file (PictureFlow's first-launch build;
  * later opens resume). The albums are queried again only after the library changed (or Refresh
- * Coverflow): stock's sort converts both names to pinyin on every comparison. */
+ * Cover Flow): stock's sort converts both names to pinyin on every comparison. */
 static void load_albums(unsigned t0);
 static void load(void) {
     unsigned t0 = time_now_ms();
@@ -3916,7 +3917,19 @@ static int play_all(const void *unused) {
     return 0;
 }
 
-/* Display settings' Refresh Coverflow (navigation.c): the art cache emptied and the albums queried
+/* The Also Appears On… card and Return from its albums: the albums it appears on (cf.also,
+ * coverflow_artist's) and the artist's own trade places, the own centred on the card again. */
+static int appears(const void *unused) {
+    void *shown = cf.albums;
+    cf.timer = 0;
+    cf.albums = cf.also, cf.also = shown;
+    cf.appearing = !cf.appearing;
+    cf.on_sort = !cf.appearing;
+    load();
+    return 0;
+}
+
+/* Display settings' Refresh Cover Flow (navigation.c): the art cache emptied and the albums queried
  * again, both at Coverflow's next open (a page open under Settings keeps what it shows). Stock's
  * Library covers (.sldp, made once per album name, which only a settings reset clears) go too,
  * and AWTK's cached bitmaps with them, as the cover thread writes them again at the same names as
@@ -3980,8 +3993,8 @@ static int resort(const void *unused) {
 /* Clicks only schedule: a screen change never destroys the widget whose click is running. */
 static int pick(void *ctx, event_t *event) {
     int i = (int)(long)ctx, n = (int)deque_size(cf.albums);
-    if (i == n && cf.scoped == ARTIST_ALBUMS)
-        rearm(&cf.timer, play_all, 0);
+    if (i >= n && cf.scoped == ARTIST_ALBUMS)
+        rearm(&cf.timer, i == n && ALSO_CARD ? appears : play_all, 0);
     else if (i == n)
         rearm(&cf.timer, resort, 0);
     else {
@@ -4022,6 +4035,8 @@ static int keyup(void *ctx, event_t *event) {
     }
     if ((cf.screen == TRACKS && cf.scoped != ALBUM_TRACKS) || cf.screen == PREPARING)
         rearm(&cf.timer, to_covers, 0);
+    else if (cf.appearing)
+        rearm(&cf.timer, appears, 0);
     else if (cf.scoped) {
         /* An artist's covers: the unseen artist page under them closes first, unanimated (its
          * own Return is navigator_back too; its cleanup runs on EVT_WINDOW_CLOSE), so Return
@@ -4066,6 +4081,8 @@ static int closed(void *ctx, event_t *event) {
         cf.sort = cf.all_sort;
     } else if (cf.scoped)
         deque_destroy(cf.albums);
+    if (cf.also) deque_destroy(cf.also), cf.also = 0;
+    cf.appearing = 0;
     if (cf.scoped) cf.albums = cf.all_albums;
     if (cf.scoped == PLAYLISTS && playlist_art_ready == playlist_ready) playlist_art_ready = 0;
     cf.scoped = 0;
@@ -4120,9 +4137,132 @@ static void cut_in(void) {
     widget_on(cf.page, EVT_WINDOW_OPEN, cut_in_done, cf.page);
 }
 
+/* The words and marks that join the names an Artist tag credits: "A, B & C feat. D", "E / F",
+ * "G (with H)", "I、J". ponytail: a name that is part of a duo's ("Hall" in "Hall & Oates") reads
+ * as credited too, and "and", "x" and "vs" join nothing, so "A and B" credits neither. */
+static const char *const joins[] = {
+    ",", "&", ";", "/", "(", ")", "\xe3\x80\x81", "feat.", "feat", "ft.", "ft", "featuring", "with"
+};
+static int letter(int c) { return (unsigned)((c | 32) - 'a') < 26u; }
+/* Tag's start, or a join, before p (after 0), or its end, or a join, from p (after 1), spaces
+ * aside. A word's join ("feat", "with") has no letter on its far side from the name: the near side
+ * is not checked here; the GLOB term (coverflow_artist_songs) keeps the name a whole word. */
+static int joined(const char *tag, const char *p, int after) {
+    if (after)
+        while (*p == ' ') ++p;
+    else
+        while (p > tag && p[-1] == ' ') --p;
+    if (after ? !*p : p == tag) return 1;
+    for (unsigned k = 0; k < sizeof joins / sizeof *joins; ++k) {
+        unsigned n = strlen(joins[k]);
+        const char *at = after ? p : p - n;
+        if ((after || (unsigned)(p - tag) >= n) && !strncasecmp(at, joins[k], n) &&
+            (!letter(joins[k][0]) || (after ? !letter(at[n]) : at == tag || !letter(at[-1]))))
+            return 1;
+    }
+    return 0;
+}
+/* Tag credits name: all of it, or one of the names it joins (joins), ASCII case aside, so "A feat.
+ * B" credits B and neither "Avalanche" Ava nor "Queen Latifah" Queen. */
+static int credits(const char *tag, const char *name) {
+    unsigned n = strlen(name);
+    for (const char *p = tag; tag && (p = strcasestr(p, name)); ++p)
+        if (joined(tag, p, 0) && joined(tag, p + n, 1)) return 1;
+    return 0;
+}
+/* An artist's songs as coverflow_artist_songs reads them: its name, as Album Artist's (artist_type
+ * 1) or Artist's, and the deque of the songs that credit it besides. */
+static struct {
+    const char *name;
+    int album_artist;
+    void *songs;
+} guest;
+/* That read's where term, which navigation.c's library_query adds to stock's, and gives its rows
+ * to coverflow_guest_row, while set, on the reading thread alone: stock's Add to Playlist thread
+ * (batch_add_file) runs its own queries through library_query meanwhile. */
+const char *cf_guests_where;
+unsigned long cf_guests_thread;
+/* That read's rows (select *'s: songer the fifth column, albumsonger the ninth): the artist's own,
+ * as stock's where matches them (its Artist, under Album Artist its album artist else its Artist,
+ * the name ASCII case aside, as LIKE), to stock's row maker, as before; a song whose Artist tag
+ * credits the name (credits) the same into guest.songs; any other, nothing. */
+int coverflow_guest_row(void *ctx, int n, char **v, char **c) {
+    if (n < 9) return db_song_row_callback(ctx, n, v, c);
+    const char *own = guest.album_artist && v[8] && *v[8] ? v[8] : v[4];
+    if (own && !strcasecmp(own, guest.name)) return db_song_row_callback(ctx, n, v, c);
+    if (!credits(v[4], guest.name)) return 0;
+    void *dir = P(tools_pdeq_directory, 0);
+    P(tools_pdeq_directory, 0) = guest.songs;
+    n = db_song_row_callback(ctx, n, v, c);
+    P(tools_pdeq_directory, 0) = dir;
+    return n;
+}
+/* The longest name with guests: past it the where could outgrow library_query's 2 KB. */
+#define GUEST_NAME 160
+/* name for a LIKE (glob 0) or a GLOB, in lower case as lower() puts the tag and its * ? [ in
+ * brackets; ' doubled for SQL. */
+static void pattern(char *q, const char *name, int glob) {
+    for (const unsigned char *s = (const void *)name; *s; ++s) {
+        unsigned c = *s;
+        if (glob && (c == '*' || c == '?' || c == '['))
+            *q++ = '[', *q++ = (char)c, c = ']';
+        else if (c == '\'')
+            *q++ = '\'';
+        *q++ = (char)(glob && c - 'A' < 26u ? c + 32 : c);
+    }
+    *q = 0;
+}
+/* navigation.c's artist_albums on the load that hands an artist's albums to its covers: query
+ * (artist_songs, stock's name query) staged as staged_music, and in *guests (the caller's) the
+ * songs whose Artist tag credits name besides (coverflow_guest_row), from the same read. There is
+ * no songer index, so stock's where reads the whole table already; ORed onto it, a LIKE and a
+ * whole-word GLOB, the GLOB only past the LIKE, pass C only the tags that could credit it, so a
+ * one-letter name makes no row of every tag with its letter in. *guests 0, and stock's query
+ * alone, for an empty name, one past GUEST_NAME, or one with % or _, which stock's where matches as
+ * LIKE's wildcards, so the songs it calls the artist's would not be those it names. ponytail: such
+ * an artist has no Also Appears On… card, and case is ASCII's alone, as LIKE's: "BJÖRK" is not
+ * "Björk"; escaping the wildcards (LIKE … ESCAPE) in stock's where would give those names one. */
+void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests) {
+    char like[GUEST_NAME * 2 + 1], glob[GUEST_NAME * 3 + 1], where[GUEST_NAME * 5 + 80];
+    unsigned n = name ? strlen(name) : 0;
+    int count;
+    *guests = 0;
+    if (n && n <= GUEST_NAME && !strrchr(name, '%') && !strrchr(name, '_')) {
+        pattern(like, name, 0), pattern(glob, name, 1);
+        tk_snprintf(where, sizeof where,
+                    " or (songer like '%%%s%%' and ' '||lower(songer)||' ' glob "
+                    "'*[^a-z0-9]%s[^a-z0-9]*')",
+                    like, glob);
+        guest.name = name, guest.album_artist = I(artist_type, 0) == 1;
+        guest.songs = *guests = song_list();
+        cf_guests_where = where, cf_guests_thread = pthread_self();
+    }
+    void *songs = staged_music(query, 0, &count);
+    cf_guests_where = 0;
+    return songs;
+}
+/* The Also Appears On… card's albums: guests' albums with no song in own (the artist's albums,
+ * album_cmp), one each, as Coverflow's rows less copies (music_albums, album_copies), in the
+ * artist page's order (coverflow_by_year); 0 for none, so no card. */
+static void *appearances(void *guests, void *own) {
+    unsigned m = 0, k = 0;
+    row_t *v = guests && deque_size(guests) ? album_rows(own, &m, album_cmp, 0) : 0,
+          *w = v ? album_rows(guests, &k, album_cmp, 0) : 0;
+    void *out = song_list();
+    for (unsigned i = 0; w && i < k; ++i)
+        if ((!i || album_cmp(w[i - 1].a, w[i].a)) && album_in(v, m, w[i].a) < 0)
+            _deque_push_back(out, w[i].a);
+    free(v), free(w);
+    if (deque_size(out)) out = album_copies(music_albums(out, 1));
+    if (deque_size(out)) return coverflow_by_year(out), out;
+    deque_destroy(out);
+    return 0;
+}
+
 /* Display settings' Artist albums: Coverflow (navigation.c): albums, coverflow_split's, as the
- * covers, which the page owns; 0 when there are none, and albums is the caller's. */
-int coverflow_artist(void *albums) {
+ * covers, which the page owns, with the albums of guests (coverflow_artist_songs', or 0; the
+ * caller's) as its Also Appears On… card's; 0 when there are none, and albums is the caller's. */
+int coverflow_artist(void *albums, void *guests) {
     if (!deque_size(albums)) return 0;
     void *music = _create_deque("stSongInfo");
     deque_init_copy(music, albums);
@@ -4131,13 +4271,17 @@ int coverflow_artist(void *albums) {
         deque_destroy(music);
         return 0;
     }
-    cut_in();
+    cf.text_albums = pod_value(POD_ARTIST_CF) == 2;
+    if (cf.text_albums) /* List: rows, never the flow, so no split in or out (empties both hints) */
+        widget_set_prop_str(cf.page, "anim_hint", "");
+    else
+        cut_in();
+    cf.also = appearances(guests, albums);
     deque_destroy(albums);
     albums = music;
     cf.all_albums = cf.albums;
     cf.albums = albums;
     cf.scoped = ARTIST_ALBUMS;
-    cf.text_albums = pod_value(POD_ARTIST_CF) == 2;
     load();
     return 1;
 }
@@ -4155,6 +4299,8 @@ int coverflow_goto_album(void *r) {
         deque_destroy(one);
         return 0;
     }
+    /* no covers, so no split in or out: an empty anim_hint is both hints */
+    widget_set_prop_str(cf.page, "anim_hint", "");
     cf.all_albums = cf.albums;
     cf.albums = one;
     cf.scoped = ALBUM_TRACKS;
@@ -4348,7 +4494,7 @@ extern int ipod_home(void), ipod_home_shown(void), shortcut_is_app(void),
     show_q2pod(void), library_search(void);
 extern void library_rows(widget_t *list), stream_rows(widget_t *list);
 extern void home_pane_read(int *services, int *games, int *free_tenths);
-extern int library_count(const char *sql), msg_counting(void);
+extern int msg_counting(void);
 extern const unsigned flat_ink[2]; /* flat.c */
 extern const char *ipod_home_shortcut(void), *shortcut_app(void);
 /* Split's menu width; the art fills the rest. */

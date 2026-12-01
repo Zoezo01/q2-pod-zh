@@ -461,6 +461,24 @@ ZH_GENERATED = {
 # codepoint array, theme names) plus its corrections. Run gen_zh_expect.py to
 # refresh the block above; it never touches what follows.
 ZH_OVERRIDES = {
+    # 1.9.7: guest artists, App Store's Update All, Last.fm on Network.
+    'Also Appears On…': '也出现在…',
+    'Update All': '全部更新',
+    'Waiting…': '等待中…',
+    'Check for Updates': '检查更新',
+    'Stopped checking for updates': '已停止检查更新',
+    'System settings': '系统设置',
+    '3 uploads failed: automatic uploads off': '3 次上传失败：已关闭自动上传',
+    'Sudoku': '数独',
+    'Bricks': '砖块',
+    'Solitaire': '纸牌',
+    'Snake': '贪吃蛇',
+    'Games': '游戏',
+    'Checking…': '检查中…',
+    'Downloading': '下载中',
+    'Unpacking…': '解包中…',
+    'Installing…': '安装中…',
+    'Removing…': '移除中…',
     # 1.9.5 / 1.9.6: artist ratings, playlists' add, scrobbling, Boot to, Era and missing files.
     'Rate Artist': '评价表演者',
     'Rate Album': '评价专辑',

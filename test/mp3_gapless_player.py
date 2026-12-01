@@ -286,8 +286,7 @@ def real_chain():
     link(libmad, MAD)
 
     fs, fds, at, next_fd = {}, {}, {}, [10]
-    def arg(n): return u.reg_read(regs[n])
-    def word(p): return struct.unpack('<I', u.mem_read(p, 4))[0]
+    _, word, arg = helpers(u)[:3]
     def text(p):
         s = bytearray()
         while (c := u.mem_read(p + len(s), 1)[0]): s.append(c)

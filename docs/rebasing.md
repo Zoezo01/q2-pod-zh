@@ -48,14 +48,14 @@ A function that kept its name in the stock map is found by the name: `report` an
 Each of these left a wrong value in place on the V1.34 or the V1.36 rebase, and only a test or a sweep found it.
 
 - **An address written with eight digits** (`0x005b7e80`) reads as an instruction word and is never carried. Write addresses unpadded.
-- **A low half inside a replacement word.** A word we write that loads through a stock data address (`lw $2, 0x1e68($2)`) carries that address's low half, which moves. `docs/rebasing/memsweep.py` lists such words; derive them from the stock word at build time where possible.
-- **Position-dependent words we write**: branches, `bal`, `j` and `addiu` off a non-stack base. `docs/rebasing/wordsweep.py`.
-- **GOT loads left as they were** whose slot now names something else. `docs/rebasing/gpsweep.py`. The three loads Q2 Pod writes (of `tk_strncpy`, `navigator_close` and `dummy_destroy`) are checked by the build since V1.36, where two of them had come to name other functions' slots.
-- **A string's low half inside a replacement word** (`addiu $a0, $s1, 0x6404`): every string moved in V1.36, and `wordsweep.py` passes over an `addiu` on one register. Make such a word from the string's address (`0x26240000 | 0x786994 & 0xffff`), which `apply` carries as data the code names.
+- **A low half inside a replacement word.** A word we write that loads through a stock data address (`lw $2, 0x1e68($2)`) carries that address's low half, which moves. `docs/rebasing/sweep.py mem` lists such words; derive them from the stock word at build time where possible.
+- **Position-dependent words we write**: branches, `bal`, `j` and `addiu` off a non-stack base. `docs/rebasing/sweep.py word`.
+- **GOT loads left as they were** whose slot now names something else. `docs/rebasing/sweep.py gp`. The three loads Q2 Pod writes (of `tk_strncpy`, `navigator_close` and `dummy_destroy`) are checked by the build since V1.36, where two of them had come to name other functions' slots.
+- **A string's low half inside a replacement word** (`addiu $a0, $s1, 0x6404`): every string moved in V1.36, and `sweep.py word` passes over an `addiu` on one register. Make such a word from the string's address (`0x26240000 | 0x786994 & 0xffff`), which `apply` carries as data the code names.
 - **A return address or a site with nothing beside it** (`#define VIEW_QUEUE_RET 0x53acf8`) is a bare literal, listed by `report` and never rewritten. Name its function in the line's comment and it is carried.
 - **A file offset** (`0x3852bd`, a byte of `demo` the build patches by position) is no address. `test/build.py` finds it.
 - **Arithmetic in tests**: a GOT page plus a low half, an import's GOT offset, the register a value sits in at a hook, a page literal held in a frame. The suites find these; nothing else does.
-- **A literal the tool judged no address** stays as on `main`. `docs/rebasing/samesweep.py` lists them for a read.
+- **A literal the tool judged no address** stays as on `main`. `docs/rebasing/sweep.py same` lists them for a read.
 - **A colour that is also an address.** `apply` rewrote two colours in V1.36 (`0x8cc4f8` in a gradient's stops, `0xa238ff` in a test) because stock's data has a symbol at those values. Read `apply`'s diff for literals outside comments on lines that hold colours.
 - **A literal given to the wrong binary.** `demo` and `hciplayer` both have code at the same values, and a literal in prose with only weak evidence can be carried with the other binary's map. `docs/rebasing/weaksweep.py` lists the candidates; write the binary's name just before such a literal (`hciplayer's 0x42d9bc`), which decides between binaries that have only weak evidence for it.
 - **A function's tail** can be lost when its start changed although the offsets inside it did not. `map.lookup` says "code changed"; the old offset in the new function is the first place to look.

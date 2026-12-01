@@ -15,20 +15,19 @@ assert m.confirm()==11 and len(m.dispatched())==1; passed()
 def check_album_tile(m, button):
     def descendants(w):
         return [c for child in m.nodes[w]['children'] for c in [child,*descendants(child)]]
-    def geometry(w): return tuple(signed(m.get(w+O[k])) for k in ('W_X','W_Y','W_W','W_H'))
     children=descendants(button)
-    original={c:geometry(c) for c in children}
+    original={c:wbox(m,c) for c in children}
     draw_types=[c for c in children if m.nodes[c]['type']=='image' and original[c][2:]==(110,110)]
-    tile=geometry(button)
+    tile=wbox(m,button)
     for c in children:
         if m.nodes[c]['type']=='hscroll_label': m.nodes[c]['text']='A very long album or artist label '*10
     for _ in range(3):
         # Both themes inset the cover inside the selection card; repeated paints never compound it.
         m.call(address=payload_syms['album_children'],args=(button,0,0,0),gap=0)
-        assert geometry(button)==tile
+        assert wbox(m,button)==tile
         for c in draw_types: assert m.nodes[c].get('draw_type',0)==O['IMAGE_DRAW_SCALE_DOWN']
         for c,(x,y,w,h) in original.items():
-            actual=geometry(c)
+            actual=wbox(m,c)
             if w==h==110:
                 inset=6 if m.get(c+O['W_PARENT'])==button else 0
                 assert actual==(inset,inset,98,98), actual
@@ -42,7 +41,7 @@ def check_album_tile(m, button):
     # The public paint hook keeps the same geometry, in Classic too.
     m.config['THEME']='1'
     m.paint(button)
-    assert all(geometry(c)[2]==98 for c in children if original[c][2]==110)
+    assert all(wbox(m,c)[2]==98 for c in children if original[c][2]==110)
     passed()
 
 m=Machine(); root=asset_node(m,decode((B/'ui/localmusic/album_page.bin').read_bytes()),m.wm); m.top=root

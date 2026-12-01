@@ -623,7 +623,6 @@ static int msg_poll(const void *info) {
                                                          : &(rect_t){ 16, 188, 343, 45 });
     return 8; /* RET_REPEAT */
 }
-int library_count(const char *sql);
 /* The songs before the scan, off the UI thread as coverflow.c's count_worker: a count, as a
  * 47,000-song library's rows are too many to hold beside the scan. Detached, as nothing may wait
  * for it when the dialog closes; msg_sync takes the answer. */

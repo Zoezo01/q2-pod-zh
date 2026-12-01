@@ -13,6 +13,7 @@
 static struct {
     unsigned qm_timer, qm_cls, qm_hash, qm_browse, qm_blink;
     int qm_kind, qm_action, qm_choice, qm_row, qm_touch;
+    int qm_search;     /* the row is a Search result's: its list is p_deque_searchshowlist */
     widget_t *qm_page; /* the page the menu is over: compared, never followed */
     char qm_name[96];
     void *qm_queue;
@@ -83,11 +84,11 @@ static widget_t *qm_under(void) {
  * takes every album of the name; a Coverflow cover has no showlist row at all. The class stock's
  * add takes the songs as: a folder's files 1, their tags read from each file as stock's folder
  * add reads them (0x4ff918), any other row's 0xf001. 0 for a song's own row, in a list or
- * playing, whose add stays stock's. */
+ * playing, whose add stays stock's; but a Search song's is its own: stock's reads the showlist. */
 int qm_own_songs(void) {
-    return qm.qm_kind == QM_SONG || qm.qm_kind == QM_PLAYING ? 0
-           : qm.qm_kind == QM_FOLDER                         ? 1
-                                                             : 0xf001;
+    return (qm.qm_kind == QM_SONG && !qm.qm_search) || qm.qm_kind == QM_PLAYING ? 0
+           : qm.qm_kind == QM_FOLDER                                            ? 1
+                                                                                : 0xf001;
 }
 
 /* Add to Playlist's songs for such a row (qm_own_songs), kept from the menu until they are added
@@ -101,6 +102,7 @@ void qm_songs_free(void) {
 static void *qm_list(void) {
     if (qm.qm_kind == QM_PLAYING) return P(mcl_pdeqplaylist, 0);
     if (qm.qm_kind == QM_PLAYLIST) return P(p_deque_playlist, 0);
+    if (qm.qm_search) return P(p_deque_searchshowlist, 0);
     return qm.qm_kind == QM_COVERFLOW ? page_tracks(qm_under()) : P(p_deque_showlist, 0);
 }
 
@@ -130,7 +132,10 @@ void *qm_record(void) {
 /* The queue menu's album's album_id, 0 when not an album it rates: a Coverflow cover's, a Library
  * Albums row's (split as Coverflow's), an artist's albums tab row's (ringnav_artist_list). */
 unsigned qm_album_id(void *r) {
-    if (qm.qm_kind == QM_COVERALBUM || (qm.qm_kind == QM_ALBUM && qm.qm_cls == CLASS_ALBUMS))
+    /* not a Search album's: stock's row groups the name with no album artist (no albumsonger), so
+     * its album_id is not the one Albums and Coverflow rate a tagged album by */
+    if (qm.qm_kind == QM_COVERALBUM ||
+        (qm.qm_kind == QM_ALBUM && qm.qm_cls == CLASS_ALBUMS && !qm.qm_search))
         return album_id(r);
     return qm.qm_kind == QM_ALBUM && qm.qm_cls == CLASS_ARTIST_ALBUMS && st.art_ids &&
                    st.art_n == st.qm_rows && st.qm_idx < st.art_n
@@ -431,7 +436,7 @@ static int qm_run(const void *unused) {
             "localmusic/playlist_page",
             (void *)(long)((qm.qm_kind == QM_PLAYING ? 0x20000 : 0x10000) | cls));
         widget_t *top = window_manager_get_top_window(window_manager());
-        if (qm.qm_kind != QM_SONG &&
+        if ((qm.qm_kind != QM_SONG || qm.qm_search) &&
             !tk_strcmp(widget_get_prop_str(top, "name", ""), "playlist_page")) {
             st.qm_playlist = top;
             qm_playlist_bind(top, 0, qm_playlist_pick);
@@ -743,8 +748,10 @@ static int qm_list_hold(unsigned at, char *key, void *cover) {
 }
 
 /* The hold: the same gates and row as a centre press, over the stock showlist or Coverflow's
- * own tracks (row count checked), or the album at the centre of Coverflow's covers. Everything
- * else stays stock. */
+ * own tracks (row count checked), or the album at the centre of Coverflow's covers. A Search
+ * result's row is its Library list's (search_cls): stock's queries fill its records through the
+ * same row callbacks, and its clicks open them as those lists' rows. Everything else stays
+ * stock. */
 int qm_hold(void) {
     qm.qm_choice = 0;
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
@@ -757,6 +764,7 @@ int qm_hold(void) {
         (!playing && !allowed_top(top)) || window_manager_is_animating(wm) || pointer_down() ||
         airplayGetFlag() == 2 || g_navbar_status)
         return 0;
+    qm.qm_search = 0; /* here: an open menu or its picker still reads its row's list */
     if (playing) {
         unsigned at, n, type = (unsigned)MCL(MCL_TYPE);
         void *r = queue_now(&at, &n), *q = P(mcl_pdeqplaylist, 0);
@@ -788,8 +796,10 @@ int qm_hold(void) {
     void *list = page_tracks(top);
     int coverflow = list != 0;
     widget_t *w = surface_under(top, (void *)0, (void *)0, 0);
-    if ((!coverflow && kind < CTX_FOLDER) || !w || !load(&g_menu, w, 1) || g_menu.ctx < 0 ||
-        g_menu.kind == 3)
+    /* Search's tab on show, while its rows are still its query's list; no position memory */
+    int search = !tk_strcmp(name, "search_dialog") ? search_rows(top, w) : 0;
+    if ((!coverflow && !search && kind < CTX_FOLDER) || !w || !load(&g_menu, w, 1) ||
+        (g_menu.ctx < 0 && !search) || g_menu.kind == 3)
         return 0;
     int cur = reconcile(&g_menu, !moving(&g_menu));
     if (cur < 0) return 0;
@@ -803,13 +813,21 @@ int qm_hold(void) {
         return qm_list_hold((unsigned)atoi(more ? widget_get_prop_str(more, "name", "") + 8 : "-1"),
                             key, 0);
     }
-    if (!coverflow) list = P(p_deque_showlist, 0);
-    if (!list || deque_size(list) != (unsigned)g_menu.rows) return 0;
+    if (!coverflow) list = search ? P(p_deque_searchshowlist, 0) : P(p_deque_showlist, 0);
+    /* Search's rows are its list's (search_rows), past the wheel's MAX_ENTRIES too */
+    if (!list || (!search && deque_size(list) != (unsigned)g_menu.rows) ||
+        (unsigned)g_menu.id[cur] >= deque_size(list))
+        return 0;
     void *r = deque_at(list, g_menu.id[cur]);
+    /* Search's tabs, 0xff15 on: Songs, Albums, Artists, Genres. Songs as Local Songs', not
+     * stock's 0xff15, which Go to Album leaves out as an album's own list. */
+    static const unsigned short search_cls[] = { 0xf001, CLASS_ALBUMS, 0xf004, 0xf006 };
     /* An artist's tabs reload the showlist with load_localartist_list, which sets classinfo +0
      * (0xff07 songs, 0xff01 albums) but not g_class_type. */
-    unsigned cls = (unsigned)(tk_strcmp(name, "artistinfo_page") ? I(g_class_type, 0)
-                                                                 : I(g_local_classinfo_save, 0));
+    unsigned cls =
+        search ? search_cls[search - 0xff15]
+               : (unsigned)(tk_strcmp(name, "artistinfo_page") ? I(g_class_type, 0)
+                                                               : I(g_local_classinfo_save, 0));
     if (!r || !key) return 0;
     qm.qm_kind = I(r, REC_TYPE) == 8 ? QM_SONG : 0;
     if (coverflow) {
@@ -823,7 +841,8 @@ int qm_hold(void) {
     if (!qm.qm_kind || !(qm.qm_timer = timer_add(qm_open, (void *)0, 0))) return 0;
     qm.qm_cls = cls;
     st.qm_idx = (unsigned)g_menu.id[cur];
-    st.qm_rows = (unsigned)g_menu.rows;
+    st.qm_rows = deque_size(list);
+    qm.qm_search = search != 0;
     qm.qm_hash = rec_hash(r);
     qm.qm_browse = browse_hash();
     return hold_taken(key);

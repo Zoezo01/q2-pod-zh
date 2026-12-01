@@ -1,6 +1,7 @@
 /* Card apps: programs that run from the card beside Q2 Pod, installed by Library's
  * App Store from their own GitHub releases (netupdate.c) or unzipped to the card by hand, as
- * Spotify's librespot is. Q2 Pod knows none of them by name: each is a card folder .<id> holding
+ * Spotify's librespot is. Q2 Pod knows none of them by name, except its own builds in
+ * netupdate.c's special[]: each is a card folder .<id> holding
  *   q2app    its manifest, key=value lines: name (its Streaming row's), search (the search box's
  *            hint), qr (1: its row turns it on and shows its QR code once it answers), scrobble
  *            (0: its songs stay out of the scrobble log, addon_scrobbles), stop (0: its page has no
@@ -14,7 +15,11 @@
  *            addon_wifi.c), bt (1: it runs while Bluetooth is on, hidden or not: addon_wifi.c),
  *            root (1: it runs as root; without it, as APP_UID, app_user.c) and takeover (1: its
  *            row ends demo and S90play runs q2-<id> as root in its place, demo starting again when
- *            it exits: takeover);
+ *            it exits: takeover), player (1: it reads what the Q2 plays and controls it,
+ *            docs/internals.md#card-apps-1), lang (1: a language pack,
+ *            docs/internals.md#languages), needs (the ids of the apps it needs,
+ *            docs/internals.md#card-apps-1), secrets (1: it keeps the scrobbling logins,
+ *            docs/internals.md#scrobbling);
  *   run      its launcher, which copies the app to /tmp and runs it there in a restart loop, so
  *            the card is never kept busy, leaving the loop's pid in /tmp/q2-<id>;
  *   q2-<id>  the app;
@@ -143,7 +148,7 @@ typedef struct {
     int takeover; /* q2app's takeover=1: it runs in demo's place (takeover) */
     int player;   /* q2app's player=1: the player's state and requests (addon_player.c) */
     int lang;     /* q2app's lang=1: a language pack, picked in System settings' Language row */
-    char needs[NEEDS_MAX][APP_ID]; /* q2app's needs: the ids of the apps it needs (needs_read) */
+    char needs[NEEDS_MAX][APP_ID]; /* q2app's needs: the ids of the apps it needs (needs_ids) */
     int nneeds;
     int bt;      /* q2app's bt=1: started while Bluetooth is on, stopped when it goes off */
     int secrets; /* q2app's secrets=1: it keeps Q2 Pod's scrobbling logins (secrets.c) */
@@ -185,8 +190,6 @@ int needs_ids(const char *raw, char ids[][APP_ID]) {
     }
     return n;
 }
-
-static void needs_read(app_t *a, const char *raw) { a->nneeds = needs_ids(raw, a->needs); }
 
 #define PLAY_RAW 192 /* an app's .play as far as it is read */
 /* An app's .play into raw, PLAY_RAW bytes: the bytes read, and *h their hash | 1 (0: none). */
@@ -251,7 +254,7 @@ static void slots_read(void) {
         a->takeover = number(raw, "takeover") == 1;
         a->player = number(raw, "player") == 1;
         a->lang = number(raw, "lang") == 1;
-        needs_read(a, raw);
+        a->nneeds = needs_ids(raw, a->needs);
         a->bt = number(raw, "bt") == 1;
         a->secrets = number(raw, "secrets") == 1;
         /* its row where row says, else as firmware without the key lists it: Games for a game,
@@ -1067,7 +1070,7 @@ static void poll_one(app_t *a) {
     }
 }
 
-/* Card games: Library's Games lists them after its own (games.c); a row runs the game's binary
+/* Card games: Library's Games lists them (games.c); a row runs the game's binary
  * from its folder, with no launcher, over the whole screen while demo goes on without painting
  * (navigation.c ringnav_wm_paint) or input (ringnav_input). Each input
  * event reaches the game instead as a text datagram on /tmp/q2-<id>.input.sock:
@@ -1159,9 +1162,8 @@ const char *addon_where(const char *id) {
     static const char *const where[] = { "流媒体", "游戏", "资料库的应用",
                                          "网络设置" };
     slots_read();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !strcmp(ap.a[i].id, id))
-            return ap.a[i].lang ? "系统设置" : tr(where[ap.a[i].row]);
+    app_t *a = found(id);
+    if (a && a->present) return a->lang ? "系统设置" : tr(where[a->row]);
     return tr(where[ROW_STREAMING]);
 }
 
@@ -1521,11 +1523,12 @@ static void game_poll(void) {
      * the last such input. ponytail: a stamp ahead of a clock set back counts for none, and a clock
      * stepped on over GAME_IDLE_MS since the touch reads it as old. */
     unsigned st[36];
-    if (!__xstat(3, SEEN_FILE, st) &&
-        (unsigned long)(time((void *)0) - (long)st[16]) < GAME_IDLE_MS / 1000) {
-        gm.seen =
-            time_now_ms() - (unsigned)(time((void *)0) - (long)st[16]) * 1000; /* from the touch */
-        return;
+    if (!__xstat(3, SEEN_FILE, st)) {
+        unsigned long age = (unsigned long)(time((void *)0) - (long)st[16]);
+        if (age < GAME_IDLE_MS / 1000) {
+            gm.seen = time_now_ms() - (unsigned)age * 1000; /* from the touch */
+            return;
+        }
     }
     if (!ringnav_smart_awake()) game_end();
     gm.seen = time_now_ms(); /* Smart Awake: asked again GAME_IDLE_MS on */
@@ -1686,11 +1689,9 @@ void addon_card_away(void) {
  * row starts the new one (or none). An update that failed or was cancelled before it stopped the
  * app leaves it running and tracked. */
 void addon_forget(const char *dir) {
-    for (int i = 0; dir && dir[0] == '.' && i < ap.n; ++i)
-        if (!strcmp(ap.a[i].id, dir + 1))
-            /* wifi_off too: the App Store's stop isn't the user's, nor the app ending itself */
-            ap.a[i].launched = ap.a[i].hold = ap.a[i].relaunch = ap.a[i].restart =
-                ap.a[i].wifi_off = 0;
+    app_t *a = dir && dir[0] == '.' ? found(dir + 1) : 0;
+    /* wifi_off too: the App Store's stop isn't the user's, nor the app ending itself */
+    if (a) a->launched = a->hold = a->relaunch = a->restart = a->wifi_off = 0;
 }
 void addon_quit(const char *dir) { /* addon_card_away's wait, libc's clock and sleep, one app */
     char pid[32], cmd[96];
@@ -2984,15 +2985,18 @@ int addon_apps(void *ctx, event_t *event) {
 }
 /* win back on top (the Library's, Home's or the Apps page), or 0: an App Store install's or
  * remove's end, for the top window. The Library's Apps row there (home.c list_row_show) shown
- * while the card has an app for it, the Apps page's rows built again. The card is read again only
- * after such a job or USB storage: a return from Artists takes the last scan's count. */
+ * while the card has an app for it, its Games row while the card has a game, the Apps page's rows
+ * built again. The card is read again only after such a job or USB storage: a return from Artists
+ * takes the last scan's count. */
 int addon_apps_sync(void *win, event_t *event) {
     if (!win) apps_stale = 1, win = window_manager_get_top_window(window_manager());
     widget_t *row = win ? widget_lookup(win, "library_apps", 1) : (void *)0;
-    if (!row && (!win || win != la.page)) return 0;
-    int n = apps_stale ? addon_libs() : ap.cnt[ROW_LIBRARY];
+    widget_t *games = win ? widget_lookup(win, "library_games", 1) : (void *)0;
+    if (!row && !games && (!win || win != la.page)) return 0;
+    int n = apps_stale ? addon_libs() : ap.cnt[ROW_LIBRARY]; /* a scan counts every row */
     apps_stale = 0;
     if (row) list_row_show(row, n > 0);
+    if (games) list_row_show(games, ap.cnt[ROW_GAMES] > 0);
     if (win == la.page) apps_rows(n);
     return 0;
 }
@@ -3007,13 +3011,12 @@ int addon_network_open(void *ctx, event_t *event) {
  * page left open under Now Playing, as addon_more's. */
 void addon_open_id(const char *id) {
     addon_scan();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !strcmp(ap.a[i].id, id)) {
-            widget_t *old = pg.page;
-            if (old) closed(old, 0), window_manager_close_window_force(window_manager(), old);
-            page_at(i, "menu", "", ap.a[i].name, 1);
-            return;
-        }
+    app_t *a = found(id);
+    if (a && a->present) {
+        widget_t *old = pg.page;
+        if (old) closed(old, 0), window_manager_close_window_force(window_manager(), old);
+        page_at((int)(a - ap.a), "menu", "", a->name, 1);
+    }
 }
 
 /* Home's Shortcut (theme_engine.c): addon_open_app presses the row of the present, unhidden app
@@ -3024,21 +3027,21 @@ void addon_open_id(const char *id) {
  * (shortcut_pick.c): how many. */
 int addon_open_app(const char *id) {
     addon_scan();
-    for (int i = 0; i < ap.n; ++i)
-        if (ap.a[i].present && !ap.a[i].hidden && !strcmp(ap.a[i].id, id)) {
-            if (ap.a[i].row == ROW_STREAMING)
-                addon_open((void *)(long)i, 0);
-            else
-                press(i);
-            return 0;
-        }
+    app_t *a = found(id);
+    if (a && a->present && !a->hidden) {
+        int i = (int)(a - ap.a);
+        if (a->row == ROW_STREAMING)
+            addon_open((void *)(long)i, 0);
+        else
+            press(i);
+        return 0;
+    }
     return -1;
 }
 const char *addon_name_of(const char *id) {
     if (!ap.n) slots_read();
-    for (int i = 0; i < ap.n; ++i)
-        if (!strcmp(ap.a[i].id, id) && ap.a[i].name[0]) return ap.a[i].name;
-    return id;
+    app_t *a = found(id);
+    return a && a->name[0] ? a->name : id;
 }
 int addon_sorted(int game, int *slots) {
     int n = 0;
@@ -3198,7 +3201,7 @@ static struct {
 } qp __attribute__((section(".scratch")));
 
 static void set(widget_t *w, const char *s) {
-    if (tk_strcmp(widget_get_prop_str(w, "text", ""), s)) widget_set_text_utf8(w, s);
+    if (text_differs(w, s)) widget_set_text_utf8(w, s);
 }
 
 /* Classic's QR page: its layout, and a label in the info role's face for the text it holds now,

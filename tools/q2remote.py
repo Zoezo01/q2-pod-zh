@@ -262,8 +262,9 @@ def framebuffer_png(data):
         raise ValueError("invalid or truncated framebuffer data")
     rows = [pixels[y * stride:y * stride + w * 4] for y in range(h)]
     # FB pixels are BGRA; rotate portrait framebuffer counterclockwise to upright 375x320.
-    raw = b"".join(bytes((p[2], p[1], p[0], p[3])) for y in range(w) for x in range(h)
-                    for p in (rows[x][(w - 1 - y) * 4:(w - y) * 4],))
+    raw = bytearray(b"".join(r[(w - 1 - y) * 4:(w - y) * 4] for y in range(w) for r in rows))
+    raw[0::4], raw[2::4] = raw[2::4], raw[0::4]  # BGRA to RGBA
+    # its own PNG writer, not art.png: q2remote needs only the standard library, art.py fontTools and the build
     png = bytearray(b"\x89PNG\r\n\x1a\n")
     def chunk(tag, body):
         payload = tag + body

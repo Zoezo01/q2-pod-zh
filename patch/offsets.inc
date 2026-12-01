@@ -359,7 +359,7 @@ static inline int arc_out(int r, int y) {
 #define HSCROLL_PACE 0x3d4ccccd
 #define TIMER_CTX 0x20          /* timer_info_t.ctx: stock's hscroll lull reads its label there */
 #define IDLE_CTX 0x20           /* idle_info_t.ctx: dialog_modal's close reads its dialog there */
-/* iPod Now Playing's lyrics (lyrics.c, docs/ipod.md#lyrics): a line of one row is LYRIC_SLOT high,
+/* iPod Now Playing's lyrics (lyrics.c, docs/ipod.md#now-playing): a line of one row is LYRIC_SLOT high,
  * its text and the gap to the next, a longer one more; the first after a blank LYRIC_SLOT
  * (tools/ipod.py's list layout) so it can sit in the middle as the playing line does; text LYRIC_X
  * from the left, as the art. The sung part LYRIC_LIT, the rest of the playing line LYRIC_DIM, the
@@ -770,7 +770,7 @@ static inline int arc_out(int r, int y) {
 #define BOOTVOL_CHANGED 0x4b7110  /* slider_bootvol's EVT_VALUE_CHANGED */
 #define SCAN_THREAD 0xa3b0c8
 /* byte, 1 for the whole library's scan, 0 for a folder's (the same init): our reading of stock's
- * code, not checked on a device */
+ * code */
 #define SCAN_WHOLE 0xa3b0c0
 #define SCAN_DONE 0xa3b0c4
 /* Coverflow text: every label, captions included, sits CF_EDGE from the sides, where the lowest
@@ -787,7 +787,7 @@ static inline int arc_out(int r, int y) {
 /* Coverflow depth (docs/internals.md#coverflow-depth): the covers are drawn in software into one
  * CF_VIEW_W x CF_VIEW_H frame, the top of the client area. The selected cover is ART_SIZE (160)
  * square with its top CF_TOP from the frame's; where the side covers stand and how far they turn
- * is the theme's (coverflow.shelf: Minimal's theme.xml, after #329's Parameter Lab). Brightness (of
+ * is the theme's (coverflow.shelf: Minimal's theme.xml). Brightness (of
  * 256) is 256 at the centre, CF_BRIGHT1
  * one cover out and CF_BRIGHT2 two and three out, reaching 0 half a step past the third, as the row
  * draws it while the wheel holds the covers. Each cover's reflection is CF_REFLECT px high at native
@@ -806,7 +806,7 @@ static inline int arc_out(int r, int y) {
 #define CF_ANGLE 60 /* the tilt coverflow.c's first sine table turns to, degrees */
 #define CF_THIRD 1    /* 1: the third out stays, gone half a step past it */
 #define CF_TEXT_Y 212 /* the album caption's top, under the frame; the artist follows */
-/* Touch on the covers (coverflow.c, docs/internals.md#coverflow-touch) */
+/* Touch on the covers (coverflow.c, docs/internals.md#coverflow-depth) */
 #define CF_DRAG_PX 90      /* finger travel per album: about the centre cover's own on screen */
 #define CF_SLOP 8          /* px a touch moves before it is a drag, not a tap */
 #define CF_PROJECT_MS 400  /* a flick's reach: the finger's speed carried on for this long */

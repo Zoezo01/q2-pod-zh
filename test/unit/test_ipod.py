@@ -1153,7 +1153,7 @@ def test_settings_lists_follow_the_set(monkeypatch):
         assert n['list_view'][1] == box and n['list_view'][2]['default_item_height'] == row and 'item_height' not in n['list_view'][2]
 
 
-# Stock's own list pages, each as its bin has it, under Classic: the rows of 78 take the approved pitch, by the one rule (stock_row), and the toolbars go. SET0 gets the bin back, byte for byte.
+# Stock's own list pages, each as its bin has it, under Classic: the rows of 78 take the approved pitch, by the one rule (stock_row), and the toolbars go. SET0 gets the bin back but for a list with nothing under it, which reaches the screen's foot.
 STOCK_ROW_REVERSED = dataclasses.replace(CLASSIC_LIGHT, stock_row=78, stock_body=70, stock_title_y=11, stock_title_h=20)
 
 
@@ -1169,7 +1169,8 @@ def stock_table_page(name, *more):
 
 def audited_rows(monkeypatch, path, page):
     data = ipod.encode(page); monkeypatch.setitem(ipod.STOCK_ROWS, path, ipod.sha(data))
-    assert ipod.patch_asset(path, data) == data
+    lists = [n for n in ipod.decode(ipod.patch_asset(path, data))[3] if n[0] in ('list_view', 'table_view')]
+    assert [n[1] for n in lists] == [[0, 50, 375, 190] if 'startscan_view' in named(page) else [0, 50, 375, 240]]
     return data
 
 
