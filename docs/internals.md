@@ -518,7 +518,7 @@ Non-virtual lists also remember hashes of the selected row's first two text valu
 
 ## Touch mode
 
-A session-wide touch-mode flag suppresses only custom drawing, independently of logical selection and gesture state. Touch-down and native clicks (including clicks without touch-down) set it and invalidate the visible window. It persists through settling and page changes. Accepted wheel input, including a turn at a boundary, centre selection or an accepted Return release restores drawing, so the page Return goes back to shows its row; iPod's Home list ignores the flag and always draws its bar; synchronous centre-generated clicks bypass the native-click observer.
+A session-wide touch-mode flag suppresses only custom drawing, independently of logical selection and gesture state. Touch-down and native clicks (including clicks without touch-down) set it and invalidate the visible window. It persists through settling and page changes. Accepted wheel input, including a turn at a boundary, centre selection or an accepted Return release restores drawing, so the page Return goes back to shows its row; so does the lift of a touch that found it drawing and clicked nothing (`ringnav_input`, from the next loop pass, as Return), so a swipe hides the row only while the finger is down and a tap still hides it until the wheel; iPod's Home list ignores the flag and always draws its bar; synchronous centre-generated clicks bypass the native-click observer.
 
 ## Drawing
 

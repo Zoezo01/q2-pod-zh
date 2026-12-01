@@ -3299,6 +3299,27 @@ def test_a_finger_is_noted_for_stale_heal(fw, stock_bytes, st, kind):
     assert keys.stock == [(kind, 120)]
 
 
+# A finger's lift shows the selection it hid (untouch, a loop pass on); a tap's click keeps it hidden.
+@pytest.mark.parametrize('lit, tap, relit', [(1, 0, 1), (0, 0, 0), (1, 1, 0)])
+def test_a_touch_shows_the_selection_again_as_it_lifts(fw, stock_bytes, st, lit, tap, relit):
+    ui = Ui(fw)
+    sv = list_page(ui)
+    keys = Input(fw, stock_bytes, ui)
+    st('touch_mode').value = not lit
+    keys(O['EVT_POINTER_FIRST'], 0)
+    st('touch_mode').value = 1  # ringnav_touch's hide_outline
+    keys(O['EVT_POINTER_MOVE_BEFORE'] - 1, 0, 10)
+    assert not ui.due('navigation__untouch')
+    keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    if tap:  # stock's click, from its handling of that lift
+        e = C.create_string_buffer(0x40)
+        struct.pack_into('<i', e, EVENT_TYPE, EVT_CLICK)
+        fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(sv.children[1].p, e)
+    for t in ui.due('navigation__untouch'):
+        ui.fire(timer=t)
+    assert st('touch_mode').value == (not relit)
+
+
 def test_a_card_game_takes_its_keys_but_not_the_musics(fw, stock_bytes):
     keys = Input(fw, stock_bytes)
     fw.var('addon__gm', C.c_int).value = 78

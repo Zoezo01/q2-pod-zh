@@ -47,6 +47,7 @@ typedef struct {
     int wheel_ctx;
     /* iPod: a Return by button ends touch mode once stock has handled it */
     unsigned untouch_timer;
+    int relight; /* this touch landed with the selection shown: its lift shows it again */
     /* iPod: the row pressed_pill last drew grey, and the repaint once it is released */
     widget_t *press_row;
     unsigned press_timer;

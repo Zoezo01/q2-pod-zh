@@ -9334,6 +9334,15 @@ int ringnav_input(widget_t *wm, event_t *e) {
         st.touch_type = (int)type;
         st.touch_x = I(e, EVENT_X);
         st.touch_y = I(e, EVENT_Y);
+        /* A touch that found the selection shown shows it again as it lifts, as Return by button
+         * does. Armed before stock takes the lift: a tap's click (hide_outline) stops the timer,
+         * so a tap still hides it until the wheel. */
+        if (type == EVT_POINTER_FIRST) st.relight = !st.touch_mode || st.untouch_timer;
+        if (type == EVT_POINTER_UP_BEFORE - 1 && st.relight) {
+            st.relight = 0;
+            rearm(&st.untouch_timer, untouch, 0);
+            if (!st.untouch_timer) st.touch_mode = 0;
+        }
     }
     /* the lock screen's touches and Return (lockscreen.c): here, as the other input gates are */
     if (lockscreen_input(wm, e)) return 0;
