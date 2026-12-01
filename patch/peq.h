@@ -386,6 +386,8 @@ int album_cmp(void *a, void *b);
 int spoken(const char *path);         /* navigation.c: under Podcasts or Audiobooks, or an M4B */
 void peq_attach(void);                /* peq_ui.c */
 void peq_page_replace(widget_t *old); /* peq_ui.c: the open EQ page closed for a new one */
+/* navigation.c: an app's place in a song on the card, for addon.c */
+void ringnav_place(const char *path, int sec);
 /* navigation.c: the settings rows pod_rows builds (pods and its Q2POD keys); pod_value(i) is
  * one's value (only rows with a pods entry), read once from config.ini. */
 enum {

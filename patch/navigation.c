@@ -8561,6 +8561,13 @@ static void spot_keep(unsigned key, int sec, int total) {
     BLOB_IO(RESUME_FILE, st.spots, 1);
 }
 
+/* A card app's place in a song on the card (addon.c places_read), kept as if it had played there:
+ * the song starts there, as from its own place. Under RESUME_EDGE_S, 0 among them, it forgets the
+ * song's place. A song playing keeps its own: its next save puts it back. */
+void ringnav_place(const char *path, int sec) {
+    spot_keep(fnv(FNV_SEED, (const unsigned char *)path), sec, 0x7fffffff);
+}
+
 /* Counts key's play and moves it first, so among equal counts the least recently played is the
  * one replaced when no slot is free; never one of the PLAYS_FRESH counted last, so a song played
  * once keeps its count until a second play can come. */

@@ -10,7 +10,7 @@ import struct
 import pytest
 
 import host
-from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent, Game, block, card_fread, claim, fake_lists, high_halves, libc, text
+from conftest import O, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, Config, Deques, Dirent, Game, block, card_fread, claim, fake_lists, fnv1a, high_halves, libc, text
 from fuzz import hostile
 from test_coverflow import png  # an icon's header
 from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh, Store, needing  # test_netupdate.py keeps netupdate.c's App Store mirror
@@ -1140,7 +1140,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -2368,6 +2368,37 @@ def test_an_apps_sleep_timer_pauses_through_the_poll(fw):
     world.now += 1
     addon_poll(fw, world)
     assert len(fw.calls('player_play_pause')) == 1 and b'/tmp/q2-foo.sleep' not in world.files
+
+
+def test_an_apps_places_go_in_the_resume_ring_through_the_poll(fw):
+    """Each line of /tmp/q2-foo.places puts its place in the resume ring (navigation.c ringnav_place) as if the song had
+    played there, newest first; one under RESUME_EDGE_S forgets the song's; then the file goes. A CRLF line is taken.
+    Passed over: more than 7 digits, none, anything else before the tab, no tab, a path off the card or with a "..",
+    and a last line with no newline after it."""
+    world, a = running(fw)
+    ring = b'/mnt/data/ringnav-resume'
+    key = lambda name: fnv1a(b'/mnt/mmc/Podcasts/' + name) * 16777619 & 0xffffffff  # fnv over FNV_SEED
+    world.files[ring] = struct.pack('<Ii', key(b'old.mp3'), 500).ljust(8 * O['RESUME_SLOTS'], b'\0')
+    world.files[b'/tmp/q2-foo.places'] = (
+        b'600\t/mnt/mmc/Podcasts/a.mp3\n1200\t/mnt/mmc/Podcasts/b.mp3\r\n0\t/mnt/mmc/Podcasts/old.mp3\n'
+        b'9999999\t/mnt/mmc/Podcasts/long.mp3\n12345678\t/mnt/mmc/Podcasts/c.mp3\n\t/mnt/mmc/Podcasts/d.mp3\n'
+        b'6x0\t/mnt/mmc/Podcasts/e.mp3\n 600\t/mnt/mmc/Podcasts/e.mp3\n600 /mnt/mmc/Podcasts/e.mp3\n'
+        b'600\t/tmp/f.mp3\n600\t/mnt/mmc/../etc/g.mp3\n700\t/mnt/mmc/Podcasts/cut.mp3')
+    addon_poll(fw, world)
+    assert [p for p in struct.iter_unpack('<Ii', world.files[ring]) if p[0]] == \
+        [(key(b'long.mp3'), 9999999), (key(b'b.mp3'), 1200), (key(b'a.mp3'), 600)]
+    assert b'/tmp/q2-foo.places' not in world.files
+
+
+def test_each_opening_of_an_apps_page_is_noted_for_it(fw):
+    """page_opened: each opening of an app's page writes /tmp/q2-foo.open anew, the time it opened on a line, so the
+    app tells an opening from a later level's request."""
+    p = Page(fw)
+    assert p.world.files[b'/tmp/q2-foo.open'] == b'1000\n'
+    fw.fn('addon__closed', C.c_int, C.c_void_p, C.c_void_p)(p.pg.page, None)
+    p.world.ms = 61000
+    fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
+    assert p.world.files[b'/tmp/q2-foo.open'] == b'61000\n'
 
 
 def test_launch_waits_for_the_apps_page(fw):
