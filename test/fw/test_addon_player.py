@@ -6,7 +6,7 @@ import ctypes as C
 import pytest
 
 import host
-from conftest import O, Files, Game, Rows, st  # noqa: F401  st: navigation.c's state by field
+from conftest import O, Files, Game, Rows, favdir_card, st  # noqa: F401  st: navigation.c's state by field
 from test_addon import ap, card, scan
 from test_crossfade import PRESS, Shared, clock  # the press file hciplayer maps
 from test_radio import Sp
@@ -538,6 +538,37 @@ def test_a_heart_given_leaves_no_list_behind(player):
     """heart_set's one-row list for batch-select's Add is destroyed: no row copy stays held."""
     live = player.deques.live()
     assert player.ask(b'x\nheart 1\n') == b'x ok\n' and player.deques.live() == live
+
+
+def test_a_heart_adds_through_the_selection_into_no_playlist(fw, player):
+    """As the hold menu's Favourites row: batch-select's Add with stock's own selection, into My Favourites and no
+    playlist."""
+    fw.var('fw_ctx_p_vector_select_record', C.c_uint).value = 0x12345678
+    assert player.ask(b'x\nheart 1\n') == b'x ok\n'
+    (cls, into, _, select, playlist), = [a[:5] for _, a in fw.calls('batch_add_file')]
+    assert (cls, into, select & 0xffffffff, playlist) == (0xf001, 0xf00a, 0x12345678, 0)
+
+
+@pytest.mark.parametrize('on', [1, 0])
+def test_a_heart_given_or_taken_is_told_to_the_song_s_card_app(fw, mcl, records, on):
+    """fav_told, as the hold menu's Favourites rows: a song in a card app's favdir is told to that app's fav.log."""
+    p = Player(fw, mcl, records)
+    path = b'/mnt/mmc/Jellyfin/1.flac'
+    p.deques[p.queue][0] = records.song(path, title=b'One', genre=b'')
+    favdir_card(fw, p.tmp.files)
+    p.now['fav'] = 1 - on
+    assert p.ask(b'x\nheart %d\n' % on) == b'x ok\n'
+    assert p.tmp.files.get('/mnt/mmc/.jf/fav.log') == b'\npath\t%d\t%s\n' % (on, path)
+
+
+def test_a_cue_track_s_heart_is_its_own(fw, mcl, records):
+    """Two tracks of one CUE file share its path: the heart is asked again when only the position moves."""
+    p = Player(fw, mcl, records)
+    p.deques[p.queue][:2] = [records.song(b'/mnt/mmc/A/x.flac', title=b'T', cue=c, genre=b'') for c in ((0, 95), (95, 200))]
+    fw.mock('checkFavExist', lambda r, *_: int(C.c_int.from_address(r + O['REC_CUE_START']).value == 95))
+    assert p.state()['heart'] == '0'
+    p.mcl.pos = 1
+    assert p.state()['heart'] == '1'
 
 
 def test_jump_plays_a_queue_row(fw, player):
