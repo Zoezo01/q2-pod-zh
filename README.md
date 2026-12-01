@@ -280,11 +280,6 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
     <td></td>
   </tr>
   <tr valign="top">
-    <td><b><a href="https://github.com/SlayTheEarth/q2-boy">Pocket Boy</a></b></td>
-    <td>Play your own Game Boy, Game Boy Color, Game Boy Advance, NES and Super NES games from the card.</td>
-    <td></td>
-  </tr>
-  <tr valign="top">
     <td><b><a href="https://github.com/Carbon-66/Q2-ClassiCube">ClassiCube</a></b></td>
     <td>Build and explore a world of blocks, saved on the card: the wheel turns, a touch stick walks.</td>
     <td></td>
@@ -315,11 +310,6 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
     <td></td>
   </tr>
   <tr valign="top">
-    <td><b><a href="https://github.com/lampsonlnguyen/q2-pico8">PICO-8</a></b></td>
-    <td>Play PICO-8 games on a port of the FAKE-08 emulator.</td>
-    <td></td>
-  </tr>
-  <tr valign="top">
     <td><b><a href="https://github.com/Carbon-66/Q2-Wordle">Wordle</a></b></td>
     <td>Guess the five-letter word in six tries: today's New York Times word over Wi-Fi, or a random word offline.</td>
     <td></td>
@@ -342,6 +332,11 @@ On the App Store's **Games** tab. Each plays in **Library → Games**, which sho
   <tr valign="top">
     <td><b><a href="https://github.com/Carbon-66/Q2-iPodGames">iPod Classic: Collection</a></b></td>
     <td>Installs, updates and starts the Q2 ports of the click-wheel iPod games, such as Vortex and Challenger Deep; each game reads its art and sound from your own copy of the iPod game.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-emuhub">Emu Hub</a></b></td>
+    <td>Installs, updates and starts the emulators from one shelf: Pocket Boy, N64, PICO-8, Atari 2600 and PlayStation 1.</td>
     <td></td>
   </tr>
 </table>
