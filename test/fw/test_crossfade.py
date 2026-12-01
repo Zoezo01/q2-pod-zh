@@ -190,6 +190,12 @@ def test_a_missing_or_empty_next_never_fades(fade):
     assert fade.fade(1) == 0  # nor does an empty one
 
 
+def test_a_next_song_whose_path_has_no_dot_fades(fade):
+    """fades_into looks at an extension only when the path has one: a song file named without one fades."""
+    fade.load('A', 'B', paths={1: b'/m/B/track'})
+    assert fade.fade(0) == 7000
+
+
 def test_a_file_too_big_for_o32s_stat_still_fades(fade):
     fade.load('A', 'B')
     fade.fw.mock('fw___xstat', lambda version, path, info, *_: C.memset(info + 48, 0, 4) and -1)  # EOVERFLOW
@@ -1002,6 +1008,16 @@ def test_swap_s_file_is_made_once_so_hciplayer_sees_it_turned_off(fw):
     Row(fw, 'swap_row')
     fw.fn('swap_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert config.written == [('SWAPLR', 0)] and seen.value == 0
+
+
+def test_a_fade_s_word_that_cannot_be_mapped_is_never_put_in_place(fw, fade):
+    """shared_int renames a word's file into place only once it is mapped: one whose mmap fails is not published (a
+    second made later would put another inode under hciplayer's mapping), and the next pass makes it."""
+    fade.load('A', 'B')
+    fw.mock('fw_mmap', lambda *_: -1)  # MAP_FAILED
+    assert fade.fade() == 0 and XFADE not in fade.shared.files and not fade.shared.renamed
+    fw.mock('fw_mmap', lambda at, n, prot, flags, fd, *_: C.addressof(fade.shared.made[fd][1]))
+    assert fade.fade() == 7000 and len(fade.shared.renamed) == 1
 
 
 # The wired start: a press stamps PRESS_FILE odd; a natural start skips stock's mute and sleep and leaves an
