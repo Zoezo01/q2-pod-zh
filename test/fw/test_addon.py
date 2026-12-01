@@ -2618,6 +2618,100 @@ def test_a_key_held_into_now_playings_open_is_no_pages(fw, code):
     assert g.key(KEY_DOWN, code) == 0  # the next press is Now Playing's
 
 
+def now_playing_opened(g, current):
+    """A gameview game's .view asks for Now Playing: it opens over the game."""
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    assert current[0] == 2
+
+
+def game_given_back(g, current):
+    """Now Playing closed: the game in front again, a UI pass on."""
+    current[0] = 1
+    g.poll()
+
+
+def test_a_key_held_into_now_playing_stays_eaten_when_the_game_ends_there(fw):
+    """A key held into Now Playing's open is eaten to its release, the game's end on the way changing nothing: the
+    page under the game never gets half a press."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1 and g.key(KEY_DOWN, CENTRE) == 1
+    now_playing_opened(g, current)
+    g.exited = True
+    g.poll()
+    assert g.key(KEY_UP, CENTRE) == 1  # the held key's release: eaten
+    assert g.key(KEY_DOWN, RETURN) == 0 and g.key(KEY_UP, RETURN) == 0  # Return is stock's again
+
+
+def test_a_chord_held_into_now_playing_ends_no_game(fw):
+    """Return and Centre held end a gameview game in front; held into Now Playing's open they are Now Playing's to
+    their release, whatever time passes."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.ms += 1
+    g.key(KEY_DOWN, RETURN)
+    g.key(KEY_DOWN, CENTRE)
+    now_playing_opened(g, current)
+    g.poll(1000)
+    assert g.kills() == []
+
+
+def test_after_an_eaten_release_the_chord_still_ends_the_game(fw):
+    """A release eaten under Now Playing frees its button: back in front, the chord held ends the game."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.ms += 1
+    g.key(KEY_DOWN, RETURN)
+    now_playing_opened(g, current)
+    assert g.key(KEY_UP, RETURN) == 1  # eaten
+    game_given_back(g, current)
+    g.world.ms += 200
+    g.key(KEY_DOWN, RETURN)
+    g.key(KEY_DOWN, CENTRE)
+    g.poll(1200)
+    assert g.kills() == [(4242, 15)]
+
+
+def test_a_touch_and_a_key_on_now_playing_are_each_their_own(fw):
+    """A touch carries its x where a key's code sits: one on Now Playing (stock's) is no Centre press of stock's, so a
+    Centre press once the game is back in front is the game's; and a key pressed on Now Playing is no touch, so a touch
+    back in front is the game's too."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    now_playing_opened(g, current)
+    g.touch(0xff, 218, 100)  # 218: Centre's code
+    g.touch(0x103, 218, 100)
+    game_given_back(g, current)
+    assert g.key(KEY_DOWN, CENTRE) == 1 and g.sent[-1] == (b'/tmp/q2-switch.input.sock', b'k d 218')
+    g.key(KEY_UP, CENTRE)
+    now_playing_opened(g, current)
+    g.key(KEY_DOWN, CENTRE)
+    g.key(KEY_UP, CENTRE)
+    game_given_back(g, current)
+    assert g.touch(0xff, 218, 100) == 1 and g.sent[-1][1].startswith(b't d ')
+
+
+def test_a_key_held_across_two_opens_of_now_playing_stays_eaten(fw):
+    g, current = game_with_view(fw)
+    assert g.start() == 1 and g.key(KEY_DOWN, CENTRE) == 1
+    now_playing_opened(g, current)
+    game_given_back(g, current)
+    now_playing_opened(g, current)
+    assert g.key(KEY_UP, CENTRE) == 1
+
+
+def test_return_held_s_release_while_the_game_ends_is_eaten_and_the_next_press_is_stock_s(fw):
+    """The hold that ended a game is eaten to its release; once the game has gone, the next press is stock's, not
+    eaten again at each pass of its end."""
+    g = CardGame(fw)
+    held(g)
+    assert g.key(KEY_UP, RETURN) == 1
+    g.poll()  # still ending
+    g.exited = True
+    g.poll()
+    assert g.key(KEY_DOWN, RETURN) == 0
+
+
 @pytest.mark.parametrize('off', [False, True])
 def test_game_force_close_uses_both_buttons_and_can_be_disabled(fw, off):
     g, _ = game_with_view(fw)
