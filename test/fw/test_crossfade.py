@@ -90,12 +90,21 @@ class Fade:
         fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = self.queue
         self.missing, self.empty = {'/tmp/notfile', '/tmp/notsupport'}, set()
         self.status, self.toast = 2, 0  # playing, no modal toast up
-        fw.mock('fw_access', lambda path, *_: -(C.string_at(path).decode() in self.missing))
+        fw.mock('fw_access', self.access)
         fw.mock('fw___xstat', self.stat)
         fw.mock('mclGetPlayStatus', lambda *_: self.status)
         fw.mock('navigator_window_is_exist', lambda name, *_: self.toast and C.string_at(name) == b'msginfo_dialog')
         self.gapless(1)
         self.poll = fw.fn('playback_poll', None)
+
+    def access(self, path, mode, *_):
+        """access() as a Q2 answers it: a missing file fails any mode, a mode past R_OK|W_OK|X_OK is EINVAL, and X_OK
+        fails on /tmp's files (stock's markers are plain 0644 files, as World's /tmp in test_addon.py; nothing here asks
+        it of a folder, which would pass)."""
+        name, mode = C.string_at(path).decode(), C.c_int(mode).value  # an int: the register's upper half is no part of it
+        if mode & ~7 or name in self.missing:
+            return -1
+        return -1 if mode & 1 and name.startswith('/tmp/') else 0
 
     def stat(self, version, path, info, *_):
         """o32's stat: st_size at word 12."""
@@ -142,11 +151,26 @@ def test_nothing_playing_on_reads_no_setting_and_makes_no_file(fade):
     assert not {'XFADE', 'XFADESEC'} & set(fade.config.asked) and not fade.shared.made
 
 
+def test_a_boot_with_the_position_past_the_queue_reads_no_setting(fw, fade):
+    """No song playing on, whatever next playback_poll hands it: no config read yet and no file."""
+    fade.load('A', 'B', pos=2)
+    fw.fn('xfade_poll', None, C.c_int, C.c_int)(0, 0)
+    assert not {'XFADE', 'XFADESEC'} & set(fade.config.asked) and not fade.shared.made
+
+
 def test_another_albums_next_fades_by_the_saved_seconds_in_ms(fade):
     fade.load('A', 'A', 'B')
     assert fade.fade(0) == 0 and not fade.shared.made  # an album stays gapless, and no file is made for it
     assert fade.fade(1) == 7000 and fade.shared.apart(XFADE)
     assert fade.fade(0) == 0  # written back to none, the file kept
+
+
+def test_the_fade_s_word_is_made_once_however_many_fades_follow(fade):
+    """hciplayer maps the file once: made again under its name, a rename would put another inode in its place, and the
+    player would read its old one. The word changes in the one file it has."""
+    fade.load('A', 'B', 'B', 'C')
+    assert [fade.fade(pos) for pos in range(3)] == [7000, 0, 7000]  # another album, the same, another
+    assert len(fade.shared.renamed) == 1
 
 
 def test_gapless_off_asks_no_fade(fade):
@@ -266,6 +290,17 @@ def test_a_play_next_changes_the_answer_mid_track(fade):
     assert fade.fade() == 0
 
 
+def test_a_play_next_that_rewrites_the_next_row_in_place_changes_the_answer(fade):
+    """Play Next moves rows' bytes: the next row's address the same, another album's song in it."""
+    rows = fade.load('A', 'A')
+    assert fade.fade(0) == 0
+    for offset, value in ((O['REC_PATH'], b'/m/B/9.flac'), (O['REC_ALBUM'], b'B')):
+        chars = C.create_string_buffer(value)
+        fade.keep.append(chars)
+        C.c_uint64.from_address(rows[1] + offset).value = C.addressof(chars)
+    assert fade.fade() == 7000
+
+
 @pytest.mark.parametrize('next_, shuffled', [(0, 0), (1, 0), (-2, 1)], ids=['a row', 'past the end', 'no draw found'])
 def test_a_position_past_the_queue_s_last_row_asks_no_fade(fw, fade, next_, shuffled):
     """xfade_poll's own guards for a position past the queue's end (the player's playback_next gives -1 there): no
@@ -285,6 +320,15 @@ def test_a_file_that_cannot_be_made_is_tried_next_pass(fade):
     assert fade.fade() == 7000
 
 
+def test_a_fade_that_cannot_be_made_after_a_pass_that_asked_none_is_tried_next_pass(fade):
+    fade.load('A', 'A', 'B')
+    assert fade.fade(0) == 0  # an album's next: nothing to make
+    fade.shared.full = True
+    assert fade.fade(1) == 0 and XFADE not in fade.shared.files
+    fade.shared.full = False
+    assert fade.fade() == 7000
+
+
 # Stock Shuffle: its next drawn ahead, counted as another album's.
 def shuffled(fade, pool, albums):
     rows = fade.load(*albums)
@@ -297,6 +341,13 @@ def shuffled(fade, pool, albums):
 def test_stock_shuffles_next_fades_whatever_its_album(fade):
     shuffled(fade, range(4), 'AAAA')
     assert fade.fade() == 7000
+
+
+def test_stock_shuffle_with_nothing_next_asks_no_fade(fw, fade):
+    shuffled(fade, range(2), 'AB')
+    assert fade.fade() == 7000
+    fw.fn('xfade_poll', None, C.c_int, C.c_int)(-1, 1)  # the last song: nothing plays next
+    assert fade.shared[XFADE] == 0
 
 
 def test_stock_shuffle_plays_the_draw_crossfade_asked_about(fw, fade):
