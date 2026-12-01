@@ -245,6 +245,15 @@ def test_the_queue_file_holds_each_record_s_own_text(player):
                                        b'/mnt/mmc/B/03 Three.flac\tTitle 2\tArtist\tAlbum\tAA\t3\t0\t0\n')
 
 
+def test_a_record_off_the_card_keeps_its_empty_path_field(fw, mcl, records):
+    """A path is the card's alone, empty for a stream's record: its line still starts with the tab that ends it."""
+    p = Player(fw, mcl, records)
+    p.deques[p.queue][0] = records.song(b'http://127.0.0.1:8096/s?token=t', album=b'Album', title=b'Stream', artist=b'Band',
+                                        album_artist=b'AA', track=1, genre=b'')
+    p.poll()
+    assert p.tmp.files[QUEUE].split(b'\n')[1] == b'\tStream\tBand\tAlbum\tAA\t1\t0\t0'
+
+
 def test_the_queue_file_gives_a_cue_track_s_range_in_ms(fw, mcl, records):
     p = Player(fw, mcl, records)
     p.deques[p.queue][1] = records.song(b'/mnt/mmc/A/x.cue.flac', title=b'T', cue=(30, 95), genre=b'')
@@ -271,7 +280,11 @@ def test_a_queue_file_that_can_t_be_put_in_place_leaves_no_tmp_and_is_written_at
     assert player.tmp.files[QUEUE].count(b'\n') == 4
 
 
-def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_the_next_look(fw, player):
+@pytest.mark.parametrize('rows, lines', [(3, 1 + 3), (5003, 1 + 5000 + 1)], ids=['3 rows', '5003 rows'])
+def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_the_next_look(fw, player, rows, lines):
+    """A failed write is remembered to the file's end, past a long queue's 5,000th row and its "more" line too."""
+    if rows > 3:
+        player.deques[player.queue][:] = [player.deques[player.queue][0]] * rows
     fwrite, writes = player.tmp.fwrite, []
 
     def failing_once(data, size, count, f, *_):
@@ -285,7 +298,7 @@ def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_th
     assert QUEUE not in player.tmp.files and QUEUE + '.tmp' not in player.tmp.files
     fw.mock('fw_fwrite', fwrite)
     player.poll(ms=200)
-    assert player.tmp.files[QUEUE].count(b'\n') == 4
+    assert player.tmp.files[QUEUE].count(b'\n') == lines
 
 
 def test_a_queue_file_that_can_t_be_opened_is_written_at_the_next_look(fw, player):
@@ -788,8 +801,35 @@ def test_seqs_of_23_bytes_that_differ_in_the_last_are_two_requests(player):
     assert player.ask(b + b'\nplay\n') == b + b' ok\n'
 
 
+def test_a_23_byte_seq_answered_is_not_run_again_after_another_request(fw, player):
+    """A request is new by its first SEQ (24) bytes, hashed per slot: one that is no seq moves the slot on (read, never
+    answered), and the 23-byte seq .done answers is done when it comes back."""
+    player.now['status'] = PAUSED
+    seq = b'a' * 23
+    assert player.ask(seq + b'\nplay\n') == seq + b' ok\n'
+    assert player.ask(b'-\nplay\n') == seq + b' ok\n'
+    assert player.ask(seq + b'\nplay\n') == seq + b' ok\n' and len(fw.calls('player_play_pause')) == 1
+
+
+def test_a_first_line_of_24_bytes_is_no_seq_and_the_23_byte_seq_after_it_is_new(fw, player):
+    player.now['status'] = PAUSED
+    seq = b'a' * 23
+    assert player.ask(seq + b'b\nplay\n') is None
+    assert player.ask(seq + b'\nplay\n') == seq + b' ok\n' and len(fw.calls('player_play_pause')) == 1
+
+
+def test_a_request_whose_file_went_is_not_new_when_written_back(fw, player):
+    """A look that finds no request file leaves the slot as it was: the same request written back is not run again."""
+    player.now['status'] = PAUSED
+    assert player.ask(b'a1\nplay\n') == b'a1 ok\n'
+    del player.tmp.files[REQ], player.tmp.files[DONE]
+    player.now['ms'] += 30
+    fw.fn('addon_player_ask', None, C.c_int, C.c_char_p)(0, b'foo')  # a look with no file
+    assert player.ask(b'a1\nplay\n') is None and len(fw.calls('player_play_pause')) == 1
+
+
 @pytest.mark.parametrize('raw', [b'\nplay\n', b'a b\nplay\n', b'a-1\nplay\n', b'a' * 24 + b'\nplay\n', b'play',
-                                 *(b'a' + beside + b'\nplay\n' for beside in (b'/', b':', b'@', b'[', b'`', b'{'))])
+                                 *(lead + beside + b'\nplay\n' for lead in (b'a', b'', b'9', b'Z') for beside in (b'/', b':', b'@', b'[', b'`', b'{'))])
 def test_a_first_line_that_isn_t_a_seq_is_never_answered(fw, player, raw):
     player.now['status'] = PAUSED
     assert player.ask(raw) is None and not fw.calls('player_play_pause')
