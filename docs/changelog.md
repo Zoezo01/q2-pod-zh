@@ -10,7 +10,7 @@
   - Card apps: an app can tell the Q2 where a podcast or book continues, such as the place you got to on your phone. The episode then starts there. An app also knows each time you open its page, so a podcast app can sync then.
   - Minimal and Modern: Now Playing's **More** page, **View Queue**, **Go to Album** and **Update Library** reach the bottom of the screen. In 1.9.7 an empty band was still under them (#607).
   - Now Playing: on the **More** page, the wheel scrolls to the end of the **Multiple Speed** row, so the note under its buttons shows. It stopped part of the way down the row (#607).
-  - Lists: when you lift your finger after a swipe, the row you chose with the wheel is highlighted again. It stayed hidden until you turned the wheel. After a tap, the highlight still stays hidden until you turn the wheel.
+  - Lists: when you lift your finger after a swipe, the highlight comes back: on the row you chose with the wheel, or, if the swipe moved that row off the screen, on the row in the middle of the screen. It stayed hidden until you turned the wheel. After a tap, the highlight still stays hidden until you turn the wheel.
 - **1.9.7**:
   - Cover Flow: an artist who sings on albums that are not their own, such as a soundtrack, a compilation or a song tagged "A feat. B", gets an **Also Appears On…** card after their covers, before **All albums** (#559). It shows those albums; Return goes back to the artist's covers, on the card. An artist with no such album gets no card.
   - Lyrics: Tamil and Hindi lyrics show in Now Playing with their letters joined, in any language, with Languages 1.2.0 or later installed. Their letters were blank.

@@ -3310,11 +3310,12 @@ def test_a_touch_shows_the_selection_again_as_it_lifts(fw, stock_bytes, st, lit,
     st('touch_mode').value = 1  # ringnav_touch's hide_outline
     keys(O['EVT_POINTER_MOVE_BEFORE'] - 1, 0, 10)
     assert not ui.due('navigation__untouch')
+    if tap:  # stock raises the click inside its handling of the lift
+        click = C.create_string_buffer(0x40)
+        struct.pack_into('<i', click, EVENT_TYPE, EVT_CLICK)
+        fw.mock('stock_input_trampoline', lambda *_: fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(
+            sv.children[1].p, click) and 0)
     keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
-    if tap:  # stock's click, from its handling of that lift
-        e = C.create_string_buffer(0x40)
-        struct.pack_into('<i', e, EVENT_TYPE, EVT_CLICK)
-        fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(sv.children[1].p, e)
     for t in ui.due('navigation__untouch'):
         ui.fire(timer=t)
     assert st('touch_mode').value == (not relit)
