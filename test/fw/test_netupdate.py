@@ -3720,9 +3720,10 @@ def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
     ops, texts = painted(row)
     assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
+    muted = words(ops)[0][1]
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALLED)
     ops, texts = painted(row)
-    assert texts == ['INSTALLED'] and grey(words(ops)[0][1])
+    assert texts == ['INSTALLED'] and words(ops)[0][1] == muted  # INSTALL's muted ink: not Update's white or accent
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, -1)
     assert painted(row)[0] == []  # busy: the second line says it
     fw.var('app_store__tabs_page', C.c_void_p).value = 0
