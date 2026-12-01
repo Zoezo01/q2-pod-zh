@@ -175,9 +175,19 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/group-a-study/q2-pocket">Pocket</a></b></td>
+    <td>Your Pocket Casts podcasts, Up Next and places on the Q2, with episodes downloaded and the ads cut out.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/harpmudd/q2-lma">Live Music Archive</a></b></td>
     <td>Stream concerts from the Internet Archive's Live Music Archive.</td>
     <td><a href="https://github.com/harpmudd/q2-lma/raw/main/docs/guide/LMA-Mini-Guide.pdf">Guide</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/group-a-study/q2-bandcamp">Bandcamp</a></b></td>
+    <td>Browse New and Notable, Album of the Day and Bandcamp Radio, and download albums to the card.</td>
+    <td></td>
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-airplay">AirPlay</a></b></td>
