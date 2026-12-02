@@ -931,6 +931,8 @@ def test_network_rows_are_by_name_with_the_52_px_icon_first(fw):
     assert fw.fn('addon_network', C.c_int)() == 2
     assert [name(k) for k in range(-1, 3)] == [None, b'Alpha', b'Zeta', None]
     assert [icon(k) for k in range(2)] == [b'stream_app', b'file:///mnt/mmc/.zeta/icon.png']
+    out = fw.fn('addon_network_icon', C.c_void_p, C.c_int)  # as an address: a wrong one fails here, not in the read
+    assert [out(k) for k in (-1, 2)] == [None, None]  # none past either end, as the names
 
 
 def bar_app(fw, world, name, size=(16, 16), state=b'bar=1\n', icon='bar.png'):
@@ -967,7 +969,7 @@ def test_bar_icon_while_state_says_so(fw):
     assert bar_icon(fw) is None
 
 
-@pytest.mark.parametrize('size', [(16, 21), (41, 16), None])
+@pytest.mark.parametrize('size', [(16, 21), (41, 16), None, (0, 16), (16, 0)])  # (0, 16), (16, 0): a corrupt file
 def test_bar_icon_too_big_or_missing_is_none(fw, size):
     world = card(fw, foo=b'name=Foo\n')
     bar_app(fw, world, 'foo', size)
@@ -1005,6 +1007,7 @@ def test_the_bar_is_repainted_when_its_icon_comes_or_goes(fw):
     a.launched = 0  # stopped, as the Wi-Fi follower stops it
     fw.fn('addon_poll', None)()
     assert len(repaints()) == 2
+    assert all(c[1][1] == 0 for c in repaints())  # the whole bar: no rect
 
 
 def test_the_bar_is_repainted_when_its_icon_changes_word(fw):
@@ -1136,7 +1139,8 @@ def test_the_longest_ids_icon_fits(fw):
     assert ap(fw).a[0].icon == f'file:///mnt/mmc/.{i}/icon-40.png'.encode()
 
 
-@pytest.mark.parametrize('w,h,shown', [(40, 40, 1), (128, 128, 1), (129, 40, 0), (40, 129, 0), (4000, 4000, 0), (0, 0, 0)])
+@pytest.mark.parametrize('w,h,shown', [(40, 40, 1), (128, 128, 1), (129, 40, 0), (40, 129, 0), (4000, 4000, 0), (0, 0, 0),
+                                       (0, 40, 0), (40, 0, 0)])  # a side of 0: a corrupt file on the card
 def test_an_icon_over_art_max_is_the_shared_one(fw, w, h, shown):
     world = card(fw, a=(b'x=1\n', ['icon-40.png']))
     world.files[b'/mnt/mmc/.a/icon-40.png'] = png(w, h)
