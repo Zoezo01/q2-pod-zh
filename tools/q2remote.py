@@ -374,7 +374,7 @@ def find(hosts=None):
 
 def reboot(wait):
     boot = shell("cat /proc/sys/kernel/random/boot_id") if wait else None
-    # Detached so the reply arrives before the network drops; the PMIC's 10-15 s Centre reset can't be injected.
+    # Detached so the reply arrives before the network drops; the PMIC's 10-15 s Centre power-off can't be injected.
     shell("(sleep 1; sync; reboot) </dev/null >/dev/null 2>&1 &")
     if not wait:
         return

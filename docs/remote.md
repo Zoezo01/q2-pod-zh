@@ -63,7 +63,7 @@ Each connection rereads `/mnt/mmc/q2remote.key` while the card is mounted, so re
 | Wheel          | `wheel N`                                                          | `hyn_sliderbar`: x 1-200 a turn, read through tslib       |
 | Touch          | `tap X Y`, `swipe X1 Y1 X2 Y2`                                     | `hyn_ts`: the portrait panel's axes, which `tap` converts |
 
-All of it is injected by writing input events to `/dev/input/eventN`, so the firmware sees exactly what the hardware would send and `demo` needs no change. `wheel` reads the saved **Wheel Sensitivity** from `/mnt/data/config.ini`, so one tick is one tick of the firmware at any setting ([internals.md](internals.md), the wheel). The PMIC's 10-15 s Centre reset is wired in hardware and can't be injected; use `reboot`.
+All of it is injected by writing input events to `/dev/input/eventN`, so the firmware sees exactly what the hardware would send and `demo` needs no change. `wheel` reads the saved **Wheel Sensitivity** from `/mnt/data/config.ini`, so one tick is one tick of the firmware at any setting ([internals.md](internals.md), the wheel). A 10-15 s Centre hold cuts the power in the PMIC itself ([hardware.md](hardware.md)) and can't be injected; use `reboot`.
 
 ## Working with it
 
