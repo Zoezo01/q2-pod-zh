@@ -1842,6 +1842,18 @@ def test_a_long_playlist_lists_a_batch_of_folders_a_pass(fw, mcl, songs):
     assert s.queued() == paths and len(s.loads) == 1
 
 
+def test_a_playlist_lists_a_folder_once_for_its_entries_in_a_row_and_lets_each_listing_go(fw, mcl, songs):
+    """m3u_songs lists each song's folder unless the song before it was in the same one, and destroys a listing as it
+    moves to the next folder's."""
+    s = playlist(fw, mcl, songs, A, C3, B)  # A's folder twice in a row, then B's
+    s.land(A, C3, B)
+    lists = len(s.deques.lists)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    s.step()
+    assert s.queued() == [A, C3, B] and len(fw.calls('toolsLoadDirectory')) == 2 and len(s.deques.lists) == lists
+
+
 def test_a_playlist_entry_stock_lists_no_song_of_is_passed_over(fw, mcl, songs):
     notes = b'/mnt/mmc/.foo/C/notes.txt'
     s = playlist(fw, mcl, songs, A, notes, B)
@@ -2507,7 +2519,7 @@ def game_with_view(fw):
     current = [1]
     names = [C.create_string_buffer(n) for n in (b'games_page', b'playing_page', b'home_page', b'playermore_page')]  # 4: a page over Now Playing
     fw.mock('window_manager_get_top_window', lambda *_: current[0])
-    fw.mock('widget_get_prop_str', lambda w, *_: C.addressof(names[w - 1]))
+    fw.mock('widget_get_prop_str', lambda w, key, default, *_: C.addressof(names[w - 1]) if C.string_at(key) == b'name' else default)
     fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) == b'playing_page' and current[0] in (2, 4))
     fw.var('g_backlight_status', C.c_ubyte).value = 1
 
@@ -3477,6 +3489,13 @@ def test_an_eaten_return_s_release_frees_return_alone(fw):
     assert g.on() == 0 and g.key(KEY_UP, CENTRE) == 1 and g.key(KEY_DOWN, CENTRE) == 0 and g.key(KEY_DOWN, RETURN) == 0
 
 
+def test_play_stays_now_playing_s_while_return_is_eaten(fw):
+    """Only Return's and Centre's events are a game's buttons: Play's go on to stock while an eaten Return is down."""
+    g = CardGame(fw)
+    held(g)
+    assert g.key(KEY_DOWN, O['KEY_PLAY']) == 0 and g.key(KEY_UP, O['KEY_PLAY']) == 0
+
+
 def test_the_held_returns_release_after_the_game_has_gone_stays_out_of_stocks_games(fw):
     g = CardGame(fw)
     held(g)
@@ -3490,6 +3509,22 @@ def test_a_game_still_there_three_seconds_after_its_term_is_killed(fw):
     term = held(g)
     g.poll(2999)
     assert g.kills() == [(4242, 15)] and g.world.ms == term + 2999
+    g.poll(1)
+    assert g.kills() == [(4242, 15), (4242, 9)]
+
+
+GAME_KILL_MS = int(host.tools_build.need(re.search(r'^#define GAME_KILL_MS (\d+)', (host.ROOT/'patch/addon.c').read_text(), re.M), 'No GAME_KILL_MS')[1])
+
+
+def test_a_game_told_to_end_twice_is_termed_once_and_killed_its_grace_after_the_first(fw):
+    """game_end once its TERM is sent changes nothing: the KILL still comes GAME_KILL_MS after that TERM."""
+    g = CardGame(fw)
+    term = held(g)
+    g.poll(1000)
+    fw.fn('addon__game_end', None)()  # asked again before the kill
+    assert g.kills() == [(4242, 15)]
+    g.poll(GAME_KILL_MS - 1001)
+    assert g.kills() == [(4242, 15)] and g.world.ms == term + GAME_KILL_MS - 1
     g.poll(1)
     assert g.kills() == [(4242, 15), (4242, 9)]
 
