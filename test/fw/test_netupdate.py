@@ -3927,6 +3927,20 @@ def test_a_long_first_name_moves_minimal_s_second_name_and_its_taps_with_it(fw):
         assert want.value == tab
 
 
+@pytest.mark.parametrize('first', [b'Apps', b'Application', b'Applications', b'Applications and more'])
+def test_minimal_s_second_name_starts_at_its_place_or_34_px_past_the_first(fw, first):
+    """However long the first name, the second starts at its own place (120) or 34 px after the first ends, whichever
+    is further: never into the first."""
+    from test_games import words
+    s = Strip(fw, b'0')
+    names = [C.create_string_buffer(n) for n in (first, b'Games')]
+    table = (C.c_void_p * 2)(*map(C.addressof, names))
+    s.names.value = C.addressof(table)
+    one, two = [r for _, _, r in words(s.paint(1, (0, 0)))]
+    at = fw.var('app_store__second_x', C.c_int).value
+    assert at == max(one[0] + one[2] - 1 + 34, 120) and two[0] == at - 1
+
+
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2'))
 def test_only_the_open_app_store_s_strip_and_rows_are_looked_at(fw, theme):
     """store_paint runs after every widget's paint: a widget of neither the strip's height nor a row's costs no prop
@@ -3940,9 +3954,23 @@ def test_only_the_open_app_store_s_strip_and_rows_are_looked_at(fw, theme):
     assert s.paint(0, (1, 1)) == [] and s.asked == []
 
 
+@pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
+def test_a_one_digit_badge_is_as_wide_at_9_as_at_1(fw, theme):
+    """A tab's badge widens for two digits, from 10: 9 is as narrow as 1."""
+    from test_games import rgba
+    s = Strip(fw, theme)
+
+    def width(n):
+        reds = [o.rect for o in s.paint(0, (0, n)) if o.kind == 'round' and o.color == rgba(0xe0261b)]
+        assert len(reds) == 1
+        return reds[0][2]
+    assert width(9) == width(1) < width(10)
+
+
 def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
     """Minimal's Ivory selects on a light card: the row's labels turn near-black (ringnav_style_color), the state too."""
     from test_games import Canvas, dark, light
+    from test_nav_painters import style_ink
     Config(fw, THEME=b'0', MINIMAL_ACCENT=b'7')
     props = {}
     fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
@@ -3962,6 +3990,10 @@ def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
     assert state() and all(light(c) for c in state())  # not selected: Update in white
     st('sel_w', C.c_void_p).value, st('sel_row').value = view, 2
     assert state() and all(dark(c) for c in state())  # its row selected, on the light card
+    st('sel_widget', C.c_void_p).value, st('paint_w', C.c_void_p).value = row, row
+    labels = style_ink(fw)  # what stock's white label takes on that row
+    st('sel_widget', C.c_void_p).value, st('paint_w', C.c_void_p).value = 0, 0
+    assert set(state()) == {labels}  # the state in the labels' own near-black
     st('sel_row').value = 1
     assert all(light(c) for c in state())  # another row
 
