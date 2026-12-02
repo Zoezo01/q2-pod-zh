@@ -7614,6 +7614,55 @@ def test_requests_are_looked_at_every_half_second(fw):
     assert lib.answer() == b'8 ok\n'
 
 
+def player_app(fw):
+    """A player=1 app on the card, scanned, its loop running (its pid file there), the player stopped."""
+    world = card(fw, foo=b'name=Foo\nplayer=1\n')
+    scan(fw)
+    fw.mock('mclGetPlayStatus', lambda *_: 1)
+    foo = ap(fw).a[0]
+    world.files[foo.pid] = b'1'
+    return world, foo
+
+
+def test_addon_poll_asks_a_launched_player_app_and_keeps_the_state_for_it(fw):
+    """Each pass asks a launched player=1 app's request (addon_player_ask) and keeps /tmp/q2-player for it."""
+    world, foo = player_app(fw)
+    foo.launched = 1
+    world.files[b'/tmp/q2-foo.player'] = b's1\n'
+    fw.fn('addon_poll', None)()
+    assert world.files.get(b'/tmp/q2-foo.player.done') == b's1 ok\n' and b'/tmp/q2-player' in world.files
+
+
+def test_addon_poll_keeps_the_state_for_a_restarting_player_app_and_asks_it_nothing(fw):
+    """Waiting on Retry (its old loop still there) the app keeps its state, but its request waits until it runs."""
+    world, foo = player_app(fw)
+    foo.restart = 1
+    world.files[b'/tmp/q2-foo.player'] = b's1\n'
+    fw.fn('addon_poll', None)()
+    assert b'/tmp/q2-foo.player.done' not in world.files and b'/tmp/q2-player' in world.files
+
+
+def test_addon_poll_runs_the_wifi_follower(fw):
+    """addon_wifi_poll is polled once per addon_poll pass (addon_wifi.c): the link up starts a wifi=1 app."""
+    world = card(fw, vpn=b'name=Tunnel\nwifi=1\n')
+    fw.mock('networkGetConnectStatus', lambda *_: 1)
+    fw.mock('get_wifisignal', lambda *_: 0)
+    poll = fw.fn('addon_poll', None)
+    poll()
+    world.ms += 500
+    poll()
+    assert world.of('system').count((b'/bin/sh /mnt/mmc/.vpn/run',)) == 1
+
+
+def test_addon_poll_takes_a_crashed_run_s_playing_file_away(fw):
+    """addon_playing_poll is looked at from addon_poll: at its first look a crashed run's /tmp/q2-playing goes."""
+    world = card(fw)
+    fw.mock('mclGetPlayStatus', lambda *_: 1)
+    world.files[b'/tmp/q2-playing'] = b'/mnt/mmc/old.flac'
+    fw.fn('addon_poll', None)()
+    assert b'/tmp/q2-playing' not in world.files
+
+
 def test_one_request_at_a_time_and_none_from_a_dialogs_own_loop(fw):
     lib = Library(fw, 'a.m3u', foo=b'name=Alpha\n', bar=b'name=Beta\n')
     lib.request(f'7\nscan\nimport {LIB_DIR}a.m3u\n'.encode(), b'foo')
