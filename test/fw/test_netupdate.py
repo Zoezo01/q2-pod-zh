@@ -3717,6 +3717,8 @@ def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
     # Classic's face draws smaller at a px than stock's: its sizes take its rows' step, 27 to 20
     assert {o.px for o in ops} == {16 if theme == b'1' else 12}
     assert words(ops)[0][1] == (0xffffffff if theme == b'0' else tone(fw, 0))  # in the accent, Minimal's in white
+    y, h = words(ops)[0][2][1::2]
+    assert 2 * y + h == C.c_int.from_address(row + O['W_H']).value  # centred on the row's middle
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
     ops, texts = painted(row)
     assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
@@ -3839,6 +3841,7 @@ def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counte
     texts, grey = [(t.upper(), c, r) for t, c, r in words(ops)], rgba(0x5c5c5c)
     assert [(t, c, r[0]) for t, c, r in texts[:2]] == [('APPS', grey if tab else WHITE, 36 - 1), ('GAMES', WHITE if tab else grey, 120 - 1)]
     assert [(t, c, r[0] + r[2]) for t, c, r in texts[2:]] == ([(said, rgba(0x8c8c8c), 375 - 20 + 1)] if said else [])
+    assert {2 * r[1] + r[3] for _, _, r in texts} == {s.h}  # each centred on the strip's middle
     assert {o.px for o in ops if o.kind == 'text'} == ({17, 12} if said else {17}) and s.fill == LCD_FILL
 
 
