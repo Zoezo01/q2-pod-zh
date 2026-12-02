@@ -3842,6 +3842,73 @@ def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counte
     assert {o.px for o in ops if o.kind == 'text'} == ({17, 12} if said else {17}) and s.fill == LCD_FILL
 
 
+@pytest.mark.parametrize('theme, settings', [(b'1', {'CLASSIC_LIGHT_ACCENT': b'0'}), (b'2', {'ACCENT': b'0'})],
+                         ids=['classic graphite', 'modern graphite'])
+def test_light_mode_with_a_neutral_accent_flips_the_strip_where_the_selected_row_flips(fw, theme, settings):
+    """Graphite's grey is neutral, so Light Mode's flip shows (it keeps a colour as it is). Classic's band is final in
+    both halves, as its selected row's (theme.py: a flipped grey band would turn upside down); Modern's grey bar and
+    the names on it are the dark half's, flipped with the paper."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, theme, LIGHT=b'1', **settings)
+    g, paper = rgba(0x424242), ink(fw, BLACK)
+    ops = s.paint(1, (3, 2))
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    if theme == b'1':
+        boxes = switch(s, 1, g, ink(fw, rgba(0x717171)), paper, ink(fw, rgba(0x2f2f2f)))
+        disc, texts = [rgba(0xe0261b), WHITE], {'Apps': ink(fw, WHITE), 'Games': WHITE, '3': WHITE, '2': g}
+    else:
+        boxes = switch(s, 1, ink(fw, g), ink(fw, g), paper)
+        disc, texts = [rgba(0xe0261b), ink(fw, WHITE)], {'Apps': ink(fw, g), 'Games': ink(fw, WHITE), '3': WHITE, '2': ink(fw, g)}
+    assert ink(fw, g) != g and drawn[:len(boxes)] == boxes
+    assert [c for _, _, c in drawn[len(boxes):]] == disc
+    assert {t: c for t, c, _ in words(ops)} == texts
+
+
+def test_light_mode_s_flip_is_given_back_after_the_strip_and_after_each_row(fw, st):
+    """What the strip or a row draws in its final colours is drawn raw (ui_ink_raw) and the flip is given back after it:
+    every later colour on the screen goes through Light Mode again. The selected row's word is final (Classic's ink),
+    another row's muted word flipped."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, b'1', LIGHT=b'1')  # Classic Blue
+    flipped = ink(fw, WHITE)
+    assert flipped != WHITE
+    s.paint(1, (0, 0))  # no badge: the names are the strip's last words
+    assert ink(fw, WHITE) == flipped
+    h = fw.fn('page_h', C.c_int, C.c_int)(64)
+    view, row = block(fw, size=0x200), s.widget(h)
+    C.c_void_p.from_address(row + O['W_PARENT']).value = view
+    C.c_int.from_address(row + O['W_Y']).value = 2 * h
+    st('sel_w', C.c_void_p).value, st('sel_row').value = view, 2
+    fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
+    assert [c for _, c, _ in words(s.paint(1, (0, 0), row))] == [WHITE]
+    assert ink(fw, WHITE) == flipped
+    st('sel_row').value = 1
+    assert [c for _, c, _ in words(s.paint(1, (0, 0), row))] == [ink(fw, rgba(0x8c8c8c))]  # SUDO_MUTED, through the flip
+    assert ink(fw, WHITE) == flipped
+
+
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
+def test_a_row_s_state_word_is_drawn_on_the_screen(fw, theme):
+    """The word ends 16 px (Minimal's card) or 20 px before the screen's right edge, whatever the row's state; its
+    letters' boxes reach a pixel past where it ends, as the strip's count's do."""
+    from test_games import Canvas, words
+    Config(fw, THEME=theme)
+    props = {}
+    fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+    fw.mock('widget_get_prop_int', lambda w, k, d, *_: props.get((w, C.string_at(k)), d))
+    fw.var('app_store__tabs_page', C.c_void_p).value = 1
+    fw.var('app_store__tab_names', C.c_void_p).value = C.addressof(fw.var('netupdate__sh_tabs', C.c_void_p * 2))
+    row = block(fw, size=0x200)
+    C.c_int.from_address(row + O['W_H']).value = fw.fn('page_h', C.c_int, C.c_int)(64)
+    C.c_void_p.from_address(row + O['W_PARENT']).value = 0x1234  # not the selected list
+    for state in (ST_INSTALL, ST_UPDATE, ST_INSTALLED):
+        fw.fn('store_state', None, C.c_void_p, C.c_int)(row, state)
+        canvas = Canvas(fw)
+        fw.fn('store_paint', None, C.c_void_p, C.c_void_p)(row, canvas.p)
+        (_, _, (x, _, w, _)), = words(canvas.ops)
+        assert x + w == (375 - 16 if theme == b'0' else 375 - 20) + 1
+
+
 def test_a_long_first_name_moves_minimal_s_second_name_and_its_taps_with_it(fw):
     """A first name that runs past the second's place puts it 34 px after the name's end (its box ends a px later), and
     a tap picks the second from 20 px before wherever it was painted."""
