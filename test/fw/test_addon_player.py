@@ -339,6 +339,47 @@ def test_upnext_is_empty_in_the_queue_s_own_order_and_lists_any_other(fw, mcl, r
     assert player.state()['upnext'] == '1,3,2'  # its first in its own place, the rest not
 
 
+def test_play_next_under_stock_shuffle_turns_advanced_play_on_as_view_queue_does(fw, player):
+    """playnext turns advanced play on first if it isn't, as View Queue's (playback_listable) does: under stock
+    Shuffle, advanced Shuffle Songs (shuffle 1, repeat 5), the row first in Up Next."""
+    player.mcl.mode = 2  # stock Shuffle
+    assert player.ask(b'x\nplaynext 2\n') == b'x ok\n'
+    s = player.state()
+    assert (s['shuffle'], s['repeat']) == ('1', '5') and s['upnext'].split(',')[0] == '2'  # after it, the shuffle's draw
+
+
+def test_play_next_with_advanced_play_off_keeps_its_group_by_as_next_group_does(fw, player):
+    """Advanced play off with its Group by kept (a stock mode choice keeps it): playnext turns it on as Next Group's
+    playback_set(2, playback_option(2)) does, so Group by stays and no shuffle comes with it."""
+    assert fw.fn('playback_set', C.c_int, C.c_int, C.c_int)(2, 1) == 1
+    fw.fn('playback_clear', None)()  # a stock mode choice: advanced play off, Group by kept
+    assert player.state()['group'] == '1'
+    assert player.ask(b'x\nplaynext 2\n') == b'x ok\n'
+    s = player.state()
+    assert (s['group'], s['shuffle'], s['upnext']) == ('1', '0', '2,1')
+
+
+def test_play_next_of_the_first_row_from_the_queue_s_last_song(fw, mcl, records):
+    """playback_move answers the row it moved, 0 for the first, once advanced play is on: a move, not a failure. From
+    the last song that row is next, which Up Next lists, the queue's own order having ended."""
+    p = Player(fw, mcl, records, pos=2)
+    assert p.ask(b'x\nplaynext 0\n') == b'x ok\n' and p.state()['upnext'] == '0'
+
+
+def test_play_next_with_nothing_at_the_queue_s_place_is_refused(fw, player):
+    """No song at the queue's position: no move can be made, advanced play on or not."""
+    player.mcl.pos = 9
+    assert player.ask(b'x\nplaynext 1\n') == b'x error 1: Not a local queue\n' and player.state()['upnext'] == ''
+
+
+def test_up_next_shows_the_first_50(fw, player):
+    """upnext is playback_upcoming's first UPNEXT (50)."""
+    rows = player.deques[player.queue]
+    rows[:] = [rows[0]] * 52
+    assert player.ask(b'x\nplaynext 51\n') == b'x ok\n'
+    assert player.state()['upnext'] == ','.join(map(str, [51, *range(1, 50)]))
+
+
 def test_a_request_is_answered_and_the_state_follows_at_once(fw, player):
     player.poll()
     player.now['status'] = PAUSED
@@ -406,6 +447,17 @@ def test_require_output_holds_back_only_the_q2_s_own_player(fw, player, cmd):
     fw.var('spotify__sp', Sp).playing = 0  # paused, so play reaches the Require Output gate
     assert player.ask(b'x\n' + cmd + b'\n') == b'x ok\n'
     assert not fw.calls('player_play_pause') and not fw.calls('player_next_music')
+
+
+@pytest.mark.parametrize('cmd, stock', [(b'play', 'player_play_pause'), (b'next', 'player_next_music')])
+def test_require_output_is_not_asked_while_a_card_game_has_the_sound(fw, player, cmd, stock):
+    """Only a start of the Q2's own player with no game holding the sound asks check_forbid_play_no_headset: with a
+    card game's sound the press is the game's, with no prompt over it."""
+    player.now['status'], player.now['forbid'] = PAUSED, 1
+    gm = fw.var('addon__gm', Game)
+    gm.pid, gm.audio = 4321, 1
+    assert player.ask(b'x\n' + cmd + b'\n') == b'x ok\n'
+    assert not fw.calls(stock) and not fw.calls('check_forbid_play_no_headset')
 
 
 @pytest.mark.parametrize('cmd, pressed, other', [(b'next', 'player_next_music', 'player_prev_music'),
