@@ -436,6 +436,7 @@ int lock_choice(void);
 void lock_set(int choice);
 int named_in(const char *names, const char *name);
 int bright_tone(unsigned tone);
+unsigned sel_text(const scheme_t *S);
 int ringnav_dispatch(widget_t *target, event_t *event);
 int compact_now_playing(void);
 int fields(widget_t *top);

@@ -295,6 +295,19 @@ def test_a_coloured_accent_keeps_its_tones(fw, clock):
     assert [tone(i) for i in range(5)] == ACCENTS[4]
 
 
+@pytest.mark.parametrize('theme, key', [(b'0', 'MINIMAL_ACCENT'), (b'1', 'CLASSIC_LIGHT_ACCENT'), (b'2', 'ACCENT')])
+def test_pink_s_fills_are_its_top_and_light_mode_takes_its_deeper_tone(fw, clock, theme, key):
+    Config(fw, THEME=theme, **{key: b'10'})
+    tone = fw.fn('accent_tone', C.c_uint, C.c_int)
+    assert [tone(i) for i in range(5)] == [0xffbbdd, 0xffbbdd, 0xffbbdd, ACCENTS[10][3], 0xffbbdd]
+
+
+def test_pink_in_light_mode_is_its_deeper_tone(fw, clock):
+    Config(fw, LIGHT=b'1', THEME=b'2', ACCENT=b'10')
+    tone = fw.fn('accent_tone', C.c_uint, C.c_int)
+    assert {tone(i) for i in range(5)} == {ACCENTS[10][2]}
+
+
 def test_ivory_is_minimal_only(fw, clock):
     Config(fw, THEME=b'2', ACCENT=b'7')
     tone = fw.fn('accent_tone', C.c_uint, C.c_int)

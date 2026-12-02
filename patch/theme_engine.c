@@ -392,13 +392,19 @@ int home_shortcut_open(void *ctx, event_t *event) {
                                      (void *)(long)(s == 1 ? 0xf004 : 0xf00a));
 }
 /* Light Mode keeps a coloured accent's tones; a neutral one (Graphite, Ivory) takes its silver red
- * tone for both, which flips dark. Before flip. */
+ * tone for both, which flips dark, and a pale one (Pink) its deeper light tone, which reads on the
+ * paper. Before flip. */
 unsigned tone_of(const unsigned *a, int tone) {
-    return ipod_light() && neutral(a[0]) ? a[TONE_RED] : a[tone];
+    return !ipod_light()       ? a[tone]
+           : neutral(a[0])     ? a[TONE_RED]
+           : bright_tone(a[0]) ? a[TONE_LIGHT]
+                               : a[tone];
 }
 unsigned accent_tone(int tone) {
     const scheme_t *S = scheme();
-    return tone == TONE_LIGHT && S->flags & SCHEME_CARD ? S->fill : tone_of(S->tones, tone);
+    if (tone == TONE_LIGHT && S->flags & SCHEME_CARD) return S->fill;
+    /* a pale accent's fills, with nothing white on them, are the accent itself */
+    return tone_of(S->tones, tone == TONE_LIGHT && bright_tone(S->tones[0]) ? 0 : tone);
 }
 
 /* A color_t (bytes r, g, b, a) that is stock red blended with a neutral, t * red + k * white per

@@ -403,7 +403,7 @@ void search_x(widget_t *w, canvas_t *canvas) {
     const scheme_t *S = scheme();
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR);
     int x = I(w, W_W) / 2 - 7, y = I(w, W_H) / 2 - 6;
-    stock_canvas_set_fill_color(canvas, RGBA(painting_in(st.sel_accent) ? S->sel_text : S->ink));
+    stock_canvas_set_fill_color(canvas, RGBA(painting_in(st.sel_accent) ? sel_text(S) : S->ink));
     for (int r = 0; r < 13; ++r) {
         canvas_fill_rect(canvas, x + r, y + r, 3, 1);
         if (r != 6) canvas_fill_rect(canvas, x + 12 - r, y + r, 3, 1);

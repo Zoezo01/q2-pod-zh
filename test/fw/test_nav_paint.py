@@ -24,7 +24,7 @@ ACCENTS = [[int(v, 16) for v in re.findall(r'0x[0-9a-f]+', row)] for row in re.f
 GRAPHITE, CRIMSON, TIDAL, IVORY = 0, 1, 2, 7
 LIGHT, RED = 2, 3  # ACCENTS' columns: the light tone, the red tone
 MINIMAL, CLASSIC, MODERN = '0', '1', '2'
-CLASSIC_BLUE = 9  # Classic's own row
+CLASSIC_BLUE, PINK = 9, 10  # Classic's own row; the pale one
 # bitmap_t's formats (u16 @0xe) and where each keeps r, g, b and a (docs/internals.md#accent)
 AT = {1: (0, 1, 2, 3), 2: (3, 2, 1, 0), 3: (2, 1, 0, 3), 4: (1, 2, 3, 0)}
 OPAQUE, PREMULTI = 1, O['BITMAP_PREMULTI']
@@ -306,6 +306,25 @@ def test_ivory_s_card_inks_the_list_marks_with_the_chevron(fw, bitmaps, scheme, 
     image_add(fw, name, bm)
     grey = scheme('chevron') & 255
     assert bm.rows() == [[(grey,) * 3 + (255,), (grey,) * 3 + (0x80,)]]
+
+
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+@pytest.mark.parametrize('name', [b'list_into', b'bt_lefticon', b'bt_refresh', b'list_delete'])
+def test_pink_greys_the_list_marks(fw, bitmaps, look, key, name):
+    """White marks would vanish on the pale row: the grey reads on it and on black."""
+    theme(fw, look, **{key: str(PINK)})
+    bm = bitmaps(fw, [[WHITE, (255, 255, 255, 0x80)]])
+    image_add(fw, name, bm)
+    assert bm.rows() == [[(0x77,) * 3 + (255,), (0x77,) * 3 + (0x80,)]]
+
+
+@pytest.mark.parametrize('accent, want', [(PINK, 0x171717), (TIDAL, 0xffffff)])
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_classic_s_selected_chevron_is_dark_on_pink(fw, bitmaps, light, accent, want):
+    theme(fw, CLASSIC, LIGHT=light, CLASSIC_LIGHT_ACCENT=str(accent))
+    bm = bitmaps(fw, [[WHITE, (255, 255, 255, 0x80)]])
+    image_add(fw, b'classic_light_chevron', bm)
+    assert [p[3] for p in bm.rows()[0]] == [255, 0x80] and bm.get(0, 0) == px(want)
 
 
 def test_another_minimal_accent_keeps_the_list_marks_white(fw, bitmaps):
@@ -925,6 +944,15 @@ def test_classic_s_selection_text_is_its_own(fw, st, world, scheme):
     assert style_color(fw, rgba(0x808080, 0x80), b'text_color') == rgba(scheme('sel_text'), 0x80)
     st('sel_accent', C.c_void_p).value = 0
     assert style_color(fw, rgba(0x808080, 0x80), b'text_color') == rgba(0x808080, 0x80)
+
+
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (CLASSIC, 'CLASSIC_LIGHT_ACCENT'), (MODERN, 'ACCENT')])
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_pink_s_selection_text_is_near_black(fw, st, world, light, look, key):
+    theme(fw, look, LIGHT=light, **{key: str(PINK)})
+    _, row, _ = selection(world, st)
+    st('sel_accent', C.c_void_p).value = row
+    assert style_color(fw, rgba(0xffffff, 0x80), b'text_color') == rgba(0x171717, 0x80)
 
 
 def test_ivory_s_card_darkens_the_selected_row_s_text(fw, st, world, scheme):

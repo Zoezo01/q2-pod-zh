@@ -1573,6 +1573,18 @@ def test_minimals_card_redraws_more_dots_and_delete(fw, st, layout):
     assert canvas.icons == [(art, MIDDLE[0] // 2, MIDDLE[1] // 2)]
 
 
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+def test_pink_s_row_redraws_its_radio_dark(fw, st, layout, look, key):
+    """As on Ivory's card, over the accent itself."""
+    ring, hole, dot = Mark(fw, st, look, 'select', **{key: b'10'}).paint().boxes
+    assert hole[1] == rgba(Scheme(fw, layout).tones[0]) and ring[1] == dot[1] == rgba(0x171717)
+
+
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+def test_pink_s_row_keeps_light_mode_s_own_dark_radio(fw, st, look, key):
+    assert not Mark(fw, st, look, 'select', LIGHT=b'1', **{key: b'10'}).paint().boxes
+
+
 def test_a_coloured_minimal_card_leaves_the_radio(fw, st):
     assert not Mark(fw, st, MINIMAL, 'select', MINIMAL_ACCENT=b'0').paint().boxes
 
@@ -1609,6 +1621,11 @@ def test_light_modes_chevron_on_a_coloured_bar_is_white(fw, st, layout, light):
     tone = Scheme(fw, layout).tones[0]
     assert not neutral(tone) and color == rgba(tone)  # a coloured bar's own tone
     assert canvas.icons == [(art, MIDDLE[0] // 2, MIDDLE[1] // 2)]
+
+
+def test_light_modes_chevron_on_pink_is_stocks(fw, st):
+    canvas = Mark(fw, st, MODERN, 'list_into', LIGHT=b'1', ACCENT=b'10').paint()
+    assert not canvas.icons and not canvas.boxes
 
 
 @pytest.mark.parametrize('marked', [1, 0])

@@ -110,7 +110,8 @@
  * top edge: the light tone, except Graphite's restrained #555555 over its flat bar. The red tone is what stock red #FF1448 becomes (switches, ticks, red text and
  * buttons): Graphite's is silver, so a lit switch reads against the grey off state; the others
  * reuse the light tone, 3:1 or more under white.
- * Crimson keeps every stock color. */
+ * Crimson keeps every stock color. Pink is pale (bright_tone): sel_text puts dark text on it, its light tone is deeper, for what is under white or on Light Mode's paper, and its fills are
+ * its top. Its red tone is off its top by a shade, or its blends would map twice. */
 #define ACCENTS { 0x424242, 0x424242, 0x6e6e6e, 0xd8d8d8, 0x555555 }, /* Graphite */ \
                 { 0xe8123f, 0xe8123f, 0xeb2f56, 0xff1448, 0xeb2f56 }, /* Crimson */ \
                 { 0x13838d, 0x13838d, 0x30929b, 0x30929b, 0x30929b }, /* Tidal */ \
@@ -121,7 +122,7 @@
                 { 0x424242, 0x424242, 0x6e6e6e, 0xd8d8d8, 0x555555 }, /* Ivory: Graphite, MINIMAL_FILL fills */ \
                 { 0x647f34, 0x647f34, 0x778e4c, 0x778e4c, 0x778e4c }, /* Green, the green Q2 (#119: the shell's sage, darkened for white text); after Ivory so saved values keep */ \
                 { 0x2a6ad8, 0x2a6ad8, 0x447cdd, 0x447cdd, 0x447cdd }, /* Classic-Blue: Cobalt, Classic's own band fills */ \
-                { 0xe00490, 0xe00490, 0xe4229d, 0xe4229d, 0xe4229d }  /* Pink, its faint tints too far from red to map twice; a new accent goes last, so saved values keep */
+                { 0xffbbdd, 0xffbbdd, 0xc96396, 0xffb6de, 0xffbbdd }  /* Pink, pale; a new accent goes last, so saved values keep */
 #define CRIMSON 1
 #define MINIMAL_ACCENT 7 /* Ivory: Minimal theme only */
 /* The confirm pop-up's stock red discs (confirm_ok, confirm_cancel and their pressed images) take

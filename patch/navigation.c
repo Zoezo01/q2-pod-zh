@@ -1743,7 +1743,8 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
         return;
     /* Light Mode: the row on a coloured bar or card keeps stock's white `>`, as an iPod's blue bar
      * does; by path, the image hook leaves it unflipped. */
-    int lit = (sel_only || (ipod_light() && st.sel_accent)) && st.sel_w == w &&
+    int lit = (sel_only || (ipod_light() && st.sel_accent && !bright_tone(tones()[0]))) &&
+              st.sel_w == w &&
               !widget_load_image(w, box ? "classic_light_chevron" : LIST_INTO_WHITE, white);
     for (int i = 0; i < g_menu.n; ++i) {
         rect_t r = bounds(&g_menu, i);
@@ -2724,21 +2725,24 @@ static void paint_radio(widget_t *w, canvas_t *canvas) {
         }
         if (tk_strcmp(image, "select")) return;
         stock_canvas_set_fill_color(canvas,
-                                    RGBA(painting_in(st.sel_accent) ? S->sel_text : S->ink));
+                                    RGBA(painting_in(st.sel_accent) ? sel_text(S) : S->ink));
         paint_tick(canvas, x, y);
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
-    if (!st.sel_widget || st.sel_home) return;
     const scheme_t *S = scheme();
-    if (!(S->flags & SCHEME_CARD) || !P(canvas, CANVAS_LCD)) return;
+    /* a pale accent's row (Pink) too, in the dark half: Light Mode's own marks are dark */
+    int pale = !ipod_light() && bright_tone(S->tones[0]);
+    widget_t *lit = pale ? st.sel_accent : st.sel_widget;
+    unsigned card = pale ? S->tones[0] : S->fill;
+    if (!lit || st.sel_home || !(pale || S->flags & SCHEME_CARD) || !P(canvas, CANVAS_LCD)) return;
     const char *image = widget_get_prop_str(w, "image", "");
     int more = tk_str_start_with(widget_get_prop_str(w, "name", ""), "img_more");
     int dot = !tk_strcmp(image, "select"), del = !tk_strcmp(image, "navbar_delete");
     if (!more && !dot && !del && tk_strcmp(image, "unselect")) return;
     void *row = P(w, W_PARENT);
-    for (int depth = 0; row && row != st.sel_widget && depth < 8; ++depth) row = P(row, W_PARENT);
-    if (row != st.sel_widget) return;
+    for (int depth = 0; row && row != lit && depth < 8; ++depth) row = P(row, W_PARENT);
+    if (row != lit) return;
     int x = I(w, W_W) / 2, y = I(w, W_H) / 2;
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     if (del) {
@@ -2746,7 +2750,7 @@ static void paint_radio(widget_t *w, canvas_t *canvas) {
         if (widget_load_image(w, "list_delete", bitmap)) return;
         rect_t clear = { x - (int)bitmap[0] / 2, y - (int)bitmap[1] / 2, (int)bitmap[0],
                          (int)bitmap[1] };
-        fill_box(canvas, &clear, RGBA(S->fill), 0);
+        fill_box(canvas, &clear, RGBA(card), 0);
         canvas_draw_icon(canvas, bitmap, x, y);
         stock_canvas_set_fill_color(canvas, fill);
         return;
@@ -2754,7 +2758,7 @@ static void paint_radio(widget_t *w, canvas_t *canvas) {
     if (more) {
         /* Stock's 4px dots, 7px apart, centred in the 50px image. */
         rect_t clear = { x - 13, y - 4, 26, 8 };
-        fill_box(canvas, &clear, RGBA(S->fill), 0);
+        fill_box(canvas, &clear, RGBA(card), 0);
         for (int i = -1; i <= 1; ++i) {
             rect_t pip = { x - 11 + (i + 1) * 7, y - 2, 4, 4 };
             fill_box(canvas, &pip, RGBA(0x171717), 2);
@@ -2765,7 +2769,7 @@ static void paint_radio(widget_t *w, canvas_t *canvas) {
     rect_t ring = { x - 13, y - 13, 26, 26 }, hole = { x - 11, y - 11, 22, 22 },
            in = { x - 6, y - 6, 12, 12 };
     fill_box(canvas, &ring, RGBA(0x171717), 13);
-    fill_box(canvas, &hole, RGBA(S->fill), 11);
+    fill_box(canvas, &hole, RGBA(card), 11);
     if (dot) fill_box(canvas, &in, RGBA(0x171717), 6);
     stock_canvas_set_fill_color(canvas, fill);
 }
@@ -2778,8 +2782,8 @@ static void paint_into(widget_t *w, canvas_t *canvas) {
     unsigned bitmap[64];                         /* bitmap_t: width @0, height @4 */
     int sel_only = w ? theme()->chevron_sel : 0; /* in either half: stock's own is empty */
     int box = w ? theme()->chevron_x : 0;
-    if (!w || !(ipod_light() || sel_only) || !st.sel_accent || !P(canvas, CANVAS_LCD) ||
-        tk_strcmp(widget_get_prop_str(w, "image", ""), "list_into") ||
+    if (!w || !(sel_only || (ipod_light() && !bright_tone(tones()[0]))) || !st.sel_accent ||
+        !P(canvas, CANVAS_LCD) || tk_strcmp(widget_get_prop_str(w, "image", ""), "list_into") ||
         !painting_in(st.sel_accent) ||
         (sel_only && !tk_strcmp(widget_get_prop_str(window_of(w), "name", ""), "folder_page")) ||
         widget_load_image(w, box ? "classic_light_chevron" : LIST_INTO_WHITE, bitmap))
@@ -5177,6 +5181,9 @@ int bright_tone(unsigned tone) {
     return ((tone >> 16) * 299 + (tone >> 8 & 255) * 587 + (tone & 255) * 114) / 1000 >
            GLYPH_LIGHT_MAX;
 }
+/* The selected row's text: near-black on a pale accent (Pink), else the scheme's, 0 the row's own.
+ */
+unsigned sel_text(const scheme_t *S) { return bright_tone(S->tones[0]) ? 0x171717 : S->sel_text; }
 /* A line of the confirm's prompt: not a button or the delete check, and above the rows. */
 static int confirm_line(widget_t *c, widget_t *check) {
     return c != check && tk_strcmp(widget_get_type(c), "button") &&
@@ -5622,8 +5629,9 @@ unsigned *ringnav_style_color(unsigned *color, void *style, const char *name, un
                 if (!widget_get_prop_bool(w, "enable", 1)) enabled = 0;
             *color = (*color & 0xff000000u) | (enabled ? 0xffffff : 0xaaaaaa);
         }
-        if ((ipod_light() || S->sel_text) && painting_in(st.sel_accent)) {
-            if (S->sel_text) *color = (*color & 0xff000000u) | (RGBA(S->sel_text) & 0xffffff);
+        unsigned ink = sel_text(S);
+        if ((ipod_light() || ink) && painting_in(st.sel_accent)) {
+            if (ink) *color = (*color & 0xff000000u) | (RGBA(ink) & 0xffffff);
             return color;
         }
         int selected = selected_ink();
@@ -5787,6 +5795,14 @@ static int final_art(const theme_t *t, const char *name) {
            ((p & PAGES_CLASSIC_LIGHT && tk_str_start_with(name, "classic_light_")) ||
             (p & PAGES_FLAT && tk_str_start_with(name, FLAT_ART)));
 }
+/* The colour Classic's chevron takes on a pale accent's band, dark as its text; -1: its own white.
+ */
+static int pale_chevron(const scheme_t *S, const char *name, unsigned format) {
+    return format < 4 && name && bright_tone(S->tones[0]) &&
+                   !tk_strcmp(name, "classic_light_chevron")
+               ? (int)sel_text(S)
+               : -1;
+}
 int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned format = bitmap ? *(unsigned short *)((char *)bitmap + 0xe) - 1u : 4,
@@ -5843,10 +5859,12 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     /* Minimal: the settings icons' coloured discs all turn MINIMAL_CHEVRON, like list_into's ink
      * and stock's grey list discs. The Bluetooth rows' white marks (device, refresh) and
      * list_delete (paint_radio's) take list_into's ink too under Minimal's own accent, or they
-     * vanish on the selected row's off-white card; another accent's card keeps them white. A
+     * vanish on the selected row's off-white card, and in any theme under a pale accent
+     * (Pink); another accent's card keeps them white. A
      * pixel's saturation (max - min) against the disc's (the icon's most saturated) says how far it
      * blends towards the white glyph, so edges stay smooth; alpha kept. */
-    int into = s && !*s && sc->flags & SCHEME_CARD &&
+    int pale = bright_tone(sc->tones[0]);
+    int into = s && !*s && (pale || sc->flags & SCHEME_CARD) &&
                (!tk_strcmp(name, "list_into") || !tk_strcmp(name, "bt_lefticon") ||
                 !tk_strcmp(name, "bt_refresh") || !tk_strcmp(name, "list_delete"));
     int icon = s && !*s &&
@@ -5881,7 +5899,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
             }
         bitmap_unlock_buffer(bitmap);
     }
-    unsigned char *px = (icon || into) && format < 4 && T->icons_mono
+    unsigned char *px = ((icon && T->icons_mono) || into) && format < 4
                             ? bitmap_lock_buffer_for_write(bitmap)
                             : (void *)0;
     if (px) {
@@ -5903,7 +5921,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
                     if (icon && !disc) continue; /* already grey: keep the disc/glyph contrast */
                     int ink = disc ? (255 - (sc->chevron & 255)) * sat / disc : 0;
                     p[o[0]] = p[o[1]] = p[o[2]] =
-                        (unsigned char)(!icon    ? sc->chevron & 255
+                        (unsigned char)(!icon    ? MINIMAL_CHEVRON & 255
                                         : square ? (sc->chevron & 255) + ink
                                                  : 255 - ink);
                 }
@@ -5969,7 +5987,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     }
     /* An icons_badge_ink theme's codec badges (Classic's monochrome marks) in the half's ink:
      * every pixel that colour, alpha kept, final. */
-    int mark = -1;
+    int mark = pale_chevron(sc, name, format);
     if (format < 4 && s && !*s && T->icons_badge_ink)
         for (unsigned i = 0; i < sizeof codecs / sizeof *codecs; ++i)
             if (!tk_strcmp(name, codecs[i])) mark = (int)sc->ink;

@@ -855,16 +855,18 @@ card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Mini
 | Ivory (7)        | `#EEEEEC` (Graphite's elsewhere)     | `#D8D8D8`        |
 | Green (8)        | `#778E4C`                            | `#778E4C`        |
 | Classic Blue (9) | `#447CDD` (Cobalt's)                 | `#447CDD`        |
-| Pink (10)        | `#E4229D`                            | `#E4229D`        |
+| Pink (10)        | `#C96396`                            | `#FFB6DE`        |
 
 The selection colours (Minimal's card under that accent, and the tone Classic's gloss band is
 turned to) are Graphite `#424242`, Crimson `#E8123F`, Tidal `#13838D`, Champagne `#8C732C`, Cobalt
 `#2A6AD8`, Tangerine `#C45400` (the orange Q2), Plum `#903868` (the purple Q2), Green `#647F34`
-(the green Q2) and Pink `#E00490`. Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
+(the green Q2) and Pink `#FFBBDD`. Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
 and no shade of theirs reads as stock red to the mapper, so nothing is mapped twice. Ivory (7) is
 Minimal's only, and Graphite its default: Classic's cycle goes from Plum to Green and Pink, and a stored `CLASSIC_LIGHT_ACCENT` of 7
 reads as Classic Blue. Green is row 8, after Ivory, so cards that saved 7 keep Ivory. Classic Blue
-(9) is Classic's own and its default: Cobalt's tones under its own gloss band. Pink is row 10, after it: a new accent goes last, so saved values keep.
+(9) is Classic's own and its default: Cobalt's tones under its own gloss band. Pink is row 10, after it: a new accent goes last, so saved values keep. It is the one pale accent
+(`bright_tone`): the selected row's text, chevron and marks are dark on it, progress fills are `#FFBBDD`, and its light tone is
+for what is under white, such as a switch, and for every mark on Light Mode's paper.
 
 Existing accent preference values and the red-tone mapping stay compatible; greys and artwork
 remain unchanged by the live accent mapper. See [internals.md](internals.md#accent) for the mapping.
