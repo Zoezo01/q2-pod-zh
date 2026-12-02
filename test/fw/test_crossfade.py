@@ -1108,9 +1108,21 @@ def test_swap_click_saves_and_tells_the_player(fw, kind, word, key):
     assert config.written[-1] == (key, 0) and shared[word] == 0 and row.state() == off and len(shared.made) == 1
 
 
+@pytest.mark.parametrize('k, key, kind', [(0, b'MONO', 'mono'), (1, b'SWAPLR', 'swap')])
+def test_mono_and_swap_are_read_and_saved_under_q2pod(fw, k, key, kind):
+    """Q2POD MONO and SWAPLR: read from Q2POD whatever another section holds under the key, and saved there."""
+    ini = Ini(fw, {(INI, b'Q2POD', key): 1, (INI, b'PLAYSET', key): 0})
+    Shared(fw)
+    Row(fw, kind + '_row')
+    assert fw.fn('opt_on', C.c_int, C.c_int)(k) == 1
+    fw.fn(kind + '_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert ini.written == [(0, b'Q2POD', key)]
+
+
 @pytest.mark.parametrize('maker, click, key', [('mono_row', 'mono_click', 'MONO'), ('swap_row', 'swap_click', 'SWAPLR')])
 def test_mono_or_swap_alone_puts_the_filter_in_the_chain(fw, maker, click, key):
-    """The filter mixes them (peq_chain): with stock's EQ off and something playing, either alone puts it in."""
+    """The filter mixes them (peq_chain): with stock's EQ off and something playing, either alone puts it in, and only
+    while it is out (peq_chained), so a sync after it attaches nothing more."""
     config = Config(fw)
     Shared(fw)
     fw.var('g_equalizer_flag', C.c_ubyte).value = 0
@@ -1118,6 +1130,35 @@ def test_mono_or_swap_alone_puts_the_filter_in_the_chain(fw, maker, click, key):
     Row(fw, maker)
     fw.fn(click, C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert config.written == [(key, 1)] and fw.var('peq_chained', C.c_int).value == 1
+    fw.fn('mono_sync', None)()
+    fw.fn('mono_sync', None)()
+    assert len(fw.calls('stock_eq_trampoline')) == 1
+
+
+@pytest.mark.parametrize('maker, click', [('mono_row', 'mono_click'), ('swap_row', 'swap_click')])
+def test_with_stock_s_eq_on_mono_or_swap_puts_no_filter_in(fw, maker, click):
+    """With the EQ on, stock's own peq_stock_eq has put the filter in: Mono or Swap attaches nothing of its own."""
+    Config(fw)
+    Shared(fw)
+    fw.var('g_equalizer_flag', C.c_ubyte).value = 1
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    Row(fw, maker)
+    fw.fn(click, C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert not fw.calls('stock_eq_trampoline')
+
+
+def test_mono_turned_off_puts_no_filter_in_for_a_new_player(fw):
+    """Mono's own call for the filter is made only while Mono is on: off, a new hciplayer (the filter out) gets none."""
+    Config(fw)
+    Shared(fw)
+    fw.var('g_equalizer_flag', C.c_ubyte).value = 0
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    Row(fw, 'mono_row')
+    click = fw.fn('mono_click', C.c_int, C.c_void_p, C.c_void_p)
+    click(None, None)
+    click(None, None)  # on, then off
+    fw.var('peq_chained', C.c_int).value = 0  # a new hciplayer: no filter
+    fw.fn('mono_sync', None)()
     assert len(fw.calls('stock_eq_trampoline')) == 1
 
 
