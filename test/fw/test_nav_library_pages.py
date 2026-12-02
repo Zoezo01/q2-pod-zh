@@ -952,6 +952,8 @@ class Probe:
 
     def stat(self, dirfd, path, flags, mask, out, *_):
         """statx: a regular file of stamps[path] (size, mtime, nanoseconds), or none for None."""
+        if flags & ~0x7900 or (flags & 0x6000) == 0x6000:
+            return 22  # EINVAL: statx refuses any flag but AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT, AT_EMPTY_PATH and one sync type
         path = C.string_at(path)
         stamp = self.stamps.get(path, (1000, 2000, 0))
         if stamp is None:

@@ -38,6 +38,10 @@ FLAGS = ['-O0', '-g', '-fno-builtin', '-ffreestanding', '-fPIC', '-fkeep-static-
          '-Wno-pointer-to-int-cast', '-Wno-builtin-declaration-mismatch', '-Wno-incompatible-pointer-types',
          '-Wno-format', '-Wno-attributes', '-D__asm__(...)=']
 STUB_ARGS = 6
+# What a real call refuses however a test answers it, so its mock sees only calls the Q2 would carry out: glibc's o32
+# __xstat and __lxstat (stock links glibc) know the struct versions _STAT_VER_KERNEL 1 and _STAT_VER_LINUX 3 and fail
+# any other with EINVAL (xstatconv).
+REFUSES = {name: lambda version, *_: ctypes.c_int(version).value not in (1, 3) for name in ('fw___xstat', 'fw___lxstat')}
 # Stock's context data as host arrays; a 4-byte cell holds a pointer (P(x, 0) reads one), 8 bytes here.
 CONTEXT = {name: max(size, 8) for name, size in tools_build.CONTEXT_DATA.items()}
 FLOATS = ('float', 'double')
@@ -239,7 +243,8 @@ class Fw:
         float for a stub returning one)."""
         kind = {'double': ctypes.c_double, 'float': ctypes.c_float}.get(self.stubs.get(name), ctypes.c_long)
         cast = int if kind is ctypes.c_long else float
-        callback = ctypes.CFUNCTYPE(kind, *[ctypes.c_long] * STUB_ARGS)(lambda *a: cast(fn(*a) or 0))
+        refuses = REFUSES.get(name, lambda *_: False)
+        callback = ctypes.CFUNCTYPE(kind, *[ctypes.c_long] * STUB_ARGS)(lambda *a: -1 if refuses(*a) else cast(fn(*a) or 0))
         self.keep.append(callback)
         pointer = ctypes.c_void_p.in_dll(self.lib, f'fw_mock_{name}')
         pointer.value = ctypes.cast(callback, ctypes.c_void_p).value
