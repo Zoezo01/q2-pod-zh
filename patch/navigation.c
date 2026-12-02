@@ -6193,9 +6193,9 @@ static int setting_click(void *ctx, event_t *event) {
     const theme_t *T = theme();
     int *value = option_slot(T, i), was = *value;
     const char *key = option_key(T, i);
-    /* Graphite, ..., Plum, Green, then Ivory (masks skip it: Modern's to Graphite, Classic's to its
-     * own Classic Blue) */
-    static const int accent_next[] = { 1, 2, 3, 4, 5, 6, 8, 0, MINIMAL_ACCENT };
+    /* Graphite, ..., Plum, Green, Pink, Classic Blue, Ivory (masks skip the last two where they are
+     * another theme's) */
+    static const int accent_next[] = { 1, 2, 3, 4, 5, 6, 8, 0, 10, MINIMAL_ACCENT, 9 };
     _Static_assert(sizeof accent_next / sizeof *accent_next == ACCENT_N, "one per ACCENTS row");
     if (i == 4) return display_open((void *)DISPLAY_SHORTCUT, event); /* its picker */
     if (i) {
@@ -6205,7 +6205,7 @@ static int setting_click(void *ctx, event_t *event) {
             *value = (*value + 1) %
                      (i >= SETTING_OWN ? theme_keys[i - SETTING_OWN].n : setting_counts[i]);
         while (!(mask >> *value & 1));
-    } else { /* Graphite, ..., Green, Ivory (Minimal); a theme's own schemes after Green */
+    } else { /* Graphite, ..., Pink, then the theme's own (Classic Blue, Ivory) */
         const option_t *o = option_of(T, SETTING_ACCENT);
         unsigned mask = o && o->values ? o->values : (1u << ACCENT_N) - 1;
         do {

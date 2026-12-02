@@ -17,7 +17,7 @@ from test_nav_paint import quick_page as paint_quick_page
 import test_nav_loop as loop
 from test_nav_loop import SELECTOR_INDEX, keys, stock_bytes  # noqa: F401 (fixtures, by name)
 from test_nav_display_library import POINTER_MOVE, SLIDE_PX, QuickPage, Stock, Ui, pressdown
-MODERN_ACCENTS = [0, 1, 2, 3, 4, 5, 6, 8]  # Modern's colorSchemes, by ACCENT
+MODERN_ACCENTS = [0, 1, 2, 3, 4, 5, 6, 8, 10]  # Modern's colorSchemes, by ACCENT
 
 
 def mix(a, b):

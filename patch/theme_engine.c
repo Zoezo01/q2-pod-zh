@@ -87,11 +87,14 @@ unsigned mix(unsigned from, unsigned to, int j, int n) {
  * (docs/ipod.md#display-settings). */
 static const unsigned accents[][5] = { ACCENTS };
 _Static_assert(sizeof accents / sizeof *accents == ACCENT_N, "one accent per ACCENTS row");
-const char *const accent_names[] = { N_("Accent: Graphite"), N_("Accent: Crimson"),
-                                     N_("Accent: Tidal"),    N_("Accent: Champagne"),
-                                     N_("Accent: Cobalt"),   N_("Accent: Tangerine"),
-                                     N_("Accent: Plum"),     N_("Accent: Ivory"),
-                                     N_("Accent: Green") };
+const char *const accent_names[] = {
+    N_("Accent: Graphite"), N_("Accent: Crimson"),
+    N_("Accent: Tidal"),    N_("Accent: Champagne"),
+    N_("Accent: Cobalt"),   N_("Accent: Tangerine"),
+    N_("Accent: Plum"),     N_("Accent: Ivory"),
+    N_("Accent: Green"),    "", /* Classic Blue: its scheme's label */
+    N_("Accent: Pink")
+};
 _Static_assert(sizeof accent_names / sizeof *accent_names == ACCENT_N, "one name per ACCENTS row");
 _Static_assert(sizeof st.setting_label / sizeof *st.setting_label == SETTING_OWN + THEME_KEYS,
                "one label per Display row");

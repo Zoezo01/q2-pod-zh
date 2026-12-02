@@ -217,7 +217,7 @@ typedef struct {
     const scheme_t *schemes; /* [n_schemes], indexed by accent value: each scheme's dark half */
     const scheme_t *light; /* [n_schemes] each scheme's light half; == schemes when the theme states
                               no final value (Minimal, Classic) */
-    unsigned char n_schemes; /* ACCENT_N, then the theme's own (Classic: 10) */
+    unsigned char n_schemes; /* ACCENT_N, then any the theme adds */
     const option_t *opts;    /* Appearance rows after Theme, in order */
     unsigned char n_opts;
     unsigned undeclared;     /* SETTING_* bits of the theme options it does not declare */

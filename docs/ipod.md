@@ -839,7 +839,7 @@ calls it: `(path, section, key, out, default)`. It reads the file line by line
 (`strcasecmp` on the section and the key), copies the trimmed value to `out` and returns 1; a
 missing key copies the default and returns -1. The default must not be null (stock reads its
 first byte). The payload passes `"0"`, so a missing or unreadable entry, or any value that is not
-one valid digit, is Split, Icon and Minimal (a stored `THEME=4` or past reads as Minimal); a missing `MINIMAL_ACCENT` is Graphite (0), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` round on Minimal, square otherwise. A
+one valid number, is Split, Icon and Minimal (a stored `THEME=4` or past reads as Minimal); a missing `MINIMAL_ACCENT` is Graphite (0), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` round on Minimal, square otherwise. A
 card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Minimal card from before
 1.4.6 keeps its off-white look whatever `ACCENT` holds.
 
@@ -855,15 +855,16 @@ card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Mini
 | Ivory (7)        | `#EEEEEC` (Graphite's elsewhere)     | `#D8D8D8`        |
 | Green (8)        | `#778E4C`                            | `#778E4C`        |
 | Classic Blue (9) | `#447CDD` (Cobalt's)                 | `#447CDD`        |
+| Pink (10)        | `#E4229D`                            | `#E4229D`        |
 
 The selection colours (Minimal's card under that accent, and the tone Classic's gloss band is
 turned to) are Graphite `#424242`, Crimson `#E8123F`, Tidal `#13838D`, Champagne `#8C732C`, Cobalt
-`#2A6AD8`, Tangerine `#C45400` (the orange Q2), Plum `#903868` (the purple Q2) and Green `#647F34`
-(the green Q2). Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
+`#2A6AD8`, Tangerine `#C45400` (the orange Q2), Plum `#903868` (the purple Q2), Green `#647F34`
+(the green Q2) and Pink `#E00490`. Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
 and no shade of theirs reads as stock red to the mapper, so nothing is mapped twice. Ivory (7) is
-Minimal's only, and Graphite its default: Classic's cycle goes from Plum to Green, and a stored `CLASSIC_LIGHT_ACCENT` of 7
+Minimal's only, and Graphite its default: Classic's cycle goes from Plum to Green and Pink, and a stored `CLASSIC_LIGHT_ACCENT` of 7
 reads as Classic Blue. Green is row 8, after Ivory, so cards that saved 7 keep Ivory. Classic Blue
-(9) is Classic's own and its default: Cobalt's tones under its own gloss band.
+(9) is Classic's own and its default: Cobalt's tones under its own gloss band. Pink is row 10, after it: a new accent goes last, so saved values keep.
 
 Existing accent preference values and the red-tone mapping stay compatible; greys and artwork
 remain unchanged by the live accent mapper. See [internals.md](internals.md#accent) for the mapping.
@@ -885,7 +886,7 @@ Classic and Classic Modern share their sets, so a change between them applies at
 Corners is Minimal's and Modern's setting, round on Minimal and square on Modern until chosen; Classic's covers are always square. Every theme insets an album grid's cover inside the tile (`album_children`), so the selection card frames it; Classic's and Modern's card is in the accent's colour, Classic's square.
 
 Each theme keeps its own accent, and the Accent row follows Theme in each. Minimal's
-(`MINIMAL_ACCENT`) cycles Ivory, Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green;
+(`MINIMAL_ACCENT`) cycles Ivory, Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green, Pink;
 its default is Graphite, as its preset, and Rounded Corners is on until chosen off; Ivory draws Graphite's greys with its own fills (the progress bars, Spotify's, the
 PEQ curve and the visualizer) in `MINIMAL_FILL`, white on the dark track; a scrub's fill is pure
 white. Another accent colours the selection card, those fills and every mapped red, as in Classic,
@@ -893,7 +894,7 @@ and the card keeps the rows' own ink and stock's `#AAAAAA` metadata. Minimal's g
 codec badges stay grey, but `list_into`, the Bluetooth marks and `list_delete` stay white, as
 their grey copies were only for the off-white card; the edit pages' OK stays off-white in every
 theme. Classic's (`CLASSIC_LIGHT_ACCENT`) is Classic Blue, its own scheme and the default, then
-Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum and Green, each a gloss band turned to
+Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green and Pink, each a gloss band turned to
 the accent's colour; Ivory is Minimal's only. Modern's (`ACCENT`, 1.6.5's Classic's key) skips
 Ivory too, and choosing Modern starts it on Cobalt. Now Playing's bar has no thumb:
 stock draws its dragger (a box and knob, the stock theme's blue) unless `border_color` is clear

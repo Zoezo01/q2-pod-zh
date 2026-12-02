@@ -20,11 +20,11 @@ STOCK_RED, PAPER, INK = O['STOCK_RED'], O['LIGHT_PAPER'], O['LIGHT_INK']
 RET_OK, RET_REMOVE, RET_REPEAT = 0, 7, 8
 OFFSETS = (host.ROOT/'patch/offsets.inc').read_text()
 STRINGS = dict(re.findall(r'^#define (\w+) +"([^"]*)"', OFFSETS, re.M))
-ACCENTS = [[int(v, 16) for v in re.findall(r'0x[0-9a-f]+', row)] for row in re.findall(r'\{ (0x[^}]*)\}', OFFSETS)][:9]
+ACCENTS = [[int(v, 16) for v in re.findall(r'0x[0-9a-f]+', row)] for row in re.findall(r'\{ (0x[^}]*)\}', OFFSETS)][:11]
 GRAPHITE, CRIMSON, TIDAL, IVORY = 0, 1, 2, 7
 LIGHT, RED = 2, 3  # ACCENTS' columns: the light tone, the red tone
 MINIMAL, CLASSIC, MODERN = '0', '1', '2'
-CLASSIC_BLUE = 9  # Classic's own scheme, after the nine accents
+CLASSIC_BLUE = 9  # Classic's own row
 # bitmap_t's formats (u16 @0xe) and where each keeps r, g, b and a (docs/internals.md#accent)
 AT = {1: (0, 1, 2, 3), 2: (3, 2, 1, 0), 3: (2, 1, 0, 3), 4: (1, 2, 3, 0)}
 OPAQUE, PREMULTI = 1, O['BITMAP_PREMULTI']
