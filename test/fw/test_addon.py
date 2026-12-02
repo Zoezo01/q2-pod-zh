@@ -724,6 +724,15 @@ def test_the_secrets_app_is_one_on_the_card_and_the_card_is_read_for_it_only_whe
     assert scan(fw) == 0 and secrets(ident, name, 1) == 0
 
 
+def test_the_secrets_app_s_name_is_given_whole(fw):
+    """A name as long as a slot keeps fits scrobble.c's buffer, which is as large: none of it is cut."""
+    long = b'N' * (App.name.size - 1)
+    card(fw, vault=b'name=' + long + b'\nsecrets=1\nroot=1\n')
+    ident, name = C.create_string_buffer(32), C.create_string_buffer(32)
+    assert fw.fn('addon_secrets', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(ident, name, 1) == 1
+    assert (ident.value, name.value) == (b'vault', long)
+
+
 def test_a_streaming_row_s_slot_stops_at_its_ends_and_a_slot_s_id_is_a_shown_app_s(fw):
     """addon_slot is a Streaming row's slot, by the rows' order, and none past either end; addon_slot_id a slot's
     app while it is on the card with a row, wherever the row is: not a hidden app's, nor one whose binary is gone."""
