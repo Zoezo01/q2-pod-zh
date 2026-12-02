@@ -787,6 +787,17 @@ def test_with_no_page_open_an_end_writes_nothing_of_it(fw):
     assert page.config.written == [('XFADESEC', 6)]
 
 
+@pytest.mark.parametrize('mode', [1, 2, 3], ids=['wheel sensitivity', 'resume songs', 'night shift'])
+def test_with_no_page_open_an_end_writes_nothing_of_any_page(fw, mode):
+    """xfade_save saves a page's choice at its close, or at an end with it open: once it has closed, an end writes
+    nothing more, whichever page it was."""
+    page = opened(fw, mode, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 3000})
+    page.fire('page', DESTROY)
+    written = list(page.config.written)
+    fw.fn('ringnav_clean_end', None)()
+    assert page.config.written == written
+
+
 def test_the_slider_moves_only_to_a_new_value_and_its_own_move_is_no_release(fw):
     page = Page(fw, {'XFADE': 1, 'XFADESEC': 5})
     page.shows = 5
@@ -859,6 +870,14 @@ def test_night_shifts_wheel_warms_a_step_a_tick_and_turns_it_on(fw):
     one = kelvin()
     assert one < 3000 and fw.fn('night_on', C.c_int)() == 1 and str(one) in page.label()
     assert page.key(NEXT) == 1 and 3000 - kelvin() == 2 * (3000 - one) and str(kelvin()) in page.label()
+
+
+@pytest.mark.parametrize('kelvin, tick', [(2000, NEXT), (5000, PREV)], ids=['warmest', 'coolest'])
+def test_a_wheel_tick_past_night_shift_s_end_still_turns_it_on(fw, kelvin, tick):
+    """A move turns Night Shift on (crossfade.c take): one that can't go past its end too, its temperature kept."""
+    page = opened(fw, 3, {'NIGHTSHIFT': 0, 'NIGHTK': kelvin})
+    assert page.key(tick) == 1
+    assert fw.fn('night_on', C.c_int)() == 1 and fw.fn('night_kelvin', C.c_int)() == kelvin
 
 
 # The slider in each guise: its range, its step and the value it is put at, stock's setters' doubles (Fw.doubles).
@@ -1044,6 +1063,21 @@ def test_a_press_after_an_overdue_first_switches_at_once(fw):
     page.key(CENTER)
     centre.now += O['DOUBLE_CLICK_MS']
     assert page.key(CENTER) == 0 and xf(fw).on == 1
+
+
+def test_a_single_centre_press_leaves_the_screen_on_and_a_later_one_waits_for_its_double_again(fw):
+    """Centre toggles, and only a double press turns the screen off: a single press, once it has switched, leaves no
+    press pending, so a press seconds later waits for its own double again before it switches back."""
+    page = opened(fw, 0, {'XFADE': 0, 'XFADESEC': 5})
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    centre = Centre(fw)
+    assert page.key(CENTER) == 1 and not fw.calls('on_wm_keyup_fun')  # no screen off for a single press
+    centre.fire()
+    assert xf(fw).on == 1
+    centre.now += 10 * O['DOUBLE_CLICK_MS']
+    assert page.key(CENTER) == 1 and xf(fw).on == 1 and len(centre.timers) == 1 and not fw.calls('timer_remove')
+    centre.fire()
+    assert xf(fw).on == 0 and not fw.calls('on_wm_keyup_fun')
 
 
 # Swap L/R's row.
