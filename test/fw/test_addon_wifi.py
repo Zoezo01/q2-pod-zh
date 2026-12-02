@@ -384,6 +384,94 @@ def test_bluetooth_leaves_wifi_and_plain_apps_alone_and_wifi_leaves_bt_apps(fw):
     assert fw.fn('addon_running', C.c_int)() == 0  # neither holds Smart Wi-Fi's radio
 
 
+def poll_one(fw, a):
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
+
+
+def retry(fw, a):
+    """Retry (app_stop's restart): the app asked to end, and started again once its loop has gone."""
+    fw.fn('addon__app_stop', None, C.POINTER(App), C.c_int)(C.pointer(a), 1)
+
+
+def test_a_hidden_wifi_app_is_not_started_by_the_link(fw):
+    """A hidden app is started only by Bluetooth (addon_follow_start): the link leaves a hidden wifi=1 app off."""
+    world = card(fw, vpn=b'name=Tunnel\nwifi=1\nhidden=1\n')
+    link = Link(fw, world)
+    link.poll(1)
+    link.poll(1, 500)
+    assert link.starts() == 0 and world.of('system') == []
+
+
+def test_an_app_that_says_wifi_and_bt_is_bluetooth_s_alone(fw):
+    """bt wins (follows): Bluetooth starts an app that says both, and the link's long drop doesn't stop it."""
+    world = card(fw, both=b'name=Both\nwifi=1\nbt=1\n')
+    bt = Bt(fw, world)
+    bt.poll(1)
+    starts = lambda: world.of('system').count((b'/bin/sh /mnt/mmc/.both/run',))
+    assert starts() == 1
+    world.files[b'/tmp/q2-both'] = b'1234'
+    bt.up = 1
+    bt.poll_fn()  # the link up, so its long drop below stops the link's own apps
+    bt.poll(1, 100)
+    bt.poll(1, DOWN_MS)  # the link gone long enough to stop the link's apps
+    assert starts() == 1 and bt.stops() == 0
+
+
+def test_an_app_waiting_on_retry_is_started_by_its_own_poll_alone(fw):
+    """A Retry-pending app is its own poll_one's to start once its old loop has gone, not the link's as well."""
+    world, link = vpn_app(fw)
+    link.poll(1)
+    running(world, link)
+    retry(fw, vpn(fw))
+    del world.files[b'/tmp/q2-vpn']  # the old loop gone
+    link.poll(1, 500)
+    world.ms += 500
+    poll_one(fw, vpn(fw))
+    link.poll(1, 500)
+    assert link.starts() == 2
+
+
+def test_a_long_drop_also_stops_an_app_waiting_on_retry(fw):
+    """An app about to start again (Retry, its old loop still there) is stopped by a long drop as a running one is: once
+    its loop goes it is not started again."""
+    world, link = vpn_app(fw)
+    link.poll(1)
+    running(world, link)
+    retry(fw, vpn(fw))
+    link.poll(0, 100)
+    link.poll(0, DOWN_MS)
+    del world.files[b'/tmp/q2-vpn']
+    world.ms += 500
+    poll_one(fw, vpn(fw))
+    assert (link.starts(), link.stops()) == (1, 2)  # two stops: Retry's own, then the long drop's
+
+
+def test_a_long_drop_sends_nothing_to_an_app_that_ended_itself(fw):
+    """Only a running app, or one about to start again, is stopped: one that ended by itself gets no command."""
+    world, link = vpn_app(fw)
+    link.poll(1)
+    world.ms += 20000  # its start window over, no pid file: it ended
+    poll_one(fw, vpn(fw))
+    link.poll(0, 100)
+    link.poll(0, DOWN_MS)
+    assert world.of('system') == [RUN]
+
+
+def test_a_wifi_link_keeps_the_user_s_stop_of_a_bluetooth_app(fw):
+    """A link forgets the user's stops of the link's apps only (addon_follow_release): a Bluetooth app's stays."""
+    world, bt = pad_app(fw)
+    bt.poll(1)
+    world.files[b'/tmp/q2-pad'] = b'1234'
+    fw.fn('addon_stop', None)()  # Stop Streaming Services
+    del world.files[b'/tmp/q2-pad']
+    bt.poll(1, 500)
+    bt.poll(1, 500)
+    bt.up = 1
+    bt.poll_fn()  # Bt's poll keeps the link down: up for this pass only, a new link
+    bt.poll(1, 500)
+    assert bt.starts() == 1
+
+
 def test_no_bt_apps_does_nothing(fw):
     world = card(fw, foo=b'name=Foo\n')
     bt = Bt(fw, world)
