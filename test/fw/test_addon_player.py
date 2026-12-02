@@ -721,6 +721,22 @@ def test_load_plays_the_list_from_its_index(fw, player):
     assert player.ask(b'y\nload 4\n') == b'y error 1: No such song in the queue\n'
 
 
+def test_the_longest_path_the_queue_file_tells_loads_back(fw, player):
+    """What /tmp/q2-player.queue names, an app can list back: the longest path it tells whole, FIELD_MAX's 1,023
+    bytes, is a list line load takes."""
+    folder = b'/mnt/mmc/Music/' + 'あ'.encode() * 111 + b'/' + 'い'.encode() * 111
+    long = folder + b'/01' + 'う'.encode() * 111 + b'.flac'
+    player.songs[long] = player.records.song(long, title=b'Long', genre=b'')
+    player.deques.free(player.queue)
+    player.deques.push(player.queue, player.songs[long])
+    player.poll()
+    told = player.tmp.files[QUEUE].split(b'\n')[1].split(b'\t')[0]
+    assert told == long  # whole
+    player.tmp.files[LIST] = told + b'\n'
+    assert player.ask(b'x\nload 0\n') == b'x ok\n'
+    assert player.started == [([long], 0, 0xf001, 2)]
+
+
 def test_a_list_line_with_no_song_from_it_on_is_no_song(fw, player):
     player.tmp.files[LIST] = A + b'\n/mnt/mmc/missing.flac\n'
     assert player.ask(b'x\nload 1\n') == b'x error 1: No such song in the queue\n' and not player.started
