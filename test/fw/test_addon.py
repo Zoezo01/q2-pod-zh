@@ -755,6 +755,16 @@ def test_scan_finds_apps_by_name(fw):
     assert names(fw, 'addon_id') == [None, b'two', b'three', b'one', None]
 
 
+def test_rows_and_takeovers_are_by_name_whatever_order_the_card_lists_the_folders_in(fw):
+    """Apps are kept by name, as the rows are, and so are Boot To's takeover apps: the card's listing order (readdir's,
+    here neither sorted nor reversed) is no part of it."""
+    card(fw, beta=b'name=Beta\ntakeover=1\n', alpha=b'name=Alpha\ntakeover=1\n', delta=b'name=Delta\ntakeover=1\n',
+         charlie=b'name=Charlie\ntakeover=1\n')
+    assert scan(fw) == 4 and names(fw, 'addon_name')[1:-1] == [b'Alpha', b'Beta', b'Charlie', b'Delta']
+    name = fw.fn('addon_takeover_name', C.c_char_p, C.c_int)
+    assert fw.fn('addon_takeovers', C.c_int)() == 4 and [name(k) for k in range(4)] == [b'Alpha', b'Beta', b'Charlie', b'Delta']
+
+
 def test_a_manifests_keys_and_defaults(fw):
     card(fw, one=b'name=N\nsearch=Find it\nqr=1\ngame=1\naudio=1\n', two=b'other=1\n', three=b'game=1\naudio=2\n',
          four=b'game=1\naudio=3\n')
