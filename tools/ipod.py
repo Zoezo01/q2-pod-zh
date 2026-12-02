@@ -315,6 +315,12 @@ HOME_PAGE = 'home_page.bin'
 LIBRARY = {'name': 'label_library', 'text': 'Library', 'tr_text': 'Library'}
 
 
+def home_text(row, text):
+    """A literal label's text. Not the Shortcut's tr_text: coverflow_home_layout writes its text, translated, and a
+    language change (the first-boot guide's) would put the tr_text back over it."""
+    return {'text': text} if row == 'rockbox' else {'text': text, 'tr_text': text}
+
+
 def home_card(menu, at, row, text):
     card = copy.deepcopy(menu[3][1])
     card[2]['name'] = 'btn_' + row
@@ -323,7 +329,7 @@ def home_card(menu, at, row, text):
             'Unexpected Local Music card')
     image[2]['name'] = 'img_' + HOME_OURS.get(row, row)
     label[2]['name'] = 'label_' + HOME_OURS.get(row, row)
-    label[2]['text'] = label[2]['tr_text'] = text
+    label[2].update(home_text(row, text))
     for key, value in image[2].items():  # assets/icons/menu_<row>*.png, added to the rootfs by build.py
         if key.endswith(':bg_image'): image[2][key] = value.replace('menu_music', 'menu_' + row)
     menu[3].insert(at, card)
@@ -364,7 +370,7 @@ def home_list(name, rows, g, extra=None, view_name=None):
         # Long translations ellipsize and scroll inside the shared text margins.
         label = {'name': 'label_' + HOME_OURS.get(row, row), 'style': 's_scrlabel_white20l', 'only_focus': 'true', 'ellipses': 'true'}
         if row in HOME_LITERAL:
-            label['text'] = label['tr_text'] = HOME_LITERAL[row]
+            label.update(home_text(row, HOME_LITERAL[row]))
         label.update(HOME_RENAMED.get(row, {}))
         views.append(['view', [0, i * g.home_row, HOME_LIST_W, g.home_row], {'name': 'btn_' + row}, [
             ['hscroll_label', [HOME_TEXT_X, 0, HOME_LIST_W - HOME_TEXT_X - HOME_LABEL_END, g.home_row], label, []],
