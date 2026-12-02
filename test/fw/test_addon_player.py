@@ -5,6 +5,7 @@ import ctypes as C
 
 import pytest
 
+import faults
 import host
 from conftest import O, Files, Game, Rows, favdir_card, st  # noqa: F401  st: navigation.c's state by field
 from test_addon import ap, card, scan
@@ -771,6 +772,31 @@ def test_every_list_made_for_a_request_is_destroyed(fw, player, cmd, songs):
     lists = len(player.deques.lists)
     player.ask(b'x\n' + cmd + b'\n')
     assert len(player.deques.lists) == lists
+
+
+class TestNoRoom:
+    """A list with no room for its text, and what a list's read leaves held: the firmware's calloc, realloc, strdup and
+    free through faults.py's shim, failing the call the firmware makes today. list_songs reads the list into a buffer
+    it frees; without one it has no lines."""
+    @pytest.fixture(scope='class')
+    @classmethod
+    def library(cls, library, tmp_path_factory):
+        return faults.wrapped(library, tmp_path_factory.mktemp('faults'))
+
+    def test_a_list_with_no_room_for_its_text_is_answered_as_an_empty_one(self, fw, player):
+        player.tmp.files[LIST] = b''
+        empty = player.ask(b'w\nload 0\n')  # what a list with nothing in it answers
+        player.tmp.files[LIST] = A + b'\n'
+        failed = faults.failed(fw)
+        faults.arm(fw, calloc_from=1 << 19)  # the list's own buffer (LIST_MAX, 1 MiB) and no other a request asks for
+        assert player.ask(b'x\nload 0\n') == b'x' + empty[1:] and not player.started and faults.failed(fw) == failed + 1
+        faults.arm(fw)
+        assert player.ask(b'y\nload 0\n') == b'y ok\n' and player.started
+
+    def test_a_list_s_read_leaves_nothing_held(self, fw, player):
+        player.tmp.files[LIST] = A + b'\n' + B + b'\n'
+        held = faults.held(fw)
+        assert player.ask(b'x\nload 0\n') == b'x ok\n' and faults.held(fw) == held
 
 
 def test_load_asks_for_an_output_first_and_starts_nothing(fw, player):
