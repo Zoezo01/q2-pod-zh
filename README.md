@@ -220,6 +220,11 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
     <td><a href="https://github.com/DiamondBond/q2-groovebox/raw/main/docs/guide/Groovebox-Mini-Guide.pdf">Guide</a></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-ambient">Ambient</a></b></td>
+    <td>Makes its own ever-changing ambient music over scenic wallpapers, with sound controls to turn, your own samples and a sleep timer, in <b>Library → Apps → Ambient</b>.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-videos">Videos</a></b></td>
     <td>Plays the videos in the card's <code>Videos</code> folder, in <b>Library → Apps → Videos</b>: folders with thumbnails, Continue Watching, subtitles, sound tracks and chapters.</td>
     <td></td>
