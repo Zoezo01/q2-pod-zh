@@ -604,6 +604,15 @@ def test_each_row_opens_the_page_under_its_own_name(fw, mode, maker, values, row
     assert (page.widgets['img_bootswitch'] in page.hidden) == (switch is None) and switch in (None, page.switch())
 
 
+def test_under_classic_the_page_shows_its_value_where_boot_volume_s_number_is_hidden(fw):
+    """Classic's slider pages hide stock's number on all but Balance (slider_open's hide list): the page shows it
+    again for its own value."""
+    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5})
+    page.hidden.add(page.widgets['label_vol'])  # as slider_open leaves it under Classic
+    assert page.open(0) == 0
+    assert page.widgets['label_vol'] not in page.hidden and page.label() == '5 s'
+
+
 @pytest.mark.parametrize('how', ['name', *Page.NAMES])
 def test_a_page_that_is_not_boot_volume_is_closed(fw, how):
     page = Page(fw, {}, name=b'other_page' if how == 'name' else b'bootvol_page', missing=() if how == 'name' else (how,))
