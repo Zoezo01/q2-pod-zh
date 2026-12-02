@@ -244,7 +244,7 @@ def dotdot(fw, s):
 @pytest.mark.parametrize('path,yes', [
     (b'..', 1), (b'../a', 1), (b'/mnt/mmc/../x', 1), (b'/mnt/mmc/a/..', 1), (b'a/../b', 1), (b'/..', 1), (b'../..', 1),
     (b'', 0), (b'.', 0), (b'/', 0), (b'a..', 0), (b'..a', 0), (b'/a/..b/c', 0), (b'/a/b../c', 0), (b'Hello... (Live).flac', 0),
-    (b'...', 0), (b'/a/.../b', 0), (b'.../', 0), (b'a. .b', 0), (b'a/./b', 0),
+    (b'...', 0), (b'/a/.../b', 0), (b'.../', 0), (b'a. .b', 0), (b'a/./b', 0), (b'x.', 0), (b'/a/b./c', 0),
 ])
 def test_a_dotdot_segment(fw, path, yes):
     assert dotdot(fw, path) == yes
@@ -1312,6 +1312,21 @@ def m3u(fw, raw, world=None, entries=0):
 
 def test_the_first_song_not_there_is_waited_for(fw):
     assert m3u(fw, b'#EXTM3U\n' + SONG + b'\n/mnt/mmc/Music/2.flac\n') == (0, SONG, 0)
+
+
+def test_a_playlist_s_songs_go_in_a_list_made_as_stock_s_song_lists_are(fw):
+    """m3u_songs makes its list as stock's own song lists are made (coverflow.c's _create_deque calls): libcstl's
+    stSongInfo type, initialised (deque_init) before anything is pushed."""
+    deques, made, handles, inited = Deques(fw), [], [], []
+
+    def create(name, *_):
+        made.append(C.string_at(name))
+        handles.append(deques.new())
+        return handles[-1]
+    fw.mock('fw__create_deque', create)
+    fw.mock('fw_deque_init', lambda q, *_: inited.append(q & 0xffffffff) or 0)
+    m3u(fw, SONG + b'\n')
+    assert made == [b'stSongInfo'] and inited == handles
 
 
 @pytest.mark.parametrize('raw,entry', [
@@ -7834,6 +7849,17 @@ def test_a_stop_between_songs_isnt_told_and_a_real_stop_is_told_once(fw, mcl):
     assert len(n.writes()) == writes
     n.step(status=PLAYING, sec=0)  # played again
     assert n.now() == b'4\t1\tplaying\t0\t200\n'
+
+
+def test_another_player_taking_the_sound_marks_the_now_file_stopped_at_once(fw, mcl):
+    """Marked stopped at once, not after NOW_STOP_MS, when another queue or player takes over: here the radio."""
+    n = Now(fw, mcl)
+    n.start()
+    n.step(sec=10)
+    assert n.now() == b'4\t0\tplaying\t10\t200\n'
+    fw.var('radio__rd', Rd).active = 1
+    n.step()
+    assert n.now() == b'4\t0\tstopped\t10\t200\n'
 
 
 # A load or a seek: the player has no place yet (-1); and a state outside 1-3, which stock never sets, must not index `names[]`.
