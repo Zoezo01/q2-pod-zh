@@ -3600,6 +3600,21 @@ def test_a_tabs_badge_counts_its_own_updates(fw):
     assert (s.props[(88, '_b0')], s.props[(88, '_b1')]) == (1, 1)  # the count is the rows'
 
 
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
+def test_the_tabs_strip_is_a_view_across_the_page_s_top(fw, theme):
+    """store_tabs makes the strip a view on the page at its top left, as wide as the screen, as its paper is painted
+    (375 px); its height is past the six words a stub's mock sees."""
+    Config(fw, THEME=theme)
+    made = []
+    fw.mock('widget_factory_create_widget', lambda f, kind, parent, x, y, w, *_: made.append(
+        (C.string_at(kind), parent, C.c_int(x).value, C.c_int(y).value, C.c_int(w).value)) or 88)
+    view, list_ = block(fw, size=0x200), block(fw, size=0x200)
+    C.c_void_p.from_address(view + O['W_PARENT']).value = list_  # Classic moves the list down under it
+    names = (C.c_char_p * 2)(b'Apps', b'Games')
+    assert fw.fn('store_tabs', C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p)(77, view, names, None) == 88
+    assert made == [(b'view', 77, 0, 0, 375)]
+
+
 def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\nme/q2-qux Qux\n[Games]\nyou/q2-bar Bar\n',
                      b'/mnt/mmc/.q2/apps/foo.tag': b'1.0', b'/mnt/mmc/.q2/apps/bar.tag': b'1.0'})
@@ -3705,6 +3720,10 @@ def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
     ops, texts = painted(row)
     assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
+    muted = words(ops)[0][1]
+    fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALLED)
+    ops, texts = painted(row)
+    assert texts == ['INSTALLED'] and words(ops)[0][1] == muted  # INSTALL's muted ink: not Update's white or accent
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, -1)
     assert painted(row)[0] == []  # busy: the second line says it
     fw.var('app_store__tabs_page', C.c_void_p).value = 0
@@ -3761,7 +3780,7 @@ def discs(s, counts):
     return [(right - (22 if n > 9 else 16), y + 7, 22 if n > 9 else 16, 16) if n else None for n, right in zip(counts, (177, 350))]
 
 
-@pytest.mark.parametrize('counts', [(12, 1), (0, 0)])
+@pytest.mark.parametrize('counts', [(12, 1), (10, 1), (0, 0)])  # 10: the first count of two digits
 @pytest.mark.parametrize('tab', (0, 1))
 @pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
 def test_the_strip_s_switch_is_drawn_whole(fw, theme, tab, counts):
@@ -3807,7 +3826,7 @@ def test_light_mode_turns_the_strip_s_paper_and_keeps_the_open_half_s_colours(fw
 
 
 @pytest.mark.parametrize('tab, counts, said', [(0, (0, 0), None), (1, (0, 0), None), (0, (1, 0), '1 UPDATE'), (1, (0, 2), '2 UPDATES'),
-                                               (0, (12, 1), '13 UPDATES')])
+                                               (0, (12, 1), '13 UPDATES'), (0, (1, 1), '2 UPDATES'), (1, (2, 1), '3 UPDATES')])
 def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counted(fw, tab, counts, said):
     """Minimal's look, pinned: the paper; the names from 36 and 120 px (text_at's box starts a px before and ends one
     after), the open one white behind a 5 px dot 14 px before it, the other grey; both tabs' updates as one muted
