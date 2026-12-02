@@ -1284,6 +1284,7 @@ def newer(fw, entries, last=b''):
     ([b'01.flac'], b'', 1), ([], b'', 0), ([b'.', b'..', b'.hidden'], b'', 0), ([b'a.part', b'b.tmp', b'c.PART', b'd.Tmp'], b'', 0),
     ([b'a.tmp.flac'], b'', 1), ([b'noext'], b'', 1),
     ([b'01.flac', b'02.flac'], b'02.flac', 0), ([b'01.flac', b'03.flac'], b'02.flac', 1), ([b'03.tmp'], b'02.flac', 0),
+    ([b'01.flac', b'.hidden'], b'', 1), ([b'03.flac', b'01.flac'], b'02.flac', 1), ([b'01.flac', b'02.flac.part'], b'', 1),  # whatever follows it
 ])
 def test_a_song_after_the_last_one(fw, entries, last, yes):
     assert newer(fw, entries, last) == yes
@@ -1628,6 +1629,40 @@ def test_a_play_file_one_byte_short_of_its_read_is_whole_and_plays(fw, mcl, song
     assert s.loads == [(LIBRARY, 1)] and s.queued() == [SESSION + b'/01.flac']
 
 
+def test_a_play_file_filling_its_read_is_refused(fw, mcl, songs):
+    """A .play as long as its read (PLAY_READ) may go on past it: refused, as a longer one is."""
+    s = Stream(fw, mcl, songs)
+    s.land(SESSION + b'/01.flac')
+    raw = b'1' * (PLAY_READ - 2 - len(SESSION)) + b' ' + SESSION + b'\n'
+    assert len(raw) == PLAY_READ
+    s.play(raw)
+    s.step()
+    s.step()
+    assert s.loads == []
+
+
+def test_a_folder_named_by_159_bytes_plays(fw, mcl, songs):
+    """The session's folder holds 159 bytes and its NUL: a folder named that long plays."""
+    s = Stream(fw, mcl, songs)
+    folder = b'/mnt/mmc/.foo/' + b'd' * 145
+    assert len(folder) == 159
+    s.land(folder + b'/01.flac')
+    s.play(b'1 ' + folder + b'\n')
+    s.step()
+    s.step()
+    assert s.loads == [(LIBRARY, 1)]
+
+
+def test_a_play_file_naming_a_file_lists_and_plays_nothing(fw, mcl, songs):
+    """A session is a folder or a playlist: a .play naming another file opens no folder, reads none, plays nothing."""
+    s = Stream(fw, mcl, songs)
+    s.world.files[b'/mnt/mmc/.foo/s1.flac'] = b''
+    s.play(b'1 /mnt/mmc/.foo/s1.flac\n')
+    s.step()
+    s.step()
+    assert s.loads == [] and not fw.calls('toolsLoadDirectory') and all(a[0] for _, a in fw.calls('fw_readdir'))
+
+
 def test_a_session_is_left_once_something_else_plays(fw, mcl, songs):
     s = started(fw, mcl, songs)
     first = s.queued()[0]
@@ -1647,7 +1682,8 @@ def test_a_library_scan_puts_the_first_song_off_until_its_window_closes(fw, mcl,
     s.windows.add(b'updatemusic_dialog')  # a scan, whose thread fills the deque a folder's listing does
     s.step()
     s.step()
-    assert s.loads == [] and not fw.calls('toolsLoadDirectory')
+    assert s.loads == [] and not fw.calls('toolsLoadDirectory') and not fw.calls('timer_add')
+    assert not [a for _, a in fw.calls('fw_opendir') if C.string_at(a[0]) == SESSION]  # not even looked at
     s.windows.clear()
     s.step()
     assert len(s.loads) == 1
@@ -1665,6 +1701,26 @@ def test_a_scan_starting_before_the_first_song_plays_puts_it_off(fw, mcl, songs,
     s.step()
     assert s.loads == []
     s.windows.clear()
+    s.step()
+    assert len(s.loads) == 1
+
+
+def test_a_scan_s_thread_running_with_no_window_up_puts_the_first_song_off_too(fw, mcl, songs):
+    """scanning() is stock's scan thread as well as its windows: a scan with no window up yet puts the session off."""
+    s = Stream(fw, mcl, songs)
+    s.land(SESSION + b'/01.flac')
+    s.play(b'1 ' + SESSION + b'\n')
+    claim(O['SCAN_THREAD'])
+    claim(O['SCAN_DONE'])
+    saved = C.string_at(O['SCAN_THREAD'], 4), C.string_at(O['SCAN_DONE'], 4)
+    C.c_int.from_address(O['SCAN_THREAD']).value, C.c_int.from_address(O['SCAN_DONE']).value = 1, 0
+    try:
+        s.step()
+        s.step()
+        assert s.loads == [] and not fw.calls('toolsLoadDirectory')
+    finally:
+        C.memmove(O['SCAN_THREAD'], saved[0], 4)
+        C.memmove(O['SCAN_DONE'], saved[1], 4)
     s.step()
     assert len(s.loads) == 1
 
@@ -1706,6 +1762,23 @@ def test_every_list_a_session_makes_is_destroyed(fw, mcl, songs, kind):
     s.step()
     s.step()
     assert s.queued() == [first, second] and len(s.deques.lists) == lists
+
+
+def test_every_folder_a_session_lists_is_closed(fw, mcl, songs):
+    s = started(fw, mcl, songs)
+    s.land(SESSION + b'/02 - Two [2].flac')
+    s.step()
+    assert len(fw.calls('fw_closedir')) == len(s.world.lists) > 0
+
+
+def test_a_session_waiting_on_an_empty_folder_lists_and_arms_nothing(fw, mcl, songs):
+    """With nothing new in its folder a waiting session sets no timer and lists nothing: it looks again next pass."""
+    s = Stream(fw, mcl, songs)
+    s.world.dirs[SESSION] = []
+    s.play(b'1 ' + SESSION + b'\n')
+    for _ in range(3):
+        s.step()
+    assert not fw.calls('toolsLoadDirectory') and s.timers == {} and not fw.calls('timer_add')
 
 
 def test_another_apps_play_file_left_in_tmp_never_takes_the_queue_back(fw, mcl, songs):
@@ -1757,6 +1830,47 @@ def test_a_play_file_an_app_leaves_when_it_stops_keeps_its_queue_followed(fw, mc
     mcl.pos = 1
     s.step()
     assert s.playing() == SESSION + b'/02.flac\n'
+
+
+def test_a_play_file_gone_and_written_again_is_the_same_session(fw, mcl, songs):
+    """A session is its .play's text: the file removed and written back the same starts nothing again, and the
+    session's songs go on landing in its queue."""
+    s = started(fw, mcl, songs)
+    first = SESSION + b'/01 - One [1].flac'
+    del s.world.files[b'/tmp/q2-foo.play']
+    s.step()
+    s.play(b'1 ' + SESSION + b'\n')
+    s.step()
+    s.step()
+    assert len(s.loads) == 1 and s.queued() == [first]
+    s.land(SESSION + b'/02.flac')
+    s.step()
+    assert s.queued() == [first, SESSION + b'/02.flac'] and len(s.loads) == 1
+
+
+def test_a_new_seq_for_the_same_folder_starts_again_and_tells_its_song(fw, mcl, songs):
+    """A new seq is a new session, its .playing told again from nothing, though the folder and song are the same."""
+    s = started(fw, mcl, songs)
+    first = SESSION + b'/01 - One [1].flac'
+    s.step()
+    assert s.playing() == first + b'\n'
+    del s.world.files[b'/tmp/q2-foo.playing']  # the app took it
+    s.play(b'2 ' + SESSION + b'\n')
+    s.step()
+    s.step()
+    assert len(s.loads) == 2 and s.playing() == first + b'\n'
+
+
+def test_a_folder_session_s_first_song_plays_after_a_load_of_the_user_s(fw, mcl, songs):
+    """Only a playlist session ends at a queue the user plays before its first song: a folder session's plays."""
+    s = Stream(fw, mcl, songs)
+    s.world.dirs[SESSION] = []
+    s.play(b'1 ' + SESSION + b'\n')
+    s.step()
+    s.loaded.value += 1  # the user played an album meanwhile
+    s.land(SESSION + b'/01.flac')
+    s.step()
+    assert s.loads == [(LIBRARY, 1)]
 
 
 def playlist(fw, mcl, songs, *entries):
@@ -1816,6 +1930,38 @@ def test_a_second_playlist_session_starts_at_its_own_first_entry(fw, mcl, songs)
     s.step()
     assert s.queued() == [C3, A]  # none of the first one's count of entries passed over
     assert s.playing() == C3 + b'\n'
+
+
+def test_a_playing_playlist_waiting_for_its_next_song_is_not_read_again(fw, mcl, songs):
+    """m3u_ready: a playlist already played from is read again only for a batch, a rewrite or the song it waits for."""
+    s = playlist(fw, mcl, songs, A, B, C3)
+    s.land(A, B)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    s.step()
+    assert s.queued() == [A, B]
+    opened = list(s.world.names.values()).count(PLAYLIST)
+    for _ in range(3):
+        s.step()
+    assert list(s.world.names.values()).count(PLAYLIST) == opened
+
+
+def test_a_session_whose_queue_lost_its_first_song_is_left(fw, mcl, songs):
+    """A playlist session follows the queue it made while that queue's first song is its own: with it removed in
+    place (no load), the session is left and adds nothing more."""
+    s = playlist(fw, mcl, songs, A, B, C3)
+    s.land(A, B)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    s.step()
+    mcl.pos = 1
+    s.step()
+    s.deques[s.queue][:] = [songs(B)]  # A removed in place: no load
+    mcl.pos = 0
+    s.step()
+    s.land(C3)
+    s.step()
+    assert s.queued() == [B]
 
 
 @pytest.mark.parametrize('size, plays', [(511, 1), (512, 0)])
