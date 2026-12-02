@@ -759,6 +759,24 @@ def test_install_refuses_a_non_tar(tmp_path, monkeypatch):
         q.install(tmp_path/'x')
 
 
+@pytest.mark.parametrize('wait', [True, False])
+def test_flash(runner, monkeypatch, wait):
+    steps: list[tuple[str, object]] = []
+    monkeypatch.setattr(q, 'install', lambda tar: steps.append(('install', tar)))
+    monkeypatch.setattr(q, 'reboot', lambda w: steps.append(('reboot', w)))
+    calls = runner((b'', 0))
+    q.flash('u.tar', wait)
+    assert steps == [('install', 'u.tar'), ('reboot', wait)] and calls == [(q.FLASH_SCRIPT, 180)]
+
+
+def test_flash_refused_does_not_reboot(runner, monkeypatch):
+    monkeypatch.setattr(q, 'install', lambda tar: None)
+    monkeypatch.setattr(q, 'reboot', lambda w: pytest.fail('rebooted'))
+    runner((b'charge the battery first\n', 1))
+    with pytest.raises(ValueError, match=r'^not flashed: charge the battery first$'):
+        q.flash('u.tar', True)
+
+
 @pytest.fixture
 def probes(monkeypatch):
     """create_connection for find(): `answers` maps a host to its reply; anything else refuses."""
@@ -1150,7 +1168,7 @@ class Main:
     """main()'s world: every action it can take, recorded."""
     def __init__(self, monkeypatch):
         self.calls = []
-        for name, reply in (('screenshot', None), ('input_action', None), ('pull', None), ('install', None),
+        for name, reply in (('screenshot', None), ('input_action', None), ('pull', None), ('install', None), ('flash', None),
                             ('reboot', None), ('profile', None), ('push', 'md5'), ('wake', True),
                             ('state', {'a': 1, 'b': None}), ('find', ['1.1.1.1', '2.2.2.2']),
                             ('devices', [{'event': 1, 'name': 'n', 'handlers': 'h', 'KEY': 0b101, 'ABS': 0b10}])):
@@ -1208,6 +1226,8 @@ def test_main_sh_empty(world):
     (['pull', 'a', 'b'], ('pull', ('a', 'b'), {})),
     (['reboot'], ('reboot', (False,), {})),
     (['reboot', '--wait'], ('reboot', (True,), {})),
+    (['flash', 'u.tar'], ('flash', ('u.tar', False), {})),
+    (['flash', '--wait', 'u.tar'], ('flash', ('u.tar', True), {})),
     (['log', '--clear'], ('shell', (': >/tmp/q2-demo.log',), {})),
 ])
 def test_main_dispatch(world, argv, expected, capsys):
@@ -1217,7 +1237,7 @@ def test_main_dispatch(world, argv, expected, capsys):
 
 @pytest.mark.parametrize('argv', [
     ['shot'], ['shot', '--fast', 'a.png'], ['shot', 'a', 'b', 'c'], ['state', 'x'], ['wake', 'x'], ['devices', 'x'],
-    ['push', 'a'], ['pull', 'a'], ['install'], ['install', 'a', 'b'], ['log', 'a', 'b'], ['log', 'x'], ['log', '-f', '--clear'],
+    ['push', 'a'], ['pull', 'a'], ['install'], ['install', 'a', 'b'], ['flash'], ['flash', 'a', 'b'], ['flash', '--now', 'a'], ['log', 'a', 'b'], ['log', 'x'], ['log', '-f', '--clear'],
     ['log', '5', '-f'], ['find', 'x'], ['reboot', '--now'], ['prof'], ['prof', 'x'], ['prof', '1.2.3'], ['prof', '5', '--bogus'],
     ['events'], ['events', '1', '2', '3'], ['events', 'x'], ['events', '1', 'x'], ['nothing'], ['sh'],
     ['sh', '--timeout', '5'], ['sh', 'a', 'b'],

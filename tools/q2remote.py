@@ -341,6 +341,31 @@ def install(tar):
         raise ValueError("update.tar reads back differently from the card; check the card")
 
 
+# stock's TF card update by hand (update_firmware, 0x5028e0, then its dialog's timer, 0x499594): the card's update.tar
+# unpacked and checked against its firmware_v20.info, then the flag that boots the recovery system, which flashes
+# recovery-update/. Stock's battery gate asks for this much or a cable; here a cable is not enough.
+FLASH_BATTERY, GAUGE = 16, "/sys/devices/i2c-0/0-0062/cw2015_capacity"
+FLASH_SCRIPT = f"""\
+die() {{ rm -rf {CARD}/recovery-update {CARD}/firmware_v20.info; echo "$1"; exit 1; }}
+cd {CARD} && rm -rf recovery-update firmware_v20.info && tar xf update.tar && sync || die 'update.tar does not unpack'
+echo 3 >/proc/sys/vm/drop_caches
+[ "$(head -n 1 firmware_v20.info)" = 'Shanling Q2' ] || die 'not a Q2 update'
+[ "$(tail -n +3 firmware_v20.info)" = "$(md5sum recovery-update/xImage recovery-update/rootfs.squashfs)" ] ||
+    die 'the unpacked update does not match its MD5s'
+[ "$(tr -dc 0-9 <{GAUGE})" -ge {FLASH_BATTERY} ] || die 'charge the battery first'
+rm firmware_v20.info && sync && flash_erase /dev/mtd6 0 1 &&
+    printf '%-256s' ota:kernel2 | nandwrite -s 0 -p /dev/mtd6 - || die 'the update flag was not written'
+"""
+
+
+def flash(tar, wait):
+    install(tar)
+    out, rc = run(FLASH_SCRIPT, 180)
+    if rc:
+        raise ValueError(f"not flashed: {out.decode('utf-8', 'replace').strip()}")
+    reboot(wait)
+
+
 def local_addrs():
     """This PC's IPv4 addresses: every interface's, by Linux's `ip` (a Q2 on a hotspot while the default
     route is Ethernet's), else the default route's alone."""
@@ -529,6 +554,9 @@ def parser():
     p.add_argument("local")
     p = add("install", help="put UPDATE.TAR on the card")
     p.add_argument("tar", metavar="UPDATE.TAR")
+    p = add("flash", help="put UPDATE.TAR on the card and flash it")
+    p.add_argument("tar", metavar="UPDATE.TAR")
+    p.add_argument("--wait", action="store_true", help="return once q2remote answers again")
     p = add("log", help="print, follow (-f) or empty (--clear) demo's output")
     g = p.add_mutually_exclusive_group()
     g.add_argument("lines", type=int, nargs="?", metavar="LINES")
@@ -576,6 +604,8 @@ def main(argv):
     if cmd == "install":
         install(a.tar)
         print("update.tar is on the card: System settings → System Update → TF card update"); return 0
+    if cmd == "flash":
+        flash(a.tar, a.wait); return 0
     if cmd == "log":
         if a.f:
             shell(f"tail -f {LOG}", timeout=None, sink=sys.stdout.buffer); return 0
