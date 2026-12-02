@@ -274,6 +274,7 @@ APP_BIN, APP_PID, RUN = b'/mnt/mmc/.a/q2-a', b'/tmp/q2-a', (b'/bin/sh /mnt/mmc/.
     ({APP_BIN, APP_PID}, 1, 2000, 1, False, None),  # its page started it 2 s ago: running, maybe not answering yet
     ({APP_BIN}, 1, 2000, 1, False, None),  # starting, its loop's pid file not there yet: not started twice
     ({APP_BIN}, 1, 20000, 1, True, None),  # started long ago, ended since
+    ({APP_BIN, APP_PID}, 1, 20000, 0, False, None),  # started long ago and running: no wait
     (set(), 0, 0, 0, False, None),  # its binary gone from the card
     ({APP_BIN}, 0, 0, 1, False, 'restart'),  # Retry's restart pending: poll_one starts it, the song waits
     ({APP_BIN}, 0, 0, 1, False, 'relaunch'),  # back from USB storage, not started again yet: the same
@@ -552,6 +553,34 @@ def test_needs_a_rescan_shortened_hold_only_what_they_name_now(fw):
     a = slot(fw, b'a')
     a.launched, world.files[b'/tmp/q2-a'] = 1, b'1'
     assert (needed(fw, b'v'), needed(fw, b'w')) == (1, 0)
+
+
+def runs(world, id):
+    return sum(1 for c in world.of('system') if b'/.%s/run' % id in c[0])
+
+
+def test_after_a_rescan_drops_a_need_only_the_needs_left_start(fw):
+    """A rescan that drops a need leaves its name past nneeds in the table (needs_ids clears nothing): a start reads
+    only the first nneeds."""
+    world = card(fw, a=b'name=A\nroot=1\nneeds=v,w\n', v=b'name=V\n', w=b'name=W\n')
+    scan(fw)
+    world.files[b'/mnt/mmc/.a/q2app'] = b'name=A\nroot=1\nneeds=v\n'
+    world.mtime[b'/mnt/mmc/.a/q2app'] = 99
+    scan(fw)
+    fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a')
+    assert (runs(world, b'v'), runs(world, b'w'), runs(world, b'a')) == (1, 0, 1)
+
+
+def test_a_needed_app_waiting_on_retry_is_started_once_by_its_own_poll(fw):
+    """A needed app with a Retry pending is its own poll_one's to start (launch: it would start twice)."""
+    world = card(fw, a=b'name=A\nneeds=v\n', v=b'name=V\n')
+    scan(fw)
+    v = [ap(fw).a[i] for i in range(ap(fw).n) if ap(fw).a[i].id == b'v'][0]
+    v.restart = 1  # Retry's restart, its old loop gone
+    fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a')
+    world.ms += 500
+    fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(v))
+    assert runs(world, b'v') == 1
 
 
 def user_installs_a_needed_app(fw, installed):
@@ -2440,6 +2469,49 @@ def test_the_card_going_away_waits_three_seconds_at_most(fw):
     fw.mock('sleep_ms', lambda ms, *_: setattr(world, 'ms', world.ms + ms))
     fw.fn('addon_card_away', None)()
     assert len(fw.calls('sleep_ms')) == 60
+
+
+def test_stop_all_sends_each_app_its_own_command(fw):
+    """Each app launched or with its loop running is asked to end, by its own command (stop_cmd): one with no loop has
+    its pid file removed, one whose loop runs is killed, and one waiting for USB storage is sent nothing."""
+    world = World(fw, {b'/tmp/q2-b': b'1234'})
+    a = ap(fw)
+    a.n = 3
+    a.a[0].pid, a.a[0].launched = b'/tmp/q2-a', 1
+    a.a[1].pid = b'/tmp/q2-b'
+    a.a[2].pid, a.a[2].relaunch = b'/tmp/q2-c', 1
+    fw.fn('addon_stop', None)()
+    assert world.of('system') == [(b'rm -f /tmp/q2-a',), (b'kill 1234 2>/dev/null || rm -f /tmp/q2-b',)]
+
+
+def test_the_card_going_away_waits_for_every_app_s_loop(fw):
+    """Before USB storage takes the card, every app's loop is waited for: one still there after another has gone keeps
+    the wait going."""
+    world = World(fw, {b'/tmp/q2-a': b'1234', b'/tmp/q2-b': b'1235'})
+    a = ap(fw)
+    a.n = 3
+    a.a[0].pid, a.a[0].launched = b'/tmp/q2-a', 1
+    a.a[1].pid, a.a[1].launched = b'/tmp/q2-b', 1
+    a.a[2].pid = b'/tmp/q2-c'
+    sleeps = []
+
+    def sleep(ms, *_):
+        sleeps.append(ms)
+        world.files.pop(b'/tmp/q2-b' if len(sleeps) == 1 else b'/tmp/q2-a', None)  # b's loop goes first, then a's
+    fw.mock('sleep_ms', sleep)
+    fw.fn('addon_card_away', None)()
+    assert len(sleeps) == 2
+
+
+def test_the_card_going_away_marks_an_app_waiting_on_retry_to_start_again(fw):
+    """An app waiting on Retry is running as far as USB storage goes: it starts again when the card is back."""
+    World(fw)
+    a = ap(fw)
+    a.n = 2
+    a.a[0].pid, a.a[0].restart = b'/tmp/q2-a', 1  # Retry pending, its old loop gone
+    a.a[1].pid = b'/tmp/q2-b'
+    fw.fn('addon_card_away', None)()
+    assert [(a.a[i].relaunch, a.a[i].restart) for i in range(2)] == [(1, 0), (0, 0)]
 
 
 KEY_DOWN, KEY_UP, KEY_LONG = O['EVT_KEY_DOWN'], O['EVT_KEY_UP'], O['EVT_KEY_LONG']
