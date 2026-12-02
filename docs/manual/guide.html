@@ -180,6 +180,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#ratings">Rate songs, albums and artists</a><span class="n">{{p:ratings}}</span></li>
     <li><a class="t" href="#playlists">Playlists</a><span class="n">{{p:playlists}}</span></li>
     <li><a class="t" href="#import">Import playlists</a><span class="n">{{p:import}}</span></li>
+    <li><a class="t" href="#plfiles">Playlist files and pictures</a><span class="n">{{p:plfiles}}</span></li>
     <li><a class="t" href="#shuffle">Shuffle the library</a><span class="n">{{p:shuffle}}</span></li>
     <li><a class="t" href="#queue">The queue, shuffle and repeat</a><span class="n">{{p:queue}}</span></li>
 
@@ -459,7 +460,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td><code>EQ/</code></td><td>AutoEQ and Equalizer APO presets to import</td><td>You</td></tr>
       <tr><td><code>Radio/</code></td><td>Internet Radio playlists, <code>.m3u</code> and <code>.pls</code></td><td>Both</td></tr>
       <tr><td><code>lockscreenimage/</code></td><td>A maximum of 5 lock screen images</td><td>You</td></tr>
-      <tr><td><code>_explaylist_data/</code></td><td>M3U playlists to import, and playlist pictures</td><td>Both</td></tr>
+      <tr><td><code>_explaylist_data/</code></td><td>Playlists to import, and playlist pictures (<a href="#import">Import playlists</a>)</td><td>Both</td></tr>
       <tr><td><code>database.ignore</code></td><td>Hides a folder from the Library lists (<a href="#addmusic">Add music</a>)</td><td>You</td></tr>
       <tr><td><code>.scrobble.ini</code></td><td>Scrobble accounts (<a href="#scrobble">Last.fm and ListenBrainz</a>)</td><td>You</td></tr>
       <tr><td><code>.scrobbler.log</code>, <code>.sent</code></td><td>All your listens, in Rockbox format, and those uploaded</td><td>Q2 Pod</td></tr>
@@ -624,11 +625,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <p>Changes apply the next time that the playlist loads. The current queue keeps its sequence. You can edit only local playlists.</p>
   <div class="sub">
   <h3>Select more than one playlist (Classic)</h3>
-  <p>In the Classic theme, <b>New Playlist…</b> and <b>Select Playlists…</b> are at the top of the list. In Select Playlists, Centre marks a playlist, and again clears it. <b>Select All</b> marks all playlists. <b>Export</b> or <b>Delete</b> acts on the marked playlists (Delete shows a prompt first). <b>Import Playlists</b> imports, and <b>Done</b> or Return closes the page.</p>
-  </div>
-  <div class="sub">
-  <h3>Playlist pictures</h3>
-  <p>In Classic with <b>Row Art</b> on, and in <b>Playlist View: Cover Flow</b>, each playlist shows a picture. For your own, put a <code>.jpg</code> or <code>.png</code> named for the playlist (<code>Road Trip.jpg</code>), 12 megapixels maximum, in the card’s <code>_explaylist_data</code> folder. Write <code>_</code> for each <code>\ / : * ? " &lt; &gt; |</code>. The Q2 ignores a larger picture. If there is none, it shows the first four album covers of its songs, in the sequence added, again and again when there are less. Pictures show as the list opens. <b>Refresh Cover Flow</b> makes them all again.</p>
+  <p>In the Classic theme, <b>New Playlist…</b> and <b>Select Playlists…</b> are at the top of the list. In Select Playlists, Centre marks a playlist, and again clears it. <b>Select All</b> marks all playlists. <b>Export</b> or <b>Delete</b> acts on the marked playlists (Delete shows a prompt first). Marks have no effect on <b>Import Playlists</b> (<a href="#import">Import playlists</a>). <b>Done</b> or Return closes the page.</p>
   </div>
   <div class="sub">
   <h3>Playlists as covers</h3>
@@ -639,18 +636,50 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <div class="sec">
   <h2 id="import">Import playlists</h2>
   <p>The Q2 imports <code>.m3u</code> playlists only from the <code>_explaylist_data</code> folder at the card’s root. To make this folder, export a playlist one time, or make it manually.</p>
+  <div class="note important"><p><span class="label">Caution:</span> Each import uses all the <code>.m3u</code> files in the folder. You cannot select one. A file replaces the playlist with the same name, and removes the edits that you made on the Q2.</p></div>
   <p class="task">To import playlists:</p>
   <ol class="steps">
-    <li>Copy your <code>.m3u</code> files into <code>_explaylist_data</code>.</li>
-    <li>Select <b>Import</b> in <b>Library → Playlists</b> (in Classic, in <b>Select Playlists…</b>).</li>
+    <li>On your computer, copy your <code>.m3u</code> files into <code>_explaylist_data</code>. Then eject the card and disconnect the Q2.</li>
+    <li>On the Q2, open <b>Library → Playlists</b>. Find Import for your theme and <b>Playlist View</b>:</li>
   </ol>
+  <table class="three">
+    <thead><tr><th>Theme</th><th>Playlist View: List</th><th>Playlist View: Cover Flow</th></tr></thead>
+    <tbody>
+      <tr><td>Minimal, Modern</td><td>Select <b>Import playlist</b>.</td><td>Set <b>Playlist View</b> to <b>List</b> (<a href="#cfset">Cover Flow settings</a>). Open Playlists again, then select <b>Import playlist</b>.</td></tr>
+      <tr><td>Classic, Classic Modern</td><td>Select <b>Select Playlists…</b>, then <b>Import Playlists</b>.</td><td>Hold Play/Pause on a cover. Select <b>Select Playlists…</b>, then <b>Import Playlists</b>.</td></tr>
+    </tbody>
+  </table>
+  <ol class="steps" start="3">
+    <li>When the Q2 shows <b>Import Playlists?</b>, select <b>OK</b>.</li>
+  </ol>
+  <p>If there are no playlists, the list always shows. Then, in the two Classic themes, <b>Import Playlists</b> is on the list.</p>
+  <div class="sub">
+  <h3>Import only one playlist</h3>
+  <ol class="steps">
+    <li>On your computer, make a folder with a different name at the card’s root, such as <code>_explaylist_hold</code>.</li>
+    <li>Move the other <code>.m3u</code> files into it. Then import.</li>
+    <li>Move the files back to <code>_explaylist_data</code>. Playlists that are on the Q2 stay there.</li>
+  </ol>
+  <p>A card app, such as Mixtape, imports only its own playlists.</p>
+  </div>
+  <p>For the files, and a picture for each playlist, see <a href="#plfiles">Playlist files and pictures</a>.</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="plfiles">Playlist files and pictures</h2>
+  <p>These rules are for the files in <code>_explaylist_data</code>:</p>
   <ul>
-    <li><b>The Q2 imports all the files:</b> keep only the necessary files in the folder. A playlist with the same name replaces the previous one.</li>
+    <li><b>The file’s name</b> is the playlist’s name: <code>Road Trip.m3u</code> makes the playlist <b>Road Trip</b>.</li>
     <li><b>One song on each line:</b> paths such as <code>A:\Music\Artist\Album\01 Song.m4a</code>, as iTunes exporters write them, or <code>/mnt/mmc/Music/…</code>.</li>
+    <li><b>For emoji in a path,</b> save the file as UTF-8 with BOM.</li>
     <li><b>Comment lines</b> must contain <code>#EXT</code>, such as <code>#EXTM3U</code> and <code>#EXTINF</code>. Other lines that start with <code>#</code> show as broken songs. Remove them.</li>
     <li><b>Long playlists import slowly,</b> and you cannot use the Q2 during the import. After 15 minutes, the Q2 starts again. Thus import a small number at a time.</li>
     <li><b>A maximum of 100 playlists.</b> For more, open the <code>.m3u</code> files from Folder, in all folders. They play without import, but you cannot edit them. The Q2 keeps an imported playlist, thus you can remove its file after the import.</li>
   </ul>
+  <div class="sub">
+  <h3>Playlist pictures</h3>
+  <p>In Classic with <b>Row Art</b> on, and in <b>Playlist View: Cover Flow</b>, each playlist shows a picture. For your own, put a <code>.jpg</code> or <code>.png</code> named for the playlist (<code>Road Trip.jpg</code>), 12 megapixels maximum, in the card’s <code>_explaylist_data</code> folder. Write <code>_</code> for each <code>\ / : * ? " &lt; &gt; |</code>. The Q2 ignores a larger picture. Keep the picture there after the import. If there is none, it shows the first four album covers of its songs, in the sequence added, again and again when there are less. Pictures show as the list opens. <b>Refresh Cover Flow</b> makes them all again.</p>
+  </div>
   </div>
 
   <div class="sec">
@@ -702,7 +731,6 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li>Your queue, options and history come back after a restart, without missing files. A queue of more than 999 songs does not keep its shuffled sequence: start it again from Library → Shuffle.</li>
   </ul>
   </div>
-
 </section>
 
 <!-- ============ 5 EQ ============ -->
