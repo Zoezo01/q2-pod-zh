@@ -2723,6 +2723,44 @@ def test_a_view_game_s_view_and_quit_files_go_at_its_end(fw, view):
     assert g.on() == 0 and (VIEW in g.world.files, QUIT in g.world.files) == (not view, not view)
 
 
+def test_a_game_without_gameview_never_has_its_view_file_read(fw):
+    """Only a gameview=1 game's .view is read: a file of that name beside another game is left, and Now Playing stays
+    shut."""
+    g = CardGame(fw)
+    assert g.start() == 1
+    g.world.files[b'/tmp/q2-snake.view'] = b'now'
+    g.poll(500)
+    g.poll(500)
+    assert g.world.files[b'/tmp/q2-snake.view'] == b'now' and not fw.calls('navigator_switch_to_with_context')
+
+
+def test_a_dimmed_game_s_view_is_read_every_half_second_only(fw):
+    """Dimmed, game_files runs every pass for the dim file, but the view is still read every ADDON_POLL_MS."""
+    g, current = game_with_view(fw)  # its panel is on (g_backlight_status 1), so the dim file dims it
+    assert g.start() == 1
+    g.world.files[b'/tmp/q2-switch.dim'] = b''
+    g.poll(500)
+    g.world.files[VIEW] = b'now'
+    for _ in range(3):
+        g.poll(16)
+    assert current[0] == 1 and not g.switched
+    g.poll(500)
+    assert current[0] == 2
+
+
+def test_a_game_s_sound_request_waits_while_now_playing_is_over_it(fw):
+    """A sound request made under Now Playing waits: the game takes no sound and stock's player is left alone."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    g.world.files[VIEW] = b'now'
+    g.poll(500)
+    assert current[0] == 2
+    g.world.files[SOUND] = b'game'
+    g.poll(500)
+    assert fw.var('addon__gm', Game).audio == 0 and g.world.files[SOUND] == b'game'
+    assert not fw.calls('player_stop') and not fw.calls('player_save_stop')
+
+
 def test_a_centre_dropped_on_now_playing_stays_dropped_after_the_hand_back(fw):
     g, current = game_with_view(fw)
     assert g.start() == 1
@@ -2738,6 +2776,27 @@ def test_a_centre_dropped_on_now_playing_stays_dropped_after_the_hand_back(fw):
     ringnav_key(fw, KEY_DOWN, CENTRE)  # its repeat
     ringnav_key(fw, KEY_UP, CENTRE)
     assert fw.fn('addon_game_front', C.c_int)() == 1 and len(g.sent) == sent
+
+
+@pytest.mark.parametrize('under', [False, True], ids=['in front', 'under now playing'])
+def test_a_gameview_game_s_centre_with_return_held_skips_the_rim_s_drop_only_in_front(fw, under):
+    """chord_gate drops a Centre pressed within its window of Return's edge, except for a gameview game in front
+    (addon_game_keys): there the game gets it; under Now Playing the drop holds, and stock never sees that Centre."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    if under:
+        g.world.files[VIEW] = b'now'
+        g.poll(500)
+        assert current[0] == 2
+    codes = []
+    fw.mock('stock_input_trampoline', lambda ctx, e, *_: codes.append(C.c_int.from_address(e + 0x18).value) or 0)
+    sent = len(g.sent)
+    g.world.ms += 1
+    ringnav_key(fw, KEY_DOWN, RETURN)
+    g.world.ms += 100
+    ringnav_key(fw, KEY_DOWN, CENTRE)  # with an edge key: chord_gate's window
+    centre = (b'/tmp/q2-switch.input.sock', b'k d %d' % CENTRE)
+    assert (centre in g.sent[sent:], CENTRE in codes) == ((False, False) if under else (True, False))
 
 
 def test_now_playing_over_a_game_is_no_idle_and_its_back_restarts_the_count(fw):
