@@ -3184,6 +3184,69 @@ def test_the_same_volume_request_is_acted_on_once(fw):
     assert volumes(fw)[0] == [(41, 1), (40, 1), (41, 1)] and [m for _, m in g.sent] == [b'v 41', b'v 40', b'v 41']
 
 
+def ended_and_started_again(g):
+    """The game ended (its child reaped), then started again: its second run."""
+    g.exited = True
+    g.poll()
+    g.exited = False
+    assert g.on() == 0 and g.start() == 1
+
+
+def test_a_game_ended_dimmed_leaves_the_next_run_s_panel_alone(fw):
+    """game_start clears the last run's dim: a run that never dims never touches the panel."""
+    g = CardGame(fw)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    assert g.start() == 1
+    g.world.files[b'/tmp/q2-snake.dim'] = b''
+    g.poll(500)
+    assert fw.calls('toolSetBackLight')
+    ended_and_started_again(g)
+    n = len(fw.calls('toolSetBackLight'))
+    g.poll(500)
+    g.poll(500)
+    assert len(fw.calls('toolSetBackLight')) == n
+
+
+def test_a_second_run_s_request_written_as_it_starts_is_acted_on(fw):
+    """game_start forgets the last run's request (gm.vreq): a second run that asks for a level before demo's first
+    pass is answered, though the level it asks is the first digit of the last run's request."""
+    g = loud(fw)
+    g.world.files[VOLUME] = b'41'
+    g.poll()
+    ended_and_started_again(g)
+    g.world.files[VOLUME] = b'4'  # written as it starts
+    g.poll()
+    assert fw.var('g_volume', C.c_ubyte).value == 4
+
+
+def test_a_second_run_is_told_a_level_changed_in_its_first_half_second(fw):
+    """The first pass records the level the run starts at (only gm.vsent's first byte is cleared: the rest is the last
+    run's), so a level the wheel moves meanwhile is told at the next ADDON_POLL_MS pass."""
+    g = loud(fw)
+    g.world.files[VOLUME] = b'41'
+    g.poll()
+    ended_and_started_again(g)
+    g.sent.clear()
+    g.poll()
+    fw.var('g_volume', C.c_ubyte).value = 35  # the wheel, meanwhile
+    g.poll(500)
+    assert g.sent == [(SNAKE_SOCK, b'v 35')]
+
+
+@pytest.mark.parametrize('again', [b'41', b'4'])
+def test_after_the_level_moves_by_other_means_the_game_s_next_request_is_acted_on(fw, again):
+    """A level moved by other means is told, the game's request file removed and its request forgotten whole
+    (gm.vreq emptied): the next request is acted on whatever its text, the same level or its first digit alone."""
+    g = loud(fw)
+    g.world.files[VOLUME] = b'41'
+    g.poll()
+    fw.var('g_volume', C.c_ubyte).value = 20  # the wheel moves it
+    g.poll(500)
+    g.world.files[VOLUME] = again
+    g.poll()
+    assert fw.var('g_volume', C.c_ubyte).value == int(again)
+
+
 @pytest.mark.parametrize('way, usbvol, control, told', [
     (0, 0, 0, b'v 41'),      # the jack: the DAC applies it
     (1, 0, 0, b'v 41 41'),   # Bluetooth: hciplayer's soft volume is the game's to apply
