@@ -8178,6 +8178,11 @@ static int media_kind(const char *s) {
     return 0;
 }
 
+/* A track in the card's Podcasts folder: Previous and Next skip within it. Shared (peq.h). */
+int podcast(const char *path) {
+    return path && tk_str_start_with(path, "/mnt/mmc/") && media_kind(path + 9) == PODCASTS;
+}
+
 /* A track in Podcasts or Audiobooks: always resumed, never counted or scrobbled. Shared (peq.h). */
 int spoken(const char *path) {
     const char *ext = path ? strrchr(path, '.') : 0;

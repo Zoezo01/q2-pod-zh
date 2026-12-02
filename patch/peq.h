@@ -384,6 +384,7 @@ int config_value(const char *section, const char *key, int n,
 int image_show(widget_t *img, const char *url, unsigned *size);
 int album_cmp(void *a, void *b);
 int spoken(const char *path);         /* navigation.c: under Podcasts or Audiobooks, or an M4B */
+int podcast(const char *path);        /* navigation.c: under Podcasts */
 void peq_attach(void);                /* peq_ui.c */
 void peq_page_replace(widget_t *old); /* peq_ui.c: the open EQ page closed for a new one */
 /* navigation.c: an app's place in a song on the card, for addon.c */

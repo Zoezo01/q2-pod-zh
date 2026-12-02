@@ -1146,6 +1146,7 @@ def restart(library, tmp_path, q2):
 
 
 EPISODE = '/mnt/mmc/Podcasts/Show/Episode 1.mp3'
+NOVEL = '/mnt/mmc/Audiobooks/Novel/Novel.m4b'
 
 
 TRACK, LOCATION = 1, 2  # Memory Playback
@@ -1158,43 +1159,71 @@ def place(q, path):
     return next((ring[i + 1] for i in range(0, words, 2) if ring[i] == key(path)), None)
 
 
+@pytest.mark.parametrize('path', [EPISODE, NOVEL])
 @pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
-def test_a_long_episode_paused_and_powered_off_comes_back_at_its_place(q2, restart, memory_play):
+def test_a_long_file_paused_and_powered_off_comes_back_at_its_place(q2, restart, memory_play, path):
     files, tags = music_card()
-    tags[EPISODE]['seconds'] = 45 * 60
+    tags[path]['seconds'] = 45 * 60
     q = q2(files, tags)
     q.fw.var('g_memory_play', C.c_ubyte).value = memory_play
     q.update()
-    assert q.folder('/mnt/mmc/Podcasts/Show') == ['Episode 1.mp3']
-    q.pick_file('Episode 1.mp3')
+    folder, name = path.rsplit('/', 1)
+    assert q.folder(folder) == [name]
+    q.pick_file(name)
     q.play_for(10 * 60)
     q.call('player_play_pause')  # paused at about 10:00
     at = q.elapsed()
     q.play_for(5)
-    assert place(q, EPISODE) == at  # the place is kept as the time stands still
+    assert place(q, path) == at  # the place is kept as the time stands still
     q.call('save_memoryplay_info')  # the power-off page's save
 
     q = restart(q, memory_play)
     out = q.boot_resume()
-    assert [text_of(r, 'path') for r in q.deques[out]] == [EPISODE]
-    assert q.opened == [EPISODE] and q.status == PAUSED  # paused on Home until Play
+    assert [text_of(r, 'path') for r in q.deques[out]] == [path]
+    assert q.opened == [path] and q.status == PAUSED  # paused on Home until Play
     q.play_for(3)
     assert q.seeks == [] and q.elapsed() == (0 if memory_play == TRACK else at)  # a paused boot waits
     q.call('player_play_pause')
     q.play_for(3)
     # Location starts at the second the snapshot kept; Track at 0, and the episode's own place takes it there
     assert q.seeks == ([at] if memory_play == TRACK else []) and at < q.elapsed() <= at + 3
-    # Previous past 10 s: stock starts a track over, but on a place it only asks, and plays on
     seeks, opened, toasts, sec = list(q.seeks), len(q.opened), len(q.toasts), q.elapsed()
+    if path == EPISODE:  # a podcast: Previous goes 15 s back and Next 30 s on, asking nothing, and the place follows
+        q.previous_key()
+        assert q.seeks == seeks + [sec - 15]
+        q.next_key()
+        q.next_key()
+        assert q.seeks == seeks + [sec - 15, sec + 15, sec + 45] and len(q.opened) == opened and len(q.toasts) == toasts
+        q.call('player_play_pause')
+        q.play_for(5)
+        assert q.elapsed() == sec + 45 and place(q, path) == sec + 45
+        return
+    # Previous past 10 s: stock starts a track over, but on a place it only asks, and plays on
     q.previous_key()
     q.play_for(4)
     assert q.seeks == seeks and len(q.opened) == opened and len(q.toasts) == toasts + 1 and q.elapsed() == sec + 4
     q.previous_key()  # more than 3 s after it asked: it asks again
     q.play_for(1)
-    assert q.seeks == seeks and len(q.toasts) == toasts + 2 and place(q, EPISODE) == at
+    assert q.seeks == seeks and len(q.toasts) == toasts + 2 and place(q, path) == at
     q.previous_key()  # pressed again within the 3 s: from its start, and the place goes with it
     q.play_for(1)
-    assert q.seeks == seeks + [0] and len(q.opened) == opened and q.elapsed() == 1 and place(q, EPISODE) is None
+    assert q.seeks == seeks + [0] and len(q.opened) == opened and q.elapsed() == 1 and place(q, path) is None
+
+
+def test_a_podcast_skipped_to_its_end_goes_on_to_the_next_episode(q2):
+    files, tags = music_card()
+    second = EPISODE.replace('1.mp3', '2.mp3')
+    files[second], tags[second] = files[EPISODE], dict(tags[EPISODE], title='Episode 2')
+    tags[EPISODE]['seconds'] = tags[second]['seconds'] = 45 * 60
+    q = q2(files, tags)
+    q.update()
+    q.folder('/mnt/mmc/Podcasts/Show')
+    q.pick_file('Episode 1.mp3')
+    q.play_for(44 * 60 + 50)
+    q.next_key()
+    assert q.seeks == [45 * 60 - 1] and q.opened == [EPISODE]
+    q.play_for(3)  # its last second, then a change nobody pressed for
+    assert q.seeks == [45 * 60 - 1] and q.opened == [EPISODE, second] and q.elapsed() == 2
 
 
 def test_a_shuffle_restarted_with_memory_playback_plays_on_in_the_order_it_had(q2, restart):
@@ -1220,7 +1249,6 @@ def test_a_shuffle_restarted_with_memory_playback_plays_on_in_the_order_it_had(q
 
 
 # Audiobooks: an M4B's chapters (ffmpeg's ffmetadata) and a CUE book's place.
-NOVEL = '/mnt/mmc/Audiobooks/Novel/Novel.m4b'
 
 
 CHAPTERS = (b';FFMETADATA1\ntitle=Novel\n' + b''.join(

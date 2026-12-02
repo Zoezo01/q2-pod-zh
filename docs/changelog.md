@@ -2,6 +2,7 @@
 
 - **1.9.9**:
   - Display: a new accent, **Pink**, in every theme. It comes after Green in the **Accent** row, under **Display → Appearance**.
+  - Podcasts: while a file in the card's `Podcasts` folder plays, Next skips 30 seconds ahead and Previous 15 seconds back, as in a podcast app. They changed episode or started it again. Pick another episode from its list. Audiobooks and music are as before. After Tether, by nullsumme.
   - Home: a language picked in the first-start guide no longer turns the Shortcut row's name into **Rockbox**.
 - **1.9.8**:
   - Scrobbling: **System settings → Network** has an **Automatic Uploads** switch once Last.fm or ListenBrainz is set up, under **Link Last.fm**. It turns automatic uploads on and off, so you no longer add `AUTO=1` to `.scrobble.ini` by hand.

@@ -3719,6 +3719,7 @@ class Held:
         self.st = lambda name: C.c_int.from_address(base + scratch[name])
         self.st('rs_long').value, self.st('rs_total').value = 1, total
         self.sec, self.now, self.status, self.toasts = sec, 50000, 2, []
+        self.total, self.seeks = total, []
         fw.mock('player_playtime_and_length', lambda sec, total, *_: C.c_int.from_address(sec).__setattr__('value', self.sec))
         fw.mock('player_playtime', lambda *_: self.sec)
         fw.mock('mclGetPlayStatus', lambda *_: self.status)
@@ -3835,6 +3836,60 @@ def test_previous_that_holds_nothing_goes_to_stock_at_once(fw, held, press, sec,
     fw.mock('stock_seek_start_trampoline', lambda *_: 0)
     assert fw.fn('ringnav_seek_start', C.c_int)() == 0 and not held.armed(0)
     assert press.value == stamp  # under 11 s nothing seeks: the change that follows stamps
+
+
+# A podcast (the card's Podcasts folder): Previous and Next skip within it (playback.c podcast_skip).
+@pytest.fixture
+def podcast(fw, mcl, scratch, player):
+    fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
+    player.load([player.song(b'/mnt/mmc/podcasts/Show/1.mp3'), player.song(b'/mnt/mmc/podcasts/Show/2.mp3')], 0)
+    h = Held(fw, mcl, scratch, sec=600, total=3600)
+    def times(sec, total, *_):
+        C.c_int.from_address(sec).value, C.c_int.from_address(total).value = h.sec, h.total
+    fw.mock('player_playtime_and_length', times)
+    fw.mock('player_seek_time', lambda sec, *_: h.seeks.append(sec) or 1)
+    return h
+
+
+@pytest.mark.parametrize('key, sec, total, to', [
+    (1, 600, 3600, 630), (1, 3590, 3600, 3599), (1, 3599, 3600, 3599), (1, 600, -1, 630), (0, 600, 3600, 585), (0, 5, 3600, 0)])
+def test_a_podcasts_next_and_previous_skip_within_it(podcast, key, sec, total, to):
+    podcast.sec, podcast.total = sec, total
+    assert podcast.change(key) == 0 and podcast.seeks == [to] and podcast.changes() == [] and not podcast.armed(key)
+
+
+@pytest.mark.parametrize('sec, to', [(600, 585), (5, 0)])  # past stock's 10 s and under it
+def test_a_podcasts_previous_never_reaches_stocks_restart(fw, podcast, sec, to):
+    podcast.sec = sec
+    assert fw.fn('ringnav_seek_start', C.c_int)() == 1 and podcast.seeks == [to]
+    assert not fw.calls('stock_seek_start_trampoline') and not podcast.armed(0)
+
+
+def test_a_stopped_podcast_changes(podcast):
+    podcast.sec = -1
+    podcast.change(1)
+    assert podcast.seeks == [] and podcast.changes() == [1]
+
+
+def test_stocks_skip_past_an_unplayable_podcast_changes(podcast, stock_call):
+    stock_call(UNPLAYABLE_NEXT_RET, 'ringnav_change', C.c_int, C.c_int)(1)
+    assert podcast.seeks == [] and podcast.changes() == [1]
+
+
+def test_a_url_queues_next_changes(mcl, podcast):
+    mcl.type = 0xf1
+    podcast.change(1)
+    assert podcast.seeks == [] and podcast.changes() == [1]
+
+
+@pytest.mark.parametrize('path', [b'/mnt/mmc/Audiobooks/Book/1.mp3', b'/mnt/mmc/Music/1.mp3', b'/mnt/mmc/PodcastsOld/1.mp3'])
+def test_only_the_podcasts_folder_skips(fw, mcl, scratch, player, path):
+    fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
+    player.load([player.song(path), player.song(path + b'2')], 0)
+    h = Held(fw, mcl, scratch)
+    fw.mock('player_seek_time', lambda *_: pytest.fail('seeked'))
+    h.change(1)
+    assert h.changes() == [1]
 
 
 def test_a_users_seek_stamps_before_stock(fw, mcl, press):
