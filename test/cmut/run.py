@@ -335,22 +335,47 @@ class Reach:
     """Which tests run each line of the source, from the original built with gcov's counters, a test at a time. A
     test that never runs a mutant's lines sees what the original does, so only those that do need to run. A line with
     no code (data, a #define's body) or that no test runs falls back to them all, as does a case label's line: the
-    switch jumps there, so a changed label moves tests that ran other lines."""
+    switch jumps there, so a changed label moves tests that ran other lines. Two kinds of test gcov can't credit run too:
+    one whose run left no counts at all never loaded the library (it builds the source itself, or runs it in a child),
+    so it runs for every mutant; and gcov can credit a line of a statement written over several lines only to the runs
+    that took one of its branches, so the other lines of a mutant's statement bring their tests as well."""
     def __init__(self, runs, manifest, source):
         self.code = set().union(*(code for code, _ in runs.values()))
         self.by_line = {}
         for name, (_, ran) in runs.items():
             for line in ran: self.by_line.setdefault(line, set()).add(name)
+        self.blind = {name for name, (code, _) in runs.items() if not code}
         self.spans = {r['id']: range(r['line'], r['line'] + r['old'].count('\n') + 1) for r in manifest}
         code = [re.sub(r'/\*.*?\*/|//.*', '', line) for line in source.splitlines()]
         self.labels = {i + 1 for i, line in enumerate(code) if re.search(r'\bcase\b', line)}
+        # the source line by line as gcov numbers it, without its comments and with its strings empty (their lines kept)
+        bare = [line.strip() for line in re.sub(r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|/\*.*?\*/|//[^\n]*''',
+            lambda m: ('""' if m[0][0] in '"\'' else '') + '\n' * m[0].count('\n'), source, flags=re.S).split('\n')]
+
+        def step(i, by):  # the next line from i, before or after it, with code on it; or 0
+            i += by
+            while 0 < i <= len(bare) and not bare[i - 1]: i += by
+            return i if 0 < i <= len(bare) else 0
+
+        def runs_on(i):  # code that goes on past line i: no statement's or block's end, no directive, no label
+            t = bare[i - 1] if 0 < i <= len(bare) else ''
+            if not t or t.startswith('#') or t.endswith((';', '{', '}')) or re.fullmatch(r'(case\b[^:]*|default)\s*:', t):
+                return False
+            before = step(i, -1)  # a word and a colon alone: a ternary's arm if the code before it runs on, else a label
+            return not re.fullmatch(r'\w+\s*:', t) or bool(before) and runs_on(before)
+        self.statements = {}
+        for name, span in self.spans.items():
+            first, last = span.start, span.stop - 1
+            while (line := step(first, -1)) and runs_on(line): first = line
+            while runs_on(last) and (line := step(last, 1)): last = line
+            self.statements[name] = range(first, last + 1)
 
     def tests(self, mutant):
-        """The tests that run any of the mutant's lines, or None for all of them."""
+        """The tests that run any line of the mutant's statement, and those gcov can't credit; or None for all."""
         span = self.spans.get(mutant)
         if not span or any(line not in self.code or line not in self.by_line or line in self.labels for line in span):
             return None
-        return set().union(*(self.by_line[line] for line in span))
+        return set().union(*(self.by_line.get(line, set()) for line in self.statements[mutant])) | self.blind
 
 order = None  # --fw: an Order
 reach = None  # --fw: a Reach, unless the test file forks, as a child's gcov counts end with it unwritten
