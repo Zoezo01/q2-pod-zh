@@ -234,6 +234,9 @@ def test_the_heart_is_asked_once_a_track(fw, player):
     player.now['sec'] = 13
     player.poll()
     assert len(fw.calls('checkFavExist')) == 1
+    player.deques.push(player.queue, player.songs[D])  # the queue growing under the same song is no new track
+    s = player.state()
+    assert (s['count'], s['heart']) == ('4', '1') and len(fw.calls('checkFavExist')) == 1
     player.mcl.pos = 1
     assert player.state()['heart'] == '1' and len(fw.calls('checkFavExist')) == 2
 
@@ -585,6 +588,14 @@ def test_heart_in_and_out_of_my_favourites(fw, player):
     assert player.state()['heart'] == '1'  # asked again after the command
     assert player.ask(b'y\nheart 1\nheart 0\n') == b'y ok\n'
     assert len(fw.calls('batch_add_file')) == 1 and len(fw.calls('deleteMusicFromFav')) == 1
+
+
+def test_a_heart_given_or_taken_marks_the_ratings_copy_due(fw, player):
+    """As the queue menu's Favourites rows do: the card's copy of the ratings follows My Favourites."""
+    due = fw.var('ratings__rc_due', C.c_int)
+    assert due.value == 0 and player.ask(b'x\nheart 1\n') == b'x ok\n' and due.value == 1
+    player.now['fav'], due.value = 1, 0
+    assert player.ask(b'y\nheart 0\n') == b'y ok\n' and len(fw.calls('deleteMusicFromFav')) == 1 and due.value == 1
 
 
 def test_a_heart_on_a_queue_that_isn_t_local_is_refused(fw, player):
