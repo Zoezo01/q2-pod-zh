@@ -9,7 +9,9 @@ to an earlier mutant's can't behave differently, so it isn't run. None of those 
 A host suite (--test test/x.py) builds the file itself, with --cflags. With --fw, the test is a test/fw file, which
 pytest runs against test/fw's library: test/fw/host.py builds it once, and each mutant's object is linked in place
 of the original's (conftest.py's Q2_FW_LIBRARY), so a mutant compiles one file, not the firmware. Only the tests that
-run the mutant's lines run, as gcov counts them for the original (Reach), and they stop at the first failure.
+run the mutant's lines run, as gcov counts them for the original (Reach), and they stop at the first failure. Two
+kinds of test gcov can't credit run for it too: one that left no counts, and one that ran another line of the
+mutant's whole statement.
 
 A compile that fails without the compiler naming a line of the source, or for want of room or memory, is the
 sandbox's failure, not the mutant's: the run stops there, unanswered, rather than count it as rejected.
@@ -346,11 +348,10 @@ class Reach:
             for line in ran: self.by_line.setdefault(line, set()).add(name)
         self.blind = {name for name, (code, _) in runs.items() if not code}
         self.spans = {r['id']: range(r['line'], r['line'] + r['old'].count('\n') + 1) for r in manifest}
-        code = [re.sub(r'/\*.*?\*/|//.*', '', line) for line in source.splitlines()]
-        self.labels = {i + 1 for i, line in enumerate(code) if re.search(r'\bcase\b', line)}
         # the source line by line as gcov numbers it, without its comments and with its strings empty (their lines kept)
         bare = [line.strip() for line in re.sub(r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|/\*.*?\*/|//[^\n]*''',
             lambda m: ('""' if m[0][0] in '"\'' else '') + '\n' * m[0].count('\n'), source, flags=re.S).split('\n')]
+        self.labels = {i + 1 for i, line in enumerate(bare) if re.search(r'\bcase\b', line)}
 
         def step(i, by):  # the next line from i, before or after it, with code on it; or 0
             i += by

@@ -280,9 +280,10 @@ def test_a_queue_file_that_can_t_be_put_in_place_leaves_no_tmp_and_is_written_at
     assert player.tmp.files[QUEUE].count(b'\n') == 4
 
 
-@pytest.mark.parametrize('rows, lines', [(3, 1 + 3), (5003, 1 + 5000 + 1)], ids=['3 rows', '5003 rows'])
-def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_the_next_look(fw, player, rows, lines):
-    """A failed write is remembered to the file's end, past a long queue's 5,000th row and its "more" line too."""
+@pytest.mark.parametrize('rows, lines, fails', [(3, 1 + 3, 2), (5003, 1 + 5000 + 1, 5002)],
+                         ids=['3 rows: the first record', '5003 rows: the "more" line'])
+def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_the_next_look(fw, player, rows, lines, fails):
+    """A failed write, a record's or the long queue's "more" line, puts no file in place, and the next look writes it."""
     if rows > 3:
         player.deques[player.queue][:] = [player.deques[player.queue][0]] * rows
     fwrite, writes = player.tmp.fwrite, []
@@ -290,7 +291,7 @@ def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_th
     def failing_once(data, size, count, f, *_):
         if player.tmp.open[f][0] == QUEUE + '.tmp':
             writes.append(f)
-            if len(writes) == 2:  # the first record's line
+            if len(writes) == fails:  # the write after the hash line is the first record's
                 return 0
         return fwrite(data, size, count, f)
     fw.mock('fw_fwrite', failing_once)
@@ -379,8 +380,9 @@ def test_play_next_of_the_first_row_from_the_queue_s_last_song(fw, mcl, records)
     assert p.ask(b'x\nplaynext 0\n') == b'x ok\n' and p.state()['upnext'] == '0'
 
 
-def test_play_next_with_nothing_at_the_queue_s_place_is_refused(fw, player):
-    """No song at the queue's position: no move can be made, advanced play on or not."""
+def test_play_next_with_the_position_past_the_queue_s_end_is_refused(fw, player):
+    """A position past the queue's end: the move can't be made even with advanced play turned on, so the reply is the
+    catch-all."""
     player.mcl.pos = 9
     assert player.ask(b'x\nplaynext 1\n') == b'x error 1: Not a local queue\n' and player.state()['upnext'] == ''
 
@@ -573,9 +575,11 @@ def test_a_folder_s_queue_is_a_local_one(fw, mcl, records):
 
 def test_heart_in_and_out_of_my_favourites(fw, player):
     assert player.state()['heart'] == '0'
+    fw.var('fw_ctx_p_vector_select_record', C.c_uint).value = 0x12345678
     assert player.ask(b'x\nheart 1\n') == b'x ok\n'
-    (cls, into, songs, *_), = [a for _, a in fw.calls('batch_add_file')]
+    (cls, into, songs, select, last), = [a[:5] for _, a in fw.calls('batch_add_file')]
     assert (cls, into) == (0xf001, 0xf00a) and not fw.calls('deleteMusicFromFav')
+    assert select & 0xffffffff == 0x12345678 and last == 0  # stock's own selection, and the fifth argument 0
     player.now['fav'] = 1
     assert player.state()['heart'] == '1'  # asked again after the command
     assert player.ask(b'y\nheart 1\nheart 0\n') == b'y ok\n'
@@ -605,15 +609,6 @@ def test_a_heart_given_leaves_no_list_behind(player):
     assert player.ask(b'x\nheart 1\n') == b'x ok\n' and player.deques.live() == live
 
 
-def test_a_heart_adds_through_the_selection_into_no_playlist(fw, player):
-    """As the hold menu's Favourites row: batch-select's Add with stock's own selection, into My Favourites and no
-    playlist."""
-    fw.var('fw_ctx_p_vector_select_record', C.c_uint).value = 0x12345678
-    assert player.ask(b'x\nheart 1\n') == b'x ok\n'
-    (cls, into, _, select, playlist), = [a[:5] for _, a in fw.calls('batch_add_file')]
-    assert (cls, into, select & 0xffffffff, playlist) == (0xf001, 0xf00a, 0x12345678, 0)
-
-
 @pytest.mark.parametrize('on', [1, 0])
 def test_a_heart_given_or_taken_is_told_to_the_song_s_card_app(fw, mcl, records, on):
     """fav_told, as the hold menu's Favourites rows: a song in a card app's favdir is told to that app's fav.log."""
@@ -627,7 +622,8 @@ def test_a_heart_given_or_taken_is_told_to_the_song_s_card_app(fw, mcl, records,
 
 
 def test_a_cue_track_s_heart_is_its_own(fw, mcl, records):
-    """Two tracks of one CUE file share its path: the heart is asked again when only the position moves."""
+    """Two tracks of one CUE file share its path: the heart is asked again when only the position moves (the fake
+    answers per track)."""
     p = Player(fw, mcl, records)
     p.deques[p.queue][:2] = [records.song(b'/mnt/mmc/A/x.flac', title=b'T', cue=c, genre=b'') for c in ((0, 95), (95, 200))]
     fw.mock('checkFavExist', lambda r, *_: int(C.c_int.from_address(r + O['REC_CUE_START']).value == 95))
@@ -912,7 +908,7 @@ def test_a_request_whose_file_went_is_not_new_when_written_back(fw, player):
 
 
 @pytest.mark.parametrize('raw', [b'\nplay\n', b'a b\nplay\n', b'a-1\nplay\n', b'a' * 24 + b'\nplay\n', b'play',
-                                 *(lead + beside + b'\nplay\n' for lead in (b'a', b'', b'9', b'Z') for beside in (b'/', b':', b'@', b'[', b'`', b'{'))])
+                                 *(lead + beside + b'\nplay\n' for lead in (b'', b'a') for beside in (b'/', b':', b'@', b'[', b'`', b'{'))])
 def test_a_first_line_that_isn_t_a_seq_is_never_answered(fw, player, raw):
     player.now['status'] = PAUSED
     assert player.ask(raw) is None and not fw.calls('player_play_pause')

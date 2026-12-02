@@ -168,10 +168,11 @@ def test_the_child_scores_itself_first_execs_the_silence_and_ends_there(fw):
     fw.fn('bt_handover_quiet', None, C.c_int)(1)
     seen = ('fw_open', 'fw_write', 'fw_execl', 'child_exit', 'fw_waitpid', 'chapter_kill')
     calls = [(n, a) for n, a in fw.calls() if n in seen]
-    assert [n for n, _ in calls] == ['fw_open', 'fw_write', 'fw_execl', 'child_exit']  # whatever its code: the parent asks if 0
-    (_, opened), (_, wrote), (_, execd), _ = calls
+    assert [n for n, _ in calls] == ['fw_open', 'fw_write', 'fw_execl', 'child_exit']
+    (_, opened), (_, wrote), (_, execd), (_, ended) = calls
     assert C.string_at(opened[0]) == b'/proc/self/oom_score_adj' and (wrote[0], C.string_at(wrote[1], wrote[2])) == (9, b'1000')
     assert [C.string_at(a) for a in execd[:5]] == [b'/usr/bin/setsid', b'setsid', b'/bin/sh', b'-c', COMMAND] and execd[5] == 0
+    assert C.c_int(ended[0]).value == 127
 
 
 def test_a_stuck_child_gets_the_whole_grace_after_its_kill(fw):
@@ -180,9 +181,11 @@ def test_a_stuck_child_gets_the_whole_grace_after_its_kill(fw):
     bt_link(fw)
     fw.mock('fw_fork', lambda *_: PID)
     fw.mock('sleep_ms', lambda ms, *_: slept.append(ms))
-    fw.mock('chapter_kill', lambda *_: 0)
+    killed = []
+    fw.mock('chapter_kill', lambda pid, sig, *_: killed.append((C.c_int(pid).value, sig)))
     fw.mock('fw_waitpid', lambda *_: 0)  # never reaped
     fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    assert killed == [(-PID, 9), (PID, 9)]
     assert sum(slept) == 150 * 20 + O['FF_GRACE_MS'] and set(slept) == {20}
 
 

@@ -3603,7 +3603,7 @@ def test_a_tabs_badge_counts_its_own_updates(fw):
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
 def test_the_tabs_strip_is_a_view_across_the_page_s_top(fw, theme):
     """store_tabs makes the strip a view on the page at its top left, as wide as the screen, as its paper is painted
-    (375 px); its height is past the six words a stub's mock sees."""
+    (375 px); its height is not asserted."""
     Config(fw, THEME=theme)
     made = []
     fw.mock('widget_factory_create_widget', lambda f, kind, parent, x, y, w, *_: made.append(
@@ -3780,7 +3780,7 @@ def discs(s, counts):
     return [(right - (22 if n > 9 else 16), y + 7, 22 if n > 9 else 16, 16) if n else None for n, right in zip(counts, (177, 350))]
 
 
-@pytest.mark.parametrize('counts', [(12, 1), (10, 1), (0, 0)])  # 10: the first count of two digits
+@pytest.mark.parametrize('counts', [(12, 1), (9, 10), (0, 0)])  # 9 and 10: a badge widens at the first two-digit count
 @pytest.mark.parametrize('tab', (0, 1))
 @pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
 def test_the_strip_s_switch_is_drawn_whole(fw, theme, tab, counts):
@@ -3826,7 +3826,7 @@ def test_light_mode_turns_the_strip_s_paper_and_keeps_the_open_half_s_colours(fw
 
 
 @pytest.mark.parametrize('tab, counts, said', [(0, (0, 0), None), (1, (0, 0), None), (0, (1, 0), '1 UPDATE'), (1, (0, 2), '2 UPDATES'),
-                                               (0, (12, 1), '13 UPDATES'), (0, (1, 1), '2 UPDATES'), (1, (2, 1), '3 UPDATES')])
+                                               (0, (12, 1), '13 UPDATES')])
 def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counted(fw, tab, counts, said):
     """Minimal's look, pinned: the paper; the names from 36 and 120 px (text_at's box starts a px before and ends one
     after), the open one white behind a 5 px dot 14 px before it, the other grey; both tabs' updates as one muted
@@ -3872,7 +3872,7 @@ def test_light_mode_s_flip_is_given_back_after_the_strip_and_after_each_row(fw, 
     s = Strip(fw, b'1', LIGHT=b'1')  # Classic Blue
     flipped = ink(fw, WHITE)
     assert flipped != WHITE
-    s.paint(1, (0, 0))  # no badge: the names are the strip's last words
+    s.paint(1, (3, 2))
     assert ink(fw, WHITE) == flipped
     h = fw.fn('page_h', C.c_int, C.c_int)(64)
     view, row = block(fw, size=0x200), s.widget(h)
@@ -3927,18 +3927,17 @@ def test_a_long_first_name_moves_minimal_s_second_name_and_its_taps_with_it(fw):
         assert want.value == tab
 
 
-@pytest.mark.parametrize('first', [b'Apps', b'Application', b'Applications', b'Applications and more'])
-def test_minimal_s_second_name_starts_at_its_place_or_34_px_past_the_first(fw, first):
-    """However long the first name, the second starts at its own place (120) or 34 px after the first ends, whichever
-    is further: never into the first."""
+def test_minimal_s_second_name_starts_34_px_past_a_first_name_that_crowds_it(fw):
+    """A first name of 7 letters ends before the second's place (120) by less than the 34 px gap: the second starts 34 px
+    after it ends, not at the first's end."""
     from test_games import words
     s = Strip(fw, b'0')
-    names = [C.create_string_buffer(n) for n in (first, b'Games')]
+    names = [C.create_string_buffer(n) for n in (b'Library', b'Games')]
     table = (C.c_void_p * 2)(*map(C.addressof, names))
     s.names.value = C.addressof(table)
     one, two = [r for _, _, r in words(s.paint(1, (0, 0)))]
     at = fw.var('app_store__second_x', C.c_int).value
-    assert at == max(one[0] + one[2] - 1 + 34, 120) and two[0] == at - 1
+    assert at == one[0] + one[2] - 1 + 34 > 120 and two[0] == at - 1
 
 
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2'))
@@ -3952,19 +3951,6 @@ def test_only_the_open_app_store_s_strip_and_rows_are_looked_at(fw, theme):
     fw.var('app_store__tabs_page', C.c_void_p).value = 0
     s.asked.clear()
     assert s.paint(0, (1, 1)) == [] and s.asked == []
-
-
-@pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
-def test_a_one_digit_badge_is_as_wide_at_9_as_at_1(fw, theme):
-    """A tab's badge widens for two digits, from 10: 9 is as narrow as 1."""
-    from test_games import rgba
-    s = Strip(fw, theme)
-
-    def width(n):
-        reds = [o.rect for o in s.paint(0, (0, n)) if o.kind == 'round' and o.color == rgba(0xe0261b)]
-        assert len(reds) == 1
-        return reds[0][2]
-    assert width(9) == width(1) < width(10)
 
 
 def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):

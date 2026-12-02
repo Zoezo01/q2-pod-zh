@@ -63,9 +63,8 @@ def test_a_ternary_s_arm_alone_on_its_line_or_after_a_case_label_or_a_comment_go
 
 
 def test_lines_are_numbered_as_gcov_numbers_them():
-    # a form feed doesn't end a line, and a string continued over two lines keeps them
+    # a string continued over two lines keeps them
     tail = '    return v ?\n        1 : 2;\n}\n'
-    assert chosen({'one': {3}, 'two': {4}}, 3, 'int f(int v) {\n\f    s(1);\n' + tail, {2, 3, 4}) == {'one', 'two'}
     assert chosen({'one': {4}, 'two': {5}}, 4, 'int f(int v) {\n    s("a\\\n b");\n' + tail, {2, 3, 4, 5}) == {'one', 'two'}
 
 

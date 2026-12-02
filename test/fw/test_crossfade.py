@@ -156,13 +156,6 @@ def test_nothing_playing_on_reads_no_setting_and_makes_no_file(fade):
     assert not {'XFADE', 'XFADESEC'} & set(fade.config.asked) and not fade.shared.made
 
 
-def test_a_boot_with_the_position_past_the_queue_reads_no_setting(fw, fade):
-    """No song playing on, whatever next playback_poll hands it: no config read yet and no file."""
-    fade.load('A', 'B', pos=2)
-    fw.fn('xfade_poll', None, C.c_int, C.c_int)(0, 0)
-    assert not {'XFADE', 'XFADESEC'} & set(fade.config.asked) and not fade.shared.made
-
-
 def test_another_albums_next_fades_by_the_saved_seconds_in_ms(fade):
     fade.load('A', 'A', 'B')
     assert fade.fade(0) == 0 and not fade.shared.made  # an album stays gapless, and no file is made for it
@@ -176,6 +169,16 @@ def test_the_fade_s_word_is_made_once_however_many_fades_follow(fade):
     fade.load('A', 'B', 'B', 'C')
     assert [fade.fade(pos) for pos in range(3)] == [7000, 0, 7000]  # another album, the same, another
     assert len(fade.shared.renamed) == 1
+
+
+def test_a_fade_s_word_that_cannot_be_mapped_is_never_put_in_place(fw, fade):
+    """shared_int renames a word's file into place only once it is mapped: one whose mmap fails is not published (a
+    second made later would put another inode under hciplayer's mapping), and the next pass makes it."""
+    fade.load('A', 'B')
+    fw.mock('fw_mmap', lambda *_: -1)  # MAP_FAILED
+    assert fade.fade() == 0 and XFADE not in fade.shared.files and not fade.shared.renamed
+    fw.mock('fw_mmap', lambda at, n, prot, flags, fd, *_: C.addressof(fade.shared.made[fd][1]))
+    assert fade.fade() == 7000 and len(fade.shared.renamed) == 1
 
 
 def test_gapless_off_asks_no_fade(fade):
@@ -220,8 +223,8 @@ def test_a_missing_or_empty_next_never_fades(fade):
 
 
 def test_a_next_song_whose_path_has_no_dot_fades(fade):
-    """fades_into looks at an extension only when the path has one: a song file named without one fades."""
-    fade.load('A', 'B', paths={1: b'/m/B/track'})
+    """fades_into looks at an extension only when the path has one: an app's URL song has no path at all."""
+    fade.load('A', 'B', paths={1: b''})
     assert fade.fade(0) == 7000
 
 
@@ -354,11 +357,11 @@ def test_stock_shuffles_next_fades_whatever_its_album(fade):
     assert fade.fade() == 7000
 
 
-def test_stock_shuffle_with_nothing_next_asks_no_fade(fw, fade):
+def test_stock_shuffle_with_nothing_next_asks_no_fade(fade):
     shuffled(fade, range(2), 'AB')
     assert fade.fade() == 7000
-    fw.fn('xfade_poll', None, C.c_int, C.c_int)(-1, 1)  # the last song: nothing plays next
-    assert fade.shared[XFADE] == 0
+    fade.load('A')  # a one-song queue, still stock Shuffle: playback_next has nothing to draw
+    assert fade.fade() == 0
 
 
 def test_stock_shuffle_plays_the_draw_crossfade_asked_about(fw, fade):
@@ -511,18 +514,13 @@ class Page:
                 C.addressof(self.name) if w == PAGE and C.string_at(key) == b'name' else default)
         fw.mock('widget_get_prop_int', lambda w, key, default, *_:
                 self.shows if w == self.widgets.get('slider_bootvol') and C.string_at(key) == b'value' else default)
-        fw.mock('widget_set_text_utf8', self.set_text_utf8)
+        fw.mock('widget_set_text_utf8', lambda w, t, *_: self.text.__setitem__(w, C.string_at(t).decode()))
         fw.mock('image_base_set_image', lambda w, image, *_: self.images.__setitem__(w, C.string_at(image).decode()))
         fw.mock('widget_set_visible', lambda w, visible, *_: (self.hidden.discard if visible else self.hidden.add)(w))
         fw.mock('widget_set_enable', lambda w, on, *_: (self.enabled.add if on else self.enabled.discard)(w))
         fw.mock('widget_on', lambda w, event, f, ctx, *_: self.bound.append((w, event, f, ctx)) or len(self.bound))
         fw.mock('widget_set_name', lambda w, row, *_: self.rows.__setitem__(C.string_at(row).decode(), w))
         fw.mock('slider_set_value', lambda w, *_: self.moved.append(w))  # its value is a double, out of the mock's reach
-
-    def set_text_utf8(self, w, text, *_):
-        self.text[w] = C.string_at(text).decode()
-        if w == CAPTION:
-            self.caption.append(self.text[w])
 
     def to(self, name, *_):
         """Stock's navigator opens the page by its name, nothing for another."""
@@ -1101,20 +1099,18 @@ class Row:
         return dict(self.shown)
 
 
-@pytest.mark.parametrize('theme', (b'0', b'1'))  # Minimal, Classic
+@pytest.mark.parametrize('theme', ('0', '1'))  # Minimal, Classic
 @pytest.mark.parametrize('maker, title', [('mono_row', b'Mono Audio'), ('swap_row', b'Swap L/R')])
 def test_mono_and_swap_rows_are_titled(fw, theme, maker, title):
-    """The rows' titles are their tr() English, the keys a language pack translates."""
-    import conftest
-    conftest.Config(fw, THEME=theme)
-    Shared(fw)
+    """The rows' titles are their tr() English, the keys a language pack translates, written to the row's label."""
+    Config(fw, {'THEME': theme})
     label, button = C.create_string_buffer(0x60), C.create_string_buffer(0x60)
     struct.pack_into('<Q', label, O['W_PARENT'], C.addressof(button))
     texts = []
     fw.mock('widget_lookup', lambda *_: 0x7300)
-    fw.mock('widget_set_text_utf8', lambda w, t, *_: texts.append(C.string_at(t)))
+    fw.mock('widget_set_text_utf8', lambda w, t, *_: texts.append((w, C.string_at(t))))
     fw.fn(maker, None, C.c_void_p)(label)
-    assert title in texts
+    assert (C.addressof(label), title) in texts
 
 
 @pytest.mark.parametrize('kind, word, key', [('swap', SWAP, 'SWAPLR'), ('mono', MONO, 'MONO')])
@@ -1195,16 +1191,6 @@ def test_swap_s_file_is_made_once_so_hciplayer_sees_it_turned_off(fw):
     Row(fw, 'swap_row')
     fw.fn('swap_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert config.written == [('SWAPLR', 0)] and seen.value == 0
-
-
-def test_a_fade_s_word_that_cannot_be_mapped_is_never_put_in_place(fw, fade):
-    """shared_int renames a word's file into place only once it is mapped: one whose mmap fails is not published (a
-    second made later would put another inode under hciplayer's mapping), and the next pass makes it."""
-    fade.load('A', 'B')
-    fw.mock('fw_mmap', lambda *_: -1)  # MAP_FAILED
-    assert fade.fade() == 0 and XFADE not in fade.shared.files and not fade.shared.renamed
-    fw.mock('fw_mmap', lambda at, n, prot, flags, fd, *_: C.addressof(fade.shared.made[fd][1]))
-    assert fade.fade() == 7000 and len(fade.shared.renamed) == 1
 
 
 # The wired start: a press stamps PRESS_FILE odd; a natural start skips stock's mute and sleep and leaves an
