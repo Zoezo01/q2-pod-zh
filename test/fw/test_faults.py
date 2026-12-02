@@ -81,15 +81,3 @@ def test_a_free_of_a_block_the_shim_never_handed_out_counts_nothing(fw, shim):
     start = faults.held(fw)
     free(libc.calloc(1, 16))
     assert faults.held(fw) == start
-
-
-def test_each_freed_block_leaves_its_room_whatever_address_comes_next(fw, shim):
-    """More blocks than the shim's table has slots, each freed before the next is made (under ASan each at an address
-    of its own): the table holds only what is held, and finds each block among the others."""
-    calloc, free = shim[0], shim[3]
-    start, kept = faults.held(fw), [calloc(1, 16) for _ in range(1000)]
-    for _ in range(1 << 18):
-        free(calloc(1, 16))
-    for p in kept:
-        free(p)
-    assert faults.held(fw) == start

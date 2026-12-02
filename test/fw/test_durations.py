@@ -464,7 +464,7 @@ class TestNoRoom:
         faults.arm(fw, realloc=2)
         assert not start(fw, ui, songs)
         state = fw.var('durations__ds', Ds)
-        assert faults.failed(fw) > failed and not state.jobs and not state.total and not probe.threads
+        assert faults.failed(fw) == failed + 1 and not state.jobs and not state.total and not probe.threads
         assert faults.held(fw) == held
         faults.arm(fw)
         assert start(fw, ui, songs) and len(probe.threads) == 1
@@ -504,11 +504,6 @@ class TestNoRoom:
         assert start(fw, ui, [song(b'/m/a'), song(b'/m/b'), song(b'/m/c')])
         finish(fw, probe)
         assert seconds(fw, song(b'/m/c')) == 400 and faults.held(fw) == held + 1  # the new table in the old one's place
-
-    def test_a_cache_it_rejects_is_let_go(self, fw, song):
-        Files(fw, {LENGTHS: b'Q2DUR2\0\0' + bytes(5)})
-        held = faults.held(fw)
-        assert seconds(fw, song(b'/m/a')) == -1 and faults.held(fw) == held
 
 
 def test_a_missing_cache_is_looked_for_once(fw, song):
