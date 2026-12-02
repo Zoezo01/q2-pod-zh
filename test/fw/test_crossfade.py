@@ -1101,6 +1101,22 @@ class Row:
         return dict(self.shown)
 
 
+@pytest.mark.parametrize('theme', (b'0', b'1'))  # Minimal, Classic
+@pytest.mark.parametrize('maker, title', [('mono_row', b'Mono Audio'), ('swap_row', b'Swap L/R')])
+def test_mono_and_swap_rows_are_titled(fw, theme, maker, title):
+    """The rows' titles are their tr() English, the keys a language pack translates."""
+    import conftest
+    conftest.Config(fw, THEME=theme)
+    Shared(fw)
+    label, button = C.create_string_buffer(0x60), C.create_string_buffer(0x60)
+    struct.pack_into('<Q', label, O['W_PARENT'], C.addressof(button))
+    texts = []
+    fw.mock('widget_lookup', lambda *_: 0x7300)
+    fw.mock('widget_set_text_utf8', lambda w, t, *_: texts.append(C.string_at(t)))
+    fw.fn(maker, None, C.c_void_p)(label)
+    assert title in texts
+
+
 @pytest.mark.parametrize('kind, word, key', [('swap', SWAP, 'SWAPLR'), ('mono', MONO, 'MONO')])
 def test_swap_click_saves_and_tells_the_player(fw, kind, word, key):
     config, shared = Config(fw), Shared(fw)
