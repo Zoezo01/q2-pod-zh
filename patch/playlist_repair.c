@@ -64,7 +64,7 @@ static struct {
     rp_hit_t *hits;
     unsigned mask;
     int cap, n, missing, repaired, cd, failed;
-    int nhits, caphits, page_rows, page_last, last, same; /* last: the playlist's last id read */
+    int nhits, caphits, page_rows, page_last, last, same; /* last: the last row held's id */
     int cancel, done; /* atomic: the UI sets cancel, the worker sets done */
     /* the UI's */
     unsigned gen; /* library_gen as the repair starts */
@@ -151,7 +151,7 @@ static int rp_play_row(void *ctx, int n, char **v, char **c) {
     r->text = strdup(v[1]);
     if (!r->text) return 1; /* out of memory: the read fails, and nothing is written */
     ++rp.n;
-    r->id = atoi(v[0]);
+    rp.last = r->id = atoi(v[0]);
     r->start = v[5] ? atoi(v[5]) : 0;
     r->end = v[6] ? atoi(v[6]) : 0;
     r->track = v[7] ? atoi(v[7]) : 0;
@@ -202,7 +202,6 @@ static int rp_read(void *db) {
     rp.rows = calloc(n ? (unsigned)n : 1, sizeof *rp.rows);
     if (!rp.rows) return 0;
     if (!rp_pages(db, rp.cd, rp_play_row) || rp_cancelled()) return 0;
-    rp.last = rp.page_last;
     for (int i = 0; i < rp.n; ++i) {
         if (rp_cancelled()) return 0;
         rp_row_t *r = rp.rows + i;
@@ -301,7 +300,9 @@ static int rp_is(void *ctx, int n, char **v, char **c) {
 }
 /* m's playlist row (of cd) takes song's columns, as stock's Add to Playlist writes them. 1 when
  * one row changed: a row or a song gone, or moved, since the read changes none, nor does one whose
- * song was added to the playlist since (a row past the last id read). -1 on an error. */
+ * song was added to the playlist since (a row past the last one held). ponytail: a song added and
+ * moved up among those rows meanwhile is not seen, as the move gives it an id below that; a look at
+ * every row would read the playlists once a repaired song, the write lock held. -1 on an error. */
 static int rp_update(void *db, int cd, rp_row_t *m, int song) {
     char sql[800];
     int changed = 0;
@@ -369,12 +370,12 @@ static void rp_free(void) {
 static void *rp_worker(void *unused) {
     thread_lower(0); /* below the player and the UI, as the art worker's */
     void *db = 0;
-    int ok = !lib_db_open(&db, "PRAGMA busy_timeout=500");
+    int ok = !lib_db_open(&db, "PRAGMA busy_timeout=500"), saved = 1;
     if (ok) ok = rp_read(db);
     if (ok && rp.missing) ok = rp_pages(db, -1, rp_library_row);
-    if (ok && rp.missing) ok = rp_fix(db);
+    if (ok && rp.missing) saved = rp_fix(db);
     if (db) sqlite3_close(db);
-    rp.failed = !ok && !rp_cancelled();
+    rp.failed = !saved || (!ok && !rp_cancelled()); /* a read a library write stops is no failure */
     rp_free();
     __atomic_store_n(&rp.done, 1, __ATOMIC_RELEASE);
     return 0;
@@ -412,8 +413,10 @@ static int rp_poll(const void *unused) {
     if (rp.page) pl_title(rp.page, 0);
     rp.page = 0;
     if (rp.repaired) playlist_art_refresh(); /* the 2x2s and the covers name their files again */
-    /* not once the page closed, nor when the library's write stopped it before it saved any */
-    if (!__atomic_load_n(&rp.cancel, __ATOMIC_ACQUIRE) && (rp.repaired || !rp_cancelled()))
+    /* not once the page closed, nor when the library's write stopped it before it saved any; a
+     * failed save is said */
+    if (!__atomic_load_n(&rp.cancel, __ATOMIC_ACQUIRE) &&
+        (rp.failed || rp.repaired || !rp_cancelled()))
         rp_say();
     return 0; /* RET_REMOVE */
 }

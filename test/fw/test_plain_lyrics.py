@@ -137,6 +137,28 @@ def test_plain_lyrics_the_loader_would_trim_to_nothing_are_passed_over(fw, blank
     assert search(fw) == LRC_NONE
 
 
+@pytest.mark.parametrize('tags', ['[ar:Me]\n[ti:Song]\n', '\ufeff[AR:Me] \r\n\u00a0[ti:Song]\u3000', '[by:x]', '<00:01.00>[ti:Song]'])
+def test_plain_lyrics_of_only_id_tags_are_passed_over(fw, tags):
+    Net(fw, {LRCLIB: plain_reply({'plainLyrics': tags}, {'plainLyrics': 'Words\n'})})
+    file = Written(fw)
+    assert search(fw) == LRC_PLAIN and file.text == BOM + b'Words\n'
+    Net(fw, {LRCLIB: plain_reply({'plainLyrics': tags})})
+    assert search(fw) == LRC_NONE
+
+
+@pytest.mark.parametrize('words', ['[ar:Me]\n\nWords', '[ar:Me] more', '[Verse: loud]', '[ar:Me', '[ti:Song]\r\rWords\r'])
+def test_plain_lyrics_with_a_line_to_show_are_saved_whole(fw, words):
+    Net(fw, {LRCLIB: plain_reply({'plainLyrics': words}, {'plainLyrics': 'Other\n'})})
+    file = Written(fw)
+    assert search(fw) == LRC_PLAIN and file.text == BOM + words.encode()
+
+
+def test_a_stamp_alone_in_plain_lyrics_hides_no_other_line(fw):
+    Net(fw, {LRCLIB: plain_reply({'plainLyrics': '[00:01.00]\nWords\n'})})
+    file = Written(fw)
+    assert search(fw) == LRC_PLAIN and file.text == BOM + b'(00:01.00)\nWords\n'
+
+
 def test_plain_is_not_taken_when_it_is_not_allowed(fw):
     Net(fw, {LRCLIB: plain_reply({'plainLyrics': 'Plain'})})
     file = Written(fw)

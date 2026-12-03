@@ -162,7 +162,7 @@ def test_other_angle_brackets_are_text(fw):
     (b'\xe3\x80', 0), (b'\xe3\x80\x81', 0), (b'\xe2\x80\x8c', 0), (b'\xef\xbb', 0), (b'\xe3', 0),
 ])
 def test_a_space_at_the_start(fw, s, k):
-    assert fw.fn('lrc_space', C.c_int, C.c_void_p)(block(fw, s)) == k
+    assert fw.fn('lyrics__lrc_space', C.c_int, C.c_void_p)(block(fw, s)) == k
 
 
 def trim(fw, s, marks=()):

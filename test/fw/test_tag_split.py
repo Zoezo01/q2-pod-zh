@@ -37,6 +37,12 @@ def library(library, tmp_path_factory):
     ('A (feat. B [Live])', 'B [Live]', 1, True), ('A (feat. B (Live))', 'B (Live)', 1, True),
     ('A [feat. B (Live)] C', 'B (Live)', 1, True), ('A (feat. B [Live]) C', 'C', 1, False),
     ('A (feat. B (ft. C)); D', 'C', 1, True), ('A (feat. B (ft. C)); D', 'D', 1, True),
+    ('A (feat. B (ft. C); D)', 'D', 1, True), ('A (feat. B (ft. C); D)', 'C', 1, True), ('A (feat. B (ft. C); D)', 'D)', 1, False),
+    ('A (feat. B [ft. C]; D)', 'D', 1, True), ('A (feat. B [ft. C (Live)]; D) E; F', 'C (Live)', 1, True),
+    ('A (feat. B [ft. C (Live)]; D) E; F', 'D', 1, True), ('A (feat. B [ft. C (Live)]; D) E; F', 'F', 1, True),
+    ('A (feat. B (ft. C) E); D', 'D', 1, True), ('A (feat. B (ft. C) E); D', 'E', 1, False),
+    ('A (feat. B (ft. C (ft. D); E) F; G)', 'E', 1, True), ('A (feat. B (ft. C (ft. D); E) F; G)', 'G', 1, True),
+    ('A' + ' (ft. B' * 40 + ')' * 40, 'B', 1, True),
     ('A [Live] (feat. B)', 'B', 1, True), ('Folk, World, & Country', 'World', 0, False), ('Rock; feat. Pop', 'Pop', 0, False),
 ])
 def test_a_tag_names_the_names_its_rule_splits_it_into(fw, tag, name, artists, want):

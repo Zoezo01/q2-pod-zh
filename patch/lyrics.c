@@ -101,7 +101,7 @@ static void lrc_words(char *s, lrc_mark *m, unsigned cap, unsigned *n, int keep)
 
 /* The bytes of the space at p: ASCII's space, tab, vertical tab or form feed, a no-break,
  * ideographic or zero-width space, or a byte-order mark; else 0. */
-int lrc_space(const char *p) {
+static int lrc_space(const char *p) {
     const unsigned char *u = (const unsigned char *)p;
     if (*u == ' ' || *u == '\t' || *u == '\v' || *u == '\f') return 1;
     if (u[0] == 0xc2 && u[1] == 0xa0) return 2;
@@ -155,6 +155,21 @@ static int lrc_id(const char *s) {
         if (!key[i][j] && s[1 + j] == ':') return 1;
     }
     return 0;
+}
+
+/* Whether text, untimed, has a line the loader shows: one not blank and no ID tag. */
+int lrc_shows(const char *text) {
+    char *copy = strdup(text), *e;
+    int shows = 0;
+    for (char *s = copy; s && *s && !shows; s = e) {
+        for (e = s; *e && *e != '\n' && *e != '\r';) ++e;
+        if (*e) *e++ = 0;
+        lrc_words(s, 0, 0, 0, 0);
+        s = lrc_trim(s, 0, 0);
+        shows = *s && !lrc_id(s);
+    }
+    free(copy);
+    return shows;
 }
 
 /* text's lines, cut in place, into *lp and their word stamps (a line's only when it has one stamp)

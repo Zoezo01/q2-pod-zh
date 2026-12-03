@@ -64,18 +64,22 @@ static unsigned feat_word(const char *tag, unsigned i) {
 
 /* The names in a tag, each trimmed and none empty, in spans; the count. A bracketed feat. word
  * ("A (feat. B)") ends its name at the bracket's own close ("A (feat. B [Live])" gives "B [Live]"),
- * and what follows that up to the next separator is dropped; "A (feat. B; C)" gives B and C. */
+ * and what follows that up to the next separator is dropped; "A (feat. B; C)" gives B and C, and
+ * one within another ("A (feat. B (ft. C); D)") leaves the outer's close to end D. ponytail: past
+ * TAG_PARTS - 1 of them one in another, a close may stay in a name. */
 static unsigned split_tag(const char *tag, int artists, struct span *spans) {
     unsigned len = (unsigned)strlen(tag), n = 0, start = 0;
-    int dropped = 0, depth = 0; /* depth: brackets like it opened within the feat. word's own */
-    char open = 0, close = 0;   /* that bracket, and its close; 0 outside one */
+    /* the feat. words' brackets open at i, their closes (0 in none), and the brackets like each
+     * opened within it */
+    char open[TAG_PARTS] = { 0 }, close[TAG_PARTS] = { 0 };
+    int dropped = 0, in = 0, depth[TAG_PARTS] = { 0 };
     for (unsigned i = 0; i < len; ++i) {
         unsigned sep = 0, end = i;
         int opens = 0;
-        if (close && tag[i] == open) ++depth;
-        if (close && tag[i] == close && !depth--) {
+        if (tag[i] == open[in]) ++depth[in];
+        if (tag[i] == close[in] && !depth[in]--) {
             if (!dropped) n = add_span(spans, n, tag, start, i);
-            close = 0, dropped = 1, start = i + 1;
+            --in, dropped = 1, start = i + 1;
             continue;
         }
         if (tag[i] == ';') {
@@ -90,7 +94,10 @@ static unsigned split_tag(const char *tag, int artists, struct span *spans) {
         if (!sep) continue;
         if (!dropped) n = add_span(spans, n, tag, start, end);
         dropped = 0;
-        if (opens) open = tag[end], close = open == '(' ? ')' : ']', depth = 0;
+        if (opens && in < TAG_PARTS - 1) {
+            depth[in] -= tag[end] == open[in]; /* its own close ends this one */
+            open[++in] = tag[end], close[in] = tag[end] == '(' ? ')' : ']', depth[in] = 0;
+        }
         start = i + sep;
         i += sep - 1;
     }

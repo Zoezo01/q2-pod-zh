@@ -213,14 +213,17 @@ def test_a_page_of_songs_of_one_name_is_queued_once_a_row(fw, tmp_path):
     assert len(looks) == 999 + 600
 
 
-def test_a_song_added_to_the_playlist_meanwhile_gets_no_second_copy(fw, tmp_path):
-    path = tmp_path / 'database.db'
+@pytest.mark.parametrize('at', [b'select id,fileurl', b'begin immediate'])
+def test_a_song_added_to_the_playlist_meanwhile_gets_no_second_copy(fw, tmp_path, at):
+    """Between the count and the read, so past the rows the count made room for, or once the read is done."""
+    path, added = tmp_path / 'database.db', []
     build(path)
     Card(fw, files={p: b'' for p in CARD})
 
     def add(sql):
-        if sql != b'begin immediate':
+        if added or not sql.startswith(at):
             return
+        added.append(1)
         db = sqlite3.connect(path)
         db.executemany('insert into playlist(id,fileurl,name,cd_num,time,time_end) values(?,?,?,?,?,?)', [
             (301, '/mnt/mmc/NEW/a.flac', 'Alpha', 2, 0, 0),        # row 101's song, by a card's other case
@@ -250,14 +253,15 @@ def test_an_error_at_a_row_saves_none_and_says_so(fw, tmp_path):
     assert (r.failed, r.repaired) == (1, 0) and rows_of(path) == before  # 101's, done before it, too
 
 
-@pytest.mark.parametrize('cancel, written, repaired, said', [
-    (0, 0, 1, 1), (0, 1, 1, 1),  # what was saved is counted, though the library was written since
-    (0, 0, 0, 1), (0, 1, 0, 0),  # nothing saved, and the library's write stopped it
-    (1, 0, 1, 0)])               # the page closed
-def test_what_was_saved_is_said_while_the_page_is_open(fw, cancel, written, repaired, said):
+@pytest.mark.parametrize('cancel, written, repaired, failed, said', [
+    (0, 0, 1, 0, 1), (0, 1, 1, 0, 1),  # what was saved is counted, though the library was written since
+    (0, 0, 0, 0, 1), (0, 1, 0, 0, 0),  # nothing saved, and the library's write stopped it
+    (0, 0, 0, 1, 1), (0, 1, 0, 1, 1),  # a failed save, whether the library was written or not
+    (1, 0, 1, 0, 0), (1, 0, 0, 1, 0)])  # the page closed
+def test_what_was_saved_is_said_while_the_page_is_open(fw, cancel, written, repaired, failed, said):
     r, toasts = fw.var('playlist_repair__rp', Repair), []
     fw.mock('navigator_to_with_context', lambda page, info, *_: toasts.append(C.string_at(info + 8)))
-    r.done, r.running, r.cancel, r.missing, r.repaired = 1, 1, cancel, 2, repaired
+    r.done, r.running, r.cancel, r.missing, r.repaired, r.failed = 1, 1, cancel, 2, repaired, failed
     r.gen = fw.var('library_gen', C.c_uint).value + written
     assert fw.fn('playlist_repair__rp_poll', C.c_int, C.c_void_p)(None) == 0
     assert len(toasts) == said and r.running == 0
@@ -403,14 +407,20 @@ def test_without_a_poll_or_a_worker_nothing_starts(fw):
     assert started and removed == [7] and (r.running, r.timer) == (0, 0)
 
 
-def test_a_commit_that_fails_saves_nothing_and_says_so(fw, tmp_path):
-    path = tmp_path / 'database.db'
+@pytest.mark.parametrize('at', [b'', b'begin immediate', b'commit'])  # the library is written then too
+def test_a_commit_that_fails_saves_nothing_and_says_so(fw, tmp_path, at):
+    path, gen = tmp_path / 'database.db', fw.var('library_gen', C.c_uint)
     build(path)
     before = rows_of(path)
     Card(fw, files={p: b'' for p in CARD})
     reader = sqlite3.connect(path)
     read = reader.cursor()  # open at its first row, it keeps the commit out past the busy timeout
-    real_sqlite(fw, path, lambda sql: sql == b'commit' and read.execute('select id from playlist').fetchone())
+
+    def busy(sql):
+        if sql == b'commit':
+            read.execute('select id from playlist').fetchone()
+        gen.value += sql == at
+    real_sqlite(fw, path, busy)
     r = run_worker(fw, cd=2)
     reader.close()
     assert (r.failed, r.repaired) == (1, 0) and rows_of(path) == before

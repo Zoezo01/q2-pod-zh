@@ -675,7 +675,7 @@ void draw_centred(canvas_t *canvas, const unsigned *s, unsigned n, const void *r
 /* bidi_text.c: right-to-left text as AWTK's widgets draw it (visual order, Arabic shaped) */
 int bidi_rtl(const unsigned *s, unsigned n);
 int bidi_visual(const unsigned *s, unsigned n, unsigned *out);
-int lrc_space(const char *p); /* lyrics.c: the bytes of the space at p */
+int lrc_shows(const char *t); /* lyrics.c: t, untimed, has a line its loader shows */
 int utf8_text(const char *s); /* xiph.c: valid UTF-8, a 4-byte character too */
 void utf8_mend(char *s);      /* xiph.c: s valid UTF-8, the bytes of no whole character gone */
 /* Lyrics as lyrics.c's loader reads them: each line's start (ms, LRC_FAR unsynced), the order it
