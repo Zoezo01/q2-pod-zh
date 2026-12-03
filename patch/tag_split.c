@@ -35,7 +35,7 @@ static int blank(char c) { return c == ' ' || c == '\t'; }
 static int lower_ascii(int c) { return (unsigned)(c - 'A') < 26u ? c + 32 : c; }
 
 int tag_split_artists(void) { return pod_value(POD_SPLIT_ARTISTS); }
-int tag_split_genres(void) { return pod_value(POD_SPLIT_GENRES); }
+static int tag_split_genres(void) { return pod_value(POD_SPLIT_GENRES); }
 
 /* Adds [from, to) trimmed to spans[n] when it is not empty; the new count. */
 static unsigned add_span(struct span *s, unsigned n, const char *tag, unsigned from, unsigned to) {

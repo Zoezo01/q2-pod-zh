@@ -135,7 +135,7 @@ int ld_find(int album) {
 }
 
 /* Request s given up if still only wanted, or read and not taken: 1 when it was. */
-int ld_drop(int s) {
+static int ld_drop(int s) {
     int w = LD_WANT;
     if (__atomic_compare_exchange_n(&fx.ld[s].state, &w, LD_FREE, 0, __ATOMIC_RELAXED,
                                     __ATOMIC_RELAXED))

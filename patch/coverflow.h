@@ -315,7 +315,6 @@ enum { LD_FREE, LD_WANT, LD_READ, LD_READY };
 int half_read(unsigned key, unsigned *tex);
 int ld_state(int s);
 int ld_find(int album);
-int ld_drop(int s);
 void ld_ask(const int *want, int k);
 void ld_take(int s, int i, int a);
 void ld_quit(void);
