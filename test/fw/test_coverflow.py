@@ -80,12 +80,12 @@ def api(fw):
            'coverflow__stamp': (u, ptr), 'coverflow__lift': (None, i, u), 'coverflow__sort_saved': (i,),
            'coverflow_sort_name': (C.c_char_p,), 'coverflow_sort_step': (None,), 'coverflow__sort_next': (i, i),
            'blob_io': (i, C.c_char_p, C.c_char_p, ptr, u, i), 'file_size': (C.c_long, C.c_char_p),
-           'coverflow__ff_run': (i, C.c_char_p, C.c_char_p, i, i, ptr, ptr), 'coverflow__build_art': (None, ptr),
+           'coverflow_art__ff_run': (i, C.c_char_p, C.c_char_p, i, i, ptr, ptr), 'build_art': (None, ptr),
            'coverflow__worker': (ptr, ptr), 'art_strike': (None, C.c_char_p), 'coverflow_clean_end': (None,),
            'thumb': (i, C.c_char_p, C.c_char_p, i, i),
-           'coverflow__grid_cover': (i, C.c_char_p, C.c_char_p, i, i, i), 'coverflow_album_cover': (i, C.c_char_p, C.c_char_p, i, i),
+           'coverflow_art__grid_cover': (i, C.c_char_p, C.c_char_p, i, i, i), 'coverflow_album_cover': (i, C.c_char_p, C.c_char_p, i, i),
            'coverflow_grid_cover': (i, C.c_char_p, C.c_char_p, i, i), 'coverflow_folder_cover': (i, C.c_char_p, C.c_char_p, i, i),
-           'coverflow_player_cover': (i, C.c_char_p, C.c_char_p, i, i), 'coverflow__marked_empty': (i, C.c_char_p),
+           'coverflow_player_cover': (i, C.c_char_p, C.c_char_p, i, i), 'coverflow_art__marked_empty': (i, C.c_char_p),
            'now_cover': (C.c_ubyte, ptr, ptr), 'hash_bytes': (u, u, ptr, u), 'fnv': (u, u, C.c_char_p),
            'album_ident': (u, C.c_char_p, C.c_char_p, C.c_char_p)}
     fw.fn('cf_restyle', None)()  # the theme's Cover Flow values, as the page's open copies them
