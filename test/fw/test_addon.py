@@ -2523,6 +2523,23 @@ def test_a_restart_gives_up_on_the_old_loop(fw):
     assert a.launched == 1
 
 
+@pytest.mark.parametrize('why', ['restart', 'relaunch'], ids=['restart', 'usb'])
+def test_an_app_waiting_to_start_again_is_not_polled(fw, why):
+    """Its status file, left in /tmp by the run being stopped, still says hold=1: none of it is read, so it keeps
+    neither Standby nor power-off away."""
+    world, a = running(fw, b'hold=1\n')
+    a.launched = 0
+    if why == 'restart':  # Retry's, its old loop still going
+        a.restart, a.restart_at = 1, world.ms
+    else:  # USB storage, its page still up
+        a.relaunch = 1
+        del world.files[b'/tmp/q2-foo']
+        fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) == b'usbmode_page')
+    addon_poll(fw, world)
+    assert a.hold == 0 and not fw.calls('reset_poweroptions_timer') and b'/tmp/q2-foo.state' not in world.names.values()
+    assert (a.restart, a.relaunch, a.launched) == (why == 'restart', why == 'relaunch', 0) and world.of('system') == []
+
+
 @pytest.mark.parametrize('usb_page, on_the_card', [(1, 1), (0, 0)], ids=['the USB page still up', 'the card not back yet'])
 def test_an_app_stopped_for_usb_starts_when_the_card_is_back(fw, usb_page, on_the_card):
     """Each alone holds it: the USB storage page up with the binary there, or the page gone with the binary not back
