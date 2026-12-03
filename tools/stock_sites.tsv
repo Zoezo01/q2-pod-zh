@@ -474,7 +474,7 @@ demo	0x69f19c	0x4	input_method_default_on_win_close	`sw $zero, 0xc($16)`, the de
 demo	0x69f734	0x4	sub_69f638	`sw $22, 0x4($16)`, before 1st of 2 calls to sub_69f09c, after "suggest_words_zh_cn.dat"; patch/language.c language_keyboard
 demo	0x69f77c	0x4	sub_69f638	the only call to widget_get_prop, after "suggest_words_zh_cn.dat"; patch/language.c language_keyboard
 demo	0x6b3350	0x4	input_device_status_handle_event	`beqz $19, -43 words` (2nd of 7 such), before 2nd of 4 calls to system_info; patch/addon.c game_poll
-demo	0x6b3514	0x4	input_device_status_handle_event	`sb $zero, 0xc($17)` (2nd of 2 such), after "double clicked"; patch/navigation.c STALE_NOTES
+demo	0x6b3514	0x4	input_device_status_handle_event	`sb $zero, 0xc($17)` (2nd of 2 such), after "double clicked"; patch/input_gates.c STALE_NOTES
 demo	0x6b35fc	0x4	input_device_status_handle_event	`beqz $2, +18 words` (6th of 9 such), before 1st of 2 calls to memset, after "double clicked"; tools/build.py KEY_ABORTED
 demo	0x6b3658	0x4	input_device_status_handle_event	the load of $25 for the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b3668	0x4	input_device_status_handle_event	the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS

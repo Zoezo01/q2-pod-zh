@@ -1101,7 +1101,7 @@ def test_a_headset_that_cant_or_wont_keeps_software_volume(fw, level, refuse):
     headset = Headset(fw, level, refuse)
     headset.btvol(40, 20)
     assert headset.gains == [(40, 20)]
-    assert fw.var('navigation__btvol', Btvol).failed == 1 and fw.fn('headset_gain', C.c_int)() == fw.var('g_volume', C.c_ubyte).value
+    assert fw.var('output_volume__btvol', Btvol).failed == 1 and fw.fn('headset_gain', C.c_int)() == fw.var('g_volume', C.c_ubyte).value
 
 
 def test_zero_still_mutes_in_software(fw):
@@ -1131,7 +1131,7 @@ class VolPoll:
         fw.var('g_volume', C.c_ubyte).value = volume
         if ready:
             self.headset.btvol(volume, volume)
-        self.poll = fw.fn('navigation__bt_volume_poll', None)
+        self.poll = fw.fn('bt_volume_poll', None)
 
     def reads(self):
         return len(self.fw.calls('btctl_transport_get_volume'))
@@ -1142,7 +1142,7 @@ class VolPoll:
 def test_the_headsets_level_is_read_at_its_pace(fw, lit, failed, limit, gap):
     vol = VolPoll(fw, limit=limit)
     fw.var('g_backlight_status', C.c_ubyte).value = lit
-    fw.var('navigation__btvol', Btvol).failed = failed
+    fw.var('output_volume__btvol', Btvol).failed = failed
     vol.poll()
     reads = vol.reads()
     vol.clock.now += gap - 1
@@ -1188,7 +1188,7 @@ def test_a_level_lost_falls_back_to_the_q2s_volume(fw, level):
     vol = VolPoll(fw, volume=33)
     vol.headset.level = level
     vol.poll()
-    assert fw.var('navigation__btvol', Btvol).ready == 0 and fw.calls('device_set_volume')[-1][1][:2] == (33, 0)
+    assert fw.var('output_volume__btvol', Btvol).ready == 0 and fw.calls('device_set_volume')[-1][1][:2] == (33, 0)
 
 
 def test_a_reconnect_keeps_the_q2s_volume(fw):
@@ -1199,11 +1199,11 @@ def test_a_reconnect_keeps_the_q2s_volume(fw):
 
 def test_a_dropped_link_clears_the_state(fw):
     vol = VolPoll(fw)
-    fw.var('navigation__btvol', Btvol).failed = 1
+    fw.var('output_volume__btvol', Btvol).failed = 1
     fw.var('bt_linkstatus', C.c_ubyte).value = 0
     vol.clock.now += O['BT_VOLUME_SLOW_MS']
     vol.poll()
-    state = fw.var('navigation__btvol', Btvol)
+    state = fw.var('output_volume__btvol', Btvol)
     assert (state.ready, state.failed) == (0, 0)
 
 
@@ -1212,7 +1212,7 @@ def test_a_dark_and_quiet_wait_stretches_to_the_dark_poll(fw):
     sleep = fw.fn('ringnav_dark_usleep', C.c_int, C.c_uint)
     for us in (10000, 999999, 1000000, 3000000):
         sleep(us)
-    C.c_int.in_dll(fw.lib, 'navigation__dark_quiet').value = 1
+    C.c_int.in_dll(fw.lib, 'ui_loop__dark_quiet').value = 1
     for us in (10000, 999999, 1000000, 3000000):
         sleep(us)
     dark = O['DARK_POLL_US']
@@ -1256,7 +1256,7 @@ def test_mainscheduling_runs_every_100_ms(fw):
 
 def test_dark_and_quiet_it_runs_every_dark_poll(fw):
     sched = Scheduling(fw)
-    C.c_int.in_dll(fw.lib, 'navigation__dark_quiet').value = 1
+    C.c_int.in_dll(fw.lib, 'ui_loop__dark_quiet').value = 1
     poll = O['DARK_POLL_US'] // 1000
     assert sched.at(0, 100, poll - 1, poll) == [True, False, False, True]
 
@@ -1323,7 +1323,7 @@ def now_playing_top(fw, name=b'playing_page'):
 def test_now_playing_animates_while_its_lyrics_glide_or_its_marquee_moves(fw, st, top, glide, marquee, off, over, animating):
     keep = now_playing_top(fw, top)
     st('lyric_glide').value, st('np_marquee', C.c_uint).value, st('np_off').value, st('np_over').value = glide, marquee, off, over
-    assert fw.fn('navigation__np_animating', C.c_int)() == animating
+    assert fw.fn('ui_loop__np_animating', C.c_int)() == animating
 
 
 class Wm:
@@ -1361,7 +1361,7 @@ def test_a_game_in_front_keeps_the_loop_paced_and_one_behind_now_playing_doesnt(
     keep = now_playing_top(fw, b'home_page')
     gm = fw.var('addon__gm', Game)
     gm.pid, gm.native = 78, native
-    assert fw.fn('navigation__np_animating', C.c_int)() == (not native)
+    assert fw.fn('ui_loop__np_animating', C.c_int)() == (not native)
 
 
 NP_UPDATE = 0x53cf08  # Now Playing's update: (window, force); the title, artist, heart and lyric rows only forced or flagged
@@ -2463,7 +2463,7 @@ def test_return_by_button_ends_touch_mode_after_stocks_slide(fw, keys, st):
     list_page(ui)
     st('touch_mode').value = 1
     keys(KEY_RETURN)
-    assert ui.due('navigation__untouch') and st('touch_mode').value == 1
+    assert ui.due('untouch') and st('touch_mode').value == 1
     fw.mock('timer_add', lambda *_: 0)
     keys(KEY_RETURN, 10)
     assert st('touch_mode').value == 0  # no timer: at once
@@ -3034,7 +3034,7 @@ class Loop:
         return [c[1][0] for c in self.fw.calls()[calls:] if c[0] == 'sleep_ms']
 
     def dark_quiet(self):
-        return C.c_int.in_dll(self.fw.lib, 'navigation__dark_quiet').value
+        return C.c_int.in_dll(self.fw.lib, 'ui_loop__dark_quiet').value
 
 
 def test_dark_and_quiet_the_loop_idles_long(fw, stock_bytes, st):
@@ -3311,14 +3311,14 @@ def test_a_touch_shows_the_selection_again_as_it_lifts(fw, stock_bytes, st, lit,
     keys(O['EVT_POINTER_FIRST'], 0)
     st('touch_mode').value = 1  # ringnav_touch's hide_outline
     keys(O['EVT_POINTER_MOVE_BEFORE'] - 1, 0, 10)
-    assert not ui.due('navigation__untouch')
+    assert not ui.due('untouch')
     if tap:  # stock raises the click inside its handling of the lift
         click = C.create_string_buffer(0x40)
         struct.pack_into('<i', click, EVENT_TYPE, EVT_CLICK)
         fw.mock('stock_input_trampoline', lambda *_: fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(
             sv.children[1].p, click) and 0)
     keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
-    for t in ui.due('navigation__untouch'):
+    for t in ui.due('untouch'):
         ui.fire(timer=t)
     assert st('touch_mode').value == (not relit)
 

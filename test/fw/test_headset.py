@@ -837,7 +837,7 @@ def test_a_link_without_ear_reports_pauses_nothing(fw):
     assert player.toggles() == 0 and hs(fw).linked == 1
 
 
-class BtVol(C.Structure):  # navigation.c btvol: the headset's volume sync
+class BtVol(C.Structure):  # output_volume.c btvol: the headset's volume sync
     _fields_ = [('checked', C.c_uint), ('ready', C.c_int), ('last', C.c_int), ('failed', C.c_int)]
 
 
@@ -847,7 +847,7 @@ def test_each_link_change_syncs_the_headset_s_volume_afresh(fw, before, after):
     threads(fw)
     flags(fw, link=before)
     poll(fw, player)
-    btvol = fw.var('navigation__btvol', BtVol)
+    btvol = fw.var('output_volume__btvol', BtVol)
     btvol.ready = 1
     poll(fw, player)
     assert btvol.ready == 1  # no change, no reset

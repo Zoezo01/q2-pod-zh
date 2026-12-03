@@ -1090,7 +1090,7 @@ def test_the_wheel_ticks_as_the_ring_does_and_leaves_the_queue_room(fw, player):
 def test_the_wheel_passes_buttons_lock_while_dark(fw, player):
     loop = Loop(fw)
     assert player.ask(b'x\nwheel 50\n') == b'x ok\n' and len(loop.keys) == 100
-    remote = fw.fn('navigation__remote_key', C.c_int, C.c_void_p)
+    remote = fw.fn('input_gates__remote_key', C.c_int, C.c_void_p)
     event = (C.c_uint * 16)()
     event[O['EVENT_KEY'] // 4], event[O['EVENT_TIME'] // 4] = O['KEY_NEXT'], player.now['ms']
     assert sum(remote(event) for _ in range(101)) == 100  # each post's stamp kept, spent once

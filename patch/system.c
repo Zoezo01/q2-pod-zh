@@ -617,7 +617,7 @@ static void logo_poll(void) {
     pw.logo_mounted = mounted;
 }
 
-/* Every UI loop pass (navigation.c's main loop): Power's settings, then each poll. */
+/* Every UI loop pass (ui_loop.c ringnav_sleep): Power's settings, then each poll. */
 void power_poll(void) {
     pod_settings();
     durations_poll();

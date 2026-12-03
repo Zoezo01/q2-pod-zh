@@ -336,7 +336,8 @@ extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(w
 extern int coverflow_turning(void), land_key(unsigned key);
 extern widget_t *theme_view;
 int geom_with(const theme_t *T, int setting, int v, int chosen);
-int page_closed(void *ctx, event_t *event);
+int usb_prompt(void);          /* USB mode over a computer's cable in front */
+int untouch(const void *info); /* a timer: touch mode ends, the selection shown again */
 /* The Display sub-page the next display_page is to be (DISPLAY_*), 0 for Display itself. */
 enum {
     DISPLAY_APPEARANCE = 1,
@@ -463,8 +464,21 @@ int tag_split_list(int cls, void *list);
 void tag_split_rows(void *list, unsigned field, const char *name, int artists);
 char *tag_split_sql(const char *sql);
 widget_t *np_more(void);
+/* chapters_page.c */
 int chapter_file(void *r);
 void chapters_open(void *r);
+int page_closed(void *ctx, event_t *event);
+
+/* output_volume.c: the UI loop's polls */
+void volume_save_poll(void), bt_volume_poll(void);
+
+/* ui_loop.c */
+extern int tone_dark;
+
+/* input_gates.c */
+void stale_heal(void);
+int rim_centre(unsigned key);
+void vol_step(unsigned key);
 
 /* np_lyrics.c */
 void lyric_init(void);

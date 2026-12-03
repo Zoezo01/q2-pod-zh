@@ -78,9 +78,9 @@ class Tap:
         self.fw.fn('airplay_poll', None)()
 
     def settle(self):
-        """The volume left alone until its held save is written (navigation.c's VOLUME_SAVE_MS)."""
+        """The volume left alone until its held save is written (output_volume.c's VOLUME_SAVE_MS)."""
         self.ms += 60000
-        self.fw.fn('navigation__volume_save_poll', None)()
+        self.fw.fn('volume_save_poll', None)()
 
     def saved(self):
         """What reached config.ini through the hook: (value, section, key)."""

@@ -95,7 +95,7 @@ HOOKS = {
     'folder_load_top': (0x511ff8, 'ringnav_folder_top', 'folder_top'),
     # Folder view's row click: a folder entered pushes its list in (library_pages.c)
     'folder_click': (0x532414, 'ringnav_folder_click', 'folder_click'),
-    # Every input event, before the window manager: the wheel, chord and wake gates, a card game's input (navigation.c)
+    # Every input event, before the window manager: the wheel, chord and wake gates, a card game's input (input_gates.c)
     'window_manager_dispatch_input_event': (0x680a4c, 'ringnav_input', 'input'),
     # SyncLink's (Eddict Player's) play/pause, previous and next pass the Buttons lock (#113)
     'main_loop_post_key_event': (0x69ebac, 'ringnav_post_key', 'post_key'),
@@ -402,7 +402,7 @@ LOG_HOOK = (b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.er
             b'        mkdir /tmp/q2-log && mount -t tmpfs -o size=8m q2-log /tmp/q2-log && ln -s /tmp/q2-log/demo.log /tmp/q2-demo.log\n'
             b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.log); [ "${n:-0}" -gt 4000000 ] && : >/tmp/q2-demo.log; done) &\n'
             b'        while :; do\n            /usr/bin/q2mpris >>/tmp/q2-demo.log 2>&1 &\n            /release/bin/demo >>/tmp/q2-demo.log 2>&1\n')
-# --dev only: the stale-press notes (navigation.c stale_note) go to /mnt/data/q2-wheel.log, which the next boot
+# --dev only: the stale-press notes (input_gates.c stale_note) go to /mnt/data/q2-wheel.log, which the next boot
 # appends to the card's q2-wheel.log, when the card is up, up to 256 KB. In BOOT_HOOK's start path.
 WHEEL_LOG_HOOK = (b'        # card folder .$1\'s binary $2 in demo\'s place, its log $2.log beside it\n',
                   b'        w=/mnt/data/q2-wheel.log\n'
@@ -563,7 +563,7 @@ HOLD_RETURN = (0x4f29cc, 0x0411117c)
 # Hold Play/Pause and Return: input_device_status' long press is 1000 ms for every key but 232 (unused on the
 # Q2). The key-down's lw $t9 timer_add becomes move $a3, $s3 (the key) and its jalr jal ringnav_hold_timer; the
 # timer's bal input_device_status_find_key_long_press_info becomes jal ringnav_hold_info. Both give KEY_HOLD_MS
-# to those two keys (patch/navigation.c, docs/internals.md#queue-menu).
+# to those two keys (patch/input_gates.c, docs/internals.md#queue-menu).
 HOLD_KEYS = ((0x6b3658, 0x8f99b228, 0x02603825, None), (0x6b3668, 0x0320f809, None, 'ringnav_hold_timer'),
              (0x6b39b8, 0x0411ffa4, None, 'ringnav_hold_info'))
 # V1.36's input_device_status takes a key-down for a press it has ended (should_abort: the window in front changed
@@ -633,7 +633,7 @@ VOL_DARK = (0x4a36b4, 0x10400045, 0)
 MORE_ARTIST_CLOSE = ((0x5399d4, 0x2624ccf8, 0x26240000 | 0x786994 & 0xffff), (0x539a00, 0x2484ccdc, 0x24840000 | 0x779d3c & 0xffff))
 # on_wm_idle_status, stock's idle callback (every UI pass), calls player_mainscheduling (jalr $t9), whose
 # mclAutoChange asks hciplayer for its status and waits for the answer: 40 to 125 round trips a second.
-# The call goes through ringnav_mainscheduling (navigation.c), which paces it (docs/internals.md#battery).
+# The call goes through ringnav_mainscheduling (ui_loop.c), which paces it (docs/internals.md#battery).
 MAINSCHEDULING_CALL = (0x4f42a4, 0x0320f809)
 # screen_action(0)'s bal disable_fb: with the lock screen on and no lock window up, the framebuffer goes black first
 # (lockscreen.c lockscreen_dark, docs/internals.md#lock-screen)
@@ -1542,7 +1542,7 @@ FUNCTIONS = {
  'window_manager_get_top_window': ('widget_t *', 'widget_t *'),
  'window_manager_is_animating': ('int', 'widget_t *'),
  'window_manager_get_pointer_pressed': ('int', 'widget_t *'),
- 'main_loop': ('void *', 'void'),  # +LOOP_PRESSED: the touch thread's own down flag (navigation.c stale_note)
+ 'main_loop': ('void *', 'void'),  # +LOOP_PRESSED: the touch thread's own down flag (input_gates.c stale_note)
  'widget_get_visible': ('int', 'widget_t *'),
  'widget_get_prop_bool': ('int', 'widget_t *, const char *, int'),
  'widget_get_prop_int': ('int', 'widget_t *, const char *, int'),
@@ -2005,7 +2005,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
@@ -2189,7 +2189,7 @@ def stock_header(context, ranges, themes, dev=0, repo=REPO):
     # About: the stock firmware's version on its own row, and this build's on the CFW. Version row.
     header += [f'#define STOCK_VERSION "{STOCK_VERSION}"', f'#define Q2POD_VERSION "{VERSION}{f" dev {dev}" if dev else f" beta {BETA}" if BETA else ""}"',
                f'#define Q2POD_TAG "{"" if dev else VERSION}"',  # netupdate.c: the release tag, none when --dev
-               f'#define Q2POD_DEV {1 if dev else 0}',  # navigation.c stale_note
+               f'#define Q2POD_DEV {1 if dev else 0}',  # input_gates.c stale_note
                f'#define Q2POD_REPO "{repo}"',  # netupdate.c: the repo whose latest release it fetches
                f'#define Q2POD_UA "Q2Pod/{VERSION} (https://github.com/DiamondBond/q2-pod)"']  # onlinematch.c, as MusicBrainz asks
     header.append(f'#define THEME_N {len(themes)}')  # theme_engine.c setting_counts[]

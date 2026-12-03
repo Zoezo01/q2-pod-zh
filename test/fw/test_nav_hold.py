@@ -3278,7 +3278,7 @@ def test_a_press_stuck_past_the_limit_is_aborted_and_released_where_it_was(fw, u
     fw.mock('stock_input_trampoline', lambda wm, e, *_: seen.append((wm, C.c_int.from_address(e).value, C.c_int.from_address(e + EVENT_X).value,
                                                                      C.c_int.from_address(e + EVENT_Y).value)))
     st('touch_at', C.c_uint).value, st('touch_x').value, st('touch_y').value = 100000 - O['STALE_TOUCH_MS'], 120, 200
-    heal = fw.fn('navigation__stale_heal', None)
+    heal = fw.fn('stale_heal', None)
     heal()
     assert not seen  # nothing pressed
     ui.pressed = 1
@@ -3292,7 +3292,7 @@ def test_a_press_younger_than_the_limit_is_left(fw, ui, st):
     fw.mock('time_now_ms', lambda *_: 100000)
     st('touch_at', C.c_uint).value = 100001 - O['STALE_TOUCH_MS']
     ui.pressed = 1
-    fw.fn('navigation__stale_heal', None)()
+    fw.fn('stale_heal', None)()
     assert not fw.calls('stock_input_trampoline')
 
 
@@ -3300,7 +3300,7 @@ def test_a_stale_press_is_noted_eight_times_a_boot(fw, ui, st):
     card = Card(fw)
     ui.window('allmusic_page')
     fw.mock('time_now_ms', lambda *_: 61000)
-    note = fw.fn('navigation__stale_note', None, C.c_uint)
+    note = fw.fn('input_gates__stale_note', None, C.c_uint)
     for _ in range(9):
         note(5100)
     lines = card.files['/mnt/data/q2-wheel.log'].decode().splitlines()
@@ -3313,13 +3313,13 @@ def test_a_note_says_whether_the_touch_thread_holds_a_press(fw, ui):
     loop = C.create_string_buffer(0x80)
     loop[O['LOOP_PRESSED']] = b'\x01'
     fw.mock('main_loop', lambda *_: C.addressof(loop))
-    fw.fn('navigation__stale_note', None, C.c_uint)(6000)
+    fw.fn('input_gates__stale_note', None, C.c_uint)(6000)
     assert ' thread=1 ' in card.files['/mnt/data/q2-wheel.log'].decode()
 
 
 def test_a_note_with_no_log_writes_nothing(fw, ui):
     fw.mock('fw_fopen', lambda *_: 0)
-    fw.fn('navigation__stale_note', None, C.c_uint)(5100)
+    fw.fn('input_gates__stale_note', None, C.c_uint)(5100)
     assert not fw.calls('fw_fputs')
 
 

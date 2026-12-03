@@ -602,7 +602,7 @@ static inline int arc_out(int r, int y) {
  * posts the release (input_dispatch_to_main_loop), whether or not the queue kept them. */
 #define LOOP_PRESSED 0x44
 /* A pointer press the window manager keeps this long with no pointer event is no finger
- * (navigation.c stale_heal): a release it never got would otherwise hold the wheel and Centre. */
+ * (input_gates.c stale_heal): a release it never got would otherwise hold the wheel and Centre. */
 #define STALE_TOUCH_MS 5000
 /* An empty Library list's page (library_pages.c empty_toast) closes once the window manager marks it
  * opened ("stage" WINDOW_STAGE_OPENED, after the open animation): polled every EMPTY_POLL_MS.
@@ -616,7 +616,7 @@ static inline int arc_out(int r, int y) {
  * 1.7's dark loop lost a turn's first ticks, so a brush just past half a turn moved it. */
 #define WHEEL_DARK_GUARD 130
 #define WHEEL_DARK_IDLE_MS 1500
-/* A tick needs a ring frame with pressure this recent (tick_gate, navigation.c), and the same gap in
+/* A tick needs a ring frame with pressure this recent (tick_gate, input_gates.c), and the same gap in
  * frames ends Return's stop. Return's stop (ringnav_queue_event, playback.c): a second Return with
  * WHEEL_STOP_TICKS ticks since the first, the last within WHEEL_ESCAPE_TICK_MS, and the first within
  * WHEEL_ARM_MS. Calibration knobs. */

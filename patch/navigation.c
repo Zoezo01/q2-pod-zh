@@ -21,12 +21,10 @@
  * - Touch and click dispatch
  * - Boot resume and the Return hold
  * - Play hold, record hashes and class queries
- * - Toast and page closers
- * - Play counts, Chapters and Streaming
+ * - Toast, song lists and page Return
  * - Folders, USB mode and About
- * - Long keys, stale touch and shuffle
- * - Volume, Bluetooth and the UI loop
- * - Input gates and key tone
+ * - Long keys and shuffle
+ * - Window paint and key press
  * - Setting editors
  * - Wheel input: ringnav
  */
@@ -164,8 +162,7 @@ int ringnav_content_query(const char *db, const char *sql, void *row, void *arg,
     return library_query(1, db, sql, row, arg, sort);
 }
 extern void coverflow_lost_touch(void), coverflow_wheel_land(void);
-extern int coverflow_wheel_live(void), coverflow_wheel_poll(int usable, int gated),
-    coverflow_wheel_on(widget_t *w);
+extern int coverflow_wheel_on(widget_t *w);
 extern unsigned coverflow_scope(widget_t *page);
 extern void coverflow_home_art(widget_t *top);
 extern void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin);
@@ -173,13 +170,11 @@ extern int coverflow_home_back(widget_t *top), coverflow_home_owns(widget_t *w);
 extern void coverflow_home_top(void);
 extern void coverflow_home_row(widget_t *surface, widget_t *row, int id, int painting);
 extern void lockscreen_paint(widget_t *w, canvas_t *canvas);
-extern void spot_poll(void), spot_paint(widget_t *w, canvas_t *canvas);
+extern void spot_paint(widget_t *w, canvas_t *canvas);
 extern widget_t *spot_art(void);
 extern int un_hold(widget_t *top);
-extern void radio_poll(void);
 extern int eq_key(widget_t *top, unsigned key); /* peq_ui.c */
 extern const char *radio_hold(widget_t *top);
-extern int visualizer_live(void);
 /* Scope music detail loads too: spoken tracks can share all their tags with music. */
 void *staged_music(int (*query)(void *), void *arg, int *count) {
     int saved = library_music;
@@ -528,7 +523,7 @@ int usable(void) {
     return !g_usbdet_value && confirm;
 }
 
-static int usb_prompt(void) { return g_usblink_status == 2 && !g_usbdet_value && usable(); }
+int usb_prompt(void) { return g_usblink_status == 2 && !g_usbdet_value && usable(); }
 
 int allowed_top(widget_t *top) {
     return top && context_id(widget_get_prop_str(top, "name", (void *)0)) >= 0;
@@ -4042,7 +4037,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
  * Touch and click dispatch
  **************************************************************************************************/
 
-static int untouch(const void *info) {
+int untouch(const void *info) {
     st.untouch_timer = 0;
     st.touch_mode = 0;
     widget_t *top = window_manager_get_top_window(window_manager());
@@ -4301,7 +4296,7 @@ int class_query(unsigned cls, void *r) {
 }
 
 /***************************************************************************************************
- * Toast and page closers
+ * Toast, song lists and page Return
  **************************************************************************************************/
 
 /* A 2 s modal dialog: its loop runs every ringnav_sleep poll again, so a poll clears or latches
@@ -4337,127 +4332,6 @@ int page_keyup(void *ctx, event_t *event) {
     return STOP;
 }
 
-/* The close of Chapters and Streaming's Configuration. */
-int page_closed(void *ctx, event_t *event) {
-    if (ctx == st.ch_page) {
-        st.ch_page = 0;
-        if (st.ch && !st.ch->done)
-            chapters_cancel(st.ch);
-        else {
-            free(st.ch);
-            st.ch = 0;
-        }
-    }
-    if (ctx == st.sc_page) st.sc_page = 0, st.sc_armed = 0;
-    return 0;
-}
-
-/***************************************************************************************************
- * Play counts, Chapters and Streaming
- **************************************************************************************************/
-
-/* Chapters are read only while this snapshot is open: an M4B's, or a spoken file's in any format
- * ffmpeg reads them from, such as an MP3 book's ID3 chapters. A spoken CUE track other than an
- * M4B's has none, as before: its sheet lists its chapters. An M4B CUE track's rows are moved to
- * its own clock in chapter_poll. */
-int chapter_file(void *r) {
-    const char *path = P(r, REC_PATH), *ext = path ? strrchr(path, '.') : 0;
-    if (ext && !strcasecmp(ext, ".m4b")) return 1;
-    return spoken(path) && !I(r, REC_CUE_START) && !I(r, REC_CUE_END);
-}
-static int chapter_pick(void *ctx, event_t *event) {
-    unsigned i = (unsigned)(long)ctx;
-    if (st.ch && st.ch->done && !st.ch->failed && i < (unsigned)st.ch->count &&
-        np_track() == st.ch_track && (mclGetPlayStatus() == 2 || mclGetPlayStatus() == 3)) {
-        /* Suppress even a resume poll that has not yet settled this track. */
-        unsigned at, n;
-        void *r = queue_now(&at, &n);
-        st.ch_key = listen_key(r);
-        st.rs_pending = 0;
-        st.rs_go_key = 0;
-        st.scrub_track = st.ch_track;
-        st.scrub_to = st.ch->rows[i].sec;
-        st.scrub = st.scrub_moved = 1;
-        if (st.np_win) playing_timer_clear(st.np_win);
-        if (st.np_slider) widget_set_prop_int(st.np_slider, "value", st.scrub_to);
-        if (st.np_elapsed) clock_text(st.np_elapsed, 0, st.scrub_to);
-        scrub_end();
-    }
-    navigator_back();
-    return 0;
-}
-static int chapter_poll(const void *unused) {
-    if (!chapters_poll(st.ch, time_now_ms())) return 8;
-    st.ch_timer = 0;
-    if (!st.ch_page) {
-        free(st.ch);
-        st.ch = 0;
-        return 0;
-    }
-    /* ffmpeg's times are the file's; the player's clock and seek start at a CUE track's start. Rows
-     * move to the track's clock: the chapter playing at its start shows at 0:00, earlier ones go,
-     * and so do those from its end on. Untitled rows keep the file's numbering. */
-    int n = 0;
-    for (int i = 0; !st.ch->failed && i < st.ch->count; ++i) {
-        chapter *c = &st.ch->rows[i];
-        int sec = c->sec - st.ch_cue;
-        if (st.ch_end && c->sec >= st.ch_end) break;
-        if (!*c->title) tk_snprintf(c->title, sizeof c->title, tr("Chapter %d"), i + 1);
-        if (st.ch_cue && sec <= 0) {
-            n = 0;
-            sec = 0;
-        }
-        if (n != i) st.ch->rows[n] = *c;
-        st.ch->rows[n++].sec = sec;
-    }
-    st.ch->count = n;
-    widget_t *view = page_list_or(
-        st.ch_page, st.ch_page, tr("Chapters"),
-        st.ch->failed ? tr("Could not read chapters") : tr("No embedded chapters"), n, 64);
-    int sec = 0, total, current = 0;
-    player_playtime_and_length(&sec, &total);
-    for (int i = 0; i < n; ++i) {
-        char at[32];
-        chapter *c = &st.ch->rows[i];
-        tk_snprintf(at, sizeof at, "%d:%02d:%02d", c->sec / 3600, c->sec / 60 % 60, c->sec % 60);
-        page_row_detail(view, i, c->title, at, chapter_pick);
-        if (c->sec <= sec) current = i;
-    }
-    if (n) ringnav_select(view, current, n);
-    return 0;
-}
-void chapters_open(void *r) {
-    if (st.ch || !chapter_file(r)) return;
-    if (!mp4_fits(P(r, REC_PATH))) {
-        toast(tr("Too long to read chapters on the Q2"));
-        return;
-    }
-    st.ch_track = np_track();
-    st.ch_cue = I(r, REC_CUE_START);
-    st.ch_end = I(r, REC_CUE_END);
-    st.ch = chapters_start(P(r, REC_PATH), time_now_ms());
-    if (!st.ch) {
-        toast(tr("Could not read chapters"));
-        return;
-    }
-    st.ch_page = page_open("chapters_page", page_closed, page_keyup);
-    st.ch_timer = timer_add(chapter_poll, 0, 50);
-    if (!st.ch_page || !st.ch_timer) {
-        /* No polling timer: kill and reap the child before releasing its storage. */
-        chapters_cancel(st.ch);
-        if (st.ch->pid > 0) {
-            int status;
-            while (waitpid(st.ch->pid, &status, 0) < 0 && *__errno_location() == 4) {}
-        }
-        free(st.ch);
-        st.ch = 0;
-        if (st.ch_page) navigator_back();
-        stop_timer(&st.ch_timer);
-        return;
-    }
-    page_list(st.ch_page, st.ch_page, 0, tr("Loading chapters…"), 0, 64);
-}
-
 /***************************************************************************************************
  * Folders, USB mode and About
  **************************************************************************************************/
@@ -4490,54 +4364,9 @@ int ringnav_start_player(void) {
 }
 
 /***************************************************************************************************
- * Long keys, stale touch and shuffle
+ * Long keys and shuffle
  **************************************************************************************************/
 
-/* The window manager's pointer stays "pressed" when a touch's release never reaches it: every tick
- * and Centre press on a list is then dropped (ringnav's gate) and the selection stays hidden until
- * a tap; a stuck pull-down (quick_stuck) stays
- * too. The release went missing in the input queue (playback.c ringnav_queue_event, the found
- * way, now closed); this is the backstop for any other. A press with no pointer event reaching the
- * window manager (ringnav_input) within STALE_TOUCH_MS gets an abort, so a pressed row drops its
- * press and cannot click, then the release stock never got, at the touch's last place: only that
- * path clears the flag (input_device_status_on_input_event, 0x6b3514). A finger resting that long
- * is lifted too; its real lift then finds the flag clear and does nothing (0x6b33e0). ponytail:
- * STALE_TOUCH_MS is a guess, and that the flag is what window_manager_get_pointer_pressed reads
- * (vtable +0x44) and that widgets drop a press on the abort are AWTK's source, not traced in demo;
- * the time stamped here holds a wrong guess to one try per STALE_TOUCH_MS.
- * --dev builds only (Q2POD_DEV): each heal, STALE_NOTES a boot, goes to q2-wheel.log, which the
- * next boot appends to the card's (tools/build.py WHEEL_LOG_HOOK): the page, the pull-down's state
- * and slide timer, the touch thread's own down flag (LOOP_PRESSED) and the last pointer event. */
-#define STALE_NOTES 8
-static void stale_note(unsigned age) {
-    if (st.stale_notes >= STALE_NOTES) return;
-    st.stale_notes++;
-    unsigned char *loop = main_loop();
-    widget_t *top = window_manager_get_top_window(window_manager());
-    char s[160];
-    tk_snprintf(s, sizeof s,
-                "== wheel: stale press at %u s: top=%s pull-down=%d slide=%d thread=%d "
-                "last=%x %u ms ago\n",
-                (unsigned)time_now_ms() / 1000, top ? widget_get_prop_str(top, "name", "") : "-",
-                I(g_dropdown_menu_state, 0), top ? widget_get_prop_int(top, "timer_idex", -1) : -1,
-                loop ? loop[LOOP_PRESSED] : -1, st.touch_type, age);
-    void *f = fopen("/mnt/data/q2-wheel.log", "ab");
-    if (!f) return;
-    fputs(s, f);
-    fclose(f);
-}
-static void stale_heal(void) {
-    widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
-    unsigned now = (unsigned)time_now_ms(), age = now - st.touch_at, abort_event[12], up[12];
-    if (age < STALE_TOUCH_MS || !window_manager_get_pointer_pressed(wm)) return;
-    if (Q2POD_DEV) stale_note(age);
-    st.touch_at = now;
-    if (top)
-        widget_dispatch_event_to_target_recursive(
-            top, pointer_event_init(abort_event, EVT_POINTER_ABORT, top, 0, 0));
-    stock_input_trampoline(
-        wm, pointer_event_init(up, EVT_POINTER_UP_BEFORE - 1, wm, st.touch_x, st.touch_y));
-}
 /* Home's Cover Flow row, or the Carousel's card, held: Display's Cover Flow page over Home. Here
  * (not home.c) for the selection, which is this file's. */
 static int home_cf_hold(widget_t *top) {
@@ -4588,24 +4417,6 @@ int ringnav_keylong(void *ctx, event_t *event) {
     return stock_keylong_trampoline(ctx, event);
 }
 
-/* Hold time (HOLD_KEYS in tools/build.py; docs/internals.md#queue-menu): Play/Pause and Return fire
- * their long press after KEY_HOLD_MS, every other key stock's 1000 ms (500 for key 232, unused on
- * the Q2). ringnav_hold_timer replaces the key-down's timer_add, ringnav_hold_info the timer's
- * threshold lookup. */
-#define KEY_HOLD_MS 700
-static const int hold_info[][2] = { { KEY_PLAY, KEY_HOLD_MS }, { KEY_RETURN, KEY_HOLD_MS } };
-const int *ringnav_hold_info(void *ids, int key) {
-    for (unsigned i = 0; i < sizeof hold_info / sizeof *hold_info; i++)
-        if (hold_info[i][0] == key) return hold_info[i];
-    return ((const int *(*)(void *, int))0x6b384c)(
-        ids, key); /* input_device_status_find_key_long_press_info */
-}
-unsigned ringnav_hold_timer(int (*fn)(const void *), void *ids, unsigned ms, int key) {
-    unsigned id = timer_add(fn, ids, key == KEY_PLAY || key == KEY_RETURN ? KEY_HOLD_MS : ms);
-    if (key == KEY_CENTER) st.centre_hold = id; /* chord_gate may end it */
-    return id;
-}
-
 /* Replaces mclNextSong's shuffle pick call: stock picks and bookkeeps, then a pending Play next
  * becomes the next track if it is still at its index. */
 int shuffle_forced(void) {
@@ -4639,592 +4450,8 @@ void ringnav_sort_key(char *s) {
 }
 
 /***************************************************************************************************
- * Volume, Bluetooth and the UI loop
+ * Window paint and key press
  **************************************************************************************************/
-
-/* Now Playing on top. */
-static int now_playing(void) {
-    widget_t *top = window_manager_get_top_window(window_manager());
-    return top && !tk_strcmp(widget_get_prop_str(top, "name", ""), "playing_page");
-}
-
-/* Now Playing's visualizer repainting, its album marquee moving or its lyrics gliding: their 40 and
- * 50 ms timers and the glide's steps would run late on an idle pass. Its progress and the lyrics'
- * follow tick every 250 ms and keep up. A card game in front too: its raw wheel posts no input to
- * stamp, and its travel goes once a pass. */
-static int np_animating(void) {
-    return addon_game_front() ||
-           (now_playing() && (visualizer_live() || st.lyric_glide ||
-                              (st.np_marquee && st.np_off > 0 && st.np_off < st.np_over)));
-}
-
-/* A volume's save waits until the level has been still for VOLUME_SAVE_MS (volume_save_poll, every
- * UI pass): stock saves each step, and a save rewrites config.ini whole on the flash and runs a
- * system("sync") shell on the UI thread (docs/internals.md#settings-writer), so a turn of the
- * wheel was a save a tick, and a headset's held key one each bt_volume_poll. One is held, under
- * the key it was routed to as it came; a save for another volume key writes the held one first, so
- * each lands under its own key and in order. volume_save_flush writes it now: before a saved level
- * is read back (ringnav_output, airplay.c), Standby's suspend and a clean end; with no config.ini
- * (Reset Settings Only removed it before its reboot) it drops it, as stock's writer would make a
- * file of that one key (the full factory reset removes it too). ponytail: the save is written on a
- * UI pass about VOLUME_SAVE_MS after the last change, so a stall of the UI, a crash or the
- * watchdog's restart right after a change leaves it unwritten, and an unclean end starts with the
- * level from before (louder, if the volume was just turned down); writing the level without the
- * whole settings file (a small file of its own) would lift it. */
-#define VOLUME_SAVE_MS 3000 /* over BT_VOLUME_SLOW_MS, so a key held dark is one save too */
-static struct {
-    int key, value; /* key: 0 none held, 1 PLAYSET VOLUME, 2 Bluetooth's, 3 Q2POD AIRVOL */
-    unsigned at;
-    char bt[16]; /* key 2's device as the save came (bt_volume_key): "" PLAYSET BT_VOLUME */
-} vsave __attribute__((section(".scratch")));
-void volume_save_flush(void) {
-    int key = vsave.key;
-    if (!key) return;
-    vsave.key = 0;
-    if (access("/mnt/data/config.ini", 0)) return;
-    int shared = key == 1 || (key == 2 && !vsave.bt[0]);
-    const char *name = key == 1 ? "VOLUME" : key == 3 ? "AIRVOL" : shared ? "BT_VOLUME" : vsave.bt;
-    stock_write_config_trampoline(vsave.value, shared ? "PLAYSET" : "Q2POD", name);
-}
-static void volume_save_poll(void) {
-    if (vsave.key && (unsigned)time_now_ms() - vsave.at >= VOLUME_SAVE_MS) volume_save_flush();
-}
-
-/* Keep stock VOLUME for wired/USB and boot; Bluetooth saves its own level (bt_volume.c: each
- * device's), and an AirPlay speaker its own while it plays (airplay.c). Smart Wi-Fi's own toggles
- * of the Wi-Fi switch save nothing (smart_config). */
-int ringnav_write_config(int value, const char *section, const char *key) {
-    if (smart_config(section, key)) return 0;
-    int volume = 0; /* vsave's key */
-    if (!tk_strcmp(section, "PLAYSET") && !tk_strcmp(key, "VOLUME"))
-        volume = airplay_on() ? 3 : mclGetOutputWay() == 1 ? 2 : 1;
-    else if (!tk_strcmp(section, "Q2POD") && !tk_strcmp(key, "AIRVOL"))
-        volume = 3; /* airplay.c's own, as a speaker stops */
-    if (!volume) return stock_write_config_trampoline(value, section, key);
-    const char *bt = bt_volume_key();
-    if (vsave.key != volume || (volume == 2 && tk_strcmp(vsave.bt, bt))) volume_save_flush();
-    vsave.key = volume, vsave.value = value, vsave.at = (unsigned)time_now_ms();
-    memcpy(vsave.bt, bt, sizeof vsave.bt);
-    return 0;
-}
-
-int ringnav_output(int way) {
-    int old = mclGetOutputWay();
-    int changed = (old == 1) != (way == 1);
-    if (changed && way == 1) bt_volume_device(); /* during a cast too, for airplay.c's end */
-    if (changed &&
-        !airplay_on()) { /* a speaker's level stays its own; airplay.c swaps back at its end */
-        write_int_config(g_volume, "PLAYSET", "VOLUME");
-        volume_save_flush();
-        g_volume = (unsigned char)output_volume(way, g_volume);
-        headset_volume_reset();
-    }
-    int result = stock_output_trampoline(way);
-    if (changed) device_set_volume(g_volume, 1);
-    return result;
-}
-
-/* AVRCP absolute volume, as in PR #3. libbtctl returns 0 on a successful write.
- * Keep stock software gain unless the headset accepted the requested level. */
-static int bt_audio_ready(void) {
-    return pod_value(POD_BT_LINK) && g_bluetoothflag && bt_linkstatus &&
-           *(const volatile int *)bt_showcoding > 0 && !bt__recv_pageflag && mclGetOutputWay() == 1;
-}
-
-static struct {
-    unsigned checked;
-    int ready, last, failed; /* failed: the headset refused the last absolute volume */
-} btvol __attribute__((section(".scratch")));
-
-void headset_volume_reset(void) { btvol.ready = 0; }
-
-static int bt_sync_volume(int left, int right) {
-    unsigned cur = (unsigned)btctl_transport_get_volume();
-    if (cur > 127) return btvol.failed = 1, 0; /* no absolute volume (yet): the slow pace */
-    int v = left > right ? left : right;
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    /* 128 headset steps onto 101: one that already reads as v stays, so the headset's own steps
-     * hold */
-    if ((int)(cur * 100 + 63) / 127 != v) {
-        unsigned want = (v * 127 + 50) / 100;
-        if (btctl_transport_set_volume(want)) return btvol.failed = 1, 0;
-        cur = want;
-    }
-    btvol.last = cur;
-    btvol.failed = 0;
-    return 1;
-}
-
-int headset_gain(void) { return bt_audio_ready() && btvol.ready && g_volume ? 100 : g_volume; }
-
-/* Absolute zero still needs software mute. Unsupported/failed writes retain stock gain. */
-int ringnav_btvol(int left, int right) {
-    if (bt_audio_ready()) {
-        btvol.ready = bt_sync_volume(left, right);
-        if (btvol.ready && (left > 0 || right > 0)) {
-            int volume = left > right ? left : right;
-            return stock_btvol_trampoline(left <= 0 ? 0 : left * 100 / volume,
-                                          right <= 0 ? 0 : right * 100 / volume);
-        }
-    }
-    return stock_btvol_trampoline(left, right);
-}
-
-/* Every 400 ms lit; dark, every BT_VOLUME_LIMIT_MS while a volume limit has to be held on the
- * headset's own keys, else BT_VOLUME_SLOW_MS, so a long dark session doesn't wake libbtctl 2.5
- * times a second for a volume nobody sees. A headset that refuses or can't report absolute volume
- * gets the slow pace lit too. ponytail: dark, the headset's keys can pass the limit for up to
- * BT_VOLUME_LIMIT_MS before it is pulled back. */
-static void bt_volume_poll(void) {
-    unsigned now = time_now_ms();
-    unsigned gap = btvol.failed                       ? BT_VOLUME_SLOW_MS
-                   : g_backlight_status               ? 400u
-                   : btvol.ready && g_maxvolume < 100 ? BT_VOLUME_LIMIT_MS
-                                                      : BT_VOLUME_SLOW_MS;
-    if (now - btvol.checked < gap) return;
-    btvol.checked = now;
-    if (!bt_audio_ready()) {
-        btvol.ready = btvol.failed = 0;
-        return;
-    }
-    if (!btvol.ready) {
-        device_set_volume(g_volume, 0); /* Reuse stock's Balance calculation on reconnect. */
-        return;                         /* Initial connection preserves Q2 volume. */
-    }
-    int cur = btctl_transport_get_volume();
-    if (cur < 0 || cur > 127) {
-        btvol.ready = 0;
-        device_set_volume(g_volume, 0);
-        return;
-    }
-    if (cur == btvol.last) return;
-    int v = (cur * 100 + 63) / 127;
-    int limit = g_maxvolume < 100 ? g_maxvolume : 100;
-    if (v > limit) v = limit;
-    btvol.last = cur;
-    g_volume = (unsigned char)v;
-    *(volatile signed char *)0xa4cbb5u = (signed char)v; /* stock responseSetVolume's level */
-    device_set_volume(v, 1);
-    write_int_config(v, "PLAYSET", "VOLUME");
-    widget_t *top = vol_top();
-    if (top) {
-        widget_t *slider = widget_lookup(top, "slider_vol", 1);
-        if (slider) widget_set_prop_int(slider, "value", v);
-    }
-}
-
-/* main_loop_sleep_default paces the UI loop at 8 ms (125 Hz), screen on or off. With the backlight
- * off it first idles SCREEN_OFF_SLEEP_MS (DARK_IDLE_SLEEP_MS once nothing plays and the DAC is
- * off, unless Wake's second press may be coming); stock then finds its 8 ms gone, sleeps 0 and
- * keeps its own bookkeeping. A dark wheel turn keeps stock's pace, DARK_TURN_MS on from each tick
- * (tick_gate): an idling pass dispatched every tick it had slept through at once, so a dark turn
- * clicked in bursts and stepped the volume in jumps (#303). Every idle here is loop_wait
- * (playback.c), which a key ends at once, and a touch too with the screen on, so no input waits
- * one out; a timer or an idle another thread queues still does. For IDLE_MS after a key that
- * reached ringnav_input the dark pass is not the long one either, so a timer that key started is
- * at most SCREEN_OFF_SLEEP_MS late; a touch is not counted (its stamp is st.touch_at too), so
- * something resting on a dark screen leaves the long idle alone. A Bluetooth headset's key or ear
- * report ends the idle too (headset.c's worker). ponytail: with the screen off and quiet, what is
- * none of these (a cable, a headset plugged in, a cast starting) is seen up to DARK_IDLE_SLEEP_MS
- * late, the pace stock's own pollers have then (DARK_POLL_US). The first pass with it back on
- * repaints every window once, so nothing drawn while dark, or only partly, stays on screen until
- * the next input; after a centre press woke it, it also restarts Wake's window for a dropped press
- * (woke_at). With the screen on, a pass idles IDLE_SLEEP_MS once input and window animations have
- * been still for IDLE_MS, except while Now Playing animates or the volume row's push runs (it
- * leaves 5.3 s after the last key). */
-static volatile int dark_quiet; /* read by ringnav_dark_usleep on stock's threads */
-static int tone_dark;           /* this pass clicked with the screen off (ringnav_buzzer) */
-int ringnav_dark_usleep(unsigned us) {
-    return usleep(dark_quiet && us < DARK_POLL_US ? DARK_POLL_US : us);
-}
-/* The cover pollers feed only what is painted, so they slow down whenever the screen is off,
- * playing or not. ponytail: art parsed while dark can show up to DARK_POLL_US late after wake. */
-int ringnav_dark_cover_usleep(unsigned us) {
-    return usleep(!g_backlight_status && us < DARK_POLL_US ? DARK_POLL_US : us);
-}
-/* on_wm_idle_status ran player_mainscheduling every UI pass, and its mclAutoChange asks hciplayer
- * for its status and waits for the answer on the UI thread: 40 to 125 round trips a second, each
- * waking both players. It runs every MAINSCHEDULING_MS instead, DARK_POLL_US while dark and quiet:
- * a lyric line and the play-state notifications follow within that, as stock's 200 ms status sync
- * does. Dark and playing, it runs every DARK_POLL_US too from a track's second 2 while more than
- * MAINSCHEDULING_NEAR_S of its known length remain: nothing is painted, and what the round trip
- * drives happens near the end, Gapless's next file (mclAutoChange sends it under 6 s from the end)
- * and the change itself. A track's first seconds keep MAINSCHEDULING_MS for what stock does after a
- * change (a headset's or car's track info, SyncLink and DLNA notices, the play record), as do its
- * last seconds, a track that short, an unknown length, paused or lit. From a second before the
- * playing track's end
- * (player_playtime_and_length's cache, a CUE track's own end) until MAINSCHEDULING_END_MS after,
- * it runs every pass, so a change without Gapless starts as soon as stock's did; paused, it stays
- * paced. ponytail: a length that overstates the audio (a VBR MP3 without a Xing header) ends
- * outside the window, up to 100 ms late (up to DARK_POLL_US dark, if it overstates by more than
- * MAINSCHEDULING_NEAR_S); follow mclAutoChange's own end flag if that shows. While dark, a file
- * that won't play mid-track, a dead hciplayer's restart (player_reconfig) and a change to a track
- * that starts past its second 2 (resumed at its place) wait up to DARK_POLL_US. */
-#define MAINSCHEDULING_MS 100
-#define MAINSCHEDULING_END_MS 2000
-#define MAINSCHEDULING_NEAR_S 7 /* over mclAutoChange's 6 s Gapless window, and a poll */
-int ringnav_mainscheduling(void) {
-    static unsigned last, end;
-    int sec = -1, total = 0;
-    if (mclGetPlayStatus() == 2) player_playtime_and_length(&sec, &total);
-    int dark_mid =
-        !g_backlight_status && total > 0 && sec >= 2 && total - sec > MAINSCHEDULING_NEAR_S;
-    unsigned now = (unsigned)time_now_ms(),
-             gap = dark_quiet || dark_mid ? DARK_POLL_US / 1000 : MAINSCHEDULING_MS;
-    if (total > 0 && total - sec <= 1) end = now | !now;
-    if (last && now - last < gap && !(end && now - end < MAINSCHEDULING_END_MS)) return 0;
-    last = now | !now; /* never 0 */
-    return player_mainscheduling();
-}
-
-/* Cover Flow's thumb, every UI loop pass before lyric_poll, so a wheel handed between them ends up
- * the lyrics' or, rewritten next pass, the covers'. The gates ticks have, for raw travel: stock's
- * lockout after Centre or Return, as ringnav keeps it; Return's stop; no frame in WHEEL_FRESH_MS.
- * No key event comes, so a turn times the loop's idle and the screen's timeout itself. The rating
- * picker over the covers (the hold menu's Rate Album) takes the wheel back as ticks (rate_key). */
-static void thumb_poll(void) {
-    if (!coverflow_wheel_live()) return;
-    unsigned now = (unsigned)time_now_ms();
-    int gated = *(volatile signed char *)KEY_LOCKOUT > 8 - LOCKOUT_KEEP || wheel_mute ||
-                (int)(now - wheel_frame_at) >= WHEEL_FRESH_MS;
-    int r = coverflow_wheel_poll(usable() && !st.rate_on, gated);
-    if (r) st.last_input = now;
-    if (r & THUMB_TURNED) reset_poweroptions_timer(1, 1, 1);
-    if (r & THUMB_CLICK) buzzeer_switch(1);
-}
-
-int ringnav_sleep(void *loop) {
-    stale_heal();
-    quick_poll();
-    headset_poll();
-    headset_eq_poll();
-    bt_device_poll();
-    bt_volume_poll();
-    volume_save_poll();
-    spot_poll();
-    radio_poll();
-    tidal_poll();
-    addon_poll();
-    airplay_poll();
-    playback_poll();
-    resume_poll();
-    scrobble_auto();
-    power_poll();
-    thumb_poll();
-    lyric_poll();
-    keep_lit_poll();
-    info_poll();
-    np_art_poll();
-    if ((st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)) || /* off the art page */
-        (st.rate_on && classic_pages()))                                 /* over the picker */
-        *(volatile signed char *)BC_IDLE = BC_IDLE_FULL;
-    if (st.bc[0] && np_track() != st.bc_track) bc_show();
-    if (!g_backlight_status) {
-        st.dark |= 1;
-        int quiet = I(g_dacoff_time, 0) < 0 && !media_playing() && airplayGetFlag() != 2 &&
-                    (signed char)bt__recv_pageflag != 2 && time_now_ms() - st.wake_at >= WAKE_MS;
-        dark_quiet = quiet;
-        if ((unsigned)time_now_ms() - st.tick_at >= DARK_TURN_MS)
-            loop_wait(
-                quiet && (time_now_ms() - st.last_input >= IDLE_MS || st.last_input == st.touch_at)
-                    ? DARK_IDLE_SLEEP_MS
-                    : SCREEN_OFF_SLEEP_MS);
-    } else if (st.dark) {
-        dark_quiet = 0;
-        wheel_guard_reset();
-        if (st.dark & 2) st.woke_at = (unsigned)time_now_ms();
-        st.dark = 0;
-        if (st.clock_timer) clock_show(); /* a time set while dark */
-        widget_invalidate_force(window_manager(), (void *)0);
-    } else if (time_now_ms() - st.last_input >= IDLE_MS &&
-               !window_manager_is_animating(window_manager()) && !np_animating() &&
-               !coverflow_turning())
-        loop_wait(IDLE_SLEEP_MS);
-    tone_dark = 0; /* after the polls: a click of theirs is this pass's too */
-    return stock_sleep_trampoline(loop);
-}
-
-/***************************************************************************************************
- * Input gates and key tone
- **************************************************************************************************/
-
-/* With the screen off Return never reaches the UI, so a bump of Back leaves the page alone.
- * Wake: Double press. With the screen off, a lone centre press (the power key, which wakes it)
- * never reaches the UI, so a pocket bump stays dark; one within WAKE_MS after it passes, press and
- * release, so holding that second press still powers off. With Single press it passes at once.
- * Either way a passing press clears Standby's resume guard, so its release is not dropped, and
- * another centre press within WAKE_MS of it, or of the first UI loop pass with the screen lit, is
- * dropped with its release (wake_eat): turning the screen on (on_wm_keyup_fun) and that pass's
- * paint stall the loop about that long, so a blind second press is dispatched only after. A blind
- * double press only wakes, without clicking the selected row or turning the screen off again.
- * Repeated downs share their press's fate, including a dropped press's release. A passing hold
- * keeps stock's downstream long-press power-off. Other keys pass: the wheel and media work
- * dark. Returns 1 to drop the event. */
-static void woke(unsigned now) { /* a passing dark press: not Standby's resume key */
-    *(volatile unsigned char *)BOOT_KEY_GUARD = 0;
-    st.woke_at = now;
-    st.dark |= 2; /* ringnav_sleep restarts woke_at once the screen is lit */
-}
-static int wake_gate(event_t *e) {
-    unsigned type = (unsigned)I(e, EVENT_TYPE), now = (unsigned)time_now_ms();
-    if (type != EVT_KEY_DOWN && type != EVT_KEY_LONG && type != EVT_KEY_UP) return 0;
-    unsigned key = (unsigned)I(e, EVENT_KEY);
-    if (!g_backlight_status && key == KEY_RETURN) return 1;
-    if (type == EVT_KEY_LONG) return 0; /* stock generates this downstream of the input hook */
-    if (key != KEY_CENTER) return 0;
-    /* Consume Standby's release guard once; our dropped press already drops its release. */
-    if (type == EVT_KEY_DOWN && !g_backlight_status && *(volatile unsigned char *)BOOT_KEY_GUARD) {
-        st.wake_down = 0;
-        *(volatile unsigned char *)BOOT_KEY_GUARD = 0;
-    }
-    if (type == EVT_KEY_UP)
-        st.wake_down = 0;
-    else {
-        if (st.wake_down) return st.wake_down == 2;
-        st.wake_down = 1;
-    }
-    if (type == EVT_KEY_UP && st.wake_eat) {
-        st.wake_eat = 0;
-        return 1;
-    }
-    /* every press sets it, so one whose release never came (Standby while held) leaves none */
-    if (type == EVT_KEY_DOWN && (st.wake_eat = now - st.woke_at < WAKE_MS)) {
-        st.wake_down = 2;
-        return 1;
-    }
-    if (!st.wake_double || g_backlight_status) { /* wake_pass is read by power_poll */
-        if (!g_backlight_status && type == EVT_KEY_DOWN) woke(now);
-        return st.wake_pass = 0;
-    }
-    if (type == EVT_KEY_UP) {
-        int pass = st.wake_pass;
-        st.wake_pass = 0;
-        return !pass;
-    }
-    st.wake_pass = now - st.wake_at < WAKE_MS;
-    st.wake_at = st.wake_pass ? 0 : now;
-    if (st.wake_pass)
-        woke(now);
-    else
-        st.wake_down = 2;
-    return !st.wake_pass;
-}
-
-/* A loose wheel, or a thumb on its rim between two buttons, can close Centre with an edge button
- * (Return, Play/Pause, Previous, Next). A Centre press that starts while one is held, within
- * CHORD_MS of its press, is dropped whole (its repeats and release too), before the wake gate sees
- * it; the edge button keeps its own. Centre pressed first passes, but an edge press within
- * CHORD_MS of it ends Centre's hold timer (ringnav_hold_timer), so a rim press held near a corner
- * never reaches stock's Centre hold, the Shut Down dialog, nor clicks (centre_rim: ringnav stops
- * its release). Return's hold (Now Playing, Home) can
- * ghost a second press as it lets go: a Return press starting within RETURN_GHOST_MS of a hold's
- * release is dropped whole too. A Centre press that starts while a card game has the keys
- * (addon_game_keys) passes, its repeats and release too: its D-pad and A pressed together.
- * ponytail: CHORD_MS bounds a Return release that never came (Standby while held);
- * RETURN_GHOST_MS is the tuning knob, and only a ghost after the release is caught. Returns 1 to
- * drop the event. */
-#define CHORD_MS 500
-#define RETURN_GHOST_MS 135
-static int chord_gate(event_t *e) {
-    unsigned type = (unsigned)I(e, EVENT_TYPE), key = (unsigned)I(e, EVENT_KEY);
-    unsigned now = (unsigned)time_now_ms();
-    if (type != EVT_KEY_DOWN && type != EVT_KEY_LONG && type != EVT_KEY_UP) return 0;
-    unsigned edge = key == KEY_RETURN     ? 1
-                    : key == KEY_PLAY     ? 2
-                    : key == KEY_BACK_BTN ? 4
-                    : key == KEY_FWD_BTN  ? 8
-                                          : 0;
-    /* a repeat follows its press within 258 ms; a later down is a new press (a lost release) */
-    if (edge && type == EVT_KEY_UP)
-        st.edge_held &= ~edge;
-    else if (edge &&
-             (!(st.edge_held & edge) || (type == EVT_KEY_DOWN && now - st.edge_seen > 300))) {
-        st.edge_held |= edge;
-        st.edge_at = now;
-        if (st.centre_at && (int)(now - st.centre_at) < CHORD_MS) {
-            st.centre_rim = 1;                                /* the rim's Centre: no click */
-            if (st.centre_hold) timer_remove(st.centre_hold); /* nor hold */
-            st.centre_hold = 0;
-        }
-    }
-    if (edge && type != EVT_KEY_UP) st.edge_seen = now;
-    if (key == KEY_RETURN) {
-        /* a repeat follows its press within 258 ms; a later down is a new press */
-        if (type == EVT_KEY_DOWN && !st.return_at &&
-            (!st.return_eat || now - st.return_eat_at > 300))
-            st.return_eat = st.return_up && (int)(now - st.return_up) < RETURN_GHOST_MS;
-        if (st.return_eat) {
-            st.return_eat_at = now;
-            if (type == EVT_KEY_UP) st.return_eat = st.return_up = 0;
-            return 1;
-        }
-        if (type == EVT_KEY_UP) {
-            st.return_up = /* return_at may run a ms late, its | 1 */
-                st.return_at && now - st.return_at + 1 >= KEY_HOLD_MS ? now | 1 : 0;
-            st.return_at = 0;
-        } else if (!st.return_at) {
-            st.return_at = now | 1; /* never 0 while held */
-            /* a hold's release can miss stock's filter as the windows close: its latch is stale */
-            if (type == EVT_KEY_DOWN) *(volatile unsigned char *)RETURN_RELEASE_LATCH = 0;
-        }
-        return 0;
-    }
-    if (key != KEY_CENTER) return 0;
-    /* a repeat follows its press within 258 ms; a later down is a new press (a lost release) */
-    int fresh = type == EVT_KEY_DOWN && (!st.chord_eat || now - st.chord_at > 300);
-    if (fresh) /* at the press: a hand-off to or from a card game mid-press keeps its fate */
-        st.chord_eat = !addon_game_keys() && st.edge_held && now - st.edge_at < CHORD_MS ? 1 : -1;
-    if (fresh) st.centre_rim = 0;
-    st.chord_at = now;
-    int eat = st.chord_eat > 0;
-    if (type == EVT_KEY_UP) st.chord_eat = st.centre_hold = 0;
-    /* a passing press: its time, for an edge press after it; its release ends that */
-    if (!eat)
-        st.centre_at = type == EVT_KEY_UP ? 0 : st.centre_at && !fresh ? st.centre_at : now | 1;
-    return eat;
-}
-
-/* ringnav: 1 stops a rim press's Centre release (centre_rim), which clicks nothing. Under stock's
- * power-key rules it goes on to stock, which drops it too and clears them. */
-static int rim_centre(unsigned key) {
-    if (key != KEY_CENTER || !st.centre_rim) return 0;
-    st.centre_rim = 0;
-    return !g_power_longkey && !g_ingore_bootkey_flag && !*(volatile unsigned char *)BOOT_KEY_GUARD;
-}
-
-/* main_loop_post_key_event: its one caller, on_wm_idle_status, posts SyncLink's (Eddict Player's)
- * play/pause, previous and next as a press and a release for the loop to dispatch later, stamped
- * with time_now_ms; a card app's keys and wheel come here too (addon_player.c, wheel_remote). Each
- * post keeps its key and the time around it, so ringnav_input knows it: POSTED of them, a request's
- * 50 wheel ticks and its keys. */
-#define POSTED 128
-static struct {
-    unsigned key, from, to;
-} posted[POSTED] __attribute__((section(".scratch")));
-extern int stock_post_key_trampoline(void *, int, int);
-int ringnav_post_key(void *loop, int pressed, int key) {
-    static unsigned next __attribute__((section(".scratch")));
-    unsigned from = time_now_ms();
-    int ret = stock_post_key_trampoline(loop, pressed, key);
-    next = (next + 1) % POSTED;
-    posted[next].key = key & 255;
-    posted[next].from = from;
-    posted[next].to = time_now_ms();
-    return ret;
-}
-static int remote_key(event_t *e) {
-    unsigned key = (unsigned)I(e, EVENT_KEY), t = (unsigned)I(e, EVENT_TIME);
-    for (int i = 0; i < POSTED; i++)
-        if (posted[i].key == key && t - posted[i].from <= posted[i].to - posted[i].from)
-            return posted[i].key = 0, 1;
-    return 0;
-}
-
-/* window_manager_dispatch_input_event: a card game (addon.c) takes every event but the music's
- * keys of one without the sound or gameview=1, and none while Now Playing is over it, nor a key
- * pressed there, to its release. Every event times ringnav_sleep's idle. */
-int ringnav(void *ctx, event_t *event);
-/* A wheel tick needs a ring frame with pressure within WHEEL_FRESH_MS (wheel_sample stamps it
- * before it posts), and no stop from Return, so a tick with no finger behind it goes no further,
- * whatever posted it. Its release follows its press, so AWTK never keeps a press with no release.
- * replay_wheel calls ringnav itself and never passes here. Signed: a frame can stamp after the
- * clock is read. ponytail: ticks queued behind a UI stalled past WHEEL_FRESH_MS after the last
- * frame go too; a flick's tail, raise the knob if it is ever missed. */
-static int tick_gate(event_t *e) {
-    unsigned type = (unsigned)I(e, EVENT_TYPE), key = (unsigned)I(e, EVENT_KEY);
-    if ((type != EVT_KEY_DOWN && type != EVT_KEY_UP) || (key != KEY_PREV && key != KEY_NEXT))
-        return 0;
-    unsigned bit = key == KEY_NEXT ? 2 : 1;
-    if (type == EVT_KEY_UP) {
-        int drop = (st.tick_drop & bit) != 0;
-        st.tick_drop &= ~bit;
-        return drop;
-    }
-    int muted = wheel_mute;
-    unsigned now = (unsigned)time_now_ms();
-    if (!muted && (int)(now - wheel_frame_at) < WHEEL_FRESH_MS) {
-        st.tick_drop &= ~bit;
-        st.tick_at = now;
-        return 0;
-    }
-    st.tick_drop |= bit;
-    return 1;
-}
-/* A wheel tick's step of the volume, as stock's dialog makes it (volume_dialog_on_keyup): within 0
- * and the volume limit, set and saved. */
-static void vol_step(unsigned key) {
-    int value = g_volume + (key == KEY_NEXT ? 1 : -1);
-    if (value < 0) value = 0;
-    if (value > g_maxvolume) value = g_maxvolume;
-    if (value > 100) value = 100;
-    if (value == g_volume) return;
-    g_volume = (unsigned char)value;
-    device_set_volume(value, 1);
-    write_int_config(value, "PLAYSET", "VOLUME");
-}
-int ringnav_input(widget_t *wm, event_t *e) {
-    if (e && tick_gate(e)) return 0;
-    if (e && (chord_gate(e) || wake_gate(e))) return 0;
-    st.last_input = time_now_ms();
-    unsigned type = e ? (unsigned)I(e, EVENT_TYPE) : 0;
-    unsigned key = e ? (unsigned)I(e, EVENT_KEY) : 0;
-    if (addon_game_input(e)) return 0;
-    if (type >= EVT_POINTER_FIRST && type <= EVT_POINTER_ABORT) { /* a finger (stale_heal) */
-        st.touch_at = st.last_input;
-        st.touch_type = (int)type;
-        st.touch_x = I(e, EVENT_X);
-        st.touch_y = I(e, EVENT_Y);
-        /* A touch that found the selection shown shows it again as it lifts, as Return by button
-         * does. Armed before stock takes the lift: a tap's click (hide_outline) stops the timer,
-         * so a tap still hides it until the wheel. */
-        if (type == EVT_POINTER_FIRST) st.relight = !st.touch_mode || st.untouch_timer;
-        if (type == EVT_POINTER_UP_BEFORE - 1 && st.relight) {
-            st.relight = 0;
-            rearm(&st.untouch_timer, untouch, 0);
-            if (!st.untouch_timer) st.touch_mode = 0;
-        }
-    }
-    /* the lock screen's touches and Return (lockscreen.c): here, as the other input gates are */
-    if (lockscreen_input(wm, e)) return 0;
-    if ((type == EVT_KEY_DOWN || type == EVT_KEY_UP || type == EVT_KEY_LONG) &&
-        (key == KEY_PREV || key == KEY_NEXT || key == KEY_CENTER) && usb_prompt()) {
-        reset_poweroptions_timer(1, 1, 1);
-        if (type == EVT_KEY_UP) ringnav(0, e);
-        return 0;
-    }
-    widget_t *top = window_manager_get_top_window(wm);
-    if (type == EVT_KEY_UP && (key == KEY_PREV || key == KEY_NEXT) && usable() &&
-        window_manager_is_animating(wm) && top &&
-        !tk_strcmp(widget_get_prop_str(top, "name", ""), "playing_page")) {
-        drop_input();
-        st.held = 0; /* Queued list ticks never become volume ticks. */
-        reset_poweroptions_timer(1, 1, 1);
-        vol_step(key);
-        return 0;
-    }
-    /* No Quick Settings over a prompt. Stock's pull-down (on_wm_tsmove_fun) stays out of its own
-     * Add and Delete prompts by their flags, but not out of Shut Down? (g_poweroff_state 1, it
-     * tests for 2) or a prompt of ours. Return there was stock's, and took the windows away under
-     * the prompt's modal loop: Shut Down? came back with dead buttons, g_poweroff_state still 1,
-     * until a restart (#303). A touch that lands with a prompt in front starts below the pull's
-     * band, whatever stock recorded for it. */
-    if (type == EVT_POINTER_FIRST) {
-        int ret = stock_input_trampoline(wm, e);
-        widget_t *front = window_manager_get_top_window(wm);
-        if (front && !tk_strcmp(widget_get_prop_str(front, "name", ""), "confirminfo_dialog") &&
-            I(g_pressdown_y, 0) < QS_PULL_Y)
-            I(g_pressdown_y, 0) = QS_PULL_Y;
-        return ret;
-    }
-    if ((type != EVT_KEY_DOWN && type != EVT_KEY_UP) || !remote_key(e))
-        return stock_input_trampoline(wm, e);
-    /* Buttons lock is the buttons': stock's dark lock filters would drop SyncLink's keys (#113) */
-    unsigned char lock = g_keylock_flag;
-    g_keylock_flag = 0;
-    int ret = stock_input_trampoline(wm, e);
-    g_keylock_flag = lock;
-    return ret;
-}
 
 /* window_manager_paint, a leaf (tools/build.py WM_PAINT_LEAF): the window manager's own paint
  * (vtable +0xc), except while a card game has the framebuffer (its poll repaints after it) and
@@ -5238,49 +4465,6 @@ int ringnav_wm_paint(widget_t *wm) {
     void *vt = wm && !away ? P(wm, 0x94) : (void *)0;
     int (*paint)(widget_t *) = vt ? (int (*)(widget_t *))P(vt, 0xc) : (int (*)(widget_t *))0;
     return paint ? paint(wm) : away ? 0 : 0x10; /* RET_BAD_PARAMS, as stock */
-}
-
-/* buzzeer_switch (0x4fe3f8), every Key Tone click, stock's and ringnav()'s: the MCU's buzzer
- * (system("cmd_mcu write_str buzzer") when g_keytone_flag is set). Silent while headphones (either
- * jack) or a Bluetooth or USB output listen, since the buzzer is the device's own speaker;
- * hciplayer holds their PCM, so the click has no other way out. Playback alone leaves it clicking.
- * Click With Headphones (IPOD KEYTONEHP, off) keeps the buzzer clicking there too, as stock does;
- * Key Tone off is still silent.
- * Stock's system() forks a shell and cmd_mcu for every click. cmd_mcu's write_str is libhardware2's
- * mcu_open, mcu_write_data_timeout and mcu_close: an open of /dev/mcu and one ioctl (MCU_WRITE)
- * with the string, its length with the NUL and cmd_mcu's timeout, so the worker does those itself
- * and the click follows its row without the two forks. Stock's command still runs when the open or
- * the ioctl fails. A worker, not the UI thread, since the ioctl waits on the MCU; a click is
- * dropped while the last one's worker runs. With the screen off a pass clicks once (tone_dark;
- * ringnav_sleep).
- */
-#define MCU_WRITE 0x80044d76u /* mcu_write_data_timeout's request: {data, length, timeout} */
-#define MCU_TIMEOUT 300000    /* cmd_mcu write_str's */
-static volatile int tone_busy;
-static void *tone_worker(void *on) {
-    static const struct {
-        const char *data;
-        int len, timeout;
-    } buzz = { "buzzer", 7, MCU_TIMEOUT };
-    int fd = open("/dev/mcu", 2 /* O_RDWR */), sent = fd >= 0 && ioctl(fd, MCU_WRITE, &buzz) >= 0;
-    if (fd >= 0) close(fd);
-    if (!sent) stock_buzzer_trampoline((int)(long)on);
-    tone_busy = 0;
-    return 0;
-}
-int ringnav_buzzer(int on) {
-    int listening = g_po_status || g_bal_status || mclGetOutputWay();
-    if ((listening && (accent(), !st.keytone_hp)) || !g_keytone_flag || tone_busy || tone_dark)
-        return 0;
-    unsigned long tid;
-    tone_busy = 1;
-    if (pthread_create(&tid, 0, tone_worker, (void *)(long)on)) {
-        tone_busy = 0;
-    } else {
-        pthread_detach(tid);
-        tone_dark = !g_backlight_status;
-    }
-    return 0;
 }
 
 /* on_wm_keydown_before_fun. Stock clicks (buzzeer_switch, which reads g_keytone_flag) on the press,

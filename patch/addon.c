@@ -1101,7 +1101,7 @@ static void poll_one(app_t *a) {
 
 /* Card games: Library's Games lists them (games.c); a row runs the game's binary
  * from its folder, with no launcher, over the whole screen while demo goes on without painting
- * (navigation.c ringnav_wm_paint) or input (ringnav_input). Each input
+ * (navigation.c ringnav_wm_paint) or input (input_gates.c ringnav_input). Each input
  * event reaches the game instead as a text datagram on /tmp/q2-<id>.input.sock:
  *   "t d X Y", "t m X Y", "t u X Y"   touch down, move, up (an abort too), in the landscape
  *                                     view's pixels (375 x 320), turned from the panel's
@@ -1141,7 +1141,7 @@ static void poll_one(app_t *a) {
  * volume, or asks for it, in /tmp/q2-<id>.volume, and is told it as "v" datagrams (game_volume),
  * caps word volume. */
 #define GAME_IDLE_MS 120000
-#define GAME_HOLD_MS 700 /* navigation.c's KEY_HOLD_MS, Return's hold elsewhere */
+#define GAME_HOLD_MS 700 /* input_gates.c's KEY_HOLD_MS, Return's hold elsewhere */
 #define GAME_CHORD_MS 1200
 #define GAME_KILL_MS 3000
 enum { GAME_RETURN = 1, GAME_CENTER = 2, GAME_CHORD = GAME_RETURN | GAME_CENTER };

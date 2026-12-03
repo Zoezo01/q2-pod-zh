@@ -264,7 +264,7 @@ def boot_check():
         crash.write_text('== demo exit 137\n'); state.write_text(line); boot(True, False, status=0)
         assert crash.read_text().startswith('== demo exit 137\n== last state\n') and line in crash.read_text() and not state.exists()
         for f in (crash, copy): f.unlink(missing_ok=True)
-        # the wheel's stale-press notes (navigation.c stale_note): a release build leaves them alone, and a --dev one
+        # the wheel's stale-press notes (input_gates.c stale_note): a release build leaves them alone, and a --dev one
         # takes them to the card, appended, on their own
         assert 'wheel' not in script
         wheel, wcopy = r/'mnt/data/q2-wheel.log', r/'mnt/mmc/q2-wheel.log'
@@ -643,7 +643,7 @@ def validate_assets(directory):
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
         assert struct.unpack_from('<I', demo, off)[0] == jal(symbols(directory/'patch.elf')[name])
-    # Stock's status sync and cover pollers sleep through the dark usleeps (navigation.c).
+    # Stock's status sync and cover pollers sleep through the dark usleeps (ui_loop.c).
     for address, name in DARK_POLLS:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809

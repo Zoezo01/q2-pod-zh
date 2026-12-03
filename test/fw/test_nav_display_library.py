@@ -1603,7 +1603,7 @@ def test_untouch_brings_the_outline_back(fw, st):
     ui = Ui(fw)
     page = ui.window('localmusic_page')
     st('touch_mode').value, st('untouch_timer').value = 1, 6
-    assert fw.fn('navigation__untouch', C.c_int, C.c_void_p)(None) == 0
+    assert fw.fn('untouch', C.c_int, C.c_void_p)(None) == 0
     assert (st('touch_mode').value, st('untouch_timer').value) == (0, 0)
     assert [a[0] for _, a in fw.calls('widget_invalidate_force')] == [page.addr]
 

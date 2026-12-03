@@ -2790,7 +2790,7 @@ def test_a_passing_dark_press_clears_the_resume_guard(fw, st):
     st('dark').value = 1
     try:
         C.memset(guard, 1, 1)
-        fw.fn('navigation__woke', None, C.c_uint)(5000)
+        fw.fn('input_gates__woke', None, C.c_uint)(5000)
         cleared = C.string_at(guard, 1)
     finally:
         C.memmove(guard, saved, 1)
@@ -2816,7 +2816,7 @@ def post(fw):
 
 
 def remote_key(fw, key, at):
-    return fw.fn('navigation__remote_key', C.c_int, C.c_void_p)(key_event(key, at))
+    return fw.fn('input_gates__remote_key', C.c_int, C.c_void_p)(key_event(key, at))
 
 
 def test_a_remote_key_is_known_by_its_stamp(fw, post):
@@ -2879,7 +2879,7 @@ class Gate:
     def __init__(self, fw, name):
         self.now = 100000
         fw.mock('time_now_ms', lambda *_: self.now)
-        self.gate = fw.fn(f'navigation__{name}', C.c_int, C.c_void_p)
+        self.gate = fw.fn(f'input_gates__{name}', C.c_int, C.c_void_p)
 
     def __call__(self, kind, key, after=0):
         self.now += after

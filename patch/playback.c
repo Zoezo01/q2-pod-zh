@@ -193,7 +193,7 @@ int wheel_remote(int n) {
  * second ends it. Here, at the press, so a stalled UI doesn't move it. ponytail: a real turn with
  * two rim presses within WHEEL_ARM_MS in one touch stops until its lift; nothing else ever limits a
  * turn. */
-/* The UI loop's idle (navigation.c ringnav_sleep) ends at an input. loop_woken is a futex word:
+/* The UI loop's idle (ui_loop.c ringnav_sleep) ends at an input. loop_woken is a futex word:
  * ringnav_queue_event sets it and wakes the UI thread once a key (a wheel tick is two) or, with the
  * screen on, a touch is in the queue, so the pass that follows dispatches it. Whatever else a
  * thread queues waits the idle out, as it always did, so the loop passes no more often than before

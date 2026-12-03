@@ -5,7 +5,7 @@
 cf_thumb_t th __attribute__((section(".scratch")));
 
 /* The thumb (docs/internals.md#coverflow-thumb), every UI pass while the covers are open
- * (navigation.c thumb_poll): the wheel's raw travel, 200 units a turn, moves a goal, and the
+ * (ui_loop.c thumb_poll): the wheel's raw travel, 200 units a turn, moves a goal, and the
  * position follows it, critically damped and exact for any step, so its speed stays continuous
  * whatever the wheel or a slow frame does. */
 static void th_follow(float *x, float *v, float to, float tau, float ms) {
@@ -302,7 +302,7 @@ static void th_beat(widget_t *s, int n, int travel, unsigned now, int ms, int si
     }
 }
 
-/* usable: navigation.c's; gated: travel is to be dropped (its gates). Answers THUMB_*. */
+/* usable: navigation.c's; gated: travel is to be dropped (ui_loop.c's gates). Answers THUMB_*. */
 int coverflow_wheel_poll(int usable, int gated) {
     widget_t *s = cf.slide, *wm = window_manager();
     int shown = usable && cfs.thumb && fx.frame && !fl.panel && covers_live() &&

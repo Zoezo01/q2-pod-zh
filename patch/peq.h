@@ -747,7 +747,7 @@ widget_t *label(widget_t *parent, int x, int y, int w, int h, const char *style,
                 unsigned color);
 void spot_yield(void), spot_stop(void), radio_stop(void);
 void headset_volume_reset(void);
-void volume_save_flush(void); /* navigation.c: a held volume save, written now */
+void volume_save_flush(void); /* output_volume.c: a held volume save, written now */
 /* bt_volume.c: output way's saved level, in Max Volume; headset.c: the connected Bluetooth
  * device's volume key, 16 bytes */
 int output_volume(int way, int def);
