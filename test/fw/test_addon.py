@@ -1682,6 +1682,19 @@ def test_downloads_in_progress_and_hidden_files_list_nothing(fw, mcl, songs):
     assert len(fw.calls('toolsLoadDirectory')) == listed and len(s.queued()) == 1
 
 
+def test_a_song_landing_after_the_app_deleted_every_one_queued_still_joins(fw, mcl, songs):
+    """The app deletes the songs long played (it fetches only a few ahead of .playing): with every song queued so far
+    gone from the folder, the next to land is still named after the last one queued, and joins the queue's end."""
+    s = started(fw, mcl, songs)
+    first, later = SESSION + b'/01 - One [1].flac', SESSION + b'/02 - Two [2].flac'
+    del s.world.files[first]
+    s.world.dirs[SESSION].remove(b'01 - One [1].flac')
+    s.listings[SESSION].remove(first)
+    s.land(later)
+    s.step()
+    assert s.queued() == [first, later]
+
+
 PLAY_READ = 192 - 2  # stream_poll's raw[192] less state_read's leading newline and NUL: .play's bytes read
 
 
@@ -1913,6 +1926,19 @@ def test_a_play_file_gone_and_written_again_is_the_same_session(fw, mcl, songs):
     s.land(SESSION + b'/02.flac')
     s.step()
     assert s.queued() == [first, SESSION + b'/02.flac'] and len(s.loads) == 1
+
+
+def test_a_play_file_whose_bytes_hash_to_zero_is_a_new_session(fw, mcl, songs):
+    """A slot keeps its app's .play hashed and ORed with 1, so that 0 is only "none seen": a .play whose bytes, with
+    state_read's leading newline, hash to 0 starts a session as any other does."""
+    s = Stream(fw, mcl, songs)
+    first = SESSION + b'/01 - One [1].flac'
+    s.land(first)
+    play = b'304131978487 ' + SESSION + b'\n'
+    assert fnv1a(b'\n' + play) == 0
+    s.play(play)
+    s.step()
+    assert s.queued() == [first]
 
 
 def test_a_new_seq_for_the_same_folder_starts_again_and_tells_its_song(fw, mcl, songs):
