@@ -7,7 +7,7 @@ import pytest
 
 import faults
 import host
-from conftest import O, Files, Game, Rows, favdir_card, st  # noqa: F401  st: navigation.c's state by field
+from conftest import O, Files, Game, Rows, favdir_card, fnv1a, st  # noqa: F401  st: navigation.c's state by field
 from test_addon import ap, card, scan
 from test_crossfade import PRESS, Shared, clock  # the press file hciplayer maps
 from test_radio import Sp
@@ -887,6 +887,15 @@ def test_a_seq_takes_the_first_and_last_of_the_digits_and_of_both_cases(fw, play
     assert player.ask(b'09AZaz\nplay\n') == b'09AZaz ok\n' and len(fw.calls('player_play_pause')) == 1
 
 
+def test_a_request_whose_bytes_hash_to_0_is_new_all_the_same(fw, player):
+    """A slot that has read nothing holds 0 and a request read is hashed odd (pr.seen), so one whose bytes hash to 0
+    (FNV-1a) is read and answered as any other."""
+    player.now['status'] = PAUSED
+    raw = b'2bl3sw\nplay\n'
+    assert fnv1a(raw) == 0
+    assert player.ask(raw) == b'2bl3sw ok\n' and len(fw.calls('player_play_pause')) == 1
+
+
 def test_a_command_s_line_may_end_as_windows_ends_it_and_the_last_needs_no_end(fw, player):
     player.now['status'] = PAUSED
     assert player.ask(b'abcd\nplay\r\nnext\r\nprev') == b'abcd ok\n'
@@ -904,6 +913,16 @@ def test_seqs_of_23_bytes_that_differ_in_the_last_are_two_requests(player):
     a, b = b'a' * 22 + b'1', b'a' * 22 + b'2'
     assert player.ask(a + b'\nplay\n') == a + b' ok\n'
     assert player.ask(b + b'\nplay\n') == b + b' ok\n'
+
+
+def test_a_change_past_a_request_s_first_24_bytes_is_not_a_new_request(fw, player):
+    """The first SEQ (24) bytes alone are hashed: written again under the same 23-byte seq with another command straight
+    after it, a request is not read, though its answer has gone."""
+    player.now['status'] = PAUSED
+    seq = b'a' * 23
+    assert player.ask(seq + b'\nplay\n') == seq + b' ok\n'
+    del player.tmp.files[DONE]
+    assert player.ask(seq + b'\nnext\n') is None and not fw.calls('player_next_music')
 
 
 def test_a_23_byte_seq_answered_is_not_run_again_after_another_request(fw, player):
