@@ -2,8 +2,8 @@
  * page's, Go to Album's (stock's rows), Cover Flow's track list and Classic's turned panel
  * (coverflow.c). The idea is M1+ Music's ab_discs (albumpage.c, MIT License, Copyright (c) 2026
  * m1plus-mod contributors). Every such list is sorted by disc, then track (stock's comparator
- * 0x5063f0, coverflow.c album_before), so a row needs the one before it and the last disc's alone:
- * no list is kept, and nothing goes stale when one reloads. Runs on the UI thread. */
+ * 0x5063f0, coverflow_albums.c album_before), so a row needs the one before it and the last disc's
+ * alone: no list is kept, and nothing goes stale when one reloads. Runs on the UI thread. */
 #include "navigation.h"
 
 /* ponytail: a tag's disc above this is garbage here, so no heading; raise it if a real album has

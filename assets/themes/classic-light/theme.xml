@@ -84,7 +84,7 @@
              edge="#114c8f 0, #135999 100" halo_light="0" halo_dark="0"/>
   </view>
   <!-- Now Playing, an iPod classic's: the art turned in perspective over its reflection (the classic-light sets' np_ipod,
-       coverflow.c slant_render), and the progress bar's track over its NP_BAR_IPOD (20) rows: faint 1 px top
+       coverflow_home.c slant_render), and the progress bar's track over its NP_BAR_IPOD (20) rows: faint 1 px top
        and bottom lines round a near-white inside, the inner stops from 5 to 95 so no row past the first and before the
        last takes an edge's colour; the dark half's Apple's capture darkened, its step at the middle
        kept; a column at each end in the last stop's colour (np_bar.c ipod_bar). The played part is the accent's band;

@@ -11,7 +11,7 @@ import pytest
 
 import host
 from conftest import O, Files, block, in_fork, Config, rgba, st
-from test_nav_loop import LIBC, Clock, Flip, Land  # coverflow.c's cf_flip_t, fl; coverflow_land.c's land
+from test_nav_loop import LIBC, Clock, Flip, Land  # coverflow_render.c's cf_flip_t, fl; coverflow_land.c's land
 
 W_X, W_Y, W_W, W_H, W_PARENT = O['W_X'], O['W_Y'], O['W_W'], O['W_H'], O['W_PARENT']
 CANVAS_LCD, LCD_FILL_COLOR = O['CANVAS_LCD'], O['LCD_FILL_COLOR']

@@ -82,7 +82,7 @@ for path in ('/mnt/mmc/small.ogg','/mnt/mmc/big.opus'):
 assert not t.handles; passed()
 # A PNG that libpng refuses (cut short, damaged; a card too full to write one): stock's three libpng routines never
 # test their _setjmp, so the error's longjmp starts the read or the write again, forever. Each call after a
-# _setjmp goes through a guard (coverflow.c PNG_GUARD), which sends the error to one of stock's own endings.
+# _setjmp goes through a guard (coverflow_art.c PNG_GUARD), which sends the error to one of stock's own endings.
 from build import PNG_GUARDS
 for call,_,guard,_,_ in PNG_GUARDS: assert struct.unpack_from('<I',demo,fileoff(demo,call))[0]==jal(payload_syms[guard])
 names=lambda m: [c[0] for c in m.png]

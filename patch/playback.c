@@ -27,7 +27,7 @@ extern void *staged(int (*)(void *), void *, int *);
 extern void *songs_by_path(const char *const *, unsigned); /* library_lists.c */
 extern int album_before(const void *, const void *), folder_cmp(void *, void *);
 extern unsigned queue_hash(void *); /* navigation.c */
-extern int resume_held(void);       /* navigation.c */
+extern int resume_held(void);       /* resume.c */
 extern void resume_return(void), resume_restart(void);
 extern int albumskip_next(void);           /* albumskip.c */
 extern void albumskip_loaded(void *, int); /* albumskip.c */
@@ -108,7 +108,7 @@ void wheel_set_pct(int n) {
     if (n != wheel_pct()) wheel_apply(n);
 }
 
-/* Volume guard (Power, Q2POD VOLGUARD, off by default; navigation.c's pod rows set wheel_guard):
+/* Volume guard (Power, Q2POD VOLGUARD, off by default; settings.c's pod rows set wheel_guard):
  * screen off, a pocket brush must not move the volume (#46). A touch's travel one way counts in
  * wh_guard (1/16 unit) and ticks nothing; past WHEEL_DARK_GUARD the wheel is open (DARK_OPEN) and
  * ticks as lit, reversals too, across lifts. A reversal or a lift before then, or

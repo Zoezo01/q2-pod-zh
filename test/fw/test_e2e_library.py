@@ -1,6 +1,6 @@
 """End to end, from a card's files to what plays: Update Library and the folder markers (library_scope.c), the
-Library's lists (navigation.c, coverflow.c), a pick, the queue's order, Up Next and Play Next (playback.c, upnext.c),
-a restart's resume (navigation.c resume_poll, playback.c's snapshot), the gapless preload (playback.c), Crossfade's
+Library's lists (library_pages.c, coverflow_albums.c), a pick, the queue's order, Up Next and Play Next (playback.c, upnext.c),
+a restart's resume (resume.c resume_poll, playback.c's snapshot), the gapless preload (playback.c), Crossfade's
 choice of fade (crossfade.c) and an audiobook's chapters (chapters.c).
 
 The firmware runs through the entry points the build hooks into stock (tools/build.py HOOKS: a stock call the build
@@ -1153,7 +1153,7 @@ TRACK, LOCATION = 1, 2  # Memory Playback
 
 
 def place(q, path):
-    """The resume ring's saved place for path (navigation.c spots: RESUME_SLOTS of key, seconds), None for none."""
+    """The resume ring's saved place for path (resume.c spots: RESUME_SLOTS of key, seconds), None for none."""
     words = 2 * O['RESUME_SLOTS']
     ring = struct.unpack(f'<{words}I', q.disk.files.get(RESUME_FILE, bytes(4 * words)))
     return next((ring[i + 1] for i in range(0, words, 2) if ring[i] == key(path)), None)

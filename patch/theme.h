@@ -210,7 +210,8 @@ typedef struct {
     unsigned char pane_shadow_a[32];
     short pane_shadow_w, pane_light_a, pane_icon_x, pane_icon_y, pane_note_x, pane_note_y,
         pane_count_y, pane_count_w, pane_count_px;
-    /* Streaming's list in the pane (coverflow.c pane_service): a service's icon's place and size */
+    /* Streaming's list in the pane (coverflow_home.c pane_service): a service's icon's place and
+     * size */
     short pane_svc_x, pane_svc_y, pane_svc_px;
     int *accent_slot;
     const char *accent_key;  /* &st.accent,"ACCENT" | &st.minimal_accent,"MINIMAL_ACCENT" */

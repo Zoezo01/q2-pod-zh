@@ -552,7 +552,7 @@ static void *logo_sync(void *unused) {
         if (*__errno_location() == 2 && card_mounted()) unlink(LOGO_DST);
     } else if ((b = read_all(LOGO_SRC, LOGO_MAX, &n)) && jpeg_size(b, n) == (375u << 16 | 320)) {
         free(b),
-            b = 0; /* landscape: ffmpeg turns it a quarter clockwise (coverflow.c's ff_thumb) */
+            b = 0; /* landscape: ffmpeg turns it a quarter clockwise (coverflow_art.c's ff_thumb) */
         int pid = fork();
         if (!pid) {
             child_oom_first();

@@ -261,7 +261,7 @@ int setting(int i) {
 }
 /* A theme's own choice (OWN_*): its stored value while the theme offers it, else 0. */
 static int theme_own(int k) { return option_of(theme(), SETTING_OWN + k) ? st.own[k] : 0; }
-/* Classic's Home in Split (coverflow.c): Library on Home and Row Preview */
+/* Classic's Home in Split (coverflow_home.c): Library on Home and Row Preview */
 int home_lib_on(void) { return theme_own(OWN_HOMELIB); }
 int row_preview_on(void) { return theme_own(OWN_ROWPREVIEW); }
 /* Show Wordmark: Home's title in Classic's bar, on unless chosen (coverflow_home_title) */
@@ -295,7 +295,8 @@ static int shortcut_target(void) {
     int s = shortcut();
     return s == SHORTCUT_NONE ? 3 : s;
 }
-/* Whether the Shortcut opens a card app (coverflow.c's pane: its pane.png, else the Games icon). */
+/* Whether the Shortcut opens a card app (coverflow_home.c's pane: its pane.png, else the Games
+ * icon). */
 int shortcut_is_app(void) { return shortcut_target() == SHORTCUT_APP; }
 /* Whether the Shortcut's card app's binary is on the card, a stat (bar_sync asks it). */
 int shortcut_app_there(void) {
@@ -354,7 +355,7 @@ const char *const shortcut_names[SETTING_N_SHORTCUT] = {
     N_("Rated Artists")
 };
 _Static_assert(SHORTCUT_RATED_ARTISTS + 1 == SETTING_N_SHORTCUT, "Rated Artists is the last");
-/* The Shortcut's name: coverflow.c's pane compares it, and tr() shows it. */
+/* The Shortcut's name: coverflow_home.c's pane compares it, and tr() shows it. */
 const char *ipod_home_shortcut(void) {
     int s = shortcut_target();
     return s == SHORTCUT_APP ? addon_name_of(shortcut_app()) : shortcut_names[s];

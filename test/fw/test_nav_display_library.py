@@ -1,4 +1,4 @@
-"""patch/navigation.c from Display to the Library lists: the Display settings and their pages, Now Playing's
+"""settings.c, now_playing.c, navigation.c and library_pages.c, from Display to the Library lists: the Display settings and their pages, Now Playing's
 info page, touch and click dispatch, the settings and list rows' layouts, Hold Return's Now Playing, the
 queue menu's checks and the Library's album and artist lists."""
 import ctypes as C

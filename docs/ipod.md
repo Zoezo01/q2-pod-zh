@@ -243,7 +243,7 @@ the navbar; Crossfade reuses the page) and Lock screen (`img_switch`), whose fie
 those three pages (`TOOLBAR_SWITCHES`) keep it. There the switch takes the toolbar's right-hand
 slot and the title runs up to it (225 pixels); the Home and Now Playing buttons are 0 wide, as the
 keys do what they did (`immediates` in `ipod.json`). A set with `toolbar` 0 (Classic) hides those toolbars
-too, Startup volume's aside: `navigation.c`'s `switch_row` makes the switch a row whose click is
+too, Startup volume's aside: `settings.c`'s `switch_row` makes the switch a row whose click is
 `img_switch`'s, hidden with its toolbar, a loop pass later. The set's `stock_row`, `stock_body`,
 `stock_title_y` and `stock_title_h` re-pitch stock's own pages (`stock_rows` in `ipod.json`), which
 other sets get back as stock made them: Lock Screen, Update Library and More as settings rows, Queue, Go to and

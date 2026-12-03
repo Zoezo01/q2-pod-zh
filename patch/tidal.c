@@ -823,7 +823,7 @@ static void all_end(void) {
     pthread_mutex_unlock(td.lock);
 }
 
-/* Stop Streaming Services (navigation.c sc_click). */
+/* Stop Streaming Services (settings.c sc_click). */
 void tidal_all_stop(void) {
     if (td.all) all_end();
 }

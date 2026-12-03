@@ -1,4 +1,4 @@
-/* Display → Appearance → Shortcut's picker (navigation.c ringnav_display, as Theme's): the fixed
+/* Display → Appearance → Shortcut's picker (settings.c ringnav_display, as Theme's): the fixed
  * targets in the order the row once cycled them, then the card's apps by name, then its games by
  * name (addon_sorted), the chosen one checked. A press saves it (shortcut_set), lays Home out
  * again, writes the Shortcut row's label and goes back. A row's ctx: a fixed value, or

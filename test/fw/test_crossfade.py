@@ -506,7 +506,7 @@ class Page:
 
     def __init__(self, fw, values=None, name=b'bootvol_page', missing=(), opens=True, own=None):
         """own: conftest's st, for a theme with its own slider pages: as stock's navigator loads the page, before it
-        returns, navigation.c's loader hook (slider_open) takes the window (st.slider_win) and makes its caption
+        returns, setting_edit.c's slider_open, from the loader hook, takes the window (st.slider_win) and makes its caption
         (FINISHED); crossfade.c's open then finds both."""
         self.fw, self.config = fw, Config(fw, values)
         self.top, self.opens, self.own, self.caption = BELOW, opens, own, []
@@ -667,7 +667,7 @@ def test_a_change_on_a_switched_page_repaints_its_tray(fw, st, mode):
 @pytest.mark.parametrize('mode', [1, 2], ids=['wheel sensitivity', 'resume songs'])
 def test_a_change_on_a_page_without_a_switch_repaints_no_tray(fw, st, mode):
     """The tray is the switch's: slider_tray_dirty repaints it for a hidden switch whose image change repaints nothing
-    (navigation.c), and the page's painter draws the switch there only while it shows (classic_pages.c). Wheel
+    (setting_edit.c), and the page's painter draws the switch there only while it shows (classic_pages.c). Wheel
     Sensitivity's and Resume Songs' pages have none, so nothing is drawn there and a change repaints no tray."""
     page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)
     page.open(mode)

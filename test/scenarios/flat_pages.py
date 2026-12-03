@@ -98,7 +98,7 @@ q = qs_flat(); q.nodes[q.slider]['value'] = 10; bare(q); bg(q, q.slider)
 q.call(address=HOOKS['widget_on_paint_border'][0], args=(q.slider, q.canvas, 0, 0), gap=0)
 assert [n for n, _ in qs_arts(q)] == ['flat_drop_dim', 'flat_drop_bright']; passed()
 
-# The slider pages under Modern (navigation.c slider_open, classic_pages.c slider_paint and slider_scrub): the half's
+# The slider pages under Modern (setting_edit.c slider_open, classic_pages.c slider_paint and slider_scrub): the half's
 # paper, flat_bar's 36 px bar on the slider's rows 17 to 52, the caption, the number with L and R, Default Volume's pill.
 FLAT_REST = {'0': 0x2c2c2e, '1': 0xe9e9ec}  # flat.c flat_rest
 FLAT_INK = {'0': 0xffffff, '1': 0x1c1c1e}  # flat_ink
@@ -286,7 +286,7 @@ for _ in range(n - 1): assert m.call() == 11
 top = m.get(m.view + O['SCROLL_Y']); assert m.selected(m.view) == n - 1 and 0 <= 48 * (n - 1) - top <= 192 - 48 and m.nodes[m.view]['virtual_h'] == 48 * n; passed()
 
 
-# Home's Split under Modern where no cover shows (coverflow.c home_pane_paint): the pane flat in the half's colour, the
+# Home's Split under Modern where no cover shows (coverflow_home.c home_pane_paint): the pane flat in the half's colour, the
 # flat look's note, the queue's count quiet in the system's face; Now Playing's on every row.
 for light, pane, note, quiet in (('0', 0x1c1c1c, 'flat_pane_note', 0x98989d), ('1', 0xf2f2f7, 'flat_pane_note_l', 0x6e6e73)):
     SETUP[:] = [lambda k: (k.config.update(THEME='2', LIGHT=light, ACCENT='4'), k)]

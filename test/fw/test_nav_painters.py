@@ -1,4 +1,4 @@
-"""patch/navigation.c's painters and settings rows, with the scheme and Light Mode (now theme_engine.c's)
+"""patch/navigation.c's painters and settings.c's rows, with the scheme and Light Mode (now theme_engine.c's)
 and a row action's confirm (now playlists.c's): the marquee's lull, Classic's dialogs and toast, the
 selection, separators, marks and scrollbar, ringnav_paint, the settings pages' rows, the tag and scan
 hooks, the lyrics' follow and the status bar's play state.
@@ -2281,7 +2281,7 @@ def test_eq_per_output_turned_off_forgets_the_outputs_eq(fw, on):
 
 # Classic's settings rows: the title left, the value right-aligned.
 def set_text_row(fw, text):
-    """navigation.c's row_label under Classic on a settings row: the row's button, title and value."""
+    """settings.c's row_label under Classic on a settings row: the row's button, title and value."""
     theme(fw, CLASSIC)
     ui = Ui(fw)
     button = ui.add('button', ui.add('list_item', ui.window('display_page')), (20, 0, 335, 70))

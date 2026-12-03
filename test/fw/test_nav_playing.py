@@ -1,4 +1,4 @@
-"""patch/navigation.c's status bar and Now Playing: the battery slot and its painters, the theme's faces, scrub, the
+"""status_bar.c's status bar and now_playing.c's Now Playing: the battery slot and its painters, the theme's faces, scrub, the
 lyrics' wheel and touch, the full-screen art, the geometry sets' boot and Classic's slider pages; np_bar.c's bar
 title and Classic's times and bar; classic_pages.c's keyboard, Search's field and the slider pages' paint."""
 import ctypes as C

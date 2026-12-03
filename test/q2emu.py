@@ -1272,7 +1272,7 @@ class QueueMachine(Machine):
                   'importPlayList','toolsGetDirectoryM3u8'): self.handlers[syms[n]]='q:'+n
         self.favs=set(); self.open_pages=set(); self.opened=[]
         self.handlers.pop(syms['mclLoadPlayList'])
-        # strstr: an artist page's groupings find ALBUM_GROUP in their SQL (coverflow.c of_names)
+        # strstr: an artist page's groupings find ALBUM_GROUP in their SQL (coverflow_albums.c of_names)
         self.mock('strlen@GLIBC_2.0','snprintf@GLIBC_2.0','strstr@GLIBC_2.0'); self.handlers[syms['strcmp@GLIBC_2.0']]='tk_strcmp'
         self.mock('mclStartPlayer','mclStop','mclSetPause','mclSetResume','mclSetSeek')
         self.status=self.alloc(0x200); self.word(syms['g_class_type'],cls)
@@ -2150,7 +2150,7 @@ class CoverflowMachine(QueueMachine):
                   'calloc@GLIBC_2.0','strdup@GLIBC_2.0','mkdir@GLIBC_2.0','statfs@GLIBC_2.0','pthread_create@GLIBC_2.2',
                   'pthread_join@GLIBC_2.0','qsort@GLIBC_2.0','toolsQueryDbTable'): self.handlers[syms[n]]='c:'+n
         self.word(0xa3a270,self.FREE); self.handlers[self.FREE]='c:free'
-        # an artist's groupings' SQL (coverflow.c of_names), straight to stock's query by the payload's jal: no t9
+        # an artist's groupings' SQL (coverflow_albums.c of_names), straight to stock's query by the payload's jal: no t9
         self.handlers[int(manifest['patch_symbols']['stock_dbquery_trampoline'],16)]='c:dbquery'
         self.handlers[home_hook[0]+12]='stock_home'
         for n,stub in WRITERS.items(): self.handlers[HOOKS[n][0]+12]=stub  # the writers' stock bodies
@@ -2813,7 +2813,7 @@ def pl_edit(edit,classic=True,covers=True,theme=None):
     m.call(address=payload_syms['playlists_edit'],args=(edit,0,0,0),gap=0,clear=False); m.advance(0,clear=False); m.stack_rows()
     return m
 
-# Album favourites and ratings (ratings.c rate_*, coverflow.c album_id): a cover keeps 0-5 hearts of its own in
+# Album favourites and ratings (ratings.c rate_*, coverflow_albums.c album_id): a cover keeps 0-5 hearts of its own in
 # /mnt/data/ringnav-album-ratings by album_id, the low three bits its hearts, 5 its favourite and its songs My Fav's; songs'
 # ratings and the queue are untouched. Hold Play/Pause on a cover: Add/Remove from Favourites and Rate album, whose picker is Now
 # Playing's on Coverflow's page: the wheel moves it, Centre or a heart saves, Return leaves it as it was.

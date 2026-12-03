@@ -1,7 +1,7 @@
 """Cover Flow's sort, queue menu and caption; tag, genre and CUE text; the scan's hidden folders; lyric follow."""
 from q2emu import *
 
-# Display settings' Cover Flow → Sort (navigation.c's pod rows): each press saves the next of Album, Artist,
+# Display settings' Cover Flow → Sort (settings.c's pod rows): each press saves the next of Album, Artist,
 # Year, Recently Added, Most Played and Random, round again, which Coverflow takes at its next open; the
 # next album hold follows the reordered deque.
 m=AlbumRateMachine(); m.word(m.albums[2]+O['REC_ARTIST'],m.string('Aardvark'))

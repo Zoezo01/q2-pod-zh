@@ -160,7 +160,7 @@
 #define NP_TIMES_PX 14 /* Now Playing's times, and the volume text in their place */
 #define VOL_PCT_PX 20 /* Classic's volume percentage, in the page dots' place */
 #define NP_ART_RADIUS 12 /* Now Playing's art corners (paint_cover), as stock's play_defaultcover scaled to the art */
-/* Classic's Now Playing, an iPod classic's (coverflow.c slant_render, np_bar.c paint_scrubber),
+/* Classic's Now Playing, an iPod classic's (coverflow_home.c slant_render, np_bar.c paint_scrubber),
  * fitted to Apple's own 320 x 240 capture: the art's far edge SLANT_FAR/256 of its near one (118 of
  * 135 px); its reflection from SLANT_REFLECT_A/256 fading out over SLANT_REFLECT_PCT of the
  * column's height; the progress bar NP_BAR_IPOD high, mirrored under it from
@@ -183,7 +183,7 @@
 #define NP_IPOD_TIME_GAP 8
 #define NP_SCRUB_MARK 8 /* the scrub's diamond: 17 rows, one in from the bar's top line, two from its foot */
 /* Classic's Spotify and Internet Radio Now Playing take the local page's np_ipod places, in the
- * window (navigation.c stream_ipod; tools/ipod.py playing_page checks them): the art NP_IPOD_ART
+ * window (now_playing.c stream_ipod; tools/ipod.py playing_page checks them): the art NP_IPOD_ART
  * square at SPOT_ART_X, NP_IPOD_ART_Y, its box its reflection's room taller; the title's row at
  * NP_IPOD_TEXT_X, NP_IPOD_TEXT_Y, the artist's, album's and "3 of 12"'s 34, 62 and 90 under it; the
  * heart at NP_IPOD_FAV_X, _Y; the bar from NP_IPOD_BAR_X to the mirrored edge (the "-9:59" boxes';
@@ -604,7 +604,7 @@ static inline int arc_out(int r, int y) {
 /* A pointer press the window manager keeps this long with no pointer event is no finger
  * (navigation.c stale_heal): a release it never got would otherwise hold the wheel and Centre. */
 #define STALE_TOUCH_MS 5000
-/* An empty Library list's page (navigation.c empty_toast) closes once the window manager marks it
+/* An empty Library list's page (library_pages.c empty_toast) closes once the window manager marks it
  * opened ("stage" WINDOW_STAGE_OPENED, after the open animation): polled every EMPTY_POLL_MS.
  * The close path reads the same property @0x69d218 (3 or 5, suspended). */
 #define WINDOW_STAGE_OPENED 3
@@ -667,7 +667,7 @@ static inline int arc_out(int r, int y) {
 #define REC_CREATED 0x50 /* songtable's time_create (toolsGetFileCreateTime) */
 #define REC_CUE_START 0x48      /* a CUE track's start and end seconds, 0 otherwise */
 #define REC_CUE_END 0x4c
-#define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow.c), matched, never played */
+#define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow_albums.c), matched, never played */
 #define REC_TWIN REC_CUE_END /* -1 on a sorted Albums row whose name is another album's too (art_key); never played */
 /* A row's size, as platformTypeRegister registers stSongInfo (0x5c6be0). Its copy (0x5c65ac) gives
  * each of the 11 strings at 0x04-0x2c its own buffer, so a row owns them and nothing points into it. */
@@ -707,7 +707,7 @@ static inline int arc_out(int r, int y) {
  * so a query has no second one: SQLite takes an album's name from the last min() or max()'s row. */
 #define ALBUM_DATE "max(case when year between 10000000 and 99999999 then year else (" SONG_YEAR ")*10000 end)"
 #define ALBUM_YEAR "(" ALBUM_DATE "/10000)"
-/* One row per album, as album_cmp tells them apart (coverflow.c; library_lists.c's Era). */
+/* One row per album, as album_cmp tells them apart (coverflow_albums.c; library_lists.c's Era). */
 /* An album group's art track: its lowest disc then track then path, as Coverflow lists it. A bare
  * fileurl would be whichever row SQLite saw last, so an album whose tracks carry different covers
  * showed a random one. Each number is clamped to 0-9999 so its prefix stays four digits (a date as
@@ -753,7 +753,7 @@ static inline int arc_out(int r, int y) {
 #define MCL_FD 0xa5008c         /* player socket, -1 none */
 #define INITCONFIG_MODE_RET 0x51e0d0 /* player_initconfig's mclSetPlayMode call (jalr 0x51e0c8) returns here */
 #define TIDAL_ALL_RET 0x487b7c /* the Tidal stream thread's id free and loop, past its ending for a song started (tidal.c tidal_start) */
-/* Where coverflow.c's PNG guards send a libpng error: one of stock's own endings in each routine. */
+/* Where coverflow_art.c's PNG guards send a libpng error: one of stock's own endings in each routine. */
 #define PNG_READ_FAIL 0x5c93f0 /* the embedded-PNG reader (0x5c91bc), out of memory: the read structs destroyed, the file closed, no picture */
 #define PNG_GRAY_FAIL 0x5cb96c /* toolsGrayPngConvRgbPng (0x5cb7b4), a cover that isn't gray: lw $gp, the read structs destroyed, the file closed, -1 */
 #define PNG_RGB_FAIL 0x5cbc00  /* and its last steps after writing one: lw $gp, the rows freed from $s0 on, the write structs destroyed, the file closed */

@@ -335,7 +335,7 @@ int back_frame(void);
 int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex);
 extern int cf_lift_y, cf_lift_hz;
 void flip_done(void); /* coverflow.c: the panel's turn over; at rest, the panel shut */
-extern const char *cf_guests_where;    /* coverflow.c: an artist's guests' where term, or 0 */
+extern const char *cf_guests_where; /* coverflow_albums.c: an artist's guests' where term, or 0 */
 extern unsigned long cf_guests_thread; /* and the thread reading with it */
 
 /* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */

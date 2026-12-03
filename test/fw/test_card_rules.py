@@ -219,7 +219,7 @@ def test_a_font_is_cleared_by_0_or_its_own_size_and_held_to_8_to_120(fw, cr_fiel
 
 # The gate
 def hooks_silent(fw):
-    """Every hook, with no rule for it: no stock call, no widget written, and coverflow.c's Home hooks shut."""
+    """Every hook, with no rule for it: no stock call, no widget written, and coverflow_home.c's Home hooks shut."""
     before, win = len(fw.calls()), C.create_string_buffer(0x400)
     for page in PAGES.values():
         fw.fn('card_rules_apply', None, C.c_void_p, C.c_int)(C.addressof(win), page[0])
@@ -579,7 +579,7 @@ def test_minimal_home_capitals_take_the_rows_font(fw, home, lines, px):
 def test_no_home_rule_lays_home_out_as_with_no_rule(fw, home, card, t, file):
     """Home's layout with no rule for it (rules for other pages, or a file of every kind under Classic and Classic
     Modern, which drop it) makes the stock calls it makes with no rule at all, which look up only the rows it lays out
-    itself: card_home shuts coverflow.c's hook."""
+    itself: card_home shuts coverflow_home.c's hook."""
     home(t=t)  # a file with no rule
 
     def layout():

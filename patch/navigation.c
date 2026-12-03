@@ -68,7 +68,7 @@ void child_oom_first(void) {
  * Coverflow's grouping (ifnull(albumsonger,'')) keeps the tag. Then restrict the Library's category
  * queries, including Unknown and split albums, before grouping. Coverflow and folder queries keep
  * their own scope. */
-extern const char *cf_guests_where; /* coverflow.c */
+extern const char *cf_guests_where; /* coverflow_albums.c */
 extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
@@ -104,7 +104,8 @@ static int library_query(int content, const char *db, const char *sql, void *row
         int bare = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
                    !strcmp(rest + strlen(rest) - 3, "=\"\"");
         /* an artist's songs read for Cover Flow: its guests' term after stock's where, their rows
-         * through coverflow.c's maker (coverflow_artist_songs); another thread's query, stock's */
+         * through coverflow_albums.c's maker (coverflow_artist_songs); another thread's query,
+         * stock's */
         const char *guests =
             !bare && cf_guests_where && pthread_self() == cf_guests_thread ? cf_guests_where : "";
         int n = bare ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
@@ -4318,7 +4319,7 @@ int page_keyup(void *ctx, event_t *event) {
     return STOP;
 }
 
-/* The close of navigation.c's own pages: Chapters and Streaming's Configuration. */
+/* The close of Chapters and Streaming's Configuration. */
 int page_closed(void *ctx, event_t *event) {
     if (ctx == st.ch_page) {
         st.ch_page = 0;

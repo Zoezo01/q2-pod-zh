@@ -3710,7 +3710,7 @@ def test_a_snapshot_whose_last_entry_is_cut_short_is_refused(saved):
     assert restore(saved) == -7
 
 
-# A press that would start a track holding its place over (navigation.c resume_held) only asks first.
+# A press that would start a track holding its place over (resume.c resume_held) only asks first.
 class Held:
     """A long track holding its place, sec into an hour, on a library queue of rows; the clock and the toasts."""
     def __init__(self, fw, mcl, scratch, rows=(), sec=600, total=3600):

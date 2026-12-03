@@ -1,10 +1,10 @@
 /* Library -> Albums in another order (docs/internals.md#albums-sort): an Albums row's hold menu
  * ends with Sort (queue_menu.c), Cover Flow's orders less Random, saved as Q2POD ALBUMSORT, an
  * index of orders. Stock's load stays as it is; ringnav_localclass then has the list ordered in
- * place as the covers are (coverflow.c ordered), so whatever reads the showlist (the page, its
- * songs, the cover tasks, the hold menu) reads it in that order. ponytail: Most Played is as of the
- * list's last load (albums_again keeps it), as Cover Flow's is; loading again after a count would
- * follow it. */
+ * place as the covers are (coverflow_albums.c ordered), so whatever reads the showlist (the page,
+ * its songs, the cover tasks, the hold menu) reads it in that order. ponytail: Most Played is as of
+ * the list's last load (albums_again keeps it), as Cover Flow's is; loading again after a count
+ * would follow it. */
 #include "navigation.h"
 
 static const unsigned char orders[] = { SORT_ALBUM, SORT_ARTIST, SORT_YEAR, SORT_ADDED,

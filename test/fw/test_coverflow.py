@@ -1205,7 +1205,7 @@ def test_lower_is_the_first_not_before(fw, values):
 
 
 def set_row_key(fw, cmp):
-    """album_rows' comparator: coverflow.c's row_key, which by_key sorts the rows by."""
+    """album_rows' comparator: coverflow_albums.c's row_key, which by_key sorts the rows by."""
     fw.var('coverflow_albums__row_key', C.c_void_p).value = C.cast(cmp, C.c_void_p).value
 
 

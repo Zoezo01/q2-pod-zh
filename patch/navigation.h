@@ -501,7 +501,7 @@ void confirm_labels_flat(widget_t *w, canvas_t *canvas, int form);
 void np_marks_page(widget_t *win);
 void np_marks(widget_t *w, canvas_t *canvas);
 
-int to_page(void *ctx, event_t *event); /* navigation.c: a row that opens the page ctx names */
+int to_page(void *ctx, event_t *event); /* settings.c: a row that opens the page ctx names */
 int hold_taken(const void *key); /* navigation.c: a Play/Pause hold taken: latch and swallow */
 /* queue_menu.c */
 int qm_hold(void);
@@ -534,7 +534,7 @@ int np_fit_due(const void *info);
 int np_sync(widget_t *top);
 void bar_title(widget_t *bar, widget_t *top);
 int home_menu(widget_t *top);           /* Home's page in front (navigation.c) */
-const char *coverflow_home_title(void); /* Home's title (coverflow.c) */
+const char *coverflow_home_title(void); /* Home's title (coverflow_home.c) */
 void slider_fill(widget_t *slider, unsigned color);
 void slider_knobless(widget_t *slider);
 void np_theme(void);
@@ -671,8 +671,8 @@ unsigned battery_log(char *out, unsigned size);
 int battery_history(void *ctx, event_t *event);
 void battery_paint(widget_t *w, canvas_t *canvas);
 
-/* shortcut_pick.c: Display's Shortcut picker (navigation.c ringnav_display), and its row's label
- * written again (navigation.c setting_text) */
+/* shortcut_pick.c: Display's Shortcut picker (settings.c ringnav_display), and its row's label
+ * written again (settings.c setting_text) */
 void shortcut_rows(widget_t *view);
 void setting_text(int i);
 
@@ -690,8 +690,7 @@ void window_split_register(void);
 int ringnav_usb_charge(int on), usb_charge_held(void), usb_charge_wanted(void);
 void usb_charge_row(widget_t *win, widget_t *view); /* Power's USB DAC Charging */
 void sleep_row(widget_t *win); /* sleep_row.c: Power's Sleep Timer row, its time left */
-void row_label(widget_t *label,
-               const char *text); /* navigation.c: a settings row's "Title: value" */
+void row_label(widget_t *label, const char *text); /* settings.c: a settings row's "Title: value" */
 int ringnav_usb_config(void), ringnav_usb_detect(void), ringnav_usb_status(void);
 int stock_usb_config_trampoline(void), stock_usb_detect_trampoline(void);
 int stock_usb_status_trampoline(void);
@@ -701,7 +700,7 @@ int stock_usb_status_trampoline(void);
 int album_order(void), album_order_state(void);
 const unsigned char *album_orders(unsigned *n, int *now);
 void album_order_pick(int sort, void *r), album_sort(void *list, int n);
-extern int coverflow_sort(void *list, int sort); /* coverflow.c */
+extern int coverflow_sort(void *list, int sort); /* coverflow_albums.c */
 
 /* library_lists.c */
 void album_view_toggle(void);
@@ -775,7 +774,7 @@ void slider_paint(widget_t *w, canvas_t *canvas);
 int search_del(widget_t *w);
 void search_over(widget_t *w, canvas_t *canvas);
 void slider_scrub(widget_t *w, canvas_t *canvas);
-int restart_asked(void); /* navigation.c: the Restart to apply? confirm, yes or no */
+int restart_asked(void); /* settings.c: the Restart to apply? confirm, yes or no */
 /* playlists.c: a confirm whose second cell says verb; tray 1 the row action's tray, 0 the page; a
  * newline in text starts its second line */
 int confirm_over(const char *text, const char *verb, int tray);

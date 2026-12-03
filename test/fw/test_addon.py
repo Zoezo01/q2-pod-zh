@@ -2735,7 +2735,7 @@ def test_an_apps_sleep_timer_pauses_through_the_poll(fw):
 
 
 def test_an_apps_places_go_in_the_resume_ring_through_the_poll(fw):
-    """Each line of /tmp/q2-foo.places puts its place in the resume ring (navigation.c ringnav_place) as if the song had
+    """Each line of /tmp/q2-foo.places puts its place in the resume ring (resume.c ringnav_place) as if the song had
     played there, newest first; one under RESUME_EDGE_S forgets the song's; then the file goes. A CRLF line is taken.
     Passed over: more than 7 digits, none, anything else before the tab, no tab, a path off the card or with a "..",
     and a last line with no newline after it."""
@@ -4527,7 +4527,7 @@ def test_an_action_sends_its_context_toasts_and_asks_again(fw):
 
 
 def test_a_switch_row_draws_settings_switch_and_presses_as_an_action(fw):
-    # kind switch: the title with the settings rows' switch (navigation.c list_toggle), on while its
+    # kind switch: the title with the settings rows' switch (settings.c list_toggle), on while its
     # subtitle is "on"; a press sends its op and context as an action's does
     p = Page(fw)
     p.answer(rows=[(b'switch', b'power', b'Tunnel', b'on', b'', b''), (b'switch', b'auto', b'Start with Wi-Fi', b'off', b'x', b'')])
@@ -4558,7 +4558,7 @@ def test_a_switch_moves_when_a_refresh_changes_its_state_and_shows_no_text(fw):
 
 
 def test_a_classic_switch_row_reads_on_or_off_and_says_working_on_its_title(fw, settings_read):
-    # Classic (set_text): the switch is On or Off as the row's value (navigation.c value_row); Working… goes over
+    # Classic (set_text): the switch is On or Off as the row's value (settings.c value_row); Working… goes over
     # the title, the state never written as text
     boot(fw, settings_read, b'1')
     rows = [(b'switch', b'power', b'Tunnel', b'on', b'', b''), (b'switch', b'auto', b'Start with Wi-Fi', b'off', b'', b'')]

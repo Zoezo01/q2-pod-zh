@@ -1,7 +1,7 @@
 /* Cover Flow's letters (docs/internals.md#coverflow-thumb), as the depth renderer draws them: the
  * row at speed, the entry into letters, the row held going by letters and the fold out of it onto
- * the letter's album. coverflow.c's coverflow_render draws them (draw_row, draw_fold), with its
- * poses and columns. */
+ * the letter's album. coverflow_render.c's coverflow_render draws them (draw_row, draw_fold), with
+ * its poses and columns. */
 #include "coverflow.h"
 
 /* A cover at xc, depth zc, seen from eye (1/16 px), at brightness bright, turned deg16 degrees

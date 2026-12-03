@@ -125,7 +125,7 @@ void scrobble_pair(char *key, char *secret) {
 }
 
 /* [SCROBBLE] key's number, 0 when missing. PERCENT: the share of a song heard that logs a listen
- * (navigation.c's resume_poll). */
+ * (resume.c's resume_poll). */
 int scrobble_value(const char *key) {
     char v[256] = "";
     toolsReadConfig(INI_FILE, "SCROBBLE", key, v, "");

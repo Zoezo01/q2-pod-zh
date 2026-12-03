@@ -42,7 +42,7 @@ int ringnav_netservice(void *win, void *ctx) {
     }
     for (int k = 0, n = view ? addon_network() : 0; k < n; ++k)
         widget_set_text_utf8(
-            /* navigation.c list_row_into's settings row, its label clear of the chevron */
+            /* settings.c list_row_into's settings row, its label clear of the chevron */
             list_row_core(view, addon_network_icon(k), addon_network_open, (void *)(long)k, 220, 1),
             addon_network_name(k));
     return result;

@@ -1382,7 +1382,7 @@ void shelf_tab(int tab) {
     sh_rows();
 }
 
-/* Streaming → Configuration's Erase Spotify Data (navigation.c): with start, Spotify's login, cache
+/* Streaming → Configuration's Erase Spotify Data (settings.c): with start, Spotify's login, cache
  * and logs erased on this thread, unless a job is running (a check stops, as an App Store row's
  * press stops it, so the next press acts); whether an erase is running. */
 int shelf_erase(int start) {

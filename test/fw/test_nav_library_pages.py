@@ -1,5 +1,5 @@
 """The payload's own Library pages, end to end on a fake AWTK: library_lists.c's Shuffle, Most Played, Long Songs, Era
-and Tidal Downloads, ratings.c's Ratings and Now Playing's heart, navigation.c's Chapters and Streaming's
+and Tidal Downloads, ratings.c's Ratings and Now Playing's heart, navigation.c's Chapters, settings.c's Streaming
 Configuration, scrobble_ui.c's Upload Scrobbles, the Library and Streaming pages (home.c) and the About page stock
 builds and the payload rearranges, Folder view's hooks, the queue menu's tracks and the playlist editor's records
 (playlists.c)."""
@@ -2876,7 +2876,7 @@ def test_home_s_library_list_is_the_library_s_rows(fw, ui, st, theme, lead):
 
 @in_fork
 def test_home_s_library_list_follows_an_install_and_a_remove_from_the_app_store(fw, ui):
-    """Home's window carries addon_apps_sync (coverflow.c): back on Home after the App Store, its Library list shows Apps
+    """Home's window carries addon_apps_sync (coverflow_home.c): back on Home after the App Store, its Library list shows Apps
     once an app is installed for it, and drops it once the last is removed."""
     log = (C.c_long * 3)()  # kept: the stub writes to it
     stock_stub(O['LOCALMUSIC_BG'], 0, log)

@@ -623,14 +623,14 @@ static int msg_poll(const void *info) {
                                                          : &(rect_t){ 16, 188, 343, 45 });
     return 8; /* RET_REPEAT */
 }
-/* The songs before the scan, off the UI thread as coverflow.c's count_worker: a count, as a
+/* The songs before the scan, off the UI thread as coverflow_home.c's count_worker: a count, as a
  * 47,000-song library's rows are too many to hold beside the scan. Detached, as nothing may wait
  * for it when the dialog closes; msg_sync takes the answer. */
 static void *msg_count(void *unused) {
     cp.msg_counting = 3 + library_count("select count(*) from songtable");
     return 0;
 }
-int msg_counting(void) { return cp.msg_counting == 1; } /* coverflow.c's library_counting */
+int msg_counting(void) { return cp.msg_counting == 1; } /* coverflow_home.c's library_counting */
 #define MSG_HEAD_PX 29
 #define MSG_HEAD_H 32 /* holds the font */
 #define MSG_LINE_PX 18

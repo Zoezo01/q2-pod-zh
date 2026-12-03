@@ -14,7 +14,7 @@
   <view name="dialog"><element name="confirm" painter="classic-light+flat"/></view>
   <view name="volume"><element name="panel" painter="flat"/></view>
   <!-- Split's pane where no cover shows: the flat pages' pale grey on paper, each row's flat icon in the half's ink
-       (coverflow.c pane_art) and the caption quiet in the system's face -->
+       (coverflow_home.c pane_art) and the caption quiet in the system's face -->
   <view name="home"><element name="pane" light.stops="#f2f2f7 0, #f2f2f7 100" count_px="17"/></view>
   <!-- the Lock Screen's At a Glance: the shine across slide to unlock (patch/lock_glance.c), Classic's alone, not here -->
 </theme>

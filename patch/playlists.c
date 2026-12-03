@@ -1083,7 +1083,7 @@ static int pl_arts(widget_t *win) {
 }
 
 /* Display's Playlist View: Cover Flow: the page, opened unseen, gets the playlists' covers over it
- * on the next pass (coverflow_playlists), then shows under them for their Return (navigation.c's
+ * on the next pass (coverflow_playlists), then shows under them for their Return (library_pages.c's
  * Artist View, cf_veil). The page pending them: */
 static widget_t *pl_cf_win __attribute__((section(".scratch")));
 static unsigned pl_cf_timer __attribute__((section(".scratch")));

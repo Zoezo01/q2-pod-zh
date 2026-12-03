@@ -546,7 +546,7 @@ def test_classic_light_font():
 
 @pytest.mark.parametrize('face', ['bold_font', 'classic_light_font'])
 def test_both_faces_are_given_a_play_mark_on_the_middle_of_their_capitals(face):
-    """View Queue's mark (navigation.c stock_row_style): neither source has U+25B6, and a title holding
+    """View Queue's mark (row_layout.c stock_row_style): neither source has U+25B6, and a title holding
     a character its face lacks leaves that face."""
     from fontTools.pens.recordingPen import RecordingPen
     from fontTools.ttLib import TTFont

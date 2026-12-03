@@ -13,7 +13,7 @@
  */
 #include "navigation.h"
 
-extern unsigned fnv_lower(unsigned h, const char *s); /* coverflow.c */
+extern unsigned fnv_lower(unsigned h, const char *s); /* coverflow_albums.c */
 
 extern void ringnav_name_cmp_pinyin(void *a, void *b,
                                     unsigned *out); /* name_sort.c: stock's comparator */

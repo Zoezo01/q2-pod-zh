@@ -962,7 +962,7 @@ def validate_assets(directory):
             assert idle[2]['style:normal:font_size'] == '18' and STATUS_MARGIN >= corner_x(6, 18)
             assert STATUS_MARGIN + 28 < x
             assert [n[2]['name'] for n in rest] == STATUS_HIDDEN and all(n[1][0] + n[1][2] < 0 for n in rest)
-            # The Battery setting's percentage and payload battery start hidden (navigation.c bar_sync).
+            # The Battery setting's percentage and payload battery start hidden (status_bar.c bar_sync).
             pct, slot = right[3][2:4]
             assert pct[1][2] == inc('BATT_PCT_W') and pct[2]['visible'] == 'false' and pct[2]['style:normal:text_align_h'] == 'right' and pct[2]['style:normal:font_size'] == str(inc('BATT_PCT_PX'))
             assert slot == ['view', [0, 0, inc('BATT_BODY_W') + inc('BATT_NUB_W') + inc('BATT_GAP') + inc('BATT_PCT_W'), 0], {'name': 'view_battery', 'visible': 'false'}, []]
@@ -1180,7 +1180,7 @@ def validate_assets(directory):
                 top = sy + (sh - inc('NP_BAR_IPOD')) // 2
                 assert bx - inc('NP_IPOD_TIME_GAP') - tw == ex and bx >= corner_x(g.bar + top, inc('NP_BAR_IPOD') + inc('SCRUB_REFLECT_ROWS')), (g.name, tw)
                 assert 375 - 2 * bx < page['slider_play'][1][2] or tw == NP_IPOD_TIME_WS[0], (g.name, tw)
-            # the info page's rows (navigation.c ringnav_np_info): each holds the info role's size, its name fits, the rows end above
+            # the info page's rows (now_playing.c ringnav_np_info): each holds the info role's size, its name fits, the rows end above
             # the dots and both columns clear the glass
             px = {t['font_px[ROLE_INFO]'] for t in builtins() if g in geometry_sets([t])}
             assert len(px) == 1, g.name

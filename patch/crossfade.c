@@ -2,9 +2,9 @@
  * filter applies (peq_player.c). The page is stock's Boot volume page re-dressed: its slider runs
  * Off (0) and XF_MIN..XF_MAX seconds, so it needs no switch; the switch and Centre still turn it on
  * and off. Controls' Wheel sensitivity row opens the same page (xf.ctx 1): 10-200% in tens, no
- * switch, the wheel a ten a tick and Centre back, as on Brightness (navigation.c edit_key). Audio
+ * switch, the wheel a ten a tick and Centre back, as on Brightness (setting_edit.c edit_key). Audio
  * settings' Resume Songs row opens it too (xf.ctx 2): Off and RS_MIN..RS_MAX minutes in fives, the
- * same way, the length a music track needs to keep its place (navigation.c resume_poll). Display's
+ * same way, the length a music track needs to keep its place (resume.c resume_poll). Display's
  * Night Shift row opens it as well (xf.ctx 3): the switch and Centre cycle Off, On and Auto, as
  * Light Mode's row does, and the slider runs NS_COOL to NS_WARM, warmer to the right, a NS_STEP a
  * tick (nightshift.c). Mono Audio's row lives here too (mono_sync). Crossfade fades only with
@@ -58,7 +58,7 @@ static void row_text(widget_t *label) {
     widget_set_text_utf8(label, xf.on ? t : tr("Crossfade: Off"));
 }
 
-/* Playback's row (navigation.c ringnav_audioset makes it): the label, named for refresh(). */
+/* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
 void xfade_row(widget_t *label) {
     settings();
     widget_set_name(label, XF_ROW);
@@ -71,7 +71,7 @@ static void wheel_text(widget_t *label) {
     widget_set_text_utf8(label, t);
 }
 
-/* Display's row (navigation.c ringnav_display makes it): the label, named for refresh(). */
+/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
 void wheel_row(widget_t *label) {
     widget_set_name(label, WHEEL_ROW);
     wheel_text(label);
@@ -97,7 +97,7 @@ static void rs_text(widget_t *label) {
     widget_set_text_utf8(label, resume_min() ? t : tr("Resume Songs: Off"));
 }
 
-/* Playback's row (navigation.c ringnav_audioset makes it): the label, named for refresh(). */
+/* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
 void resume_row(widget_t *label) {
     widget_set_name(label, RS_ROW);
     rs_text(label);
@@ -111,7 +111,7 @@ static void night_text(widget_t *label) {
                                                 : tr("Night Shift: Off"));
 }
 
-/* Display's row (navigation.c ringnav_display makes it): the label, named for refresh(). */
+/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
 void night_row(widget_t *label) {
     widget_set_name(label, NS_ROW);
     night_text(label);
@@ -224,7 +224,7 @@ static void opt_text(int k) {
     list_toggle(xf.opt_label[k], k ? tr("Swap L/R") : tr("Mono Audio"), opt_on(k));
 }
 
-/* Playback's rows (navigation.c ringnav_audioset makes them): the label, kept for opt_click. */
+/* Playback's rows (settings.c ringnav_audioset makes them): the label, kept for opt_click. */
 static void opt_row(widget_t *label, int k) {
     xf.opt_label[k] = label;
     opt_text(k);
@@ -258,7 +258,7 @@ static int gapless_click(void *ctx, event_t *event) {
     toast(tr("Crossfade needs Gapless"));
     return 11; /* RET_STOP */
 }
-/* Playback's view (navigation.c ringnav_audioset): stock's Gapless row's button, the switch's. */
+/* Playback's view (settings.c ringnav_audioset): stock's Gapless row's button, the switch's. */
 void xfade_gapless_row(widget_t *view) {
     widget_t *sw = widget_lookup(view, GAP_SW, 1);
     if (sw) widget_on(P(sw, W_PARENT), EVT_CLICK, gapless_click, 0);

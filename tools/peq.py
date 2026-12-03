@@ -171,7 +171,7 @@ LIBC = {
     # Internet Radio (radio.c): q2video started and waited for, and its key socket
     'fork': ('int', 'void'), 'execl': ('int', 'const char *, const char *, ...'), 'exit': ('void', 'int'),
     'setenv': ('int', 'const char *, const char *, int'),  # addon.c: a card game's Q2_POPUP, in the child
-    # a takeover app's hand-over (navigation.c ringnav_hand_over)
+    # a takeover app's hand-over (resume.c ringnav_hand_over)
     'system': ('int', 'const char *'),
     'waitpid': ('int', 'int, int *, int'), '__errno_location': ('int *', 'void'), 'socket': ('int', 'int, int, int'), 'close': ('int', 'int'),
     'connect': ('int', 'int, const void *, unsigned'),

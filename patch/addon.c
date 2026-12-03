@@ -26,9 +26,9 @@
  *   icon-40.png, icon.png
  *            its Streaming row's icon, 40 px (SET_ICON), drawn 1:1, else 52 px, scaled to fit;
  *            one over ART_MAX px either way counts as none; without them, the shared stream_app;
- *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow.c pane_app).
- * Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says the
- * Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
+ *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow_home.c
+ * pane_app). Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says
+ * the Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
  * addon_page, a list the app draws over Q2SPOT/1 (docs/librespot.md) on /tmp/q2-<id>.browse.sock:
  * each row's kind says what a press does (a local row plays a song or folder from the card,
  * library_lists.c's songs_open). Its status file /tmp/q2-<id>.state says whether to hold standby
@@ -282,7 +282,7 @@ static void slots_read(void) {
         if (k && a->more[k - 1] == '\r') a->more[k - 1] = 0; /* a Windows editor's line end */
         a->present = !access(a->bin, 0);
         /* the row's size first (40 px, a Network row's 52), the other scaled to fit on Streaming
-         * (navigation.c set_child; a Network row draws it 1:1, so one over 52 px shows its middle),
+         * (row_layout.c set_child; a Network row draws it 1:1, so one over 52 px shows its middle),
          * else stream_app (one over ART_MAX px either way, or whose size can't be read, counts as
          * none: demo decodes it whole) */
         /* An icon-<theme>.png or icon-40-<theme>.png (theme()->name in lower case, a space a dash:
@@ -375,7 +375,7 @@ const char *addon_network_icon(int k) {
     return k >= 0 && k < ap.cnt[ROW_NETWORK] ? ap.a[ap.rows[ROW_NETWORK][k]].icon : 0;
 }
 
-/* Power's Boot to (navigation.c boot_row): how many takeover apps the card has, read again, by name
+/* Power's Boot to (settings.c boot_row): how many takeover apps the card has, read again, by name
  * as the rows are, hidden ones too; then one's id and name, 0 past them. */
 int addon_takeovers(void) {
     addon_scan();
@@ -1013,7 +1013,7 @@ static void sleep_check(void) {
     }
 }
 
-/* An app's .places: "<seconds>\t<card path>" lines, each put in the resume ring (navigation.c
+/* An app's .places: "<seconds>\t<card path>" lines, each put in the resume ring (resume.c
  * ringnav_place), then the file removed. A line with no newline after it (a file cut at
  * PLACES_MAX), no digits before its tab or more than 7, or a path card_path refuses is passed
  * over; a CR before the newline is dropped. ponytail: the ring is written once a line, so a file
@@ -1565,7 +1565,7 @@ static void game_poll(void) {
     gm.seen = time_now_ms(); /* Smart Awake: asked again GAME_IDLE_MS on */
 }
 
-/* The status bar's card app icon (navigation.c bar_sync): the icon bar= names (bar_read) of the
+/* The status bar's card app icon (status_bar.c bar_sync): the icon bar= names (bar_read) of the
  * first app by name that runs, such as a VPN's while it is connected; 0 for none. */
 static const app_t *bar_app(void) {
     const app_t *best = 0;
@@ -3125,7 +3125,7 @@ int addon_goes(const char *path) {
     char id[APP_ID];
     return !card_id(path, id) || goto_app(path);
 }
-/* Whether a listen of path goes in the scrobble log (navigation.c scrobble): not when it is in an
+/* Whether a listen of path goes in the scrobble log (resume.c scrobble): not when it is in an
  * app's folder and its q2app says scrobble=0, a line a Windows editor may end in \r. Compared as
  * text: number() is 0 for a missing key or a word too.
  * ponytail: by folder, not by who queued it: a song an app's .m3u or local row names outside its

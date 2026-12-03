@@ -331,7 +331,7 @@ widget_t *text(widget_t *parent, int x, int y, int w, int h);
 /* discs.c: "Disc N" headings on an album's song rows (coverflow.c's track page and its panel) */
 int disc_head(void *list, unsigned i); /* 1 when row i starts a disc */
 void disc_caption(widget_t *item, void *r, int right, int centred);
-/* coverflow.c's flip panel, which navigation.c's hold menu wears under Classic */
+/* coverflow_render.c's flip panel, which navigation.c's hold menu wears under Classic */
 #define PANEL_X 40 /* the panel's first column: Cover Flow's axis less half of it */
 #define BACK_W 294 /* its width and its rows' */
 void coverflow_panel_paint(canvas_t *canvas, int x, int y, int head, int h, int over);
@@ -357,7 +357,7 @@ void motion_open(widget_t *page,
                  const char *name); /* navigation.c: page_open's page takes the theme's hint */
 widget_t *page_title(widget_t *body, const char *caption, int n);
 void page_empty(widget_t *body, const char *name);
-#define PAGE_TITLE "_page_title" /* the caption the bar reads (navigation.c page_caption) */
+#define PAGE_TITLE "_page_title" /* the caption the bar reads (status_bar.c page_caption) */
 #define PAGE_TALL "_page_tall"   /* a two-line row, its separators' (paint_separators) */
 int page_h(int h);
 int page_x(void);
@@ -373,10 +373,10 @@ widget_t *page_row_detail_into(widget_t *view, int index, const char *caption, c
                                int (*click)(void *, event_t *));
 void page_row_into(widget_t *view, int index, const char *caption, int (*click)(void *, event_t *));
 void row_into(widget_t *item, int h);
-void list_toggle(widget_t *label, const char *title, int on); /* navigation.c: a row's switch */
-/* navigation.c: Classic's value */
+void list_toggle(widget_t *label, const char *title, int on); /* settings.c: a row's switch */
+/* settings.c: Classic's value */
 void list_value(widget_t *label, const char *title, const char *value);
-char *csv_find(char *list, const char *item); /* navigation.c: comma lists */
+char *csv_find(char *list, const char *item); /* settings.c: comma lists */
 int csv_toggle(char *list, unsigned size, const char *item);
 int text_differs(widget_t *w, const char *s);
 /* navigation.c */
@@ -385,16 +385,16 @@ void *staged_music(int (*query)(void *), void *arg, int *count);
 int staged_into(void *into, int (*query)(void *), void *arg),
     album_only(void *list, void *r, int at);
 int coverflow_split(void *list), coverflow_split_artist(void *list);
-void *song_list(void);                              /* coverflow.c: an empty stSongInfo deque */
-long file_size(const char *path);                   /* coverflow.c: -1 when it can't be opened */
-int ff_reap(int pid, unsigned *left);               /* coverflow.c: a child reaped within *left */
-int picture_size(const char *path, int *w, int *h); /* coverflow.c */
+void *song_list(void);                /* coverflow_albums.c: an empty stSongInfo deque */
+long file_size(const char *path);     /* coverflow_art.c: -1 when it can't be opened */
+int ff_reap(int pid, unsigned *left); /* coverflow_art.c: a child reaped within *left */
+int picture_size(const char *path, int *w, int *h);             /* coverflow_art.c */
 void *read_all(const char *path, unsigned max, unsigned *size); /* scrobble.c */
 int sfnt_whole(const unsigned char *b, unsigned n);             /* script.c */
 int visual(widget_t *s, int n, int *c, int *frac);
 int thumb(const char *src, const char *dst, int w, int h);
 int thumb_within(const char *src, const char *dst, int w, int h, unsigned *left);
-extern volatile unsigned ff_kills; /* coverflow.c: ffmpeg runs killed or never started */
+extern volatile unsigned ff_kills; /* coverflow_art.c: ffmpeg runs killed or never started */
 int card_space(const char *dir);
 int card_room(const char *dir, unsigned mb, unsigned pct);
 unsigned hash_bytes(unsigned h, const unsigned char *s, unsigned n);
@@ -407,13 +407,13 @@ int config_value(const char *section, const char *key, int n,
                  int def); /* theme_engine.c: a config.ini decimal */
 int image_show(widget_t *img, const char *url, unsigned *size);
 int album_cmp(void *a, void *b);
-int spoken(const char *path);         /* navigation.c: under Podcasts or Audiobooks, or an M4B */
-int podcast(const char *path);        /* navigation.c: under Podcasts */
+int spoken(const char *path);         /* library_pages.c: under Podcasts or Audiobooks, or an M4B */
+int podcast(const char *path);        /* library_pages.c: under Podcasts */
 void peq_attach(void);                /* peq_ui.c */
 void peq_page_replace(widget_t *old); /* peq_ui.c: the open EQ page closed for a new one */
-/* navigation.c: an app's place in a song on the card, for addon.c */
+/* resume.c: an app's place in a song on the card, for addon.c */
 void ringnav_place(const char *path, int sec);
-/* navigation.c: the settings rows pod_rows builds (pods and its Q2POD keys); pod_value(i) is
+/* settings.c: the settings rows pod_rows builds (pods and its Q2POD keys); pod_value(i) is
  * one's value (only rows with a pods entry), read once from config.ini. */
 enum {
     POD_CHARGE,
@@ -454,8 +454,8 @@ enum {
     POD_HIDE_STORE,
     POD_HIDE_HIRES,
     POD_BT_RECEIVE, /* Bluetooth's Receive Audio (headset_bt_service; the bluealsa2 launcher) */
-    POD_CF_ART_LOG, /* Display's Log Failed Artwork: coverflow.c build_art */
-    /* Display's Hide Duplicate Albums and Hide Duplicate Songs: coverflow.c music_albums and
+    POD_CF_ART_LOG, /* Display's Log Failed Artwork: coverflow_art.c build_art */
+    /* Display's Hide Duplicate Albums and Hide Duplicate Songs: coverflow_albums.c music_albums and
      * coverflow_cover_tracks */
     POD_CF_DUP_ALBUMS,
     POD_CF_DUP_SONGS,
@@ -506,7 +506,7 @@ int qm_blinking(void);              /* queue_menu.c: the hold menu's blink owns 
 int library_scanning(void);         /* coverflow.c: a library scan's thread runs */
 int library_count(const char *sql); /* library_lists.c: sql's one number, -1 when it can't be had */
 int library_update(void *path, void *drop); /* library_scan.c: scanAllMusicFile's body */
-int library_counting(void);                 /* coverflow.c: a song count reads songtable */
+int library_counting(void);                 /* coverflow_home.c: a song count reads songtable */
 /* coverflow.c: the library's generation, one up each rewrite (Most Played's too); an album row's
  * tracks, its id and the length of a path's album folder */
 extern volatile unsigned library_gen;
@@ -519,13 +519,13 @@ int thread_lower(int idle);   /* coverflow_loader.c: a worker's nice 19 and its 
 int ringnav_statx(int dirfd, const char *path, int flags, unsigned mask, void *buf);
 void *coverflow_album_tracks(void *r);
 void *coverflow_cover_tracks(void *r); /* as Cover Flow lists them: Hide Duplicate Songs */
-/* coverflow.c: qsort's order of unsigned keys; whether key is in keys[0..n), sorted so, and the
+/* coverflow_art.c: qsort's order of unsigned keys; whether key is in keys[0..n), sorted so, and the
  * first there not below it (n for none) */
 int key_cmp(const void *a, const void *b);
 int has_key(const unsigned *keys, unsigned n, unsigned key);
 unsigned key_at(const unsigned *keys, unsigned n, unsigned key);
 unsigned album_id(void *r), album_dir(const char *p, int disc), artist_id(const char *name);
-/* navigation.c: Cover Flow's glide and its letter */
+/* carousel.c: Cover Flow's glide; navigation.c: its letter */
 int carousel_glide(widget_t *w, int goal, unsigned ms, int easing);
 void coverflow_letter(widget_t *w, unsigned letter, unsigned now);
 void coverflow_letter_hold(widget_t *w, unsigned letter);
@@ -615,7 +615,7 @@ int addon_game_audio(
 int addon_open_app(const char *id); /* Home's Shortcut: the app with this id pressed, -1 none */
 const char *addon_name_of(const char *id);
 int addon_sorted(int game, int *slots);
-void ringnav_hand_over(void); /* navigation.c: demo ends for a takeover app (addon.c takeover) */
+void ringnav_hand_over(void); /* resume.c: demo ends for a takeover app (addon.c takeover) */
 const char *addon_game_name(int k);
 /* games.c: the theme's pop-up for a card game (Q2_POPUP's value), 7 + 6 * 7 + 64 * 7 + 1 bytes at
  * most */
@@ -625,7 +625,7 @@ int addon_game_input(event_t *e);
 /* where app id's row is, as the screen names it: "Streaming", "Library's Games" or "Library" */
 const char *addon_where(const char *id);
 void ringnav_wdt_long(void);   /* system.c: the watchdog's long count for a long pass */
-int ringnav_smart_awake(void); /* navigation.c: Smart Awake (IPOD KEEPLIT) is on */
+int ringnav_smart_awake(void); /* now_playing.c: Smart Awake (IPOD KEEPLIT) is on */
 void library_poll(void); /* addon_library.c: an app's library update request, once per addon_poll */
 void addon_eq_poll(int slot, const char *id); /* addon_eq.c: app id's EQ request, in its poll */
 /* addon_player.c, from addon_poll: a running player=1 app's request (every pass, at most every
@@ -675,7 +675,7 @@ int addon_wake(const char *id), addon_answers(const char *id);
 /* addon.c: whether an app that is running lists id in its q2app's needs= */
 int addon_needed(const char *id);
 extern unsigned auto_nexts;    /* playback.c ringnav_next: tracks that ended by themselves */
-int stream_cache(int spotify); /* navigation.c: Streaming's Configuration, a cap of 512 << it MB */
+int stream_cache(int spotify); /* settings.c: Streaming's Configuration, a cap of 512 << it MB */
 void album_memory(void *r);
 void draw_centred(canvas_t *canvas, const unsigned *s, unsigned n, const void *r, unsigned px,
                   unsigned color);
@@ -714,7 +714,7 @@ unsigned rgba(unsigned rgb, unsigned alpha);
 typedef struct {
     int x, y, w, h;
 } rect_t;
-void screen_off(void); /* navigation.c: Centre's release replayed to stock, the screen off */
+void screen_off(void); /* now_playing.c: Centre's release replayed to stock, the screen off */
 /* navigation.c: a rounded box in color, or a square one when the canvas declines to round it */
 void fill_box(canvas_t *canvas, rect_t *r, unsigned color, unsigned radius);
 /* flat.c: the hold menu's card, which Cover Flow's flip panel wears under the flat look: HOLD_FOOT
@@ -820,14 +820,14 @@ static inline unsigned script_upper(unsigned c) {
         return (c - 1) | 1; /* pairs, the capital odd */
     return c == 0x4cf ? 0x4c0 : c;
 }
-void bar_title_sync(widget_t *win); /* navigation.c: Classic's bar title names win */
-void bar_title_name(widget_t *win); /* navigation.c: names win by its name, on top or not */
+void bar_title_sync(widget_t *win); /* status_bar.c: Classic's bar title names win */
+void bar_title_name(widget_t *win); /* status_bar.c: names win by its name, on top or not */
 void np_mark_add(widget_t *const *image, unsigned n); /* np_marks.c: the flat look takes them */
-/* navigation.c: Classic's Spotify and Internet Radio Now Playing, laid out as the local page, 0
+/* now_playing.c: Classic's Spotify and Internet Radio Now Playing, laid out as the local page, 0
  * under the other themes; Classic's bar on a canvas (its scrub cue with mark), 0 where none. */
 int stream_ipod(widget_t *art, widget_t *const text[4], widget_t *elapsed, widget_t *remain,
                 widget_t *bar, widget_t *heart);
-/* navigation.c: Classic's times and bar fitted to a track sec long (the bar 0: the radio's); 1 when
+/* np_bar.c: Classic's times and bar fitted to a track sec long (the bar 0: the radio's); 1 when
  * they moved. Not in a paint. */
 int ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec);
 int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark);
@@ -867,8 +867,8 @@ void stock_more_into(widget_t *win);
 int lockscreen_input(widget_t *wm, event_t *e);
 void lockscreen_layout_turned(widget_t *win);
 void lock_face(widget_t *w, const char *face, int px);
-/* navigation.c: the playing track and its cover file, 0 none; a row lit again after its list was
- * rebuilt */
+/* now_playing.c: the playing track and its cover file, 0 none; navigation.c: a row lit again after
+ * its list was rebuilt */
 unsigned np_art_key(void);
 void ringnav_keep_row(widget_t *row);
 /* lock_glance.c: At a Glance's lock window, from lockscreen.c; a wheel tick with Wheel Unlocks on
@@ -890,7 +890,7 @@ int ipod_square_art(void);   /* navigation.c: Classic, and Modern under Square *
 /* card_rules.c: a card theme's rules for a page, on its window as it opens */
 enum { CARD_PLAYING, CARD_LOCK, CARD_HOME };
 void card_rules_apply(widget_t *win, int page);
-/* and Home's, for coverflow.c, which reads card_home first (CARD_HOME_ROWS: a Home row's rule,
+/* and Home's, for coverflow_home.c, which reads card_home first (CARD_HOME_ROWS: a Home row's rule,
  * CARD_HOME_ART: homeart names a JPEG) */
 enum { CARD_HOME_ROWS = 1, CARD_HOME_ART = 2 };
 extern int card_home;
@@ -925,10 +925,10 @@ int spot_running(void), scrobble_busy(void), tidal_busy(void), addon_running(voi
 int addon_offline(void);               /* addon.c: the card app's page open is a wifi=0 app's */
 void netupdate_poll(void);             /* power_poll: a newer release told on Home (netupdate.c) */
 const char *coverflow_sort_name(void); /* coverflow.c */
-void coverflow_home_layout(void);      /* coverflow.c: Home laid out for its HOME and rows */
+void coverflow_home_layout(void);      /* coverflow_home.c: Home laid out for its HOME and rows */
 void ringnav_sort_key(char *s);        /* navigation.c: a name made to sort without its article */
 void coverflow_sort_step(void), coverflow_refresh_art(void);
-void coverflow_clean_end(void); /* coverflow.c: a clean end mid-build strikes no album */
+void coverflow_clean_end(void); /* coverflow_art.c: a clean end mid-build strikes no album */
 /* Playlists as Cover Flow: coverflow.c's covers of lists (p_deque_playlist), 0 when it has none,
  * its centred playlist (a cover's hold) and its close of the covers; playlists.c's open of playlist
  * cd_num from its row on the Playlists page win under them, its index in the live list, and New
@@ -946,7 +946,7 @@ int rockbox_available(void); /* theme_engine.c: a regular Rockbox binary on the 
 /* IPOD SHORTCUT's Rated Artists: Ratings → Artists */
 #define SHORTCUT_RATED_ARTISTS 12
 int page_keyup(void *ctx, event_t *event); /* navigation.c: Return leaves a payload page */
-int ringnav_localclass(int cls);           /* navigation.c: load_localclass_list's hook */
+int ringnav_localclass(int cls);           /* library_pages.c: load_localclass_list's hook */
 int shelf_open(void *ctx, event_t *event); /* netupdate.c: Library's App Store page */
 void shelf_tab(int tab); /* netupdate.c: the App Store's open tab, 0 Apps, 1 Games */
 /* app_store.c: the App Store's tabs (Era's too) and rows, drawn in ringnav_paint (store_paint);
@@ -964,7 +964,7 @@ enum { LEFT, MID, RIGHT };      /* text_at's align */
 const char *shelf_busy(void);   /* netupdate.c: the app folder a job replaces */
 const char *shelf_moving(void); /* netupdate.c: the app folder deleted or moved into */
 int shelf_erase(int start);     /* netupdate.c: Spotify's erase, started or running */
-void stream_erased(void);       /* navigation.c: Configuration follows a finished erase */
+void stream_erased(void);       /* settings.c: Configuration follows a finished erase */
 void album_lyrics_stop(void);   /* onlinematch.c: Download Album Lyrics before USB storage */
 
 int lib_db_open(void **db, const char *pragmas); /* playlists.c: open the library database */

@@ -53,7 +53,7 @@ def test_classic_modern_keeps_classic_s_other_pages_and_dialogs(fw, number, own)
 
 @LIGHTS
 def test_cover_flow_s_flip_panel_is_the_hold_menu_s_card(fw, light):
-    """coverflow.c panel_paint with flip_open's card (six 32 px rows): the panel on the shelf's ground, the card a
+    """coverflow_render.c panel_paint with flip_open's card (six 32 px rows): the panel on the shelf's ground, the card a
     pixel in, its paper, the line under the 57 px header and the ring, as the hold menu's."""
     theme(fw, CLASSIC_MODERN, LIGHT=light)
     card = fw.var('fl', loop.Flip).card = 56 + 6 * 32 + 10

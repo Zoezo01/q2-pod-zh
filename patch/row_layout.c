@@ -397,7 +397,7 @@ int ipod_list_layout(void *layout, widget_t *view) {
     int settings = settings_list(list);
     /* Streaming's list: settings rows at the set's stream_row (52 under the classic-light set),
      * matched by name, at layout time only. Its list on Home's window matches too, but its buttons
-     * are Home's by then (coverflow.c home_fill), so set_button leaves them alone. */
+     * are Home's by then (coverflow_home.c home_fill), so set_button leaves them alone. */
     int row = view && !tk_strcmp(widget_get_prop_str(view, "name", ""), "scroll_view_streamsset")
                   ? geom_val(V_STREAM_ROW)
               : settings ? geom_val(V_SET_ROW)

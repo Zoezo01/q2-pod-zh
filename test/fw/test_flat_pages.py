@@ -590,7 +590,7 @@ def test_modern_set_time_walks_its_fields_then_saves(fw, keys, twelve, last):
     assert loop.field(top) == last
 
 
-# Home's pane where no cover shows (coverflow.c home_pane_paint), Modern's: flat, the note and the queue's count.
+# Home's pane where no cover shows (coverflow_home.c home_pane_paint), Modern's: flat, the note and the queue's count.
 
 def modern_home(fw, **keys):
     import test_coverflow as cf

@@ -258,7 +258,7 @@ int ringnav_keylock_rows(widget_t *win) {
 
 /* Power's Charge limit and Wake (docs/internals.md#charge-limit, #wake), Q2POD CHARGELIMIT and
  * WAKEDOUBLE in config.ini, Display's Artist albums
- * (ARTISTCF), Playback's Year order (YEAROLD, coverflow.c's year ranks) and Artists, which
+ * (ARTISTCF), Playback's Year order (YEAROLD, coverflow_albums.c's year ranks) and Artists, which
  * is stock's own PLAYSET ARTISTTYPE (artist_type, the artist page's switch;
  * docs/internals.md#album-artists), and Bluetooth's Resume on connect (RESUME, so a missing key
  * holds playback; docs/internals.md#resume-on-connect), and the Lock screen's Clock (LOCKCLOCK,
@@ -278,10 +278,10 @@ static int bt_receive __attribute__((section(".scratch")));
 /* Appearance's Hide Apps, Hide Games, Hide App Store and Hide Hi-Res (HIDEAPPS, HIDEGAMES,
  * HIDESTORE, HIDEHIRES): Library's rows, gone at its next open (home.c ringnav_localmusic). */
 static int hide_lib[4] __attribute__((section(".scratch")));
-/* Display's Log Failed Artwork (CFARTLOG): coverflow.c build_art. */
+/* Display's Log Failed Artwork (CFARTLOG): coverflow_art.c build_art. */
 static int cf_art_log __attribute__((section(".scratch")));
-/* Display's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS): coverflow.c
- * music_albums and coverflow_cover_tracks. */
+/* Display's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS):
+ * coverflow_albums.c music_albums and coverflow_cover_tracks. */
 static int cf_dups[2] __attribute__((section(".scratch")));
 /* Library & Folders' Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
 static int split_on[2] __attribute__((section(".scratch")));

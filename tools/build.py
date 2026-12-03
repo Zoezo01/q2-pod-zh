@@ -67,7 +67,7 @@ HOOKS = {
     'dialog_statusbar_dialog_init': (0x4a2338, 'ringnav_quick_settings', 'quicksettings'),
     # An Albums row: the album it opens keeps only that album's songs
     'load_album_detaillist': (0x513bac, 'ringnav_album_detail', 'detail'),
-    # An artist's tabs: its albums' art keys (navigation.c ringnav_artist_list)
+    # An artist's tabs: its albums' art keys (library_pages.c ringnav_artist_list)
     'load_localartist_list': (0x51405c, 'ringnav_artist_list', 'artist'),
     # The three songtable writers; Coverflow keeps its album list until one runs.
     'scanAllMusicFile': (0x5072f8, 'coverflow_scan_all', 'scan_all'),
@@ -93,7 +93,7 @@ HOOKS = {
     'folder_back': (0x512778, 'ringnav_folder_back', 'folder_back'),
     # Folder's roots: OTG only with a drive plugged in (g_otg_status)
     'folder_load_top': (0x511ff8, 'ringnav_folder_top', 'folder_top'),
-    # Folder view's row click: a folder entered pushes its list in (navigation.c)
+    # Folder view's row click: a folder entered pushes its list in (library_pages.c)
     'folder_click': (0x532414, 'ringnav_folder_click', 'folder_click'),
     # Every input event, before the window manager: the wheel, chord and wake gates, a card game's input (navigation.c)
     'window_manager_dispatch_input_event': (0x680a4c, 'ringnav_input', 'input'),
@@ -105,7 +105,7 @@ HOOKS = {
     'read_artistype_value': (0x4fee80, 'ringnav_read_artistype', None),
     # Tag reads: a FLAC's "ALBUM ARTIST" when stock's libtag finds no ALBUMARTIST
     'toolsGetMusicInfo': (0x5d8b98, 'ringnav_music_info', 'music_info'),
-    # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow.c)
+    # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow_art.c)
     'toolsGetAlbumCover': (0x5d709c, 'ringnav_album_cover', 'album_cover'),
     # Power gains Charge limit; Playback gains Artists (Album Artist)
     'systemset_sysset_page_init': (0x4d3ba8, 'ringnav_systemset', 'systemset'),
@@ -147,7 +147,7 @@ HOOKS = {
     'search_load_results': (0x49c924, 'ringnav_search_query', 'search_query'),
     'search_dialog_on_foreground': (0x49f924, 'ringnav_search_foreground', 'search_foreground'),
     'search_run_query': (0x49fc68, 'ringnav_search_confirm', 'search_confirm'),
-    # The sleep timer's switch as a row, under a set that hides its toolbar (navigation.c)
+    # The sleep timer's switch as a row, under a set that hides its toolbar (settings.c)
     'systemset_sleepshutdown_page_init': (0x4d1224, 'ringnav_sleeptimer', 'sleeptimer'),
     # Classic's Set Date and Set Time: the title and the selectors' changes, after stock's init (clock.c)
     'systemset_manualtime_page_init': (0x4cc83c, 'ringnav_manualtime', 'manualtime'),
@@ -200,11 +200,11 @@ HOOKS = {
     'bigcover_page_init': (0x52db48, 'ringnav_bigcover', 'bigcover'),
     # Every window's asset (window_open's): Centred Now Playing's page (navigation.c ringnav_ui_load)
     'ui_loader_load_widget_with_parent': (0x667304, 'ringnav_ui_load', 'ui_load'),
-    # Status bar's 1 s tick: the payload's play state, before any paint (navigation.c bar_sync)
+    # Status bar's 1 s tick: the payload's play state, before any paint (status_bar.c bar_sync)
     'systembar_showface': (0x5417d0, 'ringnav_showface', 'showface'),
     'style_get_color': (0x65d4dc, 'ringnav_style_color', 'color'),
     'image_manager_add': (0x657b44, 'ringnav_image_add', 'image'),
-    # Song rows: no format badge (navigation.c ringnav_badge)
+    # Song rows: no format badge (library_pages.c ringnav_badge)
     'list_get_img_pic': (0x50c5fc, 'ringnav_badge', None),
     # Every scrolling label's start: its delay and pace (navigation.c ringnav_hscroll_start)
     'hscroll_label_start': (0x5fb4ac, 'ringnav_hscroll_start', 'hscroll_start'),
@@ -530,7 +530,7 @@ LOCK_CLOCK_12H = (b'hh:mm\0\0\0HH:TT\0', b'hh:mm\0\0\0H:mm\0\0')
 # Now Playing's info page: its one fill (0x53bc78), a bal, becomes jal ringnav_np_info, which tidies the lines.
 NP_INFO_CALL = 0x53d308
 # Now Playing's 250 ms timer (0x53d810): its call of the page update (0x53cf08), a bal, becomes jal ringnav_np_tick,
-# which skips it while the screen is off unless a flag the update consumes is set (navigation.c).
+# which skips it while the screen is off unless a flag the update consumes is set (now_playing.c).
 NP_TICK = 0x53d840
 # Now Playing's A-B markers (0x53baa4): its three calls of their x (0x53b9d8), each a bal, become jal ringnav_ab_x,
 # which puts them on Classic's bar as ipod_times fitted it to the track.
@@ -585,7 +585,7 @@ STANDBY_WAKE = (0x5024b4, 0x0411ff26, 0x24020001)
 # config_init reads SYSSET NAVHIDE and WHEELMODE, V1.36's Show Navigation Bar and Wheel Function, into g_navhide_flag and
 # g_wheelmode. Q2 Pod's themes own the bar and every list's box, and its wheel is built on stock's Volume Mode (1): NAVHIDE's
 # sb stores $zero (the bar shown) and WHEELMODE's movz $v0, $zero, $v1 becomes li $v0, 1, whatever the keys hold. Neither
-# key is written, and stock's two rows are not offered (navigation.c ringnav_display, ringnav_systemset).
+# key is written, and stock's two rows are not offered (settings.c ringnav_display, ringnav_systemset).
 NAV_SHOWN = (0x504b5c, 0xa0620000, 0xa0600000)
 WHEEL_MODE = (0x504ba4, 0x0003100a, 0x24020001)
 # config_init reads SYSSET LANGUAGE (0 when missing, Simplified Chinese) with atoi into g_language, which awtk_configinit
@@ -615,7 +615,7 @@ NP_CENTRE = (0x53dbac, 0x1443000d, 0x1000000d)
 # goes on to on_wm_keyup_fun again (its bne is a b, to the wheel's test, which passes it); Return and Cancel still stop it.
 SCAN_CENTRE = (0x4a2acc, 0x14430009, 0x10000009)
 # V1.36's on_wm_keyup_before_fun applies Buttons lock on the lit lock window too (beqz g_lockscreen_pageflag past the lock).
-# Buttons lock stays the dark screen's (navigation.c lock_names), as V1.32's: the branch is taken always.
+# Buttons lock stays the dark screen's (settings.c lock_names), as V1.32's: the branch is taken always.
 KEYLOCK_LIT = (0x4f2728, 0x10400010, 0x10000010)
 # V1.36's volume_dialog_on_keyup leaves at once with the screen off (beqz g_backlight_status), so a dark wheel tick over the
 # volume dialog falls through to on_wm_keyup_fun, which opens "dialog/volume_dialog" again: navigator_to looks an open window
@@ -705,7 +705,7 @@ LYRIC_OPEN = (0x5bc30c, 0x0320f809)
 GRID_COVER = ((0x4f863c, 0x4f8638, 'coverflow_album_cover'), (0x4f9738, 0x4f9728, 'coverflow_folder_cover'),
               (0x4f97f4, 0x4f97f0, 'coverflow_grid_cover'))
 # Stock's three libpng routines never test their _setjmp, so a libpng error's longjmp started the read or the write
-# again, forever (coverflow.c, PNG_GUARD): the reader for an embedded PNG (0x5c91bc), and toolsGrayPngConvRgbPng's
+# again, forever (coverflow_art.c, PNG_GUARD): the reader for an embedded PNG (0x5c91bc), and toolsGrayPngConvRgbPng's
 # read and write of a PNG cover file. Each row: the jalr png_init_io after the _setjmp, which becomes jal its
 # guard; the words from the _setjmp's lw $t9 up to that jalr (nothing between them writes $v0); the guard; and the
 # stock ending it sends an error to (patch/offsets.inc), with the words there.
@@ -773,7 +773,7 @@ SCAN_DIRS = (0x5d6864, 0x0320f809)
 # becomes a load of strcasecmp's slot, STRCASECMP_GOT from GP, which demo already imports, so the match is case aside.
 ARTIST_ALBUM_MATCH = (0x507134, 0x8f99f8dc)  # lw $25, -0x724($gp)
 STRCASECMP_GOT = -0x8d4
-# Library Albums' cover cache names (navigation.c art_key): the row renderer's snprintf of the name,
+# Library Albums' cover cache names (library_pages.c art_key): the row renderer's snprintf of the name,
 # with a2 the row (addiu a2,"%s" becomes move a2,s3), the Albums page's albumcoverinfo_init calls
 # and the album page's big cover snprintf become jal to the payload; so do an artist page's albums
 # renderer (its row in s2) and albumcoverinfo_init calls on tab entry, return and init.
@@ -1222,7 +1222,7 @@ PLAY_MARK = 0x25b6
 
 def play_mark(font):
     """U+25B6 drawn into font, a face without one: the mark before View Queue's playing title
-    (navigation.c stock_row_style), which a row could otherwise only show in stock's face. A triangle on
+    (row_layout.c stock_row_style), which a row could otherwise only show in stock's face. A triangle on
     the middle of the capitals, 78% of their height, its left edge a pixel in at a Classic row's size."""
     cap = font['OS/2'].sCapHeight
     x0, x1, y0, y1 = round(cap * .073), round(cap * .773), round(cap * .11), round(cap * .89)
@@ -1646,8 +1646,8 @@ FUNCTIONS = {
  'widget_set_text': ('int', 'widget_t *, const unsigned *'),
  'widget_off_by_func': ('int', 'widget_t *, unsigned, void *, void *'),
  'widget_off_by_ctx': ('int', 'widget_t *, void *'),  # Home's Library list (home.c library_rows)
- 'on_home_music_onclick': ('int', 'void *, event_t *'),  # stock's Library card, which Home's Full keeps (coverflow.c home_library)
- 'on_home_stream_onclick': ('int', 'void *, event_t *'),  # stock's Streaming card, the same (coverflow.c home_streaming)
+ 'on_home_music_onclick': ('int', 'void *, event_t *'),  # stock's Library card, which Home's Full keeps (coverflow_home.c home_library)
+ 'on_home_stream_onclick': ('int', 'void *, event_t *'),  # stock's Streaming card, the same (coverflow_home.c home_streaming)
  'window_close': ('int', 'widget_t *'),
  'dialog_quit': ('int', 'widget_t *, unsigned'),  # quick settings' close, as its swipe up ends (0x4a1fd8)
  'window_manager_close_window_force': ('int', 'widget_t *, widget_t *'),
@@ -1712,7 +1712,7 @@ FUNCTIONS = {
  'getAllAlbum': ('int', 'void'),
  # Shuffle Songs (library_lists.c): every song, shuffle saved as the play-mode setting does, a random start
  'getAllMusic': ('int', 'int'),
- 'music_nagvation_title': ('int', 'int'),  # Library -> Songs' load (navigation.c songs_load)
+ 'music_nagvation_title': ('int', 'int'),  # Library -> Songs' load (library_pages.c songs_load)
  'mclGetPlayM3uFlag': ('int', 'void'),  # stock ignores Folder Skip on an M3U (playback.c change_restarts)
  'config_playmode': ('int', 'int, int'),
  'toolsRandnum': ('int', 'int'),
@@ -1739,7 +1739,7 @@ FUNCTIONS = {
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),
  'widget_move_resize': ('int', 'widget_t *, int, int, int, int'),
- # The artist page's toolbar (navigation.c artist_bar): its tabs move down under it
+ # The artist page's toolbar (library_pages.c artist_bar): its tabs move down under it
  'widget_set_self_layout_params': ('int', 'widget_t *, const char *, const char *, const char *, const char *'),
  'widget_layout': ('int', 'widget_t *'),
  'tk_str_end_with': ('int', 'const char *, const char *'),
@@ -2650,7 +2650,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     art = (ROOT/'assets/icons/default_album_home.png').read_bytes()
     # Streaming's rows draw them at SET_ICON; Home's placeholder at the art panel's 290px
     from theme import builtins as builtin_themes
-    pane = max(t['pane_svc_px'] for t in builtin_themes())  # Home's pane on Streaming's list, 1:1 (coverflow.c pane_service)
+    pane = max(t['pane_svc_px'] for t in builtin_themes())  # Home's pane on Streaming's list, 1:1 (coverflow_home.c pane_service)
     for n in ('spotify', 'radio', 'app', 'airplay', 'config'):
         like, data = icons[f'stream_{n}.png']
         icons[f'classic_light_stream_{n}.png'] = (like, pane_icon(data, pane))

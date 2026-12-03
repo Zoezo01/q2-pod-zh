@@ -128,7 +128,7 @@ unsigned artist_id(const char *name) {
 #define YEAR_SQL                                                                                   \
     "select id,album,songer," ALBUM_TRACK ",albumsonger," ALBUM_YEAR " from songtable" ALBUM_GROUP \
     " order by " ALBUM_YEAR "=0," ALBUM_DATE
-/* Albums by year, Playback settings' Year order (navigation.c): newest or oldest first, undated
+/* Albums by year, Playback settings' Year order (settings.c): newest or oldest first, undated
  * last. */
 static const char *year_sql(void) {
     return pod_value(POD_YEAR_OLD) ? YEAR_SQL ",album COLLATE NOCASE"
@@ -725,7 +725,7 @@ void *split(void *stock, int artist) {
     deque_destroy(stock);
     return out;
 }
-/* navigation.c's Albums list (load_localclass_list 0xf003), split in place as Coverflow's, or an
+/* library_pages.c's Albums list (load_localclass_list 0xf003), split in place as Coverflow's, or an
  * artist page's albums tab (artist_list), from its names' albums alone: its size. The list empties
  * once copied, not after the split: its rows, the copy's, the query's and the split's were four
  * album lists held at once. Out of memory the copy comes back, unsplit. */
@@ -743,7 +743,8 @@ int coverflow_split_artist(void *list) { return split_in_place(list, 1); }
 /* list down to r's album (album_cmp), in order and in place, unless none is; then at's index. An
  * untagged r keeps every untagged song the card lists (spoken and scoped-out ones left out, as
  * MUSIC_WHERE, which stock's getMusicByAlbum(NULL) skips at resume), and r: the Unknown Album card
- * is one album, whatever its folders. navigation.c's album pages and playback.c's stock resume. */
+ * is one album, whatever its folders. library_pages.c's album pages and playback.c's stock resume.
+ */
 /* ponytail: keeps the list's (stock's) order, not the card's album_before order; sort here if
  * Next/Previous after a restart shows it. */
 int album_only(void *list, void *r, int at) {
@@ -855,7 +856,7 @@ int coverflow_sort(void *list, int sort) {
 }
 /* albums (split's rows) in place by year, as year_sql, or by name (Playback's Artist album order
  * A-Z), ranked over their names alone (of_names): the query's order, then the albums it missed,
- * then the Unknown album. navigation.c's artist pages. Out of memory they keep their order. */
+ * then the Unknown album. library_pages.c's artist pages. Out of memory they keep their order. */
 void coverflow_by_year(void *albums) {
     unsigned n = deque_size(albums), m = 0;
     char *taken = calloc(n + 1, 1);
@@ -912,7 +913,7 @@ static void *in_order(void *tracks, void *album) {
 }
 
 /* A track's tagged title, else its file name without the extension; CUE names stay whole.
- * Shared with library_lists.c's Most Played and navigation.c's scrobbler. */
+ * Shared with library_lists.c's Most Played and resume.c's scrobbler. */
 const char *track_name(char *buf, unsigned size, void *t) {
     const char *title = P(t, REC_TITLE);
     if (title && *title) return title;
@@ -1032,7 +1033,7 @@ static void pattern(char *q, const char *name, int glob) {
     }
     *q = 0;
 }
-/* navigation.c's artist_albums on the load that hands an artist's albums to its covers: query
+/* library_pages.c's artist_albums on the load that hands an artist's albums to its covers: query
  * (artist_songs, stock's name query) staged as staged_music, and in *guests (the caller's) the
  * songs whose Artist tag credits name besides (coverflow_guest_row), from the same read. There is
  * no songer index, so stock's where reads the whole table already; ORed onto it, a LIKE and a

@@ -169,8 +169,8 @@ void card_rules_clear(void) {
     st.card_rules = card_home = 0;
 }
 /* card_theme_load, the file applying: the pages that hold a rule, a bit per CARD_*, into
- * st.card_rules, which the hooks read first, and Home's into card_home, which coverflow.c reads;
- * both, 0 for none. */
+ * st.card_rules, which the hooks read first, and Home's into card_home, which coverflow_home.c
+ * reads; both, 0 for none. */
 int card_rules_used(void) {
     st.card_rules = 0;
     for (unsigned i = 0; i < ROWS; ++i)

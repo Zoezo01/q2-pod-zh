@@ -1314,7 +1314,7 @@ void flip_done(void) {
 }
 
 static int playlist_query(void *r) { return getMusicByPlayList(I(r, REC_DISC)); }
-extern int music_records(void *list, int discovery); /* navigation.c: spoken tracks left out */
+extern int music_records(void *list, int discovery); /* library_pages.c: spoken tracks left out */
 static widget_t *page_under(void);
 /* ponytail: Classic's panel builds every row at once (about 3 KB each), so a longer playlist opens
  * in stock's list. 500, under navigation's MAX_ENTRIES (512) for the wheel to reach every row, as
@@ -1432,7 +1432,7 @@ static int appears(const void *unused) {
     return 0;
 }
 
-/* Display settings' Refresh Cover Flow (navigation.c): the art cache emptied and the albums queried
+/* Display settings' Refresh Cover Flow (settings.c): the art cache emptied and the albums queried
  * again, both at Coverflow's next open (a page open under Settings keeps what it shows). Stock's
  * Library covers (.sldp, made once per album name, which only a settings reset clears) go too,
  * and AWTK's cached bitmaps with them, as the cover thread writes them again at the same names as
@@ -1654,9 +1654,9 @@ static int scoped_open(void) {
 }
 
 /* An artist's and the playlists' covers open over their page, which opened unseen and shows again
- * under them at once (navigation.c's cf_veil): an open animation's snapshot of the page underneath
- * would be that page, never seen, not the list they were picked from. So they cut in, and take the
- * theme's hint back once open, for their close. */
+ * under them at once (library_pages.c's cf_veil): an open animation's snapshot of the page
+ * underneath would be that page, never seen, not the list they were picked from. So they cut in,
+ * and take the theme's hint back once open, for their close. */
 static int cut_in_done(void *page, event_t *event) {
     motion_open(page, "coverflow_page");
     return 7; /* RET_REMOVE: once */
@@ -1668,7 +1668,7 @@ static void cut_in(void) {
     widget_on(cf.page, EVT_WINDOW_OPEN, cut_in_done, cf.page);
 }
 
-/* Display settings' Artist albums: Coverflow (navigation.c): albums, coverflow_split's, as the
+/* Display settings' Artist albums: Coverflow (settings.c): albums, coverflow_split's, as the
  * covers, which the page owns, with the albums of guests (coverflow_artist_songs', or 0; the
  * caller's) as its Also Appears On… card's; 0 when there are none, and albums is the caller's. */
 int coverflow_artist(void *albums, void *guests) {

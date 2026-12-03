@@ -608,7 +608,7 @@ int shim_chevron(const char *text) {
     }
     return -1;
 }
-/* navigation.c's switch beside label: here a child after it reading On or Off, so a row reads
+/* settings.c's switch beside label: here a child after it reading On or Off, so a row reads
  * "Enabled On" as the value rows read. */
 void list_toggle(void *label, const char *title, int on) {
     int row = w[(long)label].parent, sw = (long)label + 1;
@@ -672,7 +672,7 @@ int shim_removed(void) { return removed; }
 unsigned char shim_flag(void) { return g_equalizer_flag; }
 static int eq_following;
 void shim_following(int on) { eq_following = on; }
-int pod_value(int i) { return i == POD_EQ_OUTPUT ? eq_following : 0; } /* EQ per Output's, navigation.c's */
+int pod_value(int i) { return i == POD_EQ_OUTPUT ? eq_following : 0; } /* EQ per Output's, settings.c's */
 const char *tr(const char *en) { return en; } /* language.c's, with no language: English */
 void ringnav_eq_output_toggle(void) { eq_following = !eq_following; }
 void shim_run(void) { int (*f)(const void *) = timer_fn; timer_fn = 0; if (f) f(0); }
