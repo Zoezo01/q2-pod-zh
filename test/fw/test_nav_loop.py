@@ -3690,12 +3690,27 @@ class Skip:
 
 
 def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st):
+    queue_of(fw, (b'/a', b'One'))
     skip = Skip(fw, np_front, st)
     tick(fw)
     assert skip.image.value == OLD and skip.after(400) == OLD
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b'/a'  # the song's own cover is in
     skip.kind.value = 1
     skip.after(100)
     assert st('np_hold').value == 0 and skip.after(5000) == OLD  # the new cover: np_art_load's, never the disc again
+
+
+def test_another_tracks_cover_does_not_end_the_wait(fw, np_front, st, mcl):
+    """A cover for the song before (g_lastcover_url names it) isn't this song's: the wait runs to NP_HOLD_MS, then the placeholder."""
+    queue_of(fw, (b'/a', b'One'), (b'/b', b'Two'))
+    mcl.pos = 1
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.image.value == OLD
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b'/a'
+    skip.kind.value = 1
+    assert skip.after(500) == OLD and st('np_hold').value
+    assert skip.after(600) == DISC and not st('np_hold').value
 
 
 def test_a_poll_in_the_skips_own_millisecond_keeps_the_last_cover(fw, np_front, st):

@@ -4444,11 +4444,11 @@ static int np_update(widget_t *win, int force) {
 static void np_art_poll(void) {
     const char *file;
     if (!st.np_cover || !g_backlight_status) return;
-    if (st.np_hold && (g_playcover_type || (unsigned)time_now_ms() - st.np_hold > NP_HOLD_MS)) {
-        st.np_hold = 0;
-        if (!g_playcover_type) image_base_set_image(st.np_cover, "play_defaultcover");
-    }
     unsigned key = np_art(&file);
+    if (st.np_hold && (key || (unsigned)time_now_ms() - st.np_hold > NP_HOLD_MS)) {
+        st.np_hold = 0;
+        if (!key) image_base_set_image(st.np_cover, "play_defaultcover");
+    }
     if (key != st.np_art) np_art_load(key, file);
 }
 

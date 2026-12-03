@@ -1,4 +1,5 @@
 """tools/art.py: the theme images it draws, from the shipped theme's values."""
+import ast
 import functools
 import math
 import os
@@ -421,6 +422,43 @@ def test_the_round_corners_cover_their_arcs():
         for y, x, drawn in ((y, x, v) for y in range(r) for x, v in enumerate(art.rounded(r, r, 0, 0, 2 * r, 2 * r, r)[y * r:(y + 1) * r])):
             assert abs(cover[y * r + x] - drawn * 255) <= 16, (r, x, y)  # the images' own corners, their sampling apart
     assert all(f'[{r}] = ' in art.corner_table() for r in art.CORNERS)
+
+
+def q2emu_round_box():
+    """test/q2emu.py's round_box, from its source: the emulator itself imports only with a build."""
+    tree = ast.parse((pathlib.Path(__file__).parents[2] / 'test' / 'q2emu.py').read_text())
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'round_box')
+    scope = {'corner_cover': art.corner_cover}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'q2emu.py', 'exec'), scope)
+    return scope['round_box']
+
+
+def round_bands(x, y, w, h, R, rgb, batch=True):
+    """A round box's bands as the drawing makes them: each row's corner pixels and its row, or with batch its middle as one fill."""
+    cover, out = art.corner_cover(R), []
+    for r in range(h):
+        if batch and R <= r < h - R:
+            if r == R: out.append((x, y + R, w, h - 2 * R, 0xff000000 | rgb))
+            continue
+        row = r if r < R else h - 1 - r if r >= h - R else None
+        n = 0
+        while row is not None and n < R and cover[row * R + n] < 255:
+            if cover[row * R + n]:
+                out += [(x + n, y + r, 1, 1, cover[row * R + n] << 24 | rgb), (x + w - 1 - n, y + r, 1, 1, cover[row * R + n] << 24 | rgb)]
+            n += 1
+        out.append((x + n, y + r, w - 2 * n, 1, 0xff000000 | rgb))
+    return out
+
+
+def test_a_round_box_fails_on_a_middle_fill_off_its_row():
+    round_box = q2emu_round_box()
+    x, y, w, h, R, rgb = 20, 30, 60, 40, 9, 0x123456
+    assert round_box(round_bands(x, y, w, h, R, rgb), x, y, w, h, R)[1] == []  # the fill on its row
+    rows = round_bands(x, y, w, h, R, rgb, batch=False)
+    assert round_box(rows, x, y, w, h, R)[1] == []  # single rows
+    at = next(i for i, b in enumerate(rows) if b[1] == y + R)  # the row the middle starts on
+    with pytest.raises(AssertionError):  # valid rows after it don't make it right
+        round_box(rows[:at] + [(x, y + R + 3, w, h - 2 * R, 0xff000000 | rgb)] + rows[at:], x, y, w, h, R)
 
 
 def test_the_bands_rim_follows_its_corners():
