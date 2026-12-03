@@ -832,6 +832,16 @@ def test_modern_bars_the_selected_row_full_width(fw, st, layout):
     assert page.canvas.restored() and page.canvas.clip == [0, 0, 375, 320]
 
 
+@pytest.mark.parametrize('y', [0, 4])
+def test_the_selection_fills_a_row_whose_button_is_shorter(fw, y):
+    """A button over the top of its row (the Library's), or centred in it (stock's 78 px rows, #655)."""
+    page = Page(fw, MODERN, pitch=78)
+    for button in page.rows:
+        button.move(20, y, 335, 70)
+    band = page.band() if page.paint() else {}
+    assert list(band) == list(range(78, 156)) and all(r[:2] == (0, 375) for r in band.values())
+
+
 def test_rounded_corners_make_modern_a_pill_inset_from_the_glass(fw, layout):
     page = Page(fw, MODERN, ROUNDED=b'1')
     band = page.band() if page.paint() else {}

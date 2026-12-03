@@ -1135,6 +1135,20 @@ def test_a_pressed_row_is_grey_in_the_selection_s_shape(fw, world, rounded, inse
     assert paint_bg(fw, button, canvas, stock=5) == 0 and len(fw.calls('stock_paint_bg_trampoline')) == 1
 
 
+@pytest.mark.parametrize('rounded, inset', [('0', 0), ('1', O['SEL_INSET'])])
+def test_a_pressed_row_s_centred_button_is_the_row_s_body(fw, world, rounded, inset):
+    """Stock's 70 px button centred in its 78 px row (Lock Screen, More, Update Library): the whole row's pill, and
+    not the button's own box, whose square corners showed behind it (#655)."""
+    theme(fw, MINIMAL, ROUNDED=rounded)
+    surface = world.add(world.window('screensaver_page'), 'list', 'scroll_view')
+    row = world.add(surface, 'row', 'list_item', box=(0, 0, 375, 78))
+    button = world.add(row, 'btn', 'button', box=(20, 4, 335, 70), style='s_btn_listitem', state_for_style='pressed')
+    canvas = Canvas(fw)
+    paint_bg(fw, row, canvas)
+    assert canvas.rounded == [((inset, 0, 375 - 2 * inset, 78), PH_GREY, 39 if inset else 0)]
+    assert paint_bg(fw, button, canvas, stock=5) == 0 and len(fw.calls('stock_paint_bg_trampoline')) == 1
+
+
 @pytest.mark.parametrize('style', ['s_btn_forwardspeed', 's_listitem_black'])
 def test_the_other_list_buttons_press_grey_too(fw, world, style):
     theme(fw, MINIMAL)

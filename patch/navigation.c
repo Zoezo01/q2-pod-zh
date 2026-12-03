@@ -450,6 +450,12 @@ static int is_row(widget_t *w) {
     return !tk_strcmp(t, "list_item") || !tk_strcmp(t, "table_row");
 }
 
+/* A row's button is the row's body at the row's top, or centred in it (ipod_list_layout, stock's
+ * 78 px rows). */
+static int row_body(widget_t *b, widget_t *row) {
+    return !I(b, W_Y) || 2 * I(b, W_Y) + I(b, W_H) == I(row, W_H);
+}
+
 /* A widget's own window: the top-level widget it sits in. */
 widget_t *window_of(widget_t *w) {
     widget_t *wm = window_manager();
@@ -2560,7 +2566,8 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         /* The Library's row is a button over the top BODY of its pitch: the bar takes the whole
          * row, or the last row's leaves a strip at the screen's bottom. */
         widget_t *row = P(g_menu.at[i], W_PARENT);
-        if (!I(g_menu.at[i], W_Y) && is_row(row) && I(row, W_H) > r.h) r.h = I(row, W_H);
+        if (is_row(row) && I(row, W_H) > r.h && row_body(g_menu.at[i], row))
+            r.y -= I(g_menu.at[i], W_Y), r.h = I(row, W_H);
     }
     /* Classic: its stops band, Modern: the accent's bar, under the rows' own ink. Minimal: its card
      * (sel_widget), off-white with dark ink under its own accent, else the accent's under the rows'
@@ -5235,7 +5242,7 @@ static int pressed_row(widget_t *b) {
 }
 static widget_t *touch_target(widget_t *row) {
     widget_t *b = widget_count_children(row) ? widget_get_child(row, 0) : (void *)0;
-    return b && !tk_strcmp(widget_get_type(b), "button") && !I(b, W_Y) ? b : row;
+    return b && !tk_strcmp(widget_get_type(b), "button") && row_body(b, row) ? b : row;
 }
 /* A button under half its row's width is a tile (the album grid's, the playlist page's pair), as
  * paint_selection tells a tile from a row. */
