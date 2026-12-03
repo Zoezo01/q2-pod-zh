@@ -1104,6 +1104,14 @@ def test_a_touch_is_queued_as_the_panel_s_finger(fw, player):
     assert {C.c_uint.from_buffer_copy(r, O['EVENT_TIME']).value for r in loop.queued} == {player.now['ms']}  # stamped now
 
 
+def test_a_touch_s_coordinates_may_be_padded_with_zeros(fw, player):
+    """Coordinates are numbers as arg_number reads them, leading zeros among their digits: a zero-padded x and y are the
+    touch at 10, 20."""
+    loop = Loop(fw)
+    assert player.ask(b'x\ntouch d 0000010 0000020\n') == b'x ok\n'
+    assert loop.touches() == [(O['EVT_POINTER_DOWN'] - 1, 299, 10, 1)]
+
+
 @pytest.mark.parametrize('lit', [0, 1])
 def test_wake_lights_a_dark_screen_and_restarts_its_timers(fw, player, lit):
     loop = Loop(fw)
