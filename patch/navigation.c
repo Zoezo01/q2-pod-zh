@@ -745,7 +745,14 @@ static void select(menu_t *m, int id) {
     prop(m->w, SEL, id);
 }
 
+/* The list whose rows g_menu holds for the rest of its own paint, else 0: set by its painters
+ * alone, between its background hook and its border hook, one widget_paint (0x6727fc) with nothing
+ * but paint code in between. Any other load, the list's next background, its border's end and the
+ * next frame clear it; compared, never dereferenced. Input, taps and timers use load_rows. */
+static widget_t *painted_rows __attribute__((section(".scratch")));
+
 int load_rows(menu_t *m, widget_t *w) {
+    painted_rows = (void *)0;
     m->w = w;
     m->n = 0;
     m->cols = 1;
@@ -794,6 +801,14 @@ int load_rows(menu_t *m, widget_t *w) {
             }
         }
     }
+    return 1;
+}
+
+/* load_rows for w's own painters: a later one in the same paint gets the first one's rows. */
+static int paint_rows(widget_t *w) {
+    if (painted_rows && painted_rows == w) return 1;
+    if (!load_rows(&g_menu, w)) return 0;
+    painted_rows = w;
     return 1;
 }
 
@@ -1637,7 +1652,7 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
     if (g_navbar_status || !kind(w) || !P(canvas, CANVAS_LCD) || !(drill(w) || T->chevron_sel) ||
         (sel_only && widget_get_prop_int(win, PL_MODE, 0)) ||
         (home && (!T->chevron_home || st.sel_w != w)) ||
-        (T->chevron_sel && st.sel_w != w && !drill(w)) || !load_rows(&g_menu, w) ||
+        (T->chevron_sel && st.sel_w != w && !drill(w)) || !paint_rows(w) ||
         (T->chevron_sel && !drill(w) &&
          (st.sel_row >= g_menu.n ||
           (!page_into(g_menu.at[st.sel_row]) && !folder_into(&g_menu, st.sel_row)))) ||
@@ -1722,7 +1737,7 @@ static int own_order(const char *page) {
 static void paint_letter(widget_t *w, canvas_t *canvas) {
     rect_t old;
     if (!st.letter_timer || w != st.wheel_surface || st.wheel_run <= LIST_FIRST_MS ||
-        st.touch_mode || !P(canvas, CANVAS_LCD) || !load_rows(&g_menu, w) ||
+        st.touch_mode || !P(canvas, CANVAS_LCD) || !paint_rows(w) ||
         (g_menu.ctx >= 0 && contexts[g_menu.ctx].kind == CTX_FIXED) || /* menus: not alphabetical */
         /* nor Library's categories beside Home's pane */
         !tk_strcmp(widget_get_prop_str(w, "name", ""), "scroll_view_localmusic") ||
@@ -2396,7 +2411,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
          * holds. Loading, recall and settling read the top page's state, so none of it runs.
          * A pending untouch is a Return by button, which shows the row of the page behind. Home's
          * carousel shows its selected card, as below. */
-        if (!usable() || !load_rows(&g_menu, w) || g_menu.kind == 3) return;
+        if (!usable() || !paint_rows(w) || g_menu.kind == 3) return;
         i = index_of(&g_menu, widget_get_prop_int(w, SEL, -1));
         top = own;
         if (st.untouch_timer) shown = 1;
@@ -2406,6 +2421,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
             cancel_center();
             return;
         }
+        painted_rows = w;
         if (st.center_timer && !pending_matches(top, &g_menu)) cancel_center();
         if (g_menu.kind == 3) return; /* Home shows its selected card. */
         i = reconcile(&g_menu, !moving(&g_menu) && !pointer_down());
@@ -2563,7 +2579,7 @@ static void paint_separators(widget_t *w, canvas_t *canvas) {
     const theme_t *T = theme();
     int k = w && T->sep[0].n ? kind(w) : 0;
     if (!(k == 1 || (k == 2 && I(w, ROW_HEIGHT) > geom(G_PITCH))) || !P(canvas, CANVAS_LCD) ||
-        (k == 2 && !load_rows(&g_menu, w)) ||
+        (k == 2 && !paint_rows(w)) ||
         !clip_within(canvas, &old.x, clip, I(canvas, CANVAS_X), I(canvas, CANVAS_Y), I(w, W_W),
                      I(w, W_H)))
         return;
@@ -2805,6 +2821,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     hold_paint(w, canvas, 1);
     coverflow_home_clip(w, canvas, 0);
     st.paint_w = w ? P(w, W_PARENT) : (void *)0;
+    if (w == painted_rows) painted_rows = (void *)0;
     return result;
 }
 
@@ -3410,6 +3427,7 @@ void page_empty(widget_t *body, const char *name) {
  * the top window or the bar keeps the bar's clock, Home's art and Now Playing's labels current;
  * Home's art is also checked when Home is painted under another window. */
 int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
+    if (w == painted_rows) painted_rows = (void *)0;
     st.paint_w = w;
     quick_fill(w);
     confirm_prompt(w, canvas);
@@ -5213,6 +5231,7 @@ int ringnav_input(widget_t *wm, event_t *e) {
  * while the screen is off, unless a window animates (AWTK steps it from the paint); the first lit
  * pass repaints the whole screen (ringnav_sleep; docs/internals.md Battery). */
 int ringnav_wm_paint(widget_t *wm) {
+    painted_rows = (void *)0;
     if (wm && !g_backlight_status && !window_manager_is_animating(wm)) return 0; /* RET_OK */
     np_update_poll(); /* before the paint, so the frame that shows it is right */
     int away = addon_game_front();
