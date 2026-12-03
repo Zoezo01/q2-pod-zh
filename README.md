@@ -240,6 +240,11 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-wallpapers">Wallpapers</a></b></td>
+    <td>Browse and download wallpaper collections, which Ambient shows behind its music, in <b>Library → Apps → Wallpapers</b>.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
