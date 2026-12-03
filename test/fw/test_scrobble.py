@@ -949,3 +949,12 @@ def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'} if token else
                            {'api_key': 'key', 'method': 'auth.getToken'}]
     assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
+
+
+def test_an_upload_keeps_one_handle_and_never_sends_one_host_s_token_to_the_other(fw):
+    log = HEADER + b''.join(line(f'A{i}', time=str(1700000000 + i)) for i in range(120))
+    result, card, net = upload(fw, log)
+    assert result == (1, 1, 120) and len(net.to('listenbrainz')) == 3
+    assert all(headers for _, headers, *_ in net.to('listenbrainz'))
+    assert all(not headers for _, headers, *_ in net.to('audioscrobbler'))
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 1

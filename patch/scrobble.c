@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     char s[1024];
     unsigned n;
+    void *curl; /* post's handle, kept for the next request on its connection */
 } reply_t;
 typedef struct {
     char *artist, *album, *title, *length, *time;
@@ -268,20 +269,22 @@ void *tls_easy(const char *url, long connect_s, long timeout_s) {
 }
 
 /* POST body; the HTTP status, 0 when no reply. Credentials are sent only over verified TLS;
- * the firmware's CA bundle supplies roots missing from the stock image. */
+ * the firmware's CA bundle supplies roots missing from the stock image. The handle is r's, made
+ * here if it has none, and stays there for the caller to clean up. */
 static long post(const char *url, const char *body, const char *auth, reply_t *r) {
-    void *c = tls_easy(url, 15, 60), *h = 0;
+    void *c = r->curl ? r->curl : tls_easy(url, 15, 60), *h = 0;
     long code = 0;
-    if (!c) return 0;
+    if (!(r->curl = c)) return 0;
     if (auth) h = curl_slist_append(curl_slist_append(0, auth), "Content-Type: application/json");
     r->n = 0;
     r->s[0] = 0;
-    curl_easy_setopt(c, 10015, body);                                 /* POSTFIELDS */
-    if (h) curl_easy_setopt(c, 10023, h);                             /* HTTPHEADER */
-    curl_easy_setopt(c, 20011, got);                                  /* WRITEFUNCTION */
-    curl_easy_setopt(c, 10001, r);                                    /* WRITEDATA */
+    curl_easy_setopt(c, 10002, url);  /* URL */
+    curl_easy_setopt(c, 10015, body); /* POSTFIELDS */
+    curl_easy_setopt(c, 10023, h);    /* HTTPHEADER, 0 for none: never the last host's token */
+    curl_easy_setopt(c, 20011, got);  /* WRITEFUNCTION */
+    curl_easy_setopt(c, 10001, r);    /* WRITEDATA */
     if (!curl_easy_perform(c)) curl_easy_getinfo(c, 0x200002, &code); /* RESPONSE_CODE */
-    curl_easy_cleanup(c);
+    curl_easy_setopt(c, 10023, (void *)0);                            /* freed next */
     curl_slist_free_all(h);
     return code;
 }
@@ -366,6 +369,7 @@ int scrobble_auth(const char *key, const char *secret, const char *token, char *
     add(p, &n, "method", -1, *token ? "auth.getSession" : "auth.getToken");
     add(p, &n, "token", -1, token);
     long status = signed_post(p, n, &b, &r, key, secret);
+    if (r.curl) curl_easy_cleanup(r.curl);
     tk_snprintf(json, cap, "%s", r.s);
     return status == 200;
 }
@@ -567,6 +571,7 @@ int scrobble_missing(void) { return up.missing; }
 
 static void *worker(void *unused) {
     reply_t r;
+    r.curl = 0;
     entry_t e[BATCH];
     char got[64] = "";
     int loaded = up.app[0] || up.marks ? secrets_load() : 0; /* -1: a marked section unfilled */
@@ -608,6 +613,7 @@ static void *worker(void *unused) {
         more = size == LOG_HEAD && done;
         if (done && !retire(done)) ok = 0;
     }
+    if (r.curl) curl_easy_cleanup(r.curl);
     free(b.p);
     if (up.app[0] && ok && sent) secrets_save(got);
     up.sent = sent;
