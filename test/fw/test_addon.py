@@ -3065,6 +3065,13 @@ def test_a_view_game_s_view_and_quit_files_go_at_its_end(fw, view):
     assert g.on() == 0 and (VIEW in g.world.files, QUIT in g.world.files) == (not view, not view)
 
 
+def test_a_game_without_gameview_leaves_files_named_view_and_quit_at_its_start(fw):
+    """As at its end: a game without gameview=1 has no .view or .quit of its own, so its start removes neither."""
+    g = CardGame(fw, switch=SWITCH)
+    g.world.files[VIEW], g.world.files[QUIT] = b'now', b''
+    assert g.start() == 1 and g.world.files[VIEW] == b'now' and g.world.files[QUIT] == b''
+
+
 def test_a_game_without_gameview_never_has_its_view_file_read(fw):
     """Only a gameview=1 game's .view is read: a file of that name beside another game is left, and Now Playing stays
     shut."""
@@ -3487,6 +3494,19 @@ def test_a_game_that_never_asks_never_touches_the_panel(fw):
     assert backlight(fw) == []
 
 
+def test_a_game_that_never_dims_costs_one_unlink_at_its_start_lit_or_dark(fw):
+    """A game that never writes its .dim costs one unlink, at its start: none at a look with the screen off, nor at its
+    end."""
+    g = dimmable(fw)
+    g.poll(500)
+    fw.var('g_backlight_status', C.c_ubyte).value = 0
+    for _ in range(3):
+        g.poll(500)
+    g.exited = True
+    g.poll()
+    assert g.world.of('unlink').count((DIM,)) == 1
+
+
 VOLUME = b'/tmp/q2-snake.volume'
 
 
@@ -3558,6 +3578,16 @@ def test_a_volume_request_that_means_nothing_is_ignored(fw, text):
     g.poll(500)
     ignored = text != b'1234567'  # its first six digits: a number over the limit, clamped
     assert (g.sent == []) == ignored and (volumes(fw) == ([], [])) == ignored and g.world.files[VOLUME] == text
+
+
+@pytest.mark.parametrize('text, level', [(b'41\n\n\nx', 30), (b'41\n\n\n\nx', 41)])  # a sixth byte, a seventh
+def test_a_volume_file_is_read_to_its_sixth_byte(fw, text, level):
+    """state_read, six bytes at most: a sixth byte after a level's digits makes it no level, and a seventh is never
+    read."""
+    g = loud(fw)
+    g.world.files[VOLUME] = text
+    g.poll()
+    assert fw.var('g_volume', C.c_ubyte).value == level and (g.sent == [(SNAKE_SOCK, b'v 41')]) == (level == 41)
 
 
 @pytest.mark.parametrize('text', [b'', b'\n'])
