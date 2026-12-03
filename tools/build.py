@@ -2109,6 +2109,23 @@ def patch_m4b_cover(raw):
     patch_word(image, site, 0x1040004a, branch(0x10000000, site, base), 'TagLib M4A cover branch')
     return bytes(image)
 
+TAGLIB = 'usr/lib/libtag.so.2.0.1'
+TAGLIB_SHA = 'f775fab9adac0ad9b164b4505c21e1d511536fc22e125076ab583cc2bcdbbba6'
+
+def patch_id3_frames(raw):
+    """TagLib's ID3v2 reader, three words. A zero-size frame is kept and the tag goes on past it (stock returned at
+    the frame's size check, and again at its size-zero check). A v2.2 PIC converted to APIC keeps its payload size
+    less 4, so its 10-byte v2.4 header plus that size is the 6-byte header plus payload on disk."""
+    from ipod import patch_word
+    check(sha(raw) == TAGLIB_SHA, 'Unexpected TagLib library')
+    image = bytearray(raw)
+    patch_word(image, 0x5d2a0, 0x0040b825, 0x24570001, 'ID3v2 frame: a zero-size frame is accepted')
+    patch_word(image, 0x62d0c, 0x1040005c, 0, 'ID3v2 tag: a zero-size frame no longer ends the tag')
+    # ponytail: a data-length frame of 4 bytes is read as empty (stock refuses it); a converted PIC under 4 bytes
+    # wraps its size, and the cursor still lands on the next frame.
+    patch_word(image, 0x70544, 0x00402825, 0x2445fffc, 'ID3v2 converted PIC: size less 4, its v2.2 header is 6 bytes')
+    return bytes(image)
+
 def assemble(src, base, *defines):
     """tools/{src}.S linked at base, with clang's defines (-DNAME=value): its bytes and symbols."""
     import tempfile
@@ -2678,7 +2695,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         line = need(re.search(rb'^'+re.escape(path.encode())+rb' R .+\n', p, re.M), f'Missing stock inode {path}')
         removed.append(line.group().split()[:6])
         p = p[:line.start()]+p[line.end():]
-    for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (FONT, lambda d: font_letters(font_quotes(d)), 'default.ttf'),
+    for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (TAGLIB, patch_id3_frames, 'libtag.so.2.0.1'), (FONT, lambda d: font_letters(font_quotes(d)), 'default.ttf'),
                             *((p, lambda d, p=p: patch_web(p, d), p.rsplit('/', 1)[-1]) for p in WEB)):
         original = cat(path)
         data = fix(original)

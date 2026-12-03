@@ -334,6 +334,12 @@ CUE sheets went through the same `toolsIconvConvert(field, "utf-8", "gbk")` in t
 
 `test/patch.py` runs the patched `toolsFixId3ErrorCode` on accented Latin-1 fields and on a Chinese one, and `ringnav_cue_text` on UTF-8, Windows-1252, overlong and surrogate input.
 
+### ID3v2 frames
+
+TagLib's reader (`libtag.so`, `patch_id3_frames` in `tools/build.py`) ends a tag at the first frame it won't take. Three words change that. A zero-size frame, such as an empty `WCOM`, is read and the tag goes on past it. A v2.2 `PIC` converted to `APIC` gets a size 4 less than its payload: TagLib gave the converted frame the 10-byte v2.4 header, so each picture moved the next frame 4 bytes too far. The size now makes the header and payload add up to the 6 bytes it had on disk.
+
+Limits: a data-length frame of 4 bytes is read as empty, where stock refused it. A `PIC` under 4 bytes wraps its size, and the reader still lands on the next frame. `test/taglib_id3.py ROOTFS` runs the reader under Unicorn on the issue's frame orders; `--stock` runs it unpatched.
+
 ## Arabic text
 
 Stock's AWTK, linked into `demo`, is built with FriBidi 1.0.10, and every widget draws its text through it: `widget_draw_text_in_rect` (`0x677758`) passes `widget_get_bidi`'s direction (none set: auto) to `canvas_draw_text_bidi_in_rect` (`0x64cc00`), whose `bidi_log2vis` calls `fribidi_log2vis`. That puts right-to-left runs in visual order and, with FriBidi's default `FRIBIDI_FLAGS_ARABIC`, replaces each Arabic letter with its joined form's Presentation Forms code point (U+FB50–FDFF, U+FE70–FEFF), lam-alef as one ligature and U+FEFF in place of its second letter, so the string keeps its length. The string is then drawn as any other, one glyph per code point from the face's `cmap` (stb_truetype, no OpenType layout). So shaping needs only glyphs, and no face on the Q2 has one Arabic or Hebrew character: stock's `default.ttf` (Arial with a CJK face) and Q2 Pod's `bold.ttf` and `classic-light.ttf` (Latin cuts) draw them as blanks.

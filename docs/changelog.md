@@ -20,6 +20,7 @@
   - Wi-Fi: a network with a double quote or a backslash in its name can be joined, and a saved password with a double quote in it is kept whole.
   - Wi-Fi: when turning it on joins nothing, the Q2 looks for your saved networks again after 15, 30 and 60 seconds.
   - Crossfeed and the lines after it come from M1+ Music, by imfing, for the Shanling M1 Plus.
+  - Library: a song whose ID3v2 tags have an empty frame, or a v2.2 picture, keeps the tags after it. They were dropped, and the song showed under Unknown Artist.
 - **1.9.8**:
   - Scrobbling: **System settings → Network** has an **Automatic Uploads** switch once Last.fm or ListenBrainz is set up, under **Link Last.fm**. It turns automatic uploads on and off, so you no longer add `AUTO=1` to `.scrobble.ini` by hand.
   - Scrobbling: when the screen goes off on **Link Last.fm**, Centre wakes it again. It stayed dark, with only the click, until a reset.
