@@ -765,6 +765,15 @@ def test_rows_and_takeovers_are_by_name_whatever_order_the_card_lists_the_folder
     assert fw.fn('addon_takeovers', C.c_int)() == 4 and [name(k) for k in range(4)] == [b'Alpha', b'Beta', b'Charlie', b'Delta']
 
 
+def test_boot_to_follows_the_rows_on_two_names_that_differ_only_in_case(fw):
+    """Boot To steps through the takeover apps by name as the rows list them: two whose names differ only in case come
+    in one order on both."""
+    card(fw, up=b'name=Rockbox\ntakeover=1\n', low=b'name=rockbox\ntakeover=1\n')
+    assert scan(fw) == 2
+    ident = fw.fn('addon_takeover_id', C.c_char_p, C.c_int)
+    assert fw.fn('addon_takeovers', C.c_int)() == 2 and [ident(k) for k in range(2)] == names(fw, 'addon_id')[1:-1]
+
+
 def test_a_manifests_keys_and_defaults(fw):
     card(fw, one=b'name=N\nsearch=Find it\nqr=1\ngame=1\naudio=1\n', two=b'other=1\n', three=b'game=1\naudio=2\n',
          four=b'game=1\naudio=3\n')
