@@ -196,6 +196,18 @@ def test_crossfade_off_makes_no_file(fw, mcl, low):
     assert fade.fade() == 0 and not fade.shared.made and not fw.calls('stock_eq_trampoline')
 
 
+def test_crossfade_off_looks_at_no_file(fw, mcl, low):
+    """Off, its default, Crossfade asks nothing of the card or of the player's files: not whether the next song is there
+    to fade into, nor at a stop whether a file's error stopped it (the count of stops moves only beside a fade)."""
+    fade = Fade(fw, mcl, low, {'XFADE': 0, 'XFADESEC': 7})
+    fade.load('A', 'B')
+    assert fade.fade() == 0
+    fade.status = 1  # stopped
+    assert fade.fade() == 0
+    looked = {C.string_at(a[0]) for _, a in fw.calls('fw_access')}
+    assert not looked & {b'/m/B/1.flac', b'/tmp/notfile', b'/tmp/notsupport'}
+
+
 def test_the_queues_end_has_no_next_but_repeat_all_wraps(fade):
     fade.load('A', 'B', 'A')
     assert fade.fade(0) == 7000
