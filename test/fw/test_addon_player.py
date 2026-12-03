@@ -1105,8 +1105,7 @@ def test_a_touch_is_queued_as_the_panel_s_finger(fw, player):
 
 
 def test_a_touch_s_coordinates_may_be_padded_with_zeros(fw, player):
-    """Coordinates are numbers as arg_number reads them, leading zeros among their digits: a zero-padded x and y are the
-    touch at 10, 20."""
+    """A zero-padded x (the copy takes 7 characters) and y are the touch at 10, 20."""
     loop = Loop(fw)
     assert player.ask(b'x\ntouch d 0000010 0000020\n') == b'x ok\n'
     assert loop.touches() == [(O['EVT_POINTER_DOWN'] - 1, 299, 10, 1)]

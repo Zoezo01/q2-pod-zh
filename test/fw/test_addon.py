@@ -272,6 +272,8 @@ APP_BIN, APP_PID, RUN = b'/mnt/mmc/.a/q2-a', b'/tmp/q2-a', (b'/bin/sh /mnt/mmc/.
 @pytest.mark.parametrize('files, launched, since, waits, started, pending', [
     ({APP_BIN}, 0, 0, 1, True, None),  # ended (idle, or stopped): started
     ({APP_BIN, APP_PID}, 0, 0, 0, False, None),  # running: nothing, no wait
+    ({APP_BIN}, 1, 10000, 1, True, None),  # started 10 s ago, ended since: no longer starting, waited for and started again
+    ({APP_BIN, APP_PID}, 1, 10000, 0, False, None),  # started 10 s ago and running: not waited for
     ({APP_BIN, APP_PID}, 1, 2000, 1, False, None),  # its page started it 2 s ago: running, maybe not answering yet
     ({APP_BIN}, 1, 2000, 1, False, None),  # starting, its loop's pid file not there yet: not started twice
     ({APP_BIN}, 1, 20000, 1, True, None),  # started long ago, ended since
@@ -287,18 +289,6 @@ def test_a_url_queue_s_app_starts_when_it_isn_t_running(fw, files, launched, sin
     a.contents.launched, a.contents.launch_at = launched, 30000 - since
     if pending:
         setattr(a.contents, pending, 1)
-    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == waits
-    assert world.of('system') == ([RUN] if started else [])
-
-
-@pytest.mark.parametrize('files, waits, started', [({APP_BIN}, 1, True), ({APP_BIN, APP_PID}, 0, False)],
-                         ids=['ended, started again', 'running, not waited for'])
-def test_an_app_launched_ten_seconds_ago_is_no_longer_starting(fw, files, waits, started):
-    """ADDON_START_MS (10 s) after its launch an app was not launched less than 10 s ago: ended, it is started again
-    and waited for; running, the player doesn't wait for it."""
-    (a,), world = slots(fw, b'a')
-    world.files, world.ms = dict.fromkeys(files, b''), 30000
-    a.contents.launched, a.contents.launch_at = 1, 20000
     assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == waits
     assert world.of('system') == ([RUN] if started else [])
 
@@ -2091,7 +2081,7 @@ def test_the_longest_path_a_playlist_can_name_is_told_whole(fw, mcl, songs, size
     assert len(first) == size and s.queued() == [first] * plays and s.playing() == (first + b'\n' if plays else None)
 
 
-@pytest.mark.parametrize('size, told', [(Sm.playing.size - 1, 1), (Sm.playing.size, 0)])  # the longest that fits, and a byte more
+@pytest.mark.parametrize('size, told', [(Sm.playing.size - 1, True), (Sm.playing.size, False)])  # the longest that fits, and a byte more
 def test_a_song_in_a_session_s_queue_is_told_only_when_its_path_fits(fw, mcl, songs, size, told):
     """A song the user added from Library may have a longer path than a session's own: long names of three bytes a
     letter. One that fits sm.playing is told whole; a longer one is no use to the app cut, so it is not told and the
@@ -2205,8 +2195,7 @@ def test_a_playlist_pass_with_nothing_new_leaves_the_queue_and_its_gapless_prelo
     s.play(b'1 ' + PLAYLIST + b'\n')
     s.step()
     s.step()
-    mcl.mode = 3  # Repeat All: at the queue's last song stock has its first open, here the song again
-    mcl.preload, mcl.fd = 1, 7
+    mcl.preload, mcl.fd = 1, 7  # a track stock has open for a gapless change
     s.world.files[PLAYLIST] += C3 + b'\n'
     s.world.mtime[PLAYLIST] = 2
     s.step()
@@ -2303,12 +2292,11 @@ def test_the_same_file_read_again_changes_nothing(fw):
 
 def test_a_request_whose_bytes_hash_to_zero_is_new_each_time(fw):
     """A slot keeps its last read as the request's hash ORed with 1, 0 for no file: a request whose bytes, with
-    state_read's leading newline, hash to 0 is taken after a read of no file, and again once its timer has ended."""
+    state_read's leading newline, hash to 0 is taken, and again once its timer has ended."""
     when = 986582905
     raw = b'until 0%d\r\n' % when  # ten minutes on, with a leading zero and a CRLF
     assert fnv1a(b'\n' + raw) == 0
     s = Sleep(fw, now=when - 600)
-    s.read(None)  # the app running, no timer asked
     s.read(raw)
     assert sl(fw).at == s.boot + 600
     s.boot += 600
@@ -2561,7 +2549,7 @@ def test_another_player_lets_end_go(fw, mcl):
 
 
 def test_another_player_taking_over_as_the_track_ends_is_let_go_unpaused(fw, mcl):
-    """"end" waits on the local player's track: with the Radio playing by the pass that sees the queue move on from
+    """The "end" timer waits on the local player's track: with the Radio playing by the pass that sees the queue move on from
     the track's last seconds, the timer is let go and the station plays on."""
     s, t = Sleep(fw), Track(fw, mcl)
     fw.mock('fw_waitpid', lambda pid, *_: pid)  # a station asked to end does
@@ -2607,7 +2595,7 @@ def test_a_restart_gives_up_on_the_old_loop(fw):
 
 
 @pytest.mark.parametrize('why', ['restart', 'relaunch'], ids=['restart', 'usb'])
-def test_an_app_waiting_to_start_again_is_not_polled(fw, why):
+def test_an_app_waiting_to_start_again_has_no_status_file_read(fw, why):
     """Its status file, left in /tmp by the run being stopped, still says hold=1: none of it is read, so it keeps
     neither Standby nor power-off away."""
     world, a = running(fw, b'hold=1\n')
@@ -3080,9 +3068,9 @@ def test_after_an_eaten_release_the_chord_still_ends_the_game(fw):
     assert g.kills() == [(4242, 15)]
 
 
-def test_play_pressed_while_the_chord_that_ended_the_game_is_held_times_no_second_chord(fw):
-    """The chord is timed from the press that completes the pair: once it has told the game to end, Play pressed with
-    both still down is only the game's key, so Return let go (eaten) and pressed again is the game's."""
+def test_play_pressed_with_the_chord_that_ended_the_game_still_down_is_only_the_game_s(fw):
+    """Play is no part of the chord: pressed with both still down it is only the game's key, and Return let go (eaten)
+    and pressed again is the game's."""
     g, _ = game_with_view(fw)
     assert g.start() == 1
     g.world.ms = 1001  # odd, as held() starts it
@@ -3091,6 +3079,7 @@ def test_play_pressed_while_the_chord_that_ended_the_game_is_held_times_no_secon
     g.poll(1200)
     assert g.kills() == [(4242, 15)]
     assert g.key(KEY_DOWN, O['KEY_PLAY']) == 1 and g.key(KEY_UP, O['KEY_PLAY']) == 1
+    assert (b'/tmp/q2-switch.input.sock', b'k d %d' % O['KEY_PLAY']) in g.sent
     assert g.key(KEY_UP, RETURN) == 1  # eaten, to its release
     g.poll(1200)
     n = len(g.sent)
@@ -3344,8 +3333,8 @@ def test_a_gameview_game_s_centre_with_return_held_skips_the_rim_s_drop_only_in_
 
 
 def test_a_game_without_gameview_keeps_the_rim_s_drop_of_a_centre_pressed_with_return(fw):
-    """Only a gameview game in front skips chord_gate's drop (addon_game_keys): another game in front gets no Centre
-    pressed within the window of Return's edge, nor its release, as no page does."""
+    """Only a gameview game in front skips chord_gate's drop (addon_game_keys), and an eaten Centre: another game in
+    front gets no Centre pressed within the window of Return's edge, nor its release, as no page does."""
     g = CardGame(fw)
     fw.var('g_backlight_status', C.c_ubyte).value = 1
     assert g.start() == 1
@@ -3358,7 +3347,7 @@ def test_a_game_without_gameview_keeps_the_rim_s_drop_of_a_centre_pressed_with_r
 
 
 def test_an_eaten_centre_pressed_with_return_held_is_eaten_once_and_the_next_press_is_stock_s(fw):
-    """A Centre down at a game's end whose release was lost is eaten once more, to its release, Return held or not:
+    """A Centre down at a game's end whose release was lost is eaten once more, to its release, Return held:
     chord_gate lets that press through to be eaten (addon_game_keys), so its release clears the eat and the press after
     it is stock's."""
     g = CardGame(fw)

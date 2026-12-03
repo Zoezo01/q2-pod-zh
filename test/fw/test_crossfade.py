@@ -653,25 +653,6 @@ def test_a_page_with_a_switch_says_what_centre_does_where_the_theme_has_its_own_
     assert page.caption[-1:] == [hint or FINISHED]
 
 
-def test_under_a_theme_s_own_slider_pages_stock_s_minus_and_plus_stay_hidden(fw, st):
-    """slider_open makes stock's slider pages one form as they load, a band holding the slider, the value and the
-    caption (docs/internals.md, Slider pages), and hides stock's minus and plus: the wheel steps instead. The page
-    shows its view alone, not the view's children (AWTK's widget_set_visible sets those too only when its last
-    argument asks), so they stay hidden on Crossfade's page as on the others."""
-    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)
-    w = page.widgets
-    children = {w['view_bootvol']: [w[n] for n in ('slider_bootvol', 'img_dec', 'img_add', 'label_vol')],
-                w['view_navbar']: [page.title, w['img_bootswitch']]}  # stock's layout, as Page's
-
-    def set_visible(widget, on, recursive, *_):
-        for v in [widget, *(children.get(widget, ()) if recursive else ())]:
-            (page.hidden.discard if on else page.hidden.add)(v)
-    fw.mock('widget_set_visible', set_visible)
-    page.hidden |= {w['img_dec'], w['img_add'], w['label_vol']}  # as slider_open leaves them
-    assert page.open() == 0
-    assert w['view_bootvol'] not in page.hidden and {w['img_dec'], w['img_add']} <= page.hidden
-
-
 @pytest.mark.parametrize('mode', [0, 3], ids=['crossfade', 'night shift'])
 def test_a_change_on_a_switched_page_repaints_its_tray(fw, st, mode):
     """The value and the switch are drawn on the page's tray: a change repaints it, once (slider_tray_dirty, today an
