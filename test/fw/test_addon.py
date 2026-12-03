@@ -2110,6 +2110,38 @@ def test_the_users_own_play_of_the_same_song_ends_a_playlist_session(fw, mcl, so
     assert s.queued() == [A] and sm(fw).state == S_DONE
 
 
+def test_the_user_s_play_ends_a_waiting_playlist_session_at_the_next_pass(fw, mcl, songs):
+    """Not only at the start its first song would ask for: the session ends on the user's play without waiting for
+    its first song, and stops looking for it."""
+    s = playlist(fw, mcl, songs, A)
+    looked, access = [], s.world.access
+    fw.mock('fw_access', lambda p, *a: looked.append(C.string_at(p)) or access(p, *a))
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()  # its first song not there yet: it waits, looking for it
+    assert A in looked
+    s.loaded.value += 1
+    s.poll()
+    del looked[:]
+    s.poll()
+    assert sm(fw).state == S_DONE and A not in looked
+
+
+def test_a_playlist_pass_with_nothing_new_leaves_the_queue_and_its_gapless_preload_alone(fw, mcl, songs):
+    """The app names its next song before it has it: nothing to add is no insert, so the track stock has open for
+    a gapless change stays open."""
+    s = playlist(fw, mcl, songs, A)
+    s.land(A)
+    s.play(b'1 ' + PLAYLIST + b'\n')
+    s.step()
+    s.step()
+    mcl.mode = 3  # Repeat All: at the queue's last song stock has its first open, here the song again
+    mcl.preload, mcl.fd = 1, 7
+    s.world.files[PLAYLIST] += C3 + b'\n'
+    s.world.mtime[PLAYLIST] = 2
+    s.step()
+    assert s.queued() == [A] and mcl.preload == 1
+
+
 def sl(fw):
     return fw.var('addon__sl', Sl)
 
@@ -8219,6 +8251,24 @@ def test_a_url_queue_waiting_leaves_a_queue_loaded_since(fw, how):
     else:
         fw.fn('addon__urls_start', C.c_int, C.c_void_p)(None)
     assert s.state == S_DONE and b'/tmp/q2-a.urls' not in world.names.values()
+
+
+def test_a_folder_asked_for_while_a_url_queue_s_start_is_pending_plays_the_folder(fw, mcl, songs):
+    """A new request ends the start asked of the UI loop for the one before: its timer is removed, and the new
+    session asks for its own."""
+    s = Stream(fw, mcl, songs)
+    first = SESSION + b'/01 - One [1].flac'
+    s.world.files[b'/tmp/q2-foo.urls'] = b'#Q2URLS/1\nhttps://x/a.flac\tA\n'
+    s.play(b'1 /tmp/q2-foo.urls\n')
+    s.poll()
+    assert list(s.timers) == [1]  # the URL queue's start, asked for and not run yet
+    s.land(first)
+    s.play(b'2 ' + SESSION + b'\n')  # the app asks for its folder instead
+    s.poll()
+    assert list(s.timers) == [2]  # that start taken back, the folder's own asked for
+    s.fire()
+    s.step()
+    assert s.queued() == [first] and s.playing() == first + b'\n'
 
 
 class Urls:
