@@ -7,6 +7,7 @@
   - Podcasts: while a file in the card's `Podcasts` folder plays, Next skips 30 seconds ahead and Previous 15 seconds back, as in a podcast app. They changed episode or started it again. Pick another episode from its list. Audiobooks and music are as before. After Tether, by nullsumme.
   - Update Library: **Scan music now** reads only the songs that are new or changed since the last scan, so a second update takes much less time. The first one after this update reads every song. **Full scan**, a new row on the **Update Library** page, does that at any time. After Q2 Neo, by jackngzx.
   - Library: **Update Library** reads each folder once. It read a folder again after every folder inside it, so a card with many folders took longer than it needed. Idea from jackngzx's Q2 Neo.
+  - Lists: the Q2 usually looks up a list's rows once each time it draws the list. It looked them up two to four times in most lists. Idea from jackngzx's Q2 Neo.
   - Home: a language picked in the first-start guide no longer turns the Shortcut row's name into **Rockbox**.
   - Minimal and Modern: on **Lock Screen**, **More** and **Update Library**, a touched row no longer shows square corners behind its rounded highlight, and the wheel's highlight fills the row again (#655). It began in 1.9.7.
   - Lock Screen: with **Show Time** off, Classic and Classic Modern lose the box and analog clock where the time was, and At a Glance's band over a picture keeps only the battery percent's line or goes (#655).
