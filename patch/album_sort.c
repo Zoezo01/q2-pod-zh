@@ -61,7 +61,8 @@ void album_sort(void *list, int n) {
     }
     if (album_order() != SORT_ALBUM) {
         art_twins(list); /* while a name's albums are still together */
-        coverflow_sort(list, album_order());
+        /* out of memory, not the order's: not kept (albums_made), so the next load tries again */
+        if (!coverflow_sort(list, album_order())) ++library_failed;
     }
     if (held) timer_add(held_due, (void *)0, 0);
 }

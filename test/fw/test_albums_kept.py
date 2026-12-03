@@ -578,10 +578,13 @@ def test_the_rated_albums_sort_card_stays_at_the_centre(covers):
 def test_albums_with_no_memory_for_an_order_keep_stock_s(lib):
     q, _ = lib
     first = load(q)
+    order(q, 1)
+    failed = q.fw.var('library_failed', C.c_uint).value
     faults.arm(q.fw, calloc_from=96 * len(first))  # ARTIST_KEY, a row: the names alone
-    q.fw.fn('coverflow_sort', None, C.c_void_p, C.c_int)(q.showlist, SORT_ARTIST)
+    q.fw.fn('album_sort', None, C.c_void_p, C.c_int)(q.showlist, len(first))
     faults.arm(q.fw)
     assert rows(q) == first and faults.failed(q.fw)
+    assert q.fw.var('library_failed', C.c_uint).value == failed + 1  # a load it touched is not kept
 
 
 def test_the_covers_with_no_memory_for_an_order_keep_stock_s_and_say_album(covers):

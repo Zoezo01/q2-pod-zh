@@ -308,6 +308,13 @@ def test_the_library_scan_takes_an_oversized_header_s_tags_from_here(fw):
     assert not fw.calls('stock_music_info_trampoline')
 
 
+@pytest.mark.parametrize('a, tag, flag', [(1, b'COMMENT=x', 1), (0, b'COMMENT=x', 0), (1, b'TITLE=x', 0)])
+def test_an_oversized_header_with_no_tags_is_the_scans_to_read_again(fw, a, tag, flag):
+    fixer(fw)
+    music_info(fw, opus(BIG, tag), a=a)
+    assert fw.var('library_scan__untagged', C.c_int).value == flag
+
+
 def test_the_library_scan_without_audio_properties_and_a_genre_past_its_room(fw):
     fixer(fw)
     genre = b'Progressive Death Metal'

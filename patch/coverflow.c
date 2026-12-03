@@ -1616,13 +1616,14 @@ static void *sorted(void) {
         years_of = out;
     return out;
 }
-/* Library -> Albums' list in place, as the covers' (album_sort.c). */
-void coverflow_sort(void *list, int sort) {
+/* Library -> Albums' list in place, as the covers' (album_sort.c); 0, as it was, out of memory. */
+int coverflow_sort(void *list, int sort) {
     void *out = ordered(list, sort, 0);
-    if (out == list) return;
+    if (out == list) return 0;
     deque_clear(list);
     deque_assign(list, out);
     deque_destroy(out);
+    return 1;
 }
 /* albums (split's rows) in place by year, as year_sql, or by name (Playback's Artist album order
  * A-Z), ranked over their names alone (of_names): the query's order, then the albums it missed,

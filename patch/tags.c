@@ -94,7 +94,10 @@ static int ogg_music_info(int a, char *info, const char *path) {
  * SCAN_VERSION. */
 int ringnav_music_info(int a, char *info, const char *path) {
     if (path) crash_note(path, "/tmp/q2-scan-file", "/tmp/q2-scan.log", 500, scan_counts);
-    if (path && ogg_music_info(a, info, path)) return 1;
+    if (path && ogg_music_info(a, info, path)) {
+        if (a && !TAGGED(info)) scan_untagged();
+        return 1;
+    }
     int r = stock_music_info_trampoline(a, info, path);
     if (path && !info[MUSIC_INFO_ALBUM_ARTIST])
         flac_album_artist(path, info + MUSIC_INFO_ALBUM_ARTIST);

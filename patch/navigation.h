@@ -729,8 +729,8 @@ int stock_usb_status_trampoline(void);
 int album_order(void), album_order_state(void);
 const unsigned char *album_orders(unsigned *n, int *now);
 void album_order_pick(int sort, void *r), album_sort(void *list, int n);
-extern void coverflow_sort(void *list, int sort); /* coverflow.c */
-void art_twins(void *list);                       /* navigation.c */
+extern int coverflow_sort(void *list, int sort); /* coverflow.c */
+void art_twins(void *list);                      /* navigation.c */
 
 /* library_lists.c */
 void album_view_toggle(void);
