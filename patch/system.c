@@ -352,8 +352,12 @@ void reboot_record(void *caller) {
  * Hooked, stock rewrites a copy beside the file, <path>.new, which takes the file's place by
  * rename once it is on the flash and holds every line the file did. Anything else leaves the file
  * as it was and fails the save. A file not there yet has nothing to lose and is stock's to
- * create. One save runs at a time: /tmp/tmp.cfg and the copy are one name each. Every save is
- * the UI thread's today, so the mutex is for the first one a worker makes.
+ * create. A value the file already reads as is not written again: stock saves the play mode at
+ * every boot, and ringnav_output the volume at each Bluetooth connect and disconnect. An empty one
+ * always is, as it reads like a missing key.
+ * One save runs at a time: /tmp/tmp.cfg and the copy are one name each. Every save is the UI
+ * thread's today, so the mutex is for the first one a worker makes.
+ *
  * ponytail: the check counts lines, it doesn't compare them: a copy cut inside its last line
  * passes, and so does one a line or two short when the save added a key or a section. Compare the
  * copy with the file line by line if one is ever seen. */
@@ -383,10 +387,13 @@ static int kept_lines(const char *path, int sync) {
 }
 int ringnav_config_write(const char *path, const char *section, const char *key,
                          const char *value) {
-    char fresh[300];
+    char fresh[300], held[256] = ""; /* toolsReadConfig's line: 255 bytes at most */
     int result = -1;
     pthread_mutex_lock(pw.config_mutex);
-    if (access(path, 0) || snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
+    if (*value) toolsReadConfig(path, section, key, held, "");
+    if (*value && !strcmp(held, value))
+        result = 0; /* what every reader reads already */
+    else if (access(path, 0) || snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
         result = stock_config_write_trampoline(path, section, key, value);
     else {
         int had = kept_lines(path, 0);
