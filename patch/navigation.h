@@ -349,6 +349,16 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+int ramp(widget_t *top, widget_t *surface, unsigned scope, int ctx, int dir, unsigned now,
+         int first, int more);
+extern const char *const font_faces[];
+#define WHEEL_RAMP_MS 100 /* scrub and the pixel fallback: one step for this long, then */
+#define WHEEL_MAX_STEP 8  /* one more per this much spin, up to this many */
+#define MARQUEE_MS 50
+#define MARQUEE_PX 2
+extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),
+    coverflow_slant_close(void);
+extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
 /* systembar_showface sets img_bt's image each second: a codec badge (BT_CODECS) while stock shows
  * the codec, else bar_bt or BT_GLYPH. A new badge shows CODEC_MS, then codec_fade fades it out and
  * BT_GLYPH in, and bar_sync keeps putting BT_GLYPH back over stock's badge before img_bt paints. */
@@ -439,7 +449,6 @@ void drop_input(void);
 int pointer_down(void);
 unsigned np_track(void);
 int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
-void scrub_end(void);
 void view_still(widget_t *w);
 int named_in(const char *names, const char *name);
 int bright_tone(unsigned tone);
@@ -898,5 +907,17 @@ void bar_place(widget_t *w, int y, int h);
 const char *bar_title_of(widget_t *win, widget_t **label);
 void bar_sync(widget_t *bar);
 void paint_battery(widget_t *w, canvas_t *canvas);
+
+/* now_playing.c */
+void scrub_end(void);
+void keep_lit_poll(void);
+void np_cancel(void);
+widget_t *vol_top(void);
+widget_t *vol_band(widget_t *wm);
+int np_key(widget_t *top, unsigned key);
+void np_art_poll(void);
+void np_update_poll(void);
+void bc_show(void);
+void bc_fit(widget_t *win);
 
 #endif

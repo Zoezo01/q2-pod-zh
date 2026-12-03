@@ -3018,7 +3018,7 @@ def test_the_update_owed_from_the_dark_follows_at_once_whichever_runs_it_first(f
             tick(st('np_win', C.c_void_p).value, 0)
         else:
             fw.mock('widget_set_text_utf8', lambda *_: 0)  # np_sync's album and place, none on this page
-            fw.fn('navigation__np_update_poll', None)()
+            fw.fn('np_update_poll', None)()
         assert fw.calls('scroll_view_scroll_to') and st('lyric_glide').value == 0
         tick(st('np_win', C.c_void_p).value, 0)
         assert st('lyric_glide').value == 1
