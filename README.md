@@ -106,12 +106,15 @@
 
 ## Controls
 
-| Control             | Action                                                                      |
-| ------------------- | --------------------------------------------------------------------------- |
-| **Wheel**           | Scroll. Spin faster to speed up. Adjust a slider when one is open.          |
-| **Centre**          | Open the selected item. Double-press to turn the screen off.                |
-| **Hold Play/Pause** | View the playing queue, or open track, playlist and shuffle/repeat options. |
-| **Hold Return**     | Jump to Now Playing; hold again to go back. Controls can make it go Home.   |
+| Control                        | Action                                                                                   |
+| ------------------------------ | ---------------------------------------------------------------------------------------- |
+| **Wheel**                      | Scroll. Spin faster to speed up. Adjust a slider when one is open.                       |
+| **Centre**                     | Open the selected item. Double-press to turn the screen off.                             |
+| **Hold Play/Pause**            | View the playing queue, or open track, playlist and shuffle/repeat options.              |
+| **Hold Return**                | Jump to Now Playing; hold again to go back. Controls can make it go Home.                |
+| **Hold the heart**             | On Now Playing: rate the song.                                                           |
+| **Pull the Library list down** | Search. In the Classic themes, select **Search**.                                        |
+| **Swipe down from the top**    | Quick Settings. Hold Play/Pause there to switch the wheel between brightness and volume. |
 
 The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
 
