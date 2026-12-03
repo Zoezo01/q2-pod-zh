@@ -22,7 +22,7 @@ SHELF_180 = {'cf.eye': 94, 'cf.tilt': 89, 'cf.x1': 116, 'cf.xs': 34, 'cf.z1': 77
 
 # coverflow.c, coverflow_thumb.c, coverflow_letters.c, coverflow_loader.c, coverflow_land.c and playlist_art.c as one unit, so the shim's
 # stubs are defined once
-CF_SOURCES = '#include "coverflow.c"\n#include "coverflow_home.c"\n#include "coverflow_art.c"\n#include "coverflow_thumb.c"\n#include "coverflow_letters.c"\n#include "coverflow_loader.c"\n#include "coverflow_land.c"\n#include "playlist_art.c"\n#include "coverflow_position.c"\n'
+CF_SOURCES = '#include "coverflow.c"\n#include "coverflow_home.c"\n#include "coverflow_art.c"\n#include "coverflow_albums.c"\n#include "coverflow_thumb.c"\n#include "coverflow_letters.c"\n#include "coverflow_loader.c"\n#include "coverflow_land.c"\n#include "playlist_art.c"\n#include "coverflow_position.c"\n'
 SHIM_H = r"""
 /* The shim's stock objects are records of its own behind void *: patch/stock_types.h's names are void here,
  * so every stub keeps the signature it was written with. tools/tidy.sh and the Q2's build hold the types. */
@@ -8811,7 +8811,7 @@ def main():
         return True
     # edge_drawn's held row at the smallest row_out tools/theme.py takes, each built-in theme's
     cf_style.append('-DCF_ROW_OUT_MIN={ ' + ', '.join(str(next(r for r in range(101) if accepts({**t, 'cf.row_out': r}))) for t in builtins()[:3]) + ' }')  # Classic Modern's shelf is Classic's
-    source = ((ROOT/'patch/offsets.inc').read_text() + (ROOT/'patch/coverflow.c').read_text()).replace('\\\n', '')
+    source = ((ROOT/'patch/offsets.inc').read_text() + (ROOT/'patch/coverflow_albums.c').read_text()).replace('\\\n', '')
     def macro(name):
         line = re.search(r'^#define ' + name + r' (.*)$', source, re.M)[1]
         return ''.join(ast.literal_eval(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', line))

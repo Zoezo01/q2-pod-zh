@@ -554,13 +554,13 @@ def test_the_rated_covers_order_leaves_the_library_s_years(covers):
     q, c = covers
     pick(q, SORT_YEAR, named(q, c, 'Eps')[1])
     q.run_timers()
-    years = q.fw.var('coverflow__years', C.c_void_p)
+    years = q.fw.var('coverflow_albums__years', C.c_void_p)
     n = len(q.deques[c.albums])
     assert years.value and c.sort == SORT_YEAR
     kept = (C.c_ushort * n).from_address(years.value)
     kept[:] = list(range(1, n + 1))
     c.scoped = 2  # RATED_ALBUMS
-    out = q.fw.fn('coverflow__sorted', C.c_void_p)()
+    out = q.fw.fn('sorted', C.c_void_p)()
     c.scoped = 0
     assert out != c.stock and (C.c_ushort * n).from_address(years.value)[:] == list(range(1, n + 1))
     group = q.fw.fn('coverflow_group', C.c_uint, C.c_int)  # what the wheel's year letters go by

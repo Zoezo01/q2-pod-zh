@@ -59,6 +59,7 @@ typedef struct {
     void *also;
     int appearing;
 } cf_page_t;
+enum { PREPARING, COVERS, TRACKS };
 extern cf_page_t cf;
 
 /* On the card, beside stock's own cover cache (/mnt/mmc/.sldp); playlist_art.c's files too. */
@@ -205,7 +206,6 @@ int flip_alloc(void);
 int flip_capture(void);
 unsigned album_key(void *r);
 unsigned tags_key(const char *artist, const char *album);
-unsigned album_ident(const char *album, const char *album_artist, const char *path);
 int cf_decode(const char *url, unsigned *out, int unload, unsigned bar);
 void cf_transpose(unsigned *t, int n);
 /* the texture pool (fx_window): the shelf's slots, then the placeholder */
@@ -228,13 +228,8 @@ int cf_floor(float x);
 int cf_round(float x);
 float cf_smooth(float x);
 int coverflow_bounded(widget_t *w);
-int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter);
-int coverflow_letter_first(int i, unsigned *letter);
-unsigned coverflow_group(int i);
-int coverflow_letter_next(widget_t *w, int from, int dir, int n, unsigned *letter);
 int covers_live(void);
 float ff_decay(float s);
-int lettered(widget_t *w);
 int stride_of(widget_t *s);
 void titles(unsigned c);
 void *opaque_frame(int w, int h, int format);
@@ -259,10 +254,30 @@ unsigned *art_keys(unsigned *n);
 unsigned char *folders_shared(void *albums, unsigned count);
 void build_art(const job_t *j);
 
+/* coverflow_albums.c */
+unsigned album_ident(const char *album, const char *album_artist, const char *path);
+int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter);
+int coverflow_letter_first(int i, unsigned *letter);
+unsigned coverflow_group(int i);
+int coverflow_letter_next(widget_t *w, int from, int dir, int n, unsigned *letter);
+int lettered(widget_t *w);
+const char *cover_artist(void *r);
+void drop_albums(void);
+void *staged(int (*query)(void *), void *arg, int *count);
+const char *track_name(char *buf, unsigned size, void *t);
+int albums(void *album);
+const char *album_name(void *r);
+void *album_copies(void *list);
+void *music_albums(void *list, int artist);
+void *split(void *stock, int artist);
+void *sorted(void);
+void *appearances(void *guests, void *own);
+
 extern int stock_home_trampoline(widget_t *win, void *ctx),
     stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
     stock_file_created_trampoline(const char *),
     stock_album_cover_trampoline(const char *, const char *, int, int);
+extern int rate_kept(int album, unsigned key); /* ratings.c: an album's kept hearts */
 
 /* coverflow_letters.c */
 float coverflow_enter_v(void);

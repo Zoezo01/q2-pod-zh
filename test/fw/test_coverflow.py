@@ -71,10 +71,10 @@ def api(fw):
            'coverflow__round_stride': (i, i, i), 'coverflow__floor_div': (i, i, i), 'covers_live': (i,),
            'coverflow_hit': (i, i, i, i), 'coverflow_render': (None, ptr, i, i, ptr), 'pose': (None, i, ptr),
            'project': (i, ptr, i), 'unproject': (i, ptr, i, ptr, ptr), 'coverflow__slot': (i, i, i, i),
-           'coverflow__lower': (u, ptr, u, ptr, ptr), 'coverflow__album_in': (i, ptr, u, ptr), 'coverflow__album_index': (i, ptr),
-           'coverflow__name_cmp': (i, ptr, ptr), 'coverflow__tie': (i, i, ptr, ptr), 'coverflow__by_key': (i, ptr, ptr),
+           'coverflow_albums__lower': (u, ptr, u, ptr, ptr), 'coverflow_albums__album_in': (i, ptr, u, ptr), 'coverflow_albums__album_index': (i, ptr),
+           'coverflow_albums__name_cmp': (i, ptr, ptr), 'coverflow_albums__tie': (i, i, ptr, ptr), 'coverflow_albums__by_key': (i, ptr, ptr),
            'album_cmp': (i, ptr, ptr), 'album_id': (u, ptr), 'album_dir': (u, C.c_char_p, i),
-           'folder_cmp': (i, ptr, ptr), 'coverflow__cover_artist': (C.c_char_p, ptr), 'coverflow__initial': (u, i),
+           'folder_cmp': (i, ptr, ptr), 'cover_artist': (C.c_char_p, ptr), 'coverflow_albums__initial': (u, i),
            'coverflow_jump': (i, ptr, i, i, ptr), 'coverflow__bound': (i, i, i, i),
            'coverflow__release': (None, i), 'coverflow__touch': (i, ptr, ptr), 'stride_of': (i, ptr),
            'coverflow__stamp': (u, ptr), 'coverflow__lift': (None, i, u), 'coverflow__sort_saved': (i,),
@@ -1182,10 +1182,10 @@ def test_a_tie_goes_by_the_list_s_order(fw):
 def test_by_name_and_by_album_sort_with_ties_in_order(fw):
     g = api(fw)
     recs = [Rec('b', '/1/x'), Rec('A', '/2/x'), Rec('a', '/1/x'), Rec('B', '/1/x')]
-    for cmp, want in ((fw.lib.coverflow__name_cmp, [1, 2, 0, 3]), (fw.lib.album_cmp, [2, 1, 0, 3])):
+    for cmp, want in ((fw.lib.coverflow_albums__name_cmp, [1, 2, 0, 3]), (fw.lib.album_cmp, [2, 1, 0, 3])):
         v = rows(*recs)
         set_row_key(fw, cmp)
-        libc.qsort(v, 4, C.sizeof(Row), C.cast(fw.lib.coverflow__by_key, C.c_void_p))
+        libc.qsort(v, 4, C.sizeof(Row), C.cast(fw.lib.coverflow_albums__by_key, C.c_void_p))
         assert [row.j for row in v] == want
 
 
@@ -1206,13 +1206,13 @@ def test_lower_is_the_first_not_before(fw, values):
 
 def set_row_key(fw, cmp):
     """album_rows' comparator: coverflow.c's row_key, which by_key sorts the rows by."""
-    fw.var('coverflow__row_key', C.c_void_p).value = C.cast(cmp, C.c_void_p).value
+    fw.var('coverflow_albums__row_key', C.c_void_p).value = C.cast(cmp, C.c_void_p).value
 
 
 def sorted_rows(fw, recs):
     v = rows(*recs)
     set_row_key(fw, fw.lib.album_cmp)
-    libc.qsort(v, len(recs), C.sizeof(Row), C.cast(fw.lib.coverflow__by_key, C.c_void_p))
+    libc.qsort(v, len(recs), C.sizeof(Row), C.cast(fw.lib.coverflow_albums__by_key, C.c_void_p))
     return v
 
 
@@ -1238,8 +1238,8 @@ def test_album_index_reads_the_stock_rows(fw):
     g = api(fw)
     recs = [Rec('Zoo', '/z/1'), Rec('Abbey', '/a/1')]
     v = sorted_rows(fw, recs)
-    fw.var('coverflow__stock_rows', C.c_void_p).value = C.addressof(v)
-    fw.var('coverflow__stock_n', C.c_uint).value = 2
+    fw.var('coverflow_albums__stock_rows', C.c_void_p).value = C.addressof(v)
+    fw.var('coverflow_albums__stock_n', C.c_uint).value = 2
     assert g.album_index(recs[0].p) == 0 and g.album_index(recs[1].p) == 1 and g.album_index(Rec('No', '/z/1').p) == -1
 
 
@@ -1297,7 +1297,7 @@ def test_initial_any_bytes_stay_in_bounds(fw):
 
 
 def test_the_misc_table_is_sorted_and_is_numbers_punctuation_and_separators():
-    source = (ROOT/'patch/coverflow.c').read_text()
+    source = (ROOT/'patch/coverflow_albums.c').read_text()
     body = source[source.index('initial_misc[][2] = {'):source.index('/* Initial of the active')]
     table = [(int(a, 16), int(b, 16)) for a, b in re.findall(r'\{ (0x[0-9a-f]+), (0x[0-9a-f]+) \}', body)]
     assert all(a <= b for a, b in table) and all(x[1] < y[0] for x, y in zip(table, table[1:]))
@@ -2537,8 +2537,8 @@ def test_hide_duplicate_albums_keeps_the_first_card_of_a_name_and_artist(fw, on)
         made.append(Rec(cols[1], cols[3], artist=cols[2], id=int(cols[0] or 0)))
         q[staging.value].append(made[-1].p)
     fw.mock('album_row', album_row)
-    music = fw.fn('coverflow__music_albums', C.c_void_p, C.c_void_p, C.c_int)(listed, 0)
-    out = fw.fn('coverflow__album_copies', C.c_void_p, C.c_void_p)(music)
+    music = fw.fn('music_albums', C.c_void_p, C.c_void_p, C.c_int)(listed, 0)
+    out = fw.fn('album_copies', C.c_void_p, C.c_void_p)(music)
     paths = [field(p, 0x0c) for p in q[out]]
     assert paths == (['/m/A/1.flac', '/m/C/1.flac', '/m/H/1.flac'] if on else [x[3] for x in albums])
     assert len(q.lists) == 1  # the list, the query's rows and the copy before the duplicates went

@@ -3429,7 +3429,7 @@ def artist_open(fw, st, stand_in, records, name, tab, library, refuse=False, ind
     page = [(field(r, 'album'), keys[i], ids[i]) for i, r in enumerate(lib.d[lib.show])]
     pending = list(lib.d[st('art_cf_list', C.c_void_p).value])
     run(timers[0])  # Cover Flow's albums: their query (no page opens here)
-    flow = fw.fn('coverflow__music_albums', C.c_void_p, C.c_void_p, C.c_int)(lib.d.new(pending), 1)
+    flow = fw.fn('music_albums', C.c_void_p, C.c_void_p, C.c_int)(lib.d.new(pending), 1)
     as_shown = lambda r: (field(r, 'album'), field(r, 'album_artist'), field(r, 'path'), C.c_int.from_address(r).value)  # noqa: E731
     return page, [as_shown(r) for r in lib.d[flow]], db
 
@@ -3570,7 +3570,7 @@ def test_an_artists_covers_read_the_songs_that_credit_it_with_its_own(fw, record
     assert ids(lib, mine) == own and ids(lib, theirs) == guests
     assert sql.count(" or (songer like '%Queen%' and ' '||lower(songer)||' ' glob '*[^a-z0-9]queen[^a-z0-9]*')") == 1
     covers = lib.d.new(records.song(id_=i, album=a, album_artist=aa, path=p, kind=4) for a, aa, p, i in QUEEN_FLOW)
-    appearances = fw.fn('coverflow__appearances', C.c_void_p, C.c_void_p, C.c_void_p)
+    appearances = fw.fn('appearances', C.c_void_p, C.c_void_p, C.c_void_p)
     assert sorted(field(r, 'album') for r in lib.d[appearances(theirs, covers)]) == also
     on_own = lib.d.new(r for r in lib.d[theirs] if C.c_int.from_address(r + O['REC_ID']).value == 43)
     assert not appearances(on_own, covers) and not appearances(lib.d.new(), covers)  # its own album alone, none
@@ -3628,7 +3628,7 @@ def test_an_artists_term_quotes_its_name_as_written(fw, records, name, like, glo
     (b'Queensryche', b'Queen', 0), (b'Avalanche', b'Ava', 0), (b'The Queen Is Dead', b'Queen', 0),
     (b'A feather B', b'A', 0), (b'Simon and Garfunkel', b'Simon', 0), (None, b'Queen', 0)))
 def test_a_tag_credits_a_name_it_holds_whole_or_joins_to_others(fw, tag, name, credited):
-    assert fw.fn('coverflow__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
+    assert fw.fn('coverflow_albums__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
 
 
 def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records):
