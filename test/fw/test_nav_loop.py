@@ -2505,7 +2505,7 @@ def test_centre_goes_back_from_a_setting_once_no_second_press_comes(fw, keys, st
     slider_window(ui)
     assert keys(KEY_CENTER) == STOP and not fw.calls('navigator_back')
     C.c_ubyte.from_address(O['KEY_LOCKOUT']).value = 8  # stock's lockout after the centre key
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
     assert len(fw.calls('navigator_back')) == 1 and C.c_ubyte.from_address(O['KEY_LOCKOUT']).value == 0
 
 
@@ -2515,7 +2515,7 @@ def test_a_double_centre_on_a_setting_turns_the_screen_off(fw, keys):
     keys(KEY_CENTER)
     keys(KEY_CENTER, 100)
     assert [C.c_int.from_address(c[1][1] + EVENT_KEY).value for c in fw.calls('on_wm_keyup_fun')] == [KEY_CENTER]
-    assert not ui.due('navigation__edit_single') and not fw.calls('navigator_back')
+    assert not ui.due('setting_edit__edit_single') and not fw.calls('navigator_back')
 
 
 def test_a_centre_after_an_overdue_one_runs_it_and_waits_again(fw, keys):
@@ -2523,7 +2523,7 @@ def test_a_centre_after_an_overdue_one_runs_it_and_waits_again(fw, keys):
     slider_window(ui)
     keys(KEY_CENTER)
     keys(KEY_CENTER, 400)  # the first's timer never ran
-    assert len(fw.calls('navigator_back')) == 1 and len(ui.due('navigation__edit_single')) == 1
+    assert len(fw.calls('navigator_back')) == 1 and len(ui.due('setting_edit__edit_single')) == 1
 
 
 def test_a_pending_centre_does_nothing_while_the_page_slides(fw, keys):
@@ -2531,7 +2531,7 @@ def test_a_pending_centre_does_nothing_while_the_page_slides(fw, keys):
     slider_window(ui)
     keys(KEY_CENTER)
     ui.animating = 1
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
     assert not fw.calls('navigator_back')
 
 
@@ -2598,7 +2598,7 @@ def index(top, name):
 def centre(ui, keys):
     """A single Centre, its double-press window gone."""
     keys(KEY_CENTER, 300)
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
 
 
 def test_the_wheel_turns_the_edited_field_within_its_options(fw, keys):
@@ -2654,7 +2654,7 @@ def test_a_side_button_drops_a_pending_centre(fw, keys):
     keys(KEY_FWD_BTN, 10)
     assert field(top) == 1
     keys.clock.now += O['DOUBLE_CLICK_MS']
-    for timer in ui.due('navigation__edit_single'):
+    for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
     assert field(top) == 1
 
@@ -2665,7 +2665,7 @@ def test_a_swipe_between_pages_moves_to_that_pages_first_field(fw, keys, at, pag
     top = time_window(ui)
     top.ints[b'_edit_field'] = at
     top.find(b'slide_view').ints[b'value'] = page
-    assert fw.fn('navigation__field_at', C.c_int, C.c_void_p)(top.p) == want
+    assert fw.fn('field_at', C.c_int, C.c_void_p)(top.p) == want
 
 
 def test_the_sleep_timers_two_fields(fw, keys):
@@ -2691,7 +2691,7 @@ def test_a_side_button_onto_the_sleep_timers_ok_drops_a_pending_centre(fw, keys)
     keys(KEY_FWD_BTN, 10)
     assert field(top) == 2  # OK is next
     keys.clock.now += O['DOUBLE_CLICK_MS']
-    for timer in ui.due('navigation__edit_single'):
+    for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
     assert field(top) == 2 and ui.clicks == []  # the Centre from before the key doesn't press it
     centre(ui, keys)

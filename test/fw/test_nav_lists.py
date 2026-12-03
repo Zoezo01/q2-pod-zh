@@ -2449,7 +2449,7 @@ def home_rows(fw, ui, n=3):
     listing = ui.widget('scroll_view', win, (0, 0, 188, VIEW_H))
     rows = [ui.widget('list_item', listing, (0, ROW_H * i, 188, ROW_H)) for i in range(n)]
     labels = [ui.widget('hscroll_label', r, (20, 0, 150, ROW_H), text=f'row {i}') for i, r in enumerate(rows)]
-    fw.var('coverflow__home', Home).list = listing.at  # coverflow.c's Home list
+    fw.var('coverflow_home__home', Home).list = listing.at  # coverflow.c's Home list
     ui.top = win
     return rows, labels
 

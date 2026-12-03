@@ -202,8 +202,6 @@ void *queue_now(unsigned *pos, unsigned *n);
 int queue_loaded(void);
 int flip_alloc(void);
 int flip_capture(void);
-void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
-                  unsigned paper);
 unsigned album_key(void *r);
 unsigned tags_key(const char *artist, const char *album);
 unsigned album_ident(const char *album, const char *album_artist, const char *path);
@@ -244,6 +242,21 @@ float ff_decay(float s);
 int lettered(widget_t *w);
 int stride_of(widget_t *s);
 void titles(unsigned c);
+void *opaque_frame(int w, int h, int format);
+const char *now_tag(void *r, int field);
+int push_x(widget_t *w, int dx, const motion_t *m);
+extern int stock_dups;
+int coverflow_open(void *ctx, event_t *event);
+
+/* coverflow_home.c */
+void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
+                  unsigned paper);
+void home_show(widget_t *w, int on);
+
+extern int stock_home_trampoline(widget_t *win, void *ctx),
+    stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
+    stock_file_created_trampoline(const char *),
+    stock_album_cover_trampoline(const char *, const char *, int, int);
 
 /* coverflow_letters.c */
 float coverflow_enter_v(void);

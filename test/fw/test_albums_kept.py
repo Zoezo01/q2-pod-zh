@@ -457,7 +457,7 @@ def test_a_load_with_no_albums_forgets_the_album_held(lib):
 def covers(lib):
     q, _ = lib
     q.fw.fn('cf_restyle', None)()
-    q.fw.fn('coverflow__coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     c = q.fw.var('cf', Cf)
     assert c.page and len(q.deques[c.albums]) > 4
     return q, c
@@ -544,7 +544,7 @@ def test_a_page_closed_before_the_pick_s_load_takes_the_order_at_its_next_open(c
     c_page(page, None)
     assert not c.held_id and not c.timer
     q.run_timers()
-    q.fw.fn('coverflow__coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     names = [text_of(r, 'artist').lower() for r in q.deques[c.albums] if int_of(r, 'id') != -1]
     assert c.sort == SORT_ARTIST and names == sorted(names)
     assert centre(q, c) == ('Live', 'Zeta')

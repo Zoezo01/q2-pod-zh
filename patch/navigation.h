@@ -349,6 +349,12 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+int switch_click(void *ctx, event_t *event);
+int drill(widget_t *w);
+int into_mark(widget_t *w);
+int tile_in(widget_t *b, widget_t *row);
+extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
+    resume_min(void);
 void pod_settings(void);
 extern const char *const ink_state[];
 extern const unsigned standby_hours[4];
@@ -399,7 +405,6 @@ void bar_rect(canvas_t *canvas, unsigned color, int x, int y, int w, int h);
 void dark_bar_rows(canvas_t *canvas, int y, int h);
 void inset_top(canvas_t *canvas, const rect_t *r, int R, unsigned a);
 void lit_rows(canvas_t *canvas, const rect_t *c, int ends);
-const char *number_face(widget_t *label, int *px);
 int painting_in(widget_t *row);
 void paint_round_rows(canvas_t *canvas, const rect_t *r, const stops_t *s, int R);
 void round_fill(canvas_t *canvas, const rect_t *r, unsigned rgb, int R);
@@ -407,8 +412,6 @@ int round_inset(int R, int i, int h);
 void round_ring(canvas_t *canvas, const rect_t *r, int R, unsigned c);
 void round_row(canvas_t *canvas, const rect_t *r, int R, int i, unsigned c);
 void row_below(canvas_t *canvas, const rect_t *r, int R, unsigned c);
-int slider_part(widget_t *s, int w);
-void slider_switch(widget_t *w, canvas_t *canvas, widget_t *sw);
 const char *style_key(char *key, const char *state, const char *name);
 unsigned wide_len(const unsigned *s);
 widget_t *window_of(widget_t *w);
@@ -421,17 +424,13 @@ int load_rows(menu_t *m, widget_t *w);
 void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
 unsigned *rec_index(void *songs, unsigned *mask);
 void reveal(menu_t *m, int id, int immediate);
-void row_meta(widget_t *w);
 void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
 int all_songs(void *music);
 void text_inks(widget_t *w);
-unsigned listen_key(void *r) __attribute__((pure));
-int plays_load(unsigned *fails);
 int songs_unsorted(void *music);
 void drop_input(void);
 int pointer_down(void);
-char *scrobble_tag(char *o, char *end, const char *s);
 unsigned np_track(void);
 int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
 void scrub_end(void);
@@ -444,12 +443,8 @@ int bright_tone(unsigned tone);
 unsigned sel_text(const scheme_t *S);
 int ringnav_dispatch(widget_t *target, event_t *event);
 int compact_now_playing(void);
-int fields(widget_t *top);
-widget_t *field_widget(widget_t *top, int f);
-void field_set(widget_t *top, int f);
 /* A swipe between the date and time pages moves the field to that page's first. */
 static inline int field_on_page(int f, int time) { return time != (f >= 3) ? (time ? 3 : 0) : f; }
-int slider_gone(void *win, event_t *event);
 const char *bar_title_of(widget_t *win, widget_t **label);
 /* Audited top windows (contexts.inc): each its content-identity class and its flags. */
 enum { CTX_DYNAMIC, CTX_FIXED, CTX_FOLDER, CTX_LOCAL };
@@ -847,5 +842,31 @@ void repair_playlist(widget_t *page, int cd_num);
 /* bt_handover.c: best-effort silence before a takeover's existing gain increase and exit. */
 int bt_handover_route(void);
 void bt_handover_quiet(int routed);
+
+/* resume.c */
+unsigned listen_key(void *r) __attribute__((pure));
+int plays_load(unsigned *fails);
+char *scrobble_tag(char *o, char *end, const char *s);
+int spot_at(unsigned key);
+void resume_poll(void);
+
+/* row_layout.c */
+void row_meta(widget_t *w);
+int two_lines(widget_t *row);
+void settings_layout(widget_t *w);
+
+/* setting_edit.c */
+const char *number_face(widget_t *label, int *px);
+int slider_part(widget_t *s, int w);
+void slider_switch(widget_t *w, canvas_t *canvas, widget_t *sw);
+int fields(widget_t *top);
+widget_t *field_widget(widget_t *top, int f);
+void field_set(widget_t *top, int f);
+int slider_gone(void *win, event_t *event);
+int slider_page(widget_t *top);
+void slider_open(widget_t *win);
+int field_at(widget_t *top);
+int field_key(widget_t *top, unsigned key);
+int edit_key(widget_t *top, unsigned key);
 
 #endif

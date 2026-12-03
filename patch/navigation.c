@@ -25,7 +25,6 @@
  * - Accent colours and theme images
  * - Display, themes and System
  * - Touch and click dispatch
- * - Row layouts
  * - Boot resume and the Return hold
  * - Play hold, record hashes and class queries
  * - Album art keys and artist pages
@@ -34,7 +33,6 @@
  * - Play counts, Chapters and Streaming
  * - Folders, USB mode and About
  * - Long keys, stale touch and shuffle
- * - Resume, play counts and scrobbling
  * - Volume, Bluetooth and the UI loop
  * - Input gates and key tone
  * - Setting editors
@@ -43,7 +41,6 @@
 #include "navigation.h"
 #include "playlist_art.h"
 extern int stock_sorted_query_trampoline(const char *, const char *, void *, int);
-extern int stock_seek_time_trampoline(int);
 extern int stock_dbquery_trampoline(const char *, const char *, void *, int),
     stock_content_query_trampoline(const char *, const char *, void *, void *, int);
 
@@ -200,15 +197,12 @@ extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(w
     mono_row(widget_t *label), swap_row(widget_t *label), night_row(widget_t *label),
     xfade_gapless_row(widget_t *view);
 extern int mono_click(void *ctx, event_t *event), swap_click(void *ctx, event_t *event);
-extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
-    resume_min(void);
 extern int eq_key(widget_t *top, unsigned key); /* peq_ui.c */
 extern const char *radio_hold(widget_t *top);
 extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
 extern int visualizer_live(void);
 extern unsigned char now_cover(void *r, const char **file);
 extern unsigned now_cover_written(const char *file);
-extern int scrobble_append(const char *line, unsigned n);
 extern int staged_into(void *into, int (*query)(void *), void *arg);
 /* Scope music detail loads too: spoken tracks can share all their tags with music. */
 void *staged_music(int (*query)(void *), void *arg, int *count) {
@@ -1718,7 +1712,7 @@ widget_t *more_image(widget_t *w) {
 
 /* A widget in a DRILL window (contexts.inc). Its own window decides, not the top one, so a window
  * painted during a transition keeps its own rows. */
-static int drill(widget_t *w) {
+int drill(widget_t *w) {
     /* stock's More hit test owns the trailing area, but for a selected-only chevron, left of it */
     if (!theme()->chevron_sel && more_image(w)) return 0;
     if (!tk_strcmp(widget_get_prop_str(w, "name", ""), PL_ACTION)) return 0;
@@ -1728,7 +1722,7 @@ static int drill(widget_t *w) {
 }
 
 /* row_into's image, hidden, w's last child (geometry only: no string on the paint path). */
-static int into_mark(widget_t *w) {
+int into_mark(widget_t *w) {
     unsigned n = widget_count_children(w);
     widget_t *c = n ? widget_get_child(w, n - 1) : (void *)0;
     return c && !widget_get_visible(c) && I(c, W_X) == 302 && I(c, W_W) == 50;
@@ -2683,7 +2677,6 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
  * page_list's rows are the view's own children, each page_detail high and named so, and every stock
  * scroll view comes here too: no walk, the screenful from the top's index, a name read only at that
  * height. Minimal stops at its empty sep. */
-static int two_lines(widget_t *row);
 static void paint_separators(widget_t *w, canvas_t *canvas) {
     rect_t old;
     int clip[4];
@@ -3053,7 +3046,7 @@ static int switch_due(const void *info) {
     if (label) switch_text(win, label);
     return 0;
 }
-static int switch_click(void *ctx, event_t *event) {
+int switch_click(void *ctx, event_t *event) {
     timer_add(switch_due, (void *)0, 0);
     return 0;
 }
@@ -3827,7 +3820,6 @@ int bar_repaint(const void *info) {
  * to its ink so every gap is STATUS_GAP, and the icon wherever the group's ink would reach more
  * than BATT_ROOM (a wide badge while it shows). widget_set_visible does nothing for an unchanged
  * state and relayouts the view for a new one. */
-static int slider_page(widget_t *top);
 /* The bar's title's place, where the lock screen's date sits on the bar: its text's first column
  * (an hscroll_label keeps 2 px each side of its box) and its row, set for bar_px. */
 int bar_title_x(void) { return st.bar_title ? I(st.bar_title, W_X) + 2 : 0; }
@@ -4855,36 +4847,6 @@ const char *style_key(char *key, const char *state, const char *name) {
  * Sliders and UI load
  **************************************************************************************************/
 
-/* The slider's value as a part of w px. */
-int slider_part(widget_t *s, int w) {
-    int min = widget_get_prop_int(s, "min", 0), max = widget_get_prop_int(s, "max", 100);
-    return max > min ? w * (widget_get_prop_int(s, "value", 0) - min) / (max - min) : 0;
-}
-int slider_gone(void *win, event_t *event) {
-    if (win == st.slider_win) st.slider_win = st.slider_w = st.slider_sw = (void *)0;
-    return 0;
-}
-/* Crossfade's switch is hidden, so its image change repaints nothing: the tray, for crossfade.c. */
-void slider_tray_dirty(widget_t *page) {
-    rect_t tray = { 125, 28, 125, 44 };
-    if (page && page == st.slider_win) widget_invalidate_force(page, &tray);
-}
-/* Max Volume's triangle moves past the slider's rect, inside the band. */
-static int slider_moved(void *win, event_t *event) {
-    rect_t band = { 28, 129, 322, 46 };
-    widget_invalidate_force(win, &band);
-    return 0;
-}
-/* The switch's parent is hidden, so it can't be hit: this does it, for stock's or crossfade.c's
- * handler. */
-static int slider_switch_hit(void *win, event_t *event) {
-    widget_t *sw = widget_lookup(win, "img_bootswitch", 1);
-    char click[0x30];
-    if (!sw || !widget_get_visible(sw)) return 0;
-    stock_dispatch_trampoline(sw, pointer_event_init(click, EVT_CLICK, sw, 0, 0));
-    widget_invalidate_force(win, (void *)0); /* stock may have hidden the band's view */
-    return 0;
-}
 /* A label's final ink, 0xAARRGGBB in its first n states, stored as what Light Mode's style hook
  * turns into it, so stored for this half. text_inks writes it again when the half changes. */
 const char *const ink_state[] = { "normal",
@@ -4915,141 +4877,6 @@ void text_inks(widget_t *w) {
     int n = widget_get_prop_int(w, "_final_n", 0);
     if (n) text_ink(w, (unsigned)widget_get_prop_int(w, "_final", 0), n);
     for (int i = widget_count_children(w) - 1; i >= 0; --i) text_inks(widget_get_child(w, i));
-}
-/* A page's label: box, face and white, in either half (Light Mode's style hook flips it back). */
-void slider_label(widget_t *w, int x, int y, int ww, int h, int px, const char *face) {
-    widget_move_resize(w, x, y, ww, h);
-    widget_set_prop_str(w, "style:normal:font_name", face);
-    widget_set_prop_int(w, "style:normal:font_size", px);
-    widget_set_prop_str(w, "style:normal:text_align_h", "center");
-    text_ink(w, 0xffffffffu, INK_LABEL);
-}
-/* The value's label, on the pages that show one, in the face its text has. Shared with crossfade.c.
- */
-const char *number_face(widget_t *label, int *px) {
-    *px = 32;
-    const char *face = theme_face(widget_get_text(label), -1, px);
-    return face ? face : "default";
-}
-void slider_number(widget_t *label) {
-    if (!own_pages()) return;
-    int px;
-    widget_set_visible(label, 1, 0);
-    st.number_face = number_face(label, &px);
-    if (flat_pages())
-        page_label(label, 0, 85, 375, 34, px, st.number_face, 0xffffff);
-    else
-        slider_label(label, 0, 85, 375, 34, px, st.number_face);
-}
-/* Stock's window as it loads, before its init. Every look-up it makes by name still finds its
- * widget: edit_key clicks img_dec and img_add, hidden here. */
-/* The caption's text, which Classic's painter draws (slider_hint): a copy of our own, so stock
- * setting the widget's text can't move it. */
-static void slider_caption(widget_t *c, const char *s) {
-    static unsigned text[112] __attribute__((section(".scratch")));
-    wide_text(text, sizeof text / sizeof *text, s);
-    st.slider_hint = (const __WCHAR_TYPE__ *)text;
-    widget_set_text(c, text);
-}
-/* Crossfade's and Night Shift's Centre stays on the page (crossfade.c): what it does there. */
-void slider_centre_hint(widget_t *page, int night) {
-    widget_t *c = page && page == st.slider_win ? widget_lookup(page, "caption", 1) : (void *)0;
-    if (!c) return;
-    slider_caption(c, night ? tr("Press Centre to Change Mode")
-                            : tr("Press Centre to Turn On or Off"));
-}
-static void slider_open(widget_t *win) {
-    static const char *const sliders[] = { "slider_backlight", "slider_maxvol", "slider_balance",
-                                           "slider_bootvol" }, /* [SLIDER_*] */
-        *const hide[] = { "img_dec",     "img_add",      "img_left",        "img_right",
-                          "img_volleft", "img_volright", "label_backlight", "label_vol" },
-                             *const states[] = { "normal", "pressed", "over", "disable",
-                                                 "focused" };
-    char key[32];
-    widget_t *s = (void *)0, *c;
-    unsigned kind = 0;
-    for (; !s && kind < sizeof sliders / sizeof *sliders; ++kind)
-        s = widget_lookup(win, sliders[kind], 1);
-    if (!s) return;
-    slider_knobless(s); /* in every theme: the page's slider is a plain one */
-    if (!own_pages()) return;
-    --kind;
-    /* the flat look's: its bar wider and taller, the number with L and R over the bar's ends */
-    int flat = flat_pages();
-    for (unsigned i = 0; i < sizeof hide / sizeof *hide; ++i)
-        if ((c = widget_lookup(win, hide[i], 1))) widget_set_visible(c, 0, 0);
-    /* the flat look's value over the bar on every page, as stock's; Classic's on Balance alone */
-    if (flat && ((c = widget_lookup(win, "label_backlight", 1)) ||
-                 (c = widget_lookup(win, "label_vol", 1))))
-        slider_number(c);
-    int maxvol = kind == SLIDER_MAX;
-    widget_move_resize(P(s, W_PARENT), 0, 0, 375, 294);
-    if (flat)
-        widget_move_resize(s, 33, 115, 309, 70); /* its bar's rows 17..52 of a taller touch */
-    else
-        widget_move_resize(s, 81, maxvol ? 111 : 117, 204,
-                           70); /* its bar's rows 31..38 of a wide touch */
-    /* stock's slider fills its knob in this colour, then draws the theme's icon on it, and has no
-     * knob with neither (slider_knobless) */
-    for (unsigned i = 0; i < sizeof states / sizeof *states; ++i)
-        widget_set_prop_int(s, style_key(key, states[i], "border_color"), 0);
-    st.slider_win = win;
-    st.slider_w = s;
-    st.slider_kind = (unsigned char)kind;
-    st.slider_sw = (void *)0; /* stock's init makes it, after this: slider_paint finds it */
-    widget_on(win, EVT_DESTROY, slider_gone, win);
-    if (maxvol && !flat) { /* the triangle reaches past the slider's rect */
-        widget_on(s, EVT_VALUE_CHANGING, slider_moved, win);
-        widget_on(s, EVT_VALUE_CHANGED, slider_moved, win);
-    }
-    c = flat ? text(win, 16, 196, 343, 22) : text(win, 0, 228, 375, 32);
-    widget_set_name(c, "caption");
-    slider_caption(c, tr("Press Centre When Finished"));
-    if (flat)
-        page_label(c, 16, 196, 343, 22, 17, "default", flat_quiet[0]);
-    else
-        slider_label(c, 0, 228, 375, 32, 31, "classic-light");
-    if ((c = widget_lookup(win, "label_balance", 1))) {
-        static const short end[2][2] = { { 50, 306 }, { 37, 318 } }; /* [flat]: L's x, R's */
-        slider_number(c);
-        for (int k = 0; k < 2; ++k) {
-            int x = end[flat][k], y = flat ? 89 : 139;
-            c = text(win, x, y, 20, 26);
-            widget_set_text_utf8(c, k ? "R" : "L");
-            if (flat)
-                page_label(c, x, y, 20, 26, 21, flat_face(), flat_quiet[0]);
-            else
-                slider_label(c, x, y, 20, 26, 24, "classic-light");
-        }
-    }
-    if (kind != SLIDER_BOOT) return;
-    /* the toolbar stays for img_bootswitch (tools/ipod.py TOOLBAR_SWITCHES); the bar has the title
-     */
-    if ((c = widget_lookup(win, "view_navbar", 1))) {
-        widget_set_visible(c, 0, 0);
-        widget_set_enable(c, 0);
-    }
-    c = image_create(win, 125, 28, 125, 44);
-    widget_set_name(c, "switch_hit");
-    widget_set_prop_str(c, "clickable", "true");
-    widget_on(c, EVT_CLICK, slider_switch_hit, win);
-}
-/* The Off and On tray on its shadow, the recessed track, the lit cell in the scheme's selection. */
-void slider_switch(widget_t *w, canvas_t *canvas, widget_t *sw) {
-    rect_t tray = { 125, 28, 125, 44 }, track = { 138, 37, 100, 26 };
-    rect_t left = { 138, 37, 50, 26 }, right = { 188, 37, 50, 26 };
-    const char *image = widget_get_prop_str(sw, "image", "");
-    /* stock's two names, switch_on and switch_off, first differ at [8] */
-    const rect_t *cell = image[0] && image[8] == 'n' ? &right : &left;
-    unsigned white = RGBA(flip_if(ipod_light(), 0xffffff));
-    paint_art(w, canvas, "classic_light_tray_shadow", 117, 22);
-    paint_round_rows(canvas, &tray, &confirm_tray, 9);
-    paint_round_rows(canvas, &track, &confirm_well, 6);
-    paint_art(w, canvas, "classic_light_track_inset", 138, 37);
-    paint_round_rows(canvas, cell, &scheme()->sel, 6);
-    paint_art(w, canvas, "classic_light_lit_edge", cell->x - 1, 36);
-    caption(canvas, tr("Off"), left.x, left.y, left.w, left.h, 21, white);
-    caption(canvas, tr("On"), right.x, right.y, right.w, right.h, 21, white);
 }
 /* The page at (0, y, 375, 294): flat in the theme's page_fill, or the half's Home pane colour
  * (theme home_pane), final. */
@@ -5308,7 +5135,7 @@ static widget_t *touch_target(widget_t *row) {
 }
 /* A button under half its row's width is a tile (the album grid's, the playlist page's pair), as
  * paint_selection tells a tile from a row. */
-static int tile_in(widget_t *b, widget_t *row) { return 2 * I(b, W_W) < I(row, W_W); }
+int tile_in(widget_t *b, widget_t *row) { return 2 * I(b, W_W) < I(row, W_W); }
 static int press_repaint(const void *info) {
     st.press_timer = 0;
     widget_t *top = window_manager_get_top_window(window_manager());
@@ -6208,23 +6035,6 @@ void setting_text(int i) {
     row_label(st.setting_label[i], tr(names[i]));
 }
 
-static int settings_list(widget_t *w) {
-    return w && !tk_strcmp(widget_get_type(w), "list_view") && !I(w, ROW_HEIGHT) &&
-           I(w, LIST_DEFAULT_ITEM_HEIGHT) == geom_val(V_SET_ROW);
-}
-
-/* Cached pages behind Display must take the new inset before their return transition. */
-static void settings_layout(widget_t *w) {
-    if (!w) return;
-    if (settings_list(w)) {
-        int y = theme()->set_top;
-        if (I(w, W_Y) != y) widget_move_resize(w, I(w, W_X), y, I(w, W_W), I(w, W_H));
-        return;
-    }
-    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i)
-        settings_layout(widget_get_child(w, i));
-}
-
 /* Centre or tap cycles the row's value and saves it. A new accent or theme reaches the payload's
  * drawing on the next paint, and the theme's colors and images once every cached image is dropped
  * and the screen repaints; Home takes its new layout and Streaming label at once (never
@@ -6806,432 +6616,6 @@ int ringnav_dispatch(widget_t *target, event_t *event) {
         return target == np_more() && addon_more() ? STOP : time_click(target, event);
     }
     return stock_dispatch_trampoline(target, event);
-}
-
-/***************************************************************************************************
- * Row layouts
- **************************************************************************************************/
-
-/* Songs' bind found no artist on the record (SONG_UNKNOWN_CALL, tools/build.py). Stock's "Unknown
- * Artist" shows only where a set keeps stock's row; under a set without text-row artwork the
- * two-line row says only what the record says, so the second line stays empty. */
-void ringnav_song_unknown(const char *key, char *text, int size) {
-    if (geom(G_TEXT_ART)) getFormatString(key, text, size);
-}
-
-/* Under a set without text-row artwork (Classic's), a row no taller than the pitch is one
- * line: its leading children (artwork, the playing gif; stock's choice box stays) and the text's
- * second line hide, and the title, at the set's centred y, takes their width. Stock re-showing one
- * relayouts the row, which hides it again. */
-static int one_line(widget_t *row) { return !geom(G_TEXT_ART) && I(row, W_H) <= geom(G_PITCH); }
-/* Under such a set, a taller row whose leading image stock gave no width (text_art 0, as Songs') is
- * two lines of text: the same children hide, its second line stays. */
-static int two_lines(widget_t *row) {
-    if (geom(G_TEXT_ART) || I(row, W_H) <= geom(G_PITCH)) return 0;
-    for (unsigned i = 0; i < widget_count_children(row); ++i) {
-        widget_t *child = widget_get_child(row, i);
-        if (!tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice"))
-            return !I(child, W_W);
-    }
-    return 0;
-}
-
-/* A row's text after its title, however deep stock nests it (view_artist): the meta role. A theme
- * with its own face there also takes it to stock's secondary grey, the theme's muted (a style's
- * white would read as black ink in Light Mode). */
-void row_meta(widget_t *w) {
-    const theme_t *T = theme();
-    if (tk_strcmp(widget_get_type(w), "hscroll_label")) {
-        for (unsigned i = 0;
-             (T->font[ROLE_META] || T->font_px[ROLE_META]) && i < widget_count_children(w); ++i)
-            row_meta(widget_get_child(w, i));
-        return;
-    }
-    int fresh =
-        (T->font[ROLE_META] || T->font_px[ROLE_META]) && widget_get_prop_int(w, "_font", -1) < 0;
-    theme_font(w, ROLE_META, FONT_ROW);
-    if (fresh) widget_set_prop_int(w, "style:normal:text_color", (int)SPOT_GREY);
-}
-
-/* Only audited ordinary row constructors install this per-instance layouter. Stock still
- * positions every child, skips hidden controls, and owns clone/destruction and text overflow. */
-static int compact_row_layout(void *layout, widget_t *row) {
-    widget_t *text = (void *)0, *title = (void *)0;
-    /* Classic's playlist rows hold their children in their own places: stock's layout has none */
-    if (widget_get_prop_int(P(row, W_PARENT), PL_ROW, 0)) {
-        pl_fit(row);
-        return 0;
-    }
-    unsigned count = widget_count_children(row);
-    const theme_t *T = theme();
-    int tall = T->art_x && I(row, W_H) > geom(G_PITCH), plain = two_lines(row), choice = 0,
-        fixed = 0; /* the text's box ends at a theme's column */
-    /* Names differ (view_info, viewinfo_N, ...); all seven constructors put the title
-     * first, either directly in the row or one level inside its text container. */
-    for (unsigned i = 0; i < count && !text; ++i) {
-        widget_t *child = widget_get_child(row, i);
-        if (!tk_strcmp(widget_get_type(child), "hscroll_label")) text = title = child;
-        for (unsigned j = 0; j < widget_count_children(child) && !text; ++j) {
-            widget_t *label = widget_get_child(child, j);
-            if (!tk_strcmp(widget_get_type(label), "hscroll_label")) {
-                text = child;
-                title = label;
-            }
-        }
-    }
-    if (text && (plain || one_line(row))) {
-        for (unsigned i = 0; i < count; ++i) {
-            widget_t *child = widget_get_child(row, i);
-            if (child == text) break;
-            if (!tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice"))
-                widget_set_visible(child, 0, 0);
-            else if (widget_get_visible(child))
-                choice = 1;
-        }
-        for (unsigned j = 0; !plain && text != title && j < widget_count_children(text); ++j)
-            if (widget_get_child(text, j) != title)
-                widget_set_visible(widget_get_child(text, j), 0, 0);
-    }
-    if (text && widget_get_visible(text)) {
-        int width = I(row, W_W) - 2 * B(layout, DEFAULT_LAYOUT_X_MARGIN);
-        if (drill(row)) /* as if a stock img_into were the last child */
-            width -=
-                CHEVRON_W - B(layout, DEFAULT_LAYOUT_X_MARGIN) + B(layout, DEFAULT_LAYOUT_SPACING);
-        for (unsigned i = 0; i < count; ++i) {
-            widget_t *child = widget_get_child(row, i);
-            if (child != text && widget_get_visible(child))
-                width -= I(child, W_W) + B(layout, DEFAULT_LAYOUT_SPACING);
-        }
-        /* A theme's art row: its text's box on the theme's columns, hscroll_label's margin each
-         * side (the move's below, after stock's layout); a two-line row's from the set's text
-         * inset, unless stock's choice box shows. */
-        if (tall && !plain) width = T->art_text_end - T->art_text_x + 4;
-        /* stock's chevron last, as Search's Artists and Library's one-line Artists, Composers and
-         * Genres: the text ends where an art row's does, not before stock's 50 px img_into */
-        widget_t *last = widget_get_child(row, count - 1);
-        int into = last != text && widget_get_visible(last) &&
-                   !tk_strcmp(widget_get_prop_str(last, "image", ""), "list_into");
-        fixed = !choice && (plain || (into && one_line(row)));
-        if (fixed) width = (into ? T->art_text_end : T->row_text_end) - geom_val(V_TEXT_X) + 2;
-        if (width < 0) width = 0;
-        widget_resize(text, width, I(text, W_H));
-        /* Stock's rows scroll a long title once as the page opens, every row at a time, its
-         * glyphs smeared over the moving clip; focus-only (no row takes AWTK focus) keeps the
-         * ellipsis, as the selected row shows it. */
-        hscroll_label_set_only_focus(title, 1);
-        theme_font(title, tall ? ROLE_TALL : ROLE_TITLE, FONT_ROW);
-        if (title != text) {
-            int available = width - I(title, W_X);
-            widget_resize(title, available > 0 ? available : 0, I(title, W_H));
-            for (unsigned j = 0, after = 0; j < widget_count_children(text); ++j) {
-                widget_t *label = widget_get_child(text, j);
-                if (label == title)
-                    after = 1;
-                else if (after) {
-                    row_meta(label);
-                    if (tall) { /* stock's second line is 151 px: it takes the box, as the title */
-                        widget_resize(label, available > 0 ? available : 0, I(label, W_H));
-                        for (unsigned k = 0; k < widget_count_children(label); ++k)
-                            widget_resize(widget_get_child(label, k), available > 0 ? available : 0,
-                                          I(widget_get_child(label, k), W_H));
-                    }
-                }
-            }
-        }
-    }
-    int ret =
-        ((int (*)(void *, widget_t *))((const unsigned *)DEFAULT_LAYOUT_VTABLE)[2])(layout, row);
-    if (tall && text && widget_get_visible(text)) { /* stock's choice box keeps stock's places */
-        widget_t *art = 0;
-        for (unsigned i = 0; i < count && widget_get_child(row, i) != text; ++i) {
-            widget_t *child = widget_get_child(row, i);
-            if (!widget_get_visible(child)) continue;
-            if (tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice")) {
-                art = 0;
-                break;
-            }
-            art = art ?: child;
-            widget_move_resize(child, T->art_x - I(row, W_X), I(child, W_Y), I(child, W_W),
-                               I(child, W_H));
-        }
-        if (art)
-            widget_move_resize(text, T->art_text_x - 2 - I(row, W_X), I(text, W_Y), I(text, W_W),
-                               I(text, W_H));
-    }
-    /* The set's text inset (Classic's text_x, on screen, clear of the glass; the row may sit
-     * in from it): text leading the row moves there, its right edge kept. Text after art or stock's
-     * choice box keeps its place. */
-    int tx = geom_val(V_TEXT_X);
-    if (tx && text && I(text, W_X) <= B(layout, DEFAULT_LAYOUT_X_MARGIN)) {
-        tx = tx > I(row, W_X) ? tx - I(row, W_X) : 0;
-        widget_move_resize(text, tx, I(text, W_Y),
-                           fixed ? I(text, W_W) : I(text, W_W) - (tx - I(text, W_X)), I(text, W_H));
-    }
-    return ret;
-}
-
-int compact_set_row_layout(widget_t *row, const char *params) {
-    static unsigned vtable[8] __attribute__((section(".scratch")));
-    int ret = widget_set_children_layout(row, params);
-    if (ret || !row) return ret;
-    void *layout = P(row, W_CHILDREN_LAYOUT);
-    if (layout) {
-        if (!vtable[0]) {
-            memcpy(vtable, (const void *)DEFAULT_LAYOUT_VTABLE, sizeof(vtable));
-            vtable[2] = (unsigned)compact_row_layout;
-        }
-        P(layout, CHILDREN_LAYOUT_VTABLE) = vtable;
-    }
-    return ret;
-}
-
-/* Stock's own table rows (ipod.json stock_row_layout_calls), under a set that re-pitches them. */
-int stock_set_row_layout(widget_t *row, const char *params) {
-    return geom_val(V_STOCK_ROW) < SET_STOCK_ROW ? compact_set_row_layout(row, params)
-                                                 : widget_set_children_layout(row, params);
-}
-
-/* ... whose titles are bound with no relayout (stock_row_text_calls), so the face that has the
- * text's characters is found here. Queue's label, alone in its button at x 10, goes to the set's
- * text inset. */
-int stock_row_text(widget_t *label, const char *text) {
-    int ret = widget_set_text_utf8(label, text);
-    if (geom_val(V_STOCK_ROW) < SET_STOCK_ROW) {
-        theme_font(label, ROLE_TITLE, FONT_ROW);
-        if (I(label, W_X) == 10) {
-            int x = geom_val(V_TEXT_X) - SET_STOCK_X;
-            widget_move_resize(label, x, 0, I(label, W_W) + 10 - x, I(label, W_H));
-        }
-    }
-    return ret;
-}
-
-/* Queue's title, which stock prints with "%s" (stock_row_title_calls) outside a folder play: a
- * song queued from Folders into another queue (folder_tracks) has a record with none, and glibc
- * prints a NULL as "(null)". Empty, it takes stock's own way for an untagged file, the row named
- * by its file name. */
-int stock_row_title(char *buf, unsigned size, const char *fmt, const char *title) {
-    return tk_snprintf(buf, size, "%s", title ? title : "");
-}
-
-/* ... whose style stock then picks, after the title on each bind: the playing row's red, which the
- * build turns white for every theme (ipod.json), so a play mark goes before its title: every face
- * a row takes has one (the build draws Classic's: tools/build.py play_mark), so the title keeps the
- * face stock_row_text gave it. It keeps its colour under a set that re-pitches the rows; the style
- * hook takes it from there, as any stock red. Inline, as the row's font is, and written on each
- * bind, as the rows are reused. */
-int stock_row_style(widget_t *label, const char *style) {
-    int ret = widget_use_style(label, style), playing = !tk_strcmp(style, "s_scrlabel_red24l");
-    if (playing) {
-        char text[512] = "\xe2\x96\xb6 "; /* U+25B6; stock binds at most this much title */
-        widget_get_text_utf8(label, text + 4, sizeof text - 4);
-        widget_set_text_utf8(label, text);
-    }
-    if (geom_val(V_STOCK_ROW) < SET_STOCK_ROW)
-        widget_set_prop_int(label, "style:normal:text_color",
-                            (int)RGBA(playing ? STOCK_RED : 0xffffff));
-    return ret;
-}
-
-/* More's speed row: its four 42 x 61 buttons can't take the pitch, so it stays stock's height,
- * over the set's rows. Its icon goes and its labels take the row's fonts, each box holding its
- * font and ending before the first button. */
-void stock_more_speed(widget_t *win) {
-    widget_t *first =
-        geom_val(V_STOCK_ROW) < SET_STOCK_ROW ? widget_lookup(win, "img_forward_0", 1) : (void *)0;
-    if (!first) return;
-    widget_t *button = P(first, W_PARENT), *row = P(button, W_PARENT);
-    int x = geom_val(V_TEXT_X) - I(button, W_X), labels = 0;
-    widget_resize(row, I(row, W_W), SET_STOCK_ROW);
-    for (unsigned i = 0, n = widget_count_children(button); i < n; ++i) {
-        widget_t *c = widget_get_child(button, i);
-        if (I(c, W_W) == SET_STOCK_ICON) widget_set_visible(c, 0, 0);
-        if (tk_strcmp(widget_get_type(c), "hscroll_label")) continue;
-        if (!labels++) {
-            widget_move_resize(c, x, 8, I(first, W_X) - x - 2, 28);
-            theme_font(c, ROLE_META,
-                       FONT_ROW); /* the row's 27 px wouldn't fit before the buttons */
-        } else {
-            widget_move_resize(c, x, 43, I(c, W_W), 18);
-            theme_font(c, ROLE_META, FONT_ROW);
-        }
-    }
-}
-/* More's rows that open a screen, under a selected-only chevron: page_into's mark on the list item.
- * Their kind is read here, once, so no paint compares a string. */
-void stock_more_into(widget_t *win) {
-    widget_t *view = theme()->chevron_sel ? widget_lookup(win, "scroll_view_more", 1) : (void *)0;
-    if (!view || widget_count_children(view) != PLAYMORE_COUNT) return;
-    for (unsigned i = 0; i < PLAYMORE_COUNT; ++i) {
-        int kind = ((const int *)PLAYMORE_ROWS)[i];
-        if (kind >= PLAYMORE_INTO_FIRST && kind <= PLAYMORE_INTO_LAST)
-            widget_set_visible(image_create(widget_get_child(view, i), 302, 0, 50, 0), 0, 0);
-    }
-}
-
-/* Settings rows (docs/ipod.md#settings). One stock child in row coordinates: full-height children
- * fill the row and shorter ones keep their centre; the icon shrinks to the set's icon size, or
- * hides at 0; text starts at the corner-safe column; children from SET_RIGHT_SIDE, and wide ones'
- * right edges, move with the trailing image by `shift`, never past the text margin. */
-static void set_child(widget_t *c, int row_w, int row_h, int shift) {
-    int x = I(c, W_X), y = I(c, W_Y), w = I(c, W_W), h = I(c, W_H), right = x + w;
-    /* Streaming's rows, taller than the set's, have an icon in a set with none */
-    int stream = row_h == geom_val(V_STREAM_ROW) && row_h != geom_val(V_SET_ROW),
-        icon = stream ? SET_ICON : geom_val(V_SET_ICON),
-        art_x = stream ? theme()->art_x : 0; /* the theme's art columns are Streaming's alone */
-    const theme_t *T = theme();
-    /* A set without settings icons: any image leading the row goes, whatever its width (a paired
-     * device's 50 px one), and text after one starts at the text column. A payload picker's mark
-     * (Theme, Key Lock) stays, in the column of stock's own marks. */
-    if (!icon && x < SET_RIGHT_SIDE && !tk_strcmp(widget_get_type(c), "image")) {
-        const char *image = widget_get_prop_str(c, "image", "");
-        if (!tk_strcmp(image, "select") || !tk_strcmp(image, "unselect"))
-            widget_move_resize(c, row_w - SET_EDGE - 50, 0, 50, row_h);
-        else
-            widget_set_visible(c, 0, 0);
-        return;
-    }
-    if (h >= SET_STOCK_BODY) {
-        y = 0;
-        h = row_h;
-    } else
-        y -= (SET_STOCK_BODY - row_h) / 2;
-    if (w == SET_STOCK_ICON && !tk_strcmp(widget_get_type(c), "image")) {
-        if (!icon) {
-            widget_set_visible(c, 0, 0);
-            return;
-        }
-        /* the build pre-sizes the audited icons to SET_ICON, so they draw 1:1; any other one scales
-         * down */
-        image_set_draw_type(c, IMAGE_DRAW_SCALE_DOWN);
-        /* a theme's art rows' columns: its cover's, and its text's less hscroll_label's margin */
-        widget_move_resize(c, art_x ? art_x : SET_ICON_X, (row_h - icon) / 2, icon, icon);
-        return;
-    }
-    int left = x >= SET_RIGHT_SIDE ? SET_STOCK_X + x + shift
-               : x > SET_STOCK_ICON / 2 + 10 /* after a stock icon at x 10 */
-                   ? (!icon   ? SET_TEXT_X
-                      : art_x ? T->art_text_x - 2
-                              : SET_ICON_X + icon + SET_GAP) +
-                         x - (SET_STOCK_ICON + 20)
-                   : SET_TEXT_X + x - 10;
-    if (!icon && left < SET_TEXT_X) left = SET_TEXT_X;
-    right = right >= SET_RIGHT_SIDE ? SET_STOCK_X + right + shift : right + left - x;
-    if (right > row_w - SET_TEXT_X) right = row_w - SET_TEXT_X;
-    widget_move_resize(c, left, y, right > left ? right - left : 0, h);
-    if (!tk_strcmp(widget_get_type(c), "hscroll_label")) theme_font(c, ROLE_TITLE, FONT_ROW);
-}
-
-/* The row's stock settings button (SET_STOCK_X, SET_STOCK_W), or none: a row already mapped, or one
- * another builder made, which keeps its own height and geometry. */
-static widget_t *set_button(widget_t *item) {
-    if (tk_strcmp(widget_get_type(item), "list_item")) return (void *)0;
-    for (unsigned i = 0; i < widget_count_children(item); ++i) {
-        widget_t *b = widget_get_child(item, i);
-        if (I(b, W_X) == SET_STOCK_X && I(b, W_W) == SET_STOCK_W &&
-            !tk_strcmp(widget_get_type(b), "button"))
-            return widget_lookup(b, "img_forward_0", 0) ? (void *)0 : b; /* stock_more_speed */
-    }
-    return (void *)0;
-}
-
-/* The stock button spans the row; its children follow. Once mapped it no longer matches, so a later
- * layout leaves it alone; the builders give its children no self_layout, so nothing lays them out
- * again. */
-static void set_row(widget_t *item) {
-    int row_w = I(item, W_W), row_h = I(item, W_H);
-    widget_t *b = set_button(item);
-    if (b) {
-        int trail = SET_STOCK_TRAIL; /* the rightmost trailing image sets the right column */
-        unsigned n = widget_count_children(b);
-        for (unsigned j = 0; j < n; ++j) {
-            widget_t *c = widget_get_child(b, j);
-            if (I(c, W_W) == 50 && I(c, W_X) >= SET_RIGHT_SIDE && I(c, W_X) > trail &&
-                !tk_strcmp(widget_get_type(c), "image"))
-                trail = I(c, W_X);
-        }
-        widget_move_resize(b, 0, 0, row_w, row_h);
-        for (unsigned j = 0; j < n; ++j)
-            set_child(widget_get_child(b, j), row_w, row_h,
-                      row_w - SET_EDGE - 50 - SET_STOCK_X - trail);
-        /* a marked row's text ends before the chevron's box, as row_into's; stock's box has no x */
-        int chevron_x = theme()->chevron_x;
-        if (chevron_x && into_mark(item))
-            for (unsigned j = 0; j < n; ++j) {
-                widget_t *c = widget_get_child(b, j);
-                if (!tk_strcmp(widget_get_type(c), "hscroll_label"))
-                    widget_resize(c, chevron_x - 1 - I(c, W_X), I(c, W_H));
-            }
-    }
-}
-
-/* A settings row's height: h, or two of them where it is too short for a stock row with a detail
- * line under its title (Bluetooth's Quality), which would run into the next row. */
-static int set_row_h(widget_t *button, int h) {
-    if (2 * h > SET_STOCK_BODY) return h;
-    for (unsigned i = 0, n = widget_count_children(button); i < n; ++i) {
-        widget_t *c = widget_get_child(button, i);
-        if (I(c, W_Y) >= SET_STOCK_BODY / 2 && !tk_strcmp(widget_get_type(c), "hscroll_label"))
-            return 2 * h;
-    }
-    return h;
-}
-
-/* The list_view layouter's vtable slot. A list whose asset default_item_height is the set's
- * settings row (only the iPod settings pages) gets settings rows: items stock made SET_STOCK_ROW
- * high take it before the stock layout stacks them and sizes the scroll view, then each row is
- * mapped. Settings code never moves, resizes or scrolls its rows afterwards
- * (docs/ipod.md#settings). A set whose pitch is its settings row (Classic) gives every re-pitched
- * list an item_height (tools/ipod.py), which stock forces on each row: a grid's rows (the artist
- * page's albums, 160 px list_items of 110 px tiles) keep their own height, or each would be one
- * pitch high, and stock's list painter, which culls a row by its own box, would skip the tiles'
- * covers and names wherever a repaint misses that box, under the selection card it paints. */
-int ipod_list_layout(void *layout, widget_t *view) {
-    widget_t *list = view ? P(view, W_PARENT) : (void *)0;
-    int settings = settings_list(list);
-    /* Streaming's list: settings rows at the set's stream_row (52 under the classic-light set),
-     * matched by name, at layout time only. Its list on Home's window matches too, but its buttons
-     * are Home's by then (coverflow.c home_fill), so set_button leaves them alone. */
-    int row = view && !tk_strcmp(widget_get_prop_str(view, "name", ""), "scroll_view_streamsset")
-                  ? geom_val(V_STREAM_ROW)
-              : settings ? geom_val(V_SET_ROW)
-                         : 0;
-    if (settings) settings_layout(list);
-    unsigned n = row ? widget_count_children(view) : 0;
-    for (unsigned i = 0; i < n; ++i) {
-        widget_t *item = widget_get_child(view, i);
-        widget_t *button = I(item, W_H) == SET_STOCK_ROW ? set_button(item) : (void *)0;
-        if (button) I(item, W_H) = set_row_h(button, row);
-    }
-    int forced = list ? I(list, ROW_HEIGHT) : 0, grid = 0; /* list_view's item_height */
-    for (unsigned i = 0, k = forced ? widget_count_children(view) : 0; i < k && !grid; ++i) {
-        widget_t *item = widget_get_child(view, i),
-                 *b = widget_count_children(item) ? widget_get_child(item, 0) : (void *)0;
-        grid = b && !tk_strcmp(widget_get_type(b), "button") && tile_in(b, list);
-    }
-    if (grid) I(list, ROW_HEIGHT) = 0; /* this layout only: settings_list reads it */
-    int ret = ((int (*)(void *, widget_t *))LIST_VIEW_LAYOUT)(layout, view);
-    if (grid) I(list, ROW_HEIGHT) = forced;
-    /* Stock neither places nor sizes a hidden row (no keep_invisible): mapped at 0x0 its button
-     * would stay empty once shown (Display's Accent), so it is mapped after its first layout. */
-    for (unsigned i = 0; i < n; ++i) {
-        widget_t *item = widget_get_child(view, i);
-        if (widget_get_visible(item)) set_row(item);
-    }
-    /* A set at stock's pitch (Minimal, Modern) keeps stock's lists of its 78 px rows (More, Update
-     * Library, Lock Screen): each row's button, at the top of the row, is centred in the row the
-     * selection fills. */
-    for (unsigned i = 0, k = list && !row && geom_val(V_STOCK_ROW) == SET_STOCK_ROW &&
-                                     I(list, LIST_DEFAULT_ITEM_HEIGHT) == SET_STOCK_ROW
-                                 ? widget_count_children(view)
-                                 : 0;
-         i < k; ++i) {
-        widget_t *item = widget_get_child(view, i),
-                 *b = I(item, W_H) == SET_STOCK_ROW ? set_button(item) : (void *)0;
-        if (b && !I(b, W_Y))
-            widget_move_resize(b, I(b, W_X), (SET_STOCK_ROW - I(b, W_H)) / 2, I(b, W_W), I(b, W_H));
-    }
-    return ret;
 }
 
 /***************************************************************************************************
@@ -7985,39 +7369,6 @@ static int page_closed(void *ctx, event_t *event) {
  * Play counts, Chapters and Streaming
  **************************************************************************************************/
 
-#define RESUME_FILE "/mnt/data/ringnav-resume" /* coverflow.c's blob_io */
-#define PLAYS_FILE "/mnt/data/ringnav-plays"
-
-/* The saved places read in (blob_load; an earlier release's 32 read short), 0 while unread; fails
- * counts a save's failed reads. */
-static int spots_load(unsigned *fails) {
-    return st.spots_read ||
-           (st.spots_read = blob_load(RESUME_FILE, st.spots, sizeof st.spots, fails));
-}
-
-/* key's saved place, 0 for none. */
-static int spot_at(unsigned key) {
-    if (!spots_load(0)) return 0;
-    for (int i = 0; i < RESUME_SLOTS; i++)
-        if (st.spots[i].key == key) return st.spots[i].sec;
-    return 0;
-}
-
-/* The play counts read in (blob_load), 0 while unread; fails counts a save's failed reads. */
-int plays_load(unsigned *fails) {
-    return st.plays_read ||
-           (st.plays_read = blob_load(PLAYS_FILE, st.plays, sizeof st.plays, fails));
-}
-
-/* A play count's key: the path's hash, with a CUE track's start mixed in, since a CUE image's
- * tracks share one path. Never 0, which marks a free slot. */
-unsigned listen_key(void *r) {
-    unsigned key = fnv(FNV_SEED, P(r, REC_PATH));
-    int cue = I(r, REC_CUE_START);
-    if (cue) key = hash_bytes(key, (const unsigned char *)&cue, sizeof cue);
-    return key | !key;
-}
-
 /* Chapters are read only while this snapshot is open: an M4B's, or a spoken file's in any format
  * ffmpeg reads them from, such as an MP3 book's ID3 chapters. A spoken CUE track other than an
  * M4B's has none, as before: its sheet lists its chapters. An M4B CUE track's rows are moved to
@@ -8648,260 +7999,6 @@ void ringnav_sort_key(char *s) {
     unsigned n = article(s);
     if (n)
         for (char *d = s; (*d = d[n]); ++d) {}
-}
-
-/***************************************************************************************************
- * Resume, play counts and scrobbling
- **************************************************************************************************/
-
-/* Moves key's place to the front of the ring at sec, or forgets it near either end. */
-static void spot_keep(unsigned key, int sec, int total) {
-    if (!spots_load(&st.spots_fails)) return; /* never written over a ring not read */
-    int i = 0, keep = sec >= RESUME_EDGE_S && sec < total - RESUME_EDGE_S;
-    while (i < RESUME_SLOTS - 1 && st.spots[i].key != key) i++;
-    /* nothing to do: already first at sec, or nothing kept to forget */
-    if (keep ? !i && st.spots[0].key == key && st.spots[0].sec == sec : st.spots[i].key != key)
-        return;
-    if (keep) {
-        for (; i > 0; i--) st.spots[i] = st.spots[i - 1]; /* the oldest falls off the end */
-        st.spots[0].key = key;
-        st.spots[0].sec = sec;
-    } else {
-        for (; i < RESUME_SLOTS - 1; i++) st.spots[i] = st.spots[i + 1];
-        st.spots[i].key = 0;
-    }
-    BLOB_IO(RESUME_FILE, st.spots, 1);
-}
-
-/* A card app's place in a song on the card (addon.c places_read), kept as if it had played there:
- * the song starts there, as from its own place. Under RESUME_EDGE_S, 0 among them, it forgets the
- * song's place. A song playing keeps its own: its next save puts it back. */
-void ringnav_place(const char *path, int sec) {
-    spot_keep(fnv(FNV_SEED, (const unsigned char *)path), sec, 0x7fffffff);
-}
-
-/* Counts key's play and moves it first, so among equal counts the least recently played is the
- * one replaced when no slot is free; never one of the PLAYS_FRESH counted last, so a song played
- * once keeps its count until a second play can come. */
-_Static_assert(PLAYS_FRESH < PLAYS_SLOTS, "a full table has a slot to replace");
-static void play_count(void *r, unsigned key) {
-    if (!plays_load(&st.plays_fails)) return; /* never written over counts not read */
-    int i = PLAYS_FRESH;
-    for (int j = 0; j < PLAYS_SLOTS && st.plays[i].key != key; j++)
-        if (st.plays[j].key == key || (j >= PLAYS_FRESH && st.plays[j].n <= st.plays[i].n)) i = j;
-    unsigned evicted = st.plays[i].key;
-    mp_counted(r, key, evicted != key ? evicted : 0);
-    unsigned n = st.plays[i].key == key ? st.plays[i].n + 1 : 1;
-    for (; i > 0; i--) st.plays[i] = st.plays[i - 1];
-    st.plays[0].key = key;
-    st.plays[0].n = n;
-    BLOB_IO(PLAYS_FILE, st.plays, 1);
-}
-
-/* Scrobbling (docs/internals.md#scrobbling): a Rockbox-style AudioScrobbler 1.1 log at the card's
- * root, for any .scrobbler.log uploader or Upload Scrobbles (scrobble.c). Artist, album and title
- * are the player's parsed tags when it has parsed this track (now_tag), or with .scrobble.ini's
- * ALBUM_ARTIST the song's album artist when it has one (parsed too: folder queues' records have
- * none); untagged (artist-less) tracks are skipped, as scrobblers reject them. */
-char *scrobble_tag(char *o, char *end, const char *s) {
-    for (; s && *s && o < end - 1; s++) *o++ = *s == '\t' || *s == '\n' || *s == '\r' ? ' ' : *s;
-    *o++ = '\t';
-    return o;
-}
-/* scrobble_tag for a name, made UTF-8 as the log is (utf8_mend): a tag stock cut inside a character
- * (it keeps 255 bytes), or one this line's room cuts, ends on the character before. */
-static char *scrobble_name(char *o, char *end, const char *s) {
-    char *at = o;
-    o = scrobble_tag(o, end, s);
-    o[-1] = 0; /* its tab */
-    utf8_mend(at);
-    o = at + strlen(at);
-    *o++ = '\t';
-    return o;
-}
-
-static void scrobble(void *r, int total, int heard) {
-    const char *artist = now_tag(r, REC_ARTIST), *album_artist = now_tag(r, REC_ALBUM_ARTIST);
-    if (!album_artist || !*album_artist)
-        album_artist = P(r, REC_ALBUM_ARTIST); /* CUE: none parsed */
-    if (album_artist && *album_artist && scrobble_flag("ALBUM_ARTIST")) artist = album_artist;
-    if (!artist || !*artist) return;
-    long long now = wall_time();
-    if (now < CLOCK_SET) return; /* clock never set: Last.fm would reject the time */
-    if (!addon_scrobbles(P(r, REC_PATH))) return; /* its card app's q2app says scrobble=0 */
-    char line[800], name[512], *end = line + sizeof line - 48, *o = line; /* 48: the numbers */
-    const char *title = now_tag(r, REC_TITLE);
-    if (!title || !*title || !strcmp(title, "(null)")) title = track_name(name, sizeof name, r);
-    o = scrobble_name(o, end, artist);
-    o = scrobble_name(o, end, now_tag(r, REC_ALBUM));
-    o = scrobble_name(o, end, title);
-    if (I(r, REC_TRACK) > 0) o += tk_snprintf(o, 12, "%d", I(r, REC_TRACK));
-    o += tk_snprintf(o, (unsigned)(line + sizeof line - o), "\t%d\tL\t%u\t\n", total,
-                     (unsigned)(now - heard));
-    if (scrobble_append(line, (unsigned)(o - line))) scrobble_listened();
-}
-
-/* The polled track's place at sec, its file's seconds. A CUE track becomes the book's place only
- * past its own first RESUME_EDGE_S; only the last one (no CUE end) knows the file's end, where the
- * book is finished and forgotten. */
-static void spot_save(int sec) {
-    if (!(st.rs_cue || st.rs_end) || sec >= RESUME_EDGE_S)
-        spot_keep(st.rs_file, st.rs_cue + sec, st.rs_end ? 0x7fffffff : st.rs_cue + st.rs_total);
-}
-
-/* Would starting the polled track again lose a place worth keeping? spot_keep keeps none near
- * either end, and spot_save leaves a CUE book's place alone at a chapter's start. */
-int resume_held(void) {
-    int sec, total;
-    if (!st.rs_long || st.rs_cue || st.rs_end) return 0;
-    if (player_playtime_and_length(&sec, &total) < 0) sec = st.rs_sec; /* stopped: where it was */
-    return sec >= RESUME_EDGE_S && sec < st.rs_total - RESUME_EDGE_S;
-}
-
-/* A load of the file playing, from another list: back to this second once it starts over. */
-void resume_return(void) {
-    int sec, total;
-    st.rs_go = player_playtime_and_length(&sec, &total) < 0 ? st.rs_sec : sec;
-    st.rs_go_key = st.rs_key;
-    st.rs_go_at = (unsigned)time_now_ms();
-}
-
-/* A confirmed restart: a stop before it doesn't send it back to the place. */
-void resume_restart(void) { st.rs_stopped = 0; }
-
-/* Once a second from the UI loop: a long track saves its place and, when it starts playing near
- * its beginning, jumps to the saved one. A spoken CUE track saves its file's place but jumps only
- * when a Resume row (book_place) started it. A track change waits a poll, so the previous track's
- * time never counts for the new one. */
-static void resume_poll(void) {
-    unsigned now = (unsigned)time_now_ms(), at, n;
-    if (now - st.rs_at < 1000) return;
-    st.rs_at = now;
-    int sec = 0, total = 0;
-    void *r = queue_now(&at, &n);
-    if (!r || player_playtime_and_length(&sec, &total) < 0 || total <= 0) {
-        /* a stop (not a load's or seek's -1) saves where it stopped, as a track change does: a
-         * track that ends its queue is forgotten there, not left at its last minute's save */
-        if (st.rs_long && mclGetPlayStatus() == 1 && !st.rs_stopped) {
-            st.rs_stopped = 1;
-            if (!st.rs_pending) spot_save(st.rs_sec);
-        }
-        return;
-    }
-    unsigned key = listen_key(r);                   /* a CUE image's tracks share one path */
-    if (now - st.rs_go_at > 8000) st.rs_go_key = 0; /* a Resume row's chapter never came */
-    if (key != st.rs_key) {
-        if (st.rs_long && !st.rs_pending) spot_save(st.rs_sec);
-        st.rs_key = key;
-        st.rs_long = st.rs_stopped = 0;
-        st.rs_settle = 1;
-        return;
-    }
-    if (st.rs_settle) {
-        st.rs_settle = 0;
-        st.rs_spoken = spoken(P(r, REC_PATH));
-        st.rs_file = fnv(FNV_SEED, P(r, REC_PATH));
-        st.rs_cue = I(r, REC_CUE_START);
-        st.rs_end = I(r, REC_CUE_END);
-        int book = st.rs_cue || st.rs_end; /* music CUE images are left alone */
-        int min = resume_min();            /* Q2POD RESUMEMIN, 0 for Off */
-        st.rs_long = book ? st.rs_spoken : (min && total >= min * 60) || st.rs_spoken;
-        if (st.rs_long && !spots_load(0))
-            st.rs_long = 0; /* ring unread: no jump, no save over it */
-        int saved = st.rs_long ? spot_at(st.rs_file) : 0; /* reads the ring spot_keep writes */
-        st.rs_pending = book ? 0 : saved;
-        if (playback_resumed(r)) st.rs_pending = 0;
-        st.rs_sec = st.rs_saved = sec;
-        st.rs_still = 0;
-    }
-    /* Started again after a stop, as a list pick or Play does: back to the place it stopped at. */
-    if (st.rs_stopped) {
-        st.rs_stopped = 0;
-        if (st.rs_long && !st.rs_cue && !st.rs_end && sec < RESUME_START_S &&
-            st.rs_sec >= RESUME_EDGE_S && st.rs_sec < st.rs_total - RESUME_EDGE_S)
-            st.rs_pending = st.rs_sec;
-    }
-    if (st.ch_key == key)
-        st.rs_pending = 0;
-    else
-        st.ch_key = 0;
-    /* A listen: half the track or LISTEN_MAX_S heard, seeks and pauses aside; a repeat starts over.
-     * It scrobbles then too, or with [SCROBBLE] PERCENT once that share of it is heard (of all but
-     * its last 2 s, which a poll a second apart may not see). */
-    if (!st.rs_pending && !st.rs_spoken) {
-        unsigned lk = listen_key(r);
-        if (lk != st.ls_key || (sec < 2 && st.ls_sec > LISTEN_MIN_S)) {
-            st.ls_key = lk;
-            st.ls_sec = sec;
-            st.ls_heard = st.ls_done = st.ls_sent = 0;
-            int pct = scrobble_value("PERCENT");
-            st.ls_pct = pct >= 1 && pct <= 100 ? pct : 0;
-        }
-        int d = sec - st.ls_sec;
-        if (d > 0 && d <= 2) st.ls_heard += d;
-        st.ls_sec = sec;
-        int listen = total / 2 < LISTEN_MAX_S ? total / 2 : LISTEN_MAX_S;
-        if (!st.ls_done && total > LISTEN_MIN_S && st.ls_heard >= listen) {
-            st.ls_done = 1;
-            play_count(r, lk);
-        }
-        if (!st.ls_sent && total > LISTEN_MIN_S &&
-            st.ls_heard >= (st.ls_pct ? (total - 2) * st.ls_pct / 100 : listen)) {
-            st.ls_sent = 1;
-            scrobble(r, total, st.ls_heard);
-        }
-    }
-    if (!st.rs_long) return;
-    st.rs_total = total;
-    if (key == st.rs_go_key) { /* a Resume row's chapter, the playing one too, once it starts */
-        if (sec < 1 || sec >= RESUME_START_S) return; /* the old position until it does */
-        st.rs_go_key = 0;
-        st.rs_pending = st.rs_go;
-    }
-    if (st.rs_pending) {
-        if (sec < 1) return; /* not playing yet: a paused boot resume waits for Play */
-        if (sec < RESUME_START_S) {
-            /* blocks the UI up to 2 s, as Scrub's commit; past the hook: nobody pressed, no wait */
-            stock_seek_time_trampoline(st.rs_pending);
-            sec = st.rs_pending;
-        }
-        st.rs_pending = 0;
-        st.rs_sec = st.rs_saved = sec;
-        return;
-    }
-    st.rs_still = sec == st.rs_sec ? st.rs_still + 1 : 0;
-    st.rs_sec = sec;
-    int moved = sec - st.rs_saved;
-    if (moved && (st.rs_still >= 2 || moved >= RESUME_SAVE_S || moved <= -RESUME_SAVE_S)) {
-        st.rs_saved = sec;
-        spot_save(sec);
-    }
-}
-
-/* A takeover app's row (addon.c takeover, docs/boot.md#apps-that-take-over-the-device), its id in
- * S90play's flag: demo ends for the app. demo cannot start it itself: such an app needs the
- * screen, the keys and ALSA. So demo ends; S90play sees the flag, runs the app and starts demo
- * again when it exits. Bluetooth's daemons are not demo's children and keep the headphones
- * connected, so the app finds them and plays there. The queue is saved as power-off saves it,
- * charging is handed back as at boot, the watchdog (checkappprocess.sh, which reboots once demo is
- * gone) and hciplayer (which holds the DAC's PCM) are stopped, and demo is killed outright, so no
- * exit handler can hang it. */
-void ringnav_hand_over(void) {
-    int quiet_bt = bt_handover_route(); /* latch the output before stopping its producer */
-    playback_save();
-    save_memoryplay_info();
-    player_stop();
-    radio_stop();
-    addon_stop(); /* the card apps' loops run on past demo: each asked to end */
-    bt_handover_quiet(quiet_bt);
-    if (st.charge_held) switch_charge_enable(1);
-    /* An app's software mixer would be capped by the headset's absolute volume, left at the Q2's:
-     * open it to the maximum volume limit. Demo syncs it back on return. */
-    if (pod_value(POD_BT_LINK) && g_bluetoothflag && bt_linkstatus &&
-        (unsigned)btctl_transport_get_volume() <= 127)
-        btctl_transport_set_volume(((g_maxvolume < 100 ? g_maxvolume : 100) * 127 + 50) / 100);
-    ringnav_clean_end(); /* the watchdog would outlive demo's kill; nothing to report */
-    spot_kill("killall checkappprocess.sh; killall -9 hciplayer; ", "; sync; kill -9 $PPID");
 }
 
 /***************************************************************************************************
@@ -9586,134 +8683,6 @@ int ringnav_keydown(void *ctx, event_t *event) {
 /***************************************************************************************************
  * Setting editors
  **************************************************************************************************/
-
-/* Stock's setting editors, which have no list. Brightness, maximum and startup volume and balance
- * step with the wheel through their own +/- (limits and saving stay stock's), and Centre goes back.
- * Quick Settings' brightness slider has no +/-: its value is set, firing stock's change callback.
- * Set date and time and the sleep timer edit one text_selector field at a time, outlined by
- * edit_paint: the wheel turns it, Centre moves to the next field and, after the last, to OK, which
- * Centre presses; a turn on OK goes back to the fields. A double Centre turns the screen off. */
-static int slider_page(widget_t *top) {
-    const char *name = top ? widget_get_prop_str(top, "name", "") : "";
-    return !tk_strcmp(name, "backlight_page") || !tk_strcmp(name, "maxvol_page") ||
-           !tk_strcmp(name, "bootvol_page") || !tk_strcmp(name, "balance_page");
-}
-
-int fields(widget_t *top) {
-    const char *name = top ? widget_get_prop_str(top, "name", "") : "";
-    return !tk_strcmp(name, "manualtime_page")      ? 5 + (time_form(top) && !g_time24h_flag)
-           : !tk_strcmp(name, "sleepshutdown_page") ? 2
-                                                    : 0;
-}
-
-widget_t *field_widget(widget_t *top, int f) {
-    static const char *const names[] = { "tselector_year", "tselector_month", "tselector_day",
-                                         "tselector_hour", "tselector_min",   "btn_enter" };
-    int n = fields(top);
-    if (n == 6 && f == 5) return (void *)0; /* AM/PM */
-    /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): f is 0..n (field_at, time_rows) */
-    return n ? widget_lookup(top, names[f == n ? 5 : n == 2 ? f + 3 : f], 1) : (void *)0;
-}
-
-/* The field the wheel edits. */
-static int field_at(widget_t *top) {
-    int n = fields(top), f = clamp_step(widget_get_prop_int(top, "_edit_field", 0), n, 0);
-    widget_t *slide = n >= 5 && f < n ? widget_lookup(top, "slide_view", 1) : (void *)0;
-    return slide ? field_on_page(f, widget_get_prop_int(slide, "value", 0) == 1) : f;
-}
-
-void field_set(widget_t *top, int f) {
-    prop(top, "_edit_field", f);
-    int n = fields(top);
-    widget_t *slide = n >= 5 && f < n ? widget_lookup(top, "slide_view", 1) : (void *)0;
-    if (slide) widget_set_prop_int(slide, "value", f >= 3);
-    widget_invalidate_force(top, (void *)0);
-}
-
-/* The side keys move between the fields and OK, where there's one: Next on, Previous back, stopping
- * at the ends. */
-static int field_key(widget_t *top, unsigned key) {
-    int n = fields(top);
-    if (!n || (key != KEY_FWD_BTN && key != KEY_BACK_BTN)) return 0;
-    /* a pending Centre would step (or press OK) again. ponytail: it's dropped, not run, so under
-     * Classic it can be the switched-off Sleep Timer's flip */
-    stop_timer(&st.edit_press);
-    field_set(top, clamp_step(field_at(top), n - time_form(top), key == KEY_FWD_BTN ? 1 : -1));
-    return 1;
-}
-
-static int edit_single(const void *info) {
-    st.edit_press = 0;
-    widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
-    if (!usable() || window_manager_is_animating(wm) || pointer_down()) return 0;
-    *(volatile unsigned char *)KEY_LOCKOUT = 0; /* stock's wheel lockout after the centre key */
-    int n = fields(top), f = field_at(top);
-    widget_t *hidden = n && !geom_val(V_TOOLBAR) ? widget_lookup(top, "view_sleep", 1) : (void *)0;
-    if (hidden && !widget_get_visible(hidden)) /* the switch's off: only its row is showing */
-        switch_click(0, 0);
-    else if (!n) {
-        if (slider_page(top)) navigator_back();
-    } else if (f < n - time_form(top))
-        field_set(top, f + 1);
-    else {
-        widget_t *ok = field_widget(top, n);
-        char click[0x30];
-        if (ok) time_click(ok, pointer_event_init(click, EVT_CLICK, ok, 0, 0));
-    }
-    return 0;
-}
-
-static int edit_key(widget_t *top, unsigned key) {
-    int qs = top && !tk_strcmp(widget_get_prop_str(top, "name", ""), "statusbar_dialog");
-    int n = fields(top);
-    if (!qs && !n && !slider_page(top)) return 0;
-    if (key == KEY_CENTER) {
-        if (qs) return 0;
-        int press = center_press(&st.edit_press, &st.edit_at, edit_single, 0);
-        if (!press)
-            press = center_press(&st.edit_press, &st.edit_at, edit_single,
-                                 0); /* after an overdue one */
-        if (press == 2) screen_off();
-        return 1;
-    }
-    if (key != KEY_PREV && key != KEY_NEXT) return 0;
-    /* sliding open or shut (quick_stuck's states, or its slide timer): the wheel waits for it */
-    if (qs && ((unsigned)(I(g_dropdown_menu_state, 0) - 1) < 2 ||
-               widget_get_prop_int(top, "timer_idex", -1) != -1))
-        return 1;
-    if (qs && quick_volume()) return 0; /* stock's wheel volume */
-    widget_t *wm = window_manager();
-    if (window_manager_is_animating(wm) || pointer_down()) return 1;
-    int dir = key == KEY_NEXT ? 1 : -1;
-    if (qs) {
-        widget_t *slider = widget_lookup(top, "slider_backlight", 1);
-        if (!slider || !widget_get_visible(slider)) return 1;
-        int value = widget_get_prop_int(slider, "value", 0);
-        int min = widget_get_prop_int(slider, "min", 0),
-            max = widget_get_prop_int(slider, "max", 100);
-        int next = min + clamp_step(value - min, max - min, dir);
-        if (next != value) widget_set_prop_int(slider, "value", next);
-    } else if (!n) {
-        widget_t *button = widget_lookup(top, dir > 0 ? "img_add" : "img_dec", 1);
-        char click[0x30];
-        if (button && widget_get_prop_bool(button, "enable", 1))
-            stock_dispatch_trampoline(button, pointer_event_init(click, EVT_CLICK, button, 0, 0));
-    } else {
-        int f = field_at(top);
-        widget_t *sel = field_widget(top, f);
-        unsigned options = f < n && sel ? text_selector_count_options(sel) : 0;
-        if (time_form(top))
-            time_wheel(top, f, dir);
-        else if (f == n)
-            field_set(top, dir > 0 ? 0 : n - 1);
-        else if (options && options <= 0x7fffffff) {
-            int index = I(sel, SELECTOR_INDEX), next = clamp_step(index, (int)options - 1, dir);
-            if (next != index) text_selector_set_selected_index(sel, (unsigned)next);
-            field_set(top, f);
-        }
-    }
-    return 1;
-}
 
 /* ringnav_paint, after the children: the field the wheel edits, framed in white; OK, when it is
  * next, as a selected row: Minimal's off-white card with its label dark. */
