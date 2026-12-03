@@ -1061,3 +1061,18 @@ def test_classic_s_album_list_shows_no_artist_and_no_rules(fw, ui, song, stock_c
     page, rows, heights, _ = album_list(fw, ui, song, tracks, theme, b'Band')
     assert rows == want and heights == {fw.fn('page_h', C.c_int, C.c_int)(h)}
     assert not fw.calls('widget_get_canvas') and not rules(fw, ui, page)
+
+
+def test_the_worker_frees_each_path_once_compared(fw, ui, song):
+    Files(fw, {})
+    probe = Probe(fw, {b'/m/%d' % i: 60 + i for i in range(3)})
+    assert start(fw, ui, [song(b'/m/%d' % i) for i in range(3)]) == 1
+    ds = fw.var('durations__ds', Ds)
+    held = []
+
+    def stat(dirfd, path, *rest, inner=probe.stat):  # job_t: the path, then rec_t's 24 bytes
+        held.append(sum(bool(C.c_void_p.from_address(ds.jobs + i * 32).value) for i in range(3)))
+        return inner(dirfd, path, *rest)
+    fw.mock('ringnav_statx', stat)
+    finish(fw, probe)
+    assert held == [3, 3, 3, 3, 2, 2]  # two stats a file: the last compared path is kept, those before it are gone
