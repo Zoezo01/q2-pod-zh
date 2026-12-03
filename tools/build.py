@@ -727,6 +727,10 @@ PNG_GRAY_WORDS = ((0x5cb93c, (0xafa20054,)), (0x5cba0c, (0xafa2004c,)),
 # The bal toolsTrimLeft on each name copy in the two library name comparators (0x5cc870, 0x5cd188, the
 # Chinese and other-language sorts); they become jal ringnav_sort_key, which also drops a leading article.
 SCAN_REFRESH = (0x5dc4d8, 0x0411fd8d)  # toolsLoadAllFile's existing-song check, each song's
+# toolsLoadAllFile's call of itself for a subfolder (jalr) and its listing of the folder again after it (bal, its delay
+# slot's move harmless), in the one deque all folders shared: ringnav_scan_subfolder gives each subfolder its own.
+SCAN_SUBFOLDER = (0x5dc5d0, 0x0320f809)
+SCAN_RELIST = (0x5dc5fc, 0x0411e7c8)
 AUDIO_EXTENSION_CALLS = (0x5d4cac, 0x5d69fc)  # toolsLoadDirectory and recursive scan
 M3U_DIR_CALL = 0x518768  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
 # localmusic_playlist_row_on_click's tk_thread_create(localmusic_playlist_add_selected, 0), the picker's add of the
@@ -1684,7 +1688,7 @@ FUNCTIONS = {
  'toolsHanziToPinyin': ('int', 'const char *, char *'),
  'toolsInitDatabase': ('int', 'const char *, const char *, int, int'),  # library_scan.c: db, table, drop, 0
  'toolsClearDbCount': ('void', 'void'),
- 'toolsLoadAllFile': ('int', 'const char *, const char *, int'),  # dir, table, check
+ 'toolsLoadAllFile': ('int', 'const char *, const char *, int'),  # dir, table, check; scan_subfolder.c too
  'toolsDatabaseCommit': ('void', 'void'),
  'toolsGetFreeSpace': ('int', 'const char *'),  # over 1 MB
  'toolsGetUserStop': ('int', 'void'),  # toolsStopUpdateMusic's flag: the scan dialog's Back
@@ -2001,7 +2005,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
@@ -2045,7 +2049,7 @@ def compile_payload(out):  # pragma: no mutate block
         f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_audio_extension', '--undefined=ringnav_record_sort', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
         '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', '--undefined=ringnav_playlist_add', f'--undefined={COVERINFO_CALL[2]}',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
-        '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
+        '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', '--undefined=ringnav_scan_subfolder', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
         *[f'--undefined={name}' for *_, name in WIFI_NAME_CALLS],
         *nav,out/'trampoline.o',*extra,'-o',out/'patch.elf')
     run('llvm-objcopy','-O','binary',out/'patch.elf',out/'patch.bin')
@@ -2396,6 +2400,15 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     for site in BT_SERVICE:
         patch_word(patched, *site, jal(ps['headset_bt_service']), 'Bluetooth: Receive Audio off sends')
     patch_word(patched, *SCAN_REFRESH, jal(ps['ringnav_scan_refresh']), 'folder scan refreshes existing tags')
+    # t9 is this function's own address, from 0x418($sp), formed 0x1fc before; the deque is in GOT page 0xa50000
+    check(struct.unpack_from('<III', raw_demo, fileoff(raw_demo, SCAN_SUBFOLDER[0] - 8)) == (0x8fb90418, 0x02602825, 0x0320f809) and
+          word(raw_demo, SCAN_SUBFOLDER[0] + 4) == 0x8fa4041c and
+          word(raw_demo, SCAN_SUBFOLDER[0] - 0x1fc) == 0x2442c330 and
+          word(raw_demo, SCAN_SUBFOLDER[0] + 8) == 0x8fbc0010 and word(raw_demo, SCAN_RELIST[0] + 4) == 0x02402025 and
+          word(raw_demo, SCAN_RELIST[0] + 8) == 0x8fbc0010 and word(raw_demo, GP - 0x7f44) == 0xa50000,
+          'toolsLoadAllFile: unexpected subfolder call or listing deque')
+    patch_word(patched, *SCAN_SUBFOLDER, jal(ps['ringnav_scan_subfolder']), 'a subfolder is listed into its own deque')
+    patch_word(patched, *SCAN_RELIST, 0, 'a folder is listed once by the scan')
     patch_word(patched, *TAG_TEXT, jal(ps['ringnav_gbk_tag']), 'tag text GBK only when it reads as GBK')
     check(word(raw_demo, GENRE_COPY[0] - 4) == 0x8f99f680,
           'genre copy: expected strcpy import')
