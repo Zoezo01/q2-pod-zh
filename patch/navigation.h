@@ -342,6 +342,9 @@ extern void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing 
 extern int queue_loaded(void);
 extern void *coverflow_tracks(widget_t *page);
 extern void *coverflow_album(widget_t *page);
+extern const unsigned char *coverflow_sorts(unsigned *n, int *now);
+extern void coverflow_sort_pick(int sort, void *r);
+extern const char *sort_text(int sort);
 extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
@@ -721,6 +724,14 @@ int ringnav_usb_config(void), ringnav_usb_detect(void), ringnav_usb_status(void)
 int stock_usb_config_trampoline(void), stock_usb_detect_trampoline(void);
 int stock_usb_status_trampoline(void);
 
+/* album_sort.c: Library -> Albums' order (SORT_*), the hold menu's orders and a pick of one, and an
+ * Albums list put in it */
+int album_order(void), album_order_state(void);
+const unsigned char *album_orders(unsigned *n, int *now);
+void album_order_pick(int sort, void *r), album_sort(void *list, int n);
+extern int coverflow_sort(void *list, int sort); /* coverflow.c */
+void art_twins(void *list);                      /* navigation.c */
+
 /* library_lists.c */
 void album_view_toggle(void);
 /* ringnav_localclass's: Albums' kept list for a load of cls (its size, else 0), and after an Albums
@@ -732,10 +743,20 @@ int era_menu(void *ctx, event_t *event);
 int era_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ctx);
 int long_songs(void *ctx, event_t *event);
 void *songs_by_path(const char *const *paths, unsigned n);
+/* library_scan.c: Update Library's walk, a song's answer and its row's UPDATE (tags.c
+ * tags_refresh); the page's Full scan row */
+void scan_untagged(void);
+int scan_known(void *row), scan_write(const char *sql), tags_refresh(void *row, unsigned id),
+    ringnav_updatemusic(void *win, void *ctx);
+extern int stock_updatemusic_trampoline(void *, void *);
 /* durations.c: UI-thread API (duration_seconds and duration_text in peq.h); the worker alone
  * probes files, the UI publishes after join. */
 int durations_start(void *songs), durations_busy(int *done, int *total);
 void durations_cancel(void), durations_poll(void), durations_shutdown(int bounded);
+int duration_stat(const char *path, unsigned *stamp); /* size, mtime, its ns; any thread's */
+/* FNV-1a 64 over s, from FNV64_SEED */
+#define FNV64_SEED 0xcbf29ce484222325ull
+unsigned long long fnv64(unsigned long long h, const char *s);
 void mp_counted(void *r, unsigned key, unsigned evicted);
 int most_played(void *ctx, event_t *event);
 int shuffle_menu(void *ctx, event_t *event);

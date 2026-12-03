@@ -224,6 +224,7 @@ demo	0x4f42a4	0x4	on_wm_idle_status	the only call to player_mainscheduling, afte
 demo	0x4f449c	0x4	on_wm_idle_status	2nd of 2 calls to device_reboot, after "dialog/msginfo_dialog"; patch/system.c BT_ABNORMAL
 demo	0x4f4d18	0x4	on_wm_timer_dialog	`addiu $4, $17, 0x23f4, forming "/tmp/notfile"`, the delay slot of 1st of 2 calls to access, after "dialog/msginfo_dialog"; patch/crossfade.c fades_into
 demo	0x4f4ddc	0x4	on_wm_timer_dialog	`b +139 words` (1st of 12 such), before 2nd of 4 calls to navigator_window_is_exist, after "dialog/msginfo_dialog"; patch/playback.c UNPLAYABLE_NEXT_RET
+demo	0x4f53e4	0x4	navigator_create_page_by_name	`lw $25, GOT[dialog_modal]` (8th of 263 such), after "to_modal"; patch/library_scan.c full_click
 demo	0x4f79b8	0x4	albumcoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
 demo	0x4f79c4	0x4	albumcoverinfo_init	the only call to _deque_push_back; patch/navigation.c ringnav_cover_push, tools/build.py COVER_PUSH
 demo	0x4f7b64	0x4	foldercoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
@@ -384,6 +385,7 @@ demo	0x5d34a4	0x4	tools_parse_cue_file	3rd of 7 calls to toolsIconvConvert, afte
 demo	0x5d3560	0x4	tools_parse_cue_file	4th of 7 calls to toolsIconvConvert, after "gbk"; tools/build.py CUE_TEXT
 demo	0x5d3820	0x4	tools_parse_cue_file	5th of 7 calls to toolsIconvConvert, after "utf-8"; tools/build.py CUE_TEXT
 demo	0x5d3bdc	0x4	tools_parse_cue_file	6th of 7 calls to toolsIconvConvert, after "read file error"; tools/build.py CUE_TEXT
+demo	0x5d3e84	0x4	tools_parse_cue_file	`sw $2, 0x1420($sp)`, the delay slot of 10th of 10 calls to strcpy, after "utf-8"; patch/library_scan.c song_key
 demo	0x5d3f64	0x4	tools_parse_cue_file	7th of 7 calls to toolsIconvConvert, after "utf-8"; tools/build.py CUE_TEXT
 demo	0x5d4cac	0x4	toolsLoadDirectory	2nd of 6 calls to strstr, after "lockscreenimage"; tools/build.py AUDIO_EXTENSION_CALLS
 demo	0x5d67bc	0x4	tools_scan_folder_list	the load of $25 for 2nd of 2 calls to readdir, after "%s/%s"; tools/build.py SCAN_DIRS
@@ -395,6 +397,8 @@ demo	0x5d8f28	0x4	toolsGetMusicInfo	`addiu $4, $17, 0x200` (3rd of 5 such), befo
 demo	0x5d8f34	0x4	toolsGetMusicInfo	4th of 6 calls to strcpy, after "genre"; tools/build.py GENRE_COPY
 demo	0x5d9128	0x4	toolsGetMusicInfo	the load of $25 for the only call to taglib_tag_free_strings, after "albumartist"; patch/tags.c ogg_music_info
 demo	0x5dc4d8	0x4	toolsLoadAllFile	the only call to toolsCheckItemExist, after "%s/%s"; tools/build.py SCAN_REFRESH
+demo	0x5dc5d0	0x4	toolsLoadAllFile	the only call to a pointer, after "%s/%s"; tools/build.py SCAN_SUBFOLDER
+demo	0x5dc5fc	0x4	toolsLoadAllFile	2nd of 2 calls to tools_scan_folder_list, after "%s/%s"; tools/build.py SCAN_RELIST
 demo	0x5dcdac	0x4	table_client_load_rows	1st of 2 calls to a pointer; tools/build.py TABLE_LOAD_CALL
 demo	0x5de094	0x4	table_view_on_event	`addiu $2, $zero, 0x107`, before 1st of 2 calls to widget_dispatch_event_to_target_recursive, after "table_view"; patch/ipod.json event_abi_words
 demo	0x5fb18c	0x4	hscroll_label_inner_width	`addiu $6, $zero, 0x2` (1st of 2 such), before 1st of 2 calls to style_get_int; patch/offsets.inc NP_CAPS_PX

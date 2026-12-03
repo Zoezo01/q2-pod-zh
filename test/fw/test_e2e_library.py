@@ -132,7 +132,7 @@ class Disk:
         return have
 
     def fwrite(self, data, size, count, f, *_):
-        self.handles[f][2] += C.string_at(data, size * count)
+        self.handles[f][2] = (self.handles[f][2] or b'') + C.string_at(data, size * count)
         return count
 
     def fseek(self, f, offset, whence, *_):

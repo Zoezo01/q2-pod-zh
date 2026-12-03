@@ -1908,6 +1908,55 @@ def test_a_cover_s_menu_reads_its_cover_through_the_blink(hold, recs, ui, fw):
     assert hold.dialog in ui.stack and fw.fn('qm_record', C.c_void_p)() == album  # the menu on top: the cover still
 
 
+LIBRARY_SORTS = ['Album', 'Artist', 'Year', 'Recently Added', 'Most Played', 'Random']
+
+
+def on_a_cover(hold, recs, ui, fw, scoped=0):
+    """Cover Flow on two covers, the second at the centre, its hold menu open."""
+    albums = [recs(path=f'/mnt/mmc/Music/{a}', album=a, artist='The Beatles', kind=4, id_=i + 7) for i, a in enumerate('ab')]
+    cf = cover_flow(fw, ui, 1)  # COVERS
+    cf.scoped = scoped
+    hold.slide = C.create_string_buffer(0x100)
+    struct.pack_into('<i', hold.slide, O['SLIDE_INDEX'], 1)
+    cf.slide, cf.albums = C.addressof(hold.slide), hold.deques.new(albums)
+    hold.hold()
+    return cf, hold.menu()
+
+
+def test_a_cover_s_sort_lists_the_library_s_orders_and_saves_the_one_picked(hold, recs, ui, fw):
+    hold.card.files['/mnt/data/ringnav-coversort'] = (6).to_bytes(4, 'little')  # Year
+    cf, rows = on_a_cover(hold, recs, ui, fw)
+    assert rows[-1] == 'Sort: Year'
+    hold.pick('Sort: Year')
+    assert hold.title() == 'Sort' and ui.rows(hold.view()) == LIBRARY_SORTS and ticked_rows(ui, hold.view()) == ['Year']
+    hold.pick('Most Played')
+    assert hold.dialog not in ui.stack and not ui.toasts
+    assert hold.card.files['/mnt/data/ringnav-coversort'] == (3).to_bytes(4, 'little')
+    assert (cf.sort, cf.held_id) == (3, 8) and ui.pending() == [ui.fn('coverflow__resorted')]  # the held cover's id
+
+
+def test_the_rated_albums_covers_have_their_own_sorts(hold, recs, ui, fw):
+    hold.card.files['/mnt/data/ringnav-coversort'] = (6).to_bytes(4, 'little')
+    fw.var('cf', Cf).sort = 5  # Rating
+    cf, rows = on_a_cover(hold, recs, ui, fw, scoped=2)
+    assert rows[-1] == 'Sort: Rating'
+    hold.pick('Sort: Rating')
+    assert ui.rows(hold.view()) == ['Rating', 'Album', 'Artist', 'Year', 'Most Played']
+    hold.pick('Album')
+    assert hold.card.files['/mnt/data/ringnav-ratedsort'] == bytes(4)
+    assert hold.card.files['/mnt/data/ringnav-coversort'] == (6).to_bytes(4, 'little')  # the library's stays
+
+
+def test_an_artist_s_covers_have_no_sort(hold, recs, ui, fw):
+    _, rows = on_a_cover(hold, recs, ui, fw, scoped=1)
+    assert not [r for r in rows if r.startswith('Sort')]
+
+
+@pytest.mark.parametrize('text, word', [(b'Sort: Year', b'Year'), (b'Ordre : Album', b'Album'), (b'Par album', b'Par album')])
+def test_a_choice_is_its_sort_text_past_the_colon(fw, text, word):
+    assert fw.fn('queue_menu__after_colon', C.c_char_p, C.c_char_p)(text) == word
+
+
 def test_go_to_folder_opens_the_songs_folder(hold, recs, ui, st):
     hold.now_playing([song(recs, i) for i in range(3)])
     hold.folders.add('/mnt/mmc/Music')
@@ -2764,8 +2813,55 @@ def test_an_album_rows_menu_shuffles_rates_and_goes_to_its_artist(hold, recs, ui
     hold.songs_page('localclass_page', albums, sel=1, cls=0xf003)
     hold.hold()
     assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Favourites', 'Rate Album', 'Add to Playlist',
-                           'Go to Artist']
+                           'Go to Artist', 'Sort: Album']
     assert hold.title() == 'Revolver'
+
+
+def test_an_album_rows_sort_saves_the_order_before_the_menu_closes(hold, recs, ui, st, fw):
+    albums = [recs(album=a, artist='The Beatles', kind=4, id_=i + 1) for i, a in enumerate(('Help!', 'Revolver'))]
+    hold.songs_page('album_page', albums, sel=1, cls=0xf003)
+    hold.hold()
+    hold.menu()
+    hold.pick('Sort: Album')
+    assert hold.title() == 'Sort' and ticked_rows(ui, hold.view()) == ['Album']
+    assert ui.rows(hold.view()) == ['Album', 'Artist', 'Year', 'Recently Added', 'Most Played']  # no Random: a list to find in
+    hold.pick('Year')
+    calls = [n for n, _ in fw.calls() if n in ('write_int_config', 'window_close')]
+    assert calls[-2:] == ['write_int_config', 'window_close']  # the page loads its list inside the close
+    saved = [(a[0], cstr(a[1]), cstr(a[2])) for _, a in fw.calls('write_int_config')]
+    assert saved == [(2, 'Q2POD', 'ALBUMSORT')] and fw.fn('album_order', C.c_int)() == 6  # SORT_YEAR
+    # the load: the album held is found again by its id, and its row selected once the page has its rows
+    table = ui.child(hold.page, 'table_client', 0, 30, 375, 290)
+    ui.nodes[table].name = 'table_client'
+    ui.nodes[hold.list].visible = False  # the page's own list is its table
+    for field, value in (('ROW_HEIGHT', 72), ('TABLE_ROWS', 2)):
+        C.c_int.from_address(table + O[field]).value = value
+    fw.mock('toolsQueryDbTable', lambda *_: 0)
+    hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value].reverse()
+    fw.fn('album_sort', None, C.c_void_p, C.c_int)(fw.var('fw_ctx_p_deque_showlist', C.c_uint).value, 2)
+    ui.due('album_sort__held_due')
+    props = ui.nodes[table].props
+    assert (props['_ringnav_index'], props['_ringnav_count']) == (0, 2) and not fw.var('album_sort__held', C.c_int).value
+    assert fw.calls('widget_invalidate_force')[-1][1][0] == table
+    _, row, scope = st('pos', C.c_int * 3)
+    assert (row, scope) == (1, C.c_int(props['_ringnav_scope']).value)  # the next open's row too, + 1
+
+
+@pytest.mark.parametrize('page, held', [('artistinfo_page', 1), ('album_page', 9)])
+def test_another_page_s_rows_or_a_gone_album_s_are_left_alone(hold, recs, ui, fw, page, held):
+    hold.songs_page(page, [recs(album='Help!', artist='The Beatles', kind=4, id_=1)], sel=0, cls=0xf003)
+    table = ui.child(hold.page, 'table_client', 0, 30, 375, 290)
+    ui.nodes[table].name = 'table_client'
+    fw.var('album_sort__held', C.c_int).value = held
+    fw.fn('album_sort__held_due', C.c_int, C.c_void_p)(None)
+    assert '_ringnav_index' not in ui.nodes[table].props
+
+
+@pytest.mark.parametrize('page, cls', [('album_page', 0xff01), ('localclass_page', 0xf004)])
+def test_the_other_lists_rows_have_no_sort(hold, recs, page, cls):
+    hold.songs_page(page, [recs(album='Help!', artist='The Beatles', kind=4, id_=1)], sel=0, cls=cls)
+    hold.hold()
+    assert not [r for r in hold.menu() if r.startswith('Sort')]
 
 
 def test_an_albums_favourite_is_kept_for_its_next_menu(hold, recs, ui):

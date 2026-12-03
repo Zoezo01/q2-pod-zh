@@ -1448,7 +1448,7 @@ for kw,setup,want in (({},None,('Row 0',SONG_MENU)),
         ({},lambda m:m.open_pages.update({'artistinfo_page','playerjumpinfo_page'}),('Row 0',SONG_MENU[:4])),
         ({'cls':0xff10,'page':'album_page'},None,('Row 0',[*SONG_MENU[:4],'Go to Artist'])),
         ({},lambda m:m.word(m.row(0)+O['REC_ALBUM'],0),('Row 0',[*SONG_MENU[:4],'Go to Artist'])),
-        ({'cls':0xf003,'page':'album_page'},None,('Album',[*GROUP[:3],'Add to Favourites','Rate Album',GROUP[3],'Go to Artist'])),
+        ({'cls':0xf003,'page':'album_page'},None,('Album',[*GROUP[:3],'Add to Favourites','Rate Album',GROUP[3],'Go to Artist','Sort: Album'])),
         ({'cls':0xff01,'page':'album_page'},None,('Album',GROUP)),
         # An artist's tabs set classinfo +0, not g_class_type: Albums first, then Songs after an album.
         ({'cls':0xff07,'page':'artistinfo_page'},lambda m:m.word(syms['g_local_classinfo_save'],0xff01),('Album',GROUP)),
@@ -1590,26 +1590,40 @@ SONGS,STOP,LISTING=0xa50524,0xa50528,0xa50118  # toolsGetMusicNum's count, tools
 class ScanMachine(Machine):
     def __init__(self,tree,songs,patched=True,stop_at=None):
         super().__init__(patched); self.tree=tree; self.added=[]; self.stop_at=stop_at
-        for n in ('toolsSetScanFolderPath','toolsCheckItemExist','deque_size','deque_at','sprintf@GLIBC_2.0'): self.handlers[syms[n]]='scan:'+n
+        for n in ('toolsSetScanFolderPath','toolsCheckItemExist','_create_deque','deque_init','deque_destroy','deque_size','deque_at',
+                  'sprintf@GLIBC_2.0'): self.handlers[syms[n]]='scan:'+n
+        self.handlers.pop(syms['toolsLoadAllFile'],None)  # stock's own code, as the payload calls it too
         self.handlers[0x5d6520]='scan:list'; self.handlers[0x5da07c]='scan:insert'  # private: lists a folder, adds a song
-        self.word(SONGS,songs); self.word(LISTING,self.alloc(0x20))
+        self.root=self.alloc(0x20); self.word(SONGS,songs); self.word(LISTING,self.root)
+        self.listings={self.root:[]}; self.listed=[]; self.trace=[]; self.paths={}; self.created=0
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if not name.startswith('scan:'): return super().hook(u,address,size,unused)
         assert u.reg_read(UC_MIPS_REG_T9)==address
         name=name[5:].split('@')[0]; a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
         if name=='list':
-            self.path=self.text(a); self.listing=[]
-            for n in self.tree[self.path]:
-                r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(n))
-                self.word(r+O['REC_TYPE'],4 if f'{self.path}/{n}' in self.tree else 8); self.listing.append(r)
-        elif name=='deque_size': assert a==self.get(LISTING); ret=len(self.listing)
-        elif name=='deque_at': ret=self.listing[b]
+            path=self.text(a); self.listed.append(path); self.clear(listing:=self.listings[self.get(LISTING)])
+            for i,n in enumerate(self.tree[path]):
+                r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(n)); self.word(r+O['REC_PATH'],self.string(f'{path}/{n}'))
+                folder=f'{path}/{n}' in self.tree; self.word(r+O['REC_TYPE'],4 if folder else 8); listing.append(r); self.paths[r]=f'{path}/{n}'
+                self.word(r+O['REC_CUE_START'],self.tree[path][:i].count(n))  # a CUE sheet's songs, one name each
+        elif name=='_create_deque':
+            assert self.text(a)=='stSongInfo'; self.created+=1; ret=self.alloc(0x20); self.listings[ret]=None
+        elif name=='deque_init': assert self.listings[a] is None; self.listings[a]=[]
+        elif name=='deque_destroy': assert a not in (self.root,self.get(LISTING)); self.clear(self.listings.pop(a))
+        elif name=='deque_size': assert a==self.get(LISTING); ret=len(self.listings[a])
+        elif name=='deque_at': assert a==self.get(LISTING); ret=self.listings[a][b]
+        elif name=='toolsSetScanFolderPath': self.trace.append((name,self.text(a)))
+        elif name=='toolsCheckItemExist': self.trace.append((name,*self.record(a),self.text(b),c))
         elif name=='sprintf': assert self.text(b)=='%s/%s'; u.mem_write(a,f'{self.text(c)}/{self.text(d)}'.encode()+b'\0')
         elif name=='insert':
-            self.added.append(f'{self.path}/{self.text(self.get(a+O["REC_NAME"]))}'); self.word(SONGS,self.get(SONGS)+1)
+            self.added.append(self.paths[a]); self.trace.append((name,*self.record(a),self.text(b) if b else b)); self.word(SONGS,self.get(SONGS)+1)
             if len(self.added)==self.stop_at: self.byte(STOP,1)  # Back on the Update Library dialog
         self.returns(ret)
+    def record(self,r): return *(self.text(self.get(r+O[k])) for k in ('REC_NAME','REC_PATH')),self.get(r+O['REC_CUE_START'])
+    def clear(self,listing):  # as libcstl frees a deque's records: a read of one after this is of a freed row
+        for r in listing: self.u.mem_write(self.get(r+O['REC_NAME']),b'freed\0'[:len(self.text(self.get(r+O['REC_NAME'])))]); self.u.mem_write(r,b'\xff'*0x58)
+        listing.clear()
 def scan(songs,tree={'/m':['a']},**kw):
     """(return, songs added, stop flag, count): 1 finished, 0 stopped."""
     m=ScanMachine(tree,songs,**kw)
@@ -1622,6 +1636,33 @@ assert scan(0,nested)==(1,['/m/a','/m/sub/c','/m/sub/d','/m/b'],0,4); passed()
 assert scan(64998,nested)==(1,['/m/a','/m/sub/c','/m/sub/d','/m/b'],0,65002); passed()  # past 65,000 inside a subfolder
 assert scan(0,nested,stop_at=2)==(0,['/m/a','/m/sub/c'],1,2); passed()  # stock's look at the stop flag before each entry
 assert scan(0,{'/m':['a','b','c']},stop_at=1)==(0,['/m/a'],1,1); passed()
+# Each folder is listed once: a subfolder into a deque of its own (scan_subfolder.c), where stock lists its parent again
+# after it. The records, their order, the calls around them and the stop flag's effect are stock's, at every depth,
+# with or without the folder scan's existing-song check.
+from build import SCAN_SUBFOLDER, SCAN_RELIST
+for site,old,new in ((*SCAN_SUBFOLDER,jal(payload_syms['ringnav_scan_subfolder'])),(*SCAN_RELIST,0)):
+    assert (struct.unpack_from('<I',(B/'stock-demo').read_bytes(),fileoff(demo,site))[0],struct.unpack_from('<I',demo,fileoff(demo,site))[0])==(old,new)
+deep={'/m':['first',"it's",'song.flac','empty','a.ape','a.ape','a.ape','last'],  # folders first and last, a CUE sheet's songs
+      '/m/first':["Don't.flac",'one'],'/m/first/one':['1.flac','two','2.flac'],'/m/first/one/two':['three','x.flac','none','y.flac'],
+      '/m/first/one/two/three':['z.flac'],'/m/first/one/two/none':[],"/m/it's":["who's"],"/m/it's/who's":["a'b.flac"],
+      '/m/empty':[],'/m/last':['l','l2'],'/m/last/l':['in.flac'],'/m/last/l2':['only']}
+def walked(check,patched,tree=deep,stop_at=None):
+    m=ScanMachine(tree,0,patched,stop_at); m.budget=2_000_000
+    ret=m.call(address=syms['toolsLoadAllFile'],args=(m.string('/m'),m.string('songtable'),check,0),gap=0)
+    assert m.get(LISTING)==m.root and list(m.listings)==[m.root]  # the deque put back and no other left, stopped or not
+    return (ret,m.trace,m.u.mem_read(STOP,1)[0],m.get(SONGS)),m
+folders=[f'{p}/{n}' for p in deep for n in deep[p] if f'{p}/{n}' in deep]
+for check in (0,1):
+    want,m=walked(check,False); assert len(m.added)==13 and len(m.listed)==1+2*len(folders)
+    got,m=walked(check,True); assert got==want and sorted(m.listed)==sorted(deep) and m.created==len(folders)
+    for stop_at in range(1,14):
+        want,_=walked(check,False,stop_at=stop_at); got,m=walked(check,True,stop_at=stop_at)
+        assert got==want and got[0]==0 and len(m.listed)==len(set(m.listed)); passed()
+# A root with its slash, and an empty card, which answers stock's -1.
+m=ScanMachine({'/m/':['s','a'],'/m//s':['b']},0)
+assert m.call(address=syms['toolsLoadAllFile'],args=(m.string('/m/'),0,0,0),gap=0)==1 and m.added==['/m//s/b','/m//a']
+assert m.listed==['/m/','/m//s']; passed()
+assert walked(0,True,{'/m':[]})[0]==walked(0,False,{'/m':[]})[0]==(-1,[('toolsSetScanFolderPath','/m')],0,0); passed()
 # A folder rescan refreshes existing tags in place, including quoted paths/tags and CUE rows.
 # Run the actual recursive scanner and refresh wrapper against SQLite; full scans still add songs.
 from build import SCAN_REFRESH
@@ -1683,6 +1724,96 @@ m.tree['/m']=['new.flac',"it's.flac"]
 assert m.rescan()==1 and m.added==['/m/new.flac'] and m.get(SONGS)==65001 and not m.u.mem_read(STOP,1)[0]
 assert m.db.execute('select albumsonger from songtable where id=7').fetchone()==("New artist's tags",)
 passed()
+# Update Library's quick scan (library_scan.c) through stock's own toolsLoadAllFile and insert (0x5da07c): only the
+# folder listing, the tag read and SQLite's C API are ours, the last over a real database. The first scan is full; the
+# next one sends the insert new songs only, updates a changed one by its id, and takes away a deleted one; a CUE sheet
+# read the same costs no SQL, and an edited one updates its track from the sheet.
+class QuickScanMachine(FileMocks,ScanMachine):
+    def __init__(self,tree):
+        super().__init__(tree,0); self.file_mocks('qs:'); self.handlers.pop(0x5da07c); self.info={}; self.sqls=[]
+        self.db=sqlite3.connect(':memory:',isolation_level=None); self.cues={}; self.reads=[]; self.looked=0
+        for n in ('toolsInitDatabase','toolsClearDbCount','toolsDatabaseCommit','toolsGetFreeSpace','toolsCheckItemExist','toolsGetMusicInfo',
+                  'toolsTrimLeft','toolsTrimRight','toolsHanziToPinyin','utf8_to_pinyin','sqlite3_exec','sqlite3_free','taglib_file_new','taglib_file_tag',
+                  'taglib_file_free','strcpy@GLIBC_2.0','strncmp@GLIBC_2.0','strstr@GLIBC_2.0','qsort@GLIBC_2.0','open@GLIBC_2.0','read@GLIBC_2.0',
+                  'close@GLIBC_2.0','unlink@GLIBC_2.0','fflush@GLIBC_2.0','fsync@GLIBC_2.0','ferror@GLIBC_2.0','fileno@GLIBC_2.0',
+                  '__ctype_toupper_loc@GLIBC_2.3'):
+            self.handlers[syms[n]]='qs:'+n
+        self.handlers.pop(syms['toolsGetUserStop'],None); self.handlers[syms['strcmp@GLIBC_2.0']]='tk_strcmp'
+        def syscall(u,intno,unused):
+            assert u.reg_read(UC_MIPS_REG_V0)==4366; fd=signed(u.reg_read(REGS[0])); path=self.text(u.reg_read(REGS[1]))
+            at=self.stat(path if fd==-100 else f'/mnt/mmc/{path}'); buf=self.get(u.reg_read(UC_MIPS_REG_SP)+16); u.mem_write(buf,bytes(256))
+            if at is not None: self.word(buf+28,0o100644); self.word(buf+40,at[0]); self.word(buf+112,at[1])
+            u.reg_write(UC_MIPS_REG_A3,at is None); u.reg_write(UC_MIPS_REG_V0,2 if at is None else 0)  # ENOENT, as the kernel returns it
+        self.u.hook_add(UC_HOOK_INTR,syscall)
+    def stat(self,path):
+        folder,name=path.rsplit('/',1)
+        return self.info.get(path,(1,1)) if name in self.tree.get(folder,()) else None
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,'')
+        a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
+        if name=='scan:list':
+            path=self.text(a); self.clear(listing:=self.listings[self.get(LISTING)])
+            for n in self.tree[path]:
+                for cue in self.cues.get(f'{path}/{n}',(None,)):
+                    r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(cue[2] if cue else n)); self.word(r+O['REC_PATH'],self.string(f'{path}/{n}'))
+                    self.word(r+O['REC_TYPE'],4 if f'{path}/{n}' in self.tree else 8); self.word(r+O['REC_CREATED'],777); listing.append(r)
+                    if cue:
+                        for at,v in zip((O['REC_CUE_START'],O['REC_CUE_END']),cue): self.word(r+at,v)
+                        for at in (O['REC_ALBUM'],O['REC_ARTIST'],O['REC_TITLE']): self.word(r+at,self.string(cue[2]))
+            return self.returns(0)
+        if not name.startswith('qs:'): return super().hook(u,address,size,unused)
+        name=name[3:].split('@')[0]
+        if name=='toolsInitDatabase':
+            self.word(O['SHARED_DB'],123); ret=1
+            if c: self.db.execute('drop table if exists songtable'); self.sqls.append('drop')
+            self.db.execute('create table if not exists songtable(id INTEGER PRIMARY KEY AUTOINCREMENT,filename,fileurl,album,songer,style,name,composer,'
+                            'albumsonger,year,track,cd_num,time,time_end,time_create,Initial,bitdepth,samprate)')
+        elif name=='toolsClearDbCount': self.word(O['SCAN_PENDING'],0); self.word(SONGS,0); self.byte(STOP,0)
+        elif name=='toolsDatabaseCommit': assert not self.get(O['SCAN_PENDING']) and not self.db.in_transaction
+        elif name=='toolsGetFreeSpace': ret=1
+        elif name=='toolsCheckItemExist': self.looked+=1
+        elif name=='toolsGetMusicInfo':
+            path=self.text(c); self.reads.append((a,path)); u.mem_write(b,bytes(0x694)); u.mem_write(b+0x280,f'1 {self.stat(path)[1]}'.encode()); self.word(b+0x690,96000); ret=1
+        elif name in ('toolsHanziToPinyin','utf8_to_pinyin'): u.mem_write(b,self.text(a).encode()+b'\0')
+        elif name=='toolsTrimLeft' or name=='toolsTrimRight': u.mem_write(a,self.text(a).strip().encode()+b'\0')
+        elif name in ('taglib_file_new','taglib_file_tag'): ret=456
+        elif name=='strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
+        elif name=='strncmp': x,y=self.raw(a)[:c],self.raw(b)[:c]; ret=(x>y)-(x<y)
+        elif name=='strstr': at=self.text(a).find(self.text(b)); ret=a+at if at>=0 else 0
+        elif name=='qsort': self.qsort(a,b,c,d)
+        elif name=='open': ret=9
+        elif name=='read': ret=4096
+        elif name=='__ctype_toupper_loc': table=self.alloc(1024); ret=self.alloc(4); self.word(ret,table); u.mem_write(table,struct.pack('<256I',*[ord(chr(i).upper()) if i<128 else i for i in range(256)]))
+        elif name=='unlink': self.files.pop(self.text(a),None)
+        elif name=='sqlite3_exec':
+            sql=self.text(b); self.sqls.append(sql); assert a==123
+            try:
+                for row in self.db.execute(sql).fetchall():
+                    values=self.alloc(4*len(row))
+                    for i,x in enumerate(row): self.word(values+4*i,self.string(str(x)))
+                    if self.nested(c,d,len(row),values,0): ret=4; break
+            except sqlite3.OperationalError: ret=1
+        elif name in self.FILE_NAMES: ret=self.file_op(u,name,a,b,c,d)
+        self.returns(ret)
+    FILE_NAMES=[n.split('@')[0] for n in FileMocks.FILE_FNS]
+    def update(self):
+        self.reads=[]; self.sqls=[]; self.count=60_000_000
+        assert self.call(address=payload_syms['library_update'],args=(self.string('/mnt/mmc'),1,0,0),gap=0)==1
+        assert not self.looked and self.get(SONGS)==self.rows('count(*)')[0]
+        self.db.execute('create index if not exists songtable_album on songtable(album collate nocase)')  # library_scan's
+        return [s.split(' ',1)[0] for s in self.sqls if s[:6] in ('insert','update','delete')]
+    def rows(self,what): return [r[0] for r in self.db.execute(f'select {what} from songtable order by id')]
+m=QuickScanMachine({'/mnt/mmc':["it's.flac",'sub','z.mp3'],'/mnt/mmc/sub':['image.flac','b.mp3']})
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,'Two')]
+assert m.update()==['insert']*5 and m.sqls[1]=='drop' and m.rows('time_create')==[777]*5; passed()
+assert m.rows('fileurl')==["/mnt/mmc/it's.flac",'/mnt/mmc/sub/image.flac','/mnt/mmc/sub/image.flac','/mnt/mmc/sub/b.mp3','/mnt/mmc/z.mp3']
+assert m.update()==[] and not m.reads and m.rows('id')==[1,2,3,4,5]; passed()
+m.tree['/mnt/mmc'].append('new.mp3'); m.tree['/mnt/mmc/sub'].remove('b.mp3'); m.info["/mnt/mmc/it's.flac"]=(1,2)
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,"Two's")]
+assert m.update()==['update','update','insert','delete'] and [p for a,p in m.reads]==["/mnt/mmc/it's.flac",'/mnt/mmc/new.mp3']
+assert m.rows('id')==[1,2,3,5,6] and m.rows('name')==['1 2','One',"Two's",'1 1','1 1'] and m.rows('samprate')[0]==96000
+assert m.rows('filename')==["it's.flac",'One',"Two's",'z.mp3','new.mp3']; passed()
+assert m.update()==[] and not m.reads; passed()
 import scenarios.library
 # Saved Favourites and playlist entries stay stored, in order, including spoken-only lists.
 paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',
@@ -4550,7 +4681,7 @@ for action,want in ((0,['A','early','late','B','C']),(1,['A','B','C','early','la
     m=CoverflowMachine(); m.found=[track(m,'late','/p/z',2,1),track(m,'early','/p/a',1,2)]
     m.open(); m.word(m.slide+O['SLIDE_INDEX'],2)
     m.press(100); assert m.hold()==11 and m.release()==0
-    assert m.nodes[m.title]['text']=='Album 2' and m.labels()==[*COVER_ALBUM,'Add to Playlist','Go to Artist']
+    assert m.nodes[m.title]['text']=='Album 2' and m.labels()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album']
     assert m.hold()==0
     m.pick(action); m.pick(action); m.advance(0); blink_out(m)
     assert m.names()==want and not m.playback() and not m.plays and m.top==m.page
@@ -4577,7 +4708,7 @@ assert m.names(m.get(syms['tools_pdeq_directory']))==['staged'] and m.pool()==[0
 m=CoverflowMachine(); m.open(); m.run(6)
 assert m.opened[-1][:2]==('localmusic/artistinfo_page',O['CLASS_ALBUMS']); passed()
 m=CoverflowMachine(); m.word(m.albums[0]+O['REC_ARTIST'],0); m.open(); m.press(100); assert m.hold()==11
-assert m.labels()==[*COVER_ALBUM,'Add to Playlist']; passed()
+assert m.labels()==[*COVER_ALBUM,'Add to Playlist','Sort: Album']; passed()
 # Closing the source before the deferred open never creates a dialog.
 m=CoverflowMachine(); m.open(); m.press(100)
 assert m.call(O['KEY_PLAY'],address=syms['on_wm_keylong_fun'],event_type=O['EVT_KEY_LONG'],gap=0)==11
@@ -4666,7 +4797,7 @@ for theme_ in '102':
     m,*_=usb_page(1,theme_=theme_,machine=UsbMachine); assert not m.timers
 passed()
 m=AlbumRateMachine(); m.open(); m.word(m.slide+O['SLIDE_INDEX'],1); a1=m.aid(m.albums[1])
-assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist'] and m.top==m.page; passed()
+assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album'] and m.top==m.page; passed()
 # The rating panel under Classic: no opaque fill of its own; the gloss, one fill per row of its 110; "3 Hearts".
 rk=classic_light_new(AlbumRateMachine); rk.mock('strstr@GLIBC_2.0'); rk.open(); rk.word(rk.slide+O['SLIDE_INDEX'],1); assert rk.run(4) is None and rk.panel()
 rp=rk.panel(); assert rk.nodes[rp]['style:normal:bg_color']==0 and 'style:normal:round_radius' not in rk.nodes[rp] and wbox(rk,rp)[2:]==(320,126)  # the panel's 304 x 110, its ring and soft shadow
@@ -4861,7 +4992,7 @@ for albums,want in (([1,0],['c','d','a','b']),([0],None)):
     passed()
 # Library Albums rows rate as covers do, their album split as Coverflow's.
 m=AlbumRateMachine(page='album_page',cls=O['CLASS_ALBUMS']); m.page=m.top; a0=m.aid(m.row(0))
-assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist']
+assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album']
 assert m.rate(4) is None and m.kept()==[(a0&~7)|4] and not song_side_effects(m)
 assert m.run(3) is None and m.kept()==[(a0&~7)|5]; passed()
 # A browse change under the picker saves nothing.

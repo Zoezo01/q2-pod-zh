@@ -14,8 +14,8 @@
 #define HOME_PLACEHOLDER "default_album_home"
 
 extern int stock_home_trampoline(widget_t *win, void *ctx),
-    stock_scan_all_trampoline(void *, void *), stock_scan_folder_trampoline(void *, void *),
-    stock_delete_song_trampoline(void *, void *), stock_file_created_trampoline(const char *),
+    stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
+    stock_file_created_trampoline(const char *),
     stock_album_cover_trampoline(const char *, const char *, int, int);
 
 enum { PREPARING, COVERS, TRACKS };
@@ -35,7 +35,7 @@ static int library_write(int (*stock)(void *, void *), void *a, void *b) {
 }
 /* Stock's songtable has only its primary key, so an album's songs (getMusicByAlbum's like, on the
  * UI thread at each album open), a file's row (deleteMusicFromMusicDb, the folder scan's check and
- * refresh) and Recently Added each read the whole table. Update Library drops the table, and
+ * refresh) and Recently Added each read the whole table. A full scan drops the table, and
  * its indexes with it, so a scan ends by adding them: on its own thread and stock's shared handle,
  * while the library still reads as scanning. A library no scan has run on since has none and reads
  * as before. A reader on another connection makes the create fail (after the 500 ms the shared
@@ -69,9 +69,7 @@ static int library_scan(int (*stock)(void *, void *), void *a, void *b, int drop
     if (!toolsGetUserStop()) durations_scanned();
     return result;
 }
-int coverflow_scan_all(void *a, void *b) {
-    return library_scan(stock_scan_all_trampoline, a, b, 1);
-}
+int coverflow_scan_all(void *a, void *b) { return library_scan(library_update, a, b, 1); }
 /* toolsGetFileCreateTime (0x5d0954) dates a song (time_create, Recently Added's order) by stat's
  * st_ctime, on FAT32 the directory entry's creation time, but by st_atime on exFAT cards, where
  * stat has no creation time; every read moves that, so a full update dated the whole library to
@@ -864,7 +862,6 @@ unsigned artist_id(const char *name) {
  * album_plays); Random by playback.c's rand_below, reshuffled whenever the list is rebuilt. Ties
  * keep the stock order, and the Unknown row stays last. Ranks come from ALBUM_SQL with another
  * ORDER BY (toolsQueryDbTable without its name sort), matched back to the rows by album_cmp. */
-enum { SORT_ALBUM, SORT_ARTIST, SORT_ADDED, SORT_PLAYED, SORT_RANDOM, SORT_RATING, SORT_YEAR };
 #define SORT_FILE PEQ_ROOT "/mnt/data/ringnav-coversort"
 /* The rated albums' Sort: most hearts first, Album, Artist, Year, then Most Played. */
 #define RATED_SORT_FILE PEQ_ROOT "/mnt/data/ringnav-ratedsort"
@@ -894,11 +891,17 @@ static const char *const sort_names[] = {
     N_("Sort: Most Played"), N_("Sort: Random"), N_("Sort: Rating"),
     N_("Sort: Year")
 };
+const char *sort_text(int sort) { return tr(sort_names[sort]); } /* "Sort: Album" */
+/* The page's own orders. */
+static const unsigned char *page_sorts(unsigned *n) {
+    *n = cf.scoped ? sizeof rated_sorts : sizeof all_sorts;
+    return cf.scoped ? rated_sorts : all_sorts;
+}
 /* The order step after cf.sort (dir 1), or cf.sort itself (0), in the page's own orders; an
  * order not among them is the first (Album, or the rated albums' Rating). */
 static int sort_next(int dir) {
-    const unsigned char *o = cf.scoped ? rated_sorts : all_sorts;
-    unsigned n = cf.scoped ? sizeof rated_sorts : sizeof all_sorts, i = 0;
+    unsigned n, i = 0;
+    const unsigned char *o = page_sorts(&n);
     while (i < n && o[i] != cf.sort) ++i;
     return i == n ? o[0] : o[(i + (unsigned)dir) % n];
 }
@@ -1372,7 +1375,7 @@ static int tags_cmp(void *a, void *b) {
 static void *album_copies(void *list) {
     return pod_value(POD_CF_DUP_ALBUMS) ? without_copies(list, tags_cmp, 0) : list;
 }
-/* cf.stock's album_rows while sorted() ranks it. */
+/* The album_rows of the list ordered() ranks. */
 static row_t *stock_rows;
 static unsigned stock_n;
 static int album_index(void *r) { return album_in(stock_rows, stock_n, r); }
@@ -1556,25 +1559,22 @@ static int by_artist(const void *a, const void *b) {
     return d ? d : by_rank(a, b);
 }
 
-/* cf.stock in the Sort's order: cf.stock itself for Album. Out of memory, the Sort falls back to
- * Album too, so its card says what is shown. */
-static void *sorted(void) {
-    unsigned n = deque_size(cf.stock);
-    int artist = cf.sort == SORT_ARTIST, played = cf.sort == SORT_PLAYED;
-    order_t *v = cf.sort == SORT_ALBUM ? 0 : calloc(n + 1, sizeof *v);
-    if (!cf.scoped) /* the rated page's sort is its own */
-        cf.year_old = pod_value(POD_YEAR_OLD), cf.artists = I(artist_type, 0);
+/* list, its albums in stock's order, in sort's: a list of its own, or list itself for Album or out
+ * of memory. Under Year *of, where asked for, is each row's year, 0 undated. */
+static void *ordered(void *list, int sort, unsigned short **of) {
+    unsigned n = deque_size(list);
+    int artist = sort == SORT_ARTIST, played = sort == SORT_PLAYED;
+    order_t *v = sort == SORT_ALBUM ? 0 : calloc(n + 1, sizeof *v);
     unsigned *sum = v && played ? calloc(n + 1, sizeof *sum) : 0;
     char *keys = v && artist ? calloc(n + 1, ARTIST_KEY) : 0;
-    int ranked = cf.sort != SORT_RATING && cf.sort != SORT_RANDOM; /* uses album_index */
-    stock_rows = v && ranked ? album_rows(cf.stock, &stock_n, album_cmp, 0) : 0;
+    int ranked = sort != SORT_RATING && sort != SORT_RANDOM; /* uses album_index */
+    stock_rows = v && ranked ? album_rows(list, &stock_n, album_cmp, 0) : 0;
     if (!v || (ranked && !stock_rows) || (played && !sum) || (artist && !keys)) {
         free(v), free(sum), free(keys), free(stock_rows), stock_rows = 0;
-        cf.sort = SORT_ALBUM;
-        return cf.stock;
+        return list;
     }
     for (unsigned i = 0; i < n; ++i) {
-        void *r = v[i].r = deque_at(cf.stock, i);
+        void *r = v[i].r = deque_at(list, i);
         v[i].rank = ~0u, v[i].idx = (int)i;
         if (keys) {
             const char *a = cover_artist(r);
@@ -1583,27 +1583,47 @@ static void *sorted(void) {
             v[i].artist = keys + i * ARTIST_KEY;
         }
     }
-    if (cf.sort == SORT_RATING)
+    if (sort == SORT_RATING)
         for (unsigned i = 0; i < n; ++i) v[i].rank = 5u - (unsigned)rate_kept(1, album_id(v[i].r));
     else if (sum) {
         album_plays(album_index, sum);
         for (unsigned i = 0; i < n; ++i)
             if (sum[i]) v[i].rank = ~sum[i]; /* most first; never played after, in stock order */
-    } else if (cf.sort == SORT_RANDOM)
+    } else if (sort == SORT_RANDOM)
         for (unsigned i = 0; i < n; ++i) v[i].rank = rand_below(~0u);
     else
-        rank_by(v, cf.sort == SORT_ADDED ? SORT_SQL "max(time_create) desc" : year_sql());
+        rank_by(v, sort == SORT_ADDED ? SORT_SQL "max(time_create) desc" : year_sql());
     qsort(v, n, sizeof *v, artist ? by_artist : by_rank);
     void *out = song_list();
     for (unsigned i = 0; i < n; ++i) _deque_push_back(out, v[i].r);
-    if (!cf.scoped && cf.sort == SORT_YEAR) {
-        free(years);
-        years_of = out;
-        years = calloc(n + 1, sizeof *years); /* out of memory, all undated: one group */
-        for (unsigned i = 0; years && i < n; ++i) years[i] = v[i].year;
+    if (of && sort == SORT_YEAR) {
+        free(*of);
+        *of = calloc(n + 1, sizeof **of); /* out of memory, all undated: one group */
+        for (unsigned i = 0; *of && i < n; ++i) (*of)[i] = v[i].year;
     }
     free(v), free(sum), free(keys), free(stock_rows), stock_rows = 0;
     return out;
+}
+/* cf.stock in the Sort's order: cf.stock itself for Album. Out of memory, the Sort falls back to
+ * Album too, so its card says what is shown. */
+static void *sorted(void) {
+    if (!cf.scoped) /* the rated page's sort is its own */
+        cf.year_old = pod_value(POD_YEAR_OLD), cf.artists = I(artist_type, 0);
+    void *out = ordered(cf.stock, cf.sort, cf.scoped ? 0 : &years);
+    if (out == cf.stock)
+        cf.sort = SORT_ALBUM;
+    else if (!cf.scoped && cf.sort == SORT_YEAR)
+        years_of = out;
+    return out;
+}
+/* Library -> Albums' list in place, as the covers' (album_sort.c); 0, as it was, out of memory. */
+int coverflow_sort(void *list, int sort) {
+    void *out = ordered(list, sort, 0);
+    if (out == list) return 0;
+    deque_clear(list);
+    deque_assign(list, out);
+    deque_destroy(out);
+    return 1;
 }
 /* albums (split's rows) in place by year, as year_sql, or by name (Playback's Artist album order
  * A-Z), ranked over their names alone (of_names): the query's order, then the albums it missed,
@@ -3296,8 +3316,8 @@ static struct {
 /* Hide Duplicate Albums as cf.stock was built: a change builds it again at the next open. */
 static int stock_dups;
 static void load_albums(unsigned t0) {
-    int on_sort = cf.on_sort; /* taken whatever this load shows */
-    cf.on_sort = 0;
+    int on_sort = cf.on_sort, held = cf.held_id; /* taken whatever this load shows */
+    cf.on_sort = cf.held_id = 0;
     if (cf.resort && !cf.scoped) { /* Sort changed: its order read again */
         cf.resort = cf.sort_read = 0;
         if (cf.albums && cf.albums != cf.stock) deque_destroy(cf.albums);
@@ -3360,7 +3380,8 @@ static void load_albums(unsigned t0) {
      * else on the album they last centred. ponytail: a song with no album tag (a folder play's
      * records carry none) is never looked for, so those open on the last centre. */
     unsigned at, queued;
-    void *now = P(mcl_pdeqplaylist, 0) && !on_sort && !cf.scoped ? queue_now(&at, &queued) : 0;
+    void *now =
+        P(mcl_pdeqplaylist, 0) && !on_sort && !held && !cf.scoped ? queue_now(&at, &queued) : 0;
     tail.song = now, tail.at = -1;
     if (now && !(P(now, REC_ALBUM) && *(const char *)P(now, REC_ALBUM))) now = 0;
     int playing = 0;
@@ -3374,7 +3395,7 @@ static void load_albums(unsigned t0) {
         if (i && !(i % 1000)) cf_trace(t0, "jobs ", i, count);
         void *r = deque_at(cf.albums, i);
         unsigned key = album_key(r);
-        if (now && !album_cmp(r, now))
+        if (held ? I(r, REC_ID) == held : now && !album_cmp(r, now))
             cf.album = (int)i, playing = 1, now = 0;
         else if (key == cf.saved_album && !on_sort && !cf.scoped && !playing)
             cf.album = (int)i;
@@ -3390,7 +3411,7 @@ static void load_albums(unsigned t0) {
     free(shared);
     free(keys);
     cf_trace(t0, "done jobs=", cf.total, count);
-    if (playing) tail.at = cf.album;
+    if (playing && !held) tail.at = cf.album;
     if (on_sort) cf.album = (int)count; /* the Sort card, pressed again and again */
     cf.done = cf.cancel = 0;
     if (cf.total && card_space(ART_DIR) && !pthread_create(&cf.thread, 0, worker, 0)) {
@@ -3973,7 +3994,7 @@ static int sort_saved(void) {
 
 /* Cover Flow settings' Sort: its label ("Sort: Album"), and a press's next order, saved,
  * which Coverflow takes at its next open (load). */
-const char *coverflow_sort_name(void) { return tr(sort_names[sort_saved()]); }
+const char *coverflow_sort_name(void) { return sort_text(sort_saved()); }
 void coverflow_sort_step(void) {
     int sort = sort_saved();
     unsigned i = 0;
@@ -3983,24 +4004,51 @@ void coverflow_sort_step(void) {
     cf.resort = 1;
 }
 
-/* The rated albums' Sort card: the next order, saved, and the covers again in it, still on the Sort
- * card. The stock list is kept, so nothing is queried but the order's own ranking. */
-static int resort(const void *unused) {
-    cf.timer = 0;
-    cf.sort = sort_next(1);
+static void sort_save(void) {
     if (cf.scoped)
         BLOB_IO(RATED_SORT_FILE, cf.sort, 1);
     else
         BLOB_IO(SORT_FILE, cf.sort, 1);
+}
+/* The covers again in cf.sort. The stock list is kept, so nothing is queried but the order's own
+ * ranking. */
+static int resorted(const void *unused) {
+    cf.timer = 0;
     if (cf.albums != cf.stock) deque_destroy(cf.albums);
     cf.albums = 0;
-    cf.on_sort = 1;
     load();
     return 0;
+}
+/* The rated albums' Sort card: the next order, saved, still on the Sort card. */
+static int resort(const void *unused) {
+    cf.sort = sort_next(1);
+    sort_save();
+    cf.on_sort = 1;
+    return resorted(0);
+}
+/* The hold menu's Sort on a cover of the library's or the rated albums (queue_menu.c): the page's n
+ * orders and the one it has, the library's as saved (Display may have changed it since); 0 for an
+ * artist's covers, which have their own order. */
+const unsigned char *coverflow_sorts(unsigned *n, int *now) {
+    if (cf.scoped && cf.scoped != RATED_ALBUMS) return 0;
+    *now = cf.scoped ? cf.sort : sort_saved();
+    return page_sorts(n);
+}
+/* One of them picked on the cover r, saved: the covers again in it, r still at the centre, by the
+ * id the kept list has for it in every order (the Unknown card's is -1). The order shown already
+ * is left as it is, but Random, dealt again. */
+void coverflow_sort_pick(int sort, void *r) {
+    if (sort == cf.sort && (cf.scoped || sort == sort_saved()) && sort != SORT_RANDOM) return;
+    cf.sort = sort;
+    sort_save();
+    cf.held_id = I(r, REC_ID);
+    if (!cf.scoped) cf.resort = 1; /* a page closed before the load reads it at its next open */
+    rearm(&cf.timer, resorted, 0);
 }
 
 /* Clicks only schedule: a screen change never destroys the widget whose click is running. */
 static int pick(void *ctx, event_t *event) {
+    if (cf.held_id) return 0; /* a Sort picked loads first, on the same timer */
     int i = (int)(long)ctx, n = (int)deque_size(cf.albums);
     if (i >= n && cf.scoped == ARTIST_ALBUMS)
         rearm(&cf.timer, i == n && ALSO_CARD ? appears : play_all, 0);
@@ -4082,6 +4130,7 @@ static int closed(void *ctx, event_t *event) {
     if (cf.saved_album) BLOB_IO(LAST_ALBUM, cf.saved_album, 1);
     flip_free();
     drop();
+    cf.held_id = 0; /* a Sort picked whose load the close took (coverflow_sort_pick) */
     cf.page = cf.body = cf.covers = cf.slide = 0;
     if (cf.scoped == RATED_ALBUMS) {
         if (cf.albums != cf.stock) deque_destroy(cf.albums);

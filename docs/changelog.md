@@ -2,11 +2,15 @@
 
 - **1.9.9**:
   - Display: a new accent, **Pink**, in every theme. It comes after Green in the **Accent** row, under **Display → Appearance**.
+  - Cover Flow: hold Play/Pause on a cover to change the order. **Sort**, the last row, lists Album, Artist, Year, Recently Added, Most Played and Random, and the cover stays in the middle (#513). The rated albums' covers have it too.
+  - Albums: hold Play/Pause on an album to change the order of the list. **Sort**, the last row, lists Album, Artist, Year, Recently Added and Most Played, and the album you held stays selected.
   - Podcasts: while a file in the card's `Podcasts` folder plays, Next skips 30 seconds ahead and Previous 15 seconds back, as in a podcast app. They changed episode or started it again. Pick another episode from its list. Audiobooks and music are as before. After Tether, by nullsumme.
+  - Update Library: **Scan music now** reads only the songs that are new or changed since the last scan, so a second update takes much less time. The first one after this update reads every song. **Full scan**, a new row on the **Update Library** page, does that at any time. After Q2 Neo, by jackngzx.
+  - Library: **Update Library** reads each folder once. It read a folder again after every folder inside it, so a card with many folders took longer than it needed. Idea from jackngzx's Q2 Neo.
   - Home: a language picked in the first-start guide no longer turns the Shortcut row's name into **Rockbox**.
   - Minimal and Modern: on **Lock Screen**, **More** and **Update Library**, a touched row no longer shows square corners behind its rounded highlight, and the wheel's highlight fills the row again (#655). It began in 1.9.7.
   - Controls: after **Shut Down?** is cancelled, the next hold of another button works. It did nothing, once. Thanks to jackngzx (q2-neo) for finding it.
-  - Now Playing: when you skip to a song whose cover takes a moment to read, the last cover stays up for up to a second instead of the blank one. Classic is as before. After q2-neo, by jackngzx.
+  - Now Playing: when you skip to a song whose cover takes a moment to read, the last cover stays up for up to a second instead of the blank one. This is for songs on the card, not DLNA, Tidal or Baidu. Classic is as before. After q2-neo, by jackngzx.
   - Playback: **Crossfeed**, under **Mono Audio**, lets each ear hear a little of the other channel, as speakers do: **Off**, **Low**, **Medium** or **High**. It works on the headphone jacks and Bluetooth, not on Line Out, USB, DSD, Internet Radio or Spotify. Off by default. Its design is Boris Mikhaylov's bs2b.
   - Playback: **Album Skip**, in **Library & Folders**, plays the next album when one ends. Shuffle, repeat or a changed queue stop this. Off by default.
   - Library: **Split Artists** and **Split Genres**, in **Library & Folders**, list a song tagged "A; B" or "A / B" under each name, and **Split Artists** one tagged "A feat. B". **AC/DC** and **Simon & Garfunkel** stay whole. Off by default.

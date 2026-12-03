@@ -640,7 +640,7 @@ int stock_home_trampoline(void *win, void *ctx) { return 0; }
 /* The songtable writers' stock bodies; during_write runs inside one, as an open mid-scan would. */
 static void (*during_write)(void);
 static int stock_write(void) { if (during_write) during_write(); return 0; }
-int stock_scan_all_trampoline(void *a, void *b) { return stock_write(); }
+int library_update(void *a, void *b) { return stock_write(); } /* library_scan.c: test/fw/test_library_scan.py */
 int stock_scan_folder_trampoline(void *a, void *b) { return stock_write(); }
 int stock_delete_song_trampoline(void *a, void *b) { return stock_write(); }
 void library_scope_scan(void) {} /* the marker walk: test/library_scope.py */
