@@ -2712,7 +2712,7 @@ def test_the_sleep_timer_switched_off_has_its_row_to_switch(fw, keys, st):
     top.find(b'time').add(W(ui, 'view', 'view_sleep')).visible = 0  # only the switch's row shows
     top.add(W(ui, 'image', 'img_switch'))
     centre(ui, keys)
-    assert ui.due('navigation__switch_due') and field(top) == 0
+    assert ui.due('settings__switch_due') and field(top) == 0
 
 
 class Canvas:
@@ -3642,8 +3642,8 @@ def test_a_lone_centre_on_now_playing_turns_the_screen_off(fw, keys, st):
     top = ui.window('playing_page')
     st('np_win', C.c_void_p).value = top.p
     assert keys(KEY_CENTER) == STOP and not fw.calls('on_wm_keyup_fun')  # a second press may come: a scrub
-    assert [ui.timers[t][2] for t in ui.due('navigation__np_single')] == [O['DOUBLE_CLICK_MS']]
-    ui.fire('navigation__np_single')
+    assert [ui.timers[t][2] for t in ui.due('now_playing__np_single')] == [O['DOUBLE_CLICK_MS']]
+    ui.fire('now_playing__np_single')
     assert [C.c_int.from_address(c[1][1] + EVENT_KEY).value for c in fw.calls('on_wm_keyup_fun')] == [KEY_CENTER]
 
 
@@ -3676,7 +3676,7 @@ class Skip:
         fw.mock('image_base_set_image', lambda w, name, *_: setattr(self.image, 'value', C.string_at(name)) or 0)
         np_front.update = np_front.UPDATE(self.update)
         C.memmove(NP_UPDATE, b'\x48\xb8' + struct.pack('<Q', C.cast(np_front.update, C.c_void_p).value) + b'\xff\xe0', 12)
-        self.fw, self.poll = fw, fw.fn('navigation__np_art_poll', None)
+        self.fw, self.poll = fw, fw.fn('np_art_poll', None)
 
     def update(self, win, force):
         if not self.kind.value:

@@ -353,7 +353,7 @@ def test_config_value_any_text(fw):
 
 @pytest.mark.parametrize('i, choices', [(0, 2), (1, 2), (2, 3), (3, 2), (4, 2), (10, 4), (11, 2), (12, 2), (15, 2), (POD['POD_BIG_LIB'], 2), (POD['POD_PL_CF'], 2)])
 def test_pod_rows_choices(fw, i, choices):
-    assert fw.fn('navigation__pod_choices', C.c_int, C.c_uint)(i) == choices
+    assert fw.fn('settings__pod_choices', C.c_int, C.c_uint)(i) == choices
 
 
 def test_pod_settings_defaults(fw):
@@ -612,7 +612,7 @@ class Card:
 def root_next(fw, entries, name):
     Card(fw, entries)
     out = C.create_string_buffer(name, 256)
-    fw.fn('navigation__root_next', None, C.c_void_p)(out)
+    fw.fn('settings__root_next', None, C.c_void_p)(out)
     return out.value
 
 
@@ -625,7 +625,7 @@ def test_folder_root_steps_through_top_folders(fw, name, following):
 
 
 def test_folder_root_any_names(fw):
-    next_ = fw.fn('navigation__root_next', None, C.c_void_p)
+    next_ = fw.fn('settings__root_next', None, C.c_void_p)
     rng = random.Random(0xf01)
     card = Card(fw, [])
     for _ in range(600):
@@ -639,7 +639,7 @@ def test_folder_root_any_names(fw):
 
 def test_no_card_is_the_card(fw):
     out = C.create_string_buffer(b'Music', 256)
-    fw.fn('navigation__root_next', None, C.c_void_p)(out)
+    fw.fn('settings__root_next', None, C.c_void_p)(out)
     assert out.value == b''
 
 
@@ -654,14 +654,14 @@ def test_folder_root_opens_only_a_top_level_folder(fw, name, mode, stat, opens):
         return stat
     fw.mock('fw___xstat', xstat)
     path = C.create_string_buffer(265)
-    assert fw.fn('navigation__root_dir', C.c_int, C.c_void_p)(path) == opens
+    assert fw.fn('root_dir', C.c_int, C.c_void_p)(path) == opens
     assert path.value == b'/mnt/mmc/' + name
 
 
 def test_folder_root_any_saved_name(fw):
     config = Config(fw)
     fw.mock('fw___xstat', lambda version, path, info, *_: C.c_uint.from_address(info + 20).__setattr__('value', 0o040755))
-    root_dir = fw.fn('navigation__root_dir', C.c_int, C.c_void_p)
+    root_dir = fw.fn('root_dir', C.c_int, C.c_void_p)
     rng = random.Random(0xf02)
     for _ in range(1200):
         name = bytes(rng.choice(b'ab./ \xe9') for _ in range(rng.randrange(0, 255)))
@@ -674,7 +674,7 @@ def test_folder_root_of_the_longest_name_fits(fw):
     name = b'n' * 255
     Config(fw, FOLDERROOT=name)
     path = C.create_string_buffer(265)
-    fw.fn('navigation__root_dir', C.c_int, C.c_void_p)(path)
+    fw.fn('root_dir', C.c_int, C.c_void_p)(path)
     assert len(path.value) == 264 and path.raw[264] == 0
 
 
@@ -743,12 +743,12 @@ def test_csv_toggle_round_trip(fw, heap):
 @pytest.mark.parametrize('i, key, label', [(0, b'TIDAL', b'TIDAL'), (1, b'SPOTIFY', b'Spotify'), (2, b'DOWNLOADS', b'Tidal Downloads'),
                                            (3, b'RADIO', b'Internet Radio'), (4, b'AIRPLAY', b'AirPlay')])
 def test_fixed_services(fw, i, key, label):
-    svc = fw.fn('navigation__svc', C.c_char_p, C.c_int, C.c_int)
+    svc = fw.fn('settings__svc', C.c_char_p, C.c_int, C.c_int)
     assert svc(i, 0) == key and svc(i, 1) == label
 
 
 def test_card_apps_sit_between_spotify_and_the_rest(fw, st):
-    svc = fw.fn('navigation__svc', C.c_char_p, C.c_int, C.c_int)
+    svc = fw.fn('settings__svc', C.c_char_p, C.c_int, C.c_int)
     st('svc_n').value = 2
     assert svc(1, 0) == b'SPOTIFY' and svc(2, 0) is None and svc(3, 0) is None  # no apps on this card
     assert svc(4, 0) == b'DOWNLOADS' and svc(6, 0) == b'AIRPLAY'
@@ -1926,7 +1926,7 @@ class Services:
             C.c_void_p.from_address(base + 8 * i).value = C.addressof(self.keep[0])
         self.config = Config(fw, **config)
         fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: self.written.append(C.string_at(value)) and 0)
-        self.toggle = fw.fn('navigation__svc_toggle', C.c_int, C.c_int)
+        self.toggle = fw.fn('settings__svc_toggle', C.c_int, C.c_int)
 
 
 def test_a_service_hides_and_shows_again(fw, st, scratch):
@@ -1968,7 +1968,7 @@ def test_root_click_saves_the_next_folder(fw):
     Config(fw, FOLDERROOT=b'art')
     seen = []
     fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: seen.append((C.string_at(key), C.string_at(value))) and 0)
-    fw.fn('navigation__root_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    fw.fn('settings__root_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert seen == [(b'FOLDERROOT', b'Music')]
 
 
@@ -2646,7 +2646,7 @@ def test_rate_panel_gone_with_its_window(fw, st):
 
 
 def test_artist_cf_gone_clears_what_it_held(fw, st):
-    gone = fw.fn('navigation__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
+    gone = fw.fn('library_pages__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
     win, veil = st('art_cf_win', C.c_void_p), st('art_cf_veil', C.c_void_p)
     win.value, veil.value = 0x10, 0x20
     gone(0x30, None)
@@ -3078,16 +3078,16 @@ def test_selected_ink_is_the_selected_widgets(fw, st):
 
 def test_artist_songs_by_the_artist_setting(fw):
     fw.var('fw_ctx_artist_type', C.c_int).value = 1
-    assert fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None) == 0
+    assert fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None) == 0
     assert fw.calls('getMusicByAlbumArtist')[0][1][0] == C.addressof(fw.var('fw_ctx_g_local_classinfo_save', C.c_char)) + 0x10d
     fw.var('fw_ctx_artist_type', C.c_int).value = 0
-    fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None)
+    fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None)
     assert len(fw.calls('getMusicBySonger')) == 1
 
 
 def test_artist_songs_of_the_unknown_artist(fw):
     fw.var('fw_ctx_g_local_classinfo_save', C.c_char * host.tools_build.CONTEXT_DATA['g_local_classinfo_save'])[0xa] = b'\1'
-    fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None)
+    fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None)
     assert fw.calls('getMusicBySonger')[0][1][0] == 0
 
 

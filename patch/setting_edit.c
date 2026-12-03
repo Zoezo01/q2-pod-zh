@@ -1,6 +1,10 @@
 /* The setting editors: the slider pages, and the date, time and sleep timer fields. */
 #include "navigation.h"
 
+static struct {
+    unsigned edit_press, edit_at; /* a slider or time editor's pending Centre (edit_key) */
+} ed __attribute__((section(".scratch")));
+
 /* The slider's value as a part of w px. */
 int slider_part(widget_t *s, int w) {
     int min = widget_get_prop_int(s, "min", 0), max = widget_get_prop_int(s, "max", 100);
@@ -218,13 +222,13 @@ int field_key(widget_t *top, unsigned key) {
     if (!n || (key != KEY_FWD_BTN && key != KEY_BACK_BTN)) return 0;
     /* a pending Centre would step (or press OK) again. ponytail: it's dropped, not run, so under
      * Classic it can be the switched-off Sleep Timer's flip */
-    stop_timer(&st.edit_press);
+    stop_timer(&ed.edit_press);
     field_set(top, clamp_step(field_at(top), n - time_form(top), key == KEY_FWD_BTN ? 1 : -1));
     return 1;
 }
 
 static int edit_single(const void *info) {
-    st.edit_press = 0;
+    ed.edit_press = 0;
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     if (!usable() || window_manager_is_animating(wm) || pointer_down()) return 0;
     *(volatile unsigned char *)KEY_LOCKOUT = 0; /* stock's wheel lockout after the centre key */
@@ -250,9 +254,9 @@ int edit_key(widget_t *top, unsigned key) {
     if (!qs && !n && !slider_page(top)) return 0;
     if (key == KEY_CENTER) {
         if (qs) return 0;
-        int press = center_press(&st.edit_press, &st.edit_at, edit_single, 0);
+        int press = center_press(&ed.edit_press, &ed.edit_at, edit_single, 0);
         if (!press)
-            press = center_press(&st.edit_press, &st.edit_at, edit_single,
+            press = center_press(&ed.edit_press, &ed.edit_at, edit_single,
                                  0); /* after an overdue one */
         if (press == 2) screen_off();
         return 1;

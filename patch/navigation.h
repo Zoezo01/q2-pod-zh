@@ -28,13 +28,10 @@ typedef struct {
 typedef struct {
     unsigned last_center; /* release time of the pending selection press */
     unsigned center_timer, center_token, center_scope, center_hash, center_hash2;
-    unsigned edit_press, edit_at; /* a slider or time editor's pending Centre (edit_key) */
     int center_id, center_ctx, center_rows;
     unsigned cf_letter, cf_letter_at, cf_letter_timer;
     int cf_letter_held; /* the thumb's letters: shown until it lifts */
     widget_t *cf_letter_surface;
-    unsigned last_home;
-    int home_dir;
     widget_t *home_surface;   /* non-null also marks a step accepted at time zero */
     widget_t *center_top;     /* top window of that press */
     widget_t *center_surface; /* navigation surface of that press */
@@ -101,13 +98,11 @@ typedef struct {
 #define SVC_MAX (SVC_FIXED + APPS_MAX)
 #define SVC_HIDE 260 /* STREAMHIDE, "key,key" */
 #define SVC_PROP "ringnav_svc"
-    widget_t *sc_check[SVC_MAX]; /* the Configuration page's switch labels, by service */
-    int svc_n;                   /* the card apps Streaming listed at its last build */
+    int svc_n; /* the card apps Streaming listed at its last build */
     /* Ratings (ratings.c keeps the rest): Now Playing's window and the window the picker is up on
      * (0 when down); the page a Ratings list or Long Songs opened, with its tracks (page_tracks).
      */
     widget_t *rate_win, *rate_on;
-    int empty_kind; /* the empty Library list empty_toast names and closes */
     widget_t *rt_page;
     void *rt_list;
     int dark; /* 1: the backlight was off at the last UI loop pass; 2: a centre press woke it */
@@ -123,14 +118,7 @@ typedef struct {
         charge_held, artist_cf, year_old, resume, lock_clock, artist_az, hold_home, standby_limit,
         eq_output, smart_wifi, big_library, playlist_cf, scan_durations, cf_position, hide_stream,
         hide_folder, remind_daily, album_skip,
-        crossfeed; /* crossfeed: Playback's level, 0 Off .. 3 High */
-    widget_t *pod_label[POD_COUNT];
-    widget_t *art_cf_win;
-    void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
-    void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
-    widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
-    char art_cf_hint[64];
-    unsigned art_cf_timer;
+        crossfeed;    /* crossfeed: Playback's level, 0 Off .. 3 High */
     unsigned wake_at; /* Wake: Double press, the screen-off centre press a second one must follow */
     unsigned woke_at; /* the centre press that woke the screen, then its first lit loop pass */
     unsigned return_at;          /* chord_gate: Return's press while held, else 0 */
@@ -188,9 +176,6 @@ typedef struct {
     widget_t *bc[3];
     int bc_step;
     unsigned bc_timer, bc_track, bc_repaint;
-    unsigned bc_key, bc_box, bc_shape,
-        bc_url; /* the track, cover and image bc_fit sized for, the box
-                 * it left, the image's w << 16 | h and its track */
     /* Classic (classic_pages): the rating panel, the slider page and its slider; the volume in the
      * time row's place. */
     widget_t *rate_box, *slider_win, *slider_w, *slider_sw;
@@ -205,8 +190,6 @@ typedef struct {
     const char *number_face; /* the slider page's value's, as slider_number last set it */
     unsigned char slider_kind;
     unsigned np_hash; /* of the album text, position and queue length shown, 0 to refresh */
-    unsigned np_art;  /* the track and player cover img_cover last took (np_art_poll) */
-    unsigned np_hold; /* since when the last song's cover stands in (np_update), 0 not */
     unsigned np_seen; /* the track and tags the page's update last drew (np_update_poll), 0 forces
                          the next one */
     unsigned char np_stale; /* a dark tick skipped the update (ringnav_np_tick) */
@@ -220,10 +203,6 @@ typedef struct {
     /* Classic's Spotify or Internet Radio Now Playing (stream_ipod): its slanted art's widget, and
      * the radio's bar, always full */
     widget_t *stream_art, *stream_bar;
-    /* The info page's Genre line: its label, np_info's copy (genre_fill), and px scrolled. */
-    widget_t *genre_label;
-    int genre_off;
-    unsigned genre_timer;
     /* The selected row's marquee (marq_moved); Time in Title off (bar_title). */
     widget_t *marq_row, *marq_label;
     unsigned marq_timer;
@@ -233,8 +212,6 @@ typedef struct {
      * scrub_to is the target second, scrub_moved set once the wheel changed it. */
     unsigned np_press, np_press_at, scrub_timer, scrub_track, settle_timer;
     int scrub, scrub_to, scrub_moved, settle_played;
-    int held_sec; /* a paused seek to scrub_to on scrub_track: the player's second then, +1; 0 none
-                   */
     /* The lyrics (np_lyrics.c keeps the rest), of the song lyric_song, their rows built for
      * lyric_rows_song: lyric_held once the wheel or a drag moved them; lyric_glide while the glide
      * moves them. */
@@ -251,12 +228,11 @@ typedef struct {
         scrub_single,                        /* Single Press Scrub (np_key) */
         theme_booted,                        /* theme_boot ran (ringnav_ui_load) */
         raw_ink,                             /* a final colour's draw: ui_ink leaves it alone */
-        geom;            /* the geometry set theme_boot wrote; 0, SET0, until then */
-    int own[THEME_KEYS]; /* the themes' own keys' values (theme_keys[], tools/theme.py), read after
-                            the thirteen */
-    int card_page;       /* a card theme's page (card_theme_load): 0 none, 1 dark, 2 light */
-    int card_rules;      /* the pages a card theme's rules reach (card_rules_used): 1 << CARD_* */
-    unsigned keep_lit_at;
+        geom;             /* the geometry set theme_boot wrote; 0, SET0, until then */
+    int own[THEME_KEYS];  /* the themes' own keys' values (theme_keys[], tools/theme.py), read after
+                             the thirteen */
+    int card_page;        /* a card theme's page (card_theme_load): 0 none, 1 dark, 2 light */
+    int card_rules;       /* the pages a card theme's rules reach (card_rules_used): 1 << CARD_* */
     widget_t *sel_accent; /* the row on a coloured selection, for Light Mode's ink */
     int style_depth;      /* nested style hooks (a mutable style's fallback) map nothing */
     widget_t *setting_label[12 + THEME_KEYS]; /* SETTING_OWN + THEME_KEYS */
@@ -279,11 +255,9 @@ typedef struct {
     /* Go to Folder: once set, folder_page opens at go_folder at g_folder_layer go_layer. */
     int go_layer;
     char go_folder[1024]; /* g_folder_path's size */
-    widget_t *root_label; /* Playback settings' Folder Root row */
-    void *album;     /* what an Albums row or Go to album opened (album_open), a one-record deque */
-    char **art_keys; /* an artist's albums tab's art keys by row, 0 for a name's own
-                        (ringnav_artist_list) */
-    unsigned *art_ids; /* and its rows' album_id, 0 for an album not found */
+    char **art_keys;      /* an artist's albums tab's art keys by row, 0 for a name's own
+                             (ringnav_artist_list) */
+    unsigned *art_ids;    /* and its rows' album_id, 0 for an album not found */
     unsigned art_n;
 } scratch_t;
 
@@ -349,15 +323,42 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
-int switch_click(void *ctx, event_t *event);
+int ramp(widget_t *top, widget_t *surface, unsigned scope, int ctx, int dir, unsigned now,
+         int first, int more);
+extern const char *const font_faces[];
+#define WHEEL_RAMP_MS 100 /* scrub and the pixel fallback: one step for this long, then */
+#define WHEEL_MAX_STEP 8  /* one more per this much spin, up to this many */
+#define MARQUEE_MS 50
+#define MARQUEE_PX 2
+extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),
+    coverflow_slant_close(void);
+extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
+/* systembar_showface sets img_bt's image each second: a codec badge (BT_CODECS) while stock shows
+ * the codec, else bar_bt or BT_GLYPH. A new badge shows CODEC_MS, then codec_fade fades it out and
+ * BT_GLYPH in, and bar_sync keeps putting BT_GLYPH back over stock's badge before img_bt paints. */
+static const char *const codecs[] = BT_CODECS;
+extern int coverflow_turning(void), land_key(unsigned key);
+extern widget_t *theme_view;
+int geom_with(const theme_t *T, int setting, int v, int chosen);
+int page_closed(void *ctx, event_t *event);
+/* The Display sub-page the next display_page is to be (DISPLAY_*), 0 for Display itself. */
+enum {
+    DISPLAY_APPEARANCE = 1,
+    DISPLAY_COVERFLOW,
+    DISPLAY_CONTROLS,
+    DISPLAY_THEMES,
+    DISPLAY_HIDE,
+    DISPLAY_SHORTCUT
+};
+extern int library_music, library_first;
+extern void coverflow_paint(widget_t *w, canvas_t *canvas),
+    photos_paint(widget_t *w, canvas_t *canvas), photos_open(const char *root);
 int drill(widget_t *w);
 int into_mark(widget_t *w);
 int tile_in(widget_t *b, widget_t *row);
 extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
     resume_min(void);
-void pod_settings(void);
 extern const char *const ink_state[];
-extern const unsigned standby_hours[4];
 #define COUNT "_ringnav_count"
 #define SEL "_ringnav_index"
 /* library_query's rewrite of albumsonger: an Artists row's name under Album Artist */
@@ -380,7 +381,6 @@ void paint_panel(widget_t *w, canvas_t *canvas, const rect_t *r, const char *sha
 #define PANEL_PAD 8
 #define PANEL_DROP 2
 unsigned stops_row(const stops_t *s, int j, int h) __attribute__((pure));
-int bar_repaint(const void *info);
 /* samplerate.c: Show Sample Rate's setting (pod_value); the tick's read of the rate, 1 when the
  * bar's text changed; bar_sync's px the right-hand group's ink reaches from the battery's right
  * edge; the bar's paint, which draws the text the tick read */
@@ -394,13 +394,7 @@ int language_offered(void); /* language.c */
 int language_zh(void);      /* language.c: the language pack in use is Chinese */
 widget_t *list_row_core(widget_t *view, const char *icon, int (*click)(void *, event_t *),
                         void *ctx, int w, int into);
-int media_find(int kind, char *path);
 void prop(widget_t *w, const char *name, int value);
-char *svc_find(char *hide, int i);
-void svc_hidden(char *s);
-int media_click(void *ctx, event_t *event);
-int stream_config(void *ctx, event_t *event);
-void bar_place(widget_t *w, int y, int h);
 void bar_rect(canvas_t *canvas, unsigned color, int x, int y, int w, int h);
 void dark_bar_rows(canvas_t *canvas, int y, int h);
 void inset_top(canvas_t *canvas, const rect_t *r, int R, unsigned a);
@@ -415,14 +409,10 @@ void row_below(canvas_t *canvas, const rect_t *r, int R, unsigned c);
 const char *style_key(char *key, const char *state, const char *name);
 unsigned wide_len(const unsigned *s);
 widget_t *window_of(widget_t *w);
-void cf_veil(widget_t *win, int on);          /* win unseen (1) or seen again under Coverflow */
-int music_records(void *list, int discovery); /* list's songs less spoken (0) or hidden (1) ones */
 extern const stops_t confirm_dark, confirm_tray, confirm_well;
 int search_key(unsigned key);
 int geom(int group);
 int load_rows(menu_t *m, widget_t *w);
-void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
-unsigned *rec_index(void *songs, unsigned *mask);
 void reveal(menu_t *m, int id, int immediate);
 void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
@@ -433,11 +423,7 @@ void drop_input(void);
 int pointer_down(void);
 unsigned np_track(void);
 int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
-void scrub_end(void);
 void view_still(widget_t *w);
-extern const char *const lock_names[4];
-int lock_choice(void);
-void lock_set(int choice);
 int named_in(const char *names, const char *name);
 int bright_tone(unsigned tone);
 unsigned sel_text(const scheme_t *S);
@@ -445,7 +431,6 @@ int ringnav_dispatch(widget_t *target, event_t *event);
 int compact_now_playing(void);
 /* A swipe between the date and time pages moves the field to that page's first. */
 static inline int field_on_page(int f, int time) { return time != (f >= 3) ? (time ? 3 : 0) : f; }
-const char *bar_title_of(widget_t *win, widget_t **label);
 /* Audited top windows (contexts.inc): each its content-identity class and its flags. */
 enum { CTX_DYNAMIC, CTX_FIXED, CTX_FOLDER, CTX_LOCAL };
 typedef struct {
@@ -483,11 +468,8 @@ int tag_split_list(int cls, void *list);
 void tag_split_rows(void *list, unsigned field, const char *name, int artists);
 char *tag_split_sql(const char *sql);
 widget_t *np_more(void);
-void album_open(void *r);
 int chapter_file(void *r);
 void chapters_open(void *r);
-void *book_place(void *list, void *r, int *at, int *off);
-int song_folder(void *r, char *path);
 
 /* np_lyrics.c */
 void lyric_init(void);
@@ -868,5 +850,51 @@ void slider_open(widget_t *win);
 int field_at(widget_t *top);
 int field_key(widget_t *top, unsigned key);
 int edit_key(widget_t *top, unsigned key);
+
+/* library_pages.c */
+int media_find(int kind, char *path);
+int media_click(void *ctx, event_t *event);
+void cf_veil(widget_t *win, int on);          /* win unseen (1) or seen again under Coverflow */
+int music_records(void *list, int discovery); /* list's songs less spoken (0) or hidden (1) ones */
+void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
+unsigned *rec_index(void *songs, unsigned *mask);
+void album_open(void *r);
+void *book_place(void *list, void *r, int *at, int *off);
+int song_folder(void *r, char *path);
+
+/* settings.c */
+int root_dir(char *path);
+int switch_click(void *ctx, event_t *event);
+void pod_settings(void);
+extern const unsigned standby_hours[4];
+char *svc_find(char *hide, int i);
+void svc_hidden(char *s);
+int stream_config(void *ctx, event_t *event);
+extern const char *const lock_names[4];
+int lock_choice(void);
+void lock_set(int choice);
+int display_open(void *ctx, event_t *event);
+
+/* status_bar.c */
+int bar_repaint(const void *info);
+void bar_place(widget_t *w, int y, int h);
+const char *bar_title_of(widget_t *win, widget_t **label);
+void bar_sync(widget_t *bar);
+void paint_battery(widget_t *w, canvas_t *canvas);
+
+/* now_playing.c */
+void scrub_end(void);
+void keep_lit_poll(void);
+void np_cancel(void);
+widget_t *vol_top(void);
+widget_t *vol_band(widget_t *wm);
+int np_key(widget_t *top, unsigned key);
+void np_art_poll(void);
+void np_update_poll(void);
+void bc_show(void);
+void bc_fit(widget_t *win);
+
+/* carousel.c */
+void home_step(widget_t *w, int dir, unsigned now, int jump);
 
 #endif

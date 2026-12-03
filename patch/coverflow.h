@@ -59,11 +59,13 @@ typedef struct {
     void *also;
     int appearing;
 } cf_page_t;
+enum { PREPARING, COVERS, TRACKS };
 extern cf_page_t cf;
 
 /* On the card, beside stock's own cover cache (/mnt/mmc/.sldp); playlist_art.c's files too. */
 #define ART_DIR PEQ_ROOT "/mnt/mmc/.coverflow"
 #define PL_BUILDING ART_DIR "/pl-building" /* playlist_art.c's art_note */
+#define BUILDING ART_DIR "/building"       /* the key and track of the album the worker is on */
 #define ART_SIZE 160                       /* a texture's side, texels */
 /* A texture is held by columns, texel x, y at x * ART_SIZE + y: column() walks down one, and reads
  * adjacent words. */
@@ -84,6 +86,7 @@ extern cf_page_t cf;
 #define LD_SLOTS 32       /* the half copies the loader holds at most; 25.6 KB each */
 #define CF_ENTER_SPEED 12 /* the entry into letters' least speed, albums a second */
 #define CF_FOLD_MS 450    /* the fold out of letters onto the letter's first album, ms */
+#define CF_MISS 99
 extern cf_style_t cfs; /* the active theme's Cover Flow values, copied at page open (cf_restyle) */
 /* A right-hand cover t (16.16, >= 0) from the visual position: centre xc and depth zc (1/16 px),
  * rotation c, s (16.16), brightness (of 256) and the eye it is seen from (1/16 px). Left covers
@@ -159,6 +162,15 @@ HOT unsigned tilt_mix(unsigned a, unsigned b, unsigned w) { /* a to b, w of 256 
 #define FLIP_EYE 700 /* px; the shelf's eye can be nearer than the panel's half width */
 #define FLIP_PART 24 /* px each way */
 #define BACK_H 285
+#define FLIP_MS 270
+#define PANEL_Y 9
+#define PANEL_HEAD 57
+#define PANEL_MUTED 0xffaaaaaau /* stock's second line: the theme's muted, white when selected */
+#define PANEL_TWO 45 /* a playlist's rows, title over artist: five show, an album's seven */
+/* Under the flat look (flat_pages) the panel wears the hold menu's card (hold_card_flat) a pixel
+ * in, so the turn carries its ring: whole rows in CARD_ROWS, HOLD_FOOT of paper under them, the
+ * ring no lower than QM_FOOT; below it the shelf's ground. */
+#define CARD_ROWS (QM_FOOT - (320 - FLIP_H) - PANEL_Y - PANEL_HEAD - HOLD_FOOT)
 typedef struct {
     void *frame;    /* bitmap_t *, CF_VIEW_W x FLIP_H */
     unsigned *back; /* BACK_W x BACK_H, the panel as painted */
@@ -204,13 +216,54 @@ int flip_alloc(void);
 int flip_capture(void);
 unsigned album_key(void *r);
 unsigned tags_key(const char *artist, const char *album);
-unsigned album_ident(const char *album, const char *album_artist, const char *path);
+int coverflow_bounded(widget_t *w);
+int covers_live(void);
+float ff_decay(float s);
+int stride_of(widget_t *s);
+void titles(unsigned c);
+const char *now_tag(void *r, int field);
+int push_x(widget_t *w, int dx, const motion_t *m);
+extern int stock_dups;
+int coverflow_open(void *ctx, event_t *event);
+int touched(void);
+int retitle(const void *unused);
+
+/* coverflow_home.c */
+void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
+                  unsigned paper);
+void home_show(widget_t *w, int on);
+
+/* coverflow_art.c */
 int album_art(const char *track, const char *dst, int shared, unsigned *left);
 void art_note(const char *note, unsigned key, const char *track);
 void art_strike(const char *note);
 int ff_wait(int pid, const char *tmp, const char *dst, int *exited, unsigned *left);
 int ff_thumb(const char *src, const char *dst, int w, int h, unsigned *left);
 char *art_path(char *out, unsigned key, const char *suffix);
+unsigned *art_keys(unsigned *n);
+unsigned char *folders_shared(void *albums, unsigned count);
+void build_art(const job_t *j);
+
+/* coverflow_albums.c */
+unsigned album_ident(const char *album, const char *album_artist, const char *path);
+int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter);
+int coverflow_letter_first(int i, unsigned *letter);
+unsigned coverflow_group(int i);
+int coverflow_letter_next(widget_t *w, int from, int dir, int n, unsigned *letter);
+int lettered(widget_t *w);
+const char *cover_artist(void *r);
+void drop_albums(void);
+void *staged(int (*query)(void *), void *arg, int *count);
+const char *track_name(char *buf, unsigned size, void *t);
+int albums(void *album);
+const char *album_name(void *r);
+void *album_copies(void *list);
+void *music_albums(void *list, int artist);
+void *split(void *stock, int artist);
+void *sorted(void);
+void *appearances(void *guests, void *own);
+
+/* coverflow_render.c */
 int cf_decode(const char *url, unsigned *out, int unload, unsigned bar);
 void cf_transpose(unsigned *t, int n);
 /* the texture pool (fx_window): the shelf's slots, then the placeholder */
@@ -232,31 +285,21 @@ void draw_quad(shelf_t *f, int xl, int xr, int hl, int hr, const unsigned *tex, 
 int cf_floor(float x);
 int cf_round(float x);
 float cf_smooth(float x);
-int coverflow_bounded(widget_t *w);
-int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter);
-int coverflow_letter_first(int i, unsigned *letter);
-unsigned coverflow_group(int i);
-int coverflow_letter_next(widget_t *w, int from, int dir, int n, unsigned *letter);
-int covers_live(void);
-float ff_decay(float s);
-int lettered(widget_t *w);
-int stride_of(widget_t *s);
-void titles(unsigned c);
 void *opaque_frame(int w, int h, int format);
-const char *now_tag(void *r, int field);
-int push_x(widget_t *w, int dx, const motion_t *m);
-extern int stock_dups;
-int coverflow_open(void *ctx, event_t *event);
-
-/* coverflow_home.c */
-void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
-                  unsigned paper);
-void home_show(widget_t *w, int on);
+int coverflow_hit(int frac, int x, int y);
+int coverflow_turning(void);
+int fx_slots(void);
+void fx_close(void);
+int fx_open(void);
+int art_url(char *url, unsigned a);
+void flip_sides(void);
+void panel_ink(void);
 
 extern int stock_home_trampoline(widget_t *win, void *ctx),
     stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
     stock_file_created_trampoline(const char *),
     stock_album_cover_trampoline(const char *, const char *, int, int);
+extern int rate_kept(int album, unsigned key); /* ratings.c: an album's kept hearts */
 
 /* coverflow_letters.c */
 float coverflow_enter_v(void);
