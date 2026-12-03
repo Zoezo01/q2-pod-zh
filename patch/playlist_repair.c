@@ -24,7 +24,6 @@
 #include "navigation.h"
 #include "playlist_art.h"
 
-#define RP_DB "/mnt/data/database.db"
 #define RP_CARD "/mnt/mmc/"
 #define RP_PAGE 512
 #define RP_FNV 0xcbf29ce484222325ull
