@@ -285,6 +285,8 @@ static int cf_art_log __attribute__((section(".scratch")));
 static int cf_dups[2] __attribute__((section(".scratch")));
 /* Library & Folders' Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
 static int split_on[2] __attribute__((section(".scratch")));
+/* Library & Folders' Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
+static int disc_heads __attribute__((section(".scratch")));
 /* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
  * (LOCKLAYOUT, LOCKGROUND, LOCKSLIDER, LOCKRETURN, LOCKWHEEL): lockscreen.c and lock_glance.c read
  * them as each lock window opens, Return Unlocks at each Return and Wheel Unlocks at each tick. */
@@ -337,7 +339,8 @@ static const struct {
              { &st.crossfeed, "CROSSFEED" },
              { &split_on[0], "SPLITARTISTS" },
              { &split_on[1], "SPLITGENRES" },
-             { &st.album_skip, "ALBUMSKIP" } };
+             { &st.album_skip, "ALBUMSKIP" },
+             { &disc_heads, "DISCHEADINGS" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* a row's choices: Artist albums and the lock screen's Background and Slider three, Standby limit
  * and Crossfeed four, every other row two */
@@ -349,10 +352,11 @@ void pod_settings(void) {
     if (st.pod_read) return;
     for (unsigned i = 0; i < sizeof pods / sizeof *pods; ++i)
         if (pods[i].key) /* Artist albums defaults to Coverflow, Update Notifications, Receive
-                            Audio and Return Unlocks to On */
-            *pods[i].value = config_value("Q2POD", pods[i].key, pod_choices(i),
-                                          i == POD_ARTIST_CF || i == POD_REMIND_DAILY ||
-                                              i == POD_BT_RECEIVE || i == POD_LOCKRETURN);
+                            Audio, Return Unlocks and Disc Headings to On */
+            *pods[i].value =
+                config_value("Q2POD", pods[i].key, pod_choices(i),
+                             i == POD_ARTIST_CF || i == POD_REMIND_DAILY || i == POD_BT_RECEIVE ||
+                                 i == POD_LOCKRETURN || i == POD_DISC_HEADS);
     st.pod_read = 1;
 }
 /* A pod_rows row's value (POD_*, one with a pods entry), read once from config.ini. */
@@ -438,6 +442,7 @@ static void pod_text(int i) {
         { N_("Split Artists") },
         { N_("Split Genres") },
         { N_("Album Skip") },
+        { N_("Disc Headings") },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
@@ -605,10 +610,10 @@ static const unsigned char playset_order[] = {
 };
 /* Library & Folders: stock's Folder skip (0), then ours as built. */
 static const unsigned char library_order[] = {
-    2 /* Artists */,     3 /* Split Artists */,      4 /* Split Genres */,
-    8 /* Album View */,  5 /* Artist album order */, 1 /* Year order */,
-    6 /* Folder Root */, 0 /* Folder skip */,        9 /* Album Skip */,
-    7 /* Folder art */,
+    2 /* Artists */,        3 /* Split Artists */,      4 /* Split Genres */,
+    8 /* Album View */,     5 /* Artist album order */, 1 /* Year order */,
+    10 /* Disc Headings */, 6 /* Folder Root */,        0 /* Folder skip */,
+    9 /* Album Skip */,     7 /* Folder art */,
 };
 /* Connections, personalisation and daily controls, then device maintenance; About stays last.
  * Stock's Wheel Function, In-Vehicle, General and System stay hidden, its page left whole: the
@@ -725,6 +730,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_FOLDERCOVER, 1, cover_icons + 1);
         pod_rows(win, "scroll_view_playset", POD_ALBUM_GRID, 1, icons);     /* under Artists */
         pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
+        pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
         reorder(view, library_order, sizeof library_order);
         return result;
     }

@@ -14,9 +14,9 @@ assert click(7)==[(0,'PLAYSET','COVERMODE')] and m.u.mem_read(syms['g_bigcovermo
 # Library & Folders: its row opens stock's page again as the sub-page, stock's Folder skip kept, ours built.
 assert click(4)==[] and m.opened[-1]==('playset/playset_page',None) and m.get(payload_syms['playset_sub'])==0
 m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=1)
-assert len(rows)==9 and icons==['playset_covermode','playset_folderjump','playset_filter','playset_playmode','playset_covermode','playset_folderjump','playset_foldercover','playset_covermode','playset_folderjump']
-assert texts()==['Year Order: Newest First','Artists: Artist','Split Artists','Split Genres','Artist Album Order: Year','Folder Root: Card','playset_foldercover','Album View: List','Album Skip']
-assert [(m.entries+rows).index(c) for c in m.nodes[m.settings_view]['children']]==[14,15,16,20,17,13,18,12,21,19]  # Split under Artists, Album View after them; Album Skip after Folder skip
+assert len(rows)==10 and icons==['playset_covermode','playset_folderjump','playset_filter','playset_playmode','playset_covermode','playset_folderjump','playset_foldercover','playset_covermode','playset_folderjump','playset_covermode']
+assert texts()==['Year Order: Newest First','Artists: Artist','Split Artists','Split Genres','Artist Album Order: Year','Folder Root: Card','playset_foldercover','Album View: List','Album Skip','Disc Headings']
+assert [(m.entries+rows).index(c) for c in m.nodes[m.settings_view]['children']]==[14,15,16,20,17,13,22,18,12,21,19]  # Split under Artists, Album View after them; Disc Headings after Year Order; Album Skip after Folder skip
 # Album View: Albums as stock's list or its grid, stock's album_modetype and PLAYSET ALBUMTYPE, whose switch is on the
 # toolbar the themes hide. With no Albums page open the value and the key alone change (an open one takes stock's own
 # click: test/fw test_album_view_runs_stocks_switch_on_an_open_albums_page).
@@ -28,6 +28,7 @@ assert click(4)==[(1,'Q2POD','ARTISTAZ')] and texts()[4]=='Artist Album Order: A
 assert click(4)==[(0,'Q2POD','ARTISTAZ')] and texts()[4]=='Artist Album Order: Year'
 assert click(0)==[(1,'Q2POD','YEAROLD')] and texts()[0]=='Year Order: Oldest First'
 assert click(0)==[(0,'Q2POD','YEAROLD')] and texts()[0]=='Year Order: Newest First'
+assert switch_image(m,rows[9])=='switch_on' and click(9)==[(0,'Q2POD','DISCHEADINGS')] and switch_image(m,rows[9])=='switch_off'  # Disc Headings: on by default
 assert click(1)==[(1,'PLAYSET','ARTISTTYPE')] and m.get(syms['artist_type'])==1 and texts()[1]=='Artists: Album Artist'
 assert click(1)==[(0,'PLAYSET','ARTISTTYPE')] and m.get(syms['artist_type'])==0; passed()
 # Artists is Album Artist until a choice is saved (read_artistype_value); a saved Artist stays.

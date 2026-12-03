@@ -2151,8 +2151,8 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
     opener = row(ui, view, 'Library & Folders')
     click(ui, opener)
     assert sub['name'] == b'playset/playset_page' and sub['title'] == ui.text(label_of(opener))  # titled as its row
-    ours = sub['rows'][:7]
-    skip, album_skip, art = sub['rows'][7:]
+    ours = sub['rows'][:8]
+    skip, album_skip, art = sub['rows'][8:]
     # stock's Folder skip, then Album Skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
     assert skip.name == 's12' and icon(art) == 'playset_foldercover' and ui.text(label_of(art)) == 'Folder Album Cover'
     assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'  # stock's row, stock's translation
@@ -2160,9 +2160,10 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
     for r in ours + [album_skip, art]:
         click(ui, r)
     # the library's rows, by the setting each saves: Artists, Split Artists and Split Genres under it, Album View, Artist
-    # album order, Year order, Folder Root, Album Skip, Folder Album Cover
+    # album order, Year order, Disc Headings (on until then), Folder Root, Album Skip, Folder Album Cover
     assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ARTISTAZ',
-                                                    'YEAROLD', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
+                                                    'YEAROLD', 'DISCHEADINGS', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
+    assert ('DISCHEADINGS', 0) in settings.written
     assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')
     again = ui.add('scroll_view', ui.window('playset_page'), (0, 26, 375, 294), 'scroll_view_playset')
     playset(fw, ui, again)

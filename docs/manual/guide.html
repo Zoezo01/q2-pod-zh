@@ -448,7 +448,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <ul>
     <li><b>An album is its name and its Album Artist.</b> Give all its tracks the same Album Artist. A track with a different one (“Artist; Guest”), or none, becomes a different album. Put guests in Artist or Title. For a compilation, use one Album Artist, such as “Various Artists”.</li>
     <li><b>No Album Artist on the tracks:</b> the folder identifies the album, and disc folders (<code>CD1</code>, <code>Disc 2</code>) count as one album. Two albums with the same name in one folder become one: give each its own folder or an Album Artist.</li>
-    <li><b>Disc numbers</b> show as <b>Disc 1</b>, <b>Disc 2</b> and so on at the first song of each disc.</li>
+    <li><b>Disc numbers</b> show as <b>Disc 1</b>, <b>Disc 2</b> and so on at the first song of each disc. To hide them, set <b>Disc Headings</b> to off (<a href="#libset">Library &amp; Folders</a>).</li>
     <li><b>The Artists list</b> uses Album Artist (default) or Artist (<a href="#libset">Library &amp; Folders</a>). This does not change the albums.</li>
     <li><b>A song shows its genres as its title:</b> start Update Library one time. A playlist shows the previous title until you add the song again.</li>
   </ul>
@@ -1240,6 +1240,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Album View</td><td>List (default) or Grid: Albums as rows or as a grid of covers.</td></tr>
       <tr><td>Artist Album Order</td><td>Year (default) or A–Z: the sequence of an artist’s albums.</td></tr>
       <tr><td>Year Order</td><td>Newest First (default) or Oldest First, for all year views. Undated albums go last.</td></tr>
+      <tr><td>Disc Headings</td><td>On (default): an album with more than one disc shows Disc 1, Disc 2 and so on at the first song of each disc. Off: no headings. The sequence of the songs does not change.</td></tr>
       <tr><td>Folder Root</td><td>Where Folder opens: Card (default) or a top-level folder of the card, such as <code>Music</code>, also with an OTG drive connected. Push to change it. Return goes up to the card, then to Home. If you rename or remove the folder, it goes back to Card.</td></tr>
       <tr><td>Folder Skip</td><td>On (default): at the end of a folder, playback continues into the next folder. Next or Previous at the ends also go to the next or previous folder. Library lists do not go to other folders.</td></tr>
       <tr><td>Album Skip</td><td>Off (default). On: at the end of an album, the next album in the same list plays. Shuffle, repeat or a changed queue stop this.</td></tr>

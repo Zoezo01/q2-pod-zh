@@ -15,7 +15,7 @@
   - Playback: **Crossfeed**, under **Mono Audio**, lets each ear hear a little of the other channel, as speakers do: **Off**, **Low**, **Medium** or **High**. It works on the headphone jacks and Bluetooth, not on Line Out, USB, DSD, Internet Radio or Spotify. Off by default. Its design is Boris Mikhaylov's bs2b.
   - Playback: **Album Skip**, in **Library & Folders**, plays the next album when one ends. Shuffle, repeat or a changed queue stop this. Off by default.
   - Library: **Split Artists** and **Split Genres**, in **Library & Folders**, list a song tagged "A; B" or "A / B" under each name, and **Split Artists** one tagged "A feat. B". **AC/DC** and **Simon & Garfunkel** stay whole. Off by default.
-  - Albums: an album of more than one disc shows **Disc 1**, **Disc 2** and so on at each disc's first song, on its page, in **Go to Album** and in Cover Flow.
+  - Albums: an album of more than one disc shows **Disc 1**, **Disc 2** and so on at each disc's first song, on its page, in **Go to Album** and in Cover Flow. To hide them, turn off **Disc Headings**, in **Library & Folders**.
   - Playlists: **Repair Playlist**, in a playlist's hold menu, finds songs you moved or renamed on the card, in their same places in the playlist. Run **Update Library** first. It removes nothing.
   - Lyrics: a `.lrc` with no times shows its lines, as plain lyrics in a tag do. **Download Album Lyrics** takes a song's plain lyrics when there are no synced ones.
   - Wi-Fi: a network with a double quote or a backslash in its name can be joined, and a saved password with a double quote in it is kept whole.

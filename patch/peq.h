@@ -472,6 +472,7 @@ enum {
     POD_SPLIT_ARTISTS,
     POD_SPLIT_GENRES,
     POD_ALBUM_SKIP, /* Library & Folders' Album Skip: albumskip.c, off by default */
+    POD_DISC_HEADS, /* Library & Folders' Disc Headings: discs.c disc_head, on by default */
     POD_COUNT
 };
 int pod_value(int i);

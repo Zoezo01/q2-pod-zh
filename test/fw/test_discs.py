@@ -66,6 +66,12 @@ def test_an_album_of_one_disc_shows_none(fw, discs):
     assert Songs(fw).heads(discs) == []
 
 
+@pytest.mark.parametrize('saved, starts', [(None, [0, 2]), (b'1', [0, 2]), (b'0', [])])
+def test_disc_headings_off_shows_none(fw, saved, starts):
+    Config(fw, **({} if saved is None else {'DISCHEADINGS': saved}))
+    assert Songs(fw).heads([1, 1, 2, 2]) == starts
+
+
 def test_a_disc_above_999_is_garbage(fw):
     assert Songs(fw).heads([1, 1, 2, 2 ** 31 - 1]) == [0, 2]
 

@@ -15,7 +15,8 @@
 
 static int disc_of(void *list, unsigned i) { return I(deque_at(list, i), REC_DISC); }
 
-/* 1 when row i of an album's songs starts a disc, where the album has two or more. Songs with no
+/* 1 when row i of an album's songs starts a disc, where the album has two or more (Disc Headings
+ * on). Songs with no
  * disc number sort before the first disc: they have no heading and take none away, and with no
  * disc 1 they are it, so the first disc after them has one. O(1), but for the discs over DISC_MAX,
  * which sort last and count for nothing. */
@@ -23,7 +24,7 @@ int disc_head(void *list, unsigned i) {
     void *r = deque_at(list, i);
     const char *album = P(r, REC_ALBUM);
     int d = I(r, REC_DISC), before = i ? disc_of(list, i - 1) : 0;
-    if (d < 1 || d > DISC_MAX || !album || !*album)
+    if (d < 1 || d > DISC_MAX || !album || !*album || !pod_value(POD_DISC_HEADS))
         return 0; /* the Unknown album is no one album */
     if (before > 0) return before != d;
     if (i && d > 1) return 1;
