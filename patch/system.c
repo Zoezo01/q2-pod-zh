@@ -392,7 +392,7 @@ int ringnav_config_write(const char *path, const char *section, const char *key,
     pthread_mutex_lock(pw.config_mutex);
     if (*value) toolsReadConfig(path, section, key, held, "");
     if (*value && !strcmp(held, value))
-        result = 0; /* what every reader reads already */
+        result = 0; /* what toolsReadConfig's callers read already */
     else if (access(path, 0) || snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
         result = stock_config_write_trampoline(path, section, key, value);
     else {

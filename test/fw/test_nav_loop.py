@@ -3698,6 +3698,26 @@ def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st):
     assert st('np_hold').value == 0 and skip.after(5000) == OLD  # the new cover: np_art_load's, never the disc again
 
 
+def test_a_poll_in_the_skips_own_millisecond_keeps_the_last_cover(fw, np_front, st):
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.after(0) == OLD and skip.after(1001) == DISC
+
+
+def test_a_cover_the_player_is_done_without_shows_the_placeholder_at_once(fw, np_front, st):
+    """Its thread is done and the type still 0, as a song whose cover's download failed: nothing more comes."""
+    skip, done = Skip(fw, np_front, st), fw.var('g_playcover_finishflag', C.c_ubyte)
+    done.value = 1
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value
+    skip.image.value, done.value = OLD, 0
+    tick(fw, 1)
+    assert skip.image.value == OLD and st('np_hold').value  # the next skip, still being read
+    done.value = 1
+    tick(fw, 1)
+    assert skip.image.value == DISC and not st('np_hold').value
+
+
 def test_a_cover_that_never_comes_ends_on_the_placeholder(fw, np_front, st):
     skip = Skip(fw, np_front, st)
     tick(fw)

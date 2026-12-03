@@ -284,7 +284,6 @@ static long post(const char *url, const char *body, const char *auth, reply_t *r
     curl_easy_setopt(c, 20011, got);  /* WRITEFUNCTION */
     curl_easy_setopt(c, 10001, r);    /* WRITEDATA */
     if (!curl_easy_perform(c)) curl_easy_getinfo(c, 0x200002, &code); /* RESPONSE_CODE */
-    curl_easy_setopt(c, 10023, (void *)0);                            /* freed next */
     curl_slist_free_all(h);
     return code;
 }

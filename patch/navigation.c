@@ -1551,7 +1551,7 @@ void paint_round_rows(canvas_t *canvas, const rect_t *r, const stops_t *s, int R
 /* paint_round_rows of one colour: the same rows, without a two-stop gradient of it. Outside Classic
  * the rows between the corners, all whole, are one rect. */
 void round_fill(canvas_t *canvas, const rect_t *r, unsigned rgb, int R) {
-    int mid = classic_pages() || R < 0 ? 0 : r->h - 2 * R;
+    int mid = classic_pages() ? 0 : r->h - 2 * R;
     for (int i = 0; i < r->h; ++i) {
         if (mid > 0 && i == R && r->w > 0) {
             stock_canvas_set_fill_color(canvas, RGBA(rgb));
@@ -4421,19 +4421,23 @@ static void np_art_load(unsigned key, const char *file) {
 /* Stock's update, run through here. Stock asks for a new song's cover and waits up to 250 ms for it
  * (player_get_id3info, 0x51f3a4); a slower one (a big or PNG picture) met the update with no cover
  * yet (g_playcover_type 0), which showed the placeholder until it came. Outside Classic the last
- * cover stays until then, for at most NP_HOLD_MS. Not on a stream, whose cover may never come.
- * ponytail: the last song's cover is under the new title meanwhile; nothing tells a cover that is
- * still being read from one that never comes, so past NP_HOLD_MS the placeholder shows. */
+ * cover stays until then, for at most NP_HOLD_MS. Not on a stream, whose cover may never come, nor
+ * once the cover's thread is done without one (g_playcover_finishflag, which stock's update
+ * clears). ponytail: the last song's cover is under the new title meanwhile, from AWTK's bitmap
+ * cache (the player has deleted its file), so one no longer cached leaves the box empty. */
 #define NP_HOLD_MS 1000
 static int np_update(widget_t *win, int force) {
     char was[64] = "";
-    if (!classic_pages() && st.np_cover && (unsigned)mclGetPlayType() - 0xf1u > 1)
+    int none = g_playcover_finishflag && !g_playcover_type;
+    if (none) st.np_hold = 0;
+    if (!none && !classic_pages() && st.np_cover && (unsigned)mclGetPlayType() - 0xf1u > 1)
         tk_snprintf(was, sizeof was, "%s", widget_get_prop_str(st.np_cover, "image", ""));
     int ret = ((int (*)(widget_t *, int))0x53cf08)(win, force);
     if (*was && !g_playcover_type && tk_strcmp(was, "play_defaultcover") &&
         !tk_strcmp(widget_get_prop_str(st.np_cover, "image", ""), "play_defaultcover")) {
         image_base_set_image(st.np_cover, was);
-        if (!st.np_hold) st.np_hold = (unsigned)time_now_ms() | 1;
+        unsigned t = time_now_ms();
+        if (!st.np_hold) st.np_hold = t | !t;
     }
     return ret;
 }

@@ -497,6 +497,7 @@ def test_link_signs_both_calls_and_only_the_exchange_sends_the_token(fw):
     assert not auth(b'key', b'sec', b'abc', reply, len(reply)) and json.loads(reply.value) == {'error': 14}
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getToken'},
                            {'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'}]
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 2
 
 
 def test_last_fm_alone_sends_no_json(fw):
@@ -608,6 +609,24 @@ def test_the_second_batch_refused_keeps_it_and_retires_the_first(fw):
     assert (result, sent) == (-1, 50)
     assert card.files[LOG] == HEADER + log[len(HEADER):].split(b'\n', 50)[50]
     assert card.files[LOG + '.sent'].count(b'\n') == 50
+
+
+@pytest.mark.parametrize('fail', ('eof', 'close'))
+def test_a_sent_list_that_fails_midway_keeps_the_whole_log(fw, fail):
+    """The log's second read stops short of what was uploaded, or .sent's last write fails: nothing is dropped."""
+    log = HEADER + line()
+    card = Card(fw, {LOG: log})
+
+    def fread(out, size, count, f, *_):
+        return 0 if card.open[f][1] < len(log) and len(fw.calls('fw_fopen')) > 2 else card.fread(out, size, count, f)
+
+    def fclose(f, *_):
+        path = card.open[f][0]
+        card.fclose(f)
+        return -1 if path.endswith('.sent') else 0
+    fw.mock(*(('fw_fread', fread) if fail == 'eof' else ('fw_fclose', fclose)))
+    assert fw.fn('scrobble__retire', C.c_int, C.c_uint)(len(log)) == 0
+    assert card.files[LOG] == log and LOG + '.tmp' not in card.files
 
 
 def at_most(size):

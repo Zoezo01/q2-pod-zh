@@ -1476,6 +1476,13 @@ def test_no_window_binds_nothing(fw, ui, mcl, st):
     assert st.np_win == 0 and ui.handlers == []
 
 
+def test_an_opened_page_drops_the_last_pages_held_cover(fw, ui, mcl, st):
+    """np_update's wait is a skip's own: a page that closed in one doesn't put the blank cover on the next."""
+    now = Now(fw, ui, mcl, st, opened=False)
+    st.np_hold = 4000
+    assert now.open() == 41 and st.np_hold == 0
+
+
 def test_a_page_stock_refused_binds_nothing(fw, ui, mcl, st):
     """Require Output with none to play to: stock toasts, closes the window it was given and returns STOP (11)."""
     theme(fw, st, CLASSIC)
