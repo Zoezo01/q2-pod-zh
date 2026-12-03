@@ -163,7 +163,7 @@ def albums(q, n):
 
 def coverflow(q, n):
     """A first open, no art cached: the albums, then a job per album for the worker (which the host never starts)."""
-    q.fw.fn('coverflow__coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert 'window_create' in [kind for kind, _ in q.made]
 
 

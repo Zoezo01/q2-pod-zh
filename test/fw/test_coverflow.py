@@ -65,9 +65,9 @@ class Job(C.Structure):
 
 def api(fw):
     ptr, i, u = C.c_void_p, C.c_int, C.c_uint
-    fns = {'coverflow__bspline_w': (None, u, ptr), 'home_sharpen': (None, ptr, i, i), 'coverflow__home_fit': (None, u, u, ptr, ptr),
-           'coverflow__home_render': (None, ptr, i, i, i), 'coverflow__drift_at': (i, i, u), 'coverflow__pan_u': (i,),
-           'coverflow__pan_v': (i,), 'coverflow__velocity': (i, u), 'coverflow__sample': (None, i, u),
+    fns = {'coverflow_home__bspline_w': (None, u, ptr), 'home_sharpen': (None, ptr, i, i), 'coverflow_home__home_fit': (None, u, u, ptr, ptr),
+           'coverflow_home__home_render': (None, ptr, i, i, i), 'coverflow_home__drift_at': (i, i, u), 'coverflow_home__pan_u': (i,),
+           'coverflow_home__pan_v': (i,), 'coverflow__velocity': (i, u), 'coverflow__sample': (None, i, u),
            'coverflow__round_stride': (i, i, i), 'coverflow__floor_div': (i, i, i), 'covers_live': (i,),
            'coverflow_hit': (i, i, i, i), 'coverflow_render': (None, ptr, i, i, ptr), 'pose': (None, i, ptr),
            'project': (i, ptr, i), 'unproject': (i, ptr, i, ptr, ptr), 'coverflow__slot': (i, i, i, i),
@@ -89,7 +89,7 @@ def api(fw):
            'now_cover': (C.c_ubyte, ptr, ptr), 'hash_bytes': (u, u, ptr, u), 'fnv': (u, u, C.c_char_p),
            'album_ident': (u, C.c_char_p, C.c_char_p, C.c_char_p)}
     fw.fn('cf_restyle', None)()  # the theme's Cover Flow values, as the page's open copies them
-    return SimpleNamespace(**{k.replace('coverflow__', ''): fw.fn(k, v[0], *v[1:]) for k, v in fns.items()})
+    return SimpleNamespace(**{k.split('__')[-1]: fw.fn(k, v[0], *v[1:]) for k, v in fns.items()})
 
 
 
@@ -246,7 +246,7 @@ def test_sharpen_walks_a_column_by_its_step(fw):
 
 def home_tex(fw, tw, th, value):
     """home.tex at tw x th inside its border, each texel value(memory column, memory row), in an exact allocation."""
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     ts = tw + 3
     tex = exact(C.c_uint, ts * (th + 3))
     for y in range(th + 3):
@@ -341,7 +341,7 @@ def test_home_fit_exact_cases(fw, w, h, want):
 @pytest.mark.parametrize('period', (20000, 26000))
 def test_drift_is_a_ping_pong_of_its_period(fw, period):
     g = api(fw)
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     at = lambda ms: (setattr(home, 'drift_ms', ms), g.drift_at(30, period))[1]
     step = 30 * 256 // (period >> 4) + 1  # time counts in 16 ms steps
     assert at(0) == 0
@@ -357,19 +357,19 @@ def test_drift_is_a_ping_pong_of_its_period(fw, period):
 
 def test_drift_range_zero_never_moves(fw):
     g = api(fw)
-    fw.var('coverflow__home', Home).drift_ms = 7777
+    fw.var('coverflow_home__home', Home).drift_ms = 7777
     assert g.drift_at(0, 20000) == 0
 
 
 def test_drift_holds_its_largest_range_in_32_bits(fw):
     g = api(fw)
-    fw.var('coverflow__home', Home).drift_ms = 26000
+    fw.var('coverflow_home__home', Home).drift_ms = 26000
     assert g.drift_at(99, 26000) == 99 * 256
 
 
 def test_the_pan_starts_at_the_old_crop_and_moves_each_axis_by_its_own_period(fw):
     g = api(fw)
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     home.u0, home.v0, home.rx, home.ry = 10, 20, 18, 29
     assert (g.pan_u(), g.pan_v()) == (10 * 256, 20 * 256)
     home.drift_ms = 20000
@@ -712,7 +712,7 @@ def tex_rig(fw, w, h, pixels, **kw):
     bitmap(fw, w, h, pixels, **kw)
     frame = C.create_string_buffer(0x40)
     fw.mock('bitmap_create_ex', lambda *_: C.addressof(frame))
-    return fw.fn('coverflow__home_tex', C.c_int, C.c_char_p), fw.var('coverflow__home', Home), frame
+    return fw.fn('coverflow_home__home_tex', C.c_int, C.c_char_p), fw.var('coverflow_home__home', Home), frame
 
 
 def test_home_tex_zooms_a_cover_by_a_tenth_with_its_pan_s_margin(fw):
@@ -2924,7 +2924,7 @@ def home_open(fw, theme=CLASSIC, carousel=False, rockbox=False, **keys):
     ui = Ui(fw)
     h = Homes(ui, carousel, rockbox)
     h.open(fw)
-    return t, ui, h, fw.var('coverflow__home', Home)
+    return t, ui, h, fw.var('coverflow_home__home', Home)
 
 
 def test_home_binds_its_cards_and_lists_and_asks_the_pane_s_counts_after_boot(fw):
@@ -2932,27 +2932,27 @@ def test_home_binds_its_cards_and_lists_and_asks_the_pane_s_counts_after_boot(fw
     ui = Ui(fw)
     h = Homes(ui, carousel=True)
     assert h.open(fw, 5) == 5  # stock's answer
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     assert (home.win, home.art, home.list, home.sets, home.lib, home.stream) == (h.win, h.art, h.main, h.sets, h.lib, h.stream)
     assert list(home.carousel) == h.carousel
     assert not any(ui[w].sensitive for w in (h.art, h.sets, h.lib, h.stream))  # taps find the shown list's rows
-    want = {'img_cover_flow': ('coverflow__coverflow_open', 0), 'img_rockbox': ('home_shortcut_open', 0),
-            'img_settings': ('coverflow__home_settings', 0), 'img_library': ('coverflow__home_library', h.win),
-            'img_services': ('coverflow__home_streaming', h.win)}
+    want = {'img_cover_flow': ('coverflow_open', 0), 'img_rockbox': ('home_shortcut_open', 0),
+            'img_settings': ('coverflow_home__home_settings', 0), 'img_library': ('coverflow_home__home_library', h.win),
+            'img_services': ('coverflow_home__home_streaming', h.win)}
     for row, (fn, ctx) in want.items():
         assert ui.handlers(h.rows[row]) == [(address(fw, fn), ctx)], row
     on_card = [ui.handlers(ui.lookup(h.carousel[0], n)) for n in ('img_cover_flow', 'img_rockbox')]
-    assert on_card == [[(address(fw, 'coverflow__coverflow_open'), 0)], [(address(fw, 'home_shortcut_open'), 0)]]
+    assert on_card == [[(address(fw, 'coverflow_open'), 0)], [(address(fw, 'home_shortcut_open'), 0)]]
     # the Library list's Apps row after an App Store install or remove, then the pane's counts
     assert ui.handlers(h.win, EVT_WINDOW_FOREGROUND) == [(address(fw, 'addon_apps_sync'), h.win),
-                                                          (address(fw, 'coverflow__home_foreground'), 0)]
-    assert ui.timer(address(fw, 'coverflow__home_counts'))[1] > 0  # not in boot's first paints: later
+                                                          (address(fw, 'coverflow_home__home_foreground'), 0)]
+    assert ui.timer(address(fw, 'coverflow_home__home_counts'))[1] > 0  # not in boot's first paints: later
 
 
 def test_a_theme_without_the_pane_asks_no_counts(fw):
     _, ui, h, _ = home_open(fw, MINIMAL)
     assert ui.handlers(h.win, EVT_WINDOW_FOREGROUND) == [(address(fw, 'addon_apps_sync'), h.win)]  # the Library list's
-    assert not ui.timer(address(fw, 'coverflow__home_counts'))
+    assert not ui.timer(address(fw, 'coverflow_home__home_counts'))
 
 
 def test_settings_slides_in_over_the_list_and_return_slides_the_list_back(fw):
@@ -3216,7 +3216,7 @@ def test_split_puts_the_carousel_away(fw):
 
 def home_row(fw, surface, row, id=0, painting=0):
     fw.fn('coverflow_home_row', None, C.c_void_p, C.c_void_p, C.c_int, C.c_int)(surface, row, id, painting)
-    return fw.var('coverflow__home', Home).kind
+    return fw.var('coverflow_home__home', Home).kind
 
 
 def pane_rect(fw, h):
@@ -3249,7 +3249,7 @@ def test_a_paint_s_row_change_shows_in_the_next_frame(fw):
     ui.dirty.clear()
     assert home_row(fw, h.view, h.rows['img_cover_flow'], painting=1) == PANE_COVERFLOW
     assert not ui.dirty  # a paint can't invalidate: AWTK drops it with the frame
-    i, ms = ui.timer(address(fw, 'coverflow__pane_after'))
+    i, ms = ui.timer(address(fw, 'coverflow_home__pane_after'))
     assert ms == 0 and home.pane_timer == i
     ui.fire(i)
     assert ui.dirty == [pane_rect(fw, h)] and not home.pane_timer
@@ -3296,12 +3296,12 @@ def test_without_row_preview_the_pane_is_now_playing_s_and_without_the_pane_rows
     (PANE_LIBRARY, {}, b''), (PANE_COVERFLOW, dict(songs=3), b''), (PANE_SETTINGS, {}, b''), (PANE_FOLDER, dict(songs=9), b''),
     (PANE_ROCKBOX, dict(games=9), b'')))
 def test_the_pane_s_caption_counts_what_its_row_opens(fw, kind, counts, want):
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     home.kind = kind
     for k, v in counts.items():
         setattr(home, k, v)
     t = C.create_string_buffer(20)
-    assert fw.fn('coverflow__pane_caption', C.c_int, C.c_void_p, C.c_uint)(t, 20) == len(want) and t.value == want
+    assert fw.fn('coverflow_home__pane_caption', C.c_int, C.c_void_p, C.c_uint)(t, 20) == len(want) and t.value == want
 
 
 @pytest.mark.parametrize('queued, want', ((0, b''), (1, b'1 Song'), (12, b'12 Songs')))
@@ -3310,12 +3310,12 @@ def test_now_playing_s_pane_counts_the_queue(fw, mcl, queued, want):
     if queued:
         fw.var('fw_ctx_mcl_pdeqplaylist', C.c_void_p).value = q.new(range(1, queued + 1))
     t = C.create_string_buffer(20)
-    assert fw.fn('coverflow__pane_caption', C.c_int, C.c_void_p, C.c_uint)(t, 20) == len(want) and t.value == want
+    assert fw.fn('coverflow_home__pane_caption', C.c_int, C.c_void_p, C.c_uint)(t, 20) == len(want) and t.value == want
 
 
 def test_home_s_counts_wait_out_a_scan_and_forget_what_it_will_change(fw):
     _, ui, h, home = home_open(fw)
-    counts = fw.fn('coverflow__home_counts', C.c_int, C.c_void_p)
+    counts = fw.fn('coverflow_home__home_counts', C.c_int, C.c_void_p)
     claim(O['SCAN_THREAD'])
     saved = C.string_at(O['SCAN_DONE'], 8)
     try:
@@ -3333,7 +3333,7 @@ def test_home_s_counts_wait_out_a_scan_and_forget_what_it_will_change(fw):
 def test_a_refused_count_thread_is_asked_again_at_the_next_home(fw):
     _, ui, h, home = home_open(fw)
     fw.mock('fw_pthread_create', lambda *_: 11)
-    counts = fw.fn('coverflow__home_counts', C.c_int, C.c_void_p)
+    counts = fw.fn('coverflow_home__home_counts', C.c_int, C.c_void_p)
     assert counts(None) == 0 and not home.counting and not home.count_timer and home.pane_read & 1  # the card's reads still run
     counts(None)
     assert len(fw.calls('fw_pthread_create')) == 2
@@ -3341,11 +3341,11 @@ def test_a_refused_count_thread_is_asked_again_at_the_next_home(fw):
 
 def test_home_s_foreground_asks_the_counts_again_sooner_than_boot_and_reads_the_row_afresh(fw):
     _, ui, h, home = home_open(fw)
-    _, boot = ui.timer(address(fw, 'coverflow__home_counts'))
+    _, boot = ui.timer(address(fw, 'coverflow_home__home_counts'))
     ui.timers.clear()
     home.count_timer, home.row = 0, h.rows['img_settings']
     ui.click(h.win, EVT_WINDOW_FOREGROUND)
-    i, ms = ui.timer(address(fw, 'coverflow__home_counts'))
+    i, ms = ui.timer(address(fw, 'coverflow_home__home_counts'))
     assert 0 < ms < boot and home.count_timer == i  # once Home has slid back, not after a boot's paints
     assert not home.row  # Row Preview may have changed in Settings
 
@@ -3353,7 +3353,7 @@ def test_home_s_foreground_asks_the_counts_again_sooner_than_boot_and_reads_the_
 # The pan's timer
 
 def drifting(fw, light=1):
-    home = fw.var('coverflow__home', Home)
+    home = fw.var('coverflow_home__home', Home)
     home.tw, home.rx, home.ry, home.u0, home.v0 = 300, 18, 29, 10, 0
     home.du, home.dv = 10 * 256, 0
     fw.var('g_backlight_status', C.c_ubyte).value = light
@@ -3365,7 +3365,7 @@ def test_the_pan_steps_while_it_shows_capped_after_a_stall(fw):
     home = drifting(fw)
     now = [1000]
     fw.mock('time_now_ms', lambda *_: now[0])
-    drift = fw.fn('coverflow__home_drift', C.c_int, C.c_void_p)
+    drift = fw.fn('coverflow_home__home_drift', C.c_int, C.c_void_p)
     tick, cap = O['DRIFT_TICK_MS'], O['DRIFT_MAX_STEP_MS']
     home.drift, home.drift_last, home.drift_ms = 3, 1000 - tick, 0
     ui.dirty.clear()
@@ -3385,7 +3385,7 @@ def test_a_pan_that_has_not_moved_repaints_nothing(fw):
     home.rx = home.ry = 0  # no margin: nothing to pan across
     fw.mock('time_now_ms', lambda *_: 1100)
     ui.dirty.clear()
-    assert fw.fn('coverflow__home_drift', C.c_int, C.c_void_p)(None) == 8 and not ui.dirty
+    assert fw.fn('coverflow_home__home_drift', C.c_int, C.c_void_p)(None) == 8 and not ui.dirty
 
 
 @pytest.mark.parametrize('change', ('dark', 'locked', 'covered', 'sliding', 'still', 'pane', 'row'))
@@ -3408,7 +3408,7 @@ def test_the_pan_stops_once_it_no_longer_shows(fw, change):
         home.kind = PANE_SETTINGS
     home.drift = 4
     ui.dirty.clear()
-    assert fw.fn('coverflow__home_drift', C.c_int, C.c_void_p)(None) == 0 and not home.drift and not ui.dirty
+    assert fw.fn('coverflow_home__home_drift', C.c_int, C.c_void_p)(None) == 0 and not home.drift and not ui.dirty
 
 
 def test_a_home_paint_arms_the_pan_once_while_it_shows(fw, mcl):
@@ -3416,11 +3416,11 @@ def test_a_home_paint_arms_the_pan_once_while_it_shows(fw, mcl):
     home = drifting(fw)
     fw.mock('time_now_ms', lambda *_: 4321)
     fw.fn('coverflow_home_art', None, C.c_void_p)(h.win)
-    i, ms = ui.timer(address(fw, 'coverflow__home_drift'))
+    i, ms = ui.timer(address(fw, 'coverflow_home__home_drift'))
     assert ms == O['DRIFT_TICK_MS'] and home.drift == i and home.drift_last == 4321
     home.tw = 300
     fw.fn('coverflow_home_art', None, C.c_void_p)(h.win)
-    assert len([t for t in ui.timers.values() if t[0] == address(fw, 'coverflow__home_drift')]) == 1
+    assert len([t for t in ui.timers.values() if t[0] == address(fw, 'coverflow_home__home_drift')]) == 1
 
 
 # A card app's URL queue: its songs have no path and a cover by URL leaves g_lastcover_url "", so a paint between the
@@ -3462,7 +3462,7 @@ def test_a_dark_screen_arms_no_pan(fw, mcl):
     _, ui, h, _ = home_open(fw)
     drifting(fw, light=0)
     fw.fn('coverflow_home_art', None, C.c_void_p)(h.win)
-    assert not ui.timer(address(fw, 'coverflow__home_drift'))
+    assert not ui.timer(address(fw, 'coverflow_home__home_drift'))
 
 
 # A Streaming row's icon in the pane
@@ -3512,7 +3512,7 @@ def scaled(fw, bitmaps, w, h, colour, px, name=ICON, fmt=1):
     src = (C.c_uint * 64)()
     bitmaps.put(C.addressof(src), w, h, rgba(w, h, colour), fmt)
     bitmaps.keep.append(src)
-    return fw.fn('coverflow__pane_scaled', C.c_void_p, C.c_void_p, C.c_char_p, C.c_uint)(C.addressof(src), name.encode(), px), \
+    return fw.fn('coverflow_home__pane_scaled', C.c_void_p, C.c_void_p, C.c_char_p, C.c_uint)(C.addressof(src), name.encode(), px), \
         C.addressof(src)
 
 
@@ -3526,7 +3526,7 @@ def test_pane_scaled_keeps_a_flat_icon_flat_at_the_theme_s_size(fw):
     out, src = scaled(fw, b, 2, 2, lambda x, y: (200, 100, 50, 255), 7)
     assert out != src and rect(out)[:2] == (7, 7)
     assert all(p == 0xff3264c8 for row in pixels_of(b, out) for p in row)  # RGBA8888, its bytes r, g, b, a
-    assert fw.var('coverflow__home', Home).svc_name == ICON.encode()
+    assert fw.var('coverflow_home__home', Home).svc_name == ICON.encode()
 
 
 def test_pane_scaled_weighs_by_alpha_so_a_transparent_pixel_lends_no_colour(fw):
@@ -3562,7 +3562,7 @@ def test_pane_scaled_scales_an_app_once(fw):
 def test_pane_scaled_leaves_what_it_can_t_scale_as_it_is(fw, w, h, fmt, create):
     b = Bitmaps(fw, create=create)
     out, src = scaled(fw, b, w, h, lambda x, y: (1, 2, 3, 255), 6, fmt=fmt)
-    assert out == src and not fw.var('coverflow__home', Home).svc_name
+    assert out == src and not fw.var('coverflow_home__home', Home).svc_name
 
 
 class Canvas:

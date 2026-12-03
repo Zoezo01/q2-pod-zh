@@ -616,7 +616,7 @@ class Art:
             self.h.card.files[PICTURE % (n, 'jpg')] = data
         self.clock = Clock(fw, 0)
         self.bitmaps = Bitmaps(fw, {'file://' + PICTURE % (n, 'jpg'): (64, 64, (C.c_uint * 4096)()) for n in pictures})
-        self.home = fw.var('coverflow__home', Home)
+        self.home = fw.var('coverflow_home__home', Home)
         fw.mock('fw_fopen', lambda path, *rest: self.note('open', path) or self.h.card.fopen(path, *rest))
         fw.mock('widget_load_image', lambda w, url, *rest: self.note('load', url) or self.bitmaps.load(w, url, *rest))
         fw.mock('image_manager_unload_bitmap_by_name', lambda m, name, *_: self.note('unload', name) or 0)
@@ -717,7 +717,7 @@ def test_no_homeart_paints_home_as_with_none(fw, home, card, t, file):
     Bitmaps(fw)
 
     def paint():
-        fw.var('coverflow__home', Home).key, fw.var('fw_log_n', C.c_int).value = 0, 0
+        fw.var('coverflow_home__home', Home).key, fw.var('fw_log_n', C.c_int).value = 0, 0
         fw.fn('coverflow_home_art', None, C.c_void_p)(h.win)
         return [(name, arguments(name, a)) for name, a in fw.calls() if name != 'timer_remove']  # the last timer's id
     alone = paint()
