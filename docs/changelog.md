@@ -9,6 +9,7 @@
   - Library: **Update Library** reads each folder once. It read a folder again after every folder inside it, so a card with many folders took longer than it needed. Idea from jackngzx's Q2 Neo.
   - Home: a language picked in the first-start guide no longer turns the Shortcut row's name into **Rockbox**.
   - Minimal and Modern: on **Lock Screen**, **More** and **Update Library**, a touched row no longer shows square corners behind its rounded highlight, and the wheel's highlight fills the row again (#655). It began in 1.9.7.
+  - Lock Screen: with **Show Time** off, Classic and Classic Modern lose the box and analog clock where the time was, and At a Glance's band over a picture keeps only the battery percent's line or goes (#655).
   - Controls: after **Shut Down?** is cancelled, the next hold of another button works. It did nothing, once. Thanks to jackngzx (q2-neo) for finding it.
   - Now Playing: when you skip to a song whose cover takes a moment to read, the last cover stays up for up to a second instead of the blank one. This is for songs on the card, not DLNA, Tidal or Baidu. Classic is as before. After q2-neo, by jackngzx.
   - Library: an MP3 whose ID3v2 tag has an empty frame, or an old ID3v2.2 cover picture, shows its artist, album and title. Any tag after that frame or picture was dropped, so the song showed under **Unknown Artist** (#685). Run **Update Library** once. Thanks to brian-sumpter for the report.

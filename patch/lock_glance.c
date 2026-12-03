@@ -506,9 +506,18 @@ static void paint_picture(canvas_t *canvas) {
     else if (gl.mode != GL_PICTURE)
         box(canvas, 0, 0, GL_W, GL_H,
             0xff000000u | (gl.mode == GL_SONG && gl.sampled ? gl.ground : plain), 0);
-    if (gl.mode == GL_PICTURE)
-        box(canvas, 0, 0, GL_W, GL_BAND_H,
-            (unsigned)(ipod_paper() ? GL_BAND_A_L : GL_BAND_A) << 24 | plain, 0);
+    if (gl.mode == GL_PICTURE) {
+        /* Show Time off: only the battery percent's line stays, with as much room under it as
+         * above (put()'s box in clock_place), or no band when the percent isn't shown */
+        int h = GL_BAND_H;
+        if (!gl.clock)
+            h = gl.battery && widget_get_visible(gl.battery)
+                    ? 2 * (G.date_y - G.date_gap) + G.date_px + 5
+                    : 0;
+        if (h)
+            box(canvas, 0, 0, GL_W, h,
+                (unsigned)(ipod_paper() ? GL_BAND_A_L : GL_BAND_A) << 24 | plain, 0);
+    }
 }
 
 /* The slider. Flat (Classic Slider off): its track the labels' ink at GL_TRACK_A, the knob where

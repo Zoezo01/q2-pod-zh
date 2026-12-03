@@ -31,7 +31,7 @@ SUNRISE_RGB = [(1.00, 0.74, 0.38), (0.96, 0.56, 0.46), (0.92, 0.38, 0.36), (0.74
 
 class Lk(C.Structure):
     _fields_ = [*((n, C.c_void_p) for n in 'img full date card title artist hint'.split()),
-                *((n, C.c_int) for n in 'built_in info page black large'.split()),
+                *((n, C.c_int) for n in 'built_in info page black large clock'.split()),
                 ('timer', C.c_uint), ('shown', C.c_uint), ('full_key', C.c_uint),
                 ('thumb', C.c_void_p * 6), ('small', C.c_void_p * 6)]
 
@@ -1280,12 +1280,13 @@ class Art:
         return [dst for drawn, dst in self.drawn if drawn == name]
 
 
-def info_paint(fw, picture=WALLS[TIDE], shown=1, names=INFO, **config):
-    """Classic's info screen over picture, painted once with the song's card and the hint shown or not: (window,
-    art, canvas)."""
+def info_paint(fw, picture=WALLS[TIDE], shown=1, names=INFO, time=1, **config):
+    """Classic's info screen over picture, painted once with the song's card and the hint shown or not, and Show Time
+    on or off (stock's init hides view_timeinfo for off): (window, art, canvas)."""
     Bitmaps(fw)
     Battery(fw)
     timers(fw)
+    fw.mock('widget_get_visible', lambda *_: time)
     win = lock_window(fw, picture, names=names, THEME='1', **config)
     fw.mock('widget_get_visible', lambda *_: shown)
     art, canvas = Art(fw), Canvas(fw)
@@ -1350,6 +1351,15 @@ def test_the_clock_s_tray_holds_the_time(fw, clock, large):
         assert fy + fh / 2 == tray[1] + tray[3] / 2
         assert time[1] + time[3] <= info[3] <= card[1]
     assert win.props('widget_set_prop_str', 'clock_time')['style:normal:text_align_h'] == 'center'
+
+
+@pytest.mark.parametrize('large', [0, 1])
+def test_show_time_off_draws_no_clock_box_or_face(fw, clock, large):
+    """Show Time off hides stock's clock view, so no tray holds a time and no face is drawn; the song's card keeps its
+    own tray."""
+    _, art, canvas = info_paint(fw, time=0, LOCKCLOCK=str(large))
+    assert lk(fw).clock == 0
+    assert len(rings(canvas)) == 1 and art.at('classic_light_clock_dark') == []
 
 
 def test_the_date_sits_on_the_real_status_bar_in_its_title_s_ink(fw, clock, st):

@@ -435,6 +435,18 @@ def test_a_picture_has_a_flat_band_behind_the_clock(fw, mcl, now, light):
     assert len(seen) == 1 and boxes == [((0, 0, 375, 88), rgba(paper, 200 if light == '1' else 88), 0)]
 
 
+@pytest.mark.parametrize('theme', THEMES)
+@pytest.mark.parametrize('info, battery, band', [(1, '1', 88), (0, '1', 32), (0, '0', 0)])
+def test_show_time_off_keeps_the_band_only_as_tall_as_the_battery_line(fw, mcl, now, theme, info, battery, band):
+    """Show Time on: the band as before. Off: only the battery percent's line, with as much room under it as above
+    it (6 px each), or no band when the percent isn't shown."""
+    Bitmaps(fw)
+    g = Glance(fw, mcl, picture=WALLS[AURORA], theme=theme, info=info, BATTERY=battery, LIGHT='0')
+    paper = fw.fn('flat_page', C.c_uint)()
+    seen, boxes = ground(fw, g)
+    assert len(seen) == 1 and boxes == ([((0, 0, 375, band), rgba(paper, 88), 0)] if band else [])
+
+
 # Slide to unlock: flat in every theme; Slider: Classic's grey one and its shine on the words alone; Slider: Off's none.
 
 WORDS_X = 72 + (303 - 72 - 4 - 150) // 2  # right of the knob's rest, the words 150 px wide (canvas_measure_text)
