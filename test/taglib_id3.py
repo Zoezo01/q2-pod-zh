@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""TagLib's ID3v2 reader, run under Unicorn: stock libtag_c and libtag with libstdc++ from a stock rootfs, libc as
-Python hooks, and tags built here. Each case's title, artist, album and cover must read as written; the frame orders
-are the issue's (#685). The patched library (tools/build.py's patch_id3_frames) passes; --stock runs the unpatched
-one, which must fail. Usage: test/taglib_id3.py ROOTFS [--stock]"""
-import pathlib, struct, sys
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
-from build import patch_id3_frames  # noqa: E402
-from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_PROT_ALL  # noqa: E402
-from unicorn.mips_const import (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0,  # noqa: E402
+"""TagLib's ID3v2 reader, run under Unicorn: the built libtag_c and libtag (patched by tools/build.py's
+patch_id3_frames) with libstdc++, from the build's rootfs.squashfs, libc as Python hooks, and tags built here. Each
+case's title, artist, album and cover must read as written; the frame orders are the issue's (#685). --stock reads
+the unpatched libraries from stock.squashfs, which must fail. Usage: test/taglib_id3.py BUILD_DIR [--stock]"""
+import pathlib, struct, subprocess, sys
+from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_PROT_ALL
+from unicorn.mips_const import (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0,
                                 UC_MIPS_REG_V1, UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_T9, UC_MIPS_REG_PC)
 
-ROOTFS = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
+ARGS = [a for a in sys.argv[1:] if a != '--stock']
+BUILD = pathlib.Path(ARGS[0]) if ARGS else None
 STOCK = '--stock' in sys.argv
 # libstdc++'s locale setup is not on the ID3 path and does not run under this model: a no-op.
 NO_OP = {'_ZNSt8ios_base4InitC1Ev', '_ZNSt8ios_base4InitD1Ev'}
@@ -355,11 +354,16 @@ def cases():
     yield 'data length indicator, size 4', tag(4, [text(4, 'TIT2', 'Song'), b'TRCK' + syncsafe(4) + b'\0\x01' + bytes(4), text(4, 'TPE1', 'Art')]), dict(title='Song', artist='Art', album='', cover=b'')
 
 
+def squash(path):
+    """A file from the build's rootfs.squashfs, or from its stock.squashfs with --stock."""
+    image = BUILD/('stock.squashfs' if STOCK else 'rootfs.squashfs')
+    return subprocess.check_output(['unsquashfs', '-cat', str(image), path])
+
+
 def main():
-    if ROOTFS is None:
+    if BUILD is None:
         print(__doc__); return 2
-    raw = {n: (ROOTFS/p).read_bytes() for n, p in (('libtag_c', 'usr/lib/libtag_c.so.2.0.1'), ('libtag', 'usr/lib/libtag.so.2.0.1'), ('libstdc++', 'lib/libstdc++.so.6.0.28'))}
-    if not STOCK: raw['libtag'] = patch_id3_frames(raw['libtag'])
+    raw = {n: squash(p) for n, p in (('libtag_c', 'usr/lib/libtag_c.so.2.0.1'), ('libtag', 'usr/lib/libtag.so.2.0.1'), ('libstdc++', 'lib/libstdc++.so.6.0.28'))}
     libs = [('libtag_c', raw['libtag_c'], 0x10000000), ('libtag', raw['libtag'], 0x10100000), ('libstdc++', raw['libstdc++'], 0x10400000)]
     failures = 0
     for name, data, want in cases():

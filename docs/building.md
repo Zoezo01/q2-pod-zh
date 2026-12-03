@@ -70,6 +70,7 @@ python3 test/patch.py /tmp/q2-build        # the patched MIPS payload, wheel and
 python3 test/chapters.py                   # embedded chapter parsing, both MP4 formats and async extraction
 python3 test/m4b.py /tmp/q2-build          # native TagLib M4B/MP4 metadata dispatch
 python3 test/id3.py /tmp/q2-build          # the built player's MP3 ReplayGain on ID3v2.3/2.4 tags
+python3 test/taglib_id3.py /tmp/q2-build   # the built libtag's ID3v2 reading (frames past an empty frame or a v2.2 picture) under Unicorn; --stock runs the unpatched one, which fails
 python3 test/hci_wait.py /tmp/q2-build     # the built player's futex waits for Play and while paused
 python3 test/hci_ao.py /tmp/q2-build       # a natural change in the real player against a kernel-faithful PCM: reopens, a kept PCM, a dry first write
 python3 test/bt_resample.py /tmp/q2-build  # the built player's Bluetooth resampler across a gapless change

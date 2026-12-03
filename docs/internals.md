@@ -338,7 +338,7 @@ CUE sheets went through the same `toolsIconvConvert(field, "utf-8", "gbk")` in t
 
 TagLib's reader (`libtag.so`, `patch_id3_frames` in `tools/build.py`) ends a tag at the first frame it won't take. Three words change that. A zero-size frame, such as an empty `WCOM`, is read and the tag goes on past it. A v2.2 `PIC` converted to `APIC` gets a size 4 less than its payload: TagLib gave the converted frame the 10-byte v2.4 header, so each picture moved the next frame 4 bytes too far. The size now makes the header and payload add up to the 6 bytes it had on disk.
 
-Limits: a data-length frame of 4 bytes is read as empty, where stock refused it. A `PIC` under 4 bytes wraps its size, and the reader still lands on the next frame. `test/taglib_id3.py ROOTFS` runs the reader under Unicorn on the issue's frame orders; `--stock` runs it unpatched.
+Limits: a data-length frame of 4 bytes is read as empty, where stock refused it. A `PIC` under 4 bytes wraps its size, and the reader still lands on the next frame. `test/taglib_id3.py BUILD_DIR` runs the built library's reader under Unicorn on the issue's frame orders; `--stock` runs the unpatched one, which fails.
 
 ## Arabic text
 
