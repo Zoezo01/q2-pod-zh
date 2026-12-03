@@ -177,6 +177,18 @@ def test_an_app_gone_from_the_card_since_the_scan_isnt_started(fw):
     assert link.starts() == 1 and vpn(fw).present == 0
 
 
+def test_an_app_whose_q2app_is_gone_isnt_started_by_the_next_link(fw):
+    # a folder without its q2app is no app, its binary there or not: the next link's scan finds it gone
+    world, link = vpn_app(fw)
+    link.poll(1)
+    running(world, link)
+    link.poll(0, 100)
+    link.poll(0, DOWN_MS)
+    del world.files[b'/tmp/q2-vpn'], world.files[b'/mnt/mmc/.vpn/q2app']  # deleted by hand meanwhile
+    link.poll(1, 500)
+    assert link.starts() == 1 and vpn(fw).present == 0
+
+
 def test_a_long_drop_during_usb_storage_stops_the_app_waiting_to_start_again(fw):
     world, link = vpn_app(fw)
     link.poll(1)
