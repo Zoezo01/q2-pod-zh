@@ -122,7 +122,8 @@ typedef struct {
         wake_down, /* 1: the held Centre press passes; 2: it is dropped */
         charge_held, artist_cf, year_old, resume, lock_clock, artist_az, hold_home, standby_limit,
         eq_output, smart_wifi, big_library, playlist_cf, scan_durations, cf_position, hide_stream,
-        hide_folder, remind_daily;
+        hide_folder, remind_daily, album_skip,
+        crossfeed; /* crossfeed: Playback's level, 0 Off .. 3 High */
     widget_t *pod_label[POD_COUNT];
     widget_t *art_cf_win;
     void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
@@ -475,6 +476,14 @@ unsigned rec_hash(void *r);
 unsigned queue_hash(void *q);
 extern const unsigned char qm_by[3];
 int class_query(unsigned cls, void *r);
+/* tag_split.c: Split Artists and Split Genres (Library & Folders). The switches; whether a tag
+ * names the name (artists or genres' rule); the Artists or Genres list, split in place; a query's
+ * SQL with its like terms widened (0: unchanged). */
+int tag_split_artists(void), tag_split_genres(void);
+int tag_split_has(const char *tag, const char *name, int artists);
+int tag_split_list(int cls, void *list);
+void tag_split_rows(void *list, unsigned field, const char *name, int artists);
+char *tag_split_sql(const char *sql);
 widget_t *np_more(void);
 void album_open(void *r);
 int chapter_file(void *r);
@@ -674,6 +683,13 @@ void smart_wifi_release(void);
 /* navigation.c: the length of a leading "The ", "A " or "An " that library sorting skips, else 0 */
 unsigned article(const char *s);
 
+/* albumskip.c: Album Skip (Playback → Library & Folders). browsed: ringnav_album_detail's row of
+ * list (cls its class) and Cover Flow's (0xff10); loaded: ringnav_load's queue and type, after
+ * stock's load; next: playback.c's natural list end, 1 when the next album's tracks replace the
+ * queue and the caller starts them */
+void albumskip_browsed(int cls, void *list, void *r), albumskip_loaded(void *q, int type);
+int albumskip_next(void);
+
 /* battery.c */
 void battery_tick(int level, int cable);
 unsigned battery_log(char *out, unsigned size);
@@ -773,6 +789,7 @@ int restart_asked(void); /* navigation.c: the Restart to apply? confirm, yes or 
 int confirm_over(const char *text, const char *verb, int tray);
 
 /* playlists.c */
+void pl_title(widget_t *win, int adding); /* the title Working… while adding, else stock's */
 /* Classic's Playlists (pl_dress): a page's add mode (ringnav_playlist), the button of a row that
  * isn't a playlist, its list item's action + 1, a playlist row's item, whether the rows pl_rows
  * last showed were select mode's, and the empty list's label. */
@@ -800,6 +817,11 @@ int ple_key(unsigned key, int phase);
 int ple_listing(void);
 int pl_first(menu_t *m, int cur);
 void pl_fit(widget_t *button);
+
+/* playlist_repair.c: Repair Playlist, the playlist hold's row (queue_menu.c): cd_num's songs whose
+ * file is gone are pointed at their library twins, over page (its title reads Working… meanwhile)
+ * or the covers. */
+void repair_playlist(widget_t *page, int cd_num);
 
 /* bt_handover.c: best-effort silence before a takeover's existing gain increase and exit. */
 int bt_handover_route(void);

@@ -641,7 +641,7 @@ static int pl_count(int dest) {
 }
 /* The picker's title, Working… while an add runs, else stock's (0x4b4ecc): Classic's bar is its
  * navbar's label (bar_title_of), written with it as pl_rows does. */
-static void pl_title(widget_t *win, int adding) {
+void pl_title(widget_t *win, int adding) {
     widget_t *title = widget_lookup(win, "scrlabel_title", 1);
     if (adding)
         widget_set_text_utf8(title, tr("Working…"));

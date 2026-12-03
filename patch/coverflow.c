@@ -829,7 +829,7 @@ int album_cmp(void *a, void *b) {
 /* r's album as album_cmp tells it apart, hashed for ratings.c's album ratings: the name and the
  * album artist, else the folder (disc folders as one), ASCII case aside but the folder's; the
  * Unknown card is one album. Never 0. */
-static unsigned fnv_lower(unsigned h, const char *s) {
+unsigned fnv_lower(unsigned h, const char *s) { /* and tag_split.c's */
     for (; s && *s; ++s) {
         unsigned char c = (unsigned char)*s;
         c += (unsigned char)((unsigned)(c - 'A') < 26u) * 32;
@@ -3451,6 +3451,7 @@ static unsigned cover_load __attribute__((section(".scratch"))); /* playback_loa
  * playlist set (docs/internals.md, Cover Flow scope), its load marked for Now Playing's More
  * (coverflow_playlist_queue). A playlist's gone rows stay out of it, the row itself aside (its file
  * was there at the press); play_folder's copy is made before the filtered deque goes. */
+extern void albumskip_browsed(int, void *, void *); /* albumskip.c */
 void coverflow_play(int row) {
     int cls = cf.scoped == PLAYLISTS ? 0xf001 : 0xff10, at = row;
     void *q = gone ? song_list() : cf.tracks;
@@ -3459,6 +3460,10 @@ void coverflow_play(int row) {
             at -= i < row;
         else
             _deque_push_back(q, deque_at(cf.tracks, (unsigned)i));
+    /* Album Skip's order: the covers' */
+    if (cf.scoped != PLAYLISTS && cf.scoped != ALBUM_TRACKS && cf.albums &&
+        (unsigned)cf.album < deque_size(cf.albums))
+        albumskip_browsed(0xff10, cf.albums, deque_at(cf.albums, (unsigned)cf.album));
     play_folder(q, at, cls);
     if (q != cf.tracks) deque_destroy(q);
     if (cls == 0xf001) cover_load = playback_loads; /* its load, play_folder's */
@@ -3743,6 +3748,7 @@ static int flip_open(void *r, int n) {
             *duration ? duration_seconds(t) : 0; /* empty: switch off, unmeasured or unreadable */
         timed &= sec > 0, total += sec;
         int time_w = strlen(duration) > 5 ? 88 : 66; /* h:mm:ss */
+        int end = BACK_W - 12;                       /* a disc caption's (discs.c) */
         widget_t *title = panel_label(item, 12, 0, *duration ? 260 - time_w : 270, pl ? 26 : row,
                                       track_name(name, sizeof name, t), 25, 1);
         if (gone && gone[i])
@@ -3753,7 +3759,9 @@ static int flip_open(void *r, int n) {
             widget_set_prop_str(label, "style:normal:text_align_h", "right");
             widget_set_prop_int(label, "style:normal:text_color", (int)PANEL_MUTED);
             panel_fit(title, label, (unsigned)strlen(duration));
+            end = I(label, W_X) - PANEL_TIME_GAP;
         }
+        if (!pl && disc_head(cf.tracks, (unsigned)i)) disc_caption(item, t, end, 0);
         if (pl) {
             const char *by = P(t, REC_ARTIST);
             widget_t *artist = panel_label(item, 12, 25, 270, 20, by ? by : "", 18, 0);
@@ -3892,6 +3900,8 @@ static int to_tracks(const void *unused) {
         if (centred) widget_use_style(widget_get_child(row, 0), "s_scrlabel_white20c");
         if (centred && tall)
             widget_set_prop_str(widget_get_child(row, 1), "style:normal:text_align_h", "center");
+        if (cf.scoped != PLAYLISTS && disc_head(cf.tracks, (unsigned)i))
+            disc_caption(row, song, 355, centred);
     }
     page_push(view, cf.text_albums && cf.scoped == ARTIST_ALBUMS); /* from a list, not the covers */
     return 0;
@@ -4188,7 +4198,9 @@ unsigned long cf_guests_thread;
 int coverflow_guest_row(void *ctx, int n, char **v, char **c) {
     if (n < 9) return db_song_row_callback(ctx, n, v, c);
     const char *own = guest.album_artist && v[8] && *v[8] ? v[8] : v[4];
-    if (own && !strcasecmp(own, guest.name)) return db_song_row_callback(ctx, n, v, c);
+    if (own && (!strcasecmp(own, guest.name) ||
+                (tag_split_artists() && tag_split_has(own, guest.name, 1))))
+        return db_song_row_callback(ctx, n, v, c);
     if (!credits(v[4], guest.name)) return 0;
     void *dir = P(tools_pdeq_directory, 0);
     P(tools_pdeq_directory, 0) = guest.songs;

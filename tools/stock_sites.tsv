@@ -83,6 +83,7 @@ demo	0x4a82c4	0x4	localmusic_albuminfo_song_row_create	`addiu $6, $zero, 0x28`, 
 demo	0x4a850c	0x4	localmusic_albuminfo_view_build	the load of $25 for 1st of 2 calls to widget_move_resize, after "list_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4a85a4	0x4	localmusic_albuminfo_view_build	the load of $25 for 2nd of 2 calls to widget_move_resize, after "view_navbar_allplay"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4a8d2c	0x4	localmusic_albuminfo_view_build	`addiu $2, $zero, 0x4e`, before the only call to gif_image_pause, after "gif_returnplay"; patch/ipod.json immediates pitch (row creation, reset or artwork offset divisor)
+demo	0x4a8d6c	0x4	localmusic_albuminfo_view_build	the only call to localmusic_albuminfo_song_row_create, after "gif_returnplay"; tools/build.py DISC_ROWS
 demo	0x4a8ee4	0x4	localmusic_albuminfo_page_on_foreground	`beqz $2, +13 words` (1st of 2 such), after "scroll_view"; tools/build.py FOCUS_RESTORE
 demo	0x4a910c	0x4	localmusic_albuminfo_load_cover	1st of 3 calls to snprintf, after "img_albuminfo"; patch/navigation.c ringnav_art_header, tools/build.py ALBUM_ART
 demo	0x4a97c0	0x4	localmusic_albuminfo_play_all	`addiu $3, $zero, 0x1`, before the only call to deque_destroy, after "stSongInfo"; patch/playback.c ALBUM_PLAY_RET
@@ -261,6 +262,7 @@ demo	0x504ba4	0x4	config_init	`movz $2, $zero, $3` (16th of 26 such), before 37t
 demo	0x504d24	0x4	config_init	4th of 5 calls to access, after "SCREENSAVERPATH"; tools/build.py build
 demo	0x504eec	0x4	config_init	`sltiu $3, $2, 0x1b`, before the only call to select_timezone, after "TIMEZONE"; tools/build.py patch_timezones
 demo	0x505724	0x4	get_screensaver_image	the only call to access, after "screensaver_default"; tools/build.py build
+demo	0x507138	0x4	sub_5070c0	`jalr $25` of strcmp of the callback's argument and the query's fifth column, albumsonger (`lw $5, 0x10($6)`), in getAlbumByAlbumArtist's row callback; patch/navigation.c library_query
 demo	0x518768	0x4	importPlayList	the only call to toolsGetDirectoryM3u8, after "stSongInfo"; tools/build.py M3U_DIR_CALL
 demo	0x51cd04	0x4	check_mem_thd	`addiu $gp, $gp, -0x2220`; tools/build.py DROP_CACHES
 demo	0x51d248	0x4	platform_init	the only call to btctl_create_daemon_thread, after "int"; tools/build.py BT_INIT
@@ -316,6 +318,7 @@ demo	0x537b08	0x4	playerjumpinfo_table_init	the load of $25 for the only call to
 demo	0x537fbc	0x4	playerjumpinfo_track_on_click	the load of $25 for the only call to navigator_back, after "playing_page"; tools/ipod.py patch_code
 demo	0x538510	0x4	songlist_row_on_load_data	1st of 2 calls to widget_set_text_utf8, after "s_scrlabel_red16l"; patch/ipod.json stock_row_text_calls (stock's own table rows: the title's face follows its text, bound with no relayout)
 demo	0x538a18	0x4	music_table_scroll_covers	`addiu $16, $zero, 0x4e`, before the only call to widget_lookup; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
+demo	0x538ca4	0x4	playerjumpinfo_table_on_load_data	the only call to songlist_row_on_load_data, after "btn_table_row"; tools/build.py DISC_ROWS
 demo	0x538d5c	0x4	playerjumpinfo_table_on_prepare_row	`addiu $2, $zero, 0x4e`, before the only call to table_row_create, after "img_icon"; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
 demo	0x538d94	0x4	playerjumpinfo_table_on_prepare_row	`addiu $3, $zero, 0x46` (1st of 2 such), before the only call to button_create, after "img_icon"; patch/ipod.json immediates stock_body (stock's own table rows: the button and its full-height children)
 demo	0x538e04	0x4	playerjumpinfo_table_on_prepare_row	1st of 2 calls to widget_set_children_layout, after "img_icon"; patch/ipod.json stock_row_layout_calls (stock's own table rows fit their title on a relayout under a set that re-pitches them)
@@ -581,3 +584,7 @@ bluealsa	0x41746c	0x4	sub_416d0c	`bgtz $2, +40 words` (1st of 3 such), before 1s
 bluealsa	0x418114	0x4	sub_417e80	`bgtz $2, +16 words` (1st of 2 such), before 2nd of 5 calls to __errno_location, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS
 bluealsa	0x418c84	0x4	sub_418988	`bgtz $2, +16 words`, before 2nd of 5 calls to __errno_location, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS
 bluealsa	0x41a6ec	0x4	sub_419e68	`bgtz $2, -9 words`, before the only call to sub_40c5e4, after "Couldn't set LDAC ABR thresholds"; tools/build.py BT_PCM_CALLERS
+demo	0x5c376c	0x4	networkGetWifiResult	`jalr $25` of the printf decoder on the SSID field (`lw $25` at 0x5c3764 from the stack slot 0x31c); tools/build.py WIFI_NAME_CALLS
+demo	0x5c4f20	0x4	networkGetSsidList	`jalr $25` of strchr for a saved name's closing quote, after `ssid="`; tools/build.py WIFI_NAME_CALLS
+demo	0x5c2bac	0x4	networkGetConnectName	the only `bal` to the printf decoder (0x5c16bc), on g_wifiStatus+0x12; tools/build.py WIFI_NAME_CALLS
+demo	0x5c5094	0x4	networkGetSsidList	`jalr $25` of strchr for a saved password's closing quote, after `psk="`; tools/build.py WIFI_NAME_CALLS

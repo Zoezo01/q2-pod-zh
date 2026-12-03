@@ -176,6 +176,7 @@ class Machine:
                      'widget_animator_scroll_set_params','slide_menu_set_value','toolsTimeItoa','on_wm_keyup_fun','table_client_get_virtual_h',
                      'mclGetPlayType','networkGetConnectStatus','wifi_switch',  # Smart Wi-Fi's: stock's, as before it named them
                      'bitmap_get_physical_line_length','bitmap_get_physical_height',  # the flush's: stock's, as before it named them
+                     'albuminfo_row','songlist_row',  # the album pages' rows: stock's, as before discs.c named them
                      'get_albumcover_listsize','local_songercover_task','local_albumsmallcover_task',  # Search's kept rows': stock's, as before it named them
                      'tk_sha256_init','tk_sha256_hash','tk_sha256_done'):  # Network Update's read-back: stock's own SHA-256
             self.handlers.pop(syms[name],None)
@@ -5518,6 +5519,7 @@ class EqOutputMachine(BtLinkMachine):
         name=self.handlers.get(addr,'')
         if not name.startswith('eo:'): return super().hook(u,addr,size,_)
         if name=='eo:key': self.keys.append(self.text(u.reg_read(REGS[0])))
+        if name=='eo:on' and u.reg_read(REGS[0])==POD['POD_CROSSFEED']: self.returns(0); return  # its poll asks here too
         if name=='eo:on': assert u.reg_read(REGS[0])==POD['POD_EQ_OUTPUT']
         self.returns({'eo:way':self.way,'eo:on':self.on}.get(name,0))
     def poll(self): self.call(address=payload_syms['headset_eq_poll'],args=(0,0,0,0),gap=1000); return self.keys

@@ -281,6 +281,10 @@ void flip_done(void); /* coverflow.c: the panel's turn over; at rest, the panel 
 extern const char *cf_guests_where;    /* coverflow.c: an artist's guests' where term, or 0 */
 extern unsigned long cf_guests_thread; /* and the thread reading with it */
 
+/* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */
+int tag_split_artists(void);
+int tag_split_has(const char *tag, const char *name, int artists);
+
 /* Optional browsing position, and its scrub by touch. */
 void coverflow_position_paint(widget_t *w, canvas_t *canvas);
 void coverflow_position_reset(void);

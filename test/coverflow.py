@@ -749,6 +749,11 @@ static int spoken_path(const char *path) {
            !strncasecmp(path, "/mnt/mmc/podcasts/", 18) ||
            (strlen(path) >= 4 && !strcasecmp(path + strlen(path) - 4, ".m4b"));
 }
+int disc_head(void *list, unsigned i) { return 0; } /* discs.c: test/fw/test_discs.py */
+void disc_caption(widget_t *item, void *r, int right, int centred) { }
+void albumskip_browsed(int cls, void *list, void *r) { } /* albumskip.c: test/fw/test_albumskip.py */
+int tag_split_artists(void) { return 0; } /* tag_split.c, off: test/fw/test_tag_split.py */
+int tag_split_has(const char *tag, const char *name, int artists) { return 0; }
 /* navigation.c's: a playlist's displayed copy, its spoken songs left out */
 int music_records(void *list, int discovery) {
     deque *d = list;

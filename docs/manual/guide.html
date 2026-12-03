@@ -447,6 +447,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <ul>
     <li><b>An album is its name and its Album Artist.</b> Give all its tracks the same Album Artist. A track with a different one (“Artist; Guest”), or none, becomes a different album. Put guests in Artist or Title. For a compilation, use one Album Artist, such as “Various Artists”.</li>
     <li><b>No Album Artist on the tracks:</b> the folder identifies the album, and disc folders (<code>CD1</code>, <code>Disc 2</code>) count as one album. Two albums with the same name in one folder become one: give each its own folder or an Album Artist.</li>
+    <li><b>Disc numbers</b> show as <b>Disc 1</b>, <b>Disc 2</b> and so on at the first song of each disc.</li>
     <li><b>The Artists list</b> uses Album Artist (default) or Artist (<a href="#libset">Library &amp; Folders</a>). This does not change the albums.</li>
     <li><b>A song shows its genres as its title:</b> start Update Library one time. A playlist shows the previous title until you add the song again.</li>
   </ul>
@@ -569,7 +570,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="lyrics">Lyrics and the visualizer</h2>
-  <p>For synced lyrics, put the song’s <code>.lrc</code> file in its folder. Embedded lyrics possibly do not show. On Wi-Fi, you can also open <b>⋯</b> on Now Playing. <b>Download Cover &amp; Lyrics</b> finds them for the current song, and <b>Download Album Lyrics</b> adds its album’s missing lyrics.</p>
+  <p>For synced lyrics, put the song’s <code>.lrc</code> file in its folder. Embedded lyrics possibly do not show. Lyrics without times show, but do not follow the song. On Wi-Fi, you can also open <b>⋯</b> on Now Playing. <b>Download Cover &amp; Lyrics</b> finds them for the current song, and <b>Download Album Lyrics</b> adds its album’s missing lyrics, also lyrics without times.</p>
   <ul>
     <li><b>Scroll</b> with the wheel. Lyrics keep their position until you go out or the song changes.</li>
     <li><b>Full screen:</b> tap the lyrics. To go back, tap again or push Return.</li>
@@ -626,6 +627,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     </tbody>
   </table>
   <p>Changes apply the next time that the playlist loads. The current queue keeps its sequence. You can edit only local playlists.</p>
+  <p>If you move or rename songs on the card, a playlist cannot find them. Start <b>Update Library</b>, hold Play/Pause on the playlist, then select <b>Repair Playlist</b>. It finds the songs again and removes nothing.</p>
   <div class="sub">
   <h3>Select more than one playlist (Classic)</h3>
   <p>In the Classic theme, <b>New Playlist…</b> and <b>Select Playlists…</b> are at the top of the list. In Select Playlists, Centre marks a playlist, and again clears it. <b>Select All</b> marks all playlists. <b>Export</b> or <b>Delete</b> acts on the marked playlists (Delete shows a prompt first). Marks have no effect on <b>Import Playlists</b> (<a href="#import">Import playlists</a>). <b>Done</b> or Return closes the page.</p>
@@ -799,7 +801,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="audio">Playback settings</h2>
-  <p>In <b>Playback</b>:</p>
+  <p>In <b>Playback</b> (Library &amp; Folders is in <a href="#libset">Chapter 9</a>):</p>
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
@@ -809,6 +811,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Resume Songs</td><td>Songs of this length or longer continue where you stopped, as podcasts do: 20 to 120 minutes, 30 by default, or Off.</td></tr>
       <tr><td>Max Volume</td><td>Limits the volume: turn the wheel to set it, then push Centre. The volume bar shows a triangle at the limit.</td></tr>
       <tr><td>Mono Audio</td><td>Mixes the channels for each ear. DSD and AirPlay stay stereo.</td></tr>
+      <tr><td>Crossfeed</td><td>Mixes some of each channel into the other: Off (default), Low, Medium or High. Not for Internet Radio or Spotify.</td></tr>
       <tr><td>Swap L/R</td><td>Swaps the left and right channels. DSD and AirPlay do not change. For Spotify on the jack, pause and play after the change.</td></tr>
       <tr><td>Require Output (Beta)</td><td>Plays only to headphones, Bluetooth, a USB DAC or AirPlay. Off by default. If headphones do not play, set it off and on.</td></tr>
       <tr><td>Enlarged Album Art</td><td>Fills the screen with the cover after 10 s on Now Playing.</td></tr>
@@ -816,7 +819,6 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Shanling’s own</td><td>Gain, ReplayGain, Default Volume, Channel Balance, DSD Output Mode and USB Audio Output, as in the Q2 manual.</td></tr>
     </tbody>
   </table>
-  <p>Library &amp; Folders, also in Playback, is in <a href="#libset">Chapter 9</a>.</p>
   </div>
 
 </section>
@@ -1232,11 +1234,13 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td>Artists</td><td>Album Artist (default) or Artist: the tag that the Artists list uses.</td></tr>
+      <tr><td>Split Artists, Split Genres</td><td>Off (default). On: a tag with more than one name, such as “A; B” or “A / B”, shows below each name. Artists also split at “feat.”, “ft.” and “featuring”. With Artists at Album Artist (default), the album artist splits, not the song’s artist. Names such as AC/DC and Simon &amp; Garfunkel stay whole.</td></tr>
       <tr><td>Album View</td><td>List (default) or Grid: Albums as rows or as a grid of covers.</td></tr>
       <tr><td>Artist Album Order</td><td>Year (default) or A–Z: the sequence of an artist’s albums.</td></tr>
       <tr><td>Year Order</td><td>Newest First (default) or Oldest First, for all year views. Undated albums go last.</td></tr>
       <tr><td>Folder Root</td><td>Where Folder opens: Card (default) or a top-level folder of the card, such as <code>Music</code>, also with an OTG drive connected. Push to change it. Return goes up to the card, then to Home. If you rename or remove the folder, it goes back to Card.</td></tr>
       <tr><td>Folder Skip</td><td>On (default): at the end of a folder, playback continues into the next folder. Next or Previous at the ends also go to the next or previous folder. Library lists do not go to other folders.</td></tr>
+      <tr><td>Album Skip</td><td>Off (default). On: at the end of an album, the next album in the same list plays. Shuffle, repeat or a changed queue stop this.</td></tr>
       <tr><td>Folder Album Cover</td><td>Uses a folder’s image as the album cover.</td></tr>
     </tbody>
   </table>

@@ -455,8 +455,26 @@ CARD_MOUNT_LINE = (b'ntfs-3g %s /mnt/mmc\0', b'q2mount %s /mnt/mmc\0')
 # Stock's Wi-Fi passwords, root's alone: wpa_supplicant (v2.9, update_config=1) saves each join as a .tmp it renames,
 # so the file takes its launcher's umask. wifi_connect.sh, the only one (demo runs it at each link-up), gives it 077 and
 # tightens the file a Reset's template copy left.
+# A supplicant whose first scan joins nothing can stay DISCONNECTED until a scan is asked. The watcher
+# after it asks one scan at 15, 30 and 60 s while the state is DISCONNECTED or INACTIVE and a network with an SSID is
+# saved; it ends at COMPLETED, or when the supplicant it started is no longer running (Wi-Fi off, a second start).
+# Its stdio is /dev/null, so the script returns at once. ponytail: 15, 30 and 60 s are guesses at a first scan's wait.
+WIFI_RESCAN = b'''	(
+		p=$(pidof wpa_supplicant)
+		for t in 15 15 30; do
+			sleep $t
+			[ -n "$p" ] && [ "$(pidof wpa_supplicant)" = "$p" ] || exit 0
+			s=$(wpa_cli -i$INTERFACE status)
+			echo "$s" | grep -qx 'wpa_state=COMPLETED' && exit 0
+			echo "$s" | grep -Eqx 'wpa_state=(DISCONNECTED|INACTIVE)' || continue
+			wpa_cli -i$INTERFACE list_networks | sed -n '2,$p' | cut -f2 | grep -q . || continue
+			wpa_cli -i$INTERFACE scan > /dev/null
+		done
+	) </dev/null >/dev/null 2>&1 &
+'''
 WIFI_CONNECT = 'usr/bin/wifi_connect.sh'
-WPA_HOOK = (b'\twpa_supplicant -Dnl80211', b'\tumask 077\n\tchmod 600 $WPA_CONF\n\twpa_supplicant -Dnl80211')
+WPA_HOOK = (b'\twpa_supplicant -Dnl80211 -i$INTERFACE -c$WPA_CONF -B\n',
+            b'\tumask 077\n\tchmod 600 $WPA_CONF\n\twpa_supplicant -Dnl80211 -i$INTERFACE -c$WPA_CONF -B\n' + WIFI_RESCAN)
 # APP_UID's name, in video and audio: dbus-daemon (libdbus 1.12) takes a peer's groups from getpwuid and getgrouplist,
 # not from the socket, so bluealsa.conf's group="audio" lets a card app play over Bluetooth only with these.
 PASSWD, PASSWD_HOOK = 'etc/passwd', (b'/var/run/dbus:/bin/sh\n', f'/var/run/dbus:/bin/sh\napp:x:{APP_UID}:{APP_UID}:card apps:/tmp:/bin/false\n'.encode())
@@ -518,6 +536,9 @@ AB_X_CALLS = (0x53bb78, 0x53bbf4, 0x53bc04)
 # Songs' row bind (0x4ab208): a record with no artist gets stock's "Unknown Artist" through this getFormatString jalr,
 # which becomes jal ringnav_song_unknown.
 SONG_UNKNOWN_CALL = 0x4ab424
+# An album's songs in stock's rows: the album page's one call of its row builder (0x4a7f44) and Go to Album's of its row
+# bind (0x538368), each a bal, become jals that add a disc's caption (discs.c).
+DISC_ROWS = ((0x4a8d6c, 'albuminfo_row', 'ringnav_album_row'), (0x538ca4, 'songlist_row', 'ringnav_songlist_row'))
 # table_client's load loop: its on_load_data jalr becomes jal ringnav_table_load, which calls it and
 # then re-picks the row's faces for the text it bound (the load is lw t9, TABLE_LOAD_DATA(s4) at -0x14).
 TABLE_LOAD_CALL = 0x5dcdac
@@ -528,6 +549,12 @@ FOLDER_NAME = ((0x532cb0, 0x24050200, 0x240601ff),  # a2 = 511
                (0x532cc4, 0x8e260008, 0x8e250008))  # a1 = record->name
 # mclNextSong's shuffle pick; the payload calls the stock pick, then applies a pending Play next.
 SHUFFLE_CALL = (0x5c0870, 0x0411e7d7)  # bal mcl_shuffle_pick; its delay slot (a0=1) stays
+# Wi-Fi names (patch/wifi_name.c): the two calls of stock's \x-only decoder, networkGetWifiResult's (jalr, from the
+# stack slot 0x31c) and networkGetConnectName's (bal), and networkGetSsidList's strchr for a saved name's and a saved
+# password's closing quote (jalr, delay slot a0 stays). Each becomes a jal to its payload function, which takes the
+# same arguments.
+WIFI_NAME_CALLS = ((0x5c376c, 0x0320f809, 'wifi_name_scan'), (0x5c2bac, 0x0411fac3, 'wifi_name_scan'),
+                   (0x5c4f20, 0x0320f809, 'wifi_name_close'), (0x5c5094, 0x0320f809, 'wifi_name_close'))
 # Hold Return: only on_wm_keylong_fun's final Home call (bal) changes; all stock gates and its release
 # guard precede it. It becomes jal compact_now_playing (docs/ipod.md#hold-return).
 HOLD_RETURN = (0x4f29cc, 0x0411117c)
@@ -1590,6 +1617,7 @@ FUNCTIONS = {
  'slide_menu_scroll_to_prev': ('int', 'widget_t *'),
  'table_client_stop_animator_scroll': ('int', 'widget_t *'),
  'table_client_set_yoffset': ('int', 'widget_t *, int'),
+ 'table_client_set_rows': ('int', 'widget_t *, unsigned'),
  'table_row_of': ('widget_t *', 'widget_t *'),  # the table row holding a widget, or 0
  'widget_dispatch_simple_event': ('int', 'widget_t *, unsigned'),
  'scroll_view_set_offset': ('int', 'widget_t *, int, int'),
@@ -1801,6 +1829,8 @@ FUNCTIONS = {
  'db_song_row_callback': ('int', 'void *, int, char **, char **'),  # select * rows of songtable: a song record each (songs_by_path)
  'albumcoverinfo_init': ('int', 'void *'),  # a list's cover tasks, each a copy of its row's name and path
  'class_icon': ('int', 'widget_t *, int'),  # Artists, Composers and Genres rows' img_icon (CLASS_ICON)
+ 'albuminfo_row': ('int', 'widget_t *, int'),  # the album page's row i in a list_item (ringnav_album_row)
+ 'songlist_row': ('int', 'widget_t *, int'),  # Go to Album's row i bound to a pooled button (ringnav_songlist_row)
  'np_info': ('int', 'widget_t *'),  # Now Playing's info page labels (ringnav_np_info)
  'ab_x': ('int', 'int'),  # an A-B marker's x for a point (ringnav_ab_x)
  'getFormatString': ('int', 'const char *, char *, int'),  # a string's label in the language: key, out, size
@@ -1855,6 +1885,8 @@ PRIVATE_FUNCTIONS = {
     "folder_click": HOOKS['folder_click'][0],  # folder_page's row click (folder_enter, then a file's queue)
     "saver_cover": HOOKS['saver_cover'][0],  # the lock window's img_playcover from the playing track
     "saver_unlock": 0x53ec68,  # the lock window's app_gesture slide (event 0x2004): ends its timer, window_close
+    "albuminfo_row": 0x4a7f44,  # the album page's song row builder (DISC_ROWS)
+    "songlist_row": 0x538368,  # Go to Album's row bind (DISC_ROWS)
     "np_info": 0x53bc78,  # Now Playing's info page labels, from the track (NP_INFO_CALL)
     "ab_x": 0x53b9d8,  # an A-B marker's x, on the boot set's np_bar_x and np_bar_w (AB_X_CALLS)
     "fwupdate_tf": 0x4c7eb4,  # systemset_fwupdate_page's row 0 click (0x4c84cc): stock's TF card update
@@ -1876,6 +1908,7 @@ GLOBALS = ['tidal_albuminfo_thread_run', 'tidal_collection_thread_run',  # 2: a 
            'g_keytone_flag', 'g_folder_layer', 'g_otg_status', 'g_delete_flag', 'g_volume', 'g_maxvolume',
            'g_sleepflag',  # the Sleep Timer's switch: 1 while its count (g_sleep_time) runs (sleep_row.c)
            'g_standbyflag',  # Auto-standby's switch (SYSSET STANDBYMODE): 1 on (system.c ringnav_standby_row)
+           'g_output_way',  # the headphone jacks' output: 1 Line Out (systembar_showface's "LO")
            'g_po_status', 'g_bal_status',  # 3.5 mm and 4.4 mm jacks: 1 plugged (check_headset_status)
            # one-shot flags Now Playing's update consumes: a track change, a forced refresh, the cover parsed (ringnav_np_tick)
            'g_autochange_flag', 'g_forcerefresh_flag', 'g_playcover_finishflag',
@@ -1961,7 +1994,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
@@ -2006,6 +2039,7 @@ def compile_payload(out):  # pragma: no mutate block
         '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', '--undefined=ringnav_playlist_add', f'--undefined={COVERINFO_CALL[2]}',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
         '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
+        *[f'--undefined={name}' for *_, name in WIFI_NAME_CALLS],
         *nav,out/'trampoline.o',*extra,'-o',out/'patch.elf')
     run('llvm-objcopy','-O','binary',out/'patch.elf',out/'patch.bin')
     return symbols(out/'patch.elf')
@@ -2278,6 +2312,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         patch_word(patched, address, old, new, 'artist detail opens on Albums')
     patch_word(patched, *SHUFFLE_CALL, jal(ps['ringnav_shuffle']),
                'shuffle honours Play next')
+    for address, old, name in WIFI_NAME_CALLS:
+        patch_word(patched, address, old, jal(ps[name]), 'Wi-Fi names: escapes and quotes')
     patch_word(patched, *HOLD_RETURN, jal(ps['compact_now_playing']),
                'long Return destination after stock input gates')
     patch_word(patched, *KEY_ABORTED, 'A press the window changed under stays ended until its release')
@@ -2418,6 +2454,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                jal(ps['ringnav_np_info']), "Now Playing's info lines")
     patch_word(patched, NP_TICK, branch(0x04110000, NP_TICK, 0x53cf08), jal(ps['ringnav_np_tick']),
                "Now Playing's update rests while dark")
+    for site, callee, name in DISC_ROWS:
+        patch_word(patched, site, branch(0x04110000, site, PRIVATE_FUNCTIONS[callee]), jal(ps[name]), "an album row's disc caption")
     for site in AB_X_CALLS:
         patch_word(patched, site, branch(0x04110000, site, PRIVATE_FUNCTIONS['ab_x']),
                    jal(ps['ringnav_ab_x']), "A-B markers on Classic's fitted bar")

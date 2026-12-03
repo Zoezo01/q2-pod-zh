@@ -56,7 +56,8 @@ enum {
     QA_CHAPTERS,
     QA_MORE,
     QA_NEW_PLAYLIST,
-    QA_EDIT_PLAYLISTS
+    QA_EDIT_PLAYLISTS,
+    QA_REPAIR_PLAYLIST
 };
 
 /* Everything a row's tracks are resolved from; a change while the menu is open cancels it. */
@@ -386,6 +387,8 @@ static int qm_run(const void *unused) {
             navigator_to("playerqueue_page");
     } else if (a == QA_MORE && qm.qm_kind == QM_PLAYLIST) {
         if (r) navigator_to_with_context("localmusic/playlistsmore_page", (void *)(long)st.qm_idx);
+    } else if (a == QA_REPAIR_PLAYLIST && r) {
+        repair_playlist(qm.qm_page, I(r, REC_DISC));
     } else if (a == QA_NEW_PLAYLIST || a == QA_EDIT_PLAYLISTS) {
         /* the page's own, not the playlist's: qm_edit_due */
     } else if (a == QA_MORE) {
@@ -675,6 +678,9 @@ static int qm_open(const void *unused) {
         if (!group_first && st.rate_win) acts[n++] = QA_RATE;
         if (np_more()) acts[n++] = QA_MORE; /* last: Now Playing's own menu */
     }
+    /* a user playlist's (cd_num 0-100): Repair Playlist, above its dots' page */
+    if (qm.qm_kind == QM_PLAYLIST && I(r, REC_DISC) >= 0 && I(r, REC_DISC) <= 100)
+        acts[n++] = QA_REPAIR_PLAYLIST;
     if (qm.qm_kind == QM_PLAYLIST) acts[n++] = QA_MORE; /* its dots' page */
     /* the list's own rows, which its covers hide: Select Playlists… is Classic's select mode; a
      * toolbar's page edits from its toolbar */
@@ -702,7 +708,8 @@ static int qm_open(const void *unused) {
                                         N_("Chapters"),
                                         N_("More…"),
                                         N_("New Playlist"),
-                                        N_("Select Playlists…") };
+                                        N_("Select Playlists…"),
+                                        N_("Repair Playlist") };
     char rated[128];
     /* stock sortselect row styles */
     int painted = own_hold(), pitch = painted ? theme()->page_row : QM_ROW;

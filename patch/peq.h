@@ -212,6 +212,9 @@ unsigned long long now_ms(void); /* CLOCK_MONOTONIC */
  * map it read-only (video.c keeps its own copy of the path). */
 #define MONO_FILE PEQ_ROOT "/tmp/q2mono"
 #define SWAP_FILE PEQ_ROOT "/tmp/q2swap"
+/* Crossfeed (crossfeed.c, docs/internals.md#crossfeed): demo writes an int, the level for the
+ * output playing (0 Off, 1 Low, 2 Medium, 3 High); hciplayer's filter maps it read-only. */
+#define CROSSFEED_FILE PEQ_ROOT "/tmp/q2crossfeed"
 /* AirPlay (docs/internals.md#airplay-sender): the q2-airplay card app makes CAST_FILE, a cast_tap,
  * whole under another name and renames it, and keeps it. While the app reads (want, its CAST_CLOCK,
  * less than CAST_STALE old) hciplayer's filter puts what plays into ring[seq % CAST_RING] at
@@ -302,17 +305,32 @@ typedef struct af_instance {
     struct af_instance *next, *prev;
     double delay, mul;
 } af_instance;
+/* Crossfeed's filter (crossfeed.c): bs2b's two one-poles a channel, the coefficients sliding to the
+ * level asked. */
+typedef struct {
+    int rate, to, ramp, on; /* the rate (0: never run); the level asked; frames left in a slide;
+                               running */
+    double c[5], to_c[5], dc[5];  /* a0lo, b1lo, a0hi, a1hi, b1hi (the gain in a0lo, a0hi, a1hi),
+                                     now, the level's, and a step a frame */
+    double lo[2], hi[2], prev[2]; /* the low-pass and high boost per channel, and the last input */
+} xfeed_dsp;
+void xfeed_reset(xfeed_dsp *d, int rate);
+void xfeed_run(xfeed_dsp *d, float *audio, unsigned frames, int want);
 /* id: one per filter instance, for crossfade and the carried filter memory; fresh: negotiated, not
  * yet played; ending: its last block was filtered near the track's end */
 typedef struct {
     peq_dsp dsp;
     peq_preset preset;
+    xfeed_dsp feed; /* Crossfeed */
     int id, fresh, ending;
 } player_state;
 
 /* The payload's shared helpers: coverflow.c's pages, hashes and worker, photos.c's, navigation.c's.
  */
 widget_t *text(widget_t *parent, int x, int y, int w, int h);
+/* discs.c: "Disc N" headings on an album's song rows (coverflow.c's track page and its panel) */
+int disc_head(void *list, unsigned i); /* 1 when row i starts a disc */
+void disc_caption(widget_t *item, void *r, int right, int centred);
 /* coverflow.c's flip panel, which navigation.c's hold menu wears under Classic */
 #define PANEL_X 40 /* the panel's first column: Cover Flow's axis less half of it */
 #define BACK_W 294 /* its width and its rows' */
@@ -442,6 +460,12 @@ enum {
     POD_LOCKRETURN, /* the Lock Screen's Return Unlocks: 1 (default) Return unlocks, 0 nothing */
     POD_LOCKWHEEL, /* At a Glance's Wheel Unlocks: 1 the wheel moves the knob, 0 (default) volume */
     POD_SAMPLERATE, /* Appearance: show the audio output rate when it fits */
+    POD_CROSSFEED,  /* Playback: 0 Off, 1 Low, 2 Medium, 3 High; headphones and Bluetooth only */
+
+    /* Library & Folders' Split Artists and Split Genres (tag_split.c) */
+    POD_SPLIT_ARTISTS,
+    POD_SPLIT_GENRES,
+    POD_ALBUM_SKIP, /* Library & Folders' Album Skip: albumskip.c, off by default */
     POD_COUNT
 };
 int pod_value(int i);
@@ -647,6 +671,7 @@ void draw_centred(canvas_t *canvas, const unsigned *s, unsigned n, const void *r
 /* bidi_text.c: right-to-left text as AWTK's widgets draw it (visual order, Arabic shaped) */
 int bidi_rtl(const unsigned *s, unsigned n);
 int bidi_visual(const unsigned *s, unsigned n, unsigned *out);
+int lrc_space(const char *p); /* lyrics.c: the bytes of the space at p */
 int utf8_text(const char *s); /* xiph.c: valid UTF-8, a 4-byte character too */
 void utf8_mend(char *s);      /* xiph.c: s valid UTF-8, the bytes of no whole character gone */
 /* Lyrics as lyrics.c's loader reads them: each line's start (ms, LRC_FAR unsynced), the order it
@@ -717,6 +742,8 @@ void volume_save_flush(void); /* navigation.c: a held volume save, written now *
 int output_volume(int way, int def);
 void headset_volume_key(char *key);
 void headset_poll(void), headset_eq_poll(void), headset_manual(void);
+int headset_headphones(void); /* headset.c: Crossfeed's output: Bluetooth or a headphone jack */
+void crossfeed_sync(void);    /* crossfade.c: the level demo writes to CROSSFEED_FILE */
 int media_owner(void), media_playing(void), media_focused(void);
 void media_set_playing(int playing), media_key(unsigned key);
 int radio_media(unsigned key), spot_media(unsigned key);

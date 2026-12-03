@@ -3003,12 +3003,12 @@ def test_a_playlist_rows_more_opens_its_dots_page(hold, recs, ui, st, fw, stock_
     p.ring(p.win)  # stock's rows as they are: a set with toolbars
     fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(p.view, 3, 5)  # Import, Export, Gym, then Road Trip
     hold.hold()
-    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'More…'] and hold.title() == 'Road Trip'
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…'] and hold.title() == 'Road Trip'
     hold.pick('More…')
     assert ui.contexts[-1] == ('localmusic/playlistsmore_page', 1)
 
 
-@pytest.mark.parametrize('add, menu', [(0, ['Play Next', 'Add to Queue', 'Shuffle', 'More…']), (1, None)])
+@pytest.mark.parametrize('add, menu', [(0, ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…']), (1, None)])
 def test_the_add_to_playlist_pickers_hold_is_stocks(hold, recs, ui, fw, stock_globals, add, menu):
     """The picker is playlist_page too, its rows a playlist each with its dots over the same playlists: only its
     add mode tells it from the list."""

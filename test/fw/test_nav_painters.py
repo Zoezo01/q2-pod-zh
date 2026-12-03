@@ -2069,18 +2069,18 @@ def test_playback_orders_its_rows_and_ends_on_library_and_folders(fw):
     rows = view.children
     ids = [r.name for r in rows]
     # stock's Volume and Album Display is not offered; Folder skip is Library & Folders'
-    assert len(rows) == 19 and 's11' not in ids and 's12' not in ids
+    assert len(rows) == 20 and 's11' not in ids and 's12' not in ids
     at = {r.name or icon(r): k for k, r in enumerate(rows)}
     assert rows[-1] is row(ui, view, 'Library & Folders') and 'list_into' in [c.props.get('image') for c in rows[-1].walk()]
     assert (at['s3'], at['s2']) == (0, 1)  # Play Mode, then EQ
     assert at['playset_gapless'] == at['s7'] + 1 and at['playset_memplay'] == at['s6'] + 1  # Crossfade, Resume Songs
     assert at['s8'] == at['playset_memplay'] + 1  # Require Output, after Resume Songs
     balance = [k for k, r in enumerate(rows) if icon(r) == 'playset_balance']
-    assert balance == [at['s10'] + 1, at['s10'] + 2]  # Mono Audio and Swap L/R
-    assert at['s5'] == at['s4'] + 1 == 17  # DSD Output, then USB Audio last but one
+    assert balance == [at['s10'] + 1, at['s10'] + 2, at['s10'] + 3]  # Mono Audio, Crossfeed, then Swap L/R
+    assert at['s5'] == at['s4'] + 1 == 18  # DSD Output, then USB Audio last but one
     # that page's rows, where V1.32 had them: the two volumes before Balance, Enlarged Album Art after Swap L/R
     assert [at['playset_maxvol'], at['playset_bootvol'], at['s10']] == list(range(at['s9'] + 1, at['s9'] + 4))
-    assert at['playset_covermode'] == balance[1] + 1
+    assert at['playset_covermode'] == balance[2] + 1
 
 
 @pytest.mark.parametrize('crossfade', [0, 1])
@@ -2151,22 +2151,23 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
     opener = row(ui, view, 'Library & Folders')
     click(ui, opener)
     assert sub['name'] == b'playset/playset_page' and sub['title'] == ui.text(label_of(opener))  # titled as its row
-    ours = sub['rows'][:5]
-    skip, art = sub['rows'][5:]
-    # stock's Folder skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
+    ours = sub['rows'][:7]
+    skip, album_skip, art = sub['rows'][7:]
+    # stock's Folder skip, then Album Skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
     assert skip.name == 's12' and icon(art) == 'playset_foldercover' and ui.text(label_of(art)) == 'Folder Album Cover'
     assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'  # stock's row, stock's translation
     was = g(fw, 'g_foldercover_flag')
-    for r in ours + [art]:
+    for r in ours + [album_skip, art]:
         click(ui, r)
-    # the library's rows, by the setting each saves: Artists, Album View under it, Artist album order, Year order, Folder
-    # Root, Folder Album Cover
-    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'ALBUMTYPE', 'ARTISTAZ', 'YEAROLD', 'FOLDERROOT', 'FOLDERCOVER']
+    # the library's rows, by the setting each saves: Artists, Split Artists and Split Genres under it, Album View, Artist
+    # album order, Year order, Folder Root, Album Skip, Folder Album Cover
+    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ARTISTAZ',
+                                                    'YEAROLD', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
     assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')
     again = ui.add('scroll_view', ui.window('playset_page'), (0, 26, 375, 294), 'scroll_view_playset')
     playset(fw, ui, again)
     audioset(ui.top.addr, None)
-    assert len(again.children) == 19  # the next open is the main page again
+    assert len(again.children) == 20  # the next open is the main page again
 
 
 def test_artists_toggles_stocks_artist_type(fw):

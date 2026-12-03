@@ -101,7 +101,7 @@ static void lrc_words(char *s, lrc_mark *m, unsigned cap, unsigned *n, int keep)
 
 /* The bytes of the space at p: ASCII's space, tab, vertical tab or form feed, a no-break,
  * ideographic or zero-width space, or a byte-order mark; else 0. */
-static int lrc_space(const char *p) {
+int lrc_space(const char *p) {
     const unsigned char *u = (const unsigned char *)p;
     if (*u == ' ' || *u == '\t' || *u == '\v' || *u == '\f') return 1;
     if (u[0] == 0xc2 && u[1] == 0xa0) return 2;
@@ -140,10 +140,28 @@ static int lrc_order(const void *a, const void *b) {
     return x->time != y->time ? (x->time > y->time) - (x->time < y->time) : x->at - y->at;
 }
 
+/* Whether s (trimmed, no stamp) is an LRC ID tag: "[ar:Name]" and the keys below, in any case. Its
+ * text is no lyric. ponytail: only these keys, so "[Chorus: loud]" stays a line; a tagger's other
+ * key shows as one. */
+static int lrc_id(const char *s) {
+    /* clang-format off */
+    static const char *const key[] = { "ar", "al", "au", "by", "length", "offset", "re", "ti", "tool", "ve" };
+    /* clang-format on */
+    unsigned len = (unsigned)strlen(s);
+    if (*s != '[' || len < 4 || s[len - 1] != ']') return 0;
+    for (unsigned i = 0; i < sizeof key / sizeof *key; ++i) {
+        unsigned j = 0;
+        while (key[i][j] && (s[1 + j] | 32) == key[i][j]) ++j;
+        if (!key[i][j] && s[1 + j] == ':') return 1;
+    }
+    return 0;
+}
+
 /* text's lines, cut in place, into *lp and their word stamps (a line's only when it has one stamp)
  * into *mp, both calloc'd for the caller to free: how many lines, -1 out of memory. Each line goes
  * without the spaces at its ends, and a blank one (a stamp alone, an empty line, CR CR LF's) is
- * left out, so the rows keep an even spacing. */
+ * left out, so the rows keep an even spacing. Unsynced text (no stamp at all) keeps its lines, bar
+ * the LRC ID tags. */
 static int lrc_parse(char *text, lrc_line **lp, lrc_mark **mp) {
     unsigned cap = 1, caps = 0, n = 0, nm = 0, len = 0;
     while (text[len] && len < LYRIC_TAG_MAX) ++len;
@@ -173,7 +191,7 @@ static int lrc_parse(char *text, lrc_line **lp, lrc_mark **mp) {
         lrc_words(line, m, caps, &nm, k == 1);
         line = lrc_trim(line, m + first, nm - first);
         if (!*line) nm = first; /* blank */
-        for (int i = 0; i < (*line ? k ? k : !synced : 0) && n < cap; ++i)
+        for (int i = 0; i < (*line ? k ? k : (!synced && !lrc_id(line)) : 0) && n < cap; ++i)
             l[n] = (lrc_line){ k ? t[i] : LRC_FAR, (int)n, line, first, nm - first }, ++n;
         s = e + (c != 0) + (c == '\r' && e[1] == '\n');
     }
@@ -235,19 +253,23 @@ int ringnav_lrc_utf8(const char *path) {
 int ringnav_lyric(void) {
     free(lrc_file);
     lrc_file = 0;
-    int ret = stock_lyric_trampoline(), n = 0;
+    int ret = stock_lyric_trampoline(), n = 0, plain = 0;
     lrc_line *l = 0;
     lrc_mark *m = 0;
     char *file = lrc_file, **v = 0;
     unsigned lib = 0;
     void *q = P(mcl_pdeqplaylist, 0), *r = 0, *f = 0;
     lrc_file = 0;
-    if (file && mclGetLyricSize() > 0) { /* a .lrc's synced lines replace stock's */
+    if (file) { /* synced lines replace stock's; plain ones wait for the tags' when it read none */
+        int stock_has = mclGetLyricSize() > 0, timed;
         n = lrc_parse(file + 3 * !memcmp(file, "\xef\xbb\xbf", 3), &l, &m);
-        if (n > 0 && l[0].time != LRC_FAR)
+        timed = n > 0 && l[0].time != LRC_FAR;
+        plain = n > 0 && !timed && !stock_has;
+        if (timed && stock_has) {
             lrc_push(l, n, 1);
-        else
-            n = 0;
+        } else if (!plain) { /* nothing to show: lrc_parse's arrays go */
+            free(l), free(m), l = 0, m = 0, n = 0;
+        }
     }
     unsigned pos = (unsigned)I(MCL_POS, 0);
     if (!(mclGetLyricSize() > 0 || (unsigned)(I(MCL_TYPE, 0) - 0xf1) < 2 || !q ||
@@ -265,11 +287,20 @@ int ringnav_lyric(void) {
                 v = get(f, "UNSYNCEDLYRICS");
             }
         }
-        if (v && *v && **v && (n = lrc_parse(*v, &l, &m)) > 0) {
-            lrc_push(l, n, 0);
-            ret = 1;
+        if (v && *v && **v) {
+            lrc_line *tl = 0;
+            lrc_mark *tm = 0;
+            int tn = lrc_parse(*v, &tl, &tm);
+            if (tn > 0 && (!plain || tl[0].time != LRC_FAR)) { /* timed ones over a plain .lrc's */
+                free(l), free(m);
+                l = tl, m = tm, n = tn, tl = 0, tm = 0, plain = 0;
+                lrc_push(l, n, 0);
+                ret = 1;
+            }
+            free(tl), free(tm);
         }
     }
+    if (plain) lrc_push(l, n, 0), ret = 1;
     /* A card app's streamed track (a 0xf1 queue, which stock and the tags above skip): the .lrc the
      * app left for it (tidal.c app_lyrics), its server's lyrics, synced or plain. */
     char lp[96];

@@ -51,7 +51,7 @@ void *songs_by_path(const char *const *paths, unsigned n) {
 /* The same for the rows of n ids that are the Library's music (MUSIC_WHERE, its scope token
  * expanded here as library_query would, and without memory for that the whole library), a rowid
  * lookup each, in getAllMusic(3)'s order: its walk of songtable_time_create, equal stamps by id. */
-static void *songs_by_id(const unsigned *ids, unsigned n) {
+void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
     static const char head[] = "select * from songtable not indexed where id in (";
     static const char tail[] = ") and " MUSIC_WHERE " order by time_create desc,id";
     unsigned size = sizeof head + sizeof tail + 11 * n, at = sizeof head - 1;

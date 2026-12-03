@@ -30,6 +30,8 @@ extern int album_before(const void *, const void *), folder_cmp(void *, void *),
 extern unsigned queue_hash(void *); /* navigation.c */
 extern int resume_held(void);       /* navigation.c */
 extern void resume_return(void), resume_restart(void);
+extern int albumskip_next(void);           /* albumskip.c */
+extern void albumskip_loaded(void *, int); /* albumskip.c */
 
 typedef struct {
     unsigned index, group, rank;
@@ -930,6 +932,7 @@ int ringnav_load(void *q, int at, int type) {
     /* After Shuffle Songs, before stock loads; ringnav_mode's playback_clear ends its shuffle. */
     if (unshuffle && !s.restoring) config_playmode(playback_unshuffle(), 1);
     int result = stock_load_trampoline(q, at, type);
+    albumskip_loaded(queue(), type);
     back_to = 0;
     if (s.restoring == 2)
         s.restoring = 0;
@@ -997,6 +1000,7 @@ static int next_song(int automatic) {
     if (follow_queue() || !s.active) {
         if (list_end()) {
             close_preload();
+            if (automatic && albumskip_next()) return mclStartPlayer(); /* Album Skip */
             mclStop();
             return -1;
         }
@@ -1005,6 +1009,9 @@ static int next_song(int automatic) {
     int next = playback_successor(automatic);
     if (next < 0) {
         close_preload();
+        /* Album Skip, with shuffle and repeat set back to Off: List Play */
+        if (automatic && !s.shuffle && s.repeat == 2 && list_end() && albumskip_next())
+            return mclStartPlayer();
         mclStop();
         return -1;
     }
