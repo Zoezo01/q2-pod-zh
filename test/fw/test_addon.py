@@ -2035,6 +2035,21 @@ def test_the_longest_path_a_playlist_can_name_is_told_whole(fw, mcl, songs, size
     assert len(first) == size and s.queued() == [first] * plays and s.playing() == (first + b'\n' if plays else None)
 
 
+@pytest.mark.parametrize('size, told', [(Sm.playing.size - 1, 1), (Sm.playing.size, 0)])  # the longest that fits, and a byte more
+def test_a_song_in_a_session_s_queue_is_told_only_when_its_path_fits(fw, mcl, songs, size, told):
+    """A song the user added from Library may have a longer path than a session's own: long names of three bytes a
+    letter. One that fits sm.playing is told whole; a longer one is no use to the app cut, so it is not told and the
+    file keeps the song before."""
+    s = started(fw, mcl, songs)
+    first = s.queued()[0]
+    folder = b'/mnt/mmc/Music/' + 'あ'.encode() * 60 + b'/' + 'い'.encode() * 60
+    added = folder + b'/' + 'う'.encode() * 40 + b'a' * (size - len(folder) - 126) + b'.flac'
+    s.deques[s.queue].append(songs(added))
+    mcl.pos = 1
+    s.step()
+    assert len(added) == size and s.playing() == (added if told else first) + b'\n'
+
+
 def test_a_long_playlist_lists_a_batch_of_folders_a_pass(fw, mcl, songs):
     paths = [b'/mnt/mmc/.foo/%02d/x.flac' % i for i in range(M3U_BATCH + 8)]
     s = playlist(fw, mcl, songs, *paths)
