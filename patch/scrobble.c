@@ -413,12 +413,13 @@ static int scrobble_lastfm(const entry_t *e, int n, const char *sk, buf_t *b, re
 /* Moves the first done bytes' scrobbles to .sent and keeps the rest under the header. The log is
  * only appended to meanwhile, so those bytes are the ones uploaded. The new log is written first,
  * so a full card fails before .sent gains anything; .sent is synced before the rename drops them.
- * Only the done bytes are held: the rest is copied through. */
+ * Copied through a small buffer, so a long backlog holds no memory. */
 static int retire(unsigned done) {
     pthread_mutex_lock(up.lock);
-    char *p = calloc(1, done + 1), chunk[4096];
-    void *in = p ? fopen(LOG_FILE, "rb") : 0;
-    void *f = in && fread(p, 1, done, in) == done ? fopen(LOG_FILE ".tmp", "wb") : 0;
+    char chunk[4096];
+    void *in = fopen(LOG_FILE, "rb");
+    long size = in && !fseek(in, 0, 2) ? ftell(in) : -1;
+    void *f = size >= (long)done && !fseek(in, (long)done, 0) ? fopen(LOG_FILE ".tmp", "wb") : 0;
     int ok = f != 0;
     if (f) {
         ok = fwrite(header, sizeof header - 1, 1, f) == 1;
@@ -427,20 +428,26 @@ static int retire(unsigned done) {
         if (ferror(in) || fflush(f) || fsync(fileno(f))) ok = 0;
         if (fclose(f)) ok = 0;
     }
-    if (in) fclose(in);
-    void *sent = ok ? fopen(LOG_FILE ".sent", "ab") : 0;
+    void *sent = ok && !fseek(in, 0, 0) ? fopen(LOG_FILE ".sent", "ab") : 0;
     ok = sent != 0;
-    for (unsigned i = 0, j; ok && i < done; i = j) {
-        for (j = i; j < done && p[j++] != '\n';) {}
-        if (p[i] != '#') ok = fwrite(p + i, j - i, 1, sent) == 1;
+    int start = 1, skip = 0; /* a line may end in a later piece: a comment's rest is dropped too */
+    for (unsigned left = done, k; ok && left; left -= k) {
+        k = (unsigned)fread(chunk, 1, left < sizeof chunk ? left : sizeof chunk, in);
+        ok = k > 0;
+        for (unsigned i = 0, j; ok && i < k; i = j) {
+            if (start) skip = chunk[i] == '#';
+            for (j = i; j < k && chunk[j++] != '\n';) {}
+            start = chunk[j - 1] == '\n';
+            if (!skip) ok = fwrite(chunk + i, j - i, 1, sent) == 1;
+        }
     }
+    if (in) fclose(in);
     if (sent) {
         if (fflush(sent) || fsync(fileno(sent))) ok = 0;
         if (fclose(sent)) ok = 0;
     }
     if (ok) ok = !rename(LOG_FILE ".tmp", LOG_FILE);
     if (!ok) unlink(LOG_FILE ".tmp"); /* a full card gets its room back */
-    free(p);
     pthread_mutex_unlock(up.lock);
     return ok;
 }

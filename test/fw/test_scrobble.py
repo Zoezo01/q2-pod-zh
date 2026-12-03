@@ -958,3 +958,12 @@ def test_an_upload_keeps_one_handle_and_never_sends_one_host_s_token_to_the_othe
     assert all(headers for _, headers, *_ in net.to('listenbrainz'))
     assert all(not headers for _, headers, *_ in net.to('audioscrobbler'))
     assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 1
+
+
+@pytest.mark.parametrize('pad', [0, 1, 4000, 4095, 4096, 9000])
+def test_the_sent_lines_cross_the_rewrite_s_pieces_whole(fw, pad):
+    """A comment and real lines across the 4 KB pieces: every line in .sent once, no part of the comment."""
+    lines = b''.join(line(f'A{i}', time=str(1700000000 + i)) for i in range(40))
+    result, card, net = upload(fw, HEADER + line('First') + b'#' + b'c' * pad + b'\n' + lines + b'torn', LB_ONLY)
+    assert result == (1, 1, 41)
+    assert card.files[LOG] == HEADER + b'torn' and card.files[LOG + '.sent'] == line('First') + lines
