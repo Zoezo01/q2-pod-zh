@@ -3036,7 +3036,7 @@ def test_a_dropped_key_never_reaches_stock(fw, guard):
 
 
 def test_tile_is_under_half_a_row(fw):
-    tile = fw.fn('navigation__tile_in', C.c_int, C.c_void_p, C.c_void_p)
+    tile = fw.fn('tile_in', C.c_int, C.c_void_p, C.c_void_p)
     button, row_ = C.create_string_buffer(0x20), C.create_string_buffer(0x20)
     struct.pack_into('<i', row_, O['W_W'], 100)
     results = []

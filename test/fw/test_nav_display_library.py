@@ -1700,7 +1700,7 @@ class Rows:
         self.ui, self.fw = ui, fw
         self.view = ui.add('scroll_view', ui.window(window), (0, 30, 375, 290))
         self.lay = layout()
-        self.run = fw.fn('navigation__compact_row_layout', C.c_int, C.c_void_p, C.c_void_p)
+        self.run = fw.fn('row_layout__compact_row_layout', C.c_int, C.c_void_p, C.c_void_p)
         self.theme = next(t for t in THEMES if t['index'] == int(theme))
 
     def row(self, h, *children):
@@ -1911,7 +1911,7 @@ def test_a_compact_rows_layout_is_stocks_with_ours_in_its_slot(fw, default_layou
     vtables = [C.c_void_p.from_buffer(lay, O['CHILDREN_LAYOUT_VTABLE']).value or 0 for lay in lays]
     assert vtables[0] == vtables[1]  # one table, made once
     entries = list((C.c_uint * 8).from_address(vtables[0]))
-    ours = C.cast(fw.lib.navigation__compact_row_layout, C.c_void_p).value or 0
+    ours = C.cast(fw.lib.row_layout__compact_row_layout, C.c_void_p).value or 0
     assert entries == [0x5f0000 + 4 * i if i != 2 else ours & 0xffffffff for i in range(8)]
     assert [C.string_at(a[1]) for _, a in fw.calls('widget_set_children_layout')] == [b'default(h=72)'] * 2
 

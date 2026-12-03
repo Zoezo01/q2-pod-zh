@@ -349,6 +349,9 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+int drill(widget_t *w);
+int into_mark(widget_t *w);
+int tile_in(widget_t *b, widget_t *row);
 extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
     resume_min(void);
 void pod_settings(void);
@@ -423,7 +426,6 @@ int load_rows(menu_t *m, widget_t *w);
 void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
 unsigned *rec_index(void *songs, unsigned *mask);
 void reveal(menu_t *m, int id, int immediate);
-void row_meta(widget_t *w);
 void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
 int all_songs(void *music);
@@ -853,5 +855,10 @@ int plays_load(unsigned *fails);
 char *scrobble_tag(char *o, char *end, const char *s);
 int spot_at(unsigned key);
 void resume_poll(void);
+
+/* row_layout.c */
+void row_meta(widget_t *w);
+int two_lines(widget_t *row);
+void settings_layout(widget_t *w);
 
 #endif
