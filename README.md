@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme-banner.svg" alt="Q2 Pod: iPod-style firmware for the Shanling Q2. The Q2's screen fades through Now Playing, Home and Cover Flow in the Classic and Minimal themes" width="100%">
+  <a href="https://diamondbond.github.io/q2-pod/"><img src="assets/readme-banner.svg" alt="Q2 Pod: iPod-style firmware for the Shanling Q2. The Q2's screen fades through Now Playing, Home and Cover Flow in the Classic and Minimal themes" width="100%"></a>
 </p>
 
 <p align="center">
