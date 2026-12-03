@@ -20,5 +20,4 @@ graphify-out/
 
 # graphify install regenerates these per agent
 .claude/skills/
-.codex/skills/
 .agents/skills/
