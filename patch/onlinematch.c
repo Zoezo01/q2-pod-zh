@@ -390,10 +390,12 @@ static int lrclib(const char *title, const char *artist, const char *out, volati
 int ringnav_lyric_search(const char *keyword, const char *out) {
     /* stock's keyinfo, copied under its lock: file name, title (+0x200), album, artist (+0x500) */
     char key[0x600];
+    void *keep = 0; /* one connection for the plain names' search and the tries */
     online_getkeyword_info(key);
-    for (int k = 1; lrclib(key + 0x200, key + 0x500, out, 0, 0) == LRC_BUSY && k < LJ_BUSY_TRIES;
-         ++k)
+    for (int k = 1;
+         lrclib(key + 0x200, key + 0x500, out, 0, &keep) == LRC_BUSY && k < LJ_BUSY_TRIES; ++k)
         usleep(LJ_RETRY_US);
+    if (keep) curl_easy_cleanup(keep);
     return 1;
 }
 
