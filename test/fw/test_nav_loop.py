@@ -2712,7 +2712,7 @@ def test_the_sleep_timer_switched_off_has_its_row_to_switch(fw, keys, st):
     top.find(b'time').add(W(ui, 'view', 'view_sleep')).visible = 0  # only the switch's row shows
     top.add(W(ui, 'image', 'img_switch'))
     centre(ui, keys)
-    assert ui.due('navigation__switch_due') and field(top) == 0
+    assert ui.due('settings__switch_due') and field(top) == 0
 
 
 class Canvas:

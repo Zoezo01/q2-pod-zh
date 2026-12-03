@@ -2901,7 +2901,7 @@ def test_a_hold_on_homes_cover_flow_row_opens_displays_cover_flow_page(hold, rec
     hold.songs_page('home_page', [recs(), recs()], sel=sel, showlist=False)
     ui.nodes[ui.kids(ui.kids(hold.list)[1])[0]].name = 'img_cover_flow'
     seen = []
-    ui.routes['systemset/display_page'] = lambda ctx: seen.append(fw.var('navigation__display_sub', C.c_int).value)
+    ui.routes['systemset/display_page'] = lambda ctx: seen.append(fw.var('settings__display_sub', C.c_int).value)
     assert hold.hold() == (STOP if opened else 0)  # another row's hold stays stock's
     assert seen == opened and hold.menu() is None
 

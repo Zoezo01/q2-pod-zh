@@ -349,19 +349,27 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+extern widget_t *theme_view;
+int geom_with(const theme_t *T, int setting, int v, int chosen);
+int page_closed(void *ctx, event_t *event);
+/* The Display sub-page the next display_page is to be (DISPLAY_*), 0 for Display itself. */
+enum {
+    DISPLAY_APPEARANCE = 1,
+    DISPLAY_COVERFLOW,
+    DISPLAY_CONTROLS,
+    DISPLAY_THEMES,
+    DISPLAY_HIDE,
+    DISPLAY_SHORTCUT
+};
 extern int library_music, library_first;
-int root_dir(char *path);
 extern void coverflow_paint(widget_t *w, canvas_t *canvas),
     photos_paint(widget_t *w, canvas_t *canvas), photos_open(const char *root);
-int switch_click(void *ctx, event_t *event);
 int drill(widget_t *w);
 int into_mark(widget_t *w);
 int tile_in(widget_t *b, widget_t *row);
 extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
     resume_min(void);
-void pod_settings(void);
 extern const char *const ink_state[];
-extern const unsigned standby_hours[4];
 #define COUNT "_ringnav_count"
 #define SEL "_ringnav_index"
 /* library_query's rewrite of albumsonger: an Artists row's name under Album Artist */
@@ -399,9 +407,6 @@ int language_zh(void);      /* language.c: the language pack in use is Chinese *
 widget_t *list_row_core(widget_t *view, const char *icon, int (*click)(void *, event_t *),
                         void *ctx, int w, int into);
 void prop(widget_t *w, const char *name, int value);
-char *svc_find(char *hide, int i);
-void svc_hidden(char *s);
-int stream_config(void *ctx, event_t *event);
 void bar_place(widget_t *w, int y, int h);
 void bar_rect(canvas_t *canvas, unsigned color, int x, int y, int w, int h);
 void dark_bar_rows(canvas_t *canvas, int y, int h);
@@ -433,9 +438,6 @@ unsigned np_track(void);
 int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
 void scrub_end(void);
 void view_still(widget_t *w);
-extern const char *const lock_names[4];
-int lock_choice(void);
-void lock_set(int choice);
 int named_in(const char *names, const char *name);
 int bright_tone(unsigned tone);
 unsigned sel_text(const scheme_t *S);
@@ -874,5 +876,18 @@ unsigned *rec_index(void *songs, unsigned *mask);
 void album_open(void *r);
 void *book_place(void *list, void *r, int *at, int *off);
 int song_folder(void *r, char *path);
+
+/* settings.c */
+int root_dir(char *path);
+int switch_click(void *ctx, event_t *event);
+void pod_settings(void);
+extern const unsigned standby_hours[4];
+char *svc_find(char *hide, int i);
+void svc_hidden(char *s);
+int stream_config(void *ctx, event_t *event);
+extern const char *const lock_names[4];
+int lock_choice(void);
+void lock_set(int choice);
+int display_open(void *ctx, event_t *event);
 
 #endif

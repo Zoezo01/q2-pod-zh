@@ -2604,7 +2604,7 @@ def test_row_art_picks_classics_set(fw, st, rowart, label):
     T = fw.fn('theme', C.c_void_p)()
     want = SETS.index(host.tools_theme.geometry(CLASSIC, {'ROWART': label}))
     assert fw.fn('theme_geom', C.c_int, C.c_void_p)(T) == want
-    geom_with = fw.fn('navigation__geom_with', C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int)
+    geom_with = fw.fn('geom_with', C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int)
     assert geom_with(T, -1, 0, 1) == SETS.index(host.tools_theme.geometry(CLASSIC, {'ROWART': 'On'}))  # a switch presets On
 
 
