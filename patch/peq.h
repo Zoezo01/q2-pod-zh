@@ -476,6 +476,7 @@ enum {
     POD_COUNT
 };
 int pod_value(int i);
+void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons);
 /* Cover Flow's and Albums' orders (coverflow.c): saved values are these. */
 enum { SORT_ALBUM, SORT_ARTIST, SORT_ADDED, SORT_PLAYED, SORT_RANDOM, SORT_RATING, SORT_YEAR };
 

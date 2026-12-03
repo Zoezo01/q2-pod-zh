@@ -36,7 +36,6 @@ static place_t live __attribute__((section(".scratch")));
 static unsigned live_hash __attribute__((section(".scratch")));
 static int joining __attribute__((section(".scratch"))); /* albumskip_next's own load */
 
-extern unsigned artist_id(const char *name); /* coverflow_albums.c: a name's hash, 0 none */
 extern void *songs_by_id(const unsigned *ids, unsigned n); /* library_lists.c */
 
 /* One order can be both places': freed as the last of them leaves it. */

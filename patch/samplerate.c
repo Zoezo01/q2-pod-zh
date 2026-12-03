@@ -24,7 +24,7 @@ static const char *sr_field(const char *text, const char *key) {
     unsigned k = (unsigned)strlen(key);
     for (const char *line = text; *line;) {
         if (!strncmp(line, key, k) && line[k] == ':' && line[k + 1] == ' ') return line + k + 2;
-        while (*line && *line != '\n') ++line; /* the next line (the payload imports no strchr) */
+        while (*line && *line != '\n') ++line; /* the next line */
         if (*line) ++line;
     }
     return 0;

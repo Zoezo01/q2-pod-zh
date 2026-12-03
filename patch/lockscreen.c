@@ -142,8 +142,6 @@ int wall_render(unsigned *dst, int stride, int w, int h, int id) {
 
 extern int stock_saver_trampoline(widget_t *, void *), stock_saverrows_trampoline(widget_t *),
     stock_saverlist_trampoline(void), stock_savercover_trampoline(widget_t *);
-extern void pod_rows(widget_t *win, const char *view_name, int first, int n,
-                     const char *const *icons);
 
 /* The built-ins' names in the picture list and SYSSET SCREENSAVERPATH, by id. None is a file:
  * stock's lock window falls back to the name as an asset, finds none and draws nothing, and these

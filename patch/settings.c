@@ -186,8 +186,7 @@ void row_label(widget_t *label, const char *text) {
 char *csv_find(char *list, const char *item) {
     unsigned n = strlen(item);
     for (char *p = list, *e; n && *p; p = e + !!*e) {
-        for (e = p; *e && *e != ','; ++e) { /* demo imports no strchr */
-        }
+        for (e = p; *e && *e != ','; ++e) {}
         if ((unsigned)(e - p) == n && !memcmp(p, item, n)) return p;
     }
     return 0;

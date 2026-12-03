@@ -26,7 +26,6 @@
 
 #define RP_CARD "/mnt/mmc/"
 #define RP_PAGE 512
-#define RP_FNV 0xcbf29ce484222325ull
 #define RP_PRIME 0x100000001b3ull
 #define RP_PLAYLIST_SQL                                                                            \
     "select id,fileurl,name,album,songer,time,time_end,track from playlist where id>%u and "       \
@@ -111,12 +110,12 @@ static int rp_bare(const char *artist, const char *album) {
 static int rp_tagged(const char *path, const char *title, const char *artist, const char *album) {
     if (!rp_tag(title)) return 0;
     return !rp_bare(artist, album) ||
-           rp_text(RP_FNV, title) != rp_textn(RP_FNV, rp_leaf(path), rp_stem(path));
+           rp_text(FNV64_SEED, title) != rp_textn(FNV64_SEED, rp_leaf(path), rp_stem(path));
 }
 /* Its tags, the file name less its ending standing for a missing title: as Songs lists it. */
 static unsigned long long rp_tag_key(const char *path, const char *title, const char *artist,
                                      const char *album) {
-    unsigned long long h = rp_byte(RP_FNV, 'T');
+    unsigned long long h = rp_byte(FNV64_SEED, 'T');
     h = rp_tag(title) ? rp_text(h, title) : rp_textn(h, rp_leaf(path), rp_stem(path));
     return rp_text(rp_text(h, rp_tag(artist) ? artist : 0), rp_tag(album) ? album : 0);
 }
@@ -125,10 +124,10 @@ static unsigned long long rp_dir(const char *path) {
     unsigned end = (unsigned)(rp_leaf(path) - path), at;
     end -= end > 0;
     for (at = end; at && path[at - 1] != '/';) --at;
-    return rp_textn(RP_FNV, path + at, end - at);
+    return rp_textn(FNV64_SEED, path + at, end - at);
 }
 static unsigned long long rp_name_key(const char *path) {
-    return rp_text(rp_byte(RP_FNV, 'N'), rp_leaf(path));
+    return rp_text(rp_byte(FNV64_SEED, 'N'), rp_leaf(path));
 }
 
 static int rp_count(void *ctx, int n, char **v, char **c) {
@@ -154,7 +153,7 @@ static int rp_play_row(void *ctx, int n, char **v, char **c) {
     r->start = v[5] ? atoi(v[5]) : 0;
     r->end = v[6] ? atoi(v[6]) : 0;
     r->track = v[7] ? atoi(v[7]) : 0;
-    r->path = rp_text(RP_FNV, v[1]);
+    r->path = rp_text(FNV64_SEED, v[1]);
     r->name = rp_name_key(v[1]);
     r->dir = rp_dir(v[1]);
     int tagged = rp_tagged(v[1], v[2], v[4], v[3]);
@@ -261,7 +260,7 @@ static int rp_library_row(void *ctx, int n, char **v, char **c) {
     h.start = v[5] ? atoi(v[5]) : 0, h.end = v[6] ? atoi(v[6]) : 0;
     h.track = v[7] ? atoi(v[7]) : 0;
     h.tagged = rp_tagged(v[1], v[2], v[4], v[3]);
-    h.name = rp_name_key(v[1]), h.dir = rp_dir(v[1]), h.path = rp_text(RP_FNV, v[1]);
+    h.name = rp_name_key(v[1]), h.dir = rp_dir(v[1]), h.path = rp_text(FNV64_SEED, v[1]);
     /* by its tags for the tagged missing rows, and by its file name for the untagged ones; an empty
      * name matches no row */
     h.key = rp_tag_key(v[1], v[2], v[4], v[3]);
@@ -293,7 +292,7 @@ static int rp_pages(void *db, int cd, int (*row)(void *, int, char **, char **))
 /* Whether the row m was read from still holds its song: a reorder (ple_move) swaps rows' ids. */
 static int rp_is(void *ctx, int n, char **v, char **c) {
     const rp_row_t *m = ctx;
-    rp.same = n > 2 && v[0] && rp_text(RP_FNV, v[0]) == m->path &&
+    rp.same = n > 2 && v[0] && rp_text(FNV64_SEED, v[0]) == m->path &&
               (v[1] ? atoi(v[1]) : 0) == m->start && (v[2] ? atoi(v[2]) : 0) == m->end;
     return 0;
 }
