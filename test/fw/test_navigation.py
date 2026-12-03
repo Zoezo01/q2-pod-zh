@@ -654,14 +654,14 @@ def test_folder_root_opens_only_a_top_level_folder(fw, name, mode, stat, opens):
         return stat
     fw.mock('fw___xstat', xstat)
     path = C.create_string_buffer(265)
-    assert fw.fn('navigation__root_dir', C.c_int, C.c_void_p)(path) == opens
+    assert fw.fn('root_dir', C.c_int, C.c_void_p)(path) == opens
     assert path.value == b'/mnt/mmc/' + name
 
 
 def test_folder_root_any_saved_name(fw):
     config = Config(fw)
     fw.mock('fw___xstat', lambda version, path, info, *_: C.c_uint.from_address(info + 20).__setattr__('value', 0o040755))
-    root_dir = fw.fn('navigation__root_dir', C.c_int, C.c_void_p)
+    root_dir = fw.fn('root_dir', C.c_int, C.c_void_p)
     rng = random.Random(0xf02)
     for _ in range(1200):
         name = bytes(rng.choice(b'ab./ \xe9') for _ in range(rng.randrange(0, 255)))
@@ -674,7 +674,7 @@ def test_folder_root_of_the_longest_name_fits(fw):
     name = b'n' * 255
     Config(fw, FOLDERROOT=name)
     path = C.create_string_buffer(265)
-    fw.fn('navigation__root_dir', C.c_int, C.c_void_p)(path)
+    fw.fn('root_dir', C.c_int, C.c_void_p)(path)
     assert len(path.value) == 264 and path.raw[264] == 0
 
 
@@ -2646,7 +2646,7 @@ def test_rate_panel_gone_with_its_window(fw, st):
 
 
 def test_artist_cf_gone_clears_what_it_held(fw, st):
-    gone = fw.fn('navigation__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
+    gone = fw.fn('library_pages__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
     win, veil = st('art_cf_win', C.c_void_p), st('art_cf_veil', C.c_void_p)
     win.value, veil.value = 0x10, 0x20
     gone(0x30, None)
@@ -3078,16 +3078,16 @@ def test_selected_ink_is_the_selected_widgets(fw, st):
 
 def test_artist_songs_by_the_artist_setting(fw):
     fw.var('fw_ctx_artist_type', C.c_int).value = 1
-    assert fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None) == 0
+    assert fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None) == 0
     assert fw.calls('getMusicByAlbumArtist')[0][1][0] == C.addressof(fw.var('fw_ctx_g_local_classinfo_save', C.c_char)) + 0x10d
     fw.var('fw_ctx_artist_type', C.c_int).value = 0
-    fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None)
+    fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None)
     assert len(fw.calls('getMusicBySonger')) == 1
 
 
 def test_artist_songs_of_the_unknown_artist(fw):
     fw.var('fw_ctx_g_local_classinfo_save', C.c_char * host.tools_build.CONTEXT_DATA['g_local_classinfo_save'])[0xa] = b'\1'
-    fw.fn('navigation__artist_songs', C.c_int, C.c_void_p)(None)
+    fw.fn('library_pages__artist_songs', C.c_int, C.c_void_p)(None)
     assert fw.calls('getMusicBySonger')[0][1][0] == 0
 
 

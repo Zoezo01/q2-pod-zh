@@ -2970,7 +2970,7 @@ def test_artists_follow_the_artist_pages_own_setting(fw, records, artist_type):
     load(0xf004)
     assert fw.var('fw_ctx_g_artist_type', C.c_int).value == artist_type
     assert len(fw.calls('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger')) == 1
-    assert fw.var('navigation__library_music', C.c_int).value == 0  # put back
+    assert fw.var('library_music', C.c_int).value == 0  # put back
 
 
 def songs_in_library(fw, n):
@@ -3226,7 +3226,7 @@ def test_an_artists_albums_tab_orders_its_albums_and_notes_their_ids(fw, st, sta
     ids = C.cast(st('art_ids', C.c_void_p).value, C.POINTER(C.c_uint))
     # each row's album_id for the hold menu's album rating; the Unknown row names no album
     assert st('art_n', C.c_uint).value == 4 and [ids[i] for i in range(4)] == [album_id(rows[1]), album_id(rows[3]), 0, album_id(rows[2])]
-    assert fw.var('navigation__library_music', C.c_int).value == 0
+    assert fw.var('library_music', C.c_int).value == 0
     out = C.create_string_buffer(64)
     fw.fn('ringnav_artist_art_name', C.c_int, C.c_char_p, C.c_uint, C.c_uint, C.c_char_p)(out, 64, 1, b'Stock')
     assert out.value == b'Stock'  # no name shared: stock's own key
@@ -3296,11 +3296,11 @@ def test_cover_flow_view_opens_unseen_and_shows_the_page_again_if_it_cannot(fw, 
     assert page.win.props['anim_hint'] == b'htranslate' and [a[1] for _, a in fw.calls('widget_set_opacity')] == [0, 0xff]
     assert not st('art_cf_win', C.c_void_p).value and not st('art_cf_veil', C.c_void_p).value
     destroy = [(fn, ctx) for w, evt, fn, ctx in ui.handlers if evt == O['EVT_DESTROY']]
-    assert destroy == [(C.cast(fw.lib.navigation__artist_cf_gone, C.c_void_p).value, page.win.addr)]
+    assert destroy == [(C.cast(fw.lib.library_pages__artist_cf_gone, C.c_void_p).value, page.win.addr)]
 
 
 def test_a_closed_artist_page_is_forgotten(fw, st):
-    gone = fw.fn('navigation__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
+    gone = fw.fn('library_pages__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
     st('art_cf_win', C.c_void_p).value, st('art_cf_veil', C.c_void_p).value = 0x10, 0x20
     gone(0x30, None)
     assert (st('art_cf_win', C.c_void_p).value, st('art_cf_veil', C.c_void_p).value) == (0x10, 0x20)
@@ -3548,8 +3548,8 @@ def guest_read(fw, records, artist_type, name=b'Queen', during=lambda db: None):
     fw.mock('db_song_row_callback', song)
     guests = C.c_void_p()
     songs = fw.fn('coverflow_artist_songs', C.c_void_p, C.c_void_p, C.c_char_p, C.POINTER(C.c_void_p))(
-        C.cast(fw.lib.navigation__artist_songs, C.c_void_p), name, C.byref(guests))
-    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('navigation__library_music', C.c_int).value == 0
+        C.cast(fw.lib.library_pages__artist_songs, C.c_void_p), name, C.byref(guests))
+    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('library_music', C.c_int).value == 0
     return lib, songs, guests.value, db.sent[-1]
 
 
@@ -3647,7 +3647,7 @@ def test_the_unknown_check_tests_the_tag_before_the_music_filter(fw, records):
     tests in that order, and finds what the wrapped query finds; a where with a space in it is wrapped as before."""
     db = Songtable(fw, Library(fw), records)
     query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
-    music, first = fw.var('navigation__library_music', C.c_int), fw.var('navigation__library_first', C.c_int)
+    music, first = fw.var('library_music', C.c_int), fw.var('library_first', C.c_int)
     none = C.cast(ROW(lambda *_: 0), C.c_void_p)
     db.db.executemany("insert into songtable(id, fileurl, album) values (?, ?, '')",  # untagged, not music, ahead of 9
                       [(-2, '/mnt/mmc/Audiobooks/Book/01.mp3'), (-1, '/mnt/mmc/Hidden/loose.flac')])
@@ -3686,7 +3686,7 @@ def test_the_unknown_check_compares_the_tag_nocase_and_albums_searches_its_index
     that index, not the table."""
     db = Songtable(fw, Library(fw), records, index=True)
     query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
-    music, first = fw.var('navigation__library_music', C.c_int), fw.var('navigation__library_first', C.c_int)
+    music, first = fw.var('library_music', C.c_int), fw.var('library_first', C.c_int)
     none = C.cast(ROW(lambda *_: 0), C.c_void_p)
     music.value = first.value = 1
     query(None, b'select * from songtable where album=""', none, 0)

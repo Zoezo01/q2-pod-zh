@@ -349,6 +349,10 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+extern int library_music, library_first;
+int root_dir(char *path);
+extern void coverflow_paint(widget_t *w, canvas_t *canvas),
+    photos_paint(widget_t *w, canvas_t *canvas), photos_open(const char *root);
 int switch_click(void *ctx, event_t *event);
 int drill(widget_t *w);
 int into_mark(widget_t *w);
@@ -394,11 +398,9 @@ int language_offered(void); /* language.c */
 int language_zh(void);      /* language.c: the language pack in use is Chinese */
 widget_t *list_row_core(widget_t *view, const char *icon, int (*click)(void *, event_t *),
                         void *ctx, int w, int into);
-int media_find(int kind, char *path);
 void prop(widget_t *w, const char *name, int value);
 char *svc_find(char *hide, int i);
 void svc_hidden(char *s);
-int media_click(void *ctx, event_t *event);
 int stream_config(void *ctx, event_t *event);
 void bar_place(widget_t *w, int y, int h);
 void bar_rect(canvas_t *canvas, unsigned color, int x, int y, int w, int h);
@@ -415,14 +417,10 @@ void row_below(canvas_t *canvas, const rect_t *r, int R, unsigned c);
 const char *style_key(char *key, const char *state, const char *name);
 unsigned wide_len(const unsigned *s);
 widget_t *window_of(widget_t *w);
-void cf_veil(widget_t *win, int on);          /* win unseen (1) or seen again under Coverflow */
-int music_records(void *list, int discovery); /* list's songs less spoken (0) or hidden (1) ones */
 extern const stops_t confirm_dark, confirm_tray, confirm_well;
 int search_key(unsigned key);
 int geom(int group);
 int load_rows(menu_t *m, widget_t *w);
-void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
-unsigned *rec_index(void *songs, unsigned *mask);
 void reveal(menu_t *m, int id, int immediate);
 void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
@@ -483,11 +481,8 @@ int tag_split_list(int cls, void *list);
 void tag_split_rows(void *list, unsigned field, const char *name, int artists);
 char *tag_split_sql(const char *sql);
 widget_t *np_more(void);
-void album_open(void *r);
 int chapter_file(void *r);
 void chapters_open(void *r);
-void *book_place(void *list, void *r, int *at, int *off);
-int song_folder(void *r, char *path);
 
 /* np_lyrics.c */
 void lyric_init(void);
@@ -868,5 +863,16 @@ void slider_open(widget_t *win);
 int field_at(widget_t *top);
 int field_key(widget_t *top, unsigned key);
 int edit_key(widget_t *top, unsigned key);
+
+/* library_pages.c */
+int media_find(int kind, char *path);
+int media_click(void *ctx, event_t *event);
+void cf_veil(widget_t *win, int on);          /* win unseen (1) or seen again under Coverflow */
+int music_records(void *list, int discovery); /* list's songs less spoken (0) or hidden (1) ones */
+void *rec_find(void *songs, const unsigned *slot, unsigned mask, void *r);
+unsigned *rec_index(void *songs, unsigned *mask);
+void album_open(void *r);
+void *book_place(void *list, void *r, int *at, int *off);
+int song_folder(void *r, char *path);
 
 #endif

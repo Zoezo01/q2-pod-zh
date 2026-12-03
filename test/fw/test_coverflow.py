@@ -2272,7 +2272,7 @@ def test_a_scan_ends_by_indexing_what_stock_looks_up_alone(fw, scan):
     sent = []
     fw.mock('stock_dbquery_trampoline', lambda db, sql, *_: sent.append(C.string_at(sql).decode()))
     query = fw.fn('ringnav_library_query', C.c_int, C.c_char_p, C.c_char_p, C.c_void_p, C.c_int)
-    music = fw.var('navigation__library_music', C.c_int)
+    music = fw.var('library_music', C.c_int)
     for staged in (0, 1):  # staged_music's subquery too
         music.value = staged
         for sql in (b"select * from songtable where album like 'Abbey Road'",  # getMusicByAlbum
