@@ -349,6 +349,8 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+extern int xfade_open(void *ctx, event_t *event), xfade_key(widget_t *top, unsigned key),
+    resume_min(void);
 void pod_settings(void);
 extern const char *const ink_state[];
 extern const unsigned standby_hours[4];
@@ -426,12 +428,9 @@ void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
 int all_songs(void *music);
 void text_inks(widget_t *w);
-unsigned listen_key(void *r) __attribute__((pure));
-int plays_load(unsigned *fails);
 int songs_unsorted(void *music);
 void drop_input(void);
 int pointer_down(void);
-char *scrobble_tag(char *o, char *end, const char *s);
 unsigned np_track(void);
 int seek_position(int to); /* to, the track's seconds: the playing song there, a paused one kept */
 void scrub_end(void);
@@ -847,5 +846,12 @@ void repair_playlist(widget_t *page, int cd_num);
 /* bt_handover.c: best-effort silence before a takeover's existing gain increase and exit. */
 int bt_handover_route(void);
 void bt_handover_quiet(int routed);
+
+/* resume.c */
+unsigned listen_key(void *r) __attribute__((pure));
+int plays_load(unsigned *fails);
+char *scrobble_tag(char *o, char *end, const char *s);
+int spot_at(unsigned key);
+void resume_poll(void);
 
 #endif

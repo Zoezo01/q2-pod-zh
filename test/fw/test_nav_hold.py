@@ -3374,7 +3374,7 @@ class Player:
         fw.mock('mclGetPlayStatus', lambda *_: self.status)
         fw.mock('stock_seek_time_trampoline', lambda s, *_: self.seeks.append(C.c_int(s).value))
         fw.mock('fw_time', lambda *_: 1700000000)
-        self.poll_fn = fw.fn('navigation__resume_poll', None)
+        self.poll_fn = fw.fn('resume_poll', None)
         mcl.type = 1
 
     def times(self, sec, total, *_):
@@ -3464,7 +3464,7 @@ def test_a_place_near_either_end_is_forgotten(player, recs):
 
 def test_a_place_already_first_writes_nothing(fw, ui, st):
     card = Card(fw)
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     keep(7, 100, 3600)
     first = card.files[RESUME_FILE]
     card.files.clear()
@@ -3475,7 +3475,7 @@ def test_a_place_already_first_writes_nothing(fw, ui, st):
 
 def test_a_full_ring_drops_its_oldest_place(fw, ui, st):
     card = Card(fw)
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     for k in range(1, O['RESUME_SLOTS'] + 2):
         keep(k, 100 + k, 3600)
     kept = ring(card.files[RESUME_FILE])
@@ -3489,9 +3489,9 @@ def table_saves(fw):
         return [k for k, _ in struct.iter_unpack('<II', data) if k]
     return {
         'plays': (PLAYS_FILE, struct.pack('<II', 0x100, 9).ljust(8 * O['PLAYS_SLOTS'], b'\0'),
-                  lambda: fw.fn('navigation__play_count', None, C.c_void_p, C.c_uint)(None, 0x200), pairs),
+                  lambda: fw.fn('resume__play_count', None, C.c_void_p, C.c_uint)(None, 0x200), pairs),
         'places': (RESUME_FILE, places_file((0x100, 500)),
-                   lambda: fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)(0x200, 100, 3600), pairs),
+                   lambda: fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)(0x200, 100, 3600), pairs),
         'ratings': ('/mnt/data/ringnav-ratings', struct.pack('<I', 0x100 | 2).ljust(O['RATE_SLOTS'] * 4, b'\0'),
                     lambda: fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)(0, 0x200, 3),
                     lambda data: [w & ~7 for w in struct.unpack(f'<{len(data) // 4}I', data) if w]),
@@ -3549,7 +3549,7 @@ def test_a_place_the_ring_could_not_be_read_for_is_not_kept(fw, ui, st):
     """A ring that could not be read is never written over: the next save reads it again."""
     old = places_file((5, 500))
     card = Card(fw, {RESUME_FILE: old})
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     card.fail_open = 5  # EIO
     keep(7, 100, 3600)
     assert card.files[RESUME_FILE] == old
