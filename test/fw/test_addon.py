@@ -2477,6 +2477,19 @@ def test_another_player_lets_end_go(fw, mcl):
     assert sl(fw).end == 0 and s.paused() == 0
 
 
+def test_another_player_taking_over_as_the_track_ends_is_let_go_unpaused(fw, mcl):
+    """"end" waits on the local player's track: with the Radio playing by the pass that sees the queue move on from
+    the track's last seconds, the timer is let go and the station plays on."""
+    s, t = Sleep(fw), Track(fw, mcl)
+    fw.mock('fw_waitpid', lambda pid, *_: pid)  # a station asked to end does
+    s.read(b'end')
+    t.at(199)
+    rd = fw.var('radio__rd', Rd)
+    rd.pid, rd.active = 99, 1  # Internet Radio playing
+    t.at(0, pos=4)
+    assert sl(fw).end == 0 and s.paused() == 0 and rd.pid == 99 and (b'/tmp/q2-foo.sleep',) in s.world.of('unlink')
+
+
 @pytest.mark.parametrize('status,radio,end', [(1, 0, 0), (2, 1, 0), (2, 0, 1), (3, 0, 1)])
 def test_end_needs_the_local_player_playing_or_paused(fw, mcl, status, radio, end):
     s = Sleep(fw)
