@@ -433,6 +433,7 @@ demo	0x6b35fc	0x4	input_device_status_handle_event	`beqz $2, +18 words` (6th of 
 demo	0x6b3658	0x4	input_device_status_handle_event	the load of $25 for the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b3668	0x4	input_device_status_handle_event	the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b39b8	0x4	input_device_status_on_long_press_timer	the only call to input_device_status_find_key_long_press_info; tools/build.py HOLD_KEYS
+demo	0x6b3ac8	0x4	input_device_status_on_long_press_timer	`li $2, 1` (only such), after the only call to fflush; tools/build.py KEY_EMITTED
 hciplayer	0x40a1e4	0x4	ff_flacdsp_init	`addiu $2, $2, -0x5124, forming flac_lpc_16_c` (1st of 20 such); tools/peq.py FLAC_POINTERS
 hciplayer	0x40a1ec	0x4	ff_flacdsp_init	`lui $2, 0x5c` (2nd of 20 such); tools/peq.py FLAC_POINTERS
 hciplayer	0x40a1f0	0x4	ff_flacdsp_init	`addiu $2, $2, -0x4fa4, forming flac_lpc_32_c` (2nd of 20 such); tools/peq.py FLAC_POINTERS

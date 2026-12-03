@@ -544,6 +544,12 @@ HOLD_KEYS = ((0x6b3658, 0x8f99b228, 0x02603825, None), (0x6b3668, 0x0320f809, No
 # once the new time had run. The branch past the clearing is taken always, as V1.32's code
 # (docs/internals.md#queue-menu).
 KEY_ABORTED = (0x6b35fc, 0x10400011, 0x10000011)
+# The long-press timer marks a key's record emitted once its hold's dispatch returns. Centre's hold runs Shut Down?'s
+# modal loop inside that dispatch and its release empties the record there, so the mark stayed on the empty record and
+# the next key to take it had no hold, once. li $v0, 1 becomes lw $v0, 0($s5), the record's key: its nonzero code marks
+# a record still in use and 0 leaves an empty one clear; the mark is only tested against 0
+# (docs/internals.md#held-keys).
+KEY_EMITTED = (0x6b3ac8, 0x24020001, 0x8ea20000)
 # device_standby's bal awake_screen after the resume from Standby becomes li $v0, 1: the screen stays dark,
 # so the resuming key acts as it does dark (Play plays, centre wakes).
 STANDBY_WAKE = (0x5024b4, 0x0411ff26, 0x24020001)
@@ -2275,6 +2281,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     patch_word(patched, *HOLD_RETURN, jal(ps['compact_now_playing']),
                'long Return destination after stock input gates')
     patch_word(patched, *KEY_ABORTED, 'A press the window changed under stays ended until its release')
+    patch_word(patched, *KEY_EMITTED, 'A hold released inside its own dispatch leaves no mark')
     patch_word(patched, *STANDBY_WAKE, 'Standby resume stays dark')
     patch_word(patched, *NAV_SHOWN, "stock's navigation bar stays shown")
     patch_word(patched, *WHEEL_MODE, "stock's wheel stays in Volume Mode")

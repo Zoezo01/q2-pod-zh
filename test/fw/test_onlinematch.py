@@ -728,6 +728,7 @@ def test_the_lyric_search_asks_again_while_busy(fw):
     fw.mock('online_getkeyword_info', keyinfo(b'T', b'', b'A'))
     assert fw.fn('ringnav_lyric_search', C.c_int, C.c_char_p, C.c_char_p)(b'kw', b'/tmp/out') == 1
     assert len(net.urls) == 3 and [c[1][0] for c in fw.calls('fw_usleep')] == [2000000, 2000000]
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 1  # one connection
 
 
 def test_the_lyric_search_stops_at_an_answer(fw):

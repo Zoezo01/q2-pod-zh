@@ -139,6 +139,7 @@ static void *duration_worker(void *unused) {
             jobs[i].r = jobs[i - 1].r; /* CUE tracks of one file: measured once */
         else
             changed |= duration_probe(jobs + i);
+        if (i) free(jobs[i - 1].path), jobs[i - 1].path = 0; /* compared for the last time */
         __atomic_store_n(&ds.done, (int)i + 1, __ATOMIC_RELEASE);
     }
     char *out = calloc(8 + total * sizeof(rec_t), 1);

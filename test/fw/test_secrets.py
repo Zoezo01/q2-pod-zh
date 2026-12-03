@@ -12,8 +12,8 @@ from test_scrobble import ACCOUNT, HEADER, INI, LB_ONLY, LOG, Card, Net, Upload,
 SOCK = b'/tmp/q2-vault.sock'
 S_IFSOCK, S_IFLNK = 0o140000, 0o120000
 CALL = 'fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fread fw_fclose fw_pthread_mutex_unlock'.split()
-RETIRE = ('fw_pthread_mutex_lock fw_fopen fw_fread fw_fopen fw_fwrite fw_fread fw_ferror fw_fflush fw_fileno fw_fsync '
-          'fw_fclose fw_fclose fw_fopen fw_fwrite fw_fflush fw_fileno fw_fsync fw_fclose fw_rename fw_pthread_mutex_unlock '
+RETIRE = ('fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fopen fw_fwrite fw_fread fw_ferror fw_fflush fw_fileno fw_fsync '
+          'fw_fclose fw_fseek fw_fopen fw_fread fw_fwrite fw_fclose fw_fflush fw_fileno fw_fsync fw_fclose fw_rename fw_pthread_mutex_unlock '
           'fw_pthread_join').split()
 
 

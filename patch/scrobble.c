@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     char s[1024];
     unsigned n;
+    void *curl; /* post's handle, kept for the next request on its connection */
 } reply_t;
 typedef struct {
     char *artist, *album, *title, *length, *time;
@@ -268,20 +269,21 @@ void *tls_easy(const char *url, long connect_s, long timeout_s) {
 }
 
 /* POST body; the HTTP status, 0 when no reply. Credentials are sent only over verified TLS;
- * the firmware's CA bundle supplies roots missing from the stock image. */
+ * the firmware's CA bundle supplies roots missing from the stock image. The handle is r's, made
+ * here if it has none, and stays there for the caller to clean up. */
 static long post(const char *url, const char *body, const char *auth, reply_t *r) {
-    void *c = tls_easy(url, 15, 60), *h = 0;
+    void *c = r->curl ? r->curl : tls_easy(url, 15, 60), *h = 0;
     long code = 0;
-    if (!c) return 0;
+    if (!(r->curl = c)) return 0;
     if (auth) h = curl_slist_append(curl_slist_append(0, auth), "Content-Type: application/json");
     r->n = 0;
     r->s[0] = 0;
-    curl_easy_setopt(c, 10015, body);                                 /* POSTFIELDS */
-    if (h) curl_easy_setopt(c, 10023, h);                             /* HTTPHEADER */
-    curl_easy_setopt(c, 20011, got);                                  /* WRITEFUNCTION */
-    curl_easy_setopt(c, 10001, r);                                    /* WRITEDATA */
+    curl_easy_setopt(c, 10002, url);  /* URL */
+    curl_easy_setopt(c, 10015, body); /* POSTFIELDS */
+    curl_easy_setopt(c, 10023, h);    /* HTTPHEADER, 0 for none: never the last host's token */
+    curl_easy_setopt(c, 20011, got);  /* WRITEFUNCTION */
+    curl_easy_setopt(c, 10001, r);    /* WRITEDATA */
     if (!curl_easy_perform(c)) curl_easy_getinfo(c, 0x200002, &code); /* RESPONSE_CODE */
-    curl_easy_cleanup(c);
     curl_slist_free_all(h);
     return code;
 }
@@ -366,6 +368,7 @@ int scrobble_auth(const char *key, const char *secret, const char *token, char *
     add(p, &n, "method", -1, *token ? "auth.getSession" : "auth.getToken");
     add(p, &n, "token", -1, token);
     long status = signed_post(p, n, &b, &r, key, secret);
+    if (r.curl) curl_easy_cleanup(r.curl);
     tk_snprintf(json, cap, "%s", r.s);
     return status == 200;
 }
@@ -409,12 +412,13 @@ static int scrobble_lastfm(const entry_t *e, int n, const char *sk, buf_t *b, re
 /* Moves the first done bytes' scrobbles to .sent and keeps the rest under the header. The log is
  * only appended to meanwhile, so those bytes are the ones uploaded. The new log is written first,
  * so a full card fails before .sent gains anything; .sent is synced before the rename drops them.
- * Only the done bytes are held: the rest is copied through. */
+ * Copied through a small buffer, so a long backlog holds no memory. */
 static int retire(unsigned done) {
     pthread_mutex_lock(up.lock);
-    char *p = calloc(1, done + 1), chunk[4096];
-    void *in = p ? fopen(LOG_FILE, "rb") : 0;
-    void *f = in && fread(p, 1, done, in) == done ? fopen(LOG_FILE ".tmp", "wb") : 0;
+    char chunk[4096];
+    void *in = fopen(LOG_FILE, "rb");
+    long size = in && !fseek(in, 0, 2) ? ftell(in) : -1;
+    void *f = size >= (long)done && !fseek(in, (long)done, 0) ? fopen(LOG_FILE ".tmp", "wb") : 0;
     int ok = f != 0;
     if (f) {
         ok = fwrite(header, sizeof header - 1, 1, f) == 1;
@@ -423,20 +427,26 @@ static int retire(unsigned done) {
         if (ferror(in) || fflush(f) || fsync(fileno(f))) ok = 0;
         if (fclose(f)) ok = 0;
     }
-    if (in) fclose(in);
-    void *sent = ok ? fopen(LOG_FILE ".sent", "ab") : 0;
+    void *sent = ok && !fseek(in, 0, 0) ? fopen(LOG_FILE ".sent", "ab") : 0;
     ok = sent != 0;
-    for (unsigned i = 0, j; ok && i < done; i = j) {
-        for (j = i; j < done && p[j++] != '\n';) {}
-        if (p[i] != '#') ok = fwrite(p + i, j - i, 1, sent) == 1;
+    int start = 1, skip = 0; /* a line may end in a later piece: a comment's rest is dropped too */
+    for (unsigned left = done, k; ok && left; left -= k) {
+        k = (unsigned)fread(chunk, 1, left < sizeof chunk ? left : sizeof chunk, in);
+        ok = k > 0;
+        for (unsigned i = 0, j; ok && i < k; i = j) {
+            if (start) skip = chunk[i] == '#';
+            for (j = i; j < k && chunk[j++] != '\n';) {}
+            start = chunk[j - 1] == '\n';
+            if (!skip) ok = fwrite(chunk + i, j - i, 1, sent) == 1;
+        }
     }
+    if (in) fclose(in);
     if (sent) {
         if (fflush(sent) || fsync(fileno(sent))) ok = 0;
         if (fclose(sent)) ok = 0;
     }
     if (ok) ok = !rename(LOG_FILE ".tmp", LOG_FILE);
     if (!ok) unlink(LOG_FILE ".tmp"); /* a full card gets its room back */
-    free(p);
     pthread_mutex_unlock(up.lock);
     return ok;
 }
@@ -567,6 +577,7 @@ int scrobble_missing(void) { return up.missing; }
 
 static void *worker(void *unused) {
     reply_t r;
+    r.curl = 0;
     entry_t e[BATCH];
     char got[64] = "";
     int loaded = up.app[0] || up.marks ? secrets_load() : 0; /* -1: a marked section unfilled */
@@ -608,6 +619,7 @@ static void *worker(void *unused) {
         more = size == LOG_HEAD && done;
         if (done && !retire(done)) ok = 0;
     }
+    if (r.curl) curl_easy_cleanup(r.curl);
     free(b.p);
     if (up.app[0] && ok && sent) secrets_save(got);
     up.sent = sent;

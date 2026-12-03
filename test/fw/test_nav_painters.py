@@ -3205,3 +3205,27 @@ def test_classic_brings_a_cut_row_whole_when_tapped(fw, st, which, revealed):
     assert bool(offsets) == revealed
     if revealed:
         assert offsets[0] + 294 >= 336 and offsets[0] <= 288
+
+
+# round_fill: outside Classic the rows between the corners are one rect, the same pixels.
+@pytest.mark.parametrize('w, h, R', [(60, 40, 12), (60, 24, 12), (60, 25, 12), (60, 10, 12), (9, 30, 2), (60, 20, 0), (60, 40, 7)])
+def test_a_round_fill_s_middle_is_one_rect_outside_classic(fw, w, h, R):
+    fill = fw.fn('round_fill', None, C.c_void_p, C.c_void_p, C.c_uint, C.c_int)
+    row = fw.fn('round_row', None, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_uint)
+    rect = struct.pack('<4i', 20, 30, w, h)
+    rows = Canvas(fw)
+    for i in range(h):
+        row(rows.addr, rect, R, i, 0xff123456)
+    theme(fw, MODERN)
+    once = Canvas(fw)
+    fill(once.addr, rect, 0x123456, R)
+    assert once.px == rows.px
+    assert len(once.rects) == len(rows.rects) - max(h - 2 * R - 1, 0)
+
+
+def test_a_round_fill_is_row_by_row_in_classic(fw):
+    rect = struct.pack('<4i', 20, 30, 60, 40)
+    theme(fw, CLASSIC_SET)
+    canvas = Canvas(fw)
+    fw.fn('round_fill', None, C.c_void_p, C.c_void_p, C.c_uint, C.c_int)(canvas.addr, rect, 0x123456, 12)
+    assert all(r[3] == 1 for r, _ in canvas.rects)
