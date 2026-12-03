@@ -349,6 +349,11 @@ extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
 /* navigation.c */
+/* systembar_showface sets img_bt's image each second: a codec badge (BT_CODECS) while stock shows
+ * the codec, else bar_bt or BT_GLYPH. A new badge shows CODEC_MS, then codec_fade fades it out and
+ * BT_GLYPH in, and bar_sync keeps putting BT_GLYPH back over stock's badge before img_bt paints. */
+static const char *const codecs[] = BT_CODECS;
+extern int coverflow_turning(void), land_key(unsigned key);
 extern widget_t *theme_view;
 int geom_with(const theme_t *T, int setting, int v, int chosen);
 int page_closed(void *ctx, event_t *event);
@@ -392,7 +397,6 @@ void paint_panel(widget_t *w, canvas_t *canvas, const rect_t *r, const char *sha
 #define PANEL_PAD 8
 #define PANEL_DROP 2
 unsigned stops_row(const stops_t *s, int j, int h) __attribute__((pure));
-int bar_repaint(const void *info);
 /* samplerate.c: Show Sample Rate's setting (pod_value); the tick's read of the rate, 1 when the
  * bar's text changed; bar_sync's px the right-hand group's ink reaches from the battery's right
  * edge; the bar's paint, which draws the text the tick read */
@@ -407,7 +411,6 @@ int language_zh(void);      /* language.c: the language pack in use is Chinese *
 widget_t *list_row_core(widget_t *view, const char *icon, int (*click)(void *, event_t *),
                         void *ctx, int w, int into);
 void prop(widget_t *w, const char *name, int value);
-void bar_place(widget_t *w, int y, int h);
 void bar_rect(canvas_t *canvas, unsigned color, int x, int y, int w, int h);
 void dark_bar_rows(canvas_t *canvas, int y, int h);
 void inset_top(canvas_t *canvas, const rect_t *r, int R, unsigned a);
@@ -445,7 +448,6 @@ int ringnav_dispatch(widget_t *target, event_t *event);
 int compact_now_playing(void);
 /* A swipe between the date and time pages moves the field to that page's first. */
 static inline int field_on_page(int f, int time) { return time != (f >= 3) ? (time ? 3 : 0) : f; }
-const char *bar_title_of(widget_t *win, widget_t **label);
 /* Audited top windows (contexts.inc): each its content-identity class and its flags. */
 enum { CTX_DYNAMIC, CTX_FIXED, CTX_FOLDER, CTX_LOCAL };
 typedef struct {
@@ -889,5 +891,12 @@ extern const char *const lock_names[4];
 int lock_choice(void);
 void lock_set(int choice);
 int display_open(void *ctx, event_t *event);
+
+/* status_bar.c */
+int bar_repaint(const void *info);
+void bar_place(widget_t *w, int y, int h);
+const char *bar_title_of(widget_t *win, widget_t **label);
+void bar_sync(widget_t *bar);
+void paint_battery(widget_t *w, canvas_t *canvas);
 
 #endif

@@ -1019,7 +1019,7 @@ def classic_bar(fw, page):
     fw.mock('widget_get_visible', lambda x, *_: shown(x))
     fw.mock('widget_get_prop_str', lambda x, key, default, *_:
             c(w.names[x]) if C.string_at(key) == b'name' and x in w.names else default)
-    fw.fn('navigation__bar_state_sync', C.c_int, C.c_void_p)(bar)
+    fw.fn('status_bar__bar_state_sync', C.c_int, C.c_void_p)(bar)
     return title
 
 

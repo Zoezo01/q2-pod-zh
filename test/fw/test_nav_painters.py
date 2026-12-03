@@ -3081,7 +3081,7 @@ def test_a_codec_badge_fades_out_into_the_glyph_and_the_glyph_fades_in(fw, st):
     st('bar_bt', C.c_void_p).value = bt.addr
     timers = []
     fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(i32(ms)) or 3)
-    fade = fw.fn('navigation__codec_fade', C.c_int, C.c_void_p)
+    fade = fw.fn('status_bar__codec_fade', C.c_int, C.c_void_p)
     steps = O['CODEC_STEPS']
     answers, opacity, images = [], [], []
     for _ in range(2 * steps):
@@ -3101,7 +3101,7 @@ def test_a_codec_badge_fades_out_into_the_glyph_and_the_glyph_fades_in(fw, st):
 
 @pytest.mark.parametrize('level, digits', [(5, 1), (42, 2), (100, 3)])
 def test_the_percentage_is_as_wide_as_its_digits(fw, st, level, digits):
-    width = fw.fn('navigation__pct_width', C.c_int, C.c_uint)
+    width = fw.fn('status_bar__pct_width', C.c_int, C.c_uint)
     assert width(level) == O['BATT_PCT_W']  # until the first paint measures
     st('pct_digit').value, st('pct_sign').value = 11, 13
     assert width(level) == digits * 11 + 13
@@ -3123,7 +3123,7 @@ class ClassicBar(Bar):
 
     def to(self, name):
         self.ui.window(name)
-        self.fw.fn('navigation__bar_sync', None, C.c_void_p)(self.bar.addr)
+        self.fw.fn('bar_sync', None, C.c_void_p)(self.bar.addr)
 
     def shown(self):
         """The bar as its widgets stand: each one's box, whether it shows, its image and its style."""

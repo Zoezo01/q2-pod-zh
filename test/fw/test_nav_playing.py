@@ -355,7 +355,7 @@ class Bar:
         ui.shown.update({self.wifi: 0, self.state: 0, self.eq: 0})
         ui.set_str(self.icon, b'image', b'bar_battery')
         fw.var('fw_ctx_system_bar', C.c_void_p).value = self.bar
-        self.sync = lambda: fw.fn('navigation__bar_sync', None, C.c_void_p)(self.bar)
+        self.sync = lambda: fw.fn('bar_sync', None, C.c_void_p)(self.bar)
 
     def level(self, text, icon=b'bar_battery'):
         self.ui.set_text(self.pct, text)
@@ -622,7 +622,7 @@ class Paint:
         self.bar.level(text, icon)
         self.bar.sync()
         canvas = Canvas(self.fw, **self.kwargs)
-        self.fw.fn('navigation__paint_battery', None, C.c_void_p, C.c_void_p)(self.bar.slot, canvas.p)
+        self.fw.fn('paint_battery', None, C.c_void_p, C.c_void_p)(self.bar.slot, canvas.p)
         assert canvas.fill == 0xff123456  # put back
         return canvas
 
@@ -783,7 +783,7 @@ def test_no_lcd_paints_nothing(fw, st, ui):
     bar.sync()
     canvas = Canvas(fw)
     struct.pack_into('<Q', canvas.raw, CANVAS_LCD, 0)
-    fw.fn('navigation__paint_battery', None, C.c_void_p, C.c_void_p)(bar.slot, canvas.p)
+    fw.fn('paint_battery', None, C.c_void_p, C.c_void_p)(bar.slot, canvas.p)
     assert canvas.rects == canvas.texts == []
 
 
