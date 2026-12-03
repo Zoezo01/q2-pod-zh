@@ -867,6 +867,7 @@ static struct {
     void *aside;
     widget_t *page; /* the Albums page the deque aside waits for: its EVT_DESTROY frees it */
     unsigned gen, n, hash;
+    int order; /* album_order_state */
 } al __attribute__((section(".scratch")));
 static unsigned albums_hash(void *list) {
     unsigned h = FNV_SEED;
@@ -884,7 +885,8 @@ int albums_again(int cls) {
     if (cls == 0xf00b) return 0; /* Playlists: stock fills p_deque_playlist, not the showlist */
     void **show = &P(p_deque_showlist, 0);
     /* a scan rereads the card's folder markers before its writer moves library_gen */
-    int same = al.n && al.gen == library_gen && !library_scanning();
+    int same =
+        al.n && al.gen == library_gen && al.order == album_order_state() && !library_scanning();
     if (al.aside) { /* the Albums list back on show (read below if stale), or gone */
         if (same && cls == 0xff10) return 0; /* its songs again: it waits on */
         if (cls == CLASS_ALBUMS)
@@ -912,7 +914,7 @@ int albums_again(int cls) {
 void albums_made(int whole, unsigned gen) {
     void *list = P(p_deque_showlist, 0);
     al.n = whole && !library_scanning() ? deque_size(list) : 0;
-    if (al.n) al.gen = gen, al.hash = albums_hash(list);
+    if (al.n) al.gen = gen, al.hash = albums_hash(list), al.order = album_order_state();
 }
 
 /* Search's rows as its last query left them (ringnav_search_foreground below). A tab's

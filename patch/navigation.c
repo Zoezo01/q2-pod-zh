@@ -1150,7 +1150,7 @@ void reveal(menu_t *m, int id, int immediate) {
 }
 
 /* A payload page's own row: establish its scope and viewport before paint can recall another. */
-static void select_row(widget_t *w, int id, int rows, int show) {
+static int select_row(widget_t *w, int id, int rows, int show) {
     /* A list under another window (a card app's pages still arriving) keeps the props alone: its
      * load would take g_menu and the top list's glide and big letter from under the wheel. */
     widget_t *win = window_of(w);
@@ -1162,9 +1162,14 @@ static void select_row(widget_t *w, int id, int rows, int show) {
         reveal(&g_menu, id, 1);
     else if (loaded)
         stop_scroll(&g_menu); /* where it is: a glide still running would move it on */
+    return loaded;
 }
 
 void ringnav_select(widget_t *w, int id, int rows) { select_row(w, id, rows, 1); }
+/* The row the page's next open comes back to as well (album_sort.c). */
+void ringnav_select_kept(widget_t *w, int id, int rows) {
+    if (select_row(w, id, rows, 1)) select(&g_menu, id);
+}
 
 /* A row, by its widget, kept lit after its page's rows were laid out again with another count
  * (lockscreen.c: Layout's row adds or takes Clock's), which load would otherwise send back to the
@@ -1826,6 +1831,9 @@ static int own_order(const char *page) {
         return (cls >= 0xf007 && cls <= 0xf009) || (cls == 0xff13 && I(g_playlistsort_flag, 0)) ||
                (cls == 0xf001 && (sort == 3 || sort == 4));
     }
+    /* Albums in any order but Album */
+    if (!tk_strcmp(page, "album_page"))
+        return I(g_class_type, 0) == CLASS_ALBUMS && album_order() != SORT_ALBUM;
     return !tk_strcmp(page, "albuminfo_page") || !tk_strcmp(page, "playerjumpinfo_page") ||
            !tk_strcmp(page, "upnext_page") || !tk_strcmp(page, "chapters_page") ||
            (!tk_strcmp(page, "playlistedit_page") && ple_listing());
@@ -7419,7 +7427,7 @@ static int twin(void *o, void *r) {
 static const char *art_key(char *buf, void *list, unsigned i) {
     void *r = deque_at(list, i);
     const char *name = P(r, REC_ALBUM), *aa = P(r, REC_ALBUM_ARTIST), *path = P(r, REC_PATH);
-    if (!name || !((i && twin(deque_at(list, i - 1), r)) ||
+    if (!name || !(I(r, REC_TWIN) == -1 || (i && twin(deque_at(list, i - 1), r)) ||
                    (i + 1 < deque_size(list) && twin(deque_at(list, i + 1), r))))
         return name;
     if (aa && *aa)
@@ -7428,6 +7436,13 @@ static const char *art_key(char *buf, void *list, unsigned i) {
         snprintf(buf, 256, "%s\x1f%.*s", name, path ? (int)album_dir(path, 1) : 0,
                  path ? path : "");
     return buf;
+}
+/* An Albums list's rows of a name with more than one album marked, for album_sort.c: art_key finds
+ * them next to each other in stock's order alone. */
+void art_twins(void *list) {
+    char buf[256];
+    for (unsigned i = 0; i < deque_size(list); ++i)
+        if (art_key(buf, list, i) == buf) I(deque_at(list, i), REC_TWIN) = -1;
 }
 /* The Albums row renderer's snprintf(buf, 0x100, "%s", album) (0x4a52bc), a2 the row. */
 int ringnav_art_name(char *buf, unsigned size, unsigned row, const char *album) {
@@ -7905,6 +7920,7 @@ int ringnav_localclass(int cls) {
         if (empty) deque_pop_back(list), n--;
     }
     library_music = saved;
+    if (cls == CLASS_ALBUMS) album_sort(list, n);
     if (cls == CLASS_ALBUMS) albums_made(n > 0 && failed == library_failed, gen);
     if (n <= 0) { /* say so, not a black page; once the page that loads it is up */
         st.empty_kind = cls - CLASS_ALBUMS;

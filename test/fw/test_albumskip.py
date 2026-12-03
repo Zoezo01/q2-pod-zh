@@ -85,6 +85,12 @@ def test_each_album_goes_on_to_the_pages_next_as_its_row_would_open_it(q2):
     assert opened(q) == [t for album in shown for t in want[album]] and q.status == STOPPED
 
 
+def test_albums_by_artist_go_on_in_that_order(q2):
+    q = first_album(q2, config={'ALBUMSORT': '1'})
+    q.play_for(SONG * 8)
+    assert opened(q) == ['Dawn', 'Noon', 'Dusk', 'Other', 'Rise', 'Fall', 'Gem'] and q.status == STOPPED
+
+
 def test_off_stops_at_the_end_and_so_does_a_switch_turned_off_meanwhile(q2):
     q = first_album(q2, 'Dusk', on='0')
     q.play_for(SONG)

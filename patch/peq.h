@@ -469,6 +469,8 @@ enum {
     POD_COUNT
 };
 int pod_value(int i);
+/* Cover Flow's and Albums' orders (coverflow.c): saved values are these. */
+enum { SORT_ALBUM, SORT_ARTIST, SORT_ADDED, SORT_PLAYED, SORT_RANDOM, SORT_RATING, SORT_YEAR };
 
 /* EQ per Output (docs/internals.md#eq-per-output): peq_ui.c swaps the EQ when the output named key
  * ("3.5mm", "4.4mm", "usb", a Bluetooth MAC) takes over; forgetting whose it is ends the following.
@@ -492,6 +494,7 @@ void night_set(int on, int kelvin), night_save(void), night_paint(canvas_t *canv
 int clock_night(void); /* theme_engine.c: Night Shift's Auto hours now */
 int worker_stop(unsigned long thread, int *running, volatile int *cancel, unsigned *timer);
 void ringnav_select(widget_t *w, int id, int rows), ringnav_light(widget_t *list, int index);
+void ringnav_select_kept(widget_t *w, int id, int rows);
 int qm_blinking(void);              /* queue_menu.c: the hold menu's blink owns the keys */
 int library_scanning(void);         /* coverflow.c: a library scan's thread runs */
 int library_count(const char *sql); /* library_lists.c: sql's one number, -1 when it can't be had */

@@ -313,7 +313,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Open the EQ</td><td>In quick settings, hold <b>Playback</b>.</td></tr>
       <tr><td>Show lyrics full screen</td><td>Tap the lyrics. To go back, tap again or push Return.</td></tr>
       <tr><td>Song options</td><td>Hold Play/Pause on a song. You can queue it, add it to a playlist or your favourites, or go to its album, artist or folder. Now Playing also lets you rate it.</td></tr>
-      <tr><td>Album, artist, genre or folder options</td><td>Hold Play/Pause on it to queue it, shuffle it or add it to a playlist. You can also rate an album, or add it to your favourites.</td></tr>
+      <tr><td>Album, artist, genre or folder options</td><td>Hold Play/Pause on it to queue it, shuffle it or add it to a playlist. You can also rate an album, or add it to your favourites. In <b>Albums</b>, the last row is <b>Sort</b>: the sequence of the list.</td></tr>
       <tr><td>Go to Now Playing and back</td><td>Hold Return. To go back, push Return or hold it again. With <b>Hold Return: Home</b>, a hold goes to Home from all other pages.</td></tr>
       <tr><td>Go to a point in a song</td><td>On Now Playing, push Centre two times, then turn the wheel. Each tick is 5 s, up to 40 s in a fast turn (<a href="#np">Now Playing</a>).</td></tr>
       <tr><td>Open the Cover Flow settings</td><td>Hold Play/Pause on the <b>Cover Flow</b> row of Home.</td></tr>
@@ -494,7 +494,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <thead><tr><th>Library row</th><th>What it shows</th></tr></thead>
     <tbody>
       <tr><td>Artists</td><td>Each artist opens on their albums, with Songs one tap away</td></tr>
-      <tr><td>Albums, Songs, Genres</td><td>Your full library, A to Z</td></tr>
+      <tr><td>Albums, Songs, Genres</td><td>Your full library, A to Z. To change the sequence of Albums, hold Play/Pause on an album and select <b>Sort</b>. Most Played changes when the list is read again, not while you listen.</td></tr>
       <tr><td>Era</td><td>Each decade, or each year, with dated albums (below)</td></tr>
       <tr><td>Long Songs</td><td>Songs longer than 10 minutes, longest first (below)</td></tr>
       <tr><td>Playlists, Ratings</td><td>See <a href="#c4">Chapter 4</a></td></tr>
@@ -539,11 +539,12 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>See an album’s songs</td><td>Push Centre, or tap the middle cover.</td></tr>
       <tr><td>Move quickly</td><td>Turn quickly. The speed increases to 20 albums a second, and the Album and Artist sorts go by first letter, shown large. Turn slowly to go album by album.</td></tr>
       <tr><td>Rate, queue or add an album to favourites</td><td>Hold Play/Pause on it. You can also go to the album’s artist.</td></tr>
+      <tr><td>Change the sequence</td><td>Hold Play/Pause on a cover. Select <b>Sort</b>, the last row, then the sequence. The cover stays in the middle.</td></tr>
     </tbody>
   </table>
   <ul>
     <li><b>Where it opens:</b> on the current song’s album. With no queue, on the last album that you stopped at.</li>
-    <li><b>Sequence:</b> by album title, without a first “The”, “A” or “An”. <b>Sort</b> changes it (<a href="#cfset">Cover Flow settings</a>).</li>
+    <li><b>Sequence:</b> by album title, without a first “The”, “A” or “An”. <b>Sort</b> changes it, in the options of a cover or in <a href="#cfset">Cover Flow settings</a>.</li>
     <li><b>Artwork:</b> embedded art first, then a <code>cover</code> or <code>folder</code> image (<code>.jpg</code>, <code>.png</code> or <code>.webp</code>) in the album folder, or a grey disc. The Q2 does not use the image of a folder with more than one album.</li>
     <li><b>Audiobooks</b> do not show: albums of <code>.m4b</code> files, or albums in <code>Audiobooks/</code>.</li>
     <li><b>Go to Album</b> in a song’s options opens its album in Cover Flow.</li>

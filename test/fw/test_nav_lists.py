@@ -916,6 +916,18 @@ def test_a_virtual_table_recalls_its_logical_row(fw, ui):
     assert again.selected == 40 and scrolled and 0 <= ROW_H * 40 - scrolled[-1] <= VIEW_H - ROW_H
 
 
+def test_a_row_the_firmware_chose_to_keep_is_recalled_as_the_wheels(fw, ui):
+    """Albums sorted on a held row, then left without a turn (album_sort.c held_due)."""
+    table = Table(fw, ui, 100)
+    key(fw, ui, KEY_NEXT, ui.now + SLOW)
+    fw.fn('ringnav_select_kept', None, C.c_void_p, C.c_int, C.c_int)(table.client.at, 40, 100)
+    assert table.selected == 40
+    again = Table(fw, ui, 100)
+    fw.mock('table_client_scroll_to', lambda w, top, *_: again.bind(top))
+    paint(fw, again)
+    assert again.selected == 40
+
+
 # Home's carousel: one animator, retargeted tick by tick.
 ANIM_X_TO, ANIM_DURATION, SLIDE_OFFSET, SLIDE_INDEX = O['ANIM_X_TO'], O['ANIM_DURATION'], O['SLIDE_OFFSET'], O['SLIDE_INDEX']
 
@@ -1670,6 +1682,17 @@ def test_the_other_lists_in_an_order_of_their_own_show_no_letter(fw, ui, name, c
     fw.var('fw_ctx_g_playlistsort_flag' if cls == 0xff13 else 'fw_ctx_g_sort_flag', C.c_int).value = sort
     page, canvas = spun(fw, ui, titles(200), name)
     assert letter(fw, page, canvas) == (['S'] if shown else [])
+
+
+@pytest.mark.parametrize('order', [1, 2, 3, 4])  # Artist, Year, Recently Added, Most Played
+def test_albums_in_another_order_show_no_letter(fw, ui, order):
+    fw.var('fw_ctx_g_class_type', C.c_int).value = O['CLASS_ALBUMS']
+    fw.var('album_sort__at_read', C.c_int).value = order + 1
+    page, canvas = spun(fw, ui, titles(200), 'album_page')
+    assert letter(fw, page, canvas) == []
+    fw.var('fw_ctx_g_class_type', C.c_int).value = 0xff01  # a composer's albums: A to Z still
+    page, canvas = spun(fw, ui, titles(200), 'album_page')
+    assert letter(fw, page, canvas) == ['S']
 
 
 @pytest.mark.parametrize('mode, shown', [(0, False), (1, True)])  # its songs as added; the Add Songs picker, A to Z

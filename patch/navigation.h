@@ -342,6 +342,9 @@ extern void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing 
 extern int queue_loaded(void);
 extern void *coverflow_tracks(widget_t *page);
 extern void *coverflow_album(widget_t *page);
+extern const unsigned char *coverflow_sorts(unsigned *n, int *now);
+extern void coverflow_sort_pick(int sort, void *r);
+extern const char *sort_text(int sort);
 extern int coverflow_goto_album(void *r), coverflow_shows_album(void *r);
 extern void up_next(void);
 
@@ -720,6 +723,14 @@ void row_label(widget_t *label,
 int ringnav_usb_config(void), ringnav_usb_detect(void), ringnav_usb_status(void);
 int stock_usb_config_trampoline(void), stock_usb_detect_trampoline(void);
 int stock_usb_status_trampoline(void);
+
+/* album_sort.c: Library -> Albums' order (SORT_*), the hold menu's orders and a pick of one, and an
+ * Albums list put in it */
+int album_order(void), album_order_state(void);
+const unsigned char *album_orders(unsigned *n, int *now);
+void album_order_pick(int sort, void *r), album_sort(void *list, int n);
+extern void coverflow_sort(void *list, int sort); /* coverflow.c */
+void art_twins(void *list);                       /* navigation.c */
 
 /* library_lists.c */
 void album_view_toggle(void);

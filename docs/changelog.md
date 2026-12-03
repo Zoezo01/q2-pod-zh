@@ -2,6 +2,8 @@
 
 - **1.9.9**:
   - Display: a new accent, **Pink**, in every theme. It comes after Green in the **Accent** row, under **Display → Appearance**.
+  - Cover Flow: hold Play/Pause on a cover to change the order. **Sort**, the last row, lists Album, Artist, Year, Recently Added, Most Played and Random, and the cover stays in the middle (#513). The rated albums' covers have it too.
+  - Albums: hold Play/Pause on an album to change the order of the list. **Sort**, the last row, lists Album, Artist, Year, Recently Added and Most Played, and the album you held stays selected.
   - Podcasts: while a file in the card's `Podcasts` folder plays, Next skips 30 seconds ahead and Previous 15 seconds back, as in a podcast app. They changed episode or started it again. Pick another episode from its list. Audiobooks and music are as before. After Tether, by nullsumme.
   - Update Library: **Scan music now** reads only the songs that are new or changed since the last scan, so a second update takes much less time. The first one after this update reads every song. **Full scan**, a new row on the **Update Library** page, does that at any time. After Q2 Neo, by jackngzx.
   - Library: **Update Library** reads each folder once. It read a folder again after every folder inside it, so a card with many folders took longer than it needed. Idea from jackngzx's Q2 Neo.
