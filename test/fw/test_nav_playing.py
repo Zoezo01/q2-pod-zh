@@ -1715,7 +1715,7 @@ def test_a_scrub_closes_the_volume_band_over_the_page_first(fw, ui, now, st):
     vol = ui.widget(ui.wm, 'volume_dialog', 0, 200, 375, 120, kind='dialog')
     ui.set_str(vol, b'name', b'volume_dialog')
     ui.top = vol
-    fw.fn('now_playing__scrub_start', None)()
+    fw.fn(ui_name(fw.lib, 'scrub_start'), None)()
     assert [a[0] for _, a in fw.calls('window_close')] == [vol] and st.scrub == 1
 
 
@@ -1724,7 +1724,7 @@ def test_a_volume_dialog_over_another_page_stays(fw, ui, now, st):
     vol = ui.widget(ui.wm, 'volume_dialog', kind='dialog')
     ui.set_str(vol, b'name', b'volume_dialog')
     ui.top = vol
-    fw.fn('now_playing__scrub_start', None)()
+    fw.fn(ui_name(fw.lib, 'scrub_start'), None)()
     assert fw.calls('window_close') == [] and st.scrub == 1
 
 
@@ -1845,7 +1845,7 @@ def test_each_cover_a_url_queue_downloads_reloads_the_art_dark_or_lit(fw, ui, no
     pic.grow(20000)  # the rest, in the same tick: only the size tells
     poll()
     poll()
-    assert unloads() == 3 and st.np_art == fw.fn('now_playing__np_art', C.c_uint, C.c_void_p)(C.byref(C.c_char_p()))
+    assert unloads() == 3 and st.np_art == fw.fn(ui_name(fw.lib, 'np_art'), C.c_uint, C.c_void_p)(C.byref(C.c_char_p()))
     lit.value = 0
     now.mcl.pos = 3  # the next song while the screen is dark: no pass sees its cover asked for
     ask_cover(fw)

@@ -854,7 +854,12 @@ static struct {
     int at;
 } tail __attribute__((section(".scratch")));
 /* Hide Duplicate Albums as cf.stock was built: a change builds it again at the next open. */
-int stock_dups;
+static int stock_dups;
+/* Home's album count, from cf.stock unless it hides copies (they count on Home), or -1. */
+int coverflow_count(unsigned gen) {
+    return cf.stock && !cf.scoped && cf.albums_gen == gen && !stock_dups ? (int)deque_size(cf.stock)
+                                                                         : -1;
+}
 static void load_albums(unsigned t0) {
     int on_sort = cf.on_sort, held = cf.held_id; /* taken whatever this load shows */
     cf.on_sort = cf.held_id = 0;

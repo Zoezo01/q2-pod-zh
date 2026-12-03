@@ -223,7 +223,7 @@ int stride_of(widget_t *s);
 void titles(unsigned c);
 const char *now_tag(void *r, int field);
 int push_x(widget_t *w, int dx, const motion_t *m);
-extern int stock_dups;
+int coverflow_count(unsigned gen);
 int coverflow_open(void *ctx, event_t *event);
 int touched(void);
 int retitle(const void *unused);

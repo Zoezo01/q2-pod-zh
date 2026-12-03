@@ -1,7 +1,5 @@
 /* The Library's pages: album art keys, an artist's pages, the lists' loads, and the folders. */
 #include "navigation.h"
-extern int album_only(void *, void *, int), coverflow_split(void *), coverflow_split_artist(void *);
-extern int staged_into(void *into, int (*query)(void *), void *arg);
 
 static struct {
     int empty_kind; /* the empty Library list empty_toast names and closes */

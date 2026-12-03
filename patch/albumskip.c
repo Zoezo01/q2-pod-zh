@@ -38,8 +38,6 @@ static int joining __attribute__((section(".scratch"))); /* albumskip_next's own
 
 extern unsigned artist_id(const char *name);               /* coverflow.c: a name's hash, 0 none */
 extern void *songs_by_id(const unsigned *ids, unsigned n); /* library_lists.c */
-extern void *staged_music(int (*)(void *), void *, int *);
-extern int album_only(void *list, void *r, int at); /* coverflow.c: list down to r's album */
 
 /* One order can be both places': freed as the last of them leaves it. */
 static void put(place_t *p, place_t v) {

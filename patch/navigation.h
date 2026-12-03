@@ -333,10 +333,6 @@ extern const char *const font_faces[];
 extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),
     coverflow_slant_close(void);
 extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
-/* systembar_showface sets img_bt's image each second: a codec badge (BT_CODECS) while stock shows
- * the codec, else bar_bt or BT_GLYPH. A new badge shows CODEC_MS, then codec_fade fades it out and
- * BT_GLYPH in, and bar_sync keeps putting BT_GLYPH back over stock's badge before img_bt paints. */
-static const char *const codecs[] = BT_CODECS;
 extern int coverflow_turning(void), land_key(unsigned key);
 extern widget_t *theme_view;
 int geom_with(const theme_t *T, int setting, int v, int chosen);
@@ -414,7 +410,6 @@ int search_key(unsigned key);
 int geom(int group);
 int load_rows(menu_t *m, widget_t *w);
 void reveal(menu_t *m, int id, int immediate);
-void *staged_music(int (*query)(void *), void *arg, int *count);
 int usable(void);
 int all_songs(void *music);
 void text_inks(widget_t *w);
@@ -707,7 +702,6 @@ int album_order(void), album_order_state(void);
 const unsigned char *album_orders(unsigned *n, int *now);
 void album_order_pick(int sort, void *r), album_sort(void *list, int n);
 extern int coverflow_sort(void *list, int sort); /* coverflow.c */
-void art_twins(void *list);                      /* navigation.c */
 
 /* library_lists.c */
 void album_view_toggle(void);
@@ -852,6 +846,7 @@ int field_key(widget_t *top, unsigned key);
 int edit_key(widget_t *top, unsigned key);
 
 /* library_pages.c */
+void art_twins(void *list);
 int media_find(int kind, char *path);
 int media_click(void *ctx, event_t *event);
 void cf_veil(widget_t *win, int on);          /* win unseen (1) or seen again under Coverflow */
@@ -875,7 +870,8 @@ int lock_choice(void);
 void lock_set(int choice);
 int display_open(void *ctx, event_t *event);
 
-/* status_bar.c */
+/* status_bar.c; codec_badge: the image's place in BT_CODECS from 1, else 0 */
+int codec_badge(const char *image);
 int bar_repaint(const void *info);
 void bar_place(widget_t *w, int y, int h);
 const char *bar_title_of(widget_t *win, widget_t **label);

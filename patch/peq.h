@@ -379,6 +379,12 @@ void list_value(widget_t *label, const char *title, const char *value);
 char *csv_find(char *list, const char *item); /* navigation.c: comma lists */
 int csv_toggle(char *list, unsigned size, const char *item);
 int text_differs(widget_t *w, const char *s);
+/* navigation.c */
+void *staged_music(int (*query)(void *), void *arg, int *count);
+/* coverflow_albums.c; album_only: list down to r's album */
+int staged_into(void *into, int (*query)(void *), void *arg),
+    album_only(void *list, void *r, int at);
+int coverflow_split(void *list), coverflow_split_artist(void *list);
 void *song_list(void);                              /* coverflow.c: an empty stSongInfo deque */
 long file_size(const char *path);                   /* coverflow.c: -1 when it can't be opened */
 int ff_reap(int pid, unsigned *left);               /* coverflow.c: a child reaped within *left */

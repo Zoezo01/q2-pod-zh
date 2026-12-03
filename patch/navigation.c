@@ -3933,8 +3933,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
      * every pixel that colour, alpha kept, final. */
     int mark = pale_chevron(sc, name, format);
     if (format < 4 && s && !*s && T->icons_badge_ink)
-        for (unsigned i = 0; i < sizeof codecs / sizeof *codecs; ++i)
-            if (!tk_strcmp(name, codecs[i])) mark = (int)sc->ink;
+        if (codec_badge(name)) mark = (int)sc->ink;
     unsigned char *one = mark >= 0 ? bitmap_lock_buffer_for_write(bitmap) : (void *)0;
     if (one) {
         const unsigned char *o = at[format];

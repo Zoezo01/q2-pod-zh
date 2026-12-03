@@ -25,8 +25,7 @@ extern int stock_load_trampoline(void *, int, int), stock_next_trampoline(int),
     stock_start_queue_trampoline(int), stock_player_start_trampoline(void *, int, int, int);
 extern void *staged(int (*)(void *), void *, int *);
 extern void *songs_by_path(const char *const *, unsigned); /* library_lists.c */
-extern int album_before(const void *, const void *), folder_cmp(void *, void *),
-    album_only(void *, void *, int);
+extern int album_before(const void *, const void *), folder_cmp(void *, void *);
 extern unsigned queue_hash(void *); /* navigation.c */
 extern int resume_held(void);       /* navigation.c */
 extern void resume_return(void), resume_restart(void);

@@ -2713,6 +2713,8 @@ def test_the_sleep_timer_switched_off_has_its_row_to_switch(fw, keys, st):
     top.add(W(ui, 'image', 'img_switch'))
     centre(ui, keys)
     assert ui.due('settings__switch_due') and field(top) == 0
+    ui.fire('settings__switch_due')
+    assert ui.clicks == [(b'img_switch', EVT_CLICK)]
 
 
 class Canvas:

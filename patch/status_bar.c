@@ -2,9 +2,18 @@
 #include "navigation.h"
 extern void coverflow_home_sync(void);
 
+/* systembar_showface sets img_bt's image each second: a codec badge (BT_CODECS) while stock shows
+ * the codec, else bar_bt or BT_GLYPH. A new badge shows CODEC_MS, then codec_fade fades it out and
+ * BT_GLYPH in, and bar_sync keeps putting BT_GLYPH back over stock's badge before img_bt paints. */
+static const char *const codecs[] = BT_CODECS;
 static const int codec_reach[] = BT_CODEC_REACH;
 _Static_assert(sizeof codecs / sizeof *codecs == sizeof codec_reach / sizeof *codec_reach,
                "one reach per codec");
+int codec_badge(const char *image) {
+    for (int i = 0; image && i < (int)(sizeof codecs / sizeof *codecs); ++i)
+        if (!tk_strcmp(image, codecs[i])) return i + 1;
+    return 0;
+}
 
 static int codec_fade(const void *info) {
     int n = ++st.codec_step, d = CODEC_STEPS - n;
@@ -130,10 +139,9 @@ unsigned bar_battery_key(void) {
 void bar_sync(widget_t *bar) {
     if (bar_state_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
     if (!st.bar_bt || !st.bar_wifi || !st.bar_pct || !st.bar_slot || !st.bar_icon) return;
-    int shown = widget_get_visible(st.bar_bt), c = 0;
+    int shown = widget_get_visible(st.bar_bt);
     const char *image = shown ? widget_get_prop_str(st.bar_bt, "image", "") : "";
-    for (int i = 0; image && i < (int)(sizeof codecs / sizeof *codecs); ++i)
-        if (!tk_strcmp(image, codecs[i])) c = i + 1;
+    int c = codec_badge(image);
     /* A new badge starts over; BT_GLYPH with a badge is the faded badge itself. */
     if (c != st.codec && (c || !image || tk_strcmp(image, BT_GLYPH))) {
         stop_timer(&st.codec_timer);

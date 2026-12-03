@@ -827,9 +827,7 @@ static int home_counts(const void *unused) {
     if (pane && (gen != home.asked || (!home.counted && !answered))) {
         home.asked = gen;
         /* Coverflow's own list when it has one */
-        home.got_albums = cf.stock && !cf.scoped && cf.albums_gen == gen && !stock_dups
-                              ? (int)deque_size(cf.stock)
-                              : -1;
+        home.got_albums = coverflow_count(gen);
         home.counting = 1;
         if (!pthread_create(&home.count_thread, 0, count_worker, 0)) return 8;
         home.counting = 0;
