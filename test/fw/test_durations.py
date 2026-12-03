@@ -483,6 +483,16 @@ class TestNoRoom:
         finish(fw, probe)
         assert [seconds(fw, song(p)) for p in (b'/m/a', b'/m/b')] == [225, 100]
 
+    def test_a_library_the_cache_covers_copies_no_path(self, fw, ui, song):
+        """Every song has a length: nothing is measured, "and no path is copied" (duration_all_known). A copy of the
+        first song's path would fail here, and nothing fails."""
+        Files(fw, {LENGTHS: lengths((b'/m/a', 225), (b'/m/b', 100))})
+        probe = Probe(fw, {})
+        failed = faults.failed(fw)
+        faults.arm(fw, strdup_of=b'/m/a')
+        assert not start(fw, ui, [song(b'/m/a'), song(b'/m/b')]) and not probe.threads
+        assert faults.failed(fw) == failed
+
     def test_no_room_for_a_pass_s_table_keeps_the_cache_it_had(self, fw, ui, song):
         files = Files(fw, {LENGTHS: lengths((b'/m/a', 100))})
         probe = Probe(fw, {b'/m/b': 300})
