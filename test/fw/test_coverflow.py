@@ -70,7 +70,7 @@ def api(fw):
            'coverflow_home__pan_v': (i,), 'coverflow__velocity': (i, u), 'coverflow__sample': (None, i, u),
            'coverflow__round_stride': (i, i, i), 'coverflow__floor_div': (i, i, i), 'covers_live': (i,),
            'coverflow_hit': (i, i, i, i), 'coverflow_render': (None, ptr, i, i, ptr), 'pose': (None, i, ptr),
-           'project': (i, ptr, i), 'unproject': (i, ptr, i, ptr, ptr), 'coverflow__slot': (i, i, i, i),
+           'project': (i, ptr, i), 'unproject': (i, ptr, i, ptr, ptr), 'coverflow_render__slot': (i, i, i, i),
            'coverflow_albums__lower': (u, ptr, u, ptr, ptr), 'coverflow_albums__album_in': (i, ptr, u, ptr), 'coverflow_albums__album_index': (i, ptr),
            'coverflow_albums__name_cmp': (i, ptr, ptr), 'coverflow_albums__tie': (i, i, ptr, ptr), 'coverflow_albums__by_key': (i, ptr, ptr),
            'album_cmp': (i, ptr, ptr), 'album_id': (u, ptr), 'album_dir': (u, C.c_char_p, i),
@@ -386,7 +386,7 @@ def pose(g, t):
 
 
 def test_the_angle_tables_are_cosine_and_sine_to_60_degrees(fw):
-    cos, sin = fw.var('coverflow__cf_cos', C.c_int * 17), fw.var('coverflow__cf_sin', C.c_int * 17)
+    cos, sin = fw.var('coverflow_render__cf_cos', C.c_int * 17), fw.var('coverflow_render__cf_sin', C.c_int * 17)
     for k in range(17):
         a = math.radians(60 * k / 16)
         assert abs(cos[k] - 65536 * math.cos(a)) <= 1 and abs(sin[k] - 65536 * math.sin(a)) <= 1, k
@@ -2618,15 +2618,15 @@ def test_an_artist_s_shelf_shows_no_cover_past_its_ends(fw, scoped):
     c = cf(fw)
     c.albums, c.slide, c.scoped = 0x5000, 0x6000, scoped
     fw.fn('cf_restyle', None)()
-    assert fw.fn('coverflow__fx_open', C.c_int)() == 1
+    assert fw.fn('fx_open', C.c_int)() == 1
     wide = (C.c_void_p * (2 * CF_WIDE_REACH + 1))()  # the callers' window, ring[0] CF_REACH slots left of its centre
     ring = C.addressof(wide) + (CF_WIDE_REACH - CF_REACH) * C.sizeof(C.c_void_p)
-    fw.fn('coverflow__fx_ring', None, C.c_int, C.c_int, C.c_void_p)(0, n, ring)
+    fw.fn('coverflow_render__fx_ring', None, C.c_int, C.c_int, C.c_void_p)(0, n, ring)
     reach = CF_WIDE_REACH if t['cf.thumb'] else CF_REACH  # a thumb theme's row reaches further
     js = range(-CF_WIDE_REACH, CF_WIDE_REACH + 1)  # each slot's place from the centre album, the first
     # an artist's shelf: its three albums alone; the library's small shelf repeats round its wrap
     assert [int(bool(p)) for p in wide] == [int(abs(j) <= reach and (not scoped or 0 <= j < n)) for j in js]
-    fw.fn('coverflow__fx_close', None)()
+    fw.fn('fx_close', None)()
 
 
 # Next or a track's end moves the queue to another album: covers resting on its last one follow it, a few albums at a
@@ -3928,7 +3928,7 @@ def test_the_captions_catch_up_with_the_frame_after_the_paint(fw, state):
         c.screen = TRACKS
     elif state == 'gone':
         c.slide = 0
-    assert fw.fn('coverflow__retitle', C.c_int, C.c_void_p)(None) == 0 and not c.title_timer
+    assert fw.fn('retitle', C.c_int, C.c_void_p)(None) == 0 and not c.title_timer
     assert ui[c.name].text == ('Help' if state == 'covers' else None)
 
 

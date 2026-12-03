@@ -59,7 +59,7 @@ def test_cover_flow_s_flip_panel_is_the_hold_menu_s_card(fw, light):
     card = fw.var('fl', loop.Flip).card = 56 + 6 * 32 + 10
     canvas = painters.Canvas(fw)
     for over in (0, 1):
-        fw.fn('coverflow__panel_paint', None, C.c_void_p, C.c_int)(canvas.addr, over)
+        fw.fn('coverflow_render__panel_paint', None, C.c_void_p, C.c_int)(canvas.addr, over)
     paper, line = fw.fn('flat_page', C.c_uint)(), 0xd1d1d6 if light == '1' else 0x38383a
     assert canvas.rects[0] == ((0, 0, 294, 285), paper | 0xff000000)  # the ground
     assert canvas.row(30, 1, 293) == [rgba(paper)] * 292 and canvas.row(56, 0, 294) == [rgba(line)] * 294

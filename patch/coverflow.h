@@ -86,6 +86,7 @@ extern cf_page_t cf;
 #define LD_SLOTS 32       /* the half copies the loader holds at most; 25.6 KB each */
 #define CF_ENTER_SPEED 12 /* the entry into letters' least speed, albums a second */
 #define CF_FOLD_MS 450    /* the fold out of letters onto the letter's first album, ms */
+#define CF_MISS 99
 extern cf_style_t cfs; /* the active theme's Cover Flow values, copied at page open (cf_restyle) */
 /* A right-hand cover t (16.16, >= 0) from the visual position: centre xc and depth zc (1/16 px),
  * rotation c, s (16.16), brightness (of 256) and the eye it is seen from (1/16 px). Left covers
@@ -161,6 +162,15 @@ HOT unsigned tilt_mix(unsigned a, unsigned b, unsigned w) { /* a to b, w of 256 
 #define FLIP_EYE 700 /* px; the shelf's eye can be nearer than the panel's half width */
 #define FLIP_PART 24 /* px each way */
 #define BACK_H 285
+#define FLIP_MS 270
+#define PANEL_Y 9
+#define PANEL_HEAD 57
+#define PANEL_MUTED 0xffaaaaaau /* stock's second line: the theme's muted, white when selected */
+#define PANEL_TWO 45 /* a playlist's rows, title over artist: five show, an album's seven */
+/* Under the flat look (flat_pages) the panel wears the hold menu's card (hold_card_flat) a pixel
+ * in, so the turn carries its ring: whole rows in CARD_ROWS, HOLD_FOOT of paper under them, the
+ * ring no lower than QM_FOOT; below it the shelf's ground. */
+#define CARD_ROWS (QM_FOOT - (320 - FLIP_H) - PANEL_Y - PANEL_HEAD - HOLD_FOOT)
 typedef struct {
     void *frame;    /* bitmap_t *, CF_VIEW_W x FLIP_H */
     unsigned *back; /* BACK_W x BACK_H, the panel as painted */
@@ -206,37 +216,17 @@ int flip_alloc(void);
 int flip_capture(void);
 unsigned album_key(void *r);
 unsigned tags_key(const char *artist, const char *album);
-int cf_decode(const char *url, unsigned *out, int unload, unsigned bar);
-void cf_transpose(unsigned *t, int n);
-/* the texture pool (fx_window): the shelf's slots, then the placeholder */
-int fx_base(void);
-#define FX_PLACEHOLDER (fx.tex + fx_base() * CF_TEXELS)
-unsigned *fx_buf(int i);
-int fx_slot(int album);
-void fx_fill(int i, int a, int half);
-void fx_unletter(int c);
-/* the depth renderer, which the letters draw with (coverflow_letters.c) */
-extern const int cf_cos90[17];
-void cf_restyle(void);
-void turn(int a, int other, pose_t *p);
-void pose(int t, pose_t *p);
-int project(const pose_t *p, int u);
-int unproject(const pose_t *p, int dx, int *u, int *h);
-void draw_posed(shelf_t *f, const pose_t *p, int side, const unsigned *tex);
-void draw_quad(shelf_t *f, int xl, int xr, int hl, int hr, const unsigned *tex, int bright);
-int cf_floor(float x);
-int cf_round(float x);
-float cf_smooth(float x);
 int coverflow_bounded(widget_t *w);
 int covers_live(void);
 float ff_decay(float s);
 int stride_of(widget_t *s);
 void titles(unsigned c);
-void *opaque_frame(int w, int h, int format);
 const char *now_tag(void *r, int field);
 int push_x(widget_t *w, int dx, const motion_t *m);
 extern int stock_dups;
 int coverflow_open(void *ctx, event_t *event);
+int touched(void);
+int retitle(const void *unused);
 
 /* coverflow_home.c */
 void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
@@ -272,6 +262,38 @@ void *music_albums(void *list, int artist);
 void *split(void *stock, int artist);
 void *sorted(void);
 void *appearances(void *guests, void *own);
+
+/* coverflow_render.c */
+int cf_decode(const char *url, unsigned *out, int unload, unsigned bar);
+void cf_transpose(unsigned *t, int n);
+/* the texture pool (fx_window): the shelf's slots, then the placeholder */
+int fx_base(void);
+#define FX_PLACEHOLDER (fx.tex + fx_base() * CF_TEXELS)
+unsigned *fx_buf(int i);
+int fx_slot(int album);
+void fx_fill(int i, int a, int half);
+void fx_unletter(int c);
+/* the depth renderer, which the letters draw with (coverflow_letters.c) */
+extern const int cf_cos90[17];
+void cf_restyle(void);
+void turn(int a, int other, pose_t *p);
+void pose(int t, pose_t *p);
+int project(const pose_t *p, int u);
+int unproject(const pose_t *p, int dx, int *u, int *h);
+void draw_posed(shelf_t *f, const pose_t *p, int side, const unsigned *tex);
+void draw_quad(shelf_t *f, int xl, int xr, int hl, int hr, const unsigned *tex, int bright);
+int cf_floor(float x);
+int cf_round(float x);
+float cf_smooth(float x);
+void *opaque_frame(int w, int h, int format);
+int coverflow_hit(int frac, int x, int y);
+int coverflow_turning(void);
+int fx_slots(void);
+void fx_close(void);
+int fx_open(void);
+int art_url(char *url, unsigned a);
+void flip_sides(void);
+void panel_ink(void);
 
 extern int stock_home_trampoline(widget_t *win, void *ctx),
     stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
