@@ -920,4 +920,7 @@ void np_update_poll(void);
 void bc_show(void);
 void bc_fit(widget_t *win);
 
+/* carousel.c */
+void home_step(widget_t *w, int dir, unsigned now, int jump);
+
 #endif
