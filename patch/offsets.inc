@@ -663,6 +663,7 @@ static inline int arc_out(int r, int y) {
 #define REC_TYPE 0x34           /* 8 song, 4 directory */
 #define REC_TRACK 0x3c          /* the tag's track and disc numbers, 0 when untagged */
 #define REC_DISC 0x40
+#define REC_CREATED 0x50 /* songtable's time_create (toolsGetFileCreateTime) */
 #define REC_CUE_START 0x48      /* a CUE track's start and end seconds, 0 otherwise */
 #define REC_CUE_END 0x4c
 #define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow.c), matched, never played */
@@ -780,6 +781,13 @@ static inline int arc_out(int r, int y) {
  * code */
 #define SCAN_WHOLE 0xa3b0c0
 #define SCAN_DONE 0xa3b0c4
+/* The tools* functions' shared connection (tools_db_open), and the scan's: songs in the open
+ * transaction (tools_insert_song_to_db), songs so far (toolsGetMusicNum) and the stop byte
+ * (toolsGetUserStop: 1 Back, 2 /mnt/data full) */
+#define SHARED_DB 0xa50114
+#define SCAN_PENDING 0xa50520
+#define SCAN_SONGS 0xa50524
+#define SCAN_STOP 0xa50528
 /* Coverflow text: every label, captions included, sits CF_EDGE from the sides, where the lowest
  * track row's text clears the bottom corners. Album names and artists scroll
  * within that. Under the covers (CF_TEXT_Y), the album name is CF_NAME_PX white and the artist

@@ -3,6 +3,7 @@
 - **1.9.9**:
   - Display: a new accent, **Pink**, in every theme. It comes after Green in the **Accent** row, under **Display → Appearance**.
   - Podcasts: while a file in the card's `Podcasts` folder plays, Next skips 30 seconds ahead and Previous 15 seconds back, as in a podcast app. They changed episode or started it again. Pick another episode from its list. Audiobooks and music are as before. After Tether, by nullsumme.
+  - Update Library: **Scan music now** reads only the songs that are new or changed since the last scan, so a second update takes much less time. The first one after this update reads every song. **Full scan**, a new row on the **Update Library** page, does that at any time. After Q2 Neo, by jackngzx.
   - Home: a language picked in the first-start guide no longer turns the Shortcut row's name into **Rockbox**.
   - Minimal and Modern: on **Lock Screen**, **More** and **Update Library**, a touched row no longer shows square corners behind its rounded highlight, and the wheel's highlight fills the row again (#655). It began in 1.9.7.
   - Controls: after **Shut Down?** is cancelled, the next hold of another button works. It did nothing, once. Thanks to jackngzx (q2-neo) for finding it.

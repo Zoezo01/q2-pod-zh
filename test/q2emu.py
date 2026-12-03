@@ -391,7 +391,7 @@ class Machine:
         elif name=='deque_at': ret=self.row_record
         elif name=='deque_size': ret=1
         elif name in ('tk_snprintf','snprintf@GLIBC_2.0'):
-            fmt=self.text(c); values=iter([d]+[self.get(u.reg_read(UC_MIPS_REG_SP)+off) for off in range(16,80,4)])
+            fmt=self.text(c); values=iter([d]+[self.get(u.reg_read(UC_MIPS_REG_SP)+off) for off in range(16,144,4)])
             params=[]  # %.*s takes a length, then the string (its bytes)
             for star,kind in re.findall(r'%(\.\*)?\d*(?:\.\d+)?([sdxXu])',fmt):  # %.500s: Python's % applies the precision
                 if star: n=next(values); params.append(bytes(self.u.mem_read(next(values),n)).split(b'\0')[0].decode())
@@ -2154,6 +2154,7 @@ class CoverflowMachine(QueueMachine):
         self.handlers[int(manifest['patch_symbols']['stock_dbquery_trampoline'],16)]='c:dbquery'
         self.handlers[home_hook[0]+12]='stock_home'
         for n,stub in WRITERS.items(): self.handlers[HOOKS[n][0]+12]=stub  # the writers' stock bodies
+        self.handlers[payload_syms['library_update']]='stock_scan_all'  # its payload one: QuickScanMachine runs it
         self.albums=[self.song('T0') for _ in range(albums)]
         for i,r in enumerate(self.albums): self.word(r+O['REC_ALBUM'],self.string(f'Album {i}'))
         self.found=[self.song('T1'),self.song('T2')]
@@ -2726,7 +2727,8 @@ class ScanLockMachine(UiLoad,CoverflowMachine):
     def __init__(self,path):
         super().__init__(); self.mock('strstr@GLIBC_2.0')
         self.db=sqlite3.connect(path,isolation_level=None,timeout=0)  # stock sets no busy handler
-        self.handlers.pop(HOOKS['scanAllMusicFile'][0]+12); self.handlers.pop(syms['toolsGetUserStop'])  # stock's own code
+        self.handlers.pop(payload_syms['library_update']); self.mock('unlink@GLIBC_2.0')
+        for n in ('toolsGetUserStop','toolsInitDatabase','toolsDatabaseCommit'): self.handlers.pop(syms[n])  # stock's own code
         for n in ('sqlite3_open','sqlite3_exec','sqlite3_close','sqlite3_free','sprintf@GLIBC_2.0','toolsClearDbCount','toolsLoadAllFile','usleep@GLIBC_2.0'):
             self.handlers[syms[n]]='lock:'+n
         self.sqls=[]

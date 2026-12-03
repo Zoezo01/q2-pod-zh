@@ -1590,6 +1590,7 @@ SONGS,STOP,LISTING=0xa50524,0xa50528,0xa50118  # toolsGetMusicNum's count, tools
 class ScanMachine(Machine):
     def __init__(self,tree,songs,patched=True,stop_at=None):
         super().__init__(patched); self.tree=tree; self.added=[]; self.stop_at=stop_at
+        self.handlers.pop(syms['toolsLoadAllFile'],None)  # stock's own code, as the payload calls it too
         for n in ('toolsSetScanFolderPath','toolsCheckItemExist','deque_size','deque_at','sprintf@GLIBC_2.0'): self.handlers[syms[n]]='scan:'+n
         self.handlers[0x5d6520]='scan:list'; self.handlers[0x5da07c]='scan:insert'  # private: lists a folder, adds a song
         self.word(SONGS,songs); self.word(LISTING,self.alloc(0x20))
@@ -1683,6 +1684,96 @@ m.tree['/m']=['new.flac',"it's.flac"]
 assert m.rescan()==1 and m.added==['/m/new.flac'] and m.get(SONGS)==65001 and not m.u.mem_read(STOP,1)[0]
 assert m.db.execute('select albumsonger from songtable where id=7').fetchone()==("New artist's tags",)
 passed()
+# Update Library's quick scan (library_scan.c) through stock's own toolsLoadAllFile and insert (0x5da07c): only the
+# folder listing, the tag read and SQLite's C API are ours, the last over a real database. The first scan is full; the
+# next one sends the insert new songs only, updates a changed one by its id, and takes away a deleted one; a CUE sheet
+# read the same costs no SQL, and an edited one updates its track from the sheet.
+class QuickScanMachine(FileMocks,ScanMachine):
+    def __init__(self,tree):
+        super().__init__(tree,0); self.file_mocks('qs:'); self.handlers.pop(0x5da07c); self.info={}; self.sqls=[]
+        self.db=sqlite3.connect(':memory:',isolation_level=None); self.cues={}; self.reads=[]; self.looked=0
+        for n in ('toolsInitDatabase','toolsClearDbCount','toolsDatabaseCommit','toolsGetFreeSpace','toolsCheckItemExist','toolsGetMusicInfo',
+                  'toolsTrimLeft','toolsTrimRight','toolsHanziToPinyin','utf8_to_pinyin','sqlite3_exec','sqlite3_free','taglib_file_new','taglib_file_tag',
+                  'taglib_file_free','strcpy@GLIBC_2.0','strncmp@GLIBC_2.0','strstr@GLIBC_2.0','qsort@GLIBC_2.0','open@GLIBC_2.0','read@GLIBC_2.0',
+                  'close@GLIBC_2.0','unlink@GLIBC_2.0','fflush@GLIBC_2.0','fsync@GLIBC_2.0','ferror@GLIBC_2.0','fileno@GLIBC_2.0',
+                  '__ctype_toupper_loc@GLIBC_2.3'):
+            self.handlers[syms[n]]='qs:'+n
+        self.handlers.pop(syms['toolsGetUserStop'],None); self.handlers[syms['strcmp@GLIBC_2.0']]='tk_strcmp'
+        def syscall(u,intno,unused):
+            assert u.reg_read(UC_MIPS_REG_V0)==4366; fd=signed(u.reg_read(REGS[0])); path=self.text(u.reg_read(REGS[1]))
+            at=self.stat(path if fd==-100 else f'/mnt/mmc/{path}'); buf=self.get(u.reg_read(UC_MIPS_REG_SP)+16); u.mem_write(buf,bytes(256))
+            if at is not None: self.word(buf+28,0o100644); self.word(buf+40,at[0]); self.word(buf+112,at[1])
+            u.reg_write(UC_MIPS_REG_A3,at is None); u.reg_write(UC_MIPS_REG_V0,2 if at is None else 0)  # ENOENT, as the kernel returns it
+        self.u.hook_add(UC_HOOK_INTR,syscall)
+    def stat(self,path):
+        folder,name=path.rsplit('/',1)
+        return self.info.get(path,(1,1)) if name in self.tree.get(folder,()) else None
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,'')
+        a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
+        if name=='scan:list':
+            self.path=self.text(a); self.listing=[]
+            for n in self.tree[self.path]:
+                for cue in self.cues.get(f'{self.path}/{n}',(None,)):
+                    r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(cue[2] if cue else n)); self.word(r+O['REC_PATH'],self.string(f'{self.path}/{n}'))
+                    self.word(r+O['REC_TYPE'],4 if f'{self.path}/{n}' in self.tree else 8); self.word(r+O['REC_CREATED'],777); self.listing.append(r)
+                    if cue:
+                        for at,v in zip((O['REC_CUE_START'],O['REC_CUE_END']),cue): self.word(r+at,v)
+                        for at in (O['REC_ALBUM'],O['REC_ARTIST'],O['REC_TITLE']): self.word(r+at,self.string(cue[2]))
+            return self.returns(0)
+        if not name.startswith('qs:'): return super().hook(u,address,size,unused)
+        name=name[3:].split('@')[0]
+        if name=='toolsInitDatabase':
+            self.word(O['SHARED_DB'],123); ret=1
+            if c: self.db.execute('drop table if exists songtable'); self.sqls.append('drop')
+            self.db.execute('create table if not exists songtable(id INTEGER PRIMARY KEY AUTOINCREMENT,filename,fileurl,album,songer,style,name,composer,'
+                            'albumsonger,year,track,cd_num,time,time_end,time_create,Initial,bitdepth,samprate)')
+        elif name=='toolsClearDbCount': self.word(O['SCAN_PENDING'],0); self.word(SONGS,0); self.byte(STOP,0)
+        elif name=='toolsDatabaseCommit': assert not self.get(O['SCAN_PENDING']) and not self.db.in_transaction
+        elif name=='toolsGetFreeSpace': ret=1
+        elif name=='toolsCheckItemExist': self.looked+=1
+        elif name=='toolsGetMusicInfo':
+            path=self.text(c); self.reads.append((a,path)); u.mem_write(b,bytes(0x694)); u.mem_write(b+0x280,f'1 {self.stat(path)[1]}'.encode()); self.word(b+0x690,96000); ret=1
+        elif name in ('toolsHanziToPinyin','utf8_to_pinyin'): u.mem_write(b,self.text(a).encode()+b'\0')
+        elif name=='toolsTrimLeft' or name=='toolsTrimRight': u.mem_write(a,self.text(a).strip().encode()+b'\0')
+        elif name in ('taglib_file_new','taglib_file_tag'): ret=456
+        elif name=='strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
+        elif name=='strncmp': x,y=self.raw(a)[:c],self.raw(b)[:c]; ret=(x>y)-(x<y)
+        elif name=='strstr': at=self.text(a).find(self.text(b)); ret=a+at if at>=0 else 0
+        elif name=='qsort': self.qsort(a,b,c,d)
+        elif name=='open': ret=9
+        elif name=='read': ret=4096
+        elif name=='__ctype_toupper_loc': table=self.alloc(1024); ret=self.alloc(4); self.word(ret,table); u.mem_write(table,struct.pack('<256I',*[ord(chr(i).upper()) if i<128 else i for i in range(256)]))
+        elif name=='unlink': self.files.pop(self.text(a),None)
+        elif name=='sqlite3_exec':
+            sql=self.text(b); self.sqls.append(sql); assert a==123
+            try:
+                for row in self.db.execute(sql).fetchall():
+                    values=self.alloc(4*len(row))
+                    for i,x in enumerate(row): self.word(values+4*i,self.string(str(x)))
+                    if self.nested(c,d,len(row),values,0): ret=4; break
+            except sqlite3.OperationalError: ret=1
+        elif name in self.FILE_NAMES: ret=self.file_op(u,name,a,b,c,d)
+        self.returns(ret)
+    FILE_NAMES=[n.split('@')[0] for n in FileMocks.FILE_FNS]
+    def update(self):
+        self.reads=[]; self.sqls=[]; self.count=60_000_000
+        assert self.call(address=payload_syms['library_update'],args=(self.string('/mnt/mmc'),1,0,0),gap=0)==1
+        assert not self.looked and self.get(SONGS)==self.rows('count(*)')[0]
+        self.db.execute('create index if not exists songtable_album on songtable(album collate nocase)')  # library_scan's
+        return [s.split(' ',1)[0] for s in self.sqls if s[:6] in ('insert','update','delete')]
+    def rows(self,what): return [r[0] for r in self.db.execute(f'select {what} from songtable order by id')]
+m=QuickScanMachine({'/mnt/mmc':["it's.flac",'sub','z.mp3'],'/mnt/mmc/sub':['image.flac','b.mp3']})
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,'Two')]
+assert m.update()==['insert']*5 and m.sqls[1]=='drop' and m.rows('time_create')==[777]*5; passed()
+assert m.rows('fileurl')==["/mnt/mmc/it's.flac",'/mnt/mmc/sub/image.flac','/mnt/mmc/sub/image.flac','/mnt/mmc/sub/b.mp3','/mnt/mmc/z.mp3']
+assert m.update()==[] and not m.reads and m.rows('id')==[1,2,3,4,5]; passed()
+m.tree['/mnt/mmc'].append('new.mp3'); m.tree['/mnt/mmc/sub'].remove('b.mp3'); m.info["/mnt/mmc/it's.flac"]=(1,2)
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,"Two's")]
+assert m.update()==['update','update','insert','delete'] and [p for a,p in m.reads]==["/mnt/mmc/it's.flac",'/mnt/mmc/new.mp3']
+assert m.rows('id')==[1,2,3,5,6] and m.rows('name')==['1 2','One',"Two's",'1 1','1 1'] and m.rows('samprate')[0]==96000
+assert m.rows('filename')==["it's.flac",'One',"Two's",'z.mp3','new.mp3']; passed()
+assert m.update()==[] and not m.reads; passed()
 import scenarios.library
 # Saved Favourites and playlist entries stay stored, in order, including spoken-only lists.
 paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',

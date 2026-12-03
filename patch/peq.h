@@ -495,7 +495,8 @@ void ringnav_select(widget_t *w, int id, int rows), ringnav_light(widget_t *list
 int qm_blinking(void);              /* queue_menu.c: the hold menu's blink owns the keys */
 int library_scanning(void);         /* coverflow.c: a library scan's thread runs */
 int library_count(const char *sql); /* library_lists.c: sql's one number, -1 when it can't be had */
-int library_counting(void);         /* coverflow.c: a song count reads songtable */
+int library_update(void *path, void *drop); /* library_scan.c: scanAllMusicFile's body */
+int library_counting(void);                 /* coverflow.c: a song count reads songtable */
 /* coverflow.c: the library's generation, one up each rewrite (Most Played's too); an album row's
  * tracks, its id and the length of a path's album folder */
 extern volatile unsigned library_gen;

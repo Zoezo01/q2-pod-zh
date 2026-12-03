@@ -732,10 +732,20 @@ int era_menu(void *ctx, event_t *event);
 int era_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ctx);
 int long_songs(void *ctx, event_t *event);
 void *songs_by_path(const char *const *paths, unsigned n);
+/* library_scan.c: Update Library's walk, a song's answer and its row's UPDATE (tags.c
+ * tags_refresh); the page's Full scan row */
+void scan_untagged(void);
+int scan_known(void *row), scan_write(const char *sql), tags_refresh(void *row, unsigned id),
+    ringnav_updatemusic(void *win, void *ctx);
+extern int stock_updatemusic_trampoline(void *, void *);
 /* durations.c: UI-thread API (duration_seconds and duration_text in peq.h); the worker alone
  * probes files, the UI publishes after join. */
 int durations_start(void *songs), durations_busy(int *done, int *total);
 void durations_cancel(void), durations_poll(void), durations_shutdown(int bounded);
+int duration_stat(const char *path, unsigned *stamp); /* size, mtime, its ns; any thread's */
+/* FNV-1a 64 over s, from FNV64_SEED */
+#define FNV64_SEED 0xcbf29ce484222325ull
+unsigned long long fnv64(unsigned long long h, const char *s);
 void mp_counted(void *r, unsigned key, unsigned evicted);
 int most_played(void *ctx, event_t *event);
 int shuffle_menu(void *ctx, event_t *event);

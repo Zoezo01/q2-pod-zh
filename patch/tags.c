@@ -87,15 +87,18 @@ static int ogg_music_info(int a, char *info, const char *path) {
     return 1;
 }
 
+#define TAGGED(info) ((info)[0] || (info)[0x100] || (info)[0x280]) /* album, artist or title */
 /* toolsGetMusicInfo (the library scan and the player's tag reads): crash_note first, an Ogg file
  * with an oversized comment header read by ogg_music_info, then an empty album artist falls back
- * to flac_album_artist. */
+ * to flac_album_artist. A change in what it answers for a file raises library_scan.c's
+ * SCAN_VERSION. */
 int ringnav_music_info(int a, char *info, const char *path) {
     if (path) crash_note(path, "/tmp/q2-scan-file", "/tmp/q2-scan.log", 500, scan_counts);
     if (path && ogg_music_info(a, info, path)) return 1;
     int r = stock_music_info_trampoline(a, info, path);
     if (path && !info[MUSIC_INFO_ALBUM_ARTIST])
         flac_album_artist(path, info + MUSIC_INFO_ALBUM_ARTIST);
+    if (a && (r != 1 || !TAGGED(info))) scan_untagged();
     return r;
 }
 /* toolsGetMusicInfo's taglib_tag_year(tag) (TAG_YEAR in tools/build.py), file its TagLib file:
@@ -249,25 +252,41 @@ int scan_quote(char *sql, unsigned cap, unsigned *n, const char *s) {
     sql[*n] = 0;
     return 1;
 }
-/* Only toolsLoadAllFile's folder-scan duplicate check calls this. Keep the row's ID, CUE bounds,
- * creation time and library count, so saved queues/favourites still refer to the same song. */
+/* Only toolsLoadAllFile's duplicate check calls this: Update Library's songs are library_scan.c's
+ * to answer. For a folder scan, keep the row's ID, CUE bounds, creation time and library count, so
+ * saved queues/favourites still refer to the same song. */
 int ringnav_scan_refresh(void *row, const char *table, int type) {
+    int songs = table && !strcmp(table, "songtable"), known = songs ? scan_known(row) : -1;
+    if (known >= 0) return known;
     int exists = toolsCheckItemExist(row, table, type);
-    if (!exists || !table || strcmp(table, "songtable")) return exists;
+    if (exists && songs) tags_refresh(row, 0);
+    return exists;
+}
+/* Stock returns success even when TagLib cannot open/read a tag; keep the old tags then. An
+ * oversized Ogg header is xiph.c's to read (ogg_music_info), not TagLib's. */
+static int tags_valid(const char *path) {
+    xiph_tags t;
+    if (ogg_tags(path, &t)) return t.kind;
+    void *file = taglib_file_new(path, 0);
+    int valid = file && taglib_file_tag(file);
+    if (file) taglib_file_free(file);
+    return valid;
+}
+/* The row's tags read again: 1 when its UPDATE ran. id 0 is a folder scan's, its row found as stock
+ * finds it. Update Library's names the row, whose creation time, depth and rate follow too, as a
+ * full scan's would. */
+int tags_refresh(void *row, unsigned id) {
     const char *path = P(row, REC_PATH), *name = P(row, REC_NAME);
-    if (!path || !name) return exists;
+    if (!path || !name) return 0;
     char info[0x698] = { 0 }, sql[8192];
     int cue = I(row, REC_CUE_START) || I(row, REC_CUE_END);
     if (!cue) {
-        /* Stock returns success even when TagLib cannot open/read a tag; keep the old tags then.
-         * An oversized Ogg header is xiph.c's to read (ogg_music_info), not TagLib's. */
-        xiph_tags t;
-        int big = ogg_tags(path, &t);
-        void *file = big ? 0 : taglib_file_new(path, 0);
-        int valid = big ? t.kind : file && taglib_file_tag(file);
-        if (file) taglib_file_free(file);
-        /* Refresh tags without the audio-properties probe that can walk the whole file. */
-        if (!valid || toolsGetMusicInfo(0, info, path) != 1) return exists;
+        /* A folder scan's row reads tags without the audio-properties probe; an Update Library's
+         * row takes its depth and rate, as its insert does. A read that gives no tags is checked
+         * once more by TagLib: a card pulled since the first look keeps the row as it is. */
+        if (!tags_valid(path) || toolsGetMusicInfo(id != 0, info, path) != 1 ||
+            (!TAGGED(info) && !tags_valid(path)))
+            return 0;
     }
     static const char *const fields[] = { "album", "songer",   "style",
                                           "name",  "composer", "albumsonger" };
@@ -279,7 +298,7 @@ int ringnav_scan_refresh(void *row, const char *table, int type) {
         n += tk_snprintf(sql + n, sizeof sql - n, "%s%s=", i ? "," : "", fields[i]);
         if (n >= sizeof sql ||
             !scan_quote(sql, sizeof sql, &n, cue ? P(row, records[i]) : info + offsets[i]))
-            return exists;
+            return 0;
     }
     /* Stock indexes the trimmed title's pinyin initial, falling back to the filename. */
     char title[128] = "", key[128] = "";
@@ -294,15 +313,26 @@ int ringnav_scan_refresh(void *row, const char *table, int type) {
     initial = initial >= 'A' && initial <= 'Z'   ? initial
               : initial >= '0' && initial <= '9' ? '*'
                                                  : '#';
-    n += tk_snprintf(sql + n, sizeof sql - n,
-                     ",Initial=%u,year=%d,track=%d,cd_num=%d where filename=", initial,
+    n += tk_snprintf(sql + n, sizeof sql - n, ",Initial=%u,year=%d,track=%d,cd_num=%d", initial,
                      cue ? I(row, 0x30) : I(info, 0x680), cue ? I(row, REC_TRACK) : I(info, 0x688),
                      cue ? I(row, REC_DISC) : I(info, 0x684));
-    if (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, name)) return exists;
+    if (n >= sizeof sql) return 0;
+    if (id) {
+        n += tk_snprintf(sql + n, sizeof sql - n, ",time_create=%d", I(row, REC_CREATED));
+        if (n < sizeof sql)
+            n += cue ? tk_snprintf(sql + n, sizeof sql - n, ",filename=")
+                     : tk_snprintf(sql + n, sizeof sql - n, ",bitdepth=%d,samprate=%d",
+                                   I(info, 0x68c), I(info, 0x690));
+        /* a CUE track's name is its title */
+        if (cue && (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, name))) return 0;
+        if (n < sizeof sql) n += tk_snprintf(sql + n, sizeof sql - n, " where id=%u", id);
+        return n < sizeof sql && scan_write(sql);
+    }
+    n += tk_snprintf(sql + n, sizeof sql - n, " where filename=");
+    if (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, name)) return 0;
     n += tk_snprintf(sql + n, sizeof sql - n, " and fileurl=");
-    if (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, path)) return exists;
+    if (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, path)) return 0;
     n += tk_snprintf(sql + n, sizeof sql - n, " and time=%d and time_end=%d", I(row, REC_CUE_START),
                      I(row, REC_CUE_END));
-    if (n < sizeof sql) toolsUpdateDbTable("/mnt/data/database.db", sql);
-    return exists;
+    return n < sizeof sql && toolsUpdateDbTable("/mnt/data/database.db", sql) == 1;
 }

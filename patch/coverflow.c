@@ -14,8 +14,8 @@
 #define HOME_PLACEHOLDER "default_album_home"
 
 extern int stock_home_trampoline(widget_t *win, void *ctx),
-    stock_scan_all_trampoline(void *, void *), stock_scan_folder_trampoline(void *, void *),
-    stock_delete_song_trampoline(void *, void *), stock_file_created_trampoline(const char *),
+    stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
+    stock_file_created_trampoline(const char *),
     stock_album_cover_trampoline(const char *, const char *, int, int);
 
 enum { PREPARING, COVERS, TRACKS };
@@ -35,7 +35,7 @@ static int library_write(int (*stock)(void *, void *), void *a, void *b) {
 }
 /* Stock's songtable has only its primary key, so an album's songs (getMusicByAlbum's like, on the
  * UI thread at each album open), a file's row (deleteMusicFromMusicDb, the folder scan's check and
- * refresh) and Recently Added each read the whole table. Update Library drops the table, and
+ * refresh) and Recently Added each read the whole table. A full scan drops the table, and
  * its indexes with it, so a scan ends by adding them: on its own thread and stock's shared handle,
  * while the library still reads as scanning. A library no scan has run on since has none and reads
  * as before. A reader on another connection makes the create fail (after the 500 ms the shared
@@ -69,9 +69,7 @@ static int library_scan(int (*stock)(void *, void *), void *a, void *b, int drop
     if (!toolsGetUserStop()) durations_scanned();
     return result;
 }
-int coverflow_scan_all(void *a, void *b) {
-    return library_scan(stock_scan_all_trampoline, a, b, 1);
-}
+int coverflow_scan_all(void *a, void *b) { return library_scan(library_update, a, b, 1); }
 /* toolsGetFileCreateTime (0x5d0954) dates a song (time_create, Recently Added's order) by stat's
  * st_ctime, on FAT32 the directory entry's creation time, but by st_atime on exFAT cards, where
  * stat has no creation time; every read moves that, so a full update dated the whole library to
