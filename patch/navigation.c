@@ -4421,16 +4421,18 @@ static void np_art_load(unsigned key, const char *file) {
 /* Stock's update, run through here. Stock asks for a new song's cover and waits up to 250 ms for it
  * (player_get_id3info, 0x51f3a4); a slower one (a big or PNG picture) met the update with no cover
  * yet (g_playcover_type 0), which showed the placeholder until it came. Outside Classic the last
- * cover stays until then, for at most NP_HOLD_MS. Not on a stream, whose cover may never come, nor
- * once the cover's thread is done without one (g_playcover_finishflag, which stock's update
- * clears). ponytail: the last song's cover is under the new title meanwhile, from AWTK's bitmap
- * cache (the player has deleted its file), so one no longer cached leaves the box empty. */
+ * cover stays until this song's own (np_art's key) or NP_HOLD_MS. On a local queue only (type 1, or
+ * 0xf000 and up), whose cover's thread names the song in g_lastcover_url and always ends with a
+ * type; for DLNA (2, 3), Tidal and Baidu it blanks the name, so their covers have no key.
+ * ponytail: the last song's cover is under the new title meanwhile, from AWTK's bitmap cache (the
+ * player has deleted its file), so one no longer cached leaves the box empty. */
 #define NP_HOLD_MS 1000
 static int np_update(widget_t *win, int force) {
     char was[64] = "";
-    int none = g_playcover_finishflag && !g_playcover_type;
-    if (none) st.np_hold = 0;
-    if (!none && !classic_pages() && st.np_cover && (unsigned)mclGetPlayType() - 0xf1u > 1)
+    unsigned type = (unsigned)mclGetPlayType();
+    if (type != 1 && (type & 0xf000) != 0xf000)
+        st.np_hold = 0;
+    else if (!classic_pages() && st.np_cover)
         tk_snprintf(was, sizeof was, "%s", widget_get_prop_str(st.np_cover, "image", ""));
     int ret = ((int (*)(widget_t *, int))0x53cf08)(win, force);
     if (*was && !g_playcover_type && tk_strcmp(was, "play_defaultcover") &&

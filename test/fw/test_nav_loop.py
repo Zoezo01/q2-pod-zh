@@ -3689,9 +3689,10 @@ class Skip:
         return self.image.value
 
 
-def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st):
+@pytest.mark.parametrize('kind', [1, 0xf001, 0xff15])  # a folder's, the library's, a playlist's
+def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st, kind):
     queue_of(fw, (b'/a', b'One'))
-    skip = Skip(fw, np_front, st)
+    skip = Skip(fw, np_front, st, stream=kind)
     tick(fw)
     assert skip.image.value == OLD and skip.after(400) == OLD
     fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b'/a'  # the song's own cover is in
@@ -3720,17 +3721,39 @@ def test_a_poll_in_the_skips_own_millisecond_keeps_the_last_cover(fw, np_front, 
 
 
 def test_a_cover_the_player_is_done_without_shows_the_placeholder_at_once(fw, np_front, st):
-    """Its thread is done and the type still 0, as a song whose cover's download failed: nothing more comes."""
-    skip, done = Skip(fw, np_front, st), fw.var('g_playcover_finishflag', C.c_ubyte)
+    """DLNA's, whose thread ends with the type still 0 when the cover's download failed: nothing more comes."""
+    skip, done = Skip(fw, np_front, st, stream=2), fw.var('g_playcover_finishflag', C.c_ubyte)
     done.value = 1
     tick(fw)
     assert skip.image.value == DISC and not st('np_hold').value
     skip.image.value, done.value = OLD, 0
     tick(fw, 1)
-    assert skip.image.value == OLD and st('np_hold').value  # the next skip, still being read
-    done.value = 1
+    assert skip.image.value == DISC and not st('np_hold').value  # the next skip, still being read
+
+
+def test_a_dlna_songs_cover_stays(fw, np_front, st):
+    """Stock's cover thread blanks g_lastcover_url for a cover by URL, so nothing says it's this song's: no wait to end on it."""
+    queue_of(fw, (b'http://nas/one.flac', b'One'))
+    skip = Skip(fw, np_front, st, stream=2)
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value  # as stock, at once
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b''
+    skip.kind.value = 2
+    skip.image.value = b'file:///tmp/externpic.jpg'
     tick(fw, 1)
-    assert skip.image.value == DISC and not st('np_hold').value
+    assert skip.after(1500) == b'file:///tmp/externpic.jpg'
+
+
+def test_a_dlna_song_ends_a_local_songs_wait(fw, np_front, st):
+    queue_of(fw, (b'http://nas/one.flac', b'One'))
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert st('np_hold').value
+    fw.mock('mclGetPlayType', lambda *_: 2)
+    skip.kind.value = 2
+    skip.image.value = b'file:///tmp/externpic.jpg'
+    tick(fw, 1)
+    assert skip.after(1500) == b'file:///tmp/externpic.jpg'
 
 
 def test_a_cover_that_never_comes_ends_on_the_placeholder(fw, np_front, st):
@@ -3743,7 +3766,7 @@ def test_a_cover_that_never_comes_ends_on_the_placeholder(fw, np_front, st):
     assert skip.image.value == DISC
 
 
-@pytest.mark.parametrize('classic, stream', [(1, 0), (0, 0xf1), (0, 0xf2)])
+@pytest.mark.parametrize('classic, stream', [(1, 0), (0, 2), (0, 3), (0, 0xf1), (0, 0xf2)])
 def test_classic_and_streams_show_stock_s_placeholder_at_once(fw, np_front, st, classic, stream):
     skip = Skip(fw, np_front, st, classic, stream)
     tick(fw)
