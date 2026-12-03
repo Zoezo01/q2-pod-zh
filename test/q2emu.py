@@ -4834,6 +4834,27 @@ def held_key(patched,changed=True):
     if changed: c.call(address=syms['input_device_status_abort_all_pressed_keys'],args=(ids,0,0,0),gap=0)
     return out+[key(O['EVT_KEY_DOWN'],250),c.get(record+O['INPUT_KEY_TIME'])-pressed,wait(2000),key(O['EVT_KEY_UP'],0),c.get(record)]
 
+def hold_after_modal(patched):
+    """A Centre hold let go inside its own dispatch, as Shut Down? does, then a Play/Pause hold: the first record's key and
+    emitted words after each, and whether the second hold was dispatched."""
+    class Modal(Machine):
+        ids=0
+        def hook(self,u,address,size,_):
+            if self.handlers.get(address)=='widget_on_keydown' and self.get(u.reg_read(UC_MIPS_REG_A1)+O['EVENT_TYPE'])==O['EVT_KEY_LONG']:
+                event=self.get(u.reg_read(UC_MIPS_REG_A1)+O['EVENT_KEY']); self.longs.append(event)
+                if event==O['KEY_CENTER']:  # the modal loop inside: its window's abort, then Centre's release
+                    self.u.mem_write(self.ids+O['INPUT_KEYS']+0x10,b'\1')
+                    self.word(self.event+O['EVENT_KEY'],event); self.word(self.event+O['EVENT_TYPE'],O['EVT_KEY_UP'])
+                    self.nested(syms['input_device_status_on_input_event'],self.ids,self.wm,self.event)
+            return super().hook(u,address,size,_)
+    c=Modal(patched); c.mock('widget_on_keydown','widget_on_keyup'); c.mock('log_get_log_level',prefix='one:'); c.longs=[]
+    c.handlers[syms['widget_get_window_manager']]='window_manager'; c.handlers.pop(syms['key_event_init'],None)
+    c.ids=c.alloc(0x200); record=c.ids+O['INPUT_KEYS']; out=[]
+    for key in (O['KEY_CENTER'],O['KEY_PLAY']):
+        c.call(key,address=syms['input_device_status_on_input_event'],args=(c.ids,c.wm,c.event,0),event_type=O['EVT_KEY_DOWN'],gap=0)
+        c.advance(1100); out.append((c.get(record),c.get(record+4)))
+    return out,c.longs
+
 def keyups(patched,handler):
     """{key: (lit, dark)} for each key handler doesn't pass untouched both ways: the functions it calls, then stop if it stops the key."""
     c=Machine(patched); c.handlers.clear(); end=handler+4; names={a:n for n,a in syms.items()}

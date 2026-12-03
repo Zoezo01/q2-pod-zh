@@ -11888,6 +11888,11 @@ down,up=['widget_on_keydown'],['widget_on_keyup']
 assert held_key(True)==[down,down,[],0,[],[],0] and held_key(False)==[down,down,down,1250,down,up,0]
 for patched in (True,False): assert held_key(patched,changed=False)==[down,down,down,0,[],up,0],patched
 passed()
+# A hold let go inside its own dispatch, as Centre's is in Shut Down?'s modal loop, leaves its record clear (build.py
+# KEY_EMITTED): stock's own timer and key-down mark the empty record emitted, so the Play/Pause hold after it is never
+# dispatched; patched it is, and is marked by its key.
+assert hold_after_modal(True)==([(0,0),(O['KEY_PLAY'],O['KEY_PLAY'])],[O['KEY_CENTER'],O['KEY_PLAY']])
+assert hold_after_modal(False)==([(0,1),(O['KEY_PLAY'],1)],[O['KEY_CENTER']]); passed()
 # A headset's keys are read once (build.py BT_INPUT): stock V1.36's own reader of BlueZ's AVRCP device, which would post
 # each press as a button beside headset.c's worker, opens nothing and starts no thread; stock's does both.
 for patched in (True,False):
