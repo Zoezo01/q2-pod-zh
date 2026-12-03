@@ -2172,6 +2172,15 @@ def test_a_request_this_app_cant_mean_is_dropped(fw, raw, now):
     assert s.world.of('unlink') == [(b'/tmp/q2-foo.sleep',)]
 
 
+@pytest.mark.parametrize('digits, taken', [(11, 1), (12, 0)])
+def test_a_time_s_leading_zeros_count_among_its_eleven_digits(fw, digits, taken):
+    """Ten minutes on, padded with zeros: eleven digits are still a time, twelve are more than a time may have, though
+    their value is the same."""
+    s = Sleep(fw)
+    s.read(b'until %0*d' % (digits, s.world.now + 600))
+    assert sl(fw).at == (s.boot + 600) * taken and sl(fw).owner == taken
+
+
 @pytest.mark.parametrize('ago, paused', [(59, 1), (60, 0)], ids=['just_past_pauses_at_once', 'stale_is_let_go'])
 def test_a_time_a_minute_back_pauses_only_just_past(fw, ago, paused):
     s = Sleep(fw)
@@ -2187,6 +2196,24 @@ def test_the_same_file_read_again_changes_nothing(fw):
     s.boot += 300
     s.read(b'until %d' % (s.world.now + 600))
     assert sl(fw).at == 5600
+
+
+def test_a_request_whose_bytes_hash_to_zero_is_new_each_time(fw):
+    """A slot keeps its last read as the request's hash ORed with 1, 0 for no file: a request whose bytes, with
+    state_read's leading newline, hash to 0 is taken after a read of no file, and again once its timer has ended."""
+    when = 986582905
+    raw = b'until 0%d\r\n' % when  # ten minutes on, with a leading zero and a CRLF
+    assert fnv1a(b'\n' + raw) == 0
+    s = Sleep(fw, now=when - 600)
+    s.read(None)  # the app running, no timer asked
+    s.read(raw)
+    assert sl(fw).at == s.boot + 600
+    s.boot += 600
+    s.world.now += 600
+    check(fw)
+    assert s.paused() == 1 and sl(fw).owner == 0
+    s.read(raw)  # written again, its time come: it pauses at once
+    assert s.paused() == 2
 
 
 def test_removing_the_file_cancels_it(fw):
