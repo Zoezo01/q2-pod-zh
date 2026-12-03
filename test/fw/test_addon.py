@@ -2939,6 +2939,21 @@ def test_a_touch_and_a_key_on_now_playing_are_each_their_own(fw):
     assert g.touch(0xff, 218, 100) == 1 and g.sent[-1][1].startswith(b't d ')
 
 
+def test_a_touch_while_a_key_pressed_on_now_playing_is_still_down_is_the_game_s(fw):
+    """A key pressed on Now Playing stays stock's to its release, the game in front again or not; a touch meanwhile is
+    no key, wherever its x falls (EVENT_KEY is EVENT_X): back in front, it is the game's."""
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    now_playing_opened(g, current)
+    assert g.key(KEY_DOWN, CENTRE) == 0  # Now Playing's, to its release
+    game_given_back(g, current)
+    n = len(g.sent)
+    assert g.touch(0xff, CENTRE, 100) == 1 and g.touch(0x103, CENTRE, 100) == 1
+    sock = b'/tmp/q2-switch.input.sock'
+    assert g.sent[n:] == [(sock, b't d 100 %d' % (319 - CENTRE)), (sock, b't u 100 %d' % (319 - CENTRE))]
+    assert g.key(KEY_UP, CENTRE) == 0
+
+
 def test_a_key_held_across_two_opens_of_now_playing_stays_eaten(fw):
     g, current = game_with_view(fw)
     assert g.start() == 1 and g.key(KEY_DOWN, CENTRE) == 1
@@ -3142,6 +3157,44 @@ def test_a_gameview_game_s_centre_with_return_held_skips_the_rim_s_drop_only_in_
     ringnav_key(fw, KEY_DOWN, CENTRE)  # with an edge key: chord_gate's window
     centre = (b'/tmp/q2-switch.input.sock', b'k d %d' % CENTRE)
     assert (centre in g.sent[sent:], CENTRE in codes) == ((False, False) if under else (True, False))
+
+
+def test_a_game_without_gameview_keeps_the_rim_s_drop_of_a_centre_pressed_with_return(fw):
+    """Only a gameview game in front skips chord_gate's drop (addon_game_keys): another game in front gets no Centre
+    pressed within the window of Return's edge, nor its release, as no page does."""
+    g = CardGame(fw)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    assert g.start() == 1
+    g.world.ms += 1
+    ringnav_key(fw, KEY_DOWN, RETURN)
+    g.world.ms += 100
+    ringnav_key(fw, KEY_DOWN, CENTRE)  # with an edge key: chord_gate's window
+    ringnav_key(fw, KEY_UP, CENTRE)
+    assert g.sent == [(SNAKE_SOCK, b'k d %d' % RETURN)]
+
+
+def test_an_eaten_centre_pressed_with_return_held_is_eaten_once_and_the_next_press_is_stock_s(fw):
+    """A Centre down at a game's end whose release was lost is eaten once more, to its release, Return held or not:
+    chord_gate lets that press through to be eaten (addon_game_keys), so its release clears the eat and the press after
+    it is stock's."""
+    g = CardGame(fw)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    assert g.start() == 1
+    g.world.ms += 1
+    ringnav_key(fw, KEY_DOWN, CENTRE)  # the game's; its release lost
+    g.exited = True
+    g.poll()
+    codes = []
+    fw.mock('stock_input_trampoline', lambda ctx, e, *_: codes.append(C.c_int.from_address(e + 0x18).value) or 0)
+    g.world.ms += 1000
+    ringnav_key(fw, KEY_DOWN, RETURN)
+    g.world.ms += 100
+    ringnav_key(fw, KEY_DOWN, CENTRE)  # with an edge key: chord_gate's window
+    ringnav_key(fw, KEY_UP, CENTRE)
+    ringnav_key(fw, KEY_UP, RETURN)
+    g.world.ms += 1000
+    ringnav_key(fw, KEY_DOWN, CENTRE)
+    assert codes == [RETURN, RETURN, CENTRE]
 
 
 def test_now_playing_over_a_game_is_no_idle_and_its_back_restarts_the_count(fw):
