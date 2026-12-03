@@ -276,7 +276,7 @@ for light, paper, line in (('0', 0, 0x38383a), ('1', O['LIGHT_PAPER'] * 0x010101
     x, y, w, h = wbox(m, nav); foot = y + 44 + 4 * 48 + 10
     assert n > 4 and (x, w, h) == (40, 294, 44) and wbox(m, lst) == (40, y + 44, 294, 192) and foot <= 308
     assert [wbox(m, i) for i in items] == [(0, 48 * k, 294, 48) for k in range(n)] and m.nodes[d]['highlight'] == ''
-    bare(m); bg(m, d); rows = {b[1]: b for b in m.bands if b[0] == 40 and b[2] == 294}
+    bare(m); bg(m, d); rows = {b[1] + k: b for b in m.bands if b[0] == 40 and b[2] == 294 for k in range(b[3])}
     assert rows[y + 20][4] == rows[foot - 11][4] == color_t(paper) and rows[y + 43][4] == color_t(line), sorted(rows)
     m.paint(d); assert {b[4] for b in m.bands if b[1] == foot and b[2] > 100} == {color_t(line)}; passed()  # the ring, its corners aside
 # ... more rows than show: the wheel walks every one, the last brought into the list.

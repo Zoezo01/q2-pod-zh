@@ -71,7 +71,7 @@ def test_the_quick_page_is_the_paper_under_two_cards(fw, world, light):
     assert ground == (0, 0, *world.at(win)[2:], rgba(fw.fn('flat_page', C.c_uint)()))  # the whole window, one fill
     wide = max(f[2] for f in canvas.fills[1:])
     rows = [f for f in canvas.fills[1:] if f[2] == wide]  # the cards' rows between their corners
-    ys = [f[1] for f in rows]
+    ys = [y for f in rows for y in range(f[1], f[1] + f[3])]  # a card's middle is one fill of many rows
     assert len([b for a, b in zip(ys, ys[1:]) if b - a > 1]) == 1  # two runs of rows: two cards, one under the other
     assert len({(f[0], f[2], f[4]) for f in rows}) == 1 and rows[0][4] != ground[4]  # alike, off the ground
     assert canvas.fill == 0xff123456

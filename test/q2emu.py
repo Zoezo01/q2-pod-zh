@@ -2483,6 +2483,8 @@ from art import corner_cover
 def round_box(bands,x,y,w,h,R):  # a round box's fills at the head of bands: each row opaque between its corners' pixels, those its colour at their coverage; its rows' colours, the rest
     rows,i,cover=[],0,corner_cover(R)
     for r in range(h):
+        if r==R and i<len(bands) and bands[i][3]==h-2*R>1:  # outside Classic the rows between the corners are one fill: as its rows
+            bands=[*bands[:i],*((*bands[i][:1],y+k,bands[i][2],1,*bands[i][4:]) for k in range(R,h-R) if bands[i][1]==y+R),*bands[i+1:]]
         row=r if r<R else h-1-r if r>=h-R else None; n=0; c=[]
         while row is not None and n<R and cover[row*R+n]<255:
             if cover[row*R+n]:

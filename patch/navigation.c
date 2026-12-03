@@ -1548,9 +1548,19 @@ void paint_round_rows(canvas_t *canvas, const rect_t *r, const stops_t *s, int R
     for (int i = 0; s->n >= 2 && i < r->h; ++i)
         round_row(canvas, r, R, i, 0xff000000u | stops_row(s, i, r->h));
 }
-/* paint_round_rows of one colour: the same rows, without a two-stop gradient of it. */
+/* paint_round_rows of one colour: the same rows, without a two-stop gradient of it. Outside Classic
+ * the rows between the corners, all whole, are one rect. */
 void round_fill(canvas_t *canvas, const rect_t *r, unsigned rgb, int R) {
-    for (int i = 0; i < r->h; ++i) round_row(canvas, r, R, i, 0xff000000u | rgb);
+    int mid = classic_pages() || R < 0 ? 0 : r->h - 2 * R;
+    for (int i = 0; i < r->h; ++i) {
+        if (mid > 0 && i == R && r->w > 0) {
+            stock_canvas_set_fill_color(canvas, RGBA(rgb));
+            canvas_fill_rect(canvas, r->x, r->y + i, r->w, mid);
+            i += mid - 1;
+        } else {
+            round_row(canvas, r, R, i, 0xff000000u | rgb);
+        }
+    }
 }
 /* A ring a pixel wide just inside r: what R's corners cover and R - 1's, a pixel in, don't. With
  * either out of the table, hard corners. */
