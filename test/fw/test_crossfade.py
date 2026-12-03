@@ -641,6 +641,25 @@ def test_a_page_with_a_switch_says_what_centre_does_where_the_theme_has_its_own_
     assert page.caption[-1:] == [hint or FINISHED]
 
 
+def test_under_a_theme_s_own_slider_pages_stock_s_minus_and_plus_stay_hidden(fw, st):
+    """slider_open makes stock's slider pages one form as they load, a band holding the slider, the value and the
+    caption (docs/internals.md, Slider pages), and hides stock's minus and plus: the wheel steps instead. The page
+    shows its view alone, not the view's children (AWTK's widget_set_visible sets those too only when its last
+    argument asks), so they stay hidden on Crossfade's page as on the others."""
+    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)
+    w = page.widgets
+    children = {w['view_bootvol']: [w[n] for n in ('slider_bootvol', 'img_dec', 'img_add', 'label_vol')],
+                w['view_navbar']: [page.title, w['img_bootswitch']]}  # stock's layout, as Page's
+
+    def set_visible(widget, on, recursive, *_):
+        for v in [widget, *(children.get(widget, ()) if recursive else ())]:
+            (page.hidden.discard if on else page.hidden.add)(v)
+    fw.mock('widget_set_visible', set_visible)
+    page.hidden |= {w['img_dec'], w['img_add'], w['label_vol']}  # as slider_open leaves them
+    assert page.open() == 0
+    assert w['view_bootvol'] not in page.hidden and {w['img_dec'], w['img_add']} <= page.hidden
+
+
 @pytest.mark.parametrize('mode', [0, 3], ids=['crossfade', 'night shift'])
 def test_a_change_on_a_switched_page_repaints_its_tray(fw, st, mode):
     """The value and the switch are drawn on the page's tray: a change repaints it, once (slider_tray_dirty, today an
@@ -650,6 +669,18 @@ def test_a_change_on_a_switched_page_repaints_its_tray(fw, st, mode):
     repaints = lambda: [a for _, a in fw.calls('widget_invalidate_force') if a[0] == PAGE]
     before = len(repaints())
     assert page.key(NEXT) == 1 and len(repaints()) == before + 1
+
+
+@pytest.mark.parametrize('mode', [1, 2], ids=['wheel sensitivity', 'resume songs'])
+def test_a_change_on_a_page_without_a_switch_repaints_no_tray(fw, st, mode):
+    """The tray is the switch's: slider_tray_dirty repaints it for a hidden switch whose image change repaints nothing
+    (navigation.c), and the page's painter draws the switch there only while it shows (classic_pages.c). Wheel
+    Sensitivity's and Resume Songs' pages have none, so nothing is drawn there and a change repaints no tray."""
+    page = Page(fw, {'THEME': 1, 'XFADE': 1, 'XFADESEC': 5}, own=st)
+    page.open(mode)
+    repaints = lambda: [a for _, a in fw.calls('widget_invalidate_force') if a[0] == PAGE]
+    before = len(repaints())
+    assert page.key(NEXT) == 1 and len(repaints()) == before
 
 
 def test_plus_and_minus_play_each_step_and_the_close_saves_the_last(fw):
@@ -962,6 +993,21 @@ def test_turning_crossfade_off_leaves_gapless_on(fw, gapless):
     page.fire('img_bootswitch', CLICK)
     assert xf(fw).on == 0 and gapless.value == 1 and not fw.calls('mclSetGaplessMode')
     assert 'GAPLESS' not in {k for k, _ in page.config.written}
+
+
+@pytest.mark.parametrize('mode, turned_on', [(0, 1), (1, 0), (2, 0), (3, 0)],
+                         ids=['crossfade', 'wheel sensitivity', 'resume songs', 'night shift'])
+def test_with_gapless_left_off_only_crossfade_s_page_turns_it_on(fw, gapless, mode, turned_on):
+    """Crossfade on and Gapless off, as a save that failed at start leaves them: opening Crossfade's page turns Gapless
+    on, as its row's click would (docs/internals.md, Gapless). The pages that share it set their own value alone:
+    there Gapless stays as it was, unsaved, and its row's switch untouched."""
+    page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 3000})
+    page.rows['img_gapless7'] = GAPLESS_SW
+    assert page.open(mode) == 0
+    page.key(NEXT)
+    page.fire('page', DESTROY)
+    assert gapless.value == turned_on and len(fw.calls('mclSetGaplessMode')) == turned_on
+    assert (GAPLESS_SW in page.images) == turned_on and [k for k, _ in page.config.written].count('GAPLESS') == turned_on
 
 
 VIEW = 0x7700
