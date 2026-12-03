@@ -3,14 +3,25 @@
 extern int album_only(void *, void *, int), coverflow_split(void *), coverflow_split_artist(void *);
 extern int staged_into(void *into, int (*query)(void *), void *arg);
 
+static struct {
+    int empty_kind; /* the empty Library list empty_toast names and closes */
+    widget_t *art_cf_win;
+    void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
+    void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
+    widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
+    char art_cf_hint[64];
+    unsigned art_cf_timer;
+    void *album; /* what an Albums row or Go to album opened (album_open), a one-record deque */
+} lp __attribute__((section(".scratch")));
+
 /* An Albums row (load_album_detaillist) or Go to album opens its name's songs, 0xff10 with
  * classinfo +0xd the name and +0x10d the artist: r is kept, a copy, to keep its album alone. */
 void album_open(void *r) {
-    if (st.album) deque_destroy(st.album);
-    st.album = 0;
+    if (lp.album) deque_destroy(lp.album);
+    lp.album = 0;
     if (!r || I(r, REC_ID) < 0) return;
-    st.album = song_list();
-    _deque_push_back(st.album, r);
+    lp.album = song_list();
+    _deque_push_back(lp.album, r);
 }
 int ringnav_album_detail(int cls, void *r) {
     album_open(cls == CLASS_ALBUMS ? r : 0);
@@ -20,7 +31,7 @@ int ringnav_album_detail(int cls, void *r) {
 /* The opened album, when the classinfo 0xff10 loads is still its name and artist. */
 static void *album_opened(void) {
     const char *info = (const char *)g_local_classinfo_save;
-    void *a = st.album ? deque_at(st.album, 0) : 0;
+    void *a = lp.album ? deque_at(lp.album, 0) : 0;
     const char *name = a ? P(a, REC_ALBUM) : 0, *artist = a ? P(a, REC_ARTIST) : 0;
     int same = name && artist && !info[9] && !strcasecmp(info + 0xd, name);
     return same && !strcmp(info + 0x10d, artist) ? a : 0;
@@ -208,8 +219,8 @@ static void artist_order(void *list, void *mine) {
     deque_destroy(out);
 }
 static int artist_cf_gone(void *win, event_t *event) {
-    if (win == st.art_cf_win) st.art_cf_win = (void *)0;
-    if (win == st.art_cf_veil) st.art_cf_veil = (void *)0;
+    if (win == lp.art_cf_win) lp.art_cf_win = (void *)0;
+    if (win == lp.art_cf_veil) lp.art_cf_veil = (void *)0;
     return 0;
 }
 /* The page Coverflow is about to cover (an artist's, or Playlists from playlists.c) opens unseen
@@ -217,21 +228,21 @@ static int artist_cf_gone(void *win, event_t *event) {
  * once they are up it is shown again under them, its slide back for its own Return. */
 void cf_veil(widget_t *win, int on) {
     if (on) {
-        tk_snprintf(st.art_cf_hint, sizeof st.art_cf_hint, "%s",
+        tk_snprintf(lp.art_cf_hint, sizeof lp.art_cf_hint, "%s",
                     widget_get_prop_str(win, "anim_hint", ""));
         widget_set_prop_str(win, "anim_hint", "");
     } else
-        widget_set_prop_str(win, "anim_hint", st.art_cf_hint);
+        widget_set_prop_str(win, "anim_hint", lp.art_cf_hint);
     widget_set_opacity(win, on ? 0 : 0xff);
 }
 static int artist_cf_open(const void *unused) {
     widget_t *top = window_manager_get_top_window(window_manager());
-    void *all = st.art_cf_list, *guests = st.art_cf_guests;
-    widget_t *veiled = st.art_cf_veil;
-    st.art_cf_timer = 0;
-    st.art_cf_list = st.art_cf_veil = st.art_cf_guests = (void *)0;
+    void *all = lp.art_cf_list, *guests = lp.art_cf_guests;
+    widget_t *veiled = lp.art_cf_veil;
+    lp.art_cf_timer = 0;
+    lp.art_cf_list = lp.art_cf_veil = lp.art_cf_guests = (void *)0;
     if (veiled && top == veiled && coverflow_artist(all, guests))
-        st.art_cf_win = top;
+        lp.art_cf_win = top;
     else
         deque_destroy(all);
     if (guests) deque_destroy(guests);
@@ -285,7 +296,7 @@ static int artist_list(int tab) {
      * from the same read. */
     pod_settings();
     widget_t *top = window_manager_get_top_window(window_manager());
-    int hand = st.artist_cf && !st.art_cf_list && top && top != st.art_cf_win &&
+    int hand = st.artist_cf && !lp.art_cf_list && top && top != lp.art_cf_win &&
                !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page");
     void *guests = 0;
     /* The artist's albums by year (Playback settings' Year order) or A-Z, the grid's rows in
@@ -302,11 +313,11 @@ static int artist_list(int tab) {
         if (j >= 0 && st.art_ids) st.art_ids[i] = album_id(deque_at(all, (unsigned)j));
     }
     if (hand) {
-        st.art_cf_list = mine, st.art_cf_guests = guests, mine = 0;
-        st.art_cf_veil = top;
+        lp.art_cf_list = mine, lp.art_cf_guests = guests, mine = 0;
+        lp.art_cf_veil = top;
         cf_veil(top, 1);
         widget_on(top, EVT_DESTROY, artist_cf_gone, top);
-        rearm(&st.art_cf_timer, artist_cf_open, 0);
+        rearm(&lp.art_cf_timer, artist_cf_open, 0);
     }
     if (mine) deque_destroy(mine);
     deque_destroy(all);
@@ -364,7 +375,7 @@ static int empty_toast(const void *unused) {
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     const char *name = top ? widget_get_prop_str(top, "name", "") : "";
     int mine = (!tk_strcmp(name, "album_page") || !tk_strcmp(name, "localclass_page")) &&
-               I(g_class_type, 0) == CLASS_ALBUMS + st.empty_kind;
+               I(g_class_type, 0) == CLASS_ALBUMS + lp.empty_kind;
     if (mine && widget_get_prop_int(top, "stage", 0) != WINDOW_STAGE_OPENED) {
         timer_add(empty_toast, (void *)0, EMPTY_POLL_MS);
         return 0;
@@ -375,7 +386,7 @@ static int empty_toast(const void *unused) {
      * the library's size.
      * ponytail: a failed read (-1) counts as no songs, so a database busy under a scan says Update
      * Library first; era_sql returning sqlite's code would tell busy from no table. */
-    toast(library_count("select 1 from songtable limit 1") > 0 ? tr(none[st.empty_kind])
+    toast(library_count("select 1 from songtable limit 1") > 0 ? tr(none[lp.empty_kind])
                                                                : tr("Update Library first"));
     return 0;
 }
@@ -536,7 +547,7 @@ int ringnav_localclass(int cls) {
     if (cls == CLASS_ALBUMS) album_sort(list, n);
     if (cls == CLASS_ALBUMS) albums_made(n > 0 && failed == library_failed, gen);
     if (n <= 0) { /* say so, not a black page; once the page that loads it is up */
-        st.empty_kind = cls - CLASS_ALBUMS;
+        lp.empty_kind = cls - CLASS_ALBUMS;
         timer_add(empty_toast, (void *)0, 0);
     }
     return n;

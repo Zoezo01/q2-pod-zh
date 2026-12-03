@@ -28,13 +28,10 @@ typedef struct {
 typedef struct {
     unsigned last_center; /* release time of the pending selection press */
     unsigned center_timer, center_token, center_scope, center_hash, center_hash2;
-    unsigned edit_press, edit_at; /* a slider or time editor's pending Centre (edit_key) */
     int center_id, center_ctx, center_rows;
     unsigned cf_letter, cf_letter_at, cf_letter_timer;
     int cf_letter_held; /* the thumb's letters: shown until it lifts */
     widget_t *cf_letter_surface;
-    unsigned last_home;
-    int home_dir;
     widget_t *home_surface;   /* non-null also marks a step accepted at time zero */
     widget_t *center_top;     /* top window of that press */
     widget_t *center_surface; /* navigation surface of that press */
@@ -101,13 +98,11 @@ typedef struct {
 #define SVC_MAX (SVC_FIXED + APPS_MAX)
 #define SVC_HIDE 260 /* STREAMHIDE, "key,key" */
 #define SVC_PROP "ringnav_svc"
-    widget_t *sc_check[SVC_MAX]; /* the Configuration page's switch labels, by service */
-    int svc_n;                   /* the card apps Streaming listed at its last build */
+    int svc_n; /* the card apps Streaming listed at its last build */
     /* Ratings (ratings.c keeps the rest): Now Playing's window and the window the picker is up on
      * (0 when down); the page a Ratings list or Long Songs opened, with its tracks (page_tracks).
      */
     widget_t *rate_win, *rate_on;
-    int empty_kind; /* the empty Library list empty_toast names and closes */
     widget_t *rt_page;
     void *rt_list;
     int dark; /* 1: the backlight was off at the last UI loop pass; 2: a centre press woke it */
@@ -123,14 +118,7 @@ typedef struct {
         charge_held, artist_cf, year_old, resume, lock_clock, artist_az, hold_home, standby_limit,
         eq_output, smart_wifi, big_library, playlist_cf, scan_durations, cf_position, hide_stream,
         hide_folder, remind_daily, album_skip,
-        crossfeed; /* crossfeed: Playback's level, 0 Off .. 3 High */
-    widget_t *pod_label[POD_COUNT];
-    widget_t *art_cf_win;
-    void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
-    void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
-    widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
-    char art_cf_hint[64];
-    unsigned art_cf_timer;
+        crossfeed;    /* crossfeed: Playback's level, 0 Off .. 3 High */
     unsigned wake_at; /* Wake: Double press, the screen-off centre press a second one must follow */
     unsigned woke_at; /* the centre press that woke the screen, then its first lit loop pass */
     unsigned return_at;          /* chord_gate: Return's press while held, else 0 */
@@ -188,9 +176,6 @@ typedef struct {
     widget_t *bc[3];
     int bc_step;
     unsigned bc_timer, bc_track, bc_repaint;
-    unsigned bc_key, bc_box, bc_shape,
-        bc_url; /* the track, cover and image bc_fit sized for, the box
-                 * it left, the image's w << 16 | h and its track */
     /* Classic (classic_pages): the rating panel, the slider page and its slider; the volume in the
      * time row's place. */
     widget_t *rate_box, *slider_win, *slider_w, *slider_sw;
@@ -205,8 +190,6 @@ typedef struct {
     const char *number_face; /* the slider page's value's, as slider_number last set it */
     unsigned char slider_kind;
     unsigned np_hash; /* of the album text, position and queue length shown, 0 to refresh */
-    unsigned np_art;  /* the track and player cover img_cover last took (np_art_poll) */
-    unsigned np_hold; /* since when the last song's cover stands in (np_update), 0 not */
     unsigned np_seen; /* the track and tags the page's update last drew (np_update_poll), 0 forces
                          the next one */
     unsigned char np_stale; /* a dark tick skipped the update (ringnav_np_tick) */
@@ -220,10 +203,6 @@ typedef struct {
     /* Classic's Spotify or Internet Radio Now Playing (stream_ipod): its slanted art's widget, and
      * the radio's bar, always full */
     widget_t *stream_art, *stream_bar;
-    /* The info page's Genre line: its label, np_info's copy (genre_fill), and px scrolled. */
-    widget_t *genre_label;
-    int genre_off;
-    unsigned genre_timer;
     /* The selected row's marquee (marq_moved); Time in Title off (bar_title). */
     widget_t *marq_row, *marq_label;
     unsigned marq_timer;
@@ -233,8 +212,6 @@ typedef struct {
      * scrub_to is the target second, scrub_moved set once the wheel changed it. */
     unsigned np_press, np_press_at, scrub_timer, scrub_track, settle_timer;
     int scrub, scrub_to, scrub_moved, settle_played;
-    int held_sec; /* a paused seek to scrub_to on scrub_track: the player's second then, +1; 0 none
-                   */
     /* The lyrics (np_lyrics.c keeps the rest), of the song lyric_song, their rows built for
      * lyric_rows_song: lyric_held once the wheel or a drag moved them; lyric_glide while the glide
      * moves them. */
@@ -251,12 +228,11 @@ typedef struct {
         scrub_single,                        /* Single Press Scrub (np_key) */
         theme_booted,                        /* theme_boot ran (ringnav_ui_load) */
         raw_ink,                             /* a final colour's draw: ui_ink leaves it alone */
-        geom;            /* the geometry set theme_boot wrote; 0, SET0, until then */
-    int own[THEME_KEYS]; /* the themes' own keys' values (theme_keys[], tools/theme.py), read after
-                            the thirteen */
-    int card_page;       /* a card theme's page (card_theme_load): 0 none, 1 dark, 2 light */
-    int card_rules;      /* the pages a card theme's rules reach (card_rules_used): 1 << CARD_* */
-    unsigned keep_lit_at;
+        geom;             /* the geometry set theme_boot wrote; 0, SET0, until then */
+    int own[THEME_KEYS];  /* the themes' own keys' values (theme_keys[], tools/theme.py), read after
+                             the thirteen */
+    int card_page;        /* a card theme's page (card_theme_load): 0 none, 1 dark, 2 light */
+    int card_rules;       /* the pages a card theme's rules reach (card_rules_used): 1 << CARD_* */
     widget_t *sel_accent; /* the row on a coloured selection, for Light Mode's ink */
     int style_depth;      /* nested style hooks (a mutable style's fallback) map nothing */
     widget_t *setting_label[12 + THEME_KEYS]; /* SETTING_OWN + THEME_KEYS */
@@ -279,11 +255,9 @@ typedef struct {
     /* Go to Folder: once set, folder_page opens at go_folder at g_folder_layer go_layer. */
     int go_layer;
     char go_folder[1024]; /* g_folder_path's size */
-    widget_t *root_label; /* Playback settings' Folder Root row */
-    void *album;     /* what an Albums row or Go to album opened (album_open), a one-record deque */
-    char **art_keys; /* an artist's albums tab's art keys by row, 0 for a name's own
-                        (ringnav_artist_list) */
-    unsigned *art_ids; /* and its rows' album_id, 0 for an album not found */
+    char **art_keys;      /* an artist's albums tab's art keys by row, 0 for a name's own
+                             (ringnav_artist_list) */
+    unsigned *art_ids;    /* and its rows' album_id, 0 for an album not found */
     unsigned art_n;
 } scratch_t;
 

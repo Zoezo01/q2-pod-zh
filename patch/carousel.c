@@ -5,6 +5,11 @@ extern int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter),
 extern float coverflow_follow(float k);
 extern int coverflow_follow_aim(int d, int tau, int elapsed);
 
+static struct {
+    unsigned last_home;
+    int home_dir;
+} ca __attribute__((section(".scratch")));
+
 #define HOME_FAST_WINDOW_MS 200
 
 static int home_done(void *w, event_t *event) {
@@ -61,7 +66,7 @@ void home_step(widget_t *w, int dir, unsigned now, int jump) {
     int n = (int)widget_count_children(w);
     int stride = slide_menu_item_width(w) + I(w, SLIDE_SPACER);
     int fast =
-        st.home_surface == w && st.home_dir == dir && now - st.last_home <= HOME_FAST_WINDOW_MS;
+        st.home_surface == w && ca.home_dir == dir && now - ca.last_home <= HOME_FAST_WINDOW_MS;
     void *a = P(w, SLIDE_ANIMATOR);
     int live = I(w, SLIDE_OFFSET);
     int goal = a ? I(a, ANIM_X_TO) : 0;
@@ -91,6 +96,6 @@ void home_step(widget_t *w, int dir, unsigned now, int jump) {
         return;
     }
     st.home_surface = w;
-    st.last_home = now;
-    st.home_dir = dir;
+    ca.last_home = now;
+    ca.home_dir = dir;
 }

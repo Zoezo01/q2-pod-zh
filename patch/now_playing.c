@@ -3,6 +3,21 @@
 extern unsigned char now_cover(void *r, const char **file);
 extern unsigned now_cover_written(const char *file);
 
+static struct {
+    unsigned bc_key, bc_box, bc_shape,
+        bc_url;       /* the track, cover and image bc_fit sized for, the box
+                       * it left, the image's w << 16 | h and its track */
+    unsigned np_art;  /* the track and player cover img_cover last took (np_art_poll) */
+    unsigned np_hold; /* since when the last song's cover stands in (np_update), 0 not */
+    /* The info page's Genre line: its label, np_info's copy (genre_fill), and px scrolled. */
+    widget_t *genre_label;
+    int genre_off;
+    unsigned genre_timer;
+    int held_sec; /* a paused seek to scrub_to on scrub_track: the player's second then, +1; 0 none
+                   */
+    unsigned keep_lit_at;
+} ng __attribute__((section(".scratch")));
+
 /***************************************************************************************************
  * Now Playing: scrub and Smart Awake
  **************************************************************************************************/
@@ -34,7 +49,7 @@ void scrub_end(void) {
     st.scrub = 0;
     stop_timer(&st.scrub_timer);
     int seek = st.scrub_moved && np_track() == st.scrub_track;
-    if (seek) st.held_sec = seek_position(st.scrub_to);
+    if (seek) ng.held_sec = seek_position(st.scrub_to);
     st.scrub_moved = 0;
     if (!st.np_win) return;
     np_fill(0);
@@ -56,8 +71,8 @@ static int scrub_expire(const void *info) {
  * paused, it times out as usual. */
 void keep_lit_poll(void) {
     unsigned now = (unsigned)time_now_ms();
-    if (!st.np_slide || now - st.keep_lit_at < 1000) return;
-    st.keep_lit_at = now;
+    if (!st.np_slide || now - ng.keep_lit_at < 1000) return;
+    ng.keep_lit_at = now;
     accent(); /* reads the settings */
     widget_t *top = window_manager_get_top_window(window_manager());
     if (st.keep_lit && g_backlight_status && mclGetPlayStatus() == 2 &&
@@ -193,8 +208,8 @@ static int np_gone(void *win, event_t *event) {
         stop_timer(&st.np_marquee);
         stop_timer(&st.np_remain_timer);
         stop_timer(&st.np_fit_timer);
-        stop_timer(&st.genre_timer);
-        st.genre_label = (void *)0;
+        stop_timer(&ng.genre_timer);
+        ng.genre_label = (void *)0;
         np_cancel();
         coverflow_slant_close();
         lyrics_gone(); /* the next page's rows may take its rows' place */
@@ -233,11 +248,11 @@ unsigned np_art_key(void) {
 /* The art np_art_load last loaded is this song's (coverflow_land.c's landing hands over to it). */
 int np_art_ready(void) {
     const char *file;
-    return st.np_art && st.np_art == np_art(&file);
+    return ng.np_art && ng.np_art == np_art(&file);
 }
 /* img_cover takes the player's file of np_art's key, if it has one. */
 static void np_art_load(unsigned key, const char *file) {
-    st.np_art = key;
+    ng.np_art = key;
     if (!file || !st.np_cover) return;
     image_manager_unload_bitmap_by_name(image_manager(), file);
     image_base_set_image(st.np_cover, file);
@@ -257,7 +272,7 @@ static int np_update(widget_t *win, int force) {
     char was[64] = "";
     unsigned type = (unsigned)mclGetPlayType();
     if (type != 1 && (type & 0xf000) != 0xf000)
-        st.np_hold = 0;
+        ng.np_hold = 0;
     else if (!classic_pages() && st.np_cover)
         tk_snprintf(was, sizeof was, "%s", widget_get_prop_str(st.np_cover, "image", ""));
     int ret = ((int (*)(widget_t *, int))0x53cf08)(win, force);
@@ -265,7 +280,7 @@ static int np_update(widget_t *win, int force) {
         !tk_strcmp(widget_get_prop_str(st.np_cover, "image", ""), "play_defaultcover")) {
         image_base_set_image(st.np_cover, was);
         unsigned t = time_now_ms();
-        if (!st.np_hold) st.np_hold = t | !t;
+        if (!ng.np_hold) ng.np_hold = t | !t;
     }
     return ret;
 }
@@ -273,11 +288,11 @@ void np_art_poll(void) {
     const char *file;
     if (!st.np_cover || !g_backlight_status) return;
     unsigned key = np_art(&file);
-    if (st.np_hold && (key || (unsigned)time_now_ms() - st.np_hold > NP_HOLD_MS)) {
-        st.np_hold = 0;
+    if (ng.np_hold && (key || (unsigned)time_now_ms() - ng.np_hold > NP_HOLD_MS)) {
+        ng.np_hold = 0;
         if (!key) image_base_set_image(st.np_cover, "play_defaultcover");
     }
-    if (key != st.np_art) np_art_load(key, file);
+    if (key != ng.np_art) np_art_load(key, file);
 }
 
 /* Stock's update (0x53cf08, from the page's 250 ms timer) writes the title, artist, heart and
@@ -403,8 +418,8 @@ int ringnav_playing(widget_t *win, void *ctx) {
     card_rules_apply(win, CARD_PLAYING); /* before rate_bind: a moved heart takes its badge */
     rate_bind(win);
     /* np_gone leaves a replaced page's state alone: its Genre line is that page's. */
-    stop_timer(&st.genre_timer);
-    st.genre_label = (void *)0;
+    stop_timer(&ng.genre_timer);
+    ng.genre_label = (void *)0;
     st.np_win = win;
     st.np_pos = widget_lookup(win, "label_ipod_pos", 1);
     st.np_album = widget_lookup(win, "label_ipod_album", 1);
@@ -422,7 +437,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     static const unsigned touch[] = { EVT_POINTER_DOWN, EVT_POINTER_UP_BEFORE, EVT_POINTER_ABORT };
     for (unsigned i = 0; lyric && i < sizeof touch / sizeof *touch; ++i)
         widget_on(lyric, touch[i], np_lyric_touch, (void *)0);
-    st.np_hash = st.np_hold = 0;
+    st.np_hash = ng.np_hold = 0;
     st.np_seen = np_shown(); /* stock's init drew it */
     const char *file;
     unsigned art = np_art(&file);
@@ -441,7 +456,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     }
     /* A paused seek still waiting for Play, the player's second unmoved: the bar shows its target
      * again, held as scrub_end holds it (settle_poll). Resumed or another track drops it. */
-    if (st.held_sec && st.held_sec == sec + 1 && np_track() == st.scrub_track &&
+    if (ng.held_sec && ng.held_sec == sec + 1 && np_track() == st.scrub_track &&
         mclGetPlayStatus() == 3 && st.np_slider) {
         playing_timer_clear(win);
         widget_set_prop_int(st.np_slider, "value", st.scrub_to);
@@ -449,7 +464,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
         st.settle_played = 0;
         rearm(&st.settle_timer, settle_poll, SETTLE_MS);
     } else
-        st.held_sec = 0;
+        ng.held_sec = 0;
     /* The page opens fitted when the length is known; a track just picked reports 0 until stock's
      * status poll (mclSyncPlayerStatus) has it, so it opens on the build's widest bar and np_sync
      * narrows it for a long track.
@@ -513,7 +528,7 @@ void bc_fit(widget_t *win) {
     unsigned type = now_cover(queue_now(&at, &n), &cover);
     unsigned box = img ? (unsigned)(I(img, W_W) << 16 | I(img, W_H)) : 0;
     unsigned key = fnv(np_track() ^ type, (const unsigned char *)name) ^ now_cover_written(cover);
-    if (!img || !shade || !title || (key == st.bc_key && box == st.bc_box)) return;
+    if (!img || !shade || !title || (key == ng.bc_key && box == ng.bc_box)) return;
     int player = tk_str_end_with(name, "/tmp/coverpic.jpg") ||
                  tk_str_end_with(name, "/tmp/externpic.jpg") ||
                  tk_str_end_with(name, "/tmp/album_tidal.jpg");
@@ -521,23 +536,23 @@ void bc_fit(widget_t *win) {
                       : type == 2 || type == 4 ? "/tmp/externpic.jpg"
                                                : "";
     unsigned bitmap[64], url = fnv(0, (const unsigned char *)g_lastcover_url);
-    if (key != st.bc_key && player && !(*own && tk_str_end_with(name, own))) {
-        if (url != st.bc_url) st.bc_shape = 1 << 16 | 1;
-    } else if (key != st.bc_key) {
-        st.bc_shape = 1 << 16 | 1,
-        st.bc_url = url; /* the square when it won't load or is past 4:1 */
+    if (key != ng.bc_key && player && !(*own && tk_str_end_with(name, own))) {
+        if (url != ng.bc_url) ng.bc_shape = 1 << 16 | 1;
+    } else if (key != ng.bc_key) {
+        ng.bc_shape = 1 << 16 | 1,
+        ng.bc_url = url; /* the square when it won't load or is past 4:1 */
         if (tk_strcmp(name, "default_bigcover")) {
             image_manager_unload_bitmap_by_name(image_manager(), name);
             if (!widget_load_image(img, name, bitmap)) {
                 if (bitmap[0] && bitmap[1] && bitmap[0] < 1 << 16 && bitmap[1] < 1 << 16 &&
                     bitmap[0] <= 4 * bitmap[1] && bitmap[1] <= 4 * bitmap[0])
-                    st.bc_shape = bitmap[0] << 16 | bitmap[1];
+                    ng.bc_shape = bitmap[0] << 16 | bitmap[1];
                 widget_unload_image(img, bitmap);
             }
         }
     }
-    st.bc_key = key, st.bc_box = box;
-    unsigned w = st.bc_shape >> 16, h = st.bc_shape & 0xffff;
+    ng.bc_key = key, ng.bc_box = box;
+    unsigned w = ng.bc_shape >> 16, h = ng.bc_shape & 0xffff;
     for (int s = 374; s > 2; s -= 2) {
         int bw = w >= h ? s : (int)(s * w / h), bh = w >= h ? (int)(s * h / w) : s;
         int x = (375 - bw) / 2, y = (320 - bh) / 2, dx = GLASS_R + GLASS_SLACK - x,
@@ -549,7 +564,7 @@ void bc_fit(widget_t *win) {
                            bw - 2 * BC_TITLE_PAD, I(title, W_H));
         widget_move_resize(shade, x, foot, bw, sh);
         widget_move_resize(img, x, y, bw, bh);
-        st.bc_box = (unsigned)(bw << 16 | bh);
+        ng.bc_box = (unsigned)(bw << 16 | bh);
         rearm(&st.bc_repaint, bc_repaint, 0); /* AWTK drops what a paint invalidates */
         return;
     }
@@ -566,7 +581,7 @@ int ringnav_bigcover(widget_t *win, void *ctx) {
     st.bc[0] = widget_lookup(win, "scrlabel_title", 1);
     st.bc[1] = widget_lookup(win, "view_shade", 1);
     st.bc[2] = win;
-    st.bc_key = 0, st.bc_shape = 1 << 16 | 1;
+    ng.bc_key = 0, ng.bc_shape = 1 << 16 | 1;
     bc_show();
     widget_on(win, EVT_DESTROY, bc_gone, win);
     return result;
@@ -583,21 +598,21 @@ int ringnav_bigcover(widget_t *win, void *ctx) {
  * loop's fast pace while it moves. */
 #define GENRE_SCROLL "ringnav_genre_scroll"
 static int genre_over(void) {
-    widget_t *s = st.genre_label;
+    widget_t *s = ng.genre_label;
     if (!s || !g_backlight_status || window_manager_get_top_window(window_manager()) != st.np_win ||
         widget_get_prop_int(st.np_slide, "value", 0) != 2) /* view_info */
         return 0;
     return I(s, HSCROLL_TEXT_W) + 4 - I(s, W_W); /* stock's two 2 px margins, as marq_moved */
 }
 static int genre_step(const void *info) {
-    st.genre_timer = 0;
+    ng.genre_timer = 0;
     int over = genre_over();
     if (over <= 0) return 0;
-    int end = st.genre_off >= over;
-    st.genre_off = end ? 0 : st.genre_off + MARQUEE_PX > over ? over : st.genre_off + MARQUEE_PX;
-    hscroll_label_set_xoffset(st.genre_label, st.genre_off);
-    st.genre_timer = timer_add(genre_step, (void *)0,
-                               end || st.genre_off >= over ? MARQUEE_HOLD_MS : MARQUEE_MS);
+    int end = ng.genre_off >= over;
+    ng.genre_off = end ? 0 : ng.genre_off + MARQUEE_PX > over ? over : ng.genre_off + MARQUEE_PX;
+    hscroll_label_set_xoffset(ng.genre_label, ng.genre_off);
+    ng.genre_timer = timer_add(genre_step, (void *)0,
+                               end || ng.genre_off >= over ? MARQUEE_HOLD_MS : MARQUEE_MS);
     return 0;
 }
 static void genre_fill(widget_t *win, widget_t *label, const char *text) {
@@ -615,14 +630,14 @@ static void genre_fill(widget_t *win, widget_t *label, const char *text) {
     int same = !widget_get_text_utf8(s, old, sizeof old) && !strcmp(old, text);
     if (!same) {
         widget_set_text_utf8(s, text);
-        st.genre_off = 0;
+        ng.genre_off = 0;
         hscroll_label_set_xoffset(s, 0);
     }
     if (win != st.np_win) return;
-    st.genre_label = s;
-    if (!same) stop_timer(&st.genre_timer); /* the new text holds at its start */
-    if (!st.genre_timer && genre_over() > 0)
-        st.genre_timer = timer_add(genre_step, (void *)0, MARQUEE_HOLD_MS);
+    ng.genre_label = s;
+    if (!same) stop_timer(&ng.genre_timer); /* the new text holds at its start */
+    if (!ng.genre_timer && genre_over() > 0)
+        ng.genre_timer = timer_add(genre_step, (void *)0, MARQUEE_HOLD_MS);
 }
 
 /* Now Playing's info page: stock (0x53bc78, from its one call, NP_INFO_CALL in tools/build.py)

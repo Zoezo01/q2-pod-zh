@@ -7,6 +7,12 @@ extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(w
 extern int mono_click(void *ctx, event_t *event), swap_click(void *ctx, event_t *event);
 extern int ringnav_reboot(void);
 
+static struct {
+    widget_t *sc_check[SVC_MAX]; /* the Configuration page's switch labels, by service */
+    widget_t *pod_label[POD_COUNT];
+    widget_t *root_label; /* Playback settings' Folder Root row */
+} sg __attribute__((section(".scratch")));
+
 /***************************************************************************************************
  * Settings rows and key lock
  **************************************************************************************************/
@@ -435,7 +441,7 @@ static void pod_text(int i) {
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
-        widget_set_text_utf8(st.pod_label[i], coverflow_sort_name());
+        widget_set_text_utf8(sg.pod_label[i], coverflow_sort_name());
         return;
     }
     int v = i == POD_ARTISTS       ? I(artist_type, 0) == 1
@@ -453,14 +459,14 @@ static void pod_text(int i) {
         tk_snprintf(room, sizeof room, text, i == POD_CHARGE ? CHARGE_STOP : standby_hours[v]),
             text = room;
     if (toggle)
-        list_toggle(st.pod_label[i], text, v);
+        list_toggle(sg.pod_label[i], text, v);
     else
-        widget_set_text_utf8(st.pod_label[i], text);
+        widget_set_text_utf8(sg.pod_label[i], text);
     /* Stock's rows, so stock's translations */
-    if (i == POD_KEYTONE) widget_set_tr_text(st.pod_label[i], "system_keytone");
-    if (i == POD_CARMODE) widget_set_tr_text(st.pod_label[i], "system_carmode");
-    if (i == POD_COVERMODE) widget_set_tr_text(st.pod_label[i], "playset_covermode");
-    if (i == POD_FOLDERCOVER) widget_set_tr_text(st.pod_label[i], "playset_foldercover");
+    if (i == POD_KEYTONE) widget_set_tr_text(sg.pod_label[i], "system_keytone");
+    if (i == POD_CARMODE) widget_set_tr_text(sg.pod_label[i], "system_carmode");
+    if (i == POD_COVERMODE) widget_set_tr_text(sg.pod_label[i], "playset_covermode");
+    if (i == POD_FOLDERCOVER) widget_set_tr_text(sg.pod_label[i], "playset_foldercover");
 }
 /* Centre or tap toggles and saves. Charge limit takes effect on the next UI loop pass
  * (power_poll), Smart Wi-Fi within SMART_POLL_MS; Artists on the next load of an artist list, as
@@ -509,7 +515,7 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_SAMPLERATE && bar_rate_stale()) bar_repaint(0); /* the tick's read, now */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
-        if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(st.pod_label[i]));
+        if (i == POD_LOCKLAYOUT) lockscreen_layout_turned(window_of(sg.pod_label[i]));
         st.charge_at = 0;
         /* Control Device Volume: off, stock's gain back at once; on, bt_volume_poll's next pass
          * sends the Q2's level to the device. */
@@ -525,7 +531,7 @@ void pod_rows(widget_t *win, const char *view_name, int first, int n, const char
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;
     pod_settings();
     for (int i = 0; view && i < n; ++i) {
-        st.pod_label[first + i] = list_row(view, icons[i], pod_click, (void *)(long)(first + i));
+        sg.pod_label[first + i] = list_row(view, icons[i], pod_click, (void *)(long)(first + i));
         pod_text(first + i);
     }
 }
@@ -666,7 +672,7 @@ int root_dir(char *path) {
 static void root_text(const char *name) {
     char t[320];
     if (name[0]) tk_snprintf(t, sizeof t, tr("Folder Root: %s"), name);
-    widget_set_text_utf8(st.root_label, name[0] ? t : tr("Folder Root: Card"));
+    widget_set_text_utf8(sg.root_label, name[0] ? t : tr("Folder Root: Card"));
 }
 /* Centre or tap: the next root, saved; Folder opens there from its next visit. */
 static int root_click(void *ctx, event_t *event) {
@@ -714,7 +720,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_ARTIST_AZ, 1, icons);
         char name[256];
         root_read(name);
-        st.root_label = list_row(view, "playset_folderjump", root_click, 0);
+        sg.root_label = list_row(view, "playset_folderjump", root_click, 0);
         root_text(name);
         pod_rows(win, "scroll_view_playset", POD_FOLDERCOVER, 1, cover_icons + 1);
         pod_rows(win, "scroll_view_playset", POD_ALBUM_GRID, 1, icons);     /* under Artists */
@@ -1222,7 +1228,7 @@ static int svc_toggle(int i) {
         return 0;
     }
     toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "STREAMHIDE", hide);
-    list_toggle(st.sc_check[i], svc(i, 1), !hidden);
+    list_toggle(sg.sc_check[i], svc(i, 1), !hidden);
     /* The page's rows, and a set with home_lib's list on Home's window, by window: Home's comes
      * first and may be the empty one. */
     widget_t *wm = window_manager();
@@ -1285,8 +1291,8 @@ int stream_config(void *ctx, event_t *event) {
     char hide[SVC_HIDE];
     svc_hidden(hide);
     for (int i = 0; i < n; ++i) {
-        st.sc_check[i] = widget_get_child(page_row_detail(view, 5 + i, "", 0, sc_click), 0);
-        list_toggle(st.sc_check[i], svc(i, 1), !svc_find(hide, i));
+        sg.sc_check[i] = widget_get_child(page_row_detail(view, 5 + i, "", 0, sc_click), 0);
+        list_toggle(sg.sc_check[i], svc(i, 1), !svc_find(hide, i));
     }
     return 0;
 }
