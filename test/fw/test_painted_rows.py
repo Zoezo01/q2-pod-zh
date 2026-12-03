@@ -178,6 +178,22 @@ def test_two_lists_on_one_screen_each_paint_their_own_rows(fw):
     assert marks(frame(fw, view, second, view)) == middles(view, rows) + middles(second, more) + middles(view, rows)
 
 
+def test_a_list_painted_between_another_s_hooks_paints_its_own_rows(fw):
+    """Its border hook alone, while the outer list's rows are kept: they are the outer's, not any list's."""
+    ui, view, rows = drill(fw)
+    other, more = library(fw, ui, 2, pitch=60, name='playlist_page')
+    ui.top = view.parent
+    frame(fw, view)
+    begin(fw, view, Canvas(fw))
+    assert fw.var('navigation__painted_rows', C.c_void_p).value == view.addr
+    canvas = Canvas(fw)
+    canvas.art['list_into'] = (12, 16)
+    end(fw, other, canvas)
+    assert marks(canvas) == middles(other, more)
+    end(fw, view, canvas)
+    assert marks(canvas) == middles(other, more) + middles(view, rows)
+
+
 def test_a_theme_changed_between_two_paints_is_painted_as_it_is(fw, walks):
     _, view, rows = drill(fw)
     for which in (MINIMAL, MODERN, CLASSIC, MINIMAL):
