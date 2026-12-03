@@ -2920,6 +2920,23 @@ def test_after_an_eaten_release_the_chord_still_ends_the_game(fw):
     assert g.kills() == [(4242, 15)]
 
 
+def test_play_pressed_while_the_chord_that_ended_the_game_is_held_times_no_second_chord(fw):
+    """The chord is timed from the press that completes the pair: once it has told the game to end, Play pressed with
+    both still down is only the game's key, so Return let go (eaten) and pressed again is the game's."""
+    g, _ = game_with_view(fw)
+    assert g.start() == 1
+    g.world.ms = 1001  # odd, as held() starts it
+    g.key(KEY_DOWN, RETURN)
+    g.key(KEY_DOWN, CENTRE)
+    g.poll(1200)
+    assert g.kills() == [(4242, 15)]
+    assert g.key(KEY_DOWN, O['KEY_PLAY']) == 1 and g.key(KEY_UP, O['KEY_PLAY']) == 1
+    assert g.key(KEY_UP, RETURN) == 1  # eaten, to its release
+    g.poll(1200)
+    n = len(g.sent)
+    assert g.key(KEY_DOWN, RETURN) == 1 and g.sent[n:] == [(b'/tmp/q2-switch.input.sock', b'k d %d' % RETURN)]
+
+
 def test_a_touch_and_a_key_on_now_playing_are_each_their_own(fw):
     """A touch carries its x where a key's code sits: one on Now Playing (stock's) is no Centre press of stock's, so a
     Centre press once the game is back in front is the game's; and a key pressed on Now Playing is no touch, so a touch
@@ -3985,6 +4002,18 @@ def test_a_game_told_to_end_twice_is_termed_once_and_killed_its_grace_after_the_
     assert g.kills() == [(4242, 15)] and g.world.ms == term + GAME_KILL_MS - 1
     g.poll(1)
     assert g.kills() == [(4242, 15), (4242, 9)]
+
+
+def test_a_game_that_outlives_its_kill_is_killed_again_its_grace_on(fw):
+    """KILLed as often as it takes: a game still there GAME_KILL_MS after its KILL gets another, and none before."""
+    g = CardGame(fw)
+    held(g)
+    g.poll(GAME_KILL_MS + 1)  # a pass a ms after the grace
+    assert g.kills() == [(4242, 15), (4242, 9)]
+    g.poll(16)
+    assert g.kills() == [(4242, 15), (4242, 9)]
+    g.poll(GAME_KILL_MS)
+    assert g.kills() == [(4242, 15), (4242, 9), (4242, 9)]
 
 
 def test_a_game_started_after_one_told_to_end_is_not_killed_for_it(fw):
