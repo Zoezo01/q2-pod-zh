@@ -4418,9 +4418,32 @@ static void np_art_load(unsigned key, const char *file) {
     coverflow_slant_close(); /* the same file, another cover: Classic's art drawn again */
     widget_invalidate_force(st.np_cover, (void *)0);
 }
+/* Stock's update, run through here. Stock asks for a new song's cover and waits up to 250 ms for it
+ * (player_get_id3info, 0x51f3a4); a slower one (a big or PNG picture) met the update with no cover
+ * yet (g_playcover_type 0), which showed the placeholder until it came. Outside Classic the last
+ * cover stays until then, for at most NP_HOLD_MS. Not on a stream, whose cover may never come.
+ * ponytail: the last song's cover is under the new title meanwhile; nothing tells a cover that is
+ * still being read from one that never comes, so past NP_HOLD_MS the placeholder shows. */
+#define NP_HOLD_MS 1000
+static int np_update(widget_t *win, int force) {
+    char was[64] = "";
+    if (!classic_pages() && st.np_cover && (unsigned)mclGetPlayType() - 0xf1u > 1)
+        tk_snprintf(was, sizeof was, "%s", widget_get_prop_str(st.np_cover, "image", ""));
+    int ret = ((int (*)(widget_t *, int))0x53cf08)(win, force);
+    if (*was && !g_playcover_type && tk_strcmp(was, "play_defaultcover") &&
+        !tk_strcmp(widget_get_prop_str(st.np_cover, "image", ""), "play_defaultcover")) {
+        image_base_set_image(st.np_cover, was);
+        if (!st.np_hold) st.np_hold = (unsigned)time_now_ms() | 1;
+    }
+    return ret;
+}
 static void np_art_poll(void) {
     const char *file;
     if (!st.np_cover || !g_backlight_status) return;
+    if (st.np_hold && (g_playcover_type || (unsigned)time_now_ms() - st.np_hold > NP_HOLD_MS)) {
+        st.np_hold = 0;
+        if (!g_playcover_type) image_base_set_image(st.np_cover, "play_defaultcover");
+    }
     unsigned key = np_art(&file);
     if (key != st.np_art) np_art_load(key, file);
 }
@@ -4451,7 +4474,7 @@ static void np_update_poll(void) {
     if (key == st.np_seen && !st.np_stale) return;
     int force = key != st.np_seen;
     st.np_seen = key;
-    ((int (*)(widget_t *, int))0x53cf08)(st.np_win, force);
+    np_update(st.np_win, force);
     st.np_stale = 0; /* after: the lyric follow inside it scrolls at once (ringnav_lyric_follow) */
 }
 
@@ -4468,7 +4491,7 @@ int ringnav_np_tick(widget_t *win, int force) {
     if (!g_backlight_status && !force && !g_autochange_flag && !g_forcerefresh_flag &&
         !g_playcover_finishflag && (unsigned)mclGetPlayType() - 0xf1u > 1)
         return st.np_stale = 1, 0; /* stock's update answers 0 */
-    int ret = ((int (*)(widget_t *, int))0x53cf08)(win, force);
+    int ret = np_update(win, force);
     st.np_stale = 0; /* after, as np_update_poll: the timer can run the owed update first */
     return ret;
 }
@@ -4567,7 +4590,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     static const unsigned touch[] = { EVT_POINTER_DOWN, EVT_POINTER_UP_BEFORE, EVT_POINTER_ABORT };
     for (unsigned i = 0; lyric && i < sizeof touch / sizeof *touch; ++i)
         widget_on(lyric, touch[i], np_lyric_touch, (void *)0);
-    st.np_hash = 0;
+    st.np_hash = st.np_hold = 0;
     st.np_seen = np_shown(); /* stock's init drew it */
     const char *file;
     unsigned art = np_art(&file);

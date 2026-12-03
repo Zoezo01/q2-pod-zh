@@ -3654,3 +3654,62 @@ def test_a_wheel_tick_after_an_overdue_centre_drops_its_click(fw, keys):
     keys(KEY_CENTER)
     keys(KEY_NEXT, O['DOUBLE_CLICK_MS'] + 50)
     assert ui.clicks == [] and sv.ints[SEL] == 2
+
+
+# A skip whose cover stock is still reading: its update shows the placeholder, and outside Classic the last cover stays
+# (np_update) until the new one, for NP_HOLD_MS at most.
+COVER, DISC, OLD = 0x5200, b'play_defaultcover', b'file:///tmp/coverpic.jpg'
+
+
+class Skip:
+    def __init__(self, fw, np_front, st, classic=0, stream=0):
+        self.image, self.now = C.create_string_buffer(OLD, 64), 5000
+        self.kind = fw.var('g_playcover_type', C.c_ubyte)
+        self.kind.value = 0
+        st('np_cover', C.c_void_p).value = COVER
+        from test_nav_painters import CLASSIC_SET, MODERN, theme
+        st('settings_read').value = 0
+        theme(fw, CLASSIC_SET if classic else MODERN)
+        fw.mock('mclGetPlayType', lambda *_: stream or 0xf001)
+        fw.mock('time_now_ms', lambda *_: self.now)
+        fw.mock('widget_get_prop_str', lambda w, prop, d, *_: C.addressof(self.image) if w == COVER else d)
+        fw.mock('image_base_set_image', lambda w, name, *_: setattr(self.image, 'value', C.string_at(name)) or 0)
+        np_front.update = np_front.UPDATE(self.update)
+        C.memmove(NP_UPDATE, b'\x48\xb8' + struct.pack('<Q', C.cast(np_front.update, C.c_void_p).value) + b'\xff\xe0', 12)
+        self.fw, self.poll = fw, fw.fn('navigation__np_art_poll', None)
+
+    def update(self, win, force):
+        if not self.kind.value:
+            self.image.value = DISC  # stock's, with no cover yet
+        return 0
+
+    def after(self, ms):
+        self.now += ms
+        self.poll()
+        return self.image.value
+
+
+def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st):
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.image.value == OLD and skip.after(400) == OLD
+    skip.kind.value = 1
+    skip.after(100)
+    assert st('np_hold').value == 0 and skip.after(5000) == OLD  # the new cover: np_art_load's, never the disc again
+
+
+def test_a_cover_that_never_comes_ends_on_the_placeholder(fw, np_front, st):
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.after(900) == OLD
+    tick(fw, 1)  # another update meanwhile doesn't start the wait again
+    assert skip.image.value == OLD and skip.after(200) == DISC
+    tick(fw, 1)
+    assert skip.image.value == DISC
+
+
+@pytest.mark.parametrize('classic, stream', [(1, 0), (0, 0xf1), (0, 0xf2)])
+def test_classic_and_streams_show_stock_s_placeholder_at_once(fw, np_front, st, classic, stream):
+    skip = Skip(fw, np_front, st, classic, stream)
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value
