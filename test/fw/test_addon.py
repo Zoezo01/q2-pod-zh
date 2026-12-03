@@ -291,6 +291,18 @@ def test_a_url_queue_s_app_starts_when_it_isn_t_running(fw, files, launched, sin
     assert world.of('system') == ([RUN] if started else [])
 
 
+@pytest.mark.parametrize('files, waits, started', [({APP_BIN}, 1, True), ({APP_BIN, APP_PID}, 0, False)],
+                         ids=['ended, started again', 'running, not waited for'])
+def test_an_app_launched_ten_seconds_ago_is_no_longer_starting(fw, files, waits, started):
+    """ADDON_START_MS (10 s) after its launch an app was not launched less than 10 s ago: ended, it is started again
+    and waited for; running, the player doesn't wait for it."""
+    (a,), world = slots(fw, b'a')
+    world.files, world.ms = dict.fromkeys(files, b''), 30000
+    a.contents.launched, a.contents.launch_at = 1, 20000
+    assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == waits
+    assert world.of('system') == ([RUN] if started else [])
+
+
 # Card apps without root (app_user.c): under a card mounted for APP_UID, an app runs as APP_UID, in groups video and
 # audio, after the secrets and the screen are set; root=1, or a card mounted as stock mounts it, keeps root as before.
 APP_UID, SYS_CHMOD, SYS_LCHOWN, SYS_SETUID, SYS_SETGID, SYS_SETGROUPS, SYS_CHOWN = 1000, 4015, 4016, 4023, 4046, 4081, 4202
