@@ -1,7 +1,7 @@
 /* Update Library reads the tags of new and changed files only. Stock's walk lists the card as
  * before; a file the library holds is told unchanged by its size and time, kept from the last scan
  * in /mnt/data/q2-scan, and costs no tag read and no SQL. Anything doubtful makes the scan a full
- * one, as stock's. See docs/internals.md, "Quick scan". After the idea of jackngzx's Q2 Neo. */
+ * one, as stock's. See docs/internals.md, "Quick scan". */
 #include "navigation.h"
 
 /* Raise SCAN_VERSION when what a scan stores for a song changes (tags.c, xiph.c, a stock rebase):
