@@ -450,9 +450,9 @@ unsigned rec_hash(void *r);
 unsigned queue_hash(void *q);
 extern const unsigned char qm_by[3];
 int class_query(unsigned cls, void *r);
-/* tag_split.c: Split Artists and Split Genres (Library & Folders). The switches; whether a tag
- * names the name (artists or genres' rule); the Artists or Genres list, split in place; a query's
- * SQL with its like terms widened (0: unchanged). */
+/* tag_split.c: Split Artists and Split Genres (Library & Folders; the switches and the test are in
+ * peq.h). The Artists or Genres list, split in place; a query's SQL with its like terms widened
+ * (0: unchanged). */
 int tag_split_list(int cls, void *list);
 void tag_split_rows(void *list, unsigned field, const char *name, int artists);
 char *tag_split_sql(const char *sql);
