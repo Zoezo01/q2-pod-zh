@@ -208,6 +208,7 @@ class Machine:
         self.stats={}  # paths stat finds, with their mtime (songs on the card: a card app's)
         self.image_size=(50,50)  # what widget_load_image decodes
         self.image_draws=[]; self.image_loads=[]
+        self.pointer_inits={}  # an event's address: the (type, x, y) pointer_event_init last gave it (its caller's stack is reused)
         self.lcd_draws=[]  # lcd_draw_image's: (lcd, bitmap, rectf_t source, rectf_t destination)
         self.clock=(18,14)  # local (hour, minute) for time/localtime, or the one of them that fails
         self.clock_minutes=False; self.marquee=False
@@ -573,6 +574,7 @@ class Machine:
             ret=0
         elif name=='pointer_event_init':
             self.word(a,b); self.word(a+0x10,c); self.word(a+O['EVENT_X'],d); self.word(a+O['EVENT_Y'],self.get(u.reg_read(UC_MIPS_REG_SP)+16)); ret=a
+            self.pointer_inits[a]=(b,d,self.get(a+O['EVENT_Y']))
         elif name=='time_now_ms': ret=self.now & 0xffffffff
         elif name=='clock_gettime@GLIBC_2.2': self.word(b,self.now//1000); self.word(b+4,self.now%1000*1000000); ret=0
         elif name=='timer_add':

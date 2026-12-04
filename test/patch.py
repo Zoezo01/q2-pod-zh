@@ -460,8 +460,8 @@ m.word(m.event+O['EVENT_Y'],44); m.call(33,address=HOOKS['window_manager_dispatc
 assert not heal(); m.now+=O['STALE_TOUCH_MS']-1; assert not heal() and not opens()
 m.now+=1; steps=heal()
 assert [c[0] for c in steps]==['widget_dispatch_event_to_target_recursive','stock_input']
-assert steps[0][1]==m.top and m.get(steps[0][2])==O['EVT_POINTER_ABORT']
-assert steps[1][1]==m.wm and m.get(steps[1][2])==O['EVT_POINTER_UP_BEFORE']-1 and (m.get(steps[1][2]+O['EVENT_X']),m.get(steps[1][2]+O['EVENT_Y']))==(33,44)
+assert steps[0][1]==m.top and m.pointer_inits[steps[0][2]]==(O['EVT_POINTER_ABORT'],0,0)
+assert steps[1][1]==m.wm and m.pointer_inits[steps[1][2]]==(O['EVT_POINTER_UP_BEFORE']-1,33,44)
 assert len(opens())==(1 if manifest['dev'] else 0)
 if manifest['dev']: assert m.text(opens()[0][2])=='ab'
 assert not heal()  # still pressed (stock's flag not what it reads): one try per STALE_TOUCH_MS, not every pass
