@@ -130,15 +130,6 @@ static unsigned long long rp_name_key(const char *path) {
     return rp_text(rp_byte(FNV64_SEED, 'N'), rp_leaf(path));
 }
 
-static int rp_count(void *ctx, int n, char **v, char **c) {
-    *(int *)ctx = v && v[0] ? atoi(v[0]) : -1;
-    return 0;
-}
-static int rp_changes(void *ctx, int n, char **v, char **c) {
-    *(int *)ctx = v && v[0] ? atoi(v[0]) : 0;
-    return 0;
-}
-
 /* A playlist row: its path (the text kept for the check), its key, and its CUE start and end. */
 static int rp_play_row(void *ctx, int n, char **v, char **c) {
     if (rp_cancelled()) return 1;
@@ -195,7 +186,7 @@ static int rp_read(void *db) {
     char sql[160];
     int n = -1;
     tk_snprintf(sql, sizeof sql, "select count(*) from playlist where id>100 and cd_num=%d", rp.cd);
-    if (sqlite3_exec(db, sql, rp_count, &n, 0) || n < 0) return 0;
+    if (sqlite3_exec(db, sql, count_row, &n, 0) || n < 0) return 0;
     rp.cap = n;
     rp.rows = calloc(n ? (unsigned)n : 1, sizeof *rp.rows);
     if (!rp.rows) return 0;
@@ -317,7 +308,7 @@ static int rp_update(void *db, int cd, rp_row_t *m, int song) {
                 "ifnull(n.time_end,0)=%d)",
                 RP_COLS, RP_COLS, song, m->id, cd, song, song, rp.last, cd, m->start, m->end);
     if (sqlite3_exec(db, sql, 0, 0, 0)) return -1;
-    sqlite3_exec(db, "select changes()", rp_changes, &changed, 0);
+    sqlite3_exec(db, "select changes()", count_row, &changed, 0);
     return changed == 1;
 }
 

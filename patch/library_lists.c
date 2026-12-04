@@ -522,7 +522,7 @@ int era_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ct
 /* Home pane's counts: sql's one number, -1 when it can't be had. On coverflow_home.c count_worker's
  * thread, and on the UI thread for library_pages.c's empty_toast: era_sql opens its own connection,
  * and the device's libsqlite3 is THREADSAFE=1. */
-static int count_row(void *ctx, int n, char **v, char **c) {
+int count_row(void *ctx, int n, char **v, char **c) {
     if (n == 1 && v[0]) *(int *)ctx = atoi(v[0]);
     return 0;
 }
