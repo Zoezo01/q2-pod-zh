@@ -385,6 +385,17 @@ void *staged_music(int (*query)(void *), void *arg, int *count);
 int staged_into(void *into, int (*query)(void *), void *arg),
     album_only(void *list, void *r, int at);
 int coverflow_split(void *list), coverflow_split_artist(void *list);
+/* Cover Flow, ratings and tag splits, for navigation.h and coverflow.h (both include this file) */
+void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing record, or 0 */
+int queue_loaded(void);
+const char *now_tag(void *r, int field);
+const char *track_name(char *buf, unsigned size, void *t);
+int coverflow_turning(void), land_key(unsigned key);
+void coverflow_position_reset(void);
+int rate_kept(int k, unsigned key); /* ratings.c: the kept hearts of row key in table k (RATE_*) */
+/* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */
+int tag_split_artists(void);
+int tag_split_has(const char *tag, const char *name, int artists);
 void *song_list(void);                /* coverflow_albums.c: an empty stSongInfo deque */
 long file_size(const char *path);     /* coverflow_art.c: -1 when it can't be opened */
 int ff_reap(int pid, unsigned *left); /* coverflow_art.c: a child reaped within *left */

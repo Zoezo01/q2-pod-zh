@@ -272,10 +272,9 @@ extern scratch_t st;
 extern menu_t g_menu; /* the one row list load() fills */
 
 /* Outside NAVIGATION: stock's trampolines (tools/build.py) and the other payload files'. */
-extern const char *track_name(char *buf, unsigned size, void *t);
 extern void *staged(int (*query)(void *), void *arg, int *count);
-extern int spot_media(unsigned key), spot_key(widget_t *top, unsigned key),
-    spot_open(void *ctx, event_t *event), spot_hold(widget_t *top);
+extern int spot_key(widget_t *top, unsigned key), spot_open(void *ctx, event_t *event),
+    spot_hold(widget_t *top);
 extern int radio_open(void *ctx, event_t *event);
 extern int games_open(void *ctx, event_t *event);
 extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(void *, event_t *),
@@ -311,9 +310,6 @@ extern int scrobble_ask(const char **name), scrobble_strip(void), scrobble_missi
 int scrobble_auth(const char *key, const char *secret, const char *token, char *json, unsigned cap);
 void scrobble_pair(char *key, char *secret);
 int lastfm_link(void *ctx, event_t *event);
-extern const char *now_tag(void *r, int field);
-extern void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing record, or 0 */
-extern int queue_loaded(void);
 extern void *coverflow_tracks(widget_t *page);
 extern void *coverflow_album(widget_t *page);
 extern const unsigned char *coverflow_sorts(unsigned *n, int *now);
@@ -333,7 +329,6 @@ extern const char *const font_faces[];
 extern void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper),
     coverflow_slant_close(void);
 extern void visualizer_paint(widget_t *w, canvas_t *canvas), visualizer_attach(widget_t *win);
-extern int coverflow_turning(void), land_key(unsigned key);
 extern widget_t *theme_view;
 int geom_with(const theme_t *T, int setting, int v, int chosen);
 int usb_prompt(void);          /* USB mode over a computer's cable in front */
@@ -458,8 +453,6 @@ int class_query(unsigned cls, void *r);
 /* tag_split.c: Split Artists and Split Genres (Library & Folders). The switches; whether a tag
  * names the name (artists or genres' rule); the Artists or Genres list, split in place; a query's
  * SQL with its like terms widened (0: unchanged). */
-int tag_split_artists(void);
-int tag_split_has(const char *tag, const char *name, int artists);
 int tag_split_list(int cls, void *list);
 void tag_split_rows(void *list, unsigned field, const char *name, int artists);
 char *tag_split_sql(const char *sql);
@@ -537,8 +530,6 @@ void time_open(widget_t *win);
 void time_paint(widget_t *w, canvas_t *canvas);
 void time_wheel(widget_t *top, int f, int dir);
 
-/* coverflow_position.c */
-void coverflow_position_reset(void);
 void coverflow_tail(void); /* coverflow.c: the covers follow the queue's album */
 
 /* np_bar.c */
@@ -754,7 +745,6 @@ int scan_quote(char *sql, unsigned cap, unsigned *n, const char *s);
 enum { RATE_SONGS, RATE_ALBUMS, RATE_ARTISTS }; /* the tables rate_keep and rate_kept take */
 const char *hearts_text(char *s, int n);
 int rate_keep(int k, unsigned key, int n);
-int rate_kept(int k, unsigned key);
 int rate_key(widget_t *top, unsigned key);
 int rate_open(void);
 int rate_saved(int k);

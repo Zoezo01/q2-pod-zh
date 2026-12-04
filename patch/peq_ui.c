@@ -1214,7 +1214,6 @@ void peq_paint(widget_t *w, canvas_t *canvas) {
     vgcanvas_restore(vg);
 }
 
-static void e3_done(void);
 /* Replaces the stock page's on_common_keyup: Return steps back one screen; on Simple it ends an
  * adjustment, else leaves. */
 static int keyup(void *ctx, event_t *event) {

@@ -1481,7 +1481,6 @@ void round_ring(canvas_t *canvas, const rect_t *r, int R, unsigned c) {
         }
     }
 }
-void paint_art(widget_t *w, canvas_t *canvas, const char *name, int x, int y);
 /* Classic's panel (volume, rating) over r: the scheme's bar gloss, or (flat) its top colour alone,
  * LETTER_RADIUS corners, in a 1 px ring of its line, on its soft shadow, an image reaching
  * PANEL_PAD past the shadow's box, which sits PANEL_DROP below the panel (tools/art.py SHADOWS).

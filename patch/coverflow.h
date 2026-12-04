@@ -210,8 +210,6 @@ extern cf_thumb_t th;
 
 /* coverflow.c */
 void coverflow_play(int row);
-void *queue_now(unsigned *pos, unsigned *n);
-int queue_loaded(void);
 int flip_alloc(void);
 int flip_capture(void);
 unsigned album_key(void *r);
@@ -221,7 +219,6 @@ int covers_live(void);
 float ff_decay(float s);
 int stride_of(widget_t *s);
 void titles(unsigned c);
-const char *now_tag(void *r, int field);
 int push_x(widget_t *w, int dx, const motion_t *m);
 int coverflow_count(unsigned gen);
 int coverflow_open(void *ctx, event_t *event);
@@ -254,7 +251,6 @@ int lettered(widget_t *w);
 const char *cover_artist(void *r);
 void drop_albums(void);
 void *staged(int (*query)(void *), void *arg, int *count);
-const char *track_name(char *buf, unsigned size, void *t);
 int albums(void *album);
 const char *album_name(void *r);
 void *album_copies(void *list);
@@ -287,7 +283,6 @@ int cf_round(float x);
 float cf_smooth(float x);
 void *opaque_frame(int w, int h, int format);
 int coverflow_hit(int frac, int x, int y);
-int coverflow_turning(void);
 int fx_slots(void);
 void fx_close(void);
 int fx_open(void);
@@ -299,7 +294,6 @@ extern int stock_home_trampoline(widget_t *win, void *ctx),
     stock_scan_folder_trampoline(void *, void *), stock_delete_song_trampoline(void *, void *),
     stock_file_created_trampoline(const char *),
     stock_album_cover_trampoline(const char *, const char *, int, int);
-extern int rate_kept(int album, unsigned key); /* ratings.c: an album's kept hearts */
 
 /* coverflow_letters.c */
 float coverflow_enter_v(void);
@@ -327,7 +321,6 @@ int land_start(void *t, int row, unsigned t0);
 void land_paint(widget_t *w, canvas_t *canvas);
 void land_art(widget_t *w, canvas_t *canvas);
 void land_drop(void);
-int land_key(unsigned key);
 /* coverflow_land.c: the way back from Now Playing to the shelf */
 void back_arm(void);
 int back_frame(void);
@@ -337,13 +330,8 @@ void flip_done(void); /* coverflow.c: the panel's turn over; at rest, the panel 
 extern const char *cf_guests_where; /* coverflow_albums.c: an artist's guests' where term, or 0 */
 extern unsigned long cf_guests_thread; /* and the thread reading with it */
 
-/* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */
-int tag_split_artists(void);
-int tag_split_has(const char *tag, const char *name, int artists);
-
 /* Optional browsing position, and its scrub by touch. */
 void coverflow_position_paint(widget_t *w, canvas_t *canvas);
-void coverflow_position_reset(void);
 int coverflow_position_press(int x, int y);
 int coverflow_position_touch(int type, int x, int y);
 void coverflow_position_lift(void);

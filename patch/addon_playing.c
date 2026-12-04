@@ -13,8 +13,6 @@
 #define PLAYING_FILE "/tmp/q2-playing"
 #define PLAYING_POLL_MS 500
 
-void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c */
-
 static struct {
     unsigned said; /* fnv of the path the file says ("" none) + 1; 0 before the first look */
     unsigned polled;

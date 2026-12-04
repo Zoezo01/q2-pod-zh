@@ -847,7 +847,6 @@ static void load(void) {
     load_albums(t0);
     if (cf_traced) unlink(CF_TRACE);
 }
-void *queue_now(unsigned *pos, unsigned *n);
 /* The queue's song coverflow_tail last saw, and its album's index in albums, or -1. */
 static struct {
     void *song;
