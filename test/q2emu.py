@@ -209,7 +209,6 @@ class Machine:
         self.image_size=(50,50)  # what widget_load_image decodes
         self.image_draws=[]; self.image_loads=[]
         self.lcd_draws=[]  # lcd_draw_image's: (lcd, bitmap, rectf_t source, rectf_t destination)
-        self.style_ints={}  # (a style, its name): what style_get_int answers; else the fallback
         self.clock=(18,14)  # local (hour, minute) for time/localtime, or the one of them that fails
         self.clock_minutes=False; self.marquee=False
         self.widget_timers=False  # widget_add_timer schedules (real_hscroll), else it is only recorded
@@ -659,7 +658,7 @@ class Machine:
             else:
                 self.word(self.lcd+(O['LCD_FILL_COLOR'] if kind=='fill' else O['LCD_STROKE_COLOR']),self.get(d))
                 ret=0
-        elif name=='style_get_int': ret=self.style_ints.get((a,self.text(b)),c)
+        elif name=='style_get_int': ret=c  # the fallback: no style is set, so every answer is it
         elif name=='canvas_draw_image': self.image_draws.append(tuple(tuple(signed(self.get(r+4*i)) for i in range(4)) for r in (c,d))); ret=0
         elif name=='lcd_draw_image': self.lcd_draws.append((a,b,*(struct.unpack('<4f',self.u.mem_read(r,16)) for r in (c,d)))); ret=0
         elif name=='widget_load_image':  # list_into is 50x50; image_size None fails the load
