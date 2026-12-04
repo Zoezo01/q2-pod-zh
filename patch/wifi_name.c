@@ -9,17 +9,11 @@
  * calls (0x5c4f20, 0x5c5094) and gives the last one on the line. A name without an escape or a
  * quote comes out as stock's decoder gave it. */
 #include <stddef.h>
+#include "peq.h" /* hex(), a hex digit's value */
 
 /* The scan's name buffer is 129 bytes: the name, the newline and a NUL. A SSID is at most 32 bytes.
  */
 #define WIFI_NAME_MAX 127
-
-static int hex_digit(int c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
 
 /* Decodes src into dst as printf_decode would. A decoded NUL, CR or LF ends the name, as does the
  * end of the line. A scan result's line ends in a newline, and stock's decoder copies it after the
@@ -34,8 +28,8 @@ void wifi_name_scan(const char *src, char *dst) {
         int c = (unsigned char)*src++;
         if (c == '\\' && *src) {
             int e = (unsigned char)*src;
-            int h = e == 'x' ? hex_digit((unsigned char)src[1]) : -1;
-            int l = h >= 0 ? hex_digit((unsigned char)src[2]) : -1;
+            int h = e == 'x' ? hex(src[1]) : -1;
+            int l = h >= 0 ? hex(src[2]) : -1;
             if (l >= 0) {
                 c = h * 16 + l;
                 src += 3;
