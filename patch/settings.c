@@ -167,18 +167,17 @@ void row_label(widget_t *label, const char *text) {
         widget_set_text_utf8(label, text);
         return;
     }
-    const char *value = text;
-    while (*value && !(value[0] == ':' && value[1] == ' ')) ++value;
+    const char *value = after_colon(text);
     char head[128];
     const char *title = tr("Accent");
-    unsigned n = (unsigned)(value - text);
-    if (*value) {
+    if (value != text) { /* a ": " was found: the title is the text before it */
+        unsigned n = (unsigned)(value - text) - 2;
         if (n >= sizeof head) n = sizeof head - 1;
         memcpy(head, text, n);
         head[n] = 0;
         title = head;
     }
-    list_value(label, title, *value ? value + 2 : text);
+    list_value(label, title, value);
 }
 
 /* item's place in list, comma separated, or 0; an empty item is never in it. Shared with

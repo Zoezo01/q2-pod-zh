@@ -570,7 +570,7 @@ static void hold_label(widget_t *item, widget_t *label) {
     panel_font(label, 25, 1);
 }
 /* A "Sort: Album" text's value, or all of it where the language's has no ": ". */
-static const char *after_colon(const char *s) {
+const char *after_colon(const char *s) {
     const char *v = s;
     while (*v && !(v[0] == ':' && v[1] == ' ')) ++v;
     return *v ? v + 2 : s;

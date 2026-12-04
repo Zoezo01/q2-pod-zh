@@ -1954,7 +1954,7 @@ def test_an_artist_s_covers_have_no_sort(hold, recs, ui, fw):
 
 @pytest.mark.parametrize('text, word', [(b'Sort: Year', b'Year'), (b'Ordre : Album', b'Album'), (b'Par album', b'Par album')])
 def test_a_choice_is_its_sort_text_past_the_colon(fw, text, word):
-    assert fw.fn('queue_menu__after_colon', C.c_char_p, C.c_char_p)(text) == word
+    assert fw.fn('after_colon', C.c_char_p, C.c_char_p)(text) == word
 
 
 def test_go_to_folder_opens_the_songs_folder(hold, recs, ui, st):
