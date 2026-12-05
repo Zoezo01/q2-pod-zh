@@ -166,6 +166,7 @@ typedef struct {
     int confirm_tray;
     widget_t *confirm_win;
     int codec, codec_step, batt_mode, word_key, word, bar_own;
+    int album_strip; /* Library & Folders' 忽略专辑格式后缀 (Q2POD ALBUMSTRIP) */
     unsigned codec_timer, batt_key, bar_timer;
     int pct_digit, pct_sign; /* BATT_PX advances of '0' and '%', measured on the first paint */
     unsigned letter_timer;   /* the fast-scroll letter shows while this runs */
@@ -904,3 +905,8 @@ void bc_fit(widget_t *win);
 void home_step(widget_t *w, int dir, unsigned now, int jump);
 
 #endif
+/* onlinematch.c: 补全封面与歌词's run over the card (settings.c's row) */
+int library_fill_start(void), library_fill_active(void);
+void library_fill_cancel(void);
+/* library_scan.c: 忽略专辑格式后缀 — strip "[flac]"-like suffixes from album names, returns songs changed */
+int album_strip_apply(void);

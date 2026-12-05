@@ -338,7 +338,9 @@ static const struct {
              { &split_on[0], "SPLITARTISTS" },
              { &split_on[1], "SPLITGENRES" },
              { &st.album_skip, "ALBUMSKIP" },
-             { &disc_heads, "DISCHEADINGS" } };
+             { &disc_heads, "DISCHEADINGS" },
+             { &st.album_strip, "ALBUMSTRIP" },
+             { 0, 0 } }; /* POD_LIBRARY_FILL: 中文分支自有 action，无值无 key */
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* a row's choices: Artist albums and the lock screen's Background and Slider three, Standby limit
  * and Crossfeed four, every other row two */
@@ -441,6 +443,8 @@ static void pod_text(int i) {
         { "拆分流派" },
         { "专辑跳转" },
         { "分碟标题" },
+        { "忽略专辑格式后缀" },
+        { "补全封面与歌词" }, /* 中文分支自有 action：行上会显示补全过程 */
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
@@ -455,7 +459,8 @@ static void pod_text(int i) {
             : i == POD_FOLDERCOVER ? g_foldercover_flag != 0
             : pods[i].value        ? *pods[i].value
                                    : 0;
-    const char *toggle = names[i][0] && !names[i][1] && i != POD_CF_REFRESH ? tr(names[i][0]) : 0;
+    const char *toggle = names[i][0] && !names[i][1] && i != POD_CF_REFRESH &&
+                          i != POD_LIBRARY_FILL ? tr(names[i][0]) : 0;
     char room[128];
     const char *text = toggle ? toggle : tr(names[i][v]);
     if (i == POD_CHARGE || (i == POD_STANDBY && v))
@@ -480,6 +485,26 @@ static void pod_text(int i) {
 static int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     pod_settings();
+    if (i == POD_LIBRARY_FILL) { /* an action: start it, or stop the one running */
+        if (library_fill_active())
+            library_fill_cancel(), toast("已停止补全");
+        else if (library_fill_start())
+            toast("开始补全，再按一次可停止");
+        else
+            toast("卡上没有可补全的歌曲");
+        pod_text(i);
+        return 0;
+    }
+    if (i == POD_ALBUM_STRIP) { /* swap it, then merge the names at once */
+        st.album_strip = !st.album_strip;
+        write_int_config(st.album_strip, "Q2POD", "ALBUMSTRIP");
+        int ok = album_strip_apply();
+        toast(!st.album_strip ? "已关闭；重扫曲库可恢复原名"
+                              : ok ? "已去掉格式后缀并合并，重扫可恢复原名"
+                                   : "曲库忙，稍后重试");
+        pod_text(i);
+        return 0;
+    }
     if (i == POD_CF_SORT)
         coverflow_sort_step();
     else if (i == POD_CF_REFRESH) {
@@ -610,7 +635,7 @@ static const unsigned char playset_order[] = {
 static const unsigned char library_order[] = {
     2 /* Artists */,        3 /* Split Artists */,      4 /* Split Genres */,
     8 /* Album View */,     5 /* Artist album order */, 1 /* Year order */,
-    10 /* Disc Headings */, 6 /* Folder Root */,        0 /* Folder skip */,
+    10 /* Disc Headings */, POD_ALBUM_STRIP, 6 /* Folder Root */, 0 /* Folder skip */,
     9 /* Album Skip */,     7 /* Folder art */,
 };
 /* Connections, personalisation and daily controls, then device maintenance; About stays last.
@@ -729,6 +754,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_ALBUM_GRID, 1, icons);     /* under Artists */
         pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
         pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
+        pod_rows(win, "scroll_view_playset", POD_ALBUM_STRIP, 1, icons);    /* 忽略专辑格式后缀 */
         reorder(view, library_order, sizeof library_order);
         return result;
     }
@@ -749,6 +775,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     /* Crossfeed, last so the ids above stay; the balance icon as Mono Audio's and Swap L/R's */
     static const char *const feed_icons[] = { "playset_balance" };
     pod_rows(win, "scroll_view_playset", POD_CROSSFEED, 1, feed_icons);
+    pod_rows(win, "scroll_view_playset", POD_LIBRARY_FILL, 1, cover_icons); /* 补全封面与歌词 */
     reorder(view, playset_order, sizeof playset_order);
     return result;
 }

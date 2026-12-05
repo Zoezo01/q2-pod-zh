@@ -484,6 +484,8 @@ enum {
     POD_SPLIT_GENRES,
     POD_ALBUM_SKIP, /* Library & Folders' Album Skip: albumskip.c, off by default */
     POD_DISC_HEADS, /* Library & Folders' Disc Headings: discs.c disc_head, on by default */
+    POD_ALBUM_STRIP, /* Library & Folders: drop a "[flac]"-like suffix from an album's name, off */
+    POD_LIBRARY_FILL, /* 补全封面与歌词, an action: onlinematch.c's library_fill_* over the card */
     POD_COUNT
 };
 int pod_value(int i);

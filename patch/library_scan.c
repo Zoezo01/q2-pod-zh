@@ -397,3 +397,36 @@ int ringnav_updatemusic(void *win, void *ctx) {
     }
     return result;
 }
+
+/* 忽略专辑格式后缀（Q2POD ALBUMSTRIP，设置页 library & folders）：专辑名末尾的 [flac]、[mp3]
+ * 这类后写上去的格式词去掉，末尾匹配、只去一次，别的括号不动。返回改动的歌曲数；关掉开关后
+ * 重扫曲库即恢复原标签（stock 的 insert 从文件重读）。 */
+int album_strip_apply(void) {
+    static const char *const sql =
+        "update songtable set album = case"
+        " when lower(album) like '%[flac]' then substr(album,1,length(album)-6)"
+        " when lower(album) like '%[mp3]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[wav]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[ape]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[dsf]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[dff]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[m4a]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[aac]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[ogg]' then substr(album,1,length(album)-5)"
+        " when lower(album) like '%[wv]' then substr(album,1,length(album)-4)"
+        " when lower(album) like '%[320k]' then substr(album,1,length(album)-6)"
+        " when lower(album) like '%[128k]' then substr(album,1,length(album)-6)"
+        " when lower(album) like '%[192k]' then substr(album,1,length(album)-6)"
+        " else album end"
+        " where lower(album) like '%[flac]' or lower(album) like '%[mp3]'"
+        " or lower(album) like '%[wav]' or lower(album) like '%[ape]'"
+        " or lower(album) like '%[dsf]' or lower(album) like '%[dff]'"
+        " or lower(album) like '%[m4a]' or lower(album) like '%[aac]'"
+        " or lower(album) like '%[ogg]' or lower(album) like '%[wv]'"
+        " or lower(album) like '%[320k]' or lower(album) like '%[128k]'"
+        " or lower(album) like '%[192k]';";
+    void *db = P(SHARED_DB, 0);
+    /* stock's sqlite exports no sqlite3_changes: 1 says the UPDATE ran, 0 that it failed */
+    if (!db || sqlite3_exec(db, sql, 0, 0, 0)) return 0;
+    return 1;
+}
