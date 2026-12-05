@@ -906,7 +906,7 @@ void home_step(widget_t *w, int dir, unsigned now, int jump);
 
 #endif
 /* onlinematch.c: 补全封面与歌词's run over the card (settings.c's row) */
-int library_fill_start(void), library_fill_active(void);
+int library_fill_start(void), library_fill_active(void), library_fill_running(void);
 void library_fill_cancel(void);
 /* library_scan.c: 忽略专辑格式后缀 — strip "[flac]"-like suffixes from album names, returns songs changed */
 int album_strip_apply(void);

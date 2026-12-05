@@ -1158,6 +1158,10 @@ void library_fill_tick(void) {
 
 int library_fill_active(void) { return lf.phase != 0; }
 
+/* 真的在跑：phase 合法、而且两张表也在（patch 的 .bss 在加载时不一定清零，光看 phase 会把
+ * 垃圾值当成在跑，点了补全就只回一句「已停止」）。 */
+int library_fill_running(void) { return lf.phase >= 1 && lf.phase <= 3 && lf.v; }
+
 void library_fill_cancel(void) { lf.cancel = 1; }
 
 /* The spinner beside the progress, a quarter turn a frame: a row waiting on the network still shows
@@ -1183,7 +1187,12 @@ void library_fill_text(char *out, unsigned n) {
 /* Start over the whole card; 0 with nothing to do (no tagged album and no albumless song, or no
  * room for the lists). */
 int library_fill_start(void) {
-    if (lf.phase) return 1;
+    if (library_fill_running()) return 1;
+    /* Not running: drop whatever a load left here (patch's .bss isn't cleared by the loader) —
+     * pointers as they are, not freed: they never were ours. */
+    lf.v = lf.song = lf.tracks = 0;
+    lf.n = lf.sn = lf.at = lf.tn = 0, lf.phase = 0, lf.cancel = 0, lf.running = 0;
+    lf.unanswered = 0, lf.stop = 0, lf.lyric_saved = lf.cover_written = lf.skipped = 0;
     if (!(lf.v = calloc(LF_MAX, sizeof *lf.v)) || !(lf.song = calloc(LF_SONG_MAX, sizeof *lf.song))) {
         lf_clear();
         return 0;

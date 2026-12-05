@@ -486,7 +486,7 @@ static int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     pod_settings();
     if (i == POD_LIBRARY_FILL) { /* an action: start it, or stop the one running */
-        if (library_fill_active())
+        if (library_fill_running())
             library_fill_cancel(), toast("已停止补全");
         else if (library_fill_start())
             toast("开始补全，再按一次可停止");
