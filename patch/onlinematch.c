@@ -1042,6 +1042,7 @@ static void *lf_cover_worker(void *album) {
  * touch); 1 with lf.tn set, 0 if the album has none left. */
 static int lf_collect(unsigned at) {
     int n = 0;
+    if (cf_busy()) return 0; /* a page took the shared list between lf_step and here */
     void *list = ringnav_album_tracks(lf.v[at].album, &n);
     free(lf.tracks), lf.tracks = 0, lf.tn = 0;
     if (!list) return 0;

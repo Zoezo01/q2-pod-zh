@@ -490,7 +490,8 @@ static void pod_text(int i) {
  * (coverflow.c), Refresh with a toast, as it changes nothing in view. */
 static int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
-    pod_settings();
+    /* The fill's row first, before pod_settings' 40 reads: its press is the one that matters most
+     * while the job runs. */
     if (i == POD_LIBRARY_FILL) { /* an action: start it, or stop the one running */
         if (library_fill_running())
             library_fill_cancel(), toast("已停止补全");
@@ -507,6 +508,7 @@ static int pod_click(void *ctx, event_t *event) {
         pod_text(i);
         return 0;
     }
+    pod_settings();
     if (i == POD_ALBUM_STRIP) { /* swap it, then merge the names at once */
         st.album_strip = !st.album_strip;
         write_int_config(st.album_strip, "Q2POD", "ALBUMSTRIP");
@@ -569,13 +571,17 @@ static int pod_click(void *ctx, event_t *event) {
 }
 /* The fill's row while it runs (ringnav_sleep, ui_loop.c): its text and the spinner turn there. */
 void library_fill_row_text(void) {
+    static unsigned last;
     widget_t *l = sg.pod_label[POD_LIBRARY_FILL];
     char t[64], now[64];
-    if (!l) return;
+    unsigned at = (unsigned)time_now_ms();
+    /* At most once a second: the spinner turns several times a second, and a set_text each pass
+     * reset the row's press so the click often never reached pod_click. One write a second keeps
+     * the row tappable and still shows the progress. */
+    if (!l || at - last < 1000) return;
+    last = at;
     library_fill_text(t, sizeof t);
     widget_get_text_utf8(l, now, sizeof now);
-    /* Only on a change: the fill turns its spinner every pass, but rewriting the label each pass
-     * reset the row's press and the click never reached pod_click. */
     if (tk_strcmp(now, t)) widget_set_text_utf8(l, t);
 }
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
