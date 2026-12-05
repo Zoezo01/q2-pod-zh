@@ -635,7 +635,7 @@ static const unsigned char playset_order[] = {
 static const unsigned char library_order[] = {
     2 /* Artists */,        3 /* Split Artists */,      4 /* Split Genres */,
     8 /* Album View */,     5 /* Artist album order */, 1 /* Year order */,
-    10 /* Disc Headings */, POD_ALBUM_STRIP, 6 /* Folder Root */, 0 /* Folder skip */,
+    10 /* Disc Headings */, 11 /* 忽略专辑格式后缀 */, 6 /* Folder Root */, 0 /* Folder skip */,
     9 /* Album Skip */,     7 /* Folder art */,
 };
 /* Connections, personalisation and daily controls, then device maintenance; About stays last.

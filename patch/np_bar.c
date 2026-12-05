@@ -238,7 +238,9 @@ void bar_title(widget_t *bar, widget_t *top) {
         /* No name: hand the label back to bar_word_sync's play-state word. bar_sync already ran
          * before us in this frame, so write the word here too — otherwise the previous page's
          * name would linger until bar_repaint reaches bar_word_sync on the next one. */
-        if (st.bar_named || st.bar_titled) {
+        /* 1.9.9: bar_word_sync writes the word itself; a first pass here still has to ink it
+         * when nothing has yet (no name, no state the word kept). */
+        if (st.bar_named || st.bar_titled || !st.play_word || !*widget_get_text(st.play_word)) {
             st.bar_named = st.bar_titled = 0;
             st.word_key = -1; /* its text is written again on the next pass */
             st.clock_key = 0;
