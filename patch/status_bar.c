@@ -472,8 +472,15 @@ static void bar_title_write(const char *t) {
  * title by name), and the title is written only when it changes, with the face that has its
  * characters (stock draws a character its face lacks as nothing). */
 void bar_title_sync(widget_t *win) {
+    /* Minimal/Modern: no title label, the page name and the play-state word go in label_playword
+     * (np_bar.c bar_title). Classic has its own path below. */
+    if (!st.bar_title) {
+        if (win && win == window_manager_get_top_window(window_manager()))
+            bar_title(*(void *const *)system_bar, win);
+        return;
+    }
     /* a page under the top window that writes its caption would flip the bar with each paint */
-    if (!st.bar_title || !win || win != window_manager_get_top_window(window_manager())) return;
+    if (!win || win != window_manager_get_top_window(window_manager())) return;
     static const unsigned none = 0;
     char s[256]; /* stock writes nothing unless all of it fits */
     const char *t = home_menu(win) ? coverflow_home_title() : (const char *)0;
