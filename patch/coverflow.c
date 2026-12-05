@@ -1623,6 +1623,12 @@ static int closed(void *ctx, event_t *event) {
 
 /* A Coverflow page: the covers' moves and release are taken here (touch). */
 static widget_t *open_page(void) {
+    /* 补全封面与歌词 is working: the two would share stock's song list, and the page then draws
+     * records the fill has freed — a reset. Ask the user to wait or stop first. */
+    if (library_fill_running()) {
+        toast("正在补全封面与歌词，请等它完成或先停止再进入");
+        return 0;
+    }
     cf_restyle();
     widget_t *page = page_open("coverflow_page", closed, keyup);
     static const unsigned short kinds[] = { EVT_POINTER_MOVE_BEFORE, EVT_POINTER_UP_BEFORE,
