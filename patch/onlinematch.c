@@ -1098,6 +1098,7 @@ static void lf_clear(void) {
 }
 
 /* The job's end: the summary, and Cover Flow told to rebuild if a cover went in. */
+extern void library_fill_close(void); /* settings.c: the fill's own screen */
 static void lf_finish(void) {
     char note[96];
     int saved = (int)lf.lyric_saved, covers = (int)lf.cover_written;
