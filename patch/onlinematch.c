@@ -1114,7 +1114,17 @@ static void lf_finish(void) {
 
 /* One item a pass: the finished one joined, then the next started. Runs between UI loop passes
  * (ringnav_sleep), so the worker never sees a pointer the UI thread has freed. */
+/* Cover Flow, an album's songs or Albums hold stock's shared song list (staged_music): a collect
+ * here would take it from under them, and the page then draws freed records (a reset). Wait a
+ * frame at a time until those pages close. */
+static int cf_busy(void) {
+    widget_t *top = window_manager_get_top_window(window_manager());
+    const char *n = top ? widget_get_prop_str(top, "name", "") : "";
+    return n && (tk_str_start_with(n, "coverflow") || !tk_strcmp(n, "album_page") ||
+                 !tk_strcmp(n, "artist_page"));
+}
 static void lf_step(void) {
+    if (cf_busy()) return;
     if (lf.phase == 1 && lf.at >= lf.n) lf.phase = 2, lf.at = 0;
     else if (lf.phase == 2 && lf.at >= lf.n) lf.phase = 3, lf.at = 0;
     else if (lf.phase == 3 && lf.at >= lf.sn) return lf_finish();
