@@ -569,7 +569,14 @@ static int pod_click(void *ctx, event_t *event) {
 }
 /* The fill's row while it runs (ringnav_sleep, ui_loop.c): its text and the spinner turn there. */
 void library_fill_row_text(void) {
-    if (sg.pod_label[POD_LIBRARY_FILL]) pod_text(POD_LIBRARY_FILL);
+    widget_t *l = sg.pod_label[POD_LIBRARY_FILL];
+    char t[64], now[64];
+    if (!l) return;
+    library_fill_text(t, sizeof t);
+    widget_get_text_utf8(l, now, sizeof now);
+    /* Only on a change: the fill turns its spinner every pass, but rewriting the label each pass
+     * reset the row's press and the click never reached pod_click. */
+    if (tk_strcmp(now, t)) widget_set_text_utf8(l, t);
 }
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;
