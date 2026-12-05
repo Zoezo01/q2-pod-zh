@@ -136,8 +136,136 @@ unsigned bar_battery_key(void) {
                ? battery_now(bar_theme()->painter[PAINT_BATTERY] == BATT_CLASSIC_LIGHT)
                : 0;
 }
+/* ---- 播放状态词（中文版）：从 1.9.7 的 navigation.c 迁来 ---- */
+#define PLAY_WORD_W 66
+#define PLAY_WORD_PX 16
+/* Classic's word takes the page name's own box. 96, not the 84 four hanzi at the role's 21 px
+ * would need: theme_font's CJK step-down keeps the word at BAR_CJK_PX, and the wide box rides out
+ * any pass that wrote the role's own size first. */ 
+#define PLAY_WORD_WIDE 96
+/* The bar's CJK text steps down to the clock's ink height: default.ttf draws a hanzi 248/256 em
+ * tall but a digit's cap 183/256 (theme_font), so at the same px the hanzi read a third taller
+ * than the stock clock's 20 px digits — the page names looked their own size on the bar. */
+#define BAR_CJK_PX 15
+
+/* Whether the bar's left belongs to the play state alone: no page name there to show, so the glyph
+ * and its word take that room. Home's list is one ("Q2 Pod" makes way for them while a player
+ * plays) and Now Playing's page the other (bar_title_of names it none). Minimal's bar has no title
+ * of its own: bar_title names the page in the clock instead. A dialog keeps the page under it
+ * (bar_own), as it keeps that page's title. */
+static int state_own_place(void) {
+    if (!st.bar_title) return 1; /* Minimal/Modern: the word stands by the glyph wherever it plays */
+    void *top = window_manager_get_top_window(window_manager());
+    if (top && !tk_strcmp(widget_get_type(top), "window"))
+        st.bar_own = home_menu(top) ||
+                     tk_str_start_with(widget_get_prop_str(top, "name", ""), "playing_page");
+    return st.bar_own;
+}
+
+/* The word's label, created once on the bar itself: a view's own flow would clip the word at the
+ * left group's 145 px once the EQ badge's slot sits between it and the glyph, and would move it
+ * under us on a relayout, so the word takes its place from bar_word_sync instead (its x there). */
+static void play_word_create(void *bar) {
+    if (st.play_word || !st.bar_state) return;
+    if (st.bar_title) /* Classic: the glyph is by the battery on the right, so the word stands
+                       * where the page's name would — two px in (hscroll_label's own margin) and
+                       * on its baseline, so the bar reads as one line whether it shows a name or
+                       * the state. */
+        st.play_word = hscroll_label_create(bar, I(st.bar_title, W_X) + 2, I(st.bar_title, W_Y),
+                                            PLAY_WORD_WIDE, I(st.bar_title, W_H));
+    else
+        st.play_word = hscroll_label_create(bar, 0, 0, PLAY_WORD_W, I(bar, W_H));
+    if (!st.play_word) { /* the bar refused the child: the left view, which stock's own flow keeps */
+        void *left = P(st.bar_state, W_PARENT);
+        if (left)
+            st.play_word = hscroll_label_create(left, 0, 0, PLAY_WORD_W, I(bar, W_H));
+        if (!st.play_word) return;
+    }
+    widget_set_name(st.play_word, "label_playword");
+    /* The page name's own widget and style (bar_title_sync's label_title): its white is the half
+     * the style table states, so Light Mode turns it dark the way it does the page name's. A
+     * plain label with the word's own style stayed white in either half — the style table has no
+     * light value for it — and written inks fought the bar's own styling (V172Y..V172B). */
+    widget_use_style(st.play_word, "s_scrlabel_white20l");
+    /* The bar takes no input, so its children read the disable state's style: the align and — on
+     * Minimal and Modern, whose themes give ROLE_BAR nothing and theme_font writes none — the
+     * size must be written for every state, or the style's own 20 px read where 16 was meant and
+     * the four hanzi outran their 66 px box (#V180A's clipped word). */
+    static const char *const states[] = { "normal", "focused", "disable" };
+    char prop[48];
+    for (unsigned i = 0; i < 3; ++i) {
+        snprintf(prop, sizeof prop, "style:%s:text_align_h", states[i]);
+        widget_set_prop_str(st.play_word, prop, "left");
+        if (!st.bar_title) {
+            snprintf(prop, sizeof prop, "style:%s:font_size", states[i]);
+            widget_set_prop_int(st.play_word, prop, PLAY_WORD_PX);
+        }
+    }
+    widget_set_prop_int(st.play_word, "style:normal:bg_color", 0); /* the bar's own fill shows */
+    widget_set_visible(st.play_word, 0, 0);
+}
+
+/* The word's x beside the glyph (Minimal's and Modern's): the left view's own, then the glyph's,
+ * then the EQ badge's when it shows between them, then a gap — on the bar's own coordinates. */
+static int word_x(void) {
+    void *left = P(st.bar_state, W_PARENT);
+    int x = left ? I(left, W_X) + I(st.bar_state, W_X) + I(st.bar_state, W_W) : I(st.bar_state, W_X);
+    if (st.bar_eq && P(st.bar_eq, W_PARENT) == left && widget_get_visible(st.bar_eq)) {
+        int ex = I(left, W_X) + I(st.bar_eq, W_X) + I(st.bar_eq, W_W);
+        if (ex > x) x = ex;
+    }
+    return x + STATUS_GAP;
+}
+
+/* What the word should say, from the same status bar_state_sync applies, and its room: returns
+ * whether what the bar shows moved, so bar_sync repaints it along with a moved glyph. The visible
+ * flag and the place are written every pass, so stock's own moves of the bar's children come back
+ * before the paint. */
+static int bar_word_sync(void *bar) {
+    int status = bar_status();
+    play_word_create(bar);
+    if (!st.play_word) return 0;
+    /* Minimal/Modern: np_bar.c's bar_title put a page name in this very label.
+     * It owns the text, the width and the visibility from then on; the play
+     * state's word must not write over the name or hide it while stopped. */
+    if (!st.bar_title && st.bar_named) return 0;
+    /* Classic: this word is created in the page name's own box (play_word_create). A dialog
+     * keeps the page under it (state_own_place), but Search and the playlist dialogs name
+     * themselves in that very label (bar_title_sync, pl_box_due): never ink 播放暂停 over 搜索. */
+    const unsigned *name = st.bar_title ? widget_get_text(st.bar_title) : (void *)0;
+    int show = (status == 2 || status == 3) && state_own_place() && !(name && *name);
+    if (!st.bar_title) { /* the word keeps the glyph's side whatever the bar's own relayouts do,
+                          * and takes its 66 px back after a page name widened it (bar_title) */
+        int x = word_x();
+        if (I(st.play_word, W_X) != x || I(st.play_word, W_W) != PLAY_WORD_W)
+            widget_move_resize(st.play_word, x, 0, PLAY_WORD_W, I(st.play_word, W_H));
+    }
+    /* What the bar shows: the glyph's state, the word's room (bit 3), the ink's half (bit 4). */
+    int key = (status == 2 || status == 3 ? status : 0) | (show ? 8 : 0) | (ipod_light() ? 16 : 0);
+    int was = widget_get_visible(st.play_word), changed = key != st.word_key;
+    if (changed) {
+        st.word_key = key, st.word = status;
+        widget_set_text_utf8(st.play_word, status == 2 ? "正在播放" : status == 3 ? "播放暂停" : "");
+        /* The face reads the text — the word was created empty, so its first answer kept the
+         * classic face, which has no hanzi and painted the word as nothing (#V172Y). */
+        theme_font(st.play_word, ROLE_BAR, FONT_ROW);
+        /* Minimal/Modern: theme_font may take ROLE_BAR's size; the word keeps the bar's own. */
+        if (!st.bar_title)
+            for (unsigned i = 0; i < 3; ++i) {
+                char size[48];
+                snprintf(size, sizeof size, "style:%s:font_size",
+                         i == 0 ? "normal" : i == 1 ? "focused" : "disable");
+                widget_set_prop_int(st.play_word, size, PLAY_WORD_PX);
+            }
+    }
+    if (was != show) widget_set_visible(st.play_word, show, 0);
+    return changed || was != show;
+}
+
+
 void bar_sync(widget_t *bar) {
     if (bar_state_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
+    if (bar_word_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
     if (!st.bar_bt || !st.bar_wifi || !st.bar_pct || !st.bar_slot || !st.bar_icon) return;
     int shown = widget_get_visible(st.bar_bt);
     const char *image = shown ? widget_get_prop_str(st.bar_bt, "image", "") : "";
