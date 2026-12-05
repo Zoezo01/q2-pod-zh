@@ -1049,8 +1049,10 @@ static int (*fill_take)(void *, const char *, const char *, const char *);
 static void *fill_take_ctx;
 static int fill_take_row(void *unused, int n, char **v, char **c) {
     (void)unused, (void)c;
-    if (n != 4 || !v[0] || !v[3] || !fill_take) return 0;
-    return fill_take(fill_take_ctx, v[0], v[1] ? v[1] : "", v[3]);
+    /* ERA_ALBUMS asks album, artist, year and the art track: the path is the last column, whatever
+     * the query's shape, and a row without one is skipped. */
+    if (n < 4 || !v[0] || !v[1] || !v[n - 1] || !fill_take) return 0;
+    return fill_take(fill_take_ctx, v[0], v[1], v[n - 1]);
 }
 int ringnav_fill_albums(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
     fill_take = row, fill_take_ctx = ctx;
