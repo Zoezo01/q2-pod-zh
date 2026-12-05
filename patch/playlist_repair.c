@@ -382,13 +382,8 @@ static void rp_say(void) {
     }
     int still = rp.missing - rp.repaired;
     char mended[96] = "", left[96] = "", line[200];
-    if (rp.repaired)
-        tk_snprintf(mended, sizeof mended,
-                    rp.repaired == 1 ? "已修复 %u 首" : "已修复 %u 首",
-                    rp.repaired);
-    if (still)
-        tk_snprintf(left, sizeof left,
-                    still == 1 ? "%u 首仍缺失" : "%u 首仍缺失", still);
+    if (rp.repaired) tk_snprintf(mended, sizeof mended, "已修复 %u 首", rp.repaired);
+    if (still) tk_snprintf(left, sizeof left, "%u 首仍缺失", still);
     utf8_mend(mended), utf8_mend(left); /* a longer translation, cut */
     tk_snprintf(line, sizeof line, *mended && *left ? "%s, %s" : "%s%s", mended, left);
     toast(line);

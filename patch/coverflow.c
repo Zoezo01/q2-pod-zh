@@ -678,9 +678,9 @@ static void cover(widget_t *img, unsigned i, int near) {
 /* Classic's caption: both lines in its face, Now Playing's title's. */
 static int caption_bold(void) { return theme()->font[ROLE_TITLE] == FONT_CLASSIC_LIGHT; }
 
-/* A playlist's count, in buf of size: "1 song", "N songs". */
+/* A playlist's count, in buf of size: "N 首". */
 static const char *songs_text(char *buf, unsigned size, unsigned k) {
-    tk_snprintf(buf, size, k == 1 ? "%u 首" : "%u 首", k);
+    tk_snprintf(buf, size, "%u 首", k);
     return buf;
 }
 

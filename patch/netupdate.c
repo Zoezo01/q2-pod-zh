@@ -1094,7 +1094,7 @@ static void sh_text(int r) {
         snprintf(s, sizeof s, min < 60 ? "已检查 %u 分钟前" : "已检查 %u 小时前",
                  min < 60 ? min : min / 60);
     else if (!app) /* Update All */
-        snprintf(s, sizeof s, sh.updates == 1 ? "%d 个更新" : "%d 个更新", sh.updates);
+        snprintf(s, sizeof s, "%d 个更新", sh.updates);
     else if (busy && sh.cancel)
         t = "正在取消…";
     else if (busy && sh.stage == 1 && sh.percent)

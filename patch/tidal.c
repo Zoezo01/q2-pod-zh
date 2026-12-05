@@ -894,10 +894,7 @@ void tidal_poll(void) {
         char s[160]; /* a sentence in any language */
         if (!g_backlight_status) return;
         /* td.full: the run's next song would have deleted one of its own (trim) */
-        const char *fmt = td.full      ? td.of == 1 ? "Tidal 缓存已满：已保存 %u / %u 首"
-                                                    : "Tidal 缓存已满：已保存 %u / %u 首"
-                          : td.of == 1 ? "已下载 %u / %u 首"
-                                       : "已下载 %u / %u 首";
+        const char *fmt = td.full ? "Tidal 缓存已满：已保存 %u / %u 首" : "已下载 %u / %u 首";
         tk_snprintf(s, sizeof s, fmt, td.told - 1, td.of);
         td.told = 0;
         toast(s);

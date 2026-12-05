@@ -232,6 +232,17 @@ static app_t *slot(const char *id) {
     return a;
 }
 
+/* A theme's name as an app's icon-<theme>.png is named by it (slots_read): the built-ins' names are
+ * Chinese in this build (assets/themes), and an app names its icon by upstream's. A card theme's
+ * own name, or one not known here, is the name itself. */
+static const char *icon_theme_name(const char *name) {
+    static const char *const zh[] = { "简约", "现代", "经典", "经典现代" };
+    static const char *const en[] = { "minimal", "modern", "classic", "classic-modern" };
+    for (unsigned i = 0; i < sizeof zh / sizeof *zh; ++i)
+        if (name && !strcmp(name, zh[i])) return en[i];
+    return name;
+}
+
 /* The card's apps found again, their names read. A slot keeps its app (and its running state) from
  * scan to scan. */
 static void slots_read(void) {
@@ -292,7 +303,7 @@ static void slots_read(void) {
         static const char *const icons[2] = { "icon-40", "icon" };
         char look[16];
         unsigned n = 0;
-        for (const char *c = theme()->name; c && *c && n < sizeof look - 1; ++c)
+        for (const char *c = icon_theme_name(theme()->name); c && *c && n < sizeof look - 1; ++c)
             look[n++] = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c == ' ' ? '-' : *c);
         look[n] = 0;
         tk_snprintf(a->icon, sizeof a->icon, "stream_app");
@@ -3363,7 +3374,7 @@ static void qr_open(const char *state, const char *title) {
                 : widget_factory_create_widget(f, "view", page, QR_COL, 40, w, QR_PX);
     widget_set_text_utf8(
         qr_label(qp.col, x, r[0][0], short_w, r[0][1], "s_scrlabel_white20l", r[0][2], 0xffffffffu),
-        cl ? "用手机" : "用手机");
+        "用手机");
     widget_set_text_utf8(
         qr_label(qp.col, x, r[1][0], short_w, r[1][1], "s_scrlabel_white20l", r[1][2], 0xffffffffu),
         "相机扫描");

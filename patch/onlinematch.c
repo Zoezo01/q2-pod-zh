@@ -923,6 +923,7 @@ static int kg_art(const char *img, char *out) {
         return 1;
     }
     memcpy(out, img, head);
+    /* NOLINTNEXTLINE(bugprone-not-null-terminated-result): the rest follows, NUL included */
     memcpy(out + head, "480", 3);
     memcpy(out + head + 3, at + 6, tail + 1);
     return 1;
