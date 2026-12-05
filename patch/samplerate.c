@@ -232,7 +232,9 @@ void bar_rate_paint(widget_t *bar, canvas_t *canvas) {
             fit_l = lx + rb.w + STATUS_GAP <= c0,
             fit_r = rx - STATUS_GAP >= (c1 > left ? c1 : left);
         if (fit_l || fit_r) {
-            int x = fit_r && (t || !fit_l) ? rx : lx;
+            /* 右侧（电池那一侧）优先：Minimal/Modern 的左侧要留给播放状态词和页面名，
+             * 采样率挤在那边会和「正在播放」以及暂停图标叠在一起。 */
+            int x = fit_r ? rx : lx;
             rect_t r = { x, I(row, W_Y), rb.w, I(row, W_H) };
             draw_centred(canvas, label, n, &r, BATT_PX, RGBA(0xffffff)); /* as paint_battery */
             at = x + 1;
