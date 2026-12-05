@@ -3,11 +3,19 @@ page loads the list again each time it comes back on top, and while songtable is
 an album's songs set aside, is the list that load would make. On test_e2e_library's model: a real sqlite3 songtable
 behind the hooked toolsQueryDbTable, each Albums query counted by kind."""
 import ctypes as C
+import struct
 
 import pytest
 
+import faults
 from conftest import O, claim
-from test_e2e_library import ALBUM, ALBUMS, int_of, music_card, q2, text_of  # noqa: F401 (q2: a fixture)
+from test_coverflow import COVERS, SORT_ARTIST, SORT_YEAR, Cf
+from test_e2e_library import ALBUM, ALBUMS, int_of, key, music_card, q2, text_of  # noqa: F401 (q2: a fixture)
+
+
+@pytest.fixture(scope='module')
+def library(library, tmp_path_factory):
+    return faults.wrapped(library, tmp_path_factory.mktemp('faults'))
 
 
 def card():
@@ -306,3 +314,283 @@ def test_a_list_kept_before_a_scan_is_not_used_while_it_runs(lib):
         assert load(q) == first and count.take() == WHOLE
     finally:
         C.memmove(O['SCAN_DONE'], saved, 8)
+
+
+# Albums' Sort (album_sort.c): the same list, ordered in place as it is read.
+def order(q, i):
+    """Sort's choice i: Album, Artist, Year, Recently Added, Most Played."""
+    q.fw.var('album_sort__at_read', C.c_int).value = i + 1
+
+
+def test_sort_orders_the_list_in_place_and_keeps_it(lib):
+    q, count = lib
+    first = load(q)
+    order(q, 1)
+    count.take()
+    by_artist = load(q)  # picked over the list on show: read again, not the kept one
+    assert count.take()['getAllAlbum'] == 1
+    assert sorted(by_artist) == sorted(first) and by_artist != first
+    named_rows = [r for r in by_artist if r[0] != -1]
+    assert [r[6] for r in named_rows] == sorted((r[6] for r in first if r[0] != -1), key=str.lower)
+    assert by_artist[-1][0] == -1  # Unknown Album last
+    assert load(q) == by_artist and count.take() == NONE  # and that list is kept as Album's was
+    order(q, 0)
+    assert load(q) == first
+
+
+def test_year_goes_by_year_order_and_undated_albums_last(lib):
+    q, count = lib
+    for path, year in (('Zeta/Live/01 D', '1999'), ('Delta/Live/CD1/01 A', '2005'), ('Delta/Live/CD2/01 B', '2005')):
+        q.library.tags[f'/mnt/mmc/Music/{path}.flac']['year'] = year
+    q.update()
+    order(q, 2)
+    newest = load(q)
+    assert [r[6] for r in newest[:2]] == ['Delta', 'Zeta'] and newest[-1][0] == -1
+    q.st('pod_read').value, q.config['YEAROLD'] = 0, '1'  # Year Order: Oldest First, set with the list still kept
+    oldest = load(q)
+    assert [r[6] for r in oldest[:2]] == ['Zeta', 'Delta'] and sorted(oldest[2:]) == sorted(newest[2:])
+
+
+def test_albums_of_one_name_keep_their_art_apart_in_another_order(lib):
+    q, count = lib
+    art_name = q.fw.fn('ringnav_art_name', C.c_int, C.c_char_p, C.c_uint, C.c_uint, C.c_char_p)
+
+    def keys():
+        out = C.create_string_buffer(256)
+        found = {}
+        for i, r in enumerate(q.rows()):
+            art_name(out, 256, i, (text_of(r, 'album') or '').encode())
+            found[int_of(r, 'id')] = out.value
+        return found
+    load(q)
+    want = keys()
+    assert sum(b'\x1f' in k for k in want.values()) >= 4
+    assert -1 not in [int_of(r, 'cue_end') for r in q.rows()]  # Album's rows need no mark: a name's albums are together
+    only = next(r for r in q.rows() if text_of(r, 'album') == 'Second')
+    C.c_int.from_address(only + O['REC_CUE_END']).value = 200  # an album found by a CUE sheet's song: no mark
+    assert keys() == want
+    order(q, 1)
+    load(q)
+    assert keys() == want
+
+
+def test_a_category_s_rows_are_not_albums_to_sort(lib):
+    q, count = lib
+    rows_ = [q.memory.record(kind=4, id_=i + 1, album=a, artist=b) for i, (a, b) in enumerate((('A', 'Zed'), ('B', 'Yan')))]
+
+    def category(cls, *_):
+        q.deques[q.showlist][:] = rows_
+        return len(rows_)
+    q.fw.mock('stock_localclass_trampoline', category)
+    order(q, 1)
+    count.take()
+    for cls in (0xf004, 0xf005, 0xf006):  # Artists, Genres, Composers
+        assert q.fw.fn('ringnav_localclass', C.c_int, C.c_int)(cls) == 2
+        assert q.rows() == rows_ and not count.sql
+
+
+@pytest.mark.parametrize('saved, sort', (('0', 0), ('1', 1), ('2', 6), ('3', 2), ('4', 3), ('5', 0), ('9', 0), ('300', 0), ('-1', 0), ('x', 0), ('', 0)))
+def test_the_saved_order_is_one_of_the_five_or_album(lib, saved, sort):
+    q, _ = lib
+    q.config['ALBUMSORT'] = saved
+    assert q.fw.fn('album_order', C.c_int)() == sort
+
+
+def test_the_order_it_has_picked_changes_nothing(lib):
+    q, _ = lib
+    load(q)
+    q.fw.fn('album_order_pick', None, C.c_int, C.c_void_p)(0, q.rows()[0])
+    assert 'ALBUMSORT' not in q.config and not q.fw.var('album_sort__held', C.c_int).value
+
+
+def test_artists_changed_reads_a_sorted_list_again_but_not_album_order(lib):
+    q, count = lib
+    artists = q.fw.var('fw_ctx_artist_type', C.c_int)
+    load(q)
+    count.take()
+    artists.value = 1 - artists.value
+    load(q)
+    assert count.take() == NONE  # Album's order goes by no artist
+    order(q, 1)
+    load(q)
+    count.take()
+    artists.value = 1 - artists.value
+    load(q)
+    assert count.take()['getAllAlbum'] == 1
+
+
+def test_recently_added_is_by_the_newest_song(lib):
+    q, _ = lib
+    for at, (album, artist) in enumerate((('Kept', 'Gamma'), ('Second', 'Beta'), ('Live', 'Zeta'))):
+        q.library.db.execute('update songtable set time_create=? where album=? and songer=?', (at + 1, album, artist))
+    order(q, 3)
+    assert [r[5] for r in whole(q)][:3] == ['Live', 'Second', 'Kept']
+    assert rows(q)[-1][0] == -1
+
+
+def test_most_played_is_by_the_albums_listens(lib):
+    q, _ = lib
+    plays = {'Beta/Second/01 Rise.flac': 2, 'Beta/Second/02 Fall.flac': 5, 'Junk/Keep/Gem.flac': 6, 'Zeta/Live/01 D.flac': 9}
+    q.disk.files['/mnt/data/ringnav-plays'] = b''.join(
+        struct.pack('<2I', key('/mnt/mmc/Music/' + p), n) for p, n in plays.items()).ljust(8 * O['PLAYS_SLOTS'], b'\0')
+    order(q, 4)
+    assert [r[5] for r in whole(q)][:3] == ['Live', 'Second', 'Kept']  # 9, 2 + 5, 6
+    assert rows(q)[-1][0] == -1
+
+
+def test_a_load_with_no_albums_forgets_the_album_held(lib):
+    q, _ = lib
+    load(q)
+    q.fw.fn('album_order_pick', None, C.c_int, C.c_void_p)(1, q.rows()[0])
+    held = q.fw.var('album_sort__held', C.c_int)
+    assert held.value
+    q.library.db.execute('delete from songtable')
+    q.fw.var('library_gen', C.c_uint).value += 2
+    q.fw.mock('stock_localclass_trampoline', lambda *_: 0)
+    q.fw.fn('ringnav_localclass', C.c_int, C.c_int)(ALBUMS)
+    assert not held.value
+
+
+# A cover's Sort (coverflow.c): the library's covers laid out again, on the same model.
+
+@pytest.fixture
+def covers(lib):
+    q, _ = lib
+    q.fw.fn('cf_restyle', None)()
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    c = q.fw.var('cf', Cf)
+    assert c.page and len(q.deques[c.albums]) > 4
+    return q, c
+
+
+def named(q, c, artist, album='Live'):
+    """The artist's album among the covers: its place and its record."""
+    return next((i, r) for i, r in enumerate(q.deques[c.albums])
+                if (text_of(r, 'album'), text_of(r, 'artist')) == (album, artist))
+
+
+def pick(q, sort, r):
+    q.fw.fn('coverflow_sort_pick', None, C.c_int, C.c_void_p)(sort, r)
+
+
+def centre(q, c):
+    r = q.deques[c.albums][c.album]
+    return text_of(r, 'album'), text_of(r, 'artist')
+
+
+def saved(q, c, r):
+    """The covers' last centre, as a page's close saves it."""
+    c.saved_album = q.fw.fn('album_key', C.c_uint, C.c_void_p)(r)
+
+
+def play(q, c, r):
+    """r's song is the queue's."""
+    q.deques[q.queue][:] = [r]
+
+
+def test_a_pick_centres_the_held_cover_over_the_playing_album_and_the_last_centre(covers):
+    q, c = covers
+    held, first, last = named(q, c, 'Eps')[1], named(q, c, 'Alpha', 'First')[1], named(q, c, 'Zeta')[1]
+    for playing, centred in ((first, last), (last, first)):  # before the held cover in the order, and after it
+        play(q, c, playing)
+        saved(q, c, centred)
+        pick(q, SORT_ARTIST, held)
+        q.run_timers()
+        assert centre(q, c) == ('Live', 'Eps') and c.sort == SORT_ARTIST
+        assert not c.held_id and not c.timer  # the next load's centre is its own, and the covers take touches
+        # not centred on the queue's song, so nothing to follow from: coverflow_tail looks for its album itself
+        assert struct.unpack_from('<Qi', q.fw.var('coverflow__tail', C.c_char * 16)) == (0, -1)
+        pick(q, 0, held)
+        q.run_timers()
+        assert centre(q, c) == ('Live', 'Eps') and c.sort == 0
+
+
+def test_the_order_shown_picked_again_is_left_but_random_is_dealt_again(covers):
+    q, c = covers
+    r = named(q, c, 'Eps')[1]
+    pick(q, 0, r)
+    assert not c.timer and not c.held_id
+    for sort in (0, SORT_ARTIST, 4, 4):  # Random twice
+        if sort < 4:
+            q.disk.files['/mnt/data/ringnav-coversort'] = SORT_ARTIST.to_bytes(4, 'little')  # Display's, Album still on show
+        pick(q, sort, r)
+        assert c.timer
+        q.run_timers()
+        assert c.sort == sort
+
+
+def test_centre_before_the_new_order_is_laid_out_opens_nothing(covers):
+    q, c = covers
+    pick(q, SORT_ARTIST, named(q, c, 'Eps')[1])
+    q.fw.fn('coverflow__pick', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    q.run_timers()
+    assert c.sort == SORT_ARTIST and centre(q, c) == ('Live', 'Eps') and c.screen == COVERS
+
+
+def test_a_held_album_that_is_gone_leaves_the_last_centre(covers):
+    q, c = covers
+    saved(q, c, named(q, c, 'Zeta')[1])
+    pick(q, SORT_ARTIST, named(q, c, 'Eps')[1])
+    c.held_id = 9999
+    q.run_timers()
+    assert centre(q, c) == ('Live', 'Zeta')
+
+
+def test_a_page_closed_before_the_pick_s_load_takes_the_order_at_its_next_open(covers):
+    q, c = covers
+    saved(q, c, named(q, c, 'Zeta')[1])
+    pick(q, SORT_ARTIST, named(q, c, 'Eps')[1])
+    page, c_page = c.page, q.fw.fn('coverflow__closed', C.c_int, C.c_void_p, C.c_void_p)
+    c_page(page, None)
+    assert not c.held_id and not c.timer
+    q.run_timers()
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    names = [text_of(r, 'artist').lower() for r in q.deques[c.albums] if int_of(r, 'id') != -1]
+    assert c.sort == SORT_ARTIST and names == sorted(names)
+    assert centre(q, c) == ('Live', 'Zeta')
+
+
+def test_the_rated_covers_order_leaves_the_library_s_years(covers):
+    q, c = covers
+    pick(q, SORT_YEAR, named(q, c, 'Eps')[1])
+    q.run_timers()
+    years = q.fw.var('coverflow_albums__years', C.c_void_p)
+    n = len(q.deques[c.albums])
+    assert years.value and c.sort == SORT_YEAR
+    kept = (C.c_ushort * n).from_address(years.value)
+    kept[:] = list(range(1, n + 1))
+    c.scoped = 2  # RATED_ALBUMS
+    out = q.fw.fn('sorted', C.c_void_p)()
+    c.scoped = 0
+    assert out != c.stock and (C.c_ushort * n).from_address(years.value)[:] == list(range(1, n + 1))
+    group = q.fw.fn('coverflow_group', C.c_uint, C.c_int)  # what the wheel's year letters go by
+    assert [group(i) & 0xffff for i in range(n)] == list(range(1, n + 1))
+
+
+def test_the_rated_albums_sort_card_stays_at_the_centre(covers):
+    q, c = covers
+    c.scoped = 2  # RATED_ALBUMS
+    q.fw.fn('coverflow__resort', C.c_int, C.c_void_p)(None)
+    assert c.album == len(q.deques[c.albums])
+    c.scoped = 0
+
+
+def test_albums_with_no_memory_for_an_order_keep_stock_s(lib):
+    q, _ = lib
+    first = load(q)
+    order(q, 1)
+    failed = q.fw.var('library_failed', C.c_uint).value
+    faults.arm(q.fw, calloc_from=96 * len(first))  # ARTIST_KEY, a row: the names alone
+    q.fw.fn('album_sort', None, C.c_void_p, C.c_int)(q.showlist, len(first))
+    faults.arm(q.fw)
+    assert rows(q) == first and faults.failed(q.fw)
+    assert q.fw.var('library_failed', C.c_uint).value == failed + 1  # a load it touched is not kept
+
+
+def test_the_covers_with_no_memory_for_an_order_keep_stock_s_and_say_album(covers):
+    q, c = covers
+    faults.arm(q.fw, calloc_from=96 * len(q.deques[c.albums]))
+    pick(q, SORT_ARTIST, named(q, c, 'Eps')[1])
+    q.run_timers()
+    faults.arm(q.fw)
+    assert c.sort == 0 and c.albums == c.stock and faults.failed(q.fw)

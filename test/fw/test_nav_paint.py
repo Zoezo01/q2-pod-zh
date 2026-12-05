@@ -11,7 +11,7 @@ import pytest
 
 import host
 from conftest import O, Files, block, in_fork, Config, rgba, st
-from test_nav_loop import LIBC, Clock, Flip, Land  # coverflow.c's cf_flip_t, fl; coverflow_land.c's land
+from test_nav_loop import LIBC, Clock, Flip, Land  # coverflow_render.c's cf_flip_t, fl; coverflow_land.c's land
 
 W_X, W_Y, W_W, W_H, W_PARENT = O['W_X'], O['W_Y'], O['W_W'], O['W_H'], O['W_PARENT']
 CANVAS_LCD, LCD_FILL_COLOR = O['CANVAS_LCD'], O['LCD_FILL_COLOR']
@@ -20,11 +20,11 @@ STOCK_RED, PAPER, INK = O['STOCK_RED'], O['LIGHT_PAPER'], O['LIGHT_INK']
 RET_OK, RET_REMOVE, RET_REPEAT = 0, 7, 8
 OFFSETS = (host.ROOT/'patch/offsets.inc').read_text()
 STRINGS = dict(re.findall(r'^#define (\w+) +"([^"]*)"', OFFSETS, re.M))
-ACCENTS = [[int(v, 16) for v in re.findall(r'0x[0-9a-f]+', row)] for row in re.findall(r'\{ (0x[^}]*)\}', OFFSETS)][:9]
+ACCENTS = [[int(v, 16) for v in re.findall(r'0x[0-9a-f]+', row)] for row in re.findall(r'\{ (0x[^}]*)\}', OFFSETS)][:11]
 GRAPHITE, CRIMSON, TIDAL, IVORY = 0, 1, 2, 7
 LIGHT, RED = 2, 3  # ACCENTS' columns: the light tone, the red tone
 MINIMAL, CLASSIC, MODERN = '0', '1', '2'
-CLASSIC_BLUE = 9  # Classic's own scheme, after the nine accents
+CLASSIC_BLUE, PINK = 9, 10  # Classic's own row; the pale one
 # bitmap_t's formats (u16 @0xe) and where each keeps r, g, b and a (docs/internals.md#accent)
 AT = {1: (0, 1, 2, 3), 2: (3, 2, 1, 0), 3: (2, 1, 0, 3), 4: (1, 2, 3, 0)}
 OPAQUE, PREMULTI = 1, O['BITMAP_PREMULTI']
@@ -306,6 +306,25 @@ def test_ivory_s_card_inks_the_list_marks_with_the_chevron(fw, bitmaps, scheme, 
     image_add(fw, name, bm)
     grey = scheme('chevron') & 255
     assert bm.rows() == [[(grey,) * 3 + (255,), (grey,) * 3 + (0x80,)]]
+
+
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+@pytest.mark.parametrize('name', [b'list_into', b'bt_lefticon', b'bt_refresh', b'list_delete'])
+def test_pink_greys_the_list_marks(fw, bitmaps, look, key, name):
+    """White marks would vanish on the pale row: the grey reads on it and on black."""
+    theme(fw, look, **{key: str(PINK)})
+    bm = bitmaps(fw, [[WHITE, (255, 255, 255, 0x80)]])
+    image_add(fw, name, bm)
+    assert bm.rows() == [[(0x77,) * 3 + (255,), (0x77,) * 3 + (0x80,)]]
+
+
+@pytest.mark.parametrize('accent, want', [(PINK, 0x171717), (TIDAL, 0xffffff)])
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_classic_s_selected_chevron_is_dark_on_pink(fw, bitmaps, light, accent, want):
+    theme(fw, CLASSIC, LIGHT=light, CLASSIC_LIGHT_ACCENT=str(accent))
+    bm = bitmaps(fw, [[WHITE, (255, 255, 255, 0x80)]])
+    image_add(fw, b'classic_light_chevron', bm)
+    assert [p[3] for p in bm.rows()[0]] == [255, 0x80] and bm.get(0, 0) == px(want)
 
 
 def test_another_minimal_accent_keeps_the_list_marks_white(fw, bitmaps):
@@ -927,6 +946,15 @@ def test_classic_s_selection_text_is_its_own(fw, st, world, scheme):
     assert style_color(fw, rgba(0x808080, 0x80), b'text_color') == rgba(0x808080, 0x80)
 
 
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (CLASSIC, 'CLASSIC_LIGHT_ACCENT'), (MODERN, 'ACCENT')])
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_pink_s_selection_text_is_near_black(fw, st, world, light, look, key):
+    theme(fw, look, LIGHT=light, **{key: str(PINK)})
+    _, row, _ = selection(world, st)
+    st('sel_accent', C.c_void_p).value = row
+    assert style_color(fw, rgba(0xffffff, 0x80), b'text_color') == rgba(0x171717, 0x80)
+
+
 def test_ivory_s_card_darkens_the_selected_row_s_text(fw, st, world, scheme):
     """On the off-white card (the scheme's fill) white text would vanish: both inks darker than the card, the
     title's darker than a second line's, which every grey shares; alpha kept."""
@@ -1104,6 +1132,20 @@ def test_a_pressed_row_is_grey_in_the_selection_s_shape(fw, world, rounded, inse
     assert paint_bg(fw, row, canvas, stock=5) == 5  # the row's own (clear) background is still stock's
     _, _, w, h = world.at(row)
     assert canvas.rounded == [((inset, 0, w - 2 * inset, h), PH_GREY, h // 2 if inset else 0)]
+    assert paint_bg(fw, button, canvas, stock=5) == 0 and len(fw.calls('stock_paint_bg_trampoline')) == 1
+
+
+@pytest.mark.parametrize('rounded, inset', [('0', 0), ('1', O['SEL_INSET'])])
+def test_a_pressed_row_s_centred_button_is_the_row_s_body(fw, world, rounded, inset):
+    """Stock's 70 px button centred in its 78 px row (Lock Screen, More, Update Library): the whole row's pill, and
+    not the button's own box, whose square corners showed behind it (#655)."""
+    theme(fw, MINIMAL, ROUNDED=rounded)
+    surface = world.add(world.window('screensaver_page'), 'list', 'scroll_view')
+    row = world.add(surface, 'row', 'list_item', box=(0, 0, 375, 78))
+    button = world.add(row, 'btn', 'button', box=(20, 4, 335, 70), style='s_btn_listitem', state_for_style='pressed')
+    canvas = Canvas(fw)
+    paint_bg(fw, row, canvas)
+    assert canvas.rounded == [((inset, 0, 375 - 2 * inset, 78), PH_GREY, 39 if inset else 0)]
     assert paint_bg(fw, button, canvas, stock=5) == 0 and len(fw.calls('stock_paint_bg_trampoline')) == 1
 
 

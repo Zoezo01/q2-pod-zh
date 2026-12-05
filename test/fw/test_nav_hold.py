@@ -13,7 +13,8 @@ import test_nav_loop as NL  # Now Playing's update (NP_UPDATE) and the window ma
 from conftest import O, Deques, Files, Rows, claim, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name
 from test_nav_display_library import Ple  # playlists.c's editor state
 from test_navigation import directory
-from test_coverflow import Cf  # coverflow.c's state
+from test_coverflow import PLAYLISTS, Cf  # coverflow.c's state, and its scope for the playlists' covers
+from test_e2e_library import QA  # queue_menu.c's actions by name
 
 W_X, W_PARENT, W_EMITTER = O['W_X'], O['W_PARENT'], O['W_EMITTER']
 EMIT_TYPE, EMIT_PENDING_REMOVE, EMIT_NEXT = O['EMIT_TYPE'], O['EMIT_PENDING_REMOVE'], O['EMIT_NEXT']
@@ -1225,6 +1226,47 @@ def test_a_row_run_after_the_page_went_does_nothing(classic, ui):
     assert not ui.dispatched
 
 
+def menu_over_the_covers(fw, ui, classic, st, qm, action):
+    """The menu's state as the hold leaves it, set by hand: the playlists' covers over Classic's Playlists page, and
+    the menu over them with a row picked."""
+    p = classic()
+    p.ring(p.win)
+    covers = ui.window('coverflow_page')
+    ui.nodes[ui.wm].children = ui.stack  # the window manager's children are its windows, as the covers walk them
+    cf = fw.var('cf', Cf)
+    cf.page, cf.scoped = covers, PLAYLISTS
+    dialog = ui.window('dialog')
+    st('qm_dialog', C.c_void_p).value = dialog
+    qm('qm_action').value = QA[action]
+    return covers, dialog, cf
+
+
+@pytest.mark.parametrize('action, stock', [('NEW_PLAYLIST', PL_NEW), ('EDIT_PLAYLISTS', PL_EDIT)])
+def test_the_covers_menu_runs_the_page_s_own_row_once_the_menu_has_gone(fw, ui, classic, st, qm, action, stock):
+    """New Playlist and Select Playlists… from the hold's menu over the covers: nothing runs inside the menu's close;
+    the pass after, the covers close over the Playlists page; the pass after that, the page's own row runs stock's
+    handler, as a click on it does."""
+    covers, dialog, _ = menu_over_the_covers(fw, ui, classic, st, qm, action)
+    fw.fn('queue_menu__qm_run', C.c_int, C.c_void_p)(None)
+    assert dialog not in ui.stack and covers in ui.stack and not ui.dispatched
+    assert ui.fn('queue_menu__qm_edit_run') in ui.pending()
+    ui.due('queue_menu__qm_edit_run')
+    assert covers not in ui.stack and not ui.dispatched
+    ui.due('pl_due')
+    assert [ui.handlers(t, EVT_CLICK) for t, _ in ui.dispatched] == [[PL_STOCK[stock]]]
+
+
+def test_the_covers_gone_before_the_pass_after_the_menu_runs_nothing(fw, ui, classic, st, qm):
+    covers, dialog, cf = menu_over_the_covers(fw, ui, classic, st, qm, 'NEW_PLAYLIST')
+    fw.fn('queue_menu__qm_run', C.c_int, C.c_void_p)(None)
+    ui.close(covers)
+    cf.page, cf.scoped = None, 0  # as the covers' own close leaves them
+    assert ui.fn('queue_menu__qm_edit_run') in ui.pending()
+    ui.due('queue_menu__qm_edit_run')
+    ui.due('pl_due')
+    assert not ui.dispatched
+
+
 def select_mode(p, ui, fw):
     """Select Playlists… as stock's handler takes it: g_navbar_status 1, the rows rebuilt with their marks."""
     def edit(w, e, *_):
@@ -1864,6 +1906,55 @@ def test_a_cover_s_menu_reads_its_cover_through_the_blink(hold, recs, ui, fw):
     hold.hold()
     hold.menu()
     assert hold.dialog in ui.stack and fw.fn('qm_record', C.c_void_p)() == album  # the menu on top: the cover still
+
+
+LIBRARY_SORTS = ['Album', 'Artist', 'Year', 'Recently Added', 'Most Played', 'Random']
+
+
+def on_a_cover(hold, recs, ui, fw, scoped=0):
+    """Cover Flow on two covers, the second at the centre, its hold menu open."""
+    albums = [recs(path=f'/mnt/mmc/Music/{a}', album=a, artist='The Beatles', kind=4, id_=i + 7) for i, a in enumerate('ab')]
+    cf = cover_flow(fw, ui, 1)  # COVERS
+    cf.scoped = scoped
+    hold.slide = C.create_string_buffer(0x100)
+    struct.pack_into('<i', hold.slide, O['SLIDE_INDEX'], 1)
+    cf.slide, cf.albums = C.addressof(hold.slide), hold.deques.new(albums)
+    hold.hold()
+    return cf, hold.menu()
+
+
+def test_a_cover_s_sort_lists_the_library_s_orders_and_saves_the_one_picked(hold, recs, ui, fw):
+    hold.card.files['/mnt/data/ringnav-coversort'] = (6).to_bytes(4, 'little')  # Year
+    cf, rows = on_a_cover(hold, recs, ui, fw)
+    assert rows[-1] == 'Sort: Year'
+    hold.pick('Sort: Year')
+    assert hold.title() == 'Sort' and ui.rows(hold.view()) == LIBRARY_SORTS and ticked_rows(ui, hold.view()) == ['Year']
+    hold.pick('Most Played')
+    assert hold.dialog not in ui.stack and not ui.toasts
+    assert hold.card.files['/mnt/data/ringnav-coversort'] == (3).to_bytes(4, 'little')
+    assert (cf.sort, cf.held_id) == (3, 8) and ui.pending() == [ui.fn('coverflow__resorted')]  # the held cover's id
+
+
+def test_the_rated_albums_covers_have_their_own_sorts(hold, recs, ui, fw):
+    hold.card.files['/mnt/data/ringnav-coversort'] = (6).to_bytes(4, 'little')
+    fw.var('cf', Cf).sort = 5  # Rating
+    cf, rows = on_a_cover(hold, recs, ui, fw, scoped=2)
+    assert rows[-1] == 'Sort: Rating'
+    hold.pick('Sort: Rating')
+    assert ui.rows(hold.view()) == ['Rating', 'Album', 'Artist', 'Year', 'Most Played']
+    hold.pick('Album')
+    assert hold.card.files['/mnt/data/ringnav-ratedsort'] == bytes(4)
+    assert hold.card.files['/mnt/data/ringnav-coversort'] == (6).to_bytes(4, 'little')  # the library's stays
+
+
+def test_an_artist_s_covers_have_no_sort(hold, recs, ui, fw):
+    _, rows = on_a_cover(hold, recs, ui, fw, scoped=1)
+    assert not [r for r in rows if r.startswith('Sort')]
+
+
+@pytest.mark.parametrize('text, word', [(b'Sort: Year', b'Year'), (b'Ordre : Album', b'Album'), (b'Par album', b'Par album')])
+def test_a_choice_is_its_sort_text_past_the_colon(fw, text, word):
+    assert fw.fn('after_colon', C.c_char_p, C.c_char_p)(text) == word
 
 
 def test_go_to_folder_opens_the_songs_folder(hold, recs, ui, st):
@@ -2722,8 +2813,55 @@ def test_an_album_rows_menu_shuffles_rates_and_goes_to_its_artist(hold, recs, ui
     hold.songs_page('localclass_page', albums, sel=1, cls=0xf003)
     hold.hold()
     assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Add to Favourites', 'Rate Album', 'Add to Playlist',
-                           'Go to Artist']
+                           'Go to Artist', 'Sort: Album']
     assert hold.title() == 'Revolver'
+
+
+def test_an_album_rows_sort_saves_the_order_before_the_menu_closes(hold, recs, ui, st, fw):
+    albums = [recs(album=a, artist='The Beatles', kind=4, id_=i + 1) for i, a in enumerate(('Help!', 'Revolver'))]
+    hold.songs_page('album_page', albums, sel=1, cls=0xf003)
+    hold.hold()
+    hold.menu()
+    hold.pick('Sort: Album')
+    assert hold.title() == 'Sort' and ticked_rows(ui, hold.view()) == ['Album']
+    assert ui.rows(hold.view()) == ['Album', 'Artist', 'Year', 'Recently Added', 'Most Played']  # no Random: a list to find in
+    hold.pick('Year')
+    calls = [n for n, _ in fw.calls() if n in ('write_int_config', 'window_close')]
+    assert calls[-2:] == ['write_int_config', 'window_close']  # the page loads its list inside the close
+    saved = [(a[0], cstr(a[1]), cstr(a[2])) for _, a in fw.calls('write_int_config')]
+    assert saved == [(2, 'Q2POD', 'ALBUMSORT')] and fw.fn('album_order', C.c_int)() == 6  # SORT_YEAR
+    # the load: the album held is found again by its id, and its row selected once the page has its rows
+    table = ui.child(hold.page, 'table_client', 0, 30, 375, 290)
+    ui.nodes[table].name = 'table_client'
+    ui.nodes[hold.list].visible = False  # the page's own list is its table
+    for field, value in (('ROW_HEIGHT', 72), ('TABLE_ROWS', 2)):
+        C.c_int.from_address(table + O[field]).value = value
+    fw.mock('toolsQueryDbTable', lambda *_: 0)
+    hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value].reverse()
+    fw.fn('album_sort', None, C.c_void_p, C.c_int)(fw.var('fw_ctx_p_deque_showlist', C.c_uint).value, 2)
+    ui.due('album_sort__held_due')
+    props = ui.nodes[table].props
+    assert (props['_ringnav_index'], props['_ringnav_count']) == (0, 2) and not fw.var('album_sort__held', C.c_int).value
+    assert fw.calls('widget_invalidate_force')[-1][1][0] == table
+    _, row, scope = st('pos', C.c_int * 3)
+    assert (row, scope) == (1, C.c_int(props['_ringnav_scope']).value)  # the next open's row too, + 1
+
+
+@pytest.mark.parametrize('page, held', [('artistinfo_page', 1), ('album_page', 9)])
+def test_another_page_s_rows_or_a_gone_album_s_are_left_alone(hold, recs, ui, fw, page, held):
+    hold.songs_page(page, [recs(album='Help!', artist='The Beatles', kind=4, id_=1)], sel=0, cls=0xf003)
+    table = ui.child(hold.page, 'table_client', 0, 30, 375, 290)
+    ui.nodes[table].name = 'table_client'
+    fw.var('album_sort__held', C.c_int).value = held
+    fw.fn('album_sort__held_due', C.c_int, C.c_void_p)(None)
+    assert '_ringnav_index' not in ui.nodes[table].props
+
+
+@pytest.mark.parametrize('page, cls', [('album_page', 0xff01), ('localclass_page', 0xf004)])
+def test_the_other_lists_rows_have_no_sort(hold, recs, page, cls):
+    hold.songs_page(page, [recs(album='Help!', artist='The Beatles', kind=4, id_=1)], sel=0, cls=cls)
+    hold.hold()
+    assert not [r for r in hold.menu() if r.startswith('Sort')]
 
 
 def test_an_albums_favourite_is_kept_for_its_next_menu(hold, recs, ui):
@@ -2763,7 +2901,7 @@ def test_a_hold_on_homes_cover_flow_row_opens_displays_cover_flow_page(hold, rec
     hold.songs_page('home_page', [recs(), recs()], sel=sel, showlist=False)
     ui.nodes[ui.kids(ui.kids(hold.list)[1])[0]].name = 'img_cover_flow'
     seen = []
-    ui.routes['systemset/display_page'] = lambda ctx: seen.append(fw.var('navigation__display_sub', C.c_int).value)
+    ui.routes['systemset/display_page'] = lambda ctx: seen.append(fw.var('settings__display_sub', C.c_int).value)
     assert hold.hold() == (STOP if opened else 0)  # another row's hold stays stock's
     assert seen == opened and hold.menu() is None
 
@@ -2961,12 +3099,12 @@ def test_a_playlist_rows_more_opens_its_dots_page(hold, recs, ui, st, fw, stock_
     p.ring(p.win)  # stock's rows as they are: a set with toolbars
     fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(p.view, 3, 5)  # Import, Export, Gym, then Road Trip
     hold.hold()
-    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'More…'] and hold.title() == 'Road Trip'
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…'] and hold.title() == 'Road Trip'
     hold.pick('More…')
     assert ui.contexts[-1] == ('localmusic/playlistsmore_page', 1)
 
 
-@pytest.mark.parametrize('add, menu', [(0, ['Play Next', 'Add to Queue', 'Shuffle', 'More…']), (1, None)])
+@pytest.mark.parametrize('add, menu', [(0, ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…']), (1, None)])
 def test_the_add_to_playlist_pickers_hold_is_stocks(hold, recs, ui, fw, stock_globals, add, menu):
     """The picker is playlist_page too, its rows a playlist each with its dots over the same playlists: only its
     add mode tells it from the list."""
@@ -3140,7 +3278,7 @@ def test_a_press_stuck_past_the_limit_is_aborted_and_released_where_it_was(fw, u
     fw.mock('stock_input_trampoline', lambda wm, e, *_: seen.append((wm, C.c_int.from_address(e).value, C.c_int.from_address(e + EVENT_X).value,
                                                                      C.c_int.from_address(e + EVENT_Y).value)))
     st('touch_at', C.c_uint).value, st('touch_x').value, st('touch_y').value = 100000 - O['STALE_TOUCH_MS'], 120, 200
-    heal = fw.fn('navigation__stale_heal', None)
+    heal = fw.fn('stale_heal', None)
     heal()
     assert not seen  # nothing pressed
     ui.pressed = 1
@@ -3154,7 +3292,7 @@ def test_a_press_younger_than_the_limit_is_left(fw, ui, st):
     fw.mock('time_now_ms', lambda *_: 100000)
     st('touch_at', C.c_uint).value = 100001 - O['STALE_TOUCH_MS']
     ui.pressed = 1
-    fw.fn('navigation__stale_heal', None)()
+    fw.fn('stale_heal', None)()
     assert not fw.calls('stock_input_trampoline')
 
 
@@ -3162,7 +3300,7 @@ def test_a_stale_press_is_noted_eight_times_a_boot(fw, ui, st):
     card = Card(fw)
     ui.window('allmusic_page')
     fw.mock('time_now_ms', lambda *_: 61000)
-    note = fw.fn('navigation__stale_note', None, C.c_uint)
+    note = fw.fn('input_gates__stale_note', None, C.c_uint)
     for _ in range(9):
         note(5100)
     lines = card.files['/mnt/data/q2-wheel.log'].decode().splitlines()
@@ -3175,13 +3313,13 @@ def test_a_note_says_whether_the_touch_thread_holds_a_press(fw, ui):
     loop = C.create_string_buffer(0x80)
     loop[O['LOOP_PRESSED']] = b'\x01'
     fw.mock('main_loop', lambda *_: C.addressof(loop))
-    fw.fn('navigation__stale_note', None, C.c_uint)(6000)
+    fw.fn('input_gates__stale_note', None, C.c_uint)(6000)
     assert ' thread=1 ' in card.files['/mnt/data/q2-wheel.log'].decode()
 
 
 def test_a_note_with_no_log_writes_nothing(fw, ui):
     fw.mock('fw_fopen', lambda *_: 0)
-    fw.fn('navigation__stale_note', None, C.c_uint)(5100)
+    fw.fn('input_gates__stale_note', None, C.c_uint)(5100)
     assert not fw.calls('fw_fputs')
 
 
@@ -3236,7 +3374,7 @@ class Player:
         fw.mock('mclGetPlayStatus', lambda *_: self.status)
         fw.mock('stock_seek_time_trampoline', lambda s, *_: self.seeks.append(C.c_int(s).value))
         fw.mock('fw_time', lambda *_: 1700000000)
-        self.poll_fn = fw.fn('navigation__resume_poll', None)
+        self.poll_fn = fw.fn('resume_poll', None)
         mcl.type = 1
 
     def times(self, sec, total, *_):
@@ -3326,7 +3464,7 @@ def test_a_place_near_either_end_is_forgotten(player, recs):
 
 def test_a_place_already_first_writes_nothing(fw, ui, st):
     card = Card(fw)
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     keep(7, 100, 3600)
     first = card.files[RESUME_FILE]
     card.files.clear()
@@ -3337,7 +3475,7 @@ def test_a_place_already_first_writes_nothing(fw, ui, st):
 
 def test_a_full_ring_drops_its_oldest_place(fw, ui, st):
     card = Card(fw)
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     for k in range(1, O['RESUME_SLOTS'] + 2):
         keep(k, 100 + k, 3600)
     kept = ring(card.files[RESUME_FILE])
@@ -3351,9 +3489,9 @@ def table_saves(fw):
         return [k for k, _ in struct.iter_unpack('<II', data) if k]
     return {
         'plays': (PLAYS_FILE, struct.pack('<II', 0x100, 9).ljust(8 * O['PLAYS_SLOTS'], b'\0'),
-                  lambda: fw.fn('navigation__play_count', None, C.c_void_p, C.c_uint)(None, 0x200), pairs),
+                  lambda: fw.fn('resume__play_count', None, C.c_void_p, C.c_uint)(None, 0x200), pairs),
         'places': (RESUME_FILE, places_file((0x100, 500)),
-                   lambda: fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)(0x200, 100, 3600), pairs),
+                   lambda: fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)(0x200, 100, 3600), pairs),
         'ratings': ('/mnt/data/ringnav-ratings', struct.pack('<I', 0x100 | 2).ljust(O['RATE_SLOTS'] * 4, b'\0'),
                     lambda: fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)(0, 0x200, 3),
                     lambda data: [w & ~7 for w in struct.unpack(f'<{len(data) // 4}I', data) if w]),
@@ -3411,7 +3549,7 @@ def test_a_place_the_ring_could_not_be_read_for_is_not_kept(fw, ui, st):
     """A ring that could not be read is never written over: the next save reads it again."""
     old = places_file((5, 500))
     card = Card(fw, {RESUME_FILE: old})
-    keep = fw.fn('navigation__spot_keep', None, C.c_uint, C.c_int, C.c_int)
+    keep = fw.fn('resume__spot_keep', None, C.c_uint, C.c_int, C.c_int)
     card.fail_open = 5  # EIO
     keep(7, 100, 3600)
     assert card.files[RESUME_FILE] == old

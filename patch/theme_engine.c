@@ -87,9 +87,14 @@ unsigned mix(unsigned from, unsigned to, int j, int n) {
  * (docs/ipod.md#display-settings). */
 static const unsigned accents[][5] = { ACCENTS };
 _Static_assert(sizeof accents / sizeof *accents == ACCENT_N, "one accent per ACCENTS row");
-const char *const accent_names[] = { "强调色：石墨",  "强调色：绯红", "强调色：潮汐",
-                                     "强调色：香槟", "强调色：钴蓝",  "强调色：橘橙",
-                                     "强调色：梅紫",      "强调色：象牙白",   "强调色：青绿" };
+const char *const accent_names[] = {
+    N_("Accent: Graphite"), N_("Accent: Crimson"),
+    N_("Accent: Tidal"),    N_("Accent: Champagne"),
+    N_("Accent: Cobalt"),   N_("Accent: Tangerine"),
+    N_("Accent: Plum"),     N_("Accent: Ivory"),
+    N_("Accent: Green"),    "", /* Classic Blue: its scheme's label */
+    N_("Accent: Pink")
+};
 _Static_assert(sizeof accent_names / sizeof *accent_names == ACCENT_N, "one name per ACCENTS row");
 _Static_assert(sizeof st.setting_label / sizeof *st.setting_label == SETTING_OWN + THEME_KEYS,
                "one label per Display row");
@@ -256,7 +261,7 @@ int setting(int i) {
 }
 /* A theme's own choice (OWN_*): its stored value while the theme offers it, else 0. */
 static int theme_own(int k) { return option_of(theme(), SETTING_OWN + k) ? st.own[k] : 0; }
-/* Classic's Home in Split (coverflow.c): Library on Home and Row Preview */
+/* Classic's Home in Split (coverflow_home.c): Library on Home and Row Preview */
 int home_lib_on(void) { return theme_own(OWN_HOMELIB); }
 int row_preview_on(void) { return theme_own(OWN_ROWPREVIEW); }
 /* Show Wordmark: Home's title in Classic's bar, on unless chosen (coverflow_home_title) */
@@ -290,7 +295,8 @@ static int shortcut_target(void) {
     int s = shortcut();
     return s == SHORTCUT_NONE ? 3 : s;
 }
-/* Whether the Shortcut opens a card app (coverflow.c's pane: its pane.png, else the Games icon). */
+/* Whether the Shortcut opens a card app (coverflow_home.c's pane: its pane.png, else the Games
+ * icon). */
 int shortcut_is_app(void) { return shortcut_target() == SHORTCUT_APP; }
 /* Whether the Shortcut's card app's binary is on the card, a stat (bar_sync asks it). */
 int shortcut_app_there(void) {
@@ -349,7 +355,7 @@ const char *const shortcut_names[SETTING_N_SHORTCUT] = {
     "已评价表演者"
 };
 _Static_assert(SHORTCUT_RATED_ARTISTS + 1 == SETTING_N_SHORTCUT, "Rated Artists is the last");
-/* The Shortcut's name: coverflow.c's pane compares it, and tr() shows it. */
+/* The Shortcut's name: coverflow_home.c's pane compares it, and tr() shows it. */
 const char *ipod_home_shortcut(void) {
     int s = shortcut_target();
     return s == SHORTCUT_APP ? addon_name_of(shortcut_app()) : shortcut_names[s];
@@ -388,13 +394,19 @@ int home_shortcut_open(void *ctx, event_t *event) {
                                      (void *)(long)(s == 1 ? 0xf004 : 0xf00a));
 }
 /* Light Mode keeps a coloured accent's tones; a neutral one (Graphite, Ivory) takes its silver red
- * tone for both, which flips dark. Before flip. */
+ * tone for both, which flips dark, and a pale one (Pink) its deeper light tone, which reads on the
+ * paper. Before flip. */
 unsigned tone_of(const unsigned *a, int tone) {
-    return ipod_light() && neutral(a[0]) ? a[TONE_RED] : a[tone];
+    return !ipod_light()       ? a[tone]
+           : neutral(a[0])     ? a[TONE_RED]
+           : bright_tone(a[0]) ? a[TONE_LIGHT]
+                               : a[tone];
 }
 unsigned accent_tone(int tone) {
     const scheme_t *S = scheme();
-    return tone == TONE_LIGHT && S->flags & SCHEME_CARD ? S->fill : tone_of(S->tones, tone);
+    if (tone == TONE_LIGHT && S->flags & SCHEME_CARD) return S->fill;
+    /* a pale accent's fills, with nothing white on them, are the accent itself */
+    return tone_of(S->tones, tone == TONE_LIGHT && bright_tone(S->tones[0]) ? 0 : tone);
 }
 
 /* A color_t (bytes r, g, b, a) that is stock red blended with a neutral, t * red + k * white per

@@ -12,7 +12,7 @@ from ipod import AUDIT, GEOM_VALS, INC, O, SET0, SLIDE, VALUE_NAMES, Geometry, c
 
 
 ACCENTS_BLOCK = need(re.search(r'#define ACCENTS (?:.*\\\n)*.*', INC), 'Missing ACCENTS')[0]
-ACCENT_NAMES = [n.lower() for n in re.findall(r'\}\s*,?\s*/\* (\w+)', ACCENTS_BLOCK)]
+ACCENT_NAMES = [n.lower() for n in re.findall(r'\}\s*,?\s*/\* ([\w-]+)', ACCENTS_BLOCK)]
 ACCENT_TONES = [[int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]{6})', row)] for row in re.findall(r'\{([^}]*)\}', ACCENTS_BLOCK)]
 ALL_ACCENTS = (1 << len(ACCENT_NAMES)) - 1
 SETTINGS = {'light': ('SETTING_LIGHT', ('off', 'on', 'auto')), 'accent': ('SETTING_ACCENT', ACCENT_NAMES),
@@ -779,17 +779,20 @@ def resolve(root, by_id, seen=()):
         elif c.tag == 'colorScheme':
             n = c.attrs.get('name')  # none: every scheme the theme has
             own = n is not None and 'base' in c.attrs  # a scheme of the theme's own, after the ACCENTS rows
-            if own:
+            labelled = n in ACCENT_NAMES and 'label' in c.attrs  # an ACCENTS row the theme makes its own
+            if own or labelled:
                 label = c.attrs.get('label', '')
-                if n in ACCENT_NAMES:
+                if own and n in ACCENT_NAMES:
                     err(c, f'{n}: an ACCENTS row takes no base')
-                if c.attrs['base'] not in ACCENT_NAMES:
+                if own and c.attrs['base'] not in ACCENT_NAMES:
                     err(c, f'{n}: unknown base {c.attrs["base"]}')
                 if not label:
                     err(c, f'{n}: an own scheme needs a label')
                 if len(label.encode()) > 48 or re.search('[\x00-\x1f\x7f-\x9f]', label):
                     err(c, f'{n}: label: expected 1..48 bytes, no control characters')
-                if n not in scheme_names(t):
+                if labelled:
+                    t['schemes'][ACCENT_NAMES.index(n)]['label'] = label
+                elif n not in scheme_names(t):
                     b = t['schemes'][ACCENT_NAMES.index(c.attrs['base'])]
                     t['schemes'].append(dict(b, name=n, label=label, base=ACCENT_NAMES.index(c.attrs['base']),
                                              light=dict(b['light'])))
@@ -801,7 +804,7 @@ def resolve(root, by_id, seen=()):
                 named.append((c, n))
             targets = t['schemes'] if n is None else [t['schemes'][names.index(n)]]
             for attr, text in c.attrs.items():
-                if attr == 'name' or own and attr in ('base', 'label'):
+                if attr == 'name' or own and attr == 'base' or (own or labelled) and attr == 'label':
                     continue
                 h, k = split_half(attr)
                 path = f'scheme.{k}'
@@ -947,8 +950,8 @@ def validate(t, name):
         err(f"{t['accent_key']} declared twice")
     if not t['accents']:
         err('colorSchemes is empty')
-    if len(t['schemes']) > 10:  # config_value reads one digit
-        err(f"{len(t['schemes'])} accents, at most 10")
+    if len(t['schemes']) > 32:  # option_t.values: a bit each
+        err(f"{len(t['schemes'])} accents, at most 32")
     # an enum holds its CHOICES index (value()); paint_stops draws nothing from no stops; a half that states
     # none takes the other's (half())
     stops = list(CHOICES['list.selection.painter']).index('stops')

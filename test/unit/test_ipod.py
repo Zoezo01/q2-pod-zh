@@ -104,6 +104,8 @@ def test_ipod_home():
     assert [c[2]['name'] for c in carousel[3]] == ['btn_playing', 'btn_localmusic', 'btn_coverflow', 'btn_folder', 'btn_rockbox',
                                                    'btn_stream', 'btn_playset', 'btn_sysset']
     assert carousel[3][2][3][1][2]['text'] == 'Cover Flow' and carousel[3][4][3][1][2]['text'] == 'Rockbox'
+    for label in (carousel[3][4][3][1][2], rows[4][3][0][2]):  # the Shortcut's: a language change leaves what the payload wrote
+        assert label['name'] == 'label_rockbox' and 'tr_text' not in label
     assert carousel[3][1][3][1][2] == {'name': 'label_library', 'text': 'Library', 'tr_text': 'Library'}
     assert carousel[3][2][3][1][2]['name'] == 'label_cover_flow' and carousel[3][2][3][0][2]['draw'] == 'menu_music'  # ours, cloned; stock's card is gone
     assert [n[2]['name'] for n in rows[2][3]] == ['label_cover_flow', 'img_cover_flow'] and carousel[3][2][3][0][2]['name'] == 'img_cover_flow'
@@ -1257,7 +1259,8 @@ def test_lists_beside_settings_rows_take_item_height(monkeypatch):
 
 
 SYMBOLS = {'compact_set_row_layout': 0x40a000, 'ipod_list_layout': 0x40b000, 'ringnav_boot': 0x40c000,
-           'stock_set_row_layout': 0x40d000, 'stock_row_text': 0x40e000, 'stock_row_style': 0x40f000}
+           'stock_set_row_layout': 0x40d000, 'stock_row_text': 0x40e000, 'stock_row_style': 0x40f000,
+           'stock_row_title': 0x410000}
 # SET0's word for each named immediate, as test_immediate_values_set0_are_the_baked_values reads SET0_WORDS.
 # The stock_ and search_ rows' words are SET0's fields, as immediate_values gives them; that test leaves them out too.
 IMMEDIATES = ipod.immediate_values(ipod.SET0) | {name: SET0_WORDS[name if name in SET0_WORDS else name.removeprefix('art_').removeprefix('song_')]
@@ -1282,7 +1285,7 @@ def code_patches():
     times = zip(struct.unpack('<7I', b'%02d:%02d:%02d\0\0%02d:%02d\0\0\0'), struct.unpack('<7I', b'%d:%02d:%02d\0\0\0\0%d:%02d\0\0\0\0\0'))
     return [*lookups, *immediates, *[(int(at, 16), int(old, 16), 0x0c102800, rows['purpose']) for at, old in rows['sites']],
             *[(int(at, 16), int(old, 16), jal, ipod.AUDIT[name]['purpose']) for name, jal in (('stock_row_layout_calls', 0x0c103400), ('stock_row_text_calls', 0x0c103800),
-                                                                                         ('stock_row_style_calls', 0x0c103c00)) for at, old in ipod.AUDIT[name]['sites']],
+                                                                                         ('stock_row_style_calls', 0x0c103c00), ('stock_row_title_calls', 0x0c104000)) for at, old in ipod.AUDIT[name]['sites']],
             (0x532d3c, 0x0320f809, 0, 'folder rebind retains the width owned by its row layouter'),
             *[(int(at, 16), int(old, 16), ipod.DUMMY_LOAD, ipod.AUDIT['navbar_resize_calls']['purpose']) for at, old in ipod.AUDIT['navbar_resize_calls']['sites']], *tiles,
             (ipod.inc('LIST_VIEW_LAYOUT_SLOT'), ipod.inc('LIST_VIEW_LAYOUT'), 0x40b000, 'settings lists stack SET_ROW rows and map their children'),

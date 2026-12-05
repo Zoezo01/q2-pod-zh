@@ -442,6 +442,19 @@ def test_a_card_game_with_the_sound_lets_a_headset_pause_what_plays(fw, how):
     assert player.toggles() == 1 and player.status == PAUSED
 
 
+@pytest.mark.parametrize('key, skip', [(KEY_FWD_BTN, 'player_next_music'), (KEY_BACK_BTN, 'player_prev_music')])
+@pytest.mark.parametrize('audio', [1, 0])
+def test_a_card_game_with_the_sound_takes_the_skip_keys_and_pauses_nothing(fw, key, skip, audio):
+    """Only Play/Pause pauses what plays beside the game: Next and Previous neither pause it nor skip stock's player.
+    A game without the sound leaves them stock's: one skip."""
+    player = Player(fw, status=PLAYING)
+    fw.mock('check_forbid_play_no_headset', lambda *_: 0)
+    gm = fw.var('addon__gm', Game)
+    gm.pid, gm.audio = 4321, audio
+    fw.fn('media_key', None, C.c_uint)(key)
+    assert player.toggles() == 0 and player.status == PLAYING and len(fw.calls(skip)) == (not audio)
+
+
 def test_a_radio_stops_and_starts_again_by_the_ears(fw):
     player = Player(fw)
     rd, keep = radio(fw)
@@ -576,12 +589,18 @@ def commands(fw):
     return out
 
 
-def test_a_radio_takes_the_keys_before_spotify(fw):
+@pytest.mark.parametrize('page', [None, 'radio_page', 'radionp_page'])
+def test_a_radio_takes_the_keys_before_spotify(fw, page):
+    """Wherever the user is, the Radio's own pages too: Play/Pause stops the station, once (a key handled twice
+    would start it again), and Spotify hears nothing."""
     Player(fw)
     players(fw, radio=9, spotify=1)
+    rd, keep = radio(fw)  # its station, so a second handling shows
+    if page:
+        top_window(fw, page)
     out = commands(fw)
     fw.fn('media_key', None, C.c_uint)(KEY_PLAY)
-    assert out == [(b'/tmp/q2radio.sock', b'q')]
+    assert out == [(b'/tmp/q2radio.sock', b'q')] and rd.pid == 0
 
 
 @pytest.mark.parametrize('playing, command', [(0, b's'), (1, b'P')])
@@ -818,7 +837,7 @@ def test_a_link_without_ear_reports_pauses_nothing(fw):
     assert player.toggles() == 0 and hs(fw).linked == 1
 
 
-class BtVol(C.Structure):  # navigation.c btvol: the headset's volume sync
+class BtVol(C.Structure):  # output_volume.c btvol: the headset's volume sync
     _fields_ = [('checked', C.c_uint), ('ready', C.c_int), ('last', C.c_int), ('failed', C.c_int)]
 
 
@@ -828,7 +847,7 @@ def test_each_link_change_syncs_the_headset_s_volume_afresh(fw, before, after):
     threads(fw)
     flags(fw, link=before)
     poll(fw, player)
-    btvol = fw.var('navigation__btvol', BtVol)
+    btvol = fw.var('output_volume__btvol', BtVol)
     btvol.ready = 1
     poll(fw, player)
     assert btvol.ready == 1  # no change, no reset
@@ -1495,6 +1514,22 @@ def test_autolink_only_when_nothing_is_connected(fw, items, paired, result):
     links(fw, *items)
     fw.mock('checkPairDev', lambda *_: paired)
     assert fw.fn('headset_bt_autolink', C.c_int, C.c_char_p)(b'AA:BB:CC:DD:EE:FF') == result
+
+
+@pytest.mark.parametrize('items, key', [
+    ([(3, '1A:2B:3C:4D:5E:6F')], b'BTV1A2B3C4D5E6F'),
+    ([(5, 'AA:BB:CC:DD:EE:FF'), (3, '1A:2B:3C:4D:5E:6F')], b'BTV1A2B3C4D5E6F'),  # the connected link among the links,
+    ([(3, '1A:2B:3C:4D:5E:6F'), (5, 'AA:BB:CC:DD:EE:FF')], b'BTV1A2B3C4D5E6F'),  # wherever it is in the list
+    ([], b''), ([(4, '1A:2B:3C:4D:5E:6F')], b''), ([(5, '1A:2B:3C:4D:5E:6F')], b''),  # none connected
+    ([(3, '1A:2B:3C:4D:5E')], b''), ([(3, '1A:2B:3C:4D:5E:6F:')], b''), ([(3, '')], b'')])  # connected, no whole address
+def test_a_bluetooth_device_s_volume_key_is_btv_and_its_address_s_twelve_digits(fw, items, key):
+    """bt_volume.c keeps a level for each device under this key: BTV, then the connected link's address without its
+    colons. No key with none connected or an address that is not 17 characters; fifteen characters and their NUL are
+    all it writes."""
+    links(fw, *items)
+    out = C.create_string_buffer(b'x' * 31)
+    fw.fn('headset_volume_key', None, C.c_char_p)(out)
+    assert out.value == key and out.raw[len(key) + 1:] == b'x' * (30 - len(key)) + b'\0'
 
 
 @pytest.mark.parametrize('receive, services', [

@@ -580,6 +580,8 @@ class Card:
         self.written, self.system = {}, lambda cmd: 0
         def fopen(path, mode, *_):
             name, how = C.string_at(path), C.string_at(mode)
+            if how[:1] not in (b'r', b'w', b'a'):  # glibc refuses a mode that names no access (EINVAL)
+                return 0
             if b'r' in how and name not in self.files:
                 return 0
             f = len(self.names) + 1
@@ -1577,6 +1579,29 @@ def test_check_for_updates_while_checking_or_busy(fw):
     assert p.sh.job == 0 and p.toasts[-1] == 'Connect to Wi-Fi first'
 
 
+def test_netupdate_busy_is_1_through_each_kind_of_job_and_a_network_update_and_0_after(fw):
+    """netupdate_busy, which Smart Wi-Fi asks before it lets the radio go: 1 through an install, a remove, an erase
+    and a check, and while Network Update's state is running; 0 once each has ended and in its every other state."""
+    p, busy = Page(fw, b'me/a', b'me/b'), fw.fn('netupdate_busy', C.c_int)
+    p.card.files[b'/mnt/mmc/.q2/apps/b.tag'] = b'1.0'
+    for job, start in ((JOB_INSTALL, lambda: p.click(1)), (JOB_REMOVE, lambda: (p.click(2), p.click(2))),
+                       (JOB_ERASE, lambda: fw.fn('shelf_erase', C.c_int, C.c_int)(1))):
+        assert busy() == 0
+        start()
+        assert p.sh.job == job and busy() == 1
+        install_ends(p)
+        assert p.sh.job == 0
+    p.click(0)
+    assert p.sh.job == JOB_CHECK and busy() == 1
+    p.sh.running = 0  # its worker has returned
+    p.checked()
+    assert p.sh.job == 0 and busy() == 0
+    nu = fw.var('netupdate__nu', Nu)
+    for state in range(NU_BAD + 1):
+        nu.state = state
+        assert busy() == (state == NU_RUNNING)
+
+
 def test_a_check_says_how_many_rows_offer_update(fw):
     p = Page(fw, b'me/a', b'me/b', b'me/c', b'me/d')
     for app in b'abc':
@@ -1696,6 +1721,28 @@ def test_an_app_installed_while_it_waited_is_skipped_at_its_turn(fw):
     install_ends(p)
     assert p.sh.job == JOB_INSTALL and p.sh.app == 2 and waiting(p) == []
     assert [p.label(r) for r in (2, 3)] == ['Installed', 'Checking…']
+
+
+def test_an_installed_app_s_row_pressed_while_a_job_runs_is_told_to_wait_and_queues_nothing(fw):
+    """The queue (docs/internals.md): only an Install or Update waits its turn. An installed app's press is Remove's,
+    which still says "Wait for the one in progress" while a job runs."""
+    p = Page(fw, b'me/a', b'me/b')
+    p.card.files[b'/mnt/mmc/.q2/apps/b.tag'] = b'1.0'
+    p.click(1)
+    p.click(2)
+    assert p.toasts == ['Wait for the one in progress'] and waiting(p) == [] and p.label(2) == 'Installed'
+
+
+def test_a_job_that_can_t_start_at_its_turn_takes_the_rest_of_the_queue_with_it(fw):
+    """sh_next: with no thread to be had for the first app waiting, the apps after it stop waiting too, told once:
+    no row is left saying Waiting… for a turn that will not come."""
+    p = Page(fw, b'me/a', b'me/b', b'me/c')
+    for r in range(1, 4):
+        p.click(r)  # a installs; b and c wait
+    fw.mock('fw_pthread_create', lambda *_: 11)  # EAGAIN
+    install_ends(p)
+    assert p.sh.job == 0 and waiting(p) == [] and p.toasts.count("Can't start the download") == 1
+    assert [p.label(r) for r in (2, 3)] == ['Install', 'Install']
 
 
 def test_the_next_check_isnt_check_for_updates_unless_pressed_again(fw):
@@ -2031,6 +2078,8 @@ class Disk(Card):
 
     def fopen(self, path, mode, *_):
         name, how = C.string_at(path), C.string_at(mode)
+        if how[:1] not in (b'r', b'w', b'a'):  # as Card's
+            return 0
         if b'r' in how and name not in self.files and not self.folder(name):
             return 0
         f = len(self.names) + 1
@@ -2095,6 +2144,17 @@ class Disk(Card):
 
     def commands(self):
         return [e[1] for e in self.log if e[0] == 'system']
+
+
+@pytest.mark.parametrize('fake', [Card, Disk])
+def test_the_card_fakes_open_what_glibc_s_fopen_opens(fw, fake):
+    """A mode starts with r, w or a; glibc refuses any other. A fake that opened it would pass a production fopen with
+    a broken mode: the card's root, opened "r" to sync the downloaded update's directory entry, would have opened
+    here as "X" or "" too."""
+    fake(fw, {b'/mnt/mmc/a': b'x'})
+    fopen = fw.fn('fw_fopen', C.c_void_p, C.c_char_p, C.c_char_p)
+    assert all(fopen(b'/mnt/mmc/a', m) for m in (b'r', b'rb', b'r+b', b'w', b'wb', b'a', b'ab'))
+    assert [fopen(b'/mnt/mmc/a', m) for m in (b'', b'X', b'Xb', b'b', b'+r')] == [None] * 5
 
 
 class UpdateRow:
@@ -2698,6 +2758,22 @@ def test_the_store_loads_its_list_then_not_again_for_ten_minutes(fw):
     assert s.sh.job == JOB_CHECK and len(s.workers) == 1
 
 
+def test_the_page_opened_again_while_a_job_runs_shows_it_and_starts_no_check(fw):
+    """Leaving the page leaves its job running. Opened again, even with the last check long stale, the page starts no
+    check beside the job: its row shows it, and its end joins its worker and is told as ever."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    store_net(fw)
+    s = Store(fw, card)
+    assert s.run() == 0 and len(fw.calls('fw_pthread_join')) == 1  # the opening check ended, its worker joined
+    s.click(1)
+    s.close()
+    s.seconds += 3600  # an hour on: an open with no job running would check again
+    s.open()
+    assert s.sh.job == JOB_INSTALL and len(s.workers) == 1 and s.labels() == ['Checking…']
+    assert s.run() == 0 and s.toasts[-1] == 'Foo is ready in Streaming' and s.labels() == ['Installed']
+    assert s.sh.job == 0 and len(fw.calls('fw_pthread_join')) == 2
+
+
 def toast_ends_the_job(fw, s):
     """toast() as its 2 s modal loop runs it: the first one, said inside a press, lets the job's worker end and runs
     sh_wait's timer, as the Q2's UI loop does. The list returned gets what sh_wait returned there and how many times
@@ -2899,7 +2975,8 @@ def test_an_install_cancelled_while_it_asks_for_the_list_installs_nothing(fw):
 
 @pytest.mark.parametrize('q2app, where', [(b'name=Foo\n', 'Streaming'), (b'name=Foo\ngame=1\n', "Library's Games"),
                                           (b'name=Foo\nrow=library\n', "Library's Apps"),
-                                          (b'name=Foo\nhidden=1\nlang=1\n', 'System settings')])  # its Language row
+                                          (b'name=Foo\nhidden=1\nlang=1\n', 'System settings'),  # its Language row
+                                          (b'name=Foo\nhidden=1\n', None)])  # no row to name
 def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where):
     card = Disk(fw)
     store_net(fw, {**FOO, '.foo/q2app': q2app})
@@ -2914,7 +2991,7 @@ def test_an_app_installs_into_place_and_removes_without_a_trace(fw, q2app, where
     s.click()
     assert s.sh.job == JOB_INSTALL and s.labels() == ['Checking…']
     assert s.wait() == RET_REPEAT and s.held == [(1, 1, 0)]  # standby and power-off held through a job
-    assert s.run() == 0 and s.toasts == [f'Foo 已就绪，可在{where}中找到'] and s.labels() == ['已安装']
+    assert s.run() == 0 and s.toasts == [f'Foo is ready in {where}' if where else 'Foo is ready'] and s.labels() == ['Installed']
     assert looked.count((77, b'library_apps')) == 1
     placed = {k: v for k, v in card.files.items() if k.startswith(b'/mnt/mmc/.foo/')}
     assert placed == {b'/mnt/mmc/.foo/q2-foo': b'\x7fELF foo', b'/mnt/mmc/.foo/q2app': q2app, b'/mnt/mmc/.foo/lib/x.so': b'lib'}
@@ -3112,6 +3189,42 @@ def test_a_failed_chained_install_is_followed_by_the_next(fw):
     assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == 2 and s.sh.chained == 1
     assert s.toasts[-1] == 'Also installing X, which Plex needs'
     assert s.run() == 0 and s.sh.job == 0 and b'/mnt/mmc/.x/q2-x' in card.files
+
+
+def four(fw, **needs):
+    """needing() over Plex, Vault, X and a fourth app, Y. Each install takes the next release and zip in turn, so
+    Y's are the fourth: a test installs in the order Plex, Vault, X, Y. The opening check has run."""
+    s, card = needing(fw, listed=NEEDS_LIST + b'me/q2-y Y\n', **needs)
+    y = app_zip(one_app('y'))
+    s.net.replies[b'https://api'].append((0, 200, None, github('2.0', ('app.zip', len(y)))))
+    s.net.replies[b'https://h/'].append((0, 200, None, y))
+    s.run()
+    return s, card
+
+
+def test_the_install_after_a_chain_is_the_user_s_own_again_and_brings_what_it_needs(fw):
+    """The queue (docs/internals.md): a chained install brings nothing of its own, but the chain ends with it. The next
+    install pressed is the user's, and the app it needs follows it as Vault followed Plex."""
+    s, card = four(fw, x=b'needs=y\n')
+    s.click(1)
+    assert s.run() == 0 and s.sh.app == 1 and s.sh.chained == 1  # Plex is in; Vault, which it needs, installs
+    assert s.run() == 0 and s.sh.job == 0
+    s.click(3)
+    assert s.run() == 0 and s.toasts[-2:] == ['X is ready in Streaming', 'Also installing Y, which X needs']
+    assert s.run() == 0 and s.sh.job == 0 and s.labels() == ['Installed'] * 4
+
+
+def test_an_app_pressed_while_a_chain_runs_waits_and_the_rest_of_the_chain_still_comes(fw):
+    """Only a press with no job running drops the apps still to install. One made while a chained install runs
+    waits its turn: the chain's last app first, then the app pressed."""
+    s, card = four(fw, plex=b'needs=vault,x\n')
+    s.click(1)
+    assert s.run() == 0 and s.sh.app == 1 and s.sh.queued == 1  # Vault installs; X is still to come
+    s.click(4)
+    assert s.sh.queued == 1 and list(s.sh.wait)[:s.sh.waiting] == [3] and s.labels()[3] == 'Waiting…'
+    assert s.run() == 0 and s.sh.app == 2 and s.toasts[-1] == 'Also installing X, which Plex needs'
+    assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == 3 and s.sh.waiting == 0
+    assert s.run() == 0 and s.sh.job == 0 and s.labels() == ['Installed'] * 4
 
 
 # A remove leaves no login behind, even from an app that saves it on its TERM, after 3 s too.
@@ -3388,6 +3501,22 @@ def test_erase_while_checking_stops_the_check(fw):
     assert s.sh.cancel == 1 and s.toasts == ['Stopped checking for updates'] and s.sh.job == JOB_CHECK
 
 
+@pytest.mark.parametrize('running', [0, JOB_CHECK, JOB_INSTALL])
+def test_asking_whether_an_erase_runs_starts_and_stops_nothing(fw, running):
+    """shelf_erase(0) only asks (Configuration's row, drawing itself). With no job, a check or an install running it
+    answers 0, starts no erase, stops no check and says nothing."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    store_net(fw)
+    s = Store(fw, card)  # its opening check running
+    if running != JOB_CHECK:
+        assert s.run() == 0
+    if running == JOB_INSTALL:
+        s.click(1)
+    workers = len(s.workers)
+    assert s.sh.job == running and fw.fn('shelf_erase', C.c_int, C.c_int)(0) == 0
+    assert (s.sh.job, s.sh.cancel, len(s.workers)) == (running, 0, workers) and s.toasts == []
+
+
 def test_a_job_that_can_t_start_says_so_and_the_row_stays(fw):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
     s = Store(fw, card, wifi=0, thread=11)
@@ -3471,6 +3600,21 @@ def test_a_tabs_badge_counts_its_own_updates(fw):
     assert (s.props[(88, '_b0')], s.props[(88, '_b1')]) == (1, 1)  # the count is the rows'
 
 
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
+def test_the_tabs_strip_is_a_view_across_the_page_s_top(fw, theme):
+    """store_tabs makes the strip a view on the page at its top left, as wide as the screen, as its paper is painted
+    (375 px); its height is not asserted."""
+    Config(fw, THEME=theme)
+    made = []
+    fw.mock('widget_factory_create_widget', lambda f, kind, parent, x, y, w, *_: made.append(
+        (C.string_at(kind), parent, C.c_int(x).value, C.c_int(y).value, C.c_int(w).value)) or 88)
+    view, list_ = block(fw, size=0x200), block(fw, size=0x200)
+    C.c_void_p.from_address(view + O['W_PARENT']).value = list_  # Classic moves the list down under it
+    names = (C.c_char_p * 2)(b'Apps', b'Games')
+    assert fw.fn('store_tabs', C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p)(77, view, names, None) == 88
+    assert made == [(b'view', 77, 0, 0, 375)]
+
+
 def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\nme/q2-qux Qux\n[Games]\nyou/q2-bar Bar\n',
                      b'/mnt/mmc/.q2/apps/foo.tag': b'1.0', b'/mnt/mmc/.q2/apps/bar.tag': b'1.0'})
@@ -3486,6 +3630,21 @@ def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
     assert s.sh.job == JOB_INSTALL and s.sh.app == 0 and list(s.sh.wait)[:s.sh.waiting] == [2]
     s.click(2)  # Qux, pressed meanwhile, waits after Bar
     assert list(s.sh.wait)[:s.sh.waiting] == [2, 1] and s.labels() == ['Checking…', 'Waiting…']
+
+
+def test_update_all_without_wifi_asks_for_it_and_queues_nothing(fw):
+    """With no job running Update All needs the link as an Install does: without Wi-Fi it says so, and no app is left
+    waiting for an install that would only fail."""
+    p = Page(fw, b'me/a', b'me/b')
+    for name in (b'a', b'b'):
+        p.card.files[b'/mnt/mmc/.q2/apps/%s.tag' % name] = b'1.0'
+    p.table[0].latest = p.table[1].latest = b'2.0'
+    fw.fn('netupdate__sh_rows', None)()
+    assert p.all_label() == '2 updates'
+    p.wifi = 0
+    p.click_all()
+    assert p.toasts == ['Connect to Wi-Fi first'] and p.sh.job == 0 and waiting(p) == []
+    assert [p.label(r) for r in (1, 2)] == ['Update', 'Update']
 
 
 def test_a_check_keeps_the_games_section_in_the_cards_list(fw):
@@ -3530,8 +3689,8 @@ def test_a_list_of_33_keeps_them_all_and_the_cards_own_lines_after(fw):
 
 
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
-def test_app_store_paints_a_rows_state_as_a_word_and_the_tabs_badges(fw, theme):
-    from test_games import Canvas, grey, rgba, tone, words
+def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
+    from test_games import Canvas, grey, tone, words
     Config(fw, THEME=theme)
     props, strs = {}, {}
     fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
@@ -3558,29 +3717,249 @@ def test_app_store_paints_a_rows_state_as_a_word_and_the_tabs_badges(fw, theme):
     # Classic's face draws smaller at a px than stock's: its sizes take its rows' step, 27 to 20
     assert {o.px for o in ops} == {13 if theme == b'1' else 12}  # Classic's face lacks 更新: stock's at 83%
     assert words(ops)[0][1] == (0xffffffff if theme == b'0' else tone(fw, 0))  # in the accent, Minimal's in white
+    y, h = words(ops)[0][2][1::2]
+    assert 2 * y + h == C.c_int.from_address(row + O['W_H']).value  # centred on the row's middle
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
     ops, texts = painted(row)
-    assert texts == ['安装'] and grey(words(ops)[0][1])  # the others muted
+    assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
+    muted = words(ops)[0][1]
+    fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALLED)
+    ops, texts = painted(row)
+    assert texts == ['INSTALLED'] and words(ops)[0][1] == muted  # INSTALL's muted ink: not Update's white or accent
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, -1)
     assert painted(row)[0] == []  # busy: the second line says it
-    strip = widget(48 if theme != b'1' else 44)
-    fw.fn('store_tabs_set', None, C.c_void_p, C.c_int, C.POINTER(C.c_int))(strip, 1, (C.c_int * 2)(0, 2))
-    ops, texts = painted(strip)
-    texts = ' '.join(texts)
-    assert '应用' in texts and '游戏' in texts and '2' in texts
-    # the disc ends 10 px inside its half (14 + 2 * 173), clear of the name beside it; Minimal has none
-    assert (theme == b'0') != any(o.rect and (o.rect[0], o.rect[2]) == (350 - 16, 16) for o in ops)
-    if theme != b'0':  # the open half in the selected row's colour: Classic Blue's band's middle stop, Modern's bar's
-        band = rgba(0x007dde) if theme == b'1' else tone(fw, 0)
-        assert any(o.kind == 'fill' and o.rect[0] == 14 + 173 and o.color == band for o in ops)
-    assert {o.px for o in ops if o.kind == 'text'} == {b'0': {17, 12}, b'1': {23, 15}, b'2': {16, 11}}[theme]  # names, count
     fw.var('app_store__tabs_page', C.c_void_p).value = 0
     assert painted(row)[0] == []  # the page closed: nothing
+
+
+BLACK, WHITE, LCD_FILL = 0xff000000, 0xffffffff, 0xff123456  # LCD_FILL: stock's fill colour as a paint finds it
+
+
+class Strip:
+    """The App Store's tab strip as store_paint finds it under a theme: the tabs open, the widget's props kept (asked:
+    each one read), and what painting it at a tab with the two tabs' update counts draws."""
+    def __init__(self, fw, theme, **settings):
+        self.fw = fw
+        Config(fw, THEME=theme, **settings)
+        self.props, self.asked = {}, []
+        fw.mock('widget_set_prop_int', lambda w, k, v, *_: self.props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+        fw.mock('widget_get_prop_int', lambda w, k, d, *_: self.asked.append(C.string_at(k)) or self.props.get((w, C.string_at(k)), d))
+        fw.var('app_store__tabs_page', C.c_void_p).value = 1
+        self.names = fw.var('app_store__tab_names', C.c_void_p)
+        self.names.value = C.addressof(fw.var('netupdate__sh_tabs', C.c_void_p * 2))
+        self.h = 44 if theme == b'1' else 48  # the strip's own height: Classic's bar, the others' title row
+        self.w = self.widget(self.h)
+
+    def widget(self, h):
+        w = block(self.fw, size=0x200)
+        C.c_int.from_address(w + O['W_H']).value = h
+        return w
+
+    def paint(self, tab, counts, w=None):
+        from test_games import Canvas
+        self.fw.fn('store_tabs_set', None, C.c_void_p, C.c_int, C.POINTER(C.c_int))(self.w, tab, (C.c_int * 2)(*counts))
+        canvas = Canvas(self.fw, fill=LCD_FILL)
+        self.fw.fn('store_paint', None, C.c_void_p, C.c_void_p)(w or self.w, canvas.p)
+        self.fill = canvas.fill
+        return canvas.ops
+
+
+def switch(s, tab, band, rim, paper=BLACK, rule=None):
+    """The switch's boxes as (kind, rect, colour), in the order they are laid over one another: the paper, Classic's
+    hairline (rule), the rim and its inside a px in, the open half (the two tile the inside, 15 to 186 and 187 to 359)
+    and its inner end squared 8 px."""
+    y = (s.h - 30) // 2
+    halves = [(15, y + 1, 172, 28), (187, y + 1, 173, 28)]
+    return [('fill', (0, 0, 375, s.h), paper), *([('fill', (0, s.h - 1, 375, 1), rule)] if rule else []),
+            ('round', (14, y, 347, 30), rim), ('round', (15, y + 1, 345, 28), paper), ('round', halves[tab], band),
+            ('fill', (187 if tab else 179, y + 1, 8, 28), band)]
+
+
+def discs(s, counts):
+    """Where each tab's count is drawn, None for a tab with nothing to update: a disc ending 10 px inside its half
+    (at 177 and 350), 16 px high about the switch's middle, 22 px wide for two digits and 16 for one."""
+    y = (s.h - 30) // 2
+    return [(right - (22 if n > 9 else 16), y + 7, 22 if n > 9 else 16, 16) if n else None for n, right in zip(counts, (177, 350))]
+
+
+@pytest.mark.parametrize('counts', [(12, 1), (9, 10), (0, 0)])  # 9 and 10: a badge widens at the first two-digit count
+@pytest.mark.parametrize('tab', (0, 1))
+@pytest.mark.parametrize('theme', (b'1', b'2'))  # Classic, Modern
+def test_the_strip_s_switch_is_drawn_whole(fw, theme, tab, counts):
+    """Classic's and Modern's look, pinned: a deliberate restyle updates these numbers. The open half is the selected
+    row's colour (Classic Blue's band's middle stop, Modern's bar's); Classic's rim is grey over a hairline, Modern's
+    the row's colour. Each name is centred in its half, the open one in the row's ink, the other white (Classic) or
+    the row's colour. A tab with updates has their count: a disc in the badge's red with white digits, the open half's
+    turned round (the row's ink under digits in the row's colour). Stock's fill colour is put back."""
+    from test_games import rgba, tone, words
+    s = Strip(fw, theme)
+    classic = theme == b'1'
+    band = rgba(0x007dde) if classic else tone(fw, 0)
+    ops = s.paint(tab, counts)
+    boxes = switch(s, tab, band, rgba(0x717171) if classic else band, rule=rgba(0x2f2f2f) if classic else None)
+    places = discs(s, counts)
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    assert drawn[:len(boxes)] == boxes
+    assert {r: c for _, r, c in drawn[len(boxes):]} == {r: WHITE if i == tab else rgba(0xe0261b) for i, r in enumerate(places) if r}
+    y, other = (s.h - 30) // 2, WHITE if classic else band
+    texts = {'Apps': (other if tab else WHITE, (14, y, 173, 30)), 'Games': (WHITE if tab else other, (187, y, 173, 30))}
+    texts.update({str(n): (band if i == tab else WHITE, r) for i, (n, r) in enumerate(zip(counts, places)) if r})
+    assert {t: (c, r) for t, c, r in words(ops)} == texts
+    # names, then counts: Classic's face draws smaller at a px, so its 17 and 11 take its rows' step, 27 to 20
+    assert {o.px for o in ops if o.kind == 'text'} == ({23} if classic else {16}) | (({15} if classic else {11}) if any(counts) else set())
+    assert s.fill == LCD_FILL
+
+
+@pytest.mark.parametrize('theme, accent', ((b'1', b'0'), (b'2', b'2')))  # Classic Blue; Modern in Tidal, a coloured accent
+def test_light_mode_turns_the_strip_s_paper_and_keeps_the_open_half_s_colours(fw, theme, accent):
+    """Light Mode flips what is drawn in the dark half's terms (the paper, Classic's rim and hairline, Classic's other
+    name) and leaves the selected row's own colours as they are: the open half, its name and its count, the badge."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, theme, ACCENT=accent, LIGHT=b'1')
+    classic = theme == b'1'
+    band = rgba(0x007dde) if classic else rgba(fw.fn('accent_tone', C.c_uint, C.c_int)(0))
+    paper = ink(fw, BLACK)
+    ops = s.paint(1, (3, 2))
+    boxes = switch(s, 1, band, ink(fw, rgba(0x717171)) if classic else band, paper, ink(fw, rgba(0x2f2f2f)) if classic else None)
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    assert paper != BLACK and drawn[:len(boxes)] == boxes
+    assert [(r, c) for _, r, c in drawn[len(boxes):]] == list(zip(discs(s, (3, 2)), (rgba(0xe0261b), WHITE)))
+    assert {t: c for t, c, _ in words(ops)} == {'Apps': ink(fw, WHITE) if classic else band, 'Games': WHITE, '3': WHITE, '2': band}
+
+
+@pytest.mark.parametrize('tab, counts, said', [(0, (0, 0), None), (1, (0, 0), None), (0, (1, 0), '1 UPDATE'), (1, (0, 2), '2 UPDATES'),
+                                               (0, (12, 1), '13 UPDATES')])
+def test_minimal_s_strip_is_its_names_the_open_one_dotted_and_the_updates_counted(fw, tab, counts, said):
+    """Minimal's look, pinned: the paper; the names from 36 and 120 px (text_at's box starts a px before and ends one
+    after), the open one white behind a 5 px dot 14 px before it, the other grey; both tabs' updates as one muted
+    count ending 20 px from the right edge, none for none; nothing else."""
+    from test_games import rgba, words
+    s = Strip(fw, b'0')
+    ops = s.paint(tab, counts)
+    assert [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text'] == [('fill', (0, 0, 375, s.h), BLACK),
+                                                                            ('round', (120 - 14 if tab else 36 - 14, s.h // 2 - 2, 5, 5), WHITE)]
+    texts, grey = [(t.upper(), c, r) for t, c, r in words(ops)], rgba(0x5c5c5c)
+    assert [(t, c, r[0]) for t, c, r in texts[:2]] == [('APPS', grey if tab else WHITE, 36 - 1), ('GAMES', WHITE if tab else grey, 120 - 1)]
+    assert [(t, c, r[0] + r[2]) for t, c, r in texts[2:]] == ([(said, rgba(0x8c8c8c), 375 - 20 + 1)] if said else [])
+    assert {2 * r[1] + r[3] for _, _, r in texts} == {s.h}  # each centred on the strip's middle
+    assert {o.px for o in ops if o.kind == 'text'} == ({17, 12} if said else {17}) and s.fill == LCD_FILL
+
+
+@pytest.mark.parametrize('theme, settings', [(b'1', {'CLASSIC_LIGHT_ACCENT': b'0'}), (b'2', {'ACCENT': b'0'})],
+                         ids=['classic graphite', 'modern graphite'])
+def test_light_mode_with_a_neutral_accent_flips_the_strip_where_the_selected_row_flips(fw, theme, settings):
+    """Graphite's grey is neutral, so Light Mode's flip shows (it keeps a colour as it is). Classic's band is final in
+    both halves, as its selected row's (theme.py: a flipped grey band would turn upside down); Modern's grey bar and
+    the names on it are the dark half's, flipped with the paper."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, theme, LIGHT=b'1', **settings)
+    g, paper = rgba(0x424242), ink(fw, BLACK)
+    ops = s.paint(1, (3, 2))
+    drawn = [(o.kind, o.rect, o.color) for o in ops if o.kind != 'text']
+    if theme == b'1':
+        boxes = switch(s, 1, g, ink(fw, rgba(0x717171)), paper, ink(fw, rgba(0x2f2f2f)))
+        disc, texts = [rgba(0xe0261b), WHITE], {'Apps': ink(fw, WHITE), 'Games': WHITE, '3': WHITE, '2': g}
+    else:
+        boxes = switch(s, 1, ink(fw, g), ink(fw, g), paper)
+        disc, texts = [rgba(0xe0261b), ink(fw, WHITE)], {'Apps': ink(fw, g), 'Games': ink(fw, WHITE), '3': WHITE, '2': ink(fw, g)}
+    assert ink(fw, g) != g and drawn[:len(boxes)] == boxes
+    assert [c for _, _, c in drawn[len(boxes):]] == disc
+    assert {t: c for t, c, _ in words(ops)} == texts
+
+
+def test_light_mode_s_flip_is_given_back_after_the_strip_and_after_each_row(fw, st):
+    """What the strip or a row draws in its final colours is drawn raw (ui_ink_raw) and the flip is given back after it:
+    every later colour on the screen goes through Light Mode again. The selected row's word is final (Classic's ink),
+    another row's muted word flipped."""
+    from test_games import ink, rgba, words
+    s = Strip(fw, b'1', LIGHT=b'1')  # Classic Blue
+    flipped = ink(fw, WHITE)
+    assert flipped != WHITE
+    s.paint(1, (3, 2))
+    assert ink(fw, WHITE) == flipped
+    h = fw.fn('page_h', C.c_int, C.c_int)(64)
+    view, row = block(fw, size=0x200), s.widget(h)
+    C.c_void_p.from_address(row + O['W_PARENT']).value = view
+    C.c_int.from_address(row + O['W_Y']).value = 2 * h
+    st('sel_w', C.c_void_p).value, st('sel_row').value = view, 2
+    fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
+    assert [c for _, c, _ in words(s.paint(1, (0, 0), row))] == [WHITE]
+    assert ink(fw, WHITE) == flipped
+    st('sel_row').value = 1
+    assert [c for _, c, _ in words(s.paint(1, (0, 0), row))] == [ink(fw, rgba(0x8c8c8c))]  # SUDO_MUTED, through the flip
+    assert ink(fw, WHITE) == flipped
+
+
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))  # Minimal, Classic, Modern
+def test_a_row_s_state_word_is_drawn_on_the_screen(fw, theme):
+    """The word ends 16 px (Minimal's card) or 20 px before the screen's right edge, whatever the row's state; its
+    letters' boxes reach a pixel past where it ends, as the strip's count's do."""
+    from test_games import Canvas, words
+    Config(fw, THEME=theme)
+    props = {}
+    fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+    fw.mock('widget_get_prop_int', lambda w, k, d, *_: props.get((w, C.string_at(k)), d))
+    fw.var('app_store__tabs_page', C.c_void_p).value = 1
+    fw.var('app_store__tab_names', C.c_void_p).value = C.addressof(fw.var('netupdate__sh_tabs', C.c_void_p * 2))
+    row = block(fw, size=0x200)
+    C.c_int.from_address(row + O['W_H']).value = fw.fn('page_h', C.c_int, C.c_int)(64)
+    C.c_void_p.from_address(row + O['W_PARENT']).value = 0x1234  # not the selected list
+    for state in (ST_INSTALL, ST_UPDATE, ST_INSTALLED):
+        fw.fn('store_state', None, C.c_void_p, C.c_int)(row, state)
+        canvas = Canvas(fw)
+        fw.fn('store_paint', None, C.c_void_p, C.c_void_p)(row, canvas.p)
+        (_, _, (x, _, w, _)), = words(canvas.ops)
+        assert x + w == (375 - 16 if theme == b'0' else 375 - 20) + 1
+
+
+def test_a_long_first_name_moves_minimal_s_second_name_and_its_taps_with_it(fw):
+    """A first name that runs past the second's place puts it 34 px after the name's end (its box ends a px later), and
+    a tap picks the second from 20 px before wherever it was painted."""
+    from test_games import words
+    s = Strip(fw, b'0')
+    names = [C.create_string_buffer(n) for n in (b'Applications and more', b'Games')]
+    table = (C.c_void_p * 2)(*map(C.addressof, names))
+    s.names.value = C.addressof(table)
+    first, second = [r for _, _, r in words(s.paint(1, (0, 0)))]
+    at = fw.var('app_store__second_x', C.c_int).value
+    assert first[0] + first[2] > 120 and at == first[0] + first[2] - 1 + 34 and second[0] == at - 1
+    event, want = block(fw, size=0x40), fw.var('app_store__tab_want', C.c_int)
+    for x, tab in ((at - 20, 1), (at - 21, 0)):
+        C.c_int.from_address(event + O['EVENT_X']).value = x
+        fw.fn('app_store__tab_touch', C.c_int, C.c_void_p, C.c_void_p)(s.w, event)
+        assert want.value == tab
+
+
+def test_minimal_s_second_name_starts_34_px_past_a_first_name_that_crowds_it(fw):
+    """A first name of 7 letters ends before the second's place (120) by less than the 34 px gap: the second starts 34 px
+    after it ends, not at the first's end."""
+    from test_games import words
+    s = Strip(fw, b'0')
+    names = [C.create_string_buffer(n) for n in (b'Library', b'Games')]
+    table = (C.c_void_p * 2)(*map(C.addressof, names))
+    s.names.value = C.addressof(table)
+    one, two = [r for _, _, r in words(s.paint(1, (0, 0)))]
+    at = fw.var('app_store__second_x', C.c_int).value
+    assert at == one[0] + one[2] - 1 + 34 > 120 and two[0] == at - 1
+
+
+@pytest.mark.parametrize('theme', (b'0', b'1', b'2'))
+def test_only_the_open_app_store_s_strip_and_rows_are_looked_at(fw, theme):
+    """store_paint runs after every widget's paint: a widget of neither the strip's height nor a row's costs no prop
+    lookup, nor does any once the App Store has closed."""
+    s = Strip(fw, theme)
+    other = s.widget(30)  # no theme's strip (44, 48) nor row (52, 64)
+    s.asked.clear()
+    assert s.paint(0, (1, 1), w=other) == [] and s.asked == []
+    fw.var('app_store__tabs_page', C.c_void_p).value = 0
+    s.asked.clear()
+    assert s.paint(0, (1, 1)) == [] and s.asked == []
 
 
 def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
     """Minimal's Ivory selects on a light card: the row's labels turn near-black (ringnav_style_color), the state too."""
     from test_games import Canvas, dark, light
+    from test_nav_painters import style_ink
     Config(fw, THEME=b'0', MINIMAL_ACCENT=b'7')
     props = {}
     fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
@@ -3600,25 +3979,77 @@ def test_a_selected_rows_state_takes_the_rows_ink_as_stocks_labels_do(fw, st):
     assert state() and all(light(c) for c in state())  # not selected: Update in white
     st('sel_w', C.c_void_p).value, st('sel_row').value = view, 2
     assert state() and all(dark(c) for c in state())  # its row selected, on the light card
+    st('sel_widget', C.c_void_p).value, st('paint_w', C.c_void_p).value = row, row
+    labels = style_ink(fw)  # what stock's white label takes on that row
+    st('sel_widget', C.c_void_p).value, st('paint_w', C.c_void_p).value = 0, 0
+    assert set(state()) == {labels}  # the state in the labels' own near-black
     st('sel_row').value = 1
     assert all(light(c) for c in state())  # another row
 
 
 @pytest.mark.parametrize('theme, x, tab', ((b'0', 105, 1), (b'0', 95, 0), (b'2', 105, 0), (b'2', 200, 1)))
 def test_a_tap_on_the_tabs_switches_after_its_own_event(fw, theme, x, tab):
-    """The new rows replace the strip, so the switch waits for a timer; Minimal's Games name starts at 120."""
+    """The new rows replace the strip, so the switch waits for a timer; Minimal's Games name starts at 120. The tap
+    goes through the handler the strip binds for its own pointer-down, which lets the event go on (0); the timer runs
+    once (0) and the strip is repainted when its tab changes; a tap after the timer has run starts another without
+    removing one: the id it held may be another's by then."""
     Config(fw, THEME=theme)
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
     store_net(fw)
     fw.mock('widget_factory_create_widget', lambda *_: 88)
     s = Store(fw, card, wifi=0)
+    (touch, strip), = [a[2:4] for _, a in fw.calls('widget_on') if a[:2] == (88, O['EVT_POINTER_DOWN'])]
+    tap = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(touch)
     event = block(fw, size=0x40)
     C.c_int.from_address(event + O['EVENT_X']).value = x
     timers = len(s.timers)
-    fw.fn('app_store__tab_touch', C.c_int, C.c_void_p, C.c_void_p)(88, event)
+    assert tap(strip, event) == 0 and strip == 88
     assert s.sh.tab == 0 and len(s.timers) == timers + 1  # nothing yet: the strip is the event's
-    C.CFUNCTYPE(C.c_int, C.c_void_p)(s.timers[-1])(None)
+    painted = [a[0] for _, a in fw.calls('widget_invalidate_force')].count(88)
+    assert C.CFUNCTYPE(C.c_int, C.c_void_p)(s.timers[-1])(None) == 0
     assert s.sh.tab == tab and s.details() == [[b'me', b'you'][tab].decode()]
+    assert ([a[0] for _, a in fw.calls('widget_invalidate_force')].count(88) > painted) == bool(tab)
+    removed = len(fw.calls('timer_remove'))
+    tap(strip, event)
+    assert len(s.timers) == timers + 2 and len(fw.calls('timer_remove')) == removed
+
+
+def test_a_tap_s_timer_left_when_the_page_closes_picks_nothing(fw):
+    """Closing the page leaves the strip no pick: the tap's timer, run after it, switches nothing."""
+    Config(fw, THEME=b'2')
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
+    store_net(fw)
+    fw.mock('widget_factory_create_widget', lambda *_: 88)
+    s = Store(fw, card, wifi=0)
+    (touch, strip), = [a[2:4] for _, a in fw.calls('widget_on') if a[:2] == (88, O['EVT_POINTER_DOWN'])]
+    event = block(fw, size=0x40)
+    C.c_int.from_address(event + O['EVENT_X']).value = 300
+    C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(touch)(strip, event)
+    switch = s.timers[-1]
+    s.close()
+    assert not fw.var('app_store__tab_pick', C.c_void_p).value
+    assert C.CFUNCTYPE(C.c_int, C.c_void_p)(switch)(None) == 0 and s.sh.tab == 0
+
+
+def test_a_row_s_state_is_laid_out_once_its_detail_to_the_row_s_end_only_with_no_state(fw):
+    """store_state under Modern, whose rows start at 36: the name (at 4, 32 high) stops at 267, 8 px before the state
+    word's place at 275 (84 px, 16 from the edge); so does the detail under it (at 36, 24 high), unless there is no
+    word (-1), when it runs to 359. A row's first state is laid out whatever it is, -1 too; the same one again is not;
+    each change repaints the row."""
+    Config(fw, THEME=b'2')
+    props, moves = {}, []
+    fw.mock('widget_get_prop_int', lambda w, k, d, *_: props.get((w, C.string_at(k)), d))
+    fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
+    fw.mock('widget_get_child', lambda w, i, *_: 500 + i)
+    fw.mock('widget_move_resize', lambda w, *box: moves.append((w, *(C.c_int(v).value for v in box[:4]))) or 0)
+    state = fw.fn('store_state', None, C.c_void_p, C.c_int)
+    state(9, -1)
+    assert moves == [(500, 36, 4, 231, 32), (501, 36, 36, 323, 24)] and props[(9, b'_state')] == -1
+    state(9, -1)
+    assert len(moves) == 2 and [a[0] for _, a in fw.calls('widget_invalidate_force')] == [9]
+    state(9, 1)
+    assert moves[2:] == [(500, 36, 4, 231, 32), (501, 36, 36, 231, 24)] and props[(9, b'_state')] == 1
+    assert len(fw.calls('widget_invalidate_force')) == 2
 
 
 def test_a_checks_age_counts_the_time_slept_in_standby(fw):
@@ -3652,17 +4083,15 @@ def test_an_armed_line_runs_to_the_rows_end_with_no_state_beside_it(fw):
     assert moved[501] == (x, 375 - 16 - 84 - 8 - x) and moved[500] == moved[501]  # clear of the state, as the name
 
 
-def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
-    """sh_click's own hold (need_link) keeps sh_held and the app, not sh_click and the row: run after a tab switch,
-    the row that now holds another app is never pressed."""
-    class Sw(C.Structure):
-        _fields_ = [('at', C.c_uint), ('busy_at', C.c_uint), ('woke_at', C.c_uint), ('hold_timer', C.c_uint),
-                    ('off', C.c_int), ('quiet', C.c_int), ('armed', C.c_int), ('up', C.c_int), ('held', C.c_int),
-                    ('lone', C.c_int), ('hold_fn', C.c_void_p), ('hold_ctx', C.c_void_p), ('hold_win', C.c_void_p),
-                    ('hold_name', C.c_char * 32)]
-    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
-    store_net(fw)
-    s = Store(fw, card, wifi=0)
+class Sw(C.Structure):
+    """smart_wifi.c's state: the action held for the link is hold_fn(hold_ctx), on the page named hold_name."""
+    _fields_ = [('at', C.c_uint), ('busy_at', C.c_uint), ('woke_at', C.c_uint), ('hold_timer', C.c_uint),
+                ('off', C.c_int), ('quiet', C.c_int), ('armed', C.c_int), ('up', C.c_int), ('held', C.c_int),
+                ('lone', C.c_int), ('hold_fn', C.c_void_p), ('hold_ctx', C.c_void_p), ('hold_win', C.c_void_p), ('hold_name', C.c_char * 32)]
+
+
+def waking(fw):
+    """Smart Wi-Fi bringing the radio back with the App Store the page in use: what needs the link is held for it."""
     name = C.create_string_buffer(b'apps_page')
     fw.mock('window_manager', lambda *_: 66)  # its one child, the page (Store's widget_get_child)
     fw.mock('widget_count_children', lambda *_: 1)
@@ -3670,7 +4099,17 @@ def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
     fw.mock('tk_strcmp', lambda a, b, *_: C.string_at(a) != C.string_at(b))  # the page in use isn't a toast
     fw.mock('time_now_ms', lambda *_: 2)
     sw = fw.var('smart_wifi__sw', Sw)
-    sw.woke_at = 1  # Smart Wi-Fi bringing the radio back
+    sw.woke_at = 1
+    return sw
+
+
+def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
+    """sh_click's own hold (need_link) keeps sh_held and the app, not sh_click and the row: run after a tab switch,
+    the row that now holds another app is never pressed."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n[Games]\nyou/q2-bar Bar\n'})
+    store_net(fw)
+    s = Store(fw, card, wifi=0)
+    sw = waking(fw)
     s.click(1)  # Foo's Install
     assert sw.hold_fn and s.sh.job == 0 and s.toasts[-1] == 'Connecting to Wi-Fi…'
     fn, ctx = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(sw.hold_fn), sw.hold_ctx
@@ -3684,6 +4123,30 @@ def test_a_press_held_for_wifi_through_a_real_click_follows_its_app(fw):
     sw.held = 1  # as hold_link runs it
     fn(ctx, None)
     assert s.sh.job == JOB_INSTALL and s.sh.app == 0  # back on Apps: the press kept was Foo's
+
+
+@pytest.mark.parametrize('wifi, remove, job', [(3, 0, JOB_CHECK), (0, 0, 0), (3, 1, JOB_REMOVE)])
+def test_the_opening_check_waits_for_smart_wifis_link(fw, wifi, remove, job):
+    """Opened while Smart Wi-Fi brings the radio back, the page shows the card's list and holds its check for the link
+    (sh_check): the opening check, not Check for Updates' own. It starts only with a link, and never beside a job
+    started meanwhile: a Remove's two presses need no link, so they don't take the held check's place."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', b'/mnt/mmc/.q2/apps/foo.tag': b'1.0',
+                     b'/mnt/mmc/.q2/apps/foo.files': b'.foo/q2-foo\n', FOO_APP: b'\x7fELF foo'})
+    store_net(fw)
+    sw = waking(fw)
+    s = Store(fw, card, wifi=0)
+    assert sw.hold_fn and sw.hold_name == b'apps_page' and s.toasts == ['Connecting to Wi-Fi…']
+    assert s.sh.job == 0 and not s.workers and s.labels() == ['Installed']  # the card's list meanwhile, no check yet
+    held = sw.hold_fn
+    if remove:
+        s.click(1)
+        s.click(1)
+    assert sw.hold_fn == held and len(s.workers) == remove
+    s.wifi = wifi
+    sw.held = 1  # as hold_link runs it, the link up or given up on
+    C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(sw.hold_fn)(sw.hold_ctx, None)
+    assert s.sh.job == job and len(s.workers) == (job != 0) and s.sh.manual == 0  # one worker at most, the first
+    assert (s.check_label() == 'Checking…') == (job == JOB_CHECK) and s.toasts == ['Connecting to Wi-Fi…']
 
 
 def test_next_through_ringnav_opens_games_before_stocks_skip(fw):

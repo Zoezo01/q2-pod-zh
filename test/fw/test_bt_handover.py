@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from conftest import Files
+from conftest import O, Files
 from test_nav_loop import bt_link, hand_over, toasts
 
 COMMAND = b'head -c 32768 /dev/zero | aplay -q -D bluealsa -t raw -f S16_LE -r 48000 -c 2'
@@ -91,6 +91,61 @@ def test_quiet_failures_are_bounded_and_still_hand_over(fw, power, mode):
         assert sum(slept) >= 3000
 
 
+KILLS = [('kill', -PID, 9), ('kill', PID, 9)]  # its session, then the child itself (before setsid made one)
+
+
+def quiet(fw, before, after=((0, 0),)):
+    """bt_handover_quiet with the silence's child at PID. waitpid answers before, a (result, errno), until the child
+    is killed, then after's answers in turn, the last for good; 'reaped' is the child's pid. The waits, kills and
+    sleeps, in order."""
+    bt_link(fw)
+    events: list[Any] = []
+    late: list[int] = []
+    errno = fw.fn('fw___errno_location', C.POINTER(C.c_int))()
+    fw.mock('fw_fork', lambda *_: PID)
+    fw.mock('sleep_ms', lambda ms, *_: events.append('sleep'))
+    fw.mock('chapter_kill', lambda pid, sig, *_: events.append(('kill', C.c_int(pid).value, sig)))
+
+    def wait(pid, out, options, *_):
+        if KILLS[1] in events:
+            late.append(1)
+            got, errno[0] = after[min(len(late), len(after)) - 1]
+        else:
+            got, errno[0] = before
+        events.append('wait')
+        C.c_int.from_address(out).value = 0
+        return pid if got == 'reaped' else got
+    fw.mock('fw_waitpid', wait)
+    fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    assert not fw.calls('fw_execl') and not fw.calls('child_exit')  # the parent's side alone
+    assert {(C.c_int(a[0]).value, a[2]) for _, a in fw.calls('fw_waitpid')} == {(PID, 1)}  # its child's, WNOHANG: never a blocking wait
+    return events
+
+
+def test_a_stale_echild_in_errno_is_not_the_child_being_gone(fw):
+    """ECHILD counts only as waitpid's own answer. Left in errno by an earlier call while the child still runs, it
+    must not end the wait early and leave the silence playing into the takeover."""
+    events = quiet(fw, (0, 10))  # still running at each look
+    assert [e for e in events if e not in ('wait', 'sleep')] == KILLS and events.index(KILLS[0]) > events.index('sleep')
+
+
+def test_a_wait_that_fails_for_another_reason_ends_the_wait_at_once(fw):
+    """An error other than EINTR and ECHILD (EIO here) gives up on the child there and then, with none of the 3 s spent."""
+    events = quiet(fw, (-1, 5), after=[(-1, 5)])
+    assert events[:3] == ['wait', *KILLS] and 'sleep' not in events
+
+
+@pytest.mark.parametrize('after', [[(-1, 4), (0, 0), ('reaped', 0)], [('reaped', 0)], [(-1, 10)]],
+                         ids=['interrupted, still dying, then reaped', 'reaped at once', 'gone'])
+def test_the_child_killed_at_its_limit_is_looked_for_until_it_is_reaped_and_no_longer(fw, after):
+    """After the kill the child is reaped, not left a zombie: looked at again through an interruption and while it
+    still dies, and not again once it is reaped or waitpid says there is none."""
+    events = quiet(fw, (0, 0), after)
+    late = events[events.index(KILLS[1]) + 1:]
+    assert events[events.index(KILLS[1]) - 1] == KILLS[0] and late.count('wait') == len(after)  # each answer asked for, none after the last
+    assert ('wait', 'wait') not in zip(late, late[1:])  # a sleep between any two looks: no busy loop
+
+
 def test_quiet_keeps_the_callers_errno(fw):
     bt_link(fw)
     errno = fw.fn('fw___errno_location', C.POINTER(C.c_int))()
@@ -101,6 +156,37 @@ def test_quiet_keeps_the_callers_errno(fw):
     fw.mock('fw_fork', refused_fork)
     fw.fn('bt_handover_quiet', None, C.c_int)(1)
     assert errno[0] == 17
+
+
+def test_the_child_scores_itself_first_execs_the_silence_and_ends_there(fw):
+    """With fork answering 0 this is the child: it makes itself the OOM killer's first choice (child_oom_first), execs
+    the silence's pipeline once, and ends there if the exec fails, never going back into demo."""
+    bt_link(fw)
+    fw.mock('fw_fork', lambda *_: 0)
+    fw.mock('fw_open', lambda path, *_: 9 if C.string_at(path) == b'/proc/self/oom_score_adj' else -1)
+    fw.mock('fw_execl', lambda *_: -1)  # the exec failed
+    fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    seen = ('fw_open', 'fw_write', 'fw_execl', 'child_exit', 'fw_waitpid', 'chapter_kill')
+    calls = [(n, a) for n, a in fw.calls() if n in seen]
+    assert [n for n, _ in calls] == ['fw_open', 'fw_write', 'fw_execl', 'child_exit']
+    (_, opened), (_, wrote), (_, execd), (_, ended) = calls
+    assert C.string_at(opened[0]) == b'/proc/self/oom_score_adj' and (wrote[0], C.string_at(wrote[1], wrote[2])) == (9, b'1000')
+    assert [C.string_at(a) for a in execd[:5]] == [b'/usr/bin/setsid', b'setsid', b'/bin/sh', b'-c', COMMAND] and execd[5] == 0
+    assert C.c_int(ended[0]).value == 127
+
+
+def test_a_stuck_child_gets_the_whole_grace_after_its_kill(fw):
+    """Stuck: the 3 s budget waited out in 20 ms steps (150), then the kill and FF_GRACE_MS more for it to go."""
+    slept = []
+    bt_link(fw)
+    fw.mock('fw_fork', lambda *_: PID)
+    fw.mock('sleep_ms', lambda ms, *_: slept.append(ms))
+    killed = []
+    fw.mock('chapter_kill', lambda pid, sig, *_: killed.append((C.c_int(pid).value, sig)))
+    fw.mock('fw_waitpid', lambda *_: 0)  # never reaped
+    fw.fn('bt_handover_quiet', None, C.c_int)(1)
+    assert killed == [(-PID, 9), (PID, 9)]
+    assert sum(slept) == 150 * 20 + O['FF_GRACE_MS'] and set(slept) == {20}
 
 
 @pytest.mark.parametrize('mode', ['ok', 'failed', 'hung', 'shell_killed', 'exec_failed'])

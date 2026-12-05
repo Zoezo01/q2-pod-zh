@@ -28,7 +28,7 @@ DC=O['DOUBLE_CLICK_MS']  # centre double-press window
 ACCENTS=[tuple(int(v,16) for v in g) for g in re.findall(r'\{ 0x(\w+), 0x(\w+), 0x(\w+), 0x(\w+), 0x(\w+) \}',INC)]
 # MINIMAL_ACCENT's row (Minimal only, Ivory) draws as Graphite.
 assert ACCENTS[O['MINIMAL_ACCENT']]==ACCENTS[0]
-CLASSIC=[p for p in range(len(ACCENTS)) if p!=O['MINIMAL_ACCENT']]  # the values Classic's Accent row takes
+CLASSIC=[p for p in range(len(ACCENTS)) if p not in (O['MINIMAL_ACCENT'],9)]  # the values Classic's and Modern's Accent rows both take
 def color_t(rgb): return 0xff000000|(rgb&255)<<16|(rgb>>8&255)<<8|rgb>>16
 O_GLYPH=re.search(r'#define BT_GLYPH "(\w+)"',INC)[1]  # the plain Bluetooth glyph a codec badge fades into
 CONFIG={}  # config.ini [IPOD] keys a new Machine starts with; the payload reads them on first use
@@ -176,6 +176,7 @@ class Machine:
                      'widget_animator_scroll_set_params','slide_menu_set_value','toolsTimeItoa','on_wm_keyup_fun','table_client_get_virtual_h',
                      'mclGetPlayType','networkGetConnectStatus','wifi_switch',  # Smart Wi-Fi's: stock's, as before it named them
                      'bitmap_get_physical_line_length','bitmap_get_physical_height',  # the flush's: stock's, as before it named them
+                     'albuminfo_row','songlist_row',  # the album pages' rows: stock's, as before discs.c named them
                      'get_albumcover_listsize','local_songercover_task','local_albumsmallcover_task',  # Search's kept rows': stock's, as before it named them
                      'tk_sha256_init','tk_sha256_hash','tk_sha256_done'):  # Network Update's read-back: stock's own SHA-256
             self.handlers.pop(syms[name],None)
@@ -207,8 +208,8 @@ class Machine:
         self.stats={}  # paths stat finds, with their mtime (songs on the card: a card app's)
         self.image_size=(50,50)  # what widget_load_image decodes
         self.image_draws=[]; self.image_loads=[]
+        self.pointer_inits={}  # an event's address: the (type, x, y) pointer_event_init last gave it (its caller's stack is reused)
         self.lcd_draws=[]  # lcd_draw_image's: (lcd, bitmap, rectf_t source, rectf_t destination)
-        self.style_ints={}  # (a style, its name): what style_get_int answers; else the fallback
         self.clock=(18,14)  # local (hour, minute) for time/localtime, or the one of them that fails
         self.clock_minutes=False; self.marquee=False
         self.widget_timers=False  # widget_add_timer schedules (real_hscroll), else it is only recorded
@@ -390,7 +391,7 @@ class Machine:
         elif name=='deque_at': ret=self.row_record
         elif name=='deque_size': ret=1
         elif name in ('tk_snprintf','snprintf@GLIBC_2.0'):
-            fmt=self.text(c); values=iter([d]+[self.get(u.reg_read(UC_MIPS_REG_SP)+off) for off in range(16,80,4)])
+            fmt=self.text(c); values=iter([d]+[self.get(u.reg_read(UC_MIPS_REG_SP)+off) for off in range(16,144,4)])
             params=[]  # %.*s takes a length, then the string (its bytes)
             for star,kind in re.findall(r'%(\.\*)?\d*(?:\.\d+)?([sdxXu])',fmt):  # %.500s: Python's % applies the precision
                 if star: n=next(values); params.append(bytes(self.u.mem_read(next(values),n)).split(b'\0')[0].decode())
@@ -573,6 +574,7 @@ class Machine:
             ret=0
         elif name=='pointer_event_init':
             self.word(a,b); self.word(a+0x10,c); self.word(a+O['EVENT_X'],d); self.word(a+O['EVENT_Y'],self.get(u.reg_read(UC_MIPS_REG_SP)+16)); ret=a
+            self.pointer_inits[a]=(b,d,self.get(a+O['EVENT_Y']))
         elif name=='time_now_ms': ret=self.now & 0xffffffff
         elif name=='clock_gettime@GLIBC_2.2': self.word(b,self.now//1000); self.word(b+4,self.now%1000*1000000); ret=0
         elif name=='timer_add':
@@ -658,7 +660,7 @@ class Machine:
             else:
                 self.word(self.lcd+(O['LCD_FILL_COLOR'] if kind=='fill' else O['LCD_STROKE_COLOR']),self.get(d))
                 ret=0
-        elif name=='style_get_int': ret=self.style_ints.get((a,self.text(b)),c)
+        elif name=='style_get_int': ret=c  # the fallback: no style is set, so every answer is it
         elif name=='canvas_draw_image': self.image_draws.append(tuple(tuple(signed(self.get(r+4*i)) for i in range(4)) for r in (c,d))); ret=0
         elif name=='lcd_draw_image': self.lcd_draws.append((a,b,*(struct.unpack('<4f',self.u.mem_read(r,16)) for r in (c,d)))); ret=0
         elif name=='widget_load_image':  # list_into is 50x50; image_size None fails the load
@@ -1271,7 +1273,7 @@ class QueueMachine(Machine):
                   'importPlayList','toolsGetDirectoryM3u8'): self.handlers[syms[n]]='q:'+n
         self.favs=set(); self.open_pages=set(); self.opened=[]
         self.handlers.pop(syms['mclLoadPlayList'])
-        # strstr: an artist page's groupings find ALBUM_GROUP in their SQL (coverflow.c of_names)
+        # strstr: an artist page's groupings find ALBUM_GROUP in their SQL (coverflow_albums.c of_names)
         self.mock('strlen@GLIBC_2.0','snprintf@GLIBC_2.0','strstr@GLIBC_2.0'); self.handlers[syms['strcmp@GLIBC_2.0']]='tk_strcmp'
         self.mock('mclStartPlayer','mclStop','mclSetPause','mclSetResume','mclSetSeek')
         self.status=self.alloc(0x200); self.word(syms['g_class_type'],cls)
@@ -2149,10 +2151,11 @@ class CoverflowMachine(QueueMachine):
                   'calloc@GLIBC_2.0','strdup@GLIBC_2.0','mkdir@GLIBC_2.0','statfs@GLIBC_2.0','pthread_create@GLIBC_2.2',
                   'pthread_join@GLIBC_2.0','qsort@GLIBC_2.0','toolsQueryDbTable'): self.handlers[syms[n]]='c:'+n
         self.word(0xa3a270,self.FREE); self.handlers[self.FREE]='c:free'
-        # an artist's groupings' SQL (coverflow.c of_names), straight to stock's query by the payload's jal: no t9
+        # an artist's groupings' SQL (coverflow_albums.c of_names), straight to stock's query by the payload's jal: no t9
         self.handlers[int(manifest['patch_symbols']['stock_dbquery_trampoline'],16)]='c:dbquery'
         self.handlers[home_hook[0]+12]='stock_home'
         for n,stub in WRITERS.items(): self.handlers[HOOKS[n][0]+12]=stub  # the writers' stock bodies
+        self.handlers[payload_syms['library_update']]='stock_scan_all'  # its payload one: QuickScanMachine runs it
         self.albums=[self.song('T0') for _ in range(albums)]
         for i,r in enumerate(self.albums): self.word(r+O['REC_ALBUM'],self.string(f'Album {i}'))
         self.found=[self.song('T1'),self.song('T2')]
@@ -2483,6 +2486,8 @@ from art import corner_cover
 def round_box(bands,x,y,w,h,R):  # a round box's fills at the head of bands: each row opaque between its corners' pixels, those its colour at their coverage; its rows' colours, the rest
     rows,i,cover=[],0,corner_cover(R)
     for r in range(h):
+        if r==R and i<len(bands) and bands[i][1]==y+R and bands[i][3]==h-2*R>1:  # outside Classic the rows between the corners are one fill: as its rows
+            bands=[*bands[:i],*((*bands[i][:1],y+k,bands[i][2],1,*bands[i][4:]) for k in range(R,h-R)),*bands[i+1:]]
         row=r if r<R else h-1-r if r>=h-R else None; n=0; c=[]
         while row is not None and n<R and cover[row*R+n]<255:
             if cover[row*R+n]:
@@ -2723,7 +2728,8 @@ class ScanLockMachine(UiLoad,CoverflowMachine):
     def __init__(self,path):
         super().__init__(); self.mock('strstr@GLIBC_2.0')
         self.db=sqlite3.connect(path,isolation_level=None,timeout=0)  # stock sets no busy handler
-        self.handlers.pop(HOOKS['scanAllMusicFile'][0]+12); self.handlers.pop(syms['toolsGetUserStop'])  # stock's own code
+        self.handlers.pop(payload_syms['library_update']); self.mock('unlink@GLIBC_2.0')
+        for n in ('toolsGetUserStop','toolsInitDatabase','toolsDatabaseCommit'): self.handlers.pop(syms[n])  # stock's own code
         for n in ('sqlite3_open','sqlite3_exec','sqlite3_close','sqlite3_free','sprintf@GLIBC_2.0','toolsClearDbCount','toolsLoadAllFile','usleep@GLIBC_2.0'):
             self.handlers[syms[n]]='lock:'+n
         self.sqls=[]
@@ -2808,7 +2814,7 @@ def pl_edit(edit,classic=True,covers=True,theme=None):
     m.call(address=payload_syms['playlists_edit'],args=(edit,0,0,0),gap=0,clear=False); m.advance(0,clear=False); m.stack_rows()
     return m
 
-# Album favourites and ratings (ratings.c rate_*, coverflow.c album_id): a cover keeps 0-5 hearts of its own in
+# Album favourites and ratings (ratings.c rate_*, coverflow_albums.c album_id): a cover keeps 0-5 hearts of its own in
 # /mnt/data/ringnav-album-ratings by album_id, the low three bits its hearts, 5 its favourite and its songs My Fav's; songs'
 # ratings and the queue are untouched. Hold Play/Pause on a cover: Add/Remove from Favourites and Rate album, whose picker is Now
 # Playing's on Coverflow's page: the wheel moves it, Centre or a heart saves, Return leaves it as it was.
@@ -4834,6 +4840,27 @@ def held_key(patched,changed=True):
     if changed: c.call(address=syms['input_device_status_abort_all_pressed_keys'],args=(ids,0,0,0),gap=0)
     return out+[key(O['EVT_KEY_DOWN'],250),c.get(record+O['INPUT_KEY_TIME'])-pressed,wait(2000),key(O['EVT_KEY_UP'],0),c.get(record)]
 
+def hold_after_modal(patched):
+    """A Centre hold let go inside its own dispatch, as Shut Down? does, then a Play/Pause hold: the first record's key and
+    emitted words after each, and whether the second hold was dispatched."""
+    class Modal(Machine):
+        ids=0
+        def hook(self,u,address,size,_):
+            if self.handlers.get(address)=='widget_on_keydown' and self.get(u.reg_read(UC_MIPS_REG_A1)+O['EVENT_TYPE'])==O['EVT_KEY_LONG']:
+                event=self.get(u.reg_read(UC_MIPS_REG_A1)+O['EVENT_KEY']); self.longs.append(event)
+                if event==O['KEY_CENTER']:  # the modal loop inside: its window's abort, then Centre's release
+                    self.u.mem_write(self.ids+O['INPUT_KEYS']+0x10,b'\1')
+                    self.word(self.event+O['EVENT_KEY'],event); self.word(self.event+O['EVENT_TYPE'],O['EVT_KEY_UP'])
+                    self.nested(syms['input_device_status_on_input_event'],self.ids,self.wm,self.event)
+            return super().hook(u,address,size,_)
+    c=Modal(patched); c.mock('widget_on_keydown','widget_on_keyup'); c.mock('log_get_log_level',prefix='one:'); c.longs=[]
+    c.handlers[syms['widget_get_window_manager']]='window_manager'; c.handlers.pop(syms['key_event_init'],None)
+    c.ids=c.alloc(0x200); record=c.ids+O['INPUT_KEYS']; out=[]
+    for key in (O['KEY_CENTER'],O['KEY_PLAY']):
+        c.call(key,address=syms['input_device_status_on_input_event'],args=(c.ids,c.wm,c.event,0),event_type=O['EVT_KEY_DOWN'],gap=0)
+        c.advance(1100); out.append((c.get(record),c.get(record+4)))
+    return out,c.longs
+
 def keyups(patched,handler):
     """{key: (lit, dark)} for each key handler doesn't pass untouched both ways: the functions it calls, then stop if it stops the key."""
     c=Machine(patched); c.handlers.clear(); end=handler+4; names={a:n for n,a in syms.items()}
@@ -5495,6 +5522,7 @@ class EqOutputMachine(BtLinkMachine):
         name=self.handlers.get(addr,'')
         if not name.startswith('eo:'): return super().hook(u,addr,size,_)
         if name=='eo:key': self.keys.append(self.text(u.reg_read(REGS[0])))
+        if name=='eo:on' and u.reg_read(REGS[0])==POD['POD_CROSSFEED']: self.returns(0); return  # its poll asks here too
         if name=='eo:on': assert u.reg_read(REGS[0])==POD['POD_EQ_OUTPUT']
         self.returns({'eo:way':self.way,'eo:on':self.on}.get(name,0))
     def poll(self): self.call(address=payload_syms['headset_eq_poll'],args=(0,0,0,0),gap=1000); return self.keys

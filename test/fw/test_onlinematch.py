@@ -11,7 +11,7 @@ import pytest
 
 from conftest import O, Deques, Files, block, high_halves, libc
 
-LRC_CANCELLED, LRC_CARD, LRC_OFFLINE, LRC_BUSY, LRC_NONE, LRC_SAVED = -4, -3, -2, -1, 0, 1
+LRC_CANCELLED, LRC_CARD, LRC_OFFLINE, LRC_BUSY, LRC_NONE, LRC_SAVED, LRC_PLAIN = -4, -3, -2, -1, 0, 1, 2
 LJ_DONE, LJ_OFFLINE, LJ_CARD, LJ_CANCELLED = range(4)
 LRCLIB_MAX, COVER_MAX = 512 << 10, 256 << 10
 LRCLIB = 'https://lrclib.net/api/search?track_name='
@@ -343,7 +343,7 @@ def album(fw, card, paths, answers, shadow=b''):
     def fetch(t, part, cancel):
         asked.append((t.contents.title, part))
         answer = left.pop(0)
-        if answer == LRC_SAVED:
+        if answer in (LRC_SAVED, LRC_PLAIN):
             card.files.add(part)
         return answer
     callback = FETCH(fetch)
@@ -614,9 +614,9 @@ class Written:
         fw.mock('fw_fclose', lambda *_: close)
 
 
-def search(fw, title=b'T', artist=b'A', cancel=None):
-    fn = fw.fn('onlinematch__lrclib_search', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p)
-    return fn(title, artist, b'/a/1.lrc.part', cancel, None)  # no kept handle: one of its own
+def search(fw, title=b'T', artist=b'A', cancel=None, plain=1):
+    fn = fw.fn('onlinematch__lrclib_search', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_int)
+    return fn(title, artist, b'/a/1.lrc.part', cancel, None, plain)  # no kept handle: one of its own
 
 
 def results(*lyrics):
@@ -691,9 +691,9 @@ def test_a_file_that_cant_open_or_close_is_a_card_error(fw):
     assert search(fw) == LRC_CARD
 
 
-def lrclib(fw, title, artist=b'A'):
-    fn = fw.fn('onlinematch__lrclib', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p)
-    return fn(title, artist, b'/a/1.lrc.part', None, None)
+def lrclib(fw, title, artist=b'A', plain=1):
+    fn = fw.fn('onlinematch__lrclib', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_int)
+    return fn(title, artist, b'/a/1.lrc.part', None, None, plain)
 
 
 def test_a_title_lrclib_lacks_is_asked_again_without_its_accents(fw):
@@ -728,6 +728,7 @@ def test_the_lyric_search_asks_again_while_busy(fw):
     fw.mock('online_getkeyword_info', keyinfo(b'T', b'', b'A'))
     assert fw.fn('ringnav_lyric_search', C.c_int, C.c_char_p, C.c_char_p)(b'kw', b'/tmp/out') == 1
     assert len(net.urls) == 3 and [c[1][0] for c in fw.calls('fw_usleep')] == [2000000, 2000000]
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 1  # one connection
 
 
 def test_the_lyric_search_stops_at_an_answer(fw):

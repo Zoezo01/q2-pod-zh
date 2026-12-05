@@ -40,7 +40,24 @@ static struct {
 } carry;
 static int last_id;       /* the instance that played the last block, filtered or passed through */
 static long long last_at; /* now_ns of the last block filtered near its track's end */
+/* Crossfeed's memory across a gapless join: the EQ's carry on its own, since a bypassed EQ sets no
+ * ending. A track's end is what the EQ's carry asks too (ending); the instance that played last. */
+static xfeed_dsp feed_carry;
+static int feed_carry_id;
+static void feed_leave(player_state *s) {
+    if (s->id != last_id || s->fresh) return; /* a new instance's own negotiation keeps it */
+    feed_carry_id = 0;
+    if (!s->ending || !s->feed.on || s->dsp.channels != 2) return; /* a mono track never ran it */
+    feed_carry = s->feed, feed_carry_id = s->id;
+}
+static void feed_adopt(player_state *s) {
+    if (feed_carry_id && feed_carry_id == last_id && feed_carry.rate == s->feed.rate &&
+        now_ns() - last_at < CARRY_STALE_NS)
+        s->feed = feed_carry; /* the level asked is the next block's: a slide, if it differs */
+    feed_carry_id = 0;
+}
 static void leave(player_state *s) {
+    feed_leave(s);
     if (s->id != last_id || s->fresh) return;
     carry.id = 0;
     if (!s->ending || s->dsp.ramp || s->dsp.waiting || s->dsp.current.bypass || !s->dsp.channels)
@@ -49,6 +66,7 @@ static void leave(player_state *s) {
     carry.rate = s->dsp.rate, carry.channels = s->dsp.channels, carry.id = s->id;
 }
 static void adopt(player_state *s) {
+    feed_adopt(s);
     int id = carry.id;
     s->fresh = 0, carry.id = 0; /* one track takes it */
     if (id && id == last_id && carry.rate == s->dsp.rate && carry.channels == s->dsp.channels &&
@@ -63,6 +81,7 @@ static int control(af_instance *af, int command, void *arg) {
         if (!in || in->nch < 1 || in->nch > PEQ_CHANNELS) return -2;
         leave(s);
         *af->data = *in;
+        xfeed_reset(&s->feed, in->rate);
         if (in->rate < 8000 || in->rate > 384000 || (in->format & ~63) || dsd()) {
             s->dsp.channels = 0; /* play leaves every block alone */
             return 1;
@@ -485,7 +504,8 @@ static af_data *play(af_instance *af, af_data *data) {
         !(data->len % (4 * data->nch))) {
         unsigned frames = (unsigned)data->len / (4 * data->nch);
         if (s->fresh) adopt(s);
-        if (!s->dsp.current.bypass) { /* only a track played to its end hands its memory on */
+        /* only a track played to its end hands its memory on (the EQ's, or Crossfeed's) */
+        if (!s->dsp.current.bypass || s->feed.on) {
             double pts = decoded();
             s->ending = LENGTH > 0 && pts >= 0 && pts > LENGTH - XF_LEAD_S;
             if (s->ending) last_at = now_ns();
@@ -501,7 +521,8 @@ static af_data *play(af_instance *af, af_data *data) {
         static watched mono = {
             0, ~0u
         }; /* Mono Audio (crossfade.c mono_sync), after the EQ's sides */
-        if (data->nch == 2 && watch(&mono, MONO_FILE, data->rate, frames))
+        int mixed = data->nch == 2 && watch(&mono, MONO_FILE, data->rate, frames);
+        if (mixed)
             for (float *a = data->audio, *end = a + 2 * frames; a < end; a += 2)
                 a[0] = a[1] = (a[0] + a[1]) * 0.5f;
         static watched swap = { 0, ~0u };
@@ -511,6 +532,14 @@ static af_data *play(af_instance *af, af_data *data) {
                 a[0] = a[1];
                 a[1] = left;
             }
+        /* Crossfeed (crossfeed.c), after Swap L/R (the two commute) and before crossfade, so a held
+         * tail (already crossfed in its own track) is not crossfed again. Mono Audio and mute (a
+         * speaker alone plays, AirPlay) slide it out, as mute leaves the EQ out. ponytail: Internet
+         * Radio and Spotify (q2video, or aplay) get no Crossfeed: only this filter has it. writer
+         * in video.c would need the same design to lift that. */
+        static watched feed = { 0, ~0u };
+        int level = watch(&feed, CROSSFEED_FILE, data->rate, frames);
+        if (data->nch == 2) xfeed_run(&s->feed, data->audio, frames, mixed || mute ? 0 : level);
         frames = crossfade(s, data->audio, frames, data->nch, data->rate);
         data->len = (int)(frames * 4 * data->nch);
         if (cast) cast_tap_block(cast, s, data->audio, frames, data->nch, data->rate);

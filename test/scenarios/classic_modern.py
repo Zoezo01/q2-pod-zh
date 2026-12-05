@@ -124,7 +124,7 @@ for light, line in (('0', 0x38383a), ('1', 0xd1d1d6)):  # on Classic's paper
     m.paint(d); assert {b[4] for b in m.bands if b[1] == foot and b[2] > 100} == {color_t(line)}; passed()
 
 
-# Cover Flow's flip panel (coverflow.c flip_open, panel_paint): the hold menu's card a pixel inside the panel, on the shelf's
+# Cover Flow's flip panel (coverflow.c flip_open, coverflow_render.c panel_paint): the hold menu's card a pixel inside the panel, on the shelf's
 # ground, six whole rows of Classic's 32 px over HOLD_FOOT of paper, its ring clear of the glass; the header's words stock's
 # raw white, which Light Mode's style hook flips on the paper.
 for light, line in (('0', 0x38383a), ('1', 0xd1d1d6)):
@@ -142,7 +142,7 @@ for light, line in (('0', 0x38383a), ('1', 0xd1d1d6)):
     assert {b[4] for b in m.bands if b[1] in (0, card + 1) and b[2] > 100 and b[3] == 1} == {color_t(line)}; passed()
 
 
-# Home's Split where no cover shows (coverflow.c home_pane_paint, pane_art): Classic's pane, which follows the rows, flat in
+# Home's Split where no cover shows (coverflow_home.c home_pane_paint, pane_art): Classic's pane, which follows the rows, flat in
 # the half's colour, each row's icon flat in the half's ink at Classic's places, the caption quiet at 17 px in the system's face.
 P = sys.modules['__main__']  # test/patch.py's PaneMachine
 PANE_ROWS = [('note', '3 Songs'), ('note', '7 Songs'), ('icon_stack', '6 Albums'), ('icon_folder', None), ('icon_game', None),

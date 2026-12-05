@@ -56,8 +56,11 @@ enum {
     QA_CHAPTERS,
     QA_MORE,
     QA_NEW_PLAYLIST,
-    QA_EDIT_PLAYLISTS
+    QA_EDIT_PLAYLISTS,
+    QA_REPAIR_PLAYLIST,
+    QA_SORT
 };
+#define QM_SORTS 4 /* qm_choice: the held row's list's orders, after the play modes */
 
 /* Everything a row's tracks are resolved from; a change while the menu is open cancels it. */
 static unsigned browse_hash(void) { return local_hash(hash_bytes(FNV_SEED, g_folder_path, 1024)); }
@@ -147,6 +150,14 @@ unsigned qm_album_id(void *r) {
 unsigned qm_artist_id(void *r) {
     return qm.qm_kind == QM_GROUP && qm.qm_cls == 0xf004 && I(r, REC_ID) != -1
                ? artist_id(P(r, REC_ARTIST))
+               : 0;
+}
+
+/* The orders of the list the row is in, their count and the one it has; 0 for a list without. */
+static const unsigned char *qm_orders(unsigned *n, int *now) {
+    if (qm.qm_kind == QM_COVERALBUM) return coverflow_sorts(n, now);
+    return qm.qm_kind == QM_ALBUM && qm.qm_cls == CLASS_ALBUMS && !qm.qm_search
+               ? album_orders(n, now)
                : 0;
 }
 
@@ -360,6 +371,18 @@ static int qm_run(const void *unused) {
     if (qm.qm_action == QA_NEW_PLAYLIST || qm.qm_action == QA_EDIT_PLAYLISTS)
         widget_on(st.qm_dialog, EVT_DESTROY, qm_edit_due,
                   (void *)(long)(qm.qm_action == QA_EDIT_PLAYLISTS));
+    if (qm.qm_action >= 100 && qm.qm_choice == QM_SORTS) {
+        /* before the close: Albums loads its list as it comes back, inside it */
+        unsigned n;
+        int now;
+        const unsigned char *o = qm_orders(&n, &now);
+        void *held = o ? qm_record() : 0;
+        if (held)
+            (qm.qm_kind == QM_ALBUM ? album_order_pick : coverflow_sort_pick)(o[qm.qm_action - 100],
+                                                                              held);
+        qm_close();
+        return 0;
+    }
     if (qm.qm_action != QA_NEXT && qm.qm_action != QA_ADD) qm_close(); /* they may blink first */
     void *r = qm_record();
     int a = qm.qm_action, cls = qm.qm_kind == QM_COVERFLOW ? 0xf001 : (int)qm.qm_cls;
@@ -386,6 +409,8 @@ static int qm_run(const void *unused) {
             navigator_to("playerqueue_page");
     } else if (a == QA_MORE && qm.qm_kind == QM_PLAYLIST) {
         if (r) navigator_to_with_context("localmusic/playlistsmore_page", (void *)(long)st.qm_idx);
+    } else if (a == QA_REPAIR_PLAYLIST && r) {
+        repair_playlist(qm.qm_page, I(r, REC_DISC));
     } else if (a == QA_NEW_PLAYLIST || a == QA_EDIT_PLAYLISTS) {
         /* the page's own, not the playlist's: qm_edit_due */
     } else if (a == QA_MORE) {
@@ -404,6 +429,9 @@ static int qm_run(const void *unused) {
         rate_open();
     } else if (r && a >= QA_ADV_SHUFFLE && a <= QA_GROUP) {
         qm.qm_choice = a - QA_ADV_SHUFFLE + 1;
+        qm_open(0);
+    } else if (r && a == QA_SORT) {
+        qm.qm_choice = QM_SORTS;
         qm_open(0);
     } else if (r && a == QA_FAV) { /* tags a folder file as batch-select's Add to My Fav does */
         qm_select();
@@ -541,6 +569,12 @@ static void hold_label(widget_t *item, widget_t *label) {
     widget_move_resize(label, 12, 0, BACK_W - 24, theme()->page_row);
     panel_font(label, 25, 1);
 }
+/* A "Sort: Album" text's value, or all of it where the language's has no ": ". */
+const char *after_colon(const char *s) {
+    const char *v = s;
+    while (*v && !(v[0] == ':' && v[1] == ' ')) ++v;
+    return *v ? v + 2 : s;
+}
 /* The title loops, as Now Playing's; stock's sortselect title doesn't. Its holds at its start and
  * end are every label's (ringnav_hscroll_start, ringnav_hscroll_lull). */
 static void qm_title(widget_t *dialog, const char *s) {
@@ -587,11 +621,24 @@ static int qm_open(const void *unused) {
             count = kind == 0   ? 5
                     : kind == 1 ? 6
                                 : 2,
-            folder = playback_option(2);
+            folder = playback_option(2), now = playback_option(kind);
         const char *const *names = kind == 0   ? shuffle[folder]
                                    : kind == 1 ? repeat[folder]
                                                : groups;
-        qm_title(dialog, kind == 0 ? "随机播放" : kind == 1 ? "重复播放" : "分组方式");
+        const char *title = kind == 0 ? tr("Shuffle") : kind == 1 ? tr("Repeat") : tr("Group by");
+        const unsigned char *orders = 0;
+        char head[64];
+        if (qm.qm_choice == QM_SORTS) {
+            unsigned n = 0;
+            int sort = 0;
+            orders = qm_orders(&n, &sort);
+            count = orders ? (int)n : 0;
+            for (now = 0; now < count - 1 && orders[now] != sort;) ++now;
+            const char *text = sort_text(sort), *word = after_colon(text);
+            tk_snprintf(head, sizeof head, "%.*s", word == text ? 0 : (int)(word - text) - 2, text);
+            title = head;
+        }
+        qm_title(dialog, title);
         widget_destroy_children(view);
         int painted = own_hold(), row = painted ? theme()->page_row : QM_ROW,
             w = painted ? BACK_W : 375;
@@ -600,16 +647,15 @@ static int qm_open(const void *unused) {
             widget_use_style(item, "s_listitem_black");
             widget_t *label = hscroll_label_create(item, 30, 0, 310, row);
             widget_use_style(label, "s_scrlabel_white24l");
-            widget_set_text_utf8(label, tr(names[i]));
+            widget_set_text_utf8(label, orders ? after_colon(sort_text(orders[i])) : tr(names[i]));
             if (painted) hold_label(item, label);
-            if (i == playback_option(kind))
-                image_base_set_image(image_create(item, w - 35, 0, 24, row), "select");
+            if (i == now) image_base_set_image(image_create(item, w - 35, 0, 24, row), "select");
             widget_on(item, EVT_CLICK, qm_pick, (void *)(long)(100 + i));
         }
         widget_set_prop_int(view, "virtual_h", count * row);
         if (painted) hold_open(dialog, count);
         st.qm_dialog = dialog;
-        ringnav_select(view, playback_option(kind), count);
+        ringnav_select(view, now, count);
         return 0;
     }
     unsigned cls = qm.qm_cls;
@@ -672,6 +718,9 @@ static int qm_open(const void *unused) {
         if (!group_first && st.rate_win) acts[n++] = QA_RATE;
         if (np_more()) acts[n++] = QA_MORE; /* last: Now Playing's own menu */
     }
+    /* a user playlist's (cd_num 0-100): Repair Playlist, above its dots' page */
+    if (qm.qm_kind == QM_PLAYLIST && I(r, REC_DISC) >= 0 && I(r, REC_DISC) <= 100)
+        acts[n++] = QA_REPAIR_PLAYLIST;
     if (qm.qm_kind == QM_PLAYLIST) acts[n++] = QA_MORE; /* its dots' page */
     /* the list's own rows, which its covers hide: Select Playlists… is Classic's select mode; a
      * toolbar's page edits from its toolbar */
@@ -679,28 +728,33 @@ static int qm_open(const void *unused) {
         acts[n++] = QA_NEW_PLAYLIST;
         if (!geom_val(V_TOOLBAR)) acts[n++] = QA_EDIT_PLAYLISTS;
     }
-    static const char *const rows[] = { "下一首播放",
-                                        "加入播放队列",
-                                        "随机播放",
-                                        "加入收藏",
-                                        "取消收藏",
-                                        "添加到播放列表",
-                                        "前往专辑",
-                                        "前往表演者",
-                                        "随机播放",
-                                        "重复播放",
-                                        "分组方式",
-                                        "下一张专辑",
-                                        "上一张专辑",
-                                        "评价",
-                                        "继续播放",
-                                        "查看队列",
-                                        "前往文件夹",
-                                        "章节",
-                                        "更多…",
-                                        "新建播放列表",
-                                        "选择播放列表…" };
-    char rated[32];
+    unsigned orders_n;
+    int order;
+    if (qm_orders(&orders_n, &order)) acts[n++] = QA_SORT; /* last: the list's, not the album's */
+    static const char *const rows[] = { N_("Play Next"),
+                                        N_("Add to Queue"),
+                                        N_("Shuffle"),
+                                        N_("Add to Favourites"),
+                                        N_("Remove from Favourites"),
+                                        N_("Add to Playlist"),
+                                        N_("Go to Album"),
+                                        N_("Go to Artist"),
+                                        N_("Shuffle"),
+                                        N_("Repeat"),
+                                        N_("Group by"),
+                                        N_("Next Album"),
+                                        N_("Previous Album"),
+                                        N_("Rate"),
+                                        N_("Resume"),
+                                        N_("View Queue"),
+                                        N_("Go to Folder"),
+                                        N_("Chapters"),
+                                        N_("More…"),
+                                        N_("New Playlist"),
+                                        N_("Select Playlists…"),
+                                        N_("Repair Playlist"),
+                                        0 };
+    char rated[128];
     /* stock sortselect row styles */
     int painted = own_hold(), pitch = painted ? theme()->page_row : QM_ROW;
     for (int i = 0; i < n; ++i) {
@@ -715,7 +769,8 @@ static int qm_open(const void *unused) {
             tk_snprintf(rated, sizeof rated, h ? "%s  %s" : "%s", row, hearts_text(hs, h));
         }
         widget_set_text_utf8(
-            label, acts[i] == QA_RATE ? rated
+            label, acts[i] == QA_RATE   ? rated
+                   : acts[i] == QA_SORT ? sort_text(order)
                    : acts[i] == QA_GROUP
                        ? (playback_option(2) ? tr("分组：文件夹") : tr("分组：专辑"))
                    : acts[i] == QA_NEXT_GROUP && playback_option(2) ? tr("下一个文件夹")

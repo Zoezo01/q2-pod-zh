@@ -2,6 +2,10 @@
 batch record's ticks, and what a scan is given."""
 import ctypes as C
 
+import pytest
+
+from conftest import O
+
 TREE = {'/mnt/mmc': ['/mnt/mmc/A', '/mnt/mmc/B'], '/mnt/mmc/A': ['/mnt/mmc/A/1', '/mnt/mmc/A/2'],
         '/mnt/mmc/B': ['/mnt/mmc/B/1']}
 
@@ -132,3 +136,34 @@ def test_many_ticks_come_and_go(fw):
     assert page.ticks == [0] + [1] * 4 + [0] * 25 + [1] * 10
     page.ticks[:] = [1] * 40
     assert page.scan() == sorted(names)
+
+
+@pytest.mark.parametrize('x, row, inside, folders, column', [
+    (81, 0, 3, False, True), (300, 0, 3, False, True),  # an album's folder, songs alone inside: the tap ticks it
+    (81, 0, 0, True, True), (81, 0, -1, True, True),    # nothing listed (empty or unreadable): the check is never asked
+    (81, 1, 3, True, False),     # a folder inside: stock opens it
+    (80, 0, 3, False, False),    # on the column already
+    (300, None, 3, False, False)])  # not on a row
+def test_a_tap_on_a_folder_with_no_folder_inside_ticks_it(fw, x, row, inside, folders, column):
+    """The list shows folders only, so stock would answer a tap on an album's folder with "Folder not found": past the
+    tick column (81 px, stock's own) that tap is moved into the column and stock ticks the row. A folder that has one
+    inside opens as it did, and stock's click gets every tap and gives the answer."""
+    rows, asked, seen, listing = ['/mnt/mmc/A/1', '/mnt/mmc/A'], [], [], 0x7d1e
+    widget, event = C.create_string_buffer(0x100), C.create_string_buffer(0x80)
+    C.c_int.from_buffer(widget, O['ROW_INDEX']).value = row or 0
+    C.c_void_p.from_buffer(event, O['EVENT_TARGET']).value = 0x5150
+    C.c_int.from_buffer(event, O['EVENT_X']).value = x
+    fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value = listing  # the deque toolsLoadDirectory fills
+    fw.mock('table_row_of', lambda target, *_: (asked.append(target), C.addressof(widget) if row is not None else 0)[1])
+    fw.mock('get_specfolderurl', lambda i, out, n, *_: C.memmove(out, rows[i].encode() + b'\0', len(rows[i]) + 1) and 0)
+    fw.mock('toolsLoadDirectory', lambda url, *_: asked.append(C.string_at(url).decode()) or inside)
+    # only that listing is asked, for a folder (type 4): any other deque answers the opposite
+    fw.mock('toolsCheckTypeDeque',
+            lambda deque, kind, *_: asked.append(kind) or folders == ((deque & 0xffffffff) == listing))
+    fw.mock('stock_specfolder_click_trampoline',
+            lambda ctx, e, *_: seen.append((ctx, C.c_int.from_address(e + O['EVENT_X']).value)) or 7)
+    assert fw.fn('ringnav_specfolder_click', C.c_int, C.c_void_p, C.c_void_p)(0x77, C.addressof(event)) == 7
+    (ctx, at), = seen
+    assert ctx == 0x77 and asked[0] == 0x5150 and (0 <= at < 81 if column else at == x)
+    if x >= 81 and row is not None:  # the folder asked about is the tapped row's; what it lists, for folders (type 4)
+        assert asked[1] == rows[row] and asked[2:] == ([4] if inside > 0 else [])

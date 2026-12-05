@@ -476,8 +476,8 @@ m.word(m.event+O['EVENT_Y'],44); m.call(33,address=HOOKS['window_manager_dispatc
 assert not heal(); m.now+=O['STALE_TOUCH_MS']-1; assert not heal() and not opens()
 m.now+=1; steps=heal()
 assert [c[0] for c in steps]==['widget_dispatch_event_to_target_recursive','stock_input']
-assert steps[0][1]==m.top and m.get(steps[0][2])==O['EVT_POINTER_ABORT']
-assert steps[1][1]==m.wm and m.get(steps[1][2])==O['EVT_POINTER_UP_BEFORE']-1 and (m.get(steps[1][2]+O['EVENT_X']),m.get(steps[1][2]+O['EVENT_Y']))==(33,44)
+assert steps[0][1]==m.top and m.pointer_inits[steps[0][2]]==(O['EVT_POINTER_ABORT'],0,0)
+assert steps[1][1]==m.wm and m.pointer_inits[steps[1][2]]==(O['EVT_POINTER_UP_BEFORE']-1,33,44)
 assert len(opens())==(1 if manifest['dev'] else 0)
 if manifest['dev']: assert m.text(opens()[0][2])=='ab'
 assert not heal()  # still pressed (stock's flag not what it reads): one try per STALE_TOUCH_MS, not every pass
@@ -1462,9 +1462,9 @@ GROUP=['下一首播放','加入播放队列','随机播放','加入播放列表
 for kw,setup,want in (({},None,('Row 0',SONG_MENU)),
         ({},lambda m:m.favs.add('Row 0'),('Row 0',[*SONG_MENU[:2],'取消收藏',*SONG_MENU[3:]])),
         ({},lambda m:m.open_pages.update({'artistinfo_page','playerjumpinfo_page'}),('Row 0',SONG_MENU[:4])),
-        ({'cls':0xff10,'page':'album_page'},None,('Row 0',[*SONG_MENU[:4],'前往表演者'])),
-        ({},lambda m:m.word(m.row(0)+O['REC_ALBUM'],0),('Row 0',[*SONG_MENU[:4],'前往表演者'])),
-        ({'cls':0xf003,'page':'album_page'},None,('Album',[*GROUP[:3],'加入收藏','专辑评价',GROUP[3],'前往表演者'])),
+        ({'cls':0xff10,'page':'album_page'},None,('Row 0',[*SONG_MENU[:4],'Go to Artist'])),
+        ({},lambda m:m.word(m.row(0)+O['REC_ALBUM'],0),('Row 0',[*SONG_MENU[:4],'Go to Artist'])),
+        ({'cls':0xf003,'page':'album_page'},None,('Album',[*GROUP[:3],'Add to Favourites','Rate Album',GROUP[3],'Go to Artist','Sort: Album'])),
         ({'cls':0xff01,'page':'album_page'},None,('Album',GROUP)),
         # An artist's tabs set classinfo +0, not g_class_type: Albums first, then Songs after an album.
         ({'cls':0xff07,'page':'artistinfo_page'},lambda m:m.word(syms['g_local_classinfo_save'],0xff01),('Album',GROUP)),
@@ -1522,6 +1522,37 @@ for row,pos,closed in ((0,0,True),(1,0,False),(1,2,True)):
     passed()
 # Shuffle: the patched mclNextSong call runs the stock pick, then plays the Play next track once.
 assert struct.unpack_from('<I',demo,fileoff(demo,SHUFFLE_CALL[0]))[0]==jal(payload_syms['ringnav_shuffle'])
+from build import WIFI_NAME_CALLS
+# Wi-Fi names: the two decoder calls and a saved name's and password's closing quote are the payload's
+# (patch/wifi_name.c). Stock's own code around each call, on what wpa_supplicant writes for a name: its row on the
+# Wi-Fi page, the network joined (which stock compares with the row) and the saved name are the name's own bytes.
+def wifi_names():
+    for address, _, name in WIFI_NAME_CALLS: assert struct.unpack_from('<I',demo,fileoff(demo,address))[0]==jal(payload_syms[name])
+    m=Machine(); sp,gp=0x70008000,0x470000+0x76cc+syms['networkGetWifiResult']
+    def run(start,end,saved_gp,**regs):  # part of a stock function: its frame at sp, its gp, the registers it holds there
+        m.word(sp+saved_gp,gp)
+        for r,v in dict(regs,SP=sp,GP=gp).items(): m.u.reg_write(globals()['UC_MIPS_REG_'+r],v)
+        m.u.emu_start(start,end,count=100_000); assert m.u.reg_read(UC_MIPS_REG_PC) in (end-4,end)  # unicorn may name the last one run
+    for escaped,name in ((b'Home',b'Home'),(b'A',b'A'),(b' two words ',b' two words '),(b'x'*32,b'x'*32),(b'100%s',b'100%s'),
+                         (b'a\\"b',b'a"b'),(b'\\"',b'"'),(b'\\"Home\\"',b'"Home"'),(b'a\\\\b',b'a\\b'),(b'end\\\\',b'end\\'),
+                         (b'\\\\x41',b'\\x41'),(b'\\\\\\"',b'\\"'),(b'Sam\\xe2\\x80\\x99s',b'Sam\xe2\x80\x99s'),
+                         (b'\\xd0\\x96'*16,b'\xd0\x96'*16),(b'\\xc4\\xe3',b'\xc4\xe3'),(b'a\\tb\\e',b'a\tb\x1b'),
+                         (b'',b''),(b'\\x00'*8,b'')):  # the last two are hidden networks
+        row=b'aa:bb:cc:dd:ee:ff\t2412\t-40\t[WPA2-PSK-CCMP][ESS]\t'+escaped+b'\n'
+        m.u.mem_write(sp+0x40,row+b'\0'); m.word(sp+0x31c,0x5c16bc)
+        run(0x5c3744,0x5c37a8,0x38,S3=sp+0x40,S6=sp+0x40+row.rindex(b'\t'),S4=0)
+        assert m.raw(sp+0x144)==name,(escaped,m.raw(sp+0x144))
+        m.u.mem_write(syms['g_wifiStatus'],bytes(0xf8)); m.u.mem_write(syms['g_wifiStatus']+0x12,escaped)
+        m.word(0xa500d4,2); out=m.alloc(256)
+        assert m.call(address=syms['networkGetConnectName'],args=(out,0,0,0),gap=0)==1 and m.raw(out)==name,(escaped,m.raw(out))
+        if not name or min(name)<32 or max(name)>126: continue  # the supplicant saves such a name in hex, stock's to read
+        for key,start,end,ptr in ((b'ssid="',0x5c4f08,0x5c4f68,'S2'),(b'psk="',0x5c5084,0x5c50d8,'V0')):
+            block=b'network={\n\t'+key+name+b'"\n\tkey_mgmt=WPA-PSK\n}\nnetwork={\n\tssid="B"\n}\n'
+            conf=m.alloc(256); m.u.mem_write(conf,block+b'\0')
+            run(start,end,0x10,**{'V0':0,'S0':sp+0x98,ptr:conf+block.index(key)})
+            assert m.raw(sp+0x98)==name,(key,name,m.raw(sp+0x98))
+    passed()
+wifi_names()
 m=QueueMachine(mode=2); m.run(0,steps=5); assert m.names()==['A','Row 5','B','C']
 import scenarios.bluetooth
 # Screen off, the window manager does not paint: stock blanks the framebuffer but paints on. A window
@@ -1575,26 +1606,40 @@ SONGS,STOP,LISTING=0xa50524,0xa50528,0xa50118  # toolsGetMusicNum's count, tools
 class ScanMachine(Machine):
     def __init__(self,tree,songs,patched=True,stop_at=None):
         super().__init__(patched); self.tree=tree; self.added=[]; self.stop_at=stop_at
-        for n in ('toolsSetScanFolderPath','toolsCheckItemExist','deque_size','deque_at','sprintf@GLIBC_2.0'): self.handlers[syms[n]]='scan:'+n
+        for n in ('toolsSetScanFolderPath','toolsCheckItemExist','_create_deque','deque_init','deque_destroy','deque_size','deque_at',
+                  'sprintf@GLIBC_2.0'): self.handlers[syms[n]]='scan:'+n
+        self.handlers.pop(syms['toolsLoadAllFile'],None)  # stock's own code, as the payload calls it too
         self.handlers[0x5d6520]='scan:list'; self.handlers[0x5da07c]='scan:insert'  # private: lists a folder, adds a song
-        self.word(SONGS,songs); self.word(LISTING,self.alloc(0x20))
+        self.root=self.alloc(0x20); self.word(SONGS,songs); self.word(LISTING,self.root)
+        self.listings={self.root:[]}; self.listed=[]; self.trace=[]; self.paths={}; self.created=0
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if not name.startswith('scan:'): return super().hook(u,address,size,unused)
         assert u.reg_read(UC_MIPS_REG_T9)==address
         name=name[5:].split('@')[0]; a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
         if name=='list':
-            self.path=self.text(a); self.listing=[]
-            for n in self.tree[self.path]:
-                r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(n))
-                self.word(r+O['REC_TYPE'],4 if f'{self.path}/{n}' in self.tree else 8); self.listing.append(r)
-        elif name=='deque_size': assert a==self.get(LISTING); ret=len(self.listing)
-        elif name=='deque_at': ret=self.listing[b]
+            path=self.text(a); self.listed.append(path); self.clear(listing:=self.listings[self.get(LISTING)])
+            for i,n in enumerate(self.tree[path]):
+                r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(n)); self.word(r+O['REC_PATH'],self.string(f'{path}/{n}'))
+                folder=f'{path}/{n}' in self.tree; self.word(r+O['REC_TYPE'],4 if folder else 8); listing.append(r); self.paths[r]=f'{path}/{n}'
+                self.word(r+O['REC_CUE_START'],self.tree[path][:i].count(n))  # a CUE sheet's songs, one name each
+        elif name=='_create_deque':
+            assert self.text(a)=='stSongInfo'; self.created+=1; ret=self.alloc(0x20); self.listings[ret]=None
+        elif name=='deque_init': assert self.listings[a] is None; self.listings[a]=[]
+        elif name=='deque_destroy': assert a not in (self.root,self.get(LISTING)); self.clear(self.listings.pop(a))
+        elif name=='deque_size': assert a==self.get(LISTING); ret=len(self.listings[a])
+        elif name=='deque_at': assert a==self.get(LISTING); ret=self.listings[a][b]
+        elif name=='toolsSetScanFolderPath': self.trace.append((name,self.text(a)))
+        elif name=='toolsCheckItemExist': self.trace.append((name,*self.record(a),self.text(b),c))
         elif name=='sprintf': assert self.text(b)=='%s/%s'; u.mem_write(a,f'{self.text(c)}/{self.text(d)}'.encode()+b'\0')
         elif name=='insert':
-            self.added.append(f'{self.path}/{self.text(self.get(a+O["REC_NAME"]))}'); self.word(SONGS,self.get(SONGS)+1)
+            self.added.append(self.paths[a]); self.trace.append((name,*self.record(a),self.text(b) if b else b)); self.word(SONGS,self.get(SONGS)+1)
             if len(self.added)==self.stop_at: self.byte(STOP,1)  # Back on the Update Library dialog
         self.returns(ret)
+    def record(self,r): return *(self.text(self.get(r+O[k])) for k in ('REC_NAME','REC_PATH')),self.get(r+O['REC_CUE_START'])
+    def clear(self,listing):  # as libcstl frees a deque's records: a read of one after this is of a freed row
+        for r in listing: self.u.mem_write(self.get(r+O['REC_NAME']),b'freed\0'[:len(self.text(self.get(r+O['REC_NAME'])))]); self.u.mem_write(r,b'\xff'*0x58)
+        listing.clear()
 def scan(songs,tree={'/m':['a']},**kw):
     """(return, songs added, stop flag, count): 1 finished, 0 stopped."""
     m=ScanMachine(tree,songs,**kw)
@@ -1607,6 +1652,33 @@ assert scan(0,nested)==(1,['/m/a','/m/sub/c','/m/sub/d','/m/b'],0,4); passed()
 assert scan(64998,nested)==(1,['/m/a','/m/sub/c','/m/sub/d','/m/b'],0,65002); passed()  # past 65,000 inside a subfolder
 assert scan(0,nested,stop_at=2)==(0,['/m/a','/m/sub/c'],1,2); passed()  # stock's look at the stop flag before each entry
 assert scan(0,{'/m':['a','b','c']},stop_at=1)==(0,['/m/a'],1,1); passed()
+# Each folder is listed once: a subfolder into a deque of its own (scan_subfolder.c), where stock lists its parent again
+# after it. The records, their order, the calls around them and the stop flag's effect are stock's, at every depth,
+# with or without the folder scan's existing-song check.
+from build import SCAN_SUBFOLDER, SCAN_RELIST
+for site,old,new in ((*SCAN_SUBFOLDER,jal(payload_syms['ringnav_scan_subfolder'])),(*SCAN_RELIST,0)):
+    assert (struct.unpack_from('<I',(B/'stock-demo').read_bytes(),fileoff(demo,site))[0],struct.unpack_from('<I',demo,fileoff(demo,site))[0])==(old,new)
+deep={'/m':['first',"it's",'song.flac','empty','a.ape','a.ape','a.ape','last'],  # folders first and last, a CUE sheet's songs
+      '/m/first':["Don't.flac",'one'],'/m/first/one':['1.flac','two','2.flac'],'/m/first/one/two':['three','x.flac','none','y.flac'],
+      '/m/first/one/two/three':['z.flac'],'/m/first/one/two/none':[],"/m/it's":["who's"],"/m/it's/who's":["a'b.flac"],
+      '/m/empty':[],'/m/last':['l','l2'],'/m/last/l':['in.flac'],'/m/last/l2':['only']}
+def walked(check,patched,tree=deep,stop_at=None):
+    m=ScanMachine(tree,0,patched,stop_at); m.budget=2_000_000
+    ret=m.call(address=syms['toolsLoadAllFile'],args=(m.string('/m'),m.string('songtable'),check,0),gap=0)
+    assert m.get(LISTING)==m.root and list(m.listings)==[m.root]  # the deque put back and no other left, stopped or not
+    return (ret,m.trace,m.u.mem_read(STOP,1)[0],m.get(SONGS)),m
+folders=[f'{p}/{n}' for p in deep for n in deep[p] if f'{p}/{n}' in deep]
+for check in (0,1):
+    want,m=walked(check,False); assert len(m.added)==13 and len(m.listed)==1+2*len(folders)
+    got,m=walked(check,True); assert got==want and sorted(m.listed)==sorted(deep) and m.created==len(folders)
+    for stop_at in range(1,14):
+        want,_=walked(check,False,stop_at=stop_at); got,m=walked(check,True,stop_at=stop_at)
+        assert got==want and got[0]==0 and len(m.listed)==len(set(m.listed)); passed()
+# A root with its slash, and an empty card, which answers stock's -1.
+m=ScanMachine({'/m/':['s','a'],'/m//s':['b']},0)
+assert m.call(address=syms['toolsLoadAllFile'],args=(m.string('/m/'),0,0,0),gap=0)==1 and m.added==['/m//s/b','/m//a']
+assert m.listed==['/m/','/m//s']; passed()
+assert walked(0,True,{'/m':[]})[0]==walked(0,False,{'/m':[]})[0]==(-1,[('toolsSetScanFolderPath','/m')],0,0); passed()
 # A folder rescan refreshes existing tags in place, including quoted paths/tags and CUE rows.
 # Run the actual recursive scanner and refresh wrapper against SQLite; full scans still add songs.
 from build import SCAN_REFRESH
@@ -1668,6 +1740,96 @@ m.tree['/m']=['new.flac',"it's.flac"]
 assert m.rescan()==1 and m.added==['/m/new.flac'] and m.get(SONGS)==65001 and not m.u.mem_read(STOP,1)[0]
 assert m.db.execute('select albumsonger from songtable where id=7').fetchone()==("New artist's tags",)
 passed()
+# Update Library's quick scan (library_scan.c) through stock's own toolsLoadAllFile and insert (0x5da07c): only the
+# folder listing, the tag read and SQLite's C API are ours, the last over a real database. The first scan is full; the
+# next one sends the insert new songs only, updates a changed one by its id, and takes away a deleted one; a CUE sheet
+# read the same costs no SQL, and an edited one updates its track from the sheet.
+class QuickScanMachine(FileMocks,ScanMachine):
+    def __init__(self,tree):
+        super().__init__(tree,0); self.file_mocks('qs:'); self.handlers.pop(0x5da07c); self.info={}; self.sqls=[]
+        self.db=sqlite3.connect(':memory:',isolation_level=None); self.cues={}; self.reads=[]; self.looked=0
+        for n in ('toolsInitDatabase','toolsClearDbCount','toolsDatabaseCommit','toolsGetFreeSpace','toolsCheckItemExist','toolsGetMusicInfo',
+                  'toolsTrimLeft','toolsTrimRight','toolsHanziToPinyin','utf8_to_pinyin','sqlite3_exec','sqlite3_free','taglib_file_new','taglib_file_tag',
+                  'taglib_file_free','strcpy@GLIBC_2.0','strncmp@GLIBC_2.0','strstr@GLIBC_2.0','qsort@GLIBC_2.0','open@GLIBC_2.0','read@GLIBC_2.0',
+                  'close@GLIBC_2.0','unlink@GLIBC_2.0','fflush@GLIBC_2.0','fsync@GLIBC_2.0','ferror@GLIBC_2.0','fileno@GLIBC_2.0',
+                  '__ctype_toupper_loc@GLIBC_2.3'):
+            self.handlers[syms[n]]='qs:'+n
+        self.handlers.pop(syms['toolsGetUserStop'],None); self.handlers[syms['strcmp@GLIBC_2.0']]='tk_strcmp'
+        def syscall(u,intno,unused):
+            assert u.reg_read(UC_MIPS_REG_V0)==4366; fd=signed(u.reg_read(REGS[0])); path=self.text(u.reg_read(REGS[1]))
+            at=self.stat(path if fd==-100 else f'/mnt/mmc/{path}'); buf=self.get(u.reg_read(UC_MIPS_REG_SP)+16); u.mem_write(buf,bytes(256))
+            if at is not None: self.word(buf+28,0o100644); self.word(buf+40,at[0]); self.word(buf+112,at[1])
+            u.reg_write(UC_MIPS_REG_A3,at is None); u.reg_write(UC_MIPS_REG_V0,2 if at is None else 0)  # ENOENT, as the kernel returns it
+        self.u.hook_add(UC_HOOK_INTR,syscall)
+    def stat(self,path):
+        folder,name=path.rsplit('/',1)
+        return self.info.get(path,(1,1)) if name in self.tree.get(folder,()) else None
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,'')
+        a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
+        if name=='scan:list':
+            path=self.text(a); self.clear(listing:=self.listings[self.get(LISTING)])
+            for n in self.tree[path]:
+                for cue in self.cues.get(f'{path}/{n}',(None,)):
+                    r=self.alloc(0x60); self.word(r+O['REC_NAME'],self.string(cue[2] if cue else n)); self.word(r+O['REC_PATH'],self.string(f'{path}/{n}'))
+                    self.word(r+O['REC_TYPE'],4 if f'{path}/{n}' in self.tree else 8); self.word(r+O['REC_CREATED'],777); listing.append(r)
+                    if cue:
+                        for at,v in zip((O['REC_CUE_START'],O['REC_CUE_END']),cue): self.word(r+at,v)
+                        for at in (O['REC_ALBUM'],O['REC_ARTIST'],O['REC_TITLE']): self.word(r+at,self.string(cue[2]))
+            return self.returns(0)
+        if not name.startswith('qs:'): return super().hook(u,address,size,unused)
+        name=name[3:].split('@')[0]
+        if name=='toolsInitDatabase':
+            self.word(O['SHARED_DB'],123); ret=1
+            if c: self.db.execute('drop table if exists songtable'); self.sqls.append('drop')
+            self.db.execute('create table if not exists songtable(id INTEGER PRIMARY KEY AUTOINCREMENT,filename,fileurl,album,songer,style,name,composer,'
+                            'albumsonger,year,track,cd_num,time,time_end,time_create,Initial,bitdepth,samprate)')
+        elif name=='toolsClearDbCount': self.word(O['SCAN_PENDING'],0); self.word(SONGS,0); self.byte(STOP,0)
+        elif name=='toolsDatabaseCommit': assert not self.get(O['SCAN_PENDING']) and not self.db.in_transaction
+        elif name=='toolsGetFreeSpace': ret=1
+        elif name=='toolsCheckItemExist': self.looked+=1
+        elif name=='toolsGetMusicInfo':
+            path=self.text(c); self.reads.append((a,path)); u.mem_write(b,bytes(0x694)); u.mem_write(b+0x280,f'1 {self.stat(path)[1]}'.encode()); self.word(b+0x690,96000); ret=1
+        elif name in ('toolsHanziToPinyin','utf8_to_pinyin'): u.mem_write(b,self.text(a).encode()+b'\0')
+        elif name=='toolsTrimLeft' or name=='toolsTrimRight': u.mem_write(a,self.text(a).strip().encode()+b'\0')
+        elif name in ('taglib_file_new','taglib_file_tag'): ret=456
+        elif name=='strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
+        elif name=='strncmp': x,y=self.raw(a)[:c],self.raw(b)[:c]; ret=(x>y)-(x<y)
+        elif name=='strstr': at=self.text(a).find(self.text(b)); ret=a+at if at>=0 else 0
+        elif name=='qsort': self.qsort(a,b,c,d)
+        elif name=='open': ret=9
+        elif name=='read': ret=4096
+        elif name=='__ctype_toupper_loc': table=self.alloc(1024); ret=self.alloc(4); self.word(ret,table); u.mem_write(table,struct.pack('<256I',*[ord(chr(i).upper()) if i<128 else i for i in range(256)]))
+        elif name=='unlink': self.files.pop(self.text(a),None)
+        elif name=='sqlite3_exec':
+            sql=self.text(b); self.sqls.append(sql); assert a==123
+            try:
+                for row in self.db.execute(sql).fetchall():
+                    values=self.alloc(4*len(row))
+                    for i,x in enumerate(row): self.word(values+4*i,self.string(str(x)))
+                    if self.nested(c,d,len(row),values,0): ret=4; break
+            except sqlite3.OperationalError: ret=1
+        elif name in self.FILE_NAMES: ret=self.file_op(u,name,a,b,c,d)
+        self.returns(ret)
+    FILE_NAMES=[n.split('@')[0] for n in FileMocks.FILE_FNS]
+    def update(self):
+        self.reads=[]; self.sqls=[]; self.count=60_000_000
+        assert self.call(address=payload_syms['library_update'],args=(self.string('/mnt/mmc'),1,0,0),gap=0)==1
+        assert not self.looked and self.get(SONGS)==self.rows('count(*)')[0]
+        self.db.execute('create index if not exists songtable_album on songtable(album collate nocase)')  # library_scan's
+        return [s.split(' ',1)[0] for s in self.sqls if s[:6] in ('insert','update','delete')]
+    def rows(self,what): return [r[0] for r in self.db.execute(f'select {what} from songtable order by id')]
+m=QuickScanMachine({'/mnt/mmc':["it's.flac",'sub','z.mp3'],'/mnt/mmc/sub':['image.flac','b.mp3']})
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,'Two')]
+assert m.update()==['insert']*5 and m.sqls[1]=='drop' and m.rows('time_create')==[777]*5; passed()
+assert m.rows('fileurl')==["/mnt/mmc/it's.flac",'/mnt/mmc/sub/image.flac','/mnt/mmc/sub/image.flac','/mnt/mmc/sub/b.mp3','/mnt/mmc/z.mp3']
+assert m.update()==[] and not m.reads and m.rows('id')==[1,2,3,4,5]; passed()
+m.tree['/mnt/mmc'].append('new.mp3'); m.tree['/mnt/mmc/sub'].remove('b.mp3'); m.info["/mnt/mmc/it's.flac"]=(1,2)
+m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,"Two's")]
+assert m.update()==['update','update','insert','delete'] and [p for a,p in m.reads]==["/mnt/mmc/it's.flac",'/mnt/mmc/new.mp3']
+assert m.rows('id')==[1,2,3,5,6] and m.rows('name')==['1 2','One',"Two's",'1 1','1 1'] and m.rows('samprate')[0]==96000
+assert m.rows('filename')==["it's.flac",'One',"Two's",'z.mp3','new.mp3']; passed()
+assert m.update()==[] and not m.reads; passed()
 import scenarios.library
 # Saved Favourites and playlist entries stay stored, in order, including spoken-only lists.
 paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',
@@ -1984,6 +2146,28 @@ lm.call(address=HOOKS['toolsQueryDbTable'][0],args=(lm.string('/mnt/data/databas
 assert {r[0] for r in lm.results}=={1,2,3,4,5}
 assert lm.db.execute('select count(*) from songtable').fetchone()[0]==6
 lm.db.close(); passed()
+# The tab's stock row callback (0x5070c0) keeps a row only if its albumsonger (v[4]) is the name. The SQL found it
+# case aside, so the check is case aside too (ARTIST_ALBUM_MATCH, build.py): one Artists row (COLLATE NOCASE) shows
+# every spelling's albums. Stock dropped the other spelling's; another name is still dropped.
+def artist_album_kept(m,artist,albumsonger):
+    seen=[]
+    def stop(u,addr,size,_):
+        if addr in (0x507148,0x5072d4): seen.append(addr); u.emu_stop()  # past the check: kept, or dropped
+    hook=m.u.hook_add(UC_HOOK_CODE,stop)
+    values=m.alloc(20)
+    for i,v in enumerate(('7','Unreleased','Florence Welch','/mnt/mmc/Apple Music/F/1.m4a',albumsonger)):
+        m.word(values+4*i,m.string(v))
+    for reg,v in ((UC_MIPS_REG_A0,m.string(artist)),(UC_MIPS_REG_A1,5),(UC_MIPS_REG_A2,values),(UC_MIPS_REG_A3,0),
+                  (UC_MIPS_REG_T9,0x5070c0),(UC_MIPS_REG_SP,0x7000f000),(UC_MIPS_REG_RA,0x70000000)):
+        m.u.reg_write(reg,v)
+    m.u.emu_start(0x5070c0,0x70000000,count=200); m.u.hook_del(hook)
+    return seen==[0x507148] if seen in ([0x507148],[0x5072d4]) else None
+for patched in (1,0):
+    am=Machine(patched=bool(patched))  # m stays the Albums test's, which the art keys use next
+    for albumsonger,kept in (('Florence + The Machine',1),('Florence + the Machine',patched),('FLORENCE + THE MACHINE',patched),
+                             ('Florence + The Machine Live',0),('Florence',0)):
+        assert artist_album_kept(am,'Florence + The Machine',albumsonger)==bool(kept),(patched,albumsonger)
+passed()
 # The compiled marker walker and SQL wrapper share nearest-marker rules; filenames are literal
 # prefixes (quotes, SQL wildcard characters and UTF-8), and scoped Coverflow SQL expands even
 # outside a normal-library call. A library update refreshes both SQL and stored-list snapshots.
@@ -4520,7 +4704,7 @@ for action,want in ((0,['A','early','late','B','C']),(1,['A','B','C','early','la
     m=CoverflowMachine(); m.found=[track(m,'late','/p/z',2,1),track(m,'early','/p/a',1,2)]
     m.open(); m.word(m.slide+O['SLIDE_INDEX'],2)
     m.press(100); assert m.hold()==11 and m.release()==0
-    assert m.nodes[m.title]['text']=='Album 2' and m.labels()==[*COVER_ALBUM,'添加到播放列表','前往表演者']
+    assert m.nodes[m.title]['text']=='Album 2' and m.labels()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album']
     assert m.hold()==0
     m.pick(action); m.pick(action); m.advance(0); blink_out(m)
     assert m.names()==want and not m.playback() and not m.plays and m.top==m.page
@@ -4547,7 +4731,7 @@ assert m.names(m.get(syms['tools_pdeq_directory']))==['staged'] and m.pool()==[0
 m=CoverflowMachine(); m.open(); m.run(6)
 assert m.opened[-1][:2]==('localmusic/artistinfo_page',O['CLASS_ALBUMS']); passed()
 m=CoverflowMachine(); m.word(m.albums[0]+O['REC_ARTIST'],0); m.open(); m.press(100); assert m.hold()==11
-assert m.labels()==[*COVER_ALBUM,'Add to Playlist']; passed()
+assert m.labels()==[*COVER_ALBUM,'Add to Playlist','Sort: Album']; passed()
 # Closing the source before the deferred open never creates a dialog.
 m=CoverflowMachine(); m.open(); m.press(100)
 assert m.call(O['KEY_PLAY'],address=syms['on_wm_keylong_fun'],event_type=O['EVT_KEY_LONG'],gap=0)==11
@@ -4557,7 +4741,7 @@ m.close(); m.advance(0); assert not any(p[0]=='dialog/sortselect_dialog' for p i
 # under Classic, Select Playlists… last (a toolbar's page edits from its toolbar). The playlist is found in the live list by its cd_num, as New, Rename and Delete
 # read that list again under the covers after they copied it: More… opens the More page at its index there, and a
 # playlist gone from it holds nothing.
-PL_COVER_MENU=['下一首播放','加入播放队列','随机播放','更多…','新建播放列表','选择播放列表…']
+PL_COVER_MENU=['Play Next','Add to Queue','Shuffle','Repair Playlist','More…','New Playlist','Select Playlists…']
 for theme in (None,'1','2'):
     if theme: CONFIG.update(THEME=theme)
     try: m=PlaylistCoverMachine()
@@ -4568,7 +4752,7 @@ for theme in (None,'1','2'):
     assert m.labels()==want and m.nodes[m.title]['text']=='List 1',(theme,m.labels()); passed()
 m=PlaylistCoverMachine(); m.word(syms['p_deque_playlist'],m.deque(m.lists[::-1]))  # read again, reordered
 m.press(100); assert m.hold()==11 and m.nodes[m.title]['text']=='List 0'
-m.pick(3); m.advance(0); assert m.opened[-1]==('localmusic/playlistsmore_page',2); passed()
+m.pick(4); m.advance(0); assert m.opened[-1]==('localmusic/playlistsmore_page',2); passed()
 for row in (0,1):  # its songs, by cd_num 10's query
     m=PlaylistCoverMachine(); m.word(syms['p_deque_playlist'],m.deque(m.lists[::-1]))
     assert m.run(row) is None and m.query[:2]==('getMusicByPlayList',10) and len(m.names())==5; passed()
@@ -4579,7 +4763,7 @@ def destroyed(m,w):  # w gone from the stack, then its destroy handlers, in orde
     if w in m.stack: m.stack.remove(w); m.top=m.stack[-1]
     for t,f,ctx in list(m.nodes[w].get('handlers',())):
         if t==O['EVT_DESTROY']: m.call(address=f,args=(ctx,m.event,0,0),gap=0,clear=False)
-for row,edit,theme in ((4,0,None),(5,1,'1')):
+for row,edit,theme in ((5,0,None),(6,1,'1')):
     if theme: CONFIG.update(THEME=theme)
     try: m=ClosingCoverMachine()
     finally: CONFIG.pop('THEME',None)
@@ -4607,7 +4791,7 @@ m=PlaylistCoverMachine(); m.word(m.slide+O['SLIDE_INDEX'],1); m.advance(0)
 new_one=m.song('Renamed',4); m.word(new_one+O['REC_TITLE'],m.string('Renamed')); m.word(new_one+O['REC_DISC'],11)
 m.heads=[m.lists[0],new_one,m.lists[2]]; pl_front(m); assert cover_cd(m)==11
 m.press(100); assert m.hold()==11 and m.release()==0 and m.nodes[m.title]['text']=='Renamed',m.nodes[m.title]['text']
-m.pick(3); m.advance(0); assert m.opened[-1]==('localmusic/playlistsmore_page',1); passed()
+m.pick(4); m.advance(0); assert m.opened[-1]==('localmusic/playlistsmore_page',1); passed()
 # New Playlist and Select Playlists… (playlists.c playlists_edit): the covers close (coverflow_playlists_close) and New
 # runs as the page's own: Classic's row's target, Minimal's toolbar button, stock's dialog either way. Select Playlists…
 # (Classic's alone) is stock's select mode, Import in it. With no covers up, nothing.
@@ -4636,7 +4820,7 @@ for theme_ in '102':
     m,*_=usb_page(1,theme_=theme_,machine=UsbMachine); assert not m.timers
 passed()
 m=AlbumRateMachine(); m.open(); m.word(m.slide+O['SLIDE_INDEX'],1); a1=m.aid(m.albums[1])
-assert m.menu()==[*COVER_ALBUM,'添加到播放列表','前往表演者'] and m.top==m.page; passed()
+assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album'] and m.top==m.page; passed()
 # The rating panel under Classic: no opaque fill of its own; the gloss, one fill per row of its 110; "3 Hearts".
 rk=classic_light_new(AlbumRateMachine); rk.mock('strstr@GLIBC_2.0'); rk.open(); rk.word(rk.slide+O['SLIDE_INDEX'],1); assert rk.run(4) is None and rk.panel()
 rp=rk.panel(); assert rk.nodes[rp]['style:normal:bg_color']==0 and 'style:normal:round_radius' not in rk.nodes[rp] and wbox(rk,rp)[2:]==(320,126)  # the panel's 304 x 110, its ring and soft shadow
@@ -4831,7 +5015,7 @@ for albums,want in (([1,0],['c','d','a','b']),([0],None)):
     passed()
 # Library Albums rows rate as covers do, their album split as Coverflow's.
 m=AlbumRateMachine(page='album_page',cls=O['CLASS_ALBUMS']); m.page=m.top; a0=m.aid(m.row(0))
-assert m.menu()==[*COVER_ALBUM,'加入播放列表','前往表演者']
+assert m.menu()==[*COVER_ALBUM,'Add to Playlist','Go to Artist','Sort: Album']
 assert m.rate(4) is None and m.kept()==[(a0&~7)|4] and not song_side_effects(m)
 assert m.run(3) is None and m.kept()==[(a0&~7)|5]; passed()
 # A browse change under the picker saves nothing.
@@ -4841,7 +5025,14 @@ assert m.call(O['KEY_CENTER'])==11 and m.toasts[-1][3]=='专辑已变更' and m.
 m=ArtistMachine(page='artistinfo_page',cls=0xff01,rows=2); m.word(syms['g_local_classinfo_save'],0xff01)
 m.split=[m.song('Baroness')]; m.word(m.split[0]+O['REC_ALBUM_ARTIST'],m.string('Baroness'))
 m.call(address=HOOKS['load_localartist_list'][0],args=(1,0,0,0),gap=0)
-assert menu(m)==('Album',[*COVER_ALBUM,'加入播放列表']); passed()
+assert menu(m)==('Album',[*COVER_ALBUM,'Add to Playlist']); passed()
+# Split Artists: a row whose tag names the page's artist among others carries the artist alone, as its album opens by it.
+for on,want in (('0','Baroness; Kylesa'),('1','Baroness')):
+    m=ArtistMachine(page='artistinfo_page',cls=0xff01,rows=2); m.config.update(SPLITARTISTS=on); info=syms['g_local_classinfo_save']
+    m.word(info,0xff01); m.u.mem_write(info+0x10d,b'Baroness\0'); m.word(m.row(0)+O['REC_ARTIST'],m.string('Baroness; Kylesa'))
+    m.call(address=HOOKS['load_localartist_list'][0],args=(1,0,0,0),gap=0)
+    rows=m.items(m.get(syms['p_deque_showlist'])); assert want in [m.text(m.get(r+O['REC_ARTIST'])) for r in rows if m.get(r+O['REC_ARTIST'])],on
+passed()
 # Library > Era: a row per decade with dated music, oldest first, its albums counted (an album's year its tracks'
 # latest); undated albums, audiobooks, podcasts and M4B left out. A decade's page: Play All, Shuffle, then its
 # albums by year, each "Artist • year".
@@ -5733,8 +5924,9 @@ ps=payload_syms; RED=(0xff,0x14,0x48)
 # WCAG contrast of each preset: white text on the bar's top, the progress fill on its track, and
 # white on the red tone (Graphite's silver is chosen for its lit look instead; Crimson is stock).
 for i,(top,bottom,light,tone,_) in enumerate(ACCENTS):
-    assert ratio(0xffffff,top)>=4.5 and ratio(0xffffff,bottom)>=4.5 and ratio(light,O['TRACK_COLOR'])>=3,i
-    assert i in (0,O['CRIMSON'],O['MINIMAL_ACCENT']) or ratio(0xffffff,tone)>=3,i
+    pale=perceived(top)>O['GLYPH_LIGHT_MAX']  # Pink: near-black text on it, white on its light tone alone
+    assert ratio(0x171717 if pale else 0xffffff,top)>=4.5 and ratio(light,O['TRACK_COLOR'])>=3,i
+    assert i in (0,O['CRIMSON'],O['MINIMAL_ACCENT']) or ratio(0xffffff,light if pale else tone)>=3,i
 assert ACCENTS[0][:2] == (0x424242, 0x424242)
 assert all(top==bottom for top,bottom,*_ in ACCENTS)
 assert ratio(O['NP_ARTIST_RGB'], 0) > ratio(0xaaaaaa, 0) >= 7
@@ -5777,14 +5969,14 @@ Machine.hook=hook
 # Each theme keeps its own accent: Classic CLASSIC_LIGHT_ACCENT (Classic Blue, Cobalt's tones, unless chosen; no
 # Ivory), Modern ACCENT (Graphite unless chosen; no Ivory, so MINIMAL_ACCENT not among them), Minimal (no THEME, or 0)
 # MINIMAL_ACCENT, whose default draws as Graphite whatever ACCENT holds.
-C={'THEME':'1'}; K='CLASSIC_LIGHT_ACCENT'; BLUE=4  # Cobalt's row
+C={'THEME':'1'}; K='CLASSIC_LIGHT_ACCENT'; BLUE=9  # Classic Blue's row
 M={'THEME':'2'}
 for config,preset in (({},0),({**C,K:'1'},1),({**C,K:'2'},2),({**C,K:'3','HOME':'1'},3),({**C,K:'7'},BLUE),({**C},BLUE),
                       ({**C,K:'12'},BLUE),({**C,K:'4'},4),({**C,K:'5'},5),({**C,K:'6'},6),({**C,K:'9'},BLUE),({'ACCENT':'1'},0),
                       ({'MINIMAL_ACCENT':'1'},1),({'MINIMAL_ACCENT':'6'},6),({'MINIMAL_ACCENT':'7'},0),({'MINIMAL_ACCENT':'8'},8),({**C,K:'8'},8),
                       ({**C,'MINIMAL_ACCENT':'2'},BLUE),({**C,'ACCENT':'2'},BLUE),({'ACCENT':'2','THEME':'0'},0),({'MINIMAL_ACCENT':'2','THEME':'4'},2),  # 4: past the themes, Minimal
                       ({**M,'ACCENT':'1'},1),({**M,'ACCENT':'2'},2),({**M,'ACCENT':'3','HOME':'1'},3),({**M,'ACCENT':'7'},0),({**M},0),
-                      ({**M,'ACCENT':'12'},0),({**M,'ACCENT':'4'},4),({**M,'ACCENT':'8'},8),({**M,'MINIMAL_ACCENT':'2'},0),({**M,K:'2'},0)):
+                      ({**M,'ACCENT':'12'},0),({**M,'ACCENT':'10'},10),({**C,K:'10'},10),({'MINIMAL_ACCENT':'10'},10),({**M,'ACCENT':'4'},4),({**M,'ACCENT':'8'},8),({**M,'MINIMAL_ACCENT':'2'},0),({**M,K:'2'},0)):
     m=Machine(); m.config=config
     ret,got,out=style_color(m,red)
     assert ret==out and got==(red if preset==O['CRIMSON'] else color_t(ACCENTS[preset][3])),(config,hex(got))
@@ -5861,7 +6053,7 @@ assert m.config_reads==[('/mnt/data/config.ini','IPOD',key,'0') for key in ('ACC
 # range is Minimal; Classic's stored Ivory and an out-of-range CLASSIC_LIGHT_ACCENT are Classic Blue, on Cobalt's
 # tones; Modern's stored Ivory and an out-of-range ACCENT are Graphite's scheme; a missing MINIMAL_ACCENT is Graphite, a stored Ivory
 # the card (flags 1); Crimson is raw red (flags 2) in each.
-K,BLUE='CLASSIC_LIGHT_ACCENT',4  # Cobalt's row
+K,BLUE='CLASSIC_LIGHT_ACCENT',9  # Classic Blue's row
 for config,name,want in (({},'Minimal',0),({'MINIMAL_ACCENT':'7'},'Minimal',7),({'THEME':'1'},'Classic',BLUE),({'THEME':'4','MINIMAL_ACCENT':'3'},'Minimal',3),
                          ({'THEME':'1',K:'7'},'Classic',BLUE),({'THEME':'1',K:'12'},'Classic',BLUE),
                          ({'THEME':'1',K:'1'},'Classic',1),({'MINIMAL_ACCENT':'1'},'Minimal',1),({'THEME':'1',K:'8'},'Classic',8),
@@ -5882,8 +6074,8 @@ k.paint(kw); assert len(k.config_reads)==20 and [k.bands[i][4] for i in (0,1,47)
 k=Machine(); k.config={}; kw,_=k.page_list(5,extent=1000); k.paint(kw)
 assert not k.bands and k.rounded[-1]['color']==color_t(O['MINIMAL_FILL']); passed()
 # THEME=1 is Classic, on its own CLASSIC_LIGHT_ACCENT, whose stored value outside
-# Classic's colours (9: none, 7: Ivory) is its default, Classic Blue (Cobalt's tones); Modern's ACCENT is not Classic's.
-for config,want in (({},4),({'CLASSIC_LIGHT_ACCENT':'2'},2),({'CLASSIC_LIGHT_ACCENT':'7'},4),({'ACCENT':'2'},4)):
+# Classic's colours (12: none, 7: Ivory) is its default, Classic Blue (Cobalt's tones); Modern's ACCENT is not Classic's.
+for config,want in (({},9),({'CLASSIC_LIGHT_ACCENT':'2'},2),({'CLASSIC_LIGHT_ACCENT':'7'},9),({'CLASSIC_LIGHT_ACCENT':'10'},10),({'ACCENT':'2'},9)):
     k=classic_light(Machine()); k.config.update(config)
     t=k.call(address=payload_syms['theme'],args=(0,0,0,0),gap=0)&0xffffffff
     assert k.text(k.get(t))=='Classic' and len(k.config_reads)==20 and [r[2] for r in k.config_reads[14:]]==['STATUSBAR','SHOWQ2POD','CLASSIC_LIGHT_ACCENT','HOMELIB','ROWPREVIEW','ROWART'],config
@@ -6096,7 +6288,7 @@ for preset,config in [(p,c) for p in CLASSIC for c in ({'CLASSIC_LIGHT_ACCENT':s
         assert ratio(g,d)>=3 and ratio(e,d)>=2,(preset,name,hex(d),hex(e))
         assert max(ratio(d,0x444444),ratio(0x444444,d))>=1.5,(preset,name,hex(d))  # reads apart from inactive
         assert [a for _,a in clear]==[0,0],(preset,name)  # transparency kept
-    assert light==(preset==0)  # only Graphite's silver takes the dark glyph
+    assert light==(preset in (0,10))  # only Graphite's silver and Pink take the dark glyph
     for name in INACTIVE+('drop_highgaindisable','drop_lowgaindisable'):
         grey=[(0x444444,255),(0xffffff,255),(0x5b5b5b,255),(0x222222,255)]
         assert rgba(config,name,grey)==grey,(preset,name)
@@ -6117,7 +6309,7 @@ for preset,config in [(p,c) for p in CLASSIC for c in ({'CLASSIC_LIGHT_ACCENT':s
     alone=rgba(config,'sleepdot',[(0x7f0a24,255)])[0][0]  # Classic empties select (paint_radio's tick)
     for name,px in (('btn_enterdown',[(0x7f0a24,255)]),('add_down',[(0x7f0a24,255),(0x7f7f7f,255)])):
         dim=rgba(config,name,px)
-        assert dim[1:]==px[1:] and (dim[0][0]<alone if preset==0 else dim[0][0]==alone),(preset,name,hex(dim[0][0]))
+        assert dim[1:]==px[1:] and (dim[0][0]<alone if preset in (0,10) else dim[0][0]==alone),(preset,name,hex(dim[0][0]))
     assert rgba(config,'sleepdot',red+[(0xffffff,0)])==[(tone,255),(0xffffff,0)],preset
     # The settings rows' category icons keep their stock colours, red ones included (list_into is emptied).
     pink=[(0xcf2f53,255),(0xff1448,255),(0xffffff,255)]
@@ -6125,10 +6317,11 @@ for preset,config in [(p,c) for p in CLASSIC for c in ({'CLASSIC_LIGHT_ACCENT':s
         assert rgba(config,name,pink)==pink,(preset,name)
     # A cover whose file name starts like an asset stays unmapped.
     assert rgba(config,'file:///mnt/mmc/drop_bt.png',red)==red
-    # Modern keeps stock's radio rings, in the tone, and list_into's white (Classic empties both).
+    # Modern keeps stock's radio rings, in the tone, and list_into's white, grey under Pink (Classic empties both).
     if config['THEME']=='2':
         assert rgba(config,'select',red+[(0xffffff,0)])==[(tone,255),(0xffffff,0)],preset
-        assert rgba(config,'list_into',[(0xffffff,255),(0xffffff,0)])==[(0xffffff,255),(0xffffff,0)]
+        into=O['MINIMAL_CHEVRON'] if preset==10 else 0xffffff
+        assert rgba(config,'list_into',[(0xffffff,255),(0xffffff,0)])==[(into,255),(into,0)]
     passed()
 # Minimal: the settings icons' discs turn MINIMAL_CHEVRON, their glyphs stay white, edges blend
 # by saturation against the disc's, and list_into's ink is MINIMAL_CHEVRON, alpha kept; other
@@ -6737,7 +6930,7 @@ click(1); home_bounds(False,True); carousel(False); passed()
 # The preset's rows are the user's after it: Light Mode back off (On, Auto, Off) stays off.
 for _ in range(2): m.call(address=f_light,args=(ctx_light,m.event,0,0),gap=0)
 assert m.nodes[light_label]['text']=='Light Mode: Off'
-for value,name in ((5,'Tangerine'),(6,'Plum'),(8,'Green'),(0,'Graphite'),(1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine')):  # Ivory skipped
+for value,name in ((5,'Tangerine'),(6,'Plum'),(8,'Green'),(10,'Pink'),(0,'Graphite'),(1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine')):  # Ivory skipped
     writes=click(0)
     assert len(writes)==1 and writes[0][0]==value and m.text(writes[0][1])=='IPOD' and m.text(writes[0][2])=='ACCENT'
     assert ('image_manager_unload_all',0x1000500) in [c[:2] for c in m.calls] and ('widget_invalidate_force',m.wm) in [c[:2] for c in m.calls]
@@ -6759,7 +6952,7 @@ for t in (2,0):
     writes=pick_theme(t); assert 'LIGHT' not in [m.text(w[2]) for w in writes] and m.nodes[light_label]['text']=='Light Mode: Auto'
 m.call(address=f_light,args=(ctx_light,m.event,0,0),gap=0); assert m.nodes[light_label]['text']=='Light Mode: Off'; passed()
 # Minimal's accents (MINIMAL_ACCENT): Ivory, then Modern's; a coloured one is the card's fill.
-for value,name in ((1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine'),(6,'Plum'),(8,'Green'),(7,'Ivory'),(0,'Graphite')):
+for value,name in ((1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine'),(6,'Plum'),(8,'Green'),(10,'Pink'),(7,'Ivory'),(0,'Graphite')):
     writes=click(0); assert [(w[0],m.text(w[2])) for w in writes]==[(value,'MINIMAL_ACCENT')] and texts()[0]=='Accent: '+name
     m.paint(view); assert not m.bands and m.rounded[0]['color']==color_t(0xeeeeec if value==7 else ACCENTS[value][0])
 passed()
@@ -7421,14 +7614,14 @@ passed()
 # THEME=1: its Appearance is Theme and Classic's own options.
 m,view,rows=display({'THEME':'1'},setup=classic_light)
 assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Classic','Status Bar: Theme','Time in Title: On','Show Wordmark: On','Show Sample Rate: Off','Light Mode: On','Accent: Classic Blue','Home: Split','Shortcut: Favourites','Battery: Icon','Library on Home: On','Row Preview: On','Row Art: On','Hide']; passed()
-# Classic's Accent is Classic Blue (its own scheme, after the ACCENTS rows) by default and for a stored value
-# Classic does not offer (Ivory, 7) or cannot read (12). The row cycles the 8 accents in Classic's order,
+# Classic's Accent is Classic Blue (its own row) by default and for a stored value
+# Classic does not offer (Ivory, 7) or cannot read (12). The row cycles the 9 accents in Classic's order,
 # then Classic Blue, each band its own gloss: Classic Blue's stops, the others derived from their tones.
 for stored,name in ((None,'Classic Blue'),('7','Classic Blue'),('12','Classic Blue'),('4','Cobalt')):
     m,view,rows=display({} if stored is None else {'CLASSIC_LIGHT_ACCENT':stored},setup=classic_light)
     assert row_text(rows[0])=='Accent: '+name,stored
 m,view,rows=display({},setup=classic_light); f,ctx=m.handler(m.nodes[rows[0]]['children'][0],O['EVT_CLICK'])
-for value,name in ((0,'Graphite'),(1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine'),(6,'Plum'),(8,'Green'),(9,'Classic Blue')):
+for value,name in ((0,'Graphite'),(1,'Crimson'),(2,'Tidal'),(3,'Champagne'),(4,'Cobalt'),(5,'Tangerine'),(6,'Plum'),(8,'Green'),(10,'Pink'),(9,'Classic Blue')):
     m.calls=[]; assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
     assert [(c[1],m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(value,'CLASSIC_LIGHT_ACCENT')] and row_text(rows[0])=='Accent: '+name
     m.paint(view); top=NB_TOP if value==9 else int(turn(GLOSS_TOP,ACCENTS[value][0])[1:],16)  # the first row: the top line
@@ -9841,7 +10034,7 @@ passed()
 CAPS='/tmp/q2-addon.caps'
 m=AppMachine(); stream_rows(m); caps=bytes(m.files[CAPS])
 assert caps.endswith(b'\n') and caps.count(b'\n')==1,caps
-assert set(caps.split())=={b'playlist',b'progress',b'pages',b'library',b'goto',b'sleep',b'game',b'audio',b'sections',b'art',b'window',b'urls',b'sort',b'field',b'more',b'fav',b'now',b'fieldtext',b'wake',b'audio2',b'dim',b'gameview',b'eq',b'screen',b'volume',b'wifi',b'network',b'bar',b'switch',b'playkept',b'playing',b'takeover',b'player',b'input',b'needs',b'bt',b'seen',b'secrets'},caps
+assert set(caps.split())=={b'playlist',b'progress',b'pages',b'library',b'goto',b'sleep',b'game',b'audio',b'sections',b'art',b'window',b'urls',b'sort',b'field',b'more',b'fav',b'now',b'fieldtext',b'wake',b'audio2',b'dim',b'gameview',b'eq',b'screen',b'volume',b'wifi',b'network',b'bar',b'switch',b'playkept',b'playing',b'takeover',b'player',b'input',b'needs',b'bt',b'seen',b'secrets',b'places'},caps
 m.files[CAPS]=bytearray(b'stale\n'); stream_rows(m); assert m.files[CAPS]==caps; passed()
 # Classic, Home's Split: the Streaming row slides Streaming's rows in, as the Library's: the page's own constructor fills the
 # list, what it sets on a window goes again, every row (stock's 70 px Tidal row and the added ones) takes Home's width and height,
@@ -11254,14 +11447,14 @@ m=ShelfMachine({LIST:bytearray((ROOT/'sources.list').read_bytes()),SPOT_TAG:byte
                 '/proc/mounts':bytearray(b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n')})  # the card, for card_mounted before a remove
 m.rockbox_mode=0; m.wifi=-1; apps_open(m)
 BLANK=m.labels()[2]; assert BLANK in ('',' ')  # Check for Updates' blank detail: ' ' under a theme's separators
-assert m.labels()==['App Store','Check for Updates',BLANK,'Rockbox','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','PISS','Install','AirPlay','Install','Utilities','Install','Weather','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Languages','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
+assert m.labels()==['App Store','Check for Updates',BLANK,'Rockbox','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Wallpapers','Install','Languages','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
 tab=lambda key: m.call(address=payload_syms['store_tabs_key'],args=(m.page,O[key],0,0),gap=0,count=5_000_000)
-assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'Buddy','Install','Arcade Games','Install','2048','Install','Dino Runner','Install','Flappy Bird','Install','Pocket Boy','Install','ClassiCube','Install','Doom','Install','Wings','Install','Q2A Miami','Install','Six Track','Install','Challenger Deep','Install','Q2 Hero','Install','PICO-8','Install','Vortex','Install','Wordle','Install','Connect Four','Install','Tic-Tac-Toe','Install','Chess & Checkers','Install']
+assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'Buddy','Install','Arcade Games','Install','2048','Install','Dino Runner','Install','Flappy Bird','Install','ClassiCube','Install','Doom','Install','Wings','Install','Q2A Miami','Install','Six Track','Install','Q2 Hero','Install','Wordle','Install','Connect Four','Install','Tic-Tac-Toe','Install','Chess & Checkers','Install','iPod Classic: Collection','Install','Emu Hub','Install']
 assert tab('KEY_BACK_BTN')==1 and m.labels()[3:5]==['Rockbox','Install'] and tab('KEY_CENTER')==0; passed()  # Next opens Games, Previous Apps
 m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.spotify']=[]; apps_open(m)
-assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','PISS','Install','AirPlay','Install','Utilities','Install','Weather','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Languages','Install']
+assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Wallpapers','Install','Languages','Install']
 m.reply=(ROOT/'test/shelf/q2-librespot.json').read_bytes(); shelf_job(m)
-assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of forty-five, an app's after the games: its redirect, headers only, no API request
+assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of forty-three, an app's after the games: its redirect, headers only, no API request
 assert m.opts[10065]=='/etc/scrobble-ca.pem' and m.opts[64]==1 and m.opts[81]==2 and m.opts[20108]
 assert m.labels()[12]=='Update' and m.labels()[2]=='Checked just now' and '/tmp/q2-shelf.json' not in m.files  # q2-v1.8 against the latest q2-v1.9
 assert m.toasts[-1][3]=='2 apps can be updated'; passed()  # the opening check's end, the page on top: Rockbox, there by hand, and Spotify
@@ -11283,7 +11476,7 @@ m.close(); m.wifi=3; m.now+=11*60*1000; apps_open(m); assert len(m.threads)==5
 m.row(3); assert m.toasts[-1][3]=='Stopped checking for updates'; shelf_job(m); assert len(m.threads)==5 and m.toasts[-1][3]=='Stopped checking for updates'; passed()
 m.close(); m.rockbox_mode=0; m.dirs.pop('/mnt/mmc/.spotify'); m.reply=(ROOT/'test/shelf/q2-rockbox.json').read_bytes()
 toasts=len(m.toasts); apps_open(m); shelf_job(m); assert len(m.toasts)==toasts  # the opening check: nothing to update, nothing said
-assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','PISS','Install','AirPlay','Install','Utilities','Install','Weather','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Languages','Install']  # not stopped: checked again
+assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Wallpapers','Install','Languages','Install']  # not stopped: checked again
 assert len(m.threads)==6
 m.row(1); assert len(m.threads)==7 and m.labels()[4]=='Checking…'; m.row(1); shelf_job(m); assert m.toasts[-1][3]=='Download cancelled'
 m.free=10<<20; m.row(1); shelf_job(m)  # the zip (13018581 bytes) and 64 MB left over
@@ -11297,7 +11490,7 @@ assert m.moves[-2:]==['/mnt/mmc/.q2/apps/rockbox.files','/mnt/mmc/.q2/apps/rockb
 assert m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2' and m.files['/mnt/mmc/.rockbox/fonts/a b.fnt']==b'f'
 assert m.files['/mnt/mmc/.q2/apps/rockbox.files']==b'.rockbox/rockbox\n.rockbox/codecs/flac.codec\n.rockbox/fonts/a b.fnt\n'
 assert not [f for f in m.files if '.q2/staging' in f] and 'sync' in m.systems; passed()
-assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','PISS','Install','AirPlay','Install','Utilities','Install','Weather','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Languages','Install']; passed()  # the rows built again
+assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Wallpapers','Install','Languages','Install']; passed()  # the rows built again
 m.listing='        1  10-06-2026 13:18   .rockbox/../../x\n'; m.files.pop('/mnt/mmc/.q2/apps/rockbox.tag'); m.row(1); shelf_job(m)
 assert m.toasts[-1][3]=='The download is not a usable app' and m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2'; passed()
 m.close(); passed()
@@ -11887,6 +12080,11 @@ down,up=['widget_on_keydown'],['widget_on_keyup']
 assert held_key(True)==[down,down,[],0,[],[],0] and held_key(False)==[down,down,down,1250,down,up,0]
 for patched in (True,False): assert held_key(patched,changed=False)==[down,down,down,0,[],up,0],patched
 passed()
+# A hold let go inside its own dispatch, as Centre's is in Shut Down?'s modal loop, leaves its record clear (build.py
+# KEY_EMITTED): stock's own timer and key-down mark the empty record emitted, so the Play/Pause hold after it is never
+# dispatched; patched it is, and is marked by its key.
+assert hold_after_modal(True)==([(0,0),(O['KEY_PLAY'],O['KEY_PLAY'])],[O['KEY_CENTER'],O['KEY_PLAY']])
+assert hold_after_modal(False)==([(0,1),(O['KEY_PLAY'],1)],[O['KEY_CENTER']]); passed()
 # A headset's keys are read once (build.py BT_INPUT): stock V1.36's own reader of BlueZ's AVRCP device, which would post
 # each press as a button beside headset.c's worker, opens nothing and starts no thread; stock's does both.
 for patched in (True,False):
@@ -11969,9 +12167,9 @@ assert [c[0] for c in m.calls].count('mono:peq_attach')==1
 m.word(payload_syms['peq_chained'],1)  # what the attach's peq_stock_eq leaves, as any EQ switch this boot
 m.call(address=payload_syms['mono_sync'],args=(0,0,0,0),gap=0)
 assert 'mono:peq_attach' not in [c[0] for c in m.calls]; passed()
-# Playback Setting restacks by use (navigation.c playset_order): stock's rows by id, then ours.
+# Playback Setting restacks by use (settings.c playset_order): stock's rows by id, then ours.
 def stacked(m,view_name): return [(m.entries+rows).index(c) for c in m.nodes[named(m,m.top,view_name)]['children'] if c in m.entries+rows]
-assert stacked(m,'scroll_view_playset')==[3,2,7,13,6,14,8,0,9,18,19,10,15,16,20,1,4,5,17]; passed()
+assert stacked(m,'scroll_view_playset')==[3,2,7,13,6,14,8,0,9,18,19,10,15,21,16,20,1,4,5,17]; passed()
 assert all(r in m.entries+rows for r in m.nodes[m.settings_view]['children'])  # no headings
 for i in (0,1,4,5,6):
     button=m.nodes[rows[i]]['children'][0]
@@ -12053,7 +12251,7 @@ assert clock_click()==[(1,'Q2POD','LOCKCLOCK')] and m.nodes[label]['text']=='Clo
 assert clock_click()==[(0,'Q2POD','LOCKCLOCK')] and m.nodes[label]['text']=='Clock: Standard'; passed()
 m,_,_,label,_=lock_page({'LOCKCLOCK':'1'}); assert m.nodes[label]['text']=='Clock: Large'; passed()
 # Layout (Q2POD LOCKLAYOUT, Default unless 1) follows Time show, 78 high; a click saves the other and has the rows built again a
-# loop pass later: Clock under Default, Background and Classic Slider under At a Glance, then Return Unlocks (Q2POD LOCKRETURN, On
+# loop pass later: Clock under Default, Background and Slider under At a Glance, then Return Unlocks (Q2POD LOCKRETURN, On
 # unless 0), and under At a Glance Wheel Unlocks (Q2POD LOCKWHEEL, Off unless 1).
 def layout_row(m,at):
     row=m.nodes[named(m,m.top,'scroll_view')]['children'][at]; button=m.nodes[row]['children'][0]
@@ -12066,16 +12264,17 @@ assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_co
 assert not [c for c in m.calls if c[0]=='stock_saverrows']; passed()  # not inside the row's own click
 m,_,_,_,_=lock_page({'LOCKLAYOUT':'1'}); row,button,label=layout_row(m,1)
 assert len(m.nodes[named(m,m.top,'scroll_view')]['children'])==10 and m.nodes[label]['text']=='Layout: At a Glance'  # no Clock
-assert [m.nodes[layout_row(m,i)[2]]['text'] for i in (2,3,4)]==['Background: Cover Colour','Classic Slider','Return Unlocks']
+assert [m.nodes[layout_row(m,i)[2]]['text'] for i in (2,3,4)]==['Background: Cover Colour','Slider: Flat','Return Unlocks']
 assert m.nodes[layout_row(m,5)[2]]['text']=='Wheel Unlocks'; passed()  # off until set: the wheel stays the volume
-# Background steps its three values; Classic Slider is off until its click saves it on
+# Background steps its three values, Slider its three (Q2POD LOCKSLIDER: Flat, Classic, Off)
 m,_,_,_,_=lock_page({'LOCKLAYOUT':'1'}); row,button,label=layout_row(m,2)
 for want in ('Background: Plain','Background: Blurred Cover','Background: Cover Colour'):
     m.calls=[]; f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and m.nodes[label]['text']==want
 row,button,label=layout_row(m,3)
-m.calls=[]; f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
-assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(1,'Q2POD','LOCKSLIDER')]
-assert [m.nodes[c].get('image') for c in m.nodes[button]['children'] if 'text' not in m.nodes[c]]==['switch_on']; passed()
+for value,want in ((1,'Slider: Classic'),(2,'Slider: Off'),(0,'Slider: Flat')):
+    m.calls=[]; f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and m.nodes[label]['text']==want
+    assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(value,'Q2POD','LOCKSLIDER')]
+passed()
 # Classic hides this page's toolbar: its switch is the list's first row, reading what stock's hidden img_switch shows; the row's click is
 # that image's, a loop pass later as stock rebuilds the list it's in. Stock's rows follow. Minimal keeps its toolbar and gets no row.
 def lock_switch(boot):

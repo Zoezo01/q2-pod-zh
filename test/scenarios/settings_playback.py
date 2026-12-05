@@ -5,29 +5,30 @@ from q2emu import *
 # Folder skip, Library & Folders'), then ours; stock's Max Volume and Default Volume pages open from their rows, and
 # Enlarged Album Art flips stock's own byte and key.
 m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
-assert len(rows)==8 and icons==['playset_gapless','playset_memplay','playset_balance','playset_balance','playset_folderjump','playset_maxvol','playset_bootvol','playset_covermode']
-assert texts()==['Crossfade: Off','Resume Songs: 30 min','Mono Audio','Swap L/R','Library & Folders','playset_maxvol','playset_bootvol','playset_covermode']
-assert len(m.nodes[m.settings_view]['children'])==19 and not set(m.entries[11:])&set(m.nodes[m.settings_view]['children'])
+assert len(rows)==9 and icons==['playset_gapless','playset_memplay','playset_balance','playset_balance','playset_folderjump','playset_maxvol','playset_bootvol','playset_covermode','playset_balance']
+assert texts()==['Crossfade: Off','Resume Songs: 30 min','Mono Audio','Swap L/R','Library & Folders','playset_maxvol','playset_bootvol','playset_covermode','Crossfeed: Off']
+assert len(m.nodes[m.settings_view]['children'])==20 and not set(m.entries[11:])&set(m.nodes[m.settings_view]['children'])
 assert [click(5),m.opened[-1],click(6),m.opened[-1]]==[[],('playset/maxvol_page',None),[],('playset/bootvol_page',None)]
 m.byte(syms['g_bigcovermode'],0); assert click(7)==[(1,'PLAYSET','COVERMODE')] and m.u.mem_read(syms['g_bigcovermode'],1)==b'\1' and switch_image(m,rows[7])=='switch_on'
 assert click(7)==[(0,'PLAYSET','COVERMODE')] and m.u.mem_read(syms['g_bigcovermode'],1)==b'\0' and switch_image(m,rows[7])=='switch_off'
 # Library & Folders: its row opens stock's page again as the sub-page, stock's Folder skip kept, ours built.
 assert click(4)==[] and m.opened[-1]==('playset/playset_page',None) and m.get(payload_syms['playset_sub'])==0
 m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=1)
-assert len(rows)==6 and icons==['playset_covermode','playset_folderjump','playset_covermode','playset_folderjump','playset_foldercover','playset_covermode']
-assert texts()==['Year Order: Newest First','Artists: Artist','Artist Album Order: Year','Folder Root: Card','playset_foldercover','Album View: List']
-assert [(m.entries+rows).index(c) for c in m.nodes[m.settings_view]['children']]==[14,18,15,13,16,12,17]  # Album View, built last, under Artists
+assert len(rows)==10 and icons==['playset_covermode','playset_folderjump','playset_filter','playset_playmode','playset_covermode','playset_folderjump','playset_foldercover','playset_covermode','playset_folderjump','playset_covermode']
+assert texts()==['Year Order: Newest First','Artists: Artist','Split Artists','Split Genres','Artist Album Order: Year','Folder Root: Card','playset_foldercover','Album View: List','Album Skip','Disc Headings']
+assert [(m.entries+rows).index(c) for c in m.nodes[m.settings_view]['children']]==[14,15,16,20,17,13,22,18,12,21,19]  # Split under Artists, Album View after them; Disc Headings after Year Order; Album Skip after Folder skip
 # Album View: Albums as stock's list or its grid, stock's album_modetype and PLAYSET ALBUMTYPE, whose switch is on the
 # toolbar the themes hide. With no Albums page open the value and the key alone change (an open one takes stock's own
 # click: test/fw test_album_view_runs_stocks_switch_on_an_open_albums_page).
-assert click(5)==[(1,'PLAYSET','ALBUMTYPE')] and m.get(syms['album_modetype'])==1 and texts()[5]=='Album View: Grid'
-assert click(5)==[(0,'PLAYSET','ALBUMTYPE')] and m.get(syms['album_modetype'])==0 and texts()[5]=='Album View: List'
-m.byte(syms['g_foldercover_flag'],0); assert click(4)==[(1,'PLAYSET','FOLDERCOVER')] and m.u.mem_read(syms['g_foldercover_flag'],1)==b'\1' and switch_image(m,rows[4])=='switch_on'
-assert click(4)==[(0,'PLAYSET','FOLDERCOVER')] and switch_image(m,rows[4])=='switch_off'
-assert click(2)==[(1,'Q2POD','ARTISTAZ')] and texts()[2]=='Artist Album Order: A–Z'
-assert click(2)==[(0,'Q2POD','ARTISTAZ')] and texts()[2]=='Artist Album Order: Year'
+assert click(7)==[(1,'PLAYSET','ALBUMTYPE')] and m.get(syms['album_modetype'])==1 and texts()[7]=='Album View: Grid'
+assert click(7)==[(0,'PLAYSET','ALBUMTYPE')] and m.get(syms['album_modetype'])==0 and texts()[7]=='Album View: List'
+m.byte(syms['g_foldercover_flag'],0); assert click(6)==[(1,'PLAYSET','FOLDERCOVER')] and m.u.mem_read(syms['g_foldercover_flag'],1)==b'\1' and switch_image(m,rows[6])=='switch_on'
+assert click(6)==[(0,'PLAYSET','FOLDERCOVER')] and switch_image(m,rows[6])=='switch_off'
+assert click(4)==[(1,'Q2POD','ARTISTAZ')] and texts()[4]=='Artist Album Order: A–Z'
+assert click(4)==[(0,'Q2POD','ARTISTAZ')] and texts()[4]=='Artist Album Order: Year'
 assert click(0)==[(1,'Q2POD','YEAROLD')] and texts()[0]=='Year Order: Oldest First'
 assert click(0)==[(0,'Q2POD','YEAROLD')] and texts()[0]=='Year Order: Newest First'
+assert switch_image(m,rows[9])=='switch_on' and click(9)==[(0,'Q2POD','DISCHEADINGS')] and switch_image(m,rows[9])=='switch_off'  # Disc Headings: on by default
 assert click(1)==[(1,'PLAYSET','ARTISTTYPE')] and m.get(syms['artist_type'])==1 and texts()[1]=='Artists: Album Artist'
 assert click(1)==[(0,'PLAYSET','ARTISTTYPE')] and m.get(syms['artist_type'])==0; passed()
 # Artists is Album Artist until a choice is saved (read_artistype_value); a saved Artist stays.
@@ -81,7 +82,7 @@ for path in ('/mnt/mmc/small.ogg','/mnt/mmc/big.opus'):
 assert not t.handles; passed()
 # A PNG that libpng refuses (cut short, damaged; a card too full to write one): stock's three libpng routines never
 # test their _setjmp, so the error's longjmp starts the read or the write again, forever. Each call after a
-# _setjmp goes through a guard (coverflow.c PNG_GUARD), which sends the error to one of stock's own endings.
+# _setjmp goes through a guard (coverflow_art.c PNG_GUARD), which sends the error to one of stock's own endings.
 from build import PNG_GUARDS
 for call,_,guard,_,_ in PNG_GUARDS: assert struct.unpack_from('<I',demo,fileoff(demo,call))[0]==jal(payload_syms[guard])
 names=lambda m: [c[0] for c in m.png]

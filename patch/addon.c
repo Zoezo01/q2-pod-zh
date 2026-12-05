@@ -26,9 +26,9 @@
  *   icon-40.png, icon.png
  *            its Streaming row's icon, 40 px (SET_ICON), drawn 1:1, else 52 px, scaled to fit;
  *            one over ART_MAX px either way counts as none; without them, the shared stream_app;
- *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow.c pane_app).
- * Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says the
- * Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
+ *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow_home.c
+ * pane_app). Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says
+ * the Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
  * addon_page, a list the app draws over Q2SPOT/1 (docs/librespot.md) on /tmp/q2-<id>.browse.sock:
  * each row's kind says what a press does (a local row plays a song or folder from the card,
  * library_lists.c's songs_open). Its status file /tmp/q2-<id>.state says whether to hold standby
@@ -49,7 +49,9 @@
  *
  * An app's /tmp/q2-<id>.sleep asks for a sleep timer: playback pauses at a time, or as the track
  * playing ends (sleep_read, sleep_check). Its /tmp/q2-<id>.eq sets the EQ or reads it
- * (addon_eq.c), the answer in .eq.done.
+ * (addon_eq.c), the answer in .eq.done. Its /tmp/q2-<id>.places puts places in songs on the card
+ * in the resume ring, as if they had played there, so each starts there (places_read: a place
+ * moved on another device). Each opening of its page is noted in /tmp/q2-<id>.open (page_opened).
  *
  * A card game (q2app game=1, then no run) is a row in Library's Games instead, unless its row
  * says where: it runs over the whole screen until it exits (game_start).
@@ -105,6 +107,7 @@
 #define QR_COL 214       /* the text beside it */
 #define QR_LIGHT_PX 166  /* Classic's plate: 5 px modules up to 29, 4 up to 37 */
 #define QR_RAW 1536      /* an app's status file as far as it is read (poll_one, qr_refresh) */
+#define PLACES_MAX 4096  /* an app's .places read this far: some dozen songs' places */
 #define CARD "/mnt/mmc"
 #define CAPS_FILE "/tmp/q2-addon.caps"
 #define SEEN_FILE "/tmp/q2-addon.seen" /* any app's: the user is using it (game_poll) */
@@ -112,7 +115,7 @@
 #define ADDON_CAPS                                                                                 \
     "playlist progress pages library goto sleep game audio sections art window urls sort field "   \
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
-    "playkept playing takeover player input needs bt seen secrets"
+    "playkept playing takeover player input needs bt seen secrets places"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -279,7 +282,7 @@ static void slots_read(void) {
         if (k && a->more[k - 1] == '\r') a->more[k - 1] = 0; /* a Windows editor's line end */
         a->present = !access(a->bin, 0);
         /* the row's size first (40 px, a Network row's 52), the other scaled to fit on Streaming
-         * (navigation.c set_child; a Network row draws it 1:1, so one over 52 px shows its middle),
+         * (row_layout.c set_child; a Network row draws it 1:1, so one over 52 px shows its middle),
          * else stream_app (one over ART_MAX px either way, or whose size can't be read, counts as
          * none: demo decodes it whole) */
         /* An icon-<theme>.png or icon-40-<theme>.png (theme()->name in lower case, a space a dash:
@@ -372,7 +375,7 @@ const char *addon_network_icon(int k) {
     return k >= 0 && k < ap.cnt[ROW_NETWORK] ? ap.a[ap.rows[ROW_NETWORK][k]].icon : 0;
 }
 
-/* Power's Boot to (navigation.c boot_row): how many takeover apps the card has, read again, by name
+/* Power's Boot to (settings.c boot_row): how many takeover apps the card has, read again, by name
  * as the rows are, hidden ones too; then one's id and name, 0 past them. */
 int addon_takeovers(void) {
     addon_scan();
@@ -958,7 +961,8 @@ static void sleep_read(app_t *a) {
         long long at = 0, now = time((void *)0);
         const char *c = req + 6;
         for (; *c >= '0' && *c <= '9' && c < req + 6 + 11; ++c) at = at * 10 + (*c - '0');
-        if (c == req + 6 || (*c && *c != '\n') || at - now > SLEEP_MAX_S) {
+        if (c == req + 6 || (*c && *c != '\n' && (*c != '\r' || c[1] != '\n')) ||
+            at - now > SLEEP_MAX_S) {
             sleep_done(); /* no time, or none this app could mean: dropped, nothing paused */
             return;
         }
@@ -1007,6 +1011,30 @@ static void sleep_check(void) {
         }
         sl.sec = sec, sl.total = total;
     }
+}
+
+/* An app's .places: "<seconds>\t<card path>" lines, each put in the resume ring (resume.c
+ * ringnav_place), then the file removed. A line with no newline after it (a file cut at
+ * PLACES_MAX), no digits before its tab or more than 7, or a path card_path refuses is passed
+ * over; a CR before the newline is dropped. ponytail: the ring is written once a line, so a file
+ * of many lines writes /mnt/data as often; a batch would write it once. */
+static void places_read(app_t *a) {
+    char path[48];
+    tk_snprintf(path, sizeof path, "/tmp/q2-%s.places", a->id);
+    if (access(path, 0)) return;
+    char *raw = calloc(1, PLACES_MAX + 2); /* state_read's leading newline, and its nul */
+    if (raw && state_read(path, raw, PLACES_MAX + 2))
+        for (char *line = raw + 1, *end; (end = strstr(line, "\n")); line = end + 1) {
+            *end = 0;
+            if (end > line && end[-1] == '\r') end[-1] = 0;
+            char *tab = strstr(line, "\t");
+            int sec = 0, k = 0;
+            for (; tab && line + k < tab && k < 7 && line[k] >= '0' && line[k] <= '9'; ++k)
+                sec = sec * 10 + (line[k] - '0');
+            if (tab && k && line + k == tab && card_path(tab + 1)) ringnav_place(tab + 1, sec);
+        }
+    free(raw);
+    unlink(path);
 }
 
 /* ringnav_sleep, every UI loop pass, paced to ADDON_POLL_MS once its row started it: standby and
@@ -1063,6 +1091,7 @@ static void poll_one(app_t *a) {
     if (a->hold) reset_poweroptions_timer(1, 1, 0); /* standby, auto power-off; not the screen's */
     stream_poll(a);
     sleep_read(a);
+    places_read(a);
     addon_eq_poll((int)(a - ap.a), a->id);
     if (access(a->pid, 0) && now - a->launch_at > ADDON_START_MS) {
         if (a->launched) a->wifi_off = a->wifi | a->bt; /* ended by itself: held off (wifi_off) */
@@ -1072,7 +1101,7 @@ static void poll_one(app_t *a) {
 
 /* Card games: Library's Games lists them (games.c); a row runs the game's binary
  * from its folder, with no launcher, over the whole screen while demo goes on without painting
- * (navigation.c ringnav_wm_paint) or input (ringnav_input). Each input
+ * (navigation.c ringnav_wm_paint) or input (input_gates.c ringnav_input). Each input
  * event reaches the game instead as a text datagram on /tmp/q2-<id>.input.sock:
  *   "t d X Y", "t m X Y", "t u X Y"   touch down, move, up (an abort too), in the landscape
  *                                     view's pixels (375 x 320), turned from the panel's
@@ -1112,7 +1141,7 @@ static void poll_one(app_t *a) {
  * volume, or asks for it, in /tmp/q2-<id>.volume, and is told it as "v" datagrams (game_volume),
  * caps word volume. */
 #define GAME_IDLE_MS 120000
-#define GAME_HOLD_MS 700 /* navigation.c's KEY_HOLD_MS, Return's hold elsewhere */
+#define GAME_HOLD_MS 700 /* input_gates.c's KEY_HOLD_MS, Return's hold elsewhere */
 #define GAME_CHORD_MS 1200
 #define GAME_KILL_MS 3000
 enum { GAME_RETURN = 1, GAME_CENTER = 2, GAME_CHORD = GAME_RETURN | GAME_CENTER };
@@ -1154,7 +1183,8 @@ static void game_end(void) {
 }
 
 /* netupdate.c's toast once app id is installed: where its row is, as the screen names it (a
- * language pack's place System settings, whose Language row lists it). The
+ * language pack's place System settings, whose Language row lists it), or 0 for a hidden app,
+ * which has no row to name; Streaming for one with no q2app, as Spotify's built-in row. The
  * slots are read again, not the lists' order: the toast comes over whatever page is open, and the
  * Apps page's and Games' rows hold their places by name, so a new app sorted in would move each
  * after it on a row. */
@@ -1163,8 +1193,9 @@ const char *addon_where(const char *id) {
                                          "网络设置" };
     slots_read();
     app_t *a = found(id);
-    if (a && a->present) return a->lang ? "系统设置" : tr(where[a->row]);
-    return tr(where[ROW_STREAMING]);
+    if (!a || !a->present) return tr(where[ROW_STREAMING]);
+    if (a->lang) return tr("System settings");
+    return a->hidden ? 0 : tr(where[a->row]);
 }
 
 static void game_file(char *out, const char *ext) {
@@ -1534,7 +1565,7 @@ static void game_poll(void) {
     gm.seen = time_now_ms(); /* Smart Awake: asked again GAME_IDLE_MS on */
 }
 
-/* The status bar's card app icon (navigation.c bar_sync): the icon bar= names (bar_read) of the
+/* The status bar's card app icon (status_bar.c bar_sync): the icon bar= names (bar_read) of the
  * first app by name that runs, such as a VPN's while it is connected; 0 for none. */
 static const app_t *bar_app(void) {
     const app_t *best = 0;
@@ -2876,6 +2907,16 @@ static int closed(void *ctx, event_t *event) {
  * before smart_hold there, if one ever sits on Streaming. */
 int addon_offline(void) { return pg.page && app()->nowifi; }
 
+/* An app's page opening, noted in /tmp/q2-<id>.open each time ("<ms>\n", time_now_ms's), so the
+ * app can tell an opening from a later request. */
+static void page_opened(const app_t *a) {
+    char path[48], line[16];
+    int n = tk_snprintf(line, sizeof line, "%u\n", (unsigned)time_now_ms());
+    tk_snprintf(path, sizeof path, "/tmp/q2-%s.open", a->id);
+    if (n > 0 && n < (int)sizeof line)
+        blob_io(path, "/tmp/q2-addon.open.tmp", line, (unsigned)n, 1);
+}
+
 /* Slot k's page, its first level op (args: "\t" and escaped each) titled title: the app started if
  * it isn't (its QR code shown at the first answer when qr); gone from the card, the page says so.
  * 1 when it opened or said why not. */
@@ -2892,6 +2933,7 @@ static int page_at(int k, const char *op, const char *args, const char *title, i
         return free(pg.lv), free(pg.f), pg.lv = 0, pg.f = 0, 0;
     pg.a = k;
     app_t *a = app();
+    page_opened(a);
     int missing = access(a->bin, 0);
     if (startable(a)) launch(a), pg.code = qr && a->qr;
     pg.depth = 1;
@@ -3081,7 +3123,7 @@ int addon_goes(const char *path) {
     char id[APP_ID];
     return !card_id(path, id) || goto_app(path);
 }
-/* Whether a listen of path goes in the scrobble log (navigation.c scrobble): not when it is in an
+/* Whether a listen of path goes in the scrobble log (resume.c scrobble): not when it is in an
  * app's folder and its q2app says scrobble=0, a line a Windows editor may end in \r. Compared as
  * text: number() is 0 for a missing key or a word too.
  * ponytail: by folder, not by who queued it: a song an app's .m3u or local row names outside its

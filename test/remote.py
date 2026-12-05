@@ -11,6 +11,7 @@ import signal
 import socket
 import struct
 import subprocess
+import tarfile
 import tempfile
 import time
 import zlib
@@ -382,5 +383,45 @@ with tempfile.TemporaryDirectory(prefix="q2-remote-") as td:
     finally:
         with contextlib.suppress(ProcessLookupError): os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=2)
+
+
+def flash_script(spoil=lambda card: None):
+    """FLASH_SCRIPT run on a card holding an update, spoil(card) first: its status, output, the flash tools' calls and the
+    card's files after. The gauge and the flash tools are stand-ins."""
+    with tempfile.TemporaryDirectory(prefix="q2-flash-") as td:
+        root = pathlib.Path(td)
+        mmc, parts, tools, log = root/"mmc", root/"recovery-update", root/"bin", root/"log"
+        for d in (mmc, parts, tools): d.mkdir()
+        (parts/"xImage").write_bytes(b"kernel"); (parts/"rootfs.squashfs").write_bytes(b"rootfs")
+        (root/"firmware_v20.info").write_text("Shanling Q2\nV001i\n" + "".join(
+            f"{hashlib.md5((parts/n).read_bytes()).hexdigest()}  recovery-update/{n}\n" for n in ("xImage", "rootfs.squashfs")))
+        (root/"gauge").write_text("57\n"); log.touch()
+        (mmc/"recovery-update").mkdir(); (mmc/"recovery-update/old").touch()  # an unpack before
+        for name, body in (("flash_erase", ""), ("nandwrite", f"; cat >>{log}")):
+            (tools/name).write_text(f'#!/bin/sh\necho "{name} $*" >>{log}{body}\n'); (tools/name).chmod(0o755)
+        spoil(root)
+        with tarfile.open(mmc/"update.tar", "w") as t:
+            for p in (root/"firmware_v20.info", parts): t.add(p, p.name)
+        script = q.FLASH_SCRIPT
+        for real, stand_in in ((q.CARD, mmc), (q.GAUGE, root/"gauge"), ("/proc/sys/vm/drop_caches", "/dev/null")):
+            assert real in script
+            script = script.replace(real, str(stand_in))
+        r = subprocess.run(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                           env={"PATH": f"{tools}:/usr/bin:/bin"})
+        return r.returncode, r.stdout, log.read_text().splitlines(), sorted(str(p.relative_to(mmc)) for p in mmc.rglob("*"))
+
+
+assert flash_script() == (0, "", ["flash_erase /dev/mtd6 0 1", "nandwrite -s 0 -p /dev/mtd6 -", f"{'ota:kernel2':<256}"],
+                          ["recovery-update", "recovery-update/rootfs.squashfs", "recovery-update/xImage", "update.tar"])
+MD5S = "the unpacked update does not match its MD5s"
+for spoil, said in ((lambda c: (c/"firmware_v20.info").write_text((c/"firmware_v20.info").read_text().replace("Q2", "M0")), "not a Q2 update"),
+                    (lambda c: (c/"recovery-update/rootfs.squashfs").write_bytes(b"other"), MD5S),
+                    (lambda c: (c/"recovery-update/xImage").unlink(), MD5S),
+                    (lambda c: (c/"firmware_v20.info").write_text("Shanling Q2\nV001i\n"), MD5S),
+                    (lambda c: (c/"gauge").write_text("15\n"), "charge the battery first"),
+                    (lambda c: (c/"gauge").unlink(), "charge the battery first")):
+    assert flash_script(spoil) == (1, said + "\n", [], ["update.tar"])  # nothing left unpacked, the flag untouched
+assert flash_script(lambda c: (c/"bin/nandwrite").write_text("#!/bin/sh\nexit 1\n")) == (
+    1, "the update flag was not written\n", ["flash_erase /dev/mtd6 0 1"], ["update.tar"])
 print("Remote auth and key format, rotation/removal, USB-storage key cache and its writes, request limits, binary stdin/output, "
-      "timeout, devices, --shot, --prof and framebuffer checks passed.")
+      "timeout, devices, --shot, --prof, framebuffer and flash script checks passed.")

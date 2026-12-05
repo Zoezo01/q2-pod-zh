@@ -302,7 +302,7 @@ static int picks_add(const char *dir, void *unused) {
     return 0;
 }
 
-/* System settings' Language row (navigation.c ringnav_systemset): shown while the card has a
+/* System settings' Language row (settings.c ringnav_systemset): shown while the card has a
  * table to pick. */
 int language_offered(void) {
     lg.picks = 0;

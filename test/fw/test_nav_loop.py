@@ -824,6 +824,66 @@ def test_a_copy_that_cant_be_written_leaves_the_old_one(fw, st):
     assert lib.run() and lib.copy() == RC_HEADER and RC_FILE + '.tmp' not in lib.card.files
 
 
+def test_a_same_size_rating_change_is_written(fw, st):
+    """The card's copy is compared byte for byte, not by its size: three hearts made four leave the file as long as it
+    was, and it is written again. As many lines as before is no shorter copy: nothing goes to .1."""
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n'
+    lib.rate(b'/mnt/mmc/a.flac', 4)
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t4\t/mnt/mmc/a.flac\t\n'
+    assert RC_FILE + '.1' not in lib.card.files and RC_FILE + '.tmp' not in lib.card.files
+
+
+def test_a_dot_1_with_as_many_lines_gives_way_to_the_longer_copy(fw, st):
+    """.1 is kept only while it has more lines still: with as many, the copy being replaced takes its place."""
+    longer, dot1 = RC_HEADER + b'x\n' * 3, RC_HEADER + b'y\n' * 3
+    lib = Library(fw, {RC_FILE: longer, RC_FILE + '.1': dot1})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    assert lib.run() and lib.card.files[RC_FILE + '.1'] == longer
+    assert lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n'
+
+
+@pytest.mark.parametrize('rated', ['favourites', 'an album', 'an artist'])
+def test_the_copy_reads_past_its_first_page_of_rows(fw, st, rated):
+    """The rows come a page at a time. My Fav is read to its end, so its last favourite is in the copy; the library is
+    read on while an album or an artist rated is still to find, so one found at its 70th song is too."""
+    lib = Library(fw)
+    for i in range(70 if rated == 'favourites' else 0):
+        lib.song(b'/mnt/mmc/F/%02d.flac' % i, table=lib.myfav)
+    for i in range(69):
+        lib.song(b'/mnt/mmc/L/%02d.flac' % i, b'Other', b'Band', songer=b'Band')
+    lib.song(b'/mnt/mmc/L/69.flac', b'Last', b'Band', songer=b'Guest')
+    if rated == 'an album':
+        lib.rate_album(b'Last', b'Band', b'/mnt/mmc/L/69.flac', 4)
+    elif rated == 'an artist':
+        assert lib.keep_fn(2, fw.fn('artist_id', C.c_uint, C.c_char_p)(b'Guest'), 2) == 1
+    assert lib.run()
+    assert lib.copy() == RC_HEADER + {
+        'favourites': b''.join(b'song\t5\t/mnt/mmc/F/%02d.flac\t\n' % i for i in range(70)),
+        'an album': b'album\t4\tLast\tBand\t\n',
+        'an artist': b'artist\t2\tGuest\n'}[rated]
+    table = ' from myfav ' if rated == 'favourites' else ' from songtable '
+    pages = [q for q in lib.sql if table in q]  # the fixture's 70 rows are more than a page, whatever its size
+    assert len(pages) >= 2 and int(re.findall(r'limit (\d+)', pages[0])[0]) < 70
+
+
+def test_a_library_rewritten_after_a_copy_makes_another_and_none_comes_unasked(fw, st):
+    """library_gen moving on makes the copy due again, as a rescan can rename what the ratings name; with nothing
+    changed, a dozen passes of the UI loop start none."""
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac', b'Album', b'Artist')
+    lib.rate_album(b'Album', b'Artist', b'/mnt/mmc/a.flac', 4)
+    assert lib.run() and lib.copy() == RC_HEADER + b'album\t4\tAlbum\tArtist\t\n'
+    passes = len(fw.calls('sqlite3_open'))
+    assert not lib.run(12) and len(fw.calls('sqlite3_open')) == passes
+    C.c_uint.in_dll(fw.lib, 'library_gen').value += 1
+    assert lib.run() and len(fw.calls('sqlite3_open')) == passes + 1
+    assert lib.copy() == RC_HEADER + b'album\t4\tAlbum\tArtist\t\n'
+
+
 def test_a_card_gone_by_the_end_makes_the_copy_due_again(fw, st):
     lib = Library(fw)
     lib.song(b'/mnt/mmc/a.flac')
@@ -1041,7 +1101,7 @@ def test_a_headset_that_cant_or_wont_keeps_software_volume(fw, level, refuse):
     headset = Headset(fw, level, refuse)
     headset.btvol(40, 20)
     assert headset.gains == [(40, 20)]
-    assert fw.var('navigation__btvol', Btvol).failed == 1 and fw.fn('headset_gain', C.c_int)() == fw.var('g_volume', C.c_ubyte).value
+    assert fw.var('output_volume__btvol', Btvol).failed == 1 and fw.fn('headset_gain', C.c_int)() == fw.var('g_volume', C.c_ubyte).value
 
 
 def test_zero_still_mutes_in_software(fw):
@@ -1071,7 +1131,7 @@ class VolPoll:
         fw.var('g_volume', C.c_ubyte).value = volume
         if ready:
             self.headset.btvol(volume, volume)
-        self.poll = fw.fn('navigation__bt_volume_poll', None)
+        self.poll = fw.fn('bt_volume_poll', None)
 
     def reads(self):
         return len(self.fw.calls('btctl_transport_get_volume'))
@@ -1082,7 +1142,7 @@ class VolPoll:
 def test_the_headsets_level_is_read_at_its_pace(fw, lit, failed, limit, gap):
     vol = VolPoll(fw, limit=limit)
     fw.var('g_backlight_status', C.c_ubyte).value = lit
-    fw.var('navigation__btvol', Btvol).failed = failed
+    fw.var('output_volume__btvol', Btvol).failed = failed
     vol.poll()
     reads = vol.reads()
     vol.clock.now += gap - 1
@@ -1128,7 +1188,7 @@ def test_a_level_lost_falls_back_to_the_q2s_volume(fw, level):
     vol = VolPoll(fw, volume=33)
     vol.headset.level = level
     vol.poll()
-    assert fw.var('navigation__btvol', Btvol).ready == 0 and fw.calls('device_set_volume')[-1][1][:2] == (33, 0)
+    assert fw.var('output_volume__btvol', Btvol).ready == 0 and fw.calls('device_set_volume')[-1][1][:2] == (33, 0)
 
 
 def test_a_reconnect_keeps_the_q2s_volume(fw):
@@ -1139,11 +1199,11 @@ def test_a_reconnect_keeps_the_q2s_volume(fw):
 
 def test_a_dropped_link_clears_the_state(fw):
     vol = VolPoll(fw)
-    fw.var('navigation__btvol', Btvol).failed = 1
+    fw.var('output_volume__btvol', Btvol).failed = 1
     fw.var('bt_linkstatus', C.c_ubyte).value = 0
     vol.clock.now += O['BT_VOLUME_SLOW_MS']
     vol.poll()
-    state = fw.var('navigation__btvol', Btvol)
+    state = fw.var('output_volume__btvol', Btvol)
     assert (state.ready, state.failed) == (0, 0)
 
 
@@ -1152,7 +1212,7 @@ def test_a_dark_and_quiet_wait_stretches_to_the_dark_poll(fw):
     sleep = fw.fn('ringnav_dark_usleep', C.c_int, C.c_uint)
     for us in (10000, 999999, 1000000, 3000000):
         sleep(us)
-    C.c_int.in_dll(fw.lib, 'navigation__dark_quiet').value = 1
+    C.c_int.in_dll(fw.lib, 'ui_loop__dark_quiet').value = 1
     for us in (10000, 999999, 1000000, 3000000):
         sleep(us)
     dark = O['DARK_POLL_US']
@@ -1196,7 +1256,7 @@ def test_mainscheduling_runs_every_100_ms(fw):
 
 def test_dark_and_quiet_it_runs_every_dark_poll(fw):
     sched = Scheduling(fw)
-    C.c_int.in_dll(fw.lib, 'navigation__dark_quiet').value = 1
+    C.c_int.in_dll(fw.lib, 'ui_loop__dark_quiet').value = 1
     poll = O['DARK_POLL_US'] // 1000
     assert sched.at(0, 100, poll - 1, poll) == [True, False, False, True]
 
@@ -1263,7 +1323,7 @@ def now_playing_top(fw, name=b'playing_page'):
 def test_now_playing_animates_while_its_lyrics_glide_or_its_marquee_moves(fw, st, top, glide, marquee, off, over, animating):
     keep = now_playing_top(fw, top)
     st('lyric_glide').value, st('np_marquee', C.c_uint).value, st('np_off').value, st('np_over').value = glide, marquee, off, over
-    assert fw.fn('navigation__np_animating', C.c_int)() == animating
+    assert fw.fn('ui_loop__np_animating', C.c_int)() == animating
 
 
 class Wm:
@@ -1301,7 +1361,7 @@ def test_a_game_in_front_keeps_the_loop_paced_and_one_behind_now_playing_doesnt(
     keep = now_playing_top(fw, b'home_page')
     gm = fw.var('addon__gm', Game)
     gm.pid, gm.native = 78, native
-    assert fw.fn('navigation__np_animating', C.c_int)() == (not native)
+    assert fw.fn('ui_loop__np_animating', C.c_int)() == (not native)
 
 
 NP_UPDATE = 0x53cf08  # Now Playing's update: (window, force); the title, artist, heart and lyric rows only forced or flagged
@@ -1860,7 +1920,7 @@ LIBC = C.CDLL(None)
 LIBC.calloc.restype, LIBC.calloc.argtypes = C.c_void_p, [C.c_size_t, C.c_size_t]
 
 
-class Flip(C.Structure):  # coverflow.c's cf_flip_t, fl
+class Flip(C.Structure):  # coverflow_render.c's cf_flip_t, fl
     _fields_ = [('frame', C.c_void_p), ('back', C.c_void_p), ('front', C.c_void_p), ('panel', C.c_void_p),
                 ('sheet', C.c_void_p), ('title', C.c_void_p), ('artist', C.c_void_p), ('timer', C.c_uint),
                 ('t0', C.c_uint), ('dir', C.c_int), ('drawn', C.c_int), ('light', C.c_int), ('card', C.c_int)]
@@ -2403,7 +2463,7 @@ def test_return_by_button_ends_touch_mode_after_stocks_slide(fw, keys, st):
     list_page(ui)
     st('touch_mode').value = 1
     keys(KEY_RETURN)
-    assert ui.due('navigation__untouch') and st('touch_mode').value == 1
+    assert ui.due('untouch') and st('touch_mode').value == 1
     fw.mock('timer_add', lambda *_: 0)
     keys(KEY_RETURN, 10)
     assert st('touch_mode').value == 0  # no timer: at once
@@ -2445,7 +2505,7 @@ def test_centre_goes_back_from_a_setting_once_no_second_press_comes(fw, keys, st
     slider_window(ui)
     assert keys(KEY_CENTER) == STOP and not fw.calls('navigator_back')
     C.c_ubyte.from_address(O['KEY_LOCKOUT']).value = 8  # stock's lockout after the centre key
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
     assert len(fw.calls('navigator_back')) == 1 and C.c_ubyte.from_address(O['KEY_LOCKOUT']).value == 0
 
 
@@ -2455,7 +2515,7 @@ def test_a_double_centre_on_a_setting_turns_the_screen_off(fw, keys):
     keys(KEY_CENTER)
     keys(KEY_CENTER, 100)
     assert [C.c_int.from_address(c[1][1] + EVENT_KEY).value for c in fw.calls('on_wm_keyup_fun')] == [KEY_CENTER]
-    assert not ui.due('navigation__edit_single') and not fw.calls('navigator_back')
+    assert not ui.due('setting_edit__edit_single') and not fw.calls('navigator_back')
 
 
 def test_a_centre_after_an_overdue_one_runs_it_and_waits_again(fw, keys):
@@ -2463,7 +2523,7 @@ def test_a_centre_after_an_overdue_one_runs_it_and_waits_again(fw, keys):
     slider_window(ui)
     keys(KEY_CENTER)
     keys(KEY_CENTER, 400)  # the first's timer never ran
-    assert len(fw.calls('navigator_back')) == 1 and len(ui.due('navigation__edit_single')) == 1
+    assert len(fw.calls('navigator_back')) == 1 and len(ui.due('setting_edit__edit_single')) == 1
 
 
 def test_a_pending_centre_does_nothing_while_the_page_slides(fw, keys):
@@ -2471,7 +2531,7 @@ def test_a_pending_centre_does_nothing_while_the_page_slides(fw, keys):
     slider_window(ui)
     keys(KEY_CENTER)
     ui.animating = 1
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
     assert not fw.calls('navigator_back')
 
 
@@ -2538,7 +2598,7 @@ def index(top, name):
 def centre(ui, keys):
     """A single Centre, its double-press window gone."""
     keys(KEY_CENTER, 300)
-    ui.fire('navigation__edit_single')
+    ui.fire('setting_edit__edit_single')
 
 
 def test_the_wheel_turns_the_edited_field_within_its_options(fw, keys):
@@ -2594,7 +2654,7 @@ def test_a_side_button_drops_a_pending_centre(fw, keys):
     keys(KEY_FWD_BTN, 10)
     assert field(top) == 1
     keys.clock.now += O['DOUBLE_CLICK_MS']
-    for timer in ui.due('navigation__edit_single'):
+    for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
     assert field(top) == 1
 
@@ -2605,7 +2665,7 @@ def test_a_swipe_between_pages_moves_to_that_pages_first_field(fw, keys, at, pag
     top = time_window(ui)
     top.ints[b'_edit_field'] = at
     top.find(b'slide_view').ints[b'value'] = page
-    assert fw.fn('navigation__field_at', C.c_int, C.c_void_p)(top.p) == want
+    assert fw.fn('field_at', C.c_int, C.c_void_p)(top.p) == want
 
 
 def test_the_sleep_timers_two_fields(fw, keys):
@@ -2631,7 +2691,7 @@ def test_a_side_button_onto_the_sleep_timers_ok_drops_a_pending_centre(fw, keys)
     keys(KEY_FWD_BTN, 10)
     assert field(top) == 2  # OK is next
     keys.clock.now += O['DOUBLE_CLICK_MS']
-    for timer in ui.due('navigation__edit_single'):
+    for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
     assert field(top) == 2 and ui.clicks == []  # the Centre from before the key doesn't press it
     centre(ui, keys)
@@ -2652,7 +2712,9 @@ def test_the_sleep_timer_switched_off_has_its_row_to_switch(fw, keys, st):
     top.find(b'time').add(W(ui, 'view', 'view_sleep')).visible = 0  # only the switch's row shows
     top.add(W(ui, 'image', 'img_switch'))
     centre(ui, keys)
-    assert ui.due('navigation__switch_due') and field(top) == 0
+    assert ui.due('settings__switch_due') and field(top) == 0
+    ui.fire('settings__switch_due')
+    assert ui.clicks == [(b'img_switch', EVT_CLICK)]
 
 
 class Canvas:
@@ -2973,7 +3035,7 @@ class Loop:
         return [c[1][0] for c in self.fw.calls()[calls:] if c[0] == 'sleep_ms']
 
     def dark_quiet(self):
-        return C.c_int.in_dll(self.fw.lib, 'navigation__dark_quiet').value
+        return C.c_int.in_dll(self.fw.lib, 'ui_loop__dark_quiet').value
 
 
 def test_dark_and_quiet_the_loop_idles_long(fw, stock_bytes, st):
@@ -3238,6 +3300,28 @@ def test_a_finger_is_noted_for_stale_heal(fw, stock_bytes, st, kind):
     assert (st('touch_at', C.c_uint).value, st('touch_type').value, st('touch_x').value, st('touch_y').value) == \
         (keys.clock.now, kind, 120, 210)
     assert keys.stock == [(kind, 120)]
+
+
+# A finger's lift shows the selection it hid (untouch, a loop pass on); a tap's click keeps it hidden.
+@pytest.mark.parametrize('lit, tap, relit', [(1, 0, 1), (0, 0, 0), (1, 1, 0)])
+def test_a_touch_shows_the_selection_again_as_it_lifts(fw, stock_bytes, st, lit, tap, relit):
+    ui = Ui(fw)
+    sv = list_page(ui)
+    keys = Input(fw, stock_bytes, ui)
+    st('touch_mode').value = not lit
+    keys(O['EVT_POINTER_FIRST'], 0)
+    st('touch_mode').value = 1  # ringnav_touch's hide_outline
+    keys(O['EVT_POINTER_MOVE_BEFORE'] - 1, 0, 10)
+    assert not ui.due('untouch')
+    if tap:  # stock raises the click inside its handling of the lift
+        click = C.create_string_buffer(0x40)
+        struct.pack_into('<i', click, EVENT_TYPE, EVT_CLICK)
+        fw.mock('stock_input_trampoline', lambda *_: fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(
+            sv.children[1].p, click) and 0)
+    keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    for t in ui.due('untouch'):
+        ui.fire(timer=t)
+    assert st('touch_mode').value == (not relit)
 
 
 def test_a_card_game_takes_its_keys_but_not_the_musics(fw, stock_bytes):
@@ -3561,8 +3645,8 @@ def test_a_lone_centre_on_now_playing_turns_the_screen_off(fw, keys, st):
     top = ui.window('playing_page')
     st('np_win', C.c_void_p).value = top.p
     assert keys(KEY_CENTER) == STOP and not fw.calls('on_wm_keyup_fun')  # a second press may come: a scrub
-    assert [ui.timers[t][2] for t in ui.due('navigation__np_single')] == [O['DOUBLE_CLICK_MS']]
-    ui.fire('navigation__np_single')
+    assert [ui.timers[t][2] for t in ui.due('now_playing__np_single')] == [O['DOUBLE_CLICK_MS']]
+    ui.fire('now_playing__np_single')
     assert [C.c_int.from_address(c[1][1] + EVENT_KEY).value for c in fw.calls('on_wm_keyup_fun')] == [KEY_CENTER]
 
 
@@ -3573,3 +3657,120 @@ def test_a_wheel_tick_after_an_overdue_centre_drops_its_click(fw, keys):
     keys(KEY_CENTER)
     keys(KEY_NEXT, O['DOUBLE_CLICK_MS'] + 50)
     assert ui.clicks == [] and sv.ints[SEL] == 2
+
+
+# A skip whose cover stock is still reading: its update shows the placeholder, and outside Classic the last cover stays
+# (np_update) until the new one, for NP_HOLD_MS at most.
+COVER, DISC, OLD = 0x5200, b'play_defaultcover', b'file:///tmp/coverpic.jpg'
+
+
+class Skip:
+    def __init__(self, fw, np_front, st, classic=0, stream=0):
+        self.image, self.now = C.create_string_buffer(OLD, 64), 5000
+        self.kind = fw.var('g_playcover_type', C.c_ubyte)
+        self.kind.value = 0
+        st('np_cover', C.c_void_p).value = COVER
+        from test_nav_painters import CLASSIC_SET, MODERN, theme
+        st('settings_read').value = 0
+        theme(fw, CLASSIC_SET if classic else MODERN)
+        fw.mock('mclGetPlayType', lambda *_: stream or 0xf001)
+        fw.mock('time_now_ms', lambda *_: self.now)
+        fw.mock('widget_get_prop_str', lambda w, prop, d, *_: C.addressof(self.image) if w == COVER else d)
+        fw.mock('image_base_set_image', lambda w, name, *_: setattr(self.image, 'value', C.string_at(name)) or 0)
+        np_front.update = np_front.UPDATE(self.update)
+        C.memmove(NP_UPDATE, b'\x48\xb8' + struct.pack('<Q', C.cast(np_front.update, C.c_void_p).value) + b'\xff\xe0', 12)
+        self.fw, self.poll = fw, fw.fn('np_art_poll', None)
+
+    def update(self, win, force):
+        if not self.kind.value:
+            self.image.value = DISC  # stock's, with no cover yet
+        return 0
+
+    def after(self, ms):
+        self.now += ms
+        self.poll()
+        return self.image.value
+
+
+@pytest.mark.parametrize('kind', [1, 0xf001, 0xff15])  # a folder's, the library's, a playlist's
+def test_a_skip_keeps_the_last_cover_until_the_new_one(fw, np_front, st, kind):
+    queue_of(fw, (b'/a', b'One'))
+    skip = Skip(fw, np_front, st, stream=kind)
+    tick(fw)
+    assert skip.image.value == OLD and skip.after(400) == OLD
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b'/a'  # the song's own cover is in
+    skip.kind.value = 1
+    skip.after(100)
+    assert st('np_hold').value == 0 and skip.after(5000) == OLD  # the new cover: np_art_load's, never the disc again
+
+
+def test_another_tracks_cover_does_not_end_the_wait(fw, np_front, st, mcl):
+    """A cover for the song before (g_lastcover_url names it) isn't this song's: the wait runs to NP_HOLD_MS, then the placeholder."""
+    queue_of(fw, (b'/a', b'One'), (b'/b', b'Two'))
+    mcl.pos = 1
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.image.value == OLD
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b'/a'
+    skip.kind.value = 1
+    assert skip.after(500) == OLD and st('np_hold').value
+    assert skip.after(600) == DISC and not st('np_hold').value
+
+
+def test_a_poll_in_the_skips_own_millisecond_keeps_the_last_cover(fw, np_front, st):
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.after(0) == OLD and skip.after(1001) == DISC
+
+
+def test_a_cover_the_player_is_done_without_shows_the_placeholder_at_once(fw, np_front, st):
+    """DLNA's, whose thread ends with the type still 0 when the cover's download failed: nothing more comes."""
+    skip, done = Skip(fw, np_front, st, stream=2), fw.var('g_playcover_finishflag', C.c_ubyte)
+    done.value = 1
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value
+    skip.image.value, done.value = OLD, 0
+    tick(fw, 1)
+    assert skip.image.value == DISC and not st('np_hold').value  # the next skip, still being read
+
+
+def test_a_dlna_songs_cover_stays(fw, np_front, st):
+    """Stock's cover thread blanks g_lastcover_url for a cover by URL, so nothing says it's this song's: no wait to end on it."""
+    queue_of(fw, (b'http://nas/one.flac', b'One'))
+    skip = Skip(fw, np_front, st, stream=2)
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value  # as stock, at once
+    fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = b''
+    skip.kind.value = 2
+    skip.image.value = b'file:///tmp/externpic.jpg'
+    tick(fw, 1)
+    assert skip.after(1500) == b'file:///tmp/externpic.jpg'
+
+
+def test_a_dlna_song_ends_a_local_songs_wait(fw, np_front, st):
+    queue_of(fw, (b'http://nas/one.flac', b'One'))
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert st('np_hold').value
+    fw.mock('mclGetPlayType', lambda *_: 2)
+    skip.kind.value = 2
+    skip.image.value = b'file:///tmp/externpic.jpg'
+    tick(fw, 1)
+    assert skip.after(1500) == b'file:///tmp/externpic.jpg'
+
+
+def test_a_cover_that_never_comes_ends_on_the_placeholder(fw, np_front, st):
+    skip = Skip(fw, np_front, st)
+    tick(fw)
+    assert skip.after(900) == OLD
+    tick(fw, 1)  # another update meanwhile doesn't start the wait again
+    assert skip.image.value == OLD and skip.after(200) == DISC
+    tick(fw, 1)
+    assert skip.image.value == DISC
+
+
+@pytest.mark.parametrize('classic, stream', [(1, 0), (0, 2), (0, 3), (0, 0xf1), (0, 0xf2)])
+def test_classic_and_streams_show_stock_s_placeholder_at_once(fw, np_front, st, classic, stream):
+    skip = Skip(fw, np_front, st, classic, stream)
+    tick(fw)
+    assert skip.image.value == DISC and not st('np_hold').value

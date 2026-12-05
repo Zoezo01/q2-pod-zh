@@ -165,14 +165,14 @@
     },
     {
       "value": "lib_body",
-      "purpose": "the Library's row height (its constructor; navigation.c list_row_core reads it live)",
+      "purpose": "the Library's row height (its constructor; settings.c list_row_core reads it live)",
       "sites": [
         ["0x535540", "0x24140046"]
       ]
     },
     {
       "value": "lib_inset",
-      "purpose": "the Library's row icon x (its constructor; navigation.c list_row_core reads it live)",
+      "purpose": "the Library's row icon x (its constructor; settings.c list_row_core reads it live)",
       "sites": [
         ["0x535678", "0x2405000a"]
       ]
@@ -465,6 +465,12 @@
       ["0x538510", "0x0320f809"],
       ["0x53ae48", "0x0320f809"],
       ["0x53fd48", "0x0320f809"]
+    ]
+  },
+  "stock_row_title_calls": {
+    "purpose": "Queue's rows: a record with no title is named by its file, not \"(null)\"",
+    "sites": [
+      ["0x53af70", "0x0320f809"]
     ]
   },
   "navbar_resize_calls": {

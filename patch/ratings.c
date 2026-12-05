@@ -38,8 +38,8 @@ static struct {
  * heart, the queue menu's Favourites rows and Loved stay one; 1 to 4 are kept here by listen_key,
  * its low three bits holding the hearts, read once into a table calloc'd on first use. */
 #define RATINGS_FILE "/mnt/data/ringnav-ratings"
-/* Albums keep 1 to 5 hearts apart from their songs, by coverflow.c's album_id: 5 is the album's
- * favourite, there being no stock one, and puts its songs in My Fav (rate_album_favs). */
+/* Albums keep 1 to 5 hearts apart from their songs, by coverflow_albums.c's album_id: 5 is the
+ * album's favourite, there being no stock one, and puts its songs in My Fav (rate_album_favs). */
 #define ALBUM_RATINGS_FILE "/mnt/data/ringnav-album-ratings"
 /* Artists keep 1 to 5 hearts by artist_id, the name an Artists row shows: 5 is the artist's
  * favourite and leaves its songs as they are. */

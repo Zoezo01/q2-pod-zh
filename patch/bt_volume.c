@@ -2,7 +2,7 @@
 #include "navigation.h"
 
 /* Bluetooth keeps a level for each device, under Q2POD BTV and its address (headset_volume_key),
- * through navigation.c's volume save (vsave) and output change (ringnav_output). btv.key is the
+ * through output_volume.c's volume save (vsave) and output change (ringnav_output). btv.key is the
  * device whose level g_volume holds, "" before one is known. A device with no level of its own
  * yet, or not known yet, starts at the lower of PLAYSET BT_VOLUME (every device's one level until
  * 1.9.6, still saved while no device is known) and the wired level, so it is never louder than

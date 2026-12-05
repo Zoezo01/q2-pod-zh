@@ -25,7 +25,7 @@
 { "shuffle_page", CTX_DYNAMIC, 0 },   /* runtime window (patch/library_lists.c) */
 { "playlistedit_page", CTX_DYNAMIC, 0 },
 { "chapters_page", CTX_DYNAMIC, 0 }, /* runtime chapter list */
-{ "upnext_page", CTX_DYNAMIC, 0 },   /* runtime window (patch/navigation.c) */
+{ "upnext_page", CTX_DYNAMIC, 0 },   /* runtime window (patch/upnext.c) */
 { "ratings_page", CTX_DYNAMIC, 0 },   /* runtime window (patch/ratings.c) */
 { "era_page", CTX_DYNAMIC, 0 },       /* runtime window (patch/library_lists.c) */
 { "era_albums_page", CTX_DYNAMIC, 0 }, /* runtime window (patch/library_lists.c) */
@@ -33,7 +33,7 @@
 { "longsongs_page", CTX_FIXED, 0 },  /* runtime window (patch/library_lists.c); fixed: the hold menu */
 { "radio_page", CTX_DYNAMIC, 0 },     /* runtime window (patch/radio.c) */
 { "spotbrowse_page", CTX_DYNAMIC, 0 }, /* runtime window (patch/spotify.c) */
-{ "streamconf_page", CTX_DYNAMIC, 0 }, /* runtime window (patch/navigation.c) */
+{ "streamconf_page", CTX_DYNAMIC, 0 }, /* runtime window (patch/settings.c) */
 { "apps_page", CTX_DYNAMIC, 0 },       /* runtime window (patch/netupdate.c) */
 { "tidal_downloads", CTX_DYNAMIC, 0 }, /* runtime window (patch/library_lists.c) */
 { "app_songs", CTX_DYNAMIC, 0 },       /* runtime window (patch/library_lists.c) */

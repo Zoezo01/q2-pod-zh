@@ -25,11 +25,12 @@ extern int stock_load_trampoline(void *, int, int), stock_next_trampoline(int),
     stock_start_queue_trampoline(int), stock_player_start_trampoline(void *, int, int, int);
 extern void *staged(int (*)(void *), void *, int *);
 extern void *songs_by_path(const char *const *, unsigned); /* library_lists.c */
-extern int album_before(const void *, const void *), folder_cmp(void *, void *),
-    album_only(void *, void *, int);
+extern int album_before(const void *, const void *), folder_cmp(void *, void *);
 extern unsigned queue_hash(void *); /* navigation.c */
-extern int resume_held(void);       /* navigation.c */
+extern int resume_held(void);       /* resume.c */
 extern void resume_return(void), resume_restart(void);
+extern int albumskip_next(void);           /* albumskip.c */
+extern void albumskip_loaded(void *, int); /* albumskip.c */
 
 typedef struct {
     unsigned index, group, rank;
@@ -107,7 +108,7 @@ void wheel_set_pct(int n) {
     if (n != wheel_pct()) wheel_apply(n);
 }
 
-/* Volume guard (Power, Q2POD VOLGUARD, off by default; navigation.c's pod rows set wheel_guard):
+/* Volume guard (Power, Q2POD VOLGUARD, off by default; settings.c's pod rows set wheel_guard):
  * screen off, a pocket brush must not move the volume (#46). A touch's travel one way counts in
  * wh_guard (1/16 unit) and ticks nothing; past WHEEL_DARK_GUARD the wheel is open (DARK_OPEN) and
  * ticks as lit, reversals too, across lifts. A reversal or a lift before then, or
@@ -192,7 +193,7 @@ int wheel_remote(int n) {
  * second ends it. Here, at the press, so a stalled UI doesn't move it. ponytail: a real turn with
  * two rim presses within WHEEL_ARM_MS in one touch stops until its lift; nothing else ever limits a
  * turn. */
-/* The UI loop's idle (navigation.c ringnav_sleep) ends at an input. loop_woken is a futex word:
+/* The UI loop's idle (ui_loop.c ringnav_sleep) ends at an input. loop_woken is a futex word:
  * ringnav_queue_event sets it and wakes the UI thread once a key (a wheel tick is two) or, with the
  * screen on, a touch is in the queue, so the pass that follows dispatches it. Whatever else a
  * thread queues waits the idle out, as it always did, so the loop passes no more often than before
@@ -930,6 +931,7 @@ int ringnav_load(void *q, int at, int type) {
     /* After Shuffle Songs, before stock loads; ringnav_mode's playback_clear ends its shuffle. */
     if (unshuffle && !s.restoring) config_playmode(playback_unshuffle(), 1);
     int result = stock_load_trampoline(q, at, type);
+    albumskip_loaded(queue(), type);
     back_to = 0;
     if (s.restoring == 2)
         s.restoring = 0;
@@ -997,6 +999,7 @@ static int next_song(int automatic) {
     if (follow_queue() || !s.active) {
         if (list_end()) {
             close_preload();
+            if (automatic && albumskip_next()) return mclStartPlayer(); /* Album Skip */
             mclStop();
             return -1;
         }
@@ -1005,6 +1008,9 @@ static int next_song(int automatic) {
     int next = playback_successor(automatic);
     if (next < 0) {
         close_preload();
+        /* Album Skip, with shuffle and repeat set back to Off: List Play */
+        if (automatic && !s.shuffle && s.repeat == 2 && list_end() && albumskip_next())
+            return mclStartPlayer();
         mclStop();
         return -1;
     }
@@ -1106,6 +1112,25 @@ static int restart_refused(int key, int restarts) {
     restart_key = key;
     return restart_ask = 1;
 }
+/* On a podcast, playing or paused, Next goes PODCAST_FWD_S on and Previous PODCAST_BACK_S back
+ * within the episode; another episode is a pick from its list, or this one's end. Stock's seek
+ * waits for the player's time to move, so quick presses add up, and starts a paused track, as its
+ * Previous does. Returns 1 when it skipped. */
+#define PODCAST_FWD_S 30
+#define PODCAST_BACK_S 15
+static int podcast_skip(int next) {
+    unsigned pos = (unsigned)M(MCL_POS);
+    if (!local_class(M(MCL_TYPE)) || !queue() || pos >= deque_size(queue()) ||
+        !podcast(P(deque_at(queue(), pos), REC_PATH)))
+        return 0;
+    int now = -1, total = 0;
+    player_playtime_and_length(&now, &total);
+    if (now < 0) return 0; /* stopped */
+    int to = now + (next ? PODCAST_FWD_S : -PODCAST_BACK_S);
+    if (total > 0 && to >= total) to = total - 1;
+    player_seek_time(to < 0 ? 0 : to);
+    return 1;
+}
 /* Manual Next/Prev (player_change_music). List Play stops at a library queue's end, as above. At
  * queue index 0 or n-1 stock wraps or loads a sibling folder itself; in Repeat All without Folder
  * Skip every branch calls mclNextSong(0)/mclPrevSong, so advanced order applies. MCL_MODE is
@@ -1115,7 +1140,8 @@ static int change_music(int next) {
      * own, nothing to move within). A paused queue keeps its session: its skips go through, since
      * a pocket press of Next after the jack came out must still leave the page's track. */
     headset_manual();
-    /* Stock's skip past a file it can't play is automatic, and never asks. */
+    /* Stock's skip past a file it can't play is automatic: it moves on, and never asks. */
+    if (!press_natural && podcast_skip(next)) return 0;
     if (!press_natural &&
         restart_refused(next, (local_class(M(MCL_TYPE)) && resume_held()) && change_restarts(next)))
         return 0; /* the caller toasts -1 (no storage) and -5 */
@@ -1153,9 +1179,10 @@ int ringnav_seek_time(int sec) {
 }
 /* player_prev_music's first move, its only caller, on anything playing or paused: past 10 s stock
  * seeks to the track's start and returns 1, in any queue and mode, without reaching
- * player_change_music. A refusal returns 1 too, so it goes no further. Under 11 s stock returns 0
- * and Previous changes track. */
+ * player_change_music. A refusal and a podcast's skip return 1 too, so they go no further. Under
+ * 11 s stock returns 0 and Previous changes track. */
 int ringnav_seek_start(void) {
+    if (podcast_skip(0)) return 1;
     int restarts = player_playtime() > 10;
     if (restart_refused(0, restarts && (local_class(M(MCL_TYPE)) && resume_held()))) return 1;
     if (restarts) press_stamp();

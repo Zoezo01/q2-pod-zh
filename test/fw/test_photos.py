@@ -997,7 +997,7 @@ SCREEN_W, SCREEN_H = 375, 320
 
 
 def classic_bar(fw, page):
-    """Classic's status bar over page, the top window: its title label, found where navigation.c looks for it
+    """Classic's status bar over page, the top window: its title label, found where status_bar.c looks for it
     (bar_state_sync: label_title), and AWTK's answers to what the title's paint (bar_title_sync, page_caption) asks of
     the page's widgets: their types, children, visibility and names. Returns the bar's title label."""
     w, keep = page.w, {}
@@ -1019,7 +1019,7 @@ def classic_bar(fw, page):
     fw.mock('widget_get_visible', lambda x, *_: shown(x))
     fw.mock('widget_get_prop_str', lambda x, key, default, *_:
             c(w.names[x]) if C.string_at(key) == b'name' and x in w.names else default)
-    fw.fn('navigation__bar_state_sync', C.c_int, C.c_void_p)(bar)
+    fw.fn('status_bar__bar_state_sync', C.c_int, C.c_void_p)(bar)
     return title
 
 
@@ -1033,7 +1033,7 @@ def repaints(fw, page):
 
 
 def media_name(fw):
-    """Local Music's row for the card's Photos folder: the navigation.c MEDIA name the folder's matches, ignoring case,
+    """Local Music's row for the card's Photos folder: the library_pages.c MEDIA name the folder's matches, ignoring case,
     as media_kind finds it."""
     folder = ROOT.rsplit('/', 1)[1].lower()
     media = fw.var('MEDIA', C.c_char_p * (fw.sizes['MEDIA'] // C.sizeof(C.c_char_p)))

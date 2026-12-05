@@ -8,6 +8,8 @@ import urllib.parse
 
 import pytest
 
+from conftest import O
+
 LOG, INI, CA = '/mnt/mmc/.scrobbler.log', '/mnt/mmc/.scrobble.ini', '/etc/scrobble-ca.pem'
 HEADER = b'#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n'
 LB_URL, FM_URL = 'https://api.listenbrainz.org/1/submit-listens', 'https://ws.audioscrobbler.com/2.0/'
@@ -495,6 +497,7 @@ def test_link_signs_both_calls_and_only_the_exchange_sends_the_token(fw):
     assert not auth(b'key', b'sec', b'abc', reply, len(reply)) and json.loads(reply.value) == {'error': 14}
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getToken'},
                            {'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'}]
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 2
 
 
 def test_last_fm_alone_sends_no_json(fw):
@@ -606,6 +609,24 @@ def test_the_second_batch_refused_keeps_it_and_retires_the_first(fw):
     assert (result, sent) == (-1, 50)
     assert card.files[LOG] == HEADER + log[len(HEADER):].split(b'\n', 50)[50]
     assert card.files[LOG + '.sent'].count(b'\n') == 50
+
+
+@pytest.mark.parametrize('fail', ('eof', 'close'))
+def test_a_sent_list_that_fails_midway_keeps_the_whole_log(fw, fail):
+    """The log's second read stops short of what was uploaded, or .sent's last write fails: nothing is dropped."""
+    log = HEADER + line()
+    card = Card(fw, {LOG: log})
+
+    def fread(out, size, count, f, *_):
+        return 0 if card.open[f][1] < len(log) and len(fw.calls('fw_fopen')) > 2 else card.fread(out, size, count, f)
+
+    def fclose(f, *_):
+        path = card.open[f][0]
+        card.fclose(f)
+        return -1 if path.endswith('.sent') else 0
+    fw.mock(*(('fw_fread', fread) if fail == 'eof' else ('fw_fclose', fclose)))
+    assert fw.fn('scrobble__retire', C.c_int, C.c_uint)(len(log)) == 0
+    assert card.files[LOG] == log and LOG + '.tmp' not in card.files
 
 
 def at_most(size):
@@ -850,6 +871,20 @@ def test_the_poll_waits_for_the_reply_and_for_the_page_to_be_on_top(fw):
     assert link.poll() == 0 and link.writes == SAVED and link.linked()
 
 
+@pytest.mark.parametrize('lit', [1, 0])
+def test_centre_asks_only_while_lit_and_dark_goes_on_to_wake_the_screen(fw, lit):
+    """Centre's release on the page is Done or Retry with the screen on. Dark, it goes on (0) to stock's
+    on_wm_keyup_fun, which wakes the screen: the page stopped every one, so a Q2 that went dark on the code stayed
+    dark until a reset."""
+    fw.var('g_backlight_status', C.c_ubyte).value = lit
+    link = Link(fw, PAIR, running=0, finished=0, session=b'')
+    fw.mock('timer_add', lambda *_: 5)
+    event = (C.c_uint * 16)()
+    event[O['EVENT_KEY'] // 4] = 218  # KEY_CENTER
+    assert fw.fn('lastfm_link__link_key', C.c_int, C.c_void_p, C.c_void_p)(None, event) == (11 if lit else 0)
+    assert len(link.threads) == link.fm.running == lit  # Checking approval's request, lit only
+
+
 @pytest.mark.parametrize('running', [1, 0])
 def test_leaving_the_page_drops_its_reply_and_its_code(fw, running):
     """The page closed while its request was out: the reply is dropped once it comes, and nothing of the link is
@@ -933,3 +968,21 @@ def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'} if token else
                            {'api_key': 'key', 'method': 'auth.getToken'}]
     assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
+
+
+def test_an_upload_keeps_one_handle_and_never_sends_one_host_s_token_to_the_other(fw):
+    log = HEADER + b''.join(line(f'A{i}', time=str(1700000000 + i)) for i in range(120))
+    result, card, net = upload(fw, log)
+    assert result == (1, 1, 120) and len(net.to('listenbrainz')) == 3
+    assert all(headers for _, headers, *_ in net.to('listenbrainz'))
+    assert all(not headers for _, headers, *_ in net.to('audioscrobbler'))
+    assert len(fw.calls('fw_curl_easy_init')) == len(fw.calls('fw_curl_easy_cleanup')) == 1
+
+
+@pytest.mark.parametrize('pad', [0, 1, 4000, 4095, 4096, 9000])
+def test_the_sent_lines_cross_the_rewrite_s_pieces_whole(fw, pad):
+    """A comment and real lines across the 4 KB pieces: every line in .sent once, no part of the comment."""
+    lines = b''.join(line(f'A{i}', time=str(1700000000 + i)) for i in range(40))
+    result, card, net = upload(fw, HEADER + line('First') + b'#' + b'c' * pad + b'\n' + lines + b'torn', LB_ONLY)
+    assert result == (1, 1, 41)
+    assert card.files[LOG] == HEADER + b'torn' and card.files[LOG + '.sent'] == line('First') + lines

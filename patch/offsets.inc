@@ -110,7 +110,8 @@
  * top edge: the light tone, except Graphite's restrained #555555 over its flat bar. The red tone is what stock red #FF1448 becomes (switches, ticks, red text and
  * buttons): Graphite's is silver, so a lit switch reads against the grey off state; the others
  * reuse the light tone, 3:1 or more under white.
- * Crimson keeps every stock color. */
+ * Crimson keeps every stock color. Pink is pale (bright_tone): sel_text puts dark text on it, its light tone is deeper, for what is under white or on Light Mode's paper, and its fills are
+ * its top. Its red tone is off its top by a shade, or its blends would map twice. */
 #define ACCENTS { 0x424242, 0x424242, 0x6e6e6e, 0xd8d8d8, 0x555555 }, /* Graphite */ \
                 { 0xe8123f, 0xe8123f, 0xeb2f56, 0xff1448, 0xeb2f56 }, /* Crimson */ \
                 { 0x13838d, 0x13838d, 0x30929b, 0x30929b, 0x30929b }, /* Tidal */ \
@@ -119,7 +120,9 @@
                 { 0xc45400, 0xc45400, 0xcb681e, 0xcb681e, 0xcb681e }, /* Tangerine, the orange Q2 */ \
                 { 0x903868, 0x903868, 0x9d4f7a, 0x9d4f7a, 0x9d4f7a }, /* Plum, the purple Q2 */ \
                 { 0x424242, 0x424242, 0x6e6e6e, 0xd8d8d8, 0x555555 }, /* Ivory: Graphite, MINIMAL_FILL fills */ \
-                { 0x647f34, 0x647f34, 0x778e4c, 0x778e4c, 0x778e4c }  /* Green, the green Q2 (#119: the shell's sage, darkened for white text); after Ivory so saved values keep */
+                { 0x647f34, 0x647f34, 0x778e4c, 0x778e4c, 0x778e4c }, /* Green, the green Q2 (#119: the shell's sage, darkened for white text); after Ivory so saved values keep */ \
+                { 0x2a6ad8, 0x2a6ad8, 0x447cdd, 0x447cdd, 0x447cdd }, /* Classic-Blue: Cobalt, Classic's own band fills */ \
+                { 0xffbbdd, 0xffbbdd, 0xc96396, 0xffb6de, 0xffbbdd }  /* Pink, pale; a new accent goes last, so saved values keep */
 #define CRIMSON 1
 #define MINIMAL_ACCENT 7 /* Ivory: Minimal theme only */
 /* The confirm pop-up's stock red discs (confirm_ok, confirm_cancel and their pressed images) take
@@ -157,7 +160,7 @@
 #define NP_TIMES_PX 14 /* Now Playing's times, and the volume text in their place */
 #define VOL_PCT_PX 20 /* Classic's volume percentage, in the page dots' place */
 #define NP_ART_RADIUS 12 /* Now Playing's art corners (paint_cover), as stock's play_defaultcover scaled to the art */
-/* Classic's Now Playing, an iPod classic's (coverflow.c slant_render, np_bar.c paint_scrubber),
+/* Classic's Now Playing, an iPod classic's (coverflow_home.c slant_render, np_bar.c paint_scrubber),
  * fitted to Apple's own 320 x 240 capture: the art's far edge SLANT_FAR/256 of its near one (118 of
  * 135 px); its reflection from SLANT_REFLECT_A/256 fading out over SLANT_REFLECT_PCT of the
  * column's height; the progress bar NP_BAR_IPOD high, mirrored under it from
@@ -180,7 +183,7 @@
 #define NP_IPOD_TIME_GAP 8
 #define NP_SCRUB_MARK 8 /* the scrub's diamond: 17 rows, one in from the bar's top line, two from its foot */
 /* Classic's Spotify and Internet Radio Now Playing take the local page's np_ipod places, in the
- * window (navigation.c stream_ipod; tools/ipod.py playing_page checks them): the art NP_IPOD_ART
+ * window (now_playing.c stream_ipod; tools/ipod.py playing_page checks them): the art NP_IPOD_ART
  * square at SPOT_ART_X, NP_IPOD_ART_Y, its box its reflection's room taller; the title's row at
  * NP_IPOD_TEXT_X, NP_IPOD_TEXT_Y, the artist's, album's and "3 of 12"'s 34, 62 and 90 under it; the
  * heart at NP_IPOD_FAV_X, _Y; the bar from NP_IPOD_BAR_X to the mirrored edge (the "-9:59" boxes';
@@ -522,6 +525,7 @@ static inline int arc_out(int r, int y) {
 #define SMART_RELEASE_MS 30000
 #define SMART_CONNECT_MS 15000
 #define NET_TYPE 0xa500d4 /* no symbol: initNetworkModule's type, 2 Wi-Fi; networkStart and networkStop act only then */
+#define SCAN_LISTING 0xa50118 /* no symbol: toolsLoadAllFile's deque of stSongInfo, the library scan's listing */
 /* The Wi-Fi signal (ringnav_wifi_signal) is read from the driver again at most every
  * WIFI_SIGNAL_MS; its two pollers each ask about once a second. */
 #define WIFI_SIGNAL_MS 1000
@@ -598,9 +602,9 @@ static inline int arc_out(int r, int y) {
  * posts the release (input_dispatch_to_main_loop), whether or not the queue kept them. */
 #define LOOP_PRESSED 0x44
 /* A pointer press the window manager keeps this long with no pointer event is no finger
- * (navigation.c stale_heal): a release it never got would otherwise hold the wheel and Centre. */
+ * (input_gates.c stale_heal): a release it never got would otherwise hold the wheel and Centre. */
 #define STALE_TOUCH_MS 5000
-/* An empty Library list's page (navigation.c empty_toast) closes once the window manager marks it
+/* An empty Library list's page (library_pages.c empty_toast) closes once the window manager marks it
  * opened ("stage" WINDOW_STAGE_OPENED, after the open animation): polled every EMPTY_POLL_MS.
  * The close path reads the same property @0x69d218 (3 or 5, suspended). */
 #define WINDOW_STAGE_OPENED 3
@@ -612,7 +616,7 @@ static inline int arc_out(int r, int y) {
  * 1.7's dark loop lost a turn's first ticks, so a brush just past half a turn moved it. */
 #define WHEEL_DARK_GUARD 130
 #define WHEEL_DARK_IDLE_MS 1500
-/* A tick needs a ring frame with pressure this recent (tick_gate, navigation.c), and the same gap in
+/* A tick needs a ring frame with pressure this recent (tick_gate, input_gates.c), and the same gap in
  * frames ends Return's stop. Return's stop (ringnav_queue_event, playback.c): a second Return with
  * WHEEL_STOP_TICKS ticks since the first, the last within WHEEL_ESCAPE_TICK_MS, and the first within
  * WHEEL_ARM_MS. Calibration knobs. */
@@ -660,9 +664,11 @@ static inline int arc_out(int r, int y) {
 #define REC_TYPE 0x34           /* 8 song, 4 directory */
 #define REC_TRACK 0x3c          /* the tag's track and disc numbers, 0 when untagged */
 #define REC_DISC 0x40
+#define REC_CREATED 0x50 /* songtable's time_create (toolsGetFileCreateTime) */
 #define REC_CUE_START 0x48      /* a CUE track's start and end seconds, 0 otherwise */
 #define REC_CUE_END 0x4c
-#define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow.c), matched, never played */
+#define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow_albums.c), matched, never played */
+#define REC_TWIN REC_CUE_END /* -1 on a sorted Albums row whose name is another album's too (art_key); never played */
 /* A row's size, as platformTypeRegister registers stSongInfo (0x5c6be0). Its copy (0x5c65ac) gives
  * each of the 11 strings at 0x04-0x2c its own buffer, so a row owns them and nothing points into it. */
 #define REC_SIZE 0x58
@@ -696,8 +702,12 @@ static inline int arc_out(int r, int y) {
 #define MUSIC_WHERE "fileurl not like '/mnt/mmc/audiobooks/%' and fileurl not like '/mnt/mmc/podcasts/%' and fileurl not like '%.m4b' and " LIBRARY_SCOPE_TOKEN
 /* Tags may store a full date (20220510 or 2022-05-10); compare the year before aggregating. */
 #define SONG_YEAR "case when cast(year as text) glob '[1-9][0-9][0-9][0-9]*' then cast(substr(year,1,4) as integer) else 0 end"
-#define ALBUM_YEAR "max(" SONG_YEAR ")"
-/* One row per album, as album_cmp tells them apart (coverflow.c; library_lists.c's Era). */
+/* The album's full date as YYYYMMDD (tags.c ringnav_tag_year), a year alone as YYYY0000: albums of
+ * one year in date order before their names, a year-only album first. Its year is the same max(),
+ * so a query has no second one: SQLite takes an album's name from the last min() or max()'s row. */
+#define ALBUM_DATE "max(case when year between 10000000 and 99999999 then year else (" SONG_YEAR ")*10000 end)"
+#define ALBUM_YEAR "(" ALBUM_DATE "/10000)"
+/* One row per album, as album_cmp tells them apart (coverflow_albums.c; library_lists.c's Era). */
 /* An album group's art track: its lowest disc then track then path, as Coverflow lists it. A bare
  * fileurl would be whichever row SQLite saw last, so an album whose tracks carry different covers
  * showed a random one. Each number is clamped to 0-9999 so its prefix stays four digits (a date as
@@ -743,7 +753,7 @@ static inline int arc_out(int r, int y) {
 #define MCL_FD 0xa5008c         /* player socket, -1 none */
 #define INITCONFIG_MODE_RET 0x51e0d0 /* player_initconfig's mclSetPlayMode call (jalr 0x51e0c8) returns here */
 #define TIDAL_ALL_RET 0x487b7c /* the Tidal stream thread's id free and loop, past its ending for a song started (tidal.c tidal_start) */
-/* Where coverflow.c's PNG guards send a libpng error: one of stock's own endings in each routine. */
+/* Where coverflow_art.c's PNG guards send a libpng error: one of stock's own endings in each routine. */
 #define PNG_READ_FAIL 0x5c93f0 /* the embedded-PNG reader (0x5c91bc), out of memory: the read structs destroyed, the file closed, no picture */
 #define PNG_GRAY_FAIL 0x5cb96c /* toolsGrayPngConvRgbPng (0x5cb7b4), a cover that isn't gray: lw $gp, the read structs destroyed, the file closed, -1 */
 #define PNG_RGB_FAIL 0x5cbc00  /* and its last steps after writing one: lw $gp, the rows freed from $s0 on, the write structs destroyed, the file closed */
@@ -773,6 +783,13 @@ static inline int arc_out(int r, int y) {
  * code */
 #define SCAN_WHOLE 0xa3b0c0
 #define SCAN_DONE 0xa3b0c4
+/* The tools* functions' shared connection (tools_db_open), and the scan's: songs in the open
+ * transaction (tools_insert_song_to_db), songs so far (toolsGetMusicNum) and the stop byte
+ * (toolsGetUserStop: 1 Back, 2 /mnt/data full) */
+#define SHARED_DB 0xa50114
+#define SCAN_PENDING 0xa50520
+#define SCAN_SONGS 0xa50524
+#define SCAN_STOP 0xa50528
 /* Coverflow text: every label, captions included, sits CF_EDGE from the sides, where the lowest
  * track row's text clears the bottom corners. Album names and artists scroll
  * within that. Under the covers (CF_TEXT_Y), the album name is CF_NAME_PX white and the artist

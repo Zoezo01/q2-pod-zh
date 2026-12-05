@@ -219,7 +219,7 @@ def test_a_font_is_cleared_by_0_or_its_own_size_and_held_to_8_to_120(fw, cr_fiel
 
 # The gate
 def hooks_silent(fw):
-    """Every hook, with no rule for it: no stock call, no widget written, and coverflow.c's Home hooks shut."""
+    """Every hook, with no rule for it: no stock call, no widget written, and coverflow_home.c's Home hooks shut."""
     before, win = len(fw.calls()), C.create_string_buffer(0x400)
     for page in PAGES.values():
         fw.fn('card_rules_apply', None, C.c_void_p, C.c_int)(C.addressof(win), page[0])
@@ -579,7 +579,7 @@ def test_minimal_home_capitals_take_the_rows_font(fw, home, lines, px):
 def test_no_home_rule_lays_home_out_as_with_no_rule(fw, home, card, t, file):
     """Home's layout with no rule for it (rules for other pages, or a file of every kind under Classic and Classic
     Modern, which drop it) makes the stock calls it makes with no rule at all, which look up only the rows it lays out
-    itself: card_home shuts coverflow.c's hook."""
+    itself: card_home shuts coverflow_home.c's hook."""
     home(t=t)  # a file with no rule
 
     def layout():
@@ -616,7 +616,7 @@ class Art:
             self.h.card.files[PICTURE % (n, 'jpg')] = data
         self.clock = Clock(fw, 0)
         self.bitmaps = Bitmaps(fw, {'file://' + PICTURE % (n, 'jpg'): (64, 64, (C.c_uint * 4096)()) for n in pictures})
-        self.home = fw.var('coverflow__home', Home)
+        self.home = fw.var('coverflow_home__home', Home)
         fw.mock('fw_fopen', lambda path, *rest: self.note('open', path) or self.h.card.fopen(path, *rest))
         fw.mock('widget_load_image', lambda w, url, *rest: self.note('load', url) or self.bitmaps.load(w, url, *rest))
         fw.mock('image_manager_unload_bitmap_by_name', lambda m, name, *_: self.note('unload', name) or 0)
@@ -717,7 +717,7 @@ def test_no_homeart_paints_home_as_with_none(fw, home, card, t, file):
     Bitmaps(fw)
 
     def paint():
-        fw.var('coverflow__home', Home).key, fw.var('fw_log_n', C.c_int).value = 0, 0
+        fw.var('coverflow_home__home', Home).key, fw.var('fw_log_n', C.c_int).value = 0, 0
         fw.fn('coverflow_home_art', None, C.c_void_p)(h.win)
         return [(name, arguments(name, a)) for name, a in fw.calls() if name != 'timer_remove']  # the last timer's id
     alone = paint()

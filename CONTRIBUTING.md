@@ -15,7 +15,13 @@ Ideas go in a feature request issue or on Discord. Security problems go through 
 
 ## Adding an app
 
-Apps live in their own repos. To list one on the App Store page, open a pull request adding a line to [`sources.list`](sources.list): `owner/repo Name`. A game goes under `[Games]`, any other app above it. The repo needs a release with a zip; see [internals.md](docs/internals.md#q2-shelf).
+Apps live in their own repos, not in the firmware. The quickest start is to point Claude, or the assistant you use, at the app closest to yours and at [internals.md's Card apps](docs/internals.md#card-apps), and ask for a new app made the same way:
+
+- **Menus Q2 Pod draws** (lists, search, actions, settings rows, in the user's theme): [Mixtape](https://github.com/DiamondBond/q2-mixtape) in C; [Deck](https://github.com/DiamondBond/q2-deck) and [EQ Studio](https://github.com/DiamondBond/q2-eq-studio) in Go, which add a phone page through a QR code.
+- **Logging in to an online service:** [Plex](https://github.com/lampsonlnguyen/q2-plex), and [Vault](https://github.com/js-surya/q2-vault) to keep the login sealed on the card.
+- **The whole screen:** [Videos](https://github.com/DiamondBond/q2-videos) keeps Q2 Pod's menus and plays on the framebuffer; [Buddy](https://github.com/DiamondBond/q2-fidget) and [Groovebox](https://github.com/DiamondBond/q2-groovebox) draw everything themselves; [Emu Hub](https://github.com/lampsonlnguyen/q2-emuhub) runs emulators. The games in [`sources.list`](sources.list) work this way too.
+
+To list one on the App Store page, open a pull request adding a line to [`sources.list`](sources.list): `owner/repo Name`. A game goes under `[Games]`, any other app above it. The repo needs a release with a zip; see [internals.md](docs/internals.md#q2-shelf).
 
 ## Changing the firmware
 
@@ -31,7 +37,7 @@ Commit titles are `area: what changed`, such as `audio: a skip on Bluetooth no l
 
 ### Where new code goes
 
-`patch/navigation.c` is the UI's core: the hooks, input, the shared paint helpers and Now Playing. Its sections are listed at its top, each under a banner of asterisks. Don't add a feature to it. Give the feature its own file in `patch/`, list it in `NAVIGATION` in [`tools/build.py`](tools/build.py), and declare what other files use in `patch/navigation.h` under its file's name, as `smart_wifi.c` and `system.c` do. Change navigation.c only where the code you change lives there, and say why in the pull request if you add to it.
+`patch/navigation.c` is the UI's core: the hooks, input and the shared paint helpers. Its sections are listed at its top, each under a banner of asterisks. Don't add a feature to it. Give the feature its own file in `patch/`, list it in `NAVIGATION` in [`tools/build.py`](tools/build.py), and declare what other files use in `patch/navigation.h` under its file's name, as `smart_wifi.c` and `system.c` do. Change navigation.c only where the code you change lives there, and say why in the pull request if you add to it.
 
 Per-script display code (which face draws which characters, a script's line-break or capital rule) goes in `patch/script.c` (a per-character rule as `static inline` under its heading in `patch/peq.h`), and the fonts' ranges and letters in its half of `tools/build.py`: see Scripts under [Themes](docs/internals.md#themes).
 

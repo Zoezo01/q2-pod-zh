@@ -1,5 +1,5 @@
 """lock_glance.c (docs/internals.md#lock-screen): the Lock Screen's At a Glance layout on stock's lock window, in
-the theme's own look: what it shows and when, Background's ground behind the song, slide to unlock, Classic Slider and Wheel Unlocks,
+the theme's own look: what it shows and when, Background's ground behind the song, slide to unlock, its Slider row and Wheel Unlocks,
 the knob under a finger and the unlock through stock's handler, and the clock's hold that flips the view."""
 import ctypes as C
 
@@ -435,7 +435,19 @@ def test_a_picture_has_a_flat_band_behind_the_clock(fw, mcl, now, light):
     assert len(seen) == 1 and boxes == [((0, 0, 375, 88), rgba(paper, 200 if light == '1' else 88), 0)]
 
 
-# Slide to unlock: flat in every theme; Classic Slider's grey one and its shine on the words alone.
+@pytest.mark.parametrize('theme', THEMES)
+@pytest.mark.parametrize('info, battery, band', [(1, '1', 88), (0, '1', 32), (0, '0', 0)])
+def test_show_time_off_keeps_the_band_only_as_tall_as_the_battery_line(fw, mcl, now, theme, info, battery, band):
+    """Show Time on: the band as before. Off: only the battery percent's line, with as much room under it as above
+    it (6 px each), or no band when the percent isn't shown."""
+    Bitmaps(fw)
+    g = Glance(fw, mcl, picture=WALLS[AURORA], theme=theme, info=info, BATTERY=battery, LIGHT='0')
+    paper = fw.fn('flat_page', C.c_uint)()
+    seen, boxes = ground(fw, g)
+    assert len(seen) == 1 and boxes == ([((0, 0, 375, band), rgba(paper, 88), 0)] if band else [])
+
+
+# Slide to unlock: flat in every theme; Slider: Classic's grey one and its shine on the words alone; Slider: Off's none.
 
 WORDS_X = 72 + (303 - 72 - 4 - 150) // 2  # right of the knob's rest, the words 150 px wide (canvas_measure_text)
 
@@ -455,7 +467,7 @@ def test_the_slider_is_flat_in_the_theme_s_ink_and_on_colour(fw, mcl, now, theme
 
 
 @pytest.mark.parametrize('theme', THEMES)
-@pytest.mark.parametrize('saved', [None, '0', '1'])
+@pytest.mark.parametrize('saved', [None, '0', '1', '2'])
 def test_classic_slider_is_off_until_set_and_alike_in_every_theme(fw, mcl, now, theme, saved):
     g = Glance(fw, mcl, theme=theme, queue=1, **({} if saved is None else {'LOCKSLIDER': saved}))
     assert len(g.timers.of(fw, 'shine')) == (saved == '1')
@@ -752,16 +764,58 @@ def test_dark_or_under_a_prompt_the_wheel_is_the_volume(fw, mcl, now, lit, front
     assert wheel(fw) == 0 and knob(fw, g) == KNOB_X
 
 
+@pytest.mark.parametrize('key', [KEY_NEXT, KEY_PREV])
 @pytest.mark.parametrize('saved, taken', [(None, 0), ('0', 0), ('1', 1)])
-def test_wheel_unlocks_is_off_until_set(fw, mcl, now, saved, taken):
-    """Off (the default): lockscreen_input leaves the tick to stock, the volume as ever."""
+def test_wheel_unlocks_is_off_until_set(fw, mcl, now, key, saved, taken):
+    """Off (the default, or saved as 0): lockscreen_input leaves a tick either way to stock, the volume as ever. On,
+    it takes both."""
     Glance(fw, mcl, queue=1, **({} if saved is None else {'LOCKWHEEL': saved}))
     fronted(fw)
     fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
     e = C.create_string_buffer(0x40)
     C.c_int.from_address(C.addressof(e) + O['EVENT_TYPE']).value = KEY_DOWN
-    C.c_int.from_address(C.addressof(e) + O['EVENT_KEY']).value = KEY_NEXT
+    C.c_int.from_address(C.addressof(e) + O['EVENT_KEY']).value = key
     assert fw.fn('lockscreen_input', C.c_int, C.c_void_p, C.c_void_p)(0x4400, C.addressof(e)) == taken
+
+
+# Slider: Off (LOCKSLIDER 2): no slider while Return or the wheel unlocks, and the song's card grows into its room.
+
+BARE = {'view_playinfo': (0, 104, 375, 186), 'img_playcover': (36, 8, 160, 160), 'scrlabel_title': (210, 12, 129, 26),
+        'scrlabel_artist': (210, 38, 129, 22), 'album': (210, 60, 129, 22), 'place': (210, 140, 90, 22),
+        'count': (249, 140, 90, 22)}
+
+
+@pytest.mark.parametrize('unlocks', [{}, {'LOCKWHEEL': '1'}, {'LOCKRETURN': '0', 'LOCKWHEEL': '1'}])
+def test_slider_off_hides_it_and_the_song_takes_its_room(fw, mcl, now, unlocks):
+    g = Glance(fw, mcl, queue=1, LOCKSLIDER='2', **unlocks)
+    boxes = g.boxes()
+    assert {k: boxes[k] for k in BARE} == BARE and g.shown[g['slider']] == 0
+
+
+def test_slider_off_takes_no_finger_on_the_knob(fw, mcl, now):
+    g = Glance(fw, mcl, queue=1, LOCKSLIDER='2')
+    fronted(fw)
+    assert touch(fw, DOWN, KNOB_X + 10, 250) == 1  # still taken: stock never sees it
+    touch(fw, MOVE, KNOB_X + 10 + TRAVEL, 250)
+    assert touch(fw, UP, KNOB_X + 10 + TRAVEL, 250) == 1 and knob(fw, g) == KNOB_X
+    assert g.timers.of(fw, 'unlock') == [] and fw.calls('saver_unlock') == []
+
+
+def test_slider_off_still_unlocks_at_the_third_tick(fw, mcl, now):
+    g = Glance(fw, mcl, queue=1, LOCKSLIDER='2', LOCKWHEEL='1')
+    fronted(fw)
+    wheel(fw), wheel(fw), wheel(fw)
+    assert run(fw, g, 'unlock') == RET_OK and [args[:2] for _, args in fw.calls('saver_unlock')] == [(0x7700, 0)]
+
+
+def test_slider_off_with_neither_return_nor_the_wheel_unlocking_keeps_the_flat_one(fw, mcl, now):
+    g = Glance(fw, mcl, queue=1, LOCKSLIDER='2', LOCKRETURN='0')
+    boxes = g.boxes()
+    assert g['slider'] not in g.shown and {k: boxes[k] for k in WANT} == WANT
+    fronted(fw)
+    touch(fw, DOWN, KNOB_X + 10, 250)
+    touch(fw, MOVE, KNOB_X + 110, 250)
+    assert knob(fw, g) == KNOB_X + 100
 
 
 def test_a_language_that_translates_md_as_dm_puts_the_day_first(fw, mcl, now, lang):

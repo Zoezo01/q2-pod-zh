@@ -20,9 +20,9 @@ SHELF_60 = {'cf.x1': 112, 'cf.xs': 48, 'cf.z1': 90, 'cf.zs': 20, 'cf.eye': 300, 
 SHELF_180 = {'cf.eye': 94, 'cf.tilt': 89, 'cf.x1': 116, 'cf.xs': 34, 'cf.z1': 77, 'cf.zs': 1, 'cf.horizon': 63, 'cf.swing': 1,
              'cf.lift': 20, 'cf.eye_turn': 150, 'cf.art_persp': 13, 'cf.arch_span': 0, 'cf.land_ms': 0}
 
-# coverflow.c, coverflow_thumb.c, coverflow_letters.c, coverflow_loader.c, coverflow_land.c and playlist_art.c as one unit, so the shim's
+# coverflow.c, the files split from it, coverflow_thumb.c, coverflow_letters.c, coverflow_loader.c, coverflow_land.c and playlist_art.c as one unit, so the shim's
 # stubs are defined once
-CF_SOURCES = '#include "coverflow.c"\n#include "coverflow_thumb.c"\n#include "coverflow_letters.c"\n#include "coverflow_loader.c"\n#include "coverflow_land.c"\n#include "playlist_art.c"\n#include "coverflow_position.c"\n'
+CF_SOURCES = '#include "coverflow.c"\n#include "coverflow_home.c"\n#include "coverflow_art.c"\n#include "coverflow_albums.c"\n#include "coverflow_render.c"\n#include "coverflow_thumb.c"\n#include "coverflow_letters.c"\n#include "coverflow_loader.c"\n#include "coverflow_land.c"\n#include "playlist_art.c"\n#include "coverflow_position.c"\n'
 SHIM_H = r"""
 /* The shim's stock objects are records of its own behind void *: patch/stock_types.h's names are void here,
  * so every stub keeps the signature it was written with. tools/tidy.sh and the Q2's build hold the types. */
@@ -304,7 +304,7 @@ int widget_to_local(void *x, void *p) { int *r = (int *)W(x)->raw, *q = p; q[0] 
 static int glides, glide_goal, glide_ms, glide_easing;
 void motion_open(void *p, const char *n) {}
 int carousel_glide(void *x, int goal, unsigned ms, int easing) {
-    if (!ms) { /* the immediate move, as navigation.c's: the index moves, the offset is 0 */
+    if (!ms) { /* the immediate move, as carousel.c's: the index moves, the offset is 0 */
         int n = W(x)->nkids, stride = slide_menu_item_width(x) + *(int *)(W(x)->raw + SLIDE_SPACER);
         int id = (*(int *)(W(x)->raw + SLIDE_INDEX) - goal / stride) % n;
         *(void **)(W(x)->raw + SLIDE_ANIMATOR) = 0;
@@ -406,7 +406,7 @@ unsigned unflip(unsigned v) { return v; }
 unsigned mix(unsigned a, unsigned b, int j, int n) { return a; }
 void bar_title_sync(void *win) {}
 void bar_title_name(void *win) {}
-/* navigation.c's: Now Playing's art this song's (np_art_ready), its layout (np_layout), a row lit */
+/* now_playing.c's: Now Playing's art this song's (np_art_ready), its layout (np_layout), a row lit */
 static int np_ready, np_centred, lit_row = -1;
 static void *lit_list;
 int np_art_ready(void) { return np_ready; }
@@ -640,7 +640,7 @@ int stock_home_trampoline(void *win, void *ctx) { return 0; }
 /* The songtable writers' stock bodies; during_write runs inside one, as an open mid-scan would. */
 static void (*during_write)(void);
 static int stock_write(void) { if (during_write) during_write(); return 0; }
-int stock_scan_all_trampoline(void *a, void *b) { return stock_write(); }
+int library_update(void *a, void *b) { return stock_write(); } /* library_scan.c: test/fw/test_library_scan.py */
 int stock_scan_folder_trampoline(void *a, void *b) { return stock_write(); }
 int stock_delete_song_trampoline(void *a, void *b) { return stock_write(); }
 void library_scope_scan(void) {} /* the marker walk: test/library_scope.py */
@@ -749,7 +749,12 @@ static int spoken_path(const char *path) {
            !strncasecmp(path, "/mnt/mmc/podcasts/", 18) ||
            (strlen(path) >= 4 && !strcasecmp(path + strlen(path) - 4, ".m4b"));
 }
-/* navigation.c's: a playlist's displayed copy, its spoken songs left out */
+int disc_head(void *list, unsigned i) { return 0; } /* discs.c: test/fw/test_discs.py */
+void disc_caption(widget_t *item, void *r, int right, int centred) { }
+void albumskip_browsed(int cls, void *list, void *r) { } /* albumskip.c: test/fw/test_albumskip.py */
+int tag_split_artists(void) { return 0; } /* tag_split.c, off: test/fw/test_tag_split.py */
+int tag_split_has(const char *tag, const char *name, int artists) { return 0; }
+/* library_pages.c's: a playlist's displayed copy, its spoken songs left out */
 int music_records(void *list, int discovery) {
     deque *d = list;
     unsigned k = 0;
@@ -759,7 +764,7 @@ int music_records(void *list, int discovery) {
     }
     return (int)(d->n = k);
 }
-int spoken(const char *path) { return path && spoken_path(path); } /* navigation.c's */
+int spoken(const char *path) { return path && spoken_path(path); } /* library_pages.c's */
 static int unknown_queries;
 int getMusicByAlbum(const char *a) {
     deque *d = shim_dir;
@@ -780,13 +785,13 @@ int getMusicByAlbum(const char *a) {
 static const char *ranked[16], *rank_sql;
 static char rank_rows[16][0x60];
 static int rank_year[16]; /* the Year query's year column, each ranked row's (split_row's REC_YEAR) */
-/* navigation.c's Year order: newest first (0) or oldest. */
+/* settings.c's Year order: newest first (0) or oldest. */
 static int year_old;
-/* navigation.c's Fast Navigation: letters, years and half copies; main turns it on for their tests */
+/* settings.c's Fast Navigation: letters, years and half copies; main turns it on for their tests */
 static int big_library;
 static int artist_view;
 static int cf_position; /* Cover Flow's Position Bar */
-/* navigation.c's settings: those above, the rest (Artist Album Order, Hide ... on Home) off */
+/* settings.c's: those above, the rest (Artist Album Order, Hide ... on Home) off */
 int pod_value(int i) {
     return i == POD_YEAR_OLD ? year_old : i == POD_BIG_LIB ? big_library : i == POD_ARTIST_CF ? artist_view
            : i == POD_CF_POSITION ? cf_position : 0;
@@ -829,7 +834,7 @@ int toolsQueryDbTable(const char *db, const char *sql, void *row, int sort) {
     rank_sql = sql;
     /* each row's columns as text, as SQLite hands them: id, album, songer, the art track,
        albumsonger, and YEAR_SQL's year */
-    int cols = strstr(sql, "else 0 end) from") ? 6 : 5;
+    int cols = strstr(sql, ALBUM_YEAR " from") ? 6 : 5;
     rank_n = 0;
     for (int i = 0; ranked[i]; ++i) {
         char id[12], year[12];
@@ -2321,12 +2326,12 @@ static void sorting(void) {
     assert(coverflow_jump(slide(), 2, -1, &letter) == 1 && letter == (CF_YEAR | 1994));
     assert(coverflow_jump(slide(), 2, 1, &letter) == albums - 2 && !letter);
     rank_year[0] = rank_year[1] = rank_year[2] = 0;
-    assert(strstr(rank_sql, "else 0 end) desc"));
+    assert(strstr(rank_sql, ALBUM_DATE " desc"));
     /* Year order: Oldest first: the next open ranks again, ascending (the query's order still). */
     close_page();
     year_old = 1, q = queries;
     open_page();
-    assert(queries == q + 1 && strstr(rank_sql, "else 0 end),album") && !strstr(rank_sql, "desc"));
+    assert(queries == q + 1 && strstr(rank_sql, ALBUM_DATE ",album") && !strstr(rank_sql, "desc"));
     order_is((const char *const[]){ "New", "A", "Cover", 0 });
     q = queries;
     close_page();
@@ -8795,9 +8800,9 @@ def main():
     cf_style.append('-DCF_SHIPPED0={ ' + ', '.join(f'.{f[3:]} = {v}' for f, v in builtins()[0].items() if f.startswith('cf.')) + ' }')
     cf_style.append('-DCF_SHIPPED2={ ' + ', '.join(f'.{f[3:]} = {v}' for f, v in builtins()[2].items() if f.startswith('cf.')) + ' }')
     cf_style.append('-DPINNED_FRAMES=0x055534d4u')
-    # The built-in numbers the checks use, as coverflow.h and coverflow.c have them
+    # The built-in numbers the checks use, as these files have them
     cf_style += [f'-D{k}={v}' for k, v in re.findall(r'^#define (CF_FOLD_MS|CF_ENTER_SPEED|FOLD_FROM|FOLD_TO|ENTER_RUN|LD_SLOTS|FX_ENTER_MS|FX_LETTERS_MS|FX_SLACK_MS|FX_LATE_MS|HALF_GAP_MS) (\d+)',
-                                                 ''.join((ROOT/'patch'/f).read_text() for f in ('coverflow.h', 'coverflow.c', 'coverflow_letters.c', 'coverflow_loader.c')), re.M)]
+                                                 ''.join((ROOT/'patch'/f).read_text() for f in ('coverflow.h', 'coverflow_render.c', 'coverflow_letters.c', 'coverflow_loader.c')), re.M)]
     def accepts(t):
         try:
             validate(t, 't.xml')
@@ -8806,7 +8811,7 @@ def main():
         return True
     # edge_drawn's held row at the smallest row_out tools/theme.py takes, each built-in theme's
     cf_style.append('-DCF_ROW_OUT_MIN={ ' + ', '.join(str(next(r for r in range(101) if accepts({**t, 'cf.row_out': r}))) for t in builtins()[:3]) + ' }')  # Classic Modern's shelf is Classic's
-    source = ((ROOT/'patch/offsets.inc').read_text() + (ROOT/'patch/coverflow.c').read_text()).replace('\\\n', '')
+    source = ((ROOT/'patch/offsets.inc').read_text() + (ROOT/'patch/coverflow_albums.c').read_text()).replace('\\\n', '')
     def macro(name):
         line = re.search(r'^#define ' + name + r' (.*)$', source, re.M)[1]
         return ''.join(ast.literal_eval(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', line))

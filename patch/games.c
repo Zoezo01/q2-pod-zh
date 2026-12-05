@@ -67,13 +67,15 @@ void popup_env(char *out, unsigned size) {
                                    ink,
                                    ink,
                                    pop_band(S, POP_ROW / 2),
-                                   S->sel_text ? S->sel_text : 0xffffff }
+                                   sel_text(S) ? sel_text(S) : 0xffffff }
             : (const unsigned[6]){ drawn(band ? 0x1c1c1c : 0),
                                    drawn(band ? 0x3a3a3a : 0x4a4a4a),
                                    drawn(0xffffff),
                                    drawn(band ? 0xaaaaaa : SUDO_MUTED),
                                    drawn(band ? accent_tone(0) : 0xffffff),
-                                   drawn(band ? unflip(0xff) * 0x010101u : 0xffffff) };
+                                   band && sel_text(S)
+                                       ? sel_text(S)
+                                       : drawn(band ? unflip(0xff) * 0x010101u : 0xffffff) };
     int n = tk_snprintf(out, size, "%s %06x %06x %06x %06x %06x %06x",
                         own    ? "classic"
                         : band ? "modern"

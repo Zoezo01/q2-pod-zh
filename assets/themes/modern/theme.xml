@@ -1,8 +1,8 @@
 <!-- Theme: Modern (IPOD/THEME 2, docs/ipod.md#display-settings): the accent's bar over Minimal's layout. Its numbers (Home rows, the settings top, the progress bar, the scheme
      colours) come from patch/offsets.inc via tools/theme.py ROLE_MACROS. -->
-<theme format="1" id="modern" name="现代" index="2" extends="minimal">
-  <colorSchemes accents="graphite crimson tidal champagne cobalt tangerine plum green"/>
-  <option key="STATUSBAR" label="状态栏外观" default="跟随主题" preset="跟随主题"><value label="跟随主题"/><value label="简约"/><value label="现代"/><value label="经典"/></option>
+<theme format="1" id="modern" name="Modern" index="2" extends="minimal">
+  <colorSchemes accents="graphite crimson tidal champagne cobalt tangerine plum green pink"/>
+  <option key="STATUSBAR" label="Status Bar" default="Theme" preset="Theme"><value label="Theme"/><value label="Minimal"/><value label="Modern"/><value label="Classic"/></option>
   <option setting="time_title" preset="off"/>
   <option key="SHOWQ2POD" label="显示 Q2 Pod" default="开"><value label="关"/><value label="开"/></option>
   <option setting="light" preset="on" keep="auto"/>

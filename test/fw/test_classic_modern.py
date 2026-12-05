@@ -53,13 +53,13 @@ def test_classic_modern_keeps_classic_s_other_pages_and_dialogs(fw, number, own)
 
 @LIGHTS
 def test_cover_flow_s_flip_panel_is_the_hold_menu_s_card(fw, light):
-    """coverflow.c panel_paint with flip_open's card (six 32 px rows): the panel on the shelf's ground, the card a
+    """coverflow_render.c panel_paint with flip_open's card (six 32 px rows): the panel on the shelf's ground, the card a
     pixel in, its paper, the line under the 57 px header and the ring, as the hold menu's."""
     theme(fw, CLASSIC_MODERN, LIGHT=light)
     card = fw.var('fl', loop.Flip).card = 56 + 6 * 32 + 10
     canvas = painters.Canvas(fw)
     for over in (0, 1):
-        fw.fn('coverflow__panel_paint', None, C.c_void_p, C.c_int)(canvas.addr, over)
+        fw.fn('coverflow_render__panel_paint', None, C.c_void_p, C.c_int)(canvas.addr, over)
     paper, line = fw.fn('flat_page', C.c_uint)(), 0xd1d1d6 if light == '1' else 0x38383a
     assert canvas.rects[0] == ((0, 0, 294, 285), paper | 0xff000000)  # the ground
     assert canvas.row(30, 1, 293) == [rgba(paper)] * 292 and canvas.row(56, 0, 294) == [rgba(line)] * 294

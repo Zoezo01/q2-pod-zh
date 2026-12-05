@@ -391,6 +391,9 @@ class Files:
 
     def fopen(self, path, mode, *_):
         path, mode = C.string_at(path).decode(), C.string_at(mode).decode()
+        if mode[:1] not in ('r', 'w', 'a'):  # glibc refuses a mode that names no access: EINVAL
+            self.errno()[0] = 22
+            return 0
         if 'r' in mode and (self.fail_open or path not in self.files):
             self.errno()[0] = self.fail_open or 2
             return 0
@@ -532,10 +535,17 @@ class Game(C.Structure):
 
 
 # Fixtures and fakes the navigation, playback and player tests share.
+OWN_STATE = {'setting_edit': 'ed', 'library_pages': 'lp', 'settings': 'sg', 'now_playing': 'ng', 'carousel': 'ca'}  # a file's own struct
+
+
 @pytest.fixture(scope='module')
 def scratch(library):
-    """scratch_t's field offsets as this build lays it out: its pointers move them."""
-    return host.offsets(library.parent/'navigation.o', 'scratch_t')
+    """scratch_t's field offsets as this build lays it out: its pointers move them. The fields the files of OWN_STATE
+    keep in a struct of their own are here too, from st's address."""
+    at = {r[-1]: int(r[0], 16) for r in host.nm(library) if len(r) == 3}
+    own = {field: at[f'{unit}__{var}'] - at['st'] + off for unit, var in OWN_STATE.items()
+           for field, off in host.offsets(library.parent/f'{unit}.o', var).items()}
+    return {**host.offsets(library.parent/'navigation.o', 'scratch_t'), **own}
 
 
 @pytest.fixture

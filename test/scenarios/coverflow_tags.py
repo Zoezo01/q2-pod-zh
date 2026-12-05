@@ -1,7 +1,7 @@
 """Cover Flow's sort, queue menu and caption; tag, genre and CUE text; the scan's hidden folders; lyric follow."""
 from q2emu import *
 
-# Display settings' Cover Flow → Sort (navigation.c's pod rows): each press saves the next of Album, Artist,
+# Display settings' Cover Flow → Sort (settings.c's pod rows): each press saves the next of Album, Artist,
 # Year, Recently Added, Most Played and Random, round again, which Coverflow takes at its next open; the
 # next album hold follows the reordered deque.
 m=AlbumRateMachine(); m.word(m.albums[2]+O['REC_ARTIST'],m.string('Aardvark'))
@@ -13,6 +13,17 @@ assert [v for k,v in m.files.items() if k.endswith('ringnav-coversort')]==[struc
 m.open(); m.slide=m.find('slide_menu'); m.word(m.slide+O['SLIDE_INDEX'],0); m.press(101); assert m.hold()==11
 assert m.nodes[m.title]['text']=='Album 2'; m.release(); m.pick(1); m.advance(0)
 assert m.query[:2]==('getMusicByAlbum','Album 2'); passed()
+
+# The same orders on a cover's hold menu: picked there, the covers again in it at once, the cover held still at the centre.
+m=AlbumRateMachine(); m.word(m.albums[2]+O['REC_ARTIST'],m.string('Aardvark'))
+for i,r in enumerate(m.albums): m.word(r+O['REC_ID'],i+1)
+m.open(); m.slide=m.find('slide_menu'); m.word(m.slide+O['SLIDE_INDEX'],2); m.press(101); assert m.hold()==11 and m.release()==0
+assert m.nodes[m.title]['text']=='Album 2' and m.labels()[-1]=='Sort: Album'
+m.pick(len(m.labels())-1); m.advance(0); assert m.labels()==['Album','Artist','Year','Recently Added','Most Played','Random']
+m.pick(1); m.advance(0); m.advance(0)
+assert m.top==m.page and [v for k,v in m.files.items() if k.endswith('ringnav-coversort')]==[struct.pack('<i',1)]
+m.slide=m.find('slide_menu'); assert m.get(m.slide+O['SLIDE_INDEX'])==0  # Aardvark's, now first
+m.press(101); assert m.hold()==11 and m.release()==0 and m.nodes[m.title]['text']=='Album 2' and m.labels()[-1]=='Sort: Artist'; passed()
 
 # Coverflow's own song deque feeds the shared queue menu, independently of stock browsing state.
 for action,want in ((0,['A','T2','B','C']),(1,['A','B','C','T2'])):

@@ -19,6 +19,7 @@ demo	0x48c31c	0x4	tidalPlaylistDetailThd	`sb $3, 0x0($2), forming tidal_albuminf
 demo	0x48c4ac	0x4	tidalAlbumDetailThd	`sb $3, 0x0($2), forming tidal_albuminfo_thread_run`, after "/tmp/tidal_%u"; tools/build.py TIDAL_PAGE_DONE
 demo	0x493708	0x4	get_onlineid3info	the only call to player_set_coverinfo; tools/build.py COVERINFO_CALL
 demo	0x49798c	0x4	baidu_netdiskfolder_page_init	the load of $25 for the only call to widget_move_resize, after "tableview_folder"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
+demo	0x499574	0x4	checkfw_update_from_mmc	`addiu $4, $4, 0x70f4, forming "mnt/mmc"`, the delay slot of the only call to update_firmware, after "/mnt/mmc/update.tar"; tools/build.py CARD_MOUNT_FMT, CARD_MOUNT_REF
 demo	0x499bdc	0x4	confirminfo_dialog_on_keyup	the load of $25 for the only call to dialog_quit; patch/navigation.c compact_now_playing
 demo	0x49cdd8	0x4	search_row_image_create	`addiu $2, $zero, 0x46`; patch/ipod.json immediates search_body (Search's rows: the button and its full-height children)
 demo	0x49cde0	0x4	search_row_image_create	`addiu $7, $zero, 0x32`; patch/ipod.json immediates search_art (Search's rows: the artwork's width; 0 makes two lines of text, as Songs')
@@ -54,8 +55,10 @@ demo	0x4a3930	0x4	localmusic_album_cover_pause	`sw $3, 0x0($2), forming albumcov
 demo	0x4a4514	0x4	localmusic_album_table_reload	the load of $25 for the only call to widget_move_resize, after "table_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4a45c8	0x4	localmusic_album_table_reload	`addiu $2, $zero, 0x4e`, before the only call to widget_set_prop_int, after "yoffset"; patch/ipod.json immediates art_pitch (row creation, reset or artwork offset divisor)
 demo	0x4a45cc	0x4	localmusic_album_table_reload	`addiu $6, $zero, 0x4e`, before the only call to widget_set_prop_int, after "yoffset"; patch/ipod.json immediates art_pitch (row creation, reset or artwork offset divisor)
-demo	0x4a52bc	0x4	localmusic_album_set_row_cover	1st of 3 calls to snprintf; patch/navigation.c ringnav_art_name, tools/build.py ALBUM_ART
+demo	0x4a52bc	0x4	localmusic_album_set_row_cover	1st of 3 calls to snprintf; patch/library_pages.c ringnav_art_name, tools/build.py ALBUM_ART
 demo	0x4a52c0	0x4	localmusic_album_set_row_cover	`addiu $6, $6, -0x51ac`, the delay slot of 1st of 3 calls to snprintf; tools/build.py ALBUM_ART_ROW
+demo	0x4a56a8	0x4	localmusic_album_on_load_data	`sltu $2, $2, $16`; tools/build.py ALBUM_ROW_BOUND
+demo	0x4a56ac	0x4	localmusic_album_on_load_data	`beqz $2, +10 words` (1st of 7 such); tools/build.py ALBUM_ROW_BOUND
 demo	0x4a5c00	0x4	localmusic_album_page_on_return	1st of 2 calls to albumcoverinfo_init; tools/build.py ALBUM_ART
 demo	0x4a5c68	0x4	localmusic_album_page_on_return	2nd of 2 calls to albumcoverinfo_init; tools/build.py ALBUM_ART
 demo	0x4a5d7c	0x4	localmusic_album_page_hook_scroll_events	`addiu $5, $zero, 0x14f`, before 2nd of 2 calls to widget_on, after "table_client"; patch/offsets.inc EVT_SCROLL_END
@@ -83,8 +86,9 @@ demo	0x4a82c4	0x4	localmusic_albuminfo_song_row_create	`addiu $6, $zero, 0x28`, 
 demo	0x4a850c	0x4	localmusic_albuminfo_view_build	the load of $25 for 1st of 2 calls to widget_move_resize, after "list_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4a85a4	0x4	localmusic_albuminfo_view_build	the load of $25 for 2nd of 2 calls to widget_move_resize, after "view_navbar_allplay"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4a8d2c	0x4	localmusic_albuminfo_view_build	`addiu $2, $zero, 0x4e`, before the only call to gif_image_pause, after "gif_returnplay"; patch/ipod.json immediates pitch (row creation, reset or artwork offset divisor)
+demo	0x4a8d6c	0x4	localmusic_albuminfo_view_build	the only call to localmusic_albuminfo_song_row_create, after "gif_returnplay"; tools/build.py DISC_ROWS
 demo	0x4a8ee4	0x4	localmusic_albuminfo_page_on_foreground	`beqz $2, +13 words` (1st of 2 such), after "scroll_view"; tools/build.py FOCUS_RESTORE
-demo	0x4a910c	0x4	localmusic_albuminfo_load_cover	1st of 3 calls to snprintf, after "img_albuminfo"; patch/navigation.c ringnav_art_header, tools/build.py ALBUM_ART
+demo	0x4a910c	0x4	localmusic_albuminfo_load_cover	1st of 3 calls to snprintf, after "img_albuminfo"; patch/library_pages.c ringnav_art_header, tools/build.py ALBUM_ART
 demo	0x4a97c0	0x4	localmusic_albuminfo_play_all	`addiu $3, $zero, 0x1`, before the only call to deque_destroy, after "stSongInfo"; patch/playback.c ALBUM_PLAY_RET
 demo	0x4a9b10	0x4	localmusic_albuminfo_page_init	`sw $18, -0x4f10($2)`, before the only call to deque_at; patch/offsets.inc ALBUMINFO_ROW
 demo	0x4a9c20	0x4	localmusic_albuminfo_cover_pause	`sw $3, 0x0($2), forming albumcover_taskstate`; tools/build.py COVER_PAUSE
@@ -104,7 +108,7 @@ demo	0x4ac7e0	0x4	localmusic_songs_row_pool_create	`addiu $2, $zero, 0x78`, befo
 demo	0x4ac82c	0x4	localmusic_songs_row_pool_create	`addiu $6, $zero, 0xe`, before 1st of 2 calls to hscroll_label_create, after "view_info"; patch/ipod.json immediates song_title24_y (Songs: 24px title position in the body, font unchanged)
 demo	0x4ac87c	0x4	localmusic_songs_row_pool_create	`addiu $6, $zero, 0x28`, before 2nd of 2 calls to view_create, after "scrlabel_name"; patch/ipod.json immediates song_meta_y (Songs: 16px metadata position in the body, font unchanged)
 demo	0x4ace50	0x4	localmusic_artistinfo_cover_pause	`sw $3, 0x0($2), forming albumcover_taskstate`; tools/build.py COVER_PAUSE
-demo	0x4adb4c	0x4	localmusic_artistinfo_albums_on_scroll_end	1st of 3 calls to snprintf, after "imgalbum"; patch/navigation.c ringnav_artist_art_name, tools/build.py ALBUM_ART
+demo	0x4adb4c	0x4	localmusic_artistinfo_albums_on_scroll_end	1st of 3 calls to snprintf, after "imgalbum"; patch/library_pages.c ringnav_artist_art_name, tools/build.py ALBUM_ART
 demo	0x4adb50	0x4	localmusic_artistinfo_albums_on_scroll_end	`addiu $6, $6, -0x51ac`, the delay slot of 1st of 3 calls to snprintf, after "imgalbum"; tools/build.py ALBUM_ART_ROW
 demo	0x4aeb70	0x4	localmusic_artistinfo_albums_tab_on_click	the only call to albumcoverinfo_init; tools/build.py ALBUM_ART
 demo	0x4af83c	0x4	localmusic_artistinfo_track_on_click	the load of $25 for the only call to navigator_back, after "playing_page"; tools/ipod.py patch_code
@@ -139,6 +143,7 @@ demo	0x4b48a8	0x4	localmusic_playlist_row_on_click	`bne $21, $2, +56 words`, bef
 demo	0x4b4950	0x4	localmusic_playlist_row_on_click	`lw $2, GOT[a page]` (2nd of 9 such), before the only call to set_allchoice_img, after "mulselect"; patch/offsets.inc G_ALLSELECT_FLAG
 demo	0x4b4988	0x4	localmusic_playlist_row_on_click	`lw $2, 0x18($17)`, after "unselect"; patch/playlists.c pl_pick
 demo	0x4b4b60	0x4	localmusic_playlist_row_on_click	the only call to tk_thread_create, after "scroll_view"; tools/build.py PLAYLIST_ADD_THREAD
+demo	0x4b4ecc	0x4	localmusic_playlist_bind_widget	the load of $25 for the only call to widget_set_tr_text, after "scrlabel_title"; patch/playlists.c pl_title
 demo	0x4b4f04	0x4	localmusic_playlist_row_build	`addiu $19, $zero, 0x46`; patch/ipod.json immediates body (row background, hit target and full-height children)
 demo	0x4b4fdc	0x4	localmusic_playlist_row_build	the only call to widget_set_children_layout, after "s_btn_listitem"; patch/ipod.json row_layout_calls (fit ordinary row titles and their containers on every native relayout)
 demo	0x4b50dc	0x4	localmusic_playlist_row_build	`addiu $23, $zero, 0x46`, before 2nd of 3 calls to image_create, after "mulselect"; patch/ipod.json immediates body (row background, hit target and full-height children)
@@ -164,6 +169,7 @@ demo	0x4bacb4	0x4	playset_filter_page_init	the load of $25 for the only call to 
 demo	0x4bc2bc	0x4	playset_memplay_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_memplay"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4bcdbc	0x4	playset_playmode_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_playmode"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4bd114	0x4	playset_playset_row_on_click	`addiu $4, $4, -0x1d30, forming "playset/equalizer_page"` (2nd of 9 such), after "playset/filter_page"; patch/quick_settings.c quick_long
+demo	0x4bd158	0x4	playset_playset_row_on_click	the load of $25 for the only call to mclGetGaplessMode, after "playset/memplay_page"; patch/crossfade.c gapless_on
 demo	0x4bd61c	0x4	playset_playset_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_playset"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4be0d8	0x4	playset_preseteq_rows	the load of $25 for the only call to widget_move_resize, after "list_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4bf3d8	0x4	playset_replaygain_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_replaygain"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
@@ -197,7 +203,7 @@ demo	0x4d1468	0x4	systemset_sleepshutdown_page_init	`addiu $7, $zero, 0x32` (2nd
 demo	0x4d14d4	0x4	systemset_sleepshutdown_page_init	`addiu $7, $zero, 0x32` (3rd of 3 such), before the only call to gif_image_create, after "g_img_home"; patch/ipod.json immediates toolbar switch pages: the switch takes the right-hand slot (toolbar switch pages: no Home or Now Playing button (the keys go there))
 demo	0x4d1b60	0x4	systemset_standby_rows	the load of $25 for the only call to widget_move_resize, after "list_view_standby"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4d31cc	0x4	systemset_synclink_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_synclink"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
-demo	0x4d3530	0x4	systemset_sysset_item_on_click	`lw $2, GOT[a page]` (2nd of 2 such), after "switch_on"; patch/navigation.c pod_click
+demo	0x4d3530	0x4	systemset_sysset_item_on_click	`lw $2, GOT[a page]` (2nd of 2 such), after "switch_on"; patch/settings.c pod_click
 demo	0x4d3600	0x4	systemset_sysset_row_build	the load of $25 for the only call to widget_move_resize, after "list_view_sysset"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4d4390	0x4	systemset_system_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_system"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x4d5364	0x4	systemset_wheelmode_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_wheelmode"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
@@ -218,15 +224,17 @@ demo	0x4f2728	0x4	on_wm_keyup_before_fun	`beqz $2, +17 words` (2nd of 3 such); t
 demo	0x4f29cc	0x4	on_wm_keylong_fun	the only call to navigator_back_to_home, after "bluetoothrecv_page"; tools/build.py HOLD_RETURN
 demo	0x4f2b28	0x4	on_wm_tsmove_fun	`slti $2, $4, 0x1f`; patch/ipod.json event_abi_words, patch/offsets.inc QUICK_EDGE_PX
 demo	0x4f2fc8	0x4	playpause_quick_click	`lw $25, GOT[check_forbid_play_no_headset]` (7th of 10 such), before the only call to check_forbid_play_no_headset, after "dialog/msginfo_dialog"; patch/headset.c ringnav_play_pause
+demo	0x4f3224	0x4	on_wm_keyup_fun	1st of 2 calls to enable_fb, after "volume_dialog"; patch/lockscreen.c lockscreen_dark
 demo	0x4f4288	0x4	on_wm_idle_status	1st of 2 calls to device_reboot, after "dialog/msginfo_dialog"; patch/system.c BT_ABNORMAL
 demo	0x4f42a4	0x4	on_wm_idle_status	the only call to player_mainscheduling, after "dialog/msginfo_dialog"; tools/build.py MAINSCHEDULING_CALL
 demo	0x4f449c	0x4	on_wm_idle_status	2nd of 2 calls to device_reboot, after "dialog/msginfo_dialog"; patch/system.c BT_ABNORMAL
 demo	0x4f4d18	0x4	on_wm_timer_dialog	`addiu $4, $17, 0x23f4, forming "/tmp/notfile"`, the delay slot of 1st of 2 calls to access, after "dialog/msginfo_dialog"; patch/crossfade.c fades_into
 demo	0x4f4ddc	0x4	on_wm_timer_dialog	`b +139 words` (1st of 12 such), before 2nd of 4 calls to navigator_window_is_exist, after "dialog/msginfo_dialog"; patch/playback.c UNPLAYABLE_NEXT_RET
+demo	0x4f53e4	0x4	navigator_create_page_by_name	`lw $25, GOT[dialog_modal]` (8th of 263 such), after "to_modal"; patch/library_scan.c full_click
 demo	0x4f79b8	0x4	albumcoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
-demo	0x4f79c4	0x4	albumcoverinfo_init	the only call to _deque_push_back; patch/navigation.c ringnav_cover_push, tools/build.py COVER_PUSH
+demo	0x4f79c4	0x4	albumcoverinfo_init	the only call to _deque_push_back; patch/library_pages.c ringnav_cover_push, tools/build.py COVER_PUSH
 demo	0x4f7b64	0x4	foldercoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
-demo	0x4f7b6c	0x4	foldercoverinfo_init	the only call to _deque_push_back; patch/navigation.c ringnav_cover_push, tools/build.py COVER_PUSH
+demo	0x4f7b6c	0x4	foldercoverinfo_init	the only call to _deque_push_back; patch/library_pages.c ringnav_cover_push, tools/build.py COVER_PUSH
 demo	0x4f8300	0x4	parse_albumcovertask_thd	the only call to usleep, after "/mnt/mmc/.downpic/fd_%s.jpg"; tools/build.py DARK_POLLS
 demo	0x4f84bc	0x4	parse_albumcovertask_thd	`lw $25, GOT[set_albumcover_flag]` (14th of 187 such), before 1st of 2 calls to set_albumcover_flag, after "/mnt/mmc/.sldp/%s0.jpg"; tools/build.py build
 demo	0x4f84c0	0x4	parse_albumcovertask_thd	1st of 2 calls to set_albumcover_flag, after "/mnt/mmc/.sldp/%s0.jpg"; tools/build.py build
@@ -249,18 +257,24 @@ demo	0x4fd764	0x4	checkBluetoothStatus	1st of 2 calls to getBtService, after "hc
 demo	0x4fd9fc	0x4	checkBluetoothStatus	2nd of 2 calls to getBtService, after "[%s]"; tools/build.py BT_SERVICE
 demo	0x4fdcbc	0x4	checkBluetoothStatus	1st of 3 calls to player_save_start, after "[%s]"; tools/build.py BT_CONNECT_START
 demo	0x4fe1e4	0x4	config_bt_init	the only call to initBluetoothParam; tools/build.py BT_PARAMS
+demo	0x4ff918	0x4	batch_add_file	`addiu $2, $zero, 0x8` (2nd of 4 such), before 1st of 2 calls to memset, after "stSongInfo"; patch/queue_menu.c qm_own_songs
 demo	0x5000f0	0x4	remove_file	the only call to snprintf, after "sync"; tools/build.py FOLDER_RM_CALL, FOLDER_RM_FMT
 demo	0x5000f4	0x4	remove_file	`addiu $6, $6, 0x2ff8, forming "rm -rf "%s""`, the delay slot of the only call to snprintf, after "sync"; tools/build.py FOLDER_RM_CALL, FOLDER_RM_FMT
-demo	0x501ff0	0x4	screen_action	the call to disable_fb that turns the screen off; patch/lockscreen.c lockscreen_dark, tools/build.py LOCK_DARK_CALL
+demo	0x501ff0	0x4	screen_action	the only call to disable_fb; tools/build.py LOCK_DARK_CALL
+demo	0x502438	0x4	device_standby	4th of 7 calls to system, after "/tmp/mmc_add"; tools/build.py STANDBY_UMOUNT
 demo	0x5024b4	0x4	device_standby	the only call to awake_screen, after "rmmod soc_msc"; tools/build.py STANDBY_WAKE
+demo	0x502694	0x4	device_standby	the only call to enable_fb, after "volume_dialog"; patch/lockscreen.c lockscreen_dark
 demo	0x502bd0	0x4	update_firmware	`addiu $5, $5, -0x1300, forming "V1.36"`, the delay slot of 2nd of 2 calls to strcmp, after "Shanling Q2"; tools/build.py build
 demo	0x5030f8	0x4	check_otginfo	`addiu $5, $5, -0x1300, forming "V1.36"`, the delay slot of the only call to strcmp, after "http://openwin.shanling.com:9000/IOtaServer/otaserver?para0=ShanlingQ2_pro&para1=ShanlingQ2_ota"; tools/build.py build
 demo	0x504188	0x4	config_init	the only call to config_playmode, after "PLAYMODE"; tools/build.py build
+demo	0x50482c	0x4	config_init	24th of 47 calls to atoi, after "===first not set language==="; tools/build.py LANGUAGE_EN
 demo	0x504b5c	0x4	config_init	`sb $2, 0x0($3), forming g_navhide_flag`, the delay slot of 36th of 52 calls to memset, after "NAVHIDE"; tools/build.py NAV_SHOWN
 demo	0x504ba4	0x4	config_init	`movz $2, $zero, $3` (16th of 26 such), before 37th of 52 calls to memset, after "WHEELMODE"; tools/build.py WHEEL_MODE
 demo	0x504d24	0x4	config_init	4th of 5 calls to access, after "SCREENSAVERPATH"; tools/build.py build
 demo	0x504eec	0x4	config_init	`sltiu $3, $2, 0x1b`, before the only call to select_timezone, after "TIMEZONE"; tools/build.py patch_timezones
 demo	0x505724	0x4	get_screensaver_image	the only call to access, after "screensaver_default"; tools/build.py build
+demo	0x507134	0x4	sub_5070c0	the load of $25 for the only call to strcmp; tools/build.py ARTIST_ALBUM_MATCH
+demo	0x507138	0x4	sub_5070c0	the only call to strcmp; patch/navigation.c library_query
 demo	0x518768	0x4	importPlayList	the only call to toolsGetDirectoryM3u8, after "stSongInfo"; tools/build.py M3U_DIR_CALL
 demo	0x51cd04	0x4	check_mem_thd	`addiu $gp, $gp, -0x2220`; tools/build.py DROP_CACHES
 demo	0x51d248	0x4	platform_init	the only call to btctl_create_daemon_thread, after "int"; tools/build.py BT_INIT
@@ -306,9 +320,10 @@ demo	0x534e40	0x4	home_page_init	`addiu $5, $zero, 0xff`, before 9th of 9 calls 
 demo	0x535480	0x4	localmusic_page_init	the load of $25 for the only call to widget_move_resize, after "list_view_localmusic"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
 demo	0x535508	0x4	localmusic_page_init	the load of $25 for the only call to list_item_create, after "s_btn_listitem"; patch/home.c library_row
 demo	0x53550c	0x4	localmusic_page_init	`addiu $2, $zero, 0x4e`, before the only call to list_item_create, after "s_btn_listitem"; patch/ipod.json immediates toolbar switch pages: no Home or Now Playing button (the keys go there) (the Library's and Streaming's stock rows take the list's default_item_height, as ours do (V1.32 passed 0, V1.36 passes 78))
-demo	0x535540	0x4	localmusic_page_init	`addiu $20, $zero, 0x46`, before 1st of 8 calls to widget_use_style, after "s_btn_listitem"; patch/ipod.json immediates lib_body (the Library's row height (its constructor; navigation.c list_row_core reads it live)), patch/offsets.inc LIBRARY_ROW_BODY
-demo	0x535678	0x4	localmusic_page_init	`addiu $5, $zero, 0xa`, before 1st of 5 calls to image_create, after "s_btn_listitem"; patch/ipod.json immediates lib_inset (the Library's row icon x (its constructor; navigation.c list_row_core reads it live)), patch/offsets.inc LIBRARY_ROW_ICON_X
-demo	0x5356ac	0x4	localmusic_page_init	the load of $25 for 1st of 3 calls to image_set_draw_type, after "s_btn_listitem"; patch/navigation.c list_row_core
+demo	0x535540	0x4	localmusic_page_init	`addiu $20, $zero, 0x46`, before 1st of 8 calls to widget_use_style, after "s_btn_listitem"; patch/ipod.json immediates lib_body (the Library's row height (its constructor; settings.c list_row_core reads it live)), patch/offsets.inc LIBRARY_ROW_BODY
+demo	0x535678	0x4	localmusic_page_init	`addiu $5, $zero, 0xa`, before 1st of 5 calls to image_create, after "s_btn_listitem"; patch/ipod.json immediates lib_inset (the Library's row icon x (its constructor; settings.c list_row_core reads it live)), patch/offsets.inc LIBRARY_ROW_ICON_X
+demo	0x5356ac	0x4	localmusic_page_init	the load of $25 for 1st of 3 calls to image_set_draw_type, after "s_btn_listitem"; patch/settings.c list_row_core
+demo	0x5363dc	0x4	onlinematching_save_cover_lyric	`bne $2, $18, +58 words`, before 11th of 12 calls to memset, after "/tmp/oslyric_%u"; patch/onlinematch.c ringnav_lyric_search
 demo	0x536484	0x4	onlinematching_save_cover_lyric	`addiu $6, $6, 0x67f0, forming "cp -rf %s "/mnt/mmc/.downpic/%s""` (6th of 7 such), before 6th of 7 calls to snprintf, after "/tmp/mmc_add"; tools/build.py LYRIC_SAVE_CALL, LYRIC_SAVE_FMT
 demo	0x53650c	0x4	onlinematching_save_cover_lyric	7th of 7 calls to snprintf, after "/tmp/mmc_add"; tools/build.py LYRIC_DROP_CALL, LYRIC_DROP_FMT
 demo	0x536510	0x4	onlinematching_save_cover_lyric	`addiu $6, $6, 0x6814, forming "rm -rf "/mnt/mmc/.downpic/%s""`, the delay slot of 7th of 7 calls to snprintf, after "/tmp/mmc_add"; tools/build.py LYRIC_DROP_CALL, LYRIC_DROP_FMT
@@ -316,6 +331,7 @@ demo	0x537b08	0x4	playerjumpinfo_table_init	the load of $25 for the only call to
 demo	0x537fbc	0x4	playerjumpinfo_track_on_click	the load of $25 for the only call to navigator_back, after "playing_page"; tools/ipod.py patch_code
 demo	0x538510	0x4	songlist_row_on_load_data	1st of 2 calls to widget_set_text_utf8, after "s_scrlabel_red16l"; patch/ipod.json stock_row_text_calls (stock's own table rows: the title's face follows its text, bound with no relayout)
 demo	0x538a18	0x4	music_table_scroll_covers	`addiu $16, $zero, 0x4e`, before the only call to widget_lookup; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
+demo	0x538ca4	0x4	playerjumpinfo_table_on_load_data	the only call to songlist_row_on_load_data, after "btn_table_row"; tools/build.py DISC_ROWS
 demo	0x538d5c	0x4	playerjumpinfo_table_on_prepare_row	`addiu $2, $zero, 0x4e`, before the only call to table_row_create, after "img_icon"; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
 demo	0x538d94	0x4	playerjumpinfo_table_on_prepare_row	`addiu $3, $zero, 0x46` (1st of 2 such), before the only call to button_create, after "img_icon"; patch/ipod.json immediates stock_body (stock's own table rows: the button and its full-height children)
 demo	0x538e04	0x4	playerjumpinfo_table_on_prepare_row	1st of 2 calls to widget_set_children_layout, after "img_icon"; patch/ipod.json stock_row_layout_calls (stock's own table rows fit their title on a relayout under a set that re-pitches them)
@@ -329,6 +345,7 @@ demo	0x53a01c	0x4	playermore_page_init	the load of $25 for the only call to widg
 demo	0x53acf8	0x4	playerqueue_row_on_click	`lw $gp, 0x10($sp)` (9th of 9 such), before the only call to sub_53aaf0, after "dialog/msginfo_dialog"; patch/playback.c VIEW_QUEUE_RET
 demo	0x53ae48	0x4	playerqueue_row_on_load_data	the only call to widget_set_text_utf8, after "scrlabel_name"; patch/ipod.json stock_row_text_calls (stock's own table rows: the title's face follows its text, bound with no relayout)
 demo	0x53aeac	0x4	playerqueue_row_on_load_data	the only call to widget_use_style, after "s_scrlabel_red24l"; patch/ipod.json stock_row_style_calls (Queue's rows: the playing row's mark, and its colour under a set that re-pitches them)
+demo	0x53af70	0x4	playerqueue_row_on_load_data	2nd of 2 calls to tk_snprintf, after "s_scrlabel_red24l"; patch/ipod.json stock_row_title_calls (Queue's rows: a record with no title is named by its file, not \"(null)\")
 demo	0x53b0fc	0x4	playerqueue_table_on_prepare_row	`addiu $2, $zero, 0x4e`, before the only call to table_row_create, after "s_scrlabel_white24l"; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
 demo	0x53b128	0x4	playerqueue_table_on_prepare_row	`addiu $fp, $zero, 0x46`, before 1st of 3 calls to widget_use_style, after "s_scrlabel_white24l"; patch/ipod.json immediates stock_body (stock's own table rows: the button and its full-height children)
 demo	0x53b308	0x4	playerqueue_page_init	the load of $25 for the only call to widget_move_resize, after "table_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
@@ -346,7 +363,7 @@ demo	0x53d6d4	0x4	playing_page_update	the load of $25 for the only call to scrol
 demo	0x53d6e4	0x4	playing_page_update	the only call to scroll_view_scroll_to, after "play_unfav"; tools/build.py LYRIC_FOLLOW
 demo	0x53d840	0x4	playing_page_on_timer	the only call to playing_page_update; tools/build.py NP_TICK
 demo	0x53dbac	0x4	playing_page_on_keyup_seek	`bne $2, $3, +14 words` (2nd of 2 such), before the only call to power_keyup_detect, after "slider_play"; tools/build.py NP_CENTRE
-demo	0x53e4b4	0x4	playing_page_init	the load of $25 for the only call to check_forbid_play_no_headset, after "/tmp/notsupport"; patch/navigation.c ringnav_playing
+demo	0x53e4b4	0x4	playing_page_init	the load of $25 for the only call to check_forbid_play_no_headset, after "/tmp/notsupport"; patch/now_playing.c ringnav_playing
 demo	0x53e514	0x4	playing_page_init	`lw $gp, 0x10($sp)` (12th of 13 such), before the only call to playing_page_update, after "/tmp/notsupport"; patch/playback.c PAGE_PICK_RET
 demo	0x53f75c	0x4	specfolder_table_setup	`addiu $5, $zero, 0x4e`, before the only call to table_client_set_row_height, after "specfolder_table_client"; patch/ipod.json immediates stock_row (stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height)
 demo	0x53fd48	0x4	specfolder_row_load_name	the only call to widget_set_text_utf8, after "listsscrlabel"; patch/ipod.json stock_row_text_calls (stock's own table rows: the title's face follows its text, bound with no relayout)
@@ -357,20 +374,35 @@ demo	0x541218	0x4	stream_page_init	the load of $25 for the only call to widget_m
 demo	0x5412a4	0x4	stream_page_init	`addiu $2, $zero, 0x4e`, before the only call to list_item_create, after "s_btn_listitem"; patch/ipod.json immediates toolbar switch pages: no Home or Now Playing button (the keys go there) (the Library's and Streaming's stock rows take the list's default_item_height, as ours do (V1.32 passed 0, V1.36 passes 78))
 demo	0x541a70	0x4	systembar_showface	`lw $2, GOT[a page]` (2nd of 16 such), before 4th of 7 calls to widget_set_visible, after "bar_vol0"; patch/peq_ui.c peq_stock_eq
 demo	0x5422e4	0x4	updatemusic_page_bind_widget	the load of $25 for the only call to widget_move_resize, after "list_view"; patch/ipod.json navbar_resize_calls (a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing)
+demo	0x5429dc	0x4	usbmode_exit	`addiu $5, $5, 0x70e8, forming "ntfs-3g %s /mnt/mmc"`, the delay slot of 1st of 2 calls to sprintf, after "touch  /tmp/mmc_add"; tools/build.py CARD_MOUNT_FMT, CARD_MOUNT_REF
 demo	0x5bbc3c	0x4	mclSyncPlayerStatus	2nd of 2 calls to usleep, after "no-playing-status"; tools/build.py DARK_POLLS
 demo	0x5bc304	0x4	mcl_parse_lrc_file	the load of $25 for 2nd of 2 calls to fopen, after "cp "%s" %s"; tools/build.py LYRIC_OPEN, tools/build.py build
 demo	0x5bc30c	0x4	mcl_parse_lrc_file	2nd of 2 calls to fopen, after "cp "%s" %s"; tools/build.py LYRIC_OPEN
 demo	0x5bd98c	0x4	mclSetPlayMode	`move $16, $2`; patch/playback.c playback_queue_insert
-demo	0x5bf8c4	0x4	mcl_send_play_url	3rd of 4 calls to mclSetMute, after "killall -9 hciplayer"; patch/crossfade.c press_stamp, patch/peq_player.c NEXT_FLAG, tools/build.py START_MUTE_CALL
+demo	0x5bf8c4	0x4	mcl_send_play_url	3rd of 4 calls to mclSetMute, after "killall -9 hciplayer"; patch/crossfade.c press_stamp, patch/peq_player.c DSD_FILE, tools/build.py START_MUTE_CALL
 demo	0x5bf8dc	0x4	mcl_send_play_url	3rd of 3 calls to usleep, after "killall -9 hciplayer"; patch/crossfade.c press_stamp, patch/tidal.c app_track, tools/build.py START_SLEEP_CALL
 demo	0x5c0870	0x4	mclNextSong	the only call to mcl_shuffle_pick, after "{mcl-orderstop\null}"; tools/build.py SHUFFLE_CALL
 demo	0x5c1d6c	0x4	networkStart	`lw $3, 0xd4($2)`, before the only call to toolsSystemd; tools/build.py NET_TYPE_READS
 demo	0x5c1d70	0x4	networkStart	`addiu $2, $zero, 0x2`, before the only call to toolsSystemd; tools/build.py NET_TYPE_READS
 demo	0x5c2078	0x4	networkStop	`lw $3, 0xd4($2)`, before the only call to pthread_mutex_lock; tools/build.py NET_TYPE_READS
 demo	0x5c207c	0x4	networkStop	`addiu $2, $zero, 0x2`, before the only call to pthread_mutex_lock; tools/build.py NET_TYPE_READS
+demo	0x5c2bac	0x4	networkGetConnectName	the only call to sub_5c16bc; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
+demo	0x5c376c	0x4	networkGetWifiResult	1st of 2 calls to a pointer, after "/tmp/scan_result"; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
+demo	0x5c3794	0x4	networkGetWifiResult	`sb $zero, 0x103($2)`, after "/tmp/scan_result"; patch/wifi_name.c wifi_name_scan
+demo	0x5c4f20	0x4	networkGetSsidList	1st of 5 calls to strchr, after "ssid=""; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
+demo	0x5c5094	0x4	networkGetSsidList	3rd of 5 calls to strchr, after "psk=""; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
 demo	0x5c6be0	0x4	platformTypeRegister	`addiu $4, $zero, 0x58`, after "stPlayCommandInfo"; patch/offsets.inc REC_SIZE
 demo	0x5c8d60	0x4	tools_db_open	the load of $25 for the only call to sqlite3_open; tools/build.py STOCK_DB_OPEN, tools/build.py build
 demo	0x5c8d64	0x4	tools_db_open	the only call to sqlite3_open; tools/build.py STOCK_DB_OPEN
+demo	0x5c92ec	0x4	png_load_file	the only call to png_init_io, after "1.2.37"; tools/build.py PNG_GUARDS
+demo	0x5c93f0	0x4	png_load_file	`sw $zero, 0x28($sp)` (4th of 4 such), before 2nd of 2 calls to png_destroy_read_struct, after "1.2.37"; patch/offsets.inc PNG_READ_FAIL
+demo	0x5cb494	0x4	set_jplanguage	`sb $4, 0x11d($2)`; tools/build.py JAPANESE_ORDER
+demo	0x5cb838	0x4	toolsGrayPngConvRgbPng	the load of $25 for 1st of 3 calls to fclose; tools/build.py PNG_GRAY_WORDS
+demo	0x5cb8c4	0x4	toolsGrayPngConvRgbPng	1st of 2 calls to png_init_io, after "1.2.37"; tools/build.py PNG_GUARDS
+demo	0x5cb93c	0x4	toolsGrayPngConvRgbPng	`sw $2, 0x54($sp)`, the delay slot of the only call to png_get_bit_depth, after "1.2.37"; tools/build.py PNG_GRAY_WORDS
+demo	0x5cb96c	0x4	toolsGrayPngConvRgbPng	`lw $gp, 0x28($sp)` (14th of 41 such), before 1st of 2 calls to png_destroy_read_struct, after "1.2.37"; patch/offsets.inc PNG_GRAY_FAIL
+demo	0x5cba0c	0x4	toolsGrayPngConvRgbPng	`sw $2, 0x4c($sp)`, before the only call to png_read_image, after "1.2.37"; tools/build.py PNG_GRAY_WORDS
+demo	0x5cbb74	0x4	toolsGrayPngConvRgbPng	2nd of 2 calls to png_init_io, after "1.2.37"; tools/build.py PNG_GUARDS
 demo	0x5cc968	0x4	library_name_cmp_pinyin	1st of 2 calls to toolsTrimLeft; tools/build.py SORT_TRIMS
 demo	0x5cc9d4	0x4	library_name_cmp_pinyin	2nd of 2 calls to toolsTrimLeft; tools/build.py SORT_TRIMS
 demo	0x5cd280	0x4	library_name_cmp	1st of 2 calls to toolsTrimLeft; tools/build.py SORT_TRIMS
@@ -381,6 +413,7 @@ demo	0x5d34a4	0x4	tools_parse_cue_file	3rd of 7 calls to toolsIconvConvert, afte
 demo	0x5d3560	0x4	tools_parse_cue_file	4th of 7 calls to toolsIconvConvert, after "gbk"; tools/build.py CUE_TEXT
 demo	0x5d3820	0x4	tools_parse_cue_file	5th of 7 calls to toolsIconvConvert, after "utf-8"; tools/build.py CUE_TEXT
 demo	0x5d3bdc	0x4	tools_parse_cue_file	6th of 7 calls to toolsIconvConvert, after "read file error"; tools/build.py CUE_TEXT
+demo	0x5d3e84	0x4	tools_parse_cue_file	`sw $2, 0x1420($sp)`, the delay slot of 10th of 10 calls to strcpy, after "utf-8"; patch/library_scan.c song_key
 demo	0x5d3f64	0x4	tools_parse_cue_file	7th of 7 calls to toolsIconvConvert, after "utf-8"; tools/build.py CUE_TEXT
 demo	0x5d4cac	0x4	toolsLoadDirectory	2nd of 6 calls to strstr, after "lockscreenimage"; tools/build.py AUDIO_EXTENSION_CALLS
 demo	0x5d67bc	0x4	tools_scan_folder_list	the load of $25 for 2nd of 2 calls to readdir, after "%s/%s"; tools/build.py SCAN_DIRS
@@ -390,10 +423,18 @@ demo	0x5d8ad4	0x4	toolsFixId3ErrorCode	the only call to strcmp, after "gbk"; too
 demo	0x5d8cdc	0x4	toolsGetMusicInfo	`addiu $18, $sp, 0x20`, before 1st of 6 calls to memset, after ".aac"; patch/tags.c ogg_music_info
 demo	0x5d8f28	0x4	toolsGetMusicInfo	`addiu $4, $17, 0x200` (3rd of 5 such), before 4th of 6 calls to strcpy, after "genre"; tools/build.py GENRE_COPY
 demo	0x5d8f34	0x4	toolsGetMusicInfo	4th of 6 calls to strcpy, after "genre"; tools/build.py GENRE_COPY
+demo	0x5d9070	0x4	toolsGetMusicInfo	the load of $25 for the only call to taglib_tag_year, after "albumartist"; tools/build.py TAG_YEAR
 demo	0x5d9128	0x4	toolsGetMusicInfo	the load of $25 for the only call to taglib_tag_free_strings, after "albumartist"; patch/tags.c ogg_music_info
+demo	0x5dae90	0x4	toolsQueryDbTable	the only call to algo_sort_if; tools/build.py RECORD_SORTS
+demo	0x5db0c8	0x4	toolsQueryDbTableAndSort	the only call to algo_sort_if; tools/build.py RECORD_SORTS
+demo	0x5db494	0x4	toolsQueryContentDbTable	the only call to algo_sort_if; tools/build.py RECORD_SORTS
 demo	0x5dc4d8	0x4	toolsLoadAllFile	the only call to toolsCheckItemExist, after "%s/%s"; tools/build.py SCAN_REFRESH
+demo	0x5dc5d0	0x4	toolsLoadAllFile	the only call to a pointer, after "%s/%s"; tools/build.py SCAN_SUBFOLDER
+demo	0x5dc5fc	0x4	toolsLoadAllFile	2nd of 2 calls to tools_scan_folder_list, after "%s/%s"; tools/build.py SCAN_RELIST
 demo	0x5dcdac	0x4	table_client_load_rows	1st of 2 calls to a pointer; tools/build.py TABLE_LOAD_CALL
 demo	0x5de094	0x4	table_view_on_event	`addiu $2, $zero, 0x107`, before 1st of 2 calls to widget_dispatch_event_to_target_recursive, after "table_view"; patch/ipod.json event_abi_words
+demo	0x5f0a38	0x4	sub_5f0528	the load of $25 for the only call to pages_set_active_by_name, after "space"; patch/language.c language_keyboard
+demo	0x5f0ac8	0x4	sub_5f0528	the load of $25 for the only call to input_method_set_lang, after "lang"; patch/language.c language_keyboard
 demo	0x5fb18c	0x4	hscroll_label_inner_width	`addiu $6, $zero, 0x2` (1st of 2 such), before 1st of 2 calls to style_get_int; patch/offsets.inc NP_CAPS_PX
 demo	0x5fb23c	0x4	hscroll_label_text_edge_x	`addiu $6, $zero, 0x2` (2nd of 2 such), before 2nd of 2 calls to style_get_int, after "margin_left"; patch/navigation.c marq_moved
 demo	0x5fb394	0x4	hscroll_label_step	`lwc1 $f0, 0x8c($16)` (1st of 2 such); patch/offsets.inc HSCROLL_SPEED
@@ -407,7 +448,9 @@ demo	0x5fb958	0x4	hscroll_label_on_timer_tick	the only call to widget_add_timer;
 demo	0x5fd234	0x4	children_layouter_list_view_layout	`lw $25, GOT[scroll_view_set_yslidable]` (21st of 54 such), before the only call to scroll_view_set_yslidable, after "animate:animating_time"; tools/ipod.py home_list
 demo	0x5fd484	0x4	children_layouter_list_view_layout	`bgtz $21, +5 words`, before the only call to widget_resize, after "animate:animating_time"; patch/peq_ui.c render
 demo	0x6028ec	0x4	scroll_view_on_scroll	`lw $25, 0x100($4)`, before the only call to a pointer; patch/offsets.inc VIEW_ON_SCROLL
-demo	0x627028	0x4	edit_set_text_from_value	the load of $25 for the only call to text_edit_set_cursor; patch/peq_ui.c render
+demo	0x6037c8	0x4	sub_6033ec	`lbu $2, 0xa4($16)` (5th of 11 such); patch/peq_ui.c DRAG_PX
+demo	0x627028	0x4	edit_set_text_from_value	the load of $25 for the only call to text_edit_set_cursor; patch/addon.c search_box, patch/peq_ui.c render
+demo	0x627044	0x4	edit_set_text_from_value	the only call to sub_621fb8; patch/addon.c search_box
 demo	0x638a4c	0x4	slidebar_run	the only call to ts_read, after "slidebar_run"; tools/build.py WHEEL_TS_READ
 demo	0x638a68	0x4	slidebar_run	`lw $21, GOT[a page]`, after "slidebar_run"; patch/playback.c wheel_sample
 demo	0x639324	0x4	btinput_thread_run	`addiu $gp, $gp, 0x17c0`; tools/build.py BT_INPUT
@@ -428,11 +471,15 @@ demo	0x676b68	0x4	widget_on_pointer_move	`addiu $2, $zero, 0x102`, before the on
 demo	0x676df8	0x4	widget_on_pointer_up	`addiu $2, $zero, 0x104`, before the only call to emitter_dispatch; patch/ipod.json event_abi_words
 demo	0x69d218	0x4	window_manager_default_close_window	`lw $5, GOT[a page]` (1st of 2 such), before 1st of 2 calls to widget_get_prop_int; patch/offsets.inc WINDOW_STAGE_OPENED
 demo	0x69f19c	0x4	input_method_default_on_win_close	`sw $zero, 0xc($16)`, the delay slot of the only call to sub_69efdc; patch/offsets.inc IM_KEYBOARD
-demo	0x6b3514	0x4	input_device_status_handle_event	`sb $zero, 0xc($17)` (2nd of 2 such), after "double clicked"; patch/navigation.c STALE_NOTES
+demo	0x69f734	0x4	sub_69f638	`sw $22, 0x4($16)`, before 1st of 2 calls to sub_69f09c, after "suggest_words_zh_cn.dat"; patch/language.c language_keyboard
+demo	0x69f77c	0x4	sub_69f638	the only call to widget_get_prop, after "suggest_words_zh_cn.dat"; patch/language.c language_keyboard
+demo	0x6b3350	0x4	input_device_status_handle_event	`beqz $19, -43 words` (2nd of 7 such), before 2nd of 4 calls to system_info; patch/addon.c game_poll
+demo	0x6b3514	0x4	input_device_status_handle_event	`sb $zero, 0xc($17)` (2nd of 2 such), after "double clicked"; patch/input_gates.c STALE_NOTES
 demo	0x6b35fc	0x4	input_device_status_handle_event	`beqz $2, +18 words` (6th of 9 such), before 1st of 2 calls to memset, after "double clicked"; tools/build.py KEY_ABORTED
 demo	0x6b3658	0x4	input_device_status_handle_event	the load of $25 for the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b3668	0x4	input_device_status_handle_event	the only call to timer_add, after "double clicked"; tools/build.py HOLD_KEYS
 demo	0x6b39b8	0x4	input_device_status_on_long_press_timer	the only call to input_device_status_find_key_long_press_info; tools/build.py HOLD_KEYS
+demo	0x6b3ac8	0x4	input_device_status_on_long_press_timer	`addiu $2, $zero, 0x1`; tools/build.py KEY_EMITTED
 hciplayer	0x40a1e4	0x4	ff_flacdsp_init	`addiu $2, $2, -0x5124, forming flac_lpc_16_c` (1st of 20 such); tools/peq.py FLAC_POINTERS
 hciplayer	0x40a1ec	0x4	ff_flacdsp_init	`lui $2, 0x5c` (2nd of 20 such); tools/peq.py FLAC_POINTERS
 hciplayer	0x40a1f0	0x4	ff_flacdsp_init	`addiu $2, $2, -0x4fa4, forming flac_lpc_32_c` (2nd of 20 such); tools/peq.py FLAC_POINTERS
@@ -476,11 +523,11 @@ hciplayer	0x42d824	0x4	sock_play_thread	the only call to mcl_command_handler, af
 hciplayer	0x42d840	0x4	sock_play_thread	`sltiu $2, $2, 0x3e8`, before 1st of 2 calls to close, after "k_play"; patch/flac_sync.c flac_sync_check
 hciplayer	0x42d8a4	0x4	sock_play_thread	`lbu $18, 0x1e68($23)`, before 2nd of 3 calls to pthread_mutex_unlock, after "k_play"; patch/flac_sync.c flac_sync_check
 hciplayer	0x42d8a8	0x4	sock_play_thread	`sb $zero, 0x1e68($23)`, before 2nd of 3 calls to pthread_mutex_unlock, after "k_play"; patch/flac_sync.c flac_sync_check
-hciplayer	0x42d9bc	0x4	sock_play_thread	`lw $2, 0x920($sp)`, before the only call to printf, after "------------------- connect error "; patch/peq_player.c NEXT_FLAG, patch/peq_player.c forced_eof_c
+hciplayer	0x42d9bc	0x4	sock_play_thread	`lw $2, 0x920($sp)`, before the only call to printf, after "------------------- connect error "; patch/peq_player.c DSD_FILE, patch/peq_player.c forced_eof_c
 hciplayer	0x42d9d0	0x4	sock_play_thread	`sltiu $18, $18, 0x6`, before the only call to printf, after "------------------- connect error "; patch/flac_sync.c flac_sync_check
 hciplayer	0x42da28	0x4	player_idle_wait	the only call to usleep; tools/peq.py IDLE_WAIT
 hciplayer	0x42da40	0x4	player_idle_wait	`sb $2, 0x1e68($18)`, before 1st of 2 calls to pthread_mutex_unlock; patch/flac_sync.c flac_sync_check
-hciplayer	0x42da5c	0x4	player_idle_wait	`sw $zero, 0x1e34($17)` (1st of 2 such); patch/peq_player.c NEXT_FLAG
+hciplayer	0x42da5c	0x4	player_idle_wait	`sw $zero, 0x1e34($17)` (1st of 2 such); patch/peq_player.c DSD_FILE
 hciplayer	0x42da70	0x4	player_idle_wait	`sw $zero, 0x1e6c($5)`, before the only call to memset; patch/peq_player.c uninit
 hciplayer	0x42ecc0	0x4	reinit_audio_chain	`ori $3, $zero, 0xbb80`, after "init_audio_codec"; patch/peq_player.c OUTPUT_WAY
 hciplayer	0x42f04c	0x4	fill_audio_out_buffers	`sb $2, 0x1e68($23)`, before the only call to pthread_mutex_unlock, after "play_audio"; patch/flac_sync.c flac_sync_check
@@ -489,22 +536,22 @@ hciplayer	0x42f8b8	0x4	pause_loop	`addiu $5, $zero, 0x1` (1st of 5 such), before
 hciplayer	0x42f910	0x4	pause_loop	`sb $5, 0x1e68($2)`, before the only call to pthread_mutex_unlock; patch/flac_sync.c flac_sync_check
 hciplayer	0x42faf8	0x4	pause_loop	the only call to sub_4a49f0; tools/peq.py PAUSE_WAIT
 hciplayer	0x437b94	0x4	ao_alsa_get_space	2nd of 2 calls to snd_pcm_status_get_avail; patch/peq_player.c BT_STAY_MS
-hciplayer	0x438028	0x4	ao_alsa_uninit	the only call to snd_pcm_drain; patch/peq_player.c NEXT_FLAG
+hciplayer	0x438028	0x4	ao_alsa_uninit	the only call to snd_pcm_drain; patch/peq_player.c DSD_FILE
 hciplayer	0x4380dc	0x4	ao_alsa_audio_resume	the only call to snd_pcm_pause; patch/peq_player.c dac_resume, tools/peq.py DAC_RELEASE
 hciplayer	0x438104	0x4	ao_alsa_audio_resume	`lw $4, 0x2514($3)` (1st of 2 such); patch/peq_player.c dac_resume
 hciplayer	0x438238	0x4	ao_alsa_audio_resume	the only call to ioctl; patch/peq_player.c dac_resume
 hciplayer	0x4382ec	0x4	ao_alsa_init	`lui $2, 0x7` (4th of 51 such), before 1st of 3 calls to memset, after "device"; patch/offsets.inc VIS_LATENCY_MS
 hciplayer	0x4382fc	0x4	ao_alsa_init	`sw $2, 0x17c($fp)`, the delay slot of 1st of 3 calls to memset, after "device"; tools/peq.py USB_BUFFER
 hciplayer	0x438580	0x4	ao_alsa_init	`beq $3, $17, +564 words`, after "default"; patch/peq_player.c PREV_FORMAT
-hciplayer	0x4385bc	0x4	ao_alsa_init	`beq $2, $3, +5 words` (2nd of 10 such), before the only call to snd_pcm_drain, after "default"; patch/peq_player.c NEXT_FLAG
-hciplayer	0x4385c4	0x4	ao_alsa_init	the only call to snd_pcm_drain, after "default"; patch/peq_player.c NEXT_FLAG
+hciplayer	0x4385bc	0x4	ao_alsa_init	`beq $2, $3, +5 words` (2nd of 10 such), before the only call to snd_pcm_drain, after "default"; patch/peq_player.c DSD_FILE
+hciplayer	0x4385c4	0x4	ao_alsa_init	the only call to snd_pcm_drain, after "default"; patch/peq_player.c DSD_FILE
 hciplayer	0x438a70	0x4	ao_alsa_init	3rd of 4 calls to ioctl, after "surround51"; patch/peq_player.c dac_ioctl, tools/peq.py DAC_RELEASE
 hciplayer	0x438c0c	0x4	ao_alsa_init	`sw $2, -0x4e9c($4)` (1st of 3 such), before the only call to snd_pcm_hw_params_set_channels_near, after "non-"; patch/peq_player.c OUTPUT_WAY
 hciplayer	0x438c78	0x4	ao_alsa_init	`sw $2, -0x4e98($4)` (2nd of 3 such), before the only call to sub_45da64, after "non-"; patch/peq_player.c OUTPUT_WAY
 hciplayer	0x438d9c	0x4	ao_alsa_init	the only call to snd_pcm_sw_params_set_stop_threshold, after "non-"; patch/peq_player.c ao_init
 hciplayer	0x438db0	0x4	ao_alsa_init	the only call to snd_pcm_sw_params_set_silence_size, after "non-"; patch/peq_player.c ao_init
 hciplayer	0x438e58	0x4	ao_alsa_init	`beq $3, $19, +99 words`, before the only call to mixer_setvolume_packed, after "non-"; patch/peq_player.c PREV_FORMAT
-hciplayer	0x438e9c	0x4	ao_alsa_init	`lui $3, 0xb1` (10th of 18 such), before 4th of 4 calls to ioctl, after "non-"; patch/peq_player.c NEXT_FLAG
+hciplayer	0x438e9c	0x4	ao_alsa_init	`lui $3, 0xb1` (10th of 18 such), before 4th of 4 calls to ioctl, after "non-"; patch/peq_player.c DSD_FILE
 hciplayer	0x438fec	0x4	ao_alsa_init	`bne $3, $16, -661 words`, before the only call to snd_config_update_free_global, after "hw:1,0"; patch/peq_player.c PREV_FORMAT
 hciplayer	0x43903c	0x4	ao_alsa_init	`sw $2, 0x17c($fp)` (2nd of 2 such), after "hw:2,0"; tools/peq.py USB_BUFFER
 hciplayer	0x43925c	0x4	ao_alsa_init	`sw $2, -0x4e60($23)`, before 10th of 22 calls to snd_strerror, after "plughw:1,0"; patch/peq_player.c OUTPUT_WAY
@@ -573,6 +620,7 @@ bluealsa	0x414684	0x4	sub_4145d0	`move $5, $zero` (2nd of 6 such), before 2nd of
 bluealsa	0x414688	0x4	sub_4145d0	2nd of 4 calls to pthread_setcancelstate, after "<FA"; tools/build.py BT_SILENCE_SITES
 bluealsa	0x41469c	0x4	sub_4145d0	`move $2, $16` (1st of 4 such), after "<FA"; tools/bt_silence.S 5
 bluealsa	0x414754	0x4	sub_4145d0	the only call to sub_41414c, after "<FA"; tools/bt_silence.S 5, tools/build.py BT_SILENCE_SITES
+bluealsa	0x414790	0x4	sub_4145d0	`addiu $2, $zero, -0x1` (2nd of 2 such), before the only call to sub_4140b8, after "<FA"; tools/bt_drop.S 1, tools/bt_drop.S reset
 bluealsa	0x4147ac	0x4	sub_4145d0	the only call to sub_4140b8, after "<FA"; tools/build.py BT_DROP_HANDLER
 bluealsa	0x4147c8	0x4	sub_4145d0	`bnez $2, -74 words` (2nd of 2 such), before the only call to clock_gettime, after "<FA"; tools/bt_silence.S 4
 bluealsa	0x4150dc	0x4	sub_414f78	`bgtz $2, +10 words` (1st of 2 such), before the only call to sub_40c5e4, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS

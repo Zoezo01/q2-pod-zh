@@ -38,6 +38,10 @@ FLAGS = ['-O0', '-g', '-fno-builtin', '-ffreestanding', '-fPIC', '-fkeep-static-
          '-Wno-pointer-to-int-cast', '-Wno-builtin-declaration-mismatch', '-Wno-incompatible-pointer-types',
          '-Wno-format', '-Wno-attributes', '-D__asm__(...)=']
 STUB_ARGS = 6
+# What a real call refuses however a test answers it, so its mock sees only calls the Q2 would carry out: glibc's o32
+# __xstat and __lxstat (stock links glibc) know the struct versions _STAT_VER_KERNEL 1 and _STAT_VER_LINUX 3 and fail
+# any other with EINVAL (xstatconv).
+REFUSES = {name: lambda version, *_: ctypes.c_int(version).value not in (1, 3) for name in ('fw___xstat', 'fw___lxstat')}
 # Stock's context data as host arrays; a 4-byte cell holds a pointer (P(x, 0) reads one), 8 bytes here.
 CONTEXT = {name: max(size, 8) for name, size in tools_build.CONTEXT_DATA.items()}
 FLOATS = ('float', 'double')
@@ -99,14 +103,19 @@ def stubs_source(names, data):
             f'    if (fw_mock_tk_strcmp) return fw_mock_tk_strcmp({call});',
             '    return a0 && a1 ? strcmp((const char *)a0, (const char *)a1) : a0 != a1;', '}']
     # And libc's errno, which every caller reads through the pointer: unmocked it is fw_errno, 0 at each load, not NULL.
-    out += ['int fw_errno;']
+    # And a call's double, for a stock function tools/build.py declares with one: its caller put it in the first float
+    # register, which this build's ABIs (x86-64 SysV, AArch64) keep apart from the integer ones a stub's six longs read.
+    out += ['int fw_errno;', 'double fw_log_double[8192];']
     for name in names:
         if name in ('tk_snprintf', 'tk_strcmp'):
             continue
         ret = types.get(name, 'long')
         kind = ret if ret in FLOATS else 'long'
         unmocked = '(long)&fw_errno' if name == 'fw___errno_location' else '0'
-        out += [f'{kind} (*fw_mock_{name})({args});', f'{"void" if ret == "void" else kind} {name}({args}) {{',
+        double = 'double' in tools_build.FUNCTIONS.get(name, ('', ''))[1]
+        out += [f'{kind} (*fw_mock_{name})({args});',
+                f'{"void" if ret == "void" else kind} {name}({args}{", double d" if double else ""}) {{',
+                *(['    if (fw_log_n < 8192) fw_log_double[fw_log_n] = d;'] if double else []),
                 f'    long saved[] = {{ {call} }}; note("{name}", saved, fw_mock_{name} != 0);',
                 f'    {"" if ret == "void" else "return "}fw_mock_{name} ? fw_mock_{name}({call}) : {unmocked};', '}']
     out += [f'unsigned char {name}[{size}];' for name, size in data.items()]
@@ -235,7 +244,8 @@ class Fw:
         float for a stub returning one)."""
         kind = {'double': ctypes.c_double, 'float': ctypes.c_float}.get(self.stubs.get(name), ctypes.c_long)
         cast = int if kind is ctypes.c_long else float
-        callback = ctypes.CFUNCTYPE(kind, *[ctypes.c_long] * STUB_ARGS)(lambda *a: cast(fn(*a) or 0))
+        refuses = REFUSES.get(name, lambda *_: False)
+        callback = ctypes.CFUNCTYPE(kind, *[ctypes.c_long] * STUB_ARGS)(lambda *a: -1 if refuses(*a) else cast(fn(*a) or 0))
         self.keep.append(callback)
         pointer = ctypes.c_void_p.in_dll(self.lib, f'fw_mock_{name}')
         pointer.value = ctypes.cast(callback, ctypes.c_void_p).value
@@ -251,6 +261,13 @@ class Fw:
         assert name is None or name in self.stubs, f'{name} is no stub: a renamed call would pass every negative assert'
         rows = [(r.name.decode(), tuple(r.args)) for r in self.log()]
         return [r for r in rows if name is None or r[0] == name]
+
+    def doubles(self, name):
+        """The one double each call of `name` was given, for a stub tools/build.py declares with one (a mock never sees
+        it)."""
+        assert tools_build.FUNCTIONS.get(name, ('', ''))[1].count('double') == 1, f'{name} takes no single double'
+        cells = (ctypes.c_double * 8192).in_dll(self.lib, 'fw_log_double')
+        return [cells[i] for i, r in enumerate(self.log()) if r.name.decode() == name]
 
     def unknown(self):
         """The stubs this test reached unmocked that tools/build.py and tools/peq.py don't declare: their

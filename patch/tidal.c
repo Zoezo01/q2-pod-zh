@@ -667,6 +667,7 @@ int app_lyrics(const char *id, char *out, unsigned size) {
     if (!id || !tk_str_start_with(id, "app:")) return 0;
     char *c;
     unsigned gen = (unsigned)strtol(id + 4, &c, 10);
+    if (*c != ':') return 0;
     unsigned n = (unsigned)strtol(c + 1, 0, 10);
     pthread_mutex_lock(au.lock);
     int ok = gen == au.gen;
@@ -822,7 +823,7 @@ static void all_end(void) {
     pthread_mutex_unlock(td.lock);
 }
 
-/* Stop Streaming Services (navigation.c sc_click). */
+/* Stop Streaming Services (settings.c sc_click). */
 void tidal_all_stop(void) {
     if (td.all) all_end();
 }

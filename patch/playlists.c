@@ -640,7 +640,7 @@ static int pl_count(int dest) {
 }
 /* The picker's title, Working… while an add runs, else stock's (0x4b4ecc): Classic's bar is its
  * navbar's label (bar_title_of), written with it as pl_rows does. */
-static void pl_title(widget_t *win, int adding) {
+void pl_title(widget_t *win, int adding) {
     widget_t *title = widget_lookup(win, "scrlabel_title", 1);
     if (adding)
         widget_set_text_utf8(title, "处理中…");
@@ -1081,7 +1081,7 @@ static int pl_arts(widget_t *win) {
 }
 
 /* Display's Playlist View: Cover Flow: the page, opened unseen, gets the playlists' covers over it
- * on the next pass (coverflow_playlists), then shows under them for their Return (navigation.c's
+ * on the next pass (coverflow_playlists), then shows under them for their Return (library_pages.c's
  * Artist View, cf_veil). The page pending them: */
 static widget_t *pl_cf_win __attribute__((section(".scratch")));
 static unsigned pl_cf_timer __attribute__((section(".scratch")));

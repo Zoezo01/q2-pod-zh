@@ -301,7 +301,7 @@ int eq_load_from(const char *path, eq_state *s) {
     unsigned n = fread(&file, 1, sizeof(file), f), v2 = 8 + 8 + 2 * PEQ_PRESET_V2;
     int ok = (n == sizeof(file) || n == v2) && fread(&extra, 1, 1, f) == 0 && !ferror(f);
     if (fclose(f)) ok = 0;
-    /* 1.3.5's: presets without automatic, which the zeroed tail leaves 0; demo has no memmove. */
+    /* 1.3.5's: presets without automatic, which the zeroed tail leaves 0. */
     if (n == v2) {
         peq_preset eq3;
         memcpy(&eq3, (char *)&file.s.peq + PEQ_PRESET_V2, sizeof(eq3));

@@ -30,11 +30,11 @@ static struct {
     int running, done, cancel, exited, due; /* due: a scan ended, set on its thread */
 } ds __attribute__((section(".scratch")));
 
-static unsigned long long duration_key(const char *path) {
-    unsigned long long h = 0xcbf29ce484222325ull;
-    while (*path) h = (h ^ (unsigned char)*path++) * 0x100000001b3ull;
+unsigned long long fnv64(unsigned long long h, const char *s) {
+    while (*s) h = (h ^ (unsigned char)*s++) * 0x100000001b3ull;
     return h;
 }
+static unsigned long long duration_key(const char *path) { return fnv64(FNV64_SEED, path); }
 static rec_t *duration_find(unsigned long long key) {
     rec_t *tab = (rec_t *)(ds.blob + 8);
     unsigned lo = 0, hi = ds.n;
@@ -95,7 +95,7 @@ const char *duration_text(char *text, unsigned size, void *song) {
 
 /* ponytail: a signature, not a checksum: a file replaced by one of the same size (mod 4 GiB) and
  * mtime keeps the old length, and a filesystem's coarse mtime hides a quick rewrite. */
-static int duration_stat(const char *path, unsigned *stamp) {
+int duration_stat(const char *path, unsigned *stamp) {
     unsigned sx[64]; /* struct statx: stx_mode's half at byte 28, stx_size 40, stx_mtime 112 */
     if (ringnav_statx(-100, path, 0, 0x241 /* TYPE, MTIME, SIZE */, sx) ||
         (sx[7] & 0170000) != 0100000)
@@ -139,6 +139,7 @@ static void *duration_worker(void *unused) {
             jobs[i].r = jobs[i - 1].r; /* CUE tracks of one file: measured once */
         else
             changed |= duration_probe(jobs + i);
+        if (i) free(jobs[i - 1].path), jobs[i - 1].path = 0; /* compared for the last time */
         __atomic_store_n(&ds.done, (int)i + 1, __ATOMIC_RELEASE);
     }
     char *out = calloc(8 + total * sizeof(rec_t), 1);

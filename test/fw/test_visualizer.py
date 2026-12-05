@@ -930,7 +930,13 @@ def test_classic_s_centred_page_starts_where_its_lyrics_do(fw):
 
 @pytest.mark.parametrize('saved, style', [('3', HALO_STYLE), ('4', PULSAR), ('5', CONTOUR), ('1', SCOPE), ('7', SPECTRUM), ('x', SPECTRUM)])
 def test_the_style_is_ipod_vis(fw, saved, style):
-    assert Now(fw, style=saved).v.style == style
+    """The style saved as IPOD/VIS in config.ini (docs/ipod.md), read from that section and key alone."""
+    def config(path, section, key, out, default, *_):
+        asked = C.string_at(section), C.string_at(key)
+        value = saved.encode() if asked == (b'IPOD', b'VIS') else C.string_at(default)
+        C.memmove(out, value + b'\0', len(value) + 1)
+    fw.mock('toolsReadConfig', config)
+    assert Now(fw).v.style == style
 
 
 def test_no_slide_view_no_page(fw):
@@ -1203,7 +1209,7 @@ def test_the_pulsar_hides_a_line_behind_one_in_front(fw):
 
 
 def pulsar_lines(fw, rows=(), width=375):
-    """The Pulsar drawn over the newest ridge rows (rows[0] the newest), the rest flat: each stroke's colour and its
+    """The Pulsar drawn over the newest ridge rows (rows[0] the newest), the rest flat: each stroke's state and its
     sub-paths as their points, as drawn."""
     now = Now(fw, width=width, style='4')
     paint(fw, now.win, Canvas(fw))  # the first paint starts the timer, from rest
@@ -1213,7 +1219,7 @@ def pulsar_lines(fw, rows=(), width=375):
             now.v.ridge[-r % ROWS][b] = x
     pen = Pen(fw)
     paint(fw, now.win, Canvas(fw))
-    return [(state['stroke_color'], [[a[:2] for _, a in sub] for sub in path])
+    return [(state, [[a[:2] for _, a in sub] for sub in path])
             for kind, path, state in pen.marks() if kind == 'stroke']
 
 
@@ -1248,8 +1254,57 @@ def test_the_pulsar_s_lines_further_back_are_flatter_and_darker(fw):
     front, behind = strokes[0][1][0], strokes[0][1][1]  # the newest, then the left part of the one behind it
     rise = [max(y for _, y in line) - min(y for _, y in line) for line in (front, behind)]
     assert 0 < rise[1] < rise[0] - 2
-    colours = [c for c, _ in strokes]
+    colours = [s['stroke_color'] for s, _ in strokes]
     assert len(colours) == ROWS // 4 and all(lighter(a, b) for a, b in zip(colours, colours[1:]))
+
+
+@pytest.mark.parametrize('rows', [[], [[1.0] * HALO] * ROWS], ids=['at rest', 'at full'])
+def test_the_pulsar_stays_on_its_page_in_strokes_that_show(fw, rows):
+    """docs/ipod.md: drawn within the 375x186 page, 16-pixel side margins. At rest and at full, each of the Pulsar's
+    strokes (four lines a shade) has a colour that shows and a width, and every point stays on the page. A pixel more
+    of rise or rest height takes a line off it, so a re-tuning that needs more room fails here first."""
+    marks = pulsar_lines(fw, rows)
+    assert len(marks) == ROWS // 4
+    for state, subs in marks:
+        assert state['stroke_color'] >> 24 and state.get('line_width', 0) > 0
+        points = [point for sub in subs for point in sub]
+        assert all(MARGIN - 1e-3 <= x <= 375 - MARGIN + 1e-3 and -1e-3 <= y <= PAGE_H + 1e-3 for x, y in points)
+
+
+def unhidden(fw):
+    """Each Pulsar line's height at rest and its rise at full level, front to back, measured from two frames in which
+    no line hides another: at rest, and with every line at half height."""
+    rest = [line[0][1] for _, subs in pulsar_lines(fw) for line in subs]
+    half = [line[0][1] for _, subs in pulsar_lines(fw, [[0.5] * HALO] * ROWS) for line in subs]
+    assert len(rest) == len(half) == ROWS
+    return rest, [2 * (b - h) for b, h in zip(rest, half)]
+
+
+@pytest.mark.parametrize('band', [0, 20, HALO - 1])
+@pytest.mark.parametrize('behind, shows', [((-2.5,), True), ((-1.5,), False),  # one line behind the front
+                                           ((0.5, -2.2), True), ((0.5, -1.7), False), ((-0.5, -2.2), False)])
+def test_a_line_behind_shows_only_2_px_clear_of_the_lines_in_front(fw, band, behind, shows):
+    """visualizer.c: a line further back shows only 2 px clear of what the lines in front leave (a floating horizon).
+    At one band behind the front line: a line 2.5 px over it shows, one 1.5 px over it is hidden. A hidden line moves
+    that horizon only where its own 2 px is the higher, neither lowering it nor leaving it: behind a hidden line 0.5 px
+    under the front, a last line 2.2 px over the front shows and one 1.7 px over it is hidden; behind a hidden line
+    0.5 px over the front, a last line 2.2 px over it is hidden. The lines are placed as unhidden() measures them, a
+    line's height linear in its level."""
+    rest, rise = unhidden(fw)
+    front = rest[0] - 0.5 * rise[0]
+    want = [front] + [front + d for d in behind]
+    rows = [[C.c_float((rest[r] - y) / rise[r]).value if b == band else 0.0 for b in range(HALO)]
+            for r, y in enumerate(want)]
+    rows += [[0.0] * HALO for _ in range(len(want), ROWS)]  # the rest at rest
+    ys = [rest[r] - rows[r][band] * rise[r] for r in range(len(want))]  # as the floats give them
+    at = ys + rest[len(ys):4]  # the front stroke's four lines at the band, told apart by height
+    assert all(abs(a - b) > 0.1 for i, a in enumerate(at) for b in at[i + 1:])
+    x = MARGIN + (375 - 2 * MARGIN) * axis(band)
+    points = [point for sub in pulsar_lines(fw, rows)[0][1] for point in sub]
+
+    def drawn(y):
+        return any(abs(px - x) < 1e-3 and abs(py - y) < 5e-3 for px, py in points)
+    assert drawn(ys[0]) and not any(drawn(y) for y in ys[1:-1]) and drawn(ys[-1]) == shows
 
 
 def test_a_line_behind_is_cut_where_it_meets_the_one_in_front_2_px_clear(fw):
@@ -1423,6 +1478,8 @@ def test_the_contour_draws_its_lines_in_6_shades_dark_to_bright(fw):
     assert all(w == 1.25 for w, _, _ in lines)
     shades = [rgb(c) for _, c, _ in lines]
     assert all(sum(channels(a)) < sum(channels(b)) for a, b in zip(shades, shades[1:]))
+    alphas = [c >> 24 for _, c, _ in lines]
+    assert len(alphas) == 6 and alphas[0] > 0 and alphas == sorted(alphas)  # every shade shows, none fainter than below
     assert lines[-1][2]  # a loud frame reaches the brightest shade
     points = (W - 1) // CONTOUR_STEP + 2  # every CONTOUR_STEP px, and the page's right edge
     assert sum(len(s) for _, _, s in lines) == CONTOUR_LINES * (points - 1)  # each segment in one shade
@@ -1451,13 +1508,19 @@ def test_the_bass_lifts_the_contour_s_peak(fw):
 
 
 @pytest.mark.parametrize('width', [375, 225])
-def test_the_contour_stays_on_its_page_clear_of_the_name(fw, width):
+@pytest.mark.parametrize('loud', ['everything', 'the ripples'])
+def test_the_contour_stays_on_its_page_clear_of_the_name(fw, width, loud):
+    """Everything at full, or the mids and highs alone at full (the ripples their most) over a round of times: the
+    contour spans the page and stays clear of the name's row."""
     page = width - 2 * MARGIN
-    marks = contour_marks(fw, width=width, level=[1.0] * HALO, bass=1.0)
-    xs = [x for _, _, segs in marks for seg in segs for x, _ in seg]
-    ys = [y for _, _, segs in marks for seg in segs for _, y in seg]
-    assert min(xs) == pytest.approx(MARGIN) and max(xs) == pytest.approx(MARGIN + page)
-    assert 0 <= min(ys) and max(ys) <= PAGE_H - 24  # the style's and the track's name below
+    frames = [dict(level=[1.0] * HALO, bass=1.0)] if loud == 'everything' else \
+        [dict(level=[1.0 if b >= 16 else 0.0 for b in range(HALO)], spin=k * 0.37) for k in range(16)]
+    for fields in frames:
+        marks = contour_marks(fw, width=width, **fields)
+        xs = [x for _, _, segs in marks for seg in segs for x, _ in seg]
+        ys = [y for _, _, segs in marks for seg in segs for _, y in seg]
+        assert min(xs) == pytest.approx(MARGIN) and max(xs) == pytest.approx(MARGIN + page)
+        assert 0 <= min(ys) and max(ys) <= PAGE_H - 24  # the style's and the track's name below
 
 
 def test_the_highs_ripple_the_contour(fw):
@@ -1469,12 +1532,79 @@ def test_the_highs_ripple_the_contour(fw):
     assert all(max(abs(a - b) for a, b in zip(q, h)) > 1 for q, h in zip(ridges(0.0), ridges(1.0)))
 
 
-def test_the_mids_lift_a_mound_of_their_own(fw):
-    """As the bass lifts its mound, the mids lift a second: with the bass still, some ridgeline rises by over 25 px."""
+@pytest.mark.parametrize('spin', [k * 0.9 for k in range(8)])  # a round of times
+def test_the_mids_lift_a_mound_of_their_own(fw, spin):
+    """As the bass lifts its mound, the mids lift a second: with the bass still, some ridgeline rises by over 25 px, at
+    each of eight times over a round."""
     def tops(mid):
-        styled(fw, CONTOUR, level=[mid if 16 <= b < 40 else 0.0 for b in range(HALO)])
+        styled(fw, CONTOUR, level=[mid if 16 <= b < 40 else 0.0 for b in range(HALO)], spin=spin)
         return [min(line) for line in cz(fw).ridge]
     assert max(a - b for a, b in zip(tops(0.0), tops(1.0))) > 25
+
+
+def contour_frame(fw, width=375, kick=0.0, **fields):
+    """A contour frame: its strokes (contour_marks), and what it worked out for them, each ridgeline's heights, as
+    many points as the page is wide."""
+    marks = contour_marks(fw, width=width, kick=kick, **fields)
+    n = (width - 2 * MARGIN - 1) // CONTOUR_STEP + 2
+    return marks, [list(line)[:n] for line in cz(fw).ridge]
+
+
+def flat(points):
+    return [c for p in points for c in p]
+
+
+@pytest.mark.parametrize('width', [375, 225])
+def test_each_ridgeline_is_drawn_whole_once(fw, width):
+    """The frame the contour works out is the frame it draws: every ridgeline's every step, point to point every
+    CONTOUR_STEP px and to the page's right edge, is drawn once, and nothing else."""
+    marks, ridge = contour_frame(fw, width=width, kick=1.0, level=[0.6] * HALO, bass=0.7)
+    n = len(ridge[0])
+    xs = [MARGIN + i * CONTOUR_STEP for i in range(n - 1)] + [width - MARGIN]
+    drawn = sorted(seg for _, _, segs in marks for seg in segs)
+    want = sorted(((xs[i], line[i]), (xs[i + 1], line[i + 1])) for line in ridge for i in range(n - 1))
+    assert len(drawn) == len(want) and flat(flat(drawn)) == pytest.approx(flat(flat(want)), abs=1e-3)
+
+
+def test_the_contour_drifts_with_time_at_steady_levels(fw):
+    """docs/ipod.md: a moving landscape. At steady levels, a later time moves a ridgeline."""
+    then, later = (contour_frame(fw, spin=spin, level=[0.5] * HALO, bass=0.5)[1] for spin in (0.0, 1.0))
+    assert then != later
+
+
+def test_every_band_from_the_mids_up_moves_the_contour(fw):
+    """docs/ipod.md: the mids and highs ripple the lines. Each band from the mids up, alone at full, moves the
+    contour."""
+    still = contour_frame(fw)[1]
+    for band in range(16, HALO):
+        assert contour_frame(fw, level=[float(b == band) for b in range(HALO)])[1] != still, band
+
+
+def test_the_mids_stir_the_ripples_far_from_their_mound(fw):
+    """The mids ripple the lines: the last ridgeline, the furthest from their mound, strays about its own mean height
+    no less as the mids rise from nothing to half to full, and more at full than with none."""
+    def swing(mid):
+        heights = contour_frame(fw, level=[mid if 16 <= b < 40 else 0.0 for b in range(HALO)])[1][-1]
+        mean = sum(heights) / len(heights)
+        return sum((h - mean) ** 2 for h in heights) / len(heights)
+    none, half, full = swing(0.0), swing(0.5), swing(1.0)
+    assert none <= half <= full and none < full
+
+
+@pytest.mark.parametrize('loud', [dict(kick=1.0, bass=1.0),
+                                  dict(level=[1.0 if 16 <= b < 40 else 0.0 for b in range(HALO)])],
+                         ids=['bass', 'mids'])
+def test_a_mound_is_high_in_one_place_and_falls_away_to_the_page_s_edges(fw, loud):
+    """The bass's mound and the mids' each rise over 25 px in one place and fall away from it: the first and the last
+    ridgeline, far up and down the page, and the tallest ridgeline's two ends, far across it, rise under three quarters
+    of the peak."""
+    still, lifted = contour_frame(fw)[1], contour_frame(fw, **loud)[1]
+    rise = [[a - b for a, b in zip(p, q)] for p, q in zip(still, lifted)]
+    peak = max(max(line) for line in rise)
+    most = max(rise, key=max)
+    assert peak > 25
+    assert max(max(rise[0]), max(rise[-1])) < 0.75 * peak
+    assert max(most[0], most[-1]) < 0.75 * peak
 
 
 # The drawing itself, as vgcanvas is given it, in the slide area's coordinates.
@@ -1870,6 +2000,18 @@ def test_the_page_is_live_or_at_rest_never_both(fw, which):
         setattr(v, which, now.now + 40 - since)
         tick(now)
         assert (v.quiet, fw.fn('visualizer_live', C.c_int)()) == ((1, 0) if since > 1500 else (0, 1))
+
+
+@pytest.mark.parametrize('after, moves', [(1500, True), (1501, False)])
+def test_the_pulsar_s_lines_stop_moving_1_5_s_after_the_sound_does(fw, after, moves):
+    """1.5 s after the audio stops the page comes to rest (docs/internals.md, Visualizer): the Pulsar's lines still
+    step 1500 ms after the last sound heard, and not 1501 ms after it."""
+    now, tap = ticking(fw, style='4')
+    tick(now, sound=tap)
+    assert now.v.heard == now.now
+    row = now.v.row
+    tick(now, step=after)
+    assert (now.v.row != row) == moves
 
 
 def test_playing_with_nothing_heard_is_not_at_rest(fw):

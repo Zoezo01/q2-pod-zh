@@ -11,7 +11,7 @@ ZIP_SHA = '4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e'
 # 钉住（重新打的 ZIP 永远对不上官方那个）。
 TAR_SHA = '7f57884420e324ac3263571d96a35f04bbef79f35dac34162655c5822bdaa684'
 DEMO_SHA = 'e65d638d6e70332b4c3193af8ac2044941ec0157d20e41e40233aac5b0c2c59f'
-VERSION = '1.9.7'  # major.minor.patch, single digits, shown as is (About and release tag)
+VERSION = '1.9.9'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
 # 本分支的 Release 由自己发：网络更新读这个仓库的 releases/latest，release_zh.py 也往这里传。
 # 所以 Release 的 tag 必须正好等于 RELEASE_TAG（A 线是裸 VERSION，之后是 VERSION 点位），
@@ -109,7 +109,7 @@ HOOKS = {
     'dialog_statusbar_dialog_init': (0x4a2338, 'ringnav_quick_settings', 'quicksettings'),
     # An Albums row: the album it opens keeps only that album's songs
     'load_album_detaillist': (0x513bac, 'ringnav_album_detail', 'detail'),
-    # An artist's tabs: its albums' art keys (navigation.c ringnav_artist_list)
+    # An artist's tabs: its albums' art keys (library_pages.c ringnav_artist_list)
     'load_localartist_list': (0x51405c, 'ringnav_artist_list', 'artist'),
     # The three songtable writers; Coverflow keeps its album list until one runs.
     'scanAllMusicFile': (0x5072f8, 'coverflow_scan_all', 'scan_all'),
@@ -135,9 +135,9 @@ HOOKS = {
     'folder_back': (0x512778, 'ringnav_folder_back', 'folder_back'),
     # Folder's roots: OTG only with a drive plugged in (g_otg_status)
     'folder_load_top': (0x511ff8, 'ringnav_folder_top', 'folder_top'),
-    # Folder view's row click: a folder entered pushes its list in (navigation.c)
+    # Folder view's row click: a folder entered pushes its list in (library_pages.c)
     'folder_click': (0x532414, 'ringnav_folder_click', 'folder_click'),
-    # Every input event, before the window manager: the wheel, chord and wake gates, a card game's input (navigation.c)
+    # Every input event, before the window manager: the wheel, chord and wake gates, a card game's input (input_gates.c)
     'window_manager_dispatch_input_event': (0x680a4c, 'ringnav_input', 'input'),
     # SyncLink's (Eddict Player's) play/pause, previous and next pass the Buttons lock (#113)
     'main_loop_post_key_event': (0x69ebac, 'ringnav_post_key', 'post_key'),
@@ -147,7 +147,7 @@ HOOKS = {
     'read_artistype_value': (0x4fee80, 'ringnav_read_artistype', None),
     # Tag reads: a FLAC's "ALBUM ARTIST" when stock's libtag finds no ALBUMARTIST
     'toolsGetMusicInfo': (0x5d8b98, 'ringnav_music_info', 'music_info'),
-    # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow.c)
+    # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow_art.c)
     'toolsGetAlbumCover': (0x5d709c, 'ringnav_album_cover', 'album_cover'),
     # Power gains Charge limit; Playback gains Artists (Album Artist)
     'systemset_sysset_page_init': (0x4d3ba8, 'ringnav_systemset', 'systemset'),
@@ -179,6 +179,8 @@ HOOKS = {
     'kugou_obtainlyric': (0x51b3f4, 'ringnav_lyric_search', None),
     # its ⋯ page: Download Album Lyrics under stock's Download Cover & Lyrics (onlinematch.c)
     'playermore_page_init': (0x539f60, 'ringnav_playermore', 'playermore'),
+    # Update Library's page: Full scan (library_scan.c)
+    'updatemusic_page_init': (0x542514, 'ringnav_updatemusic', 'updatemusic'),
     # Classic's Search: its tabs' words, after stock's init writes them (navigation.c)
     'dialog_search_dialog_init': (0x49ff6c, 'ringnav_search_init', 'search_init'),
     # Search (stock_map.tsv's names): what a tab's query was asked and left; the dialog coming back on top, which
@@ -187,7 +189,7 @@ HOOKS = {
     'search_load_results': (0x49c924, 'ringnav_search_query', 'search_query'),
     'search_dialog_on_foreground': (0x49f924, 'ringnav_search_foreground', 'search_foreground'),
     'search_run_query': (0x49fc68, 'ringnav_search_confirm', 'search_confirm'),
-    # The sleep timer's switch as a row, under a set that hides its toolbar (navigation.c)
+    # The sleep timer's switch as a row, under a set that hides its toolbar (settings.c)
     'systemset_sleepshutdown_page_init': (0x4d1224, 'ringnav_sleeptimer', 'sleeptimer'),
     # Classic's Set Date and Set Time: the title and the selectors' changes, after stock's init (clock.c)
     'systemset_manualtime_page_init': (0x4cc83c, 'ringnav_manualtime', 'manualtime'),
@@ -240,11 +242,11 @@ HOOKS = {
     'bigcover_page_init': (0x52db48, 'ringnav_bigcover', 'bigcover'),
     # Every window's asset (window_open's): Centred Now Playing's page (navigation.c ringnav_ui_load)
     'ui_loader_load_widget_with_parent': (0x667304, 'ringnav_ui_load', 'ui_load'),
-    # Status bar's 1 s tick: the payload's play state, before any paint (navigation.c bar_sync)
+    # Status bar's 1 s tick: the payload's play state, before any paint (status_bar.c bar_sync)
     'systembar_showface': (0x5417d0, 'ringnav_showface', 'showface'),
     'style_get_color': (0x65d4dc, 'ringnav_style_color', 'color'),
     'image_manager_add': (0x657b44, 'ringnav_image_add', 'image'),
-    # Song rows: no format badge (navigation.c ringnav_badge)
+    # Song rows: no format badge (library_pages.c ringnav_badge)
     'list_get_img_pic': (0x50c5fc, 'ringnav_badge', None),
     # Every scrolling label's start: its delay and pace (navigation.c ringnav_hscroll_start)
     'hscroll_label_start': (0x5fb4ac, 'ringnav_hscroll_start', 'hscroll_start'),
@@ -442,7 +444,7 @@ LOG_HOOK = (b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.er
             b'        mkdir /tmp/q2-log && mount -t tmpfs -o size=8m q2-log /tmp/q2-log && ln -s /tmp/q2-log/demo.log /tmp/q2-demo.log\n'
             b'        (while sleep 60; do n=$(wc -c 2>/dev/null </tmp/q2-demo.log); [ "${n:-0}" -gt 4000000 ] && : >/tmp/q2-demo.log; done) &\n'
             b'        while :; do\n            /usr/bin/q2mpris >>/tmp/q2-demo.log 2>&1 &\n            /release/bin/demo >>/tmp/q2-demo.log 2>&1\n')
-# --dev only: the stale-press notes (navigation.c stale_note) go to /mnt/data/q2-wheel.log, which the next boot
+# --dev only: the stale-press notes (input_gates.c stale_note) go to /mnt/data/q2-wheel.log, which the next boot
 # appends to the card's q2-wheel.log, when the card is up, up to 256 KB. In BOOT_HOOK's start path.
 WHEEL_LOG_HOOK = (b'        # card folder .$1\'s binary $2 in demo\'s place, its log $2.log beside it\n',
                   b'        w=/mnt/data/q2-wheel.log\n'
@@ -497,8 +499,26 @@ CARD_MOUNT_LINE = (b'ntfs-3g %s /mnt/mmc\0', b'q2mount %s /mnt/mmc\0')
 # Stock's Wi-Fi passwords, root's alone: wpa_supplicant (v2.9, update_config=1) saves each join as a .tmp it renames,
 # so the file takes its launcher's umask. wifi_connect.sh, the only one (demo runs it at each link-up), gives it 077 and
 # tightens the file a Reset's template copy left.
+# A supplicant whose first scan joins nothing can stay DISCONNECTED until a scan is asked. The watcher
+# after it asks one scan at 15, 30 and 60 s while the state is DISCONNECTED or INACTIVE and a network with an SSID is
+# saved; it ends at COMPLETED, or when the supplicant it started is no longer running (Wi-Fi off, a second start).
+# Its stdio is /dev/null, so the script returns at once. ponytail: 15, 30 and 60 s are guesses at a first scan's wait.
+WIFI_RESCAN = b'''	(
+		p=$(pidof wpa_supplicant)
+		for t in 15 15 30; do
+			sleep $t
+			[ -n "$p" ] && [ "$(pidof wpa_supplicant)" = "$p" ] || exit 0
+			s=$(wpa_cli -i$INTERFACE status)
+			echo "$s" | grep -qx 'wpa_state=COMPLETED' && exit 0
+			echo "$s" | grep -Eqx 'wpa_state=(DISCONNECTED|INACTIVE)' || continue
+			wpa_cli -i$INTERFACE list_networks | sed -n '2,$p' | cut -f2 | grep -q . || continue
+			wpa_cli -i$INTERFACE scan > /dev/null
+		done
+	) </dev/null >/dev/null 2>&1 &
+'''
 WIFI_CONNECT = 'usr/bin/wifi_connect.sh'
-WPA_HOOK = (b'\twpa_supplicant -Dnl80211', b'\tumask 077\n\tchmod 600 $WPA_CONF\n\twpa_supplicant -Dnl80211')
+WPA_HOOK = (b'\twpa_supplicant -Dnl80211 -i$INTERFACE -c$WPA_CONF -B\n',
+            b'\tumask 077\n\tchmod 600 $WPA_CONF\n\twpa_supplicant -Dnl80211 -i$INTERFACE -c$WPA_CONF -B\n' + WIFI_RESCAN)
 # APP_UID's name, in video and audio: dbus-daemon (libdbus 1.12) takes a peer's groups from getpwuid and getgrouplist,
 # not from the socket, so bluealsa.conf's group="audio" lets a card app play over Bluetooth only with these.
 PASSWD, PASSWD_HOOK = 'etc/passwd', (b'/var/run/dbus:/bin/sh\n', f'/var/run/dbus:/bin/sh\napp:x:{APP_UID}:{APP_UID}:card apps:/tmp:/bin/false\n'.encode())
@@ -535,8 +555,8 @@ DEFAULT_CONFIG = 'release/assets/default/raw/config.ini'
 DEFAULT_CONFIG_OFF = (b'COVERMODE', b'STANDBYMODE', b'WHEELMODE')
 def default_config(config):
     for key in DEFAULT_CONFIG_OFF:
-        check(config.count(b'\n%s=1\n' % key) == 1, 'Unexpected default config.ini')
-        config = config.replace(b'\n%s=1\n' % key, b'\n%s=0\n' % key)
+        config, n = re.subn(rb'(?m)^%s=1$' % key, b'%s=0' % key, config)
+        check(n == 1, 'Unexpected default config.ini')
     # Stock's ends without a newline, so the first section a save added came out as NAVHIDE=0[Q2POD], which no read
     # finds: the first Q2 Pod setting saved after a reset was lost once.
     return config if config.endswith(b'\n') else config + b'\n'
@@ -552,7 +572,7 @@ LOCK_CLOCK_12H = (b'hh:mm\0\0\0HH:TT\0', b'hh:mm\0\0\0H:mm\0\0')
 # Now Playing's info page: its one fill (0x53bc78), a bal, becomes jal ringnav_np_info, which tidies the lines.
 NP_INFO_CALL = 0x53d308
 # Now Playing's 250 ms timer (0x53d810): its call of the page update (0x53cf08), a bal, becomes jal ringnav_np_tick,
-# which skips it while the screen is off unless a flag the update consumes is set (navigation.c).
+# which skips it while the screen is off unless a flag the update consumes is set (now_playing.c).
 NP_TICK = 0x53d840
 # Now Playing's A-B markers (0x53baa4): its three calls of their x (0x53b9d8), each a bal, become jal ringnav_ab_x,
 # which puts them on Classic's bar as ipod_times fitted it to the track.
@@ -560,6 +580,9 @@ AB_X_CALLS = (0x53bb78, 0x53bbf4, 0x53bc04)
 # Songs' row bind (0x4ab208): a record with no artist gets stock's "Unknown Artist" through this getFormatString jalr,
 # which becomes jal ringnav_song_unknown.
 SONG_UNKNOWN_CALL = 0x4ab424
+# An album's songs in stock's rows: the album page's one call of its row builder (0x4a7f44) and Go to Album's of its row
+# bind (0x538368), each a bal, become jals that add a disc's caption (discs.c).
+DISC_ROWS = ((0x4a8d6c, 'albuminfo_row', 'ringnav_album_row'), (0x538ca4, 'songlist_row', 'ringnav_songlist_row'))
 # table_client's load loop: its on_load_data jalr becomes jal ringnav_table_load, which calls it and
 # then re-picks the row's faces for the text it bound (the load is lw t9, TABLE_LOAD_DATA(s4) at -0x14).
 TABLE_LOAD_CALL = 0x5dcdac
@@ -570,13 +593,19 @@ FOLDER_NAME = ((0x532cb0, 0x24050200, 0x240601ff),  # a2 = 511
                (0x532cc4, 0x8e260008, 0x8e250008))  # a1 = record->name
 # mclNextSong's shuffle pick; the payload calls the stock pick, then applies a pending Play next.
 SHUFFLE_CALL = (0x5c0870, 0x0411e7d7)  # bal mcl_shuffle_pick; its delay slot (a0=1) stays
+# Wi-Fi names (patch/wifi_name.c): the two calls of stock's \x-only decoder, networkGetWifiResult's (jalr, from the
+# stack slot 0x31c) and networkGetConnectName's (bal), and networkGetSsidList's strchr for a saved name's and a saved
+# password's closing quote (jalr, delay slot a0 stays). Each becomes a jal to its payload function, which takes the
+# same arguments.
+WIFI_NAME_CALLS = ((0x5c376c, 0x0320f809, 'wifi_name_scan'), (0x5c2bac, 0x0411fac3, 'wifi_name_scan'),
+                   (0x5c4f20, 0x0320f809, 'wifi_name_close'), (0x5c5094, 0x0320f809, 'wifi_name_close'))
 # Hold Return: only on_wm_keylong_fun's final Home call (bal) changes; all stock gates and its release
 # guard precede it. It becomes jal compact_now_playing (docs/ipod.md#hold-return).
 HOLD_RETURN = (0x4f29cc, 0x0411117c)
 # Hold Play/Pause and Return: input_device_status' long press is 1000 ms for every key but 232 (unused on the
 # Q2). The key-down's lw $t9 timer_add becomes move $a3, $s3 (the key) and its jalr jal ringnav_hold_timer; the
 # timer's bal input_device_status_find_key_long_press_info becomes jal ringnav_hold_info. Both give KEY_HOLD_MS
-# to those two keys (patch/navigation.c, docs/internals.md#queue-menu).
+# to those two keys (patch/input_gates.c, docs/internals.md#queue-menu).
 HOLD_KEYS = ((0x6b3658, 0x8f99b228, 0x02603825, None), (0x6b3668, 0x0320f809, None, 'ringnav_hold_timer'),
              (0x6b39b8, 0x0411ffa4, None, 'ringnav_hold_info'))
 # V1.36's input_device_status takes a key-down for a press it has ended (should_abort: the window in front changed
@@ -586,13 +615,19 @@ HOLD_KEYS = ((0x6b3658, 0x8f99b228, 0x02603825, None), (0x6b3668, 0x0320f809, No
 # once the new time had run. The branch past the clearing is taken always, as V1.32's code
 # (docs/internals.md#queue-menu).
 KEY_ABORTED = (0x6b35fc, 0x10400011, 0x10000011)
+# The long-press timer marks a key's record emitted once its hold's dispatch returns. Centre's hold runs Shut Down?'s
+# modal loop inside that dispatch and its release empties the record there, so the mark stayed on the empty record and
+# the next key to take it had no hold, once. li $v0, 1 becomes lw $v0, 0($s5), the record's key: its nonzero code marks
+# a record still in use and 0 leaves an empty one clear; the mark is only tested against 0
+# (docs/internals.md#held-keys).
+KEY_EMITTED = (0x6b3ac8, 0x24020001, 0x8ea20000)
 # device_standby's bal awake_screen after the resume from Standby becomes li $v0, 1: the screen stays dark,
 # so the resuming key acts as it does dark (Play plays, centre wakes).
 STANDBY_WAKE = (0x5024b4, 0x0411ff26, 0x24020001)
 # config_init reads SYSSET NAVHIDE and WHEELMODE, V1.36's Show Navigation Bar and Wheel Function, into g_navhide_flag and
 # g_wheelmode. Q2 Pod's themes own the bar and every list's box, and its wheel is built on stock's Volume Mode (1): NAVHIDE's
 # sb stores $zero (the bar shown) and WHEELMODE's movz $v0, $zero, $v1 becomes li $v0, 1, whatever the keys hold. Neither
-# key is written, and stock's two rows are not offered (navigation.c ringnav_display, ringnav_systemset).
+# key is written, and stock's two rows are not offered (settings.c ringnav_display, ringnav_systemset).
 NAV_SHOWN = (0x504b5c, 0xa0620000, 0xa0600000)
 WHEEL_MODE = (0x504ba4, 0x0003100a, 0x24020001)
 # 中文版不打上游 1.8.5 的 LANGUAGE_EN：那条把 config_init 读 SYSSET LANGUAGE 的 atoi 改成 li $v0, 2（en_US），
@@ -614,7 +649,7 @@ NP_CENTRE = (0x53dbac, 0x1443000d, 0x1000000d)
 # goes on to on_wm_keyup_fun again (its bne is a b, to the wheel's test, which passes it); Return and Cancel still stop it.
 SCAN_CENTRE = (0x4a2acc, 0x14430009, 0x10000009)
 # V1.36's on_wm_keyup_before_fun applies Buttons lock on the lit lock window too (beqz g_lockscreen_pageflag past the lock).
-# Buttons lock stays the dark screen's (navigation.c lock_names), as V1.32's: the branch is taken always.
+# Buttons lock stays the dark screen's (settings.c lock_names), as V1.32's: the branch is taken always.
 KEYLOCK_LIT = (0x4f2728, 0x10400010, 0x10000010)
 # V1.36's volume_dialog_on_keyup leaves at once with the screen off (beqz g_backlight_status), so a dark wheel tick over the
 # volume dialog falls through to on_wm_keyup_fun, which opens "dialog/volume_dialog" again: navigator_to looks an open window
@@ -632,7 +667,7 @@ VOL_DARK = (0x4a36b4, 0x10400045, 0)
 MORE_ARTIST_CLOSE = ((0x5399d4, 0x2624ccf8, 0x26240000 | 0x786994 & 0xffff), (0x539a00, 0x2484ccdc, 0x24840000 | 0x779d3c & 0xffff))
 # on_wm_idle_status, stock's idle callback (every UI pass), calls player_mainscheduling (jalr $t9), whose
 # mclAutoChange asks hciplayer for its status and waits for the answer: 40 to 125 round trips a second.
-# The call goes through ringnav_mainscheduling (navigation.c), which paces it (docs/internals.md#battery).
+# The call goes through ringnav_mainscheduling (ui_loop.c), which paces it (docs/internals.md#battery).
 MAINSCHEDULING_CALL = (0x4f42a4, 0x0320f809)
 # screen_action(0)'s bal disable_fb: with the lock screen on and no lock window up, the framebuffer goes black first
 # (lockscreen.c lockscreen_dark, docs/internals.md#lock-screen)
@@ -704,7 +739,7 @@ LYRIC_OPEN = (0x5bc30c, 0x0320f809)
 GRID_COVER = ((0x4f863c, 0x4f8638, 'coverflow_album_cover'), (0x4f9738, 0x4f9728, 'coverflow_folder_cover'),
               (0x4f97f4, 0x4f97f0, 'coverflow_grid_cover'))
 # Stock's three libpng routines never test their _setjmp, so a libpng error's longjmp started the read or the write
-# again, forever (coverflow.c, PNG_GUARD): the reader for an embedded PNG (0x5c91bc), and toolsGrayPngConvRgbPng's
+# again, forever (coverflow_art.c, PNG_GUARD): the reader for an embedded PNG (0x5c91bc), and toolsGrayPngConvRgbPng's
 # read and write of a PNG cover file. Each row: the jalr png_init_io after the _setjmp, which becomes jal its
 # guard; the words from the _setjmp's lw $t9 up to that jalr (nothing between them writes $v0); the guard; and the
 # stock ending it sends an error to (patch/offsets.inc), with the words there.
@@ -725,7 +760,11 @@ PNG_GRAY_WORDS = ((0x5cb93c, (0xafa20054,)), (0x5cba0c, (0xafa2004c,)),
                   (0x5cb838, (0x8f99fa88, 0x0320f809, 0x8fa40048, 0x1000ffec, 0x2402ffff)))
 # The bal toolsTrimLeft on each name copy in the two library name comparators (0x5cc870, 0x5cd188, the
 # Chinese and other-language sorts); they become jal ringnav_sort_key, which also drops a leading article.
-SCAN_REFRESH = (0x5dc4d8, 0x0411fd8d)  # toolsLoadAllFile's existing-song check, folder scans only
+SCAN_REFRESH = (0x5dc4d8, 0x0411fd8d)  # toolsLoadAllFile's existing-song check, each song's
+# toolsLoadAllFile's call of itself for a subfolder (jalr) and its listing of the folder again after it (bal, its delay
+# slot's move harmless), in the one deque all folders shared: ringnav_scan_subfolder gives each subfolder its own.
+SCAN_SUBFOLDER = (0x5dc5d0, 0x0320f809)
+SCAN_RELIST = (0x5dc5fc, 0x0411e7c8)
 AUDIO_EXTENSION_CALLS = (0x5d4cac, 0x5d69fc)  # toolsLoadDirectory and recursive scan
 M3U_DIR_CALL = 0x518768  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
 # localmusic_playlist_row_on_click's tk_thread_create(localmusic_playlist_add_selected, 0), the picker's add of the
@@ -746,6 +785,9 @@ TAG_TEXT = (0x5d8ad4, 0x0320f809)
 # title at +0x280) becomes jal ringnav_genre_copy. Its delay slot still loads the joined genre into
 # a1; bounding this one copy covers both the library scan and the player's tag reads.
 GENRE_COPY = (0x5d8f34, 0x0320f809)
+# toolsGetMusicInfo's taglib_tag_year(tag) (lw t9 of its GOT slot, jalr, the tag into a0 in the delay slot)
+# becomes jal ringnav_tag_year(tag, file): the lw becomes move a1,s3, the TagLib file since taglib_file_new.
+TAG_YEAR = (0x5d9070, 0x8f99f610)
 # The CUE sheet parser (the unnamed function after toolsFreeStSongInfo) ran each field through the same
 # toolsIconvConvert(field, "utf-8", "gbk"); its seven bal become jal ringnav_cue_text.
 CUE_TEXT = (0x5d3328, 0x5d33ec, 0x5d34a4, 0x5d3560, 0x5d3820, 0x5d3bdc, 0x5d3f64)
@@ -758,7 +800,14 @@ DIALOG_CLOSE = 0x652874
 # slot) becomes jal ringnav_scan_dir, which skips every hidden folder, as Folder view's list does: a card
 # app's own (q2-deezer's stream cache) never joins the Library.
 SCAN_DIRS = (0x5d6864, 0x0320f809)
-# Library Albums' cover cache names (navigation.c art_key): the row renderer's snprintf of the name,
+# An artist's albums tab (getAlbumByAlbumArtist, Album Artist mode) finds its albums by albumsonger like the name,
+# case aside, as Artists groups the names (COLLATE NOCASE). Its row callback (0x5070c0) then kept a row only if
+# strcmp(name, the row's albumsonger) was 0, so an album artist spelled "Florence + the Machine" on some albums and
+# "Florence + The Machine" on others showed one spelling's albums. The callback's lw $25 of strcmp's GOT slot
+# becomes a load of strcasecmp's slot, STRCASECMP_GOT from GP, which demo already imports, so the match is case aside.
+ARTIST_ALBUM_MATCH = (0x507134, 0x8f99f8dc)  # lw $25, -0x724($gp)
+STRCASECMP_GOT = -0x8d4
+# Library Albums' cover cache names (library_pages.c art_key): the row renderer's snprintf of the name,
 # with a2 the row (addiu a2,"%s" becomes move a2,s3), the Albums page's albumcoverinfo_init calls
 # and the album page's big cover snprintf become jal to the payload; so do an artist page's albums
 # renderer (its row in s2) and albumcoverinfo_init calls on tab entry, return and init.
@@ -1218,7 +1267,7 @@ PLAY_MARK = 0x25b6
 
 def play_mark(font):
     """U+25B6 drawn into font, a face without one: the mark before View Queue's playing title
-    (navigation.c stock_row_style), which a row could otherwise only show in stock's face. A triangle on
+    (row_layout.c stock_row_style), which a row could otherwise only show in stock's face. A triangle on
     the middle of the capitals, 78% of their height, its left edge a pixel in at a Classic row's size."""
     cap = font['OS/2'].sCapHeight
     x0, x1, y0, y1 = round(cap * .073), round(cap * .773), round(cap * .11), round(cap * .89)
@@ -1538,7 +1587,7 @@ FUNCTIONS = {
  'window_manager_get_top_window': ('widget_t *', 'widget_t *'),
  'window_manager_is_animating': ('int', 'widget_t *'),
  'window_manager_get_pointer_pressed': ('int', 'widget_t *'),
- 'main_loop': ('void *', 'void'),  # +LOOP_PRESSED: the touch thread's own down flag (navigation.c stale_note)
+ 'main_loop': ('void *', 'void'),  # +LOOP_PRESSED: the touch thread's own down flag (input_gates.c stale_note)
  'widget_get_visible': ('int', 'widget_t *'),
  'widget_get_prop_bool': ('int', 'widget_t *, const char *, int'),
  'widget_get_prop_int': ('int', 'widget_t *, const char *, int'),
@@ -1619,6 +1668,7 @@ FUNCTIONS = {
  'slide_menu_scroll_to_prev': ('int', 'widget_t *'),
  'table_client_stop_animator_scroll': ('int', 'widget_t *'),
  'table_client_set_yoffset': ('int', 'widget_t *, int'),
+ 'table_client_set_rows': ('int', 'widget_t *, unsigned'),
  'table_row_of': ('widget_t *', 'widget_t *'),  # the table row holding a widget, or 0
  'widget_dispatch_simple_event': ('int', 'widget_t *, unsigned'),
  'scroll_view_set_offset': ('int', 'widget_t *, int, int'),
@@ -1641,8 +1691,8 @@ FUNCTIONS = {
  'widget_set_text': ('int', 'widget_t *, const unsigned *'),
  'widget_off_by_func': ('int', 'widget_t *, unsigned, void *, void *'),
  'widget_off_by_ctx': ('int', 'widget_t *, void *'),  # Home's Library list (home.c library_rows)
- 'on_home_music_onclick': ('int', 'void *, event_t *'),  # stock's Library card, which Home's Full keeps (coverflow.c home_library)
- 'on_home_stream_onclick': ('int', 'void *, event_t *'),  # stock's Streaming card, the same (coverflow.c home_streaming)
+ 'on_home_music_onclick': ('int', 'void *, event_t *'),  # stock's Library card, which Home's Full keeps (coverflow_home.c home_library)
+ 'on_home_stream_onclick': ('int', 'void *, event_t *'),  # stock's Streaming card, the same (coverflow_home.c home_streaming)
  'window_close': ('int', 'widget_t *'),
  'dialog_quit': ('int', 'widget_t *, unsigned'),  # quick settings' close, as its swipe up ends (0x4a1fd8)
  'window_manager_close_window_force': ('int', 'widget_t *, widget_t *'),
@@ -1674,12 +1724,18 @@ FUNCTIONS = {
  # Long Songs (library_lists.c): a file's length, probed once, as stock's scanner reads tags
  'taglib_file_new': ('void *', 'const char *, int'),
  'taglib_file_tag': ('void *', 'void *'),
+ 'taglib_tag_year': ('unsigned', 'void *'),  # tags.c ringnav_tag_year
  'toolsCheckItemExist': ('int', 'void *, const char *, int'),
  'toolsGetMusicInfo': ('int', 'int, char *, const char *'),
  'toolsFixId3ErrorCode': ('void', 'int, const char *, char *, char *, int'),  # tags.c ogg_music_info
  'toolsUpdateDbTable': ('int', 'const char *, const char *'),
  'toolsTrimRight': ('void', 'char *'),
  'toolsHanziToPinyin': ('int', 'const char *, char *'),
+ 'toolsInitDatabase': ('int', 'const char *, const char *, int, int'),  # library_scan.c: db, table, drop, 0
+ 'toolsClearDbCount': ('void', 'void'),
+ 'toolsLoadAllFile': ('int', 'const char *, const char *, int'),  # dir, table, check; scan_subfolder.c too
+ 'toolsDatabaseCommit': ('void', 'void'),
+ 'toolsGetFreeSpace': ('int', 'const char *'),  # over 1 MB
  'toolsGetUserStop': ('int', 'void'),  # toolsStopUpdateMusic's flag: the scan dialog's Back
  'taglib_file_audioproperties': ('void *', 'void *'),
  'taglib_file_free': ('void', 'void *'),
@@ -1701,7 +1757,7 @@ FUNCTIONS = {
  'getAllAlbum': ('int', 'void'),
  # Shuffle Songs (library_lists.c): every song, shuffle saved as the play-mode setting does, a random start
  'getAllMusic': ('int', 'int'),
- 'music_nagvation_title': ('int', 'int'),  # Library -> Songs' load (navigation.c songs_load)
+ 'music_nagvation_title': ('int', 'int'),  # Library -> Songs' load (library_pages.c songs_load)
  'mclGetPlayM3uFlag': ('int', 'void'),  # stock ignores Folder Skip on an M3U (playback.c change_restarts)
  'config_playmode': ('int', 'int, int'),
  'toolsRandnum': ('int', 'int'),
@@ -1728,7 +1784,7 @@ FUNCTIONS = {
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),
  'widget_move_resize': ('int', 'widget_t *, int, int, int, int'),
- # The artist page's toolbar (navigation.c artist_bar): its tabs move down under it
+ # The artist page's toolbar (library_pages.c artist_bar): its tabs move down under it
  'widget_set_self_layout_params': ('int', 'widget_t *, const char *, const char *, const char *, const char *'),
  'widget_layout': ('int', 'widget_t *'),
  'tk_str_end_with': ('int', 'const char *, const char *'),
@@ -1829,6 +1885,8 @@ FUNCTIONS = {
  'db_song_row_callback': ('int', 'void *, int, char **, char **'),  # select * rows of songtable: a song record each (songs_by_path)
  'albumcoverinfo_init': ('int', 'void *'),  # a list's cover tasks, each a copy of its row's name and path
  'class_icon': ('int', 'widget_t *, int'),  # Artists, Composers and Genres rows' img_icon (CLASS_ICON)
+ 'albuminfo_row': ('int', 'widget_t *, int'),  # the album page's row i in a list_item (ringnav_album_row)
+ 'songlist_row': ('int', 'widget_t *, int'),  # Go to Album's row i bound to a pooled button (ringnav_songlist_row)
  'np_info': ('int', 'widget_t *'),  # Now Playing's info page labels (ringnav_np_info)
  'ab_x': ('int', 'int'),  # an A-B marker's x for a point (ringnav_ab_x)
  'getFormatString': ('int', 'const char *, char *, int'),  # a string's label in the language: key, out, size
@@ -1883,6 +1941,8 @@ PRIVATE_FUNCTIONS = {
     "folder_click": HOOKS['folder_click'][0],  # folder_page's row click (folder_enter, then a file's queue)
     "saver_cover": HOOKS['saver_cover'][0],  # the lock window's img_playcover from the playing track
     "saver_unlock": 0x53ec68,  # the lock window's app_gesture slide (event 0x2004): ends its timer, window_close
+    "albuminfo_row": 0x4a7f44,  # the album page's song row builder (DISC_ROWS)
+    "songlist_row": 0x538368,  # Go to Album's row bind (DISC_ROWS)
     "np_info": 0x53bc78,  # Now Playing's info page labels, from the track (NP_INFO_CALL)
     "ab_x": 0x53b9d8,  # an A-B marker's x, on the boot set's np_bar_x and np_bar_w (AB_X_CALLS)
     "fwupdate_tf": 0x4c7eb4,  # systemset_fwupdate_page's row 0 click (0x4c84cc): stock's TF card update
@@ -1904,6 +1964,7 @@ GLOBALS = ['tidal_albuminfo_thread_run', 'tidal_collection_thread_run',  # 2: a 
            'g_keytone_flag', 'g_folder_layer', 'g_otg_status', 'g_delete_flag', 'g_volume', 'g_maxvolume',
            'g_sleepflag',  # the Sleep Timer's switch: 1 while its count (g_sleep_time) runs (sleep_row.c)
            'g_standbyflag',  # Auto-standby's switch (SYSSET STANDBYMODE): 1 on (system.c ringnav_standby_row)
+           'g_output_way',  # the headphone jacks' output: 1 Line Out (systembar_showface's "LO")
            'g_po_status', 'g_bal_status',  # 3.5 mm and 4.4 mm jacks: 1 plugged (check_headset_status)
            # one-shot flags Now Playing's update consumes: a track change, a forced refresh, the cover parsed (ringnav_np_tick)
            'g_autochange_flag', 'g_forcerefresh_flag', 'g_playcover_finishflag',
@@ -1989,7 +2050,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c']
+NAVIGATION = ['navigation.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'np_marks.c', 'rotate.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
@@ -2033,7 +2094,8 @@ def compile_payload(out):  # pragma: no mutate block
         f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_audio_extension', '--undefined=ringnav_record_sort', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
         '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=addon_m3u_dir', '--undefined=ringnav_playlist_add', f'--undefined={COVERINFO_CALL[2]}',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
-        '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
+        '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', '--undefined=ringnav_scan_subfolder', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
+        *[f'--undefined={name}' for *_, name in WIFI_NAME_CALLS],
         *nav,out/'trampoline.o',*extra,'-o',out/'patch.elf')
     run('llvm-objcopy','-O','binary',out/'patch.elf',out/'patch.bin')
     return symbols(out/'patch.elf')
@@ -2090,6 +2152,23 @@ def patch_m4b_cover(raw):
     append_payload(image, payload, base, len(payload), 'TagLib cover')
     struct.pack_into('<I', image, segments(image)[-1][0] + 24, 5)  # immutable code/data
     patch_word(image, site, 0x1040004a, branch(0x10000000, site, base), 'TagLib M4A cover branch')
+    return bytes(image)
+
+TAGLIB = 'usr/lib/libtag.so.2.0.1'
+TAGLIB_SHA = 'f775fab9adac0ad9b164b4505c21e1d511536fc22e125076ab583cc2bcdbbba6'
+
+def patch_id3_frames(raw):
+    """TagLib's ID3v2 reader, three words. A zero-size frame is kept and the tag goes on past it (stock returned at
+    the frame's size check, and again at its size-zero check). A v2.2 PIC converted to APIC keeps its payload size
+    less 4, so its 10-byte v2.4 header plus that size is the 6-byte header plus payload on disk."""
+    from ipod import patch_word
+    check(sha(raw) == TAGLIB_SHA, 'Unexpected TagLib library')
+    image = bytearray(raw)
+    patch_word(image, 0x5d2a0, 0x0040b825, 0x24570001, 'ID3v2 frame: a zero-size frame is accepted')
+    patch_word(image, 0x62d0c, 0x1040005c, 0, 'ID3v2 tag: a zero-size frame no longer ends the tag')
+    # ponytail: a data-length frame of 4 bytes is read as empty (stock refuses it); a converted PIC under 4 bytes
+    # wraps its size, and the cursor still lands on the next frame.
+    patch_word(image, 0x70544, 0x00402825, 0x2445fffc, 'ID3v2 converted PIC: size less 4, its v2.2 header is 6 bytes')
     return bytes(image)
 
 def assemble(src, base, *defines):
@@ -2154,8 +2233,8 @@ def stock_header(context, ranges, themes, dev=0, repo=REPO):
     header.append(f'#define APP_UID {APP_UID}')  # card apps' uid (app_user.c), the card's at each mount
     # About: the stock firmware's version on its own row, and this build's on the CFW. Version row.
     header += [f'#define STOCK_VERSION "{STOCK_VERSION}"', f'#define Q2POD_VERSION "{VERSION}{f" dev {dev}" if dev else f" beta {BETA}" if BETA else ""}"',
-               f'#define Q2POD_TAG "{"" if dev else RELEASE_TAG}"',  # netupdate.c: the release tag, none when --dev
-               f'#define Q2POD_DEV {1 if dev else 0}',  # navigation.c stale_note
+               f'#define Q2POD_TAG "{"" if dev else VERSION}"',  # netupdate.c: the release tag, none when --dev
+               f'#define Q2POD_DEV {1 if dev else 0}',  # input_gates.c stale_note
                f'#define Q2POD_REPO "{repo}"',  # netupdate.c: the repo whose latest release it fetches
                f'#define Q2POD_UA "Q2Pod/{VERSION} (https://github.com/DiamondBond/q2-pod)"']  # onlinematch.c, as MusicBrainz asks
     header.append(f'#define THEME_N {len(themes)}')  # theme_engine.c setting_counts[]
@@ -2210,7 +2289,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     from ipod import (AUDIT, ARTIST_ALBUMS, SETTINGS_ICONS, inc, UI_ASSETS, patch_asset,
                       QUIET_ICONS, quiet_icon, imagemagick, patch_code, CLOSE_LOAD, DUMMY_LOAD, patch_style, patch_word, branch, settings_icon,
                       STATUS_ICONS, status_icon, row_icon, pane_icon, ART_PLACEHOLDERS, sized_art, PLAYING_STOCK, PLAYING_PAGE, playing_stock,
-                      set_assets)
+                      set_assets, STOCK_ROWS)
     contexts = re.findall(r'"([^"]+)"', (ROOT/'patch/contexts.inc').read_text())
     check(contexts, 'No navigation contexts audited')
     windows, chinese = set(), set()  # chinese: the UI assets english_ui rewrites
@@ -2313,9 +2392,12 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         patch_word(patched, address, old, new, 'artist detail opens on Albums')
     patch_word(patched, *SHUFFLE_CALL, jal(ps['ringnav_shuffle']),
                'shuffle honours Play next')
+    for address, old, name in WIFI_NAME_CALLS:
+        patch_word(patched, address, old, jal(ps[name]), 'Wi-Fi names: escapes and quotes')
     patch_word(patched, *HOLD_RETURN, jal(ps['compact_now_playing']),
                'long Return destination after stock input gates')
     patch_word(patched, *KEY_ABORTED, 'A press the window changed under stays ended until its release')
+    patch_word(patched, *KEY_EMITTED, 'A hold released inside its own dispatch leaves no mark')
     patch_word(patched, *STANDBY_WAKE, 'Standby resume stays dark')
     patch_word(patched, *NAV_SHOWN, "stock's navigation bar stays shown")
     patch_word(patched, *WHEEL_MODE, "stock's wheel stays in Volume Mode")
@@ -2386,11 +2468,22 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     for site in BT_SERVICE:
         patch_word(patched, *site, jal(ps['headset_bt_service']), 'Bluetooth: Receive Audio off sends')
     patch_word(patched, *SCAN_REFRESH, jal(ps['ringnav_scan_refresh']), 'folder scan refreshes existing tags')
+    # t9 is this function's own address, from 0x418($sp), formed 0x1fc before; the deque is in GOT page 0xa50000
+    check(struct.unpack_from('<III', raw_demo, fileoff(raw_demo, SCAN_SUBFOLDER[0] - 8)) == (0x8fb90418, 0x02602825, 0x0320f809) and
+          word(raw_demo, SCAN_SUBFOLDER[0] + 4) == 0x8fa4041c and
+          word(raw_demo, SCAN_SUBFOLDER[0] - 0x1fc) == 0x2442c330 and
+          word(raw_demo, SCAN_SUBFOLDER[0] + 8) == 0x8fbc0010 and word(raw_demo, SCAN_RELIST[0] + 4) == 0x02402025 and
+          word(raw_demo, SCAN_RELIST[0] + 8) == 0x8fbc0010 and word(raw_demo, GP - 0x7f44) == 0xa50000,
+          'toolsLoadAllFile: unexpected subfolder call or listing deque')
+    patch_word(patched, *SCAN_SUBFOLDER, jal(ps['ringnav_scan_subfolder']), 'a subfolder is listed into its own deque')
+    patch_word(patched, *SCAN_RELIST, 0, 'a folder is listed once by the scan')
     patch_word(patched, *TAG_TEXT, jal(ps['ringnav_gbk_tag']), 'tag text GBK only when it reads as GBK')
     check(word(raw_demo, GENRE_COPY[0] - 4) == 0x8f99f680,
           'genre copy: expected strcpy import')
     patch_word(patched, *GENRE_COPY, jal(ps['ringnav_genre_copy']),
                'long genre tags stay inside the style field')
+    patch_word(patched, *TAG_YEAR, 0x02602825, 'year tag: TagLib file to a1')  # or a1,s3,zero
+    patch_word(patched, TAG_YEAR[0] + 4, 0x0320f809, jal(ps['ringnav_tag_year']), 'year tag keeps a full date')
     for address in CUE_TEXT:
         patch_word(patched, address, branch(0x04110000, address, syms['toolsIconvConvert']),
                    jal(ps['ringnav_cue_text']), 'CUE text read as UTF-8, GBK or Windows-1252')
@@ -2399,6 +2492,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, SCAN_DIRS[0] + 4) == 0x24a59870,
           'library scan: expected the "." exclusion')
     patch_word(patched, *SCAN_DIRS, jal(ps['ringnav_scan_dir']), 'the library scan skips hidden folders')
+    check(word(raw_demo, GP + STRCASECMP_GOT) == syms['strcasecmp@GLIBC_2.0'], "artist albums: expected strcasecmp's GOT slot")
+    patch_word(patched, *ARTIST_ALBUM_MATCH, 0x8f990000 | (STRCASECMP_GOT & 0xffff), "an artist's albums match its name case aside")
     for address, old, new in DROP_CACHES:
         patch_word(patched, address, old, new, 'keep the page cache')
     for address, old, new in BT_INPUT:
@@ -2447,6 +2542,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                jal(ps['ringnav_np_info']), "Now Playing's info lines")
     patch_word(patched, NP_TICK, branch(0x04110000, NP_TICK, 0x53cf08), jal(ps['ringnav_np_tick']),
                "Now Playing's update rests while dark")
+    for site, callee, name in DISC_ROWS:
+        patch_word(patched, site, branch(0x04110000, site, PRIVATE_FUNCTIONS[callee]), jal(ps[name]), "an album row's disc caption")
     for site in AB_X_CALLS:
         patch_word(patched, site, branch(0x04110000, site, PRIVATE_FUNCTIONS['ab_x']),
                    jal(ps['ringnav_ab_x']), "A-B markers on Classic's fitted bar")
@@ -2604,7 +2701,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     art = (ROOT/'assets/icons/default_album_home.png').read_bytes()
     # Streaming's rows draw them at SET_ICON; Home's placeholder at the art panel's 290px
     from theme import builtins as builtin_themes
-    pane = max(t['pane_svc_px'] for t in builtin_themes())  # Home's pane on Streaming's list, 1:1 (coverflow.c pane_service)
+    pane = max(t['pane_svc_px'] for t in builtin_themes())  # Home's pane on Streaming's list, 1:1 (coverflow_home.c pane_service)
     for n in ('spotify', 'radio', 'app', 'airplay', 'config'):
         like, data = icons[f'stream_{n}.png']
         icons[f'classic_light_stream_{n}.png'] = (like, pane_icon(data, pane))
@@ -2649,7 +2746,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         line = need(re.search(rb'^'+re.escape(path.encode())+rb' R .+\n', p, re.M), f'Missing stock inode {path}')
         removed.append(line.group().split()[:6])
         p = p[:line.start()]+p[line.end():]
-    for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (FONT, lambda d: font_letters(font_quotes(d)), 'default.ttf'),
+    for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (TAGLIB, patch_id3_frames, 'libtag.so.2.0.1'), (FONT, lambda d: font_letters(font_quotes(d)), 'default.ttf'),
                             *((p, lambda d, p=p: patch_web(p, d), p.rsplit('/', 1)[-1]) for p in WEB)):
         original = cat(path)
         data = fix(original)
@@ -2668,7 +2765,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         path = 'usr/share/web/cgi-bin/%s.cgi' % n
         changed_assets[path] = dict(original_sha256=sha(cat(path)), sha256=sha(q2cgi))
         p = swap_inode(p, path.encode(), out/'q2cgi')
-    patched_ui = list(UI_ASSETS)
+    patched_ui = list(UI_ASSETS) + list(STOCK_ROWS)  # stock's pages too: a list reaching the screen's foot
     check(chinese, 'No Chinese UI text found')
     assets = ['ui/'+rel for rel in patched_ui + sorted(chinese - set(patched_ui))] + ['strings/en_US.bin']
     assets += ['styles/'+rel for rel in AUDIT['styles']]

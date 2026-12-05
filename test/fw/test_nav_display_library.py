@@ -1,4 +1,4 @@
-"""patch/navigation.c from Display to the Library lists: the Display settings and their pages, Now Playing's
+"""settings.c, now_playing.c, navigation.c and library_pages.c, from Display to the Library lists: the Display settings and their pages, Now Playing's
 info page, touch and click dispatch, the settings and list rows' layouts, Hold Return's Now Playing, the
 queue menu's checks and the Library's album and artist lists."""
 import ctypes as C
@@ -342,9 +342,8 @@ def preset(t, setting):
 
 
 def accent_name(t, v):
-    """Accent value v's name: an ACCENTS row's, else the theme's own scheme's label."""
-    names = host.tools_theme.ACCENT_NAMES
-    return names[v].capitalize() if v < len(names) else t['schemes'][v]['label']
+    """Accent value v's name: the theme's own scheme's label, else the ACCENTS row's."""
+    return t['schemes'][v].get('label') or host.tools_theme.ACCENT_NAMES[v].capitalize()
 
 
 def value_name(setting, v):
@@ -443,26 +442,37 @@ def clicks_of(fw, ui, page, title, n):
 ACCENT_VALUE = {name.capitalize(): i for i, name in enumerate(host.tools_theme.ACCENT_NAMES)}
 
 
-def test_minimal_accent_runs_graphite_to_green_then_its_ivory(fw):
+def test_minimal_accent_runs_graphite_to_pink_then_its_ivory(fw):
     ui = Ui(fw)
     page = appearance(fw, ui, MINIMAL_ACCENT=b'0')
-    seen = clicks_of(fw, ui, page, 'Accent', 9)
-    order = ['Crimson', 'Tidal', 'Champagne', 'Cobalt', 'Tangerine', 'Plum', 'Green', 'Ivory', 'Graphite']
+    seen = clicks_of(fw, ui, page, 'Accent', 10)
+    order = ['Crimson', 'Tidal', 'Champagne', 'Cobalt', 'Tangerine', 'Plum', 'Green', 'Pink', 'Ivory', 'Graphite']
     assert seen == [(v, [('MINIMAL_ACCENT', ACCENT_VALUE[v])]) for v in order]
 
 
 def test_modern_accent_skips_ivory(fw):
     ui = Ui(fw)
     page = appearance(fw, ui, THEME=b'2', ACCENT=b'5')
-    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 4)] == ['Plum', 'Green', 'Graphite', 'Crimson']
-    assert [k for k, _ in writes(fw)] == ['ACCENT'] * 4
+    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 5)] == ['Plum', 'Green', 'Pink', 'Graphite', 'Crimson']
+    assert [k for k, _ in writes(fw)] == ['ACCENT'] * 5
 
 
-def test_classic_accent_takes_classic_blue_after_green_and_skips_ivory(fw):
+def test_classic_accent_takes_classic_blue_after_pink_and_skips_ivory(fw):
     ui = Ui(fw)
     page = appearance(fw, ui, THEME=b'1', CLASSIC_LIGHT_ACCENT=b'6')
-    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 4)] == ['Green', 'Classic Blue', 'Graphite', 'Crimson']
-    assert [k for k, _ in writes(fw)] == ['CLASSIC_LIGHT_ACCENT'] * 4
+    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 5)] == ['Green', 'Pink', 'Classic Blue', 'Graphite', 'Crimson']
+    assert [k for k, _ in writes(fw)] == ['CLASSIC_LIGHT_ACCENT'] * 5
+
+
+@pytest.mark.parametrize('look, stored, name', [
+    ('1', '9', 'Classic Blue'), ('1', '7', 'Classic Blue'), ('1', '8', 'Green'), ('1', '10', 'Pink'), ('1', '11', 'Classic Blue'),
+    ('0', '7', 'Ivory'), ('0', '8', 'Green'), ('0', '9', 'Graphite'), ('0', '10', 'Pink'), ('2', '9', 'Graphite'), ('2', '10', 'Pink')])
+def test_a_saved_accent_keeps_its_name(fw, look, stored, name):
+    ui = Ui(fw)
+    key = {'0': 'MINIMAL_ACCENT', '1': 'CLASSIC_LIGHT_ACCENT', '2': 'ACCENT'}[look]
+    page = appearance(fw, ui, THEME=look.encode(), **{key: stored.encode()})
+    label = button_of(page.view(), 'Accent').labels()[0]
+    assert (row_of(label)[1] or label.text.partition(': ')[2]) == name
 
 
 # The Shortcut row's picker: the fixed ones, then the card's apps by name, then its games by name.
@@ -861,7 +871,7 @@ def test_link_last_fm_follows_stocks_network_rows_while_the_api_pair_is_there(fw
     ui = Ui(fw)
     Config(fw, API_KEY='key', API_SECRET='secret')  # .scrobble.ini's [LASTFM]
     page = Network(fw, ui)
-    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm', 'Automatic Uploads']
     link = C.cast(fw.lib.lastfm_link, C.c_void_p).value
     assert [fn for w, evt, fn, ctx in ui.handlers if w == button_of(page.view, 'Link Last.fm').addr] == [link]
 
@@ -871,7 +881,50 @@ def test_link_last_fm_shows_with_only_q2_pods_own_api_pair(fw):
     ui = Ui(fw)
     Config(fw)
     app_pair(fw)
-    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm']
+    assert titles(Network(fw, ui).view) == ['stock_0', 'stock_1', 'stock_2', 'Link Last.fm', 'Automatic Uploads']
+
+
+def test_automatic_uploads_shows_once_linked_and_its_switch_is_what_the_card_saved(fw):
+    """Automatic Uploads ([SCROBBLE] AUTO) under Link Last.fm: hidden until the card can upload, shown as Link
+    Last.fm comes back to Network linked; Centre writes AUTO, and the switch reads it back, a refused write too."""
+    from test_scrobble import app_pair
+    ui = Ui(fw)
+    config = Config(fw)
+    app_pair(fw)
+    stored = [0]
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_:
+            -1 if not stored[0] else config.values.__setitem__(C.string_at(key), C.string_at(value)) or 0)
+    page = Network(fw, ui)
+    button = button_of(page.view, 'Automatic Uploads')
+    label = button.labels()[0]
+
+    def front():  # Network on top again
+        for w, evt, fn, ctx in ui.handlers:
+            if w == page.win.addr and evt == O['EVT_WINDOW_FOREGROUND']:
+                C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(fn)(ctx, None)
+    assert not button.parent.visible and row_of(label) == ('Automatic Uploads', 'Off')  # Q2 Pod's pair, no key
+    front()
+    assert not button.parent.visible
+    config.values[b'SESSION_KEY'] = b'sk'  # linked
+    front()
+    assert button.parent.visible
+    ui.click(button)
+    assert row_of(label) == ('Automatic Uploads', 'Off')  # the write refused: as the card has it
+    stored[0] = 1
+    ui.click(button)
+    assert row_of(label) == ('Automatic Uploads', 'On') and config.values[b'AUTO'] == b'1'
+    config.values[b'AUTO'] = b'0'  # three failed uploads turned it off
+    front()
+    assert row_of(label) == ('Automatic Uploads', 'Off')
+
+
+def test_automatic_uploads_shows_with_listenbrainz_alone(fw):
+    ui = Ui(fw)
+    Config(fw, TOKEN='tok', AUTO=1)  # .scrobble.ini's [LISTENBRAINZ], no Last.fm pair in this build
+    page = Network(fw, ui)
+    assert titles(page.view) == ['stock_0', 'stock_1', 'stock_2', 'Automatic Uploads']
+    button = button_of(page.view, 'Automatic Uploads')
+    assert button.parent.visible and row_of(button.labels()[0]) == ('Automatic Uploads', 'On')
 
 
 def test_network_without_card_apps_is_stocks(fw):
@@ -1059,6 +1112,15 @@ def test_a_second_fill_rewrites_nothing(fw):
 def test_info_units_only_after_a_number(fw, stock, shown):
     ui = Ui(fw)
     assert Info(fw, ui, {'label_kbps': stock})()['label_kbps'] == shown
+
+
+@pytest.mark.parametrize('stock, shown', [
+    ('Year:20220510', 'Year: 2022-05-10'),  # a full date (tags.c ringnav_tag_year)
+    ('Year:2022', 'Year: 2022'), ('Year:99999999', 'Year: 9999-99-99'), ('Year:100000000', 'Year: 100000000'),
+])
+def test_info_year_shows_a_full_date_with_dashes(fw, stock, shown):
+    ui = Ui(fw)
+    assert Info(fw, ui, {'label_year': stock})()['label_year'] == shown
 
 
 @pytest.mark.parametrize('stock, location, shown', [
@@ -1543,7 +1605,7 @@ def test_untouch_brings_the_outline_back(fw, st):
     ui = Ui(fw)
     page = ui.window('localmusic_page')
     st('touch_mode').value, st('untouch_timer').value = 1, 6
-    assert fw.fn('navigation__untouch', C.c_int, C.c_void_p)(None) == 0
+    assert fw.fn('untouch', C.c_int, C.c_void_p)(None) == 0
     assert (st('touch_mode').value, st('untouch_timer').value) == (0, 0)
     assert [a[0] for _, a in fw.calls('widget_invalidate_force')] == [page.addr]
 
@@ -1640,7 +1702,7 @@ class Rows:
         self.ui, self.fw = ui, fw
         self.view = ui.add('scroll_view', ui.window(window), (0, 30, 375, 290))
         self.lay = layout()
-        self.run = fw.fn('navigation__compact_row_layout', C.c_int, C.c_void_p, C.c_void_p)
+        self.run = fw.fn('row_layout__compact_row_layout', C.c_int, C.c_void_p, C.c_void_p)
         self.theme = next(t for t in THEMES if t['index'] == int(theme))
 
     def row(self, h, *children):
@@ -1851,7 +1913,7 @@ def test_a_compact_rows_layout_is_stocks_with_ours_in_its_slot(fw, default_layou
     vtables = [C.c_void_p.from_buffer(lay, O['CHILDREN_LAYOUT_VTABLE']).value or 0 for lay in lays]
     assert vtables[0] == vtables[1]  # one table, made once
     entries = list((C.c_uint * 8).from_address(vtables[0]))
-    ours = C.cast(fw.lib.navigation__compact_row_layout, C.c_void_p).value or 0
+    ours = C.cast(fw.lib.row_layout__compact_row_layout, C.c_void_p).value or 0
     assert entries == [0x5f0000 + 4 * i if i != 2 else ours & 0xffffffff for i in range(8)]
     assert [C.string_at(a[1]) for _, a in fw.calls('widget_set_children_layout')] == [b'default(h=72)'] * 2
 
@@ -2704,7 +2766,8 @@ def test_albums_cover_tasks_take_the_split_keys_and_find_their_art_again(fw, rec
 def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
     """Albums back on top (ringnav_albumcovers) over the cover tasks its list made, library_gen as it was: they stay, ready
     flags and all, so the covers made show at once. A step of library_gen (a scan, Refresh Cover Flow, which empties
-    .sldp) or another list's tasks build them again (stock's albumcoverinfo_init, its flags clear)."""
+    .sldp) or another list's tasks, differing in any one row, build them again (stock's albumcoverinfo_init, its flags
+    clear)."""
     lib = Library(fw)
     lib.d[lib.show][:] = albums(records)
     built = []
@@ -2717,8 +2780,12 @@ def test_albums_back_on_its_own_cover_tasks_keeps_the_covers_made(fw, records):
     assert [lib.task(i) for i in range(4)] == [(k, (b'\1', b'\1')) for k in SPLIT_KEYS]
     gen.value += 2
     assert covers(lib.show) == 9 and len(built) == 2
-    lib.tasks(b'Blue', b'Court and Spark', *SPLIT_KEYS[2:])
-    assert covers(lib.show) == 9 and len(built) == 3
+    for row in range(4):
+        names = list(SPLIT_KEYS)
+        names[row] = b'Court and Spark'
+        lib.tasks(*names)
+        assert covers(lib.show) == 9
+    assert len(built) == 6
 
 
 @pytest.mark.parametrize('row, big, key, marked', [(2, 0, b'Greatest Hits\x1fQueen', (1, 0)), (2, 1, b'Greatest Hits\x1fQueen', (0, 1)),
@@ -2905,7 +2972,7 @@ def test_artists_follow_the_artist_pages_own_setting(fw, records, artist_type):
     load(0xf004)
     assert fw.var('fw_ctx_g_artist_type', C.c_int).value == artist_type
     assert len(fw.calls('getMusicByAlbumArtist' if artist_type else 'getMusicBySonger')) == 1
-    assert fw.var('navigation__library_music', C.c_int).value == 0  # put back
+    assert fw.var('library_music', C.c_int).value == 0  # put back
 
 
 def songs_in_library(fw, n):
@@ -3114,6 +3181,40 @@ def queen(records):
     return rows, songs
 
 
+def tag(r, field, text):
+    """r's tag as the firmware holds it: memory of its own."""
+    libc = C.CDLL(None)
+    libc.strdup.restype, libc.strdup.argtypes = C.c_void_p, [C.c_char_p]
+    C.c_void_p.from_address(r + O[field]).value = libc.strdup(text)
+
+
+@pytest.mark.parametrize('cls, field, at, key', [(0xff01, 'REC_ARTIST', 0x10d, 'SPLITARTISTS'), (0xff03, 'REC_GENRE', 0x30d, 'SPLITGENRES')])
+@pytest.mark.parametrize('on', (0, 1))
+def test_an_artists_or_a_genres_album_list_names_its_rows_by_the_page(fw, records, cls, field, at, key, on):
+    lib = Library(fw)
+    Config(fw, **{key: b'%d' % on})
+    info = fw.var('fw_ctx_g_local_classinfo_save', C.c_char * 912)
+    C.memmove(C.addressof(info) + at, b'Rock\0', 5)
+    r = records.song(album=b'X', path=b'/m/X/1.flac', kind=4)
+    tag(r, field, b'Pop; Rock')
+    fw.mock('stock_localclass_trampoline', lambda cls, *_: lib.d[lib.show].append(r) or 1)
+    fw.fn('ringnav_localclass', C.c_int, C.c_int)(cls)
+    assert C.c_char_p.from_address(r + O[field]).value == (b'Rock' if on else b'Pop; Rock')
+
+
+@pytest.mark.parametrize('on', (0, 1))
+def test_an_artists_pages_albums_take_the_pages_name(fw, stand_in, records, on):
+    ui = Ui(fw)
+    ArtistPage(fw, ui)
+    rows, songs = queen(records)
+    lib, made = artist(fw, stand_in, records, rows, songs, view=b'0', SPLITARTISTS=b'%d' % on), []
+    fw.mock('fw__create_deque', lambda *_: made.append(lib.d.new()) or made[-1])
+    # tagged as the list's first copy goes, the last step before: here a tag's 8-byte pointer runs into the next field
+    fw.mock('fw_deque_destroy', lambda q, *_: tag(rows[3], 'REC_ARTIST', b'Queen; David Bowie') if q == made[0] else 0)
+    assert fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1) == 4
+    assert C.c_char_p.from_address(rows[3] + O['REC_ARTIST']).value == (b'Queen' if on else b'Queen; David Bowie')
+
+
 def test_an_artists_albums_tab_orders_its_albums_and_notes_their_ids(fw, st, stand_in, records):
     ui = Ui(fw)
     ArtistPage(fw, ui)
@@ -3127,7 +3228,7 @@ def test_an_artists_albums_tab_orders_its_albums_and_notes_their_ids(fw, st, sta
     ids = C.cast(st('art_ids', C.c_void_p).value, C.POINTER(C.c_uint))
     # each row's album_id for the hold menu's album rating; the Unknown row names no album
     assert st('art_n', C.c_uint).value == 4 and [ids[i] for i in range(4)] == [album_id(rows[1]), album_id(rows[3]), 0, album_id(rows[2])]
-    assert fw.var('navigation__library_music', C.c_int).value == 0
+    assert fw.var('library_music', C.c_int).value == 0
     out = C.create_string_buffer(64)
     fw.fn('ringnav_artist_art_name', C.c_int, C.c_char_p, C.c_uint, C.c_uint, C.c_char_p)(out, 64, 1, b'Stock')
     assert out.value == b'Stock'  # no name shared: stock's own key
@@ -3197,11 +3298,11 @@ def test_cover_flow_view_opens_unseen_and_shows_the_page_again_if_it_cannot(fw, 
     assert page.win.props['anim_hint'] == b'htranslate' and [a[1] for _, a in fw.calls('widget_set_opacity')] == [0, 0xff]
     assert not st('art_cf_win', C.c_void_p).value and not st('art_cf_veil', C.c_void_p).value
     destroy = [(fn, ctx) for w, evt, fn, ctx in ui.handlers if evt == O['EVT_DESTROY']]
-    assert destroy == [(C.cast(fw.lib.navigation__artist_cf_gone, C.c_void_p).value, page.win.addr)]
+    assert destroy == [(C.cast(fw.lib.library_pages__artist_cf_gone, C.c_void_p).value, page.win.addr)]
 
 
 def test_a_closed_artist_page_is_forgotten(fw, st):
-    gone = fw.fn('navigation__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
+    gone = fw.fn('library_pages__artist_cf_gone', C.c_int, C.c_void_p, C.c_void_p)
     st('art_cf_win', C.c_void_p).value, st('art_cf_veil', C.c_void_p).value = 0x10, 0x20
     gone(0x30, None)
     assert (st('art_cf_win', C.c_void_p).value, st('art_cf_veil', C.c_void_p).value) == (0x10, 0x20)
@@ -3330,7 +3431,7 @@ def artist_open(fw, st, stand_in, records, name, tab, library, refuse=False, ind
     page = [(field(r, 'album'), keys[i], ids[i]) for i, r in enumerate(lib.d[lib.show])]
     pending = list(lib.d[st('art_cf_list', C.c_void_p).value])
     run(timers[0])  # Cover Flow's albums: their query (no page opens here)
-    flow = fw.fn('coverflow__music_albums', C.c_void_p, C.c_void_p, C.c_int)(lib.d.new(pending), 1)
+    flow = fw.fn('music_albums', C.c_void_p, C.c_void_p, C.c_int)(lib.d.new(pending), 1)
     as_shown = lambda r: (field(r, 'album'), field(r, 'album_artist'), field(r, 'path'), C.c_int.from_address(r).value)  # noqa: E731
     return page, [as_shown(r) for r in lib.d[flow]], db
 
@@ -3345,7 +3446,7 @@ def test_an_artists_page_groups_only_its_tabs_names(fw, st, stand_in, records):
     # their queries: the tab's names alone (none of the twenty)
     assert {n.lower() for n in db.named} == TAB_NAMES
     split, year, cover_flow, again = db.sent
-    assert cover_flow == again and 'else 0 end) desc,album' in year
+    assert cover_flow == again and '*10000 end) desc,album' in year
     hidden = "case when substr(fileurl,1,16)='/mnt/mmc/Hidden/' collate nocase then 0 else 1 end"
     for sql in (split, year, cover_flow):
         assert " and (album collate nocase in (" in sql and "'Rock ''n'' Roll'" in sql and 'Album 00' not in sql, sql
@@ -3449,8 +3550,8 @@ def guest_read(fw, records, artist_type, name=b'Queen', during=lambda db: None):
     fw.mock('db_song_row_callback', song)
     guests = C.c_void_p()
     songs = fw.fn('coverflow_artist_songs', C.c_void_p, C.c_void_p, C.c_char_p, C.POINTER(C.c_void_p))(
-        C.cast(fw.lib.navigation__artist_songs, C.c_void_p), name, C.byref(guests))
-    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('navigation__library_music', C.c_int).value == 0
+        C.cast(fw.lib.library_pages__artist_songs, C.c_void_p), name, C.byref(guests))
+    assert fw.var('cf_guests_where', C.c_void_p).value is None and fw.var('library_music', C.c_int).value == 0
     return lib, songs, guests.value, db.sent[-1]
 
 
@@ -3471,10 +3572,17 @@ def test_an_artists_covers_read_the_songs_that_credit_it_with_its_own(fw, record
     assert ids(lib, mine) == own and ids(lib, theirs) == guests
     assert sql.count(" or (songer like '%Queen%' and ' '||lower(songer)||' ' glob '*[^a-z0-9]queen[^a-z0-9]*')") == 1
     covers = lib.d.new(records.song(id_=i, album=a, album_artist=aa, path=p, kind=4) for a, aa, p, i in QUEEN_FLOW)
-    appearances = fw.fn('coverflow__appearances', C.c_void_p, C.c_void_p, C.c_void_p)
+    appearances = fw.fn('appearances', C.c_void_p, C.c_void_p, C.c_void_p)
     assert sorted(field(r, 'album') for r in lib.d[appearances(theirs, covers)]) == also
     on_own = lib.d.new(r for r in lib.d[theirs] if C.c_int.from_address(r + O['REC_ID']).value == 43)
     assert not appearances(on_own, covers) and not appearances(lib.d.new(), covers)  # its own album alone, none
+
+
+# Split Artists: a song whose tag names the artist among others is the artist's own, not a guest's.
+def test_a_split_tags_song_is_the_artists_own_with_split_artists(fw, records):
+    Config(fw, SPLITARTISTS=b'1')
+    lib, mine, theirs, _ = guest_read(fw, records, 0)
+    assert 42 in ids(lib, mine) and ids(lib, theirs) == {41, 43}
 
 
 # Stock's Add to Playlist thread (batch_add_file) queries through library_query while an artist's read runs: its SQL
@@ -3522,7 +3630,7 @@ def test_an_artists_term_quotes_its_name_as_written(fw, records, name, like, glo
     (b'Queensryche', b'Queen', 0), (b'Avalanche', b'Ava', 0), (b'The Queen Is Dead', b'Queen', 0),
     (b'A feather B', b'A', 0), (b'Simon and Garfunkel', b'Simon', 0), (None, b'Queen', 0)))
 def test_a_tag_credits_a_name_it_holds_whole_or_joins_to_others(fw, tag, name, credited):
-    assert fw.fn('coverflow__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
+    assert fw.fn('coverflow_albums__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
 
 
 def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records):
@@ -3541,7 +3649,7 @@ def test_the_unknown_check_tests_the_tag_before_the_music_filter(fw, records):
     tests in that order, and finds what the wrapped query finds; a where with a space in it is wrapped as before."""
     db = Songtable(fw, Library(fw), records)
     query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
-    music, first = fw.var('navigation__library_music', C.c_int), fw.var('navigation__library_first', C.c_int)
+    music, first = fw.var('library_music', C.c_int), fw.var('library_first', C.c_int)
     none = C.cast(ROW(lambda *_: 0), C.c_void_p)
     db.db.executemany("insert into songtable(id, fileurl, album) values (?, ?, '')",  # untagged, not music, ahead of 9
                       [(-2, '/mnt/mmc/Audiobooks/Book/01.mp3'), (-1, '/mnt/mmc/Hidden/loose.flac')])
@@ -3580,7 +3688,7 @@ def test_the_unknown_check_compares_the_tag_nocase_and_albums_searches_its_index
     that index, not the table."""
     db = Songtable(fw, Library(fw), records, index=True)
     query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
-    music, first = fw.var('navigation__library_music', C.c_int), fw.var('navigation__library_first', C.c_int)
+    music, first = fw.var('library_music', C.c_int), fw.var('library_first', C.c_int)
     none = C.cast(ROW(lambda *_: 0), C.c_void_p)
     music.value = first.value = 1
     query(None, b'select * from songtable where album=""', none, 0)

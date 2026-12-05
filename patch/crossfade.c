@@ -2,9 +2,9 @@
  * filter applies (peq_player.c). The page is stock's Boot volume page re-dressed: its slider runs
  * Off (0) and XF_MIN..XF_MAX seconds, so it needs no switch; the switch and Centre still turn it on
  * and off. Controls' Wheel sensitivity row opens the same page (xf.ctx 1): 10-200% in tens, no
- * switch, the wheel a ten a tick and Centre back, as on Brightness (navigation.c edit_key). Audio
+ * switch, the wheel a ten a tick and Centre back, as on Brightness (setting_edit.c edit_key). Audio
  * settings' Resume Songs row opens it too (xf.ctx 2): Off and RS_MIN..RS_MAX minutes in fives, the
- * same way, the length a music track needs to keep its place (navigation.c resume_poll). Display's
+ * same way, the length a music track needs to keep its place (resume.c resume_poll). Display's
  * Night Shift row opens it as well (xf.ctx 3): the switch and Centre cycle Off, On and Auto, as
  * Light Mode's row does, and the slider runs NS_COOL to NS_WARM, warmer to the right, a NS_STEP a
  * tick (nightshift.c). Mono Audio's row lives here too (mono_sync). Crossfade fades only with
@@ -27,6 +27,8 @@
 #define RS_MAX 120
 #define RS_DEFAULT 30
 
+static int feed_level;          /* Crossfeed: the level demo last wrote to CROSSFEED_FILE */
+static volatile int *feed_flag; /* its shared int, made on the first change */
 static struct {
     int read, on, seconds, done, key[8], stops, counted;
     int ctx; /* the page's: 0 Crossfade, 1 Wheel sensitivity, 2 Resume Songs, 3 Night Shift */
@@ -56,7 +58,7 @@ static void row_text(widget_t *label) {
     widget_set_text_utf8(label, xf.on ? t : "交叉淡化：关闭");
 }
 
-/* Playback's row (navigation.c ringnav_audioset makes it): the label, named for refresh(). */
+/* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
 void xfade_row(widget_t *label) {
     settings();
     widget_set_name(label, XF_ROW);
@@ -69,7 +71,7 @@ static void wheel_text(widget_t *label) {
     widget_set_text_utf8(label, t);
 }
 
-/* Display's row (navigation.c ringnav_display makes it): the label, named for refresh(). */
+/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
 void wheel_row(widget_t *label) {
     widget_set_name(label, WHEEL_ROW);
     wheel_text(label);
@@ -95,7 +97,7 @@ static void rs_text(widget_t *label) {
     widget_set_text_utf8(label, resume_min() ? t : "断点续播：关闭");
 }
 
-/* Playback's row (navigation.c ringnav_audioset makes it): the label, named for refresh(). */
+/* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
 void resume_row(widget_t *label) {
     widget_set_name(label, RS_ROW);
     rs_text(label);
@@ -109,7 +111,7 @@ static void night_text(widget_t *label) {
                                                 : "夜览：关");
 }
 
-/* Display's row (navigation.c ringnav_display makes it): the label, named for refresh(). */
+/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
 void night_row(widget_t *label) {
     widget_set_name(label, NS_ROW);
     night_text(label);
@@ -204,11 +206,25 @@ void mono_sync(void) {
     if (opt_on(0)) peq_chain();
 }
 
+/* Crossfeed (crossfeed.c): the level for the output playing, which hciplayer's filter mixes:
+ * Playback's setting (POD_CROSSFEED) on a headphone output, 0 on Line Out, USB and with nothing
+ * plugged in. Called from the 500 ms output poll (headset_eq_poll), so a change is within a second;
+ * the file is written only when the level changes, and not made until a level is on; one a demo
+ * before this left in /tmp is written over. */
+void crossfeed_sync(void) {
+    int setting = pod_value(POD_CROSSFEED), level = setting && headset_headphones() ? setting : 0;
+    if (level) peq_chain(); /* as Mono Audio's: the filter in the chain while it is on */
+    if (level == feed_level && (feed_flag || access(CROSSFEED_FILE, 0) != 0)) return;
+    if (!feed_flag && !(feed_flag = shared_int(CROSSFEED_FILE ".tmp", CROSSFEED_FILE)))
+        return; /* nothing made yet: tried again at the next poll */
+    *feed_flag = feed_level = level;
+}
+
 static void opt_text(int k) {
     list_toggle(xf.opt_label[k], k ? "左右声道互换" : "单声道音频", opt_on(k));
 }
 
-/* Playback's rows (navigation.c ringnav_audioset makes them): the label, kept for opt_click. */
+/* Playback's rows (settings.c ringnav_audioset makes them): the label, kept for opt_click. */
 static void opt_row(widget_t *label, int k) {
     xf.opt_label[k] = label;
     opt_text(k);
@@ -242,7 +258,7 @@ static int gapless_click(void *ctx, event_t *event) {
     toast("交叉淡化需要无缝播放");
     return 11; /* RET_STOP */
 }
-/* Playback's view (navigation.c ringnav_audioset): stock's Gapless row's button, the switch's. */
+/* Playback's view (settings.c ringnav_audioset): stock's Gapless row's button, the switch's. */
 void xfade_gapless_row(widget_t *view) {
     widget_t *sw = widget_lookup(view, GAP_SW, 1);
     if (sw) widget_on(P(sw, W_PARENT), EVT_CLICK, gapless_click, 0);

@@ -37,7 +37,7 @@ static int ask(const char *app, const char *op, const char *body, unsigned len, 
                            ? 0
                            : buf + sizeof SECRETS_HEAD - 1,
              *end = status;
-        while (end && *end && *end != '\n') ++end; /* stock imports no strchr */
+        while (end && *end && *end != '\n') ++end;
         if (end && *end) {
             *end++ = 0;
             unsigned got = n - (unsigned)(end - buf);

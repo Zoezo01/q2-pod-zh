@@ -38,7 +38,7 @@ int wheel_pct(void);     /* Wheel sensitivity, WHEEL_PCT_MIN-200%, 50 unless set
 void wheel_set_pct(int n);
 void wheel_guard_reset(void);
 int wheel_remote(int n); /* a card app's n ticks, clockwise for n > 0; how many were posted */
-int ringnav_post_key(void *loop, int pressed, int key); /* navigation.c: SyncLink's keys' poster */
+int ringnav_post_key(void *loop, int pressed, int key); /* input_gates.c: SyncLink's keys' poster */
 int ringnav_queue_event(void *loop, const unsigned *r); /* the UI loop's queue's one way in */
 extern int wheel_guard; /* Volume guard: the screen-off wheel's guard, 0 off */
 /* iPod: while wheel_raw is set the wheel posts no ticks and adds its raw travel to wheel_travel,

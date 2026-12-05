@@ -227,7 +227,7 @@ def note(svg):
 
 SORT = 'M0 0H16V2H0ZM0 5H11V7H0ZM0 10H6V12H0Z'
 SORT_BOX = (0, 0, 16, 12)  # Songs' Sort, white as stock's glyphs: Light Mode flips it to the ink
-# Home's pane (coverflow.c): original drawings in the note's coordinates. Each but the note is fitted into a 92 px box
+# Home's pane (coverflow_home.c): original drawings in the note's coordinates. Each but the note is fitted into a 92 px box
 # centred on PANE_CENTRE, the note's own place standing for its size; all share one fill and stroke (icon).
 # The volume bar's two ends (volume.c vol_paint), where an iPod classic's are: a speaker, and one with its
 # waves, the iPod bar's height; white as SORT, Light Mode flips them to the ink. The waves end within the cone's
@@ -898,7 +898,7 @@ def flat_images():
     out |= {f'np_{name}_{half}': flat_mark(name, 1, rgb, NP_BOX) for name in NP_MARKS for half, rgb in MSG_INK.items()}
     out |= {f'np_more_q_{half}': flat_mark('more', 1, rgb, NP_BOX) for half, rgb in NP_QUIET.items()}
     out |= {f'np_heart_{state}_{half}': np_heart(state == 'on', rgb) for state in ('on', 'off') for half, rgb in MSG_INK.items()}
-    # Home's pane where no cover shows (coverflow.c home_pane_paint): the note, flat, white or the ink on the light half's
+    # Home's pane where no cover shows (coverflow_home.c home_pane_paint): the note, flat, white or the ink on the light half's
     out |= {f'pane_note{k}': png(*NOTE_BOX[2:], compose(NOTE_BOX, [(path(PANE_ICONS['note']), lambda x, y, c=rgb: (c, 1))]))
             for k, rgb in FLAT_INK.items()}
     # the speakers (flat_bar BAR_SPEAKERS), as the suns: the near one in the fill's ink, the far one quiet until reached
@@ -947,7 +947,7 @@ def images(t):
             out |= {f'{prefix}_spk_quiet_{half}': speaker(False, rgb), f'{prefix}_spk_loud_{half}': speaker(True, rgb)}
     if t['painter[PAINT_PAGES]'] & FLAT:
         out |= flat_images()
-        if t['pane_icon_x']:  # a flat pane that follows the rows: each row's icon flat, white or the ink (coverflow.c pane_art)
+        if t['pane_icon_x']:  # a flat pane that follows the rows: each row's icon flat, white or the ink (coverflow_home.c pane_art)
             out |= {f'{FLAT_ART}pane_icon_{name}{k}': png(*ICON_BOX[2:], icon(d, True, rgb))  # the note's is pane_note
                     for name, d in PANE_ICONS.items() if name != 'note' for k, rgb in FLAT_INK.items()}
     if t['painter[PAINT_PAGES]'] & list(CHOICES['pages.own.painter']).index('classic-light'):
@@ -970,7 +970,7 @@ def images(t):
         out |= {f'{prefix}_tile': tile(), f'{prefix}_clock_chrome': clock_chrome(), f'{prefix}_clock_shadow': clock_shadow(), f'{prefix}_hint_shadow': hint_shadow()}
     if t['painter[PAINT_CONFIRM]'] & list(CHOICES['dialog.confirm.painter']).index('classic-light'):
         out[f'{prefix}_confirm_shadow'] = png(*TRAY_SHADOW_BOX[2:], tray_shadow())
-    if t['station_stops']:  # Internet Radio's Now Playing art, as large as the slanted art (navigation.c stream_ipod)
+    if t['station_stops']:  # Internet Radio's Now Playing art, as large as the slanted art (now_playing.c stream_ipod)
         px = inc('NP_IPOD_ART')
         out[f'{prefix}_station'] = png(px, px, station(t['station_stops'], t['station_mast'], t['station_band_a'], t['station_shadow_a'], px))
     return out

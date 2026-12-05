@@ -145,7 +145,8 @@ static int proceed(void *ctx, event_t *event) {
 }
 
 static int link_key(void *ctx, event_t *event) {
-    if (I(event, EVENT_KEY) == KEY_CENTER) {
+    /* lit only: a dark release goes on to stock's on_wm_keyup_fun, which wakes the screen */
+    if (I(event, EVENT_KEY) == KEY_CENTER && g_backlight_status) {
         proceed(0, event);
         return STOP;
     }

@@ -1,0 +1,399 @@
+/* Update Library reads the tags of new and changed files only. Stock's walk lists the card as
+ * before; a file the library holds is told unchanged by its size and time, kept from the last scan
+ * in /mnt/data/q2-scan, and costs no tag read and no SQL. Anything doubtful makes the scan a full
+ * one, as stock's. See docs/internals.md, "Quick scan". */
+#include "navigation.h"
+
+/* Raise SCAN_VERSION when what a scan stores for a song changes (tags.c, xiph.c, a stock rebase):
+ * the next Update Library is then a full one. */
+#define SCAN_VERSION "1"
+#define SCAN_MAGIC "Q2SCAN" SCAN_VERSION /* and its NUL: 8 bytes, then the records */
+#define SCAN_FILE "/mnt/data/q2-scan"
+#define SCAN_DB "/mnt/data/database.db"
+#define SCAN_BATCH 100 /* a commit's songs, as stock's insert */
+#define SCAN_IDS 256   /* a delete's rows */
+
+extern int stock_scan_all_trampoline(void *, void *);
+
+typedef struct {
+    unsigned long long key;
+    unsigned stamp; /* 0: unknown */
+    unsigned id : 30, seen : 1, changed : 1;
+} song_t;
+typedef struct {
+    unsigned key[2], stamp; /* song_t's key, low half first */
+} rec_t;
+static struct {
+    song_t *known, *added;                             /* known: the table's rows, by key */
+    unsigned n, cap, added_n, added_cap, calls, moved; /* moved: as rows_moved counts */
+    /* on: a walk runs; oom: added is not whole; failed: a write may have been rolled back */
+    int on, quick, oom, failed;
+    char last[0x400]; /* the last song walked that has bytes to read */
+    /* the rows of files gone */
+    const char *root;
+    unsigned *gone, gone_n;
+    int fd;
+} ls __attribute__((section(".scratch")));
+static int untagged __attribute__((section(".scratch")));  /* set by any thread's read */
+static int full_scan __attribute__((section(".scratch"))); /* the row's, taken by its scan */
+
+/* Both halves must match for a row: a file's rows (a CUE image's tracks) share the high one, its
+ * path's with ASCII case aside, as the card's. The row's name is left out: it is the path's last
+ * part, or a CUE track's title (stock 0x5d3e84), whose edit keeps the row and its place in the
+ * album. */
+static unsigned long long song_key(const char *path, int start, int end) {
+    unsigned long long h = fnv64(FNV64_SEED, path);
+    unsigned dir = FNV_SEED;
+    for (const char *p = path; *p; ++p)
+        dir = (dir ^ ((unsigned)(*p - 'A') < 26u ? (unsigned)*p + 32 : (unsigned char)*p)) *
+              16777619u;
+    h = (h ^ (unsigned)start) * 0x100000001b3ull;
+    h = (h ^ (unsigned)end) * 0x100000001b3ull;
+    return (unsigned long long)dir << 32 | (unsigned)(h ^ h >> 32);
+}
+
+/* A file's size and time, or a CUE track's tags as its sheet was just read; 0 for a file that can't
+ * be asked about. ponytail: a file changed with its size and time kept keeps its row; Full scan and
+ * Scan specified folders read it. */
+static unsigned song_stamp(void *row) {
+    unsigned h = FNV_SEED, stat[3];
+    if (!duration_stat(P(row, REC_PATH), stat)) return 0;
+    /* what card_answers reads: an empty file reads the same without a card */
+    if (stat[0]) tk_snprintf(ls.last, sizeof ls.last, "%s", P(row, REC_PATH));
+    if (I(row, REC_CUE_START) || I(row, REC_CUE_END)) {
+        static const unsigned char text[] = { REC_NAME, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24 };
+        for (unsigned i = 0; i < sizeof text; ++i)
+            h = fnv(h, P(row, text[i])); /* 0: an empty one */
+        h = hash_bytes(h, (unsigned char *)row + 0x30, 4);
+    } else
+        h = hash_bytes(h, (unsigned char *)stat, sizeof stat);
+    return h ? h : 1;
+}
+
+static int song_order(const void *a, const void *b) {
+    const song_t *x = a, *y = b;
+    return (x->key > y->key) - (x->key < y->key);
+}
+/* The first song of s[0..n) not below key. */
+static unsigned song_at(const song_t *s, unsigned n, unsigned long long key) {
+    unsigned lo = 0;
+    while (lo < n) {
+        unsigned mid = lo + (n - lo) / 2;
+        if (s[mid].key < key)
+            lo = mid + 1;
+        else
+            n = mid;
+    }
+    return lo;
+}
+static int song_add(song_t **s, unsigned *n, unsigned *cap, song_t song) {
+    if (*n == *cap) {
+        unsigned more = *cap ? *cap * 2 : 1024;
+        song_t *grown = realloc(*s, more * sizeof song);
+        if (!grown) return 0;
+        *s = grown, *cap = more;
+    }
+    (*s)[(*n)++] = song;
+    return 1;
+}
+
+static int row_known(void *ctx, int n, char **v, char **c) {
+    for (int i = 0; i < 4; ++i)
+        if (!v[i]) return 1;
+    unsigned id = (unsigned)atoi(v[0]);
+    return id >> 30 ||
+           !song_add(&ls.known, &ls.n, &ls.cap,
+                     (song_t){ .key = song_key(v[1], atoi(v[2]), atoi(v[3])), .id = id });
+}
+#define SONG_ROWS "select id,fileurl,time,time_end from songtable"
+
+/* The last scan's stamps put on the rows, both in key order. A row it has no stamp for stays
+ * unknown; a stamp whose row is gone is left out. */
+static int stamps_read(void) {
+    char magic[8];
+    rec_t r;
+    unsigned i = 0, got = 0;
+    unsigned long long last = 0;
+    void *f = fopen(SCAN_FILE, "rb");
+    if (!f) return 0;
+    int ok = fread(magic, 1, 8, f) == 8 && !memcmp(magic, SCAN_MAGIC, 8);
+    while (ok && (got = fread(&r, 1, sizeof r, f)) == sizeof r) {
+        unsigned long long key = (unsigned long long)r.key[1] << 32 | r.key[0];
+        ok = key >= last;
+        last = key;
+        while (i < ls.n && ls.known[i].key < key) ++i;
+        if (i < ls.n && ls.known[i].key == key) ls.known[i++].stamp = r.stamp;
+    }
+    ok = ok && !got && !ferror(f);
+    fclose(f);
+    return ok;
+}
+/* No row is read without the index rows_moved drops first: stock's own firmware made the table
+ * since, so the stamps aren't its rows', or a scan was cut off before the indexes were back. */
+static int scan_load(void) {
+    if (sqlite3_exec(P(SHARED_DB, 0),
+                     SONG_ROWS " where exists(select 1 from sqlite_master where "
+                               "name='songtable_album')",
+                     row_known, 0, 0) ||
+        !ls.n)
+        return 0;
+    qsort(ls.known, ls.n, sizeof *ls.known, song_order);
+    return stamps_read();
+}
+
+static int record_put(void *f, const song_t *s) {
+    rec_t r = { { (unsigned)s->key, (unsigned)(s->key >> 32) },
+                s->changed && ls.failed ? 0 : s->stamp };
+    return fwrite(&r, sizeof r, 1, f) == 1;
+}
+/* Every row's stamp for the next scan, by key; a stamp whose row was not kept is never used. A
+ * quick scan that met nothing new leaves the file as it is. */
+static int stamps_write(void) {
+    unsigned news = ls.added_n;
+    for (unsigned i = 0; i < ls.n; ++i) news += ls.known[i].changed;
+    if (!news) return 1;
+    /* not /mnt/data's last megabyte, where the settings are too */
+    if (!toolsGetFreeSpace("/mnt/data")) return 0;
+    void *f = fopen(SCAN_FILE ".tmp", "wb");
+    if (!f) return 0;
+    int ok = fwrite(SCAN_MAGIC, 8, 1, f) == 1;
+    for (unsigned i = 0, j = 0; ok && (i < ls.n || j < ls.added_n);)
+        ok = record_put(f, j == ls.added_n || (i < ls.n && ls.known[i].key <= ls.added[j].key)
+                               ? ls.known + i++
+                               : ls.added + j++);
+    if (ok && (fflush(f) || fsync(fileno(f)))) ok = 0;
+    if (fclose(f)) ok = 0;
+    return ok && toolsGetFreeSpace("/mnt/data") && !rename(SCAN_FILE ".tmp", SCAN_FILE);
+}
+
+/* 1 committed. BUSY leaves the transaction open, for the next COMMIT; any other error rolled it
+ * back. */
+static int commit(void) {
+    int error = sqlite3_exec(P(SHARED_DB, 0), "COMMIT;", 0, 0, 0);
+    if (error && error != 5 /* SQLITE_BUSY */) ls.failed = 1;
+    return !error;
+}
+/* The changed row's UPDATE, in stock's own transaction of SCAN_BATCH songs. Not
+ * toolsUpdateDbTable, which closes the shared connection on an error and the open songs with it. */
+int scan_write(const char *sql) {
+    void *db = P(SHARED_DB, 0);
+    if (!I(SCAN_PENDING, 0)) sqlite3_exec(db, "BEGIN;", 0, 0, 0);
+    if (sqlite3_exec(db, sql, 0, 0, 0)) {
+        ls.failed = 1; /* SQLite may have rolled the whole transaction back */
+        return 0;
+    }
+    if (++I(SCAN_PENDING, 0) >= SCAN_BATCH) {
+        commit();
+        I(SCAN_PENDING, 0) = 0;
+        if (!toolsGetFreeSpace("/mnt/data")) B(SCAN_STOP, 0) = 2;
+    }
+    return 1;
+}
+/* What the walk wrote, committed. A transaction of stock's whose commit failed is still open, so
+ * BEGIN may fail; a reader can make COMMIT fail for longer than the 500 ms the connection waits. */
+static int scan_commit(void) {
+    for (int i = 0; i < 10; ++i) {
+        sqlite3_exec(P(SHARED_DB, 0), "BEGIN;", 0, 0, 0);
+        if (commit()) {
+            I(SCAN_PENDING, 0) = 0;
+            return 1;
+        }
+        usleep(100000);
+    }
+    return 0;
+}
+
+/* toolsGetMusicInfo answered no title, artist or album: stock's insert can't tell a file without
+ * tags from one it couldn't open (toolsGetMusicInfo returns 1 for both). The song just added is
+ * read again by the next scan, whose tags_refresh can. */
+void scan_untagged(void) { __atomic_store_n(&untagged, 1, __ATOMIC_RELEASE); }
+static void untagged_take(void) {
+    if (__atomic_exchange_n(&untagged, 0, __ATOMIC_ACQ_REL) && ls.added_n)
+        ls.added[ls.added_n - 1].stamp = 0;
+}
+
+/* n rows put in, changed or taken away. Each writes a page or more of an index, so past 500 rows
+ * and a 64th of the library a quick scan drops the indexes, as a full one does: building them
+ * again, as library_scan (coverflow.c) does after every scan, a stopped one too, writes less.
+ * ponytail: a drop that fails is not tried again: the scan goes on with the indexes there. */
+static void rows_moved(unsigned n) {
+    unsigned few = 500 + ls.n / 64, was = ls.moved;
+    ls.moved += n;
+    if (ls.quick && was <= few && ls.moved > few &&
+        sqlite3_exec(P(SHARED_DB, 0),
+                     "drop index if exists songtable_album;"
+                     "drop index if exists songtable_filename;"
+                     "drop index if exists songtable_time_create",
+                     0, 0, 0))
+        ls.failed = 1; /* as scan_write's: the transaction may be gone */
+}
+
+/* The walk's question for each song: -1 no library scan asks (a folder's), 0 stock inserts it, 1
+ * the library holds it. */
+int scan_known(void *row) {
+    if (!ls.on) return -1;
+    const char *path = P(row, REC_PATH);
+    ++ls.calls;
+    untagged_take();
+    if (!path) {
+        ls.oom = 1; /* no key to know it by: no stamps */
+        return 0;
+    }
+    song_t song = { .key = song_key(path, I(row, REC_CUE_START), I(row, REC_CUE_END)),
+                    .stamp = song_stamp(row) }; /* before its tags are read */
+    unsigned i = song_at(ls.known, ls.n, song.key);
+    /* N equal songs (two sheets for one image) keep N rows, as a full scan */
+    while (i < ls.n && ls.known[i].key == song.key && ls.known[i].seen) ++i;
+    if (i < ls.n && ls.known[i].key == song.key) {
+        song_t *k = ls.known + i;
+        k->seen = 1;
+        if (!song.stamp || k->stamp != song.stamp) {
+            k->changed = 1;
+            k->stamp = song.stamp && tags_refresh(row, k->id) ? song.stamp : 0;
+            rows_moved(k->stamp != 0);
+        }
+        ++I(SCAN_SONGS, 0);
+        return 1;
+    }
+    if (!ls.oom && !song_add(&ls.added, &ls.added_n, &ls.added_cap, song)) ls.oom = 1;
+    rows_moved(1);
+    return 0;
+}
+
+/* Whether the walk met key's file, in this row or another (a sheet added, edited or removed). */
+static int file_seen(unsigned long long key) {
+    unsigned i = song_at(ls.known, ls.n, key >> 32 << 32);
+    for (; i < ls.n && ls.known[i].key >> 32 == key >> 32; ++i)
+        if (ls.known[i].seen) return 1;
+    i = song_at(ls.added, ls.added_n, key >> 32 << 32);
+    return i < ls.added_n && ls.added[i].key >> 32 == key >> 32;
+}
+/* A row the walk never met goes only when its file is gone or was met as another row. A file that
+ * is there but was not met, or that can't be asked about, keeps its row: the listing of its folder
+ * may have failed. ponytail: on a card that ignores case, a rename that changes only an accented
+ * letter's case keeps the old row too, until Full scan. */
+static int row_gone(void *ctx, int n, char **v, char **c) {
+    if (toolsGetUserStop() || !v[0] || !v[1] || !v[2] || !v[3]) return 1;
+    unsigned long long key = song_key(v[1], atoi(v[2]), atoi(v[3]));
+    unsigned i = song_at(ls.known, ls.n, key), id = (unsigned)atoi(v[0]), sx[64],
+             len = strlen(ls.root);
+    while (i < ls.n && ls.known[i].key == key && ls.known[i].id != id) ++i;
+    if (i == ls.n || ls.known[i].key != key || ls.known[i].seen) return 0;
+    if (strncmp(v[1], ls.root, len) || v[1][len] != '/') return 0;
+    int error = ringnav_statx(ls.fd, v[1] + len + 1, 0, 1 /* TYPE */, sx); /* the errno itself */
+    if (error == 2 /* ENOENT */ || error == 20 /* ENOTDIR */ ||
+        (!error && !ls.failed && file_seen(key)))
+        ls.gone[ls.gone_n++] = id;
+    return 0;
+}
+/* The card under ls.fd still answers: the last song walked, read past the page cache, through the
+ * folder the rows were asked in, so a card pulled, or swapped for another, meanwhile fails it. */
+static int card_answers(void) {
+    char path[0x440], *buf = calloc(2, 4096);
+    if (!buf) return 0;
+    tk_snprintf(path, sizeof path, "/proc/self/fd/%d%s", ls.fd, ls.last + strlen(ls.root));
+    int fd = open(path, 0x88000);         /* O_RDONLY | O_DIRECT | O_CLOEXEC */
+    if (fd < 0) fd = open(path, 0x80000); /* a filesystem without it */
+    int ok = fd >= 0 && read(fd, (void *)(((unsigned long)buf + 4095) & ~4095ul), 4096) > 0;
+    if (fd >= 0) close(fd);
+    free(buf);
+    return ok;
+}
+/* The gone rows deleted, a batch a statement in id order, if the card still answers; -1 when it
+ * doesn't, 0 when a delete failed. Back leaves the rest to the next scan. */
+static int scan_purge(void) {
+    unsigned unseen = 0;
+    int ok = 1;
+    for (unsigned i = 0; i < ls.n; ++i) unseen += !ls.known[i].seen;
+    ls.fd = open(ls.root, 0x80000); /* O_RDONLY | O_CLOEXEC */
+    if (ls.fd < 0) return -1;
+    ls.gone = unseen ? calloc(unseen, sizeof *ls.gone) : 0;
+    if (ls.gone && sqlite3_exec(P(SHARED_DB, 0), SONG_ROWS, row_gone, 0, 0)) ls.gone_n = 0;
+    if (!card_answers())
+        ok = -1;
+    else if (ls.gone_n) {
+        char sql[SCAN_IDS * 11 + 64];
+        rows_moved(ls.gone_n);
+        for (unsigned i = 0; ok && i < ls.gone_n && !toolsGetUserStop();) {
+            unsigned n = tk_snprintf(sql, sizeof sql, "delete from songtable where id in(");
+            for (unsigned k = 0; k < SCAN_IDS && i < ls.gone_n; ++k)
+                n += tk_snprintf(sql + n, sizeof sql - n, "%s%u", k ? "," : "", ls.gone[i++]);
+            tk_snprintf(sql + n, sizeof sql - n, ")");
+            ok = !sqlite3_exec(P(SHARED_DB, 0), sql, 0, 0, 0);
+        }
+    }
+    close(ls.fd);
+    free(ls.gone);
+    return ok;
+}
+
+/* scanAllMusicFile's body (0x5072f8) with the songs the library holds asked for first. A full scan
+ * drops the table as stock's does, and asks for none: no index is there for the lookups. */
+int library_update(void *path, void *drop) {
+    int full = __atomic_exchange_n(&full_scan, 0, __ATOMIC_ACQ_REL);
+    if (!path || !drop) return stock_scan_all_trampoline(path, drop);
+    memset(&ls, 0, sizeof ls);
+    ls.root = path;
+    ls.quick = !full && toolsInitDatabase(SCAN_DB, "songtable", 0, 0) == 1 && scan_load();
+    if (!ls.quick) free(ls.known), ls.known = 0, ls.n = ls.cap = 0;
+    int stopped = toolsGetUserStop(); /* Back meanwhile: toolsClearDbCount would forget it */
+    if (!stopped && !ls.quick) {
+        unlink(SCAN_FILE); /* before its rows go */
+        stopped = toolsInitDatabase(SCAN_DB, "songtable", 1, 0) != 1;
+    }
+    if (stopped) {
+        free(ls.known);
+        return 1;
+    }
+    toolsClearDbCount();
+    __atomic_store_n(&untagged, 0, __ATOMIC_RELEASE);
+    ls.on = 1;
+    toolsLoadAllFile(path, "songtable", 1);
+    ls.on = 0;
+    untagged_take();
+    /* A failed insert of stock's counts no song and rolls back its whole transaction, our updates
+     * with it: they are done again next time. */
+    if (I(SCAN_SONGS, 0) != (int)ls.calls) ls.failed = 1;
+    int whole = scan_commit() && !toolsGetUserStop(), bad = 0;
+    if (whole) {
+        qsort(ls.added, ls.added_n, sizeof *ls.added, song_order);
+        /* a card that lists nothing: nothing is taken from the library, the next scan is full */
+        int purged = ls.calls ? scan_purge() : 0;
+        bad = !purged;
+        whole = purged >= 0; /* else what it read may be a missing card's */
+    }
+    toolsDatabaseCommit();
+    /* The stamps are of rows already committed, or of none. A scan stopped in its walk, or whose
+     * card is gone by its end, leaves the last ones (a full one has none): a file is read again
+     * unless its stamp is the one its row was read under. */
+    if (whole && !bad) bad = ls.oom || !stamps_write();
+    if (bad || toolsGetUserStop() == 2) { /* 2: /mnt/data is full */
+        unlink(SCAN_FILE ".tmp");
+        unlink(SCAN_FILE);
+    }
+    free(ls.known), free(ls.added);
+    ls.known = ls.added = 0, ls.n = ls.added_n = 0;
+    return 1;
+}
+
+/* navigator_to_with_context returns once the dialog has closed (it ends in dialog_modal, 0x4f53e4),
+ * and the dialog closes only after its scan thread has ended. So the flag is the thread's, if it
+ * got that far, and is then cleared for a scan Back stopped first or that never opened. */
+static int full_click(void *ctx, event_t *event) {
+    int scan[4] = { 0 }; /* as Scan music now (stock 0x542328) */
+    __atomic_store_n(&full_scan, 1, __ATOMIC_RELEASE);
+    navigator_to_with_context("dialog/updatemusic_dialog", scan);
+    __atomic_store_n(&full_scan, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+/* Update Library's page: Full scan, after stock's three rows and in their box. */
+int ringnav_updatemusic(void *win, void *ctx) {
+    int result = stock_updatemusic_trampoline(win, ctx);
+    void *view = win ? widget_lookup(win, "scroll_view", 1) : (void *)0;
+    if (view) {
+        widget_t *label = list_row_core(view, 0, full_click, 0, 266, 1);
+        widget_use_style(label, "s_scrlabel_white20l");
+        widget_set_text_utf8(label, tr("Full scan"));
+    }
+    return result;
+}

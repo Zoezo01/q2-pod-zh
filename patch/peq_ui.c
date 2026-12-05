@@ -238,7 +238,7 @@ static widget_t *fit(widget_t *label) {
     return label;
 }
 /* LONG: a value of any length (a file's name), in stock's right-aligned ellipsis label
- * (navigation.c's list_value), grey beside the chevron. It stops short of the caption at x 130,
+ * (settings.c's list_value), grey beside the chevron. It stops short of the caption at x 130,
  * past "Presets" in the widest row font, Classic's 27 px (ends at x 118). Stock's label keeps 2 px
  * each side; none on the right ends a name that fits where the row's other values do. Stock draws a
  * cut one from the label's left, so it can end up to a letter short of them, and scrolls it while
@@ -1195,7 +1195,6 @@ void peq_paint(widget_t *w, canvas_t *canvas) {
     vgcanvas_restore(vg);
 }
 
-static void e3_done(void);
 /* Replaces the stock page's on_common_keyup: Return steps back one screen; on Simple it ends an
  * adjustment, else leaves. */
 static int keyup(void *ctx, event_t *event) {

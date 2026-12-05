@@ -692,9 +692,6 @@ static int label_gone(void *ctx, event_t *event) {
     return 0;
 }
 
-extern void pod_rows(widget_t *win, const char *view_name, int first, int n,
-                     const char *const *icons);
-
 /* systemset_fwupdate_page_init: stock's two rows (0x4c8660), each button named by its index, which
  * stock's click (0x4c84cc) reads with atoi: 0 TF card update, 1 Shanling's server. Renamed "2", the
  * second does nothing in stock's click and ours runs. */
@@ -1232,12 +1229,16 @@ static int sh_wait(const void *unused) {
     else if ((job == JOB_INSTALL || job == JOB_REMOVE) && r)
         toast(tr(said[r]));
     else if (job == JOB_INSTALL && is(i, "themes"))
-        toast(tr("Rockbox 主题已就绪，可在 Rockbox 的主题设置中选择"));
-    else if (job == JOB_INSTALL) /* addon_where's place, translated there */
-        snprintf(s, sizeof s, tr("%s 已就绪，可在%s中找到"), apps[i].name, addon_where(apps[i].id)),
-            toast(s);
-    else if (job == JOB_REMOVE)
-        snprintf(s, sizeof s, tr("%s 已移除"), apps[i].name), toast(s);
+        toast(tr("Rockbox Themes are ready in Rockbox's Theme Settings"));
+    else if (job == JOB_INSTALL) { /* addon_where's place, translated there; none: no row */
+        const char *where = addon_where(apps[i].id);
+        if (where)
+            snprintf(s, sizeof s, tr("%s is ready in %s"), apps[i].name, where);
+        else
+            snprintf(s, sizeof s, tr("%s is ready"), apps[i].name);
+        toast(s);
+    } else if (job == JOB_REMOVE)
+        snprintf(s, sizeof s, tr("%s removed"), apps[i].name), toast(s);
     else if (job == JOB_ERASE) /* rows first: toast blocks */
         stream_erased(), toast("Spotify 登录信息与缓存已清除");
     /* the next needed app, one at a time and whatever the last one's result (but SH_NET,
@@ -1372,7 +1373,7 @@ void shelf_tab(int tab) {
     sh_rows();
 }
 
-/* Streaming → Configuration's Erase Spotify Data (navigation.c): with start, Spotify's login, cache
+/* Streaming → Configuration's Erase Spotify Data (settings.c): with start, Spotify's login, cache
  * and logs erased on this thread, unless a job is running (a check stops, as an App Store row's
  * press stops it, so the next press acts); whether an erase is running. */
 int shelf_erase(int start) {

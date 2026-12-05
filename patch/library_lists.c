@@ -51,7 +51,7 @@ void *songs_by_path(const char *const *paths, unsigned n) {
 /* The same for the rows of n ids that are the Library's music (MUSIC_WHERE, its scope token
  * expanded here as library_query would, and without memory for that the whole library), a rowid
  * lookup each, in getAllMusic(3)'s order: its walk of songtable_time_create, equal stamps by id. */
-static void *songs_by_id(const unsigned *ids, unsigned n) {
+void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
     static const char head[] = "select * from songtable not indexed where id in (";
     static const char tail[] = ") and " MUSIC_WHERE " order by time_create desc,id";
     unsigned size = sizeof head + sizeof tail + 11 * n, at = sizeof head - 1;
@@ -236,7 +236,7 @@ static int mp_find(unsigned key) {
     return -1;
 }
 
-/* navigation.c's play_count: r's play counted (key), taking evicted's slot (0 for none). Most
+/* resume.c's play_count: r's play counted (key), taking evicted's slot (0 for none). Most
  * Played's kept tracks take a newly counted song, unless its page shows them (its rows and song
  * menu match the deque); one that loses its count may have hidden the next best, which only the
  * library's counted songs show. */
@@ -482,8 +482,8 @@ int songs_open(const char *path, const char *title, int album) {
     " as release_year," ALBUM_TRACK " from songtable "                                             \
     "where " MUSIC_WHERE " and ifnull(album,'')<>''"
 /* Only a name with a song dated in the decade can make one of its groups, so era_open and
- * era_shuffle_songs group only those names' songs, as of_names does (coverflow.c). SONG_YEAR holds
- * no '%', so it sits in the format; MUSIC_WHERE's like patterns do, so it stays an argument.
+ * era_shuffle_songs group only those names' songs, as of_names does (coverflow_albums.c). SONG_YEAR
+ * holds no '%', so it sits in the format; MUSIC_WHERE's like patterns do, so it stays an argument.
  * ponytail: the names' subquery reads the table once more, so a decade holding most of the library
  * groups nearly every song anyway and takes a little longer than with no filter; skip the filter
  * when the row's count shows the decade holds most of the albums. */
@@ -519,10 +519,10 @@ int era_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ct
     free(expanded);
     return !bad;
 }
-/* Home pane's counts: sql's one number, -1 when it can't be had. On coverflow.c count_worker's
- * thread, and on the UI thread for navigation.c's empty_toast: era_sql opens its own connection,
+/* Home pane's counts: sql's one number, -1 when it can't be had. On coverflow_home.c count_worker's
+ * thread, and on the UI thread for library_pages.c's empty_toast: era_sql opens its own connection,
  * and the device's libsqlite3 is THREADSAFE=1. */
-static int count_row(void *ctx, int n, char **v, char **c) {
+int count_row(void *ctx, int n, char **v, char **c) {
     if (n == 1 && v[0]) *(int *)ctx = atoi(v[0]);
     return 0;
 }
@@ -659,9 +659,8 @@ static void era_open(int from, int to, int count, const char *name) {
     if (era.albums) return;
     char sql[2048], detail[300];
     tk_snprintf(sql, sizeof sql,
-                "%s" ERA_NAMES
-                "%s having release_year between %d and %d order by release_year,album "
-                "COLLATE NOCASE",
+                "%s" ERA_NAMES "%s having release_year between %d and %d order by " ALBUM_DATE
+                ",album COLLATE NOCASE",
                 ERA_ALBUMS, from, to, ALBUM_GROUP, from, to);
     era.from = from, era.to = to;
     era.v = calloc((unsigned)count + 1, sizeof *era.v);
@@ -832,45 +831,7 @@ int long_songs(void *ctx, event_t *event) {
     return 0;
 }
 
-/* The library fill's two doors (onlinematch.c's library_fill_*): stock's albums, each with its
- * artist and one track's path, and one album's tracks. Both run on the UI thread, which is the only
- * one that may touch stock's records; the job's worker works on the copies it is handed. */
-static int (*fill_take)(void *, const char *, const char *, const char *);
-static void *fill_take_ctx;
-static int fill_take_row(void *unused, int n, char **v, char **c) {
-    (void)unused, (void)c;
-    if (n != 4 || !v[0] || !v[3] || !fill_take) return 0;
-    return fill_take(fill_take_ctx, v[0], v[1] ? v[1] : "", v[3]);
-}
-int ringnav_fill_albums(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
-    fill_take = row, fill_take_ctx = ctx;
-    int ok = era_sql(ERA_ALBUMS, fill_take_row, 0);
-    fill_take = 0, fill_take_ctx = 0;
-    return ok;
-}
-void *ringnav_album_tracks(const char *album, int *n) {
-    return staged_music(era_by_name, (void *)album, n);
-}
-/* The fill's third pass: the card's songs without an album tag (stock groups them under Unknown
- * Album, whose folder has no cover to fetch), one row each. A CUE segment is left out as the album
- * pass leaves its tracks out, and so are audiobooks, podcasts and M4B (MUSIC_WHERE). */
-static int (*fill_song_take)(void *, const char *, const char *, const char *);
-static void *fill_song_ctx;
-static int fill_song_row(void *unused, int n, char **v, char **c) {
-    (void)unused, (void)c;
-    if (n != 3 || !v[2] || !*v[2] || !fill_song_take) return 0;
-    return fill_song_take(fill_song_ctx, v[0] ? v[0] : "", v[1] ? v[1] : "", v[2]);
-}
-int ringnav_fill_songs(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
-    fill_song_take = row, fill_song_ctx = ctx;
-    int ok = era_sql("select name,songer,fileurl from songtable where " MUSIC_WHERE
-                     " and ifnull(album,'')='' and ifnull(time,0)=0 and ifnull(time_end,0)=0",
-                     fill_song_row, 0);
-    fill_song_take = 0, fill_song_ctx = 0;
-    return ok;
-}
-
-/* Library & Folders' Album View (navigation.c pod_click): Albums as stock's list or its grid of
+/* Library & Folders' Album View (settings.c pod_click): Albums as stock's list or its grid of
  * covers. Stock's switch is on Albums' toolbar, which the themes hide, so a grid chosen on stock
  * firmware had no way back. On an Albums page that is open (under the settings, when Quick
  * Settings opened them over it) the switch's own click runs: it flips album_modetype, saves
@@ -886,7 +847,7 @@ void album_view_toggle(void) {
     write_int_config(!was, "PLAYSET", "ALBUMTYPE");
 }
 
-/* Library -> Albums as its last whole load made it (navigation.c ringnav_localclass), with the
+/* Library -> Albums as its last whole load made it (library_pages.c ringnav_localclass), with the
  * library_gen that load read. Stock's album page loads its list again each time it comes back on
  * top (0x4a5b88): after an album's songs, and after Now Playing, the hold menu or a toast closes
  * over it, grouping the whole library twice and sorting it each time. With songtable unchanged and
@@ -906,6 +867,7 @@ static struct {
     void *aside;
     widget_t *page; /* the Albums page the deque aside waits for: its EVT_DESTROY frees it */
     unsigned gen, n, hash;
+    int order; /* album_order_state */
 } al __attribute__((section(".scratch")));
 static unsigned albums_hash(void *list) {
     unsigned h = FNV_SEED;
@@ -923,7 +885,8 @@ int albums_again(int cls) {
     if (cls == 0xf00b) return 0; /* Playlists: stock fills p_deque_playlist, not the showlist */
     void **show = &P(p_deque_showlist, 0);
     /* a scan rereads the card's folder markers before its writer moves library_gen */
-    int same = al.n && al.gen == library_gen && !library_scanning();
+    int same =
+        al.n && al.gen == library_gen && al.order == album_order_state() && !library_scanning();
     if (al.aside) { /* the Albums list back on show (read below if stale), or gone */
         if (same && cls == 0xff10) return 0; /* its songs again: it waits on */
         if (cls == CLASS_ALBUMS)
@@ -951,7 +914,7 @@ int albums_again(int cls) {
 void albums_made(int whole, unsigned gen) {
     void *list = P(p_deque_showlist, 0);
     al.n = whole && !library_scanning() ? deque_size(list) : 0;
-    if (al.n) al.gen = gen, al.hash = albums_hash(list);
+    if (al.n) al.gen = gen, al.hash = albums_hash(list), al.order = album_order_state();
 }
 
 /* Search's rows as its last query left them (ringnav_search_foreground below). A tab's

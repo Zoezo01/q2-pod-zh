@@ -124,12 +124,13 @@ def test_fileoff_refuses_what_the_file_does_not_hold(address):
         build.fileoff(two_loads(), address)
 
 
-def sectioned(e_type=3, name=b'.pdr', kind=1, flags=0, offset=0x100, filesz=0x100, twice=False, shnum=5, shentsize=40):
+def sectioned(e_type=3, name=b'.pdr', kind=1, flags=0, offset=0x100, filesz=0x100, twice=False, shnum=5, shentsize=40,
+              vaddr=0):
     """An ELF32 whose LOAD segment holds file offsets 0 to filesz, then sections .text, .bss (NOBITS at .pdr's offset,
     as a linker leaves it), name (0x40 bytes of 0x5a at offset; kind and flags its type and flags) and .shstrtab, named
-    name as well if twice; shnum and shentsize are its header's."""
+    name as well if twice; shnum and shentsize are its header's, and vaddr the address the segment is mapped at."""
     names = b'\0.text\0.bss\0' + name + b'\0.shstrtab\0'
-    data = program((1, 0, 0, 0, filesz, filesz + 0x400, 7, 0x1000), size=0x300)
+    data = program((1, 0, vaddr, vaddr, filesz, filesz + 0x400, 7, 0x1000), size=0x300)
     data[:6] = b'\x7fELF\1\1'  # 32-bit, little-endian
     struct.pack_into('<H', data, 16, e_type)
     data[0x80:0x100] = b'\x11' * 0x80
@@ -146,22 +147,55 @@ def sectioned(e_type=3, name=b'.pdr', kind=1, flags=0, offset=0x100, filesz=0x10
 
 @pytest.mark.parametrize('data,zeroed', [(sectioned(), True), (sectioned(e_type=2), True), (sectioned(flags=1), True),
                                          (sectioned(e_type=1), False), (sectioned(name=b'.pdx'), False), (sectioned(shnum=0, shentsize=0), False),
-                                         (b'\x7fELF\2\1' + sectioned()[6:], False), (b'\x89PNG\r\n\x1a\n' + bytes(56), False)])
+                                         (b'\x7fELF\2\1' + sectioned()[6:], False), (b'\x89PNG\r\n\x1a\n' + bytes(56), False),
+                                         (sectioned(vaddr=0x400000), True), (sectioned(offset=0x2c0), True)])
 def test_zero_pdr(data, zeroed):
     # A library's or an executable's .pdr, writable or not: those 0x40 bytes alone become zeros. A kernel module, no .pdr,
-    # no section headers, an ELF64, not an ELF: as it is
-    assert build.zero_pdr(data, 'x') == (data[:0x100] + bytes(0x40) + data[0x140:] if zeroed else data)
+    # no section headers, an ELF64, not an ELF: as it is. A LOAD segment mapped at 0x400000 holds its file bytes, not its
+    # addresses, so the .pdr after them is zeroed; so is one that ends the file
+    at = data.find(b'\x5a' * 0x40)  # the .pdr's bytes, wherever sectioned() put them
+    assert build.zero_pdr(data, 'x') == (data[:at] + bytes(0x40) + data[at + 0x40:] if zeroed else data)
 
 
 @pytest.mark.parametrize('data,message', [*((d, r'\.pdr is not a section of its own outside every segment') for d in (
     sectioned(filesz=0x120), sectioned(flags=2), sectioned(kind=8), sectioned(offset=0x140), sectioned(offset=0x180),
-    sectioned(offset=0x34), sectioned(twice=True), sectioned(offset=0x2e0)[:0x300])),
+    sectioned(offset=0x34), sectioned(twice=True), sectioned(offset=0x2e0)[:0x300], sectioned(offset=0x1a8),
+    sectioned(vaddr=0x400000, filesz=0x120))),
     (sectioned(shentsize=56), 'unexpected ELF section header size')])
 def test_zero_pdr_refuses_anything_but_a_pdr_of_its_own_outside_every_segment(data, message):
     # Inside the LOAD segment, allocated, NOBITS, over .shstrtab, the section headers or the program headers, a second
-    # .pdr, past the file's end; section headers of another size: the build stops
+    # .pdr, past the file's end, over a later section header, inside a LOAD segment mapped at another address than its
+    # file offset; section headers of another size: the build stops
     with pytest.raises(ValueError, match=rf'^x: {message}$'):
         build.zero_pdr(data, 'x')
+
+
+# Stock's shape: sections of KEY=value lines, the last without its newline. Only a key's own line counts, not one whose
+# name ends or starts with the key's.
+RESET_CONFIG = (b'[SYSTEM]\nLANGUAGE=1\nCOVERMODE=1\nXCOVERMODE=1\nSTANDBYMODE=1\nSTANDBYMODE2=1\n'
+                b'[PLAY]\nWHEELMODE=1\nPLAYMODE=1\nNAVHIDE=0')
+
+
+def test_default_config():
+    # Enlarged Album Art, Standby and the Wheel Function start off and every other byte stays; stock's last line gets
+    # the newline a saved section needs before it, once
+    reset = (b'[SYSTEM]\nLANGUAGE=1\nCOVERMODE=0\nXCOVERMODE=1\nSTANDBYMODE=0\nSTANDBYMODE2=1\n'
+             b'[PLAY]\nWHEELMODE=0\nPLAYMODE=1\nNAVHIDE=0\n')
+    assert build.default_config(RESET_CONFIG) == reset
+    assert build.default_config(RESET_CONFIG + b'\n') == reset
+
+
+@pytest.mark.parametrize('key', [b'COVERMODE', b'STANDBYMODE', b'WHEELMODE'])
+@pytest.mark.parametrize('wrong', ['gone', 'off already', 'twice'])
+def test_default_config_refuses_a_config_without_each_key_on_once(key, wrong):
+    # One key's line gone, off already or there a second time, on the next line, the other two as stock has them: the
+    # build stops
+    line = b'\n%s=1\n' % key
+    config = {'gone': RESET_CONFIG.replace(line, b'\n'), 'off already': RESET_CONFIG.replace(line, b'\n%s=0\n' % key),
+              'twice': RESET_CONFIG.replace(line, line + line[1:])}[wrong]
+    assert config != RESET_CONFIG
+    with pytest.raises(ValueError, match=r'^Unexpected default config\.ini$'):
+        build.default_config(config)
 
 
 def appendable(size=0x10001):
@@ -512,7 +546,7 @@ def test_classic_light_font():
 
 @pytest.mark.parametrize('face', ['bold_font', 'classic_light_font'])
 def test_both_faces_are_given_a_play_mark_on_the_middle_of_their_capitals(face):
-    """View Queue's mark (navigation.c stock_row_style): neither source has U+25B6, and a title holding
+    """View Queue's mark (row_layout.c stock_row_style): neither source has U+25B6, and a title holding
     a character its face lacks leaves that face."""
     from fontTools.pens.recordingPen import RecordingPen
     from fontTools.ttLib import TTFont

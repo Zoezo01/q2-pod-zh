@@ -13,7 +13,7 @@ import pytest
 
 import host
 from conftest import NAVIGATION_SOURCE, O, Deques, claim, pod_value, rgba, ui_name
-from test_coverflow import COVERS, TRACKS, Home, Rec, cf, deque_of  # coverflow.c's home struct, its page and an album
+from test_coverflow import COVERS, TRACKS, Home, Rec, cf, deque_of  # coverflow_home.c's home struct, coverflow.c's page and an album
 from test_nav_display_library import Ple  # playlists.c's editor state
 from test_navigation import Config
 from test_nav_playing import wide
@@ -916,6 +916,18 @@ def test_a_virtual_table_recalls_its_logical_row(fw, ui):
     assert again.selected == 40 and scrolled and 0 <= ROW_H * 40 - scrolled[-1] <= VIEW_H - ROW_H
 
 
+def test_a_row_the_firmware_chose_to_keep_is_recalled_as_the_wheels(fw, ui):
+    """Albums sorted on a held row, then left without a turn (album_sort.c held_due)."""
+    table = Table(fw, ui, 100)
+    key(fw, ui, KEY_NEXT, ui.now + SLOW)
+    fw.fn('ringnav_select_kept', None, C.c_void_p, C.c_int, C.c_int)(table.client.at, 40, 100)
+    assert table.selected == 40
+    again = Table(fw, ui, 100)
+    fw.mock('table_client_scroll_to', lambda w, top, *_: again.bind(top))
+    paint(fw, again)
+    assert again.selected == 40
+
+
 # Home's carousel: one animator, retargeted tick by tick.
 ANIM_X_TO, ANIM_DURATION, SLIDE_OFFSET, SLIDE_INDEX = O['ANIM_X_TO'], O['ANIM_DURATION'], O['SLIDE_OFFSET'], O['SLIDE_INDEX']
 
@@ -1672,6 +1684,17 @@ def test_the_other_lists_in_an_order_of_their_own_show_no_letter(fw, ui, name, c
     assert letter(fw, page, canvas) == (['S'] if shown else [])
 
 
+@pytest.mark.parametrize('order', [1, 2, 3, 4])  # Artist, Year, Recently Added, Most Played
+def test_albums_in_another_order_show_no_letter(fw, ui, order):
+    fw.var('fw_ctx_g_class_type', C.c_int).value = O['CLASS_ALBUMS']
+    fw.var('album_sort__at_read', C.c_int).value = order + 1
+    page, canvas = spun(fw, ui, titles(200), 'album_page')
+    assert letter(fw, page, canvas) == []
+    fw.var('fw_ctx_g_class_type', C.c_int).value = 0xff01  # a composer's albums: A to Z still
+    page, canvas = spun(fw, ui, titles(200), 'album_page')
+    assert letter(fw, page, canvas) == ['S']
+
+
 @pytest.mark.parametrize('mode, shown', [(0, False), (1, True)])  # its songs as added; the Add Songs picker, A to Z
 def test_edit_playlists_songs_show_no_letter_but_its_picker_does(fw, ui, mode, shown):
     ple = fw.var('playlists__ple', Ple)
@@ -2162,6 +2185,24 @@ def test_a_speed_buttons_row_is_its_visible_button(fw, ui, style, scrolls):
     assert view.props[SEL] == 1 and (view.int(SCROLL_Y) > 0) == scrolls
 
 
+def test_the_wheel_on_a_speed_button_brings_its_whole_row(fw, ui):
+    # More's last row: 42 x 61 speed buttons over the note at the foot of their 78 px row (#607)
+    win = ui.widget('window', ui.wm, (0, 30, 375, 290), name='playset_page')
+    view = ui.widget('scroll_view', win, (0, 0, 375, 240))
+    view.byte(O['VIEW_VERTICAL'], 1)
+    view.int(O['VIEW_CONTENT_H'], 78 * 6)
+    for i in range(5):
+        ui.widget('button', ui.widget('list_item', view, (0, 78 * i, 375, 78)), (20, 0, 335, 70), click=True, text=f'Row {i}')
+    speed = ui.widget('button', ui.widget('list_item', view, (0, 78 * 5, 375, 78)), (20, 0, 335, 70))
+    speed.props[b'style'] = b's_btn_forwardspeed'
+    for x in (120, 177, 231, 283):
+        ui.widget('image', speed, (x, 9, 42, 61), click=True)
+    ui.top = win
+    for _ in range(5):
+        key(fw, ui, KEY_NEXT, ui.now + SLOW)
+    assert view.props[SEL] == 5 and view.int(SCROLL_Y) == 78 * 6 - 240  # the list's end, not 33 px short
+
+
 @pytest.mark.parametrize('holder, tall', [('list_item', True), ('view', False)])
 def test_a_button_over_the_top_of_its_list_row_is_selected_as_the_whole_row(fw, ui, holder, tall):
     win = ui.widget('window', ui.wm, (0, 30, 375, 290), name='allmusic_page')
@@ -2408,7 +2449,7 @@ def home_rows(fw, ui, n=3):
     listing = ui.widget('scroll_view', win, (0, 0, 188, VIEW_H))
     rows = [ui.widget('list_item', listing, (0, ROW_H * i, 188, ROW_H)) for i in range(n)]
     labels = [ui.widget('hscroll_label', r, (20, 0, 150, ROW_H), text=f'row {i}') for i, r in enumerate(rows)]
-    fw.var('coverflow__home', Home).list = listing.at  # coverflow.c's Home list
+    fw.var('coverflow_home__home', Home).list = listing.at  # coverflow_home.c's Home list
     ui.top = win
     return rows, labels
 

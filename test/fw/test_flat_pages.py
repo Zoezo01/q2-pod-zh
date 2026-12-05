@@ -17,7 +17,7 @@ from test_nav_paint import quick_page as paint_quick_page
 import test_nav_loop as loop
 from test_nav_loop import SELECTOR_INDEX, keys, stock_bytes  # noqa: F401 (fixtures, by name)
 from test_nav_display_library import POINTER_MOVE, SLIDE_PX, QuickPage, Stock, Ui, pressdown
-MODERN_ACCENTS = [0, 1, 2, 3, 4, 5, 6, 8]  # Modern's colorSchemes, by ACCENT
+MODERN_ACCENTS = [0, 1, 2, 3, 4, 5, 6, 8, 10]  # Modern's colorSchemes, by ACCENT
 
 
 def mix(a, b):
@@ -71,7 +71,7 @@ def test_the_quick_page_is_the_paper_under_two_cards(fw, world, light):
     assert ground == (0, 0, *world.at(win)[2:], rgba(fw.fn('flat_page', C.c_uint)()))  # the whole window, one fill
     wide = max(f[2] for f in canvas.fills[1:])
     rows = [f for f in canvas.fills[1:] if f[2] == wide]  # the cards' rows between their corners
-    ys = [f[1] for f in rows]
+    ys = [y for f in rows for y in range(f[1], f[1] + f[3])]  # a card's middle is one fill of many rows
     assert len([b for a, b in zip(ys, ys[1:]) if b - a > 1]) == 1  # two runs of rows: two cards, one under the other
     assert len({(f[0], f[2], f[4]) for f in rows}) == 1 and rows[0][4] != ground[4]  # alike, off the ground
     assert canvas.fill == 0xff123456
@@ -590,7 +590,7 @@ def test_modern_set_time_walks_its_fields_then_saves(fw, keys, twelve, last):
     assert loop.field(top) == last
 
 
-# Home's pane where no cover shows (coverflow.c home_pane_paint), Modern's: flat, the note and the queue's count.
+# Home's pane where no cover shows (coverflow_home.c home_pane_paint), Modern's: flat, the note and the queue's count.
 
 def modern_home(fw, **keys):
     import test_coverflow as cf

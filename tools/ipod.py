@@ -69,13 +69,13 @@ class Geometry:
     bar_px: int = 0  # the status bar's title and clock px in the Classic face (status_metrics); 0: stock's bar, no title
     bar_title_w: int = 0  # the bar title's text width (status_metrics)
     bar_right: int = 0  # Classic's bar: the right group's margin, from the nub's last column to the screen's edge
-    batt_w: int = inc('BATT_BODY_W')  # the battery body under BATT_CLASSIC_LIGHT (navigation.c classic_light_battery), its nub outside
+    batt_w: int = inc('BATT_BODY_W')  # the battery body under BATT_CLASSIC_LIGHT (status_bar.c classic_light_battery), its nub outside
     batt_h: int = inc('BATT_BODY_H')
     text_x: int = 0  # list text's left edge, clear of the glass at the first row (0: stock's)
     action_row: int = 0  # Songs' action bar as a plain row this high (0: stock's 50 px bar)
     list_end: int = 0  # the screen row under the bar where a selected row's scroll stops: below it the glass hides its text (0: stock's end)
     home_row: int = 39  # Home's and its Settings list's row height; Python only, no C reads it
-    home_lib: int = 0  # Home's Library row, in Split, slides in a list of the Library's rows (coverflow.c home_library)
+    home_lib: int = 0  # Home's Library row, in Split, slides in a list of the Library's rows (coverflow_home.c home_library)
     np_ipod: int = 0  # Now Playing as an iPod classic's: the art's box NP_REFLECT taller for its reflection, the times beside the bar
     # Stock's own list pages (STOCK_ROWS, Lock Screen): their rows, its title's y and box, stock's at 78. The one rule to reverse them.
     stock_row: int = 78
@@ -172,7 +172,7 @@ NP_TEXT_X = NP_MARGIN + NP_ART + 12
 # the top row, its swipeable pages NP_IPOD_LIFT higher (the lyrics, info and visualizer keep their
 # place on screen, that much down them), its top down to the first row where its square top-left corner
 # clears the glass by CORNER_SLACK, as the full-screen art's do; "3 of 12" under the album; the art's box NP_REFLECT
-# taller, the room its reflection takes under the near edge (coverflow.c slant_render); the times in the
+# taller, the room its reflection takes under the near edge (coverflow_home.c slant_render); the times in the
 # Classic face, NP_IPOD_TIME_PX, beside the bar in NP_IPOD_TIME_W1 boxes ("-9:59" fits: stb scales
 # ascent - descent to the size, status_metrics' model) NP_IPOD_TIME_GAP from it, NP_IPOD_TIME_H high over its NP_BAR_IPOD rows
 # (half a row high of centre when one is odd), the outer edges clear of the glass over those rows. At run time the
@@ -319,6 +319,12 @@ HOME_PAGE = 'home_page.bin'
 LIBRARY = {'name': 'label_library', 'text': '资料库', 'tr_text': 'Library'}
 
 
+def home_text(row, text):
+    """A literal label's text. Not the Shortcut's tr_text: coverflow_home_layout writes its text, translated, and a
+    language change (the first-boot guide's) would put the tr_text back over it."""
+    return {'text': text} if row == 'rockbox' else {'text': text, 'tr_text': text}
+
+
 def home_card(menu, at, row, text):
     card = copy.deepcopy(menu[3][1])
     card[2]['name'] = 'btn_' + row
@@ -327,7 +333,7 @@ def home_card(menu, at, row, text):
             'Unexpected Local Music card')
     image[2]['name'] = 'img_' + HOME_OURS.get(row, row)
     label[2]['name'] = 'label_' + HOME_OURS.get(row, row)
-    label[2]['text'] = label[2]['tr_text'] = text
+    label[2].update(home_text(row, text))
     for key, value in image[2].items():  # assets/icons/menu_<row>*.png, added to the rootfs by build.py
         if key.endswith(':bg_image'): image[2][key] = value.replace('menu_music', 'menu_' + row)
     menu[3].insert(at, card)
@@ -362,13 +368,13 @@ HOME_LISTED = {'localmusic': 'img_library', 'stream': 'img_services'}  # under h
 
 def home_list(name, rows, g, extra=None, view_name=None):
     """A Home list_view of g.home_row rows: each a label under a full-row transparent tap image. With no rows, a
-    window-high list a page's constructor fills (coverflow.c home_library, home_streaming), its view named as the page's."""
+    window-high list a page's constructor fills (coverflow_home.c home_library, home_streaming), its view named as the page's."""
     views = []
     for i, row in enumerate(rows):
         # Long translations ellipsize and scroll inside the shared text margins.
         label = {'name': 'label_' + HOME_OURS.get(row, row), 'style': 's_scrlabel_white20l', 'only_focus': 'true', 'ellipses': 'true'}
         if row in HOME_LITERAL:
-            label['text'] = label['tr_text'] = HOME_LITERAL[row]
+            label.update(home_text(row, HOME_LITERAL[row]))
         label.update(HOME_RENAMED.get(row, {}))
         views.append(['view', [0, i * g.home_row, HOME_LIST_W, g.home_row], {'name': 'btn_' + row}, [
             ['hscroll_label', [HOME_TEXT_X, 0, HOME_LIST_W - HOME_TEXT_X - HOME_LABEL_END, g.home_row], label, []],
@@ -450,7 +456,7 @@ STATE_W = 18  # Classic's play state's width: its ink's last column is 282 (tool
 BAR_PAD = 9  # Classic's bar: the title's ink this far clear of the glass (bar_right gives the battery's)
 STATUS_RIGHT = ['img_bt', 'label_eq', 'img_wifi', 'label_battery', 'view_battery', 'img_battery']
 STATUS_HIDDEN = ['img_vol', 'label_vol', 'img_synclink']
-# The Battery setting (navigation.c bar_sync) shows one of the last three: the stock icon, stock's
+# The Battery setting (status_bar.c bar_sync) shows one of the last three: the stock icon, stock's
 # "88%" (label_battery at BATT_PCT_PX, the icons' height, and right-aligned so its width grows away
 # from the corner; "100%" is BATT_PCT_W) or the payload's charge-level battery with the percentage
 # beside it (view_battery). The layout skips hidden children. The Bluetooth images are 43 px
@@ -735,7 +741,7 @@ def playing_page(root, g=SET0):
     named['view_lrc'][1][1] = lift
     named['view_lrc'][2]['self_layout'] = f'default(x=0,y={lift},w=375,h=178)'
     info = named['view_info'][3]
-    if g.np_ipod:  # Classic: the track's details as rows (navigation.c ringnav_np_info), from the top row's end to the dots:
+    if g.np_ipod:  # Classic: the track's details as rows (now_playing.c ringnav_np_info), from the top row's end to the dots:
         # stock's label the name, left, and a <name>_value hscroll_label beside it the value, right-aligned; both
         # ellipsized as a settings row is (stock's label can't be, so the name's is an hscroll_label too: stock's
         # np_info only looks it up and sets its text), in the info role's face, whose size the rows hold (test/build.py).
@@ -801,7 +807,7 @@ def playing_page(root, g=SET0):
         root[3][at:at] = [named['label_playtime'], remain]
         buttons[3].remove(named['img_more'])
         root[3].append(named['img_more'])
-        # Spotify's and Internet Radio's pages take these places (navigation.c stream_ipod), in the window
+        # Spotify's and Internet Radio's pages take these places (now_playing.c stream_ipod), in the window
         dy = NP_TOP - lift
         check([NP_MARGIN, dy + art_y, art, text_x, dy + title[1][1], fav_x, dy + icons_y, x, NP_IPOD_TIME_Y + (NP_IPOD_TIME_H - inc('NP_BAR_IPOD') + 1) // 2,
                *(n[1][1] - title[1][1] for n in (artist, album, pos))] ==
@@ -983,7 +989,7 @@ def volume_dialog(root):
 
 
 # Settings and Streaming lose their navbar, as on the local pages, and their lists hold
-# SET_ROWS complete SET_ROW rows from SET_TOP; ipod_list_layout (patch/navigation.c) lays the native
+# SET_ROWS complete SET_ROW rows from SET_TOP; ipod_list_layout (patch/row_layout.c) lays the native
 # rows out to match. Tidal keeps its navbars: most hold a search button with no hardware equivalent.
 NAVBAR_ONLY = AUDIT['navbar_only']
 SET_ROW, SET_TOP, SET_ROWS, SET_STOCK_ROW, SET_STOCK_BODY = (inc(n) for n in ('SET_ROW', 'SET_TOP', 'SET_ROWS', 'SET_STOCK_ROW', 'SET_STOCK_BODY'))
@@ -1202,7 +1208,7 @@ def patch_asset(path, data, g=SET0):  # pragma: no mutate block
     check(sha(data) == (STOCK_ROWS if stock else UI_ASSETS)[path], f'{path}: unaudited UI asset')
     if stock:
         pitch, body = g.stock_row, g.stock_body
-    plain = not g.toolbar and path not in KEEP_TOOLBAR  # the bar holds the title, a switch moves to a row (navigation.c switch_row)
+    plain = not g.toolbar and path not in KEEP_TOOLBAR  # the bar holds the title, a switch moves to a row (settings.c switch_row)
     fits = g.stock_row == g.set_row  # at any other pitch stock's rows aren't settings rows: ipod_list_layout
     settings = (path in NAVBAR_ONLY and (fits or not plain or path != LOCK_SCREEN)) or (stock and plain and fits and path != 'playerqueue_page.bin')
     root = decode(data)
@@ -1309,7 +1315,7 @@ def patch_asset(path, data, g=SET0):  # pragma: no mutate block
             if props.get(prop) == '78':
                 props[prop] = str(pitch)
         if kind == 'list_view' and props.get('default_item_height') == str(g.set_row) and 'item_height' not in props:
-            props['item_height'] = props['default_item_height']  # not a settings list (navigation.c settings_list)
+            props['item_height'] = props['default_item_height']  # not a settings list (row_layout.c settings_list)
         if in_row:
             if kind in ('list_item', 'table_row') and box[3] == 78:
                 box[3] = pitch
@@ -1372,7 +1378,8 @@ def patch_code(data, symbols):
     for address, instruction in group['sites']:
         word(int(address, 16), int(instruction, 16),
              jal(symbols['compact_set_row_layout']), group['purpose'])
-    for name, call in (('stock_row_layout_calls', 'stock_set_row_layout'), ('stock_row_text_calls', 'stock_row_text'), ('stock_row_style_calls', 'stock_row_style')):
+    for name, call in (('stock_row_layout_calls', 'stock_set_row_layout'), ('stock_row_text_calls', 'stock_row_text'), ('stock_row_style_calls', 'stock_row_style'),
+                       ('stock_row_title_calls', 'stock_row_title')):
         for address, instruction in AUDIT[name]['sites']:
             word(int(address, 16), int(instruction, 16), jal(symbols[call]), AUDIT[name]['purpose'])
     word(0x532d3c, 0x0320f809, 0, 'folder rebind retains the width owned by its row layouter')

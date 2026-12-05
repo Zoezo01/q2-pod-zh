@@ -24,6 +24,9 @@ for cls,shown in ((0xf004,0),(0xf006,1),(0xf005,1),(0xf004,0)):
     m.call(address=payload_syms['ringnav_class_icon'],args=(row,3,0,0),gap=0)
     assert m.nodes[icon]['visible']==shown and [c[1:3] for c in m.calls if c[0]=='class_icon']==([(row,3)] if shown else [])
 passed()
+# An album's songs in stock's rows take their disc captions (discs.c) through DISC_ROWS' two calls.
+from build import DISC_ROWS
+for address,_,name in DISC_ROWS: assert struct.unpack_from('<I',demo,fileoff(demo,address))[0]==jal(payload_syms[name]),hex(address)
 # A song with no artist tag (an empty REC_ARTIST): Classic's second line is empty, under Row Art On and Off, and a rebound
 # row loses the last song's artist; a record that says Unknown reads so. Classic keeps stock's "Unknown Artist".
 from build import SONG_UNKNOWN_CALL

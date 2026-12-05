@@ -112,7 +112,7 @@ def test_twenty_mb_picture(lib, segs):
     assert big == 1 and t.size == len(tags) > 20_000_000 and (t.kind, t.rate) == (1, 48000)
     assert [text(t, k) for k in range(7)] == ['Born Dead Buried Alive', 'Hypocrisy', 'The Arrival',
                                               'Death Metal / Melodic', 'Peter Tägtgren', 'Hypocrisy', '']
-    assert (t.year, t.track, t.disc, t.mqa) == (2004, 1, 1, 0)
+    assert (t.year, t.track, t.disc, t.mqa) == (20040322, 1, 1, 0)  # DATE=2004-03-22 whole
 
 
 def test_two_pictures_and_vorbis(lib):

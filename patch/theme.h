@@ -210,14 +210,15 @@ typedef struct {
     unsigned char pane_shadow_a[32];
     short pane_shadow_w, pane_light_a, pane_icon_x, pane_icon_y, pane_note_x, pane_note_y,
         pane_count_y, pane_count_w, pane_count_px;
-    /* Streaming's list in the pane (coverflow.c pane_service): a service's icon's place and size */
+    /* Streaming's list in the pane (coverflow_home.c pane_service): a service's icon's place and
+     * size */
     short pane_svc_x, pane_svc_y, pane_svc_px;
     int *accent_slot;
     const char *accent_key;  /* &st.accent,"ACCENT" | &st.minimal_accent,"MINIMAL_ACCENT" */
     const scheme_t *schemes; /* [n_schemes], indexed by accent value: each scheme's dark half */
     const scheme_t *light; /* [n_schemes] each scheme's light half; == schemes when the theme states
                               no final value (Minimal, Classic) */
-    unsigned char n_schemes; /* ACCENT_N, then the theme's own (Classic: 10) */
+    unsigned char n_schemes; /* ACCENT_N, then any the theme adds */
     const option_t *opts;    /* Appearance rows after Theme, in order */
     unsigned char n_opts;
     unsigned undeclared;     /* SETTING_* bits of the theme options it does not declare */

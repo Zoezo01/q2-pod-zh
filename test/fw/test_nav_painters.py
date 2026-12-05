@@ -1,4 +1,4 @@
-"""patch/navigation.c's painters and settings rows, with the scheme and Light Mode (now theme_engine.c's)
+"""patch/navigation.c's painters and settings.c's rows, with the scheme and Light Mode (now theme_engine.c's)
 and a row action's confirm (now playlists.c's): the marquee's lull, Classic's dialogs and toast, the
 selection, separators, marks and scrollbar, ringnav_paint, the settings pages' rows, the tag and scan
 hooks, the lyrics' follow and the status bar's play state.
@@ -832,6 +832,16 @@ def test_modern_bars_the_selected_row_full_width(fw, st, layout):
     assert page.canvas.restored() and page.canvas.clip == [0, 0, 375, 320]
 
 
+@pytest.mark.parametrize('y', [0, 4])
+def test_the_selection_fills_a_row_whose_button_is_shorter(fw, y):
+    """A button over the top of its row (the Library's), or centred in it (stock's 78 px rows, #655)."""
+    page = Page(fw, MODERN, pitch=78)
+    for button in page.rows:
+        button.move(20, y, 335, 70)
+    band = page.band() if page.paint() else {}
+    assert list(band) == list(range(78, 156)) and all(r[:2] == (0, 375) for r in band.values())
+
+
 def test_rounded_corners_make_modern_a_pill_inset_from_the_glass(fw, layout):
     page = Page(fw, MODERN, ROUNDED=b'1')
     band = page.band() if page.paint() else {}
@@ -1573,6 +1583,18 @@ def test_minimals_card_redraws_more_dots_and_delete(fw, st, layout):
     assert canvas.icons == [(art, MIDDLE[0] // 2, MIDDLE[1] // 2)]
 
 
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+def test_pink_s_row_redraws_its_radio_dark(fw, st, layout, look, key):
+    """As on Ivory's card, over the accent itself."""
+    ring, hole, dot = Mark(fw, st, look, 'select', **{key: b'10'}).paint().boxes
+    assert hole[1] == rgba(Scheme(fw, layout).tones[0]) and ring[1] == dot[1] == rgba(0x171717)
+
+
+@pytest.mark.parametrize('look, key', [(MINIMAL, 'MINIMAL_ACCENT'), (MODERN, 'ACCENT')])
+def test_pink_s_row_keeps_light_mode_s_own_dark_radio(fw, st, look, key):
+    assert not Mark(fw, st, look, 'select', LIGHT=b'1', **{key: b'10'}).paint().boxes
+
+
 def test_a_coloured_minimal_card_leaves_the_radio(fw, st):
     assert not Mark(fw, st, MINIMAL, 'select', MINIMAL_ACCENT=b'0').paint().boxes
 
@@ -1609,6 +1631,11 @@ def test_light_modes_chevron_on_a_coloured_bar_is_white(fw, st, layout, light):
     tone = Scheme(fw, layout).tones[0]
     assert not neutral(tone) and color == rgba(tone)  # a coloured bar's own tone
     assert canvas.icons == [(art, MIDDLE[0] // 2, MIDDLE[1] // 2)]
+
+
+def test_light_modes_chevron_on_pink_is_stocks(fw, st):
+    canvas = Mark(fw, st, MODERN, 'list_into', LIGHT=b'1', ACCENT=b'10').paint()
+    assert not canvas.icons and not canvas.boxes
 
 
 @pytest.mark.parametrize('marked', [1, 0])
@@ -2042,18 +2069,18 @@ def test_playback_orders_its_rows_and_ends_on_library_and_folders(fw):
     rows = view.children
     ids = [r.name for r in rows]
     # stock's Volume and Album Display is not offered; Folder skip is Library & Folders'
-    assert len(rows) == 19 and 's11' not in ids and 's12' not in ids
+    assert len(rows) == 20 and 's11' not in ids and 's12' not in ids
     at = {r.name or icon(r): k for k, r in enumerate(rows)}
     assert rows[-1] is row(ui, view, 'Library & Folders') and 'list_into' in [c.props.get('image') for c in rows[-1].walk()]
     assert (at['s3'], at['s2']) == (0, 1)  # Play Mode, then EQ
     assert at['playset_gapless'] == at['s7'] + 1 and at['playset_memplay'] == at['s6'] + 1  # Crossfade, Resume Songs
     assert at['s8'] == at['playset_memplay'] + 1  # Require Output, after Resume Songs
     balance = [k for k, r in enumerate(rows) if icon(r) == 'playset_balance']
-    assert balance == [at['s10'] + 1, at['s10'] + 2]  # Mono Audio and Swap L/R
-    assert at['s5'] == at['s4'] + 1 == 17  # DSD Output, then USB Audio last but one
+    assert balance == [at['s10'] + 1, at['s10'] + 2, at['s10'] + 3]  # Mono Audio, Crossfeed, then Swap L/R
+    assert at['s5'] == at['s4'] + 1 == 18  # DSD Output, then USB Audio last but one
     # that page's rows, where V1.32 had them: the two volumes before Balance, Enlarged Album Art after Swap L/R
     assert [at['playset_maxvol'], at['playset_bootvol'], at['s10']] == list(range(at['s9'] + 1, at['s9'] + 4))
-    assert at['playset_covermode'] == balance[1] + 1
+    assert at['playset_covermode'] == balance[2] + 1
 
 
 @pytest.mark.parametrize('crossfade', [0, 1])
@@ -2124,22 +2151,24 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
     opener = row(ui, view, 'Library & Folders')
     click(ui, opener)
     assert sub['name'] == b'playset/playset_page' and sub['title'] == ui.text(label_of(opener))  # titled as its row
-    ours = sub['rows'][:5]
-    skip, art = sub['rows'][5:]
-    # stock's Folder skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
+    ours = sub['rows'][:8]
+    skip, album_skip, art = sub['rows'][8:]
+    # stock's Folder skip, then Album Skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
     assert skip.name == 's12' and icon(art) == 'playset_foldercover' and ui.text(label_of(art)) == 'Folder Album Cover'
     assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'  # stock's row, stock's translation
     was = g(fw, 'g_foldercover_flag')
-    for r in ours + [art]:
+    for r in ours + [album_skip, art]:
         click(ui, r)
-    # the library's rows, by the setting each saves: Artists, Album View under it, Artist album order, Year order, Folder
-    # Root, Folder Album Cover
-    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'ALBUMTYPE', 'ARTISTAZ', 'YEAROLD', 'FOLDERROOT', 'FOLDERCOVER']
+    # the library's rows, by the setting each saves: Artists, Split Artists and Split Genres under it, Album View, Artist
+    # album order, Year order, Disc Headings (on until then), Folder Root, Album Skip, Folder Album Cover
+    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ARTISTAZ',
+                                                    'YEAROLD', 'DISCHEADINGS', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
+    assert ('DISCHEADINGS', 0) in settings.written
     assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')
     again = ui.add('scroll_view', ui.window('playset_page'), (0, 26, 375, 294), 'scroll_view_playset')
     playset(fw, ui, again)
     audioset(ui.top.addr, None)
-    assert len(again.children) == 19  # the next open is the main page again
+    assert len(again.children) == 20  # the next open is the main page again
 
 
 def test_artists_toggles_stocks_artist_type(fw):
@@ -2252,7 +2281,7 @@ def test_eq_per_output_turned_off_forgets_the_outputs_eq(fw, on):
 
 # Classic's settings rows: the title left, the value right-aligned.
 def set_text_row(fw, text):
-    """navigation.c's row_label under Classic on a settings row: the row's button, title and value."""
+    """settings.c's row_label under Classic on a settings row: the row's button, title and value."""
     theme(fw, CLASSIC)
     ui = Ui(fw)
     button = ui.add('button', ui.add('list_item', ui.window('display_page')), (20, 0, 335, 70))
@@ -2990,7 +3019,7 @@ def test_the_update_owed_from_the_dark_follows_at_once_whichever_runs_it_first(f
             tick(st('np_win', C.c_void_p).value, 0)
         else:
             fw.mock('widget_set_text_utf8', lambda *_: 0)  # np_sync's album and place, none on this page
-            fw.fn('navigation__np_update_poll', None)()
+            fw.fn('np_update_poll', None)()
         assert fw.calls('scroll_view_scroll_to') and st('lyric_glide').value == 0
         tick(st('np_win', C.c_void_p).value, 0)
         assert st('lyric_glide').value == 1
@@ -3053,7 +3082,7 @@ def test_a_codec_badge_fades_out_into_the_glyph_and_the_glyph_fades_in(fw, st):
     st('bar_bt', C.c_void_p).value = bt.addr
     timers = []
     fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(i32(ms)) or 3)
-    fade = fw.fn('navigation__codec_fade', C.c_int, C.c_void_p)
+    fade = fw.fn('status_bar__codec_fade', C.c_int, C.c_void_p)
     steps = O['CODEC_STEPS']
     answers, opacity, images = [], [], []
     for _ in range(2 * steps):
@@ -3073,7 +3102,7 @@ def test_a_codec_badge_fades_out_into_the_glyph_and_the_glyph_fades_in(fw, st):
 
 @pytest.mark.parametrize('level, digits', [(5, 1), (42, 2), (100, 3)])
 def test_the_percentage_is_as_wide_as_its_digits(fw, st, level, digits):
-    width = fw.fn('navigation__pct_width', C.c_int, C.c_uint)
+    width = fw.fn('status_bar__pct_width', C.c_int, C.c_uint)
     assert width(level) == O['BATT_PCT_W']  # until the first paint measures
     st('pct_digit').value, st('pct_sign').value = 11, 13
     assert width(level) == digits * 11 + 13
@@ -3095,7 +3124,7 @@ class ClassicBar(Bar):
 
     def to(self, name):
         self.ui.window(name)
-        self.fw.fn('navigation__bar_sync', None, C.c_void_p)(self.bar.addr)
+        self.fw.fn('bar_sync', None, C.c_void_p)(self.bar.addr)
 
     def shown(self):
         """The bar as its widgets stand: each one's box, whether it shows, its image and its style."""
@@ -3178,3 +3207,27 @@ def test_classic_brings_a_cut_row_whole_when_tapped(fw, st, which, revealed):
     assert bool(offsets) == revealed
     if revealed:
         assert offsets[0] + 294 >= 336 and offsets[0] <= 288
+
+
+# round_fill: outside Classic the rows between the corners are one rect, the same pixels.
+@pytest.mark.parametrize('w, h, R', [(60, 40, 12), (60, 24, 12), (60, 25, 12), (60, 10, 12), (9, 30, 2), (60, 20, 0), (60, 40, 7)])
+def test_a_round_fill_s_middle_is_one_rect_outside_classic(fw, w, h, R):
+    fill = fw.fn('round_fill', None, C.c_void_p, C.c_void_p, C.c_uint, C.c_int)
+    row = fw.fn('round_row', None, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_uint)
+    rect = struct.pack('<4i', 20, 30, w, h)
+    rows = Canvas(fw)
+    for i in range(h):
+        row(rows.addr, rect, R, i, 0xff123456)
+    theme(fw, MODERN)
+    once = Canvas(fw)
+    fill(once.addr, rect, 0x123456, R)
+    assert once.px == rows.px
+    assert len(once.rects) == len(rows.rects) - max(h - 2 * R - 1, 0)
+
+
+def test_a_round_fill_is_row_by_row_in_classic(fw):
+    rect = struct.pack('<4i', 20, 30, 60, 40)
+    theme(fw, CLASSIC_SET)
+    canvas = Canvas(fw)
+    fw.fn('round_fill', None, C.c_void_p, C.c_void_p, C.c_uint, C.c_int)(canvas.addr, rect, 0x123456, 12)
+    assert all(r[3] == 1 for r, _ in canvas.rects)

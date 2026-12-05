@@ -3,10 +3,12 @@ the volume's hand-over to a speaker and back (the earphones' level, their Volume
 under), the song's tags for the speaker, the lyrics' place and Now Playing's ⋯ row. The player's part, the
 filter's tap, is test/peq.py's."""
 import ctypes as C
+import re
 import struct
 
 import pytest
 
+import host
 from conftest import Files
 from test_addon import Page as AppPage  # a card app's page on its world
 from test_nav_library_pages import Config
@@ -76,9 +78,9 @@ class Tap:
         self.fw.fn('airplay_poll', None)()
 
     def settle(self):
-        """The volume left alone until its held save is written (navigation.c's VOLUME_SAVE_MS)."""
+        """The volume left alone until its held save is written (output_volume.c's VOLUME_SAVE_MS)."""
         self.ms += 60000
-        self.fw.fn('navigation__volume_save_poll', None)()
+        self.fw.fn('volume_save_poll', None)()
 
     def saved(self):
         """What reached config.ini through the hook: (value, section, key)."""
@@ -159,6 +161,41 @@ def test_the_playing_song_s_tags_go_to_the_app_once_a_song(fw, mcl, records):
     mcl.pos = 2
     tap.poll()
     assert files.files[TRACK].startswith(b'path=/m/b.flac\ntitle=Three\n') and tap.t.track == 3
+
+
+def track_max():
+    """AIR_TRACK_MAX as airplay.c defines it (1024), so the tests' lengths follow it."""
+    return int(re.findall(r'#define AIR_TRACK_MAX (\d+)', (host.ROOT/'patch/airplay.c').read_text())[0])
+
+
+@pytest.mark.parametrize('cut', ['in a tag', 'in a key', 'after a key'])
+def test_tags_past_the_track_file_s_buffer_are_cut_inside_it_with_a_newline_last(fw, mcl, records, cut):
+    """The tags go through a buffer of AIR_TRACK_MAX bytes, a line a tag for as long as there is room. Wherever the
+    end falls, in the artist's text, in the word "artist" or right after it, the file is never longer than the
+    buffer, ends with a newline, holds nothing but the lines' own start and keeps whole the line that fits. Where
+    past that line the cut is made is put's to choose. A carriage return in a tag is a space, as a line feed is."""
+    tap, files, size = Tap(fw), Files(fw), track_max()
+    head = b'path=/m/a.flac\ntitle='
+    title = b'T' * (size - len(head) - {'in a tag': 303, 'in a key': 5, 'after a key': 8}[cut])
+    Queue(fw, mcl, [records.song(b'/m/a.flac', title=title, artist=b'One\r\nTwo' + b'A' * 400, album=b'Al')])
+    fw.mock('player_playtime_and_length', lambda sec, total, *_: C.memmove(total, struct.pack('<i', 200), 4) and 0)
+    tap.app(state=CAST_CONNECTING)
+    tap.poll()
+    lines = head + title + b'\nartist=One  Two' + b'A' * 400 + b'\nalbum=Al\nlength=200\n'
+    assert lines[:size - 1].endswith({'in a tag': b'AAAA', 'in a key': b'\nart', 'after a key': b'\nartist'}[cut])  # the fixture
+    out = files.files[TRACK]
+    assert len(out) <= size and out.endswith(b'\n') and lines.startswith(out[:-1]) and tap.t.track == 1
+    assert out.startswith(head + title + b'\n')
+
+
+def test_a_negative_length_is_written_as_0(fw, mcl, records):
+    """A negative length from the player is written as length=0, never a negative number."""
+    tap, files = Tap(fw), Files(fw)
+    Queue(fw, mcl, [records.song(b'/m/b.flac')])
+    fw.mock('player_playtime_and_length', lambda sec, total, *_: C.memmove(total, struct.pack('<i', -1), 4) and 0)
+    tap.app(state=CAST_CONNECTING)
+    tap.poll()
+    assert files.files[TRACK] == b'path=/m/b.flac\ntitle=b.flac\nartist=\nalbum=\nlength=0\n'
 
 
 # The volume: a speaker's is its own, the earphones' and their limit wait in RAM.

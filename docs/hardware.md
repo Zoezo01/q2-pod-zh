@@ -47,7 +47,7 @@ Read off a Q2 running stock V1.36's kernel (`/proc`, `/sys`, the device tree) an
 | Touchscreen       | Hynitron CST8xx-family controller (IC type `0xb6`, firmware project 38 v2; `hyn,66xx`, `hyn_touch` V2.9, input `hyn_ts`)            | I²C 3 @ 0x5a                   |
 | Touch wheel       | A second Hynitron CST8xx-family controller (driver firmware IC type `0xb6`; `hyn,66xx`, `hyn_slider` V2.25, input `hyn_sliderbar`)  | I²C 2 @ 0x15                   |
 | Screen            | `lcd_h0209s` panel, 320 × 375, 32-bit framebuffer `jzfb` double-buffered (320 × 750 virtual), 9.3 MHz pixel clock, 60 Hz refresh    |                                |
-| Buttons           | `md-gpio-keys` (`keyboard_gpio_add`), plus the AXP2101's power key                                                                  | GPIO                           |
+| Buttons           | `md-gpio-keys` (`keyboard_gpio_add`); Centre is also the AXP2101's power key                                                        | GPIO                           |
 | Wi-Fi + Bluetooth | Realtek RTL8733BS (SDIO `0x024c:0xb733`, `8733bs`); Bluetooth over UART H5 (`hci_uart_h5`)                                          | MSC 3 (SDIO), UART             |
 | microSD           | X2000 SDHCI (ADMA), `mmcblk4`; cards run at SD High Speed (50 MHz bus), not UHS-I; exFAT or FAT32                                   | MSC 4                          |
 | Speaker           | Buzzer on the X2000's built-in MCU (`soc_mcu`, `cmd_mcu write_str buzzer`)                                                          |                                |
@@ -57,6 +57,7 @@ Read off a Q2 running stock V1.36's kernel (`/proc`, `/sys`, the device tree) an
 
 - **Serial console:** `ttyS3`, 115200 8N1, booted `quiet`.
 - **Boot:** the kernel reaches `/linuxrc` 0.57 s in, the UI drivers (screen, touch, DAC, radio) are up by 2.2 s, and the DAC's first stream opens at 44.1 kHz by 5.6 s. The RTC keeps the time across a reboot. UARTs `ttyS0`-`ttyS4` and `ttyS9` exist.
+- **Centre:** one button that reaches two chips. The X2000 reads it on GPIO `PE31` as `KEY_POWER` (116), active low and able to wake it (`keyboard_gpio_add.sh`): every normal press. It is also the AXP2101's power key (`axp2101-pek` in the device tree): it turns the Q2 on from off, and a 10-15 s hold (the device tree sets 10 s) cuts the power even when the software is frozen. There is no public schematic: the shared wiring is inferred from these settings and from what the button does.
 - **Wheel:** stock reads the slider with tslib, position 1-200 a turn plus pressure; Q2 Pod makes a tick every 28 units by default ([internals.md](internals.md)).
 - **Jacks:** headphone detect on GPIO `PA07` (3.5 mm) and `PA08` (4.4 mm). The buzzer stays quiet while either is in ([Key Tone](internals.md#key-tone)).
 - **DAC mute:** the mute line lets go 90-100 ms after an unmute, and the volume comes back on the DAC's soft ramp ([CS43131 product page](https://www.cirrus.com/products/cs43131/)).

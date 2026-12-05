@@ -167,3 +167,47 @@ def test_a_name_too_long_for_the_copys_is_stocks_too(fw, length, direct):
     flash = Flash(fw, {path: WHOLE})
     assert saved(flash, path) == 0
     assert (flash.events == [('stock', path)]) == direct and len(flash.files) == 1
+
+
+def read_as_stock(fw, flash):
+    """toolsReadConfig: the section and key in any case, the value trimmed; out left alone for a missing key."""
+    def read(path, section, key, out, _default, *_):
+        assert flash.depth == 1
+        inside = False
+        for line in flash.files.get(name(path), b'').splitlines():
+            line = line.strip()
+            if line.startswith(b'['):
+                inside = line[1:-1].strip().lower() == C.string_at(section).lower()
+            elif inside and line.split(b'=')[0].strip().lower() == C.string_at(key).lower():
+                value = line.partition(b'=')[2].strip()
+                C.memmove(out, value + b'\0', len(value) + 1)
+                return 1
+        return -1
+    fw.mock('toolsReadConfig', read)
+
+
+@pytest.mark.parametrize('line', [b'BLUETOOTH=1', b' bluetooth = 1 \r'])
+def test_a_value_the_file_already_reads_as_is_not_written(fw, line):
+    files = {INI: b'[SYSSET]\n' + line + b'\n'}
+    flash = Flash(fw, files)
+    read_as_stock(fw, flash)
+    assert saved(flash) == 0
+    assert flash.files == files and flash.events == [] and flash.depth == 0 and not flash.fds
+
+
+@pytest.mark.parametrize('text, value', [(b'[SYSSET]\nBLUETOOTH=0\n', b'1'), (b'[SYSSET]\nBLUETOOTH=10\n', b'1'),
+                                         (b'[OTHER]\nBLUETOOTH=1\n', b'1'), (b'[SYSSET]\n', b'1'),
+                                         (b'[SYSSET]\nBLUETOOTH=\n', b''), (b'[SYSSET]\n', b''),
+                                         (b'[SYSSET]\nBLUETOOTH=1\n', b'')])
+def test_a_changed_missing_or_empty_value_is_written(fw, text, value):
+    flash = Flash(fw, {INI: text})
+    read_as_stock(fw, flash)
+    assert flash.save(INI.encode(), b'SYSSET', b'BLUETOOTH', value) == 0
+    assert ('rename', NEW, INI) in flash.events
+
+
+def test_a_file_not_there_yet_is_stock_s_to_create(fw):
+    flash = Flash(fw, {})
+    read_as_stock(fw, flash)
+    assert saved(flash) == 0
+    assert flash.events == [('stock', INI)]

@@ -523,7 +523,7 @@ def judge(text, lits, views, anchors=(), home=None, table=False, prose=False):
 DATA = ('.rodata', '.data', '.data.rel.ro', '.bss', '.sbss', '.got')
 # The binary a file is about, first match; in a table of patch sites every literal in the binary's range is its address.
 HOMES = ((r'tools/peq\.py', 'hciplayer', True), (r'tools/(build|ipod)\.py|patch/ipod\.json', 'demo', True),
-         (r'patch/(peq_player|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
+         (r'patch/(peq_player|crossfeed|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
          (r'patch/', 'demo', False))
 
 def about(rel):

@@ -508,7 +508,8 @@ void photos_paint(widget_t *w, canvas_t *canvas) {
     }
 }
 
-/* Local Music's Photos row (navigation.c media_click): the albums, or the grid when there are none.
+/* Local Music's Photos row (library_pages.c media_click): the albums, or the grid when there are
+ * none.
  */
 void photos_open(const char *root) {
     if (ph.page) return;

@@ -47,7 +47,7 @@ Nothing is saved for the way back. `wifi_switch` writes `WIFI` to `/mnt/data/con
 
 A card app whose `q2app` says `takeover=1` (caps word `takeover`, [internals.md](internals.md#card-apps)) runs in demo's place: its row, wherever it is, or Home's Shortcut set to it, ends Q2 Pod, `S90play` runs the app, and Q2 Pod starts again when it exits. Rockbox is one: its zip's `.rockbox/q2app` puts its row in Library → Apps, and `.rockbox/q2-rockbox` starts `./rockbox`. It is the way to Rockbox with Bluetooth: shut Rockbox down (Q2 Pod starts), connect the headphones in Q2 Pod, then pick **Rockbox** in Library → Apps, and Rockbox plays through them.
 
-demo cannot start such an app itself, as it takes the screen, the keys and ALSA, so it hands over to `S90play` (addon.c `takeover`, then navigation.c `ringnav_hand_over`):
+demo cannot start such an app itself, as it takes the screen, the keys and ALSA, so it hands over to `S90play` (addon.c `takeover`, then resume.c `ringnav_hand_over`):
 
 1. With no `/mnt/mmc/.<id>/q2-<id>` it shows "It isn't on the card" and stays.
 2. It writes the app's id to `/tmp/q2pod-takeover` (`TAKEOVER_FLAG`), saves Memory Playback's queue and position with stock `save_memoryplay_info` (what power-off does), stops the player and the card apps, and hands back charging (Charge Limit) as at power-on.

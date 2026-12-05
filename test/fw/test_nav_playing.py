@@ -1,4 +1,4 @@
-"""patch/navigation.c's status bar and Now Playing: the battery slot and its painters, the theme's faces, scrub, the
+"""status_bar.c's status bar and now_playing.c's Now Playing: the battery slot and its painters, the theme's faces, scrub, the
 lyrics' wheel and touch, the full-screen art, the geometry sets' boot and Classic's slider pages; np_bar.c's bar
 title and Classic's times and bar; classic_pages.c's keyboard, Search's field and the slider pages' paint."""
 import ctypes as C
@@ -356,7 +356,7 @@ class Bar:
         ui.shown.update({self.wifi: 0, self.state: 0, self.eq: 0})
         ui.set_str(self.icon, b'image', b'bar_battery')
         fw.var('fw_ctx_system_bar', C.c_void_p).value = self.bar
-        self.sync = lambda: fw.fn('navigation__bar_sync', None, C.c_void_p)(self.bar)
+        self.sync = lambda: fw.fn('bar_sync', None, C.c_void_p)(self.bar)
 
     def level(self, text, icon=b'bar_battery'):
         self.ui.set_text(self.pct, text)
@@ -623,7 +623,7 @@ class Paint:
         self.bar.level(text, icon)
         self.bar.sync()
         canvas = Canvas(self.fw, **self.kwargs)
-        self.fw.fn('navigation__paint_battery', None, C.c_void_p, C.c_void_p)(self.bar.slot, canvas.p)
+        self.fw.fn('paint_battery', None, C.c_void_p, C.c_void_p)(self.bar.slot, canvas.p)
         assert canvas.fill == 0xff123456  # put back
         return canvas
 
@@ -784,7 +784,7 @@ def test_no_lcd_paints_nothing(fw, st, ui):
     bar.sync()
     canvas = Canvas(fw)
     struct.pack_into('<Q', canvas.raw, CANVAS_LCD, 0)
-    fw.fn('navigation__paint_battery', None, C.c_void_p, C.c_void_p)(bar.slot, canvas.p)
+    fw.fn('paint_battery', None, C.c_void_p, C.c_void_p)(bar.slot, canvas.p)
     assert canvas.rects == canvas.texts == []
 
 
@@ -1331,6 +1331,15 @@ def test_the_playing_rows_mark_keeps_its_titles_face_under_classic(fw, st, ui, r
     assert face == first_face(ranges, text) and (px == TITLE_PX if face == b'classic-light' else px < TITLE_PX)
 
 
+def test_a_queue_row_with_no_title_prints_empty(fw):
+    """View Queue's title print (stock_row_title): a song queued from Folders into another queue has a NULL title,
+    printed empty so stock names the row by its file name, not "(null)"; a title prints as it is."""
+    buf = C.create_string_buffer(16)
+    title = fw.fn('stock_row_title', C.c_int, C.c_char_p, C.c_uint, C.c_char_p, C.c_char_p)
+    assert title(buf, 16, b'%s', None) == 0 and buf.value == b''
+    assert title(buf, 16, b'%s', b'Unfair') == 6 and buf.value == b'Unfair'
+
+
 # Now Playing (ringnav_playing): the iPod labels bound, the bar and its fill, the times, scrub.
 def clock(sec):
     """Seconds as stock's toolsTimeItoa writes them: 1:05."""
@@ -1394,7 +1403,7 @@ class Now:
         C.c_int.from_address(sec).value, C.c_int.from_address(total).value = self.sec, self.total
 
     def key(self, key):
-        return self.fw.fn('navigation__np_key', C.c_int, C.c_void_p, C.c_uint)(self.win, key)
+        return self.fw.fn('np_key', C.c_int, C.c_void_p, C.c_uint)(self.win, key)
 
     def value(self):
         return self.ui.ints[self.slider, b'value']
@@ -1454,6 +1463,13 @@ def test_no_window_binds_nothing(fw, ui, mcl, st):
     Now(fw, ui, mcl, st, opened=False)
     assert fw.fn('ringnav_playing', C.c_int, C.c_void_p, C.c_void_p)(None, 0) == 41
     assert st.np_win == 0 and ui.handlers == []
+
+
+def test_an_opened_page_drops_the_last_pages_held_cover(fw, ui, mcl, st):
+    """np_update's wait is a skip's own: a page that closed in one doesn't put the blank cover on the next."""
+    now = Now(fw, ui, mcl, st, opened=False)
+    st.np_hold = 4000
+    assert now.open() == 41 and st.np_hold == 0
 
 
 def test_a_page_stock_refused_binds_nothing(fw, ui, mcl, st):
@@ -1688,7 +1704,7 @@ def test_a_scrub_closes_the_volume_band_over_the_page_first(fw, ui, now, st):
     vol = ui.widget(ui.wm, 'volume_dialog', 0, 200, 375, 120, kind='dialog')
     ui.set_str(vol, b'name', b'volume_dialog')
     ui.top = vol
-    fw.fn('navigation__scrub_start', None)()
+    fw.fn(ui_name(fw.lib, 'scrub_start'), None)()
     assert [a[0] for _, a in fw.calls('window_close')] == [vol] and st.scrub == 1
 
 
@@ -1697,7 +1713,7 @@ def test_a_volume_dialog_over_another_page_stays(fw, ui, now, st):
     vol = ui.widget(ui.wm, 'volume_dialog', kind='dialog')
     ui.set_str(vol, b'name', b'volume_dialog')
     ui.top = vol
-    fw.fn('navigation__scrub_start', None)()
+    fw.fn(ui_name(fw.lib, 'scrub_start'), None)()
     assert fw.calls('window_close') == [] and st.scrub == 1
 
 
@@ -1721,13 +1737,13 @@ def test_closing_mid_wait_restarts_stocks_timer(fw, ui, mcl, st):
     now.key(KEY_NEXT)
     press(now, ui.now + 1000)
     starts = len(fw.calls('playing_timer_start'))
-    fw.fn('navigation__np_cancel', None)()
+    fw.fn('np_cancel', None)()
     assert ui.due('settle_poll') == [] and len(fw.calls('playing_timer_start')) == starts + 1
 
 
 # The art follows the player's cover (np_art_poll).
 def test_the_art_reloads_when_the_players_cover_changes(fw, ui, now, st):
-    poll = fw.fn('navigation__np_art_poll', None)
+    poll = fw.fn('np_art_poll', None)
     def unloads():
         return [C.string_at(a[1]) for _, a in fw.calls('image_manager_unload_bitmap_by_name')]
     poll()
@@ -1762,7 +1778,7 @@ def test_the_page_opens_on_its_song_s_cover_whatever_stock_s_init_showed(fw, ui,
         return [C.string_at(a[1]) for _, a in fw.calls('image_manager_unload_bitmap_by_name')]
     assert unloads() == [file] and ui.prop(now.cover, b'image') == file  # its cached bitmap dropped first
     assert fw.fn('np_art_ready', C.c_int)()
-    fw.fn('navigation__np_art_poll', None)()
+    fw.fn('np_art_poll', None)()
     assert unloads() == [file]  # loaded once
 
 
@@ -1780,7 +1796,7 @@ def test_a_page_opening_before_its_song_s_cover_keeps_stock_s_image(fw, ui, mcl,
 # Cover Flow's landing hands over to Now Playing's own art once that is this song's (np_art_ready): np_art_poll loaded
 # it, not before.
 def test_the_art_is_ready_once_the_poll_took_this_song_s_cover(fw, ui, now, st):
-    poll, ready = fw.fn('navigation__np_art_poll', None), fw.fn('np_art_ready', C.c_int)
+    poll, ready = fw.fn('np_art_poll', None), fw.fn('np_art_ready', C.c_int)
     poll()
     assert not ready()  # the player's cover is another song's still
     fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = now.paths[2].value
@@ -1798,7 +1814,7 @@ def test_the_art_is_ready_once_the_poll_took_this_song_s_cover(fw, ui, now, st):
 # art apart. The thread clears its request before it downloads, and a cover asked for mid-download lands after it.
 @in_fork
 def test_each_cover_a_url_queue_downloads_reloads_the_art_dark_or_lit(fw, ui, now, st):
-    poll = fw.fn('navigation__np_art_poll', None)
+    poll = fw.fn('np_art_poll', None)
     def unloads():
         return len(fw.calls('image_manager_unload_bitmap_by_name'))
     for path in now.paths:
@@ -1818,7 +1834,7 @@ def test_each_cover_a_url_queue_downloads_reloads_the_art_dark_or_lit(fw, ui, no
     pic.grow(20000)  # the rest, in the same tick: only the size tells
     poll()
     poll()
-    assert unloads() == 3 and st.np_art == fw.fn('navigation__np_art', C.c_uint, C.c_void_p)(C.byref(C.c_char_p()))
+    assert unloads() == 3 and st.np_art == fw.fn(ui_name(fw.lib, 'np_art'), C.c_uint, C.c_void_p)(C.byref(C.c_char_p()))
     lit.value = 0
     now.mcl.pos = 3  # the next song while the screen is dark: no pass sees its cover asked for
     ask_cover(fw)
@@ -2295,7 +2311,7 @@ def test_smart_awake_holds_the_screen_on_off_the_art_page_while_playing(fw, ui, 
         st.ref('bc', 2).value = ui.top
     elif top == 'other':
         ui.top = ui.widget(ui.wm, 'home_page', kind='window')
-    poll = fw.fn('navigation__keep_lit_poll', None)
+    poll = fw.fn('keep_lit_poll', None)
     ui.now += 5000
     poll()
     ui.now += 500
@@ -2369,7 +2385,7 @@ class Big:
         assert fw.fn('ringnav_bigcover', C.c_int, C.c_void_p, C.c_void_p)(self.win, 0) == 3
 
     def fit(self):
-        self.fw.fn('navigation__bc_fit', None, C.c_void_p)(self.win)
+        self.fw.fn('bc_fit', None, C.c_void_p)(self.win)
         return self.ui.box(self.img)
 
 
@@ -2390,7 +2406,7 @@ def test_a_new_track_shows_the_name_again_and_the_page_going_stops_it(fw, ui, mc
     theme(fw, st, CLASSIC)
     big = Big(fw, ui, mcl, st)
     ui.run_all('bc_fade')
-    fw.fn('navigation__bc_show', None)()
+    fw.fn('bc_show', None)()
     assert big.opacity[big.title][-1] == 255 and len(ui.due('bc_fade')) == 1
     st.bc_repaint = ui.timer_add(0, 0, 0)
     ui.emit(big.win, O['EVT_DESTROY'], 0)
@@ -2577,7 +2593,7 @@ def test_row_art_picks_classics_set(fw, st, rowart, label):
     T = fw.fn('theme', C.c_void_p)()
     want = SETS.index(host.tools_theme.geometry(CLASSIC, {'ROWART': label}))
     assert fw.fn('theme_geom', C.c_int, C.c_void_p)(T) == want
-    geom_with = fw.fn('navigation__geom_with', C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int)
+    geom_with = fw.fn('geom_with', C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int)
     assert geom_with(T, -1, 0, 1) == SETS.index(host.tools_theme.geometry(CLASSIC, {'ROWART': 'On'}))  # a switch presets On
 
 
