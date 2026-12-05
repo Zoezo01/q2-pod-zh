@@ -31,7 +31,7 @@
   <!-- Classic Blue: Cobalt's tones and its own band: its 1 px top line, the stops below it, its edge, and a tall
        row's second and last lines. The light lines are the light half's: on black the band starts on its first stop
        and ends on its dark edge. The other accents get this band turned to their own top tone -->
-  <colorScheme name="classic-blue" label="Classic Blue" light.sel.top="#94c7de" dark.sel.top="#08a6e7"
+  <colorScheme name="classic-blue" label="经典蓝" light.sel.top="#94c7de" dark.sel.top="#08a6e7"
                sel.stops="#08a6e7 0, #009ade 17, #008ade 38, #007dde 58, #006dd6 79, #0065d6 100"
                sel.edge="#004184" sel.tall_edge="#004aa3" light.sel.tall_line="#688db3" dark.sel.tall_line="#004aa3" light.sel.tall_top="#27ade5" dark.sel.tall_top="#08a6e7"/>
   <colorSchemes accents="classic-blue graphite crimson tidal champagne cobalt tangerine plum green pink" derive="gloss"/>

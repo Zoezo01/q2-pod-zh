@@ -113,7 +113,8 @@ int peq_parse(const char *text, unsigned size, peq_preset *out, peq_error *error
             if (delimiter == '#') break;
         }
         if (!n) continue;
-        if (!strcmp(t[0], "前级增益")) {
+        /* "Preamp" is the file's own word (APO's), not UI text: translated, no file parses. */
+        if (!strcmp(t[0], "Preamp")) {
             double gain;
             if (n != 4 || strcmp(t[1], ":") || strcmp(t[3], "dB"))
                 return error_at(error, line, "应为 Preamp: <gain> dB");

@@ -569,11 +569,20 @@ static void hold_label(widget_t *item, widget_t *label) {
     widget_move_resize(label, 12, 0, BACK_W - 24, theme()->page_row);
     panel_font(label, 25, 1);
 }
+/* The separator between a row's title and its value, at its colon: 2 for ": ", 3 for the
+ * full-width "：" (EF BC 9A) the Chinese build writes its rows with, 4 with a space after
+ * it; 0 for none. */
+unsigned colon_sep(const char *at) {
+    if (*at == ':') return at[1] == ' ' ? 2 : 0;
+    if ((unsigned char)at[0] == 0xef && (unsigned char)at[1] == 0xbc && (unsigned char)at[2] == 0x9a)
+        return at[3] == ' ' ? 4 : 3;
+    return 0;
+}
 /* A "Sort: Album" text's value, or all of it where the language's has no ": ". */
 const char *after_colon(const char *s) {
-    const char *v = s;
-    while (*v && !(v[0] == ':' && v[1] == ' ')) ++v;
-    return *v ? v + 2 : s;
+    for (const char *v = s; *v; ++v)
+        if (colon_sep(v)) return v + colon_sep(v);
+    return s;
 }
 /* The title loops, as Now Playing's; stock's sortselect title doesn't. Its holds at its start and
  * end are every label's (ringnav_hscroll_start, ringnav_hscroll_lull). */
@@ -608,8 +617,8 @@ static int qm_open(const void *unused) {
     if (qm.qm_choice) {
         /* stock's play modes, its category named as Group by sets it (album or folder) */
         static const char *const shuffle[2][5] = {
-            { "关闭", "全部歌曲", "专辑内歌曲", "专辑", "专辑及歌曲" },
-            { "关闭", "全部歌曲", "文件夹内歌曲", "文件夹", "文件夹及歌曲" }
+            { "关", "全部歌曲", "专辑内歌曲", "专辑", "专辑及歌曲" },
+            { "关", "全部歌曲", "文件夹内歌曲", "文件夹", "文件夹及歌曲" }
         };
         static const char *const repeat[2][6] = { { "播放单曲", "播放单张专辑", "全部播放",
                                                     "单曲循环", "专辑循环", "全部循环" },

@@ -620,14 +620,15 @@ static int apply(int on) {
  * stopped it, else 0. */
 const char *eq_set(const peq_preset *p, int mode) {
     eq_state s;
-    if (ui.edit) return "Q2 上的均衡器页正在编辑一个值";
+    /* The reason goes to the card app's answer (addon_eq.c), which upstream's apps read: English. */
+    if (ui.edit) return "The EQ page on the Q2 is editing a value";
     e3_done();
-    if (e3.dirty) return "无法保存均衡器";
+    if (e3.dirty) return "Couldn't save the EQ";
     eq_load(&s);
     if (p) s.peq = *p, s.peq.bypass = 0, mode = EQ_PEQ;
     s.mode = mode;
     s.hold = 0;
-    if (!eq_commit(&s)) return "无法保存均衡器";
+    if (!eq_commit(&s)) return "Couldn't save the EQ";
     if (ui.page) {
         if (p) ui.dirty = ui.channel = 0; /* another preset: none of the open band's */
         page_load();
@@ -925,10 +926,10 @@ static int render(const void *unused) {
         list_toggle(row(view, n++, "", PER_OUTPUT), tr("各输出独立均衡"), pod_value(POD_EQ_OUTPUT));
         /* Balance turns one side down: R 1.0 dB is the left 1 dB quieter. */
         if (__builtin_fabs(ui.draft.balance) >= 0.05)
-            snprintf(value, sizeof(value), "%s %.1f dB", ui.draft.balance > 0 ? "Centre" : "R",
+            snprintf(value, sizeof(value), "%s %.1f dB", ui.draft.balance > 0 ? "右" : "左",
                      __builtin_fabs(ui.draft.balance));
         else
-            snprintf(value, sizeof(value), "%s", "左");
+            snprintf(value, sizeof(value), "%s", "中间");
         row_dim(view, n++, tr("声道平衡"), value, BALANCE, INTO);
         if (on_auto())
             auto_text(value, sizeof(value));
@@ -950,7 +951,7 @@ static int render(const void *unused) {
             if (b->enabled)
                 snprintf(value, sizeof(value), "%+.1f dB", b->gain);
             else
-                snprintf(value, sizeof(value), "%s", tr("关闭"));
+                snprintf(value, sizeof(value), "%s", tr("关"));
             fit(row_dim(view, n++, text, value, i, (b->enabled ? 0 : DIM) | INTO | SMALL));
         }
     } else if (ui.screen == BAND) {

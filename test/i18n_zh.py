@@ -15,26 +15,44 @@ ZH_GENERATED = {
     '%d:%02d AM': '%d:%02d 上午',
     '%d:%02d PM': '%d:%02d 下午',
     '%ds': '%d 年代',
+    '%s is not on the card': '%s 不在卡上',
+    '%s is ready': '%s 已就绪',
     '%s is ready in %s': '%s 已就绪，可在%s中找到',
     "%s isn't on the card": '存储卡上没有 %s',
     '%s removed': '%s 已移除',
     '%s stopped': '%s 已停止',
+    '%u Album': '%u 张专辑',
     '%u Albums': '%u 张专辑',
+    '%u Game': '%u 个游戏',
     '%u Games': '%u 个游戏',
+    '%u Service': '%u 项服务',
     '%u Services': '%u 项服务',
+    '%u Song': '%u 首歌',
     '%u Songs': '%u 首',
-    '%u album': '%u 张专辑',
-    '%u albums': '%u 张专辑s',
     '%u.%u GB Free': '可用 %u.%u GB',
     '1 Heart': '1 颗心',
+    '3 uploads failed: automatic uploads off': '3 次上传失败：已关闭自动上传',
+    '; storage full': '；存储空间不足',
     'AM': '上午',
     'Accent: %s': '强调色：%s',
+    'Accent: Card Theme': '强调色：卡主题',
+    'Accent: Champagne': '强调色：香槟',
+    'Accent: Cobalt': '强调色：钴蓝',
+    'Accent: Crimson': '强调色：绯红',
+    'Accent: Graphite': '强调色：石墨',
+    'Accent: Green': '强调色：青绿',
+    'Accent: Ivory': '强调色：象牙白',
+    'Accent: Pink': '强调色：粉色',
+    'Accent: Plum': '强调色：梅紫',
+    'Accent: Tangerine': '强调色：橘橙',
+    'Accent: Tidal': '强调色：潮汐',
+    'Accept': '确定',
     'Add Songs': '添加歌曲',
     'Add to Favourites': '加入收藏',
-    'Add to Playlist': '加入播放列表',
+    'Add to Playlist': '添加到播放列表',
     'Add to Queue': '加入播放队列',
     'Added to Favourites': '已加入收藏',
-    'Added to Playlist': '已加入播放列表',
+    'Added to Playlist': '已添加到播放列表',
     'Advanced': '高级',
     'Album changed': '专辑已变更',
     'Album lyrics': '专辑歌词',
@@ -43,37 +61,51 @@ ZH_GENERATED = {
     'Albums': '专辑',
     'Albums and folders take a moment to shuffle': '专辑和文件夹随机排序需要片刻',
     'All Photos': '所有照片',
+    'All Rated': '全部已评价',
     'All albums': '全部专辑',
     'All apps are up to date': '所有应用都是最新版本',
     'Already in playlist': '已在播放列表中',
+    'Also Appears On…': '也出现在…',
+    'Also installing %s, which %s needs': '同时安装 %s（%s 需要）',
     'App Store': '应用商店',
+    'Appearance': '外观',
     'Apply changes': '应用更改',
     'Apply failed; active EQ unchanged': '应用失败，当前均衡器未变',
+    'Approve access on your phone first': '请先在手机上确认授权',
     'Apps': '应用',
+    'Apr': '4月',
     'Artist Album Order: A–Z': '表演者专辑排序：名称',
     'Artist Album Order: Year': '表演者专辑排序：年份',
-    'Artist View: Cover Flow': '表演者专辑：Cover Flow',
-    'Artist View: Grid': '表演者专辑：网格',
-    'Artist View: List': '表演者专辑：列表',
+    'Artist View: Cover Flow': '表演者视图：Cover Flow',
+    'Artist View: Grid': '表演者视图：网格',
+    'Artist View: List': '表演者视图：列表',
+    'Artist changed': '表演者已变更',
     'Artists': '表演者',
     'Artists: Album Artist': '表演者分类：专辑表演者',
     'Artists: Artist': '表演者分类：曲目表演者',
     'Audiobooks': '有声读物',
+    'Aug': '8月',
     'Auto': '自动',
     'Auto (44.1: %.1f / 48: %.1f)': '自动 (44.1: %.1f / 48: %.1f)',
+    'Automatic Uploads': '自动上传',
     'Balance': '声道平衡',
     'Band': '频段',
     'Band %d Frequency (Hz)': '频段 %d 频率 (Hz)',
     'Band %d Q': '频段 %d Q',
     'Battery History': '电池历史',
+    'Battery: Card Theme': '电池：卡主题',
     'Battery: Icon + Percent': '电池显示：图标与百分比',
     'Battery: Percent Inside': '电池显示：图标内百分比',
-    'Best': '最高',
     'Blues': '布鲁斯',
+    'Boot logo must be a 320x375 JPEG': '开机图片必须是 320x375 的 JPEG',
+    'Boot to: %s': '默认启动：%s',
+    'Boot to: Q2 Pod': '默认启动：Q2 Pod',
     'Both': '双声道',
     'Both on the same Wi-Fi': '两台设备需连接同一 Wi-Fi',
+    'Buttons only': '仅按键',
     'By Country': '按国家',
     'By Genre': '按流派',
+    'CFW. Version': '自制固件版本',
     "Can't open this photo": '无法打开此照片',
     "Can't play this station": '无法播放此电台',
     "Can't play: %s": '无法播放：%s',
@@ -88,17 +120,20 @@ ZH_GENERATED = {
     'Card theme removed. Restart to finish': '卡主题已移除，重启以完成',
     'Card theme saved. Restart to apply': '卡主题已保存，重启以应用',
     'Card theme turned off after a failed start': '卡主题在启动失败后已关闭',
-    'Centre: yes   Return: no': '中心键：是  返回键：否',
+    'Centre': '中间',
     'Centred Now Playing': '居中正在播放',
     'Channels': '声道',
     'Chapter %d': '第 %d 章',
     'Chapters': '章节',
     'Charge Limit (%u%%)': '充电上限 (%u%%)',
+    'Charge Limit is not enforced while the Q2 is off.': 'Q2 关机时充电上限不生效。',
     'Charge the battery first': '请先充电后再更新',
     'Check for Updates': '检查更新',
+    'Check the Last.fm API key and secret': '请检查 Last.fm 的 API key 与 secret',
     'Checked %u h ago': '已检查 %u 小时前',
     'Checked %u min ago': '已检查 %u 分钟前',
     'Checked just now': '刚刚检查',
+    'Checking approval': '正在检查授权',
     'Checking…': '检查中…',
     'Classic': '经典',
     'Classic Blue': '经典蓝',
@@ -113,11 +148,11 @@ ZH_GENERATED = {
     'Connect to Wi-Fi to load the list': '请先连接 Wi-Fi 以加载列表',
     'Connected': '已连接',
     'Connecting to Wi-Fi…': '正在连接 Wi-Fi…',
-    'Continue': '继续',
     'Contour': '轮廓',
     'Control Device Volume': '联动设备音量',
     'Controls': '控制',
     'Could not delete playlist': '无法删除播放列表',
+    'Could not display the code': '无法显示二维码',
     'Could not read chapters': '无法读取章节',
     'Could not save Favourites': '无法保存收藏',
     'Could not save boot choice': '无法保存启动选项',
@@ -126,28 +161,44 @@ ZH_GENERATED = {
     'Could not save folder speed': '无法保存文件夹播放速度',
     'Could not save playlist': '无法保存播放列表',
     'Could not save setting': '无法保存设置',
+    'Could not save to this card': '无法保存到这张卡',
+    "Couldn't change .scrobble.ini": '无法修改 .scrobble.ini',
     "Couldn't copy the language": '无法复制语言文件',
     "Couldn't import %s": '无法导入 %s',
-    "Couldn't save the EQ": '无法保存均衡器',
-    "Couldn't start the scan": '无法开始扫描',
+    "Couldn't save": '保存失败',
+    'Cover Flow rebuilds artwork next time': 'Cover Flow 下次会重建封面',
     'Crossfade': '交叉淡化',
     'Crossfade needs Gapless': '交叉淡化需要无缝播放',
+    'Crossfade: %d s': '交叉淡化：%d 秒',
+    'Crossfade: Off': '交叉淡化：关',
     'Dance': '舞曲',
+    'Dec': '12月',
+    'Decades': '年代',
     'Delete': '删除',
     'Delete %.100s? Confirm': '删除 %.100s？确认',
     'Delete Playlist': '删除播放列表',
     'Delete Playlist?': '删除播放列表？',
     'Delete a preset': '删除预设',
+    'Delete failed; preset kept': '删除失败，预设已保留',
+    'Deleted %.100s; active EQ unchanged': '已删除 %.100s，当前均衡器未变',
     'Deselect All': '取消全选',
     'Directory unavailable': '电台目录不可用',
+    'Disc %d': '第 %d 碟',
+    'Disliked': '不喜欢',
     'Done': '完成',
+    'Download Album Lyrics': '下载专辑歌词',
     'Download Controls': '下载管理',
+    'Download Playing Songs': '下载正在播放的歌曲',
     'Download Progress': '下载进度',
     'Download Status': '下载状态',
     'Downloaded Playlists': '已下载歌单',
     'Downloaded Tracks': '已下载歌曲',
+    'Downloading': '下载中',
     'Downloading %d%%': '正在下载 %d%%',
+    'Downloading %u of %u. Press to stop': '正在下载 %u / %u，按中键停止',
     'Downloading…': '正在下载…',
+    'Downloads': '下载',
+    'EQ': '均衡器',
     'EQ for 3.5 mm': '3.5 mm 均衡',
     'EQ for 4.4 mm': '4.4 mm 均衡',
     'EQ for USB': 'USB 均衡',
@@ -155,6 +206,7 @@ ZH_GENERATED = {
     'EQ per Output': '各输出独立均衡',
     'Edit Playlist': '编辑播放列表',
     'Eject before disconnecting': '断开前请先弹出',
+    'Enable Auto-shutdown?': '启用自动关机？',
     'Enabled': '启用',
     'Enabled: Off': '启用：关闭',
     'Enabled: On': '启用：打开',
@@ -163,29 +215,34 @@ ZH_GENERATED = {
     'Erase Spotify Data': '清除 Spotify 数据',
     'Erasing…': '正在清除…',
     'Every song, shuffled': '全部歌曲，随机播放',
+    'Everything': '全部锁定',
     'Export': '导出',
     'Export Log': '导出日志',
-    'Favorites': '收藏',
     'Favourite not saved': '收藏未保存',
     'Favourite not sent to the app': '收藏未发送到应用',
     'Favourites': '收藏',
     'Featured': '精选',
+    'Feb': '2月',
+    'File not found': '未找到文件',
+    'Finishing Last.fm request': '正在完成 Last.fm 请求',
     'Folder Root: %s': '文件夹起点：%s',
     'Folder Root: Card': '文件夹起点：存储卡',
     'Folder not found': '找不到文件夹',
     'Frequency': '频率',
+    'Friday': '星期五',
+    'Full scan': '完整扫描',
     'Gain': '增益',
     'Games': '游戏',
     'Genres': '流派',
+    'Getting Last.fm code': '正在获取 Last.fm 代码',
     'Go to Album': '前往专辑',
     'Go to Artist': '前往表演者',
     'Go to Folder': '前往文件夹',
-    "Groovebox can't start from the card": 'Groovebox 无法从存储卡启动',
-    'Groovebox is not on the card': '存储卡上没有 Groovebox',
     'Group by': '分组方式',
     'Group by: Album': '分组：专辑',
     'Group by: Folder': '分组：文件夹',
     'Halo': '光环',
+    'Hide': '隐藏',
     'High': '高频',
     'High shelf': '高架滤波',
     'Hold Return: Home': '长按返回：主菜单',
@@ -196,93 +253,129 @@ ZH_GENERATED = {
     'INSTALL': '安装',
     'INSTALLED': '已安装',
     'Import Playlists': '导入歌单',
+    'Import all': '导入全部',
     'Import from SD /EQ': '从 SD /EQ 导入',
+    'Import this page': '导入本页',
+    'Imported %u; %u already saved; %u failed%s': '已导入 %u 个；%u 个已存在；%u 个失败%s',
+    'In-Vehicle Mode': '车载模式',
     'Install Rockbox first': '请先安装 Rockbox',
+    'Installing…': '安装中…',
     'Internet Radio': '网络电台',
     "It couldn't start": '无法启动',
-    "It isn't on the card": '卡上没有它',
+    "It isn't on the card": '不在卡上',
     "It isn't on the card any more": '卡上已不存在',
+    'Jan': '1月',
     'Jazz': '爵士',
+    'Jul': '7月',
+    'Jun': '6月',
     'Keeps login and settings': '保留登录信息与设置',
     'Keeps settings': '保留设置',
+    'Key Tone': '按键音',
     'LRCLIB stopped answering': 'LRCLIB 无响应',
+    'Last.fm link failed': 'Last.fm 关联失败',
     'Left': '左声道',
     'Library': '资料库',
     'Library & Folders': '资料库与文件夹',
     'Library on Home': '主菜单显示资料库',
     'Light Mode: Auto': '浅色模式：自动',
+    'Light Mode: Card Theme': '浅色模式：卡主题',
     'Line %u: %s': '第 %u 行：%s',
+    'Link Last.fm': '关联 Last.fm',
     'Loading chapters…': '正在加载章节…',
     'Loading…': '加载中…',
     'Lock Screen': '锁屏',
+    'Logins missing: add them back to .scrobble.ini': '登录信息缺失：请重新添加到 .scrobble.ini',
+    'Logins removed from the card': '登录信息已从卡上移除',
     'Long Songs': '长曲目',
+    'Loved': '最爱歌曲',
     'Low': '低频',
     'Low shelf': '低架滤波',
     'Lower': '减少',
+    'Mar': '3月',
+    'May': '5月',
     'Measuring song lengths…': '正在测量歌曲时长…',
     'Measuring songs…': '正在检测时长…',
     'Measuring songs… %d/%d': '正在检测时长… %d/%d',
     'Metal': '金属',
     'Mid': '中频',
     'Minimal': '简约',
-    'Missing seq': '缺少序号',
+    'Missing': '缺失',
     'Modern': '现代',
+    'Monday': '星期一',
     'Mono Audio': '单声道音频',
     'More…': '更多…',
     'Most Played': '播放最多',
+    'Needs %u MB more space': '存储卡还需 %u MB 空间',
     'Never': '从不',
     'New Playlist': '新建播放列表',
     'New Playlist…': '新建播放列表…',
-    'New game?': '开始新游戏？',
+    'New code': '新代码',
     'Next Album': '下一张专辑',
     'Next Folder': '下一个文件夹',
     'Next page': '下一页',
     'Night Shift': '夜览',
+    'Night Shift: %dK': '夜览：%dK',
     'Night Shift: Auto': '夜览：自动',
+    'Night Shift: Off': '夜览：关',
     'No %s folder on the card': '卡上没有 %s 文件夹',
     'No Playlists': '暂无播放列表',
     'No Wi-Fi': '未连接 Wi-Fi',
     'No album songs on the card': '卡上没有该专辑的歌曲',
+    'No albums': '暂无专辑',
     'No apps': '暂无应用',
+    'No artists': '暂无表演者',
+    'No composers': '暂无作曲家',
     'No dated albums yet': '暂无带年份的专辑',
     'No downloads yet': '暂无下载',
+    'No embedded chapters': '无内嵌章节',
     'No favourites': '暂无收藏',
+    'No games': '暂无游戏',
+    'No genres': '暂无流派',
     'No memory card': '没有存储卡',
+    'No missing songs': '没有缺失的歌曲',
     'No other group': '没有其他分组',
     'No photos': '暂无照片',
     'No plays yet': '暂无播放记录',
     'No rated albums yet': '暂无已评价专辑',
+    'No rated artists yet': '暂无已评价表演者',
     'No songs match': '无匹配歌曲',
     'No songs over 10 minutes': '暂无超过十分钟的歌曲',
+    'No songs yet': '暂无歌曲',
     'No stations': '暂无电台',
+    'None': '无',
     'Nothing here': '暂无内容',
     'Nothing to apply': '无待应用更改',
     'Nothing to play next': '暂无待播歌曲',
     'Nothing to upload': '没有待上传记录',
+    'Nov': '11月',
     'Now Playing': '正在播放',
     'OK to Disconnect': '可以断开连接',
+    'Oct': '10月',
+    'Off': '关',
+    'On': '开',
     'Open Spotify on your phone and choose Q2': '手机打开 Spotify 并选择 Q2',
     'Oscilloscope': '示波器',
     'PIN': '配对码',
     'PM': '下午',
     'Pause': '暂停',
-    'Paused': '已暂停',
     'Peaking': '峰值',
     'Photos': '照片',
     'Play All': '全部播放',
     'Play Next': '下一首播放',
-    'Play/Pause: new game': '播放/暂停键：新游戏',
-    'Play/Pause: resume': '播放/暂停键：继续',
+    'Play a Tidal album or playlist first': '请先播放一个 Tidal 专辑或播放列表',
     'Playback': '播放设置',
     'Playlist Name': '播放列表名称',
     'Playlist deleted': '播放列表已删除',
     'Playlists': '播放列表',
-    'Playlists updated': '歌单已更新',
+    'Playlists updated': '播放列表已更新',
     'Podcasts': '播客',
     'Pop': '流行',
     'Preamp': '前级增益',
     'Preparing artwork… %d/%d': '正在准备封面… %d/%d',
     'Presets': '预设',
+    'Press Centre When Finished': '完成后按中键',
+    'Press Centre to Change Mode': '按中键切换模式',
+    'Press Centre to Turn On or Off': '按中键打开或关闭',
     'Press again to erase login and cache': '再按一次以清除登录信息与缓存',
     'Press again to remove': '再按一次以移除',
     'Press again to restart': '再按一次从头播放',
@@ -293,11 +386,12 @@ ZH_GENERATED = {
     'Pulsar': '脉冲星',
     'Queue changed': '队列已更改',
     'Queue unchanged': '队列未更改',
-    'Quit': '退出',
     'Raise': '增加',
     'Rate': '评价',
-    'Rate Album': '专辑评价',
+    'Rate Album': '评价专辑',
+    'Rate Artist': '评价表演者',
     'Rated Albums': '已评价专辑',
+    'Rated Artists': '已评价表演者',
     'Rating not saved': '评价未保存',
     'Ratings': '评价',
     'Ratings are full': '评价记录已满',
@@ -311,34 +405,38 @@ ZH_GENERATED = {
     'Remove from Favourites': '取消收藏',
     'Remove from Playlist': '从播放列表移除',
     'Removed from Favourites': '已取消收藏',
+    'Removing…': '移除中…',
     'Rename': '重命名',
     'Rename a preset': '重命名预设',
     'Renamed to %.100s': '已重命名为 %.100s',
+    'Repair Playlist': '修复播放列表',
     'Repeat': '重复播放',
     'Replace existing preset? Confirm': '替换现有预设？确认',
-    'Request too long': '请求过长',
+    'Reset all bands? Confirm': '重置所有频段？确认',
     'Reset to defaults': '恢复默认设置',
+    'Reset; choose Apply to activate': '已重置，请选择应用以启用',
+    'Restart': '重启',
     'Restart to apply?': '重启以应用？',
+    'Resume': '继续',
     'Resume Songs': '断点续播',
+    'Resume Songs: %d min': '断点续播：%d 分钟',
+    'Resume Songs: Off': '断点续播：关',
     'Resume on Connect': '连接后续播',
     'Retry': '重试',
     'Retry Failed': '重试失败项',
     'Right': '右声道',
     'Rock': '摇滚',
     "Rockbox Themes are ready in Rockbox's Theme Settings": 'Rockbox 主题已就绪，可在 Rockbox 的主题设置中选择',
-    'Rockbox is not on the card': '卡内未安装 Rockbox',
-    'Rockbox is ready. Find it on Home': 'Rockbox 已就绪，可在主菜单找到',
     'Rounded Corners': '圆角',
     'Row Art': '行封面',
     'Row Preview': '行预览',
+    'Saturday': '星期六',
     'Save': '保存',
     'Save as Manual %02d': '保存为 Manual %02d',
     'Save editor preset': '保存编辑中的预设',
     'Save failed; EQ unchanged': '保存失败，均衡器未变',
     'Saved to battery-log.txt': '已保存到 battery-log.txt',
-    'Scan with your': '用手机',
-    "Scan with your phone's": '用手机',
-    'Score': '得分',
+    'Scan and approve on your phone': '用手机扫码并确认',
     'Scrobbles sent: %d': '已上传 %d 条听歌记录',
     'Search': '搜索',
     'Search Spotify': '搜索 Spotify',
@@ -348,31 +446,35 @@ ZH_GENERATED = {
     'Search stations': '搜索电台',
     'Select All': '全选',
     'Select Playlists…': '选择播放列表…',
-    'Seq too long': '序号过长',
+    'Sep': '9月',
+    'Set by the card theme': '由卡主题设定',
     'Settings': '设置',
+    'Shortcut': '快捷入口',
     'Shortcut: %s': '快捷入口：%s',
+    'Shortcut: None': '快捷入口：无',
     'Show Wordmark': '显示 Q2 Pod',
     'Shuffle': '随机播放',
     'Shuffle Albums': '随机播放专辑',
     'Shuffle Folders': '随机播放文件夹',
     'Shuffle Songs': '随机播放歌曲',
+    'Shut Down': '关机',
     'Sign Out': '退出账号',
     'Sign Out of Spotify?': '退出 Spotify 账号？',
     'Single Press Scrub': '单按拖动',
     'Sleep Timer': '睡眠定时',
+    'Sleep Timer: %d min': '睡眠定时：%d 分钟',
+    'Sleep Timer: %d:%02d': '睡眠定时：%d:%02d',
     'Smart Awake': '智能常亮',
-    'Snake': '贪吃蛇',
-    'Solitaire': '纸牌',
-    'Solved!': '解答完成！',
+    'Songs': '单曲',
     'Spectrum': '频谱',
     'Spotify Cache: %s': 'Spotify 缓存：%s',
     "Spotify didn't answer": 'Spotify 未响应',
     "Spotify isn't running": 'Spotify 未运行',
     "Spotify's login and cache erased": 'Spotify 登录信息与缓存已清除',
     'Standby Limit: %u h': '待机时限：%u 小时',
-    'Standby Limit: Off': '待机时限：关闭',
+    'Standby Limit: Off': '待机时限：关',
+    'Standby may leave the Q2 unresponsive.': '待机可能导致 Q2 无响应。',
     'Starting %s…': '正在启动 %s…',
-    'Starts at power-on. Press again to install': '开机自动启动，可在“默认启动”中更改。再按一次以安装',
     'Status Bar': '状态栏外观',
     'Step': '步长',
     'Stock presets': '内置预设',
@@ -384,48 +486,59 @@ ZH_GENERATED = {
     'Storage unavailable': '存储不可用',
     'Streaming': '流媒体',
     'Streaming stopped': '已停止流媒体服务',
-    'Sudoku': '数独',
+    'Sunday': '星期日',
     'Swap L/R': '左右声道互换',
     'Switch failed; EQ unchanged': '切换失败，均衡器未变',
     'System': '系统设置',
-    'The EQ page on the Q2 is editing a value': 'Q2 上的均衡器页正在编辑一个值',
+    'System settings': '系统设置',
     'The card is full': '存储卡已满',
     'The card is in use over USB': '存储卡正被 USB 占用',
     "The latest download's progress": '最近一次下载的进度',
-    'Theme': '跟随主题',
     'Theme: %s': '主题：%s',
     'This app has no favourites': '此应用不支持收藏',
+    'This code is no longer valid': '此代码已失效',
+    'Thursday': '星期四',
     'Tidal Cache: %s': 'Tidal 缓存：%s',
     'Tidal Downloads': 'Tidal 下载',
     'Time in Title': '标题栏显示时间',
-    'Too long': '搜索词太长',
+    'Too long': '太长',
     'Too long to play on the Q2: split it into parts': '这本书太长，Q2 无法播放：请拆分成几段',
     'Too long to read chapters on the Q2': '这本书太长，Q2 无法显示章节',
+    'Too many songs to add': '歌曲过多，无法添加',
     'Too many songs to shuffle': '歌曲过多，无法随机播放',
+    'Top Rated': '最高评价',
     'Top Stations': '热门电台',
     'Track removal can make playlists incomplete': '移除歌曲可能使歌单不完整',
+    'Tuesday': '星期二',
+    'Turn Bluetooth off and on to apply': '关闭再打开蓝牙以生效',
     'Type': '类型',
     'UPDATE': '更新',
     'USB DAC Charging: %s': 'USB DAC 充电：%s',
     'Unknown': '未知',
+    'Unpacking…': '解包中…',
     'Unrated': '未评价',
+    'Update All': '全部更新',
     'Update Download': '更新下载',
+    'Update Library': '更新曲库',
     'Update Library first': '请先更新本地音乐库',
     'Update Spotify on the card': '请更新卡上的 Spotify',
     'Update downloaded: use TF card update': '中文固件已下载，请使用 TF 卡升级',
     'Update to %s': '升级到 %s',
     'Updating Library': '正在更新本地音乐',
     'Upload failed, %d sent': '上传失败，已发送 %d 条',
+    'Use Auto-shutdown instead. Enable Standby?': '请改用自动关机。启用待机？',
     'VU Meters': 'VU 表',
     'Verifying…': '正在校验…',
     'View Queue': '查看队列',
     'Vocal': '人声',
     'Volume Guard': '音量防误触',
-    'Vortex': '旋涡',
+    'Volume only': '仅音量',
     'Wait for the one in progress': '请等待当前任务完成',
     'Wait until the App Store finishes': '请等应用商店完成',
+    'Waiting…': '等待中…',
     'Wake: Double Press': '唤醒：双击',
     'Wake: Single Press': '唤醒：单击',
+    'Wednesday': '星期三',
     'Wheel Sensitivity': '滚轮灵敏度',
     'Wheel Sensitivity: %d%%': '滚轮灵敏度：%d%%',
     'Wheel: Brightness': '滚轮：亮度',
@@ -433,7 +546,7 @@ ZH_GENERATED = {
     'Working…': '处理中…',
     'Year Order: Newest First': '年份顺序：从新到旧',
     'Year Order: Oldest First': '年份顺序：从旧到新',
-    'You win!': '你赢了！',
+    'Years': '年份',
     'expected Fc <Hz> Hz Gain <dB> dB': '应为 Fc <Hz> Hz Gain <dB> dB',
     'expected Filter [number]:': '应为 Filter [number]:',
     'expected ON or OFF': '应为 ON 或 OFF',
@@ -449,6 +562,7 @@ ZH_GENERATED = {
     'or open': '或打开',
     'out of memory': '内存不足',
     'peaking filter requires Q': '峰值滤波器需要 Q',
+    'slide to unlock': '滑动解锁',
     'to browse on the Q2': '即可在 Q2 上浏览',
     'unsupported command': '不支持的命令',
     'unsupported filter form': '不支持的滤波器格式',
@@ -799,7 +913,7 @@ ZH_OVERRIDES = {
     'Songs in Folder': '文件夹内歌曲',
     'Sort: Album': '排序：专辑',
     'Sort: Artist': '排序：表演者',
-    'Sort: Most Played': '排序：最多播放',
+    'Sort: Most Played': '排序：播放最多',
     'Sort: Random': '排序：随机',
     'Sort: Rating': '排序：评价',
     'Sort: Recently Added': '排序：最近添加',
@@ -871,7 +985,6 @@ ZH_OVERRIDES = {
     'Fast Navigation': '快速导航',
     'Folder Album Cover': '文件夹专辑封面',
     'Position Bar': '位置条',
-    'Needs %u MB more space': '还需 %u MB 空间',
     'Checking…': '检查中…',
     # The fork's Network Update row and the App Shelf toast: one is a tr key
     # rather than display text, the other lost a %s when it gained no plural.
@@ -888,7 +1001,108 @@ ZH_OVERRIDES = {
     # POD_LIBRARY_FILL's insertion), but the fw System Update test reads the row.
     'Remind Daily: On': '每日提醒：打开',
     'Remind Daily: Off': '每日提醒：关闭',
+    # 1.9.9's rows that the generator cannot line up (a line of ours holds fewer literals, or
+    # they moved): the words the build says. A theme option's row is joined with ": ".
+    'Album Skip': '专辑跳转',
+    'Disc Headings': '分碟标题',
+    'Split Artists': '拆分表演者',
+    'Split Genres': '拆分流派',
+    'Album View: Grid': '专辑视图：网格',
+    'Album View: List': '专辑视图：列表',
+    'Crossfeed: Off': '交叉馈送：关',
+    'Crossfeed: Low': '交叉馈送：低',
+    'Crossfeed: Medium': '交叉馈送：中',
+    'Crossfeed: High': '交叉馈送：高',
+    'Slider: Flat': '滑块：平直',
+    'Slider: Classic': '滑块：经典',
+    'Slider: Off': '滑块：关闭',
+    'Update Notifications: On': '更新通知：打开',
+    'Update Notifications: Off': '更新通知：关闭',
+    'Light Mode: On': '浅色模式：开',
+    'Light Mode: Off': '浅色模式：关',
+    'Row Art: On': '行封面: 开',
+    'Row Art: Off': '行封面: 关',
+    # addon_where's places: two lines of ours carry what one of upstream's does
+    'Network settings': '网络设置',
+    "Library's Apps": '资料库的应用',
+    "Library's Games": '游戏',
 }
+
+# A label a test joins to its value at run time ("Standby Limit: " + "Off"): the
+# label alone, where the table's rows hold the whole "Standby Limit: Off" in one string.
+ZH_PREFIX = {
+    'Light Mode: ': '浅色模式：',
+    'Standby Limit: ': '待机时限：',
+    'Tidal Cache: ': 'Tidal 缓存：',
+    'Spotify Cache: ': 'Spotify 缓存：',
+    'Boot to: ': '默认启动：',
+    'Rate ': '评价 ',
+    'Rate Album ': '评价专辑 ',
+    'Rate Artist ': '评价表演者 ',
+    'Save as Manual ': '保存为 Manual ',
+    'Shortcut: ': '快捷入口：',
+    'Needs ': '存储卡还需 ',
+    ' MB more space': ' MB 空间',
+    'Downloading ': '正在下载 ',
+    'Update to ': '升级到 ',
+    'AirPlay: ': 'AirPlay：',
+    'Album: ': '专辑：',
+    'Bitrate: ': '比特率：',
+    'Bits: ': '位深：',
+    'Format: ': '格式：',
+    'Genre: ': '流派：',
+    'Sample rate: ': '采样率：',
+    '1 of ': '1 / ',
+}
+
+# Words one test file needs as it is, or another way (module name -> file stem): "skip" is a word
+# the table translates elsewhere (test_peq feeds and reads the preset file's own English;
+# test_chapters writes "Chapter 1" into a file).
+ZH_BY_MODULE = {
+    'test_peq': {'skip': {'Preamp', 'Channel', 'Gain', 'None'}},
+    'test_chapters': {'skip': {'Chapter 1', 'Chapter 2', 'Chapter 3'}},
+}
+# The same, for one test function: (module, function). Its "pairs" are parameters that name a
+# word of the message expected, where the same word is another test's input ("type" is a
+# field's name two tests away); its "skip", a literal that is an answer a program reads.
+ZH_BY_TEST = {
+    ('test_peq', 'test_parse_refuses_with_the_line_and_why'): {
+        'pairs': {
+            'type': '类型', 'command': '命令', 'label': '编号', 'form': '格式',
+            'ON or OFF': 'ON 或 OFF', 'requires Q': '需要 Q', 'number': '数值',
+            'range': '范围', 'preamp': '前级增益', 'channels': '声道',
+            'summed': '总和', 'differ': '相差', 'cannot open': '无法打开', 'read failed': '读取失败',
+        },
+        'skip': set(),
+    },
+    # the app's answer file, English by the contract (addon_library.c), not a toast
+    ('test_addon', 'test_an_imported_file_with_no_playlist_is_named_without_its_extension'):
+        {'pairs': {}, 'skip': {"Couldn't import big one"}},
+    # The row the Accent page titles "Theme: <name>": here "Theme" is that title, not the
+    # settings row the table leaves alone (ZH_SKIP).
+    ('test_nav_painters', 'test_a_set_text_rows_title_and_value'):
+        {'pairs': {'Theme': '主题'}, 'skip': set()},
+    # The C table tools/theme.py emits carries the Classic theme's own scheme label, which
+    # the Chinese theme.xml writes in Chinese: json.dumps writes it as \u escapes.
+    ('test_theme', 'test_emit_own_scheme'):
+        {'pairs': {'.label = "Classic Blue" }': r'.label = "\u7ecf\u5178\u84dd" }'}, 'skip': set()},
+    # The hold menu's Resume row, where the table leaves "Resume" alone for the tests that
+    # send it as a command.
+    ('test_nav_hold', 'test_resume_on_a_books_chapter_plays_from_the_saved_place'):
+        {'pairs': {'Resume': '继续'}, 'skip': set()},
+    ('test_nav_hold', 'test_resume_with_its_place_gone_says_so'):
+        {'pairs': {'Resume': '继续'}, 'skip': set()},
+    # The Folder Root row's word comes from stock's own string table ("Location", "Ort"): inputs.
+    # What the row shows when that word is missing is ours, and is translated.
+    ('test_nav_display_library', 'test_the_folder_gets_its_location_label'):
+        {'pairs': {}, 'skip': {'Location', 'Ort'}},
+}
+# The firmware tests compare what the code wrote in bytes: each scope's two, as bytes too.
+for _own in [*ZH_BY_MODULE.values(), *ZH_BY_TEST.values()]:
+    _own.setdefault('pairs', {})
+    _own.setdefault('skip', set())
+    _own['pairs_bytes'] = {k.encode(): v.encode() for k, v in _own['pairs'].items()}
+    _own['skip_bytes'] = {k.encode() for k in _own['skip']}
 
 # Literals that are inputs to the code under test, or that the Chinese build
 # says two different ways depending on the screen. Rewriting them would change
@@ -917,9 +1131,18 @@ ZH_SKIP_TESTS = {
     # Measures English glyph widths against the pinned font: a translated
     # literal here asks the font for a Han glyph it does not have.
     ('test_ipod', 'test_status_metrics_centre_the_caps_in_the_classic_light_bar'),
+    # The sort choice is the text past the colon of whatever label an app sends ("Ordre :
+    # Album" is one of its parameters): the labels are inputs here.
+    ('test_nav_hold', 'test_a_choice_is_its_sort_text_past_the_colon'),
+    # Wraps English labels at their last space that fits, and so measures English words' widths.
+    ('test_flat_pages', 'test_a_flat_quick_label_wraps_at_the_last_space_that_fits'),
+    # A language pack's own mechanism, on Q2 Pod's English keys: this build's texts are
+    # Chinese literals already, so a pack has nothing to translate.
+    ('test_language', 'test_an_era_and_a_playlist_s_delete_button_say_the_language_s_words'),
+    ('test_lock_glance', 'test_a_language_that_translates_md_as_dm_puts_the_day_first'),
 }
 
-ZH = {**ZH_GENERATED, **ZH_OVERRIDES}
+ZH = {**ZH_GENERATED, **ZH_OVERRIDES, **ZH_PREFIX}
 
 # Messages with counts: the test's concrete literal carries numbers a dict cannot key.
 import re  # noqa: E402
@@ -941,8 +1164,118 @@ ZH_PATTERNS = [(re.compile(r'^Downloaded (\d+) of (\d+) songs?$'), r'已下载 \
                (re.compile(r'^Measuring songs… (\d+)/(\d+)$'), r'正在检测时长… \1/\2'),
                (re.compile(r'^Measuring songs…$'), r'正在检测时长…'),
                (re.compile(r'^Scrobbles sent: (\d+)$'), r'已上传 \1 条听歌记录'),
-               (re.compile(r'^(.+) is not on the card$'), r'\1 不在卡上')]
+               (re.compile(r'^(.+) is not on the card$'), r'\1 不在卡上'),
+               (re.compile(r'^(\d+) albums?$'), r'\1 张专辑'),  # one form in Chinese, two in English
+               (re.compile(r'^(\d+) updates?$'), r'\1 个更新'),
+               (re.compile(r'^(\d+) s$'), r'\1 秒'),  # a slider page's value
+               # A page's or a row's caption: a label and a value the code joins itself
+               (re.compile(r'^(Editing|Song Actions|Remove song\?|Add Songs): (.+)$'), r'\1: \2'),
+               (re.compile(r'^Search: (.+)$'), r'搜索：\1'),
+               (re.compile(r'^(Enabled|EQ per Output) (On|Off)$'), r'\1 \2'),
+               # a preset's name is the file's, never translated
+               (re.compile(r'^Presets (.+)$'), lambda m: ZH['Presets'] + ' ' + m.group(1)),
+               (re.compile(r'^Step (\d+) Hz$'), r'步长 \1 Hz'),
+               (re.compile(r'^Raise (.+) Hz$'), r'增加 \1 Hz'),
+               (re.compile(r'^Lower (.+)$'), r'减少 \1'),
+               (re.compile(r'^Balance (L|R|Centre) ([-+]?\d+\.\d) dB$'),
+                lambda m: '声道平衡 ' + {'L': '左', 'R': '右', 'Centre': '中间'}[m.group(1)] + ' ' + m.group(2) + ' dB'),
+               (re.compile(r'^Balance (L|R|Centre)$'),
+                lambda m: '声道平衡 ' + {'L': '左', 'R': '右', 'Centre': '中间'}[m.group(1)]),
+               (re.compile(r'^(\d+) songs? repaired$'), r'已修复 \1 首'),
+               (re.compile(r'^(\d+) songs? still missing$'), r'\1 首仍缺失'),
+               (re.compile(r'^(\d+) songs? repaired, (\d+) songs? still missing$'), r'已修复 \1 首, \2 首仍缺失'),
+               # the battery history's 12-hour row puts the half-day before the time
+               (re.compile(r'^(\d+)% \| (\d+):(\d+) (AM|PM)$'),
+                lambda m: '%s%% | %s %s:%s' % (m.group(1), '上午' if m.group(4) == 'AM' else '下午',
+                                              m.group(2), m.group(3)))]
 for _k in ZH_SKIP:
     ZH.pop(_k, None)
+
+# A row's label on its own ("Standby Limit", "Artist View"), as a test names it where the
+# code says the whole row ("Standby Limit: Off", "Artist View: Grid"): taken from the table's
+# rows. The value is left alone: a test sends values back as input ("Pink" is an accent's
+# saved name), and a translated one no longer names anything. Left out: a label two rows
+# translate two ways, one the table already says otherwise, and a name that is the first
+# word of other rows' ("Tidal" the service).
+_ROW_EN = re.compile(r"^([A-Z][A-Za-z' ]+?): (.+)$")
+_ROW_ZH = re.compile(r'^([^：:]+)[：:] ?(.+)$')
+ZH_BARE, _both = {}, set()
+for _en, _zh in ZH.items():
+    _a, _b = _ROW_EN.match(_en), _ROW_ZH.match(_zh)
+    if not _a or not _b:
+        continue
+    for _k, _v in ((_a.group(1), _b.group(1)),):
+        if '%' in _k or '%' in _v or not _v.strip() or not re.search('[A-Za-z]{2}', _k) or _k in ZH_SKIP:
+            continue
+        if _k in ZH and ZH[_k] != _v:
+            continue
+        if any(k.startswith(_k + ' ') for k in ZH):
+            continue
+        if _k in ZH_BARE and ZH_BARE[_k] != _v:
+            _both.add(_k)
+        else:
+            ZH_BARE.setdefault(_k, _v)
+for _k in _both:
+    ZH_BARE.pop(_k, None)
+ZH.update(ZH_BARE)
 # The firmware tests compare ctypes bytes, the tools tests compare str.
 ZH_BYTES = {k.encode(): v.encode() for k, v in ZH.items()}
+
+# A format's own pair in the table ("Disc %d" -> "第 %d 碟") pairs a test's concrete text
+# too ("Disc 2"): no pattern by hand for each counted message. The formats ZH_PATTERNS
+# already has are kept there first; a pair whose Chinese takes its conversions in
+# another order, or of other kinds, derives nothing, as it would print another argument.
+_SPEC = re.compile(r"%([-+ #0']*)(\d*)(?:\.(\d+))?(?:hh|h|ll|l)?([diufsc%])")
+_KIND = {'d': 'n', 'i': 'n', 'u': 'n', 'f': 'f', 's': 's', 'c': 'c'}
+_PIECE = {'n': r'(\d+)', 'f': r'([-+]?\d+(?:\.\d+)?)', 's': r'(.+?)', 'c': '(.)'}
+
+
+def _walk(fmt):
+    """A format as its literal parts (one more than its conversions) and their kinds."""
+    parts, kinds, at = [], [], 0
+    for m in _SPEC.finditer(fmt):
+        if '%' in fmt[at:m.start()] or ' ' in m.group(1):
+            return None  # a conversion read by none of the kinds here ("50% saving")
+        parts.append(fmt[at:m.start()])
+        conv = m.group(4)
+        kinds.append('%' if conv == '%' else _KIND[conv])
+        at = m.end()
+    if '%' in fmt[at:]:
+        return None
+    parts.append(fmt[at:])
+    return parts, kinds
+
+
+def _formats():
+    out = []
+    for en, zh in ZH.items():
+        a, b = _walk(en), _walk(zh)
+        if not a or not b or a[1] != b[1] or all(k == '%' for k in a[1]) \
+                or not re.search('[A-Za-z]{2}', ''.join(a[0])):
+            continue
+        body = ''.join(re.escape(p) + ('%' if k == '%' else _PIECE[k]) for p, k in zip(a[0], a[1]))
+        out.append((len(''.join(a[0])), re.compile('^' + body + re.escape(a[0][-1]) + '$'), zh))
+    # The format with the most words of its own answers first, so a text's own
+    # pair ("Light Mode: %s") is asked before a shorter one that also fits ("%s Off").
+    out.sort(key=lambda f: -f[0])
+    return [(pat, zh) for _, pat, zh in out]
+
+
+def _fill(m, zh, tr):
+    """The Chinese format with its conversions taken from a match's groups, in order, each as
+    tr gives it (zh_expect.py translates a piece the table knows: "Off" of "USB DAC Charging: %s")."""
+    out, k, at = [], 0, 0
+    for mm in _SPEC.finditer(zh):
+        out.append(zh[at:mm.start()])
+        if mm.group(4) == '%':
+            out.append('%')
+        else:
+            k += 1
+            out.append(tr(m.group(k)))
+        at = mm.end()
+    out.append(zh[at:])
+    return ''.join(out)
+
+
+# (the pattern, the Chinese format): zh_expect.py does the filling.
+ZH_FORMATS = _formats()

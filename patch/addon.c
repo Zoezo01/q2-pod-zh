@@ -1347,7 +1347,7 @@ static int game_start(app_t *a, const char *uri, const char *ctx) {
     if (gm.pid) return 0;
     const char *busy = shelf_busy();
     if (busy && !strcmp(busy + 1, a->id)) return toast("请等应用商店完成"), 0;
-    if (access(a->bin, 0)) return toast("卡上没有它"), 0;
+    if (access(a->bin, 0)) return toast("不在卡上"), 0;
     char vol[5], pop[POPUP_ENV];
     const char *dev = 0;
     popup_env(pop, sizeof pop); /* the theme's pop-up, for its own menus */

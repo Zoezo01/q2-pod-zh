@@ -24,13 +24,15 @@ import importlib.abc
 import importlib.util
 import os
 import pathlib
+import re
 import sys
 
 TEST_DIR = pathlib.Path(__file__).resolve().parent
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from i18n_zh import ZH, ZH_BYTES, ZH_PATTERNS, ZH_SKIP_MODULES, ZH_SKIP_TESTS  # noqa: E402
+from i18n_zh import ZH, ZH_BYTES, ZH_PATTERNS as _PATTERNS, ZH_FORMATS as _FORMATS, _fill  # noqa: E402
+from i18n_zh import ZH_BY_MODULE, ZH_BY_TEST, ZH_SKIP_MODULES, ZH_SKIP_TESTS  # noqa: E402
 
 # Our own infrastructure, plus the Chinese-only suite: rewriting them would
 # change the mechanism itself and the one test that asserts Chinese directly.
@@ -41,32 +43,92 @@ def enabled() -> bool:
     return os.environ.get('Q2_ZH_EXPECT', '1') != '0'
 
 
-def _constants(node, module):
-    """Walk a module, skipping whole functions on the exclusion list."""
+_NAMES = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(,\s*[A-Za-z_][A-Za-z0-9_]*)*\Z')
+
+
+def _constants(node, module, own):
+    """Walk a module, yielding each string constant with the words of its scope: the
+    module's, or a function's own (ZH_BY_TEST). Skipped: whole functions on the
+    exclusion list, and the names a parametrize gives its arguments ("slot, removed")."""
+    skip = None
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+            and node.func.attr == 'parametrize' and node.args:
+        skip = node.args[0]
     for child in ast.iter_child_nodes(node):
-        if (isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and (module, child.name) in ZH_SKIP_TESTS):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if (module, child.name) in ZH_SKIP_TESTS:
+                continue
+            yield from _constants(child, module, ZH_BY_TEST.get((module, child.name)) or own)
+            continue
+        if child is skip:
             continue
         if isinstance(child, ast.Constant):
-            yield child
-        yield from _constants(child, module)
+            yield child, own
+        yield from _constants(child, module, own)
+
+
+_REF = re.compile(r'\\(\d+)')
+# A sentence that happens to end as a message does ("the fork server stopped") is no
+# message: a name carrying an article or a conjunction is prose.
+_PROSE = re.compile(r'^(?:the|a|an)\s|\b(?:and|stayed|was|is)\b', re.I)
+
+
+def _known(text):
+    """A captured piece of a message: its own pair in the table ("Off" of "USB DAC Charging: %s");
+    a name the table does not have ("Foo") stays as the message says it."""
+    return ZH.get(text) or _by_pattern(text) or text
+
+
+def _template(rep):
+    return lambda m: _REF.sub(lambda r: _known(m.group(int(r.group(1)))), rep)
+
+
+# Each pattern's replacement is a function, so a captured piece is translated too.
+ZH_PATTERNS = [(pat, rep if callable(rep) else _template(rep)) for pat, rep in _PATTERNS]
+ZH_FORMATS = [(pat, (lambda m, zh=zh: _fill(m, zh, _known))) for pat, zh in _FORMATS]
+
+
+def _by_pattern(text):
+    """A counted message's Chinese, by the hand-written patterns then the table's formats."""
+    if _NAMES.fullmatch(text):
+        return None  # a list of names ("slot, removed") fits a format; it is not one
+    for pat, rep in ZH_PATTERNS + ZH_FORMATS:
+        m = pat.match(text)
+        if not m:
+            continue
+        if any(g and _PROSE.search(g) for g in m.groups()):
+            continue
+        return pat.sub(rep, text)  # sub, not rep(m): a trailing newline is the literal's too
+    return None
 
 
 def rewrite_tree(tree: ast.Module, module: str | None = None) -> ast.Module:
     """English literal -> the Chinese the build actually says (str and bytes)."""
     if not enabled() or module in ZH_SKIP_MODULES:
         return tree
-    for node in _constants(tree, module):
+    _words = {}
+    for node, own in _constants(tree, module, ZH_BY_MODULE.get(module) or {}):
         value = node.value
+        if id(own) not in _words:  # a scope's words: a skipped literal, a pair of its own
+            _words[id(own)] = (set(own.get('skip', ())) | own.get('skip_bytes', set()),
+                               own.get('pairs', {}), own.get('pairs_bytes', {}))
+        skip, pairs, pairs_bytes = _words[id(own)]
+        if isinstance(value, (str, bytes)) and value in skip:
+            continue
         if isinstance(value, str):
-            new = ZH.get(value)
-            if new is None:  # a counted message: map by pattern, its numbers carried over
-                for pat, rep in ZH_PATTERNS:
-                    if pat.match(value):
-                        new = pat.sub(rep, value)
-                        break
+            # an exact pair first; a counted message then maps by pattern, its numbers carried over
+            new = pairs.get(value) or ZH.get(value) or _by_pattern(value)
         elif isinstance(value, bytes):
-            new = ZH_BYTES.get(value)
+            # The firmware tests compare what the code wrote, in bytes, as often as in str.
+            new = pairs_bytes.get(value) or ZH_BYTES.get(value)
+            if new is None:
+                try:
+                    text = value.decode('utf-8')
+                except UnicodeDecodeError:
+                    continue
+                new = _by_pattern(text)
+                if new is not None:
+                    new = new.encode('utf-8')
         else:
             continue
         if new is not None:

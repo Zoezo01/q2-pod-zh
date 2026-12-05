@@ -170,8 +170,10 @@ void row_label(widget_t *label, const char *text) {
     const char *value = after_colon(text);
     char head[128];
     const char *title = "强调色";
-    if (value != text) { /* a ": " was found: the title is the text before it */
-        unsigned n = (unsigned)(value - text) - 2;
+    if (value != text) { /* a separator was found: the title is the text before it */
+        /* colon_sep's bytes end right before value: ": ", "：" or "： " */
+        const char *sep = value - (value[-2] == ':' ? 2 : value[-1] == ' ' ? 4 : 3);
+        unsigned n = (unsigned)(sep - text);
         if (n >= sizeof head) n = sizeof head - 1;
         memcpy(head, text, n);
         head[n] = 0;
@@ -401,7 +403,7 @@ static void pod_text(int i) {
     static const char *const names[][4] = {
         { "充电上限 (%u%%)" },
         { "唤醒：单击", "唤醒：双击" },
-        { "表演者专辑：网格", "表演者专辑：Cover Flow", "表演者专辑：列表" },
+        { "表演者视图：网格", "表演者视图：Cover Flow", "表演者视图：列表" },
         { "年份顺序：从新到旧", "年份顺序：从旧到新" },
         { "表演者分类：曲目表演者", "表演者分类：专辑表演者" },
         { "连接后续播" },
@@ -409,7 +411,7 @@ static void pod_text(int i) {
         { "表演者专辑排序：年份", "表演者专辑排序：名称" },
         { "音量防误触" },
         { "长按返回：最近页面", "长按返回：主菜单" },
-        { "待机时限：关闭", "待机时限：%u 小时", "待机时限：%u 小时",
+        { "待机时限：关", "待机时限：%u 小时", "待机时限：%u 小时",
           "待机时限：%u 小时" },
         { "联动设备音量" },
         { 0 }, /* Sort's from coverflow.c */

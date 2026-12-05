@@ -158,7 +158,7 @@ static void paint_strip(widget_t *w, canvas_t *canvas) {
         }
         if (n[0] + n[1]) {
             char s[64];
-            snprintf(s, sizeof s, "%d 个可更新", n[0] + n[1]);
+            snprintf(s, sizeof s, "%d 个更新", n[0] + n[1]);
             text_at(canvas, s, 375 - 20, 0, h, 12, rgba(SUDO_MUTED, 255), RIGHT);
         }
         return;

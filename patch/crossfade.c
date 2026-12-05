@@ -55,7 +55,7 @@ static void settings(void) {
 static void row_text(widget_t *label) {
     char t[96];
     tk_snprintf(t, sizeof t, "交叉淡化：%d 秒", xf.seconds);
-    widget_set_text_utf8(label, xf.on ? t : "交叉淡化：关闭");
+    widget_set_text_utf8(label, xf.on ? t : "交叉淡化：关");
 }
 
 /* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
@@ -94,7 +94,7 @@ int resume_min(void) {
 static void rs_text(widget_t *label) {
     char t[96];
     tk_snprintf(t, sizeof t, "断点续播：%d 分钟", resume_min());
-    widget_set_text_utf8(label, resume_min() ? t : "断点续播：关闭");
+    widget_set_text_utf8(label, resume_min() ? t : "断点续播：关");
 }
 
 /* Playback's row (settings.c ringnav_audioset makes it): the label, named for refresh(). */
@@ -105,7 +105,7 @@ void resume_row(widget_t *label) {
 
 static void night_text(widget_t *label) {
     char t[96];
-    tk_snprintf(t, sizeof t, "%dK", night_kelvin());
+    tk_snprintf(t, sizeof t, "夜览：%dK", night_kelvin());
     widget_set_text_utf8(label, night_on() == 2 ? "夜览：自动"
                                 : night_on()    ? t
                                                 : "夜览：关");
@@ -327,14 +327,14 @@ static void refresh(void) {
         tk_snprintf(t, sizeof t, "%d%%", wheel_pct());
     else if (xf.ctx == 2) {
         tk_snprintf(t, sizeof t, "%d 分钟", xf.rs_min);
-        if (!xf.rs_min) shown = "关闭";
+        if (!xf.rs_min) shown = "关";
     } else if (xf.ctx == 3) {
         tk_snprintf(t, sizeof t, "%dK", night_kelvin());
-        shown = night_on() == 2 ? "自动" : night_on() ? t : "关闭";
+        shown = night_on() == 2 ? "自动" : night_on() ? t : "关";
         image_base_set_image(xf.sw, night_on() ? "switch_on" : "switch_off");
     } else {
         tk_snprintf(t, sizeof t, "%d 秒", xf.seconds);
-        if (!xf.on) shown = "关闭";
+        if (!xf.on) shown = "关";
         image_base_set_image(xf.sw, xf.on ? "switch_on" : "switch_off");
     }
     widget_set_text_utf8(xf.label, shown);

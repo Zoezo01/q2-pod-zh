@@ -178,7 +178,7 @@ static const unsigned char rated_sorts[] = { SORT_RATING, SORT_ALBUM, SORT_ARTIS
 static const unsigned char all_sorts[] = { SORT_ALBUM, SORT_ARTIST, SORT_YEAR,
                                            SORT_ADDED, SORT_PLAYED, SORT_RANDOM };
 static const char *const sort_names[] = {
-    "排序：专辑", "排序：表演者", "排序：最近添加", "排序：最多播放", "排序：随机", "排序：评价",
+    "排序：专辑", "排序：表演者", "排序：最近添加", "排序：播放最多", "排序：随机", "排序：评价",
     "排序：年份"
 };
 const char *sort_text(int sort) { return tr(sort_names[sort]); } /* "Sort: Album" */

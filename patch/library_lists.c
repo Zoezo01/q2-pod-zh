@@ -675,7 +675,7 @@ static void era_open(int from, int to, int count, const char *name) {
         return;
     }
     widget_t *view = page_list(era.albums, era.albums, 0, name, (int)era.m + 2, 64);
-    tk_snprintf(detail, sizeof detail, era.m == 1 ? "%u 张专辑" : "%u 张专辑s", era.m);
+    tk_snprintf(detail, sizeof detail, "%u 张专辑", era.m);
     page_row_detail(view, 0, "全部播放", detail, era_pick);
     page_row_detail(view, 1, "随机播放", "全部歌曲，随机播放", era_pick);
     for (unsigned i = 0; i < era.m; ++i) {
@@ -703,7 +703,7 @@ static void era_rows(void) {
     char name[48], detail[64];
     for (int i = 0; i < r->n; ++i) {
         unsigned count = (unsigned)r->count[i];
-        tk_snprintf(detail, sizeof detail, count == 1 ? "%u 张专辑" : "%u 张专辑s", count);
+        tk_snprintf(detail, sizeof detail, "%u 张专辑", count);
         page_row_detail_into(view, i, era_name(name, sizeof name, r->at[i]), detail, era_open_row);
     }
 }

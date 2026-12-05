@@ -55,8 +55,8 @@ def check(directory):
     assert [n[2].get('name') for n in dialog[3]] == ['img_cancel', 'img_enter']
     payload = (directory / 'patch.bin').read_bytes()
     for label in ('评价', '播放最多', '音量防误触', '接收音频', '记录失败封面', '隐藏重复专辑', '隐藏重复歌曲',
-                  '随机播放歌曲', '查看队列', '网络电台', '待机时限：关闭',
-                  '单声道音频', '断点续播：关闭', '上一页', '下一页',
+                  '随机播放歌曲', '查看队列', '网络电台', '待机时限：关',
+                  '单声道音频', '断点续播：关', '上一页', '下一页',
                   '左右声道互换', '章节', '前往文件夹', '编辑播放列表',
                   '中文固件更新', '应用商店', '下载管理',
                   '存储管理', '已下载歌曲', '移除下载？', '年代',  # 1.9.7: 四个内置游戏搬去了 Arcade 卡带应用
@@ -67,7 +67,7 @@ def check(directory):
                   '主菜单：全屏', '浅色模式：自动', '正在播放', '暂无专辑',
                   '标题栏显示时间', '播放列表', '主菜单显示资料库', '行预览', '行封面',
                   '重启以应用？', '没有存储卡', '蓝牙设备均衡',
-                  '请等应用商店完成', '卡上没有它', '无法启动'):
+                  '请等应用商店完成', '不在卡上', '无法启动'):
         assert label.encode() + b'\0' in payload, label
     # The localized labels must never replace the names of SD card directories.
     for folder in ('Podcasts', 'Audiobooks', 'Photos'):  # Books and Videos are card apps now

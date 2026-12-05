@@ -515,6 +515,7 @@ void np_marks(widget_t *w, canvas_t *canvas);
 int to_page(void *ctx, event_t *event); /* settings.c: a row that opens the page ctx names */
 int hold_taken(const void *key); /* navigation.c: a Play/Pause hold taken: latch and swallow */
 /* queue_menu.c */
+unsigned colon_sep(const char *at); /* the ": " or "：" at a colon: its bytes, 0 for none */
 const char *after_colon(const char *s); /* a "Title: value" text's value, or all of it */
 int qm_hold(void);
 void *qm_record(void);

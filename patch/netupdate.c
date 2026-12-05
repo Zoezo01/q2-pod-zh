@@ -1225,7 +1225,7 @@ static int sh_wait(const void *unused) {
         window_manager_get_top_window(window_manager()) == sh.page) /* not left or covered */
         sh_told(manual, r ? tr(said[r]) : 0);
     else if (job == JOB_INSTALL && r == SH_SPACE)
-        snprintf(s, sizeof s, "还需 %u MB 空间", sh.need), toast(s);
+        snprintf(s, sizeof s, "存储卡还需 %u MB 空间", sh.need), toast(s);
     else if ((job == JOB_INSTALL || job == JOB_REMOVE) && r)
         toast(tr(said[r]));
     else if (job == JOB_INSTALL && is(i, "themes"))
