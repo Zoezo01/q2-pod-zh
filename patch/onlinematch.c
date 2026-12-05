@@ -1190,7 +1190,7 @@ int library_fill_start(void) {
     if (library_fill_running()) return 1;
     /* Not running: drop whatever a load left here (patch's .bss isn't cleared by the loader) —
      * pointers as they are, not freed: they never were ours. */
-    lf.v = lf.song = lf.tracks = 0;
+    lf.v = 0, lf.song = 0, lf.tracks = 0;
     lf.n = lf.sn = lf.at = lf.tn = 0, lf.phase = 0, lf.cancel = 0, lf.running = 0;
     lf.unanswered = 0, lf.stop = 0, lf.lyric_saved = lf.cover_written = lf.skipped = 0;
     if (!(lf.v = calloc(LF_MAX, sizeof *lf.v)) || !(lf.song = calloc(LF_SONG_MAX, sizeof *lf.song))) {

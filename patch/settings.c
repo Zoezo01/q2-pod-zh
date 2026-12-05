@@ -392,6 +392,12 @@ int ringnav_bt_connect_start(int pause) {
 /* Standby limit's hours per choice: pod_text's row and ringnav_standby (system.c) sleep by it. */
 const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3 };
 static void pod_text(int i) {
+    if (i == POD_LIBRARY_FILL) { /* its row says how far the fill has got, not a fixed name */
+        char t[64];
+        library_fill_text(t, sizeof t);
+        if (sg.pod_label[i]) widget_set_text_utf8(sg.pod_label[i], t);
+        return;
+    }
     static const char *const names[][4] = {
         { "充电上限 (%u%%)" },
         { "唤醒：单击", "唤醒：双击" },
@@ -554,6 +560,10 @@ static int pod_click(void *ctx, event_t *event) {
     }
     pod_text(i);
     return 0;
+}
+/* The fill's row while it runs (ringnav_sleep, ui_loop.c): its text and the spinner turn there. */
+void library_fill_row_text(void) {
+    if (sg.pod_label[POD_LIBRARY_FILL]) pod_text(POD_LIBRARY_FILL);
 }
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;

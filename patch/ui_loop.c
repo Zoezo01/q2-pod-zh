@@ -104,6 +104,8 @@ static void thumb_poll(void) {
 int ringnav_sleep(void *loop) {
     stale_heal();
     quick_poll();
+    library_fill_tick(); /* 补全封面与歌词: advances the job and turns the row's spinner */
+    if (library_fill_active()) library_fill_row_text();
     headset_poll();
     headset_eq_poll();
     bt_device_poll();
