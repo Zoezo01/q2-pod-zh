@@ -658,7 +658,7 @@ int ringnav_np_info(widget_t *win) {
     char where[64] = "";
     getFormatString("player_location", where, sizeof where);
     const char *loc =
-        *where && *where != '(' ? where : tr("Location"); /* a missing string reads "(key)" */
+        *where && *where != '(' ? where : "位置"; /* a missing string reads "(key)" */
     for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
         widget_t *label = win ? widget_lookup(win, names[i], 1) : (void *)0;
         char s[1024], out[1024 + sizeof where + 8];
@@ -673,7 +673,7 @@ int ringnav_np_info(widget_t *win) {
         else
             continue;
         while (*v == ' ') ++v;
-        if (!strcmp(v, "Unknown Artist")) v = tr("Unknown");
+        if (!strcmp(v, "Unknown Artist")) v = "未知";
         char date[16];
         unsigned ymd = i == 3 ? (unsigned)atoi(v) : 0; /* stock's %d: a full date (tags.c) */
         if (ymd - 10000000 < 90000000)

@@ -1194,7 +1194,7 @@ const char *addon_where(const char *id) {
     slots_read();
     app_t *a = found(id);
     if (!a || !a->present) return tr(where[ROW_STREAMING]);
-    if (a->lang) return tr("System settings");
+    if (a->lang) return "系统设置";
     return a->hidden ? 0 : tr(where[a->row]);
 }
 

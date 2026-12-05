@@ -393,7 +393,7 @@ int ringnav_updatemusic(void *win, void *ctx) {
     if (view) {
         widget_t *label = list_row_core(view, 0, full_click, 0, 266, 1);
         widget_use_style(label, "s_scrlabel_white20l");
-        widget_set_text_utf8(label, tr("Full scan"));
+        widget_set_text_utf8(label, "完整扫描");
     }
     return result;
 }

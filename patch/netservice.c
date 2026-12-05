@@ -5,7 +5,7 @@
 /* Automatic Uploads: [SCROBBLE] AUTO (scrobble_ui.c's scrobble_auto). The switch reads the file
  * after each write, so it shows what was saved. */
 static void auto_text(widget_t *label) {
-    list_toggle(label, tr("Automatic Uploads"), scrobble_flag("AUTO"));
+    list_toggle(label, "自动上传", scrobble_flag("AUTO"));
 }
 static int auto_click(void *label, event_t *event) {
     scrobble_auto_set(!scrobble_flag("AUTO"));
@@ -32,7 +32,7 @@ int ringnav_netservice(void *win, void *ctx) {
     if (view) ready = scrobble_ready(&linkable);
     if (linkable)
         widget_set_text_utf8(list_row_core(view, "local_scrobble", lastfm_link, 0, 220, 1),
-                             tr("Link Last.fm"));
+                             "关联 Last.fm");
     if (linkable || ready) {
         widget_t *label = list_row(view, "local_scrobble", 0, 0);
         widget_on(P(label, W_PARENT), EVT_CLICK, auto_click, label);

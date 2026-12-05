@@ -49,7 +49,7 @@ static widget_t *disc_label(widget_t *parent) {
  * and 4 px for a theme's own face in it. ponytail: measured in stock's face at the row's px. */
 static int disc_set(widget_t *label, void *r) {
     char s[64];
-    tk_snprintf(s, sizeof s, tr("Disc %d"), I(r, REC_DISC));
+    tk_snprintf(s, sizeof s, "第 %d 碟", I(r, REC_DISC));
     widget_set_text_utf8(label, s);
     int px = theme_font(label, ROLE_META, FONT_ROW) >> 2, w = 0;
     const unsigned *t = widget_get_text(label);

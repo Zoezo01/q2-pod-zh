@@ -625,7 +625,7 @@ static int qm_open(const void *unused) {
         const char *const *names = kind == 0   ? shuffle[folder]
                                    : kind == 1 ? repeat[folder]
                                                : groups;
-        const char *title = kind == 0 ? tr("Shuffle") : kind == 1 ? tr("Repeat") : tr("Group by");
+        const char *title = kind == 0 ? "随机播放" : kind == 1 ? "重复播放" : "分组方式";
         const unsigned char *orders = 0;
         char head[64];
         if (qm.qm_choice == QM_SORTS) {
@@ -731,28 +731,28 @@ static int qm_open(const void *unused) {
     unsigned orders_n;
     int order;
     if (qm_orders(&orders_n, &order)) acts[n++] = QA_SORT; /* last: the list's, not the album's */
-    static const char *const rows[] = { N_("Play Next"),
-                                        N_("Add to Queue"),
-                                        N_("Shuffle"),
-                                        N_("Add to Favourites"),
-                                        N_("Remove from Favourites"),
-                                        N_("Add to Playlist"),
-                                        N_("Go to Album"),
-                                        N_("Go to Artist"),
-                                        N_("Shuffle"),
-                                        N_("Repeat"),
-                                        N_("Group by"),
-                                        N_("Next Album"),
-                                        N_("Previous Album"),
-                                        N_("Rate"),
-                                        N_("Resume"),
-                                        N_("View Queue"),
-                                        N_("Go to Folder"),
-                                        N_("Chapters"),
-                                        N_("More…"),
-                                        N_("New Playlist"),
-                                        N_("Select Playlists…"),
-                                        N_("Repair Playlist"),
+    static const char *const rows[] = { "下一首播放",
+                                        "加入播放队列",
+                                        "随机播放",
+                                        "加入收藏",
+                                        "取消收藏",
+                                        "添加到播放列表",
+                                        "前往专辑",
+                                        "前往表演者",
+                                        "随机播放",
+                                        "重复播放",
+                                        "分组方式",
+                                        "下一张专辑",
+                                        "上一张专辑",
+                                        "评价",
+                                        "继续",
+                                        "查看队列",
+                                        "前往文件夹",
+                                        "章节",
+                                        "更多…",
+                                        "新建播放列表",
+                                        "选择播放列表…",
+                                        "修复播放列表",
                                         0 };
     char rated[128];
     /* stock sortselect row styles */

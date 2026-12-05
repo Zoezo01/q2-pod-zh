@@ -75,8 +75,8 @@ static void slider_caption(widget_t *c, const char *s) {
 void slider_centre_hint(widget_t *page, int night) {
     widget_t *c = page && page == st.slider_win ? widget_lookup(page, "caption", 1) : (void *)0;
     if (!c) return;
-    slider_caption(c, night ? tr("Press Centre to Change Mode")
-                            : tr("Press Centre to Turn On or Off"));
+    slider_caption(c, night ? "按中键切换模式"
+                            : "按中键打开或关闭");
 }
 void slider_open(widget_t *win) {
     static const char *const sliders[] = { "slider_backlight", "slider_maxvol", "slider_balance",
@@ -124,7 +124,7 @@ void slider_open(widget_t *win) {
     }
     c = flat ? text(win, 16, 196, 343, 22) : text(win, 0, 228, 375, 32);
     widget_set_name(c, "caption");
-    slider_caption(c, tr("Press Centre When Finished"));
+    slider_caption(c, "完成后按中键");
     if (flat)
         page_label(c, 16, 196, 343, 22, 17, "default", flat_quiet[0]);
     else
@@ -168,8 +168,8 @@ void slider_switch(widget_t *w, canvas_t *canvas, widget_t *sw) {
     paint_art(w, canvas, "classic_light_track_inset", 138, 37);
     paint_round_rows(canvas, cell, &scheme()->sel, 6);
     paint_art(w, canvas, "classic_light_lit_edge", cell->x - 1, 36);
-    caption(canvas, tr("Off"), left.x, left.y, left.w, left.h, 21, white);
-    caption(canvas, tr("On"), right.x, right.y, right.w, right.h, 21, white);
+    caption(canvas, "关", left.x, left.y, left.w, left.h, 21, white);
+    caption(canvas, "开", right.x, right.y, right.w, right.h, 21, white);
 }
 
 /* Stock's setting editors, which have no list. Brightness, maximum and startup volume and balance

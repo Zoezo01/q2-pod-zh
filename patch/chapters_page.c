@@ -62,7 +62,7 @@ static int chapter_poll(const void *unused) {
         chapter *c = &st.ch->rows[i];
         int sec = c->sec - st.ch_cue;
         if (st.ch_end && c->sec >= st.ch_end) break;
-        if (!*c->title) tk_snprintf(c->title, sizeof c->title, tr("Chapter %d"), i + 1);
+        if (!*c->title) tk_snprintf(c->title, sizeof c->title, "第 %d 章", i + 1);
         if (st.ch_cue && sec <= 0) {
             n = 0;
             sec = 0;
@@ -72,8 +72,8 @@ static int chapter_poll(const void *unused) {
     }
     st.ch->count = n;
     widget_t *view = page_list_or(
-        st.ch_page, st.ch_page, tr("Chapters"),
-        st.ch->failed ? tr("Could not read chapters") : tr("No embedded chapters"), n, 64);
+        st.ch_page, st.ch_page, "章节",
+        st.ch->failed ? "无法读取章节" : "无内嵌章节", n, 64);
     int sec = 0, total, current = 0;
     player_playtime_and_length(&sec, &total);
     for (int i = 0; i < n; ++i) {
@@ -89,7 +89,7 @@ static int chapter_poll(const void *unused) {
 void chapters_open(void *r) {
     if (st.ch || !chapter_file(r)) return;
     if (!mp4_fits(P(r, REC_PATH))) {
-        toast(tr("Too long to read chapters on the Q2"));
+        toast("这本书太长，Q2 无法显示章节");
         return;
     }
     st.ch_track = np_track();
@@ -97,7 +97,7 @@ void chapters_open(void *r) {
     st.ch_end = I(r, REC_CUE_END);
     st.ch = chapters_start(P(r, REC_PATH), time_now_ms());
     if (!st.ch) {
-        toast(tr("Could not read chapters"));
+        toast("无法读取章节");
         return;
     }
     st.ch_page = page_open("chapters_page", page_closed, page_keyup);
@@ -115,5 +115,5 @@ void chapters_open(void *r) {
         stop_timer(&st.ch_timer);
         return;
     }
-    page_list(st.ch_page, st.ch_page, 0, tr("Loading chapters…"), 0, 64);
+    page_list(st.ch_page, st.ch_page, 0, "正在加载章节…", 0, 64);
 }

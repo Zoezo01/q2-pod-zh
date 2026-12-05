@@ -88,12 +88,12 @@ unsigned mix(unsigned from, unsigned to, int j, int n) {
 static const unsigned accents[][5] = { ACCENTS };
 _Static_assert(sizeof accents / sizeof *accents == ACCENT_N, "one accent per ACCENTS row");
 const char *const accent_names[] = {
-    N_("Accent: Graphite"), N_("Accent: Crimson"),
-    N_("Accent: Tidal"),    N_("Accent: Champagne"),
-    N_("Accent: Cobalt"),   N_("Accent: Tangerine"),
-    N_("Accent: Plum"),     N_("Accent: Ivory"),
-    N_("Accent: Green"),    "", /* Classic Blue: its scheme's label */
-    N_("Accent: Pink")
+    "强调色：石墨", "强调色：绯红",
+    "强调色：潮汐",    "强调色：香槟",
+    "强调色：钴蓝",   "强调色：橘橙",
+    "强调色：梅紫",     "强调色：象牙白",
+    "强调色：青绿",    "", /* Classic Blue: its scheme's label */
+    "强调色：粉色"
 };
 _Static_assert(sizeof accent_names / sizeof *accent_names == ACCENT_N, "one name per ACCENTS row");
 _Static_assert(sizeof st.setting_label / sizeof *st.setting_label == SETTING_OWN + THEME_KEYS,

@@ -477,18 +477,18 @@ static int pane_caption(char *t, unsigned size) {
     switch (home.kind) {
     case PANE_NOW:
         queue_now(&at, &n);
-        return pane_count(t, size, n, tr("%u Song"), tr("%u Songs"));
+        return pane_count(t, size, n, "%u 首歌", "%u 首");
     case PANE_LIBRARY:
     case PANE_SHUFFLE:
-        return pane_count(t, size, (unsigned)home.songs, tr("%u Song"), tr("%u Songs"));
+        return pane_count(t, size, (unsigned)home.songs, "%u 首歌", "%u 首");
     case PANE_COVERFLOW:
-        return pane_count(t, size, (unsigned)home.albums, tr("%u Album"), tr("%u Albums"));
+        return pane_count(t, size, (unsigned)home.albums, "%u 张专辑", "%u 张专辑");
     case PANE_GAMES:
-        return pane_count(t, size, (unsigned)home.games, tr("%u Game"), tr("%u Games"));
+        return pane_count(t, size, (unsigned)home.games, "%u 个游戏", "%u 个游戏");
     case PANE_STREAM:
-        return pane_count(t, size, (unsigned)home.services, tr("%u Service"), tr("%u Services"));
+        return pane_count(t, size, (unsigned)home.services, "%u 项服务", "%u 项服务");
     case PANE_SETTINGS:
-        return home.free_tenths ? tk_snprintf(t, size, tr("%u.%u GB Free"), home.free_tenths / 10,
+        return home.free_tenths ? tk_snprintf(t, size, "可用 %u.%u GB", home.free_tenths / 10,
                                               home.free_tenths % 10)
                                 : 0;
     default:
@@ -1143,9 +1143,9 @@ void coverflow_home_top(void) {
 const char *coverflow_home_title(void) {
     widget_t *open = home_open();
     return !open                 ? show_q2pod() ? "Q2 Pod" : ""
-           : open == home.lib    ? tr("Library")
-           : open == home.stream ? tr("Streaming")
-                                 : tr("Settings");
+           : open == home.lib    ? "资料库"
+           : open == home.stream ? "流媒体"
+                                 : "设置";
 }
 
 /* home_page_init: stock binds the name-matched img_* cards, then the Coverflow card binds here,

@@ -368,8 +368,8 @@ int ringnav_art_header(char *buf, unsigned size, const char *fmt, const char *al
  * (g_class_type), on top, whichever of the two list pages shows it, polled every EMPTY_POLL_MS
  * until it opens or stops being on top. */
 static int empty_toast(const void *unused) {
-    static const char *const none[] = { N_("No albums"), N_("No artists"), N_("No composers"),
-                                        N_("No genres") };
+    static const char *const none[] = { "暂无专辑", "暂无表演者", "暂无作曲家",
+                                        "暂无流派" };
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     const char *name = top ? widget_get_prop_str(top, "name", "") : "";
     int mine = (!tk_strcmp(name, "album_page") || !tk_strcmp(name, "localclass_page")) &&
@@ -385,7 +385,7 @@ static int empty_toast(const void *unused) {
      * ponytail: a failed read (-1) counts as no songs, so a database busy under a scan says Update
      * Library first; era_sql returning sqlite's code would tell busy from no table. */
     toast(library_count("select 1 from songtable limit 1") > 0 ? tr(none[lp.empty_kind])
-                                                               : tr("Update Library first"));
+                                                               : "请先更新本地音乐库");
     return 0;
 }
 
@@ -612,7 +612,7 @@ int media_click(void *ctx, event_t *event) {
     char root[sizeof st.media_root], t[128];
     if (!media_find(kind, root)) {
         /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): every caller's kind is a MEDIA's */
-        tk_snprintf(t, sizeof t, tr("No %s folder on the card"), MEDIA[kind - 1]);
+        tk_snprintf(t, sizeof t, "卡上没有 %s 文件夹", MEDIA[kind - 1]);
         toast(t);
     } else if (kind == PHOTOS)
         photos_open(root);

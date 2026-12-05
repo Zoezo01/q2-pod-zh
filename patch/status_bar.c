@@ -414,17 +414,17 @@ static widget_t *page_caption(widget_t *win) {
  * a stock page's (hidden) navbar title, else a payload page's 48 px caption row (page_title). */
 const char *bar_title_of(widget_t *win, widget_t **label) {
     const char *name = widget_get_prop_str(win, "name", "");
-    if (tk_str_start_with(name, "playing_page")) return tr("Now Playing");
+    if (tk_str_start_with(name, "playing_page")) return "正在播放";
     if (!tk_strcmp(name, "coverflow_page")) return tr("Cover Flow");
     if (!tk_strcmp(name, "equalizer_page"))
-        return tr("EQ"); /* its 48 px row is the tabs' own label */
+        return "均衡器"; /* its 48 px row is the tabs' own label */
     if (!tk_strcmp(name, "spotify_page")) return "Spotify"; /* they hide their own name's label */
-    if (!tk_strcmp(name, "radionp_page")) return tr("Internet Radio");
+    if (!tk_strcmp(name, "radionp_page")) return "网络电台";
     /* no wordmark (bar_title: no clock); the lock screen's date has the bar */
     if (!tk_strcmp(name, "usbmode_page") || !tk_strcmp(name, "saverscreen_page")) return "";
-    if (!tk_strcmp(name, "search_dialog")) return tr("Search"); /* stock's toolbar has no label */
+    if (!tk_strcmp(name, "search_dialog")) return "搜索"; /* stock's toolbar has no label */
     if (!tk_strcmp(name, "updatemusic_dialog"))
-        return tr("Update Library"); /* the row that opens it */
+        return "更新曲库"; /* the row that opens it */
     widget_t *nav = widget_lookup(win, "view_navbar", 1);
     if (nav) {
         for (int i = 0, k = widget_count_children(nav); i < k && !*label; ++i) {
@@ -501,7 +501,7 @@ void bar_title_sync(widget_t *win) {
     if (!t) {
         *s = 0;
         if (st.title_lbl) widget_get_text_utf8(st.title_lbl, s, sizeof s);
-        t = !tk_strcmp(s, "Channel Balance") ? tr("Balance") /* English's only */
+        t = !tk_strcmp(s, "Channel Balance") ? "声道平衡" /* English's only */
             : !tk_strcmp(s, "(null)")        ? "" /* stock's "%s" of a NULL name: no title */
                                              : s;
     }

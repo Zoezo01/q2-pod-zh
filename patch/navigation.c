@@ -2935,7 +2935,7 @@ int theme_font(widget_t *w, int role, int was) {
     /* The bar's CJK fell to stock's face, whose hanzi read a third taller than the clock's digits
      * at the same px (BAR_CJK_PX): step down to their ink height, as the page names read the
      * clock's size on the bar. */
-    if (face == FONT_DEFAULT && role == ROLE_BAR && px > BAR_CJK_PX) px = BAR_CJK_PX;
+    if (face == FONT_DEFAULT && role == ROLE_BAR && px > 15) px = 15; /* BAR_CJK_PX：汉字降一号 */
     /* Keep weight separately from face/size: a cached answer or a reused row can change its
      * bold intent even when its fallback face and size stay the same. */
     font_weight_mark(w, wanted_bold && face == FONT_DEFAULT);

@@ -1229,16 +1229,16 @@ static int sh_wait(const void *unused) {
     else if ((job == JOB_INSTALL || job == JOB_REMOVE) && r)
         toast(tr(said[r]));
     else if (job == JOB_INSTALL && is(i, "themes"))
-        toast(tr("Rockbox Themes are ready in Rockbox's Theme Settings"));
+        toast("Rockbox 主题已就绪，可在 Rockbox 的主题设置中选择");
     else if (job == JOB_INSTALL) { /* addon_where's place, translated there; none: no row */
         const char *where = addon_where(apps[i].id);
         if (where)
-            snprintf(s, sizeof s, tr("%s is ready in %s"), apps[i].name, where);
+            snprintf(s, sizeof s, "%s 已就绪，可在%s中找到", apps[i].name, where);
         else
-            snprintf(s, sizeof s, tr("%s is ready"), apps[i].name);
+            snprintf(s, sizeof s, "%s 已就绪", apps[i].name);
         toast(s);
     } else if (job == JOB_REMOVE)
-        snprintf(s, sizeof s, tr("%s removed"), apps[i].name), toast(s);
+        snprintf(s, sizeof s, "%s 已移除", apps[i].name), toast(s);
     else if (job == JOB_ERASE) /* rows first: toast blocks */
         stream_erased(), toast("Spotify 登录信息与缓存已清除");
     /* the next needed app, one at a time and whatever the last one's result (but SH_NET,

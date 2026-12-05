@@ -70,7 +70,7 @@ static void value_row(widget_t *label, const char *title, const char *value, int
  * peq_ui.c's). */
 void list_toggle(widget_t *label, const char *title, int on) {
     if (theme()->set_text) {
-        value_row(label, title, on ? tr("On") : tr("Off"), TOGGLE_VALUE_W);
+        value_row(label, title, on ? "开" : "关", TOGGLE_VALUE_W);
         return;
     }
     widget_t *button = P(label, W_PARENT);
@@ -118,7 +118,7 @@ void list_value(widget_t *label, const char *title, const char *value) {
 #define SWITCH_ROW "_switch_row"
 static void switch_text(widget_t *win, widget_t *label) {
     widget_t *sw = widget_lookup(win, "img_switch", 1);
-    list_toggle(label, widget_lookup(win, "view_sleep", 1) ? tr("Sleep Timer") : tr("Lock Screen"),
+    list_toggle(label, widget_lookup(win, "view_sleep", 1) ? "睡眠定时" : "锁屏",
                 sw && !tk_strcmp(widget_get_prop_str(sw, "image", ""), "switch_on"));
 }
 static int switch_due(const void *info) {
@@ -169,7 +169,7 @@ void row_label(widget_t *label, const char *text) {
     }
     const char *value = after_colon(text);
     char head[128];
-    const char *title = tr("Accent");
+    const char *title = "强调色";
     if (value != text) { /* a ": " was found: the title is the text before it */
         unsigned n = (unsigned)(value - text) - 2;
         if (n >= sizeof head) n = sizeof head - 1;
@@ -211,8 +211,8 @@ int csv_toggle(char *list, unsigned size, const char *item) {
 
 /* Stock modes, only with the screen off: 1 locks wheel volume, 2 the buttons, 3 both.
  * KEY_LOCKOUT is the separate, temporary debounce after a button press. */
-const char *const lock_names[] = { N_("Off"), N_("Everything"), N_("Buttons only"),
-                                   N_("Volume only") };
+const char *const lock_names[] = { "关", "全部锁定", "仅按键",
+                                   "仅音量" };
 int lock_choice(void) {
     if (g_keylock_flag && (g_keylock_mode < 1 || g_keylock_mode > 3)) {
         g_keylock_mode = 3; /* an unknown mode locks Everything */
@@ -391,56 +391,56 @@ int ringnav_bt_connect_start(int pause) {
 const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3 };
 static void pod_text(int i) {
     static const char *const names[][4] = {
-        { N_("Charge Limit (%u%%)") },
-        { N_("Wake: Single Press"), N_("Wake: Double Press") },
-        { N_("Artist View: Grid"), N_("Artist View: Cover Flow"), N_("Artist View: List") },
-        { N_("Year Order: Newest First"), N_("Year Order: Oldest First") },
-        { N_("Artists: Artist"), N_("Artists: Album Artist") },
-        { N_("Resume on Connect") },
-        { N_("Clock: Standard"), N_("Clock: Large") },
-        { N_("Artist Album Order: Year"), N_("Artist Album Order: A–Z") },
-        { N_("Volume Guard") },
-        { N_("Hold Return: Recent"), N_("Hold Return: Home") },
-        { N_("Standby Limit: Off"), N_("Standby Limit: %u h"), N_("Standby Limit: %u h"),
-          N_("Standby Limit: %u h") },
-        { N_("Control Device Volume") },
+        { "充电上限 (%u%%)" },
+        { "唤醒：单击", "唤醒：双击" },
+        { "表演者专辑：网格", "表演者专辑：Cover Flow", "表演者专辑：列表" },
+        { "年份顺序：从新到旧", "年份顺序：从旧到新" },
+        { "表演者分类：曲目表演者", "表演者分类：专辑表演者" },
+        { "连接后续播" },
+        { "时钟：标准", "时钟：大字" },
+        { "表演者专辑排序：年份", "表演者专辑排序：名称" },
+        { "音量防误触" },
+        { "长按返回：最近页面", "长按返回：主菜单" },
+        { "待机时限：关闭", "待机时限：%u 小时", "待机时限：%u 小时",
+          "待机时限：%u 小时" },
+        { "联动设备音量" },
         { 0 }, /* Sort's from coverflow.c */
-        { N_("Refresh Cover Flow") },
+        { "刷新 Cover Flow" },
         { 0 }, /* EQ per Output: a switch */
-        { N_("Key Tone") },
-        { N_("In-Vehicle Mode") },
+        { "按键音" },
+        { "车载模式" },
         { N_("Smart Wi-Fi") },
-        { N_("Enlarged Album Art") },
-        { N_("Folder Album Cover") },
-        { N_("Fast Navigation") },
-        { N_("Playlist View: List"), N_("Playlist View: Cover Flow") },
-        { N_("Scan Song Durations") },
-        { N_("Position Bar") },
-        { N_("Hide Streaming") },
-        { N_("Hide Folder") },
-        { N_("Update Notifications: Off"), N_("Update Notifications: On") },
-        { N_("Album View: List"), N_("Album View: Grid") },
-        { N_("Hide Apps") },
-        { N_("Hide Games") },
-        { N_("Hide App Store") },
-        { N_("Hide Hi-Res") },
-        { N_("Receive Audio") },
-        { N_("Log Failed Artwork") },
-        { N_("Hide Duplicate Albums") },
-        { N_("Hide Duplicate Songs") },
-        { N_("Layout: Default"), N_("Layout: At a Glance") },
-        { N_("Background: Cover Colour"), N_("Background: Plain"),
-          N_("Background: Blurred Cover") },
-        { N_("Slider: Flat"), N_("Slider: Classic"), N_("Slider: Off") },
-        { N_("Return Unlocks") },
-        { N_("Wheel Unlocks") },
-        { N_("Show Sample Rate") },
-        { N_("Crossfeed: Off"), N_("Crossfeed: Low"), N_("Crossfeed: Medium"),
-          N_("Crossfeed: High") },
-        { N_("Split Artists") },
-        { N_("Split Genres") },
-        { N_("Album Skip") },
-        { N_("Disc Headings") },
+        { "放大专辑封面" },
+        { "文件夹专辑封面" },
+        { "快速导航" },
+        { "播放列表视图：列表", "播放列表视图：Cover Flow" },
+        { "检测歌曲时长" },
+        { "位置条" },
+        { "主页隐藏流媒体" },
+        { "主页隐藏文件夹" },
+        { "更新通知：关闭", "更新通知：打开" },
+        { "专辑视图：列表", "专辑视图：网格" },
+        { "隐藏应用" },
+        { "隐藏游戏" },
+        { "隐藏应用商店" },
+        { "隐藏 Hi-Res" },
+        { "接收音频" },
+        { "记录失败封面" },
+        { "隐藏重复专辑" },
+        { "隐藏重复歌曲" },
+        { "锁屏布局：默认", "锁屏布局：一览" },
+        { "锁屏背景：封面主色", "锁屏背景：纯色",
+          "锁屏背景：模糊封面" },
+        { "滑块：平直", "滑块：经典", "滑块：关闭" },
+        { "返回键解锁" },
+        { "转轮解锁" },
+        { "显示采样率" },
+        { "交叉馈送：关", "交叉馈送：低", "交叉馈送：中",
+          "交叉馈送：高" },
+        { "拆分表演者" },
+        { "拆分流派" },
+        { "专辑跳转" },
+        { "分碟标题" },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
@@ -484,7 +484,7 @@ static int pod_click(void *ctx, event_t *event) {
         coverflow_sort_step();
     else if (i == POD_CF_REFRESH) {
         coverflow_refresh_art();
-        toast(tr("Cover Flow rebuilds artwork next time"));
+        toast("Cover Flow 下次会重建封面");
     } else if (i == POD_ARTISTS) {
         int v = I(artist_type, 0) != 1;
         I(artist_type, 0) = v;
@@ -525,7 +525,7 @@ static int pod_click(void *ctx, event_t *event) {
         if (i == POD_BT_LINK && mclGetOutputWay() == 1)
             headset_volume_reset(), device_set_volume(g_volume, 0);
         /* Receive Audio: the direction at the next link, bluealsa's sink at Bluetooth's next on */
-        if (i == POD_BT_RECEIVE) toast(tr("Turn Bluetooth off and on to apply"));
+        if (i == POD_BT_RECEIVE) toast("关闭再打开蓝牙以生效");
     }
     pod_text(i);
     return 0;
@@ -556,7 +556,7 @@ int ringnav_powermanager(widget_t *win, void *ctx) {
     pod_rows(win, "scroll_view_powermanager", POD_CARMODE, 1, icons + 2);
     if (view) /* battery.c's page */
         widget_set_text_utf8(list_row_into(view, "system_powermanager", battery_history, 0),
-                             tr("Battery History"));
+                             "电池历史");
     boot_row(view);
     return result;
 }
@@ -674,8 +674,8 @@ int root_dir(char *path) {
 }
 static void root_text(const char *name) {
     char t[320];
-    if (name[0]) tk_snprintf(t, sizeof t, tr("Folder Root: %s"), name);
-    widget_set_text_utf8(sg.root_label, name[0] ? t : tr("Folder Root: Card"));
+    if (name[0]) tk_snprintf(t, sizeof t, "文件夹起点：%s", name);
+    widget_set_text_utf8(sg.root_label, name[0] ? t : "文件夹起点：存储卡");
 }
 /* Centre or tap: the next root, saved; Folder opens there from its next visit. */
 static int root_click(void *ctx, event_t *event) {
@@ -717,7 +717,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     if (sub) {
         widget_t *nav = widget_lookup(win, "view_navbar", 1),
                  *title = nav ? widget_get_child(nav, 0) : (void *)0;
-        if (title) widget_set_text_utf8(title, tr("Library & Folders"));
+        if (title) widget_set_text_utf8(title, "资料库与文件夹");
         pod_rows(win, "scroll_view_playset", POD_YEAR_OLD, 2, icons);
         pod_rows(win, "scroll_view_playset", POD_SPLIT_ARTISTS, 2, split_icons); /* under Artists */
         pod_rows(win, "scroll_view_playset", POD_ARTIST_AZ, 1, icons);
@@ -738,7 +738,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     mono_row(list_row(view, "playset_balance", mono_click, 0));
     swap_row(list_row(view, "playset_balance", swap_click, 0));
     widget_set_text_utf8(list_row_into(view, "playset_folderjump", library_open, 0),
-                         tr("Library & Folders"));
+                         "资料库与文件夹");
     widget_set_tr_text(
         list_row_into(view, "playset_maxvol", to_page, (void *)"playset/maxvol_page"),
         "playset_maxvol");
@@ -754,41 +754,41 @@ int ringnav_audioset(widget_t *win, void *ctx) {
 }
 
 void setting_text(int i) {
-    static const char *const home[] = { N_("Home: Split"), N_("Home: Full"), N_("Home: Carousel") },
-                             *const battery[] = { N_("Battery: Icon"), N_("Battery: Percent"),
-                                                  N_("Battery: Icon + Percent"),
-                                                  N_("Battery: Percent Inside") },
-                             *const light[] = { N_("Light Mode: Off"), N_("Light Mode: On"),
-                                                N_("Light Mode: Auto") };
+    static const char *const home[] = { "主菜单：分栏", "主菜单：全屏", "主菜单：轮播" },
+                             *const battery[] = { "电池显示：图标", "电池显示：百分比",
+                                                  "电池显示：图标与百分比",
+                                                  "电池显示：图标内百分比" },
+                             *const light[] = { "浅色模式：关", "浅色模式：开",
+                                                "浅色模式：自动" };
     int a = accent();
     const scheme_t *S = scheme();
     /* the card theme's rows (card_theme_sets) name it, not a stored value */
     const char *const names[] = {
-        card_theme_sets(SETTING_ACCENT) ? N_("Accent: Card Theme")
+        card_theme_sets(SETTING_ACCENT) ? "强调色：卡主题"
         : S->label                      ? (const char *)0
                                         : accent_names[a],
         home[st.home],
-        card_theme_sets(SETTING_BATTERY) ? N_("Battery: Card Theme") : battery[st.battery],
+        card_theme_sets(SETTING_BATTERY) ? "电池：卡主题" : battery[st.battery],
         (const char *)0,
         (const char *)0,
         (const char *)0,
-        card_theme_sets(SETTING_LIGHT) ? N_("Light Mode: Card Theme") : light[st.light],
+        card_theme_sets(SETTING_LIGHT) ? "浅色模式：卡主题" : light[st.light],
         (const char *)0,
         (const char *)0
     };
     char text[192];
     if (i == 0 && S->label) {
-        tk_snprintf(text, sizeof text, tr("Accent: %s"), tr(S->label));
+        tk_snprintf(text, sizeof text, "强调色：%s", tr(S->label));
         row_label(st.setting_label[0], text);
         return;
     }
     if (i == 3 || i == 4 || i >= SETTING_OWN) {
         if (i == 3)
-            tk_snprintf(text, sizeof text, tr("Theme: %s"), theme()->name);
+            tk_snprintf(text, sizeof text, "主题：%s", theme()->name);
         else if (i == 4 && shortcut() == SHORTCUT_NONE)
-            tk_snprintf(text, sizeof text, "%s", tr("Shortcut: None"));
+            tk_snprintf(text, sizeof text, "%s", "快捷入口：无");
         else if (i == 4)
-            tk_snprintf(text, sizeof text, tr("Shortcut: %s"), tr(ipod_home_shortcut()));
+            tk_snprintf(text, sizeof text, "快捷入口：%s", tr(ipod_home_shortcut()));
         else {
             const theme_key_t *K = &theme_keys[i - SETTING_OWN];
             const char *value = tr(K->names[st.own[i - SETTING_OWN]]);
@@ -801,10 +801,10 @@ void setting_text(int i) {
         row_label(st.setting_label[i], text);
         return;
     }
-    static const char *const toggles[] = { N_("Rounded Corners"),       0,
-                                           N_("Smart Awake"),           N_("Centred Now Playing"),
-                                           N_("Click With Headphones"), N_("Single Press Scrub"),
-                                           N_("Time in Title") };
+    static const char *const toggles[] = { "圆角",       0,
+                                           "智能常亮",           "居中正在播放",
+                                           "戴耳机时按键音", "单按拖动",
+                                           "标题栏显示时间" };
     if (i == 5 || i >= 7) {
         list_toggle(st.setting_label[i], tr(toggles[i - 5]), *setting_values[i]);
         return;
@@ -852,7 +852,7 @@ void restart_confirm(int setting, int value);
 static int setting_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     if (card_theme_sets(i)) { /* nothing to cycle or save while the card theme sets it */
-        toast(tr("Set by the card theme"));
+        toast("由卡主题设定");
         return 0;
     }
     const theme_t *T = theme();
@@ -930,7 +930,7 @@ void theme_select(int t) {
 }
 int theme_restart(int t) { return geom_with(&themes[t], -1, 0, 1) != st.geom; }
 /* The Restart to apply? confirm: 1 when the user says yes. */
-int restart_asked(void) { return confirm_over(tr("Restart to apply?"), tr("Restart"), 0) == 10; }
+int restart_asked(void) { return confirm_over("重启以应用？", "重启", 0) == 10; }
 /* A choice that needs another geometry set: confirmed, the config takes value (a theme its presets
  * too, its own options' among them) and the Q2 restarts into it, ringnav_reboot saving the queue
  * first; the running state stays the booted set's theme until then, as theme_boot requires.
@@ -987,8 +987,8 @@ static void setting_row(widget_t *view, int i) {
  * own rows' state is never touched on a sub-page. */
 int ringnav_display(widget_t *win, void *ctx) {
     static const char *const
-        titles[] = { 0,           N_("Appearance"), N_("Cover Flow"), N_("Controls"),
-                     N_("Theme"), N_("Hide"),       N_("Shortcut") },
+        titles[] = { 0,           "外观", N_("Cover Flow"), "控制",
+                     "主题", "隐藏",       "快捷入口" },
         *const sub_icons[] = { 0, "system_display", "playset_covermode", "playset_folderjump" };
     static const char *const cf_icons[] = { "playset_covermode", "playset_covermode",
                                             "system_update", "playset_covermode" };
@@ -1055,7 +1055,7 @@ int ringnav_display(widget_t *win, void *ctx) {
         }
         if (!rate) pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
         widget_set_text_utf8(
-            list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), tr("Hide"));
+            list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), "隐藏");
         return result;
     }
     if (sub == DISPLAY_HIDE) { /* Appearance's Hide page: Home's and the Library's hides */
@@ -1091,8 +1091,8 @@ static int boot_place(void) {
 static void boot_text(widget_t *label) {
     const char *name = addon_takeover_name(boot_place());
     char text[64];
-    if (name) tk_snprintf(text, sizeof text, tr("Boot to: %s"), name);
-    widget_set_text_utf8(label, name ? text : tr("Boot to: Q2 Pod"));
+    if (name) tk_snprintf(text, sizeof text, "默认启动：%s", name);
+    widget_set_text_utf8(label, name ? text : "默认启动：Q2 Pod");
 }
 /* The next app by name, Q2 Pod after the last, the card read again; none there, nothing saved */
 static int boot_click(void *label, event_t *event) {
@@ -1101,7 +1101,7 @@ static int boot_click(void *label, event_t *event) {
     const char *id = addon_takeover_id(k), *value = id ? id : "q2pod";
     if (!blob_io(BOOT_TARGET, BOOT_TARGET ".tmp", (void *)value, strlen(value), 1)) {
         unlink(BOOT_TARGET ".tmp");
-        toast(tr("Could not save boot choice"));
+        toast("无法保存启动选项");
         return 0;
     }
     tk_snprintf(boot_id, sizeof boot_id, "%s", id ? id : "");
@@ -1142,7 +1142,7 @@ int ringnav_systemset(widget_t *win, void *ctx) {
                                                 { "system_about", "systemset/about_page" } };
         widget_set_text_utf8(
             list_row_into(view, "playset_folderjump", display_open, (void *)DISPLAY_CONTROLS),
-            tr("Controls"));
+            "控制");
         for (unsigned i = 0; i < 4; ++i)
             widget_set_tr_text(list_row_into(view, moved[i][0], to_page, (void *)moved[i][1]),
                                moved[i][0]);
@@ -1178,14 +1178,14 @@ static void sc_text(int i) {
     static const char *const sizes[] = { "512 MB", "1 GB", "2 GB", "4 GB", "8 GB" };
     char s[96];
     if (i < 2)
-        tk_snprintf(s, sizeof s, i ? tr("Spotify Cache: %s") : tr("Tidal Cache: %s"),
+        tk_snprintf(s, sizeof s, i ? "Spotify 缓存：%s" : "Tidal 缓存：%s",
                     sizes[stream_cache(i)]);
     /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): i < 3: the cache rows and Erase's */
     widget_set_text_utf8(widget_get_child(st.sc_row[i], 0),
                          i < 2            ? s
-                         : shelf_erase(0) ? tr("Erasing…")
-                         : st.sc_armed    ? tr("Press again to erase login and cache")
-                                          : tr("Erase Spotify Data"));
+                         : shelf_erase(0) ? "正在清除…"
+                         : st.sc_armed    ? "再按一次以清除登录信息与缓存"
+                                          : "清除 Spotify 数据");
 }
 
 /* netupdate.c's erase ended: .cache-size went with it, so Spotify's row reads 2 GB again. */
@@ -1200,8 +1200,8 @@ void stream_erased(void) {
  * app stays hidden whatever its place. Missing, every row shows. Configuration is never hidden. */
 static const char *const svc_fixed[][2] = { { "TIDAL", "TIDAL" },
                                             { "SPOTIFY", "Spotify" },
-                                            { "DOWNLOADS", N_("Tidal Downloads") },
-                                            { "RADIO", N_("Internet Radio") },
+                                            { "DOWNLOADS", "Tidal 下载" },
+                                            { "RADIO", "网络电台" },
                                             { "AIRPLAY", "AirPlay" } };
 /* Service i's key (label 0) or row label (1), as Streaming last listed them. */
 static const char *svc(int i, int label) {
@@ -1228,7 +1228,7 @@ static int svc_toggle(int i) {
     /* ROOT_MAX, not sizeof hide: stock's config line (a 257-byte sprintf, a 255-byte fgets) */
     int hidden = csv_toggle(hide, ROOT_MAX, key);
     if (hidden < 0) {
-        toast(tr("Could not save setting"));
+        toast("无法保存设置");
         return 0;
     }
     toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "STREAMHIDE", hide);
@@ -1266,17 +1266,17 @@ static int sc_click(void *ctx, event_t *event) {
         addon_stop();
         tidal_all_stop();
         if (type != 1 && (type & 0xf000) != 0xf000 && mclGetPlayStatus() != 1) player_stop();
-        toast(tr("Streaming stopped"));
+        toast("已停止流媒体服务");
         return 0;
     }
     if (i == 1 && shelf_erase(0))
-        return toast(tr("Wait for the one in progress")), 0; /* it rm -rfs */
+        return toast("请等待当前任务完成"), 0; /* it rm -rfs */
     char path[48], tmp[52], s[8];
     int n = tk_snprintf(s, sizeof s, "%uM", 512u << (stream_cache(i) + 1) % 5);
     tk_snprintf(path, sizeof path, "%s/.cache-size", sc_dirs[i]);
     tk_snprintf(tmp, sizeof tmp, "%s.tmp", path);
     mkdir(sc_dirs[i], 0755);
-    if (!blob_io(path, tmp, s, (unsigned)n, 1)) toast(tr("Could not save setting"));
+    if (!blob_io(path, tmp, s, (unsigned)n, 1)) toast("无法保存设置");
     sc_text(i);
     return 0;
 }
@@ -1285,10 +1285,10 @@ int stream_config(void *ctx, event_t *event) {
     if (st.sc_page || !(st.sc_page = page_open("streamconf_page", page_closed, page_keyup)))
         return 0;
     int n = SVC_FIXED + st.svc_n;
-    widget_t *view = page_list(st.sc_page, st.sc_page, 0, tr("Configuration"), 5 + n, 48);
+    widget_t *view = page_list(st.sc_page, st.sc_page, 0, "流媒体设置", 5 + n, 48);
     for (int i = 0; i < 3; ++i)
         st.sc_row[i] = page_row_detail(view, i, "", 0, sc_click), sc_text(i);
-    page_row_detail(view, 3, tr("Stop Streaming Services"), 0, sc_click);
+    page_row_detail(view, 3, "停止流媒体服务", 0, sc_click);
     /* a gap before the toggles, clear as the rows (the theme's default list_item fills) */
     int rh = page_h(48);
     widget_use_style(list_item_create(view, 0, 4 * rh, 375, rh), "s_listitem_black");
@@ -1338,7 +1338,7 @@ int ringnav_about(widget_t *win, void *ctx) {
         widget_set_text_utf8(widget_get_child(widget_get_child(widget_get_child(view, 1), 0), 1),
                              STOCK_VERSION);
         widget_t *button = list_button(view);
-        about_label(button, 10, 166, "s_scrlabel_white24l", tr("CFW. Version"));
+        about_label(button, 10, 166, "s_scrlabel_white24l", "自制固件版本");
         about_label(button, 176, 149, "s_scrlabel_white20r", Q2POD_VERSION);
         widget_restack(P(button, W_PARENT), 2);
     }

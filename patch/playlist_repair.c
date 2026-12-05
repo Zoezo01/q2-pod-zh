@@ -373,22 +373,22 @@ static void *rp_worker(void *unused) {
 /* The page's Missing count and repairs, or the failure, in one toast. */
 static void rp_say(void) {
     if (rp.failed) {
-        toast(tr("Could not save playlist"));
+        toast("无法保存播放列表");
         return;
     }
     if (!rp.missing) {
-        toast(tr("No missing songs"));
+        toast("没有缺失的歌曲");
         return;
     }
     int still = rp.missing - rp.repaired;
     char mended[96] = "", left[96] = "", line[200];
     if (rp.repaired)
         tk_snprintf(mended, sizeof mended,
-                    rp.repaired == 1 ? tr("%u song repaired") : tr("%u songs repaired"),
+                    rp.repaired == 1 ? "已修复 %u 首" : "已修复 %u 首",
                     rp.repaired);
     if (still)
         tk_snprintf(left, sizeof left,
-                    still == 1 ? tr("%u song still missing") : tr("%u songs still missing"), still);
+                    still == 1 ? "%u 首仍缺失" : "%u 首仍缺失", still);
     utf8_mend(mended), utf8_mend(left); /* a longer translation, cut */
     tk_snprintf(line, sizeof line, *mended && *left ? "%s, %s" : "%s%s", mended, left);
     toast(line);
@@ -426,11 +426,11 @@ static int rp_gone(void *owner, event_t *event) {
 void repair_playlist(widget_t *page, int cd_num) {
     if (rp.running || cd_num < 0 || cd_num > 100) return;
     if (access("/tmp/mmc_add", 0)) {
-        toast(tr("Storage unavailable"));
+        toast("存储不可用");
         return;
     }
     if (library_scanning()) {
-        toast(tr("Updating Library"));
+        toast("正在更新本地音乐");
         return;
     }
     rp.cd = cd_num, rp.cancel = rp.done = rp.failed = rp.repaired = rp.missing = 0;
@@ -441,7 +441,7 @@ void repair_playlist(widget_t *page, int cd_num) {
     if (!rp.timer || pthread_create(&rp.thread, 0, rp_worker, 0)) {
         stop_timer(&rp.timer);
         rp.owner = rp.page = 0;
-        toast(tr("Could not save playlist"));
+        toast("无法保存播放列表");
         return;
     }
     rp.running = 1;
