@@ -1055,8 +1055,12 @@ static int fill_take_row(void *unused, int n, char **v, char **c) {
     return fill_take(fill_take_ctx, v[0], v[1], v[n - 1]);
 }
 int ringnav_fill_albums(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
+    /* One row per album: ERA_ALBUMS alone carries no ALBUM_GROUP, so SQLite answers the whole
+     * table as one aggregate row (album 1, every song's min path). The fill needs the groups
+     * the Era pages group by — album, album artist, or the folder when that is empty. */
+    static const char *const per_album = ERA_ALBUMS ALBUM_GROUP;
     fill_take = row, fill_take_ctx = ctx;
-    int ok = era_sql(ERA_ALBUMS, fill_take_row, 0);
+    int ok = era_sql(per_album, fill_take_row, 0);
     fill_take = 0, fill_take_ctx = 0;
     return ok;
 }
