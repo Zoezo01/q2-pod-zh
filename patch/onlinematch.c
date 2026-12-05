@@ -820,7 +820,15 @@ static struct {
     unsigned unanswered;  /* items in a row LRCLIB never answered for */
     int stop;             /* LF_OFFLINE, LF_CARD: why the fill ended, for the toast */
     unsigned lyric_saved, cover_written, skipped;
+    int diag;         /* bit 0: the albums query failed, bit 1: the songs query failed */
 } lf;
+
+/* What the last start read: albums, songs, and the queries' failures (bit 0 albums, bit 1 songs). */
+void library_fill_counts(int *albums, int *songs, int *diag) {
+    if (albums) *albums = (int)lf.n;
+    if (songs) *songs = (int)lf.sn;
+    if (diag) *diag = lf.diag;
+}
 
 static lyr_job lf_job;
 
@@ -1198,8 +1206,8 @@ int library_fill_start(void) {
         return 0;
     }
     lf.n = lf.sn = lf.at = 0, lf.cancel = 0, lf.lyric_saved = lf.cover_written = 0;
-    ringnav_fill_albums(lf_take, 0);
-    ringnav_fill_songs(lf_song_take, 0);
+    int a_ok = ringnav_fill_albums(lf_take, 0), s_ok = ringnav_fill_songs(lf_song_take, 0);
+    lf.diag = (a_ok ? 0 : 1) | (s_ok ? 0 : 2);
     if (!lf.n && !lf.sn) {
         lf_clear();
         return 0;

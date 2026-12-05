@@ -494,8 +494,14 @@ static int pod_click(void *ctx, event_t *event) {
     if (i == POD_LIBRARY_FILL) { /* an action: start it, or stop the one running */
         if (library_fill_running())
             library_fill_cancel(), toast("已停止补全");
-        else if (library_fill_start())
-            toast("开始补全，再按一次可停止");
+        else if (library_fill_start()) {
+            int a = 0, s = 0, d = 0;
+            char m[96];
+            library_fill_counts(&a, &s, &d);
+            tk_snprintf(m, sizeof m, "开始补全：专辑 %d 张，单曲 %d 首%s%s", a, s,
+                        d & 1 ? "（专辑查询失败）" : "", d & 2 ? "（单曲查询失败）" : "");
+            toast(m);
+        }
         else
             toast("卡上没有可补全的歌曲");
         pod_text(i);
