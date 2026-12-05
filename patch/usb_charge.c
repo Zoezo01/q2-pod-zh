@@ -73,9 +73,14 @@ int ringnav_usb_config(void) {
 int ringnav_usb_detect(void) {
     int result = stock_usb_detect_trampoline();
     pthread_mutex_lock(usb_charge.mutex);
+    int was = usb_charge.cable;
     usb_charge.cable = result;
     charge_apply(0);
     pthread_mutex_unlock(usb_charge.mutex);
+    /* Leaving USB storage: the card comes back, and stock takes that remount for a newly inserted
+     * card — it asks to scan again on every page it returns to, so Return never ends it. Clear the
+     * mark once here, as the cable goes. */
+    if (was == 1 && result == 0) unlink("/tmp/mmc_add");
     return result;
 }
 

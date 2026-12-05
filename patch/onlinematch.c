@@ -1040,6 +1040,7 @@ static void *lf_cover_worker(void *album) {
 
 /* The album at's tracks into lf.tracks (the UI thread's: stock's records are not the worker's to
  * touch); 1 with lf.tn set, 0 if the album has none left. */
+static int cf_busy(void); /* defined below; lf_collect asks it before taking the shared list */
 static int lf_collect(unsigned at) {
     int n = 0;
     if (cf_busy()) return 0; /* a page took the shared list between lf_step and here */
