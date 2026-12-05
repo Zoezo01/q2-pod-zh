@@ -16,7 +16,7 @@ XF_STOPS = 16  # peq.h: the fade's ms in the low bits, the count of stops above,
 LOCAL, LIBRARY, DLNA, ONLINE = 1, 0xf001, 2, 0xf1
 PAGE, BELOW, WM = 0x7000, 0x6000, 0x9000
 CAPTION = PAGE + 0x300  # slider_open's caption, under a theme with its own slider pages, and what it says first
-FINISHED = host.tools_build.need(re.search(r'slider_caption\(c, tr\("([^"]+)"\)\);', (host.ROOT/'patch/setting_edit.c').read_text()),
+FINISHED = host.tools_build.need(re.search(r'slider_caption\(c, (?:tr\()?"([^"]+)"', (host.ROOT/'patch/setting_edit.c').read_text()),
                                  'No slider_open caption')[1]
 CLICK, CHANGING, CHANGED, DESTROY = O['EVT_CLICK'], O['EVT_VALUE_CHANGING'], O['EVT_VALUE_CHANGED'], O['EVT_DESTROY']
 CENTER, NEXT, PREV = O['KEY_CENTER'], O['KEY_NEXT'], O['KEY_PREV']

@@ -1,0 +1,2393 @@
+{
+  "input_kind": "tar",
+  "input_sha256": "7f57884420e324ac3263571d96a35f04bbef79f35dac34162655c5822bdaa684",
+  "input_zip_sha256": "4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e",
+  "stock_demo_sha256": "e65d638d6e70332b4c3193af8ac2044941ec0157d20e41e40233aac5b0c2c59f",
+  "source_sha256": "6cc7905e1aa0a151f5f18a01d805284f19f1d4ff18ab8c99a7105838e40c6296",
+  "q2mpris_sha256": "8eb44ed856b30f6968ef40cdebad6080876e39d7ccabb3944b5b575a482dbe58",
+  "demo_sha256": "2d5b4e637ad819bbe8bc8083fd4ae87027c61b44e6b7313200061cbeca128345",
+  "patch_sha256": "feae0b63a292769e24c2326566dbcb0af4aefdd48f340407951c989c9fbbb0e9",
+  "update_sha256": "be16e96217a5d7369a0af1efb041de4656e07728042e86158599d2ab693ab8f5",
+  "rootfs_sha256": "06c5ede484fbff53b4c3762528f65a5f500849546c2bb0ca847149b16ace8104",
+  "kernel_sha256": "1436561f1960ceda229c8e716e631d7b57eca29793b9efa4f06c584f991f1316",
+  "patch_bytes": 906952,
+  "ring_step_pixels": 48,
+  "audio_extension_calls": [
+    {
+      "address": "0x5d4cac",
+      "original": "0x0320f809",
+      "replacement": "0xc2e43f3"
+    },
+    {
+      "address": "0x5d69fc",
+      "original": "0x0320f809",
+      "replacement": "0xc2e43f3"
+    }
+  ],
+  "version": "V199A",
+  "dev": false,
+  "lastfm_app": false,
+  "update_repo": "Zoezo01/q2-pod-zh",
+  "peq": {
+    "stock_sha256": "f02ccc4579f0447ee5472dbfa13aab1929704ab154b4e6192e26a7082c780a3e",
+    "sha256": "3c22619f697a655c6c0bad1b4bdf8dc1aa8ac658ebc5c0b9d50c7b87dc271040",
+    "payload_sha256": "139bdfaa7b1d81367700bb4cc3200eeb7768c937ac2e2480b9f0c0df46b98262",
+    "flac_fast_paths": true
+  },
+  "bluealsa_sha256": "005343c9425839f99da977bf35fa4e4a92d229e412a90634e5f514678c5c5d79",
+  "q2video_sha256": "33000fc54b0479c7a76ae1bfde40eeab57974fe7a86c847b0c2391b49cea0c30",
+  "q2boot_sha256": "a46a8ff07b7e8bd50f601544d45b9a61e5e2fa21fce0472161644ab8634f4427",
+  "compact_code": [
+    {
+      "address": "0x4a7ed4",
+      "original": "0x8f99af04",
+      "patched": "0x8f99a914",
+      "purpose": "lookup unwind uses navigator_close"
+    },
+    {
+      "address": "0x4a7ed8",
+      "original": "0x320f809",
+      "patched": "0x320f809",
+      "purpose": "lookup close call"
+    },
+    {
+      "address": "0x4a7edc",
+      "original": "0x0",
+      "patched": "0x8fa40468",
+      "purpose": "lookup close receives the top window name"
+    },
+    {
+      "address": "0x4af83c",
+      "original": "0x8f99af04",
+      "patched": "0x8f99a914",
+      "purpose": "lookup unwind uses navigator_close"
+    },
+    {
+      "address": "0x4af840",
+      "original": "0x320f809",
+      "patched": "0x320f809",
+      "purpose": "lookup close call"
+    },
+    {
+      "address": "0x4af844",
+      "original": "0x0",
+      "patched": "0x8fa40468",
+      "purpose": "lookup close receives the top window name"
+    },
+    {
+      "address": "0x537fbc",
+      "original": "0x8f99af04",
+      "patched": "0x8f99a914",
+      "purpose": "lookup unwind uses navigator_close"
+    },
+    {
+      "address": "0x537fc0",
+      "original": "0x320f809",
+      "patched": "0x320f809",
+      "purpose": "lookup close call"
+    },
+    {
+      "address": "0x537fc4",
+      "original": "0x0",
+      "patched": "0x8fa40420",
+      "purpose": "lookup close receives the top window name"
+    },
+    {
+      "address": "0x4a8d2c",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4b0b60",
+      "original": "0x2410004e",
+      "patched": "0x24100048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4afa78",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4b55cc",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4b5618",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4b3a80",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4a45c8",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4a45cc",
+      "original": "0x2406004e",
+      "patched": "0x24060048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4a5e74",
+      "original": "0x2410004e",
+      "patched": "0x24100048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4a69c4",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x532000",
+      "original": "0x2405004e",
+      "patched": "0x24050048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x532308",
+      "original": "0x2403004e",
+      "patched": "0x24030048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x533288",
+      "original": "0x2410004e",
+      "patched": "0x24100048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x533c54",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "row creation, reset or artwork offset divisor"
+    },
+    {
+      "address": "0x4b2a48",
+      "original": "0x24100078",
+      "patched": "0x24100048",
+      "purpose": "local class artwork offset divisor (stock disagrees with its 78px rows)"
+    },
+    {
+      "address": "0x4a7f54",
+      "original": "0x24020046",
+      "patched": "0x24020044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4afa94",
+      "original": "0x24130046",
+      "patched": "0x24130044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4afc9c",
+      "original": "0x24020046",
+      "patched": "0x24020044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4b4f04",
+      "original": "0x24130046",
+      "patched": "0x24130044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4b50dc",
+      "original": "0x24170046",
+      "patched": "0x24170044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4b5638",
+      "original": "0x24120046",
+      "patched": "0x24120044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4b3ab8",
+      "original": "0x24110046",
+      "patched": "0x24110044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4a69e0",
+      "original": "0x24150046",
+      "patched": "0x24150044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x532d18",
+      "original": "0x24060046",
+      "patched": "0x24060044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x533c8c",
+      "original": "0x24110046",
+      "patched": "0x24110044",
+      "purpose": "row background, hit target and full-height children"
+    },
+    {
+      "address": "0x4a8098",
+      "original": "0x24020078",
+      "patched": "0x24020044",
+      "purpose": "text/icon container inside row; stock child layout stretches to parent"
+    },
+    {
+      "address": "0x4a81f4",
+      "original": "0x24020078",
+      "patched": "0x24020044",
+      "purpose": "text/icon container inside row; stock child layout stretches to parent"
+    },
+    {
+      "address": "0x4aff40",
+      "original": "0x24020078",
+      "patched": "0x24020044",
+      "purpose": "text/icon container inside row; stock child layout stretches to parent"
+    },
+    {
+      "address": "0x4a6b8c",
+      "original": "0x24020078",
+      "patched": "0x24020044",
+      "purpose": "text/icon container inside row; stock child layout stretches to parent"
+    },
+    {
+      "address": "0x4a6aac",
+      "original": "0x24070032",
+      "patched": "0x24070034",
+      "purpose": "stock 52px artwork drawn 1:1 in the inset row widget"
+    },
+    {
+      "address": "0x4ac6fc",
+      "original": "0x24070032",
+      "patched": "0x24070034",
+      "purpose": "text pages' stock 50px artwork (Songs, an artist's songs, Artists): 52 drawn 1:1, 0 hides it"
+    },
+    {
+      "address": "0x4afca4",
+      "original": "0x24070032",
+      "patched": "0x24070034",
+      "purpose": "text pages' stock 50px artwork (Songs, an artist's songs, Artists): 52 drawn 1:1, 0 hides it"
+    },
+    {
+      "address": "0x4b3b64",
+      "original": "0x24070032",
+      "patched": "0x24070034",
+      "purpose": "text pages' stock 50px artwork (Songs, an artist's songs, Artists): 52 drawn 1:1, 0 hides it"
+    },
+    {
+      "address": "0x4a6b20",
+      "original": "0x24060009",
+      "patched": "0x24060008",
+      "purpose": "artwork and playing overlay at the 8px top/left inset"
+    },
+    {
+      "address": "0x533d64",
+      "original": "0x24060009",
+      "patched": "0x24060008",
+      "purpose": "artwork and playing overlay at the 8px top/left inset"
+    },
+    {
+      "address": "0x533dd4",
+      "original": "0x24060009",
+      "patched": "0x24060008",
+      "purpose": "artwork and playing overlay at the 8px top/left inset"
+    },
+    {
+      "address": "0x535540",
+      "original": "0x24140046",
+      "patched": "0x24140044",
+      "purpose": "the Library's row height (its constructor; settings.c list_row_core reads it live)"
+    },
+    {
+      "address": "0x535678",
+      "original": "0x2405000a",
+      "patched": "0x24050008",
+      "purpose": "the Library's row icon x (its constructor; settings.c list_row_core reads it live)"
+    },
+    {
+      "address": "0x4ac774",
+      "original": "0x24060009",
+      "patched": "0x24060008",
+      "purpose": "text pages' playing overlay at the 8px top inset"
+    },
+    {
+      "address": "0x4afd14",
+      "original": "0x24060009",
+      "patched": "0x24060008",
+      "purpose": "text pages' playing overlay at the 8px top inset"
+    },
+    {
+      "address": "0x533d6c",
+      "original": "0x24050004",
+      "patched": "0x24050000",
+      "purpose": "folder artwork on the row layout's 8px left margin"
+    },
+    {
+      "address": "0x4a8228",
+      "original": "0x2406000e",
+      "patched": "0x2406000d",
+      "purpose": "24px title position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4a6bd8",
+      "original": "0x2406000e",
+      "patched": "0x2406000d",
+      "purpose": "24px title position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4affcc",
+      "original": "0x2406000b",
+      "patched": "0x2406000a",
+      "purpose": "title position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4b526c",
+      "original": "0x2406000b",
+      "patched": "0x2406000a",
+      "purpose": "title position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4a82c4",
+      "original": "0x24060028",
+      "patched": "0x24060027",
+      "purpose": "16px metadata position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4b002c",
+      "original": "0x24060028",
+      "patched": "0x24060027",
+      "purpose": "16px metadata position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4a6c3c",
+      "original": "0x24060028",
+      "patched": "0x24060027",
+      "purpose": "16px metadata position in the 68px body, font unchanged"
+    },
+    {
+      "address": "0x4b52d0",
+      "original": "0x24060029",
+      "patched": "0x24060028",
+      "purpose": "playlist count position in the 68px body"
+    },
+    {
+      "address": "0x4abbc4",
+      "original": "0x2410004e",
+      "patched": "0x24100048",
+      "purpose": "Songs: row creation and the page's row divisor, its own so a set can make them taller than the text rows"
+    },
+    {
+      "address": "0x4ac618",
+      "original": "0x2402004e",
+      "patched": "0x24020048",
+      "purpose": "Songs: row creation and the page's row divisor, its own so a set can make them taller than the text rows"
+    },
+    {
+      "address": "0x4ac644",
+      "original": "0x24120046",
+      "patched": "0x24120044",
+      "purpose": "Songs: row background and its text container"
+    },
+    {
+      "address": "0x4ac7e0",
+      "original": "0x24020078",
+      "patched": "0x24020044",
+      "purpose": "Songs: row background and its text container"
+    },
+    {
+      "address": "0x4ac82c",
+      "original": "0x2406000e",
+      "patched": "0x2406000d",
+      "purpose": "Songs: 24px title position in the body, font unchanged"
+    },
+    {
+      "address": "0x4ac87c",
+      "original": "0x24060028",
+      "patched": "0x24060027",
+      "purpose": "Songs: 16px metadata position in the body, font unchanged"
+    },
+    {
+      "address": "0x4aaab8",
+      "original": "0x240200be",
+      "patched": "0x240200f0",
+      "purpose": "all songs recreated scrollbar spans the relocated list"
+    },
+    {
+      "address": "0x53ba88",
+      "original": "0x24020122",
+      "patched": "0x2402014d",
+      "purpose": "Now Playing A-B markers span the iPod progress bar (x = start + t * width / length)"
+    },
+    {
+      "address": "0x53baa0",
+      "original": "0x24420032",
+      "patched": "0x24420015",
+      "purpose": "Now Playing A-B markers start at the iPod progress bar's left end"
+    },
+    {
+      "address": "0x538a18",
+      "original": "0x2410004e",
+      "patched": "0x2410004e",
+      "purpose": "stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height"
+    },
+    {
+      "address": "0x538d5c",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height"
+    },
+    {
+      "address": "0x53b0fc",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height"
+    },
+    {
+      "address": "0x53f75c",
+      "original": "0x2405004e",
+      "patched": "0x2405004e",
+      "purpose": "stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height"
+    },
+    {
+      "address": "0x5402a0",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "stock's own table rows (Go to, Queue, special folders): creation, Go to's scroll divisor, special folders' row height"
+    },
+    {
+      "address": "0x538d94",
+      "original": "0x24030046",
+      "patched": "0x24030046",
+      "purpose": "stock's own table rows: the button and its full-height children"
+    },
+    {
+      "address": "0x538e0c",
+      "original": "0x24030046",
+      "patched": "0x24030046",
+      "purpose": "stock's own table rows: the button and its full-height children"
+    },
+    {
+      "address": "0x53b128",
+      "original": "0x241e0046",
+      "patched": "0x241e0046",
+      "purpose": "stock's own table rows: the button and its full-height children"
+    },
+    {
+      "address": "0x5402d8",
+      "original": "0x24110046",
+      "patched": "0x24110046",
+      "purpose": "stock's own table rows: the button and its full-height children"
+    },
+    {
+      "address": "0x538ec0",
+      "original": "0x2406000b",
+      "patched": "0x2406000b",
+      "purpose": "Go to's title y in its row"
+    },
+    {
+      "address": "0x538eb4",
+      "original": "0x24020014",
+      "patched": "0x24020014",
+      "purpose": "Go to's title box, which holds the row's font"
+    },
+    {
+      "address": "0x49d470",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "Search's rows: creation (Genres' rows take the list's default height)"
+    },
+    {
+      "address": "0x49e7b0",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "Search's rows: creation (Genres' rows take the list's default height)"
+    },
+    {
+      "address": "0x49f320",
+      "original": "0x2402004e",
+      "patched": "0x2402004e",
+      "purpose": "Search's rows: creation (Genres' rows take the list's default height)"
+    },
+    {
+      "address": "0x49d4a8",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49e7e8",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49f35c",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49f6fc",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49cdd8",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49cec4",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49d62c",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49e970",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49f164",
+      "original": "0x24020046",
+      "patched": "0x24020046",
+      "purpose": "Search's rows: the button and its full-height children"
+    },
+    {
+      "address": "0x49cde0",
+      "original": "0x24070032",
+      "patched": "0x24070032",
+      "purpose": "Search's rows: the artwork's width; 0 makes two lines of text, as Songs'"
+    },
+    {
+      "address": "0x49d67c",
+      "original": "0x2406000b",
+      "patched": "0x2406000b",
+      "purpose": "Search's Songs rows: the title's y"
+    },
+    {
+      "address": "0x49e9c0",
+      "original": "0x2406000e",
+      "patched": "0x2406000e",
+      "purpose": "Search's Albums rows: the title's y"
+    },
+    {
+      "address": "0x49d670",
+      "original": "0x24020018",
+      "patched": "0x24020018",
+      "purpose": "Search's rows: the title's box, which holds the row's font"
+    },
+    {
+      "address": "0x49e9b4",
+      "original": "0x24020018",
+      "patched": "0x24020018",
+      "purpose": "Search's rows: the title's box, which holds the row's font"
+    },
+    {
+      "address": "0x49d724",
+      "original": "0x24060029",
+      "patched": "0x24060029",
+      "purpose": "Search's rows: the second line's y"
+    },
+    {
+      "address": "0x49ea28",
+      "original": "0x24060029",
+      "patched": "0x24060029",
+      "purpose": "Search's rows: the second line's y"
+    },
+    {
+      "address": "0x49d718",
+      "original": "0x24020010",
+      "patched": "0x24020010",
+      "purpose": "Search's rows: the second line's box, which holds the row's font"
+    },
+    {
+      "address": "0x49ea1c",
+      "original": "0x24020010",
+      "patched": "0x24020010",
+      "purpose": "Search's rows: the second line's box, which holds the row's font"
+    },
+    {
+      "address": "0x4b7a44",
+      "original": "0x2407006e",
+      "patched": "0x240700e1",
+      "purpose": "toolbar switch pages: the title spans to the switch"
+    },
+    {
+      "address": "0x4d1300",
+      "original": "0x2407006e",
+      "patched": "0x240700e1",
+      "purpose": "toolbar switch pages: the title spans to the switch"
+    },
+    {
+      "address": "0x4d04b8",
+      "original": "0x2407006e",
+      "patched": "0x240700e1",
+      "purpose": "toolbar switch pages: the title spans to the switch"
+    },
+    {
+      "address": "0x4b7b28",
+      "original": "0x240500bd",
+      "patched": "0x24050131",
+      "purpose": "toolbar switch pages: the switch takes the right-hand slot"
+    },
+    {
+      "address": "0x4d13dc",
+      "original": "0x240500bd",
+      "patched": "0x24050131",
+      "purpose": "toolbar switch pages: the switch takes the right-hand slot"
+    },
+    {
+      "address": "0x4d0594",
+      "original": "0x240500bd",
+      "patched": "0x24050131",
+      "purpose": "toolbar switch pages: the switch takes the right-hand slot"
+    },
+    {
+      "address": "0x4b7bb0",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x4b7c1c",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x4d1468",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x4d14d4",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x4d061c",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x4d0688",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "toolbar switch pages: no Home or Now Playing button (the keys go there)"
+    },
+    {
+      "address": "0x53550c",
+      "original": "0x2402004e",
+      "patched": "0x24020000",
+      "purpose": "the Library's and Streaming's stock rows take the list's default_item_height, as ours do (V1.32 passed 0, V1.36 passes 78)"
+    },
+    {
+      "address": "0x5412a4",
+      "original": "0x2402004e",
+      "patched": "0x24020000",
+      "purpose": "the Library's and Streaming's stock rows take the list's default_item_height, as ours do (V1.32 passed 0, V1.36 passes 78)"
+    },
+    {
+      "address": "0x533cfc",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4ac6c0",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4b3b28",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4a6a70",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4a802c",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4afb5c",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x4b4fdc",
+      "original": "0x320f809",
+      "patched": "0xc2d2217",
+      "purpose": "fit ordinary row titles and their containers on every native relayout"
+    },
+    {
+      "address": "0x538e04",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x540348",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x49d554",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x49e894",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x49f404",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x49f7a8",
+      "original": "0x320f809",
+      "patched": "0xc2d2410",
+      "purpose": "stock's own table rows fit their title on a relayout under a set that re-pitches them"
+    },
+    {
+      "address": "0x538510",
+      "original": "0x320f809",
+      "patched": "0xc2d2428",
+      "purpose": "stock's own table rows: the title's face follows its text, bound with no relayout"
+    },
+    {
+      "address": "0x53ae48",
+      "original": "0x320f809",
+      "patched": "0xc2d2428",
+      "purpose": "stock's own table rows: the title's face follows its text, bound with no relayout"
+    },
+    {
+      "address": "0x53fd48",
+      "original": "0x320f809",
+      "patched": "0xc2d2428",
+      "purpose": "stock's own table rows: the title's face follows its text, bound with no relayout"
+    },
+    {
+      "address": "0x53aeac",
+      "original": "0x320f809",
+      "patched": "0xc2d245a",
+      "purpose": "Queue's rows: the playing row's mark, and its colour under a set that re-pitches them"
+    },
+    {
+      "address": "0x53af70",
+      "original": "0x320f809",
+      "patched": "0xc2d244f",
+      "purpose": "Queue's rows: a record with no title is named by its file, not \"(null)\""
+    },
+    {
+      "address": "0x532d3c",
+      "original": "0x320f809",
+      "patched": "0x0",
+      "purpose": "folder rebind retains the width owned by its row layouter"
+    },
+    {
+      "address": "0x49798c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4a4514",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4a850c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4a85a4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4a9ee8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4aa9d8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4aaa08",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4af93c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4af964",
+      "original": "0x8f99ac64",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4b1ce4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4b54b0",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4b850c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bacb4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bc2bc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bcdbc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bd61c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4be0d8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bf3d8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4bfc44",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c0170",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c1780",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c1eb0",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c3f94",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c5cb0",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c6220",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c7508",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c8ca0",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c9008",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4c9ebc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ca9b8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4cbbac",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4cd8e4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ce2a4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ceee8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d1b60",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d31cc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d3600",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d4390",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d5364",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d59f4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4d7550",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4e0d28",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4e0d70",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4e39cc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4e69ac",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4e7a30",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ebaf0",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ed408",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4edcc8",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4ee594",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4f00fc",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x531f60",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x535480",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x537b08",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x53a01c",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x53b308",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x541218",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x5422e4",
+      "original": "0x8f99acc8",
+      "patched": "0x8f99ea00",
+      "purpose": "a page's list keeps its asset's box: stock's resize for its navigation bar switch does nothing"
+    },
+    {
+      "address": "0x4b56c0",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "playlist tile icon width 0"
+    },
+    {
+      "address": "0x4b5714",
+      "original": "0x2407005b",
+      "patched": "0x240700a4",
+      "purpose": "playlist tile label spans the tile"
+    },
+    {
+      "address": "0x4b5720",
+      "original": "0x2405003f",
+      "patched": "0x24050000",
+      "purpose": "playlist tile label at the tile edge"
+    },
+    {
+      "address": "0x4b5748",
+      "original": "0x2505c434",
+      "patched": "0x2505c990",
+      "purpose": "playlist tile label centred"
+    },
+    {
+      "address": "0x4b57e8",
+      "original": "0x24070032",
+      "patched": "0x24070000",
+      "purpose": "playlist tile icon width 0"
+    },
+    {
+      "address": "0x4b583c",
+      "original": "0x2407005b",
+      "patched": "0x240700a4",
+      "purpose": "playlist tile label spans the tile"
+    },
+    {
+      "address": "0x4b5848",
+      "original": "0x2405003f",
+      "patched": "0x24050000",
+      "purpose": "playlist tile label at the tile edge"
+    },
+    {
+      "address": "0x4b5874",
+      "original": "0x2505c434",
+      "patched": "0x2505c990",
+      "purpose": "playlist tile label centred"
+    },
+    {
+      "address": "0x93a4c4",
+      "original": "0x5fcd44",
+      "patched": "0xb494d4",
+      "purpose": "settings lists stack SET_ROW rows and map their children"
+    },
+    {
+      "address": "0x78bba0",
+      "original": "0x64323025",
+      "patched": "0x253a6425",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bba4",
+      "original": "0x3230253a",
+      "patched": "0x3a643230",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bba8",
+      "original": "0x30253a64",
+      "patched": "0x64323025",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bbac",
+      "original": "0x6432",
+      "patched": "0x0",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bbb0",
+      "original": "0x64323025",
+      "patched": "0x253a6425",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bbb4",
+      "original": "0x3230253a",
+      "patched": "0x643230",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x78bbb8",
+      "original": "0x64",
+      "patched": "0x0",
+      "purpose": "times without a leading zero"
+    },
+    {
+      "address": "0x534cf8",
+      "original": "0x320f809",
+      "patched": "0xc2c3874",
+      "purpose": "boot resume restores the queue paused and stays on Home"
+    },
+    {
+      "address": "0x534c4c",
+      "original": "0x1440003c",
+      "patched": "0x0",
+      "purpose": "boot resume with Require Output on"
+    }
+  ],
+  "changed_assets": {
+    "release/assets/default/raw/images/xx/menu_coverflow.png": {
+      "original_sha256": "248361f3301587618e780948e354d7cc91dbee258ac2b3ca018ce72808019142",
+      "sha256": "b58350ec7b701f957ba203eda11168f04bbeeb67fa631721ca52b5517e6df6ee"
+    },
+    "release/assets/default/raw/images/xx/menu_coverflowdown.png": {
+      "original_sha256": "36ea3d0074521270ee45bfa18197e9908c0ed70369de9607c1ae085d941c0e86",
+      "sha256": "94ca94906125e2c620e26f5151b293fbb61ce0ef421c16356735af86ab037963"
+    },
+    "usr/lib/libtag_c.so.2.0.1": {
+      "original_sha256": "b00f06c20b33b1238d095fcbcd9e9e04594e715b44e8a9e1a0aa9e3962e8b2b1",
+      "sha256": "ce36f9d1d4432c43dd2c50f26b2a1d80ce13f05542cc02a16302fa302bba0cab"
+    },
+    "usr/lib/libtag.so.2.0.1": {
+      "original_sha256": "f775fab9adac0ad9b164b4505c21e1d511536fc22e125076ab583cc2bcdbbba6",
+      "sha256": "78101b76f006038ced4663e50b4dd7ee91ac01df49d21fb2b00d64bbde8b6e5e"
+    },
+    "release/assets/default/raw/fonts/default.ttf": {
+      "original_sha256": "b87b5af98e4e35e1ff6b5b8b4300cac81a3ede39a38b402ea792cb04838638f3",
+      "sha256": "d7b2d7cf40da47d244724863539e2dfce6c9bf92ef5f2b1aae5833b4d303c8aa"
+    },
+    "usr/share/web/index.html": {
+      "original_sha256": "cfa27f019a8c5f433c5d90e63494df6189666ebb151e3368aa8cc16206fdcab9",
+      "sha256": "9d88d7bae9e1650d98f4036187083b8f503ee5d55f7a909f86e499a7f879936e"
+    },
+    "usr/share/web/js/index.js": {
+      "original_sha256": "a7c8153704e421097e536786c246e514a2e695268f9b088e4133971100fc81ff",
+      "sha256": "ad348051ff7c49fdecd51ff26f6b60dbe475f3136172186efbcfa444afd27819"
+    },
+    "usr/share/web/js/jquery.fileupload.js": {
+      "original_sha256": "6af5c569f113d2eaa027c3c39a7f32bfdb23de6de4994ef6af61c17607505bda",
+      "sha256": "4d1e81a5d1223fb1f1855d67fa582058ce6b899e10323e0d97573a615a2cdaaa"
+    },
+    "usr/share/web/cgi-bin/create.cgi": {
+      "original_sha256": "49e1ab3de6a0d4688cf584e1579f34b9a4c83b4e9d9f12f4429d5c156f40e2e1",
+      "sha256": "3431c9a2375b6841edcd8ac9a0576f46bd26e1dd15bfbe4be592121c5a41c2c1"
+    },
+    "usr/share/web/cgi-bin/delete.cgi": {
+      "original_sha256": "d37b0fdfdb229943384aecb4e5c66850f2304311d4412b416ce03a9536d4ffec",
+      "sha256": "3431c9a2375b6841edcd8ac9a0576f46bd26e1dd15bfbe4be592121c5a41c2c1"
+    },
+    "usr/share/web/cgi-bin/list.cgi": {
+      "original_sha256": "027e7c38c44fc6c36d7f6dfb873565109ceaab480a288c1f9923ba35efc56e31",
+      "sha256": "3431c9a2375b6841edcd8ac9a0576f46bd26e1dd15bfbe4be592121c5a41c2c1"
+    },
+    "usr/share/web/cgi-bin/download.cgi": {
+      "original_sha256": "99d215ebe30afaa203838c10cfc23d9e04e6168af12b85c80a2ea5fd4d927088",
+      "sha256": "3431c9a2375b6841edcd8ac9a0576f46bd26e1dd15bfbe4be592121c5a41c2c1"
+    },
+    "usr/share/web/cgi-bin/upload.cgi": {
+      "original_sha256": "b598e569c9077c0459629d122f90864e57c82d9a04695828e4b9a2e9f835f058",
+      "sha256": "3431c9a2375b6841edcd8ac9a0576f46bd26e1dd15bfbe4be592121c5a41c2c1"
+    },
+    "release/assets/default/raw/ui/dialog/addplaylist_dialog.bin": {
+      "original_sha256": "c4ff5019863a904019b872f8baea64d3cefc9c1b520972803419507cbaa03905",
+      "sha256": "6a9e33cf3aa169074a5dc571f1f2346dcf4483d9165a6b0381a8896702a8d9c7"
+    },
+    "release/assets/default/raw/ui/folder_page.bin": {
+      "original_sha256": "f17a8e6d1d60b6802a5cdb969b759d728153bc0636bc284d0b97e1626977db46",
+      "sha256": "ef6dd2fdbbed8d81e69eada852d691beb2af6da600d315d24f1b45181c43b074"
+    },
+    "release/assets/default/raw/ui/localmusic_page.bin": {
+      "original_sha256": "0fd1b05acc0be0db1912552aa766408bde8d4ac9d5e1a437ad5dc70b7258047a",
+      "sha256": "7b0b9e01b46637bd69b0eab4a78d5876ff4ad218dab3cd29a5d6b559b24a8111"
+    },
+    "release/assets/default/raw/ui/localmusic/album_page.bin": {
+      "original_sha256": "b0a6420c81b19fd78706dcb1e1db09b365c5c9b817bf615ebc535197bce41ab1",
+      "sha256": "3e2b5025b8b0541cacdfae35eef6e68b99c121a8b04814a86198a324d26895c8"
+    },
+    "release/assets/default/raw/ui/localmusic/albuminfo_page.bin": {
+      "original_sha256": "877c395b482e75ab0d2bce0dc93cda0a8b8357121db89bef36a0730e99bc5a69",
+      "sha256": "5d0e577b35ef61893486a50953a62d330c52066437fa61e03f90bfc60dedb26c"
+    },
+    "release/assets/default/raw/ui/localmusic/allmusic_page.bin": {
+      "original_sha256": "d42fbfd1dbdd05f1cc19941054d6dfe2995706093b264b20d8b7e69a6095e147",
+      "sha256": "136526ca001563f2847f6ba53a47c73fcdf2e5370ca002ff10874b62c8464241"
+    },
+    "release/assets/default/raw/ui/localmusic/artistinfo_page.bin": {
+      "original_sha256": "5c30c3a6dc3d3b6350563be3fdc12cb5791764ad47e05ff83738bb7cac09f351",
+      "sha256": "a033f5447e9282333634b13ee902d0b5db63331c1d66e02d87578b59a4b1bce8"
+    },
+    "release/assets/default/raw/ui/localmusic/localclass_page.bin": {
+      "original_sha256": "41572b285d5c6a447ae340d8827cacc02eac0359d5d4bd07cbf518e5463a10a1",
+      "sha256": "17123d74de9a7320332a829c4915c9ce59d76dfb31ddd8d1db3cd43d87c585ef"
+    },
+    "release/assets/default/raw/ui/localmusic/playlist_page.bin": {
+      "original_sha256": "b4729e13fad821c787539b717a1980391bcd3c6bee533dc7836cda5800f7fef6",
+      "sha256": "506bd2458616b880f67b97273b1016116e256822ce5c69af7fc6307256766a22"
+    },
+    "release/assets/default/raw/ui/localmusic/playlistsmore_page.bin": {
+      "original_sha256": "60948d54736bbe913305b960ee3b8c88dd135f4327e7a8c37e526740cec66d9f",
+      "sha256": "3e65d00b4ddf4950e2c7c739f5d12759c96b09edded28e70c3a7718bf7f510ef"
+    },
+    "release/assets/default/raw/ui/home_page.bin": {
+      "original_sha256": "a634649281eacf120a3e8a92eb7eef74957dc61b6c1eb8220701421956f63a91",
+      "sha256": "364f560a897b6fcf76c47df708a199df554cdd5a96e3288825d4e3c43347a794"
+    },
+    "release/assets/default/raw/ui/system_bar.bin": {
+      "original_sha256": "8f1e2788c4ae17cc4615149c7f3537153ee225cdb8a476d6b57954dfc6c8d9f8",
+      "sha256": "35edef4de507785daf2837263215f7224e44f58707ae6951a57f9215b8bf4504"
+    },
+    "release/assets/default/raw/ui/playing_page.bin": {
+      "original_sha256": "af3b86c049076e81a61b369262c066ab9a82de67bc1057f165c5330f963203ea",
+      "sha256": "704cc6799d08f6df9746bb3f36c544d9bcd02f0d7c69f2c5ef21a95204f44ece"
+    },
+    "release/assets/default/raw/ui/dialog/statusbar_dialog.bin": {
+      "original_sha256": "54b59c005201fe5b9efbebb5b359d45527552942fbeb7f55f2270872136dcd47",
+      "sha256": "f5202ddd4155bcc8c0a41a755cb26c04dceb8845f2c1ef56136ec301a0d9172d"
+    },
+    "release/assets/default/raw/ui/dialog/confirminfo_dialog.bin": {
+      "original_sha256": "22e6c9e0bccb2c7f8bd03d728daed224f81cb6b88980ae295356a3774ecb0685",
+      "sha256": "7889ab319f3f20c6d3a6ae3b2fc592ca131443ec71a81b85b895932091ac2f7f"
+    },
+    "release/assets/default/raw/ui/dialog/volume_dialog.bin": {
+      "original_sha256": "ee8f94ff6e39a288017527da088ecfaa180e84a0da590129da647a99e6a18a01",
+      "sha256": "688fab61083b643fcd4f4503d2aa72dd4cf27fc9f207ae5ff7774390af2c0473"
+    },
+    "release/assets/default/raw/ui/bigcover_page.bin": {
+      "original_sha256": "36d2def0530caff99db04ad19153de076711592d13467aadfecc74acede6187e",
+      "sha256": "725a82e39384f976023a66d204ff8534b63aaaa7b239f8a98dca759ff5f92754"
+    },
+    "release/assets/default/raw/ui/audiosetting_page.bin": {
+      "original_sha256": "fa8581c656da81d0b32430fea7963f46bd53e582acddbe8346fa74a42df25555",
+      "sha256": "7b580cd84e9eff5441390114568a32758e31f2523091c19d25783dbac7f602b1"
+    },
+    "release/assets/default/raw/ui/stream_page.bin": {
+      "original_sha256": "488553090db1c755b8f0fdee5415723857fde6bb40cd4c16154f2ec602d059fe",
+      "sha256": "e8ebba6080bbaca496564a8b170ba3141b12eb9567b51a545ca185c17769e13a"
+    },
+    "release/assets/default/raw/ui/systemset/about_page.bin": {
+      "original_sha256": "b4c8d2a0c386ec0887ff388cfe0ce7e62330326444cb1ff1352b043ee741c373",
+      "sha256": "0b8c9f78bb42ae32013b036787802b8cb4c299d8255f6612a87c7228d81c7b13"
+    },
+    "release/assets/default/raw/ui/systemset/autotime_page.bin": {
+      "original_sha256": "58cc51c23b38ae5d2f450436b487eb028fdb5a8d1adf5791b98487888de47e5a",
+      "sha256": "60cd11430b9a3ef545190f7aab4463464d2d3c864f5882e7121db2db0ab303b6"
+    },
+    "release/assets/default/raw/ui/systemset/backlight_page.bin": {
+      "original_sha256": "fe9bcb8642f41241ae10a2c6ce789540d83aa6228a0d820039340fe03a1db771",
+      "sha256": "0ef16f8674319720bfd4ef122472d1b460c4f7537b9ec4d4ab25a54036cb1137"
+    },
+    "release/assets/default/raw/ui/systemset/bluetooth_page.bin": {
+      "original_sha256": "cb0769a18333872291d764298b792f9845ed5f4a207c930deca62fdcbf00ff89",
+      "sha256": "2b0de7895d01f76c32453d75f1a5a5dca8d21d26d727eafeb36e81abc95522a6"
+    },
+    "release/assets/default/raw/ui/systemset/btadjustvol_page.bin": {
+      "original_sha256": "d59be953002bf620a69930661223edd3df64555e19f4643e254361658607a7a0",
+      "sha256": "5afc420e8804659ed6ff84b584c0aad1d67fd28f1f2dcb33ddee2fc11ecdba69"
+    },
+    "release/assets/default/raw/ui/systemset/btquality_page.bin": {
+      "original_sha256": "c87e76c26c0bd632ae031044ca2e7fd32a4a26ea56d9581f7fa2ab5bb5db23c7",
+      "sha256": "08d161f44681bdaf079211e1b6200af2a3e91e50d30b1ba3b27d60a6daeba04c"
+    },
+    "release/assets/default/raw/ui/systemset/datetime_page.bin": {
+      "original_sha256": "f6f6291b801cab485314f6021c8a6728e90d9427f9b2212cde9e25129d2d0460",
+      "sha256": "25fb8e8705488211272b8c9a520dc80def172837faa9699d10da41326cbf2c3d"
+    },
+    "release/assets/default/raw/ui/systemset/display_page.bin": {
+      "original_sha256": "27dca07a081976aa9493098e4b27dbc879ec1b541ca8c76b753e61a22ae3772b",
+      "sha256": "90c26b80c5dfb0e0af49df2b0c3502d655ba82a9622fddfe6f218a6b8f148282"
+    },
+    "release/assets/default/raw/ui/systemset/fwupdate_page.bin": {
+      "original_sha256": "2bc2df74a6e6f22c31f8f94417b2261489f40b267bb4837e4aa5f5a72c1a5cf7",
+      "sha256": "2d3b9c6dd6117a2f572fb145f59b0371f950f04e7eef46bbefbe49290c0d1a2f"
+    },
+    "release/assets/default/raw/ui/systemset/keylock_page.bin": {
+      "original_sha256": "c592fa9f7e521b23b69222f317b000d555893caf39b8fe60e6f04a9cd49cb473",
+      "sha256": "2058a442de83524a7fe84c03787907a9f247dfaa3916ab5255380b94281b312e"
+    },
+    "release/assets/default/raw/ui/systemset/language_page.bin": {
+      "original_sha256": "e5d47651b9a8755c3e2a62f35c489608e55341cebd98883a6074b138fd0ee095",
+      "sha256": "ff9f5a811fad80d516aa34663a15df590b28a72cf2bbf4c07e731caa5b1d361b"
+    },
+    "release/assets/default/raw/ui/systemset/lighttime_page.bin": {
+      "original_sha256": "f43d0e586a7be9d8b71177b1a08c0952f5f7c7fe903f9369b1c43b36fef2bdd5",
+      "sha256": "f9630b612af2cadfce598ab422bebf3d0b4afa35aad5c38395726acc90821398"
+    },
+    "release/assets/default/raw/ui/systemset/manualtime_page.bin": {
+      "original_sha256": "494085c07286bddd2fa7444df6a4d545832bd41a4a54545eac57d2f8d5cad624",
+      "sha256": "b73a9039b7eb6e029ea5e777edb231705665f37725bf18a71a75b57f8f18b39d"
+    },
+    "release/assets/default/raw/ui/systemset/netservice_page.bin": {
+      "original_sha256": "b71dbca2736744f41aedc19eadc99ee39c7ed397c6e7ecf6625fabfeff7209bf",
+      "sha256": "ab97c5d1977d9d4c9ededde7b4c3d616a945e7f6a464e551c5a70d5bf584e317"
+    },
+    "release/assets/default/raw/ui/systemset/powermanager_page.bin": {
+      "original_sha256": "b5b239337d4cfaedeb411acb2656f2763bb2aabbd33f3e76859c6535865cbf78",
+      "sha256": "db3cb752da43e7503c3b7ef7c83a6255ae70efbcc670989958b9519584094c27"
+    },
+    "release/assets/default/raw/ui/systemset/reset_page.bin": {
+      "original_sha256": "e75b83286fa12a31f3fb7888e0f2ce55703357a06342d0508339be910fb048f5",
+      "sha256": "858a6ef96e5fad5f65085f09d1b1f699a54fb2d7ce249b6db946e14dd3666fd4"
+    },
+    "release/assets/default/raw/ui/systemset/screensaver_about.bin": {
+      "original_sha256": "6ebc67b6407a49ac8a7f50c207a99c46726ba873b6f3e2b05fe8c4f95233fb6e",
+      "sha256": "d64d3581e737d10b5b7e8f65934a795316347861d396bf2ac9291fa26a7b1acf"
+    },
+    "release/assets/default/raw/ui/systemset/screensaver_page.bin": {
+      "original_sha256": "2beb2a2be18a510eb7df46ee8e71e291e37bac49fa9bbc66f01ab69837ba03d9",
+      "sha256": "4fc8c45932f8eca4faa9f568fc57218fd22156519f5070226f40b77bde3918b2"
+    },
+    "release/assets/default/raw/ui/systemset/sleepshutdown_page.bin": {
+      "original_sha256": "513b512155bc76c3101e56691454d64e31a5511779ce6e3ae9dc4f7b920a973c",
+      "sha256": "348522239437561cca51d69ea9bbc6a041e3dc2eb36e006ecfb0937b62bfad1f"
+    },
+    "release/assets/default/raw/ui/systemset/standby_page.bin": {
+      "original_sha256": "4b742684b54d4c3d7450f43ebe1a5c7f60aad18b95030c9c0a750f60f56fc78c",
+      "sha256": "aeed12d276fbb1057c2c26d6cd08d8c52da64d1698e95c651e3bac71b81683e1"
+    },
+    "release/assets/default/raw/ui/systemset/synclink_page.bin": {
+      "original_sha256": "43548f5bb3d0bb7588c75fd18f131e5a6800d16a859879bb0a8e629a9af8ec02",
+      "sha256": "6cbc75de12ad9b60374e073e3ba8e9b650c0b89d8087d348be79a59f7ab3422a"
+    },
+    "release/assets/default/raw/ui/systemset/sysset_page.bin": {
+      "original_sha256": "f4dba120dcafd36769ab79260ebc866d4bccade7639db2cdbff452ff698b6b66",
+      "sha256": "aef9f6f1e460b032674cfa8c648f9418940416c7f7dfd115baf4a00e4afc69fc"
+    },
+    "release/assets/default/raw/ui/systemset/wifi_page.bin": {
+      "original_sha256": "b764c8b575f9c54ca6790fc41625d1dbcf950fa4f1ef5731740677790a1ec4fd",
+      "sha256": "cd8a722ea03dbf3dd2abf7871deb3ef6209f641bb2da78cbf9b8fe6aa380f7cc"
+    },
+    "release/assets/default/raw/ui/systemset/wifiset_page.bin": {
+      "original_sha256": "b819516450926304f6b8fc54b871d8affe2bfea0a731098640d45a6eeb1b2666",
+      "sha256": "36323be56273b7ce9e86f146ac2646c151fb6ebe4d3f25088d94368c8078a7f5"
+    },
+    "release/assets/default/raw/ui/playset/balance_page.bin": {
+      "original_sha256": "af24c18dc7ac31aa032d8afa8d4314a705c24f2c39709f3766589794bc7923ae",
+      "sha256": "ff642a7a52bd3c058f21cbbfe2192bb87a630ded4e9831cf8378f7eee2baa75e"
+    },
+    "release/assets/default/raw/ui/playset/bootvol_page.bin": {
+      "original_sha256": "919519e00bc25a12dea0f543ff0d49c4b35e4aa12d75c94bff6086234aa2ba5d",
+      "sha256": "40969e1cbc9d52ec714a058dd3047776945d94f69a1dd385038068dfdfc8c38c"
+    },
+    "release/assets/default/raw/ui/playset/dsdoutput_page.bin": {
+      "original_sha256": "27e3ab99a9f2a1c52fea8144b39ff890d7efd534e06c29c39e71be66763856da",
+      "sha256": "d6d86180a9a016393b3dda5de51793e22277db40bd8af020abd6b0eed93f88d6"
+    },
+    "release/assets/default/raw/ui/playset/filter_page.bin": {
+      "original_sha256": "95d49ff2e44ad17581ede0fd2408a8d806d2f60ad516fbf4541cd6646e703bc2",
+      "sha256": "16fd9a930c101385d06826de63ce58494e92b68efdd9314610636cdb8032966d"
+    },
+    "release/assets/default/raw/ui/playset/maxvol_page.bin": {
+      "original_sha256": "030fd56d839bb49220feabb523ce74f681ea0309af90e0fcc0e708011142e455",
+      "sha256": "69761570bacb10d8f58fa80a1e291743b6a95c88fdfd76cb2b7e85875a7800d9"
+    },
+    "release/assets/default/raw/ui/playset/memplay_page.bin": {
+      "original_sha256": "094a08004783128baa743868e574069f25e80a24833224c36575d7fb324c16c6",
+      "sha256": "8cd8297d6035641425b2936e271fa182dcbd856ccef9ca6a91cc0d0fd4e4de21"
+    },
+    "release/assets/default/raw/ui/playset/playmode_page.bin": {
+      "original_sha256": "8796dda04cf87408d5bac89ac13939eef78326e56113a460d6fcbc38099c8a4f",
+      "sha256": "eb13ed6a19f11d8f69a1919d5b91aa182cad8b5f6d01a7490d5e6215f2ebd9b3"
+    },
+    "release/assets/default/raw/ui/playset/playset_page.bin": {
+      "original_sha256": "6f81ba52f8c9154051c935a829b3fb32419edd18792af85ccc15386a9aafbef6",
+      "sha256": "eade2ebad70c8b960077cd69dced554fa8a467db05e991014f30f8c894bd5756"
+    },
+    "release/assets/default/raw/ui/playset/replaygain_page.bin": {
+      "original_sha256": "35e4bddbd4791bc8e64b8e0165d5b299a633ad15ca9bae69a945b156a5491602",
+      "sha256": "b1adda0ce7b64ad925fc0e99a5756b025482a58a9714f4e089933123676cd671"
+    },
+    "release/assets/default/raw/ui/playset/usbvol_page.bin": {
+      "original_sha256": "21f4ee2dd2ca9fcd0be904f852ff7051a8015183fca2d1c0741ddf76a43a70ce",
+      "sha256": "a6f7095fee53826a2a842bd05107e3a305afab47d3705a6d21cb2cb623bf4ce9"
+    },
+    "release/assets/default/raw/ui/playset/equalizer_page.bin": {
+      "original_sha256": "f3220f2aeecb94d0039c061fb276cf9f66decc465d7f2b28a7bdf25d178831a7",
+      "sha256": "58e36ec3fdd1c20ed46174836892e307c77002a9ba6e93a66f5ca251b76861e3"
+    },
+    "release/assets/default/raw/ui/playerjumpinfo_page.bin": {
+      "original_sha256": "d6237ace4dc9d76db2e60412a74af55c90078e3ec60cf8dd714ea55e2602ea29",
+      "sha256": "53bbf5312c6385659f7bc83a0f7ffcffa71e61c71248415f3932073d3816d695"
+    },
+    "release/assets/default/raw/ui/playermore_page.bin": {
+      "original_sha256": "7ad8388048ad75f6099c1b4e52060644f85b62530ec53b63076368c4523afd56",
+      "sha256": "f83d4a01325e4c9ff9fe5daa31ab6b9d80aa8a54a18201d3e292c6afad70cd75"
+    },
+    "release/assets/default/raw/ui/playerqueue_page.bin": {
+      "original_sha256": "6584b0ee1416a57983cd59cb908eb8355e767f53776ceba5dfbdf241ecbcc934",
+      "sha256": "f1033d6d42b22cc9e259ed3f63384a44a91d4200793332d654e4a8e83bde0711"
+    },
+    "release/assets/default/raw/ui/specfolder_page.bin": {
+      "original_sha256": "b3c0480b44c7ecf2b9ba320f814455d5041c6bcd304ee6768a2beff3705309c4",
+      "sha256": "b3c0480b44c7ecf2b9ba320f814455d5041c6bcd304ee6768a2beff3705309c4"
+    },
+    "release/assets/default/raw/ui/updatemusic_page.bin": {
+      "original_sha256": "9efdef422d78412d078cb32b3ccdc0bc3d6551867d1cb4a877735395fce24da4",
+      "sha256": "822282a6a24ce1f78d7b8b6b63d1c18e754c0ec7f969301bdd226dd56939be56"
+    },
+    "release/assets/default/raw/ui/baidu/netdiskdownload_page.bin": {
+      "original_sha256": "4eebe5b68c1a52ad74aae1f46180da6894ee2e695aa4a6bd031ab2c1fc8fed1f",
+      "sha256": "4eebe5b68c1a52ad74aae1f46180da6894ee2e695aa4a6bd031ab2c1fc8fed1f"
+    },
+    "release/assets/default/raw/ui/baidu/netdiskfolder_page.bin": {
+      "original_sha256": "a3e4b396e7e2d3f87edbae34cf10135d95f04c69a409c7e44cf23bbbc01437f9",
+      "sha256": "a3e4b396e7e2d3f87edbae34cf10135d95f04c69a409c7e44cf23bbbc01437f9"
+    },
+    "release/assets/default/raw/ui/baidu/netdisklogin_page.bin": {
+      "original_sha256": "13df0371a0cf759632b2963f4933bf7db89e1f91c7ac8448e381aba4d67c9691",
+      "sha256": "13df0371a0cf759632b2963f4933bf7db89e1f91c7ac8448e381aba4d67c9691"
+    },
+    "release/assets/default/raw/ui/dialog/dialog_wifibt_test.bin": {
+      "original_sha256": "5abd484bed6f8d54cda443a069defb94a6df5df99ffaa9ca79e1a4ff1a184f55",
+      "sha256": "5abd484bed6f8d54cda443a069defb94a6df5df99ffaa9ca79e1a4ff1a184f55"
+    },
+    "release/assets/default/raw/ui/dialog/kbwifiadd_dialog.bin": {
+      "original_sha256": "a9e0c289c4a86167bac6a9743cee4312ab70840f7c5a0fa37be5e532b7cef4b7",
+      "sha256": "a9e0c289c4a86167bac6a9743cee4312ab70840f7c5a0fa37be5e532b7cef4b7"
+    },
+    "release/assets/default/raw/ui/dialog/search_dialog.bin": {
+      "original_sha256": "5e8337115527c736abae33b0b56f4132a868e8200c1f131871acf9df202e6637",
+      "sha256": "5e8337115527c736abae33b0b56f4132a868e8200c1f131871acf9df202e6637"
+    },
+    "release/assets/default/raw/ui/dialog/updatemusic_dialog.bin": {
+      "original_sha256": "0ab6830c13d37d38f36de315b22947e588bd6bd53e55cc77a666a09d31f9d1b8",
+      "sha256": "0ab6830c13d37d38f36de315b22947e588bd6bd53e55cc77a666a09d31f9d1b8"
+    },
+    "release/assets/default/raw/ui/kb_default_t9.bin": {
+      "original_sha256": "008400628c0d345a47839e66fbdf264d4d85991ace9a6d34f7642103557d2acb",
+      "sha256": "008400628c0d345a47839e66fbdf264d4d85991ace9a6d34f7642103557d2acb"
+    },
+    "release/assets/default/raw/ui/systemset/wifitransport_page.bin": {
+      "original_sha256": "e2d672b50bdada52cea4dc301a5c750b51e1cf079ade8ad47986e52573f60755",
+      "sha256": "e2d672b50bdada52cea4dc301a5c750b51e1cf079ade8ad47986e52573f60755"
+    },
+    "release/assets/default/raw/ui/testmode/test_brightness.bin": {
+      "original_sha256": "86ff52de7dd12890173e95626e2482048a5b468776a17689c2cef818d9cfa121",
+      "sha256": "86ff52de7dd12890173e95626e2482048a5b468776a17689c2cef818d9cfa121"
+    },
+    "release/assets/default/raw/ui/testmode/test_bt.bin": {
+      "original_sha256": "c5103a44d10f5071dcdae92adcf4b61b888ca006993666e518b83824b258da57",
+      "sha256": "c5103a44d10f5071dcdae92adcf4b61b888ca006993666e518b83824b258da57"
+    },
+    "release/assets/default/raw/ui/testmode/test_key.bin": {
+      "original_sha256": "2cc9b7b630ccf3a04ca4a9b2923dca91a2f98863353c39d6ca82c65554fe3e24",
+      "sha256": "2cc9b7b630ccf3a04ca4a9b2923dca91a2f98863353c39d6ca82c65554fe3e24"
+    },
+    "release/assets/default/raw/ui/testmode/test_outputway.bin": {
+      "original_sha256": "e0381e54577c9d4cbb8801caf50ab1656bffd41b8e3aa8ec4412032b3adbf23e",
+      "sha256": "e0381e54577c9d4cbb8801caf50ab1656bffd41b8e3aa8ec4412032b3adbf23e"
+    },
+    "release/assets/default/raw/ui/testmode/test_playonline.bin": {
+      "original_sha256": "9d185bd844ac5953b3fbe88fea8f684c6ec11a1b58dfb2b206aac668b6ff1a33",
+      "sha256": "9d185bd844ac5953b3fbe88fea8f684c6ec11a1b58dfb2b206aac668b6ff1a33"
+    },
+    "release/assets/default/raw/ui/testmode/test_power.bin": {
+      "original_sha256": "597b8123935663675d50688e9808d04d98beb5c37cde05270dde98873b14481b",
+      "sha256": "597b8123935663675d50688e9808d04d98beb5c37cde05270dde98873b14481b"
+    },
+    "release/assets/default/raw/ui/testmode/test_sd.bin": {
+      "original_sha256": "9adbd78530057830aab622fce202ebe0cc1a41d21c26ee882eb6b99acfcb1345",
+      "sha256": "9adbd78530057830aab622fce202ebe0cc1a41d21c26ee882eb6b99acfcb1345"
+    },
+    "release/assets/default/raw/ui/testmode/test_touch.bin": {
+      "original_sha256": "d3be5e1a3ebd1d47339acba999e57987de6972daf2d224a96165a639702959af",
+      "sha256": "d3be5e1a3ebd1d47339acba999e57987de6972daf2d224a96165a639702959af"
+    },
+    "release/assets/default/raw/ui/testmode/test_wifi.bin": {
+      "original_sha256": "58d46d37ceb172567b85a6eed8c9e63f9e1ee9716e627b90536410147035efd1",
+      "sha256": "58d46d37ceb172567b85a6eed8c9e63f9e1ee9716e627b90536410147035efd1"
+    },
+    "release/assets/default/raw/strings/en_US.bin": {
+      "original_sha256": "08a30b41cc5dfd3f04c0c1fb2c3907d7853afc763bfaa83b7bb1dde00145b45b",
+      "sha256": "5c43b9fa6e628dae03bf099f4df6bf47ff29a307bc785ae35cad58f5132acbd1"
+    },
+    "release/assets/default/raw/styles/default.bin": {
+      "original_sha256": "96c2b3895936f84332af9c232539a46b798ed50056fe0edc2869502bc28821b7",
+      "sha256": "d393fe8ab7f98b929a395b92ee73d28908ac1b3c05b627415f575e588fa5226a"
+    },
+    "release/assets/default/raw/images/xx/bt_adjvol.png": {
+      "original_sha256": "e10a70cf0d916f3512a1eb334e78b00b4524299b838a559fb3454f3d77253118",
+      "sha256": "0199b5448af749bbdf1267bb664ee1ece6f9eef9a94eadb97a6087b7b5c5a18c"
+    },
+    "release/assets/default/raw/images/xx/display_backlight.png": {
+      "original_sha256": "e404b9afa3ebe5ee355fbf84898e0a37baab5ceebeacea606a6ba02ce5fe48a2",
+      "sha256": "8938c2b6b56d58be9538ed2fdedf321366f3ea21851799fdfdca616c03a13a94"
+    },
+    "release/assets/default/raw/images/xx/display_lighttime.png": {
+      "original_sha256": "3fb7e1a497b3d25a7b4c965f1b10103bc87ff9f8796a12c4a2854b3e4cbbdf4e",
+      "sha256": "319172f840bef2d9de1207742d2a71187ee3e583dcb6a1afa76803477ba3a472"
+    },
+    "release/assets/default/raw/images/xx/display_screenlock.png": {
+      "original_sha256": "e1aefd07bc42cd12cbe3cc59ac10378051134ed0f82d3b41a6c2c7e2cdeb4009",
+      "sha256": "e7352c4a6dab5933da057553519fde92d88b604ee7ecc3b3ee69d47a2a8903a6"
+    },
+    "release/assets/default/raw/images/xx/netservice_airplay.png": {
+      "original_sha256": "5f4a6020eef501c61a4ea216be748fd43a32acd4ed2f4d8b66bb1b3a3dc9a690",
+      "sha256": "4d4db459b70f8133d3167ea327e5e8b53bd3c739437a2dcc0d938b8f771b2043"
+    },
+    "release/assets/default/raw/images/xx/netservice_dlna.png": {
+      "original_sha256": "e64e462b2251cad08b92ccf26d63a7447d15b53479337db7aa0d809b908d108d",
+      "sha256": "ff4fe17ed0ef7dc8ae28821d8ec5fe89e06d2bb26df61eb5b36745e51d471376"
+    },
+    "release/assets/default/raw/images/xx/netservice_wifitrans.png": {
+      "original_sha256": "51c91d8e5aeb6e516d8340d84f1c0bbdb3133779feeff6c03aab68831366fb8a",
+      "sha256": "4e9a45bebee653fc4f7bb16caf3ce11b8d7a2f8b53e6eba37b480618d846f1db"
+    },
+    "release/assets/default/raw/images/xx/playset_balance.png": {
+      "original_sha256": "126a4143a0d175fe907e57d6fd05cd3245dbaf79ddd812393bd5e7bb2c2cfa00",
+      "sha256": "65c5daec7714cb7ce692286d9ceed4850a4768580ce69ce40c9ed318a7715ccb"
+    },
+    "release/assets/default/raw/images/xx/playset_bootvol.png": {
+      "original_sha256": "a77717f0e65259b295510f48e45789e933edd80522d58583e92745061a749909",
+      "sha256": "9d7b9edea1be3a4011219219140ba38e198da029254823f8d85cd2b3f4e40f93"
+    },
+    "release/assets/default/raw/images/xx/playset_covermode.png": {
+      "original_sha256": "7779acf1f6d43520847422948a85c530662591f3b7ea72f24f48d0e80f15bf38",
+      "sha256": "ca515a410d6373afe64a3bc61680d72020d80312fb2c47d878fddb2fc57d68b8"
+    },
+    "release/assets/default/raw/images/xx/playset_dsdoutput.png": {
+      "original_sha256": "3143aec07d8ab8cfd6c6f9d2eaeddeb520c318ca7142568a4bc5750a0794b064",
+      "sha256": "4e924d6a27f512467ee05ca0148dcb3869c7226da9231d188e2ef9637dcca8f2"
+    },
+    "release/assets/default/raw/images/xx/playset_eq.png": {
+      "original_sha256": "b497476c243a0b5ae7dcc7ab40cdd6dbaa4ff34a96dba36e6fc881549757a9d9",
+      "sha256": "ce64db53a7bf3c41f972596dadad213f448df2efd5d66107a5376fae5cb6d0fe"
+    },
+    "release/assets/default/raw/images/xx/playset_filter.png": {
+      "original_sha256": "b061817c1b36585a80b14888f0d5cf1e4a31f3e261373eb40dd198a8ca36066d",
+      "sha256": "f931e2d8a1bfa76798681edd87f343ac2057183b14995dd3e404ecef555e1ed7"
+    },
+    "release/assets/default/raw/images/xx/playset_foldercover.png": {
+      "original_sha256": "2ddb715bff4385d95f4d4cebaaa40d33b8a307c31f4d41ed7f5c0fbfd2e3ce6f",
+      "sha256": "cc2edf7ddcb198fca95164cb8f5248b81f540b19609bb8c7e5799059f0793f34"
+    },
+    "release/assets/default/raw/images/xx/playset_folderjump.png": {
+      "original_sha256": "9bd43d497adf406366c2ce940a493f701531115637dad28fefb0de45622deb40",
+      "sha256": "9c21c9ca8c42bbf3cd3ec768c40765263cf3618562c808e9ddc96447fad6a5a0"
+    },
+    "release/assets/default/raw/images/xx/playset_gain.png": {
+      "original_sha256": "ce9b9074a723bf7c25e515747d5cccde5b92a89160cf4f06e1780176e63a9bf0",
+      "sha256": "d6e963942a42d0022cbaec7fd2b24cf5cca4d9c6484803544d41f7720354a761"
+    },
+    "release/assets/default/raw/images/xx/playset_gapless.png": {
+      "original_sha256": "346521137d320cdd5ae3e2ea40878a77440086b2eb95b57547b25ea2993026d0",
+      "sha256": "ec6c7c365fa9778401ba61c6c0a89f79772892a636676418f8421a5d7a834cd0"
+    },
+    "release/assets/default/raw/images/xx/playset_maxvol.png": {
+      "original_sha256": "fdf0c7fd9e667cfb6b5deb6aaad879ffd6b975aeed2b68ff588bf8ca4a9554dc",
+      "sha256": "b1824ef0468a51ddacefb658a6f59dfd4cb525097447e4c7b3fcd388e79a4375"
+    },
+    "release/assets/default/raw/images/xx/playset_memplay.png": {
+      "original_sha256": "e4f565326ba92bdffa5ae732f26efa6437f863a36c46243f440a1c71a17f8a82",
+      "sha256": "5eb368a3e5a9df9909b0a17aea0486ef22793a8180e0b3a394523b56350d99df"
+    },
+    "release/assets/default/raw/images/xx/playset_noplay.png": {
+      "original_sha256": "1f2cab3923dc8874fa598e3963b12ba3ff5dbcb54fe295caa926a6762da0306f",
+      "sha256": "3bc2899a9955a8e98d855b7710f02eb6516300dfe22592d6d3b5fa758a6bad37"
+    },
+    "release/assets/default/raw/images/xx/playset_playmode.png": {
+      "original_sha256": "0135d5b6dd5bbdc47f0f25223e2ac4abe7501f72c553d1f201347343271efc33",
+      "sha256": "06fd222946f533be4b5d4f24a6558d95a07e59399d70626fdaf728de2ea9bc01"
+    },
+    "release/assets/default/raw/images/xx/playset_replaygain.png": {
+      "original_sha256": "b1032f5c366538eaea1c12d67fdade963aeb600d00185948d6825b6abdffbc17",
+      "sha256": "0b737eb758510f63ad5ece9ee60eae0cc0eb187c1bac41f350da2e550d75ac53"
+    },
+    "release/assets/default/raw/images/xx/playset_usbaudiovol.png": {
+      "original_sha256": "84216537f2e9b69203dc60b352f4fda3f2fec94812a948abdd9d89abed8ccda4",
+      "sha256": "9c88b6e3706d85f78dc179152a904a2a6108b48a76a358c5070620224274cfff"
+    },
+    "release/assets/default/raw/images/xx/system_about.png": {
+      "original_sha256": "2db5645463dd172e412bd622029d48a8690f0f45ac0f03ebf16c107b18e051de",
+      "sha256": "1c07f074b5a6aceac69fa0df2c4b4d4008de4b2fb8454b6626296abaa0c967f9"
+    },
+    "release/assets/default/raw/images/xx/system_carmode.png": {
+      "original_sha256": "4cd38b8636088bf9dc031888d56e5477ec6b6f3dc2dbb75cb36a47dd959babcc",
+      "sha256": "14c1092d3b13bccd6afa0721869ed51c489391ad36676a1d9536232b75c4a23f"
+    },
+    "release/assets/default/raw/images/xx/system_display.png": {
+      "original_sha256": "54cbd0ade0867b844d24e8d1c5a41f1d8edd3fb48fe1af00fc1c748b7bd6f7f6",
+      "sha256": "d42cbee63ba9679c79bfeca11e55733c32d1ee37a917386fcfc8aaa3bc408f34"
+    },
+    "release/assets/default/raw/images/xx/system_keylock.png": {
+      "original_sha256": "61a20d318a385d648e093b42b8d75522b33ae66f33d115d46aa6afdfe210f020",
+      "sha256": "ff0e81613f13e107e4c3749ccddc6b960215326aed92dc15a2cd9981f7f0a0b0"
+    },
+    "release/assets/default/raw/images/xx/system_keytone.png": {
+      "original_sha256": "63b3c2583f548bef5becc73833016949eaab28a3d1a047c7c3a64334ccfeeef2",
+      "sha256": "b64adcb2720d3382d4199197da952a847756d8b4de569c2423a4acd0e86df5f6"
+    },
+    "release/assets/default/raw/images/xx/system_language.png": {
+      "original_sha256": "7a6a5453c64937dbabd4e93c627d9ab0ef7dd067fdf1c4e5a40c414c351c383b",
+      "sha256": "ad02bc91581f716fdfe972d13f205eaca8062c6a3ee91a3d4adabde8b5ea4b56"
+    },
+    "release/assets/default/raw/images/xx/system_netservice.png": {
+      "original_sha256": "6b2c5d99fef820ad1b9b25e0ae8427f0afe075a45bf96cd94a4de12e74d287dd",
+      "sha256": "709a325506df9dd46d034d0adfe85d35106eabc17bbdd91aca0e79d7b87c1153"
+    },
+    "release/assets/default/raw/images/xx/system_powermanager.png": {
+      "original_sha256": "b534c5dc91efd4b25f5ea6db908a8fd27a0900b5e60334695f76c2f935e89ae3",
+      "sha256": "0f0369e8278d1d4277c8deb071148b59baa26aecfcf35ef1e282a23824b7ad01"
+    },
+    "release/assets/default/raw/images/xx/system_prove.png": {
+      "original_sha256": "397354e2066458634028d652113c7135d85f89af9fc241ee0c36cc19a81455d8",
+      "sha256": "7638986dc4a304d82993f3245a760928ef78d1cbd53aca78f7d9d5fe44a33c6c"
+    },
+    "release/assets/default/raw/images/xx/system_reset.png": {
+      "original_sha256": "901ab5a1bd5debf7eddfbfb5d8a8279799ab4114654e089a384c19b96e27e8da",
+      "sha256": "6805e7565df4c805fdafa76562a3bd9944804abe0d4cffcd2eef51479d683b5d"
+    },
+    "release/assets/default/raw/images/xx/system_time.png": {
+      "original_sha256": "099c408e7231031efdda48ef83278604cefb78d749f3d022d87706e53948fb99",
+      "sha256": "4c2e1ee7134802da1dcb9be379525fee419fbb805182ecfe6edfa3db8b25da76"
+    },
+    "release/assets/default/raw/images/xx/system_update.png": {
+      "original_sha256": "033aa18e2abd2bdaaf992914d371f2695c18c29337f916e1703ad2220cf88bf7",
+      "sha256": "d6a5f8cea32e67699e682c6f4ce85a4550640e9790d292a43dd1db0a76a8a75b"
+    },
+    "release/assets/default/raw/images/xx/system_wifiset.png": {
+      "original_sha256": "2c402d96b83b9d09188713cdb3fccc644b8904dcab79b07f9ed8a0e9cc9638f2",
+      "sha256": "b31bda71ceba44847d8c9f01e5bfce7ea382712f0ecc3a811754159ca82f9ccb"
+    },
+    "release/assets/default/raw/images/xx/usb_chargeswitch.png": {
+      "original_sha256": "3a4525530fa5dcba008059b6e619e441d97c918be03fbf8050fa0f6dac77035f",
+      "sha256": "cbbec78d4b60963bc44721cb1fbb79a8bcc580b23c378bf69e348cacbaa06b8c"
+    },
+    "release/assets/default/raw/images/xx/wifiset_bt.png": {
+      "original_sha256": "f4532d38453173c69c63e35c9edc6e89f04031acd2d9136be0c1ccaa598a9163",
+      "sha256": "8c44edefe7ea627a891351966d5f838d92c6d6bc52f8bfcac31e9c81a695ed88"
+    },
+    "release/assets/default/raw/images/xx/wifiset_synclink.png": {
+      "original_sha256": "5caf51400e222818bf305bfc8e259daae5bdeac32b230bb8357419fb108a67d5",
+      "sha256": "76b4310464cad959305a8c566dc4171b80c225692a416acd956de9f38091c418"
+    },
+    "release/assets/default/raw/images/xx/wifiset_wifi.png": {
+      "original_sha256": "6b891d09eb21b4e5a128b20de034eb27cf975673e02ba5107ed2b450cf5bdb29",
+      "sha256": "40063005e625cb6bd9aad741e81ff27d979607c479d34257299d8bfe09e48dd8"
+    },
+    "release/assets/default/raw/images/xx/play_cycle.png": {
+      "original_sha256": "b40c14b19a133a83a5f4057c558197ba81b73b3c9dd8b8d28e7fd8f249111e47",
+      "sha256": "f493a61a7530de21e97e038ffba1c31ec3709ea4593a3bf83e55d4ae33bdf4dd"
+    },
+    "release/assets/default/raw/images/xx/play_cycle1.png": {
+      "original_sha256": "9886fe03f8d5bc9bae0134afaa370060d40e9de65a64124c4086b8ed991b6609",
+      "sha256": "05aa8c6154f765b0e092fbe58eae6142f14e6bc9cc5267f5eea3a4e180865ccf"
+    },
+    "release/assets/default/raw/images/xx/play_fav.png": {
+      "original_sha256": "96a152d513e108810d25cd179ab7c8ce80e49cc9259c9270f12f496c1e75d029",
+      "sha256": "a249381f0b75cf7ec41fadc5c4f202d29c8ba7c6f94bc066f7ab953c2427a34e"
+    },
+    "release/assets/default/raw/images/xx/play_more.png": {
+      "original_sha256": "d073c48e609e3ce0d5dbeaf68e11a1345e850eb813690038876ce0e366a017d4",
+      "sha256": "6c5e6e94a9e88ad9e7c8dfac7ed2342b18d3dc8026937ac9311e583e22bff25d"
+    },
+    "release/assets/default/raw/images/xx/play_moredown.png": {
+      "original_sha256": "528d84351aaa429d08c214d1e8fdf9ede5302aba3fd2deb20d2deceb2b6cdbed",
+      "sha256": "103bdb6147b3a2a9d94520981f1aab3bcdf0675f40de1bc1f70dcce096fbcfc5"
+    },
+    "release/assets/default/raw/images/xx/play_order.png": {
+      "original_sha256": "508038ef8c00cc7014147bb0eb547c1b813f2308fd7d8b329b9894bbc513a5e0",
+      "sha256": "cc4e58f2bb487b4fdc7809e8b167e40e627d642c289d286da77fdc7e88742841"
+    },
+    "release/assets/default/raw/images/xx/play_random.png": {
+      "original_sha256": "d81c704f4d9a48f5e846cf65562b9e23a444d235693a42b333af218355ccaae6",
+      "sha256": "8909ea011f38d3ac07f8b5a373b58ee61ec694d6455014384ab459d4e0cda7a2"
+    },
+    "release/assets/default/raw/images/xx/play_unfav.png": {
+      "original_sha256": "04d0c4d00711d1164999e9342bc58f2fe1c94ae0e0c739489f6c9e9e6cb880ad",
+      "sha256": "595e3add569ca7fab11ebaaa4787f4381df730a66705bc784390a43850c5810c"
+    },
+    "release/assets/default/raw/images/xx/bar_bt.png": {
+      "original_sha256": "1539bde8279c7dd458ea3c6e486d82d03a0f5f7523e538c5e92bd02282f73514",
+      "sha256": "083f92863ddfb94e5bf844b6ebc278dadfe3bcd4df383730c77992b55e3deb7b"
+    },
+    "release/assets/default/raw/images/xx/bar_btcon.png": {
+      "original_sha256": "2cb29f09130c5ed818b279eb72cc21e69e8412fd0b0192389ca91130c6cda042",
+      "sha256": "97f9209f6ab7091f85114e3f6f502fa491f065d7f0fb0beacce418eb972dcfc3"
+    },
+    "release/assets/default/raw/images/xx/bar_play.png": {
+      "original_sha256": "e762c7c01c74e82276c9eb19f4a59dc2ac5f03597011ea429b680804b5003e5a",
+      "sha256": "5bd2412608f2c5ca14d00cd519fa5dee288aedce37cf46067dab18e26be1cef1"
+    },
+    "release/assets/default/raw/images/xx/bar_pause.png": {
+      "original_sha256": "7d297e4cc60a92bc10ff3f589e9cfe61f9b58d283a76e60acda4266b3d101ff7",
+      "sha256": "ea3f4c9e468ee24c3d67627bf53e29d86bc4f660ce3dac7c14b618be1041b765"
+    },
+    "release/assets/default/raw/images/xx/bar_wifi0.png": {
+      "original_sha256": "44a5e6e4e7b3e5dbe7c69de0ded63768fb97ef893f439635ae5d7096e15228a4",
+      "sha256": "a24605ab5d02b80f23682d0dce7f936b3b44ef5b5163bda96942ef80ffba99ce"
+    },
+    "release/assets/default/raw/images/xx/bar_wifi1.png": {
+      "original_sha256": "1f95a57f2282c971b376f374a5efccd1a688fe742c8f0e93dd6dd6c48995e900",
+      "sha256": "b7cbfd6fb9757f372d38beb753b8101f08db1960f9f40489713a6b1574a4abce"
+    },
+    "release/assets/default/raw/images/xx/bar_wifi2.png": {
+      "original_sha256": "1331c949b5e1c2cdf21821e3af00a35f4fa45db32950f927cf4c591111f05dda",
+      "sha256": "f3002a184ee774fb8a34a15cc73fdfbb5e73d640c9a91cfb8761a0434a43836a"
+    },
+    "release/assets/default/raw/images/xx/bar_wifi3.png": {
+      "original_sha256": "64d3803551bcfd792adc642ecc1feee6a4d234247f128988c6af8110cad6a231",
+      "sha256": "ad2f026423e1450fa88d0aed8619f0ed7a3d357b8080b01a8989c5c6c97379e6"
+    },
+    "release/assets/default/raw/images/xx/bar_wifi4.png": {
+      "original_sha256": "db931f0f03a87929b60b3e459a877adb0a4d3ca9f97c80a1f70b88981b872208",
+      "sha256": "8ad5bdbe7a1524bde99187d8c92cc378c94ddec7fdd7e6447c7966a3b903de24"
+    },
+    "release/assets/default/raw/images/xx/default_album_big.png": {
+      "original_sha256": "44acbe1921fb1aab433265e5f4defe9e60770b0378bf15f035b0930d60e25c6a",
+      "sha256": "1f136942555d777f98e4c557f86240501528f1067ab58dd4683abeebe39d004f"
+    },
+    "release/assets/default/raw/images/xx/default_album_small.png": {
+      "original_sha256": "56544e4e8b6f11dc95e171caee28f38798032ea9b1b55ce2f0b98b9f5ff33013",
+      "sha256": "09e48314b9389e99232af03c588906b1504cec257d8f10d711df3aa12bf81e77"
+    },
+    "release/assets/default/raw/images/xx/play_defaultcover.png": {
+      "original_sha256": "2c23ac1a22f5d31371f0cde7ef50965937ad3ea797e3e1ce3100a14da5e75e63",
+      "sha256": "b643ae74ee6720e5959aa70c5e6d0ee07bcc2e07f71215b564b87007f3fc710b"
+    },
+    "release/assets/default/raw/images/xx/scrsaver_playcover.png": {
+      "original_sha256": "2a32c2684b7994f777d0932ecfed1cd04710ae5804ea98ef5373c05927f57e10",
+      "sha256": "f32c5e47f2b84672388901fa06c88b809a3457c26d62dad78e12dc203984d94b"
+    },
+    "release/assets/default/raw/images/xx/default_smallcover.png": {
+      "original_sha256": "5be16e7996a3efb484ac654ad8ff0fe778fe48fb4e5d0335e6925a163f813df1",
+      "sha256": "8308b04cccaba43b9dfc04a576365a7caac9e7b8e89700b79e7493da7f756bd1"
+    },
+    "release/assets/default/raw/images/xx/default_bigcover.png": {
+      "original_sha256": "cff159a6e6c8d44d6b634ddfc81d0451d53b10c7f29f05dfe18115cec3c345c0",
+      "sha256": "607f4c77579d20b3b35bedfaa925970000b0458c79ca00618a6a0b5d89b76c6a"
+    }
+  },
+  "logo_sha256": "bd86d651508d3e7a15d42cd1ef89ddb7486c07542dd1f727c5f3119d6411adb7",
+  "patch_symbols": {
+    "stock_names": "0xbdb77c",
+    "stock_gains": "0xbdb7cc",
+    "stock_dups": "0xc1d6b0",
+    "stock_n": "0xc1d6e8",
+    "stock_rows": "0xc1d6ec",
+    "stock_memory": "0xb907d8",
+    "stock_call_tk_snprintf": "0xbc6c84",
+    "stock_sorted_query_trampoline": "0xb598c0",
+    "stock_dbquery_trampoline": "0xb598f0",
+    "stock_content_query_trampoline": "0xb59900",
+    "stock_call_tk_strcmp": "0xbc6a8c",
+    "stock_call_timer_remove": "0xbc6a80",
+    "stock_call_timer_add": "0xbc6a68",
+    "stock_call_time_now_ms": "0xbc6a50",
+    "stock_call_widget_get_prop_str": "0xbc6738",
+    "stock_call_window_manager": "0xbc66d8",
+    "stock_call_widget_set_prop_str": "0xbc678c",
+    "stock_call_widget_invalidate_force": "0xbc67b0",
+    "stock_call_window_manager_get_top_window": "0xbc66e4",
+    "stock_call_window_manager_get_pointer_pressed": "0xbc66fc",
+    "stock_call_widget_get_prop_int": "0xbc672c",
+    "stock_call_widget_get_visible": "0xbc6714",
+    "stock_call_widget_get_prop_bool": "0xbc6720",
+    "stock_call_widget_get_type": "0xbc675c",
+    "stock_call_widget_get_child": "0xbc6774",
+    "stock_call_widget_count_children": "0xbc6768",
+    "stock_call_widget_set_prop_int": "0xbc6780",
+    "stock_call_widget_lookup": "0xbc669c",
+    "stock_call_table_client_scroll_to": "0xbc6b28",
+    "stock_call_scroll_view_scroll_delta_to": "0xbc6b40",
+    "stock_call_widget_animator_pause": "0xbc6858",
+    "stock_call_widget_animator_destroy": "0xbc6864",
+    "stock_call_table_client_stop_animator_scroll": "0xbc6ad4",
+    "stock_call_table_client_set_yoffset": "0xbc6ae0",
+    "stock_call_scroll_view_set_offset": "0xbc6b10",
+    "stock_call_widget_dispatch_simple_event": "0xbc6b04",
+    "stock_call_window_manager_is_animating": "0xbc66f0",
+    "stock_call_slide_menu_item_width": "0xbc67f8",
+    "stock_call_canvas_set_fill_color": "0xbc6894",
+    "stock_call_canvas_fill_rect": "0xbc68b8",
+    "stock_call_widget_load_image": "0xbc6f3c",
+    "stock_call_canvas_draw_image": "0xbc7080",
+    "stock_call_canvas_set_font": "0xbc68d0",
+    "stock_call_canvas_set_text_color": "0xbc68dc",
+    "stock_call_canvas_draw_text_bidi_in_rect": "0xbc690c",
+    "stock_call_canvas_draw_text_in_rect": "0xbc68e8",
+    "stock_call_canvas_fill_rounded_rect": "0xbc696c",
+    "stock_call_tk_str_start_with": "0xbc6ff0",
+    "stock_hscroll_start_trampoline": "0xb59e30",
+    "stock_call_set_hscroll_label_attribute": "0xbc6b7c",
+    "stock_call_hscroll_label_set_only_parent_focus": "0xbc6b94",
+    "stock_call_widget_add_timer": "0xbc6bd0",
+    "stock_call_hscroll_label_set_xoffset": "0xbc6bac",
+    "stock_call_hscroll_label_stop": "0xbc6bc4",
+    "stock_paint_trampoline": "0xb59830",
+    "stock_call_canvas_measure_text": "0xbc6900",
+    "stock_call_table_client_get_virtual_h": "0xbc6b34",
+    "stock_call_widget_get_text": "0xbc6744",
+    "stock_call_canvas_set_clip_rect": "0xbc6888",
+    "stock_call_canvas_set_stroke_color": "0xbc68a0",
+    "stock_call_canvas_draw_icon": "0xbc68c4",
+    "stock_call_widget_set_visible": "0xbc6564",
+    "stock_call_mclGetPlayStatus": "0xbc72fc",
+    "stock_call_player_playtime_and_length": "0xbc717c",
+    "stock_call_mclSetSeek": "0xbc74dc",
+    "stock_call_player_seek_time": "0xbc7140",
+    "stock_call_toolsTimeItoa": "0xbc6c90",
+    "stock_call_widget_set_text_utf8": "0xbc65b8",
+    "stock_call_ab_x": "0xbc744c",
+    "stock_ui_load_trampoline": "0xb59df0",
+    "stock_call_widget_set_tr_text": "0xbc71d0",
+    "stock_call_hscroll_label_create": "0xbc6b70",
+    "stock_call_widget_set_name": "0xbc65e8",
+    "stock_call_widget_use_style": "0xbc65dc",
+    "stock_call_widget_get_text_utf8": "0xbc6750",
+    "stock_call_widget_move_resize": "0xbc6fc0",
+    "stock_call_widget_set_text": "0xbc6bdc",
+    "stock_call_label_resize_to_content": "0xbc6624",
+    "stock_paint_bg_trampoline": "0xb59dd0",
+    "stock_call_image_base_set_image": "0xbc6f30",
+    "stock_call_image_set_draw_type": "0xbc6f24",
+    "stock_color_trampoline": "0xb59e10",
+    "stock_call_tk_str_end_with": "0xbc6fe4",
+    "stock_call_bitmap_get_line_length": "0xbc7020",
+    "stock_call_bitmap_lock_buffer_for_write": "0xbc702c",
+    "stock_call_bitmap_unlock_buffer": "0xbc7038",
+    "stock_image_trampoline": "0xb59e20",
+    "stock_call_widget_to_local": "0xbc6600",
+    "stock_touch_trampoline": "0xb59820",
+    "stock_call_widget_on": "0xbc6558",
+    "stock_call_widget_off_by_func": "0xbc6be8",
+    "stock_call_input_method": "0xbc6834",
+    "stock_call_widget_set_focused": "0xbc6828",
+    "stock_call_input_method_request": "0xbc6840",
+    "stock_dispatch_trampoline": "0xb59840",
+    "stock_call_check_forbid_play_no_headset": "0xbc71a0",
+    "stock_call_player_start": "0xbc7188",
+    "stock_call_navigator_to_with_context": "0xbc6c60",
+    "stock_call_navigator_back_to_home": "0xbc66c0",
+    "stock_call_dialog_quit": "0xbc6c24",
+    "stock_call_navigator_switch_to_with_context": "0xbc66cc",
+    "stock_call_navigator_back": "0xbc6f6c",
+    "stock_call_window_manager_get_input_device_status": "0xbc6c6c",
+    "stock_call_getMusicByAlbum": "0xbc6c9c",
+    "stock_call_getAllMusic": "0xbc6e7c",
+    "stock_usbmode_trampoline": "0xb59d60",
+    "stock_start_player_trampoline": "0xb59d30",
+    "stock_keylong_trampoline": "0xb59850",
+    "stock_call_mcl_shuffle_pick": "0xbc6e64",
+    "stock_call_toolsTrimLeft": "0xbc73c8",
+    "stock_keydown_trampoline": "0xb59800",
+    "stock_keyup_trampoline": "0xb59810",
+    "stock_call_next_quick_click": "0xbc7164",
+    "stock_call_prev_quick_click": "0xbc7158",
+    "stock_call_scroll_bar_scroll_to": "0xbc66b4",
+    "stock_call_slide_menu_scroll_to_next": "0xbc6abc",
+    "stock_call_slide_menu_scroll_to_prev": "0xbc6ac8",
+    "stock_call_buzzeer_switch": "0xbc7194",
+    "stock_call_pointer_event_init": "0xbc6a44",
+    "stock_call_hscroll_label_set_only_focus": "0xbc6b88",
+    "stock_call_canvas_draw_text": "0xbc68f4",
+    "stock_call_canvas_stroke_rect": "0xbc68ac",
+    "stock_call_hscroll_label_start": "0xbc6bb8",
+    "stock_call_canvas_stroke_rounded_rect": "0xbc6978",
+    "stock_call_widget_dispatch_event_to_target_recursive": "0xbc660c",
+    "stock_call_label_create": "0xbc6618",
+    "stock_call_widget_set_enable": "0xbc657c",
+    "stock_call_widget_set_sensitive": "0xbc65f4",
+    "stock_call_toolsReadConfig": "0xbc6f9c",
+    "stock_call_image_manager": "0xbc6ffc",
+    "stock_call_image_manager_unload_all": "0xbc7008",
+    "stock_call_toolsWriteConfig": "0xbc6f84",
+    "stock_call_write_int_config": "0xbc6f78",
+    "stock_db_open": "0xb14500",
+    "stock_call_sqlite3_open": "0xbc64f8",
+    "stock_call_sqlite3_exec": "0xbc6510",
+    "stock_call_sqlite3_close": "0xbc6504",
+    "stock_playlistsmore_trampoline": "0xb597f0",
+    "stock_call_list_item_create": "0xbc6b64",
+    "stock_call_button_create": "0xbc6fb4",
+    "stock_call_image_create": "0xbc6f18",
+    "stock_call_batch_init_selectrecord": "0xbc6dc8",
+    "stock_call_batch_set_selectitem": "0xbc6dd4",
+    "stock_call_batch_get_selectitem": "0xbc6de0",
+    "stock_call_tk_thread_create": "0xbc6df8",
+    "stock_playlist_trampoline": "0xb59dc0",
+    "stock_call_widget_resize": "0xbc6684",
+    "stock_call_widget_destroy_children": "0xbc6b4c",
+    "stock_call_sort_playlist_addtime": "0xbc6528",
+    "stock_call_checkPlayListExist": "0xbc6540",
+    "stock_call_batch_add_file": "0xbc6dec",
+    "stock_call__create_vector": "0xbc64d4",
+    "stock_call_vector_init": "0xbc64e0",
+    "stock_call__vector_push_back": "0xbc64ec",
+    "stock_call_window_close": "0xbc6c18",
+    "stock_call_widget_layout": "0xbc6fd8",
+    "stock_call_widget_restack": "0xbc6eb8",
+    "stock_call_widget_paint": "0xbc708c",
+    "stock_call_widget_set_self_layout_params": "0xbc6fcc",
+    "stock_search_init_trampoline": "0xb59bc0",
+    "stock_localmusic_trampoline": "0xb598a0",
+    "stock_call_widget_off_by_ctx": "0xbc6bf4",
+    "stock_stream_trampoline": "0xb59d20",
+    "stock_call_widget_set_opacity": "0xbc6570",
+    "stock_call_canvas_get_clip_rect": "0xbc687c",
+    "stock_call_wifi_switch": "0xbc74e8",
+    "stock_wifi_page_trampoline": "0xb59e40",
+    "stock_call_networkGetConnectStatus": "0xbc74f4",
+    "stock_call_mclGetPlayType": "0xbc7500",
+    "stock_call_airplayGetFlag": "0xbc6c78",
+    "stock_call_get_wifisignal": "0xbc71b8",
+    "stock_stream_row_trampoline": "0xb59e50",
+    "stock_netservice_row_trampoline": "0xb59e60",
+    "stock_online_match_trampoline": "0xb59e70",
+    "stock_cardmount_trampoline": "0xb59cd0",
+    "stock_call_idle_add": "0xbc6a74",
+    "stock_standby_row_trampoline": "0xb59ce0",
+    "stock_config_write_trampoline": "0xb59cf0",
+    "stock_call_toolsCopyFile": "0xbc6fa8",
+    "stock_standby_trampoline": "0xb59cc0",
+    "stock_call_mclGetOutputWay": "0xbc7218",
+    "stock_call_switch_charge_enable": "0xbc73d4",
+    "stock_call_navigator_to": "0xbc6c54",
+    "stock_call_toolsGpioGetValue": "0xbc73ec",
+    "stock_call_toolsGpioSetValue": "0xbc73e0",
+    "stock_usb_config_trampoline": "0xb597c0",
+    "stock_usb_detect_trampoline": "0xb597d0",
+    "stock_usb_status_trampoline": "0xb597e0",
+    "stock_call_navigator_window_is_exist": "0xbc6e04",
+    "stock_call_toolsFixId3ErrorCode": "0xbc6d2c",
+    "stock_music_info_trampoline": "0xb59a90",
+    "stock_call_taglib_tag_year": "0xbc6d08",
+    "stock_call_mclGetCueFlag": "0xbc72f0",
+    "stock_call_toolsGetMusicInfo": "0xbc6d20",
+    "stock_call_toolsCheckItemExist": "0xbc6d14",
+    "stock_call_toolsTrimRight": "0xbc6d44",
+    "stock_call_toolsHanziToPinyin": "0xbc6d50",
+    "stock_call_toolsUpdateDbTable": "0xbc6d38",
+    "stock_call_taglib_file_tag": "0xbc6cfc",
+    "stock_call_taglib_file_free": "0xbc6db0",
+    "stock_call_toolsMakeQrcode": "0xbc6f90",
+    "stock_call_cJSON_Parse": "0xbc7464",
+    "stock_call_cJSON_GetObjectItem": "0xbc7494",
+    "stock_call_cJSON_Delete": "0xbc7470",
+    "stock_call_config_playmode": "0xbc6ea0",
+    "stock_call_album_covermode": "0xbc720c",
+    "stock_call_music_nagvation_title": "0xbc6e88",
+    "stock_search_confirm_trampoline": "0xb59bf0",
+    "stock_search_query_trampoline": "0xb59bd0",
+    "stock_call_search_timer_start": "0xbc6660",
+    "stock_search_foreground_trampoline": "0xb59be0",
+    "stock_call_albumcoverinfo_init": "0xbc7410",
+    "stock_call_get_albumcover_listsize": "0xbc663c",
+    "stock_call_local_songercover_task": "0xbc6648",
+    "stock_call_local_albumsmallcover_task": "0xbc6654",
+    "stock_call_search_track_highlight_playing": "0xbc6630",
+    "stock_call_toolsQueryDbTable": "0xbc73f8",
+    "stock_call_reset_poweroptions_timer": "0xbc735c",
+    "stock_call_taglib_file_audioproperties": "0xbc6da4",
+    "stock_call_toolsGetFreeSpace": "0xbc6d8c",
+    "stock_call_toolsInitDatabase": "0xbc6d5c",
+    "stock_scan_all_trampoline": "0xb59940",
+    "stock_call_toolsGetUserStop": "0xbc6d98",
+    "stock_call_toolsClearDbCount": "0xbc6d68",
+    "stock_call_toolsLoadAllFile": "0xbc6d74",
+    "stock_call_toolsDatabaseCommit": "0xbc6d80",
+    "stock_updatemusic_trampoline": "0xb59bb0",
+    "stock_call_canvas_translate": "0xbc70c8",
+    "stock_call_widget_vtable_on_paint_self": "0xbc7104",
+    "stock_call_font_stb_create": "0xbc6960",
+    "stock_call_font_manager": "0xbc6948",
+    "stock_call_font_manager_get_font": "0xbc6954",
+    "stock_call_checkFavExist": "0xbc6ce4",
+    "stock_call_deleteMusicFromFav": "0xbc6dbc",
+    "stock_call_getAllFav": "0xbc6cf0",
+    "stock_call_table_row_of": "0xbc6af8",
+    "stock_call_get_specfolderurl": "0xbc6cc0",
+    "stock_call_toolsLoadDirectory": "0xbc6ca8",
+    "stock_call_toolsCheckTypeDeque": "0xbc6cb4",
+    "stock_specfolder_click_trampoline": "0xb59e80",
+    "stock_specfolder_enter_trampoline": "0xb59e90",
+    "stock_call_get_specfoldersize": "0xbc6ccc",
+    "stock_specfolder_back_trampoline": "0xb59ea0",
+    "stock_cancelchoice_trampoline": "0xb59eb0",
+    "stock_call_player_stop": "0xbc7308",
+    "stock_specfolder_scan_trampoline": "0xb59ec0",
+    "stock_call_clear_specfoldervariate": "0xbc6cd8",
+    "stock_call_widget_factory": "0xbc6f00",
+    "stock_call_widget_factory_create_widget": "0xbc6f0c",
+    "stock_call_scroll_view_scroll_to": "0xbc6b1c",
+    "stock_call_widget_index_of": "0xbc6ec4",
+    "stock_call_mclGetLyricSize": "0xbc7230",
+    "stock_quicksettings_trampoline": "0xb59910",
+    "stock_call_toolsSetTimeZone": "0xbc654c",
+    "stock_timezone_trampoline": "0xb59870",
+    "stock_timezone_row_trampoline": "0xb59880",
+    "stock_call_text_selector_count_options": "0xbc65c4",
+    "stock_call_text_selector_set_selected_index": "0xbc65d0",
+    "stock_manualtime_trampoline": "0xb59c10",
+    "stock_call_getMusicByPlayList": "0xbc651c",
+    "stock_call_mclLoadPlayList": "0xbc6e58",
+    "stock_call_bitmap_get_physical_line_length": "0xbc7068",
+    "stock_call_bitmap_get_physical_height": "0xbc7074",
+    "stock_call_bitmap_lock_buffer_for_read": "0xbc705c",
+    "stock_rotate_trampoline": "0xb599f0",
+    "stock_netservice_trampoline": "0xb59af0",
+    "stock_call_widget_layout_children": "0xbc6690",
+    "stock_locale_tr_trampoline": "0xb59ac0",
+    "stock_call_pages_set_active_by_name": "0xbc6798",
+    "stock_call_input_method_set_lang": "0xbc684c",
+    "stock_language_trampoline": "0xb59ad0",
+    "stock_call_bidi_type_from_name": "0xbc6918",
+    "stock_call_bidi_init": "0xbc6924",
+    "stock_call_bidi_log2vis": "0xbc6930",
+    "stock_call_bidi_deinit": "0xbc693c",
+    "stock_call_image_manager_unload_bitmap_by_name": "0xbc7014",
+    "stock_call_widget_lookup_by_type": "0xbc66a8",
+    "stock_name_cmp_trampoline": "0xb598e0",
+    "stock_name_cmp_pinyin_trampoline": "0xb598d0",
+    "stock_call_widget_get_canvas": "0xbc6678",
+    "stock_call_albuminfo_row": "0xbc7428",
+    "stock_call_songlist_row": "0xbc7434",
+    "stock_call_window_animator_factory": "0xbc70d4",
+    "stock_call_window_animator_factory_register": "0xbc70e0",
+    "stock_call_window_animator_create": "0xbc70ec",
+    "stock_call_lcd_draw_image": "0xbc70f8",
+    "stock_call_sleep_ms": "0xbc6a5c",
+    "stock_call_device_set_volume": "0xbc738c",
+    "stock_call_table_client_set_rows": "0xbc6aec",
+    "stock_seek_time_trampoline": "0xb59990",
+    "stock_call_save_memoryplay_info": "0xbc7344",
+    "stock_call_btctl_transport_get_volume": "0xbc7374",
+    "stock_call_btctl_transport_set_volume": "0xbc7380",
+    "stock_call_getFormatString": "0xbc7458",
+    "stock_call_widget_set_children_layout": "0xbc666c",
+    "stock_set_row_layout": "0xb49040",
+    "stock_row_text": "0xb490a0",
+    "stock_row_title": "0xb4913c",
+    "stock_row_style": "0xb49168",
+    "stock_more_speed": "0xb4925c",
+    "stock_more_into": "0xb493f4",
+    "stock_detail_trampoline": "0xb59920",
+    "stock_artist_trampoline": "0xb59930",
+    "stock_call_class_icon": "0xbc741c",
+    "stock_localclass_trampoline": "0xb598b0",
+    "stock_call_window_manager_close_window_force": "0xbc6c30",
+    "stock_folder_trampoline": "0xb59a20",
+    "stock_call_folder_reset_variable": "0xbc71e8",
+    "stock_call_folder_reload_data": "0xbc71dc",
+    "stock_call_folder_reinit_navbarname": "0xbc71f4",
+    "stock_call_folder_refresh": "0xbc7200",
+    "stock_folder_top_trampoline": "0xb59a40",
+    "stock_folder_back_trampoline": "0xb59a30",
+    "stock_folder_click_trampoline": "0xb59a50",
+    "stock_call_hscroll_label_set_ellipses": "0xbc6ba0",
+    "stock_sleeptimer_trampoline": "0xb59c00",
+    "stock_call_player_save_start": "0xbc7320",
+    "stock_call_mclGetSavePlayStatus": "0xbc7338",
+    "stock_power_trampoline": "0xb59cb0",
+    "stock_btrows_trampoline": "0xb59d10",
+    "stock_audioset_trampoline": "0xb59d00",
+    "stock_call_widget_destroy": "0xbc6b58",
+    "stock_display_trampoline": "0xb59ae0",
+    "stock_systemset_trampoline": "0xb59ab0",
+    "stock_about_trampoline": "0xb59a00",
+    "stock_showface_trampoline": "0xb59e00",
+    "stock_call_playing_timer_start": "0xbc7128",
+    "stock_call_on_wm_keyup_fun": "0xbc71ac",
+    "stock_call_playing_timer_clear": "0xbc7134",
+    "stock_playing_trampoline": "0xb59db0",
+    "stock_call_widget_unload_image": "0xbc6f48",
+    "stock_bigcover_trampoline": "0xb59de0",
+    "stock_call_np_info": "0xbc7440",
+    "stock_call_slide_menu_set_value": "0xbc67ec",
+    "stock_call_widget_animator_scroll_set_params": "0xbc67e0",
+    "stock_call_widget_animator_scroll_create": "0xbc6810",
+    "stock_call_widget_animator_on": "0xbc681c",
+    "stock_call_easing_get": "0xbc6870",
+    "stock_call_widget_animator_start": "0xbc67bc",
+    "stock_call_slide_menu_on_scroll_done": "0xbc6804",
+    "stock_write_config_trampoline": "0xb599d0",
+    "stock_output_trampoline": "0xb599c0",
+    "stock_btvol_trampoline": "0xb599b0",
+    "stock_call_player_mainscheduling": "0xbc7170",
+    "stock_sleep_trampoline": "0xb599e0",
+    "stock_input_trampoline": "0xb59a60",
+    "stock_post_key_trampoline": "0xb59a70",
+    "stock_buzzer_trampoline": "0xb59a80",
+    "stock_eq_trampoline": "0xb59860",
+    "stock_home_trampoline": "0xb59890",
+    "stock_scan_folder_trampoline": "0xb59950",
+    "stock_delete_song_trampoline": "0xb59960",
+    "stock_file_created_trampoline": "0xb59970",
+    "stock_pause_trampoline": "0xb59980",
+    "stock_seek_start_trampoline": "0xb599a0",
+    "stock_fwupdate_trampoline": "0xb59a10",
+    "stock_album_cover_trampoline": "0xb59aa0",
+    "stock_saverlist_trampoline": "0xb59b00",
+    "stock_saverrows_trampoline": "0xb59b10",
+    "stock_saver_trampoline": "0xb59b20",
+    "stock_savercover_trampoline": "0xb59b30",
+    "stock_savequeue_trampoline": "0xb59b40",
+    "stock_reboot_trampoline": "0xb59b50",
+    "stock_checkfw_trampoline": "0xb59b60",
+    "stock_load_trampoline": "0xb59b70",
+    "stock_next_trampoline": "0xb59b80",
+    "stock_lyric_trampoline": "0xb59b90",
+    "stock_playermore_trampoline": "0xb59ba0",
+    "stock_tidaltrack_trampoline": "0xb59c20",
+    "stock_kugoucover_trampoline": "0xb59c30",
+    "stock_prev_trampoline": "0xb59c40",
+    "stock_mode_trampoline": "0xb59c50",
+    "stock_speed_trampoline": "0xb59c60",
+    "stock_open_preload_trampoline": "0xb59c70",
+    "stock_change_trampoline": "0xb59c80",
+    "stock_preload_trampoline": "0xb59c90",
+    "stock_memory_trampoline": "0xb59ca0",
+    "stock_start_queue_trampoline": "0xb59d40",
+    "stock_player_start_trampoline": "0xb59d50",
+    "stock_tidal_trampoline": "0xb59d70",
+    "stock_tidalplaylist_trampoline": "0xb59d80",
+    "stock_tidalalbum_trampoline": "0xb59d90",
+    "stock_tidalfavs_trampoline": "0xb59da0",
+    "stock_call_list_view_create": "0xbc6f54",
+    "stock_call_scroll_view_create": "0xbc6f60",
+    "stock_call_canvas_get_vgcanvas": "0xbc6984",
+    "stock_call_vgcanvas_save": "0xbc6990",
+    "stock_call_vgcanvas_translate": "0xbc69a8",
+    "stock_call_vgcanvas_set_line_width": "0xbc6a2c",
+    "stock_call_vgcanvas_stroke": "0xbc69fc",
+    "stock_call_vgcanvas_begin_path": "0xbc69b4",
+    "stock_call_vgcanvas_arc": "0xbc69e4",
+    "stock_call_vgcanvas_set_fill_color": "0xbc6a08",
+    "stock_call_vgcanvas_fill": "0xbc69f0",
+    "stock_call_vgcanvas_restore": "0xbc699c",
+    "stock_call_vgcanvas_line_to": "0xbc69d8",
+    "stock_call_vgcanvas_close_path": "0xbc69c0",
+    "stock_call_vgcanvas_set_fill_linear_gradient": "0xbc6a20",
+    "stock_call_vgcanvas_move_to": "0xbc69cc",
+    "stock_call_vgcanvas_set_stroke_color": "0xbc6a14",
+    "stock_call_edit_set_select": "0xbc67a4",
+    "stock_call_window_create": "0xbc6ef4",
+    "stock_call_canvas_offline_create": "0xbc7098",
+    "stock_call_canvas_offline_begin_draw": "0xbc70a4",
+    "stock_call_canvas_offline_end_draw": "0xbc70b0",
+    "stock_call_canvas_offline_destroy": "0xbc70bc",
+    "stock_call_bitmap_destroy": "0xbc7050",
+    "stock_call_widget_animator_prop_create": "0xbc67c8",
+    "stock_call_widget_animator_prop_set_params": "0xbc67d4",
+    "stock_call_slide_menu_set_spacer": "0xbc711c",
+    "stock_call_getAllPlayList": "0xbc6534",
+    "stock_call_bitmap_create_ex": "0xbc7044",
+    "stock_call_on_home_music_onclick": "0xbc6c00",
+    "stock_call_on_home_stream_onclick": "0xbc6c0c",
+    "stock_call_toolsThumbSpecCover": "0xbc6ed0",
+    "stock_call_toolsGetExternCover": "0xbc6ee8",
+    "stock_call_toolsGetAlbumCover": "0xbc6edc",
+    "stock_call_getAllAlbum": "0xbc6e70",
+    "stock_call_album_row": "0xbc7404",
+    "stock_call_vgcanvas_set_line_cap": "0xbc6a38",
+    "stock_call_main_loop": "0xbc6708",
+    "stock_call_toolsRandnum": "0xbc6eac",
+    "stock_call_mclGetPlayTime": "0xbc6e34",
+    "stock_call_player_play_pause": "0xbc723c",
+    "stock_call_mclStartPlayer": "0xbc6e10",
+    "stock_call_mclStop": "0xbc6e28",
+    "stock_call_mclGetPlayM3uFlag": "0xbc6e94",
+    "stock_call_player_playtime": "0xbc714c",
+    "stock_call_mcl_open_preload": "0xbc6e4c",
+    "stock_call_mclSetStartSeekTime": "0xbc6e40",
+    "stock_call_player_start_queue": "0xbc6e1c",
+    "stock_call_toolSetBackLight": "0xbc7368",
+    "stock_call_player_save_stop": "0xbc7314",
+    "stock_call_mclSetSavePlayStatus": "0xbc732c",
+    "stock_call_importPlayList": "0xbc74c4",
+    "stock_call_toolsGetDirectoryM3u8": "0xbc74d0",
+    "stock_call_awake_screen": "0xbc7224",
+    "stock_call_config_outputchannel": "0xbc7398",
+    "stock_call_mclSetDacPwr": "0xbc7350",
+    "stock_call_mclSetPcmMode": "0xbc73a4",
+    "stock_call_mclSetMute": "0xbc73b0",
+    "stock_call_tk_sha256_init": "0xbc6a98",
+    "stock_call_tk_sha256_hash": "0xbc6aa4",
+    "stock_call_tk_sha256_done": "0xbc6ab0",
+    "stock_call_fwupdate_tf": "0xbc71c4",
+    "stock_call_online_getkeyword_info": "0xbc74a0",
+    "stock_call_cJSON_GetArraySize": "0xbc747c",
+    "stock_call_online_getsize_coverlist": "0xbc74b8",
+    "stock_call_cJSON_GetArrayItem": "0xbc7488",
+    "stock_call_online_addcoverlist": "0xbc74ac",
+    "stock_call_slider_set_min": "0xbc6588",
+    "stock_call_slider_set_max": "0xbc6594",
+    "stock_call_slider_set_step": "0xbc65a0",
+    "stock_call_mclSetGaplessMode": "0xbc73bc",
+    "stock_call_slider_set_value": "0xbc65ac",
+    "stock_call_btctl_device_status_callback": "0xbc72d8",
+    "stock_call_getBtLinkStatus": "0xbc7278",
+    "stock_call_checkPairDev": "0xbc729c",
+    "stock_call_getBtLinkSize": "0xbc7260",
+    "stock_call_getBtLinkItem": "0xbc726c",
+    "stock_call_addBtLinkItem": "0xbc7284",
+    "stock_call_updateBtLinkStatus": "0xbc7290",
+    "stock_call_getBtService": "0xbc72a8",
+    "stock_call_initBluetoothParam": "0xbc72c0",
+    "stock_call_btctl_set_prompt_callback": "0xbc72cc",
+    "stock_call_btctl_set_a2dp_callback": "0xbc72e4",
+    "stock_call_btctl_create_daemon_thread": "0xbc72b4",
+    "stock_call_player_next_music": "0xbc7248",
+    "stock_call_player_prev_music": "0xbc7254",
+    "stock_call_disable_fb": "0xbc6c3c",
+    "stock_call_widget_on_paint_children": "0xbc7110",
+    "stock_call_saver_unlock": "0xbc6c48"
+  },
+  "tools": {
+    "clang": "Debian clang version 19.1.7 (3+b1)",
+    "ld.lld": "Debian LLD 19.1.7 (compatible with GNU linkers)",
+    "llvm-objcopy": "llvm-objcopy, compatible with GNU objcopy",
+    "imagemagick": "Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org"
+  }
+}
