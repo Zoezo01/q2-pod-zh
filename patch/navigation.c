@@ -525,6 +525,15 @@ int usable(void) {
 
 int usb_prompt(void) { return g_usblink_status == 2 && !g_usbdet_value && usable(); }
 
+/* stock's own prompts on top — the 「是否扫描音乐」 ask a mount brings, a card's messages: their
+ * pages are named msg… in its UI files, and their buttons answer the wheel and Centre as stock
+ * means them to. Without this the 1.9.9 allowlist dropped every key on them but Return, so the
+ * ask could not be answered at all. */
+int msg_prompt(widget_t *top) {
+    const char *n = top ? widget_get_prop_str(top, "name", "") : "";
+    return n && tk_str_start_with(n, "msg");
+}
+
 int allowed_top(widget_t *top) {
     return top && context_id(widget_get_prop_str(top, "name", (void *)0)) >= 0;
 }
@@ -4797,7 +4806,7 @@ int ringnav(void *ctx, event_t *event) {
      * does nothing, a double turns the screen off; stock turned it off on each one (#365). Its
      * wheel stays stock's volume. */
     int kb = key == KEY_CENTER && top && !tk_strcmp(widget_get_type(top), "keyboard");
-    if (!allowed_top(top) && !usb_prompt()) {
+    if (!allowed_top(top) && !usb_prompt() && !msg_prompt(top)) {
         drop_input();
         if (!kb) return result;
     }
