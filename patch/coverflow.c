@@ -1621,6 +1621,7 @@ static int closed(void *ctx, event_t *event) {
     return 0;
 }
 
+extern int library_fill_running(void); /* onlinematch.c: 补全封面与歌词 is working */
 /* A Coverflow page: the covers' moves and release are taken here (touch). */
 static widget_t *open_page(void) {
     /* 补全封面与歌词 is working: the two would share stock's song list, and the page then draws

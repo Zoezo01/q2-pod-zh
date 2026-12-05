@@ -1123,7 +1123,8 @@ static int cf_busy(void) {
     widget_t *top = window_manager_get_top_window(window_manager());
     const char *n = top ? widget_get_prop_str(top, "name", "") : "";
     return n && (tk_str_start_with(n, "coverflow") || !tk_strcmp(n, "album_page") ||
-                 !tk_strcmp(n, "artist_page") || !tk_strcmp(n, "localclass_page"));
+                 !tk_strcmp(n, "artist_page") || !tk_strcmp(n, "localclass_page") ||
+                 !tk_strcmp(n, "home_page"));
 }
 static void lf_step(void) {
     if (cf_busy()) return;
