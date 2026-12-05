@@ -495,7 +495,7 @@ static int pod_click(void *ctx, event_t *event) {
     if (i == POD_LIBRARY_FILL) { /* an action: start it, or stop the one running */
         if (library_fill_running())
             library_fill_cancel(), toast("已停止补全");
-        else if (library_fill_start()) {
+        else if (library_fill_start() && library_fill_open()) {
             int a = 0, s = 0, d = 0;
             char m[96];
             library_fill_counts(&a, &s, &d);
@@ -569,20 +569,61 @@ static int pod_click(void *ctx, event_t *event) {
     pod_text(i);
     return 0;
 }
+
+/* ---- 补全封面与歌词：跑的时候独占一屏，Return 就是停止 ---- */
+static widget_t *fill_win, *fill_head, *fill_note;
+
+static int fill_page_keyup(void *ctx, event_t *event) {
+    if (I(event, EVENT_KEY) != KEY_RETURN) return 0;
+    library_fill_cancel();
+    return 11; /* RET_STOP: the page closes itself, as photos' does */
+}
+
+static int fill_page_closed(void *ctx, event_t *event) {
+    fill_win = 0, fill_head = 0, fill_note = 0;
+    return 0;
+}
+
+/* The fill's own screen: nothing else runs beside it, so no list shares its records and Return is
+ * the one way out (and stops it). 0 when the page could not be made. */
+int library_fill_open(void) {
+    if (fill_win) return 1;
+    if (!(fill_win = page_open("fill_page", fill_page_closed, fill_page_keyup))) return 0;
+    fill_head = text(fill_win, 24, 132, 327, 34);
+    widget_set_text_utf8(fill_head, "补全封面与歌词");
+    theme_font(fill_head, ROLE_TITLE, FONT_ROW);
+    fill_note = text(fill_win, 24, 180, 327, 96);
+    widget_set_text_utf8(fill_note, "正在准备…");
+    theme_font(fill_note, ROLE_TITLE, FONT_ROW);
+    return 1;
+}
+
+/* Rewrites the screen's progress; 0 when there is no page. */
+int library_fill_page_text(void) {
+    char t[96];
+    if (!fill_win || !fill_note) return 0;
+    library_fill_text(t, sizeof t);
+    widget_set_text_utf8(fill_note, t);
+    return 1;
+}
+
+/* Done or stopped: the screen goes (lf_finish, onlinematch.c). */
+void library_fill_close(void) {
+    widget_t *w = fill_win;
+    if (!w) return;
+    fill_win = 0, fill_head = 0, fill_note = 0;
+    window_manager_close_window_force(window_manager(), w);
+}
+
 /* The fill's row while it runs (ringnav_sleep, ui_loop.c): its text and the spinner turn there. */
 void library_fill_row_text(void) {
     static unsigned last;
-    widget_t *l = sg.pod_label[POD_LIBRARY_FILL];
-    char t[64], now[64];
     unsigned at = (unsigned)time_now_ms();
-    /* At most once a second: the spinner turns several times a second, and a set_text each pass
-     * reset the row's press so the click often never reached pod_click. One write a second keeps
-     * the row tappable and still shows the progress. */
-    if (!l || at - last < 1000) return;
+    /* At most once a second. The fill's own screen takes the progress while it is up; the row
+     * keeps its name then. */
+    if (at - last < 1000) return;
     last = at;
-    library_fill_text(t, sizeof t);
-    widget_get_text_utf8(l, now, sizeof now);
-    if (tk_strcmp(now, t)) widget_set_text_utf8(l, t);
+    if (library_fill_page_text()) return;
 }
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;

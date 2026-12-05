@@ -1110,6 +1110,7 @@ static void lf_finish(void) {
     else
         snprintf(note, sizeof note, "补全完成：歌词 %d 首，封面 %d 张", saved, covers);
     if (lf.cover_written) coverflow_refresh_art();
+    library_fill_close(); /* the fill's own screen goes with the job */
     lf_clear();
     toast(note);
 }

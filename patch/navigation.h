@@ -910,6 +910,8 @@ int library_fill_start(void), library_fill_active(void), library_fill_running(vo
 void library_fill_text(char *out, unsigned n);
 void library_fill_row_text(void); /* settings.c: the row's progress, from ringnav_sleep */
 void library_fill_counts(int *albums, int *songs, int *diag);
+int library_fill_open(void), library_fill_page_text(void);
+void library_fill_close(void);
 void library_fill_tick(void);
 void library_fill_cancel(void);
 /* library_scan.c: 忽略专辑格式后缀 — strip "[flac]"-like suffixes from album names, returns songs changed */
