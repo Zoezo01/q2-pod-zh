@@ -1,5 +1,10 @@
 # Changelog
 
+- **2.0.2**:
+  - App Store: the **Apps**, **Games** and **Themes** tabs list their items from A to Z.
+  - Card: a card formatted on a Mac works in USB Storage. The computer saw only the card's small **EFI** partition, and after USB Storage the Q2 used EFI too, so every song showed Not Found.
+  - Power: with **Auto-standby** off, **Standby Limit** reads **Standby Off**, and selecting it shows **Turn on Auto-standby first**. A limit set with Auto-standby off did nothing (#748).
+  - Battery: with the screen off during a song, Q2 Pod checks for work once a second, not ten times a second. Near the end of a song it checks ten times a second again, so Gapless keeps its timing.
 - **2.0.1**:
   - Themes: a theme from the App Store can make Home's selected row bigger as you turn the wheel (`grow` in its `theme.txt`). Zune's grows.
   - App Store: **Remove** also deletes a folder an app made for itself, when the app names it (`removes=` in its `q2app`), such as Toolbox's apply folder.
