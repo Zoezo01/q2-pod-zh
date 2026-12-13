@@ -18,13 +18,14 @@
 #define SP_GIF_MAX (512u << 10)
 #define SP_W 375
 #define SP_H 320
-#define SP_CS 300 /* 3 s in all, in a GIF's hundredths: build.py BOOT_GIF_CS */
+#define SP_CS BOOT_GIF_CS /* 3 s in all, in a GIF's hundredths */
 /* Each frame shown 1/30 s or more: 3.33 hundredths, so a 30 fps GIF's 3s and 4s pass */
 #define SP_MIN_CS 3
-#define SP_GIF "anim.gif" /* the slot's copy: build.py BOOT_PLAY_GIF */
+#define SP_GIF BOOT_GIF_FILE /* the slot's copy, which BOOT_PLAY_GIF plays */
 /* the JPEG frames a slot held before (001.jpg to 046.jpg), removed with it */
 #define SP_FRAMES 46
-/* /mnt/data's room (17.7 MB in all) for the new frames beside the old: theme_pick.c's 2 */
+/* /mnt/data's room (17.7 MB in all) for a copied GIF beside an old slot's frames: theme_pick.c's 2
+ */
 #define SP_ROOM_MB 5
 /* cp's time, killed past it; sync's is FF_WAIT_MS */
 #define SP_WAIT_MS 30000
@@ -52,7 +53,7 @@ static int sub_blocks(const unsigned char *b, unsigned n, unsigned *i) {
 
 /* A GIF the picker takes: whole to its trailer, a 375x320 screen, every frame in it, each shown
  * SP_MIN_CS or more and SP_CS in all. A delay under 2 hundredths reads as 10, and a frame without
- * its own takes the last one's, as ffmpeg's GIF reader does. */
+ * a graphic control of its own is 10, as ffmpeg's GIF reader resets the delay after each frame. */
 static int startup_fits(const unsigned char *b, unsigned n) {
     if (n < 13 || (memcmp(b, "GIF87a", 6) && memcmp(b, "GIF89a", 6)) ||
         (b[6] | b[7] << 8) != SP_W || (b[8] | b[9] << 8) != SP_H)
@@ -79,6 +80,7 @@ static int startup_fits(const unsigned char *b, unsigned n) {
         ++i; /* the LZW code size */
         if (!sub_blocks(b, n, &i)) return 0;
         unsigned shown = delay < 2 ? 10 : delay;
+        delay = 10;
         if (shown < SP_MIN_CS || (total += shown) > SP_CS) return 0;
         ++frames;
     }

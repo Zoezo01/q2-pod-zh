@@ -297,10 +297,10 @@ MPRIS_LIBS = ['lib/libc-2.28.so', 'lib/libpthread-2.28.so', 'usr/lib/libdbus-1.s
 S90PLAY = 'etc/init.d/S90play'
 TAKEOVER_FLAG = '/tmp/q2pod-takeover'
 # Startup Screen's GIF (patch/startup_pick.c, docs/boot.md#startup-animation): BOOT_GIF names its slot, BOOT_GIF-a or
-# -b, whose JPEG frames BOOT_HOOK streams through one ffmpeg (BOOT_PLAY) at BOOT_GIF_FPS; the whole run is killed past
+# -b, which holds the card's GIF (BOOT_PLAY_GIF, below) or, saved before, JPEG frames, which BOOT_HOOK streams through
+# one ffmpeg (BOOT_PLAY) at BOOT_GIF_FPS; that run is killed past
 # BOOT_GIF_FRAME_MS for each frame in the slot plus BOOT_GIF_MARGIN_MS (6.6 s for 46 frames). A frame is 67 ms at
 # 15 fps, so 100 ms leaves room for a slow decode; the margin is ffmpeg's start from a cold flash.
-# ponytail: 100 ms and 2 s are guesses until a Q2 times ffmpeg's start and a frame's decode at power-on
 BOOT_GIF, BOOT_GIF_FPS, BOOT_GIF_FRAME_MS, BOOT_GIF_MARGIN_MS = '/mnt/data/boot-gif', 15, 100, 2000
 # One process for the run, where 2.0.1 started display_logo for each frame (100 ms or more each, so about 10 fps).
 # -re paces the frames by -framerate's timestamps (fbdev has no pacing of its own); -threads 1: 4.2's mjpeg decoder
@@ -315,7 +315,6 @@ BOOT_PLAY = (f'/usr/bin/ffmpeg -nostdin -v quiet -threads 1 -probesize 32 -re -f
 # stored (transpose=1), so nothing is converted at the pick. JPEG frames (BOOT_PLAY) are what a slot saved before
 # holds. A GIF frame costs ffmpeg far less than a JPEG one: palette lookups and LZW, no IDCT and no swscale scaler.
 # The run is cut at 1.5 times the GIF's longest length plus BOOT_GIF_MARGIN_MS (6.5 s), as it has no frame count here.
-# ponytail: -threads 1 and one CPU core's worth of transpose; its slice threads would take the second core
 BOOT_GIF_FILE, BOOT_GIF_CS = 'anim.gif', 300
 BOOT_GIF_GIF_MS = BOOT_GIF_CS * 10 * 3 // 2 + BOOT_GIF_MARGIN_MS
 BOOT_PLAY_GIF = (f'/usr/bin/ffmpeg -nostdin -v quiet -threads 1 -probesize 32 -re -f gif -i {BOOT_GIF}-$s/{BOOT_GIF_FILE} '
@@ -2553,7 +2552,8 @@ def stock_header(context, ranges, themes, dev=0, repo=REPO):
     names = ''.join(n.removesuffix('.png') + '\\0' for n in SETTINGS_ICONS)
     header.append(f'#define SETTINGS_ICON_NAMES "{names}"')
     header.append(f'#define TAKEOVER_FLAG "{TAKEOVER_FLAG}"')  # a takeover app's id, for S90play
-    header += [f'#define BOOT_GIF "{BOOT_GIF}"', f'#define BOOT_GIF_FPS {BOOT_GIF_FPS}']  # startup_pick.c, for S90play
+    header += [f'#define BOOT_GIF "{BOOT_GIF}"', f'#define BOOT_GIF_CS {BOOT_GIF_CS}',
+               f'#define BOOT_GIF_FILE "{BOOT_GIF_FILE}"']  # startup_pick.c, for S90play
     header.append(f'#define APP_UID {APP_UID}')  # card apps' uid (app_user.c), the card's at each mount
     # About: the stock firmware's version on its own row, and this build's on the CFW. Version row.
     header += [f'#define STOCK_VERSION "{STOCK_VERSION}"', f'#define Q2POD_VERSION "{VERSION}{f" dev {dev}" if dev else f" beta {BETA}" if BETA else ""}"',

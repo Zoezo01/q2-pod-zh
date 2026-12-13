@@ -585,21 +585,21 @@ def gif(size=(375, 320), delays=(7,) * 42, rect=(0, 0, 1, 1), trailer=True):
 
 
 @pytest.mark.parametrize('data', [gif(), gif(delays=(6, 7) * 23), gif(delays=(3, 4) * 42), gif(delays=(None,) * 30), gif(delays=(0,) * 30),
-                                  gif(delays=(1, 30, None)), gif(delays=(300,)), gif(rect=(374, 319, 1, 1)),
+                                  gif(delays=(1, 30, None)), gif(delays=(29,) * 10 + (None,)), gif(delays=(300,)), gif(rect=(374, 319, 1, 1)),
                                   gif()[:19] + b'\x21\xfe\x03abc\x00' + gif()[19:]])  # a comment passed
 def test_a_gif_within_the_limits_fits(fw, data):
     """375x320, every frame 1/30 s or more (a 30 fps GIF's 3s and 4s, a 15 fps one's 6s and 7s), 3 s in all; no delay,
-    or one under 2, is 10."""
+    or one under 2, is 10; a frame without a graphic control of its own is 10, not the last one's."""
     assert fw.fn('startup_pick__startup_fits', C.c_int, C.c_char_p, C.c_uint)(data, len(data)) == 1
 
 
 @pytest.mark.parametrize('data', [b'', b'GIF89a', gif(size=(320, 375)), gif(size=(376, 320)), gif(delays=(2,) * 10),
                                   gif(delays=(10,) * 31), gif(delays=(301,)), gif(delays=(None,) * 31), gif(delays=()),
                                   gif(trailer=False), gif()[:-3] + b'\x3b', gif(rect=(375, 0, 1, 1)), gif(rect=(0, 0, 0, 1)),
-                                  b'GIF87b' + gif()[6:], gif(delays=(29,) * 10 + (None,))])
+                                  b'GIF87b' + gif()[6:], gif(delays=(3,) + (None,) * 99)])
 def test_a_gif_past_the_limits_or_broken_does_not_fit(fw, data):
     """Another size, faster than 30 fps (2 hundredths, 50 fps), over 3 s, no frame, cut short, a frame off the screen, not a GIF; a frame
-    without a graphic control of its own shows for the last one's 29, past 3 s (10 would be 3 s whole)."""
+    without a graphic control of its own shows for 10, so a 3 then 99 of them is 993 hundredths, past 3 s."""
     assert fw.fn('startup_pick__startup_fits', C.c_int, C.c_char_p, C.c_uint)(data, len(data)) == 0
 
 
@@ -738,7 +738,7 @@ def test_the_boots_ffmpeg_plays_a_gif_that_fits_turned_to_the_screen(fw, tmp_pat
     args = host.tools_build.BOOT_PLAY_GIF.split()[1:]
     args[args.index('-i') + 1] = str(made)
     # fbdev takes every frame as it comes (AVFMT_VARIABLE_FPS | AVFMT_NOTIMESTAMPS): rawvideo the same way
-    args = [a for a in args if a != '-re'][:-3] + ['-vsync', 'passthrough', '-f', 'rawvideo', str(tmp_path/'out.raw')]
+    args = [a for a in args if a != '-re'][:-3] + ['-fps_mode', 'passthrough', '-f', 'rawvideo', str(tmp_path/'out.raw')]
     subprocess.run(['ffmpeg', *args], check=True)
     out = (tmp_path/'out.raw').read_bytes()
     assert len(out) == 90 * 320 * 375 * 4
