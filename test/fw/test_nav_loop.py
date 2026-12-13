@@ -564,6 +564,21 @@ def test_card_mounted_reads_proc_mounts(fw, mounts, mounted):
     assert fw.fn('card_mounted', C.c_int)() == mounted
 
 
+PARTS = b'major minor  #blocks  name\n\n  31        0       1024 mtdblock0\n 179        0 2147483648 mmcblk4\n'
+@pytest.mark.parametrize('parts, dev', [
+    (PARTS + b' 179        1     204800 mmcblk4p1\n 179        2 2147245056 mmcblk4p2\n', b'/dev/mmcblk4p2'),  # a Mac's
+    (PARTS + b' 179        1 2147479552 mmcblk4p1\n', b'/dev/mmcblk4p1'),  # one partition, as most cards
+    (PARTS, None), (None, None)])  # an unpartitioned card, or no list: stock's search
+def test_the_cards_volume_is_its_largest_partition(fw, parts, dev):
+    """USB storage exports, and remounts at its end, the partition q2mount mounts: stock's first was a Mac-formatted
+    card's EFI partition."""
+    Files(fw, {} if parts is None else {'/proc/partitions': parts})
+    fw.mock('stock_mountdev_trampoline', lambda out, *_: C.memmove(out, b'/dev/mmcblk4\0', 13) and 1)
+    out = C.create_string_buffer(64)
+    assert fw.fn('ringnav_mountdev', C.c_int, C.c_char_p)(out) == 1
+    assert out.value == (dev or b'/dev/mmcblk4') and len(fw.calls('stock_mountdev_trampoline')) == (dev is None)
+
+
 @pytest.mark.parametrize('fails, mounted, gone, tries', [(0, 1, 0, 1), (99, 0, 0, 1), (3, 1, 0, 4), (99, 1, 3, 3),
                                                         (99, 1, 0, 20)])
 def test_standby_unmount_retries_then_remounts_read_only_and_detaches(fw, fails, mounted, gone, tries):

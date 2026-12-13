@@ -295,6 +295,7 @@ extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(voi
     stock_btrows_trampoline(widget_t *, void *), stock_playlist_trampoline(widget_t *),
     stock_stream_trampoline(widget_t *, void *), stock_start_player_trampoline(void),
     stock_standby_trampoline(void), stock_cardmount_trampoline(void),
+    stock_mountdev_trampoline(char *),
     stock_config_write_trampoline(const char *, const char *, const char *, const char *),
     stock_usbmode_trampoline(void *, void *, void *, void *),
     stock_hscroll_start_trampoline(widget_t *), stock_wifi_page_trampoline(widget_t *, void *),

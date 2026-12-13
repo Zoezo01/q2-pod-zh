@@ -392,7 +392,9 @@ def mount_check():
         for name, takes in (('ntfs-3g', '$NTFS'), ('mount', '$FAT')):  # the card's kind; OPT=0: the driver refuses -o
             (tmp/'bin'/name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n[ "$1" = -o ] && [ "$OPT" = 0 ] && exit 1\n[ "{takes}" = 1 ]\n')
             (tmp/'bin'/name).chmod(0o755)
-        (tmp/'q2mount').write_bytes(Q2MOUNT_SH)
+        parts = tmp/'partitions'  # /proc/partitions: one partition, as most cards
+        parts.write_text('major minor  #blocks  name\n\n 179        0  62367744 mmcblk0\n 179        1  62351360 mmcblk0p1\n')
+        (tmp/'q2mount').write_bytes(Q2MOUNT_SH.replace(b'/proc/partitions', str(parts).encode()))
         (tmp/'q2mount').chmod(0o755)
         def mounted(script, **card):
             log.write_text('')
@@ -411,6 +413,15 @@ def mount_check():
         stock = '\tntfs-3g /dev/$MDEV /mnt/mmc\n\tif [ $? -ne 0 ];then\n\t\tmount /dev/$MDEV /mnt/mmc\n\tfi\n'
         hooked = 'MDEV=mmcblk0p1\n' + stock.replace(*(h.decode() for h in SD_MOUNT_HOOK)).replace('/usr/bin/q2mount', f'{tmp}/q2mount')
         assert mounted(hooked, FAT='1')[1] == mounted(q2mount, FAT='1')[1]  # q2mount mounted it: stock's lines don't run
+        # A Mac's GUID card: its 200 MB EFI partition is passed over with success, so stock's lines don't mount it
+        # either; the volume and the whole card are mounted as before, and a list awk can't read passes nothing over
+        parts.write_text('major minor  #blocks  name\n\n 179        0 2147483648 mmcblk0\n'
+                         ' 179        1    204800 mmcblk0p1\n 179        2 2147245056 mmcblk0p2\n')
+        assert mounted(q2mount, FAT='1') == mounted(hooked, FAT='1') == (0, [])
+        assert mounted(f'{tmp}/q2mount /dev/mmcblk0p2', NTFS='1') == (0, [f'ntfs-3g {o} /dev/mmcblk0p2 /mnt/mmc'])
+        assert mounted(f'{tmp}/q2mount /dev/mmcblk0', NTFS='1') == (0, [f'ntfs-3g {o} /dev/mmcblk0 /mnt/mmc'])
+        parts.unlink()
+        assert mounted(q2mount, NTFS='1') == (0, [f'ntfs-3g {o} {dev} /mnt/mmc'])
         (tmp/'q2mount').write_text('#!/bin/sh\nexit 1\n')  # one that can't mount: stock's lines, as before
         assert mounted(hooked, FAT='1')[1] == [f'ntfs-3g {dev} /mnt/mmc', f'mount {dev} /mnt/mmc']
     print('Card mount: for the card apps\' uid, else as stock mounts it, and stock\'s own lines after a failed q2mount, passed.')

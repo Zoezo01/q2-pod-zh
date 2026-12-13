@@ -185,6 +185,8 @@ HOOKS = {
     'toolsIntoStandby': (0x5d50c0, 'ringnav_standby', 'standby'),
     # Standby's card driver reload: no removed and inserted toasts on the wake
     'check_cardmount_status': (0x4f41c4, 'ringnav_cardmount', 'cardmount'),
+    # The card's volume for USB storage and the mount at its end: its largest partition (system.c)
+    'get_mountdev': (0x506fe8, 'ringnav_mountdev', 'mountdev'),
     # The Standby page's row click, which has no symbol: turning Auto-standby or Auto-shutdown on asks first (system.c)
     'standby_row': (0x4d24e8, 'ringnav_standby_row', 'standby_row'),
     # Auto-shutdown's seconds by its mode: stock's four times, then six more (system.c, SHUTDOWN_TIMES)
@@ -480,10 +482,17 @@ SCROBBLE_CA = 'etc/scrobble-ca.pem'
 # Card apps without root (patch/app_user.c, docs/internals.md#card-apps): APP_UID runs them, and the card is mounted for
 # it so they can still write it. q2mount mounts it for the mdev script (boot, a card put in, Standby's resume) and for USB
 # storage's end; a mount that refuses the option is done as stock does it, ntfs-3g then mount, without one.
+# A partition smaller than another on the card is left unmounted, with success so stock's lines don't mount it:
+# stock's script mounts each partition at /mnt/mmc, so a card formatted on a Mac (GUID scheme) also had its 200 MB EFI
+# partition there, and that alone showed when the volume itself didn't mount. The largest is also the one USB storage
+# exports and remounts (patch/system.c ringnav_mountdev). awk's numbers are doubles: a 2 TB card's 1 KB blocks fit.
 APP_UID = 1000
 Q2MOUNT = 'usr/bin/q2mount'
 Q2MOUNT_SH = f'''#!/bin/sh
-# The card at /mnt/mmc for card apps (uid {APP_UID}: tools/build.py), else as stock mounts it
+# The card at /mnt/mmc for card apps (uid {APP_UID}: tools/build.py), else as stock mounts it; only its largest partition
+p=${{1#/dev/}}
+[ "$(awk -v p=$p 'BEGIN {{ d = p; sub(/p[0-9]+$/, "", d) }} $4 == p {{ s = $3 }}
+    $4 ~ "^" d "p[0-9]+$" && $3 > m {{ m = $3 }} END {{ if (s != "" && s < m) print 1 }}' /proc/partitions 2>/dev/null)" ] && exit 0
 o=uid={APP_UID},gid={APP_UID}
 ntfs-3g -o $o "$1" /mnt/mmc 2>/dev/null || ntfs-3g "$1" /mnt/mmc 2>/dev/null ||
     mount -o $o "$1" /mnt/mmc 2>/dev/null || mount "$1" /mnt/mmc

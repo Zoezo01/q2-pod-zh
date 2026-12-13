@@ -625,6 +625,22 @@ int card_mounted(void) {
     m[n] = 0;
     return strstr(m, " /mnt/mmc ") != 0;
 }
+/* The card's volume (stock's get_mountdev, for USB storage's export and the mount at its end): its
+ * largest partition, the one q2mount mounts (tools/build.py Q2MOUNT_SH). Stock took the first, on a
+ * card formatted on a Mac (GUID scheme) its 200 MB EFI partition: the computer was shown that, and
+ * the Q2 mounted it after. No partition (an unpartitioned card): stock's own search. */
+int ringnav_mountdev(char *dev) {
+    char raw[4096], name[16], best[16] = ""; /* ponytail: the Q2's few block devices fit */
+    unsigned long long kb, most = 0;
+    state_read("/proc/partitions", raw, sizeof raw);
+    for (char *l = raw; (l = strstr(l, "\n"));)
+        if (__isoc99_sscanf(++l, "%*u %*u %llu %15s", &kb, name) == 2 &&
+            !strncmp(name, "mmcblk4p", 8) && kb > most)
+            most = kb, memcpy(best, name, sizeof best);
+    if (!most) return stock_mountdev_trampoline(dev);
+    snprintf(dev, 32, "/dev/%s", best); /* both callers' buffers are 64 bytes */
+    return 1;
+}
 static void logo_poll(void) {
     unsigned now = time_now_ms();
     const char *said = pw.logo_err;
