@@ -13,13 +13,10 @@ After the restart the Q2 opens on Q2 Pod's Home, and Setup opens over it once: *
 
 ## 2. Optional: Spotify
 
-Spotify needs Spotify Premium and a separate add-on, not included in Q2 Pod.
+Spotify needs Spotify Premium and a card app, not included in Q2 Pod.
 
-1. Download `q2-librespot-*.zip` here: https://github.com/DiamondBond/q2-librespot/releases/latest
-2. Unzip it onto the card's main folder. It adds a `.spotify` folder.
-3. On the Q2, open **Streaming → Spotify**, then pick **Q2** in the Spotify app on a phone on the same Wi-Fi.
-
-Or, with the Q2 on Wi-Fi, skip steps 1 and 2: **Library → App Store → Spotify** downloads and installs it.
+1. With the Q2 on Wi-Fi, open **Library → App Store** and install **Spotify**.
+2. Open **Streaming → Spotify**, then pick **Q2** in the Spotify app on a phone on the same Wi-Fi.
 
 ## 3. Optional: Rockbox
 

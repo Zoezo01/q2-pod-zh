@@ -144,7 +144,7 @@ never used as a fallback. It reloads only when its key (the queue path, usable p
 and parsed album tags) changes, and not at all in Full. The reload runs inside a paint, and AWTK
 drops what a paint invalidates when the frame ends, so a 0 ms timer then repaints the whole screen;
 otherwise the new art and its fit would reach only the regions repainted later. `g_playcover_finishflag` remains
-stock-owned. Now Playing and Spotify's page keep their black background behind the art.
+stock-owned. Now Playing and a source app's page keep their black background behind the art.
 
 **Carousel** replaces the lists and the art with stock's home carousel. It has eight cards: Now Playing, Library, Cover Flow, Folder, the Shortcut, Streaming, Playback Settings and System Settings. The Now Playing card stays with no song loaded, as the slide menu lays out hidden cards too, and its tap then opens nothing. The Shortcut card is the Shortcut row: it opens what the Shortcut setting chooses, and stays when that row is hidden (its card app not on the card), where tapping it shows a message. With Shortcut: None it stays too, and shows and opens what no choice would (Playlists): None applies to Home's list. The cards keep their own colours, as on the stock Home, whatever the Theme, accent or Light Mode. The wheel moves through the carousel ([internals.md](internals.md#home-carousel)), Centre opens the card and touch drags and taps as in stock; Return keeps stock's behaviour there. Leaving Carousel for Split or Full shows the main list.
 
@@ -336,9 +336,9 @@ output is not 40-pixel 8-bit RGBA with the same transparency; the manifest recor
 and the ImageMagick version under `changed_assets` and `tools`. `test/build.py` checks the
 packaged bytes, the sizes, and that each icon's average colour on black and on the Graphite
 selection grey matches the stock icon's, and that Minimal's runtime grey is neutral on black. Other 52-pixel images that land in settings rows, such as
-Streaming's Tidal logo (`list_tidal`, which the folder root may also use) and the Spotify row's
-build-added icon ([internals.md](internals.md#spotify)), keep their bytes and still scale down. The
-Spotify row's Now Playing page uses Now Playing's layout (`NP_*`), rounded art included. The recolouring of accent-red artwork
+Streaming's Tidal logo (`list_tidal`, which the folder root may also use) and the card app rows'
+build-added icon (`stream_app`), keep their bytes and still scale down. A
+source app's Now Playing page uses Now Playing's layout (`NP_*`), rounded art included. The recolouring of accent-red artwork
 (`ringnav_image_add`) works on the decoded bitmap, so it applies at either size.
 
 Brightness, Channel Balance, Max Volume and Default Volume use eight-pixel rounded, theme-aware bars
@@ -525,13 +525,12 @@ centred `s_scrlabel_white24c` (`tools/ipod.py`). The artist page's Albums tab dr
 stock chevron or payload row layouter, so it has none.
 
 The payload's own pages (`page_list`) draw the same `list_into` at x 302 on every row
-that opens another page or screen: Spotify's menu, its Downloads hub and Storage Management, its
-albums, playlists, artists, saved playlists and download jobs, and Download Controls; a card app's
+that opens another page or screen: a card app's
 lists, folders and phone-remote rows; Games, Ratings, Era's decades and
 albums; and the equalizer's Balance, Preamp, Presets, band, Frequency, Gain and Q rows and the
 Presets menu, the value moved left of it (`patch/peq_ui.c` `INTO`). A 64 px row with an empty detail
 centres its caption beside it. Rows that act in place (play, toggle, cycle a value) have none; on/off
-rows (EQ Enabled, a band's Band, Spotify's Shuffle, Streaming Configuration's services) carry stock's
+rows (EQ Enabled, a band's Band, Streaming Configuration's services) carry stock's
 `switch_on`/`switch_off` (`list_toggle`), as Shanling's settings rows do.
 
 ## Fast-scroll letter
@@ -587,7 +586,7 @@ Cover Flow and list thumbnails, and the disc placeholders shown there, squared o
 over the scaled image in the page's black, with an anti-aliased
 edge pixel, so opposite corners share the same pixel grid. The title is 22 pixels
 white (`NP_TITLE_PX`) over the 18-pixel (`NP_META_PX`) artist, `#CCCCCC` (`NP_ARTIST_RGB`), and
-album, `#BBBBBB` (`NP_ALBUM_RGB`); "3 of 12" and both times remain `#AAAAAA`. Spotify uses the same hierarchy. Long lines scroll, as stock.
+album, `#BBBBBB` (`NP_ALBUM_RGB`); "3 of 12" and both times remain `#AAAAAA`. A source app's page uses the same hierarchy. Long lines scroll, as stock.
 
 The art follows the player's cover on both Now Playing pages (`np_art_poll`, each lit UI pass).
 Stock's 250 ms timer reloads `img_cover` only when it finds one of three one-shot flags set: a
@@ -633,7 +632,7 @@ The bar is a four-pixel plain-colour line inside a 44-pixel seek target: a `#1C1
 8-pixel capsule (`NP_BAR_CLASSIC`; `bar_size` and `round_radius` set on the slider at runtime,
 `np_theme`) filled in the accent's light tone (Graphite `#6E6E6E`, 3.3:1; see [Display
 settings](#display-settings)), and shows stock's play/pause glyph on the art again. **Theme: Classic** makes it an iPod classic's
-20-pixel bar with the times beside it and turns the art in perspective over its reflection ([internals.md](internals.md#slanted-art)). Spotify's bar follows the theme's height up to its 8-pixel view: Minimal's line and Modern's capsule; under Classic Spotify's page is laid out as the local one (see Theme, Streaming's Now Playing).
+20-pixel bar with the times beside it and turns the art in perspective over its reflection ([internals.md](internals.md#slanted-art)). A source app's bar follows the theme's height up to its 8-pixel view: Minimal's line and Modern's capsule; under Classic Spotify's page is laid out as the local one (see Theme, Streaming's Now Playing).
 The asset holds Graphite's; `ringnav_playing` sets the current accent's. The volume shown over the page draws the same bar in the same fill, with Max Volume's triangle under it at the limit when one is set, as on every look of the volume. Tap or drag anywhere in the bar's taller target to seek; the page dots sit just above it so page swipes keep a separate target. The elapsed time
 is stock's label; the remaining time replaces stock's total. Sizes are `NP_*` constants in
 `tools/ipod.py`; see [internals.md](internals.md#now-playing-ipod).
@@ -894,7 +893,7 @@ Corners is Minimal's and Modern's setting, round on Minimal and square on Modern
 
 Each theme keeps its own accent, and the Accent row follows Theme in each. Minimal's
 (`MINIMAL_ACCENT`) cycles Ivory, Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green, Pink, Red;
-its default is Graphite, as its preset, and Rounded Corners is on until chosen off; Ivory draws Graphite's greys with its own fills (the progress bars, Spotify's, the
+its default is Graphite, as its preset, and Rounded Corners is on until chosen off; Ivory draws Graphite's greys with its own fills (the progress bars, a source app's, the
 PEQ curve and the visualizer) in `MINIMAL_FILL`, white on the dark track; a scrub's fill is pure
 white. Another accent colours the selection card, those fills and every mapped red, as in Classic,
 and the card keeps the rows' own ink and stock's `#AAAAAA` metadata. Minimal's grey icons and
@@ -939,7 +938,7 @@ own drawing) keeps Minimal's layout under this theme's colours and font.
 - **Home.** 32 px rows in Classic's face, the gloss band and the white chevron on the selected row. In Split, with **Library on Home** on, Library is a list on Home's left with the pane beside it (off, Library opens its page). With **Row Preview** on, the pane shows the highlighted row (off, it shows Now Playing's art on every row, and Home reads no counts). Both are Classic's own switches (`IPOD HOMELIB`, `IPOD ROWPREVIEW`, on unless chosen), saved at once with no restart, and choosing Classic turns them on. With both on: Now Playing and the Library's rows the current cover, Shuffle the note and the song count, Cover Flow the album count, Folder its icon, Games the game count, Streaming the services, Settings the card's free space.
 - **Library's Search row.** The Library, its page and Home's list, leads with **Search** (`library_search`, a set without Library icons), the pull-down's stock search: Home's list hides the pull. Its pane is the Library's, and Shuffle's note moves to the row after it.
 - **Update Library and USB mode.** A round icon on the page, not stock's screens. While the library updates the line reads "312 of 704 songs" over a progress bar, against the songs it had before, with Cancel by touch; a first scan or a folder's shows stock's text and no bar. Connected says to eject before disconnecting under USB Storage; USB Audio and DAC have no line. Classic's status bar stays over USB mode's page, as over every other page, with no title (no Q2 Pod) and no clock. Update Library's dialog covers the bar, so it paints the same bar itself, titled Update Library with no clock. The slider pages, Set Time and the lock screen have it too: Set Time's reads the date being set with no clock, and the lock screen's has the date at its left, where a title is, with no clock. Once the computer ejects the card, USB Storage's page says OK to Disconnect, in every theme. See [internals.md](internals.md#themes).
-- **Spotify's Now Playing.** It takes local Now Playing's places: the 178 px art at x 16, y 22, turned over its reflection; the title, artist and album at x 206 from y 38 (34 and 62 under it); the 20-pixel bar from x 66 to 309 at y 245 with the 21 px times beside it, narrowed as local Now Playing's for a long track. The bar shows its position and the scrub's diamond; the page's name and play state are in the title bar.
+- **A source app's Now Playing.** It takes local Now Playing's places: the 178 px art at x 16, y 22, turned over its reflection; the title, artist and album at x 206 from y 38 (34 and 62 under it); the 20-pixel bar from x 66 to 309 at y 245 with the 21 px times beside it, narrowed as local Now Playing's for a long track. The bar shows its position and the scrub's diamond; the page's name and play state are in the title bar.
 - **Info.** Now Playing's third page is a list of nine rows in Classic's face, each name on the left and its value on the right in grey, a long value ending in an ellipsis: 20 px rows from under the top row to the page dots, names 100 px wide from x 20, values to x 355.
 - **Its font.** The face is a subset of TeX Gyre Heros Bold (`assets/fonts`, GUST Font License), a play mark added at U+25B6 (View Queue's, [Queue menu](internals.md#queue-menu)), renamed and shipped as `fonts/classic-light.ttf`; `assets/fonts/README-classic-light.txt` says what changed and where the original is. Where it lacks a character, `fonts/bold.ttf` stands in ([Home](#home)).
 

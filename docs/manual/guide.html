@@ -334,7 +334,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><b>Cover Flow:</b> your albums as covers (<a href="#cf">Cover Flow</a>).</li>
     <li><b>Folder:</b> the folders on the card. If an OTG drive is connected, select SD or OTG first.</li>
     <li><b>Shortcut:</b> Playlists. To change it, use <b>Shortcut</b> in <a href="#appearance">Appearance</a>. It can also open a card app or game. <b>None</b> removes the row.</li>
-    <li><b>Streaming:</b> TIDAL, Spotify, your card apps, Tidal Downloads, AirPlay and Configuration (<a href="#c6">Chapter 6</a>).</li>
+    <li><b>Streaming:</b> TIDAL, your card apps (Spotify is one), Tidal Downloads, AirPlay and Configuration (<a href="#c6">Chapter 6</a>).</li>
     <li><b>Settings:</b> shows <b>Playback</b> and <b>System</b> where the list was, as on an iPod.</li>
   </ul>
   <div class="sub">
@@ -471,11 +471,11 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td><code>.ratings.tsv</code></td><td>A copy of your ratings, to read on a computer</td><td>Q2 Pod</td></tr>
       <tr><td><code>.coverflow/</code></td><td>Cover Flow artwork, and playlist pictures</td><td>Q2 Pod</td></tr>
       <tr><td><code>.sldp/</code></td><td>The Shanling cover cache</td><td>Stock</td></tr>
-      <tr><td><code>.spotify/</code></td><td>The Spotify add-on. <code>cache/</code> keeps your login and downloads</td><td>You</td></tr>
+      <tr><td><code>.librespot/</code></td><td>The Spotify card app. <code>cache/</code> keeps your login and downloads</td><td>You</td></tr>
       <tr><td><code>.tidal/</code></td><td>Tidal songs you downloaded or played, to play offline</td><td>Q2 Pod</td></tr>
     </tbody>
   </table>
-  <p>For free space, remove <code>.coverflow/</code>: Q2 Pod makes it again. Cover Flow must have 16 MB free. Do not remove <code>.spotify/cache/</code> or <code>.tidal/</code>: this signs you out or removes offline songs. Set their size in <a href="#stream-config">Streaming Configuration</a>.</p>
+  <p>For free space, remove <code>.coverflow/</code>: Q2 Pod makes it again. Cover Flow must have 16 MB free. Do not remove <code>.librespot/cache/</code> or <code>.tidal/</code>: this signs you out or removes offline songs. Set their size in <a href="#stream-config">Streaming Configuration</a>.</p>
   </div>
 
 </section>
@@ -813,7 +813,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Max Volume</td><td>Limits the volume: turn the wheel to set it, then push Centre. The volume bar shows a triangle at the limit.</td></tr>
       <tr><td>Mono Audio</td><td>Mixes the channels for each ear. DSD and AirPlay stay stereo.</td></tr>
       <tr><td>Crossfeed</td><td>Mixes some of each channel into the other: Off (default), Low, Medium or High. Not for Line Out, a USB DAC or Spotify.</td></tr>
-      <tr><td>Swap L/R</td><td>Swaps the left and right channels. DSD and AirPlay do not change. For Spotify on the jack, pause and play after the change.</td></tr>
+      <tr><td>Swap L/R</td><td>Swaps the left and right channels. DSD and AirPlay do not change.</td></tr>
       <tr><td>Require Output</td><td>Plays only to headphones, Bluetooth, a USB DAC or AirPlay. Off by default. If headphones do not play, set it off and on.</td></tr>
       <tr><td>Enlarged Album Art</td><td>Fills the screen with the cover after 10 s on Now Playing.</td></tr>
       <tr><td>Digital Filters</td><td>The Shanling DAC filter.</td></tr>
@@ -832,20 +832,19 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <p><b>TIDAL</b> is Shanling’s. In <b>Tidal Downloads</b>, <b>Download Playing Songs</b> saves the current album or playlist in the background, without saved songs. Push again to stop. Saved songs play offline, in the <b>Tidal Cache</b> size (<a href="#stream-config">Streaming Configuration</a>). <b>Clear All Downloads…</b> removes them.</p>
 
   <div class="sec">
-  <h2 id="spinstall"><img class="hicon" src="../../assets/icons/stream_spotify.png" alt="">Install Spotify</h2>
-  <p>Browse and play Spotify on the Q2: Liked Songs, your playlists, saved albums and artists, Search and downloads. You must have Spotify Premium and an add-on on the card. The Q2 is also a Spotify Connect speaker that your phone can control.</p>
-  <div class="note important"><p><span class="label">If playback does not start on your account</span> (<b>Spotify refused this account</b>), see <a class="web" href="https://github.com/DiamondBond/q2-pod/issues/98">issue #98</a> (github.com/DiamondBond/q2-pod/issues/98).</p></div>
+  <h2 id="spinstall"><img class="hicon" src="../../assets/icons/stream_app.png" alt="">Install Spotify</h2>
+  <p>Browse and play Spotify on the Q2: Liked Songs, your playlists, saved albums and artists, Search and downloads. You must have Spotify Premium and the Spotify card app. The Q2 is also a Spotify Connect speaker that your phone can control.</p>
+  <div class="note important"><p><span class="label">If playback does not start on your account</span> (each song fails), see <a class="web" href="https://github.com/DiamondBond/q2-pod/issues/98">issue #98</a> (github.com/DiamondBond/q2-pod/issues/98).</p></div>
   <p class="task">To install Spotify:</p>
   <ol class="steps">
     <li>On Wi-Fi, select <b>Library → App Store → Spotify</b> (<a href="#apps">Install apps</a>).</li>
-    <li>Or manually: download <code>q2-librespot-*.zip</code> from github.com/DiamondBond/q2-librespot/releases/latest. Unzip it to the card’s root, to make a <code>.spotify</code> folder. (On a Mac, Cmd+Shift+. shows hidden folders.)</li>
   </ol>
   <p class="task">To pair it, one time:</p>
   <ol class="steps">
     <li>Put your phone on the Q2’s Wi-Fi network, then open <b>Streaming → Spotify</b> on the Q2.</li>
     <li>In the Spotify app’s device list, select <b>Q2</b>. The page becomes the menu, and the card keeps the login. After this, the Q2 operates without the phone.</li>
   </ol>
-  <p>To update, unzip a newer release on top of it. Your login stays. To browse, use q2-librespot 1.3 or newer, and 1.10 for Downloaded Playlists. To remove Spotify, delete <code>.spotify</code>.</p>
+  <p>The App Store updates and removes it. An update keeps your login. Remove deletes your login and downloads. A login from a previous version stays.</p>
   </div>
 
   <div class="sec">
@@ -855,12 +854,10 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><b>More…</b> at the end of a list loads more. <b>Search:</b> type the words first, then select Tracks, Albums, Artists or Playlists.</li>
     <li><b>Queue a song:</b> hold Play/Pause on it. <b>Now Playing</b>, <b>Queue</b> and <b>Playback Settings</b> (Shuffle and Repeat) show while a song plays.</li>
     <li><b>Account</b> shows the signed-in account, and signs out.</li>
-    <li><b>Loading…</b> shows while a song starts. If no audio comes in 15 seconds, it shows “Playback didn’t start”: go back and try again.</li>
     <li><b>Controls:</b> Play/Pause, Next, Previous and the wheel operate as for your own music. Centre operates as on Now Playing.</li>
     <li><b>Change the output</b> while it plays: pause, then play again.</li>
   </ul>
-  <p>After each start of the Q2, open Streaming → Spotify one time to show the Q2 in Spotify again. To keep battery charge, Spotify stops 30 seconds after a pause when you are out of its menu, or after 2½ minutes if nothing played. Open it again to start it. A song from your library pauses Spotify. A cast from the phone stops your own music.</p>
-  <p>For Bluetooth and USB output, you must have a current <code>.spotify/aplay.sh</code>. With a previous version, Spotify plays on the headphone jack. An add-on version that cannot browse can play from the phone, and tells you to update it.</p>
+  <p>After each start of the Q2, open Streaming → Spotify one time to show the Q2 in Spotify again. A song from your library pauses Spotify. A cast from the phone stops your own music.</p>
   </div>
 
   <div class="sec">
@@ -869,7 +866,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <ul>
     <li><b>Download Controls</b>, a downloaded playlist’s last row: <b>Update Download</b>, <b>Retry Failed</b>, <b>Pause</b>, <b>Resume</b> and <b>Cancel Download</b>. Collections download one at a time. After a restart, select Resume. Cancel keeps completed songs.</li>
     <li><b>Partly downloaded</b> collections can open. Offline, the Q2 skips the missing songs.</li>
-    <li><b>Downloads stay</b> until you remove them. <b>Spotify Cache</b> limits only streamed songs.</li>
+    <li><b>Downloads stay</b> until you remove them.</li>
     <li><b>Storage Management:</b> select playlists or tracks, then <b>Remove Selected…</b>, or select <b>Clear All Downloads…</b>. When you remove a playlist, songs in other playlists stay. Clear All keeps your login. Sign-out removes the login and the downloads.</li>
   </ul>
   </div>
@@ -895,9 +892,8 @@ http://stream.radioparadise.com/mp3-128</pre>
   <table>
     <thead><tr><th>Row</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td>Tidal Cache, Spotify Cache</td><td>Card space for each service: 512 MB to 8 GB, 2 GB by default. Push to change. Tidal removes its oldest songs after the next download. Spotify applies it when it next starts.</td></tr>
-      <tr><td>Erase Spotify Data</td><td>Push two times to erase the Spotify login, cache and logs (they show your account and songs). Spotify Cache goes back to 2 GB.</td></tr>
-      <tr><td>Stop Streaming Services</td><td>Stops Spotify, Tidal (also a Tidal download) and card apps immediately. Use it if your own music does not play correctly after a stream. To start Spotify again, open it.</td></tr>
+      <tr><td>Tidal Cache</td><td>Card space for Tidal: 512 MB to 8 GB, 2 GB by default. Push to change. Tidal removes its oldest songs after the next download.</td></tr>
+      <tr><td>Stop Streaming Services</td><td>Stops Tidal (also a Tidal download), a radio station and card apps immediately. Use it if your own music does not play correctly after a stream. To start a card app again, open it.</td></tr>
       <tr><td>The services</td><td>A switch for each service: Off hides it from Streaming.</td></tr>
     </tbody>
   </table>
@@ -1282,7 +1278,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <li><b>Themes</b> show in <b>Display → Appearance → Theme</b>, after the four built-in themes. The Themes tab has no <b>Update All</b>: push each theme that shows <b>UPDATE</b>.</li>
     <li>A theme can have its own fonts and pictures: pictures on the status bar, behind the selected row, under Now Playing and under the lists. Cover Flow, the lock screen and Centred Now Playing keep their own look.</li>
     <li><b>Rockbox</b> shows in Library → Apps. Its themes show when Rockbox is installed, and go with it.</li>
-    <li><b>When you remove Spotify</b>, its login stays. <b>Erase Spotify Data</b> (<a href="#stream-config">Configuration</a>) erases it.</li>
+    <li><b>When you remove Spotify</b>, its login and downloads go too.</li>
     <li><b>Card apps</b> show in Streaming or Library → Apps, and games in Library → Games. USB storage stops them until it ends: close a game first. An app that syncs music updates your library when nothing plays. If one does not start, select <b>Stop</b> and its name, then open it.</li>
     <li><b>Space:</b> the card must have space for the download, the unpacked files, and 64 MB more.</li>
   </ul>
@@ -1384,7 +1380,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <li>All error messages, word for word.</li>
     <li>If the Q2 started again by itself: <code>q2-crash.log</code> from the card, with <code>.1</code> and <code>.2</code> if there.</li>
   </ol>
-  <p>Do not include passwords, tokens or keys. Do not post <code>.scrobble.ini</code> or <code>.spotify/cache</code>.</p>
+  <p>Do not include passwords, tokens or keys. Do not post <code>.scrobble.ini</code> or <code>.librespot/cache</code>.</p>
 
   <div class="legal">
     <p>Q2 Pod is an independent project and is not affiliated with, endorsed by or sponsored by Shanling, Apple or Google. Shanling and Q2 are trademarks of Shanling. Cover Flow, iPod, iPhone, AirPods and AirPlay are trademarks of Apple Inc. Spotify is a trademark of Spotify AB. The Shanling firmware included in release images remains Shanling’s. Q2 Pod’s code and documentation are released under the GNU General Public License, version 3.</p>
