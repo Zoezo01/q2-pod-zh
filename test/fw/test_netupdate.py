@@ -1695,7 +1695,7 @@ def test_no_toast_when_the_page_is_left_covered_or_the_check_stopped(fw):
 
 
 def test_an_app_pressed_while_another_installs_waits_and_a_second_press_takes_it_out(fw):
-    p = Page(fw, b'me/foo', b'me/bar', b'me/baz')
+    p = Page(fw, b'me/bar', b'me/baz', b'me/foo')
     p.click(1)
     p.click(2)
     p.click(3)
@@ -2892,14 +2892,26 @@ def test_a_press_while_a_remove_ends_keeps_its_row_until_it_returns(fw):
     card = Disk(fw, {SOURCES: b'-me/q2-foo Foo\nme/q2-bar Bar\n', b'/mnt/mmc/.q2/apps/foo.tag': b'1.0',
                      b'/mnt/mmc/.q2/apps/foo.files': b'.foo/q2-foo\n', FOO_APP: b'\x7fELF foo'})
     s = Store(fw, card, wifi=0)
-    assert s.labels() == ['Installed', 'Install']
-    s.click(1), s.click(1)  # Foo's Remove, pressed twice
+    assert s.labels() == ['Install', 'Installed']  # Bar, Foo: by name
+    s.click(2), s.click(2)  # Foo's Remove, pressed twice
     assert s.sh.job == JOB_REMOVE
     seen = toast_ends_the_job(fw, s)
     s.click(0)  # Check for Updates while it runs
     assert seen == [RET_REPEAT, 0] and s.sh.job == JOB_REMOVE and FOO_APP not in card.files
     assert s.wait() == 0 and s.labels() == ['Install']
     assert s.toasts == ['Wait for the one in progress', 'Foo removed']
+
+
+def test_each_tab_lists_its_apps_by_name_whatever_the_case(fw):
+    """The rows go by name, A to Z whatever the case, as Library's Apps and Games do, under Check for Updates; the list
+    keeps its own order (the card's copy, Update All's)."""
+    card = Disk(fw, {SOURCES: b'me/q2-zed zed\nme/q2-foo Foo\nme/q2-apt apt\n[Games]\nme/q2-tic Tic\nme/q2-two 2048\n'})
+    s = Store(fw, card, wifi=0)
+    table = fw.var('shelf_apps', App * SH_MAX)
+    names = lambda: [table[i].name.decode() for i in list(s.sh.map)[1:s.sh.rows]]
+    assert s.sh.map[0] == ROW_CHECK and names() == ['apt', 'Foo', 'zed'] and table[0].name == b'zed'
+    fw.fn('shelf_tab', None, C.c_int)(1)
+    assert names() == ['2048', 'Tic']
 
 
 def test_a_check_stopped_part_way_is_done_again_at_the_next_open(fw):
@@ -2940,10 +2952,10 @@ def checked(fw, listed=TWO, first=TWO, **replies):
 
 def test_a_check_stopped_by_a_press_keeps_the_updates_found_before(fw):
     s, net = checked(fw)
-    net.only, net.during = b'https://raw', lambda k: k == CHUNKS - 1 and s.click(1)  # Foo's row, as the list comes in
+    net.only, net.during = b'https://raw', lambda k: k == CHUNKS - 1 and s.click(2)  # Foo's row, as the list comes in
     assert s.run() == 0 and net.urls[-1].startswith(b'https://raw')  # a fresh list, then no release asked
     assert s.sh.cancel == 1 and s.labels() == ['Update', 'Update']
-    s.click(1)
+    s.click(2)  # Foo's, under Bar's
     assert s.sh.job == JOB_INSTALL and s.sh.app == 0 and s.sh.armed == 0  # an update, not Remove's first press
 
 
@@ -2965,7 +2977,7 @@ def test_apps_after_a_check_stops_unanswered_keep_their_update_with_a_fresh_list
                          ids=['moved to another repo', 'dropped'])
 def test_an_app_moved_or_dropped_keeps_no_update_from_before(fw, listed):
     s, _ = checked(fw, listed=listed, latest=(0, 429, None))
-    assert s.run() == 0 and s.labels() == ['Installed', 'Update']
+    assert s.run() == 0 and s.labels() == ['Update', 'Installed']  # Bar, Foo
 
 
 @pytest.mark.parametrize('latest', [(0, 404, None), (0, 302, b'https://github.com/me/q2-foo/releases')],
@@ -3507,12 +3519,12 @@ def test_another_app_s_remove_leaves_rockbox_and_its_themes(fw):
     card = Disk(fw, {SOURCES: b'x/q2-rockbox Rockbox\nx/q2-rockbox-themes Rockbox Themes\nme/q2-foo Foo\n', **rockbox,
                      FOO_APP: b'bin', b'/mnt/mmc/.q2/apps/foo.files': b'.foo/q2-foo\n', b'/mnt/mmc/.q2/apps/foo.tag': b'2.0'})
     s = Store(fw, card, wifi=0)
-    assert s.labels() == ['Installed', 'Installed', 'Installed']
-    s.click(3)
-    s.click(3)
+    assert s.labels() == ['Installed', 'Installed', 'Installed']  # Foo, Rockbox, Rockbox Themes: by name
+    s.click(1)
+    s.click(1)
     assert s.run() == 0 and s.toasts[-1] == 'Foo removed' and FOO_APP not in card.files
     assert {path: card.files.get(path) for path in rockbox} == rockbox  # the themes go with Rockbox alone
-    assert s.labels() == ['Installed', 'Installed', 'Install']
+    assert s.labels() == ['Install', 'Installed', 'Installed']
 
 
 def test_the_themes_pressed_once_rockbox_left_the_card_ask_for_it(fw):
@@ -3655,7 +3667,8 @@ def test_only_a_checked_id_reaches_the_shell_from_a_list_or_a_zip(fw, put):
         assert s.toasts == ['The download is not a usable app'] and len(ran) == 3 and ran[1].startswith('busybox unzip -l ')
     elif not (entry and '\n' in put):  # a zip's name with a newline (no FAT card holds one) is held to the forms alone; else
         # Foo went in and out, so each call was made; a zip's file with it, moved by its name
-        assert s.toasts[-2:] == ['Foo is ready in Streaming', 'Foo removed']
+        foo = s.toasts.index('Foo is ready in Streaming')  # its row's place is its name's
+        assert s.toasts[foo:foo + 2] == ['Foo is ready in Streaming', 'Foo removed']
         assert all(any(re.fullmatch(form, c) for c in ran) for form in shell)
         assert not entry or (b'/mnt/mmc/' + put.encode()) in card.moves(b'/mnt/mmc/.foo/')
     # -rf, the one value that is an id, goes the whole way too
@@ -4655,7 +4668,7 @@ def theme_rows(fw, s):
 
 
 def test_the_themes_tab_lists_the_cards_themes_with_their_states(fw):
-    """The card's themes.list as the page opens: its themes of this firmware's level in its order, none on the other
+    """The card's themes.list as the page opens: its themes of this firmware's level by name, none on the other
     tabs. A theme's detail is blank (the list names no author); its state is its theme.txt's: none INSTALL, its version
     line the list's INSTALLED, another or none in the file's first 510 bytes UPDATE. The Themes tab's badge counts its
     UPDATE rows; Update All, the apps' own, doesn't show for them."""
@@ -4663,8 +4676,8 @@ def test_the_themes_tab_lists_the_cards_themes_with_their_states(fw):
     s = theme_store(fw, {CHALK: theme_txt(b'2'), b'/mnt/mmc/Q2Pod/themes/slate/theme.txt': theme_txt(b'0'),
                          b'/mnt/mmc/Q2Pod/themes/late/theme.txt': theme_txt(b'1', before=b'author ' + b'x' * 500 + b'\n'),
                          b'/mnt/mmc/Q2Pod/themes/bare/theme.txt': b'q2theme 1\nname Bare\nend\n'}, listed=listed)
-    assert theme_rows(fw, s) == ['Chalk', 'Slate Night', 'Late', 'Bare'] and fw.var('shelf_tn', C.c_int).value == 4
-    assert s.labels() == ['Installed', 'Update', 'Update', 'Update'] and set(s.details()) <= {'', ' '}
+    assert theme_rows(fw, s) == ['Bare', 'Chalk', 'Late', 'Slate Night'] and fw.var('shelf_tn', C.c_int).value == 4
+    assert s.labels() == ['Update', 'Installed', 'Update', 'Update'] and set(s.details()) <= {'', ' '}
     assert s.props[(88, '_b2')] == 3 and (s.props[(88, '_b0')], s.props[(88, '_b1')]) == (0, 0) and s.all_label() is None
     fw.fn('shelf_tab', None, C.c_int)(0)
     assert theme_rows(fw, s) == [] and s.labels() == ['Install']  # Apps: Foo
@@ -4835,14 +4848,14 @@ def test_only_a_checked_theme_id_reaches_the_shell(fw):
     listed = ''.join(f'{e}  1  1  Evil\n' for e in evil).encode() + b'-rf  2  1  Dash\nchalk  2  1  Chalk\n'
     zips = {b'-rf': theme_zip('-rf'), b'chalk': theme_zip()}
     s = theme_store(fw, listed=listed)
-    s.net.replies[TH_GET] = [(0, 200, None, zips[b'-rf']), (0, 200, None, zips[b'chalk'])]
-    assert theme_rows(fw, s) == ['Dash', 'Chalk']
+    s.net.replies[TH_GET] = [(0, 200, None, zips[b'chalk']), (0, 200, None, zips[b'-rf'])]
+    assert theme_rows(fw, s) == ['Chalk', 'Dash']
     s.wifi = 1
     for r in (1, 2):
         s.click(r), s.run()
         s.click(r), s.click(r), s.run()
-    assert [t for t in s.toasts if 'ready' in t or 'removed' in t] == ['Dash is ready in Appearance', 'Dash removed',
-                                                                       'Chalk is ready in Appearance', 'Chalk removed']
+    assert [t for t in s.toasts if 'ready' in t or 'removed' in t] == ['Chalk is ready in Appearance', 'Chalk removed',
+                                                                       'Dash is ready in Appearance', 'Dash removed']
     forms = [re.escape(c).replace('ID', '([a-z0-9-]{1,15})', 1).replace('ID', r'\1') for c in (
         f'rm -rf {STAGING}', 'sync',
         f"busybox unzip -l -qq {STAGING}/ID.part 'Q2Pod/themes/ID/*' -x '*/._*'  > {STAGING}/ID.list",
@@ -4858,12 +4871,12 @@ def test_a_theme_pressed_during_a_job_waits_its_turn_inside_the_queue(fw):
     (SH_MAX) it is told to wait, as Update All adds nothing more."""
     s = theme_store(fw, listed=LISTED_THEMES + b'quill  1  1  Quill\n')
     s.online_click(1)  # Chalk
-    s.click(2)  # Slate, meanwhile
-    assert s.labels() == ['Checking…', 'Waiting…', 'Install'] and list(s.sh.wait)[:s.sh.waiting] == [TH_ROW + 1]
+    s.click(3)  # Slate Night, meanwhile, under Quill
+    assert s.labels() == ['Checking…', 'Install', 'Waiting…'] and list(s.sh.wait)[:s.sh.waiting] == [TH_ROW + 1]
     assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == TH_ROW + 1  # Slate's turn
     s.sh.waiting = SH_MAX
     s.sh.wait[:] = [-1] * SH_MAX
-    s.click(3)  # Quill, the queue full
+    s.click(2)  # Quill, the queue full
     assert s.sh.waiting == SH_MAX and s.toasts[-1] == 'Wait for the one in progress'
     table = fw.var('shelf_apps', App * SH_MAX)
     table[0].latest = b'2.0'

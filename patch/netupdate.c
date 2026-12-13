@@ -820,7 +820,7 @@ void netupdate_poll(void) {
 
 /* The App Store (Library's row): its Apps, Games and Themes tabs (app_store.c draws them), then
  * Check for Updates, Update All while an app offers Update, and a row per app or theme of the open
- * tab, in its list's order: its name over its GitHub owner (a theme's, nothing), or what is
+ * tab, by name: its name over its GitHub owner (a theme's, nothing), or what is
  * happening to it, and its state at the row's end. One job at a time on one thread: a check (the
  * list, then the latest tags) on opening or from Check for Updates, an install, a remove, Spotify's
  * erase (Streaming → Configuration's, shelf_erase) or Setup's language pack (shelf_languages). An
@@ -1546,7 +1546,7 @@ static int sh_closed(void *ctx, event_t *event) {
 static const char *const sh_tabs[3] = { N_("Apps"), N_("Games"), N_("Themes") };
 
 /* The rows: Check for Updates, Update All on Apps and Games while an app on either offers Update,
- * then the open tab's apps (sh_shown) or themes in their list's order; built again when a job's end
+ * then the open tab's apps (sh_shown) or themes by name; built again when a job's end
  * or the tab changes which. The tabs' badges and Update All's count are counted here too: only a
  * job's end changes them. */
 static void sh_rows(void) {
@@ -1554,9 +1554,13 @@ static void sh_rows(void) {
     for (int i = 0; i < shelf_n; ++i) updates[(int)apps[i].game] += sh_updatable(i);
     for (int i = TH_ROW; i < TH_ROW + shelf_tn; ++i) updates[2] += sh_updatable(i);
     if ((sh.updates = updates[0] + updates[1]) && sh.tab != 2) map[n++] = ROW_ALL; /* not themes' */
+    int first = n;
     for (int i = 0; i < shelf_n; ++i)
         if (sh_shown(i) && apps[i].game == sh.tab) map[n++] = i;
     for (int i = TH_ROW; sh.tab == 2 && i < TH_ROW + shelf_tn; ++i) map[n++] = i;
+    for (int r = first; r < n; ++r) /* by name, as Library's Apps and Games are: an insertion */
+        for (int k = r, i = map[r]; k > first && strcasecmp(sh_name(map[k - 1]), sh_name(i)) > 0; --k)
+            map[k] = map[k - 1], map[k - 1] = i;
     if (sh.page && (n != sh.rows || memcmp(map, sh.map, sizeof map))) {
         memcpy(sh.map, map, sizeof map);
         sh.rows = 0;
