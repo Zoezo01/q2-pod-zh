@@ -664,11 +664,12 @@ long long now_ns(void) {
     clock_gettime(1, (void *)&t); /* CLOCK_MONOTONIC: the same clock in hciplayer and demo */
     return t.s * 1000000000LL + t.ns;
 }
-unsigned long long now_ms(void) { /* not now_ns() / 1e6: no __udivdi3 here */
+unsigned long long now_ms_on(int clock) { /* not now_ns() / 1e6: no __udivdi3 here */
     struct {
         long s, ns;
-    } t;
-    clock_gettime(1, (void *)&t); /* CLOCK_MONOTONIC, librespot's at= clock and the press stamp's on
-                                     both sides */
+    } t = { 0 }; /* struct timespec */
+    clock_gettime(clock, (void *)&t);
     return (unsigned long long)(unsigned)t.s * 1000 + (unsigned)t.ns / 1000000;
 }
+/* CLOCK_MONOTONIC, librespot's at= clock and the press stamp's on both sides */
+unsigned long long now_ms(void) { return now_ms_on(1); }

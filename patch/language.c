@@ -257,10 +257,9 @@ void language_keyboard(widget_t *kb) {
              *upper = panel ? widget_lookup(kb, "upper", 1) : 0,
              *key = upper ? widget_lookup(upper, "page:lower", 1) : 0; /* the arrow */
     if (!key) return;
-    static const char *const image[] = { "normal", "pressed", "over", "disable", "focused" };
     char style[STYLE_KEY];
-    for (unsigned i = 0; i < sizeof image / sizeof *image; ++i)
-        widget_set_prop_str(key, style_key(style, image[i], "bg_image"), "");
+    for (unsigned i = 0; i < INK_BUTTON; ++i)
+        widget_set_prop_str(key, style_key(style, ink_state[i], "bg_image"), "");
     int zh = lg.zh;
     const char *page = zh ? "page:chinese" : "page:kana";
     widget_set_name(key, page);

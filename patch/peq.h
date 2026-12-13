@@ -200,6 +200,8 @@ typedef struct {
 } vis_tap;
 long long now_ns(void);
 unsigned long long now_ms(void); /* CLOCK_MONOTONIC */
+/* now_ms on clock, a clock_gettime id: 7 CLOCK_BOOTTIME counts Standby */
+unsigned long long now_ms_on(int clock);
 /* Crossfade (docs/internals.md#crossfade): demo writes the next track change's fade, an int in ms,
  * 0 for none; hciplayer's filter maps the file read-only and holds the outgoing track's tail for
  * it. */
@@ -397,6 +399,8 @@ int rate_kept(int k, unsigned key); /* ratings.c: the kept hearts of row key in 
 /* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */
 int tag_split_artists(void);
 int tag_split_has(const char *tag, const char *name, int artists);
+/* coverflow_albums.c: dst given src's rows; src destroyed */
+void songs_replace(void *dst, void *src);
 void *song_list(void);            /* coverflow_albums.c: an empty stSongInfo deque */
 void *favourites_of(void *songs); /* ratings.c: songs' My Fav ones, 0 for none */
 /* A card app's covers (coverflow.c) and the rows they show (addon.c) */
@@ -883,9 +887,8 @@ int np_centred(void); /* np_centred.c: the open Now Playing is Centred's */
  * under the other themes; Classic's bar on a canvas (its scrub cue with mark), 0 where none. */
 int stream_ipod(widget_t *art, widget_t *const text[4], widget_t *elapsed, widget_t *remain,
                 widget_t *bar, widget_t *heart);
-/* np_bar.c: Classic's times and bar fitted to a track sec long; 1 when they moved. Not in a
- * paint. */
-int ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec);
+/* np_bar.c: Classic's times and bar fitted to a track sec long. Not in a paint. */
+void ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec);
 int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark);
 /* navigation.c's and clock.c's painters for Classic's info screen (lockscreen.c); colours are
  * final. */

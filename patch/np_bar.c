@@ -23,11 +23,11 @@ static int ipod_bar_x(int sec) {
  * (0 or less) leaves them, so the page keeps the build's "-9:59" boxes and widest bar, or the last
  * track's, whose times hold the 0:00 an unknown length shows. Each keeps its y and height and
  * repaints where it was and where it goes, so the caller is outside a paint, which loses its
- * invalidates (#116). 1 when any moved. */
-int ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec) {
-    if (sec <= 0) return 0;
+ * invalidates (#116). */
+void ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec) {
+    if (sec <= 0) return;
     const int c = np_centred();
-    int x = ipod_bar_x(sec), tw = x - (bar_x0[c] - time_w[c][0]), bw = 375 - 2 * x, moved = 0;
+    int x = ipod_bar_x(sec), tw = x - (bar_x0[c] - time_w[c][0]), bw = 375 - 2 * x;
     widget_t *w[] = { elapsed, remain, bar };
     const int to[3][2] = { { x - NP_IPOD_TIME_GAP - tw, tw },
                            { x + bw + NP_IPOD_TIME_GAP, tw },
@@ -37,9 +37,7 @@ int ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec) {
         widget_invalidate_force(w[i], (void *)0);
         widget_move_resize(w[i], to[i][0], I(w[i], W_Y), to[i][1], I(w[i], W_H));
         widget_invalidate_force(w[i], (void *)0);
-        moved = 1;
     }
-    return moved;
 }
 
 /* The remaining time, once after a frame whose paint np_sync wrote it in: its invalidate there is

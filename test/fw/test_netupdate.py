@@ -2730,7 +2730,7 @@ def test_without_a_newer_release_the_row_keeps_its_name(fw):
 
 class Store:
     """The App Store opened for real on a Disk, on top while open: each row's detail, the toasts, the wait timer, the
-    worker, the standby holds, the clocks (now_ms, boot_ms), the card's free bytes (statfs) and the card mounted (/proc/mounts,
+    worker, the standby holds, the clocks (now_ms, now_ms_on(7)), the card's free bytes (statfs) and the card mounted (/proc/mounts,
     card_mounted). Row 0 is Check for Updates, the list's apps under it (app_rows)."""
     def __init__(self, fw, card, wifi=1, thread=0, free=1 << 30):
         self.fw, self.card, self.wifi, self.free, self.seconds, self.slept = fw, card, wifi, free, 5000, 0

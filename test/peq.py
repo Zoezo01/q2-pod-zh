@@ -3135,6 +3135,8 @@ int main(void) {
 SHELF_SHIM = r"""
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
+unsigned long long now_ms_on(int clock) { struct timespec t; clock_gettime(clock, &t); return t.tv_sec * 1000ULL + t.tv_nsec / 1000000; } /* peq.c's */
 int card_path(const char *path) { return 1; } /* addon.c's */
 /* remove_extra's reads (spotify.c's, addon.c's): no q2app here; test/fw's test_netupdate.py checks it */
 unsigned state_read(const char *path, char *raw, unsigned size) { return 0; }

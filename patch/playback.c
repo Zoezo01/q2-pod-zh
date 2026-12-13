@@ -168,8 +168,8 @@ volatile int wheel_mute __attribute__((section(".scratch")));
 /* A card app's wheel (addon_player.c): n ticks, clockwise (KEY_NEXT, down a list) for n > 0, each
  * a press and a release posted as SyncLink's keys are (ringnav_post_key, so Buttons Lock passes
  * them), as many as leave WHEEL_QUEUE_FREE slots, wheel_post's guard; each stamps a ring frame, so
- * tick_gate takes it as a finger's. Returns the ticks posted. */
-int wheel_remote(int n) {
+ * tick_gate takes it as a finger's. */
+void wheel_remote(int n) {
     unsigned char *loop = main_loop();
     unsigned short *q = loop ? *(unsigned short **)(loop + LOOP_QUEUE) : 0;
     int key = n > 0 ? KEY_NEXT : KEY_PREV, k = 0;
@@ -180,7 +180,6 @@ int wheel_remote(int n) {
         ringnav_post_key(loop, 1, key);
         ringnav_post_key(loop, 0, key);
     }
-    return k;
 }
 
 /* main_loop_queue_event (tools/build.py QUEUE_LEAF): the one way into the UI loop's queue, for
@@ -2047,9 +2046,7 @@ int ringnav_load_directory(const char *dir) {
     void *kept = song_list();
     for (i = 0; i < size; ++i)
         if (!no_path(deque_at(dq, i))) _deque_push_back(kept, deque_at(dq, i));
-    deque_clear(dq);
-    deque_assign(dq, kept);
-    deque_destroy(kept);
+    songs_replace(dq, kept);
     return (int)deque_size(dq);
 }
 

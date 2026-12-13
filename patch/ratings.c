@@ -344,8 +344,12 @@ static void rate_paint(void) {
     widget_set_text_utf8(widget_get_child(panel, 0), caption);
 }
 
-/* What's under the picker takes a touch again, or doesn't. */
-static void rate_outside(widget_t *win, int on) {
+/* The picker shown and touchable, or not; and what's under it takes a touch again, or doesn't. */
+static void rate_vis(widget_t *win, int on) {
+    widget_t *panel = rate_panel(win);
+    widget_set_visible(panel, on, 0);
+    /* stock's hit test skips only the insensitive, hidden or not */
+    widget_set_sensitive(panel, on);
     widget_t *out = widget_lookup(win, "rate_out", 0);
     if (!out) return;
     widget_set_visible(out, on, 0);
@@ -359,10 +363,7 @@ static void rate_close(int save) {
     widget_t *win = st.rate_on;
     if (!win) return;
     st.rate_on = (void *)0;
-    widget_t *panel = rate_panel(win);
-    widget_set_visible(panel, 0, 0);
-    widget_set_sensitive(panel, 0); /* stock's hit test skips only the insensitive, hidden or not */
-    rate_outside(win, 0);
+    rate_vis(win, 0);
     int n = ra.rate_pick;
     if (save && ra.rate_album) { /* the menu's album or artist, still on its page */
         void *a = window_manager_get_top_window(window_manager()) == win ? qm_record() : (void *)0;
@@ -423,10 +424,7 @@ int rate_show(widget_t *win, int pick, int k, unsigned key) {
     ra.rate_table = k, ra.rate_album = key;
     ra.rate_armed = 0, ra.rate_at = 0;
     rate_paint();
-    widget_t *panel = rate_panel(win);
-    widget_set_visible(panel, 1, 0);
-    widget_set_sensitive(panel, 1);
-    rate_outside(win, 1);
+    rate_vis(win, 1);
     return 1;
 }
 /* Now Playing's, on the playing track's rating. */

@@ -212,9 +212,7 @@ static void artist_order(void *list, void *mine) {
         for (unsigned i = 0; i < n; ++i)
             if (k < m ? at[i] == (int)k : at[i] < 0) _deque_push_back(out, deque_at(list, i));
     free(at);
-    deque_clear(list);
-    deque_assign(list, out);
-    deque_destroy(out);
+    songs_replace(list, out);
 }
 static int artist_cf_gone(void *win, event_t *event) {
     if (win == lp.art_cf_win) lp.art_cf_win = (void *)0;
@@ -480,9 +478,7 @@ int music_records(void *list, int discovery) {
         int hidden = discovery ? library_scope_hidden(path) : spoken(path);
         if (I(r, REC_TYPE) != 8 || !hidden) _deque_push_back(music, r);
     }
-    deque_clear(list);
-    deque_assign(list, music);
-    deque_destroy(music);
+    songs_replace(list, music);
     return (int)deque_size(list);
 }
 /* Library -> Songs (load_localclass_list's default): stock reads into the staging deque and copies

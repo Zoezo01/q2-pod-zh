@@ -38,6 +38,12 @@ void *song_list(void) {
     deque_init(d);
     return d;
 }
+/* dst emptied and given src's rows; src destroyed. */
+void songs_replace(void *dst, void *src) {
+    deque_clear(dst);
+    deque_assign(dst, src);
+    deque_destroy(src);
+}
 
 /* Its rows (*count its result) in a deque of their own; shared with queue_menu.c. */
 void *staged(int (*query)(void *), void *arg, int *count) {
@@ -852,9 +858,7 @@ void *sorted(void) {
 int coverflow_sort(void *list, int sort) {
     void *out = ordered(list, sort, 0);
     if (out == list) return 0;
-    deque_clear(list);
-    deque_assign(list, out);
-    deque_destroy(out);
+    songs_replace(list, out);
     return 1;
 }
 /* albums (split's rows) in place by year, as year_sql, or by name (Playback's Artist album order
@@ -883,9 +887,7 @@ void coverflow_by_year(void *albums) {
             if (!taken[i] && (I(deque_at(albums, i), REC_ID) == -1) == unknown)
                 _deque_push_back(out, deque_at(albums, i));
     free(taken), free(v);
-    deque_clear(albums);
-    deque_assign(albums, out);
-    deque_destroy(out);
+    songs_replace(albums, out);
 }
 
 /* Album order: disc, then track, then path, so an untagged album keeps its file-name order and a

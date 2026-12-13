@@ -82,9 +82,7 @@ void slider_open(widget_t *win) {
     static const char *const sliders[] = { "slider_backlight", "slider_maxvol", "slider_balance",
                                            "slider_bootvol" }, /* [SLIDER_*] */
         *const hide[] = { "img_dec",     "img_add",      "img_left",        "img_right",
-                          "img_volleft", "img_volright", "label_backlight", "label_vol" },
-                             *const states[] = { "normal", "pressed", "over", "disable",
-                                                 "focused" };
+                          "img_volleft", "img_volright", "label_backlight", "label_vol" };
     char key[32];
     widget_t *s = (void *)0, *c;
     unsigned kind = 0;
@@ -111,8 +109,8 @@ void slider_open(widget_t *win) {
                            70); /* its bar's rows 31..38 of a wide touch */
     /* stock's slider fills its knob in this colour, then draws the theme's icon on it, and has no
      * knob with neither (slider_knobless) */
-    for (unsigned i = 0; i < sizeof states / sizeof *states; ++i)
-        widget_set_prop_int(s, style_key(key, states[i], "border_color"), 0);
+    for (unsigned i = 0; i < INK_BUTTON; ++i)
+        widget_set_prop_int(s, style_key(key, ink_state[i], "border_color"), 0);
     st.slider_win = win;
     st.slider_w = s;
     st.slider_kind = (unsigned char)kind;
