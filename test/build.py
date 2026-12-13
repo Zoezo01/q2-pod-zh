@@ -428,7 +428,7 @@ def mount_check():
 mount_check()
 
 def validate_assets(directory):
-    import functools, json, re, struct, subprocess
+    import functools, json, struct, subprocess
     from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
     from ipod import (ART_PLACEHOLDERS, sized_art, AUDIT, TOOLBAR_SWITCHES, BOTTOM, CONFIRM, VOLUME, BIGCOVER, BC_ART, BC_TITLE_PAD, QUICK_SETTINGS, QS_TOP, QS_LABEL_GAP, QS_LABEL_H,
                       QS_LABEL_W, QS_ROW_GAP, QS_PITCH, QS_BAR, QS_TOUCH, QS_EDGE, QS_SUN, HOME_LABEL_END, HOME_LIST_W, HOME_TEXT_X, HOME_TOP, PITCH, ARTIST_PAGE, HOME_OURS, HOME_PAGE, HOME_ROWS, NAVBAR_ONLY, PLAYING_PAGE, SET_ROW, SET_ROWS, SET_TOP, UI_ASSETS,
@@ -652,7 +652,7 @@ def validate_assets(directory):
     daemon = read('stock.squashfs', BLUETOOTHD)  # a connection the other side opens: 30 s to 1 s
     assert read('rootfs.squashfs', BLUETOOTHD) == zero_pdr(daemon.replace(*BT_GRACE), BLUETOOTHD) != zero_pdr(daemon, BLUETOOTHD)
     # bluealsa: the A2DP Sink default, the two DROP jumps, the silence sites, and one appended LOAD payload.
-    from build import BT_DROP, BT_DROP_HANDLER, BT_DROP_PAYLOAD, BT_SILENCE_SITES, BT_SINK_DEFAULT, patch_bluealsa, segments
+    from build import BT_DROP, BT_DROP_HANDLER, BT_DROP_PAYLOAD, BT_SILENCE_SITES, BT_SINK_DEFAULT, patch_bluealsa
     old, new = read('stock.squashfs', BLUEALSA), read('rootfs.squashfs', BLUEALSA)
     header = segments(old)[-1][0]
     allowed = set(range(header, header+32))
@@ -675,7 +675,6 @@ def validate_assets(directory):
     for name in FONT_NOTICES:
         assert read('rootfs.squashfs', 'release/assets/default/raw/fonts/' + name) == (ROOT/'assets/fonts'/name).read_bytes()
     # Centred Now Playing's page is English, as the iPod page is (english_ui)
-    from build import CJK
     from ipod import PLAYING_STOCK
     stock_page = decode(read('rootfs.squashfs', 'release/assets/default/raw/ui/' + PLAYING_STOCK))
     assert not any(CJK.search(n[2].get('text', '')) for n in walk(stock_page))
@@ -1164,7 +1163,7 @@ def validate_assets(directory):
     # Every geometry set's built list windows take the row height of the page's pitch
     # immediates (art pages take art_pitch), and its rows fit.
     from theme import builtins, geometry_sets, SCHEMA
-    from ipod import CLASSIC_LIGHT_FONT_SRC, PAGE_KIND as page_kind, page_rows
+    from ipod import PAGE_KIND as page_kind, page_rows
     built = set(run('unsquashfs', '-l', directory/'rootfs.squashfs').split())
     # Classic's Playlists rows (pl_row) are the theme's page_detail high in a list pitched at song_pitch: one height.
     for t in builtins():
@@ -1252,7 +1251,6 @@ def validate_assets(directory):
             size = SCHEMA['bar.title.font_size'].field
             assert {t[size] for t in builtins() if g in geometry_sets([t])} == {g.bar_px}, g.name  # the theme's bar text is the set's
         if g.np_ipod:  # Classic's Now Playing: its text fits, in status_metrics' model (stb scales ascent - descent to the size)
-            from fontTools.ttLib import TTFont
             face = TTFont(CLASSIC_LIGHT_FONT_SRC, lazy=True)
             cmap = face.getBestCmap()
             ink = lambda text, px: math.ceil(sum(face['hmtx'][cmap[ord(c)]][0] for c in text) * px / (face['hhea'].ascent - face['hhea'].descent))
