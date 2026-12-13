@@ -1893,6 +1893,7 @@ def test_remind_daily_off_in_config_reads_off(fw):
 
 def test_standby_limit_cycles_its_four_choices_and_saves_each(fw):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
+    fw.var('g_standbyflag', C.c_ubyte).value = 1  # Auto-standby on
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     standby = view.children[0]
     texts = []
@@ -1903,6 +1904,17 @@ def test_standby_limit_cycles_its_four_choices_and_saves_each(fw):
     assert [re.findall(r'\d+', t) for t in texts] == [[str(h)] for h in hours] + [[]]  # each limit's hours, then none
     assert texts[-1].endswith('Off')
     assert settings.written == [('STANDBYLIMIT', v) for v in (1, 2, 3, 0)]
+
+
+def test_standby_limit_without_auto_standby_says_so_and_keeps_its_choice(fw):
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
+    fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    standby, said = view.children[0], []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: said.append(C.string_at(info + 8)) and 0)
+    assert ui.text(label_of(standby)) == 'Standby Limit: Standby Off'  # only Auto-standby starts a Standby
+    click(ui, standby)
+    assert said == [b'Turn on Auto-standby first'] and settings.written == []
+    assert ui.text(label_of(standby)) == 'Standby Limit: Standby Off'
 
 
 def test_charge_limit_switches_and_takes_effect_on_the_next_pass(fw, st):

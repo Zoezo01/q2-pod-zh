@@ -416,7 +416,7 @@ int ringnav_bt_connect_start(int pause) {
 }
 /* Standby limit's hours per choice: pod_text's row and ringnav_standby (system.c) sleep by it. */
 const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3 };
-static void pod_text(int i) {
+void pod_text(int i) {
     static const char *const names[][4] = {
         { N_("Charge Limit (%u%%)") },
         { N_("Wake: Single Press"), N_("Wake: Double Press") },
@@ -499,7 +499,9 @@ static void pod_text(int i) {
     const char *toggle = names[i][0] && !names[i][1] && i != POD_CF_REFRESH ? tr(names[i][0]) : 0;
     char room[128];
     const char *text = toggle ? toggle : tr(names[i][v]);
-    if (i == POD_CHARGE || (i == POD_STANDBY && v))
+    if (i == POD_STANDBY && !g_standbyflag) /* only Auto-standby's timer starts a Standby */
+        text = tr("Standby Limit: Standby Off");
+    else if (i == POD_CHARGE || (i == POD_STANDBY && v))
         tk_snprintf(room, sizeof room, text, i == POD_CHARGE ? CHARGE_STOP : standby_hours[v]),
             text = room;
     if (toggle)
@@ -522,6 +524,10 @@ static void pod_text(int i) {
 int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     pod_settings();
+    if (i == POD_STANDBY && !g_standbyflag) { /* the limit kept as it is */
+        toast(tr("Turn on Auto-standby first"));
+        return 0;
+    }
     if (i == POD_CF_SORT)
         coverflow_sort_step();
     else if (i == POD_CF_REFRESH) {

@@ -110,7 +110,9 @@ int ringnav_standby_row(widget_t *button, event_t *event) {
         while (held && widget_get_child(wm, held - 1) != page) --held;
         if (!held || !switch_off(row)) return 0;
     }
-    return stock_standby_row_trampoline(button, event);
+    int r = stock_standby_row_trampoline(button, event);
+    pod_text(POD_STANDBY); /* Power's Standby Limit row, under this page, reads Auto-standby */
+    return r;
 }
 
 /* Auto-shutdown's times (docs/internals.md#auto-shutdown-times) in seconds, by its mode: stock's

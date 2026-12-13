@@ -6,6 +6,7 @@ import ctypes as C
 
 import pytest
 
+from conftest import POD
 from test_nav_painters import Ui
 
 CONFIRM = b'dialog/confirminfo_dialog'
@@ -201,3 +202,15 @@ def test_a_standby_rows_label_is_stocks_key_to_row_5_then_ours(fw):
         label(C.addressof(dst), row, C.addressof(stock))
         got.append(dst.value)
     assert got == keys + [b'15min', b'20min', b'25min', b'30min', b'45min', b'1h']
+
+
+def test_either_switch_writes_powers_standby_limit_row_again(fw, st):
+    """Power's page stays open under Standby's, so its Standby Limit row follows Auto-standby as it turns on or off."""
+    page = Standby(fw, st)
+    label = page.ui.add('hscroll_label', page.ui.window('powermanager_page'), name='limit')
+    fw.fn('pod_label', None, C.c_void_p, C.c_int)(label.addr, POD['POD_STANDBY'])
+    assert page.ui.text(label) == 'Standby Limit: Standby Off'
+    page.click(0)  # Auto-standby on, accepted
+    assert page.ui.text(label) == 'Standby Limit: Off'
+    page.click(1)  # Auto-shutdown on, accepted: Auto-standby off
+    assert page.ui.text(label) == 'Standby Limit: Standby Off'

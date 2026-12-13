@@ -1028,6 +1028,7 @@ def alarms(q2):
 @pytest.mark.parametrize('presses, hours, late', [(1, O['STANDBY_LIMIT_1'], 5), (2, O['STANDBY_LIMIT_2'], 0),
                                                  (3, O['STANDBY_LIMIT_3'], 5)])
 def test_a_standby_limit_chosen_on_power_ends_that_long_a_standby_in_a_power_off(q2, presses, hours, late):
+    q2.fw.var('g_standbyflag', C.c_ubyte).value = 1  # Auto-standby on: the limit counts only in a Standby
     q2.open('systemset/powermanager_page')
     assert q2.screen.row('Standby Limit') == 'Standby Limit: Off'
     for _ in range(presses):

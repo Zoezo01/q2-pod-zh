@@ -966,6 +966,7 @@ void svc_hidden(char *s);
 int stream_config(void *ctx, event_t *event);
 int pod_click(void *ctx, event_t *event);
 void pod_label(widget_t *label, int i);
+void pod_text(int i); /* a pod row's label written again, if it is still there */
 int theme_setup(int t);
 extern const char *const lock_names[4];
 int lock_choice(void);
