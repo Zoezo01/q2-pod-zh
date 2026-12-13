@@ -11275,54 +11275,56 @@ m=ShelfMachine({LIST:bytearray((ROOT/'sources.list').read_bytes()),SPOT_TAG:byte
                 '/proc/mounts':bytearray(b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n')})  # the card, for card_mounted before a remove
 m.rockbox_mode=0; m.wifi=-1; apps_open(m)
 BLANK=m.labels()[2]; assert BLANK in ('',' ')  # Check for Updates' blank detail: ' ' under a theme's separators
-assert m.labels()==['App Store','Check for Updates',BLANK,'Rockbox','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Toolbox','Install','Photos','Install','Internet Radio','Install','Attune','Install','Languages','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
+assert m.labels()==['App Store','Check for Updates',BLANK,'AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
 tab=lambda key: m.call(address=payload_syms['store_tabs_key'],args=(m.page,O[key],0,0),gap=0,count=5_000_000)
-assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'Buddy','Install','Arcade Games','Install','2048','Install','Dino Runner','Install','Flappy Bird','Install','Cave Story','Install','ClassiCube','Install','Doom','Install','Wings','Install','Q2A Miami','Install','Six Track','Install','Q2 Hero','Install','Wordle','Install','Connect Four','Install','Tic-Tac-Toe','Install','Chess & Checkers','Install','iPod Classic: Collection','Install','Emu Hub','Install','Artemis','Install','Music Quiz','Install','Daily Red','Install']
-assert tab('KEY_BACK_BTN')==1 and m.labels()[3:5]==['Rockbox','Install'] and tab('KEY_CENTER')==0; passed()  # Next opens Games, Previous Apps
+assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'2048','Install','Arcade Games','Install','Artemis','Install','Buddy','Install','Cave Story','Install','Chess & Checkers','Install','ClassiCube','Install','Connect Four','Install','Daily Red','Install','Dino Runner','Install','Doom','Install','Emu Hub','Install','Flappy Bird','Install','iPod Classic: Collection','Install','Music Quiz','Install','Q2 Hero','Install','Q2A Miami','Install','Six Track','Install','Tic-Tac-Toe','Install','Wings','Install','Wordle','Install']
+assert tab('KEY_BACK_BTN')==1 and m.labels()[3:5]==['AirPlay','Install'] and tab('KEY_CENTER')==0; passed()  # Next opens Games, Previous Apps
 m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.spotify']=[]; apps_open(m)
-assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Spotify','Installed','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Toolbox','Install','Photos','Install','Internet Radio','Install','Attune','Install','Languages','Install']
+assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']
+SP=m.labels().index('Spotify')  # its name's label, its state's next; its row SP//2, the rows by name under Update All
 m.reply=(ROOT/'test/shelf/q2-librespot.json').read_bytes(); shelf_job(m)
 assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of fifty, an app's after the games: its redirect, headers only, no API request
 assert m.opts[10065]=='/etc/scrobble-ca.pem' and m.opts[64]==1 and m.opts[81]==2 and 20108 not in m.opts
-assert m.labels()[12]=='Update' and m.labels()[2]=='Checked just now' and '/tmp/q2-shelf.json' not in m.files  # q2-v1.8 against the latest q2-v1.9
+assert m.labels()[SP+1]=='Update' and m.labels()[2]=='Checked just now' and '/tmp/q2-shelf.json' not in m.files  # q2-v1.8 against the latest q2-v1.9
 assert m.toasts[-1][3]=='2 apps can be updated'; passed()  # the opening check's end, the page on top: Rockbox, there by hand, and Spotify
 m.row(0); assert m.toasts[-1][3]=='2 apps can be updated' and len(m.threads)==1; passed()  # within SH_RECHECK_MS: no requests
-toasts=len(m.toasts); m.close(); m.now+=9*60*1000; apps_open(m); assert len(m.threads)==1 and m.labels()[12]=='Update' and len(m.toasts)==toasts; passed()  # still fresh: no requests
+toasts=len(m.toasts); m.close(); m.now+=9*60*1000; apps_open(m); assert len(m.threads)==1 and m.labels()[SP+1]=='Update' and len(m.toasts)==toasts; passed()  # still fresh: no requests
 m.listed=(ROOT/'sources.list').read_bytes()  # an install fetches the list first
-m.row(5); assert m.labels()[12]=='Checking…' and len(m.threads)==2 and KILL in m.systems[-1]; m.row(5); assert m.labels()[12]=='Cancelling…'
-shelf_job(m); assert m.toasts[-1][3]=='Download cancelled' and m.labels()[12]=='Update'; passed()
-m.wifi=-1; m.row(5); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and len(m.threads)==2; m.wifi=3; passed()
-m.codes=[200,403]; m.row(5); shelf_job(m); assert m.toasts[-1][3]=='GitHub is busy, try later'; passed()  # the list, then the API's rate limit
-m.files[SPOT_TAG]=bytearray(b'q2-v1.9'); m.close(); m.wifi=-1; apps_open(m); assert m.labels()[12]=='Installed' and len(m.threads)==3
-m.row(5); assert m.labels()[12]=='Press again to remove' and len(m.threads)==3
-m.row(2); assert m.labels()[12]=='Installed' and m.toasts[-1][3]=='Connect to Wi-Fi first'  # another row's press drops it
-m.row(5); m.row(5); assert m.labels()[12]=='Removing…'; shelf_job(m)
+m.row(SP//2); assert m.labels()[SP+1]=='Checking…' and len(m.threads)==2 and KILL in m.systems[-1]; m.row(SP//2); assert m.labels()[SP+1]=='Cancelling…'
+shelf_job(m); assert m.toasts[-1][3]=='Download cancelled' and m.labels()[SP+1]=='Update'; passed()
+m.wifi=-1; m.row(SP//2); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and len(m.threads)==2; m.wifi=3; passed()
+m.codes=[200,403]; m.row(SP//2); shelf_job(m); assert m.toasts[-1][3]=='GitHub is busy, try later'; passed()  # the list, then the API's rate limit
+m.files[SPOT_TAG]=bytearray(b'q2-v1.9'); m.close(); m.wifi=-1; apps_open(m); assert m.labels()[SP+1]=='Installed' and len(m.threads)==3
+m.row(SP//2); assert m.labels()[SP+1]=='Press again to remove' and len(m.threads)==3
+m.row(2); assert m.labels()[SP+1]=='Installed' and m.toasts[-1][3]=='Connect to Wi-Fi first'  # another row's press drops it
+m.row(SP//2); m.row(SP//2); assert m.labels()[SP+1]=='Removing…'; shelf_job(m)
 assert m.toasts[-1][3]=='Spotify removed' and KILL in m.systems[-3] and m.systems[-2]=='sync' and KILL in m.systems[-1]  # spot_stop: before and after
-assert not {SPOT_TAG,SPOT_FILES,'/mnt/mmc/.spotify/run','/mnt/mmc/.spotify/librespot'}&set(m.files) and m.labels()[12]=='Install'; passed()
+assert not {SPOT_TAG,SPOT_FILES,'/mnt/mmc/.spotify/run','/mnt/mmc/.spotify/librespot'}&set(m.files) and m.labels()[SP+1]=='Install'; passed()
 # A stale check, stopped by a press (it needs no answer); then Rockbox from its release to "ready", on one press as any app.
 m.close(); m.wifi=3; m.now+=11*60*1000; apps_open(m); assert len(m.threads)==5
 m.row(3); assert m.toasts[-1][3]=='Stopped checking for updates'; shelf_job(m); assert len(m.threads)==5 and m.toasts[-1][3]=='Stopped checking for updates'; passed()
 m.close(); m.rockbox_mode=0; m.dirs.pop('/mnt/mmc/.spotify'); m.reply=(ROOT/'test/shelf/q2-rockbox.json').read_bytes()
 toasts=len(m.toasts); apps_open(m); shelf_job(m); assert len(m.toasts)==toasts  # the opening check: nothing to update, nothing said
-assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Toolbox','Install','Photos','Install','Internet Radio','Install','Attune','Install','Languages','Install']  # not stopped: checked again
+assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']  # not stopped: checked again
+RB=m.labels().index('Rockbox')  # its name's label; its row RB//2, the rows by name
 assert len(m.threads)==6
-m.row(1); assert len(m.threads)==7 and m.labels()[4]=='Checking…'; m.row(1); shelf_job(m); assert m.toasts[-1][3]=='Download cancelled'
-m.free=10<<20; m.row(1); shelf_job(m)  # the zip (13018581 bytes) and 64 MB left over
+m.row(RB//2); assert len(m.threads)==7 and m.labels()[RB+1]=='Checking…'; m.row(RB//2); shelf_job(m); assert m.toasts[-1][3]=='Download cancelled'
+m.free=10<<20; m.row(RB//2); shelf_job(m)  # the zip (13018581 bytes) and 64 MB left over
 assert m.toasts[-1][3]==f'Needs {(13018581+(54<<20)+(1<<20)-1)>>20} MB more space' and not [f for f in m.files if '.q2/staging/' in f]; passed()
 m.free=1<<32; m.staged=[('.rockbox/rockbox',b'ELF3.2'),('.rockbox/codecs/flac.codec',b'c'),('.rockbox/fonts/a b.fnt',b'f')]
 m.listing=''.join(f'{len(d):9}  10-06-2026 13:18   {f}\n' for f,d in m.staged)
-m.row(1); shelf_job(m)  # the download is reply, this JSON, not the zip whose SHA-256 it records: refused, nothing staged or moved
+m.row(RB//2); shelf_job(m)  # the download is reply, this JSON, not the zip whose SHA-256 it records: refused, nothing staged or moved
 assert m.toasts[-1][3]=='The download is not a usable app' and not [f for f in m.files if '.q2/staging/' in f or '/.rockbox/' in f]; passed()
 m.reply=re.sub(rb'"digest":"sha256:[0-9a-f]{64}"',b'"digest":null',m.reply)  # as GitHub gives an upload before June 2025: no SHA-256 to check
-m.row(1); m.rockbox_mode=0o100755; m.moves=[]; shelf_job(m)  # Rockbox on the card by the end
+m.row(RB//2); m.rockbox_mode=0o100755; m.moves=[]; shelf_job(m)  # Rockbox on the card by the end
 assert m.toasts[-1][3]=='Rockbox is ready in Streaming'  # no q2app in this zip: any app's place without one
 assert [x for x in m.moves if x.startswith('/mnt/mmc/.rockbox/')][-1]=='/mnt/mmc/.rockbox/rockbox'  # the binary last
 assert m.moves[-2:]==['/mnt/mmc/.q2/apps/rockbox.files','/mnt/mmc/.q2/apps/rockbox.tag'] and m.files['/mnt/mmc/.q2/apps/rockbox.tag']==b'v3.2'
 assert m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2' and m.files['/mnt/mmc/.rockbox/fonts/a b.fnt']==b'f'
 assert m.files['/mnt/mmc/.q2/apps/rockbox.files']==b'.rockbox/rockbox\n.rockbox/codecs/flac.codec\n.rockbox/fonts/a b.fnt\n'
 assert not [f for f in m.files if '.q2/staging' in f] and 'sync' in m.systems; passed()
-assert m.labels()==['App Store','Check for Updates','Checked just now','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Spotify','Install','Deezer','Install','Soulseek','Install','File Browser','Install','Subsonic','Install','Jellyfin','Install','Plex','Install','Podcasts','Install','Live Music Archive','Install','AirPlay','Install','Utilities','Install','Books','Install','EQ Studio','Install','Deck','Install','Mixtape','Install','Groovebox','Install','Ambient','Install','Videos','Install','Tailscale','Install','Vault','Install','Devices','Install','Toolbox','Install','Photos','Install','Internet Radio','Install','Attune','Install','Languages','Install']; passed()  # the rows built again
-m.listing='        1  10-06-2026 13:18   .rockbox/../../x\n'; m.files.pop('/mnt/mmc/.q2/apps/rockbox.tag'); m.row(1); shelf_job(m)
+assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']; passed()  # the rows built again
+m.listing='        1  10-06-2026 13:18   .rockbox/../../x\n'; m.files.pop('/mnt/mmc/.q2/apps/rockbox.tag'); m.row(RB//2); shelf_job(m)
 assert m.toasts[-1][3]=='The download is not a usable app' and m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2'; passed()
 m.close(); passed()
 # No list on the card yet: Check for Updates alone, which loads it with Wi-Fi. No reply says so; the
