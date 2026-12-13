@@ -3014,8 +3014,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     icons['stream_radio.png'] = ('list_tidal.png', row_icon((ROOT/'assets/icons/stream_radio.png').read_bytes(), sharp=True))
     art = (ROOT/'assets/icons/default_album_home.png').read_bytes()
     # Streaming's rows draw them at SET_ICON; Home's placeholder at the art panel's 290px
-    from theme import builtins as builtin_themes
-    pane = max(t['pane_svc_px'] for t in builtin_themes())  # Home's pane on Streaming's list, 1:1 (coverflow_home.c pane_service)
+    pane = max(t['pane_svc_px'] for t in themes)  # Home's pane on Streaming's list, 1:1 (coverflow_home.c pane_service)
     for n in ('spotify', 'app', 'airplay', 'config'):
         like, data = icons[f'stream_{n}.png']
         icons[f'classic_light_stream_{n}.png'] = (like, pane_icon(data, pane))
@@ -3029,7 +3028,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     changed_assets = {}
     from art import images as theme_images
     drawn = {}
-    for t in builtin_themes():  # a theme on another's art draws its names, as that one does
+    for t in themes:  # a theme on another's art draws its names, as that one does
         for n, d in theme_images(t).items():
             check(drawn.setdefault(xx+n+'.png', (xx+'list_tidal.png', d))[1] == d, f'{t["id"]}: {n} is another theme\'s, drawn otherwise')
     for path, (like, data) in {**{xx+n: (xx+l, d) for n, (l, d) in icons.items()}, **pages, **drawn,
