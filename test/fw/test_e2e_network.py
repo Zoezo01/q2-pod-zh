@@ -1129,13 +1129,13 @@ def test_the_app_store_removes_an_app_with_what_it_saved_and_without_wifi(w):
               sources='me/q2-foo Foo\nme/q2-bar Bar\n')
     assert streaming(w) == ['Bar', 'Foo']
     store = AppStore(w)
-    assert store.rows() == [('Foo', 'Installed'), ('Bar', 'Installed')]
+    assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Installed')]
     store.press('Foo')
     assert store.detail('Foo') == 'Press again to remove'
     store.press('Foo')
     assert store.detail('Foo') == 'Removing…'
     w.ui.run(500)
-    assert w.ui.toasts == ['Foo removed'] and store.rows() == [('Foo', 'Install'), ('Bar', 'Installed')]
+    assert w.ui.toasts == ['Foo removed'] and store.rows() == [('Bar', 'Installed'), ('Foo', 'Install')]
     assert not [p for p in w.card.tree() if 'foo' in p] and '/mnt/mmc/.foo' not in w.card.dirs
     assert set(w.card.tree()) == {'.bar/q2-bar', '.bar/q2app', '.bar/run', '.q2/apps/bar.files', '.q2/apps/bar.tag', '.q2/sources.list'}
     assert not w.net.asked and streaming(w) == ['Bar']
@@ -1248,10 +1248,10 @@ def test_a_second_press_cancels_an_install_and_another_app_waits(w):
     store.press('Foo')
     w.ui.run(500)
     assert seen == [('Cancelling…', 'Waiting…')] and w.ui.toasts == ['Download cancelled']
-    assert store.rows() == [('Foo', 'Install'), ('Bar', 'Checking…')]  # its turn
+    assert store.rows() == [('Bar', 'Checking…'), ('Foo', 'Install')]  # its turn
     w.ui.run(500)
     assert w.ui.toasts == ['Download cancelled', 'Bar is ready in Streaming']
-    assert store.rows() == [('Foo', 'Install'), ('Bar', 'Installed')]
+    assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Install')]
     assert '.foo/q2-foo' not in w.card.tree() and '.bar/q2-bar' in w.card.tree() and STAGING not in w.card.dirs
     assert [u for u in w.net.asked if 'q2-bar.zip' in u]
 
@@ -1267,14 +1267,14 @@ def test_update_all_updates_each_app_in_turn(w):
     hub.release('me/q2-bar', '1.1', {'.bar/q2-bar': 'binary 2'})
     store = AppStore(w)
     w.ui.run(500)
-    assert store.rows() == [('Foo', 'Update'), ('Bar', 'Update')] and store.update_all() == '2 updates'
+    assert store.rows() == [('Bar', 'Update'), ('Foo', 'Update')] and store.update_all() == '2 updates'
     store.press(AppStore.ALL)
-    assert store.rows() == [('Foo', 'Checking…'), ('Bar', 'Waiting…')]
+    assert store.rows() == [('Bar', 'Waiting…'), ('Foo', 'Checking…')]
     w.ui.run(500)
-    assert w.ui.toasts[1:] == ['Foo is ready in Streaming'] and store.rows() == [('Foo', 'Installed'), ('Bar', 'Checking…')]
+    assert w.ui.toasts[1:] == ['Foo is ready in Streaming'] and store.rows() == [('Bar', 'Checking…'), ('Foo', 'Installed')]
     w.ui.run(500)
     assert w.ui.toasts[1:] == ['Foo is ready in Streaming', 'Bar is ready in Streaming']
-    assert store.rows() == [('Foo', 'Installed'), ('Bar', 'Installed')] and store.update_all() is None
+    assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Installed')] and store.update_all() is None
 
 
 # An installed card app from Streaming: its page over Q2SPOT/1, and the library update its sync asks for
