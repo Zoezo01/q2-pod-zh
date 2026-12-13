@@ -1551,7 +1551,8 @@ static void sh_rows(void) {
         if (sh_shown(i) && apps[i].game == sh.tab) map[n++] = i;
     for (int i = TH_ROW; sh.tab == 2 && i < TH_ROW + shelf_tn; ++i) map[n++] = i;
     for (int r = first; r < n; ++r) /* by name, as Library's Apps and Games are: an insertion */
-        for (int k = r, i = map[r]; k > first && strcasecmp(sh_name(map[k - 1]), sh_name(i)) > 0; --k)
+        for (int k = r, i = map[r]; k > first && strcasecmp(sh_name(map[k - 1]), sh_name(i)) > 0;
+             --k)
             map[k] = map[k - 1], map[k - 1] = i;
     if (sh.page && (n != sh.rows || memcmp(map, sh.map, sizeof map))) {
         memcpy(sh.map, map, sizeof map);
