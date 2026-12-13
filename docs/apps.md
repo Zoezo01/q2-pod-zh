@@ -146,6 +146,11 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/js-surya/q2-snapify">Snapify</a></b></td>
+    <td>Spotify through your own Encore server: browse with the Spotify card app's librespot, and play the audio your server sends, sample for sample. In <b>Streaming → Snapify</b>. Needs Q2 Pod 2.0.2, Spotify Premium, your own Soloist key and a server that stays on. <b>Library → Apps → Vault</b> seals the token it keeps.</td>
+    <td><a href="https://github.com/js-surya/q2-snapify/blob/main/docs/server-setup.md">Server setup</a></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
