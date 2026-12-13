@@ -82,18 +82,14 @@ int ringnav_play_pause(void) {
     if (status == 2) mute_stamp();  /* stock's next step is mclSetMute(2), then a pause */
     return stock_pause_trampoline();
 }
-int media_owner(void) { return station_status() ? 3 : spot_status() ? 2 : source_status() ? 4 : 1; }
+int media_owner(void) { return station_status() ? 3 : source_status() ? 4 : 1; }
 int media_playing(void) { return bar_status() == 2; }
-/* Local music, a station or a game is about to take the output: Spotify and a card app's source
- * let it go first. */
-void media_yield(void) {
-    spot_yield();
-    source_yield();
-}
+/* Local music, a station or a game is about to take the output: a card app's source lets it go
+ * first. */
+void media_yield(void) { source_yield(); }
 static unsigned media_session(void) {
     int owner = media_owner();
     if (owner == 3) return station_session();
-    if (owner == 2) return spot_session();
     if (owner == 4) return source_session();
     /* Both local and stock Tidal queues: changing the queue or its position ends this session. */
     return *(volatile unsigned *)MCL_POS ^ *(volatile unsigned *)MCL_TYPE ^
@@ -107,23 +103,18 @@ void media_set_playing(int playing) {
     int owner = media_owner();
     if (owner == 3)
         station_set_playing(playing);
-    else if (owner == 2)
-        spot_set_playing(playing);
     else if (owner == 4)
         source_set_playing(playing);
     else if (media_playing() != playing)
         player_play_pause();
     hs.automatic = 0;
 }
-/* The streaming page on top, which owns the playback keys: 1 Spotify, 3 Tidal, 4 a card app's
- * source; 0 none. */
+/* The streaming page on top, which owns the playback keys: 3 Tidal, 4 a card app's source; 0
+ * none. */
 static int focus(void) {
     widget_t *top = window_manager_get_top_window(window_manager());
     const char *name = top ? widget_get_prop_str(top, "name", "") : "";
-    return !tk_strcmp(name, "spotify_page") || !tk_strcmp(name, "spotbrowse_page") ? 1
-           : tk_str_start_with(name, "tidal_")                                     ? 3
-           : !tk_strcmp(name, "sourcenp_page")                                     ? 4
-                                                                                   : 0;
+    return tk_str_start_with(name, "tidal_") ? 3 : !tk_strcmp(name, "sourcenp_page") ? 4 : 0;
 }
 int media_focused(void) { return focus() != 0; }
 /* Stock's Bluetooth receive page is open (its init sets 2, its close 0): a phone plays to the Q2,
@@ -132,17 +123,15 @@ int media_receiving(void) { return bt__recv_pageflag == 2; }
 void media_key(unsigned key) {
     headset_manual();
     if (addon_game_audio()) { /* a card game with the sound: stock's player must not retake it;
-                                 Play/Pause still pauses what plays (a Spotify a phone resumed) */
+                                 Play/Pause still pauses what plays (a source a phone resumed) */
         if (key == KEY_PLAY && media_playing()) media_set_playing(0);
         return;
     }
-    /* a focused Spotify or source that isn't running leaves them to the owner */
+    /* a focused source that isn't running leaves them to the owner */
     int f = focus();
-    if ((f == 1 && spot_media(key)) || (f == 4 && source_media(key))) return;
+    if (f == 4 && source_media(key)) return;
     if (f != 3 && station_status())
         station_media(key);
-    else if (f != 3 && spot_status())
-        spot_media(key);
     else if (f != 3 && source_status())
         source_media(key);
     else if (key == KEY_PLAY)

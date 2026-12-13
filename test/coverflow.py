@@ -8411,14 +8411,14 @@ int main(void) {
                fr[49 * S] == 0xffffffffu);
 #undef CH
     }
-    /* Its one frame (coverflow_slant) serves local Now Playing and Classic's Spotify page: keyed by
-       the cover's url and pixels, so local, Spotify, local each show their own, drawn
+    /* Its one frame (coverflow_slant) serves local Now Playing and Classic's source page: keyed by
+       the cover's url and pixels, so local, source, local each show their own, drawn
        again at each change of page and not while one stays; a new size closes it. */
     extern void coverflow_slant(void *, void *, unsigned), coverflow_slant_close(void);
     {
         enum { S = 40, R = 50 };
         static unsigned seen[3][S * R];
-        static const char *const files[] = { PEQ_ROOT "/tmp/coverpic.jpg", PEQ_ROOT "/tmp/q2spot.jpg" };
+        static const char *const files[] = { PEQ_ROOT "/tmp/coverpic.jpg", PEQ_ROOT "/tmp/q2src.jpg" };
         void *art[2];
         mkdir(PEQ_ROOT "/tmp", 0755);
         for (int i = 0; i < 2; ++i) {
@@ -8426,7 +8426,7 @@ int main(void) {
             art[i] = placed(make(0, "image"), 0, 0, S, R);
             snprintf(W(art[i])->image, sizeof W(art[i])->image, "file://%s", files[i]);
         }
-        static const int order[] = { 0, 0, 1, 0 }; /* local, again, Spotify, local */
+        static const int order[] = { 0, 0, 1, 0 }; /* local, again, source, local */
         int before = frames, loaded = loads; /* coverflow_slant keeps stock's copy loaded: no unload to match */
         for (int k = 0, was = locks, drew = draws; k < 4; ++k) {
             coverflow_slant(art[order[k]], (void *)1, 255);

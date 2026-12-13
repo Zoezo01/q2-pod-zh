@@ -10,7 +10,8 @@ import pytest
 
 import host
 from conftest import O, Deques, Files, Game, claim, dir_readdir, high_halves, in_fork, libc, stock_stub
-from test_streaming import Sp, Td
+from test_headset import source  # a source app the owner
+from test_streaming import Td
 
 TIDAL = '/mnt/mmc/.tidal'
 CACHE_SIZE = f'{TIDAL}/.cache-size'
@@ -596,16 +597,15 @@ def test_a_start_meanwhile_ends_the_wait_and_its_song_alone_plays(fw, queue, mcl
     assert w.played == [b'https://x/b.flac'] and w.ran == [b'/bin/sh /mnt/mmc/.a/run']
 
 
-# The URL goes to stock's player past ringnav_start_player, which moves Spotify off the PCM and refuses under a card
-# game's sound: one started during the wait keeps it, and the song is dropped.
-@pytest.mark.parametrize('what', ['game', 'spotify'])
+# The URL goes to stock's player past ringnav_start_player, which moves a source app off the PCM and refuses under a
+# card game's sound: one started during the wait keeps it, and the song is dropped.
+@pytest.mark.parametrize('what', ['game', 'source'])
 @in_fork
 def test_something_else_started_during_the_wait_keeps_the_sound(fw, queue, mcl, what):
     w = Wake(fw, queue, mcl, running=False, answers_at=10 ** 6)
-    gm, sp = fw.var('addon__gm', Game), fw.var('spotify__sp', Sp)
-    on = {'game': lambda: setattr(gm, 'pid', 4321) or setattr(gm, 'audio', 1),
-          'spotify': lambda: setattr(sp, 'active', 1) or setattr(sp, 'playing', 1)}
-    w.later = on[what]  # a game with audio=1 or Spotify starts while the song waits
+    gm = fw.var('addon__gm', Game)
+    on = {'game': lambda: setattr(gm, 'pid', 4321) or setattr(gm, 'audio', 1), 'source': lambda: source(fw)}
+    w.later = on[what]  # a game with audio=1 or a source app starts while the song waits
     w.run(w.start(0))
     assert w.slept == 100000 and w.played == [] and w.ran == [b'/bin/sh /mnt/mmc/.a/run']
 
@@ -615,8 +615,7 @@ def test_something_else_started_during_the_wait_keeps_the_sound(fw, queue, mcl, 
 @in_fork
 def test_a_song_that_didn_t_wait_goes_whatever_else_plays(fw, queue, mcl):
     w = Wake(fw, queue, mcl, running=True)
-    sp = fw.var('spotify__sp', Sp)
-    sp.active = sp.playing = 1
+    source(fw)
     for pos, url in (0, LOCAL), (1, b'https://x/b.flac'):
         w.run(w.start(pos))
         assert w.played[-1] == url

@@ -8,7 +8,6 @@ import struct
 import pytest
 
 from conftest import O, ROOT, Config, Game, claim
-from test_streaming import Sp  # test_streaming.py keeps the mirror
 
 KEY_PLAY, KEY_BACK_BTN, KEY_FWD_BTN = O['KEY_PLAY'], O['KEY_BACK_BTN'], O['KEY_FWD_BTN']
 NEXT, PLAYPAUSE, PREV, STOP, PAUSE, PLAYCD, PAUSECD, PLAYKEY = 163, 164, 165, 166, 119, 200, 201, 207
@@ -171,9 +170,8 @@ def test_a_bud_back_long_after_still_resumes(fw):
 def test_the_same_session_number_under_another_player_is_another_session(fw):
     player = Player(fw)
     ears(fw, player, 3, 1)  # stock's player paused by the ears
-    sp = spotify(fw)
-    sp.playing = 0  # Spotify, paused, took the output since
-    hs(fw).session = fw.fn('spot_session', C.c_uint)()  # its session by chance the same number
+    source(fw, playing=0)  # a source app, paused, took the output since
+    hs(fw).session = fw.fn('source_session', C.c_uint)()  # its session by chance the same number
     assert ears(fw, player, 3) == [1] and sent(fw) == []
 
 
@@ -201,9 +199,8 @@ def test_a_headset_pause_under_another_player_isn_t_the_bud_s(fw):
     player = Player(fw)
     ears(fw, player, 3)
     fw.fn('headset_command', None, C.c_int)(PAUSE)
-    sp = spotify(fw)
-    sp.playing = 0  # Spotify, paused, took the output since
-    hs(fw).recent_session = fw.fn('spot_session', C.c_uint)()  # its session by chance the same number
+    source(fw, playing=0)  # a source app, paused, took the output since
+    hs(fw).recent_session = fw.fn('source_session', C.c_uint)()  # its session by chance the same number
     ears(fw, player, 1, step=500)
     assert ears(fw, player, 3) == [1] and sent(fw) == []
 
@@ -248,41 +245,14 @@ def test_a_report_without_ear_bits_changes_nothing(fw):
     assert player.toggles() == 0 and hs(fw).ears == 3
 
 
-# A player slow to report a pause: Spotify's state is librespot's file as last read, which spot_status trusts again
-# a second after a command.
-
-def spotify(fw, track=b'spotify:track:1'):
-    """Spotify playing (spotify.c sp)."""
-    sp = fw.var('spotify__sp', Sp)
-    sp.active, sp.playing, sp.track = 1, 1, track
+def source(fw, track=b'1', playing=1):
+    """A source app the owner (source.c src), playing or paused."""
+    from test_source import Src  # it imports test_addon, which imports this file
+    src = fw.var('source__src', Src)
+    src.slot, src.id, src.track, src.playing, src.paused = 1, b'x', track, playing, not playing
     fw.mock('fw_socket', lambda *_: 7)
-    return sp
+    return src
 
-
-def test_spotify_still_read_as_playing_after_an_ear_pause_keeps_the_resume(fw):
-    player = Player(fw)
-    sp = spotify(fw)
-    ears(fw, player, 3, 1)
-    ears(fw, player, 1, step=1100)  # its state file still says playing
-    sp.playing = 0  # and now paused
-    ears(fw, player, 3)
-    assert sent(fw) == [b's', b'P']
-
-
-@pytest.mark.parametrize('out', [1, 0], ids=['one_bud_out', 'both_out'])
-def test_a_bud_out_while_spotify_still_reads_as_playing_keeps_the_count_worn(fw, out):
-    player = Player(fw)
-    sp = spotify(fw)
-    ears(fw, player, 3, out)  # both were worn, then the ears report what is still in
-    ears(fw, player, 0, step=1100)  # its state file still says playing: paused again
-    sp.playing = 0
-    ears(fw, player, 1)
-    assert sent(fw) == [b's', b's']  # one back isn't as many as were worn
-    ears(fw, player, 3)
-    assert sent(fw) == [b's', b's', b'P']
-
-
-# Headset keys.
 
 def command(fw, player, code, step=200):
     player.now += step
@@ -424,7 +394,7 @@ def test_with_resume_on_connect_play_on_the_link_plays(fw):
     assert player.toggles() == 1
 
 
-# Routing: Spotify, then stock's player.
+# Routing: a source app, then stock's player.
 
 def top_window(fw, name):
     page = C.create_string_buffer(name.encode())
@@ -433,7 +403,6 @@ def top_window(fw, name):
             C.addressof(page) if w == 0x5100 and C.string_at(key) == b'name' else default)
     fw.mock('tk_str_start_with', lambda s, prefix, *_: C.string_at(s).startswith(C.string_at(prefix)))
     return page
-
 
 
 @pytest.mark.parametrize('how', ['media_key', PLAYPAUSE, PLAYCD, PLAYKEY])
@@ -458,7 +427,7 @@ def test_a_card_game_with_the_sound_keeps_the_headsets_keys_from_stock(fw, how, 
 
 @pytest.mark.parametrize('how', ['media_key', PLAYPAUSE, PAUSECD, PAUSE, STOP])
 def test_a_card_game_with_the_sound_lets_a_headset_pause_what_plays(fw, how):
-    """Something else playing (stock's player stands in for the Spotify a phone resumed, the real case): a pause still
+    """Something else playing (stock's player stands in for the source a phone resumed, the real case): a pause still
     passes, Play/Pause's too; only a start is kept."""
     player = Player(fw, status=PLAYING)
     gm = fw.var('addon__gm', Game)
@@ -483,12 +452,12 @@ def test_a_card_game_with_the_sound_takes_the_skip_keys_and_pauses_nothing(fw, k
     assert player.toggles() == 0 and player.status == PLAYING and len(fw.calls(skip)) == (not audio)
 
 
-@pytest.mark.parametrize('track, want', [(b'spotify:track:1', [b's', b'P']), (b'spotify:track:2', [b's'])])
-def test_spotify_resumes_by_the_ears_only_on_its_track(fw, track, want):
+@pytest.mark.parametrize('track, want', [(b'1', [b's', b'P']), (b'2', [b's'])])
+def test_a_source_resumes_by_the_ears_only_on_its_track(fw, track, want):
     player = Player(fw)
-    sp = spotify(fw)
+    src = source(fw)
     ears(fw, player, 3, 1)
-    sp.track = track  # 2: another track since, another session
+    src.playing, src.paused, src.track = 0, 1, track  # 2: another track since, another session
     ears(fw, player, 3)
     assert sent(fw) == want and player.toggles() == 0
 
@@ -496,13 +465,13 @@ def test_spotify_resumes_by_the_ears_only_on_its_track(fw, track, want):
 @pytest.mark.parametrize('page', ['tidal_album', 'tidal_'])
 def test_tidal_on_top_keeps_the_keys_with_stock_s_player(fw, page):
     player = Player(fw)
-    players(fw, spotify=1)
+    source(fw)
     top_window(fw, page)
     fw.fn('media_key', None, C.c_uint)(KEY_FWD_BTN)
     assert len(fw.calls('player_next_music')) == 1 and sent(fw) == []
 
 
-@pytest.mark.parametrize('page, focused', [('spotify_page', 1), ('spotbrowse_page', 1), ('sourcenp_page', 1),
+@pytest.mark.parametrize('page, focused', [('sourcenp_page', 1),
                                            ('tidal_page', 1), ('playing_page', 0), ('', 0)])
 def test_a_streaming_page_on_top_is_focused(fw, page, focused):
     top_window(fw, page)
@@ -518,16 +487,9 @@ def test_the_bluetooth_receive_page_open_keeps_the_keys_for_the_phone(fw, flag, 
 
 def test_a_focused_page_whose_player_isn_t_running_leaves_the_key_to_stock(fw):
     player = Player(fw)
-    top_window(fw, 'spotify_page')
+    top_window(fw, 'sourcenp_page')
     fw.fn('media_key', None, C.c_uint)(KEY_PLAY)
     assert player.toggles() == 1
-
-
-def players(fw, spotify=0):
-    """Whether Spotify runs (spotify.c sp.active), playing."""
-    sp = fw.var('spotify__sp', Sp)
-    sp.playing, sp.active = 1, spotify
-    fw.mock('fw_socket', lambda *_: 7)
 
 
 def sent(fw):
@@ -535,16 +497,17 @@ def sent(fw):
     return [C.string_at(a[1], a[2]) for _, a in fw.calls('fw_sendto')]
 
 
-@pytest.mark.parametrize('spotify, owner', [(0, 1), (1, 2)])
-def test_the_owner_is_spotify_then_stock(fw, spotify, owner):
-    players(fw, spotify)
+@pytest.mark.parametrize('app, owner', [(0, 1), (1, 4)])
+def test_the_owner_is_a_source_then_stock(fw, app, owner):
+    if app:
+        source(fw)
     assert fw.fn('media_owner', C.c_int)() == owner
 
 
 @pytest.mark.parametrize('key, command', [(KEY_PLAY, b'p'), (KEY_FWD_BTN, b'n'), (KEY_BACK_BTN, b'b')])
-def test_spotify_playing_takes_the_keys(fw, key, command):
+def test_a_playing_source_takes_the_keys(fw, key, command):
     player = Player(fw)
-    players(fw, spotify=1)
+    source(fw)
     fw.fn('media_key', None, C.c_uint)(key)
     assert sent(fw) == [command] and player.toggles() == 0 and not fw.calls('player_next_music')
 
@@ -571,10 +534,9 @@ def test_headphones_required_with_none_skips_no_track(fw, key, skip, forbidden):
 
 
 @pytest.mark.parametrize('playing, command', [(0, b's'), (1, b'P')])
-def test_spotify_is_paused_and_resumed_by_its_own_commands(fw, playing, command):
+def test_a_source_is_paused_and_resumed_by_its_own_commands(fw, playing, command):
     Player(fw)
-    players(fw, spotify=1)
-    fw.var('spotify__sp', C.c_int * 8)[2] = not playing
+    source(fw, playing=not playing)
     fw.fn('media_set_playing', None, C.c_int)(playing)
     assert sent(fw) == [command]
 

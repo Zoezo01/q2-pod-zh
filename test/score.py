@@ -45,7 +45,7 @@ SINKS = r'\b(?:system|popen|execl|execlp|execle|execv|execvp|execve|posix_spawn|
 # hostile one can be fed; remote.c's is q2remote's shell, a command by design once the card's key is given
 # (test/remote.py). Any other shell-out is fed a file name, tag, URL or response and wants its test: one more in
 # a function here, or one in a function this table doesn't name, counts as fed, so a new one can't arrive unread.
-CONST = {'netupdate.c:install': 2, 'netupdate.c:sh_worker': 2, 'spotify.c:spot_poll': 1,
+CONST = {'netupdate.c:install': 2, 'netupdate.c:sh_worker': 2,
     'system.c:reboot_record': 1, 'system.c:logo_sync': 1, 'remote.c:serve': 1}
 # Stock's own system() calls whose command, or a name in it, a hook here builds or checks: no sink in the source to find.
 HOOKS = ('folder_delete.c:ringnav_folder_rm', 'onlinematch.c:ringnav_lyric_save', 'onlinematch.c:ringnav_lyric_drop',

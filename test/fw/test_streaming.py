@@ -1,5 +1,4 @@
-"""patch/spotify.c and tidal.c: Q2SPOT/1, librespot's state file, the Spotify browser's replies and Tidal's cached
-names."""
+"""patch/q2spot.c and tidal.c: Q2SPOT/1, the key=value status files and Tidal's cached names."""
 import ctypes as C
 import random
 
@@ -9,42 +8,7 @@ from conftest import Card, Dirent, SPOT_FAIL, SPOT_NOSOCK, SPOT_OK, block, fake_
 from fuzz import hostile
 
 REPLY_MAX = 64 << 10
-SPOT_DEPTH, SPOT_ROWS = 8, 50
-L_BASE, L_LIST, L_CATS, L_CONFIRM, L_DOWNLOADS, L_JOB, L_STORAGE, L_SELECT, L_REMOVE = range(9)
-S_LOAD, S_READY, S_ERROR, S_PAIR, S_OLD, S_WAIT = range(6)
-A_FETCH, A_PLAY, A_ENQUEUE, A_SET, A_SIGNOUT, A_DOWNLOAD, A_CAPS, A_REMOVE, A_PREVIEW = range(9)
-KEY_PLAY, KEY_BACK_BTN, KEY_FWD_BTN = 171, 222, 223
-SPOT_SOCK = '/tmp/q2-librespot.sock'
-
-
-class Sp(C.Structure):
-    """spotify.c's state: playing while librespot plays."""
-    _fields_ = [*((n, C.c_int) for n in ('launched', 'sock', 'playing', 'paused', 'local', 'active', 'played', 'dead')),
-                *((n, C.c_uint) for n in ('polled', 'idle_at', 'duration', 'position', 'cover', 'launch_at', 'alive_at')),
-                ('at', C.c_ulonglong), ('raw', C.c_char * 1536), ('state', C.c_char * 12), ('track', C.c_char * 64),
-                ('title', C.c_char * 256), ('artist', C.c_char * 256), ('album', C.c_char * 256), ('out', C.c_char * 24),
-                ('auth', C.c_int), ('loading', C.c_int), ('old', C.c_int), ('load_at', C.c_uint), ('log_from', C.c_long),
-                ('wanted', C.c_char * 64), ('from_', C.c_char * 64)]
-
-
-class Level(C.Structure):
-    _fields_ = [*((n, C.c_int) for n in ('kind', 'state', 'n', 'sel', 'retry')),
-                ('id', C.c_uint), ('buf', C.c_void_p), ('f', C.c_char_p * (4 + 6 * SPOT_ROWS)), ('title', C.c_char * 256),
-                ('note', C.c_char * 128), ('op', C.c_char * 16), ('args', C.c_char * 320), ('cursor', C.c_char * 1100)]
-
-
-class Br(C.Structure):
-    _fields_ = [*((n, C.c_void_p) for n in ('page', 'view', 'edit')),
-                *((n, C.c_uint) for n in ('timer', 'go', 'leave', 'poll_at', 'until')),
-                *((n, C.c_int) for n in ('depth', 'act', 'next', 'arg', 'playing')),
-                ('rows', C.c_int * 11), ('caps_checked', C.c_int), ('downloads', C.c_int), ('can_download', C.c_int),
-                ('selected', C.c_char * 6500), ('remove_kind', C.c_char * 16), ('remove_note', C.c_char * 128), ('term', C.c_char * 64),
-                ('lv', C.POINTER(Level))]
-
-
-class Wk(C.Structure):
-    _fields_ = [('thread', C.c_ulong), ('running', C.c_int), ('fail', C.c_int), ('cancel', C.c_int), ('done', C.c_int),
-                ('id', C.c_uint), ('n', C.c_uint), ('len', C.c_uint), ('buf', C.c_void_p)]
+SPOT_ROWS = 50
 
 
 class Td(C.Structure):
@@ -245,151 +209,6 @@ def test_a_state_file_stops_at_its_buffer(fw):
     assert state_read(fw, b'x' * 100, 16) == (14, b'\n' + b'x' * 14)
 
 
-class Spot:
-    def __init__(self, fw):
-        self.fw, self.sp = fw, fw.var('spotify__sp', Sp)
-
-    def parse(self, raw):
-        self.sp.raw = raw
-        self.fw.fn('spotify__spot_parse', None)()
-
-    def started(self):
-        return self.fw.fn('spotify__spot_started', C.c_int)()
-
-
-STATE = b'\nstate=playing\ntrack=spotify:track:1\ntitle=T\nartist=A\nalbum=Al\nduration=200000\nposition=5000\nat=123456789012\ncover=7\n'
-
-
-def test_the_state_file_parsed(fw):
-    s = Spot(fw)
-    s.parse(STATE)
-    sp = s.sp
-    assert (sp.state, sp.track, sp.title, sp.artist, sp.album) == (b'playing', b'spotify:track:1', b'T', b'A', b'Al')
-    assert (sp.duration, sp.position, sp.at, sp.cover) == (200000, 5000, 123456789012, 7)
-
-
-def test_a_playing_track_means_signed_in(fw):
-    s = Spot(fw)
-    s.sp.auth = -1
-    s.parse(STATE)
-    assert s.sp.auth == 1
-
-
-def test_no_session_is_no_longer_signed_in(fw):
-    s = Spot(fw)
-    s.sp.auth = 1
-    s.parse(b'\nstate=none\n')
-    assert s.sp.auth == 0
-    s.sp.auth = 1
-    s.parse(b'\n')
-    assert s.sp.auth == 0
-
-
-def test_pairing_is_kept_until_a_track_plays(fw):
-    s = Spot(fw)
-    s.sp.auth = -1
-    s.parse(b'\nstate=none\n')
-    assert s.sp.auth == -1
-
-
-def test_values_past_their_fields_are_cut(fw):
-    s = Spot(fw)
-    s.parse(b'\nstate=' + b's' * 40 + b'\ntrack=' + b't' * 100 + b'\ntitle=' + 'é'.encode() * 200 + b'\n')
-    assert s.sp.state == b's' * 11 and s.sp.track == b't' * 63 and s.sp.title == 'é'.encode() * 127
-
-
-@pytest.mark.parametrize('state,track,loading,wanted,before,started', [
-    (b'playing', b'b', 1, b'b', b'a', 1),      # the one asked for
-    (b'paused', b'b', 1, b'b', b'a', 1),
-    (b'playing', b'c', 1, b'b', b'a', 1),      # a relinked id
-    (b'playing', b'a', 1, b'b', b'a', 0),      # still the old one
-    (b'playing', b'a', 2, b'b', b'a', 1),      # the wait timed out: any
-    (b'playing', b'', 2, b'b', b'a', 0),       # none at all
-    (b'none', b'b', 1, b'b', b'a', 0), (b'', b'b', 1, b'b', b'a', 0),
-])
-def test_the_play_asked_for_has_started(fw, state, track, loading, wanted, before, started):
-    s = Spot(fw)
-    s.sp.state, s.sp.track, s.sp.loading, s.sp.wanted, s.sp.from_ = state, track, loading, wanted, before
-    assert s.started() == started
-
-
-def test_a_load_ends_when_its_track_shows(fw):
-    s = Spot(fw)
-    s.sp.loading, s.sp.wanted, s.sp.from_ = 1, b'spotify:track:1', b'old'
-    s.parse(STATE)
-    assert s.sp.loading == 0
-
-
-def test_a_change_in_the_state_file_is_seen(fw):
-    s = Spot(fw)
-    Card(fw, {'/tmp/q2-librespot.state': b'state=none\n'}, access=False)
-    read = fw.fn('spotify__spot_read', C.c_int, C.c_void_p, C.c_uint)
-    raw = block(fw, size=1536)
-    assert read(raw, 1536) == 1
-    s.sp.raw = C.string_at(raw)
-    assert read(raw, 1536) == 0
-
-
-LOG = b'/mnt/mmc/.spotify/spot.log'
-REFUSED = b'error audio key'
-
-
-def refused(fw, log, log_from=0):
-    Card(fw, {LOG.decode(): log}, access=False)
-    sp = fw.var('spotify__sp', Sp)
-    sp.log_from = log_from
-    return fw.fn('spotify__spot_refused', C.c_int)(), sp.log_from
-
-
-def test_a_refused_key_in_the_log(fw):
-    assert refused(fw, b'x' * 100 + REFUSED + b'\n')[0] == 1
-
-
-def test_only_what_is_new_counts(fw):
-    assert refused(fw, REFUSED + b'\n' + b'x' * 100, 50)[0] == 0
-
-
-def test_a_match_cut_between_reads_is_found_on_the_next(fw):
-    found, at = refused(fw, b'x' * 100 + REFUSED[:7])
-    assert not found
-    assert refused(fw, b'x' * 100 + REFUSED, at)[0] == 1
-
-
-def test_the_position_moves_on_past_all_but_a_matchs_length(fw):
-    assert refused(fw, b'x' * 100)[1] == 100 - len(REFUSED) + 1
-    assert refused(fw, b'x' * 5)[1] == 0
-
-
-def test_a_shorter_log_is_a_new_one(fw):
-    assert refused(fw, REFUSED, 1000)[0] == 1
-
-
-def test_only_the_last_4k_are_read(fw):
-    assert refused(fw, REFUSED + b'x' * 4095)[0] == 0
-    assert refused(fw, b'x' + REFUSED + b'x' * 4080)[0] == 1
-    assert refused(fw, b'y' * 5000 + b'x' * 4095)[0] == 0  # fits the buffer, its NUL too
-
-
-def test_no_log_refuses_nothing(fw):
-    Card(fw, {}, access=False)
-    assert fw.fn('spotify__spot_refused', C.c_int)() == 0
-
-
-def test_the_position_runs_on_while_playing_up_to_the_end(fw):
-    sp = fw.var('spotify__sp', Sp)
-    def clock(which, ts, *_):
-        t = C.cast(ts, C.POINTER(C.c_long))  # struct { long s, ns; }
-        t[0], t[1] = 100, 500000000  # 100.5 s
-    fw.mock('fw_clock_gettime', clock)
-    sp.position, sp.duration, sp.at, sp.playing = 5000, 200000, 100000, 1
-    position = fw.fn('spotify__spot_position', C.c_uint)
-    assert position() == 5500
-    sp.playing = 0
-    assert position() == 5000
-    sp.playing, sp.position = 1, 199900
-    assert position() == 200000
-
-
 def test_now_ms_keeps_the_seconds_past_32_bits(fw):
     def clock(which, ts, *_):
         assert which == 1
@@ -413,56 +232,15 @@ def test_a_datagram_opens_its_socket_once(fw):
     assert sent == [(9, b'pq', 0x40, 1, b'/tmp/s'), (9, b'r', 0x40, 1, b'/tmp/s')]
 
 
-def test_media_keys_are_spotifys_only_while_its_active(fw):
-    sp = fw.var('spotify__sp', Sp)
-    sent = []
-    fw.mock('fw_sendto', lambda fd, data, n, *_: sent.append(C.string_at(data, n)))
-    media = fw.fn('spot_media', C.c_int, C.c_uint)
-    assert media(KEY_PLAY) == 0 and not sent
-    sp.active = 1
-    assert [media(k) for k in (KEY_PLAY, KEY_FWD_BTN, KEY_BACK_BTN, 5)] == [1, 1, 1, 0]
-    assert sent == [b'p', b'n', b'b']
-
-
-def yielded(fw, states, playing=1):
-    """spot_yield with the state file saying each of states in turn."""
-    sp = fw.var('spotify__sp', Sp)
-    sp.playing, sp.active = playing, 1
-    files = Card(fw, {'/tmp/q2-librespot.state': b''}, access=False)
-    clock, sent = [0], []
-    def sleep(ms, *_):
-        clock[0] += ms
-        files.files['/tmp/q2-librespot.state'] = states.pop(0) if states else b'state=playing\n'
-    fw.mock('sleep_ms', sleep)
-    fw.mock('time_now_ms', lambda *_: clock[0])
-    fw.mock('fw_sendto', lambda fd, data, n, *_: sent.append(C.string_at(data, n)))
-    fw.fn('spot_yield', None)()
-    return sp, sent, clock[0]
-
-
-def test_local_music_waits_for_librespot_to_pause(fw):
-    sp, sent, waited = yielded(fw, [b'state=playing\n', b'state=paused\n'])
-    assert sent == [b's'] and sp.playing == 0 and sp.local == 1 and sp.active == 0 and waited == 40
-
-
-def test_it_waits_no_longer_than_it_said(fw):
-    sp, _, waited = yielded(fw, [])
-    assert sp.playing == 1 and waited == 1500
-
-
-def test_nothing_to_yield(fw):
-    assert yielded(fw, [], playing=0)[1] == []
-
-
-def worker(fw, script, connect=0):
-    """Spotify's worker over a socket whose recv hands out script; the reply buffer is request()'s size."""
-    wk = fw.var('spotify__wk', Wk)
-    wk.buf, wk.n, wk.len, wk.cancel = block(fw, b'Q2SPOT/1\n1\tcaps\n', REPLY_MAX + 2), 0, 16, 0
+def exchange(fw, script, connect=0):
+    """spot_exchange (q2spot.c) over a socket whose recv hands out script, the reply buffer REPLY_MAX: its result,
+    the reply's length and the buffer."""
+    buf, n, cancel = block(fw, b'Q2SPOT/1\n1\tcaps\n', REPLY_MAX + 2), C.c_uint(0), C.c_int(0)
     script = list(script)
-    def recv(fd, buf, n, flags, *_):
+    def recv(fd, into, size, flags, *_):
         piece = script.pop(0) if script else b''
-        assert len(piece) <= n and n <= REPLY_MAX + 1 - wk.n
-        C.memmove(buf, piece, len(piece))
+        assert len(piece) <= size and size <= REPLY_MAX + 1 - n.value
+        C.memmove(into, piece, len(piece))
         return len(piece) if piece != b'FAIL' else -1
     ms = [0]
     def tick(which, ts, *_):
@@ -473,330 +251,35 @@ def worker(fw, script, connect=0):
     fw.mock('fw_socket', lambda *_: 5)
     fw.mock('fw_connect', lambda *_: connect)
     fw.mock('fw_select', lambda *_: 1)
-    fw.mock('fw_send', lambda fd, buf, n, *_: n)
+    fw.mock('fw_send', lambda fd, data, size, *_: size)
     fw.mock('fw_recv', recv)
-    fw.fn('spotify__worker', C.c_void_p, C.c_void_p)(None)
-    return wk
+    run = fw.fn('spot_exchange', C.c_int, C.c_char_p, C.c_uint, C.c_uint, C.c_void_p, C.c_uint, C.POINTER(C.c_uint),
+                C.POINTER(C.c_int))
+    return run(b'/tmp/s', 15000, REPLY_MAX, buf, 16, C.byref(n), C.byref(cancel)), n.value, buf
 
 
 def test_a_reply_read_to_eof(fw):
-    wk = worker(fw, [b'Q2SPOT/1\n', b'1\tok\t\t\n'])
-    assert wk.done == 1 and wk.fail == SPOT_OK and wk.n == 16 and C.string_at(wk.buf) == b'Q2SPOT/1\n1\tok\t\t\n'
+    fail, n, buf = exchange(fw, [b'Q2SPOT/1\n', b'1\tok\t\t\n'])
+    assert fail == SPOT_OK and n == 16 and C.string_at(buf, n) == b'Q2SPOT/1\n1\tok\t\t\n'
     assert len(fw.calls('spot_shut')) == 1 and len(fw.calls('fw_close')) == 1
 
 
 def test_no_socket_is_its_own_failure(fw):
-    wk = worker(fw, [], connect=-1)
-    assert wk.fail == SPOT_NOSOCK and wk.done == 1
+    assert exchange(fw, [], connect=-1)[0] == SPOT_NOSOCK
 
 
 def test_a_reply_of_exactly_the_limit_is_whole(fw):
-    wk = worker(fw, [b'x' * 32768, b'x' * 32768])
-    assert wk.fail == SPOT_OK and wk.n == REPLY_MAX and C.string_at(wk.buf + REPLY_MAX) == b''
+    fail, n, buf = exchange(fw, [b'x' * 32768, b'x' * 32768])
+    assert fail == SPOT_OK and n == REPLY_MAX
 
 
 def test_a_reply_past_the_limit_fails_and_stays_in_its_buffer(fw):
-    wk = worker(fw, [b'x' * 32768, b'x' * 32768, b'y'])
-    assert wk.fail == SPOT_FAIL and wk.n == REPLY_MAX + 1
+    fail, n, buf = exchange(fw, [b'x' * 32768, b'x' * 32768, b'y'])
+    assert fail == SPOT_FAIL and n == REPLY_MAX + 1
 
 
 def test_a_read_error_fails(fw):
-    wk = worker(fw, [b'abc', b'FAIL'])
-    assert wk.fail == SPOT_FAIL
-
-
-class Browser:
-    """Spotify's browser driven as the UI drives it, on stubs. The worker's pthread never runs: answer()
-    puts its reply where the pthread would and the page's tick takes it; a click runs through go()."""
-    def __init__(self, fw):
-        self.fw, self.now, self.sel, self.timers, self.drawn, self.toasts = fw, 1000, 0, 0, 0, []
-        self.page, self.view = block(fw, size=4096), block(fw, size=4096)  # a widget's bytes, all zero
-        self.sp, self.br, self.wk = fw.var('spotify__sp', Sp), fw.var('spotify__br', Br), fw.var('spotify__wk', Wk)
-        fake_lists(self, fw)
-        fw.mock('time_now_ms', lambda *_: self.now)
-        fw.fn('spot_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
-
-    @property
-    def top(self):
-        return self.br.lv[self.br.depth - 1]
-
-    def request(self):
-        return C.string_at(self.wk.buf)[:self.wk.len]
-
-    def tick(self):
-        self.fw.fn('spotify__br_tick', C.c_int, C.c_void_p)(None)
-
-    def answer(self, status=b'ok', msg=b'', cursor=b'', rows=(), id=None, fail=SPOT_OK, raw=None):
-        """The reply to the request in flight (a Q2SPOT/1 line for each of rows), and the tick that takes it."""
-        data = raw if raw is not None else b'Q2SPOT/1\n%d\t%s\t%s\t%s\n' % (self.wk.id if id is None else id, status, msg, cursor) + \
-            b''.join(b'\t'.join(r) + b'\n' for r in rows)
-        C.memmove(self.wk.buf, data + b'\0', len(data) + 1)
-        self.wk.n, self.wk.fail, self.wk.done = len(data), fail, 1
-        self.tick()
-
-    def click(self, i):
-        self.fw.fn('spotify__clicked', C.c_int, C.c_void_p, C.c_void_p)(i, None)
-        self.fw.fn('spotify__go', C.c_int, C.c_void_p)(None)
-
-    def back(self):
-        self.fw.fn('spotify__br_leave', C.c_int, C.c_void_p)(None)
-
-    def menu(self, caps=()):
-        assert self.request().endswith(b'account\n')
-        self.answer()
-        assert self.request().endswith(b'caps\n')
-        self.answer(rows=[(b'op', c, b'', b'', b'', b'') for c in caps])
-
-
-def liked(fw):
-    """A Browser on Liked Songs, the menu's first row."""
-    b = Browser(fw)
-    b.menu()
-    b.click(0)
-    return b
-
-
-def track(n, ctx=b'spotify:playlist:1'):
-    return (b'track', b'spotify:track:%d' % n, b'Song %d' % n, b'Artist', ctx, b'%d' % n)
-
-
-def album(n):
-    return (b'album', b'spotify:album:%d' % n, b'Album %d' % n, b'Artist', b'', b'')
-
-
-def test_the_browser_opens_on_the_account_then_its_caps(fw):
-    b = Browser(fw)
-    assert b.request() == b'Q2SPOT/1\n1\taccount\n'
-    b.answer()
-    assert b.request() == b'Q2SPOT/1\n2\tcaps\n' and b.top.state == S_READY
-    b.answer()
-    assert b.br.caps_checked == 1 and b.drawn == 8  # no track, so no Now Playing, Queue or Playback Settings
-
-
-def test_the_menu_with_a_track_and_every_cap(fw):
-    b = Browser(fw)
-    b.sp.track, b.sp.state = b'x', b'playing'
-    b.menu([b'download', b'collections', b'collection', b'playcollection', b'downloadliked', b'jobs', b'job', b'remove'])
-    assert b.br.downloads == 1 and b.br.can_download == 1 and b.drawn == 10  # less Downloaded Tracks
-
-
-def test_one_missing_cap_keeps_the_hub_away(fw):
-    b = Browser(fw)
-    b.menu([b'download', b'collections'])
-    assert b.br.can_download == 1 and b.br.downloads == 0
-
-
-def test_a_failed_caps_is_asked_again_later(fw):
-    b = Browser(fw)
-    b.answer()
-    b.answer(status=b'offline')
-    assert b.br.caps_checked == 0 and b.br.poll_at == b.now + 2000
-
-
-def test_a_row_opens_its_list(fw):
-    b = liked(fw)
-    assert b.br.depth == 2 and b.top.op == b'liked' and b.request().endswith(b'\tliked\n')
-    b.answer(cursor=b'c1', rows=[track(1), track(2)])
-    assert (b.top.state, b.top.n, b.top.f[3], b.drawn) == (S_READY, 2, b'c1', 3)  # the rows and More…
-
-
-def test_a_track_plays_in_its_context(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1), track(2)])
-    b.click(1)
-    assert b.request() == b'Q2SPOT/1\n%d\tplay\tspotify:playlist:1\t2\tspotify:track:2\n' % b.wk.id
-    assert b.sp.wanted == b'2' and b.br.act == A_PLAY
-
-
-def test_a_track_alone_plays_by_its_uri(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1, b'')])
-    b.click(0)
-    assert b.request().endswith(b'\tplay\tspotify:track:1\n')
-
-
-def test_a_play_accepted_waits_for_the_track(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1)])
-    b.click(0)
-    b.answer()
-    assert b.sp.loading == 1 and b.sp.auth == 1
-
-
-def test_an_album_opens_with_its_uri(fw):
-    b = liked(fw)
-    b.answer(rows=[album(1)])
-    b.click(0)
-    assert b.top.op == b'album' and b.top.args == b'\tspotify:album:1' and b.top.title == b'Album 1'
-
-
-def test_more_asks_the_same_list_at_its_cursor(fw):
-    b = Browser(fw)
-    b.menu()
-    b.click(1)
-    b.answer(cursor=b'c%251', rows=[album(1)])
-    assert b.top.f[3] == b'c%1'
-    b.click(1)
-    assert b.top.op == b'playlists' and b.request().endswith(b'\tplaylists\tc%251\n')
-
-
-def test_a_reply_to_another_request_is_dropped(fw):
-    b = liked(fw)
-    b.answer(id=b.wk.id + 1, rows=[track(1)])
-    assert b.top.n == 0 and b.top.state == S_ERROR  # as a reply that didn't parse: Retry
-
-
-def test_an_error_offers_retry(fw):
-    b = liked(fw)
-    b.answer(status=b'error', msg=b'Spotify says no')
-    assert b.top.state == S_ERROR and b.top.note == b'Spotify says no' and b.top.retry == 1 and b.drawn == 1
-    b.click(0)
-    assert b.top.state == S_LOAD and b.request().endswith(b'\tliked\n')
-
-
-def test_a_malformed_reply_says_it_didnt_answer(fw):
-    b = liked(fw)
-    b.answer(raw=b'Q2SPOT/1\nnot a reply\n')
-    assert b.top.state == S_ERROR and b.top.note == b"Spotify didn't answer"
-
-
-def test_login_goes_back_to_the_pairing_prompt(fw):
-    b = liked(fw)
-    b.answer(status=b'login')
-    assert b.br.depth == 1 and b.top.state == S_PAIR and b.sp.auth == -1
-
-
-def test_no_socket_while_starting_keeps_waiting(fw):
-    b = Browser(fw)
-    b.br.until = b.now + 5000
-    b.answer(fail=SPOT_NOSOCK, raw=b'')
-    assert b.top.state == S_WAIT and b.br.poll_at == b.now + 500
-
-
-def test_an_old_add_on_has_a_state_file_but_no_socket(fw):
-    b = Browser(fw)
-    b.br.until = 0
-    b.now = 100000
-    fw.mock('fw_access', lambda *_: 0)
-    b.answer(fail=SPOT_NOSOCK, raw=b'')
-    assert b.top.state == S_OLD and b.sp.old == 1
-
-
-def test_an_arg_too_long_for_its_level_sends_nothing(fw):
-    b = liked(fw)
-    b.answer(rows=[(b'album', b'u' * 319, b'T', b'S', b'', b''), (b'album', b'u' * 318, b'T', b'S', b'', b'')])
-    b.click(0)
-    assert b.br.depth == 2
-    b.click(1)
-    assert b.br.depth == 3 and len(b.top.args) == 319
-
-
-def test_a_cursor_too_long_for_its_level_does_nothing(fw):
-    b = liked(fw)
-    b.answer(cursor=b'c' * 1099, rows=[track(1)])
-    depth = b.br.depth
-    b.click(1)
-    assert b.br.depth == depth
-
-
-def test_an_oversized_request_is_never_sent(fw):
-    b = Browser(fw)
-    b.menu()
-    calls = len(fw.calls('fw_pthread_create'))
-    request = fw.fn('spotify__request', None, C.c_char_p, C.c_char_p, C.c_int)
-    request(b'op', b'\t' + b'x' * (8 << 10), A_ENQUEUE)
-    assert b.wk.len == 0 and b.wk.running == 0 and b.wk.done == 1 and len(fw.calls('fw_pthread_create')) == calls
-
-
-def test_levels_past_the_depth_forget_the_oldest(fw):
-    b = liked(fw)
-    b.answer(rows=[album(0)])
-    for n in range(1, 12):
-        b.click(0)
-        assert b.br.depth <= SPOT_DEPTH
-        b.answer(rows=[album(n)])
-        assert b.top.f[4] == b'album' and b.top.f[6] == b'Album %d' % n
-    assert b.br.depth == SPOT_DEPTH and b.br.lv[0].kind == L_BASE
-
-
-def test_levels_well_below_the_top_let_their_rows_go_and_fetch_them_back(fw):
-    b = liked(fw)
-    b.answer(rows=[album(0)])
-    b.click(0)
-    b.answer(rows=[album(1)])
-    b.click(0)
-    b.answer(rows=[album(2)])
-    b.click(0)
-    b.answer(rows=[album(3)])
-    assert not b.br.lv[1].buf and b.br.lv[1].state == S_LOAD and b.br.lv[2].buf
-    b.back()
-    b.back()
-    assert b.top.state == S_READY and b.top.f[6] == b'Album 1'
-    b.back()
-    assert b.top.state == S_LOAD and b.request().endswith(b'\tliked\n')
-
-
-def test_a_refreshing_level_keeps_its_rows_when_the_refresh_fails(fw):
-    b = Browser(fw)
-    b.menu([b'download', b'collections', b'collection', b'playcollection', b'downloadliked', b'jobs', b'job', b'remove'])
-    b.click(6)   # Downloads
-    b.click(2)   # Download Progress
-    b.answer(rows=[(b'job', b'j1', b'Job', b'50%25', b'ctx', b'')])
-    assert b.top.op == b'jobs'
-    b.now += 3000
-    fw.mock('window_manager_get_top_window', lambda *_: b.page)
-    fw.var('g_backlight_status', C.c_ubyte).value = 1
-    b.tick()
-    assert b.request().endswith(b'\tjobs\n')
-    b.answer(raw=b'garbage')
-    assert b.top.state == S_READY and b.top.f[6] == b'Job'
-    b.now += 3000
-    b.tick()
-    b.answer(rows=[(b'job', b'j1', b'Job', b'60%25', b'ctx', b''), (b'job', b'j2', b'Two', b'1%25', b'ctx', b'')])
-    assert b.top.n == 2 and b.top.f[7] == b'60%'
-
-
-def test_a_refresh_drops_a_click_on_its_old_rows(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1)])
-    fw.fn('spotify__clicked', C.c_int, C.c_void_p, C.c_void_p)(0, None)
-    assert b.br.go
-    b.fw.fn('spotify__fetch', None, C.POINTER(Level))(b.br.lv[1])
-    b.answer(rows=[])
-    assert b.br.go == 0
-
-
-def test_settings_toggle(fw):
-    b = Browser(fw)
-    b.sp.track, b.sp.state = b'x', b'playing'
-    b.menu()
-    b.click(7)  # Playback Settings
-    assert b.top.op == b'settings'
-    b.answer(rows=[(b'setting', b'shuffle', b'off', b'', b'', b''), (b'setting', b'repeat', b'context', b'', b'', b'')])
-    b.click(0)
-    assert b.request().endswith(b'\tshuffle\ton\n') and b.br.act == A_SET
-    b.answer()
-    assert b.top.state == S_LOAD  # asked again, as it may have changed
-    b.answer(rows=[(b'setting', b'repeat', b'context', b'', b'', b'')])
-    b.click(0)
-    assert b.request().endswith(b'\trepeat\ttrack\n')
-
-
-def test_a_held_play_queues_a_track_and_downloads_a_playlist(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1), (b'playlist', b'spotify:playlist:9', b'P', b'', b'', b''), album(3)])
-    hold = fw.fn('spot_hold', C.c_int, C.c_void_p)
-    b.sel = 0
-    assert hold(b.br.page) == 1 and b.request().endswith(b'\tenqueue\tspotify:track:1\n')
-    b.answer()
-    b.sel = 1
-    assert hold(b.br.page) == 1 and b.request().endswith(b'\tdownload\tspotify:playlist:9\n')
-    b.answer()
-    b.sel = 2
-    assert hold(b.br.page) == 0
-    b.sel = 3
-    assert hold(b.br.page) == 0
-    assert hold(None) == 0
+    assert exchange(fw, [b'abc', b'FAIL'])[0] == SPOT_FAIL
 
 
 def test_put_appends_a_tab_and_the_escaped_field(fw):
@@ -812,110 +295,6 @@ def test_put_fits_to_the_byte(fw):
     assert put(block(fw, size=4), 4, b'abc') == 0
     assert put(block(fw, size=1), 1, b'') == 0
     assert put(block(fw, b'x', 2), 2, b'') == 0
-
-
-def test_top_and_cell(fw):
-    b = liked(fw)
-    b.answer(rows=[track(1), track(2)])
-    top = fw.fn('spotify__top', C.POINTER(Level))
-    cell = fw.fn('spotify__cell', C.c_char_p, C.POINTER(Level), C.c_int, C.c_int)
-    assert top().contents.op == b'liked'
-    assert cell(top(), 1, 1) == b'spotify:track:2' and cell(top(), 0, 5) == b'1'
-
-
-def test_more_is_a_cursor_or_an_account_page(fw):
-    more = fw.fn('spotify__more', C.c_int, C.POINTER(Level))
-    empty, full = text(b''), text(b'c')
-    l = Level()
-    l.f[3] = C.cast(empty, C.c_char_p)
-    assert more(C.byref(l)) == 0
-    l.f[3] = C.cast(full, C.c_char_p)
-    assert more(C.byref(l)) == 1
-    l.f[3] = C.cast(empty, C.c_char_p)
-    l.op = b'account'
-    assert more(C.byref(l)) == 1
-
-
-@pytest.mark.parametrize('kind,yes', [
-    (b'album', 1), (b'playlist', 1), (b'artist', 1), (b'collection', 1), (b'job', 1),
-    (b'track', 0), (b'setting', 0), (b'', 0), (b'albums', 0), (b'Album', 0),
-])
-def test_a_row_that_opens(fw, kind, yes):
-    assert fw.fn('spotify__opens', C.c_int, C.c_char_p)(kind) == yes
-
-
-@pytest.mark.parametrize('track_id,state,yes', [(b'x', b'playing', 1), (b'x', b'none', 0), (b'', b'playing', 0), (b'x', b'', 1)])
-def test_has_track(fw, track_id, state, yes):
-    sp = fw.var('spotify__sp', Sp)
-    sp.track, sp.state = track_id, state
-    assert fw.fn('spotify__has_track', C.c_int)() == yes
-
-
-def test_drop_frees_a_levels_reply_and_clears_it(fw):
-    l = Level(n=3, sel=1)
-    l.buf = block(fw, b'reply')
-    fw.fn('spotify__drop', None, C.POINTER(Level))(C.byref(l))
-    assert not l.buf and l.n == 0 and l.sel == 0
-
-
-def test_browsing_is_the_page(fw):
-    br = fw.var('spotify__br', Br)
-    assert fw.fn('spotify__browsing', C.c_void_p)() is None
-    br.page = 44
-    assert fw.fn('spotify__browsing', C.c_void_p)() == 44
-
-
-KINDS = [b'track', b'album', b'playlist', b'artist', b'collection', b'job', b'setting', b'missing', b'junk', b'']
-OPS = [b'ok', b'ok', b'ok', b'ok', b'error', b'offline', b'throttled', b'login', b'']
-
-
-def noise(r):
-    return bytes(r.choice(b'abc%,:spotify 0123456789') for _ in range(r.choice((0, 1, 8, 30, 400))))
-
-
-def hostile_row(r):
-    return (r.choice(KINDS), noise(r).replace(b'%', b'%25'), r.choice((b'off', b'on', b'context', b'track', noise(r).replace(b'%', b'%25'))),
-            noise(r).replace(b'%', b'%25'), noise(r).replace(b'%', b'%25'), noise(r).replace(b'%', b'%25'))
-
-
-def test_hostile_replies_through_the_browser(fw):
-    """The whole browser under what a bad or broken librespot might send, clicks and Backs between."""
-    r = random.Random(6)
-    caps = [b'download', b'collections', b'collection', b'playcollection', b'downloadliked', b'jobs', b'job', b'remove']
-    b = Browser(fw)
-    b.menu(caps)
-    fw.mock('fw_access', lambda *_: r.randrange(2))
-    hold = fw.fn('spot_hold', C.c_int, C.c_void_p)
-    for _ in range(2500):
-        pending = b.wk.running or b.wk.done
-        if pending:
-            kind = r.random()
-            if kind < 0.1:
-                b.answer(raw=bytes(r.choice(b'Q2SPOT/1\n\t%0a') for _ in range(40)))
-            elif kind < 0.15:
-                b.answer(fail=r.choice((SPOT_FAIL, SPOT_NOSOCK)), raw=b'')
-            elif kind < 0.2:
-                b.answer(id=b.wk.id + 1, rows=[hostile_row(r)])
-            elif b.br.act and b.br.act != A_CAPS:
-                b.answer(status=r.choice(OPS), msg=noise(r).replace(b'%', b'%25'))
-            else:
-                b.answer(status=r.choice(OPS), msg=noise(r).replace(b'%', b'%25'), cursor=r.choice((b'', noise(r).replace(b'%', b'%25'))),
-                         rows=[(b'op', c, b'', b'', b'', b'') for c in caps] if b.br.act == A_CAPS else
-                         [hostile_row(r) for _ in range(r.choice((0, 1, 3, SPOT_ROWS)))])
-        elif b.br.depth > 1 and r.random() < 0.15:
-            b.back()
-        elif b.drawn:
-            b.sel = r.randrange(b.drawn)
-            if r.random() < 0.1:
-                hold(b.br.page)
-            else:
-                b.click(b.sel)
-        else:
-            b.now += 1000
-            b.tick()
-            if not (b.wk.running or b.wk.done) and b.br.depth > 1:
-                b.back()
-    fw.fn('spotify__br_closed', C.c_int, C.c_void_p, C.c_void_p)(None, None)
 
 
 def tidal_ext(fw, url, n=8):

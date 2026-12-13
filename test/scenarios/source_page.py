@@ -27,7 +27,7 @@ def shown(m,w): return [m.nodes[x].get('text') for x in m.nodes if m.nodes[x]['t
 
 saved=dict(CONFIG)
 # Flat: before fm plays the page says Nothing playing; once it plays, the app's name, the cover
-# (sized as Spotify's), the title, artist and album, the codec and bitrate, and the times.
+# (its art's size), the title, artist and album, the codec and bitrate, and the times.
 CONFIG.clear()
 m=SourceMachine({}); m.play=1; m.byte(syms['g_volume'],40); info,msg=m.open(); m.advance(0)
 assert not m.nodes[info]['visible'] and m.nodes[msg]['visible'] and shown(m,msg)==['Nothing playing']
@@ -36,7 +36,7 @@ assert m.nodes[info]['visible'] and not m.nodes[msg]['visible']
 assert shown(m,info)==['FM','Song','A, B','LP','MP3 128 kbps','0:10','-3:10']
 assert m.thumbs==[(SRC_STATE+'.jpg','/tmp/q2src.jpg',166,166)] and m.files['/tmp/q2-fm.out']==b'plughw:0,0 h40\n'
 m.advance(2500); assert shown(m,info)[5:]==['0:12','-3:08'] and len(m.thumbs)==1; m.close(); passed()
-# Classic (stream_ipod): the local page's places, as Spotify's, the cover at the art's width; the
+# Classic (stream_ipod): the local page's places, the cover at the art's width; the
 # app's name and the play state left to the title bar.
 CONFIG.clear(); CONFIG.update(THEME='1',LIGHT='0')
 c=SourceMachine({}); c.play=1; c.top=c.node('window','home_page'); cinfo,_=c.open(); c.say_playing(); c.advance(250)

@@ -660,13 +660,13 @@ def test_classic_modern_s_service_pane_keeps_its_icon_and_names_it_quiet(fw, lig
     t, ui, h, home = cf.home_open(fw, 3, LIGHT=light)
     row = ui.make(0, 'view')
     image, label = ui.make(row, 'image'), ui.make(row, 'hscroll_label')
-    ui[image].image, ui[label].text = 'stream_spotify', 'Spotify Connect Receiver'
+    ui[image].image, ui[label].text = 'stream_app', 'Spotify Connect Receiver'
     home.kind, home.row, home.row_image, home.row_label = cf.PANE_SERVICE, row, image, label
     side = t['pane_svc_px']
-    bitmaps = cf.Bitmaps(fw, {'classic_light_stream_spotify': (side, side, cf.rgba(1, 1, lambda x, y: (0, 0, 0, 0)))})
+    bitmaps = cf.Bitmaps(fw, {'classic_light_stream_app': (side, side, cf.rgba(1, 1, lambda x, y: (0, 0, 0, 0)))})
     canvas = cf.Canvas(fw)
     fw.fn('home_pane_paint', None, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int)(canvas.p, 5, -3, cf.HOME_PW, 294)
-    assert bitmaps.loads == ['classic_light_stream_spotify']  # the service's own icon, as Classic's
+    assert bitmaps.loads == ['classic_light_stream_app']  # the service's own icon, as Classic's
     (text, box, px), = canvas.texts
     assert box == (5, -3 + t['pane_count_y'], t['pane_count_w'], 24) and 17 * 3 // 4 <= px <= 17 and text.endswith('…')
     assert all(face == '' for face, _ in canvas.fonts[1:])  # the system's face

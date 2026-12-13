@@ -397,7 +397,7 @@ void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *te
 /* Classic's art over stock's flat cover, on the page's grey paper (a byte): slant.frame, rendered
  * again only when the cover (its url, size and 8 x 8 of its pixels: the player writes every track's
  * cover to the same file, so its name tells none apart) or the paper changes. The one frame serves
- * local Now Playing and Classic's Spotify page (now_playing.c stream_ipod): the
+ * local Now Playing and Classic's source page (now_playing.c stream_ipod): the
  * key says whose cover it holds, so a page coming back redraws its own. Its layout (fixed
  * while the page is open) makes the art's widget taller
  * than wide (tools/ipod.py np_ipod), room for the reflection under it, so a repaint of the bar

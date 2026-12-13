@@ -1,6 +1,6 @@
 /* Card apps: programs that run from the card beside Q2 Pod, installed by Library's
- * App Store from their own GitHub releases (netupdate.c) or unzipped to the card by hand, as
- * Spotify's librespot is. Q2 Pod knows none of them by name, except its own builds in
+ * App Store from their own GitHub releases (netupdate.c) or unzipped to the card by hand. Q2 Pod
+ * knows none of them by name, except its own builds in
  * netupdate.c's special[]: each is a card folder .<id> holding
  *   q2app    its manifest, key=value lines: name (its Streaming row's), search (the search box's
  *            hint), qr (1: its row turns it on and shows its QR code once it answers), scrobble
@@ -87,7 +87,7 @@
 #define ADDON_POLL_MS 500
 #define ADDON_START_MS 10000 /* no socket this long after the start: it isn't running */
 #define ADDON_LIVE_MS 2000   /* a level whose reply says "refresh" is asked again this often */
-#define ADDON_WAIT_MS 15000  /* a request's deadline, as Spotify's */
+#define ADDON_WAIT_MS 15000  /* a request's deadline */
 #define ADDON_DEPTH 6
 #define ADDON_ROWS 50
 #define PROGRESS_H 8            /* a progress row's bar: a flat strip under its text */
@@ -117,7 +117,7 @@
     "playlist progress pages library goto sleep game audio sections art window urls sort field "   \
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
     "playkept playing takeover player input needs bt seen secrets places wifiplay wifihold "       \
-    "source "                                                                                      \
+    "source nowplaying "                                                                           \
     "covers"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
@@ -163,6 +163,7 @@ typedef struct {
     int wifiplay;
     int wifi_hold; /* .state's wifi_hold=1: hold Smart Wi-Fi on while running */
     int source;    /* q2app's source=1: Now Playing's source when it plays (source.c) */
+    int seek;      /* q2app's seek=1: its Now Playing scrubs, sending S and the ms (source.c) */
 } app_t;
 enum { ROW_STREAMING, ROW_GAMES, ROW_LIBRARY, ROW_NETWORK }; /* as addon_scan's rows[] names them */
 
@@ -271,6 +272,7 @@ static void slots_read(void) {
         a->takeover = number(raw, "takeover") == 1;
         a->player = number(raw, "player") == 1;
         a->source = number(raw, "source") == 1;
+        a->seek = number(raw, "seek") == 1;
         a->lang = number(raw, "lang") == 1;
         a->nneeds = needs_ids(raw, a->needs);
         a->bt = number(raw, "bt") == 1;
@@ -1056,7 +1058,7 @@ static void places_read(app_t *a) {
 }
 
 /* ringnav_sleep, every UI loop pass, paced to ADDON_POLL_MS once its row started it: standby and
- * auto power-off held while the app asks (hold=1), as Spotify's poll does while it plays; the
+ * auto power-off held while the app asks (hold=1), as a source's poll does while it plays; the
  * screen still turns off. An app that stopped by itself (idle, or from the phone) is let go, and
  * one stopped for USB storage starts again once the card is back. */
 /* An app's status bar icon from its status file's bar=: 1 is bar.png, a word of 1 to 8 of a-z0-9
@@ -1204,7 +1206,7 @@ static void game_end(void) {
 
 /* netupdate.c's toast once app id is installed: where its row is, as the screen names it (a
  * language pack's place System settings, whose Language row lists it), or 0 for a hidden app,
- * which has no row to name; Streaming for one with no q2app, as Spotify's built-in row. The
+ * which has no row to name; Streaming for one with no q2app. The
  * slots are read again, not the lists' order: the toast comes over whatever page is open, and the
  * Apps page's and Games' rows hold their places by name, so a new app sorted in would move each
  * after it on a row. */
@@ -1274,9 +1276,7 @@ static void game_view(void) {
  * status and place kept at the take are put back first: a jack, USB or Bluetooth change under the
  * game ran stock's player_save_stop and player_save_start on the stopped player, the start refused
  * (ringnav_start_player), and that start's mclSetSavePlayStatus(1) would make this one return at
- * once. No player_stop before it: its mclClearSeekTime would drop the place. Spotify stays
- * paused, as after an audio=1 game: spot_yield gave Spotify up (spot_set_playing then does
- * nothing). */
+ * once. No player_stop before it: its mclClearSeekTime would drop the place. */
 static void sound_back(void) {
     int back = gm.back;
     gm.audio = gm.back = 0;
@@ -1563,7 +1563,7 @@ static void game_poll(void) {
     /* behind Now Playing the screen sleeps and Auto power-off counts on their timers; standby,
      * which unmounts the card, waits while the game runs from it */
     reset_poweroptions_timer(1, !gm.native, !gm.native);
-    if (gm.audio) { /* the DAC kept on, as spot_poll; the idle quit is the game's own */
+    if (gm.audio) { /* the DAC kept on, as source_poll; the idle quit is the game's own */
         if (I(g_dacoff_time, 0) > 0) I(g_dacoff_time, 0) = 0;
         return;
     }
@@ -1786,8 +1786,8 @@ void addon_quit(const char *dir) { /* addon_card_away's wait, libc's clock and s
         usleep(50000);
 }
 
-/* A Q2SPOT/1 request in flight on its pthread, as Spotify's browser's (spotify.c): written from
- * buf, the reply then read into it, one connection a request. */
+/* A Q2SPOT/1 request in flight on its pthread: written from buf, the reply then read into it, one
+ * connection a request. */
 static struct {
     unsigned long thread;
     int running, fail; /* fail: SPOT_* */
@@ -1798,7 +1798,7 @@ static struct {
     int field; /* it sends a field row's text (field_sent): no answer is an error, not a wait */
 } req __attribute__((section(".scratch")));
 
-/* spotify.c's spot_exchange to the app's socket, within ADDON_WAIT_MS. */
+/* q2spot.c's spot_exchange to the app's socket, within ADDON_WAIT_MS. */
 static void *worker(void *unused) {
     req.fail =
         spot_exchange(req.path, ADDON_WAIT_MS, REPLY_MAX, req.buf, req.len, &req.n, &req.cancel);
@@ -2614,8 +2614,10 @@ static void got(void) {
                 app()->name);
     if (act) busy_row(0); /* before the toast, whose loop can pop the level */
     pg.act = 0;
+    /* a source app's ok "nowplaying" (caps word nowplaying): its Now Playing over the level */
+    int np = act && ok && app()->source && !strcmp(f[2], "nowplaying");
     if (act) {
-        if (n >= 0 && f[2][0])
+        if (n >= 0 && f[2][0] && !np)
             toast(f[2]);
         else if (!ok)
             toast(why);
@@ -2629,6 +2631,7 @@ static void got(void) {
             keep_sel(), fetch(l); /* a live level stays shown, asked again now: no Loading… page */
         else
             keep_sel(), l->state = K_LOAD, show(); /* the level as the action left it */
+        if (np) source_open((int)(app() - ap.a), app()->name);
         /* NOLINTNEXTLINE(bugprone-branch-clone): empty as sections' is: a stale reply is dropped */
     } else if (l->id != req.id) {
     } else if (pg.paging) { /* a next page appended, or the list ends at More… (rows kept) */
@@ -2823,7 +2826,7 @@ static int swipe(void *ctx, event_t *event) {
 static void search_box(int field) {
     keep_sel();
     pg.field = field;
-    widget_destroy_children(pg.page), pg.view = 0; /* the box alone, as Spotify's */
+    widget_destroy_children(pg.page), pg.view = 0; /* the box alone */
     pg.edit = edit_create(pg.page);
     /* a field is a sign-in's name, password or address: letters with a Chinese pack (language.c) */
     if (field) widget_set_prop_int(pg.edit, "_ringnav_letters", 1);
@@ -3297,6 +3300,9 @@ int addon_more(void) {
 
 /* ringnav_keylong: Play/Pause held on a row with a hold op (a list: all of it downloaded) sends it;
  * 1 when it was one. A progress row's position is its bar, a field row's its box's text. */
+/* source.c's: app slot's q2app says seek=1, so its Now Playing scrubs. */
+int addon_seek(int slot) { return (unsigned)slot < APPS_MAX && ap.a[slot].seek; }
+
 int addon_hold(widget_t *w) {
     int c = coverflow_app_at(w); /* its covers over the page: the centre's row */
     lv_t *l = pg.page && (w == pg.page || c >= 0) ? top() : 0;
@@ -3480,7 +3486,7 @@ static void qr_open(const char *state, const char *title) {
 
 /* ringnav_paint, every widget after stock painted it: a progress row's bar, a flat rectangle filled
  * position/1000 of its width from the left, square, with no knob (the accent's light tone, as
- * Spotify's bar, over a dim track; the scrubber's rows under a theme that has them); and the code,
+ * a source's bar, over a dim track; the scrubber's rows under a theme that has them); and the code,
  * dark modules on the white plate, a row's run of them one rectangle, inside a quiet zone of two
  * modules. */
 void addon_paint(widget_t *w, canvas_t *canvas) {

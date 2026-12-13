@@ -69,8 +69,6 @@ static const struct {
 } special[] = {
     { "q2-rockbox", "rockbox", ".rockbox", ".rockbox/config.cfg", ".rockbox/rockbox" },
     { "q2-rockbox-themes", "themes", ".rockbox", ".rockbox/config.cfg", "" },
-    { "q2-librespot", "spotify", ".spotify", "'.spotify/cache/*' .spotify/.cache-size",
-      ".spotify/librespot" },
 };
 static const char *const reserved[] = { CARD_RESERVED };
 
@@ -134,7 +132,7 @@ int shelf_sources(const char *text, shelf_app *out, int max) {
                 snprintf(a.bin, sizeof a.bin, "%s", special[k].bin);
                 a.keep = special[k].keep;
             } else if (strlen(special[k].id) == in && !memcmp(special[k].id, id, in))
-                bad = 1; /* another repo's "spotify" is not Q2 Pod's */
+                bad = 1; /* another repo's "rockbox" is not Q2 Pod's */
         }
         if (!*a.id) {
             if (in > 15 || !only(id, in, 0)) continue;
@@ -822,8 +820,8 @@ void netupdate_poll(void) {
  * Check for Updates, Update All while an app offers Update, and a row per app or theme of the open
  * tab, by name: its name over its GitHub owner (a theme's, nothing), or what is
  * happening to it, and its state at the row's end. One job at a time on one thread: a check (the
- * list, then the latest tags) on opening or from Check for Updates, an install, a remove, Spotify's
- * erase (Streaming → Configuration's, shelf_erase) or Setup's language pack (shelf_languages). An
+ * list, then the latest tags) on opening or from Check for Updates, an install, a remove or Setup's
+ * language pack (shelf_languages). An
  * install or update pressed while a job runs, and Update All's, wait their turn (sh.wait). Leaving
  * the page leaves them running; their progress shows when the page opens again. */
 #define SH_JSON "/tmp/q2-shelf.json"
@@ -839,7 +837,7 @@ void netupdate_poll(void) {
 #define SH_STALE_MS (10 * 60 * 1000ull)
 #define SH_RECHECK_MS (60 * 1000ull) /* Check for Updates' least gap: a request per app */
 #define SH_LOST 2 /* apps in a row with no answer from GitHub: a check ends there */
-enum { JOB_CHECK = 1, JOB_INSTALL, JOB_REMOVE, JOB_ERASE, JOB_LANG };
+enum { JOB_CHECK = 1, JOB_INSTALL, JOB_REMOVE, JOB_LANG };
 enum { ST_INSTALL, ST_UPDATE, ST_INSTALLED };
 /* map's rows that are no app: Check for Updates, the first, and Update All under it */
 enum { ROW_CHECK = SH_MAX, ROW_ALL };
@@ -878,9 +876,7 @@ static int sh_find(const char *id) {
 /* The folder (".<id>") an install or remove is replacing, else 0: addon.c starts no app there. The
  * language pack's job has no app (-1) until its list is in (languages); a theme's has none. */
 const char *shelf_busy(void) {
-    return sh.running && sh.job != JOB_CHECK && sh.job != JOB_ERASE && (unsigned)sh.app < SH_MAX
-               ? apps[sh.app].dir
-               : 0;
+    return sh.running && sh.job != JOB_CHECK && (unsigned)sh.app < SH_MAX ? apps[sh.app].dir : 0;
 }
 
 /* Row i's name: app i's, or theme row i's. */
@@ -1150,9 +1146,7 @@ static int install(int i) {
         r = th_move(i, path);
     } else if (!r) {
         sh.stage = 3;
-        if (is(i, "spotify"))
-            spot_kill("", "");   /* librespot runs from .spotify, if started since */
-        addon_quit(apps[i].dir); /* a card app, the same: its files closed first */
+        addon_quit(apps[i].dir); /* a card app: its files closed first */
         app_file(path, sizeof path, i, ".tag");
         r = shelf_place(i);
         char tmp[100];
@@ -1189,29 +1183,21 @@ static void *sh_worker(void *unused) {
     } else if (sh.job == JOB_LANG) {
         sh.result = languages();
     } else {
-        /* Erase Spotify Data: the add-on's logs go too, as spot.log names the account and each
-         * track played */
-        if (sh.job == JOB_ERASE)
-            system("rm -rf " SPOT_DIR "/cache " SPOT_DIR "/.cache-size " SPOT_DIR
-                   "/spot.log " SPOT_DIR "/aplay.log " SPOT_DIR "/load.log"),
-                rmdir(SPOT_DIR);
-        else {
-            if (i < TH_ROW) addon_quit(apps[i].dir); /* USB storage may take the card meanwhile */
-            /* ponytail: read once; USB storage taking the card during the unlinks still says
-             * removed */
-            if (card_mounted()) {
-                if (i >= TH_ROW) { /* the pick's copies first, if it is the pick */
-                    sh.note = theme_removing(sh_id(i));
-                    th_move(i, 0);
-                } else {
-                    if (is(i, "rockbox") && t >= 0) shelf_remove(t); /* no themes without Rockbox */
-                    /* a language pack: English from the next start */
-                    language_removing(apps[i].dir);
-                    shelf_remove(i);
-                }
-            } else
-                sh.result = SH_CARD; /* the bare mount point: nothing removed */
-        }
+        if (i < TH_ROW) addon_quit(apps[i].dir); /* USB storage may take the card meanwhile */
+        /* ponytail: read once; USB storage taking the card during the unlinks still says
+         * removed */
+        if (card_mounted()) {
+            if (i >= TH_ROW) { /* the pick's copies first, if it is the pick */
+                sh.note = theme_removing(sh_id(i));
+                th_move(i, 0);
+            } else {
+                if (is(i, "rockbox") && t >= 0) shelf_remove(t); /* no themes without Rockbox */
+                /* a language pack: English from the next start */
+                language_removing(apps[i].dir);
+                shelf_remove(i);
+            }
+        } else
+            sh.result = SH_CARD; /* the bare mount point: nothing removed */
         system("sync");
     }
     sh.running = 0;
@@ -1408,8 +1394,6 @@ static int sh_wait(const void *unused) {
     if (job == JOB_CHECK) /* the rows built again: the lists may have changed, and with them what
                            * sh.wait's indexes name (a check started during a toast between) */
         memcpy(apps, sh.next, sizeof apps), shelf_n = sh.n, sh.rows = -1, sh.waiting = 0, th_load();
-    if (job == JOB_ERASE || (job != JOB_CHECK && is(i, "spotify")))
-        spot_stop(); /* spotify.c forgets the old one */
     sh_rows();
     if (r == SH_OK && (job == JOB_REMOVE || job == JOB_INSTALL))
         addon_apps_sync(0, 0); /* Library's Apps row or page, if on top */
@@ -1440,8 +1424,6 @@ static int sh_wait(const void *unused) {
         toast(s);
     } else if (job == JOB_REMOVE)
         snprintf(s, sizeof s, tr("%s removed"), sh_name(i)), toast(s);
-    else if (job == JOB_ERASE) /* rows first: toast blocks */
-        stream_erased(), toast(tr("Spotify's login and cache erased"));
     /* the next needed app, one at a time and whatever the last one's result (but SH_NET,
      * SH_BUSY and SH_CANCELLED, above); not if a press during a toast started a job (which also
      * cleared the queue, sh_start) */
@@ -1462,8 +1444,6 @@ static int sh_wait(const void *unused) {
 
 static void sh_start(int job, int i) {
     if (!sh.chained) sh.queued = 0; /* a job of its own, not the chain's: nothing is waiting */
-    if (job == JOB_ERASE || (is(i, "spotify") && job != JOB_CHECK))
-        spot_stop(); /* on this thread: spotify.c's state too */
     sh.job = job, sh.app = i, sh.cancel = sh.percent = sh.result = sh.manual = 0, sh.running = 1;
     sh.stage = job == JOB_REMOVE ? 4 : 0, sh.note = 0;
     if (pthread_create(&sh.thread, 0, sh_worker, 0)) {
@@ -1580,19 +1560,6 @@ void shelf_tab(int tab) {
     if (!sh.page || tab == sh.tab) return;
     sh.tab = tab, sh.armed = 0;
     sh_rows();
-}
-
-/* Streaming → Configuration's Erase Spotify Data (settings.c): with start, Spotify's login, cache
- * and logs erased on this thread, unless a job is running (a check stops, as an App Store row's
- * press stops it, so the next press acts); whether an erase is running. */
-int shelf_erase(int start) {
-    if (start && sh.job == JOB_CHECK)
-        sh.cancel = 1, toast(tr("Stopped checking for updates"));
-    else if (start && sh.job)
-        toast(tr("Wait for the one in progress"));
-    else if (start)
-        sh_start(JOB_ERASE, -1);
-    return sh.job == JOB_ERASE;
 }
 
 /* Setup's More Languages… (setup.c): with start, the language pack installed (languages) unless a

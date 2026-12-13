@@ -2403,7 +2403,7 @@ for status,equalizer,icon in ((0,0,''),(2,0,'bar_play'),(3,0,'bar_pause'),(3,0,'
     assert tuple(m.get(title+O[k]) for k in ('W_X','W_Y','W_W','W_H'))==clock_box
 passed()
 # Stock's 1 s tick (systembar_showface) hides img_state while its own player is stopped, as it
-# is under Spotify; the hook shows the payload's state again before any paint.
+# is under a source app; the hook shows the payload's state again before any paint.
 m.handlers[payload_syms['stock_showface_trampoline']]='stock_showface'
 m.word(0xa55cc4,2); m.nodes[eq]['visible']=1; m.nodes[state]['visible']=0
 assert m.call(address=HOOKS['systembar_showface'][0],args=(bar,0,0,0),gap=0)==0
@@ -6364,11 +6364,11 @@ for config in ({},{'ACCENT':'2'}):
     # Active Delete keeps stock's white; the pressed/disabled glyph keeps its grey.
     assert rgba(config,'navbar_delete',[(0xffffff,255)])==[(0xffffff,255)]
     assert rgba(config,'navbar_deletedown',[(0x777777,255)])==[(0x777777,255)]
-    for name in ('navbar_add','home_stream','img_edit','stream_spotify','tidal_fav_add','play_fav','btn_blue'):
+    for name in ('navbar_add','home_stream','img_edit','stream_app','tidal_fav_add','play_fav','btn_blue'):
         got=rgba(config,name,[(0x158bcd,255),(0xff1448,128),(0xffffff,0)])
         assert all(c>>16 == (c>>8&255) == (c&255) for c,a in got), (name,got)
         assert [a for c,a in got]==[255,128,0]
-    # A card app's Streaming icon (addon.c, by its path on the card) greys as stream_spotify does,
+    # A card app's Streaming icon (addon.c, by its path on the card) greys as stream_app does,
     # its white glyph white and alpha kept; Classic keeps it, and the app's other images stay.
     for name in ('file:///mnt/mmc/.deezer/icon-40.png','file:///mnt/mmc/.deezer/icon.png'):
         got=rgba(config,name,[(0xa238ff,255),(0xffffff,255),(0x2800ff,128)])
@@ -6400,7 +6400,7 @@ passed()
 # Packaged icon pixels: monochrome, alpha preserved and existing grey glyphs unchanged.
 for fmt in (1,2,3,4):
     assert rgba({},'local_album',px,fmt)==rgba({},'local_album',px)
-    assert rgba({},'stream_spotify',px,fmt)==rgba({},'stream_spotify',px)
+    assert rgba({},'stream_app',px,fmt)==rgba({},'stream_app',px)
 for name in ACTIVE:
     active=rgba({},name,disc[:2]); inactive=rgba({},INACTIVE[0],[(0x444444,255),(0xffffff,255)])
     assert active==[(0xd8d8d8,255),(S,255)] and inactive==[(0x444444,255),(0xffffff,255)]
@@ -6408,7 +6408,7 @@ for name in ACTIVE:
 passed()
 import subprocess
 for name in ('local_album','list_folder','list_tidal','player_playlist',
-             'small_stream','stream_spotify','tidal_fav_add','play_fav'):
+             'small_stream','stream_app','tidal_fav_add','play_fav'):
     png=subprocess.check_output(['unsquashfs','-cat',str(B/'rootfs.squashfs'),
                                  'release/assets/default/raw/images/xx/'+name+'.png'])
     raw=imagemagick('png:-','-depth','8','rgba:-',data=png)
@@ -6984,10 +6984,8 @@ m,view,rows=display({'BATTERY':'3'}); assert m.nodes[m.nodes[m.nodes[rows[2]]['c
 # A takeover app's hand-over (docs/boot.md#apps-that-take-over-the-device): it saves the queue as power-off does,
 # stops the player and kills demo (test/fw/test_addon.py has its flag).
 m,names=hand_over()
-texts=[m.text(c[1]) for c in m.calls if c[0] in ('fopen','system')]  # Spotify's pid file (none), the shell
-assert texts==['/tmp/q2-librespot',
-               'killall checkappprocess.sh; killall -9 hciplayer; '
-                         'killall -9 librespot aplay; rm -f /tmp/q2-librespot /tmp/q2-librespot.state /tmp/q2-librespot.out /tmp/q2-librespot.download; sync; kill -9 $PPID']
+texts=[m.text(c[1]) for c in m.calls if c[0] in ('fopen','system')]  # the shell
+assert texts==['killall checkappprocess.sh; killall -9 hciplayer; sync; kill -9 $PPID'],texts
 assert [n for n in names if n in ('save_memoryplay_info','player_stop','system')]==['save_memoryplay_info','player_stop','system']; passed()
 # ipod_home_shown follows the card: Shortcut 0 with no SHORTCUT_APP is the app rockbox, its launcher there or not.
 m=Machine(); m.rockbox_mode=0; m.config['SHORTCUT']='0'
@@ -8632,7 +8630,7 @@ passed()
 # Queue, More and Go to, a page with no slide, and the payload's own pages stay instant in every theme, over Home too.
 for t in '01':
     m=motion_machine(t); assert all('anim_hint' not in m.nodes[motion_load(m,n)] for n in (*EXTRA,'wifi_page')),t
-    for name in (*PAYLOAD,'addon_page','spotify_page','sourcenp_page','chapters_page'):
+    for name in (*PAYLOAD,'addon_page','sourcenp_page','chapters_page'):
         m=motion_machine(t); assert 'anim_hint' not in m.nodes[motion_open(m,name)],(t,name)
         motion_over(m,'home_page'); assert 'anim_hint' not in m.nodes[motion_open(m,name)],(t,name)
 passed()
@@ -9128,184 +9126,8 @@ z,zc=zone_caption(1); assert wbox(z,zc)==(0,0,375,32) and z.nodes[zc]['style:nor
 z,zc=zone_caption(1,0); assert wbox(z,zc)==(0,20,375,20)
 z,zc=zone_caption(0); assert wbox(z,zc)==(0,20,375,20); passed()
 def texts(w): return [t for t in labels(w) if t is not None]
-# The row follows stock's, with its icon. Without librespot on the card the page says so and
-# nothing starts.
-m=SpotMachine({}); button=stream_page(m)
-icon,label=m.nodes[button]['children'][:2]
-assert m.nodes[icon]['image']=='stream_spotify' and m.nodes[label]['text']=='Spotify' and not m.nodes[button].get('name')
-page=spot_open(m,button); info,msg=m.nodes[page]['children']
-assert not m.nodes[info]['visible'] and m.nodes[msg]['visible'] and texts(msg)==["Spotify isn't on the card",'See the Q2 Pod guide to add it']
-m.poll(); assert not m.systems; m.close(); passed()
-# With it, the first open starts it once (its launcher backgrounds itself); with no state yet, or no
-# Connect session, the page waits for a confirmed authentication response.
-m=SpotMachine({BIN:bytearray()}); button=stream_page(m); page=spot_open(m,button); info,msg=m.nodes[page]['children']
-assert m.systems==['/bin/sh /mnt/mmc/.spotify/run'] and texts(msg)==['Loading…','Waiting for Spotify']
-m.state('none',track=''); m.poll(); m.advance(250); assert m.nodes[msg]['visible'] and not m.nodes[info]['visible']
-m.close(); spot_open(m,button); assert len(m.systems)==1; m.close(); passed()
-# Until the row is opened nothing Spotify runs, a saved login on the card or not: no start, no
-# state read, no held timers.
-nospot=SpotMachine({}); m=SpotMachine({BIN:bytearray(),'/mnt/mmc/.spotify/cache/credentials.json':bytearray()})
-m.state('playing')
-for _ in range(3): assert m.poll()==nospot.poll()  # the same calls as a card without Spotify
-assert not m.systems; passed()
-# Playing: local music stops and the headphone output is set up as stock's AirPlay page does it,
-# once; meanwhile standby and auto power-off (not the screen's timer) are held and the DAC kept on.
-m=SpotMachine({BIN:bytearray()}); button=stream_page(m); page=spot_open(m,button); info,msg=m.nodes[page]['children']
-m.byte(syms['g_headset_output'],1); m.byte(syms['g_volume'],37); m.play=3; m.word(syms['g_dacoff_time'],5)
-m.state('playing',position=10000); names=m.poll()
-take=[(c[0],*c[1:3]) for c in m.calls if c[0] in ('player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume','mclSetDacPwr')]
-assert [t[0] for t in take]==['player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume']
-assert take[1][1:]==(1,2) and take[3][1]==0 and take[4][1:]==(37,1)
-assert ('reset_poweroptions_timer',1,1,0) in [c[:4] for c in m.calls] and m.get(syms['g_dacoff_time'])==0
-m.play=1; m.word(syms['g_dacoff_time'],3); names=m.poll()
-assert 'config_outputchannel' not in names and 'reset_poweroptions_timer' in names and m.get(syms['g_dacoff_time'])==0
-# Bluetooth's way is left alone: a DAC check_dacoff_state powered off is only powered on.
-m.state('paused'); m.poll(); m.byte(syms['g_headset_output'],2); m.word(syms['g_dacoff_time'],0xffffffff); m.state('playing'); m.poll()
-assert 'config_outputchannel' not in [c[0] for c in m.calls] and ('mclSetDacPwr',1) in [c[:2] for c in m.calls]; passed()
-# The card's aplay.sh plays on the output in use: no SPOT_OUT on the headphone DAC; Bluetooth's
-# plug:bluealsa and the volume, rewritten when it changes, which a running q2video sink also gets.
-OUT='/tmp/q2-librespot.out'; assert OUT not in m.files
-m.way=1; m.byte(syms['g_volume'],42); m.poll(); assert m.files[OUT]==b'plug:bluealsa 42\n' and m.sent[-1][1::4]==('v*','/tmp/q2sink.sock')
-m.poll(); assert not m.sent; m.byte(syms['g_volume'],43); m.poll(); assert m.files[OUT]==b'plug:bluealsa 43\n'
-m.way=0; m.poll(); assert OUT not in m.files; passed()
-# Swap alone selects the same headphone PCM helper as Mono Audio.
-sw=SpotMachine({BIN:bytearray(b'bin')}); sw.config['SWAPLR']='1'; sw.byte(syms['g_volume'],42)
-spot_open(sw,stream_page(sw)); sw.now+=500
-sw.call(address=payload_syms['spot_poll'],args=(0,0,0,0),gap=0)
-assert sw.files[OUT]==b'plughw:0,0 h42\n'; passed()
-# The page: the art (librespot's cover sized by Coverflow's thumbnailer, once a track), title, artist
-# and album, the position moving on from at= and the remaining time, all clear of the glass.
-m.state('playing',position=10000,at=m.now+500,cover=1); m.files[STATE+'.jpg']=bytearray(b'cover'); m.poll(); m.advance(0)
-assert m.nodes[info]['visible'] and not m.nodes[msg]['visible']
-assert m.thumbs==[(STATE+'.jpg','/tmp/q2spot.jpg',166,166)] and 'file:///tmp/q2spot.jpg' in [m.text(c[2]) for c in m.calls if c[0]=='widget_load_image']
-art=next(w for w in m.nodes if under(w,info) and m.nodes[w]['type']=='image')
-assert ('widget_invalidate_force',art) in [c[:2] for c in m.calls]
-assert texts(info)==['Spotify','Song','A, B','LP','0:10','-3:10']
-for value in ('Song','A, B','LP'):
-    w=next(w for w in m.nodes if under(w,info) and m.nodes[w].get('text')==value)
-    assert m.nodes[w]['hscroll_label_set_only_focus']==0 and m.nodes[w]['hscroll_label_set_ellipses']==0
-for text, rgb in [('Song', 0xffffff), ('A, B', O['NP_ARTIST_RGB']), ('LP', O['NP_ALBUM_RGB'])]:
-    label=next(w for w in m.nodes if under(w,info) and m.nodes[w].get('text')==text)
-    assert m.nodes[label]['style:normal:text_color']==signed(color_t(rgb))
-m.advance(2500); assert texts(info)[4:]==['0:12','-3:08'] and len(m.thumbs)==1
-# Every replacement at the same file URL repaints the entire image, even if the URL is unchanged.
-for track in ('t2','t3'):
-    m.state('playing',position=12500,at=m.now+500,cover=1,track=track); m.poll()
-    m.call(address=payload_syms['spot_refresh'],args=(0,0,0,0),gap=0)
-    assert ('widget_invalidate_force',art) in [c[:2] for c in m.calls]
-assert len(m.thumbs)==3
-for w in [x for x in m.nodes if m.nodes[x]['type'] in ('hscroll_label','image','view') and under(x,info) and x!=info]:
-    x,y,bw,bh=wbox(m,w); inset=max(corner_inset(30+y),corner_inset(30+y+bh))  # the window starts at y 30
-    assert inset<=x and x+bw<=375-inset,(m.nodes[w].get('text'),x,y,bw,bh)
-# The bar: a TRACK_COLOR capsule and the elapsed share in the accent (iPod) or stock red (Stock).
-bar_height=4  # Minimal's line, at the top of the 8px view
-bar=[w for w in m.nodes if m.nodes[w]['type']=='view' and wbox(m,w)==(21,251,333,8)][0]
-m.rounded=[]; m.call(address=HOOKS['widget_on_paint_border'][0],args=(bar,m.canvas,0,0),gap=0,clear=False)
-track,fill=m.rounded
-assert track['rect']==(0,0,333,bar_height) and track['color']==color_t(O['TRACK_COLOR']) and fill['rect']==(0,0,(12500>>4)*333//((200000>>4)|1),bar_height)
-assert fill['color']==color_t(O['MINIMAL_FILL']); passed()
-# Classic (stream_ipod): the local page's places (NP_IPOD_*, tools/ipod.py checks them against the page): the art's box
-# taller than wide, so its paint slants the image it shows over the reflection (coverflow_slant, keyed by that image:
-# test/coverflow.py), its cover thumbnailed at the art's width; title, artist and album in the local rows, the title in
-# its face; the times beside the bar in Classic's face; the bar Classic's, with the scrub's cue while a scrub runs; the
-# page's name and play state left to the title bar.
-CONFIG.clear(); CONFIG.update(THEME='1',LIGHT='0')
-c=SpotMachine({BIN:bytearray()}); c.top=c.node('window','home_page')  # Classic's Streaming is Home's list: the row's handler
-for f in ('spot_open','spot_np'): assert c.call(address=payload_syms[f],args=(0,c.event,0,0),gap=0,count=5_000_000)==0
-cpage=c.page=c.top; assert c.nodes[cpage]['name']=='spotify_page'; cinfo=c.nodes[cpage]['children'][0]
-c.state('playing',position=10000,at=c.now+500,cover=1); c.files[STATE+'.jpg']=bytearray(b'cover'); c.poll(); c.advance(0)
-A,bx,by=O['NP_IPOD_ART'],O['NP_IPOD_BAR_X'],O['NP_IPOD_BAR_Y']; bw,R=375-2*bx,(A*O['SLANT_REFLECT_PCT']+99)//100; TO=(O['NP_IPOD_TIME_H']-O['NP_BAR_IPOD']+1)//2  # the times' box above the bar
-def kids(mm,w,kind):  # under() walks the global m's widgets
-    def within(x):
-        while x and x!=w: x=mm.get(x+O['W_PARENT']) if mm.get(x+O['W_PARENT']) in mm.nodes else 0
-        return x==w
-    return [x for x in mm.nodes if mm.nodes[x]['type']==kind and x!=w and within(x)]
-cart=kids(c,cinfo,'image')[0]
-assert wbox(c,cart)==(O['SPOT_ART_X'],O['NP_IPOD_ART_Y'],A,A+R) and c.thumbs==[(STATE+'.jpg','/tmp/q2spot.jpg',A,A)]
-rows={c.nodes[w].get('text'):w for w in kids(c,cinfo,'hscroll_label')}
-assert [wbox(c,rows[t]) for t in ('Song','A, B','LP')]==[(O['NP_IPOD_TEXT_X'],O['NP_IPOD_TEXT_Y']+dy,375-16-O['NP_IPOD_TEXT_X'],h) for dy,h in ((0,28),(34,22),(62,22))]
-assert (c.nodes[rows['Song']]['style:normal:font_name'],c.nodes[rows['Song']]['style:normal:font_size'])==('classic-light',27)
-assert c.nodes[rows['Spotify']]['visible']==0 and not [w for w in kids(c,cinfo,'view') if c.nodes[w].get('visible')!=0 and wbox(c,w)==(337,13,14,14)]
-# a 3:20 track: the build's "-9:59" boxes and its widest bar between them (ipod_times), the outer edges the build's
-W,GAP,W1=O['NP_IPOD_TIME_W'],O['NP_IPOD_TIME_GAP'],O['NP_IPOD_TIME_W1']; edge=bx-GAP-W1
-for t,x,style in (('0:10',edge,'s_scrlabel_white20r'),('-3:10',bx+bw+GAP,'s_scrlabel_white20l')):
-    n=c.nodes[rows[t]]
-    assert wbox(c,rows[t])==(x,by-TO,W1,O['NP_IPOD_TIME_H']) and n['style']==style,(t,wbox(c,rows[t]),n['style'])
-    assert (n['style:normal:font_name'],n['style:normal:font_size'],n['style:normal:text_color'])==('classic-light',O['NP_IPOD_TIME_PX'],-1)
-cbar=next(w for w in kids(c,cinfo,'view') if wbox(c,w)==(bx,by,bw,O['NP_BAR_IPOD']+O['SCRUB_REFLECT_ROWS']))
-assert bw==243 and 375-(bx+bw+GAP+W1)==edge
-c.bands.clear(); c.call(address=HOOKS['widget_on_paint_border'][0],args=(cbar,c.canvas,0,0),gap=0,clear=False)
-on=next(b[2] for b in c.bands if b[0]==0)  # the played share
-assert 0<on<bw//2 and {(b[0],b[2]) for b in c.bands}=={(0,on),(on,bw-on),(0,1),(bw-1,1)} and sorted({b[1] for b in c.bands})==list(range(O['NP_BAR_IPOD']+O['SCRUB_REFLECT_ROWS'])),c.bands
-# a two-hour track: the hours' boxes, the bar 201; its elapsed time's box repainted where it was and goes
-c.state('playing',position=10000,at=c.now+500,cover=1,track='t2',duration=7200000); c.poll(); c.advance(0)
-assert wbox(c,cbar)==(edge+W+GAP,by,201,O['NP_BAR_IPOD']+O['SCRUB_REFLECT_ROWS']) and wbox(c,rows['0:10'])==(edge,by-TO,W,O['NP_IPOD_TIME_H'])
-c.state('playing',position=10000,at=c.now+500,cover=1,track='t1'); c.poll(); c.advance(0); assert wbox(c,cbar)==(bx,by,bw,O['NP_BAR_IPOD']+O['SCRUB_REFLECT_ROWS'])
-c.call(address=HOOKS['widget_on_paint_border'][0],args=(cart,c.canvas,0,0),gap=0)
-assert [c.text(x[2]) for x in c.calls if x[0]=='widget_load_image']==['file:///tmp/q2spot.jpg']
-# An old page's art destroyed after a new page set its own: the new page keeps its slant.
-old,rows4=c.node('image'),c.alloc(16)
-for i in range(4): c.word(rows4+4*i,0)
-for art in (old,cart): assert c.call(address=payload_syms['stream_ipod'],args=(art,rows4,0,0),stack=(cbar,0),gap=0)==1
-f,ctx=next((f,x) for t,f,x in c.nodes[old]['handlers'] if t==O['EVT_DESTROY']); c.call(address=f,args=(ctx,c.event,0,0),gap=0)
-c.call(address=HOOKS['widget_on_paint_border'][0],args=(cart,c.canvas,0,0),gap=0)
-assert [c.text(x[2]) for x in c.calls if x[0]=='widget_load_image']==['file:///tmp/q2spot.jpg']; c.close(); passed()
-CONFIG.clear()
-# Play/Pause and the side buttons are Spotify's, on any page, after stock's key-lock filter, while it
-# is the last thing played; stock's downstream handler never sees them.
-m.top=m.node('window','home_page')
-for k,c in ((O['KEY_PLAY'],'p'),(O['KEY_FWD_BTN'],'n'),(O['KEY_BACK_BTN'],'b')):
-    assert m.key(k)==11 and m.sent==[(m.sent[0][0],c,1,0x40,1,SOCK,110)]
-m.state('paused'); m.poll(); assert m.key(O['KEY_PLAY'])==11 and m.sent[0][1]=='p'
-# Local music playing takes them back.
-m.play=2; m.poll(); assert m.key(O['KEY_PLAY'])!=11 and not m.sent; passed()
-# Local music starting (mclStartPlayer) while Spotify plays pauses it first and waits until
-# librespot's aplay is gone (it says paused); otherwise it starts at once.
-m.play=1; m.state('playing'); m.poll()
-def start():
-    m.calls=[]; m.sent=[]; m.call(address=HOOKS['mclStartPlayer'][0],args=(0,0,0,0),gap=0,clear=False,count=5_000_000)
-    return [c[0] for c in m.calls]
-m.on_sleep=lambda: m.state('paused') if m.now>=t0+60 else None; t0=m.now
-names=start(); assert m.sent[0][1]=='s' and names[-1]=='stock_start_player' and 60<=m.now-t0<=100
-m.on_sleep=None; names=start(); assert not m.sent and names.count('sleep_ms')==0 and names[-1]=='stock_start_player'
-# A librespot that never answers holds local music back at most SPOT_YIELD_MS.
-m.state('playing'); m.play=1; m.poll(); t0=m.now; start(); assert 1500<=m.now-t0<=1540; passed()
-# On the page, a double centre press starts a scrub: the wheel moves it 5 s a tick (not the volume),
-# shown on the bar in white, and a press or SCRUB_MS later seeks there. A single press otherwise turns
-# the screen off, as on Now Playing. Without a scrub the wheel is stock's volume.
-m.state('paused',position=60000); m.poll(); m.top=page
-assert m.key(O['KEY_NEXT'])!=11
-m.mock('on_wm_keyup_fun')  # stock's screen toggle
-def double(): return m.key(O['KEY_CENTER'])==11 and m.key(O['KEY_CENTER'])==11
-assert double() and m.key(O['KEY_NEXT'])==11 and m.key(O['KEY_NEXT'])==11 and m.key(O['KEY_PREV'])==11 and not m.sent
-m.advance(250); assert texts(info)[4]=='1:05' and 'on_wm_keyup_fun' not in [c[0] for c in m.calls]
-m.poll(O['SCRUB_MS']-260); assert not m.sent; m.poll(); assert m.sent[0][1]=='S65000'  # 250 ms already passed
-assert double() and m.key(O['KEY_PREV'])==11 and m.key(O['KEY_CENTER'])==11 and m.sent[0][1]=='S55000'
-m.advance(O['DOUBLE_CLICK_MS']); assert m.key(O['KEY_CENTER'])==11; m.advance(O['DOUBLE_CLICK_MS']); assert 'on_wm_keyup_fun' in [c[0] for c in m.calls] and not m.sent
-# Scrubbing, a single press seeks at once and the screen stays on.
-m.advance(200); assert double() and m.key(O['KEY_PREV'])==11; m.sent=[]; assert m.key(O['KEY_CENTER'])==11 and m.sent[0][1]=='S55000'
-m.advance(O['DOUBLE_CLICK_MS']); assert 'on_wm_keyup_fun' not in [c[0] for c in m.calls]
-# Return goes back to Streaming.
-assert m.call(O['KEY_RETURN'],address=m.handler(page,O['EVT_KEY_UP'])[0],args=(0,m.event,0,0),event_type=O['EVT_KEY_UP'],gap=0)==11
-m.advance(0); assert 'navigator_back' in [c[0] for c in m.calls]; m.close(); passed()
-# SPOT_IDLE_MS (30 s) not playing after it has played, the browser shut, stops librespot and its
-# loop; before the first play only after SPOT_CAST_MS (150 s), never while the browser is open (Now Playing is on it), and playing
-# again in time restarts the wait. The keys are local music's again, and the row starts it again.
-m=SpotMachine({BIN:bytearray()}); button=stream_page(m); page=spot_open(m,button)
-m.state('none'); m.poll(40000); assert len(m.systems)==1
-m.state('playing'); m.poll(); m.state('paused'); m.poll(60000); assert len(m.systems)==1
-m.close(); m.page=m.browser; m.close(); m.top=m.node('window','home_page')
-m.state('playing'); m.poll(); m.state('paused'); m.poll(20000); m.state('playing'); m.poll(); m.state('paused')
-m.poll(29000); assert len(m.systems)==1 and m.key(O['KEY_PLAY'])==11
-m.poll(1000); assert 'killall -9 librespot aplay' in m.systems[-1] and STATE in m.systems[-1]
-assert m.key(O['KEY_PLAY'])!=11
-spot_open(m,button); assert m.systems[-1]=='/bin/sh /mnt/mmc/.spotify/run'; m.close(); passed()
-# Never played: the browser shut, SPOT_CAST_MS (150 s) leaves time to cast from the phone, then it stops.
-m=SpotMachine({BIN:bytearray()}); button=stream_page(m); page=spot_open(m,button); m.state('none'); m.poll()
-m.close(); m.page=m.browser; m.close(); m.top=m.node('window','home_page')
-m.poll(149000); assert len(m.systems)==1
-m.poll(1000); assert 'killall -9 librespot aplay' in m.systems[-1]; passed()
-
+# Streaming's rows after stock's: Tidal Downloads (the card's cached Tidal tracks) and AirPlay (its switch's page).
+m=SpotMachine({}); stream_page(m); passed()
 # The station player (patch/station.c, docs/internals.md#station-player): a source app's station list (URL mode,
 # addon.c stream_poll) played by q2video -r, its tags from STATION_STATE, on the sources' Now Playing.
 RSTATE,RSOCK='/tmp/q2station.state','/tmp/q2station.sock'
@@ -9471,389 +9293,16 @@ from build import ICONV_CMD_CALLS
 assert m.text(0x78a0cc)=='iconv -f gb18030 -t utf-8 "%s" > %s' and m.text(0x78a7c4)=='/tmp/templyric' and m.text(0x791294)=='/tmp/tempcue.cue' and m.text(0x7913cc)=='/tmp/tmploadm3u.txt'
 assert all(m.get(call)==jal(payload_syms[entry]) for entry,call,*_ in ICONV_CMD_CALLS)
 
-# Spotify's browser (patch/spotify.c, docs/librespot.md's Q2SPOT/1): the row opens spotbrowse_page,
-# each level a request on the fork's --browse-socket, sent and read on a pthread.
-def track(uri,title,ctx='',pos=''): return ('track',uri,title,'An Artist',ctx,pos)
-# The row opens the browser and asks for the account, written, shut for writing and read on the worker;
-# signed in, the menu: Now Playing, Queue and Playback settings only with a track.
-m=BrowseMachine(); m.open(); assert m.labels()==['Loading…'] and m.systems==['/bin/sh /mnt/mmc/.spotify/run']
-m.answer(*ME); assert m.wire==[b'Q2SPOT/1\n1\taccount\n',b'Q2SPOT/1\n2\tcaps\n']
-assert m.labels()==MENU
-m.state('playing'); m.poll(); m.advance(250)
-assert m.labels()==['Spotify','Now Playing','Liked Songs','Playlists','Albums','Artists','Search','Queue','Playback Settings','Account','Downloaded Tracks','Downloads']
-m.row(0); assert m.nodes[m.top]['name']=='spotify_page'; m.destroy(m.top); m.top=m.page; m.state('none',track=''); m.poll(); m.advance(250); assert m.labels()==MENU; passed()
-m.row(7)  # an older add-on: its message-only Download Status stays reachable
-assert m.labels()==['Downloads','Downloaded Tracks','','Download Status',"The latest download's progress",'Update Spotify on the card','for saved playlists and download controls']
-assert [chevron(m,i) for i in range(3)]==[True,False,False]
-m.row(1); assert m.asked()==('downloadstatus',); m.answer('ok','Mix B: 3 of 10 saved','',[])
-assert m.toasts[-1][3]=='Mix B: 3 of 10 saved' and m.labels()[0]=='Downloads'
-m.back(); assert m.labels()==MENU; passed()
-# Downloaded tracks stay reachable while the service cannot answer catalogue requests, and a row
-# uses the cache-only play operation.
-m.row(6); assert m.asked()==('downloaded',)
-m.answer(*OK,[track('spotify:track:cached','Cached')])
-m.row(0); assert m.asked()==('playdownload','spotify:track:cached')
-m.answer(*OK,[]); assert m.nodes[m.top]['name']=='spotify_page'; m.destroy(m.top); m.top=m.page; m.back(); passed()
-# Loading, an error with Retry (offline, throttled, error, or no answer), one without, and empty.
-m.row(0); assert m.labels()==['Loading…'] and m.asked()==('liked',)
-m.answer('offline',"Spotify can't be reached",'',[]); assert m.labels()==["Spotify can't be reached",'Retry']
-m.row(0); assert m.labels()==['Loading…']; m.answer('premium','Spotify Premium is needed','',[]); assert m.labels()==['Spotify Premium is needed']
-m.back(); m.row(0); m.answer(*OK,[]); assert m.labels()==['Nothing here']
-# A short or empty page with a cursor (the backend's paging cap) still offers More….
-m.back(); m.row(0); m.answer('ok','','c%251',[]); assert m.labels()==['Liked Songs','More…','']
-m.row(0); assert m.asked()==('liked','c%251'); m.answer(*OK,[track('spotify:track:9','Nine','spotify:user:alice:collection','50')])
-assert m.labels()==['Liked Songs','Nine','An Artist']; passed()
-# A reply without the request's id (a late one, or id 0 from a backend that couldn't read it) is
-# dropped: its rows never show.
-m.back(); m.back(); m.row(0); m.answer(b'Q2SPOT/1\n0\tok\t\t\ntrack\tspotify:track:1\tOne\tA\t\t\n')
-assert m.labels()==["Spotify didn't answer",'Retry']
-# Malformed or oversized ones too.
-m.row(0); m.answer(b'Q2SPOT/1\n{id}\tok\t%zz\t\n'); assert m.labels()==["Spotify didn't answer",'Retry']
-m.row(0); m.answer(b'x'*(65537)); assert m.labels()==["Spotify didn't answer",'Retry']; m.back(); passed()
-# Playlists, a playlist's tracks by its URI exactly as received, More… by the cursor, and Back
-# through them to the row each was left on. A track plays in its context at its position (and its
-# URI), and once it plays Now Playing opens; a failure is toasted. Alone (empty context), by its URI.
-m.row(1); assert m.asked()==('playlists',)
-m.answer('ok','','next%09page',[('playlist','spotify:playlist:a','Mix A','alice','',''),('playlist','spotify:playlist:b%25','Mix B','bob','','')])
-assert m.labels()==['Playlists','Mix A','alice','Mix B','bob','More…','']
-m.pick(1); assert m.asked()==('playlist','spotify:playlist:b%25')
-m.answer(*OK,[track('spotify:track:1','One','spotify:playlist:b%25','0'),track('spotify:track:1','One','spotify:playlist:b%25','1'),track('spotify:track:3','Three')])
-assert m.labels()==['Mix B','One','An Artist','One','An Artist','Three','An Artist','Download Playlist','For offline listening']
-m.pick(3); assert m.asked()==('download','spotify:playlist:b%25')
-m.answer('ok','Playlist download started','',[])
-assert m.toasts[-1][3]=='Playlist download started' and m.top==m.page
-m.pick(3); m.answer('offline','Connect to Wi-Fi to download playlists','',[])
-assert m.toasts[-1][3]=='Connect to Wi-Fi to download playlists' and m.labels()[0]=='Mix B'
-m.pick(1); assert m.asked()==('play','spotify:playlist:b%25','1','spotify:track:1')
-m.answer('unavailable','This track is unavailable','',[]); assert m.toasts[-1][3]=='This track is unavailable' and m.top==m.page
-m.pick(2); assert m.asked()==('play','spotify:track:3'); n=len(m.toasts); m.answer(*OK,[])
-assert len(m.toasts)==n and m.nodes[m.top]['name']=='spotify_page'; m.destroy(m.top); m.top=m.page
-m.back(); assert m.labels()[:2]==['Playlists','Mix A'] and m.nodes[m.find('scroll_view')]['_ringnav_index']==1
-m.pick(2); assert m.asked()==('playlists','next%09page'); m.answer(*OK,[('playlist','spotify:playlist:c','Mix C','carol','','')])
-m.back(); assert m.nodes[m.find('scroll_view')]['_ringnav_index']==2; passed()
-# Back while loading stays usable: the fetch is dropped, and a late answer touches nothing.
-m.pick(0); assert m.labels()==['Loading…']; t=len(m.threads); m.back(); assert m.labels()[:2]==['Playlists','Mix A']
-assert len(m.threads)==t and ('pthread_join' in [c[0] for c in m.calls]); passed()
-# Artists open an artist: top tracks, then albums; an album opens its tracks. The history keeps the
-# top SPOT_KEEP levels' rows; Back to an older one fetches it again.
-m.back(); m.row(3); m.answer(*OK,[('artist','spotify:artist:x','X','','','')]); m.pick(0); assert m.asked()==('artist','spotify:artist:x')
-m.answer(*OK,[track('spotify:track:t','Top'),('album','spotify:album:y','Y','X','','')]); assert m.labels()==['X','Top','An Artist','Y','X']
-m.pick(1); assert m.asked()==('album','spotify:album:y'); m.answer('ok','','p2',[track('spotify:track:z','Z','spotify:album:y','0')])
-m.pick(0); assert m.asked()==('play','spotify:album:y','0','spotify:track:z'); m.answer(*OK,[]); m.destroy(m.top); m.top=m.page
-m.pick(1); assert m.asked()==('album','spotify:album:y','p2'); m.answer(*OK,[])
-asked=len(m.threads); m.back(); m.back(); assert len(m.threads)==asked and m.labels()[:2]==['X','Top']
-m.back(); assert m.labels()==['Loading…'] and m.asked()==('artists',)
-m.answer(*OK,[('artist','spotify:artist:x','X','','','')]); assert m.labels()==['Artists','X',''] and m.nodes[m.find('scroll_view')]['_ringnav_index']==0
-m.back(); assert m.labels()==MENU; passed()
-# No saved login: the pairing prompt, asking again every 2 s while it is open, so a pairing from the
-# phone opens the menu in place.
-m=BrowseMachine(); m.open(); m.answer('login','Open Spotify on your phone','',[])
-PAIR=['Spotify','Open Spotify on your phone and choose Q2','Both on the same Wi-Fi']
-assert m.labels()==PAIR; t=len(m.threads); m.advance(1500); assert len(m.threads)==t
-m.advance(750); assert len(m.threads)==t+1 and m.asked()==('account',); m.answer('login','','',[]); assert m.labels()==PAIR
-m.advance(2000); m.answer(*ME); assert m.labels()==MENU; passed()
-# An old add-on: librespot runs (its state file) but no browse socket after SPOT_OLD_MS. Now Playing
-# still works, and the page asks for the update; until then it waits. No state file either: not running.
-m=BrowseMachine({STATE:bytearray(b'state=none\n')}); m.open(); m.worker(); assert m.labels()==['Loading…']
-m.advance(500); m.worker(); assert m.labels()==['Loading…']
-m.advance(2500); m.worker(); assert m.labels()==['Spotify','Now Playing','','Update Spotify on the card','to browse on the Q2']
-m.row(0); assert m.nodes[m.top]['name']=='spotify_page'; m.destroy(m.top); m.top=m.page; passed()
-m=BrowseMachine(); m.open(); m.advance(3000); m.worker(); assert m.labels()==["Spotify isn't running",'Retry']
-m.row(0); m.answer(*ME); assert m.labels()==MENU; passed()
-# Search: the T9 box over the title, run on its OK only. Empty, left or Returned from, the menu as it was; else
-# the term's categories, each searched by its name and the term, escaped.
-def search(text,event='EVT_VALUE_CHANGED'):
-    m.row(4); edit=m.find('edit'); assert m.nodes[edit]['focused']==1 and m.nodes[edit]['tips']=='Search Spotify'
-    assert m.get(edit+O['W_Y'])+m.get(edit+O['W_H'])<=30 and not m.find('scroll_view')  # above the keyboard, alone
-    m.nodes[edit]['text']=text; f,ctx=m.handler(edit,O[event])
-    assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0; m.advance(0,clear=False)
-asked=len(m.threads)
-for text,event in (('','EVT_VALUE_CHANGED'),('','EVT_IM_ACTION'),('abc','EVT_BLUR')): search(text,event); assert m.labels()==MENU and not m.find('edit')
-m.row(4); edit=m.find('edit'); m.nodes[edit]['text']='abc'  # Return: emptied, no search; blurred, its keyboard shut first
-m.back(); assert m.nodes[edit]['focused']==0 and m.nodes[edit]['text']==''
-f,ctx=m.handler(edit,O['EVT_BLUR']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0
-m.advance(0,clear=False); assert m.labels()==MENU and not m.find('edit')
-search('50%\toff'); assert len(m.threads)==asked and m.labels()==['50%\toff','Tracks','Albums','Artists','Playlists']
-m.row(1); assert m.asked()==('search','albums','50%25%09off'); m.answer(*OK,[('album','spotify:album:q','Q','R','','')])
-assert m.labels()==['Albums','Q','R']; m.back(); m.back(); assert m.labels()==MENU; passed()
-# Holding Play/Pause on a track row adds it to the queue, on a playlist row downloads it, its reply
-# toasted; on another row, or another page, the hold is stock's.
-m.row(0); m.answer(*OK,[track('spotify:track:1','One','c','0'),('album','spotify:album:a','A','B','',''),
-                        ('playlist','spotify:playlist:p','P','Q','','')])
-m.top=m.page; m.status=m.alloc(0x200); m.nodes[m.find('scroll_view')]['_ringnav_index']=0; m.press(77)
-toasts=len(m.toasts)
-assert m.hold()==11 and m.asked()==('enqueue','spotify:track:1'); m.answer(*OK,[]); assert len(m.toasts)==toasts
-m.press(78); assert m.hold()==11; m.answer('unavailable','Nothing is playing on Q2','',[]); assert m.toasts[-1][3]=='Nothing is playing on Q2'
-m.nodes[m.find('scroll_view')]['_ringnav_index']=2; m.press(80)
-assert m.hold()==11 and m.asked()==('download','spotify:playlist:p'); m.answer('ok','Downloading P','',[]); assert m.toasts[-1][3]=='Downloading P'
-m.nodes[m.find('scroll_view')]['_ringnav_index']=1; m.press(79); asked=len(m.threads); m.hold(); assert len(m.threads)==asked; m.back(); passed()
-# Playing: Queue's rows play by their place and URI, then Now Playing. Playback settings: shuffle and
-# repeat as they are, a press setting the next and reading them again; never sent again on failure.
-m.state('playing'); m.poll(); m.advance(250); m.row(6); assert m.asked()==('queue',)
-m.answer(*OK,[track('spotify:track:q','Q',pos='3')]); m.row(0); assert m.asked()==('skip','3','spotify:track:q')
-m.answer(*OK,[]); assert m.nodes[m.top]['name']=='spotify_page'; m.destroy(m.top); m.top=m.page; m.back()
-m.row(7); m.answer(*OK,[('setting','shuffle','off','','',''),('setting','repeat','context','','','')])
-assert m.labels()==['Playback Settings','Shuffle','','Repeat','All'] and switch(m,0)=='switch_off' and switch(m,1)!='switch_off'
-m.row(0); assert m.asked()==('shuffle','on'); m.answer(*OK,[]); assert m.labels()==['Loading…'] and m.asked()==('settings',)
-freed=m.freed
-m.answer(*OK,[('setting','shuffle','on','','',''),('setting','repeat','track','','','')]); assert m.labels()==['Playback Settings','Shuffle','','Repeat','One'] and switch(m,0)=='switch_on' and m.freed==freed+1
-m.row(1); assert m.asked()==('repeat','off'); t=len(m.threads); m.answer('offline',"Spotify didn't answer in time",'',[]); m.advance(1000)
-assert m.toasts[-1][3]=="Spotify didn't answer in time" and len(m.threads)==t and m.labels()[1]=='Shuffle'; m.back(); passed()
-# Account: the name, Premium, and Sign out after a confirmation; then the pairing prompt.
-m.row(8); assert m.asked()==('account',); m.answer(*ME); assert m.labels()==['Account','Alice','Premium','Sign Out','']
-m.row(1); assert m.labels()==['Sign Out of Spotify?','Cancel','Sign Out']; m.row(0); assert m.labels()[:2]==['Account','Alice']
-t=len(m.threads); m.row(1); m.row(1); assert m.asked()==('signout',) and len(m.threads)==t+1
-m.answer(*OK,[]); assert m.labels()==PAIR
-# librespot exits on signout and its launcher restarts it: meanwhile no socket is no old add-on.
-m.serve=None; m.advance(2000); m.worker(); assert m.labels()==PAIR; m.advance(5000); m.worker(); assert m.labels()==PAIR
-# A login lost while browsing goes to pairing too.
-m.advance(2000); m.answer(*ME); m.row(1); m.answer('login','','',[]); assert m.labels()==PAIR; passed()
-# Browsing keeps librespot: paused past SPOT_IDLE_MS with the browser open, it runs on; once the
-# browser is shut the wait starts, and the row starts it again, waiting for its socket.
-m.state('playing'); m.poll(); m.state('paused'); m.poll(60000); assert len(m.systems)==1
-m.destroy(m.page); m.poll(29500); assert len(m.systems)==1; m.poll(500); assert 'killall -9 librespot aplay' in m.systems[-1]
-m.serve=None; m.open(); assert m.systems[-1]=='/bin/sh /mnt/mmc/.spotify/run'; m.worker(); assert m.labels()==['Loading…']
-m.advance(500); m.answer(*ME); assert m.labels()==MENU; passed()
-# Left open with the screen off, the browser holds nothing: SPOT_IDLE_MS on, it shuts and librespot stops.
-m.state('playing'); m.poll(); m.state('paused'); m.poll(); m.byte(syms['g_backlight_status'],0); kills=len(m.systems)
-m.poll(29500); assert len(m.systems)==kills
-names=m.poll(500); assert 'window_close' in names and 'killall -9 librespot aplay' in m.systems[-1]
-m.byte(syms['g_backlight_status'],1); m.destroy(m.page); passed()
-
-# Downloads outlive the browser without taking the audio output or stopping local playback.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.state('playing'); m.poll()
-m.state('paused'); m.poll(); m.destroy(m.page)
-m.files['/tmp/q2-librespot.download']=bytearray(b'downloading=1\n')
-m.play=2; names=m.poll(60000)
-assert len(m.systems)==1 and 'reset_poweroptions_timer' in names and 'player_stop' not in names
-assert not m.call(address=payload_syms['spot_status'],gap=0)
-m.files['/tmp/q2-librespot.download']=bytearray(b'downloading=0\n')
-m.poll(500); m.poll(30000); assert 'killall -9 librespot aplay' in m.systems[-1]; passed()
-# A crashed librespot's files still say playing and downloading: once its socket refuses, no hold,
-# and it idles out; a new state (the restart) or a socket that answers again trusts them again.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.state('playing'); m.poll(); m.destroy(m.page)
-m.files['/tmp/q2-librespot.download']=bytearray(b'downloading=1\n')
-m.alive=False; names=m.poll(10000); assert 'reset_poweroptions_timer' not in names
-names=m.poll(); assert 'reset_poweroptions_timer' not in names
-m.state('playing',position=1); names=m.poll(); assert 'reset_poweroptions_timer' in names
-m.poll(10000); m.alive=True; names=m.poll(10000); assert 'reset_poweroptions_timer' in names
-m.alive=False
-m.alive=False; m.poll(10000); m.poll(30000); assert 'killall -9 librespot aplay' in m.systems[-1]; passed()
-
-# Back reveals the saved More row, and paint keeps it selected.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.row(0)
-m.answer('ok','','next',[track('spotify:track:'+str(i),str(i)) for i in range(50)])
-m.pick(50); m.answer(*OK,[]); m.back(); view=m.find('scroll_view')
-assert m.nodes[view]['_ringnav_index']==50 and m.get(view+O['SCROLL_Y'])>3000
-m.paint(view); assert m.nodes[view]['_ringnav_index']==50; passed()
-# More beyond the history limit keeps the operation, context and title while recycling a level.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.row(2)
-m.answer(*OK,[('album','spotify:album:a','Album A','Artist','','')]); m.row(0)
-for i in range(12):
-    assert m.asked()==(('album','spotify:album:a') if not i else ('album','spotify:album:a',str(i)))
-    m.answer('ok','',str(i+1),[track('spotify:track:1','One','spotify:album:a',str(i*50))])
-    assert m.labels()[0]=='Album A'
-    m.pick(1)
-m.answer(*OK,[]); m.back(); assert m.labels()[0]=='Album A'; passed()
-# A stalled write times out without sending the operation; Back also abandons a pending play.
-m=BrowseMachine(); m.open(); m.stalled=True; start=m.now; m.answer(*ME)
-assert m.now-start>=15000 and not m.wire and m.labels()==["Spotify didn't answer",'Retry']
-m.stalled=False; m.row(0); m.answer(*ME); m.row(0); m.answer(*OK,[track('spotify:track:1','One')])
-m.row(0); assert m.asked()==('play','spotify:track:1'); m.back(); assert m.labels()==MENU
-assert m.get(payload_syms['wk']+32)==0; m.advance(1000); assert m.top==m.page; passed()
-
-# A successful play waits for the requested track, including offline playback. Missing metadata
-# and another track's position updates cannot flash pairing or reveal the previous track.
-for size in (1, 2, 3, 4, 255, 256):
-    m=SpotMachine({}); out=m.alloc(300); title='A汉字é'*80
-    m.call(address=payload_syms['field'],args=(m.string('\ntitle='+title+'\n'),m.string('title'),out,size),gap=0)
-    assert m.text(out)==title.encode()[:size-1].decode('utf-8',errors='ignore')
-passed()
-for op in ('liked','downloaded'):
-    m=BrowseMachine(); m.open(); m.answer(*ME)
-    m.state('paused',track='old'); m.poll(); m.advance(250)
-    m.row(1 if op=='liked' else 9)
-    m.answer(*OK,[track('spotify:track:new','New')]); m.row(0); m.answer(*OK,[])
-    np=m.top; info,msg=m.nodes[np]['children']
-    assert texts(msg)==['Loading…','Starting playback'] and not m.nodes[info]['visible']
-    m.state('playing',track='old',position=2000); m.poll(); m.advance(250)
-    assert m.nodes[msg]['visible'] and texts(msg)[0]=='Loading…'
-    m.state('none',track=''); m.poll(); m.advance(250)
-    assert texts(msg)[0]=='Loading…'
-    m.state('playing',track='new',title='相同的标题 Long title '*6,artist='Long artist 艺术家 '*6,album='Long album 专辑 '*6)
-    m.poll(); m.advance(250)
-    assert m.nodes[info]['visible'] and not m.nodes[msg]['visible']
-    assert texts(info)[1:4]==['相同的标题 Long title '*6,'Long artist 艺术家 '*6,'Long album 专辑 '*6]
-    # Same title, different artist and album: all three fields have their own change detection.
-    m.state('paused',track='next',title='相同的标题 Long title '*6,artist='Other 艺术家',album='Other 专辑')
-    m.poll(); m.advance(250); assert texts(info)[2:4]==['Other 艺术家','Other 专辑']
-    fields=[w for w in m.nodes if under(w,info) and m.nodes[w].get('text') in texts(info)[1:4]]
-    assert all(m.nodes[w]['xoffset']==0 for w in fields)
-    m.state('stopped',track=''); m.poll(); m.advance(250)
-    assert texts(msg)==['Nothing playing','Choose music in Spotify']
-    m.state('none',track=''); m.poll(); m.advance(250)
-    assert 'Open Spotify on your phone' not in texts(msg)
-    passed()
-
-# Metadata can also precede the acknowledgement: do not wait for a second state change.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:early','Early')]); m.row(0)
-m.state('playing',track='early',title='Early'); m.poll(); m.answer(*OK,[])
-info,msg=m.nodes[m.top]['children']; assert m.nodes[info]['visible'] and texts(info)[1]=='Early'
-passed()
-# A relinked track (another id than asked for) is the play's too.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:asked','Asked')]); m.row(0); m.answer(*OK,[])
-m.state('playing',track='relinked',title='Asked'); m.poll(); m.advance(250)
-info,msg=m.nodes[m.top]['children']; assert m.nodes[info]['visible'] and texts(info)[1]=='Asked'
-passed()
-
-# The loading wait is bounded, does not repeat play, and accepts late metadata after a timeout.
-m=BrowseMachine(); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:late','Late')]); m.row(0); m.answer(*OK,[])
-np=m.top; info,msg=m.nodes[np]['children']; requests=len(m.requests)
-m.advance(15250)
-assert texts(msg)==["Playback didn't start",'Go back and try again'] and len(m.requests)==requests
-m.state('playing',track='late'); m.poll(); m.advance(250); assert m.nodes[info]['visible']
-m.destroy(np); m.top=m.page; m.back(); m.row(8); m.answer(*ME); m.row(1); m.row(1); m.answer(*OK,[])
-m.call(address=payload_syms['spot_np'],args=(0,0,0,0),gap=0,count=5_000_000)
-info,msg=m.nodes[m.top]['children']; assert texts(msg)==['Open Spotify on your phone','and choose Q2']
-passed()
-
-# A refused key (librespot-org/librespot#1649): librespot logs it and skips on through the list, which
-# no pause stops. At the next poll the page says why and librespot is killed (run starts it again),
-# once, without sending play again; a line from before the play is not this play's.
-LOG='/mnt/mmc/.spotify/spot.log'; REFUSED=b'ERROR librespot_core::audio_key] error audio key 0 1\n'
-m=BrowseMachine({LOG:bytearray(b'[old] '+REFUSED)}); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:shut','Shut')]); m.row(0); m.answer(*OK,[])
-np=m.top; info,msg=m.nodes[np]['children']; requests=len(m.requests); m.systems=[]
-m.poll(); m.advance(250); assert texts(msg)==['Loading…','Starting playback'] and not m.systems
-m.files[LOG]+=b'[new] INFO  librespot_playback::player] Loading <Shut>\n[new] '+REFUSED
-m.poll(); m.advance(250)
-assert texts(msg)==['Spotify refused this account',"Its tracks can't play on the Q2"]
-assert m.systems==['killall -9 librespot aplay'] and len(m.requests)==requests
-m.files[LOG]+=b'[new] '+REFUSED; m.poll(); m.advance(15250)
-assert m.systems==['killall -9 librespot aplay'] and texts(msg)[0]=='Spotify refused this account'
-m.state('playing',track='shut'); m.poll(); m.advance(250); assert m.nodes[info]['visible']
-passed()
-# The log line cut between two polls is still found; a log without one times out as before.
-m=BrowseMachine({LOG:bytearray()}); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:cut','Cut')]); m.row(0); m.answer(*OK,[]); msg=m.nodes[m.top]['children'][1]
-m.systems=[]; m.files[LOG]+=b'x'*5000+REFUSED[:40]; m.poll(); assert not m.systems
-m.files[LOG]+=REFUSED[40:]; m.poll(); m.advance(250); assert m.systems==['killall -9 librespot aplay']
-m=BrowseMachine({LOG:bytearray()}); m.open(); m.answer(*ME); m.row(0)
-m.answer(*OK,[track('spotify:track:slow','Slow')]); m.row(0); m.answer(*OK,[]); msg=m.nodes[m.top]['children'][1]
-m.systems=[]; m.files[LOG]+=b'[new] WARN  something else\n'; m.poll(); m.advance(15250)
-assert texts(msg)==["Playback didn't start",'Go back and try again'] and not m.systems
-passed()
-
-def run(m,name,*args): return m.call(address=payload_syms[name],args=(*args,0,0,0,0)[:4],gap=0,clear=False)
-
-# Saved-collection capabilities replace the legacy flat Downloads action with a persistent hub.
-m=BrowseMachine(); m.caps=('collections','collection','playcollection','downloadliked','jobs','job','remove','download')
-m.open(); m.answer(*ME)
-assert m.labels()==['Spotify','Liked Songs','Playlists','Albums','Artists','Search','Account','Downloads']
-m.row(0); m.answer(*OK,[])
-assert m.labels()==['Liked Songs','Download Liked Songs','For offline listening']
-m.row(0); assert m.asked()==('downloadliked',); m.answer('ok','Queued','',[]); m.back()
-m.row(6); assert m.labels()==['Downloads','Downloaded Playlists','','Downloaded Tracks','','Download Progress','','Storage Management','']
-assert all(chevron(m,i) for i in range(4))  # each opens a page
-m.row(0); assert m.asked()==('collections',)
-m.answer(*OK,[('collection','liked','Liked Songs','2/3 · partial','','')]); m.row(0)
-assert m.asked()==('collection','liked')
-m.answer('ok','One unavailable','next',[track('spotify:track:one','One','liked','49'),('missing','local:missing','Missing','Unavailable','liked','50'),track('spotify:track:one','One','liked','51')])
-m.row(2); assert m.asked()==('playcollection','liked','51')
-m.answer(*OK,[]); m.destroy(m.top); m.top=m.page
-m.row(1); assert m.toasts[-1][3]=='Unavailable'
-m.row(3); assert m.asked()==('collection','liked','next'); m.answer(*OK,[])
-m.back(); m.row(4); assert m.labels()==['Download Controls','Pause','Resume','Cancel Download','Retry Failed','Update Download']
-assert [(m.get(r+O['W_Y']),m.get(r+O['W_H'])) for r in m.rows()]==[(48*i,48) for i in range(5)]
-m.row(3); assert m.asked()==('job','liked','retry'); m.answer('ok','Retry queued','',[])
-m.back(); m.back(); m.back()
-assert m.labels()[0]=='Downloads'
-m.row(2); assert m.asked()==('jobs',)
-m.answer(*OK,[('job','liked','paused','2/3 · Choose Resume','Liked Songs','2')])
-m.advance(2250); assert m.asked()==('jobs',)
-m.answer('ok','','p2',[('job','liked','downloading','2/3 · Saving 3','Liked Songs','2')])
-# A failed refresh keeps the list, its fields (the cursor too) still on the reply it shows, not the
-# failed one, which is freed.
-shown=m.labels(); m.poison={}; m.advance(2250); assert m.asked()==('jobs',); m.answer('offline','No Wi-Fi','',[])
-assert m.labels()==shown and shown[-2]=='More…'; del m.poison
-m.row(1); assert m.asked()==('jobs','p2'); m.answer(*OK,[]); m.back()
-m.row(0); m.row(0)
-assert m.asked()==('job','liked','pause'); m.answer('ok','Paused','',[])
-m.back(); m.back(); m.row(3); assert m.labels()[0]=='Storage Management'
-m.row(0); assert m.asked()==('collections',)
-m.answer('ok','','p2',[('collection','a','A','1/1','',''),('collection','b','B','1/1','','')])
-m.row(0); assert 'Selected' in m.labels()
-m.row(1); m.row(0); assert m.labels().count('Selected')==1  # toggle A off, B remains
-m.row(2); assert m.asked()==('collections','p2')
-m.answer(*OK,[('collection','c','C','1/1','','')]); m.row(0); m.row(1)
-assert m.asked()==('remove','collections','b,c')
-m.answer('ok','Remove 2 playlists, 1 tracks?','',[])
-assert m.labels()[0]=='Remove Downloads?' and 'Remove 2 playlists, 1 tracks?' in m.labels()
-m.row(2); assert m.asked()==('remove','collections','b,c','confirm')
-m.answer('ok','Removed','',[]); assert m.labels()[0]=='Storage Management'
-m.row(2); assert m.asked()==('remove','all','')
-m.answer('ok','Remove 1 playlists, 3 tracks?','',[]); m.row(1)  # Cancel preserves downloads
-assert m.labels()[0]=='Storage Management'
-# Return before Clear All's preview answers: a later action's ok reply never opens Remove Downloads?.
-m.row(2); assert m.asked()==('remove','all',''); m.back(); assert m.labels()[0]=='Downloads'
-m.row(2); m.answer(*OK,[('job','liked','paused','2/3','Liked Songs','2')]); assert chevron(m,0); m.row(0); m.row(0)
-assert m.asked()==('job','liked','pause'); m.answer('ok','Paused','',[])
-assert m.labels()[0]=='Liked Songs' and m.toasts[-1][3]=='Paused'
-m.back(); m.back(); m.row(3); assert m.labels()[0]=='Storage Management'
-m.row(1); m.answer(*OK,[track('spotify:track:a','A')]); m.row(0); m.row(1)
-assert m.asked()==('remove','tracks','spotify:track:a')
-m.answer('ok','Remove 0 playlists, 1 tracks? 2 playlists may become incomplete','',[])
-assert 'Track removal can make playlists incomplete' in m.labels(); m.row(1); passed()
-# caps answered after Downloads opened (asked again once the base was idle, a request having cancelled
-# it): the open level is laid out again, so its rows and what a press opens agree.
-HUB=('collections','collection','playcollection','downloadliked','jobs','job','remove','download')
-m=BrowseMachine(); m.caps=HUB; m.open(); m.answer(*ME)
-br=payload_syms['br']; m.word(br+96,0); m.word(br+100,0)  # caps_checked, downloads: as a cancelled caps leaves them
-m.advance(2250); assert m.asked()==('caps',)
-m.row(6); assert m.labels()[:4]==['Downloads','Downloaded Tracks','','Download Status']
-m.serve=lambda op,args: ('ok','','',[('op',n,'','','','') for n in HUB]); m.worker()
-assert m.labels()==['Downloads','Downloaded Playlists','','Downloaded Tracks','','Download Progress','','Storage Management',''],m.labels()
-m.row(3); assert m.labels()[0]=='Storage Management'; passed()
-# A transport or temporary caps failure retries after two seconds; a valid unsupported response
-# is terminal for an older add-on, without repeatedly probing it.
-for failure in (None, b'Q2SPOT/1\nmalformed', ('offline','Starting','',[]), ('throttled','Wait','',[])):
-    m=BrowseMachine(); m.open(); m.serve=lambda op,args: ME; m.worker(); assert m.asked()==('caps',)
-    m.serve=(lambda op,args: failure) if failure is not None else None; m.worker()
-    assert m.labels()==MENU and m.get(br+96)==0
-    threads=len(m.threads); m.advance(1750); assert len(m.threads)==threads
-    m.advance(250); assert len(m.threads)==threads+1 and m.asked()==('caps',)
-    m.serve=lambda op,args: ('ok','','',[('op',n,'','','','') for n in HUB]); m.worker()
-    m.row(6); assert m.labels()[1]=='Downloaded Playlists'; passed()
-m=BrowseMachine(); m.open(); m.serve=lambda op,args: ME; m.worker()
-m.serve=lambda op,args: ('error','Unsupported operation','',[]); m.worker()
-threads=len(m.threads); m.advance(5000); assert m.get(br+96)==1 and len(m.threads)==threads; passed()
-# A jobs refresh that shrinks the list must cancel a click queued against its previous rows.
-m=BrowseMachine(); m.caps=HUB; m.open(); m.answer(*ME); m.row(6); m.row(2)
-jobs=[('job',k,'paused','1/2',k,'1') for k in ('a','b')]
-m.answer(*OK,jobs); m.advance(2250); assert m.asked()==('jobs',)
-f,ctx=m.handler(m.rows()[1],O['EVT_CLICK']); m.call(address=f,args=(ctx,m.event,0,0),gap=0)
-m.serve=lambda op,args: (*OK,jobs[:1]); worker,arg=m.threads[-1]
-m.call(address=worker,args=(arg,0,0,0),gap=0,count=5_000_000)
-m.call(address=payload_syms['br_tick'],args=(0,0,0,0),gap=0); m.advance(0)
-assert m.labels()==['Download Progress','paused','1/2'] and m.get(br+16)==0; passed()
-# Backends that don't advertise download support hide the action, with an update explanation in Downloads.
-m=BrowseMachine(); m.caps=(); m.open(); m.answer(*ME); m.row(1)
-m.answer(*OK,[('playlist','spotify:playlist:a','A','','','')]); m.row(0); m.answer(*OK,[])
-assert m.labels()==['Nothing here']; passed()
-
-# Streaming: the card apps after Spotify, by name, each with its icon and no name (stock's row
+# Streaming: the card apps after stock's rows, by name, each with its icon and no name (stock's row
 # click never sees it); a folder without its binary or its manifest, or an id that can't be one (it
 # goes into shell commands), is no app.
 m=AppMachine(); card_app(m,'filebrowser','name=File Browser\nqr=1\n'); card_app(m,'deezer','name=Deezer\n')
 card_app(m,'gone','name=Gone\n'); m.files.pop('/mnt/mmc/.gone/q2-gone'); card_app(m,'Bad_Id','name=Bad\n')
-m.tree['/mnt/mmc']+=[('.spotify',4),('Music',4)]; m.files['/mnt/mmc/.spotify/librespot']=bytearray()
+m.tree['/mnt/mmc']+=[('Music',4)]
 # Its own icon when it ships one: the rows' 40 px, else the 52 px one (addon_scan reads each one's size).
 for f in ('/mnt/mmc/.deezer/icon.png','/mnt/mmc/.deezer/icon-40.png','/mnt/mmc/.soulseek/icon.png'): m.files[f]=bytearray(png_head(40,40))
 rows=stream_rows(m)
-assert list(rows)==['Spotify','Deezer','File Browser','Soulseek','Tidal Downloads','AirPlay','Configuration'],list(rows)
+assert list(rows)==['Deezer','File Browser','Soulseek','Tidal Downloads','AirPlay','Configuration'],list(rows)
 icons={'Deezer':'file:///mnt/mmc/.deezer/icon-40.png',
        'Soulseek':'file:///mnt/mmc/.soulseek/icon.png','File Browser':'stream_app'}
 for t,want in icons.items():
@@ -9864,7 +9313,7 @@ passed()
 CAPS='/tmp/q2-addon.caps'
 m=AppMachine(); stream_rows(m); caps=bytes(m.files[CAPS])
 assert caps.endswith(b'\n') and caps.count(b'\n')==1,caps
-assert set(caps.split())=={b'playlist',b'progress',b'pages',b'library',b'goto',b'sleep',b'game',b'audio',b'sections',b'art',b'window',b'urls',b'sort',b'field',b'more',b'fav',b'now',b'fieldtext',b'wake',b'audio2',b'dim',b'gameview',b'eq',b'screen',b'volume',b'wifi',b'network',b'bar',b'switch',b'playkept',b'playing',b'takeover',b'player',b'input',b'needs',b'bt',b'seen',b'secrets',b'places',b'wifiplay',b'wifihold',b'source',b'covers'},caps
+assert set(caps.split())=={b'playlist',b'progress',b'pages',b'library',b'goto',b'sleep',b'game',b'audio',b'sections',b'art',b'window',b'urls',b'sort',b'field',b'more',b'fav',b'now',b'fieldtext',b'wake',b'audio2',b'dim',b'gameview',b'eq',b'screen',b'volume',b'wifi',b'network',b'bar',b'switch',b'playkept',b'playing',b'takeover',b'player',b'input',b'needs',b'bt',b'seen',b'secrets',b'places',b'wifiplay',b'wifihold',b'source',b'nowplaying',b'covers'},caps
 m.files[CAPS]=bytearray(b'stale\n'); stream_rows(m); assert m.files[CAPS]==caps; passed()
 # Classic, Home's Split: the Streaming row slides Streaming's rows in, as the Library's: the page's own constructor fills the
 # list, what it sets on a window goes again, every row (stock's 70 px Tidal row and the added ones) takes Home's width and height,
@@ -9885,14 +9334,14 @@ for r in srows:
     ll=[c for c in m.nodes[b]['children'] if m.nodes[c]['type']=='hscroll_label'][0]; names.append(m.nodes[ll]['text'])
     assert [m.get(ll+O[o]) for o in ('W_X','W_Y','W_W','W_H')]==[20,0,147,32],(names[-1],[m.get(ll+O[o]) for o in ('W_X','W_Y','W_W','W_H')])  # the row holds the 27 px font: AWTK draws nothing in a shorter box
     assert not m.nodes[m.nodes[b]['children'][0]]['visible'],names[-1]  # the icon; a list_into stays, stock's is empty
-assert names==['TIDAL','Spotify','A long name for a card app here','Soulseek','Tidal Downloads','AirPlay','Configuration'],names
-want=['classic_light_list_tidal','classic_light_stream_spotify','file:///mnt/mmc/.deezer/icon.png','classic_light_stream_app','classic_light_list_tidal','classic_light_stream_airplay','classic_light_stream_config']
-assert m.image_loads[:6]==[w for w in want if not w.startswith('file:')],m.image_loads  # the build's decoded here, not on the wheel's path; a card app's file waits for the pane
+assert names==['TIDAL','A long name for a card app here','Soulseek','Tidal Downloads','AirPlay','Configuration'],names
+want=['classic_light_list_tidal','file:///mnt/mmc/.deezer/icon.png','classic_light_stream_app','classic_light_list_tidal','classic_light_stream_airplay','classic_light_stream_config']
+assert m.image_loads[:5]==[w for w in want if not w.startswith('file:')],m.image_loads  # the build's decoded here, not on the wheel's path; a card app's file waits for the pane
 passed()
 # The pane on each row, by the wheel: 96 px at 46, 62 of the pane, whatever the icon's size; the name, cut to the pane's count_w.
 m.art_size=(40,40); m.paint(sview); m.advance(10); m.paint(sview)
 PANE=(46,62,96,96)
-for i,(icon,text) in enumerate(zip(want,['TIDAL','Spotify','A long name for a card app here','Soulseek','Tidal Downloads','AirPlay','Configuration'])):
+for i,(icon,text) in enumerate(zip(want,['TIDAL','A long name for a card app here','Soulseek','Tidal Downloads','AirPlay','Configuration'])):
     if i:
         m.calls=[]; assert m.call()==11
         assert not [c[0] for c in m.calls if c[0] in ('opendir@GLIBC_2.0','fopen@GLIBC_2.2','toolsReadConfig')],i  # the wheel's path reads nothing
@@ -9914,7 +9363,7 @@ for i,(icon,text) in enumerate(zip(want,['TIDAL','Spotify','A long name for a ca
             near=[(at(x0,y0),(256-fx)*(256-fy)),(at(x1,y0),fx*(256-fy)),(at(x0,y1),(256-fx)*fy),(at(x1,y1),fx*fy)]
             a=sum(p[3]*k for p,k in near); want_px=bytes(sum(p[c]*p[3]*k for p,k in near)//a if a else 0 for c in range(3))+bytes([a>>16])
             assert out[(y*96+x)*4:(y*96+x)*4+4]==want_px,(x,y,out[(y*96+x)*4:(y*96+x)*4+4],want_px)
-    if i==2: assert caption[0].endswith('…') and CHAR_PITCH*len(caption[0])<=182 and caption[0].startswith('A long'),caption
+    if i==1: assert caption[0].endswith('…') and CHAR_PITCH*len(caption[0])<=182 and caption[0].startswith('A long'),caption
     else: assert caption==[text],(i,caption)
 cost=[0]; hook=m.u.hook_add(UC_HOOK_CODE,lambda *a: cost.__setitem__(0,cost[0]+1),begin=BASE,end=SCRATCH-1)
 stream_shows(m); m.u.hook_del(hook); assert cost[0]<100000,cost
@@ -9928,18 +9377,18 @@ for rowart,light in (('0','1'),('1','0'),('0','0')):
     k.art_size=(40,40); k.paint(kview); k.advance(10); k.paint(kview)
     loaded,draws,caption=stream_shows(k); assert loaded==['classic_light_list_tidal'] and draws==[((0,0,40,40),PANE)] and caption==['TIDAL'],(rowart,light,loaded,draws,caption)
     assert k.letters[0]['color']==color_t(0xffffff),(rowart,light,k.letters[0]['color'])
-    k.calls=[]; assert k.call()==11; loaded,draws,caption=stream_shows(k); assert loaded==['classic_light_stream_spotify'] and caption==['Spotify'],(rowart,light,loaded,caption)
+    k.calls=[]; assert k.call()==11; loaded,draws,caption=stream_shows(k); assert loaded==['classic_light_stream_app'] and caption==['Soulseek'],(rowart,light,loaded,caption)
 passed()
 # A name a little too wide shrinks to fit, no further than three quarters of the count's size, and only then loses its end.
-m.char_em=14/27; m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[4]]['children'][0],4,0),gap=0)
+m.char_em=14/27; m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[3]]['children'][0],3,0),gap=0)
 assert stream_shows(m)[2]==['Tidal Downloads'] and m.font[1]==23,(m.letters,m.font)
-m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[2]]['children'][0],2,0),gap=0)
+m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[1]]['children'][0],1,0),gap=0)
 assert stream_shows(m)[2]==['A long name for \u2026'] and m.font[1]==20,(m.letters,m.font); m.char_em=0
 # Touch: a row's press opens what the page's does; a row's tap selects as on the page.
-m.calls=[]; f,ctx=m.handler(m.nodes[srows[1]]['children'][0],O['EVT_CLICK']); assert f==payload_syms['spot_open'],f; passed()
+m.calls=[]; f,ctx=m.handler(m.nodes[srows[1]]['children'][0],O['EVT_CLICK']); assert f==payload_syms['addon_open'],f; passed()
 # A missing or broken card icon: the app's fallback. The list going, Return: the main list, the pane back to Streaming's row.
-m.calls=[]; m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[2]]['children'][0],2,0),gap=0)
-dimg=[c for c in m.nodes[m.nodes[srows[2]]['children'][0]]['children'] if m.nodes[c]['type']=='image'][0]; m.nodes[dimg]['image']=broken='file:///mnt/mmc/.deezer/icon-40.png'
+m.calls=[]; m.call(address=payload_syms['coverflow_home_row'],args=(sview,m.nodes[srows[1]]['children'][0],1,0),gap=0)
+dimg=[c for c in m.nodes[m.nodes[srows[1]]['children'][0]]['children'] if m.nodes[c]['type']=='image'][0]; m.nodes[dimg]['image']=broken='file:///mnt/mmc/.deezer/icon-40.png'
 m.image_fail=[broken]
 loaded,draws,_=stream_shows(m); assert loaded==[broken,'classic_light_stream_app'] and draws==[((0,0,40,40),PANE)],(loaded,draws); m.image_fail=[]; passed()
 m.calls=[]; assert m.call(O['KEY_RETURN'])==11 and m.nodes[lst]['visible'] and not m.nodes[slist]['visible'] and m.nodes[slist]['sensitive']==0 and ltitled()=='Q2 Pod'; passed()
@@ -9969,10 +9418,10 @@ passed()
 m=split_stream(); sview=named(m,m.top,'scroll_view_streamsset'); stock_tidal(m,sview); stream_open(m); home=m.top
 m.nodes[m.wm]=dict(type='window_manager',name='',children=[home],visible=1)
 rows=m.nodes[sview]['children']; b=m.nodes[rows[-1]]['children'][0]; m.click(b); m.page=m.top; assert m.nodes[m.page]['name']=='streamconf_page'
-m.row(5); assert m.config['STREAMHIDE']=='TIDAL' and not m.nodes[rows[0]]['visible']; m.row(5); assert m.nodes[rows[0]]['visible']; passed()
+m.row(3); assert m.config['STREAMHIDE']=='TIDAL' and not m.nodes[rows[0]]['visible']; m.row(3); assert m.nodes[rows[0]]['visible']; passed()
 m=split_stream('1'); home=m.top; empty=named(m,home,'scroll_view_streamsset'); assert not m.nodes[empty]['children']
 page=stream_rows(m); stream=m.top; m.nodes[m.wm]=dict(type='window_manager',name='',children=[home,stream],visible=1); view=m.find('scroll_view',stream)
-m.click(page['Configuration']); m.page=m.top; m.row(6); assert m.config['STREAMHIDE']=='SPOTIFY' and not m.nodes[m.nodes[view]['children'][1]]['visible'] and not m.nodes[empty]['children']; passed()
+m.click(page['Configuration']); m.page=m.top; m.row(4); assert m.config['STREAMHIDE']=='soulseek' and not m.nodes[m.nodes[view]['children'][1]]['visible'] and not m.nodes[empty]['children']; passed()
 # Card games (addon.c, q2app game=1): Library's Games lists them, Streaming doesn't. A row runs the binary
 # over the screen; each input event reaches its socket as a text datagram instead of the UI (a held Return
 # ends it), but the music's keys stay stock's; the wheel's raw travel goes once a poll, and its end gives
@@ -10074,7 +9523,7 @@ m.top=m.node('window','stream_page',[view])
 assert m.call(address=HOOKS['stream_page_init'][0],args=(m.top,5,0,0),gap=0,count=5_000_000)==0
 kids=m.nodes[view]['children']; assert kids[0]==tidal and baidu not in kids and m.nodes[baidu].get('destroyed') and len(kids)==6,len(kids); passed()
 # Streaming's Configuration: after Stop Streaming Services, a switch row per service Streaming lists
-# (stock's TIDAL, Spotify, the card apps, Tidal Downloads, AirPlay), all on when
+# (stock's TIDAL, the card apps, Tidal Downloads, AirPlay), all on when
 # Q2POD STREAMHIDE is missing. Centre switches one off and hides its Streaming row at once, again shows
 # it; card apps are kept by id, the others by a fixed upper-case key. Configuration always shows.
 m=AppMachine(); card_app(m,'deezer','name=Deezer\n'); rows=stream_rows(m); stream=m.top
@@ -10083,25 +9532,25 @@ view=m.find('scroll_view',stream)
 def streaming():
     kids=m.nodes[view]['children']
     return [m.nodes[kids[0]]['visible']]+[m.nodes[m.nodes[m.nodes[r]['children'][0]]['children'][1]]['text'] for r in kids[1:] if m.nodes[r]['visible']]
-assert streaming()==[1,'Spotify','Deezer','Soulseek','Tidal Downloads','AirPlay','Configuration']
+assert streaming()==[1,'Deezer','Soulseek','Tidal Downloads','AirPlay','Configuration']
 m.click(rows['Configuration']); m.page=m.top; assert m.nodes[m.page]['name']=='streamconf_page'
-SVC=['TIDAL','Spotify','Deezer','Soulseek','Tidal Downloads','AirPlay']
-assert m.labels()==['Configuration','Tidal Cache: 2 GB','Spotify Cache: 2 GB','Erase Spotify Data','Stop Streaming Services',*SVC]
-cap=m.rows()[4]; assert not m.nodes[cap]['children'] and not m.nodes[cap].get('handlers')
-def ticks(): return [switch(m,i)=='switch_on' for i in range(5,len(m.rows()))]  # Shanling's switches
-assert ticks()==[True]*6
-m.row(7); assert m.config['STREAMHIDE']=='deezer' and ticks()==[True,True,False,True,True,True]
-assert streaming()==[1,'Spotify','Soulseek','Tidal Downloads','AirPlay','Configuration']
-m.row(10); m.row(5); assert m.config['STREAMHIDE']=='deezer,AIRPLAY,TIDAL'
-assert streaming()==[0,'Spotify','Soulseek','Tidal Downloads','Configuration']
-m.row(7); assert m.config['STREAMHIDE']=='AIRPLAY,TIDAL' and ticks()==[False,True,True,True,True,False]
-assert streaming()==[0,'Spotify','Deezer','Soulseek','Tidal Downloads','Configuration']
-m.row(10); m.row(5); assert m.config['STREAMHIDE']=='' and ticks()==[True]*6; passed()
+SVC=['TIDAL','Deezer','Soulseek','Tidal Downloads','AirPlay']
+assert m.labels()==['Configuration','Tidal Cache: 2 GB','Stop Streaming Services',*SVC]
+cap=m.rows()[2]; assert not m.nodes[cap]['children'] and not m.nodes[cap].get('handlers')
+def ticks(): return [switch(m,i)=='switch_on' for i in range(3,len(m.rows()))]  # Shanling's switches
+assert ticks()==[True]*5
+m.row(4); assert m.config['STREAMHIDE']=='deezer' and ticks()==[True,False,True,True,True]
+assert streaming()==[1,'Soulseek','Tidal Downloads','AirPlay','Configuration']
+m.row(7); m.row(3); assert m.config['STREAMHIDE']=='deezer,AIRPLAY,TIDAL'
+assert streaming()==[0,'Soulseek','Tidal Downloads','Configuration']
+m.row(4); assert m.config['STREAMHIDE']=='AIRPLAY,TIDAL' and ticks()==[False,True,True,True,False]
+assert streaming()==[0,'Deezer','Soulseek','Tidal Downloads','Configuration']
+m.row(7); m.row(3); assert m.config['STREAMHIDE']=='' and ticks()==[True]*5; passed()
 # Saved: the next Streaming leaves them out, an app by its id whatever its place by name.
 m=AppMachine(); card_app(m,'deezer','name=Deezer\n'); m.config['STREAMHIDE']='soulseek,AIRPLAY,SPOTIFY'
 rows=stream_rows(m); view=m.find('scroll_view',m.top)
 assert streaming()==[1,'Deezer','Tidal Downloads','Configuration']
-m.click(rows['Configuration']); m.page=m.top; assert ticks()==[True,False,True,False,True,False]; passed()
+m.click(rows['Configuration']); m.page=m.top; assert ticks()==[True,True,False,True,False]; passed()  # SPOTIFY: a key from before Spotify was a card app, kept
 # Soulseek: q2-soulseek from the card's .soulseek folder.
 SLABELS=['Soulseek','Phone Remote','192.168.1.23:8080','Search','Online as alice','Downloads','None yet','Sharing: Off',
          'Nothing is shared','Stop Soulseek','']
@@ -10715,7 +10164,7 @@ assert [p[2:4] for p in m.plays]==[(1,0xf001)] and m.play_names==['Corporeal - B
 m.destroy(songs); m.top=m.page; m.found=recs[:1]; m.advance(2000); m.answer('ok','refresh','',DZMENU)
 m.pick(1); m.answer('ok','refresh','',LIKED); n=len(m.toasts); m.pick(2)
 assert m.toasts[n:] and m.toasts[-1][3]=="It isn't on the card any more",m.toasts[n:]; passed()
-# Tidal Downloads ends in Clear All Downloads…, which asks first, as Spotify's Storage Management does:
+# Tidal Downloads ends in Clear All Downloads…, which asks first:
 # Cancel or Return keeps the songs; Remove deletes the files in .tidal, a .tmp too, but not .cache-size
 # (Configuration's cap), and the page lists what is left: none.
 T='/mnt/mmc/.tidal'; names=('11-2 A - One.flac','12-2 B - Two.m4a'); recs=[m.song(n) for n in names]
@@ -11143,18 +10592,18 @@ windows(m); m.poll(); assert len(m.opened)==n+1; m.word(O['SCAN_DONE'],1); m.pol
 # One check (library_safe) holds the scan and the import alike: a dialog (a toast's or a confirm's own loop polls
 # too, and no request starts inside it), a page listing the library (stock's, whose lists the import reloads, and
 # Q2 Pod's own, whose records the scan's database rebuild leaves stale), or something playing from any source
-# other than the local player: Spotify, AirPlay, the Bluetooth receiver.
-spot=[0]; ss=payload_syms['spot_status']
-m.u.hook_add(UC_HOOK_CODE,lambda u,a,s,x: spot[0] and m.returns(2),begin=ss,end=ss)
+# other than the local player: a source app, AirPlay, the Bluetooth receiver.
+src=[0]; ss=payload_syms['source_status']
+m.u.hook_add(UC_HOOK_CODE,lambda u,a,s,x: src[0] and m.returns(2),begin=ss,end=ss)
 def busy(c,on):
     if c=='dialog': windows(m,*['msginfo_dialog']*on)
-    elif c=='spotify': spot[0]=on
+    elif c=='source': src[0]=on
     elif c=='airplay': m.airplay=2 if on else 0
     elif c=='bt': m.byte(syms['bt__recv_pageflag'],2 if on else 0)
     else: windows(m,*[c]*on)
 seq=100
 for c in ('dialog','album_page','playlist_page','playlistedit_page','coverflow_page','allmusic_page','artistinfo_page','mostplayed_page',
-          'rated_page','longsongs_page','era_page','era_albums_page','spotify','airplay','bt',
+          'rated_page','longsongs_page','era_page','era_albums_page','source','airplay','bt',
           'albuminfo_page','playerjumpinfo_page'):  # an album's songs (Albums', an artist's, Search's); Album info and Go to Album
     for body in ('scan\n',f'import {EXP}/Navidrome - Mix.m3u\n'):
         seq+=1; k,n=len(m.imports),len(m.opened); busy(c,1); m.files[LIB]=bytearray(f'{seq}\n{body}'.encode()); m.poll(); m.poll()
@@ -11262,16 +10711,16 @@ assert m.files.get(DONE)==b'400 ok\n' and m.imports==[f'{EXP}/Mix.m3u\n'],(m.fil
 import scenarios.requests_update
 
 # Q2 Shelf (netupdate.c, docs/internals.md#q2-shelf): Library's App Store page, Check for Updates,
-# Update All while an app offers Update (here Rockbox, there by hand, moves Spotify's row and labels on),
+# Update All while an app offers Update (here Rockbox, there by hand, moves the Spotify card app's row and labels on),
 # then a row per app with its state from .q2/apps/<id>.tag, a manual install's binary and, with Wi-Fi,
 # a check of GitHub's latest releases on opening, kept SH_STALE_MS, its end toasting how many apps can
-# be updated. Install and Update start a worker at once; Remove, Erase and Rockbox's first Install (the
+# be updated. Install and Update start a worker at once; Remove and Rockbox's first Install (the
 # power-on default) want a second press. A press on the running install cancels it; one during the
 # opening check stops the check.
-SPOT_TAG,SPOT_FILES='/mnt/mmc/.q2/apps/spotify.tag','/mnt/mmc/.q2/apps/spotify.files'
+SPOT_TAG,SPOT_FILES='/mnt/mmc/.q2/apps/librespot.tag','/mnt/mmc/.q2/apps/librespot.files'
 LIST='/mnt/mmc/.q2/sources.list'
-m=ShelfMachine({LIST:bytearray((ROOT/'sources.list').read_bytes()),SPOT_TAG:bytearray(b'q2-v1.8'),SPOT_FILES:bytearray(b'.spotify/run\n.spotify/librespot\n'),
-                '/mnt/mmc/.spotify/run':bytearray(b'sh'),'/mnt/mmc/.spotify/librespot':bytearray(b'ELF'),
+m=ShelfMachine({LIST:bytearray((ROOT/'sources.list').read_bytes()),SPOT_TAG:bytearray(b'q2-v1.8'),SPOT_FILES:bytearray(b'.librespot/run\n.librespot/q2-librespot\n'),
+                '/mnt/mmc/.librespot/run':bytearray(b'sh'),'/mnt/mmc/.librespot/q2-librespot':bytearray(b'ELF'),
                 '/proc/mounts':bytearray(b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n')})  # the card, for card_mounted before a remove
 m.rockbox_mode=0; m.wifi=-1; apps_open(m)
 BLANK=m.labels()[2]; assert BLANK in ('',' ')  # Check for Updates' blank detail: ' ' under a theme's separators
@@ -11279,7 +10728,7 @@ assert m.labels()==['App Store','Check for Updates',BLANK,'AirPlay','Install','A
 tab=lambda key: m.call(address=payload_syms['store_tabs_key'],args=(m.page,O[key],0,0),gap=0,count=5_000_000)
 assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'2048','Install','Arcade Games','Install','Artemis','Install','Buddy','Install','Cave Story','Install','Chess & Checkers','Install','ClassiCube','Install','Connect Four','Install','Daily Red','Install','Dino Runner','Install','Doom','Install','Emu Hub','Install','Flappy Bird','Install','iPod Classic: Collection','Install','Music Quiz','Install','Q2 Hero','Install','Q2A Miami','Install','Six Track','Install','Tic-Tac-Toe','Install','Wings','Install','Wordle','Install']
 assert tab('KEY_BACK_BTN')==1 and m.labels()[3:5]==['AirPlay','Install'] and tab('KEY_CENTER')==0; passed()  # Next opens Games, Previous Apps
-m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.spotify']=[]; apps_open(m)
+m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.librespot']=[]; apps_open(m)
 assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']
 SP=m.labels().index('Spotify')  # its name's label, its state's next; its row SP//2, the rows by name under Update All
 m.reply=(ROOT/'test/shelf/q2-librespot.json').read_bytes(); shelf_job(m)
@@ -11290,7 +10739,7 @@ assert m.toasts[-1][3]=='2 apps can be updated'; passed()  # the opening check's
 m.row(0); assert m.toasts[-1][3]=='2 apps can be updated' and len(m.threads)==1; passed()  # within SH_RECHECK_MS: no requests
 toasts=len(m.toasts); m.close(); m.now+=9*60*1000; apps_open(m); assert len(m.threads)==1 and m.labels()[SP+1]=='Update' and len(m.toasts)==toasts; passed()  # still fresh: no requests
 m.listed=(ROOT/'sources.list').read_bytes()  # an install fetches the list first
-m.row(SP//2); assert m.labels()[SP+1]=='Checking…' and len(m.threads)==2 and KILL in m.systems[-1]; m.row(SP//2); assert m.labels()[SP+1]=='Cancelling…'
+m.row(SP//2); assert m.labels()[SP+1]=='Checking…' and len(m.threads)==2; m.row(SP//2); assert m.labels()[SP+1]=='Cancelling…'
 shelf_job(m); assert m.toasts[-1][3]=='Download cancelled' and m.labels()[SP+1]=='Update'; passed()
 m.wifi=-1; m.row(SP//2); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and len(m.threads)==2; m.wifi=3; passed()
 m.codes=[200,403]; m.row(SP//2); shelf_job(m); assert m.toasts[-1][3]=='GitHub is busy, try later'; passed()  # the list, then the API's rate limit
@@ -11298,12 +10747,12 @@ m.files[SPOT_TAG]=bytearray(b'q2-v1.9'); m.close(); m.wifi=-1; apps_open(m); ass
 m.row(SP//2); assert m.labels()[SP+1]=='Press again to remove' and len(m.threads)==3
 m.row(2); assert m.labels()[SP+1]=='Installed' and m.toasts[-1][3]=='Connect to Wi-Fi first'  # another row's press drops it
 m.row(SP//2); m.row(SP//2); assert m.labels()[SP+1]=='Removing…'; shelf_job(m)
-assert m.toasts[-1][3]=='Spotify removed' and KILL in m.systems[-3] and m.systems[-2]=='sync' and KILL in m.systems[-1]  # spot_stop: before and after
-assert not {SPOT_TAG,SPOT_FILES,'/mnt/mmc/.spotify/run','/mnt/mmc/.spotify/librespot'}&set(m.files) and m.labels()[SP+1]=='Install'; passed()
+assert m.toasts[-1][3]=='Spotify removed' and "rm -rf '/mnt/mmc/.librespot'" in m.systems and m.systems[-1]=='sync'  # a card app's folder, whole
+assert not {SPOT_TAG,SPOT_FILES,'/mnt/mmc/.librespot/run','/mnt/mmc/.librespot/q2-librespot'}&set(m.files) and m.labels()[SP+1]=='Install'; passed()
 # A stale check, stopped by a press (it needs no answer); then Rockbox from its release to "ready", on one press as any app.
 m.close(); m.wifi=3; m.now+=11*60*1000; apps_open(m); assert len(m.threads)==5
 m.row(3); assert m.toasts[-1][3]=='Stopped checking for updates'; shelf_job(m); assert len(m.threads)==5 and m.toasts[-1][3]=='Stopped checking for updates'; passed()
-m.close(); m.rockbox_mode=0; m.dirs.pop('/mnt/mmc/.spotify'); m.reply=(ROOT/'test/shelf/q2-rockbox.json').read_bytes()
+m.close(); m.rockbox_mode=0; m.dirs.pop('/mnt/mmc/.librespot'); m.reply=(ROOT/'test/shelf/q2-rockbox.json').read_bytes()
 toasts=len(m.toasts); apps_open(m); shelf_job(m); assert len(m.toasts)==toasts  # the opening check: nothing to update, nothing said
 assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']  # not stopped: checked again
 RB=m.labels().index('Rockbox')  # its name's label; its row RB//2, the rows by name

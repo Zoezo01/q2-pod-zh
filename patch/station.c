@@ -2,7 +2,7 @@
  * mode: its .play naming /tmp/q2-<id>.stations, addon.c stream_poll) plays in q2video -r
  * (video.c), which writes the stream's tags to STATION_STATE and takes keys on STATION_SOCK. While
  * it plays it holds the standby timers and the DAC, and it hands the output over with local
- * music, Spotify and a source app's own sound both ways. Its Now Playing is the sources' page
+ * music and a source app's own sound both ways. Its Now Playing is the sources' page
  * (source.c), which reads it as a status file (station_now); the heart goes to the app's fav.log,
  * as a URL queue's does (addon_fav). */
 #include "navigation.h"
@@ -89,15 +89,15 @@ static void halt(void) {
     tk_snprintf(stn.state, sizeof stn.state, "stopped");
 }
 
-/* Local music, Spotify, a source app's sound or a game takes the output: the station stops, and
+/* Local music, a source app's sound or a game takes the output: the station stops, and
  * the keys are theirs. */
 void station_stop(void) {
     halt();
     stn.active = 0;
 }
 
-/* The list's station i (round the ends): q2video started on the output in use, after librespot
- * and a source app let go. */
+/* The list's station i (round the ends): q2video started on the output in use, after a source
+ * app lets go. */
 static void play(int i) {
     headset_manual();
     int n = stn.list.n;

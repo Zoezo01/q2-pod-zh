@@ -12,7 +12,7 @@ int page_closed(void *ctx, event_t *event) {
             st.ch = 0;
         }
     }
-    if (ctx == st.sc_page) st.sc_page = 0, st.sc_armed = 0;
+    if (ctx == st.sc_page) st.sc_page = 0;
     return 0;
 }
 

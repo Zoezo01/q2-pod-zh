@@ -417,7 +417,7 @@ int blob_load(const char *path, void *buf, unsigned size, unsigned *fails) {
 /* Stock pattern (album rows, Now Playing): load the file, set it, drop the load's reference, so the
  * next paint decodes the file again rather than a stale cached copy. Returns 0 when the load fails,
  * as for the empty "no art" marker. size, if given, gets the image's width and height (bitmap_t
- * w @0, h @4). Shared with spotify.c. */
+ * w @0, h @4). Shared with source.c. */
 int image_show(widget_t *img, const char *url, unsigned *size) {
     unsigned bitmap[64]; /* bitmap_t */
     if (widget_load_image(img, url, bitmap)) return 0;
@@ -1892,7 +1892,7 @@ void *queue_now(unsigned *pos, unsigned *n) {
 }
 /* 1 while the queue has a song at its place, playing, paused or stopped: what Now Playing shows
  * (np_sync), so Home lists its row (coverflow_home_layout) and the page opens to look
- * (ringnav_playing). Spotify and stock's AirPlay receiver have their own pages. */
+ * (ringnav_playing). A source app and stock's AirPlay receiver have their own pages. */
 int queue_loaded(void) {
     unsigned at, n;
     return queue_now(&at, &n) != 0;

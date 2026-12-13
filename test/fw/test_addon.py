@@ -16,7 +16,6 @@ from fuzz import hostile
 from test_coverflow import png  # an icon's header
 from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh, Store, needing  # test_netupdate.py keeps netupdate.c's App Store mirror
 from test_headset import Hs  # each file keeps its own state's mirror
-from test_streaming import SPOT_SOCK, Sp
 from test_tidal import Au, Queue, free_stubbed  # test_tidal.py keeps tidal.c's au mirror
 from test_nav_loop import toasts
 
@@ -39,6 +38,14 @@ REC_NAME, REC_PATH, REC_TYPE = O['REC_NAME'], O['REC_PATH'], O['REC_TYPE']
 LIBRARY = 0xf001  # stock's library class, which a local queue plays under
 
 
+def playing_source(fw):
+    """A source app playing, the owner (source.c src)."""
+    from test_source import Src  # it imports this file
+    src = fw.var('source__src', Src)
+    src.slot, src.id, src.playing = 1, b'x', 1
+    return src
+
+
 class App(C.Structure):
     _fields_ = [('id', C.c_char * 16), ('name', C.c_char * 32), ('tips', C.c_char * 32), ('bin', C.c_char * 48), ('run', C.c_char * 48),
                 ('pid', C.c_char * 32), ('state', C.c_char * 40), ('browse', C.c_char * 48), ('icon', C.c_char * 64), ('more', C.c_char * 48),
@@ -47,7 +54,7 @@ class App(C.Structure):
                 *((n, C.c_uint) for n in ('polled', 'launch_at', 'restart_at', 'play')), ('baricon', C.c_char * 56),
                 ('barword', C.c_char * 12), ('barw', C.c_int), ('root', C.c_int), ('takeover', C.c_int), ('player', C.c_int), ('lang', C.c_int),
                 ('needs', (C.c_char * 16) * 4), ('nneeds', C.c_int), ('bt', C.c_int), ('secrets', C.c_int), ('wifiplay', C.c_int),
-                ('wifi_hold', C.c_int), ('source', C.c_int)]
+                ('wifi_hold', C.c_int), ('source', C.c_int), ('seek', C.c_int)]
 
 
 class Ap(C.Structure):
@@ -1271,7 +1278,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source covers\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -2604,32 +2611,31 @@ def test_another_player_lets_end_go(fw, mcl):
     s, t = Sleep(fw), Track(fw, mcl)
     s.read(b'end')
     t.at(100)
-    sp = fw.var('spotify__sp', Sp)
-    sp.active = sp.playing = 1  # Spotify playing
+    playing_source(fw)
     t.at(199)
     t.ends()
     assert sl(fw).end == 0 and s.paused() == 0
 
 
 def test_another_player_taking_over_as_the_track_ends_is_let_go_unpaused(fw, mcl):
-    """The "end" timer waits on the local player's track: with Spotify playing by the pass that sees the queue move on from
-    the track's last seconds, the timer is let go and Spotify plays on."""
+    """The "end" timer waits on the local player's track: with a source app playing by the pass that sees the queue move
+    on from the track's last seconds, the timer is let go and the source plays on."""
     s, t = Sleep(fw), Track(fw, mcl)
     s.read(b'end')
     t.at(199)
-    sp = fw.var('spotify__sp', Sp)
-    sp.active = sp.playing = 1  # Spotify playing
+    src = playing_source(fw)
     t.at(0, pos=4)
-    assert sl(fw).end == 0 and s.paused() == 0 and sp.playing == 1 and (b'/tmp/q2-foo.sleep',) in s.world.of('unlink')
-    assert not fw.calls('fw_sendto')  # nothing told to librespot
+    assert sl(fw).end == 0 and s.paused() == 0 and src.playing == 1 and (b'/tmp/q2-foo.sleep',) in s.world.of('unlink')
+    assert not fw.calls('fw_sendto')  # nothing told to the source
 
 
-@pytest.mark.parametrize('status,spotify,end', [(1, 0, 0), (2, 1, 0), (2, 0, 1), (3, 0, 1)])
-def test_end_needs_the_local_player_playing_or_paused(fw, mcl, status, spotify, end):
+@pytest.mark.parametrize('status,app,end', [(1, 0, 0), (2, 1, 0), (2, 0, 1), (3, 0, 1)])
+def test_end_needs_the_local_player_playing_or_paused(fw, mcl, status, app, end):
     s = Sleep(fw)
     Track(fw, mcl)
     fw.mock('mclGetPlayStatus', lambda *_: status)
-    fw.var('spotify__sp', Sp).active = spotify
+    if app:
+        playing_source(fw)
     s.read(b'end')
     assert sl(fw).end == end and sl(fw).owner == end and len(s.world.of('unlink')) == 1 - end
 
@@ -3598,23 +3604,22 @@ def test_the_game_has_the_sound_through_the_take(fw):
 
 
 @pytest.mark.parametrize('how', ['a game with the sound starts', 'a running game takes it'])
-def test_the_sound_going_to_a_game_pauses_spotify_and_is_a_manual_change(fw, how):
-    """A playing Spotify is told to pause as before any local start (spot_yield), and the headset counts a manual
+def test_the_sound_going_to_a_game_pauses_a_source_and_is_a_manual_change(fw, how):
+    """A playing source app is told to pause as before any local start (source_yield), and the headset counts a manual
     change (headset_manual)."""
     if how == 'a game with the sound starts':
         g = CardGame(fw, snake=b'name=Snake\ngame=1\naudio=1\n')
     else:
         g, _ = switched(fw)
-    sp, ears = fw.var('spotify__sp', Sp), fw.var('headset__hs', Hs)
-    sp.active = sp.playing = 1
-    fw.mock('sleep_ms', lambda ms, *_: setattr(g.world, 'ms', g.world.ms + ms))  # no state file: Spotify reads as not playing, so spot_yield returns after one 20 ms sleep
+    src, ears = playing_source(fw), fw.var('headset__hs', Hs)
+    fw.mock('sleep_ms', lambda ms, *_: setattr(g.world, 'ms', g.world.ms + ms))  # no state file: the source reads as not playing, so source_yield returns after one 20 ms sleep
     epoch = ears.epoch
     if how == 'a game with the sound starts':
         assert g.start() == 1
     else:
         g.feed(SOUND, b'game', 500)
     assert fw.fn('addon_game_audio', C.c_int)() == 1
-    assert sp.active == 0 and (SPOT_SOCK.encode(), b's') in g.sent and ears.epoch > epoch
+    assert src.local == 1 and (b'/tmp/q2-x.sock', b's') in g.sent and ears.epoch > epoch
 
 
 def test_a_game_taking_the_sound_over_bluetooth_is_told_the_device_and_its_volume_and_the_dac_is_left(fw):
@@ -6009,7 +6014,6 @@ def test_a_field_row_sends_its_text_and_takes_the_reply_in_the_levels_place(fw):
     assert b'Username:' in texts and not [t for t in texts if SECRET in t]  # nothing on screen holds it
 
 
-
 def letters(fw):
     """The boxes marked to keep the letters with a Chinese pack (language.c reads the mark)."""
     return [a[0] for _, a in fw.calls('widget_set_prop_int') if C.string_at(a[1]) == b'_ringnav_letters' and a[2] == 1]
@@ -7409,67 +7413,6 @@ def test_a_reply_past_the_limit_fails_and_stays_in_its_buffer(fw):
     assert req.fail == SPOT_FAIL and req.n == REPLY_MAX + 1
 
 
-class SpotWk(C.Structure):  # spotify.c's wk
-    _fields_ = Req._fields_[:9]
-
-
-@pytest.mark.parametrize('replies,sent,connect', [
-    ([b'Q2SPOT/1\n', b'1\tok\t\t\n'], 16, 0),  # read to EOF
-    ([b'Q2SPOT/1\n1\tok\n'], 5, 0),  # the request goes out in pieces
-    ([], 16, -1),  # no socket
-    ([b'x' * 32768, b'x' * 32768, b'y'], 16, 0),  # past the limit
-    ([b'abc', -1], 16, 0),  # a read error
-    ([None] * 40, 16, 0),  # nothing ever ready: the deadline
-])
-def test_spotify_and_the_apps_make_the_same_exchange(fw, replies, sent, connect):
-    """spotify.c's and addon.c's workers are one spot_exchange: the same calls and bytes on the socket, each
-    connecting to its own path, and the same outcome, over the same script."""
-    path = text(b'/tmp/q2-foo.browse.sock')  # the app's, not SPOT_BROWSE: each worker's own path reaches connect
-    def run(worker, var, kind):
-        log: list[tuple] = []
-        script, clock = list(replies), [0]
-        r = fw.var(var, kind)
-        r.buf, r.n, r.len, r.cancel = block(fw, b'Q2SPOT/1\n1\tmenu\n', REPLY_MAX + 2), 0, 16, 0
-        if kind is Req:
-            r.path = C.addressof(path)
-        def tick(which, ts, *_):
-            clock[0] += 1
-            t = C.cast(ts, C.POINTER(C.c_long))
-            t[0], t[1] = clock[0], 0
-        def select(n, rd, wr, ex, tv, *_):
-            log.append(('select', n, bool(rd), bool(wr), C.string_at(tv, 2 * C.sizeof(C.c_int))))
-            return 0 if script and script[0] is None and not wr and script.pop(0) is None else 1
-        def send(fd, buf, n, flags, *_):
-            log.append(('send', C.string_at(buf, min(n, sent)), flags))
-            return min(n, sent)
-        def recv(fd, buf, n, flags, *_):
-            piece = script.pop(0) if script else b''
-            log.append(('recv', n))
-            if piece == -1:
-                return -1
-            C.memmove(buf, piece, len(piece))
-            return len(piece)
-        fw.mock('fw_clock_gettime', tick)
-        fw.mock('fw_socket', lambda *a: log.append(('socket', a[:3])) or 5)
-        fw.mock('fw_fcntl', lambda *a: log.append(('fcntl', a[:3])) or 0)
-        fw.mock('fw_connect', lambda fd, to, n, *_: log.append(('connect', C.string_at(to, n))) or connect)
-        fw.mock('fw_select', select)
-        fw.mock('fw_send', send)
-        fw.mock('fw_recv', recv)
-        fw.mock('spot_shut', lambda fd, *_: log.append(('shut', fd)))
-        fw.mock('fw_close', lambda fd, *_: log.append(('close', fd)))
-        fw.fn(worker, C.c_void_p, C.c_void_p)(None)
-        return log, r.fail, r.n, r.done, C.string_at(r.buf, min(r.n, REPLY_MAX) + 1)
-    def sockaddr(name):
-        return ('connect', b'\x01\x00' + name.ljust(108, b'\0'))
-    spotify, app = run('spotify__worker', 'spotify__wk', SpotWk), run('addon__worker', 'addon__req', Req)
-    assert sockaddr(b'/tmp/q2-librespot.browse.sock') in spotify[0]  # spotify.c's SPOT_BROWSE
-    assert sockaddr(b'/tmp/q2-foo.browse.sock') in app[0]
-    def unaddressed(result):
-        return [e for e in result[0] if e[0] != 'connect'], *result[1:]
-    assert unaddressed(spotify) == unaddressed(app)
-
-
 def line_end(fw, s):
     buf = block(fw, s)
     next_ = fw.fn('line_end', C.c_void_p, C.c_void_p)(buf)
@@ -8339,7 +8282,6 @@ def test_hostile_rules_files(fw):
         hidden(fw, b'/mnt/mmc/A/x')
 
 
-
 def shortcut(fw, app):
     """IPOD SHORTCUT the card app with id app, every other key its default; Home's shortcut row's click."""
     Config(fw, SHORTCUT=b'0', SHORTCUT_APP=app)
@@ -8624,15 +8566,15 @@ def test_a_pass_with_no_place_or_state_to_tell_writes_nothing_and_a_later_one_te
     assert n.now() == b'4\t1\tplaying\t0\t200\n'
 
 
-@pytest.mark.parametrize('other', ['local', 'tidal', 'older', 'spotify'])
+@pytest.mark.parametrize('other', ['local', 'tidal', 'older', 'source'])
 def test_another_queue_playing_is_told_as_a_stop_at_once(fw, mcl, other):
     n = Now(fw, mcl, rows=('app:7:0', '12345', 'app:6:0'))
     n.start()
     n.step(sec=30)
     if other == 'local':
         mcl.type = 0xf001
-    elif other == 'spotify':
-        fw.var('spotify__sp', Sp).active = 1
+    elif other == 'source':
+        playing_source(fw)
     else:
         mcl.pos = 1 if other == 'tidal' else 2
     n.step()

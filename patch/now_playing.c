@@ -352,7 +352,7 @@ int ringnav_np_tick(widget_t *win, int force) {
     return ret;
 }
 
-/* Classic's Spotify or a source's Now Playing closing: its art's slanted frame goes with it.
+/* Classic's source Now Playing closing: its art's slanted frame goes with it.
  * Only the latest page's art: an old page destroyed after a new one set its own leaves that be. */
 static int stream_gone(void *ctx, event_t *event) {
     if (ctx != st.stream_art) return 0;
@@ -360,7 +360,7 @@ static int stream_gone(void *ctx, event_t *event) {
     coverflow_slant_close();
     return 0;
 }
-/* Classic's Spotify and sources' Now Playing (spotify.c, source.c) take the local page's
+/* Classic's sources' Now Playing (source.c) take the local page's
  * places (NP_IPOD_*): the art, its box taller than wide, so paint_cover slants the image it shows
  * over its reflection (coverflow_slant, whose one frame is keyed by the image's url and pixels, so
  * the local page and this one never show each other's); the title's, artist's, album's and "3 of

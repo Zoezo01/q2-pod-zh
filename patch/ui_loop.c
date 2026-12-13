@@ -1,7 +1,6 @@
 /* The UI loop: every pass's polls, and how long it idles, lit and dark. */
 #include "navigation.h"
 extern int coverflow_wheel_live(void), coverflow_wheel_poll(int usable, int gated);
-extern void spot_poll(void);
 extern int visualizer_live(void);
 
 /* Now Playing on top. */
@@ -121,7 +120,6 @@ int ringnav_sleep(void *loop) {
     bt_device_poll();
     bt_volume_poll();
     volume_save_poll();
-    spot_poll();
     station_poll();
     tidal_poll();
     addon_poll();

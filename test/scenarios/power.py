@@ -225,10 +225,10 @@ for case,setup,kept in CASES:
     m=SmartMachine(); setup(m); m.pass_(1); m.pass_(SW_IDLE)
     assert (not m.switch())==kept and (kept or m.flag()==0),case
 passed()
-# The payload's own users hold it on while they run: librespot, a card app, an upload,
+# The payload's own users hold it on while they run: a card app, an upload,
 # Network Update's download or an Apps job, Download Album Lyrics and a Tidal download.
 
-for name in ('spot_running','addon_running','scrobble_busy','netupdate_busy','album_lyrics_busy','tidal_busy'):
+for name in ('addon_running','scrobble_busy','netupdate_busy','album_lyrics_busy','tidal_busy'):
     for busy in (0,2):
         m=SmartBusy(name,busy); m.pass_(1); m.pass_(SW_IDLE); assert (not m.switch())==bool(busy),(name,busy)
 passed()

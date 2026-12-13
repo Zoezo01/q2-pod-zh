@@ -534,8 +534,8 @@ static af_data *play(af_instance *af, af_data *data) {
             }
         /* Crossfeed (crossfeed.c), after Swap L/R (the two commute) and before crossfade, so a held
          * tail (already crossfed in its own track) is not crossfed again. Mono Audio and mute (a
-         * speaker alone plays, AirPlay) slide it out, as mute leaves the EQ out. ponytail: Spotify
-         * (q2video, or aplay) gets no Crossfeed: only this filter has it. writer in video.c would
+         * speaker alone plays, AirPlay) slide it out, as mute leaves the EQ out. ponytail: a source
+         * app (q2video) gets no Crossfeed: only this filter has it. writer in video.c would
          * need the same design to lift that. */
         static watched feed = { 0, ~0u };
         int level = watch(&feed, CROSSFEED_FILE, data->rate, frames);
@@ -861,7 +861,7 @@ static void ao_cut(void) { /* a press during ao_init's drain, on the command thr
  * refused Next, a press that opened paused, a seek while paused, a press and a track under 5 s)
  * gives a natural reopen one 130 ms gap, at most one per word; a per-file stamp would close that. A
  * rapid double Next can spend its word on the first init, so the last track keeps the old cut. A-B
- * Repeat, Resume Songs' jump, a phone's seek, Spotify's aplay and q2video keep the cut. */
+ * Repeat, Resume Songs' jump, a phone's seek and q2video keep the cut. */
 /* clang-format off */
 #define DAC_RELEASE_MS 130 /* derived, not measured: the mute line's 90-100 ms and the ramp at top volume */
 #define DAC_PRESS_MS 5000  /* demo's mute, its sleep and a slow card's open, from the press to init's end */

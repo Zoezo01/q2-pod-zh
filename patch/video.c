@@ -4,7 +4,7 @@
  * STATION_STATE; this plays the sound on ALSA DEVICE ("-" for none; VOLUME, Bluetooth's or a soft
  * USB volume's 0-100, scales it as hciplayer does there, and "h" before it marks a USB DAC that
  * applies the volume itself). demo sends keys as datagrams to STATION_SOCK: v and a byte the volume
- * set, q quit. q2video -s DEVICE VOLUME is librespot's sink on Bluetooth or a USB DAC (spotify.c):
+ * set, q quit. q2video -s DEVICE VOLUME is a source app's sink (source.c):
  * stdin's 44.1 kHz sound, v and q on SINK_SOCK. No MIPS sysroot: the declarations below are
  * glibc 2.28's and alsa-lib's, with MIPS o32 constants. */
 #define RATE 48000
@@ -14,7 +14,7 @@
 #define SINK_SOCK "/tmp/q2sink.sock" /* as peq.h's, which video.c does not include */
 #define SWAP_FILE "/tmp/q2swap"
 #define MONO_FILE "/tmp/q2mono"              /* peq.h's: an int, 1 for Mono Audio */
-#define STATION_STATE "/tmp/q2station.state" /* key=value lines, as spotify.c reads librespot's */
+#define STATION_STATE "/tmp/q2station.state" /* key=value lines, as source.c reads an app's */
 #define STATION_TRIES 5                      /* starts in a row without sound, then state=error */
 #define STATION_SILENT_MS 20000 /* a start without a sound heard: the output is stuck, give up */
 #define FFMPEG "/usr/bin/ffmpeg"
@@ -264,8 +264,8 @@ static const char *usb_device(char *out) {
 }
 
 /* ALSA dev ("-" for none, "usb" for usb_device) into au.pcm at rate; Bluetooth or a USB DAC (a
- * volume, vol) get hciplayer's soft volume unless "h". The headphone DAC, plughw:0,0 (Spotify's
- * sink there with Mono Audio has an h volume), is readied: returns it, else -1; without a device,
+ * volume, vol) get hciplayer's soft volume unless "h". The headphone DAC, plughw:0,0 (a source's
+ * sink there has an h volume), is readied: returns it, else -1; without a device,
  * au.error says which step failed and ALSA's reason. */
 static int sound_open(const char *dev, const char *vol, unsigned rate) {
     int dac = -1, off = 0, err = 0, jack;
@@ -432,7 +432,7 @@ static int radio(int argc, char **argv) {
     return 0;
 }
 
-/* -s DEVICE VOLUME: librespot's sink off the headphone DAC (spotify.c, the card's aplay.sh): its
+/* -s DEVICE VOLUME: a source app's sink (source.c): its
  * 44.1 kHz S16 stereo from stdin until it ends or the device fails, at the soft volume, with v and
  * q on SINK_SOCK as radio's. */
 static int sink(char **argv) {

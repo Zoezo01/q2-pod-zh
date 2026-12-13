@@ -1,5 +1,5 @@
 /* Card apps without root (docs/internals.md#card-apps): a card app,
- * card game or Spotify's librespot runs as APP_UID, in groups video (the screen) and audio (ALSA,
+ * card game runs as APP_UID, in groups video (the screen) and audio (ALSA,
  * and Bluetooth through bluealsa), unless its q2app says root=1 (addon.c). So a bug in an app's
  * server, which anyone on the same Wi-Fi can reach, can't read /mnt/data's secrets or change the
  * system. The card is the apps' (q2mount mounts it for APP_UID: tools/build.py Q2MOUNT), and every
@@ -68,7 +68,7 @@ void app_user(void) {
         child_exit(126);
 }
 
-/* system(cmd) as APP_UID (a card app's run, Spotify's): none of demo's files, waited for as
+/* system(cmd) as APP_UID (a card app's run): none of demo's files, waited for as
  * system() waits (a run backgrounds its loop and ends); as root, system() itself, under a card not
  * mounted for APP_UID. */
 void app_system(const char *cmd) {

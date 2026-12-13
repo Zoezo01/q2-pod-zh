@@ -10,8 +10,7 @@ import host
 from conftest import O, Files, Game, Rows, favdir_card, fnv1a, st  # noqa: F401  st: navigation.c's state by field
 from test_addon import ap, card, scan
 from test_crossfade import PRESS, Shared, clock  # the press file hciplayer maps
-from test_streaming import Sp
-from test_headset import players  # whether Spotify runs
+from test_headset import source  # a source app the owner
 from test_onlinematch import records  # noqa: F401  the queue's songs
 
 STATE, QUEUE, REQ, DONE, LIST = '/tmp/q2-player', '/tmp/q2-player.queue', '/tmp/q2-foo.player', '/tmp/q2-foo.player.done', '/tmp/q2-foo.list'
@@ -174,23 +173,23 @@ def test_the_output(fw, player, library, way, word, airplay):
     assert player.state()['output'] == ('airplay' if airplay else word)
 
 
-@pytest.mark.parametrize('word, game', [('game', 1), ('spotify', 0)])
-def test_the_owner_is_a_card_game_with_the_sound_then_spotify(fw, player, word, game):
-    """Whoever holds the sound (addon_player.c state_text's order: a card game, then Spotify), not the Q2's own player
-    with its song loaded."""
+@pytest.mark.parametrize('word, game', [('game', 1), ('source', 0)])
+def test_the_owner_is_a_card_game_with_the_sound_then_a_source(fw, player, word, game):
+    """Whoever holds the sound (addon_player.c state_text's order: a card game, then a source app), not the Q2's own
+    player with its song loaded."""
     gm = fw.var('addon__gm', Game)
     gm.pid, gm.audio = 4321 * game, game
-    players(fw, spotify=1)
+    source(fw)
     assert player.state()['owner'] == word
 
 
 def test_a_station_is_the_radio_s(fw, player):
     """A source app's station (station.c) holds the sound under the word Internet Radio's had, so a player app that knew
-    it still does; before Spotify."""
+    it still does; before a source app's own sound."""
     from test_station import Stn
     stn = fw.var('station__stn', Stn)
     stn.active, stn.pid = 1, 9
-    players(fw, spotify=1)
+    source(fw)
     assert player.state()['owner'] == 'radio'
 
 
@@ -482,10 +481,9 @@ def test_a_pause_is_never_refused_while_the_player_plays(fw, player):
 
 @pytest.mark.parametrize('cmd', [b'play', b'next'])
 def test_require_output_holds_back_only_the_q2_s_own_player(fw, player, cmd):
-    """Spotify owns the sound: its start and its skip are its own, whatever Require Output says of the Q2's."""
+    """A source app owns the sound: its start and its skip are its own, whatever Require Output says of the Q2's."""
     player.now['status'], player.now['forbid'] = PAUSED, 1
-    players(fw, spotify=1)
-    fw.var('spotify__sp', Sp).playing = 0  # paused, so play reaches the Require Output gate
+    source(fw, playing=0)  # paused, so play reaches the Require Output gate
     assert player.ask(b'x\n' + cmd + b'\n') == b'x ok\n'
     assert not fw.calls('player_play_pause') and not fw.calls('player_next_music')
 
@@ -512,9 +510,9 @@ def test_a_skip_with_nothing_loaded_is_refused_unless_another_player_has_the_sou
     player.mcl.pos = 9  # past the queue: no song is loaded
     assert player.ask(b'x\n' + cmd + b'\n') == b'x error 1: Nothing is playing\n'
     assert not fw.calls('player_next_music') and not fw.calls('player_prev_music')
-    players(fw, spotify=1)  # Spotify plays: the key is its to take
+    source(fw)  # a source app plays: the key is its to take
     assert player.ask(b'y\n' + cmd + b'\n') == b'y ok\n'
-    assert not fw.calls('player_next_music') and not fw.calls('player_prev_music')  # Spotify's, not stock's skip
+    assert not fw.calls('player_next_music') and not fw.calls('player_prev_music')  # the source's, not stock's skip
 
 
 @pytest.mark.parametrize('status, ms, call, sec', [
@@ -535,13 +533,13 @@ def test_seek_in_a_cue_track_is_from_its_start_while_paused(fw, mcl, records):
     assert p.ask(b'x\nseek 5000\n') == b'x ok\n' and [a[0] for _, a in fw.calls('mclSetSeek')] == [35]
 
 
-@pytest.mark.parametrize('pos, status, spotify', [(0, STOPPED, 0), (9, PLAYING, 0), (9, PAUSED, 0), (0, PLAYING, 1)])
-def test_seek_needs_the_q2_s_own_song_playing_or_paused(fw, player, pos, status, spotify):
+@pytest.mark.parametrize('pos, status, app', [(0, STOPPED, 0), (9, PLAYING, 0), (9, PAUSED, 0), (0, PLAYING, 1)])
+def test_seek_needs_the_q2_s_own_song_playing_or_paused(fw, player, pos, status, app):
     """Each alone refuses it: a song loaded but stopped; no song at the position while the player says it plays or is paused; and
-    a song loaded and playing while Spotify owns the sound."""
+    a song loaded and playing while a source app owns the sound."""
     player.mcl.pos, player.now['status'] = pos, status
-    if spotify:
-        players(fw, spotify=1)
+    if app:
+        source(fw)
     assert player.ask(b'x\nseek 1000\n') == b'x error 1: Nothing is playing\n'
     assert not fw.calls('player_seek_time') and not fw.calls('mclSetSeek')
 

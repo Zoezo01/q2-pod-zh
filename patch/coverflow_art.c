@@ -235,7 +235,7 @@ static int big_picture(const char *path) {
 }
 
 /* stock's thumbnailer, under the lock every stock caller holds, else ffmpeg within *left (ff_reap);
- * shared with spotify.c (UI_FF_WAIT_MS a track's art). A picture stock would decode whole in demo
+ * shared with source.c (UI_FF_WAIT_MS a track's art). A picture stock would decode whole in demo
  * goes to ffmpeg alone, whose child the kernel kills first. */
 int thumb_within(const char *src, const char *dst, int w, int h, unsigned *left) {
     int ok = 0, exited;
@@ -353,7 +353,7 @@ static volatile unsigned art_refused __attribute__((section(".scratch")));
  * rows), made on stock's one cover thread under parse_cover_mutex: stock reads no Ogg picture, so
  * an .opus or .ogg track's goes to ffmpeg, as does one whose embedded picture embedded_big kept
  * from stock. The lock is dropped for ffmpeg, as the UI thread takes it for Library's online
- * thumbnails and Spotify's art: the call's paths are the thread's own, and stock's fallback after
+ * thumbnails and a source's art: the call's paths are the thread's own, and stock's fallback after
  * it runs with the lock held again. The Albums grid's call (album) gives a cover or folder image
  * stock would hold whole to ffmpeg (ff_big) and then reads the folder's pictures with stock's
  * finder, both before stock would, so an Ogg album whose art is a cover.jpg costs no process; that

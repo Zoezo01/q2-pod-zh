@@ -34,7 +34,7 @@ STOP, REPEAT = 11, 8  # a handler's RET_STOP; a timer's RET_REPEAT
 PLAYS_FILE, RESUME_FILE = '/mnt/data/ringnav-plays', '/mnt/data/ringnav-resume'
 RATINGS, ALBUM_RATINGS, LENGTHS = '/mnt/data/ringnav-ratings', '/mnt/data/ringnav-album-ratings', '/mnt/data/ringnav-durations-v1'
 FAV_CLICK = 0x540488  # Now Playing's heart: stock's My Fav toggle
-TIDAL_DIR, SPOT_DIR = '/mnt/mmc/.tidal', '/mnt/mmc/.spotify'
+TIDAL_DIR = '/mnt/mmc/.tidal'
 DOT = '·'
 HEART, NO_HEART = '♥', '♡'
 CLICK = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)
@@ -2333,19 +2333,19 @@ def configuration(fw, ui, files=None, hide=None):
 def switches(ui, page):
     """The service rows' captions and switches."""
     out = []
-    for item in ui.kids[ui.view(page)][5:]:
+    for item in ui.kids[ui.view(page)][3:]:
         label, switch = ui.kids[item][0], ui.lookup(item, '_setting_switch', 0)
         out.append((ui.text[label], ui.image[switch] == 'switch_on'))
     return out
 
 
-SERVICES = ['TIDAL', 'Spotify', 'Tidal Downloads', 'AirPlay']
+SERVICES = ['TIDAL', 'Tidal Downloads', 'AirPlay']
 
 
-def test_configuration_lists_the_caches_erase_stop_and_each_service(fw, ui):
-    page, *_ = configuration(fw, ui, {f'{SPOT_DIR}/.cache-size': b'1024M'}, hide=b'AIRPLAY')
+def test_configuration_lists_the_cache_stop_and_each_service(fw, ui):
+    page, *_ = configuration(fw, ui, hide=b'AIRPLAY')
     assert ui.name[page] == 'streamconf_page'
-    assert ui.captions(page)[:5] == ['Tidal Cache: 2 GB', 'Spotify Cache: 1 GB', 'Erase Spotify Data', 'Stop Streaming Services', None]
+    assert ui.captions(page)[:3] == ['Tidal Cache: 2 GB', 'Stop Streaming Services', None]
     assert switches(ui, page) == [(s, s != 'AirPlay') for s in SERVICES]
     call(fw, 'stream_config')
     assert ui.windows == [page]
@@ -2357,13 +2357,12 @@ def test_a_cache_size_reads_back(fw, ui, saved, shown):
     assert ui.captions(page)[0] == f'Tidal Cache: {shown}'
 
 
-@pytest.mark.parametrize('row, folder, saved, after, shown', [
-    (0, TIDAL_DIR, None, b'4096M', '4 GB'), (1, SPOT_DIR, b'4096M', b'8192M', '8 GB'), (0, TIDAL_DIR, b'8192M', b'512M', '512 MB')])
-def test_a_cache_row_steps_to_the_next_size_and_keeps_it(fw, ui, row, folder, saved, after, shown):
-    page, disk, *_ = configuration(fw, ui, {} if saved is None else {f'{folder}/.cache-size': saved})
-    ui.click(page, row)
-    assert disk.files[f'{folder}/.cache-size'] == after  # librespot's --cache-size-limit form
-    assert ui.captions(page)[row].endswith(shown) and [C.string_at(c[1][0]).decode() for c in fw.calls('fw_mkdir')] == [folder]
+@pytest.mark.parametrize('saved, after, shown', [(None, b'4096M', '4 GB'), (b'4096M', b'8192M', '8 GB'), (b'8192M', b'512M', '512 MB')])
+def test_the_cache_row_steps_to_the_next_size_and_keeps_it(fw, ui, saved, after, shown):
+    page, disk, *_ = configuration(fw, ui, {} if saved is None else {f'{TIDAL_DIR}/.cache-size': saved})
+    ui.click(page, 0)
+    assert disk.files[f'{TIDAL_DIR}/.cache-size'] == after
+    assert ui.captions(page)[0].endswith(shown) and [C.string_at(c[1][0]).decode() for c in fw.calls('fw_mkdir')] == [TIDAL_DIR]
 
 
 def test_a_cache_size_that_cannot_be_kept_says_so(fw, ui):
@@ -2373,70 +2372,12 @@ def test_a_cache_size_that_cannot_be_kept_says_so(fw, ui):
     assert ui.toasts == ['Could not save setting'] and ui.captions(page)[0] == 'Tidal Cache: 2 GB'
 
 
-def erasing(fw):
-    """netupdate.c's erase: its thread only starts."""
-    fw.mock('fw_pthread_create', lambda *_: 0)
-
-
-def test_erase_wants_a_second_press(fw, ui):
-    erasing(fw)
-    page, *_ = configuration(fw, ui)
-    ui.click(page, 2)
-    assert ui.captions(page)[2] == 'Press again to erase login and cache' and not fw.calls('fw_system')
-    ui.click(page, 2)
-    assert ui.captions(page)[2] == 'Erasing…' and fw.calls('fw_system')  # librespot stopped first
-
-
-def test_another_row_drops_the_first_press(fw, ui):
-    page, *_ = configuration(fw, ui)
-    ui.click(page, 2)
-    ui.click(page, 0)
-    assert ui.captions(page)[2] == 'Erase Spotify Data'
-    ui.click(page, 2)
-    assert ui.captions(page)[2] == 'Press again to erase login and cache'
-
-
-def test_leaving_drops_the_first_press(fw, ui, st):
-    page, *_ = configuration(fw, ui)
-    ui.click(page, 2)
-    ui.close(page)
-    assert not st('sc_armed').value and not st('sc_page', C.c_void_p).value
-    page, *_ = configuration(fw, ui)
-    assert ui.captions(page)[2] == 'Erase Spotify Data'
-
-
-def test_while_erasing_spotify_s_cache_waits(fw, ui):
-    erasing(fw)
-    page, disk, *_ = configuration(fw, ui)
-    ui.click(page, 2), ui.click(page, 2)
-    ui.click(page, 1)
-    assert ui.toasts == ['Wait for the one in progress'] and f'{SPOT_DIR}/.cache-size' not in disk.files
-    ui.click(page, 2)
-    assert ui.toasts[-1] == 'Wait for the one in progress' and ui.captions(page)[2] == 'Erasing…'
-
-
-def test_an_erase_s_end_shows_on_the_page(fw, ui):
-    page, disk, *_ = configuration(fw, ui, {f'{SPOT_DIR}/.cache-size': b'1024M'})
-    ui.click(page, 2)
-    del disk.files[f'{SPOT_DIR}/.cache-size']  # netupdate.c's erase took it, and calls back
-    fw.fn('stream_erased', None)()
-    assert ui.captions(page)[1:3] == ['Spotify Cache: 2 GB', 'Press again to erase login and cache']
-
-
-def test_an_erase_s_end_with_the_page_gone_writes_nothing(fw, ui):
-    page, *_ = configuration(fw, ui)
-    ui.close(page)
-    writes = len(fw.calls('widget_set_text_utf8'))
-    fw.fn('stream_erased', None)()
-    assert len(fw.calls('widget_set_text_utf8')) == writes
-
-
 @in_fork  # a toggle wrote a gone label: the host crashed
 def test_a_service_switch_with_the_page_gone_saves_and_writes_no_label(fw, ui):
     """The page opens once at a time (st.sc_page), so its switch labels are pinned here: a toggle after they went
     saves, and touches none of them (setting_gone let them go)."""
     page, _, _, written = configuration(fw, ui)
-    labels = {ui.kids[item][0] for item in ui.kids[ui.view(page)][5:]}
+    labels = {ui.kids[item][0] for item in ui.kids[ui.view(page)][3:]}
     ui.close(page)
     calls = len(fw.calls())
     fw.fn('settings__svc_toggle', C.c_int, C.c_int)(0)
@@ -2449,16 +2390,15 @@ def test_stop_streaming_ends_streams_and_leaves_local_music(fw, ui, mcl, kind, s
     page, *_ = configuration(fw, ui)
     mcl.type = kind
     fw.mock('mclGetPlayStatus', lambda *_: status)
-    ui.click(page, 3)
+    ui.click(page, 1)
     assert ui.toasts == ['Streaming stopped'] and len(fw.calls('player_stop')) == stops
-    assert fw.calls('fw_system')  # librespot's loop ended whatever played
 
 
 def test_a_service_row_hides_it(fw, ui):
     page, _, config, written = configuration(fw, ui, hide=b'TIDAL')
-    ui.click(page, 5 + 3)
-    assert written == [b'TIDAL,AIRPLAY'] and switches(ui, page)[3] == ('AirPlay', False)
-    ui.click(page, 5)
+    ui.click(page, 3 + 2)
+    assert written == [b'TIDAL,AIRPLAY'] and switches(ui, page)[2] == ('AirPlay', False)
+    ui.click(page, 3)
     assert written[-1] == b'AIRPLAY' and switches(ui, page)[0] == ('TIDAL', True)
 
 
@@ -2511,13 +2451,12 @@ def deezer(name=b'Deezer'):
 
 def test_streaming_drops_baidu_and_adds_the_payload_s_services(fw, ui):
     win, view = streaming(fw, ui)
-    assert page_rows(ui, view) == [(c, True) for c in ('TIDAL', 'Qobuz', 'Spotify', 'Tidal Downloads', 'AirPlay',
-                                                       'Configuration')]
+    assert page_rows(ui, view) == [(c, True) for c in ('TIDAL', 'Qobuz', 'Tidal Downloads', 'AirPlay', 'Configuration')]
 
 
-def test_streaming_lists_the_card_s_apps_after_spotify(fw, ui):
+def test_streaming_lists_the_card_s_apps_after_stock_s(fw, ui):
     win, view = streaming(fw, ui, files=deezer())
-    assert [c for c, _ in page_rows(ui, view)][2:5] == ['Spotify', 'Deezer', 'Tidal Downloads']
+    assert [c for c, _ in page_rows(ui, view)][1:4] == ['Qobuz', 'Deezer', 'Tidal Downloads']
 
 
 def test_streaming_hides_what_configuration_hid(fw, ui):
@@ -2539,11 +2478,11 @@ def test_a_service_hidden_on_configuration_goes_from_streaming_at_once(fw, ui):
     ui.handler(button, EVT_CLICK)()  # Configuration
     config = ui.top()
     assert ui.name[config] == 'streamconf_page'
-    ui.click(config, 5 + 3)  # AirPlay's switch
+    ui.click(config, 3 + 2)  # AirPlay's switch
     assert dict(page_rows(ui, view))['AirPlay'] is False
-    ui.click(config, 5 + 3)
+    ui.click(config, 3 + 2)
     assert dict(page_rows(ui, view))['AirPlay'] is True
-    ui.click(config, 5 + 0)  # stock's own TIDAL row too
+    ui.click(config, 3 + 0)  # stock's own TIDAL row too
     assert dict(page_rows(ui, view))['TIDAL'] is False
 
 
@@ -2564,7 +2503,7 @@ def home_pane(fw):
     return list(out)
 
 
-@pytest.mark.parametrize('hide, services', [(b'', 5), (b'AIRPLAY,deez', 3)])
+@pytest.mark.parametrize('hide, services', [(b'', 4), (b'AIRPLAY,deez', 2)])
 def test_home_counts_the_shown_services(fw, hide, services):
     Disk(fw, {**deezer(), **BLOCKS})
     Config(fw, STREAMHIDE=hide)
@@ -3101,26 +3040,6 @@ def test_a_track_too_long_for_ram_does_not_start(fw, ui, song, mcl):
     assert fw.fn('ringnav_start_player', C.c_int)() == -1 and not fw.calls('stock_start_player_trampoline')
 
 
-def test_a_local_track_starts_once_spotify_lets_go(fw, ui, song, mcl):
-    """mclStartPlayer's hook: a playing librespot is told to pause (and says it has) before stock opens the DAC's PCM,
-    whose result is the hook's."""
-    Files(fw, {'/tmp/q2-librespot.state': b'state=paused\n'})
-    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = ui.deques.new([song(b'/m/a.flac')])
-    sp = fw.var('spotify__sp', C.c_int * 8)  # launched, sock, playing, paused, local, active
-    sp[2], sp[5] = 1, 1
-    clock = [0]
-    fw.mock('time_now_ms', lambda *_: clock[0])
-    fw.mock('sleep_ms', lambda ms, *_: clock.__setitem__(0, clock[0] + ms))
-    fw.mock('fw_socket', lambda *_: 7)
-    order: list[object] = []  # each datagram as (socket path, bytes), then stock's start
-    fw.mock('fw_sendto', lambda s, data, n, flags, to, *_: order.append((C.string_at(to + 2), C.string_at(data, n))) or n)
-    fw.mock('stock_start_player_trampoline', lambda *_: order.append('start') or 4)
-    assert fw.fn('ringnav_start_player', C.c_int)() == 4
-    assert order == [(b'/tmp/q2-librespot.sock', b's'), 'start']
-    assert (sp[2], sp[5]) == (0, 0)
-
-
-# Era.
 class EraDb:
     """The library database as sqlite3_open and _exec see it: Era's decade counts and a decade's albums, the
     statements asked, and an open that fails when told."""

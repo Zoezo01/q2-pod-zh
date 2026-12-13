@@ -1716,7 +1716,7 @@ def test_headset_gain_is_full_once_the_headset_holds_the_volume(fw, volume, gain
     assert fw.fn('headset_gain', C.c_int)() == volume
 
 
-# The output a helper outside hciplayer plays on (Spotify's sink, a card game with the sound), and the DAC readied.
+# The output a helper outside hciplayer plays on (a source app's sink, a card game with the sound), and the DAC readied.
 
 @pytest.mark.parametrize('way, usbvol, level, volume, device, vol', [
     (0, 0, 0, 40, None, b'40'),               # the headphone DAC, which keeps the volume set

@@ -17,7 +17,7 @@ from test_coverflow import COVERS, TRACKS, Home, Rec, cf, deque_of  # coverflow_
 from test_nav_display_library import Ple  # playlists.c's editor state
 from test_navigation import Config
 from test_nav_playing import wide
-from test_headset import players, sent  # Spotify's fake, and what it is sent
+from test_headset import sent, source  # a source app the owner, and what it is sent
 from conftest import Config as AllKeysConfig  # reads every key, an empty default too
 
 W_PARENT, W_EMITTER = O['W_PARENT'], O['W_EMITTER']
@@ -411,7 +411,7 @@ def test_turning_back_from_the_end_makes_the_next_end_bump_again(fw, ui):
 # One rule: every list carries over, but a confirm's buttons and a list that loads more at its end.
 @pytest.mark.parametrize('name, wraps', [
     ('about_page', True), ('display_page', True), ('playerqueue_page', True), ('equalizer_page', True),
-    ('mostplayed_page', True), ('streamconf_page', True), ('spotbrowse_page', True), ('search_dialog', True),
+    ('mostplayed_page', True), ('streamconf_page', True), ('addon_page', True), ('search_dialog', True),
     ('tidal_mycollection_page', False), ('tidal_music_class_page', False), ('netdiskfolder_page', False),
     ('tidal_albuminfo_page', False), ('tidal_viewall_page', False), ('tidal_search_dialog', False),
 ])
@@ -1589,7 +1589,7 @@ def letter(fw, page, canvas):
     ('beatles', 'allmusic_page', 'B'), ('The Beatles', 'allmusic_page', 'B'), ('An Elephant', 'allmusic_page', 'E'),
     ('A Tribe', 'allmusic_page', 'T'), ('A', 'allmusic_page', 'A'), ('The ', 'allmusic_page', 'T'),  # no name after it
     ('Theory', 'allmusic_page', 'T'), ('  zed', 'allmusic_page', 'Z'),
-    ('The Beatles', 'spotbrowse_page', 'T'),  # only the Library sorts past "The"
+    ('The Beatles', 'addon_page', 'T'),  # only the Library sorts past "The"
     ('Éclair', 'allmusic_page', 'É'),
     ('', 'allmusic_page', None), ('   ', 'allmusic_page', None),
 ])
@@ -2597,13 +2597,13 @@ def test_a_glide_that_cannot_hear_its_end_lands_at_once(fw, ui):
     assert fw.calls('slide_menu_set_value')[-1][1][:2] == (home.menu.at, 3)
 
 
-# ringnav's media keys: Spotify takes Play on every page, but not while the Bluetooth receive page is open
+# ringnav's media keys: a source app takes Play on every page, but not while the Bluetooth receive page is open
 # (bt__recv_pageflag 2): the key goes on to stock, whose page sends it to the phone, or to a dialog over the page.
 @pytest.mark.parametrize('flag, kind, page', [(2, 'window', 'bluetoothrecv_page'), (2, 'dialog', 'volume_dialog'),
                                               (0, 'window', 'playing_page')])
-def test_spotify_takes_play_on_every_page_but_while_a_phone_plays_to_the_q2(fw, ui, flag, kind, page):
-    players(fw, spotify=1)
+def test_a_source_takes_play_on_every_page_but_while_a_phone_plays_to_the_q2(fw, ui, flag, kind, page):
+    source(fw)
     fw.var('bt__recv_pageflag', C.c_ubyte).value = flag
     ui.top = ui.widget(kind, ui.wm, (0, 30, 375, 290), name=page)
     assert (key(fw, ui, O['KEY_PLAY']) == STOP) == (not flag)
-    assert sent(fw) == ([] if flag else [b'p'])  # Spotify's Play/Pause, as test_headset.py sends it
+    assert sent(fw) == ([] if flag else [b'p'])  # the source's Play/Pause, as test_headset.py sends it

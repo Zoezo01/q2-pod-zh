@@ -119,7 +119,7 @@ static int unfinished(const char *name) {
  * over a full cache goes one more song over the cap, which the next played song's trim takes back.
  */
 static void trim(void) {
-    unsigned long long cap = (unsigned long long)(512u << stream_cache(0)) << 20;
+    unsigned long long cap = (unsigned long long)(512u << stream_cache()) << 20;
     for (;;) {
         unsigned long long total = 0;
         long oldest = 0;
@@ -717,7 +717,7 @@ typedef struct {
     char url[];
 } au_job;
 
-/* Something other than stock's player plays: Spotify, a station or a source app (paused doesn't
+/* Something other than stock's player plays: a station or a source app (paused doesn't
  * count), or a card game has the sound. The trampoline passes ringnav_start_player's checks, so a
  * job started meanwhile (the app's wait) mustn't take the PCM from it; one that didn't wait
  * goes as before. Stock's own player isn't asked: an earlier URL still inside stock's start lands

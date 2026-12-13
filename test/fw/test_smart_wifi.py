@@ -13,7 +13,7 @@ from test_navigation import Sa
 from test_netupdate import JOB_INSTALL, NU_RUNNING, Nu, Sh
 from test_onlinematch import Al
 from test_station import Stn
-from test_streaming import Sp, Td
+from test_streaming import Td
 
 IDLE, POLL, CONNECT = O['SMART_IDLE_MS'], O['SMART_POLL_MS'], O['SMART_CONNECT_MS']
 TICK, RET_REPEAT = 500, 8  # the held press's timer; one that answers RET_REPEAT runs again, any other is removed
@@ -201,7 +201,6 @@ NEEDS = [('a USB cable in', flag('g_usbdet_value', 1), True),
          ('AirPlay playing', has(airplay=2), True),
          *((f'a stream queue of type {t:#x}', has(queue=t), True) for t in (2, 3, 0xf1, 0xf2)),
          *((f'a local queue of type {t:#x}', has(queue=t), False) for t in (1, 0xf001)),  # a folder's, the library's
-         ('Spotify running', state('spotify__sp', Sp, launched=1), True),
          ('a station playing', state('station__stn', Stn, active=1, pid=77), True),
          ('a station stopped', state('station__stn', Stn, active=1), False),
          ('a card app running', card_app, True),
@@ -229,7 +228,7 @@ NEEDS = [('a USB cable in', flag('g_usbdet_value', 1), True),
          ('a time sync pending with no link', flag('g_syncnettime_flag', 1), False),
          ('a link with nothing to do', Q2.up, False),
          *((f'{name} open', pages(name), True) for name in (
-             'stream_page', 'spotify_page', 'spotbrowse_page', 'sourcenp_page', 'addon_page', 'qrcode_page', 'apps_page',
+             'stream_page', 'sourcenp_page', 'addon_page', 'qrcode_page', 'apps_page',
              'airplay_page', 'netservice_page', 'synclink_page', 'wifi_page', 'wifitransport_page', 'editwifi_dialog',
              'kbwifiadd_dialog', 'kbwifipass_dialog', 'onlinematching_page', 'tidal_main_page')),
          ('Streaming under Now Playing', pages('stream_page', 'playing_page'), True),
@@ -403,7 +402,7 @@ def test_a_page_opened_after_the_release_gets_its_five_minutes(q2):
     auto.wake()
     auto.upload()
     q2.pass_(RELEASE - 2 * POLL)
-    left('spotbrowse_page')(q2)  # its last poll, a second short of the release's 30 s
+    left('sourcenp_page')(q2)  # its last poll, a second short of the release's 30 s
     q2.pass_(IDLE - POLL)
     assert q2.switched == ['off', 'on']
     q2.pass_(POLL)
@@ -715,7 +714,7 @@ def test_another_page_where_the_closed_one_was_does_not_get_its_press(q2):
     apps = q2.ui.window('apps_page')
     press = Press(q2)
     press.click(5, 0x77)
-    apps.name = 'spotbrowse_page'  # closed, and the next window opened at its address
+    apps.name = 'sourcenp_page'  # closed, and the next window opened at its address
     q2.up()
     q2.tick()
     assert len(press.runs) == 1 and q2.timers == []
@@ -732,7 +731,7 @@ def test_a_card_app_s_streaming_row_is_held_for_the_link_and_its_library_row_is_
     assert (q2.toasts, len(q2.timers), q2.switched) == (([WAIT], 1, ['off', 'on']) if held else ([], 0, ['off']))
 
 
-def test_spotifys_row_with_the_radio_as_the_user_left_it_is_not_held(q2):
+def test_a_row_with_the_radio_as_the_user_left_it_is_not_held(q2):
     fn, runs = q2.action()
     assert q2.hold(fn, 5, None) == 0 and q2.toasts == [] and q2.timers == [] and q2.switched == []
 

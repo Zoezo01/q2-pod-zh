@@ -1,6 +1,6 @@
 """patch/source.c (docs/internals.md#now-playing-sources): a card app whose q2app says source=1 ("source" in
 /tmp/q2-addon.caps) as Now Playing's source: its /tmp/q2-<id>.state as poll_one reads it, p, P, s, n and b on its
-/tmp/q2-<id>.sock, its output in /tmp/q2-<id>.out; the output, the timers and the keys taken from local music, Spotify
+/tmp/q2-<id>.sock, its output in /tmp/q2-<id>.out; the output, the timers and the keys taken from local music
 and a station and given back to them (media_yield); a crashed one let go; and its Now Playing page, flat and Classic."""
 import ctypes as C
 import re
@@ -10,8 +10,75 @@ import pytest
 from conftest import O, ROOT, Config, block
 from test_addon import CardGame, Page, ap, card, scan
 from test_nav_loop import jpeg
-from test_spotify import Thumbs, Widgets, minutes, width
-from test_streaming import Sp
+
+class Widgets:
+    """AWTK's constructors each a fresh zeroed widget with its parent; labels' text as set, read back; visibility;
+    the images made; the rows of the newest list (list_item_create's, since its scroll_view) and the caption it was
+    titled with."""
+    def __init__(self, fw):
+        self.fw, self.blocks, self.text, self.kids, self.shown, self.items = fw, [], {}, {}, {}, []
+        self.title, self.last, self.writes, self.images = None, None, [], set()
+        for name in ('window_create', 'hscroll_label_create', 'list_view_create', 'label_create'):
+            fw.mock(name, lambda parent, *_: self.new(parent))
+        fw.mock('image_create', lambda parent, *_: self.image(parent))
+        fw.mock('list_item_create', lambda parent, *_: self.items.append(self.new(parent)) or self.items[-1])
+        fw.mock('scroll_view_create', self.list)
+        fw.mock('widget_factory_create_widget', lambda f, kind, parent, *_: self.new(parent))
+        fw.mock('widget_set_text_utf8', self.set)
+        fw.mock('widget_get_text_utf8', self.get)
+        fw.mock('widget_set_visible', lambda w, on, *_: self.shown.__setitem__(w, C.c_int(on).value))
+        fw.mock('widget_get_child', self.child)
+
+    def child(self, w, i, *_):
+        kids, i = self.kids.get(w, []), C.c_int(i).value
+        return kids[i] if 0 <= i < len(kids) else 0
+
+    def new(self, parent):
+        self.blocks.append(C.create_string_buffer(0x200))
+        w = C.addressof(self.blocks[-1])
+        C.c_void_p.from_address(w + O['W_PARENT']).value = parent
+        self.kids.setdefault(parent, []).append(w)
+        return w
+
+    def image(self, parent):
+        w = self.new(parent)
+        self.images.add(w)
+        return w
+
+    def list(self, parent, *_):
+        self.title, self.items = self.last, []
+        return self.new(parent)
+
+    def set(self, w, s, *_):
+        self.text[w] = self.last = C.string_at(s).decode()
+        self.writes.append(w)
+
+    def get(self, w, out, n, *_):
+        s = self.text.get(w, '').encode()
+        C.memmove(out, s + b'\0', len(s) + 1)
+        return 0
+
+    def rows(self):
+        """Each row of the newest list: its labels' text, caption first."""
+        return [[self.text[k] for k in self.kids.get(item, []) if k in self.text] for item in self.items]
+
+
+def width(w, px):
+    C.c_int.from_address(w + O['W_W']).value = px
+
+
+def minutes(t, seconds, *_):
+    """Stock's toolsTimeItoa: seconds as m:ss."""
+    s = b'%d:%02d' % divmod(C.c_int(seconds).value, 60)
+    C.memmove(t, s + b'\0', len(s) + 1)
+
+
+class Thumbs:
+    """Stock's thumbnailer (toolsThumbSpecCover): what it was asked, answering ok."""
+    def __init__(self, fw, ok=1):
+        self.ok, self.asked = ok, []
+        fw.mock('toolsThumbSpecCover', lambda src, dst, w, h, *_: self.asked.append((C.string_at(src), C.string_at(dst), w, h)) or self.ok)
+
 
 KEY_PLAY, KEY_FWD_BTN, KEY_BACK_BTN = O['KEY_PLAY'], O['KEY_FWD_BTN'], O['KEY_BACK_BTN']
 NEXT, PLAYPAUSE, PREV, PAUSE, PLAYCD, PAUSECD = 163, 164, 165, 119, 200, 201  # headset_command's codes
@@ -33,8 +100,8 @@ class Src(C.Structure):
 
 class Ui(C.Structure):
     _fields_ = [*((n, C.c_void_p) for n in 'page info msg art bar glyph title artist album elapsed remain note top detail heart'.split()),
-                *((n, C.c_uint) for n in 'timer leave shown length bar_drawn playing art_key art_left faved'.split()),
-                ('slot', C.c_int), ('ipod', C.c_int), ('name', C.c_char * 32), ('station', C.c_void_p)]
+                *((n, C.c_uint) for n in 'timer leave shown length bar_drawn playing art_key art_left faved press press_at scrub_at'.split()),
+                *((n, C.c_int) for n in ('slot', 'ipod', 'seek', 'scrub', 'scrub_ms')), ('name', C.c_char * 32), ('station', C.c_void_p)]
 
 
 class Source:
@@ -42,10 +109,10 @@ class Source:
     there) and any further apps on the card; the local player's status, the output's way, every datagram sent, which
     apps' sockets take a connection, and addon_poll as the UI loop runs it. An app told s pauses pause_after ms later
     (None: it never does)."""
-    def __init__(self, fw, status=STOPPED, way=0, other=b'name=Other\n', pause_after=0, **more):
+    def __init__(self, fw, status=STOPPED, way=0, other=b'name=Other\n', pause_after=0, fm=b'name=FM Box\nsource=1\n', **more):
         self.fw, self.status, self.way, self.sent, self.pause_after = fw, status, way, [], pause_after
         self.alive, self.due = {}, {}
-        self.world = card(fw, fm=b'name=FM Box\nsource=1\n', other=other, **more)
+        self.world = card(fw, fm=fm, other=other, **more)
         scan(fw)
         self.slot = {a.id: i for i, a in enumerate(ap(fw).a[:ap(fw).n])}
         for app in (b'fm', b'other'):
@@ -199,21 +266,6 @@ def test_nobody_reading_the_socket_blocks_nothing(fw):
     before = src.world.ms
     fw.fn('ringnav_start_player', C.c_int)()
     assert src.to(b'fm') == [b'n', b's'] and {f for _, _, f in src.sent} == {0x40} and src.world.ms - before <= 1520
-
-
-def test_the_source_and_spotify_take_the_output_from_each_other(fw):
-    src = Source(fw)
-    sp = fw.var('spotify__sp', Sp)
-    sp.launched, sp.playing = 1, 1
-    src.heard(b'fm', TRACK)
-    assert (b'/tmp/q2-librespot.sock', b's') in [s[:2] for s in src.sent] and owner(fw) == 4
-    fw.mock('fw_access', lambda *_: 0)
-    sp.playing = sp.launched = 0
-    fw.fn('spotify__spot_launch', None)()
-    src.world.files[b'/tmp/q2-librespot.state'] = b'state=playing\ntrack=1\n'
-    src.world.ms += 500
-    fw.fn('spot_poll', None)()
-    assert src.to(b'fm') == [b's'] and owner(fw) == 2
 
 
 def test_the_source_and_a_station_take_the_output_from_each_other(fw):
@@ -605,6 +657,51 @@ def test_return_leaves_the_page_and_closing_it_forgets_it(fw):
     assert fw.fn('source__keyup', C.c_int, C.c_void_p, C.c_void_p)(None, C.addressof(event)) == 11
     fw.fn('source__closed', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     assert (np.ui.page, np.ui.slot) == (None, 0)
+
+
+# Scrub (q2app seek=1, docs/librespot.md): Centre twice starts it, the wheel moves it 5 s a tick, and a press, Return
+# or SCRUB_MS without a tick sends S and the ms to the app; a single press is stock's, the screen off.
+
+def scrubbing(fw, manifest=b'name=FM Box\nsource=1\nseek=1\n'):
+    src = Source(fw, fm=manifest)
+    src.heard(b'fm', TRACK)
+    np = Np(fw, src)
+    fw.mock('timer_add', lambda *_: 1)
+    press = fw.fn('source_key', C.c_int, C.c_void_p, C.c_uint)
+    return src, np, lambda k: press(np.ui.page, k)
+
+
+def test_a_seek_app_s_page_scrubs_and_sends_s_and_the_ms(fw):
+    src, np, press = scrubbing(fw)
+    assert np.ui.seek == 1 and press(O['KEY_CENTER']) == 1 and not np.ui.scrub  # a first press waits for a second
+    assert press(O['KEY_CENTER']) == 1 and np.ui.scrub
+    start = np.ui.scrub_ms
+    assert press(O['KEY_NEXT']) == press(O['KEY_NEXT']) == press(O['KEY_PREV']) == 1 and np.ui.scrub_ms == start + 5000
+    assert press(O['KEY_CENTER']) == 1 and not np.ui.scrub and src.to(b'fm') == [b'S%d' % (start + 5000)]
+    press(O['KEY_CENTER']), press(O['KEY_CENTER'])  # again, then left alone
+    src.world.ms += O['SCRUB_MS']
+    np.tick()
+    assert not np.ui.scrub and src.to(b'fm')[-1] == b'S%d' % np.ui.scrub_ms
+
+
+def test_without_seek_1_the_page_s_keys_stay_stock_s(fw):
+    src, np, press = scrubbing(fw, b'name=FM Box\nsource=1\n')
+    assert np.ui.seek == 0 and press(O['KEY_CENTER']) == press(O['KEY_CENTER']) == press(O['KEY_NEXT']) == 0
+    assert not np.ui.scrub and src.to(b'fm') == []
+
+
+# An action's ok reply "nowplaying" (caps word nowplaying) opens a source app's Now Playing over its list, no toast.
+
+@pytest.mark.parametrize('manifest, opens', [(b'name=Foo\nsource=1\n', 1), (b'name=Foo\n', 0)])
+def test_a_nowplaying_reply_opens_a_source_s_page_over_its_list(fw, manifest, opens):
+    p = Page(fw, manifest)
+    Widgets(fw)
+    p.answer(rows=[(b'action', b'play', b'Song', b'', b'ctx', b'')])
+    p.click(0)
+    p.answer(msg=b'nowplaying')
+    ui = fw.var('source__ui', Ui)
+    assert (ui.slot, ui.name) == ((1, b'Foo') if opens else (0, b''))
+    assert p.toasts == ([] if opens else [b'nowplaying']) and p.pg.depth == 1
 
 
 def test_the_status_bar_and_the_player_file_follow_the_source(fw, mcl):

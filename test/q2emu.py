@@ -206,7 +206,7 @@ class Machine:
         self.sized={}  # a block's size, for realloc to spoil only that
         self.scope_tree={}; self.scope_markers=set(); self.scope_handles={}
         self.scope_files={}; self.scope_open={}  # SCOPE_RULES (and its .tmp): path -> bytes; handle -> [path, writing, bytes]
-        self.present=set()  # paths access finds (the UI loop's Spotify poll asks for its login)
+        self.present=set()  # paths access finds
         self.stats={}  # paths stat finds, with their mtime (songs on the card: a card app's)
         self.image_size=(50,50)  # what widget_load_image decodes
         self.image_draws=[]; self.image_loads=[]
@@ -4144,18 +4144,15 @@ class CardMachine(DepthMachine):
 
 CHAR_PITCH=9
 
-# Spotify (patch/spotify.c, docs/internals.md#spotify): librespot from the card's .spotify folder, its
-# state from the q2-librespot fork's --status-file, its commands to --control-socket.
-STATE,SOCK='/tmp/q2-librespot.state','/tmp/q2-librespot.sock'
 class SpotMachine(CardMachine):
-    """CardMachine's card and files, plus librespot's side: system() starts, the monotonic clock is
-    self.now, the player's status, and the thumbnailer (a .jpg it makes is a file)."""
+    """CardMachine's card and files, plus what a streaming app needs: system() starts, the monotonic clock is
+    self.now, the player's status, the thumbnailer (a .jpg it makes is a file) and connect."""
     def __init__(self,files):
         super().__init__({},files)
         for n in ('system@GLIBC_2.0','clock_gettime@GLIBC_2.2','toolsThumbSpecCover','pthread_mutex_lock@GLIBC_2.0',
                   'pthread_mutex_unlock@GLIBC_2.0','sleep_ms','mclGetPlayStatus','connect@GLIBC_2.0'):
             self.handlers[syms[n]]='s:'+n
-        self.alive=True  # librespot's control socket takes a connection (spot_alive)
+        self.alive=True  # an app's datagram socket takes a connection
         for x in ('stream','start_player'):
             tramp=int(manifest['patch_symbols'][f'stock_{x}_trampoline'],16)
             self.handlers[tramp]='stock_'+x; self.u.hook_add(UC_HOOK_CODE,self.hook,begin=tramp,end=tramp)
@@ -4176,12 +4173,9 @@ class SpotMachine(CardMachine):
             self.now+=a
             if self.on_sleep: self.on_sleep()
         elif name=='mclGetPlayStatus': ret=self.play
-        elif name=='connect': assert self.text(b+2)==SOCK; ret=0 if self.alive else -1
+        elif name=='connect': ret=0 if self.alive else -1
         self.calls.append((name,a,b,c))
         self.returns(ret,clobber=True)
-    def state(self,state,position=0,at=None,cover=0,track='t1',title='Song',artist='A, B',album='LP',duration=200000):
-        self.files[STATE]=bytearray((f'state={state}\ntrack={track}\ntitle={title}\nartist={artist}\nalbum={album}\n'
-            f'duration={duration}\nposition={position}\nat={self.now if at is None else at}\ncover={cover}\n').encode())
     def poll(self,ms=500):  # the page in use: input each pass, so no screen-on idle pass moves the clock
         self.now+=ms; self.call(address=HOOKS['window_manager_dispatch_input_event'][0],args=(self.wm,self.event,0,0),gap=0)
         self.calls=[]; self.sent=[]
@@ -4221,33 +4215,22 @@ def stream_rows(m):
         b=m.nodes[r]['children'][0]; rows[m.nodes[m.nodes[b]['children'][1]]['text']]=b
     return rows
 def stream_page(m):
-    """Stock Streaming's one Tidal row, then the hook's Spotify, Tidal Downloads and AirPlay rows; returns
-    Spotify's button."""
+    """Stock Streaming's one Tidal row, then the hook's Tidal Downloads and AirPlay rows, each pressed."""
     view=m.node('scroll_view','scroll_view_streamsset',[m.node('list_item')]); m.top=m.node('window','stream_page',[view])
     assert m.call(address=HOOKS['stream_page_init'][0],args=(m.top,5,0,0),gap=0,count=5_000_000)==0 and m.calls[0][0]=='stock_stream'
-    assert len(m.nodes[view]['children'])==5
-    # Tidal Downloads, after Spotify: the card's cached Tidal tracks, here none.
-    tidal=m.nodes[m.nodes[view]['children'][2]]['children'][0]; icon,label=m.nodes[tidal]['children'][:2]
+    assert len(m.nodes[view]['children'])==4
+    # Tidal Downloads, after the card apps (none here): the card's cached Tidal tracks, here none.
+    tidal=m.nodes[m.nodes[view]['children'][1]]['children'][0]; icon,label=m.nodes[tidal]['children'][:2]
     assert m.nodes[icon]['image']=='list_tidal' and m.nodes[label]['text']=='Tidal Downloads'
     top=m.top; f,ctx=m.handler(tidal,O['EVT_CLICK']); m.calls=[]; assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0
     assert [m.text(c[1]) for c in m.calls if c[0]=='toolsLoadDirectory']==['/mnt/mmc/.tidal']
     assert m.nodes[m.top]['name']=='tidal_downloads' and 'Download Playing Songs' in [n.get('text') for n in m.nodes.values()]  # its first row, Download All's
     f,ctx=m.handler(m.top,O['EVT_DESTROY']); m.call(address=f,args=(ctx,m.event,0,0),gap=0); m.top=top
     # AirPlay, last: stock's own receiver, its switch on System settings' Network service page, one press away.
-    airplay=m.nodes[m.nodes[view]['children'][3]]['children'][0]; icon,label=m.nodes[airplay]['children'][:2]
+    airplay=m.nodes[m.nodes[view]['children'][2]]['children'][0]; icon,label=m.nodes[airplay]['children'][:2]
     assert m.nodes[icon]['image']=='stream_airplay' and m.nodes[label]['text']=='AirPlay'
     top=m.top; f,ctx=m.handler(airplay,O['EVT_CLICK']); m.calls=[]; assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
     assert [m.text(c[1]) for c in m.calls if c[0]=='navigator_to']==['systemset/netservice_page']; m.top=top
-    return m.nodes[m.nodes[view]['children'][1]]['children'][0]
-def spot_open(m,button):
-    """The row, then (librespot on the card: the browser) its Now Playing page."""
-    f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0
-    if BIN in m.files:
-        if m.nodes[m.top]['name']=='spotbrowse_page': m.browser=m.top  # once: the row brings it back
-        assert m.call(address=payload_syms['spot_np'],args=(0,0,0,0),gap=0,count=5_000_000)==0
-    m.page=m.top; assert m.nodes[m.page]['name']=='spotify_page'; return m.page
-
-BIN='/mnt/mmc/.spotify/librespot'
 
 class NetMachine(SpotMachine):
     """SpotMachine's side, plus Wi-Fi and demo's libcurl: perform hands reply to the write callback."""
@@ -4392,12 +4375,10 @@ def cover_copy(m,src):
     cmd=m.alloc(0x600); m.call(address=payload_syms['ringnav_cover_copy'],args=(cmd,0x600,0x786954,m.string(src)),stack=(m.string('/tmp/externpic.jpg'),),gap=0)
     return m.text(cmd)
 
-BROWSE='/tmp/q2-librespot.browse.sock'
 class BrowseMachine(NetMachine):
-    """NetMachine's helpers, librespot on the card and a fake backend on its browse socket: serve(op,
+    """NetMachine's helpers, an app on the card and a fake backend on its browse socket: serve(op,
     args) answers (status, message, cursor, rows), or raw bytes; no serve, no socket. A subclass names
-    another app: its socket, its Streaming row and the page it opens."""
-    browse,bin,page_name=BROWSE,BIN,'spotbrowse_page'
+    the app: its socket, its Streaming row and the page it opens."""
     def __init__(self,files=None):
         super().__init__({self.bin:bytearray(),**(files or {})})
         for n in ('socket@GLIBC_2.0','connect@GLIBC_2.0','send@GLIBC_2.0','select@GLIBC_2.0','recv@GLIBC_2.0','fcntl@GLIBC_2.28'):
@@ -4413,7 +4394,7 @@ class BrowseMachine(NetMachine):
         if name=='socket':
             assert a==1 and b in (1,2); ret=9 if b==2 else 7
             if b==2: self.out=b''; self.pending=b''
-        elif name=='connect' and a!=9: assert self.text(b+2)==SOCK; ret=0 if self.alive else -1  # spot_alive's
+        elif name=='connect' and a!=9: ret=0 if self.alive else -1  # a datagram socket's
         elif name=='connect': assert self.text(b+2)==self.browse; ret=0 if self.serve else -1
         elif name=='fcntl': assert (a,b,c)==(9,4,0x80)  # nonblocking before connect
         elif name=='send':
@@ -4435,22 +4416,12 @@ class BrowseMachine(NetMachine):
         elif name=='recv': chunk=self.pending[:min(c,1000)]; self.pending=self.pending[len(chunk):]; u.mem_write(b,chunk); ret=len(chunk)
         self.calls.append((name,a,b,c))
         self.returns(ret,clobber=True)
-    def add_on_row(self):
-        """Its Streaming row: Spotify's."""
-        return stream_rows(self)['Spotify']
     def open(self):
         if not getattr(self,'button',0): self.button=self.add_on_row()
         self.click(self.button); self.page=self.top; assert self.nodes[self.page]['name']==self.page_name
-    def asked(self):
-        """The request the worker is about to send (spotify.c's wk: buf at 32, len at 28), split."""
-        wk=payload_syms['wk']; head,line,_=bytes(self.u.mem_read(self.get(wk+32),self.get(wk+28))).decode().split('\n')
-        assert head=='Q2SPOT/1'; return tuple(line.split('\t')[1:])
     def answer(self,*reply):
         """The request in flight answered with reply, and the page's tick."""
         self.serve=(lambda op,args: reply[0]) if len(reply)==1 else (lambda op,args: reply); self.worker()
-        if self.page_name == 'spotbrowse_page' and self.get(payload_syms['wk']+32) and self.asked() == ('caps',):
-            self.serve=lambda op,args: ('ok','','',[('op',name,'','','','') for name in getattr(self,'caps',('download','downloadstatus','downloaded','playdownload'))])
-            self.worker()
     def pick(self,i):
         self.nodes[self.find('scroll_view')]['_ringnav_index']=i; self.row(i)
 OK=('ok','','')
@@ -4459,12 +4430,9 @@ def chevron(m,i):
     *labels,last=m.nodes[m.rows()[i]]['children']
     return m.nodes[last].get('image')=='list_into' and all(m.get(l+O['W_X'])+m.get(l+O['W_W'])<=316 for l in labels)
 def switch(m,i): return m.nodes[m.nodes[m.rows()[i]]['children'][-1]].get('image')
-ME=OK+([('account','spotify:user:alice','Alice','Premium','','')],)
-
-MENU=['Spotify','Liked Songs','Playlists','Albums','Artists','Search','Account','Downloaded Tracks','Downloads']
 
 # Card apps (patch/addon.c): programs on the card Q2 Pod knows only by their folder, .<id> holding its
-# manifest q2app, its launcher run and its binary q2-<id>; Streaming lists them after Spotify, by name,
+# manifest q2app, its launcher run and its binary q2-<id>; Streaming lists them after stock's rows, by name,
 # and a row's page is the app's list over Q2SPOT/1 on its own socket, each row's kind saying what a
 # press does.
 def card_app(m,app,manifest):
@@ -4472,7 +4440,7 @@ def card_app(m,app,manifest):
     m.tree.setdefault('/mnt/mmc',[]).append(('.'+app,4))
     m.files[f'/mnt/mmc/.{app}/q2app']=bytearray(manifest.encode()); m.files[f'/mnt/mmc/.{app}/q2-{app}']=bytearray()
 class AppMachine(BrowseMachine):
-    """BrowseMachine with a card app in Spotify's place: on the card, its socket, its row, its page."""
+    """BrowseMachine with a card app: on the card, its socket, its row, its page."""
     app,manifest,page_name='soulseek','name=Soulseek\nsearch=Search Soulseek\nqr=0\n','addon_page'
     def __init__(self,files=None):
         self.bin,self.browse=f'/mnt/mmc/.{self.app}/q2-{self.app}',f'/tmp/q2-{self.app}.browse.sock'
@@ -4659,7 +4627,6 @@ def apps_open(m):
     m.advance(0,clear=False); m.page=m.top; assert m.nodes[m.page]['name']=='apps_page'
 def shelf_job(m,ms=500):
     worker,arg=m.threads[-1]; assert m.call(address=worker,args=(arg,0,0,0),gap=0,count=50_000_000)==0; m.advance(ms,clear=False)
-KILL='killall -9 librespot aplay'
 
 RECORD='/mnt/data/q2-state'  # system.c state_poll's record, written on the first pass and on a change
 RECORD_FD=77  # PowerMachine's fileno for it, so its fsync is told apart
@@ -5240,7 +5207,6 @@ class SmartShelf(SmartMixin,ShelfMachine): pass
 
 class SmartAlbumLyrics(SmartMixin,AlbumLyricsMachine): pass
 
-class SmartBrowse(SmartMixin,BrowseMachine): pass
 
 LOGO_SRC,LOGO_DST,LOGO_ROT='/mnt/mmc/Q2Pod/boot/boot-logo.jpg','/mnt/data/boot-logo.jpg','/tmp/boot-logo.jpg'
 
@@ -5333,8 +5299,8 @@ class HeadsetMachine(Machine):
     def __init__(self,owner=1):
         super().__init__(); self.owner=owner; self.playing=True; self.session=42; self.actions=[]; self.saved=0
         self.handlers[syms['mclGetSavePlayStatus']]='hs:saved'
-        for name in ('spot_status','station_status','spot_session','station_session',
-                     'spot_set_playing','station_set_playing','spot_media','station_media'):
+        for name in ('source_status','station_status','source_session','station_session',
+                     'source_set_playing','station_set_playing','source_media','station_media'):
             self.handlers[payload_syms[name]]='hs:'+name
         self.handlers[syms['mclGetPlayStatus']]='hs:local_status'
         self.handlers[syms['player_play_pause']]='hs:local_toggle'
@@ -5344,7 +5310,7 @@ class HeadsetMachine(Machine):
         name=self.handlers.get(address,'')
         if not name.startswith('hs:'): return super().hook(u,address,size,unused)
         name=name[3:]; a=u.reg_read(REGS[0]); ret=0
-        owner=3 if name.startswith('station') else 2 if name.startswith('spot') else 1
+        owner=3 if name.startswith('station') else 4 if name.startswith('source') else 1
         if name=='saved': ret=self.saved
         elif name.endswith('_status'): ret=(2 if self.playing else 3) if self.owner==owner else 0
         elif name.endswith('_session'): ret=self.session
@@ -5364,7 +5330,7 @@ def ready_gain(m,ready,volume):
 
 def conf_open(m):
     m.top=m.node('window','home_page'); m.stream(); view=m.nodes[m.top]['children'][0]
-    m.click(m.nodes[m.nodes[view]['children'][4]]['children'][0]); m.page=m.top
+    m.click(m.nodes[m.nodes[view]['children'][3]]['children'][0]); m.page=m.top
 
 GATE=syms['check_forbid_play_no_headset']
 def hp_on(m,**state):

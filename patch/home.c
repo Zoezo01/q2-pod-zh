@@ -209,10 +209,10 @@ static void svc_row(widget_t *row, int i, char *hide) {
 }
 
 /* stream_page_init: stock's rows but Baidu Netdisk (a Chinese cloud drive, signed in to from
- * Baidu's app: its row, the one with list_baidu's icon, removed), then Spotify (spotify.c), which
- * opens its browser, the card apps on the card (addon.c: Deezer, Soulseek, File Browser… as the
- * App Store or the user put them there), Tidal Downloads, AirPlay and Configuration. Their buttons
- * have no name, so stock's row click never sees them. Smart Wi-Fi's radio comes back first. */
+ * Baidu's app: its row, the one with list_baidu's icon, removed), then the card apps on the card
+ * (addon.c: Deezer, Soulseek, File Browser… as the App Store or the user put them there), Tidal
+ * Downloads, AirPlay and Configuration. Their buttons have no name, so stock's row click never sees
+ * them. Smart Wi-Fi's radio comes back first. */
 int ringnav_stream(widget_t *win, void *ctx) {
     smart_wake();
     int result = stock_stream_trampoline(win, ctx);
@@ -228,7 +228,6 @@ int ringnav_stream(widget_t *win, void *ctx) {
         for (unsigned c = 0, stock = widget_count_children(view); c < stock; ++c)
             if (shows_image(widget_get_child(view, c), "list_tidal"))
                 svc_row(widget_get_child(view, c), 0, hide);
-        svc_row(library_row(view, "stream_spotify", spot_open, 0, "Spotify", 1), i++, hide);
         for (int k = 0; k < st.svc_n; ++k)
             svc_row(library_row(view, addon_icon(k), addon_open, (void *)(long)addon_slot(k),
                                 addon_name(k), 1),

@@ -3,7 +3,7 @@ from q2emu import *
 
 # Ears are counted: the report's primary/secondary slots swap. One worn AirPod out pauses and back
 # (now the other slot) resumes; a swap alone does nothing; a manual command still cancels resume.
-for owner in (1,2):
+for owner in (1,4):
     m=HeadsetMachine(owner); m.ears(1); m.ears(2); assert m.playing and not m.actions
     m.ears(0); assert not m.playing and m.actions==[(owner,'pause')]
     m.ears(2); assert m.playing and m.actions[-1]==(owner,'play')
@@ -29,59 +29,33 @@ print('M4B recognition/resume and headset routing, ear masks, manual cancellatio
 def endpoint(m,name,value=0):
     return m.call(address=payload_syms[name],args=(value,0,0,0),gap=0,clear=False)
 
-m=SpotMachine({BIN:bytearray()}); spot_open(m,stream_page(m)); m.state('playing'); m.poll()
-for playing,command in ((0,'s'),(1,'P')):
-    m.sent=[]; endpoint(m,'spot_set_playing',playing); endpoint(m,'spot_set_playing',playing)
-    assert [x[1] for x in m.sent]==[command] and endpoint(m,'spot_status')==(2 if playing else 3)
-ready_gain(m,1,32); m.now+=500; m.sent=[]; endpoint(m,'spot_poll'); assert m.sent[-1][1]=='v'+chr(100)
-ready_gain(m,1,0); m.now+=500; endpoint(m,'spot_poll'); assert m.sent[-1][1]=='v\0'
-ready_gain(m,0,32); m.now+=500; endpoint(m,'spot_poll'); assert m.sent[-1][1]=='v'+chr(32)
-passed()
-# Streaming's Configuration (docs/internals.md#streaming-configuration), after AirPlay: Tidal's and
-# Spotify's cache caps cycle 512 MB to 8 GB from 2 GB, kept in their folders' .cache-size in
-# librespot's form, which tidal.c's trim and the Spotify launcher read. Stop Streaming Services ends
-# librespot and its loop and a stock stream, and the keys are local music's again.
-TCAP,SCAP='/mnt/mmc/.tidal/.cache-size','/mnt/mmc/.spotify/.cache-size'
-m=NetMachine({BIN:bytearray()}); spot_open(m,stream_page(m)); m.state('paused'); m.poll()
-m.top=m.node('window','home_page'); m.stream(); view=m.nodes[m.top]['children'][0]
-conf=m.nodes[m.nodes[view]['children'][4]]['children'][0]; icon,label=m.nodes[conf]['children'][:2]
+# Streaming's Configuration (docs/internals.md#streaming-configuration), after AirPlay: Tidal's cache cap
+# cycles 512 MB to 8 GB from 2 GB, kept in its folder's .cache-size, which tidal.c's trim reads. Stop Streaming
+# Services ends a stock stream, and the keys are local music's again.
+TCAP='/mnt/mmc/.tidal/.cache-size'
+m=NetMachine(); m.top=m.node('window','home_page'); m.stream(); view=m.nodes[m.top]['children'][0]
+conf=m.nodes[m.nodes[view]['children'][3]]['children'][0]; icon,label=m.nodes[conf]['children'][:2]
 assert m.nodes[icon]['image']=='stream_config' and m.nodes[label]['text']=='Configuration'
 m.click(conf); m.page=m.top; assert m.nodes[m.page]['name']=='streamconf_page'
-assert m.labels()==['Configuration','Tidal Cache: 2 GB','Spotify Cache: 2 GB','Erase Spotify Data','Stop Streaming Services','TIDAL','Spotify','Tidal Downloads','AirPlay']
-m.row(0); assert m.files[TCAP]==b'4096M' and m.labels()[1]=='Tidal Cache: 4 GB' and endpoint(m,'stream_cache',0)==3
+assert m.labels()==['Configuration','Tidal Cache: 2 GB','Stop Streaming Services','TIDAL','Tidal Downloads','AirPlay']
+m.row(0); assert m.files[TCAP]==b'4096M' and m.labels()[1]=='Tidal Cache: 4 GB' and endpoint(m,'stream_cache')==3
 m.row(0); m.row(0); assert m.files[TCAP]==b'512M' and m.labels()[1]=='Tidal Cache: 512 MB'
-m.row(1); assert m.files[SCAP]==b'4096M' and m.labels()[2]=='Spotify Cache: 4 GB' and endpoint(m,'stream_cache',1)==3
-m.files[SCAP]=bytearray(b'9G'); assert endpoint(m,'stream_cache',1)==2  # not a choice: 2 GB
+m.files[TCAP]=bytearray(b'9G'); assert endpoint(m,'stream_cache')==2  # not a choice: 2 GB
 m.word(O['MCL_TYPE'],5); m.play=2
-m.row(3); m.top=m.node('window','home_page')
-assert 'killall -9 librespot aplay' in m.systems[-1] and 'player_stop' in [c[0] for c in m.calls]
+m.row(1); m.top=m.node('window','home_page')
+assert 'player_stop' in [c[0] for c in m.calls]
 assert [m.text(c[2]+8) for c in m.calls if c[0]=='navigator_to_with_context']==['Streaming stopped']
-assert endpoint(m,'spot_status')==0 and m.key(O['KEY_PLAY'])!=11; m.close(); passed()
-# Erase Spotify Data, under Spotify Cache, as the App Store's Remove: a first press asks for a second;
-# another row's press, or leaving the page, drops it. The second erases Spotify's login and cache (and
-# .cache-size, so Spotify Cache reads 2 GB again) on the App Store's thread, Spotify stopped first.
-
-m=ShelfMachine({SCAP:bytearray(b'4096M')}); conf_open(m)
-assert m.labels()[2:5]==['Spotify Cache: 4 GB','Erase Spotify Data','Stop Streaming Services']
-m.row(2); assert m.labels()[3]=='Press again to erase login and cache' and not m.threads
-m.row(0); assert m.labels()[3]=='Erase Spotify Data'  # another row's press drops it
-m.row(2); m.destroy(m.page); conf_open(m); assert m.labels()[3]=='Erase Spotify Data'  # so does leaving
-m.row(2); m.row(2); assert m.labels()[3]=='Erasing…' and len(m.threads)==1 and KILL in m.systems[-1]
-m.row(2); m.row(2); assert m.toasts[-1][3]=='Wait for the one in progress' and len(m.threads)==1
-worker,arg=m.threads[-1]; assert m.call(address=worker,args=(arg,0,0,0),gap=0,count=50_000_000)==0
-assert 'rm -rf /mnt/mmc/.spotify/cache /mnt/mmc/.spotify/.cache-size /mnt/mmc/.spotify/spot.log /mnt/mmc/.spotify/aplay.log /mnt/mmc/.spotify/load.log' in m.systems; del m.files[SCAP]; m.advance(500,clear=False)
-assert m.toasts[-1][3]=="Spotify's login and cache erased" and KILL in m.systems[-1]
-assert m.labels()[2:4]==['Spotify Cache: 2 GB','Erase Spotify Data']; passed()
+assert m.key(O['KEY_PLAY'])!=11; m.close(); passed()
 # The wheel drives only allowlisted windows (patch/contexts.inc), so every runtime list page needs an
 # entry; the streaming Now Playing pages, a card app's QR code page and Credits (no list) handle their own keys.
 pages=set(re.findall(r'(?:page_open\(|stream_page\(&[\w.]+, )"(\w+)"',''.join(p.read_text() for p in (ROOT/'patch').glob('*.c'))))
-assert pages-set(re.findall(r'"(\w+)"',(ROOT/'patch/contexts.inc').read_text()))=={'spotify_page','sourcenp_page','qrcode_page','credits_page'}; passed()
+assert pages-set(re.findall(r'"(\w+)"',(ROOT/'patch/contexts.inc').read_text()))=={'sourcenp_page','qrcode_page','credits_page'}; passed()
 # Stock Tidal shares the native queue controls and session cancellation.
 m=HeadsetMachine(); m.word(O['MCL_TYPE'],2); m.ears(3); m.ears(1); assert not m.playing
 m.ears(3); assert m.playing; m.command(163); assert m.actions[-1]==(1,'local_next'); passed()
-# A focused streaming page owns the keys: Spotify's while it runs, else the owner's; Tidal's are local's.
-for owner,page,want in ((2,'spotbrowse_page',[(2,O['KEY_PLAY'])]),(1,'spotify_page',[(2,O['KEY_PLAY']),(1,'pause')]),
-                        (3,'sourcenp_page',[(3,O['KEY_PLAY'])]),(2,'tidal_downloads',[(1,'pause')]),(2,'home_page',[(2,O['KEY_PLAY'])])):
+# A focused streaming page owns the keys: a source's while it runs, else the owner's; Tidal's are local's.
+for owner,page,want in ((1,'sourcenp_page',[(4,O['KEY_PLAY']),(1,'pause')]),(3,'sourcenp_page',[(4,O['KEY_PLAY']),(3,O['KEY_PLAY'])]),
+                        (4,'tidal_downloads',[(1,'pause')]),(4,'home_page',[(4,O['KEY_PLAY'])])):
     m=HeadsetMachine(owner); m.top=m.node('window',page,[])
     m.fn('media_key',O['KEY_PLAY']); assert m.actions==want,(page,m.actions); passed()
 # Require Output (docs/internals.md): stock V1.39's switch lets nothing start with no output connected, and Q2 Pod's
@@ -115,9 +89,9 @@ assert hp_keys('KEY_PLAY',True)==([(1,'pause')],0) and hp_keys('KEY_FWD_BTN',Tru
 
 assert np_opens()==(11,['window_close'],False,1) and np_opens(0xff)==(0,[],True,0)
 assert np_opens(g_po_status=1)==np_opens(g_block_withoutphone_flag=0)==(0,['player_start'],True,0); passed()
-# Resume on connect (docs/internals.md#resume-on-connect), local music and Spotify. Off (default): a
+# Resume on connect (docs/internals.md#resume-on-connect), local music and a source app. Off (default): a
 # headset's PLAY within CONNECT_HOLD_MS (5 s) of the link starts nothing, a later one plays. On: it plays.
-for owner in (1,2):
+for owner in (1,4):
     for off in (0,1):
         m=HeadsetMachine(owner); m.playing=False
         if not off: m.config['RESUME']='1'
@@ -130,12 +104,12 @@ for owner in (1,2):
 # playing queue goes on, a paused one comes back paused, a stopped one or a stream's turn starts nothing.
 from build import BT_CONNECT_START
 assert struct.unpack_from('<I',demo,fileoff(demo,BT_CONNECT_START[0]))[0]==jal(payload_syms['ringnav_bt_connect_start'])
-for off,owner,saved,want in ((0,1,3,[0]),(0,2,0,[0]),(1,1,2,[0]),(1,1,3,[1]),(1,1,0,[]),(1,2,3,[])):
+for off,owner,saved,want in ((0,1,3,[0]),(0,4,0,[0]),(1,1,2,[0]),(1,1,3,[1]),(1,1,0,[]),(1,4,3,[])):
     m=HeadsetMachine(owner); m.saved=saved
     if not off: m.config['RESUME']='1'
     m.fn('ringnav_bt_connect_start')
     assert [c[1] for c in m.calls if c[0]=='player_save_start']==want; passed()
-print('Real Spotify play-state APIs, helper gain updates and stock Tidal routing passed.')
+print('Source and station key routing, Streaming\'s Configuration and stock Tidal routing passed.')
 
 # Now Playing's info page: its one fill (NP_INFO_CALL) goes through ringnav_np_info after stock's, which
 # writes "Label:value" and the bare folder: ": " after each label, units spaced, the folder labelled

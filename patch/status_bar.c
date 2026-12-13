@@ -34,10 +34,8 @@ static int pct_width(unsigned level) {
 }
 
 /* What the playing source reports: 2 playing, 3 paused. */
-int bar_status(void) {
-    return station_status() ?: spot_status() ?: source_status() ?: mclGetPlayStatus();
-}
-/* img_state follows whichever player plays, stock's, Spotify's, a station's or a source's, and
+int bar_status(void) { return station_status() ?: source_status() ?: mclGetPlayStatus(); }
+/* img_state follows whichever player plays, stock's, a station's or a source's, and
  * label_idle shows when neither it nor label_eq does. Returns whether a state image changed. */
 static int bar_state_sync(widget_t *bar) {
     int changed = 0;
@@ -220,7 +218,7 @@ void bar_sync(widget_t *bar) {
 }
 
 /* systembar_showface, each second: stock hides img_state whenever its own player is stopped, so
- * with Spotify or a station playing it went off here and back on at the next paint, two
+ * with a source or a station playing it went off here and back on at the next paint, two
  * relayouts a second and a frame with EQ drawn in the play icon's place. Correct it before paint,
  * dark or not, so a wake never shows stock's hidden icon; the badge waits for paint. Stock writes
  * the battery into label_battery and img_battery, which bar_sync hides, so their writes repaint
@@ -414,8 +412,7 @@ const char *bar_title_of(widget_t *win, widget_t **label) {
     if (!tk_strcmp(name, "coverflow_page")) return tr("Cover Flow");
     if (!tk_strcmp(name, "equalizer_page"))
         return tr("EQ"); /* its 48 px row is the tabs' own label */
-    if (!tk_strcmp(name, "spotify_page")) return "Spotify"; /* they hide their own name's label */
-    if (!tk_strcmp(name, "sourcenp_page")) return source_name();
+    if (!tk_strcmp(name, "sourcenp_page")) return source_name(); /* it hides its own name's label */
     /* no wordmark (bar_title: no clock); the lock screen's date has the bar */
     if (!tk_strcmp(name, "usbmode_page") || !tk_strcmp(name, "saverscreen_page")) return "";
     if (!tk_strcmp(name, "search_dialog")) return tr("Search"); /* stock's toolbar has no label */

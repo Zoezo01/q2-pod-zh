@@ -671,5 +671,5 @@ unsigned long long now_ms_on(int clock) { /* not now_ns() / 1e6: no __udivdi3 he
     clock_gettime(clock, (void *)&t);
     return (unsigned long long)(unsigned)t.s * 1000 + (unsigned)t.ns / 1000000;
 }
-/* CLOCK_MONOTONIC, librespot's at= clock and the press stamp's on both sides */
+/* CLOCK_MONOTONIC, a source's at= clock and the press stamp's on both sides */
 unsigned long long now_ms(void) { return now_ms_on(1); }

@@ -11,15 +11,12 @@ import ipod
 from conftest import O, Config, Game, heap
 from test_addon import S_DONE, S_WAIT, World, ap, execl, sm
 from test_headset import Hs
-from test_source import TRACK, Source, Ui, owner
-from test_spotify import minutes
-from test_streaming import Sp
+from test_source import TRACK, Source, Ui, minutes, owner
 
 STATIONS = [('Alpha', 'http://a.example/live'), ('Beta', 'https://b.example/128.mp3'), ('Gamma', 'http://c.example/')]
 LIST, PLAY, STATE = b'/tmp/q2-a.stations', b'/tmp/q2-a.play', b'/tmp/q2station.state'
 FAVLOG = b'/mnt/mmc/.a/fav.log'
 Q2VIDEO = b'/usr/bin/q2video'
-SPOT_SOCK = b'/tmp/q2-librespot.sock'
 KEY_PLAY, KEY_BACK_BTN, KEY_FWD_BTN, KEY_RETURN = O['KEY_PLAY'], O['KEY_BACK_BTN'], O['KEY_FWD_BTN'], O['KEY_RETURN']
 EVT_DESTROY, EVT_CLICK, EVT_KEY_UP, EVENT_KEY, W_PARENT = (O[k] for k in ('EVT_DESTROY', 'EVT_CLICK', 'EVT_KEY_UP',
                                                                           'EVENT_KEY', 'W_PARENT'))
@@ -355,13 +352,6 @@ def test_q2video_has_until_1_5_s_after_the_q(fw, stall, killed):
     fw.mock('sleep_ms', sleep)
     media(fw, KEY_PLAY)
     assert bool(u.player.killed) == killed and stn(fw).pid == 0
-
-
-def test_a_station_pauses_spotify_first(fw):
-    """media_yield: a playing librespot is told to pause before q2video takes the output."""
-    fw.var('spotify__sp', Sp).playing = 1
-    u = url(fw)
-    assert u.player.events[:2] == [(SPOT_SOCK, b's'), 'fork'] and fw.var('spotify__sp', Sp).playing == 0
 
 
 def test_a_station_started_or_stopped_by_hand_is_the_user_s_choice(fw):
@@ -1034,9 +1024,9 @@ def test_on_the_page_the_keys_are_the_station_s_not_the_app_s_whose_page_it_is(f
     assert src.to(b'fm') == [b's'] and stn(fw).at == 1 and len(player.started) == 3
 
 
-def test_one_owner_at_a_time_across_url_mode_an_apps_sound_spotify_and_local_music(fw):
-    """Each start stops the one before: an app's stations (tuner), another app's own sound (fm), Spotify and a local
-    track, round and back."""
+def test_one_owner_at_a_time_across_url_mode_an_apps_sound_and_local_music(fw):
+    """Each start stops the one before: an app's stations (tuner), another app's own sound (fm) and a local track,
+    round and back."""
     src = Source(fw, tuner=b'name=Tuner\nsource=1\n')
     a = ap(fw).a[src.slot[b'tuner']]
     src.world.files[a.pid] = b'1'
@@ -1067,20 +1057,11 @@ def test_one_owner_at_a_time_across_url_mode_an_apps_sound_spotify_and_local_mus
     assert owner(fw) == 4 and not stn(fw).active and quits() == 1
     tune()
     assert src.to(b'fm') == [b's', b's']
-    sp = fw.var('spotify__sp', Sp)
-    fw.mock('fw_access', lambda *_: 0)
-    fw.fn('spotify__spot_launch', None)()
-    src.world.files[b'/tmp/q2-librespot.state'] = b'state=playing\ntrack=1\n'
-    src.world.ms += 500
-    fw.fn('spot_poll', None)()
-    assert owner(fw) == 2 and not stn(fw).active and quits() == 2
-    tune()
-    assert (b'/tmp/q2-librespot.sock', b's') in [s[:2] for s in src.sent] and sp.local
     stops = len(fw.calls('player_stop'))
     fw.fn('ringnav_start_player', C.c_int)()  # a local track
-    assert owner(fw) == 1 and not stn(fw).active and quits() == 3
+    assert owner(fw) == 1 and not stn(fw).active and quits() == 2
     tune()
-    assert len(fw.calls('player_stop')) > stops and len(player.started) == 4
+    assert len(fw.calls('player_stop')) > stops and len(player.started) == 3
 
 
 @pytest.mark.parametrize('after', [0, 1, 250, 499])

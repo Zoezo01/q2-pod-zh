@@ -284,5 +284,5 @@ void ringnav_hand_over(void) {
         (unsigned)btctl_transport_get_volume() <= 127)
         btctl_transport_set_volume(((g_maxvolume < 100 ? g_maxvolume : 100) * 127 + 50) / 100);
     ringnav_clean_end(); /* the watchdog would outlive demo's kill; nothing to report */
-    spot_kill("killall checkappprocess.sh; killall -9 hciplayer; ", "; sync; kill -9 $PPID");
+    system("killall checkappprocess.sh; killall -9 hciplayer; sync; kill -9 $PPID");
 }

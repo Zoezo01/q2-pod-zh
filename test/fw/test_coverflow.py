@@ -3102,7 +3102,7 @@ class Homes:
                 row = ui.make(view, 'view', 0, 60 * i, 375, 60)
                 b = ui.make(row, 'button', 10, 60 * i, 355, 60)
                 ui.make(b, 'hscroll_label', 80, 10, 200, 40)
-                ui[ui.make(b, 'image', 10, 10, 50, 50)].image = ('stream_spotify', 'file:///mnt/mmc/apps/x/icon.png')[i]
+                ui[ui.make(b, 'image', 10, 10, 50, 50)].image = ('stream_app', 'file:///mnt/mmc/apps/x/icon.png')[i]
         self.sets, self.lib, self.stream = self.lists['homeset'], self.lists['homelib'], self.lists['homestream']
         self.carousel = []
         if carousel:
@@ -3264,7 +3264,7 @@ def test_the_streaming_row_takes_home_s_row_height_and_decodes_the_build_s_icons
     for b in rows_of(ui, h.stream):
         assert ui.at(b) == (0, 0, SPLIT_W, 70)  # the main list's row height
         assert ui.at(ui.of('hscroll_label', b)[0])[1::2] == (0, 70)
-    assert loads == [(h.art, b'classic_light_stream_spotify')]  # a card app's own file waits for the pane
+    assert loads == [(h.art, b'classic_light_stream_app')]  # a card app's own file waits for the pane
     ui.click(h.rows['img_services'])
     assert stock_bg[1] == 1
 
@@ -3807,11 +3807,11 @@ def name_at(t):
 
 
 def test_a_built_in_service_s_pane_is_its_icon_and_name(fw):
-    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_spotify')
+    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_app')
     side = t['pane_svc_px']
-    b.images['classic_light_stream_spotify'] = (side, side, rgba(1, 1, lambda x, y: (0, 0, 0, 0)))  # the build's, made at it
+    b.images['classic_light_stream_app'] = (side, side, rgba(1, 1, lambda x, y: (0, 0, 0, 0)))  # the build's, made at it
     paint()
-    assert b.loads == ['classic_light_stream_spotify'] and not b.unloads  # the build's copy, at the pane's size
+    assert b.loads == ['classic_light_stream_app'] and not b.unloads  # the build's copy, at the pane's size
     assert [i[1:] for i in canvas.images] == [icon_at(t, side)] and not b.made  # drawn as it is: nothing scaled
     assert canvas.texts == [('Spotify', name_at(t), t['pane_count_px'])]
 
@@ -3891,7 +3891,7 @@ def test_a_service_icon_that_won_t_load_shows_the_card_apps_own(fw):
 
 
 def test_a_long_service_name_shrinks_to_three_quarters_then_loses_its_end(fw):
-    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_spotify', name='Spotify Connect Receiver')
+    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_app', name='Spotify Connect Receiver')
     paint()
     (text, box, px), = canvas.texts
     px0 = t['pane_count_px']
@@ -3901,7 +3901,7 @@ def test_a_long_service_name_shrinks_to_three_quarters_then_loses_its_end(fw):
 
 
 def test_no_service_row_or_name_draws_no_service(fw):
-    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_spotify', name='')
+    t, ui, home, b, canvas, paint = service_rig(fw, 'stream_app', name='')
     ui[home.row_label].text = None
     paint()
     assert not canvas.texts

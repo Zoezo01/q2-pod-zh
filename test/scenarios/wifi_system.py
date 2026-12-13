@@ -9,21 +9,6 @@ assert m.call(address=payload_syms['upload_scrobbles'],args=(0,0,0,0),gap=0)==0 
 m.advance(SW_CONNECT-500); assert m.toasts[-1][3]==SW_WAIT
 m.advance(500); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and not m.timers and not m.threads
 m.advance(SW_CONNECT); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and not m.timers; passed()
-# Spotify: Streaming's page wakes the radio; its row then waits for the link before starting librespot
-# (which never retries a Connect login or mDNS that failed) and opening the browser. A running
-# librespot keeps the radio on.
-
-m=SmartBrowse(); m.poll(1); m.poll(SW_IDLE); assert m.flag()==0
-button=m.add_on_row(); assert m.flag()==1  # stream_page_init woke it
-m.windows('stream_page'); m.click(button)
-assert m.toasts[-1][3]==SW_WAIT and not m.systems and m.top!=None and m.nodes[m.top]['name']!='spotbrowse_page'
-m.advance(500); assert not m.systems
-m.link=1; m.advance(500); assert m.systems==['/bin/sh /mnt/mmc/.spotify/run'] and m.nodes[m.top]['name']=='spotbrowse_page'
-m.link=0; m.windows('home_page'); m.poll(SW_IDLE); m.poll(SW_IDLE); assert not m.switch() and m.flag()==1; passed()
-# Without a link SMART_CONNECT_MS on, it starts anyway, as Spotify's row would.
-m=SmartBrowse(); m.poll(1); m.poll(SW_IDLE); button=m.add_on_row(); m.windows('stream_page'); m.click(button)
-m.advance(SW_CONNECT-500); assert not m.systems
-m.advance(500); assert m.systems==['/bin/sh /mnt/mmc/.spotify/run']; passed()
 # A source app's station started before the link waits for it too before q2video runs, the local track stopped at
 # the press.
 m=SmartRadio(); m.poll(1); m.poll(SW_IDLE); m.top=m.node('window','home_page'); m.forked=4343

@@ -1,11 +1,11 @@
-"""patch/video.c, q2video (docs/internals.md#q2video): a station's sound (-r, station.c) and Spotify's sink (-s), run
+"""patch/video.c, q2video (docs/internals.md#q2video): a station's sound (-r, station.c) and a source app's sink (-s), run
 whole as the program it is (video_host.py) on a Q2 made of its stubs (Q2 below).
 
 Each ffmpeg it starts runs video.c's own child's half up to its exec (video_host.py), so the command line and
 the descriptors it keeps across exec are the ones video.c gave it, and the stand-in ffmpeg answers from those
 alone: its report on its 2, and the sound on whatever it holds as the output's pipe:N. The sound thread is a model
 as the main loop sees it (au.played rising with the sound heard, au.done at the end); it runs for real on its own
-and as Spotify's sink. Expected values come from what video.c's comments and docs/internals.md say it does."""
+and as a source app's sink. Expected values come from what video.c's comments and docs/internals.md say it does."""
 import ctypes as C
 import json
 import os
@@ -317,7 +317,7 @@ class Q2:
         self.keys.sort(key=lambda k: k[0])
 
     def stdin(self, data=b'', piece=2048, sound=None, hook=None):
-        """librespot's sound on stdin, data in pieces then EOF (hook(i) before the i-th); sound: the model's plan."""
+        """A source app's sound on stdin, data in pieces then EOF (hook(i) before the i-th); sound: the model's plan."""
         pipe = Pipe()
         pipe.held = 0
         def pieces():
@@ -744,7 +744,7 @@ def radio(q2, device=JACK, *volume):
 
 
 def sink(q2, device=BT, volume='h50'):
-    """q2video -s DEVICE VOLUME, librespot's sink as spotify.c starts it."""
+    """q2video -s DEVICE VOLUME, a source app's sink."""
     return q2.run('-s', device, volume)
 
 
@@ -783,7 +783,7 @@ def test_alsa_s_lock_goes_and_demo_s_descriptors_close_before_anything_opens(q2)
     first = min(names.index(n) for n in ('fw_open', 'fw_socket', 'fw_pipe2', 'fw_snd_pcm_open'))
     assert names.index('fw_setenv') < first and q2.env == [('LIBASOUND_THREAD_SAFE', '0', 1)]
     closed = {i32(args[0]) for name, args in calls[:first] if name == 'fw_close'}
-    assert set(DEMO_FDS) <= closed and not closed & {0, 1, 2}  # demo's go; stdio stays, stdin being Spotify's sound
+    assert set(DEMO_FDS) <= closed and not closed & {0, 1, 2}  # demo's go; stdio stays, stdin being the source's sound
     assert names.index('fw_signal') < names.index('fw_fork') and q2.signals == [(SIGCHLD, 0)]  # SIG_DFL: waitpid sees ffmpeg
 
 
@@ -875,7 +875,7 @@ def test_the_pcm_is_s16_interleaved_stereo_at_the_sound_s_rate(q2, mode):
         sink(q2)
     (params,) = [e[2] for e in q2.pcm_log if e[0] == 'params']
     sound = [o for r in q2.runs for n, o in outputs(r.argv) if o.get('-f') == 's16le']
-    rate = int(sound[0]['-ar']) if mode != 'sink' else 44100  # ffmpeg's -ar, or librespot's 44.1 kHz
+    rate = int(sound[0]['-ar']) if mode != 'sink' else 44100  # ffmpeg's -ar, or the sink's 44.1 kHz
     assert params == (S16_LE, RW_INTERLEAVED, 2, rate, 1) and all(o['-ac'] == '2' for o in sound)
     assert q2.au.buffer == 9600  # the ring the writer floors its delay at
 
@@ -984,9 +984,9 @@ def test_a_pipe_already_on_ffmpeg_s_number_still_reaches_ffmpeg(q2):
     assert 'playing' in [s['state'] for s in q2.radio_states()]
 
 
-# Spotify's sink, its sound thread run whole
+# A source app's sink, its sound thread run whole
 @pytest.mark.parametrize('volume, gain', [('60', curve(60)), ('25', curve(25)), ('100', 65536), ('h60', 65536)])
-def test_spotify_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume, gain):
+def test_a_source_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume, gain):
     sound = pcm(4 * 1024 + 391)  # a short last block too
     q2.real_writer = True
     q2.stdin(sound.tobytes())
@@ -996,7 +996,7 @@ def test_spotify_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume,
 
 
 @pytest.mark.parametrize('mono, swap', [(1, 0), (0, 1), (1, 1)])
-def test_spotify_on_the_jack_follows_mono_audio_and_the_channel_swap(q2, mono, swap):
+def test_a_source_on_the_jack_follows_mono_audio_and_the_channel_swap(q2, mono, swap):
     sound = pcm(2048)
     q2.files[MONO], q2.files[SWAP] = struct.pack('<i', mono), struct.pack('<i', swap)
     q2.real_writer = True
@@ -1025,7 +1025,7 @@ def test_mono_audio_turned_off_applies_from_the_next_chunk(q2):
     assert q2.written[:cut] == mix(sound[:cut], 1, 0) and q2.written[cut:] == sound[cut:]
 
 
-def test_a_lost_device_ends_spotify_s_sink_without_a_drain(q2):
+def test_a_lost_device_ends_a_source_s_sink_without_a_drain(q2):
     q2.real_writer = True
     q2.stdin(pcm(4096).tobytes())
     q2.write_answers = [512, -ENODEV]
@@ -1035,8 +1035,8 @@ def test_a_lost_device_ends_spotify_s_sink_without_a_drain(q2):
     assert [e[2:] for e in q2.pcm_log if e[0] == 'recover'] == [(-ENODEV, 1)]
 
 
-@pytest.mark.parametrize('end', [None, 600])  # librespot's sound going on, or ending as the quit comes
-def test_a_quit_ends_spotify_s_sink_without_a_drain(q2, end):
+@pytest.mark.parametrize('end', [None, 600])  # the source's sound going on, or ending as the quit comes
+def test_a_quit_ends_a_source_s_sink_without_a_drain(q2, end):
     q2.stdin(sound=plan(q2.t0, end=end and q2.t0 + end))
     q2.press(b'v' + bytes([40]), 200)
     q2.press(b'q', 600)
@@ -1044,7 +1044,7 @@ def test_a_quit_ends_spotify_s_sink_without_a_drain(q2, end):
     assert q2.au.gain == curve(40) and 'drain' not in q2.events('drain') and SINK_SOCK not in q2.files
 
 
-def test_spotify_s_sink_without_a_device_exits_1(q2):
+def test_a_source_s_sink_without_a_device_exits_1(q2):
     q2.busy[BT] = 60000
     assert sink(q2, BT, '50') == 1 and not q2.threads and SINK_SOCK not in q2.files
 

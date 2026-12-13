@@ -185,7 +185,7 @@
 #define NP_IPOD_TIME_W 56
 #define NP_IPOD_TIME_GAP 8
 #define NP_SCRUB_MARK 8 /* the scrub's diamond: 17 rows, one in from the bar's top line, two from its foot */
-/* Classic's Spotify and sources' Now Playing take the local page's np_ipod places, in the
+/* Classic's sources' Now Playing take the local page's np_ipod places, in the
  * window (now_playing.c stream_ipod; tools/ipod.py playing_page checks them): the art NP_IPOD_ART
  * square at SPOT_ART_X, NP_IPOD_ART_Y, its box its reflection's room taller; the title's row at
  * NP_IPOD_TEXT_X, NP_IPOD_TEXT_Y, the artist's, album's and "3 of 12"'s 34, 62 and 90 under it; the
@@ -221,7 +221,7 @@ static inline int arc_out(int r, int y) {
     while ((s + 1) * (s + 1) <= v) ++s;
     return 16 * r - s;
 }
-#define PLACEHOLDER "default_album_flow" /* Cover Flow's and Spotify's missing art */
+#define PLACEHOLDER "default_album_flow" /* Cover Flow's and a source's missing art */
 #define VOL_POLL_MS 50 /* how often the volume indicator checks for a change */
 /* The volume panel off Now Playing (vol_paint): exactly over Quick Settings' brightness row
  * (tools/ipod.py checks it), its rounded corners clear of the 80px glass corners. */
@@ -358,7 +358,7 @@ static inline int arc_out(int r, int y) {
 #define HOME_SLIDE_MS 200 /* Cover Flow's and the carousel's wheel step */
 #define HOME_FAST_SLIDE_MS 120 /* ... and within HOME_FAST_WINDOW_MS of the last */
 #define NP_ARTIST_RGB 0xcccccc
-/* Now Playing's text (local, Spotify and sources'): the title over the artist and album, the album
+/* Now Playing's text (local and sources'): the title over the artist and album, the album
  * lighter than the other grey text so it reads at a glance. */
 #define NP_TITLE_PX 22
 #define NP_META_PX 18
@@ -391,7 +391,7 @@ static inline int arc_out(int r, int y) {
 #define LYRIC_LIT 0xffffff
 #define LYRIC_DIM 0x808080
 #define LYRIC_REST 0x5f5f5f
-/* Spotify's and sources' Now Playing layout (tools/ipod.py NP_*, which checks they match):
+/* Sources' Now Playing layout (tools/ipod.py NP_*, which checks they match):
  * the art and the text 16px from the sides, 12 apart, the bar and times clear of the glass's
  * corners. */
 #define SPOT_ART_X 16
@@ -514,7 +514,7 @@ static inline int arc_out(int r, int y) {
  * its own end) per lock wait: Now Playing holds g_playcover_mutex B, and album_art waits for it
  * holding parse_cover_mutex, so the UI thread's own parse_cover_mutex takes wait B; a Cover Flow
  * join is that wait and its album's B, 22 s; a playlist join that wait and the album's or 2x2's B,
- * plus publish's stock decode waiting B again, 33 s; Spotify's art B and UI_FF_WAIT_MS +
+ * plus publish's stock decode waiting B again, 33 s; a source's art B and UI_FF_WAIT_MS +
  * FF_GRACE_MS, 15 s, once a track. All under 45 s, so the workers check cancel between albums only.
  * ponytail: fixed guesses (the chapter read's 10 s, chapters.c), which a slow card's real decode
  * times would tune; two Now Playing requests within one wait (a track under 11 s) add B each. A
@@ -523,7 +523,7 @@ static inline int arc_out(int r, int y) {
  * Cover Flow open; telling a timeout from a kill in ff_reap and remembering it would lift that. */
 #define FF_WAIT_MS 10000
 #define FF_GRACE_MS 1000
-/* Spotify's cover (spotify.c), sized on the UI thread: a track's every try shares it. */
+/* A source's cover (source.c), sized on the UI thread: a track's every try shares it. */
 #define UI_FF_WAIT_MS 3000
 /* Standby limit (docs/internals.md#standby-limit): its three choices after Off, in hours of one
  * Standby, after which the Q2 powers off. */

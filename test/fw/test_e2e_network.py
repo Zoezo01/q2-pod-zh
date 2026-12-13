@@ -1,6 +1,6 @@
 """End to end: the online features as a user meets them, through their real entry points, with stock's
 network, card, thread and UI calls stubbed at their boundary (docs/internals.md: Network Update, Q2 Shelf,
-Card apps, Spotify, Tidal cache and track lists, the lyrics and cover match).
+Card apps, Tidal cache and track lists, the lyrics and cover match).
 
 One world stands in for the Q2 around the firmware: the card and /tmp as dicts (the card with its room),
 the shell for the commands the firmware runs (rm, busybox unzip, find, kill and the launchers), demo's
@@ -43,7 +43,7 @@ def s(p):
 class Clock:
     """time_now_ms and CLOCK_MONOTONIC, one clock in ms; the firmware's sleeps move it."""
     def __init__(self, w, ms=50_000_000):
-        self.ms, self.slept, self.hooks = ms, [], []  # hooks: what else moves with time (librespot)
+        self.ms, self.slept, self.hooks = ms, [], []  # hooks: what else moves with time
         def gettime(which, ts, *_):
             t = C.cast(ts, C.POINTER(C.c_long))  # struct { long s, ns; }
             t[0], t[1] = self.ms // 1000, self.ms % 1000 * 1000000
@@ -274,7 +274,7 @@ class Shell:
         w.mock('fw_system', self.system)
 
     def hook(self, pattern, fn):
-        """fn(match) runs what matches pattern, ahead of the hooks before it (librespot's run before any app's)."""
+        """fn(match) runs what matches pattern, ahead of the hooks before it."""
         self.hooks.insert(0, (re.compile(pattern), fn))
 
     def system(self, cmd, *_):
@@ -1389,252 +1389,6 @@ def test_a_card_app_reply_that_lands_before_pthread_create_returns_is_still_take
     page = w.ui.top()
     w.ui.run(3000)
     assert w.ui.rows(page) == [('Sync now', 'From your server'), ('Albums', '')]
-
-
-# Spotify: Streaming's row, librespot on the card, the hand-over both ways and the idle stop
-
-SPOT_STATE = '/tmp/q2-librespot.state'
-BROWSE = '/tmp/q2-librespot.browse.sock'
-CONTROL = '/tmp/q2-librespot.sock'
-RUN = '/bin/sh /mnt/mmc/.spotify/run'
-KEY_PLAY = O['KEY_PLAY']
-DAC = ('config_outputchannel', 'mclSetDacPwr', 'mclSetPcmMode', 'mclSetMute', 'device_set_volume')  # output_volume.c's dac_take
-TRACKS = [('1', 'Song 1', 'Artist A', 'Album A', 200000), ('2', 'Song 2', 'Artist B', 'Album B', 180000)]
-
-
-class Librespot:
-    """librespot as the card's run starts it (docs/internals.md#spotify, docs/librespot.md): its sockets
-    answer a second later; every request is a login until the phone picks the Q2; a play is ok'd and plays
-    when the test says; s pauses it once its sink has let the DAC go, 60 ms on; killall ends it."""
-    def __init__(self, w, on_card=True):
-        self.w, self.runs, self.kills, self.up_at = w, 0, 0, None
-        self.paired, self.commands, self.plays, self.pause_at, self.track = False, [], [], None, None
-        if on_card:
-            w.card.put('/mnt/mmc/.spotify/librespot', b'ELF', count=False)
-            w.card.put('/mnt/mmc/.spotify/run', b'#!/bin/sh\n', count=False)
-        w.shell.hook(re.escape(RUN), self.run)
-        w.shell.hook(r'killall -9 librespot aplay', self.kill)
-        w.sockets.servers[BROWSE] = Server(self.listening, answer=self.answer)
-        w.sockets.servers[CONTROL] = Server(self.listening, datagram=self.command)
-        w.clock.hooks.append(self.tick)
-
-    def run(self, m):
-        if self.up_at is None:  # its launcher exits when one runs
-            self.runs += 1
-            self.up_at = self.w.clock.ms + 1000
-            self.w.card.put('/tmp/q2-librespot', b'99')
-            self.write('none')
-
-    def kill(self, m):
-        self.up_at = None
-        self.kills += 1
-
-    def listening(self):
-        return self.up_at is not None and self.w.clock.ms >= self.up_at
-
-    def write(self, state, track=None):
-        text = f'state={state}\n'
-        if track:
-            text += 'track={}\ntitle={}\nartist={}\nalbum={}\nduration={}\nposition=0\nat={}\ncover=0\n'.format(*track, self.w.clock.ms)
-        self.w.card.put(SPOT_STATE, text.encode())
-        self.track = track
-
-    def answer(self, request):
-        id_, op, *args = request.split(b'\n')[1].split(b'\t')
-        def reply(status, rows=()):
-            return b'Q2SPOT/1\n%s\t%s\t\t\n' % (id_, status) + b''.join(b'\t'.join(r) + b'\n' for r in rows)
-        if not self.paired:
-            return reply(b'login')
-        if op == b'liked':
-            return reply(b'ok', [(b'track', b'spotify:track:' + t[0].encode(), t[1].encode(), t[2].encode(), b'spotify:collection', b'%d' % i)
-                                 for i, t in enumerate(TRACKS)])
-        if op == b'play':
-            self.plays.append(tuple(args))
-        return reply(b'ok')
-
-    def command(self, data):
-        self.commands.append(data)
-        if data == b's':
-            self.pause_at = self.w.clock.ms + 60
-
-    def tick(self):
-        if self.pause_at is not None and self.w.clock.ms >= self.pause_at:
-            self.pause_at = None
-            self.write('paused', self.track)
-
-
-class Spotify:
-    def __init__(self, w, on_card=True):
-        self.w, self.lib = w, Librespot(w, on_card)
-        w.byte('g_backlight_status', 1)
-        w.ui.loop.append(w.fn('spot_poll', None))  # ringnav_sleep's, every UI loop pass
-        w.mock('toolsTimeItoa', lambda out, sec, *_: C.memmove(out, f'{sec // 60}:{sec % 60:02}'.encode() + b'\0', 8) and 0)
-
-    def open(self):
-        """Streaming's Spotify row."""
-        assert self.w.fn('spot_open', C.c_int, C.c_void_p, C.c_void_p)(None, None) == 0
-        return self.w.ui.top()
-
-    def key(self, key):
-        return self.w.fn('spot_media', C.c_int, C.c_uint)(key)
-
-
-def picked_spotify(w):
-    """The phone paired and Liked Songs' second song picked on the Q2, its play ok'd; local music was playing."""
-    sp = Spotify(w)
-    w.playing = 2
-    browser = sp.open()
-    assert w.shell.ran.count(RUN) == 1 and w.ui.texts(browser) == ['Loading…']
-    w.ui.run(500)  # no socket yet: librespot starting
-    assert w.ui.texts(browser) == ['Loading…'] and not sp.lib.listening()
-    w.ui.run(1500)
-    assert w.ui.rows(browser) == [('Open Spotify on your phone and choose Q2', 'Both on the same Wi-Fi')]
-    sp.lib.paired = True
-    w.ui.run(2500)  # the prompt asks again every 2 s
-    menu = w.ui.rows(browser)
-    assert 'Liked Songs' in menu and 'Now Playing' not in menu  # no track yet
-    w.ui.press(browser, 'Liked Songs')
-    w.ui.run(500)
-    assert w.ui.rows(browser) == [('Song 1', 'Artist A'), ('Song 2', 'Artist B')]
-    w.ui.press(browser, 'Song 2')
-    w.ui.run(500)
-    assert sp.lib.plays == [(b'spotify:collection', b'1', b'spotify:track:2')]
-    np = w.ui.top()
-    assert np != browser and w.ui.texts(np) == ['Loading…', 'Starting playback']
-    return sp, browser, np
-
-
-def playing_spotify(w):
-    """picked_spotify, and librespot playing it."""
-    sp, browser, np = picked_spotify(w)
-    calls = len(w.fw.calls())
-    sp.lib.write('playing', TRACKS[1])
-    w.ui.run(1000)
-    return sp, browser, np, calls
-
-
-def test_spotify_launches_pairs_and_plays_taking_the_dac_from_local_music(w):
-    sp, browser, np, before = playing_spotify(w)
-    shown = w.ui.texts(np)
-    assert {'Song 2', 'Artist B', 'Album B'} <= set(shown) and 'Starting playback' not in shown
-    names = [c[0] for c in w.fw.calls()[before:]]
-    readied = [i for i, name in enumerate(names) if name in DAC]
-    assert readied and 'player_stop' in names[:readied[0]]  # local music lets go before the DAC is readied
-    assert w.calls('mclSetMute')[-1][0] == 0  # and left unmuted
-    held = len(w.calls('reset_poweroptions_timer'))
-    w.ui.run(2000)
-    assert len(w.calls('reset_poweroptions_timer')) > held and all(c[:3] == (1, 1, 0) for c in w.calls('reset_poweroptions_timer'))
-    assert sp.key(KEY_PLAY) == 1 and sp.lib.commands == [b'p']  # Play/Pause is Spotify's now
-    assert sp.lib.runs == 1
-
-
-def test_local_music_takes_playback_back_from_spotify(w):
-    sp, browser, np, _ = playing_spotify(w)
-    w.clock.slept.clear()
-    w.fn('spot_yield', None)()  # a local track starts (mclStartPlayer's hook)
-    assert sp.lib.commands == [b's'] and 60 <= sum(w.clock.slept) < 1500  # until librespot says paused
-    assert sp.key(KEY_PLAY) == 0 and sp.lib.commands == [b's']  # the keys are local music's again
-    w.playing = 2
-    w.ui.run(1000)
-    assert sp.key(KEY_PLAY) == 0 and sp.lib.kills == 0
-
-
-def test_spotify_idle_with_its_pages_shut_is_stopped_and_the_row_starts_it_again(w):
-    sp, browser, np, _ = playing_spotify(w)
-    w.fn('spot_yield', None)()
-    w.playing = 2
-    w.ui.run(500)
-    w.ui.back()  # Now Playing
-    w.ui.back()  # the browser
-    assert not w.ui.windows()
-    w.ui.run(29000)
-    assert sp.lib.kills == 0
-    w.ui.run(2000)
-    assert sp.lib.kills == 1 and SPOT_STATE not in w.card.files and '/tmp/q2-librespot' not in w.card.files
-    reads = w.card.reads[SPOT_STATE]
-    w.ui.run(5000)
-    assert w.card.reads[SPOT_STATE] == reads  # nothing reads it until the row starts it again
-    sp.open()
-    assert sp.lib.runs == 2
-
-
-def test_a_track_key_spotify_refuses_ends_the_wait_with_one_kill_and_says_why(w):
-    w.card.put('/mnt/mmc/.spotify/spot.log', b'[old] error audio key\n', count=False)  # a line from before the play
-    sp, browser, np = picked_spotify(w)
-    w.ui.run(2000)
-    assert sp.lib.kills == 0 and w.ui.texts(np) == ['Loading…', 'Starting playback']
-    w.card.files['/mnt/mmc/.spotify/spot.log'] += b'[new] librespot_playback: error audio key 403\n'
-    w.ui.run(1000)
-    assert sp.lib.kills == 1 and w.ui.texts(np) == ['Spotify refused this account', "Its tracks can't play on the Q2"]
-    w.ui.run(5000)
-    sp.lib.run(None)  # its launcher's loop starts it again, with no track
-    w.ui.run(15000)
-    assert sp.lib.kills == 1 and len(sp.lib.plays) == 1 and w.ui.texts(np)[0] == 'Spotify refused this account'  # no play sent again
-    sp.lib.write('playing', TRACKS[0])  # any track that plays later clears it
-    w.ui.run(1000)
-    assert 'Song 1' in w.ui.texts(np)
-
-
-def test_spotify_not_on_the_card_says_so_and_runs_nothing(w):
-    sp = Spotify(w, on_card=False)
-    page = sp.open()
-    assert w.ui.texts(page) == ["Spotify isn't on the card", 'See the Q2 Pod guide to add it']
-    w.ui.run(2000)
-    assert RUN not in w.shell.ran and not w.card.reads.get(SPOT_STATE)
-
-
-SPOTIFY_SOURCES = 'DiamondBond/q2-librespot Spotify\n'
-
-
-def test_updating_spotify_in_the_app_store_stops_librespot_keeps_its_login_and_streaming_starts_the_new_one(w):
-    w.ui.wifi = 3
-    sp = Spotify(w)
-    for name, data in {'.spotify/cache/credentials.json': b'{"login":"me"}', '.spotify/.cache-size': b'1G',
-                       '.q2/apps/spotify.files': b'.spotify/librespot\n.spotify/run\n', '.q2/apps/spotify.tag': b'1.0',
-                       '.q2/sources.list': SPOTIFY_SOURCES.encode()}.items():
-        w.card.put('/mnt/mmc/' + name, data, count=False)
-    sp.open()
-    w.ui.run(1500)
-    assert sp.lib.runs == 1 and sp.lib.listening()
-    w.ui.back()  # the browser
-    def meanwhile(sent):  # the user leaves the App Store mid-download and starts Spotify from Streaming
-        if sp.lib.runs == 1:
-            w.ui.back()
-            sp.open()
-    GitHub(w, SPOTIFY_SOURCES).release('DiamondBond/q2-librespot', '1.1', {
-        '.spotify/librespot': 'ELF 1.1', '.spotify/run': '#!/bin/sh\n# 1.1\n', '.spotify/cache/credentials.json': '{}',
-        '.spotify/.cache-size': '2G'}, during=meanwhile)
-    store = AppStore(w)
-    w.ui.run(500)
-    assert store.rows() == [('Spotify', 'Update')] and w.ui.toasts == ['1 app can be updated']  # the opening check's count
-    assert store.update_all() == '1 update'
-    store.press('Spotify')
-    assert sp.lib.kills == 1 and not sp.lib.listening()  # stopped on the UI thread as the job starts
-    w.ui.run(500)
-    assert sp.lib.runs == 2 and w.ui.toasts[1:] == ['Spotify is ready in Streaming']  # said away from the page
-    assert AppStore(w).rows() == [('Spotify', 'Installed')]
-    card = w.card.tree()
-    assert card['.spotify/librespot'] == b'ELF 1.1' and card['.spotify/run'] == b'#!/bin/sh\n# 1.1\n'
-    assert card['.spotify/cache/credentials.json'] == b'{"login":"me"}' and card['.spotify/.cache-size'] == b'1G'  # never the zip's
-    assert card['.q2/apps/spotify.tag'] == b'1.1'
-    spot = [(i, e[1] == RUN) for i, e in enumerate(w.log) if e[0] == 'system' and (e[1] == RUN or 'killall -9 librespot aplay' in e[1])]
-    starts, stops = [i for i, run in spot if run], [i for i, run in spot if not run]
-    moves = [i for i, e in enumerate(w.log) if e[0] == 'rename' and e[2].startswith('/mnt/mmc/.spotify/')]
-    # the one started during the download is stopped before its files move, and again as the job ends
-    assert starts[-1] < moves[0] and any(starts[-1] < i < moves[0] for i in stops) and moves[-1] < stops[-1]
-    sp.open()  # Streaming's row starts the new one
-    assert sp.lib.runs == 3
-
-
-def test_a_spotify_reply_that_lands_before_pthread_create_returns_is_still_taken(w):
-    sp = Spotify(w)
-    sp.lib.paired = True
-    sp.lib.run(None)
-    w.clock.ms = sp.lib.up_at
-    w.ui.eager = True  # each worker runs to its end before pthread_create returns
-    browser = sp.open()
-    w.ui.run(3000)
-    assert 'Liked Songs' in w.ui.rows(browser)
 
 
 # Tidal: a track list paged whole, and the card's copy of each stream

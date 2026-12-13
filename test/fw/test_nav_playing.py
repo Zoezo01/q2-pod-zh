@@ -2396,7 +2396,7 @@ def test_smart_awake_holds_the_screen_on_off_the_art_page_while_playing(fw, ui, 
     assert fw.fn('ringnav_smart_awake', C.c_int)() == keep and st.np_slide == lyr.slide
 
 
-# Classic's Spotify and sources' Now Playing (stream_ipod): the local page's places, and the art's frame
+# Classic's sources' Now Playing (stream_ipod): the local page's places, and the art's frame
 # goes with the page that set it.
 def stream(fw, ui):
     page = ui.widget(ui.wm, 'sourcenp_page', 0, 0, 375, 320, kind='window')

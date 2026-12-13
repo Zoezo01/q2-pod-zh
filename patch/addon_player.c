@@ -102,7 +102,6 @@ static unsigned state_text(char *out, unsigned size) {
     key(&t, "owner",
         addon_game_audio() ? "game"
         : owner == 3       ? "radio"
-        : owner == 2       ? "spotify"
         : owner == 4       ? "source"
         : r                ? "player"
                            : "none");

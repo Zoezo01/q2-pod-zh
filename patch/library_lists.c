@@ -373,7 +373,7 @@ static int td_clear(void *ctx, event_t *event) {
     return 0;
 }
 /* The page's songs, read again; Tidal's (tidal 1) start with Download All's row and end with Clear
- * All Downloads…, as Spotify's Storage Management does. Returns the list. */
+ * All Downloads…. Returns the list. */
 static widget_t *songs_rows(const char *dir, const char *title, int tidal, int album) {
     if (ll.td_list) deque_destroy(ll.td_list);
     ll.td_list = card_songs(dir, album);
@@ -392,7 +392,7 @@ static widget_t *songs_rows(const char *dir, const char *title, int tidal, int a
     if (tidal && n) page_row_detail(view, n + 1, tr("Clear All Downloads…"), 0, td_clear);
     return view;
 }
-/* Clear All Downloads' confirmation in the list's place, as Spotify's Remove Downloads?, on Cancel;
+/* Clear All Downloads' confirmation in the list's place, on Cancel;
  * or the list again, on its Clear row. */
 static int td_show(const void *unused) {
     ll.td_timer = 0;

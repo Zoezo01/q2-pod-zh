@@ -280,17 +280,8 @@ void press_stamp(void), press_forget(void);
  * never 0, just before a pause's mute; hciplayer reads it at the resume. */
 #define MUTE_FILE PEQ_ROOT "/tmp/q2mute"
 void mute_stamp(void);
-/* librespot (spotify.c) and its restart loop, whose pid its launcher left, stopped: Spotify's idle
- * stop and a takeover app's row, which lets ALSA go too. A q2video sink ends with librespot's pipe.
- */
-#define SPOT_OUT "/tmp/q2-librespot.out" /* the output for the card's aplay.sh, none on the DAC */
-#define SINK_SOCK "/tmp/q2sink.sock"     /* q2video -s's sink off the DAC (video.c's own too) */
-#define SPOT_DOWNLOAD                                                                              \
-    "/tmp/q2-librespot.download" /* backend download progress, independent of playback */
-#define SPOT_KILL_REST                                                                             \
-    "killall -9 librespot aplay; "                                                                 \
-    "rm -f /tmp/q2-librespot /tmp/q2-librespot.state " SPOT_OUT " " SPOT_DOWNLOAD
-double decibels(double power); /* 10 log10 */
+#define SINK_SOCK "/tmp/q2sink.sock" /* q2video -s's sink off the DAC (video.c's own too) */
+double decibels(double power);       /* 10 log10 */
 
 /* Audited against hciplayer 9c3f8c6d… and MPlayer 1.3.0 libaf/af.h: the filter peq_player.c opens.
  */
@@ -598,7 +589,6 @@ void tidal_clear(void);
  * (library_lists.c); every transfer ended for USB Storage (ringnav_usbmode) */
 void tidal_all(int press, char *out, unsigned size), tidal_poll(void), tidal_all_stop(void),
     tidal_all_show(void), tidal_card_away(void);
-#define SPOT_DIR "/mnt/mmc/.spotify" /* librespot and its launcher, spotify.c's */
 /* addon.c: card apps, each a card folder .<id> holding its manifest q2app, its
  * launcher run, its binary q2-<id> and its icons. addon_scan finds them again (how many rows: a
  * slot's index stays its app's), addon_name, addon_id and addon_icon (an image name: file://… or
@@ -680,7 +670,7 @@ void addon_eq_poll(int slot, const char *id); /* addon_eq.c: app id's EQ request
 void addon_player_ask(int slot, const char *id);
 void addon_player_poll(int on);
 int addon_player_live(void); /* a player=1 app launched or restarting, as the last pass found */
-/* spotify.c's Q2SPOT/1 framing (docs/librespot.md), which the card apps speak too */
+/* q2spot.c: Q2SPOT/1's framing (docs/librespot.md), which the card apps speak */
 int spot_escape(const char *s, char *out, unsigned size);
 int spot_put(char *out, unsigned size, const char *s); /* "\t" and s escaped appended */
 int spot_reply(char *buf, unsigned len, char **f, int max);
@@ -723,8 +713,8 @@ int addon_fav_path(const char *path, int on);
 int addon_wake(const char *id), addon_answers(const char *id);
 /* addon.c: whether an app that is running lists id in its q2app's needs= */
 int addon_needed(const char *id);
-extern unsigned auto_nexts;    /* playback.c ringnav_next: tracks that ended by themselves */
-int stream_cache(int spotify); /* settings.c: Streaming's Configuration, a cap of 512 << it MB */
+extern unsigned auto_nexts; /* playback.c ringnav_next: tracks that ended by themselves */
+int stream_cache(void);     /* settings.c: Streaming's Configuration, a cap of 512 << it MB */
 void album_memory(void *r);
 void draw_centred(canvas_t *canvas, const unsigned *s, unsigned n, const void *r, unsigned px,
                   unsigned color);
@@ -782,21 +772,21 @@ void caption(canvas_t *canvas, const char *s, int x, int y, int w, int h, unsign
 /* s's characters into to, at most room - 1 and a 0; how many (lyrics.c; a painter's tr() text) */
 unsigned wide_text(unsigned *to, unsigned room, const char *s);
 void peq_paint(widget_t *w, canvas_t *canvas);
-/* spotify.c's */
+/* q2spot.c's */
 void field(const char *raw, const char *key, char *out, unsigned n);
 unsigned long long number(const char *raw, const char *key);
 unsigned state_read(const char *path, char *raw, unsigned size);
 int pid_of(const char *path);
-void spot_kill(const char *before, const char *after);
 struct unix_addr { /* sockaddr_un */
     unsigned short family;
     char path[108];
 };
 void dgram_send(int *sock, const char *path, const char *c, unsigned n);
 int hex(char c); /* a hex digit's value, -1 for any other character; headset.c's too */
+/* source.c's */
 widget_t *label(widget_t *parent, int x, int y, int w, int h, const char *style, int px,
                 unsigned color);
-/* spotify.c: Spotify's Now Playing and a source app's (source.c), built and painted the same */
+/* source.c: a source app's Now Playing, built and painted */
 typedef struct {
     widget_t *page, *info, *msg, *art, *bar, *glyph, *title, *artist, *album, *elapsed, *remain,
         *note;
@@ -806,7 +796,7 @@ widget_t *stream_page(stream_page_t *n, const char *name, int (*closed)(void *, 
 void stream_paint(const stream_page_t *n, widget_t *w, canvas_t *canvas, int ipod, unsigned ms,
                   unsigned len, int playing, int scrub);
 void stream_field(widget_t *w, const char *s, int title);
-void spot_yield(void), spot_stop(void), station_stop(void);
+void station_stop(void);
 void headset_volume_reset(void);
 void volume_save_flush(void); /* output_volume.c: a held volume save, written now */
 /* bt_volume.c: output way's saved level, in Max Volume; headset.c: the connected Bluetooth
@@ -818,16 +808,18 @@ int headset_headphones(void); /* headset.c: Crossfeed's output: Bluetooth or a h
 void crossfeed_sync(void);    /* crossfade.c: the level demo writes to CROSSFEED_FILE */
 int media_owner(void), media_playing(void), media_focused(void), media_receiving(void);
 void media_set_playing(int playing), media_key(unsigned key);
-int station_media(unsigned key), spot_media(unsigned key);
+int station_media(unsigned key);
 int headset_gain(void);
-int spot_status(void), station_status(void);
-unsigned spot_session(void), station_session(void);
-void spot_set_playing(int playing), station_set_playing(int playing);
+int station_status(void);
+unsigned station_session(void);
+void station_set_playing(int playing);
 /* source.c: a card app with source=1 as Now Playing's source (media owner 4); headset.c's
- * media_yield hands the output over from it and from Spotify */
+ * media_yield hands the output over from it */
 void source_poll(int slot, const char *id, const char *raw);
 void source_open(int slot, const char *name), source_yield(void), media_yield(void);
 int source_status(void), source_media(unsigned key);
+int source_key(widget_t *top, unsigned key); /* its page's Centre scrub (q2app seek=1) */
+int addon_seek(int slot);                    /* addon.c: app slot's q2app says seek=1 */
 unsigned source_session(void);
 void source_set_playing(int playing);
 /* station.c: a source app's list of stations (URL mode) played in q2video -r (media owner 3), and
@@ -884,7 +876,7 @@ void bar_title_sync(widget_t *win); /* status_bar.c: Classic's bar title names w
 void bar_title_name(widget_t *win); /* status_bar.c: names win by its name, on top or not */
 void np_mark_add(widget_t *const *image, unsigned n); /* np_marks.c: the flat look takes them */
 int np_centred(void); /* np_centred.c: the open Now Playing is Centred's */
-/* now_playing.c: Classic's Spotify and sources' Now Playing, laid out as the local page, 0
+/* now_playing.c: Classic's sources' Now Playing, laid out as the local page, 0
  * under the other themes; Classic's bar on a canvas (its scrub cue with mark), 0 where none. */
 int stream_ipod(widget_t *art, widget_t *const text[4], widget_t *elapsed, widget_t *remain,
                 widget_t *bar, widget_t *heart);
@@ -994,10 +986,10 @@ int smart_wifi_wait(void), smart_wifi_off(void);
 int smart_hold(int (*fn)(void *, event_t *), void *ctx, const char *page);
 int need_link(int (*fn)(void *, event_t *),
               void *ctx); /* smart_hold, else "Connect to Wi-Fi first" */
-/* the work smart_wifi.c keeps the radio on for: spotify.c's, scrobble.c's, tidal.c's, addon.c's,
- * netupdate.c's and onlinematch.c's */
-int spot_running(void), scrobble_busy(void), tidal_busy(void), addon_running(void),
-    netupdate_busy(void), album_lyrics_busy(void);
+/* the work smart_wifi.c keeps the radio on for: scrobble.c's, tidal.c's, addon.c's, netupdate.c's
+ * and onlinematch.c's */
+int scrobble_busy(void), tidal_busy(void), addon_running(void), netupdate_busy(void),
+    album_lyrics_busy(void);
 int addon_offline(void);               /* addon.c: the card app's page open is a wifi=0 app's */
 int addon_wifiplay(void);              /* addon.c: music playing, a wifiplay=1 app on the card */
 int addon_wifi_hold(void);             /* addon.c: launched app holding Wi-Fi via .state */
@@ -1042,8 +1034,6 @@ int text_at(canvas_t *canvas, const char *s, int x, int h, unsigned px, unsigned
 enum { LEFT, MID, RIGHT };      /* text_at's align */
 const char *shelf_busy(void);   /* netupdate.c: the app folder a job replaces */
 const char *shelf_moving(void); /* netupdate.c: the app folder deleted or moved into */
-int shelf_erase(int start);     /* netupdate.c: Spotify's erase, started or running */
-void stream_erased(void);       /* settings.c: Configuration follows a finished erase */
 void album_lyrics_stop(void);   /* onlinematch.c: Download Album Lyrics before USB storage */
 void setup_languages(void);     /* setup.c: the Language screen follows the pack's install */
 /* netupdate.c: Setup's language pack, started, and its stage while it runs */

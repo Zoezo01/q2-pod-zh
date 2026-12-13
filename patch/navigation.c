@@ -169,8 +169,6 @@ extern int coverflow_home_back(widget_t *top), coverflow_home_owns(widget_t *w);
 extern void coverflow_home_top(void);
 extern void coverflow_home_row(widget_t *surface, widget_t *row, int id, int painting);
 extern void lockscreen_paint(widget_t *w, canvas_t *canvas);
-extern void spot_paint(widget_t *w, canvas_t *canvas);
-extern widget_t *spot_art(void);
 extern int un_hold(widget_t *top);
 extern int eq_key(widget_t *top, unsigned key); /* peq_ui.c */
 /* Scope music detail loads too: spoken tracks can share all their tags with music. */
@@ -344,7 +342,7 @@ int return_key(event_t *event, unsigned *timer, int (*leave)(const void *)) {
     return 11; /* RET_STOP */
 }
 
-/* A centre press on a page telling single from double presses (Now Playing, Spotify's): 1 the
+/* A centre press on a page telling single from double presses (Now Playing's): 1 the
  * first, whose single runs DOUBLE_CLICK_MS on unless a second comes; 2 that second; 0 a press
  * after an overdue first, whose single runs now, and stock takes this one. Scrubbing, a press is
  * 2 at once, and one within DOUBLE_CLICK_MS after it 1 with no single, so ending a scrub with one
@@ -1789,7 +1787,7 @@ static void paint_cover(widget_t *w, canvas_t *canvas) {
         w = widget_lookup(w, "img_bigcover", 1);
         if (!w) return;
         x = I(w, W_X), y0 = I(w, W_Y); /* after the title's shade, in the page's canvas */
-    } else if (w != st.np_cover && w != spot_art() && w != source_art())
+    } else if (w != st.np_cover && w != source_art())
         return;
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR),
              g = w == st.np_cover ? np_ground() : 0;
@@ -2787,7 +2785,6 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     }
     edit_paint(w, canvas);
     rate_fill_paint(w, canvas);
-    spot_paint(w, canvas);
     source_paint(w, canvas);
     if (theme()->sb_w) {
         int table = 0;
@@ -3697,7 +3694,7 @@ static void round_corners(unsigned char *px, int w, int h, int stride, int alpha
 }
 
 /* Stock's disc placeholders where the art follows Corners (ipod_square_art): Now Playing's, the
- * full-screen art's, Cover Flow's and Spotify's (PLACEHOLDER), the album grids' and rows'. Under
+ * full-screen art's, Cover Flow's and a source's (PLACEHOLDER), the album grids' and rows'. Under
  * square art their transparent rounded corners are filled with their own top edge's grey, so
  * they are square as the real covers there; the opaque flag set, as nothing shows through. */
 static void square_disc(const char *name, void *bitmap, const unsigned char at[4]) {
@@ -4385,7 +4382,7 @@ int ringnav_usbmode(void *a, void *b, void *c, void *d) {
     return stock_usbmode_trampoline(a, b, c, d);
 }
 
-/* mclStartPlayer, every local track's start: a playing librespot, station or source app lets the
+/* mclStartPlayer, every local track's start: a playing station or source app lets the
  * DAC's PCM go first. A
  * track too long for RAM fails as stock's own checks do, with -1; so, silently, does any start
  * while a card game has the sound (addon.c): a jack or USB DAC change and a Bluetooth drop come
@@ -4420,11 +4417,10 @@ static int home_cf_hold(widget_t *top) {
     return 1;
 }
 /* Stock long-key callback: everything except a taken Play/Pause hold runs the stock body. On
- * Home's Cover Flow row it opens Cover Flow's settings, on a Spotify track Add to Queue (its reply
- * toasts), on a card app's row its hold op (addon_hold: a Deezer list downloaded whole), in Quick
- * Settings the wheel's brightness/volume switch, on View Queue's shuffle list
- * Play Next (un_hold), on a Ratings list's row Shuffle (rated_hold), the release latched as the
- * queue menu's. */
+ * Home's Cover Flow row it opens Cover Flow's settings, on a card app's row its hold op
+ * (addon_hold: a Deezer list downloaded whole), in Quick Settings the wheel's brightness/volume
+ * switch, on View Queue's shuffle list Play Next (un_hold), on a Ratings list's row Shuffle
+ * (rated_hold), the release latched as the queue menu's. */
 int ringnav_keylong(void *ctx, event_t *event) {
     if (event &&
         (ple_key((unsigned)I(event, EVENT_KEY), 3) || side_seek((unsigned)I(event, EVENT_KEY), 3)))
@@ -4440,8 +4436,7 @@ int ringnav_keylong(void *ctx, event_t *event) {
     if (!event || I(event, EVENT_KEY) != KEY_PLAY) return stock_keylong_trampoline(ctx, event);
     widget_t *top = window_manager_get_top_window(window_manager());
     const char *said = quick_wheel_toggle(top);
-    int taken = said || spot_hold(top) || addon_hold(top) || un_hold(top) || home_cf_hold(top) ||
-                rated_hold(top);
+    int taken = said || addon_hold(top) || un_hold(top) || home_cf_hold(top) || rated_hold(top);
     if (!taken && qm_hold()) return STOP;
     /* Stock has no Play/Pause hold, so its release would play or pause: Classic's does nothing. */
     if (taken || (usable() && classic_pages())) {
@@ -4802,7 +4797,7 @@ int ringnav(void *ctx, event_t *event) {
         return result;
     }
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
-    if (spot_key(top, key)) return STOP; /* Spotify's page: Centre scrubs */
+    if (source_key(top, key)) return STOP; /* a source's page: Centre scrubs (q2app seek=1) */
     if (xfade_key(top, key))
         return STOP; /* Crossfade's page: Centre toggles, the wheel sets the length */
     if (eq_key(top, key))

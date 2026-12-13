@@ -1568,7 +1568,6 @@ def sync(fw, win):
 
 @pytest.mark.parametrize('name, title', [('playing_page', 'Now Playing'), ('playing_page_stock', 'Now Playing'),
                                          ('coverflow_page', 'Cover Flow'), ('equalizer_page', 'EQ'),
-                                         ('spotify_page', 'Spotify'),
                                          ('usbmode_page', ''),  # USB mode's: no wordmark
                                          ('saverscreen_page', '')])  # the lock screen's date has the bar
 def test_a_page_known_by_name_titles_the_bar(fw, world, st, name, title):

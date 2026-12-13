@@ -101,7 +101,7 @@ static int bt_sync_volume(int left, int right) {
 
 int headset_gain(void) { return bt_audio_ready() && btvol.ready && g_volume ? 100 : g_volume; }
 
-/* The output in use for librespot's sink (spotify.c, q2video -s) and a card game's sound
+/* The output in use for a source app's sink (source.c, q2video -s) and a card game's sound
  * (addon.c): 0 for the headphone DAC, which keeps the volume set. Bluetooth's is hciplayer's soft
  * volume, so the helper gets headset_gain() in vol (5 bytes: g_volume, or 100 for a volume above 0
  * while the headset's own is synced) to apply it the same way, on hciplayer's own plug:bluealsa
@@ -120,8 +120,8 @@ const char *output_device(char *vol) {
 }
 
 /* The headphone output readied as stock's player_start readies it before each track (headset mode,
- * DAC powered, PCM mode, unmuted, the volume); Bluetooth's way left alone. For Spotify's sink
- * (spotify.c) and a card game's sound (addon.c). */
+ * DAC powered, PCM mode, unmuted, the volume); Bluetooth's way left alone. For a source app's
+ * sink (source.c) and a card game's sound (addon.c). */
 void dac_take(void) {
     if (g_headset_output < 2)
         config_outputchannel(g_headset_output, 2);

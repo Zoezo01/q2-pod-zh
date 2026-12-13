@@ -185,8 +185,7 @@ void row_label(widget_t *label, const char *text) {
     list_value(label, title, value);
 }
 
-/* item's place in list, comma separated, or 0; an empty item is never in it. Shared with
- * spotify.c. */
+/* item's place in list, comma separated, or 0; an empty item is never in it. */
 char *csv_find(char *list, const char *item) {
     unsigned n = strlen(item);
     for (char *p = list, *e; n && *p; p = e + !!*e) {
@@ -405,7 +404,7 @@ void ringnav_read_artistype(void) {
 /* checkBluetoothStatus' player_save_start(0) once a headset's A2DP comes up (tools/build.py
  * BT_CONNECT_START): player_save_stop stopped the local or Tidal queue, and stock restarts it
  * unpaused, so a paused queue plays, and a stopped one starts over whatever owns playback
- * (mclStartPlayer's hook yields Spotify and a station). Resume on connect off (the default):
+ * (mclStartPlayer's hook yields a source app and a station). Resume on connect off (the default):
  * a queue that was playing goes on, a paused one comes back paused, and nothing else starts. A
  * card game with the sound (addon.c) keeps it either way. */
 int ringnav_bt_connect_start(int pause) {
@@ -1280,57 +1279,42 @@ int ringnav_systemset(widget_t *win, void *ctx) {
     return result;
 }
 
-/* Streaming's Configuration (docs/internals.md#streaming-configuration): Tidal's and Spotify's
- * cache caps, 512 MB to 8 GB, each kept in its folder's .cache-size as "<MB>M", librespot's
- * --cache-size-limit form, which the card's Spotify launcher reads when it starts librespot. Files,
- * not config.ini: tidal.c's trim reads Tidal's on its download thread, and blob_io renames it into
- * place, so a half-written one is never read. And a row that stops every stream and add-on. */
-static const char *const sc_dirs[] = { TIDAL_DIR, SPOT_DIR };
+/* Streaming's Configuration (docs/internals.md#streaming-configuration): Tidal's cache cap, 512 MB
+ * to 8 GB, kept in its folder's .cache-size as "<MB>M". A file, not config.ini: tidal.c's trim
+ * reads it on its download thread, and blob_io renames it into place, so a half-written one is
+ * never read. And a row that stops every stream and add-on. */
+#define SC_FILE TIDAL_DIR "/.cache-size"
 
 /* The choice i, the cap being 512 << i MB: 2 (2 GB) when the file is missing or holds another. */
-int stream_cache(int spotify) {
-    char path[48], s[12];
-    tk_snprintf(path, sizeof path, "%s/.cache-size", sc_dirs[spotify]);
-    state_read(path, s, sizeof s);
+int stream_cache(void) {
+    char s[12];
+    state_read(SC_FILE, s, sizeof s);
     unsigned mb = (unsigned)atoi(s + 1);
     for (int i = 0; i < 5; ++i)
         if (mb == 512u << i) return i;
     return 2;
 }
 
-/* Row i's caption: a cache row's size, or Erase Spotify Data's state. */
-static void sc_text(int i) {
+/* The cache row's caption: its size. */
+static void sc_text(void) {
     static const char *const sizes[] = { "512 MB", "1 GB", "2 GB", "4 GB", "8 GB" };
     char s[96];
-    if (i < 2)
-        tk_snprintf(s, sizeof s, i ? tr("Spotify Cache: %s") : tr("Tidal Cache: %s"),
-                    sizes[stream_cache(i)]);
-    /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): i < 3: the cache rows and Erase's */
-    widget_set_text_utf8(widget_get_child(st.sc_row[i], 0),
-                         i < 2            ? s
-                         : shelf_erase(0) ? tr("Erasing…")
-                         : st.sc_armed    ? tr("Press again to erase login and cache")
-                                          : tr("Erase Spotify Data"));
-}
-
-/* netupdate.c's erase ended: .cache-size went with it, so Spotify's row reads 2 GB again. */
-void stream_erased(void) {
-    if (st.sc_page) sc_text(1), sc_text(2);
+    tk_snprintf(s, sizeof s, tr("Tidal Cache: %s"), sizes[stream_cache()]);
+    widget_set_text_utf8(widget_get_child(st.sc_row, 0), s);
 }
 
 /* The services Streaming lists, each shown or hidden by a check row on its Configuration page:
- * 0 stock's Tidal, 1 Spotify, the card apps (addon.c's order), then Tidal Downloads and AirPlay.
+ * 0 stock's Tidal, the card apps (addon.c's order), then Tidal Downloads and AirPlay.
  * Q2POD STREAMHIDE in config.ini holds the hidden ones' keys, comma separated: a fixed row's upper
  * case one, a card app's id (lower case, so never one of those), so a hidden app stays hidden
  * whatever its place. Missing, every row shows. Configuration is never hidden. */
 static const char *const svc_fixed[][2] = { { "TIDAL", "TIDAL" },
-                                            { "SPOTIFY", "Spotify" },
                                             { "DOWNLOADS", N_("Tidal Downloads") },
                                             { "AIRPLAY", "AirPlay" } };
 /* Service i's key (label 0) or row label (1), as Streaming last listed them. */
 static const char *svc(int i, int label) {
-    if (i >= 2 && i < 2 + st.svc_n) return label ? addon_name(i - 2) : addon_id(i - 2);
-    const char *s = svc_fixed[i < 2 ? i : i - st.svc_n][label];
+    if (i >= 1 && i < 1 + st.svc_n) return label ? addon_name(i - 1) : addon_id(i - 1);
+    const char *s = svc_fixed[i < 1 ? i : i - st.svc_n][label];
     return label ? tr(s) : s;
 }
 void svc_hidden(char *s) { q2pod_read("STREAMHIDE", s); }
@@ -1367,22 +1351,15 @@ static int svc_toggle(int i) {
     return 0;
 }
 
-/* A cache row steps to the next size and saves it: Tidal's applies at the next download's trim,
- * Spotify's when librespot next starts. Erase Spotify Data wants a second press in a row, as the
- * App Store's Remove: any other row's press or leaving the page drops the first. Stop Streaming
- * Services ends librespot and its restart loop, a station, the card apps (addon.c) and a stock
- * stream (Tidal's) queue, so the keys and the output are local music's again; local music
- * already stopped is left as it is. */
+/* The cache row steps to the next size and saves it, which applies at the next download's trim.
+ * Stop Streaming Services ends a station, the card apps (addon.c) and a stock stream (Tidal's)
+ * queue, so the keys and the output are local music's again; local music already stopped is left
+ * as it is. */
 static int sc_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
-    st.sc_armed = i == 2 && !st.sc_armed && !shelf_erase(0); /* erasing: says to wait */
-    if (i == 2 && !st.sc_armed) shelf_erase(1);
-    sc_text(2);
-    if (i > 4) return svc_toggle(i - 5);
-    if (i == 2) return 0;
-    if (i == 3) {
+    if (i > 2) return svc_toggle(i - 3);
+    if (i == 1) {
         unsigned type = (unsigned)MCL(MCL_TYPE);
-        spot_stop();
         station_stop();
         addon_stop();
         tidal_all_stop();
@@ -1390,15 +1367,11 @@ static int sc_click(void *ctx, event_t *event) {
         toast(tr("Streaming stopped"));
         return 0;
     }
-    if (i == 1 && shelf_erase(0))
-        return toast(tr("Wait for the one in progress")), 0; /* it rm -rfs */
-    char path[48], tmp[52], s[8];
-    int n = tk_snprintf(s, sizeof s, "%uM", 512u << (stream_cache(i) + 1) % 5);
-    tk_snprintf(path, sizeof path, "%s/.cache-size", sc_dirs[i]);
-    tk_snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    mkdir(sc_dirs[i], 0755);
-    if (!blob_io(path, tmp, s, (unsigned)n, 1)) toast(tr("Could not save setting"));
-    sc_text(i);
+    char s[8];
+    int n = tk_snprintf(s, sizeof s, "%uM", 512u << (stream_cache() + 1) % 5);
+    mkdir(TIDAL_DIR, 0755);
+    if (!blob_io(SC_FILE, SC_FILE ".tmp", s, (unsigned)n, 1)) toast(tr("Could not save setting"));
+    sc_text();
     return 0;
 }
 
@@ -1406,17 +1379,16 @@ int stream_config(void *ctx, event_t *event) {
     if (st.sc_page || !(st.sc_page = page_open("streamconf_page", page_closed, page_keyup)))
         return 0;
     int n = SVC_FIXED + st.svc_n;
-    widget_t *view = page_list(st.sc_page, st.sc_page, 0, tr("Configuration"), 5 + n, 48);
-    for (int i = 0; i < 3; ++i)
-        st.sc_row[i] = page_row_detail(view, i, "", 0, sc_click), sc_text(i);
-    page_row_detail(view, 3, tr("Stop Streaming Services"), 0, sc_click);
+    widget_t *view = page_list(st.sc_page, st.sc_page, 0, tr("Configuration"), 3 + n, 48);
+    st.sc_row = page_row_detail(view, 0, "", 0, sc_click), sc_text();
+    page_row_detail(view, 1, tr("Stop Streaming Services"), 0, sc_click);
     /* a gap before the toggles, clear as the rows (the theme's default list_item fills) */
     int rh = page_h(48);
-    widget_use_style(list_item_create(view, 0, 4 * rh, 375, rh), "s_listitem_black");
+    widget_use_style(list_item_create(view, 0, 2 * rh, 375, rh), "s_listitem_black");
     char hide[SVC_HIDE];
     svc_hidden(hide);
     for (int i = 0; i < n; ++i) {
-        sg.sc_check[i] = widget_get_child(page_row_detail(view, 5 + i, "", 0, sc_click), 0);
+        sg.sc_check[i] = widget_get_child(page_row_detail(view, 3 + i, "", 0, sc_click), 0);
         widget_on(sg.sc_check[i], EVT_DESTROY, setting_gone, sg.sc_check[i]);
         list_toggle(sg.sc_check[i], svc(i, 1), !svc_find(hide, i));
     }
