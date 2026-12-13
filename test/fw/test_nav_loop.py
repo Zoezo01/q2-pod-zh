@@ -3652,6 +3652,43 @@ def test_dark_but_busy_the_loop_idles_short(fw, stock_bytes, st, why):
     assert loop() == [O['SCREEN_OFF_SLEEP_MS']] and loop.dark_quiet() == 0
 
 
+def playing(fw, sec, total):
+    """Stock's player playing a local track, at this second of this known length as its cache has them."""
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+
+    def times(at, length, *_):
+        C.c_int.from_address(at).value, C.c_int.from_address(length).value = sec, total
+        return 0
+    fw.mock('player_playtime_and_length', times)
+
+
+@pytest.mark.parametrize('sec, total, idle', [
+    (10, 200, 'DARK_PLAY_SLEEP_MS'),
+    (2, 200, 'DARK_PLAY_SLEEP_MS'),    # from the track's second 2, as the scheduling
+    (191, 200, 'DARK_PLAY_SLEEP_MS'),  # 9 s left
+    (192, 200, 'SCREEN_OFF_SLEEP_MS'),  # 8 s: back to 100 ms a second before the scheduling's last 7 s
+    (1, 200, 'SCREEN_OFF_SLEEP_MS'),   # a track's first seconds
+    (10, 0, 'SCREEN_OFF_SLEEP_MS'),    # no length known
+])
+def test_dark_and_playing_the_loop_idles_long_only_mid_track(fw, stock_bytes, sec, total, idle):
+    loop = Loop(fw, stock_bytes, lit=False)
+    playing(fw, sec, total)
+    assert loop() == [O[idle]] and loop.dark_quiet() == 0  # stock's status sync keeps its pace
+
+
+@pytest.mark.parametrize('why', ['input', 'wake', 'airplay'])
+def test_dark_mid_track_the_idle_stays_short(fw, stock_bytes, st, why):
+    loop = Loop(fw, stock_bytes, lit=False)
+    playing(fw, 10, 200)
+    if why == 'input':
+        st('last_input', C.c_uint).value = loop.clock.now
+    elif why == 'wake':
+        st('wake_at', C.c_uint).value = loop.clock.now - O['WAKE_MS'] + 1
+    else:
+        fw.mock('airplayGetFlag', lambda *_: 2)
+    assert loop() == [O['SCREEN_OFF_SLEEP_MS']]
+
+
 def test_dark_and_quiet_the_idle_is_short_after_an_input(fw, stock_bytes, st):
     loop = Loop(fw, stock_bytes, lit=False)
     st('last_input', C.c_uint).value = loop.clock.now  # ringnav_input's stamp
