@@ -35,7 +35,7 @@ enum {
  * sel_text over a pale one too (card_theme_row) */
 enum { SCHEME_CARD = 1, SCHEME_RAW_RED = 2, SCHEME_SEL = 4 };
 enum { SCHEME_DERIVE, SCHEME_LIGHT, SCHEME_DARK }; /* scheme_t.mode */
-enum { NP_IPOD, NP_CENTRED, NP_N };                /* theme_t.np_layout: np_pages[] index */
+enum { NP_IPOD, NP_CENTRED, NP_ORIGINAL, NP_N };   /* theme_t.np_layout: np_pages[] index */
 enum {
     FONT_DEFAULT,
     FONT_BOLD,

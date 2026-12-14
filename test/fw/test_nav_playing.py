@@ -2289,8 +2289,9 @@ def tap_line(ui, lyr, y):
     return tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, at)
 
 
-def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl, st):
-    theme(fw, st, MINIMAL, NPCENTRED=1)  # Classic has no Centred layout
+@pytest.mark.parametrize('layout', [1, 2])
+def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl, st, layout):
+    theme(fw, st, MINIMAL, NPCENTRED=layout)  # Classic has no Centred layout
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
     col, slide, at = ui.box(lyr.col), ui.box(lyr.slide), ui.kids[lyr.win].index(lyr.col)
     tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)

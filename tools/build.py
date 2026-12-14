@@ -2603,7 +2603,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     # a prefix-trimmed typo cannot silently disable a screen this way.
     from ipod import (AUDIT, ARTIST_ALBUMS, SETTINGS_ICONS, inc, UI_ASSETS, patch_asset,
                       QUIET_ICONS, quiet_icon, imagemagick, patch_code, CLOSE_LOAD, DUMMY_LOAD, patch_style, patch_word, branch, settings_icon,
-                      STATUS_ICONS, status_icon, row_icon, pane_icon, ART_PLACEHOLDERS, sized_art, PLAYING_STOCK, PLAYING_PAGE, playing_stock,
+                      STATUS_ICONS, status_icon, row_icon, pane_icon, ART_PLACEHOLDERS, sized_art, PLAYING_STOCK, PLAYING_ORIGINAL,
+                      PLAYING_PAGE, playing_stock,
                       set_assets, STOCK_ROWS, time_widths, NP_CENT_TIME_WS, NP_TIMES_PX)
     contexts = re.findall(r'"([^"]+)"', (ROOT/'patch/contexts.inc').read_text())
     check(contexts, 'No navigation contexts audited')
@@ -3047,7 +3048,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     icons['classic_light_list_tidal.png'] = ('list_tidal.png', pane_icon(cat(xx+'list_tidal.png'), pane))
     icons['default_album_home.png'] = ('default_album_big.png', art)
     icons['default_album_flow.png'] = ('default_album_big.png', sized_art(art, 160))
-    pages = {ui+PLAYING_STOCK: (ui+'playing_page.bin', english_ui(PLAYING_PAGE, playing_stock(cat(ui+'playing_page.bin')))), **set_pages,
+    stock_playing = cat(ui+PLAYING_PAGE)
+    pages = {ui+PLAYING_STOCK: (ui+PLAYING_PAGE, english_ui(PLAYING_PAGE, playing_stock(stock_playing))),
+             ui+PLAYING_ORIGINAL: (ui+PLAYING_PAGE, english_ui(PLAYING_PAGE, playing_stock(stock_playing, original=True))), **set_pages,
              ui+KANA_UI: (ui+'kb_default_t9.bin', english_ui(KANA_UI, cat(ui+'kb_default_t9.bin')))}
     added = []
     changed_assets = {}

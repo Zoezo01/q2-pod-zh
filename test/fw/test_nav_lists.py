@@ -2360,10 +2360,10 @@ def test_a_window_takes_its_themes_motion_as_it_loads(fw, ui, index):
     assert playing.props.get(b'close_anim_hint') == hint('PLAYING') and b'anim_hint' not in playing.props  # it opens at once
 
 
-@pytest.mark.parametrize('keys, layout', [({}, 0), ({'NPCENTRED': 1}, 1)])
+@pytest.mark.parametrize('keys, layout', [({}, 0), ({'NPCENTRED': 1}, 1), ({'NPCENTRED': 2}, 2), ({'NPCENTRED': 3}, 0)])
 def test_centred_now_playing_forces_the_centred_layout(fw, keys, layout):
     theme(fw, 0, **keys)
-    assert fw.fn('np_layout', C.c_int)() == layout  # NP_IPOD, NP_CENTRED
+    assert fw.fn('np_layout', C.c_int)() == layout  # NP_IPOD, NP_CENTRED, NP_ORIGINAL
 
 
 def test_a_set_with_a_list_end_keeps_the_selected_row_above_it(fw, ui, st):

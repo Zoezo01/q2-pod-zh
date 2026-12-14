@@ -190,7 +190,7 @@ void np_full(int on) {
     widget_t *col = P(st.np_slide, W_PARENT), *dots = widget_lookup(col, "slide_indicator1", 1),
              *view = P(st.np_lrc, W_PARENT);
     /* off, the layout it started in: Centred's setting changes only the next Now Playing's */
-    int *was = nl.np_was, ipod = on ? np_layout() != NP_CENTRED && dots && view : st.np_full == 2;
+    int *was = nl.np_was, ipod = on ? np_layout() == NP_IPOD && dots && view : st.np_full == 2;
     if (on) {
         int now[] = { I(col, W_X), I(col, W_Y),          I(col, W_W),
                       I(col, W_H), widget_index_of(col), I(st.np_slide, W_H) };

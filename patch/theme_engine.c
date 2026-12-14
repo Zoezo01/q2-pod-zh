@@ -264,10 +264,14 @@ int home_lib_on(void) { return theme_own(OWN_HOMELIB); }
 int row_preview_on(void) { return theme_own(OWN_ROWPREVIEW); }
 /* Show Wordmark: Home's title in Classic's bar, on unless chosen (coverflow_home_title) */
 int show_q2pod(void) { return theme_own(OWN_SHOWQ2POD); }
-const char *const np_pages[] = { "playing_page", "playing_page_stock" }; /* [NP_*] */
+const char *const np_pages[] = { "playing_page", "playing_page_stock", "playing_page_original" };
 _Static_assert(sizeof np_pages / sizeof *np_pages == NP_N, "one page per NP_* layout");
-/* The Now Playing page: the theme's layout, which Centred Now Playing forces to NP_CENTRED. */
-int np_layout(void) { return setting(SETTING_NPCENTRED) ? NP_CENTRED : theme()->np_layout; }
+_Static_assert(SETTING_N_NP_LAYOUT == NP_N, "one Appearance choice per layout");
+/* NPCENTRED keeps its old 0 (theme) and 1 (full screen). 2 is the centred page from 1.x. */
+int np_layout(void) {
+    int layout = setting(SETTING_NPCENTRED);
+    return layout ? layout : theme()->np_layout;
+}
 /* Shortcut with no key (or a value this build does not know, such as an old build's reading of a
  * newer one) is Playlists. SHORTCUT_NONE is read as it is: the picker and Home's row ask for it
  * (ipod_home_shown); the carousel's card, which cannot leave, takes the default

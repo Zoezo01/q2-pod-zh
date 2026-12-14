@@ -869,8 +869,14 @@ void setting_text(int i) {
         row_label(st.setting_label[i], text);
         return;
     }
+    if (i == SETTING_NPCENTRED) {
+        static const char *const layouts[] = { N_("Now Playing: Left"), N_("Now Playing: Centred"),
+                                               N_("Now Playing: Centred 1.x") };
+        row_label(st.setting_label[i], tr(layouts[st.np_centred]));
+        return;
+    }
     static const char *const toggles[] = { N_("Rounded Corners"),       0,
-                                           N_("Smart Awake"),           N_("Centred Now Playing"),
+                                           N_("Smart Awake"),           0,
                                            N_("Click With Headphones"), N_("Single Press Scrub"),
                                            N_("Time in Title") };
     if (i == 5 || i >= 7) {

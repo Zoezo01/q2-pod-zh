@@ -570,15 +570,13 @@ def now_playing(q2):
 
 
 def test_centred_now_playing_loads_its_page_from_the_next_open_and_after_a_restart(q2):
-    own = now_playing(q2)
-    appearance(q2)
-    assert q2.screen.switch('Centred Now Playing') == 'switch_off'
-    q2.screen.click('Centred Now Playing')
-    assert q2.screen.switch('Centred Now Playing') == 'switch_on' and q2.flash.get('IPOD', 'NPCENTRED') == '1'
-    centred = now_playing(q2)
-    assert centred != own
-    q2.power_on()
-    assert now_playing(q2) == centred
+    assert now_playing(q2) == b'playing_page'
+    for value, page in [('1', b'playing_page_stock'), ('2', b'playing_page_original'), ('0', b'playing_page')]:
+        appearance(q2)
+        q2.screen.click('Now Playing:')
+        assert q2.flash.get('IPOD', 'NPCENTRED') == value and now_playing(q2) == page
+        q2.power_on()
+        assert now_playing(q2) == page
 
 
 # Home (docs/ipod.md#home): Split, Full or Carousel, and its Shortcut row.

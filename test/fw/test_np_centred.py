@@ -273,10 +273,11 @@ def test_the_ground_is_painted_under_the_page_and_the_art_s_corners(fw, ui, page
     assert canvas.rects == []  # not another's
 
 
-def test_no_ground_off_centred(fw, ui, mcl, st):
-    page = Page(fw, ui, mcl, st, centred=0)
+@pytest.mark.parametrize('layout', [0, 2])
+def test_no_ground_or_fade_off_full_screen(fw, ui, mcl, st, layout):
+    page = Page(fw, ui, mcl, st, centred=layout)
     Cover(fw, ui, page, (30, 60, 160))
-    assert ground(fw) == 0
+    assert ground(fw) == 0 and page.run() == [] and page.shown()
 
 
 def decoded(fw, ui, page, fmt=1, size=(8, 8), refused=0, rgb=(30, 60, 160), alpha=255):

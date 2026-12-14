@@ -2,6 +2,7 @@
 
 **Unreleased**
 
+- In **Display → Appearance → Now Playing**, choose **Left**, **Centred** or **Centred 1.x**. The 1.x layout keeps the status bar, plain background and controls visible. Reopen Now Playing to see the change (#752).
 - Playback with the screen off checks for work ten times a second again, as in 2.0.1.
 - Card apps: a card app or game that plays its own sound, or a station from a card app, gets the sound after an album has played to its end. It couldn't open the headphone or USB output until a song had been played and paused first.
 

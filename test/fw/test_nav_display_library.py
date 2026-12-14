@@ -323,7 +323,7 @@ PAYLOAD = {'SETTING_LIGHT': ('Light Mode', 'LIGHT', False), 'SETTING_ACCENT': ('
            'SETTING_ROUNDED': ('Rounded Corners', 'ROUNDED', True), 'SETTING_HOME': ('Home', 'HOME', False),
            'SETTING_SHORTCUT': ('Shortcut', 'SHORTCUT', False), 'SETTING_BATTERY': ('Battery', 'BATTERY', False),
            'SETTING_TIMETITLE': ('Time in Title', 'TIMETITLE', True),
-           'SETTING_NPCENTRED': ('Centred Now Playing', 'NPCENTRED', True)}
+           'SETTING_NPCENTRED': ('Now Playing', 'NPCENTRED', False)}
 # st's field for each stored key a theme's preset writes
 STATE = {'THEME': 'theme', 'LIGHT': 'light', 'ACCENT': 'accent', 'ROUNDED': 'rounded', 'HOME': 'home', 'SHORTCUT': 'shortcut',
          'BATTERY': 'battery', 'TIMETITLE': 'time_title', 'NPCENTRED': 'np_centred'}
@@ -1093,8 +1093,17 @@ def test_corners_drop_the_art_cache_only_where_art_takes_them(fw, theme):
     assert after[0] - before[0] == unload and after[1] > before[1]  # the screen repaints either way
 
 
-@pytest.mark.parametrize('title, key', [('Time in Title', 'TIMETITLE'), ('Centred Now Playing', 'NPCENTRED')])
-def test_a_switch_from_smart_awake_on_redraws_only_its_toggle(fw, title, key):
+def test_now_playing_cycles_without_repainting_the_open_page(fw):
+    ui = Ui(fw)
+    page = appearance(fw, ui)
+    before = repaints(fw)
+    assert clicks_of(fw, ui, page, 'Now Playing', 3) == [
+        ('Centred', [('NPCENTRED', 1)]), ('Centred 1.x', [('NPCENTRED', 2)]), ('Left', [('NPCENTRED', 0)])]
+    assert repaints(fw) == before
+
+
+def test_time_in_title_redraws_only_its_toggle(fw):
+    title, key = 'Time in Title', 'TIMETITLE'
     ui = Ui(fw)
     page = appearance(fw, ui)
     label = button_of(page.view(), title).labels()[0]
