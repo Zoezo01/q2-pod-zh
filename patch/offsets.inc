@@ -468,11 +468,6 @@ static inline int arc_out(int r, int y) {
  * press, the turn idles SCREEN_OFF_SLEEP_MS. A calibration knob: what no key announces (a cable, a
  * headset, a cast starting) is seen up to this late. */
 #define DARK_IDLE_SLEEP_MS 1000
-/* Screen off with a local track playing far from its end (ui_loop.c far_in_track): the turn idles
- * this long, as the player's scheduling then runs (ringnav_mainscheduling). A key or a headset's
- * key ends it at once; a Bluetooth link change or a pulled card is seen up to this late. A
- * calibration knob. */
-#define DARK_PLAY_SLEEP_MS 1000
 /* A wheel turn with the screen off idles neither for this long after a tick (ringnav_sleep): a
  * tick ends a dark idle anyway (loop_wait), and this keeps the passes between a turn's ticks at
  * stock's pace too. A calibration knob. */
