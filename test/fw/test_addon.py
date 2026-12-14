@@ -8018,8 +8018,14 @@ def test_addon_poll_asks_a_launched_player_app_and_keeps_the_state_for_it(fw):
     world, foo = player_app(fw)
     foo.launched = 1
     world.files[b'/tmp/q2-foo.player'] = b's1\n'
+    live = fw.fn('addon_player_live', C.c_int)
     fw.fn('addon_poll', None)()
     assert world.files.get(b'/tmp/q2-foo.player.done') == b's1 ok\n' and b'/tmp/q2-player' in world.files
+    assert live() == 1  # a dark pass mid-track keeps its short idle for the requests (ui_loop.c)
+    foo.launched = 0
+    world.files.pop(foo.pid)  # stopped: its loop gone
+    fw.fn('addon_poll', None)()
+    assert live() == 0
 
 
 def test_addon_poll_keeps_the_state_for_a_restarting_player_app_and_asks_it_nothing(fw):
@@ -8029,6 +8035,7 @@ def test_addon_poll_keeps_the_state_for_a_restarting_player_app_and_asks_it_noth
     world.files[b'/tmp/q2-foo.player'] = b's1\n'
     fw.fn('addon_poll', None)()
     assert b'/tmp/q2-foo.player.done' not in world.files and b'/tmp/q2-player' in world.files
+    assert fw.fn('addon_player_live', C.c_int)() == 1
 
 
 def test_addon_poll_runs_the_wifi_follower(fw):

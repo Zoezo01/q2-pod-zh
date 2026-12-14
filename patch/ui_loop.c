@@ -32,7 +32,12 @@ static int np_animating(void) {
  * something resting on a dark screen leaves the long idle alone. A Bluetooth headset's key or ear
  * report ends the idle too (headset.c's worker). ponytail: with the screen off and quiet, what is
  * none of these (a cable, a headset plugged in, a cast starting) is seen up to DARK_IDLE_SLEEP_MS
- * late, the pace stock's own pollers have then (DARK_POLL_US). The first pass with it back on
+ * late, the pace stock's own pollers have then (DARK_POLL_US). Dark mid-track (far_in_track) it
+ * idles DARK_PLAY_SLEEP_MS, as the player's scheduling is a second apart then
+ * (ringnav_mainscheduling), unless a card app with player=1 runs: its requests are read once a
+ * pass (addon_player_live). ponytail: then a Bluetooth link change, a pulled card and EQ per
+ * Output's switch are seen up to DARK_PLAY_SLEEP_MS late; stock's jack, cable and battery checks
+ * are a second apart anyway (on_wm_idle_status). The first pass with it back on
  * repaints every window once, so nothing drawn while dark, or only partly, stays on screen until
  * the next input; after a centre press woke it, it also restarts Wake's window for a dropped press
  * (woke_at). With the screen on, a pass idles IDLE_SLEEP_MS once input and window animations have
@@ -82,6 +87,14 @@ int ringnav_mainscheduling(void) {
     last = now | !now; /* never 0 */
     return player_mainscheduling();
 }
+/* A local track playing past its second 2 with over MAINSCHEDULING_NEAR_S of its known length
+ * left, and one dark idle more, so the 100 ms passes are back before that window opens. */
+static int far_in_track(void) {
+    int sec = -1, total = 0;
+    if (mclGetPlayStatus() == 2) player_playtime_and_length(&sec, &total);
+    return total > 0 && sec >= 2 &&
+           total - sec > MAINSCHEDULING_NEAR_S + (DARK_PLAY_SLEEP_MS + 999) / 1000;
+}
 
 /* Cover Flow's thumb, every UI loop pass before lyric_poll, so a wheel handed between them ends up
  * the lyrics' or, rewritten next pass, the covers'. The gates ticks have, for raw travel: stock's
@@ -126,14 +139,16 @@ int ringnav_sleep(void *loop) {
     if (st.bc[0] && np_track() != st.bc_track) bc_show();
     if (!g_backlight_status) {
         st.dark |= 1;
-        int quiet = I(g_dacoff_time, 0) < 0 && !media_playing() && airplayGetFlag() != 2 &&
-                    (signed char)bt__recv_pageflag != 2 && time_now_ms() - st.wake_at >= WAKE_MS;
+        int calm = airplayGetFlag() != 2 && (signed char)bt__recv_pageflag != 2 &&
+                   time_now_ms() - st.wake_at >= WAKE_MS;
+        int quiet = calm && I(g_dacoff_time, 0) < 0 && !media_playing();
         dark_quiet = quiet;
+        int still = time_now_ms() - st.last_input >= IDLE_MS || st.last_input == st.touch_at;
         if ((unsigned)time_now_ms() - st.tick_at >= DARK_TURN_MS)
-            loop_wait(
-                quiet && (time_now_ms() - st.last_input >= IDLE_MS || st.last_input == st.touch_at)
-                    ? DARK_IDLE_SLEEP_MS
-                    : SCREEN_OFF_SLEEP_MS);
+            loop_wait(!still                                           ? SCREEN_OFF_SLEEP_MS
+                      : quiet                                          ? DARK_IDLE_SLEEP_MS
+                      : calm && !addon_player_live() && far_in_track() ? DARK_PLAY_SLEEP_MS
+                                                                       : SCREEN_OFF_SLEEP_MS);
     } else if (st.dark) {
         dark_quiet = 0;
         wheel_guard_reset();

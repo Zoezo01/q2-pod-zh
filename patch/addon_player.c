@@ -180,8 +180,14 @@ static int queue_write(void *q, unsigned hash) {
     return 1;
 }
 
+static int live; /* addon_player_poll's on */
+/* A player app's requests are read once a UI pass (addon_player_ask), so while one runs a dark pass
+ * keeps its short idle (ui_loop.c). */
+int addon_player_live(void) { return live; }
+
 void addon_player_poll(int on) {
     unsigned ms = time_now_ms();
+    live = on;
     if (!on) {
         if (pr.said != 1) unlink(PLAYER_FILE), unlink(PLAYER_QUEUE);
         pr.said = 1, pr.qfile = 0;

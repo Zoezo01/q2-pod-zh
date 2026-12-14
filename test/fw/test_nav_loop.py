@@ -3662,11 +3662,19 @@ def playing(fw, sec, total):
     fw.mock('player_playtime_and_length', times)
 
 
-@pytest.mark.parametrize('sec, total', [(1, 200), (2, 200), (1800, 3600), (191, 200), (192, 200), (10, 0)])
-def test_screen_off_playback_keeps_the_short_idle_throughout_a_track(fw, stock_bytes, sec, total):
+@pytest.mark.parametrize('sec, total, idle', [
+    (10, 200, 'DARK_PLAY_SLEEP_MS'),
+    (1800, 3600, 'DARK_PLAY_SLEEP_MS'),
+    (2, 200, 'DARK_PLAY_SLEEP_MS'),    # from the track's second 2, as the scheduling
+    (191, 200, 'DARK_PLAY_SLEEP_MS'),  # 9 s left
+    (192, 200, 'SCREEN_OFF_SLEEP_MS'),  # 8 s: back to 100 ms a second before the scheduling's last 7 s
+    (1, 200, 'SCREEN_OFF_SLEEP_MS'),   # a track's first seconds
+    (10, 0, 'SCREEN_OFF_SLEEP_MS'),    # no length known
+])
+def test_dark_and_playing_the_loop_idles_long_only_mid_track(fw, stock_bytes, sec, total, idle):
     loop = Loop(fw, stock_bytes, lit=False)
     playing(fw, sec, total)
-    assert loop() == [O['SCREEN_OFF_SLEEP_MS']] == [100] and loop.dark_quiet() == 0
+    assert loop() == [O[idle]] and loop.dark_quiet() == 0  # stock's status sync keeps its pace
 
 
 @pytest.mark.parametrize('why', ['input', 'wake', 'airplay'])
