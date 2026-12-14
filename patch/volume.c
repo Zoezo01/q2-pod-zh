@@ -72,7 +72,7 @@ static int vol_part(int w, int level, int max) {
 /* The volume, drawn by stock's dialog/volume_dialog itself: transparent and full-screen (its
  * dimming highlight removed at build time, tools/ipod.py), it opens on the wheel's volume and
  * sets its slider_vol. Over Now Playing, as on an iPod classic, the band from the progress bar to
- * the times turns black with a white bar over the track and "Volume N"; with Classic's times beside
+ * the times shows the volume bar and "Volume N" on the page; with Classic's times beside
  * its bar, the bar shows the volume between the iPod's speakers in the times' place (vol_end) and
  * "N%" takes the page dots' place until vol_poll finds the dialog gone. Over any other window
  * (Quick Settings included) a VOL_PANEL_* rounded panel in the fast-scroll letter's style holds a
@@ -177,6 +177,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     } else if (np) {
         canvas_set_fill_color(canvas, RGBA(0));
         canvas_fill_rect(canvas, area.x, area.y, area.w, area.h);
+        theme_pictures_volume(top, canvas, &area);
     } else {
         /* unsigned, as draw_letter's: 0xd9 << 24 is past INT_MAX */
         fill_box(canvas, &area, ((unsigned)LETTER_ALPHA << 24) | FILL_RGB, LETTER_RADIUS);

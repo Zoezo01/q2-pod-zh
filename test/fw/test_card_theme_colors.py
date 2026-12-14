@@ -592,6 +592,60 @@ def test_with_no_card_theme_stock_images_by_path_load_as_they_are(fw, card, bitm
         assert glyph.rows() == [[px(0xffffff), px(0xffffff, 128)]]
 
 
+@pytest.mark.parametrize('theme, line, expected', [
+    ('minimal', b'icon color', 0x2040c0), ('modern', b'icon mono', 0x454545),
+    ('compact', b'icon #ff8000', 0x452200), ('classic-light', b'icon #000000', 0x2040c0),
+    ('classic-modern', b'icon mono', 0x2040c0)])
+@pytest.mark.parametrize('name', [b'navbar_back', b'file:///mnt/mmc/.q2apps/example/icon.png'])
+def test_card_icon_mode_for_built_in_and_app_icons(fw, card, bitmaps, theme, line, expected, name):
+    load(fw, card, theme_file(line), theme)
+    bm = bitmaps(fw, [[px(0x2040c0, 180)]], fmt=3)
+    image_add(fw, name, bm)
+    assert bm.rows() == [[px(expected, 180)]]
+
+
+@pytest.mark.parametrize('name', [b'navbar_back', b'list_music'])
+@pytest.mark.parametrize('tint', [0, 0x777777, 0x406080])
+def test_a_stated_tint_is_final_even_on_a_dark_page(fw, card, bitmaps, name, tint):
+    load(fw, card, theme_file(b'color bg #112233', b'icon mono', b'icon #%06x' % tint), 'modern')
+    bm = bitmaps(fw, [[px(0xffffff)]])
+    image_add(fw, name, bm)
+    assert bm.rows() == [[px(tint)]]
+
+
+def test_tinted_disc_keeps_its_white_glyph_and_alpha(fw, card, bitmaps):
+    load(fw, card, theme_file(b'icon #ff8040'), 'modern')
+    bm = bitmaps(fw, [[px(0x20a040, 180), px(0xffffff)]])
+    image_add(fw, b'list_music', bm)
+    assert bm.rows() == [[px(0xff8040, 180), px(0xffffff)]]
+
+
+@pytest.mark.parametrize('mark', [b'dot', b'chevron', b'chevron #102030', b'none'])
+def test_home_mark_replaces_the_bases_own_mark(fw, card, st, mark):
+    load(fw, card, theme_file(b'home mark dot #ff0000', b'home mark ' + mark), 'minimal')
+    view, _ = library(fw, Ui(fw), name='home_page')
+    view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
+    canvas = RowCanvas(fw)
+    canvas.art['list_into'] = (12, 16)
+    paint_rows(fw, view, canvas)
+    fw.fn('navigation__paint_chevrons', None, C.c_void_p, C.c_void_p)(view.addr, canvas.addr)
+    assert bool(canvas.boxes) == (mark == b'dot')
+    assert len(canvas.icons) == (mark == b'chevron')
+    assert sum(c == rgba(0x102030) for _, c in canvas.rects) == (11 if b'#' in mark else 0)
+    assert canvas.fill == canvas.start[0] and st('raw_ink', C.c_uint).value == 0
+
+
+@pytest.mark.parametrize('mark, x', [(b'dot', 39), (b'chevron', 18), (b'none', 18)])
+def test_home_labels_leave_room_for_the_mark(fw, card, mark, x):
+    from test_coverflow import Homes, Ui as HomeUi
+    load(fw, card, theme_file(b'home mark ' + mark), 'modern' if mark == b'dot' else 'minimal')
+    ui = HomeUi(fw)
+    h = Homes(ui)
+    label = ui.make(h.rows['img_library'], 'hscroll_label', 80, 10, 200, 40)
+    h.open(fw)
+    assert ui.at(label)[0] == x
+
+
 def test_a_stated_selections_home_chevron_is_its_texts(fw, card, st):
     """A pale select on a light page drew Home's `>` in the text's colour, over the select."""
     load(fw, card, theme_file(b'color bg #ffe4ef', b'color text #6b2450', b'accent #ff5c9a', b'color select #ffb8d2',
@@ -635,6 +689,18 @@ def test_minimal_homes_other_rows_take_the_stated_muted(fw, card, st, ct, lines,
     own = fw.fn('ui_ink', C.c_uint, C.c_uint)(rgba(O['SUDO_MUTED']))
     assert drawn and set(drawn) == {own if role is None else rgba(col(ct)[role] & 0xffffff)}
     assert st('raw_ink', C.c_uint).value == 0
+
+
+@pytest.mark.parametrize('theme', ['modern', 'compact'])
+@pytest.mark.parametrize('selection, ink', [(0xffddaa, 0x231104), (0x231104, 0xffddaa)])
+def test_home_dot_on_a_band_uses_the_selected_text(fw, card, theme, selection, ink):
+    load(fw, card, theme_file(b'color bg #202020', b'color select #%06x' % selection,
+                              b'color select-text #%06x' % ink, b'home mark dot'), theme)
+    view, _ = library(fw, Ui(fw), name='home_page')
+    view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
+    canvas = RowCanvas(fw)
+    paint_rows(fw, view, canvas)
+    assert canvas.boxes[-1][1] == rgba(ink)
 
 
 def test_minimal_homes_dot_is_the_text_on_a_stated_selection(fw, card, st):

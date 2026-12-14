@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.3**:
+  - Card themes can show icons in colour, grey or a tint and mark the selected Home row with a dot, a chevron or neither. The volume bar keeps the theme’s Now Playing background.
   - Player apps now see a favourite added or removed on the Q2 without waiting for the song to change (#754).
   - In **Display → Appearance → Now Playing**, choose **Left**, **Centred** or **Centred 1.x**. The 1.x layout keeps the status bar, plain background and controls visible. Reopen Now Playing to see the change (#752).
   - Card apps, games and stations can use the headphone or USB output after an album ends. Previously you had to play and pause a song first.

@@ -19,8 +19,8 @@
  * store: the start runs the pick's copy, name its name line's words. */
 enum { C_TEXT, C_MUTED, C_SELECT, C_SEL_TEXT, C_BAR, C_BAR_TEXT, C_LINE, C_N };
 static struct {
-    unsigned accent, bg, try_at, tones[5], col[C_N];
-    int battery, store, caps;
+    unsigned accent, bg, try_at, tones[5], col[C_N], icon_tint, home_mark_color;
+    int battery, store, caps, home_mark;
     char name[CT_NAME];
     const char *note;
     const scheme_t *base;
@@ -84,6 +84,22 @@ static int card_theme_parse(char *text, unsigned n) {
         for (int m = 0; m < 4; ++m)
             if (line(q, styles[m])) ct.battery = m + 1;
         ct.caps |= line(q, "caps bar") * CAPS_BAR | line(q, "caps home") * CAPS_HOME;
+        if (line(q, "icon color"))
+            ct.icon_tint = 1;
+        else if (line(q, "icon mono"))
+            ct.icon_tint = 2;
+        else if ((a = colour(q, "icon #")))
+            ct.icon_tint = a;
+        if (line(q, "home mark dot"))
+            ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = 0;
+        else if ((a = colour(q, "home mark dot #")))
+            ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = a;
+        else if (line(q, "home mark chevron"))
+            ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = 0;
+        else if ((a = colour(q, "home mark chevron #")))
+            ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = a;
+        else if (line(q, "home mark none"))
+            ct.home_mark = HOME_MARK_NONE, ct.home_mark_color = 0;
         card_rule_line(q);
         while (*q && *q++ != '\n') {}
     }
@@ -92,7 +108,8 @@ static int card_theme_parse(char *text, unsigned n) {
 /* What of the file doesn't apply: its colours, capitals and rules (a theme without the flag; the
  * battery style stays), or all of it (all, a start the guard runs without it). */
 static void drop(int all) {
-    ct.accent = ct.bg = ct.caps = 0;
+    ct.accent = ct.bg = ct.caps = ct.icon_tint = ct.home_mark_color = 0;
+    ct.home_mark = 0;
     memset(ct.col, 0, sizeof ct.col);
     if (all) ct.battery = ct.store = 0;
     card_rules_clear();
@@ -185,7 +202,9 @@ void card_theme_load(void) {
     if (!themes[st.theme].card_colors) drop(0); /* Classic: only a battery style */
     if (!ct.bg) memset(ct.col, 0, sizeof ct.col);
     if (!ct.accent) ct.accent = ct.col[C_SELECT];
-    if (!(ct.store | ct.accent | ct.bg | ct.battery | ct.caps | card_rules_used())) return;
+    if (!(ct.store | ct.accent | ct.bg | ct.battery | ct.caps | ct.icon_tint | ct.home_mark |
+          card_rules_used()))
+        return;
     char raw[4];
     char starts = state_read(CT_TRY, raw, sizeof raw) ? raw[1] : '0';
     if (starts >= '2') {
@@ -290,6 +309,49 @@ int card_theme_muted(unsigned *color) {
 /* paint_caps, for Minimal's Home rows not selected: the stated muted as fitted (1 << 24 |
  * 0xRRGGBB, final); 0 none. */
 unsigned card_theme_quiet(void) { return ct.col[C_MUTED]; }
+/* 1 when monochrome icons apply (icon mono / icon #rrggbb), 0 when icon color, else def. */
+int card_theme_icons_mono(int def) { return ct.icon_tint == 1 ? 0 : ct.icon_tint >= 2 ? 1 : def; }
+/* 1 << 24 | 0xRRGGBB when icon #rrggbb tints monochrome icons; else 0 (default grey). */
+unsigned card_theme_icon_tint(void) { return ct.icon_tint >> 24 ? ct.icon_tint : 0; }
+/* A list disc blends towards its white glyph as its saturation falls. A grey image
+ * already has its shading. The shared list marks (into) keep their own grey. */
+void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
+                     unsigned chevron) {
+    unsigned tint = card_theme_icon_tint();
+    unsigned rgb = tint ? tint : (chevron & 255) * 0x010101;
+    int disc = 0, ch[3] = { (int)(rgb >> 16 & 255), (int)(rgb >> 8 & 255), (int)(rgb & 255) };
+    for (int pass = 0; pass < 2; ++pass)
+        for (int y = 0; y < I(bitmap, 4); ++y)
+            for (unsigned char *p = px + y * bitmap_get_line_length(bitmap),
+                               *end = p + 4 * I(bitmap, 0);
+                 p < end; p += 4) {
+                int r = p[o[0]], g = p[o[1]], b = p[o[2]];
+                int sat = (r > g ? (r > b ? r : b) : (g > b ? g : b)) -
+                          (r < g ? (r < b ? r : b) : (g < b ? g : b));
+                if (!pass) {
+                    if (sat > disc) disc = sat;
+                    continue;
+                }
+                if (icon && !disc) { /* already grey: keep disc/glyph contrast, tint if set */
+                    if (tint)
+                        for (int k = 0; k < 3; ++k)
+                            p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
+                    continue;
+                }
+                if (!icon) {
+                    p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
+                } else {
+                    for (int k = 0; k < 3; ++k) {
+                        int ink = (255 - ch[k]) * sat / disc;
+                        p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
+                    }
+                }
+            }
+}
+/* Home's selection mark (HOME_MARK_*). */
+int card_theme_home_mark(void) { return ct.home_mark; }
+/* 1 << 24 | 0xRRGGBB when home mark dot|chevron #rrggbb colours Home's mark; else 0. */
+unsigned card_theme_home_mark_color(void) { return ct.home_mark_color; }
 /* 1 while the card theme says caps for what (CAPS_*), and s's letters as capitals (script_upper)
  * into to, room characters with its NUL (0: none written; to may be s); else 0. */
 int card_theme_caps(unsigned *to, unsigned room, const unsigned *s, int what) {
@@ -397,7 +459,9 @@ int card_theme_head(char *text, unsigned n, char *name) {
 /* What Appearance → Theme ticks for this start: 2 the pick, 1 the Studio's copy (its colours,
  * capitals or rules kept, as load left them), 0 the built-in. */
 int card_theme_on(void) {
-    return ct.store ? 2 : (ct.accent | ct.bg | ct.caps | st.card_rules | card_home) != 0;
+    return ct.store ? 2
+                    : (ct.accent | ct.bg | ct.caps | ct.icon_tint | ct.home_mark | st.card_rules |
+                       card_home) != 0;
 }
 /* The Theme row's: the pick's name, else the theme's. */
 const char *card_theme_name(void) { return ct.store ? ct.name : theme()->name; }
