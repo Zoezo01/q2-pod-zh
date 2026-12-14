@@ -529,7 +529,16 @@ int opt_on(int k);
 #define NS_COOL 5000
 #define NS_STEP 100
 #define NS_DEFAULT 3400
+/* Auto's times unless set, minutes of the day: Light Mode's dark hours */
+#define NS_FROM (19 * 60)
+#define NS_UNTIL (7 * 60)
+/* a wheel tick's minutes; the day's last time is NS_DAY - NS_TICK */
+#define NS_TICK 5
+#define NS_DAY (24 * 60)
 int night_on(void), night_kelvin(void); /* night_on: 0 Off, 1 On, 2 Auto */
+/* Auto's times, a minute of the day each */
+int night_from(void), night_until(void), night_hours(int minute);
+void night_set_hours(int from, int until);
 void night_set(int on, int kelvin), night_save(void), night_paint(canvas_t *canvas),
     night_clock(int dark);
 int clock_night(void); /* theme_engine.c: Night Shift's Auto hours now */

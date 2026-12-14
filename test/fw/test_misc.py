@@ -42,7 +42,7 @@ class Card(BaseCard):
 # Night Shift
 
 class Ns(C.Structure):
-    _fields_ = [*((k, C.c_int) for k in 'read on kelvin built dark saved_on saved_kelvin'.split()),
+    _fields_ = [*((k, C.c_int) for k in 'read on kelvin built dark saved_on saved_kelvin start end_min saved_start saved_end'.split()),
                 ('lcd', C.c_void_p), ('end', C.c_void_p), ('g', C.c_ubyte * 256), ('b', C.c_ubyte * 256)]
 
 
@@ -283,7 +283,7 @@ def test_a_saved_mode_is_off_on_or_auto(fw, stored, want):
 def test_the_settings_are_read_once(fw):
     on, kelvin, _, _ = night(fw, {'NIGHTSHIFT': 1})
     on(), kelvin(), on()
-    assert len(fw.calls('toolsReadConfig')) == 2
+    assert len(fw.calls('toolsReadConfig')) == 4  # the mode, the temperature and Auto's two hours
 
 
 def test_the_clock_crossing_auto_s_hours_shows_at_once(fw):
@@ -305,6 +305,74 @@ def test_the_clock_leaves_a_fixed_mode_alone(fw):
     ns(fw).dark = 0
     fw.fn('night_clock', None, C.c_int)(1)
     assert not fw.calls('widget_invalidate_force')
+
+
+DAY, LATE, SAME = {}, {'NIGHTFROM': '2200', 'NIGHTUNTIL': '600'}, {'NIGHTFROM': '100', 'NIGHTUNTIL': '500'}
+HALF = {'NIGHTFROM': '2135', 'NIGHTUNTIL': '645'}
+
+
+@pytest.mark.parametrize('values, hour, want', [
+    (DAY, 19, 1), (DAY, 23, 1), (DAY, 0, 1), (DAY, 6, 1), (DAY, 7, 0), (DAY, 18, 0),  # unset: 19:00 to 7:00, as before
+    (LATE, 21, 0), (LATE, 22, 1), (LATE, 5, 1), (LATE, 6, 0),  # over midnight
+    (SAME, 0, 0), (SAME, 1, 1), (SAME, 4, 1), (SAME, 5, 0), (SAME, 23, 0),  # within a day
+    ({'NIGHTFROM': '800', 'NIGHTUNTIL': '800'}, 8, 0), ({'NIGHTFROM': '800', 'NIGHTUNTIL': '800'}, 20, 0),  # no hours at all
+    ({'NIGHTFROM': '0', 'NIGHTUNTIL': '600'}, 0, 1), ({'NIGHTFROM': '0', 'NIGHTUNTIL': '600'}, 23, 0),  # midnight is a time
+    ({'NIGHTFROM': '2400'}, 19, 1), ({'NIGHTFROM': '1860'}, 18.5, 0), ({'NIGHTFROM': 'x'}, 18, 0), ({'NIGHTUNTIL': '-1'}, 6, 1),
+    ({'NIGHTUNTIL': ''}, 7, 0),  # no time of day: the default
+    (HALF, 21.5, 0), (HALF, 21 + 35 / 60, 1), (HALF, 6 + 44 / 60, 1), (HALF, 6.75, 0),  # to the minute
+    (DAY, -1, 0), (LATE, 24, 0)])  # no time
+def test_auto_s_hours_run_from_the_saved_start_to_the_saved_end(fw, values, hour, want):
+    night(fw, values)
+    assert fw.fn('night_hours', C.c_int, C.c_int)(round(hour * 60)) == want
+
+
+def hour_now(fw, hour, minute=0):
+    """The clock at hour and minute, for clock_night."""
+    def local(now, out, *_):
+        C.c_int.from_address(out + 4).value = minute
+        C.c_int.from_address(out + 8).value = hour
+        return out
+    fw.mock('fw_time', lambda *_: 1700000000)
+    fw.mock('fw_localtime_r', local)
+
+
+def test_new_hours_show_at_once_in_auto(fw):
+    on, _, _, _ = night(fw, {'NIGHTSHIFT': 2})
+    hour_now(fw, 21)
+    assert on() == 2 and ns(fw).dark == 1
+    hours = fw.fn('night_set_hours', None, C.c_int, C.c_int)
+    before = len(fw.calls('widget_invalidate_force'))
+    hours(21 * 60 + 5, 7 * 60)
+    assert ns(fw).dark == 0 and len(fw.calls('widget_invalidate_force')) == before + 1
+    hours(22 * 60, 6 * 60)  # still day at 21:00: nothing to draw again
+    assert len(fw.calls('widget_invalidate_force')) == before + 1
+    hours(21 * 60, 6 * 60)
+    assert ns(fw).dark == 1 and len(fw.calls('widget_invalidate_force')) == before + 2
+    assert (fw.fn('night_from', C.c_int)(), fw.fn('night_until', C.c_int)()) == (21 * 60, 6 * 60)
+
+
+def test_new_hours_leave_a_fixed_mode_s_screen_alone(fw):
+    on, _, _, _ = night(fw, {'NIGHTSHIFT': 1})
+    hour_now(fw, 21)
+    on()
+    fw.fn('night_set_hours', None, C.c_int, C.c_int)(22 * 60, 7 * 60)
+    assert ns(fw).dark == 0 and not fw.calls('widget_invalidate_force')
+
+
+def test_the_save_writes_the_hours_that_changed(fw):
+    on, _, _, written = night(fw, {'NIGHTFROM': '2000'})
+    hour_now(fw, 12)
+    on()
+    hours, save = fw.fn('night_set_hours', None, C.c_int, C.c_int), fw.fn('night_save', None)
+    hours(20 * 60, 7 * 60)
+    save()
+    assert written == []
+    hours(20 * 60, 5 * 60 + 45)
+    save()
+    assert written == [('NIGHTUNTIL', 545)]  # the clock's digits
+    hours(23 * 60 + 5, 5 * 60 + 45)
+    save(), save()
+    assert written == [('NIGHTUNTIL', 545), ('NIGHTFROM', 2305)]
 
 
 def test_the_save_writes_only_what_changed(fw):

@@ -1,8 +1,11 @@
 /* Night Shift (docs/internals.md#night-shift): Display's row (crossfade.c's page, xf.ctx 3) warms
  * the screen as f.lux does, red kept and green and blue scaled to a colour temperature, Q2POD
  * NIGHTSHIFT (0 Off, 1 On, 2 Auto) and NIGHTK (NS_WARM..NS_COOL in NS_STEPs) in config.ini. Auto is
- * on from 19:00 to 7:00 by the clock, the hours Light Mode's Auto is dark (theme_engine.c
- * clock_night), and off while the clock cannot be read; clock_show applies it each minute
+ * on from NIGHTFROM's time to NIGHTUNTIL's by the clock (night_hours: 19:00 and 7:00 unless set,
+ * the
+ * hours Light Mode's Auto is dark; Auto From and Auto Until on Display's Night Shift page set
+ * them, on the same slider page, xf.ctx 4 and 5), and off while the clock cannot be read;
+ * clock_show applies it each minute
  * (night_clock). While it is on, the screen's lcd end_frame is night_end: before stock shows a
  * frame, the pixels drawn in it, those whose alpha is not NS_DONE, are warmed and given NS_DONE.
  * NS_DONE is an alpha stock's lcd never copies from a colour or an image: its fills and image and
@@ -39,21 +42,43 @@ static struct {
     int read, on, kelvin, built; /* on: 0 Off, 1 On, 2 Auto; built: the kelvin g and b are for */
     int dark;                    /* Auto's hours now (clock_night) */
     int saved_on, saved_kelvin;  /* as config.ini holds them */
+    int start, end_min;          /* Auto's times, minutes of the day: on from start until end_min */
+    int saved_start, saved_end;  /* as config.ini holds them */
     void *lcd;                   /* the screen's, its end_frame night_end; 0 while off */
     int (*end)(void *);          /* stock's end_frame */
     unsigned char g[256], b[256];
 } ns __attribute__((section(".scratch")));
 
+/* A time key of config.ini, the clock's digits (1930 for 19:30, 0 for midnight), as a minute of
+ * the day, else its default. */
+static int time_key(const char *key, int unset) {
+    char v[256] = "";
+    toolsReadConfig("/mnt/data/config.ini", "Q2POD", key, v, "");
+    int n = atoi(v);
+    return v[0] >= '0' && v[0] <= '9' && n / 100 < 24 && n % 100 < 60 ? n / 100 * 60 + n % 100
+                                                                      : unset;
+}
 static void settings(void) {
     if (ns.read) return;
     char v[256] = "";
     ns.on = config_value("Q2POD", "NIGHTSHIFT", 3, 0);
-    ns.dark = clock_night();
     toolsReadConfig("/mnt/data/config.ini", "Q2POD", "NIGHTK", v, "0");
     int k = atoi(v);
     ns.kelvin = k >= NS_WARM && k <= NS_COOL && !(k % NS_STEP) ? k : NS_DEFAULT;
+    ns.start = time_key("NIGHTFROM", NS_FROM), ns.end_min = time_key("NIGHTUNTIL", NS_UNTIL);
     ns.saved_on = ns.on, ns.saved_kelvin = ns.kelvin;
-    ns.read = 1;
+    ns.saved_start = ns.start, ns.saved_end = ns.end_min;
+    ns.read = 1; /* before clock_night, which asks night_hours */
+    ns.dark = clock_night();
+}
+/* Whether minute (of the day) is in Auto's hours: from the start to the end, over midnight when
+ * the end is the earlier; never when they are the same time. */
+int night_hours(int minute) {
+    settings();
+    if (minute < 0 || minute >= NS_DAY) return 0;
+    return ns.start < ns.end_min
+               ? minute >= ns.start && minute < ns.end_min
+               : ns.start > ns.end_min && (minute >= ns.start || minute < ns.end_min);
 }
 /* Whether the screen is warmed now: On, or Auto in its hours. */
 static int lit(void) { return ns.on == 1 || (ns.on == 2 && ns.dark); }
@@ -64,6 +89,14 @@ int night_on(void) {
 int night_kelvin(void) {
     settings();
     return ns.kelvin;
+}
+int night_from(void) {
+    settings();
+    return ns.start;
+}
+int night_until(void) {
+    settings();
+    return ns.end_min;
 }
 
 /* The frame's new pixels warmed: its rect, the buffer's rows the canvas's width (stock's 375 x 320
@@ -131,10 +164,23 @@ void night_clock(int dark) {
     if (ns.on == 2) night_set(2, ns.kelvin);
 }
 
-/* The page's save (crossfade.c xfade_save): what night_set showed, into config.ini. */
+/* The times' pages: Auto's hours, shown at once as the clock's crossing is, saved by night_save. */
+void night_set_hours(int from, int until) {
+    settings();
+    ns.start = from, ns.end_min = until;
+    night_clock(clock_night());
+}
+
+/* The page's save (crossfade.c xfade_save): what night_set and night_set_hours showed, into
+ * config.ini. */
 void night_save(void) {
     settings();
     if (ns.on != ns.saved_on) write_int_config(ns.on, "Q2POD", "NIGHTSHIFT");
     if (ns.kelvin != ns.saved_kelvin) write_int_config(ns.kelvin, "Q2POD", "NIGHTK");
+    if (ns.start != ns.saved_start)
+        write_int_config(ns.start / 60 * 100 + ns.start % 60, "Q2POD", "NIGHTFROM");
+    if (ns.end_min != ns.saved_end)
+        write_int_config(ns.end_min / 60 * 100 + ns.end_min % 60, "Q2POD", "NIGHTUNTIL");
     ns.saved_on = ns.on, ns.saved_kelvin = ns.kelvin;
+    ns.saved_start = ns.start, ns.saved_end = ns.end_min;
 }

@@ -89,6 +89,7 @@ def clock(fw):
     """time and localtime_r: hour is what the clock says, None that it can't be read."""
     state = {'hour': 12}
     def local(now, out, *_):
+        C.c_int.from_address(out + 4).value = 0  # on the hour: Night Shift's Auto reads the minute too
         C.c_int.from_address(out + 8).value = state['hour']
         return out
     fw.mock('fw_time', lambda *_: -1 if state['hour'] is None else 1700000000)

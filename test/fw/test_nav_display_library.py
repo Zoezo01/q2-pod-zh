@@ -298,6 +298,14 @@ def titles(view):
     return [item.name or item.labels()[0].text.split(': ')[0] for item in view.children]
 
 
+def test_night_shift_s_row_opens_a_page_of_its_slider_s_row_and_its_auto_s_two_hours(fw):
+    ui = Ui(fw)
+    page = display(fw, ui)
+    ui.click(button_of(page.view(), 'Night Shift'))
+    assert len(page.pages) == 2 and page.title() == 'Night Shift'
+    assert titles(page.view()) == ['Night Shift', 'Auto From', 'Auto Until']
+
+
 def appearance(fw, ui, **config):
     """Display, then its Appearance row: the sub-page over it."""
     page = display(fw, ui, **config)

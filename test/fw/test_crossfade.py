@@ -605,7 +605,11 @@ ROWS = [(0, 'xfade_row', {'XFADE': 1, 'XFADESEC': 5}, 'Crossfade: 5 s', 'Crossfa
         (2, 'resume_row', {'RESUMEMIN': '0'}, 'Resume Songs: Off', 'Resume Songs', 'Off', None),
         (3, 'night_row', {'NIGHTSHIFT': 0}, 'Night Shift: Off', 'Night Shift', 'Off', 'switch_off'),
         (3, 'night_row', {'NIGHTSHIFT': 1}, 'Night Shift: 3400K', 'Night Shift', '3400K', 'switch_on'),
-        (3, 'night_row', {'NIGHTSHIFT': 2}, 'Night Shift: Auto', 'Night Shift', 'Auto', 'switch_on')]
+        (3, 'night_row', {'NIGHTSHIFT': 2}, 'Night Shift: Auto', 'Night Shift', 'Auto', 'switch_on'),
+        (4, 'night_from_row', {}, 'Auto From: 7:00 PM', 'Auto From', '7:00 PM', None),
+        (4, 'night_from_row', {'NIGHTFROM': 0}, 'Auto From: 12:00 AM', 'Auto From', '12:00 AM', None),
+        (5, 'night_until_row', {}, 'Auto Until: 7:00 AM', 'Auto Until', '7:00 AM', None),
+        (5, 'night_until_row', {'NIGHTUNTIL': 1235}, 'Auto Until: 12:35 PM', 'Auto Until', '12:35 PM', None)]
 
 
 @pytest.mark.parametrize('mode, maker, values, row, title, value, switch', ROWS)
@@ -862,18 +866,21 @@ def test_the_slider_moves_only_to_a_new_value_and_its_own_move_is_no_release(fw)
 
 
 @pytest.mark.parametrize('mode, shown', [(0, 'Crossfade: 6 s'), (1, 'Wheel Sensitivity: 60%'), (2, 'Resume Songs: 35 min'),
-                                         (3, 'Night Shift: 2900K')])
+                                         (3, 'Night Shift: 2900K'), (4, 'Auto From: 7:05 PM'),
+                                         (5, 'Auto Until: 7:05 AM')])
 def test_the_rows_follow_the_page(fw, mode, shown):
     """Plus on each guise's page shows at once on its own row, and on no other."""
     page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 3000})
-    makers = ('xfade_row', 'wheel_row', 'resume_row', 'night_row')
+    makers = ('xfade_row', 'wheel_row', 'resume_row', 'night_row', 'night_from_row', 'night_until_row')
     rows = {maker: 0x7300 + 0x10 * i for i, maker in enumerate(makers)}
     for maker, label in rows.items():
         page.row_text(maker, label)
+    menu = page.row_text('night_menu_row', 0x7400)  # Display's Night Shift row, under its page: it reads as that page's
     before = {maker: page.text[label] for maker, label in rows.items()}
     assert page.open(mode) == 0
     page.fire('img_add', CLICK)
     after = {maker: page.text[label] for maker, label in rows.items()}
+    assert menu == before['night_row'] and page.text[0x7400] == after['night_row']
     assert after.pop(makers[mode]) == shown and before.pop(makers[mode]) != shown and after == before
 
 
@@ -920,6 +927,46 @@ def test_night_shifts_wheel_warms_a_step_a_tick_and_turns_it_on(fw):
     assert page.key(NEXT) == 1 and 3000 - kelvin() == 2 * (3000 - one) and str(kelvin()) in page.label()
 
 
+@pytest.mark.parametrize('mode, key, other', [(4, 'NIGHTFROM', 'night_until'), (5, 'NIGHTUNTIL', 'night_from')])
+def test_night_shift_s_times_step_five_minutes_a_tick_and_stop_at_the_day_s_ends(fw, mode, key, other):
+    page = opened(fw, mode, {key: 2345})
+    time = fw.fn('night_from' if mode == 4 else 'night_until', C.c_int)
+    kept = fw.fn(other, C.c_int)()
+    assert page.key(NEXT) == 1 and time() == 23 * 60 + 50 and page.label() == '11:50 PM'
+    page.fire('img_add', CLICK)
+    assert time() == 23 * 60 + 55  # the day's last
+    assert page.key(NEXT) == 1 and time() == 23 * 60 + 55
+    page.fire('img_dec', CLICK), page.key(PREV)
+    assert time() == 23 * 60 + 45 and fw.fn(other, C.c_int)() == kept and not page.config.written
+    assert page.key(CENTER) == 0  # no switch: Centre is stock's, which goes back
+    page.fire('page', DESTROY)
+    assert page.config.written == []  # 23:45 again, as it opened
+    page = opened(fw, mode, {key: 2345})
+    page.shows = 0
+    page.fire('slider_bootvol', CHANGING)
+    assert time() == 0 and page.key(PREV) == 1 and time() == 0 and page.label() == '12:00 AM'
+    for _ in range(19):
+        page.key(NEXT)
+    page.fire('page', DESTROY)
+    assert page.config.written == [(key, 135)]  # 1:35, the clock's digits
+
+
+@pytest.mark.parametrize('at, lands', [(1293, '9:30 PM'), (1298, '9:45 PM'), (3, '12:00 AM'), (1435, '11:45 PM')])
+def test_a_drag_on_night_shift_s_times_lands_on_a_quarter_hour(fw, at, lands):
+    page = opened(fw, 4, {})
+    page.shows = at
+    page.fire('slider_bootvol', CHANGING)
+    assert page.label() == lands
+
+
+def test_night_shift_s_hours_read_as_the_clock_does_in_24_hour_time(fw):
+    fw.var('g_time24h_flag', C.c_ubyte).value = 1
+    page = Page(fw, {'NIGHTUNTIL': 700})
+    assert page.row_text('night_from_row') == 'Auto From: 19:00'
+    assert page.row_text('night_until_row') == 'Auto Until: 07:00'
+    assert page.open(5) == 0 and page.label() == '07:00'
+
+
 @pytest.mark.parametrize('kelvin, tick', [(2000, NEXT), (5000, PREV)], ids=['warmest', 'coolest'])
 def test_a_wheel_tick_past_night_shift_s_end_still_turns_it_on(fw, kelvin, tick):
     """A move turns Night Shift on (crossfade.c take): one that can't go past its end too, its temperature kept."""
@@ -935,7 +982,9 @@ def test_a_wheel_tick_past_night_shift_s_end_still_turns_it_on(fw, kelvin, tick)
 @pytest.mark.parametrize('mode, low, high, step, at, ends', [(0, 0, 15, 1, 5, ('Off', '15 s')),
                                                            (1, 10, 200, 10, 50, ('10%', '200%')),
                                                            (2, 15, 120, 5, 30, ('Off', '120 min')),
-                                                           (3, 0, 30, 1, 26, ('5000K', '2000K'))])
+                                                           (3, 0, 30, 1, 26, ('5000K', '2000K')),
+                                                           (4, 0, 1435, 5, 1140, ('12:00 AM', '11:45 PM')),
+                                                           (5, 0, 1435, 5, 420, ('12:00 AM', '11:45 PM'))])
 def test_the_slider_spans_its_guise_s_values(fw, mode, low, high, step, at, ends):
     page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 2400})
     page.shows = -1

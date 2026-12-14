@@ -7,7 +7,11 @@
  * same way, the length a music track needs to keep its place (resume.c resume_poll). Display's
  * Night Shift row opens it as well (xf.ctx 3): the switch and Centre cycle Off, On and Auto, as
  * Light Mode's row does, and the slider runs NS_COOL to NS_WARM, warmer to the right, a NS_STEP a
- * tick (nightshift.c). Mono Audio's row lives here too (mono_sync). Crossfade fades only with
+ * tick (nightshift.c). Auto From and Auto Until, beside that row on Display's Night Shift page
+ * (settings.c DISPLAY_NIGHT), open it too (xf.ctx 4 and 5): no switch, the time
+ * Auto starts and ends at, shown as the bar's clock shows one (hour_text); the wheel steps
+ * NS_TICK minutes and a drag lands on a quarter hour. Mono
+ * Audio's row lives here too (mono_sync). Crossfade fades only with
  * stock's Gapless on, so turning it on turns Gapless on and, while it is on, Gapless's row stays on
  * (gapless_on, gapless_click, xfade_boot). */
 #include "offsets.inc"
@@ -21,7 +25,10 @@
 #define XF_ROW "label_xfade"     /* the Playback row's label, found again by name */
 #define WHEEL_ROW "label_wheel"  /* and Controls' Wheel sensitivity row's */
 #define RS_ROW "label_resumemin" /* and Playback's Resume Songs row's */
-#define NS_ROW "label_night"     /* and Display's Night Shift row's */
+#define NS_ROW "label_night"     /* and Night Shift's own page's row's */
+#define ND_ROW "label_nightmenu" /* and Display's Night Shift row's */
+#define NF_ROW "label_nightfrom" /* and its Auto's From row's */
+#define NU_ROW "label_nighttill" /* and Until row's */
 #define GAP_SW "img_gapless7"    /* stock's Gapless switch, in its row's button "7" */
 #define RS_MIN 20
 #define RS_MAX 120
@@ -31,7 +38,9 @@ static int feed_level;          /* Crossfeed: the level demo last wrote to CROSS
 static volatile int *feed_flag; /* its shared int, made on the first change */
 static struct {
     int read, on, seconds, done, key[8], stops, counted;
-    int ctx; /* the page's: 0 Crossfade, 1 Wheel sensitivity, 2 Resume Songs, 3 Night Shift */
+    /* the page's: 0 Crossfade, 1 Wheel sensitivity, 2 Resume Songs, 3 Night Shift, 4 and 5 its
+     * Auto's From and Until */
+    int ctx;
     int was[2], setting; /* the page's values last saved (xfade_save); refresh's own set */
     int rs_read, rs_min;
     int opt_read[2], opt[2]; /* Mono Audio (0) and Swap L/R (1) */
@@ -111,10 +120,39 @@ static void night_text(widget_t *label) {
                                                 : tr("Night Shift: Off"));
 }
 
-/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
+/* Night Shift's page's row (settings.c ringnav_display makes it), which opens the slider page, and
+ * Display's, which opens that page: the label, named for refresh(). */
 void night_row(widget_t *label) {
     widget_set_name(label, NS_ROW);
     night_text(label);
+}
+void night_menu_row(widget_t *label) {
+    widget_set_name(label, ND_ROW);
+    night_text(label);
+}
+
+/* A minute of the day as the bar's clock shows it (clock.c clock_show), in its words. */
+static void hour_text(char *t, unsigned size, int minute) {
+    int hour = minute / 60, h12 = (hour + 11) % 12 + 1;
+    if (g_time24h_flag)
+        tk_snprintf(t, size, "%02d:%02d", hour, minute % 60);
+    else
+        tk_snprintf(t, size, hour < 12 ? tr("%d:%02d AM") : tr("%d:%02d PM"), h12, minute % 60);
+}
+static void hours_text(widget_t *label, int until) {
+    char h[32], t[96];
+    hour_text(h, sizeof h, until ? night_until() : night_from());
+    tk_snprintf(t, sizeof t, until ? tr("Auto Until: %s") : tr("Auto From: %s"), h);
+    widget_set_text_utf8(label, t);
+}
+/* The rows below Night Shift's on its page: the time Auto starts at and the time it ends at. */
+void night_from_row(widget_t *label) {
+    widget_set_name(label, NF_ROW);
+    hours_text(label, 0);
+}
+void night_until_row(widget_t *label) {
+    widget_set_name(label, NU_ROW);
+    hours_text(label, 1);
 }
 
 /* An int shared with hciplayer's filter (and q2video): made whole under tmp and renamed, as the
@@ -280,13 +318,14 @@ void xfade_boot(void) {
 }
 
 /* The slider's value: the sensitivity; Resume's minutes, RS_MIN - 5 for Off; Night Shift's steps
- * below NS_COOL, on or off; or 0 for Off, else the length. */
+ * below NS_COOL, on or off; its Auto's hour; or 0 for Off, else the length. */
 static int value(void) {
+    if (xf.ctx >= 4) return xf.ctx == 4 ? night_from() : night_until();
     if (xf.ctx == 3) return (NS_COOL - night_kelvin()) / NS_STEP;
     if (xf.ctx == 2) return resume_min() ? resume_min() : RS_MIN - 5;
     return xf.ctx ? wheel_pct() : xf.on ? xf.seconds : 0;
 }
-static const int steps[] = { 1, 10, 5, 1 }; /* a tick or +/-, by xf.ctx */
+static const int steps[] = { 1, 10, 5, 1, NS_TICK, NS_TICK }; /* a tick or +/-, by xf.ctx */
 
 /* Whether the page has its switch: Crossfade's and Night Shift's. */
 static int switched(void) { return xf.ctx == 0 || xf.ctx == 3; }
@@ -309,7 +348,7 @@ void xfade_save(void) {
     /* no config.ini: Reset Settings Only removed it before its reboot, and stock's writer would
      * make a file of this one key (as volume_save_flush) */
     if (!xf.page || access("/mnt/data/config.ini", 0)) return;
-    if (xf.ctx == 3) {
+    if (xf.ctx >= 3) {
         night_save();
         return;
     }
@@ -328,10 +367,15 @@ static void refresh(void) {
     if ((row = widget_lookup(window_manager(), WHEEL_ROW, 1))) wheel_text(row);
     if ((row = widget_lookup(window_manager(), RS_ROW, 1))) rs_text(row);
     if ((row = widget_lookup(window_manager(), NS_ROW, 1))) night_text(row);
+    if ((row = widget_lookup(window_manager(), ND_ROW, 1))) night_text(row);
+    if ((row = widget_lookup(window_manager(), NF_ROW, 1))) hours_text(row, 0);
+    if ((row = widget_lookup(window_manager(), NU_ROW, 1))) hours_text(row, 1);
     if (!xf.page) return;
-    char t[16];
+    char t[32];
     const char *shown = t; /* a number, or a word translated */
-    if (xf.ctx == 1)
+    if (xf.ctx >= 4)
+        hour_text(t, sizeof t, value());
+    else if (xf.ctx == 1)
         tk_snprintf(t, sizeof t, "%d%%", wheel_pct());
     else if (xf.ctx == 2) {
         tk_snprintf(t, sizeof t, "%d min", xf.rs_min);
@@ -355,7 +399,11 @@ static void refresh(void) {
 }
 
 static void take(int n) {
-    if (xf.ctx == 3) { /* a move turns it on, Auto kept */
+    if (xf.ctx >= 4) { /* shown at once in Auto, saved as the rest (xfade_save) */
+        n = n < 0 ? 0 : n > NS_DAY - NS_TICK ? NS_DAY - NS_TICK : n;
+        if (n == value()) return;
+        night_set_hours(xf.ctx == 4 ? n : night_from(), xf.ctx == 5 ? n : night_until());
+    } else if (xf.ctx == 3) { /* a move turns it on, Auto kept */
         int top = (NS_COOL - NS_WARM) / NS_STEP;
         n = n < 0 ? 0 : n > top ? top : n;
         if (n == value() && night_on()) return;
@@ -391,7 +439,10 @@ static int step(void *ctx, event_t *event) {
 }
 /* A drag's values and its release show and play at once, as every change does. */
 static int slid(void *ctx, event_t *event) {
-    if (!xf.setting) take(widget_get_prop_int(xf.slider, "value", value()));
+    if (xf.setting) return 0;
+    int n = widget_get_prop_int(xf.slider, "value", value());
+    if (xf.ctx >= 4) n = (n + 7) / 15 * 15, n = n > NS_DAY - 15 ? NS_DAY - 15 : n; /* a quarter */
+    take(n);
     return 0;
 }
 static int gone(void *ctx, event_t *event) {
@@ -405,7 +456,7 @@ static int gone(void *ctx, event_t *event) {
 int xfade_page(widget_t *top) { return xf.page && top == xf.page; }
 
 /* The row's click: stock's Boot volume page, its handlers swapped for these; ctx 1 for Wheel
- * sensitivity's row, 2 for Resume Songs', 3 for Night Shift's. */
+ * sensitivity's row, 2 for Resume Songs', 3 for Night Shift's, 4 and 5 for its From and Until. */
 int xfade_open(void *ctx, event_t *event) {
     int mode = (int)(long)ctx, wheel = mode == 1;
     settings();
@@ -438,7 +489,9 @@ int xfade_open(void *ctx, event_t *event) {
     widget_on(xf.slider, EVT_VALUE_CHANGING, slid, 0);
     widget_on(xf.slider, EVT_VALUE_CHANGED, slid, 0);
     widget_on(page, EVT_DESTROY, gone, page);
-    widget_set_text_utf8(title, mode == 3   ? tr("Night Shift")
+    widget_set_text_utf8(title, mode == 5   ? tr("Auto Until")
+                                : mode == 4 ? tr("Auto From")
+                                : mode == 3 ? tr("Night Shift")
                                 : mode == 2 ? tr("Resume Songs")
                                 : wheel     ? tr("Wheel Sensitivity")
                                             : tr("Crossfade"));
@@ -451,7 +504,8 @@ int xfade_open(void *ctx, event_t *event) {
     page_values(xf.was);
     if (!switched()) widget_set_visible(xf.sw, 0, 0);
     slider_set_min(xf.slider, mode == 2 ? RS_MIN - 5 : wheel ? WHEEL_PCT_MIN : 0);
-    slider_set_max(xf.slider, mode == 3   ? (NS_COOL - NS_WARM) / NS_STEP
+    slider_set_max(xf.slider, mode >= 4   ? NS_DAY - NS_TICK
+                              : mode == 3 ? (NS_COOL - NS_WARM) / NS_STEP
                               : mode == 2 ? RS_MAX
                               : wheel     ? 200
                                           : XF_MAX);

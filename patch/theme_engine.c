@@ -166,12 +166,12 @@ const int *clock_now(int *buf) {
 #define LIGHT_FROM 7
 #define LIGHT_UNTIL 19
 int light_day(const int *tm) { return tm && tm[2] >= LIGHT_FROM && tm[2] < LIGHT_UNTIL; }
-/* Night Shift's Auto (nightshift.c) is on while Light Mode's would be dark, 19:00 to 7:00, and
- * off while the clock cannot be read. */
+/* Night Shift's Auto (nightshift.c) is on in its own hours (night_hours: 19:00 to 7:00 unless
+ * set, while Light Mode's would be dark), and off while the clock cannot be read. */
 int clock_night(void) {
     int buf[11];
     const int *tm = clock_now(buf);
-    return tm && !light_day(tm);
+    return tm && night_hours(tm[2] * 60 + tm[1]);
 }
 void light_apply(const int *tm) {
     if (st.light != 2 || st.card_page || light_day(tm) == st.light_day) return;

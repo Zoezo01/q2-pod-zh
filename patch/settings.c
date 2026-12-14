@@ -3,7 +3,8 @@
 #include "navigation.h"
 extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(widget_t *label),
     mono_row(widget_t *label), swap_row(widget_t *label), night_row(widget_t *label),
-    xfade_gapless_row(widget_t *view);
+    night_menu_row(widget_t *label), night_from_row(widget_t *label),
+    night_until_row(widget_t *label), xfade_gapless_row(widget_t *view);
 extern int mono_click(void *ctx, event_t *event), swap_click(void *ctx, event_t *event);
 extern int ringnav_reboot(void);
 
@@ -1090,7 +1091,8 @@ static void setting_row(widget_t *view, int i) {
  * holding a 335x70 s_btn_listitem button with a 52px icon, a 24px label at x 72 and list_into).
  * Its fourth, Show Navigation Bar, goes: the themes own the bar and each list's box, so stock's
  * switch is held on (tools/build.py NAV_SHOWN). Smart Awake and Night Shift (the brightness icon,
- * opening its slider page, crossfade.c) join them, then Appearance and Coverflow, each opening
+ * opening a page of its slider page's row and its Auto's two hours', crossfade.c) join them, then
+ * Appearance and Coverflow, each opening
  * stock's page again (display_open) with its stock rows dropped and its own instead: Theme, Light
  * Mode, Accent, Corners, Home, Shortcut, Battery, Time in Title, Centred Now Playing; Artist View,
  * Sort and Refresh Cover Flow. Controls is System settings' row (ringnav_systemset) on the
@@ -1115,7 +1117,8 @@ int ringnav_display(widget_t *win, void *ctx) {
     if (!sub) {
         widget_destroy(widget_get_child(view, 3)); /* Show Navigation Bar */
         setting_row(view, 7);
-        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)3));
+        night_menu_row(
+            list_row_into(view, "display_backlight", display_open, (void *)DISPLAY_NIGHT));
         for (int i = DISPLAY_APPEARANCE; i <= DISPLAY_COVERFLOW; ++i)
             widget_set_text_utf8(list_row_into(view, sub_icons[i], display_open, (void *)(long)i),
                                  tr(titles[i]));
@@ -1125,7 +1128,8 @@ int ringnav_display(widget_t *win, void *ctx) {
     widget_destroy_children(view);
     widget_t *nav = widget_lookup(win, "view_navbar", 1),
              *title = nav ? widget_get_child(nav, 0) : 0;
-    if (title) widget_set_text_utf8(title, tr(titles[sub]));
+    const char *name = sub == DISPLAY_NIGHT ? N_("Night Shift") : titles[sub];
+    if (title) widget_set_text_utf8(title, tr(name));
     if (sub == DISPLAY_THEMES) { /* the built-ins, then theme_pick.c's */
         accent();
         for (int i = 0; i < THEME_ROWS; ++i) {
@@ -1143,6 +1147,12 @@ int ringnav_display(widget_t *win, void *ctx) {
     }
     if (sub == DISPLAY_STARTUP) { /* startup_pick.c's rows */
         startup_rows(view);
+        return result;
+    }
+    if (sub == DISPLAY_NIGHT) { /* Night Shift's slider page, then its Auto's two hours' */
+        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)3));
+        night_from_row(list_row_into(view, "display_backlight", xfade_open, (void *)4));
+        night_until_row(list_row_into(view, "display_backlight", xfade_open, (void *)5));
         return result;
     }
     if (sub == DISPLAY_COVERFLOW) {
