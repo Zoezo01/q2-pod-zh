@@ -2532,6 +2532,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         if (mark == HOME_MARK_DOT || (!mark && !band)) {
             unsigned mc = card_theme_home_mark_color();
             rect_t dot = { HOME_DOT_X, r.y + (r.h - HOME_DOT) / 2, HOME_DOT, HOME_DOT };
+            if (!mc && band && st.sel_accent) mc = sel_text(S) ?: 0xffffff;
             if (mc) ui_ink_raw(1);
             fill_box(canvas, &dot,
                      mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),

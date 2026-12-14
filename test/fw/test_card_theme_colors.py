@@ -691,6 +691,18 @@ def test_minimal_homes_other_rows_take_the_stated_muted(fw, card, st, ct, lines,
     assert st('raw_ink', C.c_uint).value == 0
 
 
+@pytest.mark.parametrize('theme', ['modern', 'compact'])
+@pytest.mark.parametrize('selection, ink', [(0xffddaa, 0x231104), (0x231104, 0xffddaa)])
+def test_home_dot_on_a_band_uses_the_selected_text(fw, card, theme, selection, ink):
+    load(fw, card, theme_file(b'color bg #202020', b'color select #%06x' % selection,
+                              b'color select-text #%06x' % ink, b'home mark dot'), theme)
+    view, _ = library(fw, Ui(fw), name='home_page')
+    view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
+    canvas = RowCanvas(fw)
+    paint_rows(fw, view, canvas)
+    assert canvas.boxes[-1][1] == rgba(ink)
+
+
 def test_minimal_homes_dot_is_the_text_on_a_stated_selection(fw, card, st):
     """Minimal's Home marks its row with a dot, white in stock's terms: the text's own colour, as the fill is final."""
     load(fw, card, theme_file(b'color bg #f3efe6', b'color text #2b1d12', b'accent #b8471f', b'color select #b8471f'), 'minimal')
