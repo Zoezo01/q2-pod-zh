@@ -119,6 +119,20 @@ const char *output_device(char *vol) {
     return way == 1 ? "plug:bluealsa" : way == 2 ? "usb" : 0;
 }
 
+/* hciplayer off the PCM before a helper outside it opens the output (output_device). Playing or
+ * paused: stock's stop, whose mclStop waits for hciplayer to close it. Stopped, that stop sends
+ * hciplayer nothing (mclStop with demo not playing only notes the status), yet a queue's natural
+ * end left the PCM open and RUNNING on ALSA's silence fill with nothing written, and a helper's
+ * open failed busy: mcl-orderstop closes it, the jacks' drained first, while hciplayer isn't
+ * playing (docs/internals.md, The old track's end). The queue keeps its position.
+ * ponytail: on Bluetooth hciplayer ignores mcl-orderstop and keeps its bluealsa PCM. */
+void player_off(void) {
+    if (mclGetPlayStatus() != 1)
+        player_stop();
+    else
+        mclOrderStop();
+}
+
 /* The headphone output readied as stock's player_start readies it before each track (headset mode,
  * DAC powered, PCM mode, unmuted, the volume); Bluetooth's way left alone. For a source app's
  * sink (source.c) and a card game's sound (addon.c). */

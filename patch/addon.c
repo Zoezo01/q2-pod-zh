@@ -1134,7 +1134,7 @@ static void poll_one(app_t *a) {
  *                                     rising anticlockwise), sent once a UI loop pass
  *   "v LEVEL", "v LEVEL ARG"          the volume, 0 to 100, to a game with the sound (game_volume)
  * Play/Pause and the side buttons stay the music's, as stock has them under the Games page, unless
- * the game's q2app says audio=1: the sound is then the game's (player_stop and dac_take before it
+ * the game's q2app says audio=1: the sound is then the game's (player_off and dac_take before it
  * starts; the output device and, on Bluetooth or USB, the volume as its arguments, as q2video
  * gets them, and opened as q2video opens them, video.c sound_open; g_dacoff_time held
  * while it runs), those keys reach it as "k d|u 171", 222 and 223, a headset's buttons do nothing
@@ -1290,7 +1290,8 @@ static void sound_back(void) {
 
 /* An audio=2 game's /tmp/q2-<id>.audio, read every ADDON_POLL_MS: "game" takes the sound as an
  * audio=1 game's start does, the local queue stopped with its place kept (player_save_stop, stock's
- * own stop for a Bluetooth drop), and the file then holds the game's q2video arguments as one line
+ * own stop for a Bluetooth drop) or, stopped already, hciplayer off the PCM (player_off), and the
+ * file then holds the game's q2video arguments as one line
  * ("plughw:0,0", "plug:bluealsa 40", "usb h40"); "music", once the game has closed its PCM, gives
  * the sound back (sound_back) and the file is removed. Anything else, the answer too, is left. */
 static void game_sound(void) {
@@ -1314,7 +1315,7 @@ static void game_sound(void) {
         if (gm.back == 2 || gm.back == 3) /* the place, as player_save_stop reads it */
             mclGetPlayTime(&gm.seek, &len), player_save_stop();
         else
-            player_stop();
+            player_off();
     }
     const char *dev = output_device(vol);
     if (take && !dev) dac_take();
@@ -1370,7 +1371,7 @@ static int game_start(app_t *a, const char *uri, const char *ctx) {
         headset_manual();
         media_yield();
         station_stop();
-        player_stop();
+        player_off();
         dev = output_device(vol);
         if (!dev) dac_take();
     }
