@@ -1,9 +1,10 @@
 /* The volume panel: stock's volume dialog, drawn over Now Playing's times or on its own. */
 #include "navigation.h"
 
-/* The dialog vol_paint last drew, its value and the redraw timer; the page dots it hid. */
+/* The dialog vol_paint last drew, its value and the redraw timer; the page dots and clear-mode
+ * Now Playing widgets it hid. */
 static struct {
-    widget_t *vol_dialog, *vol_dots;
+    widget_t *vol_dialog, *vol_dots, *vol_hid[3];
     int vol_drawn;
     unsigned vol_timer;
 } vd __attribute__((section(".scratch")));
@@ -46,6 +47,17 @@ static void dots_back(void) {
     vd.vol_dots = (void *)0;
 }
 
+/* Now Playing's progress bar and times back after a volume clear overlay (vol_paint). */
+static void np_clear_back(void) {
+    int any = 0;
+    for (int i = 0; i < 3; ++i)
+        if (vd.vol_hid[i]) {
+            if (st.np_win) widget_set_visible(vd.vol_hid[i], 1, 0), any = 1;
+            vd.vol_hid[i] = (void *)0;
+        }
+    if (any && st.np_win) widget_invalidate_force(st.np_win, (void *)0);
+}
+
 /* Every VOL_POLL_MS while the dialog vol_paint drew is still on top: a changed volume repaints it
  * whole. Stock's own invalidation of the hidden slider does not reliably reach the screen, so the
  * bar would stop following the wheel after a tick or two. */
@@ -56,6 +68,7 @@ static int vol_poll(const void *info) {
         vd.vol_timer = 0;
         vd.vol_dialog = (void *)0;
         dots_back();
+        np_clear_back();
         return 0; /* RET_OK: removed */
     }
     if (widget_get_prop_int(vol, "value", 0) != vd.vol_drawn)
@@ -133,7 +146,22 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     vd.vol_dialog = top;
     vd.vol_drawn = level;
     if (!vd.vol_timer) vd.vol_timer = timer_add(vol_poll, (void *)0, VOL_POLL_MS);
+    int clear = np && !beside;
     if (!beside) dots_back();
+    if (!clear) np_clear_back();
+    if (clear && vd.vol_timer) {
+        widget_t *under[3] = { st.np_slider, st.np_elapsed, st.np_remain };
+        int hid = 0;
+        for (int i = 0; i < 3; ++i)
+            if (under[i] && under[i] != vd.vol_hid[i] && widget_get_visible(under[i])) {
+                widget_set_visible(vd.vol_hid[i] = under[i], 0, 0);
+                hid = 1;
+            }
+        if (hid) {
+            vd.vol_drawn = -1;
+            return;
+        }
+    }
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR), s[12] = { 'V', 'o', 'l', 'u', 'm', 'e', ' ' },
              k = np ? 7 : 0;
     if (qs) { /* no number */
@@ -175,8 +203,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         if (np_centred()) /* and Centred's bar, whose track shows what is under it */
             canvas_fill_rect(canvas, bar.x, bar.y, bar.w, bar.h);
     } else if (np) {
-        canvas_set_fill_color(canvas, RGBA(0));
-        canvas_fill_rect(canvas, area.x, area.y, area.w, area.h);
+        /* progress bar and times are hidden above so the volume bar floats over the page */
     } else {
         /* unsigned, as draw_letter's: 0xd9 << 24 is past INT_MAX */
         fill_box(canvas, &area, ((unsigned)LETTER_ALPHA << 24) | FILL_RGB, LETTER_RADIUS);
@@ -193,7 +220,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     }
     /* Classic's times' paper under the bar, else the band's or panel's white, as the setter shows
      * it */
-    limit_mark(canvas, beside ? RGBA(scheme()->ink) : ui_ink(0xffffffffu), bar.x, bar.w,
+    limit_mark(canvas, beside || clear ? RGBA(scheme()->ink) : ui_ink(0xffffffffu), bar.x, bar.w,
                bar.y + bar.h, max);
     stock_canvas_set_fill_color(canvas, fill);
     if (beside) {

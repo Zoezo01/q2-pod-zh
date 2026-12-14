@@ -970,6 +970,7 @@ void language_removing(const char *dir);
 const char *theme_sync(const char *id);
 const char *theme_removing(const char *id);
 int card_theme_words(const char *text, const char *key, char *to, unsigned max);
+int card_theme_home_mark(void);
 /* stock's T9 as it loads: a Chinese pack's starts in pinyin */
 void language_keyboard(widget_t *kb);
 /* The firmware's own card folders, .<each>, never a card app's: the App Store lists no app by one

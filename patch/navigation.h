@@ -660,6 +660,10 @@ const stops_t *card_theme_sep(const stops_t *own);
 int card_theme_knob(const scheme_t *S, const char *name, unsigned tint[2]);
 int card_theme_muted(unsigned *color);
 unsigned card_theme_quiet(void);
+int card_theme_icons_mono(int def);
+unsigned card_theme_icon_tint(void);
+int card_theme_home_mark(void);
+unsigned card_theme_home_mark_color(void);
 /* theme_pick.c: Appearance → Theme's installed themes and Card Theme, after the built-ins
  * (settings.c ringnav_display), the pick's copies gone, and IPOD THEME_ID read */
 void theme_pick_rows(widget_t *view);
