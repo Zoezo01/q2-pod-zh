@@ -2180,6 +2180,7 @@ FUNCTIONS = {
  'mclGetPlayStatus': ('int', 'void'),  # 1 stopped, 2 playing, 3 paused (mclStop, mclSetResume, mclSetPause)
  'player_stop': ('int', 'void'),
  'player_save_stop': ('int', 'void'),  # a playing or paused queue stopped, its status and place kept for player_save_start; nothing when stopped
+ 'mclOrderStop': ('int', 'void'),  # {mcl-orderstop}, whatever the status (mclStop sends nothing when demo isn't playing): hciplayer closes a PCM left open (output_volume.c player_off)
  'player_save_start': ('int', 'int'),  # pause: mclStartPlayer at the saved seek, then paused if set
  'mclSetSavePlayStatus': ('int', 'int'),  # what player_save_start resumes: 2 playing, 3 paused, 1 nothing (0x5c2458)
  'mclGetSavePlayStatus': ('int', 'void'),  # player_save_stop's mclGetPlayStatus, unless that was 1

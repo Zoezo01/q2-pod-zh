@@ -58,7 +58,7 @@ static const char *url_of(const list_t *l, int i) { return l->buf + l->url[i]; }
 static int start(const char *url) {
     char vol[5];
     const char *out = output_device(vol);
-    player_stop();        /* hciplayer holds the PCM even paused */
+    player_off();         /* hciplayer holds the PCM even paused, and after a queue's end */
     if (!out) dac_take(); /* without it the PCM takes the sound and the jack stays silent */
     int pid = fork();
     if (!pid) {

@@ -208,9 +208,11 @@ def test_an_app_playing_over_local_music_stops_it_readies_the_dac_and_owns_the_k
     assert len(fw.calls('player_stop')) == len(fw.calls('mclSetPcmMode')) == 1  # once a start, not a poll
 
 
-def test_stopped_local_music_is_not_stopped_again(fw):
+def test_stopped_local_music_is_not_stopped_again_and_hciplayer_lets_go_of_the_pcm(fw):
+    """A queue's natural end left hciplayer's PCM open: mcl-orderstop closes it before the DAC is readied."""
     playing(fw, status=STOPPED)
-    assert not fw.calls('player_stop') and len(fw.calls('mclSetPcmMode')) == 1
+    take = [n for n, _ in fw.calls() if n in ('player_stop', 'mclOrderStop', 'mclSetPcmMode')]
+    assert take == ['mclOrderStop', 'mclSetPcmMode']
 
 
 def test_a_local_track_starting_tells_the_source_to_stop_and_waits_till_it_says_paused(fw):
