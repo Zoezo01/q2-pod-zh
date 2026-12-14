@@ -9138,10 +9138,10 @@ RSTATE,RSOCK='/tmp/q2station.state','/tmp/q2station.sock'
 # A station: local music stops, then q2video -r on the headphone DAC's PCM with the URL as plain argv, Now Playing
 # under the app's name. The page says it connects.
 m=NetMachine(); m.top=m.node('window','home_page'); home=m.top
-m.forked=0; stations(m)  # the child, which execs and never returns
+m.play=2; m.forked=0; stations(m)  # local music playing, the child execs and never returns
 names=[c[0] for c in m.calls]; assert names.index('player_stop')<names.index('config_outputchannel')<names.index('mclSetMute')<names.index('fork')
 assert m.execs==[('/usr/bin/q2video','/usr/bin/q2video','-r','plughw:0,0',('https://three/c?x=1',0))]
-m.forked=4343; assert stations(m)==1; np=m.top; assert m.nodes[np]['name']=='sourcenp_page'
+m.play=1; m.forked=4343; assert stations(m)==1; np=m.top; assert m.nodes[np]['name']=='sourcenp_page'
 m.advance(500); assert m.labels(np)==['Tuner','Three','','','Connecting…','','','Nothing playing']
 # The heart, at local Now Playing's place, empty: the app's favourites are its own to know.
 heart=next(w for w in m.nodes[np]['children'] if m.nodes[w].get('image') in ('play_fav','play_unfav'))
@@ -9498,10 +9498,13 @@ def start(way):
     g.way=way; g.forked=0; g.execs=[]; g.calls=[]; gn('addon_game_start',0)  # the child
     return [c[0] for c in g.calls]
 assert gn('addon_games')==1 and gn('addon_game_audio')==0  # scanned: the game is listed, none runs
+g.play=2  # start over a playing track
 g.word(syms['g_dacoff_time'],0xffffffff); g.byte(syms['g_headset_output'],1); g.byte(syms['g_volume'],42); names=start(0)
 take=[n for n in names if n in ('player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume','fork')]
 assert take==['player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume','fork'] and g.execs[-1]==(GB,GB,'plughw:0,0','',0)
 names=start(1); assert 'player_stop' in names and 'config_outputchannel' not in names and g.execs[-1]==(GB,GB,'plug:bluealsa','42',0)
+g.play=1  # after the queue ends, hciplayer still owns the PCM
+names=start(0); assert 'player_stop' not in names and names.index('mclOrderStop')<names.index('config_outputchannel')<names.index('fork')
 g.byte(syms['g_usbvol_mode'],0); g.word(O['USB_MIXER'],0xfffffffe); start(2); assert g.execs[-1]==(GB,GB,'usb','h42',0)
 g.way=0; g.forked=4243; assert gn('addon_game_start',0)==1 and gn('addon_game_front')==1 and gn('addon_game_audio')==1
 g.handlers[inp+12]='stock_input'
