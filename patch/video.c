@@ -447,6 +447,9 @@ static int sink(char **argv) {
     /* an end, not a quit or a lost device: the buffer's last 200 ms still play (never paused in
      * ALSA, so the drain ends) */
     if (au.done && !quit && !au.error[0]) snd_pcm_drain(au.pcm);
+    /* closed before the socket goes, which source.c takes as the device free; a quit's writer may
+     * still be in it, so that one's is left to the exit */
+    if (au.pcm && au.done) snd_pcm_close(au.pcm);
     unlink(SINK_SOCK);
     return !au.pcm;
 }
