@@ -1,12 +1,9 @@
 # Changelog
 
-**Unreleased**
-
-- Player apps now see a favourite added or removed on the Q2 without waiting for the song to change (#754).
-- In **Display → Appearance → Now Playing**, choose **Left**, **Centred** or **Centred 1.x**. The 1.x layout keeps the status bar, plain background and controls visible. Reopen Now Playing to see the change (#752).
-- Playback with the screen off checks for work ten times a second again, as in 2.0.1.
-- Card apps: a card app or game that plays its own sound, or a station from a card app, gets the sound after an album has played to its end. It couldn't open the headphone or USB output until a song had been played and paused first.
-
+- **2.0.3**:
+  - Player apps now see a favourite added or removed on the Q2 without waiting for the song to change (#754).
+  - In **Display → Appearance → Now Playing**, choose **Left**, **Centred** or **Centred 1.x**. The 1.x layout keeps the status bar, plain background and controls visible. Reopen Now Playing to see the change (#752).
+  - Card apps, games and stations can use the headphone or USB output after an album ends. Previously you had to play and pause a song first.
 - **2.0.2**:
   - Spotify: Spotify is now a card app, so Q2 Pod is smaller. After you update Q2 Pod, install **Spotify** from **Library → App Store**. Your login and downloads from the previous version stay. Its row, page and Now Playing work as before: on Now Playing, push Centre two times to scrub, and a song you select opens Now Playing. **Streaming → Configuration** no longer has **Spotify Cache** and **Erase Spotify Data**: **Remove** in the App Store erases Spotify's login and downloads. **Remove Tracks…** in Storage Management is gone: **Clear All Downloads…** and each playlist's **Remove Download** stay.
   - Display: the **Startup Screen** animation plays at its own speed. It ran at about 10 frames a second whatever the GIF; now each frame shows as long as the GIF says, up to 30 frames a second (GIFs of up to 30 frames a second can be picked). The animation takes the GIF's own size on the Q2, not up to 3 MB. An animation picked before still plays, at 15 frames a second, until you pick one again.
