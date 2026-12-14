@@ -6467,7 +6467,7 @@ assert row_text(shortcut)=='Shortcut: Playlists'
 assert kids==[rows[3],status_row,time_title,show_q2,rate,light,rows[0],corners,rows[1],shortcut,rows[2],centred,hide] and m.nodes[rows[0]].get('visible',1)==1  # Theme, Status Bar, Time in Title, Show Wordmark, Show Sample Rate, Light Mode, Accent, Corners, Home, Shortcut, Battery, Centred Now Playing, Hide (Startup Screen: no GIF on the card, none in use)
 assert [row_text(r) for r in (show_q2,hide)]==['Show Wordmark: On','Hide'],[row_text(r) for r in (show_q2,hide)]
 assert [row_text(r) for r in (rate,kids[-1])]==['Show Sample Rate','Hide']  # the bar's rows, then the Hide page's row last
-assert m.icons_set==['system_display']*3+['switch_on']+['system_display']*2+['switch_off']+['system_display']*3+['switch_off','playset_covermode','playset_covermode','system_powermanager','playset_covermode','switch_off']+['system_display','list_into'],m.icons_set
+assert m.icons_set==['system_display']*3+['switch_on']+['system_display']*2+['switch_off']+['system_display']*3+['switch_off','playset_covermode','playset_covermode','system_powermanager','playset_covermode']+['system_display','list_into'],m.icons_set
 assert all(m.nodes[r]['type']=='list_item' and m.nodes[r]['style']=='s_listitem_black' for r in rows)
 buttons=[m.nodes[r]['children'][0] for r in rows]; labels=[m.nodes[b]['children'][1] for b in buttons]
 for b,l in zip(buttons,labels):
@@ -6494,9 +6494,8 @@ f,ctx=m.handler(m.nodes[scrub_one]['children'][0],O['EVT_CLICK']); m.calls=[]
 assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and not did(m,'image_manager_unload_all')
 assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(1,'IPOD','SCRUBSINGLE')]
 m.call(address=f,args=(ctx,m.event,0,0),gap=0)
-# Centred Now Playing (IPOD NPCENTRED): a switch that only saves; the next Now Playing opens stock's
-# own page (PLAYING_STOCK) through the window loader, and no other window changes.
-centred_label=m.nodes[m.nodes[centred]['children'][0]]['children'][1]; assert m.nodes[centred_label]['text']=='Centred Now Playing'
+# Now Playing (IPOD NPCENTRED): the selection changes only the next Now Playing's asset.
+centred_label=m.nodes[m.nodes[centred]['children'][0]]['children'][1]; assert m.nodes[centred_label]['text']=='Now Playing: Left'
 f,ctx=m.handler(m.nodes[centred]['children'][0],O['EVT_CLICK']); m.calls=[]
 assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and not did(m,'image_manager_unload_all')
 assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(1,'IPOD','NPCENTRED')]
@@ -6505,6 +6504,9 @@ def loaded(name):
     m.calls=[]; m.call(address=load,args=(m.string(name),0,0,0),gap=0)
     return [m.text(c[1]) for c in m.calls if c[0]=='stock_ui_load']
 assert loaded('playing_page')==['playing_page_stock'] and loaded('home_page')==['home_page']
+assert m.nodes[centred_label]['text']=='Now Playing: Centred'
+m.call(address=f,args=(ctx,m.event,0,0),gap=0)
+assert m.nodes[centred_label]['text']=='Now Playing: Centred 1.x' and loaded('playing_page')==['playing_page_original']
 m.call(address=f,args=(ctx,m.event,0,0),gap=0); assert loaded('playing_page')==['playing_page']; passed()
 # Geometry sets: the first system_bar load rewrites only the stock immediates whose set value differs.
 settings_m=m  # the Appearance cases go on with it below
@@ -7425,9 +7427,9 @@ m.paint(view); assert CL_SEL(3) in [b[4] for b in m.bands] and CL_SEL(2) not in 
 m,view,rows=display({'THEME':'1','CLASSIC_LIGHT_ACCENT':'7'})
 assert [row_text(r) for r in m.nodes[view]['children']][:4]==['Theme: Classic','Status Bar: Theme','Time in Title: On','Show Wordmark: On']
 m,view,rows=display({'THEME':'2','ACCENT':'7'})
-assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Modern','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Graphite','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Centred Now Playing','Hide']
+assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Modern','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Graphite','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Now Playing: Left','Hide']
 m,view,rows=display({'THEME':'9'})
-assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Minimal','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Ivory','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Centred Now Playing','Hide']
+assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Minimal','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Ivory','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Now Playing: Left','Hide']
 passed()
 # Classic's stops painter: a 52 px selected row is the #94c7de top line, Classic Blue's six stops over the
 # 50 rows below it and the #004184 edge on its last, full width and square, its colours final
@@ -9138,10 +9140,10 @@ RSTATE,RSOCK='/tmp/q2station.state','/tmp/q2station.sock'
 # A station: local music stops, then q2video -r on the headphone DAC's PCM with the URL as plain argv, Now Playing
 # under the app's name. The page says it connects.
 m=NetMachine(); m.top=m.node('window','home_page'); home=m.top
-m.forked=0; stations(m)  # the child, which execs and never returns
+m.play=2; m.forked=0; stations(m)  # local music playing, the child execs and never returns
 names=[c[0] for c in m.calls]; assert names.index('player_stop')<names.index('config_outputchannel')<names.index('mclSetMute')<names.index('fork')
 assert m.execs==[('/usr/bin/q2video','/usr/bin/q2video','-r','plughw:0,0',('https://three/c?x=1',0))]
-m.forked=4343; assert stations(m)==1; np=m.top; assert m.nodes[np]['name']=='sourcenp_page'
+m.play=1; m.forked=4343; assert stations(m)==1; np=m.top; assert m.nodes[np]['name']=='sourcenp_page'
 m.advance(500); assert m.labels(np)==['Tuner','Three','','','Connecting…','','','Nothing playing']
 # The heart, at local Now Playing's place, empty: the app's favourites are its own to know.
 heart=next(w for w in m.nodes[np]['children'] if m.nodes[w].get('image') in ('play_fav','play_unfav'))
@@ -9498,10 +9500,13 @@ def start(way):
     g.way=way; g.forked=0; g.execs=[]; g.calls=[]; gn('addon_game_start',0)  # the child
     return [c[0] for c in g.calls]
 assert gn('addon_games')==1 and gn('addon_game_audio')==0  # scanned: the game is listed, none runs
+g.play=2  # start over a playing track
 g.word(syms['g_dacoff_time'],0xffffffff); g.byte(syms['g_headset_output'],1); g.byte(syms['g_volume'],42); names=start(0)
 take=[n for n in names if n in ('player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume','fork')]
 assert take==['player_stop','config_outputchannel','mclSetPcmMode','mclSetMute','device_set_volume','fork'] and g.execs[-1]==(GB,GB,'plughw:0,0','',0)
 names=start(1); assert 'player_stop' in names and 'config_outputchannel' not in names and g.execs[-1]==(GB,GB,'plug:bluealsa','42',0)
+g.play=1  # after the queue ends, hciplayer still owns the PCM
+names=start(0); assert 'player_stop' not in names and names.index('mclOrderStop')<names.index('config_outputchannel')<names.index('fork')
 g.byte(syms['g_usbvol_mode'],0); g.word(O['USB_MIXER'],0xfffffffe); start(2); assert g.execs[-1]==(GB,GB,'usb','h42',0)
 g.way=0; g.forked=4243; assert gn('addon_game_start',0)==1 and gn('addon_game_front')==1 and gn('addon_game_audio')==1
 g.handlers[inp+12]='stock_input'
@@ -10730,15 +10735,15 @@ m=ShelfMachine({LIST:bytearray((ROOT/'sources.list').read_bytes()),SPOT_TAG:byte
                 '/proc/mounts':bytearray(b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n')})  # the card, for card_mounted before a remove
 m.rockbox_mode=0; m.wifi=-1; apps_open(m)
 BLANK=m.labels()[2]; assert BLANK in ('',' ')  # Check for Updates' blank detail: ' ' under a theme's separators
-assert m.labels()==['App Store','Check for Updates',BLANK,'AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
+assert m.labels()==['App Store','Check for Updates',BLANK,'AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','Ear Lab','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Snapify','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install'] and not m.threads; passed()  # the Apps tab: no themes without Rockbox
 tab=lambda key: m.call(address=payload_syms['store_tabs_key'],args=(m.page,O[key],0,0),gap=0,count=5_000_000)
 assert tab('KEY_FWD_BTN')==1 and m.labels()==['App Store','Check for Updates',BLANK,'2048','Install','Arcade Games','Install','Artemis','Install','Buddy','Install','Cave Story','Install','Chess & Checkers','Install','ClassiCube','Install','Connect Four','Install','Daily Red','Install','Dino Runner','Install','Doom','Install','Emu Hub','Install','Flappy Bird','Install','iPod Classic: Collection','Install','Music Quiz','Install','Q2 Hero','Install','Q2A Miami','Install','Six Track','Install','Tic-Tac-Toe','Install','Wings','Install','Wordle','Install']
 assert tab('KEY_BACK_BTN')==1 and m.labels()[3:5]==['AirPlay','Install'] and tab('KEY_CENTER')==0; passed()  # Next opens Games, Previous Apps
 m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.librespot']=[]; apps_open(m)
-assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']
+assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','Ear Lab','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Snapify','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']
 SP=m.labels().index('Spotify')  # its name's label, its state's next; its row SP//2, the rows by name under Update All
 m.reply=(ROOT/'test/shelf/q2-librespot.json').read_bytes(); shelf_job(m)
-assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of fifty, an app's after the games: its redirect, headers only, no API request
+assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of fifty-two, an app's after the games: its redirect, headers only, no API request
 assert m.opts[10065]=='/etc/scrobble-ca.pem' and m.opts[64]==1 and m.opts[81]==2 and 20108 not in m.opts
 assert m.labels()[SP+1]=='Update' and m.labels()[2]=='Checked just now' and '/tmp/q2-shelf.json' not in m.files  # q2-v1.8 against the latest q2-v1.9
 assert m.toasts[-1][3]=='2 apps can be updated'; passed()  # the opening check's end, the page on top: Rockbox, there by hand, and Spotify
@@ -10760,7 +10765,7 @@ m.close(); m.wifi=3; m.now+=11*60*1000; apps_open(m); assert len(m.threads)==5
 m.row(3); assert m.toasts[-1][3]=='Stopped checking for updates'; shelf_job(m); assert len(m.threads)==5 and m.toasts[-1][3]=='Stopped checking for updates'; passed()
 m.close(); m.rockbox_mode=0; m.dirs.pop('/mnt/mmc/.librespot'); m.reply=(ROOT/'test/shelf/q2-rockbox.json').read_bytes()
 toasts=len(m.toasts); apps_open(m); shelf_job(m); assert len(m.toasts)==toasts  # the opening check: nothing to update, nothing said
-assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']  # not stopped: checked again
+assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','Ear Lab','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Install','RockWheel','Install','Snapify','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']  # not stopped: checked again
 RB=m.labels().index('Rockbox')  # its name's label; its row RB//2, the rows by name
 assert len(m.threads)==6
 m.row(RB//2); assert len(m.threads)==7 and m.labels()[RB+1]=='Checking…'; m.row(RB//2); shelf_job(m); assert m.toasts[-1][3]=='Download cancelled'
@@ -10778,7 +10783,7 @@ assert m.moves[-2:]==['/mnt/mmc/.q2/apps/rockbox.files','/mnt/mmc/.q2/apps/rockb
 assert m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2' and m.files['/mnt/mmc/.rockbox/fonts/a b.fnt']==b'f'
 assert m.files['/mnt/mmc/.q2/apps/rockbox.files']==b'.rockbox/rockbox\n.rockbox/codecs/flac.codec\n.rockbox/fonts/a b.fnt\n'
 assert not [f for f in m.files if '.q2/staging' in f] and 'sync' in m.systems; passed()
-assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']; passed()  # the rows built again
+assert m.labels()==['App Store','Check for Updates','Checked just now','AirPlay','Install','Ambient','Install','Attune','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','Ear Lab','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Installed','Rockbox Themes','Install','RockWheel','Install','Snapify','Install','Soulseek','Install','Spotify','Install','Subsonic','Install','Tailscale','Install','Toolbox','Install','Utilities','Install','Vault','Install','Videos','Install']; passed()  # the rows built again
 m.listing='        1  10-06-2026 13:18   .rockbox/../../x\n'; m.files.pop('/mnt/mmc/.q2/apps/rockbox.tag'); m.row(RB//2); shelf_job(m)
 assert m.toasts[-1][3]=='The download is not a usable app' and m.files['/mnt/mmc/.rockbox/rockbox']==b'ELF3.2'; passed()
 m.close(); passed()
@@ -12332,7 +12337,7 @@ cm.call(address=HOOKS['ui_loader_load_widget_with_parent'][0],args=(cm.string('s
 assert [cm.text(c[1]) for c in cm.calls if c[0]=='stock_ui_load']==['compact_system_bar'] and {cm.get(a)&0xffff for a,v in SITES.items() if v=='pitch'}=={32}
 tramp={n:int(manifest['patch_symbols'][f'stock_{n}_trampoline'],16) for n in ('color','image','display')}  # display's, rebound since
 m,view,_=display({'THEME':'4'})
-assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Compact','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Graphite','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Centred Now Playing','Hide']
+assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Compact','Status Bar: Theme','Time in Title','Show Wordmark: On','Show Sample Rate','Light Mode: Off','Accent: Graphite','Rounded Corners','Home: Split','Shortcut: Playlists','Battery: Icon','Now Playing: Left','Hide']
 m,view,_=display({'THEME':'4'},sub=4)
 assert [row_text(r) for r in m.nodes[view]['children']]==['Minimal','Modern','Classic','Classic Modern'] and m.icons_set==['unselect']*4; passed()
 # An installed theme picked (theme_pick.c): its copy, Slate on Compact, is this start's. The Theme row names it, and the

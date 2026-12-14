@@ -780,6 +780,7 @@ def playing_page(root, g=SET0):
 # moment, then fades. The title and artist hold at their start as every scrolling label does, and the lyrics span
 # their column, as the iPod page's span the screen (patch/lyrics.c wraps at the rows' width).
 PLAYING_STOCK = 'playing_page_stock.bin'
+PLAYING_ORIGINAL = 'playing_page_original.bin'
 # Stock V1.39's boxes, checked before the page is laid out again
 PLAYING_STOCK_BOXES = {
     'img_return': [5, -5, 90, 60], 'img_fav': [0, 135, 90, 60], 'img_more': [285, -5, 90, 60],
@@ -804,7 +805,7 @@ NP_CENT_ARTIST, NP_CENT_TIMES, NP_CENT_DOT_OFF = '#FFFFFFA8', '#FFFFFF9E', '#FFF
 NP_CENT_TRACK = f"#FFFFFF{inc('NP_CENT_TRACK') >> 24:02X}"  # the volume's track over the bar, the same
 
 
-def playing_stock(data):
+def playing_stock(data, *, original=False):
     check(sha(data) == UI_ASSETS[PLAYING_PAGE], f'{PLAYING_PAGE}: unaudited UI asset')
     root = decode(data)
     named = {n[2].get('name'): n for n in walk(root)}
@@ -812,7 +813,6 @@ def playing_stock(data):
     np_buttons(named)
     for name, stock in PLAYING_STOCK_BOXES.items():
         check(named[name][1] == stock, f'Unexpected stock {name}')
-    root[2]['fullscreen'] = 'true'
     art, top, slide_h, bar_x = NP_CENT_ART, NP_CENT_ART_Y, NP_CENT_SLIDE_H, NP_CENT_BAR_X
     art_x = (225 - art) // 2  # in the column
     check(NP_CENT_COL + art_x == bar_x == (375 - art) // 2 and art % 2, 'NP_CENT_BAR_X != the art\'s edge, or the art is off centre')
@@ -825,6 +825,21 @@ def playing_stock(data):
     check(named['slide_view'][1] == [0, 0, 225, 198] and
           view['self_layout'] == 'default(x=0,y=0,w=100%,h=178)' and msg[1] == [0, 73, 225, 28] and
           'self_layout' not in msg[2], 'Unexpected stock lyrics page')
+    if original:
+        # 1.x kept the status bar and V1.32's positions, with the heart 3 px lower to match the play mode.
+        boxes = {'img_return': [3, 0, 85, 60], 'img_more': [295, 0, 70, 60],
+                 'img_fav': [2, 132, 86, 73], 'img_playmode': [287, 129, 86, 73],
+                 'label_playtime': [52, 266, 48, 14], 'label_playlen': [288, 266, 48, 14],
+                 'slide_view_view': [80, 0, 225, 290], 'img_cover': [22, 8, 180, 180],
+                 'img_playstate': [52, 38, 120, 120], 'image_wait': [165, 70, 54, 54],
+                 'img_repeata': [50, 250, 3, 10], 'img_repeatb': [50, 250, 3, 10]}
+        for name, box in boxes.items():
+            named[name][1] = box
+        view['self_layout'] = 'default(x=0,y=0,w=100%,h=-20)'
+        msg[2]['self_layout'] = 'default(x=0,y=73,w=100%,h=28)'
+        np_slider(named['slider_play'], 50, 255, 290, NP_BAR[3])
+        return encode(root)
+    root[2]['fullscreen'] = 'true'
     check(dots[2].get('self_layout') == 'default(x=0,y=270,w=100%,h=10)', 'Unexpected stock page dots')
     view['self_layout'] = f'default(x=0,y={top},w=100%,h=-20)'
     msg[1] = [0, (slide_h - 28) // 2, 225, 28]

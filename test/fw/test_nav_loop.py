@@ -3664,6 +3664,7 @@ def playing(fw, sec, total):
 
 @pytest.mark.parametrize('sec, total, idle', [
     (10, 200, 'DARK_PLAY_SLEEP_MS'),
+    (1800, 3600, 'DARK_PLAY_SLEEP_MS'),
     (2, 200, 'DARK_PLAY_SLEEP_MS'),    # from the track's second 2, as the scheduling
     (191, 200, 'DARK_PLAY_SLEEP_MS'),  # 9 s left
     (192, 200, 'SCREEN_OFF_SLEEP_MS'),  # 8 s: back to 100 ms a second before the scheduling's last 7 s

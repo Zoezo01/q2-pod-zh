@@ -127,6 +127,20 @@ void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
         theme_motion_paint(w, canvas); /* theme_motion.c: its frames over the picture */
     }
 }
+/* The volume dialog has covered the progress bar and times with the page colour. Put the
+ * page's pictures back inside that band, at the window's origin, before drawing the volume. */
+void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) {
+    if (!tp.pic[PIC_BACKDROP] && !tp.pic[PIC_PLAYING]) return;
+    int old[4], clip[4], dy = I(st.np_win, W_Y) - I(top, W_Y);
+    if (!clip_within(canvas, old, clip, I(canvas, CANVAS_X) + area->x,
+                     I(canvas, CANVAS_Y) + area->y, area->w, area->h))
+        return;
+    canvas_set_clip_rect(canvas, clip);
+    I(canvas, CANVAS_Y) += dy;
+    theme_pictures_paint(st.np_win, canvas);
+    I(canvas, CANVAS_Y) -= dy;
+    canvas_set_clip_rect(canvas, old);
+}
 /* visualizer.c's slid, Now Playing's slide_view on another page: playing.png, the art page's only,
  * reaches past the slide's box, so all of the window again. The slide's value changes as a slide
  * ends: the picture stays under a drag off the art page and comes back as one onto it ends. */

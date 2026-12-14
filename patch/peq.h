@@ -670,6 +670,7 @@ void addon_eq_poll(int slot, const char *id); /* addon_eq.c: app id's EQ request
 void addon_player_ask(int slot, const char *id);
 void addon_player_poll(int on);
 int addon_player_live(void); /* a player=1 app launched or restarting, as the last pass found */
+void addon_player_heart_changed(void);
 /* q2spot.c: Q2SPOT/1's framing (docs/librespot.md), which the card apps speak */
 int spot_escape(const char *s, char *out, unsigned size);
 int spot_put(char *out, unsigned size, const char *s); /* "\t" and s escaped appended */
@@ -837,6 +838,7 @@ void t9_box(widget_t *page, widget_t *edit,
             const char *tips);        /* classic_pages.c: a search box and its hint */
 const char *output_device(char *vol); /* output_volume.c */
 void dac_take(void);                  /* output_volume.c */
+void player_off(void);                /* output_volume.c */
 /* navigation.c: the theme's font for role on w, or stock's */
 int theme_font(widget_t *w, int role, int was);
 int font_as(widget_t *w, int face, int px, int role, int was);
@@ -970,6 +972,7 @@ void language_removing(const char *dir);
 const char *theme_sync(const char *id);
 const char *theme_removing(const char *id);
 int card_theme_words(const char *text, const char *key, char *to, unsigned max);
+enum { HOME_MARK_DEFAULT, HOME_MARK_DOT, HOME_MARK_CHEVRON, HOME_MARK_NONE };
 int card_theme_home_mark(void);
 /* stock's T9 as it loads: a Chinese pack's starts in pinyin */
 void language_keyboard(widget_t *kb);

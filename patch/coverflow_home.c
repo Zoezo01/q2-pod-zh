@@ -955,6 +955,15 @@ int coverflow_home_owns(widget_t *w) {
 /* Both menus' lists span outer, their rows and tap targets inner; labels start at x and end end
  * before the row's edge (Classic: before the chevron). */
 static void home_width(widget_t *w, int outer, int inner, int x, int end, int depth) {
+    if (!depth) {
+        int mark = card_theme_home_mark();
+        if (mark == HOME_MARK_CHEVRON || mark == HOME_MARK_NONE) {
+            if (x > 18) x = 18;
+            if (mark == HOME_MARK_CHEVRON && end < 22) end = 22;
+        } else if (mark == HOME_MARK_DOT && x < 39) {
+            x = 39;
+        }
+    }
     widget_move_resize(w, I(w, W_X), depth ? I(w, W_Y) : theme()->home_top,
                        depth < 2 ? outer : inner, I(w, W_H));
     for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
@@ -1017,13 +1026,7 @@ void coverflow_home_layout(void) {
     }
     if (card_home & CARD_HOME_ROWS) card_rules_home(home.list); /* a card theme's, before widths */
     int split = HOME_SPLIT_W, outer = full ? 375 : split, inner = !full ? split : T->home_full_row,
-        x = T->home_text_x, end = T->home_label_end[full], mark = card_theme_home_mark();
-    if (mark == 2 || mark == 3) {
-        if (x > 18) x = 18;
-        if (mark == 2 && end < 22) end = 22;
-    } else if (mark == 1 && x < 39) {
-        x = 39;
-    }
+        x = T->home_text_x, end = T->home_label_end[full];
     home_width(home.list, outer, inner, x, end, 0);
     if (home.sets) home_width(home.sets, outer, inner, x, end, 0);
     widget_move_resize(home.art, split, 0, 375 - split, client_h());

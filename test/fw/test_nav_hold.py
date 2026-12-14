@@ -1789,6 +1789,20 @@ def test_a_favourite_from_the_menu_is_told_to_the_song_s_card_app(hold, recs, fw
     assert hold.card.files['/mnt/mmc/.jf/fav.log'] == b'\npath\t' + state + b'\t/mnt/mmc/Jellyfin/1.flac\n'
 
 
+def test_player_apps_see_the_queue_menus_favourite_change(hold, recs, fw):
+    hold.now_playing([song(recs, i) for i in range(3)])
+    now, fav = 1000, 0
+    fw.mock('time_now_ms', lambda *_: now)
+    fw.mock('checkFavExist', lambda *_: fav)
+    poll = fw.fn('addon_player_poll', None, C.c_int)
+    poll(1)
+    assert b'heart=0\n' in hold.card.files['/tmp/q2-player']
+    hold.choose('Add to Favourites')
+    now, fav = now + 100, 1
+    poll(1)
+    assert b'heart=1\n' in hold.card.files['/tmp/q2-player']
+
+
 def test_view_queue_opens_stocks_queue_in_order(hold, recs, ui):
     hold.now_playing([song(recs, i) for i in range(3)])
     hold.choose('View Queue')

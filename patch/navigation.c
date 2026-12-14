@@ -1624,13 +1624,12 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
     rect_t old;
     widget_t *win = window_of(w);
     const theme_t *T = theme();
-    int home = home_menu(win), sel_only = T->chevron_sel,
+    int home = home_menu(win), sel_only = T->chevron_sel, mark = home ? card_theme_home_mark() : 0,
         box = home && ipod_home() != 1 ? T->home_chevron_x : T->chevron_x;
     /* a picker's tap adds and closes: no `>` */
     if (g_navbar_status || !kind(w) || !P(canvas, CANVAS_LCD) || !(drill(w) || T->chevron_sel) ||
         (sel_only && widget_get_prop_int(win, PL_MODE, 0)) ||
-        (home && (!(card_theme_home_mark() ? card_theme_home_mark() == 2 : T->chevron_home) ||
-                  st.sel_w != w)) ||
+        (home && (!(mark ? mark == HOME_MARK_CHEVRON : T->chevron_home) || st.sel_w != w)) ||
         (T->chevron_sel && st.sel_w != w && !drill(w)) || !paint_rows(w) ||
         (T->chevron_sel && !drill(w) &&
          (st.sel_row >= g_menu.n ||
@@ -1659,12 +1658,12 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
                                 : 0);
             int cy = home ? st.sel_y : r.y + r.h / 2;
             if (mc) {
-                unsigned prev = ui_ink_raw(1);
+                unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
                 for (int k = -5; k <= 5; ++k) {
                     int d = k < 0 ? -k : k;
                     bar_rect(canvas, RGBA(mc & 0xffffff), cx + 2 - d, cy + k, 2, 1);
                 }
-                ui_ink_raw(prev);
+                stock_canvas_set_fill_color(canvas, fill);
             } else {
                 canvas_draw_icon(canvas, lit && i == st.sel_row ? white : bitmap, cx,
                                  cy); /* bitmap_t width @0 */
@@ -2519,30 +2518,25 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
             if (pill) bar.x += SEL_INSET, bar.w -= 2 * SEL_INSET;
             gradient(canvas, bar, S->tones[0], S->tones[1], S->tones[4], pill);
         }
-        if (home && card_theme_home_mark() == 1) {
-            unsigned mc = card_theme_home_mark_color(), prev = mc ? ui_ink_raw(1) : 0;
-            rect_t dot = { HOME_DOT_X, r.y + (r.h - HOME_DOT) / 2, HOME_DOT, HOME_DOT };
-            fill_box(canvas, &dot,
-                     mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
-                     HOME_DOT / 2);
-            if (mc) ui_ink_raw(prev);
-        }
-    } else if (home) {
-        if (card_theme_home_mark() <= 1) {
-            unsigned mc = card_theme_home_mark_color(), prev = mc ? ui_ink_raw(1) : 0;
-            rect_t dot = { HOME_DOT_X, r.y + (r.h - HOME_DOT) / 2, HOME_DOT, HOME_DOT };
-            fill_box(canvas, &dot,
-                     mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
-                     HOME_DOT / 2);
-            if (mc) ui_ink_raw(prev);
-        }
-    } else { /* Sudo's card: inset from the glass's edges, its corners rounded */
+    } else if (!home) { /* Sudo's card: inset from the glass's edges, its corners rounded */
         int grid = tile && g_menu.kind != 4; /* pop-up buttons keep their row inset */
         int square = !tile && !corners;      /* Corners: Square, full width */
         int in = grid ? TILE_INSET : square ? 0 : SEL_INSET, vertical = grid ? TILE_INSET : 0;
         rect_t card = { r.x + in, r.y + vertical, r.w - 2 * in, r.h - 2 * vertical };
         int radius = !corners ? 0 : tile ? SEL_RADIUS : pill_radius(g_menu.at[i], card.h, in);
         fill_box(canvas, &card, RGBA(S->flags & SCHEME_CARD ? S->fill : S->tones[0]), radius);
+    }
+    /* An explicit dot goes over the selection, including a picked theme's select.png. */
+    if (home) {
+        int mark = card_theme_home_mark();
+        if (mark == HOME_MARK_DOT || (!mark && !band)) {
+            unsigned mc = card_theme_home_mark_color();
+            rect_t dot = { HOME_DOT_X, r.y + (r.h - HOME_DOT) / 2, HOME_DOT, HOME_DOT };
+            if (mc) ui_ink_raw(1);
+            fill_box(canvas, &dot,
+                     mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
+                     HOME_DOT / 2);
+        }
     }
     ui_ink_raw(raw);
     if (speed) {
@@ -3949,45 +3943,15 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
                             ? bitmap_lock_buffer_for_write(bitmap)
                             : (void *)0;
     if (px) {
-        const unsigned char *o = at[format];
-        int disc = 0, ch[3] = { tint ? (int)(tint >> 16 & 255) : (int)(sc->chevron & 255),
-                                tint ? (int)(tint >> 8 & 255) : (int)(sc->chevron & 255),
-                                tint ? (int)(tint & 255) : (int)(sc->chevron & 255) };
-        for (int pass = 0; pass < 2; ++pass)
-            for (int y = 0; y < I(bitmap, 4); ++y)
-                for (unsigned char *p = px + y * bitmap_get_line_length(bitmap),
-                                   *end = p + 4 * I(bitmap, 0);
-                     p < end; p += 4) {
-                    int r = p[o[0]], g = p[o[1]], b = p[o[2]];
-                    int sat = (r > g ? (r > b ? r : b) : (g > b ? g : b)) -
-                              (r < g ? (r < b ? r : b) : (g < b ? g : b));
-                    if (!pass) {
-                        if (sat > disc) disc = sat;
-                        continue;
-                    }
-                    if (sat > disc) sat = disc;
-                    if (icon && !disc) { /* already grey: keep disc/glyph contrast, tint if set */
-                        if (tint)
-                            for (int k = 0; k < 3; ++k)
-                                p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
-                        continue;
-                    }
-                    if (!icon) {
-                        p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
-                    } else {
-                        for (int k = 0; k < 3; ++k) {
-                            int ink = disc ? (255 - ch[k]) * sat / disc : 0;
-                            p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
-                        }
-                    }
-                }
+        card_theme_disc(bitmap, px, at[format], icon, square, sc->chevron);
         bitmap_unlock_buffer(bitmap);
     }
-    int mapped = 0; /* the accent changed a pixel: its colours are final */
+    int mapped = px && icon && tint; /* an explicit tint or an accent-mapped image is final */
     if ((!(sc->flags & SCHEME_RAW_RED) || dark || paper || mono) && format < 4 && s && !*s &&
         !settings_icon(name) && (!icons_mono || (!icon && !into)))
         data = bitmap_lock_buffer_for_write(bitmap);
     if (data) {
+        if (mono && tint) mapped = 1;
         const unsigned char *o = at[format];
         unsigned stride = bitmap_get_line_length(bitmap);
         /* Only an active control holds red; an inactive one keeps its white glyph. */
@@ -4013,14 +3977,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
                 unsigned c0 = p[o[0]] | p[o[1]] << 8 | p[o[2]] << 16,
                          c = red_map(c0, tone, glyph, 0);
                 mapped |= c != c0;
-                if (mono) {
-                    unsigned grey =
-                        ((c & 255) * 299 + (c >> 8 & 255) * 587 + (c >> 16) * 114) / 1000;
-                    c = tint ? (grey * (tint >> 16 & 255) / 255) |
-                                   (grey * (tint >> 8 & 255) / 255) << 8 |
-                                   (grey * (tint & 255) / 255) << 16
-                             : grey * 0x010101;
-                }
+                if (mono) c = mono_icon(c & 255, c >> 8 & 255, c >> 16, tint);
                 p[o[0]] = (unsigned char)c;
                 p[o[1]] = (unsigned char)(c >> 8);
                 p[o[2]] = (unsigned char)(c >> 16);
@@ -4040,14 +3997,10 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
             for (unsigned char *p = app + y * bitmap_get_line_length(bitmap),
                                *end = p + 4 * I(bitmap, 0);
                  p < end; p += 4) {
-                unsigned grey = (p[o[0]] * 299 + p[o[1]] * 587 + p[o[2]] * 114) / 1000;
-                if (tint) {
-                    p[o[0]] = (unsigned char)(grey * (tint >> 16 & 255) / 255);
-                    p[o[1]] = (unsigned char)(grey * (tint >> 8 & 255) / 255);
-                    p[o[2]] = (unsigned char)(grey * (tint & 255) / 255);
-                } else {
-                    p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)grey;
-                }
+                unsigned c = mono_icon(p[o[0]], p[o[1]], p[o[2]], tint);
+                p[o[0]] = (unsigned char)c;
+                p[o[1]] = (unsigned char)(c >> 8);
+                p[o[2]] = (unsigned char)(c >> 16);
             }
         bitmap_unlock_buffer(bitmap);
     }

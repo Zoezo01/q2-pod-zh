@@ -401,7 +401,7 @@ int land_key(unsigned key) {
 int land_start(void *t, int row, unsigned t0) {
     const cf_style_t *s = &theme()->cf;
     unsigned kb = (CF_VIEW_W * (FLIP_H + 320) + BACK_W * BACK_H + CF_TEXELS) / 256 + MP4_SPARE_KB;
-    if (!classic_pages() || !s->land_ms || !fl.panel || fl.dir || np_layout() == NP_CENTRED ||
+    if (!classic_pages() || !s->land_ms || !fl.panel || fl.dir || np_layout() != NP_IPOD ||
         mem_available_kb() < kb || !(land.front = calloc(CF_TEXELS, 4)))
         return 0;
     /* ponytail: the album's cache, so a compilation track or a playlist song with its own embedded
@@ -497,7 +497,7 @@ void back_arm(void) {
     widget_t *win = window_manager_get_top_window(window_manager());
     back_end(), bk.win = 0;
     if (!classic_pages() || !theme()->cf.land_back_ms || !fl.panel || cf.scoped == PLAYLISTS ||
-        np_layout() == NP_CENTRED || !win || win == cf.page ||
+        np_layout() != NP_IPOD || !win || win == cf.page ||
         tk_strcmp(widget_get_prop_str(win, "name", ""), "playing_page"))
         return;
     bk.win = win;

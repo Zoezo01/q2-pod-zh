@@ -91,15 +91,15 @@ static int card_theme_parse(char *text, unsigned n) {
         else if ((a = colour(q, "icon #")))
             ct.icon_tint = a;
         if (line(q, "home mark dot"))
-            ct.home_mark = 1, ct.home_mark_color = 0;
+            ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = 0;
         else if ((a = colour(q, "home mark dot #")))
-            ct.home_mark = 1, ct.home_mark_color = a;
+            ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = a;
         else if (line(q, "home mark chevron"))
-            ct.home_mark = 2, ct.home_mark_color = 0;
+            ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = 0;
         else if ((a = colour(q, "home mark chevron #")))
-            ct.home_mark = 2, ct.home_mark_color = a;
+            ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = a;
         else if (line(q, "home mark none"))
-            ct.home_mark = 3, ct.home_mark_color = 0;
+            ct.home_mark = HOME_MARK_NONE, ct.home_mark_color = 0;
         card_rule_line(q);
         while (*q && *q++ != '\n') {}
     }
@@ -313,7 +313,42 @@ unsigned card_theme_quiet(void) { return ct.col[C_MUTED]; }
 int card_theme_icons_mono(int def) { return ct.icon_tint == 1 ? 0 : ct.icon_tint >= 2 ? 1 : def; }
 /* 1 << 24 | 0xRRGGBB when icon #rrggbb tints monochrome icons; else 0 (default grey). */
 unsigned card_theme_icon_tint(void) { return ct.icon_tint >> 24 ? ct.icon_tint : 0; }
-/* Home's selection mark: 0 theme default, 1 dot, 2 chevron, 3 none. */
+/* A list disc blends towards its white glyph as its saturation falls. A grey image
+ * already has its shading. The shared list marks (into) keep their own grey. */
+void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
+                     unsigned chevron) {
+    unsigned tint = card_theme_icon_tint();
+    unsigned rgb = tint ? tint : (chevron & 255) * 0x010101;
+    int disc = 0, ch[3] = { (int)(rgb >> 16 & 255), (int)(rgb >> 8 & 255), (int)(rgb & 255) };
+    for (int pass = 0; pass < 2; ++pass)
+        for (int y = 0; y < I(bitmap, 4); ++y)
+            for (unsigned char *p = px + y * bitmap_get_line_length(bitmap),
+                               *end = p + 4 * I(bitmap, 0);
+                 p < end; p += 4) {
+                int r = p[o[0]], g = p[o[1]], b = p[o[2]];
+                int sat = (r > g ? (r > b ? r : b) : (g > b ? g : b)) -
+                          (r < g ? (r < b ? r : b) : (g < b ? g : b));
+                if (!pass) {
+                    if (sat > disc) disc = sat;
+                    continue;
+                }
+                if (icon && !disc) { /* already grey: keep disc/glyph contrast, tint if set */
+                    if (tint)
+                        for (int k = 0; k < 3; ++k)
+                            p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
+                    continue;
+                }
+                if (!icon) {
+                    p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
+                } else {
+                    for (int k = 0; k < 3; ++k) {
+                        int ink = (255 - ch[k]) * sat / disc;
+                        p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
+                    }
+                }
+            }
+}
+/* Home's selection mark (HOME_MARK_*). */
 int card_theme_home_mark(void) { return ct.home_mark; }
 /* 1 << 24 | 0xRRGGBB when home mark dot|chevron #rrggbb colours Home's mark; else 0. */
 unsigned card_theme_home_mark_color(void) { return ct.home_mark_color; }

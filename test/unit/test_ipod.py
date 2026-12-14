@@ -577,6 +577,17 @@ def audited(monkeypatch):
     return install
 
 
+def test_playing_original(audited):
+    root = ipod.decode(ipod.playing_stock(audited(stock_page()), original=True))
+    n = named(root)
+    assert root[2].get('fullscreen') != 'true'
+    assert n['slide_view_view'][1] == [80, 0, 225, 290] and n['img_cover'][1] == [22, 8, 180, 180]
+    assert n['img_fav'][1] == [2, 132, 86, 73] and n['img_playmode'][1] == [287, 129, 86, 73]
+    assert n['slider_play'][1] == [50, 255 - ipod.NP_TOUCH // 2, 290, ipod.NP_TOUCH]
+    assert 'label_ipod_remain' not in n and n['label_playlen'][1] == [288, 266, 48, 14]
+    assert n['view_lrc'][2]['self_layout'] == 'default(x=0,y=0,w=100%,h=-20)'
+
+
 def test_playing_stock(audited):
     """Full screen: the art centred over the title, artist and dots, the thin bar with the times beside it at the foot, and
     the icons beside the art's corners."""

@@ -208,6 +208,17 @@ def test_with_no_tile_or_on_a_grid_the_selection_is_the_themes_own(fw, card, the
     assert not pics.nine and (canvas.fills or canvas.rounded)
 
 
+@pytest.mark.parametrize('theme', ['modern', 'compact'])
+def test_home_dot_draws_over_the_selection_picture(fw, card, theme):
+    picked(fw, card, {'select.png': png(12, 32)}, theme, lines=(b'home mark dot #112233',))
+    view, _ = library(fw, Ui(fw), name='home_page')
+    view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
+    canvas = RowCanvas(fw)
+    pics = Pictures(fw, card)
+    paint_rows(fw, view, canvas)
+    assert pics.nine and [b[1] for b in canvas.boxes] == [rgba(0x112233)]
+
+
 def test_minimal_homes_dot_stays(fw, card):
     """Minimal's Home marks its row with a dot in the text's colour: a tile there would lie under that text."""
     picked(fw, card, {'select.png': png(12, 32)}, 'minimal')
@@ -247,6 +258,30 @@ def test_now_playing_has_its_picture_centred_under_its_widgets(fw, card, st, wor
     pics = window_paint(fw, card, st, world, {'playing.png': png(300, 200, kind=6, alpha=9)})
     assert pics.draws == [(0, (0, 0, 300, 200), (37, 47, 300, 200))]
     assert pics.picture(0)[2:4] == (0, RGBA8888)  # alpha: blended over the page
+
+
+@pytest.mark.parametrize('clip, band', [((0, 0, 375, 320), (0, 271, 375, 41)),
+                                        ((50, 280, 80, 40), (50, 280, 80, 32)), ((0, 0, 30, 30), None)])
+def test_volume_repaints_only_its_band_of_the_picture(fw, card, st, world, clip, band):
+    from test_nav_paint import volume, vol_paint
+    picked(fw, card, {'playing.png': png(30, 20), 'backdrop.png': png(40, 30)}, lines=(b'color bg #112233',))
+    dialog, *_ = volume(fw, world, st, under='playing_page', np=True)
+    win = st('np_win', C.c_void_p).value
+    world.box(win, 0, 26, 375, 294)
+    canvas = Canvas(fw)
+    pics = Pictures(fw, card)
+    paint_bg(fw, win, canvas)
+    before = list(pics.draws)
+    assert len(before) == 2
+    canvas.clip = clip
+    clips = []
+    fw.mock('canvas_set_clip_rect', lambda c, r, *_: clips.append(rect(r)))
+    vol_paint(fw, dialog, canvas)
+    assert clips == ([band, clip] if band else [])
+    assert pics.draws == before * (2 if band else 1)
+    assert (0, 271, 375, 41, rgba(0x112233)) in canvas.fills
+    assert canvas.texts[-1][0] == 'Volume 37'
+    assert all(world[st(name, C.c_void_p).value].visible for name in ('np_slider', 'np_elapsed'))
 
 
 def test_a_one_pixel_picture_is_read(fw, card, st, world):
