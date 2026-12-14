@@ -49,14 +49,14 @@ static struct {
     unsigned char g[256], b[256];
 } ns __attribute__((section(".scratch")));
 
-/* A time key of config.ini, the clock's digits (1930 for 19:30, 0 for midnight), as a minute of
- * the day, else its default. */
+/* A time key of config.ini, the clock's digits and nothing else (1930 for 19:30, 0 for midnight),
+ * as a minute of the day, else its default. */
 static int time_key(const char *key, int unset) {
     char v[256] = "";
     toolsReadConfig("/mnt/data/config.ini", "Q2POD", key, v, "");
-    int n = atoi(v);
-    return v[0] >= '0' && v[0] <= '9' && n / 100 < 24 && n % 100 < 60 ? n / 100 * 60 + n % 100
-                                                                      : unset;
+    int n = 0, i = 0;
+    for (; i < 4 && v[i] >= '0' && v[i] <= '9'; ++i) n = n * 10 + v[i] - '0';
+    return i && !v[i] && n / 100 < 24 && n % 100 < 60 ? n / 100 * 60 + n % 100 : unset;
 }
 static void settings(void) {
     if (ns.read) return;

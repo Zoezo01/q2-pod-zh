@@ -400,7 +400,8 @@ static void refresh(void) {
 
 static void take(int n) {
     if (xf.ctx >= 4) { /* shown at once in Auto, saved as the rest (xfade_save) */
-        n = n < 0 ? 0 : n > NS_DAY - NS_TICK ? NS_DAY - NS_TICK : n;
+        int top = value() > NS_DAY - NS_TICK ? value() : NS_DAY - NS_TICK; /* a later one, kept */
+        n = n < 0 ? 0 : n > top ? top : n;
         if (n == value()) return;
         night_set_hours(xf.ctx == 4 ? n : night_from(), xf.ctx == 5 ? n : night_until());
     } else if (xf.ctx == 3) { /* a move turns it on, Auto kept */

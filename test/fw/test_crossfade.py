@@ -951,6 +951,13 @@ def test_night_shift_s_times_step_five_minutes_a_tick_and_stop_at_the_day_s_ends
     assert page.config.written == [(key, 135)]  # 1:35, the clock's digits
 
 
+def test_a_tick_past_the_day_s_end_keeps_a_later_time_that_was_saved(fw):
+    page = opened(fw, 4, {'NIGHTFROM': 2359})
+    assert page.key(NEXT) == 1 and fw.fn('night_from', C.c_int)() == 23 * 60 + 59
+    page.fire('page', DESTROY)
+    assert page.config.written == []
+
+
 @pytest.mark.parametrize('at, lands', [(1293, '9:30 PM'), (1298, '9:45 PM'), (3, '12:00 AM'), (1435, '11:45 PM')])
 def test_a_drag_on_night_shift_s_times_lands_on_a_quarter_hour(fw, at, lands):
     page = opened(fw, 4, {})

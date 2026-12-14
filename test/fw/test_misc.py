@@ -319,6 +319,7 @@ HALF = {'NIGHTFROM': '2135', 'NIGHTUNTIL': '645'}
     ({'NIGHTFROM': '0', 'NIGHTUNTIL': '600'}, 0, 1), ({'NIGHTFROM': '0', 'NIGHTUNTIL': '600'}, 23, 0),  # midnight is a time
     ({'NIGHTFROM': '2400'}, 19, 1), ({'NIGHTFROM': '1860'}, 18.5, 0), ({'NIGHTFROM': 'x'}, 18, 0), ({'NIGHTUNTIL': '-1'}, 6, 1),
     ({'NIGHTUNTIL': ''}, 7, 0),  # no time of day: the default
+    ({'NIGHTFROM': '19:30'}, 19, 1), ({'NIGHTFROM': '19:30'}, 0.5, 1), ({'NIGHTFROM': '2130x'}, 19, 1),  # not digits alone
     (HALF, 21.5, 0), (HALF, 21 + 35 / 60, 1), (HALF, 6 + 44 / 60, 1), (HALF, 6.75, 0),  # to the minute
     (DAY, -1, 0), (LATE, 24, 0)])  # no time
 def test_auto_s_hours_run_from_the_saved_start_to_the_saved_end(fw, values, hour, want):
