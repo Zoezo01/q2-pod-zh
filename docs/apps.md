@@ -151,6 +151,11 @@
     <td><a href="https://github.com/js-surya/q2-snapify/blob/main/docs/server-setup.md">Server setup</a></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/hadad95/q2-ear-lab">Ear Lab</a></b></td>
+    <td>Practise hearing EQ changes with clips from your own songs or pink noise. Switch between two versions, find peaks and dips, and track your progress. In <b>Library → Apps → Ear Lab</b>. Needs Q2 Pod 2.0 or later.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
