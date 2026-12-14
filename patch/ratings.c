@@ -164,6 +164,7 @@ int rate_saved(int k) {
 /* r's My Fav changed to on: the card app whose favdir holds it is told (addon_fav_path), as for
  * Now Playing's heart and the queue menu's Favourites rows. 0 when it wasn't, said in a toast. */
 int fav_told(void *r, int on) {
+    addon_player_heart_changed();
     if (!r || addon_fav_path(P(r, REC_PATH), on)) return 1;
     toast(tr("Favourite not sent to the app"));
     return 0;

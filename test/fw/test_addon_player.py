@@ -7,10 +7,11 @@ import pytest
 
 import faults
 import host
-from conftest import O, Files, Game, Rows, favdir_card, fnv1a, st  # noqa: F401  st: navigation.c's state by field
+from conftest import O, Files, Game, Rows, favdir_card, fnv1a, in_fork, st, stock_stub  # noqa: F401  st: navigation.c's state by field
 from test_addon import ap, card, scan
 from test_crossfade import PRESS, Shared, clock  # the press file hciplayer maps
 from test_headset import source  # a source app the owner
+from test_nav_library_pages import EVT_CLICK, FAV_CLICK, Heart, Ui
 from test_onlinematch import records  # noqa: F401  the queue's songs
 
 STATE, QUEUE, REQ, DONE, LIST = '/tmp/q2-player', '/tmp/q2-player.queue', '/tmp/q2-foo.player', '/tmp/q2-foo.player.done', '/tmp/q2-foo.list'
@@ -248,6 +249,20 @@ def test_the_heart_is_asked_once_a_track(fw, player):
     assert (s['count'], s['heart']) == ('4', '1') and len(fw.calls('checkFavExist')) == 1
     player.mcl.pos = 1
     assert player.state()['heart'] == '1' and len(fw.calls('checkFavExist')) == 2
+
+
+@in_fork
+def test_player_apps_see_both_heart_taps_without_a_track_change(fw, player, mcl):
+    ui = Ui(fw)
+    heart = Heart(fw, ui, lambda path, title: player.songs[path], mcl, path=A)
+    player.tmp = heart.files
+    log = (C.c_long * 3)()
+    stock_stub(FAV_CLICK, 0, log)
+    assert player.state()['heart'] == '0'
+    for fav in (1, 0):
+        heart.fav = fav  # stock's toggle has made it so
+        ui.handler(heart.heart, EVT_CLICK)()
+        assert player.state()['heart'] == str(fav)
 
 
 def test_the_queue_file_holds_each_record_s_own_text(player):

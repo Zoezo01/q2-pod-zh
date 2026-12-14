@@ -669,6 +669,7 @@ void addon_eq_poll(int slot, const char *id); /* addon_eq.c: app id's EQ request
  * 30 ms an app), then the state files, kept while such an app runs (on) and removed otherwise */
 void addon_player_ask(int slot, const char *id);
 void addon_player_poll(int on);
+void addon_player_heart_changed(void);
 /* q2spot.c: Q2SPOT/1's framing (docs/librespot.md), which the card apps speak */
 int spot_escape(const char *s, char *out, unsigned size);
 int spot_put(char *out, unsigned size, const char *s); /* "\t" and s escaped appended */

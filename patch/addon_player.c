@@ -6,8 +6,8 @@
  * owner, kind (MCL_TYPE in hex), the playing record's path (a card path, else empty), tags
  * (now_tag, as Now Playing shows them), track, disc, its CUE range in ms, sec and len
  * (player_playtime_and_length), volume and maxvolume, output, shuffle, repeat and group
- * (playback_option), heart (checkFavExist, asked again only for a new track or after a heart
- * command), pos and count, the queue's queue_hash in hex, accent (accent_tone(0), rrggbb) and
+ * (playback_option), heart (checkFavExist, asked again on a new track, a favourite change or a
+ * heart command), pos and count, the queue's queue_hash in hex, accent (accent_tone(0), rrggbb) and
  * upnext, up to UPNEXT indices of playback_upcoming, empty when they are the queue's own from pos
  * on. PLAYER_QUEUE is written whole whenever that hash changes: the hash, then a line a record, up
  * to QUEUE_LINES, "more\t<count>" after them for a longer queue. With no such app running both
@@ -81,6 +81,9 @@ static void *local_queue(void) {
     unsigned type = (unsigned)MCL(MCL_TYPE);
     return q && airplayGetFlag() != 2 && LOCAL(type) ? q : (void *)0;
 }
+
+/* Ask about the playing record on the next poll. A menu may have changed another song. */
+void addon_player_heart_changed(void) { pr.track = pr.heart = 0; }
 
 static unsigned state_text(char *out, unsigned size) {
     text_t t = { out, 0, size };
@@ -360,8 +363,10 @@ static const char *run(char *l, const char *id) {
         if (v != 0 && v != 1) return BAD;
         if (!r) return NOTHING;
         if (!LOCAL((unsigned)MCL(MCL_TYPE))) return NOT_LOCAL;
-        if ((checkFavExist(r) != 0) != v) heart_set(r, v);
-        pr.track = 0; /* asked again */
+        if ((checkFavExist(r) != 0) != v)
+            heart_set(r, v);
+        else
+            addon_player_heart_changed();
     } else if (!strcmp(l, "jump")) {
         if (v < 0) return BAD;
         if (!q || at >= deque_size(q)) return NO_SONG;
