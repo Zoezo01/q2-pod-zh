@@ -147,7 +147,7 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/js-surya/q2-snapify">Snapify</a></b></td>
-    <td>Spotify through your own Encore server: browse with the Spotify card app's librespot, and play the audio your server sends, sample for sample. In <b>Streaming → Snapify</b>. Needs Q2 Pod 2.0.2, Spotify Premium, your own Soloist key and a server that stays on. <b>Library → Apps → Vault</b> seals the token it keeps.</td>
+    <td>Browse with the Spotify card app and play through your own Encore server. In <b>Streaming → Snapify</b>. Needs Q2 Pod 2.0.2 or later, Spotify Premium, your own Soloist key and a server that stays on. Sign in to Spotify once. If Vault is unavailable, Snapify saves the Encore token in plain text on the card until Vault responds.</td>
     <td><a href="https://github.com/js-surya/q2-snapify/blob/main/docs/server-setup.md">Server setup</a></td>
   </tr>
   <tr valign="top">
