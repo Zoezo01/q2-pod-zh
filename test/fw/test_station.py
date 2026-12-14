@@ -378,6 +378,17 @@ def test_q2video_starts_once_the_player_lets_go_of_the_pcm(fw):
     assert start(b'http://r.example/a') == 0  # no process
 
 
+def test_q2video_after_a_queue_s_end_starts_once_hciplayer_closes_the_pcm_it_kept(fw):
+    """Stopped, stock's stop sends hciplayer nothing: mcl-orderstop closes the PCM the queue's natural end left open."""
+    order = []
+    for name in ('player_stop', 'mclOrderStop', 'mclSetMute', 'fw_fork'):
+        fw.mock(name, lambda *_, n=name: order.append(n) or (4321 if n == 'fw_fork' else 0))
+    fw.mock('mclGetPlayStatus', lambda *_: 1)
+    fw.mock('mclGetOutputWay', lambda *_: 0)
+    assert fw.fn('station__start', C.c_int, C.c_char_p)(b'http://r.example/a') == 4321
+    assert order == ['mclOrderStop', 'mclSetMute', 'fw_fork']
+
+
 # What an app's list may hold: shell syntax, a path out of its folder, an option's shape.
 HOSTILE = ["'; reboot #", '$(reboot)', '`reboot`', '../../etc/passwd', '-r', '--help']
 
@@ -1059,6 +1070,7 @@ def test_one_owner_at_a_time_across_url_mode_an_apps_sound_and_local_music(fw):
     assert src.to(b'fm') == [b's', b's']
     stops = len(fw.calls('player_stop'))
     fw.fn('ringnav_start_player', C.c_int)()  # a local track
+    src.status = 2  # playing
     assert owner(fw) == 1 and not stn(fw).active and quits() == 2
     tune()
     assert len(fw.calls('player_stop')) > stops and len(player.started) == 3

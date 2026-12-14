@@ -142,8 +142,8 @@ void source_poll(int slot, const char *id, const char *raw) {
     if (start) {
         src.local = 0;
         headset_manual();
-        station_stop();                             /* q2video -r holds the PCM */
-        if (mclGetPlayStatus() != 1) player_stop(); /* 1 stopped; hciplayer holds it paused too */
+        station_stop(); /* q2video -r holds the PCM */
+        player_off();   /* hciplayer holds it paused, and stopped */
         dac_take();
     }
     if (playing && !src.local) {

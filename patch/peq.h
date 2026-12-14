@@ -837,6 +837,7 @@ void t9_box(widget_t *page, widget_t *edit,
             const char *tips);        /* classic_pages.c: a search box and its hint */
 const char *output_device(char *vol); /* output_volume.c */
 void dac_take(void);                  /* output_volume.c */
+void player_off(void);                /* output_volume.c */
 /* navigation.c: the theme's font for role on w, or stock's */
 int theme_font(widget_t *w, int role, int was);
 int font_as(widget_t *w, int face, int px, int role, int was);

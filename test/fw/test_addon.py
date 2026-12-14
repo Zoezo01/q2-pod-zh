@@ -3536,11 +3536,18 @@ def test_a_game_that_can_switch_the_sound_starts_without_it_the_music_left_playi
     assert not fw.calls('player_save_stop')
 
 
-@pytest.mark.parametrize('playing, kept, resumed', [(2, 1, [(0,)]), (3, 1, [(1,)]), (1, 0, [])])
-def test_a_game_takes_the_sound_and_gives_it_back_the_music_where_it_was(fw, playing, kept, resumed):
+TAKE_STOPS = ('player_save_stop', 'player_stop', 'mclOrderStop')
+
+
+@pytest.mark.parametrize('playing, stop, resumed', [(2, 'player_save_stop', [(0,)]), (3, 'player_save_stop', [(1,)]),
+                                                    (1, 'mclOrderStop', [])])
+def test_a_game_takes_the_sound_and_gives_it_back_the_music_where_it_was(fw, playing, stop, resumed):
+    """Stopped, as after a queue's natural end that left hciplayer's PCM open, mcl-orderstop closes it: stock's stop
+    sends hciplayer nothing then."""
     g, gm = switched(fw, playing)
     g.feed(SOUND, b'game', 500)
-    assert gm.audio == 1 and len(fw.calls('player_save_stop')) == kept and len(fw.calls('player_stop')) == 1 - kept
+    assert gm.audio == 1 and [n for n in TAKE_STOPS for _ in fw.calls(n)] == [stop]
+    kept = stop == 'player_save_stop'
     assert g.world.files[SOUND] == b'plughw:0,0\n' and fw.calls('mclSetMute')  # the jack readied, dac_take
     assert g.key(KEY_DOWN, O['KEY_PLAY']) == 1 and g.sent[-1] == (b'/tmp/q2-switch.input.sock', b'k d %d' % O['KEY_PLAY'])
     g.poll(500)
@@ -3622,6 +3629,17 @@ def test_the_sound_going_to_a_game_pauses_a_source_and_is_a_manual_change(fw, ho
     assert src.local == 1 and (b'/tmp/q2-x.sock', b's') in g.sent and ears.epoch > epoch
 
 
+@pytest.mark.parametrize('status, stop', [(2, 'player_stop'), (3, 'player_stop'), (1, 'mclOrderStop')])
+def test_a_game_with_the_sound_starts_with_hciplayer_off_the_pcm_whatever_the_music_did(fw, status, stop):
+    """Stopped, as after a queue's natural end that left hciplayer's PCM open, mcl-orderstop closes it before the fork:
+    stock's stop sends hciplayer nothing then."""
+    g = CardGame(fw, snake=b'name=Snake\ngame=1\naudio=1\n')
+    fw.mock('mclGetPlayStatus', lambda *_: status)
+    assert g.start() == 1
+    order = [n for n, _ in fw.calls()]
+    assert [n for n in order if n in TAKE_STOPS] == [stop] and order.index(stop) < order.index('fw_fork')
+
+
 def test_a_game_taking_the_sound_over_bluetooth_is_told_the_device_and_its_volume_and_the_dac_is_left(fw):
     """The 40 is g_volume as it stands: with no Bluetooth volume sync, headset_gain gives it as is."""
     g, gm = switched(fw)
@@ -3666,7 +3684,8 @@ def test_nothing_to_resume_clears_a_pause_stuck_on_nothing(fw):
     g.feed(SOUND, b'game\n', 500)
     fw.mock('mclGetPlayStatus', lambda *_: 3)
     g.feed(SOUND, b'music\n', 500)
-    assert len(fw.calls('player_stop')) == 2 and not fw.calls('player_save_start')  # the take's, then the stuck pause
+    assert len(fw.calls('mclOrderStop')) == len(fw.calls('player_stop')) == 1  # the take's, then the stuck pause's
+    assert not fw.calls('player_save_start')
 
 
 def test_a_second_game_request_answers_without_readying_the_jack_again(fw):
