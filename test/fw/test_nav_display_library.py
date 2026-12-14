@@ -1080,8 +1080,21 @@ def test_light_modes_auto_applies_from_its_click(fw, st, clock, hour, day):
     page = appearance(fw, ui, LIGHT=b'1')
     clock['hour'] = hour
     st('light_day').value = 1 - day
+    ui.click(button_of(page.view(), 'Light Mode'))  # its page
     assert clicks_of(fw, ui, page, 'Light Mode', 1) == [('Auto', [('LIGHT', 2)])]
     assert st('light_day').value == day
+
+
+def test_light_mode_s_row_opens_a_page_of_its_row_and_its_auto_s_two_times(fw):
+    ui = Ui(fw)
+    page = appearance(fw, ui, LIGHT=b'1')
+    below = page.view()
+    ui.click(button_of(below, 'Light Mode'))
+    assert len(page.pages) == 3 and page.title() == 'Light Mode' and not writes(fw)
+    assert titles(page.view()) == ['Light Mode', 'Auto From', 'Auto Until']
+    assert clicks_of(fw, ui, page, 'Light Mode', 2) == [('Auto', [('LIGHT', 2)]), ('Off', [('LIGHT', 0)])]
+    label = button_of(below, 'Light Mode').labels()[0]  # Appearance's row follows
+    assert (row_of(label)[1] or label.text.partition(': ')[2]) == 'Off'
 
 
 def repaints(fw):

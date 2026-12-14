@@ -1,7 +1,7 @@
 # Changelog
 
 - **2.0.3**:
-  - Display: **Night Shift** opens a page with **Auto From** and **Auto Until** below it, the times its **Auto** warms the screen between. They start at 19:00 and 7:00, as before. The wheel steps five minutes and a drag lands on a quarter hour; an end earlier than the start runs over midnight.
+  - The hours each **Auto** follows can be set. Display's **Night Shift** opens a page with **Auto From** and **Auto Until** below it, and Appearance's **Light Mode** opens one too: its Off, On and Auto row, then the same two times. They start at 19:00 and 7:00 for Night Shift and 7:00 and 19:00 for Light Mode, as before. The wheel steps five minutes and a drag lands on a quarter hour; an end earlier than the start runs over midnight.
   - Player apps now see a favourite added or removed on the Q2 without waiting for the song to change (#754).
   - In **Display → Appearance → Now Playing**, choose **Left**, **Centred** or **Centred 1.x**. The 1.x layout keeps the status bar, plain background and controls visible. Reopen Now Playing to see the change (#752).
   - Card apps, games and stations can use the headphone or USB output after an album ends. Previously you had to play and pause a song first.

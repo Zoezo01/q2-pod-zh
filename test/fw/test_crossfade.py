@@ -553,7 +553,11 @@ class Page:
         return self.rows.get(name, 0) if parent == WM and deep else 0
 
     def row_text(self, maker, label=0x7400):
-        self.fw.fn(maker, None, C.c_void_p)(label)
+        """A row's maker by name, or auto_row and which of the Autos' four times it is for."""
+        if isinstance(maker, tuple):
+            self.fw.fn(maker[0], None, C.c_void_p, C.c_int)(label, maker[1])
+        else:
+            self.fw.fn(maker, None, C.c_void_p)(label)
         return self.text[label]
 
     def open(self, mode=0):
@@ -606,10 +610,12 @@ ROWS = [(0, 'xfade_row', {'XFADE': 1, 'XFADESEC': 5}, 'Crossfade: 5 s', 'Crossfa
         (3, 'night_row', {'NIGHTSHIFT': 0}, 'Night Shift: Off', 'Night Shift', 'Off', 'switch_off'),
         (3, 'night_row', {'NIGHTSHIFT': 1}, 'Night Shift: 3400K', 'Night Shift', '3400K', 'switch_on'),
         (3, 'night_row', {'NIGHTSHIFT': 2}, 'Night Shift: Auto', 'Night Shift', 'Auto', 'switch_on'),
-        (4, 'night_from_row', {}, 'Auto From: 7:00 PM', 'Auto From', '7:00 PM', None),
-        (4, 'night_from_row', {'NIGHTFROM': 0}, 'Auto From: 12:00 AM', 'Auto From', '12:00 AM', None),
-        (5, 'night_until_row', {}, 'Auto Until: 7:00 AM', 'Auto Until', '7:00 AM', None),
-        (5, 'night_until_row', {'NIGHTUNTIL': 1235}, 'Auto Until: 12:35 PM', 'Auto Until', '12:35 PM', None)]
+        (4, ('auto_row', 0), {}, 'Auto From: 7:00 PM', 'Auto From', '7:00 PM', None),
+        (4, ('auto_row', 0), {'NIGHTFROM': 0}, 'Auto From: 12:00 AM', 'Auto From', '12:00 AM', None),
+        (5, ('auto_row', 1), {}, 'Auto Until: 7:00 AM', 'Auto Until', '7:00 AM', None),
+        (5, ('auto_row', 1), {'NIGHTUNTIL': 1235}, 'Auto Until: 12:35 PM', 'Auto Until', '12:35 PM', None),
+        (6, ('auto_row', 2), {}, 'Auto From: 7:00 AM', 'Auto From', '7:00 AM', None),
+        (7, ('auto_row', 3), {'LIGHTUNTIL': 2015}, 'Auto Until: 8:15 PM', 'Auto Until', '8:15 PM', None)]
 
 
 @pytest.mark.parametrize('mode, maker, values, row, title, value, switch', ROWS)
@@ -867,11 +873,12 @@ def test_the_slider_moves_only_to_a_new_value_and_its_own_move_is_no_release(fw)
 
 @pytest.mark.parametrize('mode, shown', [(0, 'Crossfade: 6 s'), (1, 'Wheel Sensitivity: 60%'), (2, 'Resume Songs: 35 min'),
                                          (3, 'Night Shift: 2900K'), (4, 'Auto From: 7:05 PM'),
-                                         (5, 'Auto Until: 7:05 AM')])
+                                         (5, 'Auto Until: 7:05 AM'), (6, 'Auto From: 7:05 AM'),
+                                         (7, 'Auto Until: 7:05 PM')])
 def test_the_rows_follow_the_page(fw, mode, shown):
     """Plus on each guise's page shows at once on its own row, and on no other."""
     page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 3000})
-    makers = ('xfade_row', 'wheel_row', 'resume_row', 'night_row', 'night_from_row', 'night_until_row')
+    makers = ('xfade_row', 'wheel_row', 'resume_row', 'night_row', *(('auto_row', i) for i in range(4)))
     rows = {maker: 0x7300 + 0x10 * i for i, maker in enumerate(makers)}
     for maker, label in rows.items():
         page.row_text(maker, label)
@@ -927,17 +934,18 @@ def test_night_shifts_wheel_warms_a_step_a_tick_and_turns_it_on(fw):
     assert page.key(NEXT) == 1 and 3000 - kelvin() == 2 * (3000 - one) and str(kelvin()) in page.label()
 
 
-@pytest.mark.parametrize('mode, key, other', [(4, 'NIGHTFROM', 'night_until'), (5, 'NIGHTUNTIL', 'night_from')])
+@pytest.mark.parametrize('mode, key, other', [(4, 'NIGHTFROM', 1), (5, 'NIGHTUNTIL', 0), (6, 'LIGHTFROM', 3),
+                                              (7, 'LIGHTUNTIL', 2)])
 def test_night_shift_s_times_step_five_minutes_a_tick_and_stop_at_the_day_s_ends(fw, mode, key, other):
     page = opened(fw, mode, {key: 2345})
-    time = fw.fn('night_from' if mode == 4 else 'night_until', C.c_int)
-    kept = fw.fn(other, C.c_int)()
+    at = fw.fn('auto_time', C.c_int, C.c_int)
+    time, kept = (lambda: at(mode - 4)), at(other)
     assert page.key(NEXT) == 1 and time() == 23 * 60 + 50 and page.label() == '11:50 PM'
     page.fire('img_add', CLICK)
     assert time() == 23 * 60 + 55  # the day's last
     assert page.key(NEXT) == 1 and time() == 23 * 60 + 55
     page.fire('img_dec', CLICK), page.key(PREV)
-    assert time() == 23 * 60 + 45 and fw.fn(other, C.c_int)() == kept and not page.config.written
+    assert time() == 23 * 60 + 45 and at(other) == kept and not page.config.written
     assert page.key(CENTER) == 0  # no switch: Centre is stock's, which goes back
     page.fire('page', DESTROY)
     assert page.config.written == []  # 23:45 again, as it opened
@@ -953,7 +961,7 @@ def test_night_shift_s_times_step_five_minutes_a_tick_and_stop_at_the_day_s_ends
 
 def test_a_tick_past_the_day_s_end_keeps_a_later_time_that_was_saved(fw):
     page = opened(fw, 4, {'NIGHTFROM': 2359})
-    assert page.key(NEXT) == 1 and fw.fn('night_from', C.c_int)() == 23 * 60 + 59
+    assert page.key(NEXT) == 1 and fw.fn('auto_time', C.c_int, C.c_int)(0) == 23 * 60 + 59
     page.fire('page', DESTROY)
     assert page.config.written == []
 
@@ -969,8 +977,8 @@ def test_a_drag_on_night_shift_s_times_lands_on_a_quarter_hour(fw, at, lands):
 def test_night_shift_s_hours_read_as_the_clock_does_in_24_hour_time(fw):
     fw.var('g_time24h_flag', C.c_ubyte).value = 1
     page = Page(fw, {'NIGHTUNTIL': 700})
-    assert page.row_text('night_from_row') == 'Auto From: 19:00'
-    assert page.row_text('night_until_row') == 'Auto Until: 07:00'
+    assert page.row_text(('auto_row', 0)) == 'Auto From: 19:00'
+    assert page.row_text(('auto_row', 1)) == 'Auto Until: 07:00'
     assert page.open(5) == 0 and page.label() == '07:00'
 
 
@@ -991,7 +999,9 @@ def test_a_wheel_tick_past_night_shift_s_end_still_turns_it_on(fw, kelvin, tick)
                                                            (2, 15, 120, 5, 30, ('Off', '120 min')),
                                                            (3, 0, 30, 1, 26, ('5000K', '2000K')),
                                                            (4, 0, 1435, 5, 1140, ('12:00 AM', '11:45 PM')),
-                                                           (5, 0, 1435, 5, 420, ('12:00 AM', '11:45 PM'))])
+                                                           (5, 0, 1435, 5, 420, ('12:00 AM', '11:45 PM')),
+                                                           (6, 0, 1435, 5, 420, ('12:00 AM', '11:45 PM')),
+                                                           (7, 0, 1435, 5, 1140, ('12:00 AM', '11:45 PM'))])
 def test_the_slider_spans_its_guise_s_values(fw, mode, low, high, step, at, ends):
     page = Page(fw, {'XFADE': 1, 'XFADESEC': 5, 'NIGHTSHIFT': 1, 'NIGHTK': 2400})
     page.shows = -1

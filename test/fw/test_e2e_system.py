@@ -649,6 +649,7 @@ def grey(color):
 def test_light_mode_turned_on_redraws_the_screen_light_and_stays_on_after_a_restart(q2):
     appearance(q2)
     assert q2.screen.row('Light Mode') == 'Light Mode: Off' and ink(q2) == 0xff000000
+    q2.screen.click('Light Mode')  # its page, whose first row is the mode's
     q2.screen.click('Light Mode')
     assert q2.screen.row('Light Mode') == 'Light Mode: On' and q2.flash.get('IPOD', 'LIGHT') == '1'
     paper = ink(q2)
@@ -666,8 +667,8 @@ def test_light_mode_turned_on_redraws_the_screen_light_and_stays_on_after_a_rest
 def test_light_mode_auto_follows_the_clock_after_a_restart(q2, wall, light):
     q2.wall = NOON
     appearance(q2)
-    q2.screen.click('Light Mode')
-    q2.screen.click('Light Mode')
+    for _ in range(3):  # its page, then On and Auto
+        q2.screen.click('Light Mode')
     assert q2.screen.row('Light Mode') == 'Light Mode: Auto' and q2.flash.get('IPOD', 'LIGHT') == '2'
     assert ink(q2) != 0xff000000  # light from 7:00 to 19:00
     q2.wall = wall

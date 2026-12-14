@@ -160,18 +160,17 @@ const int *clock_now(int *buf) {
     long now = clock_back(wall);
     return wall == -1 ? (void *)0 : localtime_r(&now, buf);
 }
-/* Light Mode's Auto (LIGHT=2) is light from 7:00 to 19:00 by the clock. clock_show applies it each
- * minute: when Auto crosses either time it drops the cached images (ringnav_image_add bakes the
- * mode into them) and repaints, as setting_click does. */
-#define LIGHT_FROM 7
-#define LIGHT_UNTIL 19
-int light_day(const int *tm) { return tm && tm[2] >= LIGHT_FROM && tm[2] < LIGHT_UNTIL; }
-/* Night Shift's Auto (nightshift.c) is on in its own hours (night_hours: 19:00 to 7:00 unless
- * set, while Light Mode's would be dark), and off while the clock cannot be read. */
+/* Light Mode's Auto (LIGHT=2) is light in its hours by the clock (nightshift.c auto_within: 7:00
+ * to 19:00 unless Light Mode's page sets them, settings.c DISPLAY_LIGHT). clock_show applies it
+ * each minute: when Auto crosses either time it drops the cached images (ringnav_image_add bakes
+ * the mode into them) and repaints, as setting_click does. */
+int light_day(const int *tm) { return tm && auto_within(1, tm[2] * 60 + tm[1]); }
+/* Night Shift's Auto (nightshift.c) is on in its own hours (19:00 to 7:00 unless set), and off
+ * while the clock cannot be read. */
 int clock_night(void) {
     int buf[11];
     const int *tm = clock_now(buf);
-    return tm && night_hours(tm[2] * 60 + tm[1]);
+    return tm && auto_within(0, tm[2] * 60 + tm[1]);
 }
 void light_apply(const int *tm) {
     if (st.light != 2 || st.card_page || light_day(tm) == st.light_day) return;
@@ -180,6 +179,10 @@ void light_apply(const int *tm) {
     text_inks(window_manager());
     image_manager_unload_all(image_manager());
     widget_invalidate_force(window_manager(), (void *)0);
+}
+void light_now(void) {
+    int buf[11];
+    light_apply(clock_now(buf));
 }
 /* accent()'s first call: the [IPOD] keys. Its own function, so accent()'s every later call (each
  * colour Light Mode flips asks twice: ipod_light(), scheme()) skips this frame. */
@@ -217,8 +220,8 @@ __attribute__((noinline)) static void settings_read(void) {
                 /* NOLINTNEXTLINE(bugprone-signed-char-misuse): def >= 0 is tested */
                 *v = o->def;
         }
-    int buf[11];
-    st.light_day = light_day(clock_now(buf));
+    int buf[11]; /* Auto alone asks its times (nightshift.c's keys); a click to Auto asks then */
+    st.light_day = st.light == 2 && light_day(clock_now(buf));
     st.settings_read = 1;
 }
 int accent(void) {

@@ -10,7 +10,8 @@
  * tick (nightshift.c). Auto From and Auto Until, beside that row on Display's Night Shift page
  * (settings.c DISPLAY_NIGHT), open it too (xf.ctx 4 and 5): no switch, the time
  * Auto starts and ends at, shown as the bar's clock shows one (hour_text); the wheel steps
- * NS_TICK minutes and a drag lands on a quarter hour. Mono
+ * NS_TICK minutes and a drag lands on a quarter hour. Light Mode's page (DISPLAY_LIGHT) has
+ * the same two rows for Light Mode's Auto (xf.ctx 6 and 7). Mono
  * Audio's row lives here too (mono_sync). Crossfade fades only with
  * stock's Gapless on, so turning it on turns Gapless on and, while it is on, Gapless's row stays on
  * (gapless_on, gapless_click, xfade_boot). */
@@ -27,8 +28,6 @@
 #define RS_ROW "label_resumemin" /* and Playback's Resume Songs row's */
 #define NS_ROW "label_night"     /* and Night Shift's own page's row's */
 #define ND_ROW "label_nightmenu" /* and Display's Night Shift row's */
-#define NF_ROW "label_nightfrom" /* and its Auto's From row's */
-#define NU_ROW "label_nighttill" /* and Until row's */
 #define GAP_SW "img_gapless7"    /* stock's Gapless switch, in its row's button "7" */
 #define RS_MIN 20
 #define RS_MAX 120
@@ -139,20 +138,22 @@ static void hour_text(char *t, unsigned size, int minute) {
     else
         tk_snprintf(t, size, hour < 12 ? tr("%d:%02d AM") : tr("%d:%02d PM"), h12, minute % 60);
 }
-static void hours_text(widget_t *label, int until) {
+/* The Autos' times (auto_time's i), xf.ctx 4 on: their pages' titles and their rows' labels'
+ * names. */
+static const char *const at_title[] = { N_("Auto From"), N_("Auto Until") }, *const at_row[] = {
+    "label_nightfrom", "label_nighttill", "label_lightfrom", "label_lighttill"
+};
+static void hours_text(widget_t *label, int i) {
     char h[32], t[96];
-    hour_text(h, sizeof h, until ? night_until() : night_from());
-    tk_snprintf(t, sizeof t, until ? tr("Auto Until: %s") : tr("Auto From: %s"), h);
+    hour_text(h, sizeof h, auto_time(i));
+    tk_snprintf(t, sizeof t, "%s: %s", tr(at_title[i & 1]), h);
     widget_set_text_utf8(label, t);
 }
-/* The rows below Night Shift's on its page: the time Auto starts at and the time it ends at. */
-void night_from_row(widget_t *label) {
-    widget_set_name(label, NF_ROW);
-    hours_text(label, 0);
-}
-void night_until_row(widget_t *label) {
-    widget_set_name(label, NU_ROW);
-    hours_text(label, 1);
+/* The rows below Night Shift's on its page and below Light Mode's on its own: the time the Auto
+ * starts at and the time it ends at. */
+void auto_row(widget_t *label, int i) {
+    widget_set_name(label, at_row[i]);
+    hours_text(label, i);
 }
 
 /* An int shared with hciplayer's filter (and q2video): made whole under tmp and renamed, as the
@@ -318,14 +319,15 @@ void xfade_boot(void) {
 }
 
 /* The slider's value: the sensitivity; Resume's minutes, RS_MIN - 5 for Off; Night Shift's steps
- * below NS_COOL, on or off; its Auto's hour; or 0 for Off, else the length. */
+ * below NS_COOL, on or off; an Auto's time; or 0 for Off, else the length. */
 static int value(void) {
-    if (xf.ctx >= 4) return xf.ctx == 4 ? night_from() : night_until();
+    if (xf.ctx >= 4) return auto_time(xf.ctx - 4);
     if (xf.ctx == 3) return (NS_COOL - night_kelvin()) / NS_STEP;
     if (xf.ctx == 2) return resume_min() ? resume_min() : RS_MIN - 5;
     return xf.ctx ? wheel_pct() : xf.on ? xf.seconds : 0;
 }
-static const int steps[] = { 1, 10, 5, 1, NS_TICK, NS_TICK }; /* a tick or +/-, by xf.ctx */
+/* a tick or +/-, by xf.ctx */
+static const int steps[] = { 1, 10, 5, 1, NS_TICK, NS_TICK, NS_TICK, NS_TICK };
 
 /* Whether the page has its switch: Crossfade's and Night Shift's. */
 static int switched(void) { return xf.ctx == 0 || xf.ctx == 3; }
@@ -368,8 +370,8 @@ static void refresh(void) {
     if ((row = widget_lookup(window_manager(), RS_ROW, 1))) rs_text(row);
     if ((row = widget_lookup(window_manager(), NS_ROW, 1))) night_text(row);
     if ((row = widget_lookup(window_manager(), ND_ROW, 1))) night_text(row);
-    if ((row = widget_lookup(window_manager(), NF_ROW, 1))) hours_text(row, 0);
-    if ((row = widget_lookup(window_manager(), NU_ROW, 1))) hours_text(row, 1);
+    for (int i = 0; i < 4; ++i)
+        if ((row = widget_lookup(window_manager(), at_row[i], 1))) hours_text(row, i);
     if (!xf.page) return;
     char t[32];
     const char *shown = t; /* a number, or a word translated */
@@ -403,7 +405,7 @@ static void take(int n) {
         int top = value() > NS_DAY - NS_TICK ? value() : NS_DAY - NS_TICK; /* a later one, kept */
         n = n < 0 ? 0 : n > top ? top : n;
         if (n == value()) return;
-        night_set_hours(xf.ctx == 4 ? n : night_from(), xf.ctx == 5 ? n : night_until());
+        auto_set(xf.ctx - 4, n);
     } else if (xf.ctx == 3) { /* a move turns it on, Auto kept */
         int top = (NS_COOL - NS_WARM) / NS_STEP;
         n = n < 0 ? 0 : n > top ? top : n;
@@ -457,7 +459,8 @@ static int gone(void *ctx, event_t *event) {
 int xfade_page(widget_t *top) { return xf.page && top == xf.page; }
 
 /* The row's click: stock's Boot volume page, its handlers swapped for these; ctx 1 for Wheel
- * sensitivity's row, 2 for Resume Songs', 3 for Night Shift's, 4 and 5 for its From and Until. */
+ * sensitivity's row, 2 for Resume Songs', 3 for Night Shift's, 4 and 5 for its From and Until, 6
+ * and 7 for Light Mode's. */
 int xfade_open(void *ctx, event_t *event) {
     int mode = (int)(long)ctx, wheel = mode == 1;
     settings();
@@ -490,8 +493,7 @@ int xfade_open(void *ctx, event_t *event) {
     widget_on(xf.slider, EVT_VALUE_CHANGING, slid, 0);
     widget_on(xf.slider, EVT_VALUE_CHANGED, slid, 0);
     widget_on(page, EVT_DESTROY, gone, page);
-    widget_set_text_utf8(title, mode == 5   ? tr("Auto Until")
-                                : mode == 4 ? tr("Auto From")
+    widget_set_text_utf8(title, mode >= 4   ? tr(at_title[mode & 1])
                                 : mode == 3 ? tr("Night Shift")
                                 : mode == 2 ? tr("Resume Songs")
                                 : wheel     ? tr("Wheel Sensitivity")
