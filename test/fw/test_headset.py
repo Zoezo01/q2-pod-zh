@@ -22,7 +22,7 @@ class Hs(C.Structure):
                 *((n, C.c_uint) for n in ('worker_generation checked epoch paused_epoch paused_at recent_at recent_owner '
                                           'recent_session last_at session linked_at eq_checked').split()),
                 *((n, C.c_int) for n in 'linked known ears want paused owner automatic last_key'.split()),
-                ('address', C.c_ubyte * 14), ('airpods', C.c_int)]
+                ('address', C.c_ubyte * 14), ('airpods', C.c_int), ('pods', C.c_ubyte * 4), ('request', C.c_uint)]
 
 
 def hs(fw):
@@ -82,6 +82,59 @@ def test_anything_else_publishes_nothing(fw, data):
 def test_no_packet_publishes_nothing(fw):
     hs(fw).report = 0x55
     assert fw.fn('ringnav_aap_parse', C.c_int, C.c_void_p, C.c_int)(None, 8) == 0 and hs(fw).report == 0x55
+
+
+def mode_packet(mode):
+    return bytes([4, 0, 4, 0, 9, 0, 13, mode, 0, 0, 0])
+
+
+BATTERY = bytes.fromhex('04 00 04 00 04 00 03 02 01 64 02 01 04 01 63 01 01 08 01 11 02 01')
+
+
+def test_bad_battery_and_mode_packets_leave_the_whole_report_alone(fw):
+    state = hs(fw)
+    parse(fw, mode_packet(3))
+    parse(fw, bytes.fromhex('04 00 04 00 04 00 01 04 01 00 02 01'))
+    for packet in (BATTERY[:-1], BATTERY + b'\0', BATTERY[:-1] + b'\0', BATTERY[:-3] + b'\x65\x02\x01',
+                   mode_packet(0), mode_packet(5), mode_packet(1)[:-1], mode_packet(2)[:-1] + b'\x01'):
+        assert parse(fw, packet) == 0
+        assert list(state.pods) == [3, 1, 0, 0]
+
+
+def test_bluetooth_shows_only_reported_airpods_features_and_tracks_the_stem(fw):
+    from test_nav_painters import MINIMAL, click, label_of, settings_page
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 7)
+    fw.mock('stock_btrows_trampoline', build)
+    flags(fw)
+    player, state = Player(fw), hs(fw)
+    state.running = state.linked = state.airpods = 1
+    fw.fn('ringnav_btrows', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    assert len(view.children) == 11
+    parse(fw, BATTERY)
+    poll(fw, player)
+    assert len(view.children) == 12
+    battery = view.children[8]
+    assert ui.text(label_of(battery)) == 'L 99%  R 100%  Case 17%'
+    parse(fw, bytes.fromhex('04 00 04 00 04 00 01 08 01 ff 04 01'))  # case disconnected
+    parse(fw, mode_packet(2))
+    poll(fw, player)
+    mode = view.children[8]
+    assert view.children[9] == battery and ui.text(label_of(battery)) == 'L 99%  R 100%  Case -'
+    assert ui.text(label_of(mode)) == 'AirPods · Noise Cancellation'
+    page = ui.window('display_page')
+    choices = ui.add('scroll_view', page, name='scroll_view_display')
+    fw.mock('navigator_to', lambda *_: fw.fn('ringnav_display', C.c_int, C.c_void_p, C.c_void_p)(page.addr, None))
+    click(ui, mode)
+    assert [ui.text(label_of(r)) for r in choices.children] == ['Off', 'Noise Cancellation', 'Transparency', 'Adaptive']
+    assert choices.children[1].children[0].children[0].props['image'] == 'select'
+    parse(fw, mode_packet(3))
+    poll(fw, player)
+    assert choices.children[2].children[0].children[0].props['image'] == 'select'
+    click(ui, choices.children[3])
+    assert state.request == 4 and ui.text(label_of(mode)) == 'AirPods · Transparency'
+    flags(fw, link=0)
+    poll(fw, player)
+    assert not mode.visible and not battery.visible and not settings.written
 
 
 # Ear detection, on stock's player.
@@ -1152,6 +1205,20 @@ def test_the_worker_greets_airpods(fw):
     assert notify[0] == bytes([4, 0, 4, 0, 0xf, 0, 255, 255, 255, 255])
     assert {flags for _, flags in kernel.sent[1:]} == {MSG_DONTWAIT} and kernel.delivered == 3  # nonblocking sends
     assert sorted(kernel.closed) == [AAP, INPUT]
+
+
+@pytest.mark.parametrize('mode', [1, 2, 3, 4])
+def test_the_worker_sends_a_pick_once_on_the_existing_socket(fw, mode):
+    class Pick(Kernel):
+        def idle(self):
+            if self.passes == 2:
+                fw.fn('headset_listen', None, C.c_int)(mode)
+            super().idle()
+    state = hs(fw)
+    state.linked, state.worker_generation = 1, 5
+    kernel = Pick(fw, packets=[mode_packet(2)], passes=2)
+    kernel.run()
+    assert kernel.sent[4:] == [(mode_packet(mode), MSG_DONTWAIT)] and state.pods[0] == 2
 
 
 def test_a_connect_still_under_way_half_a_second_in_is_waited_for(fw):

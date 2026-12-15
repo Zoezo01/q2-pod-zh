@@ -340,7 +340,8 @@ enum {
     DISPLAY_STARTUP,
     DISPLAY_ACCENT,
     DISPLAY_NIGHT,
-    DISPLAY_LIGHT
+    DISPLAY_LIGHT,
+    DISPLAY_LISTENING
 };
 extern int library_music, library_first;
 extern void coverflow_paint(widget_t *w, canvas_t *canvas);

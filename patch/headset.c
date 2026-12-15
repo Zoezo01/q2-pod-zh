@@ -62,6 +62,7 @@ static struct {
     int linked, known, ears, want, paused, owner, automatic, last_key;
     unsigned char address[14];
     int airpods;
+    unsigned pods, request;
 } hs __attribute__((section(".scratch")));
 
 void headset_manual(void) {
@@ -153,13 +154,37 @@ static void headset_wake(void) {
     loop_wake();
 }
 
-/* Only complete, valid ear packets are published, in one word. No battery state. */
+/* LibrePods' AAP Definitions: listening mode (control 0x0d) and battery components, which
+ * can arrive separately and in either bud order. Publish only after checking the whole packet. */
 int ringnav_aap_parse(const unsigned char *p, int n) {
-    if (!p || n != 8 || p[0] != 4 || p[1] || p[2] != 4 || p[3] || p[4] != 6 || p[5] || p[6] > 2 ||
-        p[7] > 2)
+    if (!p || n < 8 || p[0] != 4 || p[1] || p[2] != 4 || p[3] || p[5]) return 0;
+    if (p[4] == 6 && n == 8 && p[6] <= 2 && p[7] <= 2) {
+        hs.report = 4u | (p[6] == 0) | ((p[7] == 0) << 1);
+        return 2;
+    }
+    airpods_t pods = { .word = __atomic_load_n(&hs.pods, __ATOMIC_RELAXED) };
+    if (p[4] == 9 && n == 11 && p[6] == 0x0d && p[7] >= 1 && p[7] <= 4 && !p[8] && !p[9] && !p[10])
+        pods.mode = p[7];
+    else if (p[4] == 4 && p[6] <= 3 && n == 7 + 5 * p[6]) {
+        for (int i = 7; i < n; i += 5) {
+            int id = p[i], level = p[i + 2], status = p[i + 3];
+            if ((id != 4 && id != 2 && id != 8) || p[i + 1] != 1 || p[i + 4] != 1) return 0;
+            if (!status || status == 4) /* unknown or disconnected */
+                level = -1;
+            else if (level > 100 || (status != 1 && status != 2))
+                return 0;
+            pods.level[id == 4 ? 0 : id == 2 ? 1 : 2] = (unsigned char)(level + 1);
+        }
+    } else
         return 0;
-    hs.report = 4u | (p[6] == 0) | ((p[7] == 0) << 1);
-    return 2;
+    __atomic_store_n(&hs.pods, pods.word, __ATOMIC_RELAXED);
+    return 1;
+}
+/* The worker alone writes the socket. The row follows the headset's reply, also sent for a
+ * stem press, so a mode the headset refuses never looks selected. */
+void headset_listen(int mode) {
+    if (mode >= 1 && mode <= 4 && hs.linked && hs.airpods && hs.worker_generation == hs.generation)
+        __atomic_store_n(&hs.request, mode, __ATOMIC_RELAXED);
 }
 static int wait_fd(int fd, int writing) {
     if (fd < 0 || fd >= 1024) return -1;
@@ -232,7 +257,18 @@ static void *headset_worker(void *arg) {
     while (generation == hs.generation) {
         /* A pass is up to 1 s. Retry throughout the connection, including late-created and
          * replaced uinput devices: each second for the first 10, then every 2 s; AACP every 5. */
-        if (aap < 0 && !(tries % 5)) aap = aap_open(address, generation);
+        if (aap < 0 && hs.airpods) {
+            __atomic_store_n(&hs.pods, 0, __ATOMIC_RELAXED);
+            __atomic_store_n(&hs.request, 0, __ATOMIC_RELAXED);
+            if (!(tries % 5)) aap = aap_open(address, generation);
+        }
+        if (aap >= 0 && generation == hs.generation) {
+            unsigned mode = __atomic_exchange_n(&hs.request, 0, __ATOMIC_RELAXED);
+            if (mode) {
+                unsigned char command[11] = { 4, 0, 4, 0, 9, 0, 0x0d, (unsigned char)mode };
+                send(aap, command, sizeof command, 0x40);
+            }
+        }
         if (input < 0 && (tries < 10 || !(tries % 2))) input = avrcp_open();
         if (aap < 0 && input < 0) {
             usleep(1000000); /* a stale worker exits at the loop head; headset_poll ignores it */
@@ -308,6 +344,7 @@ static void headset_start(void) {
             hs.address[9 - i] = (unsigned char)(hi * 16 + lo);
         }
     hs.report = hs.head = hs.tail = 0;
+    hs.pods = hs.request = 0;
     hs.known = hs.paused = 0;
     unsigned long tid;
     hs.worker_generation = hs.generation;
@@ -433,6 +470,7 @@ void headset_poll(void) {
     int on = g_bluetoothflag && bt_linkstatus && !bt__recv_pageflag;
     if (on != hs.linked) {
         ++hs.generation;
+        airpods_update((airpods_t){ 0 });
         headset_volume_reset();
         hs.known = hs.paused = hs.recent_owner = 0;
         hs.linked = on;
@@ -442,6 +480,8 @@ void headset_poll(void) {
     if (!on) return;
     if (!hs.running) headset_start();
     if (hs.worker_generation != hs.generation) return;
+    if (hs.airpods)
+        airpods_update((airpods_t){ .word = __atomic_load_n(&hs.pods, __ATOMIC_RELAXED) });
     while (hs.tail != hs.head) {
         __sync_synchronize();
         int code = hs.keys[hs.tail % 16];

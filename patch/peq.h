@@ -817,6 +817,15 @@ void volume_save_flush(void); /* output_volume.c: a held volume save, written no
 int output_volume(int way, int def);
 void headset_volume_key(char *key);
 void headset_poll(void), headset_eq_poll(void), headset_manual(void);
+/* headset.c publishes one word to Bluetooth settings. Zero means unreported, including for
+ * levels (left, right, case), stored as percent plus one. */
+typedef union {
+    unsigned word;
+    struct {
+        unsigned char mode, level[3];
+    };
+} airpods_t;
+void airpods_update(airpods_t pods), headset_listen(int mode);
 int headset_headphones(void); /* headset.c: Crossfeed's output: Bluetooth or a headphone jack */
 void crossfeed_sync(void);    /* crossfade.c: the level demo writes to CROSSFEED_FILE */
 int media_owner(void), media_playing(void), media_focused(void), media_receiving(void);

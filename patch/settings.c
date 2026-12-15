@@ -12,6 +12,8 @@ static struct {
     widget_t *sc_check[SVC_MAX]; /* the Configuration page's switch labels, by service */
     widget_t *pod_label[POD_COUNT];
     widget_t *root_label; /* Playback settings' Folder Root row */
+    widget_t *listening;
+    airpods_t airpods;
 } sg __attribute__((section(".scratch")));
 
 /***************************************************************************************************
@@ -241,15 +243,16 @@ void lock_set(int choice) {
     write_int_config(g_keylock_mode, "SYSSET", "LOCKMODE");
     write_int_config(g_keylock_flag, "SYSSET", "LOCKFLAG");
 }
-static int lock_pick(void *ctx, event_t *event) {
-    lock_set((int)(long)ctx);
-    widget_t *win = window_manager_get_top_window(window_manager());
-    widget_t *view = widget_lookup(win, "scroll_view_keylock", 1);
-    int choice = lock_choice();
+static void check_pick(widget_t *view, int choice) {
     for (unsigned i = 0; view && i < widget_count_children(view); ++i) {
         widget_t *button = widget_get_child(widget_get_child(view, i), 0);
         image_base_set_image(widget_get_child(button, 0), (int)i == choice ? "select" : "unselect");
     }
+}
+static int lock_pick(void *ctx, event_t *event) {
+    lock_set((int)(long)ctx);
+    widget_t *win = window_manager_get_top_window(window_manager());
+    check_pick(widget_lookup(win, "scroll_view_keylock", 1), lock_choice());
     return 0;
 }
 int ringnav_keylock_rows(widget_t *win) {
@@ -651,6 +654,57 @@ int ringnav_powermanager(widget_t *win, void *ctx) {
     boot_row(view);
     return result;
 }
+static const char *const listening_modes[] = { N_("Off"), N_("Noise Cancellation"),
+                                               N_("Transparency"), N_("Adaptive") };
+static int listening_pick(void *ctx, event_t *event) {
+    if (sg.airpods.mode) headset_listen((int)(long)ctx);
+    navigator_back();
+    return 0;
+}
+/* Reports can arrive after stock builds the list. Insert each row only on its first report,
+ * keeping the wheel on the same device when a row comes or goes above it. */
+static void airpods_rows(widget_t *view) {
+    const unsigned char *level = sg.airpods.level;
+    for (int battery = 0; battery <= 1; ++battery) {
+        const char *name = battery ? "_pods_battery" : "_pods_mode";
+        int show = battery ? level[0] || level[1] || level[2] : sg.airpods.mode != 0;
+        widget_t *label = widget_lookup(view, name, 1);
+        if (!label && !show) continue;
+        if (!label) {
+            label = list_row_core(view, 0, battery ? 0 : display_open, (void *)DISPLAY_LISTENING,
+                                  battery ? 320 : 270, !battery);
+            widget_set_name(label, name);
+            widget_t *item = P(P(label, W_PARENT), W_PARENT);
+            widget_resize(item, I(item, W_W), 78);
+            widget_restack(item, 8 + (battery && sg.airpods.mode));
+            widget_set_visible(item, 0, 0);
+        }
+        list_row_show(P(P(label, W_PARENT), W_PARENT), show);
+        if (!show) continue;
+        char text[128];
+        if (battery) {
+            char pct[3][6];
+            for (int i = 0; i < 3; ++i)
+                tk_snprintf(pct[i], sizeof pct[i], level[i] ? "%d%%" : "-", level[i] - 1);
+            tk_snprintf(text, sizeof text, tr("L %s  R %s  Case %s"), pct[0], pct[1], pct[2]);
+        } else
+            tk_snprintf(text, sizeof text, "AirPods · %s",
+                        tr(listening_modes[sg.airpods.mode - 1]));
+        widget_set_text_utf8(label, text);
+    }
+}
+void airpods_update(airpods_t report) {
+    if (report.word == sg.airpods.word) return;
+    sg.airpods = report;
+    widget_t *label = sg.pod_label[POD_BT_AUTO];
+    if (label) airpods_rows(P(P(P(label, W_PARENT), W_PARENT), W_PARENT));
+    if (sg.listening) {
+        check_pick(sg.listening, report.mode - 1);
+        if (!report.mode &&
+            window_of(sg.listening) == window_manager_get_top_window(window_manager()))
+            navigator_back();
+    }
+}
 /* The Bluetooth page's list (stock's local builder, btmenu_rows), rebuilt whole on every search and
  * link change: its rows, five with Bluetooth on (one, the switch, off), then the device lists.
  * With Bluetooth on, Resume on connect, Control Device Volume, Receive Audio and Auto Reconnect
@@ -672,6 +726,7 @@ int ringnav_btrows(widget_t *win, void *ctx) {
         widget_resize(row, I(row, W_W), 78);
         widget_restack(row, 4 + k);
     }
+    if (bt_linkstatus && !bt__recv_pageflag && sg.airpods.word) airpods_rows(view);
     return result;
 }
 /* A settings list's rows, stock's (in its table's order, each button named by its place there,
@@ -1109,6 +1164,7 @@ static int setting_gone(void *label, event_t *event) {
     for (unsigned i = 0; i < SVC_MAX; ++i)
         if (sg.sc_check[i] == label) sg.sc_check[i] = (void *)0;
     if (sg.root_label == label) sg.root_label = (void *)0;
+    if (sg.listening == label) sg.listening = (void *)0;
     return 0;
 }
 
@@ -1153,7 +1209,8 @@ int ringnav_display(widget_t *win, void *ctx) {
                                           N_("Startup Screen"),
                                           N_("Accent"),
                                           N_("Night Shift"),
-                                          N_("Light Mode") },
+                                          N_("Light Mode"),
+                                          N_("Listening Mode") },
                              *const sub_icons[] = { 0, "system_display", "playset_covermode",
                                                     "playset_folderjump" };
     static const char *const cf_icons[] = { "playset_covermode", "playset_covermode",
@@ -1191,8 +1248,14 @@ int ringnav_display(widget_t *win, void *ctx) {
         theme_view = view;
         return result;
     }
-    if (sub == DISPLAY_SHORTCUT || sub == DISPLAY_ACCENT) {
-        if (sub == DISPLAY_ACCENT)
+    if (sub == DISPLAY_SHORTCUT || sub == DISPLAY_ACCENT || sub == DISPLAY_LISTENING) {
+        if (sub == DISPLAY_LISTENING) {
+            sg.listening = view;
+            widget_on(view, EVT_DESTROY, setting_gone, view);
+            for (int i = 0; i < 4; ++i)
+                pick_row(view, i + 1 == sg.airpods.mode, tr(listening_modes[i]), listening_pick,
+                         i + 1);
+        } else if (sub == DISPLAY_ACCENT)
             accent_rows(view);
         else
             shortcut_rows(view);
