@@ -2703,7 +2703,10 @@ def test_library_query_any_text(fw):
         sql = b''.join(rng.choice(pieces) for _ in range(rng.randrange(14)))
         query.seen.clear()
         got = query.run(b'db', sql, None, 0)
-        want = sql if b'albumsonger' not in sql or b'ifnull(albumsonger' in sql else sql.replace(b'albumsonger', AA)
+        parts = sql.split(b"'")  # odd parts are quoted, including either side of a doubled apostrophe
+        if not any(b'ifnull(albumsonger' in part for part in parts[::2]):
+            parts[::2] = [part.replace(b'albumsonger', AA) for part in parts[::2]]
+        want = b"'".join(parts)
         if want == sql or len(want) < 2048:
             assert got == 0 and query.seen[0][0] == want
         else:

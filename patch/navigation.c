@@ -68,15 +68,49 @@ void child_oom_first(void) {
 extern const char *cf_guests_where; /* coverflow_albums.c */
 extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
+
+/* A tag or search string can itself contain the SQL we're looking for. Stock quotes it
+ * with single quotes, doubling any inside, so each pair leaves the same quote state. */
+static const char *query_term(const char *sql, const char *term) {
+    int quoted = 0;
+    for (const char *hit = strstr(sql, term); hit; hit = strstr(hit + 1, term)) {
+        for (; sql < hit; ++sql)
+            if (*sql == '\'') quoted = !quoted;
+        if (!quoted) return hit;
+    }
+    return 0;
+}
+
+/* Stock's artist, composer and genre pages ask for a tag's songs or group them by album.
+ * The grouping, if any, follows the last quote, even for a name containing " group by ". */
+static const char *tag_tail(const char *test) {
+    static const char *const tags[] = { "songer", ALBUM_ARTIST_OR_ARTIST, "composer", "style" };
+    for (unsigned i = 0; i < sizeof tags / sizeof *tags; ++i) {
+        unsigned n = strlen(tags[i]);
+        if (strncmp(test, tags[i], n)) continue;
+        const char *p = test + n;
+        if (!strncmp(p, " like '", 7)) {
+            p = strrchr(p + 7, '\'');
+            if (!p) return 0;
+            ++p;
+        } else if (!strncmp(p, "=\"\"", 3))
+            p += 3;
+        else
+            return 0;
+        return !*p || !strcmp(p, " group by album COLLATE NOCASE") ? p : 0;
+    }
+    return 0;
+}
+
 /* toolsQueryDbTable, or (content) toolsQueryContentDbTable, which an artist's albums tab
  * (getAlbumByAlbumArtist) runs with its row's arg and the name sort on the stack. */
 static int library_query(int content, const char *db, const char *sql, void *row, void *arg,
                          int sort) {
     char aa[2048], filtered[2048];
-    const char *s = sql ? strstr(sql, "albumsonger") : 0, *p = sql;
-    if (s && !strstr(sql, "ifnull(albumsonger")) {
+    const char *s = sql ? query_term(sql, "albumsonger") : 0, *p = sql;
+    if (s && !query_term(sql, "ifnull(albumsonger")) {
         unsigned n = 0;
-        for (; s && n < sizeof aa; p = s + 11, s = strstr(p, "albumsonger"))
+        for (; s && n < sizeof aa; p = s + 11, s = query_term(p, "albumsonger"))
             n += (unsigned)tk_snprintf(aa + n, sizeof aa - n, "%.*s" ALBUM_ARTIST_OR_ARTIST,
                                        (int)(s - p), p);
         if (n >= sizeof aa ||
@@ -98,18 +132,28 @@ static int library_query(int content, const char *db, const char *sql, void *row
          * queries are, internals.md Unknown rows); any other shape is wrapped as before. Albums'
          * search fetches each untagged song's row for the filter: dearer than the scan where most
          * songs have no album tag, or most untagged ones are spoken. */
-        int bare = strstr(rest, " where ") == rest && !strstr(rest + 7, " ") &&
-                   !strcmp(rest + strlen(rest) - 3, "=\"\"");
+        const char *test = !strncmp(rest, " where ", 7) ? rest + 7 : 0;
+        int bare = test && !strstr(test, " ") && !strcmp(rest + strlen(rest) - 3, "=\"\"");
         /* an artist's songs read for Cover Flow: its guests' term after stock's where, their rows
          * through coverflow_albums.c's maker (coverflow_artist_songs); another thread's query,
          * stock's */
         const char *guests =
             !bare && cf_guests_where && pthread_self() == cf_guests_thread ? cf_guests_where : "";
-        int n = bare ? tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
-                                   MUSIC_WHERE, limit)
-                     : tk_snprintf(filtered, sizeof filtered,
-                                   "%.*s from (select * from songtable where %s)%s%s%s",
-                                   (int)(from - sql), sql, MUSIC_WHERE, rest, guests, limit);
+        /* Test these tags first too. Keep the guests' OR inside the test so the path filter
+         * applies to both branches, before any grouping. */
+        const char *tail = test && !bare ? tag_tail(test) : 0;
+        int n;
+        if (bare)
+            n = tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
+                            MUSIC_WHERE, limit);
+        else if (tail)
+            n = tk_snprintf(filtered, sizeof filtered, "%.*s(%.*s%s) and (%s)%s%s",
+                            (int)(test - sql), sql, (int)(tail - test), test, guests, MUSIC_WHERE,
+                            tail, limit);
+        else
+            n = tk_snprintf(filtered, sizeof filtered,
+                            "%.*s from (select * from songtable where %s)%s%s%s", (int)(from - sql),
+                            sql, MUSIC_WHERE, rest, guests, limit);
         if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
         if (*guests) row = (void *)coverflow_guest_row;
         sql = filtered;
@@ -129,7 +173,7 @@ static int library_query(int content, const char *db, const char *sql, void *row
     /* Time added (ascending) would walk songtable_time_create backwards and reverse one second's
      * songs (a CUE image's tracks): id keeps stock's order. aa is free: this SQL has no
      * albumsonger. */
-    const char *asc = sql ? strstr(sql, " ORDER BY time_create asc;") : 0;
+    const char *asc = sql ? query_term(sql, " ORDER BY time_create asc;") : 0;
     if (asc) {
         int n =
             tk_snprintf(aa, sizeof aa, "%.*s ORDER BY time_create asc, id", (int)(asc - sql), sql);

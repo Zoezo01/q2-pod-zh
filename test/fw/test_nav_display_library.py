@@ -4752,6 +4752,33 @@ def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, reco
     assert {b'album 00', b'album 19', b'greatest hits'} <= {n.lower() for n in db.named}
 
 
+@pytest.mark.parametrize('column', ['songer', 'albumsonger', 'composer', 'style'])
+@pytest.mark.parametrize('group', ['', ' group by album COLLATE NOCASE'])
+def test_category_queries_check_the_tag_before_the_path_and_group_only_music(fw, records, column, group):
+    db = Songtable(fw, Library(fw), records, index=True)
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    fw.var('library_music', C.c_int).value = 1
+    name = "O'Neil albumsonger group by album COLLATE NOCASE"
+    db.db.execute("update songtable set songer=?, composer=?, style=?, albumsonger='' where id in (1,2,3,10,12)",
+                  (name, name, name))
+    term = column + " like '" + name.replace("'", "''") + "'"
+    sql = 'select id,album,fileurl from songtable where ' + term + group
+    query(None, sql.encode(), C.cast(ROW(lambda *_: 0), C.c_void_p), 0)
+    sent = db.sent[-1]
+    assert sent.index(" like 'O''Neil") < sent.index('fileurl not like')
+    assert [r[0] for r in db.rows(sent)] == ([b'1', b'3'] if group else [b'1', b'2', b'3'])
+
+
+def test_album_artist_substitution_ignores_sql_in_the_album_name(fw, records):
+    db = Songtable(fw, Library(fw), records)
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    album = "It's ifnull(albumsonger ORDER BY time_create asc;"
+    db.db.execute('update songtable set album=? where id=7', (album,))
+    sql = "select id from songtable where album like 'It''s ifnull(albumsonger ORDER BY time_create asc;' and albumsonger like 'Queen'"
+    query(None, sql.encode(), C.cast(ROW(lambda *_: 0), C.c_void_p), 0)
+    assert db.rows(db.sent[-1]) == [(b'7',)]  # no album artist, so the real column takes the artist fallback
+
+
 def test_the_unknown_check_tests_the_tag_before_the_music_filter(fw, records):
     """The Unknown row's check (library_first) asks stock's bare where first and the music filter after it, which SQLite
     tests in that order, and finds what the wrapped query finds; a where with a space in it is wrapped as before."""
