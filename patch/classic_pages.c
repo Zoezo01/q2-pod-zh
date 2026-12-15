@@ -480,8 +480,10 @@ void search_tabs_paint(widget_t *group, canvas_t *canvas) {
         if (widget_get_prop_int(tab, "value", 0))
             lit_rows(canvas, &(rect_t){ x, 0, w, 31 },
                      (i ? 0 : ROUND_LEFT) | (i + 1 < n && i < 3 ? 0 : ROUND_RIGHT));
-        rect_t under = { x, -1, w, 30 };
-        text_shadow(canvas, face[i], s, &under, (unsigned)px[i], 0x4d);
+        if (!paper || !flat_pages()) {
+            rect_t under = { x, -1, w, 30 };
+            text_shadow(canvas, face[i], s, &under, (unsigned)px[i], 0x4d);
+        }
     }
     stock_canvas_set_fill_color(canvas, fill);
 }

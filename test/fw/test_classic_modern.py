@@ -20,6 +20,18 @@ CLASSIC_MODERN = '3'
 LIGHTS = pytest.mark.parametrize('light', ['0', '1'])
 
 
+@LIGHTS
+@pytest.mark.parametrize('number', [CLASSIC, CLASSIC_MODERN])
+def test_search_tabs_skip_the_shadow_only_in_classic_modern_light(fw, world, st, number, light):
+    from test_nav_paint import bg_canvas, search_window
+    theme(fw, number, LIGHT=light)
+    win = search_window(world)
+    ui_load(fw, st, b'search_dialog', win)
+    canvas = bg_canvas(fw, named(world, win, 'tab_button_group'))
+    assert len(canvas.texts) == (0 if number == CLASSIC_MODERN and light == '1' else 4)
+    assert canvas.fills and canvas.fill == 0xff123456
+
+
 def red(fw, accent, light):
     """Classic's lit tile's colour for an accent of the nine: its red tone, flipped in the light half."""
     return flip(fw, ACCENTS[accent][RED]) if light == '1' else ACCENTS[accent][RED]
