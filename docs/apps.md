@@ -156,6 +156,11 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/DiamondBond/q2-listen-together">Listen Together</a></b></td>
+    <td>Listen with a friend over Wi-Fi, even on different networks. Open <b>Library → Apps → Listen Together</b>, share a room code and compare cards to find songs you both have. Each Q2 plays its own copy.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
