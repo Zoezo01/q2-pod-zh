@@ -355,6 +355,20 @@ def test_hide_duplicate_songs_lists_a_title_and_artist_once(fw, song, on):
     assert len(q.lists) == 2
 
 
+@pytest.mark.parametrize('albums', [4, 40])
+def test_an_artists_albums_keep_split_order_and_share_one_unknown_card(fw, ui, song, albums):
+    rows = [song(b'/m/%d/1.flac' % i, album=b'Same') for i in range(albums)]
+    unknown = song(id_=-1)
+    songs = [song(b'/m/%d/2.flac' % i, album=b'SAME') for i in reversed(range(0, albums, 2))]
+    songs += [song(b'/m/loose.flac'), song(b'/other/loose.flac')]
+    songs *= 10
+    listed, tracks = ui.deques.new([unknown, *rows, rows[0]]), ui.deques.new(songs)
+    match = fw.fn('coverflow_artist_albums', C.c_void_p, C.c_void_p, C.c_void_p)
+    assert ui.deques[match(listed, tracks)] == [unknown, *rows[::2], rows[0]]
+    if albums == 40:
+        assert sum(a[0] == tracks for _, a in fw.calls('fw_deque_at')) == len(songs)
+
+
 def file_key(path):
     return fnv1a(path) * FNV_PRIME & 0xffffffff
 
@@ -585,6 +599,28 @@ def test_most_played_after_a_failed_read_reads_the_counts_again(fw, ui, song):
     files.fail_open = 0
     call(fw, 'most_played')
     assert ui.captions(ui.top()) == ['A', 'B']
+
+
+@pytest.mark.parametrize('fail_at', [1, 2], ids=['counted ids', 'fetch by id'])
+def test_most_played_retries_a_partial_query_on_reopen(fw, ui, song, fail_at):
+    a, b = song(b'/m/a.flac', b'A'), song(b'/m/b.flac', b'B')
+    Files(fw, {PLAYS_FILE: plays((b'/m/a.flac', 2), (b'/m/b.flac', 1))})
+    library = Library(fw, ui, [a, b])
+
+    def query(*args):
+        if len(library.sql) + 1 != fail_at:
+            return library.query(*args)
+        library.songs = [a]
+        library.query(*args)  # the first row reached the callback before the failure
+        library.songs = [a, b]
+        return -1
+
+    fw.mock('stock_dbquery_trampoline', query)
+    call(fw, 'most_played')
+    assert ui.captions(ui.top()) == ['A']
+    ui.close(ui.top())
+    call(fw, 'most_played')
+    assert ui.captions(ui.top()) == ['A', 'B'] and len(library.passes()) == 2
 
 
 def test_most_played_opens_once(fw, ui, song):
@@ -3787,6 +3823,18 @@ def test_add_songs_search_with_no_picker_matches_nothing(fw, ui):
     ple = fw.var('playlists__ple', Ple)
     fw.fn('playlists__ple_filter', None)()
     assert ple.nmatch == 0 and not ple.match
+
+
+def test_add_songs_stops_at_the_first_hidden_match_and_can_still_find_the_last_song(fw, ui, song):
+    other, last = song(b'/m/a.flac', b'Other'), song(b'/m/b.flac', b'Last')
+    ple = fw.var('playlists__ple', Ple)
+    ple.picker = ui.deques.new([other] * 1000 + [last])
+    search = fw.fn('playlists__ple_filter', None)
+    search()
+    assert ple.nmatch == 501 and len(fw.calls('fw_deque_at')) == 501
+    ple.query = b'last'
+    search()
+    assert ple.nmatch == 1 and C.c_void_p.from_address(ple.match).value == last
 
 
 @pytest.mark.parametrize('selected, size, kept', [(1, 3, 1), (5, 3, 2), (2, 0, 0)])

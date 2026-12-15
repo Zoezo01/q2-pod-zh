@@ -820,6 +820,7 @@ int album_order(void), album_order_state(void);
 const unsigned char *album_orders(unsigned *n, int *now);
 void album_order_pick(int sort, void *r), album_sort(void *list, int n);
 extern int coverflow_sort(void *list, int sort); /* coverflow_albums.c */
+void *coverflow_artist_albums(void *all, void *songs);
 
 /* library_lists.c */
 int count_row(void *ctx, int n, char **v, char **c); /* a one-number row into *ctx */

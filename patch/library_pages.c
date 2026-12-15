@@ -185,18 +185,7 @@ static void *artist_albums(void *all, int cards) {
     int n;
     void *songs = cards ? coverflow_artist_songs(artist_songs, artist_name(), &lp.art_cf_guests)
                         : staged_music(artist_songs, 0, &n),
-         *out = song_list();
-    for (unsigned i = 0; i < deque_size(all); ++i) {
-        void *a = deque_at(all, i);
-        for (unsigned j = 0; j < deque_size(songs); ++j) {
-            void *s = deque_at(songs, j);
-            const char *name = P(s, REC_ALBUM);
-            if (I(a, REC_ID) < 0 ? !name || !*name : !album_cmp(a, s)) {
-                _deque_push_back(out, a);
-                break;
-            }
-        }
-    }
+         *out = coverflow_artist_albums(all, songs);
     /* Each album row carries just one track's path. Match hearts against every song. */
     if (cards && deque_size(out)) lp.art_cf_favs = favourites_of(songs);
     deque_destroy(songs);

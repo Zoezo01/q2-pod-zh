@@ -581,6 +581,34 @@ static int album_in(row_t *v, unsigned m, void *r) {
     unsigned k = lower(v, m, r, album_cmp);
     return k < m && !album_cmp(v[k].a, r) ? (int)v[k].j : -1;
 }
+/* The artist's albums in the split list's order. Mark every matching row in one pass over
+ * the songs. The Unknown card takes all untagged songs, whatever their folders. */
+void *coverflow_artist_albums(void *all, void *songs) {
+    unsigned n = deque_size(all), count = deque_size(songs), m = 0;
+    unsigned char *hit = n >= 8 ? calloc(n, 1) : 0;
+    row_t *v = hit ? album_rows(all, &m, album_cmp, 0) : 0;
+    int unknown = 0;
+    for (unsigned i = 0; v && i < count; ++i) {
+        void *s = deque_at(songs, i);
+        if (!*album_name(s)) unknown = 1;
+        for (unsigned j = lower(v, m, s, album_cmp); j < m && !album_cmp(v[j].a, s); ++j)
+            hit[v[j].j] = 1;
+    }
+    void *out = song_list();
+    for (unsigned i = 0; i < n; ++i) {
+        void *a = deque_at(all, i);
+        int unnamed = I(a, REC_ID) < 0;
+        int found = v && (unnamed ? unknown : hit[i]);
+        /* A short list or no memory for the index: look for each album's first song. */
+        for (unsigned j = 0; !v && !found && j < count; ++j) {
+            void *s = deque_at(songs, j);
+            found = unnamed ? !*album_name(s) : !album_cmp(a, s);
+        }
+        if (found) _deque_push_back(out, a);
+    }
+    free(v), free(hit);
+    return out;
+}
 /* list less each row cmp finds the same as one before it, in a new deque (list goes): the Hide
  * Duplicate switches. Rows sort by cmp, ties in the list's order, so the first of each stays; the
  * Unknown row (REC_ID -1) is never dropped unless all. Out of memory, list. */

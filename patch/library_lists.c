@@ -64,6 +64,7 @@ void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
     char *expanded = library_scope_query(sql);
     int count;
     void *out = staged(path_query, expanded ? expanded : sql, &count);
+    if (count < 0) ++library_failed; /* path_query bypasses the hook that counts failed reads */
     free(expanded);
     free(sql);
     return out;
@@ -264,12 +265,15 @@ static int mp_closed(void *ctx, event_t *event) {
  * tags). */
 int most_played(void *ctx, event_t *event) {
     if (st.mp_page || !(st.mp_page = page_open("mostplayed_page", mp_closed, page_keyup))) return 0;
-    int n, idx[PLAYS_TOP];
+    int idx[PLAYS_TOP];
     unsigned score[PLAYS_TOP], gen = library_gen;
     void *from = st.mp_list;
     if (!from || ll.mp_gen != gen) {
+        /* A failed id pass or fetch can leave a partial list. Retry it on the next open. */
+        unsigned failed = library_failed;
+        int n = 0;
         if (!(from = counted_songs())) from = staged(songs_unsorted, (void *)1, &n);
-        ll.mp_gen = st.plays_read ? gen : ~gen; /* counts not read: read again at the next open */
+        ll.mp_gen = st.plays_read && failed == library_failed && n >= 0 ? gen : ~gen;
     }
     int top = mp_rank(from, idx, score);
     void *ranked = song_list();

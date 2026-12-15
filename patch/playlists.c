@@ -134,16 +134,18 @@ static void ple_reload(void) {
     if (ple.selected >= size) ple.selected = size ? size - 1 : 0;
 }
 /* The Add Songs picker's Search row filters by title, artist or album, ASCII case-insensitively.
- * ple.match holds the matching records only; the picker keeps every song, so clearing the query
- * restores the list without re-staging it. */
+ * Keep the displayed matches and one more for the Search for more songs row. The picker keeps
+ * every song, so changing the query searches the whole library without re-staging it. */
+#define PLE_ROWS 500
 static int ple_has(const char *text, const char *query) { return text && strcasestr(text, query); }
 static void ple_filter(void) {
     free(ple.match);
     ple.match = 0;
     ple.nmatch = 0;
     int n = ple.picker ? (int)deque_size(ple.picker) : 0;
-    if (!n || !(ple.match = calloc((unsigned)n, sizeof *ple.match))) return;
-    for (int i = 0; i < n; ++i) {
+    unsigned cap = n > PLE_ROWS ? PLE_ROWS + 1 : (unsigned)n;
+    if (!n || !(ple.match = calloc(cap, sizeof *ple.match))) return;
+    for (int i = 0; i < n && ple.nmatch <= PLE_ROWS; ++i) {
         void *r = deque_at(ple.picker, (unsigned)i);
         char name[512];
         const char *fields[] = { track_name(name, sizeof name, r), P(r, REC_ARTIST),
@@ -306,7 +308,6 @@ static int ple_pick(void *ctx, event_t *event) {
  * 500, then a row that opens Search for the rest. A table_client page would list every song.
  * An edit's first Add Songs, and the first after library_gen moves, still reads and name-sorts the
  * whole library on the UI thread, and the list is held until the editor closes. */
-#define PLE_ROWS 500
 /* That row opens the Search box, as row 0 does; picked by its own index, as a song's row is, it
  * would add the first match not listed. */
 static int ple_more(void *ctx, event_t *event) { return ple_pick(0, event); }
