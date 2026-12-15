@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.3**:
+  - The Q2 checks free space again when the card mounts after startup, a swap or USB storage. About could show 0 GB and album covers could stay blank.
   - In Classic Modern with Light Mode on, the Search tabs no longer show a second copy of the text behind each label.
   - Card themes can show icons in colour, grey or a tint and mark the selected Home row with a dot, a chevron or neither. The volume bar keeps the theme’s Now Playing background.
   - Player apps now see a favourite added or removed on the Q2 without waiting for the song to change (#754).

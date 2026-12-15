@@ -12,6 +12,7 @@ static struct {
     int card_quiet; /* a Standby resumed at card_at: its card toasts are dropped (ringnav_cardmount)
                      */
     unsigned card_at;
+    int card_read;  /* stock's free space is current for this mount */
     char state[96]; /* the state record last written (state_poll) */
     /* the boot logo's poll: last check, card seen mounted, its sync thread, its failure to toast */
     unsigned logo_at;
@@ -30,6 +31,14 @@ int ringnav_cardmount(void) {
         *(volatile char *)CARD_TOAST = 0;
     else
         pw.card_quiet = 0;
+    /* Stock reads the space only on its first poll. A late mount can leave About at zero
+     * and the cover worker skipping every row. The card marker can precede the mount. */
+    if (g_usblink_status == 2 || access("/tmp/mmc_add", 4))
+        pw.card_read = 0;
+    else if (!pw.card_read && card_mounted()) {
+        get_tfcard_memory();
+        pw.card_read = 1;
+    }
     return result;
 }
 
