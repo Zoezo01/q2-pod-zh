@@ -37,14 +37,14 @@ unsigned listen_key(void *r) {
     return key | !key;
 }
 
-/* Moves key's place to the front of the ring at sec, or forgets it near either end. */
-static void spot_keep(unsigned key, int sec, int total) {
-    if (!spots_load(&st.spots_fails)) return; /* never written over a ring not read */
+/* Moves key's place to the front at sec, or forgets it near either end. 1 for a change. */
+static int spot_update(unsigned key, int sec, int total) {
+    if (!spots_load(&st.spots_fails)) return 0; /* never written over a ring not read */
     int i = 0, keep = sec >= RESUME_EDGE_S && sec < total - RESUME_EDGE_S;
     while (i < RESUME_SLOTS - 1 && st.spots[i].key != key) i++;
     /* nothing to do: already first at sec, or nothing kept to forget */
     if (keep ? !i && st.spots[0].key == key && st.spots[0].sec == sec : st.spots[i].key != key)
-        return;
+        return 0;
     if (keep) {
         for (; i > 0; i--) st.spots[i] = st.spots[i - 1]; /* the oldest falls off the end */
         st.spots[0].key = key;
@@ -53,14 +53,20 @@ static void spot_keep(unsigned key, int sec, int total) {
         for (; i < RESUME_SLOTS - 1; i++) st.spots[i] = st.spots[i + 1];
         st.spots[i].key = 0;
     }
-    BLOB_IO(RESUME_FILE, st.spots, 1);
+    return 1;
+}
+
+void ringnav_places_save(void) { BLOB_IO(RESUME_FILE, st.spots, 1); }
+
+static void spot_keep(unsigned key, int sec, int total) {
+    if (spot_update(key, sec, total)) ringnav_places_save();
 }
 
 /* A card app's place in a song on the card (addon.c places_read), kept as if it had played there:
  * the song starts there, as from its own place. Under RESUME_EDGE_S, 0 among them, it forgets the
  * song's place. A song playing keeps its own: its next save puts it back. */
-void ringnav_place(const char *path, int sec) {
-    spot_keep(fnv(FNV_SEED, (const unsigned char *)path), sec, 0x7fffffff);
+int ringnav_place(const char *path, int sec) {
+    return spot_update(fnv(FNV_SEED, (const unsigned char *)path), sec, 0x7fffffff);
 }
 
 /* Counts key's play and moves it first, so among equal counts the least recently played is the

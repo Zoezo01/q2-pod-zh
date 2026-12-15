@@ -429,8 +429,9 @@ int spoken(const char *path);         /* library_pages.c: under Podcasts or Audi
 int podcast(const char *path);        /* library_pages.c: under Podcasts */
 void peq_attach(void);                /* peq_ui.c */
 void peq_page_replace(widget_t *old); /* peq_ui.c: the open EQ page closed for a new one */
-/* resume.c: an app's place in a song on the card, for addon.c */
-void ringnav_place(const char *path, int sec);
+/* resume.c: 1 for a change to an app's place. Save once after all the lines in addon.c. */
+int ringnav_place(const char *path, int sec);
+void ringnav_places_save(void);
 /* settings.c: the settings rows pod_rows builds (pods and its Q2POD keys); pod_value(i) is
  * one's value (only rows with a pods entry), read once from config.ini. */
 enum {

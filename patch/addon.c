@@ -1036,13 +1036,13 @@ static void sleep_check(void) {
 /* An app's .places: "<seconds>\t<card path>" lines, each put in the resume ring (resume.c
  * ringnav_place), then the file removed. A line with no newline after it (a file cut at
  * PLACES_MAX), no digits before its tab or more than 7, or a path card_path refuses is passed
- * over; a CR before the newline is dropped. ponytail: the ring is written once a line, so a file
- * of many lines writes /mnt/data as often; a batch would write it once. */
+ * over; a CR before the newline is dropped. Apply in file order, then sync the ring once. */
 static void places_read(app_t *a) {
     char path[48];
     tk_snprintf(path, sizeof path, "/tmp/q2-%s.places", a->id);
     if (access(path, 0)) return;
     char *raw = calloc(1, PLACES_MAX + 2); /* state_read's leading newline, and its nul */
+    int changed = 0;
     if (raw && state_read(path, raw, PLACES_MAX + 2))
         for (char *line = raw + 1, *end; (end = strstr(line, "\n")); line = end + 1) {
             *end = 0;
@@ -1051,9 +1051,11 @@ static void places_read(app_t *a) {
             int sec = 0, k = 0;
             for (; tab && line + k < tab && k < 7 && line[k] >= '0' && line[k] <= '9'; ++k)
                 sec = sec * 10 + (line[k] - '0');
-            if (tab && k && line + k == tab && card_path(tab + 1)) ringnav_place(tab + 1, sec);
+            if (tab && k && line + k == tab && card_path(tab + 1))
+                changed |= ringnav_place(tab + 1, sec);
         }
     free(raw);
+    if (changed) ringnav_places_save();
     unlink(path);
 }
 
