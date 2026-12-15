@@ -176,10 +176,11 @@ void source_yield(void) {
         if (src.slot != slot) return; /* a poll made another app the source: its start stands */
         state_read(path, raw, sizeof raw);
         field(raw, "state", state, sizeof state);
+        if (!strcmp(state, "playing")) continue;
+        src.playing = 0; /* it said so: playing again, even before the next poll, is a start */
         /* an app may say paused before its sink closes the device: hciplayer's open would fail */
-        if (strcmp(state, "playing") && !answers(SINK_SOCK)) break;
+        if (!answers(SINK_SOCK)) break;
     }
-    if (strcmp(state, "playing")) src.playing = 0; /* playing before the next poll is a start */
 }
 
 /* 2 playing, 3 paused, while the source owns the media keys; else 0. */

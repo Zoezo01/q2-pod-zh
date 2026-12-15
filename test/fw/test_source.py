@@ -274,6 +274,25 @@ def test_another_source_starting_during_the_wait_keeps_its_start(fw):
     assert len(fw.calls('mclSetPcmMode')) == takes and owner(fw) == 4  # no second start of what already plays
 
 
+def test_a_source_played_again_during_the_wait_takes_the_output_back(fw):
+    """It said paused, its sink still up, then playing again before the wait ended: that stop was heard, so the
+    next poll's playing is a start."""
+    src = playing(fw, pause_after=100, sink_after=0)
+    before, slept = src.world.ms, src.sleep
+
+    def sleep(ms, *_):
+        slept(ms)
+        if src.world.ms - before == 300:
+            src.state(b'fm', TRACK)
+
+    fw.mock('sleep_ms', sleep)
+    fw.fn('ringnav_start_player', C.c_int)()
+    takes = len(fw.calls('mclSetPcmMode'))
+    assert owner(fw) == 1
+    src.poll()
+    assert len(fw.calls('mclSetPcmMode')) == takes + 1 and owner(fw) == 4
+
+
 def test_a_sink_that_never_goes_is_waited_on_1_5_s_in_all(fw):
     src = playing(fw, pause_after=100, sink_after=0)
     before = src.world.ms
