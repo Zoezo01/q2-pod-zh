@@ -569,11 +569,16 @@ static unsigned lower(row_t *v, unsigned n, void *r, int (*cmp)(void *, void *))
 }
 /* list's rows sorted by cmp, *m of them, Unknown (REC_ID -1) only if all; 0 out of memory. */
 static row_t *album_rows(void *list, unsigned *m, int (*cmp)(void *, void *), int all) {
-    row_t *v = calloc(deque_size(list) + 1, sizeof *v);
+    unsigned n = deque_size(list);
+    row_t *v = calloc(n + 1, sizeof *v);
     *m = 0;
-    for (unsigned i = 0; v && i < deque_size(list); ++i)
-        if (all || I(deque_at(list, i), REC_ID) != -1) v[*m].a = deque_at(list, i), v[(*m)++].j = i;
-    if (v) row_key = cmp, qsort(v, *m, sizeof *v, by_key);
+    if (!v) return 0;
+    for (unsigned i = 0; i < n; ++i) {
+        void *r = deque_at(list, i);
+        if (all || I(r, REC_ID) != -1) v[(*m)++] = (row_t){ r, i };
+    }
+    row_key = cmp;
+    qsort(v, *m, sizeof *v, by_key);
     return v;
 }
 /* The list row of r's album among album_rows' v, or -1: the Unknown row never matches. */
@@ -733,11 +738,26 @@ void *music_albums(void *list, int artist) {
     return out;
 }
 
+/* Within a single name, group disc folders with their album, keeping the first row of each.
+ * Put those rows back in query order. The range still holds only that name, so lower() on
+ * the whole index stays valid. */
+static int by_position(const void *x, const void *y) { return tie(0, x, y); }
+static unsigned distinct_albums(row_t *v, unsigned n) {
+    if (n < 2) return n;
+    if (n == 2) return album_cmp(v[0].a, v[1].a) ? 2 : 1;
+    row_key = album_cmp;
+    qsort(v, n, sizeof *v, by_key);
+    unsigned kept = 1;
+    for (unsigned i = 1; i < n; ++i)
+        if (album_cmp(v[kept - 1].a, v[i].a)) v[kept++] = v[i];
+    qsort(v, kept, sizeof *v, by_position);
+    return kept;
+}
+
 /* getAllAlbum groups by name alone, as stock's Albums list does: each of its rows becomes that
  * name's ALBUM_SQL rows, one per album_cmp album (the SQL keeps disc folders apart), in its place;
  * a row the query missed stays; with artist, only stock's names are queried (of_names). Out of
- * memory, the rows stay unsplit. ponytail: a scan of the name's albums so far per row, its albums
- * squared; fine unless one name has thousands. */
+ * memory, the rows stay unsplit. */
 void *split(void *stock, int artist) {
     int n;
     void *rows = artist ? of_names(ALBUM_SQL, stock, &n) : 0, *out;
@@ -746,16 +766,14 @@ void *split(void *stock, int artist) {
     row_t *v = album_rows(rows, &m, name_cmp, 1);
     if (!v) return deque_destroy(rows), stock;
     out = song_list();
-    for (unsigned i = 0; i < deque_size(stock); ++i) {
+    unsigned count = deque_size(stock);
+    for (unsigned i = 0; i < count; ++i) {
         void *r = deque_at(stock, i);
-        unsigned from = deque_size(out), k;
-        for (unsigned j = I(r, REC_ID) == -1 ? m : lower(v, m, r, name_cmp);
-             j < m && !name_cmp(v[j].a, r); ++j) {
-            void *a = v[j].a;
-            for (k = from; k < deque_size(out) && album_cmp(deque_at(out, k), a); ++k) {}
-            if (k == deque_size(out)) _deque_push_back(out, a);
-        }
-        if (from == deque_size(out)) _deque_push_back(out, r);
+        unsigned from = I(r, REC_ID) == -1 ? m : lower(v, m, r, name_cmp), end = from;
+        while (end < m && !name_cmp(v[end].a, r)) ++end;
+        unsigned kept = distinct_albums(v + from, end - from);
+        if (!kept) _deque_push_back(out, r);
+        for (unsigned j = 0; j < kept; ++j) _deque_push_back(out, v[from + j].a);
     }
     free(v);
     deque_destroy(rows);

@@ -3953,6 +3953,22 @@ def test_albums_from_stocks_names_to_one_albums_songs_and_cover(fw, stand_in, re
     assert out.value == keys[2]
 
 
+def test_many_albums_named_alike_keep_query_order_and_the_first_disc_without_rescanning_output(fw, records):
+    lib = Library(fw)
+    other = records.song(album=b'Blue', kind=4)
+    unknown = records.song(id_=-1, kind=4)
+    stock = lib.d.new([other, records.song(album=b'Greatest Hits', kind=4), unknown])
+    albums = [records.song(album=b'Greatest Hits', album_artist=b'Artist %03d' % i, kind=4)
+              for i in reversed(range(128))]
+    albums.insert(5, records.song(album=b'GREATEST HITS', path=b'/m/Box/CD1/01.flac', kind=4))
+    copies = [records.song(album=b'Greatest Hits', path=b'/m/Box/Disc 2/01.flac', kind=4),
+              records.song(album=b'greatest hits', album_artist=b'ARTIST 127', kind=4)]
+    lib.query('toolsQueryDbTable', albums + copies)
+    out = fw.fn('split', C.c_void_p, C.c_void_p, C.c_int)(stock, 0)
+    assert lib.d[out] == [other, *albums, unknown]
+    assert len(fw.calls('fw_deque_at')) < 4 * len(albums)
+
+
 def test_an_unknown_row_whose_query_finds_nothing_goes(fw, records):
     lib = Library(fw)
     rows = [records.song(artist=b'ABBA', kind=4), records.song(artist=b'Queen', kind=4), records.song(id_=-1, kind=4)]
