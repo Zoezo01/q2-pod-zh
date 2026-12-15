@@ -5,6 +5,7 @@
   - If the Q2 can’t read the card’s ratings, it leaves them in place and tries again. Importing a large set of ratings takes less work.
   - Reopening **Most Played** retries an incomplete library read. Browsing artists with many albums and searching in **Add Songs** take less work on large libraries.
   - **System settings → Power → Standby Limit** now offers **12 h** between 8 h and 24 h. Existing limits stay the same (#767).
+  - Card themes can pair light and dark versions. Install both, pick either one and set **Light Mode** to **Auto** to switch colours and artwork on your schedule.
   - **Night Shift** and **Light Mode** now have separate **Auto From** and **Auto Until** times. Turn the wheel in five-minute steps or drag to a quarter hour. The defaults are still 19:00–07:00 for Night Shift and 07:00–19:00 for Light Mode.
   - On Now Playing, hold Play/Pause for **View Queue**, **Add to Playlist** and **Go to Album**. The **⋯** menu no longer repeats them. If you used the Shuffle button, **View Queue** now keeps your shuffle and shows the songs played, the current song and the next song once chosen (#765).
 - **2.0.3**:

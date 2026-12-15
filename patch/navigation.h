@@ -635,8 +635,9 @@ extern int *const setting_values[];
 /* card_theme.c */
 #define CT_SRC "/mnt/mmc/Q2Pod/theme.txt"
 #define CT_DST "/mnt/data/q2pod-theme"
-#define CT_PICK CT_DST ".pick" /* the picked installed theme's copy (theme_pick.c) */
-#define CT_TRY CT_DST ".try"   /* the starts that never got CT_TRY_MS into the copy, one digit */
+#define CT_PICK CT_DST ".pick"  /* the picked installed theme's copy (theme_pick.c) */
+#define CT_PAIR CT_PICK ".pair" /* the other palette and its pictures */
+#define CT_TRY CT_DST ".try"    /* the starts that never got CT_TRY_MS into the copy, one digit */
 #define CT_MAX 16384
 /* The pick's copies of its theme's fonts and pictures, CT_FILE_MAX bytes at most (CT_SMALL_MAX for
  * the last two, motion.png and select2.png): each there only while that theme has the file, and
@@ -653,6 +654,8 @@ extern int *const setting_values[];
 #define CT_SMALL_MAX 65536
 #define CT_NAME 28 /* a name line's words: 24 characters, 27 bytes, and the NUL */
 void card_theme_load(void);
+int card_theme_pair(const char *text, char *id);
+void card_theme_light(void);
 const scheme_t *card_theme_row(const scheme_t *s);
 int card_theme_sets(int i);
 void card_theme_ran(void);
@@ -706,6 +709,7 @@ int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k);
 void theme_pictures_clear(void);
 int theme_pictures_slides(int x, int y);
 void theme_pictures_on(int on);
+void theme_pictures_pair(int other);
 void theme_pictures_bar(widget_t *bar, canvas_t *canvas);
 int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r);
 void theme_pictures_paint(widget_t *w, canvas_t *canvas);

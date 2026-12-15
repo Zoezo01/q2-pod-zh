@@ -7,7 +7,7 @@ import struct
 import pytest
 
 from conftest import O, rgba
-from test_card_theme import DST, INDEX, start, theme_file, card  # noqa: F401 (card: a fixture)
+from test_card_theme import DST, INDEX, PAIR, start, theme_file, card  # noqa: F401 (card: a fixture)
 from test_nav_hold import Menu
 from test_nav_loop import Clock
 from test_nav_paint import Canvas, paint_bg, rect, strings, style_color, world  # noqa: F401 (world: a fixture)
@@ -612,3 +612,15 @@ def test_a_pick_copied_without_the_new_files_stays_still(fw, card, st, world):
     np = Np(fw, card, st, world, (*HUBS, b'blink 530'), files={'playing.png': png(300, 200, kind=6),
                                                                 'select.png': png(12, 32, kind=6)})
     assert np.paint() == [] and np.timers() == []
+
+
+def test_auto_switches_both_pictures_after_the_start_guard_without_decoding_again(fw, card, st, world):
+    card.files[PAIR] = theme_file(b'name Night', b'base compact', b'pair pictures', b'color bg #121212')
+    card.files.update({PAIR + '.' + name: data for name, data in NP_FILES.items()})
+    np = Np(fw, card, st, world, (*HUBS, b'pair night', b'color bg #ffffff'), LIGHT=2)
+    assert len(np.pics.loads) == 4
+    fw.fn('card_theme_ran', None)()
+    for hour, images in [(7, [0, 1, 1]), (19, [2, 3, 3]), (7, [0, 1, 1])]:
+        fw.fn('light_apply', None, C.c_void_p)((C.c_int * 11)(0, 0, hour))
+        np.paint()
+        assert [image for image, _, _ in np.pics.draws] == images and len(np.pics.loads) == 4

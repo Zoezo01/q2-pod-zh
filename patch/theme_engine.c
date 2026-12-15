@@ -173,8 +173,9 @@ int clock_night(void) {
     return tm && auto_within(0, tm[2] * 60 + tm[1]);
 }
 void light_apply(const int *tm) {
-    if (st.light != 2 || st.card_page || light_day(tm) == st.light_day) return;
+    if (st.light != 2 || card_theme_sets(SETTING_LIGHT) || light_day(tm) == st.light_day) return;
     st.light_day = !st.light_day;
+    card_theme_light();
     np_fill(0);
     text_inks(window_manager());
     image_manager_unload_all(image_manager());
@@ -208,6 +209,8 @@ __attribute__((noinline)) static void settings_read(void) {
     /* the themes' own keys, after the thirteen, in table order */
     for (int k = 0; k < THEME_KEYS; ++k)
         st.own[k] = config_value("IPOD", theme_keys[k].key, theme_keys[k].n, theme_keys[k].def);
+    int buf[11]; /* Auto alone asks its times (nightshift.c's keys); a click to Auto asks then */
+    st.light_day = st.light == 2 && light_day(clock_now(buf));
     card_theme_load(); /* its battery style a value as stored ones are, BATTERY untouched */
     /* A stored value outside an option's values reads as its default (Classic's Ivory: Classic
      * Blue), the key untouched. A payload key is every theme's: only the live theme's reading
@@ -221,8 +224,6 @@ __attribute__((noinline)) static void settings_read(void) {
                 /* NOLINTNEXTLINE(bugprone-signed-char-misuse): def >= 0 is tested */
                 *v = o->def;
         }
-    int buf[11]; /* Auto alone asks its times (nightshift.c's keys); a click to Auto asks then */
-    st.light_day = st.light == 2 && light_day(clock_now(buf));
     st.settings_read = 1;
 }
 int accent(void) {

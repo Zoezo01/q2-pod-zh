@@ -16,11 +16,15 @@ extern int ringnav_reboot(void);
 /* A pick's files, the theme folder's name and its copy: theme.txt, the one checked, the only one
  * required and CT_MAX at most, first, then the fonts and pictures, CT_FILE_MAX each but the last
  * two's CT_SMALL_MAX (LICENSE.txt is not copied). */
-static const char *const copies[][2] = {
-    { "theme.txt", CT_PICK },        { "regular.ttf", CT_REGULAR }, { "bold.ttf", CT_BOLD },
-    { "bar.png", CT_BAR },           { "select.png", CT_SELECT },   { "playing.png", CT_PLAYING },
-    { "backdrop.png", CT_BACKDROP }, { "motion.png", CT_MOTION },   { "select2.png", CT_SELECT2 }
-};
+static const char *const copies[][3] = { { "theme.txt", CT_PICK, CT_PAIR },
+                                         { "regular.ttf", CT_REGULAR },
+                                         { "bold.ttf", CT_BOLD },
+                                         { "bar.png", CT_BAR, CT_PAIR ".bar.png" },
+                                         { "select.png", CT_SELECT, CT_PAIR ".select.png" },
+                                         { "playing.png", CT_PLAYING, CT_PAIR ".playing.png" },
+                                         { "backdrop.png", CT_BACKDROP, CT_PAIR ".backdrop.png" },
+                                         { "motion.png", CT_MOTION, CT_PAIR ".motion.png" },
+                                         { "select2.png", CT_SELECT2, CT_PAIR ".select2.png" } };
 #define TP_FILES (sizeof copies / sizeof *copies)
 /* The room a pick asks of /mnt/data before TP_KEEP_MB's, in card_room's whole MB: every file at
  * its cap, staged beside the copy it replaces, 912 KB, so 1 MB, as one theme.txt alone is. */
@@ -34,8 +38,13 @@ static struct {
     int on;
 } tp __attribute__((section(".scratch")));
 
-/* Theme id's files from the card into their copies, a file it hasn't taking its copy away, and the
- * count off (a new copy's): its base, or -1 with every copy as it was when its theme.txt is none to
+static void discard(int set) {
+    for (unsigned k = 0; k < TP_FILES; ++k)
+        if (copies[k][set]) unlink(copies[k][set]);
+}
+
+/* Copy the pick (column 1) or its partner (column 2, no fonts). A file the theme hasn't takes
+ * its copy away. Return its base, or -1 with every copy as it was when its theme.txt is none to
  * pick, /mnt/data would keep less than TP_KEEP_MB free, a file there is past its cap, empty or
  * can't be read or written whole, or the card is gone after the reads (the bare mount point answers
  * ENOENT, as for a file the theme hasn't). Each file is staged beside its copy first; then the old
@@ -45,37 +54,71 @@ static struct {
  * theme, read by nothing, which the next pick replaces or removes, as it does the .tmp files a cut
  * leaves (912 KB at most, deleted before its room check); a failed rename there loses the old pick,
  * or leaves the new one without that file. */
-static int pick_copy(const char *id) {
+static int copy_set(const char *id, const char *partner, int half, int theme) {
+    int set = partner ? 2 : 1;
     char path[64], tmp[TP_FILES][64], name[CT_NAME];
     int base = -1;
     /* a cut's, gone before the room is counted, and never to move in for a file not there */
     for (unsigned k = 0; k < TP_FILES; ++k)
-        tk_snprintf(tmp[k], sizeof *tmp, "%s.tmp", copies[k][1]), unlink(tmp[k]);
+        if (copies[k][set])
+            tk_snprintf(tmp[k], sizeof *tmp, "%s.tmp", copies[k][set]), unlink(tmp[k]);
     if (!card_room("/mnt/data", TP_ROOM + TP_KEEP_MB, 0)) return -1;
     unsigned k = 0;
     for (; k < TP_FILES; ++k) {
+        if (!copies[k][set]) continue;
         unsigned n = 0;
         tk_snprintf(path, sizeof path, TP_DIR "/%s/%s", id, copies[k][0]);
         if (k && access(path, 0) && *__errno_location() == 2) continue; /* ENOENT */
         char *b = read_all(path, !k ? CT_MAX : k < TP_FILES - 2 ? CT_FILE_MAX : CT_SMALL_MAX, &n);
-        if (!k) base = b ? card_theme_head(b, n, name) : -1;
+        if (!k) {
+            base = b ? card_theme_head(b, n, name) : -1;
+            if (partner &&
+                (base != theme || card_theme_pair(b, name) != 3 - half || strcmp(name, partner)))
+                base = -1;
+        }
         int ok = base >= 0 && b && blob_io(tmp[k], tmp[k], b, n, 1); /* renamed onto itself */
         free(b);
         if (!ok) break;
     }
     if (k < TP_FILES || !card_mounted()) {
-        for (k = 0; k < TP_FILES; ++k) unlink(tmp[k]);
+        for (k = 0; k < TP_FILES; ++k)
+            if (copies[k][set]) unlink(tmp[k]);
         return -1;
     }
-    unlink(CT_PICK);
+    unlink(copies[0][set]);
+    if (!partner) discard(2); /* no old partner beside a new pick, even after a cut */
     for (k = TP_FILES; --k;)
-        if (rename(tmp[k], copies[k][1])) unlink(copies[k][1]); /* none staged: the old goes */
-    if (rename(*tmp, CT_PICK)) return -1;
-    unlink(CT_TRY);
-    return base;
+        if (copies[k][set] && rename(tmp[k], copies[k][set])) unlink(copies[k][set]);
+    return rename(*tmp, copies[0][set]) ? -1 : base;
 }
 void theme_unpick(void) {
-    for (unsigned k = 0; k < TP_FILES; ++k) unlink(copies[k][1]);
+    discard(1);
+    discard(2);
+}
+
+/* A second, optional set, sharing the pick's fonts and layout. Follow one reciprocal link only.
+ * A missing partner or too little room for its copies leaves the pick usable on its own. */
+static int copy_pair(const char *id, const char *changed, int removing) {
+    unsigned n = 0;
+    char *b = read_all(CT_PICK, CT_MAX, &n), other[16], name[CT_NAME];
+    int base = b ? card_theme_head(b, n, name) : -1;
+    int half = base >= 0 ? card_theme_pair(b, other) : 0;
+    free(b);
+    if (!half || !strcmp(id, other) || (changed && strcmp(changed, other))) return 0;
+    if (removing)
+        discard(2);
+    else if (copy_set(other, id, half, base) < 0)
+        return -1;
+    unlink(CT_TRY);
+    return half;
+}
+static int pick_copy(const char *id) {
+    int base = copy_set(id, 0, 0, 0);
+    if (base >= 0) {
+        unlink(CT_TRY);
+        copy_pair(id, 0, 0);
+    }
+    return base;
 }
 
 /* IPOD THEME_ID, the pick's theme, into id (256 bytes, a config line): 1 when it names one. */
@@ -83,27 +126,31 @@ int theme_id(char *id) {
     toolsReadConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", id, "");
     return *id != 0;
 }
-/* Theme id the pick: THEME_ID names it and its copy is there. */
-static int picked(const char *id) {
-    char was[256];
-    theme_id(was);
-    return !strcmp(was, id) && !access(CT_PICK, 0);
-}
 /* The App Store's worker, after theme id's install or update: the pick's copies taken again while
- * it is the pick, and the toast that says so (sh_wait's, for the start that applies it), else 0.
+ * it is the pick, or just its partner when that changed, and the toast for the next start.
  * ponytail: no lock with the mount's sync, whose new Studio file ends a pick; the two at once can
  * keep the pick. */
 const char *theme_sync(const char *id) {
-    if (!picked(id)) return 0;
-    return pick_copy(id) < 0 ? N_("Could not save card theme")
-                             : N_("Card theme saved. Restart to apply");
+    char was[256];
+    if (!theme_id(was) || access(CT_PICK, 0)) return 0;
+    if (strcmp(was, id)) {
+        int copied = copy_pair(was, id, 0);
+        if (!copied) return 0;
+        if (copied < 0) return N_("Could not save card theme");
+    } else if (pick_copy(id) < 0)
+        return N_("Could not save card theme");
+    return N_("Card theme saved. Restart to apply");
 }
 /* The App Store's worker, before theme id's remove: while it is the pick, its copies and count go,
  * its base shows from the next start, and the toast that says so; else 0. THEME_ID stays
  * (config.ini is the UI thread's to write): without its copy it names no pick. */
 const char *theme_removing(const char *id) {
-    if (!picked(id)) return 0;
-    theme_unpick(), unlink(CT_TRY);
+    char was[256];
+    if (!theme_id(was) || access(CT_PICK, 0)) return 0;
+    if (!strcmp(was, id))
+        theme_unpick(), unlink(CT_TRY);
+    else if (!copy_pair(was, id, 1))
+        return 0;
     return N_("Card theme removed. Restart to finish");
 }
 
@@ -122,6 +169,10 @@ static void pick_lines(void) {
                 write_int_config(v, "IPOD",
                                  option_key(theme(), k ? SETTING_TIMETITLE : SETTING_HOME));
     }
+    /* A manual pick shows the selected half. Auto keeps the owner's schedule. */
+    char other[16];
+    int half = b && st.light != 2 && !access(CT_PAIR, 0) ? card_theme_pair(b, other) : 0;
+    if (half) write_int_config(half - 1, "IPOD", "LIGHT");
     free(b);
 }
 static int store_pick(void *ctx, event_t *event) {

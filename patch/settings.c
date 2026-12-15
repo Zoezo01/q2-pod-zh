@@ -1053,9 +1053,10 @@ static int setting_click(void *ctx, event_t *event) {
         return 0;
     }
     write_int_config(*value, "IPOD", key);
-    if (i == 6) { /* Auto applies from this click */
+    if (i == SETTING_LIGHT) { /* Auto applies from this click */
         int buf[11];
         st.light_day = light_day(clock_now(buf));
+        card_theme_light();
     }
     if (i == SETTING_OWN + OWN_STATUSBAR)
         st.pct_digit = st.pct_sign = 0; /* the battery's digits, measured again at its size */

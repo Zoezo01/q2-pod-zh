@@ -27,7 +27,8 @@ static struct {
     int on, last_shift;
     unsigned slide_timer;
     short slide[4];
-    unsigned *pic[PIC_N]; /* bitmap_t */
+    int paired, other;
+    unsigned *set[2][PIC_N]; /* bitmap_t, the pick and its partner */
 } tp __attribute__((section(".scratch")));
 
 /* card_rule_line: "playing slide X Y W H" (inside 375x294) into tp.slide; 1 if verb matched. */
@@ -58,11 +59,17 @@ void theme_pictures_on(int on) {
  * CT_FILE_MAX bytes (motion.png and select2.png CT_SMALL_MAX) whose IHDR comes first, 8 bits a
  * channel, RGB or RGBA (no palette), not interlaced, within k's box (a tile 3 px at least each
  * way), and decoded to that size in a 32-bit format (BITMAP_RGBA_AT). */
-static unsigned *tp_read(widget_t *w, int k) {
+static unsigned *tp_read(widget_t *w, int k, int other) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned char h[29] = { 0 };
     unsigned bm[64]; /* bitmap_t */
-    void *f = fopen(urls[k] + 7, "rb");
+    char path[64];
+    const char *url = urls[k];
+    if (other) {
+        tk_snprintf(path, sizeof path, "file://" CT_PAIR "%s", url + sizeof("file://" CT_PICK) - 1);
+        url = path;
+    }
+    void *f = fopen(url + 7, "rb");
     int ok = f && fread(h, 1, sizeof h, f) == sizeof h && !fseek(f, 0, 2) &&
              (unsigned long)ftell(f) <= (k < PIC_MOTION ? CT_FILE_MAX : CT_SMALL_MAX);
     if (f) fclose(f);
@@ -70,7 +77,7 @@ static unsigned *tp_read(widget_t *w, int k) {
              least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
     if (!ok || memcmp(h, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || h[20] || h[21] || pw < least ||
         ph < least || pw > box[k][0] || ph > box[k][1] || h[24] != 8 ||
-        (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, urls[k], bm))
+        (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, url, bm))
         return 0;
     unsigned fmt = ((unsigned short *)bm)[7] - 1u, line = bitmap_get_line_length(bm);
     int opaque = h[25] == 2 || k == PIC_BACKDROP, swap = opaque ? 2 : 0;
@@ -94,15 +101,27 @@ static unsigned *tp_read(widget_t *w, int k) {
     widget_unload_image(w, bm);
     return out;
 }
+static unsigned **pictures(void) { return tp.set[tp.other]; }
+/* Bind the motion sheet and blink tiles to the same half as the page. Both sets are read
+ * under the start guard, even when Auto won't show one until much later. */
+static void bind_motion(void) {
+    unsigned **pic = pictures();
+    theme_motion_pictures(pic[PIC_MOTION], pic[PIC_PLAYING], pic[PIC_SELECT] && pic[PIC_SELECT2]);
+}
+void theme_pictures_pair(int other) {
+    tp.paired = 1;
+    tp.other = other;
+    if (tp.on == 2) bind_motion();
+}
 /* Picture k, every one read at the first ask (w loading them); 0 none. */
 static unsigned *tp_pic(widget_t *w, int k) {
     if (tp.on == 1) {
         tp.on = 2;
-        for (int j = 0; j < PIC_N; ++j) tp.pic[j] = tp_read(w, j);
-        theme_motion_pictures(tp.pic[PIC_MOTION], tp.pic[PIC_PLAYING],
-                              tp.pic[PIC_SELECT] && tp.pic[PIC_SELECT2]);
+        for (int i = 0; i <= tp.paired; ++i)
+            for (int j = 0; j < PIC_N; ++j) tp.set[i][j] = tp_read(w, j, i);
+        bind_motion();
     }
-    return tp.pic[k];
+    return pictures()[k];
 }
 /* Picture k on w's canvas at its own size, from the screen's top left or centred in w. */
 static void tp_draw(widget_t *w, canvas_t *canvas, int k, int centre) {
@@ -120,7 +139,7 @@ void theme_pictures_bar(widget_t *bar, canvas_t *canvas) { tp_draw(bar, canvas, 
  * smaller of the tile and the row each way (canvas_draw_image_patch9), in place of the theme's own
  * bar, card or dot; 0 with none. */
 int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r) {
-    unsigned *b = tp_pic(w, PIC_SELECT), *off = tp.pic[PIC_SELECT2];
+    unsigned *b = tp_pic(w, PIC_SELECT), *off = pictures()[PIC_SELECT2];
     if (off && theme_motion_off() > 0) b = off; /* theme_motion.c: a blink's off half */
     return b && (canvas_draw_image_patch9(canvas, b, r), 1);
 }
@@ -170,8 +189,8 @@ static int tp_slide_tick(const void *info) {
 void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
     if (!tp.on || !w) return;
     tp_pic(w, PIC_BAR);
-    if (!(tp.pic[PIC_BACKDROP] || tp.pic[PIC_PLAYING])) return;
-    unsigned *play = tp.pic[PIC_PLAYING];
+    if (!(pictures()[PIC_BACKDROP] || pictures()[PIC_PLAYING])) return;
+    unsigned *play = pictures()[PIC_PLAYING];
     if (!tp_shown(w)) return;
     tp_draw(w, canvas, PIC_BACKDROP, 0);
     if (w == st.np_win && play) {
@@ -214,7 +233,7 @@ void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
 /* The volume dialog has covered the progress bar and times with the page colour. Put the
  * page's pictures back inside that band, at the window's origin, before drawing the volume. */
 void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) {
-    if (!tp.pic[PIC_BACKDROP] && !tp.pic[PIC_PLAYING]) return;
+    if (!pictures()[PIC_BACKDROP] && !pictures()[PIC_PLAYING]) return;
     int old[4], clip[4], dy = I(st.np_win, W_Y) - I(top, W_Y);
     if (!clip_within(canvas, old, clip, I(canvas, CANVAS_X) + area->x,
                      I(canvas, CANVAS_Y) + area->y, area->w, area->h))
@@ -227,12 +246,12 @@ void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) 
 }
 /* visualizer.c's slid: playing.png reaches past the slide's box, so repaint the whole window. */
 void theme_pictures_page(widget_t *win) {
-    if (tp.pic[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
+    if (pictures()[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
 }
 /* ringnav_style_gradient, a bg_color: 1 while a list_view paints its ground over a backdrop, which
  * it then clears so the backdrop shows under its rows (Settings' pages, playlists and an album's
  * songs paint it black). */
 int theme_pictures_ground(void) {
-    return tp.pic[PIC_BACKDROP] && st.paint_w &&
+    return pictures()[PIC_BACKDROP] && st.paint_w &&
            !tk_strcmp(widget_get_type(st.paint_w), "list_view") && tp_shown(window_of(st.paint_w));
 }

@@ -3,8 +3,8 @@
  * read from there once at the start, before the first frame: its accent, page colour, the colours
  * of level 2 and capitals, widget rules and Home's pictures (card_rules.c), under a theme that
  * takes a card theme's colours, and its battery style. An installed theme picked in Appearance →
- * Theme (theme_pick.c) has its own copy, read first and kept only under its base. Nothing applies
- * live and nothing is written to config.ini or the card: the file is the switch. */
+ * Theme (theme_pick.c) has its own copy, read first and kept only under its base. A pair switches
+ * colours and pictures with Light Mode, keeping the picked layout and fonts. */
 #include "navigation.h"
 
 #define CT_BAD CT_DST ".bad"   /* a copy that took two starts down: the card's bytes stay out */
@@ -18,7 +18,7 @@
  * bar's paper and ink, the flip's while the status bar paints; sep: line's separators, n 0 none;
  * store: the start runs the pick's copy, name its name line's words. */
 enum { C_TEXT, C_MUTED, C_SELECT, C_SEL_TEXT, C_BAR, C_BAR_TEXT, C_LINE, C_N };
-static struct {
+static struct card_theme {
     unsigned accent, bg, try_at, tones[5], col[C_N], icon_tint, home_mark_color;
     int battery, store, caps, home_mark;
     char name[CT_NAME];
@@ -26,7 +26,11 @@ static struct {
     const scheme_t *base;
     stops_t sep[2];
     scheme_t bar, row;
-} ct __attribute__((section(".scratch")));
+} ct __attribute__((section(".scratch"))), alt __attribute__((section(".scratch")));
+static int alt_page; /* 0 unpaired, 1 the partner is dark, 2 light */
+static struct card_theme *palette(void) {
+    return alt_page && st.card_page == alt_page ? &alt : &ct;
+}
 
 /* text past a UTF-8 BOM when its n bytes (a NUL after them, as read_all's) are a whole card theme:
  * no NUL (read_all keeps it to CT_MAX), the first line "q2theme 1", the last "end" with only empty
@@ -56,6 +60,23 @@ static unsigned colour(const char *q, const char *verb) {
     if (strncmp(q, verb, k)) return 0;
     for (int d; (d = hex(q[k])) >= 0; ++k) rgb = rgb << 4 | (unsigned)d;
     return k == at + 6 && eol(q + k) ? 1u << 24 | rgb : 0;
+}
+static int page_half(unsigned c) {
+    if (!c) return 0;
+    c &= 0xffffff;
+    return 1 + ((c >> 16) * 299 + (c >> 8 & 255) * 587 + (c & 255) * 114 >= 125000);
+}
+/* A whole installed theme's partner id (16 bytes) and its own half, or 0. Only an id can
+ * select a sibling folder. The page follows the reader's last well-formed colour line. */
+int card_theme_pair(const char *text, char *id) {
+    if (!card_theme_words(text, "pair ", id, 16) || !valid_id(id)) return 0;
+    unsigned bg = 0;
+    for (const char *q = text; *q;) {
+        unsigned c = colour(q, "color bg #");
+        if (c) bg = c;
+        while (*q && *q++ != '\n') {}
+    }
+    return page_half(bg);
 }
 /* text (n bytes) into ct when whole: the lines as Q2 Theme Studio writes them, "accent #rrggbb",
  * "color bg #rrggbb" (hex in either case) and "battery icon|percent|both|inside", level 2's
@@ -111,7 +132,7 @@ static void drop(int all) {
     ct.accent = ct.bg = ct.caps = ct.icon_tint = ct.home_mark_color = 0;
     ct.home_mark = 0;
     memset(ct.col, 0, sizeof ct.col);
-    if (all) ct.battery = ct.store = 0;
+    if (all) ct.battery = ct.store = alt_page = 0;
     card_rules_clear();
     theme_motion_clear();
     theme_pictures_clear();
@@ -156,16 +177,16 @@ static unsigned fit(unsigned c, unsigned on) {
  * line the separators are a line in the page's colour.
  * ponytail: flat_ink[1], the ink over a bright lit fill that isn't the stated select (that takes
  * select-text: flat_over), is a light page's text, fitted on the page and flat_rest, not on it. */
-static void level2(unsigned page, int light) {
-    unsigned *k = ct.col, ink = light ? LIGHT_INK * 0x010101u : 0xffffff;
+static void level2(struct card_theme *p, unsigned page, int light) {
+    unsigned *k = p->col, ink = light ? LIGHT_INK * 0x010101u : 0xffffff;
     if (k[C_TEXT]) ink = fit(k[C_TEXT], page), flat_ink[light] = fit(ink, flat_rest[light]);
     k[C_TEXT] = 1u << 24 | ink;
     if (k[C_MUTED])
         k[C_MUTED] = 1u << 24 | fit(k[C_MUTED], page),
         flat_quiet[light] = fit(k[C_MUTED], flat_rest[light]);
-    if (k[C_SELECT]) ct.tones[0] = ct.tones[1] = ct.tones[4] = k[C_SELECT] & 0xffffff;
-    unsigned on = ct.tones[0], text = bright_tone(on) ? 0x171717 : 0xffffff;
-    k[C_SEL_TEXT] = ct.accent && (k[C_SELECT] | k[C_SEL_TEXT])
+    if (k[C_SELECT]) p->tones[0] = p->tones[1] = p->tones[4] = k[C_SELECT] & 0xffffff;
+    unsigned on = p->tones[0], text = bright_tone(on) ? 0x171717 : 0xffffff;
+    k[C_SEL_TEXT] = p->accent && (k[C_SELECT] | k[C_SEL_TEXT])
                         ? 1u << 24 | fit(k[C_SEL_TEXT] ? k[C_SEL_TEXT] : text, on)
                         : 0;
     if (k[C_BAR] | k[C_BAR_TEXT]) {
@@ -173,8 +194,48 @@ static void level2(unsigned page, int light) {
         k[C_BAR_TEXT] = 1u << 24 | fit(k[C_BAR_TEXT] ? k[C_BAR_TEXT] : ink, k[C_BAR]);
     }
     for (int h = 0; k[C_LINE] && h < 2; ++h) /* its last pixel row */
-        ct.sep[h] = (stops_t){ 2, { 0, 100 }, { page, k[C_LINE] & 0xffffff } };
+        p->sep[h] = (stops_t){ 2, { 0, 100 }, { page, k[C_LINE] & 0xffffff } };
 }
+static void colours(struct card_theme *p) {
+    if (p->accent) {
+        unsigned c = readable(p->accent & 0xffffff, 0, 2900);
+        p->tones[0] = p->tones[1] = c;
+        p->tones[2] = p->tones[4] = mix(c, 0xffffff, 12, 100);
+        p->tones[3] = neutral(p->tones[2]) ? 0xd8d8d8 : p->tones[2]; /* Graphite's silver */
+    }
+    if (p->bg) {
+        unsigned c = p->bg & 0xffffff;
+        int light = page_half(p->bg) - 1;
+        p->bg = 1u << 24 | (c = light ? readable(c, 0xffffff, 5830) : readable(c, 0, 700));
+        level2(p, c, light);
+    }
+}
+
+/* Both palettes are fitted at startup, each in its own half of flat_ink and flat_quiet.
+ * Changing the active half needs no file access or widget layout. */
+void card_theme_light(void) {
+    if (!alt_page) return;
+    st.card_page = 1 + (st.light == 2 ? st.light_day : st.light);
+    theme_pictures_pair(st.card_page == alt_page);
+}
+
+/* Read the partner before the pick. The pick's parse clears all the widget, motion and slide
+ * rules, so the partner contributes only its colours. Never follow its link a second time. */
+static void load_pair(const char *text, const char *id) {
+    char other[16], back[16], name[CT_NAME];
+    int half = card_theme_pair(text, other);
+    if (!half || !strcmp(other, id)) return;
+    unsigned n = 0;
+    char *b = read_all(CT_PAIR, CT_MAX, &n);
+    if (b && card_theme_head(b, n, name) == st.theme && card_theme_pair(b, back) == 3 - half &&
+        !strcmp(id, back)) {
+        card_theme_parse(b, n);
+        alt = ct;
+        alt_page = 3 - half;
+    }
+    free(b);
+}
+
 /* settings_read, once, before the first frame: the /mnt/data copy (the card may mount later), the
  * pick's while THEME_ID names one and its base is the theme (else it goes: a Reset, a cut pick,
  * another Theme since), else the Studio's; a pick's set aside is deleted, its theme left on the
@@ -197,12 +258,14 @@ void card_theme_load(void) {
     if (b && (!theme_id(id) || card_theme_head(b, n, ct.name) != st.theme))
         free(b), b = 0, theme_unpick();
     ct.store = b != 0;
+    if (b) load_pair(b, id);
     if (!b) b = read_all(CT_DST, CT_MAX, &n);
     if (b) card_theme_parse(b, n);
     free(b);
     if (!themes[st.theme].card_colors) drop(0); /* Classic: only a battery style */
     if (!ct.bg) memset(ct.col, 0, sizeof ct.col);
     if (!ct.accent) ct.accent = ct.col[C_SELECT];
+    if (alt_page && !alt.accent) alt.accent = alt.col[C_SELECT];
     if (!(ct.store | ct.accent | ct.bg | ct.battery | ct.caps | ct.icon_tint | ct.home_mark |
           card_rules_used()))
         return;
@@ -227,18 +290,11 @@ void card_theme_load(void) {
     ct.try_at = time_now_ms() | 1;
     theme_fonts(ct.store);
     theme_pictures_on(ct.store);
-    if (ct.accent) {
-        unsigned c = readable(ct.accent & 0xffffff, 0, 2900);
-        ct.tones[0] = ct.tones[1] = c;
-        ct.tones[2] = ct.tones[4] = mix(c, 0xffffff, 12, 100);
-        ct.tones[3] = neutral(ct.tones[2]) ? 0xd8d8d8 : ct.tones[2]; /* Graphite's silver */
-    }
-    if (ct.bg) {
-        unsigned c = ct.bg & 0xffffff;
-        int light = ((c >> 16) * 299 + (c >> 8 & 255) * 587 + (c & 255) * 114) / 1000 >= 125;
-        st.card_page = 1 + light;
-        ct.bg = 1u << 24 | (c = light ? readable(c, 0xffffff, 5830) : readable(c, 0, 700));
-        level2(c, light);
+    st.card_page = page_half(ct.bg);
+    colours(&ct);
+    if (alt_page) {
+        colours(&alt);
+        card_theme_light();
     }
     if (ct.caps & CAPS_HOME) card_home |= CARD_HOME_ROWS; /* card_rules_home writes them */
     if (ct.battery) st.battery = ct.battery - 1;
@@ -268,23 +324,24 @@ static unsigned role(unsigned c) { return c & 0xffffff ? c & 0xffffff : 1; }
  * trace of the plain image's colour: the text's, or the accent's for the checked dot; a switch's
  * edge goes opaque over the select instead. */
 const scheme_t *card_theme_row(const scheme_t *s) {
-    if (!(ct.accent | ct.bg)) return s;
-    if (ct.base != s) {
-        ct.row = *s;
-        if (ct.accent) ct.row.tones = ct.tones, ct.row.flags = ct.col[C_SEL_TEXT] ? SCHEME_SEL : 0;
-        if (ct.bg) {
-            ct.row.paper = ct.bg & 0xffffff, ct.row.ink = ct.col[C_TEXT] & 0xffffff;
-            if (ct.col[C_MUTED]) ct.row.muted = role(ct.col[C_MUTED]);
-            if (ct.col[C_SEL_TEXT]) ct.row.sel_text = role(ct.col[C_SEL_TEXT]);
+    struct card_theme *p = palette();
+    if (!(p->accent | p->bg)) return s;
+    if (p->base != s) {
+        p->row = *s;
+        if (p->accent) p->row.tones = p->tones, p->row.flags = p->col[C_SEL_TEXT] ? SCHEME_SEL : 0;
+        if (p->bg) {
+            p->row.paper = p->bg & 0xffffff, p->row.ink = p->col[C_TEXT] & 0xffffff;
+            if (p->col[C_MUTED]) p->row.muted = role(p->col[C_MUTED]);
+            if (p->col[C_SEL_TEXT]) p->row.sel_text = role(p->col[C_SEL_TEXT]);
         }
-        ct.bar = ct.row;
-        ct.bar.paper = ct.col[C_BAR] & 0xffffff, ct.bar.ink = ct.col[C_BAR_TEXT] & 0xffffff;
-        ct.base = s;
+        p->bar = p->row;
+        p->bar.paper = p->col[C_BAR] & 0xffffff, p->bar.ink = p->col[C_BAR_TEXT] & 0xffffff;
+        p->base = s;
     }
-    return ct.col[C_BAR_TEXT] && painting_in(*(widget_t *const *)system_bar) &&
+    return p->col[C_BAR_TEXT] && painting_in(*(widget_t *const *)system_bar) &&
                    bar_theme()->painter[PAINT_BAR] != BAR_GLOSS
-               ? &ct.bar
-               : &ct.row;
+               ? &p->bar
+               : &p->row;
 }
 /* ringnav_image_add's two colours for an image it colours (pale_chevron's mark in both): on a
  * switch's stock image by path (paint_radio's, on the selected row), [1], a white pixel's, S's
@@ -299,21 +356,27 @@ int card_theme_knob(const scheme_t *S, const char *name, unsigned tint[2]) {
     return 1;
 }
 /* paint_separators' rows, [0] dark, [1] light: line's while stated, else the theme's own. */
-const stops_t *card_theme_sep(const stops_t *own) { return ct.sep[0].n ? ct.sep : own; }
+const stops_t *card_theme_sep(const stops_t *own) {
+    return palette()->sep[0].n ? palette()->sep : own;
+}
 /* ringnav_style_color, for stock's quieter text (0xaaaaaa) on a row not selected: 1 and *color the
  * stated muted, final (the flip would map it again), else 0. */
 int card_theme_muted(unsigned *color) {
-    if (!ct.col[C_MUTED] || (*color & 0xffffff) != 0xaaaaaa) return 0;
-    *color = (*color & 0xff000000u) | (RGBA(ct.col[C_MUTED] & 0xffffff) & 0xffffff);
+    if (!palette()->col[C_MUTED] || (*color & 0xffffff) != 0xaaaaaa) return 0;
+    *color = (*color & 0xff000000u) | (RGBA(palette()->col[C_MUTED] & 0xffffff) & 0xffffff);
     return 1;
 }
 /* paint_caps, for Minimal's Home rows not selected: the stated muted as fitted (1 << 24 |
  * 0xRRGGBB, final); 0 none. */
-unsigned card_theme_quiet(void) { return ct.col[C_MUTED]; }
+unsigned card_theme_quiet(void) { return palette()->col[C_MUTED]; }
 /* 1 when monochrome icons apply (icon mono / icon #rrggbb), 0 when icon color, else def. */
-int card_theme_icons_mono(int def) { return ct.icon_tint == 1 ? 0 : ct.icon_tint >= 2 ? 1 : def; }
+int card_theme_icons_mono(int def) {
+    return palette()->icon_tint == 1 ? 0 : palette()->icon_tint >= 2 ? 1 : def;
+}
 /* 1 << 24 | 0xRRGGBB when icon #rrggbb tints monochrome icons; else 0 (default grey). */
-unsigned card_theme_icon_tint(void) { return ct.icon_tint >> 24 ? ct.icon_tint : 0; }
+unsigned card_theme_icon_tint(void) {
+    return palette()->icon_tint >> 24 ? palette()->icon_tint : 0;
+}
 /* A list disc blends towards its white glyph as its saturation falls. A grey image
  * already has its shading. The shared list marks (into) keep their own grey. */
 void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
@@ -350,9 +413,9 @@ void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, in
             }
 }
 /* Home's selection mark (HOME_MARK_*). */
-int card_theme_home_mark(void) { return ct.home_mark; }
+int card_theme_home_mark(void) { return palette()->home_mark; }
 /* 1 << 24 | 0xRRGGBB when home mark dot|chevron #rrggbb colours Home's mark; else 0. */
-unsigned card_theme_home_mark_color(void) { return ct.home_mark_color; }
+unsigned card_theme_home_mark_color(void) { return palette()->home_mark_color; }
 /* 1 while the card theme says caps for what (CAPS_*), and s's letters as capitals (script_upper)
  * into to, room characters with its NUL (0: none written; to may be s); else 0. */
 int card_theme_caps(unsigned *to, unsigned room, const unsigned *s, int what) {
@@ -362,12 +425,12 @@ int card_theme_caps(unsigned *to, unsigned room, const unsigned *s, int what) {
     return 1;
 }
 
-/* Whether the card theme sets Display row i: Accent and Light Mode while load kept an accent or a
- * page (only under a theme that takes its colours), Battery in every theme. Its value is
+/* The card theme sets Accent while it supplies one and Light Mode for a single fixed page.
+ * Battery applies in every theme. Its value is
  * settings_read's: st.battery holds the style, BATTERY untouched. */
 int card_theme_sets(int i) {
-    return i == SETTING_ACCENT  ? ct.accent != 0
-           : i == SETTING_LIGHT ? ct.bg != 0
+    return i == SETTING_ACCENT  ? palette()->accent != 0
+           : i == SETTING_LIGHT ? ct.bg && !alt_page
                                 : i == SETTING_BATTERY && ct.battery;
 }
 

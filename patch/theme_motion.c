@@ -29,7 +29,7 @@ static struct {
     } l;
     unsigned *pic, *play;
     unsigned timer, last, loop, once, blink, once_n;
-    unsigned char frame[TM_ROWS], off, busy;
+    unsigned char frame[TM_ROWS], places[TM_ROWS], off, busy;
     int sel, left;
     widget_t *list, *win, *left_w;
     rect_t sel_r, list_r;
@@ -79,18 +79,19 @@ void theme_motion_clear(void) { memset(&tm.l, 0, sizeof tm.l); }
 /* tp_pic, its pictures read: motion.png (m) and playing.png (play), 0 none, and whether select.png
  * and select2.png are there. A row motion.png can't hold is dropped, every row without playing.png
  * or a cell line, and motion.png with no row left, so no timer runs with nothing to move; the
- * blink needs the two tiles. Checked once here: the bitmaps are fixed for the run.
+ * blink needs the two tiles. Keep the lines intact for a switch back to the other sheet.
  * ponytail: a pick's copies are made only at a pick and an App Store update, so a pick made under
  * firmware without motion has neither copy and stays still until picked again or updated. */
 void theme_motion_pictures(unsigned *m, unsigned *play, int select2) {
     int c = tm.l.cell, rows = 0;
+    tm.once_n = 0;
+    memcpy(tm.places, tm.l.places, sizeof tm.places);
     tm.pic = m && play && c ? m : (void *)0, tm.play = play;
     tm.blink = select2 ? tm.l.blink : 0;
     for (int r = 0; r < TM_ROWS; ++r) {
-        if (!tm.pic || (r + 1) * c > (int)m[1] || tm.l.frames[r] * c > (int)m[0])
-            tm.l.places[r] = 0;
-        rows |= tm.l.places[r];
-        tm.once_n += tm.l.places[r] && tm.l.once[r];
+        if (!tm.pic || (r + 1) * c > (int)m[1] || tm.l.frames[r] * c > (int)m[0]) tm.places[r] = 0;
+        rows |= tm.places[r];
+        tm.once_n += tm.places[r] && tm.l.once[r];
     }
     if (!rows) tm.pic = (void *)0;
 }
@@ -130,7 +131,7 @@ static int np_tick(widget_t *top, unsigned dt) {
     tm.once += dt, tm.busy = 0;
     for (int r = 0, j = 0; r < TM_ROWS; ++r) {
         int n = tm.l.frames[r], f;
-        if (!tm.l.places[r]) continue;
+        if (!tm.places[r]) continue;
         if (!tm.l.once[r])
             f = (int)(tm.loop / TM_LOOP_MS % (unsigned)n);
         else {
@@ -141,7 +142,7 @@ static int np_tick(widget_t *top, unsigned dt) {
         }
         if (f == tm.frame[r]) continue;
         tm.frame[r] = (unsigned char)f;
-        for (int k = 0; k < 2 * tm.l.places[r]; k += 2) {
+        for (int k = 0; k < 2 * tm.places[r]; k += 2) {
             rect_t d = place(top, r, k);
             widget_invalidate_force(top, &d);
         }
@@ -154,7 +155,7 @@ static int np_tick(widget_t *top, unsigned dt) {
 void theme_motion_paint(widget_t *w, canvas_t *canvas, int page, int shift) {
     if (!tm.pic) return;
     for (int r = 0, c = tm.l.cell; r < TM_ROWS; ++r)
-        for (int k = 0; k < 2 * tm.l.places[r]; k += 2) {
+        for (int k = 0; k < 2 * tm.places[r]; k += 2) {
             rect_t src = { tm.frame[r] * c, r * c, c, c }, dst = place(w, r, k);
             /* On the way back, only frames on the moving picture can show before page 0. */
             if (!theme_pictures_slides(tm.l.xy[r][k], tm.l.xy[r][k + 1])) {

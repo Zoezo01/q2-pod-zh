@@ -16,6 +16,7 @@ from test_coverflow import bitmap as cover
 from test_coverflow import rgba as cover_pixels
 from test_language import MB, statfs_free
 from test_nav_display_library import Ui, appearance, button_of, row_of, writes
+from test_navigation import clock  # noqa: F401 (fixture)
 from test_nav_loop import Card, Clock, Mounts, logo_poll, toasts
 from test_nav_painters import mix
 from test_nav_paint import WHITE, Canvas, bitmaps, channels, image_add, paint_bg, px, rgb_of, strings, style_color, system_bar, world  # noqa: F401 (bitmaps, world: fixtures)
@@ -1187,3 +1188,76 @@ def test_a_cut_leaves_no_pick_or_one_with_its_own_copies_and_the_next_pick_mends
     fw.mock('fw_rename', picks.rename)
     fw.mock('fw_unlink', unlink(picks))
     assert pick_copy(fw) == INDEX['compact'] and copies(picks) == mine and not staged(picks)
+
+
+PAIR = PICK + '.pair'
+LIGHT = STORE.replace(b'end\n', b'pair ink\ncolor text #112233\nend\n')
+DARK = theme_file(b'name Ink', b'base compact', b'pair slate', b'color bg #121212', b'color text #edeeff',
+                  b'color select #004488', b'home mark dot #ff8800', b'icon #ffcc88')
+INK_DIR = '/mnt/mmc/Q2Pod/themes/ink/'
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_a_pair_follows_the_stored_auto_hours_from_start_and_across_midnight(fw, card, clock, scheme_at, reverse):
+    card.files.update({PICK: DARK, PAIR: LIGHT} if reverse else {PICK: LIGHT, PAIR: DARK})
+    clock['hour'] = 22
+    start(fw, THEME=INDEX['compact'], THEME_ID='ink' if reverse else 'slate', LIGHT=2, LIGHTFROM=2130, LIGHTUNTIL=515)
+    apply = fw.fn('light_apply', None, C.c_void_p)
+    assert paper_ink(fw, scheme_at) == (0xf4ecd8, 0x112233)
+    for h, m, day in [(5, 14, True), (5, 15, False), (21, 29, False), (21, 30, True)]:
+        apply((C.c_int * 11)(0, m, h))
+        assert fw.fn('ipod_light', C.c_int)() == day
+        assert paper_ink(fw, scheme_at) == ((0xf4ecd8, 0x112233) if day else (0x121212, 0xedeeff))
+        assert fw.fn('card_theme_home_mark_color', C.c_uint)() == (0 if day else 0x1ff8800)
+        assert fw.fn('card_theme_icon_tint', C.c_uint)() == (0 if day else 0x1ffcc88)
+        assert scheme(fw)[0][0] == (0x112233 if day else 0x004488)
+    assert len(fw.calls('image_manager_unload_all')) == 2 and not writes(fw)
+
+
+def test_a_pair_leaves_light_mode_open_for_off_on_and_auto(fw, card, clock, scheme_at):
+    card.files.update({PICK: LIGHT, PAIR: DARK})
+    clock['hour'] = 22
+    ui = Ui(fw)
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode(), THEME_ID=b'slate', LIGHT=b'0')
+    assert labels(page, 'Light Mode') == ['Light Mode: Off'] and paper_ink(fw, scheme_at)[0] == 0x121212
+    ui.click(button_of(page.view(), 'Light Mode'))
+    for mode, bg in [('On', 0xf4ecd8), ('Auto', 0x121212), ('Off', 0x121212)]:
+        ui.click(button_of(page.view(), 'Light Mode'))
+        assert labels(page, 'Light Mode') == ['Light Mode: ' + mode] and paper_ink(fw, scheme_at)[0] == bg
+    assert writes(fw) == [('LIGHT', 1), ('LIGHT', 2), ('LIGHT', 0)]
+
+
+@pytest.mark.parametrize('partner', [None, DARK[:-5], DARK.replace(b'compact', b'modern'), DARK.replace(b'slate', b'other'),
+                                     DARK.replace(b'121212', b'ffffff'), DARK.replace(b'color bg', b'unused')])
+def test_a_missing_or_incompatible_partner_leaves_the_pick_fixed(fw, picks, partner, scheme_at):
+    picks.files[THEME_DIR + 'theme.txt'] = LIGHT
+    if partner:
+        picks.files[INK_DIR + 'theme.txt'] = partner
+    assert pick_copy(fw) == INDEX['compact'] and PAIR not in picks.files
+    if partner:  # a stale or damaged flash copy must be checked again at boot
+        picks.files[PAIR] = partner
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=0)
+    assert fw.fn('card_theme_sets', C.c_int, C.c_int)(6) and paper_ink(fw, scheme_at)[0] == 0xf4ecd8
+
+
+def test_picking_or_updating_a_pair_copies_both_sets_of_pictures_but_only_the_picked_fonts(fw, store):
+    store.files.update({THEME_DIR + 'theme.txt': LIGHT, INK_DIR + 'theme.txt': DARK, INK_DIR + 'regular.ttf': b'ink',
+                        INK_DIR + 'playing.png': b'night', THEME_DIR + 'playing.png': b'day'})
+    assert pick_copy(fw) == INDEX['compact']
+    assert store.files[PAIR] == DARK and store.files[PAIR + '.playing.png'] == b'night'
+    assert store.files[PICK + '.playing.png'] == b'day' and PAIR + '.regular.ttf' not in store.files
+    fw.fn('theme_removing', None, C.c_char_p)(b'ink')
+    assert store.files[PICK] == LIGHT and not any(p.startswith(PAIR) for p in store.files)
+    store.files[INK_DIR + 'playing.png'] = b'new'
+    fw.fn('theme_sync', None, C.c_char_p)(b'ink')
+    assert store.files[PAIR + '.playing.png'] == b'new'
+    fw.fn('theme_unpick', None)()
+    assert not any(p.startswith(PICK) for p in store.files)
+
+
+@pytest.mark.parametrize('mode', [0, 1, 2])
+def test_picking_a_pair_starts_on_the_picked_half_unless_auto(fw, store, st, mode):
+    store.files.update({PICK: LIGHT, PAIR: DARK})
+    st('light').value = mode
+    fw.fn('theme_pick__pick_lines', None)()
+    assert writes(fw) == ([] if mode == 2 else [('LIGHT', 1)])
