@@ -3543,31 +3543,8 @@ int search_key(unsigned key) {
     return 1;
 }
 
-/* A nonzero result ends the release. On a pass, owned says whether a row change clicks. */
-static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
-    if (ple_key(key, 2)) return STOP;
-    if (side_seek(key, 2)) { /* stock's filter still ends the press: its click latch, the timer */
-        if (!usb_prompt()) stock_keyup_trampoline(ctx, event);
-        return STOP;
-    }
-    /* The hold menu's blink owns the menu's keys, the wheel and Centre; every other key, its
-     * release included, goes on to stock's filter. */
-    if (menu_key(key) && qm_blinking()) return STOP;
-    /* This release's press was silenced by ringnav_keydown: a row change below clicks instead. */
-    *owned = st.tone_key == key;
-    st.tone_key = 0;
-    if ((key == KEY_PREV || key == KEY_NEXT) &&
-        *(volatile signed char *)KEY_LOCKOUT <= 8 - LOCKOUT_KEEP)
-        *(volatile unsigned char *)KEY_LOCKOUT = 0;
-    if (key == KEY_CENTER || key == KEY_RETURN) st.held = 0; /* a button ends a held turn */
-    if (rim_centre(key)) return STOP;
-    /* A tick the other way ends it too and is dropped with it, before or during its replay;
-     * replay's own ticks go the held way. */
-    if (st.held * (key == KEY_NEXT ? 1 : key == KEY_PREV ? -1 : 0) < 0) {
-        st.held = 0;
-        drop_input();
-        return STOP;
-    }
+/* These pages get first refusal before the stock key-up filter. */
+static int priority_key(unsigned key) {
     widget_t *front = window_manager_get_top_window(window_manager());
     if (usable() && field_key(front, key)) return STOP;      /* before stock's track skip */
     if (usable() && store_tabs_key(front, key)) return STOP; /* the App Store's and Era's tabs */
@@ -3614,6 +3591,35 @@ static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
          (key == KEY_RETURN && !*(volatile unsigned char *)RETURN_RELEASE_LATCH)))
         return STOP;
     if (search_key(key)) return STOP;
+    return 0;
+}
+
+/* A nonzero result ends the release. On a pass, owned says whether a row change clicks. */
+static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
+    if (ple_key(key, 2)) return STOP;
+    if (side_seek(key, 2)) { /* stock's filter still ends the press: its click latch, the timer */
+        if (!usb_prompt()) stock_keyup_trampoline(ctx, event);
+        return STOP;
+    }
+    /* The hold menu's blink owns the menu's keys, the wheel and Centre; every other key, its
+     * release included, goes on to stock's filter. */
+    if (menu_key(key) && qm_blinking()) return STOP;
+    /* This release's press was silenced by ringnav_keydown: a row change below clicks instead. */
+    *owned = st.tone_key == key;
+    st.tone_key = 0;
+    if ((key == KEY_PREV || key == KEY_NEXT) &&
+        *(volatile signed char *)KEY_LOCKOUT <= 8 - LOCKOUT_KEEP)
+        *(volatile unsigned char *)KEY_LOCKOUT = 0;
+    if (key == KEY_CENTER || key == KEY_RETURN) st.held = 0; /* a button ends a held turn */
+    if (rim_centre(key)) return STOP;
+    /* A tick the other way ends it too and is dropped with it, before or during its replay;
+     * replay's own ticks go the held way. */
+    if (st.held * (key == KEY_NEXT ? 1 : key == KEY_PREV ? -1 : 0) < 0) {
+        st.held = 0;
+        drop_input();
+        return STOP;
+    }
+    if (priority_key(key)) return STOP;
     int result = usb_prompt() ? 0 : stock_keyup_trampoline(ctx, event);
     if (key == KEY_PLAY && hold_released()) return STOP;
     /* Media controls follow the active source, including when local Now Playing is visible; while
@@ -3632,17 +3638,8 @@ static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
     return result;
 }
 
-int ringnav(void *ctx, event_t *event) {
-    pull_cancel();
-    /* The stock filter dereferences the event before returning. */
-    if (!event) {
-        drop_input();
-        return 0;
-    }
-    unsigned key = (unsigned)I(event, EVENT_KEY);
-    int owned;
-    int result = filter_release(ctx, event, key, &owned);
-    if (result) return result;
+/* Stock has accepted the release. A new volume dialog or a page handling Return can take it. */
+static int page_release(unsigned key) {
     /* A volume dialog just opened is the window in front but not yet the window manager's key
      * target: that comes with its open event, on the pass's idle or after its animation. A tick
      * dispatched before then went past it to on_wm_keyup_fun, which opened one more dialog over
@@ -3695,6 +3692,34 @@ int ringnav(void *ctx, event_t *event) {
         rearm(&st.untouch_timer, untouch, 0);
         if (!st.untouch_timer) st.touch_mode = 0;
     }
+    return 0;
+}
+
+static int editor_key(widget_t *top, unsigned key) {
+    if (source_key(top, key)) return STOP; /* a source's page: Centre scrubs (q2app seek=1) */
+    if (xfade_key(top, key))
+        return STOP; /* Crossfade's page: Centre toggles, the wheel sets the length */
+    if (eq_key(top, key))
+        return STOP; /* EQ's Simple tab, or its tabs: the wheel moves or adjusts, Centre acts */
+    if (edit_key(top, key)) {
+        drop_input();
+        return STOP;
+    }
+    return 0;
+}
+
+int ringnav(void *ctx, event_t *event) {
+    pull_cancel();
+    /* The stock filter dereferences the event before returning. */
+    if (!event) {
+        drop_input();
+        return 0;
+    }
+    unsigned key = (unsigned)I(event, EVENT_KEY);
+    int owned;
+    int result = filter_release(ctx, event, key, &owned);
+    if (result) return result;
+    if (page_release(key)) return STOP;
     if (key != KEY_CENTER && key != KEY_PREV && key != KEY_NEXT) return result;
     if (key == KEY_CENTER) {
         drop_spin();
@@ -3726,15 +3751,7 @@ int ringnav(void *ctx, event_t *event) {
         return result;
     }
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
-    if (source_key(top, key)) return STOP; /* a source's page: Centre scrubs (q2app seek=1) */
-    if (xfade_key(top, key))
-        return STOP; /* Crossfade's page: Centre toggles, the wheel sets the length */
-    if (eq_key(top, key))
-        return STOP; /* EQ's Simple tab, or its tabs: the wheel moves or adjusts, Centre acts */
-    if (edit_key(top, key)) {
-        drop_input();
-        return STOP;
-    }
+    if (editor_key(top, key)) return STOP;
 
     /* Outside a scrub the volume's band over Now Playing leaves the keys the page's: Centre's
      * presses as on it, the wheel the volume's, and a pending press survives the ticks */
