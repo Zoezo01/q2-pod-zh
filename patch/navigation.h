@@ -569,6 +569,8 @@ int np_fit_due(const void *info);
 int np_sync(widget_t *top);
 int bar_left_end(widget_t *bar);
 void bar_title(widget_t *bar, widget_t *top);
+/* home.c */
+int home_hold_row(widget_t *row);
 int home_menu(widget_t *top); /* Home's page in front (navigation.c) */
 int coverflow_home_main(void);
 const char *coverflow_home_title(void); /* Home's title (coverflow_home.c) */

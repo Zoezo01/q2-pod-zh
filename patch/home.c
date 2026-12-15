@@ -261,3 +261,18 @@ void stream_rows(widget_t *list) {
     widget_off_by_ctx(list, list);
     library_look(widget_lookup(list, "scroll_view_streamsset", 1));
 }
+
+static int home_image(widget_t *row, const char *name) {
+    return !tk_strcmp(widget_get_prop_str(row, "name", ""), name) || widget_lookup(row, name, 1);
+}
+
+/* Play/Pause held on the selected Home row or Carousel card. */
+int home_hold_row(widget_t *row) {
+    if (home_image(row, "img_cover_flow"))
+        display_open((void *)DISPLAY_COVERFLOW, 0);
+    else if (home_image(row, "img_library") || home_image(row, "img_localmusic"))
+        navigator_to("updatemusic_page");
+    else
+        return 0;
+    return 1;
+}

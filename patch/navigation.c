@@ -3328,10 +3328,6 @@ int ringnav_start_player(void) {
  * Long keys and shuffle
  **************************************************************************************************/
 
-static int home_image(widget_t *row, const char *name) {
-    return !tk_strcmp(widget_get_prop_str(row, "name", ""), name) || widget_lookup(row, name, 1);
-}
-
 /* Home's selected row or Carousel card, held. The selection lives here. */
 static int home_hold(widget_t *top) {
     widget_t *wm = window_manager();
@@ -3340,14 +3336,7 @@ static int home_hold(widget_t *top) {
     if (!w || !load(&g_menu, w, 1)) return 0;
     int cur = reconcile(&g_menu, !moving(&g_menu));
     widget_t *row = cur >= 0 ? g_menu.at[cur] : 0;
-    if (!row) return 0;
-    if (home_image(row, "img_cover_flow"))
-        display_open((void *)DISPLAY_COVERFLOW, 0);
-    else if (home_image(row, "img_library") || home_image(row, "img_localmusic"))
-        navigator_to("updatemusic_page");
-    else
-        return 0;
-    return 1;
+    return row && home_hold_row(row);
 }
 /* Stock long-key callback: everything except a taken Play/Pause hold runs the stock body. On
  * Home it opens Cover Flow's settings or Update Library, on a card app's row its hold op
