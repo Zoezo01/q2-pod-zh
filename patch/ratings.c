@@ -813,6 +813,7 @@ static struct {
     unsigned *got[4], gots[4]; /* the card's lines as words (rc_note) */
     int mark, over, apply; /* the last line read wins (rc_lines); got over its bound; reads done */
     int changed;           /* a rating given, or My Fav changed, since the pass began */
+    unsigned *song_bits;   /* possible song keys in this copy, or 0 for a linear scan */
 } rc __attribute__((section(".scratch")));
 static int rc_due __attribute__((section(".scratch")));
 
@@ -830,6 +831,17 @@ static int rc_take(unsigned *t, unsigned *n, unsigned key) {
             return hearts;
         }
     return 0;
+}
+
+/* Most library rows have no rating. Index 15 bits above the hearts in 4 KB. Two keys
+ * can share a bit, so keep it set after a hit and always check the full key on a maybe. */
+#define RC_SONG_BITS (1u << 15)
+static unsigned rc_bit(unsigned key) { return (key >> 3) & (RC_SONG_BITS - 1); }
+
+static int rc_take_song(unsigned key) {
+    unsigned bit = rc_bit(key);
+    if (rc.song_bits && !(rc.song_bits[bit / 32] & (1u << (bit % 32)))) return 0;
+    return rc_take(rc.song, &rc.songs, key);
 }
 
 /* A line's start, its kind and hearts written, with room for RC_LINE more; 0 when there's no
@@ -902,12 +914,12 @@ static int rc_row(void *ctx, int n, char **v, char **c) {
         return 0;
     }
     if (!rc.table) { /* My Fav's: 5, whatever is kept for it */
-        rc_take(rc.song, &rc.songs, listen_key(rec));
+        rc_take_song(listen_key(rec));
         rc_song(v[1], 5, cue);
         return rc.oom;
     }
     unsigned key;
-    if (rc.songs && (hearts = rc_take(rc.song, &rc.songs, key = listen_key(rec))))
+    if (rc.songs && (hearts = rc_take_song(key = listen_key(rec))))
         rc_plain(v[1]) ? rc_song(v[1], hearts, cue) : rc_key(RATE_SONGS, key, hearts);
     if (rc.albums && (hearts = rc_take(rc.album, &rc.albums, key = album_id(rec))))
         rc_plain(v[1]) && rc_plain(v[3]) && rc_plain(v[4]) ? rc_album(v[3], v[4], v[1], hearts)
@@ -926,6 +938,7 @@ static int rc_saved(void) {
 static void rc_end(void) {
     if (rc.db) sqlite3_close(rc.db);
     free(rc.song), free(rc.album), free(rc.artist), free(rc.out), free(rc.fav);
+    free(rc.song_bits), rc.song_bits = 0;
     rc.db = 0, rc.song = rc.album = rc.artist = 0, rc.out = 0, rc.fav = 0;
     for (int k = 0; k < 4; k++) free(rc.got[k]), rc.got[k] = 0, rc.gots[k] = 0;
     rc.len = rc.cap = rc.oom = rc.favs = 0;
@@ -1005,6 +1018,11 @@ static void rc_begin(void) {
     if (!rc.song || !rc.album || !rc.artist || !rc.out) {
         rc_end();
         return;
+    }
+    if (rc.songs) rc.song_bits = calloc(RC_SONG_BITS / 32, sizeof *rc.song_bits);
+    for (unsigned i = 0; rc.song_bits && i < rc.songs; ++i) {
+        unsigned bit = rc_bit(rc.song[i]);
+        rc.song_bits[bit / 32] |= 1u << (bit % 32);
     }
     rc.len = (unsigned)tk_snprintf(rc.out, RC_LINE, RC_HEADER);
     I(unknown, REC_ID) = -1; /* the Unknown Album card, which no row is */
