@@ -5,9 +5,9 @@
 /* A volume's save waits until the level has been still for VOLUME_SAVE_MS (volume_save_poll, every
  * UI pass): stock saves each step, and a save rewrites config.ini whole on the flash and runs a
  * system("sync") shell on the UI thread (docs/internals.md#settings-writer), so a turn of the
- * wheel was a save a tick, and a headset's held key one each bt_volume_poll. One is held, under
- * the key it was routed to as it came; a save for another volume key writes the held one first, so
- * each lands under its own key and in order. volume_save_flush writes it now: before a saved level
+ * wheel was a save a tick, and a headset's held key one each bt_volume_poll. A save for another
+ * volume key writes the held one first. A failure waits another VOLUME_SAVE_MS, still under its
+ * own key even across an output change. volume_save_flush writes now: before a saved level
  * is read back (ringnav_output, airplay.c), Standby's suspend and a clean end; with no config.ini
  * (Reset Settings Only removed it before its reboot) it drops it, as stock's writer would make a
  * file of that one key (the full factory reset removes it too). ponytail: the save is written on a
@@ -16,22 +16,38 @@
  * level from before (louder, if the volume was just turned down); writing the level without the
  * whole settings file (a small file of its own) would lift it. */
 #define VOLUME_SAVE_MS 3000 /* over BT_VOLUME_SLOW_MS, so a key held dark is one save too */
-static struct {
+/* The current gesture first, then only failed saves. Keep wired, AirPlay and two headsets
+ * through a flash outage. A fifth distinct level displaces the oldest still unwritten. */
+#define VOLUME_SLOTS 4
+typedef struct {
     int key, value; /* key: 0 none held, 1 PLAYSET VOLUME, 2 Bluetooth's, 3 Q2POD AIRVOL */
     unsigned at;
     char bt[16]; /* key 2's device as the save came (bt_volume_key): "" PLAYSET BT_VOLUME */
-} vsave __attribute__((section(".scratch")));
+} volume_save_t;
+static volume_save_t vsave[VOLUME_SLOTS] __attribute__((section(".scratch")));
+
+static void volume_write(volume_save_t *v) {
+    int shared = v->key == 1 || (v->key == 2 && !v->bt[0]);
+    const char *name = v->key == 1   ? "VOLUME"
+                       : v->key == 3 ? "AIRVOL"
+                       : shared      ? "BT_VOLUME"
+                                     : v->bt;
+    if (access("/mnt/data/config.ini", 0)
+            ? *__errno_location() == 2 /* reset: ENOENT */
+            : !stock_write_config_trampoline(v->value, shared ? "PLAYSET" : "Q2POD", name))
+        v->key = 0;
+    else
+        v->at = (unsigned)time_now_ms();
+}
+
 void volume_save_flush(void) {
-    int key = vsave.key;
-    if (!key) return;
-    vsave.key = 0;
-    if (access("/mnt/data/config.ini", 0)) return;
-    int shared = key == 1 || (key == 2 && !vsave.bt[0]);
-    const char *name = key == 1 ? "VOLUME" : key == 3 ? "AIRVOL" : shared ? "BT_VOLUME" : vsave.bt;
-    stock_write_config_trampoline(vsave.value, shared ? "PLAYSET" : "Q2POD", name);
+    for (int i = 0; i < VOLUME_SLOTS; i++)
+        if (vsave[i].key) volume_write(&vsave[i]);
 }
 void volume_save_poll(void) {
-    if (vsave.key && (unsigned)time_now_ms() - vsave.at >= VOLUME_SAVE_MS) volume_save_flush();
+    for (int i = 0; i < VOLUME_SLOTS; i++)
+        if (vsave[i].key && (unsigned)time_now_ms() - vsave[i].at >= VOLUME_SAVE_MS)
+            volume_write(&vsave[i]);
 }
 
 /* Keep stock VOLUME for wired/USB and boot; Bluetooth saves its own level (bt_volume.c: each
@@ -46,9 +62,21 @@ int ringnav_write_config(int value, const char *section, const char *key) {
         volume = 3; /* airplay.c's own, as a speaker stops */
     if (!volume) return stock_write_config_trampoline(value, section, key);
     const char *bt = bt_volume_key();
-    if (vsave.key != volume || (volume == 2 && tk_strcmp(vsave.bt, bt))) volume_save_flush();
-    vsave.key = volume, vsave.value = value, vsave.at = (unsigned)time_now_ms();
-    memcpy(vsave.bt, bt, sizeof vsave.bt);
+    /* Replace an earlier failure for this exact output, so it can never undo a newer level. */
+    int i = 0;
+    while (i < VOLUME_SLOTS &&
+           (vsave[i].key != volume || (volume == 2 && tk_strcmp(vsave[i].bt, bt))))
+        i++;
+    if (i) {
+        if (vsave[0].key) volume_write(&vsave[0]);
+        if (i == VOLUME_SLOTS) {
+            i = 0;
+            while (i < VOLUME_SLOTS - 1 && vsave[i].key) i++;
+        }
+        memmove(vsave + 1, vsave, i * sizeof *vsave);
+    }
+    vsave[0].key = volume, vsave[0].value = value, vsave[0].at = (unsigned)time_now_ms();
+    memcpy(vsave[0].bt, bt, sizeof vsave[0].bt);
     return 0;
 }
 

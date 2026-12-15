@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - If a settings save gets cut short, the Q2 keeps the previous settings. It retries failed volume saves. If Cover Flow can’t save a new sort order, it tells you and keeps the current order.
   - **Display → Appearance → Accent** now opens a colour picker with a swatch beside each name. Select a colour to apply it immediately. A tick marks your choice. Press Return when you’re done.
   - **Library → Recently Added** can now show whole albums. In **Playback → Library & Folders → Recently Added**, choose **Albums** or keep **Songs**. Albums use your **Album View** list or grid. The album with the most recently added song comes first.
   - **Recent** is now **Recently Played** in the Library and on the **Display → Appearance → Hide** page. Every row on that page now has a switch in every theme.

@@ -426,34 +426,82 @@ void reboot_record(void *caller) {
  * every boot, and ringnav_output the volume at each Bluetooth connect and disconnect. An empty one
  * always is, as it reads like a missing key.
  * One save runs at a time: /tmp/tmp.cfg and the copy are one name each. Every save is the UI
- * thread's today, so the mutex is for the first one a worker makes.
- *
- * ponytail: the check counts lines, it doesn't compare them: a copy cut inside its last line
- * passes, and so does one a line or two short when the save added a key or a section. Compare the
- * copy with the file line by line if one is ever seen. */
-/* A file's lines that toolsWriteConfig keeps: one with a character in it and no NUL (it drops a
- * blank line, and a NUL ends what it reads of one). With `sync`, once the file is on the flash;
- * a folder has none and is synced alone. -1 when it can't be opened or synced. */
-static int kept_lines(const char *path, int sync) {
-    char buf[256];
-    int n, count = 0, held = 0; /* held, this line: 1 a character seen, -1 a NUL */
-    void *f = fopen(path, "rb");
-    if (!f) return -1;
-    if (sync && fsync(fileno(f)))
-        count = -1;
-    else {
-        while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-            for (int i = 0; i < n; i++)
-                if (buf[i] == '\n')
-                    count += held > 0, held = 0;
-                else if (!buf[i])
-                    held = -1;
-                else if (!held && (unsigned char)buf[i] > ' ')
-                    held = 1;
-        count += held > 0; /* a last line without its newline */
+ * thread's today, so the mutex is for the first one a worker makes. */
+typedef struct {
+    void *f;
+    unsigned at, end;
+    char buf[256], line[256];
+} config_reader;
+
+/* Next line stock keeps, skipping blank and NUL lines: 1 with a newline, 2 without (the
+ * last line or a full buffer), 0 at EOF, -1 on a read error. */
+static int config_line(config_reader *r) {
+    unsigned n = 0;
+    int nul = 0;
+    for (;;) {
+        if (r->at == r->end) {
+            r->at = 0;
+            r->end = fread(r->buf, 1, sizeof r->buf, r->f);
+            if (!r->end && ferror(r->f)) return -1;
+        }
+        int c = r->end ? (unsigned char)r->buf[r->at++] : '\n';
+        if (c == '\n') {
+            if (n && r->line[n - 1] == '\r') n--;
+            if (n && !nul) {
+                r->line[n] = 0;
+                return r->end ? 1 : 2;
+            }
+            if (!r->end) return 0;
+            n = nul = 0;
+        } else if (!c)
+            nul = 1;
+        else if (!nul && (n || c > ' ')) {
+            if (n == sizeof r->line - 1) {
+                r->at--;
+                r->line[n] = 0;
+                return 2;
+            }
+            r->line[n++] = (char)c;
+        }
     }
-    fclose(f);
-    return count;
+}
+
+/* Walk both files in order. Stock's writer matches "[section]" and "key=" with strncmp,
+ * replaces the first match, inserts before the next section or appends a new section. */
+static int config_matches(config_reader *old, config_reader *copy, const char *section,
+                          const char *key, const char *value) {
+    char header[256], entry[256];
+    if ((unsigned)snprintf(header, sizeof header, "[%s]", section) >= sizeof header ||
+        (unsigned)snprintf(entry, sizeof entry, "%s=%s", key, value) >= sizeof entry)
+        return 0;
+    int inside = 0, written = 0;
+    for (;;) {
+        int have = config_line(old);
+        if (have < 0) return 0;
+        int boundary = !have || old->line[0] == '[';
+        if (!written && inside && (boundary || !strncmp(old->line, entry, strlen(key) + 1))) {
+            if (config_line(copy) != 1 || strcmp(copy->line, entry)) return 0;
+            written = 1;
+            if (!boundary) continue;
+        }
+        if (!have) break;
+        if (boundary) inside = !strncmp(old->line, header, strlen(header));
+        if (config_line(copy) != have || strcmp(old->line, copy->line)) return 0;
+    }
+    if (!written && (config_line(copy) != 1 || strcmp(copy->line, header) ||
+                     config_line(copy) != 1 || strcmp(copy->line, entry)))
+        return 0;
+    return config_line(copy) == 0;
+}
+
+static int config_whole(const char *path, const char *fresh, const char *section, const char *key,
+                        const char *value) {
+    config_reader old = { .f = fopen(path, "rb") }, copy = { .f = fopen(fresh, "rb") };
+    int ok = old.f && copy.f && !fsync(fileno(copy.f)) &&
+             config_matches(&old, &copy, section, key, value);
+    if (old.f && fclose(old.f)) ok = 0;
+    if (copy.f && fclose(copy.f)) ok = 0;
+    return ok;
 }
 int ringnav_config_write(const char *path, const char *section, const char *key,
                          const char *value) {
@@ -466,15 +514,16 @@ int ringnav_config_write(const char *path, const char *section, const char *key,
     else if (access(path, 0) || snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
         result = stock_config_write_trampoline(path, section, key, value);
     else {
-        int had = kept_lines(path, 0);
-        int now = had < 0 || toolsCopyFile(path, fresh) < 0 ||
-                          stock_config_write_trampoline(fresh, section, key, value)
-                      ? -1
-                      : kept_lines(fresh, 1);
-        if (now > 0 && now >= had && !rename(fresh, path)) {
+        if (toolsCopyFile(path, fresh) >= 0 &&
+            !stock_config_write_trampoline(fresh, section, key, value) &&
+            config_whole(path, fresh, section, key, value) && !rename(fresh, path)) {
             char *slash = strrchr(fresh, '/');
             result = 0;
-            if (slash) *slash = 0, kept_lines(fresh, 1); /* the folder: the rename, on the flash */
+            if (slash) {
+                *slash = 0;
+                void *dir = fopen(fresh, "rb");
+                if (dir) fsync(fileno(dir)), fclose(dir);
+            }
         } else
             unlink(fresh);
     }

@@ -2431,6 +2431,29 @@ def test_sort_step_walks_the_library_s_six_orders_and_wraps(fw):
     assert cf(fw).resort == 1
 
 
+@pytest.mark.parametrize('where', ['display', 'hold', 'rated hold', 'rated card'])
+def test_a_failed_sort_save_keeps_the_order_and_says_so(fw, where):
+    g, c = api(fw), cf(fw)
+    c.scoped = 2 if where.startswith('rated') else 0
+    c.sort = SORT_ARTIST
+    path = '/mnt/data/ringnav-ratedsort' if c.scoped else SORT_FILE
+    card = Card(fw, {path: int_bytes(c.sort)})
+    card.fail_rename = True
+    toasts = []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: toasts.append(C.string_at(info + 8)) or 0)
+    if where == 'display':
+        g.coverflow_sort_step()
+    elif where == 'rated card':
+        c.timer = 1
+        fw.fn('coverflow__resort', C.c_int, C.c_void_p)(None)
+    else:
+        album = C.create_string_buffer(256)
+        fw.fn('coverflow_sort_pick', None, C.c_int, C.c_void_p)(SORT_YEAR, album)
+    assert toasts == [b'Could not save setting']
+    assert c.sort == SORT_ARTIST and card.files[path] == int_bytes(SORT_ARTIST)
+    assert not (c.resort or c.timer or c.held_id or c.on_sort or fw.calls('timer_add'))
+
+
 def test_sort_next_in_the_page_s_own_orders(fw):
     g = api(fw)
     c = cf(fw)

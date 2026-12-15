@@ -1288,6 +1288,38 @@ def test_a_volume_gesture_is_one_save_once_it_settles(q2, way, lit, gap, key):
     assert saves(q2) == [(50, key)]
 
 
+@pytest.mark.parametrize('flush', [False, True])
+def test_a_failed_volume_save_retries_after_settling_or_at_a_clean_end(q2, flush):
+    q2.fw.mock('stock_write_config_trampoline', lambda *_: -1)
+    set_volume(q2, 15)
+    q2.loop(ms=VOLUME_SAVE_MS)
+    q2.fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: q2.put(s, k, b'%d' % v))
+    q2.loop(ms=VOLUME_SAVE_MS - 1)
+    assert saves(q2) == [(15, b'VOLUME')]
+    if flush:
+        q2.fw.fn('ringnav_clean_end', None)()
+    else:
+        q2.loop(ms=1)
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '15'
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert saves(q2) == [(15, b'VOLUME')] * 2
+
+
+def test_failed_volume_saves_follow_their_devices_and_keep_only_the_latest_level(q2):
+    q2.fw.mock('stock_write_config_trampoline', lambda *_: -1)
+    set_volume(q2, 15)
+    q2.way = 1
+    for device, level in [('00:11:22:33:44:55', 30), ('AA:BB:CC:DD:EE:FF', 40), ('00:11:22:33:44:55', 20)]:
+        bt_device(q2.fw, device)
+        q2.fw.fn('bt_volume_device', None)()
+        set_volume(q2, level)
+    writes = []
+    q2.fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: writes.append((v, C.string_at(s), C.string_at(k))) or 0)
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert sorted(writes) == [(15, b'PLAYSET', b'VOLUME'), (20, b'Q2POD', b'BTV001122334455'),
+                              (40, b'Q2POD', b'BTVAABBCCDDEEFF')]
+
+
 def test_a_volume_set_just_before_standby_or_a_power_off_is_saved_first(q2):
     set_volume(q2, 42)
     suspend, seen = q2.suspend, []
@@ -1305,8 +1337,11 @@ def test_a_volume_set_just_before_standby_or_a_power_off_is_saved_first(q2):
 def test_a_volume_still_to_save_after_reset_settings_removed_config_ini_is_dropped(q2):
     set_volume(q2, 42)
     # Reset Settings Only: stock's init_usersetting removed config.ini, then device_reboot
+    q2.disk.errno()[0] = 2
     q2.fw.mock('fw_access', lambda path, *_: -(C.string_at(path) == b'/mnt/data/config.ini'))
     q2.fw.fn('ringnav_clean_end', None)()  # the reboot's, hooked
+    q2.fw.mock('fw_access', lambda *_: 0)
+    q2.fw.fn('volume_save_flush', None)()
     assert saves(q2) == []  # a config.ini of the volume alone would start every other setting at its default
 
 

@@ -1447,6 +1447,13 @@ static int sort_saved(void) {
     return SORT_ALBUM;
 }
 
+/* Display always changes the library's order, even over a page of rated albums. */
+static int sort_save(int sort, int rated) {
+    int ok = rated ? BLOB_IO(RATED_SORT_FILE, sort, 1) : BLOB_IO(SORT_FILE, sort, 1);
+    if (!ok) toast(tr("Could not save setting"));
+    return ok;
+}
+
 /* Cover Flow settings' Sort: its label ("Sort: Album"), and a press's next order, saved,
  * which Coverflow takes at its next open (load). */
 const char *coverflow_sort_name(void) { return sort_text(sort_saved()); }
@@ -1455,15 +1462,7 @@ void coverflow_sort_step(void) {
     unsigned i = 0;
     while (all_sorts[i] != sort) ++i;
     sort = all_sorts[(i + 1) % sizeof all_sorts];
-    BLOB_IO(SORT_FILE, sort, 1);
-    cf.resort = 1;
-}
-
-static void sort_save(void) {
-    if (cf.scoped)
-        BLOB_IO(RATED_SORT_FILE, cf.sort, 1);
-    else
-        BLOB_IO(SORT_FILE, cf.sort, 1);
+    if (sort_save(sort, 0)) cf.resort = 1;
 }
 /* The covers again in cf.sort. The stock list is kept, so nothing is queried but the order's own
  * ranking. */
@@ -1476,8 +1475,10 @@ static int resorted(const void *unused) {
 }
 /* The rated albums' Sort card: the next order, saved, still on the Sort card. */
 static int resort(const void *unused) {
-    cf.sort = sort_next(1);
-    sort_save();
+    cf.timer = 0;
+    int sort = sort_next(1);
+    if (!sort_save(sort, 1)) return 0;
+    cf.sort = sort;
     cf.on_sort = 1;
     return resorted(0);
 }
@@ -1494,8 +1495,8 @@ const unsigned char *coverflow_sorts(unsigned *n, int *now) {
  * is left as it is, but Random, dealt again. */
 void coverflow_sort_pick(int sort, void *r) {
     if (sort == cf.sort && (cf.scoped || sort == sort_saved()) && sort != SORT_RANDOM) return;
+    if (!sort_save(sort, cf.scoped)) return;
     cf.sort = sort;
-    sort_save();
     cf.held_id = I(r, REC_ID);
     if (!cf.scoped) cf.resort = 1; /* a page closed before the load reads it at its next open */
     rearm(&cf.timer, resorted, 0);
