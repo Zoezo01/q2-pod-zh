@@ -5,8 +5,8 @@
 <p align="center">
   <a href="https://github.com/DiamondBond/q2-pod/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/DiamondBond/q2-pod?label=download&style=flat-square&labelColor=3D424B&color=2F6FDE" height="26"></a>
   <a href="https://diamondbond.github.io/q2-pod/"><img alt="Website" src="https://img.shields.io/badge/website-3D424B?style=flat-square" height="26"></a>
-  <a href="#install"><img alt="Install" src="https://img.shields.io/badge/install-3D424B?style=flat-square" height="26"></a>
-  <a href="https://github.com/DiamondBond/q2-pod/releases/tag/guide"><img alt="User guide" src="https://img.shields.io/badge/user%20guide-3D424B?style=flat-square" height="26"></a>
+  <a href="#installing"><img alt="Install" src="https://img.shields.io/badge/install-3D424B?style=flat-square" height="26"></a>
+  <a href="https://diamondbond.github.io/q2-pod/guide/"><img alt="User guide" src="https://img.shields.io/badge/user%20guide-3D424B?style=flat-square" height="26"></a>
   <a href="docs/changelog.md"><img alt="Changelog" src="https://img.shields.io/badge/changelog-3D424B?style=flat-square" height="26"></a>
   <a href="https://www.youtube.com/watch?v=cc581MRAtp0"><img alt="Watch on YouTube" src="https://img.shields.io/badge/YouTube-3D424B?style=flat-square&logo=youtube&logoColor=FF4B45" height="26"></a>
   <a href="https://discord.gg/MY3FTNuAdG"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-3D424B?style=flat-square&logo=discord&logoColor=8C97FF" height="26"></a>
@@ -36,14 +36,19 @@ More from the App Store, right on the Q2: Jellyfin, Plex, Rockbox, Doom and doze
 ## Installing & Updating
 
 ### Installing
+
+Charge the Q2 first and make sure its microSD card is in place.
+
 1. **Download** `update.tar` from the [latest release][release].
 2. **Plug the Q2 into your computer** with the USB-C cable. The card shows up as a drive.
 3. **Copy** `update.tar` to the root of the card (not inside a folder), then eject and unplug.
 4. **Update:** open **System settings → System Update → TF card update**. Leave the card in until the Q2 restarts.
 
+Once Home appears, [play your first song](docs/setup.md#play-your-first-song).
+
 ### Updating
 - **Over Wi-Fi:** **System settings → System Update → Network update**.
-- **By hand:** repeat the [install steps](#install) with the newest release.
+- **By hand:** repeat the [install steps](#installing) with the newest release.
 
 ## Controls
 
@@ -66,15 +71,16 @@ The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
 
 ## Help
 
+- **Something isn't working?** [Find your symptom](docs/troubleshooting.md).
 - **Question or suggestion?** Join the [Discord](https://discord.gg/MY3FTNuAdG).
 - **Found a bug?** [Open an issue](https://github.com/DiamondBond/q2-pod/issues).
 - **Security problem?** Report it privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Documentation
 
-- **For users:** [User guide][guide] · [Setup](docs/setup.md) · [Features](docs/features.md) · [Library](docs/library.md) · [Apps & games](docs/apps.md) · [Changelog](docs/changelog.md) · [Accessibility](ACCESSIBILITY.md)
-- **Hardware:** [Specs and internals](docs/hardware.md) · [Replacing the battery](docs/battery.md) · [Teardown photo](docs/teardown.jpg)
-- **For developers:** [Building](docs/building.md) · [Releasing](docs/releasing.md) · [Internals](docs/internals.md) · [Remote control (dev builds)](docs/remote.md) · [Contributing](CONTRIBUTING.md) · [Making a card app](CONTRIBUTING.md#adding-an-app)
+- [Read the user guide][guide] or [download the PDF, EPUB or Markdown](https://github.com/DiamondBond/q2-pod/releases/tag/guide).
+- [Find a guide by task](docs/README.md) for the player, hardware, apps, themes and firmware.
+- [Contribute](CONTRIBUTING.md) · [How the firmware works](docs/architecture.md) · [Build and test](docs/building.md)
 
 ## From the community
 
@@ -96,5 +102,5 @@ Q2 Pod's code, tools, tests, documentation and artwork are under the [GNU Genera
 
 Q2 Pod is free and built with love in spare time. If it has made your Q2 better and you'd like to give something back, you can [support development on Ko-fi](https://ko-fi.com/diamondbond). Otherwise if you can, please consider donating to a good cause instead ❤️
 
-[guide]: https://github.com/DiamondBond/q2-pod/releases/tag/guide
+[guide]: https://diamondbond.github.io/q2-pod/guide/
 [release]: https://github.com/DiamondBond/q2-pod/releases/latest

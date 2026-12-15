@@ -1,10 +1,12 @@
 # Contributing
 
-Thanks for helping. Bug reports, fixes and new apps are all welcome.
+[Report a bug](#reporting-a-bug) · [Make a card app](#adding-an-app) · [List a theme](#listing-a-theme) · [Change the firmware](#changing-the-firmware) · [Find the code and tests](#find-the-code-and-tests)
+
+Q2 Pod's firmware is a music player. Other features belong in card apps with their own repositories. For the big picture, see [How Q2 Pod works](docs/architecture.md).
 
 ## Reporting a bug
 
-Open an issue with:
+[Open an issue](https://github.com/DiamondBond/q2-pod/issues/new/choose) and include the following.
 
 - the **CFW. Version** row from **System settings → About**
 - what you did, what you expected and what happened
@@ -15,13 +17,18 @@ Ideas go in a feature request issue or on Discord. Security problems go through 
 
 ## Adding an app
 
-Apps live in their own repos, not in the firmware. [docs/design.md](docs/design.md) says how an app looks and behaves on the Q2. The quickest start is to point Claude, or the assistant you use, at the app closest to yours and at [internals.md's Card apps](docs/internals.md#card-apps), and ask for a new app made the same way:
+Read the [app design guide](docs/design.md) and the [example manifest and launcher requirements](docs/internals.md#card-app-manifest). Choose an existing app that uses the same kind of interface.
 
 - **Menus Q2 Pod draws** (lists, search, actions, settings rows, in the user's theme): [Mixtape](https://github.com/DiamondBond/q2-mixtape) in C; [Deck](https://github.com/DiamondBond/q2-deck) and [EQ Studio](https://github.com/DiamondBond/q2-eq-studio) in Go, which add a phone page through a QR code.
 - **Logging in to an online service:** [Plex](https://github.com/lampsonlnguyen/q2-plex), and [Vault](https://github.com/js-surya/q2-vault) to keep the login sealed on the card.
 - **The whole screen:** [Videos](https://github.com/DiamondBond/q2-videos) keeps Q2 Pod's menus and plays on the framebuffer; [Buddy](https://github.com/DiamondBond/q2-fidget) and [Groovebox](https://github.com/DiamondBond/q2-groovebox) draw everything themselves; [Emu Hub](https://github.com/lampsonlnguyen/q2-emuhub) runs emulators. The games in [`sources.list`](sources.list) work this way too.
 
-To list one on the App Store page, open a pull request adding a line to [`sources.list`](sources.list): `owner/repo Name`. A game goes under `[Games]`, any other app above it. The repo needs a release with a zip; see [internals.md](docs/internals.md#q2-shelf).
+Once the app [passes the listing checks](docs/design.md#8-before-you-ask-for-a-listing), open a pull request with just two changes.
+
+1. Add `owner/repo Name` to [`sources.list`](sources.list). Put a game under `[Games]` and other apps above it.
+2. Add the matching row to [`docs/apps.md`](docs/apps.md). Describe what the app does on the Q2.
+
+Run the [full checks](docs/building.md#choose-a-check) or say in the pull request why you couldn't. The [App Store](docs/internals.md#q2-shelf) reads the release's first zip. Give every release a new version tag so the Q2 can recognise updates.
 
 ## Listing a theme
 
@@ -37,7 +44,7 @@ Each version is a release of that repo, tagged `<id>-<version>` with the asset `
 
 ## Changing the firmware
 
-1. Build and test as in [building.md](docs/building.md). `python3 -m pytest test/unit` and the [type check](docs/building.md#type-check) run on every pull request; run the scripts in `test/` that cover what you changed too. `tools/check.sh` runs what CI does that needs no stock ZIP; `tools/check.sh --full` adds a `--dev` build and every suite that reads one, in `dist/dev-<hash>`: a folder per state of the build's sources, reused while they're unchanged whatever the commit, which you delete by hand.
+1. [Find the code and tests](#find-the-code-and-tests), then [choose a check](docs/building.md#choose-a-check). Include what you tested and any checks you couldn't run in the pull request description.
 2. Try it on a Q2 if you can. A `--dev` build installs over any other and starts [`q2remote`](docs/remote.md) for screenshots and input over Wi-Fi. Without a Q2, [Q2 Emulator](https://github.com/bryanmario/q2-emulator) boots the firmware itself under QEMU (Windows for now), so the build's own screens, lists and navigation run from an `update.tar` and a card folder, with touch, the wheel and the buttons. It has no sound, a track doesn't play on, Bluetooth finds nothing, and its speed isn't a Q2's.
 3. Run `./tools/format.sh`. It formats every tracked C file; CI fails a pull request whose C it would change (`tools/format.sh --check`), with clang-format 23 (`pip install clang-format==23.1.5`).
 4. Add a line for anything a user would notice under the top version in [changelog.md](docs/changelog.md), in plain words: what changed, not how. Don't change `VERSION`.
@@ -46,6 +53,21 @@ Each version is a release of that repo, tagged `<id>-<version>` with the asset `
 A comment or doc line starting `ponytail:` marks a deliberate shortcut: it names the limit (a case left out, a cost, a guess about stock) and what would lift it, such as `ponytail: the touch is polled per tick, so a tap shorter than a tick is missed; ending it on the pointer's own down event would catch every one`. Write one wherever you leave such a limit, so it can be found again.
 
 Commit titles are `area: what changed`, such as `audio: a skip on Bluetooth no longer crackles`. Keep one change per pull request.
+
+### Find the code and tests
+
+Use these as starting points. A focused test gives quick feedback while editing. The [full check](docs/building.md#choose-a-check) also exercises the built firmware.
+
+| Change | Start reading | Focused tests |
+| --- | --- | --- |
+| Wheel, selection or Centre | [Input and panes](docs/internals.md#supported-screens-and-panes) · [`navigation.c`](patch/navigation.c) | [Navigation](test/fw/test_navigation.py) · [Lists](test/fw/test_nav_lists.py) |
+| Theme or painter | [Layouts](docs/ipod.md) · [`theme.py`](tools/theme.py) · [`card_theme.c`](patch/card_theme.c) | [Painters](test/fw/test_nav_painters.py) · [Card themes](test/fw/test_card_theme.py) |
+| Library scan or missing tracks | [`library_scan.c`](patch/library_scan.c) · [`library_query.c`](patch/library_query.c) | [Scan](test/fw/test_library_scan.py) · [Library end to end](test/fw/test_e2e_library.py) |
+| Cover Flow | [`coverflow.c`](patch/coverflow.c) · [Rendering](docs/internals.md#coverflow-depth) | [Browsing](test/fw/test_coverflow.py) · [Renderer](test/coverflow.py) |
+| Queue or Now Playing | [`playback.c`](patch/playback.c) · [`now_playing.c`](patch/now_playing.c) | [Playback](test/fw/test_playback.py) · [Now Playing](test/fw/test_nav_playing.py) |
+| EQ | [`peq_ui.c`](patch/peq_ui.c) · [`peq_player.c`](patch/peq_player.c) | [EQ page](test/fw/test_peq_page.py) · [Audio filters](test/peq.py) |
+| App discovery or installation | [`addon.c`](patch/addon.c) · [`netupdate.c`](patch/netupdate.c) | [App host](test/fw/test_addon.py) · [Installer](test/fw/test_netupdate.py) |
+| Build or stock layout | [`build.py`](tools/build.py) · [`offsets.inc`](patch/offsets.inc) | [Builder](test/unit/test_build.py) · [MIPS payload](test/patch.py) |
 
 ### Where new code goes
 

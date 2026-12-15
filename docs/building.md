@@ -4,9 +4,46 @@
 | --------- | ---------------------------------------------------------------------------- |
 | `patch/`  | The firmware payload (C, MIPS assembly, linker script) and the iPod UI audit |
 | `tools/`  | Build, port and release scripts                                              |
-| `test/`   | Host and MIPS emulator tests, each runnable as `python3 test/<name>.py`      |
+| `test/`   | Python tool tests, host firmware tests and MIPS emulator suites               |
 | `assets/` | Boot splash, added icons (`icons/`) and the README banner                    |
 | `docs/`   | Documentation                                                                |
+
+## Choose a check
+
+Run commands from the repository root. Start with the [test closest to your change](../CONTRIBUTING.md#find-the-code-and-tests).
+
+### Without a Q2 or stock ZIP
+
+In a Python virtual environment, install the dependencies and run the Python tool tests.
+
+```sh
+python3 -m pip install -r requirements.txt -r test/unit/requirements.txt
+python3 -m pytest test/unit
+```
+
+For firmware C, use a host C compiler and [position-independent Python](#firmware-tests). For example, to check just the library scanner, run
+
+```sh
+python3 -m pytest test/fw/test_library_scan.py
+```
+
+[`tools/check.sh`](../tools/check.sh) runs both suites, type and coverage checks, clang-tidy and formatting. It also needs [mypy](#type-check), [clang-tidy](#clang-tidy) and [clang-format](../CONTRIBUTING.md#changing-the-firmware). The [test catalogue](#tests) lists the standalone scripts and their extra dependencies.
+
+### With the stock ZIP
+
+After installing the [build requirements](#requirements), run
+
+```sh
+tools/check.sh --full 'Q2 Firmware V1.39.zip'
+```
+
+This adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change.
+
+Run this after changing `sources.list`, a painter, a row label or `patch/offsets.inc`. CI lacks the stock ZIP for [`test/patch.py`](../test/patch.py). If you can't run the full check, say so in the pull request. For a change that should leave Classic unchanged, [compare draw traces](#compare-draw-traces).
+
+### With a Q2
+
+Try the affected controls, themes and audio outputs on the player. A [development build](#build) supports [screenshots and remote input](remote.md). Record the firmware version and the steps you tried in the pull request. Host tests can't tell you how fast a screen feels or how a transition sounds.
 
 ## Requirements
 
@@ -91,8 +128,20 @@ python3 -m pytest test/fw --basetemp ~/.cache/q2-pytest/fw  # the firmware's C o
 
 - **MIPS suite:** `test/patch.py` executes the actual patched payload and the stock key and touch filters under Unicorn. UI services are mocked; the one other mocked boundary is Key Tone's click of the speaker: its write to `/dev/mcu`, and the `system()` call stock makes when that fails. Case coverage lives in `test/patch.py`, the entry point, which runs its scenarios top to bottom. The emulator is `test/q2emu.py`: `Machine`, the mocks, and the machines, helpers and constants scenarios share, imported by name. A stretch of scenarios that reads no name an earlier one set, and sets none a later one reads, is a file in `test/scenarios/` named by area, imported at its place in `test/patch.py`, so the cases keep their order and numbers. One that shares a machine or a name with others stays in `test/patch.py`. Run the payload, headset worker, metadata dispatch and packaging checks for both Stock and iPod builds.
 - **Where a machine's hook runs:** `Machine.hook` (the mocks, and what a test's subclass adds) is Python, so Unicorn does not call it at every instruction: a small C filter, compiled as the suite starts (`cc`), calls it at each symbol's address, at each address a mock is set at and anywhere in the mocks' own region (`0x1000000` up). A hook that tests any other address itself (a place inside a stock function) names it first with `watch(address)`, or is never called there. `test/playback.py` and `test/headset_io.py` import the same machine from `test/q2emu.py`.
+### Compare draw traces
+
+Capture the baseline with its own sources checked out. Repeat after the change with the new build. Each run checks that its build matches the sources.
+
+```sh
+Q2_TRACE=/tmp/before.trace python3 test/patch.py /tmp/q2-before
+Q2_TRACE=/tmp/after.trace python3 test/patch.py /tmp/q2-after
+python3 test/tracecmp.py /tmp/before.trace /tmp/after.trace
+```
+
 - **Draw-call trace:** `Q2_TRACE=FILE python3 test/patch.py BUILD` also writes every draw and widget-property call, each hook's return and each passed case to FILE, by value: payload addresses appear as symbol names (or `P`), stack ones as `S`. Two builds that draw the same give the same file but for the few values below, so it checks a refactor that should change nothing on screen. With `Q2_CARD_THEME=FILE` too, every Classic and Classic Modern machine reads FILE as its card theme, which those themes take none of: the trace should match the run without it, and the run prints how many reads it served.
 - **Proving a move between files:** `python3 test/tracecmp.py BASE.trace NEW.trace` compares two traces with the values that aren't address-free or build-free masked (a `_ringnav_box` key's string address, `t9_box`'s leftover `$v0`, a `--dev` build's tag and number), matches the cases by their `== N` lines and prints each line that differs under its case, then `identical, N cases` or the counts. `--split OLD=NEW`, repeatable, allows a `ret` line of the same length whose hook name or `$v0` is OLD in the base and NEW in the new trace, every other field equal: a destroy handler renamed by a move (`--split page_closed=qm_closed`) or a void function's leftover `$v0` naming another file's struct (`--split st=qm`). Allowed lines are still printed, and each pair used is counted. `python3 test/callcmp.py BASE_BUILD BUILD` lists each function whose count of calls to a payload function changed, as when a helper stops being inlined. Both exit 1 on a difference. `python3 test/budget.py BUILD CASE` runs `test/patch.py` up to the trace's `== CASE` line and prints each call of that case, by file and line, against its limit (`Machine.budget`) as `test/patch.py` counts it (from the last nested run's start, as Unicorn's count restarts there), then the largest call's instructions by function; on an instruction limit, CASE is one past the last `== N` the run wrote.
+### What the build and emulator check
+
 - **Known gap:** the stock rounded vgcanvas branch can't run end to end under Unicorn 2.1.4. Stock is built `-mfp64`, and Unicorn's MIPS32 FPU only implements `FR=0`, so its 64-bit conversions trap. The test runs the branch up to that instruction and asserts the calls before it.
 - **Reproducibility:** two fresh builds must produce identical `update.tar` files. Packaging verifies MD5 entries, unchanged kernel and rootfs metadata, and a rootfs no larger than stock.
 - **Space:** the payload is built with `-Oz`, and every stock executable and shared library ships its `.pdr` section (MIPS procedure descriptors, outside every segment, never read at run time) zeroed: demo's 438,656 bytes, and 3.3 MB in 192 others (`zero_pdr`), whose zeroing saves about 530 KB. Kernel modules keep theirs. mksquashfs packs file tails into fragments (`-tailends`), which saves about 26 KB.
