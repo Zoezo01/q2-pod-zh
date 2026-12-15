@@ -196,9 +196,9 @@ int ringnav_wifi_signal(void) {
  * line (sp and pc), MemAvailable, pgmajfault and workingset_refault_file, then the stack words from
  * that sp as a q2remote --prof line (ra 0). The time counts from the thread's first wake after the
  * pass, so up to STALL_POLL_MS short. The UI loop is demo's main thread, whose stat, wchan and
- * syscall /proc/self has. A pass removes the record: a stall that recovered is not what it is for.
+ * syscall /proc/self has. A pass marks a recovery so a later reset still shows the last stall.
  * Standby, a clean end and a long pass (ringnav_wdt_long) write nothing. Only open, read, write,
- * fsync, close and unlink on its own buffers, and the stack read in place: no stock call, no
+ * fsync and close on its own buffers, and the stack read in place: no stock call, no
  * allocation, no lock the UI thread takes. S90play puts it in q2-crash.log as "== stall". */
 #define STALL_FILE "/mnt/data/q2-stall"
 #define STALL_WORDS 160 /* q2remote --prof's STACK_WORDS */
@@ -226,6 +226,16 @@ static char *stall_add(char *p, char *end, const char *label, const char *s) { /
     while (*s && *s != '\n' && p < end) *p++ = *s++;
     *p++ = '\n';
     return p;
+}
+static int stall_save(const char *data, unsigned n) {
+    /* O_WRONLY | O_CLOEXEC. Only the first sample creates the file. A recovery racing a
+     * clean end must not put it back after ringnav_clean_end removes it. */
+    int fd = open(STALL_FILE, stall.level ? 0x80009 : 0x80301, 0644);
+    if (fd < 0) return 0;
+    int saved = write(fd, data, n) == (int)n;
+    fsync(fd);
+    close(fd);
+    return saved;
 }
 static void stall_write(unsigned age) {
     char in[STALL_IN], out[2560], *p = out, *last = out + sizeof out - 1, *end = last - 11;
@@ -267,18 +277,16 @@ static void stall_write(unsigned age) {
         }
         *p++ = '\n';
     }
-    /* O_WRONLY | O_CREAT | O_CLOEXEC, and O_APPEND, or O_TRUNC for the first */
-    int fd = open(STALL_FILE, stall.level ? 0x80109 : 0x80301, 0644);
-    if (fd < 0) return;
-    write(fd, out, p - out);
-    fsync(fd);
-    close(fd);
-    ++stall.level;
+    if (stall_save(out, (unsigned)(p - out))) ++stall.level;
 }
 static void stall_step(void) {
     unsigned now = (unsigned)now_ms(), passes = stall.passes;
-    if (passes != stall.seen || pw.ended || pw.suspended || pw.wdt_long) {
-        if (passes != stall.seen && stall.level) unlink(STALL_FILE), stall.level = 0;
+    int stopped = pw.ended || pw.suspended || pw.wdt_long;
+    if (passes != stall.seen || stopped) {
+        if (!stopped && stall.level) {
+            stall_save("UI resumed\n", sizeof "UI resumed\n" - 1);
+            stall.level = 0;
+        }
         stall.seen = passes, stall.at = now;
         return;
     }
@@ -353,7 +361,7 @@ void ringnav_clean_end(void) {
     wdt_set(0);
     durations_shutdown(1);
     unlink(STATE_FILE);
-    unlink(STALL_FILE); /* one the thread hadn't removed yet: S90play's next demo never would */
+    unlink(STALL_FILE); /* the next demo starts with no record of this session */
     card_theme_ran();
     coverflow_clean_end();
 }

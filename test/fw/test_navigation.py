@@ -1746,7 +1746,7 @@ def test_stall_record_at_20_and_45_s(fw, power):
     assert s.record == first
     s.wait(STALL_POLL_MS)
     both = first + s.expect(STALL_AGAIN_MS)
-    assert s.record == both and s.opens() == [0x80301, 0x80109] and s.log[-1] == ('fsync', len(both))  # appended: O_APPEND
+    assert s.record == both and s.opens() == [0x80301, 0x80009] and s.log[-1] == ('fsync', len(both))  # appended: O_APPEND
     s.wait(3 * STALL_POLL_MS)
     assert s.record == both and len(s.opens()) == 2  # two at most: the watchdog resets at 60 s
     assert STALL_AGAIN_MS + STALL_POLL_MS < O['WDT_MS']
@@ -1768,18 +1768,19 @@ def test_stall_record_counts_toasts_open(fw, st, power):
     assert depth == [1, 2] and st('toasts').value == 0 and s.record == s.expect(STALL_MS, toasts=2)
 
 
-def test_stall_record_goes_when_the_ui_passes(fw, power):
+def test_a_recovered_stall_is_marked_until_the_next_stall_or_a_clean_end(fw, power):
     s = Stall(fw, power)
     s.step()
     s.wait(STALL_MS)
     assert s.record == s.expect(STALL_MS)
     s.pass_()
     s.step()
-    assert s.record is None and s.log[-1] == ('unlink', STALL)  # a stall that recovered isn't what it's for
+    recovered = s.expect(STALL_MS) + b'UI resumed\n'
+    assert s.record == recovered and s.log[-1] == ('fsync', len(recovered))
     s.wait(STALL_MS - STALL_POLL_MS)
-    assert s.record is None
+    assert s.record == recovered
     s.wait(STALL_POLL_MS)
-    assert s.record == s.expect(STALL_MS) and s.opens() == [0x80301, 0x80301]  # the next stall's, afresh
+    assert s.record == s.expect(STALL_MS) and s.opens() == [0x80301, 0x80009, 0x80301]
     s.pass_()
     s.step()
     s.log.clear()
@@ -1787,10 +1788,12 @@ def test_stall_record_goes_when_the_ui_passes(fw, power):
         s.pass_()
         s.step()
         s.wait(STALL_POLL_MS)
-    assert s.log == []  # no record: nothing to remove
+    assert s.log == [] and s.record == recovered  # one marker, however many passes
+    fw.fn('ringnav_clean_end', None)()
+    assert s.record is None
 
 
-def test_a_clean_end_removes_a_stall_record_the_thread_hadn_t_yet(fw, power):
+def test_a_clean_end_removes_a_stall_before_the_thread_sees_the_recovery(fw, power):
     """The UI recovers and Rockbox opens before the thread's next wake: S90play's loop starts demo again with no boot
     between, so nothing else would remove it, and a later forced restart would report this stall."""
     s = Stall(fw, power)
@@ -1799,6 +1802,7 @@ def test_a_clean_end_removes_a_stall_record_the_thread_hadn_t_yet(fw, power):
     assert s.record == s.expect(STALL_MS)
     s.pass_()
     fw.fn('ringnav_clean_end', None)()
+    s.step()
     assert s.record is None and ('unlink', STALL) in s.log
 
 
