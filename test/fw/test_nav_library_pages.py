@@ -11,6 +11,7 @@ import struct
 
 import pytest
 
+import faults
 import host
 import messy_playlists
 from conftest import FNV_PRIME, O, Deques, Files, box, dir_readdir, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name, stock_stub
@@ -1761,6 +1762,22 @@ def test_an_album_s_rating_is_kept_apart_from_its_songs(fw, ui, song, st, qm):
     kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
     assert kept(1, 0xa1b0) == 5 and kept(0, 0xa1b0) == 0 and RATINGS not in files.files
     assert ALBUM_RATINGS in files.files
+
+
+class TestRatingSlots(faults.NoRoom):
+    @pytest.mark.parametrize('no_index', [False, True])
+    def test_a_hole_before_a_match_is_only_taken_for_a_missing_key(self, fw, no_index):
+        words = [0x101, 0, 0x203, 0x204] + [0] * (RATE_SLOTS - 4)
+        Files(fw, {RATINGS: struct.pack(f'<{RATE_SLOTS}I', *words)})
+        assert fw.fn('ratings__rates', C.c_void_p, C.c_int)(0)  # load the table before failing the index
+        slot = fw.fn('ratings__rate_slot', C.c_int, C.c_int, C.c_uint, C.c_int)
+        failed = faults.failed(fw)
+        if no_index:
+            faults.arm(fw, calloc_from=1)
+        assert slot(0, 0x201, 1) == 2  # first matching slot, ignoring the heart bits
+        assert slot(0, 0x300, 0) == -1
+        assert slot(0, 0x300, 1) == 1
+        assert (faults.failed(fw) > failed) == no_index
 
 
 def test_a_lookup_answers_as_the_linear_rule_over_duplicate_keys_before_and_after_a_keep(fw):

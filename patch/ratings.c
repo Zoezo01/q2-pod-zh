@@ -125,7 +125,10 @@ static int rate_slot(int k, unsigned key, int free) {
     int empty = -1;
     for (int i = 0; t && i < RATE_SLOTS; i++) {
         if (!v && t[i] && (t[i] ^ key) < 8) return i; /* no index: the scan's own match */
-        if (!t[i] && empty < 0) empty = i;
+        if (!t[i] && empty < 0) {
+            if (v) return i; /* the index already ruled out a match further on */
+            empty = i;
+        }
     }
     return free ? empty : -1;
 }
