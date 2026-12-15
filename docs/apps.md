@@ -127,7 +127,7 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/lampsonlnguyen/q2-toolbox">Toolbox</a></b></td>
-    <td>Wallpaper collections (Ambient shows them behind its music), Lock Screen pictures, fonts, the Now Playing background, default album art and the startup screen in one place, in <b>Library → Apps → Toolbox</b>. <b>Library → Apps → Apply Toolbox Changes</b> applies the picks; set it in <b>System settings → Power → Boot to</b> to keep them after a restart.</td>
+    <td>Wallpaper collections (Ambient shows them behind its music), Lock Screen pictures, fonts, the Now Playing background, default album art and the startup screen in one place, in <b>Library → Apps → Toolbox</b>. For a saved boot GIF, leave Toolbox and select the GIF in <b>System settings → Display → Appearance → Startup Screen</b>. For other picks, run <b>Library → Apps → Apply Toolbox Changes</b> and set it in <b>System settings → Power → Boot to</b> to keep them after a restart.</td>
     <td></td>
   </tr>
   <tr valign="top">
