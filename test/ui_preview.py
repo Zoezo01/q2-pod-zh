@@ -316,7 +316,7 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
         classic_light_xm=int(re.search(r'xm=(\d+)',boxes['view_right'][2]['children_layout'])[1])  # the right group's margin
     for theme in themes[:1] if classic_light else themes:
         bg=f'#{inc("BAR_COLOR"):06x}'
-        for state,level in [('normal',n) for n in (0,1,9,50,99,100)]+[('charging',50),('low',5),('codec',100)]:
+        for state,level in [('normal',n) for n in (0,1,9,50,63,99,100)]+[('charging',50),('low',5),('codec',100)]:
             columns=[]
             for mode in range(4):
                 color=f'#{inc("BATT_CHARGE_RGB") if state=="charging" else inc("BATT_LOW_RGB") if state=="low" else 0xffffff:06x}'
@@ -379,14 +379,14 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                 x=375-STATUS_MARGIN-width; y=(31-bh)//2-(inc('BATT_PCT_DY') if effective==2 else 0)
                 if effective!=1:
                     if inside:
-                        base=inc('BATT_CHARGE_RGB') if state=='charging' else 0xffffff
+                        base=inc('BATT_CHARGE_RGB') if state=='charging' else inc('BATT_INSIDE_RGB')
+                        if state=='normal': color=f'#{base:06x}'
                         empty='#'+''.join(f'{(base>>shift&255)*46//100:02x}' for shift in (16,8,0))
-                        body=f'roundrectangle {x},{y} {x+bw-2},{y+bh-1} 5,5'
-                        a+=['-fill',empty,'-draw',body]
-                        if level:
-                            fill=max(3,((bw-1)*level+50)//100)
-                            a+=['(','-size',f'{bw-1}x{bh}','xc:none','-fill',color,'-draw',f'roundrectangle 0,0 {bw-2},{bh-1} 5,5',
-                                '-crop',f'{fill}x{bh}+0+0','+repage',')','-geometry',f'+{x}+{y}','-composite']
+                        fill=max(3,((bw-1)*level+50)//100) if level else 0
+                        for start,width,ink in ((0,fill,color),(fill,bw-1-fill,empty)):
+                            if width:
+                                a+=['(','-size',f'{bw-1}x{bh}','xc:none','-fill',ink,'-draw',f'roundrectangle 0,0 {bw-2},{bh-1} 5,5',
+                                    '-crop',f'{width}x{bh}+{start}+0','+repage',')','-geometry',f'+{x+start}+{y}','-composite']
                         nub=color if level==100 else empty
                         rect(a,x+bw,y+(bh-nh)//2,1,nh,nub)
                         rect(a,x+bw+1,y+(bh-nh)//2+1,1,nh-2,nub)
@@ -397,9 +397,9 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                         if fill: rect(a,x+2,y+2,fill,bh-4,color)
                         rect(a,x+bw,y+(bh-nh)//2,inc('BATT_NUB_W'),nh,color)
                 if inside:
-                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x+1,y+inc('BATT_INSIDE_TEXT_DY'),bw-3,bh,'black')
+                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x,y,bw-1,bh,'black',asset(after,'fonts/bold.ttf'))
                     gw,gh,gx,gy=map(int,re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)',bounds).groups())
-                    assert 1+gx>=2 and 1+gx+gw<=bw-3 and gy+inc('BATT_INSIDE_TEXT_DY')>=3 and gy+inc('BATT_INSIDE_TEXT_DY')+gh<=bh-3, bounds
+                    assert gx>=2 and gx+gw<=bw-3 and gy>=3 and gy+gh<=bh-3, bounds
                 elif effective in (1,2):
                     label(str(level)+'%',inc('BATT_PCT_PX'),375-STATUS_MARGIN-inc('BATT_PCT_W'),0,inc('BATT_PCT_W'),30,color)
                 wifi=asset(after,'images/xx/bar_wifi4.png'); ww,wh=png_header(wifi.read_bytes())[:2]

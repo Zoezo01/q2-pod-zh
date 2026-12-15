@@ -771,23 +771,20 @@ def test_the_stock_icons_level_fills_its_share_and_charging_fills_it(fw, st, ui,
         assert c.texts[0][1] == (x, 0, ui.box(bar.slot)[2] - x, h)
 
 
-def test_percent_inside_is_dark_digits_over_the_charge_level(fw, st, ui):
-    theme(fw, st, BATTERY=3)
+@pytest.mark.parametrize('light, level, icon', [(0, 63, b'bar_battery'), (1, 88, b'bar_charge')])
+def test_percent_inside_centres_bold_digits_over_the_charge_level(fw, st, ui, light, level, icon):
+    theme(fw, st, light=light, BATTERY=3)
     bar = Bar(fw, ui)
-    rounded = []
-    fw.mock('canvas_fill_rounded_rect', lambda c, r, g, color, radius, *_: rounded.append(
-        (struct.unpack_from('<4i', (C.c_char * 16).from_address(r)), C.c_uint.from_address(color).value, radius)))
-    canvas = Paint(fw, ui, bar)('88%', b'bar_charge')
-    (body, empty, radius), (charged, color, _) = rounded
+    canvas = Paint(fw, ui, bar)(f'{level}%', icon)
+    (digits, body, face, ink, clip), = canvas.texts
     x, y, w, h = body
     assert (x, w, h) == (0, INSIDE_W - 1, INSIDE_H) and abs(2 * y + h - ui.box(bar.slot)[3]) <= 1  # centred on the bar
-    assert color == rgba(O['BATT_CHARGE_RGB']) and radius == 5 and body == charged and empty != color
-    (digits, rect, (_, px), ink, _), = canvas.texts
-    assert digits == '88' and x < rect[0] and rect[0] + rect[2] < x + w  # across the body, clear of its ends
-    assert rect[1] == y + O['BATT_INSIDE_TEXT_DY']  # lowered: digits have no descenders
-    assert px == O['BATT_INSIDE_PX'] and ink == rgba(0)  # dark digits, no percent sign
-    (nx, ny, nw, nh, nub_color), tip = canvas.rects
-    assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == empty
+    color, empty = [c for rx, ry, rw, rh, c in canvas.rects if rw == w]
+    assert color == rgba(O['BATT_CHARGE_RGB'] if icon == b'bar_charge' else 0xf5f5f5)
+    assert digits == str(level) and face == (b'bold', 13)
+    assert ink == rgba(0xf4f4f4 if light else 0) and clip == (0, 0, 375, 320)
+    (nx, ny, nw, nh, nub_color), tip = canvas.rects[-2:]
+    assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == empty != color
     assert nw == 1 and tip == (nx + 1, ny + 1, 1, nh - 2, empty)
 
 

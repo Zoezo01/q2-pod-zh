@@ -369,24 +369,29 @@ def battery_checks():
         assert b.get(w['view_battery']+O['W_W'])==pct and not bands
         assert [(l['text'],l['rect'],l['color']) for l in letters]==[(f'{value}%',(0,0,pct,30),color_t(rgb))]
 
-    # Percent Inside: compact rounded body and dark digits, including 100, in every state.
+    # Percent Inside: the two fills meet at the level. Bold digits centre on the whole body.
     for theme in (0,2):
         b,bar,w,paint=battery_bar(3); b.config['THEME']=str(theme)
         b.nodes[w['img_bt']]['visible']=0
-        for image,rgb in (('bar_battery',0xffffff),('bar_charge',O['BATT_CHARGE_RGB']),('bar_lowcharge',O['BATT_LOW_RGB'])):
-            for value in (0,1,9,10,99,100):
+        for image,rgb in (('bar_battery',O['BATT_INSIDE_RGB']),('bar_charge',O['BATT_CHARGE_RGB']),('bar_lowcharge',O['BATT_LOW_RGB'])):
+            for value in (0,1,9,10,63,99,100):
                 b.nodes[w['img_battery']]['image']=image
                 b.nodes[w['label_battery']]['text']=f'{value}%'
                 paint(); before=lcd(); bands,letters=slot()
                 bw,bh,nh=O['BATT_INSIDE_W'],O['BATT_INSIDE_H'],O['BATT_NUB_H']; y=(30+1-bh)//2
                 assert b.get(w['view_battery']+O['W_W'])==bw+O['BATT_NUB_W']
-                base=O['BATT_CHARGE_RGB'] if image=='bar_charge' else 0xffffff
+                base=O['BATT_CHARGE_RGB'] if image=='bar_charge' else O['BATT_INSIDE_RGB']
                 empty=sum(((base>>shift&255)*46//100)<<shift for shift in (0,8,16))
                 nub=color_t(rgb if value==100 else empty); ny=y+(bh-nh)//2
+                body=(0,y,bw-1,bh)
+                filled=max(3,round((bw-1)*value/100)) if value else 0
+                for x,width,c in ((0,filled,rgb),(filled,bw-1-filled,empty)):
+                    if width:
+                        assert bands[0][5]==(x,y,width,bh)
+                        rows,bands=round_box(bands,*body,5)
+                        assert rows==[color_t(c)]*bh
                 assert [x[:5] for x in bands]==[(bw,ny,1,nh,nub),(bw+1,ny+1,1,nh-2,nub)]
-                assert [(r['kind'],r['rect'],r['color'],r['radius']) for r in b.rounded]==[
-                    ('fill',(0,y,bw-1,bh),color_t(c),5) for c in ([empty,rgb] if value else [empty])]
-                assert [(l['text'],l['rect'],l['color'],l['font'],l['align']) for l in letters]==[(str(value),(1,y+O['BATT_INSIDE_TEXT_DY'],bw-3,bh),color_t(0),('default',O['BATT_INSIDE_PX']),(1,1))]
+                assert [(l['text'],l['rect'],l['color'],l['font'],l['align']) for l in letters]==[(str(value),body,color_t(0),('bold',O['BATT_INSIDE_PX']),(1,1))]
     # Percent Inside fits beside the widest codec and Wi-Fi.
     b,bar,w,paint=battery_bar(3); b.nodes[w['label_battery']]['text']='100%'
     b.nodes[w['img_bt']]['image']='bar_aptxhd'

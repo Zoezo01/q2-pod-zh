@@ -241,8 +241,8 @@ static inline int arc_out(int r, int y) {
 #define BATT_BODY_H 11
 #define BATT_INSIDE_W 28
 #define BATT_INSIDE_H 15
-#define BATT_INSIDE_TEXT_DY 1
 #define BATT_INSIDE_PX 13
+#define BATT_INSIDE_RGB 0xf5f5f5
 #define BATT_NUB_W 2
 #define BATT_NUB_H 5
 #define BATT_PX 16

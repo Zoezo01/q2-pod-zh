@@ -338,7 +338,9 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
     unsigned key = st.batt_key, level = key >> 3, s[4], n = put_num(s, level);
     int inside = st.batt_mode == 3;
     if (!inside) s[n++] = '%';
-    unsigned color = RGBA(key & 2 ? BATT_CHARGE_RGB : key & 1 ? BATT_LOW_RGB : 0xffffff);
+    unsigned normal = inside ? BATT_INSIDE_RGB : 0xffffff;
+    unsigned rgb = key & 2 ? BATT_CHARGE_RGB : key & 1 ? BATT_LOW_RGB : normal;
+    unsigned color = RGBA(rgb);
     if (!inside && !st.pct_digit) {
         unsigned c = '0';
         canvas_set_font(canvas, theme_face(&c, 1, 0), px); /* draw_centred's face */
@@ -374,31 +376,32 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
     }
     const int bw = inside ? BATT_INSIDE_W : BATT_BODY_W, bh = inside ? BATT_INSIDE_H : BATT_BODY_H,
               nh = BATT_NUB_H, y = batt_top(w, bh);
-    canvas_set_fill_color(canvas, color);
     if (inside) {
-        /* A rounded body with a one-pixel gap before its terminal. Clip a second pass
-         * to the actual charge, including on power. Keep even a low charge visible. */
+        /* Clip each side of the level separately so the rounded edges get inked only once. */
         rect_t body = { 0, y, bw - 1, bh };
         int filled = (body.w * (int)level + 50) / 100;
         if (level && filled < 3) filled = 3;
-        unsigned empty = RGBA(mix(0, key & 2 ? BATT_CHARGE_RGB : 0xffffff, 46, 100));
-        fill_box(canvas, &body, empty, 5);
-        int old[4], clip[4];
-        if (filled && clip_within(canvas, old, clip, I(canvas, CANVAS_X), I(canvas, CANVAS_Y) + y,
-                                  filled, bh)) {
+        unsigned empty = mix(0, key & 2 ? BATT_CHARGE_RGB : normal, 46, 100);
+        for (int part = 0; part < 2; ++part) {
+            int x = part ? filled : 0, width = part ? body.w - filled : filled;
+            int old[4], clip[4];
+            if (!clip_within(canvas, old, clip, I(canvas, CANVAS_X) + x, I(canvas, CANVAS_Y) + y,
+                             width, bh))
+                continue;
             canvas_set_clip_rect(canvas, clip);
-            fill_box(canvas, &body, color, 5);
+            round_fill(canvas, &body, flip_if(ipod_paper(), part ? empty : rgb), 5);
             canvas_set_clip_rect(canvas, old);
         }
         int ny = y + (bh - nh) / 2;
-        canvas_set_fill_color(canvas, level == 100 ? color : empty);
+        canvas_set_fill_color(canvas, level == 100 ? color : RGBA(empty));
         canvas_fill_rect(canvas, bw, ny, 1, nh);
         canvas_fill_rect(canvas, bw + 1, ny + 1, 1, nh - 2);
-        rect_t r = { 1, y + BATT_INSIDE_TEXT_DY, body.w - 2, bh };
-        draw_centred(canvas, s, n, &r, BATT_INSIDE_PX, RGBA(0));
+        s[n] = 0;
+        final_text(canvas, "bold", s, &body, BATT_INSIDE_PX, 0xff000000u | flat_page());
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
+    canvas_set_fill_color(canvas, color);
     canvas_fill_rect(canvas, 1, y, bw - 2, 1);
     canvas_fill_rect(canvas, 1, y + bh - 1, bw - 2, 1);
     canvas_fill_rect(canvas, 0, y + 1, 1, bh - 2);
