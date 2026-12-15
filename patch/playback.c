@@ -36,6 +36,10 @@ typedef struct {
     unsigned index, group, rank;
 } entry;
 typedef struct {
+    void *record;
+    unsigned ordinal;
+} queue_row;
+typedef struct {
     int active, shuffle, repeat, folder, restoring, dirty, grouping;
     unsigned n, cursor, npend, hn, stamp;
     unsigned pend[PEND_LIMIT]; /* Play Next: queue indices, the first plays first */
@@ -480,9 +484,9 @@ static void release(void) {
 static int group_cmp(void *a, void *b) { return s.folder ? folder_cmp(a, b) : album_cmp(a, b); }
 /* Total order matching group_cmp, then index. */
 static int group_before(const void *pa, const void *pb) {
-    unsigned ia = ((const entry *)pa)->index, ib = ((const entry *)pb)->index;
-    int d = group_cmp(deque_at(queue(), ia), deque_at(queue(), ib));
-    return d ? d : ia < ib ? -1 : ia != ib;
+    const queue_row *a = pa, *b = pb;
+    int d = group_cmp(a->record, b->record);
+    return d ? d : (a->ordinal > b->ordinal) - (a->ordinal < b->ordinal);
 }
 static int compare(const void *pa, const void *pb) {
     const entry *a = pa, *b = pb;
@@ -517,27 +521,18 @@ static void make_order(entry *v) {
         shuffle(v, s.n);
         return;
     }
-    /* Shuffle Albums or Folders keeps track order: the sort by shuffled group can do both. */
-    if (s.shuffle != 3) qsort(v, s.n, sizeof *v, compare);
-    if (s.shuffle == 2 || s.shuffle == 4)
-        for (unsigned i = 0, j; i < s.n; i = j) {
-            for (j = i + 1; j < s.n && v[j].group == v[i].group; ++j) {}
-            shuffle(v + i, j - i);
-        }
     if (s.shuffle == 3 || s.shuffle == 4) {
-        /* Rank groups with a shuffled permutation, so even random ties cannot split a group. */
-        for (unsigned i = 0; i < s.n; ++i) s.cycle[i].rank = i;
-        for (unsigned i = s.n; i > 1; --i) {
-            unsigned j = rand_below(i), t = s.cycle[i - 1].rank;
-            s.cycle[i - 1].rank = s.cycle[j].rank;
-            s.cycle[j].rank = t;
-        }
-        for (unsigned i = 0; i < s.n; ++i) v[i].group = s.cycle[s.groups[v[i].index]].rank;
-        /* Only Albums and Songs needs the within-group shuffle kept. Clear the other ranks
-         * after reading the whole permutation: v can be s.cycle itself. */
-        for (unsigned i = 0; i < s.n; ++i) v[i].rank = s.shuffle == 4 ? i : 0;
-        qsort(v, s.n, sizeof *v, compare);
+        /* The shuffled indices give each group a distinct rank. */
+        shuffle(v, s.n);
+        for (unsigned i = 0; i < s.n; ++i) v[i].group = v[v[i].group].index;
     }
+    if (s.shuffle == 2 || s.shuffle == 4) {
+        /* A separate draw orders the songs within each group. Unique ranks let compare
+         * skip the track lookup entirely. */
+        shuffle(v, s.n);
+        for (unsigned i = 0; i < s.n; ++i) v[i].rank = i;
+    }
+    qsort(v, s.n, sizeof *v, compare);
 }
 static void history(unsigned at) {
     /* ponytail: keep the last 4096 transitions; use an unbounded disk log if more is needed. */
@@ -548,13 +543,13 @@ static void history(unsigned at) {
     }
     s.history[s.hn++] = at;
 }
-static unsigned rec_id(unsigned i) {
-    void *r = deque_at(queue(), i);
+static unsigned rec_id(void *r) {
     return hash_bytes(fnv(FNV_SEED, P(r, REC_PATH)), (const unsigned char *)r + REC_CUE_START, 4);
 }
 /* Group repeat plays one album or folder, the only repeat that reads groups (upcoming). */
 static int category_repeat(void) { return s.repeat == 1 || s.repeat == 4; }
-static int rebuild(int keep) {
+/* Set up the queue tables before drawing the orders or restoring them from a snapshot. */
+static int group_queue(int keep) {
     s.next_valid = 0;
     unsigned n = queue() ? deque_size(queue()) : 0;
     if (n > QUEUE_LIMIT) { /* before the tables below take 36 B a song */
@@ -563,7 +558,11 @@ static int rebuild(int keep) {
     }
     unsigned *oldseen = s.seen, *oldhistory = s.history;
     unsigned oldn = s.n, oldhn = s.hn;
-    entry *order = calloc(n + 1, sizeof *order), *cycle = calloc(n + 1, sizeof *cycle);
+    /* The cycle's storage holds the grouping sort first. A queue_row fits in an entry on
+     * the Q2, but may be larger on a 64-bit host. */
+    entry *order = calloc(n + 1, sizeof *order),
+          *cycle =
+              calloc(n + 1, sizeof(queue_row) > sizeof(entry) ? sizeof(queue_row) : sizeof(entry));
     unsigned *groups = calloc(n + 1, sizeof *groups), *seen = calloc(n + 1, sizeof *seen),
              *hist = calloc(HISTORY_LIMIT, sizeof *hist), *id = calloc(n + 1, sizeof *id);
     if (!order || !cycle || !groups || !seen || !hist || !id) {
@@ -580,7 +579,6 @@ static int rebuild(int keep) {
     free(s.cycle);
     if (s.groups) free(s.groups); /* the guard keeps clang-tidy's analyzer from losing s.n */
     free(ids);
-    for (unsigned i = 0; i < n; ++i) id[i] = rec_id(i);
     ids = id;
     s.order = order;
     s.cycle = cycle;
@@ -599,19 +597,30 @@ static int rebuild(int keep) {
      * groups are read only by a group repeat (upcoming) and by Next/Previous Album
      * (playback_group_skip), which the hold menu offers only under shuffle >= 3 (queue_menu.c
      * group_first); every change of shuffle or repeat rebuilds. So outside a group repeat each
-     * entry is its own group and the sort, two deque_at a comparison, is skipped. */
-    if (s.shuffle == 1 && !category_repeat())
-        for (unsigned i = 0; i < n; ++i) groups[i] = i;
-    else {
-        for (unsigned i = 0; i < n; ++i) cycle[i].index = i; /* cycle is the sort's scratch */
-        qsort(cycle, n, sizeof *cycle, group_before);
+     * entry is its own group and the sort is skipped. */
+    queue_row *rows = s.shuffle == 1 && !category_repeat() ? 0 : (void *)cycle;
+    for (unsigned i = 0; i < n; ++i) {
+        void *r = deque_at(queue(), i);
+        id[i] = rec_id(r);
+        if (rows)
+            rows[i] = (queue_row){ r, i };
+        else
+            groups[i] = i;
+    }
+    if (rows) {
+        qsort(rows, n, sizeof *rows, group_before);
         for (unsigned i = 0, first = 0; i < n; ++i) {
-            if (!i ||
-                group_cmp(deque_at(queue(), cycle[i - 1].index), deque_at(queue(), cycle[i].index)))
-                first = cycle[i].index;
-            groups[cycle[i].index] = first;
+            if (!i || group_cmp(rows[i - 1].record, rows[i].record)) first = rows[i].ordinal;
+            groups[rows[i].ordinal] = first;
         }
     }
+    s.dirty = 1;
+    return 1;
+}
+static int rebuild(int keep) {
+    if (!group_queue(keep)) return 0;
+    entry *order = s.order, *cycle = s.cycle;
+    unsigned n = s.n, *groups = s.groups, *seen = s.seen;
     make_order(order);
     unsigned at = (unsigned)M(MCL_POS), k = 0;
     if (at < n) {
@@ -665,7 +674,6 @@ static int rebuild(int keep) {
         make_order(cycle);
     else
         memcpy(cycle, order, n * sizeof *cycle);
-    s.dirty = 1;
     return 1;
 }
 /* Stock's own queue edit (View Queue's delete) takes entries out behind advanced play, so its
@@ -681,7 +689,8 @@ static int follow_queue(void) {
     if (pthread_self() != ui_thread) return 1;
     close_preload();
     unsigned *map = ids ? calloc(s.n + 1, sizeof *map) : 0, *seen = calloc(m + 1, sizeof *seen);
-    for (unsigned i = 0; map && i < s.n; ++i) map[i] = j < m && rec_id(j) == ids[i] ? j++ : ~0u;
+    for (unsigned i = 0; map && i < s.n; ++i)
+        map[i] = j < m && rec_id(deque_at(queue(), j)) == ids[i] ? j++ : ~0u;
     if (!map || !seen || j != m) {
         free(map);
         free(seen);
@@ -748,9 +757,11 @@ int playback_groups(void *all, int folder) {
     s.folder = folder;
     s.shuffle = 3;
     s.repeat = 2;
-    s.active = rebuild(0);
+    s.active = group_queue(0);
     if (!s.active) return 0;
+    /* The draw chooses the first track. There is no playing album to move to the front. */
     make_order(s.order);
+    make_order(s.cycle);
     int at = (int)s.order[0].index;
     s.grouping = 1; /* the load play_folder starts must not end the groups it was started for */
     play_folder(all, at, 0xf001);
@@ -936,8 +947,8 @@ static int keep_drawn(void) {
     unsigned at = (unsigned)M(MCL_POS);
     if (!queue() || deque_size(queue()) != s.n || s.order[0].index != at) return 0;
     for (unsigned i = 0; i < s.n; ++i)
-        if (rec_id(i) != ids[i]) return 0;
-    memset(s.seen, 0, s.n * sizeof *s.seen); /* the first rebuild's marks were for position 0 */
+        if (rec_id(deque_at(queue(), i)) != ids[i]) return 0;
+    memset(s.seen, 0, s.n * sizeof *s.seen);
     s.seen[at] = 1;
     s.cursor = s.hn = 0;
     history(at);
@@ -1580,10 +1591,6 @@ void playback_save(void) {
         s.save_failed = !save_elapsed(pos, sec);
     }
 }
-typedef struct {
-    void *record;
-    unsigned ordinal;
-} resume_row;
 static int resume_cmp(void *r, const char *path, unsigned start, unsigned end) {
     int cmp = strcmp(P(r, REC_PATH), path);
     if (cmp) return cmp;
@@ -1591,7 +1598,7 @@ static int resume_cmp(void *r, const char *path, unsigned start, unsigned end) {
     return a != start ? (a > start ? 1 : -1) : b != end ? (b > end ? 1 : -1) : 0;
 }
 static int resume_before(const void *a, const void *b) {
-    const resume_row *x = a, *y = b;
+    const queue_row *x = a, *y = b;
     void *r = y->record;
     int cmp = resume_cmp(x->record, P(r, REC_PATH), I(r, REC_CUE_START), I(r, REC_CUE_END));
     return cmp ? cmp : (x->ordinal > y->ordinal) - (x->ordinal < y->ordinal);
@@ -1691,11 +1698,11 @@ int ringnav_memory(void *out) {
         /* the library's rows for the snapshot's paths alone */
         all = songs_by_path(paths, h.n);
         unsigned n = 0;
-        resume_row *lookup = all ? calloc(deque_size(all), sizeof *lookup) : 0;
+        queue_row *lookup = all ? calloc(deque_size(all), sizeof *lookup) : 0;
         if (!lookup && (!all || deque_size(all))) ok = 0;
         for (unsigned i = 0; ok && i < deque_size(all); ++i) {
             void *r = deque_at(all, i);
-            if (I(r, REC_TYPE) == 8 && P(r, REC_PATH)) lookup[n++] = (resume_row){ r, i };
+            if (I(r, REC_TYPE) == 8 && P(r, REC_PATH)) lookup[n++] = (queue_row){ r, i };
         }
         if (n) qsort(lookup, n, sizeof *lookup, resume_before);
         char folder[1024] = "";
@@ -1759,19 +1766,18 @@ int ringnav_memory(void *out) {
         s.shuffle = (int)h.shuffle;
         s.repeat = (int)h.repeat;
         s.folder = (int)h.folder;
-        s.active = h.version == 4 ? 0 : rebuild(0);
+        s.active = h.version == 4 ? 0 : group_queue(0);
         if (s.active) {
             unsigned k = 0;
             for (unsigned i = 0; i < h.n; ++i)
-                if (map[indices[i]] != ~0u) s.order[k++].index = map[indices[i]];
+                if (map[indices[i]] != ~0u) s.order[k++] = (entry){ .index = map[indices[i]] };
             k = 0;
             for (unsigned i = 0; i < h.n; ++i)
-                if (map[indices[h.n + i]] != ~0u) s.cycle[k++].index = map[indices[h.n + i]];
-            s.hn = 0;
+                if (map[indices[h.n + i]] != ~0u)
+                    s.cycle[k++] = (entry){ .index = map[indices[h.n + i]] };
             for (unsigned i = 0; i < h.hn; ++i)
                 if (map[indices[h.n * 3 + i]] != ~0u) history(map[indices[h.n * 3 + i]]);
             if (!s.hn || s.history[s.hn - 1] != pos) history(pos);
-            memset(s.seen, 0, s.n * 4);
             for (unsigned i = 0; i < h.n; ++i)
                 if (map[i] != ~0u) s.seen[map[i]] = indices[h.n * 2 + i];
             s.seen[pos] = 1;

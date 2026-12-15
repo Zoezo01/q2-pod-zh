@@ -437,10 +437,20 @@ def test_shuffle_off_sorts_its_order_once(fw, player):
     assert player.cycle() == player.order()
 
 
+@pytest.mark.parametrize('shuffle', [2, 4])
+def test_shuffling_songs_in_groups_reads_each_queue_row_once(fw, player, shuffle):
+    """Grouping and the queue ids share a pass. Neither draw needs the tracks' sort keys."""
+    rows = player.load(player.albums(*([10] * 100)))  # past SAVE_LIMIT so there are no snapshot reads
+    read = []
+    fw.mock('fw_deque_at', lambda q, i, *_: read.append(i) or player.deques[q][i])
+    assert player.set(0, shuffle) == 1
+    assert len(read) == len(rows)
+    check_order(player, shuffle, 0)
+
+
 @pytest.mark.parametrize('folder', [0, 1])
 def test_shuffle_groups_draws_before_sorting_the_tracks(fw, player, folder):
-    """One sort per draw. Even the first track comparison sees the completed draw. The next
-    cycle uses its own rank fields as scratch, then needs track order just as the first does."""
+    """One sort per draw. Even the first track comparison sees the completed draw."""
     plan(player, list(range(6)), groups=[0, 1, 2, 0, 1, 2], shuffle=3)
     player.s.folder = folder
     player.load([player.song(b'/m/%c/%d' % (a, i), bytes([a]), track=6-i) for i, a in enumerate(b'ABCABC')])
@@ -1234,17 +1244,21 @@ def test_an_edit_after_a_queue_jump_leaves_the_songs_it_jumped_over_skipped(fw, 
     assert not {1, 2, 3} & set(player.up_next())
 
 
+@pytest.mark.parametrize('next_', [0, 1])
 @pytest.mark.parametrize('shuffle', [0, 2])  # Off, Songs in Album
-def test_an_edit_after_a_queue_jump_back_does_not_replay_the_songs_before_the_target(fw, player, shuffle):
+def test_an_edit_after_a_queue_jump_back_does_not_replay_the_songs_before_the_target(fw, player, shuffle, next_):
     """A jump back to an earlier row starts a new round; what the new order draws ahead of the pick stays skipped."""
     fw.mock('stock_start_queue_trampoline', lambda at, *_: 20 + at)
     player.load(album_songs(player, b'A', (1, 2)) + album_songs(player, b'B', (1, 2)) + album_songs(player, b'C', (1, 2)), 4)
     assert player.set(0, shuffle) == 1
-    player.start_queue(1)
-    player.mcl.pos = 1
-    queue_insert(fw, player, album_songs(player, b'Z', (1,)), 6)
+    skipped, target = player.cycle()[:2]  # either song can lead album A in the new round
+    assert {skipped, target} == {0, 1}
+    player.start_queue(target)
+    player.mcl.pos = target
+    _, at = queue_insert(fw, player, album_songs(player, b'Z', (1,)), next_)
+    skipped += skipped >= at
     up = player.up_next()
-    assert 0 not in up and {2, 3, 4, 5, 6} <= set(up)
+    assert sorted(up) == sorted(set(range(7)) - {target, skipped})
 
 
 def test_an_edit_in_shuffle_off_leaves_the_next_pass_sorted(fw, player):
@@ -2636,7 +2650,9 @@ def test_a_snapshot_restores_what_it_saved(saved):
     saved.checkpoint(33)
     before = (saved.order(), saved.cycle(), saved.seen(), saved.history(), saved.pending(), saved.s.cursor)
     pos, shuffle, repeat = saved.mcl.pos, saved.s.shuffle, saved.s.repeat
+    saved.rng(7)
     assert restore(saved) == pos
+    assert saved.fw.var('playback__rng', C.c_uint).value == 7  # both orders were in the snapshot
     assert saved.deques[saved.handle] == rows and saved.deques[saved.out] == rows
     assert (saved.s.active, saved.s.shuffle, saved.s.repeat) == (1, shuffle, repeat)
     assert (saved.order(), saved.cycle(), saved.seen(), saved.history(), saved.pending(), saved.s.cursor) == before
@@ -3555,7 +3571,12 @@ def test_now_playing_s_load_keeps_the_pick_s_tables(saved, folder):
     pick has just drawn, started there as rebuild(0) would start them: the library is not grouped a second time.
     Folders are tested over rows whose album tags cross them, so grouping by album would show."""
     rows = folders(saved, 3, 1, 4, 2) if folder else saved.albums(3, 1, 4, 2)
+    saved.rng(7)
     found, at = shuffle_pick(saved, rows, folder), saved.mcl.pos
+    rng = 7
+    for _ in range(2 * (len(rows) - 1)):  # one draw for this pass and one for the next
+        rng = xorshift32(rng)
+    assert saved.fw.var('playback__rng', C.c_uint).value == rng
     assert found == [tables(saved)] and saved.s.active == 1 and saved.s.shuffle == 3 and saved.s.grouping == 0
     assert saved.order()[0] == at and saved.s.cursor == 0 and saved.seen() == {at} and saved.history() == [at]
     check_order(saved, 3, at)
