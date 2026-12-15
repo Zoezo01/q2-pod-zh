@@ -1831,11 +1831,32 @@ TIMEZONES = (
     ('GMT+12 Auckland', 'Pacific/Auckland'),
 )
 # LIGHT=2 goes by the wall clock, as demo's Auto: the boot shell has no TZ, so the saved index picks it.
-# One missing or out of range is config_init's: index 22.
+# One missing or out of range is config_init's: index 22. Compare HHMM as decimal numbers, with
+# the same defaults, invalid times and midnight crossing as nightshift.c's time_key and auto_within.
 LOGO_ZONES = ' '.join(f"{i}) z='{zone}';;" for i, (_, zone) in enumerate(TIMEZONES)) + f" *) z='{TIMEZONES[22][1]}';;"
 LOGO_HOOK = (b'   \tdisplay_logo /release/assets/default/raw/images/xx/logo.jpg\n',
-             b'   \tl=/mnt/data/boot-logo.jpg; [ -f $l ] || { l=/%s; light=0; grep -qx LIGHT=1 /mnt/data/config.ini 2>/dev/null && light=1; grep -qx LIGHT=2 /mnt/data/config.ini 2>/dev/null && { case $(sed -n s/^TIMEZONE=//p /mnt/data/config.ini) in %s esac; case $(TZ=$z date +%%H) in 0[7-9]|1[0-8]) light=1;; esac; }; [ $light = 1 ] && [ -f /%s ] && l=/%s; }; display_logo $l\n'
-             % (LOGO.encode(), LOGO_ZONES.encode(), LOGO_LIGHT.encode(), LOGO_LIGHT.encode()))
+             rf'''    l=/mnt/data/boot-logo.jpg
+    if [ ! -f $l ]; then
+        l=/{LOGO}
+        cfg=/mnt/data/config.ini
+        light=0
+        if grep -qx LIGHT=1 "$cfg" 2>/dev/null; then
+            light=1
+        elif grep -qx LIGHT=2 "$cfg" 2>/dev/null; then
+            case $(sed -n s/^TIMEZONE=//p "$cfg") in {LOGO_ZONES} esac
+            awk -v now="$(TZ=$z date +%H%M)" '
+                function valid(t) {{ return t ~ /^[0-9]+$/ && length(t) <= 4 && t+0 < 2400 && t%100 < 60 }}
+                BEGIN {{ a=700; b=1900 }}
+                /^LIGHTFROM=/  {{ sub(/^LIGHTFROM=/, ""); if (valid($0)) a=$0+0 }}
+                /^LIGHTUNTIL=/ {{ sub(/^LIGHTUNTIL=/, ""); if (valid($0)) b=$0+0 }}
+                END {{ if (!valid(now)) exit 1
+                      exit !(a < b ? now >= a && now < b : a > b && (now >= a || now < b)) }}
+            ' "$cfg" && light=1
+        fi
+        [ $light = 1 ] && [ -f /{LOGO_LIGHT} ] && l=/{LOGO_LIGHT}
+    fi
+    display_logo $l
+'''.encode())
 def timezone_offset(label):
     sign, h, m = need(re.match(r'GMT([+-])(\d+)(?::(\d+))?', label), f'Unexpected time zone {label}').groups()
     return (1 if sign == '+' else -1) * (int(h) * 60 + int(m or 0))

@@ -384,17 +384,25 @@ def logo_check():
         assert shown() == str(user)  # the card's logo wins in either mode
         user.unlink()
         config.write_text('[IPOD]\nLIGHT=2\n')  # Auto: light from 07:00 to 18:59 by the clock
-        def at(hour): return subprocess.run(['sh', '-c', script.replace('$(TZ=$z date +%H)', hour)], check=True, capture_output=True, text=True).stdout.strip()
-        assert at('06') == str(dark) and at('07') == str(light) and at('18') == str(light) and at('19') == str(dark)
-        # Auto reads the hour in the saved zone: only the zone's own TZ gets a light hour
+        def at(hhmm): return subprocess.run(['sh', '-c', script.replace('$(TZ=$z date +%H%M)', hhmm)], check=True, capture_output=True, text=True).stdout.strip()
+        assert at('0659') == str(dark) and at('0700') == str(light) and at('1859') == str(light) and at('1900') == str(dark)
+        config.write_text('[IPOD]\nLIGHT=2\nLIGHTFROM=805\nLIGHTUNTIL=1630\n')
+        assert at('0804') == str(dark) and at('0805') == str(light) and at('1629') == str(light) and at('1630') == str(dark)
+        config.write_text('[IPOD]\nLIGHT=2\nLIGHTFROM=2215\nLIGHTUNTIL=545\n')
+        assert at('2215') == str(light) and at('0000') == str(light) and at('0545') == str(dark)
+        config.write_text('[IPOD]\nLIGHT=2\nLIGHTFROM=0\nLIGHTUNTIL=0\n')
+        assert at('0000') == str(dark) and at('1200') == str(dark)
+        config.write_text('[IPOD]\nLIGHT=2\nLIGHTFROM=7:30\nLIGHTUNTIL=2360\n')
+        assert at('0659') == str(dark) and at('0700') == str(light) and at('1900') == str(dark)
+        # Only the saved zone's TZ gets a light hour
         for i, (_, zone) in enumerate(TIMEZONES):
             config.write_text(f'[SYSSET]\nTIMEZONE={i}\n[IPOD]\nLIGHT=2\n')
-            fake = f'''date() {{ [ "$TZ" = '{zone}' ] && echo 12 || echo 22; }}; '''
+            fake = f'''date() {{ [ "$TZ" = '{zone}' ] && echo 1200 || echo 2200; }}; '''
             assert subprocess.run(['sh', '-c', fake + script], check=True, capture_output=True, text=True).stdout.strip() == str(light), zone
         # No saved zone, or one past the list: stock's default, as the player reads it (config_init)
         for text in ('[IPOD]\nLIGHT=2\n', f'[SYSSET]\nTIMEZONE={len(TIMEZONES)}\n[IPOD]\nLIGHT=2\n'):
             config.write_text(text)
-            fake = f'''date() {{ [ "$TZ" = '{TIMEZONES[22][1]}' ] && echo 12 || echo 22; }}; '''
+            fake = f'''date() {{ [ "$TZ" = '{TIMEZONES[22][1]}' ] && echo 1200 || echo 2200; }}; '''
             assert subprocess.run(['sh', '-c', fake + script], check=True, capture_output=True, text=True).stdout.strip() == str(light)
     print('Boot logo: the saved card logo, else the light splash under Light Mode, else the built-in one, passed.')
 logo_check()
