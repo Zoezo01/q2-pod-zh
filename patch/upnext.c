@@ -10,7 +10,8 @@ static struct {
     widget_t *page;             /* Up Next's page, one at a time */
     unsigned idx[UP_NEXT_ROWS]; /* its rows' queue indices */
     widget_t *view;             /* its list */
-    unsigned n, hash, row;      /* its rows, the queue_hash they were taken from, a hold's + 1 */
+    unsigned n, hash;           /* its rows and the queue_hash they were taken from */
+    unsigned row, timer;        /* a hold's row while its move is pending */
     unsigned now, pos;          /* the playing row, the MCL_POS the rows were taken at */
     int held, kind;             /* the Shuffle button's next, and playback_option(0), they show */
 } un __attribute__((section(".scratch")));
@@ -81,7 +82,7 @@ static void un_select(unsigned row) {
  * next or the shuffle (a card app's Play Next can switch it) changed under the page, the rows are
  * taken again, the selection staying on the playing row if it was there, else on its row. */
 void up_next_poll(void) {
-    if (!un.page || un.row || /* a hold's move first, on the rows it was held on */
+    if (!un.page || un.timer || /* a hold's move first, on the rows it was held on */
         ((unsigned)MCL(MCL_POS) == un.pos && playback_held() == un.held &&
          playback_option(0) == un.kind))
         return;
@@ -90,8 +91,9 @@ void up_next_poll(void) {
     un_fill();
     un_select(now ? un.now : (unsigned)sel);
 }
-/* The page gone: the next View Queue opens a new one. */
+/* A deferred hold belongs to this page, even if View Queue opens again before the next pass. */
 static int un_closed(void *ctx, event_t *event) {
+    stop_timer(&un.timer);
     un.page = 0;
     return 0;
 }
@@ -107,9 +109,10 @@ void up_next(void) {
  * no longer listed, takes the rows again and says "Queue changed"; a page gone or a row out of
  * range does nothing. */
 static int un_move(const void *unused) {
-    unsigned row = un.row - 1, rows[UP_NEXT_ROWS], now, n = un_rows(rows, &now), i = 0;
+    if (!un.timer) return 0;
+    un.timer = 0;
+    unsigned row = un.row, rows[UP_NEXT_ROWS], now, n = un_rows(rows, &now), i = 0;
     void *q = P(mcl_pdeqplaylist, 0);
-    un.row = 0;
     if (!un.page || row >= un.n || !q) return 0;
     unsigned at = un.idx[row];
     while (i < n && rows[i] != at) ++i;
@@ -125,8 +128,9 @@ int un_hold(widget_t *top) {
     if (row < 0) return 0;
     /* the Shuffle button's list (no advanced shuffle): taken, so its release neither plays nor
      * pauses, and nothing moves */
-    if (!playback_option(0)) return 1;
-    if (!timer_add(un_move, (void *)0, 0)) return 0;
-    un.row = (unsigned)row + 1;
+    if (!playback_option(0) || un.timer) return 1;
+    un.timer = timer_add(un_move, (void *)0, 0);
+    if (!un.timer) return 0;
+    un.row = (unsigned)row;
     return 1;
 }

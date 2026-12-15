@@ -401,15 +401,20 @@ def test_a_hold_moves_its_own_track_though_the_song_changes_before_the_move(fw, 
     low.close()
 
 
-def test_a_hold_whose_page_closed_before_the_next_pass_moves_nothing(fw, up):
+@pytest.mark.parametrize('reopen', [False, True])
+def test_a_hold_whose_page_closed_before_the_next_pass_moves_nothing(fw, up, reopen):
     queue, page = up
     page.open()
     before = page.names
     page.props[C.addressof(page.view), SEL] = 4
     assert page.un_hold() == 1
+    timer = len(page.timers)
     page.close()
+    if reopen:
+        page.open()
     page.run()
     assert page.toasts == [] and queue.played(len(before) - 1) == before[1:]
+    assert any(a[0] == timer for _, a in fw.calls('timer_remove'))
 
 
 def test_a_song_alone_lists_itself_and_no_song_says_nothing_to_play_next(fw, mcl, low):

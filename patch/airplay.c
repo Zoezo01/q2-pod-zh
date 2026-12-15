@@ -59,7 +59,7 @@ static int air_speaker(cast_tap *t) {
     volume_save_flush(); /* the wheel's last level may still be held: read it, not the one before */
     return t && t->spk_seq && t->spk >= 0 && t->spk <= 100
                ? t->spk
-               : config_value("Q2POD", "AIRVOL", 101, AIR_VOLUME);
+               : volume_value("Q2POD", "AIRVOL", AIR_VOLUME);
 }
 
 /* A speaker starting: the earphones' volume, Volume Limit and output kept in RAM (the volume saved

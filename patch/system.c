@@ -511,9 +511,11 @@ int ringnav_config_write(const char *path, const char *section, const char *key,
     if (*value) toolsReadConfig(path, section, key, held, "");
     if (*value && !strcmp(held, value))
         result = 0; /* what toolsReadConfig's callers read already */
-    else if (access(path, 0) || snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
-        result = stock_config_write_trampoline(path, section, key, value);
-    else {
+    else if (access(path, 0)) {
+        /* Only a missing file is safe for stock to open with "w". */
+        if (*__errno_location() == 2 /* ENOENT */)
+            result = stock_config_write_trampoline(path, section, key, value);
+    } else if ((unsigned)snprintf(fresh, sizeof fresh, "%s.new", path) < sizeof fresh) {
         if (toolsCopyFile(path, fresh) >= 0 &&
             !stock_config_write_trampoline(fresh, section, key, value) &&
             config_whole(path, fresh, section, key, value) && !rename(fresh, path)) {

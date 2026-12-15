@@ -26,15 +26,29 @@ typedef struct {
 } volume_save_t;
 static volume_save_t vsave[VOLUME_SLOTS] __attribute__((section(".scratch")));
 
+static const char *volume_name(const volume_save_t *v) {
+    if (v->key == 1) return "VOLUME";
+    if (v->key == 3) return "AIRVOL";
+    return v->bt[0] ? v->bt : "BT_VOLUME";
+}
+static const char *volume_section(const volume_save_t *v) {
+    return v->key == 1 || (v->key == 2 && !v->bt[0]) ? "PLAYSET" : "Q2POD";
+}
+
+/* A flush can fail. A switch back to that output must still use its last level. */
+int volume_value(const char *section, const char *key, int def) {
+    for (int i = 0; i < VOLUME_SLOTS; i++) {
+        const volume_save_t *v = &vsave[i];
+        if (v->key && !tk_strcmp(volume_name(v), key) && !tk_strcmp(volume_section(v), section))
+            return (unsigned)v->value <= 100 ? v->value : def;
+    }
+    return config_value(section, key, 101, def);
+}
+
 static void volume_write(volume_save_t *v) {
-    int shared = v->key == 1 || (v->key == 2 && !v->bt[0]);
-    const char *name = v->key == 1   ? "VOLUME"
-                       : v->key == 3 ? "AIRVOL"
-                       : shared      ? "BT_VOLUME"
-                                     : v->bt;
     if (access("/mnt/data/config.ini", 0)
             ? *__errno_location() == 2 /* reset: ENOENT */
-            : !stock_write_config_trampoline(v->value, shared ? "PLAYSET" : "Q2POD", name))
+            : !stock_write_config_trampoline(v->value, volume_section(v), volume_name(v)))
         v->key = 0;
     else
         v->at = (unsigned)time_now_ms();

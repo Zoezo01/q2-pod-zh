@@ -819,6 +819,7 @@ void stream_field(widget_t *w, const char *s, int title);
 void station_stop(void);
 void headset_volume_reset(void);
 void volume_save_flush(void); /* output_volume.c: a held volume save, written now */
+int volume_value(const char *section, const char *key, int def); /* pending level or config.ini */
 /* bt_volume.c: output way's saved level, in Max Volume; headset.c: the connected Bluetooth
  * device's volume key, 16 bytes */
 int output_volume(int way, int def);

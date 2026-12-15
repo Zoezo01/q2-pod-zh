@@ -305,9 +305,11 @@ def test_a_speaker_s_volume_still_to_save_as_it_stops_lands_under_its_own_key(fw
     assert tap.saved() == [(60, b'PLAYSET', key), (23, b'Q2POD', b'AIRVOL'), (60, b'PLAYSET', key)]
 
 
-def test_an_app_back_with_no_volume_of_its_own_finds_the_wheel_s_last_level_not_the_one_before(fw):
+@pytest.mark.parametrize('fails', [False, True])
+def test_an_app_back_with_no_volume_of_its_own_finds_the_wheel_s_last_level_not_the_one_before(fw, fails):
     tap, config = Tap(fw), Config(fw, AIRVOL=b'40')
-    fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: config.values.__setitem__(C.string_at(k), b'%d' % v))
+    fw.mock('stock_write_config_trampoline',
+            lambda v, s, k, *_: -1 if fails else config.values.__setitem__(C.string_at(k), b'%d' % v))
     tap.shown(state=CAST_ON, spk=20)
     tap.volume.value = 25  # the wheel, its save still held
     tap.save(25, b'PLAYSET', b'VOLUME')

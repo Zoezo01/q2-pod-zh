@@ -24,10 +24,10 @@ void bt_volume_device(void) { headset_volume_key(btv.key); }
 
 /* The saved level of output way (1: Bluetooth, btv.key's device), def if none, in Max Volume. */
 int output_volume(int way, int def) {
-    int wired = config_value("PLAYSET", "VOLUME", 101, def), v = wired;
+    int wired = volume_value("PLAYSET", "VOLUME", def), v = wired;
     if (way == 1) {
-        int shared = config_value("PLAYSET", "BT_VOLUME", 101, wired);
-        v = btv.key[0] ? config_value("Q2POD", btv.key, 101, -1) : -1;
+        int shared = volume_value("PLAYSET", "BT_VOLUME", wired);
+        v = btv.key[0] ? volume_value("Q2POD", btv.key, -1) : -1;
         if (v < 0) v = shared < wired ? shared : wired;
     }
     return v > g_maxvolume ? g_maxvolume : v;

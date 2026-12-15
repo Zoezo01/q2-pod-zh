@@ -23,7 +23,8 @@ class Flash:
         self.save = fw.fn('ringnav_config_write', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_char_p)
         fw.mock('fw_pthread_mutex_lock', lambda *_: self.lock(0))
         fw.mock('fw_pthread_mutex_unlock', lambda *_: self.lock(1))
-        fw.mock('fw_access', lambda path, *_: 0 if name(path) in self.files else -1)
+        self.errno = fw.fn('fw___errno_location', C.POINTER(C.c_int))
+        fw.mock('fw_access', self.access)
         fw.mock('toolsCopyFile', self.copy)
         fw.mock('stock_config_write_trampoline', self.stock)
         fw.mock('fw_fopen', self.open)
@@ -39,6 +40,12 @@ class Flash:
         assert self.depth == held
         self.depth = 1 - held
         return 0
+
+    def access(self, path, *_):
+        if name(path) in self.files:
+            return 0
+        self.errno()[0] = 2  # ENOENT
+        return -1
 
     def copy(self, src, dst, *_):
         src, dst = name(src), name(dst)
@@ -196,13 +203,24 @@ def test_a_file_not_there_yet_is_stocks_to_create(fw, result):
     assert flash.files == ({} if result else {INI: b'[SYSSET]\nBLUETOOTH=1\n'})
 
 
-@pytest.mark.parametrize('length, direct', [(295, False), (296, True)])
-def test_a_name_too_long_for_the_copys_is_stocks_too(fw, length, direct):
+@pytest.mark.parametrize('error', [5, 13])  # EIO, EACCES
+def test_an_access_error_never_hands_the_original_to_the_writer(fw, error):
+    flash = Flash(fw, {INI: WHOLE}, ('keep', 20))
+    flash.errno()[0] = error
+    fw.mock('fw_access', lambda *_: -1)
+    assert saved(flash) == -1
+    assert flash.files == {INI: WHOLE} and not flash.events and flash.depth == 0
+
+
+@pytest.mark.parametrize('length', [295, 296])
+def test_an_existing_file_needs_room_for_the_copys_name(fw, length):
     """The copy's name is the file's and ".new" in 300 bytes: a 296-character path leaves no room for its NUL."""
     path = '/mnt/data/' + 'x' * (length - len('/mnt/data/'))
     flash = Flash(fw, {path: WHOLE})
-    assert saved(flash, path) == 0
-    assert (flash.events == [('stock', path)]) == direct and len(flash.files) == 1
+    if length == 295:
+        assert saved(flash, path) == 0 and ('rename', path + '.new', path) in flash.events
+    else:
+        assert saved(flash, path) == -1 and not flash.events and flash.files == {path: WHOLE}
 
 
 def read_as_stock(fw, flash):

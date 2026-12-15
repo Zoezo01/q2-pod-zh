@@ -1305,6 +1305,29 @@ def test_a_failed_volume_save_retries_after_settling_or_at_a_clean_end(q2, flush
     assert saves(q2) == [(15, b'VOLUME')] * 2
 
 
+def test_switching_outputs_uses_the_pending_levels_while_saves_fail(q2):
+    q2.var('g_maxvolume').value = 100
+    set_volume(q2, 70)
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '70'
+    q2.fw.mock('stock_write_config_trampoline', lambda *_: -1)
+    set_volume(q2, 15)
+    bt_device(q2.fw, '00:11:22:33:44:55')
+    output(q2, 1)
+    assert q2.var('g_volume').value == 15  # a new headset takes the quieter wired level
+    set_volume(q2, 9)
+    output(q2, 0)
+    assert q2.var('g_volume').value == 15 and q2.fw.calls('device_set_volume')[-1][1][0] == 15
+    output(q2, 1)
+    assert q2.var('g_volume').value == 9
+    q2.var('g_maxvolume').value = 12
+    output(q2, 0)
+    assert q2.var('g_volume').value == 12
+    q2.fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: q2.put(s, k, b'%d' % v))
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '15' and q2.flash.get('Q2POD', 'BTV001122334455') == '9'
+
+
 def test_failed_volume_saves_follow_their_devices_and_keep_only_the_latest_level(q2):
     q2.fw.mock('stock_write_config_trampoline', lambda *_: -1)
     set_volume(q2, 15)
