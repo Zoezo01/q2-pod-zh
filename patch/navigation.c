@@ -3708,19 +3708,8 @@ static int editor_key(widget_t *top, unsigned key) {
     return 0;
 }
 
-int ringnav(void *ctx, event_t *event) {
-    pull_cancel();
-    /* The stock filter dereferences the event before returning. */
-    if (!event) {
-        drop_input();
-        return 0;
-    }
-    unsigned key = (unsigned)I(event, EVENT_KEY);
-    int owned;
-    int result = filter_release(ctx, event, key, &owned);
-    if (result) return result;
-    if (page_release(key)) return STOP;
-    if (key != KEY_CENTER && key != KEY_PREV && key != KEY_NEXT) return result;
+/* Settle an earlier press before dispatching Centre or a wheel tick to the current page. */
+static int center_ready(unsigned key) {
     if (key == KEY_CENTER) {
         drop_spin();
         fx_cancel();
@@ -3734,7 +3723,7 @@ int ringnav(void *ctx, event_t *event) {
     /* An overdue click may change power/lock state; inspect it after its callback. */
     if (!usable()) {
         drop_input();
-        return result;
+        return 0;
     }
     /* Match the stock power-key release exclusions, including release after long press. */
     if (key == KEY_CENTER &&
@@ -3748,8 +3737,75 @@ int ringnav(void *ctx, event_t *event) {
             *(volatile unsigned char *)BOOT_KEY_GUARD = 0;
         }
         cancel_center();
-        return result;
+        return 0;
     }
+    return 1;
+}
+
+/* A double Centre turns the screen off on every listed page, also where the page takes Centre
+ * itself, has no row selected or is still sliding in. A list's selected row times its own
+ * double press (center_timer). */
+static int center_screen(widget_t *top) {
+    if (st.center_timer) return 0;
+    unsigned now = (unsigned)time_now_ms();
+    if (top == st.dc_top && now - st.dc_at < DOUBLE_CLICK_MS) {
+        st.dc_top = (void *)0;
+        drop_input();
+        screen_off();
+        return STOP;
+    }
+    st.dc_top = top;
+    st.dc_at = now;
+    return 0;
+}
+
+/* A single Centre clicks the selected row after the double-press interval. */
+static int center_row(widget_t *top, widget_t *w, int cur, unsigned now) {
+    if (st.center_timer && now - st.last_center < DOUBLE_CLICK_MS) {
+        cancel_center();
+        return 0; /* Let the stock downstream short-press handler turn the screen off. */
+    }
+    cancel_center();
+    if (cur < 0) return STOP;
+    st.touch_mode = 0;
+    select(&g_menu, g_menu.id[cur]);
+    whole_row(&g_menu, cur);
+    widget_invalidate_force(w, (void *)0);
+    st.last_center = now;
+    st.center_top = top;
+    st.center_surface = w;
+    st.center_scope = g_menu.scope;
+    st.center_ctx = g_menu.ctx;
+    st.center_rows = g_menu.rows;
+    st.center_id = g_menu.id[cur];
+    row_id_t r = row_id(g_menu.at[cur]);
+    st.center_hash = r.one;
+    st.center_hash2 = r.two;
+    st.center_timer = timer_add(confirm_center, (void *)0, DOUBLE_CLICK_MS);
+    st.center_token = st.center_timer;
+    if (st.center_timer) {
+        prop(top, CONFIRM, (int)st.center_token);
+        prop(w, CONFIRM, (int)st.center_token);
+        if (g_menu.kind != 2) prop(g_menu.at[cur], CONFIRM, (int)st.center_token);
+    } else
+        cancel_center(); /* Allocation failure consumes the press without a click. */
+    return STOP;
+}
+
+int ringnav(void *ctx, event_t *event) {
+    pull_cancel();
+    /* The stock filter dereferences the event before returning. */
+    if (!event) {
+        drop_input();
+        return 0;
+    }
+    unsigned key = (unsigned)I(event, EVENT_KEY);
+    int owned;
+    int result = filter_release(ctx, event, key, &owned);
+    if (result) return result;
+    if (page_release(key)) return STOP;
+    if (key != KEY_CENTER && key != KEY_PREV && key != KEY_NEXT) return result;
+    if (!center_ready(key)) return 0;
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     if (editor_key(top, key)) return STOP;
 
@@ -3770,20 +3826,7 @@ int ringnav(void *ctx, event_t *event) {
         drop_input();
         if (!kb) return result;
     }
-    /* A double Centre turns the screen off on every listed page, also where the page takes Centre
-     * itself, has no row selected or is still sliding in. A list's selected row times its own
-     * double press (center_timer). */
-    if (key == KEY_CENTER && !st.center_timer) {
-        unsigned now = (unsigned)time_now_ms();
-        if (top == st.dc_top && now - st.dc_at < DOUBLE_CLICK_MS) {
-            st.dc_top = (void *)0;
-            drop_input();
-            screen_off();
-            return STOP;
-        }
-        st.dc_top = top;
-        st.dc_at = now;
-    }
+    if (key == KEY_CENTER && center_screen(top)) return STOP;
     if (kb) return STOP;
     int dir = key == KEY_NEXT ? 1 : key == KEY_PREV ? -1 : 0;
     if (window_manager_is_animating(wm) || pointer_down()) {
@@ -3806,37 +3849,7 @@ int ringnav(void *ctx, event_t *event) {
     }
     int cur = reconcile(&g_menu, touch || !moving(&g_menu));
     unsigned now = (unsigned)time_now_ms();
-    if (!dir) {
-        if (st.center_timer && now - st.last_center < DOUBLE_CLICK_MS) {
-            cancel_center();
-            return result; /* Let the stock downstream short-press handler turn the screen off. */
-        }
-        cancel_center();
-        if (cur < 0) return STOP;
-        st.touch_mode = 0;
-        select(&g_menu, g_menu.id[cur]);
-        whole_row(&g_menu, cur);
-        widget_invalidate_force(w, (void *)0);
-        st.last_center = now;
-        st.center_top = top;
-        st.center_surface = w;
-        st.center_scope = g_menu.scope;
-        st.center_ctx = g_menu.ctx;
-        st.center_rows = g_menu.rows;
-        st.center_id = g_menu.id[cur];
-        row_id_t r = row_id(g_menu.at[cur]);
-        st.center_hash = r.one;
-        st.center_hash2 = r.two;
-        st.center_timer = timer_add(confirm_center, (void *)0, DOUBLE_CLICK_MS);
-        st.center_token = st.center_timer;
-        if (st.center_timer) {
-            prop(top, CONFIRM, (int)st.center_token);
-            prop(w, CONFIRM, (int)st.center_token);
-            if (g_menu.kind != 2) prop(g_menu.at[cur], CONFIRM, (int)st.center_token);
-        } else
-            cancel_center(); /* Allocation failure consumes the press without a click. */
-        return STOP;
-    }
+    if (!dir) return center_row(top, w, cur, now);
     st.touch_mode = 0;
     if (is_home(top, w)) {
         if (coverflow_wheel_on(w)) return STOP; /* a tick queued as the wheel went raw */
