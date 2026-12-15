@@ -2076,14 +2076,18 @@ static unsigned uri_hash(int i) {
 
 static int is_tall(int i) { return i < ADDON_PAGES * ADDON_ROWS && pg.tall[i / 32] >> i % 32 & 1; }
 
-/* How many of the first count rows have covers, so the list is drawn with them; 0 too with a
- * progress row among them, whose bar is page_row_detail's. */
-static int art_rows(int count) {
+/* One bit per row for this build only: layout and drawing use the same header read. A live
+ * refresh counts afresh. A progress row forces a plain list unless already appending to one
+ * drawn with covers. */
+typedef unsigned covers_t[(ADDON_PAGES * ADDON_ROWS + 31) / 32];
+static int art_rows(int from, int count, unsigned *covers) {
     char url[ART_URL];
     int art = 0;
-    for (int i = 0; i < count; ++i) {
-        if (!strcmp(cell(i, 0), "progress")) return 0;
-        art += art_file(i, url);
+    for (int i = from; i < count; ++i) {
+        if (!from && !strcmp(cell(i, 0), "progress")) return 0;
+        if (!art_file(i, url)) continue;
+        if (covers) covers[i / 32] |= 1u << i % 32;
+        ++art;
     }
     return art;
 }
@@ -2092,12 +2096,11 @@ static int art_rows(int count) {
  * and one without whose uri a row with a cover has, so a song whose cover is missing lines up with
  * the rest; from 0 starts the list again, a later page (append) adds its rows. Past ART_URIS such
  * uris, every row from there. */
-static void art_tall(int from, int count) {
-    char url[ART_URL];
+static void art_tall(int from, int count, const unsigned *covers) {
     if (count > ADDON_PAGES * ADDON_ROWS) count = ADDON_PAGES * ADDON_ROWS;
     if (!from) memset(pg.tall, 0, sizeof pg.tall), pg.art_uris = 0;
     for (int i = from; i < count && pg.art_uris >= 0; ++i) {
-        if (!art_file(i, url)) continue;
+        if (!(covers[i / 32] >> i % 32 & 1)) continue;
         unsigned h = uri_hash(i);
         int k = 0;
         while (k < pg.art_uris && pg.art_uri[k] != h) ++k;
@@ -2170,7 +2173,7 @@ static widget_t *art_row(int index, const char *caption, const char *detail, con
 
 /* Row i of the level's list; i == l->n: the trailing row, Loading… while a page is on its way (a
  * press does nothing), else More…. */
-static void row(lv_t *l, int i) {
+static void row(lv_t *l, int i, const unsigned *covers) {
     if (i == l->n) {
         if (l->art)
             art_row(i, pg.paging ? tr("Loading…") : tr("More…"), "", 0, 0);
@@ -2181,7 +2184,9 @@ static void row(lv_t *l, int i) {
     widget_t *item;
     if (l->art) {
         char url[ART_URL];
-        item = art_row(i, cell(i, 2), cell(i, 3), art_file(i, url) ? url : 0, opens(i));
+        int has = covers[i / 32] >> i % 32 & 1;
+        if (has) art_url(i, url);
+        item = art_row(i, cell(i, 2), cell(i, 3), has ? url : 0, opens(i));
     } else if (!strcmp(cell(i, 0), "switch")) { /* its title and the settings rows' switch */
         item = page_row_detail(pg.view, i, cell(i, 2), "", clicked);
         list_toggle(widget_get_child(item, 0), cell(i, 2), !strcmp(cell(i, 3), "on"));
@@ -2306,8 +2311,12 @@ static void append(lv_t *l, int from) {
         return;
     }
     widget_destroy(widget_get_child(pg.view, (unsigned)from));
-    if (l->art) art_tall(from, l->n);
-    for (int i = from; i < n; ++i) row(l, i);
+    covers_t covers = { 0 };
+    if (l->art) {
+        art_rows(from, l->n, covers);
+        art_tall(from, l->n, covers);
+    }
+    for (int i = from; i < n; ++i) row(l, i, covers);
     widget_set_prop_int(pg.view, "virtual_h", row_top(n));
     ringnav_select(pg.view, cur, n);
 }
@@ -2326,7 +2335,7 @@ static int same_rows(const lv_t *l, char **g, int n) {
             !r[3][0] != !cell(i, 3)[0])
             return 0;
     }
-    return art_rows(n) == l->art;
+    return art_rows(0, n, 0) == l->art;
 }
 
 /* Row item's label w, its title (k 2) or detail (3), says s, from its left in the face it needs;
@@ -2417,11 +2426,12 @@ static void show(void) {
          * choice and Back or an action reloads from the first page; a list rebuilt whole with all
          * its pages there (a short first page, the search box closing) counts them */
         art_forget(); /* the rows are built anew: nothing of theirs decoded yet */
-        l->art = art_rows(l->n);
-        art_tall(0, l->art ? l->n : 0);
+        covers_t covers = { 0 };
+        l->art = art_rows(0, l->n, covers);
+        art_tall(0, l->art ? l->n : 0, covers);
         pg.view = page_list(pg.page, pg.page, 0, l->title, n = l->n + (pg.f[3][0] != 0),
                             l->art ? ART_ROW_H : 64);
-        for (int i = 0; i < n; ++i) row(l, i);
+        for (int i = 0; i < n; ++i) row(l, i, covers);
         if (l->art) rows_fit(n);
         if (l->find) find_icon(l->sort);
         page_push(pg.view, pg.moved), pg.moved = 0;
@@ -2690,7 +2700,7 @@ static void got(void) {
                 relabel(l); /* only texts and bars moved: the rows stay */
             else
                 find_sel(l), show(), covers_up(l);
-        } else if (l->live && pg.view && pg.pages == 1 && art_rows(l->n) != l->art)
+        } else if (l->live && pg.view && pg.pages == 1 && art_rows(0, l->n, 0) != l->art)
             /* the shown reply again, and a cover's file came or went since the list was drawn (an
              * app that fetches art after it answers): drawn again, its row kept.
              * ponytail: a header read, or a failed open, per row every ADDON_LIVE_MS a live list
