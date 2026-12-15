@@ -201,10 +201,7 @@ typedef struct {
     unsigned np_fit_timer;    /* np_fit_due */
     /* Classic's source Now Playing (stream_ipod): its slanted art's widget */
     widget_t *stream_art;
-    /* The selected row's marquee (marq_moved); Time in Title off (bar_title). */
-    widget_t *marq_row, *marq_label;
-    unsigned marq_timer;
-    int marq_id, marq_passes;
+    /* Time in Title off (bar_title). */
     int time_title, bar_titled;
     /* Scrub: a centre press at np_press_at waits DOUBLE_CLICK_MS in np_press for a second one;
      * scrub_to is the target second, scrub_moved set once the wheel changed it. */
@@ -438,6 +435,8 @@ typedef struct {
 extern const context_t contexts[];
 int context_id(const char *name);
 int allowed_top(widget_t *top);
+void marq_select(widget_t *row, int id); /* marquee.c */
+widget_t *surface(widget_t *target, widget_t **other);
 widget_t *surface_under(widget_t *top, widget_t *target, widget_t **other, int wheel);
 unsigned local_hash(unsigned h);
 int load(menu_t *m, widget_t *w, int recall);

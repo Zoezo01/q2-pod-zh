@@ -936,7 +936,7 @@ def test_the_band_takes_a_rows_whole_pitch_under_its_button(fw):
 
 def test_a_new_row_starts_its_marquee_timer_and_the_same_row_doesnt(fw, st):
     page = Page(fw, MODERN)
-    marq_moved = C.cast(fw.lib.navigation__marq_moved, C.c_void_p).value
+    marq_moved = C.cast(fw.lib.marquee__marq_moved, C.c_void_p).value
     page.paint()
     assert page.timers.count(marq_moved) == 1 and st('marq_row', C.c_void_p).value == page.rows[1].addr
     page.paint()

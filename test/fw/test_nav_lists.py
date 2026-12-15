@@ -1933,7 +1933,7 @@ class Marquee:
         st('sel_row').value = st('marq_id').value = row
         st('marq_row', C.c_void_p).value = self.page.rows[row].at
         self.label = self.labels[row]
-        self.moved = fw.fn('navigation__marq_moved', C.c_int, C.c_void_p)
+        self.moved = fw.fn('marquee__marq_moved', C.c_int, C.c_void_p)
 
 
 def test_the_selected_rows_long_title_scrolls(fw, ui, st):
@@ -2547,7 +2547,7 @@ def test_a_selected_row_without_a_scrolling_title_starts_nothing(fw, ui, st):
     st('sel_w', C.c_void_p).value = page.view.at
     st('sel_row').value = st('marq_id').value = 3
     st('marq_row', C.c_void_p).value = page.rows[3].at
-    fw.fn('navigation__marq_moved', C.c_int, C.c_void_p)(None)
+    fw.fn('marquee__marq_moved', C.c_int, C.c_void_p)(None)
     assert not fw.calls('hscroll_label_start')
 
 

@@ -569,7 +569,7 @@ class Game(C.Structure):
 
 
 # Fixtures and fakes the navigation, playback and player tests share.
-OWN_STATE = {'setting_edit': 'ed', 'library_pages': 'lp', 'settings': 'sg', 'now_playing': 'ng', 'carousel': 'ca'}  # a file's own struct
+OWN_STATE = {'setting_edit': 'ed', 'library_pages': 'lp', 'settings': 'sg', 'now_playing': 'ng', 'carousel': 'ca', 'marquee': 'mq'}  # a file's own struct
 
 
 @pytest.fixture(scope='module')

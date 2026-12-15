@@ -5457,13 +5457,6 @@ def row_of(uri, title=b'Row', detail=b'sub', kind=b'action', position=b'', ctx=b
     return (kind, uri, title, detail, ctx, position)
 
 
-@pytest.fixture
-def marq(fw, library):
-    """st.marq_row, the selected row's marquee (navigation.c), as this build lays scratch_t out."""
-    base = C.addressof(fw.var('st', C.c_char))
-    return C.c_void_p.from_address(base + host.offsets(library.parent/'navigation.o', 'scratch_t')['marq_row'])
-
-
 def row_walk(p, rows):
     """A live level's rows as a real child walk over mocked widgets: each its title and detail labels and, for
     a progress row, a bar. Returns the rows' items, their children, the texts written and the props set."""
@@ -5522,11 +5515,12 @@ def test_a_refresh_writes_only_the_labels_and_bars_that_changed(fw):
     (1, row_of(b'b', b'Old', b'new'), False),  # its detail only
     (0, row_of(b'b', b'New', b'sub'), False),  # another row's title
 ])
-def test_a_refresh_restarts_the_selected_row_s_marquee_only_for_its_title(fw, marq, selected, moved, cleared):
-    """A new title on the marquee's row: st.marq_row cleared, so the next paint re-arms it (paint_selection)."""
+def test_a_refresh_restarts_the_selected_row_s_marquee_only_for_its_title(fw, st, selected, moved, cleared):
+    """A new title on the marquee's row: marq_row cleared, so the next paint re-arms it (paint_selection)."""
     rows = [row_of(b'a', b'Same', b'sub'), row_of(b'b', b'Old', b'sub')]
     p = live(fw, rows)
     items, _, _, _ = row_walk(p, rows)
+    marq = st('marq_row', C.c_void_p)
     marq.value = items[selected]
     refresh(p, [rows[0], moved])
     assert (marq.value is None) == cleared

@@ -873,7 +873,7 @@ int font_as(widget_t *w, int face, int px, int role, int was);
 void face_states(widget_t *w, const char *face,
                  int px);           /* navigation.c: the face in every label state */
 #define FONT_ROW (-2)               /* was: cache the answer in w's own "_font" prop */
-void marq_restart(widget_t *row);   /* navigation.c: its title changed, its marquee re-armed */
+void marq_restart(widget_t *row);   /* marquee.c: its title changed, its marquee re-armed */
 void list_stop_scroll(widget_t *w); /* navigation.c: its scroll animation stopped */
 /* script.c: per-script display (docs/internals.md#themes, Scripts) */
 /* w keeps the theme's bold intent where its text fell back to stock's face */
