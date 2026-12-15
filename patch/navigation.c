@@ -3543,14 +3543,8 @@ int search_key(unsigned key) {
     return 1;
 }
 
-int ringnav(void *ctx, event_t *event) {
-    pull_cancel();
-    /* The stock filter dereferences the event before returning. */
-    if (!event) {
-        drop_input();
-        return 0;
-    }
-    unsigned key = (unsigned)I(event, EVENT_KEY);
+/* A nonzero result ends the release. On a pass, owned says whether a row change clicks. */
+static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
     if (ple_key(key, 2)) return STOP;
     if (side_seek(key, 2)) { /* stock's filter still ends the press: its click latch, the timer */
         if (!usb_prompt()) stock_keyup_trampoline(ctx, event);
@@ -3560,7 +3554,7 @@ int ringnav(void *ctx, event_t *event) {
      * release included, goes on to stock's filter. */
     if (menu_key(key) && qm_blinking()) return STOP;
     /* This release's press was silenced by ringnav_keydown: a row change below clicks instead. */
-    int owned = st.tone_key == key;
+    *owned = st.tone_key == key;
     st.tone_key = 0;
     if ((key == KEY_PREV || key == KEY_NEXT) &&
         *(volatile signed char *)KEY_LOCKOUT <= 8 - LOCKOUT_KEEP)
@@ -3634,8 +3628,21 @@ int ringnav(void *ctx, event_t *event) {
         if (key == KEY_PREV || key == KEY_NEXT) drop_wheel();
         /* Keep the home interval independent of rejected list navigation. */
         if (key == KEY_CENTER || !usable()) drop_spin();
-        return result;
     }
+    return result;
+}
+
+int ringnav(void *ctx, event_t *event) {
+    pull_cancel();
+    /* The stock filter dereferences the event before returning. */
+    if (!event) {
+        drop_input();
+        return 0;
+    }
+    unsigned key = (unsigned)I(event, EVENT_KEY);
+    int owned;
+    int result = filter_release(ctx, event, key, &owned);
+    if (result) return result;
     /* A volume dialog just opened is the window in front but not yet the window manager's key
      * target: that comes with its open event, on the pass's idle or after its animation. A tick
      * dispatched before then went past it to on_wm_keyup_fun, which opened one more dialog over
