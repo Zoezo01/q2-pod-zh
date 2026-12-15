@@ -89,6 +89,7 @@ def clock(fw):
     """time and localtime_r: hour is what the clock says, None that it can't be read."""
     state = {'hour': 12}
     def local(now, out, *_):
+        C.c_int.from_address(out + 4).value = 0  # on the hour: Night Shift's Auto reads the minute too
         C.c_int.from_address(out + 8).value = state['hour']
         return out
     fw.mock('fw_time', lambda *_: -1 if state['hour'] is None else 1700000000)
@@ -1975,6 +1976,19 @@ def test_auto_light_mode_turns_with_the_clock(fw, clock):
     label.time = (0, 1, 19)
     label.show()
     assert len(fw.calls('image_manager_unload_all')) == 1
+
+
+def test_the_clock_switches_the_two_auto_modes_independently(fw, clock):
+    from test_misc import ns
+    label = Clock(fw, clock)
+    Config(fw, LIGHT=b'2', LIGHTFROM=b'810', LIGHTUNTIL=b'1630',
+           NIGHTSHIFT=b'2', NIGHTFROM=b'1605', NIGHTUNTIL=b'745')
+    light = fw.fn('ipod_light', C.c_int)
+    for hour, minute, paper, warm in [(16, 4, 1, 0), (16, 5, 1, 1), (16, 30, 0, 1),
+                                     (0, 0, 0, 1), (7, 45, 0, 0), (8, 10, 1, 0)]:
+        label.time = (0, minute, hour)
+        label.show()
+        assert (light(), ns(fw).dark) == (paper, warm)
 
 
 # Hidden services.

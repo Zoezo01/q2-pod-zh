@@ -1,8 +1,12 @@
 /* Night Shift (docs/internals.md#night-shift): Display's row (crossfade.c's page, xf.ctx 3) warms
  * the screen as f.lux does, red kept and green and blue scaled to a colour temperature, Q2POD
  * NIGHTSHIFT (0 Off, 1 On, 2 Auto) and NIGHTK (NS_WARM..NS_COOL in NS_STEPs) in config.ini. Auto is
- * on from 19:00 to 7:00 by the clock, the hours Light Mode's Auto is dark (theme_engine.c
- * clock_night), and off while the clock cannot be read; clock_show applies it each minute
+ * on from NIGHTFROM's time to NIGHTUNTIL's by the clock (auto_within: 19:00 and 7:00 unless set;
+ * Auto From and Auto Until on Display's Night Shift page set them, on the same slider page,
+ * xf.ctx 4 and 5), and off while the clock cannot be read. Light Mode's Auto keeps its two times
+ * here too (IPOD LIGHTFROM and LIGHTUNTIL, 7:00 and 19:00 unless set; Auto From and Auto Until on
+ * Light Mode's page, xf.ctx 6 and 7), so one reader, test and save serve both;
+ * clock_show applies it each minute
  * (night_clock). While it is on, the screen's lcd end_frame is night_end: before stock shows a
  * frame, the pixels drawn in it, those whose alpha is not NS_DONE, are warmed and given NS_DONE.
  * NS_DONE is an alpha stock's lcd never copies from a colour or an image: its fills and image and
@@ -39,21 +43,48 @@ static struct {
     int read, on, kelvin, built; /* on: 0 Off, 1 On, 2 Auto; built: the kelvin g and b are for */
     int dark;                    /* Auto's hours now (clock_night) */
     int saved_on, saved_kelvin;  /* as config.ini holds them */
+    int at[4], saved[4];         /* the Autos' times (auto_time), and as config.ini holds them */
     void *lcd;                   /* the screen's, its end_frame night_end; 0 while off */
     int (*end)(void *);          /* stock's end_frame */
     unsigned char g[256], b[256];
 } ns __attribute__((section(".scratch")));
 
+/* The Autos' times' keys and what each is unset: Night Shift's hours are Light Mode's dark ones. */
+static const char *const at_key[4][2] = { { "Q2POD", "NIGHTFROM" },
+                                          { "Q2POD", "NIGHTUNTIL" },
+                                          { "IPOD", "LIGHTFROM" },
+                                          { "IPOD", "LIGHTUNTIL" } };
+static const short at_unset[4] = { 19 * 60, 7 * 60, 7 * 60, 19 * 60 };
+/* A time key of config.ini, the clock's digits and nothing else (1930 for 19:30, 0 for midnight),
+ * as a minute of the day, else its default. */
+static int time_key(int k) {
+    char v[256] = "";
+    toolsReadConfig("/mnt/data/config.ini", at_key[k][0], at_key[k][1], v, "");
+    int n = 0, i = 0;
+    for (; i < 4 && v[i] >= '0' && v[i] <= '9'; ++i) n = n * 10 + v[i] - '0';
+    return i && !v[i] && n / 100 < 24 && n % 100 < 60 ? n / 100 * 60 + n % 100 : at_unset[k];
+}
 static void settings(void) {
     if (ns.read) return;
     char v[256] = "";
     ns.on = config_value("Q2POD", "NIGHTSHIFT", 3, 0);
-    ns.dark = clock_night();
     toolsReadConfig("/mnt/data/config.ini", "Q2POD", "NIGHTK", v, "0");
     int k = atoi(v);
     ns.kelvin = k >= NS_WARM && k <= NS_COOL && !(k % NS_STEP) ? k : NS_DEFAULT;
+    for (int i = 0; i < 4; ++i) ns.at[i] = ns.saved[i] = time_key(i);
     ns.saved_on = ns.on, ns.saved_kelvin = ns.kelvin;
-    ns.read = 1;
+    ns.read = 1; /* before clock_night, which asks auto_within */
+    ns.dark = clock_night();
+}
+/* Whether minute (of the day) is in an Auto's hours, Night Shift's or with light Light Mode's: from
+ * its From to its Until, over midnight when the Until is the earlier; never when they are the same
+ * time. */
+int auto_within(int light, int minute) {
+    settings();
+    int from = ns.at[2 * light], until = ns.at[2 * light + 1];
+    if (minute < 0 || minute >= NS_DAY) return 0;
+    return from < until ? minute >= from && minute < until
+                        : from > until && (minute >= from || minute < until);
 }
 /* Whether the screen is warmed now: On, or Auto in its hours. */
 static int lit(void) { return ns.on == 1 || (ns.on == 2 && ns.dark); }
@@ -64,6 +95,10 @@ int night_on(void) {
 int night_kelvin(void) {
     settings();
     return ns.kelvin;
+}
+int auto_time(int i) {
+    settings();
+    return ns.at[i];
 }
 
 /* The frame's new pixels warmed: its rect, the buffer's rows the canvas's width (stock's 375 x 320
@@ -131,10 +166,25 @@ void night_clock(int dark) {
     if (ns.on == 2) night_set(2, ns.kelvin);
 }
 
-/* The page's save (crossfade.c xfade_save): what night_set showed, into config.ini. */
+/* The times' pages: an Auto's time, shown at once as the clock's crossing is, saved by
+ * night_save. */
+void auto_set(int i, int minute) {
+    settings();
+    ns.at[i] = minute;
+    if (i < 2)
+        night_clock(clock_night());
+    else
+        light_now();
+}
+
+/* The page's save (crossfade.c xfade_save): what night_set and auto_set showed, into config.ini. */
 void night_save(void) {
     settings();
     if (ns.on != ns.saved_on) write_int_config(ns.on, "Q2POD", "NIGHTSHIFT");
     if (ns.kelvin != ns.saved_kelvin) write_int_config(ns.kelvin, "Q2POD", "NIGHTK");
+    for (int i = 0; i < 4; ++i)
+        if (ns.at[i] != ns.saved[i])
+            write_int_config((ns.saved[i] = ns.at[i]) / 60 * 100 + ns.at[i] % 60, at_key[i][0],
+                             at_key[i][1]);
     ns.saved_on = ns.on, ns.saved_kelvin = ns.kelvin;
 }

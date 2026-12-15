@@ -126,35 +126,46 @@ for config,text in (({},'Off'),({'NIGHTSHIFT':'1'},'3400K'),({'NIGHTSHIFT':'1','
                     ({'NIGHTSHIFT':'1','NIGHTK':'2750'},'3400K'),({'NIGHTSHIFT':'1','NIGHTK':'6500'},'3400K'),({'NIGHTK':'2000'},'Off')):
     m,rows,texts,icons,click=settings_page('display','scroll_view_display',config,stock_rows=3)
     label=m.nodes[m.nodes[rows[1]]['children'][0]]['children'][1]
-    assert texts()[1]=='Night Shift: '+text and icons[1]=='display_backlight' and m.nodes[label]['name']=='label_night',config
+    assert texts()[1]=='Night Shift: '+text and icons[1]=='display_backlight' and m.nodes[label]['name']=='label_nightmenu',config
     assert m.nodes[named(m,m.top,'scroll_view_display')]['children'][3]==rows[1],config  # after Smart Awake
+passed()
+# Its row opens Display's page again as Night Shift's: the row that opens the slider page, then
+# Auto's two times, 19:00 and 7:00 unless Q2POD NIGHTFROM and NIGHTUNTIL hold one (the clock's digits).
+m,rows,texts,icons,click=settings_page('display','scroll_view_display',stock_rows=3)
+m.calls=[]; f,ctx=m.handler(m.nodes[rows[1]]['children'][0],O['EVT_CLICK'])
+assert f==payload_syms['display_open']
+night_sub=ctx
+for config,hours in (({},('7:00 PM','7:00 AM')),({'NIGHTFROM':'2235','NIGHTUNTIL':'600'},('10:35 PM','6:00 AM')),({'NIGHTFROM':'2400','NIGHTUNTIL':'x'},('7:00 PM','7:00 AM'))):
+    m,rows,texts,icons,click=settings_page('display','scroll_view_display',config,stock_rows=3,sub=night_sub)
+    assert texts()==['Night Shift: Off','Auto From: '+hours[0],'Auto Until: '+hours[1]] and icons==['display_backlight']*3,config
+    assert [m.nodes[m.nodes[m.nodes[r]['children'][0]]['children'][1]]['name'] for r in rows]==['label_night','label_nightfrom','label_nighttill']
 passed()
 # Its row opens the same page with its switch, Off. The switch turns it on and off; the wheel, +/- and
 # the slider step 100K, warmer to the right, a move turning it on; each change repaints the whole screen
 # at once, a drag's every step too, and nothing is saved until the page closes.
-m,rows,texts,icons,click=settings_page('display','scroll_view_display',stock_rows=3)
+m,rows,texts,icons,click=settings_page('display','scroll_view_display',stock_rows=3,sub=night_sub)
 m.stack=[m.top]; m.nodes[m.wm]=dict(type='window_manager',name='',children=m.stack,visible=1)
-assert click(1)==[] and m.nodes[m.top]['name']=='bootvol_page' and m.nodes[m.title]['text']=='Night Shift'
+assert click(0)==[] and m.nodes[m.top]['name']=='bootvol_page' and m.nodes[m.title]['text']=='Night Shift'
 assert m.nodes[m.switch]['visible']!=0 and m.nodes[m.vol]['text']=='Off'
 N,K=('Q2POD','NIGHTSHIFT'),('Q2POD','NIGHTK')
 def repaints(): return [c[1:3] for c in m.calls if c[0]=='widget_invalidate_force']==[(m.wm,0)]
-assert press(m.switch)==[] and repaints() and m.nodes[m.vol]['text']=='3400K' and texts()[1]=='Night Shift: 3400K'
+assert press(m.switch)==[] and repaints() and m.nodes[m.vol]['text']=='3400K' and texts()[0]=='Night Shift: 3400K'
 assert m.nodes[m.switch]['image']=='switch_on'
 assert turn()==[] and repaints() and m.nodes[m.vol]['text']=='3300K'
 assert turn(O['KEY_PREV'])==[] and press(m.add)==[] and press(m.dec)==[] and m.nodes[m.vol]['text']=='3400K'
 m.nodes[m.slider]['value']=30; assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and turn()==[] and press(m.add)==[] and m.nodes[m.vol]['text']=='2000K'
-m.nodes[m.slider]['value']=10; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and repaints() and texts()[1]=='Night Shift: 4000K'
-m.nodes[m.slider]['value']=0; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and repaints() and texts()[1]=='Night Shift: 5000K'
+m.nodes[m.slider]['value']=10; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and repaints() and texts()[0]=='Night Shift: 4000K'
+m.nodes[m.slider]['value']=0; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and repaints() and texts()[0]=='Night Shift: 5000K'
 assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and turn(O['KEY_PREV'])==[]
 # The switch cycles Off, On and Auto; a move in Auto keeps Auto.
-assert texts()[1]=='Night Shift: 5000K' and press(m.switch)==[] and repaints() and m.nodes[m.vol]['text']=='Auto'
-assert texts()[1]=='Night Shift: Auto' and m.nodes[m.switch]['image']=='switch_on'
-assert turn()==[] and texts()[1]=='Night Shift: Auto' and turn(O['KEY_PREV'])==[] and m.nodes[m.vol]['text']=='Auto'
+assert texts()[0]=='Night Shift: 5000K' and press(m.switch)==[] and repaints() and m.nodes[m.vol]['text']=='Auto'
+assert texts()[0]=='Night Shift: Auto' and m.nodes[m.switch]['image']=='switch_on'
+assert turn()==[] and texts()[0]=='Night Shift: Auto' and turn(O['KEY_PREV'])==[] and m.nodes[m.vol]['text']=='Auto'
 assert press(m.switch)==[] and repaints() and m.nodes[m.vol]['text']=='Off'
-assert texts()[1]=='Night Shift: Off' and m.nodes[m.switch]['image']=='switch_off'
-assert turn(O['KEY_PREV'])==[] and texts()[1]=='Night Shift: 5000K'  # at an end too
+assert texts()[0]=='Night Shift: Off' and m.nodes[m.switch]['image']=='switch_off'
+assert turn(O['KEY_PREV'])==[] and texts()[0]=='Night Shift: 5000K'  # at an end too
 assert press(m.switch)==[] and press(m.switch)==[]
-assert turn()==[] and texts()[1]=='Night Shift: 4900K'  # a move turns it on
+assert turn()==[] and texts()[0]=='Night Shift: 4900K'  # a move turns it on
 assert press(m.top,O['EVT_DESTROY'])==[(1,*N),(4900,*K)]; passed()  # the page goes: what changed, once
 # The tint (nightshift.c night_end, stock lcd_end_frame calling it): on, as boot read it, the first
 # normal frame's paint gives the screen's lcd night_end, reading no setting. Each frame warms the

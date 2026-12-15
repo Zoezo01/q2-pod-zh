@@ -6929,9 +6929,16 @@ assert corners_switch()==['switch_off']
 f,ctx=m.handler(m.nodes[corners]['children'][0],O['EVT_CLICK']); m.calls=[]
 assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and corners_switch()==['switch_on']
 assert [(c[1],m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(1,'ROUNDED')] and ('widget_invalidate_force',m.wm) in [c[:2] for c in m.calls]
-# Light Mode: no key is Off; a click saves On, then Auto (LIGHT=2), then Off; each drops the cached images and repaints.
+# Light Mode: no key is Off; its row opens its page (display_open, DISPLAY_LIGHT), whose own row's click (setting_click) saves On, then
+# Auto (LIGHT=2), then Off; each drops the cached images and repaints, and Appearance's row follows.
 light_label=m.nodes[m.nodes[light]['children'][0]]['children'][1]; assert m.nodes[light_label]['text']=='Light Mode: Off'
-f,ctx=f_light,ctx_light=m.handler(m.nodes[light]['children'][0],O['EVT_CLICK'])
+open_light,light_sub=m.handler(m.nodes[light]['children'][0],O['EVT_CLICK'])
+assert open_light==payload_syms['display_open']
+under,wm=m.top,m.nodes[m.wm]
+light_rows=m.nodes[display_page(m,light_sub)]['children']
+assert [row_text(r) for r in light_rows]==['Light Mode: Off','Auto From: 7:00 AM','Auto Until: 7:00 PM']
+f,ctx=f_light,ctx_light=m.handler(m.nodes[light_rows[0]]['children'][0],O['EVT_CLICK'])
+m.top,m.nodes[m.wm]=under,wm
 for value,text in ((1,'On'),(2,'Auto'),(0,'Off')):
     m.calls=[]; assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and m.nodes[light_label]['text']=='Light Mode: '+text
     assert [(c[1],m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(value,'LIGHT')]

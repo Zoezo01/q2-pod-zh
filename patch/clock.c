@@ -107,7 +107,7 @@ void clock_show(void) {
     int full = st.clock_full = g_time24h_flag != 0;
     accent(); /* reads Light Mode */
     light_apply(ok ? tm : (void *)0);
-    night_clock(ok && !light_day(tm));
+    night_clock(ok && auto_within(0, tm[2] * 60 + tm[1]));
     st.clock_timer = timer_add(clock_due, (void *)0, ok ? (60u - (unsigned)tm[0]) * 1000u : 60000u);
     unsigned key = ok ? ((unsigned)(tm[2] * 60 + tm[1]) + 1) | (unsigned)full << 11 |
                             (unsigned)!!st.bar_title << 12 /* it changes the 12-hour form below */

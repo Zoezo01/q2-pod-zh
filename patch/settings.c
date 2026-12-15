@@ -3,6 +3,7 @@
 #include "navigation.h"
 extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(widget_t *label),
     mono_row(widget_t *label), swap_row(widget_t *label), night_row(widget_t *label),
+    night_menu_row(widget_t *label), auto_row(widget_t *label, int i),
     xfade_gapless_row(widget_t *view);
 extern int mono_click(void *ctx, event_t *event), swap_click(void *ctx, event_t *event);
 extern int ringnav_reboot(void);
@@ -832,6 +833,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     return result;
 }
 
+static widget_t *light_row; /* Light Mode's row on its own page (DISPLAY_LIGHT), while it is open */
 void setting_text(int i) {
     if (!st.setting_label[i]) return; /* its row has gone (setting_gone) */
     static const char *const home[] = { N_("Home: Split"), N_("Home: Full"), N_("Home: Carousel") },
@@ -905,6 +907,7 @@ void setting_text(int i) {
         return;
     }
     row_label(st.setting_label[i], tr(names[i]));
+    if (i == SETTING_LIGHT && light_row) row_label(light_row, tr(names[i])); /* its page's too */
 }
 
 /* Centre or tap cycles the row's value and saves it. A new accent or theme reaches the payload's
@@ -1081,6 +1084,7 @@ static int theme_pick(void *ctx, event_t *event) {
 static int setting_gone(void *label, event_t *event) {
     for (unsigned i = 0; i < sizeof st.setting_label / sizeof *st.setting_label; ++i)
         if (st.setting_label[i] == label) st.setting_label[i] = (void *)0;
+    if (light_row == label) light_row = (void *)0;
     for (unsigned i = 0; i < POD_COUNT; ++i)
         if (sg.pod_label[i] == label) sg.pod_label[i] = (void *)0;
     for (unsigned i = 0; i < SVC_MAX; ++i)
@@ -1096,8 +1100,12 @@ static void setting_row(widget_t *view, int i) {
         "playset_covermode", "system_keytone",    "playset_covermode",   "system_display"
     };
     const char *icon = i < SETTING_OWN ? icons[i] : "system_display";
-    widget_t *label = list_row(view, icon, i == SETTING_THEME ? display_open : setting_click,
-                               (void *)(long)(i == SETTING_THEME ? DISPLAY_THEMES : i));
+    /* Theme's row opens its page, and Light Mode's its own unless the card theme sets it */
+    int page = i == SETTING_THEME                          ? DISPLAY_THEMES
+               : i == SETTING_LIGHT && !card_theme_sets(i) ? DISPLAY_LIGHT
+                                                           : 0;
+    widget_t *label =
+        list_row(view, icon, page ? display_open : setting_click, (void *)(long)(page ? page : i));
     widget_on(label, EVT_DESTROY, setting_gone, label);
     st.setting_label[i] = label;
     setting_text(i);
@@ -1107,7 +1115,8 @@ static void setting_row(widget_t *view, int i) {
  * holding a 335x70 s_btn_listitem button with a 52px icon, a 24px label at x 72 and list_into).
  * Its fourth, Show Navigation Bar, goes: the themes own the bar and each list's box, so stock's
  * switch is held on (tools/build.py NAV_SHOWN). Smart Awake and Night Shift (the brightness icon,
- * opening its slider page, crossfade.c) join them, then Appearance and Coverflow, each opening
+ * opening a page of its slider page's row and its Auto's two hours', crossfade.c) join them, then
+ * Appearance and Coverflow, each opening
  * stock's page again (display_open) with its stock rows dropped and its own instead: Theme, Light
  * Mode, Accent, Corners, Home, Shortcut, Battery, Time in Title, Centred Now Playing; Artist View,
  * Sort and Refresh Cover Flow. Controls is System settings' row (ringnav_systemset) on the
@@ -1115,11 +1124,19 @@ static void setting_row(widget_t *view, int i) {
  * and have no chevron, since they change in place. ponytail: stock's page opened over itself; its
  * own rows' state is never touched on a sub-page. */
 int ringnav_display(widget_t *win, void *ctx) {
-    static const char *const
-        titles[] = { 0,           N_("Appearance"), N_("Cover Flow"), N_("Controls"),
-                     N_("Theme"), N_("Hide"),       N_("Shortcut"),   N_("Startup Screen"),
-                     N_("Accent") },
-        *const sub_icons[] = { 0, "system_display", "playset_covermode", "playset_folderjump" };
+    static const char *const titles[] = { 0,
+                                          N_("Appearance"),
+                                          N_("Cover Flow"),
+                                          N_("Controls"),
+                                          N_("Theme"),
+                                          N_("Hide"),
+                                          N_("Shortcut"),
+                                          N_("Startup Screen"),
+                                          N_("Accent"),
+                                          N_("Night Shift"),
+                                          N_("Light Mode") },
+                             *const sub_icons[] = { 0, "system_display", "playset_covermode",
+                                                    "playset_folderjump" };
     static const char *const cf_icons[] = { "playset_covermode", "playset_covermode",
                                             "system_update", "playset_covermode" };
     static const char *const hold_icon[] = { "playset_folderjump" },
@@ -1133,7 +1150,8 @@ int ringnav_display(widget_t *win, void *ctx) {
     if (!sub) {
         widget_destroy(widget_get_child(view, 3)); /* Show Navigation Bar */
         setting_row(view, 7);
-        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)3));
+        night_menu_row(
+            list_row_into(view, "display_backlight", display_open, (void *)DISPLAY_NIGHT));
         for (int i = DISPLAY_APPEARANCE; i <= DISPLAY_COVERFLOW; ++i)
             widget_set_text_utf8(list_row_into(view, sub_icons[i], display_open, (void *)(long)i),
                                  tr(titles[i]));
@@ -1164,6 +1182,20 @@ int ringnav_display(widget_t *win, void *ctx) {
     }
     if (sub == DISPLAY_STARTUP) { /* startup_pick.c's rows */
         startup_rows(view);
+        return result;
+    }
+    if (sub == DISPLAY_NIGHT) { /* Night Shift's slider page, then its Auto's two hours' */
+        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)3));
+        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)4), 0);
+        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)5), 1);
+        return result;
+    }
+    if (sub == DISPLAY_LIGHT) { /* Light Mode's switch and its Auto times */
+        light_row = list_row(view, "system_display", setting_click, (void *)SETTING_LIGHT);
+        widget_on(light_row, EVT_DESTROY, setting_gone, light_row);
+        setting_text(SETTING_LIGHT);
+        auto_row(list_row_into(view, "system_display", xfade_open, (void *)6), 2);
+        auto_row(list_row_into(view, "system_display", xfade_open, (void *)7), 3);
         return result;
     }
     if (sub == DISPLAY_COVERFLOW) {
