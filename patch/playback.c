@@ -822,7 +822,7 @@ static unsigned upcoming(unsigned *out, unsigned max) {
     }
     for (unsigned i = s.cursor + 1; i < s.n && k < max; ++i) {
         unsigned x = s.order[i].index;
-        if (!s.seen[x] && pend_find(x) == s.npend && (!category || s.groups[x] == s.groups[at]))
+        if (!s.seen[x] && (!category || s.groups[x] == s.groups[at]) && pend_find(x) == s.npend)
             out[k++] = x;
     }
     if (s.repeat < 3) return k;

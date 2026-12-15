@@ -249,6 +249,17 @@ def test_a_group_repeat_keeps_to_the_group(player, repeat, expected):
     assert player.up_next() == expected
 
 
+@pytest.mark.parametrize('repeat, expected', [(ONE_GROUP, [6, 4]), (REPEAT_GROUP, [6, 4, 6, 4, 2, 0])])
+def test_play_next_in_a_group_skips_other_groups_and_counts_its_own_pick_once(player, repeat, expected):
+    """6 jumps ahead of 4. The other pending tracks belong to other groups, and 2 has played.
+    On the next pass all four tracks in the group are eligible again."""
+    plan(player, list(range(7)), groups=[0, 1, 0, 3, 0, 1, 0], seen=(0, 2), pend=(1, 6, 3),
+         cycle=list(reversed(range(7))), repeat=repeat)
+    assert player.up_next() == expected
+    assert player.successor(0) == player.successor(1) == 6
+    assert player.pending() == [1, 6, 3]
+
+
 @pytest.mark.parametrize('repeat', [ONE_SONG, REPEAT_SONG])
 def test_up_next_is_empty_where_a_natural_end_has_no_next(player, repeat):
     plan(player, [0, 1, 2], repeat=repeat)
