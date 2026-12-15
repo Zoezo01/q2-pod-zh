@@ -489,7 +489,7 @@ def test_other_themes_keep_the_grey_tiles_whole(fw, bitmaps):
 
 
 def shrink(fw, bm, to, a=3):
-    fw.fn('navigation__shrink_centred', None, C.c_void_p, C.c_int, C.c_int)(bm.header, to, a)
+    fw.fn('theme_images__shrink_centred', None, C.c_void_p, C.c_int, C.c_int)(bm.header, to, a)
 
 
 def test_a_shrunk_pixel_is_the_alpha_weighted_mean_of_the_block_it_covers(fw, bitmaps):

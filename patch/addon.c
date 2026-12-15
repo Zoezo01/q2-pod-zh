@@ -404,14 +404,14 @@ const char *addon_takeover_name(int k) {
 }
 
 /* Whether an image's name is a card app's Streaming icon, file:///mnt/mmc/.<id>/icon*.png
- * (navigation.c ringnav_image_add: Minimal greys it as Streaming's own icons). */
+ * (theme_images.c ringnav_image_add: Minimal greys it as Streaming's own icons). */
 int addon_is_icon(const char *name) {
     return name && tk_str_start_with(name, "file://" CARD "/.") &&
            (tk_str_end_with(name, "/icon.png") || tk_str_end_with(name, "/icon-40.png"));
 }
 
 /* Whether an image's name is a card app's status bar icon, file:///mnt/mmc/.<id>/bar*.png
- * (bar_read; navigation.c ringnav_image_add: Light Mode turns it to the bar's ink, as the bar's own
+ * (bar_read; theme_images.c ringnav_image_add: Light Mode turns it to the bar's ink, as the bar's own
  * glyphs). */
 int addon_is_bar_icon(const char *name) {
     const char *f = name ? strrchr(name, '/') : (void *)0;

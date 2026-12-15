@@ -1053,7 +1053,7 @@ def text_y(g, y):
 # ImageMagick's Lanczos resize weights colour by alpha, so edges keep their colour and transparency;
 # -strip and the excluded date chunks keep the bytes reproducible. Only native settings code names
 # these images, so no other screen sees the smaller size. They keep their colours for Classic; Minimal
-# greys them as they load (navigation.c ringnav_image_add), as it does list_into's ink.
+# greys them as they load (theme_images.c ringnav_image_add), as it does list_into's ink.
 SETTINGS_ICONS = AUDIT['settings_icons']
 SET_ICON, SET_STOCK_ICON = inc('SET_ICON'), inc('SET_STOCK_ICON')
 
@@ -1144,7 +1144,7 @@ GLYPH_CUT = 45  # percent of the way from the disc's colour to the glyph's at wh
 # the art they fill (stock's 188 scaled down there on the device, jagged), and the album grids' at
 # album_children's inset cover (110 less TILE_INSET + TILE_CLEARANCE a side), drawn 1:1 by its scale-down.
 # The square ones keep the disc's transparent corners, so a selected row's bar shows through them; under
-# square art (ipod_square_art) navigation.c's square_disc fills them as they load.
+# square art (ipod_square_art) theme_images.c's square_disc fills them as they load.
 ART_PLACEHOLDERS = {'default_album_big.png': 110 - 2 * (inc('TILE_INSET') + inc('TILE_CLEARANCE')), 'default_album_small.png': 52,
                     'play_defaultcover.png': NP_ART, 'scrsaver_playcover.png': 60,
                     'default_smallcover.png': 140, 'default_bigcover.png': BC_ART}
