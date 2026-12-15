@@ -1095,7 +1095,7 @@ static struct {
     int album_artist;
     void *songs;
 } guest;
-/* That read's where term, which navigation.c's library_query adds to stock's, and gives its rows
+/* That read's where term, which library_query.c adds to stock's, and gives its rows
  * to coverflow_guest_row, while set, on the reading thread alone: stock's Add to Playlist thread
  * (batch_add_file) runs its own queries through library_query meanwhile. */
 const char *cf_guests_where;

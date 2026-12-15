@@ -281,7 +281,7 @@ demo	0x5088d4	0x4	config_init	`sltiu $3, $2, 0x5` (1st of 2 such), before 44th o
 demo	0x508998	0x4	config_init	`sltiu $3, $2, 0x1b`, before the only call to select_timezone, after "TIMEZONE"; tools/build.py patch_timezones
 demo	0x5091d0	0x4	get_screensaver_image	the only call to access, after "screensaver_default"; tools/build.py build
 demo	0x50abe4	0x4	sub_50ab70	the load of $25 for the only call to strcmp; tools/build.py ARTIST_ALBUM_MATCH
-demo	0x50abe8	0x4	sub_50ab70	the only call to strcmp; patch/navigation.c library_query
+demo	0x50abe8	0x4	sub_50ab70	the only call to strcmp; patch/library_query.c library_query
 demo	0x51c218	0x4	importPlayList	the only call to toolsGetDirectoryM3u8, after "stSongInfo"; tools/build.py M3U_DIR_CALL
 demo	0x5207b4	0x4	check_mem_thd	`addiu $gp, $gp, -0x690`; tools/build.py DROP_CACHES
 demo	0x520cf8	0x4	platform_init	the only call to btctl_create_daemon_thread, after "int"; tools/build.py BT_INIT
@@ -489,9 +489,9 @@ demo	0x5f49d0	0x4	sub_5f44d8	the load of $25 for 2nd of 3 calls to input_method,
 demo	0x5f49e8	0x4	sub_5f44d8	the load of $25 for the only call to pages_set_active_by_name, after "space"; patch/language.c language_keyboard
 demo	0x5f4a78	0x4	sub_5f44d8	the load of $25 for the only call to input_method_set_lang, after "lang"; patch/language.c language_keyboard
 demo	0x5ff13c	0x4	hscroll_label_inner_width	`addiu $6, $zero, 0x2` (1st of 2 such), before 1st of 2 calls to style_get_int; patch/offsets.inc NP_CAPS_PX
-demo	0x5ff1ec	0x4	hscroll_label_text_edge_x	`addiu $6, $zero, 0x2` (2nd of 2 such), before 2nd of 2 calls to style_get_int, after "margin_left"; patch/navigation.c marq_moved
+demo	0x5ff1ec	0x4	hscroll_label_text_edge_x	`addiu $6, $zero, 0x2` (2nd of 2 such), before 2nd of 2 calls to style_get_int, after "margin_left"; patch/marquee.c marq_moved
 demo	0x5ff344	0x4	hscroll_label_step	`lwc1 $f0, 0x8c($16)` (1st of 2 such); patch/offsets.inc HSCROLL_SPEED
-demo	0x5ff75c	0x4	hscroll_label_on_timer_tick	`lbu $2, 0x78($16)` (1st of 6 such), before the only call to hscroll_label_stop; patch/navigation.c marq_gone
+demo	0x5ff75c	0x4	hscroll_label_on_timer_tick	`lbu $2, 0x78($16)` (1st of 6 such), before the only call to hscroll_label_stop; patch/marquee.c marq_gone
 demo	0x5ff81c	0x4	hscroll_label_on_timer_tick	`lbu $2, 0x7a($16)` (3rd of 6 such), before 1st of 2 calls to sub_5ff278; patch/offsets.inc HSCROLL_LOOP
 demo	0x5ff820	0x4	hscroll_label_on_timer_tick	`bnez $2, +48 words` (2nd of 3 such), before 1st of 2 calls to sub_5ff278; tools/build.py HSCROLL_ONCE
 demo	0x5ff838	0x4	hscroll_label_on_timer_tick	`lbu $2, 0x7b($16)` (4th of 6 such); patch/offsets.inc HSCROLL_YOYO
