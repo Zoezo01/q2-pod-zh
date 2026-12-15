@@ -157,7 +157,7 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-listen-together">Listen Together</a></b></td>
-    <td>Listen with a friend over Wi-Fi, even on different networks. Open <b>Library → Apps → Listen Together</b>, share a room code and compare cards to find songs you both have. Each Q2 plays its own copy.</td>
+    <td>Listen in sync with a friend on another Q2. Share a room code, search your card or browse music folders. If your friend needs the song, send it directly with their approval. In <b>Library → Apps → Listen Together</b>.</td>
     <td></td>
   </tr>
   <tr valign="top">
