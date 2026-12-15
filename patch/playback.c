@@ -517,7 +517,8 @@ static void make_order(entry *v) {
         shuffle(v, s.n);
         return;
     }
-    qsort(v, s.n, sizeof *v, compare);
+    /* Shuffle Albums or Folders keeps track order: the sort by shuffled group can do both. */
+    if (s.shuffle != 3) qsort(v, s.n, sizeof *v, compare);
     if (s.shuffle == 2 || s.shuffle == 4)
         for (unsigned i = 0, j; i < s.n; i = j) {
             for (j = i + 1; j < s.n && v[j].group == v[i].group; ++j) {}
@@ -532,8 +533,9 @@ static void make_order(entry *v) {
             s.cycle[j].rank = t;
         }
         for (unsigned i = 0; i < s.n; ++i) v[i].group = s.cycle[s.groups[v[i].index]].rank;
-        /* Stable group sort: rank is the within-group order just generated. */
-        for (unsigned i = 0; i < s.n; ++i) v[i].rank = i;
+        /* Only Albums and Songs needs the within-group shuffle kept. Clear the other ranks
+         * after reading the whole permutation: v can be s.cycle itself. */
+        for (unsigned i = 0; i < s.n; ++i) v[i].rank = s.shuffle == 4 ? i : 0;
         qsort(v, s.n, sizeof *v, compare);
     }
 }
