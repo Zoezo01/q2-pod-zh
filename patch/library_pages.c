@@ -146,29 +146,6 @@ void ringnav_cover_done(int row, int big, const char *key) {
     pthread_mutex_unlock((void *)aclist_mutex);
 }
 
-/* An artist's albums (load_localartist_list 1) group by name too, and a name there is usually one
- * row though another artist's album shares it, so each row takes its album's art_key in the split
- * Albums order: the same-named album in its folder, else by its album artist. ponytail: an album
- * across folders whose album artist isn't the row's keeps stock's key; look up its track's
- * albumsonger by fileurl if that shows. */
-static int same_dir(void *a, void *b) {
-    const char *x = P(a, REC_PATH), *y = P(b, REC_PATH);
-    unsigned n = x ? album_dir(x, 1) : 0;
-    return n && y && album_dir(y, 1) == n && !memcmp(x, y, n);
-}
-/* r's album among all's rows of its name: by folder, else album artist as r's artist; or -1. */
-static int artist_album(void *all, void *r) {
-    const char *name = P(r, REC_ALBUM), *artist = P(r, REC_ARTIST);
-    for (int by_dir = 1; by_dir >= 0; --by_dir)
-        for (unsigned j = 0; name && j < deque_size(all); ++j) {
-            void *a = deque_at(all, j);
-            const char *x = P(a, REC_ALBUM), *aa = P(a, REC_ALBUM_ARTIST);
-            if (x && !strcasecmp(x, name) &&
-                (by_dir ? same_dir(a, r) : aa && artist && !strcasecmp(aa, artist)))
-                return (int)j;
-        }
-    return -1;
-}
 extern int coverflow_artist(void *albums, void *guests, void *favs);
 extern void coverflow_by_year(void *albums);
 extern void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests);
@@ -191,18 +168,34 @@ static void *artist_albums(void *all, int cards) {
     deque_destroy(songs);
     return out;
 }
-/* The artist page's grid rows in mine's order (artist_albums, by year), as artist_album finds
- * them; rows it misses keep their order after. */
+/* Link the grid rows for each album in mine's order, with one last chain for misses. Prepending
+ * from the end preserves stock's order within each chain. A link is a row index plus one. */
 static void artist_order(void *list, void *mine) {
     unsigned n = deque_size(list), m = deque_size(mine);
-    int *at = calloc(n + 1, sizeof *at);
-    if (!at) return;
-    for (unsigned i = 0; i < n; ++i) at[i] = artist_album(mine, deque_at(list, i));
+    if (n < 2 || !m) return;
+    unsigned *next = calloc(n + m + 1, sizeof *next);
+    if (!next) return;
+    unsigned *first = next + n, last = m;
+    int ordered = 1;
+    struct album_ref *names = artist_names(mine);
+    for (unsigned i = n; i--;) {
+        int j = artist_album(mine, names, deque_at(list, i));
+        unsigned k = j < 0 ? m : (unsigned)j;
+        if (k > last) ordered = 0;
+        last = k;
+        next[i] = first[k];
+        first[k] = i + 1;
+    }
+    free(names);
+    if (ordered) {
+        free(next);
+        return;
+    }
     void *out = song_list();
-    for (unsigned k = 0; k <= m; ++k) /* k == m: the unmatched */
-        for (unsigned i = 0; i < n; ++i)
-            if (k < m ? at[i] == (int)k : at[i] < 0) _deque_push_back(out, deque_at(list, i));
-    free(at);
+    for (unsigned k = 0; k <= m; ++k)
+        for (unsigned j = first[k]; j; j = next[j - 1])
+            _deque_push_back(out, deque_at(list, j - 1));
+    free(next);
     songs_replace(list, out);
 }
 static int artist_cf_gone(void *win, event_t *event) {
@@ -277,9 +270,7 @@ static int artist_list(int tab) {
     if (tab != 1 || n <= 0 || !(st.art_keys = calloc((unsigned)n, sizeof(char *)))) return n;
     st.art_ids = calloc((unsigned)n, sizeof *st.art_ids);
     st.art_n = (unsigned)n;
-    all = _create_deque("stSongInfo");
-    deque_init_copy(all, list);
-    coverflow_split_artist(all);
+    all = coverflow_split_artist(list);
     /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
      * so coming back from it shows the stock grid; the covers' Also Appears On… card's songs come
      * from the same read. */
@@ -292,14 +283,16 @@ static int artist_list(int tab) {
     void *mine = artist_albums(all, hand && st.artist_cf == 1);
     coverflow_by_year(mine);
     artist_order(list, mine);
+    struct album_ref *names = artist_names(all);
     for (unsigned i = 0; i < st.art_n && i < deque_size(list); ++i) {
         void *r = deque_at(list, i);
-        int j = artist_album(all, r);
+        int j = artist_album(all, names, r);
         const char *k;
         char buf[256];
         if (j >= 0 && (k = split_key(buf, all, (unsigned)j))) st.art_keys[i] = strdup(k);
         if (j >= 0 && st.art_ids) st.art_ids[i] = album_id(deque_at(all, (unsigned)j));
     }
+    free(names);
     if (hand) {
         lp.art_cf_list = mine, mine = 0;
         lp.art_cf_veil = top;

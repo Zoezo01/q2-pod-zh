@@ -4243,10 +4243,16 @@ def test_an_artists_pages_albums_take_the_pages_name(fw, stand_in, records, on):
     ui = Ui(fw)
     ArtistPage(fw, ui)
     rows, songs = queen(records)
-    lib, made = artist(fw, stand_in, records, rows, songs, view=b'0', SPLITARTISTS=b'%d' % on), []
-    fw.mock('fw__create_deque', lambda *_: made.append(lib.d.new()) or made[-1])
-    # tagged as the list's first copy goes, the last step before: here a tag's 8-byte pointer runs into the next field
-    fw.mock('fw_deque_destroy', lambda q, *_: tag(rows[3], 'REC_ARTIST', b'Queen; David Bowie') if q == made[0] else 0)
+    lib = artist(fw, stand_in, records, rows, songs, view=b'0', SPLITARTISTS=b'%d' % on)
+    stock = set(lib.d.lists)
+
+    def destroy(q, *_):
+        # Tag after the last temporary list goes. Here an 8-byte pointer overlaps the album name.
+        del lib.d.lists[q]
+        if lib.d.lists.keys() == stock:
+            tag(rows[3], 'REC_ARTIST', b'Queen; David Bowie')
+
+    fw.mock('fw_deque_destroy', destroy)
     assert fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1) == 4
     assert C.c_char_p.from_address(rows[3] + O['REC_ARTIST']).value == (b'Queen' if on else b'Queen; David Bowie')
 
@@ -4268,6 +4274,45 @@ def test_an_artists_albums_tab_orders_its_albums_and_notes_their_ids(fw, st, sta
     out = C.create_string_buffer(64)
     fw.fn('ringnav_artist_art_name', C.c_int, C.c_char_p, C.c_uint, C.c_uint, C.c_char_p)(out, 64, 1, b'Stock')
     assert out.value == b'Stock'  # no name shared: stock's own key
+
+
+@pytest.mark.parametrize('others', [0, 12])
+def test_an_artist_album_prefers_its_folder_then_the_first_album_artist(fw, records, others):
+    q = Deques(fw)
+    rows = [records.song(album=b'LIVE', album_artist=b'Band', path=b'/m/First/1.flac'),
+            records.song(album=b'Live', album_artist=b'Band', path=b'/m/Second/1.flac'),
+            records.song(album=b'live', album_artist=b'Guests', path=b'/m/Third/CD1/1.flac')]
+    rows.extend(records.song(album=b'Studio %d' % i) for i in range(others))
+    albums = q.new(rows)
+    index = fw.fn('artist_names', C.c_void_p, C.c_void_p)(albums)
+    match = fw.fn('artist_album', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p)
+    assert bool(index) == bool(others)
+    for folder, want in [(b'Third/CD2', 2), (b'Elsewhere', 0)]:
+        r = records.song(album=b'Live', artist=b'BAND', path=b'/m/' + folder + b'/2.flac')
+        assert match(albums, index, r) == want
+    libc.free(index)
+
+
+def test_an_artists_grid_and_art_keys_do_not_scan_the_albums_per_row(fw, st, stand_in, records):
+    ArtistPage(fw, Ui(fw))
+    rows = [records.song(album=b'Live %03d' % i, path=b'/m/%d/1.flac' % i, kind=4) for i in range(120)]
+    songs = [records.song(album=b'LIVE %03d' % i, path=b'/m/%d/2.flac' % i) for i in reversed(range(0, 120, 2))]
+    lib = artist(fw, stand_in, records, rows, songs, view=b'0')
+    reads = 0
+
+    def at(q, i, *_):
+        nonlocal reads
+        reads += 1
+        return lib.d[q][i]
+
+    fw.mock('fw_deque_at', at)
+    assert fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1) == len(rows)
+    order = rows[::2] + rows[1::2]  # the matches first, then every unmatched row in its original order
+    assert lib.d[lib.show] == order
+    ids = C.cast(st('art_ids', C.c_void_p).value, C.POINTER(C.c_uint))
+    album_id = fw.fn('album_id', C.c_uint, C.c_void_p)
+    assert ids[:len(rows)] == [album_id(r) for r in order]
+    assert reads < 30 * len(rows)
 
 
 def test_an_artists_songs_tab_keeps_no_keys(fw, st, stand_in, records):

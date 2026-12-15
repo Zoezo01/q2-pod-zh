@@ -378,7 +378,11 @@ void *staged_music(int (*query)(void *), void *arg, int *count);
 /* coverflow_albums.c; album_only: list down to r's album */
 int staged_into(void *into, int (*query)(void *), void *arg),
     album_only(void *list, void *r, int at);
-int coverflow_split(void *list), coverflow_split_artist(void *list);
+int coverflow_split(void *list);
+void *coverflow_split_artist(void *list);
+struct album_ref;
+struct album_ref *artist_names(void *list);
+int artist_album(void *list, struct album_ref *names, void *r);
 /* Cover Flow, ratings and tag splits, for navigation.h and coverflow.h (both include this file) */
 void *queue_now(unsigned *pos, unsigned *n); /* coverflow.c: the playing record, or 0 */
 int queue_loaded(void);
