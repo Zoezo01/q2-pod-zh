@@ -1,7 +1,6 @@
 """upnext.c on its device path: View Queue's rows over a shuffled queue as playback.c orders it (the played,
 the playing one marked, then the next), Now Playing's count in that order, a row's tap, a Play/Pause hold's
-move, the page following the playing track, a queue changed under the page, the ⋯ page's Queue row, and the Shuffle
-button's count and list."""
+move, the page following the playing track, a queue changed under the page, and the Shuffle button's count and list."""
 import ctypes as C
 import itertools
 import mmap
@@ -9,7 +8,7 @@ import struct
 
 import pytest
 
-from conftest import O, Deques, in_fork, libc, stock_stub
+from conftest import O, Deques, libc
 
 PAGE = 0x7000
 EVT_CLICK, EVT_DESTROY, SEL, COUNT = O['EVT_CLICK'], O['EVT_DESTROY'], b'_ringnav_index', b'_ringnav_count'
@@ -421,40 +420,6 @@ def test_a_closed_page_lets_view_queue_open_a_new_one(fw, up):
     assert len(fw.calls('window_create')) == 2 and len(page.rows) == len(NAMES)
 
 
-def more_row(fw, page):
-    """Now Playing's ⋯ page as stock's init leaves it: the Queue row's button (PLAYMORE_ROWS' kind 2, first
-    here as on the Q2) bound to stock's row click with itself as ctx (an emitter item: ctx, then the handler at
-    12), and up_next_more run over it. The handler bound in its place."""
-    view, row, button = (C.create_string_buffer(0x100) for _ in range(3))
-    emitter, item = C.create_string_buffer(0x40), C.create_string_buffer(0x40)
-    struct.pack_into('<Q', emitter, 0, C.addressof(item))
-    struct.pack_into('<Q', item, 0, C.addressof(button))
-    struct.pack_into('<i', item, O['EMIT_TYPE'], EVT_CLICK)
-    struct.pack_into('<Q', item, 12, O['PLAYMORE_CLICK'])
-    C.c_void_p.from_address(C.addressof(button) + O['W_EMITTER']).value = C.addressof(emitter)
-    page.children[C.addressof(view)], page.children[C.addressof(row)] = [C.addressof(row)], [C.addressof(button)]
-    rows = O['PLAYMORE_ROWS']
-    C.memmove(rows, struct.pack('<8i', 2, 3, 4, 5, 6, 7, 0, 1), 32)
-    fw.fn('up_next_more', None, C.c_void_p)(C.addressof(view))
-    assert [a[:4] for _, a in fw.calls('widget_off_by_func')] == [(C.addressof(button), EVT_CLICK, O['PLAYMORE_CLICK'], C.addressof(button))]
-    (fn, ctx), = [(a[2], a[3]) for _, a in fw.calls('widget_on') if a[0] == C.addressof(button) and a[1] == EVT_CLICK]
-    assert ctx == C.addressof(button)
-    return C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(fn), ctx, (view, row, button, emitter, item)
-
-
-@in_fork
-def test_more_s_queue_row_opens_view_queue_s_list_under_a_shuffle_and_stock_s_page_otherwise(fw, up):
-    queue, page = up
-    click, ctx, keep = more_row(fw, page)
-    log = (C.c_long * 3)()
-    stock_stub(O['PLAYMORE_CLICK'], 0, log)
-    assert click(ctx, None) == 0 and len(fw.calls('window_create')) == 1 and log[0] == 0  # ours, not stock's
-    assert page.playing == [0]
-    page.close()
-    fw.fn('playback_clear', None)()  # no shuffle (stock's List Play): list order is play order
-    assert click(ctx, None) == 0 and log[0] == ctx and len(fw.calls('window_create')) == 1  # stock's own page
-
-
 class Peek(C.Structure):  # playback.c's peek: stock Shuffle's next, drawn ahead and held
     _fields_ = [('at', C.c_uint), ('index', C.c_uint), ('now', C.c_void_p), ('next', C.c_void_p)]
 
@@ -625,8 +590,7 @@ def test_the_shuffle_button_s_next_as_it_stands(fw, mcl, low, st):
     assert held() == -1  # a lone song has no next
 
 
-@in_fork
-def test_more_s_queue_under_the_shuffle_button_lists_the_counted_the_playing_and_the_next_and_switches_nothing(fw, mcl, low):
+def test_up_next_under_the_shuffle_button_lists_the_counted_the_playing_and_the_next_and_switches_nothing(fw, mcl, low):
     deques, pool = stock(fw, mcl, low)
     page, poll = Page(fw), fw.fn('playback_poll', None)
     for pos in (6, 0):
@@ -636,10 +600,7 @@ def test_more_s_queue_under_the_shuffle_button_lists_the_counted_the_playing_and
     state = lambda: (mcl.mode, fw.var('playback__s', C.c_int).value, list(deques[pool]),
                      C.string_at(C.addressof(held), C.sizeof(Peek)), fw.var('playback__rng', C.c_uint).value)
     before = state()
-    click, ctx, keep = more_row(fw, page)
-    log = (C.c_long * 3)()
-    stock_stub(O['PLAYMORE_CLICK'], 0, log)
-    assert click(ctx, None) == 0 and log[0] == 0  # ours, not stock's page
+    page.open()
     assert page.captions == [name(2), name(6), MARK + name(0), name(held.index)] and page.selected() == (2, 4)
     poll()  # and a pass after it
     assert state() == before and before[:2] == (2, 0)  # 89ae80dd's revert: Shuffle, no advanced play, pool, draw
@@ -648,14 +609,13 @@ def test_more_s_queue_under_the_shuffle_button_lists_the_counted_the_playing_and
     assert held.at == 4 and page.captions[-2:] == [MARK + name(4), name(held.index)]
 
 
-@in_fork
 def test_the_shuffle_button_s_list_plays_a_row_as_stock_s_page_does_and_a_hold_moves_nothing(fw, mcl, low):
     stock(fw, mcl, low)
     page = Page(fw)
     mcl.pos = 6
     fw.fn('playback_poll', None)()
-    click, ctx, keep = more_row(fw, page)
-    assert click(ctx, None) == 0 and page.names[:2] == [name(2), name(6)]
+    page.open()
+    assert page.names[:2] == [name(2), name(6)]
     page.props[C.addressof(page.view), SEL] = 0
     timers = len(page.timers)
     assert page.un_hold() == 1 and len(page.timers) == timers and page.toasts == []  # taken: nothing plays next

@@ -2161,7 +2161,9 @@ def test_a_play_next_stocks_shuffle_holds_goes_first_in_up_next(hold, recs, ui, 
     hold.choose('Play Next')  # Song 0, playing, once more after itself
     ui.due('qm_lit'), ui.due('qm_blinked')  # the row's blink, then the menu closes
     hold.choose('View Queue')
-    assert ui.nodes[ui.top()].name == 'upnext_page' and up_next_rows(ui)[:2] == ['\u25b6 Song 0', 'Song 0']  # playing, then next
+    assert ui.nodes[ui.top()].name == 'upnext_page' and up_next_rows(ui) == ['\u25b6 Song 0', 'Song 0']  # playing, then next
+    assert fw.fn('playback_stock_shuffle', C.c_int)() == 1
+    assert fw.fn('shuffle_forced', C.c_int)() == 1  # still queued for the actual Next
 
 
 SHUFFLE = ['Off', 'All Songs', 'Songs in Album', 'Albums', 'Albums and Songs']  # stock's play modes, in its order

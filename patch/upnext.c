@@ -1,14 +1,11 @@
 /* Up Next (docs/internals.md#queue-menu): View Queue's list while a shuffle is on, the tracks
  * played, the one playing and those after it, in play order. The hold menu's View Queue opens it
- * (queue_menu.c qm_run, up_next), and so does Now Playing's ⋯ page's Queue row (up_next_more),
- * there also under the Shuffle button, switching nothing; ringnav_keylong hands a Play/Pause hold
- * on a row to un_hold. */
+ * (queue_menu.c qm_run, up_next). ringnav_keylong hands a Play/Pause hold on a row to un_hold. */
 #include "navigation.h"
 
 /* Up Next's snapshot cap, at most half of it played rows. ponytail: ringnav navigates at most
  * MAX_ENTRIES (512) rows; a table_client page for more */
 #define UP_NEXT_ROWS 500
-#define PLAYMORE_CLICK_FN ((int (*)(void *, event_t *))PLAYMORE_CLICK)
 static struct {
     widget_t *page;             /* Up Next's page, one at a time */
     unsigned idx[UP_NEXT_ROWS]; /* its rows' queue indices */
@@ -98,27 +95,6 @@ void up_next(void) {
     if (un.page || !(un.page = page_open("upnext_page", un_closed, page_keyup))) return;
     un_fill();
     un_select(un.now);
-}
-/* Now Playing's ⋯ page's Queue row (onlinematch.c ringnav_playermore): Up Next under a shuffle,
- * advanced or the Shuffle button's, opened as it plays (no playback_listable, so nothing switches);
- * otherwise stock's click on its button, whose queue page is then in play order. */
-static int un_queue(void *ctx, event_t *event) {
-    if (!playback_option(0) && !playback_stock_shuffle()) return PLAYMORE_CLICK_FN(ctx, event);
-    up_next();
-    return 0;
-}
-void up_next_more(widget_t *view) {
-    for (unsigned i = 0; i < PLAYMORE_COUNT; ++i) {
-        int queue = ((const int *)PLAYMORE_ROWS)[i] == PLAYMORE_QUEUE;
-        widget_t *row = queue ? widget_get_child(view, i) : (void *)0,
-                 *button = row ? widget_get_child(row, 0) : (void *)0;
-        void *item = button ? click_bound(button, (void *)PLAYMORE_CLICK_FN) : (void *)0;
-        if (item) {
-            void *ctx = P(item, 0);
-            widget_off_by_func(button, EVT_CLICK, (void *)PLAYMORE_CLICK_FN, ctx);
-            widget_on(button, EVT_CLICK, un_queue, ctx);
-        }
-    }
 }
 /* A Play/Pause hold on a row (un_hold, deferred out of its dispatch; up_next_poll keeps the rows it
  * was held on till then, as over 250 played rows a change moves every row up one): the row's track

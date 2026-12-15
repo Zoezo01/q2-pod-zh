@@ -389,7 +389,7 @@ static const char *run(char *l, const char *id) {
         if (at >= deque_size(lq)) return NO_SONG;
         if (at == pos) return BAD;
         if (l[0] == 'r') return playback_queue_remove(at) ? 0 : NO_SONG;
-        /* advanced play first, as Up Next's (playback_listable) or Next Group's (stock modes) */
+        /* Advanced play first, keeping shuffle on when the Shuffle button set it. */
         if (playback_move(at) < 0 &&
             (!(playback_listable() || playback_set(2, playback_option(2))) ||
              playback_move(at) < 0))

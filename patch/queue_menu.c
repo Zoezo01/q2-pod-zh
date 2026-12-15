@@ -111,13 +111,17 @@ static void *qm_list(void) {
     return qm.qm_kind == QM_COVERFLOW ? page_tracks(qm_under()) : P(p_deque_showlist, 0);
 }
 
+/* Only folder and library queues have the hold menu on Now Playing. */
+int qm_local_queue(void) {
+    unsigned type = (unsigned)MCL(MCL_TYPE);
+    return (type == 1 || (type & 0xf000) == 0xf000) && airplayGetFlag() != 2;
+}
+
 void *qm_record(void) {
     if (qm.qm_kind == QM_PLAYING) {
         unsigned at, n;
         void *r = queue_now(&at, &n), *q = P(mcl_pdeqplaylist, 0);
-        unsigned type = (unsigned)MCL(MCL_TYPE);
-        return r && q == qm.qm_queue && at == st.qm_idx && n == st.qm_rows &&
-                       (type == 1 || (type & 0xf000) == 0xf000) && airplayGetFlag() != 2 &&
+        return r && q == qm.qm_queue && at == st.qm_idx && n == st.qm_rows && qm_local_queue() &&
                        rec_hash(r) == qm.qm_hash && queue_hash(q) == qm.qm_queue_hash
                    ? r
                    : 0;
@@ -416,17 +420,11 @@ static int qm_run(const void *unused) {
     } else if (r && a == QA_SAVE_QUEUE) {
         playlist_save_queue(qm.qm_queue);
     } else if (r && a == QA_QUEUE) {
-        /* A shuffle's play order is not the list's: ours (Up Next). A Play Next stock's Shuffle was
-         * holding (ringnav_shuffle) goes first in it, as advanced play has no forced pick. */
-        if (playback_listable()) {
-            void *queue = P(mcl_pdeqplaylist, 0);
-            unsigned at = st.qm_forced - 1;
-            st.qm_forced = 0;
-            if (queue && at < deque_size(queue) &&
-                rec_hash(deque_at(queue, at)) == st.qm_forced_hash)
-                playback_move(at);
+        /* The Shuffle button draws one song at a time. Show its history and held next song
+         * without starting a new shuffle or consuming a Play Next pick. */
+        if (playback_option(0) || playback_stock_shuffle())
             up_next();
-        } else
+        else
             navigator_to("playerqueue_page");
     } else if (a == QA_MORE && qm.qm_kind == QM_PLAYLIST) {
         if (r) navigator_to_with_context("localmusic/playlistsmore_page", (void *)(long)st.qm_idx);
@@ -842,16 +840,14 @@ int qm_hold(void) {
     }
     if (st.qm_dialog || qm.qm_timer || st.qm_playlist || !usable() ||
         (!playing && !allowed_top(top)) || window_manager_is_animating(wm) || pointer_down() ||
-        airplayGetFlag() == 2 || g_navbar_status)
+        (playing ? !qm_local_queue() : airplayGetFlag() == 2) || g_navbar_status)
         return 0;
     qm.qm_search = 0; /* here: an open menu or its picker still reads its row's list */
     if (playing) {
-        unsigned at, n, type = (unsigned)MCL(MCL_TYPE);
+        unsigned at, n;
         void *r = queue_now(&at, &n), *q = P(mcl_pdeqplaylist, 0);
         char *key = play_key();
-        if (!r || !key || (type != 1 && (type & 0xf000) != 0xf000) ||
-            !(qm.qm_timer = timer_add(qm_open, 0, 0)))
-            return 0;
+        if (!r || !key || !(qm.qm_timer = timer_add(qm_open, 0, 0))) return 0;
         qm.qm_kind = QM_PLAYING;
         qm.qm_cls = 0xf001;
         qm.qm_queue = q;

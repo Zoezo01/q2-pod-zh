@@ -998,6 +998,26 @@ def up_next(q):
     return rows[playing + 1:]
 
 
+def test_view_queue_keeps_the_shuffle_buttons_history_and_next_song(q2):
+    files, tags = music_card()
+    q = q2(files, tags)
+    q.update()
+    q.call('mclSetPlayMode', SHUFFLE)
+    q.songs()
+    q.pick('Dawn', SONGS)
+    q.play_for(2 * SONG)
+    first, second, current = [title_of(q, p) for p in q.opened]
+    pool = q.pool_left()
+    held = q.fw.fn('playback_held', C.c_int)()
+    assert held >= 0
+    next_song = text_of(q.deques[q.queue][held], 'title')
+    q.hold_playing(QA['QUEUE'])
+    assert [title for title, _ in q.rows_of(q.last('scroll_view_create'))] == [first, second, '▶ ' + current, next_song]
+    assert q.pool_left() == pool and q.now_playing()[0] == '3 of 7'
+    q.play_for(SONG)
+    assert title_of(q, q.opened[-1]) == next_song and q.now_playing()[0] == '4 of 7'
+
+
 def test_shuffle_albums_plays_each_album_whole_in_turn_as_up_next_said(q2):
     files, tags = music_card()
     q = q2(files, tags)

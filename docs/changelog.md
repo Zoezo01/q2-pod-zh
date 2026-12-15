@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.3**:
+  - On Now Playing, hold Play/Pause for **View Queue**, **Add to Playlist** and **Go to Album**. The **⋯** menu no longer repeats them. If you used the Shuffle button, **View Queue** now keeps your shuffle and shows the songs played, the current song and the next song once chosen (#765).
   - Card themes can slide the artwork and its moving parts as you swipe between Now Playing pages while keeping the progress bar frame in place.
   - Scrolling folders with **Folder Album Cover** on keeps images in memory when there’s room, including in Podcasts and Audiobooks.
   - The Q2 checks free space again when the card mounts after startup, a swap or USB storage. About could show 0 GB and album covers could stay blank.

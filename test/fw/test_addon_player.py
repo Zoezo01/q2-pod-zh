@@ -381,9 +381,8 @@ def test_upnext_is_empty_in_the_queue_s_own_order_and_lists_any_other(fw, mcl, r
     assert player.state()['upnext'] == '1,3,2'  # its first in its own place, the rest not
 
 
-def test_play_next_under_stock_shuffle_turns_advanced_play_on_as_view_queue_does(fw, player):
-    """playnext turns advanced play on first if it isn't, as View Queue's (playback_listable) does: under stock
-    Shuffle, advanced Shuffle Songs (shuffle 1, repeat 5), the row first in Up Next."""
+def test_play_next_under_stock_shuffle_turns_advanced_play_on(fw, player):
+    """playnext turns stock Shuffle into Shuffle Songs (shuffle 1, repeat 5), the row first in Up Next."""
     player.mcl.mode = 2  # stock Shuffle
     assert player.ask(b'x\nplaynext 2\n') == b'x ok\n'
     s = player.state()

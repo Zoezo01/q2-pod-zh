@@ -1219,16 +1219,28 @@ def summed(fw, job, state=LJ_DONE, **counts):
 
 
 @pytest.mark.parametrize('since', [0, 1])
-def test_more_has_no_delete_for_a_playlists_song_played_from_its_cover(fw, more_rows, since):
-    """A playlist's song played from its cover is a song list (0xf001), whose Delete takes it out of the library:
-    Delete's row (kind 7, sixth) is hidden while that queue is the last loaded, and shows once another loads."""
+@pytest.mark.parametrize('kinds', [(2, 3, 4, 5, 6, 7, 0, 1), (6, 0, 3, 7, 2, 5, 1, 4)])
+def test_more_leaves_queue_playlist_and_album_to_the_hold_menu(fw, mcl, more_rows, kinds, since):
+    """Hide by action, even if stock changes the order. Delete also stays hidden for a song played
+    from a playlist cover until another queue loads."""
+    mcl.type = 0xf001
+    C.memmove(O['PLAYMORE_ROWS'], struct.pack('<8i', *kinds), 32)
     more, rows, hidden = More(fw), [widget() for _ in range(8)], []
     fw.mock('widget_get_child', lambda w, i, *_: C.addressof(rows[i]) if w == C.addressof(more.view) else 0)
     fw.mock('widget_set_visible', lambda w, on, *_: None if on else hidden.append(w))
     fw.var('playback_loads', C.c_uint).value = 7 + since
     fw.var('coverflow__cover_load', C.c_uint).value = 7  # coverflow.c's play, after its load
     more.open()
-    assert hidden == ([] if since else [C.addressof(rows[5])])
+    omitted = {2, 3, 5} if since else {2, 3, 5, 7}
+    assert hidden == [C.addressof(row) for row, kind in zip(rows, kinds) if kind in omitted]
+
+
+@pytest.mark.parametrize('kind, receiver', [(0xf1, 0), (0xf2, 0), (1, 2)])
+def test_more_keeps_its_rows_without_a_local_hold_menu(fw, mcl, more_rows, kind, receiver):
+    mcl.type = kind
+    fw.mock('airplayGetFlag', lambda *_: receiver)
+    More(fw).open()
+    assert not fw.calls('widget_set_visible')
 
 
 def test_download_album_lyrics_from_the_more_page_to_the_card(fw, mcl, records, more_rows):

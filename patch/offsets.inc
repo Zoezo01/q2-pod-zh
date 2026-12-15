@@ -753,15 +753,15 @@ static inline int arc_out(int r, int y) {
 #define TAGLIB_PROPERTY_GET 0xb4dc
 #define TAGLIB_PROPERTY_FREE 0xb700
 /* Now Playing's ⋯ page (playermore_page_init @0x53da80): its 8 rows' kinds by position, which the
- * row click (PLAYMORE_CLICK, bound on each row's button with the button as ctx) reads at the button
- * name's atoi, and Download Cover & Lyrics' kind (get_playmore_showinfo @0x50f918:
- * player_onlinesearch). Kinds 2 to 6 open a screen (Queue, Add to Playlist, Download Cover &
- * Lyrics, Album and Artist info); 0 A-B Repeat, 1 Speed and 7 Delete's confirm don't. */
+ * row click (0x53d8dc) reads at the button name's atoi, and Download Cover & Lyrics' kind
+ * (get_playmore_showinfo @0x50f918: player_onlinesearch). Kinds 2 to 6 open a screen (Queue,
+ * Add to Playlist, Download Cover & Lyrics, Album and Artist info). */
 #define PLAYMORE_ROWS 0x78b790
 #define PLAYMORE_COUNT 8
-#define PLAYMORE_CLICK 0x53d8dc
 #define PLAYMORE_QUEUE 2
+#define PLAYMORE_PLAYLIST 3
 #define PLAYMORE_SEARCH 4
+#define PLAYMORE_ALBUM 5
 #define PLAYMORE_DELETE 7
 #define PLAYMORE_INTO_FIRST 2
 #define PLAYMORE_INTO_LAST 6

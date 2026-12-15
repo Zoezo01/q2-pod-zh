@@ -194,7 +194,7 @@ m=PlaybackMachine(); m.handlers.pop(syms['config_playmode'],None); all=m.deque(l
 was=m.fn('playback_unshuffle'); mode(2,1); m.fn('ringnav_load',m.deque([m.song('a'),m.song('b')]),0,0xf001); m.fn('playback_shuffle',was)
 assert m.fn('playback_groups',all,0)==1 and m.mcl('MCL_MODE')==3 and m.fn('playback_option',0)==3; checks+=1
 
-# View Queue's order (playback_listable): stock Shuffle (MCL_MODE 2, no advanced play) becomes Shuffle
+# A card app's playnext (playback_listable): stock Shuffle (MCL_MODE 2, no advanced play) becomes Shuffle
 # Songs, keeping no mode to restore; any other stock mode lists stock's queue. Advanced play keeps
 # its own settings: Shuffle off (MCL_MODE still 2) lists in queue order, unchanged.
 for mode_now,listed in ((2,1),(0,0),(3,0)):

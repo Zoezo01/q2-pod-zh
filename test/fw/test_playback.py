@@ -1648,7 +1648,7 @@ def test_a_mode_choice_ends_advanced_play_but_stock_shuffle_keeps_groups(fw, pla
 
 
 def test_listable(fw, player, mcl):
-    """View Queue under stock Shuffle takes the queue over as Shuffle Songs (playback_listable):
+    """A card app's playnext under stock Shuffle takes the queue over as Shuffle Songs (playback_listable):
     Previous after a Next comes back to the song playing (docs/manual/guide.html: Previous follows the songs that you
     played), and the other two songs play next. Shuffle Off ends it."""
     listable = fw.fn('playback_listable', C.c_int)

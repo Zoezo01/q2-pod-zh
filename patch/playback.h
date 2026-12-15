@@ -6,7 +6,7 @@ int playback_set(int kind, int value);
 int playback_groups(void *all, int folder);
 int playback_unshuffle(void);   /* the stock mode Shuffle Songs replaces */
 int playback_shuffle(int mode); /* the queue as Shuffle Songs, Repeat All; the next restores mode */
-int playback_listable(void);    /* View Queue: a shuffle's order is up (stock Shuffle given one) */
+int playback_listable(void);    /* playnext: give stock Shuffle an order for playback_move */
 unsigned playback_place(unsigned at); /* "X of N": at's place in a shuffle's order, else at */
 unsigned playback_played(unsigned *out, unsigned max); /* View Queue: played, oldest first */
 int playback_held(void);          /* the Shuffle button's next, read only; else -1 */
