@@ -785,7 +785,8 @@ static int pl_add_pass(const void *unused) {
         if (blocked) return 8; /* RET_REPEAT: keep this timer until finishing is safe */
     }
     pa.timer = 0;
-    int after = pl_count(pa.dest), in = checkPlayListExist(deque_at(songs, pa.first), pa.dest);
+    int after = pl_count(pa.dest);
+    int in = after <= pa.before && checkPlayListExist(deque_at(songs, pa.first), pa.dest);
     int added = after > pa.before || (after < 0 && in);
     const char *said = added ? tr("Added to Playlist")
                        : in  ? tr("Already in playlist")

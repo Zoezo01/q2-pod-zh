@@ -2484,6 +2484,7 @@ def test_a_row_of_songs_adds_the_songs_play_next_would_queue(hold, recs, ui, st,
     assert all(ui.handlers(r, EVT_CLICK) == [ui.fn('qm_playlist_pick')] for r in rows)  # never stock's pick
     pick(ui, rows[0])
     assert lists.calls == [(cls, r, 1) for r in songs] and lists.paths(1) == [field(r, REC_PATH) for r in songs]
+    assert not fw.calls('checkPlayListExist')  # the count grew, so no second lookup of the first song
     assert ui.toasts == ['Added to Playlist'] and not st('qm_playlist', C.c_void_p).value
 
 
