@@ -4910,6 +4910,24 @@ def test_a_cover_over_128_px_or_of_no_known_size_is_none(fw, data, art):
     assert p.top.art == art
 
 
+def test_a_cover_list_reads_each_header_once_including_appended_rows(fw):
+    """The URI table fills before the first page ends. Later rows still need their own image
+    or none, even across a bitmap word boundary and on the page replacing Loading."""
+    p = Page(fw)
+    paths = [art_path(b'op%d' % i, b'') for i in range(ADDON_ROWS + 3)]
+    for path in paths:
+        p.world.files[path] = jpeg()
+    del p.world.files[paths[31]]
+    p.world.files[paths[-2]] = jpeg(129, 64)
+    opened = []
+    fw.mock('fw_fopen', lambda path, mode, *_: opened.append(C.string_at(path)) or p.world.fopen(path, mode))
+    names = unloads(fw)
+    p.answer(msg=b'pages', cursor=b'next', rows=rows_of(0, ADDON_ROWS))
+    p.answer(msg=b'pages', rows=rows_of(ADDON_ROWS, 3))
+    assert [path for path in opened if b'.art/' in path] == paths
+    assert names == [b'file://' + path for path in paths if path not in (paths[31], paths[-2])]
+
+
 def test_a_uris_escapes_are_undone_before_the_key(fw):
     """addon.c art_file hashes the field as spot_reply left it: the app's value, not its wire form."""
     p = Page(fw)
