@@ -311,6 +311,7 @@ demo	0x5367bc	0x4	folder_row_set_name	the load of $25 for the only call to tk_sn
 demo	0x5367c4	0x4	folder_row_set_name	`lw $6, 0x8($17)`, the delay slot of the only call to tk_snprintf, after "scrlabel_name"; tools/build.py FOLDER_NAME
 demo	0x536818	0x4	folder_row_set_name	`addiu $6, $zero, 0x46`, after "s_scrlabel_red24l"; patch/ipod.json immediates art_body (row background, hit target and full-height children)
 demo	0x53683c	0x4	folder_row_set_name	the only call to widget_resize, after "s_scrlabel_red24l"; tools/ipod.py patch_code
+demo	0x536d44	0x4	folder_table_scroll_covers	the only call to toolsGetSysMemFree; tools/build.py FOLDER_MEMORY
 demo	0x536d88	0x4	folder_table_scroll_covers	`addiu $16, $zero, 0x4e`, before the only call to widget_lookup; patch/ipod.json immediates art_pitch (row creation, reset or artwork offset divisor)
 demo	0x537754	0x4	folder_row_pool_init	`addiu $2, $zero, 0x4e`, before the only call to table_row_create, after "img_choice"; patch/ipod.json immediates art_pitch (row creation, reset or artwork offset divisor)
 demo	0x53778c	0x4	folder_row_pool_init	`addiu $17, $zero, 0x46`, the delay slot of 1st of 2 calls to widget_use_style, after "img_choice"; patch/ipod.json immediates art_body (row background, hit target and full-height children)

@@ -789,6 +789,9 @@ LYRIC_OPEN = (0x5bfe0c, 0x0320f809)
 # row's jal coverflow_folder_cover, which tries the folder's first song by name first.
 GRID_COVER = ((0x4f8edc, 0x4f8ed8, 'coverflow_album_cover'), (0x4f9fd8, 0x4f9fc8, 'coverflow_folder_cover'),
               (0x4fa094, 0x4fa090, 'coverflow_grid_cover'))
+# Folder's scroll handler clears the whole image cache at 25 MiB or less. Count reclaimable
+# memory too. Its signed comparison still clears the cache on mem_available_kb's unknown (-1).
+FOLDER_MEMORY = 0x536d44
 # Stock's three libpng routines never test their _setjmp, so a libpng error's longjmp started the read or the write
 # again, forever (coverflow_art.c, PNG_GUARD): the reader for an embedded PNG (0x5ccf8c), and toolsGrayPngConvRgbPng's
 # read and write of a PNG cover file. Each row: the jalr png_init_io after the _setjmp, which becomes jal its
@@ -2779,6 +2782,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, 0x5bfe04) == lw['fopen'],
           'lyric file: expected fopen import')
     patch_word(patched, *LYRIC_OPEN, jal(ps['ringnav_lrc_open']), 'lyric files read as tags are')
+    check(word(raw_demo, FOLDER_MEMORY - 4) == lw['toolsGetSysMemFree'],
+          'folder scroll: expected toolsGetSysMemFree import')
+    patch_word(patched, FOLDER_MEMORY, 0x0320f809, jal(ps['mem_available_kb']), 'folder scroll uses available memory')
     for call, load, fn in GRID_COVER:
         check(word(raw_demo, load) == lw['toolsGetAlbumCover'],
               'grid cover: expected toolsGetAlbumCover import')

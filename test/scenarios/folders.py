@@ -1,6 +1,21 @@
 """Podcasts and Audiobooks folders, Folder visits and the card going."""
 from q2emu import *
 
+# With Folder Album Cover on, scrolling should keep the image cache when Linux can reclaim
+# enough memory. Stock reads only MemFree and drops every image on every scroll in that case.
+for available,drop in ((25601,False),(25600,True),(None,True)):
+    m=UsbMachine(); m.mock('deque_size','local_songercover_folder')
+    view=m.node('table_client','tableclient_folder'); win=m.node('window','folder_page',[view])
+    m.byte(syms['g_folder_layer'],3); m.byte(syms['g_foldercover_flag'],1)
+    if available is not None: m.files['/proc/meminfo']=b'MemFree:5000 kB\nMemAvailable:%d kB\n'%available
+    for offset in (0,320,640):
+        m.nodes[view]['yoffset']=offset
+        m.word(syms['albumcover_taskstate'],2)  # paused at scroll start
+        assert m.call(address=0x536ce8,args=(win,0,0,0),gap=0)==0
+        assert sum(c[0]=='image_manager_unload_all' for c in m.calls)==int(drop)
+        assert [c[2] for c in m.calls if c[0]=='local_songercover_folder']==[9]
+    passed()
+
 # Podcasts and Audiobooks: a row each, above upkeep, only for the card's top-level folder of that name (case
 # aside, a directory). A press opens folder_page there as a deeper folder (layer 3, stock reload, title
 # and rebuild); Back there leaves the page (layer 1 before stock's step down), and only for that root.
