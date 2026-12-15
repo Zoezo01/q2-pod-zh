@@ -146,14 +146,15 @@ static int plays_index(play_index *ix) {
     int any = 0;
     memset(ix->head, 0, sizeof ix->head);
     if (!plays_load(0)) return 0;
-    for (unsigned i = PLAYS_SLOTS; i; --i) {
+    unsigned i = PLAYS_SLOTS;
+    do {
         unsigned key = st.plays[i - 1].key;
         if (!key) continue;
         unsigned bucket = key % PLAYS_SLOTS;
         ix->next[i - 1] = ix->head[bucket];
         ix->head[bucket] = (unsigned short)i;
         any = 1;
-    }
+    } while (--i);
     return any;
 }
 static unsigned play_slot(const play_index *ix, unsigned key) {
