@@ -60,7 +60,7 @@ def stock_bytes():
 
 # Standby limit (docs/internals.md#standby-limit).
 RTC_NOW, RTC_ALARM, STATE = '/sys/class/rtc/rtc0/since_epoch', '/sys/class/rtc/rtc0/wakealarm', '/mnt/data/q2-state'
-LIMITS = [0, O['STANDBY_LIMIT_1'], O['STANDBY_LIMIT_2'], O['STANDBY_LIMIT_3']]
+LIMITS = [0, O['STANDBY_LIMIT_1'], O['STANDBY_LIMIT_2'], O['STANDBY_LIMIT_3'], O['STANDBY_LIMIT_4']]
 
 
 class Rtc(Files):
@@ -106,7 +106,7 @@ def standby(fw, rtc, limit, slept, result=7):
     return fw.fn('ringnav_standby', C.c_int)(), seen
 
 
-@pytest.mark.parametrize('limit', [1, 2, 3])
+@pytest.mark.parametrize('limit', [1, 2, 3, 4])
 def test_standby_sets_the_alarm_its_limit_ahead_and_clears_it_after(fw, st, limit):
     rtc = Rtc(fw)
     start = rtc.now

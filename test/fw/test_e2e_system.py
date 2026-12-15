@@ -1024,16 +1024,15 @@ def alarms(q2):
     return [data for path, data in q2.disk.written if path == RTC_ALARM]
 
 
-@pytest.mark.parametrize('presses, hours, late', [(1, O['STANDBY_LIMIT_1'], 5), (2, O['STANDBY_LIMIT_2'], 0),
-                                                 (3, O['STANDBY_LIMIT_3'], 5)])
-def test_a_standby_limit_chosen_on_power_ends_that_long_a_standby_in_a_power_off(q2, presses, hours, late):
+@pytest.mark.parametrize('presses, saved, hours, late', [(1, 1, 1, 5), (2, 2, 8, 0), (3, 4, 12, 0), (4, 3, 24, 5)])
+def test_a_standby_limit_chosen_on_power_ends_that_long_a_standby_in_a_power_off(q2, presses, saved, hours, late):
     q2.fw.var('g_standbyflag', C.c_ubyte).value = 1  # Auto-standby on: the limit counts only in a Standby
     q2.open('systemset/powermanager_page')
     assert q2.screen.row('Standby Limit') == 'Standby Limit: Off'
     for _ in range(presses):
         q2.screen.click('Standby Limit')
     assert q2.screen.row('Standby Limit') == f'Standby Limit: {hours} h'
-    assert q2.flash.get('Q2POD', 'STANDBYLIMIT') == str(presses)
+    assert q2.flash.get('Q2POD', 'STANDBYLIMIT') == str(saved)
     q2.power_on()
     q2.loop()
     start = q2.rtc

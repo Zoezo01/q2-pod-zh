@@ -11114,8 +11114,8 @@ assert click(4)==[(0,'SYSSET','CARMODE')] and m.u.mem_read(syms['g_carmode'],1)=
 class AutoStandby(QueueMachine):
     def __init__(self): super().__init__(); self.byte(syms['g_standbyflag'],1)
 m.byte(syms['g_standbyflag'],1)
-limits=[f"Standby Limit: {O[f'STANDBY_LIMIT_{i}']} h" for i in (1,2,3)]
-for v,want in ((1,limits[0]),(2,limits[1]),(3,limits[2]),(0,'Standby Limit: Off')):
+limits=[f'Standby Limit: {hours} h' for hours in (1,8,12,24)]
+for v,want in zip((1,2,4,3,0),[*limits,'Standby Limit: Off']):
     assert click(0)==[(v,'Q2POD','STANDBYLIMIT')] and texts()[0]==want
 passed()
 # Volume guard (#46; its wheel engine in test/playback.py): off by default, the dark wheel as stock;
@@ -11483,7 +11483,7 @@ assert texts()==[limits[1],f"Charge Limit ({O['CHARGE_STOP']}%)",'USB DAC Chargi
 m,rows,texts,*_=settings_page('display','scroll_view_display',{'WAKEDOUBLE':'1','VOLGUARD':'1'},stock_rows=3,sub=3)
 assert texts()[6:]==['Wake: Double Press','Volume Guard']
 assert m.get(payload_syms['wheel_guard'])==1; passed()
-m,rows,texts,*_=settings_page('power','scroll_view_powermanager',{'STANDBYLIMIT':'4'},cls=AutoStandby)
+m,rows,texts,*_=settings_page('power','scroll_view_powermanager',{'STANDBYLIMIT':'5'},cls=AutoStandby)
 assert texts()[0]=='Standby Limit: Off'; passed()  # out of range: Off
 import scenarios.settings_playback
 # Mono Audio with the EQ off and the player stopped (mono_sync): the filter is not attached until something

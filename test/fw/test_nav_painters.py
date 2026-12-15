@@ -1891,19 +1891,18 @@ def test_remind_daily_off_in_config_reads_off(fw):
     assert pod_value(fw, 'POD_REMIND_DAILY') == 0
 
 
-def test_standby_limit_cycles_its_four_choices_and_saves_each(fw):
+def test_standby_limit_cycles_in_hour_order_and_keeps_existing_saved_values(fw):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
     fw.var('g_standbyflag', C.c_ubyte).value = 1  # Auto-standby on
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     standby = view.children[0]
     texts = []
-    for _ in range(4):
+    for _ in range(5):
         click(ui, standby)
         texts.append(ui.text(label_of(standby)))
-    hours = [O[f'STANDBY_LIMIT_{k}'] for k in (1, 2, 3)]
-    assert [re.findall(r'\d+', t) for t in texts] == [[str(h)] for h in hours] + [[]]  # each limit's hours, then none
+    assert [re.findall(r'\d+', t) for t in texts] == [['1'], ['8'], ['12'], ['24'], []]
     assert texts[-1].endswith('Off')
-    assert settings.written == [('STANDBYLIMIT', v) for v in (1, 2, 3, 0)]
+    assert settings.written == [('STANDBYLIMIT', v) for v in (1, 2, 4, 3, 0)]
 
 
 def test_standby_limit_without_auto_standby_says_so_and_keeps_its_choice(fw):

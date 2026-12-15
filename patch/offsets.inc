@@ -525,11 +525,12 @@ static inline int arc_out(int r, int y) {
 #define FF_GRACE_MS 1000
 /* A source's cover (source.c), sized on the UI thread: a track's every try shares it. */
 #define UI_FF_WAIT_MS 3000
-/* Standby limit (docs/internals.md#standby-limit): its three choices after Off, in hours of one
- * Standby, after which the Q2 powers off. */
+/* Standby limit (docs/internals.md#standby-limit): hours until power-off by saved choice.
+ * Keep 3 at 24 hours for existing settings. */
 #define STANDBY_LIMIT_1 1
 #define STANDBY_LIMIT_2 8
 #define STANDBY_LIMIT_3 24
+#define STANDBY_LIMIT_4 12
 /* Auto-shutdown's times (docs/internals.md#auto-shutdown-times): stock's four, then six more
  * (system.c ringnav_shutdown_time), on the Standby page's rows 2 to SHUTDOWN_TIMES + 1. */
 #define SHUTDOWN_TIMES 10

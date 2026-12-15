@@ -369,10 +369,15 @@ static const struct {
              { &tidal_title, "TIDALTITLE" },
              { &np_anim, "NPANIM" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
-/* a row's choices: Artist albums and the lock screen's Background and Slider three, Standby limit
- * and Crossfeed four, every other row two */
+/* STANDBYLIMIT 3 stays 24 h. Cycle through 12 h (4) between 8 h and 24 h. */
+static const unsigned char standby_next[] = { 1, 2, 4, 0, 3 };
+const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3,
+                                   STANDBY_LIMIT_4 };
+_Static_assert(sizeof standby_hours / sizeof *standby_hours == sizeof standby_next,
+               "hours for each Standby Limit choice");
 static int pod_choices(unsigned i) {
-    if (i == POD_STANDBY || i == POD_CROSSFEED) return 4;
+    if (i == POD_STANDBY) return sizeof standby_next;
+    if (i == POD_CROSSFEED) return 4;
     return i == POD_ARTIST_CF || i == POD_LOCKGROUND || i == POD_LOCKSLIDER ? 3 : 2;
 }
 void pod_settings(void) {
@@ -420,8 +425,6 @@ int ringnav_bt_connect_start(int pause) {
     int saved = media_owner() == 1 ? mclGetSavePlayStatus() : 0; /* 2 playing, 3 paused */
     return saved == 2 || saved == 3 ? player_save_start(saved == 3) : 0;
 }
-/* Standby limit's hours per choice: pod_text's row and ringnav_standby (system.c) sleep by it. */
-const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3 };
 void pod_text(int i) {
     static const char *const names[][4] = {
         { N_("Charge Limit (%u%%)") },
@@ -434,8 +437,7 @@ void pod_text(int i) {
         { N_("Artist Album Order: Year"), N_("Artist Album Order: A–Z") },
         { N_("Volume Guard") },
         { N_("Hold Return: Recent"), N_("Hold Return: Home") },
-        { N_("Standby Limit: Off"), N_("Standby Limit: %u h"), N_("Standby Limit: %u h"),
-          N_("Standby Limit: %u h") },
+        { N_("Standby Limit: Off"), N_("Standby Limit: %u h") },
         { N_("Control Device Volume") },
         { 0 }, /* Sort's from coverflow.c */
         { N_("Refresh Cover Flow") },
@@ -507,7 +509,7 @@ void pod_text(int i) {
                                    : 0;
     const char *toggle = names[i][0] && !names[i][1] && i != POD_CF_REFRESH ? tr(names[i][0]) : 0;
     char room[128];
-    const char *text = toggle ? toggle : tr(names[i][v]);
+    const char *text = toggle ? toggle : tr(names[i][i == POD_STANDBY ? !!v : v]);
     if (i == POD_STANDBY && !g_standbyflag) /* only Auto-standby's timer starts a Standby */
         text = tr("Standby Limit: Standby Off");
     else if (i == POD_CHARGE || (i == POD_STANDBY && v))
@@ -575,7 +577,7 @@ int pod_click(void *ctx, event_t *event) {
         write_int_config(g_time24h_flag, "SYSSET", "TIME24H");
     } else {
         int *value = pods[i].value;
-        *value = (*value + 1) % pod_choices(i);
+        *value = i == POD_STANDBY ? standby_next[*value] : (*value + 1) % pod_choices(i);
         write_int_config(*value, "Q2POD", pods[i].key);
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
