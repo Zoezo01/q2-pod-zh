@@ -157,8 +157,9 @@ void source_poll(int slot, const char *id, const char *raw) {
 
 /* media_yield: something else takes the output, and the keys with it, paused or playing. A playing
  * source is told to stop and given up to SRC_YIELD_MS to say so and for its sink to let the device
- * go (a paused one's sink too), once: a second take before the next poll doesn't wait. May run on
- * the player's thread: no widgets. */
+ * go (a paused one's sink too), once: a second take before the next poll doesn't wait. An app with
+ * its own player has no such socket: it closes the device before it says paused. May run on the
+ * player's thread: no widgets. */
 void source_yield(void) {
     if (!source_status()) return;
     src.local = 1;
@@ -169,8 +170,10 @@ void source_yield(void) {
     char path[48], raw[QR_RAW], state[12] = "playing";
     path_of(src.id, ".state", path, sizeof path);
     unsigned start = time_now_ms();
+    int slot = src.slot;
     while (time_now_ms() - start < SRC_YIELD_MS) {
         sleep_ms(20);
+        if (src.slot != slot) return; /* a poll made another app the source: its start stands */
         state_read(path, raw, sizeof raw);
         field(raw, "state", state, sizeof state);
         /* an app may say paused before its sink closes the device: hciplayer's open would fail */

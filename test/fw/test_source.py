@@ -254,6 +254,26 @@ def test_a_source_just_paused_whose_sink_still_has_the_device_is_waited_on_too(f
     assert 300 <= src.world.ms - before < 320 and src.to(b'fm') == [] and owner(fw) == 1
 
 
+def test_another_source_starting_during_the_wait_keeps_its_start(fw):
+    """A poll may run while the player's thread waits: the wait is the paused source's, and ends with it."""
+    src = playing(fw, other=b'name=Other\nsource=1\n', sink_after=0)
+    src.heard(b'fm', PAUSED_TRACK)
+    before, slept = src.world.ms, src.sleep
+
+    def sleep(ms, *_):
+        slept(ms)
+        if src.world.ms - before == 500:
+            src.state(b'other', TRACK)
+            fw.fn('addon_poll', None)()
+
+    fw.mock('sleep_ms', sleep)
+    fw.fn('ringnav_start_player', C.c_int)()
+    takes = len(fw.calls('mclSetPcmMode'))
+    assert src.world.ms - before == 500 and src_(fw).slot == src.slot[b'other'] + 1 and src_(fw).playing
+    src.poll()
+    assert len(fw.calls('mclSetPcmMode')) == takes and owner(fw) == 4  # no second start of what already plays
+
+
 def test_a_sink_that_never_goes_is_waited_on_1_5_s_in_all(fw):
     src = playing(fw, pause_after=100, sink_after=0)
     before = src.world.ms
