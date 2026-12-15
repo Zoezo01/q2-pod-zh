@@ -867,11 +867,11 @@ void t9_box(widget_t *page, widget_t *edit,
 const char *output_device(char *vol); /* output_volume.c */
 void dac_take(void);                  /* output_volume.c */
 void player_off(void);                /* output_volume.c */
-/* navigation.c: the theme's font for role on w, or stock's */
+/* theme_fonts.c: the theme's font for role on w, or stock's */
 int theme_font(widget_t *w, int role, int was);
 int font_as(widget_t *w, int face, int px, int role, int was);
 void face_states(widget_t *w, const char *face,
-                 int px);           /* navigation.c: the face in every label state */
+                 int px);           /* theme_fonts.c: the face in every label state */
 #define FONT_ROW (-2)               /* was: cache the answer in w's own "_font" prop */
 void marq_restart(widget_t *row);   /* marquee.c: its title changed, its marquee re-armed */
 void list_stop_scroll(widget_t *w); /* navigation.c: its scroll animation stopped */

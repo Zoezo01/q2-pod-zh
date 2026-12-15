@@ -50,3 +50,69 @@ font_t *picked_face(const font_t *asked, unsigned chr) {
                                                                           : 0;
     return f && stbtt_FindGlyphIndex((const char *)f + STB_INFO, (int)chr) && !typing() ? f : 0;
 }
+
+/* A label's face in every state the labels style: the face, and px when it is not 0. */
+void face_states(widget_t *w, const char *face, int px) {
+    static const char *const names[] = { "style:normal:font_name", "style:focused:font_name",
+                                         "style:disable:font_name" },
+                             *const sizes[] = { "style:normal:font_size", "style:focused:font_size",
+                                                "style:disable:font_size" };
+    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+        widget_set_prop_str(w, names[i], face);
+        if (px) widget_set_prop_int(w, sizes[i], px);
+    }
+}
+/* The theme's font for role on w: its face (bold.ttf, classic-light.ttf: tools/build.py) when that
+ * face has every character of w's text (BOLD_RANGES, CLASSIC_LIGHT_RANGES), else the next bold one
+ * that does (classic-light, then bold), else stock's, which has CJK, either at FACE_FALLBACK_PCT
+ * of classic-light's px; and its px, if the theme sets one. Written in every state the labels
+ * style, only when the answer (face | px << 2) differs from was; returns it. A code-built row
+ * passes FONT_ROW: the answer lives in its own "_font" prop with the role above it (row_faces reads
+ * it), and a role the theme leaves to the style writes nothing. */
+const char *const font_faces[] = { "default", "bold", "classic-light" }; /* [FONT_*] */
+int theme_font(widget_t *w, int role, int was) {
+    const theme_t *T = theme();
+    return font_as(w, w ? T->font[role] : FONT_DEFAULT, T->font_px[role], role, was);
+}
+/* theme_font's answer for a face and px the caller picks (Centred Now Playing's bold title) */
+int font_as(widget_t *w, int face, int px, int role, int was) {
+    int row = was == FONT_ROW;
+    int wanted_bold = face != FONT_DEFAULT;
+    if (row) {
+        if (!face && !px) {
+            font_weight_mark(w, 0);
+            return 0;
+        }
+        was = widget_get_prop_int(w, "_font", -1);
+    }
+    const unsigned *text = face ? widget_get_text(w) : (void *)0, none[1] = { 0 };
+    if (face && !text) text = none; /* no text yet: keeps the face */
+    face = script_face(face, text, -1, &px);
+    /* Keep weight separately from face/size: a cached answer or a reused row can change its
+     * bold intent even when its fallback face and size stay the same. */
+    font_weight_mark(w, wanted_bold && face == FONT_DEFAULT);
+    int answer = face | px << 2, kept = row ? answer | role << 16 : answer;
+    if (!w || kept == was) return answer;
+    /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): face is a FONT_* (theme.py FONTS) */
+    face_states(w, font_faces[face], px);
+    if (row) widget_set_prop_int(w, "_font", kept);
+    return answer;
+}
+
+/* Each label under w that theme_font gave a face finds it again for its text, in its own role. */
+static void row_faces(widget_t *w) {
+    int kept = widget_get_prop_int(w, "_font", -1);
+    if (kept >= 0) theme_font(w, kept >> 16, FONT_ROW);
+    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i)
+        row_faces(widget_get_child(w, i));
+}
+
+/* A virtual table's bind of a pooled row (table_client's load loop, TABLE_LOAD_CALL): stock's
+ * on_load_data writes the row's text with no relayout, so the faces its layout picked would stay
+ * with the last text: a CJK name in Classic's face, which has none of it, drew blank (#217). */
+int ringnav_table_load(void *ctx, unsigned index, widget_t *row) {
+    int ret = ((int (*)(void *, unsigned, widget_t *))P(P(row, W_PARENT), TABLE_LOAD_DATA))(
+        ctx, index, row);
+    row_faces(row);
+    return ret;
+}
