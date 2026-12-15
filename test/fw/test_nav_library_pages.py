@@ -3713,6 +3713,7 @@ def test_a_playlist_row_s_tracks_leave_out_spoken_ones(fw, ui, song, qm):
     fw.mock('tk_str_start_with', lambda s, prefix, *_: C.string_at(s).startswith(C.string_at(prefix)))
     playlist = song(kind=4, disc=7)  # a playlist row: its cd_num
     assert collect(fw, ui, qm, QM_PLAYLIST_, playlist) == [b'/mnt/mmc/Music/a.flac', b'/mnt/mmc/Music/b.flac'] and asked == [7]
+    assert len(fw.calls('fw__deque_push_back')) == 2 and not fw.calls('fw_deque_assign')
 
 
 def album_songs(fw, ui, song, qm):

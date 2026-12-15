@@ -237,10 +237,11 @@ static void qm_tracks(void *r, void *add) {
         return;
     }
     void *rows = staged_music(qm_query, r, &n);
-    if (qm.qm_kind == QM_PLAYLIST) music_records(rows, 0); /* as its opened list (0xff20) */
-    for (unsigned i = 0; i < deque_size(rows); ++i) {
+    for (unsigned i = 0, count = deque_size(rows); i < count; ++i) {
         void *t = deque_at(rows, i);
-        if (I(t, REC_TYPE) == 8) _deque_push_back(add, t);
+        /* Leave spoken tracks out of a playlist as its opened list (0xff20) does. */
+        if (I(t, REC_TYPE) == 8 && (qm.qm_kind != QM_PLAYLIST || !spoken(P(t, REC_PATH))))
+            _deque_push_back(add, t);
     }
     deque_destroy(rows);
 }

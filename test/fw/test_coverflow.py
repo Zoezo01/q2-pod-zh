@@ -2746,6 +2746,17 @@ def test_hide_duplicate_albums_keeps_the_first_card_of_a_name_and_artist(fw, on)
     assert len(q.lists) == 1  # the list, the query's rows and the copy before the duplicates went
 
 
+def test_filtering_a_unique_list_leaves_the_original_records_in_place(fw):
+    Config(fw, CFDUPALBUMS='1')
+    q = Deques(fw)
+    recs = [Rec('A', '/m/A/1.flac'), Rec('B', '/m/B/1.flac'), Rec('a', '/m/A/2.flac')]
+    albums = q.new([recs[0].p, recs[1].p])
+    tracks = q.new([recs[0].p, recs[2].p])
+    assert fw.fn('album_copies', C.c_void_p, C.c_void_p)(albums) == albums
+    assert fw.fn('album_only', C.c_int, C.c_void_p, C.c_void_p, C.c_int)(tracks, recs[2].p, 1) == 1
+    assert not fw.calls('fw__create_deque') and not fw.calls('fw_deque_assign')
+
+
 def test_album_only_keeps_the_album_s_tracks_in_order_and_where_the_track_went(fw):
     q = Deques(fw)
     recs = [Rec('A', '/m/A/1.flac'), Rec('B', '/m/B/1.flac'), Rec('a', '/m/A/2.flac'), Rec('A', '/m/X/1.flac'),

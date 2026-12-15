@@ -4087,6 +4087,16 @@ def test_songs_load_straight_into_the_showlist(fw, records):
     assert not fw.calls('stock_localclass_trampoline') and fw.calls('music_nagvation_title')[0][1][0] == 0xf001
 
 
+@pytest.mark.parametrize('cls', [0xff20, 0xf00a, 0xf008, 0xf007])
+def test_an_all_music_list_needs_no_second_copy(fw, records, cls):
+    lib = Library(fw)
+    Files(fw)
+    rows = [records.song(title=b'A', path=b'/mnt/mmc/a.flac'), records.song(title=b'B', path=b'/mnt/mmc/b.flac')]
+    load = Localclass(fw, lib, rows)
+    assert load(cls) == 2 and load.shown() == [b'A', b'B']
+    assert not fw.calls('fw__create_deque') and not fw.calls('fw_deque_assign')
+
+
 def test_a_playlist_hides_its_spoken_songs(fw, records):
     lib = Library(fw)
     fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
@@ -4095,6 +4105,8 @@ def test_a_playlist_hides_its_spoken_songs(fw, records):
             records.song(title=b'folder', path=b'/mnt/mmc/Podcasts', kind=4)]
     load = Localclass(fw, lib, rows)
     assert load(0xff20) == 2 and load.shown() == [b'song', b'folder']
+    load.rows = rows[1:-1]
+    assert load(0xff20) == 0 and not load.shown()
 
 
 @pytest.mark.parametrize('cls', [0xf00a, 0xf008, 0xf007])

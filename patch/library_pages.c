@@ -441,13 +441,16 @@ static int untitled(void *r) {
     return I(r, REC_TYPE) == 8 && !(title && *title) && P(r, REC_PATH);
 }
 static void fav_titles(void *list, int n) {
-    const char **paths = calloc((unsigned)n, sizeof *paths);
+    const char **paths = 0;
     unsigned k = 0, mask = 0, *slot = 0;
-    for (int i = 0; paths && i < n; ++i) {
+    for (int i = 0; i < n; ++i) {
         void *r = deque_at(list, (unsigned)i);
-        if (untitled(r)) paths[k++] = P(r, REC_PATH);
+        if (!untitled(r)) continue;
+        if (!paths && !(paths = calloc((unsigned)(n - i), sizeof *paths))) return;
+        paths[k++] = P(r, REC_PATH);
     }
-    void *songs = k ? songs_by_path(paths, k) : 0;
+    if (!k) return;
+    void *songs = songs_by_path(paths, k);
     free(paths);
     if (songs) slot = rec_index(songs, &mask);
     for (int i = 0; slot && i < n; ++i) {
@@ -463,13 +466,17 @@ static void fav_titles(void *list, int n) {
 /* Playlists bypass songtable; filter their displayed copies, never their stored rows (Cover
  * Flow's turned playlist too). */
 int music_records(void *list, int discovery) {
-    void *music = song_list();
-    for (unsigned i = 0; i < deque_size(list); ++i) {
+    unsigned n = deque_size(list);
+    void *music = 0;
+    for (unsigned i = 0; i < n; ++i) {
         void *r = deque_at(list, i);
         const char *path = P(r, REC_PATH);
-        int hidden = discovery ? library_scope_hidden(path) : spoken(path);
-        if (I(r, REC_TYPE) != 8 || !hidden) _deque_push_back(music, r);
+        if (I(r, REC_TYPE) == 8 && (discovery ? library_scope_hidden(path) : spoken(path))) {
+            if (!music) music = song_prefix(list, i);
+        } else if (music)
+            _deque_push_back(music, r);
     }
+    if (!music) return (int)n;
     songs_replace(list, music);
     return (int)deque_size(list);
 }
