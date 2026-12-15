@@ -86,7 +86,7 @@ void page_label(widget_t *w, int x, int y, int ww, int h, int px, const char *fa
     widget_set_prop_int(w, "style:normal:text_color", (int)(0xff000000u | (RGBA(rgb) & 0xffffffu)));
 }
 
-/* The flat look's prompts (dialog.confirm painter flat): navigation.c's confirm_track,
+/* The flat look's prompts (dialog.confirm painter flat): dialogs.c's confirm_track,
  * paint_selection and confirm_labels hand over to these. */
 /* confirm_track's, flat: Form A's paper, or the tray, the toast's box, then each cell at rest, the
  * pages' grey, or a lighter one on the tray's dark box. */

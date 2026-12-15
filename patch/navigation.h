@@ -398,6 +398,11 @@ void lit_rows(canvas_t *canvas, const rect_t *c, int ends);
 int painting_in(widget_t *row);
 void paint_round_rows(canvas_t *canvas, const rect_t *r, const stops_t *s, int R);
 void round_fill(canvas_t *canvas, const rect_t *r, unsigned rgb, int R);
+/* The corner's row r's row i falls in, -1 between the corners. */
+static inline int corner_row(const rect_t *r, int R, int i) {
+    return i < R ? i : i >= r->h - R ? r->h - 1 - i : -1;
+}
+const unsigned char *cover_of(int R);
 int round_inset(int R, int i, int h);
 void round_ring(canvas_t *canvas, const rect_t *r, int R, unsigned c);
 void round_row(canvas_t *canvas, const rect_t *r, int R, int i, unsigned c);
@@ -449,6 +454,14 @@ widget_t *more_image(widget_t *w);
 static inline int classic_dialogs(void) {
     return theme()->painter[PAINT_CONFIRM] & CONFIRM_CLASSIC_LIGHT;
 }
+/* dialogs.c */
+void dialog_prepare(widget_t *w, canvas_t *canvas);
+int confirm_background(widget_t *w, canvas_t *canvas);
+int confirm_form(widget_t *win);
+void paint_tick(canvas_t *canvas, int x, int y);
+void pale_lit(canvas_t *canvas, const rect_t *c, int more);
+void confirm_labels(widget_t *w, canvas_t *canvas);
+void hold_paint(widget_t *w, canvas_t *canvas, int over);
 /* The flat look's prompts: the confirm control's painters alone */
 static inline int flat_dialogs(void) { return !!(theme()->painter[PAINT_CONFIRM] & CONFIRM_FLAT); }
 char *play_key(void);
