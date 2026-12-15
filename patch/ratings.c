@@ -88,12 +88,15 @@ static int rate_ix_cmp(const void *a, const void *b) {
     return c ? c : key_cmp(&x->slot, &y->slot);
 }
 /* Table k's index, built when it has none: each kept word's key and slot, sorted. 0 when memory
- * runs out, and rate_slot scans then. rate_keep drops it after each change. */
+ * runs out, and rate_slot scans then. rate_keep drops it after each change. The card's import
+ * can add many ratings in one pass, so rc_rate grows it a block at a time. */
+#define RATE_BLOCK 64u
 static rate_ix_t *rate_index(int k) {
     unsigned *t = *rate_table(k), n = 0;
     if (!ra.ix[k]) {
         for (unsigned i = 0; i < RATE_SLOTS; i++) n += t[i] != 0;
-        rate_ix_t *v = calloc(n + 1, sizeof *v);
+        unsigned blocks = n ? (n + RATE_BLOCK - 1) / RATE_BLOCK : 1;
+        rate_ix_t *v = calloc(blocks * RATE_BLOCK, sizeof *v);
         for (unsigned i = 0, j = 0; v && i < RATE_SLOTS; i++)
             if (t[i]) v[j].key = t[i] & ~7u, v[j++].slot = i;
         if (v) qsort(v, n, sizeof *v, rate_ix_cmp);
@@ -101,8 +104,8 @@ static rate_ix_t *rate_index(int k) {
     }
     return ra.ix[k];
 }
-/* The first slot of v (n words) whose key is key's, -1 for none: the match a scan finds first. */
-static int rate_find(const rate_ix_t *v, unsigned n, unsigned key) {
+/* The first entry with this key (the slot a scan finds first), or its insertion point. */
+static unsigned rate_lower(const rate_ix_t *v, unsigned n, unsigned key) {
     unsigned want = key & ~7u, lo = 0, hi = n;
     while (lo < hi) {
         unsigned mid = (lo + hi) / 2;
@@ -111,7 +114,7 @@ static int rate_find(const rate_ix_t *v, unsigned n, unsigned key) {
         else
             hi = mid;
     }
-    return lo < n && v[lo].key == want ? (int)v[lo].slot : -1;
+    return lo;
 }
 /* key's slot: the first whose word matches key above its hearts; with free, the first free one when
  * none does; -1 when neither. */
@@ -119,8 +122,9 @@ static int rate_slot(int k, unsigned key, int free) {
     unsigned *t = rates(k);
     rate_ix_t *v = t ? rate_index(k) : 0;
     if (v) {
-        int i = rate_find(v, ra.ixn[k], key);
-        if (i >= 0 || !free) return i;
+        unsigned i = rate_lower(v, ra.ixn[k], key);
+        if (i < ra.ixn[k] && v[i].key == (key & ~7u)) return (int)v[i].slot;
+        if (!free) return -1;
     }
     int empty = -1;
     for (int i = 0; t && i < RATE_SLOTS; i++) {
@@ -928,20 +932,24 @@ static void rc_end(void) {
     rc_saved();
 }
 
-/* path's lines, 0 with no file, and its hash and length in rc.file; same, if asked, whether it is
- * this copy. Its first RC_MAX bytes only. */
-static unsigned rc_read(const char *path, int *same) {
+/* path's lines, 0 with no file, -1 on a read error. Only a successful read (up to RC_MAX bytes)
+ * gives the hash and length in rc.file and, if asked, whether this is the same copy. */
+static int rc_read(const char *path, int *same) {
     void *f = fopen(path, "rb");
     char b[1024];
-    unsigned n, at = 0, lines = 0, h = FNV_SEED;
-    int eq = f != 0;
+    unsigned n, at = 0, h = FNV_SEED;
+    int lines = 0, eq = f != 0;
+    if (!f && *__errno_location() != 2) return -1; /* ENOENT alone means no copy */
     while (f && at < RC_MAX && (n = fread(b, 1, sizeof b, f)) > 0) {
         eq = eq && at + n <= rc.len && !memcmp(b, rc.out + at, n);
         h = hash_bytes(h, (const unsigned char *)b, n);
         at += n;
         for (unsigned i = 0; i < n; i++) lines += b[i] == '\n';
     }
-    if (f) fclose(f);
+    if (f) {
+        int bad = ferror(f);
+        if (fclose(f) || bad) return -1;
+    }
     rc.file[0] = h, rc.file[1] = at;
     if (same) *same = eq && at == rc.len;
     return lines;
@@ -952,16 +960,24 @@ static unsigned rc_read(const char *path, int *same) {
  * lost table must not take the way back. The copy on the card then is this Q2's (RC_MINE), whole
  * when it ends with RC_MARK. */
 static void rc_write(int whole) {
-    int same;
-    unsigned lines = rc_read(RC_FILE, &same), now = 0;
+    int same, lines = rc_read(RC_FILE, &same), now = 0;
+    if (lines < 0) {
+        rc_due = 1;
+        return;
+    }
     if (!same) {
+        for (unsigned i = 0; i < rc.len; i++) now += rc.out[i] == '\n';
+        int saved = lines > now ? rc_read(RC_FILE ".1", 0) : 0;
+        if (saved < 0) {
+            rc_due = 1;
+            return;
+        }
         if (!blob_io(RC_FILE ".tmp", RC_FILE ".tmp", rc.out, rc.len, 1)) {
             unlink(RC_FILE ".tmp");
             return;
         }
-        for (unsigned i = 0; i < rc.len; i++) now += rc.out[i] == '\n';
-        if (lines > now && lines >= rc_read(RC_FILE ".1", 0)) rename(RC_FILE, RC_FILE ".1");
-        if (rename(RC_FILE ".tmp", RC_FILE)) {
+        if ((lines > now && lines >= saved && rename(RC_FILE, RC_FILE ".1")) ||
+            rename(RC_FILE ".tmp", RC_FILE)) {
             unlink(RC_FILE ".tmp");
             return;
         }
@@ -1009,7 +1025,11 @@ static void rc_start(void) {
         return;
     }
     blob_load(RC_MINE, rc.mine, sizeof rc.mine, 0); /* zeros: none kept */
-    rc_read(RC_FILE, 0);
+    if (rc_read(RC_FILE, 0) < 0) {
+        rc_due = 1;
+        rc_end();
+        return;
+    }
     if (rc.file[1] && memcmp(rc.file, rc.mine, sizeof rc.file))
         rc.table = -2; /* My Fav's keys first, then the card's lines */
     else
@@ -1020,8 +1040,27 @@ static void rc_start(void) {
  * None when the table is full. */
 static int rc_rate(int k, unsigned key, int hearts) {
     int i = rate_slot(k, key, 1);
-    if (i >= 0) rates(k)[i] = (key & ~7u) | (unsigned)hearts, rc.dirty |= 1 << k;
-    free(ra.ix[k]), ra.ix[k] = 0; /* the next lookup rebuilds it */
+    if (i < 0) return 1;
+    unsigned *t = rates(k);
+    key &= ~7u;
+    /* A new slot must be visible to the very next line. An existing slot's key stays put. */
+    rate_ix_t *v = ra.ix[k];
+    if (!t[i] && v) {
+        unsigned n = ra.ixn[k];
+        if (n && n % RATE_BLOCK == 0) {
+            v = realloc(ra.ix[k], (n + RATE_BLOCK) * sizeof *v);
+            if (!v) free(ra.ix[k]); /* rebuild or scan next time */
+            ra.ix[k] = v;
+        }
+        if (v) {
+            unsigned at = rate_lower(v, n, key);
+            memmove(v + at + 1, v + at, (n - at) * sizeof *v);
+            v[at] = (rate_ix_t){ key, (unsigned)i };
+            ++ra.ixn[k];
+        }
+    }
+    t[i] = key | (unsigned)hearts;
+    rc.dirty |= 1 << k;
     return 1;
 }
 
@@ -1171,9 +1210,9 @@ static void rc_lines(void) {
     int bad = rc.pos < RC_MAX && (!f || fseek(f, (long)rc.pos, 0));
     unsigned n = f && !bad ? (unsigned)fread(b, 1, RC_LINE, f) : 0, at = 0, named = 0;
     bad = bad || (f && ferror(f));
-    if (f) fclose(f);
+    if (f && fclose(f)) bad = 1;
     if (bad) {
-        if (!card_mounted()) rc_due = 1;
+        rc_due = 1;
         rc_end();
         return;
     }

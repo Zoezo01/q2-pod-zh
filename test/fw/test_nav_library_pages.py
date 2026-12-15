@@ -1765,6 +1765,21 @@ def test_an_album_s_rating_is_kept_apart_from_its_songs(fw, ui, song, st, qm):
 
 
 class TestRatingSlots(faults.NoRoom):
+    def test_an_import_keeps_its_index_and_can_lose_it_while_growing(self, fw):
+        Files(fw)
+        add = fw.fn('ratings__rc_rate', C.c_int, C.c_int, C.c_uint, C.c_int)
+        kept = fw.fn('rate_kept', C.c_int, C.c_int, C.c_uint)
+        assert kept(0, 8) == 0  # load the table and build its empty index
+        failed = faults.failed(fw)
+        faults.arm(fw, calloc_from=1)
+        for i in range(1, 65):
+            assert add(0, i * 8, 3) and kept(0, i * 8) == 3
+        assert faults.failed(fw) == failed  # no rebuild per line
+        faults.arm(fw, realloc=2)
+        assert add(0, 65 * 8, 4) and faults.failed(fw) == failed + 1
+        faults.arm(fw)
+        assert kept(0, 65 * 8) == 4 and kept(0, 8) == 3
+
     @pytest.mark.parametrize('no_index', [False, True])
     def test_a_hole_before_a_match_is_only_taken_for_a_missing_key(self, fw, no_index):
         words = [0x101, 0, 0x203, 0x204] + [0] * (RATE_SLOTS - 4)

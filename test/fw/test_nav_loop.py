@@ -998,6 +998,57 @@ def test_a_copy_that_cant_be_written_leaves_the_old_one(fw, st):
     assert lib.run() and lib.copy() == RC_HEADER and RC_FILE + '.tmp' not in lib.card.files
 
 
+@pytest.mark.parametrize('error', ['open', 'read', 'close'])
+def test_an_unreadable_ratings_copy_waits_for_a_retry(fw, error):
+    theirs = b'song\t3\t/mnt/mmc/theirs.flac\t\n'
+    original = RC_HEADER + theirs + RC_END
+    lib = Library(fw, {RC_FILE: original})
+    lib.song(b'/mnt/mmc/theirs.flac')
+    lib.song(b'/mnt/mmc/mine.flac')
+    lib.rate(b'/mnt/mmc/mine.flac', 4)
+    card = lib.card
+
+    def opened(path, mode, *_):
+        if C.string_at(path) == RC_FILE.encode():
+            card.errno()[0] = 5  # EIO
+            return 0
+        return card.fopen(path, mode)
+
+    def closed(f, *_):
+        failed = card.open[f][0] == RC_FILE
+        card.fclose(f)
+        return -1 if failed else 0
+
+    if error == 'open':
+        fw.mock('fw_fopen', opened)
+    elif error == 'read':
+        fw.mock('fw_fread', lambda p, size, n, f, *_: 0 if card.open[f][0] == RC_FILE else card.fread(p, size, n, f))
+        fw.mock('fw_ferror', lambda f, *_: card.open[f][0] == RC_FILE)
+    else:
+        fw.mock('fw_fclose', closed)
+    lib.clock.now += 5000
+    lib.poll()
+    assert not lib.rc().db and not card.open and lib.copy() == original and RC_MINE not in card.files
+    fw.mock('fw_fopen', card.fopen)
+    fw.mock('fw_fread', card.fread)
+    fw.mock('fw_ferror', lambda *_: 0)
+    fw.mock('fw_fclose', card.fclose)
+    assert lib.run() and lib.copy() == RC_HEADER + theirs + b'song\t4\t/mnt/mmc/mine.flac\t\n' + rc_end(original)
+
+
+@pytest.mark.parametrize('unreadable', [RC_FILE, RC_FILE + '.1'])
+def test_a_failed_comparison_preserves_both_ratings_copies(fw, unreadable):
+    original, backup = RC_HEADER + b'x\n' * 5, RC_HEADER + b'y\n' * 3
+    lib = Library(fw, {RC_FILE: original, RC_FILE + '.1': backup, RC_MINE: fnv_mine(original)})
+    lib.rate(b'/mnt/mmc/mine.flac', 4)
+    lib.clock.now += 5000
+    lib.poll()  # already identified the card's copy
+    fw.mock('fw_ferror', lambda f, *_: lib.card.open[f][0] == unreadable)
+    assert lib.run() and lib.copy() == original and lib.card.files[RC_FILE + '.1'] == backup
+    fw.mock('fw_ferror', lambda *_: 0)
+    assert lib.run() and lib.copy() != original and lib.card.files[RC_FILE + '.1'] == original
+
+
 def test_a_same_size_rating_change_is_written(fw, st):
     """The card's copy is compared byte for byte, not by its size: three hearts made four leave the file as long as it
     was, and it is written again. As many lines as before is no shorter copy: nothing goes to .1."""
@@ -1543,6 +1594,15 @@ def test_a_marked_copy_past_its_bound_only_adds(fw, st):
     the lines it would have to keep in memory are bounded."""
     lib = two_q2s(fw, THEIRS + b'artist\t4\tBand\n' * O['RATE_SLOTS'] + rc_end(OLDER))
     assert lib.run(600) and hearts(lib) == ADDED and not lib.deletes
+
+
+def test_a_ratings_import_keeps_the_first_hearts_across_index_growth(fw):
+    keys = [i * 8 for i in range(1, 258)]
+    random.Random(9).shuffle(keys)
+    lines = b''.join(key_line(3, 0, key) for key in keys) + b''.join(key_line(1, 0, key) for key in reversed(keys))
+    lib = Library(fw, {RC_FILE: RC_HEADER + lines})
+    assert lib.run(100) and lib.words(0) == {key | 3 for key in keys}
+    assert all(lib.kept(0, key) == 3 for key in keys)
 
 
 @pytest.mark.parametrize('marked', [False, True], ids=['adds', 'wins'])
