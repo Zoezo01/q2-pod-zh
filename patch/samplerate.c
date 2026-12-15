@@ -213,18 +213,15 @@ void bar_rate_paint(widget_t *bar, canvas_t *canvas) {
             left = I(t, W_X) + (!tn ? 0 : rb.title + 4 > I(t, W_W) ? I(t, W_W) : 2 + rb.title);
             if (st.bar_titled) c0 = c1 = left; /* the clock made way for the title */
         } else {
-            widget_t *const lefts[] = { st.bar_state, st.bar_eq, st.bar_idle };
-            left = st.bar_idle ? I(st.bar_idle, W_X) - STATUS_GAP : 0; /* the Q2 mark's column */
-            for (unsigned k = 0; k < sizeof lefts / sizeof *lefts; ++k) {
-                widget_t *w = lefts[k], *p = w ? P(w, W_PARENT) : (void *)0;
-                int end = w && widget_get_visible(w)
-                              ? I(w, W_X) + I(w, W_W) + (p != bar ? I(p, W_X) : 0)
-                              : 0;
-                if (end > left) left = end;
-            }
+            left = bar_left_end(bar);
             /* Time in Title off: the page's title in the clock's box */
             widget_t *clock = st.bar_titled ? widget_lookup(bar, "label_clock", 1) : (void *)0;
             if (clock) c0 = I(clock, W_X), c1 = c0 + I(clock, W_W);
+        }
+        /* Only on Home puts the clock where the wordmark starts. */
+        if (st.time_title == TIME_HOME && !st.bar_titled) {
+            left += rb.clock + (t ? 2 : STATUS_GAP);
+            c0 = c1 = left;
         }
         int lx = left + STATUS_GAP,
             rx = I(row, W_X) + I(st.bar_slot, W_X) + I(st.bar_slot, W_W) - rb.used - STATUS_GAP -

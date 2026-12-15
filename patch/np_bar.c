@@ -136,6 +136,23 @@ static int clock_room(widget_t *clock, int w) {
     return room < 0 ? 0 : room < w ? room : w;
 }
 
+/* Only on Home uses the wordmark's left edge, after any play and EQ icons. Keep the
+ * clock's original box for page titles and for the ordinary On setting. */
+static void home_clock(widget_t *bar, int left) {
+    static int centre; /* the original x + 1 while left-aligned */
+    if (!left && !centre) return;
+    widget_t *clock = widget_lookup(bar, "label_clock", 1);
+    if (!clock) return;
+    int x = left ? (st.bar_title ? I(st.bar_title, W_X) : bar_left_end(bar) + STATUS_GAP - 2)
+                 : centre - 1;
+    if (left != !!centre) {
+        centre = left ? I(clock, W_X) + 1 : 0;
+        widget_set_prop_str(clock, "style:normal:text_align_h", left ? "left" : "center");
+    }
+    if (x != I(clock, W_X))
+        widget_move_resize(clock, x, I(clock, W_Y), I(clock, W_W), I(clock, W_H));
+}
+
 /* Time in Title off: the bar's centre names the page in front, as an iPod's, in Modern's bold:
  * Now Playing or Cover Flow, Home by coverflow_home_title (Q2 Pod; nothing with Show Wordmark off,
  * and no clock either way), else stock's title in the page's hidden navbar (scrlabel_title, or a
@@ -156,24 +173,26 @@ void bar_title(widget_t *bar, widget_t *top) {
     if (page) {
         const char *name = widget_get_prop_str(page, "name", "");
         /* the scan's dialog under an installed theme with Time in Title: its clock, title beside */
-        int held = page == st.msg_win && st.time_title && card_theme_on() > 1;
+        int held = page == st.msg_win && st.time_title == TIME_ON && card_theme_on() > 1;
         bare = !tk_strcmp(name, "usbmode_page") || time_form(page) ||
                (page == st.msg_win && !held) ||
                (classic_pages() && !tk_strcmp(name, "saverscreen_page"));
     }
+    int home_only = st.time_title == TIME_HOME;
+    int left = home_only && home_menu(page) && coverflow_home_main();
+    int clock_on = st.time_title == TIME_ON || left;
     if (st.bar_title) { /* this bar names the page in its own label: off, the clock makes way */
         const unsigned *own = widget_get_text(st.bar_title);
         static int home; /* Home in front: no clock under its title though it is empty */
         if (page) home = home_menu(page);
-        int titled = bare || (!st.time_title && (home || (own && *own)));
+        int titled = bare || (!clock_on && (home_only || home || (own && *own)));
         static int title_w, beside; /* the title's box as built, and beside the clock */
         widget_t *clock =
             titled != st.bar_titled || !title_w ? widget_lookup(bar, "label_clock", 1) : (void *)0;
         if (!clock) return;
-        if (!title_w) { /* the first pass */
-            beside = clock_room(clock, title_w = I(st.bar_title, W_W));
-            if (titled == st.bar_titled && beside == title_w) return;
-        }
+        if (!title_w) beside = clock_room(clock, title_w = I(st.bar_title, W_W));
+        home_clock(bar, left);
+        if (titled == st.bar_titled && beside == title_w) return;
         if (titled != st.bar_titled) {
             st.bar_titled = titled;
             st.clock_key = 0;
@@ -194,12 +213,13 @@ void bar_title(widget_t *bar, widget_t *top) {
         if (!st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
         return;
     }
-    if (st.time_title && !st.bar_titled && !bare) return; /* the clock, every paint */
+    home_clock(bar, left);
+    if (clock_on && !st.bar_titled && !bare) return; /* the clock, every paint */
     if (!top || tk_strcmp(widget_get_type(top), "window")) return;
     widget_t *label = widget_lookup(bar, "label_clock", 1);
     if (!label) return;
     const unsigned *title = bare ? &none : (void *)0; /* USB's: an empty title, so no clock */
-    if (!st.time_title && !bare) {
+    if (!clock_on && !bare) {
         widget_t *nav = widget_lookup(top, "view_navbar", 0), *t = (void *)0;
         if (nav && !widget_get_visible(nav)) {
             t = widget_lookup(nav, "scrlabel_title", 0);
@@ -222,6 +242,7 @@ void bar_title(widget_t *bar, widget_t *top) {
             title = named;
         }
     }
+    if (!title && home_only && !clock_on) title = &none;
     if (!title) {
         if (!st.bar_titled) return;
         st.bar_titled = 0;

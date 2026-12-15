@@ -613,6 +613,7 @@ def test_under_classic_only_the_battery_row_is_the_card_themes(fw, card):
     page = appearance(fw, ui, THEME=str(INDEX['classic-light']).encode())
     assert labels(page, 'Accent', 'Battery', 'Light Mode') == ['Accent: Classic Blue', 'Battery: Card Theme', 'Light Mode: Off']
     ui.click(button_of(page.view(), 'Accent'))
+    ui.click(button_of(page.view(), 'Tidal'))
     assert [k for k, _ in writes(fw)] == ['CLASSIC_LIGHT_ACCENT']  # Accent is Classic's own row still
 
 

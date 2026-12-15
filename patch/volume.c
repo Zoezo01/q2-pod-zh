@@ -89,12 +89,15 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     widget_t *vol = widget_lookup(top, "slider_vol", 1),
              *label = widget_lookup(top, "label_vol", 1);
     if (n < 2 || !vol) return;
-    int np = widget_get_child(wm, n - 2) == st.np_win && st.np_slider && st.np_elapsed;
+    widget_t *under = widget_get_child(wm, n - 2);
+    int np = under == st.np_win && st.np_slider && st.np_elapsed;
     const theme_t *T = theme();
     int gloss = !np && T->painter[PAINT_VOLUME] == VOL_CLASSIC_LIGHT,
-        flat = !np && T->painter[PAINT_VOLUME] == VOL_FLAT;
+        /* On either lock layout use the numbered panel instead of the flat speakers. */
+        flat = !np && T->painter[PAINT_VOLUME] == VOL_FLAT &&
+               (!under || tk_strcmp(widget_get_prop_str(under, "name", ""), "saverscreen_page"));
     /* over the flat Quick Settings: its bar's card, how far down from the dialog */
-    widget_t *qs = !np && flat_pages() ? widget_get_child(wm, n - 2) : (void *)0;
+    widget_t *qs = !np && flat_pages() ? under : (void *)0;
     if (qs && tk_strcmp(widget_get_prop_str(qs, "name", ""), "statusbar_dialog")) qs = (void *)0;
     int qs_dy = qs ? I(qs, W_Y) - I(top, W_Y) : 0;
     rect_t area, bar, text, lo, hi;

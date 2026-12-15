@@ -2357,7 +2357,14 @@ def test_a_window_takes_its_themes_motion_as_it_loads(fw, ui, index):
         load(win.at, np)
     assert sliding.props[b'anim_hint'] == (hint('PAGE') or b'htranslate')
     assert b'anim_hint' not in still.props  # a page that does not slide is not made to
-    assert playing.props.get(b'close_anim_hint') == hint('PLAYING') and b'anim_hint' not in playing.props  # it opens at once
+    assert playing.props.get(b'anim_hint') == hint('PLAYING') and b'close_anim_hint' not in playing.props
+
+
+def test_now_playing_animations_off_disables_both_directions(fw, ui):
+    theme(fw, 1, NPANIM=0)
+    playing = ui.widget('window', ui.wm, name='playing_page')
+    fw.fn('navigation__motion_load', None, C.c_void_p, C.c_int)(playing.at, 1)
+    assert not {b'anim_hint', b'open_anim_hint', b'close_anim_hint'} & playing.props.keys()
 
 
 @pytest.mark.parametrize('keys, layout', [({}, 0), ({'NPCENTRED': 1}, 1), ({'NPCENTRED': 2}, 2), ({'NPCENTRED': 3}, 0)])

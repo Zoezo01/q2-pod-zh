@@ -506,6 +506,9 @@ enum {
     POD_HIDE_PODCASTS,
     POD_HIDE_AUDIOBOOKS,
     POD_HIDE_SCROBBLES,
+    POD_ADDED_ALBUMS,
+    POD_TIDAL_TITLE,
+    POD_NP_ANIM,
     POD_COUNT
 };
 int pod_value(int i);

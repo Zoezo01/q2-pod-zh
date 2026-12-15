@@ -1151,6 +1151,8 @@ void coverflow_home_top(void) {
     home_show(home.list, 1);
 }
 
+int coverflow_home_main(void) { return !home_open(); }
+
 /* Classic's bar title on Home (status_bar.c bar_title_sync). */
 const char *coverflow_home_title(void) {
     widget_t *open = home_open();

@@ -378,17 +378,28 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                 width=inc('BATT_PCT_W') if effective==1 else bw+inc('BATT_NUB_W')+(inc('BATT_GAP')+inc('BATT_PCT_W') if effective==2 else 0)
                 x=375-STATUS_MARGIN-width; y=(31-bh)//2-(inc('BATT_PCT_DY') if effective==2 else 0)
                 if effective!=1:
-                    if inside: a += ['-fill',color,'-draw',f'roundrectangle {x},{y} {x+bw-1},{y+bh-1} 3,3']
+                    if inside:
+                        base=inc('BATT_CHARGE_RGB') if state=='charging' else 0xffffff
+                        empty='#'+''.join(f'{(base>>shift&255)*46//100:02x}' for shift in (16,8,0))
+                        body=f'roundrectangle {x},{y} {x+bw-2},{y+bh-1} 5,5'
+                        a+=['-fill',empty,'-draw',body]
+                        if level:
+                            fill=max(3,((bw-1)*level+50)//100)
+                            a+=['(','-size',f'{bw-1}x{bh}','xc:none','-fill',color,'-draw',f'roundrectangle 0,0 {bw-2},{bh-1} 5,5',
+                                '-crop',f'{fill}x{bh}+0+0','+repage',')','-geometry',f'+{x}+{y}','-composite']
+                        nub=color if level==100 else empty
+                        rect(a,x+bw,y+(bh-nh)//2,1,nh,nub)
+                        rect(a,x+bw+1,y+(bh-nh)//2+1,1,nh-2,nub)
                     else:
                         for dx,dy,w,h in ((1,0,bw-2,1),(1,bh-1,bw-2,1),(0,1,1,bh-2),(bw-1,1,1,bh-2)):
                             rect(a,x+dx,y+dy,w,h,color)
                         fill=(bw-4)*(100 if state=='charging' else level)//100
                         if fill: rect(a,x+2,y+2,fill,bh-4,color)
-                    rect(a,x+bw,y+(bh-nh)//2,inc('BATT_NUB_W'),nh,color)
+                        rect(a,x+bw,y+(bh-nh)//2,inc('BATT_NUB_W'),nh,color)
                 if inside:
-                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x+2,y+inc('BATT_INSIDE_TEXT_DY'),bw-4,bh,'black')
+                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x+1,y+inc('BATT_INSIDE_TEXT_DY'),bw-3,bh,'black')
                     gw,gh,gx,gy=map(int,re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)',bounds).groups())
-                    assert 2+gx>=3 and 2+gx+gw<=bw-3 and gy+inc('BATT_INSIDE_TEXT_DY')>=3 and gy+inc('BATT_INSIDE_TEXT_DY')+gh<=bh-3, bounds
+                    assert 1+gx>=2 and 1+gx+gw<=bw-3 and gy+inc('BATT_INSIDE_TEXT_DY')>=3 and gy+inc('BATT_INSIDE_TEXT_DY')+gh<=bh-3, bounds
                 elif effective in (1,2):
                     label(str(level)+'%',inc('BATT_PCT_PX'),375-STATUS_MARGIN-inc('BATT_PCT_W'),0,inc('BATT_PCT_W'),30,color)
                 wifi=asset(after,'images/xx/bar_wifi4.png'); ww,wh=png_header(wifi.read_bytes())[:2]

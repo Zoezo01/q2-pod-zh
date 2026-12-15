@@ -309,6 +309,29 @@ static int td_named(const void *a, const void *b) {
     const char *x = P(((const td_row *)a)->r, REC_NAME), *y = P(((const td_row *)b)->r, REC_NAME);
     return strcmp(x ? x : "", y ? y : "");
 }
+/* tidal_name writes "<id>-<quality> [Artist - ]Title.ext". Compare the song titles, then
+ * the displayed names and finally the files, so two versions keep a stable play order. */
+static const char *td_label(const char *f) {
+    const char *space = f ? strstr(f, " ") : 0;
+    return space ? space + 1 : f ? f : "";
+}
+static const char *td_title(const char *s, unsigned *len) {
+    const char *by = strstr(s, " - ");
+    if (by) s = by + 3;
+    const char *dot = strrchr(s, '.');
+    *len = dot && dot != s ? (unsigned)(dot - s) : strlen(s);
+    return s;
+}
+static int td_by_title(const void *a, const void *b) {
+    const char *x = td_label(P(((const td_row *)a)->r, REC_NAME)),
+               *y = td_label(P(((const td_row *)b)->r, REC_NAME));
+    unsigned nx, ny;
+    const char *tx = td_title(x, &nx), *ty = td_title(y, &ny);
+    int d = strncasecmp(tx, ty, nx < ny ? nx : ny);
+    if (!d) d = (int)nx - (int)ny;
+    if (!d) d = strcasecmp(x, y);
+    return d ? d : td_named(a, b);
+}
 /* A song's row: on Tidal Downloads the songs follow Download All's row. */
 static int td_play(void *ctx, event_t *event) {
     int i = (int)(long)ctx - (ll.td_all != 0);
@@ -329,8 +352,9 @@ static int td_all(void *ctx, event_t *event) {
     return 0;
 }
 void tidal_all_show(void) { td_all_text(0); }
-/* dir's songs, newest first (or, album, by name), a deque the caller destroys. */
-static void *card_songs(const char *dir, int album) {
+/* The same order for the page and playback. */
+enum { TD_NEWEST, TD_ALBUM, TD_TITLE };
+static void *card_songs(const char *dir, int order) {
     int n = 0;
     void *rows = staged(directory, (void *)dir, &n);
     unsigned size = deque_size(rows), info[36];
@@ -341,7 +365,11 @@ static void *card_songs(const char *dir, int album) {
         if (I(r, REC_TYPE) == 8 && P(r, REC_PATH) && !__xstat(3, P(r, REC_PATH), info))
             v[n++] = (td_row){ (long)info[16], r };
     }
-    if (n) qsort(v, (unsigned)n, sizeof *v, album ? td_named : td_newer);
+    if (n)
+        qsort(v, (unsigned)n, sizeof *v,
+              order == TD_ALBUM   ? td_named
+              : order == TD_TITLE ? td_by_title
+                                  : td_newer);
     void *songs = song_list();
     for (int i = 0; i < n; i++) _deque_push_back(songs, v[i].r);
     free(v);
@@ -350,13 +378,12 @@ static void *card_songs(const char *dir, int album) {
 }
 /* A card app's stream folder's songs in play order (addon.c stream_poll), a deque the caller
  * destroys. */
-void *app_album_songs(const char *dir) { return card_songs(dir, 1); }
+void *app_album_songs(const char *dir) { return card_songs(dir, TD_ALBUM); }
 
 /* A song's label from its file: Tidal's after its "<id>-<quality> ", a card app's before a
  * trailing " [<id>]" (q2-deezer's, as OpenDeezer names them), either less its extension. */
 static void song_label(const char *f, int tidal, char *out, unsigned size) {
-    const char *sp = tidal && f ? strstr(f, " ") : 0;
-    tk_snprintf(out, size, "%s", sp ? sp + 1 : f ? f : "");
+    tk_snprintf(out, size, "%s", tidal ? td_label(f) : f ? f : "");
     char *dot = strrchr(out, '.'), *id;
     if (dot && dot != out) *dot = 0;
     if (!tidal && (id = strrchr(out, '[')) && id > out + 1 && id[-1] == ' ' &&
@@ -376,7 +403,7 @@ static int td_clear(void *ctx, event_t *event) {
  * All Downloads…. Returns the list. */
 static widget_t *songs_rows(const char *dir, const char *title, int tidal, int album) {
     if (ll.td_list) deque_destroy(ll.td_list);
-    ll.td_list = card_songs(dir, album);
+    ll.td_list = card_songs(dir, tidal && pod_value(POD_TIDAL_TITLE) ? TD_TITLE : album);
     int n = (int)deque_size(ll.td_list);
     widget_t *view = page_list_or(ll.td_page, ll.td_page, title, tr("No downloads yet"),
                                   n + tidal + (tidal && n), 48);
@@ -906,7 +933,7 @@ int albums_again(int cls) {
     }
     /* as stock's load leaves them: the staging deque empty, the page's title its own again */
     deque_clear(P(tools_pdeq_directory, 0));
-    music_nagvation_title(cls);
+    music_nagvation_title(albums_by_date ? 0xf009 : cls);
     return (int)al.n;
 }
 /* Kept at gen, the generation it was read from: one a writer ran across never matches again. */

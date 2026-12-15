@@ -496,7 +496,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>Era</td><td>Each decade, or each year, with dated albums (below)</td></tr>
       <tr><td>Long Songs</td><td>Songs longer than 10 minutes, longest first (below)</td></tr>
       <tr><td>Playlists, Ratings</td><td>See <a href="#c4">Chapter 4</a></td></tr>
-      <tr><td>Recently Added, Recent, Most Played, Hi-Res</td><td>Your newest songs, the songs you played recently, your 100 most played, and hi-res files</td></tr>
+      <tr><td>Recently Added, Recently Played, Most Played, Hi-Res</td><td>Your newest songs or albums, the songs you played recently, your 100 most played, and hi-res files</td></tr>
       <tr><td>Shuffle</td><td>Shuffles the full library (<a href="#shuffle">Shuffle the library</a>)</td></tr>
       <tr><td>Podcasts, Audiobooks</td><td>Show when the card has these folders (<a href="#c7">Chapter 7</a>)</td></tr>
       <tr><td>Apps</td><td>Installed apps that open here, after you install one</td></tr>
@@ -892,6 +892,7 @@ http://stream.radioparadise.com/mp3-128</pre>
   <table>
     <thead><tr><th>Row</th><th>What it does</th></tr></thead>
     <tbody>
+      <tr><td>Tidal Downloads</td><td><b>Newest</b> lists the latest downloads first. Choose <b>Title</b> for alphabetical order. Playback follows the list.</td></tr>
       <tr><td>Tidal Cache</td><td>Card space for Tidal: 512 MB to 8 GB, 2 GB by default. Push to change. Tidal removes its oldest songs after the next download.</td></tr>
       <tr><td>Stop Streaming Services</td><td>Stops Tidal (also a Tidal download), a radio station and card apps immediately. Use it if your own music does not play correctly after a stream. To start a card app again, open it.</td></tr>
       <tr><td>The services</td><td>A switch for each service: Off hides it from Streaming.</td></tr>
@@ -1107,15 +1108,16 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <tbody>
       <tr><td>Theme</td><td><b>Minimal</b>. <b>Modern</b>: Minimal with full-width bars in the accent colour. <b>Classic</b>: the iPod look: a glossy bar and smaller rows. <b>Classic Modern</b>: Classic with flat Quick Settings and prompts. Minimal and Modern change immediately, as do the Classics. Others cause a restart. Tidal stays Minimal. Themes from the App Store follow the four, then <b>Card Theme</b> when a Theme Studio file is in use, or is on the card while a theme from the App Store is in use. Select a theme from the App Store and the Q2 restarts. To go back, select a built-in theme, or <b>Card Theme</b> for the file: the Q2 restarts. A reset of the settings also stops the theme. If the Q2 does not start two times with a theme, it turns the theme off and shows the built-in theme that it is made on.</td></tr>
       <tr><td>Light Mode</td><td>Off (dark), On (light), or Auto: light from 7:00 to 19:00. Classic and Modern set it on, but not when it is Auto.</td></tr>
-      <tr><td>Accent</td><td>Graphite (default), Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green, Pink, Red or Ivory (Minimal only). Classic starts on Classic Blue, Modern on Cobalt. The Classics use one.</td></tr>
+      <tr><td>Accent</td><td>Open the colour list to see a preview beside each name. Select a colour to apply it, then press Return. Classic starts on Classic Blue and Modern on Cobalt.</td></tr>
       <tr><td>Status Bar</td><td>Theme (default) agrees with your theme. Or Minimal, Modern or Classic: that bar in all themes.</td></tr>
       <tr><td>Rounded Corners</td><td>Minimal and Modern. On: pill-shaped bars and rounded tiles. Off: full-width bars and square tiles.</td></tr>
       <tr><td>Home</td><td>Split (default): the menu adjacent to the cover. Full: only the menu. Carousel: the Shanling home carousel of eight cards. The wheel moves between them, and Centre opens one.</td></tr>
       <tr><td>Shortcut</td><td>The shortcut row on Home. Push it to see a list: Favourites, Shuffle, Rated Albums, Rated Artists, Playlists (default), Artists, Albums, Games, Podcasts, Audiobooks, Sleep Timer and None, then the card apps, then the card games. Select one.</td></tr>
       <tr><td>Battery</td><td>Icon (default), Percent, Icon + Percent (not Classic) or Percent Inside.</td></tr>
-      <tr><td>Time in Title</td><td>On: the title bar shows the time. Off: it shows the page name, and Home shows Q2 Pod. In Classic, it always shows the page name, and On adds the time.</td></tr>
-      <tr><td>Show Wordmark</td><td>On (default): the Home title shows Q2 Pod, where an iPod shows iPod. Off: it stays empty.</td></tr>
+      <tr><td>Time in Title</td><td><b>Only on Home</b> shows the clock on the left of the status bar in place of the wordmark on the main menu. This is the default until you choose a theme or change the setting. <b>On</b> shows the clock on other pages too. <b>Off</b> gives page titles the space.</td></tr>
+      <tr><td>Show Wordmark</td><td>Shows Q2 Pod on Home. Only on Home turns this off. Turning it back on switches Time in Title to Off.</td></tr>
       <tr><td>Show Sample Rate</td><td>Off by default. On: the status bar shows the output rate, for example 44.1k or DSD64, when it has space. Not for Bluetooth.</td></tr>
+      <tr><td>Animate Now Playing</td><td>Now Playing slides in and out. Turn this off to open and close it immediately.</td></tr>
       <tr><td>Now Playing</td><td>In Minimal, Modern and Compact, press to cycle through three layouts. <b>Left</b> puts the cover beside the song details. <b>Centred</b> fills the screen with a colour from the cover and hides the controls after two seconds. Tap beside the art to bring them back. <b>Centred 1.x</b> puts the cover above the title and artist, with the status bar, plain background and controls always visible. Reopen Now Playing to see your choice.</td></tr>
       <tr><td>Library on Home</td><td>Classic, Home: Split. On (default): Library opens on Home, adjacent to the pane. Off: it opens its own page.</td></tr>
       <tr><td>Row Preview</td><td>Classic, Home: Split. On (default): the pane shows the highlighted row. Off: it shows the current song.</td></tr>
@@ -1207,6 +1209,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Artists</td><td>Album Artist (default) or Artist: the tag that the Artists list uses.</td></tr>
       <tr><td>Split Artists, Split Genres</td><td>Off (default). On: a tag with more than one name, such as “A; B” or “A / B”, shows below each name. Artists also split at “feat.”, “ft.” and “featuring”. With Artists at Album Artist (default), the album artist splits, not the song’s artist. Names such as AC/DC and Simon &amp; Garfunkel stay whole.</td></tr>
       <tr><td>Album View</td><td>List (default) or Grid: Albums as rows or as a grid of covers.</td></tr>
+      <tr><td>Recently Added</td><td>Choose <b>Songs</b> (default) or <b>Albums</b>. Albums use the list or grid from Album View, ordered by the newest song in each album.</td></tr>
       <tr><td>Artist Album Order</td><td>Year (default) or A–Z: the sequence of an artist’s albums.</td></tr>
       <tr><td>Year Order</td><td>Newest First (default) or Oldest First, for all year views. Undated albums go last.</td></tr>
       <tr><td>Disc Headings</td><td>On (default): an album with more than one disc shows Disc 1, Disc 2 and so on at the first song of each disc. Off: no headings. The sequence of the songs does not change.</td></tr>
@@ -1221,7 +1224,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 
   <div class="sec">
   <h2 id="lock" class="pagebreak">Lock Screen</h2>
-  <p>The lock screen shows when the screen wakes, if its switch is on. Set the switch in <b>System settings → Display → Lock Screen</b>.</p>
+  <p>The lock screen shows when the screen wakes, if its switch is on. Set the switch in <b>System settings → Display → Lock Screen</b>. Modern, Classic Modern and Compact show the numbered volume slider on either layout.</p>
   <table>
     <thead><tr><th>To</th><th>Do this</th></tr></thead>
     <tbody>

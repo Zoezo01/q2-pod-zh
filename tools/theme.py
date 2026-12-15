@@ -19,7 +19,7 @@ SETTINGS = {'light': ('SETTING_LIGHT', ('off', 'on', 'auto')), 'accent': ('SETTI
             'corners': ('SETTING_ROUNDED', ('square', 'round')), 'home': ('SETTING_HOME', ('split', 'full', 'carousel')),
             'battery': ('SETTING_BATTERY', ('icon', 'percent', 'both', 'inside')),
             'shortcut': ('SETTING_SHORTCUT', ('app', 'artists', 'albums', 'favorites', 'rated_albums', 'shuffle', 'games', 'playlists', 'podcasts', 'audiobooks', '(unused)', 'none', 'rated_artists', 'sleep_timer')),
-            'time_title': ('SETTING_TIMETITLE', ('off', 'on')),
+            'time_title': ('SETTING_TIMETITLE', ('off', 'on', 'home')),
             'np_layout': ('SETTING_NPCENTRED', ('ipod', 'centred', 'original'))}
 ACCENT_KEYS = {'ACCENT': '&st.accent', 'MINIMAL_ACCENT': '&st.minimal_accent'}
 # The IPOD keys the payload reads itself (theme_engine.c setting_keys[], every "IPOD", "<KEY>" literal): a

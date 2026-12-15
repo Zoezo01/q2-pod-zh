@@ -337,7 +337,8 @@ enum {
     DISPLAY_THEMES,
     DISPLAY_HIDE,
     DISPLAY_SHORTCUT,
-    DISPLAY_STARTUP
+    DISPLAY_STARTUP,
+    DISPLAY_ACCENT
 };
 extern int library_music, library_first;
 extern void coverflow_paint(widget_t *w, canvas_t *canvas);
@@ -551,8 +552,10 @@ int np_beside(void);
 int remain_due(const void *info);
 int np_fit_due(const void *info);
 int np_sync(widget_t *top);
+int bar_left_end(widget_t *bar);
 void bar_title(widget_t *bar, widget_t *top);
-int home_menu(widget_t *top);           /* Home's page in front (navigation.c) */
+int home_menu(widget_t *top); /* Home's page in front (navigation.c) */
+int coverflow_home_main(void);
 const char *coverflow_home_title(void); /* Home's title (coverflow_home.c) */
 void slider_fill(widget_t *slider, unsigned color);
 void slider_knobless(widget_t *slider);
@@ -588,7 +591,9 @@ enum {
 #define INK_TAB 10
 #define INK_BUTTON 5
 enum { PODCASTS = 1, AUDIOBOOKS };
+enum { TIME_OFF, TIME_ON, TIME_HOME };
 enum { TONE_LIGHT = 2, TONE_RED = 3 }; /* columns of ACCENTS */
+int show_q2pod(void);
 int geom_val(int v) __attribute__((pure));
 extern const char *const MEDIA[];
 unsigned flip_if(int on, unsigned c) __attribute__((pure));
@@ -770,6 +775,10 @@ void battery_paint(widget_t *w, canvas_t *canvas);
 void shortcut_rows(widget_t *view);
 void setting_text(int i);
 
+/* accent_pick.c */
+void accent_rows(widget_t *view);
+void accent_paint(widget_t *row, canvas_t *canvas);
+
 /* startup_pick.c: Display's Startup Screen picker (settings.c ringnav_display) */
 void startup_rows(widget_t *view);
 int startup_offered(void);    /* startup_pick.c: a GIF to pick, or one in use */
@@ -803,6 +812,8 @@ int stock_usb_status_trampoline(void);
 
 /* album_sort.c: Library -> Albums' order (SORT_*), the hold menu's orders and a pick of one, and an
  * Albums list put in it */
+int added_albums_open(void *ctx, event_t *event);
+extern int albums_by_date; /* Recently Added has the Albums page */
 int album_order(void), album_order_state(void);
 const unsigned char *album_orders(unsigned *n, int *now);
 void album_order_pick(int sort, void *r), album_sort(void *list, int n);

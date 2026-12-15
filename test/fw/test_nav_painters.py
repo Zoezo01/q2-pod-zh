@@ -646,7 +646,7 @@ class Bar:
 
 @pytest.mark.parametrize('status, shown, image', [(2, 1, 'bar_play'), (3, 1, 'bar_pause'), (0, 0, None), (1, 0, None)])
 def test_the_bar_shows_whats_playing(fw, status, shown, image):
-    theme(fw, MODERN)
+    theme(fw, MODERN, TIMETITLE=b'1')
     bar = Bar(fw, status)
     bar.w['label_eq'].visible = 0
     bar.sync()
@@ -2170,8 +2170,8 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
     opener = row(ui, view, 'Library & Folders')
     click(ui, opener)
     assert sub['name'] == b'playset/playset_page' and sub['title'] == ui.text(label_of(opener))  # titled as its row
-    ours = sub['rows'][:8]
-    skip, album_skip, art = sub['rows'][8:]
+    ours = sub['rows'][:9]
+    skip, album_skip, art = sub['rows'][9:]
     # stock's Folder skip, then Album Skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
     assert skip.name == 's12' and icon(art) == 'playset_foldercover' and ui.text(label_of(art)) == 'Folder Album Cover'
     assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'  # stock's row, stock's translation
@@ -2180,7 +2180,8 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
         click(ui, r)
     # the library's rows, by the setting each saves: Artists, Split Artists and Split Genres under it, Album View, Artist
     # album order, Year order, Disc Headings (on until then), Folder Root, Album Skip, Folder Album Cover
-    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ARTISTAZ',
+    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ADDEDALBUMS',
+                                                    'ARTISTAZ',
                                                     'YEAROLD', 'DISCHEADINGS', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
     assert ('DISCHEADINGS', 0) in settings.written
     assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')

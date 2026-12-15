@@ -14,11 +14,36 @@ static const unsigned char orders[] = { SORT_ALBUM, SORT_ARTIST, SORT_YEAR, SORT
 static int at_read __attribute__((section(".scratch")));
 static int held __attribute__((section(".scratch")));
 
+/* Recently Added shares Albums' page, list/grid setting and track actions. Its order is fixed
+ * for the life of that window, including the first load inside navigator_to_with_context. */
+int albums_by_date __attribute__((section(".scratch")));
+static int added_closed(void *ctx, event_t *event) {
+    albums_by_date = 0;
+    return 0;
+}
+int added_albums_open(void *ctx, event_t *event) {
+    struct {
+        int cls;
+        void *record;
+    } album = { CLASS_ALBUMS, 0 };
+    albums_by_date = 1;
+    int result = navigator_to_with_context("localmusic/album_page", &album);
+    widget_t *page = widget_lookup(window_manager(), "album_page", 0);
+    if (!page) {
+        albums_by_date = 0;
+        return result;
+    }
+    widget_on(page, EVT_DESTROY, added_closed, page);
+    return result;
+}
+
 int album_order(void) {
+    if (albums_by_date) return SORT_ADDED;
     if (!at_read) at_read = 1 + config_value("Q2POD", "ALBUMSORT", (int)sizeof orders, 0);
     return orders[at_read - 1];
 }
 const unsigned char *album_orders(unsigned *n, int *now) {
+    if (albums_by_date) return 0;
     *n = sizeof orders, *now = album_order();
     return orders;
 }

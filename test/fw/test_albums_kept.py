@@ -425,6 +425,22 @@ def test_recently_added_is_by_the_newest_song(lib):
     assert rows(q)[-1][0] == -1
 
 
+def test_recently_added_albums_keeps_its_title_and_leaves_normal_albums_alone(lib):
+    q, _ = lib
+    q.library.db.execute("update songtable set time_create=500 where album='Live'")
+    q.config['ALBUMSORT'] = '1'
+    current = q.fw.fn('album_order', C.c_int)
+    old = current()
+    q.fw.fn('added_albums_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert not q.fw.fn('album_orders', C.c_void_p, C.c_void_p, C.c_void_p)(None, None)
+    for _ in range(2):
+        assert load(q)[0][5] == 'Live' and titled(q)[-1] == 0xf009
+    close_page(q)
+    assert current() == old and q.config['ALBUMSORT'] == '1'
+    normal = load(q)
+    assert load(q) == normal and titled(q)[-1] == ALBUMS  # cached foreground load
+
+
 def test_most_played_is_by_the_albums_listens(lib):
     q, _ = lib
     plays = {'Beta/Second/01 Rise.flac': 2, 'Beta/Second/02 Fall.flac': 5, 'Junk/Keep/Gem.flac': 6, 'Zeta/Live/01 D.flac': 9}

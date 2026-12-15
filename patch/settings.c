@@ -293,6 +293,9 @@ static int cf_art_log __attribute__((section(".scratch")));
 static int cf_dups[2] __attribute__((section(".scratch")));
 /* Library & Folders' Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
 static int split_on[2] __attribute__((section(".scratch")));
+static int added_albums __attribute__((section(".scratch")));
+static int np_anim __attribute__((section(".scratch")));
+static int tidal_title __attribute__((section(".scratch")));
 /* Library & Folders' Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
 static int disc_heads __attribute__((section(".scratch")));
 /* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
@@ -360,7 +363,10 @@ static const struct {
              { &hide_lib[10], "HIDELONG" },
              { &hide_lib[11], "HIDEPODCASTS" },
              { &hide_lib[12], "HIDEAUDIOBOOKS" },
-             { &hide_lib[13], "HIDESCROBBLES" } };
+             { &hide_lib[13], "HIDESCROBBLES" },
+             { &added_albums, "ADDEDALBUMS" },
+             { &tidal_title, "TIDALTITLE" },
+             { &np_anim, "NPANIM" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* a row's choices: Artist albums and the lock screen's Background and Slider three, Standby limit
  * and Crossfeed four, every other row two */
@@ -373,13 +379,13 @@ void pod_settings(void) {
     for (unsigned i = 0; i < sizeof pods / sizeof *pods; ++i)
         if (pods[i].key) /* Artist albums and Playlist View default to Coverflow, Update
                             Notifications, Receive Audio, Return Unlocks, Disc Headings, Auto
-                            Reconnect, Scan Song Durations and Hide Duplicate Albums and Songs
-                            to On */
+                            Reconnect, Scan Song Durations, Hide Duplicate Albums and Songs,
+                            and Animate Now Playing to On */
             *pods[i].value =
                 config_value("Q2POD", pods[i].key, pod_choices(i),
                              i == POD_ARTIST_CF || i == POD_REMIND_DAILY || i == POD_BT_RECEIVE ||
                                  i == POD_LOCKRETURN || i == POD_DISC_HEADS || i == POD_BT_AUTO ||
-                                 i == POD_PL_CF || i == POD_SCAN_DURATIONS ||
+                                 i == POD_PL_CF || i == POD_SCAN_DURATIONS || i == POD_NP_ANIM ||
                                  i == POD_CF_DUP_ALBUMS || i == POD_CF_DUP_SONGS);
     st.pod_read = 1;
 }
@@ -473,12 +479,15 @@ void pod_text(int i) {
         { N_("Hide Era") },
         { N_("Hide Ratings") },
         { N_("Hide Recently Added") },
-        { N_("Hide Recent") },
+        { N_("Hide Recently Played") },
         { N_("Hide Most Played") },
         { N_("Hide Long Songs") },
         { N_("Hide Podcasts") },
         { N_("Hide Audiobooks") },
         { N_("Hide Upload Scrobbles") },
+        { N_("Recently Added: Songs"), N_("Recently Added: Albums") },
+        { N_("Tidal Downloads: Newest"), N_("Tidal Downloads: Title") },
+        { N_("Animate Now Playing") },
     };
     if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
@@ -672,10 +681,10 @@ static const unsigned char playset_order[] = {
 };
 /* Library & Folders: stock's Folder skip (0), then ours as built. */
 static const unsigned char library_order[] = {
-    2 /* Artists */,        3 /* Split Artists */,      4 /* Split Genres */,
-    8 /* Album View */,     5 /* Artist album order */, 1 /* Year order */,
-    10 /* Disc Headings */, 6 /* Folder Root */,        0 /* Folder skip */,
-    9 /* Album Skip */,     7 /* Folder art */,
+    2 /* Artists */,     3 /* Split Artists */,   4 /* Split Genres */,
+    8 /* Album View */,  11 /* Recently Added */, 5 /* Artist album order */,
+    1 /* Year order */,  10 /* Disc Headings */,  6 /* Folder Root */,
+    0 /* Folder skip */, 9 /* Album Skip */,      7 /* Folder art */,
 };
 /* Connections, personalisation and daily controls, then device maintenance and About, then
  * stock's Certification (its tenth row, the FCC ID page).
@@ -798,6 +807,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_ALBUM_GRID, 1, icons);     /* under Artists */
         pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
         pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
+        pod_rows(win, "scroll_view_playset", POD_ADDED_ALBUMS, 1, icons);
         reorder(view, library_order, sizeof library_order);
         return result;
     }
@@ -859,7 +869,8 @@ void setting_text(int i) {
             tk_snprintf(text, sizeof text, tr("Shortcut: %s"), tr(ipod_home_shortcut()));
         else {
             const theme_key_t *K = &theme_keys[i - SETTING_OWN];
-            const char *value = tr(K->names[st.own[i - SETTING_OWN]]);
+            int v = i == SETTING_OWN + OWN_SHOWQ2POD ? show_q2pod() : st.own[i - SETTING_OWN];
+            const char *value = tr(K->names[v]);
             if (theme()->set_text) { /* the label and the value's name, unsplit */
                 list_value(st.setting_label[i], tr(K->label), value);
                 return;
@@ -875,10 +886,20 @@ void setting_text(int i) {
         row_label(st.setting_label[i], tr(layouts[st.np_centred]));
         return;
     }
+    if (i == SETTING_TIMETITLE) {
+        static const char *const modes[] = { N_("Off"), N_("On"), N_("Only on Home") };
+        const char *title = tr("Time in Title"), *mode = tr(modes[st.time_title]);
+        if (theme()->set_text)
+            value_row(st.setting_label[i], title, mode, 172);
+        else {
+            tk_snprintf(text, sizeof text, "%s: %s", title, mode);
+            widget_set_text_utf8(st.setting_label[i], text);
+        }
+        return;
+    }
     static const char *const toggles[] = { N_("Rounded Corners"),       0,
                                            N_("Smart Awake"),           0,
-                                           N_("Click With Headphones"), N_("Single Press Scrub"),
-                                           N_("Time in Title") };
+                                           N_("Click With Headphones"), N_("Single Press Scrub") };
     if (i == 5 || i >= 7) {
         list_toggle(st.setting_label[i], tr(toggles[i - 5]), *setting_values[i]);
         return;
@@ -931,26 +952,22 @@ static int setting_click(void *ctx, event_t *event) {
     const theme_t *T = theme();
     int *value = option_slot(T, i), was = *value;
     const char *key = option_key(T, i);
-    /* Graphite, ..., Plum, Green, Pink, Red, Classic Blue, Ivory (masks skip the last two where
-     * they are another theme's) */
-    static const int accent_next[] = { 1, 2, 3, 4, 5, 6, 8, 0, 10, MINIMAL_ACCENT, 11, 9 };
-    _Static_assert(sizeof accent_next / sizeof *accent_next == ACCENT_N, "one per ACCENTS row");
-    if (i == 4) return display_open((void *)DISPLAY_SHORTCUT, event); /* its picker */
-    if (i) {
-        const option_t *o = option_of(T, i);
-        unsigned mask = o && o->values ? o->values : ~0u;
-        do
-            *value = (*value + 1) %
-                     (i >= SETTING_OWN ? theme_keys[i - SETTING_OWN].n : setting_counts[i]);
-        while (!(mask >> *value & 1));
-    } else { /* Graphite, ..., Pink, Red, then the theme's own (Classic Blue, Ivory) */
-        const option_t *o = option_of(T, SETTING_ACCENT);
-        unsigned mask = o && o->values ? o->values : (1u << ACCENT_N) - 1;
-        do {
-            int v = *value >= ACCENT_N ? *value + 1 : accent_next[*value];
-            if (!v && T->n_schemes > ACCENT_N && *value < ACCENT_N) v = ACCENT_N;
-            *value = v < T->n_schemes ? v : 0;
-        } while (!(mask >> *value & 1));
+    if (i == SETTING_ACCENT) return display_open((void *)DISPLAY_ACCENT, event);
+    if (i == SETTING_SHORTCUT) return display_open((void *)DISPLAY_SHORTCUT, event);
+    if (i == SETTING_OWN + OWN_SHOWQ2POD) *value = show_q2pod();
+    const option_t *o = option_of(T, i);
+    unsigned mask = o && o->values ? o->values : ~0u;
+    do
+        *value =
+            (*value + 1) % (i >= SETTING_OWN ? theme_keys[i - SETTING_OWN].n : setting_counts[i]);
+    while (!(mask >> *value & 1));
+    if (i == SETTING_TIMETITLE) {
+        if (*value == TIME_HOME)
+            setting_put(&st.own[OWN_SHOWQ2POD], 0, theme_keys[OWN_SHOWQ2POD].key);
+        setting_text(SETTING_OWN + OWN_SHOWQ2POD);
+    } else if (i == SETTING_OWN + OWN_SHOWQ2POD && *value && st.time_title == TIME_HOME) {
+        setting_put(&st.time_title, TIME_OFF, option_key(T, SETTING_TIMETITLE));
+        setting_text(SETTING_TIMETITLE);
     }
     if (i >= SETTING_OWN && geom_with(T, i, *value, 0) != st.geom) {
         int v = *value; /* an own option's value that boots another set */
@@ -1100,7 +1117,8 @@ static void setting_row(widget_t *view, int i) {
 int ringnav_display(widget_t *win, void *ctx) {
     static const char *const
         titles[] = { 0,           N_("Appearance"), N_("Cover Flow"), N_("Controls"),
-                     N_("Theme"), N_("Hide"),       N_("Shortcut"),   N_("Startup Screen") },
+                     N_("Theme"), N_("Hide"),       N_("Shortcut"),   N_("Startup Screen"),
+                     N_("Accent") },
         *const sub_icons[] = { 0, "system_display", "playset_covermode", "playset_folderjump" };
     static const char *const cf_icons[] = { "playset_covermode", "playset_covermode",
                                             "system_update", "playset_covermode" };
@@ -1136,8 +1154,11 @@ int ringnav_display(widget_t *win, void *ctx) {
         theme_view = view;
         return result;
     }
-    if (sub == DISPLAY_SHORTCUT) { /* shortcut_pick.c's rows, opened on the chosen one */
-        shortcut_rows(view);
+    if (sub == DISPLAY_SHORTCUT || sub == DISPLAY_ACCENT) {
+        if (sub == DISPLAY_ACCENT)
+            accent_rows(view);
+        else
+            shortcut_rows(view);
         theme_view = view;
         return result;
     }
@@ -1169,6 +1190,7 @@ int ringnav_display(widget_t *win, void *ctx) {
                 pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
         }
         if (!rate) pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
+        pod_rows(win, "scroll_view_display", POD_NP_ANIM, 1, home_icons);
         if (startup_offered())
             widget_set_text_utf8(
                 list_row_into(view, "system_display", display_open, (void *)DISPLAY_STARTUP),
@@ -1364,6 +1386,7 @@ static int svc_toggle(int i) {
 static int sc_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     if (i > 2) return svc_toggle(i - 3);
+    if (i == 2) return pod_click((void *)POD_TIDAL_TITLE, event);
     if (i == 1) {
         unsigned type = (unsigned)MCL(MCL_TYPE);
         station_stop();
@@ -1388,9 +1411,7 @@ int stream_config(void *ctx, event_t *event) {
     widget_t *view = page_list(st.sc_page, st.sc_page, 0, tr("Configuration"), 3 + n, 48);
     st.sc_row = page_row_detail(view, 0, "", 0, sc_click), sc_text();
     page_row_detail(view, 1, tr("Stop Streaming Services"), 0, sc_click);
-    /* a gap before the toggles, clear as the rows (the theme's default list_item fills) */
-    int rh = page_h(48);
-    widget_use_style(list_item_create(view, 0, 2 * rh, 375, rh), "s_listitem_black");
+    pod_label(widget_get_child(page_row_detail(view, 2, "", 0, sc_click), 0), POD_TIDAL_TITLE);
     char hide[SVC_HIDE];
     svc_hidden(hide);
     for (int i = 0; i < n; ++i) {
@@ -1442,8 +1463,10 @@ static int about_credits(void *ctx, event_t *event) {
         t, sizeof t, "%s\n\n%s\n%s\n\n%s\n%s",
         tr("Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the "
            "firmware & foundation Q2 Pod is built on."),
-        tr("Code"), "Diamond, karanthakakr04, tyleree, js-surya & lampson.", tr("Apps and games"),
-        "lampsonlnguyen, Carbon-66, js-surya & tyleree.");
+        tr("Code"),
+        "Diamond, karanthakakr04, tyleree, js-surya, lampson, hadad95, wansimon91, "
+        "rafs & jackngzx.",
+        tr("Apps and games"), "lampsonlnguyen, Carbon-66, js-surya & tyleree.");
     widget_t *title = page_title(credits, tr("Credits"), 1);
     int x = page_x(), y = I(title, W_Y) + I(title, W_H) + 8;
     widget_t *body = label_create(credits, x, y, 375 - 2 * x, client_h() - y);
@@ -1452,7 +1475,7 @@ static int about_credits(void *ctx, event_t *event) {
     widget_set_prop_int(body, "word_wrap", 1);
     widget_set_text_utf8(body, t);
     theme_font(body, ROLE_INFO, FONT_ROW);
-    widget_set_prop_int(body, "style:normal:font_size", 18);
+    widget_set_prop_int(body, "style:normal:font_size", 16);
     if (!theme()->page_title_h) bar_title_sync(credits);
     return 0;
 }

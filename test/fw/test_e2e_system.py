@@ -629,17 +629,17 @@ def test_the_shortcut_picked_names_homes_row_now_and_after_a_restart(q2):
 
 def test_the_accent_picked_is_saved_drawn_and_drawn_again_after_a_restart(q2):
     appearance(q2)
-    seen, before = [q2.screen.row('Accent')], red(q2)
-    while red(q2) == before:  # the neutral accents (Ivory, Graphite) share a silver red
-        q2.screen.click('Accent')
-        assert q2.screen.row('Accent') not in seen  # each press a new accent
-        seen.append(q2.screen.row('Accent'))
+    before = red(q2)
+    q2.screen.click('Accent')
+    q2.screen.click('Crimson')
     after = red(q2)
+    q2.screen.back()
+    assert after != before and q2.screen.row('Accent') == 'Accent: Crimson'
     saved = q2.flash.get('IPOD', 'MINIMAL_ACCENT')  # Minimal keeps its own accent (its theme.xml's key)
     assert saved is not None and saved.isdigit()
     q2.power_on()
     appearance(q2)
-    assert q2.screen.row('Accent') == seen[-1] and red(q2) == after
+    assert q2.screen.row('Accent') == 'Accent: Crimson' and red(q2) == after
 
 
 def grey(color):

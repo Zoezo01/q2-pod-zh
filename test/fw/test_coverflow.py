@@ -3158,7 +3158,7 @@ def test_a_theme_without_the_pane_asks_no_counts(fw):
 def test_settings_slides_in_over_the_list_and_return_slides_the_list_back(fw):
     t, ui, h, _ = home_open(fw)
     title, back = fw.fn('coverflow_home_title', C.c_char_p), fw.fn('coverflow_home_back', C.c_int, C.c_void_p)
-    assert title() == b'Q2 Pod' and not back(h.win)
+    assert title() == b'' and not back(h.win)
     ui.box(h.sets, 50, 0, SPLIT_W, 290)  # a list still sliding goes to its rest first
     ui.click(h.rows['img_settings'])
     assert not ui[h.main].visible and not ui[h.main].sensitive and ui[h.sets].visible and ui[h.sets].sensitive
@@ -3169,7 +3169,7 @@ def test_settings_slides_in_over_the_list_and_return_slides_the_list_back(fw):
     assert not back(h.art) and back(h.win) == 1
     assert ui[h.main].visible and ui[h.main].sensitive and not ui[h.sets].visible and not ui[h.sets].sensitive
     assert ui.at(h.main)[0] == -SPLIT_W and ui.animators[-1][0] == h.main  # in from the left
-    assert title() == b'Q2 Pod' and not back(h.win)
+    assert title() == b'' and not back(h.win)
 
 
 def test_a_swap_with_no_animator_shows_the_list_in_place(fw):
@@ -3386,7 +3386,7 @@ def test_the_bar_s_pass_lays_home_out_again_only_when_a_song_loads_or_goes(fw, m
 
 @pytest.mark.parametrize('show, want', (('1', b'Q2 Pod'), ('0', b'')))
 def test_show_q2_pod_off_leaves_home_s_title_empty(fw, show, want):
-    home_open(fw, SHOWQ2POD=show)
+    home_open(fw, SHOWQ2POD=show, TIMETITLE='0')
     assert fw.fn('coverflow_home_title', C.c_char_p)() == want
 
 

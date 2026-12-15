@@ -2100,6 +2100,19 @@ def test_tidal_downloads_lists_newest_first_then_clear(fw, ui, song):
     assert card.paths(queue) == sorted(TIDAL_SONGS, key=lambda p: -TIDAL_SONGS[p]) and at == 1 and cls == LIBRARY
 
 
+def test_tidal_downloads_by_title_puts_the_queue_in_the_same_order(fw, ui, song):
+    Config(fw, TIDALTITLE=b'1')
+    files = [b'/mnt/mmc/.tidal/30-HIGH Zed - apple.m4a', b'/mnt/mmc/.tidal/10-HIGH Apple Pie.m4a',
+             b'/mnt/mmc/.tidal/20-LOSSLESS Ada - Beta.flac']
+    card = Card(fw, ui, song, dict(zip(files, [1, 3, 2])))
+    call(fw, 'tidal_downloads')
+    page = ui.top()
+    assert ui.captions(page) == [DOWNLOAD_ALL, 'Zed - apple', 'Apple Pie', 'Ada - Beta', 'Clear All Downloads…']
+    ui.click(page, 3)
+    (queue, at, cls), = ui.played
+    assert card.paths(queue) == files and at == 2 and cls == LIBRARY
+
+
 def test_a_download_gone_from_the_card_does_not_play(fw, ui, song):
     card = Card(fw, ui, song, TIDAL_SONGS)
     call(fw, 'tidal_downloads')
@@ -2345,7 +2358,9 @@ SERVICES = ['TIDAL', 'Tidal Downloads', 'AirPlay']
 def test_configuration_lists_the_cache_stop_and_each_service(fw, ui):
     page, *_ = configuration(fw, ui, hide=b'AIRPLAY')
     assert ui.name[page] == 'streamconf_page'
-    assert ui.captions(page)[:3] == ['Tidal Cache: 2 GB', 'Stop Streaming Services', None]
+    assert ui.captions(page)[:3] == ['Tidal Cache: 2 GB', 'Stop Streaming Services', 'Tidal Downloads: Newest']
+    ui.click(page, 2)
+    assert ui.captions(page)[2] == 'Tidal Downloads: Title'
     assert switches(ui, page) == [(s, s != 'AirPlay') for s in SERVICES]
     call(fw, 'stream_config')
     assert ui.windows == [page]
@@ -2548,7 +2563,7 @@ def test_home_shows_the_card_s_free_space_in_tenths_of_a_gb(fw, device, bsize, b
     assert home_pane(fw)[2] == tenths
 
 
-LIBRARY_STOCK = ['Update Library', 'All Songs', 'Album', 'Artist', 'Genre', 'Hi-Res', 'My Fav', 'Frequent', 'Recent',
+LIBRARY_STOCK = ['Update Library', 'All Songs', 'Album', 'Artist', 'Genre', 'Hi-Res', 'My Fav', 'Frequent', 'Recently Played',
                  'Recently Added', 'Playlist']
 
 
@@ -2580,8 +2595,14 @@ def test_the_library_s_rows_in_their_order(fw, ui, st, theme, lead):
     # My Fav and Frequent hidden, kept in the page for stock's index: Ratings and Most Played list theirs; Apps
     # and Games hidden with no app or card game for them
     assert page_rows(ui, view) == [(c, c not in ('My Fav', 'Frequent', 'Apps', 'Games')) for c in lead + [
-        'Shuffle', 'Artist', 'Album', 'All Songs', 'Genre', 'Era', 'Playlist', 'Ratings', 'My Fav', 'Recently Added', 'Recent',
+        'Shuffle', 'Artist', 'Album', 'All Songs', 'Genre', 'Era', 'Playlist', 'Ratings', 'My Fav', 'Recently Added', 'Recently Played',
         'Most Played', 'Frequent', 'Hi-Res', 'Long Songs', 'Apps', 'Games', 'App Store', 'Update Library']]
+
+
+@pytest.mark.parametrize('hide, count', [(b'0', 1), (b'1', 0)])
+def test_recently_added_albums_replaces_the_song_row_and_respects_hide(fw, ui, hide, count):
+    _, view = library(fw, ui, ADDEDALBUMS=b'1', HIDEADDED=hide)
+    assert page_rows(ui, view).count(('Recently Added', True)) == count
 
 
 def test_the_library_adds_the_card_s_media_folders_and_upload(fw, ui):
@@ -2981,7 +3002,7 @@ def test_about_shows_stock_s_version_and_the_payload_s_after_it_without_stock_s_
 
 
 CREDITS = ("Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the firmware & foundation Q2 Pod "
-           "is built on.\n\nCode\nDiamond, karanthakakr04, tyleree, js-surya & lampson.\n\n"
+           "is built on.\n\nCode\nDiamond, karanthakakr04, tyleree, js-surya, lampson, hadad95, wansimon91, rafs & jackngzx.\n\n"
            "Apps and games\nlampsonlnguyen, Carbon-66, js-surya & tyleree.")
 
 

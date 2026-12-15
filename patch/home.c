@@ -97,6 +97,13 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
                                n++);
             widget_set_visible(stock[L_FAV], 0, 0);
             widget_restack(stock[L_FAV], n++);
+        } else if (middle[i] == L_ADDED && pod_value(POD_ADDED_ALBUMS) &&
+                   !pod_value(POD_HIDE_ADDED)) {
+            widget_set_visible(stock[L_ADDED], 0, 0);
+            widget_restack(stock[L_ADDED], n++);
+            widget_restack(
+                library_row(view, "local_recentadd", added_albums_open, 0, tr("Recently Added"), 1),
+                n++);
         } else
             widget_restack(stock[middle[i]], n++);
     if (!pod_value(POD_HIDE_PLAYED))

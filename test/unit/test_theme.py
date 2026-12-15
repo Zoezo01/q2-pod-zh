@@ -139,6 +139,7 @@ CF_TODAY = {'cf.top': 13, 'cf.x1': 128, 'cf.xs': 35, 'cf.z1': 77, 'cf.zs': 0, 'c
 
 MOTION_TODAY = {**{f'motion.{k}.{a}': 0 for k in ('page', 'playing', 'coverflow') for a in ('ms', 'easing', 'anim')},
                 **{f'motion.{k}.{a}': 0 for k in ('inplace', 'swap', 'step', 'step_fast', 'coverflow_step', 'coverflow_step_fast') for a in ('ms', 'easing')},
+                'motion.playing.ms': 120, 'motion.playing.easing': 5,
                 'motion.page.ms': 120, 'motion.page.easing': 5, 'motion.swap.ms': 120, 'motion.swap.easing': 8,
                 'motion.step.ms': 200, 'motion.step.easing': 8, 'motion.step_fast.ms': 120, 'motion.step_fast.easing': 8,
                 'motion.coverflow_step.ms': 200, 'motion.coverflow_step.easing': 8, 'motion.coverflow_step_fast.ms': 120, 'motion.coverflow_step_fast.easing': 8,
@@ -535,7 +536,7 @@ MINIMAL_FIELDS = [('name', '"Minimal"'), ('painter[PAINT_SELECTION]', 'SEL_CARD'
                   ('schemes', 'minimal_schemes'), ('light', 'minimal_schemes'), ('n_schemes', 12), ('opts', 'minimal_opts'), ('n_opts', 10),
                   ('undeclared', 0), ('np_layout', 'NP_IPOD'),
                   *CF_TODAY.items(), ('page_row', 48), ('page_detail', 64), ('page_title_h', 48), ('page_x', 36), ('page_cap_y', 4), ('page_cap_h', 32), ('page_det_y', 36), ('page_det_h', 24), ('geom', 0),
-                  ('motion[MOTION_PAGE].hint', 0), ('motion[MOTION_PLAYING].hint', 0),
+                  ('motion[MOTION_PAGE].hint', 0), ('motion[MOTION_PLAYING].hint', '"htranslate(duration=120)"'),
                   ('motion[MOTION_COVERFLOW].hint', '"split(duration=200,easing=sin_inout)"'),
                   *((f'motion[MOTION_{k}].{a}', v) for k, ms, e in (('INPLACE', 0, 0), ('SWAP', 120, 8), ('STEP', 200, 8), ('STEP_FAST', 120, 8), ('COVERFLOW_STEP', 200, 8), ('COVERFLOW_STEP_FAST', 120, 8))
                     for a, v in (('ms', ms), ('easing', e))),
@@ -1435,8 +1436,8 @@ def test_motion_classic_light(tmp_path):
     assert {k.field: light[k.field] for k in theme.SCHEMA.values() if k.cls == 'motion'} == MOTION_CLASSIC_LIGHT
     inc = boot_inc(tmp_path, theme.builtins())
     assert inc.count('.motion[MOTION_PAGE].hint = 0,') == 5  # every theme's pages: the asset's own
-    # Cover Flow's split, every theme's; no other window animates beyond stock's own slide: no push, no dialog fade
-    assert inc.count(SPLIT_HINT) == 5 and inc.count('.hint = "') == 5
+    assert inc.count('.motion[MOTION_PLAYING].hint = "htranslate(duration=120)",') == 5
+    assert inc.count(SPLIT_HINT) == 5 and inc.count('.hint = "') == 10
 
 
 def test_motion_composes_hints(tmp_path):
@@ -1452,7 +1453,7 @@ def test_motion_composes_hints(tmp_path):
                  '.motion[MOTION_STEP].ms = 250,', '.motion[MOTION_STEP].easing = 2,',
                  '.motion[MOTION_INPLACE].ms = 300,', '.recall_ms = 0,', '.bump_px = 0,'):
         assert inc.count(line) == 1, line
-    assert inc.count('.motion[MOTION_PLAYING].hint = 0,') == 2
+    assert inc.count('.motion[MOTION_PLAYING].hint = 0,') == 1
 
 
 @pytest.mark.parametrize('element, message', [

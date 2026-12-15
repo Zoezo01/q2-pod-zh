@@ -771,23 +771,24 @@ def test_the_stock_icons_level_fills_its_share_and_charging_fills_it(fw, st, ui,
         assert c.texts[0][1] == (x, 0, ui.box(bar.slot)[2] - x, h)
 
 
-def test_percent_inside_is_dark_digits_on_a_solid_body(fw, st, ui):
+def test_percent_inside_is_dark_digits_over_the_charge_level(fw, st, ui):
     theme(fw, st, BATTERY=3)
     bar = Bar(fw, ui)
     rounded = []
     fw.mock('canvas_fill_rounded_rect', lambda c, r, g, color, radius, *_: rounded.append(
         (struct.unpack_from('<4i', (C.c_char * 16).from_address(r)), C.c_uint.from_address(color).value, radius)))
     canvas = Paint(fw, ui, bar)('88%', b'bar_charge')
-    (body, color, radius), = rounded
+    (body, empty, radius), (charged, color, _) = rounded
     x, y, w, h = body
-    assert (x, w, h) == (0, INSIDE_W, INSIDE_H) and abs(2 * y + h - ui.box(bar.slot)[3]) <= 1  # centred on the bar
-    assert color == rgba(O['BATT_CHARGE_RGB']) and radius > 0  # solid, rounded, in the charge's colour
+    assert (x, w, h) == (0, INSIDE_W - 1, INSIDE_H) and abs(2 * y + h - ui.box(bar.slot)[3]) <= 1  # centred on the bar
+    assert color == rgba(O['BATT_CHARGE_RGB']) and radius == 5 and body == charged and empty != color
     (digits, rect, (_, px), ink, _), = canvas.texts
     assert digits == '88' and x < rect[0] and rect[0] + rect[2] < x + w  # across the body, clear of its ends
     assert rect[1] == y + O['BATT_INSIDE_TEXT_DY']  # lowered: digits have no descenders
     assert px == O['BATT_INSIDE_PX'] and ink == rgba(0)  # dark digits, no percent sign
-    (nx, ny, nw, nh, nub_color), = canvas.rects
-    assert nx == x + w and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == color  # the nub on its right
+    (nx, ny, nw, nh, nub_color), tip = canvas.rects
+    assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == empty
+    assert nw == 1 and tip == (nx + 1, ny + 1, 1, nh - 2, empty)
 
 
 def test_no_lcd_paints_nothing(fw, st, ui):
@@ -1006,7 +1007,7 @@ def test_the_bar_s_battery_key_is_what_its_next_paint_shows(fw, st, ui):
 # Stock's systembar_showface each second: the play state follows whichever player plays.
 @pytest.mark.parametrize('status, shown, image', [(2, 1, b'bar_play'), (3, 1, b'bar_pause'), (1, 0, None)])
 def test_showface_shows_the_play_state_and_answers_as_stock(fw, st, ui, status, shown, image):
-    theme(fw, st)
+    theme(fw, st, TIMETITLE=1)
     bar = Bar(fw, ui)
     fw.mock('mclGetPlayStatus', lambda *_: status)
     fw.mock('stock_showface_trampoline', lambda b, *_: 77 if b == bar.bar else 0)
@@ -1038,8 +1039,34 @@ def bar_title(fw, bar, top):
     fw.fn('bar_title', None, C.c_void_p, C.c_void_p)(bar.bar, top)
 
 
-def test_with_time_in_title_on_the_clock_stays(fw, st, ui):
+def test_default_clock_gives_way_to_the_page_title_away_from_home(fw, st, ui):
     theme(fw, st)
+    bar = Bar(fw, ui)
+    ui.place(bar.idle, 50, 0, 28, 30)
+    bar.sync()
+    home = window(ui, 'home_page')
+    bar_title(fw, bar, home)
+    assert not ui.shown[bar.idle] and ui.text(bar.clock) == '12:00' and st.bar_titled == 0
+    assert ui.box(bar.clock)[0] == 48 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'left'
+    bar_title(fw, bar, window(ui, 'display_page', 'Display'))
+    assert ui.text(bar.clock) == 'Display' and st.bar_titled == 1
+    assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'center'
+    bar_title(fw, bar, home)
+    assert st.bar_titled == 0 and ui.box(bar.clock)[0] == 48
+
+
+def test_classics_home_clock_uses_the_titles_left_edge_only_on_home(fw, st, ui):
+    theme(fw, st, CLASSIC)
+    bar = Bar(fw, ui, title=True)
+    st.bar_title = bar.title
+    bar_title(fw, bar, window(ui, 'home_page'))
+    assert ui.box(bar.clock)[0] == ui.box(bar.title)[0] and ui.prop(bar.clock, b'style:normal:text_align_h') == b'left'
+    bar_title(fw, bar, window(ui, 'display_page'))
+    assert ui.box(bar.clock)[0] == 150 and ui.text(bar.clock) == '' and st.bar_titled == 1
+
+
+def test_with_time_in_title_on_the_clock_stays(fw, st, ui):
+    theme(fw, st, TIMETITLE=1)
     bar = Bar(fw, ui)
     bar_title(fw, bar, window(ui, 'display_page', 'Display'))
     assert ui.text(bar.clock) == '12:00'
@@ -1119,7 +1146,7 @@ def test_home_is_named_as_classics_and_shows_no_clock(fw, st, ui, wordmark, want
 
 
 def test_home_keeps_the_clock_with_time_in_title_on(fw, st, ui):
-    theme(fw, st)
+    theme(fw, st, TIMETITLE=1)
     bar = Bar(fw, ui)
     bar_title(fw, bar, window(ui, 'home_page'))
     assert ui.text(bar.clock) == '12:00' and st.bar_titled == 0
@@ -1153,7 +1180,7 @@ def test_classics_title_ends_short_of_a_picks_wider_clock(fw, st, ui, pick, besi
     clock ('0' 11.5 px, so 4 x 11.5 + 4 = 50 px, from 135 + 27 = 162) where a long title's ellipsis ends (109 px from
     57, 2 px in: 164), so the title's text stops STATUS_GAP short of it; it takes the clock's room while the clock
     makes way, then that box again. Classic's own face, no pick, keeps the box as built and measures nothing."""
-    theme(fw, st, CLASSIC)
+    theme(fw, st, CLASSIC, TIMETITLE=1)
     bar = Bar(fw, ui, title=True)
     st.bar_title, st.bar_eq = bar.title, bar.eq
     ui.place(bar.title, 57, -1, 109, 25)  # tools/ipod.py status_metrics: Classic's set's boxes
@@ -1287,7 +1314,7 @@ def test_an_installed_themes_update_library_title_keeps_to_the_room_before_the_c
     bar_title(fw, bar, top)
     assert st.bar_titled == (not held) and (held or ui.text(bar.clock) == '')
     assert (ui.box(bar.title) == box) == held
-    theme(fw, st, CLASSIC)
+    theme(fw, st, CLASSIC, TIMETITLE=1)
     bar = Bar(fw, ui, title=True)
     st.bar_title = bar.title
     ui.set_text(bar.title, 'Backlight')
@@ -1302,14 +1329,14 @@ def test_an_installed_themes_update_library_title_keeps_to_the_room_before_the_c
 @pytest.mark.parametrize('t', [MINIMAL, MODERN])
 def test_a_lock_screen_with_no_bar_leaves_the_clock_alone(fw, st, ui, t):
     """Minimal's and Modern's lock window is stock's, full-screen with no status bar: the clock stays written."""
-    theme(fw, st, t)
+    theme(fw, st, t, TIMETITLE=1)
     bar = Bar(fw, ui)
     bar_title(fw, bar, window(ui, 'saverscreen_page'))
     assert ui.text(bar.clock) == '12:00' and st.bar_titled == 0
 
 
 def test_classics_home_keeps_the_clock_with_time_in_title_on(fw, st, ui):
-    theme(fw, st, CLASSIC)
+    theme(fw, st, CLASSIC, TIMETITLE=1)
     bar = Bar(fw, ui, title=True)
     st.bar_title = bar.title
     bar_title(fw, bar, window(ui, 'home_page'))

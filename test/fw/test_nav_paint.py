@@ -1753,7 +1753,7 @@ def test_the_window_going_drops_its_title_s_source(fw, world, st):
 
 
 def test_home_s_own_list_is_q2_pod(fw, world, st):
-    label = bar_title(fw, world, st)
+    label = bar_title(fw, world, st, TIMETITLE='0')
     sync(fw, world.window('home_page'))
     assert world[label].text == 'Q2 Pod'
     win, _ = navbar_page(world)
@@ -1961,7 +1961,7 @@ def test_painting_the_bar_keeps_its_clock_and_title_current(fw, world, st):
 def test_home_keeps_its_title_while_music_plays_and_the_state_sits_by_the_battery(fw, world, st):
     """Home's own list is like any page for the play state: the bar's paint shows it by the battery, as over a
     page, and repaints the bar after it; 'Q2 Pod' stays shown."""
-    theme(fw, CLASSIC)
+    theme(fw, CLASSIC, TIMETITLE='1')
     bar = system_bar(fw, world)
     title = world.add(bar, 'label_title', 'hscroll_label', box=(142, 0, 91, 26))
     state = world.add(bar, 'img_state', 'image', box=(250, 0, 18, 26))
@@ -2085,6 +2085,18 @@ def test_away_from_now_playing_the_volume_is_a_pill_and_its_number_on_a_panel(fw
     assert [(t, r) for t, r, *_ in canvas.texts] == [(str(level), (track[0] + track[2], y, room, h))]
     assert world.at(vol) == (x, y, w, h) and world[vol].visible == world[label].visible == 0  # stock's under it
     assert canvas.fill == 0xff123456
+
+
+@pytest.mark.parametrize('look', [MODERN, '3', '4'])  # Modern, Classic Modern and Compact
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_the_flat_lock_screen_reuses_the_numbered_volume_panel(fw, world, st, look, light):
+    theme(fw, look, LIGHT=light)
+    dialog, vol, _ = volume(fw, world, st, 56, under='saverscreen_page')
+    for level in (56, 71):
+        world.set(vol, 'value', level)
+        canvas = vol_paint(fw, dialog)
+        assert [t for t, *_ in canvas.texts] == [str(level)]
+        assert canvas.rounded[2][0][2] == canvas.rounded[1][0][2] * level // 100
 
 
 def test_the_volume_with_no_range_is_empty(fw, world, st):

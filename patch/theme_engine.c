@@ -131,7 +131,7 @@ const int setting_counts[] = { SETTING_N_ACCENT,
                                SETTING_N_NP_LAYOUT,
                                2,
                                2,
-                               2 };
+                               SETTING_N_TIME_TITLE };
 int *const setting_values[] = { &st.accent,     &st.home,       &st.battery,      &st.theme,
                                 &st.shortcut,   &st.rounded,    &st.light,        &st.keep_lit,
                                 &st.np_centred, &st.keytone_hp, &st.scrub_single, &st.time_title };
@@ -185,12 +185,13 @@ void light_apply(const int *tm) {
  * colour Light Mode flips asks twice: ipod_light(), scheme()) skips this frame. */
 __attribute__((noinline)) static void settings_read(void) {
     /* Shortcut has no key, its default is none (see shortcut()); Rounded's is Round under Minimal;
-     * Light's is dark, 2 Auto; Time in Title's is the clock; the rest are off unless chosen. */
+     * Light's is dark, 2 Auto; Time in Title's is Only on Home; the rest are off unless chosen. */
     for (int i = 0; i < SETTING_OWN; ++i)
         *setting_values[i] = config_value("IPOD", setting_keys[i], setting_counts[i],
-                                          i == 4   ? SETTING_N_SHORTCUT
-                                          : i == 5 ? !st.theme
-                                                   : i == 11);
+                                          i == 4                   ? SETTING_N_SHORTCUT
+                                          : i == 5                 ? !st.theme
+                                          : i == SETTING_TIMETITLE ? TIME_HOME
+                                                                   : 0);
     st.minimal_accent =
         config_value("IPOD", "MINIMAL_ACCENT", ACCENT_N, 0); /* Graphite, its preset */
     /* Shortcut's card app, SHORTCUT_APP's id: an older build's 0 (no key) was Rockbox and its 10
@@ -263,7 +264,7 @@ static int theme_own(int k) { return option_of(theme(), SETTING_OWN + k) ? st.ow
 int home_lib_on(void) { return theme_own(OWN_HOMELIB); }
 int row_preview_on(void) { return theme_own(OWN_ROWPREVIEW); }
 /* Show Wordmark: Home's title in Classic's bar, on unless chosen (coverflow_home_title) */
-int show_q2pod(void) { return theme_own(OWN_SHOWQ2POD); }
+int show_q2pod(void) { return theme_own(OWN_SHOWQ2POD) && st.time_title != TIME_HOME; }
 const char *const np_pages[] = { "playing_page", "playing_page_stock", "playing_page_original" };
 _Static_assert(sizeof np_pages / sizeof *np_pages == NP_N, "one page per NP_* layout");
 _Static_assert(SETTING_N_NP_LAYOUT == NP_N, "one Appearance choice per layout");

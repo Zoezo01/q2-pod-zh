@@ -305,7 +305,7 @@ def appearance(fw, ui, **config):
     return page
 
 
-HIDES = ['Hide Streaming', 'Hide Folder', 'Hide Genres', 'Hide Era', 'Hide Ratings', 'Hide Recently Added', 'Hide Recent',
+HIDES = ['Hide Streaming', 'Hide Folder', 'Hide Genres', 'Hide Era', 'Hide Ratings', 'Hide Recently Added', 'Hide Recently Played',
          'Hide Most Played', 'Hide Hi-Res', 'Hide Long Songs', 'Hide Podcasts', 'Hide Audiobooks', 'Hide Apps', 'Hide Games',
          'Hide App Store', 'Hide Upload Scrobbles']
 
@@ -322,7 +322,7 @@ def hide_page(fw, ui, **config):
 PAYLOAD = {'SETTING_LIGHT': ('Light Mode', 'LIGHT', False), 'SETTING_ACCENT': ('Accent', None, False),
            'SETTING_ROUNDED': ('Rounded Corners', 'ROUNDED', True), 'SETTING_HOME': ('Home', 'HOME', False),
            'SETTING_SHORTCUT': ('Shortcut', 'SHORTCUT', False), 'SETTING_BATTERY': ('Battery', 'BATTERY', False),
-           'SETTING_TIMETITLE': ('Time in Title', 'TIMETITLE', True),
+           'SETTING_TIMETITLE': ('Time in Title', 'TIMETITLE', False),
            'SETTING_NPCENTRED': ('Now Playing', 'NPCENTRED', False)}
 # st's field for each stored key a theme's preset writes
 STATE = {'THEME': 'theme', 'LIGHT': 'light', 'ACCENT': 'accent', 'ROUNDED': 'rounded', 'HOME': 'home', 'SHORTCUT': 'shortcut',
@@ -335,7 +335,7 @@ def appearance_titles(t):
     GIF to pick or one in use)."""
     rows = ['Theme'] + [o['label'] if o['setting'] == 'SETTING_OWN' else PAYLOAD[o['setting']][0] for o in t['opts']]
     at = rows.index('Show Wordmark') + 1 if 'Show Wordmark' in rows else len(rows)
-    return rows[:at] + ['Show Sample Rate'] + rows[at:] + ['Hide']
+    return rows[:at] + ['Show Sample Rate'] + rows[at:] + ['Animate Now Playing', 'Hide']
 
 
 def stored_key(t, o):
@@ -389,18 +389,20 @@ def test_appearance_lists_theme_then_minimals_options_in_its_order(fw):
     assert titles(page.view()) == appearance_titles(t)
     # no set_text: a row reads "Title: value", a switch its On or Off
     switches = [PAYLOAD[o['setting']][0] for o in t['opts'] if o['setting'] in PAYLOAD and PAYLOAD[o['setting']][2]]
-    switches = [r for r in appearance_titles(t) if r in switches or r == 'Show Sample Rate']
+    switches = [r for r in appearance_titles(t) if r in switches or r in ('Show Sample Rate', 'Animate Now Playing')]
     assert switches and [row[0] for row in rows(page.view()) if row[1] is not None] == switches
     read = readings(page.view())
     # the running theme's name, and Accent at Minimal's own default, under its own key
     assert read['Theme'] == t['name'] and read['Accent'] == accent_name(t, host.tools_theme.accent_default(t))
     # nothing stored: the payload's own defaults (dark, Minimal round, Split, the clock in the title); no Rockbox: Playlists
     assert (read['Light Mode'], read['Rounded Corners'], read['Home'], read['Shortcut'], read['Time in Title']) == \
-        ('Off', 'On' if t['name'] == 'Minimal' else 'Off', 'Split', 'Playlists', 'On')
-    assert read['Show Wordmark'] == 'On'
+        ('Off', 'On' if t['name'] == 'Minimal' else 'Off', 'Split', 'Playlists', 'Only on Home')
+    assert read['Show Wordmark'] == 'Off' and read['Animate Now Playing'] == 'On'
     assert read['Show Sample Rate'] == 'Off'
     ui.click(button_of(page.view(), 'Show Sample Rate'))
     assert readings(page.view())['Show Sample Rate'] == 'On' and writes(fw) == [('SAMPLERATE', 1)]
+    ui.click(button_of(page.view(), 'Animate Now Playing'))
+    assert readings(page.view())['Animate Now Playing'] == 'Off' and writes(fw)[-1] == ('NPANIM', 0)
 
 
 def test_appearances_hide_row_opens_the_hide_switches_all_off(fw):
@@ -415,7 +417,7 @@ def test_appearances_hide_row_opens_the_hide_switches_all_off(fw):
                                         ('Hide App Store', 'HIDESTORE'), ('Hide Hi-Res', 'HIDEHIRES'),
                                         ('Hide Genres', 'HIDEGENRES'), ('Hide Era', 'HIDEERA'),
                                         ('Hide Ratings', 'HIDERATINGS'), ('Hide Recently Added', 'HIDEADDED'),
-                                        ('Hide Recent', 'HIDERECENT'), ('Hide Most Played', 'HIDEPLAYED'),
+                                        ('Hide Recently Played', 'HIDERECENT'), ('Hide Most Played', 'HIDEPLAYED'),
                                         ('Hide Long Songs', 'HIDELONG'), ('Hide Podcasts', 'HIDEPODCASTS'),
                                         ('Hide Audiobooks', 'HIDEAUDIOBOOKS'),
                                         ('Hide Upload Scrobbles', 'HIDESCROBBLES')])
@@ -436,10 +438,11 @@ def test_classic_appearance_rows_read_title_and_value_and_its_own_options(fw):
     # Accent: the theme's own scheme, its default
     assert read['Theme'] == t['name'] and read['Accent'] == accent_name(t, host.tools_theme.accent_default(t))
     own = [o for o in t['opts'] if o['setting'] == 'SETTING_OWN']
-    assert own and [read[o['label']] for o in own] == [o['names'][o['def']] for o in own]  # each at its default
+    assert own and [read[o['label']] for o in own] == [
+        'Off' if o['label'] == 'Show Wordmark' else o['names'][o['def']] for o in own]
     # nothing stored: the payload's own defaults, Battery's Icon one of Classic's two
     assert (read['Light Mode'], read['Home'], read['Shortcut'], read['Battery'], read['Time in Title']) == \
-        ('Off', 'Split', 'Playlists', 'Icon', 'On')
+        ('Off', 'Split', 'Playlists', 'Icon', 'Only on Home')
 
 
 def clicks_of(fw, ui, page, title, n):
@@ -457,26 +460,21 @@ def clicks_of(fw, ui, page, title, n):
 ACCENT_VALUE = {name.capitalize(): i for i, name in enumerate(host.tools_theme.ACCENT_NAMES)}
 
 
-def test_minimal_accent_runs_graphite_to_red_then_its_ivory(fw):
+@pytest.mark.parametrize('look, key, extra', [(b'0', 'MINIMAL_ACCENT', ['Ivory']), (b'1', 'CLASSIC_LIGHT_ACCENT', ['Classic Blue']),
+                                             (b'2', 'ACCENT', [])])
+def test_accent_picker_marks_the_active_colour_and_updates_the_appearance_row(fw, look, key, extra):
     ui = Ui(fw)
-    page = appearance(fw, ui, MINIMAL_ACCENT=b'0')
-    seen = clicks_of(fw, ui, page, 'Accent', 11)
-    order = ['Crimson', 'Tidal', 'Champagne', 'Cobalt', 'Tangerine', 'Plum', 'Green', 'Pink', 'Red', 'Ivory', 'Graphite']
-    assert seen == [(v, [('MINIMAL_ACCENT', ACCENT_VALUE[v])]) for v in order]
-
-
-def test_modern_accent_skips_ivory(fw):
-    ui = Ui(fw)
-    page = appearance(fw, ui, THEME=b'2', ACCENT=b'5')
-    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 6)] == ['Plum', 'Green', 'Pink', 'Red', 'Graphite', 'Crimson']
-    assert [k for k, _ in writes(fw)] == ['ACCENT'] * 6
-
-
-def test_classic_accent_takes_classic_blue_after_red_and_skips_ivory(fw):
-    ui = Ui(fw)
-    page = appearance(fw, ui, THEME=b'1', CLASSIC_LIGHT_ACCENT=b'6')
-    assert [v for v, _ in clicks_of(fw, ui, page, 'Accent', 6)] == ['Green', 'Pink', 'Red', 'Classic Blue', 'Graphite', 'Crimson']
-    assert [k for k, _ in writes(fw)] == ['CLASSIC_LIGHT_ACCENT'] * 6
+    page = appearance(fw, ui, THEME=look, **{key: b'0'})
+    parent = page.view()
+    ui.click(button_of(parent, 'Accent'))
+    assert page.title() == 'Accent'
+    order = ['Graphite', 'Crimson', 'Tidal', 'Champagne', 'Cobalt', 'Tangerine', 'Plum', 'Green', 'Pink', 'Red'] + extra
+    assert picks(page.view()) == [(name, 'select' if name == 'Graphite' else 'unselect') for name in order]
+    ui.click(button_of(page.view(), 'Tidal'))
+    ui.click(button_of(page.view(), 'Tidal'))
+    assert writes(fw) == [(key, ACCENT_VALUE['Tidal'])]
+    assert readings(parent)['Accent'] == 'Tidal'
+    assert picks(page.view()) == [(name, 'select' if name == 'Tidal' else 'unselect') for name in order]
 
 
 @pytest.mark.parametrize('look, stored, name', [
@@ -512,7 +510,9 @@ def test_a_row_under_a_closed_second_appearance_writes_no_freed_label(fw, row, w
     first, second = page.pages[1:]
     ui.wm.children.remove(second)
     free(ui, second)
-    ui.click(button_of(first.find('scroll_view_display'), row))  # Accent: Crimson to Tidal
+    ui.click(button_of(first.find('scroll_view_display'), row))
+    if row == 'Accent':
+        ui.click(button_of(page.view(), 'Tidal'))
     assert writes(fw) == [write]
 
 
@@ -1102,23 +1102,26 @@ def test_now_playing_cycles_without_repainting_the_open_page(fw):
     assert repaints(fw) == before
 
 
-def test_time_in_title_redraws_only_its_toggle(fw):
-    title, key = 'Time in Title', 'TIMETITLE'
+def test_home_clock_and_wordmark_replace_one_another(fw):
     ui = Ui(fw)
-    page = appearance(fw, ui)
-    label = button_of(page.view(), title).labels()[0]
-    was = row_of(label)[1]
-    before = repaints(fw)
-    ui.click(label.parent)
-    assert row_of(label)[1] == {'On': 'Off', 'Off': 'On'}[was]
-    assert writes(fw) == [(key, int(was == 'Off'))] and repaints(fw) == before
+    page = appearance(fw, ui, TIMETITLE=b'1')
+    view = page.view()
+    ui.click(button_of(view, 'Time in Title'))
+    assert readings(view)['Time in Title'] == 'Only on Home' and readings(view)['Show Wordmark'] == 'Off'
+    assert writes(fw) == [('SHOWQ2POD', 0), ('TIMETITLE', 2)]
+    ui.click(button_of(view, 'Show Wordmark'))
+    assert readings(view)['Time in Title'] == 'Off' and readings(view)['Show Wordmark'] == 'On'
+    assert writes(fw)[-2:] == [('TIMETITLE', 0), ('SHOWQ2POD', 1)]
+    ui.click(button_of(view, 'Time in Title'))
+    assert readings(view)['Time in Title'] == 'On' and writes(fw)[-1] == ('TIMETITLE', 1)
 
 
 def test_accent_repaints_and_drops_the_cached_images(fw):
     ui = Ui(fw)
     page = appearance(fw, ui)
     before = repaints(fw)
-    clicks_of(fw, ui, page, 'Accent', 1)
+    ui.click(button_of(page.view(), 'Accent'))
+    ui.click(button_of(page.view(), 'Cobalt'))
     after = repaints(fw)
     assert after[0] == before[0] + 1 and after[1] > before[1]
 

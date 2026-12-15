@@ -428,29 +428,27 @@ widget_t *window_of(widget_t *w) {
  * the page under it into the animator's snapshots while it is the top window and before
  * window_manager_is_animating is set; nothing else paints the page under it. */
 static int slides(widget_t *win) {
-    /* Now Playing with a hint holds it as close_anim_hint, which this doesn't read. */
-    if (win && win == st.np_win && theme()->motion[MOTION_PLAYING].hint) return 1;
     const char *hint = win ? widget_get_prop_str(win, "anim_hint", (void *)0) : (void *)0;
     return hint && *hint;
 }
 
 /* win's anim_hint becomes the theme's for kind, at load or open only. A theme with no hint for kind
- * reads and writes nothing. Now Playing takes it as close_anim_hint, its open stays immediate. No
- * kind reaches a dialog: a clear one's snapshot would show black under its animation. */
+ * reads and writes nothing. No kind reaches a dialog: a clear one's snapshot would show black
+ * under its animation. */
 static void motion_hint(widget_t *win, int kind) {
     const char *hint = theme()->motion[kind].hint;
     if (!hint) return;
     window_split_register(); /* the payload's own animation, which a hint may name */
-    const char *prop = kind == MOTION_PLAYING ? "close_anim_hint" : "anim_hint";
-    if (tk_strcmp(widget_get_prop_str(win, prop, ""), hint)) widget_set_prop_str(win, prop, hint);
+    if (tk_strcmp(widget_get_prop_str(win, "anim_hint", ""), hint))
+        widget_set_prop_str(win, "anim_hint", hint);
 }
 /* A window as it loads. Themes with no window hints read nothing. */
 static void motion_load(widget_t *root, int np) {
     const motion_t *M = theme()->motion;
     if (!M[MOTION_PAGE].hint && !M[MOTION_PLAYING].hint) return;
-    if (np)
-        motion_hint(root, MOTION_PLAYING);
-    else if (slides(root))
+    if (np) {
+        if (pod_value(POD_NP_ANIM)) motion_hint(root, MOTION_PLAYING);
+    } else if (M[MOTION_PAGE].hint && slides(root))
         motion_hint(root, MOTION_PAGE);
 }
 /* page_open's page: Cover Flow's takes the theme's hint, if it has one. */
@@ -676,6 +674,7 @@ static int context_now(unsigned *scope) {
             h = hash_bytes(FNV_SEED, g_class_type, 4);
             h = hash_bytes(h, g_artist_type, 4);
         }
+        if (cls == CLASS_ALBUMS && albums_by_date) h ^= 1; /* its own place in Recently Added */
         *scope = hash_bytes(h, album_modetype, 4);
     } else if (contexts[ctx].kind == CTX_FIXED) {
         *scope = 1;
@@ -802,8 +801,8 @@ static int paint_rows(widget_t *w) {
     return 1;
 }
 
-/* The Theme or Shortcut picker's rows, while it shows. ponytail: compared, never dereferenced; a
- * picker is its only caller in use. */
+/* The Theme, Accent or Shortcut picker's rows, while it shows. ponytail: compared, never
+ * dereferenced; a picker is its only caller in use. */
 widget_t *theme_view __attribute__((section(".scratch")));
 
 /* A row holding stock's "select" check image: a CHOICE picker's current option. */
@@ -2807,6 +2806,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     }
     edit_paint(w, canvas);
     rate_fill_paint(w, canvas);
+    if (theme_view && w && P(w, W_PARENT) == theme_view) accent_paint(w, canvas);
     source_paint(w, canvas);
     if (theme()->sb_w) {
         int table = 0;
