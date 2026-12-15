@@ -284,14 +284,17 @@ static void *headset_worker(void *arg) {
         }
         if (ready & 1) {
             unsigned char packet[256];
-            int n = recv(aap, packet, sizeof packet, 0x40);
-            if (n <= 0) close(aap), aap = -1;
-            /* Drain the queue: AirPods stream other reports too, and one packet a pass fell
-             * behind, delaying ear reports. */
+            /* Leave any reports past the 64th on the socket for the next select, so a busy
+             * stream neither loses an ear report nor holds up the keys. */
             unsigned report = hs.report;
-            for (int i = 0; n > 0 && i < 64 && generation == hs.generation; ++i) {
+            for (int i = 0; i < 64 && generation == hs.generation; ++i) {
+                int n = recv(aap, packet, sizeof packet, 0x40);
+                if (n <= 0) {
+                    if (!n || !i) close(aap), aap = -1; /* after data, EAGAIN ends the drain */
+                    break;
+                }
+                if (generation != hs.generation) break;
                 ringnav_aap_parse(packet, n);
-                n = recv(aap, packet, sizeof packet, 0x40);
             }
             if (hs.report != report) headset_wake();
         }

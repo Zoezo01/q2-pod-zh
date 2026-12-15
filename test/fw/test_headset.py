@@ -1289,15 +1289,16 @@ def test_a_pass_reads_64_reports_the_last_included(fw):
     assert Kernel(fw, packets=[OTHER] * 63 + [EAR]).run().report == 4 | 3
 
 
-@pytest.mark.xfail(strict=True, reason='BUG: a pass that drains 64 reports reads a 65th into its buffer, then leaves '
-                                       'it unparsed: the ear report is lost, not left for the next pass')
 def test_a_65th_report_is_left_for_the_next_pass(fw):
-    assert Kernel(fw, packets=[OTHER] * 64 + [EAR]).run().report == 4 | 3
+    kernel = Kernel(fw, packets=[OTHER] * 64 + [EAR])
+    assert kernel.run().report == 4 | 3
+    assert kernel.queued[:3] == [65, 1, 0]
 
 
-def test_a_stale_worker_publishes_no_more_reports(fw):
+@pytest.mark.parametrize('drop_at', [1, 2])
+def test_a_stale_worker_publishes_no_more_reports(fw, drop_at):
     """The link drops as the worker drains the socket: what it reads after is no longer the link's."""
-    assert Kernel(fw, packets=[OTHER, EAR], drop=('recv', 1)).run().report == 0
+    assert Kernel(fw, packets=[OTHER, EAR], drop=('recv', drop_at)).run().report == 0
 
 
 def test_a_closed_socket_is_closed_and_tried_again(fw):
