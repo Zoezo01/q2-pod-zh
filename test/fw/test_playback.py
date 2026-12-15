@@ -426,6 +426,25 @@ def test_shuffle_off_sorts_its_order_once(fw, player):
     assert player.cycle() == player.order()
 
 
+@pytest.mark.parametrize('folder', [0, 1])
+def test_shuffle_groups_draws_before_sorting_the_tracks(fw, player, folder):
+    """One sort per draw. Even the first track comparison sees the completed draw. The next
+    cycle uses its own rank fields as scratch, then needs track order just as the first does."""
+    plan(player, list(range(6)), groups=[0, 1, 2, 0, 1, 2], shuffle=3)
+    player.s.folder = folder
+    player.load([player.song(b'/m/%c/%d' % (a, i), bytes([a]), track=6-i) for i, a in enumerate(b'ABCABC')])
+    rng = fw.var('playback__rng', C.c_uint)
+    reads = []
+    fw.mock('fw_deque_at', lambda q, i, *_: reads.append(rng.value) or player.deques[q][i])
+    draw = fw.fn('playback__make_order', None, C.POINTER(Entry))
+    for entries in (player.s.order, player.s.cycle):
+        player.rng(7)  # group ranks 2, 1, 4: B, A, C
+        reads.clear()
+        draw(entries)
+        assert reads and set(reads) == {rng.value}
+        assert [e.index for e in entries[:6]] == ([1, 4, 0, 3, 2, 5] if folder else [4, 1, 3, 0, 5, 2])
+
+
 def test_a_shuffles_next_pass_is_drawn_anew(player):
     player.load(player.albums(12))
     player.rng(7)
