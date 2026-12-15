@@ -37,7 +37,9 @@ m=NetMachine(); m.top=m.node('window','home_page'); m.stream(); view=m.nodes[m.t
 conf=m.nodes[m.nodes[view]['children'][3]]['children'][0]; icon,label=m.nodes[conf]['children'][:2]
 assert m.nodes[icon]['image']=='stream_config' and m.nodes[label]['text']=='Configuration'
 m.click(conf); m.page=m.top; assert m.nodes[m.page]['name']=='streamconf_page'
-assert m.labels()==['Configuration','Tidal Cache: 2 GB','Stop Streaming Services','TIDAL','Tidal Downloads','AirPlay']
+assert m.labels()==['Configuration','Tidal Cache: 2 GB','Stop Streaming Services','Tidal Downloads: Newest','TIDAL','Tidal Downloads','AirPlay']
+m.row(2); assert m.labels()[3]=='Tidal Downloads: Title'
+m.row(2); assert m.labels()[3]=='Tidal Downloads: Newest'
 m.row(0); assert m.files[TCAP]==b'4096M' and m.labels()[1]=='Tidal Cache: 4 GB' and endpoint(m,'stream_cache')==3
 m.row(0); m.row(0); assert m.files[TCAP]==b'512M' and m.labels()[1]=='Tidal Cache: 512 MB'
 m.files[TCAP]=bytearray(b'9G'); assert endpoint(m,'stream_cache')==2  # not a choice: 2 GB

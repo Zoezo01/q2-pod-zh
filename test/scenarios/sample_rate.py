@@ -82,16 +82,23 @@ def tick(m):
 # The tick reads; the bar's paints never open a file. Minimal puts the rate after the Q2 mark, clear of the widest
 # clock ("12:59 PM", 80 px at the mock's 10 a character); Classic beside its icons while they leave room, else after
 # a short title, and nowhere when the title fills its box. A paint that moves it repaints the bar once.
-m = rate_bar(0)
+m = rate_bar(0, TIMETITLE='1')
 assert m.rate() == ([], False) and not m.opened  # the switch on, no tick yet: nothing
 tick(m); (r,), again = m.rate()
 assert r['rect'][0] == 10 + 28 + O['STATUS_GAP'] and r['rect'][2] == 30 and not again and not m.opened, r
 passed()
 for kw, x in ((dict(), 315 - 29 - O['STATUS_GAP'] - 30), (dict(playing=1, bt=1, wifi=1), 57 + 2 + 60 + O['STATUS_GAP'])):
-    m = rate_bar(1, **kw); tick(m); (r,), again = m.rate()
+    m = rate_bar(1, TIMETITLE='1', **kw); tick(m); (r,), again = m.rate()
     assert r['rect'][0] == x and not again and not m.opened, (kw, r)
 m.nodes[named(m, m.bar, 'label_title')]['text'] = 'Recently Added Songs'
 assert m.rate() == ([], False)
+passed()
+# On Home the default left-aligned clock replaces the wordmark. The rate fits between it and the battery.
+m = rate_bar(0); m.top = m.node('window', 'home_page')
+tick(m); (r,), again = m.rate()
+assert m.nodes[named(m, m.bar, 'label_clock')]['style:normal:text_align_h'] == 'left'
+assert 10 + 80 + O['STATUS_GAP'] <= r['rect'][0] and r['rect'][0] + r['rect'][2] <= m.get(m.slot + O['W_X']) - O['STATUS_GAP']
+assert not again and not m.opened
 passed()
 # Its ink and face are the battery number's (Percent; its size Classic's bar size under Classic's look) in all four
 # themes and both halves, and under another theme's Status Bar.
