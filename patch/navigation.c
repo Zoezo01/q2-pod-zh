@@ -3792,64 +3792,7 @@ static int center_row(widget_t *top, widget_t *w, int cur, unsigned now) {
     return STOP;
 }
 
-int ringnav(void *ctx, event_t *event) {
-    pull_cancel();
-    /* The stock filter dereferences the event before returning. */
-    if (!event) {
-        drop_input();
-        return 0;
-    }
-    unsigned key = (unsigned)I(event, EVENT_KEY);
-    int owned;
-    int result = filter_release(ctx, event, key, &owned);
-    if (result) return result;
-    if (page_release(key)) return STOP;
-    if (key != KEY_CENTER && key != KEY_PREV && key != KEY_NEXT) return result;
-    if (!center_ready(key)) return 0;
-    widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
-    if (editor_key(top, key)) return STOP;
-
-    /* Outside a scrub the volume's band over Now Playing leaves the keys the page's: Centre's
-     * presses as on it, the wheel the volume's, and a pending press survives the ticks */
-    int np = top == st.np_win || (!st.scrub && vol_band(wm));
-    if (!np || window_manager_is_animating(wm) || pointer_down())
-        np_cancel();
-    else if (key != KEY_CENTER && np_lyrics(key))
-        return STOP;
-    else if (key == KEY_CENTER || st.scrub)
-        return np_key(st.np_win, key);
-    /* A keyboard (T9's, every text box's) on top takes Centre as a listed page does: a single press
-     * does nothing, a double turns the screen off; stock turned it off on each one (#365). Its
-     * wheel stays stock's volume. */
-    int kb = key == KEY_CENTER && top && !tk_strcmp(widget_get_type(top), "keyboard");
-    if (!allowed_top(top) && !usb_prompt()) {
-        drop_input();
-        if (!kb) return result;
-    }
-    if (key == KEY_CENTER && center_screen(top)) return STOP;
-    if (kb) return STOP;
-    int dir = key == KEY_NEXT ? 1 : key == KEY_PREV ? -1 : 0;
-    if (window_manager_is_animating(wm) || pointer_down()) {
-        drop_input();
-        return dir && window_manager_is_animating(wm) ? hold_wheel(ctx, event, dir) : STOP;
-    }
-    coverflow_lost_touch();
-    if (!dir) coverflow_wheel_land(); /* Centre opens the album the caption names */
-    widget_t *w = surface_under(top, (void *)0, (void *)0, dir != 0);
-    if (!is_home(top, w) || w != st.home_surface) st.home_surface = (void *)0;
-    if (!w || !load(&g_menu, w, 1)) {
-        drop_input();
-        return dir ? hold_wheel(ctx, event, dir) : result;
-    }
-    if (st.center_timer && !pending_matches(top, &g_menu)) cancel_center();
-    int touch = widget_get_prop_int(w, TOUCH, 0);
-    if (touch) {
-        stop_scroll(&g_menu);
-        prop(w, TOUCH, 0); /* Centre consumes the interrupted gesture too. */
-    }
-    int cur = reconcile(&g_menu, touch || !moving(&g_menu));
-    unsigned now = (unsigned)time_now_ms();
-    if (!dir) return center_row(top, w, cur, now);
+static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now, int owned) {
     st.touch_mode = 0;
     if (is_home(top, w)) {
         if (coverflow_wheel_on(w)) return STOP; /* a tick queued as the wheel went raw */
@@ -3918,4 +3861,65 @@ int ringnav(void *ctx, event_t *event) {
     }
     widget_invalidate_force(w, (void *)0);
     return STOP;
+}
+
+int ringnav(void *ctx, event_t *event) {
+    pull_cancel();
+    /* The stock filter dereferences the event before returning. */
+    if (!event) {
+        drop_input();
+        return 0;
+    }
+    unsigned key = (unsigned)I(event, EVENT_KEY);
+    int owned;
+    int result = filter_release(ctx, event, key, &owned);
+    if (result) return result;
+    if (page_release(key)) return STOP;
+    if (key != KEY_CENTER && key != KEY_PREV && key != KEY_NEXT) return result;
+    if (!center_ready(key)) return 0;
+    widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
+    if (editor_key(top, key)) return STOP;
+
+    /* Outside a scrub the volume's band over Now Playing leaves the keys the page's: Centre's
+     * presses as on it, the wheel the volume's, and a pending press survives the ticks */
+    int np = top == st.np_win || (!st.scrub && vol_band(wm));
+    if (!np || window_manager_is_animating(wm) || pointer_down())
+        np_cancel();
+    else if (key != KEY_CENTER && np_lyrics(key))
+        return STOP;
+    else if (key == KEY_CENTER || st.scrub)
+        return np_key(st.np_win, key);
+    /* A keyboard (T9's, every text box's) on top takes Centre as a listed page does: a single press
+     * does nothing, a double turns the screen off; stock turned it off on each one (#365). Its
+     * wheel stays stock's volume. */
+    int kb = key == KEY_CENTER && top && !tk_strcmp(widget_get_type(top), "keyboard");
+    if (!allowed_top(top) && !usb_prompt()) {
+        drop_input();
+        if (!kb) return result;
+    }
+    if (key == KEY_CENTER && center_screen(top)) return STOP;
+    if (kb) return STOP;
+    int dir = key == KEY_NEXT ? 1 : key == KEY_PREV ? -1 : 0;
+    if (window_manager_is_animating(wm) || pointer_down()) {
+        drop_input();
+        return dir && window_manager_is_animating(wm) ? hold_wheel(ctx, event, dir) : STOP;
+    }
+    coverflow_lost_touch();
+    if (!dir) coverflow_wheel_land(); /* Centre opens the album the caption names */
+    widget_t *w = surface_under(top, (void *)0, (void *)0, dir != 0);
+    if (!is_home(top, w) || w != st.home_surface) st.home_surface = (void *)0;
+    if (!w || !load(&g_menu, w, 1)) {
+        drop_input();
+        return dir ? hold_wheel(ctx, event, dir) : result;
+    }
+    if (st.center_timer && !pending_matches(top, &g_menu)) cancel_center();
+    int touch = widget_get_prop_int(w, TOUCH, 0);
+    if (touch) {
+        stop_scroll(&g_menu);
+        prop(w, TOUCH, 0); /* Centre consumes the interrupted gesture too. */
+    }
+    int cur = reconcile(&g_menu, touch || !moving(&g_menu));
+    unsigned now = (unsigned)time_now_ms();
+    if (!dir) return center_row(top, w, cur, now);
+    return wheel_move(top, w, cur, dir, now, owned);
 }
