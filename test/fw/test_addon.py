@@ -2857,7 +2857,53 @@ def test_an_apps_places_go_in_the_resume_ring_through_the_poll(fw):
     addon_poll(fw, world)
     assert [p for p in struct.iter_unpack('<Ii', world.files[ring]) if p[0]] == \
         [(key(b'long.mp3'), 9999999), (key(b'b.mp3'), 1200), (key(b'a.mp3'), 600)]
+    assert world.log.count(('rename', ring + b'.tmp', ring)) == 1
     assert b'/tmp/q2-foo.places' not in world.files
+
+
+def test_places_apply_in_order_and_a_final_no_op_still_saves_the_earlier_changes(fw):
+    world, _ = running(fw)
+    ring, places = b'/mnt/data/ringnav-resume', b'/tmp/q2-foo.places'
+    world.files[ring] = bytes(8 * O['RESUME_SLOTS'])
+    world.files[places] = (b'100\t/mnt/mmc/a.mp3\n200\t/mnt/mmc/b.mp3\n300\t/mnt/mmc/a.mp3\n'
+                           b'400\t/mnt/mmc/a.mp3\n0\t/mnt/mmc/b.mp3\n400\t/mnt/mmc/a.mp3\n')
+    addon_poll(fw, world)
+    key = fnv1a(b'/mnt/mmc/a.mp3') * 16777619 & 0xffffffff
+    assert [p for p in struct.iter_unpack('<Ii', world.files[ring]) if p[0]] == [(key, 400)]
+    assert world.log.count(('rename', ring + b'.tmp', ring)) == 1
+    world.files[places] = b'400\t/mnt/mmc/a.mp3\n0\t/mnt/mmc/b.mp3\n'
+    addon_poll(fw, world)
+    assert places not in world.files and world.log.count(('rename', ring + b'.tmp', ring)) == 1
+
+
+def test_importing_places_after_two_failed_reads_leaves_the_resume_ring_alone(fw):
+    world, _ = running(fw)
+    ring = b'/mnt/data/ringnav-resume'
+    world.files[ring] = old = struct.pack('<Ii', 123, 456)
+    fw.mock('fw_ferror', lambda f, *_: world.names[f] == ring)
+    world.files[b'/tmp/q2-foo.places'] = b'100\t/mnt/mmc/a.mp3\n200\t/mnt/mmc/b.mp3\n'
+    addon_poll(fw, world)
+    assert world.files[ring] == old and ring + b'.tmp' not in world.written
+
+
+def test_a_failed_places_save_leaves_the_previous_ring_and_keeps_the_batch_in_memory(fw):
+    world, _ = running(fw)
+    ring, places = b'/mnt/data/ringnav-resume', b'/tmp/q2-foo.places'
+    world.files[ring] = old = bytes(8 * O['RESUME_SLOTS'])
+    world.files[places] = b'100\t/mnt/mmc/a.mp3\n200\t/mnt/mmc/b.mp3\n'
+    attempts = []
+
+    def fail(path):
+        if path != ring + b'.tmp':
+            return False
+        attempts.append(path)
+        return True
+
+    world.fail_write = fail
+    addon_poll(fw, world)
+    assert attempts == [ring + b'.tmp'] and world.files[ring] == old and places not in world.files
+    spot = fw.fn('spot_at', C.c_int, C.c_uint)
+    assert [spot(fnv1a(b'/mnt/mmc/' + name) * 16777619 & 0xffffffff) for name in (b'a.mp3', b'b.mp3')] == [100, 200]
 
 
 def test_each_opening_of_an_apps_page_is_noted_for_it(fw):
