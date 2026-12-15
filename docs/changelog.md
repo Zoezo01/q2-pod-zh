@@ -5,6 +5,7 @@
   - AirPods ear detection, battery levels and listening mode no longer miss an update when many reports arrive together.
   - **Classic** and **Classic Modern** now offer **Rounded Corners** under **Display → Appearance**. Switching to either theme turns it off.
   - In **System settings → Bluetooth**, select **AirPods** to choose Off, Noise Cancellation, Transparency or Adaptive. The left, right and case battery levels appear on the same Bluetooth page. Each row appears only when the connected AirPods report it (#773).
+  - Player apps can load or add long lists of tracks from the same folder with fewer searches.
   - If the Q2 can’t read the card’s ratings, it leaves them in place and tries again. Importing a large set of ratings takes less work.
   - Reopening **Most Played** retries an incomplete library read. Browsing artists with many albums and searching in **Add Songs** take less work on large libraries.
   - **System settings → Power → Standby Limit** now offers **12 h** between 8 h and 24 h. Existing limits stay the same (#767).

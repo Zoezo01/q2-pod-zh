@@ -210,6 +210,21 @@ static int arg_number(const char *s) {
     return k && !*s ? v : -1;
 }
 
+/* app_album_songs gives songs in name order. Keep its first row for a shared path. */
+typedef struct {
+    void *record;
+    unsigned row;
+} song_ref;
+static const char *song_path(void *r) {
+    const char *p = P(r, REC_PATH);
+    return p ? p : ""; /* no card path matches an empty one */
+}
+static int path_before(const void *a, const void *b) {
+    const song_ref *x = a, *y = b;
+    int cmp = strcmp(song_path(x->record), song_path(y->record));
+    return cmp ? cmp : (x->row > y->row) - (x->row < y->row);
+}
+
 /* The app's /tmp/q2-<id>.list as songs, in its order: each line a card path (card_path), at most
  * QUEUE_LINES of them; one its folder's listing (app_album_songs) has no song of is skipped. *at,
  * an index among the list's lines (empty ones not counted), becomes the index of the first song
@@ -221,6 +236,8 @@ static void *list_songs(const char *id, unsigned *at) {
     snprintf(path, sizeof path, "/tmp/q2-%s.list", id);
     char *raw = calloc(1, LIST_MAX + 3);
     void *out = song_list(), *songs = 0;
+    song_ref *by_path = 0;
+    unsigned searches = 0;
     if (raw && state_read(path, raw, LIST_MAX + 3) > LIST_MAX) strrchr(raw, '\n')[1] = 0;
     unsigned entry = 0, want = *at;
     *at = ~0u;
@@ -234,21 +251,42 @@ static void *list_songs(const char *id, unsigned *at) {
         char *slash = strrchr(l, '/');
         *slash = 0;
         if (!songs || strcmp(l, dir)) {
+            free(by_path);
+            by_path = 0, searches = 0;
             if (songs) deque_destroy(songs);
             snprintf(dir, sizeof dir, "%s", l);
             songs = app_album_songs(dir);
         }
         *slash = '/';
-        for (unsigned i = 0, n = deque_size(songs); i < n; ++i) {
-            void *r = deque_at(songs, i);
-            const char *p = P(r, REC_PATH);
-            if (p && !strcmp(p, l)) {
-                _deque_push_back(out, r);
-                break;
+        unsigned n = deque_size(songs);
+        /* Scan small folders and short runs. Try the index only once per listing. */
+        if (n >= 32 && ++searches == 9 && (by_path = calloc(n, sizeof *by_path))) {
+            for (unsigned i = 0; i < n; ++i) by_path[i] = (song_ref){ deque_at(songs, i), i };
+            qsort(by_path, n, sizeof *by_path, path_before);
+        }
+        if (by_path) {
+            unsigned lo = 0, hi = n;
+            while (lo < hi) {
+                unsigned mid = lo + (hi - lo) / 2;
+                if (strcmp(song_path(by_path[mid].record), l) < 0)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            if (lo < n && !strcmp(song_path(by_path[lo].record), l))
+                _deque_push_back(out, by_path[lo].record);
+        } else {
+            for (unsigned i = 0; i < n; ++i) {
+                void *r = deque_at(songs, i);
+                if (!strcmp(song_path(r), l)) {
+                    _deque_push_back(out, r);
+                    break;
+                }
             }
         }
     }
     if (*at != ~0u && *at >= deque_size(out)) *at = ~0u;
+    free(by_path);
     if (songs) deque_destroy(songs);
     free(raw);
     return out;

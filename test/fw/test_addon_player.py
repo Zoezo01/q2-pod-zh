@@ -799,6 +799,34 @@ def test_songs_of_one_folder_in_a_row_list_it_once(fw, player):
     assert player.ask(b'x\nload 0\n') == b'x ok\n' and len(fw.calls('toolsLoadDirectory')) == 2  # A's for its two songs, then B's
 
 
+def folder_with_cues(player, size=128):
+    """One sorts last by name, first by path. Two's CUE rows share its path, the first starting at 10."""
+    player.songs[A] = player.records.song(A, name=b'Z')
+    player.songs[B] = player.records.song(B, name=b'First', cue=(10, 20))
+    later = player.records.song(B, name=b'Later', cue=(20, 30))
+
+    def listing(path, *_):
+        n = player.listing(path)
+        if C.string_at(path) != b'/mnt/mmc/A':
+            return n
+        into = player.fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value
+        for i in range(size - n):
+            player.deques.push(into, later)
+        return size
+
+    player.fw.mock('toolsLoadDirectory', listing)
+
+
+def test_insert_keeps_the_first_row_for_a_shared_path_and_each_repeat(player):
+    folder_with_cues(player)
+    paths = [B] + [A] * 16 + [B, A, B]
+    player.tmp.files[LIST] = b'\n'.join(paths)
+    assert player.ask(b'x\ninsert next\n') == b'x ok\n'
+    assert player.paths() == [A, *paths, B, C3]
+    added = player.deques[player.queue][1:1 + len(paths)]
+    assert [C.c_int.from_address(r + O['REC_CUE_START']).value for r, path in zip(added, paths) if path == B] == [10] * 3
+
+
 LIST_MAX = 1 << 20
 
 
@@ -853,6 +881,26 @@ class TestNoRoom(faults.NoRoom):
         player.tmp.files[LIST] = A + b'\n' + B + b'\n'
         held = faults.held(fw)
         assert player.ask(b'x\nload 0\n') == b'x ok\n' and faults.held(fw) == held
+
+    def test_a_long_run_does_not_walk_the_folder_again_for_every_song(self, fw, player):
+        folder_with_cues(player)
+        run = [A] * 64
+        player.tmp.files[LIST] = b'\n'.join(run + [A[:-1], B, A, B + b'x', C3, B] + run)
+        held, lists = faults.held(fw), len(player.deques.lists)
+        assert player.ask(b'x\nload 64\n') == b'x ok\n'
+        assert player.started == [(run + [B, A, C3, B] + run, 64, 0xf001, 2)]
+        assert len(fw.calls('toolsLoadDirectory')) == 3  # folder A, folder B, then A again
+        assert len(fw.calls('fw_deque_at')) < 24 * 128  # even with both listings, well under 128 walks
+        assert faults.held(fw) == held and len(player.deques.lists) == lists
+
+    @pytest.mark.parametrize('size, lines, attempts', [(31, 20, 0), (32, 8, 0), (32, 9, 1), (128, 32, 1)])
+    def test_only_a_long_run_in_a_large_folder_tries_an_index_and_without_room_still_plays(self, fw, player, size, lines, attempts):
+        folder_with_cues(player, size)
+        player.tmp.files[LIST] = (A + b'\n') * lines
+        held, failed = faults.held(fw), faults.failed(fw)
+        fw.mock('fw___xstat', lambda *_: faults.arm(fw, calloc_from=1))  # after card_songs has its rows
+        assert player.ask(b'x\nload 0\n') == b'x ok\n' and player.started == [([A] * lines, 0, 0xf001, 2)]
+        assert faults.failed(fw) == failed + attempts and faults.held(fw) == held
 
 
 def test_load_asks_for_an_output_first_and_starts_nothing(fw, player):
