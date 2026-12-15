@@ -3885,6 +3885,16 @@ def test_counts_that_could_not_be_read_are_never_written_over(fw, player, recs, 
     assert plays(player.card.files[PLAYS_FILE]) == [(key_of('/mnt/mmc/Music/b.flac'), 1), (key_of('/mnt/mmc/Music/old.flac'), 9)]
 
 
+def test_a_failed_play_count_write_retries_at_a_clean_end(fw, player, recs):
+    player.recs = recs
+    player.card.fail_rename = True
+    counted(player, '/mnt/mmc/Music/a.flac')
+    assert PLAYS_FILE not in player.card.files
+    player.card.fail_rename = False
+    fw.fn('ringnav_clean_end', None)()
+    assert plays(player.card.files[PLAYS_FILE]) == [(key_of('/mnt/mmc/Music/a.flac'), 1)]
+
+
 def test_a_short_counts_file_keeps_what_it_holds(player, recs):
     player.card.files[PLAYS_FILE], player.recs = struct.pack('<II', key_of('/mnt/mmc/Music/old.flac'), 9), recs
     counted(player, '/mnt/mmc/Music/a.flac')

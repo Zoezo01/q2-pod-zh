@@ -1478,10 +1478,13 @@ typedef struct {
 typedef struct {
     unsigned checksum, snapshot, pos, elapsed;
 } checkpoint;
-static int save_elapsed(unsigned pos, int sec) {
+static void save_elapsed(unsigned pos, int sec) {
     checkpoint c = { 0, s.saved_sum, pos, (unsigned)sec };
     c.checksum = hash_bytes(FNV_SEED, (const unsigned char *)&c.snapshot, 3 * 4);
-    return BLOB_IO(CHECKPOINT_FILE, c, 1);
+    /* Keep the place even on failure: stock can zero the timer before the retry at Standby. */
+    s.saved_pos = pos;
+    s.saved_elapsed = sec;
+    s.save_failed = !BLOB_IO(CHECKPOINT_FILE, c, 1);
 }
 void playback_save(void) {
     /* Without advanced play a local queue (folder or library, as Play Next grows) is kept plain,
@@ -1518,8 +1521,6 @@ void playback_save(void) {
         sec = s.saved_elapsed; /* stopped: player_stop zeroed the time, the saved second stays */
     if (sec < 0) sec = 0;
     if (!s.dirty && !s.save_failed && sec == s.saved_elapsed && pos == s.saved_pos) return;
-    /* Failed checkpoints stay pending; the UI loop retries at most every five seconds. */
-    s.save_failed = 1;
     s.stamp = time_now_ms();
     /* A plain queue's track change moves nothing but the position, which the checkpoint holds: the
      * snapshot written when the queue last changed (saved_queue, its hash) stays as it is. Advanced
@@ -1527,9 +1528,10 @@ void playback_save(void) {
      * ponytail: firmware before this takes a checkpoint at another track for a stale one, so after
      * a downgrade a plain queue comes back at the track its snapshot was written on. */
     if (!s.dirty && (pos == s.saved_pos || (plain && s.saved_queue))) {
-        if (save_elapsed(pos, sec)) s.saved_elapsed = sec, s.saved_pos = pos, s.save_failed = 0;
+        save_elapsed(pos, sec);
         return;
     }
+    s.save_failed = 1;
     s.dirty = 1;
     s.snap_at = s.stamp;
     unsigned size = sizeof(snapshot) + (n * 3 + hn + npend) * 4;
@@ -1583,12 +1585,10 @@ void playback_save(void) {
     int ok = blob_io(QUEUE_FILE, QUEUE_FILE ".tmp", buf, size, 1);
     free(buf);
     if (ok) {
-        s.saved_elapsed = sec;
-        s.saved_pos = pos;
         s.saved_sum = sum;
         s.saved_queue = qsum;
         s.dirty = 0;
-        s.save_failed = !save_elapsed(pos, sec);
+        save_elapsed(pos, sec);
     }
 }
 static int resume_cmp(void *r, const char *path, unsigned start, unsigned end) {
@@ -2001,9 +2001,9 @@ void playback_poll(void) {
     playback_save(), s.stamp = now;
 }
 
-/* A save still held (playback_poll), written now: at a clean end and before Standby's suspend. */
+/* Flush a held snapshot or retry a failed checkpoint before a clean end or Standby's suspend. */
 void playback_flush(void) {
-    if (s.dirty) playback_save();
+    if (s.dirty || s.save_failed) playback_save();
 }
 
 int ringnav_savequeue(void) {

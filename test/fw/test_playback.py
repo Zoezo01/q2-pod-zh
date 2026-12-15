@@ -2514,6 +2514,25 @@ def test_a_plain_queues_track_change_writes_only_the_checkpoint(saved):
     assert restore(saved) == 1 and saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 10
 
 
+@pytest.mark.parametrize('end', ['ringnav_standby', 'ringnav_clean_end'])
+@pytest.mark.parametrize('pos', [1, 2])
+def test_a_failed_checkpoint_keeps_its_place_even_after_stock_stops_the_player(fw, saved, end, pos):
+    plain_queue(saved)
+    saved.checkpoint(10)
+    body = saved.queue_file()
+    saved.mcl.pos, saved.sec = pos, 40
+    saved.disk.fail_rename = True
+    saved.save()
+    assert saved.s.save_failed and not saved.s.dirty
+    assert struct.unpack('<4I', saved.disk.files[CHECKPOINT])[2:] == (1, 10)
+    saved.disk.fail_rename = False
+    saved.sec = 0
+    fw.mock('mclGetPlayStatus', lambda *_: 1)
+    fw.fn(end, None)()
+    assert not saved.s.save_failed and saved.queue_file() == body
+    assert struct.unpack('<4I', saved.disk.files[CHECKPOINT])[2:] == (pos, 40)
+
+
 def test_advanced_plays_track_change_writes_the_snapshot(saved):
     """Its order's cursor, played marks and history move with the track: the checkpoint's track alone is not enough."""
     full_queue(saved)

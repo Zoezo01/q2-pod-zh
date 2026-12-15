@@ -33,20 +33,24 @@ static unsigned un_rows(unsigned *idx, unsigned *now) {
  * order differs from the queue's that stock's playerqueue_page lists. A row plays its track as
  * stock's does (player_start_queue, unless Require Output forbids it), a played one again from
  * there, the order going on after it (playback_move, as a hold's), and the page closes, as its
- * snapshot is then stale. ponytail: a snapshot taken on open, on a hold's move (un_move) and when
- * the playing track changes (up_next_poll), capped at UP_NEXT_ROWS; a queue replaced at the same
- * place while it is open (a folder play's next folder) leaves a row's tap naming another track; a
- * hold checks. */
+ * snapshot is then stale. A folder change can replace the queue at the same playing position
+ * between polls. Check the snapshot before acting on its index, as a hold does. */
 static int un_play(void *ctx, event_t *event) {
     void *q = P(mcl_pdeqplaylist, 0);
-    unsigned row = (unsigned)(long)ctx, at = un.idx[row];
-    int keeps = q && playback_keeps(q, (int)at);
-    if (!keeps && q && at < deque_size(q) && !check_forbid_play_no_headset(0)) {
+    unsigned row = (unsigned)(long)ctx;
+    if (!un.page || row >= un.n) return 0;
+    unsigned at = un.idx[row];
+    int stale = !q || at >= deque_size(q) || queue_hash(q) != un.hash;
+    int keeps = !stale && playback_keeps(q, (int)at);
+    if (!stale && !keeps && !check_forbid_play_no_headset(0)) {
         if (row < un.now) playback_move(at);
         press_stamp(), player_start_queue((int)at);
     }
     navigator_back();
-    if (keeps) playback_np();
+    if (stale)
+        toast(tr("Queue changed"));
+    else if (keeps)
+        playback_np();
     return 0;
 }
 /* The rows, taken again; the playing one's title after a ▶ (U+25B6), as stock's queue marks it

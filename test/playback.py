@@ -54,7 +54,8 @@ class PlaybackMachine(QueueMachine):
         name=self.handlers.get(address,'')
         if not name.startswith('p:'): return super().hook(u,address,size,unused)
         name=name[2:]; a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
-        if name=='eq_boot': self.eq_boots+=1
+        if name=='page_open': ret=self.top
+        elif name=='eq_boot': self.eq_boots+=1
         elif name=='calloc':  # 'sql' fails songs_by_path's: any byte buffer but the snapshot's own
             self.allocations+=1
             ret=0 if (self.fail=='alloc' or (self.fail=='lookup' and a==len(self.library_rows) and b==8) or
@@ -110,6 +111,11 @@ class PlaybackMachine(QueueMachine):
             self.deqs[a][1]=[self.copy('stSongInfo',e) for e in rows]; self.word(syms['g_memory_info'],cls)
         self.returns(ret,clobber=True)
     def fn(self,name,*args): return signed(self.call(address=ps[name],args=tuple(args)+(0,)*(4-len(args)),gap=0))
+    def tap_up_next(self):
+        # Take the real snapshot of the queue before tapping its first row. Stub only the widgets.
+        for name in ('page_open','page_list_or','page_row_detail','ringnav_select'): self.handlers[ps[name]]='p:'+name
+        self.fn('up_next')
+        self.fn('un_play',0)
     def options(self,shuffle,repeat,folder):
         for kind,value in ((2,folder),(0,shuffle),(1,repeat)): assert self.fn('playback_set',kind,value)==1
     def advance_song(self,auto=1): return self.fn('ringnav_next',auto)
@@ -1490,8 +1496,8 @@ m=PickMachine(status=1); assert m.at_site(m.ROW)==['stock_queue']
 m=PickMachine(); m.held=0; assert m.at_site(m.ROW)==['stock_queue']
 m=PickMachine(); m.handlers.pop(syms['player_start_queue'],None); m.fn('ringnav_start_queue',1); assert m.seen==['resume_held','stock_queue'] or m.seen==['stock_queue'],m.seen  # DLNA, a delete
 # Up Next's row of it closes the page, then opens Now Playing. Any other row plays, as before.
-m=PickMachine(); m.word(O['MCL_POS'],0); del m.seen[:]; m.fn('un_play',0); assert [e for e in m.seen if e!='resume_held']==['back','np'],m.seen
-m=PickMachine(); m.held=0; m.word(O['MCL_POS'],0); del m.seen[:]; m.fn('un_play',0); assert [e for e in m.seen if e!='resume_held']==['stock_queue','back'],m.seen
+m=PickMachine(); m.word(O['MCL_POS'],0); del m.seen[:]; m.tap_up_next(); assert [e for e in m.seen if e!='resume_held']==['back','np'],m.seen
+m=PickMachine(); m.held=0; m.word(O['MCL_POS'],0); del m.seen[:]; m.tap_up_next(); assert [e for e in m.seen if e!='resume_held']==['stock_queue','back'],m.seen
 checks+=30
 # player_start's real body: another list loads and starts through the hook, past stock's mclLoadPlayList and mclStartPlayer.
 class BodyMachine(PickMachine):
@@ -1889,7 +1895,7 @@ for kind,stamps in ((1,True),(0xff10,True),(0xf001,True),(2,False),(3,False),(0x
 # Stock's own player_start_queue hook doesn't stamp (DLNA, SyncLink's URL plays); Up Next's row does, before it.
 m=PressMachine(); m.handlers[ps['stock_start_queue_trampoline']]='xf:none'; m.fn('ringnav_start_queue',2); assert m.nothing()
 m=PressMachine(); m.handlers[syms['player_start_queue']]='xf:start'; m.handlers[syms['navigator_back']]='xf:none'
-m.fn('un_play',0); assert m.stock==['xf:start'] and m.seen==5001
+m.tap_up_next(); assert m.stock==['xf:start'] and m.seen==5001
 # Play from a stop stamps, a headset's own too (media_set_playing, through the same hook); playing or paused doesn't.
 m=PressMachine(); m.word(0xa55cc4,1); m.enter('player_play_pause'); assert m.at()==5001 and m.stock==['xf:pause']
 m=PressMachine(); m.handlers.pop(syms['player_play_pause'],None); m.word(0xa55cc4,1); m.fn('media_set_playing',1); assert m.at()==5001 and m.stock==['xf:pause']

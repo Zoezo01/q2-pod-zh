@@ -1562,12 +1562,19 @@ def test_the_page_closing_forgets_it(fw):
     assert u.page is None
 
 
-@pytest.mark.parametrize('at, size, plays', ((7, 8, True), (8, 8, False), (0, 0, False)))
-def test_a_row_plays_its_track_only_while_the_queue_holds_it(fw, at, size, plays):
+def queue_row(fw, at, size):
     u = un(fw)
-    u.idx[3] = at
+    u.page, u.n, u.idx[3] = 0x7000, 4, at
     fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = 0x5000  # a 32-bit pointer's cell, as on the Q2
     fw.mock('fw_deque_size', lambda *_: size)
+    record = block(fw, size=0x60)
+    fw.mock('fw_deque_at', lambda *_: record)
+    u.hash = fw.fn('queue_hash', C.c_uint, C.c_void_p)(0x5000)
+
+
+@pytest.mark.parametrize('at, size, plays', ((7, 8, True), (8, 8, False), (0, 0, False)))
+def test_a_row_plays_its_track_only_while_the_queue_holds_it(fw, at, size, plays):
+    queue_row(fw, at, size)
     assert fw.fn('upnext__un_play', C.c_int, C.c_void_p, C.c_void_p)(3, None) == 0
     assert [c[1][0] for c in fw.calls('player_start_queue')] == ([at] if plays else [])
     assert fw.calls('navigator_back')
@@ -1575,17 +1582,15 @@ def test_a_row_plays_its_track_only_while_the_queue_holds_it(fw, at, size, plays
 
 def test_a_row_starts_nothing_while_headphones_are_required_and_absent(fw):
     """As stock's queue row: its check (it toasts) comes before the start."""
-    u = un(fw)
-    u.idx[3] = 7
-    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = 0x5000
-    fw.mock('fw_deque_size', lambda *_: 8)
+    queue_row(fw, 7, 8)
     fw.mock('check_forbid_play_no_headset', lambda *_: 1)
     fw.fn('upnext__un_play', C.c_int, C.c_void_p, C.c_void_p)(3, None)
-    assert not fw.calls('player_start_queue') and fw.calls('navigator_back')
+    assert fw.calls('check_forbid_play_no_headset') and not fw.calls('player_start_queue') and fw.calls('navigator_back')
 
 
 def test_a_row_with_no_queue_only_closes(fw):
-    un(fw).idx[0] = 1
+    u = un(fw)
+    u.page, u.n, u.idx[0] = 0x7000, 1, 1
     fw.fn('upnext__un_play', C.c_int, C.c_void_p, C.c_void_p)(0, None)
     assert not fw.calls('player_start_queue') and fw.calls('navigator_back')
 

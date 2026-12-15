@@ -14,6 +14,8 @@ static struct {
     unsigned card_at;
     int card_read;  /* stock's free space is current for this mount */
     char state[96]; /* the state record last written (state_poll) */
+    /* Only a repeat of the failed state record waits to retry. */
+    unsigned state_failed, state_failed_at;
     /* the boot logo's poll: last check, card seen mounted, its sync thread, its failure to toast */
     unsigned logo_at;
     int logo_mounted;
@@ -343,20 +345,37 @@ static void state_poll(void) {
                      g_backlight_status ? "on" : "off", pw.suspended ? "suspending" : "running",
                      g_usbdet_value ? "in" : "out", pct > 100 ? 100 : pct, play[ps < 4 ? ps : 0],
                      out[ow < 3 ? ow : 0]);
-    if (!tk_strcmp(s, pw.state)) return;
-    blob_io(STATE_FILE, STATE_FILE ".tmp", s, (unsigned)n, 1); /* once a change: not each pass */
-    memcpy(pw.state, s, n + 1);
+    if (!tk_strcmp(s, pw.state)) {
+        pw.state_failed = 0;
+        return;
+    }
+    /* Back off only for the same record. A change, including suspend, goes at once. */
+    unsigned key = fnv(FNV_SEED, (const unsigned char *)s) | 1;
+    if (pw.state_failed == key && (unsigned)time_now_ms() - pw.state_failed_at < 30000) return;
+    if (blob_io(STATE_FILE, STATE_FILE ".tmp", s, (unsigned)n, 1)) {
+        memcpy(pw.state, s, n + 1);
+        pw.state_failed = 0;
+    } else {
+        pw.state_failed = key;
+        pw.state_failed_at = (unsigned)time_now_ms();
+    }
 }
+
+/* Before each clean end and Standby's suspend, which the battery may not outlast. */
+static void flush_saves(void) {
+    volume_save_flush();
+    ringnav_places_save();
+    playback_flush();
+    xfade_save(); /* the slider page's, open as Power is held */
+}
+
 /* A clean end: power-off, Restart, a firmware update, a takeover. Nothing to report at the next
  * boot.
  */
 void ringnav_clean_end(void) {
     /* every call's: an update's dialog is a clean end as it opens, and its reboot one more */
-    volume_save_flush();
-    ringnav_places_save();
-    playback_flush(); /* a skip's place still held: a stopped Restart saves no queue of its own */
-    xfade_save();     /* the slider page's, open as Power is held */
-    shelf_settle();   /* the App Store's job, never cut placing: at the update's reboot too */
+    flush_saves();
+    shelf_settle(); /* the App Store's job, never cut placing: at the update's reboot too */
     if (pw.ended) return;
     pw.ended = 1;
     wdt_set(0);
@@ -493,10 +512,7 @@ int ringnav_standby(void) {
     unsigned start = st.standby_limit ? rtc_now() : 0;
     unsigned alarm = start + standby_hours[st.standby_limit] * 3600;
     int armed = start && rtc_alarm(0) && rtc_alarm(alarm);
-    volume_save_flush(); /* the battery may not last the suspend */
-    ringnav_places_save();
-    playback_flush();
-    xfade_save();
+    flush_saves();
     pw.suspended = 1;
     state_poll(); /* the record a resume that never comes leaves behind */
     wdt_set(0);   /* it would count through the suspend */

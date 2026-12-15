@@ -272,6 +272,19 @@ def test_a_tapped_row_plays_its_own_track_and_the_page_closes(fw, up):
     assert queue.name(at) == name and fw.calls('navigator_back')
 
 
+def test_a_tap_after_the_queue_changed_neither_starts_nor_reorders_a_track(fw, up, low):
+    queue, page = up
+    queue.played(3)
+    page.open()
+    names = page.names
+    at = NAMES.index(names[1].encode())  # a played row would move to the front of Play Next
+    queue.deques[queue.handle][at] = low.record(b'Other.flac', cue=99)
+    page.follow()  # same queue size and playing position
+    assert page.tap(1) == 0
+    assert not fw.calls('player_start_queue') and page.toasts == ['Queue changed']
+    assert fw.calls('navigator_back') and queue.played(1) == [names[4]]
+
+
 def test_a_tapped_played_row_plays_again_and_the_next_rows_still_follow(fw, up):
     queue, page = up
     queue.played(3)

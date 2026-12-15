@@ -171,6 +171,35 @@ def test_the_suspend_is_recorded_and_the_watchdog_sleeps_through_it(fw, power):
     assert b'power:running' in rtc.files[STATE]
 
 
+def test_a_failed_state_record_retries_after_30_s_and_stops_once_written(fw):
+    disk, clock = Files(fw), Clock(fw, now=0)
+    poll = fw.fn('system__state_poll', None)
+    disk.fail_rename = True
+    poll()
+    disk.fail_rename = False
+    clock.now = 29999
+    poll()
+    assert STATE not in disk.files and len(fw.calls('fw_rename')) == 1
+    clock.now += 1
+    poll()
+    assert b'power:running' in disk.files[STATE]
+    clock.now += 30000
+    poll()
+    assert len(fw.calls('fw_rename')) == 2
+
+
+def test_standby_records_the_suspend_even_during_a_state_record_retry_wait(fw):
+    rtc = Rtc(fw)
+    Clock(fw)
+    rtc.fail_rename = True
+    fw.fn('system__state_poll', None)()
+    rtc.fail_rename = False
+    _, seen = standby(fw, rtc, 0, 10)
+    assert b'power:suspending' in seen['state']
+    fw.fn('system__state_poll', None)()
+    assert b'power:running' in rtc.files[STATE]
+
+
 # The boot logo (docs/boot.md).
 LOGO_SRC, LOGO_DST, LOGO_ROT = '/mnt/mmc/Q2Pod/boot/boot-logo.jpg', '/mnt/data/boot-logo.jpg', '/tmp/boot-logo.jpg'
 
