@@ -567,6 +567,8 @@ void xfade_poll(int next, int shuffled) {
     unsigned pos = (unsigned)I(MCL_POS, 0), n = q ? deque_size(q) : 0;
     if (!xf.flag && (next == -1 || pos >= n)) return; /* nothing playing on: no config read yet */
     settings();
+    if (!xf.on && !xf.flag)
+        return; /* an existing word still needs its fade cleared and stops counted */
     if (xf.flag && *xf.flag & XF_MS)
         peq_chain(); /* the fade runs in the filter, once something plays */
     int in = next >= 0 && pos < n && (unsigned)next < n; /* records, not positions: a new queue */
@@ -576,19 +578,18 @@ void xfade_poll(int next, int shuffled) {
              !navigator_window_is_exist("msginfo_dialog"))
         xf.counted = 1, ++xf.stops;
     /* the rows' paths too: Play Next moves rows' bytes, so a row's address can hold another song */
+    void *a = in ? deque_at(q, pos) : 0, *b = in ? deque_at(q, (unsigned)next) : 0;
     int key[8] = { xf.on ? xf.seconds : 0,
                    *(volatile unsigned char *)MCL_GAPLESS,
-                   in ? (int)deque_at(q, pos) : 0,
-                   in ? (int)deque_at(q, (unsigned)next) : 0,
+                   (int)a,
+                   (int)b,
                    shuffled && next != -1 && pos < n,
                    xf.stops,
-                   in ? (int)P(deque_at(q, pos), REC_PATH) : 0,
-                   in ? (int)P(deque_at(q, (unsigned)next), REC_PATH) : 0 };
+                   a ? (int)P(a, REC_PATH) : 0,
+                   b ? (int)P(b, REC_PATH) : 0 };
     if (xf.done && !memcmp(key, xf.key, sizeof key)) return;
     memcpy(xf.key, key, sizeof key);
-    int ms = key[0] && key[1] &&
-                     (key[4] || (key[2] != key[3] && album_cmp((void *)key[2], (void *)key[3]))) &&
-                     (!key[3] || fades_into((void *)key[3]))
+    int ms = key[0] && key[1] && (key[4] || (a != b && album_cmp(a, b))) && (!b || fades_into(b))
                  ? key[0] * 1000
                  : 0;
     xf.done = 0; /* until the player is told: a file that cannot be made yet is tried next pass */

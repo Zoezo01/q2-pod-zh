@@ -196,6 +196,19 @@ def test_crossfade_off_makes_no_file(fw, mcl, low):
     assert fade.fade() == 0 and not fade.shared.made and not fw.calls('stock_eq_trampoline')
 
 
+@pytest.mark.parametrize('on', [0, 1])
+def test_crossfade_looks_up_each_row_once_when_on_and_neither_when_off(fw, mcl, low, on):
+    fade = Fade(fw, mcl, low, {'XFADE': on, 'XFADESEC': 7})
+    fade.load('A', 'B')
+    poll = fw.fn('xfade_poll', None, C.c_int, C.c_int)
+    poll(1, 0)
+    poll(1, 0)
+    assert [a[1] for _, a in fw.calls('fw_deque_at')] == [0, 1, 0, 1] * on
+    assert fade.shared[XFADE] == 7000 * on
+    if not on:
+        assert not fw.calls('mclGetPlayStatus')
+
+
 def test_crossfade_off_looks_at_no_file(fw, mcl, low):
     """Off, its default, Crossfade asks nothing of the card or of the player's files: not whether the next song is there
     to fade into, nor at a stop whether a file's error stopped it (the count of stops moves only beside a fade)."""

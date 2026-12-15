@@ -269,10 +269,6 @@ int durations_start(void *songs) {
     /* ponytail: edits in place wait for an update's pass; a song whose file went before any pass
      * measured it stays without a length until an update drops its row, so the first open after
      * each power-on checks every song */
-    if (!duration_unknown()) {
-        duration_jobs_free();
-        return 0;
-    }
     return duration_run();
 }
 
