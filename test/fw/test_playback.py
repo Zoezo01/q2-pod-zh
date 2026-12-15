@@ -1128,6 +1128,20 @@ def test_an_insert_remaps_every_index(fw, player):
     assert player.up_next()[:3] == [at, at + 1, rows.index(pending)]
 
 
+@pytest.mark.parametrize('n', [63, 64, 65, 5000])
+def test_play_next_keeps_the_first_64_pending_and_the_whole_insert_in_the_queue(fw, player, n):
+    rows = player.load(player.albums(3))
+    assert player.set(0, 1) == 1 and player.set(1, ONE_PASS) == 1
+    player.s.npend = 2
+    player.s.pend[:2] = [2, 1]
+    rows[1:1] = [player.song(b'/m/N/%d.flac' % i) for i in range(n)]
+    player.load(rows)
+    fw.fn('playback_insert', None, C.c_uint, C.c_uint, C.c_int)(1, n, 1)
+    expected = (list(range(1, n + 1)) + [n + 2, n + 1])[:64]
+    assert player.pending() == player.up_next() == expected
+    assert sorted(player.order()) == list(range(n + 3))
+
+
 def test_an_insert_without_advanced_play_only_marks_the_snapshot_stale(fw, player):
     fw.fn('playback_insert', None, C.c_uint, C.c_uint, C.c_int)(0, 3, 1)
     assert player.s.dirty == 1 and player.s.n == 0 and not fw.calls('fw_send')

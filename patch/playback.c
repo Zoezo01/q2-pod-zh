@@ -1343,9 +1343,10 @@ void playback_insert(unsigned at, unsigned n, int next) {
     s.active = rebuild(2); /* 2: an edit, the played entries stay first */
     for (unsigned i = 0; i < s.npend; ++i)
         if (s.pend[i] >= at) s.pend[i] += n;
-    /* Play Next again before the last one finished: the new tracks go first, in order */
+    /* The new tracks go first, in order. Past PEND_LIMIT every one would be pushed off
+     * the pending list again. All n tracks stay in the queue. */
     if (next)
-        for (unsigned i = n; i-- > 0;) pend_front(at + i);
+        for (unsigned i = n < PEND_LIMIT ? n : PEND_LIMIT; i-- > 0;) pend_front(at + i);
     playback_save();
 }
 /* Reverses the queue's rows [from, to). deque_at points into the deque's own storage and a row owns
