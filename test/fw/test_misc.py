@@ -1548,7 +1548,7 @@ def test_a_touch_on_the_buttons_takes_the_nearest(fw, x, focus):
 
 class Un(C.Structure):
     _fields_ = [('page', C.c_void_p), ('idx', C.c_uint * 500), ('view', C.c_void_p), ('n', C.c_uint), ('hash', C.c_uint), ('row', C.c_uint),
-                ('now', C.c_uint), ('pos', C.c_uint), ('held', C.c_int), ('kind', C.c_int)]
+                ('timer', C.c_uint), ('now', C.c_uint), ('pos', C.c_uint), ('held', C.c_int), ('kind', C.c_int)]
 
 
 def un(fw):
@@ -1557,9 +1557,10 @@ def un(fw):
 
 def test_the_page_closing_forgets_it(fw):
     u = un(fw)
-    u.page = 0x7000
+    u.page, u.timer = 0x7000, 17
     assert fw.fn('upnext__un_closed', C.c_int, C.c_void_p, C.c_void_p)(0x7000, None) == 0
-    assert u.page is None
+    assert u.page is None and u.timer == 0
+    assert [a[0] for _, a in fw.calls('timer_remove')] == [17]
 
 
 def queue_row(fw, at, size):
@@ -1606,11 +1607,12 @@ def test_a_move_with_the_page_gone_or_a_row_out_of_range_does_nothing(fw):
     u = un(fw)
     move = fw.fn('upnext__un_move', C.c_int, C.c_void_p)
     fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = 0x5000  # a 32-bit pointer's cell, as on the Q2
-    u.n, u.row = 2, 1  # a hold's row + 1
+    u.n, u.row, u.timer = 2, 0, 1
     move(None)  # no page
-    u.page, u.row = 0x7000, 3
+    assert u.timer == 0
+    u.page, u.row, u.timer = 0x7000, 2, 2
     move(None)  # past the rows
-    assert not fw.calls('widget_destroy_children')
+    assert u.timer == 0 and not fw.calls('widget_destroy_children')
 
 
 def shuffle_songs(fw):
@@ -1626,7 +1628,8 @@ def test_a_hold_on_a_row_arms_the_move(fw):
     fw.mock('timer_add', lambda *_: 1)
     shuffle_songs(fw)
     hold = fw.fn('un_hold', C.c_int, C.c_void_p)
-    assert hold(0x7000) == 1 and u.row == 4 + 1 and len(fw.calls('timer_add')) == 1
+    assert hold(0x7000) == 1 and u.row == 4 and u.timer == 1
+    assert hold(0x7000) == 1 and len(fw.calls('timer_add')) == 1
 
 
 def test_a_hold_with_no_row_or_on_another_page_is_stock_s(fw):
