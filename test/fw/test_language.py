@@ -1,6 +1,5 @@
 """language.c: the copy's lines and their English fallbacks, the card's language packs, Remove and sync."""
 import ctypes as C
-import importlib
 import random
 import struct
 
@@ -8,9 +7,8 @@ import pytest
 
 from conftest import O, Config, Files, block
 import host
+import langpack
 from test_e2e_system import Screen
-
-langpack = importlib.import_module('tools.langpack')
 
 COPY = '/mnt/data/q2-lang-de.tsv'
 
