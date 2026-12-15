@@ -11,7 +11,8 @@
 #define PL_SMALL 52  /* stock's playlist row image */
 #define PL_JOBS 128  /* queued between two idle moments; playlists are ids 0 to 100 */
 #define PL_TRIES 16  /* covers built for one 2x2 at most */
-#define PL_LISTS 128 /* playlists hashed; they are ids 0 to 100 */
+#define PL_LISTS 128 /* includes builds queued directly between refreshes */
+#define PL_IDS 101   /* the refresh reads cd_num 0 to 100 */
 /* ponytail: the 2x2 picks from a playlist's first 64 albums by id, which bounds the dedup and the
  * heap; a playlist whose first 64 albums have no art shows none */
 #define PL_ALBUMS 64
@@ -54,10 +55,12 @@ typedef struct {
     unsigned hash, songs; /* their hash and count */
 } pl_job_t;
 typedef struct {
-    struct {
-        int cd_num;
-        unsigned hash, songs;
-    } *at; /* PL_LISTS: a refresh in id order, pl_note appends; 0 until one succeeds */
+    int cd_num;
+    unsigned hash, songs;
+} pl_list_t;
+typedef struct {
+    pl_list_t at[PL_LISTS];     /* first song order, then completed builds */
+    unsigned char slot[PL_IDS]; /* index plus one, zero for none */
     int n;
 } pl_lists_t;
 
@@ -70,7 +73,7 @@ static struct {
     volatile int cancel;
     unsigned long thread;
     unsigned timer;
-    pl_lists_t lists;  /* the UI's: each playlist's songs hash, from the worker's read */
+    pl_lists_t *lists; /* the UI's, null until the first successful refresh */
     int want_lists;    /* the UI asks the worker for a read of every playlist's songs */
     pl_lists_t *fresh; /* the worker's read, whole, for the poll to take */
 } pl __attribute__((section(".scratch")));
@@ -83,7 +86,7 @@ static int song_row(void *ctx, int n, char **v, char **c) {
     if (n < 6 || !v[5] || atoi(v[5]) != s->cd_num) return 0; /* another playlist's, or none */
     ++s->songs;
     s->hash = fnv(s->hash, (const unsigned char *)v[1]);
-    if (!s->collect || n < 5 || !v[1] || s->n == PL_ALBUMS) return 0;
+    if (!s->collect || !v[1] || s->n == PL_ALBUMS) return 0;
     unsigned id = album_ident(v[2], v[4], v[1]);
     for (unsigned i = 0; i < s->n; ++i)
         if (s->albums[i].id == id) return 0;
@@ -95,24 +98,34 @@ static int song_row(void *ctx, int n, char **v, char **c) {
     return 0;
 }
 
-/* A song of every playlist's (id, cd_num, fileurl), in id order (a rowid scan, no sort), so each
- * playlist's own songs come in the order song_row reads them: its hash, a playlist each, the last
- * one's entry tried first. */
+/* The refresh indexes every id it accepts. A direct build can also name a playlist outside
+ * that range, so look up those jobs in the short list as before. */
+static pl_list_t *pl_entry(pl_lists_t *t, int cd) {
+    if (!t) return 0;
+    if ((unsigned)cd < PL_IDS) return t->slot[cd] ? &t->at[t->slot[cd] - 1] : 0;
+    for (int i = 0; i < t->n; ++i)
+        if (t->at[i].cd_num == cd) return &t->at[i];
+    return 0;
+}
+static pl_list_t *pl_append(pl_lists_t *t, int cd) {
+    if (t->n == PL_LISTS) return 0;
+    pl_list_t *s = &t->at[t->n++];
+    if ((unsigned)cd < PL_IDS) t->slot[cd] = (unsigned char)t->n;
+    *s = (pl_list_t){ cd, FNV_SEED, 0 };
+    return s;
+}
+
+/* Rows in id order, so even interleaved playlists hash their songs in song_row's order. */
 static int list_row(void *ctx, int n, char **v, char **c) {
     pl_lists_t *t = ctx;
-    static int last;
     if (pl.cancel) return 1; /* a join waits: the read fails, nothing published */
     if (n < 3 || !v[1]) return 0;
     int cd = atoi(v[1]);
-    if (cd < 0 || cd > 100) return 0; /* junk (-1, 999): no playlist's, and no slot */
-    int i = last < t->n && t->at[last].cd_num == cd ? last : 0;
-    while (i < t->n && t->at[i].cd_num != cd) ++i;
-    if (i == t->n) {
-        if (t->n == PL_LISTS) return 0; /* the rest left out, their art not shown */
-        t->at[t->n].cd_num = cd, t->at[t->n++].hash = FNV_SEED;
-    }
-    ++t->at[last = i].songs;
-    t->at[i].hash = fnv(t->at[i].hash, (const unsigned char *)v[2]);
+    if ((unsigned)cd >= PL_IDS) return 0;
+    pl_list_t *s = pl_entry(t, cd);
+    if (!s && !(s = pl_append(t, cd))) return 0;
+    s->hash = fnv(s->hash, (const unsigned char *)v[2]);
+    ++s->songs;
     return 0;
 }
 
@@ -156,22 +169,14 @@ static int songs(pl_songs_t *s) { return query(PL_SONGS, song_row, s); }
  * taken yet is replaced); a failed read publishes none, so the UI keeps the table it has. */
 static void pl_lists(void) {
     pl_lists_t *t = calloc(1, sizeof *t);
-    if (t && (t->at = calloc(PL_LISTS, sizeof *t->at)) && query(PL_HASHES, list_row, t))
-        t = __atomic_exchange_n(&pl.fresh, t, __ATOMIC_ACQ_REL);
-    if (t) free(t->at), free(t);
-}
-
-/* cd_num's place in the UI's table, or its count when it has none (no songs, or no refresh yet) */
-static int pl_entry(int cd_num) {
-    int i = 0;
-    while (i < pl.lists.n && pl.lists.at[i].cd_num != cd_num) ++i;
-    return i;
+    if (t && query(PL_HASHES, list_row, t)) t = __atomic_exchange_n(&pl.fresh, t, __ATOMIC_ACQ_REL);
+    free(t);
 }
 
 /* cd_num's songs as the last refresh, or a build since, counted them */
 unsigned playlist_songs(int cd_num) {
-    int i = pl_entry(cd_num);
-    return i < pl.lists.n ? pl.lists.at[i].songs : 0;
+    const pl_list_t *s = pl_entry(pl.lists, cd_num);
+    return s ? s->songs : 0;
 }
 
 /* name as a file name: the characters FAT refuses become _ */
@@ -369,12 +374,11 @@ static void pl_reset(void) {
 /* A finished job's songs, as its worker read them, into the UI's table, in place of a read of
  * every playlist's on the UI thread; not when a refresh since it was queued has newer ones. */
 static void pl_note(const pl_job_t *j) {
-    int i = pl_entry(j->cd_num);
-    if (!j->read || !pl.lists.at || i == PL_LISTS ||
-        (i < pl.lists.n ? pl.lists.at[i].hash : FNV_SEED) != j->asked)
-        return;
-    if (i == pl.lists.n) ++pl.lists.n, pl.lists.at[i].cd_num = j->cd_num;
-    pl.lists.at[i].hash = j->hash, pl.lists.at[i].songs = j->songs;
+    if (!j->read || !pl.lists) return;
+    pl_list_t *s = pl_entry(pl.lists, j->cd_num);
+    if ((s ? s->hash : FNV_SEED) != j->asked) return;
+    if (!s) s = pl_append(pl.lists, j->cd_num);
+    if (s) s->hash = j->hash, s->songs = j->songs;
 }
 
 /* The worker's read of every playlist's songs in place of the UI's table; each playlist it changed
@@ -382,19 +386,15 @@ static void pl_note(const pl_job_t *j) {
 static void pl_take(pl_lists_t *t) {
     int changed[2 * PL_LISTS], k = 0;
     for (int i = 0; i < t->n; ++i) {
-        int j = pl_entry(t->at[i].cd_num);
-        if (j == pl.lists.n || pl.lists.at[j].hash != t->at[i].hash ||
-            pl.lists.at[j].songs != t->at[i].songs)
-            changed[k++] = t->at[i].cd_num;
+        const pl_list_t *s = &t->at[i], *old = pl_entry(pl.lists, s->cd_num);
+        if (!old || old->hash != s->hash || old->songs != s->songs) changed[k++] = s->cd_num;
     }
-    for (int j = 0; j < pl.lists.n; ++j) {
-        int i = 0;
-        while (i < t->n && t->at[i].cd_num != pl.lists.at[j].cd_num) ++i;
-        if (i == t->n) changed[k++] = pl.lists.at[j].cd_num;
+    for (int i = 0; pl.lists && i < pl.lists->n; ++i) {
+        int cd = pl.lists->at[i].cd_num;
+        if (!pl_entry(t, cd)) changed[k++] = cd;
     }
-    free(pl.lists.at);
-    pl.lists = *t;
-    free(t);
+    free(pl.lists);
+    pl.lists = t;
     for (int i = 0; i < k && playlist_art_ready; ++i) playlist_art_ready(changed[i]);
 }
 
@@ -465,11 +465,10 @@ static void pl_queue(int cd_num, const char *name, unsigned asked) {
  * SQLite: the UI thread asks per row. */
 int playlist_art(int cd_num, const char *name, int small, char *url, int size) {
     char src[600], at[512], path[540];
-    unsigned pic = picture(name, src), hash = FNV_SEED; /* no songs: the empty playlist's */
+    const pl_list_t *s = pl_entry(pl.lists, cd_num);
+    unsigned pic = picture(name, src), hash = s ? s->hash : FNV_SEED;
     long n = pic ? file_size(named(path, stem(at, "plc", cd_num, pic), ".jpg")) : 0;
-    int i = pl_entry(cd_num);
-    if (i < pl.lists.n) hash = pl.lists.at[i].hash;
-    if (!n && pl.lists.at) n = file_size(named(path, stem(at, "pl", cd_num, hash), ".jpg"));
+    if (!n && pl.lists) n = file_size(named(path, stem(at, "pl", cd_num, hash), ".jpg"));
     if (n > 0) {
         tk_snprintf(url, size, "file://%s", named(path, at, small ? "_s.jpg" : ".jpg"));
         return 1;

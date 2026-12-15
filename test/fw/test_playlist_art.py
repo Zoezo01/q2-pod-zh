@@ -75,12 +75,12 @@ def test_quad(fw):
     assert cells == {1: [0, 0, 0, 0], 2: [0, 1, 1, 0], 3: [0, 1, 2, 0], 4: [0, 1, 2, 3]}
 
 
-class Lists(C.Structure):
-    _fields_ = [('at', C.c_void_p), ('n', C.c_int)]
-
-
 class ListHash(C.Structure):
     _fields_ = [('cd_num', C.c_int), ('hash', C.c_uint), ('songs', C.c_uint)]
+
+
+class Lists(C.Structure):
+    _fields_ = [('at', ListHash * 128), ('slot', C.c_ubyte * 101), ('n', C.c_int)]
 
 
 def test_one_pass_hashes_each_playlist_as_its_own_query(fw):
@@ -89,13 +89,14 @@ def test_one_pass_hashes_each_playlist_as_its_own_query(fw):
     caption."""
     row = fw.fn('playlist_art__list_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
     rows = [('101', '3', '/a.flac'), ('102', '5', '/c.flac'), ('103', '9', '/a.flac'), ('104', '3', '/b.flac')]
-    at = (ListHash * 128)()
-    t = Lists(C.addressof(at), 0)
+    t = Lists()
+    at = t.at
     for r in rows:
         assert row(C.byref(t), 3, (C.c_char_p * 3)(*(x.encode() for x in r)), None) == 0
     assert t.n == 3
     for i, cd in enumerate(('3', '5', '9')):
         mine = [(r[0], r[2]) for r in rows if r[1] == cd]
+        assert t.slot[int(cd)] == i + 1
         assert at[i].cd_num == int(cd) and at[i].hash == songs(fw, mine).hash and at[i].songs == len(mine)
     t.n = 128  # full: a further playlist's rows are left out, not hashed into the last one's
     assert row(C.byref(t), 3, (C.c_char_p * 3)(b'105', b'11', b'/d.flac'), None) == 0
@@ -105,7 +106,7 @@ def test_one_pass_hashes_each_playlist_as_its_own_query(fw):
 class Pl(C.Structure):  # playlist_art.c's pl
     _fields_ = [('jobs', C.c_void_p), ('total', C.c_int), ('done', C.c_int), ('told', C.c_int), ('idle', C.c_int),
                 ('running', C.c_int), ('cancel', C.c_int), ('thread', C.c_ulong), ('timer', C.c_uint),
-                ('lists', Lists), ('want_lists', C.c_int), ('fresh', C.c_void_p)]
+                ('lists', C.c_void_p), ('want_lists', C.c_int), ('fresh', C.c_void_p)]
 
 
 @pytest.fixture(scope='module')
@@ -167,12 +168,13 @@ def test_one_pass_in_id_order_hashes_each_messy_playlist_as_its_own_query(fw, me
     junk cd_nums (NULL, -1, 999), no playlist's, take no slot."""
     row = fw.fn('playlist_art__list_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
     by_cd = messy[1]
-    at = (ListHash * 128)()
-    t = Lists(C.addressof(at), 0)
+    t = Lists()
+    at = t.at
     for id_, cd, url in all_rows(by_cd):
         v = (C.c_char_p * 3)(id_.encode(), None if cd is None else str(cd).encode(), text(url))
         assert row(C.byref(t), 3, v, None) == 0
     assert t.n == 101  # the 101 playlists alone, cd 0 among them
+    assert all(slot and at[slot - 1].cd_num == cd for cd, slot in enumerate(t.slot))
     got = {at[i].cd_num: (at[i].hash, at[i].songs) for i in range(t.n)}
     for cd, songs_ in by_cd.items():
         if cd is None or not 0 <= cd <= 100:
@@ -209,11 +211,44 @@ def real_sqlite(fw, path, each=None):
 
 def refresh(fw):
     """The worker's refresh (query with PL_HASHES through list_row): its result and table."""
-    at = (ListHash * 128)()
-    t = Lists(C.addressof(at), 0)
+    t = Lists()
+    at = t.at
     query = fw.fn('playlist_art__query', C.c_int, C.c_char_p, C.c_void_p, C.c_void_p)
     ok = query(PL_HASHES.encode(), C.cast(fw.lib.playlist_art__list_row, C.c_void_p), C.byref(t))
     return ok, t, at
+
+
+def test_refresh_publishes_only_complete_reads_and_notifies_changed_playlists(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute(messy_playlists.DDL)
+    db.executemany('insert into playlist (id, cd_num, fileurl) values (?, ?, ?)',
+                   [(101, 100, '/a'), (102, 0, '/b'), (103, 35, '/c')])
+    real_sqlite(fw, path)
+    read = fw.fn('playlist_art__pl_lists', None)
+    poll = fw.fn('playlist_art__playlist_art_poll', None)
+    count = fw.fn('playlist_songs', C.c_uint, C.c_int)
+    notices = []
+    ready = C.CFUNCTYPE(None, C.c_int)(lambda cd: notices.append((cd, count(cd))))
+    fw.var('playlist_art_ready', C.c_void_p).value = C.cast(ready, C.c_void_p).value
+    read()
+    assert count(0) == count(100) == 0  # the worker has published, the UI has yet to take it
+    poll()
+    assert notices == [(100, 1), (0, 1), (35, 1)]
+    notices.clear()
+    db.execute('delete from playlist where cd_num=0')
+    db.execute("update playlist set fileurl='/d' where cd_num=100")
+    db.execute("insert into playlist (id, cd_num, fileurl) values (104, 9, '/e')")
+    read()
+    poll()
+    assert notices == [(100, 1), (9, 1), (0, 0)]
+    assert count(-1) == count(101) == 0
+    notices.clear()
+    db.execute('drop table playlist')
+    read()
+    poll()
+    assert not notices and count(35) == count(100) == 1
+    db.close()
 
 
 def test_the_refresh_s_sqlite_heap_stays_small(fw, messy):
