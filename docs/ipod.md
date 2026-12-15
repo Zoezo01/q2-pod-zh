@@ -950,7 +950,7 @@ own drawing) keeps Minimal's layout under this theme's colours and font.
 
 ### Light Mode
 
-**Light Mode: Auto** (`LIGHT=2`) is light from 07:00 to 18:59 by the device clock and dark the rest of the day, or between the times its page holds. The row opens that page: **Light Mode** itself, which cycles Off, On, Auto on each click, then **Auto From** and **Auto Until** ([Night Shift](internals.md#night-shift) has the page they open). It switches at those two times while the device is on, and the cached images are dropped and an open screen repaints then (`clock_show`, at each minute with the status bar's clock). The boot logo picks its mode by the same hours, in the saved time zone ([boot](boot.md#light-mode)).
+**Light Mode: Auto** (`LIGHT=2`) uses the device clock. Open **Appearance → Light Mode** and click the first row to cycle through Off, On and Auto. **Auto From** and **Auto Until** set when the screen turns light and dark, respectively. They default to 07:00 and 19:00 and are independent of [Night Shift](internals.md#night-shift). The status bar checks the schedule every minute (`clock_show`). When the mode changes, the player drops its cached images and repaints the open screen. The [boot logo](boot.md#light-mode) uses the same hours in the saved time zone.
 
 **Light Mode: On** (`LIGHT=1`) turns every theme light at runtime, over the same assets. Every
 neutral colour (channels within `LIGHT_SPREAD`) flips per channel, black to `LIGHT_PAPER` (`#F4F4F4`)
