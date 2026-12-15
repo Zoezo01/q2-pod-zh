@@ -997,8 +997,7 @@ static void setting_put(int *value, int v, const char *key) {
 }
 /* live 0 saves the preset alone (restart_confirm: the running state keeps the booted theme). from
  * is the theme being left. A theme whose settings are another's (its accent key the same: Classic
- * Modern's are Classic's) keeps them on a switch between the two: only the presets that differ are
- * set. */
+ * Modern's are Classic's) keeps matching presets, except that both start with square corners. */
 static void theme_preset(const theme_t *T, const theme_t *from, int live) {
     int buf[11];
     if (live) st.light_day = light_day(clock_now(buf));
@@ -1007,7 +1006,8 @@ static void theme_preset(const theme_t *T, const theme_t *from, int live) {
         int *v = option_slot(T, o->setting), was = *v;
         const option_t *p =
             !tk_strcmp(from->accent_key, T->accent_key) ? option_of(from, o->setting) : 0;
-        if (o->preset >= 0 && *v != o->keep && !(p && p->preset == o->preset))
+        if (o->preset >= 0 && *v != o->keep &&
+            (o->setting == SETTING_ROUNDED || !p || p->preset != o->preset))
             setting_put(live ? v : &was, o->preset, option_key(T, o->setting));
     }
 }

@@ -840,8 +840,9 @@ def test_the_selection_fills_a_row_whose_button_is_shorter(fw, y):
     assert list(band) == list(range(78, 156)) and all(r[:2] == (0, 375) for r in band.values())
 
 
-def test_rounded_corners_make_modern_a_pill_inset_from_the_glass(fw, layout):
-    page = Page(fw, MODERN, ROUNDED=b'1')
+@pytest.mark.parametrize('which', [MODERN, CLASSIC])
+def test_rounded_corners_make_the_bar_a_pill_inset_from_the_glass(fw, layout, which):
+    page = Page(fw, which, ROUNDED=b'1')
     band = page.band() if page.paint() else {}
     inset = O['SEL_INSET']
     assert band[72][:2] == (inset, 375 - inset)

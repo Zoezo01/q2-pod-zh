@@ -43,7 +43,7 @@
     <element name="row" font="classic-light" title_px="27" meta_px="17" text_end="350" tall_font="classic-light" tall_px="28"/>
     <!-- Songs' rows and Play All's end on these three rows, each row its stop; none on the selected row -->
     <element name="separator" light.stops="#fcfcfc 0, #e2e3e2 50, #f7f7f7 100" dark.stops="#000000 0, #2c2c2c 50, #000000 100"/>
-    <!-- Albums' and the other 52 px rows: the cover, drawn square, then two lines of text; it clears the glass at the row under the bar by 1 px -->
+    <!-- Albums' and the other 52 px rows: the cover, then two lines of text; it clears the glass at the row under the bar by 1 px -->
     <element name="art" x="22" text_x="82" text_end="310" placeholder="38"/>
     <element name="chevron" selected="1" x="317"/>
     <!-- The fast-scroll letter, the same in both halves -->
@@ -140,6 +140,7 @@
   <!-- Light Mode: On is the look as drawn, Off its dark half, Auto both by the clock -->
   <option setting="light" preset="on" keep="auto"/>
   <option setting="accent" key="CLASSIC_LIGHT_ACCENT" default="classic-blue" preset="classic-blue"/>
+  <option setting="corners" preset="square"/>
   <option setting="home" preset="split"/>
   <option setting="shortcut"/>
   <!-- Battery: the plain icon, chosen with Classic, the percent alone, or Percent Inside. default is what a stored

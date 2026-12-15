@@ -369,12 +369,12 @@ def value_name(setting, v):
 def preset_writes(t, stored, frm=None):
     """What choosing t saves after THEME, over the stored values (key -> value): each option's preset, in t's order,
     where it changes the value and the value isn't the option's keep (Light Mode's Auto). From a theme that shares t's
-    settings (frm), only the presets that differ."""
+    settings (frm), only corners and the presets that differ."""
     out = []
     for o in t['opts']:
         key = stored_key(t, o)
         was = next((f['preset'] for f in frm['opts'] if stored_key(frm, f) == key), None) if frm and frm['accent_key'] == t['accent_key'] else None
-        if o['preset'] >= 0 and was != o['preset'] and stored[key] not in (o['preset'], o['keep']):
+        if o['preset'] >= 0 and (key == 'ROUNDED' or was != o['preset']) and stored[key] not in (o['preset'], o['keep']):
             out.append((key, o['preset']))
     return out
 
@@ -1110,7 +1110,7 @@ def repaints(fw):
     return len(fw.calls('image_manager_unload_all')), len(fw.calls('widget_invalidate_force'))
 
 
-@pytest.mark.parametrize('theme', [MINIMAL, MODERN])
+@pytest.mark.parametrize('theme', [MINIMAL, MODERN, CLASSIC])
 def test_corners_drop_the_art_cache_only_where_art_takes_them(fw, theme):
     ui = Ui(fw)
     page = appearance(fw, ui, THEME=b'%d' % theme)
@@ -1299,7 +1299,7 @@ def test_picking_the_running_theme_changes_nothing(fw):
 def test_picking_classic_asks_to_restart_and_saves_its_preset_alone(fw, st, answer):
     classic = theme_of(CLASSIC)
     # Light Mode on Auto, Home on Carousel, the clock in the title, the themes' own keys at their defaults
-    stored = {'LIGHT': 2, 'HOME': 2, 'TIMETITLE': 1} | {k: d for k, (_, d, _) in host.tools_theme.theme_keys(THEMES).items()}
+    stored = {'LIGHT': 2, 'HOME': 2, 'TIMETITLE': 1, 'ROUNDED': 1} | {k: d for k, (_, d, _) in host.tools_theme.theme_keys(THEMES).items()}
     ui = Ui(fw)
     page = appearance(fw, ui, **{k: b'%d' % v for k, v in stored.items()})
     themes_page(ui, page)
@@ -1333,14 +1333,12 @@ def test_classic_and_classic_modern_switch_live(fw, st):
 
 
 @pytest.mark.parametrize('frm', ['Classic', 'Classic Modern'])
-def test_classic_and_classic_modern_set_only_what_differs(fw, st, frm):
-    """The two share their settings (one accent key, Classic's options), so a switch either way sets only the presets that
-    differ, Status Bar: Minimal for Classic Modern and Theme for Classic: what the user set stays, for both. Dark, Tidal,
-    Library on Home and Row Art off, here."""
+def test_classic_and_classic_modern_reset_corners_and_status_bar(fw, st, frm):
+    """A switch either way sets the status bar and squares the corners, keeping the other shared choices."""
     cm = next(t for t in THEMES if t['id'] == 'classic-modern')
     there, to = (CLASSIC, cm) if frm == 'Classic' else (cm['index'], theme_of(CLASSIC))
     bar = 0 if frm == 'Classic' else 1
-    stored = {'THEME': there, 'LIGHT': 0, 'CLASSIC_LIGHT_ACCENT': 2, 'HOMELIB': 0, 'ROWART': 0, 'TIMETITLE': 0, 'STATUSBAR': bar}
+    stored = {'THEME': there, 'LIGHT': 0, 'CLASSIC_LIGHT_ACCENT': 2, 'HOMELIB': 0, 'ROWART': 0, 'TIMETITLE': 0, 'STATUSBAR': bar, 'ROUNDED': 1}
     restart = fw.fn('theme_restart', C.c_int, C.c_int)
     ui = Ui(fw)
     page = appearance(fw, ui, **{k: b'%d' % v for k, v in stored.items()})
@@ -1350,9 +1348,9 @@ def test_classic_and_classic_modern_set_only_what_differs(fw, st, frm):
             break
     themes_page(ui, page)
     pick(ui, page, to)
-    assert writes(fw) == [('THEME', to['index']), ('STATUSBAR', 1 - bar)] == [('THEME', to['index'])] + preset_writes(
+    assert writes(fw) == [('THEME', to['index']), ('STATUSBAR', 1 - bar), ('ROUNDED', 0)] == [('THEME', to['index'])] + preset_writes(
         to, stored, theme_of(there))
-    assert (st('light').value, st('time_title').value) == (0, 0)
+    assert (st('light').value, st('time_title').value, st('rounded').value) == (0, 0, 0)
 
 
 def test_a_pair_that_does_not_share_sets_every_preset_that_differs(fw):
@@ -1371,7 +1369,7 @@ def test_a_pair_that_does_not_share_sets_every_preset_that_differs(fw):
 def test_minimal_to_classic_modern_saves_classic_s_preset(fw):
     """Settings Classic Modern doesn't share: Classic's preset, as picking Classic saves it."""
     cm = next(t for t in THEMES if t['id'] == 'classic-modern')
-    stored = {'LIGHT': 0, 'HOME': 2, 'TIMETITLE': 0} | {k: d for k, (_, d, _) in host.tools_theme.theme_keys(THEMES).items()}
+    stored = {'LIGHT': 0, 'HOME': 2, 'TIMETITLE': 0, 'ROUNDED': 1} | {k: d for k, (_, d, _) in host.tools_theme.theme_keys(THEMES).items()}
     ui = Ui(fw)
     page = appearance(fw, ui, **{k: b'%d' % v for k, v in stored.items()})
     themes_page(ui, page)

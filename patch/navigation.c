@@ -1775,7 +1775,7 @@ static void cf_label(widget_t *w, canvas_t *canvas) {
     draw_letter(canvas, s, n, &box);
 }
 
-/* An art_square theme (Classic, which has no Corners; Modern under Square): an iPod's square art on
+/* An art_square theme with Rounded Corners off: an iPod's square art on
  * Now Playing, the full-screen art, Cover Flow (coverflow_render) and list thumbnails, their disc
  * placeholders squared too (square_disc); Home's art and Home: Carousel's cards keep their own
  * corners. */
@@ -2496,7 +2496,12 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         ; /* a picked theme's select.png (theme_pictures.c) */
     else if (band && (!tile || g_menu.kind == 4)) {
         if (speed) st.sel_accent = speed;
-        if (painter == SEL_STOPS) { /* Classic's band: square and full width, the glass clips it */
+        rect_t bar = r;
+        int pill = !tile && corners ? pill_radius(g_menu.at[i], r.h, SEL_INSET) : 0;
+        if (pill) bar.x += SEL_INSET, bar.w -= 2 * SEL_INSET;
+        if (painter == SEL_STOPS && pill) {
+            paint_round_rows(canvas, &bar, S->sel, pill);
+        } else if (painter == SEL_STOPS) { /* Classic's full-width band */
             int lid = !!S->sel_top, tall = S->sel_tall_edge && r.h > geom(G_PITCH),
                 edge = tall ? 2 : !!S->sel_edge;
             if (tall) paint_stops(canvas, r.x, r.y, r.w, r.h, S->sel); /* its lines go over them */
@@ -2511,10 +2516,6 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
                 bar_rect(canvas, RGBA(S->sel_edge), r.x, r.y + r.h - 1, r.w, 1);
             }
         } else {
-            /* Modern's bar, a list row's a pill under Rounded Corners, inset like Minimal's card */
-            rect_t bar = r;
-            int pill = !tile && corners ? pill_radius(g_menu.at[i], r.h, SEL_INSET) : 0;
-            if (pill) bar.x += SEL_INSET, bar.w -= 2 * SEL_INSET;
             gradient(canvas, bar, S->tones[0], S->tones[1], S->tones[4], pill);
         }
     } else if (!home) { /* Sudo's card: inset from the glass's edges, its corners rounded */

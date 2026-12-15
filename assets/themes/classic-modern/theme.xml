@@ -22,6 +22,7 @@
   <option key="SHOWQ2POD" label="Show Wordmark" default="On"><value label="Off"/><value label="On"/></option>
   <option setting="light" preset="on" keep="auto"/>
   <option setting="accent" key="CLASSIC_LIGHT_ACCENT" default="classic-blue" preset="classic-blue"/>
+  <option setting="corners" preset="square"/>
   <option setting="home" preset="split"/>
   <option setting="shortcut"/>
   <option setting="battery" values="icon percent inside" default="inside"/>

@@ -1542,7 +1542,7 @@ def test_the_full_screen_arts_corners_follow_its_image(fw, ui, st):
     assert {x for _, x, _, w, _ in canvas.fills if w > 1} >= {40}  # from the image's left edge, not the window's
 
 
-@pytest.mark.parametrize('index, rounded, paints', [(0, 0, True), (1, 0, False), (1, 1, False), (2, 0, False), (2, 1, True)])
+@pytest.mark.parametrize('index, rounded, paints', [(0, 0, True), (1, 0, False), (1, 1, True), (2, 0, False), (2, 1, True)])
 def test_square_art_themes_leave_the_corners(fw, ui, st, index, rounded, paints):
     theme(fw, index, ROUNDED=rounded)
     canvas, cover = Canvas(fw), art(ui)
