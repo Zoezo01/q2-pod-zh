@@ -2968,6 +2968,15 @@ def test_a_hold_on_homes_cover_flow_row_opens_displays_cover_flow_page(hold, rec
     assert seen == opened and hold.menu() is None
 
 
+@pytest.mark.parametrize('image', ('img_library', 'img_localmusic'))
+def test_a_hold_on_homes_library_row_opens_update_library(hold, recs, ui, image):
+    hold.songs_page('home_page', [recs(), recs()], sel=1, showlist=False)
+    ui.nodes[ui.kids(ui.kids(hold.list)[1])[0]].name = image
+    ui.routes['updatemusic_page'] = lambda ctx: ui.window('updatemusic_page')
+    assert hold.hold() == STOP
+    assert ui.nodes[ui.top()].name == 'updatemusic_page' and hold.menu() is None
+
+
 @pytest.mark.parametrize('cls, field_', [(0xf004, 'artist'), (0xf005, 'composer'), (0xf006, 'genre')])
 def test_an_artist_composer_or_genre_row_is_titled_by_its_own_tag(hold, recs, ui, cls, field_):
     rows = [recs(kind=4, **{field_: f'{field_} {i}'}) for i in range(2)]
