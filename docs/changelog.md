@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - If the Q2 falls back to **Minimal** at startup, it now uses the battery style and corner settings you’d see in Minimal.
   - AirPods ear detection, battery levels and listening mode no longer miss an update when many reports arrive together.
   - **Classic** and **Classic Modern** now offer **Rounded Corners** under **Display → Appearance**. Switching to either theme turns it off.
   - In **System settings → Bluetooth**, select **AirPods** to choose Off, Noise Cancellation, Transparency or Adaptive. The left, right and case battery levels appear on the same Bluetooth page. Each row appears only when the connected AirPods report it (#773).

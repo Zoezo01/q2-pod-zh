@@ -601,6 +601,7 @@ int geom_val(int v) __attribute__((pure));
 extern const char *const MEDIA[];
 unsigned flip_if(int on, unsigned c) __attribute__((pure));
 int accent(void);
+void theme_fallback(void);
 unsigned accent_map(unsigned c, int preset, int tone);
 const int *clock_now(int *buf);
 unsigned flip(unsigned c) __attribute__((pure));

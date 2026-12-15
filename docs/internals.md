@@ -702,7 +702,10 @@ mprotects (4125) every one RWX, lowest first. Only if all of them succeed does i
 halfwords, then per page call cacheflush (4147, BCACHE) and mprotect it back to R-X, and record the
 set in `st.geom`. If one mprotect fails, it mprotects the pages it already opened back to R-X and
 writes nothing: the code stays SET0's, `st.geom` stays 0 and `st.theme` becomes 0, so the boot
-runs as Minimal, `THEME` untouched, until the next. SET0, Minimal's set, matches every baked
+runs as Minimal, `THEME` untouched, until the next. `theme_fallback` restores the battery style
+from before Classic's filter, including a card theme's choice, and reads `ROUNDED` with Minimal's
+default. It leaves the saved settings and the card theme's startup count alone.
+SET0, Minimal's set, matches every baked
 immediate, so it makes no syscall and writes nothing. Everything that follows the set (`geom()`, `geom_val()`, `client_h()`, `bar_sync` and
 the redirects) reads `st.geom`, not `theme_t.geom`, so a Theme switch to another set, which takes
 effect at the restart, changes nothing before it. A window in `ui_redirects` for that set loads as

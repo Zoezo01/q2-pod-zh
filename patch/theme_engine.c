@@ -185,6 +185,15 @@ void light_now(void) {
     int buf[11];
     light_apply(clock_now(buf));
 }
+/* The two shared settings whose reading changes when theme_boot falls back to Minimal.
+ * Keep the battery style from before Classic's filter, including a card theme's choice.
+ * Only a missing or invalid ROUNDED takes Minimal's default. */
+static int boot_battery;
+void theme_fallback(void) {
+    st.theme = 0;
+    st.battery = boot_battery;
+    st.rounded = config_value("IPOD", setting_keys[SETTING_ROUNDED], SETTING_N_CORNERS, 1);
+}
 /* accent()'s first call: the [IPOD] keys. Its own function, so accent()'s every later call (each
  * colour Light Mode flips asks twice: ipod_light(), scheme()) skips this frame. */
 __attribute__((noinline)) static void settings_read(void) {
@@ -192,8 +201,8 @@ __attribute__((noinline)) static void settings_read(void) {
      * Light's is dark, 2 Auto; Time in Title's is Only on Home; the rest are off unless chosen. */
     for (int i = 0; i < SETTING_OWN; ++i)
         *setting_values[i] = config_value("IPOD", setting_keys[i], setting_counts[i],
-                                          i == 4                   ? SETTING_N_SHORTCUT
-                                          : i == 5                 ? !st.theme
+                                          i == SETTING_SHORTCUT    ? SETTING_N_SHORTCUT
+                                          : i == SETTING_ROUNDED   ? !st.theme
                                           : i == SETTING_TIMETITLE ? TIME_HOME
                                                                    : 0);
     st.minimal_accent =
@@ -212,15 +221,17 @@ __attribute__((noinline)) static void settings_read(void) {
     int buf[11]; /* Auto alone asks its times (nightshift.c's keys); a click to Auto asks then */
     st.light_day = st.light == 2 && light_day(clock_now(buf));
     card_theme_load(); /* its battery style a value as stored ones are, BATTERY untouched */
+    boot_battery = st.battery;
     /* A stored value outside an option's values reads as its default (Classic's Ivory: Classic
      * Blue), the key untouched. A payload key is every theme's: only the live theme's reading
      * counts. */
     for (int t = 0; t < THEME_N; ++t)
         for (int k = 0; k < themes[t].n_opts; ++k) {
             const option_t *o = &themes[t].opts[k];
+            if (!o->values || o->def < 0 || (t != st.theme && o->setting != SETTING_ACCENT))
+                continue;
             int *v = option_slot(&themes[t], o->setting);
-            if (o->values && o->def >= 0 && !(o->values >> *v & 1) &&
-                (t == st.theme || o->setting == SETTING_ACCENT))
+            if (!(o->values >> *v & 1))
                 /* NOLINTNEXTLINE(bugprone-signed-char-misuse): def >= 0 is tested */
                 *v = o->def;
         }

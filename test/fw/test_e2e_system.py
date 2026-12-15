@@ -533,10 +533,6 @@ def test_a_set_the_boot_cant_write_runs_minimal_until_the_next_boot(fw, library,
     q2.close()
 
 
-@pytest.mark.xfail(strict=True, reason='BUG: settings_read checks each option against the theme stored in THEME '
-                   'before theme_boot falls back to Minimal (st.theme = 0), so a stored Battery: Icon + Percent reads as '
-                   'Classic\'s default, Percent Inside, on a Minimal that takes Icon + Percent; the bar draws it and a press '
-                   'saves it over')
 @in_fork
 def test_a_boot_fallen_back_to_minimal_reads_the_settings_as_minimal_does(fw, library, tmp_path):
     q2 = Q2(fw, library, tmp_path, Flash(IPOD_THEME='1', IPOD_BATTERY='2'))
@@ -544,6 +540,28 @@ def test_a_boot_fallen_back_to_minimal_reads_the_settings_as_minimal_does(fw, li
     appearance(q2)
     assert q2.screen.row('Theme') == 'Theme: Minimal'
     assert q2.screen.row('Battery') == 'Battery: Icon + Percent'  # Minimal takes every style; Classic not this one
+    assert q2.screen.switch('Rounded Corners') == 'switch_on'
+    assert q2.flash.get('IPOD', 'BATTERY') == '2' and q2.flash.get('IPOD', 'ROUNDED') is None
+    q2.power_on()
+    boot(q2)
+    appearance(q2)
+    assert q2.screen.row('Theme') == 'Theme: Classic'
+    assert q2.screen.row('Battery') == 'Battery: Percent Inside'
+    assert q2.screen.row('Rounded Corners') == 'Rounded Corners: Off'
+    q2.close()
+
+
+@in_fork
+def test_a_fallback_keeps_the_card_battery_and_explicit_square_corners(fw, library, tmp_path):
+    flash = Flash(IPOD_THEME='3', IPOD_BATTERY='1', IPOD_ROUNDED='0')
+    flash.files['/mnt/data/q2pod-theme'] = b'q2theme 1\nbattery both\nend\n'
+    q2 = Q2(fw, library, tmp_path, flash)
+    boot(q2, refuse=1)
+    appearance(q2)
+    assert q2.screen.row('Theme') == 'Theme: Minimal'
+    assert q2.screen.row('Battery') == 'Battery: Card Theme'
+    assert fw.fn('ipod_battery', C.c_int)() == 2
+    assert q2.screen.switch('Rounded Corners') == 'switch_off'
     q2.close()
 
 

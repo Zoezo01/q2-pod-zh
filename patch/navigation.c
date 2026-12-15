@@ -3033,7 +3033,7 @@ static void theme_boot(void) {
             /* A theme only ever runs on its own set, so a set this boot can't write reads as
              * Minimal until the next boot; THEME stays as stored. Its Appearance rows are never
              * built on another theme's, whose rows a switch would redraw through unset labels. */
-            st.theme = 0;
+            theme_fallback();
             return;
         }
     for (p = boot_page(v, 0); p != ~0u; p = boot_page(v, p + THEME_PAGE)) {
@@ -3215,10 +3215,9 @@ static int usb_poll(const void *info) {
 static int shutdown_opening;
 widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
     char path[64]; /* this call's own: a window stock loads inside this one keeps its name */
-    /* application_init's first window; accent() makes theme() final */
+    /* application_init's first window. theme_boot reads the settings through theme(). */
     if (name && !st.theme_booted && !tk_strcmp(name, "system_bar")) {
         st.theme_booted = 1;
-        accent();
         theme_boot();
     }
     int np = name && !tk_strcmp(name, "playing_page");
