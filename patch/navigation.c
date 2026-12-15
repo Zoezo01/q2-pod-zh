@@ -2500,7 +2500,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         int pill = !tile && corners ? pill_radius(g_menu.at[i], r.h, SEL_INSET) : 0;
         if (pill) bar.x += SEL_INSET, bar.w -= 2 * SEL_INSET;
         if (painter == SEL_STOPS && pill) {
-            paint_round_rows(canvas, &bar, S->sel, pill);
+            fill_box(canvas, &bar, RGBA(S->tones[0]), pill);
         } else if (painter == SEL_STOPS) { /* Classic's full-width band */
             int lid = !!S->sel_top, tall = S->sel_tall_edge && r.h > geom(G_PITCH),
                 edge = tall ? 2 : !!S->sel_edge;

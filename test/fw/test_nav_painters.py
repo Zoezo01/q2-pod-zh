@@ -840,9 +840,8 @@ def test_the_selection_fills_a_row_whose_button_is_shorter(fw, y):
     assert list(band) == list(range(78, 156)) and all(r[:2] == (0, 375) for r in band.values())
 
 
-@pytest.mark.parametrize('which', [MODERN, CLASSIC])
-def test_rounded_corners_make_the_bar_a_pill_inset_from_the_glass(fw, layout, which):
-    page = Page(fw, which, ROUNDED=b'1')
+def test_rounded_corners_make_modern_a_pill_inset_from_the_glass(fw, layout):
+    page = Page(fw, MODERN, ROUNDED=b'1')
     band = page.band() if page.paint() else {}
     inset = O['SEL_INSET']
     assert band[72][:2] == (inset, 375 - inset)
@@ -860,11 +859,14 @@ def test_minimal_ivory_lays_a_card_under_the_row(fw, st, layout):
     assert bright(lit) < bright(S.fill) <= bright(other)
 
 
-def test_minimal_rounded_card_is_a_pill_inset_from_the_glass(fw, layout):
-    page = Page(fw, MINIMAL, ROUNDED=b'1')
+@pytest.mark.parametrize('which', [MINIMAL, CLASSIC])
+def test_rounded_card_is_a_pill_inset_from_the_glass(fw, layout, which):
+    page = Page(fw, which, ROUNDED=b'1')
     page.paint()
     inset = O['SEL_INSET']
     assert page.canvas.boxes[0][0] == (inset, 48, 375 - 2 * inset, 48) and page.canvas.boxes[0][2] == 24
+    if which == CLASSIC:
+        assert page.canvas.boxes[0][1] == rgba(Scheme(fw, layout).tones[0])
 
 
 @pytest.mark.parametrize('coloured', [1, 0])

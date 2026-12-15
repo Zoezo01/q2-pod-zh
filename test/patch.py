@@ -7640,8 +7640,8 @@ def lit(k): return k.call(address=payload_syms['ipod_light'],args=(0,0,0,0),gap=
 hidden=dict(LIGHT='0',ROUNDED='1',NPCENTRED='1')
 nk=Machine(); classic_light(nk); nk.config.update(hidden)
 assert lit(nk)==0 and style_color(nk,0xff000000,'bg_color')[1]==0xff000000 and style_color(nk,0xffffffff)[1]==0xffffffff
-nw,_=nk.page_list(5,extent=1000); nk.paint(nw)
-assert min(b[0] for b in nk.bands)==O['SEL_INSET'] and np_loaded(nk)==['playing_page']
+nw,_=nk.page_list(5,extent=1000); nk.paint(nw); inset=O['SEL_INSET']
+assert [(c['rect'],c['radius']) for c in nk.rounded]==[((inset,0,240-2*inset,48),24)] and np_loaded(nk)==['playing_page']
 nl=Machine(); classic_light(nl); nl.config.update(hidden,LIGHT='1')
 assert lit(nl)==1 and half_of(nl)!=half_of(nk)
 assert style_color(nl,0xff000000,'bg_color')[1]==0xffffffff and style_color(nl,0xffffffff)[1]==0xff000000
