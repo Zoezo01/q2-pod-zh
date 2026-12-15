@@ -161,6 +161,11 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/DiamondBond/q2-bandcamp">Bandcamp</a></b></td>
+    <td>Search artists, albums and tracks, browse new releases by genre and listen to Bandcamp Radio. Stream public previews over Wi-Fi and save favourites on the card. In <b>Streaming → Bandcamp</b>.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
