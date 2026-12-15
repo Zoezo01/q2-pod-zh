@@ -182,9 +182,12 @@ void night_save(void) {
     settings();
     if (ns.on != ns.saved_on) write_int_config(ns.on, "Q2POD", "NIGHTSHIFT");
     if (ns.kelvin != ns.saved_kelvin) write_int_config(ns.kelvin, "Q2POD", "NIGHTK");
-    for (int i = 0; i < 4; ++i)
-        if (ns.at[i] != ns.saved[i])
-            write_int_config((ns.saved[i] = ns.at[i]) / 60 * 100 + ns.at[i] % 60, at_key[i][0],
-                             at_key[i][1]);
+    /* A failed Standby save can be retried when the editor closes. */
+    for (int i = 0; i < 4; ++i) {
+        int minute = ns.at[i];
+        if (minute != ns.saved[i] &&
+            !write_int_config(minute / 60 * 100 + minute % 60, at_key[i][0], at_key[i][1]))
+            ns.saved[i] = minute;
+    }
     ns.saved_on = ns.on, ns.saved_kelvin = ns.kelvin;
 }

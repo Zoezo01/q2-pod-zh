@@ -959,6 +959,25 @@ def test_night_shift_s_times_step_five_minutes_a_tick_and_stop_at_the_day_s_ends
     assert page.config.written == [(key, 135)]  # 1:35, the clock's digits
 
 
+@pytest.mark.parametrize('mode, section, key', [(4, 'Q2POD', 'NIGHTFROM'), (5, 'Q2POD', 'NIGHTUNTIL'),
+                                               (6, 'IPOD', 'LIGHTFROM'), (7, 'IPOD', 'LIGHTUNTIL')])
+def test_closing_the_editor_retries_an_auto_time_that_failed_to_save_at_standby(fw, mode, section, key):
+    page = opened(fw, mode, {key: 700})
+    attempts = []
+    def write(value, group, name, *_):
+        attempts.append((C.string_at(group).decode(), C.string_at(name).decode(), value))
+        return -1 if len(attempts) == 1 else 0
+    fw.mock('write_int_config', write)
+    for _ in range(6):
+        page.key(PREV)
+    fw.fn('ringnav_standby', C.c_int)()
+    assert attempts == [(section, key, 630)]
+    page.fire('page', DESTROY)
+    assert attempts == [(section, key, 630)] * 2
+    fw.fn('night_save', None)()
+    assert attempts == [(section, key, 630)] * 2
+
+
 def test_a_tick_past_the_day_s_end_keeps_a_later_time_that_was_saved(fw):
     page = opened(fw, 4, {'NIGHTFROM': 2359})
     assert page.key(NEXT) == 1 and fw.fn('auto_time', C.c_int, C.c_int)(0) == 23 * 60 + 59
