@@ -666,7 +666,8 @@ class Rc(C.Structure):
                 *((k, C.c_int) for k in 'table last rows oom'.split()), ('gen', C.c_uint), ('artist', C.c_void_p),
                 ('artists', C.c_uint), ('fav', C.c_void_p), ('favs', C.c_uint), ('pos', C.c_uint),
                 ('mine', C.c_uint * 4), ('file', C.c_uint * 2), *((k, C.c_int) for k in 'dirty behind skip'.split()),
-                ('got', C.c_void_p * 4), ('gots', C.c_uint * 4), *((k, C.c_int) for k in 'mark over apply'.split())]
+                ('got', C.c_void_p * 4), ('gots', C.c_uint * 4), *((k, C.c_int) for k in 'mark over apply changed'.split()),
+                ('song_bits', C.c_void_p)]
 
 
 def record(keep, path=None, album=None, artist=None, cue=0, rid=0):
@@ -851,6 +852,47 @@ class Library:
 
     def copy(self):
         return self.card.files.get(RC_FILE)
+
+
+def test_the_song_filter_keeps_colliding_ratings_across_favourites_and_pages(fw, st):
+    """All three share a filter bit. The favourite takes only its own rating. A miss using
+    that bit takes nothing, and the last song is still found after a page of misses."""
+    lib = Library(fw)
+    fav, miss, last = (b'/mnt/mmc/%d.flac' % i for i in (450, 908, 3000))
+    keys = [lib.listen_key(record(lib.keep, path)) >> 3 for path in (fav, miss, last)]
+    assert len(set(keys)) == 3 and len({key & 32767 for key in keys}) == 1
+    lib.rate(fav, 2)
+    lib.rate(last, 4)
+    lib.song(fav, table=lib.myfav)
+    lib.song(miss)
+    for i in range(64):
+        lib.song(b'/mnt/mmc/other%d.flac' % i)
+    lib.song(last)
+    assert lib.run()
+    assert lib.copy() == RC_HEADER + b'song\t5\t' + fav + b'\t\nsong\t4\t' + last + b'\t\n' + RC_END
+    assert not lib.rc().song_bits
+
+
+def test_song_filter_checks_the_bit_and_falls_back_to_the_scan_without_memory(fw, st):
+    """A clear bit skips the scan. Without the optional bitset the same table still works."""
+    lib = Library(fw)
+    path = b'/mnt/mmc/14113.flac'  # the high bit of the last word
+    lib.rate(path, 3)
+    key = lib.listen_key(record(lib.keep, path))
+    fw.fn('ratings__rc_begin', None)()
+    rc = lib.rc()
+    take = fw.fn('ratings__rc_take_song', C.c_int, C.c_uint)
+    assert rc.song_bits and rc.songs == 1
+    bits = (C.c_uint * 1024).from_address(rc.song_bits)
+    bit = key >> 3 & 32767
+    assert bit == 32767
+    assert sum(w.bit_count() for w in bits) == 1 and bits[bit // 32] == 1 << (bit % 32)
+    bits[bit // 32] = 0
+    assert take(key) == 0 and rc.songs == 1
+    saved, rc.song_bits = rc.song_bits, None
+    assert take(key) == 3 and rc.songs == 0
+    rc.song_bits = saved
+    fw.fn('ratings__rc_end', None)()
 
 
 def test_the_card_copy_names_each_rated_song_and_album(fw, st):
