@@ -50,11 +50,11 @@ static void tell(const char *c) {
     dgram_send(&src.sock, path, c, 1); /* MSG_DONTWAIT: nobody reading never blocks */
 }
 
-/* Its socket takes a connection (nothing sent): a crashed app leaves
- * its file saying playing. */
-static int answers(const char *id) {
+/* The socket at path takes a connection (nothing sent): an app's own, since a crashed app leaves
+ * its file saying playing, and its sink's while q2video -s has the device. */
+static int answers(const char *path) {
     struct unix_addr to = { 1, { 0 } };
-    path_of(id, ".sock", to.path, sizeof to.path);
+    tk_snprintf(to.path, sizeof to.path, "%s", path);
     int fd = socket(1, 1, 0), ok = fd < 0 || !connect(fd, &to, sizeof to); /* AF_UNIX, SOCK_DGRAM */
     if (fd >= 0) close(fd);
     return ok;
@@ -127,7 +127,9 @@ void source_poll(int slot, const char *id, const char *raw) {
     unsigned now = time_now_ms();
     if (playing && (start || now - src.alive_at >= SRC_ALIVE_MS)) {
         src.alive_at = now;
-        if (!answers(id)) { /* its last word before a crash: no hold, no keys */
+        char sock[48];
+        path_of(id, ".sock", sock, sizeof sock);
+        if (!answers(sock)) { /* its last word before a crash: no hold, no keys */
             if (mine) drop(), src.gave = slot + 1;
             return;
         }
@@ -154,20 +156,30 @@ void source_poll(int slot, const char *id, const char *raw) {
 }
 
 /* media_yield: something else takes the output, and the keys with it, paused or playing. A playing
- * source is told to stop and given up to SRC_YIELD_MS to say so, once: a second take before the
- * next poll doesn't wait. May run on the player's thread: no widgets. */
+ * source is told to stop and given up to SRC_YIELD_MS to say so and for its sink to let the device
+ * go (a paused one's sink too), once: a second take before the next poll doesn't wait. An app with
+ * its own player has no such socket: it closes the device before it says paused. May run on the
+ * player's thread: no widgets. */
 void source_yield(void) {
     if (!source_status()) return;
     src.local = 1;
-    if (!src.playing) return;
-    tell("s");
+    if (src.playing)
+        tell("s");
+    else if (!answers(SINK_SOCK))
+        return;
     char path[48], raw[QR_RAW], state[12] = "playing";
     path_of(src.id, ".state", path, sizeof path);
     unsigned start = time_now_ms();
-    while (!strcmp(state, "playing") && time_now_ms() - start < SRC_YIELD_MS) {
+    int slot = src.slot;
+    while (time_now_ms() - start < SRC_YIELD_MS) {
         sleep_ms(20);
+        if (src.slot != slot) return; /* a poll made another app the source: its start stands */
         state_read(path, raw, sizeof raw);
         field(raw, "state", state, sizeof state);
+        if (!strcmp(state, "playing")) continue;
+        src.playing = 0; /* it said so: playing again, even before the next poll, is a start */
+        /* an app may say paused before its sink closes the device: hciplayer's open would fail */
+        if (!answers(SINK_SOCK)) break;
     }
 }
 

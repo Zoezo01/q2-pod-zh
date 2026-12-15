@@ -108,10 +108,12 @@ class Source:
     """A card whose fm says source=1 and whose other says what `other` says, both running (their loops' pid files
     there) and any further apps on the card; the local player's status, the output's way, every datagram sent, which
     apps' sockets take a connection, and addon_poll as the UI loop runs it. An app told s pauses pause_after ms later
-    (None: it never does)."""
-    def __init__(self, fw, status=STOPPED, way=0, other=b'name=Other\n', pause_after=0, fm=b'name=FM Box\nsource=1\n', **more):
+    (None: it never does), and its sink (q2video -s, on SINK) lets the device go sink_after ms after that (None: no
+    sink runs; 0: one that never goes)."""
+    def __init__(self, fw, status=STOPPED, way=0, other=b'name=Other\n', pause_after=0, fm=b'name=FM Box\nsource=1\n',
+                 sink_after=None, **more):
         self.fw, self.status, self.way, self.sent, self.pause_after = fw, status, way, [], pause_after
-        self.alive, self.due = {}, {}
+        self.alive, self.due, self.sink_after, self.sink_due = {SINK: sink_after is not None}, {}, sink_after, None
         self.world = card(fw, fm=fm, other=other, **more)
         scan(fw)
         self.slot = {a.id: i for i, a in enumerate(ap(fw).a[:ap(fw).n])}
@@ -133,11 +135,15 @@ class Source:
         app = re.fullmatch(rb'/tmp/q2-(.+)\.sock', path)
         if app and data == b's' and self.pause_after is not None:
             self.due[app[1]] = self.world.ms + self.pause_after
+            if self.sink_after:
+                self.sink_due = self.world.ms + self.sink_after
             self.sleep(0)
         return n
 
     def sleep(self, ms, *_):
         self.world.ms += ms
+        if self.sink_due is not None and self.world.ms >= self.sink_due:
+            self.alive[SINK], self.sink_due = False, None
         for app, at in list(self.due.items()):
             if self.world.ms >= at:
                 del self.due[app]
@@ -225,6 +231,76 @@ def test_a_local_track_starting_tells_the_source_to_stop_and_waits_till_it_says_
     src.poll()
     key(fw, KEY_PLAY)
     assert owner(fw) == 1 and len(fw.calls('player_play_pause')) == 1 and src.to(b'fm') == [b's']
+
+
+def test_a_local_track_waits_for_the_source_s_sink_to_let_the_device_go(fw):
+    """An app that says paused before its sink has closed the device (its sink's socket still answers): hciplayer's
+    open would find it busy and play nothing, so the start waits for the sink too."""
+    src = playing(fw, pause_after=100, sink_after=600)
+    before = src.world.ms
+    fw.mock('stock_start_player_trampoline', lambda *_: src.alive[SINK])
+    assert fw.fn('ringnav_start_player', C.c_int)() == 0  # the sink gone when stock's start runs
+    assert 600 <= src.world.ms - before < 620 and src.to(b'fm') == [b's'] and owner(fw) == 1
+
+
+def test_a_source_just_paused_whose_sink_still_has_the_device_is_waited_on_too(fw):
+    """Paused by its own key, a poll since, its sink not yet gone: no s, but the start waits for the device."""
+    src = playing(fw, sink_after=0)
+    src.heard(b'fm', PAUSED_TRACK)
+    src.sink_due = src.world.ms + 300
+    before = src.world.ms
+    fw.mock('stock_start_player_trampoline', lambda *_: src.alive[SINK])
+    assert fw.fn('ringnav_start_player', C.c_int)() == 0
+    assert 300 <= src.world.ms - before < 320 and src.to(b'fm') == [] and owner(fw) == 1
+
+
+def test_another_source_starting_during_the_wait_keeps_its_start(fw):
+    """A poll may run while the player's thread waits: the wait is the paused source's, and ends with it."""
+    src = playing(fw, other=b'name=Other\nsource=1\n', sink_after=0)
+    src.heard(b'fm', PAUSED_TRACK)
+    before, slept = src.world.ms, src.sleep
+
+    def sleep(ms, *_):
+        slept(ms)
+        if src.world.ms - before == 500:
+            src.state(b'other', TRACK)
+            fw.fn('addon_poll', None)()
+
+    fw.mock('sleep_ms', sleep)
+    fw.fn('ringnav_start_player', C.c_int)()
+    takes = len(fw.calls('mclSetPcmMode'))
+    assert src.world.ms - before == 500 and src_(fw).slot == src.slot[b'other'] + 1 and src_(fw).playing
+    src.poll()
+    assert len(fw.calls('mclSetPcmMode')) == takes and owner(fw) == 4  # no second start of what already plays
+
+
+def test_a_source_played_again_during_the_wait_takes_the_output_back(fw):
+    """It said paused, its sink still up, then playing again before the wait ended: that stop was heard, so the
+    next poll's playing is a start."""
+    src = playing(fw, pause_after=100, sink_after=0)
+    before, slept = src.world.ms, src.sleep
+
+    def sleep(ms, *_):
+        slept(ms)
+        if src.world.ms - before == 300:
+            src.state(b'fm', TRACK)
+
+    fw.mock('sleep_ms', sleep)
+    fw.fn('ringnav_start_player', C.c_int)()
+    takes = len(fw.calls('mclSetPcmMode'))
+    assert owner(fw) == 1
+    src.poll()
+    assert len(fw.calls('mclSetPcmMode')) == takes + 1 and owner(fw) == 4
+
+
+def test_a_sink_that_never_goes_is_waited_on_1_5_s_in_all(fw):
+    src = playing(fw, pause_after=100, sink_after=0)
+    before = src.world.ms
+    fw.fn('ringnav_start_player', C.c_int)()
+    waited = src.world.ms - before
+    fw.fn('ringnav_start_player', C.c_int)()
+    assert 1500 <= waited <= 1520 and src.world.ms - before == waited
+    assert len(fw.calls('stock_start_player_trampoline')) == 2 and owner(fw) == 1
 
 
 def test_a_source_that_ignores_stop_is_waited_on_1_5_s_once_and_not_taken_back(fw):
@@ -713,6 +789,103 @@ def test_the_status_bar_and_the_player_file_follow_the_source(fw, mcl):
     assert fw.fn('bar_status', C.c_int)() == PLAYING and b'\nowner=source\n' in C.string_at(text)
     src.heard(b'fm', PAUSED_TRACK)
     assert fw.fn('bar_status', C.c_int)() == PAUSED
+
+
+class Trip:
+    """Local music and fm's source taking the output from each other, with stock's player as it answers: a stop
+    leaves it stopped, a start playing. What each of the four that must agree says: who has the keys, the status
+    bar, the player file's owner and status (a companion app's view), and what was done to the sound."""
+    def __init__(self, fw, **kw):
+        self.fw, self.src = fw, Source(fw, **kw)
+        self.src.alive[SINK] = False  # no sink before the source first plays
+        self.text = block(fw, size=4096)
+        fw.mock('player_stop', lambda *_: setattr(self.src, 'status', STOPPED))
+        fw.mock('stock_start_player_trampoline', lambda *_: setattr(self.src, 'status', PLAYING) or 0)
+        fw.mock('player_play_pause', lambda *_: setattr(self.src, 'status', PAUSED if self.src.status == PLAYING else PLAYING))
+
+    def says(self):
+        """(the keys' owner, the status bar, the player file's owner; with no queue loaded here, local music's
+        reads none)."""
+        self.fw.fn('addon_player__state_text', C.c_uint, C.c_void_p, C.c_uint)(self.text, 4096)
+        said = re.findall(rb'\nowner=(\w+)\n', C.string_at(self.text))
+        return owner(self.fw), self.fw.fn('bar_status', C.c_int)(), said[0]
+
+    def count(self, *names):
+        return [len(self.fw.calls(n)) for n in names]
+
+    def local(self):
+        """A local track starts; the next poll."""
+        self.fw.fn('ringnav_start_player', C.c_int)()
+        self.src.poll()
+
+    def source(self, raw=TRACK):
+        self.src.alive[SINK] = self.src.sink_after is not None and b'state=playing' in raw
+        self.src.heard(b'fm', raw)
+
+
+@pytest.mark.parametrize('laps', (1, 2, 3))
+def test_local_music_to_a_source_and_back_agree_on_every_lap(fw, mcl, laps):
+    """The round trip, as many times over: the source stops local music once and takes the keys, the bar and the
+    player file; a local track tells it to stop once, waits for it, and takes all three back; and the next poll
+    changes nothing. Its sink closes the device 600 ms after it is told to stop, later than it says paused."""
+    t = Trip(fw, pause_after=100, sink_after=600)
+    started = []
+    fw.mock('stock_start_player_trampoline', lambda *_: started.append(t.src.alive[SINK]) or setattr(t.src, 'status', PLAYING) or 0)
+    t.local()
+    assert t.says() == (1, PLAYING, b'none')
+    for lap in range(1, laps + 1):
+        t.source()
+        assert t.says() == (4, PLAYING, b'source') and t.src.status == STOPPED
+        assert t.count('player_stop', 'mclSetPcmMode') == [lap, lap]
+        key(fw, KEY_PLAY), key(fw, KEY_FWD_BTN), key(fw, KEY_BACK_BTN)
+        assert t.src.to(b'fm')[-3:] == [b'p', b'n', b'b'] and not fw.calls('player_play_pause')
+        t.src.poll()
+        assert t.count('player_stop') == [lap] and t.says() == (4, PLAYING, b'source')
+        t.local()
+        assert t.says() == (1, PLAYING, b'none') and t.src.to(b'fm').count(b's') == lap
+        assert t.count('stock_start_player_trampoline') == [lap + 1]
+        holds = len(t.src.holds())
+        t.src.poll()
+        assert t.says() == (1, PLAYING, b'none') and len(t.src.holds()) == holds and t.count('player_stop') == [lap]
+    assert not any(started)  # the source's sink had let the device go at every local start
+    key(fw, KEY_PLAY)
+    assert len(fw.calls('player_play_pause')) == 1 and t.src.status == PAUSED and t.says() == (1, PAUSED, b'none')
+
+
+def test_a_source_played_again_before_the_next_poll_takes_the_output_back(fw, mcl):
+    """A local track stopped the source and it was played again inside one poll: the poll that finds it playing
+    stops local music, so two players never share the output."""
+    t = Trip(fw, pause_after=100)
+    t.source()
+    t.fw.fn('ringnav_start_player', C.c_int)()
+    assert b'state=paused' in t.src.world.files[b'/tmp/q2-fm.state'] and t.says() == (1, PLAYING, b'none')
+    t.source()
+    assert t.says() == (4, PLAYING, b'source') and t.src.status == STOPPED
+
+
+def test_a_paused_source_leaves_the_keys_to_local_music_once_it_plays(fw, mcl):
+    """The source paused from elsewhere (no s from the Q2), then a local track: local music has the keys, and the
+    source played again from elsewhere takes them back and stops it."""
+    t = Trip(fw)
+    t.source()
+    t.source(PAUSED_TRACK)
+    assert t.says() == (4, PAUSED, b'source')
+    t.local()
+    assert t.says() == (1, PLAYING, b'none') and t.src.to(b'fm') == []
+    t.source()
+    assert t.says() == (4, PLAYING, b'source') and t.src.status == STOPPED
+
+
+@pytest.mark.parametrize('end', (b'state=stopped\n', b'state=none\n', b''))
+def test_a_source_whose_queue_ended_gives_the_keys_back_to_local_music(fw, mcl, end):
+    """The source's last track over (its file says stopped, none or nothing): Play/Pause is local music's again."""
+    t = Trip(fw)
+    t.local()
+    t.source()
+    t.source(end)
+    assert t.says()[0] == 1 and t.says()[2] == b'none'
+    key(fw, KEY_PLAY)
+    assert len(fw.calls('player_play_pause')) == 1 and t.src.to(b'fm') == []
 
 
 def test_the_code_names_no_card_app():
