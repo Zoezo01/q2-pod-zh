@@ -86,7 +86,7 @@ static unsigned split_tag(const char *tag, int artists, struct span *spans) {
             sep = 1;
         } else if (tag[i] == ' ' && !strncmp(tag + i, " / ", 3)) {
             sep = 3;
-        } else if (artists && (sep = feat_word(tag, i))) {
+        } else if (artists && (tag[i] | 32) == 'f' && (sep = feat_word(tag, i))) {
             unsigned j = i;
             while (j > start && blank(tag[j - 1])) --j;
             if (j > start && (tag[j - 1] == '(' || tag[j - 1] == '[')) end = j - 1, opens = 1;
@@ -115,17 +115,16 @@ int tag_split_has(const char *tag, const char *name, int artists) {
     return 0;
 }
 
-/* The set of names a list holds, ASCII case aside, slotted by FNV-1a of their lower case. */
+/* The set borrows names from the original and new rows until the merge, ASCII case aside. */
 struct seen {
-    char **slot;
+    const char **slot;
     unsigned mask;
 };
-/* 1 when s was not in t and is now, 0 when it was, -1 on no memory. */
-static int seen_add(struct seen *t, const char *s) {
+/* The slot holding s, or the empty one it belongs in. */
+static const char **seen_slot(struct seen *t, const char *s) {
     unsigned k = fnv_lower(FNV_SEED, s) & t->mask;
-    for (; t->slot[k]; k = (k + 1) & t->mask)
-        if (!strcasecmp(t->slot[k], s)) return 0;
-    return (t->slot[k] = strdup(s)) ? 1 : -1;
+    while (t->slot[k] && strcasecmp(t->slot[k], s)) k = (k + 1) & t->mask;
+    return t->slot + k;
 }
 
 /* the rows' order: stock's name comparator (ringnav_name_cmp_pinyin, the one stock's list uses) */
@@ -144,7 +143,7 @@ static const unsigned char name_fields[] = { REC_NAME, REC_TITLE, REC_ARTIST, RE
                                              REC_GENRE };
 
 /* A copy of the row, its name fields (those equal to tag) set to part; the deque copies the
- * strings, so the caller frees part after. Every field is tested before one is set. */
+ * strings, so the caller can reuse part. Every field is tested before one is set. */
 static void push_part(void *out, void *row, const char *tag, const char *part) {
     char rec[REC_SIZE];
     unsigned char whole[sizeof name_fields];
@@ -166,11 +165,11 @@ static void push_part(void *out, void *row, const char *tag, const char *part) {
  * makes them. */
 int tag_split_list(int cls, void *list) {
     int genre = cls == 0xf006, artists = !genre;
-    unsigned n = deque_size(list), rows = n, parts = 0, nn = 0, some = 0, i, j;
+    unsigned n = deque_size(list), rows = n, parts = 0, nn = 0, longest = 0, i, j;
     if (!n || !(genre ? tag_split_genres() : tag_split_artists())) return (int)n;
     if (I(deque_at(list, n - 1), REC_ID) == -1) --rows;
     unsigned field = genre ? REC_GENRE : REC_ARTIST;
-    char *split = calloc(rows, 1);
+    char *split = calloc(rows, 1), *part = 0;
     struct seen t = { 0, 0 };
     void *news = 0, *out = 0, **arr = 0;
     struct span spans[TAG_PARTS];
@@ -179,35 +178,38 @@ int tag_split_list(int cls, void *list) {
         const char *name = P(deque_at(list, i), field);
         unsigned m = name && *name ? split_tag(name, artists, spans) : 0;
         if (m == 1 && spans[0].at == 0 && spans[0].len == strlen(name)) m = 0;
-        split[i] = m != 0, some |= m, parts += m ? m : 1;
+        split[i] = m != 0, parts += m ? m : 1;
+        for (j = 0; j < m; ++j)
+            if (spans[j].len > longest) longest = spans[j].len;
     }
-    if (!some) { /* a tag with no name in it (";") keeps its row too: its songs are in no other */
+    if (!longest) { /* a tag with no name in it (";") keeps its row too */
         free(split);
         return (int)n;
     }
     t.mask = 1;
     while (t.mask < 2 * parts) t.mask = t.mask * 2 + 1;
     t.slot = calloc(t.mask + 1, sizeof *t.slot);
+    part = calloc(longest + 1, 1);
+    if (!t.slot || !part) goto done;
     news = song_list(), out = song_list();
-    if (!t.slot || !news || !out) goto done;
-    for (i = 0; i < rows;
-         ++i) /* a name that stays is in the set, so a part equal to it is dropped */
-        if (!split[i] && seen_add(&t, P(deque_at(list, i), field) ?: "") < 0) goto done;
+    if (!news || !out) goto done;
+    for (i = 0; i < rows; ++i) { /* a name that stays wins over any part equal to it */
+        if (split[i]) continue;
+        const char *name = P(deque_at(list, i), field) ?: "";
+        *seen_slot(&t, name) = name;
+    }
     for (i = 0; i < rows; ++i) {
         if (!split[i]) continue;
-        const char *name = P(deque_at(list, i), field);
+        void *row = deque_at(list, i);
+        const char *name = P(row, field);
         unsigned m = split_tag(name, artists, spans);
         for (j = 0; j < m; ++j) {
-            char *s = calloc(1, spans[j].len + 1);
-            if (!s) goto done;
-            memcpy(s, name + spans[j].at, spans[j].len), s[spans[j].len] = 0;
-            int added = seen_add(&t, s);
-            if (added > 0) {
-                push_part(news, deque_at(list, i), name, s);
-                ++nn;
-            }
-            free(s);
-            if (added < 0) goto done;
+            memcpy(part, name + spans[j].at, spans[j].len);
+            part[spans[j].len] = 0;
+            const char **slot = seen_slot(&t, part);
+            if (*slot) continue;
+            push_part(news, row, name, part);
+            *slot = P(deque_at(news, nn++), field);
         }
     }
     arr = calloc(1, (nn ? nn : 1) * sizeof *arr);
@@ -224,15 +226,11 @@ int tag_split_list(int cls, void *list) {
             break;
     }
     if (rows < n) _deque_push_back(out, deque_at(list, n - 1));
-    deque_clear(list);
-    deque_assign(list, out);
+    songs_replace(list, out);
+    out = 0;
     n = deque_size(list);
 done:
-    if (t.slot) {
-        for (unsigned k = 0; k <= t.mask; ++k) free(t.slot[k]);
-        free(t.slot);
-    }
-    free(arr), free(split);
+    free(t.slot), free(part), free(arr), free(split);
     if (news) deque_destroy(news);
     if (out) deque_destroy(out);
     return (int)n;
@@ -247,7 +245,8 @@ void tag_split_rows(void *list, unsigned field, const char *name, int artists) {
     if (!name || !*name || !(artists ? tag_split_artists() : tag_split_genres())) return;
     for (unsigned i = 0, n = deque_size(list); i < n; ++i) {
         char **tag = (char **)((char *)deque_at(list, i) + field);
-        if (tag_split_has(*tag, name, artists) && strcasecmp(*tag, name) && (s = strdup(name)))
+        if (*tag && strcasecmp(*tag, name) && tag_split_has(*tag, name, artists) &&
+            (s = strdup(name)))
             free(*tag), *tag = s;
     }
 }

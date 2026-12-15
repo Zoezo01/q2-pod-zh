@@ -23,6 +23,7 @@
   - **Night Shift** and **Light Mode** now have separate **Auto From** and **Auto Until** times. Turn the wheel in five-minute steps or drag to a quarter hour. The defaults are still 19:00–07:00 for Night Shift and 07:00–19:00 for Light Mode. The startup logo follows your Light Mode schedule too.
   - On Now Playing, hold Play/Pause for **View Queue**, **Add to Playlist** and **Go to Album**. The **⋯** menu no longer repeats them. If you used the Shuffle button, **View Queue** now keeps your shuffle and shows the songs played, the current song and the next song once chosen (#765).
   - The Q2 does less work when shuffling albums or folders, adding songs to **Play Next** in a large queue and grouping albums with the same title.
+  - Browsing artists, composers and genres, restoring a shuffled queue and scanning after removing a few songs take less work. Split Artists and Split Genres use less memory.
   - Card apps now check each cover once when building a list. When an app imports several playback positions from one file, the Q2 saves them all in one go.
   - The App Store now lists **Listen Together** for synced playback on two Q2s and **Bandcamp** for browsing releases, streaming previews and listening to Bandcamp Radio.
 - **2.0.3**:

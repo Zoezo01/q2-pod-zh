@@ -669,10 +669,19 @@ def test_a_names_query_reaches_stock_widened(fw, songs):
     assert titles(songs, seen[0]) == ['eight', 'four', 'one', 'two']
 
 
-def test_out_of_memory_for_a_name_leaves_the_list_as_stock_has_it(fw, deques):
+def test_a_listed_name_needs_no_copy_for_the_set(fw, deques):
     Config(fw, SPLITARTISTS=1)
-    spec = [('L' * 700, 1), ('Beta; Gamma', 2)]
-    faults.arm(fw, strdup_of=b'L' * 700)  # the long name's own copy, in the names already listed
+    name = 'L' * 700
+    faults.arm(fw, strdup_of=name.encode())
+    got = run(fw, deques, 0xf004, [(name, 1), ('Beta; Gamma; ' + name, 2), ('Gamma; Z', 3)])
+    faults.arm(fw)
+    assert not faults.failed(fw) and got == (4, [('Beta', 2), ('Gamma', 2), (name, 1), ('Z', 3)])
+
+
+def test_out_of_memory_for_the_longest_part_leaves_the_list_as_stock_has_it(fw, deques):
+    Config(fw, SPLITARTISTS=1)
+    spec = [('Alpha', 1), ('Beta; ' + 'L' * 700, 2)]
+    faults.arm(fw, calloc_from=701)
     got = run(fw, deques, 0xf004, spec)
     faults.arm(fw)
     assert faults.failed(fw) and got == (2, spec)
