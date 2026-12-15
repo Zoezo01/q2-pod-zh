@@ -6,6 +6,7 @@ static struct {
     widget_t *art_cf_win;
     void *art_cf_list;     /* the artist page given its Coverflow, the albums pending */
     void *art_cf_guests;   /* and the songs that credit the artist besides, or 0 */
+    void *art_cf_favs;     /* the artist's own songs in My Fav, or 0 */
     widget_t *art_cf_veil; /* the artist page unseen until they show, and its anim_hint */
     char art_cf_hint[64];
     unsigned art_cf_timer;
@@ -168,7 +169,7 @@ static int artist_album(void *all, void *r) {
         }
     return -1;
 }
-extern int coverflow_artist(void *albums, void *guests);
+extern int coverflow_artist(void *albums, void *guests, void *favs);
 extern void coverflow_by_year(void *albums);
 extern void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests);
 static const char *artist_name(void) {
@@ -179,12 +180,11 @@ static int artist_songs(void *unused) {
     return (I(artist_type, 0) == 1 ? getMusicByAlbumArtist : getMusicBySonger)(artist_name());
 }
 /* Split artwork keys use every album of the tab's names, other artists' too; the layout uses only
- * this artist's albums. With guests, the songs that credit the artist besides, from the same read
- * (coverflow_artist_songs), into *guests. */
-static void *artist_albums(void *all, void **guests) {
+ * this artist's albums. Cover Flow's two cards take their songs from the same read. */
+static void *artist_albums(void *all, int cards) {
     int n;
-    void *songs = guests ? coverflow_artist_songs(artist_songs, artist_name(), guests)
-                         : staged_music(artist_songs, 0, &n),
+    void *songs = cards ? coverflow_artist_songs(artist_songs, artist_name(), &lp.art_cf_guests)
+                        : staged_music(artist_songs, 0, &n),
          *out = song_list();
     for (unsigned i = 0; i < deque_size(all); ++i) {
         void *a = deque_at(all, i);
@@ -197,6 +197,8 @@ static void *artist_albums(void *all, void **guests) {
             }
         }
     }
+    /* Each album row carries just one track's path. Match hearts against every song. */
+    if (cards && deque_size(out)) lp.art_cf_favs = favourites_of(songs);
     deque_destroy(songs);
     return out;
 }
@@ -233,14 +235,16 @@ void cf_veil(widget_t *win, int on) {
 }
 static int artist_cf_open(const void *unused) {
     widget_t *top = window_manager_get_top_window(window_manager());
-    void *all = lp.art_cf_list, *guests = lp.art_cf_guests;
+    void *all = lp.art_cf_list, *guests = lp.art_cf_guests, *favs = lp.art_cf_favs;
     widget_t *veiled = lp.art_cf_veil;
     lp.art_cf_timer = 0;
-    lp.art_cf_list = lp.art_cf_veil = lp.art_cf_guests = (void *)0;
-    if (veiled && top == veiled && coverflow_artist(all, guests))
+    lp.art_cf_list = lp.art_cf_veil = lp.art_cf_guests = lp.art_cf_favs = (void *)0;
+    if (veiled && top == veiled && coverflow_artist(all, guests, favs))
         lp.art_cf_win = top;
-    else
+    else {
         deque_destroy(all);
+        if (favs) deque_destroy(favs);
+    }
     if (guests) deque_destroy(guests);
     if (veiled) cf_veil(veiled, 0);
     return 0;
@@ -294,10 +298,9 @@ static int artist_list(int tab) {
     widget_t *top = window_manager_get_top_window(window_manager());
     int hand = st.artist_cf && !lp.art_cf_list && top && top != lp.art_cf_win &&
                !tk_strcmp(widget_get_prop_str(top, "name", ""), "artistinfo_page");
-    void *guests = 0;
     /* The artist's albums by year (Playback settings' Year order) or A-Z, the grid's rows in
      * theirs. */
-    void *mine = artist_albums(all, hand && st.artist_cf == 1 ? &guests : 0);
+    void *mine = artist_albums(all, hand && st.artist_cf == 1);
     coverflow_by_year(mine);
     artist_order(list, mine);
     for (unsigned i = 0; i < st.art_n && i < deque_size(list); ++i) {
@@ -309,7 +312,7 @@ static int artist_list(int tab) {
         if (j >= 0 && st.art_ids) st.art_ids[i] = album_id(deque_at(all, (unsigned)j));
     }
     if (hand) {
-        lp.art_cf_list = mine, lp.art_cf_guests = guests, mine = 0;
+        lp.art_cf_list = mine, mine = 0;
         lp.art_cf_veil = top;
         cf_veil(top, 1);
         widget_on(top, EVT_DESTROY, artist_cf_gone, top);

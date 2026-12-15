@@ -13,7 +13,7 @@ import pytest
 
 import host
 from conftest import NAVIGATION_SOURCE, O, Config, Deques, Files, c_enum, claim, dir_readdir, high_halves, in_fork, libc, pod_value
-from test_coverflow import SONGTABLE  # stock's songtable, as demo's CREATE TABLE text has it
+from test_coverflow import SONGTABLE, cf  # stock's songtable, as demo's CREATE TABLE text has it
 from test_games import run
 from test_language import statfs_free
 from test_navigation import clock
@@ -4317,15 +4317,19 @@ def test_cover_flow_for_a_page_no_longer_on_top_drops_its_albums(fw, st, stand_i
     ui = Ui(fw)
     page = ArtistPage(fw, ui)
     rows, songs = queen(records)
-    artist(fw, stand_in, records, rows, songs)
+    lib = artist(fw, stand_in, records, rows, songs)
+    lib.query('getAllFav', [songs[1]])
     timers = []
     fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(fn) or 3)
     fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1)
     pending, guests = st('art_cf_list', C.c_void_p).value, st('art_cf_guests', C.c_void_p).value
+    favs = st('art_cf_favs', C.c_void_p).value
+    assert lib.d[favs] == [songs[1]]
     ui.window('playing_page')
     destroyed = len(fw.calls('fw_deque_destroy'))
     run(timers[0])
-    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending, guests]
+    assert [a[0] & 0xffffffff for _, a in fw.calls('fw_deque_destroy')[destroyed:]] == [pending, favs, guests]
+    assert not st('art_cf_favs', C.c_void_p).value
     assert page.win.props['anim_hint'] == b'htranslate'
 
 
@@ -4403,6 +4407,29 @@ class Songtable:
             self.named.append(col[1])
             self.lib.staging().append(self.records.song(id_=int(col[0]), album=col[1], artist=col[2], path=col[3], kind=4))
         return 0
+
+
+@pytest.mark.parametrize('hearted', [(1,), (0, 1, 2), ()])
+def test_an_artists_favourites_include_every_hearted_track_on_an_album(fw, stand_in, records, hearted):
+    """Opera's cover uses track one. Track two alone can give the artist a Favourites card."""
+    ui = Ui(fw)
+    ArtistPage(fw, ui)
+    fw.mock('window_create', lambda *_: ui.window('coverflow_page').addr)
+    fw.mock('widget_factory_create_widget', lambda f, kind, parent, x, y, w, *_: ui.new(C.string_at(kind).decode(), parent, x, y, w, 0))
+    rows = [records.song(kind=4, path=p.encode(), album=(a or '').encode(), artist=b'Queen') for _, p, a, *_ in (LIBRARY[0], LIBRARY[2])]
+    songs = [records.song(path=p.encode(), album=(a or '').encode(), album_artist=b'Queen') for _, p, a, *_ in LIBRARY[:3]]
+    lib = artist(fw, stand_in, records, rows, songs)
+    Songtable(fw, lib, records)
+    lib.query('getAllFav', [records.song(path=b'/m/other.flac'), *(songs[i] for i in reversed(hearted))])
+    timers = []
+    fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(fn) or 3)
+    fw.fn('ringnav_artist_list', C.c_int, C.c_int)(1)
+    run(timers[0])
+    c = cf(fw)
+    assert len(ui.at[c.slide].children) == 3 + bool(hearted)  # the two covers, Favourites if any, All albums
+    shown = lib.d[c.favs] if c.favs else []
+    assert [field(r, 'path') for r in shown] == [LIBRARY[i][1].encode() for i in hearted]
+    assert len(fw.calls('getMusicBySonger')) == len(fw.calls('getAllFav')) == 1
 
 
 def queen_open(fw, st, stand_in, records, refuse=False, index=False, **config):

@@ -1693,10 +1693,9 @@ static void cut_in(void) {
     widget_on(cf.page, EVT_WINDOW_OPEN, cut_in_done, cf.page);
 }
 
-/* Display settings' Artist albums: Coverflow (settings.c): albums, coverflow_split's, as the
- * covers, which the page owns, with the albums of guests (coverflow_artist_songs', or 0; the
- * caller's) as its Also Appears On… card's; 0 when there are none, and albums is the caller's. */
-int coverflow_artist(void *albums, void *guests) {
+/* On success the page takes the artist's albums and favourite songs. The caller keeps guests,
+ * whose albums make up the Also Appears On… card. */
+int coverflow_artist(void *albums, void *guests, void *favs) {
     if (!deque_size(albums)) return 0;
     void *music = _create_deque("stSongInfo");
     deque_init_copy(music, albums);
@@ -1711,7 +1710,7 @@ int coverflow_artist(void *albums, void *guests) {
     else
         cut_in();
     cf.also = appearances(guests, albums);
-    cf.favs = favourites_of(albums);
+    cf.favs = favs;
     deque_destroy(albums);
     albums = music;
     scope_to(ARTIST_ALBUMS, albums);
