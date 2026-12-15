@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.3**:
+  - Card themes can slide the artwork and its moving parts as you swipe between Now Playing pages while keeping the progress bar frame in place.
   - Scrolling folders with **Folder Album Cover** on keeps images in memory when there’s room, including in Podcasts and Audiobooks.
   - The Q2 checks free space again when the card mounts after startup, a swap or USB storage. About could show 0 GB and album covers could stay blank.
   - In Classic Modern with Light Mode on, the Search tabs no longer show a second copy of the text behind each label.

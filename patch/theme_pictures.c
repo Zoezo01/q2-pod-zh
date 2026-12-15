@@ -38,8 +38,7 @@ int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
     if (k != 6) return 1;
     for (int i = 0; i < 4; ++i)
         if (!card_whole(w[2 + i], n[2 + i], v + i)) return 1;
-    if (v[0] > 374 || v[1] > 293 || v[2] < 1 || v[2] > 375 || v[3] < 1 || v[3] > 294 ||
-        v[0] + v[2] > 375 || v[1] + v[3] > 294)
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[0] + v[2] > 375 || v[1] + v[3] > 294)
         return 1;
     for (int i = 0; i < 4; ++i) tp.slide[i] = (short)v[i];
     return 1;
@@ -133,47 +132,41 @@ static int tp_shown(widget_t *w) {
            !named_in("coverflow_page\0saverscreen_page\0", widget_get_prop_str(w, "name", "")) &&
            (w != st.np_win || np_layout() == NP_IPOD);
 }
-/* ringnav_paint_bg, any widget over stock's ground: the first, whatever it is, reads every picture,
- * inside the guard's 15 s; a window, before its widgets, gets backdrop.png from the screen's top
- * left, the bar over its top; then Now Playing (in its iPod layout) on its art page gets
- * playing.png, centred in the window. A pick with neither of the two asks no more of a widget. */
 static void tp_blit(canvas_t *canvas, unsigned *b, int sx, int sy, int sw, int sh, int dx, int dy) {
     if (sw <= 0 || sh <= 0) return;
     rect_t src = { sx, sy, sw, sh }, dst = { dx, dy, sw, sh };
     canvas_draw_image(canvas, b, &src, &dst);
 }
-static int tp_np_shift(widget_t *win) {
+static int tp_np_shift(widget_t *win, int page, int xoff) {
     if (!st.np_slide) return 0;
     int sw = I(st.np_slide, W_W);
     if (sw <= 0) sw = I(win, W_W);
-    int page = widget_get_prop_int(st.np_slide, "value", 0);
-    int xoff = widget_get_prop_int(st.np_slide, "xoffset", 0);
     return -(page * sw + xoff);
 }
-/* Horizontal shift for a motion.png frame at (x, y) in playing.png when inside playing slide. */
-int theme_pictures_motion_shift(widget_t *win, int x, int y) {
-    if (tp.slide[2] <= 0) return 0;
-    if (x < tp.slide[0] || y < tp.slide[1] || x >= tp.slide[0] + tp.slide[2] ||
-        y >= tp.slide[1] + tp.slide[3])
-        return 0;
-    return tp_np_shift(win);
+/* A motion.png frame follows the part of playing.png under its top left. */
+int theme_pictures_slides(int x, int y) {
+    return x >= tp.slide[0] && y >= tp.slide[1] && x < tp.slide[0] + tp.slide[2] &&
+           y < tp.slide[1] + tp.slide[3];
 }
 /* Runs outside paint while st.np_slide is dragging/animating so parts of the sliding rect above or
  * below st.np_slide's box (e.g. cloud top) repaint cleanly on every frame; stops once xoffset==0.
  */
 static int tp_slide_tick(const void *info) {
-    if (!st.np_win || !st.np_slide || !tp.slide[2]) {
-        tp.slide_timer = 0;
-        return 0;
+    if (g_backlight_status && st.np_win && st.np_slide && tp.slide[2] &&
+        window_manager_get_top_window(window_manager()) == st.np_win) {
+        int page = widget_get_prop_int(st.np_slide, "value", 0);
+        int xoff = widget_get_prop_int(st.np_slide, "xoffset", 0);
+        if (tp_np_shift(st.np_win, page, xoff) != tp.last_shift)
+            widget_invalidate_force(st.np_win, (void *)0);
+        if (xoff) return 8; /* RET_REPEAT */
     }
-    int shift = tp_np_shift(st.np_win), xoff = widget_get_prop_int(st.np_slide, "xoffset", 0);
-    if (shift != tp.last_shift) widget_invalidate_force(st.np_win, (void *)0);
-    if (!xoff && shift == tp.last_shift) {
-        tp.slide_timer = 0;
-        return 0;
-    }
-    return 8; /* RET_REPEAT */
+    tp.slide_timer = 0;
+    return 7; /* RET_REMOVE */
 }
+/* ringnav_paint_bg, any widget over stock's ground: the first, whatever it is, reads every picture,
+ * inside the guard's 15 s; a window, before its widgets, gets backdrop.png from the screen's top
+ * left, the bar over its top; then Now Playing (in its iPod layout) on its art page gets
+ * playing.png, centred in the window. A pick with neither of the two asks no more of a widget. */
 void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
     if (!tp.on || !w) return;
     tp_pic(w, PIC_BAR);
@@ -182,6 +175,7 @@ void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
     if (!tp_shown(w)) return;
     tp_draw(w, canvas, PIC_BACKDROP, 0);
     if (w == st.np_win && play) {
+        int page = st.np_slide ? widget_get_prop_int(st.np_slide, "value", 0) : 0;
         if (tp.slide[2] > 0) {
             int pw = (int)play[0], ph = (int)play[1], ww = I(w, W_W);
             int ox = (ww - pw) / 2, oy = (I(w, W_H) - ph) / 2;
@@ -196,7 +190,8 @@ void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
             tp_blit(canvas, play, 0, ry, rx, rh, ox, oy + ry);
             tp_blit(canvas, play, rx + rw, ry, pw - (rx + rw), rh, ox + rx + rw, oy + ry);
             /* Sliding rect [rx, ry, rw, rh]: shifts horizontally with st.np_slide. */
-            int shift = tp_np_shift(w), wy = I(w, W_Y);
+            int xoff = st.np_slide ? widget_get_prop_int(st.np_slide, "xoffset", 0) : 0;
+            int shift = tp_np_shift(w, page, xoff), wy = I(w, W_Y);
             rect_t clip = { 0, wy, ww, I(w, W_H) };
             canvas_get_clip_rect(canvas, &clip);
             int full = clip.y <= wy + oy + ry && clip.y + clip.h >= wy + oy + ry + rh;
@@ -209,11 +204,10 @@ void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
             if (dx < 0) sx -= dx, cw += dx, dx = 0;
             if (dx + cw > ww) cw = ww - dx;
             tp_blit(canvas, play, sx, ry, cw, rh, dx, oy + ry);
-            if (!(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)))
-                theme_motion_paint(w, canvas);
-        } else if (!(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0))) {
+            if (!page || cw > 0) theme_motion_paint(w, canvas, page, shift);
+        } else if (!page) {
             tp_draw(w, canvas, PIC_PLAYING, 1);
-            theme_motion_paint(w, canvas); /* theme_motion.c: its frames over the picture */
+            theme_motion_paint(w, canvas, 0, 0);
         }
     }
 }
@@ -231,9 +225,7 @@ void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) 
     I(canvas, CANVAS_Y) -= dy;
     canvas_set_clip_rect(canvas, old);
 }
-/* visualizer.c's slid, Now Playing's slide_view on another page: playing.png, the art page's only,
- * reaches past the slide's box, so all of the window again. The slide's value changes as a slide
- * ends: the picture stays under a drag off the art page and comes back as one onto it ends. */
+/* visualizer.c's slid: playing.png reaches past the slide's box, so repaint the whole window. */
 void theme_pictures_page(widget_t *win) {
     if (tp.pic[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
 }

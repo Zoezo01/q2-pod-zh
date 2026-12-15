@@ -124,6 +124,49 @@ def test_frames_are_drawn_over_playing_png_at_their_places(fw, card, st, world):
     assert [src for src, _ in np.paint()] == [(CELL, 0, CELL, CELL)] * 2
 
 
+@pytest.mark.hostile('theme_pictures.c:theme_pictures_words')
+@pytest.mark.parametrize('box', [b'-1 0 1 1', b'0 -1 1 1', b'0 0 0 1', b'374 0 2 1', b'0 293 1 2'])
+def test_bad_slide_box_leaves_the_picture_on_the_art_page_only(fw, card, st, world, box):
+    np = Np(fw, card, st, world, (b'playing slide ' + box,), page=1)
+    assert np.pics.draws == []
+
+
+def test_swiping_back_brings_in_only_the_frames_on_the_sliding_picture(fw, card, st, world):
+    """The left hub slides, the right one stays on page 0. The same offset in either direction
+    clips 10 px from the left hub and leaves the bottom strip in place."""
+    np = Np(fw, card, st, world, (*HUBS, b'playing slide 0 0 200 190'), page=1)
+    pinned = [((0, 190, 300, 10), (37, 237, 300, 10)), ((200, 0, 100, 190), (237, 47, 100, 190))]
+    assert np.paint() == pinned
+    world[np.slide].props['xoffset'] = -210
+    moving = [((128, 0, 72, 190), (0, 47, 72, 190)), ((10, 0, 12, 22), (0, 208, 12, 22))]
+    assert np.paint() == pinned + moving
+    world[np.slide].props.update(value=0, xoffset=165)
+    assert np.paint() == pinned + moving + [((0, 0, 22, 22), (270, 208, 22, 22))]
+
+
+@pytest.mark.parametrize('dark', [True, False])
+def test_partial_slide_repaint_stops_when_dark_or_covered_and_can_restart(fw, card, st, world, dark):
+    np = Np(fw, card, st, world, (b'playing slide 0 0 300 190',))
+    np.canvas.clip = (0, 100, 375, 120)
+    world[np.slide].props['xoffset'] = 60
+    np.paint()
+    timer = len(world.timers)
+    assert world.timers[-1][2] == 16
+    if dark:
+        g(fw, 'g_backlight_status', 0)
+    else:
+        world.window('localmusic_page')
+    world.invalid.clear()
+    assert world.fire(timer) == 7 and not world.invalid
+    g(fw, 'g_backlight_status', 1)
+    world.top = np.win
+    np.paint()
+    assert len(world.timers) == timer + 1
+    assert world.fire(timer + 1) == 8 and world.invalid == [(np.win, None)]
+    world[np.slide].props['xoffset'] = 0
+    assert world.fire(timer + 1) == 7
+
+
 @pytest.mark.parametrize('lines', [(), (b'motion cell 22',), (b'motion cell 22', b'motion 0 loop 12 0 0')])
 def test_a_theme_without_a_row_to_move_starts_no_timer(fw, card, st, world, lines):
     """A pick with playing.png and motion.png but no motion line, a cell line alone, or a row motion.png can't hold

@@ -151,13 +151,15 @@ static int np_tick(widget_t *top, unsigned dt) {
 /* theme_pictures_paint, Now Playing's art page after playing.png: each row's frame at its places,
  * so a stopped row shows where it stopped; and the timer started while a row must move (Play, a
  * wake's repaint, the page back on top). */
-void theme_motion_paint(widget_t *w, canvas_t *canvas) {
+void theme_motion_paint(widget_t *w, canvas_t *canvas, int page, int shift) {
     if (!tm.pic) return;
     for (int r = 0, c = tm.l.cell; r < TM_ROWS; ++r)
         for (int k = 0; k < 2 * tm.l.places[r]; k += 2) {
             rect_t src = { tm.frame[r] * c, r * c, c, c }, dst = place(w, r, k);
-            int shift = theme_pictures_motion_shift(w, tm.l.xy[r][k], tm.l.xy[r][k + 1]);
-            if (shift) {
+            /* On the way back, only frames on the moving picture can show before page 0. */
+            if (!theme_pictures_slides(tm.l.xy[r][k], tm.l.xy[r][k + 1])) {
+                if (page) continue;
+            } else if (shift) {
                 dst.x += shift;
                 if (dst.x < 0) src.x -= dst.x, src.w += dst.x, dst.w += dst.x, dst.x = 0;
                 if (dst.x + dst.w > I(w, W_W)) src.w = dst.w = I(w, W_W) - dst.x;
