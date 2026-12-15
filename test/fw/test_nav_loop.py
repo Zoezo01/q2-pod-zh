@@ -1051,6 +1051,32 @@ def test_a_copy_that_cant_be_written_leaves_the_old_one(fw, st):
     lib.rate(b'/mnt/mmc/a.flac', 3)
     lib.card.fail_rename = True
     assert lib.run() and lib.copy() == RC_HEADER and RC_FILE + '.tmp' not in lib.card.files
+    lib.card.fail_rename = False
+    assert lib.run() and lib.copy() != RC_HEADER
+
+
+@pytest.mark.parametrize('failed', ['backup', 'install', 'restore'])
+def test_a_failed_ratings_replacement_keeps_the_old_copy_and_retries(fw, failed):
+    original = RC_HEADER + b'x\n' * 5
+    lib = Library(fw, {RC_FILE: original, RC_MINE: fnv_mine(original)})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+
+    def rename(old, new, *_):
+        src, dst = C.string_at(old).decode(), C.string_at(new).decode()
+        if failed == 'backup' and dst == RC_FILE + '.1':
+            return -1
+        if dst == RC_FILE and (failed == 'restore' or (failed == 'install' and src == RC_FILE + '.tmp')):
+            return -1
+        return lib.card.rename(old, new)
+
+    fw.mock('fw_rename', rename)
+    assert lib.run() and RC_FILE + '.tmp' not in lib.card.files
+    assert lib.card.files[RC_MINE] == fnv_mine(original)
+    assert lib.card.files[RC_FILE + '.1' if failed == 'restore' else RC_FILE] == original
+    fw.mock('fw_rename', lib.card.rename)
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n' + RC_END
+    assert lib.card.files[RC_FILE + '.1'] == original
 
 
 @pytest.mark.parametrize('error', ['open', 'read', 'close'])

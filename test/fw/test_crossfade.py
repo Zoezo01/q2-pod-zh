@@ -828,6 +828,26 @@ def test_a_value_set_with_the_page_open_is_saved_at_an_end_and_before_standby(fw
     assert page.config.written[-1] in ('suspend', saved[-1]) and len(page.config.written) == len(saved) + (end == 'standby')
 
 
+@pytest.mark.parametrize('mode, values, keys', [
+    (0, {'XFADE': 0, 'XFADESEC': 5}, ['XFADE', 'XFADESEC']),
+    (3, {'NIGHTSHIFT': 0, 'NIGHTK': 3000}, ['NIGHTSHIFT', 'NIGHTK'])])
+@pytest.mark.parametrize('failed', [0, 1])
+def test_closing_the_editor_retries_only_the_key_standby_could_not_save(fw, mode, values, keys, failed):
+    page = opened(fw, mode, values)
+    page.key(NEXT)
+    attempts = []
+
+    def write(value, group, name, *_):
+        attempts.append((C.string_at(name).decode(), value))
+        return -1 if len(attempts) == failed + 1 else 0
+
+    fw.mock('write_int_config', write)
+    fw.fn('ringnav_standby', C.c_int)()
+    assert [key for key, _ in attempts] == keys
+    page.fire('page', DESTROY)
+    assert attempts[2:] == [attempts[failed]]
+
+
 def test_a_change_left_on_the_page_after_reset_settings_removed_config_ini_is_dropped(fw):
     """Reset Settings Only removes config.ini before its reboot: stock's writer would make a file of that one key,
     every other setting at its default from the next start."""

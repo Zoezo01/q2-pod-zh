@@ -357,8 +357,9 @@ void xfade_save(void) {
     int v[2];
     page_values(v);
     for (int i = 0; i < 2; ++i)
-        if (page_key[xf.ctx][i] && v[i] != xf.was[i])
-            write_int_config(v[i], "Q2POD", page_key[xf.ctx][i]), xf.was[i] = v[i];
+        if (page_key[xf.ctx][i] && v[i] != xf.was[i] &&
+            !write_int_config(v[i], "Q2POD", page_key[xf.ctx][i]))
+            xf.was[i] = v[i];
 }
 
 /* The page and the rows from xf. */

@@ -14,6 +14,7 @@
   - AirPods ear detection, battery levels and listening mode no longer miss an update when many reports arrive together.
   - **Classic** and **Classic Modern** now offer **Rounded Corners** under **Display → Appearance**. Switching to either theme turns it off.
   - In **System settings → Bluetooth**, select **AirPods** to choose Off, Noise Cancellation, Transparency or Adaptive. The left, right and case battery levels appear on the same Bluetooth page. Each row appears only when the connected AirPods report it (#773).
+  - The player retries failed ratings exports and restores the previous copy if it cannot install the new one. It retries unsaved bookmarks before Standby and shutdown. Closing a slider page retries settings that failed to save at Standby.
   - **Most Played** and Cover Flow’s play counts take fewer lookups. After the next library scan, adding songs to large playlists and **My Fav** also takes fewer lookups.
   - Player apps can load or add long lists of tracks from the same folder with fewer searches.
   - Opening a playlist, an album or a list of favourites uses less memory when every song belongs in the list.

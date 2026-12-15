@@ -585,11 +585,12 @@ void coverflow_letter(widget_t *w, unsigned letter, unsigned now);
 void coverflow_letter_hold(widget_t *w, unsigned letter);
 /* A letter with this bit is the Year sort's year instead, in its low bits, 0 undated. */
 #define CF_YEAR 0x80000000u
+/* persistence.c: whole files and fixed-size tables. */
 int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write);
 int blob_load(const char *path, void *buf, unsigned size, unsigned *fails);
+#define BLOB_IO(file, buf, write) blob_io(file, file ".tmp", &(buf), sizeof(buf), write)
 /* card_theme.c: 1 when path holds these n bytes, read at most max */
 int file_holds(const char *path, const void *b, unsigned n, unsigned max);
-#define BLOB_IO(file, buf, write) blob_io(file, file ".tmp", &(buf), sizeof(buf), write)
 int clip_within(canvas_t *canvas, int *old, int *clip, int x, int y, int w, int h);
 void play_folder(void *dq, int idx, int cls);
 int app_urls_play(const char *path); /* tidal.c: a card app's Q2URLS/1 queue, played */

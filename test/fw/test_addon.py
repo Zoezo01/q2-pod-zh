@@ -2886,7 +2886,8 @@ def test_importing_places_after_two_failed_reads_leaves_the_resume_ring_alone(fw
     assert world.files[ring] == old and ring + b'.tmp' not in world.written
 
 
-def test_a_failed_places_save_leaves_the_previous_ring_and_keeps_the_batch_in_memory(fw):
+@pytest.mark.parametrize('end', ['ringnav_clean_end', 'ringnav_standby'])
+def test_a_failed_places_save_keeps_the_batch_and_retries_before_power_off_or_standby(fw, end):
     world, _ = running(fw)
     ring, places = b'/mnt/data/ringnav-resume', b'/tmp/q2-foo.places'
     world.files[ring] = old = bytes(8 * O['RESUME_SLOTS'])
@@ -2904,6 +2905,12 @@ def test_a_failed_places_save_leaves_the_previous_ring_and_keeps_the_batch_in_me
     assert attempts == [ring + b'.tmp'] and world.files[ring] == old and places not in world.files
     spot = fw.fn('spot_at', C.c_int, C.c_uint)
     assert [spot(fnv1a(b'/mnt/mmc/' + name) * 16777619 & 0xffffffff) for name in (b'a.mp3', b'b.mp3')] == [100, 200]
+    world.fail_write = lambda name: False
+    finish = fw.fn(end, C.c_int if end == 'ringnav_standby' else None)
+    finish()
+    assert [sec for key, sec in struct.iter_unpack('<Ii', world.files[ring]) if key] == [200, 100]
+    finish()
+    assert world.log.count(('rename', ring + b'.tmp', ring)) == 1
 
 
 def test_each_opening_of_an_apps_page_is_noted_for_it(fw):

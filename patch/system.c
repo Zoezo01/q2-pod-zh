@@ -353,6 +353,7 @@ static void state_poll(void) {
 void ringnav_clean_end(void) {
     /* every call's: an update's dialog is a clean end as it opens, and its reboot one more */
     volume_save_flush();
+    ringnav_places_save();
     playback_flush(); /* a skip's place still held: a stopped Restart saves no queue of its own */
     xfade_save();     /* the slider page's, open as Power is held */
     shelf_settle();   /* the App Store's job, never cut placing: at the update's reboot too */
@@ -493,6 +494,7 @@ int ringnav_standby(void) {
     unsigned alarm = start + standby_hours[st.standby_limit] * 3600;
     int armed = start && rtc_alarm(0) && rtc_alarm(alarm);
     volume_save_flush(); /* the battery may not last the suspend */
+    ringnav_places_save();
     playback_flush();
     xfade_save();
     pw.suspended = 1;

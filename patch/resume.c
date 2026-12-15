@@ -4,8 +4,9 @@
 extern int stock_seek_time_trampoline(int);
 extern int scrobble_append(const char *line, unsigned n);
 
-#define RESUME_FILE "/mnt/data/ringnav-resume" /* coverflow.c's blob_io */
+#define RESUME_FILE "/mnt/data/ringnav-resume"
 #define PLAYS_FILE "/mnt/data/ringnav-plays"
+static int spots_dirty __attribute__((section(".scratch")));
 
 /* The saved places read in (blob_load; an earlier release's 32 read short), 0 while unread; fails
  * counts a save's failed reads. */
@@ -46,10 +47,14 @@ static int spot_update(unsigned key, int sec, int total) {
         for (; i < RESUME_SLOTS - 1; i++) st.spots[i] = st.spots[i + 1];
         st.spots[i].key = 0;
     }
+    spots_dirty = 1;
     return 1;
 }
 
-void ringnav_places_save(void) { BLOB_IO(RESUME_FILE, st.spots, 1); }
+/* A failed save leaves the latest ring pending for Standby or a clean end. */
+void ringnav_places_save(void) {
+    if (spots_dirty && BLOB_IO(RESUME_FILE, st.spots, 1)) spots_dirty = 0;
+}
 
 static void spot_keep(unsigned key, int sec, int total) {
     if (spot_update(key, sec, total)) ringnav_places_save();

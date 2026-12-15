@@ -994,19 +994,23 @@ static void rc_write(int whole) {
             rc_due = 1;
             return;
         }
-        if (!blob_io(RC_FILE ".tmp", RC_FILE ".tmp", rc.out, rc.len, 1)) {
-            unlink(RC_FILE ".tmp");
-            return;
-        }
-        if ((lines > now && lines >= saved && rename(RC_FILE, RC_FILE ".1")) ||
-            rename(RC_FILE ".tmp", RC_FILE)) {
-            unlink(RC_FILE ".tmp");
-            return;
+        int backup = lines > now && lines >= saved;
+        if (!blob_io(RC_FILE ".tmp", RC_FILE ".tmp", rc.out, rc.len, 1) ||
+            (backup && rename(RC_FILE, RC_FILE ".1")))
+            goto failed;
+        if (rename(RC_FILE ".tmp", RC_FILE)) {
+            /* Restore only the copy just moved. If that fails too, it stays in .1. */
+            if (backup) rename(RC_FILE ".1", RC_FILE);
+            goto failed;
         }
     }
     unsigned mine[4] = { hash_bytes(FNV_SEED, (const unsigned char *)rc.out, rc.len), rc.len,
                          rc.mine[2], (unsigned)whole };
     if (memcmp(mine, rc.mine, sizeof mine)) blob_io(RC_MINE, RC_MINE ".tmp", mine, sizeof mine, 1);
+    return;
+failed:
+    unlink(RC_FILE ".tmp");
+    rc_due = 1;
 }
 
 /* Snapshot just the valid ratings, in slot order. Empty tables need no copy or bitmap. */
@@ -1345,8 +1349,8 @@ static void rc_unfav(void) {
     rc_begin();
 }
 
-/* A page of the pass, then its end. A failed read or write stays as it was, for the next change or
- * boot; a scan rewriting the library ends the pass, and library_gen starts another after it. */
+/* A page of the pass, then its end. A failed card replacement is retried after RC_WAIT_MS.
+ * A scan rewriting the library ends the pass, and library_gen starts another after it. */
 static void rc_page(void) {
     char sql[128];
     if (library_scanning()) {
