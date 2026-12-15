@@ -14,9 +14,9 @@ static int now_playing(void) {
  * follow tick every 250 ms and keep up. A card game in front too: its raw wheel posts no input to
  * stamp, and its travel goes once a pass. */
 static int np_animating(void) {
-    return addon_game_front() ||
-           (now_playing() && (visualizer_live() || st.lyric_glide ||
-                              (st.np_marquee && st.np_off > 0 && st.np_off < st.np_over)));
+    if (addon_game_front()) return 1;
+    int moving = st.np_marquee && st.np_off > 0 && st.np_off < st.np_over;
+    return (moving || st.lyric_glide || visualizer_live()) && now_playing();
 }
 
 /* main_loop_sleep_default paces the UI loop at 8 ms (125 Hz), screen on or off. With the backlight

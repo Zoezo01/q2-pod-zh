@@ -537,6 +537,7 @@ static inline int arc_out(int r, int y) {
 /* check_cardmount_status's request for on_wm_timer_dialog's TF card toast, and how long after a
  * Standby resume ringnav_cardmount drops it (docs/internals.md#standby-limit). */
 #define CARD_TOAST 0xa51277
+#define CARD_STATUS 0x9b8810 /* check_cardmount_status's last card state (lw at 0x4f4218) */
 #define CARD_QUIET_MS 15000
 /* Smart Wi-Fi (docs/internals.md#smart-wi-fi), checked every SMART_POLL_MS: the radio goes off after
  * SMART_IDLE_MS with nothing needing the network (a new link counts as a use), SMART_RELEASE_MS

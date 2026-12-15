@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - Update Library checks for hidden folders with fewer card reads. Opening an artist’s or composer’s albums also takes fewer reads on large libraries.
   - If a volume save fails, switching outputs now keeps the level you just set. Closing **View Queue** cancels a pending Play/Pause hold, so reopening it won’t move a song.
   - If a settings save gets cut short, the Q2 keeps the previous settings. It retries failed volume saves. If Cover Flow can’t save a new sort order, it tells you and keeps the current order.
   - **Display → Appearance → Accent** now opens a colour picker with a swatch beside each name. Select a colour to apply it immediately. A tick marks your choice. Press Return when you’re done.

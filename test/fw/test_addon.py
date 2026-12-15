@@ -8233,14 +8233,27 @@ def test_every_token_in_a_query_is_expanded(fw):
     assert query(fw, TOKEN + b' and (' + TOKEN + b')') == rule + b' and (' + rule + b')'
 
 
+def test_a_scope_token_in_a_quoted_name_stays_in_the_name(fw):
+    World(fw, {RULES: b'0/mnt/mmc/A\n'})
+    name = b"album='It''s " + TOKEN + b"'"
+    assert query(fw, name) == name
+    assert query(fw, TOKEN + b' and ' + name + b' and ' + TOKEN) == predicate(fw) + b' and ' + name + b' and ' + predicate(fw)
+
+
 def test_no_query_no_copy(fw):
     assert fw.fn('library_scope_query', C.c_void_p, C.c_char_p)(None) is None
 
 
-@pytest.mark.parametrize('raw', [b'x/mnt\n', b'2/mnt\n', b'0mnt\n', b'0\n', b'\n', b'0/mnt/mmc/A', b'0/a\n1'])
+@pytest.mark.parametrize('raw', [b'x/mnt\n', b'2/mnt\n', b'0mnt\n', b'0\n', b'\n', b'0/mnt/mmc/A', b'0/a\n1', b'0/mnt/mmc/A\0/B\n'])
 def test_a_bad_rules_file_ignores_the_markers(fw, raw):
     World(fw, {RULES: raw})
     assert predicate(fw) == b'1' and hidden(fw, b'/mnt/mmc/A/x') == 0
+
+
+def test_a_read_error_on_a_line_boundary_drops_the_partial_rules(fw):
+    World(fw, {RULES: b'0/mnt/mmc/A\n'})
+    fw.mock('fw_ferror', lambda *_: 1)
+    assert predicate(fw) == b'1' and not hidden(fw, b'/mnt/mmc/A/x')
 
 
 def test_rules_too_big_for_their_budget_ignore_the_markers(fw):
@@ -8287,6 +8300,10 @@ def test_rules_are_read_once_until_a_scan(fw):
 
 
 def walked(fw, dirs, files=()):
+    for path in files:
+        folder, name = path.rsplit(b'/', 1)
+        if not any(e.d_name == name for e in dirs[folder]):
+            dirs[folder].append(d(name, 8))
     world = World(fw, {f: b'' for f in files}, dirs)
     fw.fn('library_scope_scan', None)()
     return world
@@ -8301,6 +8318,7 @@ def test_a_scan_saves_each_marker_folder(fw):
                    [b'/mnt/mmc/A/database.ignore', b'/mnt/mmc/B/C/.database.unignore'])
     assert world.written[RULES + b'.tmp'] == b'0/mnt/mmc/A\n1/mnt/mmc/B/C\n'
     assert world.of('rename') == [(RULES + b'.tmp', RULES)]
+    assert not fw.calls('fw___xstat')
 
 
 def test_unignore_wins_in_one_folder(fw):
@@ -8311,6 +8329,13 @@ def test_unignore_wins_in_one_folder(fw):
 def test_a_folder_of_that_name_is_no_marker(fw):
     world = walked(fw, {b'/mnt/mmc': [d(b'database.ignore')], b'/mnt/mmc/database.ignore': []})
     assert world.written[RULES + b'.tmp'] == b''
+
+
+def test_only_regular_marker_files_count_even_without_a_directory_entry_type(fw):
+    names = [d(b'.DATABASE.IGNORE', 0), d(b'database.unignore', 10), d(b'..database.unignore', 8)]
+    world = walked(fw, {b'/mnt/mmc': names}, [b'/mnt/mmc/.DATABASE.IGNORE'])
+    assert world.written[RULES + b'.tmp'] == b'0/mnt/mmc\n'
+    assert len(fw.calls('fw___xstat')) == 1
 
 
 def test_an_unknown_entry_is_looked_at(fw):
@@ -8347,7 +8372,7 @@ def test_a_rules_file_that_cant_open_leaves_none(fw):
 
 
 def test_a_failed_write_leaves_no_rules(fw):
-    world = World(fw, {b'/mnt/mmc/database.ignore': b''}, {b'/mnt/mmc': []})
+    world = World(fw, {b'/mnt/mmc/database.ignore': b''}, {b'/mnt/mmc': [d(b'database.ignore', 8)]})
     world.fail_write = lambda name: True
     fw.fn('library_scope_scan', None)()
     assert failed(world)

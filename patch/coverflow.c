@@ -32,8 +32,8 @@ static int library_write(int (*stock)(void *, void *), void *a, void *b) {
  * an index keeps equal keys in rowid order, as stock's sort did,
  * so songs of one second (a CUE image's tracks) keep their order newest first (Recently Added,
  * getAllMusic(3)); oldest first (getAllMusic(4)) library_query adds id for it. ponytail: the album
- * groupings (getAllAlbum, ALBUM_SQL, an artist's albums) walk songtable_album too, a row lookup
- * each in album order: over twice a scan's page reads (docs/internals.md).
+ * groupings (getAllAlbum, ALBUM_SQL) walk songtable_album too, a row lookup each in album order.
+ * For a named artist or composer library_query sorts just the matches (docs/internals.md).
  *
  * Stock checks for duplicates once per song added to a playlist or My Fav. Index those checks
  * here too, and playlist rows by cd_num alone for the count and the list in id order. These

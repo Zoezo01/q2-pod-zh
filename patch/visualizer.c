@@ -310,8 +310,9 @@ static unsigned capture(void) {
 /* The timer repaints: audio in the last 1.5 s or a style name still fading. ringnav_sleep keeps
  * stock's pace while it does. */
 int visualizer_live(void) {
+    if (!vz.timer) return 0;
     unsigned now = time_now_ms();
-    return vz.timer && (now - vz.heard <= 1500 || now - vz.named <= 1500);
+    return now - vz.heard <= 1500 || now - vz.named <= 1500;
 }
 
 /* Each 1000 / VIS_FPS ms while showing: the levels rise fast and fall at VIS_DECAY a second, a cap

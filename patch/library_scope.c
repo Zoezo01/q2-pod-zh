@@ -38,14 +38,15 @@ static struct {
     int failed;
 } walk __attribute__((section(".scratch"))); /* the scan thread's */
 
-static int mode_is(const char *path, unsigned mode) {
+/* d_type when the filesystem left it unknown. */
+static unsigned entry_type(const char *path) {
 #ifdef PEQ_HOST
     struct stat s;
-    return !lstat(path, &s) && (s.st_mode & 0170000) == mode;
+    return lstat(path, &s) ? 0 : (s.st_mode & 0170000) >> 12;
 #else
     unsigned s[36];
     /* Card formats do not expose symlinks; dirent symlinks are never followed below. */
-    return !__xstat(3, path, s) && (s[5] & 0170000) == mode;
+    return __xstat(3, path, s) ? 0 : (s[5] & 0170000) >> 12;
 #endif
 }
 
@@ -73,24 +74,39 @@ static void scope_add(const char *path, int visible) {
     scope.bytes += n * 2 + 96;
 }
 
-/* A marker file in the folder, as named or hidden with a leading dot (#154). */
-static int marker(char *path, unsigned n, const char *name) {
-    scope_snprintf(path + n, PATH_MAX_SCOPE - n, "/%s", name);
-    int found = mode_is(path, 0100000);
-    scope_snprintf(path + n, PATH_MAX_SCOPE - n, "/.%s", name);
-    found |= mode_is(path, 0100000);
-    path[n] = 0;
-    return found;
-}
-
+/* Check the entries already read to find subfolders. Four separate lookups for missing
+ * markers can each walk the whole directory on an exFAT card. */
 static void scope_walk(char *path, unsigned depth) {
     unsigned n = strlen(path);
     if (depth > 64 || n + 258 >= PATH_MAX_SCOPE) {
         walk.failed = 1;
         return;
     }
-    int ignore = marker(path, n, "database.ignore"),
-        unignore = marker(path, n, "database.unignore");
+    int ignore = 0, unignore = 0;
+    void *dir = opendir(path);
+    if (!dir) return;
+    for (struct dirent *e; !walk.failed && (e = readdir(dir));) {
+        const char *name = e->d_name;
+        unsigned type = e->d_type;
+        /* Skip dot folders such as .sldp and .coverflow, but keep hidden markers (#154). */
+        if (*name == '.' && (type == 4 || (name[1] != 'd' && name[1] != 'D'))) continue;
+        if (!type || type == 4) {
+            int count = scope_snprintf(path + n, PATH_MAX_SCOPE - n, "/%s", name);
+            if (count < 0 || (unsigned)count >= PATH_MAX_SCOPE - n) {
+                walk.failed = 1;
+                break;
+            }
+            if (!type) type = entry_type(path);
+            if (type == 4 && *name != '.') scope_walk(path, depth + 1);
+            path[n] = 0;
+        }
+        if (type != 8) continue; /* regular files only */
+        if (*name == '.') ++name;
+        if (*name != 'd' && *name != 'D') continue;
+        if (!strcasecmp(name, "database.ignore")) ignore = 1;
+        if (!strcasecmp(name, "database.unignore")) unignore = 1;
+    }
+    closedir(dir);
     if (ignore || unignore) {
         const char *card = path + sizeof(PEQ_ROOT) - 1;
         unsigned length = strlen(card);
@@ -99,21 +115,6 @@ static void scope_walk(char *path, unsigned depth) {
             fwrite(card, 1, length, walk.out) != length || fwrite("\n", 1, 1, walk.out) != 1)
             walk.failed = 1;
     }
-    void *dir = opendir(path);
-    if (!dir) return;
-    for (struct dirent *e; !walk.failed && (e = readdir(dir));) {
-        /* dot folders: ., .., and caches such as .sldp and .coverflow, thousands of files */
-        if (e->d_name[0] == '.' || (e->d_type && e->d_type != 4)) continue;
-        int count = scope_snprintf(path + n, PATH_MAX_SCOPE - n, "/%s", e->d_name);
-        if (count < 0 || (unsigned)count >= PATH_MAX_SCOPE - n) {
-            walk.failed = 1;
-            break;
-        }
-        if (e->d_type == 4 || mode_is(path, 0040000)) scope_walk(path, depth + 1);
-        path[n] = 0;
-    }
-    closedir(dir);
-    path[n] = 0;
 }
 
 /* A library update walks the card on stock's scan thread and saves the markers to RULES, so a
@@ -152,9 +153,12 @@ static void scope_read(void) {
     void *f = fopen(RULES, "rb");
     char *text = f ? calloc(1, SCOPE_MAX) : 0;
     unsigned size = text ? fread(text, 1, SCOPE_MAX, f) : 0, start = 0;
-    if (f) fclose(f);
-    if (f && (!text || size == SCOPE_MAX)) scope.failed = 1;
+    if (f) {
+        if (!text || size == SCOPE_MAX || ferror(f)) scope.failed = 1;
+        fclose(f);
+    }
     for (unsigned i = 0; !scope.failed && i < size; ++i) {
+        if (!text[i]) scope.failed = 1; /* never shorten a rule to a parent folder */
         if (text[i] != '\n') continue;
         char *line = text + start;
         text[i] = 0;
@@ -192,8 +196,20 @@ static void scope_read(void) {
     scope.ready = 1;
 }
 
+/* A tag or search string can itself contain the SQL we're looking for. Stock quotes it
+ * with single quotes, doubling any inside, so each pair leaves the same quote state. */
+const char *query_term(const char *sql, const char *term) {
+    int quoted = 0;
+    for (const char *hit = strstr(sql, term); hit; hit = strstr(hit + 1, term)) {
+        for (; sql < hit; ++sql)
+            if (*sql == '\'') quoted = !quoted;
+        if (!quoted) return hit;
+    }
+    return 0;
+}
+
 char *library_scope_query(const char *sql) {
-    const char *token = sql ? strstr(sql, LIBRARY_SCOPE_TOKEN) : 0;
+    const char *token = sql ? query_term(sql, LIBRARY_SCOPE_TOKEN) : 0;
     if (!token) return sql ? strdup(sql) : 0;
     pthread_mutex_lock(&scope_lock);
     scope_read();
@@ -201,16 +217,18 @@ char *library_scope_query(const char *sql) {
      * markers: the whole library shows rather than none of it. */
     const char *predicate = scope.sql ? scope.sql : "1";
     unsigned t = sizeof(LIBRARY_SCOPE_TOKEN) - 1, n = strlen(predicate), k = 0;
-    for (const char *p = token; p; p = strstr(p + t, LIBRARY_SCOPE_TOKEN)) ++k;
+    for (const char *p = token; p; p = query_term(p + t, LIBRARY_SCOPE_TOKEN)) ++k;
     /* Every token: Era's Shuffle scopes both its grouping and its rows. */
     char *expanded = calloc(1, strlen(sql) + k * n + 1), *at = expanded;
-    for (const char *p = sql; at; p = token + t) {
-        token = strstr(p, LIBRARY_SCOPE_TOKEN);
-        unsigned m =
-            token ? (unsigned)(token - p) : strlen(p) + 1; /* the last copy takes the NUL */
-        memcpy(at, p, m), at += m;
-        if (!token) break;
-        memcpy(at, predicate, n), at += n;
+    if (at) {
+        const char *p = sql;
+        do {
+            unsigned m = (unsigned)(token - p);
+            memcpy(at, p, m), at += m;
+            memcpy(at, predicate, n), at += n;
+            p = token + t;
+        } while ((token = query_term(p, LIBRARY_SCOPE_TOKEN)));
+        memcpy(at, p, strlen(p) + 1);
     }
     pthread_mutex_unlock(&scope_lock);
     return expanded;

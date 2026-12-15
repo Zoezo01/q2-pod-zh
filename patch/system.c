@@ -33,9 +33,10 @@ int ringnav_cardmount(void) {
         *(volatile char *)CARD_TOAST = 0;
     else
         pw.card_quiet = 0;
-    /* Stock reads the space only on its first poll. A late mount can leave About at zero
-     * and the cover worker skipping every row. The card marker can precede the mount. */
-    if (g_usblink_status == 2 || access("/tmp/mmc_add", 4))
+    /* Stock just checked /tmp/mmc_add and saved the result, except during USB storage.
+     * On its first poll it saves 1 even before the mount, so still wait for /proc/mounts
+     * before refreshing the space for About and the cover worker. */
+    if (g_usblink_status == 2 || I(CARD_STATUS, 0) != 1)
         pw.card_read = 0;
     else if (!pw.card_read && card_mounted()) {
         get_tfcard_memory();

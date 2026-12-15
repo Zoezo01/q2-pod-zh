@@ -433,6 +433,8 @@ def test_card_space_is_read_once_per_mount_even_when_the_marker_arrives_first(fw
     card = Card(fw)
     mounts = Mounts(fw, card, mounted=False)
     usb = fw.var('g_usblink_status', C.c_ubyte)
+    status = C.c_int.from_address(O['CARD_STATUS'])
+    status.value = 0
     fw.mock('stock_cardmount_trampoline', lambda *_: 7)
     check = fw.fn('ringnav_cardmount', C.c_int)
 
@@ -441,14 +443,14 @@ def test_card_space_is_read_once_per_mount_even_when_the_marker_arrives_first(fw
         assert len(fw.calls('get_tfcard_memory')) == reads
 
     polls(0)
-    card.files['/tmp/mmc_add'] = b''
+    status.value = 1
     polls(0)
     mounts.set(True)
     polls(1)
-    del card.files['/tmp/mmc_add']
+    status.value = 0
     mounts.set(False)
     polls(1)
-    card.files['/tmp/mmc_add'] = b''
+    status.value = 1
     mounts.set(True)
     polls(2)
     usb.value = 2  # USB storage can keep the marker
@@ -458,6 +460,7 @@ def test_card_space_is_read_once_per_mount_even_when_the_marker_arrives_first(fw
     polls(2)
     mounts.set(True)
     polls(3)
+    assert not fw.calls('fw_access')
 
 
 def logo_poll(fw):
@@ -2161,6 +2164,8 @@ def test_now_playing_animates_while_its_lyrics_glide_or_its_marquee_moves(fw, st
     keep = now_playing_top(fw, top)
     st('lyric_glide').value, st('np_marquee', C.c_uint).value, st('np_off').value, st('np_over').value = glide, marquee, off, over
     assert fw.fn('ui_loop__np_animating', C.c_int)() == animating
+    if not glide and not (marquee and 0 < off < over):
+        assert not fw.calls('window_manager_get_top_window') and not fw.calls('time_now_ms')
 
 
 class Wm:

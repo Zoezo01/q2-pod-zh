@@ -413,7 +413,11 @@ class Machine:
         elif name=='scope_free': ret=0
         elif name=='opendir@GLIBC_2.0':
             path=self.text(a); ret=self.alloc(4) if path in self.scope_tree else 0
-            if ret: self.scope_handles[ret]=list(self.scope_tree[path])
+            if ret:
+                self.scope_handles[ret]=list(self.scope_tree[path])
+                for marker in sorted(self.scope_markers):
+                    folder,filename=marker.rsplit('/',1)
+                    if folder==path: self.scope_handles[ret].append((filename,8))
         elif name=='readdir@GLIBC_2.0':
             ret=0
             if self.scope_handles.get(a):

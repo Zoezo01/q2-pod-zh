@@ -4767,6 +4767,32 @@ def test_category_queries_check_the_tag_before_the_path_and_group_only_music(fw,
     sent = db.sent[-1]
     assert sent.index(" like 'O''Neil") < sent.index('fileurl not like')
     assert [r[0] for r in db.rows(sent)] == ([b'1', b'3'] if group else [b'1', b'2', b'3'])
+    if group:
+        plan = ' '.join(step[-1] for step in db.db.execute('explain query plan ' + sent))
+        assert ('not indexed' in sent) == (column != 'style')
+        if column != 'style':
+            assert 'songtable_album' not in plan
+        db.db.execute('drop index songtable_album')
+        assert [r[0] for r in db.rows(sent)] == [b'1', b'3']
+
+
+@pytest.mark.parametrize('term', ['songer=""', "songer like '%Queen%'", "composer like '_'", "style like 'Rock'"])
+def test_broad_album_groups_keep_the_index_order(fw, records, term):
+    db = Songtable(fw, Library(fw), records, index=True)
+    fw.var('library_music', C.c_int).value = 1
+    sql = 'select id,album,songer,fileurl from songtable where ' + term + ' group by album COLLATE NOCASE'
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    query(None, sql.encode(), C.cast(ROW(lambda *_: 0), C.c_void_p), 0)
+    assert 'not indexed' not in db.sent[-1]
+
+
+@pytest.mark.parametrize('column', ['album', 'albumsonger'])
+def test_an_oversize_rewrite_marks_the_load_failed_before_stock_runs(fw, column):
+    fw.var('library_music', C.c_int).value = 1
+    sql = "select * from songtable where %s like '%s'" % (column, "x" * 2048)
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    assert query(None, sql.encode(), None, 0) == -1
+    assert not fw.calls('stock_dbquery_trampoline') and fw.var('library_failed', C.c_uint).value == 1
 
 
 def test_album_artist_substitution_ignores_sql_in_the_album_name(fw, records):
@@ -4777,6 +4803,15 @@ def test_album_artist_substitution_ignores_sql_in_the_album_name(fw, records):
     sql = "select id from songtable where album like 'It''s ifnull(albumsonger ORDER BY time_create asc;' and albumsonger like 'Queen'"
     query(None, sql.encode(), C.cast(ROW(lambda *_: 0), C.c_void_p), 0)
     assert db.rows(db.sent[-1]) == [(b'7',)]  # no album artist, so the real column takes the artist fallback
+
+
+def test_a_quoted_table_name_does_not_scope_an_unrelated_query(fw, records):
+    db = Songtable(fw, Library(fw), records)
+    fw.var('library_music', C.c_int).value = 1
+    query = fw.fn('ringnav_library_query', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    sql = "select 'It''s from songtable' as name"
+    query(None, sql.encode(), C.cast(ROW(lambda *_: 0), C.c_void_p), 0)
+    assert db.sent == [sql]
 
 
 def test_the_unknown_check_tests_the_tag_before_the_music_filter(fw, records):

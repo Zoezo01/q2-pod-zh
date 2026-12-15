@@ -169,6 +169,14 @@ def test_a_composed_where_keeps_the_other_terms(fw, songs):
     assert rows == ['four', 'one']  # both of album X's songs that name B, and no other album's
 
 
+def test_a_like_inside_an_album_name_never_starts_a_tag_lookup(fw, songs):
+    Config(fw, SPLITARTISTS=1)
+    sql = "select * from songtable where album like 'It''s songer like ' and style like ' Pop'"
+    assert widen(fw, sql) is None
+    assert not fw.calls('sqlite3_exec')
+    assert widen(fw, sql + " and songer like 'B'").startswith(sql + ' and (songer')
+
+
 def test_a_term_closed_by_a_bracket_is_widened_too(fw, songs):
     Config(fw, SPLITARTISTS=1)
     got = widen(fw, "select * from songtable where (songer like 'B')")

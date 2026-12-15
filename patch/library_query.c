@@ -19,18 +19,6 @@ extern const char *cf_guests_where; /* coverflow_albums.c */
 extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 
-/* A tag or search string can itself contain the SQL we're looking for. Stock quotes it
- * with single quotes, doubling any inside, so each pair leaves the same quote state. */
-static const char *query_term(const char *sql, const char *term) {
-    int quoted = 0;
-    for (const char *hit = strstr(sql, term); hit; hit = strstr(hit + 1, term)) {
-        for (; sql < hit; ++sql)
-            if (*sql == '\'') quoted = !quoted;
-        if (!quoted) return hit;
-    }
-    return 0;
-}
-
 /* Stock's artist, composer and genre pages ask for a tag's songs or group them by album.
  * The grouping, if any, follows the last quote, even for a name containing " group by ". */
 static const char *tag_tail(const char *test) {
@@ -57,18 +45,20 @@ static const char *tag_tail(const char *test) {
 static int library_query(int content, const char *db, const char *sql, void *row, void *arg,
                          int sort) {
     char aa[2048], filtered[2048];
+    int result = -1;
     const char *s = sql ? query_term(sql, "albumsonger") : 0, *p = sql;
     if (s && !query_term(sql, "ifnull(albumsonger")) {
         unsigned n = 0;
-        for (; s && n < sizeof aa; p = s + 11, s = query_term(p, "albumsonger"))
-            n += (unsigned)tk_snprintf(aa + n, sizeof aa - n, "%.*s" ALBUM_ARTIST_OR_ARTIST,
-                                       (int)(s - p), p);
-        if (n >= sizeof aa ||
-            n + (unsigned)tk_snprintf(aa + n, sizeof aa - n, "%s", p) >= sizeof aa)
-            return -1;
+        for (; s; p = s + 11, s = query_term(p, "albumsonger")) {
+            unsigned added = (unsigned)tk_snprintf(aa + n, sizeof aa - n,
+                                                   "%.*s" ALBUM_ARTIST_OR_ARTIST, (int)(s - p), p);
+            if (added >= sizeof aa - n) goto done;
+            n += added;
+        }
+        if ((unsigned)tk_snprintf(aa + n, sizeof aa - n, "%s", p) >= sizeof aa - n) goto done;
         sql = aa;
     }
-    const char *from = library_music && sql ? strstr(sql, " from songtable") : 0;
+    const char *from = library_music && sql ? query_term(sql, " from songtable") : 0;
     if (from) { /* library_first: the Unknown row's check, which one song answers */
         const char *rest = from + 15, *limit = library_first ? " limit 1" : "";
         /* An Unknown row's check and its songs are stock's bare where <tag>="": a flattened
@@ -96,28 +86,33 @@ static int library_query(int content, const char *db, const char *sql, void *row
         if (bare)
             n = tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
                             MUSIC_WHERE, limit);
-        else if (tail)
-            n = tk_snprintf(filtered, sizeof filtered, "%.*s(%.*s%s) and (%s)%s%s",
-                            (int)(test - sql), sql, (int)(tail - test), test, guests, MUSIC_WHERE,
-                            tail, limit);
-        else
+        else if (tail) {
+            /* One artist's or composer's albums: reading the table in order and sorting the
+             * matches saves a seek per song through songtable_album. Keep the index available
+             * for broad groups (genres, Unknown and patterns), which can fill the sort. */
+            int scan = *tail && strncmp(test, "style", 5) && strstr(test, " like '") &&
+                       !strstr(test, "%") && !strstr(test, "_");
+            n = tk_snprintf(filtered, sizeof filtered, "%.*s%s where (%.*s%s) and (%s)%s%s",
+                            (int)(rest - sql), sql, scan ? " not indexed" : "", (int)(tail - test),
+                            test, guests, MUSIC_WHERE, tail, limit);
+        } else
             n = tk_snprintf(filtered, sizeof filtered,
                             "%.*s from (select * from songtable where %s)%s%s%s", (int)(from - sql),
                             sql, MUSIC_WHERE, rest, guests, limit);
-        if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
+        if (n < 0 || (unsigned)n >= sizeof filtered) goto done;
         if (*guests) row = (void *)coverflow_guest_row;
         sql = filtered;
     }
     if (sql && strstr(sql, "select * from playlist where id > 100 and cd_num=") == sql &&
         !strstr(sql, "order by")) {
         int n = tk_snprintf(filtered, sizeof filtered, "%s order by id asc", sql);
-        if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
+        if (n < 0 || (unsigned)n >= sizeof filtered) goto done;
         sql = filtered;
     }
     /* getAllPlayList's playlist headers: by name, not creation (stock Rename sets name too) */
     if (sql && !strcmp(sql, "select * from playlist where id <= 100")) {
         int n = tk_snprintf(filtered, sizeof filtered, "%s order by name collate nocase, id", sql);
-        if (n < 0 || (unsigned)n >= sizeof filtered) return -1;
+        if (n < 0 || (unsigned)n >= sizeof filtered) goto done;
         sql = filtered;
     }
     /* Time added (ascending) would walk songtable_time_create backwards and reverse one second's
@@ -127,7 +122,7 @@ static int library_query(int content, const char *db, const char *sql, void *row
     if (asc) {
         int n =
             tk_snprintf(aa, sizeof aa, "%.*s ORDER BY time_create asc, id", (int)(asc - sql), sql);
-        if (n < 0 || (unsigned)n >= sizeof aa) return -1;
+        if (n < 0 || (unsigned)n >= sizeof aa) goto done;
         sql = aa;
     }
     /* no memory to expand it: the token alone is SQL's 1, the whole library (library_scope.c) */
@@ -137,11 +132,12 @@ static int library_query(int content, const char *db, const char *sql, void *row
      * (strcmp with the page's name at 0x50abe8, which its arg is) is left out, as with no arg. */
     char *split = query ? tag_split_sql(query) : 0;
     if (split) query = split;
-    int result = content == 2 ? stock_sorted_query_trampoline(db, query, row, (int)arg)
-                 : content ? stock_content_query_trampoline(db, query, row, split ? 0 : arg, sort)
-                           : stock_dbquery_trampoline(db, query, row, (int)arg);
+    result = content == 2 ? stock_sorted_query_trampoline(db, query, row, (int)arg)
+             : content    ? stock_content_query_trampoline(db, query, row, split ? 0 : arg, sort)
+                          : stock_dbquery_trampoline(db, query, row, (int)arg);
     free(split);
     free(expanded);
+done:
     if (result < 0) ++library_failed;
     return result;
 }

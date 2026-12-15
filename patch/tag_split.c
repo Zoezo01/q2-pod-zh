@@ -358,7 +358,7 @@ char *tag_split_sql(const char *sql) {
     const char *from = sql, *p = sql, *k;
     int changed = 0;
     if (!sql || !strstr(sql, like) || (!tag_split_artists() && !tag_split_genres())) return 0;
-    while ((k = strstr(p, like))) {
+    while ((k = query_term(p, like))) {
         const char *ls = 0, *q, *end;
         int artists = 0;
         if (k - sql >= (long)alen && k - alen >= from &&
