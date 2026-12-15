@@ -1061,8 +1061,10 @@ def test_classics_home_clock_uses_the_titles_left_edge_only_on_home(fw, st, ui):
     st.bar_title = bar.title
     bar_title(fw, bar, window(ui, 'home_page'))
     assert ui.box(bar.clock)[0] == ui.box(bar.title)[0] and ui.prop(bar.clock, b'style:normal:text_align_h') == b'left'
+    assert ui.prop(bar.clock, b'style:disable:text_align_h') == b'left'  # system_bar has enable=false
     bar_title(fw, bar, window(ui, 'display_page'))
     assert ui.box(bar.clock)[0] == 150 and ui.text(bar.clock) == '' and st.bar_titled == 1
+    assert ui.prop(bar.clock, b'style:disable:text_align_h') == b'center'
 
 
 def test_with_time_in_title_on_the_clock_stays(fw, st, ui):

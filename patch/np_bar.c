@@ -147,7 +147,10 @@ static void home_clock(widget_t *bar, int left) {
                  : centre - 1;
     if (left != !!centre) {
         centre = left ? I(clock, W_X) + 1 : 0;
-        widget_set_prop_str(clock, "style:normal:text_align_h", left ? "left" : "center");
+        const char *align = left ? "left" : "center";
+        widget_set_prop_str(clock, "style:normal:text_align_h", align);
+        /* Stock disables system_bar, so its clock paints with the disabled style. */
+        widget_set_prop_str(clock, "style:disable:text_align_h", align);
     }
     if (x != I(clock, W_X))
         widget_move_resize(clock, x, I(clock, W_Y), I(clock, W_W), I(clock, W_H));
