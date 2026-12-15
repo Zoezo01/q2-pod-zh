@@ -56,7 +56,7 @@
     <td></td>
   </tr>
   <tr valign="top">
-    <td><b><a href="https://github.com/m-d-e-v/q2-podcasts">Podcasts</a></b></td>
+    <td><b><a href="https://github.com/hadad95/q2-podcasts">Podcasts</a></b></td>
     <td>Subscribe to shows and download episodes, with a sleep timer.</td>
     <td></td>
   </tr>
