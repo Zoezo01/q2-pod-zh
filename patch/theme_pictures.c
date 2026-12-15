@@ -21,11 +21,31 @@ static const char *const urls[PIC_N] = { "file://" CT_BAR,     "file://" CT_SELE
 /* each one's box, FORMAT.md's largest */
 static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 294 },
                                               { 375, 320 }, { 256, 128 }, { 128, 64 } };
-/* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none */
+/* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
+ * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none). */
 static struct {
-    int on;
+    int on, last_shift;
+    unsigned slide_timer;
+    short slide[4];
     unsigned *pic[PIC_N]; /* bitmap_t */
 } tp __attribute__((section(".scratch")));
+
+/* card_rule_line: "playing slide X Y W H" (inside 375x294) into tp.slide; 1 if verb matched. */
+int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
+    if (k < 2 || n[0] != 7 || strncmp(w[0], "playing", 7) || n[1] != 5 || strncmp(w[1], "slide", 5))
+        return 0;
+    int v[4];
+    if (k != 6) return 1;
+    for (int i = 0; i < 4; ++i)
+        if (!card_whole(w[2 + i], n[2 + i], v + i)) return 1;
+    if (v[0] > 374 || v[1] > 293 || v[2] < 1 || v[2] > 375 || v[3] < 1 || v[3] > 294 ||
+        v[0] + v[2] > 375 || v[1] + v[3] > 294)
+        return 1;
+    for (int i = 0; i < 4; ++i) tp.slide[i] = (short)v[i];
+    return 1;
+}
+/* card_theme.c's drop: clear playing slide rect. */
+void theme_pictures_clear(void) { memset(tp.slide, 0, sizeof tp.slide), tp.last_shift = 0; }
 
 /* card_theme_load, once its guard counts the start: on while it runs the pick's copy (ct.store),
  * after every drop of the start, so no drop has it to clear; card_theme_ran, 0 as the count goes
@@ -117,14 +137,84 @@ static int tp_shown(widget_t *w) {
  * inside the guard's 15 s; a window, before its widgets, gets backdrop.png from the screen's top
  * left, the bar over its top; then Now Playing (in its iPod layout) on its art page gets
  * playing.png, centred in the window. A pick with neither of the two asks no more of a widget. */
+static void tp_blit(canvas_t *canvas, unsigned *b, int sx, int sy, int sw, int sh, int dx, int dy) {
+    if (sw <= 0 || sh <= 0) return;
+    rect_t src = { sx, sy, sw, sh }, dst = { dx, dy, sw, sh };
+    canvas_draw_image(canvas, b, &src, &dst);
+}
+static int tp_np_shift(widget_t *win) {
+    if (!st.np_slide) return 0;
+    int sw = I(st.np_slide, W_W);
+    if (sw <= 0) sw = I(win, W_W);
+    int page = widget_get_prop_int(st.np_slide, "value", 0);
+    int xoff = widget_get_prop_int(st.np_slide, "xoffset", 0);
+    return -(page * sw + xoff);
+}
+/* Horizontal shift for a motion.png frame at (x, y) in playing.png when inside playing slide. */
+int theme_pictures_motion_shift(widget_t *win, int x, int y) {
+    if (tp.slide[2] <= 0) return 0;
+    if (x < tp.slide[0] || y < tp.slide[1] || x >= tp.slide[0] + tp.slide[2] ||
+        y >= tp.slide[1] + tp.slide[3])
+        return 0;
+    return tp_np_shift(win);
+}
+/* Runs outside paint while st.np_slide is dragging/animating so parts of the sliding rect above or
+ * below st.np_slide's box (e.g. cloud top) repaint cleanly on every frame; stops once xoffset==0.
+ */
+static int tp_slide_tick(const void *info) {
+    if (!st.np_win || !st.np_slide || !tp.slide[2]) {
+        tp.slide_timer = 0;
+        return 0;
+    }
+    int shift = tp_np_shift(st.np_win), xoff = widget_get_prop_int(st.np_slide, "xoffset", 0);
+    if (shift != tp.last_shift) widget_invalidate_force(st.np_win, (void *)0);
+    if (!xoff && shift == tp.last_shift) {
+        tp.slide_timer = 0;
+        return 0;
+    }
+    return 8; /* RET_REPEAT */
+}
 void theme_pictures_paint(widget_t *w, canvas_t *canvas) {
     if (!tp.on || !w) return;
     tp_pic(w, PIC_BAR);
-    if (!(tp.pic[PIC_BACKDROP] || tp.pic[PIC_PLAYING]) || !tp_shown(w)) return;
+    if (!(tp.pic[PIC_BACKDROP] || tp.pic[PIC_PLAYING])) return;
+    unsigned *play = tp.pic[PIC_PLAYING];
+    if (!tp_shown(w)) return;
     tp_draw(w, canvas, PIC_BACKDROP, 0);
-    if (w == st.np_win && !(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0))) {
-        tp_draw(w, canvas, PIC_PLAYING, 1);
-        theme_motion_paint(w, canvas); /* theme_motion.c: its frames over the picture */
+    if (w == st.np_win && play) {
+        if (tp.slide[2] > 0) {
+            int pw = (int)play[0], ph = (int)play[1], ww = I(w, W_W);
+            int ox = (ww - pw) / 2, oy = (I(w, W_H) - ph) / 2;
+            int rx = tp.slide[0], ry = tp.slide[1], rw = tp.slide[2], rh = tp.slide[3];
+            if (rx > pw) rx = pw;
+            if (ry > ph) ry = ph;
+            if (rx + rw > pw) rw = pw - rx;
+            if (ry + rh > ph) rh = ph - ry;
+            /* Static parts of playing.png outside [rx, ry, rw, rh]: stay pinned on all pages. */
+            tp_blit(canvas, play, 0, 0, pw, ry, ox, oy);
+            tp_blit(canvas, play, 0, ry + rh, pw, ph - (ry + rh), ox, oy + ry + rh);
+            tp_blit(canvas, play, 0, ry, rx, rh, ox, oy + ry);
+            tp_blit(canvas, play, rx + rw, ry, pw - (rx + rw), rh, ox + rx + rw, oy + ry);
+            /* Sliding rect [rx, ry, rw, rh]: shifts horizontally with st.np_slide. */
+            int shift = tp_np_shift(w), wy = I(w, W_Y);
+            rect_t clip = { 0, wy, ww, I(w, W_H) };
+            canvas_get_clip_rect(canvas, &clip);
+            int full = clip.y <= wy + oy + ry && clip.y + clip.h >= wy + oy + ry + rh;
+            if (full) {
+                tp.last_shift = shift;
+            } else if (shift != tp.last_shift && !tp.slide_timer) {
+                tp.slide_timer = timer_add(tp_slide_tick, (void *)0, 16);
+            }
+            int dx = ox + rx + shift, sx = rx, cw = rw;
+            if (dx < 0) sx -= dx, cw += dx, dx = 0;
+            if (dx + cw > ww) cw = ww - dx;
+            tp_blit(canvas, play, sx, ry, cw, rh, dx, oy + ry);
+            if (!(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)))
+                theme_motion_paint(w, canvas);
+        } else if (!(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0))) {
+            tp_draw(w, canvas, PIC_PLAYING, 1);
+            theme_motion_paint(w, canvas); /* theme_motion.c: its frames over the picture */
+        }
     }
 }
 /* The volume dialog has covered the progress bar and times with the page colour. Put the
