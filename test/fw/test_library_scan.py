@@ -715,6 +715,25 @@ def dropped(lib):
     return sum(s.startswith(b'drop index') for s in lib.sqls)
 
 
+@pytest.mark.parametrize('missing', [1, 256, 257])
+def test_up_to_a_batch_of_missing_files_reads_only_their_rows(lib, missing):
+    lib.card = {f'{ROOT}/{i:04}.mp3': [1, 1, 'a'] for i in range(600)}
+    lib.scan()
+    lib.disk.execute('update songtable set id=id+1000000000')
+    ids = dict(lib.disk.execute('select fileurl,id from songtable'))
+    removed = list(lib.card)[::2][:missing]
+    for path in removed:
+        del lib.card[path]
+    lib.scan()
+    assert lib.rows() == sorted(lib.card)
+    _, lookup = [s.decode() for s in lib.sqls if s.startswith(b'select id,fileurl,time,time_end')]
+    if missing <= 256:
+        assert ' where id in(' in lookup
+        assert {int(i) for i in lookup.split(' in(')[1][:-1].split(',')} == {ids[path] for path in removed}
+    else:
+        assert lookup.endswith('from songtable')
+
+
 @pytest.mark.parametrize('gone, drops', [(578, 0), (579, 1)])
 def test_a_large_library(lib, gone, drops):
     """Past 500 rows and a 64th of the library, the indexes cost the flash more kept than built again."""

@@ -11,7 +11,7 @@
 #define SCAN_FILE "/mnt/data/q2-scan"
 #define SCAN_DB "/mnt/data/database.db"
 #define SCAN_BATCH 100 /* a commit's songs, as stock's insert */
-#define SCAN_IDS 256   /* a delete's rows */
+#define SCAN_IDS 256   /* a lookup or delete's rows */
 
 extern int stock_scan_all_trampoline(void *, void *);
 
@@ -299,6 +299,19 @@ static int card_answers(void) {
     free(buf);
     return ok;
 }
+/* One batch of at most SCAN_IDS rows. The ids are all in the SQL before row_gone starts
+ * filling ls.gone with the ones to delete. */
+static int scan_ids(const unsigned *ids, unsigned count, int deleting) {
+    char sql[sizeof(SONG_ROWS " where id in ()") + SCAN_IDS * 11];
+    unsigned n = tk_snprintf(sql, sizeof sql, "%s where id in(",
+                             deleting ? "delete from songtable" : SONG_ROWS);
+    for (unsigned i = 0; i < count && i < SCAN_IDS; ++i)
+        n += tk_snprintf(sql + n, sizeof sql - n, i ? ",%u" : "%u", ids[i]);
+    sql[n++] = ')';
+    sql[n] = 0;
+    return sqlite3_exec(P(SHARED_DB, 0), sql, deleting ? 0 : row_gone, 0, 0);
+}
+
 /* The gone rows deleted, a batch a statement in id order, if the card still answers; -1 when it
  * doesn't, 0 when a delete failed. Back leaves the rest to the next scan. */
 static int scan_purge(void) {
@@ -308,19 +321,19 @@ static int scan_purge(void) {
     ls.fd = open(ls.root, 0x80000); /* O_RDONLY | O_CLOEXEC */
     if (ls.fd < 0) return -1;
     ls.gone = unseen ? calloc(unseen, sizeof *ls.gone) : 0;
-    if (ls.gone && sqlite3_exec(P(SHARED_DB, 0), SONG_ROWS, row_gone, 0, 0)) ls.gone_n = 0;
+    if (ls.gone && unseen <= SCAN_IDS) {
+        /* A few missing files: look up just their rows by primary key. */
+        for (unsigned i = 0, k = 0; i < ls.n && k < unseen; ++i)
+            if (!ls.known[i].seen) ls.gone[k++] = ls.known[i].id;
+        if (scan_ids(ls.gone, unseen, 0)) ls.gone_n = 0;
+    } else if (ls.gone && sqlite3_exec(P(SHARED_DB, 0), SONG_ROWS, row_gone, 0, 0))
+        ls.gone_n = 0;
     if (!card_answers())
         ok = -1;
     else if (ls.gone_n) {
-        char sql[SCAN_IDS * 11 + 64];
         rows_moved(ls.gone_n);
-        for (unsigned i = 0; ok && i < ls.gone_n && !toolsGetUserStop();) {
-            unsigned n = tk_snprintf(sql, sizeof sql, "delete from songtable where id in(");
-            for (unsigned k = 0; k < SCAN_IDS && i < ls.gone_n; ++k)
-                n += tk_snprintf(sql + n, sizeof sql - n, "%s%u", k ? "," : "", ls.gone[i++]);
-            tk_snprintf(sql + n, sizeof sql - n, ")");
-            ok = !sqlite3_exec(P(SHARED_DB, 0), sql, 0, 0, 0);
-        }
+        for (unsigned i = 0; ok && i < ls.gone_n && !toolsGetUserStop(); i += SCAN_IDS)
+            ok = !scan_ids(ls.gone + i, ls.gone_n - i, 1);
     }
     close(ls.fd);
     free(ls.gone);
