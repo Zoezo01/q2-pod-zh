@@ -3724,10 +3724,10 @@ static void square_disc(const char *name, void *bitmap, const unsigned char at[4
                                          "default_album_big", "default_album_small" };
     unsigned i = 0;
     while (i < sizeof discs / sizeof *discs && tk_strcmp(name, discs[i])) ++i;
+    if (i == sizeof discs / sizeof *discs) return;
     int w = I(bitmap, 0), h = I(bitmap, 4), stride = bitmap_get_line_length(bitmap);
-    unsigned char *px = i < sizeof discs / sizeof *discs && w > 0 && h > 0 && stride >= w * 4
-                            ? bitmap_lock_buffer_for_write(bitmap)
-                            : (void *)0;
+    unsigned char *px =
+        w > 0 && h > 0 && stride >= w * 4 ? bitmap_lock_buffer_for_write(bitmap) : (void *)0;
     if (!px) return;
     const unsigned char *edge = px + 4 * (w / 2);
     if (edge[at[3]] == 255) {
@@ -3749,8 +3749,8 @@ static void square_disc(const char *name, void *bitmap, const unsigned char at[4
 static void clear_bitmap(void *bitmap) {
     unsigned char *px = bitmap_lock_buffer_for_write(bitmap);
     if (!px) return;
-    for (int y = 0; y < I(bitmap, 4); ++y)
-        memset(px + y * bitmap_get_line_length(bitmap), 0, 4 * (unsigned)I(bitmap, 0));
+    unsigned stride = bitmap_get_line_length(bitmap);
+    for (int y = 0; y < I(bitmap, 4); ++y) memset(px + y * stride, 0, 4 * (unsigned)I(bitmap, 0));
     *(unsigned short *)((char *)bitmap + 0xc) &= ~1u;
     bitmap_unlock_buffer(bitmap);
 }
@@ -3820,20 +3820,20 @@ __attribute__((noinline)) static void mark_image(const scheme_t *sc, const char 
                                                  unsigned mark, void *bitmap, unsigned char *one,
                                                  const unsigned char *o) {
     int premul = *(unsigned short *)((char *)bitmap + 0xc) & BITMAP_PREMULTI;
-    unsigned tint[2] = { mark, mark }, lo = 255;
+    unsigned tint[2] = { mark, mark }, lo = 255, stride = bitmap_get_line_length(bitmap);
     int knob = card_theme_knob(sc, name, tint);
     for (int pass = !knob; pass < 2; ++pass)
         for (int y = 0; y < I(bitmap, 4); ++y)
-            for (unsigned char *p = one + y * bitmap_get_line_length(bitmap),
-                               *end = p + 4 * I(bitmap, 0);
-                 p < end; p += 4) {
-                unsigned a = p[o[3]], c = tint[0], m = p[o[0]] < p[o[1]] ? p[o[0]] : p[o[1]];
-                if (p[o[2]] < m) m = p[o[2]]; /* the least channel */
-                if (!pass) {
-                    if (a == 255 && m < lo) lo = m;
-                    continue;
-                }
+            for (unsigned char *p = one + y * stride, *end = p + 4 * I(bitmap, 0); p < end;
+                 p += 4) {
+                unsigned a = p[o[3]], c = tint[0];
                 if (knob) {
+                    unsigned m = p[o[0]] < p[o[1]] ? p[o[0]] : p[o[1]];
+                    if (p[o[2]] < m) m = p[o[2]]; /* the least channel */
+                    if (!pass) {
+                        if (a == 255 && m < lo) lo = m;
+                        continue;
+                    }
                     if (premul && a) m = m * 255 / a; /* straight: m is at most a */
                     c = mix(c, tint[1], m > lo ? (int)((m - lo) * 255 / (255 - lo)) : 0, 255);
                     if (a) c = mix(tint[1], c, (int)a, 255), p[o[3]] = 255, a = 255;
@@ -3843,6 +3843,22 @@ __attribute__((noinline)) static void mark_image(const scheme_t *sc, const char 
                     p[o[k]] = (unsigned char)(premul ? v * a / 255 : v);
                 }
             }
+}
+/* Does the image hold a pixel the accent changes? A control or button needs only that
+ * answer (*white starts true). Other images also need to know about an opaque white glyph. */
+static int image_has_red(void *bitmap, unsigned char *data, unsigned stride, const unsigned char *o,
+                         unsigned tone, int *white) {
+    int red = 0;
+    for (int y = 0; y < I(bitmap, 4); ++y)
+        for (unsigned char *p = data + y * stride, *end = p + 4 * I(bitmap, 0); p < end; p += 4) {
+            unsigned c = p[o[0]] | p[o[1]] << 8 | p[o[2]] << 16;
+            if ((c == 0xffffff || c == 0x7f7f7f) && p[o[3]] == 255) /* or a pressed disc's */
+                *white = 1;
+            else if (!red && red_map(c, tone, 0xffffff, 0) != c)
+                red = 1;
+            if (red && *white) return 1;
+        }
+    return red;
 }
 int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
@@ -3855,7 +3871,8 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
      * paths are stock's album/artist thumbnails, Folder view's (.downpic/fd*, its cover
      * thread's) and a playlist's row art (playlist_art.c, pl_ and plc_, the _s.jpg ones: Cover
      * Flow insets its covers' own corners); playing covers are rounded after scaling. */
-    if (format < 4 && name && !ipod_square_art() &&
+    int square_art = format < 4 && name && ipod_square_art();
+    if (format < 4 && name && !square_art &&
         (tk_str_start_with(name, "file:///mnt/mmc/.sldp/") ||
          tk_str_start_with(name, "file:///mnt/mmc/.downpic/fd") ||
          (tk_str_start_with(name, "file:///mnt/mmc/.coverflow/pl") &&
@@ -3870,7 +3887,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
             }
         }
     }
-    if (format < 4 && name && ipod_square_art()) square_disc(name, bitmap, at[format]);
+    if (square_art) square_disc(name, bitmap, at[format]);
     const char *s = name;
     int dark = s && tk_str_start_with(s, CONFIRM_IMAGE);
     int control = s && tk_str_start_with(s, DROPDOWN_IMAGE) && !tk_str_start_with(s, DROPDOWN_SUN);
@@ -3929,10 +3946,11 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     int square = s && !*s && !tk_strcmp(name, "list_baidu");
     unsigned char *cut = square && format < 4 ? bitmap_lock_buffer_for_write(bitmap) : (void *)0;
     if (cut) {
+        unsigned stride = bitmap_get_line_length(bitmap);
         int w = I(bitmap, 0), h = I(bitmap, 4), r = (w < h ? w : h) - 2; /* radius x2 */
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
-                unsigned char *a = cut + y * bitmap_get_line_length(bitmap) + 4 * x + at[format][3];
+                unsigned char *a = cut + y * stride + 4 * x + at[format][3];
                 int dx = 2 * x + 1 - w, dy = 2 * y + 1 - h, d = dx * dx + dy * dy;
                 int q = r - 2; /* sqrt(d), in the two-pixel band only */
                 while (q < r + 2 && (q + 1) * (q + 1) <= d) ++q;
@@ -3956,23 +3974,15 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
         const unsigned char *o = at[format];
         unsigned stride = bitmap_get_line_length(bitmap);
         /* Only an active control holds red; an inactive one keeps its white glyph. */
-        int red = 0, white = tk_str_start_with(name, BUTTON_IMAGE);
+        int white = control || tk_str_start_with(name, BUTTON_IMAGE);
         int scan = control ? glyph != 0xffffff : !dark && light != tone;
-        for (int y = 0; scan && !(red && white) && y < I(bitmap, 4); ++y)
-            for (unsigned char *p = data + y * stride, *end = p + 4 * I(bitmap, 0); p < end;
-                 p += 4) {
-                unsigned c = p[o[0]] | p[o[1]] << 8 | p[o[2]] << 16;
-                if (red_map(c, tone, 0xffffff, 0) != c)
-                    red = 1;
-                else if ((c == 0xffffff || c == 0x7f7f7f) &&
-                         p[o[3]] == 255) /* or a pressed disc's */
-                    white = 1;
-            }
+        int red = scan && image_has_red(bitmap, data, stride, o, tone, &white);
         if (!red)
             glyph = 0xffffff;
         else if (!control && white)
             tone = light;
-        for (int y = 0; y < I(bitmap, 4); ++y)
+        /* A scan that found no red already proved this pass a no-op, unless greying. */
+        for (int y = 0; (!scan || red || mono) && y < I(bitmap, 4); ++y)
             for (unsigned char *p = data + y * stride, *end = p + 4 * I(bitmap, 0); p < end;
                  p += 4) {
                 unsigned c0 = p[o[0]] | p[o[1]] << 8 | p[o[2]] << 16,
@@ -3987,17 +3997,18 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     }
     /* Minimal: a card app's Streaming icon (addon.c, a file:// image) greys as Streaming's own
      * stream_ icons do (mono, above), so its row matches theirs; Classic keeps its colours. */
-    unsigned char *app = format < 4 && addon_mono && addon_is_icon(name) && I(bitmap, 0) > 0 &&
-                                 I(bitmap, 0) <= 4096 && I(bitmap, 4) <= 4096 &&
-                                 (int)bitmap_get_line_length(bitmap) >= 4 * I(bitmap, 0)
+    unsigned app_stride = format < 4 && addon_mono && addon_is_icon(name) && I(bitmap, 0) > 0 &&
+                                  I(bitmap, 0) <= 4096 && I(bitmap, 4) > 0 && I(bitmap, 4) <= 4096
+                              ? bitmap_get_line_length(bitmap)
+                              : 0;
+    unsigned char *app = app_stride && (int)app_stride >= 4 * I(bitmap, 0)
                              ? bitmap_lock_buffer_for_write(bitmap)
                              : (void *)0;
     if (app) {
         const unsigned char *o = at[format];
         for (int y = 0; y < I(bitmap, 4); ++y)
-            for (unsigned char *p = app + y * bitmap_get_line_length(bitmap),
-                               *end = p + 4 * I(bitmap, 0);
-                 p < end; p += 4) {
+            for (unsigned char *p = app + y * app_stride, *end = p + 4 * I(bitmap, 0); p < end;
+                 p += 4) {
                 unsigned c = mono_icon(p[o[0]], p[o[1]], p[o[2]], tint);
                 p[o[0]] = (unsigned char)c;
                 p[o[1]] = (unsigned char)(c >> 8);

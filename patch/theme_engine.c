@@ -432,19 +432,23 @@ unsigned accent_tone(int tone) {
  * Crimson is the identity. Light Mode (light) puts the red share over paper instead: a tint over
  * black becomes the same tint of tone over the light half's paper, its grey part flipped. */
 unsigned red_map(unsigned c, unsigned tone, unsigned glyph, int light) {
-    unsigned paper = light ? light_row()->paper : 0, ink = light ? light_row()->ink : 0;
+    unsigned out = c & 0xff000000u;
+    if ((c | 0xff000000u) == RGBA(STOCK_RED)) return out | (RGBA(tone) & 0xffffff);
+    int ch[3] = { c & 255, c >> 8 & 255, c >> 16 & 255 };
+    if (!light && glyph == 0xffffff && ch[0] == ch[1] && ch[1] == ch[2]) return c;
+    /* The three weights sum to zero, so subtracting the pixel's mean changes nothing.
+     * Cancel the common factor of three and let the compiler fold the denominator. */
     static const int red[3] = { STOCK_RED >> 16, STOCK_RED >> 8 & 255, STOCK_RED & 255 };
     const int sum = red[0] + red[1] + red[2];
-    int ch[3] = { c & 255, c >> 8 & 255, c >> 16 & 255 }, s = ch[0] + ch[1] + ch[2], d = 0, dd = 0;
-    for (int i = 0; i < 3; ++i) {
-        d += (3 * ch[i] - s) * (3 * red[i] - sum);
-        dd += (3 * red[i] - sum) * (3 * red[i] - sum);
-    }
+    const int r = 3 * red[0] - sum, g = 3 * red[1] - sum, b = 3 * red[2] - sum;
+    const int dd = red[0] * r + red[1] * g + red[2] * b;
+    int d = ch[0] * r + ch[1] * g + ch[2] * b, s = ch[0] + ch[1] + ch[2];
     int t = d * 4096 / dd;
     if (t < 256 && glyph != 0xffffff) t = 0; /* a neutral glyph pixel takes the glyph colour too */
     int k = (s * 4096 - t * sum) / (3 * 4096);
     if ((t && t < 256) || t > 4096 + 256 || k < -RED_TOLERANCE) return c;
-    unsigned out = c & 0xff000000u;
+    const scheme_t *S = light ? light_row() : 0;
+    unsigned paper = S ? S->paper : 0, ink = S ? S->ink : 0;
     for (int i = 0; i < 3; ++i) {
         int miss = ch[i] - (t * red[i] / 4096 + k);
         if (miss > RED_TOLERANCE || miss < -RED_TOLERANCE) return c;

@@ -613,8 +613,11 @@ colon) keeps the red tone. Only Graphite's two tones differ, so only it scans fo
 The settings rows' category icons (`settings_icons` in `patch/ipod.json`, which the builder
 writes to `SETTINGS_ICON_NAMES` in `stock.h`) are never mapped: several use stock red as their
 category colour (Network, DLNA, Wi-Fi, Backlight), like the purple and orange ones.
-`red_map` is the mapping with an explicit tone;
-`accent_map` is it with the preset's tone, and the identity for Crimson.
+`red_map` maps to an explicit tone. Its three weights sum to zero, so the pixel's mean drops out
+of the red share and the denominator is constant. Exact stock red takes the tone directly.
+`accent_map` uses the preset's tone and leaves Crimson unchanged. On image load, the scan stops
+once it has found both red and a glyph (red alone for buttons and controls). If the scan finds
+no red, only a monochrome conversion needs the second pass.
 
 Changing the accent saves it, sets the progress fill, calls `image_manager_unload_all(image_manager())`
 (`0x65c544`) and `widget_invalidate_force` on the window manager. Widgets ask for their style

@@ -381,14 +381,21 @@ unsigned card_theme_icon_tint(void) {
  * already has its shading. The shared list marks (into) keep their own grey. */
 void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
                      unsigned chevron) {
-    unsigned tint = card_theme_icon_tint();
+    unsigned tint = card_theme_icon_tint(), stride = bitmap_get_line_length(bitmap);
     unsigned rgb = tint ? tint : (chevron & 255) * 0x010101;
     int disc = 0, ch[3] = { (int)(rgb >> 16 & 255), (int)(rgb >> 8 & 255), (int)(rgb & 255) };
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = !icon; pass < 2; ++pass) {
+        if (pass && icon && !disc && !tint) return; /* already grey */
         for (int y = 0; y < I(bitmap, 4); ++y)
-            for (unsigned char *p = px + y * bitmap_get_line_length(bitmap),
-                               *end = p + 4 * I(bitmap, 0);
-                 p < end; p += 4) {
+            for (unsigned char *p = px + y * stride, *end = p + 4 * I(bitmap, 0); p < end; p += 4) {
+                if (!icon) {
+                    p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
+                    continue;
+                }
+                if (pass && !disc) { /* tint the existing grey */
+                    for (int k = 0; k < 3; ++k) p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
+                    continue;
+                }
                 int r = p[o[0]], g = p[o[1]], b = p[o[2]];
                 int sat = (r > g ? (r > b ? r : b) : (g > b ? g : b)) -
                           (r < g ? (r < b ? r : b) : (g < b ? g : b));
@@ -396,21 +403,14 @@ void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, in
                     if (sat > disc) disc = sat;
                     continue;
                 }
-                if (icon && !disc) { /* already grey: keep disc/glyph contrast, tint if set */
-                    if (tint)
-                        for (int k = 0; k < 3; ++k)
-                            p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
-                    continue;
+                /* Without a tint the three channels are identical. */
+                for (int k = 0; k < (tint ? 3 : 1); ++k) {
+                    int ink = (255 - ch[k]) * sat / disc;
+                    p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
                 }
-                if (!icon) {
-                    p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
-                } else {
-                    for (int k = 0; k < 3; ++k) {
-                        int ink = (255 - ch[k]) * sat / disc;
-                        p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
-                    }
-                }
+                if (!tint) p[o[1]] = p[o[2]] = p[o[0]];
             }
+    }
 }
 /* Home's selection mark (HOME_MARK_*). */
 int card_theme_home_mark(void) { return palette()->home_mark; }

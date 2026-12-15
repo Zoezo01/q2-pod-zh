@@ -180,6 +180,16 @@ def saturation(p):
 RED_PX, WHITE, CLEAR = px(STOCK_RED), (255, 255, 255, 255), (0, 0, 0, 0)
 
 
+@pytest.mark.parametrize('name, look', [(b'list_baidu', MINIMAL), (b'list_into', MINIMAL),
+                                       (b'img_flac', CLASSIC), (b'file:///mnt/mmc/.q2apps/radio/icon.png', MINIMAL)])
+def test_an_icons_stride_is_read_at_most_once_per_pass(fw, bitmaps, name, look):
+    theme(fw, look, MINIMAL_ACCENT=str(IVORY))
+    bm = bitmaps(fw, fill(12, 12, RED_PX))
+    image_add(fw, name, bm)
+    assert 0 < len(fw.calls('bitmap_get_line_length')) <= len(bitmaps.locked)
+    assert bm.padding() == {b'\x5a' * 8}
+
+
 @pytest.mark.parametrize('fmt', [1, 2, 3, 4])
 @pytest.mark.parametrize('accent', [TIDAL, 4, 5])
 def test_a_theme_image_s_red_takes_the_accent_s_red_tone_in_any_byte_order(fw, bitmaps, fmt, accent):
@@ -245,6 +255,15 @@ def test_a_half_white_glyph_is_not_a_surface(fw, bitmaps):
     bm = bitmaps(fw, [[RED_PX, (255, 255, 255, 128)]])
     image_add(fw, b'list_tick', bm)
     assert bm.get(0, 0) == px(ACCENTS[GRAPHITE][RED])
+
+
+@pytest.mark.parametrize('first, last', [(WHITE, RED_PX), (RED_PX, px(0x7f7f7f))])
+def test_a_glyph_and_red_on_different_rows_still_make_a_surface(fw, bitmaps, first, last):
+    theme(fw, MODERN, ACCENT=str(GRAPHITE))
+    bm = bitmaps(fw, [[first, CLEAR], [CLEAR, last]])
+    image_add(fw, b'switch_on', bm)
+    light = px(ACCENTS[GRAPHITE][LIGHT])
+    assert bm.rows() == [[light if first == RED_PX else first, CLEAR], [CLEAR, light if last == RED_PX else last]]
 
 
 @pytest.mark.parametrize('accent', [CRIMSON, TIDAL, GRAPHITE])

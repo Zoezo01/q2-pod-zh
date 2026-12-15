@@ -677,8 +677,9 @@ unsigned card_theme_icon_tint(void);
 void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
                      unsigned chevron);
 /* A built-in or app icon pixel, red low. A tint scales its brightness in each channel. */
-static inline unsigned mono_icon(unsigned r, unsigned g, unsigned b, unsigned tint) {
-    unsigned grey = (r * 299 + g * 587 + b * 114) / 1000;
+static inline __attribute__((always_inline)) unsigned mono_icon(unsigned r, unsigned g, unsigned b,
+                                                                unsigned tint) {
+    unsigned grey = r == g && g == b ? r : (r * 299 + g * 587 + b * 114) / 1000;
     if (!tint) return grey * 0x010101;
     return (grey * (tint >> 16 & 255) / 255) | (grey * (tint >> 8 & 255) / 255) << 8 |
            (grey * (tint & 255) / 255) << 16;
