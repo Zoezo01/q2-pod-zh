@@ -3792,6 +3792,23 @@ static int center_row(widget_t *top, widget_t *w, int cur, unsigned now) {
     return STOP;
 }
 
+/* At a list end, only the detent after a pause can carry over to the opposite end. */
+static int wheel_wrap(widget_t *w, int id, int dir, unsigned now) {
+    if (ring_list(&g_menu) && id >= 0) {
+        if (edge_wraps(&g_menu, id, dir, now)) {
+            st.bump_dir = 0;
+            return 1;
+        }
+        st.edge_id = id;
+        st.edge_dir = dir;
+        st.edge_time = now;
+        fx_arm(w, dir);
+    }
+    stop_scroll(&g_menu);
+    widget_invalidate_force(w, (void *)0); /* a wheel wake still clears touch hiding */
+    return 0;
+}
+
 static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now, int owned) {
     st.touch_mode = 0;
     if (is_home(top, w)) {
@@ -3825,23 +3842,7 @@ static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now
                               id < 0 ? 0 : dir * step);
         if (next == 0 || next == g_menu.rows - 1) drop_wheel();
         if (next == id) {
-            if (!ring_list(&g_menu) || id < 0) {
-                stop_scroll(&g_menu);
-                widget_invalidate_force(w, (void *)0); /* a wheel wake still clears touch hiding */
-                return STOP;
-            }
-            if (!edge_wraps(&g_menu, id, dir, now)) {
-                st.edge_id = id;
-                st.edge_dir = dir;
-                st.edge_time = now;
-                fx_arm(w, dir);
-                stop_scroll(&g_menu);
-                widget_invalidate_force(w, (void *)0);
-                return STOP;
-            }
-            /* A detent after a pause at the bumped end: carry over to the other end of this list.
-             */
-            st.bump_dir = 0;
+            if (!wheel_wrap(w, id, dir, now)) return STOP;
             next = dir > 0 ? 0 : g_menu.rows - 1;
         }
         st.edge_id = -1; /* left the end: the next boundary detent bumps again */
