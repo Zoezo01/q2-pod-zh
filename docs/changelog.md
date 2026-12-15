@@ -1,16 +1,28 @@
 # Changelog
 
 - **2.0.4**:
+  - **Display → Appearance → Accent** now opens a colour picker with a swatch beside each name. Select a colour to apply it immediately. A tick marks your choice. Press Return when you’re done.
+  - **Library → Recently Added** can now show whole albums. In **Playback → Library & Folders → Recently Added**, choose **Albums** or keep **Songs**. Albums use your **Album View** list or grid. The album with the most recently added song comes first.
+  - **Recent** is now **Recently Played** in the Library and on the **Display → Appearance → Hide** page. Every row on that page now has a switch in every theme.
+  - In **Streaming → Configuration → Tidal Downloads**, choose **Newest** or **Title**. Songs play in the order shown.
+  - Now Playing slides in and out by default. Turn off **Display → Appearance → Animate Now Playing** to open and close it instantly.
+  - In **Display → Appearance → Time in Title**, choose **Only on Home** to put the clock on the left in place of the Q2 Pod wordmark. Other pages keep the space for their titles. This is the default if you haven’t saved a setting.
+  - With **Battery** set to **Percent Inside**, the icon fills to show the charge level. The percentage sits in the centre in bold.
+  - In Modern, Classic Modern and Compact, both lock screen layouts now show the numbered volume slider.
+  - In Cover Flow, an artist’s **Favourites** card now lists every song you’ve hearted, including multiple songs from the same album.
   - If the Q2 falls back to **Minimal** at startup, it now uses the battery style and corner settings you’d see in Minimal.
   - AirPods ear detection, battery levels and listening mode no longer miss an update when many reports arrive together.
   - **Classic** and **Classic Modern** now offer **Rounded Corners** under **Display → Appearance**. Switching to either theme turns it off.
   - In **System settings → Bluetooth**, select **AirPods** to choose Off, Noise Cancellation, Transparency or Adaptive. The left, right and case battery levels appear on the same Bluetooth page. Each row appears only when the connected AirPods report it (#773).
-  - If the Q2 can’t read the card’s ratings, it leaves them in place and tries again. Importing a large set of ratings takes less work.
+  - If the Q2 can’t read the card’s ratings, it leaves them in place and tries again. The Q2 does less work when importing or exporting a large set of ratings.
   - Reopening **Most Played** retries an incomplete library read. Browsing artists with many albums and searching in **Add Songs** take less work on large libraries.
   - **System settings → Power → Standby Limit** now offers **12 h** between 8 h and 24 h. Existing limits stay the same (#767).
   - Card themes can pair light and dark versions. Install both, pick either one and set **Light Mode** to **Auto** to switch colours and artwork on your schedule.
-  - **Night Shift** and **Light Mode** now have separate **Auto From** and **Auto Until** times. Turn the wheel in five-minute steps or drag to a quarter hour. The defaults are still 19:00–07:00 for Night Shift and 07:00–19:00 for Light Mode.
+  - **Night Shift** and **Light Mode** now have separate **Auto From** and **Auto Until** times. Turn the wheel in five-minute steps or drag to a quarter hour. The defaults are still 19:00–07:00 for Night Shift and 07:00–19:00 for Light Mode. The startup logo follows your Light Mode schedule too.
   - On Now Playing, hold Play/Pause for **View Queue**, **Add to Playlist** and **Go to Album**. The **⋯** menu no longer repeats them. If you used the Shuffle button, **View Queue** now keeps your shuffle and shows the songs played, the current song and the next song once chosen (#765).
+  - The Q2 does less work when shuffling albums or folders, adding songs to **Play Next** in a large queue and grouping albums with the same title.
+  - Card apps now check each cover once when building a list. When an app imports several playback positions from one file, the Q2 saves them all in one go.
+  - The App Store now lists **Listen Together** for synced playback on two Q2s and **Bandcamp** for browsing releases, streaming previews and listening to Bandcamp Radio.
 - **2.0.3**:
   - Card themes can slide the artwork and its moving parts as you swipe between Now Playing pages while keeping the progress bar frame in place.
   - Scrolling folders with **Folder Album Cover** on keeps images in memory when there’s room, including in Podcasts and Audiobooks.
