@@ -1028,6 +1028,7 @@ static int rc_rated(int k) {
         if (!h || h > max) continue;
         t->words[t->n++] = words[i];
         if (t->bits) t->bits[bit / 32] |= 1u << (bit % 32);
+        if (t->n == n) break; /* The remaining slots are empty or invalid. */
     }
     return 1;
 }

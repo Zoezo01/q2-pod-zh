@@ -900,6 +900,14 @@ def test_rating_filter_checks_the_bit_and_falls_back_to_the_scan_without_memory(
     fw.fn('ratings__rc_end', None)()
 
 
+def test_a_sparse_ratings_copy_keeps_the_last_valid_slot_in_order(fw):
+    words = [0] * O['RATE_SLOTS']
+    words[1], words[2], words[-1] = 0x101, 0x205, 0x304  # five hearts belong to My Fav
+    lib = Library(fw, {'/mnt/data/ringnav-ratings': struct.pack(f'<{len(words)}I', *words)})
+    assert lib.run()
+    assert lib.copy() == RC_HEADER + key_line(1, 0, 0x100) + key_line(4, 0, 0x300) + RC_END
+
+
 def test_my_fav_can_finish_the_copy_without_opening_the_library(fw, st):
     lib = Library(fw)
     lib.rate(b'/mnt/mmc/f.flac', 2)
