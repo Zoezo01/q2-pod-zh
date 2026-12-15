@@ -413,26 +413,24 @@ static int playlist_used(void *ctx, int n, char **v, char **names) {
     if (id >= 0 && id < 100) ((unsigned char *)ctx)[id] = 1;
     return 0;
 }
-static int pl_create(void *db, const char *name) {
+static int pl_free_id(void *db) {
     unsigned char used[100] = { 0 };
-    char title[64], quoted[127], sql[512];
-    int id = 0;
     if (sqlite3_exec(db, "select id from playlist where id <= 100", playlist_used, used, 0))
         return -1;
-    for (; id < 100 && used[id]; ++id) {}
-    if (id == 100) return -1;
+    for (int id = 0; id < 100; ++id)
+        if (!used[id]) return id;
+    return -1;
+}
+static int pl_create(void *db, int id, const char *name) {
+    char title[64], quoted[2 * sizeof title + 1], sql[512];
+    unsigned n = 0;
     if (name && *name)
         tk_snprintf(title, sizeof title, "%s", name);
     else
         tk_snprintf(title, sizeof title, "Playlist%d", id);
-    unsigned j = 0;
-    for (unsigned i = 0; title[i]; ++i) {
-        quoted[j++] = title[i];
-        if (title[i] == '\'') quoted[j++] = '\'';
-    }
-    quoted[j] = 0;
+    if (!scan_quote(quoted, sizeof quoted, &n, title)) return -1;
     int exists = 0;
-    tk_snprintf(sql, sizeof sql, "select count(*) from playlist where id <= 100 and filename='%s'",
+    tk_snprintf(sql, sizeof sql, "select count(*) from playlist where id <= 100 and filename=%s",
                 quoted);
     /* As stock, the whole name: a cut one matching would make importPlayList file its songs
      * under -2. */
@@ -440,7 +438,7 @@ static int pl_create(void *db, const char *name) {
         return -1;
     if (exists) return -2;
     tk_snprintf(sql, sizeof sql,
-                "insert into playlist values (%d,'%s','','','','','%s','','',0,0,%d,0,0,0,0,0,0);"
+                "insert into playlist values (%d,%s,'','','','',%s,'','',0,0,%d,0,0,0,0,0,0);"
                 "select changes()",
                 id, quoted, quoted, id);
     return sqlite3_exec(db, sql, ple_changed, 0, 0) ? -1 : id;
@@ -451,7 +449,8 @@ int ringnav_playlist_create(void *list, const char *name) {
     int id = -1;
     if (list && !lib_db_open(&db, "PRAGMA busy_timeout=500") &&
         !sqlite3_exec(db, "begin immediate", 0, 0, 0)) {
-        id = pl_create(db, name);
+        id = pl_free_id(db);
+        if (id >= 0) id = pl_create(db, id, name);
         if (id >= 0 && sqlite3_exec(db, "commit", 0, 0, 0)) id = -1;
         if (id < 0) sqlite3_exec(db, "rollback", 0, 0, 0);
     }
@@ -543,10 +542,13 @@ void playlist_save_queue(void *queue) {
     char name[64];
     if (!count || library_scanning() || lib_db_open(&db, "PRAGMA busy_timeout=500")) goto done;
     if (sqlite3_exec(db, "begin immediate", 0, 0, 0)) goto done;
-    /* A free slot implies fewer than 101 existing headers, including stock's slot 100. */
+    /* The write lock keeps this slot free across name clashes. At most 100 other headers,
+     * including stock's slot 100, can have taken a name. */
+    int id = pl_free_id(db);
+    if (id < 0) goto rollback;
     for (int i = 1; i <= 101 && dest == -2; ++i) {
         tk_snprintf(name, sizeof name, "Queue %d", i);
-        dest = pl_create(db, name);
+        dest = pl_create(db, id, name);
     }
     if (dest < 0 ||
         sqlite3_exec(db,

@@ -137,15 +137,39 @@ static int mp_play(void *ctx, event_t *event) {
     return 0;
 }
 
+/* One index for the library pass and the ranking, rebuilt on each open since a play moves
+ * its slot to the front. Chains hold slot + 1 (0 ends one), in the table's recency order. */
+typedef struct {
+    unsigned short head[PLAYS_SLOTS], next[PLAYS_SLOTS];
+} play_index;
+static int plays_index(play_index *ix) {
+    int any = 0;
+    memset(ix->head, 0, sizeof ix->head);
+    if (!plays_load(0)) return 0;
+    for (unsigned i = PLAYS_SLOTS; i; --i) {
+        unsigned key = st.plays[i - 1].key;
+        if (!key) continue;
+        unsigned bucket = key % PLAYS_SLOTS;
+        ix->next[i - 1] = ix->head[bucket];
+        ix->head[bucket] = (unsigned short)i;
+        any = 1;
+    }
+    return any;
+}
+static unsigned play_slot(const play_index *ix, unsigned key) {
+    for (unsigned i = ix->head[key % PLAYS_SLOTS]; i; i = ix->next[i - 1])
+        if (st.plays[i - 1].key == key) return i - 1;
+    return PLAYS_SLOTS;
+}
+
 /* The PLAYS_TOP most played of songs, their indices in idx, most played first and, among equal
  * counts, most recently counted first (the table keeps that order); returns how many. */
-static int mp_rank(void *songs, int *idx, unsigned *score) {
+static int mp_rank(void *songs, int *idx, unsigned *score, const play_index *ix) {
     int top = 0, size = (int)deque_size(songs);
-    plays_load(0);
     for (int i = 0; i < size; i++) {
-        unsigned key = listen_key(deque_at(songs, i)), c = 0;
-        for (int j = 0; j < PLAYS_SLOTS && !c; j++)
-            if (st.plays[j].key == key) c = st.plays[j].n * PLAYS_SLOTS + PLAYS_SLOTS - j;
+        unsigned j = play_slot(ix, listen_key(deque_at(songs, i)));
+        if (j == PLAYS_SLOTS) continue;
+        unsigned c = st.plays[j].n * PLAYS_SLOTS + PLAYS_SLOTS - j;
         if (!c || (top == PLAYS_TOP && score[top - 1] >= c)) continue;
         int at = top < PLAYS_TOP ? top++ : PLAYS_TOP - 1;
         for (; at > 0 && score[at - 1] < c; at--) score[at] = score[at - 1], idx[at] = idx[at - 1];
@@ -158,6 +182,7 @@ static int mp_rank(void *songs, int *idx, unsigned *score) {
 /* Most Played's counted songs' ids. */
 static struct {
     unsigned *v, n, cap;
+    const play_index *ix;
 } ids __attribute__((section(".scratch")));
 /* id added to ids; 1 (and nothing added) out of memory. */
 static int ids_add(unsigned id) {
@@ -173,16 +198,10 @@ static int ids_add(unsigned id) {
 /* The counted songs' ids, from one pass over every song's id, path and CUE start on stock's shared
  * connection (rank_query's toolsQueryDbTable), each row keyed as listen_key keys a record
  * (ratings.c's rc_row) and looked up among the table's keys (out of memory, the ids so far). */
-static struct {
-    const unsigned *keys;
-    unsigned n;
-} cs __attribute__((section(".scratch")));
 static int counted_row(void *ctx, int n, char **v, char **c) {
-    int rec[REC_CUE_END / 4 + 1] = { 0 };
     if (n != 3 || !v[0] || !v[1]) return 0;
-    P(rec, REC_PATH) = v[1];
-    I(rec, REC_CUE_START) = v[2] ? atoi(v[2]) : 0;
-    return has_key(cs.keys, cs.n, listen_key(rec)) ? ids_add((unsigned)atoi(v[0])) : 0;
+    unsigned key = listen_path(v[1], v[2] ? atoi(v[2]) : 0);
+    return play_slot(ids.ix, key) == PLAYS_SLOTS ? 0 : ids_add((unsigned)atoi(v[0]));
 }
 static int counted_query(void *unused) {
     return toolsQueryDbTable("/mnt/data/database.db", "select id,fileurl,time from songtable",
@@ -190,20 +209,12 @@ static int counted_query(void *unused) {
 }
 /* The counted songs that are music in the Library's scope, the rows getAllMusic(3) gives for them
  * in its order, in a deque of their own; 0 without memory for the fetch's SQL. */
-static void *counted_songs(void) {
-    unsigned keys[PLAYS_SLOTS], n = 0;
+static void *counted_songs(const play_index *ix) {
     int count;
-    plays_load(0);
-    for (int j = 0; j < PLAYS_SLOTS; j++)
-        if (st.plays[j].key) keys[n++] = st.plays[j].key;
-    ids.n = 0;
-    if (n) {
-        qsort(keys, n, sizeof *keys, key_cmp);
-        cs.keys = keys, cs.n = n;
-        deque_destroy(staged(counted_query, 0, &count));
-        cs.keys = 0;
-    }
-    void *out = songs_by_id(ids.v, ids.n);
+    ids.ix = ix;
+    deque_destroy(staged(counted_query, 0, &count));
+    ids.ix = 0;
+    void *out = ids.n ? songs_by_id(ids.v, ids.n) : song_list();
     free(ids.v);
     ids.v = 0, ids.n = ids.cap = 0;
     return out;
@@ -215,15 +226,14 @@ static void *counted_songs(void) {
  * ponytail: each sort by Most Played still hashes every song's path on the UI thread
  * (counted_songs' pass), as Most Played's first open does. */
 void album_plays(int (*album_of)(void *), unsigned *sum) {
+    play_index ix;
+    if (!plays_index(&ix)) return;
     int n;
-    void *songs = counted_songs();
+    void *songs = counted_songs(&ix);
     if (!songs) songs = staged(songs_unsorted, (void *)1, &n);
-    plays_load(0);
-    for (unsigned i = 0; i < deque_size(songs); i++) {
+    for (unsigned i = 0, size = deque_size(songs); i < size; i++) {
         void *r = deque_at(songs, i);
-        unsigned key = listen_key(r), c = 0;
-        for (int j = 0; j < PLAYS_SLOTS && !c; j++)
-            if (st.plays[j].key == key) c = st.plays[j].n;
+        unsigned j = play_slot(&ix, listen_key(r)), c = j == PLAYS_SLOTS ? 0 : st.plays[j].n;
         int a = c ? album_of(r) : -1;
         if (a >= 0) sum[a] += c;
     }
@@ -267,15 +277,18 @@ int most_played(void *ctx, event_t *event) {
     if (st.mp_page || !(st.mp_page = page_open("mostplayed_page", mp_closed, page_keyup))) return 0;
     int idx[PLAYS_TOP];
     unsigned score[PLAYS_TOP], gen = library_gen;
+    play_index ix;
+    int any = plays_index(&ix);
     void *from = st.mp_list;
     if (!from || ll.mp_gen != gen) {
         /* A failed id pass or fetch can leave a partial list. Retry it on the next open. */
         unsigned failed = library_failed;
         int n = 0;
-        if (!(from = counted_songs())) from = staged(songs_unsorted, (void *)1, &n);
+        from = any ? counted_songs(&ix) : song_list();
+        if (!from) from = staged(songs_unsorted, (void *)1, &n);
         ll.mp_gen = st.plays_read && failed == library_failed && n >= 0 ? gen : ~gen;
     }
-    int top = mp_rank(from, idx, score);
+    int top = mp_rank(from, idx, score, &ix);
     void *ranked = song_list();
     for (int i = 0; i < top; i++) _deque_push_back(ranked, deque_at(from, idx[i]));
     if (st.mp_list && st.mp_list != from) deque_destroy(st.mp_list);

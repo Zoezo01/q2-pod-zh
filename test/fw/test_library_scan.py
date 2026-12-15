@@ -26,6 +26,8 @@ class Library:
         self.fw, self.path, self.card, self.files = fw, db, {}, Files(fw)
         self.disk = sqlite3.connect(db, isolation_level=None)
         self.disk.execute(SONGTABLE)
+        for table in ('playlist', 'myfav'):
+            self.disk.execute(SONGTABLE.replace('songtable', table))
         self.lib, self.sqls = real_sqlite(fw, db, self.before)
         self.real_exec = self.lib.sqlite3_exec
         self.lib.sqlite3_exec.argtypes = [C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_void_p]

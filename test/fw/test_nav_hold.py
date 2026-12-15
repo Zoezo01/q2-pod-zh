@@ -1819,7 +1819,7 @@ def test_save_queue_as_playlist(hold, recs, fw, ui, tmp_path, failure):
         if failure == 'insert error':
             db.execute("create trigger fail before insert on playlist when new.time=120 "
                        "begin select raise(abort, 'write failed'); end;")
-    real_sqlite(fw, path)
+    _, sqls = real_sqlite(fw, path)
     hold.card.files[first] = b''
     if failure != 'missing track':
         hold.card.files[second] = b''
@@ -1839,6 +1839,7 @@ def test_save_queue_as_playlist(hold, recs, fw, ui, tmp_path, failure):
             assert db.execute('select count(*) from playlist').fetchone() == (1,)
             assert ui.toasts == ['Queue unchanged' if failure == 'queue changed' else 'Could not save playlist']
         else:
+            assert sum(q.startswith(b'select id from playlist') for q in sqls) == 1
             assert db.execute('select filename from playlist where id=0').fetchone() == ('Queue 2',)
             assert saved == [(first, "It's here", 0, 0, 0), (second, 'Cue.flac', 2, 120, 155),
                              (first, "It's here", 0, 0, 0)]

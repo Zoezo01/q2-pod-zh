@@ -28,14 +28,7 @@ int plays_load(unsigned *fails) {
            (st.plays_read = blob_load(PLAYS_FILE, st.plays, sizeof st.plays, fails));
 }
 
-/* A play count's key: the path's hash, with a CUE track's start mixed in, since a CUE image's
- * tracks share one path. Never 0, which marks a free slot. */
-unsigned listen_key(void *r) {
-    unsigned key = fnv(FNV_SEED, P(r, REC_PATH));
-    int cue = I(r, REC_CUE_START);
-    if (cue) key = hash_bytes(key, (const unsigned char *)&cue, sizeof cue);
-    return key | !key;
-}
+unsigned listen_key(void *r) { return listen_path(P(r, REC_PATH), I(r, REC_CUE_START)); }
 
 /* Moves key's place to the front at sec, or forgets it near either end. 1 for a change. */
 static int spot_update(unsigned key, int sec, int total) {

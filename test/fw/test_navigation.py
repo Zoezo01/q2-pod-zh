@@ -2129,6 +2129,14 @@ def listen_key(path, cue=0):
     return key or 1
 
 
+def ranked_songs(fw, songs):
+    index = (C.c_ushort * (2 * O['PLAYS_SLOTS']))()
+    assert fw.fn('library_lists__plays_index', C.c_int, C.c_void_p)(index)
+    idx, score = (C.c_int * O['PLAYS_TOP'])(), (C.c_uint * O['PLAYS_TOP'])()
+    top = fw.fn('library_lists__mp_rank', C.c_int, *([C.c_void_p] * 4))(songs, idx, score, index)
+    return list(idx[:top])
+
+
 def test_most_played_ranks_by_count_then_recency(fw, st, scratch):
     keep, deques = [], Deques(fw)
     songs = [record(keep, b'/m/%d' % i) for i in range(5)]
@@ -2136,9 +2144,7 @@ def test_most_played_ranks_by_count_then_recency(fw, st, scratch):
     st('plays_read', C.c_uint).value = 1
     for slot, (i, n) in enumerate(((1, 2), (3, 9), (0, 2))):  # most recently counted first
         plays[2 * slot], plays[2 * slot + 1] = listen_key(b'/m/%d' % i), n
-    idx, score = (C.c_int * 100)(), (C.c_uint * 100)()
-    top = fw.fn('library_lists__mp_rank', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p)(deques.new(songs), idx, score)
-    assert top == 3 and list(idx[:3]) == [3, 1, 0]
+    assert ranked_songs(fw, deques.new(songs)) == [3, 1, 0]
 
 
 def test_most_played_keeps_the_top_100(fw, st, scratch):
@@ -2148,9 +2154,7 @@ def test_most_played_keeps_the_top_100(fw, st, scratch):
     st('plays_read', C.c_uint).value = 1
     for i in range(150):
         plays[2 * i], plays[2 * i + 1] = listen_key(b'/m/%d' % i), i + 1
-    idx, score = (C.c_int * 100)(), (C.c_uint * 100)()
-    top = fw.fn('library_lists__mp_rank', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p)(deques.new(songs), idx, score)
-    assert top == 100 and list(idx) == list(range(149, 49, -1))
+    assert ranked_songs(fw, deques.new(songs)) == list(range(149, 49, -1))
 
 
 # Ratings.
@@ -2306,7 +2310,7 @@ def test_era_shuffle_of_nothing(fw):
 
 # Era.
 class Ids(C.Structure):
-    _fields_ = [('v', C.POINTER(C.c_uint)), ('n', C.c_uint), ('cap', C.c_uint)]
+    _fields_ = [('v', C.POINTER(C.c_uint)), ('n', C.c_uint), ('cap', C.c_uint), ('ix', C.c_void_p)]
 
 
 class EraRow(C.Structure):

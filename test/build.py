@@ -454,6 +454,29 @@ def mount_check():
     print('Card mount: for the card apps\' uid, else as stock mounts it, and stock\'s own lines after a failed q2mount, passed.')
 mount_check()
 
+def library_queries(stock, demo):
+    """V1.39's format strings in place. Its existence callback wants 18 columns and only needs one row."""
+    import sqlite3
+    from build import fileoff
+
+    def query(image, address, *args):
+        off = fileoff(image, address)
+        return image[off:image.index(0, off)].decode() % args
+
+    with sqlite3.connect(':memory:') as db:
+        db.execute(query(stock, 0x791570, 'playlist'))
+        db.executemany('insert into playlist(filename,fileurl,time,time_end,cd_num) values(?,?,?,?,?)',
+                       [("it's.flac", "/m/it's.flac", 10, 20, dest) for dest in (1, 2, 1)])
+        for addr, extra in ((0x791b70, ()), (0x791bc4, (1,)), (0x791bc4, (3,))):
+            for cue, end in ((10, 20), (0, 20), (10, 30)):
+                args = ('playlist', "it''s.flac", "/m/it''s.flac", cue, end, *extra)
+                before = db.execute(query(stock, addr, *args)).fetchall()
+                after = db.execute(query(demo, addr, *args)).fetchall()
+                assert after == before[:1] and all(len(row) == 18 for row in after)
+        count = query(demo, 0x791c74, 'playlist')
+        assert db.execute(count).fetchall() == [(3,)]
+        assert 'Count' in [row[1] for row in db.execute('explain ' + count)]
+
 def validate_assets(directory):
     import functools, json, struct, subprocess
     from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
@@ -465,6 +488,7 @@ def validate_assets(directory):
     manifest = json.loads((directory/'manifest.json').read_text())
     stock = (directory/'stock-demo').read_bytes()
     demo = (directory/'demo').read_bytes()
+    library_queries(stock, demo)
     from build import patch_timezones, TIMEZONES, CJK, english_ui
     zones = bytearray(stock)
     patch_timezones(zones)

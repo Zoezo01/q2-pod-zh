@@ -660,14 +660,17 @@ def key_line(hearts, k, key):
 MOUNTED = b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'
 
 
+class RcTable(C.Structure):
+    _fields_ = [('words', C.c_void_p), ('bits', C.c_void_p), ('n', C.c_uint)]
+
+
 class Rc(C.Structure):
-    _fields_ = [('db', C.c_void_p), ('song', C.c_void_p), ('album', C.c_void_p),
-                *((k, C.c_uint) for k in 'songs albums len cap at'.split()), ('out', C.c_void_p),
-                *((k, C.c_int) for k in 'table last rows oom'.split()), ('gen', C.c_uint), ('artist', C.c_void_p),
-                ('artists', C.c_uint), ('fav', C.c_void_p), ('favs', C.c_uint), ('pos', C.c_uint),
+    _fields_ = [('db', C.c_void_p), ('rated', RcTable * 3),
+                *((k, C.c_uint) for k in 'len cap at'.split()), ('out', C.c_void_p),
+                *((k, C.c_int) for k in 'table last rows oom'.split()), ('gen', C.c_uint),
+                ('fav', C.c_void_p), ('favs', C.c_uint), ('pos', C.c_uint),
                 ('mine', C.c_uint * 4), ('file', C.c_uint * 2), *((k, C.c_int) for k in 'dirty behind skip'.split()),
-                ('got', C.c_void_p * 4), ('gots', C.c_uint * 4), *((k, C.c_int) for k in 'mark over apply changed'.split()),
-                ('song_bits', C.c_void_p)]
+                ('got', C.c_void_p * 4), ('gots', C.c_uint * 4), *((k, C.c_int) for k in 'mark over apply changed'.split())]
 
 
 def record(keep, path=None, album=None, artist=None, cue=0, rid=0):
@@ -870,29 +873,39 @@ def test_the_song_filter_keeps_colliding_ratings_across_favourites_and_pages(fw,
     lib.song(last)
     assert lib.run()
     assert lib.copy() == RC_HEADER + b'song\t5\t' + fav + b'\t\nsong\t4\t' + last + b'\t\n' + RC_END
-    assert not lib.rc().song_bits
+    assert all(not t.bits and not t.words for t in lib.rc().rated)
 
 
-def test_song_filter_checks_the_bit_and_falls_back_to_the_scan_without_memory(fw, st):
+@pytest.mark.parametrize('k', [0, 1, 2], ids=['song', 'album', 'artist'])
+def test_rating_filter_checks_the_bit_and_falls_back_to_the_scan_without_memory(fw, st, k):
     """A clear bit skips the scan. Without the optional bitset the same table still works."""
     lib = Library(fw)
-    path = b'/mnt/mmc/14113.flac'  # the high bit of the last word
-    lib.rate(path, 3)
-    key = lib.listen_key(record(lib.keep, path))
+    key = lib.listen_key(record(lib.keep, b'/mnt/mmc/14113.flac'))  # the high bit of the last word
+    assert lib.keep_fn(k, key, 3) == 1
     fw.fn('ratings__rc_begin', None)()
-    rc = lib.rc()
-    take = fw.fn('ratings__rc_take_song', C.c_int, C.c_uint)
-    assert rc.song_bits and rc.songs == 1
-    bits = (C.c_uint * 1024).from_address(rc.song_bits)
+    table = lib.rc().rated[k]
+    assert all(not t.bits and not t.words for i, t in enumerate(lib.rc().rated) if i != k)
+    take = fw.fn('ratings__rc_take', C.c_int, C.c_int, C.c_uint)
+    assert table.bits and table.n == 1
+    bits = (C.c_uint * 1024).from_address(table.bits)
     bit = key >> 3 & 32767
     assert bit == 32767
     assert sum(w.bit_count() for w in bits) == 1 and bits[bit // 32] == 1 << (bit % 32)
+    assert take(k, key ^ (1 << 18)) == 0 and table.n == 1  # different key sharing this bit
     bits[bit // 32] = 0
-    assert take(key) == 0 and rc.songs == 1
-    saved, rc.song_bits = rc.song_bits, None
-    assert take(key) == 3 and rc.songs == 0
-    rc.song_bits = saved
+    assert take(k, key) == 0 and table.n == 1
+    saved, table.bits = table.bits, None
+    assert take(k, key) == 3 and table.n == 0
+    table.bits = saved
     fw.fn('ratings__rc_end', None)()
+
+
+def test_my_fav_can_finish_the_copy_without_opening_the_library(fw, st):
+    lib = Library(fw)
+    lib.rate(b'/mnt/mmc/f.flac', 2)
+    lib.song(b'/mnt/mmc/f.flac', table=lib.myfav)
+    assert lib.run() and lib.copy() == RC_HEADER + b'song\t5\t/mnt/mmc/f.flac\t\n' + RC_END
+    assert not any('songtable' in q for q in lib.sql)
 
 
 def test_the_card_copy_names_each_rated_song_and_album(fw, st):

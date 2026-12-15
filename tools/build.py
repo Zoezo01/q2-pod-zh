@@ -2989,6 +2989,19 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     patched = patched.replace(*RTC_WRITE)
     patched = once(patched, *RTC_READ, 'Unexpected RTC read command')
     patched = once(patched, *WIFI_LPS, 'Unexpected Wi-Fi power save command')
+    # toolsCheckItemExist and toolsCheckPlayListExist share 0x5caaec: the callback sets a
+    # flag for an 18-column row. Keep select * and fit limit 1 by comparing the fields as a
+    # tuple. toolsGetDbTableNumber's callback (0x5cc648) takes just the value: count(*) lets
+    # SQLite count pages of entries without stepping through the rows.
+    for old, new in (
+        (b"select * from %s where filename='%s' and fileurl='%s' and time=%d and time_end=%d",
+         b"select * from %s where (filename,fileurl,time,time_end)=('%s','%s',%d,%d) limit 1"),
+        (b"select * from %s where filename='%s' and fileurl='%s' and time=%d and time_end=%d and cd_num=%d",
+         b"select * from %s where (filename,fileurl,time,time_end,cd_num)=('%s','%s',%d,%d,%d) limit 1"),
+        (b'select count(1) from %s', b'select count(*) from %s'),
+    ):
+        check(len(new) <= len(old), 'Library query grew')
+        patched = once(patched, old+b'\0', new.ljust(len(old)+1, b'\0'), 'Unexpected library query')
     check(re.search(r'\.pdr +PROGBITS +0+ +0*%x +0*%x ' % PDR, run('readelf', '-SW', demo)) and
           all(p[1]+p[4] <= PDR[0] for _,p in segments(patched) if p[0] == 1), '.pdr: not the audited section')
     patched[PDR[0]:PDR[0]+PDR[1]] = bytes(PDR[1])

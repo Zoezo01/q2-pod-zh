@@ -35,6 +35,10 @@ static int library_write(int (*stock)(void *, void *), void *a, void *b) {
  * groupings (getAllAlbum, ALBUM_SQL, an artist's albums) walk songtable_album too, a row lookup
  * each in album order: over twice a scan's page reads (docs/internals.md).
  *
+ * Stock checks for duplicates once per song added to a playlist or My Fav. Index those checks
+ * here too, and playlist rows by cd_num alone for the count and the list in id order. These
+ * tables survive a scan, so their indexes are built only once.
+ *
  * A full scan (drops): toolsInitDatabase drops songtable and creates it again on the connection
  * the tools* functions share, which waits only 500 ms for a reader (stock_db_open). A count
  * still reading songtable on its own connection made the drop fail, then the create, and stock
@@ -53,7 +57,10 @@ static int library_scan(int (*stock)(void *, void *), void *a, void *b, int drop
         "/mnt/data/database.db",
         "create index if not exists songtable_album on songtable(album collate nocase);"
         "create index if not exists songtable_filename on songtable(filename);"
-        "create index if not exists songtable_time_create on songtable(time_create desc)");
+        "create index if not exists songtable_time_create on songtable(time_create desc);"
+        "create index if not exists playlist_filename on playlist(filename,cd_num);"
+        "create index if not exists playlist_cd on playlist(cd_num);"
+        "create index if not exists myfav_filename on myfav(filename)");
     /* Scan Song Durations' pass after a whole scan: a stopped one leaves part of the library */
     if (!toolsGetUserStop()) durations_scanned(), favourites_scanned();
     return result;

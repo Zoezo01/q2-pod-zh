@@ -560,9 +560,22 @@ def test_most_played_lists_the_counted_songs_most_played_first(fw, ui, song):
 
 def test_most_played_with_no_plays_says_so(fw, ui, song):
     Files(fw)
-    Library(fw, ui, [song(b'/m/a.flac')])
+    library = Library(fw, ui, [song(b'/m/a.flac')])
     call(fw, 'most_played')
-    assert 'No plays yet' in ui.shown(ui.top()) and ui.rows(ui.top()) == []
+    assert 'No plays yet' in ui.shown(ui.top()) and ui.rows(ui.top()) == [] and not library.sql
+
+
+def test_most_played_checks_every_key_in_a_full_bucket(fw, ui, song):
+    a, b, miss = (b'/m/%d.flac' % i for i in (0, 299, 574))
+    keys = [listen_key(p) for p in (a, b, miss)]
+    assert len(set(keys)) == 3 and len({k % PLAYS_SLOTS for k in keys}) == 1
+    others = [(keys[0] + i * PLAYS_SLOTS, 1) for i in range(1, PLAYS_SLOTS - 1)]
+    table = [(keys[0], 2), *others, (keys[1], 5)]
+    Files(fw, {PLAYS_FILE: b''.join(struct.pack('<2I', *t) for t in table)})
+    library = Library(fw, ui, [song(a, b'A'), song(miss, b'Miss'), song(b, b'B')])
+    call(fw, 'most_played')
+    assert ui.captions(ui.top()) == ['B', 'A']
+    assert 'id in (1,3)' in library.fetches()[0]
 
 
 def test_most_played_ranks_its_kept_songs_again_without_the_library(fw, ui, song, st):

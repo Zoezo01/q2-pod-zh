@@ -2483,15 +2483,24 @@ def test_a_scan_ends_by_indexing_what_stock_looks_up_alone(fw, scan):
             query(b'/mnt/data/database.db', sql, None, 0)
     assert len(sent) == 6
     row = "filename='a.flac' and fileurl='/mnt/mmc/a.flac' and time=0 and time_end=0"
-    sent += [f'select * from songtable where {row}', f'delete from songtable where {row}',  # toolsCheckItemExist, toolsDeleteDbTable
-             f"update songtable set album='b' where {row}"]  # ringnav_scan_refresh
+    song = "('a.flac','/mnt/mmc/a.flac',0,0)"
+    sent += [f'select * from {table} where (filename,fileurl,time,time_end)={song} limit 1'
+             for table in ('songtable', 'myfav')]
+    sent += [f'delete from songtable where {row}', f"update songtable set album='b' where {row}",
+             "select * from playlist where (filename,fileurl,time,time_end,cd_num)=('a.flac','/mnt/mmc/a.flac',0,0,3) limit 1",
+             'select * from playlist where id>100 and cd_num=3 order by id']
     bare, indexed = sqlite3.connect(':memory:'), sqlite3.connect(':memory:')
     for db in bare, indexed:
-        db.execute(SONGTABLE)
+        for table in ('songtable', 'playlist', 'myfav'):
+            db.execute(SONGTABLE.replace('songtable', table))
     indexed.executescript(made[0][1])
+    indexed.executescript(made[0][1])  # the next scan leaves playlist and myfav in place
     plan = lambda db, sql: ' '.join(row[-1] for row in db.execute('explain query plan ' + sql))  # noqa: E731
     for sql in sent:
         assert 'INDEX' not in plan(bare, sql) and 'USING INDEX' in plan(indexed, sql), sql
+    assert 'playlist_filename' in plan(indexed, sent[-2])
+    assert 'playlist_cd' in plan(indexed, sent[-1]) and 'TEMP B-TREE' not in plan(indexed, sent[-1])
+    assert 'COVERING INDEX playlist_cd' in plan(indexed, 'select count(*) from playlist where id>100 and cd_num=3')
     # and the same rows in the same order: songs of one second (a CUE image's tracks) stay in rowid order
     songs = [(i, f'{i}.flac', f'/mnt/mmc/{i}.flac', ('Abbey Road', 'abbey road')[i % 2], 'The Beatles', i // 3)
              for i in range(1, 10)]

@@ -953,6 +953,12 @@ int bt_handover_route(void);
 void bt_handover_quiet(int routed);
 
 /* resume.c */
+/* A play count's key. CUE tracks share a path, so mix in their start. Zero marks a free slot. */
+static inline unsigned listen_path(const char *path, int cue) {
+    unsigned key = fnv(FNV_SEED, (const unsigned char *)path);
+    if (cue) key = hash_bytes(key, (const unsigned char *)&cue, sizeof cue);
+    return key | !key;
+}
 unsigned listen_key(void *r) __attribute__((pure));
 int plays_load(unsigned *fails);
 char *scrobble_tag(char *o, char *end, const char *s);
