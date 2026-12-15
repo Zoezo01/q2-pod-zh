@@ -251,6 +251,7 @@ void set_hscroll_label_attribute(void *x) { assert(!strcmp(W(x)->type, "hscroll_
 int slide_menu_set_value(void *x, int value) { *(int *)(W(x)->raw + SLIDE_INDEX) = value; return 0; }
 int widget_set_name(void *x, const char *s) { snprintf(W(x)->type, 32, "%s", s); return 0; }
 void page_empty(void *body, const char *name) { (void)body; (void)name; } /* navigation.c: page_list_or only */
+void toast(const char *text) { assert(!"unexpected toast"); } /* failed sort saves: test/fw/test_coverflow.py */
 const char *tr(const char *en) { return en; } /* language.c: English */
 unsigned wide_text(unsigned *to, unsigned room, const char *s) { /* lyrics.c's, for ASCII */
     unsigned n = 0;
