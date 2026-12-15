@@ -156,6 +156,13 @@ void theme_motion_paint(widget_t *w, canvas_t *canvas) {
     for (int r = 0, c = tm.l.cell; r < TM_ROWS; ++r)
         for (int k = 0; k < 2 * tm.l.places[r]; k += 2) {
             rect_t src = { tm.frame[r] * c, r * c, c, c }, dst = place(w, r, k);
+            int shift = theme_pictures_motion_shift(w, tm.l.xy[r][k], tm.l.xy[r][k + 1]);
+            if (shift) {
+                dst.x += shift;
+                if (dst.x < 0) src.x -= dst.x, src.w += dst.x, dst.w += dst.x, dst.x = 0;
+                if (dst.x + dst.w > I(w, W_W)) src.w = dst.w = I(w, W_W) - dst.x;
+                if (dst.w <= 0) continue;
+            }
             canvas_draw_image(canvas, tm.pic, &src, &dst);
         }
     if ((mclGetPlayStatus() == 2 || tm.busy) && on_art(lit_top())) arm();

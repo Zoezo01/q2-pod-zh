@@ -128,7 +128,8 @@ void card_rule_line(const char *q) {
         ++k, q = p + 1;
         if (end) break;
     }
-    if (theme_motion_words(w, n, k)) return; /* theme_motion.c: fade, blink and motion */
+    if (theme_motion_words(w, n, k) || theme_pictures_words(w, n, k))
+        return; /* theme_motion.c, theme_pictures.c */
     if (is(w[0], n[0], "page")) {
         cr.page = 0;
         for (unsigned p = 0; k == 2 && p < sizeof pages / sizeof *pages; ++p)

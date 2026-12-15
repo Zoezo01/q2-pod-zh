@@ -97,6 +97,7 @@ static void drop(int all) {
     if (all) ct.battery = ct.store = 0;
     card_rules_clear();
     theme_motion_clear();
+    theme_pictures_clear();
     theme_fonts(0);
 }
 
