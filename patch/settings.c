@@ -74,11 +74,7 @@ static void value_row(widget_t *label, const char *title, const char *value, int
 /* Use the same trailing switch images and hit target as Shanling's settings rows: at screen x 302
  * whether the label sits in a settings button (x 20) or a full-width page row (page_row_detail,
  * peq_ui.c's). */
-void list_toggle(widget_t *label, const char *title, int on) {
-    if (theme()->set_text) {
-        value_row(label, title, on ? tr("On") : tr("Off"), TOGGLE_VALUE_W);
-        return;
-    }
+static void list_switch(widget_t *label, const char *title, int on) {
     widget_t *button = P(label, W_PARENT);
     widget_t *image = widget_lookup(button, "_setting_switch", 0);
     if (!image) {
@@ -90,6 +86,13 @@ void list_toggle(widget_t *label, const char *title, int on) {
     }
     widget_set_text_utf8(label, title);
     image_base_set_image(image, on ? "switch_on" : "switch_off");
+}
+
+void list_toggle(widget_t *label, const char *title, int on) {
+    if (theme()->set_text)
+        value_row(label, title, on ? tr("On") : tr("Off"), TOGGLE_VALUE_W);
+    else
+        list_switch(label, title, on);
 }
 
 /* Classic's settings rows (set_text): the title left and the value right-aligned in the
@@ -425,6 +428,15 @@ int ringnav_bt_connect_start(int pause) {
     int saved = media_owner() == 1 ? mclGetSavePlayStatus() : 0; /* 2 playing, 3 paused */
     return saved == 2 || saved == 3 ? player_save_start(saved == 3) : 0;
 }
+/* Appearance's Hide page uses system switches in every theme, Home first, then Library in row
+ * order. */
+static const unsigned char hides[] = { POD_HIDE_STREAM,   POD_HIDE_FOLDER,   POD_HIDE_GENRES,
+                                       POD_HIDE_ERA,      POD_HIDE_RATINGS,  POD_HIDE_ADDED,
+                                       POD_HIDE_RECENT,   POD_HIDE_PLAYED,   POD_HIDE_HIRES,
+                                       POD_HIDE_LONG,     POD_HIDE_PODCASTS, POD_HIDE_AUDIOBOOKS,
+                                       POD_HIDE_APPS,     POD_HIDE_GAMES,    POD_HIDE_STORE,
+                                       POD_HIDE_SCROBBLES };
+
 void pod_text(int i) {
     static const char *const names[][4] = {
         { N_("Charge Limit (%u%%)") },
@@ -515,6 +527,11 @@ void pod_text(int i) {
     else if (i == POD_CHARGE || (i == POD_STANDBY && v))
         tk_snprintf(room, sizeof room, text, i == POD_CHARGE ? CHARGE_STOP : standby_hours[v]),
             text = room;
+    for (unsigned k = 0; k < sizeof hides; ++k)
+        if (hides[k] == i) {
+            list_switch(sg.pod_label[i], text, v);
+            return;
+        }
     if (toggle)
         list_toggle(sg.pod_label[i], text, v);
     else
@@ -1233,14 +1250,7 @@ int ringnav_display(widget_t *win, void *ctx) {
             list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), tr("Hide"));
         return result;
     }
-    if (sub == DISPLAY_HIDE) { /* Appearance's Hide page: Home's hides, then the Library's in its
-                                * rows' order */
-        static const unsigned char hides[] = {
-            POD_HIDE_STREAM,  POD_HIDE_FOLDER, POD_HIDE_GENRES,   POD_HIDE_ERA,
-            POD_HIDE_RATINGS, POD_HIDE_ADDED,  POD_HIDE_RECENT,   POD_HIDE_PLAYED,
-            POD_HIDE_HIRES,   POD_HIDE_LONG,   POD_HIDE_PODCASTS, POD_HIDE_AUDIOBOOKS,
-            POD_HIDE_APPS,    POD_HIDE_GAMES,  POD_HIDE_STORE,    POD_HIDE_SCROBBLES
-        };
+    if (sub == DISPLAY_HIDE) {
         for (unsigned i = 0; i < sizeof hides; ++i)
             pod_rows(win, "scroll_view_display", hides[i], 1, home_icons);
         return result;

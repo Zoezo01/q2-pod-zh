@@ -413,12 +413,20 @@ def test_appearance_lists_theme_then_minimals_options_in_its_order(fw):
     assert readings(page.view())['Animate Now Playing'] == 'Off' and writes(fw)[-1] == ('NPANIM', 0)
 
 
-def test_appearances_hide_row_opens_the_hide_switches_all_off(fw):
+@pytest.mark.parametrize('theme', [t['index'] for t in THEMES])
+def test_appearances_hide_rows_use_system_switches(fw, theme):
     ui = Ui(fw)
-    page = hide_page(fw, ui)
+    page = hide_page(fw, ui, THEME=b'%d' % theme)
     assert len(page.pages) == 3 and page.title() == 'Hide'
-    assert titles(page.view()) == HIDES and [row[0] for row in rows(page.view()) if row[1] is not None] == HIDES
-    assert [readings(page.view())[t] for t in HIDES] == ['Off'] * len(HIDES)
+    assert titles(page.view()) == HIDES
+    for title in HIDES:
+        button = button_of(page.view(), title)
+        switch = button.find('_setting_switch')
+        assert switch and switch.props['image'] == b'switch_off'
+        ui.click(button)
+        assert switch.props['image'] == b'switch_on' and not button.find('_setting_value')
+        ui.click(button)
+        assert switch.props['image'] == b'switch_off'
 
 
 @pytest.mark.parametrize('title, key', [('Hide Apps', 'HIDEAPPS'), ('Hide Games', 'HIDEGAMES'),
