@@ -907,6 +907,15 @@ ALBUM_ART_ROW = ((0x4a5430, 0x24c6fb64, 0x02603025), (0x4adcc0, 0x24c6fb64, 0x02
 COVER_PUSH = ((0x4f8264, 0x4f8258), (0x4f840c, 0x4f8404))  # the jalr, the lw t9 that loads it
 # Library Artists rows: the row bind's bal to class_icon becomes jal ringnav_class_icon, which hides the head.
 CLASS_ICON = 0x4b3954
+# Library Genres: after deque_at, pass {class, row} to album_page as Artists does to artistinfo_page.
+# load_album_list takes 0xf006 to the genre's albums (0xff03), including the Unknown genre.
+GENRE_ALBUMS = ((0x4b21fc, 0x24060080, 0xafa2001c),   # sw v0,28(sp) (row), then stock restores gp
+                (0x4b2204, 0x00408825, 0x8e420000),   # lw v0,0(s2) (g_class_type)
+                (0x4b2208, 0x3402ff09, 0xafa20018),   # sw v0,24(sp)
+                (0x4b220c, 0x2604030d, 0x27a50018),   # addiu a1,sp,24
+                (0x4b2210, 0x00002825, 0x8f84a6b4),   # lw a0,-22860(gp) as at 0x4b21ac
+                (0x4b2214, 0x8f99f8bc, 0x1000ffe7),   # b 0x4b21b4 (navigator_to_with_context)
+                (0x4b2218, 0x0320f809, 0x24846610))   # addiu a0,a0,0x6610 (localmusic/album_page)
 # Album grids' and Songs' scroll start no longer pauses the cover worker (sw $3,0($2) -> nop); see docs/internals.md.
 COVER_PAUSE = ((0x4acfc0, 0xac430000, 0), (0x4a3aa0, 0xac430000, 0), (0x4a9d90, 0xac430000, 0))
 # Albums' list form binds a row only while its index is under the showlist's size, as the grid form does: stock's
@@ -3050,6 +3059,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         patch_word(patched, address, 0x0320f809, jal(ps['ringnav_cover_push']), "a cover task's name and path freed once copied")
     patch_word(patched, CLASS_ICON, branch(0x04110000, CLASS_ICON, syms['class_icon']),
                jal(ps['ringnav_class_icon']), 'Artists rows without the head picture')
+    for entry in GENRE_ALBUMS:
+        patch_word(patched, *entry, "a genre opens its albums")
     for entry in COVER_PAUSE:
         patch_word(patched, *entry, 'album grids never pause the cover worker')
     for entry in ALBUM_ROW_BOUND:
