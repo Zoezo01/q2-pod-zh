@@ -1,4 +1,4 @@
-"""record_sort.c: stock's three library-query calls of libcstl's algo_sort_if (tools/build.py RECORD_SORTS) sort with
+"""record_sort.c: stock's library and folder calls of libcstl's algo_sort_if (tools/build.py RECORD_SORTS) sort with
 libcstl 2.2.0's own algorithm, each row moved by its 88 bytes. record_sort_cases.py's lists were sorted by stock's own
 algo_sort_if on the Q2's libcstl: this sort must ask the comparator the same questions in the same order, with the answer
 word as stock's left it, and leave the rows in stock's order, each row's bytes its own; and hand a list it does not
@@ -21,17 +21,19 @@ LESS = C.CFUNCTYPE(None, C.c_void_p, C.c_void_p, C.POINTER(C.c_uint))
 
 
 class Rows:
-    """A deque as record_sort.c reads one: its element type's record at DEQUE_TYPE, the rows deque_at answers, and the
-    iterators deque_begin and deque_end write (the element, then three words, the map slot fourth, the deque fifth).
+    """A deque as record_sort.c reads one: its element type's record at DEQUE_TYPE, separate 16-row blocks, and the
+    iterators deque_begin and deque_end write (the element, block bounds, map slot, deque).
     Row i holds its serial i at +0, its key at +0x3c and bytes of its own elsewhere."""
-    def __init__(self, fw, keys, size=REC, name=b'stSongInfo', discs=None):
+    def __init__(self, fw, keys, size=REC, name=b'stSongInfo', discs=None, start=16):
         self.n = len(keys)
         self.type = (C.c_ubyte * 264)()
         C.c_int.from_buffer(self.type).value = size
         self.type[4:4 + len(name)] = name
         self.head = (C.c_ubyte * 0x140)()
         C.c_void_p.from_buffer(self.head, DEQUE_TYPE).value = C.addressof(self.type)
-        self.buf = (C.c_ubyte * (REC * self.n + REC))()
+        self.start = start
+        self.blocks = [(C.c_ubyte * (REC * 16))() for _ in range(1 + (start + self.n) // 16)]
+        self.slots = (C.c_void_p * len(self.blocks))(*(C.addressof(b) for b in self.blocks))
         for i, k in enumerate(keys):
             row = self.at(i)
             C.memmove(row, bytes((i * 7 + j * 13) & 255 for j in range(REC)), REC)
@@ -39,14 +41,22 @@ class Rows:
             C.c_int32.from_address(row + 0x3c).value = k
             if discs: C.c_int32.from_address(row + 0x40).value = discs[i]
         self.before = {i: self.bytes(i) for i in range(self.n)}
-        self.begin, self.end = self.it(0, 0x1000), self.it(self.n, 0x1000 + 8 * (self.n // 16))
+        self.begin, self.end = self.it(0), self.it(self.n)
         fw.mock('fw_deque_size', lambda d, *_: self.n if d == C.addressof(self.head) else 0)
-        fw.mock('fw_deque_at', lambda d, i, *_: self.at(i))
         fw.mock('fw_deque_begin', lambda out, d, *_: C.memmove(out, C.addressof(self.begin), C.sizeof(It)) and 0)
         fw.mock('fw_deque_end', lambda out, d, *_: C.memmove(out, C.addressof(self.end), C.sizeof(It)) and 0)
 
-    def at(self, i): return C.addressof(self.buf) + REC * i
-    def it(self, i, slot): return It((self.at(i), 0, 0, slot, C.addressof(self.head), 0, 0))
+    def at(self, i):
+        block, offset = divmod(self.start + i, 16)
+        return C.addressof(self.blocks[block]) + REC * offset
+
+    def it(self, i):
+        # deque_init's begin is one past the spare block, even after pushes at the back.
+        block = (self.start + i) // 16 if i else 0
+        base = C.addressof(self.blocks[block])
+        slot = C.addressof(self.slots) + block * C.sizeof(C.c_void_p)
+        return It((self.at(i) if i else base + self.start * REC, base, base + 16 * REC, slot, C.addressof(self.head), 0, 0))
+
     def bytes(self, i): return C.string_at(self.at(i), REC)
     def serials(self): return [C.c_uint32.from_address(self.at(i)).value for i in range(self.n)]
 
@@ -96,7 +106,20 @@ def test_the_same_questions_and_order_as_stocks_sort(fw, case):
     # stock's insertion sort asks with its spare first and a row second; nothing asks the spare of itself
     assert (False, False) not in kinds
     if case['n'] <= 200: assert set(kinds) <= {(False, True)}
-    assert not fw.calls('fw_algo_sort_if')
+    assert not fw.calls('fw_algo_sort_if') and not fw.calls('fw_deque_at')
+
+
+@pytest.mark.parametrize('start', [0, 1, 7, 15, 16])
+def test_sort_starts_at_the_first_live_row_and_leaves_the_rest_of_each_block_alone(fw, start):
+    keys = list(range(33, 0, -1))
+    rows = Rows(fw, keys, start=start)
+    less, *_ = asker(rows, RULES['key'])
+    sort(fw, rows, less)
+    assert rows.serials() == list(reversed(range(len(keys))))
+    rows.whole()
+    assert not any(rows.blocks[0][:start * REC])
+    assert not any(rows.blocks[-1][(start + len(keys)) % 16 * REC:])
+    assert not fw.calls('fw_algo_sort_if') and not fw.calls('fw_deque_at')
 
 
 def test_the_depth_limit_cases_are_there():
@@ -148,19 +171,24 @@ def test_no_rows_to_order_ask_nothing(fw, n):
 
 
 @pytest.mark.parametrize('kind', ['size', 'name', 'first', 'last', 'no comparator', 'no deque', 'no type record', 'first map slot',
-                                  'last map slot'])
+                                  'last map slot', 'other deque', 'block size', 'misaligned', 'past block', 'no map'])
 def test_a_list_it_does_not_cover_is_stocks_before_a_row_moves(fw, kind):
     """Another element type, part of a deque, no comparator or no type record: stock's algo_sort_if gets the call as it
     came (the six words a host stub sees), and no row was read."""
     rows = Rows(fw, [3, 1, 2, 0, 5, 4], size=0x50 if kind == 'size' else REC, name=b'stLyricInfo' if kind == 'name' else b'stSongInfo')
     deque = C.addressof(rows.head)  # every word its own, so a word handed on in another's place shows
-    first = {'first': rows.it(1, 0x1000), 'no deque': It((rows.at(0), 0x11, 0x22, 0x1000, 0, 0x55, 0x66)),
-             'first map slot': It((rows.at(0), 0x11, 0x22, 0x1008, deque, 0x55, 0x66))}.get(kind)
-    last = {'last': rows.it(rows.n - 1, 0x1000), 'last map slot': It((rows.end.w[0], 0, 0, rows.end.w[3] + 8, deque, 0, 0))}.get(kind)
+    if kind == 'block size': rows.begin.w[2] += REC
+    if kind == 'misaligned': rows.begin.w[0] -= 1
+    if kind == 'past block': rows.begin.w[0] += REC
+    if kind == 'no map': rows.begin.w[3] = None
+    first, last = rows.it(1) if kind == 'first' else It(rows.begin.w), rows.it(rows.n - 1) if kind == 'last' else It(rows.end.w)
+    if kind == 'no deque': first.w[4] = None
+    if kind == 'other deque': last.w[4] = deque + 8
+    if kind == 'first map slot': first.w[3] += 8
+    if kind == 'last map slot': last.w[3] += 8
     if kind == 'no type record': C.c_void_p.from_buffer(rows.head, DEQUE_TYPE).value = None
     less, asked, _, _ = asker(rows, RULES['key'])
     sort(fw, rows, LESS() if kind == 'no comparator' else less, first, last)
     (call,) = fw.calls('fw_algo_sort_if')
-    head = first or rows.begin
-    assert list(call[1]) == [head.w[k] or 0 for k in range(6)]
+    assert list(call[1]) == [first.w[k] or 0 for k in range(6)]
     assert not asked and not fw.calls('fw_deque_at') and rows.serials() == list(range(rows.n))

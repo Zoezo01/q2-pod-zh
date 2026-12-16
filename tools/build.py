@@ -855,10 +855,13 @@ COPY_CALLS = ((0x5bfda4, 0x24c6fb5c), (0x5cdc24, 0x24c606ac), (0x5cf378, 0x24c60
 # marked rows: jal ringnav_playlist_add (playlists.c), which adds one marked song on the UI thread.
 PLAYLIST_ADD_THREAD = 0x4b4cd0
 SORT_TRIMS = (0x5d0900, 0x5d096c, 0x5d1218, 0x5d1284)
-# The jalr algo_sort_if of toolsQueryDbTable, toolsQueryDbTableAndSort and toolsQueryContentDbTable, each on the
-# list its query just read: they become jal ringnav_record_sort, libcstl's sort with each row moved by its bytes
-# (patch/record_sort.c).
-RECORD_SORTS = (0x5dee40, 0x5df078, 0x5df444)
+# Every jalr algo_sort_if on a list just read becomes jal ringnav_record_sort (patch/record_sort.c).
+# The query helpers and toolsLoadDirectory load t9 immediately before the call. getAllOftenRecord
+# and the five getMusicByAlbum variants load it before setting up the first iterator.
+RECORD_SORTS = {
+    4: (0x5dee40, 0x5df078, 0x5df444, 0x5d9510),
+    36: (0x50d894, 0x50df44, 0x50e198, 0x50e464, 0x50e730, 0x50e9fc),
+}
 # toolsReplceQuote's writers and duplicate checks pass the buffer size. The album and song
 # lists and Search pass strlen instead. Each jalr strlen becomes li v0,size, so the move a1,v0
 # in the quote call's delay slot passes the room stock cleared (first word and memset of the rest).
@@ -3059,9 +3062,10 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, PLAYLIST_ADD_THREAD-4) == lw['tk_thread_create'] and word(raw_demo, PLAYLIST_ADD_THREAD+4) == 0x248448c0,
           'playlist add: expected tk_thread_create(localmusic_playlist_add_selected)')  # addiu a0, a0, 0x4750
     patch_word(patched, PLAYLIST_ADD_THREAD, 0x0320f809, jal(ps['ringnav_playlist_add']), "one song's add runs on the UI thread")
-    for address in RECORD_SORTS:
-        check(word(raw_demo, address-4) == lw['algo_sort_if'], 'record sort: expected the algo_sort_if import')
-        patch_word(patched, address, 0x0320f809, jal(ps['ringnav_record_sort']), "sort a list's rows by moving their bytes")
+    for distance, calls in RECORD_SORTS.items():
+        for address in calls:
+            check(word(raw_demo, address-distance) == lw['algo_sort_if'], 'record sort: expected the algo_sort_if import')
+            patch_word(patched, address, 0x0320f809, jal(ps['ringnav_record_sort']), "sort a list's rows by moving their bytes")
     for address in SORT_TRIMS:
         patch_word(patched, address, branch(0x04110000, address, syms['toolsTrimLeft']),
                    jal(ps['ringnav_sort_key']), 'sort without a leading article')

@@ -1,5 +1,5 @@
-/* The library list sorts' moves (tools/build.py RECORD_SORTS): stock's three library queries hand
- * their list to libcstl's algo_sort_if, which moves every stSongInfo by the type's copy: each move
+/* The library and folder sorts (tools/build.py RECORD_SORTS): stock hands each list to libcstl's
+ * algo_sort_if, which moves every stSongInfo by the type's copy: each move
  * frees the strings it lands on and duplicates the ones it takes, and each swap allocates and frees
  * a spare row. A row owns its strings and nothing points into it (REC_SIZE), so its 88 bytes moved
  * whole are the same row. This is libcstl 2.2.0's algo_sort_if step for step: the same questions of
@@ -16,17 +16,22 @@ typedef struct {
                    slot, the deque, ... */
 } row_it;
 
-#define SPARE (~0u) /* the row an insertion places, or the pivot: libcstl's spare */
+#define SPARE (~0u)       /* the row an insertion places, or the pivot: libcstl's spare */
+enum { BLOCK_ROWS = 16 }; /* libcstl 2.2.0, _deque_iterator_next_n */
 struct rows {
-    void *deque;
+    void **blocks;
     row_less less;
-    unsigned n;
+    unsigned start, n;
     unsigned spare[REC_SIZE / 4],
         swap[REC_SIZE / 4]; /* and a swap's, which libcstl's algo_iter_swap allocates */
 };
 
+/* Sorting never grows the deque. Index its map directly instead of constructing and advancing a
+ * fresh iterator in deque_at for each side of every comparison and move. */
 static void *row(struct rows *s, unsigned i) {
-    return i == SPARE ? (void *)s->spare : deque_at(s->deque, i);
+    if (i == SPARE) return s->spare;
+    i += s->start;
+    return (char *)s->blocks[i / BLOCK_ROWS] + i % BLOCK_ROWS * REC_SIZE;
 }
 /* Whether row a comes before row b. r is the asking routine's answer word, cleared once on its
  * entry, as libcstl's: a comparator that leaves it alone answers what it last held. */
@@ -51,18 +56,13 @@ static void insertion(struct rows *s, unsigned n) {
     unsigned r = 0;
     for (unsigned b = 1; b < n; ++b) {
         move(s, SPARE, b);
-        if (before(s, SPARE, 0, &r)) {
-            for (unsigned k = b; k; --k) move(s, k, k - 1);
-            move(s, 0, SPARE);
-            continue;
-        }
+        int front = before(s, SPARE, 0, &r);
         unsigned at = b;
-        /* the first row said not before: reached only by an answer that changed when asked again */
-        while (before(s, SPARE, at - 1, &r)) {
+        while (at && (front || before(s, SPARE, at - 1, &r))) {
             move(s, at, at - 1);
-            if (!--at) break;
+            --at;
         }
-        move(s, at, SPARE);
+        if (at != b) move(s, at, SPARE);
     }
 }
 
@@ -123,19 +123,28 @@ static unsigned lg(unsigned n) { /* _algo_lg: floor(log2 n) */
     return k;
 }
 
-/* Called as stock's algo_sort_if, at its three library-query calls. */
+/* Called as stock's algo_sort_if. */
 void ringnav_record_sort(row_it first, row_it last, row_less less) {
     struct rows s; /* its two rows are written before they are read */
     _Static_assert(sizeof s.spare == REC_SIZE && sizeof s.swap == REC_SIZE, "a whole row each");
     row_it b, e;
     const char *type;
-    s.deque = first.w[4], s.less = less;
-    if (!less || !s.deque || !(type = P(s.deque, DEQUE_TYPE))) goto stock;
-    s.n = deque_size(s.deque), deque_begin(&b, s.deque), deque_end(&e, s.deque);
-    if (I(type, 0) != REC_SIZE || strcmp(type + 4, "stSongInfo") || first.w[0] != b.w[0] ||
-        first.w[3] != b.w[3] || last.w[0] != e.w[0] || last.w[3] != e.w[3])
+    void *deque = first.w[4];
+    if (!less || !deque || deque != last.w[4] || !(type = P(deque, DEQUE_TYPE)) ||
+        I(type, 0) != REC_SIZE || strcmp(type + 4, "stSongInfo"))
         goto stock;
+    deque_begin(&b, deque), deque_end(&e, deque);
+    if (first.w[0] != b.w[0] || first.w[3] != b.w[3] || last.w[0] != e.w[0] || last.w[3] != e.w[3])
+        goto stock;
+    s.n = deque_size(deque);
     if (s.n < 2) return;
+    /* deque_init starts at the end of a spare block: offset 16 means row 0 is in the next
+     * block. A deque that has lost rows at the front can start inside a block instead. */
+    unsigned long offset = (unsigned long)b.w[0] - (unsigned long)b.w[1];
+    if (!b.w[3] || (unsigned long)b.w[2] - (unsigned long)b.w[1] != BLOCK_ROWS * REC_SIZE ||
+        offset > BLOCK_ROWS * REC_SIZE || offset % REC_SIZE)
+        goto stock;
+    s.blocks = b.w[3], s.start = offset / REC_SIZE, s.less = less;
     if (s.n <= 200)
         insertion(&s, s.n);
     else
