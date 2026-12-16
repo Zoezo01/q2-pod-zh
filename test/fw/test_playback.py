@@ -2819,7 +2819,9 @@ def test_stocks_resume_of_an_album_keeps_that_album_alone(saved):
     info.value = LIBRARY
     assert saved.memory(saved.out) == 2 and saved.deques[saved.out] == rows
     info.value = 0xff10
-    assert saved.memory(saved.out) == 1 and saved.deques[saved.out] == [rows[0], rows[2]]
+    kept = [C.string_at(rows[i], O['REC_SIZE']) for i in (0, 2)]
+    assert saved.memory(saved.out) == 1
+    assert [C.string_at(r, O['REC_SIZE']) for r in saved.deques[saved.out]] == kept
 
 
 def test_the_same_song_twice_restores_twice(saved):

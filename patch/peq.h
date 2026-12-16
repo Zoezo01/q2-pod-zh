@@ -396,7 +396,8 @@ int tag_split_artists(void);
 int tag_split_has(const char *tag, const char *name, int artists);
 /* coverflow_albums.c: dst given src's rows; src destroyed */
 void songs_replace(void *dst, void *src);
-void *song_prefix(void *list, unsigned n);
+/* Exchange distinct rows and return row's new address. */
+void *song_swap(void *list, unsigned at, void *row);
 void *song_list(void);            /* coverflow_albums.c: an empty stSongInfo deque */
 void *favourites_of(void *songs); /* ratings.c: songs' My Fav ones, 0 for none */
 /* A card app's covers (coverflow.c) and the rows they show (addon.c) */

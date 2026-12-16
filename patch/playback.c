@@ -1379,16 +1379,9 @@ void playback_insert(unsigned at, unsigned n, int next) {
         for (unsigned i = n < PEND_LIMIT ? n : PEND_LIMIT; i-- > 0;) pend_front(at + i);
     playback_save();
 }
-/* Reverses the queue's rows [from, to). deque_at points into the deque's own storage and a row owns
- * its strings (REC_SIZE), so swapping two rows' bytes moves them without stock's copy. */
+/* Reverses the queue's rows [from, to). */
 static void reverse_rows(void *queue, unsigned from, unsigned to) {
-    char t[REC_SIZE];
-    while (from + 1 < to) {
-        char *a = deque_at(queue, from++), *b = deque_at(queue, --to);
-        memcpy(t, a, REC_SIZE);
-        memcpy(a, b, REC_SIZE);
-        memcpy(b, t, REC_SIZE);
-    }
+    while (from + 1 < to) song_swap(queue, from++, deque_at(queue, --to));
 }
 /* Play Next or Add: the tracks land at pos+1 (next) or the end, and every queue index moves with
  * them. The stock side (deque, shuffle pool, last pick, previous index, gapless preload) is kept

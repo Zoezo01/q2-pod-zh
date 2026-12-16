@@ -5,6 +5,7 @@
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.
   - In **Library → Genres**, choose a genre to browse its albums, then open an album to see its songs.
   - Opening **Hi-Res**, **Recently Played**, **Frequent**, **Recently Added** and **My Fav** uses less memory. Hi-Res also skips checking the paths of songs below its sample rate cutoff.
+  - Filtering a playlist or separating albums with the same name uses less memory, including when resuming an album after a restart.
   - **Playback → Digital Filters** adds **NOS**, which emulates non-oversampling for PCM on the Q2’s DAC.
   - Using the wheel and touchscreen together no longer leaves either one stuck after you lift your finger.
   - **Key Tone** retries missed clicks. If the buzzer received part of a command, the Q2 resends only the missing part.

@@ -38,11 +38,15 @@ void *song_list(void) {
     deque_init(d);
     return d;
 }
-/* Start a filtered list at the first row to drop. When all stay, no strings are copied. */
-void *song_prefix(void *list, unsigned n) {
-    void *out = song_list();
-    for (unsigned i = 0; i < n; ++i) _deque_push_back(out, deque_at(list, i));
-    return out;
+/* Each stSongInfo owns its strings. Move a kept row into the first gap and leave the
+ * rejected one in its place for deque_pop_back to free after the pass. */
+void *song_swap(void *list, unsigned at, void *row) {
+    void *dst = deque_at(list, at);
+    char tmp[REC_SIZE];
+    memcpy(tmp, dst, REC_SIZE);
+    memcpy(dst, row, REC_SIZE);
+    memcpy(row, tmp, REC_SIZE);
+    return dst;
 }
 /* dst emptied and given src's rows; src destroyed. */
 void songs_replace(void *dst, void *src) {
@@ -883,25 +887,24 @@ void *coverflow_split_artist(void *list) {
 /* ponytail: keeps the list's (stock's) order, not the card's album_before order; sort here if
  * Next/Previous after a restart shows it. */
 int album_only(void *list, void *r, int at) {
-    void *out = 0;
+    unsigned kept = 0, n = deque_size(list);
     const char *name = P(r, REC_ALBUM);
     int k = at, unknown = !name || !*name;
-    for (unsigned i = 0, n = deque_size(list); i < n; ++i) {
+    for (unsigned i = 0; i < n; ++i) {
         void *x = deque_at(list, i);
         const char *a = P(x, REC_ALBUM), *path = P(x, REC_PATH);
         int keep = unknown ? x == r || ((!a || !*a) && !spoken(path) && !library_scope_hidden(path))
                            : !album_cmp(x, r);
-        if (!keep && !out) out = song_prefix(list, i);
-        if (keep && out) {
-            if ((int)i == at) k = (int)deque_size(out);
-            _deque_push_back(out, x);
+        if (!keep) continue;
+        if (kept != i) {
+            void *dst = song_swap(list, kept, x);
+            if (x == r) r = dst; /* stock resume compares against a row in this list */
+            if ((int)i == at) k = (int)kept;
         }
+        ++kept;
     }
-    if (!out) return at;
-    if (deque_size(out))
-        songs_replace(list, out);
-    else
-        deque_destroy(out);
+    if (!kept) return at; /* no match: leave the original list intact */
+    for (; n > kept; --n) deque_pop_back(list);
     return k;
 }
 static void rank_by(order_t *v, const char *sql) {

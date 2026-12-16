@@ -13,7 +13,7 @@ import pytest
 
 import host
 import test_playlist_art
-from conftest import O, Card as BaseCard, Config, Deques, Dirent, Externpic, Files, ask_cover, block, claim, fnv1a, high_halves, in_fork, libc, ogg as ogg_file
+from conftest import O, Card as BaseCard, Config, Deques, Dirent, Externpic, Files, Rows, ask_cover, block, claim, fnv1a, high_halves, in_fork, libc, ogg as ogg_file
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CX, TOP, ART, ONE, MISS = 187, 13, 160, 65536, 99
@@ -2790,13 +2790,14 @@ def test_filtering_a_unique_list_leaves_the_original_records_in_place(fw):
 
 
 def test_album_only_keeps_the_album_s_tracks_in_order_and_where_the_track_went(fw):
-    q = Deques(fw)
+    q = Rows(fw)
     recs = [Rec('A', '/m/A/1.flac'), Rec('B', '/m/B/1.flac'), Rec('a', '/m/A/2.flac'), Rec('A', '/m/X/1.flac'),
             Rec('A', '/m/A/3.flac')]
-    listed = q.new([r.p for r in recs])
+    listed = q.rows(r.p for r in recs)
     only = fw.fn('album_only', C.c_int, C.c_void_p, C.c_void_p, C.c_int)
-    assert only(listed, recs[2].p, 2) == 1
-    assert q[listed] == [recs[0].p, recs[2].p, recs[4].p]  # a same-named album in another folder is another album
+    assert only(listed, q[listed][2], 2) == 1
+    assert [field(r, 0x0c) for r in q[listed]] == ['/m/A/1.flac', '/m/A/2.flac', '/m/A/3.flac']
+    assert q.peak == 5 and q.live() == 3 and not fw.calls('fw_deque_assign')
     other = q.new([recs[1].p, recs[3].p])
     assert only(other, recs[0].p, 1) == 1 and q[other] == [recs[1].p, recs[3].p]  # none of it: untouched
     assert len(q.lists) == 2
@@ -2807,16 +2808,15 @@ def test_album_only_keeps_the_unknown_album_card_s_songs_and_the_resumed_one(fw)
     spoken and scoped-out ones are not, unless one is what was playing."""
     Files(fw, {'/mnt/data/q2-library-scope': b'0/mnt/mmc/Hidden\n'})
     fw.mock('tk_str_start_with', lambda s, prefix, *_: C.string_at(s).startswith(C.string_at(prefix)))
-    q = Deques(fw)
+    q = Rows(fw)
     recs = [Rec(path='/mnt/mmc/Loose A/x.flac'), Rec(path='/mnt/mmc/Podcasts/Show/1.mp3'),
             Rec(path='/mnt/mmc/Hidden/h.flac'), Rec(path='/mnt/mmc/Loose B/y.flac'), Rec(path='/mnt/mmc/Loose/b.m4b'),
             Rec(path='/mnt/mmc/audiobooks/Book/1.mp3'), Rec('A', '/mnt/mmc/A/1.flac')]
     only = fw.fn('album_only', C.c_int, C.c_void_p, C.c_void_p, C.c_int)
-    listed = q.new([r.p for r in recs])
-    assert only(listed, recs[3].p, 3) == 1 and q[listed] == [recs[0].p, recs[3].p]
-    for i, kept in ((1, [0, 1, 3]), (2, [0, 2, 3]), (4, [0, 3, 4])):  # what was playing stays, whatever the card shows
-        listed = q.new([r.p for r in recs])
-        assert only(listed, recs[i].p, i) == kept.index(i) and q[listed] == [recs[k].p for k in kept]
+    for i, kept in ((3, [0, 3]), (1, [0, 1, 3]), (2, [0, 2, 3]), (4, [0, 3, 4])):
+        listed = q.rows(r.p for r in recs)
+        assert only(listed, q[listed][i], i) == kept.index(i)
+        assert [field(r, 0x0c) for r in q[listed]] == [field(recs[k].p, 0x0c) for k in kept]
 
 
 @pytest.fixture(scope='module')

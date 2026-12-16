@@ -459,19 +459,17 @@ static void fav_titles(void *list, int n) {
 /* Playlists bypass songtable; filter their displayed copies, never their stored rows (Cover
  * Flow's turned playlist too). */
 int music_records(void *list, int discovery) {
-    unsigned n = deque_size(list);
-    void *music = 0;
+    unsigned n = deque_size(list), kept = 0;
     for (unsigned i = 0; i < n; ++i) {
         void *r = deque_at(list, i);
         const char *path = P(r, REC_PATH);
-        if (I(r, REC_TYPE) == 8 && (discovery ? library_scope_hidden(path) : spoken(path))) {
-            if (!music) music = song_prefix(list, i);
-        } else if (music)
-            _deque_push_back(music, r);
+        if (I(r, REC_TYPE) == 8 && (discovery ? library_scope_hidden(path) : spoken(path)))
+            continue;
+        if (kept != i) song_swap(list, kept, r);
+        ++kept;
     }
-    if (!music) return (int)n;
-    songs_replace(list, music);
-    return (int)deque_size(list);
+    for (; n > kept; --n) deque_pop_back(list);
+    return (int)kept;
 }
 /* V1.39 load_localclass_list: each top-level song list runs one query, sets its title and
  * copies the staging deque to the showlist (0x517190). Fill the showlist directly instead. */

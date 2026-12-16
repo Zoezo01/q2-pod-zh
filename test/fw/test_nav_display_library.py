@@ -3694,7 +3694,6 @@ class Library:
         for name, handle in (('p_deque_showlist', self.show), ('tools_pdeq_directory', self.dir),
                              ('pdeq_albumcoverlist', self.covers)):
             ctx_ptr(fw, name).value = handle
-        fw.mock('fw_deque_pop_back', lambda q, *_: self.d[q].pop() and 0)
 
     def staging(self):
         """The deque a query fills now: staged_into points tools_pdeq_directory at its own."""
@@ -4121,7 +4120,8 @@ def test_a_playlist_hides_its_spoken_songs(fw, records):
             records.song(title=b'folder', path=b'/mnt/mmc/Podcasts', kind=4)]
     load = Localclass(fw, lib, rows)
     assert load(0xff20) == 2 and load.shown() == [b'song', b'folder']
-    load.rows = rows[1:-1]
+    assert not fw.calls('fw__create_deque') and not fw.calls('fw_deque_assign')
+    load.rows = [records.song(path=b'/mnt/mmc/Podcasts/show.mp3'), records.song(path=b'/mnt/mmc/x.m4b')]
     assert load(0xff20) == 0 and not load.shown()
 
 
