@@ -207,6 +207,7 @@ struct {
     int reads[64], read_sizes[64], read_calls, read_at, waits[16], wait_calls, wait_pid, opened, fclosed;
     long seek_from, seek_to;
     char meminfo[512], feed[1 << 18];
+    unsigned watch_offset, requested;
 } s;
 static jmp_buf out;
 static void *f_calloc(size_t n, size_t size) { return s.no_calloc ? 0 : calloc(n, size); }
@@ -258,6 +259,16 @@ static FILE *f_fopen(const char *path, const char *mode) {
     return f;
 }
 static int f_fclose(FILE *f) { ++s.fclosed; return fclose(f); }
+static size_t f_fread(void *buf, size_t size, size_t count, FILE *f) {
+    if (ftell(f) == s.watch_offset) s.requested += size * count;
+    /* A short meminfo read must hide a stale field beyond its last byte. */
+    static const char stale[] = "MemAvailable: 0 kB\n";
+    if (size == 1 && count >= sizeof stale) {
+        memset(buf, ' ', count);
+        memcpy((char *)buf + count - sizeof stale, stale, sizeof stale);
+    }
+    return fread(buf, size, count, f);
+}
 static int f_fseek(FILE *f, long at, int whence) {
     return fseek(f, s.seek_from && at >= s.seek_from ? at - s.seek_from + s.seek_to : at, whence);
 }
@@ -272,6 +283,7 @@ static int f_fseek(FILE *f, long at, int whence) {
 #define read f_read
 #define waitpid f_waitpid
 #define kill f_kill
+#define fread f_fread
 #define fopen f_fopen
 #define fclose f_fclose
 #define fseek f_fseek
@@ -298,7 +310,8 @@ int run_child(const char *path) { if (setjmp(out)) return 1; chapters_start(path
             ('dups', C.c_int * 16), ('fcntl_args', C.c_int * 3), ('reads', C.c_int * 64),
             ('read_sizes', C.c_int * 64)] + [(k, C.c_int) for k in ('read_calls', 'read_at')] + [
             ('waits', C.c_int * 16)] + [(k, C.c_int) for k in ('wait_calls', 'wait_pid', 'opened', 'fclosed')] + [
-            ('seek_from', C.c_long), ('seek_to', C.c_long), ('meminfo', C.c_char * 512), ('feed', C.c_char * (1 << 18))]
+            ('seek_from', C.c_long), ('seek_to', C.c_long), ('meminfo', C.c_char * 512), ('feed', C.c_char * (1 << 18)),
+            ('watch_offset', C.c_uint), ('requested', C.c_uint)]
     s = Script.in_dll(fake, 's')
     TEXT = b';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=3\nEND=9\ntitle=end\n'
     def setup(**flags):
@@ -404,6 +417,15 @@ int run_child(const char *path) { if (setjmp(out)) return 1; chapters_start(path
     assert index('pad.m4b', atom(b'free', b'') + moov) == 5000007*16
     assert index('large.m4b', atom(b'moov', stsz, large=True) + atom(b'stsz', struct.pack('>4xII', 0, 2), large=True)) == 11*16
     assert index('tail.m4b', ftyp + struct.pack('>I4s', 0, b'moov') + stsz) == 9*16
+    # A damaged moov with an all-ones extended size still contains a complete sample table.
+    assert index('damaged.m4b', struct.pack('>I4sQ', 1, b'moov', 2**64 - 1) + stsz) == 9*16
+    # Read a complete child header, but never borrow a byte of the next top-level box to finish one.
+    tail = d/'boundary.m4b'
+    for n in (7, 8):
+        tail.write_bytes(atom(b'moov', atom(b'free', b'')[:n]) + stsz)
+        setup(watch_offset=8)
+        assert fake.mp4_index_bytes(str(tail).encode()) == 9*16
+        assert s.requested == (8 if n == 8 else 0)
     assert index('short.m4b', struct.pack('>I', 4) + moov) == 0
     assert index('over.m4b', struct.pack('>I4s', 16, b'moov') + struct.pack('>I4s', 28, b'trak') + stsz) == 9*16
     assert index('five.m4b', box(*[b'moov']*5)) == 9*16
@@ -441,8 +463,14 @@ int run_child(const char *path) { if (setjmp(out)) return 1; chapters_start(path
     assert fits(lines.format(need)) == 1
     assert fits(lines.format(need - 1)) == 0
     assert fits(lines.format(0), str(d/'song.mp3').encode()) == 1
-    assert fits('MemTotal:       99999999 kB\n') == 1
+    assert fits('MemTotal:       99999999 kB\n') == 1  # no MemAvailable in the bytes read
     assert fits(None) == 1
     assert fits(lines.format(need) + ' '*600) == 1
     assert fits(lines.format(need), fopen_errno=79) == 0
+    assert fits(None, fopen_errno=79) == 1  # without a memory estimate the player decides
+    # A long meminfo leaves one byte of the 512-byte buffer for the terminator.
+    info = d/'meminfo'
+    info.write_bytes(b'MemAvailable: 42 kB\n' + b' ' * 600)
+    setup(meminfo=str(info).encode())
+    assert fake.mem_available_kb() == 42 and s.requested == 511
 print('Chapters: parser, QuickTime, Nero, ID3, FLAC and Ogg, literal filenames, empty/error, timeout, cancellation, output cap and MP4 index estimate passed.')
