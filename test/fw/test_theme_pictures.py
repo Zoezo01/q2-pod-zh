@@ -544,8 +544,8 @@ def test_no_memory_for_the_copy_draws_none(fw, card, world):
     assert len(pics.unloads) == 1 and not pics.draws
 
 
-def cover_page(fw, card, st, world, files):
-    picked(fw, card, files)
+def cover_page(fw, card, st, world, files, lines=()):
+    picked(fw, card, files, lines=lines)
     win = world.window('playing_page')
     st('np_win', C.c_void_p).value = win
     parent = world.add(win, 'art_page')
@@ -566,19 +566,56 @@ def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_chang
     pair(0)
     paint()
     assert opacity == [(cover, 0)]
-    draws = [(2, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
-    assert pics.draws == draws
-    assert pics.picture(2)[4][-4:] == bytes((3, 3, 7, 64))
+    draws = [(3, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
+    assert pics.draws == draws  # 2: the cover cropped, let go once masked (no spin)
+    assert pics.picture(3)[4][-4:] == bytes((3, 3, 7, 64))
     paint()
     assert pics.draws == draws * 2 and len(pics.loads) == len(pics.unloads) == 3
     world[cover].props['image'] = 'changed'
     card.files['changed'] = png(5, 5, 6)
     paint()
-    assert pics.picture(3)[4][-4:] == bytes((4, 4, 7, 128))
+    assert pics.picture(5)[4][-4:] == bytes((4, 4, 7, 128))
     pair(1)
     paint()
     assert opacity[-1] == (cover, 255) and pics.destroyed == list(pics.made)[2:]
     assert len(pics.draws) == 6
+
+
+@pytest.mark.parametrize('w, h, last', [(8, 4, (5, 3)), (4, 8, (3, 5))])
+def test_a_masked_cover_not_square_shows_its_middle_unstretched(fw, card, st, world, w, h, last):
+    _, pics, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(2, 2, 6)})
+    card.files['album'] = png(w, h, 6)
+    paint()
+    assert pics.picture(2)[4][-4:] == bytes((*last, 7, 255))  # stretched, it was the corner: (7, 3) or (3, 7)
+
+
+@pytest.mark.parametrize('line, ms', [(b'cover spin', 33), (b'cover spin 25', 25), (b'cover spin 400', 400),
+                                      (b'cover spin 24', 0), (b'cover spin 401', 0), (b'cover spin x', 0),
+                                      (b'cover spin 50 60', 0)])
+def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, world, line, ms):
+    clock, playing = Clock(fw), [2]
+    fw.mock('mclGetPlayStatus', lambda *_: playing[0])
+    g(fw, 'g_backlight_status', 1)
+    _, pics, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(8, 8, 6)}, lines=(line,))
+    shown = []
+    fw.mock('widget_invalidate_force', lambda w, r, *_: shown.append(rect(r)) or 0)
+    poll = fw.fn('theme_pictures_poll', None)
+    paint()
+    loads, made = len(pics.loads), len(pics.made)
+    assert pics.destroyed == ([] if ms else [list(pics.made)[1]])  # the cropped copy kept only to turn
+    for _ in range(45):  # 45 steps: 90 degrees
+        clock.now += max(ms, 25)
+        poll()
+        paint()
+    assert shown == ([(7, 9, 8, 8)] * 45 if ms else [])
+    assert len(pics.loads) == loads and len(pics.made) == made  # no load, no new bitmap a step
+    assert pics.picture(2)[4][4:8] == (bytes((0, 3, 7, 128)) if ms else bytes((0, 0, 7, 128)))
+    clock.now += ms - 1
+    poll()
+    clock.now += 1
+    playing[0] = 3
+    poll()
+    assert len(shown) == (45 if ms else 0)  # not yet due, then paused
 
 
 @pytest.mark.parametrize('failure', ['no image', 'no memory', 'bad format', 'invalid mask', 'too large', 'no mask'])
