@@ -12390,7 +12390,7 @@ assert [row_text(r) for r in m.nodes[view]['children']]==['Theme: Compact','Stat
 m,view,_=display({'THEME':'4'},sub=4)
 assert [row_text(r) for r in m.nodes[view]['children']]==['Minimal','Modern','Classic','Classic Modern'] and m.icons_set==['unselect']*4; passed()
 # An installed theme picked (theme_pick.c): its copy, Slate on Compact, is this start's. The Theme row names it, and the
-# picker lists the built-ins, the card's two themes by name in its order, then Card Theme (the Studio's file there),
+# picker lists the built-ins, the card's two themes by name in its order, then Theme (the Studio's file there),
 # Slate ticked. Slate's update (theme_sync) copies it again, with a font at its cap and a picture.
 class PickMachine(QueueMachine):
     files={}  # read_all's answers, whole
@@ -12413,7 +12413,7 @@ PickMachine.files={'/mnt/data/q2pod-theme.pick':slate,'/mnt/mmc/Q2Pod/themes/sla
 m,view,_=display({'THEME':'4','THEME_ID':'slate'},cls=PickMachine)
 assert row_text(m.nodes[view]['children'][0])=='Theme: Slate'
 m,view,_=display({'THEME':'4','THEME_ID':'slate'},sub=4,cls=PickMachine)
-assert [row_text(r) for r in m.nodes[view]['children']]==['Minimal','Modern','Classic','Classic Modern','Slate','Ember Glow','Card Theme']
+assert [row_text(r) for r in m.nodes[view]['children']]==['Minimal','Modern','Classic','Classic Modern','Slate','Ember Glow','Theme']
 assert m.icons_set==['unselect']*4+['select','unselect','unselect']
 font,picture=bytes(range(256))*512,b'\x89PNG\r\n\x1a\n'+bytes(range(250))*160  # 131,072 and 40,008 bytes
 got={'/mnt/data/q2pod-theme.pick':slate,'/mnt/data/q2pod-theme.pick.regular.ttf':font,'/mnt/data/q2pod-theme.pick.bar.png':picture}

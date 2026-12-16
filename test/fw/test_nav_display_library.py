@@ -1382,7 +1382,7 @@ def test_minimal_to_classic_modern_saves_classic_s_preset(fw):
     assert [w for w in preset_writes(cm, stored) if w[0] != 'STATUSBAR'] == preset_writes(theme_of(CLASSIC), stored)
 
 
-# Installed themes (theme_pick.c): the card's Q2Pod/themes/<id> after the built-ins, by name, then Card Theme while the
+# Installed themes (theme_pick.c): the card's Q2Pod/themes/<id> after the built-ins, by name, then "Theme" while the
 # Studio's file applies or is on the card beside a running pick; one row ticked, what this start runs.
 THEMES_DIR, STUDIO = '/mnt/mmc/Q2Pod/themes', '/mnt/mmc/Q2Pod/theme.txt'
 STUDIO_COPY = '/mnt/data/q2pod-theme'
@@ -1442,7 +1442,7 @@ def config_writes(fw):
 @pytest.mark.parametrize('studio', [False, True])
 @pytest.mark.parametrize('n', [0, 1, 3])
 def test_installed_themes_follow_the_built_ins_in_the_cards_order(fw, n, studio):
-    """Card Theme isn't listed for the Studio's file that doesn't apply: there a press would do nothing."""
+    """The Theme row isn't listed for the Studio's file that doesn't apply: there a press would do nothing."""
     names = [b'Slate', b'Ember Glow', b'Birch'][:n]
     ThemeCard(fw, zip(['slate', 'ember', 'birch'], [theme_txt(name=m, base=b) for m, b in zip(names, [b'compact', b'Minimal', b'MODERN'])]),
               {STUDIO: STUDIO_THEME} if studio else {})
@@ -1479,15 +1479,15 @@ def test_the_pick_is_ticked_and_named_on_the_theme_row(fw):
 def test_the_studios_applied_file_is_ticked_and_a_live_switch_keeps_it_so(fw):
     ThemeCard(fw, [('slate', theme_txt(base=b'modern'))], {STUDIO: STUDIO_THEME, STUDIO_COPY: STUDIO_THEME})
     ui, page, under = theme_picker(fw, THEME_ID=b'slate')
-    assert ticked(page) == ['Card Theme'] and readings(under)['Theme'] == 'Minimal'
+    assert ticked(page) == ['Theme'] and readings(under)['Theme'] == 'Minimal'
     pick(ui, page, theme_of(MODERN))  # live, the Studio's file still over it
-    assert writes(fw)[0] == ('THEME', MODERN) and ticked(page) == ['Card Theme'] and readings(under)['Theme'] == 'Modern'
+    assert writes(fw)[0] == ('THEME', MODERN) and ticked(page) == ['Theme'] and readings(under)['Theme'] == 'Modern'
 
 
 def test_the_studios_applied_copy_is_ticked_with_the_card_out(fw):
     ThemeCard(fw, [], {STUDIO_COPY: STUDIO_THEME})
     _, page, _ = theme_picker(fw)
-    assert picks(page.view()) == [(t, 'unselect') for t in BUILT_INS] + [('Card Theme', 'select')]
+    assert picks(page.view()) == [(t, 'unselect') for t in BUILT_INS] + [('Theme', 'select')]
 
 
 @pytest.mark.parametrize('listed', [[], [('slate', theme_txt(base=b'modern'))]])  # the card out; the pick's folder gone
@@ -1507,7 +1507,7 @@ def test_under_a_theme_that_takes_no_card_colours_the_built_in_is_ticked(fw, the
     """Classic takes only the Studio file's battery style: it is ticked. Compact isn't offered: nothing is."""
     ThemeCard(fw, [], {STUDIO: STUDIO_THEME, STUDIO_COPY: STUDIO_THEME})
     _, page, _ = theme_picker(fw, THEME=theme)
-    assert ticked(page) == (['Classic'] if theme == CLASSIC else ['Card Theme'])
+    assert ticked(page) == (['Classic'] if theme == CLASSIC else ['Theme'])
 
 
 def test_a_pick_set_aside_after_two_failed_starts_gives_the_tick_back_to_its_base(fw):
@@ -1542,7 +1542,7 @@ def test_a_pick_that_cant_be_copied_says_so_and_changes_nothing(fw, st):
     ui, page, _ = theme_picker(fw)
     prompts = Prompts(fw, 10, st)
     tap(ui, page, 'Slate')
-    assert [p[3] for p in prompts.seen] == ['Restart to apply?', 'Could not save card theme']
+    assert [p[3] for p in prompts.seen] == ['Restart to apply?', 'Could not save theme']
     assert not {PICK, PICK + '.tmp'} & set(card.files) and not config_writes(fw) and not writes(fw)
     assert not fw.calls('stock_reboot_trampoline')
 
@@ -1593,10 +1593,10 @@ def test_the_last_home_and_clock_lines_count_as_the_base_line_does(fw, lines, ow
 
 
 @pytest.mark.parametrize('job', [JOB_INSTALL, JOB_CHECK])
-@pytest.mark.parametrize('row', ['Slate', 'Modern', 'Card Theme'])
+@pytest.mark.parametrize('row', ['Slate', 'Modern', 'Theme'])
 def test_a_restart_from_the_picker_waits_for_an_app_store_job_but_a_check(fw, st, row, job):
     """An install's or remove's theme_sync copies into the pick's files, and the restart would reboot in its middle: a
-    pick, a built-in or Card Theme ending the running pick waits (Setup's shelf_hold_restart). A check writes none: they
+    pick, a built-in or the Studio file ending the running pick waits (Setup's shelf_hold_restart). A check writes none: they
     ask, here cancelled."""
     glow = theme_txt(b'accent #ff00aa', name=b'Ember Glow', base=b'modern')
     card = ThemeCard(fw, [('slate', theme_txt(base=b'modern')), ('ember', glow)], {PICK: glow, STUDIO: STUDIO_THEME})
@@ -1623,7 +1623,7 @@ def test_the_ticked_pick_again_changes_nothing(fw, st):
 
 
 @pytest.mark.parametrize('answer', [0, 10])
-@pytest.mark.parametrize('row', ['Modern', 'Minimal', 'Card Theme'])
+@pytest.mark.parametrize('row', ['Modern', 'Minimal', 'Theme'])
 def test_a_built_in_or_card_theme_ends_the_pick_with_a_restart(fw, st, row, answer):
     """Even its own base, and Minimal, a live switch from Modern otherwise: the pick's colours are the start's. Cancelled,
     the pick stays."""
@@ -1646,7 +1646,7 @@ def test_card_theme_ticked_changes_nothing(fw, st):
     card = ThemeCard(fw, [], {STUDIO: STUDIO_THEME, STUDIO_COPY: STUDIO_THEME})
     ui, page, _ = theme_picker(fw)
     prompts = Prompts(fw, 10, st)
-    tap(ui, page, 'Card Theme')
+    tap(ui, page, 'Theme')
     assert prompts.seen == [] and not fw.calls('stock_reboot_trampoline') and card.files[STUDIO_COPY] == STUDIO_THEME
 
 

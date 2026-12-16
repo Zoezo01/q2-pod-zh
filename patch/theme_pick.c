@@ -1,11 +1,11 @@
 /* Appearance → Theme's installed themes (settings.c ringnav_display, after the built-ins): each
  * folder Q2Pod/themes/<id> on the card (id as a card app's, valid_id) whose theme.txt is one to
  * pick (card_theme_head: whole, a name, and a base that takes a card theme's colours), by its name;
- * then Card Theme while the Studio's file applies, or is on the card beside a pick. The row ticked
- * is what this start runs (card_theme_on): the pick (IPOD THEME_ID names it), else Card Theme, else
+ * then "Theme" while the Studio's file applies, or is on the card beside a pick. The row ticked
+ * is what this start runs (card_theme_on): the pick (IPOD THEME_ID names it), else "Theme", else
  * the built-in. A pick copies the theme's files to /mnt/data (copies), names it in THEME_ID, writes
  * its base as THEME with its preset, then its home and clock lines (pick_lines), and restarts
- * (card_theme_load reads the copy); Card Theme ends a pick and restarts. The App Store's worker
+ * (card_theme_load reads the copy). "Theme" ends a pick and restarts. The App Store's worker
  * keeps the pick's copies in step with its theme (theme_sync, theme_removing).
  * ponytail: rows in readdir's order, unsorted, as the Language page's. */
 #include "navigation.h"
@@ -136,10 +136,10 @@ const char *theme_sync(const char *id) {
     if (strcmp(was, id)) {
         int copied = copy_pair(was, id, 0);
         if (!copied) return 0;
-        if (copied < 0) return N_("Could not save card theme");
+        if (copied < 0) return N_("Could not save theme");
     } else if (pick_copy(id) < 0)
-        return N_("Could not save card theme");
-    return N_("Card theme saved. Restart to apply");
+        return N_("Could not save theme");
+    return N_("Theme saved. Restart to apply");
 }
 /* The App Store's worker, before theme id's remove: while it is the pick, its copies and count go,
  * its base shows from the next start, and the toast that says so; else 0. THEME_ID stays
@@ -151,7 +151,7 @@ const char *theme_removing(const char *id) {
         theme_unpick(), unlink(CT_TRY);
     else if (!copy_pair(was, id, 1))
         return 0;
-    return N_("Card theme removed. Restart to finish");
+    return N_("Theme removed. Restart to finish");
 }
 
 /* After its base's preset, a pick's own (FORMAT.md): its copy's last "home split|full" line as Home
@@ -182,7 +182,7 @@ static int store_pick(void *ctx, event_t *event) {
      * shares pick_copy's files, and a check writes none */
     if (shelf_hold_restart() || !restart_asked()) return 0;
     if ((base = pick_copy(tp.id[i])) < 0) {
-        toast(tr("Could not save card theme"));
+        toast(tr("Could not save theme"));
         return 0;
     }
     toolsWriteConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", tp.id[i]);
@@ -217,10 +217,10 @@ void theme_pick_rows(widget_t *view) {
     }
     if (d) closedir(d);
     /* What runs is ticked with no row listed too (the card out, its folder gone): the pick by its
-     * name, a row a press leaves (ctx -1, tp.on's), and Card Theme while it applies; else Card
-     * Theme only beside a running pick while the Studio's file is on the card, where a press ends
-     * the pick (elsewhere a press would do nothing). */
+     * name, a row a press leaves (ctx -1, tp.on's), and "Theme" while the Studio file applies. Show
+     * "Theme" otherwise only beside a running pick while the Studio's file is on the card, where a
+     * press ends the pick (elsewhere a press would do nothing). */
     if (on == 2 && tp.on < 0) pick_row(view, 1, card_theme_name(), store_pick, -1);
     if (on == 1 || (on == 2 && !access(CT_SRC, 0)))
-        pick_row(view, on == 1, tr("Card Theme"), studio_pick, 0);
+        pick_row(view, on == 1, tr("Theme"), studio_pick, 0);
 }

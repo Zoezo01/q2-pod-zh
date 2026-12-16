@@ -921,15 +921,15 @@ void setting_text(int i) {
     const scheme_t *S = scheme();
     /* the card theme's rows (card_theme_sets) name it, not a stored value */
     const char *const names[] = {
-        card_theme_sets(SETTING_ACCENT) ? N_("Accent: Card Theme")
+        card_theme_sets(SETTING_ACCENT) ? N_("Accent: Theme")
         : S->label                      ? (const char *)0
                                         : accent_names[a],
         home[st.home],
-        card_theme_sets(SETTING_BATTERY) ? N_("Battery: Card Theme") : battery[st.battery],
+        card_theme_sets(SETTING_BATTERY) ? N_("Battery: Theme") : battery[st.battery],
         (const char *)0,
         (const char *)0,
         (const char *)0,
-        card_theme_sets(SETTING_LIGHT) ? N_("Light Mode: Card Theme") : light[st.light]
+        card_theme_sets(SETTING_LIGHT) ? N_("Light Mode: Theme") : light[st.light]
     };
     char text[192];
     if (i == 0 && S->label) {
@@ -1024,7 +1024,7 @@ int display_open(void *ctx, event_t *event) {
 static int setting_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     if (card_theme_sets(i)) { /* nothing to cycle or save while the card theme sets it */
-        toast(tr("Set by the card theme"));
+        toast(tr("Set by theme"));
         return 0;
     }
     const theme_t *T = theme();

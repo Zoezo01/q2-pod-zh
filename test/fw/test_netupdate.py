@@ -4644,7 +4644,7 @@ def test_a_theme_installs_into_its_folder_and_removes_without_a_trace(fw):
     before = on_card(s.card)
     s.online_click(1)  # Chalk's Install
     assert s.sh.job == JOB_INSTALL and s.sh.app == TH_ROW and fw.fn('shelf_busy', C.c_char_p)() is None
-    assert s.run() == 0 and s.toasts[-1] == 'Card theme saved. Restart to apply' and s.labels() == ['Installed', 'Install']
+    assert s.run() == 0 and s.toasts[-1] == 'Theme saved. Restart to apply' and s.labels() == ['Installed', 'Install']
     assert s.net.urls == [TH_GET + b'chalk-2/chalk.zip']
     added = {k: v for k, v in on_card(s.card).items() if before.get(k) != v}
     assert added == {CHALK: theme_txt(), b'/mnt/mmc/Q2Pod/themes/chalk/LICENSE.txt': b'MIT', PICK: theme_txt()}
@@ -4655,7 +4655,7 @@ def test_a_theme_installs_into_its_folder_and_removes_without_a_trace(fw):
     s.click(1)
     assert s.labels()[0] == 'Press again to remove' and not s.workers
     s.click(1)
-    assert s.run() == 0 and s.toasts[-1] == 'Card theme removed. Restart to finish' and s.labels() == ['Install', 'Install']
+    assert s.run() == 0 and s.toasts[-1] == 'Theme removed. Restart to finish' and s.labels() == ['Install', 'Install']
     assert on_card(s.card) == {k: v for k, v in before.items() if k != PICK}
     fw.fn('shelf_tab', None, C.c_int)(0)
     s.click(1)  # Foo's Install: its own toast, not the theme's note (sh_start clears it)
@@ -4670,7 +4670,7 @@ def test_an_update_of_the_theme_in_use_whose_copy_fails_says_so(fw):
     s = theme_store(fw, {CHALK: theme_txt(b'1')}, zip_=theme_zip(files={'Q2Pod/themes/chalk/theme.txt': no_base}))
     s.card.files[PICK] = theme_txt(b'1')
     s.online_click(1)
-    assert s.run() == 0 and s.toasts[-1] == 'Could not save card theme' and s.labels()[0] == 'Installed'
+    assert s.run() == 0 and s.toasts[-1] == 'Could not save theme' and s.labels()[0] == 'Installed'
     assert s.card.files[CHALK] == no_base and s.card.files[PICK] == theme_txt(b'1')
 
 

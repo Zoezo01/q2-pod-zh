@@ -701,7 +701,7 @@ static inline __attribute__((always_inline)) unsigned mono_icon(unsigned r, unsi
            (grey * (tint & 255) / 255) << 16;
 }
 unsigned card_theme_home_mark_color(void);
-/* theme_pick.c: Appearance → Theme's installed themes and Card Theme, after the built-ins
+/* theme_pick.c: Appearance → Theme's installed themes and the Studio file, after the built-ins
  * (settings.c ringnav_display), the pick's copies gone, and IPOD THEME_ID read */
 void theme_pick_rows(widget_t *view);
 void theme_unpick(void);

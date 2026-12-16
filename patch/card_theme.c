@@ -277,7 +277,7 @@ void card_theme_load(void) {
             theme_unpick();
         else
             rename(CT_DST, CT_BAD);
-        ct.note = N_("Card theme turned off after a failed start");
+        ct.note = N_("Theme turned off after a failed start");
         drop(1);
         return;
     }
@@ -466,24 +466,23 @@ void card_theme_sync(void) {
         if (*__errno_location() != 2 || !card_mounted()) return;
         /* told only with no pick's copy: the pick runs on, the restart changes nothing */
         if ((!access(CT_DST, 0) || !access(CT_BAD, 0)) && access(CT_PICK, 0))
-            note = N_("Card theme removed. Restart to finish");
+            note = N_("Theme removed. Restart to finish");
         unlink(CT_DST), unlink(CT_BAD), unlink(CT_SEEN);
         if (access(CT_PICK, 0)) unlink(CT_TRY);
     } else {
         unsigned n = 0;
         char *b = read_all(CT_SRC, CT_MAX, &n);
         if (!b || !whole(b, n)) {
-            note = told_once(CT_SRC, CT_SEEN, CT_SEEN ".tmp") ? 0
-                                                              : N_("Card theme file can't be used");
+            note = told_once(CT_SRC, CT_SEEN, CT_SEEN ".tmp") ? 0 : N_("Theme file can't be used");
         } else {
             unlink(CT_SEEN);
             /* the same bytes are not written again each mount */
             if (!file_holds(CT_DST, b, n, CT_MAX) && !file_holds(CT_BAD, b, n, CT_MAX)) {
                 if (blob_io(CT_DST, CT_DST ".tmp", b, n, 1))
                     unlink(CT_BAD), unlink(CT_TRY), theme_unpick(),
-                        note = N_("Card theme saved. Restart to apply");
+                        note = N_("Theme saved. Restart to apply");
                 else
-                    unlink(CT_DST ".tmp"), note = N_("Could not save card theme");
+                    unlink(CT_DST ".tmp"), note = N_("Could not save theme");
             }
         }
         free(b);

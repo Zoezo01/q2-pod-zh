@@ -467,7 +467,7 @@ def test_classic_asks_to_restart_and_boots_into_its_own_geometry(fw, library, tm
     assert q2.protect == [] and written(q2, 0) == []  # Minimal is SET0, what stock's text holds
     minimal = client(q2)
     appearance(q2)
-    q2.fw.mock('fw_access', lambda *_: -1)  # no Studio file on the card: no Card Theme row
+    q2.fw.mock('fw_access', lambda *_: -1)  # no Studio file on the card: no row for it
     q2.screen.click('Theme')
     assert sorted(q2.screen.rows()) == sorted(themes[:4])  # a row for each theme in assets/themes but Compact, a card theme's base
     q2.confirm = 0  # Cancel
@@ -559,7 +559,7 @@ def test_a_fallback_keeps_the_card_battery_and_explicit_square_corners(fw, libra
     boot(q2, refuse=1)
     appearance(q2)
     assert q2.screen.row('Theme') == 'Theme: Minimal'
-    assert q2.screen.row('Battery') == 'Battery: Card Theme'
+    assert q2.screen.row('Battery') == 'Battery: Theme'
     assert fw.fn('ipod_battery', C.c_int)() == 2
     assert q2.screen.switch('Rounded Corners') == 'switch_off'
     q2.close()

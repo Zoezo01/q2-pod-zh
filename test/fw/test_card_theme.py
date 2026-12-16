@@ -222,7 +222,7 @@ def test_a_whole_file_is_saved_once(fw, card):
     card.files[SRC] = AUBERGINE
     sync(fw)
     assert card.files[DST] == AUBERGINE and DST + '.tmp' not in card.files
-    assert said(fw, seen) == 'Card theme saved. Restart to apply'
+    assert said(fw, seen) == 'Theme saved. Restart to apply'
     opened = len(fw.calls('fw_fopen'))
     sync(fw)
     assert [C.string_at(c[1][1]) for c in fw.calls('fw_fopen')[opened:]] == [b'rb', b'rb']  # read both, wrote nothing
@@ -242,7 +242,7 @@ def test_no_file_on_a_mounted_card_removes_the_copy_and_its_marks(fw, card, ther
     card.files.update({f: AUBERGINE for f in there})
     sync(fw)
     assert not {DST, BAD, TRY, SEEN} & set(card.files)
-    assert said(fw, seen) == 'Card theme removed. Restart to finish'
+    assert said(fw, seen) == 'Theme removed. Restart to finish'
     opened = len(fw.calls('fw_fopen'))
     sync(fw)
     assert said(fw, seen) is None
@@ -281,12 +281,12 @@ def test_a_refused_file_keeps_the_copy_and_is_told_once(fw, card):
     seen = toasts(fw)
     card.files.update({SRC: b'not a theme', DST: AUBERGINE})
     sync(fw)
-    assert card.files[DST] == AUBERGINE and said(fw, seen) == "Card theme file can't be used"
+    assert card.files[DST] == AUBERGINE and said(fw, seen) == "Theme file can't be used"
     sync(fw)
     assert said(fw, seen) is None  # the same file at the next mount
     card.files[SRC] = b'q2theme 1\naccent #000000\n'  # another: another size
     sync(fw)
-    assert said(fw, seen) == "Card theme file can't be used"
+    assert said(fw, seen) == "Theme file can't be used"
     card.files[SRC] = AUBERGINE  # a good one forgets the refused
     sync(fw)
     assert SEEN not in card.files
@@ -308,10 +308,10 @@ def test_over_16_kb_is_refused_at_the_mount_and_at_the_start(fw, card, ct):
     big = b'q2theme 1\naccent #c04a8a\nend'.ljust(16384, b'\n')  # exactly 16 KB: taken
     card.files[SRC] = big
     sync(fw)
-    assert card.files[DST] == big and said(fw, seen) == 'Card theme saved. Restart to apply'
+    assert card.files[DST] == big and said(fw, seen) == 'Theme saved. Restart to apply'
     card.files[SRC] = big + b'\n'  # over, though only an empty line
     sync(fw)
-    assert card.files[DST] == big and said(fw, seen) == "Card theme file can't be used"
+    assert card.files[DST] == big and said(fw, seen) == "Theme file can't be used"
     card.files[DST] = big + b'\n'
     start(fw)
     assert ct('accent').value == 0 and TRY not in card.files
@@ -321,7 +321,7 @@ def test_a_save_that_fails_says_so_and_leaves_no_tmp(fw, card):
     seen = toasts(fw)
     card.files[SRC], card.fail_rename = AUBERGINE, True
     sync(fw)
-    assert DST not in card.files and DST + '.tmp' not in card.files and said(fw, seen) == 'Could not save card theme'
+    assert DST not in card.files and DST + '.tmp' not in card.files and said(fw, seen) == 'Could not save theme'
 
 
 # The start: the guard and the accent
@@ -351,7 +351,7 @@ def test_the_power_poll_clears_the_count_and_says_the_note(fw, card):
     sync(fw)  # a note waiting
     clock.now += 15001
     fw.fn('power_poll', None)()
-    assert TRY not in card.files and b"Card theme file can't be used" in seen
+    assert TRY not in card.files and b"Theme file can't be used" in seen
 
 
 def test_a_clean_end_clears_the_count(fw, card):
@@ -373,7 +373,7 @@ def test_the_second_failed_start_sets_the_theme_aside(fw, card, ct):
     start(fw, BATTERY=0)
     assert card.files[BAD] == AUBERGINE and DST not in card.files and TRY not in card.files
     assert ct('accent').value == 0 and fw.fn('ipod_battery', C.c_int)() == 0
-    assert said(fw, seen) == 'Card theme turned off after a failed start'
+    assert said(fw, seen) == 'Theme turned off after a failed start'
 
 
 def test_a_start_that_cant_keep_count_runs_without_the_theme(fw, card, ct):
@@ -598,11 +598,11 @@ def test_the_rows_say_the_card_theme_sets_them_and_a_press_changes_nothing(fw, c
     ui = Ui(fw)
     seen = toasts(fw)
     page = appearance(fw, ui, THEME=str(INDEX[theme]).encode(), BATTERY=b'0')
-    rows = ['Accent: Card Theme', 'Battery: Card Theme', 'Light Mode: Card Theme']
+    rows = ['Accent: Theme', 'Battery: Theme', 'Light Mode: Theme']
     assert labels(page, 'Accent', 'Battery', 'Light Mode') == rows
     for title in ('Accent', 'Battery', 'Light Mode'):
         ui.click(button_of(page.view(), title))
-        assert seen[-1] == b'Set by the card theme'
+        assert seen[-1] == b'Set by theme'
     assert writes(fw) == [] and not fw.calls('toolsWriteConfig')
     assert labels(page, 'Accent', 'Battery', 'Light Mode') == rows
     assert fw.fn('ipod_battery', C.c_int)() == STYLES.index('inside')
@@ -612,7 +612,7 @@ def test_under_classic_only_the_battery_row_is_the_card_themes(fw, card):
     card.files[DST] = AUBERGINE
     ui = Ui(fw)
     page = appearance(fw, ui, THEME=str(INDEX['classic-light']).encode())
-    assert labels(page, 'Accent', 'Battery', 'Light Mode') == ['Accent: Classic Blue', 'Battery: Card Theme', 'Light Mode: Off']
+    assert labels(page, 'Accent', 'Battery', 'Light Mode') == ['Accent: Classic Blue', 'Battery: Theme', 'Light Mode: Off']
     ui.click(button_of(page.view(), 'Accent'))
     ui.click(button_of(page.view(), 'Tidal'))
     assert [k for k, _ in writes(fw)] == ['CLASSIC_LIGHT_ACCENT']  # Accent is Classic's own row still
@@ -954,7 +954,7 @@ def test_a_pick_that_fails_two_starts_goes_and_its_theme_stays_on_the_card(fw, c
     assert PICK not in card.files and TRY not in card.files and card.files[BAD] == AUBERGINE and card.files[there] == STORE
     assert ct('accent').value == 0 and fw.fn('card_theme_on', C.c_int)() == 0
     assert C.string_at(fw.fn('card_theme_name', C.c_void_p)()) == b'Compact'
-    assert said(fw, seen) == 'Card theme turned off after a failed start'
+    assert said(fw, seen) == 'Theme turned off after a failed start'
     del card.files[BAD]
     Mounts(fw, card)
     sync(fw)
