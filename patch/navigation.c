@@ -2324,13 +2324,6 @@ static void keep_selected(widget_t *target) {
     widget_invalidate_force(w, (void *)0);
 }
 
-/* The playing track: its queue position and path. */
-unsigned np_track(void) {
-    unsigned at, n;
-    void *r = queue_now(&at, &n);
-    return r ? fnv(hash_bytes(FNV_SEED, (const unsigned char *)&at, sizeof at), P(r, REC_PATH)) : 0;
-}
-
 /* Stock's seek resumes playback; a paused seek must wait for Play instead. */
 int seek_position(int to) {
     unsigned at, n;

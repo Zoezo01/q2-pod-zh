@@ -2569,11 +2569,23 @@ def test_the_box_is_fitted_once_until_the_track_or_image_changes(fw, ui, mcl, st
     big = Big(fw, ui, mcl, st, image=b'cover.jpg', sizes={b'cover.jpg': (400, 200)})
     big.fit()
     loads, moves = len(big.canvas.loaded), len(fw.calls('widget_move_resize'))
+    before = len(fw.calls('fw_deque_at'))
     big.fit()
+    assert len(fw.calls('fw_deque_at')) == before + 1
     assert len(big.canvas.loaded) == loads and len(fw.calls('widget_move_resize')) == moves
     big.ui.set_str(big.img, b'image', b'other.jpg')
     big.fit()
     assert big.canvas.loaded[-1] == b'other.jpg' and ui.box(big.img)[2] == ui.box(big.img)[3]
+
+
+def test_a_missing_image_name_restores_the_square_without_loading(fw, ui, mcl, st):
+    theme(fw, st, CLASSIC)
+    big = Big(fw, ui, mcl, st, image=b'cover.jpg', sizes={b'cover.jpg': (400, 200)})
+    _, _, w, h = big.fit()
+    assert w > h
+    fw.mock('widget_get_prop_str', lambda *_: 0)
+    _, _, w, h = big.fit()
+    assert w == h and big.canvas.loaded == [b'cover.jpg']
 
 
 def test_the_players_file_waits_until_it_is_this_tracks_cover(fw, ui, mcl, st):

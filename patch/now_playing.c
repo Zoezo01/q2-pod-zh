@@ -18,6 +18,16 @@ static struct {
     unsigned keep_lit_at;
 } ng __attribute__((section(".scratch")));
 
+/* Use the same queue entry for the track key and its cover. */
+static unsigned track_key(void *r, unsigned at) {
+    return r ? fnv(hash_bytes(FNV_SEED, (const unsigned char *)&at, sizeof at), P(r, REC_PATH)) : 0;
+}
+unsigned np_track(void) {
+    unsigned at, n;
+    void *r = queue_now(&at, &n);
+    return track_key(r, at);
+}
+
 /***************************************************************************************************
  * Now Playing: scrub and Smart Awake
  **************************************************************************************************/
@@ -543,13 +553,17 @@ static int bc_repaint(const void *info) {
  * default_bigcover placeholder is the square. */
 void bc_fit(widget_t *win) {
     widget_t *img = widget_lookup(win, "img_bigcover", 1), *shade = st.bc[1], *title = st.bc[0];
-    const char *name = img ? widget_get_prop_str(img, "image", "") : "";
+    if (!img || !shade || !title) return;
+    const char *name = widget_get_prop_str(img, "image", "");
+    if (!name || !*name) name = "default_bigcover";
     unsigned at, n;
+    void *r = queue_now(&at, &n);
     const char *cover;
-    unsigned type = now_cover(queue_now(&at, &n), &cover);
-    unsigned box = img ? (unsigned)(I(img, W_W) << 16 | I(img, W_H)) : 0;
-    unsigned key = fnv(np_track() ^ type, (const unsigned char *)name) ^ now_cover_written(cover);
-    if (!img || !shade || !title || (key == ng.bc_key && box == ng.bc_box)) return;
+    unsigned type = now_cover(r, &cover);
+    unsigned box = (unsigned)I(img, W_W) << 16 | (unsigned)I(img, W_H);
+    unsigned key =
+        fnv(track_key(r, at) ^ type, (const unsigned char *)name) ^ now_cover_written(cover);
+    if (key == ng.bc_key && box == ng.bc_box) return;
     int player = tk_str_end_with(name, "/tmp/coverpic.jpg") ||
                  tk_str_end_with(name, "/tmp/externpic.jpg") ||
                  tk_str_end_with(name, "/tmp/album_tidal.jpg");
