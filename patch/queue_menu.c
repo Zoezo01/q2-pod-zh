@@ -63,6 +63,7 @@ enum {
     QA_SAVE_QUEUE
 };
 #define QM_SORTS 4 /* qm_choice: the held row's list's orders, after the play modes */
+#define QM_APP 5   /* and a card app's options (addon.c): addon_menu_text's rows, none ticked */
 
 /* Everything a row's tracks are resolved from; a change while the menu is open cancels it. */
 static unsigned browse_hash(void) { return local_hash(hash_bytes(FNV_SEED, g_folder_path, 1024)); }
@@ -407,6 +408,12 @@ static int qm_run(const void *unused) {
         qm_close();
         return 0;
     }
+    if (qm.qm_action >= 100 && qm.qm_choice == QM_APP) {
+        qm_close();
+        qm.qm_choice = 0;
+        addon_menu_pick(qm.qm_action - 100);
+        return 0;
+    }
     if (qm.qm_action != QA_NEXT && qm.qm_action != QA_ADD) qm_close(); /* they may blink first */
     void *r = qm_record();
     int a = qm.qm_action, cls = qm.qm_kind == QM_COVERFLOW ? 0xf001 : (int)qm.qm_cls;
@@ -602,7 +609,9 @@ static void qm_title(widget_t *dialog, const char *s) {
 static int qm_open(const void *unused) {
     qm.qm_timer = 0;
     widget_t *wm = window_manager(), *page = window_manager_get_top_window(wm);
-    void *r = usable() && !window_manager_is_animating(wm) ? qm_record() : (void *)0;
+    void *r = !usable() || window_manager_is_animating(wm) ? (void *)0
+              : qm.qm_choice == QM_APP                     ? (void *)&qm /* no record: its rows */
+                                                           : qm_record();
     if (!r) return 0;
     navigator_to("dialog/sortselect_dialog");
     widget_t *dialog = window_manager_get_top_window(wm);
@@ -658,6 +667,10 @@ static int qm_open(const void *unused) {
             tk_snprintf(head, sizeof head, "%.*s", word == text ? 0 : (int)(word - text) - 2, text);
             title = head;
         }
+        if (qm.qm_choice == QM_APP) {
+            for (count = 0; addon_menu_text(count);) ++count;
+            now = -1, title = addon_menu_text(-1);
+        }
         qm_title(dialog, title);
         widget_destroy_children(view);
         int painted = own_hold(), row = painted ? theme()->page_row : QM_ROW,
@@ -667,7 +680,9 @@ static int qm_open(const void *unused) {
             widget_use_style(item, "s_listitem_black");
             widget_t *label = hscroll_label_create(item, 30, 0, 310, row);
             widget_use_style(label, "s_scrlabel_white24l");
-            widget_set_text_utf8(label, orders ? after_colon(sort_text(orders[i])) : tr(names[i]));
+            widget_set_text_utf8(label, qm.qm_choice == QM_APP ? addon_menu_text(i)
+                                        : orders               ? after_colon(sort_text(orders[i]))
+                                                               : tr(names[i]));
             if (painted) hold_label(item, label);
             if (i == now) image_base_set_image(image_create(item, w - 35, 0, 24, row), "select");
             widget_on(item, EVT_CLICK, qm_pick, (void *)(long)(100 + i));
@@ -675,7 +690,7 @@ static int qm_open(const void *unused) {
         widget_set_prop_int(view, "virtual_h", count * row);
         if (painted) hold_open(dialog, count);
         st.qm_dialog = dialog;
-        ringnav_select(view, now, count);
+        ringnav_select(view, now < 0 ? 0 : now, count);
         return 0;
     }
     unsigned cls = qm.qm_cls;
@@ -824,6 +839,14 @@ static int qm_list_hold(unsigned at, char *key, void *cover) {
     st.qm_rows = deque_size(lists);
     qm.qm_hash = rec_hash(r);
     return hold_taken(key);
+}
+
+/* A card app's options (addon.c: an action's reply gave them): the hold menu as a choice's, over
+ * the page that is up, its title and rows addon_menu_text's and a pick addon_menu_pick's. */
+void qm_app(void) {
+    if (st.qm_dialog || qm.qm_timer) return;
+    qm.qm_choice = QM_APP;
+    qm.qm_timer = timer_add(qm_open, (void *)0, 0);
 }
 
 /* The hold: the same gates and row as a centre press, over the stock showlist or Coverflow's

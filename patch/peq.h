@@ -404,6 +404,10 @@ int coverflow_app(int n, int at), coverflow_app_at(widget_t *w);
 const char *addon_cover_text(unsigned i, int sub);
 int addon_cover_art(unsigned i, char *url);
 int addon_cover_press(int i);
+/* A card app's options as the hold menu (queue_menu.c), their texts and pick addon.c's */
+void qm_app(void);
+const char *addon_menu_text(int i);
+void addon_menu_pick(int i);
 long file_size(const char *path);     /* coverflow_art.c: -1 when it can't be opened */
 int ff_reap(int pid, unsigned *left); /* coverflow_art.c: a child reaped within *left */
 int picture_size(const char *path, int *w, int *h);             /* coverflow_art.c */

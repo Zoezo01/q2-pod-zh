@@ -2199,6 +2199,26 @@ def test_a_choice_picked_is_played_and_ticked_next_time(hold, recs, ui, fw):
     assert ticked_rows(ui, hold.view()) == ['Repeat All']
 
 
+class Mn(C.Structure):
+    """addon.c's options (mn): the rows an action's reply gave, for the hold menu."""
+    _fields_ = [('n', C.c_int), ('row', C.c_int), ('title', C.c_char * 128), ('text', (C.c_char * 64) * 6),
+                ('op', (C.c_char * 16) * 6), ('ctx', (C.c_char * 160) * 6)]
+
+
+def test_a_card_app_s_options_are_the_menu_s_rows_under_its_row_s_title_and_a_pick_closes_it(hold, ui, fw):
+    """qm_app: the dialog as a choice's, with no record and no row ticked; the pick is addon.c's (addon_menu_pick,
+    which sends nothing here: no app's page is open)."""
+    ui.window('addon_page')
+    mn = fw.var('addon__mn', Mn)
+    mn.n, mn.title = 2, b'Song 2'
+    mn.text[0].value, mn.text[1].value = b'Play Next', b'Remove from Queue'
+    fw.fn('qm_app', None)()
+    assert hold.menu() == ['Play Next', 'Remove from Queue'] and hold.title() == 'Song 2'
+    assert ticked_rows(ui, hold.view()) == [] and ui.nodes[hold.view()].props['_ringnav_index'] == 0
+    hold.pick('Remove from Queue')
+    assert hold.dialog not in ui.stack and not ui.toasts
+
+
 def test_classic_draws_the_menu_as_the_flip_panel_centred_under_the_bar(fw, ui, st, recs, mcl):
     geometry = use_set(st, CLASSIC)
     hold = Hold(fw, ui, st, recs, mcl).now_playing([song(recs, i) for i in range(3)])

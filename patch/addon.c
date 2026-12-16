@@ -118,7 +118,7 @@
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
     "playkept playing takeover player input needs bt seen secrets places wifiplay wifihold "       \
     "source nowplaying "                                                                           \
-    "covers cjkcustom coverat"
+    "covers cjkcustom coverat options"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -2601,9 +2601,39 @@ static int revive(void) {
 
 /* The finished request: an action's toast, or the top level's rows. */
 static void covers_up(lv_t *l);
+
+/* An action's ok reply "options" (caps word options): its action rows, up to MENU_ROWS, as the hold
+ * menu over the page (qm_app, queue_menu.c), titled as the row the action was on; a pick sends that
+ * row's uri and context as an action of the same row, so its level is asked again after it. A row
+ * of another kind, or whose uri or context doesn't fit, is left out. */
+#define MENU_ROWS 6 /* the hold menu's rows with no scrolling (QM_ROWS) */
+static struct {
+    int n, row; /* its rows, and the level's row they are for */
+    char title[128], text[MENU_ROWS][64], op[MENU_ROWS][16], ctx[MENU_ROWS][160];
+} mn __attribute__((section(".scratch")));
+static void options_open(char **g, int n) {
+    mn.n = 0, mn.row = pg.arow;
+    tk_snprintf(mn.title, sizeof mn.title, "%s", pg.arow < top()->n ? cell(pg.arow, 2) : "");
+    for (int i = 0; i < n && mn.n < MENU_ROWS; ++i) {
+        char **r = g + 4 + 6 * i;
+        if (strcmp(r[0], "action") || strlen(r[1]) >= sizeof *mn.op ||
+            strlen(r[4]) >= sizeof *mn.ctx)
+            continue;
+        tk_snprintf(mn.text[mn.n], sizeof *mn.text, "%s", r[2]);
+        tk_snprintf(mn.op[mn.n], sizeof *mn.op, "%s", r[1]);
+        tk_snprintf(mn.ctx[mn.n++], sizeof *mn.ctx, "%s", r[4]);
+    }
+    if (mn.n) qm_app();
+}
+/* The menu's row i, 0 past its last; -1 its title. */
+const char *addon_menu_text(int i) { return i < 0 ? mn.title : i < mn.n ? mn.text[i] : 0; }
+void addon_menu_pick(int i) {
+    if (pg.page && i >= 0 && i < mn.n && !pg.act && top()->state == K_READY)
+        action(mn.row, mn.op[i], mn.ctx[i]);
+}
 static void got(void) {
     lv_t *l = top();
-    char id[12], *head[4], *g[4 + 6 * ADDON_ROWS], *reply = req.buf, *fit;
+    char id[12], *g[4 + 6 * ADDON_ROWS], *reply = req.buf, *fit;
     /* its own size, before spot_reply points into it: a full list keeps ADDON_PAGES of them */
     if (req.fail == SPOT_OK && (fit = realloc(reply, req.n + 1))) reply = fit;
     /* The reply's bytes past its id, before spot_reply cuts them: the same as shown, nothing
@@ -2612,10 +2642,10 @@ static void got(void) {
     while (req.fail == SPOT_OK && skip < req.n && reply[skip] != '\t') ++skip;
     if (req.fail == SPOT_OK && skip < req.n)
         hash = hash_bytes(FNV_SEED, (const unsigned char *)reply + skip, req.n - skip);
-    int act = pg.act, n = req.fail == SPOT_OK
-                              ? spot_reply(reply, req.n, act ? head : g, act ? 0 : ADDON_ROWS)
-                              : -1;
-    char **f = act ? head : g;
+    /* an action's reply holds rows only as its options (options_open): malformed otherwise */
+    int act = pg.act, n = req.fail == SPOT_OK ? spot_reply(reply, req.n, g, ADDON_ROWS) : -1;
+    char **f = g;
+    if (act && n > 0 && strcmp(f[2], "options")) n = -1;
     req.buf = 0;
     tk_snprintf(id, sizeof id, "%u", req.id);
     if (n >= 0 && strcmp(f[0], id)) n = -1;
@@ -2628,6 +2658,11 @@ static void got(void) {
                 app()->name);
     if (act) busy_row(0); /* before the toast, whose loop can pop the level */
     pg.act = 0;
+    if (act && ok && n > 0 && !strcmp(f[2], "options")) { /* a menu of them: nothing changed yet */
+        options_open(g, n);
+        free(reply);
+        return;
+    }
     /* a source app's ok "nowplaying" (caps word nowplaying): its Now Playing over the level */
     int np = act && ok && app()->source && !strcmp(f[2], "nowplaying");
     if (act) {

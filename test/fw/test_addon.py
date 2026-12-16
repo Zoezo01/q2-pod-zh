@@ -1278,7 +1278,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom coverat\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom coverat options\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -8946,6 +8946,27 @@ def test_an_action_from_the_covers_keeps_them_and_its_reload_draws_them_on_the_s
     p.answer()
     p.answer(status=b'error', msg=b'Gone')
     assert fw.calls('window_manager_close_window_force')[-1][1][1] == page
+
+
+# An action's ok reply "options" (caps word options) is a menu of its action rows over the page, the hold menu's
+# dialog (qm_app), titled as the row: nothing is toasted and the level isn't asked again. A pick sends that row's uri
+# and context as an action of the held row; after it the level is asked again, as after any action.
+def test_an_action_s_options_reply_is_a_menu_and_a_pick_sends_its_row(fw):
+    p = answered(fw, rows=[item(1), item(2, ctx=b'c2', hold=b'more')])
+    p.sel = 1
+    assert fw.fn('addon_hold', C.c_int, C.c_void_p)(p.page) == 1 and p.request().endswith(b'\tmore\tc2\n')
+    asked, timers = p.req.id, len(fw.calls('timer_add'))
+    p.answer(msg=b'options', rows=[(b'action', b'next', b'Play Next', b'', b's 2', b''), (b'info', b'', b'Note', b'', b'', b''),
+                                   (b'action', b'x' * 16, b'Too long', b'', b'', b''),
+                                   (b'action', b'drop', b'Remove from Queue', b'', b's 2', b'')])
+    text = fw.fn('addon_menu_text', C.c_char_p, C.c_int)
+    assert [text(i) for i in range(-1, 3)] == [b'Row 2', b'Play Next', b'Remove from Queue', None]
+    assert p.req.id == asked and not p.toasts and p.pg.act == 0  # nothing asked again, nothing said
+    assert fw.calls('timer_add')[timers:][0][1][0] == C.cast(fw.lib.queue_menu__qm_open, C.c_void_p).value
+    fw.fn('addon_menu_pick', None, C.c_int)(1)
+    assert p.request().endswith(b'\tdrop\ts 2\n') and p.pg.act == 1 and p.pg.arow == 1
+    p.answer()
+    assert p.request().endswith(b'\tmenu\n')  # the level again
 
 
 @pytest.mark.parametrize('msg', (b'', b'pages', b'refresh'))
