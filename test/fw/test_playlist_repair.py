@@ -191,6 +191,7 @@ def test_which_song_takes_a_missing_ones_place(fw, path, row, songs, want):
     Card(fw, files={s[0]: b'' for s in songs})
     real_sqlite(fw, path)
     assert run_worker(fw, cd=2).repaired == (want is not None)
+    assert fw.var('playlist_art__pl_changed', C.c_int).value == (want is not None)
     assert rows_of(path)[101][0] == (GONE if want is None else songs[want][0])
 
 
@@ -578,6 +579,7 @@ def test_a_commit_that_fails_saves_nothing_and_says_so(fw, tmp_path, at):
     r = run_worker(fw, cd=2)
     reader.close()
     assert (r.failed, r.repaired) == (1, 0) and rows_of(path) == before
+    assert not fw.var('playlist_art__pl_changed', C.c_int).value
 
 
 LIBRARY_PAGE = b'select id,fileurl,name,album,songer,time,time_end,track from songtable'  # a page of the library
@@ -739,6 +741,7 @@ def test_the_art_is_asked_again_after_a_repair(fw, path):
     run = Run(fw, path)
     run.start()
     run.work()
+    assert fw.var('playlist_art__pl_changed', C.c_int).value  # before the UI poll
     run.poll()
     assert run.threads[1:] == [C.cast(fw.lib.playlist_art__pl_worker, C.c_void_p).value]
 
@@ -825,6 +828,7 @@ def test_favourites_are_repaired_and_the_playlists_left(fw, path):
     real_sqlite(fw, path)
     r = run_worker(fw, cd=FAV)
     assert (r.failed, r.missing, r.repaired) == (0, 2, 1)
+    assert not fw.var('playlist_art__pl_changed', C.c_int).value
     assert favs_of(path) == {1: ('/mnt/mmc/New/a.flac', 'Alpha'), 2: ('/mnt/mmc/R/d.flac', 'Delta'),
                              3: ('/mnt/mmc/Old/d.flac', 'Delta')}
     assert rows_of(path) == playlists

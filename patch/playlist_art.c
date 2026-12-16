@@ -85,6 +85,10 @@ static struct {
     pl_lists_t *fresh; /* the worker's read, whole, for the poll to take */
 } pl __attribute__((section(".scratch")));
 
+/* Repair can commit between two covers, before its UI poll asks for a refresh. */
+static int pl_changed;
+void playlist_art_changed(void) { __atomic_store_n(&pl_changed, 1, __ATOMIC_RELEASE); }
+
 /* A song: the hash over its fileurl, and for the worker its album, once. Not its id, which an
  * import of the same songs again (stock's, a sync's) renews. */
 static int song_row(void *ctx, int n, char **v, char **c) {
@@ -363,6 +367,7 @@ static int pl_build(pl_job_t *j, pl_batch_t *b, int waiting) {
             return 0; /* stopped, gone, or ffmpeg killed */
         mark(at);
     }
+    if (__atomic_exchange_n(&pl_changed, 0, __ATOMIC_ACQUIRE)) pl_drop(b);
     if (pl.cancel || (!b->n && !songs(b, j, waiting))) return 0;
     pl_songs_t *s = &b->at[b->next];
     j->hash = s->hash, j->songs = s->songs, j->read = 1;

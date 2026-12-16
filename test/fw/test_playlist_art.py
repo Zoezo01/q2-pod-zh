@@ -476,6 +476,24 @@ def test_a_change_between_pages_of_a_shared_read(fw, tmp_path, change):
         assert pl.cancel == (change == 'cancel')
 
 
+def test_a_repair_commit_drops_the_waiting_jobs_old_paths_before_the_ui_poll(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    writer = playlist_db(path, [(3, '/a'), (4, '/old')])
+    pl, jobs, card = waiting(fw, 3, 4)
+    _, sqls = real_sqlite(fw, path)
+    changed = fw.fn('playlist_art_changed', None)
+    def repair(name, mode, *_):
+        if C.string_at(mode) == b'w' and b'/pl_3_' in C.string_at(name):  # first marker, after the shared read
+            writer.execute("update playlist set fileurl='/new' where cd_num=4")
+            changed()
+        return card.fopen(name, mode)
+    fw.mock('fw_fopen', repair)
+    work(fw)
+    h = fnv1a(b'/new\0')
+    assert pl.done == 2 and jobs[1].hash == h and f'{ART}/pl_4_{h:08x}.jpg' in card.files
+    assert len([q for q in sqls if q.startswith(b'select id,fileurl')]) == 2 and not pl.fresh
+
+
 def test_a_picture_arriving_during_collection_and_an_existing_collage_win(fw, tmp_path):
     path = tmp_path / 'database.db'
     playlist_db(path, [(cd, f'/{cd}') for cd in range(4)])
