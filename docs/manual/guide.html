@@ -1390,9 +1390,9 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <p>If the Q2 cannot read the card, hold Centre and select <b>Shut Down</b>. Reinsert the card and start the Q2 again. If it still cannot see the card, shut down fully and put the card in a computer’s card reader.</p>
   <div class="note important"><p><b>Back up every file you can read before repairing the card.</b> A repair can remove damaged files. Cancel any prompt to format the card.</p></div>
   <ul>
-    <li><b>Windows</b> — Right-click the card in File Explorer and choose <b>Properties → Tools → Check</b>. The command-line tool is <code>chkdsk</code>.</li>
-    <li><b>macOS</b> — Select the card in <b>Disk Utility</b> and run <b>First Aid</b>.</li>
-    <li><b>Linux</b> — Use <code>lsblk -f</code> to identify the card partition and its filesystem. Unmount that partition before running <code>fsck.exfat</code> for exFAT or <code>fsck.fat</code> for FAT32.</li>
+    <li>On <b>Windows</b>, right-click the card in File Explorer and choose <b>Properties → Tools → Check</b>. The command-line tool is <code>chkdsk</code>.</li>
+    <li>On <b>macOS</b>, select the card in <b>Disk Utility</b> and run <b>First Aid</b>.</li>
+    <li>On <b>Linux</b>, use <code>lsblk -f</code> to identify the card partition and its filesystem. Unmount that partition before running <code>fsck.exfat</code> for exFAT or <code>fsck.fat</code> for FAT32.</li>
   </ul>
   <p>See the <a class="web" href="https://github.com/DiamondBond/q2-pod/blob/main/docs/setup.md#check-the-card">card repair commands</a>. Check the drive letter or partition carefully. Eject the card before putting it back in the powered-off Q2.</p>
   </div>
