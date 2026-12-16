@@ -595,6 +595,10 @@ def validate_assets(directory):
     stock = (directory/'stock-demo').read_bytes()
     demo = (directory/'demo').read_bytes()
     payload_symbols = symbols(directory/'patch.elf')
+    from build import BASE, SCRATCH, SCRATCH_MAX, ROOTFS_FREE_MIN
+    assert manifest['payload_room'] == SCRATCH - BASE - (directory/'patch.bin').stat().st_size
+    assert manifest['state_room'] == SCRATCH + SCRATCH_MAX - payload_symbols['__scratch_end']
+    assert manifest['rootfs_room'] == (directory/'stock.squashfs').stat().st_size - (directory/'rootfs.squashfs').stat().st_size - ROOTFS_FREE_MIN
     library_queries(stock, demo)
     from build import patch_timezones, TIMEZONES, CJK, english_ui
     zones = bytearray(stock)

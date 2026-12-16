@@ -60,6 +60,7 @@ def validate(directory):
             data = need(t.extractfile(name), f'Unreadable {name}').read()
             check(line.split() == [hashlib.md5(data).hexdigest(), name] and sha(data) == m[key], 'Update payload mismatch')
     suites(directory)
+    return {key: m[key] for key in ('payload_room', 'state_room', 'rootfs_room')}
 
 
 def suites(directory):
@@ -93,7 +94,7 @@ def package(stock, out):
     for suffix in ('', '-repeat'):
         build(stock, out/('build'+suffix), ROOT/'assets/boot-logo.jpg')
     # The byte comparison below proves the repeat build; validate the first only.
-    validate(out/'build')
+    room = validate(out/'build')
     data = (out/'build/update.tar').read_bytes()
     check(data == (out/'build-repeat/update.tar').read_bytes(), 'Non-reproducible update')
     (out/ASSET).write_bytes(data)
@@ -102,7 +103,7 @@ def package(stock, out):
     check(source == source_sha256() and revision == run('git', '-C', ROOT, 'rev-parse', 'HEAD').strip(),
           'Source changed during release build')
     (out/'release-notes.md').write_text(release_body(text, checksums))
-    record = dict(tag=VERSION, revision=revision, source_sha256=source, assets=checksums,
+    record = dict(tag=VERSION, revision=revision, source_sha256=source, assets=checksums, **room,
                   guide={name: sha((out/name).read_bytes()) for name in GUIDES},
                   notes_sha256=sha((out/'release-notes.md').read_bytes()))
     (out/'release.json').write_text(json.dumps(record, indent=2)+'\n')

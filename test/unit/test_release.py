@@ -22,6 +22,7 @@ def md5(data):
 
 MEMBERS = ['firmware_v20.info', 'recovery-update', 'recovery-update/xImage', 'recovery-update/rootfs.squashfs']
 KERNEL, ROOTFS = b'kernel', b'rootfs'
+ROOM = dict(payload_room=123, state_room=0, rootfs_room=4096)
 
 
 def update_tar(path, info=None, members=None, payload=None):
@@ -46,7 +47,7 @@ def built(directory, manifest=None, **tar):
     update_tar(directory/'update.tar', **tar)
     fields = dict(version=release.TAG, update_repo=release.REPO, lastfm_app=True, input_zip_sha256=release.ZIP_SHA,
                   stock_demo_sha256=release.DEMO_SHA, rootfs_sha256=sha(ROOTFS), kernel_sha256=sha(KERNEL),
-                  update_sha256=sha((directory/'update.tar').read_bytes()), **(manifest or {}))
+                  update_sha256=sha((directory/'update.tar').read_bytes()), **ROOM, **(manifest or {}))
     (directory/'manifest.json').write_text(json.dumps(fields))
     return directory
 
@@ -70,7 +71,7 @@ def scripts(monkeypatch):
 def test_validate_runs_every_suite(tmp_path, scripts, monkeypatch):
     monkeypatch.setenv('Q2_JOBS', '1')  # one at a time, in catalogue order
     d = built(tmp_path/'b')
-    release.validate(d)
+    assert release.validate(d) == ROOM
     names = [(pathlib.Path(a[1]).name, a[2:]) for a, _ in scripts]
     s = str(d)
     assert names == [('peq.py', []), ('build.py', ['--build', s]), ('patch.py', [s]), ('playback.py', [s]), ('m4b.py', [s]),
@@ -165,7 +166,10 @@ class Packaging:
                 (pathlib.Path(args[2]).parent/name).write_bytes(name.encode())
         monkeypatch.setattr(release, 'run', run)
         monkeypatch.setattr(release, 'build', builder)
-        monkeypatch.setattr(release, 'validate', self.validated.append)
+        def validate(directory):
+            self.validated.append(directory)
+            return ROOM
+        monkeypatch.setattr(release, 'validate', validate)
         monkeypatch.setattr(subprocess, 'run', script)
         monkeypatch.setattr(release, 'source_sha256', lambda: next(sources))
 
@@ -184,7 +188,7 @@ def test_package(repo, monkeypatch, tmp_path, capsys):
     notes = f'**{release.VERSION}**\n- One.\n\nSHA-256:\n- update.tar ({release.TAG}): `{sha(b"tar")}`\n'
     assert (out/'release-notes.md').read_text() == notes
     record = json.loads((out/'release.json').read_text())
-    assert record == dict(tag=release.VERSION, revision='rev', source_sha256='source', assets={'update.tar': sha(b'tar')},
+    assert record == dict(tag=release.VERSION, revision='rev', source_sha256='source', assets={'update.tar': sha(b'tar')}, **ROOM,
                           guide={name: sha(name.encode()) for name in release.GUIDES}, notes_sha256=sha(notes.encode()))
     assert (out/'release.json').read_text().endswith('}\n') and '\n  "tag"' in (out/'release.json').read_text()
     assert capsys.readouterr().out == f'Validated and reproducible: {out}\n'
