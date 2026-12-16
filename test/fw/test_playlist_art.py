@@ -12,12 +12,21 @@ import struct
 
 import host
 import messy_playlists
-from conftest import O, Deques, Mallinfo2
+from conftest import O, Card, Deques, Mallinfo2, fnv1a
 
 
 class Songs(C.Structure):
     _fields_ = [('hash', C.c_uint), ('collect', C.c_int), ('n', C.c_uint), ('albums', C.c_void_p),
                 ('songs', C.c_uint), ('cd_num', C.c_int)]
+
+
+class Batch(C.Structure):
+    _fields_ = [('at', Songs * 4), ('n', C.c_int), ('next', C.c_int), ('left', C.c_uint), ('oom', C.c_int)]
+
+
+class Job(C.Structure):
+    _fields_ = [('name', C.c_char_p), ('cd_num', C.c_int), ('made', C.c_int), ('asked', C.c_uint),
+                ('read', C.c_int), ('hash', C.c_uint), ('songs', C.c_uint)]
 
 
 ROW = C.POINTER(C.c_char_p)
@@ -27,12 +36,13 @@ def songs(fw, rows, collect=0, cd=3):
     """rows (id, fileurl[, album, songer, albumsonger]) of playlist cd through the query's row callback,
     in order, each padded to PL_SONGS' six columns (its cd_num last)."""
     row = fw.fn('playlist_art__song_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
-    s = Songs(2166136261, collect, 0, None, 0, cd)
+    b = Batch(n=1, left=256 << 10)
+    b.at[0] = Songs(2166136261, collect, 0, None, 0, cd)
     for r in rows:
         r = (*r, *[''] * (5 - len(r)), str(cd))
         v = (C.c_char_p * len(r))(*(x.encode() if isinstance(x, str) else x for x in r))
-        assert row(C.byref(s), len(r), v, None) == 0
-    return s
+        assert row(C.byref(b), len(r), v, None) == 0
+    return b.at[0]
 
 
 def test_hash_follows_the_songs(fw):
@@ -128,14 +138,16 @@ def test_a_cancel_stops_the_read(fw):
     """A join waiting on Return: the worker's read stops at the next row, nothing named or marked."""
     row = fw.fn('playlist_art__song_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
     pl = fw.var('playlist_art__pl', Pl)
-    s = Songs(2166136261, 1, 0, None, 0, 3)
+    b = Batch(n=1, left=256 << 10)
+    b.at[0] = Songs(2166136261, 1, 0, None, 0, 3)
+    s = b.at[0]
     v = (C.c_char_p * 6)(b'101', b'/a.flac', b'A', b'X', b'', b'3')
     pl.cancel = 1
-    assert row(C.byref(s), 6, v, None) == 1 and s.songs == 0
+    assert row(C.byref(b), 6, v, None) == 1 and s.songs == 0
     pl.cancel = 0
-    assert row(C.byref(s), 6, v, None) == 0 and s.songs == 1 and s.n == 1
+    assert row(C.byref(b), 6, v, None) == 0 and s.songs == 1 and s.n == 1
     other = (C.c_char_p * 6)(b'102', b'/b.flac', b'B', b'Y', b'', b'4')
-    assert row(C.byref(s), 6, other, None) == 0 and s.songs == 1  # another playlist's row: dropped
+    assert row(C.byref(b), 6, other, None) == 0 and s.songs == 1  # another playlist's row: dropped
 
 
 SOURCE = (pathlib.Path(__file__).parents[2] / 'patch/playlist_art.c').read_text()
@@ -317,6 +329,14 @@ def test_a_playlist_of_huge_tags_keeps_a_small_heap(fw, messy):
     print(f'cd 2 (500 albums, 4 KB tags, 800-byte urls): {s.n} albums kept, heap +{grown // 1024} KB')
 
 
+def read_songs(fw, *cds):
+    b = Batch()
+    jobs = (Job * len(cds))(*(Job(cd_num=cd) for cd in cds))
+    read = fw.fn('playlist_art__songs', C.c_int, C.c_void_p, C.c_void_p, C.c_int)
+    assert read(C.byref(b), jobs, len(cds)) == 1
+    return b
+
+
 def test_ids_far_apart_cost_no_empty_pages(fw, tmp_path):
     """Stock's import gives new songs max(id)+1, so ids grow with every sync: rows read from the last id, a
     page of rows a statement, cost one statement however far apart their ids are, and a playlist's own
@@ -332,8 +352,7 @@ def test_ids_far_apart_cost_no_empty_pages(fw, tmp_path):
     assert ok == 1 and t.n == 2 and [(at[i].cd_num, at[i].songs) for i in range(2)] == [(3, 2), (4, 1)]
     assert [q for q in sqls if q.startswith(b'select')] == [(PL_HASHES % 100).encode()]
     del sqls[:]
-    s = Songs(2166136261, 1, 0, None, 0, 3)
-    assert fw.fn('playlist_art__songs', C.c_int, C.c_void_p)(C.byref(s)) == 1 and s.songs == 2
+    assert read_songs(fw, 3).at[0].songs == 2
     assert len([q for q in sqls if q.startswith(b'select')]) == 1
 
 
@@ -342,13 +361,168 @@ def test_a_playlist_s_own_read_pages_every_row(fw, messy):
     table (a limit over cd_num's rows alone, with no index, would scan to the table's end under one lock,
     and a cancel would wait it out), and the hash and count are its own rows' still."""
     _, sqls = real_sqlite(fw, messy[0])
-    s = Songs(2166136261, 1, 0, None, 0, 3)
-    assert fw.fn('playlist_art__songs', C.c_int, C.c_void_p)(C.byref(s)) == 1
+    s = read_songs(fw, 3).at[0]
     selects = [q for q in sqls if q.startswith(b'select')]
     rows = sum(map(len, messy[1].values()))
     assert len(selects) == rows // PL_PAGE + 1 and not any(b'cd_num=' in q for q in selects)
     mine = songs(fw, messy[1][3])
     assert (s.hash, s.songs, s.cd_num) == (mine.hash, mine.songs, 3) and s.songs == len(messy[1][3])
+
+
+ART = '/mnt/mmc/.coverflow'
+
+
+def waiting(fw, *cds):
+    """Queue before the worker starts. Missing tracks leave an empty marker for each finished read."""
+    pl = fw.var('playlist_art__pl', Pl)
+    pl.running = 1
+    queue = fw.fn('playlist_art__pl_queue', None, C.c_int, C.c_char_p, C.c_uint)
+    for cd in cds:
+        queue(cd, str(cd).encode(), 2166136261)
+    card = Card(fw, {ART: b''})
+    fw.mock('fw___xstat', lambda *_: -1)
+    def room(path, fs, *_):
+        words = (C.c_uint * 32).from_address(fs)
+        words[1], words[7] = 4096, 65536
+    fw.mock('fw_statfs', room)
+    return pl, (Job * 128).from_address(pl.jobs), card
+
+
+def playlist_db(path, rows):
+    db = sqlite3.connect(path, timeout=0, isolation_level=None)
+    db.execute(messy_playlists.DDL)
+    db.execute('begin')
+    db.executemany('insert into playlist(id, cd_num, fileurl) values (?, ?, ?)',
+                   ((101 + i, cd, url) for i, (cd, url) in enumerate(rows)))
+    db.commit()
+    return db
+
+
+def work(fw):
+    fw.fn('playlist_art__pl_worker', C.c_void_p, C.c_void_p)(None)
+
+
+def test_twenty_waiting_jobs_share_five_reads_and_release_the_lock_after_each_page(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    rows = [(i % 20, f'/{i}/a.flac') for i in range(10000)]
+    writer = playlist_db(path, rows)
+    writer.execute('create table w(done)')
+    pl, jobs, card = waiting(fw, *range(20))
+    tried = []
+    def access(path, *_):
+        name = C.string_at(path).decode()
+        if name.endswith('.flac'):
+            tried.append(name)
+        return name not in card.files
+    fw.mock('fw_access', access)
+    def write(sql):
+        if sql.startswith(b'select'):
+            writer.execute('insert into w values (?)', (pl.done,))  # no busy timeout
+    _, sqls = real_sqlite(fw, path, write)
+    work(fw)
+    pages = len(rows) // PL_PAGE + 1
+    assert pl.done == 20 and pl.idle and len([q for q in sqls if q.startswith(b'select')]) == 5 * pages
+    assert writer.execute('select done, count(*) from w group by done').fetchall() == [(i, pages) for i in range(0, 20, 4)]
+    assert tried == [url for cd in range(20) for _, url in rows[cd::20][:64]]
+    for cd in range(20):
+        h = fnv1a(b''.join(url.encode() + b'\0' for _, url in rows[cd::20]))
+        assert (jobs[cd].read, jobs[cd].songs, jobs[cd].hash) == (1, 500, h)
+        assert card.files[f'{ART}/pl_{cd}_{h:08x}.jpg'] == b''
+
+
+def test_one_job_starts_alone_and_the_next_gets_its_own_whole_read(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(3, '/first'), (4, '/next')])
+    pl, jobs, _ = waiting(fw, 3)
+    starts = []
+    def append(sql):
+        if sql.startswith(b'select'):
+            starts.append(pl.done)
+            fw.fn('playlist_art__pl_queue', None, C.c_int, C.c_char_p, C.c_uint)(4, b'4', 2166136261)
+    real_sqlite(fw, path, append)
+    work(fw)
+    assert starts == [0, 1] and pl.done == 2 and [j.songs for j in jobs[:2]] == [1, 1]
+
+
+@pytest.mark.parametrize('change', ['refresh', 'cancel', 'fail'])
+def test_a_change_between_pages_of_a_shared_read(fw, tmp_path, change):
+    path = tmp_path / 'database.db'
+    writer = playlist_db(path, [(3, '/a'), (4, '/b')] + [(5, '/c')] * PL_PAGE)
+    pl, jobs, card = waiting(fw, 3, 4)
+    pages = []
+    def edit(sql):
+        if not sql.startswith(b'select id,fileurl'):
+            return
+        pages.append(pl.done)
+        if len(pages) == 2:
+            if change == 'cancel':
+                pl.cancel = 1
+            elif change == 'fail':
+                writer.execute('drop table playlist')
+            else:
+                writer.execute("update playlist set fileurl='/new' where id in (101,102)")
+                pl.want_lists = 1
+    real_sqlite(fw, path, edit)
+    work(fw)
+    assert pages[:2] == [0, 0]
+    if change == 'refresh':
+        h = fnv1a(b'/new\0')
+        assert pages == [0, 0, 1, 1] and jobs[1].hash == h and f'{ART}/pl_4_{h:08x}.jpg' in card.files
+        fw.fn('playlist_art__playlist_art_poll', None)()
+        at = Lists.from_address(pl.lists).at
+        assert [(x.cd_num, x.hash) for x in at[:2]] == [(3, h), (4, h)]  # first job cannot undo the refresh
+    else:
+        assert card.files == {ART: b''} and not any(j.read or j.made for j in jobs[:2])
+        assert pl.cancel == (change == 'cancel')
+
+
+def test_a_picture_arriving_during_collection_and_an_existing_collage_win(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(cd, f'/{cd}') for cd in range(4)])
+    pl, jobs, card = waiting(fw, 0, 1, 2, 3)
+    def stat(version, path, st, *_):
+        if not C.string_at(path).endswith(b'/1.jpg'):
+            return -1
+        words = (C.c_uint * 36).from_address(st)
+        words[5], words[12], words[16] = 0o100644, 1000, 42
+        return 0
+    def picture(sql):
+        if sql.startswith(b'select'):
+            fw.mock('fw___xstat', stat)
+            h = fw.fn('playlist_art__picture', C.c_uint, C.c_char_p, C.c_void_p)(b'1', C.create_string_buffer(600))
+            card.files[f'{ART}/plc_1_{h:08x}.jpg'] = b'picture'
+    hashes = [fnv1a(f'/{cd}\0'.encode()) for cd in range(4)]
+    paths = [f'{ART}/pl_{cd}_{h:08x}.jpg' for cd, h in enumerate(hashes)]
+    card.files[paths[2]] = b'collage'
+    _, sqls = real_sqlite(fw, path, picture)
+    work(fw)
+    assert pl.done == 4 and len([q for q in sqls if q.startswith(b'select')]) == 1
+    assert [j.read for j in jobs[:4]] == [1, 0, 1, 1]
+    assert [card.files.get(p) for p in paths] == [b'', None, b'collage', b'']
+
+
+def test_the_card_fills_after_the_first_job_of_a_shared_read(fw, tmp_path):
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(0, '/a'), (1, '/b')])
+    pl, jobs, card = waiting(fw, 0, 1)
+    def room(path, fs, *_):
+        words = (C.c_uint * 32).from_address(fs)
+        words[1], words[7] = 4096, 65536 if len(card.files) == 1 else 0
+    fw.mock('fw_statfs', room)
+    real_sqlite(fw, path)
+    work(fw)
+    assert pl.cancel and pl.done == 1 and jobs[0].read and not jobs[1].read and len(card.files) == 2
+
+
+@pytest.mark.parametrize('cds, length, reads', [((0, 1), 3000, 3), ((0,), 4100, 1), ((0, 1), 4100, 3)])
+def test_only_shared_reads_limit_the_total_bytes_of_album_paths(fw, tmp_path, cds, length, reads):
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(cd, f'/{i}/' + 'a' * length) for i in range(64) for cd in cds])
+    pl, jobs, _ = waiting(fw, *cds)
+    _, sqls = real_sqlite(fw, path)
+    work(fw)
+    assert len([q for q in sqls if q.startswith(b'select')]) == reads
+    assert pl.done == len(cds) and [(j.read, j.songs) for j in jobs[:pl.done]] == [(1, 64)] * len(cds)
 
 
 def test_a_row_whose_art_is_gone_shows_the_placeholder(fw):

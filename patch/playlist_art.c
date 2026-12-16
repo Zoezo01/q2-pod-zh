@@ -16,6 +16,8 @@
 /* ponytail: the 2x2 picks from a playlist's first 64 albums by id, which bounds the dedup and the
  * heap; a playlist whose first 64 albums have no art shows none */
 #define PL_ALBUMS 64
+#define PL_BATCH 4           /* queued jobs sharing the next read, never waiting for more */
+#define PL_URLS (256 * 1024) /* bytes of album paths when jobs share a read */
 /* The reads go PL_PAGE rows at a time from the last id read (rowid order: no sort, no index), a
  * statement each, so SQLite's shared lock is held for one page and a writer waits for one at most.
  * Each statement's first column is the id. */
@@ -44,9 +46,14 @@ typedef struct {
     unsigned n;
     pl_album_t *albums;
     unsigned songs;
-    int cd_num; /* the playlist read: song_row drops every other row (no cd_num in the SQL, whose
-                 * limit would then count only its rows and scan the table under one lock) */
+    int cd_num;
 } pl_songs_t;
+typedef struct {
+    pl_songs_t at[PL_BATCH];
+    int n, next;
+    unsigned left; /* PL_URLS */
+    int oom;
+} pl_batch_t;
 typedef struct {
     char *name;
     int cd_num, made;
@@ -81,19 +88,26 @@ static struct {
 /* A song: the hash over its fileurl, and for the worker its album, once. Not its id, which an
  * import of the same songs again (stock's, a sync's) renews. */
 static int song_row(void *ctx, int n, char **v, char **c) {
-    pl_songs_t *s = ctx;
+    pl_batch_t *b = ctx;
     if (pl.cancel) return 1; /* a join waits: the read stops, read 0, nothing named or marked */
-    if (n < 6 || !v[5] || atoi(v[5]) != s->cd_num) return 0; /* another playlist's, or none */
+    if (n < 6 || !v[5]) return 0;
+    int cd = atoi(v[5]), i = 0;
+    while (i < b->n && b->at[i].cd_num != cd) ++i;
+    if (i == b->n) return 0;
+    pl_songs_t *s = &b->at[i];
     ++s->songs;
     s->hash = fnv(s->hash, (const unsigned char *)v[1]);
     if (!s->collect || !v[1] || s->n == PL_ALBUMS) return 0;
     unsigned id = album_ident(v[2], v[4], v[1]);
-    for (unsigned i = 0; i < s->n; ++i)
-        if (s->albums[i].id == id) return 0;
+    for (unsigned k = 0; k < s->n; ++k)
+        if (s->albums[k].id == id) return 0;
+    unsigned bytes = b->n > 1 ? strlen(v[1]) + 1 : 0;
+    if (bytes > b->left) return b->oom = 1;
     pl_album_t *a = s->n & 15 ? s->albums : realloc(s->albums, (s->n + 16) * sizeof *a);
     char *url = a ? strdup(v[1]) : 0;
     if (a) s->albums = a;
-    if (!url) return 1; /* out of memory: the query stops, and no art comes of part of it */
+    if (!url) return b->oom = 1;
+    b->left -= bytes;
     a[s->n++] = (pl_album_t){ url, id, tags_key(v[3], v[2]) };
     return 0;
 }
@@ -159,11 +173,29 @@ static int query(const char *sql, int (*row)(void *, int, char **, char **), voi
     return !bad;
 }
 
-/* s->cd_num's songs through song_row.
- * ponytail: each job reads the table again for its own cd_num (no index), so a first build of N
- * playlists reads it N + 1 times; collecting each playlist's first PL_ALBUMS albums in the
- * refresh's one pass would make it one. */
-static int songs(pl_songs_t *s) { return query(PL_SONGS, song_row, s); }
+static void pl_drop(pl_batch_t *b) {
+    for (int i = 0; i < b->n; ++i) {
+        pl_songs_t *s = &b->at[i];
+        for (unsigned k = 0; k < s->n; ++k) free(s->albums[k].url);
+        free(s->albums);
+    }
+    b->n = 0;
+}
+
+/* Take jobs already waiting in queue order. Filter in song_row because a WHERE on cd_num
+ * could read the whole table under one page's lock on cards without the scan's playlist_cd
+ * index. If the paths don't fit together, release them before trying the first job alone. */
+static int songs(pl_batch_t *b, const pl_job_t *jobs, int waiting) {
+    int n = waiting < PL_BATCH ? waiting : PL_BATCH;
+    for (;;) {
+        *b = (pl_batch_t){ .n = n, .left = PL_URLS };
+        for (int i = 0; i < n; ++i) b->at[i] = (pl_songs_t){ FNV_SEED, 1, 0, 0, 0, jobs[i].cd_num };
+        if (query(PL_SONGS, song_row, b)) return 1;
+        pl_drop(b);
+        if (!b->oom || n == 1 || pl.cancel) return 0;
+        n = 1;
+    }
+}
 
 /* The worker's: every playlist's songs hash, in one read, published whole for the poll (one not
  * taken yet is replaced); a failed read publishes none, so the UI keeps the table it has. */
@@ -310,7 +342,7 @@ static int four(pl_songs_t *s, const char *at, unsigned kills) {
  * changes; one whose ffmpeg is killed (memory short just then) is tried again at the next ask. The
  * 2x2 is named by the songs this read, so songs changed meanwhile never show it: their own hash
  * names a file still to build. */
-static int pl_build(pl_job_t *j) {
+static int pl_build(pl_job_t *j, pl_batch_t *b, int waiting) {
     char src[600], at[512], path[540];
     if (access(ART_DIR, 0) || !card_space(ART_DIR)) return 0;
     unsigned kills = ff_kills, pic = picture(j->name, src), left = FF_WAIT_MS; /* its picture's */
@@ -331,26 +363,30 @@ static int pl_build(pl_job_t *j) {
             return 0; /* stopped, gone, or ffmpeg killed */
         mark(at);
     }
-    pl_songs_t s = { FNV_SEED, 1, 0, 0, 0, j->cd_num };
-    int read = !pl.cancel && songs(&s);
-    int made = read && file_size(named(path, stem(at, "pl", j->cd_num, s.hash), ".jpg")) < 0 &&
-               four(&s, at, kills);
-    j->hash = s.hash, j->songs = s.songs, j->read = read;
-    for (unsigned i = 0; i < s.n; ++i) free(s.albums[i].url);
-    free(s.albums);
-    return made;
+    if (pl.cancel || (!b->n && !songs(b, j, waiting))) return 0;
+    pl_songs_t *s = &b->at[b->next];
+    j->hash = s->hash, j->songs = s->songs, j->read = 1;
+    return file_size(named(path, stem(at, "pl", j->cd_num, s->hash), ".jpg")) < 0 &&
+           four(s, at, kills);
 }
 
 static void *pl_worker(void *unused) {
     thread_lower(0);         /* below the player and the UI, as the ffmpeg runs it forks */
     art_strike(PL_BUILDING); /* the album the last build died on, demo with it */
-    for (int i;;) {
-        if (__atomic_exchange_n(&pl.want_lists, 0, __ATOMIC_ACQUIRE)) pl_lists();
-        if (pl.cancel || (i = pl.done) >= __atomic_load_n(&pl.total, __ATOMIC_ACQUIRE)) break;
-        pl.jobs[i].made = pl_build(&pl.jobs[i]);
+    pl_batch_t batch = { 0 };
+    for (;;) {
+        if (__atomic_exchange_n(&pl.want_lists, 0, __ATOMIC_ACQUIRE)) {
+            pl_drop(&batch); /* the waiting jobs need the songs after this refresh */
+            pl_lists();
+        }
+        int i = pl.done, total = __atomic_load_n(&pl.total, __ATOMIC_ACQUIRE);
+        if (pl.cancel || i >= total) break;
+        pl.jobs[i].made = pl_build(&pl.jobs[i], &batch, total - i);
+        if (batch.n && ++batch.next == batch.n) pl_drop(&batch);
         if (access(ART_DIR, 0) || !card_space(ART_DIR)) pl.cancel = 1; /* the card gone or full */
         __atomic_store_n(&pl.done, i + 1, __ATOMIC_RELEASE);
     }
+    pl_drop(&batch);
     __atomic_store_n(&pl.idle, 1, __ATOMIC_RELEASE);
     return 0;
 }
