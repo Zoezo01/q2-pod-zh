@@ -376,26 +376,50 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
               nh = BATT_NUB_H, y = batt_top(w, bh);
     canvas_set_fill_color(canvas, color);
     if (inside) {
-        /* A rounded body with a one-pixel gap before its terminal. Clip a second pass
-         * to the actual charge, including on power. Keep even a low charge visible. */
-        rect_t body = { 0, y, bw - 1, bh };
+        /* A rounded body with a 1 px outline, subtle empty interior, and a 1 px gap before its
+         * terminal. Both fill and digits are split at the charge boundary using the bar's real
+         * paper and ink (ui_ink_raw), so Light Mode never flips the empty interior to black. */
+        const scheme_t *S = scheme();
+        rect_t body = { 0, y, bw - 1, bh }, in = { 1, y + 1, bw - 3, bh - 2 };
         int filled = (body.w * (int)level + 50) / 100;
         if (level && filled < 3) filled = 3;
-        unsigned empty = RGBA(mix(0, key & 2 ? BATT_CHARGE_RGB : 0xffffff, 46, 100));
-        fill_box(canvas, &body, empty, 5);
+        unsigned edge = RGBA(mix(S->paper, S->ink, 45, 100)),
+                 empty = RGBA(mix(S->paper, S->ink, 14, 100)),
+                 lit = RGBA(key & 2   ? BATT_CHARGE_RGB
+                            : key & 1 ? BATT_LOW_RGB
+                                      : S->ink),
+                 on_lit = RGBA(key & 2   ? 0u
+                               : key & 1 ? 0xffffffu
+                                         : S->paper),
+                 on_empty = RGBA(S->ink);
+        unsigned prev = ui_ink_raw(1);
+        fill_box(canvas, &body, edge, 5);
+        fill_box(canvas, &in, empty, 4);
         int old[4], clip[4];
         if (filled && clip_within(canvas, old, clip, I(canvas, CANVAS_X), I(canvas, CANVAS_Y) + y,
                                   filled, bh)) {
             canvas_set_clip_rect(canvas, clip);
-            fill_box(canvas, &body, color, 5);
+            fill_box(canvas, &body, lit, 5);
             canvas_set_clip_rect(canvas, old);
         }
         int ny = y + (bh - nh) / 2;
-        canvas_set_fill_color(canvas, level == 100 ? color : empty);
+        canvas_set_fill_color(canvas, level == 100 ? lit : edge);
         canvas_fill_rect(canvas, bw, ny, 1, nh);
         canvas_fill_rect(canvas, bw + 1, ny + 1, 1, nh - 2);
         rect_t r = { 1, y + BATT_INSIDE_TEXT_DY, body.w - 2, bh };
-        draw_centred(canvas, s, n, &r, BATT_INSIDE_PX, RGBA(0));
+        if (filled && clip_within(canvas, old, clip, I(canvas, CANVAS_X), I(canvas, CANVAS_Y) + y,
+                                  filled, bh)) {
+            canvas_set_clip_rect(canvas, clip);
+            draw_centred(canvas, s, n, &r, BATT_INSIDE_PX, on_lit);
+            canvas_set_clip_rect(canvas, old);
+        }
+        if (filled < body.w && clip_within(canvas, old, clip, I(canvas, CANVAS_X) + filled,
+                                           I(canvas, CANVAS_Y) + y, body.w - filled, bh)) {
+            canvas_set_clip_rect(canvas, clip);
+            draw_centred(canvas, s, n, &r, BATT_INSIDE_PX, on_empty);
+            canvas_set_clip_rect(canvas, old);
+        }
+        ui_ink_raw(prev);
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
