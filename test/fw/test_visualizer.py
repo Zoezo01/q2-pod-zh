@@ -1656,7 +1656,7 @@ def flat(points):
     return [c for p in points for c in p]
 
 
-@pytest.mark.parametrize('width', [375, 225])
+@pytest.mark.parametrize('width', [375, 225, 232])  # 200 px between the margins: no partial step at the end
 def test_each_ridgeline_is_drawn_whole_once(fw, width):
     """The frame the contour works out is the frame it draws: every ridgeline's every step, point to point every
     CONTOUR_STEP px and to the page's right edge, is drawn once, and nothing else."""
@@ -1724,6 +1724,26 @@ def test_a_full_lift_runs_along_the_page_s_top_2_px_under_it(fw):
     """A full kick over a full bass lifts the mound taller than its room: its summit is held at 2 px."""
     full = contour_frame(fw, kick=1.0, bass=1.0, level=[1.0] * HALO)[1]
     assert min(y for line in full for y in line) == 2
+    assert any(2 < y < 3 for line in full for y in line)  # keep the slope just below the top
+
+
+def test_the_last_ripple_just_touches_the_name_margin(fw):
+    """The low crest reaches the margin at this phase. Its neighbours still have room to move."""
+    _, ridge = contour_frame(fw, spin=0.17, level=[1.0] * HALO)
+    edge = PAGE_H - 26
+    left, tip, right = ridge[-1][4:7]
+    assert tip == edge and edge - 1 < left < edge and edge - 1 < right < edge
+
+
+def test_the_mound_levels_off_before_the_top_of_the_screen(fw):
+    """With a full kick a point on the slope reaches the soft limit before full bass.
+    Without a kick, even full bass alone leaves the brightest shade unused."""
+    shades = contour_marks(fw, bass=1.0)
+    assert shades[-2][2] and not shades[-1][2]
+    def shoulder(bass):
+        _, ridge = contour_frame(fw, kick=1.0, bass=bass, level=[1.0] * HALO)
+        return ridge[6][15]
+    assert 2 < shoulder(0.95) == shoulder(1.0) < shoulder(0.0)
 
 
 def test_a_louder_bass_never_lowers_a_point(fw):
