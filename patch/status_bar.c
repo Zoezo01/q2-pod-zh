@@ -377,11 +377,14 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
     const int bw = inside ? BATT_INSIDE_W : BATT_BODY_W, bh = inside ? BATT_INSIDE_H : BATT_BODY_H,
               nh = BATT_NUB_H, y = batt_top(w, bh);
     if (inside) {
-        /* Clip each side of the level separately so the rounded edges get inked only once. */
-        rect_t body = { 0, y, bw - 1, bh };
+        /* Clip the fill and its digits together. Both halves use final colours, so a
+         * light page has a light empty interior and dark digits over it. */
+        rect_t body = { 0, y, bw - 1, bh }, inner = { 1, y + 1, bw - 3, bh - 2 };
         int filled = (body.w * (int)level + 50) / 100;
         if (level && filled < 3) filled = 3;
-        unsigned empty = mix(0, key & 2 ? BATT_CHARGE_RGB : normal, 46, 100);
+        unsigned paper = flat_page(), ink = ipod_paper() ? scheme()->ink : normal;
+        unsigned edge = mix(paper, ink, 45, 100), lit = key & 3 ? rgb : ink;
+        s[n] = 0;
         for (int part = 0; part < 2; ++part) {
             int x = part ? filled : 0, width = part ? body.w - filled : filled;
             int old[4], clip[4];
@@ -389,15 +392,16 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
                              width, bh))
                 continue;
             canvas_set_clip_rect(canvas, clip);
-            round_fill(canvas, &body, flip_if(ipod_paper(), part ? empty : rgb), 5);
+            round_fill(canvas, &body, part ? edge : lit, 5);
+            if (part) round_fill(canvas, &inner, mix(paper, ink, 14, 100), 4);
+            unsigned text = part ? ink : key & 3 ? 0 : paper;
+            final_text(canvas, "bold", s, &body, BATT_INSIDE_PX, 0xff000000u | text);
             canvas_set_clip_rect(canvas, old);
         }
         int ny = y + (bh - nh) / 2;
-        canvas_set_fill_color(canvas, level == 100 ? color : RGBA(empty));
+        stock_canvas_set_fill_color(canvas, RGBA(level == 100 ? lit : edge));
         canvas_fill_rect(canvas, bw, ny, 1, nh);
         canvas_fill_rect(canvas, bw + 1, ny + 1, 1, nh - 2);
-        s[n] = 0;
-        final_text(canvas, "bold", s, &body, BATT_INSIDE_PX, 0xff000000u | flat_page());
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }

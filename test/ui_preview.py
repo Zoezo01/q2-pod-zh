@@ -333,11 +333,14 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                 else: rect(a,0,0,375,30,bg)
                 text(a,f'{theme} / {state} / {level}% / '+('Icon','Percent','Icon + Percent','Inside')[mode],5,30,365,20,11)
                 # Materialize each glyph separately: ImageMagick reads inputs when render runs.
-                def label(value,px,x,y,w,h,ink='white',face=None):
+                def label(value,px,x,y,w,h,ink='white',face=None,split=None):
                     glyph=tmp/f'status-{theme}-{state}-{level}-{mode}-{x}.png'
                     render(['-background','none','-fill',ink,'-font',face or font,'-pointsize',px,
                             'label:'+value,'-gravity','Center','-extent',f'{w}x{h}'],glyph)
                     a.extend([glyph,'-gravity','NorthWest','-geometry',f'+{x}+{y}','-composite'])
+                    if split is not None and split<w:
+                        a.extend(['(',glyph,'-channel','RGB','-fill','#f5f5f5','-colorize','100','+channel',
+                                  '-crop',f'{w-split}x{h}+{split}+0','+repage',')','-geometry',f'+{x+split}+{y}','-composite'])
                     return imagemagick(glyph,'-format','%@','info:',data=b'').decode().strip()
                 if not classic_light:
                     label('12:59 PM',16,142,0,90,30)
@@ -379,15 +382,15 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                 x=375-STATUS_MARGIN-width; y=(31-bh)//2-(inc('BATT_PCT_DY') if effective==2 else 0)
                 if effective!=1:
                     if inside:
-                        base=inc('BATT_CHARGE_RGB') if state=='charging' else inc('BATT_INSIDE_RGB')
-                        if state=='normal': color=f'#{base:06x}'
-                        empty='#'+''.join(f'{(base>>shift&255)*46//100:02x}' for shift in (16,8,0))
+                        if state=='normal': color=f'#{inc("BATT_INSIDE_RGB"):06x}'
                         fill=max(3,((bw-1)*level+50)//100) if level else 0
-                        for start,width,ink in ((0,fill,color),(fill,bw-1-fill,empty)):
+                        edge,empty=('#'+f'{(inc("BATT_INSIDE_RGB")&255)*p//100:02x}'*3 for p in (45,14))
+                        for start,width,ink in ((0,fill,color),(fill,bw-1-fill,edge)):
                             if width:
-                                a+=['(','-size',f'{bw-1}x{bh}','xc:none','-fill',ink,'-draw',f'roundrectangle 0,0 {bw-2},{bh-1} 5,5',
-                                    '-crop',f'{width}x{bh}+{start}+0','+repage',')','-geometry',f'+{x+start}+{y}','-composite']
-                        nub=color if level==100 else empty
+                                a+=['(','-size',f'{bw-1}x{bh}','xc:none','-fill',ink,'-draw',f'roundrectangle 0,0 {bw-2},{bh-1} 5,5']
+                                if start==fill: a+=['-fill',empty,'-draw',f'roundrectangle 1,1 {bw-3},{bh-2} 4,4']
+                                a+=['-crop',f'{width}x{bh}+{start}+0','+repage',')','-geometry',f'+{x+start}+{y}','-composite']
+                        nub=color if level==100 else edge
                         rect(a,x+bw,y+(bh-nh)//2,1,nh,nub)
                         rect(a,x+bw+1,y+(bh-nh)//2+1,1,nh-2,nub)
                     else:
@@ -397,7 +400,7 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
                         if fill: rect(a,x+2,y+2,fill,bh-4,color)
                         rect(a,x+bw,y+(bh-nh)//2,inc('BATT_NUB_W'),nh,color)
                 if inside:
-                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x,y,bw-1,bh,'black',asset(after,'fonts/bold.ttf'))
+                    bounds=label(str(level),inc('BATT_INSIDE_PX'),x,y,bw-1,bh,'black',asset(after,'fonts/bold.ttf'),fill)
                     gw,gh,gx,gy=map(int,re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)',bounds).groups())
                     assert gx>=2 and gx+gw<=bw-3 and gy>=3 and gy+gh<=bh-3, bounds
                 elif effective in (1,2):

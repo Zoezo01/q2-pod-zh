@@ -771,21 +771,29 @@ def test_the_stock_icons_level_fills_its_share_and_charging_fills_it(fw, st, ui,
         assert c.texts[0][1] == (x, 0, ui.box(bar.slot)[2] - x, h)
 
 
-@pytest.mark.parametrize('light, level, icon', [(0, 63, b'bar_battery'), (1, 88, b'bar_charge')])
+@pytest.mark.parametrize('light', [0, 1])
+@pytest.mark.parametrize('level, icon', [(19, b'bar_battery'), (63, b'bar_battery'), (88, b'bar_charge'), (5, b'bar_lowcharge')])
 def test_percent_inside_centres_bold_digits_over_the_charge_level(fw, st, ui, light, level, icon):
     theme(fw, st, light=light, BATTERY=3)
     bar = Bar(fw, ui)
     canvas = Paint(fw, ui, bar)(f'{level}%', icon)
-    (digits, body, face, ink, clip), = canvas.texts
+    (digits, body, face, on, left), (past, box, font, off, right) = canvas.texts
     x, y, w, h = body
-    assert (x, w, h) == (0, INSIDE_W - 1, INSIDE_H) and abs(2 * y + h - ui.box(bar.slot)[3]) <= 1  # centred on the bar
-    color, empty = [c for rx, ry, rw, rh, c in canvas.rects if rw == w]
-    assert color == rgba(O['BATT_CHARGE_RGB'] if icon == b'bar_charge' else 0xf5f5f5)
-    assert digits == str(level) and face == (b'bold', 13)
-    assert ink == rgba(0xf4f4f4 if light else 0) and clip == (0, 0, 375, 320)
+    assert (x, w, h) == (0, INSIDE_W - 1, INSIDE_H) and abs(2 * y + h - ui.box(bar.slot)[3]) <= 1
+    assert digits == past == str(level) and face == font == (b'bold', 13) and body == box
+    split = max(3, (w * level + 50) // 100)
+    assert left == (0, y, split, h) and right == (split, y, w - split, h) and canvas.clip == (0, 0, 375, 320)
+    lit, edge = [c for rx, ry, rw, rh, c in canvas.rects if rw == w]
+    empty = next(c for rx, ry, rw, rh, c in canvas.rects if rw == w - 2 and rh > 1)
+    if icon == b'bar_battery':
+        assert lit == off and on == rgba(0xf4f4f4 if light else 0)
+    else:
+        assert lit == rgba(O['BATT_CHARGE_RGB' if icon == b'bar_charge' else 'BATT_LOW_RGB']) and on == rgba(0)
+    dark, pale = (off, empty) if light else (empty, off)
+    assert (dark & 255) < (edge & 255) < (pale & 255)
     (nx, ny, nw, nh, nub_color), tip = canvas.rects[-2:]
-    assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == empty != color
-    assert nw == 1 and tip == (nx + 1, ny + 1, 1, nh - 2, empty)
+    assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == edge
+    assert nw == 1 and tip == (nx + 1, ny + 1, 1, nh - 2, edge)
 
 
 def test_no_lcd_paints_nothing(fw, st, ui):

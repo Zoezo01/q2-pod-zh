@@ -380,18 +380,23 @@ def battery_checks():
                 paint(); before=lcd(); bands,letters=slot()
                 bw,bh,nh=O['BATT_INSIDE_W'],O['BATT_INSIDE_H'],O['BATT_NUB_H']; y=(30+1-bh)//2
                 assert b.get(w['view_battery']+O['W_W'])==bw+O['BATT_NUB_W']
-                base=O['BATT_CHARGE_RGB'] if image=='bar_charge' else O['BATT_INSIDE_RGB']
-                empty=sum(((base>>shift&255)*46//100)<<shift for shift in (0,8,16))
-                nub=color_t(rgb if value==100 else empty); ny=y+(bh-nh)//2
+                ink=O['BATT_INSIDE_RGB']
+                edge,empty=[(ink&255)*p//100*0x010101 for p in (45,14)]
+                nub=color_t(rgb if value==100 else edge); ny=y+(bh-nh)//2
                 body=(0,y,bw-1,bh)
-                filled=max(3,round((bw-1)*value/100)) if value else 0
-                for x,width,c in ((0,filled,rgb),(filled,bw-1-filled,empty)):
+                filled=max(3,((bw-1)*value+50)//100) if value else 0
+                expected=[]
+                for x,width,c,text in ((0,filled,rgb,0),(filled,bw-1-filled,edge,ink)):
                     if width:
                         assert bands[0][5]==(x,y,width,bh)
                         rows,bands=round_box(bands,*body,5)
                         assert rows==[color_t(c)]*bh
+                        if text:
+                            rows,bands=round_box(bands,1,y+1,bw-3,bh-2,4)
+                            assert rows==[color_t(empty)]*(bh-2)
+                        expected.append((str(value),body,color_t(text),('bold',O['BATT_INSIDE_PX']),(1,1)))
                 assert [x[:5] for x in bands]==[(bw,ny,1,nh,nub),(bw+1,ny+1,1,nh-2,nub)]
-                assert [(l['text'],l['rect'],l['color'],l['font'],l['align']) for l in letters]==[(str(value),body,color_t(0),('bold',O['BATT_INSIDE_PX']),(1,1))]
+                assert [(l['text'],l['rect'],l['color'],l['font'],l['align']) for l in letters]==expected
     # Percent Inside fits beside the widest codec and Wi-Fi.
     b,bar,w,paint=battery_bar(3); b.nodes[w['label_battery']]['text']='100%'
     b.nodes[w['img_bt']]['image']='bar_aptxhd'
