@@ -35,9 +35,6 @@ int process(mp3_private *p, unsigned char *a, unsigned n, unsigned bps) {
     return d.len;
 }
 void destroy(mp3_private *p) { free(p->tail); free(p); }
-unsigned tag_offset(const unsigned char *h, unsigned size) {
-    return mp3_tag(h, size, 1152, 0);  /* MPEG-1 stereo */
-}
 ''')
     run('cc', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', '-fsanitize=undefined',
         '-fno-sanitize-recover=undefined', str(src), '-o', str(tmp/'check.so'))
@@ -169,20 +166,6 @@ int main(int argc, char **argv) {
         h[at+34:at+36] = crc.to_bytes(2, 'big')
         return bytes(h)
 
-    # A read can include bytes of the next frame. Test the tag reader directly so the frame
-    # size table cannot hide an off-by-one. The backing bytes stay identical for both sizes.
-    lib.tag_offset.argtypes, lib.tag_offset.restype = [C.c_char_p, C.c_uint], C.c_uint
-    for shifted in (False, True):
-        at = 38 if shifted else 36
-        for name in (b'Xing', b'Info'):
-            h = bytearray(header(crc=shifted, shifted=shifted))
-            h[at:at+8] = name + b'\x01\0\0\0'  # the first flag byte is not part of the name
-            assert lib.tag_offset(bytes(h), at + 7) == 0
-            assert lib.tag_offset(bytes(h), at + 8) == at
-    h = header()[:36] + b'VBRI\0\1'  # the name and both bytes of the version
-    assert lib.tag_offset(h, 41) == 0
-    assert lib.tag_offset(h, 42) == 36
-
     for version in (3, 2, 0):
         for mono in (False, True):
             for flags in range(1, 16, 2):
@@ -216,6 +199,10 @@ int main(int argc, char **argv) {
     h = bytearray(header(delay=152, pad=1000))
     h[44:48] = struct.pack('>I', 1)
     assert parse(bytes(h)) == frame_only
+    # One frame is enough when the delay and padding leave room in it.
+    h = bytearray(header(delay=100, pad=100))
+    h[44:48] = struct.pack('>I', 1)
+    assert parse(bytes(h)) == (1781, 0, 44100, 2)
     assert parse(header(delay=0)) == (1681, 671, 44100, 2)
     assert parse(header(pad=0)) == (2257, 0, 44100, 2)
     # A reserved flag in any byte leaves the silent tag frame but gives no trim.
@@ -257,8 +244,15 @@ int main(int argc, char **argv) {
     vbri[36:48] = b'VBRI\0\1' + bytes(6)
     assert parse(bytes(vbri)) == frame_only
     assert parse(bytes(vbri[:417])) == frame_only
+    # A frame too small to hold a tag has none, whatever follows it in the buffer. MPEG-2 at 8 kbit/s is 26 bytes
+    # at 22.05 kHz and 36 at 16 kHz, one more with the padding bit.
+    for head, at, name in ((b'\xf3\x12', 21, b'Xing'), (b'\xf2\x12', 23, b'Info'), (b'\xf3\x18', 36, b'VBRI\0\1'),
+                           (b'\xf3\x1a', 36, b'VBRI\0\1')):
+        h = bytearray(60)
+        h[:4], h[at:at+len(name)] = b'\xff' + head + b'\0', name
+        assert parse(bytes(h)) is None, head
     # VBRI's version, and a VBRI frame carrying audio or too short for its name, stay stock's.
-    for at, value in ((41, 2), (40, 1), (10, 1)):
+    for at, value in ((41, 0), (41, 2), (40, 1), (10, 1)):
         h = bytearray(vbri)
         h[at] = value
         assert parse(bytes(h)) is None, at
@@ -329,7 +323,7 @@ int main(int argc, char **argv) {
     # says it has a header for the caller to find.
     lib.mp3_tail.argtypes, lib.mp3_tail.restype = [C.c_char_p, C.c_uint, C.c_void_p], C.c_longlong
     def tail(t):
-        ape = C.c_longlong()
+        ape = C.c_longlong(-1)  # as mp3_tail's caller leaves it: unset
         return lib.mp3_tail(t, len(t), C.byref(ape)), ape.value
     def ape(size, flags=0x80000000, version=2000):
         return b'APETAGEX' + struct.pack('<IIII', version, size, 1, flags) + bytes(8)
