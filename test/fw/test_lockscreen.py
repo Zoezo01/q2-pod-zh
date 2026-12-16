@@ -73,6 +73,23 @@ def test_black_and_any_unknown_id_are_black(fw, wall):
     assert ok == 1 and {px for row in rows for px in row} == {0xff000000}
 
 
+@pytest.mark.parametrize('wall, swatches', [
+    (AURORA,   ('27175a 4149a1 115e77', '4a268d 7c40a7 3d5986', '100d2a a83385 3d194e')),
+    (SUNRISE,  ('c5715e d97c59 cd964f', 'bb5556 e3615d ba5a5c', '561e46 883057 9d385a')),
+    (GRAPHITE, ('222224 3d3d42 222225', '27272b 333338 1e1e21', '2d2d32 19191c 141417')),
+    (TIDE,     ('04081b 05091e 04081b', '091e4e 20417b 091e4e', '4186ba 4590cb 4085b9')),
+    (EMBER,    ('0c0406 170507 0c0406', '3a060b 5b090e 3a060b', '7c1611 cb3c1f 7c1611')),
+])
+def test_each_wallpaper_keeps_its_colours_in_place(fw, wall, swatches):
+    """Nine RGB samples at the centre and an eighth in from each edge of the lock screen. Moving Aurora's
+    teal out of the top right, for instance, could keep its colour range. Allow two levels for rounding."""
+    _, rows = render(fw, wall, 375, 320)
+    for y, line in zip((40, 160, 280), swatches):
+        for x, colour in zip((47, 187, 327), line.split()):
+            got = rgb(rows[y][x])
+            assert all(abs(a - b) <= 2 for a, b in zip(got, bytes.fromhex(colour))), (wall, x, y, got)
+
+
 @pytest.mark.parametrize('wall, points', [(AURORA, AURORA_RGB), (SUNRISE, SUNRISE_RGB)])
 def test_a_mesh_blends_only_its_points_colours_and_the_vignette_only_darkens(fw, wall, points):
     _, rows = render(fw, wall, 75, 64)
