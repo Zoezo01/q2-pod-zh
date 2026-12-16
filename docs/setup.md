@@ -26,6 +26,16 @@ Start with one album so you can try the controls before copying your whole libra
 
 Hold Return to jump to Now Playing from a list. Hold it again to go back. [Learn the shortcuts](https://diamondbond.github.io/q2-pod/guide/#controls) or [find a missing album](troubleshooting.md#music-and-artwork).
 
+### Revisit Setup or back up your preferences
+
+Open **System settings → Reset Settings**.
+
+- **Run Setup Again** opens the same walkthrough. You can leave with **Skip**. Only the settings you change are saved.
+- **Export Settings** saves `Q2 Pod Settings.q2` at the top of the SD card. The Q2 asks before replacing it. Copy the file to your computer to keep a second backup.
+- **Import Settings** checks the file before asking you to restart. Choose **Import** to apply the saved preferences and restart, or **Cancel** to keep your settings.
+
+The file carries appearance, wheel and button preferences, library views and playback options such as Gapless, Crossfade and Resume Songs. Each player keeps its own accounts, pairing, volume, gain, EQ files, power timers, charging settings, Home shortcut and card theme files. Music, ratings, playlists and apps stay where they are.
+
 ## 2. Optional: Spotify
 
 Spotify needs Spotify Premium and a card app, not included in Q2 Pod.

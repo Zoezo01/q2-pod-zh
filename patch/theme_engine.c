@@ -117,9 +117,9 @@ int client_h(void) { return 320 - geom_val(V_BAR); }
  * 2 Carousel), 2 Battery, 3 Theme, 4 Shortcut, 5 Corners, 6 Light Mode, 7 Smart Awake, 8 Centred
  * Now Playing, 9 Click With Headphones (Controls, under Key Tone), 10 Single Press Scrub, 11 Time
  * in Title; 12 on: a theme's own options, SETTING_OWN + k for theme_keys[k]. */
-static const char *const setting_keys[] = { "ACCENT",    "HOME",      "BATTERY",     "THEME",
-                                            "SHORTCUT",  "ROUNDED",   "LIGHT",       "KEEPLIT",
-                                            "NPCENTRED", "KEYTONEHP", "SCRUBSINGLE", "TIMETITLE" };
+const char *const setting_keys[] = { "ACCENT",    "HOME",      "BATTERY",     "THEME",
+                                     "SHORTCUT",  "ROUNDED",   "LIGHT",       "KEEPLIT",
+                                     "NPCENTRED", "KEYTONEHP", "SCRUBSINGLE", "TIMETITLE" };
 const int setting_counts[] = { SETTING_N_ACCENT,
                                SETTING_N_HOME,
                                SETTING_N_BATTERY,

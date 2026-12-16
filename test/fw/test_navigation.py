@@ -354,7 +354,7 @@ def test_config_value_any_text(fw):
 
 @pytest.mark.parametrize('i, choices', [(0, 2), (1, 2), (2, 3), (3, 2), (4, 2), (POD['POD_STANDBY'], 5), (11, 2), (12, 2), (15, 2), (POD['POD_BIG_LIB'], 2), (POD['POD_PL_CF'], 2)])
 def test_pod_rows_choices(fw, i, choices):
-    assert fw.fn('settings__pod_choices', C.c_int, C.c_uint)(i) == choices
+    assert fw.fn('pod_choices', C.c_int, C.c_uint)(i) == choices
 
 
 def test_pod_settings_defaults(fw):

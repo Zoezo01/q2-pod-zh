@@ -38,7 +38,8 @@ typedef struct {
     unsigned last_wheel;      /* time of the previous wheel detent */
     int wheel_dir;            /* direction of that detent */
     unsigned wheel_run;       /* continuous same-direction spin ms + 1; capped at full speed */
-    int touch_mode;           /* session-wide drawing preference, independent of selection */
+    unsigned char wheel_gap, wheel_prior; /* last two gaps in a row run, at most 140 ms */
+    int touch_mode; /* session-wide drawing preference, independent of selection */
     widget_t *wheel_top, *wheel_surface;
     unsigned wheel_scope;
     int wheel_ctx;
@@ -289,7 +290,7 @@ extern int stock_keyup_trampoline(void *, event_t *), stock_touch_trampoline(voi
     stock_btrows_trampoline(widget_t *, void *), stock_playlist_trampoline(widget_t *),
     stock_stream_trampoline(widget_t *, void *), stock_start_player_trampoline(void),
     stock_standby_trampoline(void), stock_cardmount_trampoline(void),
-    stock_mountdev_trampoline(char *),
+    stock_mountdev_trampoline(char *), stock_reset_trampoline(widget_t *, void *),
     stock_config_write_trampoline(const char *, const char *, const char *, const char *),
     stock_usbmode_trampoline(void *, void *, void *, void *),
     stock_hscroll_start_trampoline(widget_t *), stock_wifi_page_trampoline(widget_t *, void *),
@@ -645,6 +646,7 @@ int shortcut_app_there(void);
 unsigned tone_of(const unsigned *a, int tone);
 extern const char *const accent_names[];
 extern const char *const np_pages[];
+extern const char *const setting_keys[];
 extern const int setting_counts[];
 extern int *const setting_values[];
 /* card_theme.c */
@@ -808,13 +810,27 @@ int startup_offered(void);    /* startup_pick.c: a GIF to pick, or one in use */
 void startup_card_away(void); /* navigation.c ringnav_usbmode ends its job */
 
 /* system.c */
+typedef struct {
+    void *f;
+    unsigned at, end;
+    int strict; /* refuse a NUL line instead of dropping it */
+    char buf[256], line[256];
+} config_reader;
+
+extern int config_mutex[6];
+int config_line(config_reader *r);
+void sync_directory(const char *path);
 void power_poll(void);
 int told_once(const char *src, const char *seen, const char *tmp);
 int shutdown_asked(void);
 extern const char *const shutdown_names[SHUTDOWN_TIMES];
 
+/* settings_backup.c: Reset Settings' card backup */
+int settings_transfer(void *ctx, event_t *event);
+
 /* setup.c: the first-run Setup over Home (docs/internals.md#setup), polled from power_poll */
 void setup_poll(void);
+int setup_again(void *ctx, event_t *event);
 void setup_restart(void); /* restart_into: from Setup's Theme, Setup comes back on Tips */
 void setup_tips(void);    /* settings.c's System settings row: the Tips screen alone */
 
@@ -1014,6 +1030,8 @@ int song_folder(void *r, char *path);
 int root_dir(char *path);
 int switch_click(void *ctx, event_t *event);
 void pod_settings(void);
+const char *pod_key(unsigned i);
+int pod_choices(unsigned i);
 extern const unsigned standby_hours[];
 char *svc_find(char *hide, int i);
 void svc_hidden(char *s);

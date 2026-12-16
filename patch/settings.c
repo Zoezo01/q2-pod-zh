@@ -381,7 +381,8 @@ const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_
                                    STANDBY_LIMIT_4 };
 _Static_assert(sizeof standby_hours / sizeof *standby_hours == sizeof standby_next,
                "hours for each Standby Limit choice");
-static int pod_choices(unsigned i) {
+const char *pod_key(unsigned i) { return pods[i].key; }
+int pod_choices(unsigned i) {
     if (i == POD_STANDBY) return sizeof standby_next;
     if (i == POD_CROSSFEED) return 4;
     return i == POD_ARTIST_CF || i == POD_LOCKGROUND || i == POD_LOCKSLIDER ? 3 : 2;
@@ -1386,6 +1387,23 @@ static void boot_row(widget_t *view) {
     widget_on(button, EVT_CLICK, boot_click, label);
     boot_text(label);
 }
+/* Keep stock's three reset actions and their confirmations together below the reversible ones. */
+int ringnav_reset(widget_t *win, void *ctx) {
+    int result = stock_reset_trampoline(win, ctx);
+    widget_t *view = win ? widget_lookup(win, "scroll_view_reset", 1) : (void *)0;
+    if (view && widget_count_children(view) == 3) {
+        widget_set_text_utf8(list_row_into(view, "system_reset", setup_again, 0),
+                             tr("Run Setup Again"));
+        widget_set_text_utf8(list_row(view, "system_reset", settings_transfer, 0),
+                             tr("Export Settings"));
+        widget_set_text_utf8(list_row(view, "system_reset", settings_transfer, (void *)1),
+                             tr("Import Settings"));
+        static const unsigned char order[] = { 3, 4, 5, 0, 1, 2 };
+        reorder(view, order, sizeof order);
+    }
+    return result;
+}
+
 /* About's Tips row, under Credits: the Tips screen of Setup, alone (setup.c setup_tips). */
 static int tips_click(void *ctx, event_t *event) {
     setup_tips();

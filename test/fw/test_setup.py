@@ -977,3 +977,147 @@ def test_a_screen_number_opens_setup_there_and_writes_0(fw, library, tmp_path, k
 def test_a_screen_number_setup_has_no_screen_for_opens_nothing(fw, library, tmp_path, key):
     q = arrive(fw, library, tmp_path, Flash(Q2POD_SETUP=key))
     assert q.top() == 'home_page' and q.flash.get('Q2POD', 'SETUP') == key
+
+
+BACKUP = '/mnt/mmc/Q2 Pod Settings.q2'
+PREFS = (b'[PLAYSET]\nMEMORYPLAY=2\nGAPLESS=1\nVOLUME=35\nMAXVOLUME=60\nGAIN=1\n'
+         b'[SYSSET]\nTIME24H=1\nSTANDBYMODE=1\nWIFI=0\n[Q2POD]\nSETUP=0\nWHEELSENSITIVITY=90\n'
+         b'PLAYLISTCF=0\nHIDEAPPS=1\nVOLGUARD=1\n[IPOD]\nTHEME=1\nROWART=0\nTIMETITLE=2\n')
+PERSONAL = b'[ACCOUNT]\nPASSWORD=private account\n[Q2POD BTV]\n123ABCDEF456=73\n'
+
+
+@pytest.fixture
+def reset(fw, library, tmp_path):
+    q = arrive(fw, library, tmp_path, Flash(SYSSET_STANDBYMODE='1'))
+    win = q.screen.window('reset_page', 'scroll_view_reset')
+    view = q.screen.lookup(win, 'scroll_view_reset')
+    stock = [q.screen.new(view, 'list_item', 0, 0, 375, 68) for _ in range(3)]
+    fw.fn('ringnav_reset', C.c_int, C.c_void_p, C.c_void_p)(win, 0)
+    assert q.rows() == ['Run Setup Again', 'Export Settings', 'Import Settings']
+    assert q.screen.kids[view][3:] == stock
+    return q
+
+
+def test_run_setup_again_returns_to_reset_without_changing_preferences(reset):
+    q = reset
+    q.var('g_standbyflag').value = 1
+    before = q.flash.ini.copy()
+    q.tap('Run Setup Again')
+    assert q.top() == 'setup_page' and q.selected() == 0 and 'Get Started' in q.rows()
+    q.tapped('Skip')
+    assert q.top() == 'reset_page' and q.flash.ini == before and q.var('g_standbyflag').value == 1
+    q.tap('Run Setup Again')
+    reach(q, 'Tips')
+    q.tapped('Hold Return')
+    assert q.top() == 'reset_page' and q.flash.ini == before
+
+
+@pytest.mark.parametrize('screen', ['3', '7'])
+def test_setup_resuming_after_a_restart_preserves_auto_standby(fw, library, tmp_path, screen):
+    q = arrive(fw, library, tmp_path, Flash(Q2POD_SETUP=screen, SYSSET_STANDBYMODE='1'))
+    assert q.top() == 'setup_page' and q.flash.get('SYSSET', 'STANDBYMODE') == '1'
+
+
+@pytest.fixture
+def saved(reset):
+    q = reset
+    files = q.flash.files
+    files['/proc/mounts'] = b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'
+    files[CONFIG] = PREFS + PERSONAL
+    def access(path, *_):
+        if C.string_at(path).decode() in files:
+            return 0
+        q.disk.errno()[0] = 2
+        return -1
+    q.fw.mock('fw_access', access)
+
+    def stat(version, path, info, *_):
+        if C.string_at(path).decode() not in files:
+            return -1
+        C.cast(info, C.POINTER(C.c_uint))[5] = 0o100644
+        return 0
+    q.fw.mock('fw___xstat', stat)
+    said = toasts(q)
+    q.tap('Export Settings')
+    assert said == ['Settings saved to SD card'] and CONFIRM not in q.dialogs
+    data = files[BACKUP]
+    assert b'private' not in data and b'123ABCDEF456' not in data
+    return q, said
+
+
+def test_local_preferences_and_accounts_do_not_change_the_backup(saved):
+    q, said = saved
+    files = q.flash.files
+    original = files[BACKUP]
+    files[CONFIG] = (PREFS.replace(b'VOLUME=35', b'VOLUME=12').replace(b'GAIN=1', b'GAIN=0')
+                     .replace(b'STANDBYMODE=1', b'STANDBYMODE=0') + b'SHORTCUT=2\n')
+    q.tap('Export Settings')
+    assert CONFIRM in q.dialogs and said == ['Settings saved to SD card'] * 2
+    assert files[BACKUP] == original
+
+
+@pytest.mark.parametrize('bad', [b'[Q2POD]\n', b'X=bad\0line\n', b'X=' + b'a' * 256 + b'\n'])
+def test_malformed_local_config_cannot_replace_either_file(saved, bad):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] += bad
+    before = files.copy()
+    for action in ('Export', 'Import'):
+        q.tap(action + ' Settings')
+        assert said[-1] == 'Could not ' + action.lower() + ' settings'
+        assert files == before and not q.fw.calls('stock_reboot_trampoline')
+
+
+def test_import_restores_portable_values_and_preserves_other_keys(saved):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] = (b'[PLAYSET]\nVOLUME=12\nMAXVOLUME=42\nGAIN=0\nGAPLESS=0\n'
+                     b'[SYSSET]\nWIFI=1\nSTANDBYMODE=0\n[Q2POD]\nSETUP=0\nEQOUTPUT=1\nSMARTWIFI=1\n' + PERSONAL)
+    q.tap('Import Settings')
+    assert q.dialogs[-1] == CONFIRM and len(q.fw.calls('stock_reboot_trampoline')) == 1
+    text = files[CONFIG]
+    assert PERSONAL in text and b'VOLUME=12\nMAXVOLUME=42\nGAIN=0\n' in text and b'WIFI=1\n' in text
+    assert b'SETUP=0\nEQOUTPUT=1\n' in text and b'SMARTWIFI' not in text
+    for value in (b'GAPLESS=1', b'MEMORYPLAY=2', b'TIME24H=1', b'STANDBYMODE=0', b'WHEELSENSITIVITY=90',
+                  b'PLAYLISTCF=0', b'HIDEAPPS=1', b'VOLGUARD=1', b'THEME=1', b'ROWART=0', b'TIMETITLE=2'):
+        assert text.count(value + b'\n') == 1
+    assert b'GAPLESS=0' not in text and not q.disk.open
+
+
+def test_missing_card_or_damaged_backup_never_prompts_or_restarts(saved):
+    q, said = saved
+    data = q.flash.files.pop(BACKUP)
+    q.tap('Import Settings')
+    for bad in (data[:-1], data + b'!', data[1:], data[:10] + bytes([data[10] ^ 1]) + data[11:], PREFS):
+        q.flash.files[BACKUP] = bad
+        q.tap('Import Settings')
+        assert said[-1] == 'No valid settings backup'
+    del q.flash.files['/proc/mounts']
+    for title in ('Export Settings', 'Import Settings'):
+        q.tap(title)
+        assert said[-1] == 'SD card unavailable'
+    assert CONFIRM not in q.dialogs and q.flash.files[CONFIG] == PREFS + PERSONAL
+    assert not q.fw.calls('stock_reboot_trampoline')
+
+
+@pytest.mark.parametrize('action', ['Import Settings', 'Export Settings'])
+@pytest.mark.parametrize('fault', ['cancel', 'write', 'sync', 'rename', 'read'])
+def test_cancel_and_failed_saves_keep_both_old_files(saved, action, fault):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] = PREFS.replace(b'THEME=1', b'THEME=2')
+    before = files.copy()
+    if fault == 'cancel':
+        q.confirm = 0
+    elif fault == 'rename':
+        q.disk.fail_rename = True
+    elif fault == 'read':
+        q.fw.mock('fw_ferror', lambda *_: 1)
+    else:
+        q.fw.mock('fw_fwrite' if fault == 'write' else 'fw_fsync', lambda *_: 0 if fault == 'write' else -1)
+    q.tap(action)
+    if fault == 'cancel':
+        assert q.dialogs[-1] == CONFIRM
+    else:
+        assert said[-1] in ('No valid settings backup', 'Could not import settings', 'Could not export settings')
+    assert files == before and not q.disk.open and not q.fw.calls('stock_reboot_trampoline')

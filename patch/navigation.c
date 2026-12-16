@@ -248,6 +248,9 @@ int center_press(unsigned *timer, unsigned *at, int (*single)(const void *), int
 
 static void cancel_center(void) {
     stop_timer(&st.center_timer);
+    /* The pressed selection may still be visible. Never repaint through a saved row pointer. */
+    if (st.center_top && st.center_top == window_manager_get_top_window(window_manager()))
+        widget_invalidate_force(st.center_top, (void *)0);
     st.center_top = st.center_surface = (void *)0;
 }
 
@@ -1917,6 +1920,8 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
      * own ink. */
     int painter = theme()->painter[PAINT_SELECTION], band = painter != SEL_CARD,
         corners = setting(SETTING_ROUNDED);
+    /* Acknowledge Centre in the existing selection while its double press is undecided. */
+    int pressed = st.center_timer && st.center_surface == w && painter != SEL_STOPS;
     const scheme_t *S = scheme();
     st.sel_widget = band ? (void *)0 : home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i];
     st.sel_home = home && !band;
@@ -1951,6 +1956,8 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
             } else if (edge) {
                 bar_rect(canvas, RGBA(S->sel_edge), r.x, r.y + r.h - 1, r.w, 1);
             }
+        } else if (pressed) {
+            fill_box(canvas, &bar, RGBA(mix(S->tones[0], 0, 1, 5)), pill);
         } else {
             gradient(canvas, bar, S->tones[0], S->tones[1], S->tones[4], pill);
         }
@@ -1960,19 +1967,21 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         int in = grid ? TILE_INSET : square ? 0 : SEL_INSET, vertical = grid ? TILE_INSET : 0;
         rect_t card = { r.x + in, r.y + vertical, r.w - 2 * in, r.h - 2 * vertical };
         int radius = !corners ? 0 : tile ? SEL_RADIUS : pill_radius(g_menu.at[i], card.h, in);
-        fill_box(canvas, &card, RGBA(S->flags & SCHEME_CARD ? S->fill : S->tones[0]), radius);
+        unsigned color = S->flags & SCHEME_CARD ? S->fill : S->tones[0];
+        fill_box(canvas, &card, RGBA(pressed ? mix(color, 0, 1, 5) : color), radius);
     }
     /* An explicit dot goes over the selection, including a picked theme's select.png. */
     if (home) {
         int mark = card_theme_home_mark();
         if (mark == HOME_MARK_DOT || (!mark && !band)) {
             unsigned mc = card_theme_home_mark_color();
-            rect_t dot = { HOME_DOT_X, r.y + (r.h - HOME_DOT) / 2, HOME_DOT, HOME_DOT };
+            int size = HOME_DOT + 2 * pressed;
+            rect_t dot = { HOME_DOT_X - pressed, r.y + (r.h - size) / 2, size, size };
             if (!mc && band && st.sel_accent) mc = sel_text(S) ?: 0xffffff;
             if (mc) ui_ink_raw(1);
             fill_box(canvas, &dot,
                      mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
-                     HOME_DOT / 2);
+                     size / 2);
         }
     }
     ui_ink_raw(raw);
@@ -3820,8 +3829,16 @@ static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now
     }
     /* Every accepted tick times the run and takes its place in it, short lists included. */
     int list = g_menu.n; /* row lists: the gentler ramp */
+    /* A thumb slowing to land on a row can still be inside the run window. Drop to one
+     * when the spacing doubles after two fast ticks. One queued tick can arrive early. */
+    unsigned gap = now - st.last_wheel;
+    if (list && gap > WHEEL_RUN_MS / 2 && st.wheel_gap && st.wheel_prior &&
+        gap >= 2u * st.wheel_gap && gap >= 2u * st.wheel_prior)
+        drop_wheel();
     int step = ramp(top, g_menu.w, g_menu.scope, g_menu.ctx, dir, now,
                     list ? LIST_FIRST_MS : WHEEL_RAMP_MS, list ? LIST_RAMP_MS : WHEEL_RAMP_MS);
+    st.wheel_prior = st.wheel_gap;
+    st.wheel_gap = list && st.wheel_run > 1 ? (unsigned char)gap : 0;
     if (g_menu.rows <= SHORT_LIST_MAX) {
         st.wheel_run = 0;
         step = 1;

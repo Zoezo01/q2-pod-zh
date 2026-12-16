@@ -21,7 +21,6 @@ static struct {
     int logo_mounted;
     volatile int logo_busy;
     const char *volatile logo_err;
-    int config_mutex[6]; /* one settings save at a time: MIPS glibc's zero-initialized mutex */
 } pw __attribute__((section(".scratch")));
 
 /* Standby unloads the card's driver and waits at most 1.55 s for the mount after reloading it, so
@@ -428,15 +427,11 @@ void reboot_record(void *caller) {
  * always is, as it reads like a missing key.
  * One save runs at a time: /tmp/tmp.cfg and the copy are one name each. Every save is the UI
  * thread's today, so the mutex is for the first one a worker makes. */
-typedef struct {
-    void *f;
-    unsigned at, end;
-    char buf[256], line[256];
-} config_reader;
+int config_mutex[6] __attribute__((section(".scratch"))); /* MIPS glibc's zeroed mutex */
 
 /* Next line stock keeps, skipping blank and NUL lines: 1 with a newline, 2 without (the
  * last line or a full buffer), 0 at EOF, -1 on a read error. */
-static int config_line(config_reader *r) {
+int config_line(config_reader *r) {
     unsigned n = 0;
     int nul = 0;
     for (;;) {
@@ -454,9 +449,10 @@ static int config_line(config_reader *r) {
             }
             if (!r->end) return 0;
             n = nul = 0;
-        } else if (!c)
+        } else if (!c) {
+            if (r->strict) return -1;
             nul = 1;
-        else if (!nul && (n || c > ' ')) {
+        } else if (!nul && (n || c > ' ')) {
             if (n == sizeof r->line - 1) {
                 r->at--;
                 r->line[n] = 0;
@@ -504,11 +500,15 @@ static int config_whole(const char *path, const char *fresh, const char *section
     if (copy.f && fclose(copy.f)) ok = 0;
     return ok;
 }
+void sync_directory(const char *path) {
+    void *dir = fopen(path, "rb");
+    if (dir) fsync(fileno(dir)), fclose(dir);
+}
 int ringnav_config_write(const char *path, const char *section, const char *key,
                          const char *value) {
     char fresh[300], held[256] = ""; /* toolsReadConfig's line: 255 bytes at most */
     int result = -1;
-    pthread_mutex_lock(pw.config_mutex);
+    pthread_mutex_lock(config_mutex);
     if (*value) toolsReadConfig(path, section, key, held, "");
     if (*value && !strcmp(held, value))
         result = 0; /* what toolsReadConfig's callers read already */
@@ -524,13 +524,12 @@ int ringnav_config_write(const char *path, const char *section, const char *key,
             result = 0;
             if (slash) {
                 *slash = 0;
-                void *dir = fopen(fresh, "rb");
-                if (dir) fsync(fileno(dir)), fclose(dir);
+                sync_directory(fresh);
             }
         } else
             unlink(fresh);
     }
-    pthread_mutex_unlock(pw.config_mutex);
+    pthread_mutex_unlock(config_mutex);
     return result;
 }
 /* Standby limit (docs/internals.md#standby-limit): device_standby puts the radios, the card and the

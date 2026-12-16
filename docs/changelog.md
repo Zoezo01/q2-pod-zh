@@ -1,6 +1,8 @@
 # Changelog
 
 - **2.0.4**:
+  - In **System settings → Reset Settings**, choose **Run Setup Again** to revisit the first-run screens without resetting the player. **Export Settings** saves player preferences to the SD card. **Import Settings** checks the backup and asks before applying it and restarting.
+  - Slow the wheel sharply in a long list to move one row at a time again. In Minimal and Modern the selection responds while Centre waits for a second press.
   - Update Library checks for hidden folders with fewer card reads. Opening an artist’s or composer’s albums also takes fewer reads on large libraries.
   - If a volume save fails, switching outputs now keeps the level you just set. Closing **View Queue** cancels a pending Play/Pause hold, so reopening it won’t move a song.
   - **Update Library** skips a short wait after every song and folder. Fixed a rare case where a song disappeared from the library when the Q2 couldn’t read its folder.

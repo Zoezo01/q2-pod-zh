@@ -330,6 +330,25 @@ def test_a_pause_or_a_turn_back_starts_the_ramp_over(fw, ui, second):
     assert abs(page.selected - before) == 1
 
 
+def test_slowing_down_inside_a_run_lands_one_row_away(fw, ui):
+    page = Page(ui, titles(400))
+    paint(fw, page)
+    a, b = spin(fw, ui, KEY_NEXT, 42, 40)[-2:]
+    assert b - a == NAV['WHEEL_MAX_STEP']
+    assert spin(fw, ui, KEY_NEXT, 3, 100) == [b + 1, b + 2, b + 3]
+    assert spin(fw, ui, KEY_NEXT, 1, 100) == [b + 5]  # the normal ramp starts again
+
+
+def test_accelerated_ticks_delivered_together_keep_their_speed(fw, ui):
+    page = Page(ui, titles(400))
+    paint(fw, page)
+    last = spin(fw, ui, KEY_NEXT, 42, 40)[-1]
+    for gap in (0, 40, 10, 40, 60, 1, 100, 99, 1, 100):
+        now = spin(fw, ui, KEY_NEXT, 1, gap)[0]
+        assert now - last == NAV['WHEEL_MAX_STEP']
+        last = now
+
+
 def test_a_short_list_always_steps_one_row(fw, ui):
     page = Page(ui, titles(NAV['SHORT_LIST_MAX']))
     paint(fw, page)
@@ -491,6 +510,27 @@ def test_centre_clicks_its_row_once_the_double_press_window_has_passed(fw, ui):
     ui.fire(confirm)
     assert clicks.seen == [(page.rows[3].at, EVT_CLICK)]
     assert C.string_at(O['KEY_LOCKOUT'], 1) == b'\0'  # the page it opens takes the wheel at once
+
+
+@pytest.mark.parametrize('index', [0, 1, 2])
+def test_centre_feedback_lasts_until_the_click_and_keeps_classic_unchanged(fw, ui, index):
+    theme(fw, index)
+    page = chosen(fw, ui, Page(ui, titles(30)), 3)
+    canvas = Canvas(fw)
+
+    def selection():
+        canvas.fills.clear()
+        canvas.rounds.clear()
+        paint(fw, page, canvas.at)
+        return canvas.fills.copy(), canvas.rounds.copy()
+
+    before = selection()
+    clicks = Clicks(fw)
+    key(fw, ui, KEY_CENTER, ui.now + SLOW)
+    assert (selection() == before) == (index == 1)
+    assert not clicks.seen
+    ui.fire(ui.due('confirm_center')[0])
+    assert selection() == before and clicks.seen == [(page.rows[3].at, EVT_CLICK)]
 
 
 def test_a_second_centre_in_the_window_leaves_the_press_to_stock(fw, ui):

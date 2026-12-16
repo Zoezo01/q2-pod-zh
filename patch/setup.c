@@ -311,11 +311,20 @@ void setup_restart(void) {
 /* Setup's window on screen: the page, its foreground and live timer, and the screen's rows. */
 static void page_open_at(int screen) {
     su.page = page_open("setup_page", setup_closed, setup_keyup);
-    if (!su.page) return;
+    if (!su.page) {
+        su.alone = 0;
+        return;
+    }
     widget_on(su.page, EVT_WINDOW_FOREGROUND, setup_front, 0);
     rearm(&su.tick, live_tick, 1000);
     su.screen = screen;
     screen_show();
+}
+
+/* Reset Settings starts the same walkthrough without changing any preferences. */
+int setup_again(void *ctx, event_t *event) {
+    if (!su.page) page_open_at(SU_WELCOME);
+    return 0;
 }
 
 /* About's Tips row (settings.c): the Tips screen over it, alone. Nothing is written and
@@ -342,12 +351,13 @@ void setup_poll(void) {
     su.checked = 1;
     unsigned at = (unsigned)atoi(v);
     if (!*v || at - 1 < SU_TIPS) {
-        /* Setup opens over Home on screen: the key is written and Auto-standby turned off first, so
-         * a stall after this is not a loop. Writing needs config.ini, as stock's own defaults come
-         * from it. */
+        /* Only first run sets Auto-standby. A language or theme restart can also be part of
+         * Run Setup Again, which keeps the user's power settings. */
         write_int_config(SU_WELCOME, "Q2POD", "SETUP");
-        g_standbyflag = 0;
-        write_int_config(0, "SYSSET", "STANDBYMODE");
+        if (!*v) {
+            g_standbyflag = 0;
+            write_int_config(0, "SYSSET", "STANDBYMODE");
+        }
         page_open_at((int)at);
     }
 }
