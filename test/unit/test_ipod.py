@@ -291,7 +291,8 @@ def playing():
     artist = w('scrlabel_artist', kind='hscroll_label', **{'style:normal:font_size': '20', 'style:normal:text_color': '#123456',
                                                            'style:normal:text_align_h': 'center', 'text': 'x'})
     lrc = w('view_lrc', w('scroll_lrc', kind='scroll_view', self_layout='default(x=0,y=0,w=-10,h=-20)'), self_layout='default(x=0,y=0,w=100%,h=178)')
-    info = w('view_info', w('label_a', at=[5, 6, 7, 8]), w('label_b', at=[10, 6, 7, 8]))
+    info = w('view_info', w('label_a', at=[5, 6, 7, 8], line_wrap='true', word_wrap='true', **{'style:normal:text_align_v': 'top'}),
+             w('label_b', at=[10, 6, 7, 8]))
     album = w('view_album', w('img_cover', kind='image'), w('img_playstate', kind='image'))
     slide = w('slide_view_view', w('slide_view', album, lrc, info, w('label_lyricmsg', at=[3, 4, 5, 6])),
               w('slide_indicator1', at=[0, 1, 2, 3], **{'style:normal:fg_color': '#1', 'style:normal:selected_fg_color': '#2'}))
@@ -447,12 +448,15 @@ def test_playing_page_progress_row(page):
     assert n['label_playlen'][2]['style:normal:text_color'] == '#1'
 
 
+CLASSIC_NP = dataclasses.replace(ipod.SET0, np_ipod=1, bar=26)  # Classic's bar: its art comes down off the glass
+
+
 def test_playing_page_classic_ipod():
     """Classic (np_ipod): the art NP_IPOD_ART, up in the top row beside More, its box taking its reflection's
     room, the swipeable pages with it, their other content and the dots where they were on screen; More the
     window's last child, over the pages; "3 of 12" under the album; the times beside a bar narrowed for them,
     in the Classic face, centred on its rows, restacked over the art's page."""
-    g = dataclasses.replace(ipod.SET0, np_ipod=1, bar=26)  # Classic's bar: its art comes down off the glass
+    g = CLASSIC_NP
     root, base = playing(), playing()
     ipod.playing_page(root, g)
     ipod.playing_page(base, dataclasses.replace(g, np_ipod=0))
@@ -464,6 +468,8 @@ def test_playing_page_classic_ipod():
     assert cover[0] == ipod.NP_MARGIN and cover[2:] == [ipod.NP_IPOD_ART, ipod.NP_IPOD_ART + ipod.NP_REFLECT]
     assert cover[1] > 0 and ipod.corner_x(top, 0) <= cover[0] < ipod.corner_x(top - 1, 0)
     assert n['slide_view'][1][3] == cover[1] + cover[3] <= view[3]
+    assert n['image_wait'][1][1] == view[1] + cover[1] + (cover[2] - 54) // 2  # centre on the art, above its reflection
+    assert n['slide_indicator1'][2]['self_layout'] == f'default(x=0,y={ipod.NP_DOTS_Y + lift},w=100%,h=10)'
     for k in ('label_lyricmsg', 'view_lrc', 'slide_indicator1'):
         assert n[k][1][1] == b[k][1][1] + lift, k
     # the info page's rows, from the top row's end (the page's lift) to the dots, clear of the glass: each of stock's
@@ -476,6 +482,8 @@ def test_playing_page_classic_ipod():
     assert lift + 2 * row <= n['slide_indicator1'][1][1] and all(c[2]['style:normal:text_align_h'] == 'left' for c in info[:2])
     assert all(c[0] == 'hscroll_label' and c[2]['style'] == 's_scrlabel_white20l' and c[2]['ellipses'] == 'true' for c in info[:2])
     assert all(c[0] == 'hscroll_label' and c[2]['style'] == 's_scrlabel_white20r' and c[2]['ellipses'] == 'true' for c in info[2:])
+    assert all(c[2]['only_focus'] == 'true' for c in info)
+    assert not {'line_wrap', 'word_wrap', 'style:normal:text_align_v'}.intersection(info[0][2])
     assert [c[1] for c in b['view_info'][3]] == [[5 + (375 - 225) // 2, 6, 7, 8], [10 + (375 - 225) // 2, 6, 7, 8]]  # the others' lines
     assert n['view_lrc'][2]['self_layout'] == f'default(x=0,y={lift},w=375,h=178)'
     assert root[3][-1] is n['img_more'] and n['img_more'][1] == b['img_more'][1]
@@ -484,6 +492,7 @@ def test_playing_page_classic_ipod():
     title, album, pos = n['scrlabel_title'][1], n['label_ipod_album'][1], n['label_ipod_pos'][1]
     assert n['label_ipod_pos'] in n['view_album'][3] and pos[0] - 2 == album[0] == title[0] == cover[0] + cover[2] + 12  # its text under theirs
     assert view[1] + title[1] >= n['img_more'][1][3] - 2 and pos[1] == album[1] + 28
+    assert pos[0] + pos[2] == album[0] + album[2] and pos[3] == 20
     assert n['label_ipod_quality'][2]['visible'] == 'false'  # Classic takes no card rules: its place is "3 of 12"'s
     assert pos[1] + pos[3] < n['img_fav'][1][1] + (ipod.NP_ICON - 28) // 2
     play, remain, bar = n['label_playtime'], n['label_ipod_remain'], ipod.inc('NP_BAR_IPOD')
@@ -492,7 +501,29 @@ def test_playing_page_classic_ipod():
     assert play[1][0] + play[1][2] + ipod.NP_IPOD_TIME_GAP == x and remain[1][0] == x + w_ + ipod.NP_IPOD_TIME_GAP
     assert 0 <= 2 * (n['slider_play'][1][1] + (ipod.NP_TOUCH - bar) // 2) + bar - (2 * play[1][1] + play[1][3]) <= 1  # centred, or half a row high
     assert play[2]['style:normal:font_name'] == ipod.CLASSIC_LIGHT_FONT_NAME == remain[2]['style:normal:font_name']
+    assert all(t[2]['style:normal:text_color'] == '#FFFFFF' and t[2]['style:normal:font_size'] == str(ipod.NP_IPOD_TIME_PX)
+               for t in (play, remain))
     assert play[2]['style:normal:text_align_h'] == 'right' and remain[2]['style:normal:text_align_h'] == 'left'
+
+
+def test_playing_page_classic_rejects_a_shifted_bar(monkeypatch):
+    geo = ipod.with_geometry(CLASSIC_NP)
+    geo.NP_BAR[1] += 1
+    monkeypatch.setattr(ipod, 'with_geometry', lambda g: geo)
+    with pytest.raises(ValueError, match="^Classic's times are centred on the bar at 255$"):
+        ipod.playing_page(playing(), CLASSIC_NP)
+
+
+def test_playing_page_classic_checks_the_time_widths(monkeypatch):
+    monkeypatch.setattr(ipod, 'NP_IPOD_TIME_WS', [*ipod.NP_IPOD_TIME_WS[:2], ipod.NP_IPOD_TIME_WS[2] + 1])
+    with pytest.raises(ValueError, match="^NP_IPOD_TIME_W1, _W2, _W != the times' measures$"):
+        ipod.playing_page(playing(), CLASSIC_NP)
+
+
+def test_playing_page_classic_matches_the_source_page(monkeypatch):
+    monkeypatch.setitem(ipod.O, 'NP_IPOD_TEXT_Y', ipod.inc('NP_IPOD_TEXT_Y') + 1)
+    with pytest.raises(ValueError, match=r"^NP_IPOD_\* != Classic's Now Playing$"):
+        ipod.playing_page(playing(), CLASSIC_NP)
 
 
 def test_playing_page_final_order(page):
@@ -583,9 +614,14 @@ def test_playing_original(audited):
     assert root[2].get('fullscreen') != 'true'
     assert n['slide_view_view'][1] == [80, 0, 225, 290] and n['img_cover'][1] == [22, 8, 180, 180]
     assert n['img_fav'][1] == [2, 132, 86, 73] and n['img_playmode'][1] == [287, 129, 86, 73]
+    assert n['img_return'][1] == [3, 0, 85, 60] and n['img_more'][1] == [295, 0, 70, 60]
+    assert n['img_playstate'][1] == [52, 38, 120, 120] and n['image_wait'][1] == [165, 70, 54, 54]
     assert n['slider_play'][1] == [50, 255 - ipod.NP_TOUCH // 2, 290, ipod.NP_TOUCH]
+    assert n['img_repeata'][1] == n['img_repeatb'][1] == [50, 250, 3, 10]
+    assert n['label_playtime'][1] == [52, 266, 48, 14]
     assert 'label_ipod_remain' not in n and n['label_playlen'][1] == [288, 266, 48, 14]
     assert n['view_lrc'][2]['self_layout'] == 'default(x=0,y=0,w=100%,h=-20)'
+    assert n['label_lyricmsg'][2]['self_layout'] == 'default(x=0,y=73,w=100%,h=28)'
 
 
 def test_playing_stock(audited):
@@ -602,9 +638,14 @@ def test_playing_stock(audited):
     assert n['slide_view'][1] == [0, 0, 225, top + art + 4] and n['slide_view_view'][1] == [75, 0, 225, ipod.NP_CENT_DOTS_Y + 10]
     assert n['scroll_lrc'][2]['self_layout'] == 'default(x=0,y=0,w=100%,h=100%)'
     assert n['view_lrc'][2]['self_layout'] == f'default(x=0,y={top},w=100%,h=-20)'
+    y = (n['slide_view'][1][3] - 28) // 2
+    assert n['label_lyricmsg'][1] == [0, y, 225, 28]
+    assert n['label_lyricmsg'][2]['self_layout'] == f'default(x=0,y={y},w=100%,h=28)'
     assert n['label_album'][1][1] == top and n['label_genre'][1][1] == 16 + top
     dots = n['slide_indicator1']
     assert dots[1] == [0, ipod.NP_CENT_DOTS_Y, 225, 10] and dots[2]['size'] == '6' and dots[2]['spacing'] == '12'
+    assert dots[2]['self_layout'] == f'default(x=0,y={dots[1][1]},w=100%,h=10)'
+    assert n['view_buttons'][1] == [0, 0, 375, n['slide_view'][1][3]]
     assert (dots[2]['style:normal:selected_fg_color'], dots[2]['style:normal:fg_color']) == ('#FFFFFF', ipod.NP_CENT_DOT_OFF)
     assert [c[2]['name'] for c in n['view_buttons'][3]] == ['img_return', 'img_fav', 'img_more', 'img_playmode']  # no spectrum, no VU
     assert all('self_layout' not in n[name][2] for name in ('img_return', 'img_more'))
@@ -614,6 +655,9 @@ def test_playing_stock(audited):
         'img_fav': [0, foot - 27, x, 60], 'img_playmode': [375 - x, foot - 30, x, 60]}  # the heart 3 px low, by eye
     assert n['img_playmode'][2] == {'name': 'img_playmode', 'draw_type': 'center', 'other': 'kept'}
     assert n['scrlabel_title'][1][1] > top + art and n['scrlabel_artist'][2]['style:normal:text_color'] == ipod.NP_CENT_ARTIST
+    left = ipod.NP_CENT_TEXT_X
+    assert n['scrlabel_title'][1] == [left, ipod.NP_CENT_TITLE_Y, 375 - 2 * left, 24]
+    assert n['scrlabel_artist'][1] == [left, ipod.NP_CENT_ARTIST_Y, 375 - 2 * left, 18]
     bar = n['slider_play']
     assert bar[1] == [x, ipod.NP_CENT_BAR_Y - ipod.NP_TOUCH // 2, 375 - 2 * x, ipod.NP_TOUCH]
     assert bar[2]['bar_size'] == str(ipod.inc('NP_BAR_MINIMAL')) and bar[2]['style:normal:bg_color'] == ipod.NP_CENT_TRACK
@@ -622,9 +666,30 @@ def test_playing_stock(audited):
     assert n['label_ipod_remain'][1] == [375 - x + gap, ipod.NP_CENT_BAR_Y - 8, w1, 16]
     assert n['label_playtime'][2]['style:normal:text_align_h'] == 'right' and n['label_ipod_remain'][2]['style:normal:text_align_h'] == 'left'
     assert n['label_ipod_remain'][2]['style:normal:text_color'] == ipod.NP_CENT_TIMES and n['label_playlen'][2]['visible'] == 'false'
+    assert n['label_ipod_remain'][2]['text'] == ''
+    assert all(n[k][2]['style:normal:font_size'] == str(ipod.NP_TIMES_PX) for k in ('label_playtime', 'label_ipod_remain'))
     kids = [c[2]['name'] for c in root[3]]
     assert kids.index('label_ipod_remain') == kids.index('label_playlen') + 1
     assert n['img_repeata'][1] == n['img_repeatb'][1] == [x, ipod.NP_CENT_BAR_Y - 5, 3, 10]
+
+
+def test_playing_stock_needs_an_odd_cover(audited, monkeypatch):
+    # One pixel narrower still puts the bar at the same integer x, but the art is half a pixel off centre.
+    monkeypatch.setattr(ipod, 'NP_CENT_ART', ipod.NP_CENT_ART - 1)
+    with pytest.raises(ValueError, match="^NP_CENT_BAR_X != the art's edge, or the art is off centre$"):
+        ipod.playing_stock(audited(stock_page()))
+
+
+def test_playing_stock_times_at_the_glass(audited, monkeypatch):
+    data = audited(stock_page())
+    edge = ipod.corner_x(ipod.NP_CENT_BAR_Y - 8, 16)
+    width = ipod.NP_CENT_BAR_X - ipod.NP_IPOD_TIME_GAP - edge
+    monkeypatch.setattr(ipod, 'NP_CENT_TIME_WS', [width, *ipod.NP_CENT_TIME_WS[1:]])
+    n = named(ipod.decode(ipod.playing_stock(data)))
+    assert n['label_playtime'][1][0] == edge and n['label_ipod_remain'][1][0] + width == 375 - edge
+    monkeypatch.setattr(ipod, 'NP_CENT_TIME_WS', [width + 1, *ipod.NP_CENT_TIME_WS[1:]])
+    with pytest.raises(ValueError, match="^Centred's times reach the glass$"):
+        ipod.playing_stock(data)
 
 
 def test_playing_stock_is_audited(audited):
