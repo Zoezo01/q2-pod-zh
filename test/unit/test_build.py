@@ -311,6 +311,16 @@ def test_filter_page_keeps_the_four_keys_and_accepts_nos_at_boot():
         0x00122940, 0x24020005, 0x2e030005, 0x24020005, 0x2c440005]
 
 
+def test_pressure_filter_requires_the_exact_stock_library(monkeypatch):
+    raw = bytes(0x1000)
+    with pytest.raises(ValueError, match='Unexpected tslib pressure filter'):
+        build.patch_pthres(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: 'ff1d42f0f25ce1b0ea17d4bad93c21f00a765e85e6877207b02837c9b6692055')
+    patched = build.patch_pthres(raw)
+    assert len(patched) == len(raw)
+    assert struct.unpack_from('<I', patched, 0x968)[0] == 0x24040024  # allocate 36 bytes per reader
+
+
 def test_dac_filter_refuses_an_unknown_module_or_a_function_that_would_not_fit(monkeypatch):
     raw = bytes(0x8000)
     with pytest.raises(ValueError, match='Unexpected CS43131 module'):
