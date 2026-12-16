@@ -736,7 +736,7 @@ def test_coverflow_thumb_ranges_run_upward(lo, hi):
 
 @pytest.mark.parametrize('flat,step,tilt', [(0, 60, 60), (200, 40, 30)])
 def test_coverflow_held_row_fits(flat, step, tilt):
-    # A mid-turn cover uses the first side pose. Two albums out, both x and depth have advanced.
+    # A mid-turn cover uses the first side pose. The second case is two albums out, so depth has advanced.
     row = {**theme.builtins()[0], 'cf.row_flat': flat, 'cf.zs': step, 'cf.tilt': tilt}
     theme.validate({**row, 'cf.row_out': 32}, 't.xml')  # all 15 covers fit
     with pytest.raises(theme.ThemeError, match='puts 16 covers of the held row'):
