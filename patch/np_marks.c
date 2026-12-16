@@ -22,10 +22,11 @@ static int np_held(const widget_t *image) {
         if (np_mark[i] == image) return 1;
     return 0;
 }
+static int use_marks(void) { return flat_pages() || theme_pictures_has_marks(); }
 /* A page's images, n of them, all or none: those not held yet, if they all fit */
 void np_mark_add(widget_t *const *image, unsigned n) {
     unsigned fresh = 0;
-    if (!flat_pages() && !theme_pictures_has_marks()) return;
+    if (!use_marks()) return;
     for (unsigned k = 0; k < n; ++k) fresh += image[k] && !np_held(image[k]);
     if (!fresh || np_marked + fresh > NP_MARKS) return; /* no room: they stay stock's, seen */
     for (unsigned k = 0, i = 0; k < n; ++k) {
@@ -40,7 +41,7 @@ void np_mark_add(widget_t *const *image, unsigned n) {
 void np_marks_page(widget_t *win) {
     static const char *const names[] = { "img_more", "img_playmode", "img_fav" };
     widget_t *image[3];
-    if (!win) return;
+    if (!win || !use_marks()) return;
     for (unsigned i = 0; i < 3; ++i) image[i] = widget_lookup(win, names[i], 1);
     np_mark_add(image, 3);
 }
@@ -52,7 +53,8 @@ void np_marks(widget_t *w, canvas_t *canvas) {
         { "play_cycle", "np_repeat" }, { "play_cycle1", "np_repeat1" },
     };
     if (!np_marked || !w || !P(canvas, CANVAS_LCD)) return;
-    if (!flat_pages() && !theme_pictures_has_marks()) {
+    int flat = flat_pages();
+    if (!flat && !theme_pictures_has_marks()) {
         for (unsigned i = 0; i < NP_MARKS; ++i)
             if (np_mark[i]) widget_set_opacity(np_mark[i], 255), np_mark[i] = (void *)0;
         np_marked = 0;
@@ -81,7 +83,7 @@ void np_marks(widget_t *w, canvas_t *canvas) {
                 if (sheet) {
                     art = sheet;
                     sx = (int)(k * sheet[1]);
-                } else if (flat_pages()) {
+                } else if (flat) {
                     tk_snprintf(name, sizeof name, FLAT_ART "%s_%s", glyphs[k][1],
                                 ipod_light() ? "l" : "d");
                     image = name;

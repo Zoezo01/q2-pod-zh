@@ -101,6 +101,9 @@ def test_only_the_page_s_own_paint_draws_them(fw, ui, mcl, st):
 @pytest.mark.parametrize('t', [CLASSIC, MINIMAL], ids=['Classic', 'Minimal'])
 def test_classic_and_minimal_keep_stock_s_marks(fw, ui, mcl, st, t):
     page = Page(fw, ui, mcl, st, t)
+    before = len(fw.calls('widget_lookup'))
+    fw.fn('np_marks_page', None, C.c_void_p)(page.now.win)
+    assert len(fw.calls('widget_lookup')) == before
     assert not page.opacity.keys() & set(page.marks) and page.paint() == ([], [])
 
 
