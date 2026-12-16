@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - On wired headphones, starting a song or seeking takes a little longer so the first note comes through in full. Gapless playback at the same format stays seamless.
   - Library scans and playback skip unnecessary text conversions when reading tags. Themes with a cover mask use less memory to load still covers.
   - When several playlists need covers, the player reads the playlist database fewer times to build them.
   - Apps that show their lists as Cover Flow can open on any cover. Centre or a held Play/Pause on a cover that acts in place keeps Cover Flow open and updates it, on the same cover. An app can answer a held Play/Pause with a menu of choices, shown as the hold menu. Apps that follow the player can also see the songs a shuffle already played.

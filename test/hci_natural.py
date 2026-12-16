@@ -312,8 +312,9 @@ def eq_enable_no_stream():
     check(p.frames() > 0, f'EQ enable, no stream: a song then plays, {p.frames()} frames')
 
 
-def next_whole(name):
-    """A next file's first samples aren't lost to the preload: the same as it opened directly."""
+def next_whole(name, frame_bytes=0):
+    """A preload plays exactly the direct open's samples. A format change reopens the jack and
+    adds 400 ms of silence at the new frame width."""
     p = Player()
     p.song(name)
     p.settled(SECONDS + 12)
@@ -325,6 +326,10 @@ def next_whole(name):
     p.until(lambda: p.frames() > N + RATE, SECONDS + 2)
     p.settled(SECONDS + 14)
     got = bytes(p.pcm[N * 4:])
+    if frame_bytes:
+        z = RATE * 400 // 1000 * frame_bytes
+        check(got[:z] == bytes(z), f'{name}: silence before the first sample')
+        got = got[z:]
     check(len(got) == len(cold) and got == cold, f'{name}: next {len(got)} bytes, directly {len(cold)}')
 
 
@@ -786,7 +791,7 @@ if __name__ == '__main__':
     metadata_cut()
     music_info_no_stream()
     eq_enable_no_stream()
-    next_whole('x.wma')
+    next_whole('x.wma', 8)  # float stereo
     next_whole('bigmeta.flac')
     xfade_bad_next()
     stop_in_failed_open()

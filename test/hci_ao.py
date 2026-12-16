@@ -190,6 +190,9 @@ class Player:
     def mark(self):
         """demo's start_mute: it left its mute off for this start."""
         (self.e.tmp/'tmp_q2press').write_bytes(struct.pack('<I', (self.e.clock // 10**6 & 0xffffffff) & ~1))
+    def press(self):
+        """A fresh odd stamp, just before the command reaches the player."""
+        (self.e.tmp/'tmp_q2press').write_bytes(struct.pack('<I', (self.e.clock // 10**6 - 1) | 1))
     def cold(self, first, second, marked=True):
         self.song(first)
         assert self.until(self.ended, 8), first
@@ -248,7 +251,7 @@ def pause_resume(p, after, age_ms=330):
     return held
 
 
-TRIM_MS = -29  # peq_player.c PS_TRIM_MS
+TRIM_MS, RELEASE_MS = -29, 130  # peq_player.c PS_TRIM_MS, DAC_RELEASE_MS
 
 
 def replayed_right(p, held, reference):
@@ -272,6 +275,9 @@ def replayed_right(p, held, reference):
     back = (age + TRIM_MS) * pcm.rate // 1000
     n = left + min(back, since - left)
     after, fade = written(pcm.chunks), pcm.rate // 1000 * 4
+    z = pcm.rate * RELEASE_MS // 1000 * size  # the release's silence goes first, so the DAC's ramp runs on it
+    assert after[:z] == bytes(z), 'silence first'
+    after = after[z:]
     assert after[fade * size:n * size] == all_written[-n * size:][fade * size:], ('replay', n, left, back, since)
     if reference is not None:
         whole = all_written + after[n * size:]
@@ -600,9 +606,29 @@ for way in 1, 2:
     p.run(SECONDS + 0.8)
     assert len(p.e.streams) == 2, (way, len(p.e.streams))
 print('A DSD file\'s end on Bluetooth and USB: not taken as natural, and the next file reopens.')
-# The jack's natural start, demo's mute and sleep skipped: the line lets go, then DAC_RELEASE_MS, then frames, once.
-# The routes ao_init's branch doesn't take read the mark at init's end. Time from the release to hw_ptr's start.
-def released(first, second, marked=True, preload=False):
+# A pick and two scrubs to zero. After the silence the first half second must match a direct decode.
+p = Player()
+p.song('n20.flac')
+p.run(1)
+size = p.e.pcm.bytes()
+attack = written(p.e.pcm.chunks)[:22050 * size]
+assert p.e.pcm.rate == 44100 and len(attack) == 22050 * size and any(attack[:size])
+p = Player()
+p.press()
+p.song('n20.flac')
+p.run(1)
+assert written(p.e.pcm.chunks).startswith(bytes(17640 * size) + attack)
+for paused in False, True:
+    if paused:
+        p.e.send_cmd('{mcl-pause\\null}')
+        p.run(0.5)
+    p.press()
+    p.e.send_cmd('{mcl-seek\\0}')
+    if paused: p.e.send_cmd('{mcl-play\\null}')
+    p.run(1)
+    assert written(p.e.pcm.chunks).startswith(bytes(11025 * size) + attack) and not p.e.pcm.lost, paused
+# On a wired reopen, separate time asleep from the silence the PCM actually played.
+def released(first, second, marked=True, preload=False, keep=1, press=False):
     p = Player()
     ends, freed = [], []
     p.e.watch_fn(ps['ao_uninit'], lambda e: ends.append(e.clock))
@@ -611,32 +637,32 @@ def released(first, second, marked=True, preload=False):
     if preload:
         p.run(0.2)
         p.gapless(second)
+        if press: p.press()
     assert p.until(lambda: ends, 8), first
     if not preload:
         p.run(0.02)
         if marked: p.mark()
-        p.song(second)
+        p.song(second, keep)
     p.run(1)
-    return (p.e.pcm.hw_at - freed[-1]) // 10**6, len(freed), len(p.e.streams)
+    pcm = p.e.pcm
+    assert not pcm.lost and len(freed) == len(p.e.streams)
+    if len(freed) == 1: return None  # the same PCM stayed open
+    assert len(freed) == 2
+    data, size = written(pcm.chunks), pcm.bytes()
+    start = next(i for i in range(0, len(data), size) if any(data[i:i + size]))
+    return (pcm.hw_at - freed[-1]) // 10**6, start // size * 1000 // pcm.rate
+
+# DSD sleeps, PCM starts running at once. A natural end out of DSD also releases without a mark.
 for first, second in (('a44.flac', 'z.dsf'), ('z.dsf', 'y.dsf'), ('z.dsf', 'b44.flac'), ('a44.flac', 'b48.flac')):
-    wait, opens, pcms = released(first, second)
-    assert wait == 130 and opens == 2 and pcms == 2, (first, second, wait, opens, pcms)
-# No mark: demo muted and slept as stock, so stock's timing. A preloaded change at another format waits once, the same.
-wait, opens, pcms = released('a44.flac', 'z.dsf', marked=False)
-assert wait == 0 and pcms == 2, (wait, pcms)
-wait, opens, pcms = released('a44.flac', 'b48.flac', preload=True)
-assert wait == 130 and pcms == 2, (wait, pcms)
-# The same format stays open: nothing to release, no wait, and a preload the same.
+    want = (130, 0) if second.endswith('.dsf') else (0, 400)
+    assert released(first, second) == want, (first, second)
+    assert released(first, second, marked=False, preload=True) == want, (first, second)
+    assert released(first, second, marked=False) == (want if first.endswith('.dsf') else (0, 0)), (first, second)
+# Gapless off and a preload with an unspent press each get the silence just once.
+assert released('a44.flac', 'b44.flac', keep=0) == (0, 400)
+assert released('a44.flac', 'b48.flac', preload=True, press=True) == (0, 400)
 for preload in (False, True):
-    wait, opens, pcms = released('a44.flac', 'b44.flac', preload=preload)
-    assert opens == 1 and pcms == 1, (preload, opens, pcms)
-# A natural end out of DSD waits with no mark: a preload, where demo has no mute, and a cold one. The flag also reads 1 at
-# a PCM track's end into a preloaded DSD one, so that waits too. Into DSD with no preload and no mark, and PCM to PCM, as before.
-for first, second, preload in (('z.dsf', 'b44.flac', True), ('z.dsf', 'y.dsf', True), ('z.dsf', 'b44.flac', False), ('a44.flac', 'z.dsf', True)):
-    wait, opens, pcms = released(first, second, marked=False, preload=preload)
-    assert wait == 130 and opens == 2 and pcms == 2, (first, second, preload, wait, opens, pcms)
-wait, opens, pcms = released('a44.flac', 'b48.flac', marked=False)
-assert wait == 0 and pcms == 2, (wait, pcms)
+    assert released('a44.flac', 'b44.flac', preload=preload) is None
 # ao_uninit's own word, as stock's uninit starts: a natural end out of DSD sets it; the same end cut by a press, and PCM's end, don't.
 def uninit_word(first, second, pressed):
     p = Player()

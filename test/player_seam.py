@@ -363,7 +363,8 @@ def pair(player, sources, name, a, b, kept, seam, after=0):
     out, _ = player.play(a, b)
     A, B = sources
     oa, qa = find(out, A, kept - 4000, kept + 8000)
-    ob, qb = find(out, B, oa + len(A) - 4000, oa + len(A) + 8000)
+    start = oa + len(A) + seam
+    ob, qb = find(out, B, start - 4000, start + 8000)
     print(f'  {name}: A at {oa} (q {qa:.2f}), B at {ob} (q {qb:.2f}), seam {ob - oa - len(A) - 1}, {len(out) + 1} frames', flush=True)
     check(f'{name} found', qa > 0.5 and qb > 0.5, True)
     # The differences lose each track's first sample: A's and B's offsets are one less than the sample's, both the same.
@@ -468,8 +469,10 @@ def main():
         pair(player, sources48, 'Opus', 'a.opus', 'b.opus', 0, 0)
         pair(player, sources, 'Vorbis', 'a.ogg', 'b.ogg', 0, 0)
         print('Preloads stay separate')
-        pair(player, sources, 'M4A into FLAC', 'a.m4a', 'b.flac', 0, 0)
-        pair(player, sources, 'FLAC into M4A', 'a.flac', 'b.m4a', 0, 0)
+        # A format change reopens the wired PCM. Its silence precedes B's first frame.
+        release = 44100 * 400 // 1000
+        pair(player, sources, 'M4A into FLAC', 'a.m4a', 'b.flac', 0, release)
+        pair(player, sources, 'FLAC into M4A', 'a.flac', 'b.m4a', 0, release)
         pair(player, sources, 'trimmed into junk', 'a_tag.m4a', 'b_junk_total.m4a', 0, 0, PADDING)
         pair(player, sources, 'junk into trimmed', 'a_junk_total.m4a', 'b_tag.m4a', 0, PADDING)
         print('Numbers that are nonsense')

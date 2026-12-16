@@ -679,7 +679,8 @@ int rs_open(af_instance *af) {
 #define ALSA_PCM (*(void *volatile *)0xb22980u)
 #define AO_RATE (*(volatile int *)0xafb5e0u)
 #define AO_FORMAT (*(volatile int *)0xafb5e8u)
-#define PCM_PREPARED 2 /* SND_PCM_STATE_*, from snd_pcm_state (0xadcdb0) */
+#define PCM_STATE ((int (*)(void *))0xadcdb0u)
+#define PCM_PREPARED 2 /* SND_PCM_STATE_* */
 #define PCM_RUNNING 3
 static int ao_asked[2], ao_got[2],
     ao_way;         /* the last request the output changed, what it got, and on which way */
@@ -687,7 +688,7 @@ static int ao_free; /* get_space's last answer, in bytes */
 static int ao_playing(void) {
     ao_free = ((int (*)(void))0x43818cu)(); /* stock's get_space: snd_pcm_status brings the ioplug's
                                                state up to date */
-    int state = ((int (*)(void *))0xadcdb0u)(ALSA_PCM);
+    int state = PCM_STATE(ALSA_PCM);
     return state == PCM_RUNNING || state == PCM_PREPARED;
 }
 /* The old track's end at a natural change that reopens the PCM
@@ -750,6 +751,7 @@ static int ao_playing(void) {
 static volatile int ao_natural, ao_draining; /* ao_natural: the way a natural end was on, plus 1 */
 static int ao_wait;   /* the reopen under way is a natural one, by ao_init's branch or a DSD end in
                          ao_uninit: dac_ioctl waits for the line */
+static int dac_seek;  /* Play released the DAC before a pending seek resets the PCM */
 static int ao_stayed; /* a natural change kept the PCM open: ao_write looks at every write off
                          Bluetooth; this marks a kept PCM's first */
 static int ao_pcm[3]; /* what the open PCM is: reinit_audio_chain overwrites ao_data with the
@@ -764,6 +766,7 @@ static unsigned ao_avail(void *pcm) {
     return ((unsigned (*)(void *))0xadcf00u)(status);
 }
 void ao_uninit(int immed) {
+    dac_seek = 0;
     ao_natural = !immed && !NEXT_FLAG && !DSD_FILE ? OUTPUT_WAY + 1 : 0;
     if (ao_natural) ao_pcm[0] = AO_RATE, ao_pcm[1] = AO_CHANNELS, ao_pcm[2] = AO_FORMAT;
     ao_wait = !immed && !NEXT_FLAG && DSD_FILE;
@@ -845,29 +848,22 @@ static void ao_cut(void) { /* a press during ao_init's drain, on the command thr
     __atomic_store_n(&ao_draining, 0, __ATOMIC_SEQ_CST);
 }
 
-/* The wired outputs' cut start (docs/internals.md#wired-start). ioctl DAC_MUTE 0 returns with the
- * driver's mute line still held for 90-100 ms, and after a pause or seek the volume is still
- * ramping, so what played at once was cut, heard as a swift fade-up. Each place stock releases on
- * output way 0 with the DAC open now releases, waits, then lets audio flow: the PCM is prepared or
- * paused, so nothing runs out and the clock stands still, and no frame is written, so DSD stays
- * bit-exact. Stock unmutes once per mute: the flag (0xb12954, 1 after hciplayer's mute) gates every
- * site and each clears it, so one action waits once.
+/* Wired start (docs/internals.md#wired-start). user_mute(0) schedules the line's release in
+ * 100 ms, but the X2000 starts I2S playback only on the PCM trigger. A sleep even of 400 ms
+ * still lost the attack (#402). Run the output on silence first, outside play's music clock.
+ * Stock's mute flag gates each release. A gapless change keeping the PCM never releases it.
  *
- * Init and seek wait only when demo's PRESS_FILE holds a fresh stamp, so a track change nobody
- * pressed for has no sleep, Crossfade's and Gapless's above all; a resume always waits, only ever a
- * press or a phone's.
- *
- * ponytail: a wired manual start comes about 130 ms later. A stamp left unspent under 5 s (a
- * refused Next, a press that opened paused, a seek while paused, a press and a track under 5 s)
- * gives a natural reopen one 130 ms gap, at most one per word; a per-file stamp would close that. A
- * rapid double Next can spend its word on the first init, so the last track keeps the old cut. A-B
- * Repeat, Resume Songs' jump, a phone's seek and q2video keep the cut. */
+ * ponytail: a rapid double Next can spend its stamp on the first init. A stamp per file would
+ * also stop an unused press giving a natural reopen a gap. */
 /* clang-format off */
-#define DAC_RELEASE_MS 130 /* derived, not measured: the mute line's 90-100 ms and the ramp at top volume */
+#define DAC_OPEN_MS 400    /* new songs in #402's last build */
+#define DAC_SEEK_MS 250    /* shortest sweep length with both attacks whole */
+#define DAC_RELEASE_MS 130 /* resume, and the old sleep where we can't write silence */
 #define DAC_PRESS_MS 5000  /* demo's mute, its sleep and a slow card's open, from the press to init's end */
 /* clang-format on */
 #define DAC_FD (*(volatile int *)0xb22964u)
 #define DAC_MUTED (*(volatile int *)0xb12954u)
+static void dac_preroll(void *pcm, unsigned ms);
 /* Whether PRESS_FILE holds a fresh stamp, each used once, so a short track's natural change after
  * the press's own start doesn't wait. Stale, from the future, 0 or no file: no. Read only at these
  * sites, never per block. */
@@ -899,7 +895,7 @@ static int dac_word(int pressed) { /* odd: a press's stamp; even: start_mute's m
  * start with an offset that reopens keeps the cut, as it has since start_mute. */
 int dac_ioctl(int fd, unsigned request, void *arg) {
     int r = ioctl(fd, request, arg);
-    if (dac_word(1) || dac_word(0) || ao_wait) usleep(DAC_RELEASE_MS * 1000);
+    if (dac_word(1) || dac_word(0) || ao_wait) dac_preroll(ALSA_PCM, DAC_OPEN_MS);
     return r;
 }
 /* seek (0x42b1c4), a start offset's or an mcl-seek's: demo stamps a user's, not A-B Repeat's loop.
@@ -907,7 +903,7 @@ int dac_ioctl(int fd, unsigned request, void *arg) {
 void dac_unmute(int value) {
     int wait = !OUTPUT_WAY && DAC_FD > 0 && dac_word(1);
     DAC_HELPER(value);
-    if (wait) usleep(DAC_RELEASE_MS * 1000);
+    if (wait) dac_preroll(ALSA_PCM, DAC_SEEK_MS);
 }
 /* An unpause on the headphone DAC (docs/internals.md#unpause). soc_aic.ko restarts the DMA at the
  * ring's base on PAUSE_RELEASE and the pointer jumps to the next wrap, so what the ring held past
@@ -941,9 +937,37 @@ typedef struct {
 _Static_assert(sizeof(pcm_status) == 0x6c, "snd_pcm_status_t ABI");
 static char ps_ring[PS_BYTES] __attribute__((aligned(8)));
 static struct {
-    unsigned at, fill, cap, frame;
+    unsigned at, fill, cap, frame, lead;
     int rate;
-} ps; /* at: the next byte's place; fill: bytes held */
+} ps; /* at: the next byte's place; fill: bytes held; lead: silent frames before them */
+
+/* Only a freshly prepared jack PCM. A short write advances by what ALSA took. If it stalls
+ * or fails, leave recovery to stock's next write and still allow the line time to open. */
+static void dac_preroll(void *pcm, unsigned ms) {
+    static unsigned char silence[4096] __attribute__((aligned(8)));
+    unsigned frame = AO_BYTES, rate = AO_RATE, fmt = AO_FORMAT, w = (fmt >> 3 & 3) + 1;
+    dac_seek = 0;
+    ps.fill = ps.lead = 0;
+    if (!pcm || PCM_STATE(pcm) != PCM_PREPARED || !frame || frame > sizeof silence || frame % w ||
+        rate < 8000 || rate > 768000 || (fmt & ~63u) || DSD_FILE || dsd()) {
+        usleep(DAC_RELEASE_MS * 1000);
+        return;
+    }
+    memset(silence, 0, sizeof silence);
+    if (fmt & 2) /* unsigned PCM has its midpoint's high bit set */
+        for (unsigned b = fmt & 1 ? w - 1 : 0; b < sizeof silence; b += w) silence[b] = 0x80;
+    unsigned step = sizeof silence / frame, total = rate * ms / 1000;
+    while (ps.lead < total) {
+        unsigned n = total - ps.lead;
+        if (n > step) n = step;
+        long r = PCM_WRITEI(pcm, silence, n);
+        if (r <= 0 || (unsigned)r > n) {
+            usleep(DAC_RELEASE_MS * 1000);
+            return;
+        }
+        ps.lead += (unsigned)r;
+    }
+}
 
 /* ao_alsa's play (0x43b47c), its one writei. A kept PCM can still run dry while the new track's
  * first block decodes (nearly a whole buffer, 0x42f42c), and what it then writes lands behind
@@ -958,6 +982,11 @@ static struct {
  * PCM's handle: a reopen's snd_pcm_t can land on the old one's address.) A write is at most the
  * ring (get_space), and the cap is never less. */
 long ao_write(void *pcm, const char *data, unsigned long frames) {
+    /* A paused scrub resets after resume cleared the mute flag, bypassing dac_unmute. */
+    if (dac_seek) {
+        dac_seek = 0;
+        if (!OUTPUT_WAY && DAC_FD > 0) dac_preroll(pcm, DAC_SEEK_MS);
+    }
     /* Every write on the jacks and USB looks, not only a kept PCM's first: a stream that stalls
      * mid-song (Wi-Fi gone for 20 s) runs the PCM dry the same way, and the music that comes back
      * was written behind hw_ptr and lost until appl_ptr caught up, heard as jumps ahead. Forwarded,
@@ -972,13 +1001,13 @@ long ao_write(void *pcm, const char *data, unsigned long frames) {
         if (avail > ring && avail != ~0u) {
             long (*forward)(void *, unsigned long) = dlsym(0, "snd_pcm_forward"); /* RTLD_DEFAULT */
             if (forward) forward(pcm, avail - ring + AO_OUTBURST / AO_BYTES);
-            ps.fill = 0;
+            ps.fill = ps.lead = 0;
         }
     }
     long r = PCM_WRITEI(pcm, data, frames);
     if (r <= 0) return r;
     if (OUTPUT_WAY) {
-        ps.fill = 0;
+        ps.fill = ps.lead = 0;
         return r;
     }
     unsigned frame = AO_BYTES, n = (unsigned)r * frame;
@@ -1051,8 +1080,11 @@ static void ps_write(void *pcm, unsigned n) {
     while (left) {
         unsigned m = left < ps.cap - at ? left : ps.cap - at;
         long r = PCM_WRITEI(pcm, ps_ring + at, m / ps.frame);
-        if (r == -4 || !r) continue; /* EINTR, as stock's play loop */
-        if (r < 0) return;           /* the next play's write recovers as stock's does */
+        if (r == -4) continue; /* EINTR, as stock's play loop */
+        if (r <= 0) {
+            ps.fill = 0; /* a partial replay no longer ends at ps.at */
+            return;
+        }
         at = at + (unsigned)r * ps.frame >= ps.cap ? 0 : at + (unsigned)r * ps.frame;
         left -= (unsigned)r * ps.frame;
     }
@@ -1060,29 +1092,42 @@ static void ps_write(void *pcm, unsigned n) {
 
 /* Resume (0x43884c) calls snd_pcm_pause(pcm, 0) before its unmute (0x4389a8): that one goes first
  * now, and with the flag clear, stock's check after the call (0x438874) passes it over. On way 0
- * the PCM is dropped and prepared under the mute, the release waited for, and only then is anything
- * written; with a seek pending nothing is, as its reset comes next and no old frame should sound.
+ * the PCM is dropped and prepared under the mute, then silence precedes the replay. A pending
+ * seek resets next, so leave the silence to ao_write and replay nothing.
  * Anything but a paused PCM whose ring is all held (a pause that failed, Bluetooth, USB; hw_ptr
  * past appl_ptr reads as more than is held) is stock's. */
 int dac_resume(void *pcm) {
     pcm_status st;
-    int redo = 0;
+    int redo = 0, seek = SEEK_PENDING;
     unsigned n = 0;
     if (!OUTPUT_WAY && pcm && PCM_STATUS(pcm, &st) >= 0 && st.state == PCM_PAUSED) {
         unsigned left = st.appl - st.hw;
-        if (SEEK_PENDING)
+        if (seek)
             redo = 1;
-        else if (ps.frame == AO_BYTES && ps.rate == AO_RATE && left <= ps.fill / ps.frame) {
-            n = left + ps_back(&st, left);
-            redo = 1;
+        else if (ps.frame && ps.frame == AO_BYTES && ps.rate == AO_RATE) {
+            unsigned held = ps.fill / ps.frame;
+            /* Paused inside the lead. Only the music needs replaying, from its first frame. */
+            if (st.hw < ps.lead && st.appl == ps.lead + held) left = held;
+            if (left <= held) {
+                n = left + ps_back(&st, left);
+                redo = 1;
+            }
         }
     }
-    if (redo) PCM_DROP(pcm), PCM_PREPARE(pcm);
+    if (redo && (PCM_DROP(pcm) < 0 || PCM_PREPARE(pcm) < 0)) redo = 0;
     if (DAC_MUTED == 1) {
         DAC_HELPER(0);
-        if (!OUTPUT_WAY && DAC_FD > 0) usleep(DAC_RELEASE_MS * 1000);
+        if (!OUTPUT_WAY && DAC_FD > 0) {
+            if (!redo)
+                usleep(DAC_RELEASE_MS * 1000);
+            else if (seek)
+                dac_seek = 1;
+            else
+                dac_preroll(pcm, DAC_RELEASE_MS);
+        }
     }
     if (!redo) return PCM_PAUSE(pcm, 0);
+    ps.fill = n * ps.frame;
     if (n) ps_write(pcm, n);
     return 0;
 }
