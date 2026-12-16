@@ -2,8 +2,16 @@
 """Execute the actual patched MIPS callback with stock filter and mocked UI services.
 Requires unicorn==2.1.4. Does not emulate the entire device or flash hardware.
 """
+import gc
+import runpy
 import q2emu
 from q2emu import *  # Machine, the mocks and the helpers
+
+def scenario(name):
+    # An import keeps a completed suite's globals (and its Unicorn machines) alive until exit.
+    # Run it in a temporary namespace and collect cycles through its callbacks afterwards.
+    runpy.run_module('scenarios.' + name)
+    gc.collect()
 
 # The failed-exec path exits through the kernel, without libc's copied buffers or handlers.
 m=Machine(); exited=[]
@@ -487,7 +495,7 @@ assert m.call()==11 and m.selected(w)==3; m.paint(w); assert m.drawn()
 wm_event(O['EVT_POINTER_FIRST']); m.pressed=1; m.now+=O['STALE_TOUCH_MS']-1; wm_event(O['EVT_POINTER_FIRST']+2); m.now+=1; assert not heal()  # a move
 wm_event(O['EVT_KEY_DOWN']); m.now+=O['STALE_TOUCH_MS']; assert len(heal())==2  # a key is no finger
 m.pressed=0; passed()
-import scenarios.nav_rows
+scenario('nav_rows')
 
 # A recreated page recalls the last selected row and reveals it without a sacrificial press.
 def walk(n,steps,texts=(),extent=1000,**kw):
@@ -562,7 +570,7 @@ for n,steps,before,after,want in (
     assert m.paint(w2)==0 and m.selected(w2)==want
     passed()
 
-import scenarios.nav_recall
+scenario('nav_recall')
 
 # An interrupted recall glide keeps the remembered row instead of adopting a visible one.
 m,w,es=walk(10,5,name='allmusic_page'); w2,es2=m.page_list(10,extent=1000,name='allmusic_page'); m.glide=False
@@ -580,7 +588,7 @@ m,w,es=walk(10,5)
 m.nodes[w]['children']=es[:6]; m.word(w+O['VIEW_CONTENT_H'],6*48); m.word(w+O['SCROLL_Y'],0)
 m.paint(w); assert m.selected(w)==0; passed()
 
-import scenarios.nav_confirm
+scenario('nav_confirm')
 
 # Execute native parameter writes and stock completion; only the scheduler is
 # deterministic. Check live origin, destination, duration, focus and one active animator.
@@ -670,7 +678,7 @@ for failure in ('slide_fail','slide_on_fail'):
     assert not m.slides and not m.slide_callbacks
     assert m.nodes[m.nodes[w]['children'][1]]['focused']==1
     setattr(m,failure,False); m.call(gap=20); assert slide(m,w)[3]==200; passed()
-import scenarios.nav_wheel
+scenario('nav_wheel')
 
 # A native activation also ends the prior wheel gesture when no pointer-down was delivered.
 for home in (False,True):
@@ -916,7 +924,7 @@ for _ in range(3): assert m.call(gap=100)==11 and m.selected(w)==0
 m.paint(w,gap=0); assert m.sel()==(0,0,240,48)
 passed()
 
-import scenarios.nav_lists
+scenario('nav_lists')
 
 sel=lambda m:[c[:2] for c in m.calls if c[0].startswith('batch_')]
 
@@ -1562,7 +1570,7 @@ def wifi_names():
     passed()
 wifi_names()
 m=QueueMachine(mode=2); m.run(0,steps=5); assert m.names()==['A','Row 5','B','C']
-import scenarios.bluetooth
+scenario('bluetooth')
 # Screen off, the window manager does not paint: stock blanks the framebuffer but paints on. A window
 # animation still paints.
 for light,animating in ((1,0),(0,0),(0,1)):
@@ -1843,7 +1851,7 @@ assert m.update()==['update','update','insert','delete'] and [p for a,p in m.rea
 assert m.rows('id')==[1,2,3,5,6] and m.rows('name')==['1 2','One',"Two's",'1 1','1 1'] and m.rows('samprate')[0]==96000
 assert m.rows('filename')==["it's.flac",'One',"Two's",'z.mp3','new.mp3']; passed()
 assert m.update()==[] and not m.reads; passed()
-import scenarios.library
+scenario('library')
 # Saved Favourites and playlist entries stay stored, in order, including spoken-only lists.
 paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',
        '/mnt/mmc/AUDIOBOOKS/chapter.mp3','/mnt/mmc/elsewhere/BOOK.M4B',
@@ -2288,7 +2296,7 @@ for on,tab,page,want in ((1,1,'artistinfo_page',[1]),(2,1,'artistinfo_page',[1])
         f,ctx=m.handler(m.top,O['EVT_DESTROY']); m.call(address=f,args=(ctx,m.event,0,0),gap=0)
         m.call(address=HOOKS['load_localartist_list'][0],args=(tab,0,0,0),gap=0); m.advance(0); assert len(m.handed)==2
     passed()
-import scenarios.artist_albums
+scenario('artist_albums')
 # A sliding page's first paint is its snapshot, so a recalled row is revealed at once, not by a glide.
 m,w,es=walk(10,5,name='allmusic_page'); w2,es2=m.page_list(10,extent=1000,name='allmusic_page'); m.nodes[m.top]['anim_hint']=HINT
 assert m.paint(w2)==0 and m.selected(w2)==5 and m.get(w2+O['SCROLL_Y'])==204
@@ -2469,7 +2477,7 @@ for virtual in (False,True):
     assert m.call(gap=100)==11; m.advance(O['LETTER_MS']-1); m.paint(w,gap=0); assert m.letters
     m.advance(1); assert any(c[:2]==('widget_invalidate_force',w) for c in m.calls)
     m.paint(w,gap=0); assert not m.letters and canvas_state(m)==before; passed()
-import scenarios.labels_edit
+scenario('labels_edit')
 # Native delivery is consumed too; closing during a press consumes its remaining release.
 m=PlaylistEditMachine(); m.open_editor(); key=O['KEY_FWD_BTN']
 assert m.call(key,address=HOOKS['widget_dispatch'][0],args=(m.view,m.event,0,0),event_type=O['EVT_KEY_LONG'],gap=0)==11
@@ -5221,7 +5229,7 @@ for want,saved in (('Sort: Artist',1),('Sort: Year',6),('Sort: Most Played',3),(
 passed()
 m.close(); m.stack.remove(m.page); m.top=m.stack[-1]; m.open(); assert len(m.nodes[m.slide]['children'])==3
 assert shown(m,2)=='Album 2'; passed()
-import scenarios.coverflow_tags
+scenario('coverflow_tags')
 
 # Albums grids and Folder view (GRID_COVER): stock's embedded art first; ffmpeg only for an Ogg track
 # stock found none in, never for an MP3 or FLAC, run with parse_cover_mutex dropped. It writes dst.ff,
@@ -5674,7 +5682,7 @@ assert m.order==[('join',0x77),('stock',0)],m.order
 m.usb=1; m.call(address=payload_syms['playlist_art_refresh'],args=(0,0,0,0),gap=0)
 assert m.call(address=payload_syms['playlist_art'],args=(3,m.string('Mix'),1,url),stack=(600,),gap=0)==0
 assert m.threads==1 and m.get(payload_syms['pl']+20)==0; passed()
-demo=(B/'demo').read_bytes(); assert STOCK_DB_OPEN[0]==0x5ccb34
+assert STOCK_DB_OPEN[0]==0x5ccb34
 assert struct.unpack_from('<I',demo,fileoff(demo,0x5ccb34))[0]==jal(payload_syms['stock_db_open'])
 m=PlArtMachine(); m.u.reg_write(UC_MIPS_REG_GP,0xa40120)
 assert m.call(address=0x5ccb00,args=(m.string('/mnt/data/database.db'),0,0,0),gap=0)==1
@@ -9076,7 +9084,7 @@ m.advance(600); assert m.toasts[-1][3]=='Nothing to upload' and m.joins==[77] an
 auto=lambda n: m.call(address=payload_syms['scrobble_auto_ms'],args=(n,0,0,0),gap=0)
 assert [auto(n)//60000 for n in (0,1,10,30,31,1000)]==[180,176,140,60,60,60]; passed()
 
-import scenarios.folders
+scenario('folders')
 
 # thumb reads the header first: a PNG over 1024 px, or a progressive JPEG over 1024 px, goes to ffmpeg alone, as
 # stock would decode it whole in demo (#216); a smaller one, or a baseline JPEG of any size, stays with stock.
@@ -10773,7 +10781,7 @@ m.write_cap,m.close_fails=None,0; m.word(O['SCAN_THREAD'],0); m.word(O['SCAN_DON
 m=lib_machine(); m.poll(11000); assert DZPID not in m.files
 m.files[LIB]=bytearray(f'400\nimport {EXP}/Mix.m3u\n'.encode()); m.poll()
 assert m.files.get(DONE)==b'400 ok\n' and m.imports==[f'{EXP}/Mix.m3u\n'],(m.files.get(DONE),m.imports); passed()
-import scenarios.requests_update
+scenario('requests_update')
 
 # Q2 Shelf (netupdate.c, docs/internals.md#q2-shelf): Library's App Store page, Check for Updates,
 # Update All while an app offers Update (here Rockbox, there by hand, moves the Spotify card app's row and labels on),
@@ -11501,7 +11509,7 @@ assert texts()[6:]==['Wake: Double Press','Volume Guard']
 assert m.get(payload_syms['wheel_guard'])==1; passed()
 m,rows,texts,*_=settings_page('power','scroll_view_powermanager',{'STANDBYLIMIT':'5'},cls=AutoStandby)
 assert texts()[0]=='Standby Limit: Off'; passed()  # out of range: Off
-import scenarios.settings_playback
+scenario('settings_playback')
 # Mono Audio with the EQ off and the player stopped (mono_sync): the filter is not attached until something
 # plays (peq_chain), then is attached; once the filter is in (peq_chained) a later sync does not attach it again.
 class MonoStoppedMachine(MonoMachine):
@@ -11524,7 +11532,7 @@ for i in (0,1,4,5,6):
     button=m.nodes[rows[i]]['children'][0]
     assert m.nodes[m.nodes[button]['children'][-1]]['image']=='list_into'
 passed()
-import scenarios.settings_rows
+scenario('settings_rows')
 
 # Lock screen (docs/internals.md#lock-screen). The picture list gains the six built-ins between
 # stock's default and the card images, once however often it is rebuilt, and a picked built-in
@@ -11980,7 +11988,7 @@ for pct,charging,want in ((79,2,[]),(80,2,[0]),(79,0,[]),(78,2,[0]),(76,0,[]),(7
 level(m,90); assert m.pass_(O['CHARGE_POLL_MS']-1)[0]==[] and m.pass_(1)[0]==[0]; passed()  # polled, not every pass
 m.open_pages=['usbmode_page']; m.byte(syms['g_usbdac_chargeflag'],0); level(m,70); assert m.pass_()[0]==[0]; passed()
 m=PowerMachine(); level(m,95,2); assert m.pass_()[0]==[]; passed()  # the limit off: stock charges
-import scenarios.power
+scenario('power')
 # The same for the other presses that start a job: Network Update's download, an Apps install and
 # Download Album Lyrics each start once, not cancelled by the held press ("Cancelling…").
 m=SmartRadio(); resume=int(manifest['patch_symbols']['stock_fwupdate_trampoline'],16); m.handlers[resume]='stock_fwupdate'
@@ -12014,8 +12022,8 @@ def al_press():
 al_press(); assert m.toasts[-1][3]==SW_WAIT and not m.threads
 m.advance(500); m.link=1; al_press(); assert m.toasts[-1][3]==SW_WAIT and not m.threads
 m.advance(500,clear=False); assert len(m.threads)==1 and m.nodes[label]['text']=='Downloading 1 of 2'; passed()
-import scenarios.wifi_system
-import scenarios.source_page
+scenario('wifi_system')
+scenario('source_page')
 
 # M4B is spoken audio anywhere, at short duration; persistence and CUE rules stay shared.
 for path in ('/mnt/mmc/Novel.m4b','/mnt/mmc/Music/Novel.M4B','/mnt/mmc/Novel.m4B'):
@@ -12056,7 +12064,7 @@ for packet in (b'',good[:7],good+b'\0',bytes([4,0,4,0,6,0,3,0]),bytes([4,1,4,0,6
     p=m.alloc(max(1,len(packet))); m.u.mem_write(p,packet)
     assert m.call(address=payload_syms['ringnav_aap_parse'],args=(p,len(packet),0,0),gap=0)==0
 p=m.alloc(8); m.u.mem_write(p,good); assert m.call(address=payload_syms['ringnav_aap_parse'],args=(p,8,0,0),gap=0)==2; passed()
-import scenarios.headset_np
+scenario('headset_np')
 # on_wm_idle_status's player_mainscheduling (its status round trip) runs every MAINSCHEDULING_MS, a second
 # while dark with nothing playing, or dark mid-track.
 from build import MAINSCHEDULING_CALL
@@ -12346,12 +12354,12 @@ m,more,rows=pl_more(); f,ctx=m.handler(m.nodes[m.nodes[more]['children'][-1]]['c
 m.call(address=f,args=(ctx,m.event,0,0),gap=0); m.page=m.top; m.view=m.find('scroll_view')
 m.choose(0); assert m.showlabels()[0]=='Search' and m.nodes[m.nodes[m.page]['children'][0]]['text']=='Add Songs'
 assert any(c[0]=='hscroll_label_set_only_focus' for c in m.calls); passed()
-import scenarios.flat_pages  # last: its cases follow every other's
-import scenarios.classic_modern  # after flat_pages: its cases follow
-import scenarios.rotate  # after classic_modern: its cases follow
-import scenarios.name_sort  # after rotate: its cases follow
-import scenarios.record_sort  # after name_sort: its cases follow
-import scenarios.sample_rate  # after record_sort: its cases follow
+import scenarios.flat_pages  # classic_modern imports this one's helpers
+scenario('classic_modern')  # after flat_pages: its cases follow
+scenario('rotate')  # after classic_modern: its cases follow
+scenario('name_sort')  # after rotate: its cases follow
+scenario('record_sort')  # after name_sort: its cases follow
+scenario('sample_rate')  # after record_sort: its cases follow
 # Last, after sample_rate's cases. A cover picked for a song is sized into .downpic/<file name>.jpg, which stock names in
 # 0x400 bytes: the thumbnailers' copy (ringnav_cover_copy, at COPY_CALLS) goes through its own whole .part. The CUE
 # parser's conversion (ringnav_iconv_cmd_0x200) single-quotes its path within its 0x200 bytes.

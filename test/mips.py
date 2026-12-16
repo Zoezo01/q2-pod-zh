@@ -16,8 +16,8 @@ from unicorn.mips_const import (UC_CPU_MIPS32_24KF, UC_MIPS_REG_A0, UC_MIPS_REG_
 DONE, STUBS, HEAP, STACK = 0x2000000, 0x2800000, 0x3000000, 0x40f0000
 
 
-def load_elf(u, *images, load=0):
-    """Map the images' LOAD pages once, shifted by load, then copy each segment's exact file bytes.
+def elf_loader(*images, load=0):
+    """Prepare the LOAD pages and bytes once for any number of independent machines.
 
     A linker script may place text, rodata and data in separate LOAD segments sharing their boundary
     page. Mapping every segment independently rejects that valid ELF; skipping its mem_write would
@@ -33,15 +33,24 @@ def load_elf(u, *images, load=0):
             assert all(base + memsz <= a or a + n <= base for a, n, _ in loads), 'overlapping LOAD data'
             pages.update(range(base & ~4095, (base + memsz + 4095) & ~4095, 4096))
             loads.append((base, memsz, image[off:off + filesz]))
+    ranges = []
     ordered = sorted(pages)
     start = end = ordered[0]
     for page in ordered[1:] + [ordered[-1] + 8192]:
         if page != end + 4096:
-            u.mem_map(start, end + 4096 - start)
+            ranges.append((start, end + 4096 - start))
             start = page
         end = page
-    for base, _, data in loads:
-        u.mem_write(base, data)  # Fresh mappings already zero each segment's BSS.
+    def apply(u):
+        for address, size in ranges:
+            u.mem_map(address, size)
+        for base, _, data in loads:
+            u.mem_write(base, data)  # Fresh mappings already zero each segment's BSS.
+    return apply
+
+
+def load_elf(u, *images, load=0):
+    elf_loader(*images, load=load)(u)
 
 
 def machine(raw, scratch, load=0):

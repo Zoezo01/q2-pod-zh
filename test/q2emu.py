@@ -2,21 +2,26 @@
 the machines and helpers its scenarios share. Imported by test/patch.py, test/scenarios/, test/playback.py and
 test/headset_io.py, with the build directory as argv[1]."""
 import ctypes, hashlib, io, json, math, os, pathlib, re, sqlite3, struct, subprocess, sys, tempfile
-from functools import cmp_to_key
+from functools import cache, cmp_to_key
 from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR
 from unicorn.unicorn_py3.unicorn import uclib, uccallback, uc_hook_h, HOOK_CODE_CFUNC  # 2.1.4's own: Machine.hooked registers a C hook
 from unicorn.mips_const import *
 sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first
-from mips import load_elf
+from mips import elf_loader
 from build import jal, j, segments, symbols, BASE, SCRATCH, SCRATCH_MAX, HOOKS, WM_PAINT_LEAF, FUNCTIONS, GLOBALS, CONTEXT_DATA, ROOT, source_sha256, sha, PRIVATE_FUNCTIONS, TAG, VERSION, BETA, dev_tag
 B=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else 'build')
 payload_syms=symbols(B/'patch.elf')
 manifest=json.loads((B/'manifest.json').read_text())
 if manifest.get('source_sha256') != source_sha256():
     raise SystemExit(f'{B}/manifest.json does not match the current patch sources; rebuild into a fresh directory and pass it here')
-for name,key in (('demo','demo_sha256'),('stock-demo','stock_demo_sha256'),('patch.bin','patch_sha256')):
-    if sha((B/name).read_bytes()) != manifest.get(key):
+def verified(name,key):
+    data=(B/name).read_bytes()
+    if sha(data) != manifest.get(key):
         raise SystemExit(f'{B/name} does not match manifest.json; rebuild into a fresh directory')
+    return data
+demo=verified('demo','demo_sha256')
+stock_demo=verified('stock-demo','stock_demo_sha256')
+verified('patch.bin','patch_sha256')
 assert manifest['version'] == (dev_tag(manifest['dev']) if manifest.get('dev') else TAG), 'Wrong version'
 assert manifest.get('compact_code')
 from ipod import INC, O  # patch/offsets.inc and its integer #defines
@@ -43,23 +48,23 @@ syms=symbols(B/'stock-demo')
 syms.update(PRIVATE_FUNCTIONS)
 VG_MOCKS=[n for n in syms if n.startswith(('vgcanvas_','vg_gradient_'))]
 
-def _fp64_fix():
+@cache
+def _loader(patched):
     """The stock binary is -mfp64 (FR=1); Unicorn's MIPS32 FPU only implements FR=0, so
     L-format conversions are rewritten to their W equivalents when an image is loaded. Every
     value the traversed canvas code converts fits 32 bits, so the results are identical. An mthc1
     just before one (the 64-bit integer's high word, as hscroll_label_step's 0x5ff3a8) is dropped:
     the W form doesn't read it, and under FR=0 it would overwrite the odd register beside it."""
-    data=(B/'demo').read_bytes(); fixes=[]
-    for _,(t,o,v,_,f,m,flags,_) in segments(data):
+    data=bytearray(demo if patched else stock_demo)
+    for _,(t,o,_,_,f,_,flags,_) in segments(data):
         if t!=1 or not flags&1: continue
         words=struct.unpack_from(f'<{f//4}I',data,o)
         for i,w in enumerate(words):
             if w>>26&0x3f==0x11 and w>>21&0x1f==0x15:
-                fixes.append((v+4*i,(w&~(0x1f<<21))|(0x14<<21)))
+                struct.pack_into('<I',data,o+4*i,(w&~(0x1f<<21))|(0x14<<21))
             elif w>>26&0x3f==0x11 and w>>21&0x1f==0x07 and any(x>>26&0x3f==0x11 and x>>21&0x1f==0x15 for x in words[i+1:i+4]):
-                fixes.append((v+4*i,0))
-    return fixes
-FP64_FIX=_fp64_fix()
+                struct.pack_into('<I',data,o+4*i,0)
+    return elf_loader(bytes(data))
 REGS=[UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3]
 SAVED=[UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_S2,UC_MIPS_REG_S3,
        UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_S6,UC_MIPS_REG_S7,UC_MIPS_REG_FP]
@@ -146,11 +151,9 @@ class Handlers(dict):
 class Machine:
     def __init__(self, patched=True):
         self.u=Uc(UC_ARCH_MIPS, UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN)
-        data=(B/('demo' if patched else 'stock-demo')).read_bytes()
-        load_elf(self.u,data)
+        _loader(patched)(self.u)
         # Payload text is execute-only; its top page holds the scratch cell.
         if patched: self.u.mem_protect(BASE,SCRATCH-BASE,5)
-        for v,w in FP64_FIX: self.u.mem_write(v,struct.pack('<I',w))
         self.u.mem_map(0x1000000,0x200000)
         self.u.mem_map(0x70000000,0x10000)
         self.next=0x1001000; self.nodes={}; self.calls=[]; self.animating=0; self.pressed=0; self.ups=[]
@@ -1500,9 +1503,8 @@ class PlaylistMachine(PlayingPlaylistMachine):
         self.word(syms['p_deque_playlist'],self.deque([self.song(f'List {i}') for i in range(count)]))
         self.config['PLAYLISTCF']='0'  # Playlist View: List, the list these test (pl_cf sets its own)
         # Stock's private playlist add-mode global, loaded through its GOT.
-        data=(B/'stock-demo').read_bytes()
         from build import fileoff, GP
-        self.mode=struct.unpack_from('<I',data,fileoff(data,GP-0x5808))[0]+0xe44
+        self.mode=struct.unpack_from('<I',stock_demo,fileoff(stock_demo,GP-0x5808))[0]+0xe44
         assert self.mode==O['PLAYLIST_ADD_MODE']
         self.word(self.mode,mode)
         # playlist_art.c (test/coverflow.py tests it): art ready for the playlists (cd_num) in self.art, each ask kept
@@ -1695,8 +1697,6 @@ class KeepsMachine(QueueMachine):
         if name=='keeps:': self.drawn.append(u.reg_read(REGS[1])); return self.returns(len(self.drawn)==1)
         if name=='keeps:np': self.nps+=1; return self.returns(0)
         return super().hook(u,address,size,unused)
-
-demo=(B/'demo').read_bytes()
 
 class BtInitMachine(Machine):
     def hook(self,u,addr,size,_):
