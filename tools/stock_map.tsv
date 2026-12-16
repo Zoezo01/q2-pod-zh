@@ -217,6 +217,8 @@ demo	0x4b7280	0x48	playset_bootvol_on_value_changed	Saves the boot volume to PLA
 demo	0x4b7528	0x7c	playset_bootvol_add_on_click	Raises the boot volume by one up to 100, saves it and refreshes the page.
 demo	0x4b75a4	0x7c	playset_bootvol_dec_on_click	Lowers the boot volume by one down to 0, saves it and refreshes the page.
 demo	0x4b7874	0x74	playset_bootvol_on_value_changing	Takes the slider value while it drags, if at most 100, and refreshes the page.
+demo	0x4ba504	0x144	playset_filter_row_on_click	Reads the Digital Filters row number, calls config_filtermode and moves the checkmark among the image_choice rows.
+demo	0x4ba648	0x2e0	playset_filter_row_build	Builds a Digital Filters button, scrolling label from the filter_fast table and image_choice checkmark.
 demo	0x4bcfe0	0xdc	playset_playset_page_on_background	Page handler for window to background: removes the page timer kept in the timer_idex prop.
 demo	0x4bd0bc	0x58	playset_playset_page_on_timer	500 ms page timer: when the force-refresh or auto-change flag is set, clears both and refreshes the navbar play gif.
 demo	0x4bd114	0x414	playset_playset_row_on_click	Playback settings row click: switches on the row index to open a sub-page or toggle gapless, cover mode, folder cover or folder jump.
@@ -291,6 +293,8 @@ demo	0x509ea0	0x24	song_track_order_less	Comparator: sets the output to 1 when t
 demo	0x509ed8	0x370	db_song_row_callback	SQLite row callback: builds a song record from a row and pushes it onto the result deque.
 demo	0x50a248	0x16c	db_albumartist_row_callback	SQLite row callback for GetAllAlbumArtist: pushes a record of the album-artist name (id from column 0) onto the result deque.
 demo	0x50a944	0x22c	album_row	getAllAlbum's sqlite3_exec callback: id, album, artist and file to a record on the deque.
+demo	0x50ab70	0x238	db_album_artist_album_row	Five-column SQLite callback for getAlbumByAlbumArtist. Compares the album artist with the requested name before adding the row.
+demo	0x530120	0x1b0	airplay_update_metadata	Reads airplayGetMedataInfo, updates the title and artist and passes changed artwork to player_set_coverinfo.
 demo	0x5311fc	0xec	bigcover_page_on_pointer_up	Pointer-up handler of the Enlarged Art page: removes the page timer kept in timer_idex, then closes the window.
 demo	0x5312e8	0x1ec	bigcover_page_set_cover	Picks the cover file (coverpic, externpic, tidal or default) by cover type and sets it on img_bigcover.
 demo	0x5314d4	0xac	bigcover_page_set_title	Sets the title label (scrlabel_title) to g_song_name, or a default line when empty, and restarts its horizontal scroll at the configured speed.
@@ -402,6 +406,7 @@ demo	0x544830	0xdc	stream_page_on_background	Streaming page background handler: 
 demo	0x544a7c	0x150	stream_row	Streaming's row click: atoi of the button's name picks the service.
 demo	0x545b10	0x318	updatemusic_page_bind_widget	Update Library page's per-widget visitor: sets the three rows' texts and clicks (scan_automatic, scan_now, scan_spec) and sizes list_view.
 demo	0x546844	0x124	usbmode_page_on_timer	USB mode page timer: shows the USB face, tracks link and mode changes, updates the DAC rate display.
+demo	0x5bd460	0x2f8	airplay_read_metadata	Reads now_playing in /tmp/dirairplay and dispatches artist, title, album, genre and artwork lines to their setters.
 demo	0x5bdf78	0x5c	mcl_reply_clear	Empties the hciplayer reply deque under its mutex.
 demo	0x5bdfd4	0x64	mcl_start_hciplayer	Starts the hciplayer process through toolsSystemd with the command 'nice -n -5 hciplayer -ao alsa &'.
 demo	0x5be038	0x298	mcl_reply_take_by_key	Finds a hciplayer reply by key in the reply deque under its mutex, removes it and returns a copy of its text, or 0.
@@ -431,6 +436,7 @@ demo	0x5da4d0	0xb7c	tools_scan_folder_list	Library scan folder walk: lists a fol
 demo	0x5de02c	0x818	tools_insert_song_to_db	Reads a song tags and inserts it into the song table inside a BEGIN/COMMIT transaction. Since V1.36, after each 100 songs' commit, a full /mnt/data (toolsGetFreeSpace) sets the scan's stop flag to 2.
 demo	0x5e0b5c	0x278	table_client_load_rows	Sets each virtual table row index, shows and moves it, and calls the page on_load_data callback.
 demo	0x5e1b0c	0x580	table_view_on_event	table_view event handler: switch over pointer and key events, ensures children on window open.
+demo	0x5f4458	0x674	keyboard_on_key	Handles a keyboard button by name, including page changes through pages_set_active_by_name and input_method_set_lang.
 demo	0x5ff0f8	0x9c	hscroll_label_inner_width	Text area width of a scrolling label: the cached width if set, else its width less margin_left and margin_right.
 demo	0x5ff194	0xe4	hscroll_label_text_edge_x	Returns the label's scroll offset plus its left or right text edge, using the margin_left and margin_right styles. Since V1.36 a label that doesn't yoyo adds its loop_interval_distance, when it has one, to the range it scrolls.
 demo	0x5ff608	0x70	hscroll_label_on_delay_timer	Delay timer callback: clears the label's waiting flag, starts scrolling and removes the timer.
@@ -441,6 +447,7 @@ demo	0x600cf4	0xb8c	children_layouter_list_view_layout	Lays out a list_view rows
 demo	0x602530	0x160	list_item_paint_children	Paints a row visible children, culling those outside the canvas clip rect.
 demo	0x602eb0	0xc4	list_view_on_scroll	Scroll callback set by list_view: moves the scroll bar value and shows a mobile scroll bar.
 demo	0x606880	0x5c	scroll_view_on_scroll	Calls the scroll_view scroll callback, then dispatches event 0x14e.
+demo	0x60739c	0x584	scroll_view_on_event	Handles pointer events for the scroll view, tracking velocity and updating the scroll offset on a drag.
 demo	0x6085e8	0x2a0	scroll_view_on_layout_children	Lays out a scroll_view children, sets virtual size from their extents and clamps the offset.
 demo	0x608af4	0x49c	scroll_view_set_prop	Sets a scroll_view property by name (virtual_w, xslidable, xoffset, snap_to_page, slide_limit_ratio and others).
 demo	0x609e80	0x5c	slide_menu_item_width	A slide_menu's item width from its min_scale and height.
@@ -486,6 +493,7 @@ demo	0x6a1144	0x3a4	window_manager_default_close_window	The window manager's clo
 demo	0x6a14e8	0x280	window_manager_default_paint_normal	Normal paint of the window manager: finds the lowest full-screen window from the top, draws the dialog highlighter, paints windows from there up, then the system bar. Name is ours.
 demo	0x6a266c	0x22c	main_loop_simple_step	One step of the simple main loop: receives events, dispatches input, timers and idles, and paints.
 demo	0x6a30f8	0xd4	input_method_default_on_win_close	Keyboard window close callback: clears the input method window and frees the context.
+demo	0x6a35e8	0xbf0	input_method_default_request	Sets the input method's widget and chooses a keyboard from its input_type and keyboard properties.
 demo	0x6a8f04	0xf8	lcd_mem_create_with_three_fbs	Creates an lcd_mem through the shared create helper, stores two extra frame buffers at +0x114 and +0x118 and registers them with the dirty rects: the three-buffer twin of the double-fb creators.
 demo	0x6a8ffc	0x70	lcd_mem_get_height	Returns the lcd height: the stored +0xb4, or +0xb0 when the system rotation is 90 or 270 degrees.
 demo	0x6a906c	0x70	lcd_mem_get_width	Returns the lcd width: the stored +0xb0, or +0xb4 when the system rotation is 90 or 270 degrees.

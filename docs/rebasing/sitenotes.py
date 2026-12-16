@@ -35,7 +35,7 @@ class Binary:
         _, _, self.sites, self.callsites, _ = rebase.track(self.e, self.e, list(range(len(self.e.words))))
         self.path = pathlib.Path(work)/name
         self.path.write_bytes(blob)
-        self.text = {}
+        self.text, self.context = {}, {}
     def label(self, a):
         e = self.e
         if a in e.imports: return e.imports[a]
@@ -50,7 +50,7 @@ class Binary:
         s = self.v.function(y)
         i = bisect.bisect_right(self.v.sorted, y)
         return f'sub_{s:x}', s, self.v.sorted[i] if i < len(self.v.sorted) else self.e.end
-    def callee(self, pc, lo):
+    def callee(self, pc, lo, incoming):
         """What the call at pc calls: a direct call's target, or what its jalr's register was loaded with."""
         e = self.e
         if pc in self.callsites: return self.label(self.callsites[pc][0])
@@ -58,6 +58,11 @@ class Binary:
         if w >> 26 or w & 0x3f != 9: return None
         rs, p = (w >> 21) & 31, pc - 4
         while p >= lo and pc - p <= 96:
+            # Nothing falls through a return or unconditional branch. Only use a single
+            # incoming branch's delay slot, as for getMusicByAlbum's strcpy after its sort.
+            if p + 4 in incoming:
+                p = incoming[p + 4]
+                if p is None or rs != 25 or e.u32(p) >> 16 != 0x8f99: return 'a pointer'
             v = e.u32(p); op = v >> 26
             if op in (0x23, 9) and (v >> 16) & 31 == rs:
                 if p in self.sites: return self.label(self.sites[p][0])
@@ -89,17 +94,31 @@ class Binary:
             w = self.e.u32(pc)
             if w == 0x0320f809: return pc
             if w >> 26 in (0x23, 9) and (w >> 16) & 31 == 25: return None
+    def calls_and_strings(self, lo, hi):
+        e = self.e
+        stops, branches = [], {}
+        for pc in range(lo, hi, 4):
+            w = e.u32(pc)
+            if w == 0x03e00008 or w >> 16 == 0x1000:  # jr ra or b
+                stops.append(pc + 8)
+            if w >> 26 in (1, 4, 5, 6, 7, 20, 21, 22, 23):
+                target = pc + 4 + 4 * rebase.s16(w & 0xffff)
+                branches[target] = pc + 4 if target not in branches else None
+        incoming = {pc: branches.get(pc) for pc in stops}
+        called = {pc: c for pc in range(lo, hi, 4) if (c := self.callee(pc, lo, incoming))}
+        strings = [(pc, s.decode('utf-8', 'replace')) for pc in range(lo, hi, 4) if pc in self.sites and e.section(self.sites[pc][0]) == '.rodata'
+                   for s in [e.cstr(self.sites[pc][0])] if s and len(s) > 2 and s.isascii() and s.decode().isprintable()]
+        return called, strings
     def note(self, y):
         e = self.e
         name, lo, hi = self.function(y)
-        calls = [(pc, c) for pc in range(lo, hi, 4) for c in [self.callee(pc, lo)] if c]
-        strings = [(pc, s.decode('utf-8', 'replace')) for pc in range(lo, hi, 4) if pc in self.sites and e.section(self.sites[pc][0]) == '.rodata'
-                   for s in [e.cstr(self.sites[pc][0])] if s and len(s) > 2 and s.isascii() and s.decode().isprintable()]
+        if lo not in self.context: self.context[lo] = self.calls_and_strings(lo, hi)
+        called, strings = self.context[lo]
         def which(pc):
-            same = [p for p, c in calls if c == dict(calls)[pc]]
-            return f'{nth(same.index(pc) + 1, len(same))} calls to {dict(calls)[pc]}'.replace('the only calls', 'the only call')
-        w, called = e.u32(y), dict(calls)
-        after = next((pc for pc, _ in calls if y < pc <= y + 32), None)
+            same = [p for p, c in called.items() if c == called[pc]]
+            return f'{nth(same.index(pc) + 1, len(same))} calls to {called[pc]}'.replace('the only calls', 'the only call')
+        w = e.u32(y)
+        after = next((pc for pc in called if y < pc <= y + 32), None)
         if y in called: what = which(y)
         elif y - 4 in called: what = f'`{self.insn(y, lo, hi)}`, the delay slot of {which(y - 4)}'
         elif w >> 16 == 0x8f99 and self.feeds(y, hi) in called: what = f'the load of $25 for {which(self.feeds(y, hi))}'
@@ -154,6 +173,16 @@ def selftest():
     assert [owner('a.c', c, n) for n in (1, 3, 5)] == ['a.c g', 'a.c g', 'a.c K']
     js = ['{', '  "t": [', '    {', '      "value": "v",', '      "purpose": "why",', '      "sites": [', '        ["1"]', '  "u": {', '    "2": "3"']
     assert [owner('a.json', js, n) for n in (6, 8)] == ['a.json t v (why)', 'a.json u']
+    # bnez to the block after jr ra. Its delay slot loads strcpy, the fall-through calls the sort.
+    class Code:
+        gp, got = 0x1000, {0x1010: 'strcpy', 0x1020: 'algo_sort_if'}
+        words = [0x14400006, 0x8f990010, 0x8f990020, 0x0320f809, 0, 0x03e00008, 0, 0x0320f809, 0]
+        def u32(self, pc): return self.words[pc // 4]
+    b = Binary.__new__(Binary)
+    b.e, b.sites, b.callsites = Code(), {}, {}
+    assert b.calls_and_strings(0, 36)[0] == {12: 'algo_sort_if', 28: 'strcpy'}
+    b.e.words[0] = 0
+    assert b.calls_and_strings(0, 36)[0][28] == 'a pointer'
 
 def main():
     selftest()
