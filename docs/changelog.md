@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - When several playlists need covers, the player reads the playlist database fewer times to build them.
   - Apps can now keep a custom Chinese, Japanese or Korean font separate from the Languages font. Updating or removing Languages leaves the custom font in place.
   - Adding songs to the library and playlists takes less work, especially with long file paths. Now Playing and the lock screen skip unnecessary updates when the title and artist stay the same.
   - In **System settings → Reset Settings**, choose **Run Setup Again** to revisit the first-run screens without resetting the player. **Export Settings** saves player preferences to the SD card. **Import Settings** checks the backup and asks before applying it and restarting.
