@@ -29,6 +29,11 @@ static struct {
     widget_t *page, *graph, *view;
 } bh __attribute__((section(".scratch")));
 
+/* A missing or damaged voltage leaves the level and time intact. */
+static unsigned short bh_mv(unsigned mv) {
+    return mv >= 2000 && mv <= 5000 ? (unsigned short)mv : 0;
+}
+
 /* The record from the flash, once; one that isn't whole, isn't this layout or whose levels don't
  * fall row by row is dropped, and the next tick starts again. */
 static void bh_load(void) {
@@ -39,9 +44,11 @@ static void bh_load(void) {
     unsigned n = fread(&bh.rec, 1, sizeof bh.rec, f);
     int ok = !fclose(f) && (n == sizeof bh.rec || n == sizeof bh.rec - sizeof bh.rec.mv) &&
              bh.rec.magic == BH_MAGIC && bh.rec.n <= BH_ROWS;
-    for (unsigned i = 0; ok && i < bh.rec.n; ++i)
+    for (unsigned i = 0; ok && i < bh.rec.n; ++i) {
+        bh.rec.mv[i] = bh_mv(bh.rec.mv[i]);
         ok = bh.rec.row[i].pct &&
              (i ? bh.rec.row[i].pct < bh.rec.row[i - 1].pct : bh.rec.row[i].pct <= 100);
+    }
     if (!ok) memset(&bh.rec, 0, sizeof bh.rec);
 }
 
@@ -59,13 +66,13 @@ static unsigned short bh_voltage(void) {
     if (!f) return 0;
     char buf[6];
     unsigned n = fread(buf, 1, sizeof buf, f), mv = 0;
-    fclose(f);
-    if (n != 4 && !(n == 5 && buf[4] == '\n')) return 0;
+    int err = ferror(f);
+    if (fclose(f) || err || (n != 4 && !(n == 5 && buf[4] == '\n'))) return 0;
     for (int i = 0; i < 4; ++i) {
         if (buf[i] < '0' || buf[i] > '9') return 0;
         mv = mv * 10 + buf[i] - '0';
     }
-    return mv >= 2000 && mv <= 5000 ? (unsigned short)mv : 0;
+    return bh_mv(mv);
 }
 void battery_tick(int level, int cable) {
     if (bh.stale && bh_live()) bh_fill();

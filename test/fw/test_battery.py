@@ -170,6 +170,26 @@ def test_bad_voltage_preserves_the_plain_log(q2, bad):
     assert q2.log().endswith('90% | 12:00 PM\n')
 
 
+@pytest.mark.parametrize('mv', [1999, 5001, 65535])
+def test_a_bad_saved_voltage_loses_only_that_reading(q2, mv):
+    q2.files.files[VOLTAGE] = b'4100\n'
+    q2.poll(90)
+    q2.poll(89, minutes=10)
+    data = bytearray(q2.files.files[RECORD])
+    struct.pack_into('<H', data, 8 + 8 * ROWS, mv)
+    q2.files.files[RECORD] = bytes(data)
+    q2.reboot()
+    q2.poll(89)
+    assert q2.log().splitlines()[1:] == ['90% | 12:00 PM', '89% | 12:10 PM | 4100 mV']
+
+
+def test_a_voltage_read_error_after_four_digits_omits_the_voltage(fw, q2):
+    q2.files.files[VOLTAGE] = b'4100'
+    fw.mock('fw_ferror', lambda *_: 1)
+    q2.poll(90)
+    assert q2.log().endswith('90% | 12:00 PM\n') and not q2.files.open
+
+
 def test_the_log_dates_each_day_over_its_rows(fw, q2):
     q2.poll(99)
     q2.poll(98, minutes=75)

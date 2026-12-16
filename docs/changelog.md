@@ -8,7 +8,7 @@
   - **Key Tone** retries missed clicks. If the buzzer received part of a command, the Q2 resends only the missing part.
   - On wired output, the player closes the audio stream when the DAC powers down after the last song.
   - **Show Sample Rate** no longer labels PCM rates such as 192 kHz as DSD when a DSD track is selected.
-  - **Battery History → Export Log** includes voltage in millivolts for new readings when available.
+  - **Battery History → Export Log** includes voltage in millivolts for new readings when available. A missing or invalid voltage leaves the time and battery percentage intact.
   - If the player stalls while adjusting the DAC, `q2-crash.log` can now show which control it was waiting for and when it was sampled.
   - On wired headphones, starting a song or seeking takes a little longer so the first note comes through in full. Gapless playback at the same format stays seamless.
   - Library scans and playback skip unnecessary text conversions when reading tags. Themes with a cover mask use less memory to load still covers.
