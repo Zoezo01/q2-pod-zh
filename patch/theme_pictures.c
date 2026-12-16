@@ -237,17 +237,18 @@ static int isin180(int s) {
     if (s <= 135) return -q[s - 90];
     return -q[180 - s];
 }
-/* card_theme_poll, every UI loop pass: under cover spin, the next step tp.spin ms after the last
- * while the masked cover shows (tp.flat) on lit Now Playing's art page, on top, and a song plays,
- * its box repainted for paint_mask to turn. A late pass makes a late step, never a skipped one. */
+/* card_theme_poll, every UI loop pass: under cover spin, the next step on the first pass tp.spin
+ * ms after the last, while the masked cover (tp.flat) shows on lit Now Playing's art page, on top,
+ * and a song plays, its box repainted for paint_mask to turn. An idle pass takes IDLE_SLEEP_MS and
+ * more, so a shorter MS waits for the pass; a late step is never skipped. */
 void theme_pictures_poll(void) {
     if (!tp.spin || !tp.flat) return;
     unsigned now = time_now_ms();
     if (now - tp.spin_at < (unsigned)tp.spin) return;
     tp.spin_at = now;
     widget_t *c = st.np_cover, *p = c ? P(c, W_PARENT) : 0;
-    if (!p || !g_backlight_status || mclGetPlayStatus() != 2 || !st.np_win ||
-        window_manager_get_top_window(window_manager()) != st.np_win ||
+    if (!p || !widget_get_visible(c) || !g_backlight_status || mclGetPlayStatus() != 2 ||
+        !st.np_win || window_manager_get_top_window(window_manager()) != st.np_win ||
         (st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)))
         return;
     tp.spin_step = (tp.spin_step + 1) % 180;

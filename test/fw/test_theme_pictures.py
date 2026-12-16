@@ -618,6 +618,28 @@ def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, 
     assert len(shown) == (45 if ms else 0)  # not yet due, then paused
 
 
+@pytest.mark.parametrize('away', ['hidden', 'dark', 'other page', 'not on top'])
+def test_cover_spin_takes_no_step_while_the_cover_is_not_seen(fw, card, st, world, away):
+    clock = Clock(fw)
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    g(fw, 'g_backlight_status', 1)
+    cover, _, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(8, 8, 6)}, lines=(b'cover spin',))
+    shown = []
+    fw.mock('widget_invalidate_force', lambda w, r, *_: shown.append(rect(r)) or 0)
+    paint()
+    if away == 'hidden':
+        world.nodes[cover].visible = 0
+    if away == 'dark':
+        g(fw, 'g_backlight_status', 0)
+    if away == 'other page':
+        st('np_slide', C.c_void_p).value = world.add(world.top, 'slide_view', value=1)
+    if away == 'not on top':
+        world.window('localmusic_page')
+    clock.now += 1000
+    fw.fn('theme_pictures_poll', None)()
+    assert not shown
+
+
 @pytest.mark.parametrize('failure', ['no image', 'no memory', 'bad format', 'invalid mask', 'too large', 'no mask'])
 def test_unusable_mask_leaves_stock_cover_visible_with_its_overlay(fw, card, st, world, failure):
     files = {'overlay.png': png(6, 6, 6)}
