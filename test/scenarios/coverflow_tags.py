@@ -173,14 +173,9 @@ m.word(r+O['REC_CUE_START'],10); m.word(r+O['REC_TITLE'],m.string('Chapter')); m
 m.call(address=syms['player_get_id3info'],args=(0,0,0,0),gap=0)
 assert [m.text(id3+O[k]) for k in ('ID3_TITLE','ID3_ARTIST','ID3_ALBUM')]==['Chapter','Artist','Book']; passed()
 
-# Tag text (TAG_TEXT): stock toolsFixId3ErrorCode, run as patched, took a field TagLib found all Latin-1
-# for GBK when its Latin-1 bytes went to UTF-8 and back unchanged ("Lo que la música me enseñó" does) and
-# showed Chinese; now only when they also read as GBK (ringnav_gbk_tag): a GBK-tagged MP3's Latin-1 frame
-# still shows Chinese, Western text its UTF-8 copy. Either is stored through its tidy-up (0x5cbdcc) into
-# the 256-byte field.
-from build import TAG_TEXT, GENRE_COPY, CUE_TEXT, SCAN_DIRS
-assert struct.unpack_from('<I',demo,fileoff(demo,TAG_TEXT[0]))[0]==jal(payload_syms['ringnav_gbk_tag'])
-
+# Only plausible GBK takes stock's two allocations and round trip. Ordinary tags keep
+# TagLib's UTF-8 copy, including stock's composition of combining kana marks.
+from build import GENRE_COPY, CUE_TEXT, SCAN_DIRS
 for utf8,raw in (('Lo que la música me enseñó',None),('Ciencia Ficción',None),('Mateo Nieto',None),('今','今'.encode()),
                  ('Ölüdeniz',None),('Canção do Mar',None),('Informações',None),('Grüße',None),('周杰伦','周杰伦'.encode('gbk')),('Jay 周杰伦 - 晴天','Jay 周杰伦 - 晴天'.encode('gbk'))):
     m=TagTextMachine(); out=m.alloc(0x100); latin1=raw is None or raw!=utf8.encode()
@@ -188,7 +183,11 @@ for utf8,raw in (('Lo que la música me enseñó',None),('Ciencia Ficción',None
     copy=raw.decode('latin-1') if latin1 else utf8  # (tag, 1): TagLib's UTF-8, of the bytes as Latin-1
     rawp=m.alloc(len(raw)+4); m.u.mem_write(rawp,raw+b'\0')
     m.call(address=0x5dc900,args=(int(latin1),rawp,m.string(copy),out),stack=(1,),gap=0)
+    assert m.iconv==m.copies==(2 if latin1 and raw.decode('latin-1')!=utf8 else 0)
     assert m.raw(out).decode()==utf8,(utf8,m.raw(out)); passed()
+m=TagTextMachine(); out=m.alloc(0x100)
+m.call(address=0x5dc900,args=(0,m.string(''),m.string('か\u3099は\u309a'),out),stack=(1,),gap=0)
+assert m.text(out)=='がぱ' and not m.iconv and not m.copies
 # Multi-value genres (GENRE_COPY): TagLib's " / " join must fit style's 128 bytes without touching
 # the title at +0x80. Keep whole entries; an oversized first entry alone is cut at a whole character
 # within 127 bytes.

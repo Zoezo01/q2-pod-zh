@@ -111,6 +111,7 @@ HOOKS = {
     'read_artistype_value': (0x502880, 'ringnav_read_artistype', None),
     # Tag reads: a FLAC's "ALBUM ARTIST" when stock's libtag finds no ALBUMARTIST
     'toolsGetMusicInfo': (0x5dcb48, 'ringnav_music_info', 'music_info'),
+    'toolsFixId3ErrorCode': (0x5dc900, 'ringnav_tag_text', 'tag_text'),
     # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow_art.c)
     'toolsGetAlbumCover': (0x5db04c, 'ringnav_album_cover', 'album_cover'),
     # ... and none from the PNG or JPEG thumbnailer it calls, for a picture demo would hold whole (coverflow_art.c)
@@ -867,12 +868,6 @@ QUOTE_SIZES = {
           0x50e7c8, 0x50e904, 0x50ea5c, 0x50ea94),
     512: (0x50eb98, 0x50eca8, 0x50edb4, 0x50eec0, 0x50efcc),  # Search
 }
-# Tag text as tagged (docs/internals.md#tag-text): toolsFixId3ErrorCode (0x5dc900), which toolsGetMusicInfo
-# runs on each of its six fields, took any field whose every character TagLib decoded below U+0100 ("Lo que
-# la música me enseñó") for GBK bytes when they went to UTF-8 and back unchanged, and showed it in Chinese
-# ("m" + 鷖...). That round trip's strcmp (jalr, with the round trip's copy in its delay slot) becomes jal
-# ringnav_gbk_tag, which also asks that the bytes read as GBK; otherwise TagLib's UTF-8 copy is kept.
-TAG_TEXT = (0x5dca84, 0x0320f809)
 # toolsGetMusicInfo's genre strcpy (dst info+0x200 at 0x5dced8, the 0x80-byte style field before
 # title at +0x280) becomes jal ringnav_genre_copy. Its delay slot still loads the joined genre into
 # a1; bounding this one copy covers both the library scan and the player's tag reads.
@@ -2119,6 +2114,7 @@ FUNCTIONS = {
  'toolsCheckItemExist': ('int', 'void *, const char *, int'),
  'toolsGetMusicInfo': ('int', 'int, char *, const char *'),
  'toolsFixId3ErrorCode': ('void', 'int, const char *, char *, char *, int'),  # tags.c ogg_music_info
+ 'tools_fix_kana_combining_marks': ('void', 'char *'),  # toolsFixId3ErrorCode's tidy-up of the UTF-8 copy
  'toolsUpdateDbTable': ('int', 'const char *, const char *'),
  'toolsTrimRight': ('void', 'char *'),
  'toolsHanziToPinyin': ('int', 'const char *, char *'),
@@ -2306,6 +2302,7 @@ FUNCTIONS = {
 }
 # Local stock routines in the SHA-256-pinned V1.39 executable.
 PRIVATE_FUNCTIONS = {
+    'tools_fix_kana_combining_marks': 0x5cbdcc,
     'library_name_cmp_pinyin': 0x5d0808,
     'library_name_cmp': 0x5d1120,
     "playlist_delete_click": 0x4b6438,
@@ -2934,7 +2931,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         check(word(raw_demo, site - 4) == lw['usleep'] and word(raw_demo, site + 4) == 0x24040000 | delay,
               f'toolsLoadAllFile: expected usleep({delay})')
         patch_word(patched, site, 0x0320f809, 0, 'skip the scan delay between entries')
-    patch_word(patched, *TAG_TEXT, jal(ps['ringnav_gbk_tag']), 'tag text GBK only when it reads as GBK')
+    check(word(raw_demo, 0x5dcaa0) == branch(0x04110000, 0x5dcaa0, syms['tools_fix_kana_combining_marks']),
+          'toolsFixId3ErrorCode: expected kana composition on the UTF-8 path')
     check(word(raw_demo, GENRE_COPY[0] - 4) == lw['strcpy'],
           'genre copy: expected strcpy import')
     patch_word(patched, *GENRE_COPY, jal(ps['ringnav_genre_copy']),

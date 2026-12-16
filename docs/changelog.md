@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - Library scans and playback skip unnecessary text conversions when reading tags. Themes with a cover mask use less memory to load still covers.
   - When several playlists need covers, the player reads the playlist database fewer times to build them.
   - Apps that show their lists as Cover Flow can open on any cover. Centre or a held Play/Pause on a cover that acts in place keeps Cover Flow open and updates it, on the same cover. Apps that follow the player can also see the songs a shuffle already played.
   - Apps can now keep a custom Chinese, Japanese or Korean font separate from the Languages font. Updating or removing Languages leaves the custom font in place.

@@ -292,20 +292,34 @@ static unsigned *fit_cover(widget_t *w, const char *name, unsigned ww, unsigned 
     widget_unload_image(w, bm);
     return out;
 }
-/* out: flat (fit_cover's) turned step * 2 degrees about its middle, nearest pixel, its alpha times
- * the mask's, which doesn't turn; 1 done. A point turned past an edge takes the edge's pixel.
+/* Exact floor(a*b/255) for two bytes. At -Oz the Q2 otherwise divides at every pixel. */
+static inline unsigned char masked_alpha(unsigned a, unsigned b) {
+    unsigned n = a * b;
+    return (unsigned char)((n + 1 + (n >> 8)) >> 8);
+}
+
+/* Without spin, apply the mask to fit_cover's bitmap in place (flat is null). With spin, turn
+ * flat by step * 2 degrees about its middle into out, nearest pixel, then apply the fixed mask.
+ * A point turned past an edge takes the edge's pixel.
  * ponytail: a square mask shows those smeared corners as it turns; a round one hides them. */
 static int mask_cover(unsigned *out, unsigned *flat, unsigned *mask, int step) {
     unsigned ww = out[0], wh = out[1], mw = mask[0], mh = mask[1];
-    const unsigned char *src = bitmap_lock_buffer_for_read(flat);
-    const unsigned char *alpha = src ? bitmap_lock_buffer_for_read(mask) : 0;
+    const unsigned char *src = flat ? bitmap_lock_buffer_for_read(flat) : 0;
+    if (flat && !src) return 0;
+    const unsigned char *alpha = bitmap_lock_buffer_for_read(mask);
     unsigned char *dst = alpha ? bitmap_lock_buffer_for_write(out) : 0;
     if (dst) {
-        int cs = isin180(step + 45), sn = isin180(step), hw = (int)ww / 2, hh = (int)wh / 2;
+        int cs = flat ? isin180(step + 45) : 0, sn = flat ? isin180(step) : 0;
+        int hw = (int)ww / 2, hh = (int)wh / 2;
         unsigned short mx[256];
         for (unsigned x = 0; x < ww; ++x) mx[x] = (unsigned short)(x * mw / ww);
         for (unsigned y = 0; y < wh; ++y) {
             const unsigned char *a = alpha + y * mh / wh * mw * 4;
+            if (!flat) {
+                for (unsigned x = 0; x < ww; ++x, dst += 4)
+                    dst[3] = masked_alpha(dst[3], a[4 * mx[x] + 3]);
+                continue;
+            }
             int dy = (int)y - hh;
             for (unsigned x = 0; x < ww; ++x, dst += 4) {
                 int dx = (int)x - hw, ux = ((dx * cs + dy * sn) >> 10) + hw,
@@ -314,7 +328,7 @@ static int mask_cover(unsigned *out, unsigned *flat, unsigned *mask, int step) {
                 uy = uy < 0 ? 0 : uy < (int)wh ? uy : (int)wh - 1;
                 const unsigned char *p = src + 4 * ((unsigned)uy * ww + (unsigned)ux);
                 dst[0] = p[0], dst[1] = p[1], dst[2] = p[2];
-                dst[3] = (unsigned char)(p[3] * a[4 * mx[x] + 3] / 255);
+                dst[3] = masked_alpha(p[3], a[4 * mx[x] + 3]);
             }
         }
         bitmap_unlock_buffer(out);
@@ -342,14 +356,14 @@ static void paint_mask(widget_t *w, canvas_t *canvas, unsigned *mask) {
         (key != tp.cover_key || tp.cover[0] != (unsigned)ww || tp.cover[1] != (unsigned)wh))
         theme_cover_clear();
     if (!tp.cover) {
-        unsigned *flat = fit_cover(w, name, (unsigned)ww, (unsigned)wh), *out = 0;
+        unsigned *out = fit_cover(w, name, (unsigned)ww, (unsigned)wh);
+        unsigned *flat = tp.spin ? out : 0;
         if (flat) out = bitmap_create_ex((unsigned)ww, (unsigned)wh, (unsigned)ww * 4, 1);
         if (!out || !mask_cover(out, flat, mask, tp.spin_step)) {
             if (out) bitmap_destroy(out);
             if (flat) bitmap_destroy(flat);
             return;
         }
-        if (!tp.spin) bitmap_destroy(flat), flat = 0; /* only a spin turns it again */
         tp.cover = out, tp.flat = flat, tp.cover_key = key, tp.cover_step = tp.spin_step;
         widget_set_opacity(w, 0);
     } else if (tp.flat && tp.cover_step != tp.spin_step &&

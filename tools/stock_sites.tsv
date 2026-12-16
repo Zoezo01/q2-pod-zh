@@ -471,7 +471,7 @@ demo	0x5da76c	0x4	tools_scan_folder_list	the load of $25 for 2nd of 2 calls to r
 demo	0x5da814	0x4	tools_scan_folder_list	3rd of 13 calls to strcmp, after "%s/%s"; tools/build.py SCAN_DIRS
 demo	0x5da9ac	0x4	tools_scan_folder_list	2nd of 5 calls to strstr, after ".Trashes"; tools/build.py AUDIO_EXTENSION_CALLS
 demo	0x5db0f0	0x4	toolsGetAlbumCover	the only call to sub_5cdc58, after "/tmp/.tmp_picture"; patch/coverflow_art.c embedded_big
-demo	0x5dca84	0x4	toolsFixId3ErrorCode	the only call to strcmp, after "gbk"; tools/build.py TAG_TEXT
+demo	0x5dcaa0	0x4	toolsFixId3ErrorCode	the call to tools_fix_kana_combining_marks after the round trip's strcmp, before snprintf
 demo	0x5dcc8c	0x4	toolsGetMusicInfo	`addiu $18, $sp, 0x20`, before 1st of 6 calls to memset, after ".aac"; patch/tags.c ogg_music_info
 demo	0x5dced8	0x4	toolsGetMusicInfo	`addiu $4, $17, 0x200` (3rd of 5 such), before 4th of 6 calls to strcpy, after "genre"; tools/build.py GENRE_COPY
 demo	0x5dcee4	0x4	toolsGetMusicInfo	4th of 6 calls to strcpy, after "genre"; tools/build.py GENRE_COPY

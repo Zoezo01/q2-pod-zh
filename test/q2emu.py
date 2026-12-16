@@ -3080,13 +3080,14 @@ class TagTextMachine(Machine):
         self.word(0xa3f8d4,0x1000010); self.handlers[0x1000010]='t:free'
         self.handlers[syms['strcpy@GLIBC_2.0']]='t:strcpy'; self.handlers[syms['toolsIconvConvert']]='t:iconv'
         self.handlers[syms['strcmp@GLIBC_2.0']]='t:strcmp'  # on bytes: GBK isn't UTF-8
-        self.mock('snprintf@GLIBC_2.0'); self.iconv=0
+        self.mock('snprintf@GLIBC_2.0'); self.iconv=self.copies=0
+        self.handlers.pop(syms['tools_fix_kana_combining_marks'])
         self.handlers.pop(syms['toolsFixId3ErrorCode'])  # stock's own runs here (ogg_music_info calls it)
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if not name.startswith('t:'): return super().hook(u,address,size,unused)
         a,b,c=[u.reg_read(r) for r in REGS[:3]]; ret=0
-        if name=='t:malloc': ret=self.alloc((a+3)&~3)
+        if name=='t:malloc': self.copies+=1; ret=self.alloc((a+3)&~3)
         elif name=='t:strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
         elif name=='t:strcmp': x,y=self.raw(a),self.raw(b); ret=(x>y)-(x<y)
         elif name=='t:iconv':  # toolsIconvConvert(s, to, from) in place; a failed one leaves s

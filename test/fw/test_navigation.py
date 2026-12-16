@@ -884,24 +884,30 @@ def test_gbk_text_any_bytes(fw, heap):
         heap.free(block)
 
 
-@pytest.mark.parametrize('round_, latin1, keep', [
-    (b'abc', b'abd', True),                           # TagLib's bytes changed: its UTF-8 stands
-    (b'\xb0\xa1', b'\xb0\xa1', False),                # all the same and GBK: stock's conversion
-    (b'm\xfasica', b'm\xfasica', True),               # all the same, Latin-1: not GBK
-    (b'ascii', b'ascii', True),
-])
-def test_gbk_tag(fw, round_, latin1, keep):
-    assert bool(fw.fn('ringnav_gbk_tag', C.c_int, C.c_char_p, C.c_char_p)(round_, latin1)) == keep
+def test_tag_text_only_round_trips_gbk_candidates(fw, heap):
+    tag = fw.fn('ringnav_tag_text', None, C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_int)
+    calls = []
+    fw.mock('stock_tag_text_trampoline', lambda *args: calls.append(args[:5]))
+    out = C.create_string_buffer(257)
+    for raw in hostile(random.Random(0x7a6), SEEDS, 2000, limit=512):
+        block = heap.string(raw)
+        copy = raw.decode('latin-1').encode()
+        out.raw = b'!' * 257
+        calls.clear()
+        tag(1, block, copy, out, 3)
+        if gbk_like(raw):
+            assert len(calls) == 1 and calls[0][:2] == (1, block) and calls[0][3:] == (C.addressof(out), 3)
+        else:
+            assert not calls and out.value == copy[:255] and out[256] == b'!'
+        heap.free(block)
 
 
-def test_gbk_tag_any_bytes(fw, heap):
-    tag = fw.fn('ringnav_gbk_tag', C.c_int, C.c_void_p, C.c_void_p)
-    rng = random.Random(0x7a6)
-    for data in hostile(rng, SEEDS, 2000):
-        other = data if rng.random() < .8 else data + b'x'
-        a, b = heap.string(other), heap.string(data)
-        assert bool(tag(a, b)) == (other != data or not gbk_like(data))
-        heap.free(a), heap.free(b)
+def test_tag_text_missing_copy_leaves_the_field_alone(fw):
+    tag = fw.fn('ringnav_tag_text', None, C.c_int, C.c_char_p, C.c_char_p, C.c_void_p, C.c_int)
+    out = C.create_string_buffer(b'old', 256)
+    tag(1, None, b'title', out, 1)
+    tag(1, b'title', None, out, 1)
+    assert out.value == b'old' and not fw.calls()
 
 
 # CUE text: 512 bytes or more at s, fields of 500.

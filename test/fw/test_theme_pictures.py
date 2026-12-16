@@ -566,15 +566,15 @@ def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_chang
     pair(0)
     paint()
     assert opacity == [(cover, 0)]
-    draws = [(3, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
-    assert pics.draws == draws  # 2: the cover cropped, let go once masked (no spin)
-    assert pics.picture(3)[4][-4:] == bytes((3, 3, 7, 64))
+    draws = [(2, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
+    assert pics.draws == draws and len(pics.made) == 3  # overlay, mask and one cover
+    assert pics.picture(2)[4][-4:] == bytes((3, 3, 7, 64))
     paint()
     assert pics.draws == draws * 2 and len(pics.loads) == len(pics.unloads) == 3
     world[cover].props['image'] = 'changed'
     card.files['changed'] = png(5, 5, 6)
     paint()
-    assert pics.picture(5)[4][-4:] == bytes((4, 4, 7, 128))
+    assert pics.picture(3)[4][-4:] == bytes((4, 4, 7, 128))
     pair(1)
     paint()
     assert opacity[-1] == (cover, 255) and pics.destroyed == list(pics.made)[2:]
@@ -586,7 +586,30 @@ def test_a_masked_cover_not_square_shows_its_middle_unstretched(fw, card, st, wo
     _, pics, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(2, 2, 6)})
     card.files['album'] = png(w, h, 6)
     paint()
-    assert pics.picture(2)[4][-4:] == bytes((*last, 7, 255))  # stretched, it was the corner: (7, 3) or (3, 7)
+    assert pics.picture(1)[4][-4:] == bytes((*last, 7, 255))  # stretched, it was the corner: (7, 3) or (3, 7)
+
+
+def test_mask_alpha_rounds_down_for_every_pair_of_bytes(fw, card):
+    pics = Pictures(fw, card)
+    cover, mask = (pics.create(256, 256, 1024, RGBA8888) for _ in range(2))
+    pics.pixels[cover][0].raw = b''.join(bytes((1, 2, 3, a)) * 256 for a in range(256))
+    pics.pixels[mask][0].raw = b''.join(bytes((0, 0, 0, b)) for b in range(256)) * 256
+    apply = fw.fn('theme_pictures__mask_cover', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_int)
+    assert apply(cover, None, mask, 0)
+    assert pics.picture(0)[4][3::4] == bytes(a * b // 255 for a in range(256) for b in range(256))
+
+
+@pytest.mark.parametrize('spin', [False, True])
+def test_failed_mask_lock_releases_each_cover_once_and_retries(fw, card, st, world, spin):
+    cover, pics, opacity, _, paint = cover_page(fw, card, st, world, {'mask.png': png(3, 5, 6)},
+                                                lines=(b'cover spin',) if spin else ())
+    fw.mock('bitmap_lock_buffer_for_read', lambda bm, *_: 0 if pics.name(bm) == 0 else C.addressof(pics.pixels[bm][0]))
+    paint()
+    assert not pics.draws and not opacity
+    assert sorted(map(pics.name, pics.destroyed)) == ([1, 2] if spin else [1])
+    fw.mock('bitmap_lock_buffer_for_read', lambda bm, *_: C.addressof(pics.pixels[bm][0]))
+    paint()
+    assert opacity == [(cover, 0)] and len(pics.draws) == 1
 
 
 @pytest.mark.parametrize('line, ms', [(b'cover spin', 33), (b'cover spin 25', 25), (b'cover spin 400', 400),
@@ -602,14 +625,14 @@ def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, 
     poll = fw.fn('theme_pictures_poll', None)
     paint()
     loads, made = len(pics.loads), len(pics.made)
-    assert pics.destroyed == ([] if ms else [list(pics.made)[1]])  # the cropped copy kept only to turn
+    assert not pics.destroyed and made == (3 if ms else 2)  # a second cover only for spin
     for _ in range(45):  # 45 steps: 90 degrees
         clock.now += max(ms, 25)
         poll()
         paint()
     assert shown == ([(7, 9, 8, 8)] * 45 if ms else [])
     assert len(pics.loads) == loads and len(pics.made) == made  # no load, no new bitmap a step
-    assert pics.picture(2)[4][4:8] == (bytes((0, 3, 7, 128)) if ms else bytes((0, 0, 7, 128)))
+    assert pics.picture(made - 1)[4][4:8] == (bytes((0, 3, 7, 128)) if ms else bytes((0, 0, 7, 128)))
     clock.now += ms - 1
     poll()
     clock.now += 1
