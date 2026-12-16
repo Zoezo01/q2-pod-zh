@@ -145,6 +145,19 @@ def sectioned(e_type=3, name=b'.pdr', kind=1, flags=0, offset=0x100, filesz=0x10
     return bytes(data)
 
 
+def test_pseudo_files_keeps_bytes_separate_from_inode_edits():
+    header = (b'/ D 10 755 0 0\na R 20 644 0 0 3 0 0\nb R 20 644 0 0 2 3 0\n'
+              b'link S 20 777 0 0 a\n# START OF DATA - DO NOT MODIFY\n#\n')
+    image = bytearray(header + b'a\0bXY')
+    metadata, files = build.pseudo_files(image)
+    assert metadata == header and set(files) == {'a', 'b'}
+    assert image[files['a']] == b'a\0b' and image[files['b']] == b'XY'
+    with pytest.raises(ValueError, match='Truncated pseudo file: b'):
+        build.pseudo_files(image[:-1])
+    with pytest.raises(ValueError, match='No stock file data'):
+        build.pseudo_files(b'# START OF DATA - DO NOT MODIFY\n#\n')
+
+
 @pytest.mark.parametrize('data,zeroed', [(sectioned(), True), (sectioned(e_type=2), True), (sectioned(flags=1), True),
                                          (sectioned(e_type=1), False), (sectioned(name=b'.pdx'), False), (sectioned(shnum=0, shentsize=0), False),
                                          (b'\x7fELF\2\1' + sectioned()[6:], False), (b'\x89PNG\r\n\x1a\n' + bytes(56), False),

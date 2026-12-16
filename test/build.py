@@ -599,8 +599,16 @@ def validate_assets(directory):
     changed = manifest['changed_assets']
     xx = 'release/assets/default/raw/images/xx/'
     STOCK_NAMED_ICONS = ('menu_coverflow.png', 'menu_coverflowdown.png')
+    # Read the packed images independently of the builder. Multiple layout checks revisit
+    # the same small UI assets, but there's no need to hold onto the player, libraries or fonts.
+    pages = {}
     def read(image, rel):
-        return subprocess.check_output(['unsquashfs', '-cat', str(directory/image), rel])
+        key = image, rel
+        if key not in pages:
+            data = subprocess.check_output(['unsquashfs', '-processors', '1', '-cat', str(directory/image), rel])
+            if not rel.endswith('.bin'): return data
+            pages[key] = data
+        return pages[key]
     # Stock's other executables and libraries ship their .pdr zeroed too (build.py zero_pdr), each otherwise stock's;
     # hciplayer's, patched, too.
     from build import zero_pdr, DAC_CODEC, patch_dac_filter
@@ -619,7 +627,8 @@ def validate_assets(directory):
     assert zero_pdr(player, 'hciplayer') == player
     # Every stock UI asset with Chinese text is given in English (english_ui), the edited ones after their edit.
     ui = 'release/assets/default/raw/ui/'
-    chinese = {l.removeprefix('squashfs-root/'+ui) for l in run('unsquashfs', '-l', directory/'stock.squashfs').splitlines()
+    stock_listing = run('unsquashfs', '-l', directory/'stock.squashfs').splitlines()
+    chinese = {l.removeprefix('squashfs-root/'+ui) for l in stock_listing
                if l.startswith('squashfs-root/'+ui) and l.endswith('.bin') and l.removeprefix('squashfs-root/') not in STOCK_EQ + STOCK_PAGES}
     chinese = {rel for rel in chinese if CJK.search(read('stock.squashfs', ui+rel).decode('utf-8', 'replace'))}
     assert chinese and {'testmode/test_key.bin', 'kb_default_t9.bin', 'dialog/search_dialog.bin'} <= chinese
@@ -831,7 +840,7 @@ def validate_assets(directory):
     # default.ttf is that font cut to the CJK characters cjk_keep keeps, and cjk.ttf the blocks' characters in full, both
     # with the name table whole; the build's CJK_DROPPED bitmap is checked where build.py makes it
     strings = set()
-    for line in run('unsquashfs', '-l', directory/'stock.squashfs').splitlines():
+    for line in stock_listing:
         found = re.search(r'/raw/strings/(.+\.bin)$', line)
         if found: strings |= string_chars(read('stock.squashfs', 'release/assets/default/raw/strings/' + found.group(1)))
     assert read('rootfs.squashfs', FONT) == cut_font(post, cjk_keep(strings))
@@ -897,17 +906,16 @@ def validate_assets(directory):
                            *((a, jal(ps[name])) for a, _, name in (*STOP_SITES, *STOP_STORES, FORCED_EOF, EXIT_HOLD, PRELOAD_FAILED, COLD_CLEAR))):
         assert struct.unpack_from('<I', new, fileoff(old, address))[0] == value
     # Include every excluded UI screen and saved-preference defaults in byte parity checks.
-    paths = [l.removeprefix('squashfs-root/') for l in run('unsquashfs', '-l', directory/'stock.squashfs').splitlines()
+    paths = [l.removeprefix('squashfs-root/') for l in stock_listing
              if ('/raw/ui/' in l or '/raw/styles/' in l) and l.endswith('.bin') or l.endswith('/config.ini')]
     names = set(run('unsquashfs', '-l', directory/'rootfs.squashfs').splitlines())
-    stock_names = set(run('unsquashfs', '-l', directory/'stock.squashfs').splitlines())
     # Light Mode's splash ships with the default logo only (build.py LOGO_HOOK)
     light = (ROOT/'assets/boot-logo-light.jpg').read_bytes()
     default = manifest['logo_sha256'] == sha((ROOT/'assets/boot-logo.jpg').read_bytes())
     assert ('squashfs-root/'+LOGO_LIGHT in names) == default and (not default or read('rootfs.squashfs', LOGO_LIGHT) == light)
     assert not {'squashfs-root/'+rel for rel in STOCK_EQ} & names, 'Stock EQ assets remain'
     # Album Wall, the spectrum and the VU meter: their pages and images are gone, and no page that ships names what opened them
-    assert not {'squashfs-root/'+rel for rel in STOCK_PAGES} & names and {'squashfs-root/'+rel for rel in STOCK_PAGES} <= stock_names
+    assert not {'squashfs-root/'+rel for rel in STOCK_PAGES} & names and {'squashfs-root/'+rel for rel in STOCK_PAGES} <= set(stock_listing)
     for rel in (n.removeprefix('squashfs-root/') for n in names if '/raw/ui/' in n and n.endswith('.bin')):
         assert not re.search(rb'img_spectrum|img_vu|img_coverflow|label_coverflow', read('rootfs.squashfs', rel)), rel
     # The Library's rows, stock's and list_row_core's alike, draw each local_* icon centred in one 52px
@@ -1281,7 +1289,6 @@ def validate_assets(directory):
     # immediates (art pages take art_pitch), and its rows fit.
     from theme import builtins, geometry_sets, SCHEMA
     from ipod import PAGE_KIND as page_kind, page_rows
-    built = set(run('unsquashfs', '-l', directory/'rootfs.squashfs').split())
     # Classic's Playlists rows (pl_row) are the theme's page_detail high in a list pitched at song_pitch: one height.
     for t in builtins():
         for g in geometry_sets([t]):
@@ -1298,7 +1305,7 @@ def validate_assets(directory):
         for short, kind in page_kind.items():
             folder, _, base = short.rpartition('/')
             mine = ui + (folder and folder + '/') + f'{g.name}_{base}'
-            new = decode(read('rootfs.squashfs', mine if 'squashfs-root/' + mine in built else ui + short))
+            new = decode(read('rootfs.squashfs', mine if 'squashfs-root/' + mine in names else ui + short))
             old = {n[2].get('name'): n[2] for n in walk(decode(read('stock.squashfs', ui + short)))}
             for n in walk(new):
                 for prop in ('row_height', 'default_item_height'):
@@ -1323,7 +1330,7 @@ def validate_assets(directory):
         # Home's rows are the set's and fit; a theme with Home's chevron ends its labels short of the
         # glyph (x 20 of list_into) in both widths, as Classic's below.
         mine = ui + f'{g.name}_{HOME_PAGE}'
-        listed = {n[2].get('name'): n for n in walk(decode(read('rootfs.squashfs', mine if 'squashfs-root/' + mine in built else ui + HOME_PAGE)))}['list_view_home']
+        listed = {n[2].get('name'): n for n in walk(decode(read('rootfs.squashfs', mine if 'squashfs-root/' + mine in names else ui + HOME_PAGE)))}['list_view_home']
         assert listed[2]['item_height'] == str(g.home_row) and HOME_TOP + 7*g.home_row <= 320 - g.bar, g.name
         for t in builtins():
             if g in geometry_sets([t]) and t['chevron_home']:
@@ -1334,7 +1341,7 @@ def validate_assets(directory):
         for rel in UI_ASSETS:
             folder, _, base = rel.rpartition('/')
             mine = ui + (folder and folder + '/') + f'{g.name}_{base}'
-            if 'squashfs-root/' + mine not in built: continue
+            if 'squashfs-root/' + mine not in names: continue
             for n in walk(decode(read('rootfs.squashfs', mine))):
                 if n[0] != 'list_view' or n[2].get('default_item_height') != str(g.set_row): continue
                 if rel in NAVBAR_ONLY:  # settings lists: the set's rows from its top
@@ -1349,7 +1356,7 @@ def validate_assets(directory):
             for rel in UI_ASSETS:  # every list box the transform resizes ends at the window's end
                 folder, _, base = rel.rpartition('/')
                 mine = ui + (folder and folder + '/') + f'{g.name}_{base}'
-                if 'squashfs-root/' + mine not in built or rel in NAVBAR_ONLY: continue
+                if 'squashfs-root/' + mine not in names or rel in NAVBAR_ONLY: continue
                 was = {n[2].get('name'): n[1] for n in decode(read('stock.squashfs', ui + rel))[3]}
                 for n in decode(read('rootfs.squashfs', mine))[3]:
                     old = was.get(n[2].get('name'))

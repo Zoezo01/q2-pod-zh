@@ -1793,6 +1793,22 @@ def fileoff(b, a):
         if t == 1 and v <= a < v+f: return o+a-v
     raise ValueError(f'Unmapped address {a:x}')
 def word(d, a): return struct.unpack_from('<I', d, fileoff(d, a))[0]
+
+def pseudo_files(image):
+    """The editable inode list and each regular file's byte range in unsquashfs -pf output.
+    R offsets count from the end of the marker, even after the list changes length."""
+    marker = b'# START OF DATA - DO NOT MODIFY\n#\n'
+    data = image.index(marker) + len(marker)
+    header = bytes(image[:data])
+    files = {}
+    for m in re.finditer(rb'^(\S+) R \d+ \d+ \d+ \d+ (\d+) (\d+) \d+$', header, re.M):
+        start = data + int(m[3])
+        end = start + int(m[2])
+        check(end <= len(image), f'Truncated pseudo file: {m[1].decode()}')
+        files[m[1].decode()] = slice(start, end)
+    check(files, 'No stock file data in root.pseudo')
+    return header, files
+
 def zero_pdr(b, name):
     """An executable or shared library (ELF32, little-endian) with its .pdr section zeroed, the same descriptors as
     demo's PDR; anything else as it is. The size and every other byte stay the same. ponytail: kernel modules keep
@@ -2670,8 +2686,20 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         blobs = {m.name:need(t.extractfile(m), f'Unreadable {m.name}').read() for m in meta if m.isfile()}
     info = blobs['firmware_v20.info'].decode().splitlines()
     check(info[:2] == ['Shanling Q2', STOCK_VERSION], 'Wrong model/version')
-    sq = out/'stock.squashfs'; sq.write_bytes(blobs['recovery-update/rootfs.squashfs'])
-    def cat(path): return subprocess.check_output(['unsquashfs', '-cat', str(sq), path])
+    sq = out/'stock.squashfs'; sq.write_bytes(blobs.pop('recovery-update/rootfs.squashfs'))
+    del raw, tarbytes, t, z
+    # Extract once. Editing an inode must not copy the entire filesystem with it, and the
+    # original bytes must remain available for the manifest until all replacements are made.
+    pseudo = out/'root.pseudo'
+    run('unsquashfs', '-processors', '1', '-pf', pseudo, sq)
+    contents = bytearray(pseudo.stat().st_size)
+    with pseudo.open('rb') as f:
+        check(f.readinto(contents) == len(contents), 'Short read of root.pseudo')
+    p, files = pseudo_files(contents)
+    data_start = len(p)
+    def cat(path):
+        if path in files: return bytes(memoryview(contents)[files[path]])
+        return subprocess.check_output(['unsquashfs', '-processors', '1', '-cat', str(sq), path])  # links
     def once(data, old, new, message): check(data.count(old) == 1, message); return data.replace(old, new)
     raw_demo = cat('release/bin/demo')
     check(raw_demo.count(b'\0/tmp/.tmp_picture\0') == 1, "covers: stock's embedded picture is no longer /tmp/.tmp_picture, which embedded_big names")
@@ -2689,7 +2717,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     contexts = re.findall(r'"([^"]+)"', (ROOT/'patch/contexts.inc').read_text())
     check(contexts, 'No navigation contexts audited')
     windows, chinese = set(), set()  # chinese: the UI assets english_ui rewrites
-    for line in run('unsquashfs', '-l', sq).splitlines():
+    listing = run('unsquashfs', '-processors', '1', '-l', sq).splitlines()
+    for line in listing:
         found = re.search(r'/raw/ui/(.+)\.bin$', line)
         if not found: continue
         rel = found.group(1)
@@ -2715,7 +2744,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     bold, bold_ranges = bold_font()
     classic_light, classic_light_ranges = classic_light_font()
     strings = set()  # stock's string tables' characters: the cut keeps every one (CJK_KEEP)
-    for line in run('unsquashfs', '-l', sq).splitlines():
+    for line in listing:
         found = re.search(r'/raw/strings/(.+\.bin)$', line)
         if found: strings |= string_chars(cat('release/assets/default/raw/strings/' + found.group(1)))
     cjk_default, cjk_pack, cjk_macro = cjk_fonts(font_letters(font_quotes(cat(FONT))), strings)
@@ -3072,20 +3101,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     patched[PDR[0]:PDR[0]+PDR[1]] = bytes(PDR[1])
     append_payload(patched, payload, BASE, ps['__scratch_end']-BASE, 'demo')
     (out/'demo').write_bytes(patched)
-    # Pseudo-file round trip preserves every original inode's metadata and hardlinks.
-    pseudo = out/'root.pseudo'
-    run('unsquashfs','-pf',pseudo,sq)
-    p = bytearray(pseudo.read_bytes())
-    # Stock's other executables and libraries carry .pdr too: zeroed where the pseudo file holds their bytes, which an
-    # R line's length and offset give, counted from the end of the marker.
-    marker = b'# START OF DATA - DO NOT MODIFY\n#\n'
-    data = p.index(marker) + len(marker)
-    rows = list(re.finditer(rb'^(\S+) R \d+ \d+ \d+ \d+ (\d+) (\d+) \d+$', bytes(p[:data]), re.M))
-    check(rows, 'No stock file data in root.pseudo')
-    for m in rows:
-        at, size = data+int(m[3]), int(m[2])
-        p[at:at+size] = zero_pdr(p[at:at+size], m[1].decode())
-    p = bytes(p)
+    def inodes(header):
+        return sorted(l.split()[:6] for l in header.splitlines() if l and not l.startswith(b'#'))
+    original_inodes = inodes(p)
     # mksquashfs takes "/" from the source dir, not the pseudo file; carry stock values over.
     root = need(re.search(rb'^/ D (\d+) (\d+) (\d+) (\d+)$',p,re.M), 'Missing root pseudo inode')
     t,mode,uid,gid = (x.decode() for x in root.groups())
@@ -3241,18 +3259,25 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     # Shanling's outdated OpenSSL, curl, zlib and the rest, rebuilt from upstream (docs/third-party.md)
     from thirdparty import install as install_thirdparty
     p, thirdparty = install_thirdparty(p, out, cat, swap_inode, sq)
-    pseudo.write_bytes(p)
+    # The embedded files stay in place. Only the inode list changes size.
+    for path, span in files.items():
+        if contents.startswith(b'\x7fELF', span.start, span.stop):
+            contents[span] = zero_pdr(contents[span], path)
+    with pseudo.open('wb') as f:
+        f.write(p)
+        f.write(memoryview(contents)[data_start:])
+    del contents
     (out/'empty').mkdir(exist_ok=True)
     newsq = out/'rootfs.squashfs'
-    epoch = struct.unpack_from('<I',sq.read_bytes(),8)[0]
+    with sq.open('rb') as f:
+        epoch = struct.unpack_from('<I', f.read(12), 8)[0]
     run('mksquashfs',out/'empty',newsq,'-pf',pseudo,'-noappend','-comp','lzo',
         '-b','131072','-Xcompression-level','9','-tailends','-mkfs-time',epoch,*rootargs,'-processors','1','-no-progress')
     # All inodes, including demo and the logo, keep name/type/mtime/mode/uid/gid (sizes/offsets shift).
-    def inodes(image):
-        text = subprocess.check_output(['unsquashfs','-pf','-',str(image)]).split(b'\n# START OF DATA')[0]
-        return sorted(l.split()[:6] for l in text.splitlines() if l and not l.startswith(b'#'))
-    check(inodes(newsq) == sorted([i for i in inodes(sq) if i not in removed]+added),
+    repacked = subprocess.check_output(['unsquashfs', '-processors', '1', '-pf', '-', str(newsq)])
+    check(inodes(repacked[:repacked.index(b'\n# START OF DATA')]) == sorted([i for i in original_inodes if i not in removed]+added),
           'Repacked rootfs metadata differs from stock')
+    del repacked
     blobs['recovery-update/rootfs.squashfs'] = newsq.read_bytes()
     # Stock image proves this size fits; do not enlarge beyond its padded size, and keep the floor free under it.
     check_rootfs_size(len(blobs['recovery-update/rootfs.squashfs']), sq.stat().st_size)
@@ -3270,7 +3295,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     manifest = dict(input_zip_sha256=ZIP_SHA, stock_demo_sha256=DEMO_SHA, source_sha256=source,
         q2mpris_sha256=sha((out/'q2mpris').read_bytes()),
         demo_sha256=sha(patched), patch_sha256=sha(payload), update_sha256=sha((out/'update.tar').read_bytes()),
-        rootfs_sha256=sha(newsq.read_bytes()), kernel_sha256=sha(blobs['recovery-update/xImage']),
+        rootfs_sha256=sha(blobs['recovery-update/rootfs.squashfs']), kernel_sha256=sha(blobs['recovery-update/xImage']),
         patch_bytes=len(payload), ring_step_pixels=RING_STEP,
         audio_extension_calls=[dict(address=hex(a), original='0x0320f809', replacement=hex(jal(ps['ringnav_audio_extension']))) for a in AUDIO_EXTENSION_CALLS],
         version=version, dev=dev, lastfm_app=(out/'lastfm_app.h').exists(), update_repo=repo, peq=audio, bluealsa_sha256=sha(bluealsa), q2video_sha256=sha((out/'q2video').read_bytes()), q2boot_sha256=sha((out/'q2boot').read_bytes()), **({'q2remote_sha256': sha((out/'q2remote').read_bytes())} if dev else {}), compact_code=code_changes, changed_assets=changed_assets, thirdparty=thirdparty, logo_sha256=sha(logo_data),
