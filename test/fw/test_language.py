@@ -1078,6 +1078,7 @@ def test_a_language_row_picks_its_table_and_the_next_page_ticks_it(fw, lang):
 MB = 1 << 20
 CJK_CARD = '/mnt/mmc/.langs/lang/cjk.ttf'
 CJK_COPY = '/mnt/data/q2-cjk.ttf'
+CJK_CUSTOM = '/mnt/data/q2-cjk-custom.ttf'
 
 
 class Maps:
@@ -1311,6 +1312,16 @@ def test_an_app_without_a_cjk_font_leaves_the_copy_alone(fw, cjk):
     assert cjk.files[CJK_COPY] == sfnt()
 
 
+def test_sync_and_remove_leave_the_custom_cjk_font_alone(fw, cjk):
+    Config(fw)
+    cjk_pack(cjk, sfnt())
+    custom = cjk.files[CJK_CUSTOM] = sfnt() + b'custom'
+    fw.fn('language_sync', None)()
+    assert cjk.files[CJK_CUSTOM] == custom and cjk.files[CJK_COPY] == sfnt()
+    fw.fn('language_removing', None, C.c_char_p)(b'.langs')
+    assert cjk.files[CJK_CUSTOM] == custom and CJK_COPY not in cjk.files
+
+
 def test_remove_takes_the_cjk_copy_and_its_tmp(fw, cjk):
     removing = fw.fn('language_removing', None, C.c_char_p)
     cjk.pack('langs', {})
@@ -1359,6 +1370,17 @@ def test_a_cjk_character_default_lacks_is_drawn_from_the_packs_cjk_font(fw, lang
     assert made == [b'q2-cjk']  # read at the first such character, once
 
 
+@pytest.mark.parametrize('valid, pack', [(True, True), (True, False), (False, True)])
+def test_a_valid_custom_cjk_font_takes_priority_over_the_pack(fw, lang, valid, pack):
+    got, made, (stock, *_) = cjk_font_in_use(fw, lang, copy=pack)
+    lang.files[CJK_CUSTOM] = sfnt() if valid else BAD_FONTS[2]
+    glyph = fw.fn('ringnav_font_glyph', C.c_int, C.c_void_p, C.c_uint, C.c_uint, C.c_void_p)
+    for _ in range(2):
+        assert glyph(C.addressof(stock), 0x4e2d, 20, C.create_string_buffer(32)) == 0
+    assert got == [('cjk', 0x4e2d, 20)] * 2
+    assert made == [b'q2-cjk-custom' if valid else b'q2-cjk']
+
+
 def test_without_the_packs_cjk_font_a_cjk_character_is_as_before(fw, lang):
     statfs_free(fw, 64 * MB)
     got, made, (stock, bold, light, other) = cjk_font_in_use(fw, lang, copy=False)
@@ -1390,7 +1412,7 @@ def test_a_copy_put_in_place_while_the_miss_reads_is_read_at_the_next_character(
     maps, gen = Maps(fw, lang.files), C.c_uint.in_dll(fw.lib, 'cjk_gen')
 
     def copied_meanwhile(path, *a):
-        if CJK_COPY in lang.files:
+        if C.string_at(path) != CJK_COPY.encode() or CJK_COPY in lang.files:
             return maps.fopen(path, *a)
         lang.files[CJK_COPY] = sfnt()
         gen.value += 1

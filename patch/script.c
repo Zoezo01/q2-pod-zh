@@ -198,11 +198,12 @@ static int cjk_dropped(unsigned c) {
            ((cjk_dropped_bits[cjk_pages[d >> 8]][d >> 3 & 31] >> (d & 7)) & 1);
 }
 
-/* A language pack's cjk.ttf, copied to /mnt/data/q2-cjk.ttf by language.c, for those characters. It
+/* Try the user's CJK font first. Only the fallback belongs to language.c and its pack. The face
  * is mapped read-only, so its pages are file-backed and cost no heap, and read at the first such
  * character the default face lacks, then, while there is none, at the first after each copy
  * language.c puts in place (cjk_gen). Mapped, it stays mapped for the run, as stb keeps the bytes
  * it reads. */
+#define CJK_CUSTOM PEQ_ROOT "/mnt/data/q2-cjk-custom.ttf"
 #define CJK_FONT PEQ_ROOT "/mnt/data/q2-cjk.ttf"
 /* path mapped read-only (MAP_PRIVATE), its size in *n; 0 when it can't be opened or mapped, or is
  * empty or past max bytes. The size is the open file's, so a copy renamed over path meanwhile
@@ -252,7 +253,8 @@ static font_t *cjk_font(void) {
     unsigned gen = cjk_gen + 1; /* before the map: a copy put in place meanwhile is read again */
     if (!cjk.font && cjk.tried != gen) {
         cjk.tried = gen;
-        cjk.font = face_file(CJK_FONT, "q2-cjk", CJK_FONT_BYTES);
+        cjk.font = face_file(CJK_CUSTOM, "q2-cjk-custom", CJK_FONT_BYTES);
+        if (!cjk.font) cjk.font = face_file(CJK_FONT, "q2-cjk", CJK_FONT_BYTES);
     }
     return cjk.font;
 }
