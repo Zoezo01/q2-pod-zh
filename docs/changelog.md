@@ -13,6 +13,7 @@
   - On wired headphones, starting a song or seeking takes a little longer so the first note comes through in full. Gapless playback at the same format stays seamless.
   - Library scans and playback skip unnecessary text conversions when reading tags. Themes with a cover mask use less memory to load still covers.
   - The player does less work to sort folders, album tracks and songs by play count.
+  - Shuffle Albums and Shuffle Folders use less memory and reuse the track order on later passes. If Play Next takes the queue past 65,536 songs, the player clears pending picks when it switches back to stock playback.
   - When several playlists need covers, the player reads the playlist database fewer times to build them.
   - Apps that show their lists as Cover Flow can open on any cover. Centre or a held Play/Pause on a cover that acts in place keeps Cover Flow open and updates it, on the same cover. An app can answer a held Play/Pause with a menu of choices, shown as the hold menu. Apps that follow the player can also see the songs a shuffle already played.
   - Apps can now keep a custom Chinese, Japanese or Korean font separate from the Languages font. Updating or removing Languages leaves the custom font in place.

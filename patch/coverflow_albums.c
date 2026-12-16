@@ -1021,25 +1021,32 @@ void coverflow_by_year(void *albums) {
     songs_replace(albums, out);
 }
 
-/* Album order: disc, then track, then path, so an untagged album keeps its file-name order and a
- * CUE image's tracks (one path) their start times. */
-int album_before(const void *pa, const void *pb) {
-    void *a = *(void *const *)pa, *b = *(void *const *)pb;
-    int d = I(a, REC_DISC) - I(b, REC_DISC);
-    if (!d) d = I(a, REC_TRACK) - I(b, REC_TRACK);
-    if (!d) d = strcmp(P(a, REC_PATH), P(b, REC_PATH));
-    return d ? d : I(a, REC_CUE_START) - I(b, REC_CUE_START);
+/* Album order starts with disc and track. Folder order starts at the path. Both keep a CUE
+ * image's tracks in start order. A tag can use the full signed range. */
+static int number_cmp(int a, int b) { return (a > b) - (a < b); }
+int track_cmp(void *a, void *b, int folder) {
+    int d = 0;
+    if (!folder) {
+        d = number_cmp(I(a, REC_DISC), I(b, REC_DISC));
+        if (!d) d = number_cmp(I(a, REC_TRACK), I(b, REC_TRACK));
+    }
+    if (!d) d = strcmp(P(a, REC_PATH) ?: "", P(b, REC_PATH) ?: "");
+    return d ? d : number_cmp(I(a, REC_CUE_START), I(b, REC_CUE_START));
+}
+static int album_before(const void *pa, const void *pb) {
+    return track_cmp(*(void *const *)pa, *(void *const *)pb, 0);
 }
 
 /* Take ownership of tracks (every album of this name) and return just album's in album order.
  * Out of memory, return the original deque in stock's name order. */
 void *album_tracks_in_order(void *tracks, void *album) {
-    unsigned n = 0;
-    void **v = calloc(deque_size(tracks) + 1, sizeof *v);
+    unsigned n = 0, count = deque_size(tracks);
+    void **v = calloc(count + 1, sizeof *v);
     if (!v) return tracks;
-    for (unsigned i = 0; i < deque_size(tracks); ++i)
-        if (I(album, REC_ID) == -1 || !album_cmp(deque_at(tracks, i), album))
-            v[n++] = deque_at(tracks, i);
+    for (unsigned i = 0; i < count; ++i) {
+        void *r = deque_at(tracks, i);
+        if (I(album, REC_ID) == -1 || !album_cmp(r, album)) v[n++] = r;
+    }
     qsort(v, n, sizeof *v, album_before);
     void *out = song_list();
     for (unsigned i = 0; i < n; ++i) _deque_push_back(out, v[i]);

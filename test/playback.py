@@ -1573,7 +1573,7 @@ for n in (8,128):
         # playback's o32 layout: order/cycle follow 88 words (scalar state, then Play Next's list).
         tables=[m.get(ps['s']+352),m.get(ps['s']+356)]
         def count_traversal(u,access,address,size,value,unused):
-            if any(start<=address<start+n*12 for start in tables): visits[0]+=1
+            if any(start<=address<start+n*8 for start in tables): visits[0]+=1
         read_hook=m.u.hook_add(UC_HOOK_MEM_READ,count_traversal)
         def count_payload(*args): cost[0]+=1
         hook=m.u.hook_add(UC_HOOK_CODE,count_payload,begin=BASE,end=SCRATCH-1)

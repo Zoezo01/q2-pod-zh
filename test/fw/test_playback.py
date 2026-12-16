@@ -21,7 +21,7 @@ SEEDS = (1, 7, 0x2545f491, 0xdeadbeef, 12345)
 
 
 class Entry(C.Structure):
-    _fields_ = [(n, C.c_uint) for n in ('index', 'group', 'rank')]
+    _fields_ = [('index', C.c_uint), ('group', C.c_ushort), ('rank', C.c_ushort)]
 
 
 def fields(names, ctype=C.c_int):
@@ -34,7 +34,8 @@ class State(C.Structure):
                 fields('saved_elapsed save_failed resume_pending resume_elapsed resume_wait') +
                 fields('saved_pos saved_sum saved_queue', C.c_uint) + fields('next_valid next_value') +
                 fields('next_pos resume_key resume_pos', C.c_uint) + fields('order cycle', C.POINTER(Entry)) +
-                fields('groups seen history', C.POINTER(C.c_uint)) + fields('poll_stamp snap_at', C.c_uint))
+                fields('groups ranks', C.POINTER(C.c_ushort)) + fields('seen', C.POINTER(C.c_ubyte)) +
+                fields('history', C.POINTER(C.c_uint)) + fields('poll_stamp snap_at', C.c_uint))
 
 
 class Player:
@@ -127,12 +128,15 @@ def plan(player, order, at=None, cursor=0, seen=(), pend=(), groups=None, cycle=
     fw, s, n = player.fw, player.s, len(order)
     calloc = fw.fn('calloc', C.c_void_p, C.c_size_t, C.c_size_t)
     table = lambda kind, count: C.cast(calloc(count, C.sizeof(kind)), C.POINTER(kind))
-    s.order, s.cycle, s.groups, s.seen, s.history = (table(Entry, n + 1), table(Entry, n + 1), table(C.c_uint, n + 1),
-                                                     table(C.c_uint, n + 1), table(C.c_uint, 4096))
+    s.order, s.cycle = table(Entry, n + 1), table(Entry, n + 1)
+    s.groups = table(C.c_ushort, 2 * (n + 1))
+    s.ranks = C.cast(C.byref(s.groups.contents, n * C.sizeof(C.c_ushort)), C.POINTER(C.c_ushort))
+    s.seen, s.history = table(C.c_ubyte, n + 1), table(C.c_uint, 4096)
     for i, index in enumerate(order):
         s.order[i].index = index
         s.cycle[i].index = (cycle or order)[i]
         s.groups[i] = groups[i] if groups else 0
+        s.ranks[i] = i
     for i in seen:
         s.seen[i] = 1
     s.active, s.repeat, s.shuffle, s.n, s.cursor, s.npend = 1, repeat, shuffle, n, cursor, len(pend)
@@ -424,46 +428,39 @@ def test_an_ordered_queue_plays_album_by_album_in_track_order(player):
     assert keys == sorted(keys)
 
 
-def test_shuffle_off_sorts_its_order_once(fw, player):
-    """The next pass's order is this pass's, copied: a load reads the queue for one order sort, not two."""
-    player.load(player.albums(4, 4, 4))
-    read = []
-    fw.mock('fw_deque_at', lambda q, i, *_: read.append(i) or player.deques[q][i])
-    assert player.set(1, ONE_PASS) == 1
-    load = list(read)
-    del read[:]
-    fw.fn('playback__make_order', None, C.POINTER(Entry))(player.s.cycle)  # one order sort's reads
-    assert len(read) > 8 and sum(load[i:i + len(read)] == read for i in range(len(load))) == 1
-    assert player.cycle() == player.order()
-
-
-@pytest.mark.parametrize('shuffle', [2, 4])
-def test_shuffling_songs_in_groups_reads_each_queue_row_once(fw, player, shuffle):
-    """Grouping and the queue ids share a pass. Neither draw needs the tracks' sort keys."""
+@pytest.mark.parametrize('shuffle', range(5))
+def test_grouping_and_both_draws_read_each_queue_row_once(fw, player, shuffle):
+    """Grouping and the queue ids share a pass. Both draws use ranks alone."""
     rows = player.load(player.albums(*([10] * 100)))  # past SAVE_LIMIT so there are no snapshot reads
     read = []
     fw.mock('fw_deque_at', lambda q, i, *_: read.append(i) or player.deques[q][i])
     assert player.set(0, shuffle) == 1
-    assert len(read) == len(rows)
+    assert read == list(range(len(rows)))
+    if not shuffle: assert player.cycle() == player.order()
     check_order(player, shuffle, 0)
 
 
 @pytest.mark.parametrize('folder', [0, 1])
-def test_shuffle_groups_draws_before_sorting_the_tracks(fw, player, folder):
-    """One sort per draw. Even the first track comparison sees the completed draw."""
-    plan(player, list(range(6)), groups=[0, 1, 2, 0, 1, 2], shuffle=3)
-    player.s.folder = folder
+def test_shuffle_groups_reuses_track_ranks_across_draws(fw, player, folder):
     player.load([player.song(b'/m/%c/%d' % (a, i), bytes([a]), track=6-i) for i, a in enumerate(b'ABCABC')])
-    rng = fw.var('playback__rng', C.c_uint)
+    assert player.set(2, folder) and player.set(0, 3)
+    assert list(player.s.groups[:6]) == [0, 1, 2, 0, 1, 2]
     reads = []
-    fw.mock('fw_deque_at', lambda q, i, *_: reads.append(rng.value) or player.deques[q][i])
+    fw.mock('fw_deque_at', lambda q, i, *_: reads.append(i) or player.deques[q][i])
     draw = fw.fn('playback__make_order', None, C.POINTER(Entry))
     for entries in (player.s.order, player.s.cycle):
         player.rng(7)  # group ranks 2, 1, 4: B, A, C
-        reads.clear()
         draw(entries)
-        assert reads and set(reads) == {rng.value}
+        assert not reads
         assert [e.index for e in entries[:6]] == ([1, 4, 0, 3, 2, 5] if folder else [4, 1, 3, 0, 5, 2])
+
+
+@pytest.mark.parametrize('field', ['disc', 'track', 'cue'])
+def test_track_order_compares_signed_values_without_wrapping(player, field):
+    values = [2**31 - 1, -2**31, 0, 0]
+    player.load([player.song(b'/m/same', **{field: (v, 0) if field == 'cue' else v}) for v in values])
+    assert player.set(1, ONE_PASS) == 1
+    assert player.order() == [1, 2, 3, 0]
 
 
 def test_a_shuffles_next_pass_is_drawn_anew(player):
@@ -792,6 +789,22 @@ def test_setting_the_same_option_rebuilds_nothing(player):
 def test_a_too_long_queue_ends_advanced_play(player):
     player.load([0] * 65537)
     assert player.set(0, 1) == 0 and player.s.active == 0
+
+
+def test_last_queue_index_fits_as_both_group_and_rank(player):
+    first, last = player.song(b'/a/1', b'A'), player.song(b'/z/1', b'Z')
+    player.load([first] * 65535 + [last])
+    assert player.set(1, ONE_PASS) == 1
+    assert player.s.groups[65535] == player.s.ranks[65535] == 65535
+    assert player.order() == player.cycle() == list(range(65536))
+
+
+def test_play_next_past_the_limit_leaves_no_pending_indices(fw, player):
+    player.load(player.albums(2))
+    assert player.set(0, 1)
+    player.load([0] * 65537)
+    fw.fn('playback_insert', None, C.c_uint, C.c_uint, C.c_int)(1, 65535, 1)
+    assert not player.s.active and not player.pending()
 
 
 def test_next_after_stocks_own_delete_stays_on_the_queue(player):
