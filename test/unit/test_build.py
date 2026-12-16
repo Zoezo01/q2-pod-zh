@@ -553,6 +553,7 @@ def typed(rows):
 
 
 def test_t9_pages_are_four_keys_wide_over_stocks_inset_row():
+    assert list(t9_pages(build.t9_layout(stock_t9()))) == list(build.T9_PAGES)  # kana is opt-in
     root = ipod.decode(build.english_ui('kb_default_t9.bin', ipod.encode(stock_t9())))
     pages = t9_pages(root)
     assert key_names(pages['lower']) == ['opt:.@_-', 'opt:abc', 'opt:def', 'key:backspace', 'opt:ghi', 'opt:jkl',
@@ -577,7 +578,12 @@ def test_t9_pages_are_four_keys_wide_over_stocks_inset_row():
                                                  'chinese': ['abc', 'sym', '123']}
     for name, rows in pages.items():
         assert [r[1] for r in rows] == [[0, 4, 375, 60], [0, 68, 375, 60], [0, 132, 375, 60], [55, 196, 266, 60]]
+        assert all(r[0] == 'view' for r in rows)
+        assert all(b[0] == 'button' for r in rows for b in r[3])
+        assert all(b[1] == [0, 0, 0, 0] for r in rows[:3] for b in r[3])  # the row sizes its keys
+        assert rows[3][2]['visible'] == rows[3][2]['enable'] == 'true'
         assert [b[1][2] for b in rows[3][3]] == [68, 68, 120]
+        assert all(b[2]['text'] == b[2]['name'][4:] for r in rows for b in r[3] if b[2]['name'].startswith('opt:'))
         # stock's edge margin and gaps, a column for each key
         assert [r[2]['children_layout'] for r in rows] == [f'default(c={5 if name == "symbol" else 4},r=1,xm=6,s=5)'
                                                            ] * 3 + ['default(r=1,c=0,s=5)']
@@ -632,7 +638,9 @@ def test_t9_kana_pages_type_a_kana_a_press():
     root[3][1][3][len(build.T9_PAGES):] = []
     assert root == t9  # kb_default_t9.bin's tree, plus the kana pages
     pages = {page[2]['name']: page[3] for page in kana}
-    assert list(pages) == list(build.T9_KANA) and len(pages) == 38
+    # Compare freshly generated key specs with the keyboard built from the table loaded at import.
+    specs = build.kana_pages()
+    assert list(specs) == list(pages) == list(build.T9_KANA) and len(pages) == 38
     row = {n: ''.join(b[2]['text'] for b in pages[n][2][3]) for n in build.T9_KANA}
     assert [row[n] for n in build.T9_KANA] == [
         'あいうえお', 'かきくけこ', 'さしすせそ', 'たちつてと', 'なにぬねの', 'はひふへほ', 'まみむめも', 'や「ゆ」よ', 'らりるれろ',
@@ -650,7 +658,13 @@ def test_t9_kana_pages_type_a_kana_a_press():
         heads, own, (flip, script, *image) = rows[0][3] + rows[1][3], rows[2][3], rows[3][3]
         i = int(name[4:] or 0)
         to = [f'{name[:4]}{j or ""}' for j in (range(10) if i < 10 else range(10, 19))] + ['symnum'] * (i >= 10)
-        assert [b[2]['name'][5:] for b in heads] == to
+        first, second, letters, commands = specs[name]
+        assert len(first) == len(second) == 5
+        assert first + second == tuple((f'page:{n}', row[n][0] if n in row else '123', 1) for n in to)
+        assert letters == tuple(row[name])
+        assert commands == ((flip[2]['name'], flip[2]['text'], 1), (script[2]['name'], script[2]['text']),
+                            'keyboard_space', 'keyboard_del', 'keyboard_enter')
+        assert [b[2]['name'] for b in heads] == [f'page:{n}' for n in to]
         assert [b[2]['text'] for b in heads] == [row[n][0] if n in row else '123' for n in to]
         assert all(b[2] == {'name': b[2]['name'], 'style': 's_btn_kb_item', 'text': b[2]['text'], **muted}
                    for b in (*heads, flip))
@@ -658,6 +672,7 @@ def test_t9_kana_pages_type_a_kana_a_press():
                    len(b[2]['text']) == 1 for b in own)
         assert script[2] == {'name': script[2]['name'], 'style': 's_btn_kb_item', 'text': script[2]['text']}
         assert [b[2]['name'] for b in image] == ['space', 'key:backspace', 'action']
+        assert all(b[2]['name'].startswith('page:') for b in (flip, script))
         assert flip[2]['text'] == row[flip[2]['name'][5:]][0]  # the first kana of the row it opens
         labels[name] = flip[2]['text']
         scripts[name] = (script[2]['text'], script[2]['name'][5:])
