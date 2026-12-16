@@ -353,6 +353,46 @@ def test_path_reads_arcs_and_further_subpaths():
     assert art.coverage([[(0, 0), (3, 0), (3, 1), (0, 1)], [(1, 0), (1.5, 0), (1.5, 1), (1, 1)]], (0, 0, 3, 1)) == [1.0, 1.0, 1.0]
 
 
+def test_path_relative_moves_and_close():
+    # Extra pairs after m draw lines. Closing the path returns to its start for the next relative move.
+    assert art.path('m2 3 4 1 -1 2 z m7 8 1 0') == [[(2, 3), (6, 4), (5, 6)], [(9, 11), (10, 11)]]
+    with pytest.raises(ValueError, match='^SVG path data before its first command$'):
+        art.path('1 2')
+
+
+@pytest.mark.parametrize('curve,mid', [('Q6 9 10 1', (6, 5)), ('C2 9 10 9 10 1', (6, 7))])
+def test_path_curve_and_following_line(curve, mid):
+    points, = art.path(f'M2 1 {curve} l2 1')
+    assert points[-2:] == [(10, 1), (12, 2)]
+    assert points[(len(points) - 2) // 2] == mid
+    assert points[1][1] == pytest.approx(points[-3][1])  # the first and last steps of a symmetric curve
+    assert all(a[0] < b[0] for a, b in zip(points, points[1:]))
+
+
+@pytest.mark.parametrize('large,sweep', [(0, 1), (1, 0), (1, 1), (0, 0)])
+def test_path_rotated_ellipse(large, sweep):
+    # The ends are on the two axes. The short and long routes each have a choice of two centres.
+    angle = math.degrees(math.atan2(3, 4))
+    points, = art.path(f'M10 9 A10 5 {angle} {large} {sweep} -1 7 l2 1')
+    assert points[-2] == pytest.approx((-1, 7)) and points[-1] == pytest.approx((1, 8))
+    cx, cy = (2, 3) if large != sweep else (7, 13)
+    # Undo the rotation and scale the ellipse to a unit circle.
+    offsets = [(x - cx, y - cy) for x, y in points[:-1]]
+    circle = [((4 * x + 3 * y) / 50, (4 * y - 3 * x) / 25) for x, y in offsets]
+    assert all(math.hypot(x, y) == pytest.approx(1) for x, y in circle)
+    steps = [math.atan2(x * v - y * u, x * u + y * v) for (x, y), (u, v) in zip(circle, circle[1:])]
+    total = (3 if large else 1) * math.pi / 2 * (1 if sweep else -1)
+    assert steps == pytest.approx([total / len(steps)] * len(steps))
+
+
+def test_path_arc_short_sweep_and_diagonal_chord():
+    short, = art.path('M5 0 A5 5 0 0 1 3 4')
+    assert all(3 - 1e-9 <= x <= 5 and 0 <= y <= 4 + 1e-9 for x, y in short)
+    # Both coordinates contribute to stretching the radii. In half-height space the chord is a diameter.
+    arc, = art.path('M0 0 A4 8 0 0 1 6 12')
+    assert all((x - 3)**2 + (y / 2 - 3)**2 == pytest.approx(18) for x, y in arc)
+
+
 def test_coverage_counts_the_sub_rows_each_polygon_crosses():
     rect = lambda x0, y0, x1, y1: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
     ring = [*rect(1, 2, 7, 3), (1, 2), *rect(3, 2.25, 5, 2.75), (3, 2.25)]  # one polygon: its hole joined by a seam walked twice
@@ -390,6 +430,47 @@ def test_butt_stroke_joins_nothing_where_the_line_goes_straight_on_or_back(poly)
     parts = art.butt_stroke(poly, 2)
     assert len(parts) == 2  # the segments alone
     assert art.coverage(parts, (0, 0, 10, 4)) == art.coverage([[(1, 1), (9, 1), (9, 3), (1, 3)]], (0, 0, 10, 4))
+
+
+def test_butt_stroke_oblique_segments_and_outer_join():
+    # A radius of five puts the corners four pixels across and three up or down from the centre line.
+    a, b, join = art.butt_stroke([(6, 5), (12, 13), (20, 7)], 10)
+    assert set(a) == {(10, 2), (16, 10), (8, 16), (2, 8)}
+    assert set(b) == {(9, 9), (17, 3), (23, 11), (15, 17)}
+    assert set(join) == {(12, 13), (8, 16), (11, 20), (15, 17)}
+
+
+def test_butt_stroke_closes_once_and_joins_after_a_straight_run():
+    square = [(1, 2), (1.5, 2), (2, 2), (2, 3), (1, 3)]
+    parts = art.butt_stroke(square, 0.5, closed=True)
+    assert parts == art.butt_stroke([*square, square[0]], 0.5, closed=True)
+    assert parts == art.butt_stroke([*square[:2], *square[1:]], 0.5, closed=True)
+    assert len(parts) == 9  # five segments and four corners
+    assert {(x, y) for x in (0.75, 2.25) for y in (1.75, 3.25)} <= {p for part in parts for p in part}
+
+
+def test_butt_stroke_ignores_tiny_segments_at_both_ends():
+    # A point within a millionth of a pixel adds no segment, including the one back to the start.
+    triangle = [(0, 0), (3, 0), (0, 3)]
+    assert len(art.butt_stroke([(0, 0), (1e-6, 0), *triangle[1:], (0, 1e-6)], 2, closed=True)) == 6
+
+
+def test_butt_stroke_nearly_doubles_back():
+    # At unit radius the first turn outside the straight-line tolerance needs a bevel, not a long spike.
+    assert len(art.butt_stroke([(0, 0), (1, 0), (0, 5e-10)], 2)) == 2
+    _, _, join = art.butt_stroke([(0, 0), (1, 0), (0, 1e-9)], 2)
+    assert len(join) == 3 and all(math.dist(p, (1, 0)) <= 1 for p in join)
+
+
+@pytest.mark.parametrize('run,bevel', [(math.sqrt(15), False), (4, True)])
+def test_butt_stroke_mitre_limit(run, bevel):
+    # The two legs rise one pixel each. At unit radius the tip reaches one leg's length past the corner.
+    _, _, join = art.butt_stroke([(0, 0), (run, 1), (0, 2)], 2)
+    assert len(join) == (3 if bevel else 4)
+    reach = 1 / math.hypot(run, 1) if bevel else 4
+    assert max(x for x, _ in join) == pytest.approx(run + reach)
+    _, _, reflected = art.butt_stroke([(0, 0), (1, run), (2, 0)], 2)
+    assert max(y for _, y in reflected) == pytest.approx(run + reach)
 
 
 def test_outlines_a_space_is_an_advance_with_no_polygon():
