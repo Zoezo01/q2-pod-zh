@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - When several playlists need covers, the player reads the playlist database fewer times to build them.
   - Apps can now keep a custom Chinese, Japanese or Korean font separate from the Languages font. Updating or removing Languages leaves the custom font in place.
   - Adding songs to the library and playlists takes less work, especially with long file paths. Now Playing and the lock screen skip unnecessary updates when the title and artist stay the same.
   - In **System settings → Reset Settings**, choose **Run Setup Again** to revisit the first-run screens without resetting the player. **Export Settings** saves player preferences to the SD card. **Import Settings** checks the backup and asks before applying it and restarting.
@@ -29,6 +30,7 @@
   - Opening a playlist, an album or a list of favourites uses less memory when every song belongs in the list.
   - If the Q2 can’t read the card’s ratings, it leaves them in place and tries again. The Q2 does less work when importing or exporting a large set of ratings.
   - Reopening **Most Played** retries an incomplete library read. Browsing artists with many albums and searching in **Add Songs** take less work on large libraries.
+  - **Cover Flow** and **Rated Albums** read the library one fewer time when building the album list.
   - **System settings → Power → Standby Limit** now offers **12 h** between 8 h and 24 h. Existing limits stay the same (#767).
   - Card themes can pair light and dark versions. Install both, pick either one and set **Light Mode** to **Auto** to switch colours and artwork on your schedule.
   - **Night Shift** and **Light Mode** now have separate **Auto From** and **Auto Until** times. Turn the wheel in five-minute steps or drag to a quarter hour. The defaults are still 19:00–07:00 for Night Shift and 07:00–19:00 for Light Mode. The startup logo follows your Light Mode schedule too.

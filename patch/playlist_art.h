@@ -1,6 +1,9 @@
 #ifndef Q2_PLAYLIST_ART_H
 #define Q2_PLAYLIST_ART_H
-/* playlist_art.c: a playlist's art, for its rows and its Cover Flow. All on the UI thread. */
+/* playlist_art.c: a playlist's art, for its rows and its Cover Flow. */
+
+/* The repair worker committed new paths. Everything below runs on the UI thread. */
+void playlist_art_changed(void);
 
 /* The file:// url of cd_num's ready art (small: the 52 px one) in url, and 1; else 0, its build
  * queued unless it is known to have none. */

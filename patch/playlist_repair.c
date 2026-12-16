@@ -363,7 +363,10 @@ static int rp_fix(void *db) {
         m->missing = 0, m->path = path;
         ++rp.repaired;
     }
-    if (!bad && !sqlite3_exec(db, "commit", 0, 0, 0)) return 1;
+    if (!bad && !sqlite3_exec(db, "commit", 0, 0, 0)) {
+        if (rp.repaired && rp.cd != RP_FAV) playlist_art_changed();
+        return 1;
+    }
     sqlite3_exec(db, "rollback", 0, 0, 0);
     return rp.repaired = 0;
 }
