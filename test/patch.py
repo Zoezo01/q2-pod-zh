@@ -11747,10 +11747,10 @@ def ring(R):
     lk,_=lock_cl(); r=lk.alloc(16)
     for i,v in enumerate((20,40,60,30)): lk.word(r+4*i,v)
     blank(lk); lk.call(address=payload_syms['round_ring'],args=(lk.canvas,r,R,0xff112233),gap=0); return lk
-for R in (14,5,0):  # 14 has no table; 5 has, 4 hasn't
+for R in (14,2,0):  # 14 has no table; 2 has, 1 hasn't
     rows={}; [rows.setdefault(b[1],[]).append(b) for b in ring(R).bands]; assert sorted(rows)==list(range(40,70))
     for y in range(41,69): assert len(rows[y])==2 and rows[y][0][0]<=rows[y][1][0] and rows[y][0][0]-20==20+60-1-rows[y][1][0],(R,y)  # its sides, mirrored
-    assert rows[55][0][0]==20 and rows[55][1][0]==79 and (R in (0,5) or rows[42][0][0]>20)  # 5's arc is in by row 2 less than a pixel
+    assert rows[55][0][0]==20 and rows[55][1][0]==79 and (R in (0,2) or rows[42][0][0]>20)
 passed()
 # The pale form's lit cell keeps its fade's 30 rows: a taller cell has no shade past them.
 lk,_=lock_cl(); r=lk.alloc(16)
