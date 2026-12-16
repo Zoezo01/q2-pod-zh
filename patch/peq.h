@@ -400,7 +400,7 @@ void *song_prefix(void *list, unsigned n);
 void *song_list(void);            /* coverflow_albums.c: an empty stSongInfo deque */
 void *favourites_of(void *songs); /* ratings.c: songs' My Fav ones, 0 for none */
 /* A card app's covers (coverflow.c) and the rows they show (addon.c) */
-int coverflow_app(int n, int at), coverflow_app_at(widget_t *w);
+int coverflow_app(int n, int at), coverflow_app_at(widget_t *w), coverflow_app_row(void);
 const char *addon_cover_text(unsigned i, int sub);
 int addon_cover_art(unsigned i, char *url);
 int addon_cover_press(int i);

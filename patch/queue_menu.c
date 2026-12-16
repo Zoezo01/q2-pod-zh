@@ -623,7 +623,7 @@ static int qm_open(const void *unused) {
     }
     /* The Play hold is a button, as Centre and Return: it ends a click's touch hiding
      * (hide_outline). A choice opens from a row's click, which may be a tap. */
-    if (!qm.qm_choice) st.touch_mode = 0;
+    if (!qm.qm_choice || qm.qm_choice == QM_APP) st.touch_mode = 0; /* an app's: its row's hold */
     widget_t *back = widget_lookup(dialog, "img_return", 1),
              *view = widget_lookup(dialog, "scroll_view", 1);
     widget_off_by_func(dialog, EVT_KEY_UP, (void *)SORTSELECT_KEYUP, dialog);

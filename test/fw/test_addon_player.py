@@ -381,6 +381,17 @@ def test_upnext_is_empty_in_the_queue_s_own_order_and_lists_any_other(fw, mcl, r
     assert player.state()['upnext'] == '1,3,2'  # its first in its own place, the rest not
 
 
+def test_upnext_under_the_shuffle_button_is_the_one_song_it_plays_next(fw, mcl, records, st):
+    """Stock Shuffle has no order past its next draw (playback_held, View Queue's row): that one is listed, even
+    where it is the queue's own next, so the songs after it don't read as the order."""
+    player = Player(fw, mcl, records, paths=(A, B, C3, D))
+    mcl.mode = 2
+    assert player.state()['upnext'] == ''  # nothing drawn yet
+    st('qm_forced', C.c_uint).value = 1 + 1  # a Play Next of the song after this one
+    st('qm_forced_hash', C.c_uint).value = fw.fn('rec_hash', C.c_uint, C.c_void_p)(player.deques[player.queue][1])
+    assert player.state()['upnext'] == '1'
+
+
 def test_played_lists_what_played_before_the_playing_song_oldest_first(fw, mcl, records):
     """played: the songs a shuffle played before this one (playback_played, as View Queue's rows above it)."""
     player = Player(fw, mcl, records, paths=(A, B, C3, D))

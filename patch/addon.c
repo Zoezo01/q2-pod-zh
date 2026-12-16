@@ -2453,7 +2453,7 @@ static unsigned row_key(int i) {
  * reply still says (the trailing row is nothing). */
 static void keep_sel(void) {
     lv_t *l = top();
-    int c = coverflow_app_at(window_manager_get_top_window(window_manager()));
+    int c = coverflow_app_row();
     if (!pg.view || l->state != K_READY) return;
     l->sel = c >= 0 ? c : widget_get_prop_int(pg.view, "_ringnav_index", 0);
     l->key = (unsigned)l->sel < (unsigned)l->n ? row_key(l->sel) : 0;
@@ -2772,13 +2772,11 @@ static void later(int next, int arg) {
  * Centre there is the row's press, Return the page's (addon_cover_press); the Play/Pause hold the
  * row's (addon_hold). */
 static void covers_up(lv_t *l) {
-    widget_t *w = window_manager_get_top_window(window_manager());
-    int up = coverflow_app_at(w) >= 0;
-    if (l != top() || pg.paging || (w != pg.page && !up)) return;
-    if (l->covers && l->state == K_READY && l->n)
-        coverflow_app(l->n, l->sel);
-    else if (up)
-        window_manager_close_window_force(window_manager(), w);
+    int up = coverflow_app_row() >= 0; /* whatever is over them: its options' menu closing */
+    if (l != top() || pg.paging ||
+        (!up && window_manager_get_top_window(window_manager()) != pg.page))
+        return;
+    coverflow_app(l->covers && l->state == K_READY ? l->n : 0, l->sel);
 }
 const char *addon_cover_text(unsigned i, int sub) {
     return pg.page && pg.f && i < (unsigned)top()->n ? cell((int)i, sub ? 3 : 2) : "";

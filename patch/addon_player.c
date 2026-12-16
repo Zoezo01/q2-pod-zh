@@ -151,6 +151,10 @@ static unsigned state_text(char *out, unsigned size) {
     num(&t, "accent", "%06x", (int)(accent_tone(0) & 0xffffff)); /* as the theme draws it */
     key(&t, "screen", g_backlight_status ? "on" : "off");
     unsigned k = playback_upcoming(up, UPNEXT), own = 1;
+    /* the Shuffle button has no order past its next draw (View Queue's row, un_rows): that one,
+     * listed even where it is the queue's own next, as the songs after it are not */
+    int held = playback_held();
+    if (held >= 0) up[0] = (unsigned)held, k = 1, own = 0;
     for (unsigned i = 0; i < k; ++i) own &= up[i] == pos + 1 + i;
     indices(&t, "upnext", up, own ? 0 : k);
     indices(&t, "played", up, playback_played(up, UPNEXT));

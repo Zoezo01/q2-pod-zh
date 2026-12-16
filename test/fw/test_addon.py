@@ -8929,8 +8929,10 @@ def test_an_action_from_the_covers_keeps_them_and_its_reload_draws_them_on_the_s
     struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 3)  # turned to row 3
     assert fw.fn('addon_hold', C.c_int, C.c_void_p)(page) == 1 and p.request().endswith(b'\tdrop\tc3\n')
     closes = len(fw.calls('window_manager_close_window_force'))
+    on['w'] = block(fw)  # its options' menu still closing over the covers as the replies come
     p.answer()  # the action's reply: the level asked again
     p.answer(msg=b'covers 1', rows=rows[:3] + rows[4:])  # row 3 gone
+    on['w'] = page
     assert cf.page == page and cf.album == 3 and p.top.sel == 3 and p.top.n == 4
     assert len(fw.calls('window_manager_close_window_force')) == closes  # drawn in place: nothing closed
     struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 1)

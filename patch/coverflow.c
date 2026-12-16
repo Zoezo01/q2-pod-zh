@@ -1818,7 +1818,7 @@ int coverflow_playlists(void *lists) {
  * Centre on one (cf.album) has the page under do the row's press, or Return (-1) go back
  * (addon_cover_press); they close unless that press keeps them, an action row's. Covers already up
  * are drawn again in place, as the playlists' are read again (playlists_again), so the level's new
- * rows show with no page opened or closed. */
+ * rows show with no page opened or closed; with no rows they close. */
 static int app_pressed(const void *unused) {
     int row = cf.album;
     cf.timer = 0;
@@ -1829,6 +1829,7 @@ int coverflow_app(int n, int at) {
     static const char none[REC_SIZE];
     void *mine = n > 0 ? song_list() : 0;
     int up = cf.page && cf.scoped == APP_COVERS;
+    if (up && n <= 0) window_manager_close_window_force(window_manager(), cf.page); /* no rows */
     for (int i = 0; mine && i < n; ++i) _deque_push_back(mine, (void *)none);
     if (!mine || (!up && !scoped_open())) {
         if (mine) deque_destroy(mine);
@@ -1849,6 +1850,8 @@ int coverflow_app_at(widget_t *w) {
                ? I(cf.slide, SLIDE_INDEX)
                : -1;
 }
+/* The same whatever is over them: its options' menu, still closing as the level's reply comes. */
+int coverflow_app_row(void) { return coverflow_app_at(cf.page); }
 
 /* The playlists' covers closed, unanimated, for their hold's New Playlist, Select Playlists… and
  * Import Playlists: the Playlists page under them, or 0 when they aren't up. */
