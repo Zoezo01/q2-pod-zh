@@ -10805,7 +10805,7 @@ m.close(); m.wifi=3; m.rockbox_mode=0o100755; m.dirs['/mnt/mmc/.librespot']=[]; 
 assert m.labels()==['App Store','Check for Updates','Checking…','Update All','1 update','AirPlay','Install','Ambient','Install','Attune','Install','Bandcamp','Install','Books','Install','Deck','Install','Deezer','Install','Devices','Install','Ear Lab','Install','EQ Studio','Install','File Browser','Install','Groovebox','Install','Internet Radio','Install','Jellyfin','Install','Languages','Install','Listen Together','Install','Live Music Archive','Install','Mixtape','Install','Photos','Install','Plex','Install','Podcasts','Install','Rockbox','Update','Rockbox Themes','Install','RockWheel','Install','Snapify','Install','Soulseek','Install','Spotify','Installed','Subsonic','Install','Tailscale','Install','Toolbox','Install','Upcoming','Install','Utilities','Install','Vault','Install','Videos','Install']
 SP=m.labels().index('Spotify')  # its name's label, its state's next; its row SP//2, the rows by name under Update All
 m.reply=(ROOT/'test/shelf/q2-librespot.json').read_bytes(); shelf_job(m)
-assert m.opts[10002]=='https://github.com/DiamondBond/q2-langs/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # the last of fifty-five, an app's after the games: its redirect, headers only, no API request
+assert m.opts[10002]=='https://github.com/DiamondBond/q2-librespot/releases/latest' and m.opts[10018]=='Q2Pod' and m.opts[44]==1  # only the app with a tag: its redirect, headers only, no API request
 assert m.opts[10065]=='/etc/scrobble-ca.pem' and m.opts[64]==1 and m.opts[81]==2 and 20108 not in m.opts
 assert m.labels()[SP+1]=='Update' and m.labels()[2]=='Checked just now' and '/tmp/q2-shelf.json' not in m.files  # q2-v1.8 against the latest q2-v1.9
 assert m.toasts[-1][3]=='2 apps can be updated'; passed()  # the opening check's end, the page on top: Rockbox, there by hand, and Spotify
@@ -10860,9 +10860,9 @@ m.codes=[404]; shelf_job(m); assert m.toasts[-1][3]=="Can't reach GitHub" and m.
 m.row(0); assert len(m.threads)==2; passed()  # failed: the next press fetches again
 m.reply=b'# apps\nme/q2-foo Foo\nme/q2-Bad\n'; shelf_job(m)
 assert m.labels()==['App Store','Check for Updates','Checked just now','Foo','Install'] and m.files[LIST]==b'me/q2-foo Foo\n'
-assert m.toasts[-1][3]=='All apps are up to date'; passed()  # pressed: said; foo's release is no JSON, so none
+assert m.toasts[-1][3]=='All apps are up to date'; passed()  # no installed versions to check
 m.close(); m.now+=11*60*1000; m.reply=b'nothing'; apps_open(m); shelf_job(m)
-assert m.labels()==['App Store','Check for Updates','Checked just now','Foo','Install'] and m.files[LIST]==b'me/q2-foo Foo\n'; m.close(); passed()
+assert m.labels()==['App Store','Check for Updates','Checked 11 min ago','Foo','Install'] and m.files[LIST]==b'me/q2-foo Foo\n'; m.close(); passed()
 
 # Resume: once a second the UI loop polls the playing track; one of Q2POD RESUMEMIN minutes (30) or
 # longer keeps its place in a ring written whole to /mnt/data (a .tmp, renamed), every RESUME_SAVE_S

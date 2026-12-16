@@ -1074,7 +1074,7 @@ def test_the_app_store_lists_installs_and_streaming_finds_the_app(w):
     _, data = hub.release('me/q2-foo', '1.0', app_zip('x' * 40000), during=lambda sent: (w.ui.run(500), shown.append(store.detail('Foo'))))
     assert store.rows() == [] and store.detail(store.CHECK) == 'Checking…'  # no list on the card yet
     w.ui.run(500)
-    assert store.rows() == [('Foo', 'Install')] and w.net.asked == [LIST_URL, THEMES_URL, latest('me/q2-foo')]
+    assert store.rows() == [('Foo', 'Install')] and w.net.asked == [LIST_URL, THEMES_URL]
     assert not w.ui.toasts  # nothing installed to update, and the opening check isn't Check for Updates
     assert w.card.files['/mnt/mmc/.q2/sources.list'] == b'me/q2-foo Foo\n'  # the page's list offline
     store.press('Foo')

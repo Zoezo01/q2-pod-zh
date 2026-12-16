@@ -23,10 +23,11 @@ const char *netupdate_tag(const char *location) {
 #define SH_DIR CARD "/.q2"
 #define STAGING SH_DIR "/staging"
 #define SH_CAP (1u << 30) /* the most an install may unpack */
-/* The App Store's apps, the list's and then the card's own (custom_sources). ponytail: a fixed
- * table, 224 bytes an app in shelf_apps and again in sh.next; past 64 the card's lines go first,
- * then the list's last, with nothing said. Raise it as the list nears it. */
-#define SH_MAX 64
+/* The list and the card have independent limits. Each slot takes 224 bytes in shelf_apps and
+ * again in sh.next. The list's test checks that every published line fits. */
+#define SH_LIST_MAX 96
+#define SH_CUSTOM_MAX 16
+#define SH_MAX (SH_LIST_MAX + SH_CUSTOM_MAX)
 
 enum { SH_OK, SH_NET, SH_SPACE, SH_CARD, SH_MISSING, SH_BAD, SH_CANCELLED, SH_BUSY };
 /* repo: its GitHub owner/name; id: the repo's name less "q2-", for the card folder .<id>, the tag
@@ -91,12 +92,12 @@ static int only(const char *s, unsigned n, int kind) {
 }
 
 /* sources.list's lines, "owner/repo [Name]" ("#" a comment, "-" before it a dropped app), into
- * out: at most max, each owner, repo and id checked (they go into URLs and shell commands; the id
- * as addon.c's, 1 to 15 of a-z0-9-), a bad or repeated id's line skipped. A line "[Games]" makes
- * the apps after it games, "[Languages]" marks them lang, any other "[...]" line apps again;
- * firmware before the tabs skips both, as a bad owner. The count. */
-int shelf_sources(const char *text, shelf_app *out, int max) {
-    int n = 0, game = 0, lang = 0;
+ * out after its n entries, max in all, each owner, repo and id checked (they go into URLs and shell
+ * commands; the id as addon.c's, 1 to 15 of a-z0-9-), a bad or repeated id's line skipped. A line
+ * "[Games]" makes the apps after it games, "[Languages]" marks them lang, any other "[...]" line
+ * apps again; firmware before the tabs skips both, as a bad owner. The count. */
+static int append_sources(const char *text, shelf_app *out, int n, int max) {
+    int game = 0, lang = 0;
     for (const char *p = text, *e; p && *p && n < max; p = *e ? e + 1 : e) {
         e = strstr(p, "\n") ?: p + strlen(p);
         while (p < e && (*p == ' ' || *p == '\t')) ++p;
@@ -147,6 +148,10 @@ int shelf_sources(const char *text, shelf_app *out, int max) {
         if (!bad) out[n++] = a;
     }
     return n;
+}
+
+int shelf_sources(const char *text, shelf_app *out, int max) {
+    return append_sources(text, out, 0, max);
 }
 
 /* GitHub's release JSON is read by hand, not with demo's cJSON (a pre-1.0 one: recursive, keys
@@ -299,8 +304,8 @@ int shelf_unpack(int i) {
     return unzip(i, opts, "") ? SH_CARD : SH_OK;
 }
 
-static void app_file(char *out, unsigned n, int i, const char *ext) {
-    snprintf(out, n, SH_DIR "/apps/%s%s", apps[i].id, ext);
+static void app_file(char *out, unsigned n, const char *id, const char *ext) {
+    snprintf(out, n, SH_DIR "/apps/%s%s", id, ext);
 }
 
 /* One staged file (rel, from the card's root) renamed over the card's, its folders made.
@@ -325,7 +330,7 @@ int shelf_place(int i) {
     int err = 0;
     if ((unsigned)i >= SH_MAX) return SH_BAD; /* an app's row only: install's */
     staged(list, sizeof list, i, ".files");
-    app_file(files, sizeof files, i, ".files");
+    app_file(files, sizeof files, apps[i].id, ".files");
     snprintf(cmd, sizeof cmd, "cd " STAGING "/%s && find %s -type f > %s", apps[i].id, apps[i].dir,
              list);
     char *rel = system(cmd) ? 0 : lines(list, &n);                /* FAT names hold no newline */
@@ -368,12 +373,13 @@ void shelf_remove(int i) {
     unsigned n = 0, m[SH_MAX] = { 0 };
     char *other[SH_MAX] = { 0 };
     for (int j = 0; j < shelf_n; ++j)
-        if (j != i) app_file(path, sizeof path, j, ".files"), other[j] = lines(path, &m[j]);
+        if (j != i)
+            app_file(path, sizeof path, apps[j].id, ".files"), other[j] = lines(path, &m[j]);
     if (*apps[i].bin) { /* first: a part remove still boots Q2 Pod */
         snprintf(path, sizeof path, CARD "/%s", apps[i].bin);
         unlink(path);
     }
-    app_file(path, sizeof path, i, ".files");
+    app_file(path, sizeof path, apps[i].id, ".files");
     char *list = lines(path, &n);
     for (const char *p = list; p && p < list + n; p += strlen(p) + 1) {
         int shared = 0;
@@ -396,9 +402,9 @@ void shelf_remove(int i) {
         snprintf(path, sizeof path, "rm -rf '" CARD "/%s'", apps[i].dir);
         system(path);
     }
-    app_file(path, sizeof path, i, ".files");
+    app_file(path, sizeof path, apps[i].id, ".files");
     unlink(path);
-    app_file(path, sizeof path, i, ".tag");
+    app_file(path, sizeof path, apps[i].id, ".tag");
     unlink(path);
 }
 
@@ -835,7 +841,7 @@ void netupdate_poll(void) {
 #define TH_CAP (1u << 16)             /* the most of it kept or read */
 #define TH_DIR CARD "/Q2Pod/themes"
 #define SH_STALE_MS (10 * 60 * 1000ull)
-#define SH_RECHECK_MS (60 * 1000ull) /* Check for Updates' least gap: a request per app */
+#define SH_RECHECK_MS (60 * 1000ull) /* Check for Updates' least gap: a request per tagged app */
 #define SH_LOST 2 /* apps in a row with no answer from GitHub: a check ends there */
 enum { JOB_CHECK = 1, JOB_INSTALL, JOB_REMOVE, JOB_LANG };
 enum { ST_INSTALL, ST_UPDATE, ST_INSTALLED };
@@ -932,16 +938,15 @@ static int latest(shelf_app *a, void **keep) {
     return SH_OK;
 }
 
-/* list's apps into out, then SH_CUSTOM's after an "[Apps]" line, none without a list: shelf_sources
- * keeps an id's first line, so a custom line whose id the list has is skipped, and SH_MAX cuts
- * custom lines first. The count; *own, the list's. */
+/* Start each file on Apps. Keep the list's ids (even dropped ones) ahead of the card's.
+ * The count; *own, the list's. No custom apps without a list. */
 static int custom_sources(const char *list, shelf_app *out, int *own) {
-    unsigned m = 0, size;
-    char *mine = read_all(SH_CUSTOM, 1u << 16, &m), *both = 0;
-    int n = *own = list ? shelf_sources(list, out, SH_MAX) : 0;
-    if (mine && n && (both = calloc(1, size = strlen(list) + m + 9)))
-        snprintf(both, size, "%s\n[Apps]\n%s", list, mine), n = shelf_sources(both, out, SH_MAX);
-    free(mine), free(both);
+    unsigned m = 0;
+    *own = shelf_sources(list, out, SH_LIST_MAX);
+    if (!*own) return 0;
+    char *mine = read_all(SH_CUSTOM, 1u << 16, &m);
+    int n = append_sources(mine, out, *own, *own + SH_CUSTOM_MAX);
+    free(mine);
     return n;
 }
 
@@ -1022,18 +1027,27 @@ static int th_move(int i, const char *from) {
     return r;
 }
 
+/* With a tag file ST_INSTALLED, or ST_UPDATE when the latest differs; -1 without one. */
+static int sh_tagged(const shelf_app *a) {
+    char path[96], tag[40];
+    app_file(path, sizeof path, a->id, ".tag");
+    state_read(path, tag, sizeof tag); /* "\n" and the tag */
+    if (!tag[1]) return -1;
+    return *a->latest && strcmp(tag + 1, a->latest) ? ST_UPDATE : ST_INSTALLED;
+}
+
 /* A check: the list fetched into sh.next with SH_CUSTOM's (custom_sources), kept as SH_LIST without
  * SH_CUSTOM's and with any app it dropped that is still installed (so it can be removed), else the
- * page's own; then each listed one's latest release. A dropped app's is never asked, nor
- * installed: dropping it is what stops a taken-over repo's releases reaching a Q2
+ * page's own; then the latest releases for apps with an installed tag. A dropped app is never asked
+ * or installed: dropping it is what stops a taken-over repo's releases reaching a Q2
  * (GHSA-8wpr-pmqx-538x).
  * A listed app keeps the latest release the page knew for it, from the same repo, until this check
  * asks again: a check stopped part way (a row's press, or SH_LOST) or turned away (GitHub out of
  * reach, or refusing) leaves an UPDATE row as it was: read INSTALLED, its press would offer
- * removal. Whether every release was checked: a list that failed is fetched again with the next
- * check. */
+ * removal. Whether every installed tag was checked: a list that failed is fetched again with the
+ * next check. */
 static int check(void) {
-    char path[96], text[SH_MAX * 120 + 8];
+    char text[SH_LIST_MAX * 120 + 8];
     unsigned m = 0;
     long code = 0;
     char *list = get(SH_LIST_URL, &code);
@@ -1045,11 +1059,11 @@ static int check(void) {
         if (i >= 0 && !sh.next[k].dropped && !strcmp(apps[i].repo, sh.next[k].repo))
             memcpy(sh.next[k].latest, apps[i].latest, sizeof sh.next[k].latest);
     }
-    for (int i = 0; fresh && i < shelf_n && n < SH_MAX; ++i) {
+    /* The offline copy must fit the same list limit when read back, including removed apps. */
+    for (int i = 0; fresh && i < shelf_n && own + (n - mine) < SH_LIST_MAX; ++i) {
         int listed = 0;
         for (int k = 0; k < n; ++k) listed |= !strcmp(sh.next[k].id, apps[i].id);
-        app_file(path, sizeof path, i, ".tag");
-        if (!listed && file_mode(path))
+        if (!listed && sh_tagged(&apps[i]) >= 0)
             sh.next[n] = apps[i], sh.next[n].dropped = 1, *sh.next[n++].latest = 0;
     }
     for (int g = 0, said = 0; fresh && g < 2; ++g) /* the apps, then [Games] and the games */
@@ -1068,11 +1082,10 @@ static int check(void) {
         blob_io(TH_LIST, TH_LIST ".tmp", themes, m, 1);
     free(themes);
     sh.n = n;
-    if (!n) sh.result = SH_NET, ok = 0; /* no list at all: said, and the next press fetches it */
     /* one handle for the apps' requests, all to github.com */
     void *head = 0;
     for (int k = 0, lost = 0; k < n && !sh.cancel && lost < SH_LOST; ++k) {
-        if (sh.next[k].dropped) continue;
+        if (sh.next[k].dropped || sh_tagged(&sh.next[k]) < 0) continue;
         int r = latest(&sh.next[k], &head);
         lost = r == SH_NET ? lost + 1 : 0;
         if (r == SH_MISSING) { /* checked: no release yet */
@@ -1082,7 +1095,10 @@ static int check(void) {
         ok &= !r;
         if (!sh.result) sh.result = r; /* SH_NET or SH_BUSY, for sh_told */
     }
-    if (head) curl_easy_cleanup(head);
+    if (head)
+        curl_easy_cleanup(head);
+    else if (!fresh) /* no list fetched and no installed tag checked: let the next press retry */
+        sh.result = SH_NET, ok = 0;
     return ok;
 }
 
@@ -1094,7 +1110,7 @@ static int check(void) {
  * ponytail: an install needs raw.githubusercontent.com as well as the API; a network that blocks
  * only the list's host installs nothing. */
 static int listed(int i) {
-    shelf_app now[SH_MAX];
+    shelf_app *now = sh.next; /* only the worker uses this table during an install */
     long code = 0;
     char *list = get(SH_LIST_URL, &code);
     int own, n = custom_sources(list, now, &own), r = n ? SH_MISSING : SH_NET;
@@ -1147,7 +1163,7 @@ static int install(int i) {
     } else if (!r) {
         sh.stage = 3;
         addon_quit(apps[i].dir); /* a card app: its files closed first */
-        app_file(path, sizeof path, i, ".tag");
+        app_file(path, sizeof path, apps[i].id, ".tag");
         r = shelf_place(i);
         char tmp[100];
         snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -1204,20 +1220,11 @@ static void *sh_worker(void *unused) {
     return 0;
 }
 
-/* With a tag file ST_INSTALLED, or ST_UPDATE when the latest differs; -1 without one. */
-static int sh_tagged(int i) {
-    char path[96], tag[40];
-    app_file(path, sizeof path, i, ".tag");
-    state_read(path, tag, sizeof tag); /* "\n" and the tag */
-    if (!tag[1]) return -1;
-    return *apps[i].latest && strcmp(tag + 1, apps[i].latest) ? ST_UPDATE : ST_INSTALLED;
-}
-
 /* sh_tagged's state, else ST_UPDATE for a manual install; a theme's, th_state_in's on TH_DIR. */
 static int sh_state(int i) {
     char path[96];
     if (i >= TH_ROW) return th_state_in(TH_DIR, i);
-    int s = sh_tagged(i);
+    int s = sh_tagged(&apps[i]);
     if (s >= 0) return s;
     if (*apps[i].bin) {
         snprintf(path, sizeof path, CARD "/%s", apps[i].bin);
@@ -1229,8 +1236,8 @@ static int sh_state(int i) {
 /* Whether row i has a row: a theme always, Rockbox Themes only with Rockbox on the card, a dropped
  * app only while installed. */
 static int sh_shown(int i) {
-    return i >= TH_ROW ||
-           ((!is(i, "themes") || rockbox_available()) && (!apps[i].dropped || sh_tagged(i) >= 0));
+    return i >= TH_ROW || ((!is(i, "themes") || rockbox_available()) &&
+                           (!apps[i].dropped || sh_tagged(&apps[i]) >= 0));
 }
 
 /* Whether row i offers Update. The tabs' counts and a check's toast count these, a manual
@@ -1600,8 +1607,8 @@ static int sh_check(void *ctx, event_t *event) {
 }
 
 /* Library's App Store row. The card's last list, until a check fetches the list again: with Wi-Fi
- * when the last whole check is over SH_STALE_MS old (or none), a request per app; while Smart Wi-Fi
- * brings the radio back, once its link is up. */
+ * when the last whole check is over SH_STALE_MS old (or none), a request per tagged app; while
+ * Smart Wi-Fi brings the radio back, once its link is up. */
 int shelf_open(void *ctx, event_t *event) {
     if (sh.page || !(sh.page = page_open("apps_page", sh_closed, page_keyup))) return 0;
     /* an erase can run from Configuration before it opens; a check and the language pack's job

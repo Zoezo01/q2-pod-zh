@@ -22,7 +22,8 @@ _n = int(TAG.replace(b'.', b'')) + 1
 NEWER = b'%d.%d.%d' % (_n // 100, _n // 10 % 10, _n % 10)
 OLDER = b'0.9.9'
 
-SH_MAX = 64
+SH_LIST_MAX, SH_CUSTOM_MAX = 96, 16
+SH_MAX = SH_LIST_MAX + SH_CUSTOM_MAX
 SH_CAP = 1 << 30
 SH_OK, SH_NET, SH_SPACE, SH_CARD, SH_MISSING, SH_BAD, SH_CANCELLED, SH_BUSY = range(8)
 NU_IDLE, NU_RUNNING, NU_DONE, NU_LATEST, NU_NET, NU_MISSING, NU_CARD, NU_CANCELLED, NU_BUSY, NU_SPACE, NU_BAD = range(11)
@@ -204,7 +205,7 @@ def test_no_list_is_no_apps(fw):
 def test_the_repo_ships_a_list_that_parses(fw):
     lines = [x for x in (SHELF.parent.parent/'sources.list').read_bytes().splitlines() if x.strip() and not x.startswith(b'#')]
     sections = sum(x.startswith(b'[') for x in lines)
-    assert b'[Games]' in lines and len(sources(fw, b'\n'.join(lines))) == len(lines) - sections  # every line an app but the sections'
+    assert b'[Games]' in lines and len(sources(fw, b'\n'.join(lines), SH_LIST_MAX)) == len(lines) - sections  # every line an app but the sections'
 
 
 def test_hostile_sources(fw):
@@ -525,7 +526,7 @@ def test_a_staged_path_and_an_app_file(fw):
     out = block(fw, size=96)
     fw.fn('netupdate__staged', None, C.c_void_p, C.c_uint, C.c_int, C.c_char_p)(out, 96, 0, b'.part')
     assert C.string_at(out).decode() == STAGING + '/foo.part'
-    fw.fn('netupdate__app_file', None, C.c_void_p, C.c_uint, C.c_int, C.c_char_p)(out, 96, 0, b'.tag')
+    fw.fn('netupdate__app_file', None, C.c_void_p, C.c_uint, C.c_char_p, C.c_char_p)(out, 96, b'foo', b'.tag')
     assert C.string_at(out) == b'/mnt/mmc/.q2/apps/foo.tag'
 
 
@@ -1308,7 +1309,7 @@ def test_a_cancel_while_network_updates_first_request_hangs_ends_it_at_once(fw, 
 def test_a_press_that_stops_a_check_ends_its_hung_request_at_once(fw):
     """A row's press stops a check (sh.cancel); the header request in flight ends at the next progress call, so the
     job is over for the next press rather than after the request's 15 or 30 s, and no other app is asked."""
-    Card(fw)
+    Card(fw, installed_tags(b'foo', b'bar'))
     apps(fw, b'me/foo', b'me/bar')
     sh = fw.var('netupdate__sh', Sh)
     hung = Hung(fw, hang=(b'https://github.com/',), press=lambda k: k == 1 and setattr(sh, 'cancel', 1))
@@ -1836,19 +1837,25 @@ def redirect(tag):
     return (0, 302, b'https://github.com/me/x/releases/tag/' + tag)
 
 
-def test_the_check_takes_a_fresh_list_and_each_release(fw):
-    card = Card(fw)
+def installed_tags(*ids):
+    return {b'/mnt/mmc/.q2/apps/%s.tag' % app: b'0.9' for app in ids}
+
+
+def test_the_check_takes_a_fresh_list_and_only_the_releases_with_installed_tags(fw):
+    card = Card(fw, {**installed_tags(b'bar', b'mine'), CUSTOM: b'you/q2-mine Mine\n',
+                     b'/mnt/mmc/.foo/q2-foo': b'manual', b'/mnt/mmc/.q2/apps/empty.tag': b''})
     net = Net(fw, {b'https://raw': (0, 200, None), b'https://github.com/': redirect(b'1.0')})
-    card.files[JSON_PATH] = b'me/foo Foo\nme/bar\n'
+    card.files[JSON_PATH] = b'me/foo Foo\nme/empty\nme/fresh\n[Games]\nme/bar\n'
     sh = fw.var('netupdate__sh', Sh)
     fw.mock('fw_fopen', fw_fopen_list(card))
     assert check(fw) == 1
-    assert sh.n == 2 and sh.next[0].id == b'foo' and sh.next[0].latest == b'1.0' and sh.next[1].latest == b'1.0'
+    assert [(a.id, a.latest) for a in sh.next[:sh.n]] == [
+        (b'foo', b''), (b'empty', b''), (b'fresh', b''), (b'bar', b'1.0'), (b'mine', b'1.0')]
     assert net.urls[1] == THEMES_URL  # the themes' list, after a list that came
-    assert net.urls[2:] == [b'https://github.com/me/foo/releases/latest', b'https://github.com/me/bar/releases/latest']
+    assert net.urls[2:] == [b'https://github.com/me/bar/releases/latest', b'https://github.com/you/q2-mine/releases/latest']
     assert all(net.opts.get(o) is None for o in (20011, 52))  # headers only, no redirect followed: no API request
     assert b'/mnt/mmc/.q2/sources.list' in [c[1] for c in card.of('rename')]
-    assert card.written[b'/mnt/mmc/.q2/sources.list.tmp'] == b'me/foo Foo\nme/bar bar\n'
+    assert card.written[b'/mnt/mmc/.q2/sources.list.tmp'] == b'me/foo Foo\nme/empty empty\nme/fresh fresh\n[Games]\nme/bar bar\n'
 
 
 def curl_calls(fw):
@@ -1860,7 +1867,7 @@ def curl_calls(fw):
 def test_a_checks_requests_share_one_handle_each_setting_its_url(fw):
     """The apps' requests in a check go on one libcurl handle, so GitHub's connection and TLS session go on to the
     next: each sets its URL again and stays header-only, and the check cleans the handle up at its end."""
-    card = Card(fw)
+    card = Card(fw, installed_tags(b'foo', b'bar', b'baz'))
     net = Net(fw, {b'https://raw': (0, 200, None), b'https://github.com/': redirect(b'1.0')})
     card.files[JSON_PATH] = b'me/foo Foo\nme/bar\nme/baz\n'
     fw.mock('fw_fopen', fw_fopen_list(card))
@@ -1875,7 +1882,7 @@ def test_a_checks_requests_share_one_handle_each_setting_its_url(fw):
 
 
 def test_a_stopped_check_cleans_up_its_handle(fw):
-    card = Card(fw)
+    card = Card(fw, installed_tags(b'foo', b'bar'))
     sh = fw.var('netupdate__sh', Sh)
     net = Net(fw, {b'https://raw': (0, 200, None), b'https://github.com/': redirect(b'1.0')})
     card.files[JSON_PATH] = b'me/foo Foo\nme/bar\n'
@@ -1897,7 +1904,6 @@ def test_a_stopped_check_cleans_up_its_handle(fw):
 
 def test_a_check_stopped_after_two_unanswered_apps_cleans_up_its_handle(fw):
     """SH_LOST ends the loop with the apps' handle still kept: it is cleaned up there too, after the second app."""
-    Card(fw)
     six(fw)
     net = Net(fw, {b'https://': (28, 0, None)})
     assert check(fw) == 0 and asked(net) == [b'app0', b'app1']
@@ -1909,7 +1915,7 @@ def test_a_check_stopped_after_two_unanswered_apps_cleans_up_its_handle(fw):
 def test_a_press_ends_the_kept_handles_next_request_at_once(fw):
     """The second app's request goes on the first's handle and still reads sh.cancel at curl's progress calls, so a
     press ends it at once; the handle is cleaned up as the check ends."""
-    Card(fw)
+    Card(fw, installed_tags(b'foo', b'bar', b'baz'))
     apps(fw, b'me/foo', b'me/bar', b'me/baz')
     sh = fw.var('netupdate__sh', Sh)
     hung = Hung(fw, hang=(b'https://github.com/',))
@@ -1942,7 +1948,7 @@ def fw_fopen_list(card):
 
 
 def test_a_check_keeps_why_a_release_failed_but_not_a_missing_one(fw):
-    card = Card(fw)
+    card = Card(fw, installed_tags(b'foo', b'bar'))
     apps(fw, b'me/foo', b'me/bar')
     sh = fw.var('netupdate__sh', Sh)
     net = Net(fw, {b'https://raw': (7, 0, None), b'https://github.com/me/foo': (0, 404, None),
@@ -1958,7 +1964,9 @@ def test_a_check_keeps_why_a_release_failed_but_not_a_missing_one(fw):
 
 def six(fw):
     """The page's list: six apps, me/app0 to me/app5."""
-    return apps(fw, *[b'me/app%d' % i for i in range(6)])
+    ids = [b'app%d' % i for i in range(6)]
+    Card(fw, installed_tags(*ids))
+    return apps(fw, *[b'me/' + app for app in ids])
 
 
 def asked(net):
@@ -1968,7 +1976,6 @@ def asked(net):
 def test_a_check_that_cant_reach_github_stops_after_two_apps(fw):
     """Two apps in a row whose request gets no answer at all (here each waits out its connect timeout) end the check:
     on a network that drops packets every request would wait its 15 s, so the apps after them aren't asked."""
-    Card(fw)
     six(fw)
     sh = fw.var('netupdate__sh', Sh)
     net = Net(fw, {b'https://': (28, 0, None)})  # CURLE_OPERATION_TIMEDOUT: no answer
@@ -1979,7 +1986,6 @@ def test_a_check_that_cant_reach_github_stops_after_two_apps(fw):
 def test_an_answer_of_any_kind_keeps_a_check_going(fw):
     """Only no answer twice in a row stops a check: a 404, a repo with no release, GitHub's 429 or one lost request
     between answers says GitHub is there, so every app is still asked and the one with a release gets it."""
-    Card(fw)
     six(fw)
     sh = fw.var('netupdate__sh', Sh)
     net = Net(fw, {b'https://raw': (7, 0, None), b'https://github.com/me/app0': (28, 0, None),
@@ -1993,7 +1999,6 @@ def test_an_answer_of_any_kind_keeps_a_check_going(fw):
 def test_apps_after_the_stop_keep_their_update_when_the_list_is_out_of_reach_too(fw):
     """The usual outage takes the list's host too, so the check runs on the page's own list: an app it stops
     before asking keeps the release the page knew, and its row still says UPDATE."""
-    Card(fw)
     table = six(fw)
     table[4].latest = b'2.0'
     sh = fw.var('netupdate__sh', Sh)
@@ -2048,7 +2053,7 @@ def test_a_dropped_app_gets_no_release_and_stays_dropped_on_the_card(fw):
     reloaded = apps(fw, b'me/new new', b'-me/old old')
     assert [(a.id, a.dropped) for a in reloaded[:2]] == [(b'new', b'\x00'), (b'old', b'\x01')]
     net.urls.clear()
-    assert check(fw) == 1 and not [u for u in net.urls if b'/me/old/' in u]  # the list failed, the mark held
+    assert check(fw) == 0 and net.urls == [LIST_URL]  # the list failed, the mark held
 
 
 def test_a_dropped_app_never_installs_and_shows_only_while_installed(fw):
@@ -2066,7 +2071,7 @@ def test_a_dropped_app_never_installs_and_shows_only_while_installed(fw):
 def test_a_full_list_keeps_the_cards_list_inside_its_buffer(fw):
     card = Card(fw)
     Net(fw, {b'https://raw': (0, 200, None), b'https://github.com/': redirect(b'1.0')})
-    lines = b''.join(b'%s/%s%02d %s\n' % (b'o' * 39, b'a' * 13, i, b'n' * 31) for i in range(SH_MAX))
+    lines = b''.join(b'%s/%s%02d %s\n' % (b'o' * 39, b'a' * 13, i, b'n' * 31) for i in range(SH_LIST_MAX))
     card.files[JSON_PATH] = lines
     fw.mock('fw_fopen', fw_fopen_list(card))
     check(fw)
@@ -2812,10 +2817,9 @@ def test_the_store_loads_its_list_then_not_again_for_ten_minutes(fw):
     assert s.toasts == [] and s.sh.cancel == 0 and s.sh.manual == 1 and len(s.workers) == 1
     assert s.wait() == RET_REPEAT and s.held == []  # a check holds no standby
     assert s.run() == 0 and s.sh.job == 0 and s.toasts == ['All apps are up to date']  # none installed has a newer one
-    assert s.labels() == ['Install'] and card.files[SOURCES] == b'me/q2-foo Foo\n' and s.sh.next[0].latest == b'2.0'
+    assert s.labels() == ['Install'] and card.files[SOURCES] == b'me/q2-foo Foo\n' and not s.sh.next[0].latest
     assert s.check_label() == 'Checked just now'  # the list loaded
-    assert net.urls == [b'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list', THEMES_URL,
-                        b'https://github.com/me/q2-foo/releases/latest']
+    assert net.urls == [LIST_URL, THEMES_URL]
     s.close()
     s.seconds += 600
     s.open()
@@ -3007,12 +3011,14 @@ def test_an_app_dropped_since_the_cards_list_is_not_installed_after_the_check_is
 
 
 def test_no_app_installs_while_the_list_cant_be_fetched(fw):
-    """The list's host out of reach with the API answering: the check keeps the card's list and asks its releases."""
+    """The list's host out of reach with the API answering: the check keeps the card's list."""
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
     net = store_net(fw)
     net.replies[b'https://raw'] = (7, 0, None)
     s = Store(fw, card)
-    assert s.run() == 0 and s.labels() == ['Install'] and s.sh.next[0].latest == b'2.0'
+    s.click(0)  # ask for the opening check's result
+    assert s.run() == 0 and s.labels() == ['Install'] and not s.sh.next[0].latest
+    assert net.urls == [LIST_URL] and s.toasts == ["Can't reach GitHub"] and not s.sh.checked
     s.click()
     assert s.run() == 0 and s.toasts[-1] == "Can't reach GitHub"
     assert not [u for u in net.urls if u.startswith(b'https://h/')] and FOO_APP not in card.files
@@ -3688,7 +3694,28 @@ def test_the_cards_custom_sources_follow_the_list_and_never_reach_its_copy(fw, m
         assert s.run() == 0 and s.toasts[-1] == 'Mine is ready in Streaming' and card.files[CUSTOM] == mine
         assert card.files[SOURCES] == LISTED
 
-@pytest.mark.parametrize('full', [32, 48])
+@pytest.mark.parametrize('count', [1, SH_LIST_MAX - 1, SH_LIST_MAX + 3])
+def test_official_and_custom_lines_have_independent_limits(fw, count):
+    """A withdrawn id stays reserved. Duplicates and invalid lines cost no personal slots."""
+    official = b'-me/q2-old Old\n[Games]\n' + b''.join(b'me/q2-a%d\n' % i for i in range(count))
+    mine = b'you/q2-old\nyou/q2-a0\nbad\n' + b''.join(b'you/q2-b%d\n' % i for i in range(SH_CUSTOM_MAX + 1))
+    card = Disk(fw, {CUSTOM: mine, **installed_tags(b'old', b'a0', b'b15')})
+    net = store_net(fw, listed=official)
+    assert check(fw) == 1
+    sh = fw.var('netupdate__sh', Sh)
+    own = min(1 + count, SH_LIST_MAX)
+    assert sh.n == own + SH_CUSTOM_MAX and sh.next[0].dropped == b'\x01'
+    assert [a.id for a in sh.next[own:sh.n]] == [b'b%d' % i for i in range(SH_CUSTOM_MAX)]
+    assert sh.next[own].game == b'\x00' and asked(net) == [b'q2-a0', b'q2-b15']
+    assert card.files[CUSTOM] == mine and b'you/' not in card.files[SOURCES]
+    # The offline page merges the same two files and the last personal row still installs.
+    Store(fw, card, wifi=0)
+    assert fw.var('shelf_n', C.c_int).value == sh.n
+    assert fw.fn('netupdate__listed', C.c_int, C.c_int)(sh.n - 1) == SH_OK
+    assert fw.fn('netupdate__listed', C.c_int, C.c_int)(0) == SH_MISSING
+
+
+@pytest.mark.parametrize('full', [32, 48, 64])
 def test_a_list_one_past_an_old_limit_keeps_them_all_and_the_cards_own_lines_after(fw, full):
     """At 32 apps (the list's count in 1.9.1), and at 48 (2.0.0's), a custom line got no slot, and one more listed app
     was cut."""

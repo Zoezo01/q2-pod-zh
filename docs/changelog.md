@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.
   - In **Library → Genres**, choose a genre to browse its albums, then open an album to see its songs.
   - **Playback → Digital Filters** adds **NOS**, which emulates non-oversampling for PCM on the Q2’s DAC.
