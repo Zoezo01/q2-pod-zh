@@ -274,6 +274,15 @@ int main(int argc, char **argv) {
                     (bytes(128) + ape(5000, flags=0xa0000000), (0, 0)),      # this is a header, not a footer
                     (bytes(128) + ape(5000, version=2001), (0, 0)), (bytes(128) + ape(31), (0, 0))):
         assert tail(t) == want, (t[-32:], want)
+    # The top bit is part of each unsigned field. Losing it turns a large Xing frame count
+    # into zero, or an unknown APE version into version 2000 and a false cut at EOF.
+    h = bytearray(header())
+    h[44:48] = struct.pack('>I', 1 << 31)
+    assert parse(bytes(h)) == (2257, 671, 44100, 2)
+    assert tail(ape(5000, version=(1 << 31) | 2000)) == (0, 0)
+    # Unrelated flags do not change whether the footer points to a header.
+    assert tail(ape(5000, flags=0x81000000)) == (0, 5032)
+    assert tail(ape(5000, flags=0xa1000000)) == (0, 0)
     assert parse(header(pad=100))[1] == 0
     h = bytearray(header())
     h[2] = 0  # free-format: no trustworthy first-frame boundary
