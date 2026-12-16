@@ -37,7 +37,7 @@ After installing the [build requirements](#requirements), run
 tools/check.sh --full 'Q2 Firmware V1.39.zip'
 ```
 
-For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, clang-tidy and third-party builds to one job each. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
+For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, clang-tidy and third-party builds to one job each. The sanitised run shares one firmware build and starts a fresh pytest process per test file to release memory between files. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
 
 The full check adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change.
 
