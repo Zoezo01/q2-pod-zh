@@ -118,7 +118,7 @@
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
     "playkept playing takeover player input needs bt seen secrets places wifiplay wifihold "       \
     "source nowplaying "                                                                           \
-    "covers cjkcustom"
+    "covers cjkcustom coverat"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -2448,12 +2448,14 @@ static unsigned row_key(int i) {
     return hash_bytes(key, (const unsigned char *)cell(i, 4), strlen(cell(i, 4)) + 1);
 }
 
-/* The selected row kept, from a page showing the level's own rows (not an error or a wait's): its
- * index, and what it is while the shown reply still says (the trailing row is nothing). */
+/* The selected row kept, from a page showing the level's own rows (not an error or a wait's), or
+ * from its covers' centre while they are up over it: its index, and what it is while the shown
+ * reply still says (the trailing row is nothing). */
 static void keep_sel(void) {
     lv_t *l = top();
+    int c = coverflow_app_at(window_manager_get_top_window(window_manager()));
     if (!pg.view || l->state != K_READY) return;
-    l->sel = widget_get_prop_int(pg.view, "_ringnav_index", 0);
+    l->sel = c >= 0 ? c : widget_get_prop_int(pg.view, "_ringnav_index", 0);
     l->key = (unsigned)l->sel < (unsigned)l->n ? row_key(l->sel) : 0;
 }
 
@@ -2674,16 +2676,21 @@ static void got(void) {
         tk_snprintf(l->note, sizeof l->note, "%s",
                     req.fail != SPOT_NOSOCK && n >= 0 && f[2][0] ? f[2] : why);
         show();
+        covers_up(l); /* covers over it close for the error */
     } else {
         l->since = l->slow = 0;
         l->live = !strcmp(f[2], "refresh");
-        l->covers = !strcmp(f[2], "covers");
+        /* "covers <row>" (caps word coverat): the row they open on the first time the level shows,
+         * none kept (keep_sel) */
+        l->covers = !strncmp(f[2], "covers", 6) && (!f[2][6] || f[2][6] == ' ');
+        int at = l->covers && f[2][6] ? (int)strtol(f[2] + 7, 0, 10) : -1;
         pg.again = now + ADDON_LIVE_MS;
         if (l->state != K_READY || hash != l->hash) {
             int find = take_find(g, &n), sort = find && take_sort(g, &n);
             int same = l->state == K_READY && l->live && find == l->find && sort == l->sort &&
                        same_rows(l, g, n);
             keep_sel();
+            if (!l->key && at >= 0) l->sel = at;
             if (same)
                 free(pg.buf[0]); /* same_rows: its one page, and the covers stay drawn */
             else
@@ -2724,12 +2731,19 @@ static void later(int next, int arg) {
 }
 
 /* A level whose reply said "covers" (caps word covers), once all its pages are in: Cover Flow over
- * the list (coverflow_app), each row a cover. Centre there is the row's press, Return the page's
- * (addon_cover_press); the Play/Pause hold the row's (addon_hold). */
+ * the list (coverflow_app), each row a cover, centred on the level's selected row. Covers already
+ * up over the page, after an action from them, are drawn again with the new rows, on the row
+ * keep_sel kept; a level that no longer says covers, or no longer shows its rows, closes them.
+ * Centre there is the row's press, Return the page's (addon_cover_press); the Play/Pause hold the
+ * row's (addon_hold). */
 static void covers_up(lv_t *l) {
-    if (l->covers && l == top() && l->state == K_READY && l->n && !pg.paging &&
-        window_manager_get_top_window(window_manager()) == pg.page)
-        coverflow_app(l->n);
+    widget_t *w = window_manager_get_top_window(window_manager());
+    int up = coverflow_app_at(w) >= 0;
+    if (l != top() || pg.paging || (w != pg.page && !up)) return;
+    if (l->covers && l->state == K_READY && l->n)
+        coverflow_app(l->n, l->sel);
+    else if (up)
+        window_manager_close_window_force(window_manager(), w);
 }
 const char *addon_cover_text(unsigned i, int sub) {
     return pg.page && pg.f && i < (unsigned)top()->n ? cell((int)i, sub ? 3 : 2) : "";
@@ -2742,13 +2756,19 @@ int addon_cover_art(unsigned i, char *url) {
     art_url((int)i, url);
     return picture_size(url + 7, &w, &h) && w && h && w <= COVER_MAX && h <= COVER_MAX;
 }
-/* The covers closed on row i (coverflow.c app_pressed): its press, as the row's click; -1 their
- * Return, the page's. */
-void addon_cover_press(int i) {
+/* Centre on the covers' row i (coverflow.c app_pressed), as the row's click, or Return (-1), the
+ * page's. An action row's press keeps the covers up, its level asked again drawing them anew
+ * (covers_up): 1. Any other, or one while the level isn't shown (a reload's wait or error, whose
+ * Stop or Retry rows a press would take), closes them: 0. */
+int addon_cover_press(int i) {
+    lv_t *l = top();
     if (i < 0)
         rearm(&pg.leave, leave, 0);
-    else
+    else if (l->state == K_READY) {
         later(G_ROW, i);
+        return i < l->n && !strcmp(cell(i, 0), "action");
+    }
+    return 0;
 }
 
 static int clicked(void *ctx, event_t *event) {

@@ -18,7 +18,9 @@
  * the answer goes to .player.done, written whole: "<seq> ok", or "<seq> error <N>: <why>" for line
  * N, the lines before it done and none after it run. A seq .player.done already answers is taken as
  * done, and a first line that isn't a seq is never answered. With the caps word "input" the
- * same request presses the Q2's keys, turns its wheel, touches its screen and wakes it (input). */
+ * same request presses the Q2's keys, turns its wheel, touches its screen and wakes it (input).
+ * After upnext the state's last line, played, has the last UPNEXT of playback_played, oldest
+ * first. */
 #include "navigation.h"
 
 #define PLAYER_FILE "/tmp/q2-player"
@@ -61,6 +63,16 @@ static void add(text_t *t, const char *s, char end) {
     t->p[t->n] = 0;
 }
 static void key(text_t *t, const char *k, const char *v) { add(t, k, '='), add(t, v, '\n'); }
+/* k=, then n queue indices, comma-separated */
+static void indices(text_t *t, const char *k, const unsigned *x, unsigned n) {
+    add(t, k, '=');
+    for (unsigned i = 0; i < n; ++i) {
+        char s[12];
+        snprintf(s, sizeof s, "%s%u", i ? "," : "", x[i]);
+        add(t, s, 0);
+    }
+    add(t, "", '\n');
+}
 static void num(text_t *t, const char *k, const char *fmt, int v) {
     char s[16];
     snprintf(s, sizeof s, fmt, v);
@@ -140,13 +152,8 @@ static unsigned state_text(char *out, unsigned size) {
     key(&t, "screen", g_backlight_status ? "on" : "off");
     unsigned k = playback_upcoming(up, UPNEXT), own = 1;
     for (unsigned i = 0; i < k; ++i) own &= up[i] == pos + 1 + i;
-    add(&t, "upnext=", 0);
-    for (unsigned i = 0; !own && i < k; ++i) {
-        char s[12];
-        snprintf(s, sizeof s, "%s%u", i ? "," : "", up[i]);
-        add(&t, s, 0);
-    }
-    add(&t, "", '\n');
+    indices(&t, "upnext", up, own ? 0 : k);
+    indices(&t, "played", up, playback_played(up, UPNEXT));
     return t.n;
 }
 

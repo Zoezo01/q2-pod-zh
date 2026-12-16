@@ -113,7 +113,7 @@ def test_the_state_says_what_plays(player):
     assert player.poll() == ('status=playing\nowner=player\nkind=f001\npath=/mnt/mmc/A/01 One.flac\ntitle=Title 0\n'
                              'artist=Artist\nalbum=Album\nalbumartist=AA\ngenre=Rock\ntrack=1\ndisc=1\ncuestart=0\ncueend=0\n'
                              'sec=12\nlen=200\nvolume=40\nmaxvolume=100\noutput=jack\nshuffle=0\nrepeat=2\ngroup=0\nheart=0\n'
-                             f'pos=0\ncount=3\nqueue={player.hash()}\naccent={accent(player.fw)}\nscreen=off\nupnext=\n').encode()
+                             f'pos=0\ncount=3\nqueue={player.hash()}\naccent={accent(player.fw)}\nscreen=off\nupnext=\nplayed=\n').encode()
     assert player.fw.fn('playback_set', C.c_int, C.c_int, C.c_int)(2, 1) == 1  # Group by: Folder
     s = player.state()
     assert (s['group'], s['shuffle']) == ('1', '0')
@@ -379,6 +379,17 @@ def test_upnext_is_empty_in_the_queue_s_own_order_and_lists_any_other(fw, mcl, r
     assert player.state()['upnext'] == ''  # advanced play still, and the queue's own order again: 1, 2, 3
     assert player.ask(b'a3\nplaynext 3\nplaynext 1\n') == b'a3 ok\n'
     assert player.state()['upnext'] == '1,3,2'  # its first in its own place, the rest not
+
+
+def test_played_lists_what_played_before_the_playing_song_oldest_first(fw, mcl, records):
+    """played: the songs a shuffle played before this one (playback_played, as View Queue's rows above it)."""
+    player = Player(fw, mcl, records, paths=(A, B, C3, D))
+    assert fw.fn('playback_set', C.c_int, C.c_int, C.c_int)(0, 1) == 1  # Shuffle Songs
+    was = []
+    for _ in range(2):
+        was.append(mcl.pos)
+        assert fw.fn('ringnav_next', C.c_int, C.c_int)(1) >= 0
+    assert player.state()['played'] == ','.join(map(str, was)) and mcl.pos not in was
 
 
 def test_play_next_under_stock_shuffle_turns_advanced_play_on(fw, player):

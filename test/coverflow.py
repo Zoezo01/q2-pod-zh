@@ -153,7 +153,7 @@ void favourites_scanned(void) {}
 /* addon.c: an app's covers, none here */
 const char *addon_cover_text(unsigned i, int sub) { (void)i; (void)sub; return ""; }
 int addon_cover_art(unsigned i, char *url) { (void)i; (void)url; return 0; }
-void addon_cover_press(int i) { (void)i; }
+int addon_cover_press(int i) { (void)i; return 0; }
 const char *duration_text(char *text, unsigned size, void *song) {
     if (size) text[0] = 0;
     if (dur_scan && duration_seconds(song) > 0) toolsTimeItoa(text, duration_seconds(song));

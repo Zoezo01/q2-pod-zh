@@ -846,7 +846,8 @@ static void load_albums(unsigned t0) {
     coverflow_position_reset();
     widget_destroy_children(cf.page);
     cf.covers = cf.slide = cf.name = cf.artist = 0; /* destroyed with the page's children */
-    if (cf.scoped != PLAYLISTS) cf.album = 0;       /* the playlists' read again keep their place */
+    /* the playlists' read again keep their place, and an app's covers the one they are given */
+    if (cf.scoped != PLAYLISTS && cf.scoped != APP_COVERS) cf.album = 0;
     cf.body =
         widget_factory_create_widget(widget_factory(), "view", cf.page, 0, 0, 375, client_h());
     int n = 0;
@@ -1813,27 +1814,31 @@ int coverflow_playlists(void *lists) {
 
 /* A card app's covers (addon.c, docs/internals.md#card-apps): its list level's n rows over its
  * page, each a cover from the row's picture, title and subtitle (addon_cover_art,
- * addon_cover_text), no cards. The records are empty: only their count is read. Centre on one
- * (cf.album), or Return (-1), closes them and the page under does the row's press, or goes back
- * (addon_cover_press). */
+ * addon_cover_text), no cards, centred on row at. The records are empty: only their count is read.
+ * Centre on one (cf.album) has the page under do the row's press, or Return (-1) go back
+ * (addon_cover_press); they close unless that press keeps them, an action row's. Covers already up
+ * are drawn again in place, as the playlists' are read again (playlists_again), so the level's new
+ * rows show with no page opened or closed. */
 static int app_pressed(const void *unused) {
     int row = cf.album;
     cf.timer = 0;
-    window_manager_close_window_force(window_manager(), cf.page);
-    addon_cover_press(row);
+    if (!addon_cover_press(row)) window_manager_close_window_force(window_manager(), cf.page);
     return 0;
 }
-int coverflow_app(int n) {
+int coverflow_app(int n, int at) {
     static const char none[REC_SIZE];
     void *mine = n > 0 ? song_list() : 0;
+    int up = cf.page && cf.scoped == APP_COVERS;
     for (int i = 0; mine && i < n; ++i) _deque_push_back(mine, (void *)none);
-    if (!mine || !scoped_open()) {
+    if (!mine || (!up && !scoped_open())) {
         if (mine) deque_destroy(mine);
         return 0;
     }
-    cut_in();
-    scope_to(APP_COVERS, mine);
-    cf.album = 0;
+    if (up)
+        deque_destroy(cf.albums), cf.albums = mine;
+    else
+        cut_in(), scope_to(APP_COVERS, mine);
+    cf.album = at < 0 ? 0 : at < n ? at : n - 1;
     load();
     return 1;
 }

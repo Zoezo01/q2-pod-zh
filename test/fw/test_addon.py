@@ -1278,7 +1278,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom coverat\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -8893,6 +8893,59 @@ def test_a_covers_level_opens_cover_flow_over_its_page_once_its_pages_are_in(fw)
     assert p.pg.depth == 2 and p.top.op == b'op%d' % ADDON_ROWS  # the row's list
     press(-1)
     assert p.pg.leave
+
+
+APP_COVERS = 5  # coverflow.h's cf.scoped for an app's covers
+
+
+# covers <row> (caps word coverat) opens them on that row the first time the level shows; plain covers, as before, on
+# the first, and a row past the end on the last.
+@pytest.mark.parametrize('msg, at', ((b'covers', 0), (b'covers 3', 3), (b'covers 9', 4)))
+def test_covers_open_on_the_row_their_reply_names(fw, msg, at):
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw), Deques(fw)  # stock's widgets and deques, so the covers' page opens
+    p = Page(fw)
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    p.answer(msg=msg, rows=rows_of(0, 5))
+    cf = fw.var('cf', Cf)
+    assert p.top.covers and cf.scoped == APP_COVERS and cf.album == at
+
+
+# An action from the covers (Centre on its row, or the row's Play/Pause hold) keeps them up: the level asked again
+# draws them anew in place, on the row they were on, or on the same place when that row is gone; a list row's Centre
+# closes them, as before. An error closes them for its page.
+def test_an_action_from_the_covers_keeps_them_and_its_reload_draws_them_on_the_same_row(fw):
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw), Deques(fw)
+    p = Page(fw)
+    on = {'w': p.page}
+    fw.mock('window_manager_get_top_window', lambda *_: on['w'])
+    rows = [item(k, ctx=b'c%d' % k, hold=b'drop') for k in range(5)]
+    p.answer(msg=b'covers 1', rows=rows + [item(5, b'list')])
+    cf = fw.var('cf', Cf)
+    on['w'], page = cf.page, cf.page  # the covers over the page
+    press = fw.fn('addon_cover_press', C.c_int, C.c_int)
+    assert press(5) == 0 and press(2) == 1  # a list row's closes them, an action row's keeps them
+    struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 3)  # turned to row 3
+    assert fw.fn('addon_hold', C.c_int, C.c_void_p)(page) == 1 and p.request().endswith(b'\tdrop\tc3\n')
+    closes = len(fw.calls('window_manager_close_window_force'))
+    p.answer()  # the action's reply: the level asked again
+    p.answer(msg=b'covers 1', rows=rows[:3] + rows[4:])  # row 3 gone
+    assert cf.page == page and cf.album == 3 and p.top.sel == 3 and p.top.n == 4
+    assert len(fw.calls('window_manager_close_window_force')) == closes  # drawn in place: nothing closed
+    struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 1)
+    assert press(1) == 1
+    fw.fn('addon__go', C.c_int, C.c_void_p)(None)
+    assert p.request().endswith(b'\top1\tc1\n')
+    p.answer()
+    p.answer(msg=b'covers', rows=[rows[4], *rows[:3]])  # the order changed: its row followed
+    assert cf.page == page and cf.album == 2 and p.top.sel == 2
+    struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 0)
+    assert press(0) == 1
+    fw.fn('addon__go', C.c_int, C.c_void_p)(None)
+    p.answer()
+    p.answer(status=b'error', msg=b'Gone')
+    assert fw.calls('window_manager_close_window_force')[-1][1][1] == page
 
 
 @pytest.mark.parametrize('msg', (b'', b'pages', b'refresh'))
