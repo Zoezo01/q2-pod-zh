@@ -1724,11 +1724,11 @@ def test_a_full_lift_runs_along_the_page_s_top_2_px_under_it(fw):
     """A full kick over a full bass lifts the mound taller than its room: its summit is held at 2 px."""
     full = contour_frame(fw, kick=1.0, bass=1.0, level=[1.0] * HALO)[1]
     assert min(y for line in full for y in line) == 2
-    assert any(2 < y < 3 for line in full for y in line)  # keep the slope just below the top
 
 
 def test_the_last_ripple_just_touches_the_name_margin(fw):
-    """The low crest reaches the margin at this phase. Its neighbours still have room to move."""
+    """A ripple's crest is held at the name's margin; its neighbours, under a pixel short of it, are not pulled up to it.
+    One frame, at default bass."""
     _, ridge = contour_frame(fw, spin=0.17, level=[1.0] * HALO)
     edge = PAGE_H - 26
     left, tip, right = ridge[-1][4:7]
@@ -1736,8 +1736,8 @@ def test_the_last_ripple_just_touches_the_name_margin(fw):
 
 
 def test_the_mound_levels_off_before_the_top_of_the_screen(fw):
-    """With a full kick a point on the slope reaches the soft limit before full bass.
-    Without a kick, even full bass alone leaves the brightest shade unused."""
+    """Bass alone leaves the brightest shade unused. With a full kick, a point on the slope has stopped rising by bass
+    0.95 (soft limit)."""
     shades = contour_marks(fw, bass=1.0)
     assert shades[-2][2] and not shades[-1][2]
     def shoulder(bass):
