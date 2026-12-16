@@ -166,6 +166,11 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/DiamondBond/q2-upcoming">Upcoming</a></b></td>
+    <td>The play queue as Cover Flow: the songs that played, the song that plays and the songs that play next, by song, album or folder, shuffled or not. Centre plays a cover; hold Play/Pause on one to play it next or remove it from the queue. In <b>Library → Apps → Upcoming</b>. Needs Q2 Pod 2.0; the songs that played and the hold menu need Q2 Pod 2.0.4.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
