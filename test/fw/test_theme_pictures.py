@@ -531,3 +531,64 @@ def test_no_memory_for_the_copy_draws_none(fw, card, world):
     pics.memory = False
     paint_bg(fw, system_bar(fw, world), canvas)
     assert len(pics.unloads) == 1 and not pics.draws
+
+
+def cover_page(fw, card, st, world, files):
+    picked(fw, card, files)
+    win = world.window('playing_page')
+    st('np_win', C.c_void_p).value = win
+    parent = world.add(win, 'art_page')
+    cover = world.add(parent, 'img_cover', 'image', (7, 9, 8, 8), image='album')
+    st('np_cover', C.c_void_p).value = cover
+    canvas = Canvas(fw)
+    pics = Pictures(fw, card, fmt=BGRA8888)
+    card.files['album'] = png(4, 4, 6, alpha=128)
+    opacity = []
+    fw.mock('widget_set_opacity', lambda w, value, *_: opacity.append((w, value)))
+    return cover, pics, opacity, canvas, lambda: paint_bg(fw, parent, canvas)
+
+
+def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_changes(fw, card, st, world):
+    cover, pics, opacity, canvas, paint = cover_page(fw, card, st, world, {
+        'mask.png': png(2, 2, 6, alpha=128), 'overlay.png': png(10, 10, 6)})
+    pair = fw.fn('theme_pictures_pair', None, C.c_int)
+    pair(0)
+    paint()
+    assert opacity == [(cover, 0)]
+    draws = [(2, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
+    assert pics.draws == draws
+    assert pics.picture(2)[4][-4:] == bytes((3, 3, 7, 64))
+    paint()
+    assert pics.draws == draws * 2 and len(pics.loads) == len(pics.unloads) == 3
+    world[cover].props['image'] = 'changed'
+    card.files['changed'] = png(5, 5, 6)
+    paint()
+    assert pics.picture(3)[4][-4:] == bytes((4, 4, 7, 128))
+    pair(1)
+    paint()
+    assert opacity[-1] == (cover, 255) and pics.destroyed == list(pics.made)[2:]
+    assert len(pics.draws) == 6
+
+
+@pytest.mark.parametrize('failure', ['no image', 'no memory', 'bad format', 'invalid mask', 'too large', 'no mask'])
+def test_unusable_mask_leaves_stock_cover_visible_with_its_overlay(fw, card, st, world, failure):
+    files = {'overlay.png': png(6, 6, 6)}
+    if failure != 'no mask':
+        files['mask.png'] = png(4, 4, 2 if failure == 'invalid mask' else 6)
+    cover, pics, opacity, canvas, paint = cover_page(fw, card, st, world, files)
+    paint_bg(fw, st('np_win', C.c_void_p).value, canvas)
+    if failure == 'no image':
+        del card.files['album']
+    if failure == 'no memory':
+        pics.memory = False
+    if failure == 'bad format':
+        pics.fmt = 9
+    if failure == 'too large':
+        world.box(cover, 7, 9, 257, 8)
+    paint()
+    assert not opacity and not pics.draws
+    fw.fn('theme_cover_overlay', None, C.c_void_p, C.c_void_p)(cover, canvas.p)
+    x = (world.at(cover)[2] - 6) // 2
+    assert pics.draws == [(0, (0, 0, 6, 6), (x, 1, 6, 6))]
+    if failure == 'invalid mask':
+        assert pics.loads == ['file://' + PICK + '.overlay.png']

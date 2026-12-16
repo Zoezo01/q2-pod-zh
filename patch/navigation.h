@@ -657,7 +657,7 @@ extern int *const setting_values[];
 #define CT_TRY CT_DST ".try"    /* the starts that never got CT_TRY_MS into the copy, one digit */
 #define CT_MAX 16384
 /* The pick's copies of its theme's fonts and pictures, CT_FILE_MAX bytes at most (CT_SMALL_MAX for
- * the last two, motion.png and select2.png): each there only while that theme has the file, and
+ * motion.png, select2.png and marks.png): each there only while that theme has the file, and
  * the pick's only while CT_PICK is there (theme_pick.c) */
 #define CT_REGULAR CT_PICK ".regular.ttf"
 #define CT_BOLD CT_PICK ".bold.ttf"
@@ -665,6 +665,8 @@ extern int *const setting_values[];
 #define CT_SELECT CT_PICK ".select.png"
 #define CT_PLAYING CT_PICK ".playing.png"
 #define CT_BACKDROP CT_PICK ".backdrop.png"
+#define CT_OVERLAY CT_PICK ".overlay.png"
+#define CT_MASK CT_PICK ".mask.png"
 #define CT_MOTION CT_PICK ".motion.png"
 #define CT_SELECT2 CT_PICK ".select2.png"
 #define CT_MARKS CT_PICK ".marks.png"
@@ -734,6 +736,8 @@ int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r);
 void theme_pictures_paint(widget_t *w, canvas_t *canvas);
 int theme_pictures_has_marks(void);
 unsigned *theme_pictures_marks(void);
+void theme_cover_clear(void);
+void theme_cover_overlay(widget_t *w, canvas_t *canvas);
 void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area);
 int theme_pictures_ground(void);
 /* theme_motion.c: a picked theme's motion lines; theme_fade_at a fade's start, 0 none */

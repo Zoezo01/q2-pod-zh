@@ -23,16 +23,13 @@ static const char *const copies[][3] = { { "theme.txt", CT_PICK, CT_PAIR },
                                          { "select.png", CT_SELECT, CT_PAIR ".select.png" },
                                          { "playing.png", CT_PLAYING, CT_PAIR ".playing.png" },
                                          { "backdrop.png", CT_BACKDROP, CT_PAIR ".backdrop.png" },
+                                         { "overlay.png", CT_OVERLAY, CT_PAIR ".overlay.png" },
+                                         { "mask.png", CT_MASK, CT_PAIR ".mask.png" },
                                          { "motion.png", CT_MOTION, CT_PAIR ".motion.png" },
                                          { "select2.png", CT_SELECT2, CT_PAIR ".select2.png" },
                                          { "marks.png", CT_MARKS, CT_PAIR ".marks.png" } };
 #define TP_FILES (sizeof copies / sizeof *copies)
-/* The room a pick asks of /mnt/data before TP_KEEP_MB's, in card_room's whole MB: every file at
- * its cap, staged beside the copy it replaces, 976 KB, so 1 MB, as one theme.txt alone is. */
-#define TP_SMALL 3
-#define TP_LARGE (TP_FILES - 1 - TP_SMALL)
-#define TP_BYTES (CT_MAX + TP_LARGE * CT_FILE_MAX + TP_SMALL * CT_SMALL_MAX)
-#define TP_ROOM ((TP_BYTES + (1u << 20) - 1) >> 20)
+#define TP_LARGE (TP_FILES - 1 - 3) /* theme.txt first, three small sheets last */
 /* Left free on /mnt/data (17.7 MB in all) after a pick's copies, for database.db and config.ini
  * to grow. */
 #define TP_KEEP_MB 2
@@ -56,8 +53,8 @@ static void discard(int set) {
  * there every other copy is its theme's.
  * ponytail: a cut among the moves leaves no pick (this start runs the base) and copies of either
  * theme, read by nothing, which the next pick replaces or removes, as it does the .tmp files a cut
- * leaves (976 KB at most, deleted before its room check); a failed rename there loses the old pick,
- * or leaves the new one without that file. */
+ * leaves (1232 KB at most, deleted before its room check); a failed rename there loses the old
+ * pick, or leaves the new one without that file. */
 static int copy_set(const char *id, const char *partner, int half, int theme) {
     int set = partner ? 2 : 1;
     char path[64], tmp[TP_FILES][64], name[CT_NAME];
@@ -66,7 +63,8 @@ static int copy_set(const char *id, const char *partner, int half, int theme) {
     for (unsigned k = 0; k < TP_FILES; ++k)
         if (copies[k][set])
             tk_snprintf(tmp[k], sizeof *tmp, "%s.tmp", copies[k][set]), unlink(tmp[k]);
-    if (!card_room("/mnt/data", TP_ROOM + TP_KEEP_MB, 0)) return -1;
+    /* Most sets fit in 1 MB. Check the reserve again after staging the actual files. */
+    if (!card_room("/mnt/data", 1 + TP_KEEP_MB, 0)) return -1;
     unsigned k = 0;
     for (; k < TP_FILES; ++k) {
         if (!copies[k][set]) continue;
@@ -85,7 +83,7 @@ static int copy_set(const char *id, const char *partner, int half, int theme) {
         free(b);
         if (!ok) break;
     }
-    if (k < TP_FILES || !card_mounted()) {
+    if (k < TP_FILES || !card_mounted() || !card_room("/mnt/data", TP_KEEP_MB, 0)) {
         for (k = 0; k < TP_FILES; ++k)
             if (copies[k][set]) unlink(tmp[k]);
         return -1;

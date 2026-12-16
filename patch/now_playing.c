@@ -218,6 +218,7 @@ static int np_gone(void *win, event_t *event) {
         ng.genre_label = (void *)0;
         np_cancel();
         coverflow_slant_close();
+        theme_cover_clear();
         lyrics_gone(); /* the next page's rows may take its rows' place */
     }
     return 0;
@@ -258,6 +259,7 @@ int np_art_ready(void) {
 }
 /* img_cover takes the player's file of np_art's key, if it has one. */
 static void np_art_load(unsigned key, const char *file) {
+    theme_cover_clear();
     ng.np_art = key;
     if (!file || !st.np_cover) return;
     image_manager_unload_bitmap_by_name(image_manager(), file);
@@ -437,6 +439,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
     /* np_gone leaves a replaced page's state alone: its Genre line is that page's. */
     stop_timer(&ng.genre_timer);
     ng.genre_label = (void *)0;
+    theme_cover_clear();
     st.np_win = win;
     st.np_pos = widget_lookup(win, "label_ipod_pos", 1);
     st.np_album = widget_lookup(win, "label_ipod_album", 1);

@@ -2271,6 +2271,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     paint_into(w, canvas);
     paint_letter(w, canvas);
     paint_cover(w, canvas);
+    if (w && w == st.np_cover) theme_cover_overlay(w, canvas);
     paint_scrubber(w, canvas);
     slider_scrub(w, canvas);
     quick_scrub(w, canvas);
