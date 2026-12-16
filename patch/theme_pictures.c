@@ -14,20 +14,34 @@
  * ponytail: each one held for the run (docs/internals.md, Limits). */
 #include "navigation.h"
 
-enum { PIC_BAR, PIC_SELECT, PIC_PLAYING, PIC_BACKDROP, PIC_MOTION, PIC_SELECT2, PIC_N };
+enum {
+    PIC_BAR,
+    PIC_SELECT,
+    PIC_PLAYING,
+    PIC_BACKDROP,
+    PIC_OVERLAY,
+    PIC_MASK,
+    PIC_MOTION,
+    PIC_SELECT2,
+    PIC_N
+};
 static const char *const urls[PIC_N] = { "file://" CT_BAR,     "file://" CT_SELECT,
                                          "file://" CT_PLAYING, "file://" CT_BACKDROP,
+                                         "file://" CT_OVERLAY, "file://" CT_MASK,
                                          "file://" CT_MOTION,  "file://" CT_SELECT2 };
 /* each one's box, FORMAT.md's largest */
 static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 294 },
-                                              { 375, 320 }, { 256, 128 }, { 128, 64 } };
+                                              { 375, 320 }, { 256, 256 }, { 256, 256 },
+                                              { 256, 128 }, { 128, 64 } };
 /* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
  * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none). */
 static struct {
-    int on, last_shift;
+    int on, last_shift, cover_w, cover_h, cover_track;
     unsigned slide_timer;
     short slide[4];
-    unsigned *pic[PIC_N]; /* bitmap_t */
+    unsigned *pic[PIC_N], *cover_out; /* bitmap_t */
+    const void *cover_src;
+    char cover_name[128];
 } tp __attribute__((section(".scratch")));
 
 /* card_rule_line: "playing slide X Y W H" (inside 375x294) into tp.slide; 1 if verb matched. */
@@ -228,6 +242,85 @@ void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) 
 /* visualizer.c's slid: playing.png reaches past the slide's box, so repaint the whole window. */
 void theme_pictures_page(widget_t *win) {
     if (tp.pic[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
+}
+/* ringnav_paint_bg, on st.np_cover's parent when mask.png is present: hides st.np_cover's own
+ * square draw (opacity 0), multiplies the cover's alpha by mask.png's alpha into a cached RGBA8888
+ * bitmap (rebuilt only on track/cover/size change), and draws it + overlay.png if present. */
+void theme_pictures_cover_parent(widget_t *w, canvas_t *canvas) {
+    if (!tp.on || !w || !st.np_cover || P(st.np_cover, W_PARENT) != w ||
+        !widget_get_visible(st.np_cover) || np_layout() != NP_IPOD)
+        return;
+    unsigned *mask = tp_pic(w, PIC_MASK);
+    if (!mask) return;
+    widget_t *cov = st.np_cover;
+    widget_set_opacity(cov, 0);
+    const char *name = widget_get_prop_str(cov, "image", "");
+    int ww = I(cov, W_W), wh = I(cov, W_H);
+    if (!name || !*name || ww < 1 || wh < 1 || ww > 256 || wh > 256) return;
+    unsigned bm[64];
+    if (widget_load_image(cov, name, bm)) return;
+    const unsigned char *sp = bitmap_lock_buffer_for_read(bm);
+    if (!sp) return;
+    int trk = np_track();
+    if (!tp.cover_out || tp.cover_w != ww || tp.cover_h != wh || tp.cover_track != trk ||
+        tp.cover_src != sp || tk_strcmp(tp.cover_name, name)) {
+        static const unsigned char at[4][4] = BITMAP_RGBA_AT;
+        unsigned sw = bm[0], sh = bm[1], fmt = ((unsigned short *)bm)[7] - 1u;
+        unsigned sline = bitmap_get_line_length(bm);
+        const unsigned char *mp = sw && sh && fmt < 4 ? bitmap_lock_buffer_for_read(mask) : 0;
+        unsigned mw = mask[0], mh = mask[1];
+        if (mp && mw && mh) {
+            if (tp.cover_out && (tp.cover_w != ww || tp.cover_h != wh))
+                bitmap_destroy(tp.cover_out), tp.cover_out = 0;
+            if (!tp.cover_out)
+                tp.cover_out = bitmap_create_ex((unsigned)ww, (unsigned)wh, (unsigned)(ww * 4), 1);
+            unsigned char *dp = tp.cover_out ? bitmap_lock_buffer_for_write(tp.cover_out) : 0;
+            if (dp) {
+                const unsigned char *o = at[fmt];
+                for (int y = 0; y < wh; ++y) {
+                    unsigned sy = (unsigned)y * sh / (unsigned)wh,
+                             my = (unsigned)y * mh / (unsigned)wh;
+                    const unsigned char *sr = sp + sy * sline, *mr = mp + my * mw * 4;
+                    unsigned char *dr = dp + y * ww * 4;
+                    for (int x = 0; x < ww; ++x) {
+                        unsigned sx = (unsigned)x * sw / (unsigned)ww,
+                                 mx = (unsigned)x * mw / (unsigned)ww;
+                        const unsigned char *p = sr + sx * 4;
+                        unsigned ma = mr[mx * 4 + 3];
+                        unsigned char *q = dr + x * 4;
+                        q[0] = p[o[0]], q[1] = p[o[1]], q[2] = p[o[2]];
+                        q[3] = (unsigned char)((unsigned)p[o[3]] * ma / 255);
+                    }
+                }
+                bitmap_unlock_buffer(tp.cover_out);
+                tp.cover_w = ww, tp.cover_h = wh, tp.cover_track = trk, tp.cover_src = sp;
+                tk_snprintf(tp.cover_name, sizeof tp.cover_name, "%s", name);
+            }
+            bitmap_unlock_buffer(mask);
+        }
+    }
+    bitmap_unlock_buffer(bm);
+    if (!tp.cover_out) return;
+    int cx = I(cov, W_X), cy = I(cov, W_Y);
+    rect_t src = { 0, 0, ww, wh }, dst = { cx, cy, ww, wh };
+    canvas_draw_image(canvas, tp.cover_out, &src, &dst);
+    unsigned *ov = tp_pic(w, PIC_OVERLAY);
+    if (ov) {
+        int pw = (int)ov[0], ph = (int)ov[1];
+        rect_t osrc = { 0, 0, pw, ph }, odst = { cx + (ww - pw) / 2, cy + (wh - ph) / 2, pw, ph };
+        canvas_draw_image(canvas, ov, &osrc, &odst);
+    }
+}
+int theme_pictures_has_mask(void) { return tp.on && tp.pic[PIC_MASK] != 0; }
+/* ringnav_paint, after Now Playing's cover draws (when no mask.png): overlay.png centred on
+ * st.np_cover. */
+void theme_pictures_overlay(widget_t *w, canvas_t *canvas) {
+    if (!tp.on || !w || w != st.np_cover || np_layout() != NP_IPOD || tp.pic[PIC_MASK]) return;
+    unsigned *b = tp_pic(w, PIC_OVERLAY);
+    if (!b) return;
+    int pw = (int)b[0], ph = (int)b[1];
+    rect_t src = { 0, 0, pw, ph }, dst = { (I(w, W_W) - pw) / 2, (I(w, W_H) - ph) / 2, pw, ph };
+    canvas_draw_image(canvas, b, &src, &dst);
 }
 /* ringnav_style_gradient, a bg_color: 1 while a list_view paints its ground over a backdrop, which
  * it then clears so the backdrop shows under its rows (Settings' pages, playlists and an album's

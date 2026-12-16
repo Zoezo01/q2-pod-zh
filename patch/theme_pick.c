@@ -19,7 +19,8 @@ extern int ringnav_reboot(void);
 static const char *const copies[][2] = {
     { "theme.txt", CT_PICK },        { "regular.ttf", CT_REGULAR }, { "bold.ttf", CT_BOLD },
     { "bar.png", CT_BAR },           { "select.png", CT_SELECT },   { "playing.png", CT_PLAYING },
-    { "backdrop.png", CT_BACKDROP }, { "motion.png", CT_MOTION },   { "select2.png", CT_SELECT2 }
+    { "backdrop.png", CT_BACKDROP }, { "overlay.png", CT_OVERLAY }, { "mask.png", CT_MASK },
+    { "motion.png", CT_MOTION },     { "select2.png", CT_SELECT2 }
 };
 #define TP_FILES (sizeof copies / sizeof *copies)
 /* The room a pick asks of /mnt/data before TP_KEEP_MB's, in card_room's whole MB: every file at

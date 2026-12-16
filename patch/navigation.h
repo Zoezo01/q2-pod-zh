@@ -646,6 +646,8 @@ extern int *const setting_values[];
 #define CT_SELECT CT_PICK ".select.png"
 #define CT_PLAYING CT_PICK ".playing.png"
 #define CT_BACKDROP CT_PICK ".backdrop.png"
+#define CT_OVERLAY CT_PICK ".overlay.png"
+#define CT_MASK CT_PICK ".mask.png"
 #define CT_MOTION CT_PICK ".motion.png"
 #define CT_SELECT2 CT_PICK ".select2.png"
 #define CT_FILE_MAX 131072
@@ -708,6 +710,9 @@ void theme_pictures_on(int on);
 void theme_pictures_bar(widget_t *bar, canvas_t *canvas);
 int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r);
 void theme_pictures_paint(widget_t *w, canvas_t *canvas);
+void theme_pictures_overlay(widget_t *w, canvas_t *canvas);
+void theme_pictures_cover_parent(widget_t *w, canvas_t *canvas);
+int theme_pictures_has_mask(void);
 void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area);
 int theme_pictures_ground(void);
 /* theme_motion.c: a picked theme's motion lines; theme_fade_at a fade's start, 0 none */

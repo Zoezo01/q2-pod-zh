@@ -1792,7 +1792,7 @@ static void paint_cover(widget_t *w, canvas_t *canvas) {
         coverflow_slant(w, canvas, scheme()->paper & 255);
         return;
     }
-    if (ipod_square_art()) return;
+    if (ipod_square_art() || (w == st.np_cover && theme_pictures_has_mask())) return;
     int x = 0, y0 = 0;
     if (w == st.bc[2]) {
         w = widget_lookup(w, "img_bigcover", 1);
@@ -2829,6 +2829,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     paint_into(w, canvas);
     paint_letter(w, canvas);
     paint_cover(w, canvas);
+    theme_pictures_overlay(w, canvas);
     paint_scrubber(w, canvas);
     slider_scrub(w, canvas);
     quick_scrub(w, canvas);
@@ -3475,6 +3476,7 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
     theme_pictures_paint(w, canvas);
     np_centred_paint(w, canvas);
     np_marks(w, canvas);
+    theme_pictures_cover_parent(w, canvas);
     hold_paint(w, canvas, 0);
     if (w && w == st.search_tabs) search_tabs_paint(w, canvas);
     paint_selection(w, canvas);
