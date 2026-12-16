@@ -3452,6 +3452,7 @@ def test_play_all_plays_the_decade_s_albums_in_order(fw, ui, song):
     Albums(fw, ui, song)
     db, page = era_decade(fw, ui)
     ui.click(page, 0)
+    assert len(fw.calls('getMusicByAlbum')) == len(ERA_ALBUMS)
     (queue, at, cls), = ui.played
     assert [field(r, 'title') for r in queue] == [b'B1', b'B2', b'G1', b'R1'] and at == 0 and cls == LIBRARY
 

@@ -1673,7 +1673,11 @@ def walked(check,patched,tree=deep,stop_at=None):
 folders=[f'{p}/{n}' for p in deep for n in deep[p] if f'{p}/{n}' in deep]
 for check in (0,1):
     want,m=walked(check,False); assert len(m.added)==13 and len(m.listed)==1+2*len(folders)
+    # Stock waits once per entry, and once more on returning from each subfolder.
+    waits=sorted(c[1] for c in m.calls if c[0].startswith('usleep'))
+    assert waits==[1]*(len(m.added)+len(folders))+[2]*len(folders)
     got,m=walked(check,True); assert got==want and sorted(m.listed)==sorted(deep) and m.created==len(folders)
+    assert not any(c[0].startswith('usleep') for c in m.calls)
     for stop_at in range(1,14):
         want,_=walked(check,False,stop_at=stop_at); got,m=walked(check,True,stop_at=stop_at)
         assert got==want and got[0]==0 and len(m.listed)==len(set(m.listed)); passed()
@@ -1827,6 +1831,7 @@ m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,'Two')]
 assert m.update()==['insert']*5 and m.sqls[1]=='drop' and m.rows('time_create')==[777]*5; passed()
 assert m.rows('fileurl')==["/mnt/mmc/it's.flac",'/mnt/mmc/sub/image.flac','/mnt/mmc/sub/image.flac','/mnt/mmc/sub/b.mp3','/mnt/mmc/z.mp3']
 assert m.update()==[] and not m.reads and m.rows('id')==[1,2,3,4,5]; passed()
+assert not any(c[0].startswith('usleep') for c in m.calls)
 m.tree['/mnt/mmc'].append('new.mp3'); m.tree['/mnt/mmc/sub'].remove('b.mp3'); m.info["/mnt/mmc/it's.flac"]=(1,2)
 m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,"Two's")]
 assert m.update()==['update','update','insert','delete'] and [p for a,p in m.reads]==["/mnt/mmc/it's.flac",'/mnt/mmc/new.mp3']

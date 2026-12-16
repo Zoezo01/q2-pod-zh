@@ -819,6 +819,8 @@ SCAN_REFRESH = (0x5e0488, 0x0411fd8d)  # toolsLoadAllFile's existing-song check,
 # slot's move harmless), in the one deque all folders shared: ringnav_scan_subfolder gives each subfolder its own.
 SCAN_SUBFOLDER = (0x5e0580, 0x0320f809)
 SCAN_RELIST = (0x5e05ac, 0x0411e7c8)
+# toolsLoadAllFile sleeps after each song (even unchanged) and each subfolder, in microseconds.
+SCAN_SLEEPS = ((0x5e04c4, 1), (0x5e0590, 2))
 AUDIO_EXTENSION_CALLS = (0x5d8c5c, 0x5da9ac)  # toolsLoadDirectory and recursive scan
 M3U_DIR_CALL = 0x51c218  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
 # toolsParseM3u8Format converts a UTF-16 file (either byte order: one call) and a GB18030 one for system() with
@@ -2840,6 +2842,10 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
           'toolsLoadAllFile: unexpected subfolder call or listing deque')
     patch_word(patched, *SCAN_SUBFOLDER, jal(ps['ringnav_scan_subfolder']), 'a subfolder is listed into its own deque')
     patch_word(patched, *SCAN_RELIST, 0, 'a folder is listed once by the scan')
+    for site, delay in SCAN_SLEEPS:
+        check(word(raw_demo, site - 4) == lw['usleep'] and word(raw_demo, site + 4) == 0x24040000 | delay,
+              f'toolsLoadAllFile: expected usleep({delay})')
+        patch_word(patched, site, 0x0320f809, 0, 'skip the scan delay between entries')
     patch_word(patched, *TAG_TEXT, jal(ps['ringnav_gbk_tag']), 'tag text GBK only when it reads as GBK')
     check(word(raw_demo, GENRE_COPY[0] - 4) == lw['strcpy'],
           'genre copy: expected strcpy import')

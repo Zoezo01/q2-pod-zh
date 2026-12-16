@@ -370,6 +370,20 @@ def test_a_folder_that_didnt_list_keeps_its_songs(lib):
     assert lib.rows() == sorted(lib.card) and not lib.wrote()
 
 
+@pytest.mark.parametrize('new', [False, True])
+def test_another_path_with_the_same_hash_cannot_remove_an_unlisted_song(lib, new):
+    a = f'{ROOT}/Artist 6368/Album 3556/25.flac'
+    b = f'{ROOT}/Artist 6757/Album 3620/01.flac'
+    lib.card = {a: [100, 5, 'Song A']}
+    if not new:
+        lib.card[b] = [101, 5, 'Song B']
+    lib.scan()
+    lib.unlisted = {a}
+    lib.card[b] = [101, 5, 'Song B']
+    lib.scan()
+    assert lib.rows() == [a, b]
+
+
 @pytest.mark.parametrize('dead', ['root', 'read'])
 def test_a_card_pulled_as_the_scan_ends_takes_nothing_away(lib, dead):
     lib.scan()

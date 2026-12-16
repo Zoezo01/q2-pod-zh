@@ -18,7 +18,9 @@ extern int stock_scan_all_trampoline(void *, void *);
 typedef struct {
     unsigned long long key;
     unsigned stamp; /* 0: unknown */
-    unsigned id : 30, seen : 1, changed : 1;
+    /* Only unseen rows need their id for deletion. A walked row uses that space for a second
+     * hash of the file path, independent of the CUE times and the key's 32-bit path hash. */
+    unsigned id_or_path : 30, seen : 1, changed : 1;
 } song_t;
 typedef struct {
     unsigned key[2], stamp; /* song_t's key, low half first */
@@ -41,12 +43,15 @@ static int full_scan __attribute__((section(".scratch"))); /* the row's, taken b
  * path's with ASCII case aside, as the card's. The row's name is left out: it is the path's last
  * part, or a CUE track's title (stock 0x5d7e34), whose edit keeps the row and its place in the
  * album. */
-static unsigned long long song_key(const char *path, int start, int end) {
+static unsigned long long song_key(const char *path, int start, int end, unsigned *file) {
     unsigned long long h = fnv64(FNV64_SEED, path);
-    unsigned dir = FNV_SEED;
-    for (const char *p = path; *p; ++p)
-        dir = (dir ^ ((unsigned)(*p - 'A') < 26u ? (unsigned)*p + 32 : (unsigned char)*p)) *
-              16777619u;
+    unsigned dir = FNV_SEED, hash = 5381;
+    for (const char *p = path; *p; ++p) {
+        unsigned c = (unsigned)(*p - 'A') < 26u ? (unsigned)*p + 32 : (unsigned char)*p;
+        dir = (dir ^ c) * 16777619u;
+        hash = hash * 33 + c;
+    }
+    if (file) *file = hash & 0x3fffffff;
     h = (h ^ (unsigned)start) * 0x100000001b3ull;
     h = (h ^ (unsigned)end) * 0x100000001b3ull;
     return (unsigned long long)dir << 32 | (unsigned)(h ^ h >> 32);
@@ -101,9 +106,9 @@ static int row_known(void *ctx, int n, char **v, char **c) {
     for (int i = 0; i < 4; ++i)
         if (!v[i]) return 1;
     unsigned id = (unsigned)atoi(v[0]);
-    return id >> 30 ||
-           !song_add(&ls.known, &ls.n, &ls.cap,
-                     (song_t){ .key = song_key(v[1], atoi(v[2]), atoi(v[3])), .id = id });
+    return id >> 30 || !song_add(&ls.known, &ls.n, &ls.cap,
+                                 (song_t){ .key = song_key(v[1], atoi(v[2]), atoi(v[3]), 0),
+                                           .id_or_path = id });
 }
 #define SONG_ROWS "select id,fileurl,time,time_end from songtable"
 
@@ -239,19 +244,21 @@ int scan_known(void *row) {
         ls.oom = 1; /* no key to know it by: no stamps */
         return 0;
     }
-    song_t song = { .key = song_key(path, I(row, REC_CUE_START), I(row, REC_CUE_END)),
-                    .stamp = song_stamp(row) }; /* before its tags are read */
+    unsigned file;
+    unsigned long long key = song_key(path, I(row, REC_CUE_START), I(row, REC_CUE_END), &file);
+    song_t song = { .key = key, .id_or_path = file, .seen = 1, .stamp = song_stamp(row) };
     unsigned i = song_at(ls.known, ls.n, song.key);
     /* N equal songs (two sheets for one image) keep N rows, as a full scan */
     while (i < ls.n && ls.known[i].key == song.key && ls.known[i].seen) ++i;
     if (i < ls.n && ls.known[i].key == song.key) {
         song_t *k = ls.known + i;
-        k->seen = 1;
         if (!song.stamp || k->stamp != song.stamp) {
             k->changed = 1;
-            k->stamp = song.stamp && tags_refresh(row, k->id) ? song.stamp : 0;
+            k->stamp = song.stamp && tags_refresh(row, k->id_or_path) ? song.stamp : 0;
             rows_moved(k->stamp != 0);
         }
+        k->id_or_path = file;
+        k->seen = 1;
         ++I(SCAN_SONGS, 0);
         return 1;
     }
@@ -261,12 +268,11 @@ int scan_known(void *row) {
 }
 
 /* Whether the walk met key's file, in this row or another (a sheet added, edited or removed). */
-static int file_seen(unsigned long long key) {
-    unsigned i = song_at(ls.known, ls.n, key >> 32 << 32);
-    for (; i < ls.n && ls.known[i].key >> 32 == key >> 32; ++i)
-        if (ls.known[i].seen) return 1;
-    i = song_at(ls.added, ls.added_n, key >> 32 << 32);
-    return i < ls.added_n && ls.added[i].key >> 32 == key >> 32;
+static int file_seen(const song_t *songs, unsigned n, unsigned long long key, unsigned file) {
+    unsigned i = song_at(songs, n, key >> 32 << 32);
+    for (; i < n && songs[i].key >> 32 == key >> 32; ++i)
+        if (songs[i].seen && songs[i].id_or_path == file) return 1;
+    return 0;
 }
 /* A row the walk never met goes only when its file is gone or was met as another row. A file that
  * is there but was not met, or that can't be asked about, keeps its row: the listing of its folder
@@ -274,15 +280,18 @@ static int file_seen(unsigned long long key) {
  * letter's case keeps the old row too, until Full scan. */
 static int row_gone(void *ctx, int n, char **v, char **c) {
     if (toolsGetUserStop() || !v[0] || !v[1] || !v[2] || !v[3]) return 1;
-    unsigned long long key = song_key(v[1], atoi(v[2]), atoi(v[3]));
+    unsigned file;
+    unsigned long long key = song_key(v[1], atoi(v[2]), atoi(v[3]), &file);
     unsigned i = song_at(ls.known, ls.n, key), id = (unsigned)atoi(v[0]), sx[64],
              len = strlen(ls.root);
-    while (i < ls.n && ls.known[i].key == key && ls.known[i].id != id) ++i;
-    if (i == ls.n || ls.known[i].key != key || ls.known[i].seen) return 0;
+    while (i < ls.n && ls.known[i].key == key && (ls.known[i].seen || ls.known[i].id_or_path != id))
+        ++i;
+    if (i == ls.n || ls.known[i].key != key) return 0;
     if (strncmp(v[1], ls.root, len) || v[1][len] != '/') return 0;
     int error = ringnav_statx(ls.fd, v[1] + len + 1, 0, 1 /* TYPE */, sx); /* the errno itself */
     if (error == 2 /* ENOENT */ || error == 20 /* ENOTDIR */ ||
-        (!error && !ls.failed && file_seen(key)))
+        (!error && !ls.failed &&
+         (file_seen(ls.known, ls.n, key, file) || file_seen(ls.added, ls.added_n, key, file))))
         ls.gone[ls.gone_n++] = id;
     return 0;
 }
@@ -324,7 +333,7 @@ static int scan_purge(void) {
     if (ls.gone && unseen <= SCAN_IDS) {
         /* A few missing files: look up just their rows by primary key. */
         for (unsigned i = 0, k = 0; i < ls.n && k < unseen; ++i)
-            if (!ls.known[i].seen) ls.gone[k++] = ls.known[i].id;
+            if (!ls.known[i].seen) ls.gone[k++] = ls.known[i].id_or_path;
         if (scan_ids(ls.gone, unseen, 0)) ls.gone_n = 0;
     } else if (ls.gone && sqlite3_exec(P(SHARED_DB, 0), SONG_ROWS, row_gone, 0, 0))
         ls.gone_n = 0;

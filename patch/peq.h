@@ -571,6 +571,7 @@ void favourites_scanned(void); /* playlist_repair.c: the same, My Fav repaired a
 int thread_lower(int idle);    /* coverflow_loader.c: a worker's nice 19 and its I/O class */
 /* coverflow.c: the o32 statx syscall, as demo imports none */
 int ringnav_statx(int dirfd, const char *path, int flags, unsigned mask, void *buf);
+void *album_tracks_in_order(void *tracks, void *album); /* consumes the album name's tracks */
 void *coverflow_album_tracks(void *r);
 void *coverflow_cover_tracks(void *r); /* as Cover Flow lists them: Hide Duplicate Songs */
 /* coverflow_art.c: qsort's order of unsigned keys; whether key is in keys[0..n), sorted so, and the

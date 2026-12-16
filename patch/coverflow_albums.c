@@ -994,9 +994,9 @@ int album_before(const void *pa, const void *pb) {
     return d ? d : I(a, REC_CUE_START) - I(b, REC_CUE_START);
 }
 
-/* album's tracks (getMusicByAlbum finds every album of its name) in album order, in a new deque;
- * all of them in stock's name order when out of memory. */
-static void *in_order(void *tracks, void *album) {
+/* Take ownership of tracks (every album of this name) and return just album's in album order.
+ * Out of memory, return the original deque in stock's name order. */
+void *album_tracks_in_order(void *tracks, void *album) {
     unsigned n = 0;
     void **v = calloc(deque_size(tracks) + 1, sizeof *v);
     if (!v) return tracks;
@@ -1032,7 +1032,7 @@ const char *track_name(char *buf, unsigned size, void *t) {
 
 void *coverflow_album_tracks(void *r) {
     int n;
-    return in_order(staged_music(albums, r, &n), r);
+    return album_tracks_in_order(staged_music(albums, r, &n), r);
 }
 /* Hide Duplicate Songs: the title tag, then the artist (ASCII case aside), so a card's copies of a
  * song list it once, whatever their disc and track numbers (one copy's DISCNUMBER missing, or its

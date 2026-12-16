@@ -626,10 +626,8 @@ static void *era_record(unsigned i, void **songs, int *n) {
         if (!strcmp(P(deque_at(*songs, k), REC_PATH), era.v[i].path)) return deque_at(*songs, k);
     return 0;
 }
-/* Every album's tracks, in the page's order, each in album order; an album whose query failed is
- * skipped, and 0 if every album's did.
- * ponytail: two queries an album, as Coverflow's All albums; one decade query split back into
- * albums if a large decade drags. */
+/* era_record already has all the name's tracks. Keep the album's in order from that same query.
+ * Skip a failed query even if it yielded some rows, and return 0 if every query failed. */
 static void *era_songs(void) {
     void *all = song_list();
     unsigned failed = 0;
@@ -637,9 +635,11 @@ static void *era_songs(void) {
         int n;
         void *songs, *r = era_record(i, &songs, &n);
         failed += n < 0;
-        void *t = r && n >= 0 ? coverflow_album_tracks(r) : 0;
-        for (unsigned j = 0; t && j < deque_size(t); ++j) _deque_push_back(all, deque_at(t, j));
-        if (t) deque_destroy(t);
+        if (r && n >= 0) {
+            songs = album_tracks_in_order(songs, r);
+            for (unsigned j = 0; j < deque_size(songs); ++j)
+                _deque_push_back(all, deque_at(songs, j));
+        }
         deque_destroy(songs);
     }
     if (era.m && failed == era.m) return deque_destroy(all), (void *)0;
@@ -652,7 +652,7 @@ static int era_song_rows(void *sql) {
 }
 /* Shuffle's songs: the Library's music in the open page's ALBUM_GROUP groups, matched on
  * ALBUM_GROUP's keys, in one query, so only the decade's records are made, not the library's. Its
- * order is about to be shuffled, so era_songs' two queries an album would only cost time. An empty
+ * order is about to be shuffled, so era_songs' query per album would only cost time. An empty
  * list without albums (no decade to ask for); 0 if the query failed. */
 static void *era_shuffle_songs(void) {
     char sql[2048];
