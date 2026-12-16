@@ -241,6 +241,27 @@ def field(fw, wall, u, v, aspect=375 / 320):
     return list((C.c_float * 3).from_address(out))
 
 
+def test_an_unknown_wallpaper_clears_all_three_channels(fw):
+    out = (C.c_float * 3)(1, 1, 1)
+    fw.fn('lockscreen__wall_field', None, C.c_int, C.c_float, C.c_float, C.c_float, C.c_void_p)(99, 0.5, 0.5, 1, out)
+    assert list(out) == [0, 0, 0]
+
+
+def test_the_dither_rounds_each_pixel_of_the_gradient(fw):
+    """On a grid row the colour runs straight between two samples. Stepping five rows at a time visits
+    all four rows of the Bayer tile. Allow a thousandth of a level at a rounding boundary."""
+    w, h = 76, 66
+    _, rows = render(fw, AURORA, w, h)
+    for y in range(0, h, 5):
+        samples = [field(fw, AURORA, x / (w - 1), y / (h - 1), w / h) for x in range(0, w, 5)]
+        for x, px in enumerate(rows[y][:-1]):
+            i, step = divmod(x, 5)
+            dither = (BAYER[y % 4][x % 4] + 0.5) / 16
+            for a, b, level in zip(samples[i], samples[i + 1], rgb(px)):
+                value = 255 * (a + (b - a) * step / 5) + dither
+                assert -0.001 <= value - level <= 1.001, (x, y, value, level)
+
+
 def test_the_vignette_darkens_tide_s_flat_sky_toward_its_edges(fw):
     """Tide's navy above its waves is one colour across: there only the vignette shows, brightest in the middle and
     darker toward either edge alike."""
