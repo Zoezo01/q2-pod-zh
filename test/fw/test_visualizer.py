@@ -1581,10 +1581,16 @@ def test_the_contour_draws_its_lines_in_6_shades_dark_to_bright(fw):
     shades = [rgb(c) for _, c, _ in lines]
     assert all(sum(channels(a)) < sum(channels(b)) for a, b in zip(shades, shades[1:]))
     alphas = [c >> 24 for _, c, _ in lines]
-    assert len(alphas) == 6 and alphas[0] > 0 and alphas == sorted(alphas)  # every shade shows, none fainter than below
+    assert alphas == [0x90, 0xb0, 0xd0, 0xe8, 0xff, 0xff]
     assert lines[-1][2]  # a loud frame reaches the brightest shade
     points = (W - 1) // CONTOUR_STEP + 2  # every CONTOUR_STEP px, and the page's right edge
     assert sum(len(s) for _, _, s in lines) == CONTOUR_LINES * (points - 1)  # each segment in one shade
+
+
+def test_the_contour_rounds_the_strokes_where_shades_meet_then_resets_the_pen(fw):
+    _, pen, _ = styled(fw, CONTOUR)
+    caps = [(op, args) for op, args in pen.log[pen.since:] if op in ('set_line_cap', 'stroke')]
+    assert caps == [('set_line_cap', (b'round',))] + [('stroke', ())] * 6 + [('set_line_cap', (b'butt',))]
 
 
 def test_the_contour_is_in_the_accent_s_palette(fw):
@@ -1666,6 +1672,19 @@ def test_each_ridgeline_is_drawn_whole_once(fw, width):
     drawn = sorted(seg for _, _, segs in marks for seg in segs)
     want = sorted(((xs[i], line[i]), (xs[i + 1], line[i + 1])) for line in ridge for i in range(n - 1))
     assert len(drawn) == len(want) and flat(flat(drawn)) == pytest.approx(flat(flat(want)), abs=1e-3)
+
+
+def test_the_contour_keeps_both_mounds_and_the_ripples_in_place_during_a_kick(fw):
+    """A mixed frame at a fixed time. Sample across the page at the edges and through both mounds.
+    A change in ripple phase can move the crests while preserving the peak and the overall swing."""
+    levels = [0.0] * 16 + [0.8] * 24 + [0.35] * 24
+    _, ridge = contour_frame(fw, spin=0.63, kick=0.8, bass=0.65, level=levels)
+    for line, heights in [(1, (35.9, 17.1, 18.6, 18.3, 29.5)),
+                          (6, (62.3, 23.4, 2.0, 8.3, 48.0)),
+                          (10, (96.7, 67.0, 57.2, 19.2, 71.2)),
+                          (16, (148.4, 131.9, 127.4, 121.1, 139.3))]:
+        samples = [ridge[line][i] for i in (0, 10, 16, 23, -1)]
+        assert samples == pytest.approx(heights, abs=0.2), line
 
 
 def test_the_contour_drifts_with_time_at_steady_levels(fw):
