@@ -483,6 +483,60 @@ def library_queries(stock, demo):
         assert db.execute(count).fetchall() == [(3,)]
         assert 'Count' in [row[1] for row in db.execute('explain ' + count)]
 
+def dac_filter(module):
+    """Run V1.39's relocated dac_set_filter with I²C transfers and msleep recorded."""
+    import struct
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+
+    text, bss, rodata, sleep = 0x10000, 0x20000, 0x30000, 0x40000
+    u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32)
+    u.mem_map(text, 0x50000)
+    u.mem_write(text, module[0x70:0x70+0x1e80])
+    u.mem_write(rodata, module[0x2890:0x3090])
+    assert u.mem_read(text+0x1b5c, 4) == struct.pack('<I', 0x2c820005)
+    # Page-aligned bases leave the low half of each relocation intact.
+    for i, (sym, base) in enumerate(((18, bss), (194, sleep), (10, rodata), (3, text))):
+        hi, a, lo, b = struct.unpack_from('<4I', module, 0x6294+16*i)
+        assert (a, lo, b) == (sym*256+5, hi+4, sym*256+6) and 0x12ec <= hi < 0x1400
+        u.mem_write(text+hi, struct.pack('<H', base >> 16))
+    assert not any(module[0x62d4:0x633c])
+    writes = []
+    def call(cpu, address, size, ctx):
+        chip, reg, value = (cpu.reg_read(UC_MIPS_REG_A0+i) for i in range(3))
+        writes.append(chip if address == sleep else (chip, reg, value))
+        cpu.reg_write(UC_MIPS_REG_V0, int(len(writes) != failed))
+    for address in (text+0x2e8, sleep):
+        u.mem_write(address, struct.pack('<II', 0x03e00008, 0))  # jr ra; nop
+        u.hook_add(UC_HOOK_CODE, call, begin=address, end=address)
+    def run(old, new, power=2, clock=1, fail=0):
+        nonlocal failed
+        failed = fail
+        writes.clear()
+        u.mem_write(bss+0x56, bytes([old]))
+        u.mem_write(bss+0x61, bytes([clock, power]))
+        u.reg_write(UC_MIPS_REG_A0, new)
+        u.reg_write(UC_MIPS_REG_RA, 0x50000)
+        u.reg_write(UC_MIPS_REG_SP, 0x5fff0)
+        u.emu_start(text+0x12ec, 0x50000, count=1000)
+        assert u.reg_read(UC_MIPS_REG_SP) == 0x5fff0
+        return u.mem_read(bss+0x56, 1)[0]
+    def chips(reg, val):
+        return [(i, reg, val) for i in (0x31, 0x32, 0x30, 0x33)]
+    failed = 0
+    mute, release = chips(0x90003, 0xa3), chips(0x90003, 0xa0)
+    for old in range(5):
+        for new, val in enumerate((0x42, 0xc2, 0x02, 0x82, 0x22)):
+            change = chips(0x90000, val)
+            assert run(old, new) == new
+            assert writes == (mute + [150] + change + release if 4 in (old, new) else change)
+    for i in range(1, 5):
+        assert run(2, 4, fail=i) == 2 and writes == mute + release
+        assert run(4, 1, fail=i+5) == 4 and writes[-4:] == release
+    assert run(0, 4, power=1) == 4 and not writes
+    assert run(4, 1, clock=0) == 1 and not writes
+    assert run(1, 255) == 0 and writes == chips(0x90000, 0x42)
+
 def validate_assets(directory):
     import functools, json, struct, subprocess
     from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
@@ -549,7 +603,7 @@ def validate_assets(directory):
         return subprocess.check_output(['unsquashfs', '-cat', str(directory/image), rel])
     # Stock's other executables and libraries ship their .pdr zeroed too (build.py zero_pdr), each otherwise stock's;
     # hciplayer's, patched, too.
-    from build import zero_pdr
+    from build import zero_pdr, DAC_CODEC, patch_dac_filter
     for rel in ('usr/bin/shairport', 'release/bin/libawtk.so', 'usr/lib/libasound.so.2.0.0'):
         old = read('stock.squashfs', rel)
         assert read('rootfs.squashfs', rel) == zero_pdr(old, rel) != old, rel
@@ -583,7 +637,7 @@ def validate_assets(directory):
     patched_ui = set(UI_ASSETS)
     assert set(changed) == {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
         'release/assets/default/raw/styles/'+p for p in AUDIT['styles']} | {
-        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, *WEB} | {
+        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, *WEB} | {
         'usr/share/web/cgi-bin/%s.cgi' % n for n in ('create', 'delete', 'list', 'download', 'upload')} | {
         xx+n for n in STOCK_NAMED_ICONS}
     master = (ROOT/'assets/icons/default_album_home.png').read_bytes()
@@ -613,6 +667,12 @@ def validate_assets(directory):
         assert read('rootfs.squashfs', xx+name) == (ROOT/'assets/icons'/name).read_bytes(), name
     for name in STOCK_NAMED_ICONS:  # stock V1.39's Album Wall card icons have Cover Flow's names: ours take their place
         assert name in ICONS and changed[xx+name] == dict(original_sha256=sha(read('stock.squashfs', xx+name)), sha256=sha((ROOT/'assets/icons'/name).read_bytes()))
+    old, new = read('stock.squashfs', DAC_CODEC), read('rootfs.squashfs', DAC_CODEC)
+    assert changed[DAC_CODEC] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == patch_dac_filter(old) and len(new) == len(old)
+    dac_filter(new)
+    start = fileoff(demo, 0x781f20)
+    assert demo[start+128:start+160] == b'NOS'.ljust(32, b'\0')
     tag_old, tag_new = read('stock.squashfs', TAG_C), read('rootfs.squashfs', TAG_C)
     assert tag_new == zero_pdr(patch_m4b_cover(tag_old), TAG_C)
     assert changed[TAG_C] == dict(original_sha256=sha(tag_old), sha256=sha(tag_new))

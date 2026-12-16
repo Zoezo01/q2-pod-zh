@@ -583,6 +583,7 @@ BT_SILENCE_SITES = ((0x41463c, 0x8e460030, 'j', 'timeout'), (0x414664, 0x0000282
                     (0x42d07c, 0x0041461c, None, 0x00414780))
 # platform_init's crash watchdog forks pgrep every 2 s; 10 s is still quick to reboot a dead UI.
 WATCHDOG = 'usr/bin/checkappprocess.sh'
+DAC_CODEC = 'module_driver/codec_cs43131.ko'
 WATCHDOG_SLEEP = (b'\tsleep 2\n', b'\tsleep 10\n')
 # The config a reset copies to /mnt/data: Enlarged Album Art (10 s wait) and Standby start off. So does stock's Wheel Function: Q2 Pod runs stock in Volume Mode whatever the key holds (WHEEL_MODE), and a Q2 reset here and returned to stock gets Menu Mode, the default stock's changelog names and a missing key gives (the shipped file says 1).
 DEFAULT_CONFIG = 'release/assets/default/raw/config.ini'
@@ -1877,6 +1878,23 @@ def timezone_offset(label):
 # The rows, west to east: the saved index each row shows.
 TIMEZONE_ORDER = sorted(range(len(TIMEZONES)), key=lambda i: (timezone_offset(TIMEZONES[i][0]), TIMEZONES[i][0]))
 
+def patch_filter_page(demo):
+    from ipod import patch_word
+    # The row builder copies this whole table onto its stack. Fit all five
+    # labels there, keeping the four translated keys and their saved indices.
+    start = fileoff(demo, 0x781f20)
+    keys = (b'filter_fast', b'filter_slow', b'filter_delayfast', b'filter_delayslow')
+    check(demo[start:start+256] == b''.join(k.ljust(64, b'\0') for k in keys), 'Unexpected DAC filter labels')
+    demo[start:start+256] = b''.join(k.ljust(32, b'\0') for k in (*keys, b'NOS')).ljust(256, b'\0')
+    for address, old, new in (
+        (0x4ba7c4, 0x00122980, 0x00122940),  # label stride
+        (0x4baea0, 0x24020004, 0x24020005),  # create the rows
+        (0x4ba568, 0x2e030004, 0x2e030005),  # accept the click
+        (0x4ba610, 0x24020004, 0x24020005),  # move the checkmark
+        (0x507e80, 0x2c440004, 0x2c440005),  # restore PLAYSET FILTER at boot
+    ):
+        patch_word(demo, address, old, new, 'Digital Filters: NOS')
+
 def patch_timezones(demo):
     # Keep the stock indices so saved zones survive; fit the extra rows in the existing table.
     start = fileoff(demo, 0x782f90)
@@ -2547,6 +2565,28 @@ def assemble(src, base, *defines):
         run('llvm-objcopy', '-O', 'binary', '-j', '.text', d/'s.elf', d/'s.bin')
         return (d/'s.bin').read_bytes(), symbols(d/'s.elf')
 
+def patch_dac_filter(raw):
+    """V1.39 only. Retain the module's layout, stock I²C helper and both callers of dac_set_filter."""
+    check(sha(raw) == '43c95bb3f92e07f9461007b5de3b304fe3670025bbe6c2226d18864b3d3101f5',
+          'Unexpected CS43131 module')
+    image = bytearray(raw)
+    # codec_cs43131_ioctl compares the unsigned filter number with 4. The fifth
+    # entry (0x22) already exists in the driver's table at .rodata + 0x80.
+    text, start = 0x70, 0x12ec
+    struct.pack_into('<I', image, text+0x1b5c, 0x2c820005)  # sltiu v0,a0,5
+    code, syms = assemble('dac_filter', 0x10000)
+    check(len(code) <= 0x1400-start, 'DAC filter exceeds its slot')
+    image[text+start:text+0x1400] = code.ljust(0x1400-start, b'\0')
+    # Replace only this function's first 21 .rel.text entries. Four HI16/LO16
+    # pairs, then R_MIPS_NONE. The unused last instruction at 0x1400 supplies
+    # the LO16 paired with another function's HI16 at 0x18b0. Keep both.
+    pairs = (('state', 0x12), ('delay', 0xc2), ('filters', 0x0a), ('writer', 3))
+    for i, (label, symbol) in enumerate(pairs):
+        at = start + syms[label] - 0x10000
+        struct.pack_into('<4I', image, 0x6294+i*16, at, symbol<<8 | 5, at+4, symbol<<8 | 6)
+    image[0x6294+len(pairs)*16:0x633c] = bytes((21-2*len(pairs))*8)
+    return bytes(image)
+
 def bt_silence():
     """tools/bt_silence.S linked at BT_SILENCE: its bytes and symbols."""
     return assemble('bt_silence', BT_SILENCE, f'-DBUDGET={BT_SILENCE_SAMPLES}')
@@ -2707,6 +2747,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check_layout(payload, ps)
     patched = bytearray(raw_demo)
     patch_timezones(patched)
+    patch_filter_page(patched)
     def jump(off, name): patched[off:off+8] = struct.pack('<II', j(ps[name]), 0)
     for name, (address, replacement, _) in HOOKS.items():
         check(syms[name] == address, f'{name}: callback address mismatch')
@@ -3155,6 +3196,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         removed.append(line.group().split()[:6])
         p = p[:line.start()]+p[line.end():]
     for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (TAGLIB, patch_id3_frames, 'libtag.so.2.0.1'), (FONT, lambda d: cjk_default, 'default.ttf'),
+                            (DAC_CODEC, patch_dac_filter, 'codec_cs43131.ko'),
                             *((p, lambda d, p=p: patch_web(p, d), p.rsplit('/', 1)[-1]) for p in WEB)):
         original = cat(path)
         data = fix(original)

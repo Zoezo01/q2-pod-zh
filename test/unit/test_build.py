@@ -282,6 +282,37 @@ def test_timezone_offset(label, minutes):
     assert build.timezone_offset(label) == minutes
 
 
+def test_filter_page_keeps_the_four_keys_and_accepts_nos_at_boot():
+    demo = image()
+    start = build.fileoff(demo, 0x781f20)
+    with pytest.raises(ValueError, match='Unexpected DAC filter labels'):
+        build.patch_filter_page(demo)
+    keys = [b'filter_fast', b'filter_slow', b'filter_delayfast', b'filter_delayslow']
+    demo[start:start + 256] = b''.join(k.ljust(64, b'\0') for k in keys)
+    sites = (0x4ba7c4, 0x4baea0, 0x4ba568, 0x4ba610, 0x507e80)
+    for addr, old in zip(sites, (0x00122980, 0x24020004, 0x2e030004, 0x24020004, 0x2c440004)):
+        struct.pack_into('<I', demo, build.fileoff(demo, addr), old)
+    build.patch_filter_page(demo)
+    assert demo[start:start + 256] == b''.join(k.ljust(32, b'\0') for k in [*keys, b'NOS']).ljust(256, b'\0')
+    assert [struct.unpack_from('<I', demo, build.fileoff(demo, a))[0] for a in sites] == [
+        0x00122940, 0x24020005, 0x2e030005, 0x24020005, 0x2c440005]
+
+
+def test_dac_filter_refuses_an_unknown_module_or_a_function_that_would_not_fit(monkeypatch):
+    raw = bytes(0x8000)
+    with pytest.raises(ValueError, match='Unexpected CS43131 module'):
+        build.patch_dac_filter(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: '43c95bb3f92e07f9461007b5de3b304fe3670025bbe6c2226d18864b3d3101f5')
+    monkeypatch.setattr(build, 'assemble', lambda *_: (bytes(0x115), {}))
+    with pytest.raises(ValueError, match='DAC filter exceeds its slot'):
+        build.patch_dac_filter(raw)
+    labels = {k: 0x10000 + 8 * i for i, k in enumerate(('state', 'delay', 'filters', 'writer'))}
+    monkeypatch.setattr(build, 'assemble', lambda *_: (b'code', labels))
+    patched = build.patch_dac_filter(raw)
+    assert len(patched) == len(raw) and patched[0x135c:0x1360] == b'code'
+    assert struct.unpack_from('<4I', patched, 0x6294) == (0x12ec, 0x1205, 0x12f0, 0x1206)
+
+
 def zones():
     demo = image()
     start = build.fileoff(demo, 0x782f90)
