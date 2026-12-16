@@ -484,9 +484,9 @@ def test_minimal_modern_and_compact_take_a_card_themes_colours_and_the_classics_
 
 
 def test_card_colors_needs_one_scheme_array_for_both_halves():
-    classic = theme.builtins()[1]
-    with pytest.raises(theme.ThemeError, match='card.theme.colors needs one scheme array for both halves'):
-        theme.validate({**classic, 'card_colors': 1}, 't.xml')
+    t = {**theme.builtins()[1], 'card_colors': 1}
+    assert error(theme.validate, t, 't.xml') == (
+        f"t.xml:{t['line']}: card.theme.colors needs one scheme array for both halves")
 
 
 def test_card_colors_take_the_ipod_set_and_one_other(tmp_path):
@@ -690,9 +690,12 @@ def test_coverflow_thumb_is_every_themes():  # the page's numbers, all retunable
 
 def test_coverflow_arch_needs_its_numbers():  # th_arch's divisors, and a span of an album at least
     c = theme.builtins()[0]
-    for bad in ({'cf.arch_tau': 0}, {'cf.arch_in': 0}, {'cf.arch_out': 0}, {'cf.arch_span': 99}, {'cf.arch_full': c['cf.arch_at']}):
-        with pytest.raises(theme.ThemeError, match='coverflow.shelf: arch_span'):
-            theme.validate({**c, **bad}, 't.xml')
+    prefix = f"t.xml:{c['line']}: coverflow.shelf: arch_span"
+    for field in ('arch_tau', 'arch_in', 'arch_out'):
+        assert error(theme.validate, {**c, f'cf.{field}': 0}, 't.xml') == f'{prefix} needs {field}'
+    for bad in ({'cf.arch_span': 99}, {'cf.arch_full': c['cf.arch_at']}):
+        assert error(theme.validate, {**c, **bad}, 't.xml') == (
+            f'{prefix} must be an album (100) or more, and arch_full must pass arch_at')
     theme.validate({**c, 'cf.arch_span': 100}, 't.xml')
     theme.validate({**c, 'cf.arch_span': 0, 'cf.arch_tau': 0, 'cf.arch_full': 0}, 't.xml')  # no arch: the row at speed, none read
 
@@ -1013,6 +1016,16 @@ def test_validate_rejects_mode(body, message):
     assert error(theme.validate, resolved(body), 't.xml') == f't.xml:1: {message}'
 
 
+def test_validate_checks_the_light_override():
+    # Check the resolved table, including inherited values, independently of the XML reader.
+    t = theme.builtins()[0]
+    light = {**t['light'], 'page_fill': 0xffffff}
+    theme.validate({**t, 'light': light}, 't.xml')
+    light['page_fill'] += 1
+    assert error(theme.validate, {**t, 'light': light}, 't.xml') == (
+        f"t.xml:{t['line']}: pages.own.fill: 16777216 outside 0..16777215")
+
+
 @pytest.mark.parametrize('body, message', [
     ('<colorScheme paper="#ffffff"/>', "scheme.paper: the dark half's is #000000; write light.paper"),
     ('<colorScheme dark.ink="#ffffff"/>', "scheme.ink: the dark half's is #ffffff; write light.ink"),
@@ -1060,8 +1073,32 @@ def test_a_band_stated_in_one_half_is_not_derived(half):
 
 
 def test_replacing_the_palette_clears_derive():
-    t = resolved('<colorSchemes accents="graphite" derive="gloss"/><colorSchemes accents="cobalt"/>')
-    assert t['schemes'][4]['sel'] == ()
+    palette = '<colorSchemes accents="graphite" derive="gloss"/>'
+    t = resolved(palette)
+    assert t['derive'] == 'gloss' and t['schemes'][0]['sel']
+    t = resolved(palette + '<colorSchemes accents="cobalt"/>')
+    assert 'derive' not in t and t['schemes'][4]['sel'] == ()
+
+
+def test_gloss_uses_only_the_offered_accent_and_its_top_tone(monkeypatch):
+    # The shipped top and bottom tones coincide. Give Cobalt the top of Classic Blue and keep its own bottom.
+    tones = theme.ACCENT_TONES.copy()
+    tones[4] = [theme.GLOSS[2][1], *tones[4][1:]]
+    monkeypatch.setattr(theme, 'ACCENT_TONES', tones)
+    derived = []
+    gloss = theme.derive_gloss
+
+    def record(row):
+        derived.append(row)
+        return gloss(row)
+
+    monkeypatch.setattr(theme, 'derive_gloss', record)
+    t = resolved('<view name="card"><element name="theme" colors="0"/></view>'
+                 '<colorSchemes accents="cobalt" derive="gloss"/><option setting="accent" key="ACCENT" default="cobalt"/>')
+    theme.validate(t, 't.xml')
+    assert derived == [tones[4]]  # no bands computed for rows that will be discarded
+    cobalt = t['schemes'][4]
+    assert (cobalt['sel'], cobalt['sel_edge'], cobalt['sel_tall_edge']) == (theme.GLOSS, theme.GLOSS_EDGE, theme.GLOSS_TALL_EDGE)
 
 
 def test_derived_selection_edges():
@@ -1133,6 +1170,23 @@ def test_own_scheme_rejects(body, message):
 def test_own_scheme_label_takes_48_bytes():
     t = resolved(f'<colorScheme name="sky" base="cobalt" label="{"é" * 24}"/>')
     assert theme.scheme_names(t)[12:] == ['sky'] and t['schemes'][12]['label'] == 'é' * 24
+
+
+def test_inherited_scheme_can_be_offered_again():
+    # Plain hides Sky. A theme extending Plain can still offer Sky by name, with its original colours.
+    themes = {'minimal': theme.load(THEMES/'minimal/theme.xml')}
+    for index, (name, parent, body) in enumerate([
+        ('base', 'minimal', '<colorScheme name="sky" base="cobalt" label="Sky" muted="#123456"/>'),
+        ('plain', 'base', '<colorSchemes accents="graphite"/>'),
+        ('both', 'plain', '<colorSchemes accents="graphite sky"/>'),
+    ], 1):
+        xml = f'<theme format="1" id="{name}" name="{name}" index="{index}" extends="{parent}">{body}</theme>'
+        themes[name] = theme.parse(xml, f'{name}.xml')
+    assert theme.resolve(themes['plain'], themes)['accents'] == 1
+    t = theme.resolve(themes['both'], themes)
+    theme.validate(t, 'both.xml')
+    assert t['accents'] == 0x1001 and theme.scheme_names(t)[12:] == ['sky']
+    assert t['schemes'][12]['muted'] == 0x123456
 
 
 def test_own_scheme_restated_is_its_row():
