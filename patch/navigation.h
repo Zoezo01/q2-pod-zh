@@ -738,6 +738,7 @@ int theme_pictures_has_marks(void);
 unsigned *theme_pictures_marks(void);
 void theme_cover_clear(void);
 void theme_cover_overlay(widget_t *w, canvas_t *canvas);
+void theme_pictures_poll(void);
 void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area);
 int theme_pictures_ground(void);
 /* theme_motion.c: a picked theme's motion lines; theme_fade_at a fade's start, 0 none */

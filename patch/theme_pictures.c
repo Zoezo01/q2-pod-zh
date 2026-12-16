@@ -38,16 +38,27 @@ static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375,
 /* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
  * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none). */
 static struct {
-    int on, last_shift;
-    unsigned slide_timer;
+    int on, last_shift, spin, spin_step, cover_step, spin_idle;
+    unsigned slide_timer, spin_timer;
     short slide[4];
     int paired, other;
     unsigned *cover, cover_key;
     unsigned *set[2][PIC_N]; /* bitmap_t, the pick and its partner */
 } tp __attribute__((section(".scratch")));
 
-/* card_rule_line: "playing slide X Y W H" (inside 375x294) into tp.slide; 1 if verb matched. */
+/* card_rule_line: "playing slide X Y W H" (inside 375x294) or "cover spin [MS]" (25..400 ms per
+ * 2 deg step, default 33 = 30 FPS); 1 if verb matched. */
 int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
+    if (k >= 2 && n[0] == 5 && !strncmp(w[0], "cover", 5) && n[1] == 4 &&
+        !strncmp(w[1], "spin", 4)) {
+        if (k == 2) {
+            tp.spin = 33;
+        } else if (k == 3) {
+            int ms = 0;
+            if (card_whole(w[2], n[2], &ms) && ms >= 25 && ms <= 400) tp.spin = ms;
+        }
+        return 1;
+    }
     if (k < 2 || n[0] != 7 || strncmp(w[0], "playing", 7) || n[1] != 5 || strncmp(w[1], "slide", 5))
         return 0;
     int v[4];
@@ -59,8 +70,11 @@ int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
     for (int i = 0; i < 4; ++i) tp.slide[i] = (short)v[i];
     return 1;
 }
-/* card_theme.c's drop: clear playing slide rect. */
-void theme_pictures_clear(void) { memset(tp.slide, 0, sizeof tp.slide), tp.last_shift = 0; }
+/* card_theme.c's drop: clear playing slide rect and cover spin. */
+void theme_pictures_clear(void) {
+    memset(tp.slide, 0, sizeof tp.slide);
+    tp.last_shift = tp.spin = tp.spin_step = 0;
+}
 
 /* card_theme_load, once its guard counts the start: on while it runs the pick's copy (ct.store),
  * after every drop of the start, so no drop has it to clear; card_theme_ran, 0 as the count goes
@@ -210,9 +224,56 @@ void theme_cover_clear(void) {
     if (st.np_cover) widget_set_opacity(st.np_cover, 255);
 }
 
-/* Fit the cover and the alpha mask to the widget once. Stock keeps drawing on any failure. */
+/* 180-step (2 deg/step, 10-bit fixed-point) sine/cosine for smooth zero-float vinyl cover spin. */
+static int isin180(int s) {
+    static const short q[46] = { 0,   36,  71,  107,  143,  178,  213,  248,  283,  316, 350, 384,
+                                 416, 449, 481, 512,  543,  572,  602,  630,  658,  685, 711, 737,
+                                 761, 784, 807, 828,  849,  868,  887,  904,  920,  935, 949, 962,
+                                 974, 984, 993, 1002, 1009, 1014, 1018, 1022, 1023, 1024 };
+    s %= 180;
+    if (s < 0) s += 180;
+    if (s <= 45) return q[s];
+    if (s <= 90) return q[90 - s];
+    if (s <= 135) return -q[s - 90];
+    return -q[180 - s];
+}
+static int icos180(int s) { return isin180(s + 45); }
+static int tp_spin_active(void) {
+    if (!tp.spin || !pictures()[PIC_MASK] || !st.np_win || !st.np_cover || !g_backlight_status ||
+        mclGetPlayStatus() != 2 || np_layout() != NP_IPOD)
+        return 0;
+    if (window_manager_get_top_window(window_manager()) != st.np_win) return 0;
+    if (st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)) return 0;
+    return widget_get_visible(st.np_cover) != 0;
+}
+static int tp_spin_tick(const void *info) {
+    if (!tp_spin_active()) {
+        if (++tp.spin_idle >= 3) {
+            tp.spin_timer = 0;
+            tp.spin_idle = 0;
+            return 7; /* RET_REMOVE */
+        }
+        return 8; /* brief debounce across transient play-status glitches */
+    }
+    tp.spin_idle = 0;
+    tp.spin_step = (tp.spin_step + 1) % 180;
+    widget_t *p = P(st.np_cover, W_PARENT);
+    if (p) {
+        rect_t r = { I(st.np_cover, W_X), I(st.np_cover, W_Y), I(st.np_cover, W_W),
+                     I(st.np_cover, W_H) };
+        widget_invalidate_force(p, &r);
+    }
+    return 8; /* RET_REPEAT */
+}
+/* card_theme_poll: arm the spin timer as soon as playback starts or the open animation ends. */
+void theme_pictures_poll(void) {
+    if (tp.spin && !tp.spin_timer && tp_spin_active())
+        tp.spin_timer = timer_add(tp_spin_tick, (void *)0, (unsigned)tp.spin);
+}
+/* Fit the cover (aspect-preserving center-crop, optionally rotated) and the alpha mask to the
+ * widget once. Stock keeps drawing on any failure. */
 static unsigned *masked_cover(widget_t *w, const char *name, unsigned *mask, unsigned ww,
-                              unsigned wh) {
+                              unsigned wh, int step) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned bm[64];
     if (widget_load_image(w, name, bm)) return 0;
@@ -227,18 +288,51 @@ static unsigned *masked_cover(widget_t *w, const char *name, unsigned *mask, uns
     unsigned char *dst = out ? bitmap_lock_buffer_for_write(out) : 0;
     if (dst) {
         const unsigned char *o = at[fmt];
+        unsigned cw = sw, ch = sh, ox = 0, oy = 0;
+        if (sw * wh > sh * ww) {
+            cw = sh * ww / wh;
+            if (!cw) cw = 1;
+            ox = (sw - cw) / 2;
+        } else if (sh * ww > sw * wh) {
+            ch = sw * wh / ww;
+            if (!ch) ch = 1;
+            oy = (sh - ch) / 2;
+        }
         unsigned short sx[256], mx[256];
         for (unsigned x = 0; x < ww; ++x) {
-            sx[x] = (unsigned short)(x * sw / ww);
+            sx[x] = (unsigned short)(ox + x * cw / ww);
             mx[x] = (unsigned short)(x * mw / ww);
         }
+        int cs = icos180(step), sn = isin180(step), hw = (int)ww / 2, hh = (int)wh / 2;
         for (unsigned y = 0; y < wh; ++y) {
-            const unsigned char *row = src + y * sh / wh * line;
             const unsigned char *a = alpha + y * mh / wh * mw * 4;
-            for (unsigned x = 0; x < ww; ++x, dst += 4) {
-                const unsigned char *p = row + 4 * sx[x];
-                dst[0] = p[o[0]], dst[1] = p[o[1]], dst[2] = p[o[2]];
-                dst[3] = (unsigned char)(p[o[3]] * a[4 * mx[x] + 3] / 255);
+            if (!step) {
+                const unsigned char *row = src + (oy + y * ch / wh) * line;
+                for (unsigned x = 0; x < ww; ++x, dst += 4) {
+                    const unsigned char *p = row + 4 * sx[x];
+                    dst[0] = p[o[0]], dst[1] = p[o[1]], dst[2] = p[o[2]];
+                    dst[3] = (unsigned char)(p[o[3]] * a[4 * mx[x] + 3] / 255);
+                }
+            } else {
+                int dy = (int)y - hh;
+                for (unsigned x = 0; x < ww; ++x, dst += 4) {
+                    unsigned ma = a[4 * mx[x] + 3];
+                    if (!ma) {
+                        dst[0] = dst[1] = dst[2] = dst[3] = 0;
+                        continue;
+                    }
+                    int dx = (int)x - hw;
+                    int ux = ((dx * cs + dy * sn) >> 10) + hw;
+                    int uy = ((-dx * sn + dy * cs) >> 10) + hh;
+                    if (ux < 0) ux = 0;
+                    if (ux >= (int)ww) ux = (int)ww - 1;
+                    if (uy < 0) uy = 0;
+                    if (uy >= (int)wh) uy = (int)wh - 1;
+                    const unsigned char *p =
+                        src + (oy + (unsigned)uy * ch / wh) * line + 4 * sx[ux];
+                    dst[0] = p[o[0]], dst[1] = p[o[1]], dst[2] = p[o[2]];
+                    dst[3] = (unsigned char)(p[o[3]] * ma / 255);
+                }
             }
         }
         bitmap_unlock_buffer(out);
@@ -263,14 +357,18 @@ static void paint_mask(widget_t *w, canvas_t *canvas, unsigned *mask) {
         theme_cover_clear();
         return;
     }
+    if (tp.spin && !tp.spin_timer && tp_spin_active())
+        tp.spin_timer = timer_add(tp_spin_tick, (void *)0, (unsigned)tp.spin);
+    int step = tp.spin ? tp.spin_step : 0;
     unsigned key = fnv(np_track(), (const unsigned char *)name);
-    if (tp.cover &&
-        (key != tp.cover_key || tp.cover[0] != (unsigned)ww || tp.cover[1] != (unsigned)wh))
+    if (tp.cover && (key != tp.cover_key || step != tp.cover_step || tp.cover[0] != (unsigned)ww ||
+                     tp.cover[1] != (unsigned)wh))
         theme_cover_clear();
     if (!tp.cover) {
-        tp.cover = masked_cover(w, name, mask, (unsigned)ww, (unsigned)wh);
+        tp.cover = masked_cover(w, name, mask, (unsigned)ww, (unsigned)wh, step);
         if (!tp.cover) return;
         tp.cover_key = key;
+        tp.cover_step = step;
         widget_set_opacity(w, 0);
     }
     int x = I(w, W_X), y = I(w, W_Y);
