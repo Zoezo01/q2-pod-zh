@@ -12,7 +12,7 @@ Check **System settings → About → CFW. Version** on your Q2. The [release no
 | Learn the wheel and buttons | [Controls](https://diamondbond.github.io/q2-pod/guide/#essentials) · [Shortcuts](https://diamondbond.github.io/q2-pod/guide/#controls) · [Accessibility](../ACCESSIBILITY.md) |
 | Organise music, playlists or audiobooks | [Card folders and scans](library.md) · [Music tags](https://diamondbond.github.io/q2-pod/guide/#tagging) · [Import playlists](https://diamondbond.github.io/q2-pod/guide/#import) |
 | Change the sound or appearance | [EQ](https://diamondbond.github.io/q2-pod/guide/#c5) · [Bluetooth](https://diamondbond.github.io/q2-pod/guide/#bt) · [Themes](https://diamondbond.github.io/q2-pod/guide/#appearance) · [Boot logo](boot.md#from-the-card) |
-| Find something to install | [Built-in features](features.md) · [Apps and games](apps.md) · [Add an unlisted app](setup.md#4-optional-a-card-app-that-isnt-in-the-app-store) |
+| Find something to install | [Built-in features](features.md) · [Apps and games](app-catalogue.md) · [Add an unlisted app](setup.md#4-optional-a-card-app-that-isnt-in-the-app-store) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) · [Update](../README.md#updating) · [Restore Shanling firmware](../README.md#restoring-stock-firmware) |
 | See what's inside the Q2 | [Specifications](hardware.md) · [Teardown photo](teardown.jpg) · [Battery replacement](battery.md) |
 
@@ -20,7 +20,7 @@ Check **System settings → About → CFW. Version** on your Q2. The [release no
 
 | I want to… | Start here |
 | --- | --- |
-| Make a card app or game | [Card app API](card-apps.md) · [Examples](../CONTRIBUTING.md#adding-an-app) · [Design and controls](design.md) · [Check a release ZIP](card-apps.md#preserve-personal-files) |
+| Make a card app or game | [App API](apps.md) · [Examples](../CONTRIBUTING.md#adding-an-app) · [Design and controls](design.md) · [Check a release ZIP](apps.md#preserve-personal-files) |
 | Make a theme | [Theme format](https://github.com/DiamondBond/q2-pod-themes/blob/main/FORMAT.md) · [Test and list a theme](../CONTRIBUTING.md#listing-a-theme) |
 
 ## Work on the firmware

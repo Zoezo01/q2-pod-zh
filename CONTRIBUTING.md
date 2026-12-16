@@ -17,7 +17,7 @@ Ideas go in a feature request issue or on Discord. Security problems go through 
 
 ## Adding an app
 
-Read the [app design guide](docs/design.md) and the [example manifest and launcher requirements](docs/internals.md#card-app-manifest). Choose an existing app that uses the same kind of interface.
+Read the [App API](docs/apps.md) and the [app design guide](docs/design.md). Choose an existing app that uses the same kind of interface.
 
 - **Menus Q2 Pod draws** (lists, search, actions, settings rows, in the user's theme): [Mixtape](https://github.com/DiamondBond/q2-mixtape) in C; [Deck](https://github.com/DiamondBond/q2-deck) and [EQ Studio](https://github.com/DiamondBond/q2-eq-studio) in Go, which add a phone page through a QR code.
 - **Logging in to an online service:** [Plex](https://github.com/lampsonlnguyen/q2-plex), and [Vault](https://github.com/js-surya/q2-vault) to keep the login sealed on the card.
@@ -26,7 +26,7 @@ Read the [app design guide](docs/design.md) and the [example manifest and launch
 Once the app [passes the listing checks](docs/design.md#8-before-you-ask-for-a-listing), open a pull request with just two changes.
 
 1. Add `owner/repo Name` to [`sources.list`](sources.list). Put a game under `[Games]` and other apps above it.
-2. Add the matching row to [`docs/apps.md`](docs/apps.md). Describe what the app does on the Q2.
+2. Add the matching row to [`docs/app-catalogue.md`](docs/app-catalogue.md). Describe what the app does on the Q2.
 
 Run the [full checks](docs/building.md#choose-a-check) or say in the pull request why you couldn't. The [App Store](docs/internals.md#q2-shelf) reads the release's first zip. Give every release a new version tag so the Q2 can recognise updates.
 

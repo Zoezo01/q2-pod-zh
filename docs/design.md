@@ -7,7 +7,7 @@ This guide is for anyone making an app for Q2 Pod. It says how an app looks and 
 - An app lives in its own GitHub repo, never in the firmware. The firmware names no app: what an app needs is a `q2app` key or a word in `/tmp/q2-addon.caps` that any app can use.
 - Its id is the repo's name without `q2-`, in lower case: `q2-radio` is `radio`. Its release zip holds `.<id>/q2-<id>`, its `q2app` and `run`.
 - Each release has its own version tag (`v1.2.0`). A fixed tag such as `latest` never shows as an update.
-- To be listed in the App Store, open a pull request that adds one line to [`sources.list`](../sources.list) and the app's row to [`docs/apps.md`](apps.md), and nothing else.
+- To be listed in the App Store, open a pull request that adds one line to [`sources.list`](../sources.list) and the app's row to [`docs/app-catalogue.md`](app-catalogue.md), and nothing else.
 
 ## 2. Let Q2 Pod draw it
 
@@ -64,7 +64,7 @@ Every feature added since 1.x has a word in `/tmp/q2-addon.caps`: `covers`, `sou
 ## 8. Before you ask for a listing
 
 - A full release with its zip: the App Store can't install a pre-release.
-- Put the app ZIP first among the release’s ZIPs. [Check the package](card-apps.md#preserve-personal-files) and test an update with saved settings.
-- [Disclose privileged access](card-apps.md#publish-and-disclose-access) and explain what Remove deletes.
+- Put the app ZIP first among the release’s ZIPs. [Check the package](apps.md#preserve-personal-files) and test an update with saved settings.
+- [Disclose privileged access](apps.md#publish-and-disclose-access) and explain what Remove deletes.
 - The app has run on a Q2.
-- The row for [`docs/apps.md`](apps.md) is in the pull request.
+- The row for [`docs/app-catalogue.md`](app-catalogue.md) is in the pull request.

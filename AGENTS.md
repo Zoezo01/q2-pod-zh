@@ -23,7 +23,7 @@ Classic keeps its look: don't restyle its screens in place. A different look for
 
 CI doesn't run `test/patch.py`, which needs a stock ZIP. It pins the App Store's rows, the painters and stock's offsets, so after changing `sources.list`, a painter, a row's label or `patch/offsets.inc`, run `tools/check.sh --full`, or say in the description that you couldn't.
 
-Listing an app: its release zip packs `.<id>/q2-<id>`, the id being the repo's name less `q2-`, in lower case; each release has its own version tag (a fixed tag such as `latest` never reads as an update); and the pull request adds the app's row in [`docs/apps.md`](docs/apps.md) with the line.
+Listing an app: its release zip packs `.<id>/q2-<id>`, the id being the repo's name less `q2-`, in lower case; each release has its own version tag (a fixed tag such as `latest` never reads as an update); and the pull request adds the app's row in [`docs/app-catalogue.md`](docs/app-catalogue.md) with the line.
 
 ## Reviewing a pull request
 

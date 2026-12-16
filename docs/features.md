@@ -47,7 +47,7 @@
   </tr>
   <tr valign="top">
     <td><b>App Store</b></td>
-    <td>Installs and updates Rockbox, its themes, Spotify and the <a href="apps.md">card apps</a> over Wi-Fi. Network update installs new Q2 Pod releases.</td>
+    <td>Installs and updates Rockbox, its themes, Spotify and the <a href="app-catalogue.md">card apps</a> over Wi-Fi. Network update installs new Q2 Pod releases.</td>
   </tr>
   <tr valign="top">
     <td><b>Scrobbling</b></td>

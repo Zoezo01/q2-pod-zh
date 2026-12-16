@@ -14,7 +14,7 @@ This limits a faulty app, not a hostile one. Any app can ask for root, and all a
 
 Report a suspect release privately with the GitHub owner, repository, tag and what happened. If you installed it, stop using the app. Removing a listing leaves installed copies on the card. Remove the app separately and revoke affected logins with their providers.
 
-For maintainers, prefix the existing line in [`sources.list`](sources.list) with `-`, for example `-owner/q2-example Example`. Keep it in place to reserve the id against other owners and custom entries. Mark the listing withdrawn in [Apps and games](docs/apps.md) and tell affected listeners which versions to remove. Check that a refresh offers only removal for a tagged installation and that an install from a cached row fails the [live listing check](docs/internals.md#q2-shelf). Review the publisher and the replacement package before restoring the line.
+For maintainers, prefix the existing line in [`sources.list`](sources.list) with `-`, for example `-owner/q2-example Example`. Keep it in place to reserve the id against other owners and custom entries. Mark the listing withdrawn in [Apps and games](docs/app-catalogue.md) and tell affected listeners which versions to remove. Check that a refresh offers only removal for a tagged installation and that an install from a cached row fails the [live listing check](docs/internals.md#q2-shelf). Review the publisher and the replacement package before restoring the line.
 
 ## Q2 Pod's Last.fm API pair is public
 
