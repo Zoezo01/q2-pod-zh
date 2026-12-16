@@ -477,6 +477,7 @@ BAR_PNG = png(375, 26)
     head_of(BAR_PNG, 18, b'\x01\x78'), head_of(BAR_PNG, 22, b'\x00\x1f'),  # 376 wide, 31 high: past the bar's box
     head_of(BAR_PNG, 24, b'\x10'), head_of(BAR_PNG, 24, b'\x04'),  # 16 or 4 bits a channel
     head_of(BAR_PNG, 25, b'\x03'), head_of(BAR_PNG, 25, b'\x00'), head_of(BAR_PNG, 25, b'\x04'),  # palette, grey
+    head_of(BAR_PNG, 26, b'\x01'), head_of(BAR_PNG, 27, b'\x01'),  # unknown compression or filter
     head_of(BAR_PNG, 28, b'\x01'),  # interlaced
     BAR_PNG + b'\0' * (CAP + 1 - len(BAR_PNG))])  # past CT_FILE_MAX
 def test_a_copy_out_of_shape_never_reaches_the_decoder(fw, card, world, data):
@@ -512,6 +513,16 @@ def test_a_decoder_answer_not_as_the_head_said_is_let_go(fw, card, world, fmt, s
     picked(fw, card, {'bar.png': BAR_PNG})
     bar_paint(fw, world, pics)
     assert pics.loads and len(pics.unloads) == 1 and not pics.made and not pics.draws
+
+
+@pytest.mark.parametrize('stride', [375 * 4 - 1, 0xffffffff])
+def test_a_short_or_overflowing_row_stride_is_rejected_before_locking(fw, card, world, stride):
+    picked(fw, card, {'bar.png': BAR_PNG})
+    canvas = Canvas(fw)
+    pics = Pictures(fw, card)
+    fw.mock('bitmap_get_line_length', lambda *_: stride)
+    paint_bg(fw, system_bar(fw, world), canvas)
+    assert len(pics.unloads) == 1 and not fw.calls('bitmap_lock_buffer_for_read')
 
 
 def test_a_copy_that_cant_be_written_is_destroyed(fw, card, world):

@@ -92,14 +92,15 @@ static unsigned *tp_read(widget_t *w, int k, int other) {
              least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
     if (!ok || memcmp(h, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || h[20] || h[21] || pw < least ||
         ph < least || pw > box[k][0] || ph > box[k][1] || (k == PIC_MARKS && pw != 8 * ph) ||
-        (k == PIC_MASK && h[25] != 6) || h[24] != 8 || (h[25] != 2 && h[25] != 6) || h[28] ||
-        widget_load_image(w, url, bm))
+        (k == PIC_MASK && h[25] != 6) || h[24] != 8 || (h[25] != 2 && h[25] != 6) || h[26] ||
+        h[27] || h[28] || widget_load_image(w, url, bm))
         return 0;
     unsigned fmt = ((unsigned short *)bm)[7] - 1u, line = bitmap_get_line_length(bm);
     int opaque = h[25] == 2 || k == PIC_BACKDROP, swap = opaque ? 2 : 0;
-    const unsigned char *s = bm[0] == pw && bm[1] == ph && line >= 4 * pw && fmt < 4
-                                 ? bitmap_lock_buffer_for_read(bm)
-                                 : 0;
+    const unsigned char *s =
+        bm[0] == pw && bm[1] == ph && line >= 4 * pw && line <= ~0u / ph && fmt < 4
+            ? bitmap_lock_buffer_for_read(bm)
+            : 0;
     unsigned *out = !s       ? 0
                     : opaque ? opaque_frame(pw, ph, LCD_BGRA8888)
                              : bitmap_create_ex(pw, ph, pw * 4, 1);
