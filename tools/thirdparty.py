@@ -15,7 +15,7 @@ changed. `check_abi` refuses a replacement that drops a symbol any stock program
 import ast, hashlib, inspect, json, os, pathlib, re, shutil, subprocess, sys, tarfile, urllib.request
 
 CACHE = pathlib.Path(os.environ.get('Q2_THIRDPARTY_CACHE') or pathlib.Path.home()/'.cache/q2-thirdparty')
-JOBS = os.environ.get('Q2_THIRDPARTY_JOBS') or str(os.cpu_count() or 2)
+JOBS = os.environ.get('Q2_THIRDPARTY_JOBS') or os.environ.get('Q2_JOBS') or str(os.cpu_count() or 2)
 
 # The toolchain: crosstool-NG (version, url, sha256) builds it from source with CTNG_CONFIG. Stock was built
 # with Codescape GNU Tools 2020.06-01 for MIPS MTI Linux (GCC 9.3.0, glibc 2.28), whose download host is gone.

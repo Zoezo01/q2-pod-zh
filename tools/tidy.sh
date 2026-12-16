@@ -13,7 +13,9 @@ flags=$("$PY" -c 'import pathlib, sys; sys.path[:0] = ["test/fw", "tools"]; impo
 host.headers(pathlib.Path(sys.argv[1]))
 print(*(f for f in build.FLAGS if f != "-Werror"))' "$inc" 2>/dev/null)
 [ $# -gt 0 ] || set -- $("$PY" -c 'import sys; sys.path[:0] = ["test/fw"]; import host; print(*host.SOURCES)' 2>/dev/null)
+jobs=${Q2_JOBS:-$(nproc)}
+[ "$jobs" -gt 0 ] || { echo "Q2_JOBS must be positive" >&2; exit 1; }
 # shellcheck disable=SC2086 # flags is a word list
-printf '%s\n' "$@" | xargs -P "$(nproc)" -I{} clang-tidy -quiet {} -- $flags -fno-math-errno -I "$inc" -I patch
+printf '%s\n' "$@" | xargs -P "$jobs" -I{} clang-tidy -quiet {} -- $flags -fno-math-errno -I "$inc" -I patch
 # shellcheck disable=SC2086 # flags is a word list
-printf '%s\n' "$@" | xargs -P "$(nproc)" -I{} clang -fsyntax-only -Werror {} $flags -fno-math-errno -I "$inc" -I patch
+printf '%s\n' "$@" | xargs -P "$jobs" -I{} clang -fsyntax-only -Werror {} $flags -fno-math-errno -I "$inc" -I patch

@@ -19,11 +19,16 @@ def test_a_global_is_reachable(fw):
 
 
 def test_each_load_starts_clean(library, tmp_path):
-    (tmp_path/'a').mkdir()
-    (tmp_path/'b').mkdir()
-    first = host.Fw(library, tmp_path/'a')
+    first = host.Fw(library)
     first.var('fw_log_n', C.c_int).value = 7
-    assert host.Fw(library, tmp_path/'b').var('fw_log_n', C.c_int).value == 0
+    second = host.Fw(library, tmp_path)
+    assert second.var('fw_log_n', C.c_int).value == 0
+    second.close()
+    assert first.var('fw_log_n', C.c_int).value == 7
+    first.close()
+    reopened = host.Fw(library)
+    assert reopened.var('fw_log_n', C.c_int).value == 0
+    reopened.close()
 
 
 def test_every_load_shares_one_parse_of_the_tables_and_none_can_write_to_it(library, fw, tmp_path):
@@ -32,6 +37,7 @@ def test_every_load_shares_one_parse_of_the_tables_and_none_can_write_to_it(libr
     for table in (fw.stubs, fw.sizes):
         with pytest.raises(TypeError):
             table['fw_system'] = None
+    again.close()
 
 
 def test_stubs_cover_everything_with_effects(library):

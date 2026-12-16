@@ -6,7 +6,6 @@ import pathlib
 import re
 import subprocess
 import tarfile
-import types
 
 import pytest
 
@@ -58,17 +57,18 @@ class Suites(list):
 
     def start(self, args, **kwargs):
         self.append((args, kwargs))
-        return types.SimpleNamespace(wait=lambda: int(pathlib.Path(args[1]).stem in self.failing))
+        return int(pathlib.Path(args[1]).stem in self.failing)
 
 
 @pytest.fixture
 def scripts(monkeypatch):
     calls = Suites()
-    monkeypatch.setattr(subprocess, 'Popen', calls.start)
+    monkeypatch.setattr(subprocess, 'call', calls.start)
     return calls
 
 
-def test_validate_runs_every_suite(tmp_path, scripts):
+def test_validate_runs_every_suite(tmp_path, scripts, monkeypatch):
+    monkeypatch.setenv('Q2_JOBS', '1')  # one at a time, in catalogue order
     d = built(tmp_path/'b')
     release.validate(d)
     names = [(pathlib.Path(a[1]).name, a[2:]) for a, _ in scripts]

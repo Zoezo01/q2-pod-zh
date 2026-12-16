@@ -37,7 +37,9 @@ After installing the [build requirements](#requirements), run
 tools/check.sh --full 'Q2 Firmware V1.39.zip'
 ```
 
-This adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change.
+For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, clang-tidy and third-party builds to one job each. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
+
+The full check adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change.
 
 Run this after changing `sources.list`, a painter, a row label or `patch/offsets.inc`. CI lacks the stock ZIP for [`test/patch.py`](../test/patch.py). If you can't run the full check, say so in the pull request. For a change that should leave Classic unchanged, [compare draw traces](#compare-draw-traces).
 
@@ -166,7 +168,7 @@ Q2_FW_STRICT=1 python3 -m pytest test/fw    # fail a test that reaches a stub to
 Q2_FW_PSEUDO=1 python3 -m pytest test/fw    # every text tr() knows three times its bytes; with Q2_FW_SANITIZE, what a long translation overflows
 ```
 
-- **Where it writes:** each test loads its own copy of the library (about 20 MB, more under ASan), deleted as soon as it's loaded, and a passing test's directory goes (`tmp_path_retention_policy`); a run leaves the session's build, a few MB. pytest's default base is under `/tmp`, which is RAM on many systems, so `--basetemp` on disk is the safer habit. A test that crashes the C (a segfault, a divide by zero) ends the whole run: `-v` names it.
+- **Where it writes:** each test opens the built library and closes it afterwards. Only overlapping loads need private copies. A passing test's directory goes (`tmp_path_retention_policy`); a run leaves the session's build, a few MB. pytest's default base is under `/tmp`, which is RAM on many systems, so `--basetemp` on disk is the safer habit. A test that crashes the C (a segfault, a divide by zero) ends the whole run: `-v` names it.
 - **On every CPU:** with [pytest-xdist](https://pytest-xdist.readthedocs.io), `-n logical` starts a worker for each CPU, `--dist loadfile` gives each test file to one worker, in the file's own order, and `--max-worker-restart 0` ends the run at a test that crashes the C, with the test named in the summary. The workers share one build of the library, which the first to need it makes (`conftest.py`'s `library`), and gcovr finds the same lines and branches as one process leaves. Both of `firmware.yml`'s `test/fw` runs go this way.
 - **Python:** stock's fixed addresses (0x400000-0xc00000) must be free, so the python has to be position-independent. Debian's and Ubuntu's own `/usr/bin/python3` isn't; one built with the toolchain's default `-pie` (Arch's, Fedora's, `actions/setup-python`'s builds) is. conftest stops with a message on one that isn't.
 - **Mirrors:** `fw.var` checks a ctypes Structure mirror against the symbol's size, so a C struct that changed fails there instead of reading wrong offsets; `host.offsets(obj, type)` reads a struct's offsets from the debug info where a mirror would be fragile.

@@ -164,7 +164,7 @@ def build(out, extra=()):
     """Compile everything into out/fw.so, extra going to cc (test/fw/conftest.py's sanitizers).
     Every static gains a global <file>__<name> a test can reach."""
     headers(out)
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(int(os.getenv('Q2_JOBS', '8'))) as pool:
         objects = list(pool.map(lambda s: compile_one(s, out, extra), SOURCES))
     defined, undefined = set(), set()
     for obj in objects:
@@ -211,14 +211,23 @@ def tables(folder):
     return tuple(MappingProxyType(json.loads((folder/name).read_text())) for name in ('stubs.json', 'sizes.json'))
 
 
+class Call(ctypes.Structure):
+    """One entry of stubs_source's fw_log, shared by every load."""
+    _fields_ = [('name', ctypes.c_char_p), ('args', ctypes.c_long * STUB_ARGS), ('mocked', ctypes.c_int)]
+
+
 class Fw:
     """A fresh load of the library: its globals start as the Q2's do, and nothing outlives the test.
-    close() unloads it; its private copy leaves the disk as soon as it's loaded."""
-    def __init__(self, library, private):
-        copy = private/'fw.so'
-        shutil.copy(library, copy)
-        self.lib = ctypes.CDLL(str(copy))
-        os.unlink(copy)
+    The fixture closes its handle between tests. Overlapping loads need distinct files so
+    dlopen won't share a handle: give each extra load its own private directory."""
+    def __init__(self, library, private=None):
+        if private is None:
+            self.lib = ctypes.CDLL(str(library))
+        else:
+            copy = private/'fw.so'
+            shutil.copy(library, copy)
+            self.lib = ctypes.CDLL(str(copy))
+            os.unlink(copy)
         self.keep = []
         self.stubs, self.sizes = tables(library.parent)
 
@@ -226,6 +235,7 @@ class Fw:
         if 'lib' in vars(self):  # once; fw.lib goes with the library
             _ctypes.dlclose(self.lib._handle)
             del self.lib
+            self.keep.clear()  # callbacks often hold the fixture that owns them
 
     def fn(self, name, restype, *argtypes):
         """A firmware function: `name`, or `file__name` for a static."""
@@ -258,15 +268,14 @@ class Fw:
 
     def log(self):
         count = ctypes.c_int.in_dll(self.lib, 'fw_log_n').value
-        class Call(ctypes.Structure):
-            _fields_ = [('name', ctypes.c_char_p), ('args', ctypes.c_long * STUB_ARGS), ('mocked', ctypes.c_int)]
         return (Call * 8192).in_dll(self.lib, 'fw_log')[:count]
 
     def calls(self, name=None):
         """[(stub name, its six arguments)] in order, or just `name`'s."""
         assert name is None or name in self.stubs, f'{name} is no stub: a renamed call would pass every negative assert'
-        rows = [(r.name.decode(), tuple(r.args)) for r in self.log()]
-        return [r for r in rows if name is None or r[0] == name]
+        if name is None: return [(r.name.decode(), tuple(r.args)) for r in self.log()]
+        wanted = name.encode()
+        return [(name, tuple(r.args)) for r in self.log() if r.name == wanted]
 
     def doubles(self, name):
         """The one double each call of `name` was given, for a stub tools/build.py declares with one (a mock never sees
