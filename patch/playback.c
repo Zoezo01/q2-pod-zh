@@ -467,6 +467,7 @@ int ringnav_open_preload(void) {
     return stock_open_preload_trampoline();
 }
 static void release(void) {
+    up_next_changed();
     s.next_valid = 0;
     free(s.order);
     free(s.cycle);
@@ -552,6 +553,7 @@ static unsigned rec_id(void *r) {
 static int category_repeat(void) { return s.repeat == 1 || s.repeat == 4; }
 /* Set up the queue tables before drawing the orders or restoring them from a snapshot. */
 static int group_queue(int keep) {
+    up_next_changed();
     s.next_valid = 0;
     unsigned n = queue() ? deque_size(queue()) : 0;
     if (n > QUEUE_LIMIT) { /* before the tables below take 25 B a song */
@@ -1350,6 +1352,7 @@ int ringnav_preload(void) {
 }
 void playback_insert(unsigned at, unsigned n, int next) {
     if (!s.active) {
+        up_next_changed();
         s.dirty = 1; /* the plain snapshot, on the next UI pass */
         return;
     }
@@ -1453,6 +1456,7 @@ int playback_queue_remove(unsigned at) {
     if (back_to && (unsigned)back_to - 1 >= at)
         back_to = (unsigned)back_to - 1 == at ? 0 : back_to - 1;
     if (!s.active) {
+        up_next_changed();
         s.dirty = 1; /* the plain snapshot, on the next UI pass */
         return 1;
     }
@@ -1474,6 +1478,7 @@ int playback_move(unsigned from) {
     s.next_valid = 0;
     s.dirty = 1;
     pend_front(from);
+    up_next_changed();
     playback_save();
     return (int)from;
 }

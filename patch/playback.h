@@ -29,6 +29,7 @@ int player_no_room(const char *path);    /* tidal.c: path too long for stock's p
 void xfade_poll(int next, int shuffled); /* crossfade.c */
 void btmeta_poll(void);                  /* btmeta.c */
 void up_next_poll(void);                 /* upnext.c: View Queue follows the playing track */
+void up_next_changed(void);              /* refresh the rows after a queue or order edit */
 void btmeta_seek(int target);            /* explicit track-relative seek, including while paused */
 void xfade_boot(void);                   /* crossfade.c */
 void xfade_save(void);                   /* crossfade.c: the slider page's change, written now */

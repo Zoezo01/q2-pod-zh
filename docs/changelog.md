@@ -24,6 +24,7 @@
   - If a volume save fails, switching outputs now keeps the level you just set. Closing **View Queue** cancels a pending Play/Pause hold, so reopening it won’t move a song.
   - If the queue changes while you’re looking at it, tapping an outdated row in **View Queue** shows **Queue changed** and avoids playing the wrong song.
   - With the Shuffle button on, removing a song or loading a new queue clears the old choice of what plays next.
+  - During shuffle, **View Queue** now updates when an app adds, removes or moves a song, even while the same song keeps playing.
   - **Update Library** skips a short wait after every song and folder. Fixed a rare case where a song disappeared from the library when the Q2 couldn’t read its folder.
   - **Library → Era → Play All** makes half as many album lookups.
   - If a settings save gets cut short, the Q2 keeps the previous settings. It retries failed volume saves. If Cover Flow can’t save a new sort order, it tells you and keeps the current order.

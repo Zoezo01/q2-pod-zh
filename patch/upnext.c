@@ -13,7 +13,7 @@ static struct {
     unsigned n, hash;           /* its rows and the queue_hash they were taken from */
     unsigned row, timer;        /* a hold's row while its move is pending */
     unsigned now, pos;          /* the playing row, the MCL_POS the rows were taken at */
-    int held, kind;             /* the Shuffle button's next, and playback_option(0), they show */
+    int held, stale;            /* the Shuffle button's next, and an edit since the last fill */
 } un __attribute__((section(".scratch")));
 
 /* The rows: what played before (playback_played, at most half the cap), the playing track, then
@@ -61,7 +61,7 @@ static void un_fill(void) {
     unsigned *idx = un.idx, n = un.n = un_rows(idx, &un.now);
     un.hash = q ? queue_hash(q) : 0;
     un.pos = (unsigned)MCL(MCL_POS);
-    un.held = playback_held(), un.kind = playback_option(0);
+    un.held = playback_held(), un.stale = 0;
     widget_t *view = un.view =
         page_list_or(un.page, un.page, tr("View Queue"), tr("Nothing to play next"), n, 64);
     char name[512], mark[516];
@@ -78,13 +78,12 @@ static void un_fill(void) {
 static void un_select(unsigned row) {
     if (un.n) ringnav_select(un.view, (int)(row < un.n ? row : un.n - 1), (int)un.n);
 }
-/* Each UI pass (playback_poll, after Crossfade's draw): the playing track, the Shuffle button's
- * next or the shuffle (a card app's Play Next can switch it) changed under the page, the rows are
- * taken again, the selection staying on the playing row if it was there, else on its row. */
+/* An edit can leave both the playing position and the Shuffle button's next unchanged.
+ * Refill on the UI pass after the edit, once any pending hold has used the old rows. */
+void up_next_changed(void) { un.stale = 1; }
 void up_next_poll(void) {
     if (!un.page || un.timer || /* a hold's move first, on the rows it was held on */
-        ((unsigned)MCL(MCL_POS) == un.pos && playback_held() == un.held &&
-         playback_option(0) == un.kind))
+        (!un.stale && (unsigned)MCL(MCL_POS) == un.pos && playback_held() == un.held))
         return;
     int sel = widget_get_prop_int(un.view, SEL, -1);
     int now = sel < 0 || (unsigned)sel == un.now;

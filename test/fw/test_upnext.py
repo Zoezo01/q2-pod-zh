@@ -221,16 +221,34 @@ def test_previous_plays_the_row_above_the_playing_one_and_next_the_row_below(fw,
     assert queue.played(2) == names[3:5] and queue.count() == 5
 
 
-def test_an_edit_keeps_the_played_rows_in_the_order_they_played(fw, up, low):
+@pytest.mark.parametrize('already_open', [False, True])
+def test_an_edit_keeps_the_played_rows_in_the_order_they_played(fw, up, low, already_open):
     queue, page = up
     first = queue.name(queue.mcl.pos)
     played = queue.played(3)
+    if already_open:
+        page.open()
     C.c_uint64.from_address(O['MCL_POOL']).value = queue.deques.new()  # stock's shuffle pool, which follows too
     add = queue.deques.new([low.record(b'New.flac', cue=50)])
     fw.fn('playback_queue_insert', C.c_uint, C.c_void_p, C.c_void_p, C.c_int)(queue.handle, add, 0)  # Add to Queue
-    page.open()  # the order is drawn again over the edit (rebuild(2)), the history stays as it played
+    if already_open:
+        page.follow()
+    else:
+        page.open()
     assert page.captions[:4] == [first, *played[:2], MARK + played[2]] and 'New.flac' in page.names[4:]
     assert queue.count() == 4 and queue.played(len(NAMES) - 3) == page.names[4:]
+
+
+def test_an_apps_play_next_updates_the_open_list_once(fw, up):
+    queue, page = up
+    page.open()
+    before = page.names
+    at = NAMES.index(before[-1].encode())
+    assert fw.fn('playback_move', C.c_int, C.c_uint)(at) == at
+    page.follow()
+    assert page.names == [before[0], before[-1], *before[1:-1]] and page.selected() == (0, len(before))
+    page.follow()
+    assert len(fw.calls('scroll_view_create')) == 2 and queue.played(1) == [before[-1]]
 
 
 def test_a_song_repeat_song_played_again_lists_once(fw, up):
@@ -343,12 +361,14 @@ def test_a_hold_on_a_row_no_longer_listed_says_the_queue_changed(fw, up, low):
     queue, page = up
     page.open()
     before = page.names
-    queue.deques[queue.handle].append(low.record(b'Late.flac', cue=77))  # stock's own add: the order follows it
-    fw.fn('playback_poll', None)()
     page.props[C.addressof(page.view), SEL] = len(before)  # a row past the snapshot's
     assert page.un_hold() == 1 and page.run() == 0 and page.toasts == []  # out of range: nothing
-    page.hold(3)
-    assert page.toasts == ['Queue changed']
+    page.props[C.addressof(page.view), SEL] = 3
+    assert page.un_hold() == 1
+    queue.deques[queue.handle].append(low.record(b'Late.flac', cue=77))  # stock's own add: the order follows it
+    fw.fn('playback_poll', None)()
+    assert page.names == before  # defer the refresh until the hold checks its snapshot
+    assert page.run() == 0 and page.toasts == ['Queue changed'] and 'Late.flac' in page.names
 
 
 def test_the_page_follows_the_playing_track(fw, up):
