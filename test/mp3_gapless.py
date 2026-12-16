@@ -179,7 +179,8 @@ int main(int argc, char **argv) {
     # LAME's and FFmpeg's names in any case, a nonzero revision nibble, and any other printable name whose CRC holds.
     for encoder in (b'Lavc61.1', b'Lavf61.1', b'lavf', b'L3.99r', b'L3.100', b'GOGO3.13', b'FhGIIS 4'):
         assert parse(header(encoder=encoder)) == parse(header()), encoder
-    for encoder, kept in ((b'L3.99r', False), (b'GOGO3.13', False), (b'LAME3.100', True), (b'Lame3.100', True), (b'Lavf61.1', True)):
+    for encoder, kept in ((b'L3.99r', False), (b'GOGO3.13', False), (b'LAME3.100', True), (b'Lame3.100', True),
+                          (b'Lavf61.1', True), (b'XAME3.100', False), (b'LAMX3.100', False)):
         h = bytearray(header(encoder=encoder))
         h[190] ^= 1  # the CRC, with all four optional fields in the frame
         assert parse(bytes(h)) == (parse(header()) if kept else (1152, 0, 44100, 2)), encoder
@@ -189,6 +190,35 @@ int main(int argc, char **argv) {
     # A tag frame without a usable extension (nothing, binary, a longer name running over the field bytes, or a
     # count missing): no delays to trim, but the frame's own silence goes.
     frame_only = (1152, 0, 44100, 2)
+    # A Xing count occupies four big-endian bytes. A long track can have a zero low byte.
+    # A short one has to leave at least one sample after the encoder delay and padding.
+    for frames in (0, 1, 2, 256, 65536, 1 << 24):
+        h = bytearray(header())
+        h[44:48] = struct.pack('>I', frames)
+        assert parse(bytes(h)) == (parse(header()) if frames >= 2 else frame_only), frames
+    h = bytearray(header(delay=152, pad=1000))
+    h[44:48] = struct.pack('>I', 1)
+    assert parse(bytes(h)) == frame_only
+    assert parse(header(delay=0)) == (1681, 671, 44100, 2)
+    assert parse(header(pad=0)) == (2257, 0, 44100, 2)
+    # A reserved flag in any byte leaves the silent tag frame but gives no trim.
+    for bit in (4, 8, 16, 24):
+        assert parse(header(flags=15 | 1 << bit)) == frame_only
+    h = bytearray(header())
+    h[43] &= ~1  # plausible count bytes without the count flag
+    assert parse(bytes(h)) == frame_only
+    # At 24 kbit/s and 24 kHz the MPEG-2 frame is 72 bytes. With the byte-count field,
+    # only a padded frame has room for all 36 bytes of the encoder extension.
+    h = bytearray(header(version=2, flags=3))
+    h[2] = 0x34
+    assert parse(bytes(h)) == (576, 0, 24000, 2)
+    h[2] |= 2
+    assert parse(bytes(h)) == (1681, 671, 24000, 2)
+    # Even a correct CRC cannot vouch for a non-printable encoder or a name filling the fields.
+    for encoder, kept in ((b' ABC', True), (b'ABC~', True), (b'\x1fABC', False), (b'ABC\x7f', False),
+                          (b'LAME3.100' + b'~' * 12, False), (b'LAME3.100' + b' ' * 11 + b'\x1f', True),
+                          (b'LAME3.100' + b' ' * 11 + b'\x7f', True)):
+        assert parse(header(encoder=encoder)) == (parse(header()) if kept else frame_only), encoder
     for h in (header(flags=0), header(flags=14), header(encoder=b''), header(encoder=bytes(range(200, 230))),
               header(encoder=b'Some Encoder Version 1.2.3 build 45'), header(delay=0, pad=0),
               header(delay=4095), header(pad=4095)):
@@ -215,6 +245,17 @@ int main(int argc, char **argv) {
         h = bytearray(vbri)
         h[at] = value
         assert parse(bytes(h)) is None, at
+    # The name takes exactly four bytes. Only a CRC-protected frame can shift it by two.
+    for shifted in (False, True):
+        for tag in (b'Xing', b'Info'):
+            h = bytearray(header(crc=shifted, shifted=shifted))
+            at = 38 if shifted else 36
+            h[at:at+4] = tag
+            assert parse(bytes(h)) == parse(header())
+            h[at+3] = 0
+            assert parse(bytes(h)) is None
+    assert parse(header(shifted=True)) is None
+    assert parse(bytes(vbri[:39] + b'X' + vbri[40:])) is None
     # Audio frames and non-frames stay stock's.
     assert parse(bytes(417)) is None and parse(b'') is None and parse(bytes(500)) is None
     audio = bytearray(header(flags=0))
@@ -246,7 +287,16 @@ int main(int argc, char **argv) {
         return bytes(h)
     assert smpb(counted(366), itunes()) == (1152 + 1057, 1625, 44100, 2)
     assert smpb(counted(366, name=b'Xing'), itunes()) == (1152 + 1057, 1625, 44100, 2)
+    assert smpb(counted(365, name=b'Xing'), itunes()) is None
     assert smpb(counted(732, version=2), itunes()) == (576 + 1057, 1625, 22050, 2)
+    # Exercise all four bytes of a long recording's count, including totals above 32 bits.
+    for frames in (0x010203, 0x01020304):
+        samples = frames * 1152 - 0x210 - 0x86a
+        assert smpb(counted(frames), itunes(samples=samples)) == (2209, 1625, 44100, 2)
+        assert smpb(counted(frames), itunes(samples=samples + 1)) is None
+    h = bytearray(header(flags=2))
+    h[44:48] = struct.pack('>I', 200000)  # a byte count alone cannot check the sample total
+    assert smpb(bytes(h), itunes()) == (2209, 1625, 44100, 2)
     assert smpb(counted(367), itunes()) is None and smpb(counted(365), itunes()) is None
     assert smpb(counted(366), itunes(remainder=0x86b)) is None
     assert smpb(counted(0), itunes()) == (1152 + 1057, 1625, 44100, 2)  # no count, nothing to check, as FFmpeg
@@ -266,7 +316,14 @@ int main(int argc, char **argv) {
         return lib.mp3_tail(t, len(t), C.byref(ape)), ape.value
     def ape(size, flags=0x80000000, version=2000):
         return b'APETAGEX' + struct.pack('<IIII', version, size, 1, flags) + bytes(8)
-    id3v1 = b'TAG' + bytes(125)
+    id3v1 = b'TAG' + b'Title'.ljust(125, b'\0')
+    assert tail(id3v1) == (128, 0)
+    assert tail(b'TAX' + id3v1[3:]) == (0, 0)
+    assert tail(b'APETAGEY' + ape(32)[8:]) == (0, 0)
+    assert tail(ape(32)) == (0, 64)
+    assert tail(ape(0x01020304) + id3v1) == (128, 0x01020304 + 160)
+    for version in (1 << 16, 1 << 24):
+        assert tail(ape(32, version=version)) == (0, 0)
     for t, want in ((bytes(160), (0, 0)), (bytes(32) + id3v1, (128, 0)), (bytes(128) + ape(5000), (0, 5032)),
                     (ape(5000) + id3v1, (128, 5160)), (bytes(40), (0, 0)), (b'TAG', (0, 0)),
                     (bytes(128) + ape(5000, flags=0), (0, 0)),               # no header to confirm it
