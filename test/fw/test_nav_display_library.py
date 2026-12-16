@@ -4488,6 +4488,53 @@ class Songtable:
         return 0
 
 
+def test_a_failed_cover_grouping_still_tries_the_music_query_on_the_stock_rows(fw, records):
+    lib = Library(fw)
+    db = Songtable(fw, lib, records, library=[(1, '/m/A/1.mp3', 'A', 'Artist', None, 0, 1, 1)])
+    queries = []
+
+    def fail_first(*args):
+        queries.append(1)
+        return -1 if len(queries) == 1 else db.query(*args)
+
+    fw.mock('stock_dbquery_trampoline', fail_first)
+    stock = lib.d.new([records.song(kind=4, id_=1, album=b'A', path=b'/m/A/2.mp3')])
+    out = fw.fn('cover_albums', C.c_void_p, C.c_void_p)(stock)
+    assert len(queries) == 2 and [field(r, 'path') for r in lib.d[out]] == [b'/m/A/1.mp3']
+    assert len(lib.d.lists) == 4
+
+
+@pytest.mark.parametrize('tag, loose, unknown', [(None, 'loose.mp3', True), ('', 'loose.mp3', True), ('', 'book.m4b', False)])
+def test_cover_albums_groups_once_in_stock_order_with_the_first_music_track(fw, records, tag, loose, unknown):
+    """CD1 has no music but sets the place of CD2 ahead of CD1Middle. The literal Unknown Album is a separate card."""
+    lib = Library(fw)
+    library = [
+        (1, '/mnt/mmc/Live/CD1/01.m4b', 'Live', 'Reader', None, 0, 1, 1),
+        (2, '/mnt/mmc/Live/CD1Middle/01.mp3', 'Live', 'B', '', 0, 1, 1),
+        (3, '/mnt/mmc/Live/CD2/02.mp3', 'Live', 'C', '', 0, 2, 2),
+        (4, '/mnt/mmc/Live/CD2/01.mp3', 'LIVE', 'D', None, 0, 1, 2),
+        (5, '/mnt/mmc/Live/CD3/01.mp3', 'Live', 'E', None, 0, 1, 3),
+        (6, '/mnt/mmc/Podcasts/show.mp3', 'Live', 'Host', 'VA', 0, 0, 1),
+        (7, '/mnt/mmc/Hidden/01.mp3', 'Live', 'Hidden', 'VA', 0, 1, 1),
+        (8, '/mnt/mmc/Show/02.mp3', 'live', 'Band', 'Va', 0, 2, 1),
+        (9, '/mnt/mmc/Other/01.mp3', 'Unknown Album', 'Other', None, 0, 1, 1),
+        (10, '/mnt/mmc/Audiobooks/01.mp3', 'Book', 'Reader', None, 0, 1, 1),
+        (11, '/mnt/mmc/' + loose, tag, 'Solo', None, 0, 0, 0),
+        (12, '/mnt/mmc/Box/CD1/01.m4b', 'Box', 'Reader', '', 0, 1, 1),
+        (13, '/mnt/mmc/Box/CD2/01.mp3', 'Box', 'A', '', 0, 1, 2),
+        (14, '/mnt/mmc/another/02.mp3', 'Live', 'Other', 'VA', 0, 2, 1)]  # Show before another, even with a scope marker
+    db = Songtable(fw, lib, records, library=library, index=True)
+    names = [records.song(kind=4, id_=i, album=name) for i, name in
+             [(9, b'Unknown Album'), (1, b'Live'), (10, b'Book'), (12, b'Box'), (-1, b'Unknown Album')]]
+    out = fw.fn('cover_albums', C.c_void_p, C.c_void_p)(lib.d.new(names))
+    assert len(db.sent) == 1
+    assert [C.c_int.from_address(r).value for r in lib.d[out]] == [9, 4, 2, 8, 13] + ([-1] if unknown else [])
+    assert [(field(r, 'album'), field(r, 'artist'), field(r, 'album_artist'), field(r, 'path')) for r in lib.d[out][1:4]] == [
+        (b'LIVE', b'D', None, b'/mnt/mmc/Live/CD2/01.mp3'), (b'Live', b'B', b'', b'/mnt/mmc/Live/CD1Middle/01.mp3'),
+        (b'live', b'Band', b'Va', b'/mnt/mmc/Show/02.mp3')]
+    assert len(lib.d.lists) == 4  # Library's three and the result
+
+
 @pytest.mark.parametrize('hearted', [(1,), (0, 1, 2), ()])
 def test_an_artists_favourites_include_every_hearted_track_on_an_album(fw, stand_in, records, hearted):
     """Opera's cover uses track one. Track two alone can give the artist a Favourites card."""
@@ -4741,14 +4788,16 @@ def test_a_tag_credits_a_name_it_holds_whole_or_joins_to_others(fw, tag, name, c
     assert fw.fn('coverflow_albums__credits', C.c_int, C.c_char_p, C.c_char_p)(tag, name) == credited
 
 
-def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records):
+@pytest.mark.parametrize('count', [1, -1])  # A partial stock read still needs the music filter.
+def test_the_albums_list_and_rated_albums_still_group_the_whole_library(fw, records, count):
     lib = Library(fw)
     db = Songtable(fw, lib, records)
     Localclass(fw, lib, [records.song(id_=1, album=b'A Night at the Opera', kind=4)])(CLASS_ALBUMS)
-    fw.mock('getAllAlbum', lambda *_: lib.staging().append(records.song(id_=3, album=b'Greatest Hits', kind=4)) or 1)
+    fw.mock('getAllAlbum', lambda *_: lib.staging().append(records.song(id_=3, album=b'Greatest Hits', kind=4)) or count)
     assert fw.fn('coverflow_rated', C.c_int)() == 0  # no album has hearts: no ratings file
-    assert len(db.sent) == 3 and not any(NAMED.search(sql) for sql in db.sent)
+    assert len(db.sent) == 2 and not any(NAMED.search(sql) for sql in db.sent)
     assert 'from (select * from songtable where' in db.sent[0]  # the Albums list's, music alone
+    assert ('min(case when ' in db.sent[1]) == (count > 0)
     assert {b'album 00', b'album 19', b'greatest hits'} <= {n.lower() for n in db.named}
 
 

@@ -131,6 +131,12 @@ unsigned artist_id(const char *name) {
 }
 
 #define ALBUM_SQL "select id,album,songer," ALBUM_TRACK ",albumsonger from songtable" ALBUM_GROUP
+/* Keep every group's place. A NULL minimum means none of its tracks is music, but its bare
+ * fileurl still tells split which disc folders belong together. The scope markers' COLLATE
+ * NOCASE inside the CASE would otherwise fold case in the path tie-break too. */
+#define COVER_SQL                                                                                  \
+    "select id,album,songer,substr(min(case when " MUSIC_WHERE " then " ALBUM_TRACK_KEY            \
+    " end collate binary),9),albumsonger,fileurl from songtable" ALBUM_GROUP
 #define MUSIC_ALBUM_SQL                                                                            \
     "select case when ifnull(album,'')='' then -1 else id end,"                                    \
     "case when ifnull(album,'')='' then 'Unknown Album' else album end,"                           \
@@ -778,47 +784,78 @@ void *music_albums(void *list, int artist) {
     return out;
 }
 
-/* Within a single name, group disc folders with their album, keeping the first row of each.
+/* Stock's album_row skips a missing name. Mark an untagged music song as MUSIC_ALBUM_SQL does,
+ * and a named group with no music as -2, a place only. */
+static int cover_row(void *a, int n, char **v, char **c) {
+    int unknown = !v[1] || !*v[1];
+    if (unknown && !v[3]) return 0;
+    char *id = unknown ? "-1" : v[3] ? v[0] : "-2";
+    char *cols[] = { id, unknown ? "Unknown Album" : v[1], v[2], v[3] ? v[3] : v[5], v[4] };
+    return split_row(a, 5, cols, c);
+}
+static int cover_query(void *sql) {
+    return toolsQueryDbTable("/mnt/data/database.db", sql, cover_row, 0);
+}
+
+/* Within a single name, group disc folders with their album, keeping each album's first position.
  * Put those rows back in query order. The range still holds only that name, so lower() on
  * the whole index stays valid. */
 static int by_position(const void *x, const void *y) { return tie(0, x, y); }
 static unsigned distinct_albums(row_t *v, unsigned n) {
     if (n < 2) return n;
-    if (n == 2) return album_cmp(v[0].a, v[1].a) ? 2 : 1;
-    row_key = album_cmp;
-    qsort(v, n, sizeof *v, by_key);
+    if (n > 2) {
+        row_key = album_cmp;
+        qsort(v, n, sizeof *v, by_key);
+    }
     unsigned kept = 1;
-    for (unsigned i = 1; i < n; ++i)
-        if (album_cmp(v[kept - 1].a, v[i].a)) v[kept++] = v[i];
-    qsort(v, kept, sizeof *v, by_position);
+    for (unsigned i = 1; i < n; ++i) {
+        if (album_cmp(v[kept - 1].a, v[i].a))
+            v[kept++] = v[i];
+        else if (I(v[kept - 1].a, REC_ID) == -2)
+            v[kept - 1].a = v[i].a; /* first disc with music, still in the first disc's place */
+    }
+    if (n > 2) qsort(v, kept, sizeof *v, by_position);
     return kept;
 }
 
-/* getAllAlbum groups by name alone, as stock's Albums list does: each of its rows becomes that
- * name's ALBUM_SQL rows, one per album_cmp album (the SQL keeps disc folders apart), in its place;
- * a row the query missed stays; with artist, only stock's names are queried (of_names). Out of
- * memory, the rows stay unsplit. */
-void *split(void *stock, int artist) {
-    int n;
-    void *rows = artist ? of_names(ALBUM_SQL, stock, &n) : 0, *out;
-    if (!rows) rows = staged(rank_query, ALBUM_SQL, &n);
+/* Each getAllAlbum name becomes its rows in place, one per album_cmp album. Cover Flow keeps
+ * only albums with music, including stock's Unknown card only for an untagged music song (a -1
+ * row of its own, left out of m). The Library keeps even a name the query missed. */
+static void *split_rows(void *stock, void *rows, int music) {
     unsigned m;
-    row_t *v = album_rows(rows, &m, name_cmp, 1);
-    if (!v) return deque_destroy(rows), stock;
-    out = song_list();
+    row_t *v = album_rows(rows, &m, name_cmp, !music);
+    if (!v) return deque_destroy(rows), music ? music_albums(stock, 0) : stock;
+    void *out = song_list();
     unsigned count = deque_size(stock);
     for (unsigned i = 0; i < count; ++i) {
         void *r = deque_at(stock, i);
         unsigned from = I(r, REC_ID) == -1 ? m : lower(v, m, r, name_cmp), end = from;
         while (end < m && !name_cmp(v[end].a, r)) ++end;
         unsigned kept = distinct_albums(v + from, end - from);
-        if (!kept) _deque_push_back(out, r);
-        for (unsigned j = 0; j < kept; ++j) _deque_push_back(out, v[from + j].a);
+        if (!kept && (!music || (I(r, REC_ID) == -1 && m < deque_size(rows))))
+            _deque_push_back(out, r);
+        for (unsigned j = 0; j < kept; ++j)
+            if (I(v[from + j].a, REC_ID) != -2) _deque_push_back(out, v[from + j].a);
     }
     free(v);
     deque_destroy(rows);
     deque_destroy(stock);
     return out;
+}
+/* Cover Flow and Rated Albums: one grouping for the split and its music tracks. */
+void *cover_albums(void *stock) {
+    int n;
+    void *rows = staged(cover_query, COVER_SQL, &n);
+    /* A failed split used to leave stock's rows for the music query. Discard any partial read. */
+    if (n < 0) return deque_destroy(rows), music_albums(stock, 0);
+    return split_rows(stock, rows, 1);
+}
+/* The Library's split, over just the tab's names for an artist (of_names). */
+void *split(void *stock, int artist) {
+    int n;
+    void *rows = artist ? of_names(ALBUM_SQL, stock, &n) : 0;
+    if (!rows) rows = staged(rank_query, ALBUM_SQL, &n);
+    return split_rows(stock, rows, 0);
 }
 /* library_pages.c's Albums list (load_localclass_list 0xf003), split in place. The list empties
  * once copied, not after the split: its rows, the copy's, the query's and the split's were four

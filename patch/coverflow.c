@@ -862,9 +862,7 @@ static void load_albums(unsigned t0) {
         cf.stock = staged(albums, 0, &n);
         cf_trace(t0, "staged albums=", n, 0);
         if (n > 0) {
-            void *v = split(cf.stock, 0);
-            cf_trace(t0, "split albums=", deque_size(v), 0);
-            cf.stock = album_copies(music_albums(v, 0));
+            cf.stock = album_copies(cover_albums(cf.stock));
             cf_trace(t0, "music_albums albums=", deque_size(cf.stock), 0);
         }
         cf.albums_gen = gen, stock_dups = pod_value(POD_CF_DUP_ALBUMS);
@@ -1723,8 +1721,10 @@ int coverflow_shows_album(void *r) {
 int coverflow_rated(void) {
     int n;
     void *all = staged(albums, 0, &n), *rated = _create_deque("stSongInfo");
-    if (n > 0) all = split(all, 0);
-    all = music_albums(all, 0);
+    if (n > 0)
+        all = cover_albums(all);
+    else if (deque_size(all))
+        all = music_albums(all, 0); /* A failed stock read left partial rows. */
     deque_init(rated);
     for (unsigned i = 0; i < deque_size(all); ++i)
         if (rate_kept(1, album_id(deque_at(all, i)))) _deque_push_back(rated, deque_at(all, i));

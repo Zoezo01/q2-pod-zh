@@ -693,7 +693,7 @@ unsigned deque_size(const void *d) { return ((const deque *)d)->n; }
 void *deque_at(const void *d, unsigned i) { return i < ((const deque *)d)->n ? ((const deque *)d)->at[i] : 0; }
 
 static char records[1024][0x60], names[1024][64], paths[1024][600];
-static int albums, queries;
+static int albums, queries, groupings;
 static void album(const char *name, const char *art) {
     char *r = records[albums], dir[500];
     snprintf(names[albums], 64, "%s", name);
@@ -831,6 +831,7 @@ int toolsQueryDbTable(const char *db, const char *sql, void *row, int sort) {
     deque *d = shim_dir;
     d->n = 0;
     if (!strstr(sql, " order by ")) {
+        ++groupings;
         int music = strstr(sql, "fileurl not like") != 0;
         for (int i = 0; i < albums; ++i) {
             const char *path = *(const char **)(records[i] + REC_PATH);
@@ -2543,15 +2544,17 @@ static void audiobooks(void) {
     free(tracks);
 
     rescan();
+    int before = groupings;
     open_page();
-    assert(slide()->nkids == music);
+    assert(groupings == before + 1 && slide()->nkids == music);
     close_page();
     deque *artist = _create_deque(0);
     artist->at[artist->n++] = records[music + 1];
     artist->at[artist->n++] = records[music + 4];
     assert(!coverflow_artist(artist, 0, 0) && artist->n == 2);
     free(artist);
-    assert(coverflow_rated());
+    before = groupings;
+    assert(coverflow_rated() && groupings == before + 1);
     run();
     assert(slide()->nkids == music + 1);
     close_page();
@@ -8750,12 +8753,15 @@ def main():
     cf_style.append('-DCF_ROW_OUT_MIN={ ' + ', '.join(str(next(r for r in range(101) if accepts({**t, 'cf.row_out': r}))) for t in builtins()[:3]) + ' }')  # Classic Modern's shelf is Classic's
     source = ((ROOT/'patch/offsets.inc').read_text() + (ROOT/'patch/coverflow_albums.c').read_text()).replace('\\\n', '')
     def macro(name):
+        if name == 'LIBRARY_SCOPE_TOKEN':
+            return '1'
         line = re.search(r'^#define ' + name + r' (.*)$', source, re.M)[1]
-        return ''.join(ast.literal_eval(x) for x in re.findall(r'"(?:[^"\\]|\\.)*"', line))
+        return ''.join(ast.literal_eval(x) if x.startswith('"') else macro(x)
+                       for x in re.findall(r'"(?:[^"\\]|\\.)*"|[A-Z_]+', line))
     # Marker expansion is executed against real SQLite by test/library_scope.py and the MIPS
     # wrapper tests. These base predicates also apply when no directories have markers.
-    music_where = macro('MUSIC_WHERE') + '1'
-    sql = macro('MUSIC_ALBUM_SQL').replace(',,', ',' + macro('ALBUM_TRACK') + ',') + music_where + macro('ALBUM_GROUP')
+    music_where = macro('MUSIC_WHERE')
+    sql, covers = macro('MUSIC_ALBUM_SQL'), macro('COVER_SQL')
     with sqlite3.connect(':memory:') as db:
         db.execute('create table songtable(id,album,songer,fileurl,albumsonger,track,cd_num)')
         paths = ['/mnt/mmc/Audiobooks/Book/01.mp3', '/mnt/mmc/aUdIoBoOkS/02.flac',
@@ -8767,8 +8773,10 @@ def main():
         assert {r[0] for r in db.execute('select id from songtable where '+music_where)} == {3,4,5,8,9}
         rows = db.execute(sql).fetchall()
         assert len(rows) == 1 and rows[0][3] in paths[3:]
+        assert db.execute(covers).fetchone()[:5] == rows[0]
         db.execute('delete from songtable where id >= 3')
         assert not db.execute(sql).fetchall()
+        assert db.execute(covers).fetchone()[3] is None  # the group's place, no music
         db.execute("insert into songtable(id,album,songer,fileurl,albumsonger) values (10,NULL,'Artist','/mnt/mmc/Music/untagged.mp3',NULL)")
         assert db.execute(sql).fetchone()[:2] == (-1, 'Unknown Album')
         db.execute("update songtable set fileurl='/mnt/mmc/Audiobooks/untagged.mp3' where id=10")
@@ -8787,7 +8795,10 @@ def main():
         album = '/mnt/mmc/Music/Album/'
         for i, (name, track, disc) in enumerate((('d2t1.flac', 1, 2), ('d1t3.flac', 3, 1), ('z.flac', 2, 1), ('a.flac', 2, 1))):
             db.execute('insert into songtable(id,album,songer,fileurl,albumsonger,track,cd_num) values (?,"Album","Artist",?,"Artist",?,?)', (20 + i, album + name, track, disc))
-        art = lambda: db.execute(sql).fetchone()[3]
+        def art():
+            path = db.execute(sql).fetchone()[3]
+            assert db.execute(covers).fetchone()[3] == path
+            return path
         assert art() == album + 'a.flac'
         db.execute("update songtable set track=1 where id=22")
         assert art() == album + 'z.flac'
