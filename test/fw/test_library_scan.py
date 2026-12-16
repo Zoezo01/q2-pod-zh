@@ -227,6 +227,48 @@ def test_the_first_scan_is_full_and_the_next_reads_and_writes_nothing(lib):
     assert lib.rows() == sorted(lib.card) and lib.rows('id') == ids and lib.stamps() == 6
 
 
+def test_a_missing_or_old_stamp_header_skips_the_library_read(lib):
+    for header in (None, b'Q2SCAN0\0', MAGIC[:-1]):
+        if header is not None:
+            lib.files.files[STAMPS] = header
+        lib.scan()
+        assert lib.drops == 1 and not any(sql.startswith(b'select id,fileurl') for sql in lib.sqls)
+
+
+def test_scan_keys_still_match_q2scan1(lib):
+    lib.card = {f'{ROOT}/Música/É.flac': [1, 1, 'Song'], f'{ROOT}/Disc.CUE': [[0, 98, 1990], [98, 0, 1990]]}
+    lib.scan()
+    keys = [k for k, _ in struct.iter_unpack('<QI', lib.files.files[STAMPS][8:])]
+    assert keys == [0x18885258b0185317, 0x18885258b0c6d643, 0xde29ff15a0dc05ef]
+
+
+def test_stamp_batches_keep_the_last_record_and_check_order_across_reads(lib):
+    lib.card = {f'{ROOT}/{i:03}.flac': [1, 1, 'Song'] for i in range(129)}
+    lib.scan()
+    assert lib.stamps() == 129 and len(lib.fw.calls('fw_fwrite')) == 4  # header, 64, 64, 1
+    lib.scan()
+    assert not lib.read and not lib.wrote() and len(lib.fw.calls('fw_fread')) == 5  # plus EOF
+    data = lib.files.files[STAMPS]
+    at = len(MAGIC) + 63 * 12
+    lib.files.files[STAMPS] = data[:at] + data[at + 12:at + 24] + data[at:at + 12] + data[at + 24:]
+    lib.scan()
+    assert lib.drops == 1 and lib.stamps() == 129
+
+
+@pytest.mark.parametrize('fail_at', [64, 1])
+def test_a_short_stamp_write_discards_the_file(lib, fail_at):
+    lib.card = {f'{ROOT}/{i:03}.flac': [1, 1, 'Song'] for i in range(65)}
+
+    def write(data, size, count, f, *_):
+        if size * count == 12 * fail_at:
+            return 0
+        return lib.files.fwrite(data, size, count, f)
+
+    lib.fw.mock('fw_fwrite', write)
+    lib.scan()
+    assert len(lib.rows()) == 65 and not any(p.startswith(STAMPS) for p in lib.files.files)
+
+
 def test_only_new_and_changed_files_are_read(lib):
     lib.scan()
     ids = dict(lib.disk.execute('select fileurl,id from songtable'))

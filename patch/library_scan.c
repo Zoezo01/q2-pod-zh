@@ -11,6 +11,7 @@
 #define SCAN_FILE "/mnt/data/q2-scan"
 #define SCAN_DB "/mnt/data/database.db"
 #define SCAN_BATCH 100 /* a commit's songs, as stock's insert */
+#define STAMP_BATCH 64 /* 12 bytes a record */
 #define SCAN_IDS 256   /* a lookup or delete's rows */
 
 extern int stock_scan_all_trampoline(void *, void *);
@@ -29,7 +30,7 @@ static struct {
     song_t *known, *added;                             /* known: the table's rows, by key */
     unsigned n, cap, added_n, added_cap, calls, moved; /* moved: as rows_moved counts */
     /* on: a walk runs; oom: added is not whole; failed: a write may have been rolled back */
-    int on, quick, oom, failed;
+    int on, quick, oom, failed, changed;
     char last[0x400]; /* the last song walked that has bytes to read */
     /* the rows of files gone */
     const char *root;
@@ -44,10 +45,12 @@ static int full_scan __attribute__((section(".scratch"))); /* the row's, taken b
  * part, or a CUE track's title (stock 0x5d7e34), whose edit keeps the row and its place in the
  * album. */
 static unsigned long long song_key(const char *path, int start, int end, unsigned *file) {
-    unsigned long long h = fnv64(FNV64_SEED, path);
+    unsigned long long h = FNV64_SEED;
     unsigned dir = FNV_SEED, hash = 5381;
     for (const char *p = path; *p; ++p) {
-        unsigned c = (unsigned)(*p - 'A') < 26u ? (unsigned)*p + 32 : (unsigned char)*p;
+        unsigned c = (unsigned char)*p;
+        h = (h ^ c) * 0x100000001b3ull; /* the row key keeps case */
+        if (c - 'A' < 26u) c += 32;
         dir = (dir ^ c) * 16777619u;
         hash = hash * 33 + c;
     }
@@ -114,58 +117,68 @@ static int row_known(void *ctx, int n, char **v, char **c) {
 
 /* The last scan's stamps put on the rows, both in key order. A row it has no stamp for stays
  * unknown; a stamp whose row is gone is left out. */
-static int stamps_read(void) {
-    char magic[8];
-    rec_t r;
-    unsigned i = 0, got = 0;
+static int stamps_read(void *f) {
+    rec_t batch[STAMP_BATCH];
+    unsigned i = 0, got;
     unsigned long long last = 0;
+    /* Read bytes so even a partial final record invalidates the file. */
+    while ((got = fread(batch, 1, sizeof batch, f))) {
+        if (got % sizeof *batch) return 0;
+        for (unsigned j = 0; j < got / sizeof *batch; ++j) {
+            const rec_t *r = batch + j;
+            unsigned long long key = (unsigned long long)r->key[1] << 32 | r->key[0];
+            if (key < last) return 0;
+            last = key;
+            while (i < ls.n && ls.known[i].key < key) ++i;
+            if (i < ls.n && ls.known[i].key == key) ls.known[i++].stamp = r->stamp;
+        }
+    }
+    return !ferror(f);
+}
+/* Check the stamp header before reading and sorting the whole library. A missing index
+ * means stock rebuilt the table, or a scan stopped before the indexes were back. */
+static int scan_load(void) {
+    char magic[8];
     void *f = fopen(SCAN_FILE, "rb");
     if (!f) return 0;
-    int ok = fread(magic, 1, 8, f) == 8 && !memcmp(magic, SCAN_MAGIC, 8);
-    while (ok && (got = fread(&r, 1, sizeof r, f)) == sizeof r) {
-        unsigned long long key = (unsigned long long)r.key[1] << 32 | r.key[0];
-        ok = key >= last;
-        last = key;
-        while (i < ls.n && ls.known[i].key < key) ++i;
-        if (i < ls.n && ls.known[i].key == key) ls.known[i++].stamp = r.stamp;
+    int ok = fread(magic, 1, sizeof magic, f) == sizeof magic &&
+             !memcmp(magic, SCAN_MAGIC, sizeof magic) &&
+             !sqlite3_exec(P(SHARED_DB, 0),
+                           SONG_ROWS " where exists(select 1 from sqlite_master where "
+                                     "name='songtable_album')",
+                           row_known, 0, 0) &&
+             ls.n;
+    if (ok) {
+        qsort(ls.known, ls.n, sizeof *ls.known, song_order);
+        ok = stamps_read(f);
     }
-    ok = ok && !got && !ferror(f);
     fclose(f);
     return ok;
 }
-/* No row is read without the index rows_moved drops first: stock's own firmware made the table
- * since, so the stamps aren't its rows', or a scan was cut off before the indexes were back. */
-static int scan_load(void) {
-    if (sqlite3_exec(P(SHARED_DB, 0),
-                     SONG_ROWS " where exists(select 1 from sqlite_master where "
-                               "name='songtable_album')",
-                     row_known, 0, 0) ||
-        !ls.n)
-        return 0;
-    qsort(ls.known, ls.n, sizeof *ls.known, song_order);
-    return stamps_read();
-}
 
-static int record_put(void *f, const song_t *s) {
-    rec_t r = { { (unsigned)s->key, (unsigned)(s->key >> 32) },
-                s->changed && ls.failed ? 0 : s->stamp };
-    return fwrite(&r, sizeof r, 1, f) == 1;
-}
 /* Every row's stamp for the next scan, by key; a stamp whose row was not kept is never used. A
  * quick scan that met nothing new leaves the file as it is. */
 static int stamps_write(void) {
-    unsigned news = ls.added_n;
-    for (unsigned i = 0; i < ls.n; ++i) news += ls.known[i].changed;
-    if (!news) return 1;
+    if (!ls.added_n && !ls.changed) return 1;
     /* not /mnt/data's last megabyte, where the settings are too */
     if (!toolsGetFreeSpace("/mnt/data")) return 0;
     void *f = fopen(SCAN_FILE ".tmp", "wb");
     if (!f) return 0;
     int ok = fwrite(SCAN_MAGIC, 8, 1, f) == 1;
-    for (unsigned i = 0, j = 0; ok && (i < ls.n || j < ls.added_n);)
-        ok = record_put(f, j == ls.added_n || (i < ls.n && ls.known[i].key <= ls.added[j].key)
-                               ? ls.known + i++
-                               : ls.added + j++);
+    rec_t batch[STAMP_BATCH];
+    unsigned n = 0;
+    for (unsigned i = 0, j = 0; ok && (i < ls.n || j < ls.added_n);) {
+        const song_t *s = j == ls.added_n || (i < ls.n && ls.known[i].key <= ls.added[j].key)
+                              ? ls.known + i++
+                              : ls.added + j++;
+        batch[n++] = (rec_t){ { (unsigned)s->key, (unsigned)(s->key >> 32) },
+                              s->changed && ls.failed ? 0 : s->stamp };
+        if (n == STAMP_BATCH) {
+            ok = fwrite(batch, sizeof batch, 1, f) == 1;
+            n = 0;
+        }
+    }
+    if (ok && n) ok = fwrite(batch, sizeof *batch, n, f) == n;
     if (ok && (fflush(f) || fsync(fileno(f)))) ok = 0;
     if (fclose(f)) ok = 0;
     return ok && toolsGetFreeSpace("/mnt/data") && !rename(SCAN_FILE ".tmp", SCAN_FILE);
@@ -253,7 +266,7 @@ int scan_known(void *row) {
     if (i < ls.n && ls.known[i].key == song.key) {
         song_t *k = ls.known + i;
         if (!song.stamp || k->stamp != song.stamp) {
-            k->changed = 1;
+            ls.changed = k->changed = 1;
             k->stamp = song.stamp && tags_refresh(row, k->id_or_path) ? song.stamp : 0;
             rows_moved(k->stamp != 0);
         }

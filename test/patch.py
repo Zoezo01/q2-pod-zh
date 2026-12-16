@@ -1841,7 +1841,7 @@ class QuickScanMachine(FileMocks,ScanMachine):
     def rows(self,what): return [r[0] for r in self.db.execute(f'select {what} from songtable order by id')]
 m=QuickScanMachine({'/mnt/mmc':["it's.flac",'sub','z.mp3'],'/mnt/mmc/sub':['image.flac','b.mp3']})
 m.cues['/mnt/mmc/sub/image.flac']=[(0,10,'One'),(10,0,'Two')]
-assert m.update()==['insert']*5 and m.sqls[1]=='drop' and m.rows('time_create')==[777]*5; passed()
+assert m.update()==['insert']*5 and m.sqls[0]=='drop' and m.rows('time_create')==[777]*5; passed()
 assert m.rows('fileurl')==["/mnt/mmc/it's.flac",'/mnt/mmc/sub/image.flac','/mnt/mmc/sub/image.flac','/mnt/mmc/sub/b.mp3','/mnt/mmc/z.mp3']
 assert m.update()==[] and not m.reads and m.rows('id')==[1,2,3,4,5]; passed()
 assert not any(c[0].startswith('usleep') for c in m.calls)
