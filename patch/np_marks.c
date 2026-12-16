@@ -1,9 +1,10 @@
 /* Now Playing's marks in the flat look (flat_pages): More, the play mode and the heart are stock's
  * images, which stay its state and take its touch but go unseen (opacity 0), and are drawn on
  * their parent, under its children (the heart's rating fill stays over it), in the flat look's
- * glyphs (tools/art.py np_*), plain in the half's ink. An image with no glyph of its own is drawn
- * as it is. np_theme hands a local page's over (np_marks_page) as the page opens and at a theme
- * change, source.c a station's heart, and navigation.c's background paint draws them. */
+ * glyphs (tools/art.py np_*) or the active theme's eight-cell marks.png. An image with no glyph of
+ * its own is drawn as it is. np_theme hands a local page's over (np_marks_page) as the page opens
+ * and at a theme change, source.c a station's heart, and navigation.c's background paint draws
+ * them. */
 #include "navigation.h"
 
 /* two local pages' three (one opens over another that stays) and a station's heart; past it a
@@ -24,7 +25,7 @@ static int np_held(const widget_t *image) {
 /* A page's images, n of them, all or none: those not held yet, if they all fit */
 void np_mark_add(widget_t *const *image, unsigned n) {
     unsigned fresh = 0;
-    if (!flat_pages()) return;
+    if (!flat_pages() && !theme_pictures_has_marks()) return;
     for (unsigned k = 0; k < n; ++k) fresh += image[k] && !np_held(image[k]);
     if (!fresh || np_marked + fresh > NP_MARKS) return; /* no room: they stay stock's, seen */
     for (unsigned k = 0, i = 0; k < n; ++k) {
@@ -51,12 +52,13 @@ void np_marks(widget_t *w, canvas_t *canvas) {
         { "play_cycle", "np_repeat" }, { "play_cycle1", "np_repeat1" },
     };
     if (!np_marked || !w || !P(canvas, CANVAS_LCD)) return;
-    if (!flat_pages()) { /* another theme picked with the page open: stock's images again */
+    if (!flat_pages() && !theme_pictures_has_marks()) {
         for (unsigned i = 0; i < NP_MARKS; ++i)
             if (np_mark[i]) widget_set_opacity(np_mark[i], 255), np_mark[i] = (void *)0;
         np_marked = 0;
         return;
     }
+    unsigned *sheet = theme_pictures_marks();
     for (unsigned i = 0; i < NP_MARKS; ++i) {
         widget_t *m = np_mark[i];
         if (!m || P(m, W_PARENT) != w || !widget_get_visible(m)) continue;
@@ -72,16 +74,23 @@ void np_marks(widget_t *w, canvas_t *canvas) {
                         ? "play_more"
                         : "play_moredown";
         }
+        unsigned *art = bitmap;
+        int sx = 0;
         for (unsigned k = 0; k < sizeof glyphs / sizeof *glyphs; ++k)
             if (!tk_strcmp(image, glyphs[k][0])) {
-                tk_snprintf(name, sizeof name, FLAT_ART "%s_%s", glyphs[k][1],
-                            ipod_light() ? "l" : "d");
-                image = name;
+                if (sheet) {
+                    art = sheet;
+                    sx = (int)(k * sheet[1]);
+                } else if (flat_pages()) {
+                    tk_snprintf(name, sizeof name, FLAT_ART "%s_%s", glyphs[k][1],
+                                ipod_light() ? "l" : "d");
+                    image = name;
+                }
                 break;
             }
-        if (widget_load_image(m, image, bitmap)) continue;
-        int bw = (int)bitmap[0], bh = (int)bitmap[1], src[4] = { 0, 0, bw, bh },
+        if (art == bitmap && widget_load_image(m, image, bitmap)) continue;
+        int bh = (int)art[1], bw = art == bitmap ? (int)art[0] : bh, src[4] = { sx, 0, bw, bh },
             dst[4] = { I(m, W_X) + (I(m, W_W) - bw) / 2, I(m, W_Y) + (I(m, W_H) - bh) / 2, bw, bh };
-        canvas_draw_image(canvas, bitmap, src, dst);
+        canvas_draw_image(canvas, art, src, dst);
     }
 }

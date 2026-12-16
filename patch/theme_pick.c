@@ -15,7 +15,7 @@ extern int ringnav_reboot(void);
 #define TP_MAX 32
 /* A pick's files, the theme folder's name and its copy: theme.txt, the one checked, the only one
  * required and CT_MAX at most, first, then the fonts and pictures, CT_FILE_MAX each but the last
- * two's CT_SMALL_MAX (LICENSE.txt is not copied). */
+ * three's CT_SMALL_MAX (LICENSE.txt is not copied). */
 static const char *const copies[][3] = { { "theme.txt", CT_PICK, CT_PAIR },
                                          { "regular.ttf", CT_REGULAR },
                                          { "bold.ttf", CT_BOLD },
@@ -24,11 +24,15 @@ static const char *const copies[][3] = { { "theme.txt", CT_PICK, CT_PAIR },
                                          { "playing.png", CT_PLAYING, CT_PAIR ".playing.png" },
                                          { "backdrop.png", CT_BACKDROP, CT_PAIR ".backdrop.png" },
                                          { "motion.png", CT_MOTION, CT_PAIR ".motion.png" },
-                                         { "select2.png", CT_SELECT2, CT_PAIR ".select2.png" } };
+                                         { "select2.png", CT_SELECT2, CT_PAIR ".select2.png" },
+                                         { "marks.png", CT_MARKS, CT_PAIR ".marks.png" } };
 #define TP_FILES (sizeof copies / sizeof *copies)
 /* The room a pick asks of /mnt/data before TP_KEEP_MB's, in card_room's whole MB: every file at
- * its cap, staged beside the copy it replaces, 912 KB, so 1 MB, as one theme.txt alone is. */
-#define TP_ROOM ((CT_MAX + (TP_FILES - 3) * CT_FILE_MAX + 2 * CT_SMALL_MAX + (1u << 20) - 1) >> 20)
+ * its cap, staged beside the copy it replaces, 976 KB, so 1 MB, as one theme.txt alone is. */
+#define TP_SMALL 3
+#define TP_LARGE (TP_FILES - 1 - TP_SMALL)
+#define TP_BYTES (CT_MAX + TP_LARGE * CT_FILE_MAX + TP_SMALL * CT_SMALL_MAX)
+#define TP_ROOM ((TP_BYTES + (1u << 20) - 1) >> 20)
 /* Left free on /mnt/data (17.7 MB in all) after a pick's copies, for database.db and config.ini
  * to grow. */
 #define TP_KEEP_MB 2
@@ -52,7 +56,7 @@ static void discard(int set) {
  * there every other copy is its theme's.
  * ponytail: a cut among the moves leaves no pick (this start runs the base) and copies of either
  * theme, read by nothing, which the next pick replaces or removes, as it does the .tmp files a cut
- * leaves (912 KB at most, deleted before its room check); a failed rename there loses the old pick,
+ * leaves (976 KB at most, deleted before its room check); a failed rename there loses the old pick,
  * or leaves the new one without that file. */
 static int copy_set(const char *id, const char *partner, int half, int theme) {
     int set = partner ? 2 : 1;
@@ -69,7 +73,8 @@ static int copy_set(const char *id, const char *partner, int half, int theme) {
         unsigned n = 0;
         tk_snprintf(path, sizeof path, TP_DIR "/%s/%s", id, copies[k][0]);
         if (k && access(path, 0) && *__errno_location() == 2) continue; /* ENOENT */
-        char *b = read_all(path, !k ? CT_MAX : k < TP_FILES - 2 ? CT_FILE_MAX : CT_SMALL_MAX, &n);
+        unsigned cap = k <= TP_LARGE ? CT_FILE_MAX : CT_SMALL_MAX;
+        char *b = read_all(path, k ? cap : CT_MAX, &n);
         if (!k) {
             base = b ? card_theme_head(b, n, name) : -1;
             if (partner &&

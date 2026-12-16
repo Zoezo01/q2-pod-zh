@@ -862,10 +862,10 @@ STORE = theme_file(b'name Slate', b'version 3', b'author Q2 Pod', b'base compact
 THEME_DIR = '/mnt/mmc/Q2Pod/themes/slate/'
 MOUNTED = {'/proc/mounts': b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'}  # the card in (card_mounted)
 # The fonts and pictures a theme may have, and each file's copy beside the pick's theme.txt
-FILES = ('regular.ttf', 'bold.ttf', 'bar.png', 'select.png', 'playing.png', 'backdrop.png', 'motion.png', 'select2.png')
+FILES = ('regular.ttf', 'bold.ttf', 'bar.png', 'select.png', 'playing.png', 'backdrop.png', 'motion.png', 'select2.png', 'marks.png')
 COPY = {'theme.txt': PICK} | {f: f'{PICK}.{f}' for f in FILES}
 CAP = 128 << 10  # CT_FILE_MAX, a font's or a picture's; theme.txt's is CT_MAX, 16 KB
-SMALL = {'motion.png': 64 << 10, 'select2.png': 64 << 10}  # CT_SMALL_MAX, the last two's
+SMALL = {'motion.png': 64 << 10, 'select2.png': 64 << 10, 'marks.png': 64 << 10}  # CT_SMALL_MAX
 
 
 def head(fw, data):
@@ -1075,7 +1075,7 @@ def eio(fw, card, path):
 @pytest.mark.parametrize('case', ['past its cap', 'empty', 'unreadable'])
 @pytest.mark.hostile('theme_pick.c:pick_copy')
 def test_a_file_past_its_cap_empty_or_unreadable_refuses_the_pick_and_keeps_every_copy(fw, picks, file, case):
-    """One byte past its cap (theme.txt's 16 KB, a font's or a picture's 128 KB, motion.png's and select2.png's 64 KB;
+    """One byte past its cap (theme.txt's 16 KB, a font's or a picture's 128 KB, motion.png, select2.png and marks.png at 64 KB;
     each at its cap is picked, below), no byte, or a read that fails, access() too: only ENOENT is a file the theme
     hasn't."""
     picks.files.update({THEME_DIR + f: b'slate ' + f.encode() for f in FILES})
@@ -1102,7 +1102,7 @@ def test_a_write_that_fails_at_the_fourth_file_keeps_every_copy_as_it_was(fw, pi
 
 @pytest.mark.parametrize('free', [3 * MB - 4096, 3 * MB])
 def test_a_pick_wants_3_mb_free_before_any_write_and_then_copies_every_file_at_its_cap(fw, picks, free):
-    """card_room's whole MB: every file at its cap, 912 KB staged beside the copies, is 1 MB, then TP_KEEP_MB's 2 MB
+    """card_room's whole MB: every file at its cap, 976 KB staged beside the copies, is 1 MB, then TP_KEEP_MB's 2 MB
     free after it for database.db and config.ini."""
     statfs_free(fw, free)
     full = {'theme.txt': STORE.ljust(16384, b'\n')} | {f: bytes([k]) * SMALL.get(f, CAP) for k, f in enumerate(FILES)}
@@ -1118,7 +1118,7 @@ def test_a_pick_wants_3_mb_free_before_any_write_and_then_copies_every_file_at_i
 
 
 def test_the_tmp_files_a_cut_left_go_before_the_room_is_counted(fw, picks):
-    """They hold up to 912 KB of /mnt/data: a pick refused for room deletes them too."""
+    """They hold up to 976 KB of /mnt/data: a pick refused for room deletes them too."""
     picks.files.update({THEME_DIR + 'theme.txt': STORE} | {COPY[f] + '.tmp': b'stale' for f in ('theme.txt', *FILES)})
     statfs_free(fw, 3 * MB - 4096)
     assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)

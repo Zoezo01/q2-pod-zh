@@ -6,6 +6,8 @@ import struct
 import pytest
 
 from conftest import O
+from test_card_theme import PICK, PAIR, card  # noqa: F401 (fixture)
+from test_theme_pictures import Pictures, png
 from test_nav_playing import CLASSIC, MINIMAL, MODERN, THEMES, Now, theme, ui, st  # noqa: F401 (fixtures)
 
 CLASSIC_MODERN = THEMES[3]
@@ -34,13 +36,16 @@ class Page:
 
     def paint(self, w=None):
         """np_marks on w (the page): the images loaded, and where each was drawn."""
-        loads, draws = [], []
+        loads, draws, self.sources = [], [], []
         def load(owner, name, bitmap, *_):
             loads.append(C.string_at(name).decode())
             C.memmove(bitmap, struct.pack('<II', 32, 32), 8)
             return 0
         self.fw.mock('widget_load_image', load)
-        self.fw.mock('canvas_draw_image', lambda c, b, s, d, *_: draws.append(struct.unpack('<4i', C.string_at(d, 16))))
+        def draw(c, b, s, d, *_):
+            self.sources.append(struct.unpack('<4i', C.string_at(s, 16)))
+            draws.append(struct.unpack('<4i', C.string_at(d, 16)))
+        self.fw.mock('canvas_draw_image', draw)
         lcd, raw = (C.c_char * 0x200)(), (C.c_char * 0x100)()
         C.c_void_p.from_buffer(raw, O['CANVAS_LCD']).value = C.addressof(lcd)
         self.fw.fn('np_marks', None, C.c_void_p, C.c_void_p)(w or self.now.win, C.addressof(raw))
@@ -162,3 +167,30 @@ def test_a_page_that_doesn_t_fit_whole_takes_none_with_the_table_part_full(fw, u
     assert not opacity.keys() & set(late)
     add(fw, late[0])
     assert opacity == {late[0]: 0}
+
+
+@pytest.mark.parametrize('image', GLYPHS)
+def test_minimal_uses_the_matching_cell_and_follows_a_pair_without_reloading(fw, ui, mcl, st, card, image):
+    pics = Pictures(fw, card)
+    card.files[PAIR + '.marks.png'] = png(256, 32, 6)
+    pair = fw.fn('theme_pictures_pair', None, C.c_int)
+    pair(0)
+    fw.fn('theme_pictures_on', None, C.c_int)(1)
+    page = Page(fw, ui, mcl, st, MINIMAL, images=(None, image, 'play_unfav'))
+    stock = ['play_more', image, 'play_unfav']
+    assert page.paint()[0] == stock
+    pair(1)
+    loads, draws = page.paint()
+    assert not loads and draws == [(304 + 10*i, 254, 32, 32) for i in range(3)]
+    assert page.sources == [(list(GLYPHS).index(name)*32, 0, 32, 32) for name in stock]
+    pair(0)
+    assert page.paint()[0] == stock and pics.loads == ['file://' + PAIR + '.marks.png']
+
+
+@pytest.mark.parametrize('width, height', [(255, 32), (392, 49)])
+def test_bad_marks_sheet_leaves_minimal_s_controls_alone(fw, ui, mcl, st, card, width, height):
+    pics = Pictures(fw, card)
+    card.files[PICK + '.marks.png'] = png(width, height, 6)
+    fw.fn('theme_pictures_on', None, C.c_int)(1)
+    page = Page(fw, ui, mcl, st, MINIMAL)
+    assert not pics.loads and not page.opacity.keys() & set(page.marks)

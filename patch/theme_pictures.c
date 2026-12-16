@@ -14,13 +14,14 @@
  * ponytail: each one held for the run (docs/internals.md, Limits). */
 #include "navigation.h"
 
-enum { PIC_BAR, PIC_SELECT, PIC_PLAYING, PIC_BACKDROP, PIC_MOTION, PIC_SELECT2, PIC_N };
+enum { PIC_BAR, PIC_SELECT, PIC_PLAYING, PIC_BACKDROP, PIC_MOTION, PIC_SELECT2, PIC_MARKS, PIC_N };
 static const char *const urls[PIC_N] = { "file://" CT_BAR,     "file://" CT_SELECT,
                                          "file://" CT_PLAYING, "file://" CT_BACKDROP,
-                                         "file://" CT_MOTION,  "file://" CT_SELECT2 };
+                                         "file://" CT_MOTION,  "file://" CT_SELECT2,
+                                         "file://" CT_MARKS };
 /* each one's box, FORMAT.md's largest */
-static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 294 },
-                                              { 375, 320 }, { 256, 128 }, { 128, 64 } };
+static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 }, { 375, 294 }, { 375, 320 },
+                                              { 256, 128 }, { 128, 64 }, { 384, 48 } };
 /* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
  * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none). */
 static struct {
@@ -56,9 +57,9 @@ void theme_pictures_on(int on) {
 }
 
 /* Slot k's copy as a bitmap of our own, w (a widget) loading it, or 0: a PNG of at most
- * CT_FILE_MAX bytes (motion.png and select2.png CT_SMALL_MAX) whose IHDR comes first, 8 bits a
- * channel, RGB or RGBA (no palette), not interlaced, within k's box (a tile 3 px at least each
- * way), and decoded to that size in a 32-bit format (BITMAP_RGBA_AT). */
+ * CT_FILE_MAX bytes (motion.png, select2.png and marks.png CT_SMALL_MAX) whose IHDR comes first, 8
+ * bits a channel, RGB or RGBA (no palette), not interlaced, within k's box (a tile 3 px at least
+ * each way), and decoded to that size in a 32-bit format (BITMAP_RGBA_AT). */
 static unsigned *tp_read(widget_t *w, int k, int other) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned char h[29] = { 0 };
@@ -76,8 +77,8 @@ static unsigned *tp_read(widget_t *w, int k, int other) {
     unsigned pw = (unsigned)h[18] << 8 | h[19], ph = (unsigned)h[22] << 8 | h[23],
              least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
     if (!ok || memcmp(h, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || h[20] || h[21] || pw < least ||
-        ph < least || pw > box[k][0] || ph > box[k][1] || h[24] != 8 ||
-        (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, url, bm))
+        ph < least || pw > box[k][0] || ph > box[k][1] || (k == PIC_MARKS && pw != 8 * ph) ||
+        h[24] != 8 || (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, url, bm))
         return 0;
     unsigned fmt = ((unsigned short *)bm)[7] - 1u, line = bitmap_get_line_length(bm);
     int opaque = h[25] == 2 || k == PIC_BACKDROP, swap = opaque ? 2 : 0;
@@ -248,6 +249,12 @@ void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) 
 void theme_pictures_page(widget_t *win) {
     if (pictures()[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
 }
+/* Keep the controls bound across Auto switches, even if only one half has a sheet. */
+int theme_pictures_has_marks(void) {
+    if (tp.on == 1 && st.np_win) tp_pic(st.np_win, PIC_MARKS);
+    return tp.set[0][PIC_MARKS] || tp.set[1][PIC_MARKS];
+}
+unsigned *theme_pictures_marks(void) { return pictures()[PIC_MARKS]; }
 /* ringnav_style_gradient, a bg_color: 1 while a list_view paints its ground over a backdrop, which
  * it then clears so the backdrop shows under its rows (Settings' pages, playlists and an album's
  * songs paint it black). */
