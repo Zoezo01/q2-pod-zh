@@ -1564,6 +1564,24 @@ def test_lastfm_app_builds_in_the_pair_xored_with_its_pad_or_nothing(tmp_path, m
         assert 'abab' not in header.read_text() and '0f0f' not in header.read_text()
 
 
+@pytest.mark.parametrize('missing', ['API_KEY', 'API_SECRET', None])
+def test_lastfm_retry_drops_an_old_header_when_the_pair_is_incomplete(tmp_path, monkeypatch, capsys, missing):
+    ini = tmp_path/'lastfm.ini'
+    monkeypatch.setenv('Q2_LASTFM', str(ini))
+    lines = 'API_KEY=' + 'ab' * 16 + '\nAPI_SECRET=' + '0f' * 16 + '\n'
+    ini.write_text(lines)
+    build.lastfm_app(tmp_path)
+    header = tmp_path/'lastfm_app.h'
+    assert header.exists()
+    if missing:
+        ini.write_text(re.sub(missing + r'=\S+', missing + '= ', lines))
+    else:
+        ini.unlink()
+    build.lastfm_app(tmp_path)
+    assert not header.exists()
+    assert capsys.readouterr().out == (f'{ini} has no {missing}: no Last.fm pair built in\n' if missing else '')
+
+
 def strings_table(*pairs):
     """A strings/*.bin as relabel reads it: a u16 0, a u16 pair count, a u32 offset to each key and value, then the strings."""
     body, offsets = b'', []

@@ -2467,9 +2467,12 @@ def lastfm_app(out):
     comes out the same every time and neither is found by a string search (no more than that:
     docs/internals.md#scrobbling). Without both, no header: the build has no pair of its own."""
     path = pathlib.Path(os.environ.get('Q2_LASTFM', '~/.config/q2-pod/lastfm.ini')).expanduser()
-    pair = dict(re.findall(r'^\s*(API_KEY|API_SECRET)\s*=\s*(\S+)', path.read_text(), re.M)) if path.is_file() else {}
+    pair = dict(re.findall(r'^[ \t]*(API_KEY|API_SECRET)[ \t]*=[ \t]*(\S+)', path.read_text(), re.M)) if path.is_file() else {}
     if len(pair) < 2:
-        if pair: print(f'{path} has no API_SECRET: no Last.fm pair built in')
+        (out/'lastfm_app.h').unlink(missing_ok=True)  # a retry after a failed build may have a previous pair
+        if pair:
+            missing = 'API_SECRET' if 'API_KEY' in pair else 'API_KEY'
+            print(f'{path} has no {missing}: no Last.fm pair built in')
         return
     key, secret = pair['API_KEY'].encode(), pair['API_SECRET'].encode()
     check(all(re.fullmatch(rb'[0-9a-f]{32}', v) for v in (key, secret)), f'{path}: API_KEY and API_SECRET are 32 hex digits')
