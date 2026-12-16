@@ -353,8 +353,8 @@ int ringnav_input(widget_t *wm, event_t *e) {
  * Stock's system() forks a shell and cmd_mcu for every click. cmd_mcu's write_str is libhardware2's
  * mcu_open, mcu_write_data_timeout and mcu_close: an open of /dev/mcu and one ioctl (MCU_WRITE)
  * with the string, its length with the NUL and cmd_mcu's timeout, so the worker does those itself
- * and the click follows its row without the two forks. Stock's command still runs when the open or
- * the ioctl fails. A worker, not the UI thread, since the ioctl waits on the MCU; a click is
+ * and the click follows its row without the two forks. Stock's command still runs when no byte
+ * went out. A worker, not the UI thread, since the ioctl waits on the MCU; a click is
  * dropped while the last one's worker runs. With the screen off a pass clicks once (tone_dark;
  * ringnav_sleep).
  */
@@ -362,13 +362,21 @@ int ringnav_input(widget_t *wm, event_t *e) {
 #define MCU_TIMEOUT 300000    /* cmd_mcu write_str's */
 static volatile int tone_busy;
 static void *tone_worker(void *on) {
-    static const struct {
+    struct {
         const char *data;
         int len, timeout;
     } buzz = { "buzzer", 7, MCU_TIMEOUT };
-    int fd = open("/dev/mcu", 2 /* O_RDWR */), sent = fd >= 0 && ioctl(fd, MCU_WRITE, &buzz) >= 0;
+    int fd = open("/dev/mcu", 2 /* O_RDWR */), sent = fd < 0 ? -1 : ioctl(fd, MCU_WRITE, &buzz);
+    /* mcu_write_data returns the byte count even on timeout. After a partial write try
+     * just the rest once, without waiting or sending the prefix twice. */
+    if (sent > 0 && sent < buzz.len) {
+        buzz.data += sent;
+        buzz.len -= sent;
+        buzz.timeout = 0;
+        ioctl(fd, MCU_WRITE, &buzz);
+    }
     if (fd >= 0) close(fd);
-    if (!sent) stock_buzzer_trampoline((int)(long)on);
+    if (sent <= 0) stock_buzzer_trampoline((int)(long)on);
     tone_busy = 0;
     return 0;
 }

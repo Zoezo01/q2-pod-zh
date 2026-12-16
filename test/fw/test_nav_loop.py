@@ -2472,6 +2472,7 @@ class Buzzer:
             return 0
         write = Write.from_address(arg)
         self.sent.append((request & 0xffffffff, write.data, write.len, write.timeout))
+        if isinstance(self.mcu, int): return self.mcu
         return -1 if self.mcu == 'ioctl' else write.len
 
     def clicks(self):
@@ -2490,11 +2491,19 @@ def test_a_click_sounds_on_a_worker(fw):
     assert buzzer.closed == [MCU, MCU] and not buzzer.stocks()
 
 
-@pytest.mark.parametrize('fails', ['open', 'ioctl'])
+@pytest.mark.parametrize('fails', ['open', 'ioctl', 0])
 def test_a_click_the_mcu_wont_take_is_stocks_command(fw, fails):
     buzzer = Buzzer(fw, mcu=fails)
     buzzer.click(1)
-    assert buzzer.stocks() == [1] and buzzer.closed == [MCU] * (fails == 'ioctl')
+    assert buzzer.stocks() == [1] and buzzer.closed == [MCU] * (fails != 'open')
+
+
+@pytest.mark.parametrize('sent', [1, 3, 6])
+def test_a_short_mcu_write_only_retries_the_missing_bytes_once(fw, sent):
+    buzzer = Buzzer(fw, mcu=sent)
+    buzzer.click(1)
+    assert buzzer.sent == [(MCU_WRITE, b'buzzer', 7, 300000), (MCU_WRITE, b'buzzer'[sent:], 7 - sent, 0)]
+    assert buzzer.closed == [MCU] and not buzzer.stocks()
 
 
 def test_a_click_while_one_sounds_is_dropped(fw):

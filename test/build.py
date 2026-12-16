@@ -483,6 +483,52 @@ def library_queries(stock, demo):
         assert db.execute(count).fetchall() == [(3,)]
         assert 'Count' in [row[1] for row in db.execute('explain ' + count)]
 
+def pressure_filter(module):
+    """Two tslib readers in the same process. Stub malloc, parameter parsing and the raw sample count."""
+    import struct
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_T9, UC_MIPS_REG_V0
+
+    u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32)
+    u.mem_map(0, 0x40000)
+    u.mem_write(0, module)
+    def words(at, *values):
+        u.mem_write(at, struct.pack('<%dI' % len(values), *values))
+    words(0x10b7c, 0x10000)  # relocated GOT
+    words(0x10ba8, 0x20000, 0x20010)
+    words(0x20000, 0x03e00008, 0)
+    def allocate(cpu, address, size, ctx):
+        assert cpu.reg_read(UC_MIPS_REG_A0) == 36
+        cpu.reg_write(UC_MIPS_REG_V0, dev)
+    u.hook_add(UC_HOOK_CODE, allocate, begin=0x20000, end=0x20000)
+    words(0x20010, 0x03e00008, 0x24020000)  # parse succeeds
+    words(0x20020, 0x03e00008, 0x24020001)  # one raw sample in the caller's buffer
+    words(0x2010c, 0x20110)
+    words(0x20110, 0x20020)
+    def call(pc, *args):
+        for i, v in enumerate(args): u.reg_write(UC_MIPS_REG_A0+i, v)
+        u.reg_write(UC_MIPS_REG_SP, 0x3fff0)
+        u.reg_write(UC_MIPS_REG_T9, pc)
+        u.reg_write(UC_MIPS_REG_RA, 0x30000)
+        u.emu_start(pc, 0x30000, count=500)
+        return u.reg_read(UC_MIPS_REG_V0)
+    wheel, screen, sample = 0x21000, 0x22000, 0x23000
+    for dev in (wheel, screen):
+        u.mem_write(dev, b'X'*40)
+        assert call(0x954, 0, 0) == dev
+        assert u.mem_read(dev+12, 4) == struct.pack('<I', 0x10b64)
+        words(dev+4, 0x20100)
+    def read(dev, x=0, y=0):
+        words(sample, x, y, int(bool(x)))
+        if call(0x7dc, dev, sample, 1): return struct.unpack('<3I', u.mem_read(sample, 12))
+    for first, second in ((wheel, screen), (screen, wheel)):
+        assert read(first) is None
+        assert read(wheel, 50) == (50, 0, 1) and read(screen, 162, 203) == (162, 203, 1)
+        for dev in (first, second):
+            assert read(dev) == ((50, 0, 0) if dev == wheel else (162, 203, 0))
+            assert read(dev) is None  # the remote's extra BTN_TOUCH release
+            assert u.mem_read(dev+36, 4) == b'XXXX'
+
 def dac_filter(module):
     """Run V1.39's relocated dac_set_filter with I²C transfers and msleep recorded."""
     import struct
@@ -611,7 +657,7 @@ def validate_assets(directory):
         return pages[key]
     # Stock's other executables and libraries ship their .pdr zeroed too (build.py zero_pdr), each otherwise stock's;
     # hciplayer's, patched, too.
-    from build import zero_pdr, DAC_CODEC, patch_dac_filter
+    from build import zero_pdr, DAC_CODEC, patch_dac_filter, PTHRES, patch_pthres
     for rel in ('usr/bin/shairport', 'release/bin/libawtk.so', 'usr/lib/libasound.so.2.0.0'):
         old = read('stock.squashfs', rel)
         assert read('rootfs.squashfs', rel) == zero_pdr(old, rel) != old, rel
@@ -646,7 +692,7 @@ def validate_assets(directory):
     patched_ui = set(UI_ASSETS)
     assert set(changed) == {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
         'release/assets/default/raw/styles/'+p for p in AUDIT['styles']} | {
-        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, *WEB} | {
+        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, PTHRES, *WEB} | {
         'usr/share/web/cgi-bin/%s.cgi' % n for n in ('create', 'delete', 'list', 'download', 'upload')} | {
         xx+n for n in STOCK_NAMED_ICONS}
     master = (ROOT/'assets/icons/default_album_home.png').read_bytes()
@@ -680,6 +726,10 @@ def validate_assets(directory):
     assert changed[DAC_CODEC] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_dac_filter(old) and len(new) == len(old)
     dac_filter(new)
+    old, new = read('stock.squashfs', PTHRES), read('rootfs.squashfs', PTHRES)
+    assert changed[PTHRES] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == patch_pthres(old) and len(new) == len(old)
+    pressure_filter(new)
     start = fileoff(demo, 0x781f20)
     assert demo[start+128:start+160] == b'NOS'.ljust(32, b'\0')
     tag_old, tag_new = read('stock.squashfs', TAG_C), read('rootfs.squashfs', TAG_C)

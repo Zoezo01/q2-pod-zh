@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.4**:
+  - Tapping the screen while holding the wheel no longer leaves either one pressed. Key Tone handles a missed click when the buzzer is busy.
   - On wired headphones, starting a song or seeking takes a little longer so the first note comes through in full. Gapless playback at the same format stays seamless.
   - Library scans and playback skip unnecessary text conversions when reading tags. Themes with a cover mask use less memory to load still covers.
   - When several playlists need covers, the player reads the playlist database fewer times to build them.

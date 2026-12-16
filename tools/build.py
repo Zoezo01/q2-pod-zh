@@ -585,6 +585,7 @@ BT_SILENCE_SITES = ((0x41463c, 0x8e460030, 'j', 'timeout'), (0x414664, 0x0000282
 # platform_init's crash watchdog forks pgrep every 2 s; 10 s is still quick to reboot a dead UI.
 WATCHDOG = 'usr/bin/checkappprocess.sh'
 DAC_CODEC = 'module_driver/codec_cs43131.ko'
+PTHRES = 'usr/lib/ts/pthres.so'
 WATCHDOG_SLEEP = (b'\tsleep 2\n', b'\tsleep 10\n')
 # The config a reset copies to /mnt/data: Enlarged Album Art (10 s wait) and Standby start off. So does stock's Wheel Function: Q2 Pod runs stock in Volume Mode whatever the key holds (WHEEL_MODE), and a Q2 reset here and returned to stock gets Menu Mode, the default stock's changelog names and a missing key gives (the shipped file says 1).
 DEFAULT_CONFIG = 'release/assets/default/raw/config.ini'
@@ -2587,6 +2588,21 @@ def assemble(src, base, *defines):
         run('llvm-objcopy', '-O', 'binary', '-j', '.text', d/'s.elf', d/'s.bin')
         return (d/'s.bin').read_bytes(), symbols(d/'s.elf')
 
+def patch_pthres(raw):
+    """V1.39 tslib: keep the last point and press in each reader, so a screen tap can't release the wheel."""
+    check(sha(raw) == 'ff1d42f0f25ce1b0ea17d4bad93c21f00a765e85e6877207b02837c9b6692055',
+          'Unexpected tslib pressure filter')
+    image = bytearray(raw)
+    # mod_init: append y, x, down to the 24-byte instance. Reuse a1 (vars) to get
+    # the operations table 24 bytes above it, freeing a slot to clear down.
+    struct.pack_into('<I', image, 0x968, 0x24040024)  # malloc(36)
+    struct.pack_into('<I', image, 0x9b4, 0xac400020)  # sw zero,32(v0)
+    struct.pack_into('<I', image, 0x9c0, 0x24a30018)  # addiu v1,a1,24
+    # read: base the three .bss accesses (0xbe0..0xbe8) on s4, the instance.
+    for at, reg in ((0x86c, 21), (0x874, 23), (0x87c, 22)):
+        struct.pack_into('<I', image, at, 0x26800000 | reg << 16 | ((24 - 0xbe0) & 0xffff))
+    return bytes(image)
+
 def patch_dac_filter(raw):
     """V1.39 only. Retain the module's layout, stock I²C helper and both callers of dac_set_filter."""
     check(sha(raw) == '43c95bb3f92e07f9461007b5de3b304fe3670025bbe6c2226d18864b3d3101f5',
@@ -3224,6 +3240,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         p = p[:line.start()]+p[line.end():]
     for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (TAGLIB, patch_id3_frames, 'libtag.so.2.0.1'), (FONT, lambda d: cjk_default, 'default.ttf'),
                             (DAC_CODEC, patch_dac_filter, 'codec_cs43131.ko'),
+                            (PTHRES, patch_pthres, 'pthres.so'),
                             *((p, lambda d, p=p: patch_web(p, d), p.rsplit('/', 1)[-1]) for p in WEB)):
         original = cat(path)
         data = fix(original)
