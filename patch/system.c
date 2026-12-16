@@ -258,10 +258,21 @@ static void stall_write(unsigned age) {
     p = stall_add(p, last, "wchan ", in);
     stall_read(in, "/proc/self/syscall"); /* "nr args sp pc", "-1 sp pc" or "running" */
     p = stall_add(p, last, "syscall ", in);
+    unsigned arg = 0;
     for (s = in; (s = strstr(s, "0x"));) {
         unsigned long v = 0;
         for (s += 2; (d = *s >= '0' && *s <= '9' ? *s - '0' : (*s | 32) - 'a' + 10) < 16; ++s)
             v = v << 4 | d;
+        /* o32 ioctl's second argument. Match the sample to i2c5 timeouts in the kernel log. */
+        if (++arg == 2 && !strncmp(in, "4054 ", 5) && p + 64 < last) {
+            const char *op = v == 0xc0044d00   ? "volume"
+                             : v == 0xc0044d0d ? "gain"
+                             : v == 0xc0044d19 ? "filter"
+                             : v == 0xc0044d1a ? "power"
+                             : v == 0xc0044d1f ? "mute"
+                                               : 0;
+            if (op) p += snprintf(p, 64, "DAC %s at %u ms monotonic\n", op, stall.at + age);
+        }
         sp = pc, pc = v; /* the last two */
     }
     stall_read(in, "/proc/meminfo");

@@ -1753,6 +1753,20 @@ class Stall:
         return [e[1] for e in self.log if e[0] == 'open']
 
 
+@pytest.mark.parametrize('nr,args,op', [(4054, b'0x5 0xc0044d00', b'volume'), (4054, b'0x5 0xc0044d1f', b'mute'),
+                                        (4054, b'0x5 0xc0044d19', b'filter'), (4054, b'0x5 0xc0044d1a', b'power'),
+                                        (4054, b'0x5 0xc0044d0d', b'gain'), (4054, b'0x5 0x1234', None),
+                                        (4003, b'0x5 0xc0044d00', None), (4054, b'0xc0044d00 0x5', None)])
+def test_stall_identifies_only_a_dac_ioctl_and_keeps_the_stack(fw, power, nr, args, op):
+    s = Stall(fw, power)
+    s.syscall = b'%d %s 0x400 0x0 0x0 0x0 %#x %#x' % (nr, args, s.sp, STALL_PC)
+    s.files[b'/proc/self/syscall'] = s.syscall + b'\n'
+    s.step()
+    s.wait(STALL_MS)
+    note = b'DAC %s at %d ms monotonic\n' % (op, s.now) if op else b''
+    assert s.record == s.expect(STALL_MS).replace(STALL_MEMORY, note + STALL_MEMORY)
+
+
 def test_stall_record_at_20_and_45_s(fw, power):
     s = Stall(fw, power)
     s.step()  # the thread's first wake after the pass: the time counts from here

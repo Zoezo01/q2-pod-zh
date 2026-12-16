@@ -11,6 +11,7 @@ from conftest import O, Files
 from test_peq_page import Canvas  # the EQ graph's canvas: the rectangles filled and the texts drawn
 
 RECORD, LOG = '/mnt/data/q2-battery', '/mnt/mmc/battery-log.txt'
+VOLTAGE = '/sys/devices/i2c-0/0-0062/cw2015_voltage'
 MAGIC, ROWS = 0x31484251, 100
 PAGE, EVT_CLICK = 0x7000, O['EVT_CLICK']
 SEL, COUNT = b'_ringnav_index', b'_ringnav_count'
@@ -41,7 +42,7 @@ class Q2:
         """The record on the flash: [(time, level)]."""
         data = self.files.files[RECORD]
         magic, n = struct.unpack_from('<II', data)
-        assert magic == MAGIC and len(data) == 8 + 8 * ROWS
+        assert magic == MAGIC and len(data) == 8 + 10 * ROWS
         return [struct.unpack_from('<II', data, 8 + 8 * k) for k in range(n)]
 
     def reboot(self):
@@ -146,6 +147,27 @@ def test_a_damaged_record_is_ignored_and_the_next_poll_starts_again(fw, damage):
     first.reboot()
     q2.poll(58, minutes=20)
     assert q2.rows() == [(NOON + 1200, 58)]
+
+
+def test_voltage_is_optional_and_kept_with_the_drop_across_a_reboot(q2):
+    q2.poll(99)
+    q2.files.files[RECORD] = q2.files.files[RECORD][:8 + 8 * ROWS]  # the previous QBH1 layout
+    q2.reboot()
+    q2.files.files[VOLTAGE] = b'4156'
+    q2.poll(98, minutes=10)
+    q2.files.files[VOLTAGE] = b'4090\n'
+    q2.poll(98, minutes=10)
+    q2.reboot()
+    q2.poll(97, minutes=10)
+    assert q2.rows() == [(NOON, 99), (NOON + 600, 98), (NOON + 1800, 97)]
+    assert q2.log().splitlines()[1:] == ['99% | 12:00 PM', '98% | 12:10 PM | 4156 mV', '97% | 12:30 PM | 4090 mV']
+
+
+@pytest.mark.parametrize('bad', [b'', b'0', b'410x', b'38000', b'9999', b'4100\nx'])
+def test_bad_voltage_preserves_the_plain_log(q2, bad):
+    q2.files.files[VOLTAGE] = bad
+    q2.poll(90)
+    assert q2.log().endswith('90% | 12:00 PM\n')
 
 
 def test_the_log_dates_each_day_over_its_rows(fw, q2):

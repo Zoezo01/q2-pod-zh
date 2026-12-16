@@ -22,6 +22,7 @@ static struct {
         struct {
             unsigned at, pct; /* wall_time's seconds, the level */
         } row[BH_ROWS];
+        unsigned short mv[BH_ROWS]; /* optional tail, so older firmware can still read QBH1 */
     } rec;
     int read, cable; /* cable: in at the last tick */
     int stale;       /* a row the open page doesn't show yet: it came while the screen was off */
@@ -33,7 +34,11 @@ static struct {
 static void bh_load(void) {
     if (bh.read) return;
     bh.read = 1;
-    int ok = BLOB_IO(BH_FILE, bh.rec, 0) && bh.rec.magic == BH_MAGIC && bh.rec.n <= BH_ROWS;
+    void *f = fopen(BH_FILE, "rb");
+    if (!f) return;
+    unsigned n = fread(&bh.rec, 1, sizeof bh.rec, f);
+    int ok = !fclose(f) && (n == sizeof bh.rec || n == sizeof bh.rec - sizeof bh.rec.mv) &&
+             bh.rec.magic == BH_MAGIC && bh.rec.n <= BH_ROWS;
     for (unsigned i = 0; ok && i < bh.rec.n; ++i)
         ok = bh.rec.row[i].pct &&
              (i ? bh.rec.row[i].pct < bh.rec.row[i - 1].pct : bh.rec.row[i].pct <= 100);
@@ -47,6 +52,20 @@ static void bh_fill(void);
 static int bh_live(void) {
     return bh.page && g_backlight_status &&
            window_manager_get_top_window(window_manager()) == bh.page;
+}
+/* The CW2015 driver caches the median of three samples, in mV. Read it only for a new row. */
+static unsigned short bh_voltage(void) {
+    void *f = fopen(PEQ_ROOT "/sys/devices/i2c-0/0-0062/cw2015_voltage", "r");
+    if (!f) return 0;
+    char buf[6];
+    unsigned n = fread(buf, 1, sizeof buf, f), mv = 0;
+    fclose(f);
+    if (n != 4 && !(n == 5 && buf[4] == '\n')) return 0;
+    for (int i = 0; i < 4; ++i) {
+        if (buf[i] < '0' || buf[i] > '9') return 0;
+        mv = mv * 10 + buf[i] - '0';
+    }
+    return mv >= 2000 && mv <= 5000 ? (unsigned short)mv : 0;
 }
 void battery_tick(int level, int cable) {
     if (bh.stale && bh_live()) bh_fill();
@@ -64,6 +83,7 @@ void battery_tick(int level, int cable) {
     bh.rec.magic = BH_MAGIC;
     bh.rec.row[n].at = wall == -1 ? 0 : (unsigned)wall;
     bh.rec.row[n].pct = (unsigned)level;
+    bh.rec.mv[n] = bh_voltage();
     bh.rec.n = n + 1;
     BLOB_IO(BH_FILE, bh.rec, 1);
     bh.stale = 1;
@@ -120,6 +140,11 @@ unsigned battery_log(char *out, unsigned size) {
         char day[32], row[48];
         bh_day(day, sizeof day, i, 1);
         bh_text(row, sizeof row, i, 0);
+        unsigned mv = bh.rec.mv[i];
+        if (mv) {
+            unsigned at = strlen(row);
+            tk_snprintf(row + at, sizeof row - at, " | %u mV", mv);
+        }
         tk_snprintf(out + len, size - len, *day ? "%s%s\n%s\n" : "%s%s%s\n",
                     len && *day ? "\n" : "", day, row);
     }
