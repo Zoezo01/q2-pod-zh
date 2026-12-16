@@ -14,13 +14,14 @@
  * ponytail: each one held for the run (docs/internals.md, Limits). */
 #include "navigation.h"
 
-enum { PIC_BAR, PIC_SELECT, PIC_PLAYING, PIC_BACKDROP, PIC_MOTION, PIC_SELECT2, PIC_N };
+enum { PIC_BAR, PIC_SELECT, PIC_PLAYING, PIC_BACKDROP, PIC_MOTION, PIC_SELECT2, PIC_MARKS, PIC_N };
 static const char *const urls[PIC_N] = { "file://" CT_BAR,     "file://" CT_SELECT,
                                          "file://" CT_PLAYING, "file://" CT_BACKDROP,
-                                         "file://" CT_MOTION,  "file://" CT_SELECT2 };
+                                         "file://" CT_MOTION,  "file://" CT_SELECT2,
+                                         "file://" CT_MARKS };
 /* each one's box, FORMAT.md's largest */
-static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 294 },
-                                              { 375, 320 }, { 256, 128 }, { 128, 64 } };
+static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 }, { 375, 294 }, { 375, 320 },
+                                              { 256, 128 }, { 128, 64 }, { 384, 48 } };
 /* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
  * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none). */
 static struct {
@@ -69,8 +70,8 @@ static unsigned *tp_read(widget_t *w, int k) {
     unsigned pw = (unsigned)h[18] << 8 | h[19], ph = (unsigned)h[22] << 8 | h[23],
              least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
     if (!ok || memcmp(h, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || h[20] || h[21] || pw < least ||
-        ph < least || pw > box[k][0] || ph > box[k][1] || h[24] != 8 ||
-        (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, urls[k], bm))
+        ph < least || pw > box[k][0] || ph > box[k][1] || (k == PIC_MARKS && pw != 8 * ph) ||
+        h[24] != 8 || (h[25] != 2 && h[25] != 6) || h[28] || widget_load_image(w, urls[k], bm))
         return 0;
     unsigned fmt = ((unsigned short *)bm)[7] - 1u, line = bitmap_get_line_length(bm);
     int opaque = h[25] == 2 || k == PIC_BACKDROP, swap = opaque ? 2 : 0;
@@ -228,6 +229,24 @@ void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area) 
 /* visualizer.c's slid: playing.png reaches past the slide's box, so repaint the whole window. */
 void theme_pictures_page(widget_t *win) {
     if (tp.pic[PIC_PLAYING] && win) widget_invalidate_force(win, (void *)0);
+}
+int theme_pictures_has_marks(void) {
+    if (!tp.on) return 0;
+    if (tp.on == 1 && st.np_win) tp_pic(st.np_win, PIC_MARKS);
+    return tp.pic[PIC_MARKS] != 0;
+}
+/* np_marks, for glyph index 0..7 (more, more_pressed, fav, unfav, order, shuffle, repeat, repeat1):
+ * draws cell idx of marks.png centred in (x, y, mw, mh) and returns 1; else 0. */
+int theme_pictures_mark(widget_t *w, canvas_t *canvas, int idx, int x, int y, int mw, int mh) {
+    if (!tp.on || !w || (unsigned)idx >= 8) return 0;
+    unsigned *b = tp_pic(w, PIC_MARKS);
+    if (!b) return 0;
+    int cell = (int)b[1];
+    if ((int)b[0] != 8 * cell) return 0;
+    rect_t src = { idx * cell, 0, cell, cell },
+           dst = { x + (mw - cell) / 2, y + (mh - cell) / 2, cell, cell };
+    canvas_draw_image(canvas, b, &src, &dst);
+    return 1;
 }
 /* ringnav_style_gradient, a bg_color: 1 while a list_view paints its ground over a backdrop, which
  * it then clears so the backdrop shows under its rows (Settings' pages, playlists and an album's

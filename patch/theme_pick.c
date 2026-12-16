@@ -19,12 +19,13 @@ extern int ringnav_reboot(void);
 static const char *const copies[][2] = {
     { "theme.txt", CT_PICK },        { "regular.ttf", CT_REGULAR }, { "bold.ttf", CT_BOLD },
     { "bar.png", CT_BAR },           { "select.png", CT_SELECT },   { "playing.png", CT_PLAYING },
-    { "backdrop.png", CT_BACKDROP }, { "motion.png", CT_MOTION },   { "select2.png", CT_SELECT2 }
+    { "backdrop.png", CT_BACKDROP }, { "motion.png", CT_MOTION },   { "select2.png", CT_SELECT2 },
+    { "marks.png", CT_MARKS }
 };
 #define TP_FILES (sizeof copies / sizeof *copies)
 /* The room a pick asks of /mnt/data before TP_KEEP_MB's, in card_room's whole MB: every file at
- * its cap, staged beside the copy it replaces, 912 KB, so 1 MB, as one theme.txt alone is. */
-#define TP_ROOM ((CT_MAX + (TP_FILES - 3) * CT_FILE_MAX + 2 * CT_SMALL_MAX + (1u << 20) - 1) >> 20)
+ * its cap, staged beside the copy it replaces. */
+#define TP_ROOM ((CT_MAX + (TP_FILES - 4) * CT_FILE_MAX + 3 * CT_SMALL_MAX + (1u << 20) - 1) >> 20)
 /* Left free on /mnt/data (17.7 MB in all) after a pick's copies, for database.db and config.ini
  * to grow. */
 #define TP_KEEP_MB 2
@@ -57,7 +58,7 @@ static int pick_copy(const char *id) {
         unsigned n = 0;
         tk_snprintf(path, sizeof path, TP_DIR "/%s/%s", id, copies[k][0]);
         if (k && access(path, 0) && *__errno_location() == 2) continue; /* ENOENT */
-        char *b = read_all(path, !k ? CT_MAX : k < TP_FILES - 2 ? CT_FILE_MAX : CT_SMALL_MAX, &n);
+        char *b = read_all(path, !k ? CT_MAX : k < TP_FILES - 3 ? CT_FILE_MAX : CT_SMALL_MAX, &n);
         if (!k) base = b ? card_theme_head(b, n, name) : -1;
         int ok = base >= 0 && b && blob_io(tmp[k], tmp[k], b, n, 1); /* renamed onto itself */
         free(b);

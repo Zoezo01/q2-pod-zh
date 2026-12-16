@@ -648,6 +648,7 @@ extern int *const setting_values[];
 #define CT_BACKDROP CT_PICK ".backdrop.png"
 #define CT_MOTION CT_PICK ".motion.png"
 #define CT_SELECT2 CT_PICK ".select2.png"
+#define CT_MARKS CT_PICK ".marks.png"
 #define CT_FILE_MAX 131072
 #define CT_SMALL_MAX 65536
 #define CT_NAME 28 /* a name line's words: 24 characters, 27 bytes, and the NUL */
@@ -708,6 +709,8 @@ void theme_pictures_on(int on);
 void theme_pictures_bar(widget_t *bar, canvas_t *canvas);
 int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r);
 void theme_pictures_paint(widget_t *w, canvas_t *canvas);
+int theme_pictures_has_marks(void);
+int theme_pictures_mark(widget_t *w, canvas_t *canvas, int idx, int x, int y, int mw, int mh);
 void theme_pictures_volume(widget_t *top, canvas_t *canvas, const rect_t *area);
 int theme_pictures_ground(void);
 /* theme_motion.c: a picked theme's motion lines; theme_fade_at a fade's start, 0 none */

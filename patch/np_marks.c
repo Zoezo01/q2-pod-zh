@@ -24,7 +24,7 @@ static int np_held(const widget_t *image) {
 /* A page's images, n of them, all or none: those not held yet, if they all fit */
 void np_mark_add(widget_t *const *image, unsigned n) {
     unsigned fresh = 0;
-    if (!flat_pages()) return;
+    if (!flat_pages() && !theme_pictures_has_marks()) return;
     for (unsigned k = 0; k < n; ++k) fresh += image[k] && !np_held(image[k]);
     if (!fresh || np_marked + fresh > NP_MARKS) return; /* no room: they stay stock's, seen */
     for (unsigned k = 0, i = 0; k < n; ++k) {
@@ -51,7 +51,8 @@ void np_marks(widget_t *w, canvas_t *canvas) {
         { "play_cycle", "np_repeat" }, { "play_cycle1", "np_repeat1" },
     };
     if (!np_marked || !w || !P(canvas, CANVAS_LCD)) return;
-    if (!flat_pages()) { /* another theme picked with the page open: stock's images again */
+    if (!flat_pages() && !theme_pictures_has_marks()) { /* another theme picked with the page open:
+                                                           stock's images again */
         for (unsigned i = 0; i < NP_MARKS; ++i)
             if (np_mark[i]) widget_set_opacity(np_mark[i], 255), np_mark[i] = (void *)0;
         np_marked = 0;
@@ -72,13 +73,20 @@ void np_marks(widget_t *w, canvas_t *canvas) {
                         ? "play_more"
                         : "play_moredown";
         }
+        int custom = 0;
         for (unsigned k = 0; k < sizeof glyphs / sizeof *glyphs; ++k)
             if (!tk_strcmp(image, glyphs[k][0])) {
+                if (theme_pictures_mark(m, canvas, (int)k, I(m, W_X), I(m, W_Y), I(m, W_W),
+                                        I(m, W_H))) {
+                    custom = 1;
+                    break;
+                }
                 tk_snprintf(name, sizeof name, FLAT_ART "%s_%s", glyphs[k][1],
                             ipod_light() ? "l" : "d");
                 image = name;
                 break;
             }
+        if (custom) continue;
         if (widget_load_image(m, image, bitmap)) continue;
         int bw = (int)bitmap[0], bh = (int)bitmap[1], src[4] = { 0, 0, bw, bh },
             dst[4] = { I(m, W_X) + (I(m, W_W) - bw) / 2, I(m, W_Y) + (I(m, W_H) - bh) / 2, bw, bh };
