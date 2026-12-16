@@ -400,7 +400,11 @@ int ringnav_search_init(widget_t *win, void *ctx) {
  * Light Mode, a frame broken at its round corners over the selection: neither paints its border
  * (ringnav_paint). 1 the X, 2 the trash, else 0. */
 int search_del(widget_t *w) {
-    if (!w || !st.search_win || window_of(w) != st.search_win) return 0;
+    if (!w || !st.search_tabs) return 0;
+    /* Card themes keep stock's dialog. Its white X disappears on a white selection. */
+    widget_t *win = st.search_win;
+    if (!win && (scheme()->flags & SCHEME_SEL)) win = window_of(st.search_tabs);
+    if (!win || window_of(w) != win) return 0;
     const char *s = widget_get_prop_str(w, "style", "");
     return !tk_strcmp(s, "s_btn_cancel_navbar") ? 1 : !tk_strcmp(s, "s_btn_delete_navbar") ? 2 : 0;
 }

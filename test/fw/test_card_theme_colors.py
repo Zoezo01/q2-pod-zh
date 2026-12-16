@@ -10,6 +10,7 @@ from conftest import O, rgba
 from test_card_theme import DST, INDEX, THEMES, TRY, card, ct, ct_fields, luminance, parse, scheme_at, start, theme_file  # noqa: F401 (fixtures)
 from test_coverflow import Home  # coverflow_home.c's home struct
 from test_nav_paint import Canvas, bitmaps, channels, image_add, msg_paint, named, paint_bg, px, selection, strings, style_color, system_bar, ui_load, world  # noqa: F401 (fixtures)
+from test_nav_paint import history_row, search_window
 from test_nav_painters import Canvas as RowCanvas
 from test_nav_painters import LIST_INTO_WHITE, Confirm, Ui, g, library, mix
 from test_nav_painters import paint_bg as paint_rows
@@ -455,6 +456,21 @@ def test_a_rows_second_line_takes_the_stated_muted(fw, card, theme, muted):
     fw.fn('row_meta', None, C.c_void_p)(second.addr)
     stated = muted.startswith(b'color muted')
     assert label.props.get('style:normal:text_color') == (C.c_int(0xffaaaaaa).value if stated else None)
+
+
+def test_search_history_x_follows_the_selected_rows_text(fw, card, st, world):
+    load(fw, card, theme_file(b'base compact', b'color bg #000000', b'color text #ffffff',
+                              b'color select #ffffff', b'color select-text #000000'))
+    win = search_window(world, results=False)
+    ui_load(fw, st, b'search_dialog', win)
+    fw.mock('stock_search_init_trampoline', lambda *_: 0)
+    fw.fn('ringnav_search_init', C.c_int, C.c_void_p, C.c_void_p)(win, None)
+    row_, x = history_row(world, win, 's_btn_cancel_navbar')
+    for selected, ink in [(row_, 1), (None, 0xffffff)]:  # 1 is the scheme's black text
+        st('sel_accent', C.c_void_p).value = selected
+        canvas = Canvas(fw)
+        assert paint_bg(fw, x, canvas, stock=5) == 0
+        assert {c for *_, c in canvas.fills} == {rgba(ink)}
 
 
 def test_a_pale_selections_stated_text_wins_over_near_black(fw, card, st, world):
