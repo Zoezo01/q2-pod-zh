@@ -19,7 +19,7 @@
   </tr>
   <tr valign="top">
     <td><b>Library</b></td>
-    <td>Search, Era (albums by decade or year), Most Played, Long Songs and favourites. Sort Albums and Cover Flow by album, artist, year, Recently Added or Most Played, and turn quickly to see the sort letter (C for The Cure). Playlists with Edit Playlist and M3U import and export. Play Next, Add to Queue, View Queue and Save Queue as Playlist. An empty <code>database.ignore</code> file <a href="library.md">hides a folder</a>.</td>
+    <td>Search, albums by genre, Era (albums by decade or year), Most Played, Long Songs and favourites. Sort Albums and Cover Flow by album, artist, year, Recently Added or Most Played, and turn quickly to see the sort letter (C for The Cure). Playlists with Edit Playlist and M3U import and export. Play Next, Add to Queue, View Queue and Save Queue as Playlist. An empty <code>database.ignore</code> file <a href="library.md">hides a folder</a>.</td>
   </tr>
   <tr valign="top">
     <td><b>Fast library scan</b></td>
@@ -31,7 +31,7 @@
   </tr>
   <tr valign="top">
     <td><b>Playback</b></td>
-    <td>Gapless FLAC, MP3, AAC, Opus and Ogg Vorbis, and gapless USB DAC output. Crossfade up to 15 s that follows sample-rate changes and Shuffle. Shuffle by song, album or folder. Playback speed per folder. Resume Songs, and Memory Playback that brings back the queue you left, Play Next and Add to Queue included.</td>
+    <td>Gapless FLAC, MP3, AAC, Opus and Ogg Vorbis, and gapless USB DAC output. Five digital filters on the Q2’s DAC, including NOS emulation for PCM. Crossfade up to 15 s that follows sample-rate changes and Shuffle. Shuffle by song, album or folder. Playback speed per folder. Resume Songs, and Memory Playback that brings back the queue you left, Play Next and Add to Queue included.</td>
   </tr>
   <tr valign="top">
     <td><b>EQ</b></td>
@@ -67,7 +67,7 @@
   </tr>
   <tr valign="top">
     <td><b>Battery and buttons</b></td>
-    <td>An optional 80% charge limit, a Standby limit that powers off a Q2 left asleep, Smart Wi-Fi, and a player that sleeps while paused. Wake by double press and Volume Guard.</td>
+    <td>An optional 80% charge limit, a Standby limit that powers off a Q2 left asleep, Smart Wi-Fi, and a player that sleeps while paused. Battery History with voltage in the exported log when available. Wake by double press and Volume Guard.</td>
   </tr>
   <tr valign="top">
     <td><b>Stock fixes</b></td>

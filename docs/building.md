@@ -102,7 +102,7 @@ python3 test/mp3_gapless.py                # gapless parser/PCM and generated LA
 python3 test/mp3_gapless_player.py BUILD   # the built gapless hooks, then stock's demuxer and libmad under Unicorn on generated files (lame, unsquashfs, readelf)
 python3 test/build.py                      # the boot logo's size, dev tags, and the boot scripts (S90play's dual boot and crash log, S11logo's splash) under the host sh; no ZIP or emulator
 python3 test/build.py 'Q2 Firmware V1.39.zip'   # packaging checks (custom logo, quoted paths)
-python3 test/build.py --build BUILD         # a finished build's payloads and packaging
+python3 test/build.py --build BUILD         # a finished build's payloads, separate wheel and screen releases in tslib, and packaging
 python3 test/remote.py                     # q2remote's host shell, auth, shots and --prof
 python3 test/thirdparty.py BUILD           # the rebuilt OpenSSL, curl, zlib, SQLite, libpng, BusyBox, wpa_supplicant and FFmpeg in a bwrap chroot of BUILD's rootfs under qemu-mipsel: versions, links, BusyBox against stock's, TLS (network; --offline skips it) (third-party.md)
 bash test/wifi_transfer_cgi.sh             # Wi-Fi transfer's file manager (assets/web/q2cgi) under the host's busybox ash (the Q2's is 1.38.0 with stock 1.31.1's applets, [third-party.md](third-party.md#busybox)): no ZIP or build; on a tmpfs at /mnt/mmc (one already there, or its own as root); --fat for a FAT32 image and its short-name cases (root). GitHub runs it on every pull request
@@ -113,7 +113,7 @@ python3 test/m4b.py /tmp/q2-build          # native TagLib M4B/MP4 metadata disp
 python3 test/id3.py /tmp/q2-build          # the built player's MP3 ReplayGain on ID3v2.3/2.4 tags
 python3 test/taglib_id3.py /tmp/q2-build   # the built libtag's ID3v2 reading (frames past an empty frame or a v2.2 picture) under Unicorn; --stock runs the unpatched one, which fails
 python3 test/hci_wait.py /tmp/q2-build     # the built player's futex waits for Play and while paused
-python3 test/hci_ao.py /tmp/q2-build       # a natural change in the real player against a kernel-faithful PCM: reopens, a kept PCM, a dry first write
+python3 test/hci_ao.py /tmp/q2-build       # the real player against an emulated PCM, including gapless changes, idle close and restart, DSD64/128 over DoP and DSD256/512 as PCM
 python3 test/bt_resample.py /tmp/q2-build  # the built player's Bluetooth resampler across a gapless change
 python3 test/xfade_player.py /tmp/q2-build  # the built player's crossfade: the hold, the mix at the same and another rate, the drops
 python3 test/hci_natural.py /tmp/q2-build   # natural changes in the real player: a bit-exact seam, a bad next file, an understated length, a late preload, Crossfade's late next and moved fade

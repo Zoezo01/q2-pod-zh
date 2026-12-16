@@ -58,11 +58,11 @@ Read off a Q2 running stock V1.36's kernel (`/proc`, `/sys`, the device tree) an
 - **Serial console:** `ttyS3`, 115200 8N1, booted `quiet`.
 - **Boot:** the kernel reaches `/linuxrc` 0.57 s in, the UI drivers (screen, touch, DAC, radio) are up by 2.2 s, and the DAC's first stream opens at 44.1 kHz by 5.6 s. The RTC keeps the time across a reboot. UARTs `ttyS0`-`ttyS4` and `ttyS9` exist.
 - **Centre:** one button that reaches two chips. The X2000 reads it on GPIO `PE31` as `KEY_POWER` (116), active low and able to wake it (`keyboard_gpio_add.sh`): every normal press. It is also the AXP2101's power key (`axp2101-pek` in the device tree): it turns the Q2 on from off, and a 10-15 s hold (the device tree sets 10 s) cuts the power even when the software is frozen. There is no public schematic: the shared wiring is inferred from these settings and from what the button does.
-- **Wheel:** stock reads the slider with tslib, position 1-200 a turn plus pressure; Q2 Pod makes a tick every 28 units by default ([internals.md](internals.md)).
-- **Jacks:** headphone detect on GPIO `PA07` (3.5 mm) and `PA08` (4.4 mm). The buzzer stays quiet while either is in ([Key Tone](internals.md#key-tone)).
+- **Wheel:** stock reads position (1–200 per turn) and pressure through tslib. Q2 Pod [tracks releases separately](internals.md#hooks) for the wheel and screen. A [wheel tick](internals.md#wheel-movement) is 28 units by default.
+- **Jacks:** headphone detect on GPIO `PA07` (3.5 mm) and `PA08` (4.4 mm). Either jack silences the buzzer unless you enable [Click With Headphones](internals.md#key-tone).
 - **DAC mute:** the mute line lets go 90-100 ms after an unmute, and the volume comes back on the DAC's soft ramp ([CS43131 product page](https://www.cirrus.com/products/cs43131/)).
 - **One radio module:** the RTL8733BS also holds Bluetooth's power line (`gpio_bt_dis_n`, `module_driver/rtl8733bs.sh`). If it fails, Wi-Fi and Bluetooth both go: stock shows **Bluetooth abnormal** and reboots at every start. It brings up two interfaces, `wlan0` and `wlan1`.
-- **Battery reporting:** the `battery` supply (AXP2101) reports voltage and capacity; its `energy_full_design` reads 4000, which doesn't match the 1850 mAh cell.
+- **Battery reporting:** the `battery` supply (AXP2101) reports voltage and capacity. Its `energy_full_design` reads 4000, which doesn't match the 1850 mAh cell. [Battery History](internals.md#battery-history) uses the CW2015 gauge's cached voltage for the exported log.
 - **USB:** the card is exported through the kernel's `f_mass_storage` in a configfs gadget. The stock kernel has no `hid-generic`, so USB keyboards and remotes are not seen.
 - **Manuals:** the [X2000 programming manual](https://whycan.com/files/members/3946/X2000_PM_20200515.pdf) covers the SoC's registers.
 

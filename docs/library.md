@@ -1,6 +1,6 @@
 # Library
 
-Copy your music to the card over USB-C, then run **Library → Update Library → Scan music now** on the Q2.
+Copy your music to the card over USB-C, then run **Library → Update Library → Scan music now** on the Q2. To open **Update Library** directly from Home, highlight **Library** and hold Play/Pause.
 
 - **More than music:** these folders at the card's root each add their own Library entry: `Podcasts/` and `Audiobooks/`. `EQ/` holds EQ presets to import. See the [user guide][guide] for supported formats.
 - **Playlists:** M3U playlists import from the `_explaylist_data/` folder at the card's root, all of them, each time. Stock uses the same folder. Q2 Pod keeps it as it is, so your stock playlists carry over.
