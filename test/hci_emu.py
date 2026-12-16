@@ -289,7 +289,9 @@ class Emu:
         self.event('cmd', text=text)
         self._kick()
     def song(self, name, keep=1):
-        self.send_cmd('{set-songurl\\/mnt/mmc/%s|ss=0|0|0|%d|0|90}' % (name, keep))
+        # V1.39 demo passes board 23 to initMclModule (0x520ba4). Its mapping at
+        # 0x5c3038 sends hardware type 17, which selects the Q2's DoP path.
+        self.send_cmd('{set-songurl\\/mnt/mmc/%s|ss=0|0|0|%d|17|90}' % (name, keep))
     def gapless(self, name):
         self.send_cmd('{set-gapless\\/mnt/mmc/%s|ss=0|0|0|1|90}' % name)
     def run_for(self, seconds):
@@ -416,7 +418,7 @@ class Emu:
             # blocking: wait for one period's worth
             self.block_current(self.clock + 5 * 10**6, None, 'write', retry=True)
             return False
-        bps = {2: 2, 3: 2, 10: 4, 14: 4, 6: 3}.get(p.fmt, 4) * p.ch
+        bps = {2: 2, 3: 2, 10: 4, 14: 4, 32: 3}.get(p.fmt, 4) * p.ch
         data = bytes(self.u.mem_read(buf, n * bps))
         if self.on_write: self.on_write(self, data, n, p)
         p.fill += n

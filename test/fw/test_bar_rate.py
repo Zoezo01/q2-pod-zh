@@ -19,6 +19,7 @@ class Pcm:
         fw.mock('fw_read', self.read)
         fw.mock('fw_close', lambda fd, *_: self.open.pop(fd, None) and 0)
         fw.mock('mclGetOutputWay', lambda *_: self.way)
+        fw.mock('mclGetPlayStatus', lambda *_: 2)
         self.now = fw.fn('sr_now', C.c_int, C.c_int, C.c_char_p, C.c_uint)
 
     def opened(self, path, *_):
@@ -72,6 +73,16 @@ def test_a_dsd_song_on_a_fast_pcm_reads_as_dsd(fw, mcl, records, rate, name, tex
     assert pcm.text() == pcm_text
     mcl.pos = 2  # past the queue's end: no song
     assert pcm.text() == pcm_text
+
+
+def test_dop_uses_the_active_output_and_ignores_a_stopped_queue(fw, mcl, records):
+    pcm = Pcm(fw, 705600)
+    Queue(fw, mcl, [records.song(b'/mnt/mmc/a.dsf')], pos=0)
+    assert pcm.text() == b'705.6k'
+    pcm.way = USB
+    assert pcm.text() == b'DSD256'
+    fw.mock('mclGetPlayStatus', lambda *_: 1)
+    assert pcm.text() == b'705.6k'
 
 
 def test_no_queue_is_no_dsd_song(fw, mcl):

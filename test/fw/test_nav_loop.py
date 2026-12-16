@@ -2094,6 +2094,26 @@ def test_mainscheduling_runs_every_100_ms(fw):
     assert Scheduling(fw).at(0, 50, 99, 100, 150, 200) == [True, False, False, True, False, True]
 
 
+@pytest.mark.parametrize('status,way,preload,fd,close', [
+    (1, 0, 0, 9, True), (2, 0, 0, 9, False), (3, 0, 0, 9, False),
+    (1, 1, 0, 9, False), (1, 2, 0, 9, False), (1, 0, 1, 9, False), (1, 0, 0, -1, False)])
+def test_dac_power_off_releases_only_a_stopped_wired_pcm_once(fw, mcl, status, way, preload, fd, close):
+    sched = Scheduling(fw, status=1)
+    timer = fw.var('fw_ctx_g_dacoff_time', C.c_int)
+    fw.mock('mclGetOutputWay', lambda *_: way)
+    mcl.fd, mcl.preload = fd, preload
+    timer.value = -1
+    sched.at(0)  # already off at startup
+    timer.value = 30
+    sched.at(1000)
+    assert not fw.calls('fw_send')
+    timer.value, sched.status = -1, status
+    sched.at(1000, 2000)
+    assert [(a[0], C.string_at(a[1], a[2]), a[3]) for _, a in fw.calls('fw_send')] == (
+        [(9, b'{mcl-orderstop\\null}', 0x4040)] if close else [])
+    assert not fw.calls('mclOrderStop')  # would clear a saved seek
+
+
 def test_dark_and_quiet_it_runs_every_dark_poll(fw):
     sched = Scheduling(fw)
     C.c_int.in_dll(fw.lib, 'ui_loop__dark_quiet').value = 1

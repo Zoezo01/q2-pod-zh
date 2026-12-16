@@ -31,7 +31,7 @@ def lib():
         so.sr_now.argtypes = [C.c_int, C.c_char_p, C.c_uint]
         so.root = d/'root'
         so.sr_parse_hw_params.argtypes = [C.c_char_p, C.POINTER(Out)]
-        so.sr_dop.argtypes = [C.POINTER(Out), C.c_int]
+        so.sr_dop.argtypes = [C.POINTER(Out), C.c_int, C.c_int]
         so.sr_format.argtypes = [C.POINTER(Out), C.c_char_p, C.c_uint]
         yield so
 
@@ -73,17 +73,25 @@ def test_native_dsd_is_its_multiple(lib, fmt, rate, dsd):
     assert parse(lib, hw(fmt, rate)) == (1, (rate, 0, dsd))
 
 
-@pytest.mark.parametrize('rate,dsd_song,dsd', [(176400, 1, 64), (352800, 1, 128), (705600, 1, 256),
+@pytest.mark.parametrize('rate,dsd_song,dsd', [(176400, 1, 64), (352800, 1, 128), (705600, 1, 0),
+                                               (192000, 1, 0), (384000, 1, 0), (768000, 1, 0),
                                                (176400, 0, 0), (88200, 1, 0)])
 def test_dop_is_a_dsd_song_on_a_fast_enough_pcm(lib, rate, dsd_song, dsd):
     o = Out(rate, 32, 0)
-    lib.sr_dop(C.byref(o), dsd_song)
+    lib.sr_dop(C.byref(o), dsd_song, 0)
+    assert o.dsd == dsd
+
+
+@pytest.mark.parametrize('rate,dsd', [(705600, 256), (1411200, 512), (768000, 0)])
+def test_usb_dop(lib, rate, dsd):
+    o = Out(rate, 24, 0)
+    lib.sr_dop(C.byref(o), 1, 1)
     assert o.dsd == dsd
 
 
 def test_dop_needs_24_bits(lib):
     o = Out(176400, 16, 0)
-    lib.sr_dop(C.byref(o), 1)
+    lib.sr_dop(C.byref(o), 1, 0)
     assert o.dsd == 0
 
 

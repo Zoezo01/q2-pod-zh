@@ -76,8 +76,9 @@ int ringnav_dark_cover_usleep(unsigned us) {
 #define MAINSCHEDULING_NEAR_S 7 /* over mclAutoChange's 6 s Gapless window, and a poll */
 int ringnav_mainscheduling(void) {
     static unsigned last, end;
-    int sec = -1, total = 0;
-    if (mclGetPlayStatus() == 2) player_playtime_and_length(&sec, &total);
+    static int counting;
+    int sec = -1, total = 0, status = mclGetPlayStatus();
+    if (status == 2) player_playtime_and_length(&sec, &total);
     int dark_mid =
         !g_backlight_status && total > 0 && sec >= 2 && total - sec > MAINSCHEDULING_NEAR_S;
     unsigned now = (unsigned)time_now_ms(),
@@ -85,6 +86,16 @@ int ringnav_mainscheduling(void) {
     if (total > 0 && total - sec <= 1) end = now | !now;
     if (last && now - last < gap && !(end && now - end < MAINSCHEDULING_END_MS)) return 0;
     last = now | !now; /* never 0 */
+    /* A queue's last PCM can run on silence indefinitely. Once, when stock powers the
+     * DAC off after 31 s stopped, ask hciplayer to drain and close it (player_off).
+     * Send only the command: demo's mclOrderStop also clears the next start's seek. */
+    int timer = I(g_dacoff_time, 0);
+    if (counting && timer < 0 && status == 1 && !mclGetOutputWay() && media_owner() == 1 &&
+        I(MCL_PRELOAD, 0) != 1 && I(MCL_FD, 0) >= 0) {
+        static const char close_pcm[] = "{mcl-orderstop\\null}";
+        send(I(MCL_FD, 0), close_pcm, sizeof close_pcm - 1, 0x4040); /* DONTWAIT | NOSIGNAL */
+    }
+    counting = timer > 0 && status == 1;
     return player_mainscheduling();
 }
 /* A local track playing past its second 2 with over MAINSCHEDULING_NEAR_S of its known length

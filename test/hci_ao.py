@@ -43,9 +43,12 @@ def setup():
         rate = 48000 if name.endswith('.opus') else 44100
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'anoisesrc=d={NOISE_SECONDS.get(name, 2)}:c=pink:r={rate}:seed={seed}:a=0.4', '-ac', '2',
                         *args, aud/name], check=True)
-    body = bytes([0x69]) * (4096 * 2 * 138)  # DSD, 1 s (test/hci_natural.py)
-    (aud/'z.dsf').write_bytes(b'DSD ' + struct.pack('<QQQ', 28, 92 + len(body), 0) + b'fmt ' + struct.pack('<QIIIIIIQI', 52, 1, 0, 2, 2, 2822400, 1, 138 * 4096 * 8, 4096) +
-                              bytes(4) + b'data' + struct.pack('<Q', 12 + len(body)) + body)
+    for name, mult in [('z.dsf', 1), ('128.dsf', 2), ('256.dsf', 4), ('512.dsf', 8)]:
+        blocks = 138 * mult
+        body = bytes([0x69]) * (4096 * 2 * blocks)
+        (aud/name).write_bytes(b'DSD ' + struct.pack('<QQQ', 28, 92 + len(body), 0) + b'fmt ' +
+                               struct.pack('<QIIIIIIQI', 52, 1, 0, 2, 2, 2822400 * mult, 1, blocks * 4096 * 8, 4096) +
+                               bytes(4) + b'data' + struct.pack('<Q', 12 + len(body)) + body)
     shutil.copy(aud/'z.dsf', aud/'y.dsf')
 
 
@@ -64,7 +67,7 @@ class Ring(PCM):
     def avail(self):
         return self.hw() + self.buffer_frames - self.appl
     def bytes(self):
-        return {2: 2, 10: 4, 14: 4, 6: 3}.get(self.fmt, 4) * self.ch
+        return {2: 2, 10: 4, 14: 4, 32: 3}.get(self.fmt, 4) * self.ch
     def samples(self):
         """Channel 0 of what got ahead of hw_ptr, on the timeline; a hole reads as silence."""
         width, out, end = self.bytes() // self.ch, array.array('f'), 0
@@ -79,6 +82,11 @@ class Ring(PCM):
 
 class KernelEmu(Emu):
     transport = None  # what a Bluetooth transport's one rate answers, whatever's asked
+    dsd_mode = None
+    def sys_ioctl(self, fd, req, arg, unused):
+        if req == 0xc0044d1b: self.dsd_mode = self.r32(arg) & 255
+        return super().sys_ioctl(fd, req, arg, unused)
+
     def _alsa(self, n):
         a, p = self.a, self.pcm
         if n == 'snd_pcm_hw_params_set_rate_near' and self.transport and p:
@@ -593,6 +601,32 @@ for transport in (None, 96000):
     assert abs(f - TONE) < 2 and holes(pcm.samples()) < pcm.rate // 100, (transport, f)
     assert as_preload(pcm, fade_over(1, transport, 'f44.flac', 'h48.flac', True).e.pcm), transport
 print('Crossfade on Bluetooth at 48 and 96 kHz and on USB: one PCM, within 1.5 dB through the hold and the mix, the whole tail mixed; across a rate on Bluetooth the pitch holds.')
+# The wired PCM left on silence after the queue ends. At DAC power-off the UI sends
+# orderstop without touching its saved seek. The next start needs a fresh PCM.
+p = Player()
+p.song('a44.flac')
+p.run(35)
+assert p.ended() and p.e.pcm.state == 3 and p.e.pcm.hw() > p.e.pcm.appl == 66150
+p.e.send_cmd('{mcl-orderstop\\null}')
+p.run(1)
+assert p.e.pcm is None and [k['left'] for _, n, k in p.e.events if n == 'pcm_drain'] == [0]
+p.song('b44.flac')
+p.run(1)
+assert len(p.e.streams) == 2 and p.e.pcm.appl > 0 and not p.e.pcm.lost
+
+# The two wired DoP rates carry markers in both channels of packed S24_3LE.
+for name, rate, fmt in [('z.dsf', 176400, 32), ('128.dsf', 352800, 32),
+                        ('256.dsf', 352800, 2), ('512.dsf', 352800, 2)]:
+    p = Player()
+    p.song(name)
+    p.run(1)
+    pcm = p.e.pcm
+    assert (pcm.rate, pcm.fmt, p.e.dsd_mode) == (rate, fmt, int(fmt == 32)), name
+    if fmt == 32:
+        data = pcm.chunks[len(pcm.chunks)//2][1]
+        markers = data[2:98:6]
+        assert markers == data[5:101:6] and markers in (b'\x05\xfa'*8, b'\xfa\x05'*8)
+print('Wired idle close and restart, DSD64/128 over DoP, DSD256/512 as PCM.')
 # A real DSD end stays stock's on either way.
 for way in 1, 2:
     p = heard(way)
@@ -656,7 +690,9 @@ def released(first, second, marked=True, preload=False, keep=1, press=False):
 for first, second in (('a44.flac', 'z.dsf'), ('z.dsf', 'y.dsf'), ('z.dsf', 'b44.flac'), ('a44.flac', 'b48.flac')):
     want = (130, 0) if second.endswith('.dsf') else (0, 400)
     assert released(first, second) == want, (first, second)
-    assert released(first, second, marked=False, preload=True) == want, (first, second)
+    # demo's open_preload (0x5bec10) declines .dsf, .dff and .iso before sending set-gapless.
+    if not second.endswith('.dsf'):
+        assert released(first, second, marked=False, preload=True) == want, (first, second)
     assert released(first, second, marked=False) == (want if first.endswith('.dsf') else (0, 0)), (first, second)
 # Gapless off and a preload with an unspent press each get the silence just once.
 assert released('a44.flac', 'b44.flac', keep=0) == (0, 400)

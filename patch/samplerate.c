@@ -52,9 +52,12 @@ int sr_parse_hw_params(const char *text, sr_out *out) {
     return 1;
 }
 
-/* DoP: a DSD song sent as 24-bit PCM at 176.4 kHz or more carries 16 DSD bits a frame. */
-void sr_dop(sr_out *o, int song_is_dsd) {
-    if (song_is_dsd && !o->dsd && o->rate >= 176400 && o->bits >= 24) o->dsd = o->rate * 16 / 44100;
+/* DoP carries 16 DSD bits per frame. The CS43131 driver switches to DoP at just two rates. */
+void sr_dop(sr_out *o, int song_is_dsd, int usb) {
+    if (!song_is_dsd || o->dsd || o->bits < 24) return;
+    if (o->rate == 176400 || o->rate == 352800 ||
+        (usb && (o->rate == 705600 || o->rate == 1411200)))
+        o->dsd = o->rate * 16 / 44100;
 }
 
 /* The bar's text, the rate alone as a USB DAC's display shows it (the bits are the
@@ -84,15 +87,16 @@ int sr_format(const sr_out *o, char *buf, unsigned size) {
 #define SR_CARDS 8
 
 #ifdef PEQ_HOST
-static int sr_bluetooth(void) { return 0; }
+static int sr_way(void) { return 0; }
 static int sr_song_is_dsd(void) { return 0; }
 #else
-/* Bluetooth shows nothing, as a USB DAC's display shows only what comes over its cable. */
-static int sr_bluetooth(void) { return mclGetOutputWay() == 1; }
-/* The playing song's file is a DSF, DSDIFF or SACD ISO, so a fast enough PCM is DoP (the list is
- * crossfade.c's). ponytail: no lock on the queue, as queue_now's other readers on the UI thread
+static int sr_way(void) { return mclGetOutputWay(); }
+/* The active queue's song is a DSF, DSDIFF or SACD ISO (the list is crossfade.c's).
+ * ponytail: no lock on the queue, as queue_now's other readers on the UI thread
  * (np_sync) take none. */
 static int sr_song_is_dsd(void) {
+    int status = mclGetPlayStatus();
+    if ((status != 2 && status != 3) || media_owner() != 1) return 0;
     unsigned at, n;
     void *r = queue_now(&at, &n);
     const char *p = r ? P(r, REC_PATH) : 0, *e = p ? strrchr(p, '.') : 0;
@@ -135,7 +139,10 @@ static int sr_alsa(sr_out *o) {
  * (navigation.c); paints never do. */
 int sr_now(int mode, char *buf, unsigned size) {
     sr_out o = { 0, 0, 0 };
-    if (mode && !sr_bluetooth() && sr_alsa(&o)) sr_dop(&o, sr_song_is_dsd());
+    if (mode) {
+        int way = sr_way();
+        if (way != 1 && sr_alsa(&o) && o.bits >= 24) sr_dop(&o, sr_song_is_dsd(), way == 2);
+    }
     return sr_format(&o, buf, size);
 }
 
