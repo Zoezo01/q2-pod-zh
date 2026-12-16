@@ -408,6 +408,7 @@ def test_every_literal_corner_radius_is_in_the_table():
     def literal(names):
         return {int(r) for r in re.findall(rf'(?:{names})\([^;]*?,\s*(\d+)(?:,[^;]*?)?\);', source)}
     radii = literal('paint_round_rows|round_row|row_below|inset_top|round_ring')
+    radii.update(int(r) for r in re.findall(r'\bround_fill\([^;]*,\s*(\d+)\);', source))
     assert radii and radii <= set(art.CORNERS)
     assert {r - 1 for r in literal('round_ring')} <= set(art.CORNERS)  # a ring reads its radius less one too
     lit = {int(r) for r in re.findall(r'cover_of\((\d+)\)', source)}
