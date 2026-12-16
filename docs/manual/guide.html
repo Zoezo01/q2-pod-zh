@@ -231,6 +231,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li class="chap" data-n="11"><a class="t" href="#c11">Tips and Troubleshooting</a><span class="n">{{p:c11}}</span></li>
     <li><a class="t" href="#tips">Useful tips</a><span class="n">{{p:tips}}</span></li>
     <li><a class="t" href="#trouble">Problems with the Q2 and your library</a><span class="n">{{p:trouble}}</span></li>
+    <li><a class="t" href="#check-card">Check and repair a microSD card</a><span class="n">{{p:check-card}}</span></li>
     <li><a class="t" href="#trouble-sound">Problems with Cover Flow, sound and streaming</a><span class="n">{{p:trouble-sound}}</span></li>
     <li><a class="t" href="#glossary">Glossary</a><span class="n">{{p:glossary}}</span></li>
     <li><a class="t" href="#help">Help</a><span class="n">{{p:help}}</span></li>
@@ -1355,7 +1356,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 <!-- ============ 11 TIPS ============ -->
 <section class="chapter" style="page: ch11">
   <div class="opener"><h1 id="c11">Tips and Troubleshooting</h1><div class="num">11</div></div>
-  <p class="lead">Find help with <a href="#trouble">power, updates and missing songs</a> or <a href="#trouble-sound">artwork, sound and streaming</a>. Look up unfamiliar terms in the <a href="#glossary">glossary</a>.</p>
+  <p class="lead">Find help with <a href="#trouble">power, updates and missing songs</a>, <a href="#check-card">card errors</a> or <a href="#trouble-sound">artwork, sound and streaming</a>. Look up unfamiliar terms in the <a href="#glossary">glossary</a>.</p>
 
   <div class="sec">
   <h2 id="tips">Useful tips</h2>
@@ -1382,6 +1383,18 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <p><b>Playback goes into a different folder.</b> Set <b>Folder Skip</b> to off (<a href="#libset">Library &amp; Folders</a>).</p>
   <p><b>The cover fills the screen.</b> Set <b>Enlarged Album Art</b> to off (<a href="#audio">Playback settings</a>).</p>
   <p><b>An update does not install.</b> <code>update.tar</code> must be at the card’s root, not in a folder. Keep the card in until the Q2 starts again. If the Q2 does not start, see <a href="#restore">Restore the stock firmware</a>.</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="check-card">Check and repair a microSD card</h2>
+  <p>If the Q2 cannot read the card, hold Centre and select <b>Shut Down</b>. Reinsert the card and start the Q2 again. If it still cannot see the card, shut down fully and put the card in a computer’s card reader.</p>
+  <div class="note important"><p><b>Back up every file you can read before repairing the card.</b> A repair can remove damaged files. Cancel any prompt to format the card.</p></div>
+  <ul>
+    <li><b>Windows</b> — Right-click the card in File Explorer and choose <b>Properties → Tools → Check</b>. The command-line tool is <code>chkdsk</code>.</li>
+    <li><b>macOS</b> — Select the card in <b>Disk Utility</b> and run <b>First Aid</b>.</li>
+    <li><b>Linux</b> — Use <code>lsblk -f</code> to identify the card partition and its filesystem. Unmount that partition before running <code>fsck.exfat</code> for exFAT or <code>fsck.fat</code> for FAT32.</li>
+  </ul>
+  <p>See the <a class="web" href="https://github.com/DiamondBond/q2-pod/blob/main/docs/setup.md#check-the-card">card repair commands</a>. Check the drive letter or partition carefully. Eject the card before putting it back in the powered-off Q2.</p>
   </div>
 
   <div class="sec">
