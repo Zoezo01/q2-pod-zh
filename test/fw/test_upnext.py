@@ -439,7 +439,8 @@ def test_a_closed_page_lets_view_queue_open_a_new_one(fw, up):
 
 
 class Peek(C.Structure):  # playback.c's peek: stock Shuffle's next, drawn ahead and held
-    _fields_ = [('at', C.c_uint), ('index', C.c_uint), ('now', C.c_void_p), ('next', C.c_void_p)]
+    _fields_ = [('at', C.c_uint), ('index', C.c_uint), ('size', C.c_uint), ('loads', C.c_uint),
+                ('now', C.c_void_p), ('next', C.c_void_p)]
 
 
 def stock(fw, mcl, low, n=8, pos=2):
@@ -606,6 +607,24 @@ def test_the_shuffle_button_s_next_as_it_stands(fw, mcl, low, st):
     mcl.pos = 0
     previous(fw, mcl, 0)
     assert held() == -1  # a lone song has no next
+
+
+@pytest.mark.parametrize('edit', ['remove', 'reload'])
+def test_a_shuffle_draw_expires_when_the_queue_reuses_its_rows(fw, mcl, low, edit):
+    deques, pool = stock(fw, mcl, low, pos=0)
+    queue = deques[fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value]
+    deques[pool][:] = deques[pool][:2]  # draw 1 or 2, with a song after either
+    fw.fn('playback_poll', None)()
+    held = fw.fn('playback_held', C.c_int)
+    at = held()
+    assert at in (1, 2)
+    if edit == 'remove':
+        fw.mock('fw_deque_pop_back', lambda q, *_: deques[q].pop() and 0)
+        assert fw.fn('playback_queue_remove', C.c_int, C.c_uint)(at) == 1
+    else:
+        fw.var('playback_loads', C.c_uint).value += 1
+        C.memmove(queue[at], queue[at + 1], O['REC_SIZE'])
+    assert held() == -1 and fw.fn('playback_peek', C.c_int, C.c_uint)(0) == -1
 
 
 def test_up_next_under_the_shuffle_button_lists_the_counted_the_playing_and_the_next_and_switches_nothing(fw, mcl, low):

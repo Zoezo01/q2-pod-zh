@@ -1837,19 +1837,19 @@ int playback_resumed(void *r) {
 /* Stock Shuffle's next, drawn ahead so Crossfade can ask about the file. Stock's pick (0x5be2d0)
  * takes the current index out of the pool and sets the position to a random one left there, which
  * stays until it is current: so ringnav_shuffle overrides the position with this draw, a uniform
- * one of the same set. Neither touches the pool. The two records say the queue under it hasn't
- * changed.
+ * one of the same set. Neither touches the pool. Check the size and load as well as the two
+ * addresses: a delete shifts tracks in place and a new queue can reuse the same blocks.
  *
  * ponytail: with under 2 in the pool the pick refills it (or Folder Skip jumps): -2, unknown. */
 static struct {
-    unsigned at, index;
+    unsigned at, index, size, loads;
     void *now, *next;
 } peek __attribute__((section(".scratch")));
 static int peek_holds(unsigned at) {
     void *q = queue();
     unsigned n = q ? deque_size(q) : 0;
-    return peek.now && peek.at == at && at < n && peek.index < n && deque_at(q, at) == peek.now &&
-           deque_at(q, peek.index) == peek.next;
+    return peek.now && peek.at == at && peek.size == n && peek.loads == playback_loads && at < n &&
+           peek.index < n && deque_at(q, at) == peek.now && deque_at(q, peek.index) == peek.next;
 }
 static int shuffle_peek(unsigned at) {
     if (peek_holds(at)) return (int)peek.index;
@@ -1859,7 +1859,7 @@ static int shuffle_peek(unsigned at) {
     for (int tries = 0; k >= 2 && tries < 8; ++tries) {
         unsigned x = *(unsigned *)deque_at(pool, rand_below(k));
         if (x != at && x < n) {
-            peek.at = at, peek.index = x;
+            peek.at = at, peek.index = x, peek.size = n, peek.loads = playback_loads;
             peek.now = deque_at(queue(), at), peek.next = deque_at(queue(), x);
             return (int)x;
         }
