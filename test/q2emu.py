@@ -1923,9 +1923,11 @@ class FirstMachine(ClassMachine):
         self.returns(len(rows))
 
 class SongsMachine(ClassMachine):
+    queries={syms[k]:k for k in ('getAllMusic','getAllHr','getAllRecentRecord','getAllOftenRecord','getAllRecentAddRecord','getAllFav')}
     def hook(self,u,address,size,unused):
-        if address==syms['getAllMusic']:
-            self.calls.append(('getAllMusic',u.reg_read(REGS[0]),self.get(payload_syms['library_music'])))
+        if address in self.queries:
+            query=self.queries[address]
+            self.calls.append((query,u.reg_read(REGS[0]) if query=='getAllMusic' else None,self.get(payload_syms['library_music'])))
             self.deqs[self.get(syms['tools_pdeq_directory'])][1]=[self.copy('stSongInfo',e) for e in self.found]
             self.returns(len(self.found)); return
         if address==syms['music_nagvation_title']:
@@ -1968,6 +1970,7 @@ class PlaylistsMachine(ClassMachine):
 
 class QueryDone(Exception): pass
 class LibraryQueryMachine(Machine):
+    row_callback=123
     def __init__(self):
         super().__init__(); self.mock('strstr@GLIBC_2.0'); self.handlers.pop(syms['toolsQueryDbTable'])
         self.db=sqlite3.connect(':memory:')
@@ -1989,7 +1992,7 @@ class LibraryQueryMachine(Machine):
         if address not in self.tramps: return super().hook(u,address,size,unused)
         a,b,c,d=[u.reg_read(r) for r in REGS]; self.sql=self.text(b)
         if self.tramps[address]=='content_query': self.content=(c,self.text(d),self.get(u.reg_read(UC_MIPS_REG_SP)+16))
-        elif self.tramps[address]=='dbquery': assert self.text(a)=='/mnt/data/database.db' and (c,d)==(123,1)
+        elif self.tramps[address]=='dbquery': assert self.text(a)=='/mnt/data/database.db' and (c,d)==(self.row_callback,1)
         self.results=self.db.execute(self.sql).fetchall()
         if self.tramps[address]=='content_query': raise QueryDone  # stock's row handling after it isn't emulated
         self.returns(len(self.results))

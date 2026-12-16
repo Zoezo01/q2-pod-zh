@@ -473,15 +473,32 @@ int music_records(void *list, int discovery) {
     songs_replace(list, music);
     return (int)deque_size(list);
 }
-/* Library -> Songs (load_localclass_list's default): stock reads into the staging deque and copies
- * that to the showlist, the library held twice; this reads straight into the showlist. */
-static int songs_sorted(void *unused) { return getAllMusic(I(g_sort_flag, 0)); }
-static int songs_load(void) {
+/* V1.39 load_localclass_list: each top-level song list runs one query, sets its title and
+ * copies the staging deque to the showlist (0x517190). Fill the showlist directly instead. */
+static int songs_query(void *arg) {
+    switch (*(int *)arg) {
+    case 0xf001:
+        return getAllMusic(I(g_sort_flag, 0));
+    case 0xf002:
+        return getAllHr();
+    case 0xf007:
+        return getAllRecentRecord();
+    case 0xf008:
+        return getAllOftenRecord();
+    case 0xf009:
+        return getAllRecentAddRecord();
+    case 0xf00a:
+        return getAllFav();
+    default:
+        return 0;
+    }
+}
+static int songs_load(int cls) {
     void *list = P(p_deque_showlist, 0);
     deque_clear(list);
-    staged_into(list, songs_sorted, 0);
+    staged_into(list, songs_query, &cls);
     deque_clear(P(tools_pdeq_directory, 0)); /* as stock leaves it */
-    music_nagvation_title(0xf001);
+    music_nagvation_title(cls);
     return (int)deque_size(list);
 }
 
@@ -490,22 +507,25 @@ int ringnav_localclass(int cls) {
     int n = albums_again(cls); /* library_lists.c: Albums as its last whole load left it */
     if (n) return n;
     unsigned gen = library_gen, failed = library_failed;
-    int saved = library_music;
+    int saved = library_music, stored = cls == 0xf00a || cls == 0xf008 || cls == 0xf007;
     library_music = 1;
-    n = cls == 0xf001 ? songs_load() : stock_localclass_trampoline(cls);
+    n = stored || cls == 0xf001 || cls == 0xf002 || cls == 0xf009
+            ? songs_load(cls)
+            : stock_localclass_trampoline(cls);
     void *list = P(p_deque_showlist, 0), *dir = P(tools_pdeq_directory, 0), *a = album_opened();
     if (n > 0 && cls == 0xff20) n = music_records(list, 0);
     /* These stored lists bypass songtable too. Keep Discovery out of their displayed copies,
      * without removing favourites/history or changing explicit playlist and folder queues. */
-    if (n > 0 && (cls == 0xf00a || cls == 0xf008 || cls == 0xf007)) n = music_records(list, 1);
+    if (n > 0 && stored) {
+        n = music_records(list, 1);
+        fav_titles(list, n);
+    }
     if (n > 0 && cls == 0xff10 && a) album_only(list, a, 0), n = (int)deque_size(list);
     if (n > 0 && cls == CLASS_ALBUMS) n = coverflow_split(list);
     if (n > 0 && (cls == 0xf004 || cls == 0xf006)) n = tag_split_list(cls, list); /* tag_split.c */
     if (n > 0 && cls == 0xff01) tag_split_rows(list, REC_ARTIST, artist_name(), 1); /* albums */
     if (n > 0 && cls == 0xff03 && !g_local_classinfo_save[0xc])
         tag_split_rows(list, REC_GENRE, (const char *)g_local_classinfo_save + 0x30d, 0);
-    if (n > 0 && (cls == 0xf00a || cls == 0xf008 || cls == 0xf007)) /* My Fav, Frequent, Recent */
-        fav_titles(list, n);
     /* an untagged song's row reads its file name without the extension (track_name). Bounded by
      * list's own size: Playlists (0xf00b) counts p_deque_playlist's rows, Baidu's (0xff26) its own.
      */

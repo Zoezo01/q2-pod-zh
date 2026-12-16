@@ -3827,11 +3827,17 @@ def classinfo(fw, name=b'', artist=b'', unknown=0):
     C.memmove(C.addressof(info) + 0x10d, artist + b'\0', len(artist) + 1)
 
 
+SONG_QUERIES = {0xf001: 'getAllMusic', 0xf002: 'getAllHr', 0xf007: 'getAllRecentRecord',
+                0xf008: 'getAllOftenRecord', 0xf009: 'getAllRecentAddRecord', 0xf00a: 'getAllFav'}
+
+
 class Localclass:
-    """load_localclass_list: stock fills the showlist (stock_localclass_trampoline) and returns its size."""
+    """Stock fills the showlist through a song query or load_localclass_list."""
     def __init__(self, fw, lib, rows=None):
         self.fw, self.lib, self.rows = fw, lib, rows or []
         fw.mock('stock_localclass_trampoline', lambda cls, *_: self.stock())
+        for query in SONG_QUERIES.values():
+            lib.query(query, self.rows)
         self.load = fw.fn('ringnav_localclass', C.c_int, C.c_int)
         self.timers = []
         fw.mock('timer_add', lambda fn, ctx, ms, *_: self.timers.append((fn, ms)) or len(self.timers))
@@ -4072,19 +4078,29 @@ def test_an_empty_list_in_an_unscanned_library_says_to_update(fw, st, records):
     assert [p[3] for p in prompts.seen] == ['Update Library first']
 
 
-def test_songs_load_straight_into_the_showlist(fw, records):
+@pytest.mark.parametrize('cls, query', SONG_QUERIES.items())
+@pytest.mark.parametrize('n', [0, 3])
+def test_songs_load_straight_into_the_showlist(fw, records, cls, query, n):
     lib = Library(fw)
-    songs = [records.song(title=b'%d' % i, path=b'/m/%d.flac' % i) for i in range(3)]
+    songs = [records.song(title=b'%d' % i, path=b'/m/%d.flac' % i) for i in range(n)]
     lib.d[lib.show][:] = [records.song(title=b'stale')]
     lib.d[lib.dir][:] = [records.song(title=b'staged')]
     C.c_int.from_address(C.addressof(fw.var('fw_ctx_g_sort_flag', C.c_char))).value = 2
-    seen = []
-    fw.mock('getAllMusic', lambda order, *_: seen.append((order, ctx_ptr(fw, 'tools_pdeq_directory').value)) or
-            lib.staging().extend(songs) or 3)
     load = Localclass(fw, lib)
-    assert load(0xf001) == 3 and lib.d[lib.show] == songs
-    assert seen == [(2, lib.show)] and ctx_ptr(fw, 'tools_pdeq_directory').value == lib.dir and lib.d[lib.dir] == []
-    assert not fw.calls('stock_localclass_trampoline') and fw.calls('music_nagvation_title')[0][1][0] == 0xf001
+    scope = fw.var('library_music', C.c_int)
+
+    def fill(order, *_):
+        assert scope.value == 1 and lib.staging() is lib.d[lib.show] and not lib.staging()
+        if cls == 0xf001:
+            assert order == 2
+        lib.staging().extend(songs)
+        return -1  # even on a partial read stock returns the number of rows actually staged
+
+    fw.mock(query, fill)
+    assert load(cls) == n and lib.d[lib.show] == songs and len(fw.calls(query)) == 1
+    assert not scope.value and ctx_ptr(fw, 'tools_pdeq_directory').value == lib.dir and lib.d[lib.dir] == []
+    assert not fw.calls('stock_localclass_trampoline') and fw.calls('music_nagvation_title')[0][1][0] == cls
+    assert not fw.calls('fw_deque_assign') and not fw.calls('fw__create_deque')
 
 
 @pytest.mark.parametrize('cls', [0xff20, 0xf00a, 0xf008, 0xf007])

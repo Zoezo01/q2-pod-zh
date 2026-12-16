@@ -4,6 +4,7 @@
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.
   - In **Library → Genres**, choose a genre to browse its albums, then open an album to see its songs.
+  - Opening **Hi-Res**, **Recently Played**, **Frequent**, **Recently Added** and **My Fav** uses less memory. Hi-Res also skips checking the paths of songs below its sample rate cutoff.
   - **Playback → Digital Filters** adds **NOS**, which emulates non-oversampling for PCM on the Q2’s DAC.
   - Using the wheel and touchscreen together no longer leaves either one stuck after you lift your finger.
   - **Key Tone** retries missed clicks. If the buzzer received part of a command, the Q2 resends only the missing part.

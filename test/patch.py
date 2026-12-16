@@ -1858,11 +1858,12 @@ paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',
        '/mnt/mmc/Podcasts Extra/song.mp3','/mnt/mmc/Music/Podcasts/song.mp3']
 for cls in (0xf00a,0xff20):
     for selected in (paths,[paths[0],paths[2],paths[3]]):
-        m=ClassMachine(rows=len(selected))
+        m=SongsMachine(rows=len(selected))
         for i,path in enumerate(selected):
             m.word(m.row(i)+O['REC_PATH'],m.string(path))
             m.word(m.row(i)+O['REC_TITLE'],m.string('Tagged'))
         stored=m.deque(m.items(m.get(syms['p_deque_showlist'])))
+        m.found=m.items(stored)
         before=[bytes(m.u.mem_read(r,0x60)) for r in m.items(stored)]
         n=m.call(address=HOOKS['load_localclass_list'][0],args=(cls,0,0,0),gap=0)
         want=[f'Row {i}' for i,path in enumerate(selected) if cls==0xf00a or path in paths[1:2]+paths[4:]]
@@ -1874,13 +1875,14 @@ discovery_paths=['/mnt/mmc/Discovery/weekly/song.flac', '/mnt/mmc/dIsCoVeRy/trac
                  '/mnt/mmc/Discovery.flac', '/mnt/mmc/Music/keeper.flac']
 for cls in (0xf00a,0xf008,0xf007,0xff20):
     for selected in (discovery_paths,discovery_paths[:2]):
-        m=ClassMachine(rows=len(selected))
+        m=SongsMachine(rows=len(selected))
         m.scope_tree={'/mnt/mmc':[('Discovery',4)],'/mnt/mmc/Discovery':[]}
         m.scope_markers={'/mnt/mmc/Discovery/database.ignore'}; m.scope_scan()
         for i,path in enumerate(selected):
             m.word(m.row(i)+O['REC_PATH'],m.string(path))
             m.word(m.row(i)+O['REC_TITLE'],m.string('Tagged'))
         stored=m.deque(m.items(m.get(syms['p_deque_showlist'])))
+        m.found=m.items(stored)
         before=[bytes(m.u.mem_read(r,0x60)) for r in m.items(stored)]
         n=m.call(address=HOOKS['load_localclass_list'][0],args=(cls,0,0,0),gap=0)
         want=[f'Row {i}' for i in range(len(selected)) if cls==0xff20 or i>=2]
@@ -1909,7 +1911,8 @@ assert [m.text(m.get(m.row(i)+O['REC_TITLE'])) for i in (0,1)]==['a','Tagged']; 
 # My Fav, Frequent and Recent: a row stock copied without its title takes the library's, by path, not
 # its file name. Only the untitled rows' songs are read from the library, not the library.
 for cls in (0xf00a,0xf008,0xf007):
-    m=ClassMachine(page='localclass_page',cls=0xf001,rows=2)
+    m=SongsMachine(page='localclass_page',cls=0xf001,rows=2)
+    m.found=m.items(m.get(syms['p_deque_showlist']))
     m.word(m.row(0)+O['REC_NAME'],m.string('05-song.flac')); m.word(m.row(0)+O['REC_PATH'],m.string('/p/05-song.flac'))
     m.handlers.pop(syms['getAllMusic']); m.split=[m.song('Row 0'),m.song('05-song.flac'),m.song('other')]; m.word(m.split[1]+O['REC_TITLE'],m.string('Song'))
     m.word(m.split[0]+O['REC_PATH'],m.string('/p/05-song.flac')); m.word(m.split[0]+O['REC_CUE_START'],1)  # a CUE image's other track
@@ -2073,6 +2076,16 @@ lm.word(payload_syms['library_music'],1)
 lm.call(address=syms['sort_first_alphabet'],args=(0,0,0,0),gap=0)
 assert [r[0] for r in lm.results]==[2] and 'where '+ 'fileurl' in lm.sql
 passed()
+# V1.39's getAllHr builds the rate test and sort. Only matching rates need the path checks.
+hr=LibraryQueryMachine(); hr.handlers.pop(syms['getAllHr']); hr.row_callback=syms['db_song_row_callback']
+hr.db.execute('alter table songtable add column samprate INTEGER')
+hr.db.execute('update songtable set samprate=96000')
+hr.db.executemany('insert into songtable(id,fileurl,samprate) values(?,?,?)',
+                  [(7,'/mnt/mmc/Music/a.flac',87999),(8,'/mnt/mmc/Music/b.flac',88000),(9,'/mnt/mmc/Music/c.flac',192000)])
+hr.word(payload_syms['library_music'],1)
+hr.call(address=syms['getAllHr'],args=(),gap=0)
+assert [r[0] for r in hr.results]==[9,2,8] and hr.sql.index('samprate >= 88000') < hr.sql.index('fileurl not like')
+passed()
 # Podcast paths are case insensitive and bounded by the top-level folder. Shared tags must use
 # the music row for artwork, and untagged episodes must not create Unknown Artist/Album rows.
 lm.db.executemany('insert into songtable(id,album,songer,albumsonger,fileurl) values(?,?,?,?,?)',[
@@ -2221,7 +2234,8 @@ assert marker_query('select id,fileurl from songtable')=={0,1,2,3,7}
 assert qm.db.execute('select count(*) from songtable').fetchone()[0]==8
 qm.db.close(); passed()
 for cls in (0xf00a,0xf008,0xf007,0xff20):
-    q=ClassMachine(rows=3)
+    q=SongsMachine(rows=3)
+    q.found=q.items(q.get(syms['p_deque_showlist']))
     q.scope_tree={'/mnt/mmc':[('Singles',4)],'/mnt/mmc/Singles':[('Keep',4)],'/mnt/mmc/Singles/Keep':[]}
     q.scope_markers={'/mnt/mmc/Singles/database.ignore','/mnt/mmc/Singles/Keep/database.unignore'}; q.scope_scan()
     for i,path in enumerate(('Singles/a.flac','Singles/Keep/a.flac','Music/a.flac')):

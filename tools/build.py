@@ -2157,7 +2157,12 @@ FUNCTIONS = {
  'getAllAlbum': ('int', 'void'),
  # Shuffle Songs (library_lists.c): every song, shuffle saved as the play-mode setting does, a random start
  'getAllMusic': ('int', 'int'),
- 'music_nagvation_title': ('int', 'int'),  # Library -> Songs' load (library_pages.c songs_load)
+ # Library song lists (library_pages.c songs_load)
+ 'getAllHr': ('int', 'void'),
+ 'getAllRecentRecord': ('int', 'void'),
+ 'getAllOftenRecord': ('int', 'void'),
+ 'getAllRecentAddRecord': ('int', 'void'),
+ 'music_nagvation_title': ('int', 'int'),
  'mclGetPlayM3uFlag': ('int', 'void'),  # stock ignores Folder Skip on an M3U (playback.c change_restarts)
  'config_playmode': ('int', 'int, int'),
  'toolsRandnum': ('int', 'int'),

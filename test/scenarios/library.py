@@ -128,7 +128,7 @@ for cls,artist,query in ((0xf003,0,'getMusicByAlbum'),(0xf004,0,'getMusicBySonge
     assert shown==['Row 0','Row 1'] and q[:2]==(query,None) and not staging, (cls,artist)
     shown,q,staging=unknown(cls,1,artist=artist)
     assert shown==['Row 0','Row 1','Row 2'] and q[:2]==(query,None) and not staging, (cls,artist); passed()
-for cls,last,rows in ((0xf004,1,3),(0xff01,-1,3),(0xff10,-1,3),(0xff11,-1,3),(0xf007,-1,3),(0xf004,-1,0)):
+for cls,last,rows in ((0xf004,1,3),(0xff01,-1,3),(0xff10,-1,3),(0xff11,-1,3),(0xff09,-1,3),(0xf004,-1,0)):
     shown,q,_=unknown(cls,0,last=last,rows=rows)
     assert len(shown)==rows and q is None, (cls,last,rows); passed()
 # The check needs one song, not all of them: its query (stock's where tag="", through the Library
@@ -182,15 +182,17 @@ m=empty(0xf003,'album_page',leave=True)
 assert not closes(m) and m.toasts and not m.timers; passed()
 m=empty(0xf004,'localclass_page',shown=0xf006,machine=OneSong)  # Genres' page on top by now: not Artists' to close; songs, so the class's word
 assert not closes(m) and m.toasts==[('dialog/msginfo_dialog',1,2000,'No artists')]; passed()
-# Library -> Songs reads straight into the showlist: stock's load holds its copy and the staging deque
-# together, the library twice. The staging pointer comes back, its deque cleared as stock leaves it.
-
-m=SongsMachine(page='localclass_page',cls=0xf001,rows=3); m.found=[m.song('T1'),m.song('T2')]; m.word(syms['g_sort_flag'],2)
-staging=m.get(syms['tools_pdeq_directory']); m.deqs[staging][1]=[m.song('stale')]; m.calls=[]
-assert m.call(address=HOOKS['load_localclass_list'][0],args=(0xf001,0,0,0),gap=0)==2
-assert m.names(m.get(syms['p_deque_showlist']))==['T1','T2'] and m.get(syms['tools_pdeq_directory'])==staging and not m.items(staging)
-assert ('getAllMusic',2,1) in m.calls and ('title',0xf001,['T1','T2']) in m.calls
-assert not [c for c in m.calls if c[0] in ('stock_localclass','deque_assign','deque_init_copy')]; passed()
+# Each top-level song list reads straight into the showlist. The staging pointer comes back,
+# its deque cleared as stock leaves it. A last row with id -1 stays, as for any song list.
+for cls,query in ((0xf001,'getAllMusic'),(0xf002,'getAllHr'),(0xf007,'getAllRecentRecord'),
+                  (0xf008,'getAllOftenRecord'),(0xf009,'getAllRecentAddRecord'),(0xf00a,'getAllFav')):
+    m=SongsMachine(page='localclass_page',cls=cls,rows=3); m.found=[m.song('T1'),m.song('T2')]; m.word(syms['g_sort_flag'],2)
+    m.word(m.found[-1]+O['REC_ID'],-1)
+    staging=m.get(syms['tools_pdeq_directory']); m.deqs[staging][1]=[m.song('stale')]; m.calls=[]
+    assert m.call(address=HOOKS['load_localclass_list'][0],args=(cls,0,0,0),gap=0)==2
+    assert m.names(m.get(syms['p_deque_showlist']))==['T1','T2'] and m.get(syms['tools_pdeq_directory'])==staging and not m.items(staging)
+    assert (query,2 if cls==0xf001 else None,1) in m.calls and ('title',cls,['T1','T2']) in m.calls
+    assert not [c for c in m.calls if c[0] in ('stock_localclass','deque_assign','deque_init_copy')]; passed()
 # Songs' cover tasks: stock's albumcoverinfo_init at the page's open (0x4acf18) and both branches of
 # its return (0x4ab8f8 reloads, 0x4ab9a0 keeps the list) malloc'd each row's name and path for a task
 # that the cover list's copy (0x5c9edc) duplicates, and never freed them. With malloc and free

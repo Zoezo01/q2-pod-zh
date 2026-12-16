@@ -19,9 +19,13 @@ extern const char *cf_guests_where; /* coverflow_albums.c */
 extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 
-/* Stock's artist, composer and genre pages ask for a tag's songs or group them by album.
- * The grouping, if any, follows the last quote, even for a name containing " group by ". */
-static const char *tag_tail(const char *test) {
+/* Split stock's filter from its ordering or grouping. A tag's grouping follows the last
+ * quote, even for a name containing " group by ". */
+static const char *filter_tail(const char *test) {
+    static const char rate[] = "samprate >= 88000";
+    if (!strncmp(test, rate, sizeof rate - 1) &&
+        !strcmp(test + sizeof rate - 1, " ORDER BY samprate DESC"))
+        return test + sizeof rate - 1;
     static const char *const tags[] = { "songer", ALBUM_ARTIST_OR_ARTIST, "composer", "style" };
     for (unsigned i = 0; i < sizeof tags / sizeof *tags; ++i) {
         unsigned n = strlen(tags[i]);
@@ -79,9 +83,9 @@ static int library_query(int content, const char *db, const char *sql, void *row
          * stock's */
         const char *guests =
             !bare && cf_guests_where && pthread_self() == cf_guests_thread ? cf_guests_where : "";
-        /* Test these tags first too. Keep the guests' OR inside the test so the path filter
-         * applies to both branches, before any grouping. */
-        const char *tail = test && !bare ? tag_tail(test) : 0;
+        /* Test tags and Hi-Res's sample rate first too. Keep the guests' OR inside the test so the
+         * path filter applies to both branches, before any grouping. */
+        const char *tail = test && !bare ? filter_tail(test) : 0;
         int n;
         if (bare)
             n = tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
