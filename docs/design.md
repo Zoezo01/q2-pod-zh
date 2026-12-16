@@ -64,6 +64,7 @@ Every feature added since 1.x has a word in `/tmp/q2-addon.caps`: `covers`, `sou
 ## 8. Before you ask for a listing
 
 - A full release with its zip: the App Store can't install a pre-release.
-- The zip passes the App Store's checks: `.<id>/q2-<id>` inside, first among the release's zips.
+- Put the app ZIP first among the release’s ZIPs. [Check the package](card-apps.md#preserve-personal-files) and test an update with saved settings.
+- [Disclose privileged access](card-apps.md#publish-and-disclose-access) and explain what Remove deletes.
 - The app has run on a Q2.
 - The row for [`docs/apps.md`](apps.md) is in the pull request.

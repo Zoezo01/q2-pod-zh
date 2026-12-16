@@ -53,7 +53,7 @@ To start Rockbox at power-on, choose **System settings → Power → Boot to →
 
 ## 4. Optional: a card app that isn't in the App Store
 
-Only install apps you trust. A card app can read the files on your card, including saved logins.
+Check the GitHub owner under the app’s name. Install only apps you trust. Apps can read and change files on the card, including saved logins. Some [run as root](../SECURITY.md#card-apps-are-trusted-code).
 
 1. On a computer, create `.q2/custom-sources.list` on the card. Enter one GitHub repository and display name per line. Replace the examples below with the apps you want. Games go below `[Games]`.
 2. Eject and unplug. On the Q2, open **Library → App Store → Check for Updates**. Look under **Apps** or **Games**.
@@ -64,7 +64,9 @@ someone/q2-myapp My App
 someone/q2-mygame My Game
 ```
 
-If a row is missing, check the repository name. In `q2-myapp`, the id is `myapp`. Use 1 to 15 lower-case letters, digits or hyphens and an id the store doesn't already list. The latest release needs a zip containing `.myapp/q2-myapp`. To drop a listing, delete its line. An installed app stays visible until you remove it on the player.
+The store reads up to 16 personal entries separately from the 96 official entries. Older firmware shares one limit between both files. If a row is missing, check the repository name. In `q2-myapp`, the id is `myapp`. Use 1 to 15 lower-case letters, digits or hyphens and an id the store doesn't already list or reserve. The latest release needs a zip containing `.myapp/q2-myapp`.
+
+Back up important files before updating. The store replaces any file included in the new ZIP. To stop following a personal listing, delete its line. To delete the app and its data, use **Remove** on the player before deleting the line.
 
 <a id="how-to-use-it"></a>
 

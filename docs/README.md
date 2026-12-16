@@ -20,8 +20,13 @@ Check **System settings → About → CFW. Version** on your Q2. The [release no
 
 | I want to… | Start here |
 | --- | --- |
-| Make a card app or game | [Examples and packaging](../CONTRIBUTING.md#adding-an-app) · [Design and controls](design.md) · [Manifest](internals.md#card-app-manifest) · [Browsing protocol](librespot.md#browsing-protocol-q2spot1) |
+| Make a card app or game | [Card app API](card-apps.md) · [Examples](../CONTRIBUTING.md#adding-an-app) · [Design and controls](design.md) · [Check a release ZIP](card-apps.md#preserve-personal-files) |
 | Make a theme | [Theme format](https://github.com/DiamondBond/q2-pod-themes/blob/main/FORMAT.md) · [Test and list a theme](../CONTRIBUTING.md#listing-a-theme) |
+
+## Work on the firmware
+
+| I want to… | Start here |
+| --- | --- |
 | Change the firmware | [Architecture](architecture.md) · [Find the code and tests](../CONTRIBUTING.md#find-the-code-and-tests) · [Internals by topic](internals.md#find-a-subsystem) |
 | Check a change | [Choose a test](building.md#choose-a-check) · [Build an update](building.md#build) · [Drive a development Q2](remote.md) |
 | Work on a new stock version | [Port the patch](rebasing.md) · [Rebuilt components](third-party.md) · [Release procedure](releasing.md) |

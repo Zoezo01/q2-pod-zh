@@ -854,7 +854,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li>Put your phone on the Q2’s Wi-Fi network, then open <b>Streaming → Spotify</b> on the Q2.</li>
     <li>In the Spotify app’s device list, select <b>Q2</b>. The page becomes the menu, and the card keeps the login. After this, the Q2 operates without the phone.</li>
   </ol>
-  <p>The App Store updates and removes it. An update keeps your login. Remove deletes your login and downloads. A login from a previous version stays.</p>
+  <p>Use the <a href="#apps">App Store</a> to update Spotify. If the app asks you to sign in again, repeat the pairing steps. Removing Spotify deletes its login and downloads.</p>
   </div>
 
   <div class="sec">
@@ -1297,15 +1297,15 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <div class="sec">
   <h2 id="apps">Install apps through Wi-Fi</h2>
   <p><b>Library → App Store</b> installs and updates Rockbox, its themes, Spotify and card apps. Games have their own tab, and so do themes for Q2 Pod. Each app or theme shows <b>INSTALL</b>, <b>UPDATE</b> or <b>INSTALLED</b>.</p>
-  <div class="note important"><p><span class="label">Caution:</span> Install only apps that you trust. A card app can read all files on the card and your logins.</p></div>
+  <div class="note important"><p><span class="label">Caution:</span> Check the GitHub owner under the app’s name. Install only apps you trust. Apps can read and change files on the card, including saved logins. Some run as root and can change the system.</p></div>
   <table>
     <thead><tr><th>To</th><th>Do this</th></tr></thead>
     <tbody>
-      <tr><td>Install or update an app</td><td>Push Centre on it, and again to cancel. You can go out of the page: a message tells you when it is ready. Updates keep the app’s settings and logins.</td></tr>
+      <tr><td>Install or update an app</td><td>Push Centre on it, and again to cancel. You can go out of the page: a message tells you when it is ready. An update replaces files included in the new release. It keeps settings and logins only if the app leaves those files out. Back up important files first.</td></tr>
       <tr><td>Install more than one app</td><td>While an app installs, push Centre on others. Each shows <b>Waiting…</b> and installs in turn. To take one out, push it again.</td></tr>
       <tr><td>Update all apps</td><td>Select <b>Update All</b>, under <b>Check for Updates</b> when an app has an update. It updates the apps and games on the Apps and Games tabs, one at a time.</td></tr>
-      <tr><td>Check for updates</td><td>Select <b>Check for Updates</b>. The page also looks for updates when it opens, a maximum of one time in 10 minutes.</td></tr>
-      <tr><td>Remove an app</td><td>Push an installed app’s row two times. This also removes a card app’s login and settings, but not music that it saved.</td></tr>
+      <tr><td>Check for updates</td><td>Select <b>Check for Updates</b>. The page also checks installed versions when it opens, up to once every 10 minutes. An app copied by hand shows <b>UPDATE</b> because its version is unknown.</td></tr>
+      <tr><td>Remove an app</td><td>Push an installed app’s row two times. This deletes the card app’s folder, including any settings, logins and downloads in it.</td></tr>
     </tbody>
   </table>
   <ul>
