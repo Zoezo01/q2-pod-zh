@@ -451,12 +451,12 @@ def test_playing_page_progress_row(page):
 CLASSIC_NP = dataclasses.replace(ipod.SET0, np_ipod=1, bar=26)  # Classic's bar: its art comes down off the glass
 
 
-def test_playing_page_classic_ipod():
+@pytest.mark.parametrize('g', [CLASSIC_NP, CLASSIC_LIGHT], ids=['glass-inset', 'theme-inset'])
+def test_playing_page_classic_ipod(g):
     """Classic (np_ipod): the art NP_IPOD_ART, up in the top row beside More, its box taking its reflection's
     room, the swipeable pages with it, their other content and the dots where they were on screen; More the
     window's last child, over the pages; "3 of 12" under the album; the times beside a bar narrowed for them,
     in the Classic face, centred on its rows, restacked over the art's page."""
-    g = CLASSIC_NP
     root, base = playing(), playing()
     ipod.playing_page(root, g)
     ipod.playing_page(base, dataclasses.replace(g, np_ipod=0))
@@ -506,12 +506,39 @@ def test_playing_page_classic_ipod():
     assert play[2]['style:normal:text_align_h'] == 'right' and remain[2]['style:normal:text_align_h'] == 'left'
 
 
-def test_playing_page_classic_rejects_a_shifted_bar(monkeypatch):
+def test_playing_page_classic_short_reflection(monkeypatch):
+    # With a short reflection the page still takes swipes below the art, and the dots fit their parent.
+    monkeypatch.setattr(ipod, 'NP_REFLECT', 18)
+    root = playing()
+    ipod.playing_page(root, CLASSIC_NP)
+    n = named(root)
+    cover, dots = n['img_cover'][1], n['slide_indicator1'][1]
+    assert cover[1] + cover[3] < n['slide_view'][1][3] == ipod.NP_SLIDE_H + ipod.NP_IPOD_LIFT
+    assert n['slide_view_view'][1][3] == dots[1] + 10  # the indicator's height after self_layout
+
+
+@pytest.mark.parametrize('height', [4, 5])
+def test_playing_page_classic_rejects_a_shifted_bar(monkeypatch, height):
     geo = ipod.with_geometry(CLASSIC_NP)
-    geo.NP_BAR[1] += 1
+    geo.NP_BAR[3] = height
     monkeypatch.setattr(ipod, 'with_geometry', lambda g: geo)
+    ipod.playing_page(playing(), CLASSIC_NP)  # both tracks starting at 253 have their centre on row 255
+    geo.NP_BAR[1] += 1
     with pytest.raises(ValueError, match="^Classic's times are centred on the bar at 255$"):
         ipod.playing_page(playing(), CLASSIC_NP)
+
+
+def test_playing_page_classic_odd_scrubber(monkeypatch):
+    # A 19 px scrubber fits exactly between the first and last rows of the 21 px time labels.
+    monkeypatch.setitem(ipod.O, 'NP_BAR_IPOD', 19)
+    root = playing()
+    ipod.playing_page(root, CLASSIC_NP)
+    n = named(root)
+    _, y, _, h = n['slider_play'][1]
+    top = y + (h - 19) // 2
+    assert top == ipod.inc('NP_IPOD_BAR_Y')
+    for key in ('label_playtime', 'label_ipod_remain'):
+        assert n[key][1][1::2] == [top - 1, 21]
 
 
 def test_playing_page_classic_checks_the_time_widths(monkeypatch):
@@ -671,6 +698,15 @@ def test_playing_stock(audited):
     kids = [c[2]['name'] for c in root[3]]
     assert kids.index('label_ipod_remain') == kids.index('label_playlen') + 1
     assert n['img_repeata'][1] == n['img_repeatb'][1] == [x, ipod.NP_CENT_BAR_Y - 5, 3, 10]
+
+
+def test_playing_stock_centres_no_lyrics_on_an_even_page(audited, monkeypatch):
+    monkeypatch.setattr(ipod, 'NP_CENT_ART_Y', 11)
+    monkeypatch.setattr(ipod, 'NP_CENT_SLIDE_H', ipod.NP_CENT_ART_Y + ipod.NP_CENT_ART + 4)
+    n = named(ipod.decode(ipod.playing_stock(audited(stock_page()))))
+    msg = n['label_lyricmsg']
+    assert n['slide_view'][1][3] == 224 and msg[1] == [0, 98, 225, 28]
+    assert msg[2]['self_layout'] == 'default(x=0,y=98,w=100%,h=28)'
 
 
 def test_playing_stock_needs_an_odd_cover(audited, monkeypatch):
