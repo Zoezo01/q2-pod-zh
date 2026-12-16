@@ -307,8 +307,13 @@ ROWS_NEEDED = 'playing.scrubber: painter rows and volume.panel classic-light nee
      "ART: default On boots pico, the theme's geometry is ipod"),
     (A + P + '<option key="ART" label="Art" default="Off"><value label="Off" set="ipod"/><value label="On" set="pico"/></option>', None,
      "ART: set pico has a 26 px bar, the theme's is 30"),
+    (A + '<geometry name="pico" bar_px="18"/><option key="ART" label="Art" default="Off">'
+         '<value label="Off" set="ipod"/><value label="On" set="pico"/></option>', None,
+     "bar.title.font_size 0 is not set pico's bar_px 18"),
     (A + ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky"/>' for i in range(21)), None, '33 accents, at most 32'),
     (A + '<option setting="battery" default="percent"/>', None,
+     "SETTING_BATTERY: default has no effect without values (settings_read holds a stock setting's default)"),
+    (A + '<option setting="battery" default="icon"/>', None,
      "SETTING_BATTERY: default has no effect without values (settings_read holds a stock setting's default)"),
     ('<colorSchemes accents="cobalt"/>' + A, None, 'accent: slot 0 is not offered, so a missing key needs a default'),
     ('<view name="list"><element name="selection" painter="stops"/></view>', None,
@@ -326,6 +331,21 @@ ROWS_NEEDED = 'playing.scrubber: painter rows and volume.panel classic-light nee
 def test_validate_rejects(body, attrs, message):
     t = resolved(body, *([attrs] if attrs else []))
     assert error(theme.validate, t, 't.xml') == f't.xml:1: {message}'
+
+
+def test_accent_option_values():
+    # Offering every built-in colour needs no mask. With just Graphite, the missing key takes slot zero.
+    all_colours = ' '.join(theme.ACCENT_NAMES)
+    for names, default, mask in ((all_colours, ' default="graphite"', 0), ('graphite', '', 1)):
+        t = resolved(f'<colorSchemes accents="{names}"/><option setting="accent" key="ACCENT"{default}/>')
+        theme.validate(t, 't.xml')
+        assert t['opts'][0]['values'] == mask
+
+    # A theme's own colours can fill the last bit and serve as the default.
+    colours = ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky {i}"/>' for i in range(20))
+    t = resolved('<colorSchemes accents="graphite"/>' + colours + '<option setting="accent" key="ACCENT" default="sky19"/>')
+    theme.validate(t, 't.xml')
+    assert t['opts'] == [opt('SETTING_ACCENT', default=31, values=0xfffff001)]
 
 
 def test_validate_accepts():
@@ -673,6 +693,7 @@ def test_coverflow_arch_needs_its_numbers():  # th_arch's divisors, and a span o
     for bad in ({'cf.arch_tau': 0}, {'cf.arch_in': 0}, {'cf.arch_out': 0}, {'cf.arch_span': 99}, {'cf.arch_full': c['cf.arch_at']}):
         with pytest.raises(theme.ThemeError, match='coverflow.shelf: arch_span'):
             theme.validate({**c, **bad}, 't.xml')
+    theme.validate({**c, 'cf.arch_span': 100}, 't.xml')
     theme.validate({**c, 'cf.arch_span': 0, 'cf.arch_tau': 0, 'cf.arch_full': 0}, 't.xml')  # no arch: the row at speed, none read
 
 
@@ -713,9 +734,30 @@ def test_coverflow_thumb_ranges_run_upward(lo, hi):
     theme.validate({**c, 'cf.thumb': 0, f'cf.{hi}': 0}, 't.xml')  # off, they're not read
 
 
+@pytest.mark.parametrize('flat,step,tilt', [(0, 60, 60), (200, 40, 30)])
+def test_coverflow_held_row_fits(flat, step, tilt):
+    # A mid-turn cover uses the first side pose. Two albums out, both x and depth have advanced.
+    row = {**theme.builtins()[0], 'cf.row_flat': flat, 'cf.zs': step, 'cf.tilt': tilt}
+    theme.validate({**row, 'cf.row_out': 32}, 't.xml')  # all 15 covers fit
+    with pytest.raises(theme.ThemeError, match='puts 16 covers of the held row'):
+        theme.validate({**row, 'cf.row_out': 31}, 't.xml')
+
+
+def test_coverflow_held_row_spacing():
+    # At full row_width only the spacing counts. To fit in 15 slots across 375 px it must stay at least 25 px.
+    row = {**theme.builtins()[0], 'cf.row_width': 100, 'cf.row_out': 32}
+    theme.validate({**row, 'cf.row_shrink': 21}, 't.xml')
+    with pytest.raises(theme.ThemeError, match='puts 16 covers'):
+        theme.validate({**row, 'cf.row_shrink': 22}, 't.xml')
+    with pytest.raises(theme.ThemeError, match='row_out 0'):
+        theme.validate({**row, 'cf.row_out': 0}, 't.xml')
+
+
 def test_coverflow_shelf_near_edge_clears_the_eye():
     with pytest.raises(theme.ThemeError, match="eye \\+ z1 = 69 doesn't clear 80 sin\\(tilt\\) = 69\\.3$"):
         theme.validate({**theme.builtins()[0], 'cf.eye': 39, 'cf.z1': 30, 'cf.tilt': 60}, 't.xml')
+    with pytest.raises(theme.ThemeError, match="doesn't clear"):
+        theme.validate({**theme.builtins()[0], 'cf.eye': 80, 'cf.z1': 0, 'cf.tilt': 90}, 't.xml')
     theme.validate({**theme.builtins()[0], 'cf.eye': 40, 'cf.z1': 30, 'cf.tilt': 60, 'cf.thumb': 0}, 't.xml')  # no held row to fit
 
 
@@ -731,6 +773,23 @@ def test_coverflow_swing_near_edge_clears_the_eye_mid_step():
         theme.validate({**theme.builtins()[0], 'cf.swing': 1, 'cf.eye': 81, 'cf.z1': 0, 'cf.tilt': 90}, 't.xml')
 
 
+def test_coverflow_swing_at_the_projection_limit():
+    swing = {**theme.builtins()[0], 'cf.swing': 1, 'cf.thumb': 0, 'cf.eye': 128, 'cf.z1': 8, 'cf.tilt': 90}
+    # At 90 degrees the near edge projects to x * 128 / (128 + 8 - 80).
+    theme.validate({**swing, 'cf.x1': 895}, 't.xml')
+    with pytest.raises(theme.ThemeError, match='rests 2048 px out'):
+        theme.validate({**swing, 'cf.x1': 896}, 't.xml')
+    # At 60 degrees the corner also sits 40 px to the right before projection.
+    tilted = {**swing, 'cf.eye': 96, 'cf.z1': 10, 'cf.tilt': 60}
+    theme.validate({**tilted, 'cf.x1': 743}, 't.xml')
+    with pytest.raises(theme.ThemeError, match='rests 2050 px out'):
+        theme.validate({**tilted, 'cf.x1': 744}, 't.xml')
+    # At a shallower angle the turn uses less of the available depth.
+    theme.validate({**swing, 'cf.eye': 40, 'cf.z1': 30, 'cf.tilt': 30}, 't.xml')
+    # At full depth only the lift brings the cover closer, leaving a pixel of clearance.
+    theme.validate({**swing, 'cf.eye': 11, 'cf.z1': 81, 'cf.lift': 40}, 't.xml')
+
+
 def test_coverflow_caption_follows_the_bar(monkeypatch):
     monkeypatch.setitem(theme.GEOMETRIES, 'tall', Geometry(name='tall', bar=34))
     t = {**theme.builtins()[0], 'geom_set': 'tall', 'card_colors': 0}
@@ -740,7 +799,7 @@ def test_coverflow_caption_follows_the_bar(monkeypatch):
 
 
 def test_coverflow_edges_pass(monkeypatch):   # each limit itself is allowed
-    for edge in ({'cf.top': 14}, {'cf.text_y': 230}, {'cf.bright2': 192}):
+    for edge in ({'cf.top': 14}, {'cf.view_h': 290}, {'cf.text_y': 230}, {'cf.bright2': 192}):
         theme.validate({**theme.builtins()[0], **edge}, 't.xml')
     theme.validate({**theme.builtins()[0], 'cf.eye': 2046, 'cf.x1': 1023, 'cf.xs': 0}, 't.xml')
 
@@ -776,9 +835,10 @@ def test_page_rows_defaults_and_classic_light():
     assert [(t['page_cap_y'], t['page_cap_h'], t['page_det_y'], t['page_det_h']) for t in theme.builtins()] == [(4, 32, 36, 24), (-1, 28, 28, 18), (4, 32, 36, 24), (-1, 28, 28, 18), (-1, 28, 28, 18)]
     cl = theme.builtins()[1]
     assert cl['page_cap_h'] >= cl['font_px[ROLE_TALL]'] and cl['page_det_h'] >= cl['font_px[ROLE_META]'] and cl['page_row'] >= cl['font_px[ROLE_TITLE]']
-    t = resolved('<view name="page"><element name="rows" height="30" detail_height="56" detail_y="30" detail_h="24"/><element name="title" height="0"/></view>')
-    theme.validate(t, 't.xml')
-    assert (t['page_row'], t['page_detail'], t['page_title_h']) == (30, 56, 0)
+    for y in (30, 32):  # two pixels spare, then exactly flush with the bottom of the row
+        t = resolved(f'<view name="page"><element name="rows" height="30" detail_height="56" detail_y="{y}" detail_h="24"/><element name="title" height="0"/></view>')
+        theme.validate(t, 't.xml')
+        assert (t['page_row'], t['page_detail'], t['page_title_h']) == (30, 56, 0)
     assert all(theme.SCHEMA[p].cls == 'open' for p in ('page.rows.height', 'page.rows.detail_height', 'page.title.height', 'page.rows.title_y'))
 
 
@@ -946,6 +1006,7 @@ def test_a_hue_stated_in_one_half_is_the_others():
     ('<colorScheme name="cobalt" light.paper="#ff0000"/>', 'scheme.paper: expected a grey'),
     ('<colorScheme light.ink="#000001"/>', 'scheme.ink: expected a grey'),
     ('<colorScheme light.paper="#101010" light.ink="#f0f0f0"/>', 'scheme.paper: must be lighter than ink'),
+    ('<colorScheme light.paper="#808080" light.ink="#808080"/>', 'scheme.paper: must be lighter than ink'),
     ('<colorScheme mode="light"/>', 'light: a scheme with its own mode has no Light Mode option'),
 ])
 def test_validate_rejects_mode(body, message):
@@ -996,6 +1057,23 @@ def test_a_band_stated_in_one_half_is_not_derived(half):
     dark, light = theme.scheme_half(t['schemes'][4], False), theme.scheme_half(t['schemes'][4], True)
     assert (dark['sel'], light['sel'], dark['sel_top'], light['sel_top']) == (band, band, 0, 0)
     assert t['schemes'][0]['sel'] == tuple((p, int(h[1:], 16)) for p, h in theme.derive_gloss(theme.ACCENT_TONES[0]))  # Graphite, derived
+
+
+def test_replacing_the_palette_clears_derive():
+    t = resolved('<colorSchemes accents="graphite" derive="gloss"/><colorSchemes accents="cobalt"/>')
+    assert t['schemes'][4]['sel'] == ()
+
+
+def test_derived_selection_edges():
+    classic = theme.builtins()[1]
+    cobalt = classic['schemes'][4]
+    light = theme.scheme_half(cobalt, True)
+    assert (cobalt['sel_edge'], cobalt['sel_tall_edge']) == (0x193280, 0x1f389f)
+    assert (light['sel_top'], light['sel_tall_top'], light['sel_tall_line']) == (0x9eb7d8, 0x4a8ddf, 0x7381ae)
+    # On light paper Pink's two rims meet halfway between its last stop and its dark edge.
+    pink = classic['schemes'][10]
+    light = theme.scheme_half(pink, True)
+    assert light['sel_top'] == light['sel_edge'] == theme.mix(pink['sel'][-1][1], pink['sel_edge'])
 
 
 def test_classic_light_second_line_is_its_grey_at_its_size():
@@ -1059,9 +1137,11 @@ def test_own_scheme_label_takes_48_bytes():
 
 def test_own_scheme_restated_is_its_row():
     # stated twice, an own scheme is one row; a theme on Classic restating Classic Blue changes that row and adds none
-    sky = '<colorScheme name="sky" base="cobalt" label="Sky" muted="#{}"/>'
+    sky = '<colorScheme name="sky" base="cobalt" label="Sky" muted="#{}" light.sel.top="#234567"/>'
     t = resolved(sky.format('abcdef') + sky.format('123456'))
     assert theme.scheme_names(t)[12:] == ['sky'] and t['schemes'][12]['muted'] == 0x123456
+    assert t['schemes'][12]['base'] == 4 and t['schemes'][12]['light']['sel_top'] == 0x234567
+    assert not t['schemes'][4]['light'].get('sel_top')  # Sky's override leaves Cobalt alone
     t = resolved('<colorScheme name="classic-blue" label="Classic Blue" muted="#123456"/>',
                  'id="t" name="T" index="2" extends="classic-light"')
     assert theme.scheme_names(t) == theme.ACCENT_NAMES and t['schemes'][9]['muted'] == 0x123456
