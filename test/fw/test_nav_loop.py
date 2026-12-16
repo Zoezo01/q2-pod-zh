@@ -2269,6 +2269,21 @@ def test_a_cue_tracks_change_in_the_same_file_is_drawn_by_its_title(np_front):
     assert np_front.frame() == [DRAWN, PAINTED]
 
 
+def test_only_the_displayed_title_and_artist_trigger_a_refresh(fw, np_front):
+    artist = fw.var('fw_ctx_g_song_artist', C.c_char * 256)
+    np_front.name[511], artist[255] = b'x', b'y'
+    assert np_front.frame() == [PAINTED]  # bytes past both terminators
+    artist.value = b'BC'
+    assert np_front.frame() == [DRAWN, PAINTED]
+    np_front.song(b'AB')
+    artist.value = b'C'
+    assert np_front.frame() == [DRAWN, PAINTED]  # same bytes, different field boundary
+    np_front.name.raw, artist.raw = b'A' * 512, b'B' * 256
+    assert np_front.frame() == [DRAWN, PAINTED]
+    artist[255] = b'C'
+    assert np_front.frame() == [DRAWN, PAINTED]
+
+
 def queue_of(fw, *songs):
     """Stock's play queue of songs, each (path, album)."""
     rows, addrs = [], []

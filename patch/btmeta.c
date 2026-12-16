@@ -40,12 +40,12 @@ static void bm_field(char *out, const char *in) {
 /* Each UI pass (playback_poll). */
 void btmeta_poll(void) {
     static unsigned next;
-    unsigned t = time_now_ms(), at, n;
     if (!(g_bluetoothflag || bt_linkstatus)) {
         bm.key = 0;
         bm.seek_pending = 0;
         return;
     }
+    unsigned t = time_now_ms(), at, n;
     if ((int)(t - next) < 0) return;
     next = t + 250;
     int status = mclGetPlayStatus(); /* 1 stopped, 2 playing, 3 paused */

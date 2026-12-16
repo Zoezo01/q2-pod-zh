@@ -385,17 +385,17 @@ void coverflow_letter_hold(widget_t *w, unsigned letter) {
 
 int usable(void) {
     if (!g_backlight_status || g_testmode_flag || g_guideflag || g_poweroff_state > 1) return 0;
-    widget_t *top = window_manager_get_top_window(window_manager());
-    int confirm = top && !tk_strcmp(widget_get_prop_str(top, "name", ""), "confirminfo_dialog");
     /* A held power key sets g_poweroff_state to 1 while its Shut Down? prompt is up
      * (on_wm_keylong_fun); 2 is the power-off page itself. Over the lock screen too: the prompt
-     * takes the wheel and Centre there as anywhere. */
-    if (g_poweroff_state) return confirm;
-    if (g_lockscreen_pageflag) return 0;
-    if (g_usblink_status != 2) return 1;
-    /* USB mode's exit asks whether to scan in a confirm dialog before it leaves the mode: once the
-     * cable is out, that prompt takes the wheel and Centre. */
-    return !g_usbdet_value && confirm;
+     * takes the wheel and Centre there as anywhere. Only that and USB mode's scan prompt after
+     * unplugging need the top window's name. */
+    if (!g_poweroff_state) {
+        if (g_lockscreen_pageflag) return 0;
+        if (g_usblink_status != 2) return 1;
+        if (g_usbdet_value) return 0;
+    }
+    widget_t *top = window_manager_get_top_window(window_manager());
+    return top && !tk_strcmp(widget_get_prop_str(top, "name", ""), "confirminfo_dialog");
 }
 
 int usb_prompt(void) { return g_usblink_status == 2 && !g_usbdet_value && usable(); }

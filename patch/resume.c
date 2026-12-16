@@ -219,9 +219,8 @@ void resume_poll(void) {
      * It scrobbles then too, or with [SCROBBLE] PERCENT once that share of it is heard (of all but
      * its last 2 s, which a poll a second apart may not see). */
     if (!st.rs_pending && !st.rs_spoken) {
-        unsigned lk = listen_key(r);
-        if (lk != st.ls_key || (sec < 2 && st.ls_sec > LISTEN_MIN_S)) {
-            st.ls_key = lk;
+        if (key != st.ls_key || (sec < 2 && st.ls_sec > LISTEN_MIN_S)) {
+            st.ls_key = key;
             st.ls_sec = sec;
             st.ls_heard = st.ls_done = st.ls_sent = 0;
             int pct = scrobble_value("PERCENT");
@@ -233,7 +232,7 @@ void resume_poll(void) {
         int listen = total / 2 < LISTEN_MAX_S ? total / 2 : LISTEN_MAX_S;
         if (!st.ls_done && total > LISTEN_MIN_S && st.ls_heard >= listen) {
             st.ls_done = 1;
-            play_count(r, lk);
+            play_count(r, key);
         }
         if (!st.ls_sent && total > LISTEN_MIN_S &&
             st.ls_heard >= (st.ls_pct ? (total - 2) * st.ls_pct / 100 : listen)) {

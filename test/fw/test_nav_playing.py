@@ -2131,7 +2131,9 @@ def wheel(fw):
 def test_the_lyrics_page_glides_its_playing_line_to_the_middle_easing_in(fw, ui, mcl, st):
     theme(fw, st, CLASSIC)
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
+    lookups = len(fw.calls('window_manager_get_top_window'))
     offsets = lyr.poll(40)
+    assert len(fw.calls('window_manager_get_top_window')) - lookups == 40
     assert offsets[-1] == centre(3) and st.lyric_glide == 0
     steps = [b - a for a, b in zip(offsets, offsets[1:]) if b != a]
     assert all(s > 0 for s in steps) and steps[1:] == sorted(steps[1:], reverse=True) and steps[1] > 1
@@ -2415,10 +2417,12 @@ def test_smart_awake_holds_the_screen_on_off_the_art_page_while_playing(fw, ui, 
     elif top == 'other':
         ui.top = ui.widget(ui.wm, 'home_page', kind='window')
     poll = fw.fn('keep_lit_poll', None)
+    lookups = len(fw.calls('window_manager_get_top_window'))
     ui.now += 5000
     poll()
     ui.now += 500
     poll()  # once a second
+    assert len(fw.calls('window_manager_get_top_window')) - lookups == (keep and status == 2)
     assert len(fw.calls('reset_poweroptions_timer')) == lit
     assert fw.fn('ringnav_smart_awake', C.c_int)() == keep and st.np_slide == lyr.slide
 

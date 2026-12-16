@@ -44,12 +44,8 @@ static void lyric_pad(widget_t *lrc) {
     if (end > 0 && top < 1 << 30) I(lrc, VIEW_CONTENT_H) = top + h;
 }
 
-/* The lyrics page in front: Now Playing on top, lit, not sliding and untouched, on the lyrics. */
-static int lyrics_shown(void) {
-    widget_t *wm = window_manager();
-    return st.np_lrc && st.np_slide && usable() && window_manager_get_top_window(wm) == st.np_win &&
-           !window_manager_is_animating(wm) && !pointer_down() &&
-           widget_get_prop_int(st.np_slide, "value", 0) == 1;
+static int lyrics_page(void) {
+    return st.np_lrc && st.np_slide && widget_get_prop_int(st.np_slide, "value", 0) == 1;
 }
 
 /* Another song: its lyrics at the top, nothing held or gliding, and stock's animator, which would
@@ -78,7 +74,9 @@ int ringnav_lyric_follow(widget_t *lrc, int x, int y, int ms) {
     lyric_pad(lrc);
     if (lrc == st.np_lrc) {
         if (st.lyric_held || nl.lyric_spun == 2 || lyrics_on(lrc) || pointer_down()) return 0;
-        if (lyrics_shown() && !st.np_stale) {
+        if (!st.np_stale && lyrics_page() && usable() &&
+            window_manager_get_top_window(window_manager()) == st.np_win &&
+            !window_manager_is_animating(window_manager())) {
             lyric_glide(lrc, y * 16);
             return 0;
         }
@@ -231,16 +229,17 @@ void np_full(int on) {
  * the hold; leaving Now Playing drops it (np_gone). Another song starts at the top, its hold
  * gone. The lyrics page's rows are its lines, a tick's worth a line. */
 void lyric_poll(void) {
-    widget_t *lrc = st.np_lrc, *wm = window_manager();
+    widget_t *lrc = st.np_lrc;
     unsigned song = lrc ? np_track() : st.lyric_song;
     if (song != st.lyric_song) {
         st.lyric_song = song;
         lyric_top(lrc);
     }
-    int page = lrc && st.np_slide && widget_get_prop_int(st.np_slide, "value", 0) == 1;
+    int page = lyrics_page();
     if (st.np_full && !page) np_full(0); /* full-screen lyrics end off their page */
-    int touch = lrc && window_manager_get_top_window(wm) == st.np_win && pointer_down();
-    int shown = page && lyrics_shown(),
+    int top = lrc && window_manager_get_top_window(window_manager()) == st.np_win;
+    int touch = top && pointer_down(), front = page && top && usable();
+    int shown = front && !touch && !window_manager_is_animating(window_manager()),
         /* not during a scrub: its ticks are np_key's, the lyrics' again once it ends */
         on = shown && !st.scrub && widget_count_children(lrc) && mclGetLyricSize() > 0;
     if (touch && !nl.lyric_touch) {
@@ -310,11 +309,12 @@ void lyric_poll(void) {
     /* The page in front and usable (lit): the clock and the follow every pass (it narrows on each
      * second's change, lyrics_now). Else the follow, which only jumps, at stock's timer's pace on
      * whole seconds (lyrics_sec), so a dark or covered page reads the clock only that often. */
-    int front = page && usable() && window_manager_get_top_window(wm) == st.np_win;
-    unsigned now = (unsigned)time_now_ms();
-    if (lyrics_on(lrc) && (front || now - nl.lyric_follow_at >= LYRIC_FOLLOW_MS)) {
-        nl.lyric_follow_at = now;
-        lyric_follow(lrc, front ? lyrics_now() : lyrics_sec(), front, shown);
+    if (lyrics_on(lrc)) {
+        unsigned now = (unsigned)time_now_ms();
+        if (front || now - nl.lyric_follow_at >= LYRIC_FOLLOW_MS) {
+            nl.lyric_follow_at = now;
+            lyric_follow(lrc, front ? lyrics_now() : lyrics_sec(), front, shown);
+        }
     }
     if (!shown)
         st.lyric_glide = 0;

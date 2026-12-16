@@ -65,6 +65,7 @@ HOOKS = {
     'library_name_cmp_pinyin': (0x5d0808, 'ringnav_name_cmp_pinyin', 'name_cmp_pinyin'),
     'library_name_cmp': (0x5d1120, 'ringnav_name_cmp', 'name_cmp'),
     'toolsQueryDbTable': (0x5decc4, 'ringnav_library_query', 'dbquery'),
+    'toolsReplceQuote': (0x5ddf08, 'ringnav_db_quote', None),
     # An artist's albums tab (getAlbumByAlbumArtist): the same album-artist rewrite
     'toolsQueryContentDbTable': (0x5df2bc, 'ringnav_content_query', 'content_query'),
     'keylock_rows': (0x4c9ed8, 'ringnav_keylock_rows', None),
@@ -855,6 +856,16 @@ SORT_TRIMS = (0x5d0900, 0x5d096c, 0x5d1218, 0x5d1284)
 # list its query just read: they become jal ringnav_record_sort, libcstl's sort with each row moved by its bytes
 # (patch/record_sort.c).
 RECORD_SORTS = (0x5dee40, 0x5df078, 0x5df444)
+# toolsReplceQuote's writers and duplicate checks pass the buffer size. The album and song
+# lists and Search pass strlen instead. Each jalr strlen becomes li v0,size, so the move a1,v0
+# in the quote call's delay slot passes the room stock cleared (first word and memset of the rest).
+QUOTE_SIZES = {
+    150: (0x50cd54,),  # getAlbumByGenre
+    300: (0x50c074, 0x50c498, 0x50c8d8, 0x50d9b0, 0x50dad8, 0x50dc00, 0x50dd28, 0x50df80,
+          0x50e0a0, 0x50e1f8, 0x50e230, 0x50e36c, 0x50e4c4, 0x50e4fc, 0x50e638, 0x50e790,
+          0x50e7c8, 0x50e904, 0x50ea5c, 0x50ea94),
+    512: (0x50eb98, 0x50eca8, 0x50edb4, 0x50eec0, 0x50efcc),  # Search
+}
 # Tag text as tagged (docs/internals.md#tag-text): toolsFixId3ErrorCode (0x5dc900), which toolsGetMusicInfo
 # runs on each of its six fields, took any field whose every character TagLib decoded below U+0100 ("Lo que
 # la música me enseñó") for GBK bytes when they went to UTF-8 and back unchanged, and showed it in Chinese
@@ -2834,6 +2845,12 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     for site in BT_SERVICE:
         patch_word(patched, *site, jal(ps['headset_bt_service']), 'Bluetooth: Receive Audio off sends')
     patch_word(patched, *SCAN_REFRESH, jal(ps['ringnav_scan_refresh']), 'folder scan refreshes existing tags')
+    for capacity, sites in QUOTE_SIZES.items():
+        for site in sites:
+            check(word(raw_demo, site - 4) == lw['strlen'] and
+                  struct.unpack_from('<3I', raw_demo, fileoff(raw_demo, site + 16)) ==
+                  (lw['toolsReplceQuote'], 0x0320f809, 0x00402825), 'Expected strlen before toolsReplceQuote')
+            patch_word(patched, site, 0x0320f809, 0x24020000 | capacity, 'pass room for SQL quoting')
     # t9 is this function's own address, from 0x418($sp), formed 0x1fc before; the deque is in GOT page 0xa50000
     check(struct.unpack_from('<III', raw_demo, fileoff(raw_demo, SCAN_SUBFOLDER[0] - 8)) == (0x8fb90418, 0x02602825, 0x0320f809) and
           word(raw_demo, SCAN_SUBFOLDER[0] + 4) == 0x8fa4041c and

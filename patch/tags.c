@@ -242,6 +242,28 @@ int ringnav_cue_text(char *s, const char *to, const char *from) {
     return 1;
 }
 
+/* Stock's toolsReplceQuote doubles apostrophes inside a field before formatting SQL. It called
+ * strlen for every byte and cleared two 1050-byte copies even for a field without a quote.
+ * Count once, then expand backwards in the caller's buffer (QUOTE_SIZES in tools/build.py).
+ * Stock ignores the return, so leave an empty field if it won't fit, never a partial path. */
+int ringnav_db_quote(char *s, unsigned cap) {
+    unsigned n = 0, extra = 0;
+    while (n < cap && s[n]) extra += s[n++] == '\'';
+    if (n + extra >= cap) {
+        if (cap) s[0] = 0;
+        return 0;
+    }
+    if (!extra) return 1;
+    unsigned end = n + extra;
+    s[end] = 0;
+    while (end > n) {
+        char c = s[--n];
+        s[--end] = c;
+        if (c == '\'') s[--end] = c;
+    }
+    return 1;
+}
+
 /* Quote bounded scanner paths/tags into one UPDATE; never execute a truncated statement. */
 int scan_quote(char *sql, unsigned cap, unsigned *n, const char *s) {
     if (*n + 3 >= cap) return 0;

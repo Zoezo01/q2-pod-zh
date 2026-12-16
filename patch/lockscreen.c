@@ -336,7 +336,7 @@ int lockscreen_input(widget_t *wm, event_t *e) {
  * the lock page lit, they are written again once the song's tags change. */
 static void lock_titles(void) {
     if (!g_lockscreen_pageflag || !g_backlight_status) return;
-    unsigned key = hash_bytes(hash_bytes(FNV_SEED, g_song_name, 512), g_song_artist, 256);
+    unsigned key = np_titles_key();
     widget_t *top = key != lk.titles ? window_manager_get_top_window(window_manager()) : 0;
     widget_t *t = top ? widget_lookup(top, "scrlabel_title", 1) : 0,
              *a = top ? widget_lookup(top, "scrlabel_artist", 1) : 0;

@@ -684,8 +684,9 @@ static int rebuild(int keep) {
  * (headset keys, a natural change) it returns 1 and the caller takes stock's way this once; the
  * next UI pass follows. Only a size change is seen: a delete always makes one. */
 static int follow_queue(void) {
+    if (!s.active) return 0;
     unsigned m = queue() ? deque_size(queue()) : 0, j = 0, k = 0;
-    if (!s.active || m == s.n) return 0;
+    if (m == s.n) return 0;
     if (pthread_self() != ui_thread) return 1;
     close_preload();
     unsigned *map = ids ? calloc(s.n + 1, sizeof *map) : 0, *seen = calloc(m + 1, sizeof *seen);
@@ -1872,8 +1873,9 @@ int playback_stock_shuffle(void) {
  * remove, keeps the count and only the playing song. ponytail: two changes inside one pass count
  * once; stock's pick hooked would see each. */
 static void heard_step(void) {
-    unsigned at = (unsigned)M(MCL_POS), size = queue() ? deque_size(queue()) : 0;
-    if (!playback_stock_shuffle() || at >= size) {
+    unsigned at = (unsigned)M(MCL_POS);
+    unsigned size = playback_stock_shuffle() && queue() ? deque_size(queue()) : 0;
+    if (at >= size) {
         heard.n = 0;
         return;
     }
@@ -1952,12 +1954,12 @@ unsigned playback_played(unsigned *out, unsigned max) {
  * Shuffle (2) goes back after a Previous, to a Play next, or to the draw above. */
 static int playback_next(void) {
     if (s.active) return playback_successor(1);
-    unsigned at = (unsigned)M(MCL_POS);
     int mode = M(MCL_MODE);
-    unsigned n = queue() ? deque_size(queue()) : 0;
     if (mode == 2) return shuffle_next(1);
+    if (mode != 0 && mode != 3) return -1;
+    unsigned at = (unsigned)M(MCL_POS), n = queue() ? deque_size(queue()) : 0;
     if (mode == 3 && n && at + 1 == n) return 0;
-    return (mode == 0 || mode == 3) && at + 1 < n ? (int)at + 1 : -1;
+    return at + 1 < n ? (int)at + 1 : -1;
 }
 void playback_poll(void) {
     btmeta_poll();

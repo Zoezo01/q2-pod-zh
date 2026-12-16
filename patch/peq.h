@@ -953,9 +953,10 @@ int lockscreen_input(widget_t *wm, event_t *e);
 void lockscreen_layout_turned(widget_t *win);
 void lock_face(widget_t *w, const char *face, int px);
 void lock_battery_ink(widget_t *w, unsigned a);
-/* now_playing.c: the playing track and its cover file, 0 none; navigation.c: a row lit again after
- * its list was rebuilt */
-unsigned np_art_key(void);
+/* now_playing.c */
+unsigned np_art_key(void);    /* the playing track and its cover file, 0 none */
+unsigned np_titles_key(void); /* the title and artist the two windows draw */
+/* navigation.c: a row lit again after its list was rebuilt */
 void ringnav_keep_row(widget_t *row);
 /* lock_glance.c: At a Glance's lock window, from lockscreen.c; a wheel tick with Wheel Unlocks on
  */

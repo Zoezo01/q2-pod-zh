@@ -457,7 +457,13 @@ mount_check()
 def library_queries(stock, demo):
     """V1.39's format strings in place. Its existence callback wants 18 columns and only needs one row."""
     import sqlite3
-    from build import fileoff
+    from build import fileoff, word, QUOTE_SIZES
+
+    # Every reader that passed strlen to toolsReplceQuote now passes its field's capacity.
+    assert sum(map(len, QUOTE_SIZES.values())) == 26
+    for capacity, sites in QUOTE_SIZES.items():
+        for site in sites:
+            assert word(demo, site) == 0x24020000 | capacity
 
     def query(image, address, *args):
         off = fileoff(image, address)
@@ -488,6 +494,7 @@ def validate_assets(directory):
     manifest = json.loads((directory/'manifest.json').read_text())
     stock = (directory/'stock-demo').read_bytes()
     demo = (directory/'demo').read_bytes()
+    payload_symbols = symbols(directory/'patch.elf')
     library_queries(stock, demo)
     from build import patch_timezones, TIMEZONES, CJK, english_ui
     zones = bytearray(stock)
@@ -515,7 +522,7 @@ def validate_assets(directory):
     assert demo.index(WIFI_LPS[1]) == stock.index(WIFI_LPS[0]) == 0x389fdd - 25 and WIFI_LPS[0] not in demo
     assert [i for i in range(0x389fb0, 0x38a010) if demo[i] != stock[i]] == [0x389fdd] and demo[0x389fdd:0x389fde] == b'2'
     off = fileoff(stock, HOOKS['networkGetWifiSignal'][0])
-    assert demo[off:off+8] == j(symbols(directory/'patch.elf')['ringnav_wifi_signal']).to_bytes(4, 'little') + bytes(4)
+    assert demo[off:off+8] == j(payload_symbols['ringnav_wifi_signal']).to_bytes(4, 'little') + bytes(4)
     # The slide hint names a stock animator and gives it a duration (a missing one means stock's 500 ms).
     assert re.fullmatch(r'htranslate\(duration=\d+\)', SLIDE) and b'\0htranslate\0' in stock
     # The animated lookup pages need synchronous unwind.
@@ -527,7 +534,7 @@ def validate_assets(directory):
     # leaves are window_manager_paint (card games), style_get_gradient and main_loop_queue_event.
     for address, name in [*(h[:2] for h in HOOKS.values()), WM_PAINT_LEAF[1:3], GRADIENT_LEAF[1:3], QUEUE_LEAF[1:3]]:
         off = fileoff(stock, address)
-        assert demo[off:off+8] == j(symbols(directory/'patch.elf')[name]).to_bytes(4, 'little') + bytes(4)
+        assert demo[off:off+8] == j(payload_symbols[name]).to_bytes(4, 'little') + bytes(4)
     from build import AUDIO_EXTENSION_CALLS
     for entry, address in zip(manifest['audio_extension_calls'], AUDIO_EXTENSION_CALLS, strict=True):
         off = fileoff(stock, address)
@@ -779,20 +786,20 @@ def validate_assets(directory):
     for address, name in STREAM_POLL_CALLS:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
-        assert struct.unpack_from('<I', demo, off)[0] == jal(symbols(directory/'patch.elf')[name])
+        assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
     # The stream thread's copy of a Tidal URL (strcpy, jalr $25) is tidal.c's, which bounds it.
     off = fileoff(stock, TIDAL_URL_COPY)
     assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
-    assert struct.unpack_from('<I', demo, off)[0] == jal(symbols(directory/'patch.elf')['ringnav_tidal_url'])
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_tidal_url'])
     # Stock's status sync and cover pollers sleep through the dark usleeps (ui_loop.c).
     for address, name in DARK_POLLS:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
-        assert struct.unpack_from('<I', demo, off)[0] == jal(symbols(directory/'patch.elf')[name])
+        assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
     # The encoder thread's ts_read call goes through ringnav_ts_read (playback.c wheel_sample).
     off = fileoff(stock, WHEEL_TS_READ[0])
     assert struct.unpack_from('<I', stock, off)[0] == WHEEL_TS_READ[1]
-    assert struct.unpack_from('<I', demo, off)[0] == jal(symbols(directory/'patch.elf')['ringnav_ts_read'])
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_ts_read'])
     # hciplayer's code (.text) differs from stock only in the VBR scan branch, now a nop, the 48 kHz EQ gates, the MQA mode's branch,
     # the ID3v2 walker calls, now id3_gain (MP3 ReplayGain), the pause and idle loops' futex waits and their wakes, gapless MP3 allocation/pre-filter/last-frame
     # hooks, the USB DAC buffer's two stores, now nops, the wired unmute calls, now the DAC release wait,
@@ -808,7 +815,8 @@ def validate_assets(directory):
                                        IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0])]
     # The FLAC fast paths (tools/peq.py flac_words, on by default) patch hciplayer's sync calls and LPC/output pointers.
     from peq import flac_words
-    flac = flac_words(True, symbols(directory/'peq'/'peq.elf'))
+    ps = symbols(directory/'peq'/'peq.elf')
+    flac = flac_words(True, ps)
     gates += [fileoff(old, a) for a, _, _ in flac]
     # Lossy gapless: the window's room and the kept edit list.
     from peq import LAVF_PRIV, MOV_EDITS
@@ -818,9 +826,7 @@ def validate_assets(directory):
     assert set(differ) <= {*range(off, off+4), *(i for g in gates for i in range(g, g+4))} and not any(new[off:off+4])
     assert [struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _, _ in words] == [p for _, _, p in words]
     assert [struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _, _ in flac] == [p for _, _, p in flac]
-    id3_gain = symbols(directory/'peq'/'peq.elf')['id3_gain']
-    assert {struct.unpack_from('<I', new, fileoff(old, a))[0] for a in ID3_CALLS} == {jal(id3_gain)}
-    ps = symbols(directory/'peq'/'peq.elf')
+    assert {struct.unpack_from('<I', new, fileoff(old, a))[0] for a in ID3_CALLS} == {jal(ps['id3_gain'])}
     for address, value in ((IDLE_WAIT[0], jal(ps['hci_idle_wait'])),
                            (PAUSE_WAIT[0], jal(ps['hci_pause_wait'])), (CMD_DONE[0], jal(ps['hci_command'])),
                            (MP3_ALLOC, jal(ps['mp3_private_alloc'])),
@@ -1333,7 +1339,6 @@ def validate_assets(directory):
                 assert n[1][3] == value[1][3] >= px and ink(table[key].decode(), px) <= n[1][2] and value[1][0] == n[1][0] + n[1][2], (g.name, table[key])
                 assert min(n[1][0], 375 - value[1][0] - value[1][2]) >= corner_x(dy + n[1][1], n[1][3]), (g.name, table[key])
             assert len(info) == 18 and info[8][1][1] + info[8][1][3] <= page['slide_indicator1'][1][1], g.name
-    payload_symbols = symbols(directory/'patch.elf')
     for address in [AUDIT['immediates'][0]['sites'][0][0], '0x53683c', '0x5387f8', '0x4b59e4', AUDIT['row_layout_calls']['sites'][0][0],
                     hex(inc('LIST_VIEW_LAYOUT_SLOT'))]:
         damaged = bytearray(stock)

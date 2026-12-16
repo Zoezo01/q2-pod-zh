@@ -70,14 +70,15 @@ static int scrub_expire(const void *info) {
  * visualizer page, or its full-screen art in front, holds the screen on as the lyrics wheel does;
  * paused, it times out as usual. */
 void keep_lit_poll(void) {
+    if (!st.np_slide) return;
     unsigned now = (unsigned)time_now_ms();
-    if (!st.np_slide || now - ng.keep_lit_at < 1000) return;
+    if (now - ng.keep_lit_at < 1000) return;
     ng.keep_lit_at = now;
     accent(); /* reads the settings */
+    if (!st.keep_lit || !g_backlight_status || mclGetPlayStatus() != 2) return;
     widget_t *top = window_manager_get_top_window(window_manager());
-    if (st.keep_lit && g_backlight_status && mclGetPlayStatus() == 2 &&
-        ((top == st.np_win && widget_get_prop_int(st.np_slide, "value", 0)) ||
-         (top && top == st.bc[2])))
+    if ((top == st.np_win && widget_get_prop_int(st.np_slide, "value", 0)) ||
+        (top && top == st.bc[2]))
         reset_poweroptions_timer(1, 1, 1);
 }
 
@@ -304,23 +305,37 @@ void np_art_poll(void) {
     if (key != ng.np_art) np_art_load(key, file);
 }
 
+/* Now Playing and the lock window draw only the text through the first NUL. Include it to
+ * distinguish "ab", "c" from "a", "bc", and stay inside stock's field even without one.
+ * Inlining gives clang both sizes, so it checks the bound only once per four bytes. */
+static inline __attribute__((always_inline)) unsigned title_hash(unsigned h, const unsigned char *s,
+                                                                 unsigned cap) {
+#pragma GCC unroll 4
+    for (unsigned i = 0; i < cap; ++i) {
+        unsigned c = s[i];
+        h = (h ^ c) * 16777619u;
+        if (!c) break;
+    }
+    return h;
+}
+unsigned np_titles_key(void) {
+    return title_hash(title_hash(FNV_SEED, g_song_name, 512), g_song_artist, 256);
+}
+
 /* Stock's update (0x540a28, from the page's 250 ms timer) writes the title, artist, heart and
  * lyric rows only when forced or while a one-shot flag it clears (g_autochange_flag on a change,
  * g_forcerefresh_flag) is set; the art and "3 of 12" follow the queue each pass. After a skip, or
  * a change while dark, the page could keep the last song's title and heart until a tap; a forced
  * update heals it (the page's return to the front runs one, 0x541510). Before each lit paint
  * (ringnav_wm_paint), with the page in front, the playing track and the title and artist the
- * update draws (g_song_name, g_song_artist, hashed whole: bounded, whatever stock wrote) are
- * compared with the last, and a change forces the update: the first lit frame after a dark
- * change, and the frame after a skip's tags land, show the new song. Not while a scrub or a
- * paused seek holds the bar, which the update sets to the player's second. The album and "3 of
- * 12" are synced first, so their writes land before the paint, not inside it, where an
+ * update draws (np_titles_key) are compared with the last. A change forces the update, so the
+ * first lit frame after a dark change and the frame after a skip's tags land show the new song.
+ * A scrub or paused seek holds off the update, which sets the bar to the player's second. The
+ * album and "3 of 12" are synced first, so their writes land before the paint, where an
  * invalidate can be dropped. ponytail: inferred; which stock path misses the change is not
  * traced. A skip can force it twice (the queue moves before the title is written). The rating
  * badge follows within its 500 ms tick (ratings.c rate_tick). */
-static unsigned np_shown(void) {
-    return np_track() ^ hash_bytes(hash_bytes(FNV_SEED, g_song_name, 512), g_song_artist, 256);
-}
+static unsigned np_shown(void) { return np_track() ^ np_titles_key(); }
 void np_update_poll(void) {
     if (!st.np_win || !g_backlight_status || st.scrub || st.settle_timer ||
         window_manager_get_top_window(window_manager()) != st.np_win)

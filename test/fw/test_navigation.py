@@ -981,6 +981,18 @@ def test_cue_text_gbk_goes_through_stocks_conversion(fw, heap, data):
 
 
 # SQL quoting.
+def test_stock_database_fields_double_quotes_in_place(fw, heap):
+    quote = fw.fn('ringnav_db_quote', C.c_int, C.c_void_p, C.c_uint)
+    for data in (b'', b'plain', b"'a''b'", "d'été".encode(), b"'" * 524, b"/" + b"a" * 1048):
+        escaped = data.replace(b"'", b"''")
+        for cap in {len(data), len(data) + 1, len(escaped), len(escaped) + 1, 1050}:
+            buf = heap.string(data, max(1, cap))
+            fits = len(escaped) < cap
+            assert quote(buf, cap) == fits
+            assert C.string_at(buf) == (escaped if fits else b'')
+            heap.free(buf)
+
+
 def scan_quote(fw, heap, value, cap, n=0, prefix=b''):
     sql, at = heap.string(prefix, cap), C.c_uint(n)
     ok = fw.fn('scan_quote', C.c_int, C.c_void_p, C.c_uint, C.POINTER(C.c_uint), C.c_char_p)(sql, cap, C.byref(at), value)
