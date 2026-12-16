@@ -143,7 +143,7 @@ def test_noise_is_centred_hashed_noise_in_k(fw):
     unrelated; k only scales it."""
     noise = fw.fn('lockscreen__noise', C.c_float, C.c_uint, C.c_float)
     values = [noise(x, 1) for x in range(4096)]
-    assert all(-0.5 <= v <= 0.5 for v in values) and min(values) < -0.49 and max(values) > 0.49
+    assert min(values) == -0.5 and max(values) == 0.5
     assert abs(statistics.fmean(values)) < 0.02 and len(set(values)) >= 200
     assert sum(a == b for a, b in zip(values, values[1:])) < 64
     assert [noise(x, 0.25) for x in range(64)] == [v / 4 for v in values[:64]]
@@ -285,6 +285,17 @@ def graphite(fw, w=375, h=320):
     return [[px & 255 for px in row] for row in render(fw, GRAPHITE, w, h)[1]]
 
 
+@pytest.mark.parametrize('wall, u, v, colour', [
+    (SUNRISE, 0.2, 0.05, (0.770626, 0.442130, 0.365078)),  # upper left coral
+    (TIDE, 0.5, 0.25, (0.019084, 0.038167, 0.128815)),  # sky above the waves
+    (TIDE, 0.5, 0.85, (0.190359, 0.463472, 0.724478)),  # last crest
+    (EMBER, 0.3, 1.0, (0.745734, 0.238438, 0.118387)),  # shoulder of the glow
+])
+def test_the_wallpaper_field_keeps_its_colour_before_dithering(fw, wall, u, v, colour):
+    """Sample the smooth field before interpolation and rounding can hide a change at a crest."""
+    assert field(fw, wall, u, v) == pytest.approx(colour, abs=5e-6)
+
+
 def test_graphite_is_dark_metal_never_black(fw):
     red = graphite(fw)
     assert 0.02 * 255 < min(map(min, red)) and max(map(max, red)) < 0.5 * 255
@@ -354,8 +365,10 @@ def test_graphite_s_grain_drifts_in_runs_each_row_its_own_way(fw):
     size = [statistics.fmean(s * s for s in column) for column in steps]
     typical = statistics.median(size)
     edges = [x + 1 for x, s in enumerate(size) if s > 2 * typical]
-    gaps = {b - a for a, b in zip(edges, edges[1:])}
-    assert len(edges) >= 8 and len(gaps) == 1 and min(gaps) >= 8, edges
+    assert edges == list(range(24, 375, 24))
+    # Either side of a step on two rows whose grain uses the high bits of the noise seed.
+    assert red[80][47:49] == pytest.approx([31, 32], abs=1)
+    assert red[240][23:25] == pytest.approx([45, 44], abs=1)
     assert min(statistics.pstdev(steps[x - 1]) for x in edges) > 1, [statistics.pstdev(steps[x - 1]) for x in edges]
 
 
