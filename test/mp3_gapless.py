@@ -35,6 +35,9 @@ int process(mp3_private *p, unsigned char *a, unsigned n, unsigned bps) {
     return d.len;
 }
 void destroy(mp3_private *p) { free(p->tail); free(p); }
+unsigned tag_offset(const unsigned char *h, unsigned size) {
+    return mp3_tag(h, size, 1152, 0);  /* MPEG-1 stereo */
+}
 ''')
     run('cc', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', '-fsanitize=undefined',
         '-fno-sanitize-recover=undefined', str(src), '-o', str(tmp/'check.so'))
@@ -165,6 +168,20 @@ int main(int argc, char **argv) {
                 crc = crc >> 1 ^ 0xa001 if crc & 1 else crc >> 1
         h[at+34:at+36] = crc.to_bytes(2, 'big')
         return bytes(h)
+
+    # A read can include bytes of the next frame. Test the tag reader directly so the frame
+    # size table cannot hide an off-by-one. The backing bytes stay identical for both sizes.
+    lib.tag_offset.argtypes, lib.tag_offset.restype = [C.c_char_p, C.c_uint], C.c_uint
+    for shifted in (False, True):
+        at = 38 if shifted else 36
+        for name in (b'Xing', b'Info'):
+            h = bytearray(header(crc=shifted, shifted=shifted))
+            h[at:at+8] = name + b'\x01\0\0\0'  # the first flag byte is not part of the name
+            assert lib.tag_offset(bytes(h), at + 7) == 0
+            assert lib.tag_offset(bytes(h), at + 8) == at
+    h = header()[:36] + b'VBRI\0\1'  # the name and both bytes of the version
+    assert lib.tag_offset(h, 41) == 0
+    assert lib.tag_offset(h, 42) == 36
 
     for version in (3, 2, 0):
         for mono in (False, True):
