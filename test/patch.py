@@ -4462,7 +4462,7 @@ m.tap(); assert m.full()[:6]==COLUMN[:5]+(None,),m.full(); passed()
 assert [m.get(O['PLAYMORE_ROWS']+4*i) for i in range(O['PLAYMORE_COUNT'])]==[2,3,4,5,6,7,0,1]  # Download Cover & Lyrics third
 m=AlbumLyricsMachine(); kids=m.more(); row=kids[4]
 assert len(kids)==10 and [k for k in kids if k not in (row,kids[0])]==m.stock and m.nodes[row]['style']=='s_listitem_black'
-assert [k for k in kids if m.nodes[k]['visible']]==[kids[0],m.stock[2],row,*m.stock[4:]]  # AirPlay, both downloads, Artist, Delete, A-B, Speed
+assert [k for k in kids if m.nodes[k]['visible']]==[kids[0],m.stock[2],row,*m.stock[5:]]  # AirPlay, both downloads, Delete, A-B, Speed
 air=m.nodes[m.nodes[kids[0]]['children'][0]]['children']
 assert m.nodes[air[0]]['image']=='airplay' and m.nodes[air[1]]['text']=='AirPlay'
 button=m.nodes[row]['children'][0]; icon,label=m.nodes[button]['children']
@@ -7210,8 +7210,8 @@ m,view=stock_list(lambda _:None,78); item,button,icon,labels,images=speed_row(m,
 m.handlers[int(manifest['patch_symbols']['stock_playermore_trampoline'],16)]='stock_playermore'
 assert m.call(address=HOOKS['playermore_page_init'][0],args=(m.top,0,0,0),gap=0)==0; lay(m,view)
 assert m.nodes[icon]['visible'] and wbox(m,labels[0])==(72,12,40,20) and 'style:normal:font_size' not in m.nodes[labels[0]]; passed()
-# On a folder queue More leaves Queue, Add to Playlist and Look up Album to the hold menu.
-# The wheel skips those rows. Download Cover & Lyrics and Look up Artist keep their selected chevron.
+# On a folder queue More leaves Queue, Add to Playlist, Look up Album and Look up Artist to the hold menu.
+# The wheel skips those rows. Only Download Cover & Lyrics gets a chevron when selected.
 def more_rows(boot):
     m,view=stock_list(boot,32 if boot is classic_light_on else 78); labels=[]
     m.word(O['MCL_TYPE'],1)
@@ -7222,15 +7222,15 @@ def more_rows(boot):
     m.handlers[int(manifest['patch_symbols']['stock_playermore_trampoline'],16)]='stock_playermore'
     assert m.call(address=HOOKS['playermore_page_init'][0],args=(m.top,0,0,0),gap=0)==0; lay(m,view)
     rows=m.nodes[view]['children']
-    assert [i for i,item in enumerate(rows) if m.nodes[item]['visible']]==[2,4,5,6,7]
-    assert [wbox(m,rows[i])[1] for i in (2,4,5,6,7)]==[i*(32 if boot is classic_light_on else 78) for i in range(5)]
-    return m,view,[labels[i] for i in (2,4,5)],ab
+    assert [i for i,item in enumerate(rows) if m.nodes[item]['visible']]==[2,5,6,7]
+    assert [wbox(m,rows[i])[1] for i in (2,5,6,7)]==[i*(32 if boot is classic_light_on else 78) for i in range(4)]
+    return m,view,[labels[2],labels[5]],ab
 m,view,labels,ab=more_rows(classic_light_on)
-assert [wbox(m,l)[0]+wbox(m,l)[2] for l in labels]==[316,316,350] and all(wbox(m,l)[3]>=27 and m.nodes[l]['style:normal:font_size']==27 for l in labels)
-for row,want in enumerate([1,1,0,0]):
+assert [wbox(m,l)[0]+wbox(m,l)[2] for l in labels]==[316,350] and all(wbox(m,l)[3]>=27 and m.nodes[l]['style:normal:font_size']==27 for l in labels)
+for row,want in enumerate([1,0,0]):
     m.paint(view); assert m.selected(view)==row and [i[:2] for i in m.icons]==([(317+25,m.sel()[1]+16)] if want else []),(row,m.icons,m.sel())
     m.call()
-m.paint(view); assert m.selected(view)==4 and not m.icons
+m.paint(view); assert m.selected(view)==3 and not m.icons
 m.touch(); m.paint(view); assert not m.icons; passed()
 m,view,labels,ab=more_rows(lambda _:None); assert all(len(m.nodes[i]['children'])==1 for i in m.nodes[view]['children']) and not m.icons; passed()  # Minimal's stays stock's
 # ... a selected-only chevron's other rows pay for no row test: a paint's cost per row, on a drill list, held by the cheap tests first.

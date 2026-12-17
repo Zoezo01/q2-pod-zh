@@ -687,8 +687,8 @@ int ringnav_playermore(widget_t *win, void *ctx) {
     for (unsigned i = 0; i < PLAYMORE_COUNT; ++i) {
         int kind = ((const int *)PLAYMORE_ROWS)[i];
         if (kind == PLAYMORE_SEARCH) at = i;
-        if ((local &&
-             (kind == PLAYMORE_QUEUE || kind == PLAYMORE_PLAYLIST || kind == PLAYMORE_ALBUM)) ||
+        if ((local && (kind == PLAYMORE_QUEUE || kind == PLAYMORE_PLAYLIST ||
+                       kind == PLAYMORE_ALBUM || kind == PLAYMORE_ARTIST)) ||
             (kind == PLAYMORE_DELETE && coverflow_playlist_queue()))
             widget_set_visible(widget_get_child(view, i), 0, 0);
     }

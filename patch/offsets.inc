@@ -765,6 +765,7 @@ static inline int arc_out(int r, int y) {
 #define PLAYMORE_PLAYLIST 3
 #define PLAYMORE_SEARCH 4
 #define PLAYMORE_ALBUM 5
+#define PLAYMORE_ARTIST 6
 #define PLAYMORE_DELETE 7
 #define PLAYMORE_INTO_FIRST 2
 #define PLAYMORE_INTO_LAST 6

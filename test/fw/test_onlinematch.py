@@ -1220,7 +1220,7 @@ def summed(fw, job, state=LJ_DONE, **counts):
 
 @pytest.mark.parametrize('since', [0, 1])
 @pytest.mark.parametrize('kinds', [(2, 3, 4, 5, 6, 7, 0, 1), (6, 0, 3, 7, 2, 5, 1, 4)])
-def test_more_leaves_queue_playlist_and_album_to_the_hold_menu(fw, mcl, more_rows, kinds, since):
+def test_more_leaves_queue_playlist_album_and_artist_to_the_hold_menu(fw, mcl, more_rows, kinds, since):
     """Hide by action, even if stock changes the order. Delete also stays hidden for a song played
     from a playlist cover until another queue loads."""
     mcl.type = 0xf001
@@ -1231,7 +1231,7 @@ def test_more_leaves_queue_playlist_and_album_to_the_hold_menu(fw, mcl, more_row
     fw.var('playback_loads', C.c_uint).value = 7 + since
     fw.var('coverflow__cover_load', C.c_uint).value = 7  # coverflow.c's play, after its load
     more.open()
-    omitted = {2, 3, 5} if since else {2, 3, 5, 7}
+    omitted = {2, 3, 5, 6} if since else {2, 3, 5, 6, 7}
     assert hidden == [C.addressof(row) for row, kind in zip(rows, kinds) if kind in omitted]
 
 
