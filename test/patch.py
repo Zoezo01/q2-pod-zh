@@ -156,21 +156,26 @@ for visible,radius in ((1,2),(0,24)):
     for o,v in zip(('W_X','W_Y','W_W','W_H'),(8,0,50,48)): k.word(check+O[o],v)
     k.paint(kw); assert [c['radius'] for c in k.rounded]==[radius],(visible,k.rounded)
 # Theme: Modern draws the accent's bar (its highlight, then Graphite's flat fill) instead, full
-# width; under Corners: Rounded the same inset pill, each band a chord of a 48px circle at either end.
+# width; under Corners: Rounded the same inset pill, each band's ends the pixels a 48px circle's arc crosses, at
+# their coverage.
 k=Machine(); k.config['THEME']='2'; kw,_=k.page_list(5,extent=1000); k.paint(kw)
 assert [b[:3] for b in k.bands]==[(0,j,240) for j in range(48)]
 k=Machine(); k.config.update(THEME='2',ROUNDED='1'); kw,_=k.page_list(5,extent=1000); k.paint(kw)
 want=[]
 for band_y in range(48):
-    n,frac=chord(band_y,48)
+    n,part=pill_row(band_y,48,24)
     color=color_t(ACCENTS[0][4 if band_y==0 else 0])
     want.append((inset+n,band_y,240-2*inset-2*n,1,color))
-    if frac:
-        edge=(color&0xffffff)|((16-frac)*17<<24)
-        want.extend([(inset+n-1,band_y,1,1,edge),(240-inset-n,band_y,1,1,edge)])
+    for x,alpha in part:
+        edge=(color&0xffffff)|alpha<<24
+        want.extend([(inset+x,band_y,1,1,edge),(240-inset-1-x,band_y,1,1,edge)])
 assert [b[:5] for b in k.bands]==want
-# Coverage and geometry mirror at both ends and across the horizontal centre.
-assert [b[:4] for b in k.bands if b[1]==0]==[(inset+20,0,240-2*inset-40,1),(inset+19,0,1,1),(240-inset-20,0,1,1)]
+# Coverage and geometry mirror at both ends and across the horizontal centre; the top row, where the arc runs
+# shallow, shades every pixel it crosses and not one.
+shape=lambda y: [(b[0],b[2],b[3],b[4]>>24) for b in k.bands if b[1]==y]
+assert all(shape(y)==shape(47-y) for y in range(24))
+top=[(x-inset,a) for x,w,_,a in shape(0) if w==1 and x<120]
+assert len(top)>=3 and [a for _,a in top]==sorted(a for _,a in top) and [x for x,_ in top]==list(range(top[0][0],shape(0)[0][0]-inset))
 passed()
 # Cards stay two pixels inside all three columns, including scrolled first/last rows.
 for modern in (0,1):

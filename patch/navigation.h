@@ -705,6 +705,16 @@ static inline __attribute__((always_inline)) unsigned mono_icon(unsigned r, unsi
            (grey * (tint & 255) / 255) << 16;
 }
 unsigned card_theme_home_mark_color(void);
+/* A card theme's own accents, which Appearance's Accent picks among (accent_pick.c) */
+int card_theme_accents(void);
+int card_theme_accent(void);
+const char *card_theme_accent_name(int i);
+unsigned card_theme_accent_rgb(int i);
+void card_theme_accent_pick(int i);
+void card_theme_accent_first(void);
+/* A card theme's corners line: the selected row's radius and insets under Rounded Corners */
+int card_theme_corners(const char *s, unsigned char v[3]);
+int card_theme_round(int *x, int *y);
 /* theme_pick.c: Appearance → Theme's installed themes and the Studio file, after the built-ins
  * (settings.c ringnav_display), the pick's copies gone, and IPOD THEME_ID read */
 void theme_pick_rows(widget_t *view);

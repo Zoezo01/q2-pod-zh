@@ -907,9 +907,16 @@ TRACE=saved
 GATES=[('g_backlight_status',0),('g_lockscreen_pageflag',1),('g_testmode_flag',1),
        ('g_guideflag',1),('g_poweroff_state',2),('g_usblink_status',2)]
 
-def chord(j,h):
-    out=8*h-math.isqrt((h*h-(2*j+1-h)**2)*64)
-    return (out+15)//16, out&15
+def pill_row(j,h,radius):
+    """Row j of a pill h high (navigation.c gradient): how far in its whole run starts, and each part pixel before it,
+    (x, alpha): its coverage by the end's arc, the circle's chord at four heights in the row, each to the nearest 1/16 px."""
+    out=[]
+    for s in range(4):
+        d=abs(4*(2*j+1-h)+2*s-3)-4*(h-2*radius); v=(16*radius)**2-4*d*d; k=math.isqrt(max(v,0))
+        out.append(16*radius-k-(4*v>=(2*k+1)**2) if radius and d>0 else 0)
+    cover=lambda x: sum(min(16,max(0,16*(x+1)-o)) for o in out)
+    n=max((o+15)//16 for o in out)
+    return n,[(x,cover(x)*255//64) for x in range(min(o//16 for o in out),n) if cover(x)]
 
 def title_machine(**config):
     CONFIG.update(config); t=Machine(); CONFIG.clear(); t.clock_minutes=True

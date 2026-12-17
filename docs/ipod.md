@@ -85,7 +85,7 @@ drawn with the anti-aliased rounded fill (square without a vgcanvas). Any other 
 card with its colour and leaves the rows' own (white) ink, as Classic's band does. Minimal's unselected
 secondary text, stock's `#AAAAAA`, is the quieter `SUDO_MUTED` (`#8C8C8C`) everywhere. **Theme:
 Classic** draws its accent's gloss band (`SEL_STOPS`) under white text, full width by default or an inset pill with Rounded Corners on. **Theme: Modern** draws the accent's
-flat bar (`SEL_BAR`), full width, or an inset pill under Rounded Corners ([Theme](#theme)). The background
+flat bar (`SEL_BAR`), full width, or an inset pill under Rounded Corners ([Theme](#theme)), its round ends shaded by each pixel's coverage; a picked theme's `corners` line gives the bar and Minimal's card their own insets and corner radius there ([Card themes](internals.md#themes)). The background
 hook resolves the selected row; the color hook maps its title to `#171717` and metadata to
 `#484848`, preserving alpha. Paint ancestry determines the colors, so no style overrides can
 remain on recycled rows or stale scrolling labels. Selected backgrounds stay transparent over
@@ -782,7 +782,7 @@ pixels high). The build drops the fourth, Show Navigation Bar, then adds a "Smar
 Display page again (`display_open`, `display_sub` naming the sub-page while its init runs), which
 drops the stock rows, takes the sub-page's title and builds only its own rows:
 
-- Appearance, under Minimal (Classic's rows: [Theme](#theme)): "Theme: Minimal", "Status Bar: Theme", "Time in Title: Only on Home" ([Status bar and clock](#status-bar-and-clock)) and "Show Wordmark: Off" (`IPOD SHOWQ2POD`), "Light Mode: Off" ([Light Mode](#light-mode)), "Accent: Graphite" (opens a list with colour previews on the right)
+- Appearance, under Minimal (Classic's rows: [Theme](#theme)): "Theme: Minimal", "Status Bar: Theme", "Time in Title: Only on Home" ([Status bar and clock](#status-bar-and-clock)) and "Show Wordmark: Off" (`IPOD SHOWQ2POD`), "Light Mode: Off" ([Light Mode](#light-mode)), "Accent: Graphite" (opens a list with colour previews on the right; under a card theme that lists accents of its own, the list is the theme's, by its names: [Card themes](internals.md#themes))
   and a "Rounded Corners" switch (stock's `switch_on`/`switch_off`, via `list_toggle`) with the System settings Display icon (`system_display`), "Home: Split" and "Shortcut: Rockbox" (`playset_covermode`) and "Battery: Icon" (Icon,
   Percent, Icon + Percent, Percent Inside; see [Status bar and clock](#status-bar-and-clock)) with
   the power manager icon (`system_powermanager`), then "Now Playing" (`IPOD NPCENTRED`,

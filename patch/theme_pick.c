@@ -159,7 +159,9 @@ const char *theme_removing(const char *id) {
 
 /* After its base's preset, a pick's own (FORMAT.md): its copy's last "home split|full" line as Home
  * and "clock off|on" as Time in Title, written whatever the preset left (it compares with the
- * running values); a last line out of shape, or none, writes nothing. */
+ * running values); a last line out of shape, or none, writes nothing. A last "corners R X Y" line
+ * turns Rounded Corners on, which its shape shows under. And the pick starts on the first of its
+ * own accents (THEME_ACCENT), whatever the last pick's was. */
 static void pick_lines(void) {
     static const char *const says[][3] = { { "home ", "split", "full" },
                                            { "clock ", "off", "on" } };
@@ -172,6 +174,12 @@ static void pick_lines(void) {
                 write_int_config(v, "IPOD",
                                  option_key(theme(), k ? SETTING_TIMETITLE : SETTING_HOME));
     }
+    char words[12];
+    unsigned char round[3];
+    if (b && card_theme_words(b, "corners ", words, sizeof words) &&
+        card_theme_corners(words, round))
+        write_int_config(1, "IPOD", option_key(theme(), SETTING_ROUNDED));
+    card_theme_accent_first();
     /* A manual pick shows the selected half. Auto keeps the owner's schedule. */
     char other[16];
     int half = b && st.light != 2 && !access(CT_PAIR, 0) ? card_theme_pair(b, other) : 0;

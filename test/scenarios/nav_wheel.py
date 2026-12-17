@@ -174,9 +174,9 @@ m.click(m.node('button')); assert m.selected(w)==0; passed()
 # LCD from the clip's left edge; Modern's Rounded pill only its row pixels inside the clip.
 pill=[]
 for band_y in range(10,20):
-    n,frac=chord(band_y,20)
+    n,part=pill_row(band_y,20,10)
     pill.append((7+O['SEL_INSET']+n,20+band_y))
-    if frac: pill.extend([(7+O['SEL_INSET']+n-1,20+band_y),(7+240-O['SEL_INSET']-n,20+band_y)])
+    for x,_ in part: pill.extend([(7+O['SEL_INSET']+x,20+band_y),(7+240-O['SEL_INSET']-1-x,20+band_y)])
 for config,want in (({'THEME':'1'},[(10,y) for y in range(30,40)]),({'THEME':'2','ROUNDED':'1'},[(x,y) for x,y in pill if 10<=x<=229])):
     m=Machine(); w=m.page(); m.word(w+O['W_H'],96)
     m.config.update(config)

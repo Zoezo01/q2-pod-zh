@@ -16,6 +16,7 @@ from test_coverflow import bitmap as cover
 from test_coverflow import rgba as cover_pixels
 from test_language import MB, statfs_free
 from test_nav_display_library import Ui, appearance, button_of, row_of, writes
+from test_nav_display_library import picks as picker
 from test_navigation import clock  # noqa: F401 (fixture)
 from test_nav_loop import Card, Clock, Mounts, logo_poll, toasts
 from test_nav_painters import mix
@@ -1271,3 +1272,253 @@ def test_staging_extra_pictures_must_leave_the_database_reserve(fw, picks):
     fw.mock('fw_statfs', space)
     picks.files.update({THEME_DIR + f: bytes(SMALL.get(f, CAP)) for f in FILES})
     assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
+
+
+# A theme's own accents ("accent #rrggbb NAME" lines), which Appearance's Accent picks among
+OWN = theme_file(b'name Tones', b'accent #445566', b'accent #336699 Blue', b'accent #c04a8a Rose', b'accent #ffee88 Pale Gold')
+
+
+def own(fw):
+    """The shown half's own accents, (name, swatch) each, and the pick among them."""
+    name, rgb = fw.fn('card_theme_accent_name', C.c_char_p, C.c_int), fw.fn('card_theme_accent_rgb', C.c_uint, C.c_int)
+    return [(name(i).decode(), rgb(i)) for i in range(fw.fn('card_theme_accents', C.c_int)())], fw.fn('card_theme_accent', C.c_int)()
+
+
+def listed(ct):
+    """ct's list as the parse left it: (name, 1 << 24 | colour) each."""
+    names, colours = ct('names', C.c_char * 16 * 16), ct('list', C.c_uint * 16)
+    return [(names[i].value.decode(), colours[i]) for i in range(ct('listed', C.c_int).value)]
+
+
+def test_a_themes_own_accents_are_its_list_and_it_starts_on_the_first(fw, card):
+    card.files[DST] = OWN
+    start(fw, THEME=INDEX['compact'])
+    accents, at = own(fw)
+    assert [name for name, _ in accents] == ['Blue', 'Rose', 'Pale Gold'] and at == 0
+    assert [c for _, c in accents][:2] == [0x336699, 0xc04a8a]  # white reads on them as they are
+    gold = accents[2][1]  # drawn as an accent is: darkened until white reads on it
+    assert on_white(gold) >= 3 and all((gold >> k & 255) < (0xffee88 >> k & 255) for k in (0, 8, 16))
+    assert scheme(fw)[0] == tones(0x336699)  # over the plain line, which firmware without lists reads
+    assert not fw.fn('card_theme_sets', C.c_int, C.c_int)(0)  # Accent is the owner's to pick
+
+
+@pytest.mark.parametrize('line, taken', [
+    (b'accent #336699 Blue', ('Blue', 0x1336699)), (b'accent #33AAff Deep Sky Blue', ('Deep Sky Blue', 0x133aaff)),
+    (b'accent #336699 ' + b'x' * 15, ('x' * 15, 0x1336699)), (b'accent #336699 Bl\xc3\xa5', ('Blå', 0x1336699)),
+    (b'accent #336699 ' + b'x' * 16, None),  # a name past 15 bytes
+    (b'accent #336699  Blue', None), (b'accent #336699 Blue ', None), (b'accent #336699 Deep  Blue', None),
+    (b'accent #336699\tBlue', None), (b'accent #336699 ', None), (b'accent #33669 Blue', None),
+    (b'accent #3366991 Blue', None), (b'accent  #336699 Blue', None), (b'accent #336699 Bl\x07ue', None),
+    (b'Accent #336699 Blue', None), (b'accents #336699 Blue', None)])
+@pytest.mark.parametrize('nl', [b'\n', b'\r\n'])
+def test_an_accent_line_with_a_name_is_listed_and_one_out_of_shape_is_skipped(fw, ct, line, taken, nl):
+    assert parse(fw, theme_file(b'accent #445566', line, b'accent #c04a8a Rose', nl=nl)) == 1
+    assert listed(ct) == ([taken] if taken else []) + [('Rose', 0x1c04a8a)]
+    assert ct('accent').value == 0x1445566  # the plain line is read as before, whatever follows it
+
+
+def test_a_list_holds_sixteen_accents_and_a_parse_starts_it_again(fw, ct):
+    lines = [b'accent #%06x Tone %d' % (0x101010 * (i % 15 + 1), i) for i in range(18)]
+    parse(fw, theme_file(*lines))
+    assert listed(ct) == [('Tone %d' % i, 0x1000000 | 0x101010 * (i % 15 + 1)) for i in range(16)]
+    parse(fw, theme_file(b'accent #336699 Blue'))
+    assert listed(ct) == [('Blue', 0x1336699)]
+    parse(fw, theme_file(b'accent #336699'))
+    assert listed(ct) == []
+
+
+@pytest.mark.parametrize('saved, at', [(None, 0), (0, 0), (1, 1), (2, 2), (3, 0), (15, 0), (16, 0)])
+def test_the_saved_pick_is_the_starts_accent_and_the_first_when_it_is_past_the_list(fw, card, saved, at):
+    card.files[DST] = OWN
+    start(fw, THEME=INDEX['compact'], **({} if saved is None else {'THEME_ACCENT': saved}))
+    accents, shown = own(fw)
+    assert shown == at and scheme(fw)[0] == tones(accents[at][1])
+
+
+def test_a_theme_without_a_list_is_as_it_was(fw, card):
+    """Its plain accent sets Accent, and the saved pick of another theme's list is not read."""
+    card.files[DST] = AUBERGINE
+    start(fw, THEME=INDEX['compact'], THEME_ACCENT=2)
+    assert own(fw) == ([], 0) and scheme(fw)[0] == tones(0xc04a8a)
+    assert fw.fn('card_theme_sets', C.c_int, C.c_int)(0)
+    assert not [a for _, a in fw.calls('toolsReadConfig') if C.string_at(a[2]) == b'THEME_ACCENT']
+
+
+def test_a_pick_among_them_is_saved_and_the_scheme_takes_its_tones_at_once(fw, card):
+    card.files[DST] = OWN
+    start(fw, THEME=INDEX['compact'])
+    assert scheme(fw)[0] == tones(0x336699)
+    fw.fn('card_theme_accent_pick', None, C.c_int)(1)
+    assert writes(fw) == [('THEME_ACCENT', 1)] and own(fw)[1] == 1
+    assert scheme(fw)[0] == tones(0xc04a8a)
+
+
+def test_a_pick_fits_the_selected_rows_text_again_from_the_stated_one(fw, card, scheme_at):
+    """A stated grey reads on a dark accent as it is, and is darkened to read on a pale one. Back on the dark one it
+    is the stated grey again, not the pale one's text fitted a second time."""
+    card.files[DST] = theme_file(b'accent #112233 Navy', b'accent #ffee88 Pale Gold', b'color bg #191819', b'color select-text #888888')
+    strings(fw)
+    start(fw, THEME=INDEX['compact'])
+    pick = fw.fn('card_theme_accent_pick', None, C.c_int)
+    def text():
+        tone, flags, s = scheme(fw)
+        return tone[0], flags, C.c_uint.from_address(s + scheme_at['sel_text']).value
+    assert text() == (0x112233, 4, 0x888888)  # SCHEME_SEL: a selected row's text of its own
+    pick(1)
+    gold, flags, on_gold = text()
+    assert flags == 4 and (luminance(gold) + .05) / (luminance(on_gold) + .05) >= 3
+    pick(0)
+    assert text() == (0x112233, 4, 0x888888)
+
+
+@pytest.mark.parametrize('pick', [0, 1, 2])
+def test_a_list_gives_the_selected_row_white_text_and_marks_of_its_own_on_a_page(fw, card, scheme_at, pick):
+    """Neither select nor select-text is stated: with a list and a page colour the selected row still takes white, as
+    it is (every accent is drawn for white to read on it, the pale one too), so its marks are the text's and the
+    picker's checked dot is not the accent on itself. Without a list, or without a page, it is as it was."""
+    def text():
+        tone, flags, s = scheme(fw)
+        return flags, C.c_uint.from_address(s + scheme_at['sel_text']).value
+    card.files[DST] = OWN.replace(b'end\n', b'color bg #191819\nend\n')
+    strings(fw)
+    start(fw, THEME=INDEX['compact'], THEME_ACCENT=pick)
+    assert text() == (4, 0xffffff)  # SCHEME_SEL
+    for other in (2, 0, 1):  # and after a pick
+        fw.fn('card_theme_accent_pick', None, C.c_int)(other)
+        assert text() == (4, 0xffffff)
+
+
+@pytest.mark.parametrize('lines', [(b'accent #c04a8a', b'color bg #191819'), (b'accent #c04a8a Rose',)])
+def test_without_a_list_or_without_a_page_the_selected_row_keeps_the_rows_own_text(fw, card, lines):
+    card.files[DST] = theme_file(*lines)
+    strings(fw)
+    start(fw, THEME=INDEX['compact'])
+    assert scheme(fw)[:2] == (tones(0xc04a8a), 0)
+    if fw.fn('card_theme_accents', C.c_int)():
+        fw.fn('card_theme_accent_pick', None, C.c_int)(0)
+        assert scheme(fw)[:2] == (tones(0xc04a8a), 0)
+
+
+PAIRED = (theme_file(b'name Slate', b'base compact', b'pair ink', b'color bg #f4ecd8', b'accent #336699 Blue', b'accent #883344 Wine'),
+          theme_file(b'name Ink', b'base compact', b'pair slate', b'color bg #121212', b'accent #224488 Blue', b'accent #aa3355 Wine',
+                     b'accent #445566 Steel'))
+
+
+@pytest.mark.parametrize('saved, light, dark', [(0, 0x336699, 0x224488), (1, 0x883344, 0xaa3355), (2, 0x336699, 0x224488)])
+def test_a_pairs_halves_each_take_the_pick_from_their_own_list(fw, card, st, saved, light, dark):
+    """One saved pick for both: each half's accent at it. The longer list is cut to the shorter (the dark half's
+    third goes), so a pick is in both and Accent's rows, built in one half, hold when Auto shows the other."""
+    card.files.update({PICK: PAIRED[0], PAIR: PAIRED[1]})
+    strings(fw)
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=0, THEME_ACCENT=saved)
+    at = saved if saved < 2 else 0
+    assert scheme(fw)[0][0] == dark and [name for name, _ in own(fw)[0]] == ['Blue', 'Wine'] and own(fw)[1] == at
+    st('light').value = 1
+    fw.fn('card_theme_light', None)()
+    assert scheme(fw)[0][0] == light and [name for name, _ in own(fw)[0]] == ['Blue', 'Wine'] and own(fw)[1] == at
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_a_pair_with_a_list_in_one_half_alone_has_none(fw, card, st, reverse):
+    """The shorter list is none: the half with a plain accent keeps it and sets Accent there, and the saved pick of
+    another theme's list is not read."""
+    plain = PAIRED[0].replace(b'accent #336699 Blue\naccent #883344 Wine', b'accent #336699')
+    listed_half = PAIRED[1].replace(b'color bg #121212', b'color bg #121212\naccent #445566')
+    card.files.update({PICK: listed_half, PAIR: plain} if reverse else {PICK: plain, PAIR: listed_half})
+    strings(fw)
+    start(fw, THEME=INDEX['compact'], THEME_ID='ink' if reverse else 'slate', LIGHT=0, THEME_ACCENT=1)
+    assert own(fw) == ([], 0) and scheme(fw)[0][0] == 0x445566 and fw.fn('card_theme_sets', C.c_int, C.c_int)(0)
+    st('light').value = 1
+    fw.fn('card_theme_light', None)()
+    assert own(fw) == ([], 0) and scheme(fw)[0][0] == 0x336699 and fw.fn('card_theme_sets', C.c_int, C.c_int)(0)
+    assert not [a for _, a in fw.calls('toolsReadConfig') if C.string_at(a[2]) == b'THEME_ACCENT']
+
+
+def test_a_pick_recolours_both_halves_of_a_pair(fw, card, st):
+    card.files.update({PICK: PAIRED[0], PAIR: PAIRED[1]})
+    strings(fw)
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=0)
+    assert scheme(fw)[0][0] == 0x224488
+    fw.fn('card_theme_accent_pick', None, C.c_int)(1)
+    assert scheme(fw)[0] == tones(0xaa3355) and writes(fw) == [('THEME_ACCENT', 1)]
+    st('light').value = 1
+    fw.fn('card_theme_light', None)()
+    assert scheme(fw)[0] == tones(0x883344)
+
+
+def test_appearances_accent_names_the_pick_and_its_picker_lists_the_themes_own(fw, card):
+    card.files[DST] = OWN
+    ui = Ui(fw)
+    seen = toasts(fw)
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode())
+    parent = page.view()
+    assert labels(page, 'Accent') == ['Accent: Blue']
+    ui.click(button_of(parent, 'Accent'))
+    assert page.title() == 'Accent' and not seen  # no "Set by theme"
+    assert picker(page.view()) == [('Blue', 'select'), ('Rose', 'unselect'), ('Pale Gold', 'unselect')]
+    ui.click(button_of(page.view(), 'Rose'))
+    ui.click(button_of(page.view(), 'Rose'))
+    assert writes(fw) == [('THEME_ACCENT', 1)]
+    assert picker(page.view()) == [('Blue', 'unselect'), ('Rose', 'select'), ('Pale Gold', 'unselect')]
+    assert button_of(parent, 'Accent').labels()[0].text == 'Accent: Rose'
+    assert scheme(fw)[0] == tones(0xc04a8a)
+
+
+def test_the_pickers_swatches_are_the_themes_accents_as_drawn(fw, card):
+    card.files[DST] = OWN
+    ui = Ui(fw)
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode())
+    ui.click(button_of(page.view(), 'Accent'))
+    canvas = Canvas(fw)
+    for item, (_, rgb) in zip(page.view().children, own(fw)[0]):
+        fw.fn('accent_paint', None, C.c_void_p, C.c_void_p)(item.addr, canvas.p)
+        assert canvas.rounded[-1][1:] == (rgba(rgb), 9)
+    drawn = len(canvas.rounded)
+    item = page.view().children[0]
+    item.props['_accent'] = 4  # past the theme's three, though the base has a scheme there
+    fw.fn('accent_paint', None, C.c_void_p, C.c_void_p)(item.addr, canvas.p)
+    assert len(canvas.rounded) == drawn
+
+
+@pytest.mark.parametrize('saved, written', [(None, []), (0, []), (2, [('THEME_ACCENT', 0)])])
+def test_a_pick_of_a_theme_starts_on_the_first_of_its_accents(fw, store, st, saved, written):
+    if saved is not None:
+        Config(fw, THEME_ID=b'slate', THEME_ACCENT=str(saved).encode())
+    st('light').value = 2  # Auto: the pick writes no half
+    fw.fn('theme_pick__pick_lines', None)()
+    assert writes(fw) == written
+
+
+# A theme's corners line: the selected row's radius and insets under Rounded Corners
+def corners(fw, ct):
+    x, y = C.c_int(-1), C.c_int(-1)
+    return fw.fn('card_theme_round', C.c_int, C.c_void_p, C.c_void_p)(C.byref(x), C.byref(y)), x.value, y.value, list(ct('round', C.c_ubyte * 3))
+
+
+@pytest.mark.parametrize('line, taken', [
+    (b'corners 8 8 2', (8, 8, 2)), (b'corners 2 0 0', (2, 0, 0)), (b'corners 32 32 8', (32, 32, 8)), (b'corners 008 08 2', (8, 8, 2)),
+    (b'corners 1 8 2', None), (b'corners 33 8 2', None), (b'corners 8 33 2', None), (b'corners 8 8 9', None),
+    (b'corners 8 8', None), (b'corners 8 8 2 1', None), (b'corners 8  8 2', None), (b'corners 8 8 2 ', None),
+    (b'corners -8 8 2', None), (b'corners 8 x 2', None), (b'corners 0008 8 2', None), (b'corners', None), (b'corner 8 8 2', None)])
+@pytest.mark.parametrize('nl', [b'\n', b'\r\n'])
+def test_a_corners_line_is_three_whole_numbers_in_bounds_or_skipped(fw, ct, line, taken, nl):
+    assert parse(fw, theme_file(line, nl=nl)) == 1
+    assert corners(fw, ct) == ((taken[0], taken[1], taken[2], list(taken)) if taken else (0, -1, -1, [0, 0, 0]))
+
+
+def test_the_last_whole_corners_line_stands_and_a_parse_starts_again(fw, ct):
+    parse(fw, theme_file(b'corners 8 8 2', b'corners 12 6 0', b'corners 40 6 0'))
+    assert corners(fw, ct) == (12, 6, 0, [12, 6, 0])
+    parse(fw, theme_file(b'accent #336699'))
+    assert corners(fw, ct) == (0, -1, -1, [0, 0, 0])
+
+
+@pytest.mark.parametrize('lines, written', [((b'corners 8 8 2',), [('ROUNDED', 1)]), ((b'corners 8 8 2', b'corners 9 9 9'), []),
+                                            ((b'corners 9 9 9', b'corners 12 0 0'), [('ROUNDED', 1)]), ((), []),
+                                            ((b'corners 8 8 2 extra words here',), [])])
+def test_a_pick_with_a_corners_line_turns_rounded_corners_on(fw, store, st, lines, written):
+    """As Home's and the clock's lines: the last one, written at the pick whatever the base's preset left."""
+    store.files[PICK] = theme_file(b'name Slate', b'base compact', *lines)
+    st('light').value = 2
+    fw.fn('theme_pick__pick_lines', None)()
+    assert writes(fw) == written
