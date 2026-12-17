@@ -108,6 +108,21 @@ for setup,toggles in ((lambda m:m.byte(syms['g_lockscreen_pageflag'],1),1),(lamb
     m=QueueMachine(); setup(m); m.press(3)
     assert m.hold()==0 and len(m.stack)==1 and m.release()==toggles
     passed()
+# Run stock's two page loaders. V1.39 saves 0xff03 but never calls getAlbumByGenre itself.
+for genre in ('Rock',None):
+    m=QueueMachine(page='localclass_page',cls=0xf006,rows=1)
+    m.handlers[syms['getAlbumByGenre']]='q:getAlbumByGenre'
+    m.word(m.row(0)+O['REC_GENRE'],m.string(genre or 'Unknown Genre'))
+    if not genre: m.word(m.row(0)+O['REC_ID'],-1)
+    m.found=[m.song('A',4),m.song('B',4)]
+    m.word(m.found[1]+O['REC_ALBUM'],m.string('Blue'))
+    assert m.call(address=syms['load_album_list'],args=(0xf006,m.row(0),0,0),gap=0)==2
+    assert m.query[:2]==('getAlbumByGenre',genre) and m.names(m.get(syms['p_deque_showlist']))==['A','B']
+    assert ('music_nagvation_title',0xff09) in [c[:2] for c in m.calls]
+    m.found=[m.song('Track')]
+    assert m.call(address=syms['load_album_detaillist'],args=(0xff03,m.row(1),0,0),gap=0)==1
+    assert m.query==('getMusicByAlbumAndGenre','Blue',genre,0)
+    passed()
 # Unknown rows (docs/internals.md#unknown-rows): stock's list (here the showlist as built, its size
 # returned) keeps its trailing Unknown row (id -1) only when the query its press runs finds a song;
 # the staging deque is left cleared. Other rows and classes stay stock.

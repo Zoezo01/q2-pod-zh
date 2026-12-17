@@ -4976,7 +4976,7 @@ for t,want in (('0',[]),('1',[(375,0),(-375,0)])):
     assert t=='1' or not any(c[0]=='widget_lookup' for c in m.calls); passed()
 m,w=folder_push('1'); m.byte(syms['g_folder_layer'],1); folder_step(m,w,-1,True); assert m.x_pushes()==[]; passed()
 m,w=folder_push('1'); folder_step(m,w,1); m.advance(50); assert signed(m.get(m.table+O['W_X']))>0
-folder_step(m,w,1); assert m.x_pushes()==[(375,0)]*2; m.advance(120); assert m.get(m.table+O['W_X'])==0; passed()
+folder_step(m,w,1); assert m.x_pushes()==[(375,0)]*2; m.advance(200); assert m.get(m.table+O['W_X'])==0; passed()
 # Classic: an artist's text albums push their tracks in, and Return pushes the albums back. The
 # covers and Go to Album, which have no list under the tracks, don't.
 m=at_theme('1',CoverflowMachine); m.config['ARTISTCF']='2'; m.mock('widget_animator_prop_create','widget_animator_prop_set_params','widget_animator_start'); dq=m.deque(m.albums[:2]); m.top=m.node('window','artistinfo_page'); m.stack=[m.top]
@@ -5844,8 +5844,9 @@ assert m.plays[-1][0]=='playing_page' and m.plays[-1][2]==1 and m.plays[-1][3]==
 # A Return before Now Playing is the key target (its open event) only ends it: Cover Flow's page under it would take it.
 m=land_click(); assert m.call(O['KEY_CENTER'],gap=0)==11 and m.top==m.page and not m.plays and m.nodes[m.panel()]['visible']
 m.advance(1); assert m.plays and m.top==m.np; land_paint(m)
+assert m.nodes[m.np]['open_anim_hint']==m.nodes[m.np]['close_anim_hint']==''  # only the cover flies, both ways
 assert m.call(O['KEY_CENTER'],gap=0)==11 and m.top==m.np and landing(m)==1
-m.advance(400); assert m.top==m.np and len(m.plays)==1 and landing(m)==1; passed()  # held over the art
+m.advance(608); assert m.top==m.np and len(m.plays)==1 and landing(m)==1; passed()  # held over the art
 for k in (O['KEY_NEXT'],O['KEY_RETURN']):
     m=land_click(); m.advance(1); land_paint(m); m.word(m.wm+O['W_KEY_TARGET'],m.np); m.advance(100)
     assert m.call(k,gap=0)!=11 and not landing(m) and len(m.plays)==1; passed()  # cut short, the key on to Now Playing
@@ -8340,16 +8341,16 @@ def home_settings(full,modern=0):
         assert m.nodes[sets]['visible'] and not m.nodes[lst]['visible'] and m.nodes[art]['visible']==(not full) and m.nodes[sets]['animated']=='x'
         assert m.nodes[sets]['sensitive']==1 and m.nodes[lst]['sensitive']==0
         assert [c[1:3] for c in m.calls if c[0]=='widget_move_resize'][:1]==[(sets,375 if full else O['HOME_SPLIT_W'])]; passed()
-        assert next(c[2] for c in m.calls if c[0]=='widget_animator_prop_create')==O['PAGE_SLIDE_MS']==120
-        m.advance(119); assert signed(m.get(sets+O['W_X']))>0
+        assert next(c[2] for c in m.calls if c[0]=='widget_animator_prop_create')==O['PAGE_SLIDE_MS']==200
+        m.advance(199); assert signed(m.get(sets+O['W_X']))>0
         m.advance(1); assert m.get(sets+O['W_X'])==0 and not m.props
         m.paint(sview); arrow(sview); assert m.selected(sview)==0 and m.call()==11 and m.selected(sview)==1; arrow(sview); passed()
         m.calls=[]; assert m.call(O['KEY_RETURN'])==11
         assert m.nodes[lst]['visible'] and not m.nodes[sets]['visible'] and m.nodes[lst]['animated']=='x'
         assert m.nodes[lst]['sensitive']==1 and m.nodes[sets]['sensitive']==0
         assert [c[1:3] for c in m.calls if c[0]=='widget_move_resize'][:1]==[(lst,-(375 if full else O['HOME_SPLIT_W'])&0xffffffff)]
-        assert next(c[2] for c in m.calls if c[0]=='widget_animator_prop_create')==120
-        m.advance(120); assert m.get(lst+O['W_X'])==0 and not m.props
+        assert next(c[2] for c in m.calls if c[0]=='widget_animator_prop_create')==200
+        m.advance(200); assert m.get(lst+O['W_X'])==0 and not m.props
         m.paint(view); assert m.selected(view)==6; passed()
         # Return on Home's main list selects Now Playing; Return there opens it without starting a track.
         m.calls=[]; assert m.call(O['KEY_RETURN'])==11 and m.selected(view)==0 and not destinations(m)
@@ -8696,11 +8697,11 @@ assert [b[1] for b in sep_bands(lm)]==[lm.get(e+O['W_Y'])+49+j for e in [head,le
 # Geometry sets: Edit Playlist's row follows the live pitch and body, as the page's asset rows do.
 m=PlaylistEditMachine(); set_value(m,'pitch',28); set_value(m,'body',26); m.open_editor(28,26); passed()
 gm=PlaylistEditMachine(); set_geom(gm,GEOM_CLASSIC_LIGHT); gm.open_editor(); passed()  # the set theme_boot wrote, SET0
-# Classic's Settings list pushes in over 120 ms, linear; Minimal's is 120 ms too, sin_inout.
-m=classic_light_home(); swap_values(m,120,0)
+# Classic and Minimal push Settings in over 200 ms with the same easing.
+m=classic_light_home(); swap_values(m,200,8)
 CONFIG.update(SHORTCUT='0',HOME='0'); m=ShuffleMachine(); del CONFIG['SHORTCUT'],CONFIG['HOME']; m.rockbox_mode=0; home_list(m)
 assert m.call(address=home_hook[0],args=(m.top,0,0,0),gap=0)==0; m.mock('widget_animator_prop_create','widget_animator_prop_set_params','widget_animator_start')
-swap_values(m,120,8); passed()
+swap_values(m,200,8); passed()
 # Windows from the theme: what each kind's hint does to a window as it loads or opens.
 OTHER_HINT='htranslate(duration=270,easing=linear)'; FADE_HINT='fade(duration=300,easing=quadratic_out)'; ASSET_HINT=f"htranslate(duration={O['PAGE_SLIDE_MS']})"
 EXTRA=('playerqueue_page','playermore_page','playerjumpinfo_page')
@@ -8793,9 +8794,10 @@ def split_cut_in():
     assert m.nodes[m.top]['anim_hint']=='' and not m.nodes[m.top].get('open_anim_hint')
 split_cut_in(); passed()
 # Now Playing takes one hint for both directions, unless disabled in Appearance.
-for hint in (ASSET_HINT,OTHER_HINT):
+PLAYING_HINT='htranslate(duration=200,easing=sin_inout)'
+for hint in (PLAYING_HINT,OTHER_HINT):
     m=motion_machine('1')
-    if hint!=ASSET_HINT: set_hint(m,'playing',hint)
+    if hint!=PLAYING_HINT: set_hint(m,'playing',hint)
     np=motion_load(m,'playing_page')
     assert m.nodes[np]['anim_hint']==hint and not {'open_anim_hint','close_anim_hint'}&set(m.nodes[np])
 m=motion_machine('1'); m.config['NPANIM']='0'; np=motion_load(m,'playing_page')
@@ -9664,8 +9666,8 @@ SLABELS=['Soulseek','Phone Remote','192.168.1.23:8080','Search','Online as alice
 for t,want in (('0',[]),('1',[(375,0),(-375,0)])):
     m=app_levels(t); m.pick(2); assert m.labels()==['Loading…'] and m.x_pushes()==[]
     m.answer('ok','','',[('info','','No downloads yet','','','')]); assert m.x_pushes()==want[:1],(t,m.x_pushes())
-    lv=m.get(m.find('scroll_view',m.page)+O['W_PARENT']); assert t!='2' or (m.nodes[lv]['animated_ms'],m.nodes[lv]['animated_easing'])==(120,5)
-    assert signed(m.get(lv+O['W_X']))==(want[0][0] if want else 0); m.advance(120); assert m.get(lv+O['W_X'])==0
+    lv=m.get(m.find('scroll_view',m.page)+O['W_PARENT']); assert not want or (m.nodes[lv]['animated_ms'],m.nodes[lv]['animated_easing'])==(200,8)
+    assert signed(m.get(lv+O['W_X']))==(want[0][0] if want else 0); m.advance(200); assert m.get(lv+O['W_X'])==0
     m.back(); assert m.labels()==['Loading…'] and m.x_pushes()==want[:1]
     m.answer('ok','refresh','',SMENU); assert m.x_pushes()==want
     m.advance(2000); m.answer('ok','refresh','',[*SMENU[:2],('list','downloads','Downloads','1 downloading','',''),*SMENU[3:]])

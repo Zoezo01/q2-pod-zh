@@ -27,6 +27,7 @@ CANVAS_X, CANVAS_Y, CANVAS_LCD = O['CANVAS_X'], O['CANVAS_Y'], O['CANVAS_LCD']
 LCD_FILL, LCD_STROKE = O['LCD_FILL_COLOR'], O['LCD_STROKE_COLOR']
 THEMES = host.tools_theme.builtins()
 MINIMAL, CLASSIC, MODERN = (next(i for i, t in enumerate(THEMES) if t['name'] == name) for name in ('Minimal', 'Classic', 'Modern'))
+CLASSIC_MODERN = next(i for i, t in enumerate(THEMES) if t['name'] == 'Classic Modern')
 SETS = host.tools_theme.geometry_sets(THEMES)  # boot_values' rows: st.geom indexes them
 SET0 = SETS[0]  # the set st.geom 0 reads: theme_boot's before it writes one
 CLASSIC_SET = next(i for i, s in enumerate(SETS) if s.name == 'classic-light')
@@ -867,6 +868,14 @@ def test_rounded_card_is_a_pill_inset_from_the_glass(fw, layout, which):
     assert page.canvas.boxes[0][0] == (inset, 48, 375 - 2 * inset, 48) and page.canvas.boxes[0][2] == 24
     if which == CLASSIC:
         assert page.canvas.boxes[0][1] == rgba(Scheme(fw, layout).tones[0])
+
+
+@pytest.mark.parametrize('which', [CLASSIC, CLASSIC_MODERN])
+@pytest.mark.parametrize('light', [b'0', b'1'])
+def test_rounded_graphite_stays_dark_in_both_halves(fw, which, light):
+    page = Page(fw, which, ROUNDED=b'1', CLASSIC_LIGHT_ACCENT=b'0', LIGHT=light)
+    page.paint()
+    assert page.canvas.boxes[0][1] == rgba(0x424242)
 
 
 @pytest.mark.parametrize('coloured', [1, 0])

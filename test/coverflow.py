@@ -7800,7 +7800,7 @@ static char land_lcd[0x200];
 static void *land_mcl; /* MCL_POS's page, mapped for the queue's position */
 static void land_values(int on) {
     cf_style_t *c = &shim_themes[1].cf;
-    assert(shipped.land_press == 0 && shipped.land_ms == 400 && shipped.land_hold == 2000 && shipped.land_np_at == 90);
+    assert(shipped.land_press == 0 && shipped.land_ms == 600 && shipped.land_hold == 2000 && shipped.land_np_at == 135);
     c->land_press = on ? shipped.land_press : 0, c->land_ms = on ? shipped.land_ms : 0;
     c->land_travel = on ? shipped.land_travel : 0, c->land_out_at = on ? shipped.land_out_at : 0;
     c->land_out_ms = on ? shipped.land_out_ms : 0, c->land_np_at = on ? shipped.land_np_at : 0;
@@ -7905,25 +7905,25 @@ static void land_lifecycle(void) {
     /* Opaque at first: the whole window each tick; the back goes once the front faces the eye. */
     clock_ms = 1316;
     assert(tick(0) == 8 && invalidated == np_win && invalid_whole && land_back == back);
-    /* Veiled (np_at 90 + np_ms 100): the window still; the paper's veil and the face, over Now Playing's children (the
+    /* Veiled (np_at 135 + np_ms 150): the window still; the paper's veil and the face, over Now Playing's children (the
        page dots too): no fill of the art's box there. */
-    assert(land_run(tick, 1420) == 8 && invalidated == np_win && invalid_whole && !land_back);
+    assert(land_run(tick, 1480) == 8 && invalidated == np_win && invalid_whole && !land_back);
     assert(land_paint_now() == 1 && !drawn_opaque && fills == 1 && fill[0].w == 375 && fill[0].h == 294);
     assert(fill[0].color >> 24 > 0 && fill[0].color >> 24 < 255 && fill_color == 0x12345678);
     /* Then only the face's old and new boxes. */
-    assert(land_run(tick, 1500) == 8 && invalid_whole && land_paint_now() == 1);
+    assert(land_run(tick, 1590) == 8 && invalid_whole && land_paint_now() == 1);
     int old[4];
     memcpy(old, drawn, sizeof old);
-    clock_ms = 1516;
+    clock_ms = 1606;
     assert(tick(0) == 8 && invalidated == np_win && !invalid_whole);
     assert(land_paint_now() == 1 && !drawn_opaque && !fills && memcmp(old, drawn, sizeof old));
     for (int *b = old; b; b = b == old ? drawn : 0)
         assert(invalid_rect[0] <= b[0] && invalid_rect[1] <= b[1] && invalid_rect[0] + invalid_rect[2] >= b[0] + b[2] &&
                invalid_rect[1] + invalid_rect[3] >= b[1] + b[3]);
-    assert(land_run(tick, 1699) == 8 && coverflow_turning());
+    assert(land_run(tick, 1899) == 8 && coverflow_turning());
     /* At land_ms: the art as slant_render lands it, opaque, drawn by the art's own paint at its place, the window's
        paint over it drawing nothing (the page dots stay); the bar's title follows; the hold's tick. */
-    clock_ms = 1700;
+    clock_ms = 1900;
     assert(!coverflow_turning() && tick(0) == 0 && timer_fn == tick && timer_ms == 50 && coverflow_landing());
     assert(land_paint_now() == 0 && !fills);
     moves = 0;
@@ -7933,9 +7933,9 @@ static void land_lifecycle(void) {
     moves = 0;
     /* The player's cover written but Now Playing's art not this song's yet: held. Then it is: handed over. */
     snprintf(shim_lastcover, sizeof shim_lastcover, "%s", paths[1]);
-    clock_ms = 1750;
+    clock_ms = 1950;
     assert(tick(0) == 8 && coverflow_landing());
-    np_ready = 1, clock_ms = 1800;
+    np_ready = 1, clock_ms = 2000;
     assert(tick(0) == 0 && invalidated == np_art);
     land_gone_all(panel);
     assert(navs == 1 && land_paint_now() == 0);
@@ -7945,10 +7945,10 @@ static void land_lifecycle(void) {
     press = timer_fn, nav_ms = 0;
     clock_ms = 2000, press(0), tick = timer_fn;
     land_paint_now();
-    land_run(tick, 2400);
-    clock_ms = 4399;
+    land_run(tick, 2600);
+    clock_ms = 4599;
     assert(tick(0) == 8);
-    clock_ms = 4400;
+    clock_ms = 4600;
     assert(tick(0) == 0);
     land_gone_all(panel);
     /* Now Playing destroyed mid-motion, and mid-hold: it ends, the covers drawn again; another window's goes by. */
@@ -7956,7 +7956,7 @@ static void land_lifecycle(void) {
         row->click(row->ctx, 0);
         press = timer_fn, clock_ms = 5000, press(0), tick = timer_fn;
         land_paint_now();
-        land_run(tick, k ? 5400 : 5100);
+        land_run(tick, k ? 5600 : 5100);
         assert(!np_gone(page, 0) && coverflow_landing());
         assert(!np_gone(np_gone_ctx, 0) && invalidated == &w[slide()->parent] && !timer_fn);
         land_gone_all(panel);
@@ -7973,8 +7973,8 @@ static void land_lifecycle(void) {
     row->click(row->ctx, 0);
     press = timer_fn, clock_ms = 9000, press(0), tick = timer_fn;
     land_paint_now();
-    land_run(tick, 9400);
-    clock_ms = 11400;
+    land_run(tick, 9600);
+    clock_ms = 11600;
     assert(tick(0) == 0);
     land_gone_all(panel);
     /* A touch on Now Playing, another window on top or another song: ends it at once, mid-motion or mid-hold, the
@@ -8003,8 +8003,8 @@ static void land_lifecycle(void) {
     press = timer_fn, clock_ms = 13000, press(0), tick = timer_fn;
     assert(land_run(tick, 13700) == 8 && coverflow_turning() && coverflow_landing());
     assert(land_paint_now() == 1 && drawn_opaque);
-    assert(land_run(tick, 14100) == 0 && !coverflow_turning() && coverflow_landing());
-    clock_ms = 14150;
+    assert(land_run(tick, 14300) == 0 && !coverflow_turning() && coverflow_landing());
+    clock_ms = 14350;
     assert(tick(0) == 0 && !coverflow_landing() && !land_tex && invalidated == np_art);
     land_gone_all(panel);
     shim_themes[1].cf.land_hold = 2000;
@@ -8056,23 +8056,24 @@ static void land_clock(void) {
     int (*tick)(const void *) = timer_fn;
     clock_ms = 40100;
     land_paint_now();
-    assert(land_ends_at(40500));
+    assert(land_ends_at(40100 + shipped.land_ms));
     clock_ms = 40150; /* the first tick 50 ms after the first paint: ms 16, not 50; t0 40134 */
-    assert(tick(0) == 8 && land_ends_at(40534));
+    assert(tick(0) == 8 && land_ends_at(40134 + shipped.land_ms));
     clock_ms = 40166; /* ms 32 */
-    assert(tick(0) == 8 && land_ends_at(40534));
+    assert(tick(0) == 8 && land_ends_at(40134 + shipped.land_ms));
     clock_ms = 40180; /* on time: its own step, 14 */
-    assert(tick(0) == 8 && land_ends_at(40534));
+    assert(tick(0) == 8 && land_ends_at(40134 + shipped.land_ms));
     clock_ms = 40212; /* two ticks' step, still its own: ms 78 */
-    assert(tick(0) == 8 && land_ends_at(40534));
+    assert(tick(0) == 8 && land_ends_at(40134 + shipped.land_ms));
     clock_ms = 40312; /* a 100 ms stall: 16 on, ms 94; t0 40218 */
-    assert(tick(0) == 8 && land_ends_at(40618));
-    assert(land_run(tick, 40617) == 8 && coverflow_turning());
-    clock_ms = 40618;
+    unsigned end = 40218 + shipped.land_ms;
+    assert(tick(0) == 8 && land_ends_at(end));
+    assert(land_run(tick, end - 1) == 8 && coverflow_turning());
+    clock_ms = end;
     assert(!coverflow_turning() && tick(0) == 0 && timer_fn == tick && timer_ms == 50 && coverflow_landing());
-    clock_ms = 40618 + 1999; /* the hold's 50 ms ticks are never slid: land_hold from the end */
+    clock_ms = end + 1999; /* the hold's 50 ms ticks are never slid: land_hold from the end */
     assert(tick(0) == 8 && coverflow_landing());
-    clock_ms = 40618 + 2000;
+    clock_ms = end + 2000;
     assert(tick(0) == 0);
     land_gone_all(panel);
     close_page();
@@ -8172,7 +8173,7 @@ static void land_fallbacks(void) {
                 press(0);
                 int (*tick)(const void *) = timer_fn;
                 land_paint_now();
-                land_run(tick, clock_ms + 384);
+                land_run(tick, clock_ms + shipped.land_ms - 16);
                 clock_ms += 16, timer_fail = 1;
                 assert(tick(0) == 0);
             } else

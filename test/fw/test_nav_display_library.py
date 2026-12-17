@@ -4256,7 +4256,10 @@ def test_an_artists_or_a_genres_album_list_names_its_rows_by_the_page(fw, record
     C.memmove(C.addressof(info) + at, b'Rock\0', 5)
     r = records.song(album=b'X', path=b'/m/X/1.flac', kind=4)
     tag(r, field, b'Pop; Rock')
-    fw.mock('stock_localclass_trampoline', lambda cls, *_: lib.d[lib.show].append(r) or 1)
+    if cls == 0xff03:
+        lib.query('getAlbumByGenre', [r])
+    else:
+        fw.mock('stock_localclass_trampoline', lambda cls, *_: lib.d[lib.show].append(r) or 1)
     fw.fn('ringnav_localclass', C.c_int, C.c_int)(cls)
     assert C.c_char_p.from_address(r + O[field]).value == (b'Rock' if on else b'Pop; Rock')
 

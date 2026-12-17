@@ -6,6 +6,9 @@
   - Library lists and search results load faster on large music collections. Sorting albums and hiding duplicates use less memory.
   - **Shuffle Albums** and **Shuffle Folders** start faster. If the output disconnects before Now Playing opens, the old queue stays in place.
   - Until you turn off the Q2, Cover Flow remembers the last cover you highlighted in Playlists, Ratings → Albums and the last 16 artists you browsed. Each artist’s Also Appears On… list keeps its own place.
+  - **Library → Genres** now shows the albums in each genre, including Unknown.
+  - In Classic and Classic Modern, Graphite keeps its dark grey highlight with Rounded Corners on.
+  - Page and Now Playing slides take 200 ms. In Classic and Classic Modern, the cover moves more slowly into Now Playing and returns to Cover Flow in one motion.
   - Import Settings now replaces old choices such as Rounded Corners even when the other player saved their names with different spacing or capital letters.
   - Card themes can use the dark startup logo even when Light Mode is on or set to Auto.
   - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.

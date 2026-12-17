@@ -139,8 +139,8 @@ CF_TODAY = {'cf.top': 13, 'cf.x1': 128, 'cf.xs': 35, 'cf.z1': 77, 'cf.zs': 0, 'c
 
 MOTION_TODAY = {**{f'motion.{k}.{a}': 0 for k in ('page', 'playing', 'coverflow') for a in ('ms', 'easing', 'anim')},
                 **{f'motion.{k}.{a}': 0 for k in ('inplace', 'swap', 'step', 'step_fast', 'coverflow_step', 'coverflow_step_fast') for a in ('ms', 'easing')},
-                'motion.playing.ms': 120, 'motion.playing.easing': 5,
-                'motion.page.ms': 120, 'motion.page.easing': 5, 'motion.swap.ms': 120, 'motion.swap.easing': 8,
+                'motion.playing.ms': 200, 'motion.playing.easing': 8,
+                'motion.page.ms': 200, 'motion.page.easing': 5, 'motion.swap.ms': 200, 'motion.swap.easing': 8,
                 'motion.step.ms': 200, 'motion.step.easing': 8, 'motion.step_fast.ms': 120, 'motion.step_fast.easing': 8,
                 'motion.coverflow_step.ms': 200, 'motion.coverflow_step.easing': 8, 'motion.coverflow_step_fast.ms': 120, 'motion.coverflow_step_fast.easing': 8,
                 'motion.coverflow.ms': 200, 'motion.coverflow.easing': 8, 'motion.coverflow.anim': theme.ANIMS.index('split'),
@@ -556,9 +556,9 @@ MINIMAL_FIELDS = [('name', '"Minimal"'), ('painter[PAINT_SELECTION]', 'SEL_CARD'
                   ('schemes', 'minimal_schemes'), ('light', 'minimal_schemes'), ('n_schemes', 12), ('opts', 'minimal_opts'), ('n_opts', 10),
                   ('undeclared', 0), ('np_layout', 'NP_IPOD'),
                   *CF_TODAY.items(), ('page_row', 48), ('page_detail', 64), ('page_title_h', 48), ('page_x', 36), ('page_cap_y', 4), ('page_cap_h', 32), ('page_det_y', 36), ('page_det_h', 24), ('geom', 0),
-                  ('motion[MOTION_PAGE].hint', 0), ('motion[MOTION_PLAYING].hint', '"htranslate(duration=120)"'),
+                  ('motion[MOTION_PAGE].hint', 0), ('motion[MOTION_PLAYING].hint', '"htranslate(duration=200,easing=sin_inout)"'),
                   ('motion[MOTION_COVERFLOW].hint', '"split(duration=200,easing=sin_inout)"'),
-                  *((f'motion[MOTION_{k}].{a}', v) for k, ms, e in (('INPLACE', 0, 0), ('SWAP', 120, 8), ('STEP', 200, 8), ('STEP_FAST', 120, 8), ('COVERFLOW_STEP', 200, 8), ('COVERFLOW_STEP_FAST', 120, 8))
+                  *((f'motion[MOTION_{k}].{a}', v) for k, ms, e in (('INPLACE', 0, 0), ('SWAP', 200, 8), ('STEP', 200, 8), ('STEP_FAST', 120, 8), ('COVERFLOW_STEP', 200, 8), ('COVERFLOW_STEP_FAST', 120, 8))
                     for a, v in (('ms', ms), ('easing', e))),
                   ('recall_ms', 300), ('bump_px', 6)]
 
@@ -703,7 +703,7 @@ def test_coverflow_arch_needs_its_numbers():  # th_arch's divisors, and a span o
 def test_coverflow_land_is_classics():  # the landing's numbers: Classic's, off (0) in Minimal and Modern
     ts = theme.builtins()
     assert {a: ts[1][f'cf.land_{a}'] for a in ('press', 'ms', 'travel', 'out_at', 'out_ms', 'np_at', 'np_ms', 'hold', 'back_ms', 'back_at', 'back_step', 'back_out')} == dict(
-        press=0, ms=400, travel=55, out_at=0, out_ms=110, np_at=90, np_ms=100, hold=2000, back_ms=600, back_at=250, back_step=100,
+        press=0, ms=600, travel=55, out_at=0, out_ms=165, np_at=135, np_ms=150, hold=2000, back_ms=600, back_at=250, back_step=100,
         back_out=143)
     for t in (ts[0], ts[2]):
         assert t['cf.land_ms'] == 0 and t['cf.land_travel'] == 0 and t['cf.land_back_ms'] == 0
@@ -712,13 +712,13 @@ def test_coverflow_land_is_classics():  # the landing's numbers: Classic's, off 
 
 @pytest.mark.parametrize('bad,message', [
     ({'cf.land_travel': 0}, r'^t\.xml:\d+: coverflow\.land: ms needs travel$'),
-    ({'cf.land_np_at': 301}, r'^t\.xml:\d+: coverflow\.land: np_at \+ np_ms = 401 exceeds ms 400$'),
-    ({'cf.land_out_at': 291}, r'^t\.xml:\d+: coverflow\.land: out_at \+ out_ms = 401 exceeds ms 400$'),
+    ({'cf.land_np_at': 451}, r'^t\.xml:\d+: coverflow\.land: np_at \+ np_ms = 601 exceeds ms 600$'),
+    ({'cf.land_out_at': 436}, r'^t\.xml:\d+: coverflow\.land: out_at \+ out_ms = 601 exceeds ms 600$'),
     ({'cf.land_ms': 2001}, r'^t\.xml:\d+: coverflow\.land\.ms: 2001 outside 0\.\.2000$')])
 def test_coverflow_land_refuses(bad, message):
     with pytest.raises(theme.ThemeError, match=message):
         theme.validate({**theme.builtins()[1], **bad}, 't.xml')
-    theme.validate({**theme.builtins()[1], 'cf.land_np_at': 300, 'cf.land_out_at': 290}, 't.xml')  # ends at ms exactly
+    theme.validate({**theme.builtins()[1], 'cf.land_np_at': 450, 'cf.land_out_at': 435}, 't.xml')  # ends at ms exactly
 
 
 @pytest.mark.parametrize('field', ['ticks_turn', 'ticks_album', 'track', 'snap', 'spin', 'far_left', 'rate_up', 'rate_down', 'lead_ms', 'row_edge',
@@ -1539,9 +1539,9 @@ def test_easings_are_awtk():
 
 def test_motion_today(tmp_path):  # Minimal: the asset hint kept (0) but Cover Flow's split, today's numbers
     inc = boot_inc(tmp_path, theme.builtins()[:1])
-    assert inc.count('.motion[MOTION_PAGE].hint = 0,') == 1 and ipod.SLIDE == 'htranslate(duration=120)'
-    assert [t['motion.page.ms'] for t in theme.builtins()[:1]] == [120]  # the key as MINIMAL spells it
-    for f, v in (('motion[MOTION_SWAP].ms', 120), ('motion[MOTION_SWAP].easing', 8), ('motion[MOTION_STEP].ms', 200),
+    assert inc.count('.motion[MOTION_PAGE].hint = 0,') == 1 and ipod.SLIDE == 'htranslate(duration=200)'
+    assert [t['motion.page.ms'] for t in theme.builtins()[:1]] == [200]  # the key as MINIMAL spells it
+    for f, v in (('motion[MOTION_SWAP].ms', 200), ('motion[MOTION_SWAP].easing', 8), ('motion[MOTION_STEP].ms', 200),
                  ('motion[MOTION_STEP_FAST].ms', 120), ('motion[MOTION_STEP].easing', 8), ('recall_ms', 300), ('bump_px', 6)):
         assert inc.count(f'.{f} = {v},') == 1, f
     assert inc.count(SPLIT_HINT) == 1 and inc.count('.motion[MOTION_INPLACE].ms = 0,') == 1
@@ -1554,7 +1554,7 @@ def test_motion_today(tmp_path):  # Minimal: the asset hint kept (0) but Cover F
 
 
 MOTION_CLASSIC_LIGHT = {**MOTION_TODAY,
-                        'motion.swap.ms': 120, 'motion.swap.easing': 0, 'motion.inplace.ms': 120, 'motion.inplace.easing': 5, 'recall_ms': 0, 'bump_px': 0,
+                        'motion.inplace.ms': 200, 'motion.inplace.easing': 8, 'recall_ms': 0, 'bump_px': 0,
                         'motion.coverflow_step.ms': 81, 'motion.coverflow_step.easing': 24, 'motion.coverflow_step_fast.ms': 81, 'motion.coverflow_step_fast.easing': 24}
 SPLIT_HINT = '.motion[MOTION_COVERFLOW].hint = "split(duration=200,easing=sin_inout)",'
 
@@ -1570,7 +1570,7 @@ def test_motion_classic_light(tmp_path):
     assert {k.field: light[k.field] for k in theme.SCHEMA.values() if k.cls == 'motion'} == MOTION_CLASSIC_LIGHT
     inc = boot_inc(tmp_path, theme.builtins())
     assert inc.count('.motion[MOTION_PAGE].hint = 0,') == 5  # every theme's pages: the asset's own
-    assert inc.count('.motion[MOTION_PLAYING].hint = "htranslate(duration=120)",') == 5
+    assert inc.count('.motion[MOTION_PLAYING].hint = "htranslate(duration=200,easing=sin_inout)",') == 5
     assert inc.count(SPLIT_HINT) == 5 and inc.count('.hint = "') == 10
 
 

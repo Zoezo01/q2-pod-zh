@@ -474,6 +474,10 @@ int music_records(void *list, int discovery) {
     for (; n > kept; --n) deque_pop_back(list);
     return (int)kept;
 }
+static const char *genre_name(void) {
+    return g_local_classinfo_save[0xc] ? (const char *)0
+                                       : (const char *)g_local_classinfo_save + 0x30d;
+}
 /* V1.39 load_localclass_list: each top-level list through My Fav runs its query, sets its
  * title and copies the staging deque to the showlist (0x517190). Fill the showlist directly. */
 static int class_rows(void *arg) {
@@ -488,6 +492,8 @@ static int class_rows(void *arg) {
         return getAllComposer();
     case 0xf006:
         return getAllGenre();
+    case 0xff03:
+        return getAlbumByGenre(genre_name());
     case 0xf007:
         return getAllRecentRecord();
     case 0xf008:
@@ -510,7 +516,8 @@ static int class_load(int cls) {
     } else
         staged_into(list, class_rows, &cls);
     deque_clear(dir); /* as stock leaves it */
-    music_nagvation_title(cls);
+    /* Stock writes the genre name for its songs class alone. */
+    music_nagvation_title(cls == 0xff03 ? 0xff09 : cls);
     return (int)deque_size(list);
 }
 
@@ -521,7 +528,10 @@ int ringnav_localclass(int cls) {
     unsigned gen = library_gen, failed = library_failed;
     int saved = library_music, stored = cls == 0xf00a || cls == 0xf008 || cls == 0xf007;
     library_music = 1;
-    n = cls >= 0xf001 && cls <= 0xf00a ? class_load(cls) : stock_localclass_trampoline(cls);
+    /* load_album_list saves the genre as 0xff03, but V1.39's dispatch at 0x5170c4
+     * copies an empty staging deque for that class without running its query. */
+    n = (cls >= 0xf001 && cls <= 0xf00a) || cls == 0xff03 ? class_load(cls)
+                                                          : stock_localclass_trampoline(cls);
     void *list = P(p_deque_showlist, 0), *dir = P(tools_pdeq_directory, 0), *a = album_opened();
     if (n > 0 && cls == 0xff20) n = music_records(list, 0);
     /* These stored lists bypass songtable too. Keep Discovery out of their displayed copies,
@@ -533,8 +543,7 @@ int ringnav_localclass(int cls) {
     if (n > 0 && cls == 0xff10 && a) album_only(list, a, 0), n = (int)deque_size(list);
     if (n > 0 && (cls == 0xf004 || cls == 0xf006)) n = tag_split_list(cls, list); /* tag_split.c */
     if (n > 0 && cls == 0xff01) tag_split_rows(list, REC_ARTIST, artist_name(), 1); /* albums */
-    if (n > 0 && cls == 0xff03 && !g_local_classinfo_save[0xc])
-        tag_split_rows(list, REC_GENRE, (const char *)g_local_classinfo_save + 0x30d, 0);
+    if (n > 0 && cls == 0xff03) tag_split_rows(list, REC_GENRE, genre_name(), 0);
     /* an untagged song's row reads its file name without the extension (track_name). Bounded by
      * list's own size: Playlists (0xf00b) counts p_deque_playlist's rows, Baidu's (0xff26) its own.
      */

@@ -638,9 +638,21 @@ def loaded(fw, cls, field, tags, at, name, unknown=0):
     recs = [C.create_string_buffer(O['REC_SIZE']) for _ in tags]
     for rec, tag in zip(recs, tags):
         C.c_void_p.from_buffer(rec, O[field]).value = libc.strdup(tag)
-    handle = rows.rows([C.addressof(r) for r in recs])  # the list holds its own copies of the rows
+    handle = rows.rows() if cls == 0xff03 else rows.rows([C.addressof(r) for r in recs])
     fw.var('fw_ctx_p_deque_showlist', C.c_ulong).value = handle
-    fw.mock('stock_localclass_trampoline', lambda *_: len(tags))
+    if cls == 0xff03:
+        staging = fw.var('fw_ctx_tools_pdeq_directory', C.c_ulong)
+        staging.value = rows.rows()
+
+        def albums(genre, *_):
+            assert (C.string_at(genre) if genre else None) == (None if unknown else name)
+            for r in recs:
+                rows.push(staging.value, C.addressof(r))
+            return len(recs)
+
+        fw.mock('getAlbumByGenre', albums)
+    else:
+        fw.mock('stock_localclass_trampoline', lambda *_: len(tags))
     assert fw.fn('ringnav_localclass', C.c_int, C.c_int)(cls) == len(tags)
     return [C.c_char_p.from_address(r + O[field]).value for r in rows[handle]]
 

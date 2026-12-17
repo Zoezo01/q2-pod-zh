@@ -2180,6 +2180,7 @@ FUNCTIONS = {
  'GetAllAlbumArtist': ('int', 'void'),
  'getAllComposer': ('int', 'void'),
  'getAllGenre': ('int', 'void'),
+ 'getAlbumByGenre': ('int', 'const char *'),
  'getAllHr': ('int', 'void'),
  'getAllRecentRecord': ('int', 'void'),
  'getAllOftenRecord': ('int', 'void'),

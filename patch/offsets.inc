@@ -353,7 +353,7 @@ static inline int arc_out(int r, int y) {
  * stock hscroll_label insets the title and artist (margin_left, default 2, 0x5ff13c). */
 #define NP_CAPS_PX 15
 #define NP_CAPS_INSET 2
-#define PAGE_SLIDE_MS 120
+#define PAGE_SLIDE_MS 200
 #define GLIDE_MS 300 /* a remembered row's recall glide */
 #define HOME_SLIDE_MS 200 /* Cover Flow's and the carousel's wheel step */
 #define HOME_FAST_SLIDE_MS 120 /* ... and within HOME_FAST_WINDOW_MS of the last */

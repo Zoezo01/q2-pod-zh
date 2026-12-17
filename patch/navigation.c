@@ -1964,6 +1964,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         rect_t bar = r;
         int pill = !tile && corners ? sel_shape(g_menu.at[i], &bar) : 0;
         if (painter == SEL_STOPS && pill) {
+            ui_ink_raw(1); /* As on the square band, Graphite stays dark on paper. */
             fill_box(canvas, &bar, RGBA(S->tones[0]), pill);
         } else if (painter == SEL_STOPS) { /* Classic's full-width band */
             int lid = !!S->sel_top, tall = S->sel_tall_edge && r.h > geom(G_PITCH),

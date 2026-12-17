@@ -496,10 +496,14 @@ static int back_close(void *ctx, event_t *event) {
 void back_arm(void) {
     widget_t *win = window_manager_get_top_window(window_manager());
     back_end(), bk.win = 0;
-    if (!classic_pages() || !theme()->cf.land_back_ms || !fl.panel || cf.scoped == PLAYLISTS ||
-        np_layout() != NP_IPOD || !win || win == cf.page ||
+    if (!classic_pages() || !fl.panel || np_layout() != NP_IPOD || !win || win == cf.page ||
         tk_strcmp(widget_get_prop_str(win, "name", ""), "playing_page"))
         return;
+    /* Before the window manager's open idle, leave each direction to its cover motion.
+     * A playlist can land too, but has no flight back to the shelf. */
+    if (land.front) widget_set_prop_str(win, "open_anim_hint", "");
+    if (!theme()->cf.land_back_ms || cf.scoped == PLAYLISTS) return;
+    widget_set_prop_str(win, "close_anim_hint", "");
     bk.win = win;
     widget_on(win, EVT_WINDOW_CLOSE, back_close, win);
 }
