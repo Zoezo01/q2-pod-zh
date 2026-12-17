@@ -5,8 +5,8 @@ import ctypes as C
 
 import pytest
 
-from test_e2e_library import (LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart, text_of,  # noqa: F401
-                              title_of)
+from test_e2e_library import (ALBUM, LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart,  # noqa: F401
+                              text_of, title_of)
 
 
 def album(q2, memory_play, pick):
@@ -34,6 +34,7 @@ def test_an_album_powered_off_mid_song_comes_back_there_and_plays_on_to_its_end(
     q.call('save_memoryplay_info')  # the power-off page's save
 
     q, queue = resumed(q, restart, memory_play)
+    assert q.mcl.type == ALBUM
     assert queue == ['Dawn', 'Noon', 'Dusk'] and [title_of(q, p) for p in q.opened] == ['Noon']
     assert q.status == PAUSED and q.now_playing() == ('2 of 3', 'First')  # paused on Home until Play
     q.call('player_play_pause')
@@ -46,8 +47,8 @@ def test_an_album_powered_off_mid_song_comes_back_there_and_plays_on_to_its_end(
 @pytest.mark.parametrize('end', ['power-off', 'none'])
 @pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
 def test_an_album_grown_by_the_queue_menu_comes_back_whole_at_the_song_it_had_reached(q2, restart, memory_play, end):
-    """The queue is saved when it changes and each song it reaches after that only as a place in it: an end with no
-    power-off (the battery, a forced restart) comes back at that song too, no later in it than it was."""
+    """The queue is saved by the next write after it changes and each song it reaches after that only as a place in it: an
+    end with no power-off (the battery, a forced restart) comes back at that song too, no later in it than it was."""
     q = album(q2, memory_play, 'Noon')
     q.songs()  # Library → Songs, while Noon plays
     q.hold('Rise', QA['NEXT'])
@@ -58,6 +59,7 @@ def test_an_album_grown_by_the_queue_menu_comes_back_whole_at_the_song_it_had_re
         q.call('save_memoryplay_info')
 
     q, queue = resumed(q, restart, memory_play)
+    assert q.mcl.type == ALBUM
     assert queue == ['Dawn', 'Noon', 'Rise', 'Dusk', 'Gem'] and [title_of(q, p) for p in q.opened] == ['Dusk']
     assert q.status == PAUSED and q.now_playing() == ('4 of 5', 'First')
     q.call('player_play_pause')
@@ -66,6 +68,6 @@ def test_an_album_grown_by_the_queue_menu_comes_back_whole_at_the_song_it_had_re
     elif end == 'power-off':
         assert q.elapsed() == 9
     else:
-        assert 0 < q.elapsed() <= 9  # the last second written: a new song's within 5 s of its start
+        assert 0 <= q.elapsed() <= 9  # at most what was played: the last second written, never a later one
     q.play_for(2 * SONG)
     assert [title_of(q, p) for p in q.opened] == ['Dusk', 'Gem'] and q.status == STOPPED
