@@ -628,6 +628,12 @@ FOLDER_NAME = ((0x5367b0, 0x24050200, 0x240601ff),  # a2 = 511
                (0x5367c4, 0x8e260008, 0x8e250008))  # a1 = record->name
 # mclNextSong's shuffle pick; the payload calls the stock pick, then applies a pending Play next.
 SHUFFLE_CALL = (0x5c43a4, 0x0411e7ca)  # bal mcl_shuffle_pick; its delay slot (a0=1) stays
+# mclLoadPlayList has assigned the queue. Only the separate shuffle pool grows.
+# Keep deque_size's result in s3 (the source list, last used by deque_assign).
+SHUFFLE_FILL = ((0x5c0b58, 0x0222102b, 0x00409825),  # move s3,v0
+                (0x5c0b5c, 0x14400008, 0x16330008),  # bne s1,s3,push
+                (0x5c0b94, 0x1000ffed, 0x1000fff1),  # back to bne, which restores gp in its slot
+                (0x5c0b98, 0x8fbc0010, 0x00001025))  # return 0, also when the last push clobbers v0
 # Wi-Fi names (patch/wifi_name.c): the two calls of stock's \x-only decoder, networkGetWifiResult's (jalr, from the
 # stack slot 0x31c) and networkGetConnectName's (bal), and networkGetSsidList's strchr for a saved name's and a saved
 # password's closing quote (jalr, delay slot a0 stays). Each becomes a jal to its payload function, which takes the
@@ -862,6 +868,9 @@ RECORD_SORTS = {
     4: (0x5dee40, 0x5df078, 0x5df444, 0x5d9510),
     36: (0x50d894, 0x50df44, 0x50e198, 0x50e464, 0x50e730, 0x50e9fc),
 }
+# stsonginfo_copy's eleven strlen loads, 16 words apart. The last field runs
+# straight into the numeric copies, without the others' final gp restore.
+SONG_STRINGS = 0x5ca244
 # V1.39's SQLite row callbacks: the branch or strlen call with the id store in its delay
 # slot, where the text copies end, the toolsFreeStSongInfo call, the register holding argv
 # ($s0 or $s2), and the column for each stSongInfo string from REC_NAME to REC_ALBUM_ARTIST.
@@ -2884,6 +2893,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         patch_word(patched, address, old, new, 'artist detail opens on Albums')
     patch_word(patched, *SHUFFLE_CALL, jal(ps['ringnav_shuffle']),
                'shuffle honours Play next')
+    for entry in SHUFFLE_FILL:
+        patch_word(patched, *entry, 'read the queue size once when filling the shuffle pool')
     for address, old, name in WIFI_NAME_CALLS:
         patch_word(patched, address, old, jal(ps[name]), 'Wi-Fi names: escapes and quotes')
     patch_word(patched, *HOLD_RETURN, jal(ps['compact_now_playing']),
@@ -3094,6 +3105,19 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, PLAYLIST_ADD_THREAD-4) == lw['tk_thread_create'] and word(raw_demo, PLAYLIST_ADD_THREAD+4) == 0x248448c0,
           'playlist add: expected tk_thread_create(localmusic_playlist_add_selected)')  # addiu a0, a0, 0x4750
     patch_word(patched, PLAYLIST_ADD_THREAD, 0x0320f809, jal(ps['ringnav_playlist_add']), "one song's add runs on the UI thread")
+    # Keep the null checks, old fields' frees and separate ownership. strdup returns
+    # the new pointer in v0. Store it in the jump's delay slot, skipping malloc/strcpy.
+    for i, field in enumerate(range(4, 0x30, 4)):
+        start = SONG_STRINGS + i * 64
+        test = start - (4 if i else 8)  # only the first null check restores gp in its delay slot
+        resume = start + (52 if field == 0x2c else 56)
+        check(word(raw_demo, test) == branch(0x10800000, test, resume) and
+              word(raw_demo, start + 4) == 0x0320f809 and word(raw_demo, start + 12) == 0x8fbc0010 and
+              word(raw_demo, start + 36) == 0xae020000 | field and word(raw_demo, start + 40) == lw['strcpy'] and
+              word(raw_demo, start + 48) == 0x8e250000 | field, f'{start:#x}: unexpected song string copy')
+        patch_word(patched, start, lw['strlen'], lw['strdup'], 'duplicate a song string')
+        patch_word(patched, start + 16, lw['malloc'], j(resume), 'skip the second string walk')
+        patch_word(patched, start + 20, 0x0320f809, 0xae020000 | field, 'store the duplicate in the row')
     # SQLite's strings live through the callback. Borrow them for the row at sp+24:
     # _deque_push_back makes its own copy (0x5ca0ec) before returning. Leave stock's
     # validation, number conversions and push in place, and skip freeing borrowed text.

@@ -271,6 +271,7 @@ class LibraryRowMachine(Machine):
         self.handlers[0x1000014] = 'row:malloc'
         self.handlers[0x1000010] = 'row:free'
         self.handlers[syms['strcpy@GLIBC_2.0']] = 'row:strcpy'
+        self.handlers[syms['strdup@GLIBC_2.0']] = 'row:strdup'
         self.handlers[syms['_deque_push_back']] = 'row:push'
         self.word(syms['tools_pdeq_directory'], 42)
 
@@ -279,8 +280,9 @@ class LibraryRowMachine(Machine):
         if not name.startswith('row:'): return super().hook(u, address, size, unused)
         a, b = (u.reg_read(r) for r in REGS[:2])
         result = 0
-        if name == 'row:malloc':
-            result = self.alloc(a)
+        if name in ('row:malloc', 'row:strdup'):
+            result = self.alloc(a) if name == 'row:malloc' else self.string(self.text(a))
+            self.duplicates += name == 'row:strdup'
             self.live.add(result)
         elif name == 'row:free':
             self.live.remove(a)
@@ -297,7 +299,7 @@ class LibraryRowMachine(Machine):
         self.returns(result, clobber=True)
 
     def read(self, callback, values):
-        self.live, self.row, self.frees = set(), 0, 0
+        self.live, self.row, self.frees, self.duplicates = set(), 0, 0, 0
         args = self.alloc(4 * len(values))
         strings = [self.string(v) if v is not None else 0 for v in values]
         for i, s in enumerate(strings): self.word(args + 4*i, s)
@@ -325,7 +327,28 @@ for callback, values in ((0x509ed8, song), (0x509ed8, song[:3] + [None, '', None
     current = new_rows.read(callback, values)
     assert current and current == original, hex(callback)
     assert stock_rows.frees == len(stock_rows.live) and new_rows.frees == 0, hex(callback)
+    assert new_rows.duplicates == len(new_rows.live)
     assert new_rows.read(callback, values[:-1]) is None
     if len(values) != 18:
         for empty in ('', None): assert new_rows.read(callback, [values[0], empty, *values[2:]]) is None
+passed()
+
+# Queue assignments also replace populated rows, including the online fields
+# that a SQLite song never fills. A second copy clears every other field.
+m = new_rows
+src, dst, ok = m.alloc(O['REC_SIZE']), m.alloc(O['REC_SIZE']), m.alloc(4)
+for step in (1, 2):
+    m.duplicates = m.frees = 0
+    for i in range(1, 12):
+        m.word(src + 4*i, m.string(f'field {i}') if i % step == 0 else 0)
+    m.word(ok, 0)
+    m.call(address=0x5ca0ec, args=(dst, src, ok, 0), gap=0)
+    assert m.get(ok) == 1 and m.frees == (0 if step == 1 else 11)
+    assert m.duplicates == len(m.live) == 11 // step
+    for i in range(1, 12):
+        value = m.get(dst + 4*i)
+        if i % step == 0:
+            assert value in m.live and m.text(value) == f'field {i}'
+        else:
+            assert not value
 passed()

@@ -1401,6 +1401,7 @@ static void reverse_rows(void *queue, unsigned from, unsigned to) {
 unsigned playback_queue_insert(void *queue, void *add, int next) {
     unsigned size = deque_size(queue), n = deque_size(add), pos = (unsigned)M(MCL_POS);
     unsigned at = next && pos < size ? pos + 1 : size;
+    void *pool = P(MCL_POOL, 0);
     for (unsigned i = 0; i < n; ++i) _deque_push_back(queue, deque_at(add, i));
     /* Play Next turns the new rows, the only copies, from the end to at in place: rebuilding the
      * deque held a library-wide queue twice, and two copies of 47,283 songs got demo OOM-killed. */
@@ -1408,18 +1409,18 @@ unsigned playback_queue_insert(void *queue, void *add, int next) {
         reverse_rows(queue, at, size);
         reverse_rows(queue, size, size + n);
         reverse_rows(queue, at, size + n);
-    }
-    void *pool = P(MCL_POOL, 0);
-    for (unsigned i = 0, count = deque_size(pool); i < count; ++i) {
-        int *index = deque_at(pool, i);
-        if ((unsigned)*index >= at) *index += (int)n;
+        /* An append leaves every old index in place, even with a full shuffle pool. */
+        for (unsigned i = 0, count = deque_size(pool); i < count; ++i) {
+            int *index = deque_at(pool, i);
+            if ((unsigned)*index >= at) *index += (int)n;
+        }
+        if (M(MCL_LASTPOS) != -1 && (unsigned)M(MCL_LASTPOS) >= at) M(MCL_LASTPOS) += (int)n;
+        /* back_to is the previous index + 1 (0 none), shifted like the rest */
+        if (back_to && (unsigned)back_to - 1 >= at) back_to += (int)n;
+        for (unsigned i = 0; i < heard.n; ++i)
+            if (heard.idx[i] >= at) heard.idx[i] += n;
     }
     for (unsigned i = 0; i < n; ++i) _deque_push_back(pool, (int)(at + i));
-    if (M(MCL_LASTPOS) != -1 && (unsigned)M(MCL_LASTPOS) >= at) M(MCL_LASTPOS) += (int)n;
-    /* back_to is the previous index + 1 (0 none), shifted like the rest */
-    if (back_to && (unsigned)back_to - 1 >= at) back_to += (int)n;
-    for (unsigned i = 0; i < heard.n; ++i) /* the Shuffle button's songs counted, shifted too */
-        if (heard.idx[i] >= at) heard.idx[i] += n;
     heard.size += n;
     /* A preload always targets pos+1 (or the wrap); only an insert there makes it stale. */
     if (M(MCL_PRELOAD) == 1 && at == pos + 1) {
@@ -1447,8 +1448,12 @@ int playback_queue_remove(unsigned at) {
     deque_pop_back(q);
     unsigned n = pool ? deque_size(pool) : 0;
     for (unsigned i = 0; i < n; ++i) {
-        int x = *(int *)deque_at(pool, i);
-        if ((unsigned)x != at) *(int *)deque_at(pool, k++) = (unsigned)x > at ? x - 1 : x;
+        int *slot = deque_at(pool, i);
+        unsigned x = (unsigned)*slot;
+        if (x == at) continue;
+        if (k != i) slot = deque_at(pool, k);
+        *slot = (int)(x - (x > at));
+        ++k;
     }
     for (; n > k; --n) deque_pop_back(pool);
     if (pos > at && pos < size) {

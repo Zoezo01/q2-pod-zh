@@ -456,6 +456,10 @@ demo	0x5c000c	0x4	mcl_parse_lrc_file	`addiu $6, $zero, 0x600` (4th of 5 such), b
 demo	0x5c001c	0x4	mcl_parse_lrc_file	`addiu $7, $17, -0x583c` (3rd of 3 such), before 2nd of 2 calls to sprintf, after "GB18030"; tools/build.py ICONV_WORDS
 demo	0x5c0034	0x4	mcl_parse_lrc_file	the load of $25 for 2nd of 2 calls to sprintf, after "GB18030"; tools/build.py ICONV_CMD_CALLS
 demo	0x5c0038	0x4	mcl_parse_lrc_file	2nd of 2 calls to sprintf, after "GB18030"; tools/build.py ICONV_CMD_CALLS
+demo	0x5c0b58	0x4	mclLoadPlayList	`sltu $2, $17, $2`; tools/build.py SHUFFLE_FILL
+demo	0x5c0b5c	0x4	mclLoadPlayList	`bnez $2, +9 words`; tools/build.py SHUFFLE_FILL
+demo	0x5c0b94	0x4	mclLoadPlayList	`b -18 words`; tools/build.py SHUFFLE_FILL
+demo	0x5c0b98	0x4	mclLoadPlayList	`lw $gp, 0x10($sp)` (5th of 5 such); tools/build.py SHUFFLE_FILL
 demo	0x5c14c0	0x4	mclSetPlayMode	`move $16, $2`; patch/playback.c playback_queue_insert
 demo	0x5c33f8	0x4	mcl_send_play_url	3rd of 4 calls to mclSetMute, after "killall -9 hciplayer"; patch/crossfade.c press_stamp, patch/peq_player.c DSD_FILE, tools/build.py START_MUTE_CALL
 demo	0x5c3410	0x4	mcl_send_play_url	3rd of 3 calls to usleep, after "killall -9 hciplayer"; patch/crossfade.c press_stamp, patch/tidal.c app_track, tools/build.py START_SLEEP_CALL
@@ -471,6 +475,7 @@ demo	0x5c72ac	0x4	networkGetWifiResult	1st of 2 calls to a pointer, after "/tmp/
 demo	0x5c72d4	0x4	networkGetWifiResult	`sb $zero, 0x103($2)`, after "/tmp/scan_result"; patch/wifi_name.c wifi_name_scan
 demo	0x5c8a60	0x4	networkGetSsidList	1st of 6 calls to strchr, after "ssid=""; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
 demo	0x5c8bd4	0x4	networkGetSsidList	3rd of 6 calls to strchr, after "psk=""; patch/wifi_name.c, tools/build.py WIFI_NAME_CALLS
+demo	0x5ca244	0x4	stsonginfo_copy	the load of $25 for 1st of 11 calls to strlen; tools/build.py SONG_STRINGS
 demo	0x5ca720	0x4	platformTypeRegister	`addiu $4, $zero, 0x58`, after "stPlayCommandInfo"; patch/offsets.inc REC_SIZE
 demo	0x5ccb30	0x4	tools_db_open	the load of $25 for the only call to sqlite3_open; tools/build.py STOCK_DB_OPEN, tools/build.py build
 demo	0x5ccb34	0x4	tools_db_open	the only call to sqlite3_open; tools/build.py STOCK_DB_OPEN
