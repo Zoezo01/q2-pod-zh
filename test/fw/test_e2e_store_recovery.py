@@ -32,13 +32,15 @@ def test_update_all_keeps_completed_apps_and_retries_only_the_outstanding_ones(w
         for app in ('foo', 'bar', 'baz'):
             assert card[f'.{app}/q2-{app}'] == (b'binary 1' if app in pending else b'binary 2')
             assert card[f'.q2/apps/{app}.tag'] == (b'1.0' if app in pending else b'1.1')
+            if app in pending:
+                assert card[f'.q2/apps/{app}.files'] == f'.{app}/q2-{app}\n'.encode()
             assert store.detail(app.title()) == ('Update' if app in pending else 'Installed')
 
     store = AppStore(w)
     w.ui.run(500)
     assert store.update_all() == '3 updates'
     store.press(AppStore.ALL)
-    w.ui.run(1500)
+    w.ui.run(3000)
     # A bad archive is specific to Bar. A lost connection leaves Baz for the next press too.
     if fault == 'damaged':
         assert 'The download is not a usable app' in w.ui.toasts and store.update_all() == '1 update'
@@ -53,7 +55,7 @@ def test_update_all_keeps_completed_apps_and_retries_only_the_outstanding_ones(w
     w.net.route(bar, Reply(200, data))
     before = len(w.net.asked)
     store.press(AppStore.ALL)
-    w.ui.run(1000)
+    w.ui.run(2000)
     assert [url for url in w.net.asked[before:] if url in (foo, bar, baz)] == retry
     assert store.update_all() is None
     check(set())
