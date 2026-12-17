@@ -42,7 +42,8 @@ def test_retrying_a_settings_import_restores_the_layout_but_keeps_this_players_l
     try:
         boot_imported(q)
         assert now_playing(q) == b'playing_page_stock'  # the imported centred layout
-        assert q.var('g_volume').value == 18
+        assert q.var('g_volume').value == 18 and q.var('g_maxvolume').value == 42
+        assert q.flash.get('Q2POD', 'BTVAABBCCDDEEFF') == '73'  # the cap applies on connection
         # A remembered level, a remembered level above the local limit, then an unknown device.
         for mac, expected in [(A_MAC, 21), (B_MAC, 42), ('11:22:33:44:55:66', 13)]:
             bt_device(q.fw, mac)
