@@ -7,9 +7,8 @@ from test_source import PAUSED, PAUSED_TRACK, PLAYING, SINK, Trip
 JACK, BLUETOOTH, USB = (0, b'plughw:0,0 h40\n'), (1, b'plug:bluealsa 40\n'), (2, b'usb h40\n')
 
 
-def test_an_output_changed_at_each_turn_is_the_one_the_source_s_sink_opens(fw, mcl, mixer):
-    mixer.value = 0  # a USB DAC with its own volume
-    t = Trip(fw, pause_after=100, sink_after=600)
+def test_an_output_changed_at_each_turn_is_the_one_the_source_s_sink_opens(fw, mcl):
+    t = Trip(fw, pause_after=100)
     volume = b'v' + bytes([fw.fn('headset_gain', C.c_int)()])
 
     def change(output):
