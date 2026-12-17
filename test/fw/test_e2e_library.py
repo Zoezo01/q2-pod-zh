@@ -1231,6 +1231,41 @@ def test_a_long_file_paused_and_powered_off_comes_back_at_its_place(q2, restart,
     assert q.seeks == seeks + [0] and len(q.opened) == opened and q.elapsed() == 1 and place(q, path) is None
 
 
+def test_picking_another_file_before_play_after_a_restart_keeps_both_places(q2, restart):
+    files, tags = music_card()
+    tags[EPISODE]['seconds'] = tags[NOVEL]['seconds'] = 45 * 60
+    q = q2(files, tags)
+    q.fw.var('g_memory_play', C.c_ubyte).value = TRACK
+    q.update()
+
+    def pick(player, path):
+        folder, name = path.rsplit('/', 1)
+        player.folder(folder)
+        player.pick_file(name)
+
+    pick(q, NOVEL)
+    q.play_for(90)
+    pick(q, EPISODE)
+    q.play_for(45)
+    q.call('player_play_pause')
+    q.play_for(5)
+    assert place(q, NOVEL) == 90 and place(q, EPISODE) == 45
+    q.call('save_memoryplay_info')
+
+    q = restart(q, TRACK)
+    q.boot_resume()
+    q.play_for(3)
+    assert q.opened == [EPISODE] and q.status == PAUSED and q.elapsed() == 0 and not q.seeks
+
+    # Leave before Play. The paused zero mustn't replace the episode's place when the book opens.
+    pick(q, NOVEL)
+    q.play_for(3)
+    assert q.seeks == [90] and place(q, EPISODE) == 45
+    pick(q, EPISODE)
+    q.play_for(3)
+    assert q.opened == [EPISODE, NOVEL, EPISODE] and q.seeks == [90, 45]
+
+
 def test_a_podcast_skipped_to_its_end_goes_on_to_the_next_episode(q2):
     files, tags = music_card()
     second = EPISODE.replace('1.mp3', '2.mp3')
