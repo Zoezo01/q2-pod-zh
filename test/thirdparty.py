@@ -107,10 +107,12 @@ def main(argv):
                 # The firmware's bundle pins the roots of the hosts it talks to (not example.com's): GitHub for
                 # Network Update, the App Store and the Theme Store, and the asset host a download is redirected
                 # to (-L, its first byte); Last.fm and ListenBrainz; lyrics' and covers' hosts.
+                # ListenBrainz can stall on a GET to its submission endpoint. The same host's root
+                # gives an HTTP response after the TLS handshake even when the API is unavailable.
                 for url, *more in (('https://api.github.com/',), ('https://github.com/DiamondBond/q2-pod/releases/latest',),
                                    ('https://github.com/DiamondBond/q2-pod/releases/latest/download/update.tar', '-L', '-r', '0-0'),
                                    ('https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list',),
-                                   ('https://ws.audioscrobbler.com/2.0/',), ('https://api.listenbrainz.org/1/submit-listens',),
+                                   ('https://ws.audioscrobbler.com/2.0/',), ('https://api.listenbrainz.org/',),
                                    ('https://lrclib.net/api/search?track_name=x',),
                                    ('https://musicbrainz.org/ws/2/release/?fmt=json&limit=1&query=x',),
                                    ('https://itunes.apple.com/search?entity=album&limit=1&term=x',), ('https://coverartarchive.org/',)):
