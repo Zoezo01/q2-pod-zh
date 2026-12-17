@@ -147,6 +147,8 @@ int ringnav_sleep(void *loop) {
     if ((st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)) || /* off the art page */
         (st.rate_on && classic_pages()))                                 /* over the picker */
         *(volatile signed char *)BC_IDLE = BC_IDLE_FULL;
+    else if (st.np_spin && g_backlight_status)
+        theme_pictures_poll();
     if (st.bc[0] && np_track() != st.bc_track) bc_show();
     if (!g_backlight_status) {
         st.dark |= 1;

@@ -442,7 +442,6 @@ void card_theme_ran(void) {
 /* power_poll: the count off once due, and a note. */
 void card_theme_poll(void) {
     if (ct.try_at && time_now_ms() - ct.try_at >= CT_TRY_MS) card_theme_ran();
-    theme_pictures_poll();
     const char *said = ct.note;
     if (said) ct.note = 0, toast(tr(said)); /* first: a toast's dialog polls here again */
 }

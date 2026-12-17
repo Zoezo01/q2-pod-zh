@@ -10,7 +10,7 @@ import pytest
 
 from conftest import O, block, rgba
 from test_card_theme import DST, INDEX, PICK, TRY, card, start, theme_file  # noqa: F401 (card: a fixture)
-from test_nav_loop import Clock
+from test_nav_loop import Clock, stock_bytes  # noqa: F401 (stock_bytes: a fixture)
 from test_nav_paint import Canvas, gradient_hook, paint_bg, rect, strings, system_bar, world  # noqa: F401 (world: a fixture)
 from test_nav_painters import Canvas as RowCanvas
 from test_nav_painters import Ui, g, library
@@ -566,18 +566,18 @@ def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_chang
     pair(0)
     paint()
     assert opacity == [(cover, 0)]
-    draws = [(2, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
-    assert pics.draws == draws and len(pics.made) == 3  # overlay, mask and one cover
-    assert pics.picture(2)[4][-4:] == bytes((3, 3, 7, 64))
+    draws = [(1, (0, 0, 8, 8), (7, 9, 8, 8)), (0, (0, 0, 10, 10), (6, 8, 10, 10))]
+    assert pics.draws == draws and len(pics.made) == 2  # overlay and one cover
+    assert pics.picture(1)[4][-4:] == bytes((3, 3, 7, 64))
     paint()
     assert pics.draws == draws * 2 and len(pics.loads) == len(pics.unloads) == 3
     world[cover].props['image'] = 'changed'
     card.files['changed'] = png(5, 5, 6)
     paint()
-    assert pics.picture(3)[4][-4:] == bytes((4, 4, 7, 128))
+    assert pics.picture(2)[4][-4:] == bytes((4, 4, 7, 128))
     pair(1)
     paint()
-    assert opacity[-1] == (cover, 255) and pics.destroyed == list(pics.made)[2:]
+    assert opacity[-1] == (cover, 255) and pics.destroyed == list(pics.made)[1:]
     assert len(pics.draws) == 6
 
 
@@ -586,46 +586,58 @@ def test_a_masked_cover_not_square_shows_its_middle_unstretched(fw, card, st, wo
     _, pics, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(2, 2, 6)})
     card.files['album'] = png(w, h, 6)
     paint()
-    assert pics.picture(1)[4][-4:] == bytes((*last, 7, 255))  # stretched, it was the corner: (7, 3) or (3, 7)
-
-
-def test_mask_alpha_rounds_down_for_every_pair_of_bytes(fw, card):
-    pics = Pictures(fw, card)
-    cover, mask = (pics.create(256, 256, 1024, RGBA8888) for _ in range(2))
-    pics.pixels[cover][0].raw = b''.join(bytes((1, 2, 3, a)) * 256 for a in range(256))
-    pics.pixels[mask][0].raw = b''.join(bytes((0, 0, 0, b)) for b in range(256)) * 256
-    apply = fw.fn('theme_pictures__mask_cover', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_int)
-    assert apply(cover, None, mask, 0)
-    assert pics.picture(0)[4][3::4] == bytes(a * b // 255 for a in range(256) for b in range(256))
+    assert pics.picture(0)[4][-4:] == bytes((*last, 7, 255))  # stretched, it was the corner: (7, 3) or (3, 7)
 
 
 @pytest.mark.parametrize('spin', [False, True])
-def test_failed_mask_lock_releases_each_cover_once_and_retries(fw, card, st, world, spin):
+def test_mask_alpha_rounds_down_for_every_pair_of_bytes(fw, card, spin):
+    pics = Pictures(fw, card)
+    cover = pics.create(256, 256, 1024, RGBA8888)
+    frame = pics.create(256, 256, 1024, RGBA8888) if spin else cover
+    pics.pixels[cover][0].raw = b''.join(bytes((1, 2, 3, a)) * 256 for a in range(256))
+    mask = C.create_string_buffer(struct.pack('<II', 256, 256) + bytes(range(256)) * 256)
+    apply = fw.fn('theme_pictures__mask_cover', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_int)
+    assert apply(frame, cover if spin else None, mask, 0)
+    assert pics.picture(-1)[4][3::4] == bytes(a * b // 255 for a in range(256) for b in range(256))
+
+
+@pytest.mark.parametrize('spin', [False, True])
+def test_failed_output_lock_releases_each_cover_once_and_retries(fw, card, st, world, spin):
     cover, pics, opacity, _, paint = cover_page(fw, card, st, world, {'mask.png': png(3, 5, 6)},
                                                 lines=(b'cover spin',) if spin else ())
-    fw.mock('bitmap_lock_buffer_for_read', lambda bm, *_: 0 if pics.name(bm) == 0 else C.addressof(pics.pixels[bm][0]))
+    writes = iter([True, False])
+    fw.mock('bitmap_lock_buffer_for_write', lambda bm, *_: C.addressof(pics.pixels[bm][0]) if next(writes) else 0)
     paint()
     assert not pics.draws and not opacity
-    assert sorted(map(pics.name, pics.destroyed)) == ([1, 2] if spin else [1])
-    fw.mock('bitmap_lock_buffer_for_read', lambda bm, *_: C.addressof(pics.pixels[bm][0]))
+    assert sorted(map(pics.name, pics.destroyed)) == ([0, 1] if spin else [0])
+    fw.mock('bitmap_lock_buffer_for_write', lambda bm, *_: C.addressof(pics.pixels[bm][0]))
     paint()
     assert opacity == [(cover, 0)] and len(pics.draws) == 1
+
+
+@pytest.fixture
+def poll(fw, stock_bytes):
+    """A real UI pass, including its existing slide check and idle sleep."""
+    for at in ('KEY_LOCKOUT', 'BOOT_KEY_GUARD', 'RETURN_RELEASE_LATCH', 'BC_IDLE'):
+        stock_bytes(O[at], 1)
+    run = fw.fn('ringnav_sleep', C.c_int, C.c_void_p)
+    return lambda: run(None)
 
 
 @pytest.mark.parametrize('line, ms', [(b'cover spin', 33), (b'cover spin 25', 25), (b'cover spin 400', 400),
                                       (b'cover spin 24', 0), (b'cover spin 401', 0), (b'cover spin x', 0),
                                       (b'cover spin 50 60', 0)])
-def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, world, line, ms):
+def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, world, poll, line, ms):
     clock, playing = Clock(fw), [2]
     fw.mock('mclGetPlayStatus', lambda *_: playing[0])
     g(fw, 'g_backlight_status', 1)
     _, pics, _, _, paint = cover_page(fw, card, st, world, {'mask.png': png(8, 8, 6)}, lines=(line,))
     shown = []
     fw.mock('widget_invalidate_force', lambda w, r, *_: shown.append(rect(r)) or 0)
-    poll = fw.fn('theme_pictures_poll', None)
     paint()
     loads, made = len(pics.loads), len(pics.made)
-    assert not pics.destroyed and made == (3 if ms else 2)  # a second cover only for spin
+    assert not pics.destroyed and made == (2 if ms else 1)  # a second cover only for spin
+    assert bool(st('np_spin', C.c_void_p).value) == bool(ms)
     for _ in range(45):  # 45 steps: 90 degrees
         clock.now += max(ms, 25)
         poll()
@@ -639,10 +651,11 @@ def test_cover_spin_turns_the_one_cropped_copy_while_a_song_plays(fw, card, st, 
     playing[0] = 3
     poll()
     assert len(shown) == (45 if ms else 0)  # not yet due, then paused
+    assert fw.calls('sleep_ms')[-1][1][0] == O['IDLE_SLEEP_MS']
 
 
 @pytest.mark.parametrize('away', ['hidden', 'dark', 'other page', 'not on top'])
-def test_cover_spin_takes_no_step_while_the_cover_is_not_seen(fw, card, st, world, away):
+def test_cover_spin_takes_no_step_while_the_cover_is_not_seen(fw, card, st, world, poll, away):
     clock = Clock(fw)
     fw.mock('mclGetPlayStatus', lambda *_: 2)
     g(fw, 'g_backlight_status', 1)
@@ -659,16 +672,35 @@ def test_cover_spin_takes_no_step_while_the_cover_is_not_seen(fw, card, st, worl
     if away == 'not on top':
         world.window('localmusic_page')
     clock.now += 1000
-    fw.fn('theme_pictures_poll', None)()
+    before = len(fw.calls('widget_get_visible'))
+    poll()
     assert not shown
+    checks = [args[0] for _, args in fw.calls('widget_get_visible')[before:]]
+    assert checks.count(cover) == (away == 'hidden')
 
 
+def test_no_memory_for_the_spin_frame_keeps_a_still_cover(fw, card, st, world, poll):
+    Clock(fw)
+    g(fw, 'g_backlight_status', 1)
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    cover, pics, opacity, _, paint = cover_page(fw, card, st, world, {'mask.png': png(3, 5, 6, alpha=128)},
+                                               lines=(b'cover spin',))
+    fw.mock('bitmap_create_ex', lambda *args: 0 if pics.made else pics.create(*args))
+    paint()
+    assert opacity == [(cover, 0)] and pics.picture(0)[4][-4:] == bytes((3, 3, 7, 64))
+    assert not st('np_spin', C.c_void_p).value
+    poll()
+    paint()
+    assert len(pics.draws) == 2 and pics.loads.count('album') == 1 and len(fw.calls('bitmap_create_ex')) == 2
+
+
+@pytest.mark.parametrize('lines', [(), (b'cover spin',)])
 @pytest.mark.parametrize('failure', ['no image', 'no memory', 'bad format', 'invalid mask', 'too large', 'no mask'])
-def test_unusable_mask_leaves_stock_cover_visible_with_its_overlay(fw, card, st, world, failure):
+def test_unusable_mask_leaves_stock_cover_visible_with_its_overlay(fw, card, st, world, failure, lines):
     files = {'overlay.png': png(6, 6, 6)}
     if failure != 'no mask':
         files['mask.png'] = png(4, 4, 2 if failure == 'invalid mask' else 6)
-    cover, pics, opacity, canvas, paint = cover_page(fw, card, st, world, files)
+    cover, pics, opacity, canvas, paint = cover_page(fw, card, st, world, files, lines)
     paint_bg(fw, st('np_win', C.c_void_p).value, canvas)
     if failure == 'no image':
         del card.files['album']
@@ -679,7 +711,7 @@ def test_unusable_mask_leaves_stock_cover_visible_with_its_overlay(fw, card, st,
     if failure == 'too large':
         world.box(cover, 7, 9, 257, 8)
     paint()
-    assert not opacity and not pics.draws
+    assert not opacity and not pics.draws and not st('np_spin', C.c_void_p).value
     fw.fn('theme_cover_overlay', None, C.c_void_p, C.c_void_p)(cover, canvas.p)
     x = (world.at(cover)[2] - 6) // 2
     assert pics.draws == [(0, (0, 0, 6, 6), (x, 1, 6, 6))]
