@@ -133,9 +133,13 @@ static unsigned earlier(const void *a, const void *b) {
     ringnav_name_cmp_pinyin((void *)a, (void *)b, &out);
     return out;
 }
+struct split_row {
+    void *row;
+    unsigned at;
+};
 static int by_name(const void *a, const void *b) {
-    void *x = *(void *const *)a, *y = *(void *const *)b;
-    return earlier(x, y) ? -1 : earlier(y, x) ? 1 : 0;
+    const struct split_row *x = a, *y = b;
+    return earlier(x->row, y->row) ? -1 : earlier(y->row, x->row) ? 1 : 0;
 }
 
 /* The fields a row's name can sit in: each one equal to the whole tag takes the name's part. */
@@ -157,12 +161,34 @@ static void push_part(void *out, void *row, const char *tag, const char *part) {
     _deque_push_back(out, rec);
 }
 
-/* The Artists (0xf004) or Genres (0xf006) list stock loaded, in place: each row whose name splits
- * is replaced by its names, each name listed once, the list in stock's order and the Unknown row
- * last. Returns its size. Out of memory for the names the list stays as stock left it. The rows,
- * the copies and the new rows are three lists held at once; ponytail: a library's artist list is a
- * few thousand rows, so that is well under a megabyte, and the copies are made as split_in_place
- * makes them. */
+/* Merge the appended names into stock's order. Send the original split tags to the tail
+ * for removal. Until the order is ready, dropping the appended rows restores stock's list. */
+static unsigned merge_parts(void *list, const char *split, unsigned rows, unsigned n, unsigned nn) {
+    unsigned end = n + nn, kept = n;
+    struct split_row *arr = calloc(nn ?: 1, sizeof *arr);
+    unsigned *to = calloc(end, sizeof *to);
+    if (!arr || !to) goto done;
+    for (unsigned j = 0; j < nn; ++j) arr[j] = (struct split_row){ deque_at(list, n + j), n + j };
+    qsort(arr, nn, sizeof *arr, by_name);
+    kept = 0;
+    for (unsigned i = 0, j = 0; i < rows || j < nn;) {
+        if (i < rows && split[i])
+            to[i++] = end--;
+        else if (j < nn && (i == rows || earlier(arr[j].row, deque_at(list, i))))
+            to[arr[j++].at] = ++kept;
+        else
+            to[i++] = ++kept;
+    }
+    if (rows < n) to[rows] = ++kept; /* Unknown stays last */
+    songs_order(list, to, n + nn);
+done:
+    free(arr), free(to);
+    for (unsigned i = n + nn; i > kept; --i) deque_pop_back(list);
+    return kept;
+}
+
+/* Artists (0xf004) or Genres (0xf006): append only names missing from the original list.
+ * Each push owns its strings, so the set can borrow them until the merge. */
 int tag_split_list(int cls, void *list) {
     int genre = cls == 0xf006, artists = !genre;
     unsigned n = deque_size(list), rows = n, parts = 0, nn = 0, longest = 0, i, j;
@@ -171,7 +197,6 @@ int tag_split_list(int cls, void *list) {
     unsigned field = genre ? REC_GENRE : REC_ARTIST;
     char *split = calloc(rows, 1), *part = 0;
     struct seen t = { 0, 0 };
-    void *news = 0, *out = 0, **arr = 0;
     struct span spans[TAG_PARTS];
     if (!split) return (int)n;
     for (i = 0; i < rows; ++i) { /* sized by the rows and their names' parts: one pass to count */
@@ -190,9 +215,10 @@ int tag_split_list(int cls, void *list) {
     while (t.mask < 2 * parts) t.mask = t.mask * 2 + 1;
     t.slot = calloc(t.mask + 1, sizeof *t.slot);
     part = calloc(longest + 1, 1);
-    if (!t.slot || !part) goto done;
-    news = song_list(), out = song_list();
-    if (!news || !out) goto done;
+    if (!t.slot || !part) {
+        free(t.slot), free(part), free(split);
+        return (int)n;
+    }
     for (i = 0; i < rows; ++i) { /* a name that stays wins over any part equal to it */
         if (split[i]) continue;
         const char *name = P(deque_at(list, i), field) ?: "";
@@ -200,39 +226,20 @@ int tag_split_list(int cls, void *list) {
     }
     for (i = 0; i < rows; ++i) {
         if (!split[i]) continue;
-        void *row = deque_at(list, i);
-        const char *name = P(row, field);
+        const char *name = P(deque_at(list, i), field);
         unsigned m = split_tag(name, artists, spans);
         for (j = 0; j < m; ++j) {
             memcpy(part, name + spans[j].at, spans[j].len);
             part[spans[j].len] = 0;
             const char **slot = seen_slot(&t, part);
             if (*slot) continue;
-            push_part(news, row, name, part);
-            *slot = P(deque_at(news, nn++), field);
+            push_part(list, deque_at(list, i), name, part);
+            *slot = P(deque_at(list, n + nn++), field);
         }
     }
-    arr = calloc(1, (nn ? nn : 1) * sizeof *arr);
-    if (!arr) goto done;
-    for (j = 0; j < nn; ++j) arr[j] = deque_at(news, j);
-    qsort(arr, nn, sizeof *arr, by_name);
-    for (i = 0, j = 0;;) {
-        while (i < rows && split[i]) ++i;
-        if (i < rows && (j >= nn || !earlier(arr[j], deque_at(list, i))))
-            _deque_push_back(out, deque_at(list, i++));
-        else if (j < nn)
-            _deque_push_back(out, arr[j++]);
-        else
-            break;
-    }
-    if (rows < n) _deque_push_back(out, deque_at(list, n - 1));
-    songs_replace(list, out);
-    out = 0;
-    n = deque_size(list);
-done:
-    free(t.slot), free(part), free(arr), free(split);
-    if (news) deque_destroy(news);
-    if (out) deque_destroy(out);
+    free(t.slot), free(part);
+    n = merge_parts(list, split, rows, n, nn);
+    free(split);
     return (int)n;
 }
 

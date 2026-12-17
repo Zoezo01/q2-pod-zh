@@ -448,6 +448,10 @@ def test_split_names_are_listed_once_each_in_stock_order_and_unknown_last(fw, de
     spec = [('Alpha', 1), ('Beta; Gamma', 2), ('Delta / Alpha', 3), ('Zulu', 4), (None, -1)]
     assert run(fw, deques, 0xf004, spec) == (6, [('Alpha', 1), ('Beta', 2), ('Delta', 3), ('Gamma', 2), ('Zulu', 4),
                                                  (None, -1)])
+    rows, _ = deques
+    assert rows.peak == len(spec) + 3 and rows.live() == 6
+    assert len(fw.calls('fw__deque_push_back')) == 3
+    assert not fw.calls('fw__create_deque') and not fw.calls('fw_deque_assign')
 
 
 @pytest.mark.parametrize('cls, want', [(0xf004, ['Beta', 'Gamma']), (0xf005, ['Beta; Gamma'])])
@@ -714,10 +718,19 @@ def test_out_of_memory_for_the_longest_part_leaves_the_list_as_stock_has_it(fw, 
     assert faults.failed(fw) and got == (2, spec)
 
 
+def test_no_room_to_merge_drops_only_the_appended_rows(fw, deques):
+    Config(fw, SPLITARTISTS=1)
+    rows, _ = deques
+    spec = [('Alpha', 1), ('Beta; Alpha', 2), (None, -1)]
+    fw.mock('fw__deque_push_back', lambda q, v, *_: rows.push(q, v) or faults.arm(fw, calloc_from=1))
+    got = run(fw, deques, 0xf004, spec)
+    faults.arm(fw)
+    assert faults.failed(fw) and got == (len(spec), spec)
+    assert rows.peak == len(spec) + 1 and rows.live() == len(spec)
+
+
 def test_building_the_list_holds_nothing_after_it(fw, deques):
-    """The names it keeps to drop repeats, their table, the names it copies and the rows it sorts are freed, and its
-    own two lists of rows let go: what is held after is the list. Yes and Pink sit at the two ends of the names'
-    table."""
+    """Only the final rows survive the merge. Yes and Pink sit at the two ends of the names' table."""
     Config(fw, SPLITARTISTS=1)
     rows, _ = deques
     held = faults.held(fw)
