@@ -7,6 +7,7 @@ import pytest
 
 from test_e2e_library import (ALBUM, LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart,  # noqa: F401
                               text_of, title_of)
+from test_playback import QUEUE_FILE
 
 
 def album(q2, memory_play, pick):
@@ -71,3 +72,44 @@ def test_an_album_grown_by_the_queue_menu_comes_back_whole_at_the_song_it_had_re
         assert 0 <= q.elapsed() <= 9  # at most what was played: the last second written, never a later one
     q.play_for(2 * SONG)
     assert [title_of(q, p) for p in q.opened] == ['Dusk', 'Gem'] and q.status == STOPPED
+
+
+@pytest.mark.parametrize('recovers, expected, playing, at', [
+    (False, ['Dawn', 'Noon', 'Dusk'], 'Noon', 12),
+    (True, ['Dawn', 'Noon', 'Rise', 'Dusk'], 'Rise', 7),
+], ids=['still-failing', 'recovered'])
+def test_an_album_restarts_after_play_next_fails_to_save(q2, restart, recovers, expected, playing, at):
+    q = album(q2, LOCATION, 'Dawn')
+    q.play_for(SONG + 12)
+    q.call('player_play_pause')
+    q.play_for(6)  # the queue was saved on Dawn, its checkpoint now says Noon at 12 s
+
+    # Refuse just the replacement queue. A checkpoint written against the old one could
+    # put Rise's place on Dusk, which still occupies that row on flash.
+    rename = q.disk.rename
+    refused = []
+
+    def refuse_queue(old, new, *_):
+        if C.string_at(new) == QUEUE_FILE.encode():
+            refused.append(title_of(q, q.opened[-1]))
+            return -1
+        return rename(old, new)
+
+    q.fw.mock('fw_rename', refuse_queue)
+    q.call('player_play_pause')
+    q.songs()
+    q.hold('Rise', QA['NEXT'])
+    q.play_for(SONG - 12 + 7)
+    q.call('player_play_pause')
+    assert 'Noon' in refused and title_of(q, q.opened[-1]) == 'Rise' and q.elapsed() == 7
+    if recovers:
+        q.fw.mock('fw_rename', rename)
+    q.play_for(35)  # let the normal 30 s retry run while paused
+    if not recovers:
+        assert 'Rise' in refused
+
+    q, queue = resumed(q, restart, LOCATION)  # forced restart, no power-off save
+    assert queue == expected and q.status == PAUSED and q.elapsed() == at
+    q.call('player_play_pause')
+    q.play_for(2 * SONG)
+    assert [title_of(q, p) for p in q.opened] == [playing, 'Dusk'] and q.status == STOPPED
