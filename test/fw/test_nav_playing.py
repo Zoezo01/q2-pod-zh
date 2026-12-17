@@ -653,6 +653,32 @@ def test_a_cable_in_with_charging_held_off_is_not_shown_charging(fw, st, ui):
     assert paint('14%', b'bar_charge').texts[0][3] == rgba(O['BATT_CHARGE_RGB'])
 
 
+def test_the_bar_follows_charge_limit_while_usb_dac_charging_stays_on(fw, st, ui):
+    from test_nav_hold import Battery, RESUME_AT, STOP_AT
+    from test_usb_charge import Charging
+
+    theme(fw, st, BATTERY=1)
+    paint = Paint(fw, ui, Bar(fw, ui))
+    battery = Battery(fw, ui, st.ref)
+    usb = Charging(fw, pref=1, cable=1, never=0)
+    fw.mock('switch_charge_enable', lambda on, *_: usb.charge(on))  # tools/build.py routes the switch here
+    usb.config()
+    usb.charge(usb.flag.value)  # USB mode asks for charging
+
+    def reading(level, state):
+        battery.poll(level, state)
+        # Stock keeps the cable icon throughout. PE22 is low when charging is enabled.
+        color = paint(f'{level}%', b'bar_charge').texts[0][3]
+        return usb.gpio, color
+
+    charging = 0, rgba(O['BATT_CHARGE_RGB'])
+    held = 1, rgba(0xffffff)
+    assert reading(STOP_AT - 1, 1) == charging
+    assert reading(STOP_AT, 1) == held
+    assert reading(STOP_AT - 1, 0) == held  # the same percentage on the way back down
+    assert reading(RESUME_AT, 0) == charging
+
+
 def test_the_first_paint_measures_the_digits_and_the_slot_fits_them(fw, st, ui):
     theme(fw, st, BATTERY=1)
     bar = Bar(fw, ui)
