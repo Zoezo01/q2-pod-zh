@@ -1056,7 +1056,7 @@ def test_local_preferences_and_accounts_do_not_change_the_backup(saved):
     assert files[BACKUP] == original
 
 
-@pytest.mark.parametrize('bad', [b'[Q2POD]\n', b'X=bad\0line\n', b'X=' + b'a' * 256 + b'\n'])
+@pytest.mark.parametrize('bad', [b'[Q2POD]\n', b'[ iPod ]\n', b'X=bad\0line\n', b'X=' + b'a' * 256 + b'\n'])
 def test_malformed_local_config_cannot_replace_either_file(saved, bad):
     q, said = saved
     files = q.flash.files
@@ -1082,6 +1082,34 @@ def test_import_restores_portable_values_and_preserves_other_keys(saved):
                   b'PLAYLISTCF=0', b'HIDEAPPS=1', b'VOLGUARD=1', b'THEME=1', b'ROWART=0', b'TIMETITLE=2'):
         assert text.count(value + b'\n') == 1
     assert b'GAPLESS=0' not in text and not q.disk.open
+
+
+@pytest.mark.parametrize('header, key', [(b'[IPOD]', b'ROUNDED'), (b'[ipod]', b'rounded'), (b'[ IPOD ] \t', b'Rounded ')])
+@pytest.mark.parametrize('rounded', [0, 1])
+def test_import_replaces_the_other_players_classic_modern_corners(saved, header, key, rounded):
+    q, said = saved
+    files = q.flash.files
+    classic = PREFS.replace(b'THEME=1', b'THEME=3')
+    files[CONFIG] = classic + b'ROUNDED=%d\n' % rounded
+    q.tap('Export Settings')
+    assert said == ['Settings saved to SD card'] * 2
+    files[CONFIG] = classic.replace(b'[IPOD]', header) + b'%s=%d\nSHORTCUT=2\n' % (key, 1 - rounded)
+    q.tap('Import Settings')
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 1
+    assert files[CONFIG].upper().count(b'ROUNDED') == 1
+    assert b'ROUNDED=%d\n' % rounded in files[CONFIG]
+    assert files[CONFIG].count(b'THEME=3\n') == 1 and b'SHORTCUT=2\n' in files[CONFIG]
+
+
+def test_export_uses_the_same_case_and_space_rules_as_the_player(saved):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] = PREFS.replace(b'[IPOD]', b'[iPod]') + b'rounded \t= 0 \r\n'
+    q.tap('Export Settings')
+    assert said == ['Settings saved to SD card'] * 2
+    files[CONFIG] = PREFS + b'ROUNDED=1\n'
+    q.tap('Import Settings')
+    assert b'ROUNDED=0\n' in files[CONFIG] and b'ROUNDED=1\n' not in files[CONFIG]
 
 
 def test_missing_card_or_damaged_backup_never_prompts_or_restarts(saved):

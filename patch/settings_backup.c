@@ -116,15 +116,33 @@ static int section_write(char *out, int at, int section, const option *keys, con
     return at;
 }
 
+/* toolsReadConfig trims both sides and ignores case. A second spelling of [IPOD]
+ * left ahead of the restored one would keep this player's old choices at boot. */
+static int blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+static int section_of(const char *line) {
+    const char *end = line + strlen(line);
+    while (end > line && blank(end[-1])) --end;
+    if (end == line || end[-1] != ']') return -1;
+    ++line;
+    --end;
+    while (line < end && blank(*line)) ++line;
+    while (end > line && blank(end[-1])) --end;
+    unsigned len = (unsigned)(end - line);
+    for (int i = 0; i < SECTIONS; ++i)
+        if (strlen(headers[i]) == len + 2 && !strncasecmp(line, headers[i] + 1, len)) return i;
+    return -1;
+}
+
 /* Index of a portable key on this config line. Everything else belongs to this Q2. */
 static int lookup(const option *keys, int section, const char *line, const char **value) {
     const char *eq = strstr(line, "=");
     if (!eq) return -1;
     *value = eq + 1;
+    while (eq > line && blank(eq[-1])) --eq;
     unsigned len = (unsigned)(eq - line);
     for (int i = 0; i < SLOTS; ++i)
         if (keys[i].section == section && strlen(keys[i].key) == len &&
-            !strncmp(line, keys[i].key, len))
+            !strncasecmp(line, keys[i].key, len))
             return i;
     return -1;
 }
@@ -135,9 +153,8 @@ static int transfer(config_reader *r, const option *keys, backup *b, char *out) 
         char *line = r->line;
         if (got != 1 && r->end) return -1; /* a line past stock's limit */
         if (line[0] == '[') {
-            for (section = 0; section < SECTIONS; ++section)
-                if (!strcmp(line, headers[section])) break;
-            if (section < SECTIONS) {
+            section = section_of(line);
+            if (section >= 0) {
                 if (seen & (1 << section)) return -1;
                 seen |= 1 << section;
                 if (out) {
@@ -152,13 +169,15 @@ static int transfer(config_reader *r, const option *keys, backup *b, char *out) 
             int i = lookup(keys, section, line, &value);
             if (i >= 0) {
                 if (out) continue;
+                while (blank(*value)) ++value;
                 if (!*value || b->value[i]) return -1;
                 int v = 0;
-                for (; *value; ++value) {
+                for (; *value && !blank(*value); ++value) {
                     if (*value < '0' || *value > '9' || v >= 1000) return -1;
                     v = v * 10 + *value - '0';
                 }
-                if (!valid(&keys[i], v)) return -1;
+                while (blank(*value)) ++value;
+                if (*value || !valid(&keys[i], v)) return -1;
                 b->value[i] = (unsigned short)(v + 1);
             }
         }

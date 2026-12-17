@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.5**:
+  - Import Settings now replaces old choices such as Rounded Corners even when the other player saved their names with different spacing or capital letters.
   - Card themes can use the dark startup logo even when Light Mode is on or set to Auto.
   - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.
 - **2.0.4**:
