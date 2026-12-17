@@ -1039,7 +1039,7 @@ def test_shuffle_albums_plays_each_album_whole_in_turn_as_up_next_said(q2):
 
 
 def test_a_replay_from_view_queue_replaces_the_gapless_preload_then_the_pass_plays_on(q2):
-    from test_e2e_shuffle_wake import hold_row  # imports this file
+    from test_e2e_shuffle_wake import hold_row  # that module imports this one, so not at the top
 
     files, tags = music_card()
     q = q2(files, tags)

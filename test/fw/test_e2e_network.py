@@ -1600,14 +1600,17 @@ def test_skipping_to_a_cached_tidal_track_drops_the_partial_copy_and_replay_fetc
     first, second = b'fLaC' + bytes(150000), b'fLaC' + b'\1' * 100000
     w.card.put(TIDAL + '/456-2.flac', second, count=False)
 
+    seen = []
+
     def skip(sent):
+        seen.append(sent)
         if sent == 50000:
             q.play(cdn(2), '456')  # a cache hit, so no new transfer replaces the old one
 
     w.net.route(cdn(1), Reply(200, first, chunk=50000, during=skip))
     q.play(cdn(1), '123')
     w.ui.run(0)
-    assert q.played == [cdn(1), TIDAL + '/456-2.flac'] and w.net.asked == [cdn(1)]
+    assert q.played == [cdn(1), TIDAL + '/456-2.flac'] and w.net.asked == [cdn(1)] and seen == [50000]
     assert w.card.tree(TIDAL) == {'456-2.flac': second}
 
     again = cdn(1, token=2)

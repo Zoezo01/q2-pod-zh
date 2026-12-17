@@ -432,7 +432,7 @@ class Mounts:
 @pytest.mark.parametrize('marker_first', [False, True], ids=['together', 'marker-first'])
 def test_a_slow_card_remount_after_standby_refreshes_space_while_the_toasts_are_quiet(fw, marker_first):
     clock, rtc = Clock(fw), Rtc(fw)
-    mounts = Mounts(fw, rtc)
+    mounts = Mounts(fw, rtc)  # one Files serves the RTC and /proc/mounts
     status = C.c_int.from_address(O['CARD_STATUS'])
     toast = C.c_byte.from_address(O['CARD_TOAST'])
     check = fw.fn('ringnav_cardmount', C.c_int)
