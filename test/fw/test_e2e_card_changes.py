@@ -50,7 +50,9 @@ def test_a_moved_file_drops_out_of_the_saved_queue_and_reappears_in_its_album(q2
     assert q.elapsed() == offset + 4
     q.call('save_memoryplay_info')
 
-    # The rescan must not put the moved song back in the queue or lose the appended song.
+    # Put a copy back at the original path while off. A stale queue could now reopen it
+    # instead of dropping the same missing file on both boots.
+    files[moved], tags[moved] = files[relocated], tags[relocated]
     q = resume(q, offset + 4)
     q.call('player_play_pause')
     q.play_for(len(kept) * SONG)
