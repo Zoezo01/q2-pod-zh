@@ -842,6 +842,7 @@ int volume_value(const char *section, const char *key, int def); /* pending leve
 /* bt_volume.c: output way's saved level, in Max Volume; headset.c: the connected Bluetooth
  * device's volume key, 16 bytes */
 int output_volume(int way, int def);
+void output_volume_save(void);
 void headset_volume_key(char *key);
 void headset_poll(void), headset_eq_poll(void), headset_manual(void);
 /* headset.c publishes one word to Bluetooth settings. Zero means unreported, including for

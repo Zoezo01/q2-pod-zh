@@ -73,7 +73,8 @@ ov.links=[[b_mac,3]]; assert ov.output(1)==25; passed()
 for value,limit,want in (('0',100,0),('100',40,40),('37',100,37)):
     ov=OutputVolumeMachine({'VOLUME':'13','BTVAAAAAAAAAAAA':value},[(a_mac,3)]); ov.byte(syms['g_volume'],13)
     ov.byte(syms['g_maxvolume'],limit)
-    assert ov.output(1)==want and ov.output(0)==13; passed()
+    assert ov.output(1)==want and ov.output(0)==13
+    assert ov.config['BTVAAAAAAAAAAAA']==value; passed()
 for value in ('','-1','101','999999999999999999','20junk',' 20'):
     ov=OutputVolumeMachine({'BT_VOLUME':value}); assert ov.output(1)==20; passed()
 ov=OutputVolumeMachine(); ov.output(1); ov.save(7,'OTHER','VOLUME'); ov.save(8,'PLAYSET','OTHER')

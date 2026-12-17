@@ -73,7 +73,7 @@ static void air_volume(cast_tap *t, int on) {
     int v;
     if (on) {
         air.local = g_volume, air.limit = g_maxvolume, air.way = mclGetOutputWay();
-        write_int_config(g_volume, "PLAYSET", "VOLUME");
+        output_volume_save();
         air.on = 1;
         g_maxvolume = 100;
         v = air_speaker(t);
@@ -88,7 +88,7 @@ static void air_volume(cast_tap *t, int on) {
     g_volume = (unsigned char)v;
     if (!on) {
         device_set_volume(v, 1);
-        write_int_config(v, "PLAYSET", "VOLUME");
+        output_volume_save();
     }
     vol_set(v);
 }

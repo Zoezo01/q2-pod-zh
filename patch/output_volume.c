@@ -100,7 +100,7 @@ int ringnav_output(int way) {
     if (changed && way == 1) bt_volume_device(); /* during a cast too, for airplay.c's end */
     if (changed &&
         !airplay_on()) { /* a speaker's level stays its own; airplay.c swaps back at its end */
-        write_int_config(g_volume, "PLAYSET", "VOLUME");
+        output_volume_save();
         volume_save_flush();
         g_volume = (unsigned char)output_volume(way, g_volume);
         headset_volume_reset();

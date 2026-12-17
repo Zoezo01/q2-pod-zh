@@ -332,6 +332,19 @@ def test_an_output_changed_meanwhile_gets_its_own_saved_level_within_the_limit(f
     assert tap.volume.value == 80 and tap.set()[-1] == (80, 1)  # that output's 90, held to the limit
 
 
+def test_casting_keeps_a_headsets_level_above_max_volume(fw):
+    tap = Tap(fw)
+    bt_device(fw, A_MAC)
+    Config(fw, BTV001122334455=b'90')
+    fw.fn('ringnav_output', C.c_int, C.c_int)(1)
+    tap.way = 1
+    tap.shown(state=CAST_ON, spk=20)
+    tap.shown(state=CAST_OFF)
+    tap.settle()
+    assert tap.volume.value == 80
+    assert all(key != A_KEY for _, _, key in tap.saved())
+
+
 def test_a_bluetooth_device_changed_while_a_speaker_plays_gets_its_own_level_after(fw):
     tap = Tap(fw)
     bt_device(fw, A_MAC)

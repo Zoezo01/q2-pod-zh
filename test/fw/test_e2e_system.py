@@ -1265,6 +1265,25 @@ def test_each_bluetooth_device_and_the_wire_keep_their_own_volumes_across_a_rest
     assert volume() == 40
 
 
+@pytest.mark.parametrize('adjusted', [False, True])
+def test_max_volume_limits_a_headset_without_replacing_its_level_on_disconnect(q2, adjusted):
+    q2.flash.ini[b'Q2POD', b'BTV001122334455'] = b'85'
+    q2.var('g_maxvolume').value = 40
+    set_volume(q2, 20)
+    bt_device(q2.fw, '00:11:22:33:44:55')
+    output(q2, 1)
+    assert q2.var('g_volume').value == 40
+    if adjusted:
+        set_volume(q2, 30)
+        set_volume(q2, 40)  # back at the cap by choice
+    output(q2, 0)
+    assert q2.var('g_volume').value == 20
+    assert q2.flash.get('Q2POD', 'BTV001122334455') == ('40' if adjusted else '85')
+    q2.var('g_maxvolume').value = 100
+    output(q2, 1)
+    assert q2.var('g_volume').value == (40 if adjusted else 85)
+
+
 def saves(q2):
     """Each volume save that reached config.ini, a rewrite of the whole file: (level, key)."""
     return [(a[0], C.string_at(a[2])) for _, a in q2.fw.calls('stock_write_config_trampoline')]

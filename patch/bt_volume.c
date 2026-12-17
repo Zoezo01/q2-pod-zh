@@ -16,11 +16,22 @@
 static struct {
     char key[16];
     unsigned at; /* bt_device_poll's last look */
+    int capped;  /* playback level plus one when Max Volume cut the device's saved level */
 } btv __attribute__((section(".scratch")));
 
 const char *bt_volume_key(void) { return btv.key; }
 
-void bt_volume_device(void) { headset_volume_key(btv.key); }
+void bt_volume_device(void) {
+    headset_volume_key(btv.key);
+    btv.capped = 0;
+}
+
+/* An output switch or a cast must not save the cap as the headset's own level. Actual volume
+ * changes go straight to ringnav_write_config, even a turn back to the cap. */
+void output_volume_save(void) {
+    if (btv.capped == g_volume + 1 && mclGetOutputWay() == 1) return;
+    write_int_config(g_volume, "PLAYSET", "VOLUME");
+}
 
 /* The saved level of output way (1: Bluetooth, btv.key's device), def if none, in Max Volume. */
 int output_volume(int way, int def) {
@@ -28,6 +39,7 @@ int output_volume(int way, int def) {
     if (way == 1) {
         int shared = volume_value("PLAYSET", "BT_VOLUME", wired);
         v = btv.key[0] ? volume_value("Q2POD", btv.key, -1) : -1;
+        btv.capped = v > g_maxvolume ? g_maxvolume + 1 : 0;
         if (v < 0) v = shared < wired ? shared : wired;
     }
     return v > g_maxvolume ? g_maxvolume : v;
