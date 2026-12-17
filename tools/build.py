@@ -862,6 +862,21 @@ RECORD_SORTS = {
     4: (0x5dee40, 0x5df078, 0x5df444, 0x5d9510),
     36: (0x50d894, 0x50df44, 0x50e198, 0x50e464, 0x50e730, 0x50e9fc),
 }
+# V1.39's SQLite row callbacks: the branch or strlen call with the id store in its delay
+# slot, where the text copies end, the toolsFreeStSongInfo call, the register holding argv
+# ($s0 or $s2), and the column for each stSongInfo string from REC_NAME to REC_ALBUM_ARTIST.
+# Zero leaves that pointer clear. Stock also uses the composer slot for an album's artist.
+# Field order: file name, path, title, album, artist, genre, composer, album artist.
+ROW_STRINGS = (
+    (0x509f38, 0x50a154, 0x50a220, 16, (1, 2, 6, 3, 4, 5, 7, 8)),  # song
+    (0x50a2c8, 0x50a368, 0x50a388, 18, (0, 0, 1, 0, 1, 0, 0, 1)),  # album artist
+    (0x50a434, 0x50a49c, 0x50a4bc, 18, (0, 0, 1, 0, 1, 0, 0, 0)),  # artist
+    (0x50a568, 0x50a690, 0x50a6b0, 16, (0, 4, 1, 1, 2, 3, 0, 0)),  # genre's albums
+    (0x50a75c, 0x50a7c4, 0x50a7e4, 18, (0, 0, 1, 0, 0, 0, 1, 0)),  # composer
+    (0x50a890, 0x50a8f8, 0x50a918, 18, (0, 0, 1, 0, 0, 1, 0, 0)),  # genre
+    (0x50aa08, 0x50ab24, 0x50ab44, 16, (0, 3, 1, 1, 2, 0, 2, 0)),  # album
+    (0x50ac34, 0x50ad5c, 0x50ad7c, 16, (0, 3, 1, 1, 4, 0, 2, 0)),  # album artist's albums
+)
 # toolsReplceQuote's writers and duplicate checks pass the buffer size. The album and song
 # lists and Search pass strlen instead. Each jalr strlen becomes li v0,size, so the move a1,v0
 # in the quote call's delay slot passes the room stock cleared (first word and memset of the rest).
@@ -3073,6 +3088,23 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(word(raw_demo, PLAYLIST_ADD_THREAD-4) == lw['tk_thread_create'] and word(raw_demo, PLAYLIST_ADD_THREAD+4) == 0x248448c0,
           'playlist add: expected tk_thread_create(localmusic_playlist_add_selected)')  # addiu a0, a0, 0x4750
     patch_word(patched, PLAYLIST_ADD_THREAD, 0x0320f809, jal(ps['ringnav_playlist_add']), "one song's add runs on the UI thread")
+    # SQLite's strings live through the callback. Borrow them for the row at sp+24:
+    # _deque_push_back makes its own copy (0x5ca0ec) before returning. Leave stock's
+    # validation, number conversions and push in place, and skip freeing borrowed text.
+    for start, resume, release, reg, columns in ROW_STRINGS:
+        check(word(patched, start) in (0x10a00010, 0x0320f809) and word(patched, start + 4) == 0xafa20018 and
+              word(patched, resume) in (0x8fbc0010, 0x02202825, 0x02402825) and  # restore gp or move row to a1
+              word(patched, release - 20) == lw['_deque_push_back'] and
+              word(patched, release - 4) == lw['toolsFreeStSongInfo'], f'{start:#x}: unexpected library row')
+        code = [0xafa20018]  # sw v0,24(sp): id
+        for i, col in enumerate(columns):
+            if col:
+                code += [0x8c080000 | reg << 21 | col * 4,  # lw t0,col*4(argv)
+                         0xafa80000 | (24 + inc('REC_NAME') + i * 4)]  # sw t0,field(sp)
+        code += [j(resume), 0]
+        check(start + len(code)*4 <= resume, 'library row copies overrun their block')
+        struct.pack_into(f'<{len(code)}I', patched, fileoff(patched, start), *code)
+        patch_word(patched, release, 0x0320f809, 0, "library row borrows SQLite's strings")
     for distance, calls in RECORD_SORTS.items():
         for address in calls:
             check(word(raw_demo, address-distance) == lw['algo_sort_if'], 'record sort: expected the algo_sort_if import')

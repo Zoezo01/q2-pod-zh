@@ -445,6 +445,8 @@ The sort never changes the deque's size, so its block map stays in place. The fi
 
 ## Library song lists
 
+V1.39 builds each SQLite row on the stack, then `_deque_push_back` copies its 88-byte `stSongInfo` into the list. The copy at `0x5ca0ec` allocates each string separately, even when two fields use the same column. The eight callbacks from `0x509ed8` through `0x50ab70` borrow the column pointers until the push returns (`ROW_STRINGS` in `tools/build.py`). This saves eight allocations and frees for a fully tagged song. The callbacks keep their own column checks, numeric fields and filters. Only the temporary row skips `toolsFreeStSongInfo`.
+
 For Songs, Hi-Res, Recently Played, Frequent, Recently Added and My Fav, `songs_load` runs V1.39's query directly into the showlist with `staged_into`. This saves the second copy of every record and its strings at `0x5171ac`. The title and row count still come from the class and the displayed list. Other classes keep stock's staging, including the separate Playlists deque.
 
 `getAllHr` (`0x50d4b8`) selects songs at 88,000 Hz or higher, highest rate first. For that exact query, `library_query` puts the sample rate test before `MUSIC_WHERE` so SQLite can skip the path checks on lower rates. On V1.39's SQLite 3.19.3 with 6,500 Hi-Res songs among 65,000 tracks and no folder markers, the query takes 520,013 SQLite VM steps, down from 1,046,513.

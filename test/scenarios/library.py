@@ -229,3 +229,72 @@ for cls in (*range(0xf001,0xf00c),*range(0xff01,0xff15),0xff20):
         m.word(payload_syms['library_music'],scoped)
         m.call(address=HOOKS['load_localclass_list'][0],args=(cls,0,0,0),gap=0)
         assert m.get(payload_syms['library_music'])==scoped
+
+# Each V1.39 SQLite callback pushes a temporary stSongInfo. Run the real row copy at that
+# boundary, then let SQLite reuse its text. Only the deque's strings should have been allocated.
+class LibraryRowMachine(Machine):
+    def __init__(self, patched):
+        super().__init__(patched)
+        for name in ('db_song_row_callback', 'album_row'): self.handlers.pop(syms[name])
+        self.word(0xa3f74c, 0x1000014)  # malloc and free after lazy binding
+        self.handlers[0x1000014] = 'row:malloc'
+        self.handlers[0x1000010] = 'row:free'
+        self.handlers[syms['strcpy@GLIBC_2.0']] = 'row:strcpy'
+        self.handlers[syms['_deque_push_back']] = 'row:push'
+        self.word(syms['tools_pdeq_directory'], 42)
+
+    def hook(self, u, address, size, unused):
+        name = self.handlers.get(address, '')
+        if not name.startswith('row:'): return super().hook(u, address, size, unused)
+        a, b = (u.reg_read(r) for r in REGS[:2])
+        result = 0
+        if name == 'row:malloc':
+            result = self.alloc(a)
+            self.live.add(result)
+        elif name == 'row:free':
+            self.live.remove(a)
+            self.frees += 1
+        elif name == 'row:strcpy':
+            u.mem_write(a, self.raw(b) + b'\0')
+            result = a
+        else:
+            assert a == 42 and not self.row
+            self.row = self.alloc(O['REC_SIZE'])
+            ok = self.alloc(4)
+            self.nested(0x5ca0ec, self.row, b, ok)
+            assert self.get(ok) == 1
+        self.returns(result, clobber=True)
+
+    def read(self, callback, values):
+        self.live, self.row, self.frees = set(), 0, 0
+        args = self.alloc(4 * len(values))
+        strings = [self.string(v) if v is not None else 0 for v in values]
+        for i, s in enumerate(strings): self.word(args + 4*i, s)
+        assert self.call(address=callback, args=(0, len(values), args, 0), gap=0) == 0
+        for s in strings:
+            if s: self.byte(s, 0)
+        if not self.row:
+            assert not self.live
+            return None
+        words = list(struct.unpack('<22I', self.u.mem_read(self.row, O['REC_SIZE'])))
+        assert sorted(self.live) == sorted(s for s in words[1:12] if s)
+        words[1:12] = [self.raw(s) if s else None for s in words[1:12]]
+        return words
+
+stock_rows, new_rows = LibraryRowMachine(False), LibraryRowMachine(True)
+song = ['92', 'song.flac', '/m/song.flac', 'Album', 'Éva', 'Rock', 'Title', 'Writer', 'Band',
+        '20000102', '7', '2', '301', '412', '1760000000', '82', '280', '96000']
+for callback, values in ((0x509ed8, song), (0x509ed8, song[:3] + [None, '', None, '歌', '', None] + song[9:]),
+                         (0x50a248, ['19', 'Band']), (0x50a3b4, ['20', 'Singer']),
+                         (0x50a4e8, ['21', 'Album', 'Singer', 'Genre', '/path']),
+                         (0x50a6dc, ['22', 'Composer']), (0x50a810, ['23', 'Genre']),
+                         (0x50a944, ['24', 'Album', 'Singer', '/path']),
+                         (0x50ab70, ['25', 'Album', 'Singer', '/path', 'Band'])):
+    original = stock_rows.read(callback, values)
+    current = new_rows.read(callback, values)
+    assert current and current == original, hex(callback)
+    assert stock_rows.frees == len(stock_rows.live) and new_rows.frees == 0, hex(callback)
+    assert new_rows.read(callback, values[:-1]) is None
+    if len(values) != 18:
+        for empty in ('', None): assert new_rows.read(callback, [values[0], empty, *values[2:]]) is None
+passed()
