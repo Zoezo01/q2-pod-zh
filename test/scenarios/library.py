@@ -221,12 +221,14 @@ for cls,query in ((0xf001,'getAllMusic'),(0xf002,'getAllHr'),(0xf007,'getAllRece
 m=SongCoversMachine(); rows=[m.song(f'Row {i}') for i in range(3)]
 for i in (0,2): m.word(rows[i]+O['REC_ALBUM'],m.string(f'Album {i}'))
 m.word(rows[1]+O['REC_ALBUM'],0)  # no name: no copy
-m.word(syms['p_deque_showlist'],m.deque(rows))
+shown=m.deque(rows)
+m.word(syms['p_deque_showlist'],shown)
 for start,end in ((0x4acf14,0x4acf20),(0x4ab8f0,0x4ab900),(0x4ab998,0x4ab9a8)):
-    m.allocations=0
+    m.allocations=0; m.calls=[]
     m.u.reg_write(UC_MIPS_REG_SP,0x7000f000); m.u.reg_write(UC_MIPS_REG_GP,0xa40120)
     m.u.reg_write(UC_MIPS_REG_T9,syms['albumcoverinfo_init'])
     m.u.emu_start(start,end,count=m.budget); assert m.u.reg_read(UC_MIPS_REG_PC)==end
+    assert [c[0] for c in m.calls if c[0].startswith('deque_') and c[1]==shown]==['deque_size']+['deque_at']*3
     covers=m.items(m.get(syms['pdeq_albumcoverlist']))
     assert [(m.get(c+4) and m.text(m.get(c+4)),m.text(m.get(c+8))) for c in covers]==[
         ('Album 0','/p/Row 0'),(0,'/p/Row 1'),('Album 2','/p/Row 2')]
@@ -242,6 +244,7 @@ passed()
 m=SongCoversMachine(); m.handlers.pop(syms['foldercoverinfo_init'],None)
 rows=m.deque([m.song('Sub',kind=4),m.song('Song'),m.song('Skipped',kind=1)])
 m.call(address=syms['foldercoverinfo_init'],args=(rows,0,0,0),gap=0)
+assert [c[0] for c in m.calls if c[0].startswith('deque_') and c[1]==rows]==['deque_size']+['deque_at']*3
 covers=m.items(m.get(syms['pdeq_albumcoverlist']))
 assert [(m.text(m.get(c+4)),m.text(m.get(c+8))) for c in covers]==[('Sub','/p/Sub'),('Song','/p/Song')]
 assert m.live=={m.get(c+off) for c in covers for off in (4,8)} and m.allocations==4
@@ -250,7 +253,11 @@ m.word(m.items(rows)[1]+O['REC_NAME'],0)
 m.call(address=syms['foldercoverinfo_init'],args=(rows,0,0,0),gap=0)
 covers=m.items(m.get(syms['pdeq_albumcoverlist']))
 assert not m.get(covers[0]+8) and not m.get(covers[1]+4)
-assert m.live=={m.get(covers[0]+4),m.get(covers[1]+8)} and m.allocations==6; passed()
+assert m.live=={m.get(covers[0]+4),m.get(covers[1]+8)} and m.allocations==6
+for init in ('foldercoverinfo_init','albumcoverinfo_init'):
+    m.call(address=syms[init],args=(m.deque([]),0,0,0),gap=0)
+    assert not m.live and not m.items(m.get(syms['pdeq_albumcoverlist']))
+passed()
 # Every Library class and detail load scopes SQL, including empty results and failures, and
 # restores an already-scoped caller. The trampoline supplies stock's displayed copies.
 
@@ -290,6 +297,15 @@ class LibraryRowMachine(Machine):
         elif name == 'row:strcpy':
             u.mem_write(a, self.raw(b) + b'\0')
             result = a
+        elif name == 'row:end':
+            return u.emu_stop()
+        elif name == 'row:at':
+            assert (a, b) == (17, 0)
+            self.lookups += 1
+            result = self.source
+        elif name == 'row:size':
+            assert a == 42 and self.row
+            result = 3
         else:
             assert a == 42 and not self.row
             self.row = self.alloc(O['REC_SIZE'])
@@ -306,6 +322,9 @@ class LibraryRowMachine(Machine):
         assert self.call(address=callback, args=(0, len(values), args, 0), gap=0) == 0
         for s in strings:
             if s: self.byte(s, 0)
+        return self.copied_row()
+
+    def copied_row(self):
         if not self.row:
             assert not self.live
             return None
@@ -331,6 +350,50 @@ for callback, values in ((0x509ed8, song), (0x509ed8, song[:3] + [None, '', None
     assert new_rows.read(callback, values[:-1]) is None
     if len(values) != 18:
         for empty in ('', None): assert new_rows.read(callback, [values[0], empty, *values[2:]]) is None
+passed()
+
+# One iteration of each stock queue builder, from the type check's deque_at to the
+# loop back. Include the name/CUE or name/path match that follows the push.
+def queue_row(m, begin, end, kind, sparse):
+    m.live, m.row, m.frees, m.duplicates, m.lookups = set(), 0, 0, 0, 0
+    m.handlers[syms['deque_at']] = 'row:at'
+    m.handlers[syms['deque_size']] = 'row:size'
+    m.source = m.alloc(O['REC_SIZE'])
+    m.u.mem_write(m.source, struct.pack('<22I', *range(100, 122)))
+    m.word(m.source + O['REC_TYPE'], kind)
+    name, path, title = m.string('歌.flac'), m.string('/m/歌.flac'), m.string('Title')
+    strings = [title, name, path, title] + [0 if sparse else m.string(str(i)) for i in range(7)]
+    for i, value in enumerate(strings, 1): m.word(m.source + 4*i, value)
+    sp, src = 0x7000e000, m.alloc(4)
+    m.word(src, 17)
+    m.u.mem_write(sp, b'\xff' * 3600)
+    m.word(sp + 16, 0xa40120)
+    m.word(sp + 24, 0xf001)
+    # s1..s7, s8. Start with no selected position (-1) in s3 or s1.
+    if begin == 0x5223bc: regs = (42, 0, 0xf001, 0, src, sp + 24, 0, 0)
+    elif begin == 0x5250d8: regs = (-1, 42, 0, src, 0, sp + 3500, name, path)
+    elif begin == 0x5299ac: regs = (-1, 0, 42, src, name, 118, 0xf001, sp + 24)
+    else: regs = (0xf001, 0, -1, 42, src, name, 118, sp + 24)
+    for r, value in zip(SAVED[1:], regs): m.u.reg_write(r, value)
+    m.u.reg_write(UC_MIPS_REG_SP, sp)
+    m.u.reg_write(UC_MIPS_REG_GP, 0xa40120)
+    m.handlers[end] = 'row:end'
+    m.u.emu_start(begin, 0x1000000, count=m.budget)
+    assert m.u.reg_read(UC_MIPS_REG_PC) == end
+    if kind == 8 and begin != 0x5223bc:
+        assert m.u.reg_read(SAVED[3 if regs[2] == -1 else 1]) == 2
+    for s in strings:
+        if s: m.byte(s, 0)
+    return m.copied_row()
+
+for begin, end in ((0x517df8, 0x5181b4), (0x521ea4, 0x522260), (0x5223bc, 0x52273c),
+                   (0x5250d8, 0x5254a4), (0x5299ac, 0x529d68)):
+    for kind, sparse in ((8, False), (8, True), (4, False)):
+        original = queue_row(stock_rows, begin, end, kind, sparse)
+        current = queue_row(new_rows, begin, end, kind, sparse)
+        assert current == original and bool(current) == (kind == 8), hex(begin)
+        assert new_rows.lookups == 1 and stock_rows.lookups == 1 + (kind == 8)
+        assert new_rows.frees == 0 and new_rows.duplicates == len(new_rows.live) == stock_rows.frees
 passed()
 
 # Queue assignments also replace populated rows, including the online fields

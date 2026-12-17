@@ -14,6 +14,7 @@ import bisect, pathlib, re, subprocess, sys, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools'))
 import rebase
+from build import COVER_ROWS
 
 SITES = rebase.STOCK_SITES
 HEAD = ("# How to find each stock code address our files name again, at stock {}'s addresses. docs/rebasing.md\n"
@@ -157,12 +158,15 @@ def table(stock, work):
             y = lits[n].value
             if b in bins and bins[b].e.text <= y < bins[b].e.end and not y & 3 and y not in bins[b].v.starts and owner(rel, lines, lits[n].line) not in NOT_SITES:
                 users.setdefault((list(bins).index(b), y), []).append(owner(rel, lines, lits[n].line))
+    # carry_stock_map checks every instruction in a site's span. Keep the six
+    # words patch_cover_rows replaces together when regenerating the table.
+    spans = {('demo', start): 6 * 4 for _, start, *_ in COVER_ROWS}
     rows, loose = [], []
     for (i, y), used in sorted(users.items()):
         b = list(bins)[i]
         name, what = bins[b].note(y)
         if name.startswith('sub_') and b != 'bluealsa': loose.append(f'{b} {y:#x} in {name}: {used[0]}')
-        rows.append('\t'.join((b, f'{y:#x}', '0x4', name, f'{what}; {", ".join(dict.fromkeys(used))}')))
+        rows.append('\t'.join((b, f'{y:#x}', f'{spans.get((b, y), 4):#x}', name, f'{what}; {", ".join(dict.fromkeys(used))}')))
     return HEAD.format(stock.version) + '\n'.join(rows) + '\n', loose
 
 def selftest():

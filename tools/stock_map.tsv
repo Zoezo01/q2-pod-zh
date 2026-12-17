@@ -292,6 +292,10 @@ demo	0x500198	0x344	bluetooth_link_thread	Link thread started by bluetoothLink: 
 demo	0x509ea0	0x24	song_track_order_less	Comparator: sets the output to 1 when the first song sorts before the second by disc, then track number.
 demo	0x509ed8	0x370	db_song_row_callback	SQLite row callback: builds a song record from a row and pushes it onto the result deque.
 demo	0x50a248	0x16c	db_albumartist_row_callback	SQLite row callback for GetAllAlbumArtist: pushes a record of the album-artist name (id from column 0) onto the result deque.
+demo	0x50a3b4	0x134	db_artist_row_callback	SQLite callback for getAllArtist. Copies the artist name into the title and artist fields.
+demo	0x50a4e8	0x1f4	db_genre_album_row	SQLite callback for getAlbumByGenre. Reads the id, album, artist, genre and file path.
+demo	0x50a6dc	0x134	db_composer_row_callback	SQLite callback for getAllComposer. Copies the composer name into the title and composer fields.
+demo	0x50a810	0x134	db_genre_row_callback	SQLite callback for getAllGenre. Copies the genre name into the title and genre fields.
 demo	0x50a944	0x22c	album_row	getAllAlbum's sqlite3_exec callback: id, album, artist and file to a record on the deque.
 demo	0x50ab70	0x238	db_album_artist_album_row	Five-column SQLite callback for getAlbumByAlbumArtist. Compares the album artist with the requested name before adding the row.
 demo	0x530120	0x1b0	airplay_update_metadata	Reads airplayGetMedataInfo, updates the title and artist and passes changed artwork to player_set_coverinfo.

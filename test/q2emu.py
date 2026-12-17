@@ -1956,8 +1956,8 @@ class SongCoversMachine(QueueMachine):
         super().__init__(rows=0)
         self.live=set(); self.allocations=0; self.result=self.alloc(4)
         self.handlers.pop(syms['albumcoverinfo_init'])
-        self.word(0xa3f74c,0x1000014); self.handlers[0x1000014]='c:malloc'  # lazy-bound, as RolloverMachine's
-        self.handlers[0x1000010]='c:free'; self.handlers[syms['strcpy@GLIBC_2.0']]='c:strcpy'
+        self.handlers[syms['strdup@GLIBC_2.0']]='c:strdup'
+        self.handlers[0x1000010]='c:free'
         self.mock('pthread_mutex_lock@GLIBC_2.0','pthread_mutex_unlock@GLIBC_2.0','clear_albumcover_task')
         self.word(syms['pdeq_albumcoverlist'],self.deque([],'stAlbumCoverInfo'))
     def hook(self,u,address,size,unused):
@@ -1965,9 +1965,8 @@ class SongCoversMachine(QueueMachine):
         cover=name in ('q:_deque_push_back','q:deque_clear') and self.deqs[a][0]=='stAlbumCoverInfo'
         if not cover and not name.startswith('c:'): return super().hook(u,address,size,unused)
         ret=0
-        if name=='c:malloc': ret=self.alloc(a); self.live.add(ret); self.allocations+=1
+        if name=='c:strdup': ret=self.string(self.text(a)); self.live.add(ret); self.allocations+=1
         elif name=='c:free': assert not a or a in self.live, 'freed twice'; self.live.discard(a)
-        elif name=='c:strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
         elif name=='q:_deque_push_back':
             e=self.alloc(12); u.mem_write(e,bytes(12)); self.nested(0x5c9edc,e,b,self.result); self.items(a).append(e)
         else:

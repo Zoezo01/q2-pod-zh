@@ -1601,19 +1601,17 @@ void playback_save(void) {
                    npend,
                    type };
     memcpy(buf, &h, sizeof h);
-    unsigned char *p = buf + sizeof h;
-    for (unsigned i = 0; i < n * 3 + hn + npend; ++i) {
-        /* plain: the queue's order twice, nothing seen */
-        unsigned index = plain && i < n * 2 ? i % n
-                         : plain            ? 0
-                         : i < n            ? s.order[i].index
-                         : i < n * 2        ? s.cycle[i - n].index
-                         : i < n * 3        ? s.seen[i - n * 2]
-                         : i < n * 3 + hn   ? s.history[i - n * 3]
-                                            : s.pend[i - n * 3 - hn];
-        memcpy(p, &index, 4);
-        p += 4;
+    /* The three tables have one word per occurrence. A plain queue keeps the zeroed
+     * seen table and has neither history nor pending tracks. */
+    unsigned *order = (unsigned *)(buf + sizeof h), *cycle = order + n, *seen = cycle + n;
+    for (unsigned i = 0; i < n; ++i) {
+        order[i] = plain ? i : s.order[i].index;
+        cycle[i] = plain ? i : s.cycle[i].index;
+        if (!plain) seen[i] = s.seen[i];
     }
+    if (hn) memcpy(seen + n, s.history, hn * sizeof *s.history);
+    if (npend) memcpy(seen + n + hn, s.pend, npend * sizeof *s.pend);
+    unsigned char *p = (unsigned char *)(seen + n + hn + npend);
     for (unsigned i = 0; i < n; ++i) {
         void *r = deque_at(queue(), i);
         const char *path = P(r, REC_PATH);
@@ -1807,16 +1805,17 @@ int ringnav_memory(void *out) {
     if (ok) {
         void *all = songs_by_path(paths, h.n);
         ok = all && resume_lookup(all, paths, h.n, map);
-        /* Turn source row numbers into positions in the surviving queue, in snapshot order. */
+        /* Home passes a new song deque (V1.39, 0x538770). Build straight into it, keeping
+         * an already populated caller's list intact until restore succeeds. */
         if (ok) {
-            q = song_list();
+            q = deque_size(out) ? song_list() : out;
+            unsigned kept = 0;
             for (unsigned i = 0; i < h.n; ++i) {
                 if (map[i] == ~0u) continue;
-                void *r = deque_at(all, map[i]);
-                map[i] = deque_size(q);
-                _deque_push_back(q, r);
+                _deque_push_back(q, deque_at(all, map[i]));
+                map[i] = kept++; /* surviving position in snapshot order */
             }
-            ok = deque_size(q) != 0;
+            ok = kept && deque_size(q) == kept;
         }
         if (all) deque_destroy(all);
     }
@@ -1862,7 +1861,7 @@ int ringnav_memory(void *out) {
                 }
         }
         if (s.active || h.version == 4) {
-            deque_assign(out, q);
+            if (q != out) deque_assign(out, q);
             I(g_memory_info, 0) = (int)h.type;
             mclSetStartSeekTime(g_memory_play == 2 || g_carmode ? (int)h.elapsed : 0);
             s.resume_key = fnv(FNV_SEED, P(deque_at(queue(), pos), REC_PATH));
@@ -1873,7 +1872,8 @@ int ringnav_memory(void *out) {
         }
         s.restoring = result >= 0 ? 2 : 0;
     }
-    if (q) deque_destroy(q);
+    if (q && q != out) deque_destroy(q);
+    if (q == out && result < 0) deque_clear(out);
     free(paths);
     free(map);
     free(buf);

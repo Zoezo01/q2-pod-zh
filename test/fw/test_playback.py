@@ -2729,11 +2729,23 @@ def test_a_snapshot_restores_what_it_saved(saved):
     pos, shuffle, repeat = saved.mcl.pos, saved.s.shuffle, saved.s.repeat
     saved.rng(7)
     assert restore(saved) == pos
+    assert saved.fw.calls('mclLoadPlayList')[-1][1][0] == saved.out
     assert saved.fw.var('playback__rng', C.c_uint).value == 7  # both orders were in the snapshot
     assert saved.deques[saved.handle] == rows and saved.deques[saved.out] == rows
     assert (saved.s.active, saved.s.shuffle, saved.s.repeat) == (1, shuffle, repeat)
     assert (saved.order(), saved.cycle(), saved.seen(), saved.history(), saved.pending(), saved.s.cursor) == before
     assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 33
+
+
+@pytest.mark.parametrize('populated', [False, True])
+def test_an_incomplete_restore_leaves_the_callers_list_for_stock(saved, populated):
+    rows = full_queue(saved)
+    saved.checkpoint()
+    before = rows[:2] if populated else []
+    saved.deques[saved.out][:] = before
+    saved.fw.mock('fw__deque_push_back', lambda q, v, *_: saved.deques[q].append(v) if v != rows[1] else None)
+    assert restore(saved) == -7
+    assert saved.deques[saved.out] == before and not saved.deques[saved.handle]
 
 
 def test_restored_play_carries_on_as_it_would_have(saved):
