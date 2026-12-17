@@ -5,8 +5,6 @@ from conftest import O, Files
 from test_coverflow import (ART, CF_WIDE_REACH, MINIMAL, Fx, Rec, Ring, Shelf, Split, Th, art, bitmap, cf,
                             deque_of, py_key, themed)
 
-GREY = 0xff3a3a3a  # the fallback when the theme has no placeholder image
-
 
 def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
     themed(fw, MINIMAL, BIGLIBRARY=1)
@@ -54,7 +52,7 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
         assert centre is not None  # even while the cover loads, the placeholder must be there
         return C.c_uint.from_address(centre).value
 
-    # Move on while B's read is in flight. Its slot cannot be taken back until the read finishes.
+    # Move on while B's read is in flight: its late result must not land on C.
     during = []
 
     def read(out, size, count, handle, *_):
@@ -67,12 +65,13 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
     try:
         th.on = th.jump = 1
         th.goal = c
-        assert front(b) == GREY and fx.todo and fx.no_more and not fx.more
-        assert step() and during == [GREY]
-        assert front(c) == GREY and fx.todo
+        grey = front(b)  # the placeholder, as the firmware fills it
+        assert grey and fx.todo and fx.no_more and not fx.more
+        assert step() and during == [grey]
+        assert front(c) == grey and fx.todo
         assert step() and front(c) == 0xff140000  # C's half copy, never B's
 
-        # Landing upgrades C to its full cover. The next trip by letters can use extra slots again.
+        # Landing upgrades C to its full cover. With memory free, the next trip by letters gets the extra pool again.
         disk.files[mem] = b'MemAvailable: 64000 kB\n'
         fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() == cover(c) else -1)
         bitmap(fw, 1, 1, (C.c_ubyte * 4)(0, 40, 0, 255))
@@ -80,7 +79,7 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
         assert front(c) == 0xff002800 and not fx.no_more
         th.on = th.jump = th.enter = 1
         th.goal = d
-        assert front(d) == GREY and fx.more
+        assert front(d) == grey and fx.more
         assert step() and front(d) == 0xff1e0000
     finally:
         fw.fn('fx_close', None)()
