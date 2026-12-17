@@ -5,7 +5,7 @@
  * after a request is answered, and written whole (blob_io) only when its text changes: status,
  * owner, kind (MCL_TYPE in hex), the playing record's path (a card path, else empty), tags
  * (now_tag, as Now Playing shows them), track, disc, its CUE range in ms, sec and len
- * (player_playtime_and_length), volume and maxvolume, output, shuffle, repeat and group
+ * (player_playtime_and_length), volume, maxvolume, output, shuffle, repeat (playback_shown), group
  * (playback_option), heart (checkFavExist, asked again on a new track, a favourite change or a
  * heart command), pos and count, the queue's queue_hash in hex, accent (accent_tone(0), rrggbb) and
  * upnext, up to UPNEXT indices of playback_upcoming, empty when they are the queue's own from pos
@@ -141,8 +141,8 @@ static unsigned state_text(char *out, unsigned size) {
         : way == 1   ? "bluetooth"
         : way == 2   ? "usb"
                      : "jack");
-    num(&t, "shuffle", "%d", playback_option(0));
-    num(&t, "repeat", "%d", playback_option(1));
+    num(&t, "shuffle", "%d", playback_shown(0));
+    num(&t, "repeat", "%d", playback_shown(1));
     num(&t, "group", "%d", playback_option(2));
     num(&t, "heart", "%d", pr.heart);
     num(&t, "pos", "%d", (int)pos);
@@ -411,9 +411,9 @@ static const char *run(char *l, const char *id) {
         device_set_volume(v, 1);
         write_int_config(v, "PLAYSET", "VOLUME");
     } else if (!strcmp(l, "shuffle") || !strcmp(l, "repeat")) {
-        int kind = l[0] == 'r';
+        int kind = l[0] == 'r', other = playback_shown(!kind); /* kept, as the state said */
         if (v < 0 || v > (kind ? 5 : 4)) return BAD;
-        if (!lq || !playback_set(kind, v)) return NOT_LOCAL;
+        if (!lq || !playback_set(kind, v) || !playback_set(!kind, other)) return NOT_LOCAL;
     } else if (!strcmp(l, "heart")) {
         if (v != 0 && v != 1) return BAD;
         if (!r) return NOTHING;

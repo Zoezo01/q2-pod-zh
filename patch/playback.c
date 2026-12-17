@@ -1154,6 +1154,14 @@ static int change_restarts(int next) {
 }
 /* A local queue's only: a DLNA controller or an online queue (0xf1, 0xf2) keeps stock's way. */
 static int local_class(int cls) { return cls == 1 || (cls & 0xf000) == 0xf000; }
+/* Shuffle (0) or Repeat (1) as a local queue plays: with advanced play off, what stock's Play Mode
+ * does (List Play, Repeat One, Shuffle, which never ends, and Repeat All). */
+int playback_shown(int kind) {
+    int mode = M(MCL_MODE);
+    if (s.active || !local_class(M(MCL_TYPE))) return playback_option(kind);
+    if (kind == 0) return mode == 2;
+    return mode == 1 ? 3 : mode == 2 || mode == 3 ? 5 : 2;
+}
 /* A press that would restart a track holding a place only asks; a second of the same key within
  * RESTART_ASK_MS goes ahead, and resume_poll forgets the place as for any move to the start.
  * Another key asks again and arms for itself, so Previous can't confirm what a stray Next asked. */
