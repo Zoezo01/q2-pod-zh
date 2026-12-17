@@ -7,7 +7,8 @@ from test_setup import BACKUP, CONFIG, reset, saved  # noqa: F401 (fixtures)
 
 
 def boot_imported(q):
-    """Feed the file the firmware wrote back to the stock config reader on the next boot."""
+    """Load the file the firmware wrote into the flash model and set the boot volume globals from it, as stock does on
+    boot."""
     ini = ConfigParser(interpolation=None)
     ini.read_string(q.flash.files[CONFIG].decode())
     q.flash.ini = {(section.encode(), key.upper().encode()): value.encode()
@@ -20,7 +21,7 @@ def boot_imported(q):
 def test_retrying_a_settings_import_restores_the_layout_but_keeps_this_players_levels(saved):
     q, said = saved
     files = q.flash.files
-    # Replace the backup on the card with one from a player that listens at different levels.
+    # Export a backup from a player that listens at other levels.
     files[CONFIG] = (b'[PLAYSET]\nVOLUME=65\nMAXVOLUME=95\nBT_VOLUME=60\n[SYSSET]\nTIME24H=1\n'
                      b'[Q2POD]\nBTV001122334455=80\nBTVAABBCCDDEEFF=10\n[IPOD]\nNPCENTRED=1\n')
     q.tap('Export Settings')
@@ -42,8 +43,9 @@ def test_retrying_a_settings_import_restores_the_layout_but_keeps_this_players_l
     try:
         boot_imported(q)
         assert now_playing(q) == b'playing_page_stock'  # the imported centred layout
+        # from the imported file: the backup's VOLUME and MAXVOLUME were not taken
         assert q.var('g_volume').value == 18 and q.var('g_maxvolume').value == 42
-        assert q.flash.get('Q2POD', 'BTVAABBCCDDEEFF') == '73'  # the cap applies on connection
+        assert q.flash.get('Q2POD', 'BTVAABBCCDDEEFF') == '73'  # the import left this device's stored level as it was
         # A remembered level, a remembered level above the local limit, then an unknown device.
         for mac, expected in [(A_MAC, 21), (B_MAC, 42), ('11:22:33:44:55:66', 13)]:
             bt_device(q.fw, mac)
