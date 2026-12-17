@@ -270,7 +270,8 @@ static int artist_list(int tab) {
     if (tab != 1 || n <= 0 || !(st.art_keys = calloc((unsigned)n, sizeof(char *)))) return n;
     st.art_ids = calloc((unsigned)n, sizeof *st.art_ids);
     st.art_n = (unsigned)n;
-    all = coverflow_split_artist(list);
+    all = song_list();
+    coverflow_split(list, all, 1);
     /* Artist albums: Coverflow: the albums go to Coverflow once the page is up, once per page,
      * so coming back from it shows the stock grid; the covers' Also Appears On… card's songs come
      * from the same read. */
@@ -471,14 +472,20 @@ int music_records(void *list, int discovery) {
     for (; n > kept; --n) deque_pop_back(list);
     return (int)kept;
 }
-/* V1.39 load_localclass_list: each top-level song list runs one query, sets its title and
- * copies the staging deque to the showlist (0x517190). Fill the showlist directly instead. */
-static int songs_query(void *arg) {
+/* V1.39 load_localclass_list: each top-level list through My Fav runs its query, sets its
+ * title and copies the staging deque to the showlist (0x517190). Fill the showlist directly. */
+static int class_rows(void *arg) {
     switch (*(int *)arg) {
     case 0xf001:
         return getAllMusic(I(g_sort_flag, 0));
     case 0xf002:
         return getAllHr();
+    case 0xf004:
+        return I(g_artist_type, 0) ? GetAllAlbumArtist() : getAllArtist();
+    case 0xf005:
+        return getAllComposer();
+    case 0xf006:
+        return getAllGenre();
     case 0xf007:
         return getAllRecentRecord();
     case 0xf008:
@@ -491,11 +498,16 @@ static int songs_query(void *arg) {
         return 0;
     }
 }
-static int songs_load(int cls) {
-    void *list = P(p_deque_showlist, 0);
+static int class_load(int cls) {
+    void *list = P(p_deque_showlist, 0), *dir = P(tools_pdeq_directory, 0);
     deque_clear(list);
-    staged_into(list, songs_query, &cls);
-    deque_clear(P(tools_pdeq_directory, 0)); /* as stock leaves it */
+    if (cls == CLASS_ALBUMS) {
+        deque_clear(dir);
+        getAllAlbum(); /* 0x517208: stock's sorted names, including its Unknown row */
+        if (deque_size(dir)) coverflow_split(dir, list, 0);
+    } else
+        staged_into(list, class_rows, &cls);
+    deque_clear(dir); /* as stock leaves it */
     music_nagvation_title(cls);
     return (int)deque_size(list);
 }
@@ -507,9 +519,7 @@ int ringnav_localclass(int cls) {
     unsigned gen = library_gen, failed = library_failed;
     int saved = library_music, stored = cls == 0xf00a || cls == 0xf008 || cls == 0xf007;
     library_music = 1;
-    n = stored || cls == 0xf001 || cls == 0xf002 || cls == 0xf009
-            ? songs_load(cls)
-            : stock_localclass_trampoline(cls);
+    n = cls >= 0xf001 && cls <= 0xf00a ? class_load(cls) : stock_localclass_trampoline(cls);
     void *list = P(p_deque_showlist, 0), *dir = P(tools_pdeq_directory, 0), *a = album_opened();
     if (n > 0 && cls == 0xff20) n = music_records(list, 0);
     /* These stored lists bypass songtable too. Keep Discovery out of their displayed copies,
@@ -519,7 +529,6 @@ int ringnav_localclass(int cls) {
         fav_titles(list, n);
     }
     if (n > 0 && cls == 0xff10 && a) album_only(list, a, 0), n = (int)deque_size(list);
-    if (n > 0 && cls == CLASS_ALBUMS) n = coverflow_split(list);
     if (n > 0 && (cls == 0xf004 || cls == 0xf006)) n = tag_split_list(cls, list); /* tag_split.c */
     if (n > 0 && cls == 0xff01) tag_split_rows(list, REC_ARTIST, artist_name(), 1); /* albums */
     if (n > 0 && cls == 0xff03 && !g_local_classinfo_save[0xc])

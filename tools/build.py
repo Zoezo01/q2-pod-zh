@@ -2175,7 +2175,11 @@ FUNCTIONS = {
  'getAllAlbum': ('int', 'void'),
  # Shuffle Songs (library_lists.c): every song, shuffle saved as the play-mode setting does, a random start
  'getAllMusic': ('int', 'int'),
- # Library song lists (library_pages.c songs_load)
+ # Top-level Library lists (library_pages.c class_load)
+ 'getAllArtist': ('int', 'void'),
+ 'GetAllAlbumArtist': ('int', 'void'),
+ 'getAllComposer': ('int', 'void'),
+ 'getAllGenre': ('int', 'void'),
  'getAllHr': ('int', 'void'),
  'getAllRecentRecord': ('int', 'void'),
  'getAllOftenRecord': ('int', 'void'),

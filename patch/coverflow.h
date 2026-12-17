@@ -259,7 +259,6 @@ int albums(void *album);
 const char *album_name(void *r);
 void *album_copies(void *list);
 void *music_albums(void *list, int artist);
-void *split(void *stock, int artist);
 void *cover_albums(void *stock);
 void *sorted(void);
 void *appearances(void *guests, void *own);

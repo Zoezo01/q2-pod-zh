@@ -120,7 +120,13 @@ def unknown(cls,found,last=-1,artist=0,rows=3):
     assert m.get(payload_syms['library_music']) == 0
     shown=m.names(m.get(syms['p_deque_showlist']))
     # Artists follow the artist page's own switch (artist_type), which stock never copied to g_artist_type
-    assert n==len(shown) and m.calls[0][:2]==('stock_localclass',cls) and m.get(syms['g_artist_type'])==artist
+    assert n==len(shown) and m.get(syms['g_artist_type'])==artist
+    if 0xf003<=cls<=0xf006:
+        load=('getAllAlbum','GetAllAlbumArtist' if artist else 'getAllArtist','getAllComposer','getAllGenre')[cls-0xf003]
+        dest=syms['tools_pdeq_directory' if cls==0xf003 else 'p_deque_showlist']
+        assert (load,m.get(dest),1) in m.calls and not any(c[0] in ('stock_localclass','deque_assign','deque_init_copy') for c in m.calls)
+    else:
+        assert m.calls[0][:2]==('stock_localclass',cls)
     return shown,m.query,m.items(m.get(syms['tools_pdeq_directory']))
 for cls,artist,query in ((0xf003,0,'getMusicByAlbum'),(0xf004,0,'getMusicBySonger'),(0xf004,1,'getMusicByAlbumArtist'),
                          (0xf005,0,'getMusicByComposer'),(0xf006,0,'getMusicByGenre')):

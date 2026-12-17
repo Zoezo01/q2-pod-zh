@@ -488,8 +488,12 @@ class Q2:
                           self.song_row)
 
     def all_albums(self, *_):
-        return self.query("select id,album,songer,fileurl from songtable where ifnull(album,'')<>'' "
-                          'group by album collate nocase order by album collate nocase', self.album_row)
+        count = self.query("select id,album,songer,fileurl from songtable where ifnull(album,'')<>'' "
+                           'group by album collate nocase order by album collate nocase', self.album_row)
+        staging = self.deques[self.directory()]
+        if staging:  # getAllAlbum appends an Unknown row whenever it has any
+            staging.append(self.memory.record(kind=4, id_=-1, album='Unknown Album'))
+        return count
 
     def by_album(self, name, *_):
         where = "ifnull(album,'')=''" if not name else "album='%s' collate nocase" % C.string_at(name).decode().replace("'", "''")
@@ -499,15 +503,10 @@ class Q2:
         return (C.c_char * 912).in_dll(self.fw.lib, 'fw_ctx_g_local_classinfo_save')
 
     def localclass(self, cls, *_):
-        """load_localclass_list: the class's query into the staging deque, then the showlist; getAllAlbum's list gains
-        an Unknown row (id -1) whenever it has any."""
+        """load_localclass_list copies detail queries from the staging deque to the showlist."""
         staging = self.deques[self.directory()]
         staging.clear()
-        if cls == ALBUMS:
-            self.all_albums()
-            if staging:
-                staging.append(self.memory.record(kind=4, id_=-1, album='Unknown Album'))
-        elif cls == ALBUM:
+        if cls == ALBUM:
             info = self.classinfo()
             self.by_album(None if info[9] != b'\0' else C.addressof(info) + 0xd)
         self.deques[self.showlist][:] = staging

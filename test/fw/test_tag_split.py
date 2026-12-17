@@ -416,6 +416,7 @@ def row(keep, name, id_, field):
 @pytest.fixture
 def deques(fw):
     rows, keep = Rows(fw), []
+    fw.var('fw_ctx_tools_pdeq_directory', C.c_ulong).value = rows.rows()
 
     def push(q, v, *_):  # the copy, and the list's name string copied as the firmware's push copies it
         copy = C.create_string_buffer(C.string_at(v, O['REC_SIZE']), O['REC_SIZE'])
@@ -454,9 +455,10 @@ def test_the_artists_list_is_split_as_it_loads(fw, deques, cls, want):
     Config(fw, SPLITARTISTS=1)
     rows, keep = deques
     FIELD['name'] = 'REC_ARTIST'
-    handle = rows.rows([row(keep, 'Beta; Gamma', 1, 'REC_ARTIST')])
+    handle = rows.rows()
     fw.var('fw_ctx_p_deque_showlist', C.c_ulong).value = handle
-    fw.mock('stock_localclass_trampoline', lambda *_: 1)
+    fw.mock('getAllArtist' if cls == 0xf004 else 'getAllComposer',
+            lambda *_: rows.push(handle, row(keep, 'Beta; Gamma', 1, 'REC_ARTIST')) or 1)
     assert fw.fn('ringnav_localclass', C.c_int, C.c_int)(cls) == len(want)
     assert [text(a, 'REC_ARTIST') for a in rows[handle]] == want
 
@@ -466,9 +468,14 @@ def test_the_genres_list_is_split_as_it_loads(fw, deques):
     Config(fw, SPLITGENRES=1)
     rows, keep = deques
     FIELD['name'] = 'REC_GENRE'
-    handle = rows.rows([row(keep, name, id_, 'REC_GENRE') for name, id_ in (('Pop', 1), ('Rock', 2), ('Rock; Pop', 3))])
+    handle = rows.rows()
     fw.var('fw_ctx_p_deque_showlist', C.c_ulong).value = handle
-    fw.mock('stock_localclass_trampoline', lambda *_: 3)
+
+    def genres(*_):
+        for name, id_ in (('Pop', 1), ('Rock', 2), ('Rock; Pop', 3)):
+            rows.push(handle, row(keep, name, id_, 'REC_GENRE'))
+        return 3
+    fw.mock('getAllGenre', genres)
     assert fw.fn('ringnav_localclass', C.c_int, C.c_int)(0xf006) == 2
     assert [text(a, 'REC_GENRE') for a in rows[handle]] == ['Pop', 'Rock']
 

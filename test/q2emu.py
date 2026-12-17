@@ -1889,8 +1889,16 @@ class ClassMachine(QueueMachine):
     dbquery=int(manifest['patch_symbols']['stock_dbquery_trampoline'],16)
     split=[]  # Albums' own grouping (split), which toolsQueryDbTable stages
     fetched=0  # library rows the queries staged
-    def __init__(self,**kw): super().__init__(**kw); self.word(0xa3f8d4,0x1000010)  # free's GOT slot, as Coverflow's
+    categories={syms[k]:k for k in ('getAllAlbum','getAllArtist','GetAllAlbumArtist','getAllComposer','getAllGenre')}
+    def __init__(self,**kw):
+        super().__init__(**kw); self.word(0xa3f8d4,0x1000010)  # free's GOT slot, as Coverflow's
+        self.categories_found=list(self.items(self.get(syms['p_deque_showlist'])))
     def hook(self,u,address,size,unused):
+        if address in self.categories:
+            query=self.categories[address]; staging=self.get(syms['tools_pdeq_directory'])
+            self.calls.append((query,staging,self.get(payload_syms['library_music'])))
+            self.deqs[staging][1]=[self.copy('stSongInfo',e) for e in self.categories_found]
+            self.returns(len(self.categories_found)); return
         if address==syms['toolsQueryDbTable']:
             self.deqs[self.get(syms['tools_pdeq_directory'])][1]=[self.copy('stSongInfo',e) for e in self.split]
             self.fetched+=len(self.split); self.returns(len(self.split)); return

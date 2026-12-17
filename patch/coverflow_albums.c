@@ -822,14 +822,13 @@ static unsigned distinct_albums(row_t *v, unsigned n) {
     return kept;
 }
 
-/* Each getAllAlbum name becomes its rows in place, one per album_cmp album. Cover Flow keeps
+/* Fill the empty out in getAllAlbum name order, one row per album_cmp album. Cover Flow keeps
  * only albums with music, including stock's Unknown card only for an untagged music song (a -1
  * row of its own, left out of m). The Library keeps even a name the query missed. */
-static void *split_rows(void *stock, void *rows, int music) {
+static int split_rows(void *stock, void *rows, void *out, int music) {
     unsigned m;
     row_t *v = album_rows(rows, &m, name_cmp, !music);
-    if (!v) return deque_destroy(rows), music ? music_albums(stock, 0) : stock;
-    void *out = song_list();
+    if (!v) return 0;
     unsigned count = deque_size(stock);
     for (unsigned i = 0; i < count; ++i) {
         void *r = deque_at(stock, i);
@@ -842,42 +841,29 @@ static void *split_rows(void *stock, void *rows, int music) {
             if (I(v[from + j].a, REC_ID) != -2) _deque_push_back(out, v[from + j].a);
     }
     free(v);
-    deque_destroy(rows);
-    deque_destroy(stock);
-    return out;
+    return 1;
 }
 /* Cover Flow and Rated Albums: one grouping for the split and its music tracks. */
 void *cover_albums(void *stock) {
     int n;
-    void *rows = staged(cover_query, COVER_SQL, &n);
-    /* A failed split used to leave stock's rows for the music query. Discard any partial read. */
-    if (n < 0) return deque_destroy(rows), music_albums(stock, 0);
-    return split_rows(stock, rows, 1);
+    void *rows = staged(cover_query, COVER_SQL, &n), *out = song_list();
+    int ok = n >= 0 && split_rows(stock, rows, out, 1);
+    deque_destroy(rows);
+    if (!ok) { /* discard a partial read and try the music query on stock's rows */
+        deque_destroy(out);
+        return music_albums(stock, 0);
+    }
+    deque_destroy(stock);
+    return out;
 }
-/* The Library's split, over just the tab's names for an artist (of_names). */
-void *split(void *stock, int artist) {
+/* Library Albums borrows the staged names and writes straight to the showlist. An artist's
+ * grid keeps the names, so its split uses a separate destination. */
+void coverflow_split(void *names, void *out, int artist) {
     int n;
-    void *rows = artist ? of_names(ALBUM_SQL, stock, &n) : 0;
+    void *rows = artist ? of_names(ALBUM_SQL, names, &n) : 0;
     if (!rows) rows = staged(rank_query, ALBUM_SQL, &n);
-    return split_rows(stock, rows, 0);
-}
-/* library_pages.c's Albums list (load_localclass_list 0xf003), split in place. The list empties
- * once copied, not after the split: its rows, the copy's, the query's and the split's were four
- * album lists held at once. Out of memory the copy comes back, unsplit. */
-int coverflow_split(void *list) {
-    void *copy = _create_deque("stSongInfo");
-    deque_init_copy(copy, list);
-    deque_clear(list);
-    void *out = split(copy, 0);
-    deque_assign(list, out);
-    deque_destroy(out);
-    return (int)deque_size(list);
-}
-/* The artist's grid keeps stock's rows, so the split can return its own list directly. */
-void *coverflow_split_artist(void *list) {
-    void *copy = _create_deque("stSongInfo");
-    deque_init_copy(copy, list);
-    return split(copy, 1);
+    if (!split_rows(names, rows, out, 0)) deque_assign(out, names);
+    deque_destroy(rows);
 }
 /* list down to r's album (album_cmp), in order and in place, unless none is; then at's index. An
  * untagged r keeps every untagged song the card lists (spoken and scoped-out ones left out, as

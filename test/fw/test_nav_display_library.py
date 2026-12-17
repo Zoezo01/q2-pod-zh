@@ -3826,8 +3826,9 @@ def classinfo(fw, name=b'', artist=b'', unknown=0):
     C.memmove(C.addressof(info) + 0x10d, artist + b'\0', len(artist) + 1)
 
 
-SONG_QUERIES = {0xf001: 'getAllMusic', 0xf002: 'getAllHr', 0xf007: 'getAllRecentRecord',
-                0xf008: 'getAllOftenRecord', 0xf009: 'getAllRecentAddRecord', 0xf00a: 'getAllFav'}
+DIRECT_QUERIES = {0xf001: 'getAllMusic', 0xf002: 'getAllHr', 0xf004: 'getAllArtist', 0xf005: 'getAllComposer',
+                  0xf006: 'getAllGenre', 0xf007: 'getAllRecentRecord', 0xf008: 'getAllOftenRecord',
+                  0xf009: 'getAllRecentAddRecord', 0xf00a: 'getAllFav'}
 
 
 class Localclass:
@@ -3835,7 +3836,7 @@ class Localclass:
     def __init__(self, fw, lib, rows=None):
         self.fw, self.lib, self.rows = fw, lib, rows or []
         fw.mock('stock_localclass_trampoline', lambda cls, *_: self.stock())
-        for query in SONG_QUERIES.values():
+        for query in (*DIRECT_QUERIES.values(), 'getAllAlbum', 'GetAllAlbumArtist'):
             lib.query(query, self.rows)
         self.load = fw.fn('ringnav_localclass', C.c_int, C.c_int)
         self.timers = []
@@ -3969,7 +3970,8 @@ def test_many_albums_named_alike_keep_query_order_and_the_first_disc_without_res
     copies = [records.song(album=b'Greatest Hits', path=b'/m/Box/Disc 2/01.flac', kind=4),
               records.song(album=b'greatest hits', album_artist=b'ARTIST 127', kind=4)]
     lib.query('toolsQueryDbTable', albums + copies)
-    out = fw.fn('split', C.c_void_p, C.c_void_p, C.c_int)(stock, 0)
+    out = lib.d.new()
+    fw.fn('coverflow_split', None, C.c_void_p, C.c_void_p, C.c_int)(stock, out, 0)
     assert lib.d[out] == [other, *albums, unknown]
     assert len(fw.calls('fw_deque_at')) < 4 * len(albums)
 
@@ -4077,10 +4079,11 @@ def test_an_empty_list_in_an_unscanned_library_says_to_update(fw, st, records):
     assert [p[3] for p in prompts.seen] == ['Update Library first']
 
 
-@pytest.mark.parametrize('cls, query', SONG_QUERIES.items())
+@pytest.mark.parametrize('cls, query', [*DIRECT_QUERIES.items(), (0xf004, 'GetAllAlbumArtist')])
 @pytest.mark.parametrize('n', [0, 3])
-def test_songs_load_straight_into_the_showlist(fw, records, cls, query, n):
+def test_top_level_lists_load_straight_into_the_showlist(fw, records, cls, query, n):
     lib = Library(fw)
+    fw.var('fw_ctx_artist_type', C.c_int).value = int(query == 'GetAllAlbumArtist')
     songs = [records.song(title=b'%d' % i, path=b'/m/%d.flac' % i) for i in range(n)]
     lib.d[lib.show][:] = [records.song(title=b'stale')]
     lib.d[lib.dir][:] = [records.song(title=b'staged')]

@@ -375,10 +375,11 @@ def test_a_category_s_rows_are_not_albums_to_sort(lib):
     q, count = lib
     rows_ = [q.memory.record(kind=4, id_=i + 1, album=a, artist=b) for i, (a, b) in enumerate((('A', 'Zed'), ('B', 'Yan')))]
 
-    def category(cls, *_):
-        q.deques[q.showlist][:] = rows_
+    def category(*_):
+        q.deques[q.directory()][:] = rows_
         return len(rows_)
-    q.fw.mock('stock_localclass_trampoline', category)
+    for name in ('getAllArtist', 'GetAllAlbumArtist', 'getAllComposer', 'getAllGenre'):
+        q.fw.mock(name, category)
     order(q, 1)
     count.take()
     for cls in (0xf004, 0xf005, 0xf006):  # Artists, Genres, Composers
@@ -505,7 +506,6 @@ def test_a_load_with_no_albums_forgets_the_album_held(lib):
     assert held.value
     q.library.db.execute('delete from songtable')
     q.fw.var('library_gen', C.c_uint).value += 2
-    q.fw.mock('stock_localclass_trampoline', lambda *_: 0)
     q.fw.fn('ringnav_localclass', C.c_int, C.c_int)(ALBUMS)
     assert not held.value
 

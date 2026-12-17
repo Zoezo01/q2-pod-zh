@@ -1936,7 +1936,7 @@ assert m.names(m.get(syms['p_deque_showlist']))==['Baroness','STP','Row 1']; pas
 # closing (its EVT_DESTROY, handled once a page) frees a list waiting aside. Machines of its own: m stays the split's.
 def albums_kept():
     def load(q,cls=0xf003): return q.call(address=HOOKS['load_localclass_list'][0],args=(cls,0,0,0),gap=0)
-    def read(q): return [c[0] for c in q.calls if c[0] in ('stock_localclass','deque_init_copy','deque_assign','_deque_push_back')]
+    def read(q): return [c[0] for c in q.calls if c[0] in ('getAllAlbum','stock_localclass','deque_init_copy','deque_assign','_deque_push_back')]
     def split_machine():
         q=ClassMachine(page='localclass_page',cls=0xf001,rows=2); q.word(q.row(1)+O['REC_ALBUM'],q.string('Other'))
         q.split=[q.song('Baroness'),q.song('STP')]; q.word(q.split[1]+O['REC_PATH'],q.string('/q/STP')); return q
@@ -1950,7 +1950,7 @@ def albums_kept():
     assert load(q)==3 and q.get(syms['p_deque_showlist'])==shown and q.items(shown)==rows and q.fetched==0
     assert not read(q) and aside not in q.deqs
     q.word(payload_syms['library_gen'],q.get(payload_syms['library_gen'])+2)  # a scan or a delete
-    load(q); assert 'stock_localclass' in read(q) and q.fetched==2  # stock's query and ALBUM_SQL's again
+    load(q); assert 'getAllAlbum' in read(q) and q.fetched==2  # stock's query and ALBUM_SQL's again
     assert load(q,0xff10)==0 and q.get(syms['p_deque_showlist'])!=shown and shown in q.deqs  # aside again, same page
     gone=[h for h in q.nodes[page]['handlers'] if h[0]==O['EVT_DESTROY']]; assert len(gone)==1
     q.nested(gone[0][1],gone[0][2],q.event); assert shown not in q.deqs; passed()  # the page closed: nothing wants it
@@ -1962,7 +1962,7 @@ def albums_kept():
     q=split_machine(); assert load(q)==3; page=q.node('window','album_page'); q.nodes[q.wm]={'children':[page]}
     shown=q.get(syms['p_deque_showlist']); q.word(O['SCAN_THREAD'],1); q.word(O['SCAN_DONE'],0)
     load(q,0xff10); assert q.get(syms['p_deque_showlist'])==shown  # nothing set aside: the songs had the shared deque
-    load(q); assert 'stock_localclass' in read(q); passed()
+    load(q); assert 'getAllAlbum' in read(q); passed()
     # library_query counts the reads a list must not be kept over: a query that failed.
     class FailingQueryMachine(LibraryQueryMachine):
         answer=None
