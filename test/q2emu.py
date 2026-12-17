@@ -2739,7 +2739,7 @@ class AlbumLyricsMachine(CoverflowMachine):
         return self.nodes[view]['children']
 
 def album_lyrics_page(**queue):
-    m=AlbumLyricsMachine(**queue); button=m.nodes[m.more()[4]]['children'][0]; label=m.nodes[button]['children'][1]
+    m=AlbumLyricsMachine(**queue); button=m.nodes[m.more()[5]]['children'][0]; label=m.nodes[button]['children'][1]
     cue=m.song('Cue'); m.word(cue+O['REC_CUE_END'],90)
     m.found=[m.song('T1'),cue,m.song('T2')]
     def press():

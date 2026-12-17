@@ -2099,6 +2099,34 @@ def test_more_clicks_now_playings_own_more(hold, recs, ui, st):
     assert ui.dispatched == [(more, EVT_CLICK)]
 
 
+@pytest.mark.parametrize('change', ['none', 'song', 'page', 'receiver'])
+def test_song_options_replaces_more_with_the_playing_songs_menu(hold, recs, ui, st, fw, mcl, change):
+    hold.now_playing([song(recs, i) for i in range(3)])
+    st('np_win', C.c_void_p).value = hold.page
+    ui.nodes[ui.child(hold.page, 'image')].name = 'img_more'
+    more = ui.window('playermore_page')
+    view = ui.child(more, 'scroll_view')
+    fw.fn('qm_more_row', None, C.c_void_p, C.c_void_p, C.c_int)(more, view, 0)
+    button = ui.kid(ui.find(view, 'Song Options'), 0)
+    ui.press(0x99)  # no Play/Pause press to consume
+    ui.click(button)
+    ui.click(button)
+    assert ui.top() == more and ui.pending() == [ui.fn('qm_open')]
+    if change == 'song':
+        mcl.pos = 0
+    if change == 'page':
+        ui.window('other_page')
+    if change == 'receiver':
+        fw.mock('airplayGetFlag', lambda *_: 2)
+    if change != 'none':
+        assert hold.menu() is None and not ui.closed
+        return
+    assert hold.menu() == PLAYING_ROWS + ['More…'] and hold.title() == 'Song 1'
+    assert ui.closed == [more] and not st('qm_press', C.c_ulonglong).value
+    ui.key(hold.dialog, KEY_RETURN)
+    assert ui.stack == [hold.page]
+
+
 def test_more_opens_the_apps_page_while_its_queue_plays(hold, recs, ui, st):
     # addon.c addon_more: an app's q2app said more=, and the queue playing is the one its .play started.
     from test_addon import Ap, Qa

@@ -355,7 +355,7 @@ static void qm_goto(void *r, int album) {
 }
 
 /* Deferred so the dialog is never closed under its own click dispatch. */
-static int qm_open(const void *unused);
+static int qm_open(const void *info);
 
 /* New Playlist (edit 0), Select Playlists… (1) and Import Playlists (2) run once the dialog is
  * destroyed, so the Playlists page is on top however its close animates (playlists.c's click acts
@@ -606,13 +606,21 @@ static void qm_title(widget_t *dialog, const char *s) {
     widget_set_prop_int(title, "loop", 1);
     widget_set_text_utf8(title, s);
 }
-static int qm_open(const void *unused) {
+static int qm_open(const void *info) {
     qm.qm_timer = 0;
     widget_t *wm = window_manager(), *page = window_manager_get_top_window(wm);
     void *r = !usable() || window_manager_is_animating(wm) ? (void *)0
               : qm.qm_choice == QM_APP                     ? (void *)&qm /* no record: its rows */
                                                            : qm_record();
     if (!r) return 0;
+    /* Song Options replaces the ⋯ page after its click returns. Rate needs Now Playing
+     * underneath, and the menu's own More… can then open the dots again. */
+    if (info && P(info, TIMER_CTX)) {
+        if (page != P(info, TIMER_CTX) || !st.np_win) return 0;
+        window_manager_close_window_force(wm, page);
+        page = window_manager_get_top_window(wm);
+        if (page != st.np_win) return 0;
+    }
     navigator_to("dialog/sortselect_dialog");
     widget_t *dialog = window_manager_get_top_window(wm);
     if (dialog == page) return 0;
@@ -849,13 +857,39 @@ void qm_app(void) {
     qm.qm_timer = timer_add(qm_open, (void *)0, 0);
 }
 
+/* The same playing song for a Play/Pause hold and the ⋯ page's Song Options row. */
+static int qm_playing(widget_t *more) {
+    unsigned at, n;
+    void *r = queue_now(&at, &n), *q = P(mcl_pdeqplaylist, 0);
+    if (!r || !(qm.qm_timer = timer_add(qm_open, more, 0))) return 0;
+    qm.qm_choice = qm.qm_search = 0;
+    qm.qm_kind = QM_PLAYING;
+    qm.qm_cls = 0xf001;
+    qm.qm_queue = q;
+    st.qm_idx = at;
+    st.qm_rows = n;
+    qm.qm_hash = rec_hash(r);
+    qm.qm_queue_hash = queue_hash(q);
+    return 1;
+}
+
+static int song_options(void *win, event_t *event) {
+    if (!st.qm_dialog && !qm.qm_timer && !st.qm_playlist && qm_local_queue()) qm_playing(win);
+    return 0;
+}
+
+void qm_more_row(widget_t *win, widget_t *view, int at) {
+    widget_t *label = list_row_core(view, "player_playlist", song_options, win, 220, 1);
+    widget_set_text_utf8(label, tr("Song Options"));
+    widget_restack(P(P(label, W_PARENT), W_PARENT), at);
+}
+
 /* The hold: the same gates and row as a centre press, over the stock showlist or Coverflow's
  * own tracks (row count checked), or the album at the centre of Coverflow's covers. A Search
  * result's row is its Library list's (search_cls): stock's queries fill its records through the
  * same row callbacks, and its clicks open them as those lists' rows. Everything else stays
  * stock. */
 int qm_hold(void) {
-    qm.qm_choice = 0;
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     const char *name = top ? widget_get_prop_str(top, "name", "") : "";
     int playing = !tk_strcmp(name, "playing_page");
@@ -866,21 +900,11 @@ int qm_hold(void) {
         (!playing && !allowed_top(top)) || window_manager_is_animating(wm) || pointer_down() ||
         (playing ? !qm_local_queue() : airplayGetFlag() == 2) || g_navbar_status)
         return 0;
-    qm.qm_search = 0; /* here: an open menu or its picker still reads its row's list */
     if (playing) {
-        unsigned at, n;
-        void *r = queue_now(&at, &n), *q = P(mcl_pdeqplaylist, 0);
         char *key = play_key();
-        if (!r || !key || !(qm.qm_timer = timer_add(qm_open, 0, 0))) return 0;
-        qm.qm_kind = QM_PLAYING;
-        qm.qm_cls = 0xf001;
-        qm.qm_queue = q;
-        st.qm_idx = at;
-        st.qm_rows = n;
-        qm.qm_hash = rec_hash(r);
-        qm.qm_queue_hash = queue_hash(q);
-        return hold_taken(key);
+        return key && qm_playing(0) ? hold_taken(key) : 0;
     }
+    qm.qm_choice = qm.qm_search = 0; /* here: the open menu or its picker still reads its list */
     int kind = contexts[context_id(name)].kind;
     void *album = coverflow_album(top), *cover = coverflow_playlist(top);
     char *key = play_key();

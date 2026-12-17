@@ -572,6 +572,7 @@ int clock_night(void); /* theme_engine.c: Night Shift's Auto hours now */
 int worker_stop(unsigned long thread, int *running, volatile int *cancel, unsigned *timer);
 void ringnav_select(widget_t *w, int id, int rows), ringnav_light(widget_t *list, int index);
 void ringnav_select_kept(widget_t *w, int id, int rows);
+void qm_more_row(widget_t *win, widget_t *view, int at);
 int qm_blinking(void);              /* queue_menu.c: the hold menu's blink owns the keys */
 int qm_local_queue(void);           /* queue_menu.c: this queue has the hold menu */
 int library_scanning(void);         /* coverflow.c: a library scan's thread runs */

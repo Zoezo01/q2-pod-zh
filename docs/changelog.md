@@ -2,7 +2,7 @@
 
 - **2.0.5**:
   - **Memory Playback** restores long queues faster when the songs are on the card but outside the library.
-  - For songs on the card, the **⋯** menu on Now Playing no longer repeats **Look up Artist**. Hold Play/Pause and select **Go to Artist** (#765).
+  - For songs on the card, **Now Playing → ⋯ → Song Options** opens the same menu as holding Play/Pause. **Go to Artist** is there, and the **⋯** menu no longer repeats **Look up Artist** (#765).
   - An installed theme can bring its own accent colours. **Display → Appearance → Accent** then lists them by name instead of reading **Accent: Theme**, and the one you pick is kept across restarts.
   - With **Rounded Corners** on, the selected row's round ends in Modern and in installed themes are smooth curves instead of steps. An installed theme can also set how round its selected row is and how far it sits in from the row's edges.
   - Library lists and search results load faster on large music collections. Loading cover art in Songs and Folder view, sorting albums and hiding duplicates use less memory.

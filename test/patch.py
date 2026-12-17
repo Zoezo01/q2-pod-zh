@@ -4458,13 +4458,16 @@ m.tap(); assert m.full()[:6]==COLUMN[:5]+(None,),m.full(); passed()
 # card with an album. A press asks for Wi-Fi first, copies the album's tracks off stock's records (a CUE
 # track left out) and starts the worker; the row shows its progress, a press while it runs cancels, the
 # page's end leaves it running, and the timer joins it and toasts the summary. USB storage stops it quietly.
-# The job's own steps are test/peq.py's album_check. AirPlay's row (airplay.c) goes over stock's, for any song, while its app is on the card.
+# The job's own steps are test/peq.py's album_check. Song Options heads local queues, after AirPlay when installed.
 assert [m.get(O['PLAYMORE_ROWS']+4*i) for i in range(O['PLAYMORE_COUNT'])]==[2,3,4,5,6,7,0,1]  # Download Cover & Lyrics third
-m=AlbumLyricsMachine(); kids=m.more(); row=kids[4]
-assert len(kids)==10 and [k for k in kids if k not in (row,kids[0])]==m.stock and m.nodes[row]['style']=='s_listitem_black'
-assert [k for k in kids if m.nodes[k]['visible']]==[kids[0],m.stock[2],row,*m.stock[5:]]  # AirPlay, both downloads, Delete, A-B, Speed
+m=AlbumLyricsMachine(); kids=m.more(); row=kids[5]
+assert len(kids)==11 and [k for k in kids[2:] if k!=row]==m.stock and m.nodes[row]['style']=='s_listitem_black'
+assert [k for k in kids if m.nodes[k]['visible']]==[*kids[:2],m.stock[2],row,*m.stock[5:]]
 air=m.nodes[m.nodes[kids[0]]['children'][0]]['children']
 assert m.nodes[air[0]]['image']=='airplay' and m.nodes[air[1]]['text']=='AirPlay'
+options=m.nodes[kids[1]]['children'][0]; icon,label,arrow=m.nodes[options]['children']
+assert m.nodes[icon]['image']=='player_playlist' and m.nodes[label]['text']=='Song Options' and m.nodes[arrow]['image']=='list_into'
+assert not m.nodes[options].get('name') and m.handler(options,O['EVT_CLICK'])[1]==m.top
 button=m.nodes[row]['children'][0]; icon,label=m.nodes[button]['children']
 assert m.nodes[button]['style']=='s_btn_listitem' and not m.nodes[button].get('name')
 assert [m.get(button+O[k]) for k in ('W_X','W_Y','W_W','W_H')]==[20,0,335,70]
@@ -4472,11 +4475,11 @@ assert m.nodes[icon]['image']=='player_onlinesearch' and [m.get(icon+O[k]) for k
 assert m.nodes[label]['style']=='s_scrlabel_white24l' and m.nodes[label]['text']=='Download Album Lyrics'
 assert [m.get(label+O[k]) for k in ('W_X','W_W','W_H')]==[72,253,70]; passed()
 m=AlbumLyricsMachine(cls=0xf1); assert len(m.more())==9 and all(m.nodes[k]['visible'] for k in m.stock); passed()  # online: no hold menu
-m=AlbumLyricsMachine(); m.missing=True; kids=m.more()  # AirPlay's app not on the card: no row of its, Download Album Lyrics still third
-assert len(kids)==9 and kids[3] not in m.stock and [k for k in kids if k!=kids[3]]==m.stock; passed()
+m=AlbumLyricsMachine(); m.missing=True; kids=m.more()  # Song Options first, Download Album Lyrics below Download Cover & Lyrics
+assert len(kids)==10 and kids[1:4]+kids[5:]==m.stock; passed()
 for off,v in (('REC_TYPE',4),('REC_ALBUM',0),('REC_PATH',0)):  # a folder, no album tag, no path
-    m=AlbumLyricsMachine(); m.word(m.playing()+O[off],v); assert len(m.more())==9,off; passed()
-m=AlbumLyricsMachine(); m.word(m.playing()+O['REC_PATH'],m.string('http://x/y')); assert len(m.more())==9; passed()
+    m=AlbumLyricsMachine(); m.word(m.playing()+O[off],v); assert len(m.more())==10,off; passed()
+m=AlbumLyricsMachine(); m.word(m.playing()+O['REC_PATH'],m.string('http://x/y')); assert len(m.more())==10; passed()
 m=AlbumLyricsMachine(); assert len(m.more(7))==7 and all(m.nodes[k]['visible'] for k in m.stock); passed()  # not stock's rows: left as they are
 m,label,press=album_lyrics_page()
 m.wifi=-1; press(); assert m.toasts[-1][3]=='Connect to Wi-Fi first' and not m.threads; m.wifi=3
@@ -7211,10 +7214,10 @@ m.handlers[int(manifest['patch_symbols']['stock_playermore_trampoline'],16)]='st
 assert m.call(address=HOOKS['playermore_page_init'][0],args=(m.top,0,0,0),gap=0)==0; lay(m,view)
 assert m.nodes[icon]['visible'] and wbox(m,labels[0])==(72,12,40,20) and 'style:normal:font_size' not in m.nodes[labels[0]]; passed()
 # On a folder queue More leaves Queue, Add to Playlist, Look up Album and Look up Artist to the hold menu.
-# The wheel skips those rows. Only Download Cover & Lyrics gets a chevron when selected.
+# The wheel skips those rows. Song Options and Download Cover & Lyrics get a chevron when selected.
 def more_rows(boot):
     m,view=stock_list(boot,32 if boot is classic_light_on else 78); labels=[]
-    m.word(O['MCL_TYPE'],1)
+    m.word(O['MCL_TYPE'],1); m.restack=True
     for _ in range(6):
         labels.append(box(m,'hscroll_label','hscroll_label',72,0,253,70)); stock_row(m,view,[box(m,'image','image',10,0,52,70),labels[-1]])
     ab=box(m,'hscroll_label','hscroll_label',72,0,200,70); stock_row(m,view,[box(m,'image','image',10,0,52,70),ab,box(m,'image','img_abmode',276,0,50,70)])
@@ -7222,15 +7225,18 @@ def more_rows(boot):
     m.handlers[int(manifest['patch_symbols']['stock_playermore_trampoline'],16)]='stock_playermore'
     assert m.call(address=HOOKS['playermore_page_init'][0],args=(m.top,0,0,0),gap=0)==0; lay(m,view)
     rows=m.nodes[view]['children']
-    assert [i for i,item in enumerate(rows) if m.nodes[item]['visible']]==[2,5,6,7]
-    assert [wbox(m,rows[i])[1] for i in (2,5,6,7)]==[i*(32 if boot is classic_light_on else 78) for i in range(4)]
+    assert [i for i,item in enumerate(rows) if m.nodes[item]['visible']]==[0,3,6,7,8]
+    assert [wbox(m,rows[i])[1] for i in (0,3,6,7,8)]==[i*(32 if boot is classic_light_on else 78) for i in range(5)]
     return m,view,[labels[2],labels[5]],ab
 m,view,labels,ab=more_rows(classic_light_on)
 assert [wbox(m,l)[0]+wbox(m,l)[2] for l in labels]==[316,350] and all(wbox(m,l)[3]>=27 and m.nodes[l]['style:normal:font_size']==27 for l in labels)
-for row,want in enumerate([1,0,0]):
+options=m.nodes[m.nodes[view]['children'][0]]['children'][0]
+arrow=m.nodes[options]['children'][-1]  # Song Options has its own list_into image, painted with the button
+for row,want in enumerate([0,1,0,0]):
     m.paint(view); assert m.selected(view)==row and [i[:2] for i in m.icons]==([(317+25,m.sel()[1]+16)] if want else []),(row,m.icons,m.sel())
+    m.paint(arrow); assert [i[:2] for i in m.icons]==([(317+25,16)] if row==0 else [])
     m.call()
-m.paint(view); assert m.selected(view)==3 and not m.icons
+m.paint(view); assert m.selected(view)==4 and not m.icons
 m.touch(); m.paint(view); assert not m.icons; passed()
 m,view,labels,ab=more_rows(lambda _:None); assert all(len(m.nodes[i]['children'])==1 for i in m.nodes[view]['children']) and not m.icons; passed()  # Minimal's stays stock's
 # ... a selected-only chevron's other rows pay for no row test: a paint's cost per row, on a drill list, held by the cheap tests first.
@@ -12055,7 +12061,7 @@ apps_open(m); m.nodes[m.wm]['children']=[m.page]
 deezer=(m.labels().index('Deezer')-1)//2; m.row(deezer); assert m.toasts[-1][3]==SW_WAIT and not m.threads
 m.advance(500); m.link=1; m.row(deezer); assert m.toasts[-1][3]==SW_WAIT and not m.threads
 m.advance(500,clear=False); assert len(m.threads)==1 and m.labels()[2*deezer+2]=='Checking…'; passed()
-m=SmartAlbumLyrics(); button=m.nodes[m.more()[4]]['children'][0]; label=m.nodes[button]['children'][1]
+m=SmartAlbumLyrics(); button=m.nodes[m.more()[5]]['children'][0]; label=m.nodes[button]['children'][1]
 m.found=[m.song('T1'),m.song('T2')]
 for ms in (1,SW_IDLE):  # power_poll's: its settings, then Smart Wi-Fi's
     m.now+=ms; m.call(address=payload_syms['pod_settings'],args=(0,0,0,0),gap=0); m.call(address=payload_syms['smart_poll'],args=(0,0,0,0),gap=0)
