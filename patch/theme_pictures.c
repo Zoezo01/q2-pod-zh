@@ -187,9 +187,10 @@ static void tp_draw(widget_t *w, canvas_t *canvas, int k, int centre) {
 
 /* ringnav_paint_bg, the flat status bar after its fill: bar.png, its alpha over the fill. */
 void theme_pictures_bar(widget_t *bar, canvas_t *canvas) { tp_draw(bar, canvas, PIC_BAR, 0); }
+int theme_pictures_has_select(widget_t *w) { return tp_pic(w, PIC_SELECT) != 0; }
 /* paint_selection, a list row's (r): select.png by stock's nine-patch, its corners a third of the
  * smaller of the tile and the row each way (canvas_draw_image_patch9), in place of the theme's own
- * bar, card or dot; 0 with none. */
+ * bar or card; 0 with none. */
 int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r) {
     unsigned *b = tp_pic(w, PIC_SELECT), *off = pictures()[PIC_SELECT2];
     if (off && theme_motion_off() > 0) b = off; /* theme_motion.c: a blink's off half */

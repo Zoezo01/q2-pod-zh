@@ -636,6 +636,19 @@ def test_tinted_disc_keeps_its_white_glyph_and_alpha(fw, card, bitmaps):
     assert bm.rows() == [[px(0xff8040, 180), px(0xffffff)]]
 
 
+@pytest.mark.parametrize('name, base', [(b'list_album', 0x77), (b'local_album', 0x77), (b'player_playlist', 0x77),
+                                       (b'drop_wifi', 0x44)])
+@pytest.mark.parametrize('fmt', [1, 2, 3, 4])
+def test_tint_colours_the_lines_on_a_grey_disc(fw, card, bitmaps, name, base, fmt):
+    load(fw, card, theme_file(b'color bg #dcd9d0', b'icon #E86A24'), 'minimal')
+    grey = base * 0x010101
+    bm = bitmaps(fw, [[px(0x222222, 64), px(grey), px(0xbbbbbb), px(0xffffff, 180)]], fmt=fmt)
+    image_add(fw, name, bm)
+    edge = mix(grey, 0xe86a24, 0xbb - base, 255 - base)
+    assert bm.rows() == [[px(0x222222, 64), px(grey), px(edge), px(0xe86a24, 180)]]
+    assert bm.padding() == {b'\x5a' * 8}
+
+
 @pytest.mark.parametrize('mark', [b'dot', b'chevron', b'chevron #102030', b'none'])
 def test_home_mark_replaces_the_bases_own_mark(fw, card, st, mark):
     load(fw, card, theme_file(b'home mark dot #ff0000', b'home mark ' + mark), 'minimal')

@@ -10,13 +10,14 @@ import struct
 import pytest
 
 import host
-from conftest import O
+from conftest import O, rgba
 from test_card_theme import DST, INDEX, STYLES, TRY, card, parse, start, theme_file  # noqa: F401 (card: a fixture)
 from test_coverflow import Bitmaps, Home
 from test_coverflow import Ui as HomeUi
 from test_lockscreen import Bitmaps as LockBitmaps
 from test_lockscreen import Window
 from test_nav_loop import Clock, jpeg
+from test_nav_paint import strings, style_color
 from test_nav_playing import MINIMAL, MODERN, THEMES, Now, st, theme, ui  # noqa: F401 (st, ui: fixtures)
 
 HIDE, MOVE, SIZE, TEXT = 1, 2, 4, 32  # card_rules.c's CR_*
@@ -31,6 +32,7 @@ W_EMITTER, EMIT_TYPE, EVT_CLICK = O['W_EMITTER'], O['EMIT_TYPE'], O['EVT_CLICK']
 FAV_CLICK = 0x540488  # Now Playing's heart: stock's My Fav toggle (ratings.c rate_bind)
 # Every kind of line, on both pages: what the gate must drop whole.
 EVERY = theme_file(b'page playing_page', b'hide img_cover', b'move scrlabel_title 10 20', b'size label_ipod_album 100 30',
+                   b'color scrlabel_title #f2f3f5',
                    b'font scrlabel_artist 30', b'hide slider_play', b'page saverscreen_page', b'hide clock_time',
                    b'move img_slide 5 9', b'page home_page', b'hide btn_playing', b'text btn_folder Albums',
                    b'font btn_settings 24', b'homeart 12 jgj', b'battery inside')
@@ -253,6 +255,7 @@ def test_rules_are_dropped_wherever_the_file_doesnt_apply(fw, card, t, tried):
 
 
 @pytest.mark.parametrize('file, used, home', [(rules(b'hide img_cover'), 1, 0),  # Now Playing's bit
+                                             (rules(b'color scrlabel_artist #000000'), 1, 0),
                                              (rules(b'text btn_folder Albums', page=b'home_page'), 5, 1),  # Home's, its rows'
                                              (theme_file(b'homeart 5 gj'), 2, 2)])  # its art's
 def test_rules_alone_are_counted_by_the_guard(fw, card, file, used, home):
@@ -400,11 +403,40 @@ def test_the_heart_moves_before_its_fill(page):
 
 @pytest.mark.parametrize('t', [MINIMAL, MODERN], ids=['minimal', 'modern'])
 def test_centred_now_playing_takes_none(fw, page, t):
-    p = page(b'hide img_cover', b'move img_fav 0 0', b'font scrlabel_title 40', t=t, NPCENTRED=1)
+    p = page(b'hide img_cover', b'move img_fav 0 0', b'font scrlabel_title 40', b'color scrlabel_title #123456',
+             t=t, NPCENTRED=1)
     assert p.box('img_fav') == (303, 133, 50, 50) and p.ui.shown.get(p.w['img_cover'], 1) == 1
     assert p.calls('widget_set_sensitive', 'img_cover') == [] and p.calls('widget_set_opacity', 'img_cover') == []
     assert p.calls('widget_set_opacity', 'img_playstate') == [t['np_state_op']]  # Centred's glyph, its art showing
     assert (p.w['scrlabel_title'], b'_card_px') not in p.ui.ints
+    assert (p.w['scrlabel_title'], b'_final') not in p.ui.ints
+
+
+@pytest.mark.parametrize('t', [MINIMAL, MODERN, COMPACT], ids=['minimal', 'modern', 'compact'])
+def test_labels_over_dark_art_keep_their_own_colours_on_a_light_page(fw, page, st, t):
+    strings(fw)
+    p = page(b'color bg #DCD9D0', b'color text #F2F3F5', b'color scrlabel_title #000000',
+             b'color scrlabel_title #F2f3F5\r', b'color scrlabel_title #12345g', b'color scrlabel_artist #E86A24',
+             b'color label_ipod_album #ffffff', b'color label_ipod_pos #000000', t=t)
+    painting = C.c_void_p.from_address(st.base + st.at['paint_w'])
+    for name, rgb in [('scrlabel_title', 0xf2f3f5), ('scrlabel_artist', 0xe86a24), ('label_ipod_album', 0xffffff),
+                      ('label_ipod_pos', 0)]:
+        painting.value = p.w[name]
+        for state in ('normal', 'focused', 'disable'):
+            ink = p.ui.ints[p.w[name], f'style:{state}:text_color'.encode()] & 0xffffffff
+            assert style_color(fw, ink, b'text_color') == rgba(rgb)
+    painting.value = p.w['label_playtime']
+    fitted = fw.fn('ui_ink', C.c_uint, C.c_uint)(rgba(0xffffff))
+    assert style_color(fw, rgba(0xffffff), b'text_color') == fitted != rgba(0xf2f3f5)
+
+
+@pytest.mark.parametrize('line', [b'color img_cover #abcdef', b'color missing #abcdef', b'color scrlabel_title abcdef',
+                                  b'color scrlabel_title #12345', b'color scrlabel_title #1234567', b'color scrlabel_title #123456 ',
+                                  b'color  scrlabel_title #abcdef', b'page saverscreen_page\ncolor scrlabel_title #abcdef',
+                                  b'page home_page\ncolor btn_folder #abcdef'])
+def test_widget_colour_requires_a_playing_label_and_six_hex_digits(fw, line):
+    parse(fw, rules(line))
+    assert fw.fn('card_rules_used', C.c_int)() == 0
 
 
 def test_font_is_held_to_the_labels_height(page):
@@ -435,6 +467,15 @@ def test_minimal_capitals_follow_the_albums_rules(fw, page, lines, want):
     canvas = Canvas(fw)
     fw.fn('navigation__paint_caps', None, C.c_void_p, C.c_void_p)(p.w['view_album'], C.addressof(canvas.raw))
     assert {(y, px) for _, y, px in canvas.drawn} == ({want} if want else set())
+
+
+def test_minimals_album_capitals_use_the_final_widget_colour(fw, page, st):
+    p = page(b'color bg #dcd9d0', b'color label_ipod_album #f2f3f5')
+    p.ui.set_text(p.w['label_ipod_album'], 'Blue Train')
+    canvas, colours = Canvas(fw), []
+    fw.mock('canvas_set_text_color', lambda c, ink, *_: colours.append(ink & 0xffffffff))
+    fw.fn('navigation__paint_caps', None, C.c_void_p, C.c_void_p)(p.w['view_album'], C.addressof(canvas.raw))
+    assert canvas.drawn and colours[0] == rgba(0xf2f3f5) and not st.raw_ink
 
 
 # The lock screen

@@ -246,14 +246,23 @@ def test_minimals_card_takes_a_corners_line_under_rounded_corners_alone(fw, card
 
 
 @pytest.mark.parametrize('theme', ['modern', 'compact'])
-def test_home_dot_draws_over_the_selection_picture(fw, card, theme):
-    picked(fw, card, {'select.png': png(12, 32)}, theme, lines=(b'home mark dot #112233',))
+@pytest.mark.parametrize('mark', [b'dot #112233', b'chevron', b'none', None])
+def test_explicit_home_mark_replaces_the_selection_picture(fw, card, theme, mark):
+    lines = (b'home mark ' + mark,) if mark else ()
+    picked(fw, card, {'select.png': png(12, 32)}, theme, lines=lines)
     view, _ = library(fw, Ui(fw), name='home_page')
     view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
     canvas = RowCanvas(fw)
     pics = Pictures(fw, card)
     paint_rows(fw, view, canvas)
-    assert pics.nine and [b[1] for b in canvas.boxes] == [rgba(0x112233)]
+    assert bool(pics.nine) == (mark is None)
+    assert not canvas.rects  # no fallback band behind the mark
+    assert [b[1] for b in canvas.boxes] == ([rgba(0x112233)] if mark == b'dot #112233' else [])
+
+
+def test_home_mark_leaves_other_lists_selection_picture_alone(fw, card):
+    pics, _ = selection(fw, card, {'select.png': png(12, 32)}, 'modern', lines=(b'home mark dot #e86a24',))
+    assert pics.nine == [(0, (0, 48, 375, 48))]
 
 
 def test_minimal_homes_dot_stays(fw, card):

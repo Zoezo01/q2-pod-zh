@@ -12,8 +12,10 @@
 #define TM_TURN_MS 1000  /* a once row starts each second of play, in turn */
 #define TM_IDLE_MS 15000 /* the blink stops this long after the last input */
 
+enum { TM_LOOP, TM_ONCE, TM_STATE };
+
 /* l, the lines (theme_motion_clear's): fade and blink in ms, cell the frames' side, each row its
- * frames, once 1 or loop 0, places 0 (none), 1 or 2, and xy each place's top left in playing.png.
+ * frames, mode, places 0 (none), 1 or 2, and xy each place's top left in playing.png.
  * pic, play: motion.png and playing.png, theme_pictures.c's, held for the run (pic 0: no motion);
  * blink: l's while select.png and select2.png are there. loop, once: each kind's clock of play, in
  * ms; last: the last tick's time; frame: each row's; once_n: the once rows; off: the blink's half
@@ -24,7 +26,7 @@
 static struct {
     struct {
         unsigned short fade, blink, grow;
-        unsigned char cell, frames[TM_ROWS], once[TM_ROWS], places[TM_ROWS];
+        unsigned char cell, frames[TM_ROWS], mode[TM_ROWS], places[TM_ROWS];
         short xy[TM_ROWS][4];
     } l;
     unsigned *pic, *play;
@@ -37,18 +39,19 @@ static struct {
 unsigned theme_fade_at __attribute__((section(".scratch")));
 
 /* w's n bytes as one of the lines' words: 0 fade, 1 blink, 2 grow, 3 motion, 4 cell, 5 loop,
- * 6 once; else -1 */
+ * 6 once, 7 state; else -1 */
 static int word(const char *w, unsigned n) {
-    static const char words[][7] = { "fade", "blink", "grow", "motion", "cell", "loop", "once" };
-    for (int i = 0; i < 7; ++i)
+    static const char words[][7] = { "fade", "blink", "grow", "motion",
+                                     "cell", "loop",  "once", "state" };
+    for (int i = 0; i < 8; ++i)
         if (!strncmp(w, words[i], n) && !words[i][n]) return i;
     return -1;
 }
 /* card_rule_line, a line's words (k in all; w[i] n[i] bytes, the first 8 kept), as a rule's whole
  * numbers (card_whole): fade MS (40 to 200), blink MS (200 to 2000), motion cell N (8 to 48) and
- * motion R loop|once N X Y [X Y] (R under TM_ROWS; N 2 to 16, a once row's 2 to 9; X 0 to 374,
- * Y 0 to 293) into tm.l, the last of each, and of each row, winning; a line out of shape or bounds
- * is skipped. And grow PX, 1 to 16. 1 for one of the four verbs, taken or not; 0 else. */
+ * motion R loop|once|state N X Y [X Y] (R under TM_ROWS; N 2 to 16, once 2 to 9, state 2; X 0 to
+ * 374, Y 0 to 293) into tm.l, the last of each, and of each row, winning; a line out of shape or
+ * bounds is skipped. And grow PX, 1 to 16. 1 for one of the four verbs, taken or not; 0 else. */
 int theme_motion_words(const char *const *w, const unsigned *n, unsigned k) {
     int v[8], verb = word(w[0], n[0]);
     if ((unsigned)verb > 3) return 0;
@@ -64,12 +67,13 @@ int theme_motion_words(const char *const *w, const unsigned *n, unsigned k) {
         if (v[2] >= 8 && v[2] <= 48) tm.l.cell = (unsigned char)v[2];
         return 1;
     }
-    int r = v[1], once = k == 6 || k == 8 ? word(w[2], n[2]) - 5 : -1;
-    if ((unsigned)r >= TM_ROWS || (unsigned)once > 1 || v[3] < 2 || v[3] > (once ? 9 : 16))
+    static const unsigned char most[] = { 16, 9, 2 };
+    int r = v[1], mode = k == 6 || k == 8 ? word(w[2], n[2]) - 5 : -1;
+    if ((unsigned)r >= TM_ROWS || (unsigned)mode > TM_STATE || v[3] < 2 || v[3] > most[mode])
         return 1;
     for (unsigned i = 4; i < k; i += 2)
         if ((unsigned)v[i] > 374 || (unsigned)v[i + 1] > 293) return 1;
-    tm.l.frames[r] = (unsigned char)v[3], tm.l.once[r] = (unsigned char)once;
+    tm.l.frames[r] = (unsigned char)v[3], tm.l.mode[r] = (unsigned char)mode;
     tm.l.places[r] = (unsigned char)(k / 2 - 2);
     for (int i = 0; i < 4; ++i) tm.l.xy[r][i] = (short)v[4 + i];
     return 1;
@@ -91,7 +95,7 @@ void theme_motion_pictures(unsigned *m, unsigned *play, int select2) {
     for (int r = 0; r < TM_ROWS; ++r) {
         if (!tm.pic || (r + 1) * c > (int)m[1] || tm.l.frames[r] * c > (int)m[0]) tm.places[r] = 0;
         rows |= tm.places[r];
-        tm.once_n += tm.places[r] && tm.l.once[r];
+        tm.once_n += tm.places[r] && tm.l.mode[r] == TM_ONCE;
     }
     if (!rows) tm.pic = (void *)0;
 }
@@ -122,17 +126,20 @@ static rect_t place(widget_t *w, int r, int k) {
 }
 /* Now Playing's frames, dt ms on (late ticks catch up): a loop row on a clock of play time, a once
  * row on its own, which also runs to the end of a run after a Pause, a run starting only while a
- * song plays (a late tick can pass from one row's run into the next's); a row whose frame changed
- * is repainted at its places. 1 while something must move. */
+ * song plays (a late tick can pass from one row's run into the next's). A state row follows Play
+ * even on the last tick at Pause. Repaint only changed cells. 1 while something must move. */
 static int np_tick(widget_t *top, unsigned dt) {
-    int playing = mclGetPlayStatus() == 2;
-    if (!tm.pic || !on_art(top) || !(playing || tm.busy)) return 0;
+    if (!tm.pic || !on_art(top)) return 0;
+    int playing = mclGetPlayStatus() == 2, moving = playing || tm.busy;
     if (playing) tm.loop += dt;
-    tm.once += dt, tm.busy = 0;
+    if (moving) tm.once += dt;
+    tm.busy = 0;
     for (int r = 0, j = 0; r < TM_ROWS; ++r) {
         int n = tm.l.frames[r], f;
         if (!tm.places[r]) continue;
-        if (!tm.l.once[r])
+        if (tm.l.mode[r] == TM_STATE)
+            f = playing;
+        else if (tm.l.mode[r] == TM_LOOP)
             f = (int)(tm.loop / TM_LOOP_MS % (unsigned)n);
         else {
             int s = (int)(tm.once % (TM_TURN_MS * tm.once_n)) - TM_TURN_MS * j++,
@@ -147,16 +154,22 @@ static int np_tick(widget_t *top, unsigned dt) {
             widget_invalidate_force(top, &d);
         }
     }
-    return 1;
+    return moving;
 }
 /* theme_pictures_paint, Now Playing's art page after playing.png: each row's frame at its places,
  * so a stopped row shows where it stopped; and the timer started while a row must move (Play, a
  * wake's repaint, the page back on top). */
 void theme_motion_paint(widget_t *w, canvas_t *canvas, int page, int shift) {
     if (!tm.pic) return;
+    int playing = mclGetPlayStatus() == 2;
     for (int r = 0, c = tm.l.cell; r < TM_ROWS; ++r)
         for (int k = 0; k < 2 * tm.places[r]; k += 2) {
-            rect_t src = { tm.frame[r] * c, r * c, c, c }, dst = place(w, r, k);
+            /* Show the live state even before the first tick. A partial paint can reach only
+             * part of a cell, so mark it for the tick (2 matches neither state), even if
+             * playback switches back before then. */
+            int f = tm.l.mode[r] == TM_STATE ? playing : tm.frame[r];
+            if (f != tm.frame[r]) tm.frame[r] = 2;
+            rect_t src = { f * c, r * c, c, c }, dst = place(w, r, k);
             /* On the way back, only frames on the moving picture can show before page 0. */
             if (!theme_pictures_slides(tm.l.xy[r][k], tm.l.xy[r][k + 1])) {
                 if (page) continue;
@@ -168,7 +181,7 @@ void theme_motion_paint(widget_t *w, canvas_t *canvas, int page, int shift) {
             }
             canvas_draw_image(canvas, tm.pic, &src, &dst);
         }
-    if ((mclGetPlayStatus() == 2 || tm.busy) && on_art(lit_top())) arm();
+    if ((playing || tm.busy) && on_art(lit_top())) arm();
 }
 /* The blink's half now: 1 select2.png's, every other MS from MS after the last input
  * (st.last_input, ringnav_input's stamp: a key, a wheel tick or a touch) to TM_IDLE_MS after it, so

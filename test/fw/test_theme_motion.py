@@ -83,6 +83,8 @@ class Np:
 @pytest.mark.parametrize('line, places', [
     (b'motion 0 loop 2 0 0', 1), (b'motion 0 loop 16 0 0', 1), (b'motion 0 loop 1 0 0', 0), (b'motion 0 loop 17 0 0', 0),
     (b'motion 0 once 2 0 0', 1), (b'motion 0 once 9 0 0', 1), (b'motion 0 once 1 0 0', 0), (b'motion 0 once 10 0 0', 0),
+    (b'motion 0 state 2 0 0', 1), (b'motion 0 state 2 0 0 9 9', 2), (b'motion 0 state 1 0 0', 0),
+    (b'motion 0 state 3 0 0', 0), (b'motion 0 state 2 0 294', 0),
     (b'motion 3 loop 2 0 0', 1), (b'motion 4 loop 2 0 0', 0), (b'motion -1 loop 2 0 0', 0),
     (b'motion 0 loop 2 374 293', 1), (b'motion 0 loop 2 375 0', 0), (b'motion 0 loop 2 0 294', 0),
     (b'motion 0 loop 2 -1 0', 0), (b'motion 0 loop 2 0 0 9 9', 2), (b'motion 0 loop 2 0 0 9 9 8 8', 0),
@@ -90,7 +92,7 @@ class Np:
     (b'motion 0 loop 2 0 0 ', 0), (b'motion 0 Loop 2 0 0', 0), (b'motion 0 spin 2 0 0', 0), (b'motion  0 loop 2 0 0', 0),
     (b'motion 0 loop 2 0 0\r', 1), (b'motion 0 loop x 0 0', 0)])
 def test_each_motion_line_is_taken_within_its_bounds(fw, card, st, world, line, places):
-    """Seen by what the next art-page paint draws: frame 0 of row R at each place (a CR before the LF ends a line)."""
+    """The next art-page paint draws row R at each place (a CR before the LF ends a line)."""
     np = Np(fw, card, st, world, (b'motion cell 8', line))
     assert len(np.paint()) == places
 
@@ -240,6 +242,42 @@ def test_a_loop_row_steps_each_80_ms_and_stops_dead_on_pause(fw, card, st, world
     np.player.status = PLAYING
     assert np.frames() == {0: 3} and np.fire(40) == 8 and np.frames() == {0: 3}  # 290 ms: still frame 3
     assert np.fire(40) == 8 and np.frames() == {0: 4}
+
+
+@pytest.mark.parametrize('idle', [PAUSED, 1])
+def test_state_rows_switch_together_and_hold_until_playback_changes(fw, card, st, world, idle):
+    np = Np(fw, card, st, world, (b'motion cell 22', b'motion 0 state 2 0 0 30 0', b'motion 2 state 2 60 0'),
+            status=idle)
+    assert np.frames() == {0: 0, 2: 0} and not np.timers()
+    np.player.status = PLAYING
+    assert np.frames() == {0: 1, 2: 1}  # even before the first tick
+    np.fire()
+    world.invalid.clear()
+    for _ in range(60):
+        assert np.fire() == 8 and np.frames() == {0: 1, 2: 1}
+    assert not world.invalid
+    np.player.status = idle
+    assert np.fire() == 7
+    assert world.invalid == [(np.win, (X0 + x, Y0, CELL, CELL)) for x in (0, 30, 60)]
+    assert np.frames() == {0: 0, 2: 0} and len(np.timers()) == 1
+
+
+def test_state_does_not_take_a_turn_or_wait_for_once_to_finish(fw, card, st, world):
+    np = Np(fw, card, st, world, (*TWINKLES, b'motion 1 state 2 30 0'))
+    for _ in range(25):
+        np.fire()
+    assert np.frames() == {0: 0, 1: 1, 2: 1}
+    np.player.status = PAUSED
+    assert np.fire() == 8 and np.frames() == {0: 0, 1: 0, 2: 1}
+
+
+def test_state_repaints_when_paused_before_the_first_tick(fw, card, st, world):
+    np = Np(fw, card, st, world, (b'motion cell 22', b'motion 0 state 2 0 0'))
+    assert np.frames() == {0: 1}
+    world.invalid.clear()
+    np.player.status = PAUSED
+    assert np.fire() == 7 and world.invalid == [(np.win, (X0, Y0, CELL, CELL))]
+    assert np.frames() == {0: 0}
 
 
 def test_a_late_tick_counts_at_most_80_ms(fw, card, st, world):

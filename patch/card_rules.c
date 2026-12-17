@@ -13,7 +13,8 @@ enum {
     CR_FONT = 8,
     CR_SQUARE = 16,
     CR_TEXT = 32,
-    CR_SHOW = 64
+    CR_SHOW = 64,
+    CR_COLOR = 128
 };
 #define CARD_WIDGET(page, name, acts, font, w, h) { name, page, acts, font, { w, h } },
 static const struct {
@@ -40,8 +41,8 @@ static const char *const pages[] = { "playing_page", "saverscreen_page", "home_p
 /* a homeart picture, its number at sizeof - 7 */
 #define ART_URL "file://" PEQ_ROOT "/mnt/mmc/Q2Pod/images/art00.jpg"
 
-/* Each row's rules, the last line of each kind winning: flags its hide, move, size and words
- * (CR_*), font its px (0: none), box a move's x and y and a size's w and h, words a Home row's
+/* Each row's rules, the last line of each kind winning: flags its CR_* rules, font its px (0:
+ * none), ink its final text colour, box a move's x and y and a size's w and h, words a Home row's
  * (rows[HOME + i]); page: the parse's, its CARD_* + 1, 0 none. homeart's: secs a turn, art its
  * JPEGs' numbers (1 on), arts how many; and its turn: slot the one checked + 1, shown its
  * picture's number (0: refused), url its name. All zero: no rules. */
@@ -49,7 +50,7 @@ static struct {
     unsigned char flags[ROWS], font[ROWS], page, arts, art[24], shown;
     short box[ROWS][4], secs;
     char words[ROWS - HOME][41], url[sizeof ART_URL];
-    unsigned slot;
+    unsigned slot, ink[ROWS];
 } cr __attribute__((section(".scratch")));
 int card_home __attribute__((section(".scratch")));
 
@@ -109,16 +110,13 @@ int card_words(char *to, const char *s, unsigned n) {
  * the row's when clean, else it has none. And homeart SECONDS KINDS, on any page: SECONDS a whole
  * number held to 3..600, KINDS 1 to 24 of j (a JPEG) and g (a GIF, never read), the turns going
  * over the j letters, each keeping its number among them all. Fade, blink and motion lines go to
- * theme_motion_words first. */
+ * theme_motion_words first. Q2 Pod's color W #rrggbb gives a Now Playing label its own ink. */
 void card_rule_line(const char *q) {
     static const struct {
-        char verb[5];
+        char verb[6];
         unsigned char words, act;
-    } verbs[] = { { "hide", 2, CR_HIDE },
-                  { "move", 4, CR_MOVE },
-                  { "size", 4, CR_SIZE },
-                  { "font", 3, CR_FONT },
-                  { "text", 3, CR_TEXT } };
+    } verbs[] = { { "hide", 2, CR_HIDE }, { "move", 4, CR_MOVE },   { "size", 4, CR_SIZE },
+                  { "font", 3, CR_FONT }, { "color", 3, CR_COLOR }, { "text", 3, CR_TEXT } };
     const char *w[8] = { 0 };
     unsigned n[8] = { 0 }, k = 0;
     for (const char *p = q;; ++p) {
@@ -155,6 +153,11 @@ void card_rule_line(const char *q) {
                             !is(w[1], n[1], rows[i].name)))
             ++i;
         if (i == ROWS) return;
+        if (act == CR_COLOR) {
+            unsigned c = card_colour(w[2], "#");
+            if (c) cr.ink[i] = 0xff000000u | c, cr.flags[i] |= CR_COLOR;
+            return;
+        }
         if (act == CR_TEXT) { /* WORDS: from w[2] to the line's end, q - 1 */
             cr.flags[i] &= (unsigned char)~CR_TEXT;
             if (card_words(cr.words[i - HOME], w[2], (unsigned)(q - 1 - w[2])))
@@ -250,6 +253,8 @@ void card_rules_apply(widget_t *win, int page) {
         if (f & (CR_MOVE | CR_SIZE))
             widget_move_resize(w, fit(x, 0, b[0] - ww), fit(y, 0, b[1] - h), ww, h);
         font(w, px);
+        /* A label over playing.png can have a different background from the page. */
+        if (f & CR_COLOR) text_ink(w, cr.ink[i], 5);
         if (f & (CR_MOVE | CR_SIZE) && rows[i].acts & CR_SHOW) widget_set_visible(w, 1, 0);
         if (f & CR_HIDE) hide(w);
         if (i != ART) continue;

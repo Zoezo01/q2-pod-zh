@@ -1823,17 +1823,22 @@ static void paint_caps(widget_t *w, canvas_t *canvas) {
         if (!T->caps_np) return;
         widget_t *a = st.np_album;
         /* a card theme's rule: its size, or none drawn for a hidden album */
-        int px = st.card_rules >> CARD_PLAYING & 1 ? card_rule_px(a, NP_CAPS_PX) : NP_CAPS_PX;
+        int rules = st.card_rules >> CARD_PLAYING & 1;
+        int px = rules ? card_rule_px(a, NP_CAPS_PX) : NP_CAPS_PX;
         int old[4], clip[4];
         if (!px || !clip_within(canvas, old, clip, I(canvas, CANVAS_X) + I(a, W_X),
                                 I(canvas, CANVAS_Y) + I(a, W_Y), I(a, W_W), I(a, W_H)))
             return;
         canvas_set_clip_rect(canvas, clip);
         int room = I(a, W_W) - NP_CAPS_INSET;
+        /* Minimal paints the capitals itself, so take text_ink's final colour from the label. */
+        unsigned ink = rules ? (unsigned)widget_get_prop_int(a, "_final", 0) : 0;
+        unsigned raw = ui_ink_raw(st.raw_ink | !!ink);
         st.np_over = draw_spaced(canvas, widget_get_text(a), I(a, W_X) + NP_CAPS_INSET - st.np_off,
-                                 I(a, W_Y) + (I(a, W_H) - px) / 2, px, RGBA(NP_ALBUM_RGB),
-                                 room + st.np_off) -
+                                 I(a, W_Y) + (I(a, W_H) - px) / 2, px,
+                                 RGBA(ink ? ink & 0xffffff : NP_ALBUM_RGB), room + st.np_off) -
                      SUDO_TRACK - room;
+        ui_ink_raw(raw);
         canvas_set_clip_rect(canvas, old);
         if (st.np_over > 0 && !st.np_marquee)
             st.np_marquee = timer_add(np_marquee, (void *)0, MARQUEE_HOLD_MS);
@@ -1942,8 +1947,11 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
     /* Classic: its stops band, Modern: the accent's bar, under the rows' own ink. Minimal: its card
      * (sel_widget), off-white with dark ink under its own accent, else the accent's under the rows'
      * own ink. */
-    int painter = theme()->painter[PAINT_SELECTION], band = painter != SEL_CARD,
-        corners = setting(SETTING_ROUNDED);
+    /* On Home an explicit mark replaces select.png. Use the same text as on a dot-only
+     * Home so the base's fallback band doesn't show behind the mark either. */
+    int mark = home ? card_theme_home_mark() : 0;
+    int painter = theme()->painter[PAINT_SELECTION], corners = setting(SETTING_ROUNDED);
+    int band = painter != SEL_CARD && !(mark && theme_pictures_has_select(w));
     /* Acknowledge Centre in the existing selection while its double press is undecided. */
     int pressed = st.center_timer && st.center_surface == w && painter != SEL_STOPS;
     const scheme_t *S = scheme();
@@ -1957,7 +1965,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
                         ? (home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i])
                         : (void *)0;
     unsigned raw = ui_ink_raw(st.raw_ink | !!(S->flags & SCHEME_SEL)); /* a card theme's: final */
-    if (!tile && !st.sel_home && theme_pictures_select(w, canvas, &r))
+    if (!tile && !st.sel_home && !mark && theme_pictures_select(w, canvas, &r))
         ; /* a picked theme's select.png (theme_pictures.c) */
     else if (band && (!tile || g_menu.kind == 4)) {
         if (speed) st.sel_accent = speed;
@@ -1994,9 +2002,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         unsigned color = S->flags & SCHEME_CARD ? S->fill : S->tones[0];
         fill_box(canvas, &card, RGBA(pressed ? mix(color, 0, 1, 5) : color), radius);
     }
-    /* An explicit dot goes over the selection, including a picked theme's select.png. */
     if (home) {
-        int mark = card_theme_home_mark();
         if (mark == HOME_MARK_DOT || (!mark && !band)) {
             unsigned mc = card_theme_home_mark_color();
             int size = HOME_DOT + 2 * pressed;

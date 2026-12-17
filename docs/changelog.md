@@ -14,6 +14,8 @@
   - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.
   - A Bluetooth headset keeps its remembered volume when you disconnect it while **Max Volume** limits playback. Adjusting the volume still saves your new level.
   - If the Q2 can’t save your **Now Playing** layout, it tells you and keeps the previous layout.
+  - Card themes can tint the lines on grey icons in More and Quick Settings while keeping the discs grey. A theme’s Home mark replaces its selection picture on Home, including the Settings list.
+  - On **Now Playing**, themes can show steady playing and paused indicators and set each label’s text colour to suit the artwork behind it.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.

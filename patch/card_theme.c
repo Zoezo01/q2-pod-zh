@@ -63,7 +63,7 @@ static int line(const char *q, const char *s) {
 }
 /* 1 << 24 | the colour when the line at q is verb and six hex digits, either case, ending the line;
  * else 0 */
-static unsigned colour(const char *q, const char *verb) {
+unsigned card_colour(const char *q, const char *verb) {
     unsigned rgb = 0, k = strlen(verb), at = k;
     if (strncmp(q, verb, k)) return 0;
     for (int d; (d = hex(q[k])) >= 0; ++k) rgb = rgb << 4 | (unsigned)d;
@@ -112,7 +112,7 @@ int card_theme_pair(const char *text, char *id) {
     if (!card_theme_words(text, "pair ", id, 16) || !valid_id(id)) return 0;
     unsigned bg = 0;
     for (const char *q = text; *q;) {
-        unsigned c = colour(q, "color bg #");
+        unsigned c = card_colour(q, "color bg #");
         if (c) bg = c;
         while (*q && *q++ != '\n') {}
     }
@@ -138,14 +138,14 @@ static int card_theme_parse(char *text, unsigned n) {
     drop(0), ct.battery = st.card_page = 0;
     if (!q) return 0;
     while (*q) {
-        unsigned a = colour(q, "accent #"), b = colour(q, "color bg #");
+        unsigned a = card_colour(q, "accent #"), b = card_colour(q, "color bg #");
         if (a) ct.accent = a;
         if (b) ct.bg = b;
         listed(q);
         if (!strncmp(q, "corners ", 8)) card_theme_corners(q + 8, ct.round);
         if (!strncmp(q, "color ", 6)) /* a color line alone pays for level 2's verbs */
             for (int k = 0; k < C_N; ++k)
-                if ((a = colour(q, cols[k]))) ct.col[k] = a;
+                if ((a = card_colour(q, cols[k]))) ct.col[k] = a;
         for (int m = 0; m < 4; ++m)
             if (line(q, styles[m])) ct.battery = m + 1;
         ct.caps |= line(q, "caps bar") * CAPS_BAR | line(q, "caps home") * CAPS_HOME;
@@ -153,15 +153,15 @@ static int card_theme_parse(char *text, unsigned n) {
             ct.icon_tint = 1;
         else if (line(q, "icon mono"))
             ct.icon_tint = 2;
-        else if ((a = colour(q, "icon #")))
+        else if ((a = card_colour(q, "icon #")))
             ct.icon_tint = a;
         if (line(q, "home mark dot"))
             ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = 0;
-        else if ((a = colour(q, "home mark dot #")))
+        else if ((a = card_colour(q, "home mark dot #")))
             ct.home_mark = HOME_MARK_DOT, ct.home_mark_color = a;
         else if (line(q, "home mark chevron"))
             ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = 0;
-        else if ((a = colour(q, "home mark chevron #")))
+        else if ((a = card_colour(q, "home mark chevron #")))
             ct.home_mark = HOME_MARK_CHEVRON, ct.home_mark_color = a;
         else if (line(q, "home mark none"))
             ct.home_mark = HOME_MARK_NONE, ct.home_mark_color = 0;
@@ -495,8 +495,9 @@ void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, in
                     p[o[0]] = p[o[1]] = p[o[2]] = (unsigned char)(MINIMAL_CHEVRON & 255);
                     continue;
                 }
-                if (pass && !disc) { /* tint the existing grey */
-                    for (int k = 0; k < 3; ++k) p[o[k]] = (unsigned char)(p[o[k]] * ch[k] / 255);
+                if (pass && !disc) { /* stock's grey list discs are MINIMAL_CHEVRON */
+                    unsigned c = disc_tint(p[o[0]], MINIMAL_CHEVRON & 255, tint);
+                    for (int k = 0; k < 3; ++k) p[o[k]] = (unsigned char)(c >> (16 - 8 * k));
                     continue;
                 }
                 int r = p[o[0]], g = p[o[1]], b = p[o[2]];

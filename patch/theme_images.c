@@ -306,7 +306,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
                 unsigned c0 = p[o[0]] | p[o[1]] << 8 | p[o[2]] << 16,
                          c = red_map(c0, tone, glyph, 0);
                 mapped |= c != c0;
-                if (mono) c = mono_icon(c & 255, c >> 8 & 255, c >> 16, tint);
+                if (mono) c = mono_icon(c & 255, c >> 8 & 255, c >> 16, tint, control && c == c0);
                 p[o[0]] = (unsigned char)c;
                 p[o[1]] = (unsigned char)(c >> 8);
                 p[o[2]] = (unsigned char)(c >> 16);
@@ -327,7 +327,7 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
         for (int y = 0; y < I(bitmap, 4); ++y)
             for (unsigned char *p = app + y * app_stride, *end = p + 4 * I(bitmap, 0); p < end;
                  p += 4) {
-                unsigned c = mono_icon(p[o[0]], p[o[1]], p[o[2]], tint);
+                unsigned c = mono_icon(p[o[0]], p[o[1]], p[o[2]], tint, 0);
                 p[o[0]] = (unsigned char)c;
                 p[o[1]] = (unsigned char)(c >> 8);
                 p[o[2]] = (unsigned char)(c >> 16);
