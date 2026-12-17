@@ -171,6 +171,11 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/ozbytes/q2-yandexmusic">Yandex Music</a></b></td>
+    <td>Stream Yandex Music: My Wave, your liked songs, playlists, albums and artists, the chart and search, in lossless FLAC with Yandex Plus or in MP3. Like the song that plays, read its lyrics, and save songs, albums, playlists and audiobooks to the card. Sign in from your phone with a QR code. In <b>Streaming → Yandex Music</b>. Needs Yandex Plus, or a connection through a country where Yandex Music is available. The app saves its sign-in in plain text on the card.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
