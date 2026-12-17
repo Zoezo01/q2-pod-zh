@@ -1238,14 +1238,14 @@ def test_picking_another_file_before_play_after_a_restart_keeps_both_places(q2, 
     q.fw.var('g_memory_play', C.c_ubyte).value = TRACK
     q.update()
 
-    def pick(player, path):
+    def pick_path(player, path):
         folder, name = path.rsplit('/', 1)
         player.folder(folder)
         player.pick_file(name)
 
-    pick(q, NOVEL)
+    pick_path(q, NOVEL)
     q.play_for(90)
-    pick(q, EPISODE)
+    pick_path(q, EPISODE)
     q.play_for(45)
     q.call('player_play_pause')
     q.play_for(5)
@@ -1258,10 +1258,10 @@ def test_picking_another_file_before_play_after_a_restart_keeps_both_places(q2, 
     assert q.opened == [EPISODE] and q.status == PAUSED and q.elapsed() == 0 and not q.seeks
 
     # Leave before Play. The paused zero mustn't replace the episode's place when the book opens.
-    pick(q, NOVEL)
+    pick_path(q, NOVEL)
     q.play_for(3)
     assert q.seeks == [90] and place(q, EPISODE) == 45
-    pick(q, EPISODE)
+    pick_path(q, EPISODE)
     q.play_for(3)
     assert q.opened == [EPISODE, NOVEL, EPISODE] and q.seeks == [90, 45]
 

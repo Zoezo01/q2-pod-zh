@@ -1367,7 +1367,7 @@ def test_wired_two_headsets_and_airplay_keep_their_levels_until_flash_recovers(q
 
     fw = q2.fw
     tap = Tap(fw)
-    fw.mock('mclGetOutputWay', lambda *_: q2.way)  # follow the output switches while Tap supplies the speaker
+    fw.mock('mclGetOutputWay', lambda *_: q2.way)  # the output way follows the switches (q2.way), not Tap's
     wired, first, second, speaker = (b'PLAYSET', b'VOLUME'), (b'Q2POD', A_KEY), (b'Q2POD', B_KEY), (b'Q2POD', b'AIRVOL')
     old = {wired: b'55', first: b'18', second: b'26', speaker: b'33'}
     q2.flash.ini.update(old)
