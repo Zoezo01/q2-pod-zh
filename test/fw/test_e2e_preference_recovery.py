@@ -85,12 +85,14 @@ def test_edits_survive_independently_and_can_be_saved_again(q2, refuse):
     for path in refuse:
         assert files[path] == saved[path]
     assert NEW not in files
+    layout = 1 if INI in refuse else 2
     hearts = 2 if RATINGS in refuse else 4
-    check(q2, 2, hearts)  # the layout changes live, a refused rating rolls back immediately
+    assert q2.dialogs == (['dialog/msginfo_dialog'] if INI in refuse else [])
+    assert q2.screen.row('Now Playing:') == ('Now Playing: Centred' if INI in refuse else 'Now Playing: Centred 1.x')
+    check(q2, layout, hearts)
 
     q2.power_on()
     connect_flash(q2)
-    layout = 1 if INI in refuse else 2
     check(q2, layout, hearts)
     assert edit(q2, 3) == 1
     q2.power_on()
