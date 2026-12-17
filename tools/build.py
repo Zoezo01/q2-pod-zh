@@ -1878,8 +1878,11 @@ LOGO_HOOK = (b'   \tdisplay_logo /release/assets/default/raw/images/xx/logo.jpg\
     if [ ! -f $l ]; then
         l=/{LOGO}
         cfg=/mnt/data/config.ini
+        pick=/mnt/data/q2pod-theme.pick
         light=0
-        if grep -qx LIGHT=1 "$cfg" 2>/dev/null; then
+        if [ -f "$pick" ] && grep -qx 'boot dark[[:space:]]*' "$pick" && grep -q '^THEME_ID=.' "$cfg" 2>/dev/null; then
+            light=0
+        elif grep -qx LIGHT=1 "$cfg" 2>/dev/null; then
             light=1
         elif grep -qx LIGHT=2 "$cfg" 2>/dev/null; then
             case $(sed -n s/^TIMEZONE=//p "$cfg") in {LOGO_ZONES} esac

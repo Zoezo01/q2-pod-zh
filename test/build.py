@@ -369,14 +369,27 @@ def logo_check():
     with tempfile.TemporaryDirectory(prefix='q2-logo-') as tmp:
         tmp = pathlib.Path(tmp)
         user, config, dark, light = tmp/'boot-logo.jpg', tmp/'config.ini', tmp/'logo.jpg', tmp/'logo-light.jpg'
-        script = (LOGO_HOOK[1].decode().replace('/mnt/data/boot-logo.jpg', str(user)).replace('/mnt/data/config.ini', str(config))
+        pick = tmp/'q2pod-theme.pick'
+        script = (LOGO_HOOK[1].decode().replace('/mnt/data/', str(tmp) + '/')
                   .replace('/'+LOGO_LIGHT, str(light)).replace('/'+LOGO, str(dark)).replace('display_logo', 'echo'))
         def shown(): return subprocess.run(['sh', '-c', script], check=True, capture_output=True, text=True).stdout.strip()
+        def at(hhmm): return subprocess.run(['sh', '-c', script.replace('$(TZ=$z date +%H%M)', hhmm)], check=True, capture_output=True, text=True).stdout.strip()
         assert shown() == str(dark)  # no card logo, no config: the built-in splash
         config.write_text('[IPOD]\nLIGHT=1\n')
         assert shown() == str(dark)  # Light Mode, but no light twin (custom --logo)
         light.write_bytes(b'')
         assert shown() == str(light)
+        pick.write_text('q2theme 1\nboot dark\nend\n')
+        assert shown() == str(light)  # a reset cleared THEME_ID
+        config.write_text('[IPOD]\nTHEME_ID=night\nLIGHT=1\n')
+        assert shown() == str(dark)
+        user.write_bytes(b'')
+        assert shown() == str(user)
+        user.unlink()
+        pick.write_bytes(b'q2theme 1\r\nboot dark\r\nend\r\n')
+        config.write_text('[IPOD]\nTHEME_ID=night\nLIGHT=2\nLIGHTFROM=0\nLIGHTUNTIL=2359\n')
+        assert at('1200') == str(dark)
+        pick.unlink()
         config.write_text('[IPOD]\nLIGHT=0\nBACKLIGHT=1\n')
         assert shown() == str(dark)
         user.write_bytes(b'')
@@ -384,7 +397,6 @@ def logo_check():
         assert shown() == str(user)  # the card's logo wins in either mode
         user.unlink()
         config.write_text('[IPOD]\nLIGHT=2\n')  # Auto: light from 07:00 to 18:59 by the clock
-        def at(hhmm): return subprocess.run(['sh', '-c', script.replace('$(TZ=$z date +%H%M)', hhmm)], check=True, capture_output=True, text=True).stdout.strip()
         assert at('0659') == str(dark) and at('0700') == str(light) and at('1859') == str(light) and at('1900') == str(dark)
         config.write_text('[IPOD]\nLIGHT=2\nLIGHTFROM=805\nLIGHTUNTIL=1630\n')
         assert at('0804') == str(dark) and at('0805') == str(light) and at('1629') == str(light) and at('1630') == str(dark)

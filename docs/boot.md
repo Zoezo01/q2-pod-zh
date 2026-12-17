@@ -89,6 +89,8 @@ Flash `/tmp/q2-logo/update.tar` the normal way: copy it to the root of the micro
 
 ### Light Mode
 
+On Q2 Pod 2.0.5 and later, a selected card theme can request the dark built-in splash with `boot dark` in `theme.txt`. The boot script reads the installed copy before the card mounts. This leaves Light Mode and its Auto schedule unchanged. A custom boot logo still takes priority.
+
 The default logo also ships `assets/boot-logo-light.jpg`, the same logo inverted (dark lettering on white), as `release/assets/default/raw/images/xx/logo-light.jpg`. While `/mnt/data/config.ini` has `LIGHT=1`, or `LIGHT=2` and the clock in the saved time zone is between `LIGHTFROM` (inclusive) and `LIGHTUNTIL` (exclusive), by default 07:00 to 19:00 ([Light Mode](ipod.md#light-mode)), the splash hook shows it instead of the built-in one, so a power-on after turning Light Mode on or off matches it. A card logo still wins, and a build with a custom `--logo` ships no light twin and shows its logo in both modes. The boot shell has no `TZ` (only the player sets it, [Clock](internals.md#clock)) and the RTC holds UTC, so for `LIGHT=2` the hook sets `TZ` from `SYSSET TIMEZONE`, the same index and names as the player (`TIMEZONES` in `tools/build.py`); a missing or unknown index reads as the player's does, index 22, Shanghai (`config_init`). ponytail: the hour is only as right as the RTC, so a clock that was never set can pick the other logo, until it is set. To regenerate it from the default:
 
 ```sh

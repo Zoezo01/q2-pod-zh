@@ -1,6 +1,7 @@
 # Changelog
 
 - **2.0.5**:
+  - Card themes can use the dark startup logo even when Light Mode is on or set to Auto.
   - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
