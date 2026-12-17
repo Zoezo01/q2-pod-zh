@@ -187,16 +187,18 @@ static void artist_order(void *list, void *mine) {
         first[k] = i + 1;
     }
     free(names);
-    if (ordered) {
-        free(next);
-        return;
+    if (!ordered) {
+        /* Each link is free for the row's destination as soon as we follow it. */
+        unsigned at = 0;
+        for (unsigned k = 0; k <= m; ++k)
+            for (unsigned j = first[k]; j;) {
+                unsigned i = j - 1;
+                j = next[i];
+                next[i] = ++at;
+            }
+        songs_order(list, next, n);
     }
-    void *out = song_list();
-    for (unsigned k = 0; k <= m; ++k)
-        for (unsigned j = first[k]; j; j = next[j - 1])
-            _deque_push_back(out, deque_at(list, j - 1));
     free(next);
-    songs_replace(list, out);
 }
 static int artist_cf_gone(void *win, event_t *event) {
     if (win == lp.art_cf_win) lp.art_cf_win = (void *)0;

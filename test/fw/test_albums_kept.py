@@ -463,8 +463,8 @@ def test_rating_is_by_the_albums_hearts_most_first(lib):
     album_id, keep = q.fw.fn('album_id', C.c_uint, C.c_void_p), q.fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)
     for at, hearts in ((1, 2), (2, 5), (3, 1)):
         assert keep(1, album_id(q.rows()[at]), hearts) == 1
-    lists = len(q.deques.lists)
-    assert sort(q, SORT_RATING) == 1 and len(q.deques.lists) == lists  # in place: the order's own list is not left behind
+    before = copies(q)
+    assert sort(q, SORT_RATING) == 1 and copies(q) == before
     rest = first[:1] + first[4:]
     assert rows(q) == [first[2], first[1], first[3]] + rest and rest[-1][0] == -1  # the unrated after, as they were
 

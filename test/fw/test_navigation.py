@@ -2141,7 +2141,10 @@ def test_shuffle_play_takes_a_random_start_and_the_saved_mode(fw, queue, mcl):
     deques, _ = queue
     mcl.mode = 3
     seen = []
-    fw.mock('navigator_to_with_context', lambda name, context, *_: seen.append(C.string_at(context + 8, 8)) and 0)
+    def now_playing(name, context, *_):
+        seen.append(C.string_at(context + 8, 8))
+        fw.var('playback_loads', C.c_uint).value += 1
+    fw.mock('navigator_to_with_context', now_playing)
     play = fw.fn('shuffle_play', C.c_int, C.c_void_p)
     assert play(deques.new([1, 2, 3])) == 3
     index, cls = struct.unpack('<2i', seen[0])

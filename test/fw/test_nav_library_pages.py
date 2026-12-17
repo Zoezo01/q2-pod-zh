@@ -341,18 +341,25 @@ def test_hide_duplicate_songs_lists_a_title_and_artist_once(fw, song, on):
     artist, ASCII case aside, goes, whatever its disc and number. Untitled songs are never copies (disc folders'
     01.flac), and the Unknown card, every untagged song in the library, is left as it is."""
     Config(fw, CFDUPSONGS=b'1' if on else b'0')
-    q = Deques(fw)
+    q = HeldRows(fw)
     t = [song(b'/m/A/01 One.mp3', b'one', album=b'A', track=1), song(b'/m/A/01 One.flac', b'One', album=b'A', track=1),
          song(b'/m/A/02 Two.flac', b'Two', album=b'A', track=2), song(b'/m/A/CD1/01.flac', album=b'A'),
          song(b'/m/A/CD2/01.flac', album=b'A'), song(b'/m/A/01 One.flac', b'One', album=b'A', track=1, disc=2),
          song(b'/m/A/03 Two.flac', b'Two', album=b'A', track=3),
          song(b'/m/A/04 Two.flac', b'Two', b'Guest', album=b'A', track=4)]
     staging = fw.var('fw_ctx_tools_pdeq_directory', C.c_uint)
-    fw.mock('getMusicByAlbum', lambda *_: q[staging.value].extend(t) or len(t))
+
+    def album(*_):
+        for r in t:
+            q.push(staging.value, r)
+        return len(t)
+    fw.mock('getMusicByAlbum', album)
     tracks = fw.fn('coverflow_cover_tracks', C.c_void_p, C.c_void_p)
     order = [3, 4, 1, 0, 2, 6, 7, 5]
-    assert q[tracks(t[1])] == [t[k] for k in order if not (on and k in (0, 5, 6))]
-    assert q[tracks(song(id_=-1))] == [t[k] for k in order]  # the Unknown card: all of them, either way
+    def records(rows):
+        return [C.string_at(r, O['REC_SIZE']) for r in rows]
+    assert records(q[tracks(t[1])]) == records(t[k] for k in order if not (on and k in (0, 5, 6)))
+    assert records(q[tracks(song(id_=-1))]) == records(t[k] for k in order)  # Unknown keeps all
     assert len(q.lists) == 2
 
 

@@ -2777,7 +2777,7 @@ def test_hide_duplicate_albums_keeps_the_first_card_of_a_name_and_artist(fw, on)
     out = fw.fn('album_copies', C.c_void_p, C.c_void_p)(music)
     paths = [field(p, 0x0c) for p in q[out]]
     assert paths == (['/m/A/1.flac', '/m/C/1.flac', '/m/H/1.flac'] if on else [x[3] for x in albums])
-    assert len(q.lists) == 1  # the list, the query's rows and the copy before the duplicates went
+    assert set(q.lists) == {music} and music == out  # no replacement list, even with duplicates
 
 
 def test_filtering_a_unique_list_leaves_the_original_records_in_place(fw):
@@ -2789,6 +2789,16 @@ def test_filtering_a_unique_list_leaves_the_original_records_in_place(fw):
     assert fw.fn('album_copies', C.c_void_p, C.c_void_p)(albums) == albums
     assert fw.fn('album_only', C.c_int, C.c_void_p, C.c_void_p, C.c_int)(tracks, recs[2].p, 1) == 1
     assert not fw.calls('fw__create_deque') and not fw.calls('fw_deque_assign')
+
+
+def test_order_album_tracks_borrows_a_row_from_the_same_list_and_never_copies_it(fw):
+    q = Rows(fw)
+    recs = [Rec('B', '/m/B/1.flac'), Rec('A', '/m/A/2.flac'), Rec('A', '/m/A/1.flac'), Rec('B', '/m/B/2.flac')]
+    tracks = q.rows(r.p for r in recs)
+    order = fw.fn('album_tracks_in_order', C.c_void_p, C.c_void_p, C.c_void_p)
+    assert order(tracks, q[tracks][2]) == tracks
+    assert [field(r, 0x0c) for r in q[tracks]] == ['/m/A/1.flac', '/m/A/2.flac']
+    assert q.peak == 4 and q.live() == 2 and not fw.calls('fw__create_deque')
 
 
 def test_album_only_keeps_the_album_s_tracks_in_order_and_where_the_track_went(fw):

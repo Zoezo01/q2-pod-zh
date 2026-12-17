@@ -1252,7 +1252,7 @@ def test_download_album_lyrics_from_the_more_page_to_the_card(fw, mcl, records, 
     assert more.restacked == [(C.addressof(more.item), 3)]  # under stock's third row
     assert more.click() == 0 and job.timers[0][1] == 500
     assert (job.al.job.done, job.al.job.total) == (0, 3) and more.texts[-1] != more.texts[0]  # its progress instead
-    assert len(fw.calls('fw_deque_destroy')) == 2  # the library's rows and the album's list, copied: both go
+    assert len(fw.calls('fw_deque_destroy')) == 1  # the query's own list, filtered and ordered in place
     assert job.tick() == 8 and fw.calls('reset_poweroptions_timer')[-1][1][:3] == (1, 1, 0)  # standby held off
     job.run()
     assert job.tick() == 0 and more.texts[-1] == more.texts[0]  # its title again

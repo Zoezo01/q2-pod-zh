@@ -2356,11 +2356,12 @@ static void sorting(void) {
     extern void coverflow_by_year(void *);
     void *mine = _create_deque("stSongInfo");
     deque_init(mine);
-    for (int i = 5; i < 8; ++i) _deque_push_back(mine, records[i]); /* A B C */
+    char grid[3][REC_SIZE]; /* the grid owns its rows, which move in place */
+    for (int i = 0; i < 3; ++i) _deque_push_back(mine, memcpy(grid[i], records[i + 5], REC_SIZE));
     ranked[0] = "C", ranked[1] = "New", ranked[2] = "a", ranked[3] = 0;
     coverflow_by_year(mine);
-    assert(deque_size(mine) == 3 && deque_at(mine, 0) == records[7] && deque_at(mine, 1) == records[5] &&
-           deque_at(mine, 2) == records[6]);
+    assert(deque_size(mine) == 3 && !memcmp(grid[0], records[7], REC_SIZE) && !memcmp(grid[1], records[5], REC_SIZE) &&
+           !memcmp(grid[2], records[6], REC_SIZE));
     deque_destroy(mine);
     /* Recently Added: the query's order (a name in another case still matches), the rest after. */
     ranked[0] = "C", ranked[1] = "a", ranked[2] = "New", ranked[3] = "COVER", ranked[4] = "Gone", ranked[5] = 0;
@@ -4731,14 +4732,16 @@ static void scoped_pages(void) {
     window_fail = 0;
     /* An artist page's albums with no memory to sort them keep their order. */
     void *mine = _create_deque(0);
-    _deque_push_back(mine, records[5]), _deque_push_back(mine, records[7]);
+    char grid[2][REC_SIZE];
+    _deque_push_back(mine, memcpy(grid[0], records[5], REC_SIZE));
+    _deque_push_back(mine, memcpy(grid[1], records[7], REC_SIZE));
     ranked[0] = "C", ranked[1] = 0;
     calloc_fail = 1;
     coverflow_by_year(mine);
     calloc_fail = 0;
-    assert(deque_at(mine, 0) == records[5] && deque_at(mine, 1) == records[7]);
+    assert(!memcmp(grid[0], records[5], REC_SIZE) && !memcmp(grid[1], records[7], REC_SIZE));
     coverflow_by_year(mine);
-    assert(deque_at(mine, 0) == records[7] && deque_at(mine, 1) == records[5]);
+    assert(!memcmp(grid[0], records[7], REC_SIZE) && !memcmp(grid[1], records[5], REC_SIZE));
     ranked[0] = 0;
     free(mine);
 }

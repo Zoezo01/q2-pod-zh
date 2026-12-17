@@ -1,7 +1,7 @@
 # Changelog
 
 - **2.0.5**:
-  - Library lists and search results load faster on large music collections.
+  - Library lists and search results load faster on large music collections. Sorting albums and hiding duplicates use less memory.
   - **Shuffle Albums** and **Shuffle Folders** start faster. If the output disconnects before Now Playing opens, the old queue stays in place.
   - Import Settings now replaces old choices such as Rounded Corners even when the other player saved their names with different spacing or capital letters.
   - Card themes can use the dark startup logo even when Light Mode is on or set to Auto.
