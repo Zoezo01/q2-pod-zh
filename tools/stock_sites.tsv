@@ -251,10 +251,10 @@ demo	0x4f4cbc	0x4	on_wm_idle_status	2nd of 2 calls to device_reboot, after "dial
 demo	0x4f54a0	0x4	on_wm_timer_dialog	`addiu $4, $17, 0x63d4, forming "/tmp/notfile"`, the delay slot of 1st of 2 calls to access, after "dialog/msginfo_dialog"; patch/crossfade.c fades_into
 demo	0x4f5564	0x4	on_wm_timer_dialog	`b +185 words` (1st of 13 such), before 2nd of 3 calls to navigator_window_is_exist, after "dialog/msginfo_dialog"; patch/playback.c UNPLAYABLE_NEXT_RET
 demo	0x4f5c54	0x4	navigator_create_page_by_name	`lw $25, GOT[dialog_modal]` (8th of 265 such), after "to_modal"; patch/library_scan.c full_click
-demo	0x4f8258	0x4	albumcoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
-demo	0x4f8264	0x4	albumcoverinfo_init	the only call to _deque_push_back; patch/library_pages.c ringnav_cover_push, tools/build.py COVER_PUSH
-demo	0x4f8404	0x4	foldercoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_PUSH
-demo	0x4f840c	0x4	foldercoverinfo_init	the only call to _deque_push_back; patch/library_pages.c ringnav_cover_push, tools/build.py COVER_PUSH
+demo	0x4f8168	0x18	albumcoverinfo_init	the album load after the first deque_at through the next jalr; tools/build.py COVER_ROWS
+demo	0x4f8258	0x4	albumcoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_ROWS
+demo	0x4f8378	0x18	foldercoverinfo_init	the file name load after the type-4 and type-8 paths join through the next jalr; tools/build.py COVER_ROWS
+demo	0x4f8404	0x4	foldercoverinfo_init	the load of $25 for the only call to _deque_push_back; tools/build.py COVER_ROWS
 demo	0x4f8ba0	0x4	parse_albumcovertask_thd	the only call to usleep, after "/mnt/mmc/.downpic/fd_%s.jpg"; tools/build.py DARK_POLLS
 demo	0x4f8d5c	0x4	parse_albumcovertask_thd	`lw $25, GOT[set_albumcover_flag]` (14th of 187 such), before 1st of 2 calls to set_albumcover_flag, after "/mnt/mmc/.sldp/%s0.jpg"; tools/build.py build
 demo	0x4f8d60	0x4	parse_albumcovertask_thd	1st of 2 calls to set_albumcover_flag, after "/mnt/mmc/.sldp/%s0.jpg"; tools/build.py build

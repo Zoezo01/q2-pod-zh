@@ -215,16 +215,15 @@ for cls,query in ((0xf001,'getAllMusic'),(0xf002,'getAllHr'),(0xf007,'getAllRece
     assert (query,2 if cls==0xf001 else None,1) in m.calls and ('title',cls,['T1','T2']) in m.calls
     assert not [c for c in m.calls if c[0] in ('stock_localclass','deque_assign','deque_init_copy')]; passed()
 # Songs' cover tasks: stock's albumcoverinfo_init at the page's open (0x4acf18) and both branches of
-# its return (0x4ab8f8 reloads, 0x4ab9a0 keeps the list) malloc'd each row's name and path for a task
-# that the cover list's copy (0x5c9edc) duplicates, and never freed them. With malloc and free
-# counted, and the list's elements copied and destroyed (0x5c9788) as libcstl does, what stays
-# allocated after each is what the list holds.
+# its return (0x4ab8f8 reloads, 0x4ab9a0 keeps the list). Only the list's copy (0x5c9edc)
+# allocates strings. The next clear destroys them (0x5c9788).
 
 m=SongCoversMachine(); rows=[m.song(f'Row {i}') for i in range(3)]
 for i in (0,2): m.word(rows[i]+O['REC_ALBUM'],m.string(f'Album {i}'))
 m.word(rows[1]+O['REC_ALBUM'],0)  # no name: no copy
 m.word(syms['p_deque_showlist'],m.deque(rows))
 for start,end in ((0x4acf14,0x4acf20),(0x4ab8f0,0x4ab900),(0x4ab998,0x4ab9a8)):
+    m.allocations=0
     m.u.reg_write(UC_MIPS_REG_SP,0x7000f000); m.u.reg_write(UC_MIPS_REG_GP,0xa40120)
     m.u.reg_write(UC_MIPS_REG_T9,syms['albumcoverinfo_init'])
     m.u.emu_start(start,end,count=m.budget); assert m.u.reg_read(UC_MIPS_REG_PC)==end
@@ -232,7 +231,12 @@ for start,end in ((0x4acf14,0x4acf20),(0x4ab8f0,0x4ab900),(0x4ab998,0x4ab9a8)):
     assert [(m.get(c+4) and m.text(m.get(c+4)),m.text(m.get(c+8))) for c in covers]==[
         ('Album 0','/p/Row 0'),(0,'/p/Row 1'),('Album 2','/p/Row 2')]
     held={m.get(c+off) for c in covers for off in (4,8)}-{0}
-    assert m.live==held, (hex(end-8),len(m.live-held),'blocks nothing holds')
+    assert m.live==held and m.allocations==len(held)==5
+    assert all(m.get(c)==0 for c in covers)
+for r in rows:
+    m.byte(m.get(r+O['REC_PATH']),0)
+    if m.get(r+O['REC_ALBUM']): m.byte(m.get(r+O['REC_ALBUM']),0)
+assert m.text(m.get(covers[0]+4))=='Album 0' and m.text(m.get(covers[2]+8))=='/p/Row 2'
 passed()
 # Folder view's foldercoverinfo_init builds the same task for a folder's or a song's row, at its own push.
 m=SongCoversMachine(); m.handlers.pop(syms['foldercoverinfo_init'],None)
@@ -240,7 +244,13 @@ rows=m.deque([m.song('Sub',kind=4),m.song('Song'),m.song('Skipped',kind=1)])
 m.call(address=syms['foldercoverinfo_init'],args=(rows,0,0,0),gap=0)
 covers=m.items(m.get(syms['pdeq_albumcoverlist']))
 assert [(m.text(m.get(c+4)),m.text(m.get(c+8))) for c in covers]==[('Sub','/p/Sub'),('Song','/p/Song')]
-assert m.live=={m.get(c+off) for c in covers for off in (4,8)},(len(m.live),'blocks nothing holds'); passed()
+assert m.live=={m.get(c+off) for c in covers for off in (4,8)} and m.allocations==4
+m.word(m.items(rows)[0]+O['REC_PATH'],0)
+m.word(m.items(rows)[1]+O['REC_NAME'],0)
+m.call(address=syms['foldercoverinfo_init'],args=(rows,0,0,0),gap=0)
+covers=m.items(m.get(syms['pdeq_albumcoverlist']))
+assert not m.get(covers[0]+8) and not m.get(covers[1]+4)
+assert m.live=={m.get(covers[0]+4),m.get(covers[1]+8)} and m.allocations==6; passed()
 # Every Library class and detail load scopes SQL, including empty results and failures, and
 # restores an already-scoped caller. The trampoline supplies stock's displayed copies.
 

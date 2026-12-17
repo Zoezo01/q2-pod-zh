@@ -921,9 +921,10 @@ ALBUM_ART = ((0x4a542c, 'ringnav_art_name'), (0x4a5d70, 'ringnav_albumcovers'), 
              (0x4adcbc, 'ringnav_artist_art_name'), (0x4aece0, 'ringnav_artist_covers'),
              (0x4b0960, 'ringnav_artist_covers'), (0x4b141c, 'ringnav_artist_covers'))
 ALBUM_ART_ROW = ((0x4a5430, 0x24c6fb64, 0x02603025), (0x4adcc0, 0x24c6fb64, 0x02403025))
-# albumcoverinfo_init's and foldercoverinfo_init's jalr _deque_push_back of each row's cover task becomes jal
-# ringnav_cover_push, which frees the task's name and path once the list has copied them; see docs/internals.md.
-COVER_PUSH = ((0x4f8264, 0x4f8258), (0x4f840c, 0x4f8404))  # the jalr, the lw t9 that loads it
+# After deque_at returns a row in v0, albumcoverinfo_init and foldercoverinfo_init copy its
+# name and path for the stack task. Skip to the push, which makes the cover list's own copies.
+COVER_ROWS = ((0x4f8168, 'REC_ALBUM', 0x1040001a, 0x4f8258),
+              (0x4f8378, 'REC_NAME', 0x14400031, 0x4f8404))
 # Library Artists rows: the row bind's bal to class_icon becomes jal ringnav_class_icon, which hides the head.
 CLASS_ICON = 0x4b3954
 # Library Genres: after deque_at, pass {class, row} to album_page as Artists does to artistinfo_page.
@@ -3121,10 +3122,13 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         patch_word(patched, address, 0x0320f809, jal(ps[name]), 'same-named albums apart in art')
     for row in ALBUM_ART_ROW:
         patch_word(patched, *row, 'same-named albums apart in art')
-    for address, load in COVER_PUSH:
-        check(word(raw_demo, load) == lw['_deque_push_back'],
-              'cover push: expected _deque_push_back import')
-        patch_word(patched, address, 0x0320f809, jal(ps['ringnav_cover_push']), "a cover task's name and path freed once copied")
+    for start, field, test, push in COVER_ROWS:
+        check(word(raw_demo, push) == lw['_deque_push_back'], 'cover task: expected _deque_push_back import')
+        old = (0x8c420000 | inc(field), test, 0x8fbc0010, lw['deque_at'], 0x02002825, 0x0320f809)
+        new = (0x8c480000 | inc(field), 0x8c490000 | inc('REC_PATH'), 0x8fbc0010,  # t0, t1 from v0, restore gp
+               0xafa8001c, j(push), 0xafa90020)  # task at sp+24: flags already clear, name at +4, path at +8
+        for i, (before, after) in enumerate(zip(old, new, strict=True)):
+            patch_word(patched, start + 4*i, before, after, "cover task borrows the row's name and path")
     patch_word(patched, CLASS_ICON, branch(0x04110000, CLASS_ICON, syms['class_icon']),
                jal(ps['ringnav_class_icon']), 'Artists rows without the head picture')
     for entry in GENRE_ALBUMS:

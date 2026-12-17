@@ -3,7 +3,7 @@
 - **2.0.5**:
   - An installed theme can bring its own accent colours. **Display → Appearance → Accent** then lists them by name instead of reading **Accent: Theme**, and the one you pick is kept across restarts.
   - With **Rounded Corners** on, the selected row's round ends in Modern and in installed themes are smooth curves instead of steps. An installed theme can also set how round its selected row is and how far it sits in from the row's edges.
-  - Library lists and search results load faster on large music collections. Sorting albums and hiding duplicates use less memory.
+  - Library lists and search results load faster on large music collections. Loading cover art in Songs and Folder view, sorting albums and hiding duplicates use less memory.
   - **Shuffle Albums** and **Shuffle Folders** start faster. If the output disconnects before Now Playing opens, the old queue stays in place.
   - Until you turn off the Q2, Cover Flow remembers the last cover you highlighted in Playlists, Ratings → Albums and the last 16 artists you browsed. Each artist’s Also Appears On… list keeps its own place.
   - **Library → Genres** now shows the albums in each genre, including Unknown.
