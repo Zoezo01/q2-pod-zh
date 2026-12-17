@@ -749,12 +749,14 @@ int playback_option(int kind) {
            : kind == 1 ? (s.active ? s.repeat : 2)
                        : s.folder;
 }
-int playback_set(int kind, int value) {
+static int set_option(int kind, int value, int keep_stock) {
     if (kind < 0 || kind > 2 || value < 0 || value >= (kind == 0 ? 5 : kind == 1 ? 6 : 2)) return 0;
     if (s.active && playback_option(kind) == value) return 1;
     if (!s.active) {
-        s.repeat = 2;
-        s.shuffle = 0;
+        /* Start with both settings in place. An ordered rebuild before enabling Shuffle
+         * would mark every row before the playing one as already played. */
+        s.repeat = keep_stock ? playback_shown(1) : 2;
+        s.shuffle = keep_stock ? playback_shown(0) : 0;
         s.folder = 0;
     }
     if (kind == 0)
@@ -769,6 +771,8 @@ int playback_set(int kind, int value) {
     playback_save();
     return s.active;
 }
+int playback_set(int kind, int value) { return set_option(kind, value, 0); }
+int playback_set_shown(int kind, int value) { return set_option(kind, value, 1); }
 /* Shuffle Albums (folder 0) or Folders over all. Draw directly from the Library's list.
  * Now Playing loads it synchronously, once, at the first track drawn. Until then the tables
  * are inactive: the player still has the previous queue. Return 0 for an empty list or one
@@ -1157,8 +1161,8 @@ static int local_class(int cls) { return cls == 1 || (cls & 0xf000) == 0xf000; }
 /* Shuffle (0) or Repeat (1) as a local queue plays: with advanced play off, what stock's Play Mode
  * does (List Play, Repeat One, Shuffle, which never ends, and Repeat All). */
 int playback_shown(int kind) {
-    int mode = M(MCL_MODE);
     if (s.active || !local_class(M(MCL_TYPE))) return playback_option(kind);
+    int mode = M(MCL_MODE);
     if (kind == 0) return mode == 2;
     return mode == 1 ? 3 : mode == 2 || mode == 3 ? 5 : 2;
 }

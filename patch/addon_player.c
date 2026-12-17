@@ -411,9 +411,9 @@ static const char *run(char *l, const char *id) {
         device_set_volume(v, 1);
         write_int_config(v, "PLAYSET", "VOLUME");
     } else if (!strcmp(l, "shuffle") || !strcmp(l, "repeat")) {
-        int kind = l[0] == 'r', other = playback_shown(!kind); /* kept, as the state said */
+        int kind = l[0] == 'r';
         if (v < 0 || v > (kind ? 5 : 4)) return BAD;
-        if (!lq || !playback_set(kind, v) || !playback_set(!kind, other)) return NOT_LOCAL;
+        if (!lq || !playback_set_shown(kind, v)) return NOT_LOCAL;
     } else if (!strcmp(l, "heart")) {
         if (v != 0 && v != 1) return BAD;
         if (!r) return NOTHING;

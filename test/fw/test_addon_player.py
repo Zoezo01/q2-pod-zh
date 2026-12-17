@@ -438,6 +438,24 @@ def test_shuffle_or_repeat_alone_keeps_the_other_as_stock_had_it(player, mode, c
     assert (s['shuffle'], s['repeat']) == want
 
 
+@pytest.mark.parametrize('advanced', [False, True])
+def test_turning_repeat_off_in_a_shuffle_plays_each_remaining_song_once(fw, mcl, records, advanced):
+    player = Player(fw, mcl, records, pos=2)  # the last row can be the first song drawn
+    mcl.mode = 2
+    next_song = fw.fn('ringnav_next', C.c_int, C.c_int)
+    played = [mcl.pos]
+    if advanced:
+        assert player.ask(b'a\nshuffle 1\n') == b'a ok\n'
+        assert next_song(1) >= 0
+        played.append(mcl.pos)
+    assert player.ask(b'x\nrepeat 2\n') == b'x ok\n'
+    while len(played) < 3:
+        assert next_song(1) >= 0
+        played.append(mcl.pos)
+    assert sorted(played) == [0, 1, 2]
+    assert next_song(1) == -1
+
+
 def test_play_next_under_stock_shuffle_turns_advanced_play_on(fw, player):
     """playnext turns stock Shuffle into Shuffle Songs (shuffle 1, repeat 5), the row first in Up Next."""
     player.mcl.mode = 2  # stock Shuffle

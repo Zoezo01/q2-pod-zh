@@ -4,6 +4,7 @@ int playback_option(int kind); /* 0 shuffle, 1 repeat, 2 grouping */
 int playback_shown(int kind);  /* 0 or 1 as it plays, stock's Play Mode too */
 unsigned rand_below(unsigned n);
 int playback_set(int kind, int value);
+int playback_set_shown(int kind, int value); /* keep the other setting from playback_shown */
 int playback_groups(void *all, int folder);
 int playback_unshuffle(void);   /* the stock mode Shuffle Songs replaces */
 int playback_shuffle(int mode); /* the queue as Shuffle Songs, Repeat All; the next restores mode */
