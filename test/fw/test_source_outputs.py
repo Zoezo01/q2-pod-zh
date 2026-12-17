@@ -1,5 +1,6 @@
 """Local music, a source app, local music again, and the output changed at each turn (docs/internals.md, Now Playing
-sources): what the app's sink is to open, in /tmp/q2-fm.out, and when a running sink is told, on test_source's Trip."""
+sources): what the app's sink is to open, in /tmp/q2-fm.out, and when the app's sink is sent the volume, on
+test_source's Trip."""
 import ctypes as C
 
 from test_source import PAUSED, PAUSED_TRACK, PLAYING, SINK, Trip

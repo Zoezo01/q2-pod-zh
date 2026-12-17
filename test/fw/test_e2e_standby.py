@@ -20,8 +20,7 @@ def standby(q):
 
 @pytest.mark.parametrize('end', ['asleep', 'woken'])  # the battery ran out asleep; or it woke, and was restarted by force
 @pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
-def test_a_shuffle_edited_and_left_to_standby_comes_back_with_its_queue_and_its_place(
-        q2, restart, memory_play, end):
+def test_a_shuffle_edited_and_left_to_standby_comes_back_with_its_queue_and_its_place(q2, restart, memory_play, end):
     q = q2(*music_card())
     q.fw.var('g_memory_play', C.c_ubyte).value = memory_play
     q.update()

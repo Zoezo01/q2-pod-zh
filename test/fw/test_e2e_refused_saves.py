@@ -18,7 +18,7 @@ STEPS = {'open': 'fopen', 'write': 'fwrite', 'flush': 'fflush', 'sync': 'fsync',
 
 class Flash:
     """The flash refusing every save at one step of blob_io's: its temporary file can't be opened, takes no bytes
-    (full), or fails its flush, its sync or its close, which leaves half of it; or the rename over the file is
+    (full), or fails its flush or its sync, or its close, which leaves half of it; or the rename over the file is
     refused. `refused` counts the times the step was reached and failed."""
     def __init__(self, q, step):
         self.q, self.disk, self.step, self.refused = q, q.disk, step, 0
