@@ -13,6 +13,7 @@
   - Card themes can use the dark startup logo even when Light Mode is on or set to Auto.
   - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.
   - A Bluetooth headset keeps its remembered volume when you disconnect it while **Max Volume** limits playback. Adjusting the volume still saves your new level.
+  - If the Q2 can’t save your **Now Playing** layout, it tells you and keeps the previous layout.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.

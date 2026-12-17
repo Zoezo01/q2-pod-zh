@@ -719,6 +719,8 @@ values still select **Left** (0, the theme's layout) and **Centred** (1, `playin
 theme's progress bar and stock's elapsed and total times. Only the full-screen page starts
 `np_centred.c`'s cover sampling and icon timer. Both centred pages use the same lyrics column.
 Classic and Classic Modern omit the option and keep their own page.
+If `write_int_config` fails, `setting_click` restores the previous choice before showing
+“Could not save setting”. The row and the next Now Playing page keep the same layout.
 
 **Centred Now Playing.** `tools/ipod.py` `playing_stock` makes stock's page full screen (`fullscreen`, as the full-screen art's window), so no status bar shows: the art `NP_CENT_ART` square, centred, `NP_CENT_ART_Y` down; the bold title (`np_sync` through `font_as`, theme_font's work for a face the caller picks), the artist and the dots under it; the bar an `NP_BAR_MINIMAL` line on white at a fifth (`NP_CENT_TRACK`), thickened to `NP_BAR_CLASSIC` by a scrub (`np_fill`), with the times beside it in boxes fitted to the track as Classic's are (`ipod_times`, `NP_CENT_TIME_W*`, measured in stock's face by `tools/build.py`). Times beside the bar make `np_beside` true, so the volume takes their boxes as on Classic's page, its percentage a size down (`NP_CENT_PCT_PX`, 18) and 2 px lower, under the artist. `np_centred.c` does the rest, for this page only (`np_centred`):
 

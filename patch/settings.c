@@ -1053,7 +1053,11 @@ static int setting_click(void *ctx, event_t *event) {
         restart_confirm(i, v);
         return 0;
     }
-    write_int_config(*value, "IPOD", key);
+    if (write_int_config(*value, "IPOD", key)) {
+        *value = was; /* keep the row and the next page opened on the saved choice */
+        toast(tr("Could not save setting"));
+        return 0;
+    }
     if (i == SETTING_LIGHT) { /* Auto applies from this click */
         int buf[11];
         st.light_day = light_day(clock_now(buf));

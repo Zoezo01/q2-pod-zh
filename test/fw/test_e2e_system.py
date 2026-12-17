@@ -597,6 +597,19 @@ def test_centred_now_playing_loads_its_page_from_the_next_open_and_after_a_resta
         assert now_playing(q2) == page
 
 
+def test_a_refused_now_playing_change_says_so_and_keeps_the_saved_layout(q2):
+    appearance(q2)
+    q2.screen.click('Now Playing:')
+    assert q2.flash.get('IPOD', 'NPCENTRED') == '1'
+    q2.fw.mock('stock_write_config_trampoline', lambda *_: -1)
+    q2.screen.click('Now Playing:')
+    assert q2.dialogs == ['dialog/msginfo_dialog']
+    assert q2.screen.row('Now Playing:') == 'Now Playing: Centred'
+    assert now_playing(q2) == b'playing_page_stock'
+    q2.power_on()
+    assert now_playing(q2) == b'playing_page_stock'
+
+
 # Home (docs/ipod.md#home): Split, Full or Carousel, and its Shortcut row.
 
 def home(q2):
