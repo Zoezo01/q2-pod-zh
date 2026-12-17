@@ -70,6 +70,18 @@ void scrub_end(void) {
         playing_timer_start(st.np_win);
 }
 
+/* A chapter or lyric picks a second outright. Commit it as a scrub so a paused song stays
+ * paused and the bar holds the target until the player catches up. */
+void np_seek(unsigned track, int to) {
+    st.scrub_track = track;
+    st.scrub_to = to;
+    st.scrub = st.scrub_moved = 1;
+    if (st.np_win) playing_timer_clear(st.np_win);
+    if (st.np_slider) widget_set_prop_int(st.np_slider, "value", to);
+    if (st.np_elapsed) clock_text(st.np_elapsed, 0, to);
+    scrub_end();
+}
+
 static int scrub_expire(const void *info) {
     st.scrub_timer = 0;
     scrub_end();

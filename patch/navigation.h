@@ -210,8 +210,8 @@ typedef struct {
     unsigned np_press, np_press_at, scrub_timer, scrub_track, settle_timer;
     int scrub, scrub_to, scrub_moved, settle_played;
     /* The lyrics (np_lyrics.c keeps the rest), of the song lyric_song, their rows built for
-     * lyric_rows_song: lyric_held once the wheel or a drag moved them; lyric_glide while the glide
-     * moves them. */
+     * lyric_rows_song: lyric_held once the wheel or a drag moved them (2 after a paused seek until
+     * Play); lyric_glide while the glide moves them. */
     int lyric_held, lyric_glide;
     unsigned lyric_song, lyric_rows_song;
     /* The Display settings, read from config.ini on first use, and the display page's value labels.
@@ -1084,6 +1084,7 @@ void paint_battery(widget_t *w, canvas_t *canvas);
 
 /* now_playing.c */
 void scrub_end(void);
+void np_seek(unsigned track, int to);
 void keep_lit_poll(void);
 void np_cancel(void);
 widget_t *vol_top(void);

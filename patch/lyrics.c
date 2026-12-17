@@ -570,6 +570,27 @@ int lyrics_fit(widget_t *lrc) {
     return 1;
 }
 
+/* Start of the line under a screen point, in ms. widget_to_local includes the view's scroll
+ * offset. All the wrapped rows share a start, and the gap between lines belongs to neither. */
+int lyrics_at(widget_t *lrc, int x, int y) {
+    if (!lyrics_on(lrc)) return -1;
+    int xy[2] = { x, y };
+    widget_to_local(lrc, xy);
+    if ((unsigned)(xy[0] - I(lrc, SCROLL_X)) >= (unsigned)I(lrc, W_W) ||
+        (unsigned)(xy[1] - I(lrc, SCROLL_Y)) >= (unsigned)I(lrc, W_H))
+        return -1;
+    for (unsigned i = 0; i < ly.rows; ++i) {
+        widget_t *row = widget_get_child(lrc, i);
+        int dy = xy[1] - I(row, W_Y) - LYRIC_GAP / 2;
+        if (dy < 0) break;
+        if (dy < I(row, W_H) - LYRIC_GAP) {
+            ly_line *l = &ly.tab->line[i];
+            return l->n && l->ms != LRC_FAR ? l->ms : -1;
+        }
+    }
+    return -1;
+}
+
 /* The playing position, ms. The player reports whole seconds, which stock polls every 200 ms
  * (mclSyncPlayerStatus): the second's change one on from the last, while playing, puts the position
  * up to LYRIC_POLL_MS past it, and those bounds (of its offset from time_now_ms) narrow with each

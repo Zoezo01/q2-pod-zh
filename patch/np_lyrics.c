@@ -51,6 +51,7 @@ static int lyrics_page(void) {
 /* Another song: its lyrics at the top, nothing held or gliding, and stock's animator, which would
  * carry them on to where the last song's follow sent them, stopped. */
 static void lyric_top(widget_t *lrc) {
+    nl.np_tap_x = -1; /* a press on the old song cannot seek in the new one */
     st.lyric_held = nl.lyric_spun = st.lyric_glide = nl.lyric_to = nl.lyric_push = 0;
     view_still(lrc);
     scroll_view_set_offset(lrc, I(lrc, SCROLL_X), 0);
@@ -152,6 +153,7 @@ static void lyric_snap(widget_t *lrc) {
  * page's, or, with none or no memory for their table, stay stock's. */
 void lyric_init(void) {
     widget_t *lrc = st.np_lrc;
+    nl.np_tap_x = -1;
     if (lrc && lyrics_rows(lrc)) lyric_pad(lrc);
 }
 
@@ -162,6 +164,7 @@ void lyric_init(void) {
 static void lyric_follow(widget_t *lrc, int ms, int front, int shown) {
     int line = lyrics_line(lrc, ms, front), to = lyric_centre(lrc, line > 0 ? line : 0);
     if (to < 0) to = 0;
+    if (st.lyric_held == 2 && mclGetPlayStatus() == 2) st.lyric_held = 0;
     if (st.lyric_held || nl.lyric_spun == 2 || pointer_down())
         return; /* lyric_spun 2: a finger on the wheel holds the nudge */
     lyric_pad(lrc);
@@ -342,24 +345,46 @@ int np_lyrics(unsigned key) {
     return 1;
 }
 
-/* Now Playing's lyrics page (ringnav_playing): a touch that lifts within TAP_PX of where it came
- * down, so neither a swipe nor a drag of the lines, switches them to full screen and back
- * (np_full), once there are lyrics to show. The slide_view or scroll_lrc taking the touch (its
- * abort) ends full screen at once, so the pages slide in their column. Returns 0: a STOP would
- * keep the slide_view's grab (rate_fav_click). */
-#define TAP_PX 10 /* AWTK's drag threshold */
+/* Round down to keep the start of the line. Paused, the clock stays at the old second until
+ * Play, so leave the chosen line in view until then. */
+static int lyric_seek(int x, int y) {
+    int ms = lyrics_at(st.np_lrc, x, y);
+    if (ms < 0 || !st.np_slider || !st.lyric_rows_song || st.lyric_rows_song != np_track())
+        return 0;
+    int sec = -1, total = 0, status = mclGetPlayStatus();
+    player_playtime_and_length(&sec, &total);
+    if ((status != 2 && status != 3) || ms / 1000 >= total) return 0;
+    np_seek(st.lyric_rows_song, ms / 1000);
+    np_sync(st.np_win);
+    nl.lyric_spun = nl.lyric_push = 0;
+    st.lyric_held = status == 3 ? 2 : 0;
+    return 1;
+}
+
+/* A tap opens full screen. There a tap on a synced line seeks, and a tap elsewhere goes back.
+ * Both a swipe and a drag abort the tap. Only a swipe ends full screen, so a finger can scroll
+ * to a line and tap it. Return 0 to let slide_view release its grab (rate_fav_click). */
+#define TAP_PX 10 /* scroll_lrc drags at 10 px, slide_view swipes past 10 */
 int np_lyric_touch(void *ctx, event_t *event) {
     int type = I(event, EVENT_TYPE), x = I(event, EVENT_X), y = I(event, EVENT_Y);
-    int tap = (unsigned)(x - nl.np_tap_x + TAP_PX) <= 2 * TAP_PX &&
-              (unsigned)(y - nl.np_tap_y + TAP_PX) <= 2 * TAP_PX;
     if (type == EVT_POINTER_DOWN) {
         nl.np_tap_x = x, nl.np_tap_y = y;
         return 0;
     }
-    nl.np_tap_x = 1 << 20; /* used or taken for a swipe: a later lift is no tap */
+    if (nl.np_tap_x < 0) return 0;
+    int dx = x - nl.np_tap_x, dy = y - nl.np_tap_y;
+    int swipe = dx < -TAP_PX || dx > TAP_PX;
+    nl.np_tap_x = -1; /* used or taken: a later lift is no tap */
     if (type == EVT_POINTER_ABORT) {
-        if (st.np_full) np_full(0);
-    } else if (tap && (st.np_full || lyrics_on(st.np_lrc)))
-        np_full(!st.np_full);
+        if (swipe) np_full(0);
+        return 0;
+    }
+    if (swipe || dy <= -TAP_PX || dy >= TAP_PX || !lyrics_page() ||
+        window_manager_get_top_window(window_manager()) != st.np_win)
+        return 0;
+    if (st.np_full) {
+        if (!lyric_seek(x, y)) np_full(0);
+    } else if (lyrics_on(st.np_lrc))
+        np_full(1);
     return 0;
 }

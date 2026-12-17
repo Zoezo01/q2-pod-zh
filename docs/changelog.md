@@ -22,6 +22,7 @@
   - Card themes can tint the lines on grey icons in More and Quick Settings while keeping the discs grey. A theme’s Home mark replaces its selection picture on Home, including the Settings list.
   - On **Now Playing**, themes can show steady playing and paused indicators and set each label’s text colour to suit the artwork behind it.
   - Card apps now see the Q2’s **Shuffle** and **Repeat** settings for local songs. Changing one in an app keeps the other. If an app turns off Repeat during Shuffle, the Q2 plays each remaining song once.
+  - In full-screen lyrics, tap a synced line to jump to it. You can scroll with your finger or the wheel. If the song is paused, it stays paused until you press Play.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.

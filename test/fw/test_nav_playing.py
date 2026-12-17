@@ -2360,15 +2360,76 @@ def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl,
     assert tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 108, 95) == [0]
     assert ui.box(lyr.col) == (0, col[1], 375, col[3]) and ui.box(lyr.slide)[2:] == (375, ui.box(lyr.dots)[1])
     assert ui.prop(lyr.col, b'style:normal:bg_color') == b'#000000' and st.np_full == 1
-    tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
-    tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)  # any tap: the column back, nothing plays
+    tap_line(ui, lyr, ui.box(lyr.rows[1])[1])  # the gap between lines
     assert lyr.seeks() == [] and ui.box(lyr.col) == col and ui.box(lyr.slide) == slide and st.np_full == 0
     assert ui.prop(lyr.col, b'style:normal:bg_color') == b'#00000000'
     restacks = [a[1] for _, a in fw.calls('widget_restack')]
     assert restacks == [len(ui.kids[lyr.win]), at]  # over all, then its own place again, under the bar
 
 
-@pytest.mark.parametrize('end', ['far', 'drag', 'abort', 'page', 'reopen'])
+@pytest.mark.parametrize('layout', [0, 1])
+def test_a_full_screen_lyric_tap_seeks_once_and_resumes_following(fw, ui, mcl, st, layout):
+    theme(fw, st, MINIMAL, NPCENTRED=layout)
+    lyr = Lyrics(fw, ui, mcl, st, sec=75)
+    tap_line(ui, lyr, SLOT + SLOT // 2)
+    assert st.np_full and lyr.seeks() == []
+    lyr.settle()
+    tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
+    lyr.pressed = 1
+    lyr.poll()
+    tap(ui, lyr.lyric, O['EVT_POINTER_ABORT'], 100, 100 + NAV['TAP_PX'])
+    lyr.scroll(centre(3))
+    tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)  # back at the press, still no tap
+    lyr.pressed = 0
+    lyr.poll()
+    assert st.np_full and st.lyric_held and lyr.seeks() == []
+    assert tap_line(ui, lyr, ui.box(lyr.rows[2])[1] + SLOT // 2) == [0]
+    assert st.np_full and lyr.seeks() == [20] and lyr.value() == 20
+    assert (ui.text(lyr.elapsed), ui.text(lyr.remain)) == ('0:20', '-3:00')
+    assert not st.scrub and len(ui.due('settle_poll')) == 1
+    lyr.sec = 20
+    assert lyr.settle() == centre(2)
+    tap_line(ui, lyr, ui.box(lyr.rows[3])[1] + SLOT // 2)
+    assert lyr.seeks() == [20, 30] and len(ui.due('settle_poll')) == 1
+
+
+def test_a_paused_lyric_seek_keeps_the_line_in_view_until_play(fw, ui, mcl, st):
+    from test_lyrics import published
+    theme(fw, st, CLASSIC)
+    published(fw, b'[00:00.999]Intro\n[00:10]Verse\n[01:00]Chorus\n')
+    lyr = Lyrics(fw, ui, mcl, st, sec=75, status=3, lyrics=[('Intro', 0), ('Verse', 10), ('Chorus', 60)])
+    struct.pack_into('<i', lyr.recs[2], O['REC_CUE_START'], 600)
+    tap_line(ui, lyr, SLOT + SLOT // 2)
+    tap_line(ui, lyr, SLOT + SLOT // 2)  # 999 ms seeks to second zero
+    assert lyr.seeks() == [('paused', 600)]
+    assert lyr.value() == 0 and lyr.settle() == 0
+    lyr.status, lyr.sec = 2, 10
+    assert lyr.settle() == centre(1)
+
+
+@pytest.mark.parametrize('stamp,total,status', [(0x7fffffff, 200, 2), (200, 200, 2), (210, 200, 2),
+                                                (10, 0, 2), (10, 200, 1)])
+def test_a_line_without_a_playable_time_does_not_seek(fw, ui, mcl, st, stamp, total, status):
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st, lyrics=[('Words', stamp)], total=total, status=status)
+    tap_line(ui, lyr, SLOT + SLOT // 2)
+    assert st.np_full
+    tap_line(ui, lyr, SLOT + SLOT // 2)
+    assert not st.np_full and lyr.seeks() == []
+
+
+def test_a_lyric_cannot_seek_in_the_next_song(fw, ui, mcl, st):
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st)
+    tap_line(ui, lyr, SLOT + SLOT // 2)
+    y = ui.screen(lyr.lrc)[1] + SLOT + SLOT // 2
+    tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, y)
+    mcl.pos += 1
+    tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, y)
+    assert lyr.seeks() == []
+
+
+@pytest.mark.parametrize('end', ['far', 'abort', 'page', 'reopen'])
 def test_full_screen_lyrics_end_with_a_swipe_or_off_their_page(fw, ui, mcl, st, end):
     theme(fw, st, MINIMAL, NPCENTRED=1)  # Classic has no Centred layout
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
@@ -2381,12 +2442,7 @@ def test_full_screen_lyrics_end_with_a_swipe_or_off_their_page(fw, ui, mcl, st, 
         tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)
         assert st.np_full == 1 and lyr.seeks() == []
         return
-    if end == 'drag':  # scroll_lrc drags the lines: its STOP comes back as an abort, and any drag ends full screen
-        tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
-        tap(ui, lyr.lyric, O['EVT_POINTER_ABORT'], 100, 100 - tap_px)
-        tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)  # back where it came down: no tap
-        assert lyr.seeks() == []
-    elif end == 'abort':  # the slide_view's, which takes the touch past TAP_PX sideways
+    if end == 'abort':  # the slide_view's, which takes the touch past TAP_PX sideways
         tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
         tap(ui, lyr.lyric, O['EVT_POINTER_ABORT'], 100 + tap_px + 1, 100)
     elif end == 'page':

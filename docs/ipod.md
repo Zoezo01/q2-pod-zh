@@ -700,8 +700,10 @@ to a new line glides too. While they follow, the wheel meets a list end's resist
 finger stays and springing back when it lets go, still following, so a stray touch keeps the follow.
 Lyrics moved by the wheel or a finger stay where they are, while the bar and the
 highlight go on, a swipe to another page and back included, until Now Playing closes or another
-song starts at the top. A tap shows them full screen, on either layout, and another brings the
-page back. See [internals.md](internals.md#scrub-ipod) and [Word-timed lyrics](internals.md#word-timed-lyrics).
+song starts at the top. Tap the lyrics to open them full screen on either layout. Scroll with
+your finger or the wheel and tap a synced line to jump to it. The lyrics follow the song again.
+If paused, the song stays paused and starts there on Play. Tap between lines, tap any untimed
+line or press Return to go back. See [internals.md](internals.md#scrub-ipod) and [Word-timed lyrics](internals.md#word-timed-lyrics).
 
 With the Languages app installed, Tamil and Hindi lyrics show here with their letters joined, in any language. See [internals.md](internals.md#tamil-and-hindi-lyrics).
 

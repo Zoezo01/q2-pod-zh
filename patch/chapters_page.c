@@ -35,13 +35,7 @@ static int chapter_pick(void *ctx, event_t *event) {
         st.ch_key = listen_key(r);
         st.rs_pending = 0;
         st.rs_go_key = 0;
-        st.scrub_track = st.ch_track;
-        st.scrub_to = st.ch->rows[i].sec;
-        st.scrub = st.scrub_moved = 1;
-        if (st.np_win) playing_timer_clear(st.np_win);
-        if (st.np_slider) widget_set_prop_int(st.np_slider, "value", st.scrub_to);
-        if (st.np_elapsed) clock_text(st.np_elapsed, 0, st.scrub_to);
-        scrub_end();
+        np_seek(st.ch_track, st.ch->rows[i].sec);
     }
     navigator_back();
     return 0;

@@ -4337,7 +4337,7 @@ at13125(m); assert lit(m)==51*125//500; m.advance(625,clear=False); loop(m,ms=0)
 # it came down, puts the lyrics full screen: stock's column (slide_view_view, 80 in, 225 wide) goes over the
 # page's other widgets, black and the window's width, its slide_view down to the page dots, and the lines wrap
 # at the new width (lyrics_fit: 20 characters a row here, 11 in the column), back on the playing line, centred
-# in the taller view. A tap, Return, the slide_view taking a swipe (its abort), another page or another window
+# in the taller view. A tap off a synced line, Return, the slide_view taking a swipe (its abort), another page or another window
 # once it is open bring the column back, in its place before the progress bar; not the full-screen art
 # Enlarged Album Art opened, closing this pass. A swipe or a drag is no tap, no lyrics nothing to show.
 class CentredMachine(KaraokeMachine):
@@ -4387,7 +4387,7 @@ m=centred(); assert m.full()[1:3]==(80,225) and m.get(m.lyric_row(0)+O['W_H'])==
 assert settle(m)[-1]==centre_of(m,1,178); loop(m,-56); m.word(payload_syms['wheel_held'],0); held=settle(m)[-1]  # the wheel holds them
 m.tap(dx=8,dy=-8); assert m.full()==FULL,m.full()
 assert m.get(m.lyric_row(0)+O['W_H'])==SLOT and settle(m)[-1]==centre_of(m,1,250)!=held; passed()  # one row; the playing line
-m.tap(); assert m.full()==COLUMN and settle(m)[-1]==centre_of(m,1,178); passed()  # another tap: back
+m.tap(y=20); assert m.full()==COLUMN and settle(m)[-1]==centre_of(m,1,178); passed()  # above the lines: back
 for end in ('return','abort','page'):
     m=centred(); m.tap(); assert m.full()==FULL,end
     if end=='return': assert m.call(O['KEY_RETURN'],gap=50)==11  # Return stays on the page
@@ -4407,7 +4407,7 @@ for on in ('1','0'):
     m=centred(centred=on); want=[(O[k],payload_syms['np_lyric_touch'],0) for k in ('EVT_POINTER_DOWN','EVT_POINTER_UP_BEFORE','EVT_POINTER_ABORT')]
     assert m.nodes[m.lyric].get('handlers',[])==want,(on,m.nodes[m.lyric].get('handlers')); passed()
 # The iPod page (Centred off): its column, under the 40 px top row and over the bar, takes the whole window, the
-# dots NP_FULL_FOOT above its foot and view_lrc from the top to 20 px above them, both by their self_layout; a tap,
+# dots NP_FULL_FOOT above its foot and view_lrc from the top to 20 px above them, both by their self_layout; a tap off the lines,
 # or Return, puts it all back.
 def ipod_full():
     m=centred(centred='0'); view=m.nodes[m.lyric]['children'][0]
@@ -4417,18 +4417,17 @@ def ipod_full():
 for end in ('tap','return'):
     m,view=ipod_full(); m.tap()
     assert where(m,view)==((3,0,375,375,270,'#000000'),[0,290],('0','270','100%','10'),('0','0','100%','-20')),where(m,view)
-    if end=='tap': m.tap()
+    if end=='tap': m.tap(y=20)
     else: assert m.call(O['KEY_RETURN'],gap=50)==11
     assert where(m,view)==((1,0,375,375,186,'#00000000'),[40,192],('0','182','100%','10'),('0','0','100%','178')),where(m,view); passed()
 # Centred Now Playing switched on meanwhile (from a window over the page) changes only the next Now Playing:
 # they leave full screen as the iPod layout they came in.
 NPC=m.get(payload_syms['setting_values']+4*re.findall(r'&st\.(\w+)',re.search(r'setting_values\[\] = \{([^}]*)\}',
           (pathlib.Path(__file__).parent.parent/'patch/theme_engine.c').read_text()).group(1)).index('np_centred'))
-m,view=ipod_full(); m.tap(); m.word(NPC,1); m.tap(); m.word(NPC,0)
+m,view=ipod_full(); m.tap(); m.word(NPC,1); m.tap(y=20); m.word(NPC,0)
 assert where(m,view)==((1,0,375,375,186,'#00000000'),[40,192],('0','182','100%','10'),('0','0','100%','178')),where(m,view); passed()
-# A tap goes full screen however long the finger stayed down, and another, wherever it lands, brings the column back
-# with the song where it was. A touch the slide_view or scroll_lrc took (its abort) or a lift out of the box is no
-# tap, and one they took in full screen ends it.
+# A tap goes full screen however long the finger stayed down. There a tap on a synced line seeks and stays full
+# screen. A swipe or a drag cancels the tap. Only a swipe ends full screen.
 def tap_line(m,y=160,dy=0,abort=False,ms=0,dx=0):
     m.calls=[]; m.touch('EVT_POINTER_DOWN',150,y); m.pressed=1; loop(m)
     if abort: m.touch('EVT_POINTER_ABORT',150+dx,y+dy)  # where the finger is
@@ -4439,12 +4438,17 @@ for on in ('1','0'):
     for kw in ({'dx':11,'abort':True},{'dy':10,'abort':True},{'dy':40},{'dx':-25}):
         assert tap_line(m,**kw)==[] and not full_on(m),kw
     assert tap_line(m,ms=O['RATE_HOLD_MS'])==[] and full_on(m); settle(m); passed()  # a long press is a tap
-    assert tap_line(m)==[] and not full_on(m); passed()  # on a line: the column back, no seek
-    m.tap(); settle(m); assert full_on(m)
-    assert tap_line(m,dy=10,abort=True)==[] and not full_on(m); passed()  # the lines' drag ends it
-    m.tap(); settle(m); assert full_on(m)
+    assert tap_line(m,125)==[('player_seek_time',9)] and full_on(m) and m.nodes[m.bar]['value']==9; passed()
+    assert tap_line(m,dy=10,abort=True)==[] and full_on(m); passed()  # drag to another line
     assert tap_line(m,dx=11,abort=True)==[] and not full_on(m); passed()  # the slide_view's swipe ends it
-# Unsynced lines: full screen and back as any lyrics.
+# Both rows of a wrapped line seek to its start, including while scrolled. The second tap is paused.
+m=centred(lines=((5,'One'),(9,'x'*30),(12,'Three'))); m.tap(); settle(m)
+top=m.get(m.lyric_row(1)+O['W_Y'])-y(m)
+assert m.get(m.lyric_row(1)+O['W_H'])==SLOT+38 and y(m)>0
+assert tap_line(m,top+29)==[('player_seek_time',9)] and full_on(m)
+m.word(PLAY_STATUS,3)
+assert tap_line(m,top+29+38)==[('mclSetSeek',9)] and full_on(m); passed()
+# Unsynced lines: full screen and back without a seek.
 m=centred(lines=((FAR,'x'*15),(FAR,'Two two'),(FAR,'Three'))); settle(m); m.tap(); settle(m); assert full_on(m)
 assert tap_line(m)==[] and not full_on(m); passed()
 # A page without stock's slide_view (a layout of its own) has no column: a tap on its lyrics leaves
