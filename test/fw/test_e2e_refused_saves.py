@@ -1,7 +1,7 @@
 """End to end, a rating the flash refuses to save and what is left after it (docs/internals.md, Ratings): the hearts
-given in Now Playing's picker and an album's five from its hold menu, on test_e2e_library's model. Each journey is a
-chain: a rating saved, the flash failing, a rating refused, the flash taking saves again, and a restart that reads
-back what the flash holds."""
+given in the rating picker, opened from the playing row's hold, and an album's five from its hold menu, on
+test_e2e_library's model. Each journey has the flash failing, a rating refused, the flash taking saves again, and a
+restart that reads back what the flash holds."""
 import ctypes as C
 
 import pytest
@@ -75,9 +75,10 @@ def hearts(q):
 
 
 def rate(q, n):
-    """Now Playing's hold → Rate on the playing song: the picker opens on its hearts, the wheel turns to n, Centre."""
+    """The playing row's hold → Rate on the playing song, on a stand-in for Now Playing's window: the picker opens on
+    its hearts, the wheel turns to n, Centre."""
     win = q.st('rate_win', C.c_void_p)
-    win.value = win.value or q.widget(0)  # Now Playing's window, as rate_bind keeps it
+    win.value = win.value or q.widget(0)  # a stand-in for the window rate_bind keeps
     key = q.fw.fn('rate_key', C.c_int, C.c_void_p, C.c_uint)
     was = hearts(q)
     q.hold_playing(QA['RATE'])
@@ -114,7 +115,7 @@ def test_a_rating_the_flash_refuses_says_so_and_stays_as_it_was_until_a_save_goe
 
 
 @pytest.mark.parametrize('step', STEPS)
-def test_a_power_loss_after_a_refused_rating_comes_back_with_the_last_one_saved(q2, restart, step):
+def test_a_restart_after_a_refused_rating_reads_the_last_one_saved(q2, restart, step):
     q = q2(*music_card())
     q.update()
     play(q, 'Dawn')
@@ -124,7 +125,9 @@ def test_a_power_loss_after_a_refused_rating_comes_back_with_the_last_one_saved(
     rate(q, 1)
     assert flash.refused and q.toasts == [REFUSED] and kept(q) == saved
 
-    q = restart(q)  # the flash as the refused save left it: its temporary file, whole or half, beside the table
+    # the flash as the refused save left it: no temporary file, an empty one, half of one or a whole one
+    # beside the table
+    q = restart(q)
     play(q, 'Dawn')
     assert hearts(q) == 3
     rate(q, 1)
@@ -154,9 +157,12 @@ def test_an_album_s_favourite_the_flash_refuses_leaves_its_songs_as_they_were(q2
     assert album(q, QA['FAV']) == 0 and flash.refused and q.toasts == [REFUSED]
     assert not q.fw.calls('batch_add_file') and kept(q) == {}  # none of its songs went into My Fav
 
+    added = []  # the songs handed to Add, read before the call frees them
+    q.fw.mock('batch_add_file', lambda *a: added.append([text_of(r, 'title') for r in q.deques[a[2]]]) or 0)
     flash.mend()
     assert album(q, QA['FAV']) == 5 and q.toasts == [REFUSED]
     assert len(q.fw.calls('batch_add_file')) == 1 and len(q.fw.calls('batch_set_selectitem')) == 3  # its three songs
+    assert added == [['Dawn', 'Noon', 'Dusk']]
     flash = Flash(q, step)
     assert album(q, QA['UNFAV']) == 5 and flash.refused and q.toasts == [REFUSED] * 2
     assert not q.fw.calls('deleteMusicFromFav')  # and none was taken out of it
