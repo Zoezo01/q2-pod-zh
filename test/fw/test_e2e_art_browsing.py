@@ -1,8 +1,8 @@
 """Cover Flow under memory pressure, moving to another letter before a cover arrives."""
 import ctypes as C
 
-from conftest import Files
-from test_coverflow import (ART, CF_WIDE_REACH, MINIMAL, Fx, Rec, Ring, Shelf, Th, art, bitmap, cf,
+from conftest import O, Files
+from test_coverflow import (ART, CF_WIDE_REACH, MINIMAL, Fx, Rec, Ring, Shelf, Split, Th, art, bitmap, cf,
                             deque_of, py_key, themed)
 
 GREY = 0xff3a3a3a  # the fallback when the theme has no placeholder image
@@ -12,7 +12,12 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
     themed(fw, MINIMAL, BIGLIBRARY=1)
     names = [f'{letter}{i:03}' for letter in 'ABCD' for i in range(256)]
     shelf = Shelf(fw, n=len(names), index=0, scoped=0)
-    deque_of(fw, [Rec(name, artist='Band') for name in names])
+    # Only album names distinguish these covers. A low pointer leaves the adjacent artist word
+    # zero on the host, so no fixed-address artist mapping is needed.
+    records = [Rec() for _ in names]
+    for record, name in zip(records, names):
+        C.c_void_p.from_address(record.p + O['REC_ALBUM']).value = Split.album(name.encode())
+    deque_of(fw, records)
     cf(fw).albums = 0x5000
     fw.fn('cf_restyle', None)()
 
@@ -27,7 +32,7 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
     d = jump(c, 'D')
 
     def cover(at):
-        return art(py_key(b'Band', names[at].encode()))
+        return art(py_key(b'', names[at].encode()))
 
     mem = '/proc/meminfo'
     disk = Files(fw, {mem: b'MemAvailable: 18000 kB\n'})
