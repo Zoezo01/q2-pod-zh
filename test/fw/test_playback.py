@@ -21,7 +21,7 @@ SEEDS = (1, 7, 0x2545f491, 0xdeadbeef, 12345)
 
 
 class Entry(C.Structure):
-    _fields_ = [('index', C.c_uint), ('group', C.c_ushort), ('rank', C.c_ushort)]
+    _fields_ = [('index', C.c_uint), ('group', C.c_ushort), ('track', C.c_ushort)]
 
 
 def fields(names, ctype=C.c_int):
@@ -419,6 +419,13 @@ def test_an_album_is_its_name_case_aside_and_its_folder(player):
     assert [player.s.groups[i] for i in range(3)] == [0, 0, 2]
 
 
+def test_group_lookup_checks_directories_even_when_their_hashes_match(player):
+    a, b = b'/m/049e9bd2', b'/m/87d4148e'
+    assert fnv1a(a) == fnv1a(b)
+    player.load([player.song(p + b'/song.flac') for p in (a, b, b, a)])
+    assert player.set(2, 1) and list(player.s.groups[:4]) == [0, 1, 1, 0]
+
+
 def test_an_ordered_queue_plays_album_by_album_in_track_order(player):
     player.load(player.albums(3, 2, 2))
     assert player.set(1, ONE_PASS) == 1
@@ -453,6 +460,44 @@ def test_shuffle_groups_reuses_track_ranks_across_draws(fw, player, folder):
         draw(entries)
         assert not reads
         assert [e.index for e in entries[:6]] == ([1, 4, 0, 3, 2, 5] if folder else [4, 1, 3, 0, 5, 2])
+
+
+@pytest.mark.parametrize('shuffle', range(5))
+@pytest.mark.parametrize('seed', SEEDS)
+def test_draw_matches_group_and_track_rank_order(fw, player, shuffle, seed):
+    """Compare the whole draw with sorting the original ranks, including the second draw that
+    shuffles tracks inside the already shuffled groups."""
+    n = len(player.load(player.albums(1, 2, 12, 1, 5, 1, 7)))
+    assert player.set(0, shuffle)
+    groups = [next(j for j in range(n) if player.album(j) == player.album(i)) for i in range(n)]
+    expected = list(range(n))
+    rng = seed
+
+    def mix():
+        nonlocal rng
+        for i in range(n - 1, 0, -1):
+            rng = xorshift32(rng)
+            j = rng % (i + 1)
+            expected[i], expected[j] = expected[j], expected[i]
+
+    if shuffle in (1, 3, 4):
+        mix()
+    if shuffle != 1:
+        keys = [expected[g] for g in groups]
+        if shuffle in (2, 4):
+            mix()
+            expected.sort(key=lambda i: keys[i])
+        else:
+            expected.sort(key=lambda i: (keys[i], player.track(i)))
+
+    player.rng(seed)
+    fw.fn('playback__make_order', None, C.POINTER(Entry))(player.s.order)
+    assert player.order() == expected and fw.var('playback__rng', C.c_uint).value == rng
+
+
+def test_one_group_can_fill_the_queue(player):
+    player.load([player.song(b'/m/A')] * 65536)
+    assert player.set(0, 3) and player.order() == player.cycle() == list(range(65536))
 
 
 @pytest.mark.parametrize('field', ['disc', 'track', 'cue'])

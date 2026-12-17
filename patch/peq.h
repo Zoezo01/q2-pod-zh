@@ -585,6 +585,7 @@ void *coverflow_cover_tracks(void *r); /* as Cover Flow lists them: Hide Duplica
 int key_cmp(const void *a, const void *b);
 int has_key(const unsigned *keys, unsigned n, unsigned key);
 unsigned key_at(const unsigned *keys, unsigned n, unsigned key);
+unsigned album_ident(const char *album, const char *album_artist, const char *path);
 unsigned album_id(void *r), album_dir(const char *p, int disc), artist_id(const char *name);
 /* carousel.c: Cover Flow's glide; navigation.c: its letter */
 int carousel_glide(widget_t *w, int goal, unsigned ms, int easing);

@@ -35,7 +35,7 @@ extern void albumskip_loaded(void *, int); /* albumskip.c */
 _Static_assert(QUEUE_LIMIT <= 65536, "group and rank must fit in 16 bits");
 typedef struct {
     unsigned index;
-    unsigned short group, rank;
+    unsigned short group, track; /* scratch for make_order */
 } entry;
 typedef struct {
     void *record;
@@ -487,19 +487,31 @@ static void release(void) {
     s.saved_queue = 0;
     s.dirty = 1; /* the next save writes a plain snapshot whole */
 }
-/* Albums as Coverflow tells them apart (album_cmp: tagged albums first), or folders. */
-static int group_cmp(void *a, void *b) { return s.folder ? folder_cmp(a, b) : album_cmp(a, b); }
-/* While the records are in hand, put each group in track order for the modes that use it.
- * Duplicate occurrences keep their queue order. */
+/* The hash finds candidate groups. Compare their actual tags or paths to settle collisions.
+ * Link just the first row of each group, using one-based indices so calloc gives empty chains. */
+typedef struct {
+    unsigned head, next;
+} group_link;
+_Static_assert(sizeof(group_link) <= sizeof(entry), "group links fit in the first order");
+static unsigned group_index(group_link *links, queue_row *rows, unsigned i, void *r) {
+    const char *path = P(r, REC_PATH) ?: "";
+    unsigned key = s.folder ? hash_bytes(FNV_SEED, (const unsigned char *)path, album_dir(path, 0))
+                            : album_ident(P(r, REC_ALBUM), P(r, REC_ALBUM_ARTIST), path);
+    unsigned *head = &links[key % s.n].head;
+    for (unsigned k = *head; k; k = links[k - 1].next) {
+        void *first = rows[k - 1].record;
+        if (!(s.folder ? folder_cmp(r, first) : album_cmp(r, first))) return k - 1;
+    }
+    links[i].next = *head;
+    *head = i + 1;
+    return i;
+}
+/* Groups in first-occurrence order, then tracks within them. Ties keep their queue order. */
 static int group_before(const void *pa, const void *pb) {
     const queue_row *a = pa, *b = pb;
-    int d = group_cmp(a->record, b->record);
-    if (!d && (!s.shuffle || s.shuffle == 3)) d = track_cmp(a->record, b->record, s.folder);
+    int d = s.groups[a->ordinal] - s.groups[b->ordinal];
+    if (!d) d = track_cmp(a->record, b->record, s.folder);
     return d ? d : (a->ordinal > b->ordinal) - (a->ordinal < b->ordinal);
-}
-static int order_before(const void *pa, const void *pb) {
-    const entry *a = pa, *b = pb;
-    return a->group != b->group ? a->group - b->group : a->rank - b->rank;
 }
 /* xorshift32, seeded once from stock's generator and the tick clock: stock's alone repeats
  * itself between shuffles started close together. */
@@ -520,22 +532,38 @@ static void shuffle(entry *v, unsigned n) {
     }
 }
 static void make_order(entry *v) {
-    for (unsigned i = 0; i < s.n; ++i) v[i] = (entry){ i, s.groups[i], s.ranks[i] };
-    if (s.shuffle == 1) { /* no sort first: the shuffle undoes it, seconds on a big library */
-        shuffle(v, s.n);
+    unsigned n = s.n;
+    if (!s.shuffle) {
+        for (unsigned i = 0; i < n; ++i) v[s.ranks[i]] = (entry){ .index = i };
         return;
     }
-    if (s.shuffle == 3 || s.shuffle == 4) {
-        /* The shuffled indices give each group a distinct rank. */
-        shuffle(v, s.n);
-        for (unsigned i = 0; i < s.n; ++i) v[i].group = (unsigned short)v[v[i].group].index;
+    for (unsigned i = 0; i < n; ++i) v[i] = (entry){ .index = i };
+    if (s.shuffle != 2) shuffle(v, n);
+    if (s.shuffle == 1) return;
+
+    /* Each group's first queue index picks its place in the permutation. Line up the tracks
+     * in track order, or give them a separate draw starting with the first permutation. */
+    int songs = s.shuffle == 2 || s.shuffle == 4;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned track = songs ? v[i].index : i;
+        entry *e = &v[songs ? i : s.ranks[i]];
+        e->track = (unsigned short)track;
+        e->group = (unsigned short)v[s.groups[track]].index;
     }
-    if (s.shuffle == 2 || s.shuffle == 4) {
-        /* A separate draw replaces the ranks within each group. */
-        shuffle(v, s.n);
-        for (unsigned i = 0; i < s.n; ++i) v[i].rank = (unsigned short)i;
+    if (songs) shuffle(v, n);
+
+    /* Stable counting sort by group. The permutation's index words are free for the counts,
+     * then the start of each group, finally the play order. A count can reach 65,536, but
+     * each destination fits in 16 bits. */
+    for (unsigned i = 0; i < n; ++i) v[i].index = 0;
+    for (unsigned i = 0; i < n; ++i) ++v[v[i].group].index;
+    for (unsigned i = 0, start = 0; i < n; ++i) {
+        unsigned count = v[i].index;
+        v[i].index = start;
+        start += count;
     }
-    qsort(v, s.n, sizeof *v, order_before);
+    for (unsigned i = 0; i < n; ++i) v[i].group = (unsigned short)v[v[i].group].index++;
+    for (unsigned i = 0; i < n; ++i) v[v[i].group].index = v[i].track;
 }
 static void history(unsigned at) {
     /* ponytail: keep the last 4096 transitions; use an unbounded disk log if more is needed. */
@@ -600,33 +628,18 @@ static int group_queue(void *q, int keep) {
     }
     free(oldseen);
     free(oldhistory);
-    /* Each run of the group_cmp sort is a group, named by its smallest index. Under Shuffle Songs
-     * groups are read only by a group repeat (upcoming) and by Next/Previous Album
-     * (playback_group_skip), which the hold menu offers only under shuffle >= 3 (queue_menu.c
-     * group_first); every change of shuffle or repeat rebuilds. So outside a group repeat each
-     * entry is its own group and the sort is skipped. */
+    /* Shuffle Songs needs groups only for group repeat. Otherwise borrow both empty orders
+     * for the group lookup and the records. Only modes that keep track order need a sort. */
     queue_row *rows = s.shuffle == 1 && !category_repeat() ? 0 : (void *)cycle;
     for (unsigned i = 0; i < n; ++i) {
         void *r = deque_at(q, i);
         id[i] = rec_id(r);
-        if (rows)
-            rows[i] = (queue_row){ r, i };
-        else
-            groups[i] = (unsigned short)i;
+        groups[i] = (unsigned short)(rows ? group_index((void *)order, rows, i, r) : i);
+        if (rows) rows[i] = (queue_row){ r, i };
     }
-    if (rows) {
+    if (!s.shuffle || s.shuffle == 3) {
         qsort(rows, n, sizeof *rows, group_before);
-        for (unsigned i = 0; i < n;) {
-            unsigned end = i + 1, first = rows[i].ordinal;
-            while (end < n && !group_cmp(rows[i].record, rows[end].record)) {
-                if (rows[end].ordinal < first) first = rows[end].ordinal;
-                ++end;
-            }
-            for (; i < end; ++i) {
-                groups[rows[i].ordinal] = (unsigned short)first;
-                s.ranks[rows[i].ordinal] = (unsigned short)i;
-            }
-        }
+        for (unsigned i = 0; i < n; ++i) s.ranks[rows[i].ordinal] = (unsigned short)i;
     }
     s.dirty = 1;
     return 1;
@@ -667,7 +680,7 @@ static int rebuild(int keep) {
             for (unsigned i = 0; i < n; ++i)
                 if (order[i].index != at && seen[order[i].index]) cycle[k++] = order[i];
             s.cursor = k;
-            cycle[k++] = (entry){ at, groups[at], 0 };
+            cycle[k++] = (entry){ .index = at };
             for (unsigned i = 0; i < n; ++i)
                 /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): order permutes 0..n-1 */
                 if (order[i].index != at && !seen[order[i].index]) cycle[k++] = order[i];
@@ -683,9 +696,8 @@ static int rebuild(int keep) {
         seen[at] = 1;
     } else if (s.cursor >= n) /* the playing last row deleted: the cursor stays inside the order */
         s.cursor = n ? n - 1 : 0;
-    /* Generate the following cycle on commit, never in the preload/peek path. Shuffle Off's is the
-     * order just sorted, which only an edit's pin (keep 2) has changed since: a copy, not a second
-     * sort of the whole queue. */
+    /* Draw the following cycle on commit, never in the preload/peek path. With Shuffle Off
+     * only an edit's pin (keep 2) has changed the order since the draw. */
     if (s.shuffle || keep == 2)
         make_order(cycle);
     else

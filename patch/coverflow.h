@@ -247,7 +247,6 @@ unsigned char *folders_shared(void *albums, unsigned count);
 void build_art(const job_t *j);
 
 /* coverflow_albums.c */
-unsigned album_ident(const char *album, const char *album_artist, const char *path);
 int coverflow_jump(widget_t *w, int from, int dir, unsigned *letter);
 int coverflow_letter_first(int i, unsigned *letter);
 unsigned coverflow_group(int i);
