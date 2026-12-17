@@ -429,7 +429,8 @@ class Mounts:
         return 0
 
 
-def test_a_slow_card_remount_after_standby_refreshes_space_while_the_toasts_are_quiet(fw):
+@pytest.mark.parametrize('marker_first', [False, True], ids=['together', 'marker-first'])
+def test_a_slow_card_remount_after_standby_refreshes_space_while_the_toasts_are_quiet(fw, marker_first):
     clock, rtc = Clock(fw), Rtc(fw)
     mounts = Mounts(fw, rtc)
     status = C.c_int.from_address(O['CARD_STATUS'])
@@ -441,20 +442,21 @@ def test_a_slow_card_remount_after_standby_refreshes_space_while_the_toasts_are_
     assert len(fw.calls('get_tfcard_memory')) == 1
 
     standby(fw, rtc, 0, 60)
-    # Stock reports the card gone, then sees /tmp/mmc_add before the mount is ready.
+    # Stock reports the card gone. Its /tmp/mmc_add marker can return a poll before the mount.
     mounts.set(False)
     status.value, toast.value = 0, 1
     check()
     assert toast.value == 0
     status.value, toast.value = 1, 1
-    check()
-    assert toast.value == 0 and len(fw.calls('get_tfcard_memory')) == 1
+    if marker_first:
+        check()
+        assert toast.value == 0 and len(fw.calls('get_tfcard_memory')) == 1
 
     # About and the cover worker need the new reading even before the quiet period ends.
     clock.now += O['CARD_QUIET_MS'] // 2
     mounts.set(True)
     check()
-    assert len(fw.calls('get_tfcard_memory')) == 2
+    assert toast.value == 0 and len(fw.calls('get_tfcard_memory')) == 2
     clock.now += O['CARD_QUIET_MS']
     check()
     assert len(fw.calls('get_tfcard_memory')) == 2
