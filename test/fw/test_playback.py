@@ -2928,6 +2928,31 @@ def test_a_song_off_the_library_comes_from_its_folder(saved):
     assert rows[8] in saved.deques[saved.handle] and asked == [b'/m/C']  # /m/C/08.flac's folder
 
 
+def test_interleaved_unindexed_tracks_visit_each_folder_once(saved):
+    a, b = b'/m/049e9bd2', b'/m/87d4148e'
+    assert fnv1a(a) == fnv1a(b)  # both the folders and their image paths collide
+    image = lambda folder, end: saved.song(folder + b'/image.flac', cue=(10, end))
+    first, other, lost = image(a, 20), image(b, 20), image(a, 30)
+    indexed = image(b, 40)
+    saved.load([first, other, lost, indexed, first, lost], 4)
+    saved.mcl.type = FOLDER
+    assert saved.set(1, ONE_PASS) == 1
+    saved.checkpoint(29)
+    saved.deques[saved.library][:] = [indexed]
+    folders = {a: saved.deques.new([saved.song(a + b'/sub', kind=4), first, image(a, 20)]),
+               b: saved.deques.new([image(b, 40), other])}
+    asked = []
+
+    def listing(path, *_):
+        asked.append(C.string_at(path))
+        return saved.fill(folders[asked[-1]])
+
+    saved.fw.mock('toolsLoadDirectory', listing)
+    assert restore(saved) == 3
+    assert saved.deques[saved.out] == [first, other, indexed, first]
+    assert asked == [a, b] and saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == 29
+
+
 def snapshot_words(saved, n=9):
     full_queue(saved, n=n)
     saved.checkpoint()

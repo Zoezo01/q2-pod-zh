@@ -574,8 +574,11 @@ static void history(unsigned at) {
     }
     s.history[s.hn++] = at;
 }
+static unsigned track_id(const unsigned char *path, const unsigned char *start) {
+    return hash_bytes(fnv(FNV_SEED, path), start, 4);
+}
 static unsigned rec_id(void *r) {
-    return hash_bytes(fnv(FNV_SEED, P(r, REC_PATH)), (const unsigned char *)r + REC_CUE_START, 4);
+    return track_id(P(r, REC_PATH), (const unsigned char *)r + REC_CUE_START);
 }
 /* Group repeat plays one album or folder, the only repeat that reads groups (upcoming). */
 static int category_repeat(void) { return s.repeat == 1 || s.repeat == 4; }
@@ -1631,19 +1634,87 @@ void playback_save(void) {
         save_elapsed(pos, sec);
     }
 }
-static int resume_cmp(void *r, const char *path, unsigned start, unsigned end) {
-    int cmp = strcmp(P(r, REC_PATH), path);
-    if (cmp) return cmp;
-    unsigned a = (unsigned)I(r, REC_CUE_START), b = (unsigned)I(r, REC_CUE_END);
-    return a != start ? (a > start ? 1 : -1) : b != end ? (b > end ? 1 : -1) : 0;
-}
-static int resume_before(const void *a, const void *b) {
-    const queue_row *x = a, *y = b;
-    void *r = y->record;
-    int cmp = resume_cmp(x->record, P(r, REC_PATH), I(r, REC_CUE_START), I(r, REC_CUE_END));
-    return cmp ? cmp : (x->ordinal > y->ordinal) - (x->ordinal < y->ordinal);
+/* Search the saved occurrences, at most SAVE_LIMIT, once per library or directory row. The two
+ * CUE words just before each validated path in the snapshot can be unaligned. */
+_Static_assert(REC_CUE_END == REC_CUE_START + 4, "CUE words in snapshot order");
+static void resume_rows(void *rows, void *all, const char **paths, unsigned n, group_link *lookup,
+                        unsigned *map) {
+    unsigned count = deque_size(rows);
+    for (unsigned j = 0; j < count; ++j) {
+        void *r = deque_at(rows, j);
+        if (I(r, REC_TYPE) != 8 || !P(r, REC_PATH)) continue;
+        unsigned at = rows == all ? j : ~0u;
+        unsigned *link = &lookup[rec_id(r) % n].head;
+        while (*link) {
+            unsigned i = *link - 1;
+            if (memcmp(paths[i] - 8, (const char *)r + REC_CUE_START, 8) ||
+                strcmp(paths[i], P(r, REC_PATH))) {
+                link = &lookup[i].next;
+                continue;
+            }
+            /* Keep one copy of a folder match before its listing goes away. Unlink every
+             * occurrence so the first matching row wins, library before folder. */
+            if (at == ~0u) {
+                at = deque_size(all);
+                _deque_push_back(all, r);
+            }
+            map[i] = at;
+            *link = lookup[i].next;
+        }
+    }
 }
 int directory(void *path) { return toolsLoadDirectory(path); }
+/* Map each saved occurrence to a row in all, or ~0u when it is gone. */
+static int resume_lookup(void *all, const char **paths, unsigned n, unsigned *map) {
+    group_link *lookup = calloc(n, sizeof *lookup), *folders = 0;
+    if (!lookup) return 0;
+    for (unsigned i = 0; i < n; ++i) {
+        map[i] = ~0u;
+        if (access(paths[i], 0)) {
+            paths[i] = 0;
+            continue;
+        }
+        /* rec_id: path and CUE start. resume_rows checks the end as well. */
+        const unsigned char *path = (const unsigned char *)paths[i];
+        unsigned *head = &lookup[track_id(path, path - 8) % n].head;
+        lookup[i].next = *head;
+        *head = i + 1;
+    }
+    resume_rows(all, all, paths, n, lookup, map);
+    /* A folder is visited once even when the queue interleaves folders or a CUE track
+     * no longer appears in its file's listing. */
+    for (unsigned i = 0; i < n; ++i) {
+        const char *path = paths[i];
+        if (!path || map[i] != ~0u) continue;
+        const char *slash = strrchr(path, '/');
+        if (!slash) continue;
+        if (!folders) {
+            folders = calloc(n, sizeof *folders);
+            if (!folders) {
+                free(lookup);
+                return 0;
+            }
+        }
+        unsigned len = (unsigned)(slash - path);
+        unsigned key = hash_bytes(FNV_SEED, (const unsigned char *)path, len);
+        unsigned *head = &folders[key % n].head, k = *head;
+        for (; k; k = folders[k - 1].next)
+            if (album_dir(paths[k - 1], 0) == len && !memcmp(path, paths[k - 1], len)) break;
+        if (k) continue;
+        folders[i].next = *head;
+        *head = i + 1;
+        char parent[1024];
+        memcpy(parent, path, len);
+        parent[len] = 0;
+        int count;
+        void *rows = staged(directory, parent, &count);
+        resume_rows(rows, all, paths, n, lookup, map);
+        deque_destroy(rows);
+    }
+    free(folders);
+    free(lookup);
+    return 1;
+}
 /* Stock resume rebuilds an album queue (0xff10) from every album of its name (getMusicByAlbum):
  * the playing track's album alone. */
 static int stock_memory(void *out) {
@@ -1732,66 +1803,22 @@ int ringnav_memory(void *out) {
         p += len;
     }
     if (ok && p != buf + h.size) ok = 0;
-    void *rows = 0, *q = 0, *all = 0;
+    void *q = 0;
     if (ok) {
-        q = song_list();
-        /* the library's rows for the snapshot's paths alone */
-        all = songs_by_path(paths, h.n);
-        unsigned n = 0;
-        queue_row *lookup = all ? calloc(deque_size(all), sizeof *lookup) : 0;
-        if (!lookup && (!all || deque_size(all))) ok = 0;
-        for (unsigned i = 0; ok && i < deque_size(all); ++i) {
-            void *r = deque_at(all, i);
-            if (I(r, REC_TYPE) == 8 && P(r, REC_PATH)) lookup[n++] = (queue_row){ r, i };
-        }
-        if (n) qsort(lookup, n, sizeof *lookup, resume_before);
-        char folder[1024] = "";
-        p = buf + header_size + (h.n * 3 + h.hn + h.npend) * 4;
-        for (unsigned i = 0; ok && i < h.n; ++i) {
-            unsigned id[3];
-            memcpy(id, p, 12);
-            p += 12;
-            const char *path = (const char *)p;
-            p += id[0];
-            map[i] = ~0u;
-            if (access(path, 0)) continue;
-            unsigned lo = 0, hi = n;
-            while (lo < hi) {
-                unsigned mid = lo + (hi - lo) / 2;
-                if (resume_cmp(lookup[mid].record, path, id[1], id[2]) < 0)
-                    lo = mid + 1;
-                else
-                    hi = mid;
-            }
-            if (lo < n && !resume_cmp(lookup[lo].record, path, id[1], id[2])) {
+        void *all = songs_by_path(paths, h.n);
+        ok = all && resume_lookup(all, paths, h.n, map);
+        /* Turn source row numbers into positions in the surviving queue, in snapshot order. */
+        if (ok) {
+            q = song_list();
+            for (unsigned i = 0; i < h.n; ++i) {
+                if (map[i] == ~0u) continue;
+                void *r = deque_at(all, map[i]);
                 map[i] = deque_size(q);
-                _deque_push_back(q, lookup[lo].record);
+                _deque_push_back(q, r);
             }
-            if (map[i] != ~0u) continue;
-            char parent[1024];
-            memcpy(parent, path, id[0]);
-            char *slash = strrchr(parent, '/');
-            if (!slash) continue;
-            *slash = 0;
-            if (strcmp(folder, parent) || !rows) {
-                if (rows) deque_destroy(rows);
-                int count;
-                rows = staged(directory, parent, &count);
-                memcpy(folder, parent, strlen(parent) + 1);
-            }
-            for (unsigned j = 0; j < deque_size(rows); ++j) {
-                void *r = deque_at(rows, j);
-                if (I(r, REC_TYPE) == 8 && !resume_cmp(r, path, id[1], id[2])) {
-                    map[i] = deque_size(q);
-                    _deque_push_back(q, r);
-                    break;
-                }
-            }
+            ok = deque_size(q) != 0;
         }
-        if (rows) deque_destroy(rows);
-        free(lookup);
         if (all) deque_destroy(all);
-        ok = deque_size(q) != 0;
     }
     int result = -1;
     if (ok) {
