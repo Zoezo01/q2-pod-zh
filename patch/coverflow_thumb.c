@@ -86,15 +86,6 @@ static void th_rebase(widget_t *s, int q, int n) {
     th.pos -= (float)q, th.goal -= (float)q, th.seen -= (float)q;
     th.clicked -= q;
 }
-/* The album named is the one kept, here: closed() may come mid-destroy, with no slide_menu. In
- * letters, once in, the one the row passes. */
-static void th_named(int n) {
-    unsigned c = th_album(th_shown(), (unsigned)n);
-    int was = cf.titled;
-    titles(c);
-    if (cf.titled != was && c + CARDS < (unsigned)n && !cf.scoped)
-        cf.saved_album = album_key(deque_at(cf.albums, c));
-}
 #define TH_REBASE 64   /* albums: a float's step there is 8e-6 */
 #define TH_FRAME_MS 16 /* a frame at 60 Hz: the shortest pass th_turn's own rate is taken over */
 
@@ -451,7 +442,7 @@ int coverflow_wheel_poll(int usable, int gated) {
         widget_invalidate_force(s, 0);
     } else if (!(r & THUMB_TURNED))
         r = 0; /* a thumb holding still: the loop may idle */
-    th_named(n);
+    titles(th_album(th_shown(), (unsigned)n));
     if (cf_round(th.goal) != th.clicked) {
         th.clicked = cf_round(th.goal);
         r |= THUMB_CLICK;

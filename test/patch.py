@@ -4791,6 +4791,19 @@ for row,edit,theme in ((5,0,None),(6,1,'1')):
     assert m.edits==[edit] and [o[0] for o in m.opened]==['dialog/sortselect_dialog'],(m.edits,m.opened); passed()
 m=PlaylistCoverMachine(); m.word(syms['p_deque_playlist'],m.deque(m.lists[1:]))  # List 0 deleted under the covers
 m.press(100); assert m.hold()!=11 and not any(p[0]=='dialog/sortselect_dialog' for p in m.opened); passed()
+# Back out without opening a playlist. A rename or move keeps its cover, a deletion starts at the first.
+m=PlaylistCoverMachine()
+m.word(m.slide+O['SLIDE_INDEX'],1)
+f,ctx=m.handler(m.slide,O['EVT_VALUE_CHANGED']); m.call(address=f,args=(ctx,m.event,0,0),gap=0)
+m.word(m.lists[1]+O['REC_TITLE'],m.string('Renamed'))
+for order,at,title in (([0,2,1],2,'Renamed'),([0,2],0,'List 0')):
+    m.close(); m.stack.remove(m.page); m.top=m.under
+    lists=m.deque([m.lists[i] for i in order])
+    m.word(syms['p_deque_playlist'],lists)
+    assert m.call(address=payload_syms['coverflow_playlists'],args=(lists,0,0,0),gap=0)==1
+    m.page=m.top; m.slide=m.find('slide_menu')
+    assert m.get(m.slide+O['SLIDE_INDEX'])==at and m.nodes[m.find('hscroll_label')]['text']==title
+passed()
 # More's Rename or Delete over the covers: as the covers come back to the front the playlists are read again
 # (getAllPlayList, the page under them keeping its list), a deleted one's cover gone, the centre on its playlist; nothing
 # changed, the covers stay; none left, the covers close for the list.

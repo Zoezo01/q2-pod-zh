@@ -653,21 +653,48 @@ static const char *songs_text(char *buf, unsigned size, unsigned k) {
     return buf;
 }
 
-/* The captions name album c (or a card's), once each time it changes; a playlist's are its name
- * and its count. */
+/* Keep the last real cover in each view until power-off. Only the library's goes on the card. */
+static int last_playlist, have_playlist; /* cd_num can be zero */
+static unsigned last_rated;
+static struct artist_place {
+    unsigned id, album, also;
+} recent_artists[16] __attribute__((section(".scratch")));
+
+/* The open artist first, with a separate place in Also Appears On. */
+static void select_artist(unsigned id) {
+    unsigned i = 0, n = sizeof recent_artists / sizeof *recent_artists;
+    while (i < n && recent_artists[i].id != id) ++i;
+    struct artist_place place = i < n ? recent_artists[i] : (struct artist_place){ .id = id };
+    if (i == n) --i;
+    memmove(recent_artists + 1, recent_artists, i * sizeof place);
+    recent_artists[0] = place;
+}
+
+static unsigned *album_place(void) {
+    if (cf.scoped == ARTIST_ALBUMS)
+        return cf.appearing ? &recent_artists[0].also : &recent_artists[0].album;
+    if (cf.scoped == RATED_ALBUMS) return &last_rated;
+    return &cf.saved_album;
+}
+
+/* Remember the cover as its caption changes, even mid-spin. At close the slide may be gone. */
 void titles(unsigned c) {
-    unsigned n = widget_count_children(cf.slide);
     if ((int)c + 1 == cf.titled) return;
     cf.titled = (int)c + 1;
     int app = cf.scoped == APP_COVERS; /* an app's: its row's title and subtitle, no record */
-    void *r = c + CARDS < n && !app ? deque_at(cf.albums, c) : (void *)0;
+    unsigned n = deque_size(cf.albums);
+    void *r = c < n && !app ? deque_at(cf.albums, c) : (void *)0;
     const char *name = r ? P(r, REC_ALBUM) : 0, *by = r ? cover_artist(r) : "";
     if (app) name = addon_cover_text(c, 0), by = addon_cover_text(c, 1);
     char songs[64];
-    if (r && cf.scoped == PLAYLISTS)
-        name = P(r, REC_TITLE),
-        by = songs_text(songs, sizeof songs, playlist_songs(I(r, REC_DISC)));
-    unsigned k = c - deque_size(cf.albums); /* a card's place among the cards */
+    if (r && cf.scoped == PLAYLISTS) {
+        last_playlist = I(r, REC_DISC);
+        have_playlist = 1;
+        name = P(r, REC_TITLE);
+        by = songs_text(songs, sizeof songs, playlist_songs(last_playlist));
+    } else if (r)
+        *album_place() = cf.scoped ? album_id(r) : album_key(r);
+    unsigned k = c - n; /* a card's place among the cards */
     const char *card = k < (unsigned)ALSO_CARD                 ? N_("Also Appears On\xe2\x80\xa6")
                        : k < (unsigned)(ALSO_CARD + FAVS_CARD) ? N_("Favourites")
                                                                : N_("All albums");
@@ -691,8 +718,6 @@ static int changed(void *ctx, event_t *event) {
         unsigned d = i > c ? i - c : c - i;
         cover(widget_get_child(cf.slide, i), i, d <= ART_NEAR || n - d <= ART_NEAR);
     }
-    void *r = c + CARDS < n ? deque_at(cf.albums, c) : (void *)0;
-    if (r && !cf.scoped) cf.saved_album = album_key(r);
     cf.titled = 0; /* a commit always writes them */
     titles(c);
     return 0;
@@ -894,7 +919,8 @@ static void load_albums(unsigned t0) {
             0); /* a text list needs no art; playlist_art.c builds a playlist's, an app its own */
         return;
     }
-    if (!cf.saved_album) BLOB_IO(LAST_ALBUM, cf.saved_album, 0); /* outlives a reboot */
+    if (!cf.scoped && !cf.saved_album) BLOB_IO(LAST_ALBUM, cf.saved_album, 0);
+    unsigned saved = *album_place();
     /* The covers open on the queue's song's album, playing or not, when the list has it (#350),
      * else on the album they last centred. ponytail: a song with no album tag (a folder play's
      * records carry none) is never looked for, so those open on the last centre. */
@@ -916,7 +942,7 @@ static void load_albums(unsigned t0) {
         unsigned key = album_key(r);
         if (held ? I(r, REC_ID) == held : now && !album_cmp(r, now))
             cf.album = (int)i, playing = 1, now = 0;
-        else if (key == cf.saved_album && !on_sort && !cf.scoped && !playing)
+        else if (saved && !on_sort && !playing && (cf.scoped ? album_id(r) : key) == saved)
             cf.album = (int)i;
         job_t *j = cf.jobs ? &cf.jobs[cf.total] : 0;
         if (j && keys && P(r, REC_PATH) && !has_key(keys, have, key) &&
@@ -1590,7 +1616,7 @@ static int closed(void *ctx, event_t *event) {
     tc.down = 0;
     th.on = 0; /* the poll kept the album named (the page may be part-destroyed here) */
     coverflow_letter(0, 0, 0); /* a held letter has no lift left to end it, and its surface goes */
-    if (cf.saved_album) BLOB_IO(LAST_ALBUM, cf.saved_album, 1);
+    if (!cf.scoped && cf.saved_album) BLOB_IO(LAST_ALBUM, cf.saved_album, 1);
     flip_free();
     drop();
     cf.held_id = 0; /* a Sort picked whose load the close took (coverflow_sort_pick) */
@@ -1665,7 +1691,7 @@ static void cut_in(void) {
 
 /* On success the page takes the artist's albums and favourite songs. The caller keeps guests,
  * whose albums make up the Also Appears On… card. */
-int coverflow_artist(void *albums, void *guests, void *favs) {
+int coverflow_artist(void *albums, void *guests, void *favs, unsigned artist) {
     if (!deque_size(albums)) return 0;
     void *music = _create_deque("stSongInfo");
     deque_init_copy(music, albums);
@@ -1677,8 +1703,10 @@ int coverflow_artist(void *albums, void *guests, void *favs) {
     cf.text_albums = pod_value(POD_ARTIST_CF) == 2;
     if (cf.text_albums) /* List: rows, never the flow, so no split in or out (empties both hints) */
         widget_set_prop_str(cf.page, "anim_hint", "");
-    else
+    else {
+        select_artist(artist);
         cut_in();
+    }
     cf.also = appearances(guests, albums);
     cf.favs = favs;
     deque_destroy(albums);
@@ -1745,6 +1773,13 @@ int coverflow_rated(void) {
     return 1;
 }
 
+/* A playlist's place in the covers or the live list, or the list's size if it is gone. */
+unsigned playlist_index(void *lists, int cd_num) {
+    unsigned at = 0, n = lists ? deque_size(lists) : 0;
+    while (at < n && I(deque_at(lists, at), REC_DISC) != cd_num) ++at;
+    return at;
+}
+
 /* The playlists read again (stock's getAllPlayList, the page under them keeping its own list) as
  * the covers come back to the front or from a playlist's songs, as after More's Rename or Delete,
  * Edit Playlist or Add to Playlist made from them: changed, the covers again, the centre on its
@@ -1770,8 +1805,7 @@ static int playlists_again(const void *unused) {
         deque_destroy(now);
         window_manager_close_window_force(window_manager(), cf.page);
     } else {
-        unsigned at = 0;
-        while (was && at < k && I(deque_at(now, at), REC_DISC) != I(was, REC_DISC)) ++at;
+        unsigned at = was ? playlist_index(now, I(was, REC_DISC)) : 0;
         cf.album = (int)(at < k ? at : c < k ? c : k - 1);
         deque_destroy(cf.albums);
         cf.albums = now;
@@ -1805,7 +1839,8 @@ int coverflow_playlists(void *lists) {
     }
     cut_in();
     scope_to(PLAYLISTS, mine);
-    cf.album = 0;
+    unsigned at = have_playlist ? playlist_index(mine, last_playlist) : 0;
+    cf.album = at < deque_size(mine) ? (int)at : 0;
     widget_on(cf.page, EVT_WINDOW_FOREGROUND, playlists_front, 0);
     playlist_art_ready = playlist_ready;
     load(); /* the songs' hashes and counts: playlists.c asked for them as the list was built */

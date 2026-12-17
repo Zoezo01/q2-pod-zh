@@ -140,7 +140,7 @@ TEST = r"""
 static const cf_style_t shipped = CF_SHIPPED;
 static const cf_style_t shipped3[3] = { CF_SHIPPED0, CF_SHIPPED, CF_SHIPPED2 };
 int coverflow_home(void *, void *), coverflow_player_cover(const char *, const char *, int, int);
-int coverflow_artist(void *albums, void *guests, void *favs);
+int coverflow_artist(void *albums, void *guests, void *favs, unsigned artist);
 const char *track_name(char *, unsigned, void *);
 
 /* Cache boundary: the duration service has its own tests, test/fw/test_durations.py. */
@@ -2239,7 +2239,7 @@ static void depth(void) {
             playing.at[0] = records[8];
             shim_queue = k ? &playing : 0;
             page = &w[nw + 1];
-            assert(coverflow_artist(theirs, 0, 0));
+            assert(coverflow_artist(theirs, 0, 0, 0));
             run();
             at[k] = *(int *)(slide()->raw + SLIDE_INDEX);
             close_page();
@@ -2410,7 +2410,7 @@ static void artist_only(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d, 0, 0));
+    assert(coverflow_artist(d, 0, 0, 0));
     run();
     assert(slide()->nkids == 3);
     order_is((const char *const[]){ "B", "Tight", 0 });
@@ -2431,7 +2431,7 @@ static void artist_only(void) {
     deque *again = _create_deque(0);
     again->at[again->n++] = records[0];
     page = &w[nw + 1];
-    assert(coverflow_artist(again, 0, 0)); /* a scoped page replaces the open one (#73) and owns the list */
+    assert(coverflow_artist(again, 0, 0, 0)); /* a scoped page replaces the open one (#73) and owns the list */
     run();
     order_is((const char *const[]){ "Cover", 0 });
     close_page();
@@ -2440,7 +2440,7 @@ static void artist_only(void) {
     order_is((const char *const[]){ "Cover", "Folder", 0 });
     close_page();
     deque *none = _create_deque(0);
-    assert(!coverflow_artist(none, 0, 0));
+    assert(!coverflow_artist(none, 0, 0, 0));
     free(none);
     assert(loads == unloads);
     artist_view = 2;
@@ -2448,7 +2448,7 @@ static void artist_only(void) {
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
     int before = loads;
-    assert(coverflow_artist(d, 0, 0));
+    assert(coverflow_artist(d, 0, 0, 0));
     run();
     assert(loads == before); /* text mode never decodes artwork */
     widget *row = 0;
@@ -2556,7 +2556,7 @@ static void audiobooks(void) {
     deque *artist = _create_deque(0);
     artist->at[artist->n++] = records[music + 1];
     artist->at[artist->n++] = records[music + 4];
-    assert(!coverflow_artist(artist, 0, 0) && artist->n == 2);
+    assert(!coverflow_artist(artist, 0, 0, 0) && artist->n == 2);
     free(artist);
     before = groupings;
     assert(coverflow_rated() && groupings == before + 1);
@@ -3137,7 +3137,7 @@ static void thumb_wheel(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d, 0, 0));
+    assert(coverflow_artist(d, 0, 0, 0));
     run();
     s = slide(), top_window = page;
     index = (int *)(s->raw + SLIDE_INDEX), n = s->nkids;
@@ -4676,7 +4676,7 @@ static void scoped_pages(void) {
     deque *d = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     page = &w[nw + 1];
-    assert(coverflow_artist(d, 0, 0));
+    assert(coverflow_artist(d, 0, 0, 0));
     run();
     widget *s = slide(), *cv = &w[s->parent];
     assert(s->nkids == 3);
@@ -4710,6 +4710,10 @@ static void scoped_pages(void) {
     run();
     s = slide();
     int n = s->nkids - 1, lib = saved_sort();
+    slide_menu_set_value(s, 1);
+    changed_fn(0, 0);
+    char rated[64];
+    snprintf(rated, sizeof rated, "%s", album_caption(&w[s->parent]));
     unlink(PEQ_ROOT "/mnt/data/ringnav-ratedsort");
     static const char *const steps[] = { "Sort: Album", "Sort: Artist" };
     for (int k = 0; k < 2; ++k) {
@@ -4719,6 +4723,11 @@ static void scoped_pages(void) {
         assert(rated_sort() == k && saved_sort() == lib && *(int *)(s->raw + SLIDE_INDEX) == n);
         assert(!strcmp(album_caption(&w[s->parent]), steps[k]));
     }
+    close_page();
+    page = &w[nw + 1];
+    assert(coverflow_rated());
+    run();
+    assert(!strcmp(album_caption(&w[slide()->parent]), rated)); /* the album, even after Sort */
     close_page();
     page = &w[nw + 1];
     assert(coverflow_goto_album(records[0]));
@@ -4752,29 +4761,40 @@ static void scoped_pages(void) {
 
 /* An artist's Also Appears On… card (coverflow_artist's guests, the songs that credit the artist besides): there only
    while a guest is on an album that isn't the artist's, first after the covers. Its press shows those albums, one each,
-   with no card for one; Return the artist's own, centred on the card, then the Artists list, and All albums still
+   with All albums for two; Return the artist's own, centred on the card, then the Artists list, and All albums still
    plays the artist's own. A guest on the artist's own album alone, or none, makes no card: All albums as before. */
 static void also_appears(void) {
     rescan();
     deque *d = _create_deque(0), *guests = _create_deque(0);
     d->at[d->n++] = records[6], d->at[d->n++] = records[8];
     guests->at[guests->n++] = records[8], guests->at[guests->n++] = records[0], guests->at[guests->n++] = records[0];
+    guests->at[guests->n++] = records[1];
     page = &w[nw + 1];
-    assert(coverflow_artist(d, guests, 0));
+    assert(coverflow_artist(d, guests, 0, 1));
     free(guests); /* the caller's */
     run();
     widget *s = slide();
     assert(s->nkids == 4);
+    slide_menu_set_value(s, 1); /* Tight, independent of the album on Also Appears On */
+    changed_fn(0, 0);
     w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
     run();
     s = slide();
-    assert(s->nkids == 1);
-    order_is((const char *const[]){ "Cover", 0 });
+    assert(s->nkids == 3);
+    order_is((const char *const[]){ "Cover", "Folder", 0 });
+    slide_menu_set_value(s, 1);
+    changed_fn(0, 0);
     key(KEY_RETURN);
     s = slide();
     assert(s->nkids == 4 && *(int *)(s->raw + SLIDE_INDEX) == 2);
     assert(!strcmp(album_caption(&w[s->parent]), "Also Appears On\xe2\x80\xa6"));
     order_is((const char *const[]){ "B", "Tight", 0 });
+    w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
+    run();
+    s = slide();
+    assert(*(int *)(s->raw + SLIDE_INDEX) == 1 && !strcmp(album_caption(&w[s->parent]), "Folder"));
+    key(KEY_RETURN);
+    s = slide();
     navs = 0;
     w[s->kids[3]].click(w[s->kids[3]].ctx, 0);
     run();
@@ -4791,11 +4811,11 @@ static void also_appears(void) {
         d->at[d->n++] = records[6], d->at[d->n++] = records[8];
         if (own) guests->at[guests->n++] = records[6];
         page = &w[nw + 1];
-        assert(coverflow_artist(d, own ? guests : 0, 0));
+        assert(coverflow_artist(d, own ? guests : 0, 0, own ? 1 : 2));
         free(guests);
         run();
         s = slide();
-        assert(s->nkids == 3);
+        assert(s->nkids == 3 && *(int *)(s->raw + SLIDE_INDEX) == own); /* another artist, then the first */
         navs = 0;
         w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
         run();
@@ -7522,11 +7542,14 @@ static void playlist_covers(void) {
     assert(!playlist_art_ready); /* the rows take it again as their page is rebuilt */
     assert(!coverflow_playlists_close() && force_closes == 1 && !coverflow_playlist(page));
     /* Classic's Centre, with no room to turn: the songs as a list, under the name; a pick plays
-       them as a song list (0xf001), never an album's resume; no position memory. */
+       them as a song list (0xf001), never an album's resume; no song-row memory. */
     shim_themes[0].painter[PAINT_PAGES] = PAGES_CLASSIC_LIGHT;
     page = &w[nw + 1];
     wm_stack[1] = page;
     assert(coverflow_playlists(d));
+    assert(*(int *)(slide()->raw + SLIDE_INDEX) == 1 && !strcmp(album_caption(&w[slide()->parent]), "List 1"));
+    slide_menu_set_value(slide(), 0);
+    changed_fn(0, 0);
     w[slide()->kids[0]].click(w[slide()->kids[0]].ctx, 0);
     run();
     void *tracks = coverflow_tracks(page);

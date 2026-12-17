@@ -15,7 +15,7 @@
   </tr>
   <tr valign="top">
     <td><b>Wheel</b></td>
-    <td>Smooth scrolling that speeds up as you spin, with adjustable sensitivity. Menus remember your place. Hold Return for Now Playing or Home, and Single Press Scrub.</td>
+    <td>Smooth scrolling that speeds up as you spin, with adjustable sensitivity. Folders and music lists remember your place. So do playlist covers, rated albums and the albums of artists you recently browsed. Hold Return for Now Playing or Home, and Single Press Scrub.</td>
   </tr>
   <tr valign="top">
     <td><b>Library</b></td>

@@ -1152,14 +1152,6 @@ static void *pl_record(widget_t *button) {
     int at = pl_at(button);
     return lists && at >= 0 && at < (int)deque_size(lists) ? deque_at(lists, (unsigned)at) : 0;
 }
-/* Playlist cd_num's index in the live list (p_deque_playlist), its size when it is gone: the list
- * may have been read again since Cover Flow copied it. */
-unsigned playlist_index(int cd_num) {
-    void *lists = P(p_deque_playlist, 0);
-    unsigned at = 0, n = lists ? deque_size(lists) : 0;
-    while (at < n && I(deque_at(lists, at), REC_DISC) != cd_num) ++at;
-    return at;
-}
 /* A shown row's art, when its file is made; else its build is queued. The songs are read again
  * once, by the worker, at the list's first ask: none when no row shows art. */
 static void pl_art_row(widget_t *button, int *asked) {
@@ -1223,7 +1215,7 @@ static int pl_cf_open(const void *unused) {
  * it comes to the front. */
 void playlist_open(widget_t *win, int cd_num) {
     widget_t *view = widget_lookup(win, "scroll_view", 1);
-    int at = (int)playlist_index(cd_num);
+    int at = (int)playlist_index(P(p_deque_playlist, 0), cd_num);
     char click[0x30];
     I(PLAYLIST_ADD_MODE, 0) = widget_get_prop_int(win, PL_MODE, 0);
     for (unsigned i = 0, n = view ? widget_count_children(view) : 0; i < n; ++i) {

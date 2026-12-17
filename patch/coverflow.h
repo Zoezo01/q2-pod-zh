@@ -52,7 +52,7 @@ typedef struct {
      * in the library's order and sort their own order, one album's tracks alone
      * (coverflow_goto_album), or the playlists, albums holding their containers
      * (coverflow_playlists); all_albums, all_stock and all_sort the library's, back on close.
-     * No saved album. */
+     * saved_album belongs to the library alone. */
     int scoped, all_sort;
     void *all_albums, *all_stock;
     /* An artist's covers: the albums it appears on, or (appearing) its own, while albums is the

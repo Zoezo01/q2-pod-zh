@@ -885,7 +885,7 @@ int qm_hold(void) {
     void *album = coverflow_album(top), *cover = coverflow_playlist(top);
     char *key = play_key();
     if (cover)
-        return qm_list_hold(playlist_index(I(cover, REC_DISC)), key, cover); /* by its cd_num */
+        return qm_list_hold(playlist_index(P(p_deque_playlist, 0), I(cover, REC_DISC)), key, cover);
     if (album) {
         if (!key || !(qm.qm_timer = timer_add(qm_open, (void *)0, 0))) return 0;
         qm.qm_kind = QM_COVERALBUM;

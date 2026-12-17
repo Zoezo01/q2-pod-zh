@@ -146,7 +146,7 @@ void ringnav_cover_done(int row, int big, const char *key) {
     pthread_mutex_unlock((void *)aclist_mutex);
 }
 
-extern int coverflow_artist(void *albums, void *guests, void *favs);
+extern int coverflow_artist(void *albums, void *guests, void *favs, unsigned artist);
 extern void coverflow_by_year(void *albums);
 extern void *coverflow_artist_songs(int (*query)(void *), const char *name, void **guests);
 static const char *artist_name(void) {
@@ -223,7 +223,7 @@ static int artist_cf_open(const void *unused) {
     widget_t *veiled = lp.art_cf_veil;
     lp.art_cf_timer = 0;
     lp.art_cf_list = lp.art_cf_veil = lp.art_cf_guests = lp.art_cf_favs = (void *)0;
-    if (veiled && top == veiled && coverflow_artist(all, guests, favs))
+    if (veiled && top == veiled && coverflow_artist(all, guests, favs, artist_id(artist_name())))
         lp.art_cf_win = top;
     else {
         deque_destroy(all);

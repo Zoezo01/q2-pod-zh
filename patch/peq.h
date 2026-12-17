@@ -1049,7 +1049,7 @@ int coverflow_playlist_queue(void); /* the queue a playlist's cover played, no l
 void *coverflow_playlist(widget_t *page);
 widget_t *coverflow_playlists_close(void);
 void playlist_open(widget_t *win, int cd_num);
-unsigned playlist_index(int cd_num);
+unsigned playlist_index(void *lists, int cd_num);
 void playlists_edit(int edit);
 int rockbox_available(void); /* theme_engine.c: a regular Rockbox binary on the card */
 #define SHORTCUT_APP 0       /* IPOD SHORTCUT's card app, IPOD SHORTCUT_APP its id */

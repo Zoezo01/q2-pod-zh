@@ -376,7 +376,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <p>With Q2 Pod, you can:</p>
   <ul>
     <li>Use an iPod-style Home, menus, Now Playing and Cover Flow, with your theme, accent colour and layout, Light Mode and Night Shift</li>
-    <li>Scroll with a wheel that follows your finger, in menus that keep your position</li>
+    <li>Turn the wheel to browse folders, music lists and covers that remember your place</li>
     <li>Change the sound with three tone sliders, or with a maximum of 30 EQ bands, a live curve and AutoEQ presets</li>
     <li>Stream Spotify (Premium) and AirPlay, and install apps and updates through Wi-Fi</li>
     <li>Rate songs, albums and artists, edit playlists, shuffle by song, album or folder, and crossfade between albums</li>
@@ -550,12 +550,16 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     </tbody>
   </table>
   <ul>
-    <li><b>Where it opens:</b> on the current song’s album. With no queue, on the last album that you stopped at.</li>
     <li><b>Sequence:</b> by album title, without a first “The”, “A” or “An”. <b>Sort</b> changes it, in the options of a cover or in <a href="#cfset">Cover Flow settings</a>.</li>
     <li><b>Artwork:</b> embedded art first, then a <code>cover</code> or <code>folder</code> image (<code>.jpg</code>, <code>.png</code> or <code>.webp</code>) in the album folder, or a grey disc. The Q2 does not use the image of a folder with more than one album.</li>
     <li><b>Audiobooks</b> do not show: albums of <code>.m4b</code> files, or albums in <code>Audiobooks/</code>.</li>
     <li><b>Go to Album</b> in a song’s options opens its album in Cover Flow.</li>
   </ul>
+  <div class="sub">
+  <h3 id="cf-position">Where Cover Flow opens</h3>
+  <p>From Home, Cover Flow opens on the current song’s album, even when paused. If it cannot find that album, it opens on the last album you stopped at. It keeps that place through a restart.</p>
+  <p>In Q2 Pod 2.0.5 and later, <b>Playlists</b> and <b>Ratings → Albums</b> each remember the last cover in the middle. For each of the last 16 artists you browsed, the artist’s albums and <b>Also Appears On…</b> keep separate places. You can leave without opening a cover. These places last until you turn off the Q2.</p>
+  </div>
   </div>
 
   <div class="sec">
@@ -636,14 +640,18 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     </tbody>
   </table>
   <p>Changes apply the next time that the playlist loads. The current queue keeps its sequence. You can edit only local playlists.</p>
-  <p>If you move or rename songs on the card, a playlist cannot find them. Start <b>Update Library</b>, hold Play/Pause on the playlist, then select <b>Repair Playlist</b>. It finds the songs again and removes nothing. Your favourites find their songs again after <b>Update Library</b>.</p>
   <div class="sub">
-  <h3>Select more than one playlist (Classic)</h3>
-  <p>In the Classic theme, <b>New Playlist…</b> and <b>Select Playlists…</b> are at the top of the list. In Select Playlists, Centre marks a playlist, and again clears it. <b>Select All</b> marks all playlists. <b>Export</b> or <b>Delete</b> acts on the marked playlists (Delete shows a prompt first). Marks have no effect on <b>Import Playlists</b> (<a href="#import">Import playlists</a>). <b>Done</b> or Return closes the page.</p>
+  <h3 id="playlist-repair">Repair Playlist</h3>
+  <p>If songs are missing after you move or rename them, run <b>Update Library</b>. Then hold Play/Pause on the playlist and select <b>Repair Playlist</b>. It looks for the songs again and removes nothing. Your favourites find their songs again after <b>Update Library</b>.</p>
   </div>
   <div class="sub">
-  <h3>Playlists as covers</h3>
-  <p>With <b>Playlist View: Cover Flow</b> (<a href="#cfset">Cover Flow settings</a>), Playlists opens as covers, with the name and song count below the middle cover. Centre opens a playlist. Hold Play/Pause on a cover for its queue and More options, <b>New Playlist</b>, and <b>Select Playlists…</b> in Classic or <b>Import Playlists</b> in Minimal and Modern. A song played from a cover has no <b>Delete</b> in the More menu of Now Playing, because Delete removes the song from your library.</p>
+  <h3>Select more than one playlist (Classic and Classic Modern)</h3>
+  <p>Hold Play/Pause on a cover and choose <b>Select Playlists…</b>. In List view, choose it at the top of the list. Press Centre to mark a playlist and again to clear it. <b>Select All</b> marks all playlists. <b>Export</b> or <b>Delete</b> acts on the marked playlists (Delete shows a prompt first). Marks have no effect on <b>Import Playlists</b> (<a href="#import">Import playlists</a>). <b>Done</b> or Return closes the page.</p>
+  </div>
+  <div class="sub">
+  <h3 id="playlist-covers">Playlists as covers</h3>
+  <p>With <b>Playlist View</b> set to <b>Cover Flow</b> in <a href="#cfset">Cover Flow settings</a>, the playlist’s name and song count appear below the middle cover. Press Centre to open it, or Return to leave the covers. In Q2 Pod 2.0.5 and later, <a href="#cf-position">Cover Flow remembers the playlist</a> until you turn off the Q2, even if you rename it. If you delete it while away, Playlists opens on the first cover.</p>
+  <p>Hold Play/Pause on a cover for queue options, <b>More…</b>, <b>New Playlist</b> and <a href="#import">playlist import</a>. A song played from a cover has no <b>Delete</b> in the More menu of Now Playing, because Delete removes the song from your library.</p>
   </div>
   </div>
 
@@ -931,7 +939,7 @@ TOKEN=12345678-1234-1234-1234-123456789abc</pre>
   </div>
   <p class="task">To upload your listens:</p>
   <ol class="steps">
-    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> appears when the file has a ListenBrainz token, a Last.fm session key, or your own Last.fm API key and secret.</li>
+    <li>Put the card in the Q2 and open <b>Library</b>. <b>Upload Scrobbles</b> appears when the file has a ListenBrainz token, a Last.fm session key, your own Last.fm API key and secret, or <code>SECRETS=1</code> for a service whose login an app keeps.</li>
     <li>Set the Q2’s date, time and time zone. An incorrect clock can stop uploads.</li>
     <li>Connect to Wi-Fi, then select <b>Upload Scrobbles</b>.</li>
   </ol>
@@ -1177,7 +1185,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
     <tbody>
       <tr><td>Sort</td><td>Album (default), Artist (then year), Year, Recently Added, Most Played or Random. Random shuffles again each time.</td></tr>
       <tr><td>Artist View</td><td>An artist’s albums as Cover Flow (default), a Grid or a List of names. In Cover Flow, an <b>Also Appears On…</b> card shows other albums with the artist’s songs, for example a soundtrack. A <b>Favourites</b> card lists the artist’s songs in Favourites, when there are any; select one to play them from it. An <b>All albums</b> card plays them all, and Return goes back to Artists.</td></tr>
-      <tr><td>Playlist View</td><td>Playlists as Cover Flow (default) or as a List (<a href="#playlists">Playlists</a>).</td></tr>
+      <tr><td>Playlist View</td><td>Choose <a href="#playlist-covers">Cover Flow</a> (default) or List. With covers, hold Play/Pause for playlist options. From Q2 Pod 2.0.5, Playlists remembers the last cover until you turn off the Q2.</td></tr>
       <tr><td>Fast Navigation</td><td>Off by default. On: when you turn quickly, the Year sort also goes by years. The large letter stays until you lift your thumb. It keeps small copies of the covers on the card.</td></tr>
       <tr><td>Position Bar</td><td>Off by default. On: a thin bar shows your position. Move it with your finger to go through your albums.</td></tr>
       <tr><td>Scan Song Durations</td><td>On by default: the song lists in Cover Flow show song lengths, measured after each <b>Scan music now</b>. Off: no lengths.</td></tr>
@@ -1342,6 +1350,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 
   <div class="sec">
   <h2 id="custom-logo">Custom boot logo</h2>
+  <p>In Q2 Pod 2.0.5 and later, a card theme can show the dark startup logo even in Light Mode. This leaves your Light Mode schedule unchanged. A custom logo takes priority.</p>
   <p>Put <code>boot-logo.jpg</code> in <code>Q2Pod/boot</code> on the card: a baseline RGB JPEG, 512 KB maximum, 375 × 320, or 320 × 375 turned 90° clockwise. Progressive, grayscale and CMYK JPEGs, and PNGs, do not operate. Start Q2 Pod with the card in, or go out of USB storage mode. The logo then shows from the next start. A start directly into Rockbox does not read it. To go back, delete the file and start Q2 Pod one time.</p>
   </div>
 
