@@ -45,7 +45,9 @@ def test_a_late_cover_during_a_low_memory_jump_never_covers_the_next_album(fw):
     def front(at):
         window = Ring()
         ring(at, len(names), window.at)
-        return C.c_uint.from_address(window.wide[CF_WIDE_REACH]).value
+        centre = window.wide[CF_WIDE_REACH]
+        assert centre is not None  # even while the cover loads, the placeholder must be there
+        return C.c_uint.from_address(centre).value
 
     # Move on while B's read is in flight. Its slot cannot be taken back until the read finishes.
     during = []
