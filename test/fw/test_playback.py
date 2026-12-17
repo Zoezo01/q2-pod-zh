@@ -3564,25 +3564,20 @@ def tables(saved):
             saved.fw.var('playback__ids', C.c_void_p).value)
 
 
-def shuffle_pick(saved, rows, folder, own=None):
-    """playback_groups as the Q2 runs it: its own load, then the one Now Playing's player_start makes (play_folder's
-    playing_page, at the order's first track), both through ringnav_load. Returns the tables that second load found;
-    own, if given, gets the tables the pick's own load left."""
+def shuffle_pick(saved, rows, folder):
+    """Now Playing copies the library once, at the first track of the prepared order."""
     fw, found = saved.fw, []
     fw.mock('stock_load_trampoline', saved.stock_load)
-
-    def pick_load(q, at, kind, *_):
-        saved.ringnav_load(q, at, kind)
-        if own is not None:
-            own.append(tables(saved))
-    fw.mock('mclLoadPlayList', pick_load)
+    loads = fw.var('playback_loads', C.c_uint).value
 
     def now_playing(name, context, *_):
-        q, at = struct.unpack_from('<Qi', C.string_at(context, 12))
+        q, at, kind = struct.unpack_from('<Qii', C.string_at(context, 16))
         found.append(tables(saved))
-        saved.ringnav_load(q, at, 0xf001)
+        saved.ringnav_load(q, at, kind)
     fw.mock('navigator_to_with_context', now_playing)
     assert fw.fn('playback_groups', C.c_int, C.c_void_p, C.c_int)(saved.deques.new(rows), folder) == 1
+    assert not fw.calls('mclLoadPlayList')  # no preliminary load, even over advanced play
+    assert fw.var('playback_loads', C.c_uint).value == loads + 1
     return found
 
 
@@ -3624,13 +3619,10 @@ def test_now_playing_s_load_keeps_the_pick_s_tables(saved, folder):
 
 @pytest.mark.parametrize('shuffle', [0, 1, 2])
 def test_a_pick_over_advanced_play_groups_once(saved, shuffle):
-    """A pick made while advanced play has no group shuffle (a Repeat, All Songs, Songs in Album) ends it before its
-    own load, as shuffle_play does, so that load groups nothing, and ends as a pick from plain play does."""
+    """The old repeat or shuffle must not group the new library or consume an extra draw."""
     rows = saved.load(saved.albums(3, 1, 4, 2))
     assert saved.set(1, REPEAT_ALL) == 1 and saved.set(0, shuffle) == 1 and saved.s.active == 1
-    own = []
-    found, at = shuffle_pick(saved, rows, 0, own), saved.mcl.pos
-    assert own == [(None, None, None)]  # the pick's own load left no tables: it grouped nothing
+    found, at = shuffle_pick(saved, rows, 0), saved.mcl.pos
     assert found == [tables(saved)] and saved.s.active == 1 and saved.s.shuffle == 3 and saved.s.repeat == 2
     assert saved.s.cursor == 0 and saved.seen() == {at} and saved.history() == [at]
 
@@ -3660,18 +3652,33 @@ def test_another_queue_loaded_while_grouping_is_grouped_anew(saved, other):
     assert other != 'song' or saved.s.groups[j] == j != groups[j]
 
 
-def test_shuffle_groups_starts_at_an_albums_first_track(saved, fw):
-    rows = saved.albums(3, 3)
-    saved.deques[saved.handle][:] = rows
-    all_ = saved.deques.new(rows)
+def test_shuffle_groups_starts_at_an_albums_first_track(saved):
+    shuffle_pick(saved, saved.albums(3, 3), 0)
+    assert saved.track(saved.mcl.pos) == 1 and saved.s.shuffle == 3 and saved.s.active == 1
+
+
+def test_cancelled_shuffle_never_installs_the_library_over_the_playing_queue(saved, fw):
+    """Now Playing can still refuse the pick if the output disappears while the groups are being drawn."""
+    previous = saved.load(saved.albums(3), 2)
+    all_ = saved.deques.new(saved.albums(4, 2, 1))
     seen = []
-    def to_page(name, context, *_):
-        struct_ = C.string_at(context, 16)
-        seen.append((C.string_at(name), struct.unpack_from('<Q', struct_)[0], struct.unpack_from('<i', struct_, 8)[0], saved.s.grouping))
-    fw.mock('navigator_to_with_context', to_page)
+
+    def refuse(name, context, *_):
+        seen.append((C.string_at(name), C.c_void_p.from_address(context).value, saved.s.grouping, saved.s.active))
+    fw.mock('navigator_to_with_context', refuse)
     assert fw.fn('playback_groups', C.c_int, C.c_void_p, C.c_int)(all_, 0) == 1
-    assert seen[0][0] == b'playing_page' and seen[0][1] == all_ and seen[0][3] == 1 and saved.s.grouping == 0
-    assert saved.track(seen[0][2]) == 1 and saved.s.shuffle == 3 and saved.s.active == 1
+    assert seen == [(b'playing_page', all_, 1, 0)] and not fw.calls('mclLoadPlayList')
+    assert saved.deques[saved.handle] == previous and saved.mcl.pos == 2
+    assert not saved.s.active and not saved.s.grouping and tables(saved) == (None, None, None)
+
+
+def test_shuffle_songs_refused_by_now_playing_does_not_shuffle_the_old_queue(saved, fw):
+    previous = saved.load(saved.albums(3), 1)
+    saved.mcl.mode = 3
+    assert fw.fn('shuffle_play', C.c_int, C.c_void_p)(saved.deques.new(saved.albums(2, 2))) == 4
+    assert fw.calls('navigator_to_with_context') and not saved.s.active
+    assert saved.deques[saved.handle] == previous and saved.mcl.pos == 1
+    assert [c[1][:2] for c in fw.calls('config_playmode')] == [(2, 1), (3, 1)]
 
 
 def test_a_shuffle_albums_pick_starts_with_a_drawn_album(saved):
@@ -3702,12 +3709,10 @@ def test_more_songs_than_a_queue_takes_leave_the_queue_as_it_was(saved, fw):
     assert saved.s.active == 1 and saved.order() == order and saved.queue_file() == snapshot
 
 
-def test_a_library_of_exactly_the_queue_limit_still_shuffles(saved, fw):
-    """QUEUE_LIMIT songs are not too many, as rebuild takes them: the pick goes on to its load (the list's size
-    reported as the limit, its six rows loaded and grouped)."""
-    all_ = saved.deques.new(saved.albums(3, 3))
-    fw.mock('fw_deque_size', lambda q, *_: 65536 if (q & 0xffffffff) == all_ else len(saved.deques[q]))
-    assert fw.fn('playback_groups', C.c_int, C.c_void_p, C.c_int)(all_, 0) == 1 and fw.calls('mclLoadPlayList')
+def test_a_library_of_exactly_the_queue_limit_still_shuffles(saved):
+    a, b = saved.albums(1, 1)
+    shuffle_pick(saved, [a] * 65535 + [b], 0)
+    assert saved.s.active and sorted(saved.order()) == list(range(65536))
 
 
 def test_a_start_headphones_required_forbids_leaves_the_queue_as_it_was(saved, fw):

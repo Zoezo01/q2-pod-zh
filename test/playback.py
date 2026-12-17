@@ -14,7 +14,7 @@ class PlaybackMachine(QueueMachine):
         self.allocations = 0; self.write_opens = 0; self.time_reads = 0; self.eq_boots = 0
         self.path_comparisons = 0; self.library_modes = []; self.fetched = 0  # library rows the queries staged
         self.missing = set(); self.starts = []; self.stops = 0; self.seek = None; self.stock_resume = None
-        self.handlers.pop(syms['mclLoadPlayList'], None)
+        self.stock_load=1  # Now Playing's player_start copies the queue synchronously
         # EQ storage uses FP64 odd registers Unicorn cannot execute; test/peq.py checks the real reset.
         self.handlers[ps['peq_boot']] = 'p:eq_boot'
         self.handlers[ps['stock_memory_trampoline']] = 'p:fallback'
@@ -574,6 +574,7 @@ for folder in (0,1):
     m=PlaybackMachine(); all=m.deque(list(m.items(m.get(syms['mcl_pdeqplaylist']))))
     assert m.fn('playback_groups',all,folder)==1
     assert m.mcl('MCL_TYPE')==0xf001 and m.opened[-1][3]==0xf001
+    assert m.get(ps['playback_loads'])==1 and m.mcl('MCL_POS')==m.opened[-1][2]
     checks+=1
 
 # V1 snapshots (pre-1.0, no queue class) and a bad class are refused.

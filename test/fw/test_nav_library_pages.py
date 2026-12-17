@@ -168,6 +168,7 @@ class Ui:
         elif name == 'playing_page':
             dq, idx, cls = struct.unpack('<Qii', C.string_at(info, 16))
             self.played.append((list(self.deques[dq]), idx, cls))  # playing_page copies the queue at once
+            self.fw.var('playback_loads', C.c_uint).value += 1
         else:
             self.went.append(name)
 
@@ -511,25 +512,20 @@ def test_shuffle_albums_and_folders_with_no_library(fw, ui, mcl, row, folders):
 @pytest.mark.parametrize('row, folders', [(1, 0), (2, 1)])
 def test_shuffle_albums_and_folders_play_the_whole_library_grouped(fw, ui, mcl, song, row, folders):
     songs = [song(b'/m/%c/%d.flac' % (65 + i % 2, i), album=b'%c' % (65 + i % 2)) for i in range(4)]
-    library = Library(fw, ui, songs)
-    queue = library.deques.new()
-    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = queue
-    fw.mock('mclLoadPlayList', lambda dq, *_: library.deques[queue].__setitem__(slice(None), library.deques[dq]))
+    Library(fw, ui, songs)
     call(fw, 'shuffle_menu')
     ui.click(ui.top(), row)
     (played, at, cls), = ui.played
-    assert played == songs and cls == LIBRARY and not ui.toasts
+    assert played == songs and cls == LIBRARY and not ui.toasts and not fw.calls('mclLoadPlayList')
     assert fw.fn('playback_option', C.c_int, C.c_int)(2) == folders  # grouped by album or by folder
 
 
 def test_shuffle_albums_over_the_queue_s_limit_says_so(fw, ui, mcl):
     library = Library(fw, ui, [0x100] * 65537)  # playback.c's QUEUE_LIMIT is 65536 songs
-    queue = ui.deques.new()
-    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = queue
-    fw.mock('mclLoadPlayList', lambda dq, *_: ui.deques[queue].__setitem__(slice(None), ui.deques[dq]))
     call(fw, 'shuffle_menu')
     ui.click(ui.top(), 1)
     assert ui.toasts == ['Too many songs to shuffle'] and not ui.played and library.asked == [3]
+    assert not fw.calls('mclLoadPlayList')
 
 
 @pytest.mark.parametrize('key, back, result', [(KEY_RETURN, 1, STOP), (KEY_CENTER, 0, 0), (KEY_PLAY, 0, 0)])

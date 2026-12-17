@@ -552,10 +552,10 @@ static unsigned rec_id(void *r) {
 /* Group repeat plays one album or folder, the only repeat that reads groups (upcoming). */
 static int category_repeat(void) { return s.repeat == 1 || s.repeat == 4; }
 /* Set up the queue tables before drawing the orders or restoring them from a snapshot. */
-static int group_queue(int keep) {
+static int group_queue(void *q, int keep) {
     up_next_changed();
     s.next_valid = 0;
-    unsigned n = queue() ? deque_size(queue()) : 0;
+    unsigned n = q ? deque_size(q) : 0;
     if (n > QUEUE_LIMIT) { /* before the tables below take 25 B a song */
         playback_clear();
         return 0;
@@ -607,7 +607,7 @@ static int group_queue(int keep) {
      * entry is its own group and the sort is skipped. */
     queue_row *rows = s.shuffle == 1 && !category_repeat() ? 0 : (void *)cycle;
     for (unsigned i = 0; i < n; ++i) {
-        void *r = deque_at(queue(), i);
+        void *r = deque_at(q, i);
         id[i] = rec_id(r);
         if (rows)
             rows[i] = (queue_row){ r, i };
@@ -632,7 +632,7 @@ static int group_queue(int keep) {
     return 1;
 }
 static int rebuild(int keep) {
-    if (!group_queue(keep)) return 0;
+    if (!group_queue(queue(), keep)) return 0;
     entry *order = s.order, *cycle = s.cycle;
     unsigned n = s.n;
     unsigned char *seen = s.seen;
@@ -757,32 +757,30 @@ int playback_set(int kind, int value) {
     playback_save();
     return s.active;
 }
-/* Shuffle Albums (folder 0) or Folders over all: 0 when it is empty, past QUEUE_LIMIT or more than
- * rebuild has memory for; 1 when it starts, or when Require Output refuses it with stock's
- * message. The limit and that gate come before the load replaces the queue, where rebuild and Now
- * Playing would refuse only after it. ponytail: an output lost during the load and grouping is
- * still refused by Now Playing after it, as before; drawing the order over all before any load, so
- * Now Playing's own load is the only one, would lift it. */
+/* Shuffle Albums (folder 0) or Folders over all. Draw directly from the Library's list.
+ * Now Playing loads it synchronously, once, at the first track drawn. Until then the tables
+ * are inactive: the player still has the previous queue. Return 0 for an empty list or one
+ * too large to shuffle. Require Output has its own message. */
 int playback_groups(void *all, int folder) {
     unsigned n = deque_size(all);
     if (!n || n > QUEUE_LIMIT) return 0;
     if (check_forbid_play_no_headset(0)) return 1;
-    /* After the gates, so a refusal keeps advanced play; before the load, so it groups nothing. */
     playback_clear();
-    mclLoadPlayList(all, 0, 0xf001);
+    /* Restoring the mode after Shuffle Songs clears the tables. Do it before the draw. */
+    if (unshuffle) config_playmode(playback_unshuffle(), 1);
     s.folder = folder;
     s.shuffle = 3;
     s.repeat = 2;
-    s.active = group_queue(0);
-    if (!s.active) return 0;
-    /* The draw chooses the first track. There is no playing album to move to the front. */
+    if (!group_queue(all, 0)) return 0;
     make_order(s.order);
     make_order(s.cycle);
-    int at = (int)s.order[0].index;
-    s.grouping = 1; /* the load play_folder starts must not end the groups it was started for */
-    play_folder(all, at, 0xf001);
+    s.grouping = 1;
+    play_folder(all, (int)s.order[0].index, 0xf001);
     s.grouping = 0;
-    playback_save();
+    if (s.active)
+        playback_save();
+    else if (s.order)
+        release(); /* no load: the output disappeared or Now Playing couldn't open */
     return 1;
 }
 /* The mode Shuffle Songs replaces: the one it already would restore, else the current one. Taken
@@ -990,8 +988,9 @@ int ringnav_load(void *q, int at, int type) {
         s.npend = 0;
         /* Shuffle Albums/Folders end with any other queue; a repeat or Shuffle track mode carries
          * on */
-        if (s.active && (type == 1 || (type & 0xf000) == 0xf000) && (s.shuffle < 3 || s.grouping))
-            s.active = (s.grouping && keep_drawn()) || rebuild(0);
+        int drawn = s.grouping && s.order;
+        if ((drawn || (s.active && s.shuffle < 3)) && (type == 1 || (type & 0xf000) == 0xf000))
+            s.active = (drawn && keep_drawn()) || rebuild(0);
         else {
             s.active = 0;
             release();
@@ -1778,7 +1777,7 @@ int ringnav_memory(void *out) {
         s.shuffle = (int)h.shuffle;
         s.repeat = (int)h.repeat;
         s.folder = (int)h.folder;
-        s.active = h.version == 4 ? 0 : group_queue(0);
+        s.active = h.version == 4 ? 0 : group_queue(queue(), 0);
         if (s.active) {
             unsigned k = 0;
             for (unsigned i = 0; i < h.n; ++i)

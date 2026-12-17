@@ -82,18 +82,17 @@ int shuffle_play(void *all) {
             }
             at = (at + 1 + (int)rand_below((unsigned)size - 1)) % size;
         }
-        /* Require Output: refused with stock's message before the mode or advanced play
-         * changes, where Now Playing would refuse only after both. ponytail: an output lost between
-         * this check and Now Playing's is still refused after Shuffle is saved and advanced play
-         * ended, and the old queue becomes Shuffle Songs, as before; seeing play_folder load
-         * nothing (playback_loads unchanged), then skipping playback_shuffle and restoring mode,
-         * would lift most of it. */
         if (check_forbid_play_no_headset(0)) return size;
+        unsigned loads = playback_loads;
         int mode = playback_unshuffle();
         playback_clear(); /* stock Shuffle keeps Shuffle Albums/Folders otherwise */
         config_playmode(2, 1);
         play_folder(all, at, 0xf001);
-        playback_shuffle(mode); /* an order Up Next can list; stock's shuffle stays the fallback */
+        /* Now Playing checks Require Output again. Without a load this is still the old queue. */
+        if (playback_loads == loads)
+            config_playmode(mode, 1);
+        else
+            playback_shuffle(mode); /* an order Up Next can list, stock Shuffle as fallback */
     }
     return size;
 }
