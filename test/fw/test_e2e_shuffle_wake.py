@@ -59,5 +59,5 @@ def test_edited_shuffle_plays_on_after_standby(q2):
     q.back()
     q.next_key()
     assert q.status == PLAYING and title_of(q, q.opened[-1]) == order[2]
-    q.play_for(n - 2)
-    assert [title_of(q, path) for path in q.opened] == order[:n + 1]
+    q.play_for(2 * n - 3)
+    assert [title_of(q, path) for path in q.opened] == order
