@@ -1,5 +1,7 @@
 # Changelog
 
+- **2.0.5**:
+  - Themes with an album cover mask use less memory. Spinning covers take less work to draw and stay still if memory runs low.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.
