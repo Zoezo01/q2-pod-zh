@@ -785,9 +785,13 @@ int getMusicByAlbum(const char *a) {
         ++unknown_queries;
         if (unknown_songs) d->at[d->n++] = untagged_song;
         if (untagged_two) d->at[d->n++] = untagged_more;
-    } else
+    } else {
+        /* The query owns the tracks it reorders. The cards keep the original records. */
+        static char songs[1024][REC_SIZE];
         for (int i = 0; i < albums; ++i)
-            if (!strcasecmp(names[i], a) && (!music_only || !spoken_path(paths[i]))) d->at[d->n++] = records[i]; /* each album's one song: its record */
+            if (!strcasecmp(names[i], a) && (!music_only || !spoken_path(paths[i])))
+                d->at[d->n++] = memcpy(songs[i], records[i], REC_SIZE);
+    }
     return (int)d->n;
 }
 
@@ -2510,7 +2514,7 @@ static void same_name(void) {
         w[s->kids[i]].click(w[s->kids[i]].ctx, 0);
         run();
         void *t = coverflow_tracks(page);
-        assert(!strcmp(title(), "Purple") && deque_size(t) == 1 && deque_at(t, 0) == records[i]);
+        assert(!strcmp(title(), "Purple") && deque_size(t) == 1 && !memcmp(deque_at(t, 0), records[i], REC_SIZE));
         key(KEY_RETURN);
     }
     close_page();
@@ -2541,7 +2545,7 @@ static void audiobooks(void) {
     *(const char **)(records[music + 3] + REC_ALBUM_ARTIST) = "Shared";
     extern void *coverflow_album_tracks(void *);
     deque *tracks = coverflow_album_tracks(records[0]);
-    assert(tracks->n == 1 && tracks->at[0] == records[0]);
+    assert(tracks->n == 1 && !memcmp(tracks->at[0], records[0], REC_SIZE));
     free(tracks);
 
     rescan();
@@ -2615,8 +2619,8 @@ static void disc_folders(void) {
         w[s->kids[albums - 3 + i]].click(w[s->kids[albums - 3 + i]].ctx, 0);
         run();
         void *t = coverflow_tracks(page);
-        assert(deque_size(t) == (unsigned)(2 - i) && deque_at(t, 0) == records[albums - 3 + 2 * i]);
-        if (!i) assert(deque_at(t, 1) == records[albums - 2]);
+        assert(deque_size(t) == (unsigned)(2 - i) && !memcmp(deque_at(t, 0), records[albums - 3 + 2 * i], REC_SIZE));
+        if (!i) assert(!memcmp(deque_at(t, 1), records[albums - 2], REC_SIZE));
         key(KEY_RETURN);
     }
     close_page();
@@ -4592,7 +4596,7 @@ static void flip_turn(void) {
     navs = 0;
     row->click(row->ctx, 0);
     assert(navs == 1 && !strcmp(nav_to, "playing_page") && nav_ctx.dq == coverflow_tracks(page) && !nav_ctx.idx);
-    assert(nav_ctx.cls == 0xff10 && nav_ctx.mode == 2 && nav_n == 1 && nav_queue[0] == records[a]);
+    assert(nav_ctx.cls == 0xff10 && nav_ctx.mode == 2 && nav_n == 1 && !memcmp(nav_queue[0], records[a], REC_SIZE));
     assert(!shim_memory[0x60d] && !strcmp((char *)shim_memory + 0x611, names[a]));
     char away[620];
     snprintf(away, sizeof away, "%.600s.away", paths[a]);
@@ -4680,7 +4684,7 @@ static void scoped_pages(void) {
     w[s->kids[2]].click(w[s->kids[2]].ctx, 0);
     run();
     assert(navs == 1 && !strcmp(nav_to, "playing_page") && nav_ctx.cls == 0xf001 && !nav_ctx.idx && nav_ctx.mode == 2);
-    assert(nav_n == 2 && nav_queue[0] == records[6] && nav_queue[1] == records[8]);
+    assert(nav_n == 2 && !memcmp(nav_queue[0], records[6], REC_SIZE) && !memcmp(nav_queue[1], records[8], REC_SIZE));
     char away[620];
     snprintf(away, sizeof away, "%.600s.away", paths[6]);
     rename(paths[6], away);
@@ -4774,7 +4778,7 @@ static void also_appears(void) {
     navs = 0;
     w[s->kids[3]].click(w[s->kids[3]].ctx, 0);
     run();
-    assert(navs == 1 && nav_n == 2 && nav_queue[0] == records[6] && nav_queue[1] == records[8]);
+    assert(navs == 1 && nav_n == 2 && !memcmp(nav_queue[0], records[6], REC_SIZE) && !memcmp(nav_queue[1], records[8], REC_SIZE));
     widget *artist_page = make(0, "artistinfo_page");
     wm_stack[0] = artist_page, wm_stack[1] = page, wm_n = 2;
     backs = force_closes = 0;
