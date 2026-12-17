@@ -1,6 +1,8 @@
-"""End to end, a shuffle whose queue was edited, left paused until Standby, and the restart after a Standby that never
-came back to it: the battery ran out asleep, or the Q2 woke and was restarted by force (docs/internals.md, Standby limit;
-Audio writes and the queue checkpoint). On test_e2e_library's model, with Memory Playback on."""
+"""End to end, a shuffle whose queue was edited, left paused until Standby, and a restart after it with no power-off
+save: the battery ran out asleep, or the Q2 woke, stood ten seconds with its player stopped and was restarted by
+force (docs/internals.md, Standby limit; Audio writes and the queue checkpoint). What comes back is the queue, the
+song and, at Location, its second; the pause and the edits are saved before Standby, so its own save is not what this
+checks. On test_e2e_library's model, with Memory Playback on."""
 import ctypes as C
 
 import pytest
@@ -18,7 +20,8 @@ def standby(q):
 
 @pytest.mark.parametrize('end', ['asleep', 'woken'])  # the battery ran out asleep; or it woke, and was restarted by force
 @pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
-def test_a_shuffle_edited_and_left_to_standby_comes_back_as_it_was(q2, restart, memory_play, end):
+def test_a_shuffle_edited_and_left_to_standby_comes_back_with_its_queue_and_its_place(
+        q2, restart, memory_play, end):
     q = q2(*music_card())
     q.fw.var('g_memory_play', C.c_ubyte).value = memory_play
     q.update()
@@ -40,7 +43,7 @@ def test_a_shuffle_edited_and_left_to_standby_comes_back_as_it_was(q2, restart, 
     assert at == 7 and want[0][0] == rows[5]
     standby(q)
     if end == 'woken':
-        q.play_for(10)  # ten seconds on, stopped as Standby left the player
+        q.play_for(10)  # ten seconds on, past the 5 s between saves, stopped as Standby left the player
 
     q = restart(q, memory_play)  # no power-off came before it
     q.boot_resume()
