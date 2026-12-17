@@ -1,0 +1,71 @@
+"""End to end, from a card's files to an album that plays again after a restart: Update Library, Albums, a pick, a
+power-off or an end with none, the boot's resume and the rest of the album (docs/internals.md, Queue menu; Audio
+writes and the queue checkpoint). On test_e2e_library's model, with Memory Playback on."""
+import ctypes as C
+
+import pytest
+
+from test_e2e_library import (LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart, text_of,  # noqa: F401
+                              title_of)
+
+
+def album(q2, memory_play, pick):
+    """A card scanned, Alpha's First opened from Albums and its song picked."""
+    q = q2(*music_card())
+    q.fw.var('g_memory_play', C.c_ubyte).value = memory_play
+    q.update()
+    q.albums()
+    assert q.open_album('First', 'Alpha') == ['Dawn', 'Noon', 'Dusk']
+    q.pick(pick)
+    return q
+
+
+def resumed(q, restart, memory_play):
+    """The next boot's resume: the Q2 it leaves, and its queue's titles."""
+    q = restart(q, memory_play)
+    out = q.boot_resume()
+    return q, [text_of(r, 'title') for r in q.deques[out]]
+
+
+@pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
+def test_an_album_powered_off_mid_song_comes_back_there_and_plays_on_to_its_end(q2, restart, memory_play):
+    q = album(q2, memory_play, 'Dawn')
+    q.play_for(SONG + 12)  # Dawn whole, Noon 12 s
+    q.call('save_memoryplay_info')  # the power-off page's save
+
+    q, queue = resumed(q, restart, memory_play)
+    assert queue == ['Dawn', 'Noon', 'Dusk'] and [title_of(q, p) for p in q.opened] == ['Noon']
+    assert q.status == PAUSED and q.now_playing() == ('2 of 3', 'First')  # paused on Home until Play
+    q.call('player_play_pause')
+    q.play_for(3)
+    assert q.elapsed() == (12 if memory_play == LOCATION else 0) + 3 and q.seeks == []
+    q.play_for(2 * SONG)
+    assert [title_of(q, p) for p in q.opened] == ['Noon', 'Dusk'] and q.status == STOPPED  # the album's end, not round
+
+
+@pytest.mark.parametrize('end', ['power-off', 'none'])
+@pytest.mark.parametrize('memory_play', [TRACK, LOCATION])
+def test_an_album_grown_by_the_queue_menu_comes_back_whole_at_the_song_it_had_reached(q2, restart, memory_play, end):
+    """The queue is saved when it changes and each song it reaches after that only as a place in it: an end with no
+    power-off (the battery, a forced restart) comes back at that song too, no later in it than it was."""
+    q = album(q2, memory_play, 'Noon')
+    q.songs()  # Library → Songs, while Noon plays
+    q.hold('Rise', QA['NEXT'])
+    q.hold('Gem', QA['ADD'])
+    q.play_for(2 * SONG + 9)  # Noon and Rise whole, Dusk 9 s
+    assert [title_of(q, p) for p in q.opened] == ['Noon', 'Rise', 'Dusk'] and q.elapsed() == 9
+    if end == 'power-off':
+        q.call('save_memoryplay_info')
+
+    q, queue = resumed(q, restart, memory_play)
+    assert queue == ['Dawn', 'Noon', 'Rise', 'Dusk', 'Gem'] and [title_of(q, p) for p in q.opened] == ['Dusk']
+    assert q.status == PAUSED and q.now_playing() == ('4 of 5', 'First')
+    q.call('player_play_pause')
+    if memory_play == TRACK:
+        assert q.elapsed() == 0
+    elif end == 'power-off':
+        assert q.elapsed() == 9
+    else:
+        assert 0 < q.elapsed() <= 9  # the last second written: a new song's within 5 s of its start
+    q.play_for(2 * SONG)
+    assert [title_of(q, p) for p in q.opened] == ['Dusk', 'Gem'] and q.status == STOPPED
