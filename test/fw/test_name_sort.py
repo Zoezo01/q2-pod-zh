@@ -18,7 +18,8 @@ from test_language import COPY, chinese, lang, lines  # noqa: F401 (fixture)
     ('Zebra', '你好', 1), ('你好', 'Zebra', 0), ('あ', 'ア', 1),
     ('ア', '世界', 1), ('世界', '가', 1), ('가', '𠮷', 1), ('𠮷', '가', 0),
     ('你好', '你好', 0), ('你好', '你好呀', 1), ('你好a', '你好A', 0),
-    ('The 你好', '你好', 0), ('  さくら', 'ア', 1), ('\t\r\n さくら', 'ア', 1), ('A', 'An', -1),
+    ((' ', ' The 你好.flac', 0), 'Zebra', 0), ((None, 'A 你好.flac', 0), 'Zebra', 0),
+    (' ' * 24 + '你好', 'Apple', 0), ('An 你好', 'Zebra', 0), ('The 你好', '你好', 0), ('  さくら', 'ア', 1), ('\t\r\n さくら', 'ア', 1), ('A', 'An', -1),
     ('Été', 'Zebra', -1), ('Ánh', '世界', 1), ('A你好', 'Zebra', -1),
     ('ㄱ', '가', 1), ('ｱ', '𠮷', 1), ('', '你好', 1),
     (None, '你好', 1), ('Zebra', None, -1),
@@ -27,9 +28,11 @@ from test_language import COPY, chinese, lang, lines  # noqa: F401 (fixture)
     (b'\xf4\x90\x80\x80', 'Zebra', -1), (b'\xe0\x80\x80', 'Zebra', -1),
 ])
 def test_cjk_title_sort(fw, a, b, want):
-    encode = lambda s: s.encode() if isinstance(s, str) else s
-    less = fw.fn(ui_name(fw.lib, 'sort_cjk_less'), C.c_int, C.c_char_p, C.c_char_p)
-    assert less(encode(a), encode(b)) == want
+    n = Names(fw)
+    ra, rb = n.record(a, F), n.record(b, G)
+    for jp in (0, 1):
+        expected = n.ask(jp, ra, rb)[0] if want == -1 else want
+        assert n.ask(jp | 2, ra, rb)[0] == expected  # CJK_LAST, including trimming and file fallback
 
 
 @pytest.mark.parametrize('suffix', ['', '_pinyin'])

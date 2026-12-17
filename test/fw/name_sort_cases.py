@@ -5,8 +5,7 @@ scenarios/name_sort.py asks the hook and stock's own body.
 Each case: what the pair shows, record a, record b, stock's answers in the default order and the Japanese one (each
 "a before b" then "b before a", 1 for yes), and the orders in which the hook hands the pair to stock's body (for such a
 pair the recorded answers in that order are kept for reference and not asserted). A record is a name, with file name F
-(a) or G (b), or (name, file name, record type), None for no string. Numbers past 2^31 - 1 are scenarios/name_sort.py's
-own: the Q2's 32-bit atoi saturates there, a 64-bit host's does not."""
+(a) or G (b), or (name, file name, record type), None for no string. The Q2's 32-bit atoi saturates at 2^31 - 1."""
 F, G = b'a.flac', b'b.flac'
 
 CASES = [
@@ -22,6 +21,8 @@ CASES = [
     ('numbers at the start: no number rule', '2 Unlimited', '10cc', '01', '00', ''),
     ('the same number at the start', '10 Years', '10 years', '00', '00', ''),
     ('the largest int', 'Track 2147483647', 'Track 2147483646', '01', '01', ''),
+    ('saturation, then text', 'Track 2147483648', 'Track 2147483647', '01', '01', ''),
+    ('past 32 bits, then text', 'x 9999999999', 'x 21474836470', '01', '01', ''),
     ('zero', 'Track 0', 'Track 00', '10', '10', ''),
     # stock's order is not transitive: a prefix that differs in case only switches the number rule off
     ('cycle: by the numbers', 'ab9', 'ab10', '10', '10', ''),

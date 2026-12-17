@@ -16,11 +16,6 @@ static const char *trimmed(const char *s) {
     return s;
 }
 
-static const char *sort_name_start(const char *s) {
-    s = trimmed(s);
-    return s + article(s);
-}
-
 static unsigned sort_initial(const char *s) {
     const unsigned char *p = (const unsigned char *)s;
     unsigned c = *p++;
@@ -48,30 +43,6 @@ static int sort_cjk_initial(const char *s) {
            (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff66 && c <= 0xffdc) ||
            (c >= 0x1aff0 && c <= 0x1b16f) || (c >= 0x20000 && c <= 0x2fa1f) ||
            (c >= 0x30000 && c <= 0x3347f);
-}
-
-/* -1 delegates to stock, 0/1 is the libcstl less-than result. */
-static int sort_cjk_less(const char *a, const char *b) {
-    a = sort_name_start(a);
-    b = sort_name_start(b);
-    int x = sort_cjk_initial(a), y = sort_cjk_initial(b);
-    if (!x && !y) return -1;
-    return x != y ? x < y : strcmp(a, b) < 0;
-}
-
-/* The name stock sorts a record by: its title, else its file name when the title is empty after
- * the trim. */
-static const char *sort_record_name(void *r) {
-    const char *s = P(r, REC_TITLE);
-    return *trimmed(s) ? s : P(r, REC_NAME);
-}
-
-/* Sets *out and returns 1 when the two records' names decide it, 0 to leave it to stock. */
-static int sort_decided(void *a, void *b, unsigned *out) {
-    if (language_zh()) return 0;
-    int less = sort_cjk_less(sort_record_name(a), sort_record_name(b));
-    if (less >= 0) *out = (unsigned)less;
-    return less >= 0;
 }
 
 extern void stock_name_cmp_pinyin_trampoline(void *, void *, unsigned *),
@@ -104,57 +75,72 @@ static const unsigned char PLACES[2][sizeof RANGE_END + 1] = {
       PLACE(3, 0) },
 };
 static unsigned place(unsigned c, int jp) {
+    if ((c | 32) - 'a' < 26) return PLACES[jp][3]; /* A-Z and a-z have the same place */
     unsigned k = 0;
     while (k < sizeof RANGE_END && c >= RANGE_END[k]) ++k;
     return PLACES[jp][k];
 }
 
-/* The text stock compares a record by: its name (+0x10) past the blanks toolsTrimLeft takes (tab,
- * line feed, return, space: its own test) and the article ringnav_sort_key drops, or, with nothing
- * left, its file name (+0x08) as it is. 0 when the name is missing or starts with more than 23
- * blanks. */
-static const unsigned char *name_key(void *row) {
+/* Both orders use the same trimmed title past its article. A blank title falls back to
+ * the file name, as is for stock and trimmed for the CJK check. Stock's body still decides a
+ * missing title or one with more than 23 leading blanks if the CJK check leaves it to stock. */
+static const unsigned char *name_key(void *row, const char **initial) {
     const char *s = P(row, REC_TITLE), *t = trimmed(s);
-    if (!s || t - s > 23) return 0;
-    if (!*t) return P(row, REC_NAME);
-    return (const unsigned char *)(t + article(t));
+    int valid = s && t - s <= 23;
+    if (*t) {
+        *initial = t + article(t);
+        return valid ? (const unsigned char *)*initial : 0;
+    }
+    const char *file = P(row, REC_NAME);
+    t = trimmed(file);
+    *initial = t + article(t);
+    return valid ? (const unsigned char *)file : 0;
 }
 
-/* atoi of a number's first ten digits, which is all stock takes of it */
-static int name_number(const unsigned char *s) {
-    char digits[11];
-    unsigned n = 0;
-    for (; n < 10 && DIGIT(s[n]); ++n) digits[n] = (char)s[n];
-    digits[n] = 0;
-    return atoi(digits);
+/* Stock passes the first ten digits to the Q2's 32-bit atoi, saturating at INT_MAX. */
+static unsigned name_number(const unsigned char *s) {
+    const unsigned limit = 0x7fffffff;
+    unsigned v = 0;
+    for (unsigned i = 0; i < 10 && DIGIT(s[i]); ++i) {
+        unsigned digit = s[i] - '0';
+        if (v > limit / 10 || (v == limit / 10 && digit > limit % 10)) return limit;
+        v = v * 10 + digit;
+    }
+    return v;
 }
 
-/* Stock's order, for each pair sort_decided leaves to it: most pairs a name sort weighs. Each call
- * of stock's comparator copies both names into 1 KB buffers it has cleared, and looks for a number
- * in each with a strlen for every byte. The answer is the same here from the records' own strings,
- * read once as far as the names differ. Stock's own body still answers the pairs its tables decide
- * (BY_STOCK), a record without a name, and a pair NEAR bytes don't settle. Not inlined: that keeps
- * the two entries' frames small under stock's 5,832-byte one when a pair is handed to stock's body.
- */
-__attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *less, int jp) {
+/* Stock copies both names into cleared 1 KB buffers and looks for a number with a strlen for
+ * every byte. Read the records' strings up to the first difference instead. Keep the two entries'
+ * frames small under stock's 5,832-byte one when handing a pair to stock's body. */
+enum { JAPANESE = 1, CJK_LAST = 2 };
+__attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *less, int order) {
+    const char *x, *y;
+    const unsigned char *a = name_key(ra, &x), *b = name_key(rb, &y);
+    if ((order & CJK_LAST) && ((unsigned char)*x >= 0xe0 || (unsigned char)*y >= 0xe0)) {
+        int cx = sort_cjk_initial(x), cy = sort_cjk_initial(y);
+        if (cx || cy) {
+            *less = cx != cy ? cx < cy : strcmp(x, y) < 0;
+            return;
+        }
+    }
+    int jp = order & JAPANESE;
     unsigned ta = (unsigned)I(ra, REC_TYPE), tb = (unsigned)I(rb, REC_TYPE);
-    const unsigned char *a = P(ra, REC_TITLE), *b = P(rb, REC_TITLE);
     unsigned i = 0;
     if ((ta == 4 && tb == 8) || (ta == 8 && tb == 4)) { /* record types 4 and 8: 4 first */
         *less = ta == 4;
         return;
     }
     if (!a || !b) goto stock;
-    /* two Chinese names (0xe4 to 0xe9), or in the Japanese order two kana ones (0xe3), are stock's
-     * to answer whatever follows: nothing more is read of them here */
-    unsigned ca = a[0] - 0xe3u, cb = b[0] - 0xe3u;
+    /* Two Chinese names (0xe4 to 0xe9), or in the Japanese order two kana ones (0xe3),
+     * are stock's to answer whatever follows. Stock tests the original titles here. */
+    unsigned ca = *(unsigned char *)P(ra, REC_TITLE) - 0xe3u;
+    unsigned cb = *(unsigned char *)P(rb, REC_TITLE) - 0xe3u;
     if (ca < 7 && cb < 7 && (jp ? !ca == !cb : ca && cb)) goto stock;
-    if (!(a = name_key(ra)) || !(b = name_key(rb))) goto stock;
     while (i < NEAR && a[i] == b[i] && a[i] && !DIGIT(a[i])) ++i;
     if (i == NEAR) goto stock;
     if (i && DIGIT(a[i]) && DIGIT(b[i])) {
         /* the same text up to a number in each: by the numbers, "Track 2" before "Track 10" */
-        int na = name_number(a + i), nb = name_number(b + i);
+        unsigned na = name_number(a + i), nb = name_number(b + i);
         if (na != nb) {
             *less = na < nb;
             return;
@@ -173,9 +159,9 @@ __attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *le
     }
     /* strcasecmp(a, b) < 0, from where the names first differ */
     for (const int *lower = *__ctype_tolower_loc(); i < NEAR; ++i) {
-        int x = lower[a[i]], y = lower[b[i]];
-        if (x != y || !a[i]) {
-            *less = x < y;
+        int left = lower[a[i]], right = lower[b[i]];
+        if (left != right || !a[i]) {
+            *less = left < right;
             return;
         }
     }
@@ -185,8 +171,8 @@ stock:
 
 /* libcstl's bool_t is size_t, a 32-bit word on the Q2. Both stock comparators have this ABI. */
 void ringnav_name_cmp_pinyin(void *a, void *b, unsigned *out) {
-    if (!sort_decided(a, b, out)) name_less(a, b, out, 0);
+    name_less(a, b, out, language_zh() ? 0 : CJK_LAST);
 }
 void ringnav_name_cmp(void *a, void *b, unsigned *out) {
-    if (!sort_decided(a, b, out)) name_less(a, b, out, 1);
+    name_less(a, b, out, JAPANESE | (language_zh() ? 0 : CJK_LAST));
 }

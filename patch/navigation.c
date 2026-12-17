@@ -1386,13 +1386,14 @@ static int clip_surface(canvas_t *canvas, menu_t *m, rect_t *old) {
 /* Library sorting ignores a leading "The ", "A " or "An " (Apple's rule) when a name follows it:
  * the length to skip, else 0. */
 unsigned article(const char *s) {
-    for (const char *a = "the a an "; *a;) {
-        unsigned n = 0;
-        while (a[n] != ' ' && (s[n] | 32) == a[n]) ++n;
-        if (a[n] == ' ' && s[n] == ' ' && (unsigned char)s[n + 1] > ' ') return n + 1;
-        while (*a++ != ' ') {}
-    }
-    return 0;
+    unsigned n;
+    if ((s[0] | 32) == 'a')
+        n = (s[1] | 32) == 'n' ? 2 : 1;
+    else if ((s[0] | 32) == 't' && (s[1] | 32) == 'h' && (s[2] | 32) == 'e')
+        n = 3;
+    else
+        return 0;
+    return s[n] == ' ' && (unsigned char)s[n + 1] > ' ' ? n + 1 : 0;
 }
 
 /* Text centred in r in the default font at px, in color; text color and alignment are restored,
