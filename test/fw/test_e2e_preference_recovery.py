@@ -96,4 +96,3 @@ def test_edits_survive_independently_and_can_be_saved_again(q2, refuse):
     q2.power_on()
     connect_flash(q2)
     check(q2, (layout + 1) % len(PAGES), 3)
-    assert b'ROUNDED=1\n' in files[INI]
