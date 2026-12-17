@@ -637,7 +637,7 @@ static int group_queue(void *q, int keep) {
         groups[i] = (unsigned short)(rows ? group_index((void *)order, rows, i, r) : i);
         if (rows) rows[i] = (queue_row){ r, i };
     }
-    if (!s.shuffle || s.shuffle == 3) {
+    if (rows && (!s.shuffle || s.shuffle == 3)) {
         qsort(rows, n, sizeof *rows, group_before);
         for (unsigned i = 0; i < n; ++i) s.ranks[rows[i].ordinal] = (unsigned short)i;
     }
