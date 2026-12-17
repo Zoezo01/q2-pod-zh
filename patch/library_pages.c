@@ -452,20 +452,13 @@ static void fav_titles(void *list, int n) {
     free(slot);
     if (songs) deque_destroy(songs);
 }
-/* Playlists bypass songtable; filter their displayed copies, never their stored rows (Cover
- * Flow's turned playlist too). */
+/* Playlists keep hidden music. The stored history and favourites views follow Discovery. */
+static int playlist_row(void *r) { return I(r, REC_TYPE) != 8 || !spoken(P(r, REC_PATH)); }
+static int stored_row(void *r) {
+    return I(r, REC_TYPE) != 8 || !library_scope_hidden(P(r, REC_PATH));
+}
 int music_records(void *list, int discovery) {
-    unsigned n = deque_size(list), kept = 0;
-    for (unsigned i = 0; i < n; ++i) {
-        void *r = deque_at(list, i);
-        const char *path = P(r, REC_PATH);
-        if (I(r, REC_TYPE) == 8 && (discovery ? library_scope_hidden(path) : spoken(path)))
-            continue;
-        if (kept != i) song_swap(list, kept, r);
-        ++kept;
-    }
-    for (; n > kept; --n) deque_pop_back(list);
-    return (int)kept;
+    return (int)songs_keep(list, deque_size(list), discovery ? stored_row : playlist_row);
 }
 static const char *genre_name(void) {
     return g_local_classinfo_save[0xc] ? (const char *)0

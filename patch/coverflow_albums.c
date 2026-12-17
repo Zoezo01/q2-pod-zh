@@ -59,13 +59,6 @@ void songs_order(void *list, unsigned *to, unsigned n) {
             to[j] = j + 1;
         }
 }
-/* dst emptied and given src's rows; src destroyed. */
-void songs_replace(void *dst, void *src) {
-    deque_clear(dst);
-    deque_assign(dst, src);
-    deque_destroy(src);
-}
-
 /* Its rows (*count its result) in a deque of their own; shared with queue_menu.c. */
 void *staged(int (*query)(void *), void *arg, int *count) {
     void *out = song_list();

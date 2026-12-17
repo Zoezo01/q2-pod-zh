@@ -393,10 +393,22 @@ int rate_kept(int k, unsigned key); /* ratings.c: the kept hearts of row key in 
 /* tag_split.c: Split Artists is on, and whether a tag names a name (Also Appears On's own test). */
 int tag_split_artists(void);
 int tag_split_has(const char *tag, const char *name, int artists);
-/* coverflow_albums.c: dst given src's rows; src destroyed */
-void songs_replace(void *dst, void *src);
 /* Exchange distinct rows and return row's new address. */
 void *song_swap(void *list, unsigned at, void *row);
+#ifdef deque_at
+/* Compact a listing in its original order. Only the discarded rows lose their strings. */
+static inline unsigned songs_keep(void *list, unsigned n, int (*keep)(void *)) {
+    unsigned kept = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        void *r = deque_at(list, i);
+        if (!keep(r)) continue;
+        if (kept != i) song_swap(list, kept, r);
+        ++kept;
+    }
+    for (; n > kept; --n) deque_pop_back(list);
+    return kept;
+}
+#endif
 void songs_order(void *list, unsigned *to, unsigned n); /* consumes the one-based destinations */
 void *song_list(void);            /* coverflow_albums.c: an empty stSongInfo deque */
 void *favourites_of(void *songs); /* ratings.c: songs' My Fav ones, 0 for none */

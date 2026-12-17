@@ -330,6 +330,10 @@ static int listed(const char *path) {
         if (*l == 'i' && !strcmp(l + 1, path + sizeof LIB_DIR - 1)) return 1;
     return 0;
 }
+static int import_row(void *r) {
+    const char *path = P(r, REC_PATH);
+    return path && listed(path);
+}
 
 /* M3U_DIR_CALL: importPlayList's listing of LIB_DIR's playlists; while a card app's request
  * imports, only the files it named, so the user's own exports there aren't imported again over
@@ -337,13 +341,5 @@ static int listed(const char *path) {
 int addon_m3u_dir(const char *dir, void *dq) {
     ringnav_wdt_long(); /* the import reads every listed song's tags next, on this thread */
     int n = toolsGetDirectoryM3u8(dir, dq);
-    if (!libup.only) return n;
-    void *kept = song_list();
-    for (unsigned i = 0; i < deque_size(dq); ++i) {
-        void *r = deque_at(dq, i);
-        const char *p = P(r, REC_PATH);
-        if (p && listed(p)) _deque_push_back(kept, r);
-    }
-    songs_replace(dq, kept);
-    return (int)deque_size(dq);
+    return libup.only ? (int)songs_keep(dq, deque_size(dq), import_row) : n;
 }

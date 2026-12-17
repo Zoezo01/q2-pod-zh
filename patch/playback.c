@@ -2063,23 +2063,16 @@ int ringnav_checkfw(widget_t *win, void *ctx) {
  * and joins of a subfolder's path fit. A listing with none is left as stock made it.
  * ponytail: the folder is bounded; each name in it is listed as stock lists it. */
 extern int stock_load_directory_trampoline(const char *dir);
-static int no_path(void *r) { return I(r, REC_TYPE) == 4 && !P(r, REC_PATH); }
+static int reachable(void *r) { return I(r, REC_TYPE) != 4 || P(r, REC_PATH); }
 int ringnav_load_directory(const char *dir) {
-    unsigned n = dir ? strlen(dir) : 0x400, i = 0;
-    if (n >= 0x400) {
+    if (!dir || strlen(dir) >= 0x400) {
         deque_clear(P(tools_pdeq_directory, 0));
         return 0;
     }
     int got = stock_load_directory_trampoline(dir);
     void *dq = P(tools_pdeq_directory, 0);
-    unsigned size = deque_size(dq);
-    while (i < size && !no_path(deque_at(dq, i))) ++i;
-    if (i == size) return got;
-    void *kept = song_list();
-    for (i = 0; i < size; ++i)
-        if (!no_path(deque_at(dq, i))) _deque_push_back(kept, deque_at(dq, i));
-    songs_replace(dq, kept);
-    return (int)deque_size(dq);
+    unsigned size = deque_size(dq), kept = songs_keep(dq, size, reachable);
+    return kept == size ? got : (int)kept;
 }
 
 /* Stock passes its audio extension list and the final dot suffix in folder and scan paths.

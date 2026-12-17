@@ -7910,13 +7910,14 @@ class Library:
 
 
 def test_an_apps_request_scans_then_imports_what_it_names_and_answers(fw):
-    lib = Library(fw, 'a.m3u', 'b.m3u', 'c.m3u', 'mine.m3u', playlists=[b'c'])
+    lib = Library(fw, 'mine.m3u', 'a.m3u', 'c.m3u', 'b.m3u', playlists=[b'c'])
     lib.request(f'7\nscan\nimport {LIB_DIR}a.m3u\nadd {LIB_DIR}b.m3u\nadd {LIB_DIR}c.m3u\n'.encode())
     lib.poll()
     assert lib.scans == 1 and lib.imports == [] and lib.answer() is None
     lib.poll()
     # what it named, but not an add whose playlist is there already, nor the user's own export beside them
     assert lib.imports == [[b'a.m3u', b'b.m3u']] and not libup(fw).only
+    assert not fw.calls('fw__deque_push_back') and not fw.calls('fw_deque_assign')
     assert lib.answer() == f'7 ok\nexists {LIB_DIR}c.m3u\n'.encode() and lib.toasts == [b'Playlists updated']
     lib.poll()
     assert lib.scans == 1 and len(lib.imports) == 1 and libup(fw).state == L_IDLE  # done once
