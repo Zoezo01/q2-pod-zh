@@ -1038,6 +1038,35 @@ def test_shuffle_albums_plays_each_album_whole_in_turn_as_up_next_said(q2):
         assert tracks == sorted(tracks)  # and in its order
 
 
+def test_a_replay_from_view_queue_replaces_the_gapless_preload_then_the_pass_plays_on(q2):
+    from test_e2e_shuffle_wake import hold_row  # imports this file
+
+    files, tags = music_card()
+    q = q2(files, tags)
+    C.c_ubyte.from_address(O['MCL_GAPLESS']).value = 1
+    q.mcl.fd = 7  # the player's socket
+    q.update()
+    shuffle_albums(q)
+    first = title_of(q, q.opened[0])
+    upcoming = [title for title, _ in up_next(q)]
+
+    q.play_for(SONG - 6)
+    assert [title_of(q, path) for path in q.preloads] == upcoming[:1]
+    hold_row(q, 1)  # already next, so the decoder opened ahead should take over
+    q.play_for(SONG)
+    assert q.gapless == q.opened[1:] and not q.sent
+    assert [title_of(q, path) for path in q.preloads] == upcoming[:2]
+
+    # Six seconds before the second change, ask to hear the first song again.
+    hold_row(q, 0)
+    assert q.sent == [rb'{mcl-closegapless\null}']
+    assert [title for title, _ in up_next(q)] == [first] + upcoming[1:]
+    q.back()
+    q.play_for(6 + len(upcoming) * SONG)
+    assert [title_of(q, path) for path in q.opened] == [first, upcoming[0], first] + upcoming[1:]
+    assert [title_of(q, path) for path in q.gapless] == upcoming and q.status == STOPPED
+
+
 def test_a_pick_from_up_next_plays_it_and_previous_gives_back_what_it_jumped(q2):
     files, tags = music_card()
     q = q2(files, tags)
