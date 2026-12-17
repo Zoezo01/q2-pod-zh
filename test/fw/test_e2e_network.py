@@ -1593,6 +1593,31 @@ def test_a_skipped_tidal_track_drops_its_copy_and_the_next_one_is_kept(w, low):
     assert w.card.tree(TIDAL) == {'456-2.flac': second} and w.ui.started == 1  # one thread, one transfer at a time
 
 
+def test_skipping_to_a_cached_tidal_track_drops_the_partial_copy_and_replay_fetches_it_again(w, low):
+    q = TidalQueue(w, low)
+    q.add('123')
+    q.add('456')
+    first, second = b'fLaC' + bytes(150000), b'fLaC' + b'\1' * 100000
+    w.card.put(TIDAL + '/456-2.flac', second, count=False)
+
+    def skip(sent):
+        if sent == 50000:
+            q.play(cdn(2), '456')  # a cache hit, so no new transfer replaces the old one
+
+    w.net.route(cdn(1), Reply(200, first, chunk=50000, during=skip))
+    q.play(cdn(1), '123')
+    w.ui.run(0)
+    assert q.played == [cdn(1), TIDAL + '/456-2.flac'] and w.net.asked == [cdn(1)]
+    assert w.card.tree(TIDAL) == {'456-2.flac': second}
+
+    again = cdn(1, token=2)
+    w.net.route(again, Reply(200, first))
+    q.play(again, '123')
+    w.ui.run(0)
+    assert q.played[-1] == again and w.net.asked == [cdn(1), again]
+    assert w.card.tree(TIDAL) == {'123-2.flac': first, '456-2.flac': second}
+
+
 # Online match: lyrics for the playing song, found, saved beside it and loaded; the cover search
 
 def keywords(w, title, album, artist):
