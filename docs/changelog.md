@@ -17,6 +17,7 @@
   - If the Q2 can’t save your **Now Playing** layout, it tells you and keeps the previous layout.
   - Card themes can tint the lines on grey icons in More and Quick Settings while keeping the discs grey. A theme’s Home mark replaces its selection picture on Home, including the Settings list.
   - On **Now Playing**, themes can show steady playing and paused indicators and set each label’s text colour to suit the artwork behind it.
+  - Card apps that control the player now see the Q2’s **Play Mode**: Shuffle, Repeat One and Repeat All no longer read as off, and an app can turn them off.
 - **2.0.4**:
   - The App Store has room for 96 official listings and 16 of your own. It checks for new versions only for apps with a recorded installation version.
   - On Home, highlight **Library** and hold Play/Pause to open **Update Library**.
