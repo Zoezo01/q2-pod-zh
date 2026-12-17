@@ -21,7 +21,10 @@ def connect_flash(q2):
     def read(path, section, key, out, default, *_):
         if (name(section), name(key)) != ('IPOD', 'NPCENTRED'):
             return q2.read_config(path, section, key, out, default)
-        value = re.search(rb'^NPCENTRED=(\d+)$', files[name(path)], re.M)[1]
+        match = re.search(rb'^NPCENTRED=(\d+)$', files[name(path)], re.M)
+        if match is None:
+            return q2.read_config(path, section, key, out, default)
+        value = match[1]
         C.memmove(out, value + b'\0', len(value) + 1)
         return 0
 
