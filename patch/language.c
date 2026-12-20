@@ -329,6 +329,10 @@ static int picks_add(const char *dir, void *unused) {
     void *t = opendir(dir);
     for (struct dirent *f; t && (f = readdir(t)) && lg.picks < LANG_PICKS;) {
         int i = lg.picks, dup = 0;
+        /* 中文版：我们的语言包只提供简体中文；旧版包或解压残留在 .pod-zh/lang 里的其他语言表
+         * 一律不收，语言列表只剩下 English 与 简体中文。 */
+        if (!tk_strcmp(dir, "/mnt/mmc/.pod-zh/lang") && tk_strcmp(f->d_name, "zh_CN.tsv"))
+            continue;
         if (!table_code(f->d_name, lg.code[i])) continue;
         for (int j = 0; j < i; ++j) dup |= !strcmp(lg.code[j], lg.code[i]);
         tk_snprintf(lg.file[i], sizeof lg.file[i], "%s/%s", dir, f->d_name);
