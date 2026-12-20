@@ -223,7 +223,7 @@ int langpack_ver(const char *asset, char *out, unsigned n) {
     static const char pre[] = "langs-zh-";
     if (!asset || strncmp(asset, pre, sizeof pre - 1)) return 0;
     const char *v = asset + sizeof pre - 1, *e = strstr(v, ".zip");
-    if (!e || e == v || (unsigned)(e - v) >= n) return 0;
+    if (!e || strcmp(e, ".zip") || e == v || (unsigned)(e - v) >= n) return 0;
     for (const char *c = v; c < e; ++c)
         if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || *c == '.' || *c == '-'))
             return 0;

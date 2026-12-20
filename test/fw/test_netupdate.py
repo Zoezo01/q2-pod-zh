@@ -269,6 +269,21 @@ def github(tag='1.0', *assets):
     return ('{"url":"x","assets_url":"y","tag_name":"%s","name":"Release","assets":[%s],"body":"notes"}' % (tag, rows)).encode()
 
 
+@pytest.mark.parametrize('asset,ver', [
+    (b'langs-zh-1.zip', '1'), (b'langs-zh-2.zip', '2'), (b'langs-zh-2026.12.zip', '2026.12'),
+    (b'langs-zh-1a.zip', '1a'), (b'langs-zh-1.zip.bak', None), (b'langs-zh-.zip', None),
+    (b'langs-zh-1.rar', None), (b'langs-zh_1.zip', None), (b'other-1.zip', None), (b'', None),
+])
+def test_a_language_pack_s_version_comes_from_its_asset_name(fw, asset, ver):
+    """中文版：语言包的版本在资产名 langs-zh-<版本>.zip 里（netupdate.c langpack_ver）；不合格式的不当版本。"""
+    out = block(fw, 32)
+    fn = fw.fn('langpack_ver', C.c_int, C.c_char_p, C.c_void_p, C.c_uint)
+    assert bool(fn(asset, out, 32)) == (ver is not None)
+    if ver is not None:
+        assert C.string_at(out) == ver.encode()
+    assert fn(b'langs-zh-too-long-for-the-buffer.zip', out, 8) == 0
+
+
 def test_the_first_zip_of_a_release(fw):
     assert release(fw, github('1.0', ('notes.txt', 9), ('a.zip', 5), ('b.zip', 6))) == (b'1.0', b'https://h/a.zip', 5)
 
@@ -2981,7 +2996,7 @@ def test_a_release_gone_since_takes_its_update_away(fw, latest):
 # An install goes by the list as it is now, fetched as the install starts. The page's rows may be the card's
 # list of days ago, and a repo dropped since then must not install (GHSA-8wpr-pmqx-538x): on that list its
 # release was fetched and unpacked onto the card in each of the three ways below.
-LIST_URL = b'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list'
+LIST_URL = b'https://raw.githubusercontent.com/Zoezo01/q2-pod-zh/main/sources.list'  # 中文版：清单在本仓库
 THEMES_URL = b'https://raw.githubusercontent.com/DiamondBond/q2-pod-themes/main/themes.list'
 FOO_APP = b'/mnt/mmc/.foo/q2-foo'
 
