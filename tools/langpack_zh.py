@@ -36,7 +36,8 @@ ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 def entries(upstream, zh=None):
     """(name, bytes) pairs for our pack, from the upstream langs.zip bytes and our zh_CN.tsv bytes."""
-    zh = ZH.read_bytes() if zh is None else zh
+    # Windows 的工作树可能把换行转成 CRLF：表的内容一律按 LF 进包（和服务器构建出来的一致）
+    zh = ZH.read_bytes().replace(b'\r\n', b'\n') if zh is None else zh
     if not zh.startswith(b'# '):
         raise ValueError(f'{ZH}: a table starts with "# " and the language name')
     out = []
@@ -84,7 +85,7 @@ def verify(data):
                 bad.append(f'unsafe name: {n}')
         if ROOT_DIR + 'q2app' in names and b'lang=1' not in z.read(ROOT_DIR + 'q2app'):
             bad.append('q2app does not say lang=1')
-        if ROOT_DIR + 'lang/zh_CN.tsv' in names and z.read(ROOT_DIR + 'lang/zh_CN.tsv') != ZH.read_bytes():
+        if ROOT_DIR + 'lang/zh_CN.tsv' in names and z.read(ROOT_DIR + 'lang/zh_CN.tsv') != ZH.read_bytes().replace(b'\r\n', b'\n'):
             bad.append('zh_CN.tsv is not lang/zh_CN.tsv')
         if '.q2/apps/pod-zh.tag' in names and z.read('.q2/apps/pod-zh.tag') != str(LANGPACK_VERSION).encode():
             bad.append('pod-zh.tag is not the version')
