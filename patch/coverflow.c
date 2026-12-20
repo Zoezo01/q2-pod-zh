@@ -1639,6 +1639,7 @@ static int closed(void *ctx, event_t *event) {
 }
 
 /* A Coverflow page: the covers' moves and release are taken here (touch). */
+extern int library_fill_running(void); /* onlinematch.c：补全封面与歌词正在运行 */
 static widget_t *open_page(void) {
     /* 中文版：补全封面与歌词运行时独占资料库共享列表，进 Cover Flow 会画到已释放的记录 */
     if (library_fill_running()) {
