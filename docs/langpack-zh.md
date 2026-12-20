@@ -51,4 +51,4 @@ python3 tools/langpack.py check en.tsv lang/zh_CN.tsv                   # 译表
 - `INSTALL-zh.md`、`SHA256.txt`：说明与校验。
 
 下载：`https://github.com/Zoezo01/q2-pod-zh/releases/latest/download/langs-zh-<N>.zip`；
-手动安装就解压到卡根（得到 `.pod-zh/`，zip 自带 `.q2/apps/pod-zh.tag`，商店认得出已安装的版本）。
+手动安装就解压到卡根目录（得到 `.pod-zh/`，zip 自带 `.q2/apps/pod-zh.tag`，商店认得出已安装的版本）。
