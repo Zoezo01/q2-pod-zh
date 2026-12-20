@@ -22,3 +22,4 @@ graphify-out/
 # graphify install regenerates these per agent
 .claude/skills/
 .agents/skills/
+构建产物-*/
