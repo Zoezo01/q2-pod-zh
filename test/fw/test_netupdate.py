@@ -276,7 +276,7 @@ def github(tag='1.0', *assets):
 ])
 def test_a_language_pack_s_version_comes_from_its_asset_name(fw, asset, ver):
     """中文版：语言包的版本在资产名 langs-zh-<版本>.zip 里（netupdate.c langpack_ver）；不合格式的不当版本。"""
-    out = block(fw, 32)
+    out = block(fw, size=32)
     fn = fw.fn('langpack_ver', C.c_int, C.c_char_p, C.c_void_p, C.c_uint)
     assert bool(fn(asset, out, 32)) == (ver is not None)
     if ver is not None:
