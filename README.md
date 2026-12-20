@@ -69,4 +69,4 @@
 
 ## 致谢
 
-固件的一切核心能力都来自上游 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（GPL-3.0），本仓库只做中文化分发与少量功能补丁。问题反馈请优先到[上游仓库](https://github.com/DiamondBond/q2-pod/issues)；译法与中文版的 bug 在[本仓库的 Issues](https://github.com/Zoezo01/q2-pod-zh/issues) 提出。
+固件的一切核心能力都来自上游 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（GPL-3.0），本仓库只做中文化分发与少量功能补丁。汉化的底子参考了 [Ericwyn/q2-pod](https://github.com/Ericwyn/q2-pod)（同一项目的简体中文汉化分支），术语表与译法风格大多沿用它的用词。问题反馈请优先到[上游仓库](https://github.com/DiamondBond/q2-pod/issues)；译法与中文版的 bug 在[本仓库的 Issues](https://github.com/Zoezo01/q2-pod-zh/issues) 提出。
