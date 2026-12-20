@@ -201,8 +201,7 @@ static int bar_word_sync(void *bar) {
         if (w > 0 && (I(st.play_word, W_X) != x || I(st.play_word, W_W) != w))
             widget_move_resize(st.play_word, x, I(st.bar_title, W_Y), w, I(st.bar_title, W_H));
         int vis = show;
-        if (!!widget_get_visible(st.bar_title) != !vis)
-            widget_set_visible(st.bar_title, !vis, 0);
+        if (!!widget_get_visible(st.bar_title) != !vis) widget_set_visible(st.bar_title, !vis, 0);
     } else {
         show = playing;
         int x = word_x();
@@ -214,8 +213,9 @@ static int bar_word_sync(void *bar) {
     int was_vis = widget_get_visible(st.play_word), changed = key != st.word_key;
     if (changed) {
         st.word_key = key, st.word = status;
-        widget_set_text_utf8(st.play_word,
-                             status == 2 ? tr("Now Playing word") : status == 3 ? tr("Paused word") : "");
+        widget_set_text_utf8(st.play_word, status == 2   ? tr("Now Playing word")
+                                           : status == 3 ? tr("Paused word")
+                                                         : "");
         theme_font(st.play_word, ROLE_BAR, FONT_ROW);
         if (!st.bar_title) {
             static const char *const states[] = { "normal", "focused", "disable" };

@@ -796,9 +796,11 @@ static void covers(void) {
     free(body);
 }
 
-/* ---- Library fill: every album's lyrics, then every album's cover, then the songs without an album
+/* ---- Library fill: every album's lyrics, then every album's cover, then the songs without an
+ album
 
- * Playback settings' 补全封面与歌词 (navigation.c) runs this over the whole card: no thread may touch
+ * Playback settings' 补全封面与歌词 (navigation.c) runs this over the whole card: no thread may
+ touch
  * stock's song records, so the UI thread hands the worker one item at a time (ringnav_album_tracks'
  * copies in lf.tracks, or a lone song from ringnav_fill_songs) and the worker only does network and
  * file work. Each pass of library_fill_tick, from ringnav_sleep, joins the finished item and starts
@@ -808,7 +810,7 @@ static void covers(void) {
  * The card's songs without an album tag (stock's Unknown Album, one record each, no folder cover)
  * have a pass of their own, searched by their own title and artist. */
 extern int ringnav_fill_albums(int (*row)(void *ctx, const char *album, const char *artist,
-                                         const char *path),
+                                          const char *path),
                                void *ctx);
 extern void *ringnav_album_tracks(const char *album, int *n);
 extern int ringnav_fill_songs(int (*row)(void *ctx, const char *title, const char *artist,
@@ -816,10 +818,12 @@ extern int ringnav_fill_songs(int (*row)(void *ctx, const char *title, const cha
                               void *ctx);
 extern void coverflow_refresh_art(void);
 
-#define LF_MAX 4096       /* albums kept; a bigger library fills its first LF_MAX and stops */
+#define LF_MAX 4096            /* albums kept; a bigger library fills its first LF_MAX and stops */
 #define LF_COVER_MAX (1 << 19) /* a 500 or 600 px JPEG; anything larger is not a cover */
-#define LF_SONG_MAX 4096  /* songs without an album, kept: a bigger set fills its first LF_SONG_MAX */
-#define LF_PULSE_MS 300   /* the spinner's turn: faster than stock's 120 ms bump, slower than a pass */
+#define LF_SONG_MAX                                                                                \
+    4096 /* songs without an album, kept: a bigger set fills its first LF_SONG_MAX */
+#define LF_PULSE_MS                                                                                \
+    300 /* the spinner's turn: faster than stock's 120 ms bump, slower than a pass */
 enum { LF_OFFLINE = 1, LF_CARD }; /* why the fill ended before the card was walked */
 
 typedef struct {
@@ -832,25 +836,26 @@ typedef struct {
 } lf_song;
 
 static struct {
-    lf_album *v;      /* the albums, from stock's database, one row each */
-    unsigned n, at;   /* how many, and the one being worked */
-    lf_song *song;    /* the albumless songs, likewise */
+    lf_album *v;    /* the albums, from stock's database, one row each */
+    unsigned n, at; /* how many, and the one being worked */
+    lf_song *song;  /* the albumless songs, likewise */
     unsigned sn;
-    int phase;        /* 0 idle, 1 albums' lyrics, 2 albums' covers, 3 albumless songs' lyrics */
+    int phase; /* 0 idle, 1 albums' lyrics, 2 albums' covers, 3 albumless songs' lyrics */
     volatile int cancel;
     unsigned long thread;
     volatile int running; /* the worker's, until it returns */
     lyr_track *tracks;    /* the current album's or song's, collected on the UI thread */
     unsigned tn;
-    unsigned pulse;       /* the spinner's frame, turned by library_fill_tick */
+    unsigned pulse; /* the spinner's frame, turned by library_fill_tick */
     unsigned pulse_at;
-    unsigned unanswered;  /* items in a row LRCLIB never answered for */
-    int stop;             /* LF_OFFLINE, LF_CARD: why the fill ended, for the toast */
+    unsigned unanswered; /* items in a row LRCLIB never answered for */
+    int stop;            /* LF_OFFLINE, LF_CARD: why the fill ended, for the toast */
     unsigned lyric_saved, cover_written, skipped;
-    int diag;         /* bit 0: the albums query failed, bit 1: the songs query failed */
+    int diag; /* bit 0: the albums query failed, bit 1: the songs query failed */
 } lf;
 
-/* What the last start read: albums, songs, and the queries' failures (bit 0 albums, bit 1 songs). */
+/* What the last start read: albums, songs, and the queries' failures (bit 0 albums, bit 1 songs).
+ */
 void library_fill_counts(int *albums, int *songs, int *diag) {
     if (albums) *albums = (int)lf.n;
     if (songs) *songs = (int)lf.sn;
@@ -915,8 +920,8 @@ static int lf_song_take(void *ctx, const char *title, const char *artist, const 
 }
 
 /* The covers a folder may already hold (stock's own art file names), cover.jpg written last. */
-static const char *const lf_cover_names[] = { "cover.jpg", "cover.jpeg", "cover.png", "folder.jpg",
-                                              "folder.jpeg", "folder.png" };
+static const char *const lf_cover_names[] = { "cover.jpg",  "cover.jpeg",  "cover.png",
+                                              "folder.jpg", "folder.jpeg", "folder.png" };
 
 /* data's len bytes at path through path.part, renamed once whole; 1 if it was. */
 static int lf_write(const char *path, const char *data, unsigned len) {
@@ -935,8 +940,10 @@ static int lf_write(const char *path, const char *data, unsigned len) {
  * whose {size} stands for the width asked for. The Chinese catalogue has the releases MusicBrainz
  * usually has none of, so this is asked before it. */
 static int kg_url(char *out, unsigned n, const char *album, const char *artist) {
-    const char *part[] = { "http://mobilecdn.kugou.com/api/v3/search/song?format=json&pagesize=3&keyword=",
-                           *artist ? artist : album, "%20", *artist ? album : "" };
+    const char *part[] = {
+        "http://mobilecdn.kugou.com/api/v3/search/song?format=json&pagesize=3&keyword=",
+        *artist ? artist : album, "%20", *artist ? album : ""
+    };
     return url_join(out, n, part, 4, 0);
 }
 
@@ -956,9 +963,10 @@ static int kg_art(const char *img, char *out) {
     return 1;
 }
 
-/* The cover Kugou has for the album, saved to path: one search names the album ids, one info request
- * per id gives the picture, the first that downloads wins. 1 if written. */
-static int kg_cover_save(const char *album, const char *artist, const char *path, volatile int *cancel) {
+/* The cover Kugou has for the album, saved to path: one search names the album ids, one info
+ * request per id gives the picture, the first that downloads wins. 1 if written. */
+static int kg_cover_save(const char *album, const char *artist, const char *path,
+                         volatile int *cancel) {
     char url[3 * 0x300 + 128];
     int ids[3], n = 0;
     char *body = kg_url(url, sizeof url, album, artist) ? get(url, COVER_MAX, cancel, 0) : 0;
@@ -976,7 +984,8 @@ static int kg_cover_save(const char *album, const char *artist, const char *path
     for (int i = 0; i < n && !*cancel; ++i) {
         unsigned len = 0;
         char art[0x200];
-        snprintf(url, sizeof url, "http://mobilecdn.kugou.com/api/v3/album/info?format=json&albumid=%d", ids[i]);
+        snprintf(url, sizeof url,
+                 "http://mobilecdn.kugou.com/api/v3/album/info?format=json&albumid=%d", ids[i]);
         body = get(url, COVER_MAX, cancel, 0);
         json = body ? cJSON_Parse(body) : 0;
         const char *img = json ? str(cJSON_GetObjectItem(json, "data"), "imgurl") : 0;
@@ -996,15 +1005,18 @@ static int kg_cover_save(const char *album, const char *artist, const char *path
 /* The album's cover saved to path: Kugou's first, since it has the Chinese releases MusicBrainz
  * usually lacks; else the Cover Art Archive's front of one of MusicBrainz's first four release
  * groups, else iTunes' first 600 px artwork. 1 if written, 0 otherwise. */
-static int lf_cover_save(const char *album, const char *artist, const char *path, volatile int *cancel) {
+static int lf_cover_save(const char *album, const char *artist, const char *path,
+                         volatile int *cancel) {
     char url[3 * 0x300 + 128];
     static void *caa_curl; /* the Cover Art Archive's connection, kept for the covers after */
     if (kg_cover_save(album, artist, path, cancel)) return 1;
     char *body = mb_url(url, sizeof url, album, artist) ? get(url, COVER_MAX, cancel, 0) : 0;
-    void *json = body ? cJSON_Parse(body) : 0, *list = json ? cJSON_GetObjectItem(json, "releases") : 0;
+    void *json = body ? cJSON_Parse(body) : 0,
+         *list = json ? cJSON_GetObjectItem(json, "releases") : 0;
     int n = list ? cJSON_GetArraySize(list) : 0, done = 0;
     for (int i = 0; i < n && i < 4 && !done && !*cancel; ++i) {
-        const char *id = str(cJSON_GetObjectItem(cJSON_GetArrayItem(list, i), "release-group"), "id");
+        const char *id =
+            str(cJSON_GetObjectItem(cJSON_GetArrayItem(list, i), "release-group"), "id");
         char art[0x200];
         if (!id || strlen(id) != 36 || !caa(id, art, &caa_curl)) continue;
         unsigned len = 0;
@@ -1054,7 +1066,8 @@ static void *lf_lyrics_worker(void *unused) {
     lf.unanswered = lf_job.saved || lf_job.none || lf_job.had
                         ? 0
                         : lf.unanswered + (unsigned)(lf_job.failed ? lf_job.failed : 1);
-    if (lf_job.state == LJ_CARD) lf.stop = LF_CARD; /* the card can't be written: nothing left to do */
+    if (lf_job.state == LJ_CARD)
+        lf.stop = LF_CARD; /* the card can't be written: nothing left to do */
     lf.running = 0;
     return 0;
 }
@@ -1114,8 +1127,10 @@ static int lf_song_collect(unsigned at) {
 }
 
 static void lf_clear(void) {
-    for (unsigned i = 0; i < lf.n; ++i) free(lf.v[i].album), free(lf.v[i].artist), free(lf.v[i].dir);
-    for (unsigned i = 0; i < lf.sn; ++i) free(lf.song[i].path), free(lf.song[i].title), free(lf.song[i].artist);
+    for (unsigned i = 0; i < lf.n; ++i)
+        free(lf.v[i].album), free(lf.v[i].artist), free(lf.v[i].dir);
+    for (unsigned i = 0; i < lf.sn; ++i)
+        free(lf.song[i].path), free(lf.song[i].title), free(lf.song[i].artist);
     free(lf.v), lf.v = 0;
     free(lf.song), lf.song = 0;
     free(lf.tracks), lf.tracks = 0;
@@ -1133,7 +1148,8 @@ static void lf_finish(void) {
     if (lf.stop == LF_CARD)
         snprintf(note, sizeof note, tr("Fill stopped (cannot write to card): lyrics %d"), saved);
     else if (lf.stop == LF_OFFLINE)
-        snprintf(note, sizeof note, tr("Fill stopped (cannot reach LRCLIB): lyrics %d, covers %d"), saved, covers);
+        snprintf(note, sizeof note, tr("Fill stopped (cannot reach LRCLIB): lyrics %d, covers %d"),
+                 saved, covers);
     else if (lf.cancel)
         snprintf(note, sizeof note, tr("Fill stopped: lyrics %d, covers %d"), saved, covers);
     else
@@ -1158,9 +1174,12 @@ static int cf_busy(void) {
 }
 static void lf_step(void) {
     if (cf_busy()) return;
-    if (lf.phase == 1 && lf.at >= lf.n) lf.phase = 2, lf.at = 0;
-    else if (lf.phase == 2 && lf.at >= lf.n) lf.phase = 3, lf.at = 0;
-    else if (lf.phase == 3 && lf.at >= lf.sn) return lf_finish();
+    if (lf.phase == 1 && lf.at >= lf.n)
+        lf.phase = 2, lf.at = 0;
+    else if (lf.phase == 2 && lf.at >= lf.n)
+        lf.phase = 3, lf.at = 0;
+    else if (lf.phase == 3 && lf.at >= lf.sn)
+        return lf_finish();
     if (lf.phase == 1) {
         if (!lf_collect(lf.at) || !lf.tn) {
             free(lf.tracks), lf.tracks = 0, lf.tn = 0;
@@ -1192,7 +1211,8 @@ static void lf_step(void) {
 void library_fill_tick(void) {
     if (!lf.phase) return;
     unsigned now = time_now_ms();
-    if (now - lf.pulse_at >= LF_PULSE_MS) lf.pulse_at = now, ++lf.pulse; /* the row turns while it works */
+    if (now - lf.pulse_at >= LF_PULSE_MS)
+        lf.pulse_at = now, ++lf.pulse; /* the row turns while it works */
     if (lf.running) return;
     if (lf.thread) {
         pthread_join(lf.thread, 0);
@@ -1248,7 +1268,8 @@ int library_fill_start(void) {
     lf.v = 0, lf.song = 0, lf.tracks = 0;
     lf.n = lf.sn = lf.at = lf.tn = 0, lf.phase = 0, lf.cancel = 0, lf.running = 0;
     lf.unanswered = 0, lf.stop = 0, lf.lyric_saved = lf.cover_written = lf.skipped = 0;
-    if (!(lf.v = calloc(LF_MAX, sizeof *lf.v)) || !(lf.song = calloc(LF_SONG_MAX, sizeof *lf.song))) {
+    if (!(lf.v = calloc(LF_MAX, sizeof *lf.v)) ||
+        !(lf.song = calloc(LF_SONG_MAX, sizeof *lf.song))) {
         lf_clear();
         return 0;
     }
@@ -1263,7 +1284,6 @@ int library_fill_start(void) {
     lf.phase = lf.n ? 1 : 3;
     return 1;
 }
-
 
 /* Smart Wi-Fi (smart_wifi.c smart_needed): Download Album Lyrics running keeps the radio on. */
 int album_lyrics_busy(void) { return al.running; }

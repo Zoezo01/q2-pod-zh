@@ -951,12 +951,14 @@ static int release(shelf_app *a, char *tag, char *url, unsigned *size, char *sha
     snprintf(api, sizeof api, "https://api.github.com/repos/%s/releases/latest", a->repo);
     char *json = get(api, &code);
     int r = !json ? SH_NET : shelf_release(json, tag, 32, url, 256, size, sha) ? SH_OK : SH_MISSING;
-    if (!r && langpack(a)) { /* 中文版: 语言包的版本是资产名 langs-zh-<版本>.zip 里的版本号，不是 Release tag */
+    if (!r && langpack(a)) { /* 中文版: 语言包的版本是资产名 langs-zh-<版本>.zip 里的版本号，不是
+                                Release tag */
         char asset[128], ver[32];
         if (release_zipname(json, asset, sizeof asset) && langpack_ver(asset, ver, sizeof ver))
             snprintf(tag, 32, "%s", ver);
         else
-            r = SH_BAD; /* the zip's name carries no version: say so rather than record the firmware tag */
+            r = SH_BAD; /* the zip's name carries no version: say so rather than record the firmware
+                           tag */
     }
     if (code == 404) r = SH_MISSING;             /* no release */
     if (code == 403 || code == 429) r = SH_BUSY; /* 60 unauthenticated requests an hour */
@@ -974,11 +976,13 @@ static int release(shelf_app *a, char *tag, char *url, unsigned *size, char *sha
  * A latest release with no zip reads UPDATE too, and its install says "No update for this build".
  */
 static int latest(shelf_app *a, void **keep) {
-    if (langpack(a)) { /* 中文版: ask the API for the release (its zip's asset name holds the pack's version) */
+    if (langpack(a)) { /* 中文版: ask the API for the release (its zip's asset name holds the pack's
+                          version) */
         char tag[32], url[256], sha[65];
         unsigned size = 0;
         (void)keep;
-        return release(a, tag, url, &size, sha); /* latest becomes the pack's version, not the release tag */
+        return release(a, tag, url, &size,
+                       sha); /* latest becomes the pack's version, not the release tag */
     }
     char url[160], tag[32] = "";
     long code = 0;

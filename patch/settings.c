@@ -604,8 +604,8 @@ int pod_click(void *ctx, event_t *event) {
         write_int_config(album_strip, "Q2POD", "ALBUMSTRIP");
         int ok = album_strip_apply();
         toast(!album_strip ? tr("Album format suffix filter off; rescan to restore names")
-                           : ok ? tr("Album format suffix removed; rescan to restore names")
-                                : tr("Library is busy; try again later"));
+              : ok         ? tr("Album format suffix removed; rescan to restore names")
+                           : tr("Library is busy; try again later"));
         pod_text(i);
         return 0;
     }
@@ -849,16 +849,16 @@ static void reorder(widget_t *view, const unsigned char *order, unsigned n) {
  * puts Library & Folders one detent from the top. Stock's rows 0-10 (ringnav_audioset drops its
  * Volume and Album Display and Folder skip), then ours as built. */
 static const unsigned char playset_order[] = {
-    3 /* Play Mode */,      2 /* EQ */,
-    7 /* Gapless */,        11 /* Crossfade */,
-    6 /* Memory play */,    12 /* Resume Songs */,
-    8 /* Require Output */, 0 /* Gain */,
-    9 /* ReplayGain */,     16 /* Max Volume */,
-    17 /* Default Vol */,   10 /* Balance */,
-    13 /* Mono Audio */,    19 /* Crossfeed */,
-    14 /* Swap L/R */,      18 /* Enlarged art */,
-    1 /* Filters */,        4 /* DSD Output */,
-    5 /* USB Audio */,      15 /* Library & Folders */,
+    3 /* Play Mode */,       2 /* EQ */,
+    7 /* Gapless */,         11 /* Crossfade */,
+    6 /* Memory play */,     12 /* Resume Songs */,
+    8 /* Require Output */,  0 /* Gain */,
+    9 /* ReplayGain */,      16 /* Max Volume */,
+    17 /* Default Vol */,    10 /* Balance */,
+    13 /* Mono Audio */,     19 /* Crossfeed */,
+    14 /* Swap L/R */,       18 /* Enlarged art */,
+    1 /* Filters */,         4 /* DSD Output */,
+    5 /* USB Audio */,       15 /* Library & Folders */,
     20 /* 补全封面与歌词 */,
 };
 /* Library & Folders: stock's Folder skip (0), then ours as built. */
@@ -991,7 +991,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
         pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
         pod_rows(win, "scroll_view_playset", POD_ADDED_ALBUMS, 1, icons);
-        pod_rows(win, "scroll_view_playset", POD_ALBUM_STRIP, 1, icons);    /* 忽略专辑格式后缀 */
+        pod_rows(win, "scroll_view_playset", POD_ALBUM_STRIP, 1, icons); /* 忽略专辑格式后缀 */
         reorder(view, library_order, sizeof library_order);
         return result;
     }

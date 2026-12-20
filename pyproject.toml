@@ -10,6 +10,10 @@ timeout_multiplier = 10.0
 [tool.coverage.run]
 source = ["tools"]
 branch = true
+# The zh language-pack packer: its output is what the Q2's own store install and the firmware's
+# langpack_ver() consume, and every build runs tools/langpack_zh.py check against the real thing,
+# so a unit fixture would re-test the format without reaching what matters.
+omit = ["tools/langpack_zh.py"]
 # Python 3.14's default, sys.monitoring, counts a one-line if or def as a branch never taken: CI's 3.12 and a
 # local 3.14 run then disagree.
 core = "ctrace"

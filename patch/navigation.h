@@ -157,7 +157,7 @@ typedef struct {
     widget_t *bar_bt, *bar_wifi, *bar_pct, *bar_slot, *bar_icon, *bar_idle, *bar_state, *bar_eq,
         *bar_title, *title_win, *title_lbl,
         *action_view, /* Songs' action bar on title_win, under a set with action_row */
-        *play_word;  /* 中文版：状态栏的 正在播放/播放暂停 标签 */
+        *play_word;   /* 中文版：状态栏的 正在播放/播放暂停 标签 */
     int word_key, word, bar_own, bar_named;
     /* The confirm on show that confirm_over opened: its second cell's verb, whether it is the
      * tray, and its window */
@@ -1105,7 +1105,6 @@ void home_step(widget_t *w, int dir, unsigned now, int jump);
 void source_paint(widget_t *w, canvas_t *canvas);
 widget_t *source_art(void);
 const char *source_name(void);
-
 
 /* 中文版：补全封面与歌词（onlinematch.c，settings.c 的行与独立页面） */
 int library_fill_start(void), library_fill_active(void), library_fill_running(void);

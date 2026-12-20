@@ -92,7 +92,7 @@ def test_validate_names_the_suites_that_fail(tmp_path, scripts):
 
 @pytest.mark.parametrize('field,value,message', [
     ('version', 'V000I', '^Wrong build identity$'),
-    ('update_repo', 'someone/fork', "^Network Update fetches someone/fork's releases, not DiamondBond/q2-pod's$"),
+    ('update_repo', 'someone/fork', rf"^Network Update fetches someone/fork's releases, not {re.escape(release.REPO)}'s$"),
     ('input_zip_sha256', 'x', '^Wrong stock identity$'),
     ('lastfm_app', False, '^No Q2 Pod Last.fm pair built in'),
     ('stock_demo_sha256', 'x', '^Wrong stock identity$'),
