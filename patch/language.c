@@ -299,16 +299,26 @@ static int active(char *code, char *copy, unsigned n) {
     return 0;
 }
 
-/* Each card app whose q2app says lang=1: fn(its lang folder, ctx), until fn says stop (nonzero). */
-static void lang_apps(int (*fn)(const char *dir, void *ctx), void *ctx) {
+/* One card app by its id (the folder ".id"): fn on its lang folder when its q2app says lang=1. */
+static int lang_app(const char *id, int (*fn)(const char *dir, void *ctx), void *ctx) {
     char raw[512], path[96];
+    if (!valid_id(id)) return 0;
+    tk_snprintf(path, sizeof path, LANG_CARD "/.%s/q2app", id);
+    if (!state_read(path, raw, sizeof raw) || number(raw, "lang") != 1) return 0;
+    tk_snprintf(path, sizeof path, LANG_CARD "/.%s/lang", id);
+    return fn(path, ctx);
+}
+
+/* Each card app whose q2app says lang=1: fn(its lang folder, ctx), until fn says stop (nonzero).
+ * 中文版：我们的语言包 .pod-zh 排在最前。同一种语言代码装了两个包（比如卡上还留着原版
+ * Languages）时 picks_add 只取先到的那份表，而 readdir 的顺序靠不住，所以固定让我们的先。 */
+static void lang_apps(int (*fn)(const char *dir, void *ctx), void *ctx) {
+    if (lang_app("pod-zh", fn, ctx)) return;
     void *d = opendir(LANG_CARD);
     for (struct dirent *e; d && (e = readdir(d));) {
         if (e->d_name[0] != '.' || !valid_id(e->d_name + 1)) continue;
-        tk_snprintf(path, sizeof path, LANG_CARD "/%s/q2app", e->d_name);
-        if (!state_read(path, raw, sizeof raw) || number(raw, "lang") != 1) continue;
-        tk_snprintf(path, sizeof path, LANG_CARD "/%s/lang", e->d_name);
-        if (fn(path, ctx)) break;
+        if (!strcmp(e->d_name, ".pod-zh")) continue; /* already tried first above */
+        if (lang_app(e->d_name + 1, fn, ctx)) break;
     }
     if (d) closedir(d);
 }

@@ -207,6 +207,45 @@ int shelf_release(const char *json, char *tag, unsigned tn, char *url, unsigned 
     return 0;
 }
 
+/* ---- 中文版：中文语言包（.pod-zh，在 sources.list 的 [Languages] 下，repo Zoezo01/q2-pod-zh）的
+ * 版本校对 ----
+ * 语言包和固件发布在同一个 Release 里，Release 的 tag 每发一个固件就变。照 upstream 原样拿 tag 与
+ * .tag 比，每次固件更新之后商店都会给语言包标「更新」。语言包改用自己的版本号：它的 zip 资产名叫
+ * langs-zh-<版本>.zip（tools/langpack_zh.py 的 LANGPACK_VERSION，改译文或字体才 +1），安装后 .tag
+ * 记 <版本>，检查更新也从最新 Release 的资产名里取 <版本> 来比。固件 tag 怎么变都不影响，只有资产名
+ * 里的版本变了才提示更新。前两个函数给 test/fw/test_netupdate.py 调。 */
+#define LANGPACK_ID "pod-zh"
+static int langpack(const shelf_app *a) { return !strcmp(a->id, LANGPACK_ID); }
+
+/* The version in a pack asset's name "langs-zh-<v>.zip" (v: digits, a-z, '.' and '-'), into out; 0
+ * when the name isn't the pack's or the version doesn't fit. */
+int langpack_ver(const char *asset, char *out, unsigned n) {
+    static const char pre[] = "langs-zh-";
+    if (!asset || strncmp(asset, pre, sizeof pre - 1)) return 0;
+    const char *v = asset + sizeof pre - 1, *e = strstr(v, ".zip");
+    if (!e || e == v || (unsigned)(e - v) >= n) return 0;
+    for (const char *c = v; c < e; ++c)
+        if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || *c == '.' || *c == '-'))
+            return 0;
+    memcpy(out, v, (unsigned)(e - v));
+    out[e - v] = 0;
+    return 1;
+}
+
+/* The name of the zip asset shelf_release takes (the first whose name ends in .zip and has room
+ * for its bytes), from GitHub's releases/latest JSON; 0 when there is none. */
+static int release_zipname(const char *json, char *out, unsigned n) {
+    char name[128];
+    for (const char *p = json_at(json, "\"assets\""); (p = json_at(p, "\"name\""));) {
+        unsigned k = json_string(p, name, sizeof name) ? strlen(name) : 0;
+        if (k > 4 && !strcmp(name + k - 4, ".zip")) {
+            const char *s = json_at(p, "\"size\"");
+            if (s && atoi(s) > 0) return k < n && (snprintf(out, n, "%s", name), 1);
+        }
+    }
+    return 0;
+}
+
 /* GitHub's release JSON: the asset called name, its size and its SHA-256 (asset_sha's), from the
  * asset's own "size" and "digest". 0 when any is missing or not before the asset's last key, so
  * never the next asset's: a release without digests is not installed. */
@@ -832,7 +871,9 @@ void netupdate_poll(void) {
  * the page leaves them running; their progress shows when the page opens again. */
 #define SH_JSON "/tmp/q2-shelf.json"
 #define SH_LIST SH_DIR "/sources.list" /* the last list fetched, for the page offline */
-#define SH_LIST_URL "https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list"
+/* 中文版：清单读本仓库的 sources.list —— 上游那份原样，只把 [Languages] 换成我们的中文语言包
+ * （合并上游时 sources.list 跟着上游走，别整份取回 upstream 的 URL）。 */
+#define SH_LIST_URL "https://raw.githubusercontent.com/Zoezo01/q2-pod-zh/main/sources.list"
 #define SH_CUSTOM SH_DIR "/custom-sources.list" /* the user's own, never fetched or copied */
 #define TH_REPO "DiamondBond/q2-pod-themes"     /* the themes' list and their releases */
 #define TH_URL "https://raw.githubusercontent.com/" TH_REPO "/main/themes.list"
@@ -910,6 +951,13 @@ static int release(shelf_app *a, char *tag, char *url, unsigned *size, char *sha
     snprintf(api, sizeof api, "https://api.github.com/repos/%s/releases/latest", a->repo);
     char *json = get(api, &code);
     int r = !json ? SH_NET : shelf_release(json, tag, 32, url, 256, size, sha) ? SH_OK : SH_MISSING;
+    if (!r && langpack(a)) { /* 中文版: 语言包的版本是资产名 langs-zh-<版本>.zip 里的版本号，不是 Release tag */
+        char asset[128], ver[32];
+        if (release_zipname(json, asset, sizeof asset) && langpack_ver(asset, ver, sizeof ver))
+            snprintf(tag, 32, "%s", ver);
+        else
+            r = SH_BAD; /* the zip's name carries no version: say so rather than record the firmware tag */
+    }
     if (code == 404) r = SH_MISSING;             /* no release */
     if (code == 403 || code == 429) r = SH_BUSY; /* 60 unauthenticated requests an hour */
     free(json);
@@ -926,6 +974,12 @@ static int release(shelf_app *a, char *tag, char *url, unsigned *size, char *sha
  * A latest release with no zip reads UPDATE too, and its install says "No update for this build".
  */
 static int latest(shelf_app *a, void **keep) {
+    if (langpack(a)) { /* 中文版: ask the API for the release (its zip's asset name holds the pack's version) */
+        char tag[32], url[256], sha[65];
+        unsigned size = 0;
+        (void)keep;
+        return release(a, tag, url, &size, sha); /* latest becomes the pack's version, not the release tag */
+    }
     char url[160], tag[32] = "";
     long code = 0;
     snprintf(url, sizeof url, "https://github.com/%s/releases/latest", a->repo);

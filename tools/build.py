@@ -10,13 +10,18 @@ ZIP_SHA = 'e70d0d16e2bfc843f563287d3554c0f746eba31f4a74751b1353b80447ff656d'
 DEMO_SHA = '64f6ffbeb8690bda210f32c8d16204fe16bb80fe0b7c10c3926703ac7352b04a'
 VERSION = '2.0.5'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
-REPO = 'DiamondBond/q2-pod'  # whose releases Network Update fetches (--update-repo) and release.py publishes
+REPO = 'Zoezo01/q2-pod-zh'  # 中文版：自己的发布仓（网络更新读它的 releases/latest，语言包也发在这里）
 # The updater's identity (firmware_v20.info and demo's version literal) must be 5 characters and
 # differ from the installed one, so it packs the digits and the beta number: 1.8.0 beta 2 is V1802,
 # 1.8.0 itself V1800, so each installs over the betas before it. Releases up to 1.8.0 BETA ended in I
 # (1.0.1 was V101I). About shows the stock firmware version and a CFW. Version row with VERSION and
 # the edition instead (ringnav_about).
-TAG = 'V' + VERSION.replace('.', '') + str(BETA)
+# 中文版（外挂语言包线）：同一条上游版本线内每重新出一包，LETTER 顺次 +1（A→B→C…），刷机标记
+# TAG = V<三位版本><LETTER>，与上游 2.0.5 的 V2050 不同，两边才能互刷。发布 tag / Q2POD_TAG 用
+# RELEASE_TAG：A 是裸 VERSION，之后追加点位（B→2.0.5.2、C→2.0.5.3…），网络更新按 strcmp 比大小。
+LETTER = 'A'  # 2.0.5 线首个包：外挂语言包（中文译表进包，同 Release 发布，商店可装）
+TAG = 'V' + VERSION.replace('.', '') + LETTER
+RELEASE_TAG = VERSION if LETTER == 'A' else f'{VERSION}.{ord(LETTER) - 64}'
 
 def version_ok(version, beta):
     """VERSION is three single digits and BETA one, as TAG packs them; 17.6 or 1.76 would give a 5-character tag too."""
@@ -2730,8 +2735,8 @@ def stock_header(context, ranges, themes, dev=0, repo=REPO):
                f'#define BOOT_GIF_FILE "{BOOT_GIF_FILE}"']  # startup_pick.c, for S90play
     header.append(f'#define APP_UID {APP_UID}')  # card apps' uid (app_user.c), the card's at each mount
     # About: the stock firmware's version on its own row, and this build's on the CFW. Version row.
-    header += [f'#define STOCK_VERSION "{STOCK_VERSION}"', f'#define Q2POD_VERSION "{VERSION}{f" dev {dev}" if dev else f" beta {BETA}" if BETA else ""}"',
-               f'#define Q2POD_TAG "{"" if dev else VERSION}"',  # netupdate.c: the release tag, none when --dev
+    header += [f'#define STOCK_VERSION "{STOCK_VERSION}"', f'#define Q2POD_VERSION "{RELEASE_TAG}{f" dev {dev}" if dev else ""}"',
+               f'#define Q2POD_TAG "{"" if dev else RELEASE_TAG}"',  # netupdate.c: the release tag, none when --dev
                f'#define Q2POD_DEV {1 if dev else 0}',  # input_gates.c stale_note
                f'#define Q2POD_REPO "{repo}"',  # netupdate.c: the repo whose latest release it fetches
                f'#define Q2POD_UA "Q2Pod/{VERSION} (https://github.com/DiamondBond/q2-pod)"']  # onlinematch.c, as MusicBrainz asks

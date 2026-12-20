@@ -4,6 +4,7 @@ work/
 build/
 build-*/
 dist/*
+dist-zh/
 *.zip
 *.tar
 *.squashfs
