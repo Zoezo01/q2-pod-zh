@@ -83,7 +83,7 @@ static int bar_state_sync(widget_t *bar) {
 
 /* End of the left-hand icons, or the position just before the idle wordmark. */
 int bar_left_end(widget_t *bar) {
-    widget_t *const lefts[] = { st.bar_state, st.bar_eq, st.bar_idle };
+    widget_t *const lefts[] = { st.bar_state, st.bar_eq, st.bar_idle, st.play_word };
     int left = st.bar_idle ? I(st.bar_idle, W_X) - STATUS_GAP : 0; /* the Q2 mark's column */
     for (unsigned k = 0; k < sizeof lefts / sizeof *lefts; ++k) {
         widget_t *w = lefts[k], *p = w ? P(w, W_PARENT) : (void *)0;
@@ -144,8 +144,95 @@ static unsigned battery_now(void) {
 }
 /* That key now, for a screen that repaints itself when it changes (the lock screen's tick). */
 unsigned bar_battery_key(void) { return st.bar_icon && st.bar_pct ? battery_now() : 0; }
+/* ---- 中文版：状态栏的「正在播放 / 播放暂停」词（从 1.9.9 迁来并适配 2.0.5 的顶栏） ---- */
+#define PLAY_WORD_W 66
+#define PLAY_WORD_PX 16
+#define PLAY_WORD_WIDE 96
+
+static void play_word_create(void *bar) {
+    if (st.play_word || !st.bar_state || !bar) return;
+    if (st.bar_title)
+        st.play_word = hscroll_label_create(bar, I(st.bar_title, W_X) + 2, I(st.bar_title, W_Y),
+                                            PLAY_WORD_WIDE, I(st.bar_title, W_H));
+    else
+        st.play_word = hscroll_label_create(bar, 0, 0, PLAY_WORD_W, I(bar, W_H));
+    if (!st.play_word) return;
+    widget_set_name(st.play_word, "label_playword");
+    widget_use_style(st.play_word, "s_scrlabel_white20l");
+    static const char *const states[] = { "normal", "focused", "disable" };
+    char prop[48];
+    for (unsigned i = 0; i < 3; ++i) {
+        snprintf(prop, sizeof prop, "style:%s:text_align_h", states[i]);
+        widget_set_prop_str(st.play_word, prop, "left");
+        if (!st.bar_title) {
+            snprintf(prop, sizeof prop, "style:%s:font_size", states[i]);
+            widget_set_prop_int(st.play_word, prop, PLAY_WORD_PX);
+        }
+    }
+    widget_set_prop_int(st.play_word, "style:normal:bg_color", 0);
+    widget_set_visible(st.play_word, 0, 0);
+}
+
+/* Minimal/Modern：词在播放图标右侧（与老版一致），EQ 标记出现时让位 */
+static int word_x(void) {
+    void *left = st.bar_state ? P(st.bar_state, W_PARENT) : 0;
+    int x = left ? I(left, W_X) + I(st.bar_state, W_X) + I(st.bar_state, W_W)
+                 : (st.bar_state ? I(st.bar_state, W_X) : 0);
+    if (st.bar_eq && st.bar_eq != st.bar_state && widget_get_visible(st.bar_eq)) {
+        void *p = P(st.bar_eq, W_PARENT);
+        int ex = (p ? I(p, W_X) : 0) + I(st.bar_eq, W_X) + I(st.bar_eq, W_W);
+        if (ex > x) x = ex;
+    }
+    return x + STATUS_GAP;
+}
+
+static int bar_word_sync(void *bar) {
+    int status = bar_status();
+    play_word_create(bar);
+    if (!st.play_word) return 0;
+    int playing = status == 2 || status == 3, show;
+    if (st.bar_title) { /* Classic：页面名空着，或主页播放时让位给状态词 */
+        void *top = window_manager_get_top_window(window_manager());
+        int home = top && home_menu(top);
+        const unsigned *name = widget_get_text(st.bar_title);
+        show = playing && (!name || !*name || home);
+        /* 词的位置跟页面名同一格 */
+        int x = I(st.bar_title, W_X) + 2, w = I(st.bar_title, W_W) - 4;
+        if (w > 0 && (I(st.play_word, W_X) != x || I(st.play_word, W_W) != w))
+            widget_move_resize(st.play_word, x, I(st.bar_title, W_Y), w, I(st.bar_title, W_H));
+        int vis = show;
+        if (!!widget_get_visible(st.bar_title) != !vis)
+            widget_set_visible(st.bar_title, !vis, 0);
+    } else {
+        show = playing;
+        int x = word_x();
+        if (I(st.play_word, W_X) != x || I(st.play_word, W_W) != PLAY_WORD_W)
+            widget_move_resize(st.play_word, x, I(st.play_word, W_Y), PLAY_WORD_W,
+                               I(st.play_word, W_H));
+    }
+    int key = (show ? status : 0) | (show ? 8 : 0) | (ipod_light() ? 16 : 0);
+    int was_vis = widget_get_visible(st.play_word), changed = key != st.word_key;
+    if (changed) {
+        st.word_key = key, st.word = status;
+        widget_set_text_utf8(st.play_word,
+                             status == 2 ? tr("Now Playing word") : status == 3 ? tr("Paused word") : "");
+        theme_font(st.play_word, ROLE_BAR, FONT_ROW);
+        if (!st.bar_title) {
+            static const char *const states[] = { "normal", "focused", "disable" };
+            char prop[48];
+            for (unsigned i = 0; i < 3; ++i) {
+                snprintf(prop, sizeof prop, "style:%s:font_size", states[i]);
+                widget_set_prop_int(st.play_word, prop, PLAY_WORD_PX);
+            }
+        }
+    }
+    if (was_vis != show) widget_set_visible(st.play_word, show, 0);
+    return changed || was_vis != show;
+}
+
 void bar_sync(widget_t *bar) {
     if (bar_state_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
+    if (bar_word_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
     if (!st.bar_bt || !st.bar_wifi || !st.bar_pct || !st.bar_slot || !st.bar_icon) return;
     int shown = widget_get_visible(st.bar_bt);
     const char *image = shown ? widget_get_prop_str(st.bar_bt, "image", "") : "";
@@ -442,7 +529,8 @@ static widget_t *page_caption(widget_t *win) {
  * a stock page's (hidden) navbar title, else a payload page's 48 px caption row (page_title). */
 const char *bar_title_of(widget_t *win, widget_t **label) {
     const char *name = widget_get_prop_str(win, "name", "");
-    if (tk_str_start_with(name, "playing_page")) return tr("Now Playing");
+    /* 中文版：正在播放页的标题交给状态栏的「正在播放 / 播放暂停」词 */
+    if (tk_str_start_with(name, "playing_page")) return "";
     if (!tk_strcmp(name, "coverflow_page")) return tr("Cover Flow");
     if (!tk_strcmp(name, "equalizer_page"))
         return tr("EQ"); /* its 48 px row is the tabs' own label */

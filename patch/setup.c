@@ -271,7 +271,7 @@ static void screen_theme(void) {
     int running = 0;
     for (int i = 0; i < THEME_ROWS; ++i) {
         if (theme_rows[i] == st.theme) running = i;
-        page_row_detail(view, i, themes[theme_rows[i]].name, tr(lines[i]), theme_click);
+        page_row_detail(view, i, tr(themes[theme_rows[i]].name), tr(lines[i]), theme_click);
     }
     ringnav_select(view, running, THEME_ROWS);
 }

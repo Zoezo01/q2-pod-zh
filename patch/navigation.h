@@ -156,7 +156,9 @@ typedef struct {
      * top window title_win and, when a label holds it, title_lbl (both found once per window). */
     widget_t *bar_bt, *bar_wifi, *bar_pct, *bar_slot, *bar_icon, *bar_idle, *bar_state, *bar_eq,
         *bar_title, *title_win, *title_lbl,
-        *action_view; /* Songs' action bar on title_win, under a set with action_row */
+        *action_view, /* Songs' action bar on title_win, under a set with action_row */
+        *play_word;  /* 中文版：状态栏的 正在播放/播放暂停 标签 */
+    int word_key, word, bar_own, bar_named;
     /* The confirm on show that confirm_over opened: its second cell's verb, whether it is the
      * tray, and its window */
     const char *confirm_verb;
@@ -1103,5 +1105,18 @@ void home_step(widget_t *w, int dir, unsigned now, int jump);
 void source_paint(widget_t *w, canvas_t *canvas);
 widget_t *source_art(void);
 const char *source_name(void);
+
+
+/* 中文版：补全封面与歌词（onlinematch.c，settings.c 的行与独立页面） */
+int library_fill_start(void), library_fill_active(void), library_fill_running(void);
+void library_fill_text(char *out, unsigned n);
+void library_fill_row_text(void);
+void library_fill_counts(int *albums, int *songs, int *diag);
+int library_fill_open(void), library_fill_page_text(void);
+void library_fill_close(void);
+void library_fill_tick(void);
+void library_fill_cancel(void);
+/* library_scan.c：忽略专辑格式后缀，返回 1 表示 UPDATE 跑了 */
+int album_strip_apply(void);
 
 #endif

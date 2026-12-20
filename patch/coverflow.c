@@ -1640,6 +1640,11 @@ static int closed(void *ctx, event_t *event) {
 
 /* A Coverflow page: the covers' moves and release are taken here (touch). */
 static widget_t *open_page(void) {
+    /* 中文版：补全封面与歌词运行时独占资料库共享列表，进 Cover Flow 会画到已释放的记录 */
+    if (library_fill_running()) {
+        toast(tr("Filling covers & lyrics; wait or stop it first"));
+        return 0;
+    }
     cf_restyle();
     widget_t *page = page_open("coverflow_page", closed, keyup);
     static const unsigned short kinds[] = { EVT_POINTER_MOVE_BEFORE, EVT_POINTER_UP_BEFORE,

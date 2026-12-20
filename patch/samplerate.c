@@ -236,7 +236,8 @@ void bar_rate_paint(widget_t *bar, canvas_t *canvas) {
             fit_l = lx + rb.w + STATUS_GAP <= c0,
             fit_r = rx - STATUS_GAP >= (c1 > left ? c1 : left);
         if (fit_l || fit_r) {
-            int x = fit_r && (t || !fit_l) ? rx : lx;
+            /* 中文版：右侧（电池一侧）优先，左侧留给播放状态词和页面名 */
+            int x = fit_r ? rx : lx;
             rect_t r = { x, I(row, W_Y), rb.w, I(row, W_H) };
             draw_centred(canvas, label, n, &r, BATT_PX, RGBA(0xffffff)); /* as paint_battery */
             at = x + 1;

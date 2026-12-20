@@ -104,7 +104,8 @@ def asset_strings():
              *(row['text'] for row in ipod.HOME_RENAMED.values()), *ipod.HOME_LITERAL.values(), *ipod.CONFIRM_TEXT,
              *(label.split(' ', 1)[1] for label, _ in build.TIMEZONES),
              *(t for _, _, o in theme.theme_keys(themes).values() if o for t in (o['label'], *o['names'])),
-             *(s['label'] for t in themes for s in t['schemes'] if s.get('label'))]
+             *(s['label'] for t in themes for s in t['schemes'] if s.get('label')),
+             *(t['name'] for t in themes)]
     return list(dict.fromkeys(texts))
 
 

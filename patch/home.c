@@ -224,9 +224,7 @@ int ringnav_stream(widget_t *win, void *ctx) {
     smart_wake();
     int result = stock_stream_trampoline(win, ctx);
     widget_t *view = win ? widget_lookup(win, "scroll_view_streamsset", 1) : (void *)0;
-    for (int i = view ? (int)widget_count_children(view) : 0; i-- > 0;)
-        if (shows_image(widget_get_child(view, (unsigned)i), "list_baidu"))
-            widget_destroy(widget_get_child(view, (unsigned)i));
+    /* 中文版：保留原厂的百度网盘行（上游在这里删掉了它） */
     if (view) {
         char hide[SVC_HIDE];
         int i = 1;

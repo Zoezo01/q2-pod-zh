@@ -26,7 +26,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LANGPACK_VERSION = 1  # +1 whenever lang/zh_CN.tsv, the shell or the fonts change: shown in the asset's name
+LANGPACK_VERSION = 2  # +1 whenever lang/zh_CN.tsv, the shell or the fonts change: shown in the asset's name
 ASSET = f'langs-zh-{LANGPACK_VERSION}.zip'
 OLD_ROOT = '.langs/'  # q2-langs' folder on the card
 ROOT_DIR = '.pod-zh/'  # ours: repo q2-pod-zh -> id pod-zh -> .<id>/
@@ -49,6 +49,10 @@ def entries(upstream, zh=None):
             name = ROOT_DIR + rest
             if rest == 'q2-langs':
                 name = ROOT_DIR + 'q2-pod-zh'  # the empty marker binary, named after the app's id
+            # 中文版只要简体中文一张表：上游 langs.zip 里其余三十多种语言的 .tsv 不进我们的包，
+            # 系统设置的语言页就只列 English 与 简体中文（字体与许可文件仍留着）
+            if rest.startswith('lang/') and rest.endswith('.tsv') and rest != 'lang/zh_CN.tsv':
+                continue
             data = z.read(i)
             if rest == 'lang/zh_CN.tsv':
                 data = zh

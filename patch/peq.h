@@ -533,6 +533,8 @@ enum {
     POD_ADDED_ALBUMS,
     POD_TIDAL_TITLE,
     POD_NP_ANIM,
+    POD_ALBUM_STRIP,  /* 中文版：Library & Folders 的忽略专辑格式后缀开关 */
+    POD_LIBRARY_FILL, /* 中文版：补全封面与歌词（动作，无值无 key） */
     POD_COUNT
 };
 int pod_value(int i);

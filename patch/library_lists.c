@@ -1084,3 +1084,46 @@ int ringnav_search_foreground(widget_t *win, event_t *event) {
     search_timer_start(win);
     return 0;
 }
+
+/* 中文版：补全封面与歌词的两个入口（onlinematch.c 的 library_fill_* 调用）：stock 的专辑（每张
+ * 带表演者与一首歌的路径）和一张专辑的曲目。都在 UI 线程跑（只有它能碰 stock 的记录），worker
+ * 只处理交给它的副本。 */
+static int (*fill_take)(void *, const char *, const char *, const char *);
+static void *fill_take_ctx;
+static int fill_take_row(void *unused, int n, char **v, char **c) {
+    (void)unused, (void)c;
+    /* ERA_ALBUMS asks album, artist, year and the art track: the path is the last column, whatever
+     * the query's shape, and a row without one is skipped. */
+    if (n < 4 || !v[0] || !v[1] || !v[n - 1] || !fill_take) return 0;
+    return fill_take(fill_take_ctx, v[0], v[1], v[n - 1]);
+}
+int ringnav_fill_albums(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
+    /* One row per album: ERA_ALBUMS alone carries no ALBUM_GROUP, so SQLite answers the whole
+     * table as one aggregate row (album 1, every song's min path). The fill needs the groups
+     * the Era pages group by — album, album artist, or the folder when that is empty. */
+    static const char *const per_album = ERA_ALBUMS ALBUM_GROUP;
+    fill_take = row, fill_take_ctx = ctx;
+    int ok = era_sql(per_album, fill_take_row, 0);
+    fill_take = 0, fill_take_ctx = 0;
+    return ok;
+}
+void *ringnav_album_tracks(const char *album, int *n) {
+    return staged_music(era_by_name, (void *)album, n);
+}
+/* 第三段：没有专辑标签的散歌（stock 归到 Unknown Album，那个目录没有封面可取），每首一行。
+ * CUE 分段与有声书、播客、M4B 都跳过（MUSIC_WHERE）。 */
+static int (*fill_song_take)(void *, const char *, const char *, const char *);
+static void *fill_song_ctx;
+static int fill_song_row(void *unused, int n, char **v, char **c) {
+    (void)unused, (void)c;
+    if (n != 3 || !v[2] || !*v[2] || !fill_song_take) return 0;
+    return fill_song_take(fill_song_ctx, v[0] ? v[0] : "", v[1] ? v[1] : "", v[2]);
+}
+int ringnav_fill_songs(int (*row)(void *, const char *, const char *, const char *), void *ctx) {
+    fill_song_take = row, fill_song_ctx = ctx;
+    int ok = era_sql("select name,songer,fileurl from songtable where " MUSIC_WHERE
+                     " and ifnull(album,'')='' and ifnull(time,0)=0 and ifnull(time_end,0)=0",
+                     fill_song_row, 0);
+    fill_song_take = 0, fill_song_ctx = 0;
+    return ok;
+}

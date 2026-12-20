@@ -116,6 +116,8 @@ static void value_row(widget_t *label, const char *title, const char *value, int
     widget_set_text_utf8(label, title);
     widget_set_text_utf8(text, value);
     theme_font(text, ROLE_TITLE, FONT_ROW);
+    /* 中文版：右列的值用普通文字色（主题墨色），不要跟着原厂的红色样式走成强调色 */
+    text_ink(text, 0xff000000u | scheme()->ink, 1);
 }
 void list_value(widget_t *label, const char *title, const char *value) {
     value_row(label, title, value, 142);
@@ -303,6 +305,7 @@ static int split_on[2] __attribute__((section(".scratch")));
 static int added_albums __attribute__((section(".scratch")));
 static int np_anim __attribute__((section(".scratch")));
 static int tidal_title __attribute__((section(".scratch")));
+static int album_strip __attribute__((section(".scratch"))); /* 中文版：忽略专辑格式后缀 */
 /* Library & Folders' Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
 static int disc_heads __attribute__((section(".scratch")));
 /* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
@@ -373,7 +376,9 @@ static const struct {
              { &hide_lib[13], "HIDESCROBBLES" },
              { &added_albums, "ADDEDALBUMS" },
              { &tidal_title, "TIDALTITLE" },
-             { &np_anim, "NPANIM" } };
+             { &np_anim, "NPANIM" },
+             { &album_strip, "ALBUMSTRIP" },
+             { 0, 0 } }; /* POD_LIBRARY_FILL: 中文分支自有 action，无值无 key */
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* STANDBYLIMIT 3 stays 24 h. Cycle through 12 h (4) between 8 h and 24 h. */
 static const unsigned char standby_next[] = { 1, 2, 4, 0, 3 };
@@ -507,9 +512,17 @@ void pod_text(int i) {
         { N_("Recently Added: Songs"), N_("Recently Added: Albums") },
         { N_("Tidal Downloads: Newest"), N_("Tidal Downloads: Title") },
         { N_("Animate Now Playing") },
+        { N_("Ignore Album Format Suffix") },
+        { N_("Fill Covers & Lyrics") },
     };
     if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
+    if (i == POD_LIBRARY_FILL) { /* 中文版：这一行显示补全进度，不是固定名字 */
+        char t[64];
+        library_fill_text(t, sizeof t);
+        widget_set_text_utf8(sg.pod_label[i], t);
+        return;
+    }
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
         widget_set_text_utf8(sg.pod_label[i], coverflow_sort_name());
         return;
@@ -555,7 +568,34 @@ void pod_text(int i) {
  * (coverflow.c), Refresh with a toast, as it changes nothing in view. */
 int pod_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
+    /* 中文版：补全行先处理，不再读 40 项配置；它的点击最重要 */
+    if (i == POD_LIBRARY_FILL) {
+        if (library_fill_running())
+            library_fill_cancel(), toast(tr("Stopped filling"));
+        else if (library_fill_start() && library_fill_open()) {
+            int a = 0, s = 0, d = 0;
+            char m[192], base[96];
+            library_fill_counts(&a, &s, &d);
+            tk_snprintf(base, sizeof base, tr("Fill started: %d albums, %d songs"), a, s);
+            tk_snprintf(m, sizeof m, "%s%s%s", base, d & 1 ? tr(" (album query failed)") : "",
+                        d & 2 ? tr(" (song query failed)") : "");
+            toast(m);
+        } else
+            toast(tr("No songs on the card to fill"));
+        pod_text(i);
+        return 0;
+    }
     pod_settings();
+    if (i == POD_ALBUM_STRIP) { /* 中文版：忽略专辑格式后缀 */
+        album_strip = !album_strip;
+        write_int_config(album_strip, "Q2POD", "ALBUMSTRIP");
+        int ok = album_strip_apply();
+        toast(!album_strip ? tr("Album format suffix filter off; rescan to restore names")
+                           : ok ? tr("Album format suffix removed; rescan to restore names")
+                                : tr("Library is busy; try again later"));
+        pod_text(i);
+        return 0;
+    }
     if (i == POD_STANDBY && !g_standbyflag) { /* the limit kept as it is */
         toast(tr("Turn on Auto-standby first"));
         return 0;
@@ -627,6 +667,58 @@ void pod_label(widget_t *label, int i) {
     sg.pod_label[i] = label;
     pod_text(i);
 }
+/* ---- 中文版：补全封面与歌词，跑的时候独占一屏，Return 就是停止 ---- */
+static widget_t *fill_win, *fill_head, *fill_note;
+
+static int fill_page_keyup(void *ctx, event_t *event) {
+    if (I(event, EVENT_KEY) != KEY_RETURN) return 0;
+    library_fill_cancel();
+    return 11; /* RET_STOP: the page closes itself */
+}
+
+static int fill_page_closed(void *ctx, event_t *event) {
+    fill_win = 0, fill_head = 0, fill_note = 0;
+    return 0;
+}
+
+/* The fill's own screen: nothing else runs beside it, and Return is the one way out. */
+int library_fill_open(void) {
+    if (fill_win) return 1;
+    if (!(fill_win = page_open("fill_page", fill_page_closed, fill_page_keyup))) return 0;
+    fill_head = text(fill_win, 24, 132, 327, 34);
+    widget_set_text_utf8(fill_head, tr("Fill Covers & Lyrics"));
+    theme_font(fill_head, ROLE_TITLE, FONT_ROW);
+    fill_note = text(fill_win, 24, 180, 327, 96);
+    widget_set_text_utf8(fill_note, tr("Preparing…"));
+    theme_font(fill_note, ROLE_TITLE, FONT_ROW);
+    return 1;
+}
+
+int library_fill_page_text(void) {
+    if (!fill_win || !fill_note) return 0;
+    char t[96];
+    library_fill_text(t, sizeof t);
+    widget_set_text_utf8(fill_note, t);
+    return 1;
+}
+
+/* Done or stopped: the screen goes (onlinematch.c lf_finish). */
+void library_fill_close(void) {
+    widget_t *w = fill_win;
+    if (!w) return;
+    fill_win = 0, fill_head = 0, fill_note = 0;
+    window_manager_close_window_force(window_manager(), w);
+}
+
+/* The fill's row while it runs (ringnav_sleep): at most once a second; the page owns progress. */
+void library_fill_row_text(void) {
+    static unsigned last;
+    unsigned at = (unsigned)time_now_ms();
+    if (at - last < 1000) return;
+    last = at;
+    if (library_fill_page_text()) return;
+}
+
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;
     pod_settings();
@@ -754,13 +846,15 @@ static const unsigned char playset_order[] = {
     14 /* Swap L/R */,      18 /* Enlarged art */,
     1 /* Filters */,        4 /* DSD Output */,
     5 /* USB Audio */,      15 /* Library & Folders */,
+    20 /* 补全封面与歌词 */,
 };
 /* Library & Folders: stock's Folder skip (0), then ours as built. */
 static const unsigned char library_order[] = {
     2 /* Artists */,     3 /* Split Artists */,   4 /* Split Genres */,
     8 /* Album View */,  11 /* Recently Added */, 5 /* Artist album order */,
-    1 /* Year order */,  10 /* Disc Headings */,  6 /* Folder Root */,
-    0 /* Folder skip */, 9 /* Album Skip */,      7 /* Folder art */,
+    1 /* Year order */,  10 /* Disc Headings */,  12 /* 忽略专辑格式后缀 */,
+    6 /* Folder Root */, 0 /* Folder skip */,     9 /* Album Skip */,
+    7 /* Folder art */,
 };
 /* Connections, personalisation and daily controls, then device maintenance and About, then
  * stock's Certification (its tenth row, the FCC ID page).
@@ -884,6 +978,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
         pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
         pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
         pod_rows(win, "scroll_view_playset", POD_ADDED_ALBUMS, 1, icons);
+        pod_rows(win, "scroll_view_playset", POD_ALBUM_STRIP, 1, icons);    /* 忽略专辑格式后缀 */
         reorder(view, library_order, sizeof library_order);
         return result;
     }
@@ -904,6 +999,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     /* Crossfeed, last so the ids above stay; the balance icon as Mono Audio's and Swap L/R's */
     static const char *const feed_icons[] = { "playset_balance" };
     pod_rows(win, "scroll_view_playset", POD_CROSSFEED, 1, feed_icons);
+    pod_rows(win, "scroll_view_playset", POD_LIBRARY_FILL, 1, cover_icons); /* 补全封面与歌词 */
     reorder(view, playset_order, sizeof playset_order);
     return result;
 }
@@ -1248,7 +1344,7 @@ int ringnav_display(widget_t *win, void *ctx) {
         accent();
         for (int i = 0; i < THEME_ROWS; ++i) {
             int t = theme_rows[i];
-            pick_row(view, t == st.theme && !card_theme_on(), themes[t].name, theme_pick, t);
+            pick_row(view, t == st.theme && !card_theme_on(), tr(themes[t].name), theme_pick, t);
         }
         theme_pick_rows(view);
         theme_view = view;

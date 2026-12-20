@@ -640,4 +640,4 @@ int card_theme_on(void) {
                        card_home) != 0;
 }
 /* The Theme row's: the pick's name, else the theme's. */
-const char *card_theme_name(void) { return ct.store ? ct.name : theme()->name; }
+const char *card_theme_name(void) { return ct.store ? ct.name : tr(theme()->name); }
