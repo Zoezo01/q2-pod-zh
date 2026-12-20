@@ -106,7 +106,6 @@ local_genre	Genres	流派
 local_hr	Hi-Res	高解析
 local_playlist	Playlists	播放列表
 local_recentadd	Recently Added	最近添加
-local_recentplay	Recent	最近播放
 local_recentplay	Recently Played	最近播放
 local_songer	Artists	表演者
 local_upmusic	Update Library	更新曲库
@@ -267,7 +266,6 @@ playset_volcover	Volume and Album Display	音量与封面
 powerm_deep_off	Standby	待机
 powerm_sleep	Sleep Timer	睡眠定时
 recentadd	Recently Added	最近添加
-recentplay	Recent	最近播放
 recentplay	Recently Played	最近播放
 rename	Rename	重命名
 renamesuccess	Successfully renamed	改名成功
@@ -441,11 +439,6 @@ Saved to battery-log.txt	Saved to battery-log.txt	已保存到 battery-log.txt
 Battery History	Battery History	电池历史
 Unplug to start	Unplug to start	拔掉充电线后开始记录
 Export Log	Export Log	导出日志
-Card theme turned off after a failed start	Card theme turned off after a failed start	卡主题在启动失败后已关闭
-Card theme removed. Restart to finish	Card theme removed. Restart to finish	卡主题已移除，重启以完成
-Card theme file can't be used	Card theme file can't be used	卡主题文件无法使用
-Card theme saved. Restart to apply	Card theme saved. Restart to apply	卡主题已保存，重启以应用
-Could not save card theme	Could not save card theme	无法保存卡主题
 Theme turned off after a failed start	Theme turned off after a failed start	启动失败，已关闭主题
 Theme removed. Restart to finish	Theme removed. Restart to finish	已移除主题，重启后完成
 Theme file can't be used	Theme file can't be used	主题文件无法使用
@@ -503,6 +496,7 @@ Preparing artwork… %d/%d	Preparing artwork… %d/%d	正在准备封面… %d/%
 Update Library first	Update Library first	请先更新本地音乐库
 File not found	File not found	未找到文件
 Missing	Missing	缺失
+Could not save setting	Could not save setting	无法保存设置
 %u Song	%u Song	%u 首歌
 %u Songs	%u Songs	%u 首
 %u Album	%u Album	%u 张专辑
@@ -515,8 +509,6 @@ Missing	Missing	缺失
 Library	Library	资料库
 Settings	Settings	设置
 Crossfade: %d s	Crossfade: %d s	交叉淡化：%d 秒
-Auto From	Auto From	自动开始
-Auto Until	Auto Until	自动结束
 Crossfade: Off	Crossfade: Off	交叉淡化：关闭
 Wheel Sensitivity: %d%%	Wheel Sensitivity: %d%%	滚轮灵敏度：%d%%
 Resume Songs: %d min	Resume Songs: %d min	断点续播：%d 分钟
@@ -524,6 +516,8 @@ Resume Songs: Off	Resume Songs: Off	断点续播：关闭
 Night Shift: %dK	Night Shift: %dK	夜览：%dK
 Night Shift: Auto	Night Shift: Auto	夜览：自动
 Night Shift: Off	Night Shift: Off	夜览：关
+Auto From	Auto From	自动开始
+Auto Until	Auto Until	自动结束
 Swap L/R	Swap L/R	左右声道互换
 Mono Audio	Mono Audio	单声道音频
 Crossfade needs Gapless	Crossfade needs Gapless	交叉淡化需要无缝播放
@@ -532,6 +526,7 @@ Night Shift	Night Shift	夜览
 Resume Songs	Resume Songs	断点续播
 Wheel Sensitivity	Wheel Sensitivity	滚轮灵敏度
 Crossfade	Crossfade	交叉淡化
+Delete	Delete	删除
 Disc %d	Disc %d	第 %d 碟
 Measuring song lengths…	Measuring song lengths…	正在测量歌曲时长…
 Games	Games	游戏
@@ -539,12 +534,12 @@ No games	No games	暂无游戏
 Shuffle	Shuffle	随机播放
 Era	Era	年代
 Ratings	Ratings	评价
+Recently Added	Recently Added	最近添加
 Most Played	Most Played	播放最多
 Long Songs	Long Songs	长曲目
 App Store	App Store	应用商店
 Upload Scrobbles	Upload Scrobbles	上传听歌记录
 Tidal Downloads	Tidal Downloads	Tidal 下载
-Recently Added	Recently Added	最近添加
 Configuration	Configuration	流媒体设置
 Couldn't copy the language	Couldn't copy the language	无法复制语言文件
 Could not save to this card	Could not save to this card	无法保存到这张卡
@@ -607,7 +602,6 @@ MD	MD	MD
 slide to unlock	slide to unlock	滑动解锁
 Release to search	Release to search	松开搜索
 Pull to search	Pull to search	下拉搜索
-Delete	Delete	删除
 OK to Disconnect	OK to Disconnect	可以断开连接
 Shut Down	Shut Down	关机
 Automatic Uploads	Automatic Uploads	自动上传
@@ -651,7 +645,6 @@ Appearance	Appearance	外观
 %s is ready in %s	%s is ready in %s	%s 已就绪，可在%s中找到
 %s is ready	%s is ready	%s 已就绪
 %s removed	%s removed	%s 已移除
-Spotify's login and cache erased	Spotify's login and cache erased	Spotify 登录信息与缓存已清除
 Also installing %s, which %s needs	Also installing %s, which %s needs	同时安装 %s（%s 需要）
 Stopped checking for updates	Stopped checking for updates	已停止检查更新
 Wait for the one in progress	Wait for the one in progress	请等待当前任务完成
@@ -871,6 +864,7 @@ Group by: Folder	Group by: Folder	分组：文件夹
 Group by: Album	Group by: Album	分组：专辑
 Next Folder	Next Folder	下一个文件夹
 Previous Folder	Previous Folder	上一个文件夹
+Song Options	Song Options	歌曲选项
 Wheel: Volume	Wheel: Volume	滚轮：音量
 Wheel: Brightness	Wheel: Brightness	滚轮：亮度
 Rating not saved	Rating not saved	评价未保存
@@ -932,8 +926,6 @@ Hold Return: Recent	Hold Return: Recent	长按返回：最近页面
 Hold Return: Home	Hold Return: Home	长按返回：主菜单
 Standby Limit: Off	Standby Limit: Off	待机时限：关
 Standby Limit: %u h	Standby Limit: %u h	待机时限：%u 小时
-Standby Limit: Standby Off	Standby Limit: Standby Off	待机上限: 待机已关
-Turn on Auto-standby first	Turn on Auto-standby first	请先开启自动待机
 Control Device Volume	Control Device Volume	联动设备音量
 Refresh Cover Flow	Refresh Cover Flow	刷新 Cover Flow
 Key Tone	Key Tone	按键音
@@ -985,24 +977,25 @@ Hide Genres	Hide Genres	隐藏流派
 Hide Era	Hide Era	隐藏年代
 Hide Ratings	Hide Ratings	隐藏评分
 Hide Recently Added	Hide Recently Added	隐藏最近添加
-Hide Recent	Hide Recent	隐藏最近播放
 Hide Recently Played	Hide Recently Played	隐藏最近播放
-Recently Added: Songs	Recently Added: Songs	最近添加: 歌曲
-Recently Added: Albums	Recently Added: Albums	最近添加: 专辑
-Tidal Downloads: Newest	Tidal Downloads: Newest	Tidal 下载: 最新
-Tidal Downloads: Title	Tidal Downloads: Title	Tidal 下载: 标题
-Animate Now Playing	Animate Now Playing	播放页动画
-Noise Cancellation	Noise Cancellation	降噪
-Transparency	Transparency	通透
-Adaptive	Adaptive	自适应
-L %s  R %s  Case %s	L %s  R %s  Case %s	左 %s  右 %s  充电盒 %s
 Hide Most Played	Hide Most Played	隐藏最常播放
 Hide Long Songs	Hide Long Songs	隐藏长歌曲
 Hide Podcasts	Hide Podcasts	隐藏播客
 Hide Audiobooks	Hide Audiobooks	隐藏有声书
 Hide Upload Scrobbles	Hide Upload Scrobbles	隐藏上传听歌记录
+Recently Added: Songs	Recently Added: Songs	最近添加: 歌曲
+Recently Added: Albums	Recently Added: Albums	最近添加: 专辑
+Tidal Downloads: Newest	Tidal Downloads: Newest	Tidal 下载: 最新
+Tidal Downloads: Title	Tidal Downloads: Title	Tidal 下载: 标题
+Animate Now Playing	Animate Now Playing	播放页动画
+Standby Limit: Standby Off	Standby Limit: Standby Off	待机上限: 待机已关
+Turn on Auto-standby first	Turn on Auto-standby first	请先开启自动待机
 Cover Flow rebuilds artwork next time	Cover Flow rebuilds artwork next time	Cover Flow 下次会重建封面
 Turn Bluetooth off and on to apply	Turn Bluetooth off and on to apply	关闭再打开蓝牙以生效
+Noise Cancellation	Noise Cancellation	降噪
+Transparency	Transparency	通透
+Adaptive	Adaptive	自适应
+L %s  R %s  Case %s	L %s  R %s  Case %s	左 %s  右 %s  充电盒 %s
 Folder Root: %s	Folder Root: %s	文件夹起点：%s
 Folder Root: Card	Folder Root: Card	文件夹起点：存储卡
 Library & Folders	Library & Folders	资料库与文件夹
@@ -1016,9 +1009,6 @@ Battery: Percent Inside	Battery: Percent Inside	电池显示：图标内百分�
 Light Mode: Off	Light Mode: Off	浅色模式：关
 Light Mode: On	Light Mode: On	浅色模式：开
 Light Mode: Auto	Light Mode: Auto	浅色模式：自动
-Accent: Card Theme	Accent: Card Theme	强调色：卡主题
-Battery: Card Theme	Battery: Card Theme	电池：卡主题
-Light Mode: Card Theme	Light Mode: Card Theme	浅色模式：卡主题
 Accent: Theme	Accent: Theme	强调色: 主题
 Battery: Theme	Battery: Theme	电池: 主题
 Light Mode: Theme	Light Mode: Theme	亮色模式: 主题
@@ -1026,27 +1016,40 @@ Accent: %s	Accent: %s	强调色：%s
 Theme: %s	Theme: %s	主题：%s
 Shortcut: None	Shortcut: None	快捷入口：无
 Shortcut: %s	Shortcut: %s	快捷入口：%s
-Rounded Corners	Rounded Corners	圆角
-Smart Awake	Smart Awake	智能常亮
-Centred Now Playing	Centred Now Playing	居中正在播放
 Now Playing: Left	Now Playing: Left	正在播放: 靠左
 Now Playing: Centred	Now Playing: Centred	正在播放: 居中
 Now Playing: Centred 1.x	Now Playing: Centred 1.x	正在播放: 居中 1.x
+Only on Home	Only on Home	仅主屏幕
+Time in Title	Time in Title	标题栏显示时间
+Rounded Corners	Rounded Corners	圆角
+Smart Awake	Smart Awake	智能常亮
 Click With Headphones	Click With Headphones	戴耳机时按键音
 Single Press Scrub	Single Press Scrub	单按拖动
-Time in Title	Time in Title	标题栏显示时间
-Only on Home	Only on Home	仅主屏幕
-Set by the card theme	Set by the card theme	由卡主题设定
 Set by theme	Set by theme	由主题设置
 Restart to apply?	Restart to apply?	重启以应用？
 Restart	Restart	重启
 Controls	Controls	控制
 Theme	Theme	主题
+Hide	Hide	隐藏
+Shortcut	Shortcut	快捷入口
+Startup Screen	Startup Screen	开机画面
 Light Mode	Light Mode	浅色模式
 Listening Mode	Listening Mode	聆听模式
+Boot to: %s	Boot to: %s	默认启动：%s
+Boot to: Q2 Pod	Boot to: Q2 Pod	默认启动：Q2 Pod
+Could not save boot choice	Could not save boot choice	无法保存启动选项
 Run Setup Again	Run Setup Again	重新运行设置向导
 Export Settings	Export Settings	导出设置
 Import Settings	Import Settings	导入设置
+Tidal Cache: %s	Tidal Cache: %s	Tidal 缓存：%s
+Streaming stopped	Streaming stopped	已停止流媒体服务
+Stop Streaming Services	Stop Streaming Services	停止流媒体服务
+Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the firmware & foundation Q2 Pod is built on.	Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the firmware & foundation Q2 Pod is built on.	感谢 Shanling、Shanling 的开发团队和 Frankie 制作了 Q2，还有 Q2 Pod 所运行的固件和系统。
+Code	Code	代码
+Apps and games	Apps and games	应用和游戏
+Credits	Credits	制作名单
+CFW. Version	CFW. Version	自制固件版本
+Tips	Tips	使用技巧
 SD card unavailable	SD card unavailable	SD 卡不可用
 No valid settings backup	No valid settings backup	没有有效的设置备份
 Import settings and restart?	Import settings and restart?	导入设置并重启？
@@ -1056,26 +1059,6 @@ Replace the settings backup?	Replace the settings backup?	替换设置备份？
 Replace	Replace	替换
 Settings saved to SD card	Settings saved to SD card	设置已保存到 SD 卡
 Could not export settings	Could not export settings	无法导出设置
-Hide	Hide	隐藏
-Shortcut	Shortcut	快捷入口
-Startup Screen	Startup Screen	开机画面
-Boot to: %s	Boot to: %s	默认启动：%s
-Boot to: Q2 Pod	Boot to: Q2 Pod	默认启动：Q2 Pod
-Could not save boot choice	Could not save boot choice	无法保存启动选项
-Tips	Tips	使用技巧
-Spotify Cache: %s	Spotify Cache: %s	Spotify 缓存：%s
-Tidal Cache: %s	Tidal Cache: %s	Tidal 缓存：%s
-Erasing…	Erasing…	正在清除…
-Press again to erase login and cache	Press again to erase login and cache	再按一次以清除登录信息与缓存
-Erase Spotify Data	Erase Spotify Data	清除 Spotify 数据
-Could not save setting	Could not save setting	无法保存设置
-Streaming stopped	Streaming stopped	已停止流媒体服务
-Stop Streaming Services	Stop Streaming Services	停止流媒体服务
-Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the firmware & foundation Q2 Pod is built on.	Thank you to Shanling, Shanling's software team and Frankie, for the Q2 and the firmware & foundation Q2 Pod is built on.	感谢 Shanling、Shanling 的开发团队和 Frankie 制作了 Q2，还有 Q2 Pod 所运行的固件和系统。
-Code	Code	代码
-Apps and games	Apps and games	应用和游戏
-Credits	Credits	制作名单
-CFW. Version	CFW. Version	自制固件版本
 Pill-shaped bars and rounded tiles	Pill-shaped bars and rounded tiles	胶囊形选择条和圆角方块
 Full-width bars in the accent colour	Full-width bars in the accent colour	强调色的全宽选择条
 The iPod look: a glossy bar, smaller rows	The iPod look: a glossy bar, smaller rows	iPod 外观: 光泽选择条，行更小
@@ -1114,67 +1097,9 @@ Sleep Timer: %d:%02d	Sleep Timer: %d:%02d	睡眠定时：%d:%02d
 Connecting to Wi-Fi…	Connecting to Wi-Fi…	正在连接 Wi-Fi…
 Connect to Wi-Fi first	Connect to Wi-Fi first	请先连接 Wi-Fi
 Nothing playing	Nothing playing	暂无播放内容
-Waiting for Spotify	Waiting for Spotify	正在等待 Spotify
-Spotify isn't on the card	Spotify isn't on the card	存储卡未安装 Spotify
-See the Q2 Pod guide to add it	See the Q2 Pod guide to add it	请参照 Q2 Pod 指南安装
-Open Spotify on your phone	Open Spotify on your phone	请在手机上打开 Spotify
-and choose Q2	and choose Q2	并选择 Q2
-Spotify refused this account	Spotify refused this account	Spotify 拒绝此账号
-Its tracks can't play on the Q2	Its tracks can't play on the Q2	其曲目无法在 Q2 上播放
-Playback didn't start	Playback didn't start	播放未能开始
-Go back and try again	Go back and try again	请返回重试
-Starting playback	Starting playback	正在开始播放
-Update Spotify on the card	Update Spotify on the card	请更新卡上的 Spotify
-See the Q2 Pod guide	See the Q2 Pod guide	请参照 Q2 Pod 指南
-Choose music in Spotify	Choose music in Spotify	请在 Spotify 中选择音乐
-Liked Songs	Liked Songs	喜欢的歌曲
-Queue	Queue	播放队列
-Playback Settings	Playback Settings	播放设置
-Account	Account	账号
-Downloaded Tracks	Downloaded Tracks	已下载歌曲
-Downloads	Downloads	下载
-Tracks	Tracks	歌曲
-Open Spotify on your phone and choose Q2	Open Spotify on your phone and choose Q2	手机打开 Spotify 并选择 Q2
-Both on the same Wi-Fi	Both on the same Wi-Fi	两台设备需连接同一 Wi-Fi
-to browse on the Q2	to browse on the Q2	即可在 Q2 上浏览
-Downloaded Playlists	Downloaded Playlists	已下载歌单
-Download Progress	Download Progress	下载进度
-Storage Management	Storage Management	存储管理
-Download Status	Download Status	下载状态
-The latest download's progress	The latest download's progress	最近一次下载的进度
-for saved playlists and download controls	for saved playlists and download controls	以支持保存歌单与下载管理
-Remove Playlists…	Remove Playlists…	移除歌单…
-Remove Tracks…	Remove Tracks…	移除歌曲…
-Keeps login and settings	Keeps login and settings	保留登录信息与设置
-Track removal can make playlists incomplete	Track removal can make playlists incomplete	移除歌曲可能使歌单不完整
-Pause	Pause	暂停
-Cancel Download	Cancel Download	取消下载
-Retry Failed	Retry Failed	重试失败项
-Update Download	Update Download	更新下载
-Sign Out of Spotify?	Sign Out of Spotify?	退出 Spotify 账号？
-Sign Out	Sign Out	退出账号
-Nothing here	Nothing here	暂无内容
-Selected	Selected	已选择
-Press to select	Press to select	按此选择
-All	All	全部
-One	One	单曲
-Download Liked Songs	Download Liked Songs	下载喜欢的歌曲
-Download Playlist	Download Playlist	下载歌单
-For offline listening	For offline listening	供离线收听
-Download Controls	Download Controls	下载管理
-Update, retry, pause, resume or cancel	Update, retry, pause, resume or cancel	更新、重试、暂停、继续或取消
-Remove Selected…	Remove Selected…	移除所选…
-Confirm the affected count	Confirm the affected count	确认受影响的曲目数
-Spotify isn't running	Spotify isn't running	Spotify 未运行
-Spotify didn't answer	Spotify didn't answer	Spotify 未响应
-Search Spotify	Search Spotify	搜索 Spotify
-Select Tracks	Select Tracks	选择歌曲
-Select at least one item	Select at least one item	请至少选择一项
-Selection full. Remove these first	Selection full. Remove these first	选择已满，请先移除这些
 Could not save startup animation	Could not save startup animation	无法保存开机动画
 Startup animation saved	Startup animation saved	已保存开机动画
 Startup animation is too large	Startup animation is too large	开机动画文件太大
-Startup GIF must be 375x320, up to 512 KB, 3 s and 15 fps	Startup GIF must be 375x320, up to 512 KB, 3 s and 15 fps	开机 GIF 必须是 375x320，不超过 512 KB、3 秒、15 fps
 Startup GIF must be 375x320, up to 512 KB, 3 s and 30 fps	Startup GIF must be 375x320, up to 512 KB, 3 s and 30 fps	开机 GIF 必须是 375x320，不超过 512 KB、3 秒、30 fps
 Not enough room for the startup animation	Not enough room for the startup animation	空间不足，无法保存开机动画
 Preparing startup animation	Preparing startup animation	正在准备开机动画
@@ -1214,7 +1139,6 @@ Audiobooks	Audiobooks	有声读物
 None	None	无
 Rated Artists	Rated Artists	已评价表演者
 %s is not on the card	%s is not on the card	%s 不在卡上
-Card Theme	Card Theme	卡主题
 Play a Tidal album or playlist first	Play a Tidal album or playlist first	请先播放一个 Tidal 专辑或播放列表
 Downloading %u of %u. Press to stop	Downloading %u of %u. Press to stop	正在下载 %u / %u，按中键停止
 Download Playing Songs	Download Playing Songs	下载正在播放的歌曲
@@ -1222,8 +1146,8 @@ Tidal Cache full: %u of %u song saved	Tidal Cache full: %u of %u song saved	Tida
 Tidal Cache full: %u of %u songs saved	Tidal Cache full: %u of %u songs saved	Tidal 缓存已满：已保存 %u / %u 首
 Downloaded %u of %u song	Downloaded %u of %u song	已下载 %u / %u 首
 Downloaded %u of %u songs	Downloaded %u of %u songs	已下载 %u / %u 首
-Nothing to play next	Nothing to play next	暂无待播歌曲
 Queue changed	Queue changed	队列已更改
+Nothing to play next	Nothing to play next	暂无待播歌曲
 Never	Never	从不
 USB DAC Charging: %s	USB DAC Charging: %s	USB DAC 充电：%s
 Spectrum	Spectrum	频谱
@@ -1258,6 +1182,7 @@ Reset	Reset	重置
 Open this address in a browser:	Open this address in a browser:	在浏览器中打开这个地址：
 Downloaded	Downloaded	已下载
 Baidu Netdisk	Baidu Netdisk	百度网盘
+Sign Out	Sign Out	退出账号
 Sign In	Sign In	登录
 Scan with the Baidu app to sign in	Scan with the Baidu app to sign in	用百度 App 扫码登录
 Baidu encryption protects your privacy	Baidu encryption protects your privacy	百度加密技术保护你的隐私
@@ -1339,57 +1264,3 @@ Library on Home	Library on Home	主菜单显示资料库
 Row Preview	Row Preview	行预览
 Row Art	Row Art	行封面
 Classic Blue	Classic Blue	经典蓝
-msg_actionnotsupport	Non-local songs,not currently supported	在线歌曲暂不支持这个操作
-msg_lowarn	Line Out sets max volume,continue?	Line Out 会以最大音量输出，继续吗？
-msg_no_storage	Storage is full.Some songs couldn't be added.	空间满了，有几首歌没加进来
-msg_noheadset	Playback is disabled without headphones.Please insert headphones.	请先插上耳机再播放
-playset_noplay	Require Output (Beta)	需接输出设备（测试版）
-Sudoku	Sudoku	数独
-Solitaire	Solitaire	纸牌
-Snake	Snake	贪吃蛇
-Paused	Paused	已暂停
-Quit	Quit	退出
-New best!	New best!	新纪录！
-Game over	Game over	游戏结束
-Centre: play again	Centre: play again	中心键：再玩一次
-Play/Pause: resume	Play/Pause: resume	播放/暂停: 继续
-New game?	New game?	开始新游戏？
-Centre: yes   Return: no	Centre: yes   Return: no	中键: 是   返回: 否
-Solved!	Solved!	完成！
-Play/Pause: new game	Play/Pause: new game	播放/暂停: 新游戏
-Score	Score	得分
-Best	Best	最高分
-Level	Level	关卡
-You win!	You win!	你赢了！
-Internet Radio	Internet Radio	网络电台
-Resume on Connect: Off	Resume on Connect: Off	连接后续播：关闭
-Resume on Connect: On	Resume on Connect: On	连接后续播：打开
-Volume Guard: Off	Volume Guard: Off	音量防误触：关闭
-Volume Guard: On	Volume Guard: On	音量防误触：打开
-Classic Slider	Classic Slider	经典滑块
-Shine	Shine	流光
-Boot to: Rockbox	Boot to: Rockbox	默认启动：Rockbox
-Rockbox is not on the card	Rockbox is not on the card	存储卡里没有 Rockbox
-Starts at power-on. Press again to install	Starts at power-on. Press again to install	开机时开始。再按一次安装
-Rockbox is ready. Find it on Home	Rockbox is ready. Find it on Home	Rockbox 已就绪，请在主页中打开
-No photos	No photos	暂无照片
-All Photos	All Photos	所有照片
-Photos	Photos	照片
-Can't open this photo	Can't open this photo	无法打开此照片
-%d of %d  %s	%d of %d  %s	第 %d 张，共 %d 张  %s
-Could not save Favourites	Could not save Favourites	无法保存收藏
-Added to Favourites	Added to Favourites	已加入收藏
-Removed from Favourites	Removed from Favourites	已取消收藏
-Search stations	Search stations	搜索电台
-Featured	Featured	精选
-Top Stations	Top Stations	热门电台
-By Country	By Country	按国家
-By Genre	By Genre	按流派
-Countries	Countries	国家
-Directory unavailable	Directory unavailable	电台目录不可用
-No Wi-Fi	No Wi-Fi	未连接 Wi-Fi
-No stations	No stations	暂无电台
-No favourites	No favourites	暂无收藏
-Favorites	Favorites	我的最爱
-Groovebox can't start from the card	Groovebox can't start from the card	Groovebox 无法从存储卡启动
-Groovebox is not on the card	Groovebox is not on the card	存储卡里没有 Groovebox
