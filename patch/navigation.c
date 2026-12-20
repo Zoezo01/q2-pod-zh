@@ -1963,8 +1963,9 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
     int mark = home ? card_theme_home_mark() : 0;
     int painter = theme()->painter[PAINT_SELECTION], corners = setting(SETTING_ROUNDED);
     int band = painter != SEL_CARD && !(mark && theme_pictures_has_select(w));
-    /* Acknowledge Centre in the existing selection while its double press is undecided. */
-    int pressed = st.center_timer && st.center_surface == w && painter != SEL_STOPS;
+    /* 中文版：物理中键按下待确认的 200 ms 里不再把选中条压暗（简约/现代主题下右侧 `>` 会像
+     * 被点击一样高亮）；触摸点击和物理中键都不出现这个按压反馈。 */
+    int pressed = 0;
     const scheme_t *S = scheme();
     st.sel_widget = band ? (void *)0 : home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i];
     st.sel_home = home && !band;

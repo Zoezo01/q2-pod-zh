@@ -88,6 +88,9 @@ int font_as(widget_t *w, int face, int px, int role, int was) {
     const unsigned *text = face ? widget_get_text(w) : (void *)0, none[1] = { 0 };
     if (face && !text) text = none; /* no text yet: keeps the face */
     face = script_face(face, text, -1, &px);
+    /* 中文版：经典主题顶栏里落到系统字体的汉字（播放状态词/页面名）降一号 15 px，与居中时钟
+     * 的 16 px 数字字高一致；简约/现代主题的 16 px 顶栏文字走 face_states 不受影响。 */
+    if (face == FONT_DEFAULT && role == ROLE_BAR && px > 15) px = 15;
     /* Keep weight separately from face/size: a cached answer or a reused row can change its
      * bold intent even when its fallback face and size stay the same. */
     font_weight_mark(w, wanted_bold && face == FONT_DEFAULT);

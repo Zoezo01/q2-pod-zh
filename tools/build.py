@@ -21,7 +21,7 @@ REPO = 'Zoezo01/q2-pod-zh'  # 中文版：自己的发布仓（网络更新读�
 # 中文版（外挂语言包线）：同一条上游版本线内每重新出一包，LETTER 顺次 +1（A→B→C…），刷机标记
 # TAG = V<三位版本><LETTER>，与上游 2.0.5 的 V2050 不同，两边才能互刷。发布 tag / Q2POD_TAG 用
 # RELEASE_TAG：A 是裸 VERSION，之后追加点位（B→2.0.5.2、C→2.0.5.3…），网络更新按 strcmp 比大小。
-LETTER = 'E'  # 2.0.5 线第五个包：语言只留中文、全角冒号拆分、顶栏标题字重、箭头按压态
+LETTER = 'F'  # 2.0.5 线第六个包：经典顶栏中文缩回 15px 对齐时钟、去掉中键按压选中条高亮
 TAG = 'V' + VERSION.replace('.', '') + LETTER
 RELEASE_TAG = VERSION if LETTER == 'A' else f'{VERSION}.{ord(LETTER) - 64}'
 
