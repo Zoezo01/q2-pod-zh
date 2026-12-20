@@ -1269,11 +1269,11 @@ int library_fill_start(void) {
 int album_lyrics_busy(void) { return al.running; }
 
 /* kugou_obtaincover(keyword), online_coverthd's first source, then com163's and Baidu's: each adds
- * image URLs to stock's list (online_addcoverlist), which the page downloads and shows. ours go
- * first. */
+ * image URLs to stock's list (online_addcoverlist), which the page downloads and shows. 中文版：
+ * 酷狗优先（中文曲库它最全），找不到再用 MusicBrainz / iTunes 补充。 */
 extern void stock_kugoucover_trampoline(const char *keyword);
 void ringnav_cover_search(const char *keyword) {
-    covers();
     stock_kugoucover_trampoline(keyword);
+    covers();
 }
 #endif
