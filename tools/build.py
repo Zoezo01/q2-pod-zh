@@ -7,6 +7,8 @@ import argparse, copy, hashlib, io, json, os, pathlib, re, shlex, struct, subpro
 from typing import TypeVar
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ZIP_SHA = 'e70d0d16e2bfc843f563287d3554c0f746eba31f4a74751b1353b80447ff656d'
+# 中文版：也直接吃山灵官方 V1.39 的 update.tar（ZIP 里的那一份，同一底座），用 tar 自身的 SHA-256 钉住。
+TAR_SHA = '3541221e15763e872dc2a39548a134b58c30c6861d6d152b71db0dc05d06ee66'
 DEMO_SHA = '64f6ffbeb8690bda210f32c8d16204fe16bb80fe0b7c10c3926703ac7352b04a'
 VERSION = '2.0.5'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
@@ -2841,9 +2843,13 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         version = dev_tag(dev)
     source = source_sha256()
     raw = zip_path.read_bytes()
-    check(sha(raw) == ZIP_SHA, 'Unsupported ZIP: SHA-256 differs from audited original')
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        tarbytes = z.read('Q2 Firmware V1.39/update.tar')
+    if zip_path.suffix.lower() == '.zip':
+        check(sha(raw) == ZIP_SHA, 'Unsupported ZIP: SHA-256 differs from audited original')
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            tarbytes = z.read('Q2 Firmware V1.39/update.tar')
+    else:  # 中文版：山灵官方的 update.tar（V1.39）直接作为输入
+        check(sha(raw) == TAR_SHA, 'Unsupported update.tar: SHA-256 differs from the audited V1.39')
+        tarbytes = raw
     with tarfile.open(fileobj=io.BytesIO(tarbytes)) as t:
         meta = t.getmembers()
         check([m.name for m in meta] == ['firmware_v20.info','recovery-update',
@@ -2852,7 +2858,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     info = blobs['firmware_v20.info'].decode().splitlines()
     check(info[:2] == ['Shanling Q2', STOCK_VERSION], 'Wrong model/version')
     sq = out/'stock.squashfs'; sq.write_bytes(blobs.pop('recovery-update/rootfs.squashfs'))
-    del raw, tarbytes, t, z
+    del raw, tarbytes, t
     # Extract once. Editing an inode must not copy the entire filesystem with it, and the
     # original bytes must remain available for the manifest until all replacements are made.
     pseudo = out/'root.pseudo'
@@ -3479,7 +3485,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
             data = blobs.get(m.name)
             if data is not None: m.size=len(data)
             t.addfile(m,io.BytesIO(data) if data is not None else None)
-    manifest = dict(input_zip_sha256=ZIP_SHA, stock_demo_sha256=DEMO_SHA, source_sha256=source,
+    manifest = dict(input_zip_sha256=(ZIP_SHA if zip_path.suffix.lower() == '.zip' else TAR_SHA), stock_demo_sha256=DEMO_SHA, source_sha256=source,
         q2mpris_sha256=sha((out/'q2mpris').read_bytes()),
         demo_sha256=sha(patched), patch_sha256=sha(payload), update_sha256=sha((out/'update.tar').read_bytes()),
         rootfs_sha256=sha(blobs['recovery-update/rootfs.squashfs']), kernel_sha256=sha(blobs['recovery-update/xImage']),
