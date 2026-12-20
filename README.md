@@ -1,106 +1,72 @@
 <p align="center">
-  <a href="https://diamondbond.github.io/q2-pod/"><img src="assets/readme-banner.svg" alt="Q2 Pod: iPod-style firmware for the Shanling Q2. The Q2's screen fades through Now Playing, Home and Cover Flow in the Classic and Minimal themes" width="100%"></a>
+  <h1>Q2 Pod 简体中文版（q2-pod-zh）</h1>
 </p>
 
-<p align="center">
-  <a href="https://github.com/DiamondBond/q2-pod/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/DiamondBond/q2-pod?label=download&style=flat-square&labelColor=3D424B&color=2F6FDE" height="26"></a>
-  <a href="https://diamondbond.github.io/q2-pod/"><img alt="Website" src="https://img.shields.io/badge/website-3D424B?style=flat-square" height="26"></a>
-  <a href="#installing"><img alt="Install" src="https://img.shields.io/badge/install-3D424B?style=flat-square" height="26"></a>
-  <a href="https://diamondbond.github.io/q2-pod/guide/"><img alt="User guide" src="https://img.shields.io/badge/user%20guide-3D424B?style=flat-square" height="26"></a>
-  <a href="docs/changelog.md"><img alt="Changelog" src="https://img.shields.io/badge/changelog-3D424B?style=flat-square" height="26"></a>
-  <a href="https://www.youtube.com/watch?v=cc581MRAtp0"><img alt="Watch on YouTube" src="https://img.shields.io/badge/YouTube-3D424B?style=flat-square&logo=youtube&logoColor=FF4B45" height="26"></a>
-  <a href="https://discord.gg/MY3FTNuAdG"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-3D424B?style=flat-square&logo=discord&logoColor=8C97FF" height="26"></a>
-</p>
+本仓库是 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（山灵 Q2 的 iPod 风格开源固件）的**简体中文发布仓**。
 
-<details>
-<summary><h2>Screenshots</h2></summary>
+从上游 2.0.5 线起改用**外挂语言包**做法：固件本体保持上游英文原样（外加少量自定义功能补丁），中文全部放在一个独立的**中文语言包**里。语言包是标准的卡带应用，应用商店可直接安装，以后跟上游合码不再有几百条硬编码中文要跟着改。
 
-<p align="center">
-  <img src="assets/screenshots/screens.svg" alt="Home, the menu beside the playing album's cover, and Now Playing, the cover beside the title, artist and album over the progress bar: the Minimal theme fading to Classic and back" width="86%">
-</p>
+## 下载
 
-</details>
+到 [Latest Release](https://github.com/Zoezo01/q2-pod-zh/releases/latest) 下载：
 
-## Features
+| 文件 | 说明 |
+|---|---|
+| `update.tar` | 固件本体（英文界面 + 自定义功能） |
+| `langs-zh-<N>.zip` | 简体中文语言包（含我们自己的译表与字体适配） |
+| `INSTALL-zh.md` | 安装说明 |
+| `SHA256.txt` | 校验值 |
 
-Everything you loved about the iPod-style experience & more now on the Shanling Q2.
+## 安装固件
 
-**[See every feature →](https://diamondbond.github.io/q2-pod/#features)**
+先把 Q2 充上电，microSD 卡插好。
 
-## Apps & games
+1. 把 `update.tar` 复制到卡的**根目录**（不要放进文件夹）。
+2. 打开 **System settings → System Update → TF card update**。
+3. 等它重启完成，卡先别拔。
 
-More from the App Store, right on the Q2: Jellyfin, Plex, Rockbox, Doom and dozens more.
+## 安装语言包（二选一）
 
-**[Browse apps & games →](https://diamondbond.github.io/q2-pod/#apps)**
+- **应用商店（推荐）**：刷完本仓库固件后，在初始设置的「更多语言…」或商店的 Languages 条目里直接安装「中文语言包」。
+- **手动**：把 `langs-zh-<N>.zip` 解压到卡的根目录（得到 `.pod-zh/` 文件夹），重启后在系统语言里选简体中文。
 
-## Installing & Updating
+## 中文版改动一览（1.9.9 → 2.0.5）
 
-### Installing
+### 做法：内嵌翻译 → 外挂语言包
 
-Charge the Q2 first and make sure its microSD card is in place.
+- 中文全部移进独立的**中文语言包**（应用商店可直接安装），固件本体保持上游英文原样，只保留下面列出的功能补丁。
+- 语言列表只保留 **English** 和**简体中文**：语言包只带我们自己的 zh_CN 表，不再罗列上游的其他语言。
+- 译表全部重整为**我们自己的译法**（1265+ 条），不再沿用上游语言包的措辞。
 
-1. **Download** `update.tar` from the [latest release][release].
-2. **Plug the Q2 into your computer** with the USB-C cable. The card shows up as a drive.
-3. **Copy** `update.tar` to the root of the card (not inside a folder), then eject and unplug.
-4. **Update:** open **System settings → System Update → TF card update**. Leave the card in until the Q2 restarts.
+### 新增功能
 
-Once Home appears, [play your first song](docs/setup.md#play-your-first-song).
+- **状态栏播放词**：状态栏左侧常驻「正在播放 / 已暂停」；经典主题下自动让位给页面标题，简约 / 现代主题显示在状态图标右侧。
+- **补全封面与歌词**：库列表一键联网补齐缺失的专辑封面和歌词（酷狗封面源优先），补全过程在独立全屏页进行，不打断浏览。
+- **忽略专辑格式后缀**：把专辑名里的 `[flac]`、`[mp3]` 等后缀去掉，同名专辑合并成一张（设置里可开关）。
+- **采样率右置**：正在播放的采样率标签优先靠右排，宽度不够时自动回退，位置更稳。
 
-### Updating
-- **Over Wi-Fi:** **System settings → System Update → Network update**.
-- **By hand:** repeat the [install steps](#installing) with the newest release.
+### 保留
 
-## Controls
+- **百度网盘**入口行（上游已移除，我们保留）。
 
-| Control                        | Action                                                                                   |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| **Wheel**                      | Scroll. Spin faster to speed up. Adjust a slider when one is open.                       |
-| **Centre**                     | Open the selected item. Double-press to turn the screen off.                             |
-| **Hold Play/Pause**            | View the playing queue, or open track, playlist and shuffle/repeat options.              |
-| **Hold Return**                | Jump to Now Playing; hold again to go back. Controls can make it go Home.                |
-| **Hold the heart**             | On Now Playing: rate the song.                                                           |
-| **Pull the Library list down** | Search. In the Classic themes, select **Search**.                                        |
-| **Swipe down from the top**    | Quick Settings. Hold Play/Pause there to switch the wheel between brightness and volume. |
+### 中文排版适配
 
-The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
+- 设置值按**全角冒号（：）**拆分显示，标题呈「主菜单：分栏」这样的样式。
+- 主题名汉化：**简约 / 现代 / 经典 / 经典现代**。
+- 简约 / 现代主题顶栏：左侧播放状态词 + 居中时钟，居中不再重复「正在播放」。
+- 顶栏、副文字（滑块提示、消息页等）、Wi-Fi 详情等位置的字号按中文字体高度调整，不再截断或偏大。
+- 经典主题顶栏字号与时钟一致；列表右侧箭头不再被误触发按压高亮。
 
-## Restoring stock firmware
+## 版本规则
 
-- **Back to Shanling's firmware:** install the [official Shanling firmware](https://en.shanling.com/download/150) the same way.
-- **If the Q2 won't start up:** copy the `recovery-update` folder from [Shanling's recovery package](https://drive.google.com/file/d/1aINQfJu6n0JTQ4hOzzD1uSpSj3TS_NJj/view?usp=drive_link) to the card, then hold **Previous** and power on with **Centre**.
+- **固件**：同一条上游版本线内每重新出包 `LETTER` 顺次 +1（刷机标记如 `V205G`，与上游的 `V2050` 不同，两边可互刷）。
+- **语言包**：`langs-zh-<N>.zip` 里的 N 是语言包自己的版本号，译文或字体内容变了才 +1，与固件版本互不相关。
 
-## Help
+## 还原官方固件
 
-- **Something isn't working?** [Find your symptom](docs/troubleshooting.md).
-- **Question or suggestion?** Join the [Discord](https://discord.gg/MY3FTNuAdG).
-- **Found a bug?** [Open an issue](https://github.com/DiamondBond/q2-pod/issues).
-- **Security problem?** Report it privately, as [SECURITY.md](SECURITY.md) describes.
+- 用 [山灵官方固件](https://en.shanling.com/download/150) 按同样步骤刷回即可。
+- 如果刷完开不了机：把[山灵恢复包](https://drive.google.com/file/d/1aINQfJu6n0JTQ4hOzzD1uSpSj3TS_NJj/view?usp=drive_link)里的 `recovery-update` 文件夹复制到卡根，按住 **Previous** 再用中键开机。
 
-## Documentation
+## 致谢
 
-- [Read the user guide][guide] or [download the PDF, EPUB or Markdown](https://github.com/DiamondBond/q2-pod/releases/tag/guide).
-- [Find a guide by task](docs/README.md) for the player, hardware, apps, themes and firmware.
-- [Contribute](CONTRIBUTING.md) · [How the firmware works](docs/architecture.md) · [Build and test](docs/building.md)
-
-## From the community
-
-Made by others, not part of Q2 Pod: use them at your own risk.
-
-- **[Q2 Emulator](https://github.com/bryanmario/q2-emulator)**, by bryanmario: runs a Q2 Pod build on a computer.
-- **[Q2 Studio](https://github.com/js-surya/q2-eq-studio-ios)**, by js-surya: control playback with [Deck](https://github.com/DiamondBond/q2-deck) and shape [EQ Studio](https://github.com/DiamondBond/q2-eq-studio)'s curve on your iPhone or iPad.
-- **[Q2 Theme Studio](https://tyleree.github.io/q2-themes/)**, by tyleree: make themes and EQ presets in the browser.
-- **[Q2 Sync](https://github.com/PaleoLabs/Q2-Sync)**, by PaleoLabs: sync the music files in your Mac's Music app to the Q2.
-
-<details>
-<summary><h2>License</h2></summary>
-
-Q2 Pod's code, tools, tests, documentation and artwork are under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The fonts in `assets/fonts` keep their own licences: Liberation Sans (OFL, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Sans) and TeX Gyre Heros (GUST Font License, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Classic Light, see `assets/fonts/README-classic-light.txt`). The Shanling firmware included in release images remains Shanling's. Q2 Pod is an independent project and is not affiliated with Shanling, Apple or Google. Cover Flow, iPod, iPhone, AirPods and AirPlay are trademarks of Apple Inc. Google Cast is a trademark of Google LLC. Cover Flow in Q2 Pod is Q2 Pod's own software. It contains no software or artwork from Apple.
-
-</details>
-
-## Support
-
-Q2 Pod is free and built with love in spare time. If it has made your Q2 better and you'd like to give something back, you can [support development on Ko-fi](https://ko-fi.com/diamondbond). Otherwise if you can, please consider donating to a good cause instead ❤️
-
-[guide]: https://diamondbond.github.io/q2-pod/guide/
-[release]: https://github.com/DiamondBond/q2-pod/releases/latest
+固件的一切核心能力都来自上游 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（GPL-3.0），本仓库只做中文化分发与少量功能补丁。问题反馈请优先到[上游仓库](https://github.com/DiamondBond/q2-pod/issues)；译法与中文版的 bug 在[本仓库的 Issues](https://github.com/Zoezo01/q2-pod-zh/issues) 提出。
