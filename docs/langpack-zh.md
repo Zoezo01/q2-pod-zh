@@ -10,7 +10,7 @@
 | 文件 | 作用 |
 |---|---|
 | `lang/zh_CN.tsv` | 我们自己的中文表（`key<TAB>English<TAB>译文`，首行 `# 简体中文`）。改译法只改这里。 |
-| `tools/langpack_zh.py` | 打包：拿上游 q2-langs 的 `langs.zip` 换壳（`.langs/` → `.pod-zh/`，空标记二进制 `q2-langs` → `q2-pod-zh`），换上 `lang/zh_CN.tsv`，加 `.q2/apps/pod-zh.tag`（= `LANGPACK_VERSION`）。 |
+| `tools/langpack_zh.py` | 打包：拿上游 q2-langs 的 `langs.zip` 换壳（`.langs/` → `.pod-zh/`，空标记二进制 `q2-langs` → `q2-pod-zh`），只保留 `lang/zh_CN.tsv`（不带上游其余语言表），加 `.q2/apps/pod-zh.tag`（= `LANGPACK_VERSION`）。 |
 | `sources.list` | 上游清单原样，只把末尾 `[Languages]` 下的条目换成 `Zoezo01/q2-pod-zh 中文语言包`。 |
 | `tools/build.py` | `REPO = Zoezo01/q2-pod-zh`；版本标记见下；也可直接吃山灵官方 V1.39 的 `update.tar`（`TAR_SHA`）。 |
 

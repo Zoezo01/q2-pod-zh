@@ -1272,13 +1272,7 @@ Album covers %u/%u	Album covers %u/%u	专辑封面 %u/%u 张
 Single lyrics %u/%u	Single lyrics %u/%u	单曲歌词 %u/%u 首
 Stopping…	Stopping…	正在停止…
 Ignore Album Format Suffix	Ignore Album Format Suffix	忽略专辑格式后缀
-Already filling covers & lyrics	A cover and lyrics fill is running	正在补全封面与歌词
 Fill finished: lyrics %d, covers %d	Fill finished: lyrics %d, covers %d	补全完成：歌词 %d 首，封面 %d 张
-Fill stopped: lyrics %d, covers %d	Stopped: lyrics %d, covers %d	已停止：歌词 %d 首，封面 %d 张
-Fill stopped (cannot reach LRCLIB): lyrics %d, covers %d	Cannot connect to LRCLIB: lyrics %d, covers %d	无法连接 LRCLIB：歌词 %d 首，封面 %d 张
-Fill stopped (cannot write to card): lyrics %d	Cannot write to the card: lyrics %d	无法写入存储卡：歌词 %d 首
-Fill failed: nothing to fill	Nothing to fill (no albums or songs to fill)	没有可补全的内容（没有专辑或单曲）
-Empty	Empty	空
 Stopped filling	Stopped filling	已停止补全
 Fill started: %d albums, %d songs	Fill started: %d albums, %d songs	开始补全：专辑 %d 张，单曲 %d 首
  (album query failed)	 (album query failed)	（专辑查询失败）
@@ -1290,3 +1284,7 @@ Library is busy; try again later	Library is busy; try again later	曲库忙，�
 Filling covers & lyrics; wait or stop it first	Filling covers & lyrics; wait or stop it first	正在补全封面与歌词，请等它完成或先停止再进入
 Now Playing word	Now Playing word	正在播放
 Paused word	Paused word	播放暂停
+Fill stopped (cannot write to card): lyrics %d	Fill stopped (cannot write to card): lyrics %d	无法写入存储卡：歌词 %d 首
+Fill stopped (cannot reach LRCLIB): lyrics %d, covers %d	Fill stopped (cannot reach LRCLIB): lyrics %d, covers %d	无法连接 LRCLIB：歌词 %d 首，封面 %d 张
+Fill stopped: lyrics %d, covers %d	Fill stopped: lyrics %d, covers %d	已停止：歌词 %d 首，封面 %d 张
+Compact	Compact	紧凑

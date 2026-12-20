@@ -69,5 +69,5 @@ lampsonlnguyen/q2-dailyred Daily Red
 [Apps]
 [Languages]
 # 中文版：用本仓库 Release 里的语言包（langs-zh-<版本>.zip，见 tools/langpack_zh.py），
-# 它带全部语言表、zh_CN 是我们自己的译法。换成我们的仓库后，原版 Languages 不再列出。
+# 它只带简体中文一张表（我们自己的译法）。换成我们的仓库后，原版 Languages 不再列出。
 Zoezo01/q2-pod-zh 中文语言包
