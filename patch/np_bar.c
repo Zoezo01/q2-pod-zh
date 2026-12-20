@@ -216,7 +216,7 @@ void bar_title(widget_t *bar, widget_t *top) {
         if (!st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
         return;
     }
-    home_clock(bar, left);
+    home_clock(bar, 0); /* 中文版：简约/现代主题左侧已常驻播放状态词，时钟始终居中 */
     if (clock_on && !st.bar_titled && !bare) return; /* the clock, every paint */
     if (!top || tk_strcmp(widget_get_type(top), "window")) return;
     widget_t *label = widget_lookup(bar, "label_clock", 1);
@@ -229,8 +229,8 @@ void bar_title(widget_t *bar, widget_t *top) {
             if (!t && widget_count_children(nav)) t = widget_get_child(nav, 0);
             if (t && tk_strcmp(widget_get_type(t), "hscroll_label")) t = (void *)0;
         }
-        const char *word = top == st.np_win ? tr("Now Playing")
-                           : !tk_strcmp(widget_get_prop_str(top, "name", ""), "coverflow_page")
+        /* 中文版：正在播放页左侧已有“正在播放/播放暂停”状态词，居中不再重复标题，交回时钟 */
+        const char *word = !tk_strcmp(widget_get_prop_str(top, "name", ""), "coverflow_page")
                                ? tr("Cover Flow")
                                : (const char *)0;
         if (word) wide_text(named, 48, word);
@@ -245,7 +245,7 @@ void bar_title(widget_t *bar, widget_t *top) {
             title = named;
         }
     }
-    if (!title && home_only && !clock_on) title = &none;
+    if (!title && home_only && !clock_on && top != st.np_win) title = &none;
     if (!title) {
         if (!st.bar_titled) return;
         st.bar_titled = 0;

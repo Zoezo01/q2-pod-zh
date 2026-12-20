@@ -2822,7 +2822,28 @@ void page_empty(widget_t *body, const char *name) {
  * Other top-level widgets are the status bar, which gets its solid fill, and the windows. Painting
  * the top window or the bar keeps the bar's clock, Home's art and Now Playing's labels current;
  * Home's art is also checked when Home is painted under another window. */
+/* 中文版：Wi-Fi 列表里“已连接/连接中…”是网络名下的第二行，原厂按英文高度排 16 px，中文
+ * 落到默认字体后贴边、顶部像被截断；把这一行缩到 14 px，留在原框里居中。 */
+static void wifi_detail_fit(widget_t *w) {
+    if (!w || widget_get_prop_int(w, "_wifi_detail_fit", 0)) return;
+    const char *type = widget_get_type(w);
+    if (tk_strcmp(type, "hscroll_label") && tk_strcmp(type, "label")) return;
+    widget_t *win = window_of(w);
+    if (!win || tk_strcmp(widget_get_prop_str(win, "name", ""), "wifi_page")) return;
+    char s[64];
+    if (!widget_get_text_utf8(w, s, sizeof s)) return;
+    if (tk_strcmp(s, tr("Connected")) && tk_strcmp(s, tr("Connecting…")) &&
+        tk_strcmp(s, tr("Connecting")))
+        return;
+    static const char *const states[] = { "normal", "focused", "disable" };
+    char key[STYLE_KEY];
+    for (unsigned i = 0; i < sizeof states / sizeof *states; ++i)
+        widget_set_prop_int(w, style_key(key, states[i], "font_size"), 14);
+    widget_set_prop_int(w, "_wifi_detail_fit", 1);
+}
+
 int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
+    wifi_detail_fit(w);
     if (w == painted_rows) painted_rows = (void *)0;
     st.paint_w = w;
     quick_fill(w);

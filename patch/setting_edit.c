@@ -124,9 +124,9 @@ void slider_open(widget_t *win) {
     widget_set_name(c, "caption");
     slider_caption(c, tr("Press Centre When Finished"));
     if (flat)
-        page_label(c, 16, 196, 343, 22, 17, "default", flat_quiet[0]);
+        page_label(c, 16, 196, 343, 22, 15, "default", flat_quiet[0]);
     else
-        slider_label(c, 0, 228, 375, 32, 31, "classic-light");
+        slider_label(c, 0, 228, 375, 32, 24, "classic-light");
     if ((c = widget_lookup(win, "label_balance", 1))) {
         static const short end[2][2] = { { 50, 306 }, { 37, 318 } }; /* [flat]: L's x, R's */
         slider_number(c);

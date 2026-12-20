@@ -561,7 +561,7 @@ void slider_paint(widget_t *w, canvas_t *canvas) {
             vol_mark(canvas, 0xffffffffu, 81 + slider_part(s, 204), 155);
     }
     text_shadow(canvas, "classic-light", (const unsigned *)st.slider_hint,
-                &(rect_t){ 0, 229, 375, 32 }, 31, 0x59);
+                &(rect_t){ 0, 229, 375, 32 }, 24, 0x59);
     stock_canvas_set_fill_color(canvas, fill);
 }
 /* ringnav_paint, after stock's slider: the bar's 8 rows over its own, inset a pixel at each end on
@@ -674,9 +674,9 @@ static void *msg_count(void *unused) {
 int msg_counting(void) { return cp.msg_counting == 1; } /* coverflow_home.c's library_counting */
 #define MSG_HEAD_PX 29
 #define MSG_HEAD_H 32 /* holds the font */
-#define MSG_LINE_PX 18
+#define MSG_LINE_PX 16
 #define MSG_FLAT_HEAD_PX 27 /* the flat look's: the heading's, the line's and its box, Cancel's */
-#define MSG_FLAT_LINE_PX 17
+#define MSG_FLAT_LINE_PX 15
 #define MSG_FLAT_LINE_H 22
 #define MSG_FLAT_BTN_PX 21
 /* Stock's window as it loads, before its init. Every look-up stock makes by name still finds its
