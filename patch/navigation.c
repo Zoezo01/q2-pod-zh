@@ -1527,6 +1527,17 @@ static int folder_into(const menu_t *m, int i) {
            I(deque_at(list, (unsigned)m->id[i]), REC_TYPE) != 8;
 }
 
+/* 中文版：行（或它里面的按钮 / 它的父控件）正处在 pressed 态：右侧 `>` 不要跟着变成白色
+ * 或高亮，像被点击了一样。 */
+static int row_pressed(widget_t *w) {
+    if (!w) return 0;
+    for (widget_t *p = w; p; p = P(p, W_PARENT))
+        if (!tk_strcmp(widget_get_prop_str(p, "state_for_style", ""), "pressed")) return 1;
+    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i)
+        if (row_pressed(widget_get_child(w, i))) return 1;
+    return 0;
+}
+
 /* The iPod `>` of each drill row, where stock rows place img_into, as stock hides its own
  * list_into: not in multi-select, and not on grid tiles. Home has none but a chevron_home theme's:
  * Modern's rides its selection bar alone, nudge included, Classic's sits at home_chevron_x. A
@@ -1565,8 +1576,9 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
             (!sel_only || (lit && i == st.sel_row)) &&
             (drill(g_menu.at[i]) ||
              (T->chevron_sel && (page_into(g_menu.at[i]) || folder_into(&g_menu, i))))) {
+            int on_sel = lit && i == st.sel_row && !row_pressed(g_menu.at[i]);
             int cx =
-                box ? r.x + box + (int)(lit && i == st.sel_row ? white : bitmap)[0] / 2
+                box ? r.x + box + (int)(on_sel ? white : bitmap)[0] / 2
                     : r.x + r.w - CHEVRON_W + (int)bitmap[0] / 2 +
                           (home ? (ipod_home() == 1 ? HOME_FULL_CHEVRON_SHIFT : HOME_CHEVRON_SHIFT)
                                 : 0);
@@ -1579,8 +1591,7 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
                 }
                 stock_canvas_set_fill_color(canvas, fill);
             } else {
-                canvas_draw_icon(canvas, lit && i == st.sel_row ? white : bitmap, cx,
-                                 cy); /* bitmap_t width @0 */
+                canvas_draw_icon(canvas, on_sel ? white : bitmap, cx, cy); /* bitmap_t width @0 */
             }
         }
     }
@@ -2187,7 +2198,7 @@ static void paint_into(widget_t *w, canvas_t *canvas) {
     unsigned bitmap[64];                         /* bitmap_t: width @0, height @4 */
     int sel_only = w ? theme()->chevron_sel : 0; /* in either half: stock's own is empty */
     int box = sel_only ? theme()->chevron_x : 0; /* else over stock's own, where it is */
-    if (!w ||
+    if (!w || row_pressed(w) ||
         !(sel_only || scheme()->flags & SCHEME_SEL || (ipod_light() && !bright_tone(tones()[0]))) ||
         !st.sel_accent || !P(canvas, CANVAS_LCD) ||
         tk_strcmp(widget_get_prop_str(w, "image", ""), "list_into") ||

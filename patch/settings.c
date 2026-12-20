@@ -180,11 +180,24 @@ void row_label(widget_t *label, const char *text) {
         widget_set_text_utf8(label, text);
         return;
     }
-    const char *value = after_colon(text);
+    const char *value = text, *sep = 0;
+    for (const char *p = text; *p; ++p) {
+        if (p[0] == ':') {
+            sep = p, value = p + 1;
+            if (*value == ' ') value++;
+            break;
+        }
+        if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBC &&
+            (unsigned char)p[2] == 0x9A) { /* 全角冒号 ： */
+            sep = p, value = p + 3;
+            if (*value == ' ') value++;
+            break;
+        }
+    }
     char head[128];
     const char *title = tr("Accent");
-    if (value != text) { /* a ": " was found: the title is the text before it */
-        unsigned n = (unsigned)(value - text) - 2;
+    if (sep) { /* 标题是冒号之前的那一段（中英文冒号都支持） */
+        unsigned n = (unsigned)(sep - text);
         if (n >= sizeof head) n = sizeof head - 1;
         memcpy(head, text, n);
         head[n] = 0;

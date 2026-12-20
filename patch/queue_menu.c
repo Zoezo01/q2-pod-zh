@@ -595,9 +595,20 @@ static void hold_label(widget_t *item, widget_t *label) {
 }
 /* A "Sort: Album" text's value, or all of it where the language's has no ": ". */
 const char *after_colon(const char *s) {
-    const char *v = s;
-    while (*v && !(v[0] == ':' && v[1] == ' ')) ++v;
-    return *v ? v + 2 : s;
+    for (const char *v = s; *v; ++v) {
+        if (v[0] == ':') {
+            v++;
+            if (*v == ' ') v++;
+            return v;
+        }
+        if ((unsigned char)v[0] == 0xEF && (unsigned char)v[1] == 0xBC &&
+            (unsigned char)v[2] == 0x9A) { /* 全角冒号 ： */
+            v += 3;
+            if (*v == ' ') v++;
+            return v;
+        }
+    }
+    return s;
 }
 /* The title loops, as Now Playing's; stock's sortselect title doesn't. Its holds at its start and
  * end are every label's (ringnav_hscroll_start, ringnav_hscroll_lull). */
