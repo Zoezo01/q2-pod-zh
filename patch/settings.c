@@ -642,7 +642,7 @@ static const char *pod_name(int i, int v) {
 
 void pod_text(int i) {
     if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
-    if (i == POD_LIBRARY_FILL) { /* 中文版：这一行显示补全进度，不是固定名字 */
+    if (i == POD_LIBRARY_FILL) {  /* 中文版：这一行显示补全进度，不是固定名字 */
         char t[64];
         library_fill_text(t, sizeof t);
         widget_set_text_utf8(sg.pod_label[i], t);
