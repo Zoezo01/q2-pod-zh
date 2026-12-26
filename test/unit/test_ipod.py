@@ -182,7 +182,10 @@ def test_status_bar_clock_and_idle_labels():
     right = ipod.STATUS_MARGIN + 20 + 14 + 30 + 2 * gap
     extent = max(left, right)
     assert clock == ['hscroll_label', [extent, 0, 375 - 2 * extent, 30], {
-        'name': 'label_clock', 'style': 's_scrlabel_white20c', 'style:normal:font_size': '16', 'only_focus': 'true', 'ellipses': 'true'}, []]
+        'name': 'label_clock', 'style': 's_scrlabel_white20c',
+        'style:normal:font_size': '16', 'style:focused:font_size': '16', 'style:disable:font_size': '16',
+        'style:normal:font_name': 'default', 'style:focused:font_name': 'default', 'style:disable:font_name': 'default',
+        'only_focus': 'true', 'ellipses': 'true'}, []]
 
 
 def test_status_bar_wants_its_views():

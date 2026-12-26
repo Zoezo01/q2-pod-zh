@@ -577,8 +577,13 @@ def status_bar(root, g=SET0):
         'style:normal:font_size': '18', 'style:normal:text_color': '#FFFFFF',
         'style:normal:text_align_h': 'left'}, []])
     # The payload writes the local time here (ringnav_paint_bg).
+    # 中文版：stock 禁用了 system_bar，时钟按 disable 样式绘制；normal/disable/focused 三态都要设成 16 px，
+    # 否则首次刷机（未切换过“时间标题”）会按 s_scrlabel_white20c 的 20 px 显示。
     root[3].append(['hscroll_label', [extent, 0, width, g.bar], {
-        'name': 'label_clock', 'style': 's_scrlabel_white20c', 'style:normal:font_size': '16', 'only_focus': 'true', 'ellipses': 'true'}, []])
+        'name': 'label_clock', 'style': 's_scrlabel_white20c',
+        'style:normal:font_size': '16', 'style:focused:font_size': '16', 'style:disable:font_size': '16',
+        'style:normal:font_name': 'default', 'style:focused:font_name': 'default', 'style:disable:font_name': 'default',
+        'only_focus': 'true', 'ellipses': 'true'}, []])
 
 
 # Stock finds every Now Playing widget by name, recursively, so they can move: title, artist
