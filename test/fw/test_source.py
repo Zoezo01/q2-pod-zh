@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from conftest import O, ROOT, Config, block
+from conftest import O, ROOT, Config, block, key_event
 from test_addon import CardGame, Page, ap, card, scan
 from test_nav_loop import jpeg
 
@@ -454,6 +454,18 @@ def test_a_source_whose_loop_is_gone_is_let_go_at_the_next_poll(fw):
     assert np.w.shown[np.ui.info] == 0 and np.w.text[np.ui.note] == 'Nothing playing'
 
 
+def test_stop_streaming_services_gives_the_keys_back_from_a_source(fw):
+    """docs/manual/guide.html: it stops the card apps, a source among them; the keys are local music's again."""
+    src = playing(fw)
+    np = Np(fw, src)
+    fw.fn('addon_stop', None)()
+    src.poll()
+    key(fw, KEY_PLAY)
+    np.tick()
+    assert owner(fw) == 1 and src.to(b'fm') == [] and len(fw.calls('player_play_pause')) == 1
+    assert np.w.text[np.ui.note] == 'Nothing playing'
+
+
 def test_a_source_whose_socket_refuses_is_let_go_at_its_check_and_not_taken_again(fw):
     """Its loop up, the app gone: the socket's check, every SRC_ALIVE_MS while it plays, lets it go; its file saying
     playing takes nothing until it says something else first."""
@@ -473,11 +485,78 @@ def test_a_source_whose_socket_refuses_is_let_go_at_its_check_and_not_taken_agai
     assert owner(fw) == 4
 
 
+def restarted(fw, src, app):
+    """app's loop ends, a poll sees it gone, and it is started again."""
+    a = ap(fw).a[src.slot[app]]
+    pid = src.world.files.pop(a.pid)
+    src.poll()
+    src.world.files[a.pid], a.launched = pid, 1
+    src.poll()
+
+
+def test_an_app_that_never_stopped_when_told_takes_the_output_only_once_started_again(fw):
+    src = Source(fw, pause_after=None, other=b'name=Other\nsource=1\n')
+    src.heard(b'fm', TRACK)
+    src.heard(b'other', TRACK)
+    for _ in range(3):
+        src.poll()
+    assert src_(fw).id == b'other' and src.to(b'fm') == [b's']  # told once; its file says playing still
+    restarted(fw, src, b'fm')
+    assert src_(fw).id == b'fm' and owner(fw) == 4 and src.to(b'other') == [b's']
+
+
+def test_an_app_started_again_finds_the_output_written_anew(fw):
+    src = Source(fw)
+    src.poll()
+    out = src.world.files.pop(b'/tmp/q2-fm.out')  # as its loop's end leaves /tmp
+    src.poll()
+    assert b'/tmp/q2-fm.out' not in src.world.files
+    restarted(fw, src, b'fm')
+    assert src.world.files[b'/tmp/q2-fm.out'] == out
+
+
+def test_local_music_resumed_beside_a_paused_app_has_the_keys_from_the_next_poll(fw):
+    src = playing(fw)
+    src.heard(b'fm', PAUSED_TRACK)
+    assert owner(fw) == 4
+    src.status = PLAYING  # stock went on by itself: no new start told the app
+    src.poll()
+    key(fw, KEY_PLAY)
+    assert owner(fw) == 1 and src.to(b'fm') == [] and len(fw.calls('player_play_pause')) == 1
+
+
 def test_a_stale_playing_file_whose_socket_refuses_takes_nothing(fw):
     src = Source(fw, status=PLAYING)
     src.alive[FM_SOCK] = False
     src.heard(b'fm', TRACK)
     assert owner(fw) == 1 and not fw.calls('player_stop') and src.holds() == []
+
+
+@pytest.mark.parametrize('end', ['its loop is gone', 'its socket refuses'])
+def test_another_app_s_leftover_file_leaves_the_source_that_plays_alone(fw, end):
+    """docs/internals.md: one source at a time. A second one that ended while its file still says playing is read at
+    every poll: the one that plays keeps the keys and the output, and is told nothing."""
+    src = playing(fw, other=b'name=Other\nsource=1\n')
+    if end == 'its loop is gone':
+        del src.world.files[b'/tmp/q2-other']
+    else:
+        src.alive[b'/tmp/q2-other.sock'] = False
+    takes = len(fw.calls('mclSetPcmMode'))
+    src.heard(b'other', TRACK)
+    src.poll()
+    assert owner(fw) == 4 and src_(fw).id == b'fm' and len(fw.calls('mclSetPcmMode')) == takes and src.to(b'fm') == []
+    key(fw, KEY_PLAY)
+    assert src.to(b'fm') == [b'p'] and src.to(b'other') == [] and not fw.calls('player_play_pause')
+
+
+def test_an_app_told_to_stop_takes_nothing_back_while_a_third_is_off(fw):
+    """One told to stop is the source again only once its file has said anything but playing. An app on the card that
+    isn't running has no say in that: the two would stop each other at every poll."""
+    src = playing(fw, other=b'name=Other\nsource=1\n', third=b'name=Third\nsource=1\n', pause_after=None)
+    src.heard(b'other', TRACK)
+    src.poll()
+    src.poll()
+    assert src_(fw).id == b'other' and src.to(b'fm') == [b's'] and src.to(b'other') == []
 
 
 # Only a source's own files.
@@ -652,6 +731,35 @@ def test_an_output_change_while_it_plays_rewrites_the_out_file_once_and_tells_th
     assert [d for p, d, _ in src.sent if p == SINK] == [b'v' + bytes([gain])]
 
 
+@pytest.mark.parametrize('level, gain', [(0, 100), (128, VOLUME)], ids=['the headset keeps it', 'no absolute volume'])
+def test_a_source_on_bluetooth_gets_full_gain_while_the_headset_has_the_volume(fw, level, gain):
+    """The app's file (its sink's device and volume) and the sink that plays already: 100, never the volume twice."""
+    from test_nav_loop import Headset, bt_link
+    bt_link(fw)
+    src, headset = playing(fw), Headset(fw, level)
+    src.way = 1
+    headset.btvol(VOLUME, VOLUME)
+    src.poll()
+    assert src.world.files[b'/tmp/q2-fm.out'] == b'plug:bluealsa %d\n' % gain
+    assert [d for p, d, _ in src.sent if p == SINK] == [b'v' + bytes([gain])]
+
+
+def test_an_out_file_tmp_has_no_room_for_keeps_the_last_one_until_it_can_be_written(fw):
+    """An empty file in its place gave the app's q2video no device, and was taken as written, so nothing wrote it again."""
+    src = playing(fw)
+    out, said = b'/tmp/q2-fm.out', src.world.files[b'/tmp/q2-fm.out']
+    src.world.fail_write = lambda name: name == out + b'.tmp'
+    src.way = 1
+    gain = fw.fn('headset_gain', C.c_int)()
+    src.poll()
+    src.poll()
+    assert src.world.files[out] == said and [d for p, d, _ in src.sent if p == SINK] == []
+    src.world.fail_write = lambda name: False
+    src.poll()
+    assert src.world.files[out] == b'plug:bluealsa %d\n' % gain
+    assert [d for p, d, _ in src.sent if p == SINK] == [b'v' + bytes([gain])]
+
+
 # Power.
 
 @pytest.mark.parametrize('state, held', [(b'playing', True), (b'paused', False), (b'stopped', False)])
@@ -756,16 +864,121 @@ def test_a_seek_app_s_page_scrubs_and_sends_s_and_the_ms(fw):
     start = np.ui.scrub_ms
     assert press(O['KEY_NEXT']) == press(O['KEY_NEXT']) == press(O['KEY_PREV']) == 1 and np.ui.scrub_ms == start + 5000
     assert press(O['KEY_CENTER']) == 1 and not np.ui.scrub and src.to(b'fm') == [b'S%d' % (start + 5000)]
+    src.world.ms += O['DOUBLE_CLICK_MS'] + 1
     press(O['KEY_CENTER']), press(O['KEY_CENTER'])  # again, then left alone
+    assert np.ui.scrub
     src.world.ms += O['SCRUB_MS']
     np.tick()
-    assert not np.ui.scrub and src.to(b'fm')[-1] == b'S%d' % np.ui.scrub_ms
+    assert not np.ui.scrub and src.to(b'fm') == [b'S%d' % (start + 5000), b'S%d' % np.ui.scrub_ms]
+
+
+def test_the_wheel_moves_the_times_and_the_bar_while_a_source_scrubs(fw):
+    from test_peq_page import Canvas
+    src, np, press = scrubbing(fw)
+    redrawn = []
+    fw.mock('widget_invalidate_force', lambda w, *_: redrawn.append(w))
+    fw.mock('canvas_fill_rounded_rect', lambda *_: -1)  # no vgcanvas: square corners at the same places
+    src.heard(b'fm', PAUSED_TRACK)  # held at 5 s of 200 s
+    np.tick()
+
+    def played():
+        """The bar's played part as it paints: its colour and width."""
+        canvas = Canvas(fw)
+        fw.fn('source_paint', None, C.c_void_p, C.c_void_p)(np.ui.bar, canvas.p)
+        (_, _, _, bar, _), (color, x, _, w, _) = canvas.rects
+        assert bar == O['SPOT_BAR_W'] and x == 0
+        return color, w
+
+    def times():
+        return np.w.text[np.ui.elapsed], np.w.text[np.ui.remain]
+    color, width = played()
+    assert times() == ('0:05', '-3:15') and color != 0xffffffff
+    press(O['KEY_CENTER'])
+    redrawn.clear()
+    press(O['KEY_CENTER'])
+    assert np.ui.scrub and redrawn == [np.ui.bar] and played() == (0xffffffff, width)  # white at once, in its place
+    for _ in range(19):
+        press(O['KEY_NEXT'])
+    assert times() == ('1:40', '-1:40') and played() == (0xffffffff, O['SPOT_BAR_W'] // 2)
+    press(O['KEY_CENTER'])
+    assert src.to(b'fm') == [b'S100000'] and played()[0] == color
+
+
+@pytest.mark.parametrize('end', ['3 s without a tick', 'Return', 'the page closing'])
+def test_a_scrub_left_any_other_way_seeks_where_the_wheel_took_it(fw, end):
+    src, np, press = scrubbing(fw)
+    press(O['KEY_CENTER']), press(O['KEY_CENTER'])
+    to = np.ui.scrub_ms + 2 * 5000
+    for _ in range(2):
+        src.world.ms += O['SCRUB_MS'] - 1
+        np.tick()
+        press(O['KEY_NEXT'])
+    src.world.ms += O['SCRUB_MS'] - 1
+    np.tick()
+    assert np.ui.scrub and src.to(b'fm') == []  # each tick gave it its whole time again
+    if end == 'Return':
+        assert released(fw, 'KEY_RETURN') == 11 and not np.ui.leave
+    elif end == 'the page closing':
+        fw.fn('source__closed', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    else:
+        src.world.ms += 1
+        np.tick()
+    assert not np.ui.scrub and src.to(b'fm') == [b'S%d' % to]
 
 
 def test_without_seek_1_the_page_s_keys_stay_stock_s(fw):
     src, np, press = scrubbing(fw, b'name=FM Box\nsource=1\n')
     assert np.ui.seek == 0 and press(O['KEY_CENTER']) == press(O['KEY_CENTER']) == press(O['KEY_NEXT']) == 0
     assert not np.ui.scrub and src.to(b'fm') == []
+
+
+def released(fw, key):
+    """The page's key release: 11 when it is the page's."""
+    return fw.fn('source__keyup', C.c_int, C.c_void_p, C.c_void_p)(None, key_event(O[key]))
+
+
+def test_a_seek_app_s_page_only_opened_and_left_sends_nothing(fw):
+    """The wheel is stock's volume there, and neither the page's ticks nor leaving it moves the song."""
+    src, np, press = scrubbing(fw)
+    for _ in range(20):
+        src.world.ms += 250
+        np.tick()
+    assert press(O['KEY_NEXT']) == press(O['KEY_PREV']) == 0 and released(fw, 'KEY_RETURN') == 11
+    fw.fn('source__closed', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert src.to(b'fm') == []
+
+
+@pytest.mark.parametrize('at, turns, sent', [(5000, 'KEY_NEXT', b'S10000'), (5000, 'KEY_PREV', b'S0'), (3000, 'KEY_PREV', b'S0'),
+                                             (198000, 'KEY_NEXT', b'S200000')])
+def test_a_scrub_starts_where_the_song_is_and_stops_at_its_ends(fw, at, turns, sent):
+    src, np, press = scrubbing(fw)
+    src.heard(b'fm', PAUSED_TRACK.replace(b'position=5000', b'position=%d' % at))
+    press(O['KEY_CENTER']), press(O['KEY_CENTER'])
+    np.tick()
+    assert np.ui.scrub_ms == at and press(O[turns]) == 1
+    assert released(fw, turns) == press(O['KEY_FWD_BTN']) == 0 and src.to(b'fm') == []  # neither seeks nor moves it
+    src.world.ms += O['SCRUB_MS']
+    np.tick()
+    assert src.to(b'fm') == [sent]
+
+
+@pytest.mark.parametrize('what', ['another page on top', 'another source', 'stopped', 'live'])
+def test_the_page_s_keys_seek_only_the_app_it_shows_and_a_song_with_a_length(fw, what):
+    src = Source(fw, fm=b'name=FM Box\nsource=1\nseek=1\n', other=b'name=Other\nsource=1\nseek=1\n')
+    src.heard(b'fm', TRACK)
+    np = Np(fw, src)
+    fw.mock('timer_add', lambda *_: 1)
+    top = np.ui.page
+    if what == 'another page on top':
+        top = block(fw)
+    elif what == 'another source':
+        src.heard(b'other', TRACK)
+    else:
+        src.heard(b'fm', b'state=stopped\nduration=200000\n' if what == 'stopped' else TRACK.replace(b'duration=200000\n', b''))
+    src.sent.clear()
+    press = fw.fn('source_key', C.c_int, C.c_void_p, C.c_uint)
+    assert [press(top, O[k]) for k in ('KEY_CENTER', 'KEY_CENTER', 'KEY_NEXT', 'KEY_CENTER')] == [0] * 4
+    assert src.sent == [] and not np.ui.scrub
 
 
 # An action's ok reply "nowplaying" (caps word nowplaying) opens a source app's Now Playing over its list, no toast.

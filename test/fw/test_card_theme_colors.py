@@ -45,6 +45,97 @@ def load(fw, card, data, theme='compact', **config):
     return start(fw, THEME=INDEX[theme], **config)
 
 
+@pytest.mark.parametrize('layout, rule', [(0, b''), (1, b''), (2, b''), (1, b'playing lock centred'), (2, b'playing icons keep')])
+def test_the_card_volume_track_needs_an_opt_in_on_centred(fw, card, st, world, layout, rule):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(rule, b'page playing_page', b'move slider_vol 500 500', b'size slider_vol 100 20'),
+         'minimal', NPCENTRED=layout)
+    dialog, vol, _ = volume(fw, world, st, 50, under='playing_page', np=True)
+    st('np_open_layout').value = fw.fn('np_layout', C.c_int)()
+    world.box(st('np_win', C.c_void_p).value, 0, 30, 375, 290)
+    canvas = vol_paint(fw, dialog)
+    if layout == 0 or rule:
+        assert (66, 283, 243, 4, rgba(0)) in canvas.fills  # the entire progress track
+        assert world.at(vol) == (0, 30, 375, 290)
+        assert [r for r, *_ in canvas.rounded] == [(275, 316, 100, 4), (275, 316, 50, 4)]
+    else:
+        assert canvas.rounded[0][0] == (66, 283, 243, 4)
+
+
+@pytest.mark.parametrize('value', [b'1', b'7', b'29', b'-12', b'12px', b'11 12', b' 11', b'0 ', b'4294967304', b'9' * 120])
+def test_bad_volume_font_leaves_the_last_valid_size(fw, card, value):
+    load(fw, card, theme_file(b'volume font 8', b'volume font ' + value, nl=b'\r\n'))
+    size = fw.fn('card_volume_px', C.c_int)
+    assert size() == 8
+    assert parse(fw, theme_file(b'name NoSize')) and size() == 0
+
+
+@pytest.mark.parametrize('centred, moved, value', [(False, False, 'Volume 37'), (True, False, '37%'), (True, True, 'Volume 37')])
+def test_volume_font_keeps_the_layout_s_readout_and_fits_the_window(fw, card, st, world, centred, moved, value):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(b'playing lock centred' if centred else b'playing lock left', b'volume font 28',
+                              b'page playing_page', b'hide slide_indicator1', b'move slider_play 66 245' if moved else b''))
+    dialog, vol, _ = volume(fw, world, st, under='playing_page', np=True, beside=centred)
+    win = st('np_win', C.c_void_p).value
+    st('np_open_layout').value = int(centred)
+    fw.fn('np_centred_open', None, C.c_void_p)(win)
+    dots = world.add(win, 'slide_indicator1', 'slide_indicator', box=(0, 310, 375, 10))
+    world[dots].visible = 0
+    canvas = vol_paint(fw, dialog)
+    (words, rect, _, font), = canvas.texts
+    assert words == value and font[1] == 28 and rect[3] >= 28
+    assert 0 <= rect[1] <= 320 - rect[3] and not world[dots].visible
+    if not centred:
+        _, y, _, h = world.at(vol)
+        assert y + h >= rect[1] + rect[3]
+
+
+@pytest.mark.parametrize('layout, lock', [(0, b'playing lock left'), (1, b'playing lock centred'), (2, b'playing icons keep')])
+@pytest.mark.parametrize('hide', [False, True])
+def test_themes_can_put_speakers_beside_moved_times_without_refitting_the_bar(fw, card, st, world, layout, lock, hide):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(lock, b'volume beside', b'volume font 12', b'volume font 0' if hide else b'',
+                              b'page playing_page', b'move slider_play 66 245', b'move slider_vol 80 242',
+                              b'size slider_vol 200 4'), 'minimal', NPCENTRED=layout)
+    dialog, _, _ = volume(fw, world, st, 37, under='playing_page', np=True, beside=True)
+    win, slider = (st(k, C.c_void_p).value for k in ('np_win', 'np_slider'))
+    st('np_open_layout').value = int(bool(layout))
+    fw.fn('np_centred_open', None, C.c_void_p)(win)
+    dots = world.add(win, 'slide_indicator1', 'slide_indicator', box=(0, 210, 375, 10))
+    assert not fw.fn('np_beside', C.c_int)()
+    fw.fn('np_fit_due', C.c_int, C.c_void_p)(None)
+    assert world.at(slider) == (66, 245, 243, 20)
+    first = vol_paint(fw, dialog)
+    assert not first.texts and bool(world[dots].visible) == hide
+    canvas = vol_paint(fw, dialog)
+    assert canvas.art('classic_light_vol_lo') and canvas.art('classic_light_vol_hi')
+    assert [r for r, *_ in canvas.rounded] == [(80, 242, 200, 4), (80, 242, 74, 4)]
+    assert [(t, f[1]) for t, _, _, f in canvas.texts] == ([] if hide else [('37%', 12)])
+    world.window('home_page')
+    world.fire(1)
+    assert world[dots].visible
+
+
+@pytest.mark.parametrize('line, time_y, expected', [(b'volume font 0', 270, []), (b'volume beside', 270, ['Volume 37']),
+                                                    (b'volume beside', 180, ['Volume 37']), (b'volume beside extra', 247, ['Volume 37'])])
+def test_volume_beside_needs_both_times_on_the_bar(fw, card, st, world, line, time_y, expected):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(line, b'page playing_page', b'move slider_play 66 245'), 'minimal')
+    dialog, _, _ = volume(fw, world, st, under='playing_page', np=True, beside=True)
+    world.box(st('np_remain', C.c_void_p).value, 313, time_y, 46, 16)
+    canvas = vol_paint(fw, dialog)
+    assert not canvas.art('classic_light_vol_lo') and not canvas.art('classic_light_vol_hi')
+    assert [t for t, *_ in canvas.texts] == expected
+    assert canvas.rounded[0][0] == (66, 253, 243, 4)
+
+
+def test_a_hidden_volume_number_still_shows_away_from_now_playing(fw, card, st, world):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(b'volume beside', b'volume font 0'), 'minimal')
+    dialog, _, _ = volume(fw, world, st)
+    assert [t for t, *_ in vol_paint(fw, dialog).texts] == ['37']
+
+
 # The reader
 def test_the_level_2_lines_are_read_as_written(fw, ct):
     assert parse(fw, ALL_LINES) == 1
@@ -158,6 +249,55 @@ def test_every_stated_colour_is_kept_as_stated(fw, card, ct, st, scheme_at):
     assert tones[0] == tones[1] == tones[4] == 0xb8471f
     assert fw.var('card_home', C.c_int).value & 1  # caps home: card_rules_home runs at Home's layout
     assert fw.fn('card_theme_on', C.c_int)() == 1 and fw.var('card_home', C.c_int).value & 1  # the tick keeps it
+
+
+def test_raw_keeps_only_explicit_colours_and_resets_on_the_next_load(fw, card, ct, scheme_at):
+    lines = (b'color bg #686868', b'color text #696969', b'color muted #676767', b'color bar #777777',
+             b'color bar-text #787878', b'accent #ffeecc Gold', b'accent #ffffff White', b'color select-text #ffffee')
+    load(fw, card, theme_file(*lines, b'color raw'))
+    assert row(fw, scheme_at, 'paper', 'ink', 'muted', 'sel_text') == [0x686868, 0x696969, 0x676767, 0xffffee]
+    assert [ink[0] for ink in flat(fw)] == [0x696969, 0x676767]
+    assert col(ct)[5] == 1 << 24 | 0x787878
+    assert ct('tones', C.c_uint * 5)[0] == 0xffeecc
+    assert fw.fn('card_theme_accent_rgb', C.c_uint, C.c_int)(1) == 0xffffff
+    fw.fn('card_theme_accent_pick', None, C.c_int)(1)
+    assert ct('tones', C.c_uint * 5)[0] == 0xffffff and col(ct)[3] == 1 << 24 | 0xffffee
+    assert row(fw, scheme_at, 'sel_text') == [0xffffee]
+    card.files[DST] = theme_file(*lines, b'color raw extra')
+    fw.fn('card_theme_load', None)()
+    assert ct('bg').value != 1 << 24 | 0x686868
+    paper, ink = row(fw, scheme_at, 'paper', 'ink')
+    assert paper == ct('bg').value & 0xffffff and ratio(paper, ink) >= 3
+    assert ratio(ct('tones', C.c_uint * 5)[0], 0xffffff) >= 3
+
+
+def test_removing_a_raw_theme_restores_the_base_palette(fw, card, st):
+    load(fw, card, theme_file(b'color raw', b'color bg #686868', b'accent #ffffff'))
+    del card.files[DST]
+    fw.fn('card_theme_load', None)()
+    assert not fw.fn('card_theme_on', C.c_int)() and not st('card_page').value
+
+
+def test_raw_keeps_default_text_readable_on_a_pale_accent_and_bar(fw, card, scheme_at, ct):
+    load(fw, card, theme_file(b'color raw', b'color bg #101010', b'accent #ffffff', b'color bar #ffffff'))
+    assert ratio(row(fw, scheme_at, 'sel_text')[0], 0xffffff) >= 3
+    assert ratio(col(ct)[5] & 0xffffff, 0xffffff) >= 3
+
+
+def test_raw_keeps_a_bright_green_page_and_fits_missing_text_colours(fw, card, scheme_at):
+    load(fw, card, theme_file(b'color raw', b'color bg #00d000'))
+    paper, ink, muted = row(fw, scheme_at, 'paper', 'ink', 'muted')
+    assert paper == 0x00d000 and ratio(paper, ink) >= 3 and ratio(paper, muted) >= 3
+    assert all(ratio(FLAT_REST[0], colours[0]) >= 3 for colours in flat(fw))
+
+
+def test_raw_accents_without_a_background_still_fit_the_default_selection_text(fw, card, scheme_at, ct):
+    load(fw, card, theme_file(b'color raw', b'accent #9c9c9c Grey', b'accent #111111 Black'))
+    for i, accent in enumerate((0x9c9c9c, 0x111111)):
+        if i:
+            fw.fn('card_theme_accent_pick', None, C.c_int)(i)
+        assert ct('tones', C.c_uint * 5)[0] == accent
+        assert ratio(accent, row(fw, scheme_at, 'sel_text')[0]) >= 3
 
 
 def test_without_a_page_colour_level_2_is_skipped(fw, card, ct, st, scheme_at):
@@ -565,6 +705,30 @@ def test_a_stated_selections_row_marks_go_again_over_nothing_cleared(fw, card, s
     assert not canvas.boxes and canvas.icons == [((26, 26), 25, 24)]
 
 
+@pytest.mark.parametrize('image, line, redraw', [('switch_on', b'switch stock', False), ('switch_off', b'switch stock', False),
+                                                 ('unselect', b'switch stock', True), ('switch_on', b'switch stock extra', True)])
+def test_switch_stock_keeps_the_plain_switch_and_recolours_other_marks(fw, card, st, image, line, redraw):
+    w, canvas = stated_mark(fw, card, st, image, 0xdfd2b4)
+    canvas.art[f'{STOCK_XX}{image}.png'] = (26, 26)
+    card.files[DST] = theme_file(b'color bg #fff9ed', b'color select #DFD2B4', line)
+    fw.fn('card_theme_load', None)()
+    fw.fn('ringnav_paint', C.c_int, C.c_void_p, C.c_void_p)(w.addr, canvas.addr)
+    assert bool(canvas.icons) == redraw
+
+
+@pytest.mark.parametrize('line, visible', [(b'list mark none', False), (b'list mark none extra', True)])
+def test_list_arrows_on_plain_and_selected_rows(fw, card, st, bitmaps, line, visible):
+    w, canvas = stated_mark(fw, card, st, 'list_into', 0xdfd2b4)
+    canvas.art[LIST_INTO_WHITE] = (26, 26)
+    card.files[DST] = theme_file(b'color bg #fff9ed', b'color select #dfd2b4', line)
+    fw.fn('card_theme_load', None)()
+    glyph = bitmaps(fw, [[px(0xffffff)]])
+    image_add(fw, b'list_into', glyph)
+    assert bool(glyph.rows()[0][0][3]) == visible
+    fw.fn('ringnav_paint', C.c_int, C.c_void_p, C.c_void_p)(w.addr, canvas.addr)
+    assert bool(canvas.icons) == visible
+
+
 def test_stock_images_by_path_load_in_a_stated_selections_text(fw, card, scheme_at, bitmaps):
     load(fw, card, theme_file(b'color bg #f3efe6', b'color text #161513', b'color select #161513',
                               b'color select-text #f3efe6'))
@@ -629,6 +793,63 @@ def test_a_stated_tint_is_final_even_on_a_dark_page(fw, card, bitmaps, name, tin
     assert bm.rows() == [[px(tint)]]
 
 
+@pytest.mark.parametrize('name', [b'list_folder', b'player_playlist'])
+@pytest.mark.parametrize('fmt', [1, 2, 3, 4])
+@pytest.mark.parametrize('paper', [0xefe8db, 0x112233])
+def test_a_dark_tint_fills_the_grey_disc_and_keeps_its_white_symbol(fw, card, bitmaps, name, fmt, paper):
+    load(fw, card, theme_file(b'color bg #%06x' % paper, b'icon #62574c'), 'minimal')
+    bm = bitmaps(fw, [[px(0x737373, 64), px(0x777777), px(0xbbbbbb), px(0xffffff, 180)]], fmt=fmt)
+    image_add(fw, name, bm)
+    edge = mix(0x62574c, 0xffffff, 1, 2)
+    assert bm.rows() == [[px(0x62574c, 64), px(0x62574c), px(edge), px(0xffffff, 180)]]
+    assert bm.padding() == {b'\x5a' * 8}
+
+
+@pytest.mark.parametrize('name, colour', [
+    (b'list_tidal', 0), (b'small_sysset', 0x666666), (b'stream_tidal', 0), (b'stream_config', 0x8e8e93),
+    (b'stream_airplay', 0x00a0ff), (b'stream_app', 0x6c75e6)])
+@pytest.mark.parametrize('paper', [0xefe8db, 0x112233])
+def test_dark_discs_keep_white_symbols(fw, card, bitmaps, name, colour, paper):
+    load(fw, card, theme_file(b'color bg #%06x' % paper, b'icon #62574c'), 'minimal')
+    bm = bitmaps(fw, [[px(colour), px(0xffffff, 180)]])
+    image_add(fw, name, bm)
+    assert bm.rows() == [[px(0x62574c), px(0xffffff, 180)]]
+
+
+@pytest.mark.parametrize('name', [b'tidal_confirm_ok', b'tidal_confirm_cancel', b'stream_tidal', b'stream_config'])
+@pytest.mark.parametrize('paper, tint, expected', [
+    (0x112233, 0xffffff, [0xb2b2b2, 0]), (0xefe8db, 0, [0, 0xffffff]), (0x112233, 0x587722, [0x587722, 0xffffff])])
+def test_streaming_controls_and_rows_keep_their_contrast(fw, card, bitmaps, name, paper, tint, expected):
+    load(fw, card, theme_file(b'color bg #%06x' % paper, b'icon #%06x' % tint), 'minimal')
+    bm = bitmaps(fw, [[px(0x00ffff), px(0)]])
+    image_add(fw, name, bm)
+    assert bm.rows() == [[px(c) for c in expected]]
+
+
+def test_a_near_grey_disc_with_a_stronger_rim_still_fills_on_a_dark_page(fw, card, bitmaps):
+    load(fw, card, theme_file(b'color bg #112233', b'icon #62574c'), 'minimal')
+    bm = bitmaps(fw, [[px(0x86868f), px(0x8e8e93), px(0xffffff)]])  # stream_config's rim, body and symbol
+    image_add(fw, b'stream_config', bm)
+    assert bm.rows() == [[px(0x62574c), px(0x62574c), px(0xffffff)]]
+
+
+def test_a_white_symbol_with_no_disc_still_takes_the_dark_tint_on_light_paper(fw, card, bitmaps):
+    load(fw, card, theme_file(b'color bg #efe8db', b'icon #000000'), 'modern')
+    bm = bitmaps(fw, [[px(0x777777, 0), px(0xffffff)]])
+    image_add(fw, b'list_music', bm)
+    assert bm.get(1, 0) == px(0)
+
+
+@pytest.mark.parametrize('paper, tint, peak', [(0xefe8db, 0x62574c, 55), (0x112233, 0x62574c, 55), (0xefe8db, 0xe86a24, 100)])
+def test_a_pastel_settings_disc_reaches_full_dark_tint(fw, card, bitmaps, paper, tint, peak):
+    load(fw, card, theme_file(b'color bg #%06x' % paper, b'icon #%06x' % tint), 'modern')
+    bm = bitmaps(fw, [[px(0x9bffff), px(0xc3ffff), px(0xe4ffff, 128), px(0xffffff)]])
+    image_add(fw, b'system_time', bm)
+    def colour(sat, a=255):
+        return (*(255 - (255 - v) * min(sat, peak) // peak for v in channels(tint)), a)
+    assert bm.rows() == [[px(tint), colour(60), colour(27, 128), px(0xffffff)]]
+
+
 def test_tinted_disc_keeps_its_white_glyph_and_alpha(fw, card, bitmaps):
     load(fw, card, theme_file(b'icon #ff8040'), 'modern')
     bm = bitmaps(fw, [[px(0x20a040, 180), px(0xffffff)]])
@@ -664,10 +885,20 @@ def test_home_mark_replaces_the_bases_own_mark(fw, card, st, mark):
     assert canvas.fill == canvas.start[0] and st('raw_ink', C.c_uint).value == 0
 
 
-@pytest.mark.parametrize('mark, x', [(b'dot', 39), (b'chevron', 18), (b'none', 18)])
+def test_home_prompt_stays_off_the_settings_list(fw, card):
+    load(fw, card, theme_file(b'home mark prompt'))
+    settings, _ = library(fw, Ui(fw), name='home_page')
+    fw.var('coverflow_home__home', Home).sets = settings.addr
+    mark = fw.fn('card_theme_home_mark', C.c_int)
+    assert not mark()
+    settings.visible = 0
+    assert mark()
+
+
+@pytest.mark.parametrize('mark, x', [(b'dot', 39), (b'chevron', 18), (b'none', 18), (b'prompt', 35)])
 def test_home_labels_leave_room_for_the_mark(fw, card, mark, x):
     from test_coverflow import Homes, Ui as HomeUi
-    load(fw, card, theme_file(b'home mark ' + mark), 'modern' if mark == b'dot' else 'minimal')
+    load(fw, card, theme_file(b'home mark ' + mark), 'modern' if mark in (b'dot', b'prompt') else 'minimal')
     ui = HomeUi(fw)
     h = Homes(ui)
     label = ui.make(h.rows['img_library'], 'hscroll_label', 80, 10, 200, 40)

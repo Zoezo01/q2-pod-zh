@@ -12,7 +12,8 @@ from test_nav_paint import (ACCENTS, GRAPHITE, ICONS, LABELS, MODERN, PAPER, RED
                             USB_LUN, Files, added, count, inside, msg_paint, named, poll,
                             whole, on_page, slider_scrub, slider_paint, NUMBERS, slider_page, scan_dialog, usb_page,
                             st, stock_h, theme, vol_paint, volume, world)  # noqa: F401 (fixtures, by name)
-from test_nav_painters import Quick as QuickInit
+from test_nav_painters import MINIMAL, Quick as QuickInit
+from test_card_theme import DST, LIGHT, DARK, PICK, PAIR, card, theme_file  # noqa: F401 (fixture)
 from test_nav_paint import quick_page as paint_quick_page
 import test_nav_loop as loop
 from test_nav_loop import SELECTOR_INDEX, keys, stock_bytes  # noqa: F401 (fixtures, by name)
@@ -75,6 +76,55 @@ def test_the_quick_page_is_the_paper_under_two_cards(fw, world, light):
     assert len([b for a, b in zip(ys, ys[1:]) if b - a > 1]) == 1  # two runs of rows: two cards, one under the other
     assert len({(f[0], f[2], f[4]) for f in rows}) == 1 and rows[0][4] != ground[4]  # alike, off the ground
     assert canvas.fill == 0xff123456
+
+
+@pytest.mark.parametrize('base, style, flat', [(MINIMAL, b'modern', True), (MODERN, b'minimal', False)])
+def test_the_panel_style_controls_the_buttons_and_slider_independently_of_the_base(fw, st, card, base, style, flat):
+    card.files[DST] = theme_file(b'panel ' + style)
+    quick = QuickInit(fw, st, base)
+    assert fw.fn('card_theme_on', C.c_int)() == 1
+    assert len(fw.calls('widget_set_opacity')) == (8 if flat else 0)
+    assert quick.slider.box == ((33, 0, 309, 48) if flat else (20, 10, 335, 30))
+
+
+def test_minimal_with_a_modern_panel_keeps_its_tile_ink_and_supplied_colours(fw, world, card, bitmaps, stock_h):
+    card.files[DST] = theme_file(b'color bg #ffffff', b'color text #000000', b'panel modern', b'panel bg #abcdef',
+                                 b'panel tile #000000', b'panel tile-on #ffffee', b'panel text #123456')
+    lit = stock_h['QS_LIT'][0]
+    _, icons, canvas = paint_quick_page(fw, world, {'img_wifiswitch': 'drop_wifi', 'img_btswitch': lit},
+                                        number=MINIMAL, size=54)
+    assert face(canvas, world.at(icons['img_wifiswitch'])) == rgba(0)
+    assert face(canvas, world.at(icons['img_btswitch'])) == rgba(0xffffee)
+    assert canvas.art('flat_drop_wifi') and canvas.art(f'flat_{lit}_l')
+    assert {c for _, _, c, _ in canvas.texts} == {rgba(0x123456)}
+    assert rgba(0xabcdef) in {f[4] for f in canvas.fills}
+    bm = bitmaps(fw, [[RED_PX, WHITE]])
+    image_add(fw, b'flat_drop_wifi', bm)
+    assert bm.rows() == [[RED_PX, WHITE]]
+
+
+def test_panel_brightness_and_volume_share_the_custom_track_and_legible_far_mark(fw, world, st, card):
+    card.files[DST] = theme_file(b'panel tile #98989d', b'panel accent #123456', b'panel bg #112233')
+    brightness = flat_scrub(fw, world, 20)
+    dialog, *_ = volume(fw, world, st, 20, under='statusbar_dialog')
+    wheel = vol_paint(fw, dialog)
+    for canvas in (brightness, wheel):
+        assert {rgba(0x98989d), rgba(0x123456)} <= {f[4] for f in canvas.fills}
+    assert rgba(0x112233) in {f[4] for f in wheel.fills}
+    assert brightness.art('flat_drop_bright') and wheel.art('flat_spk_loud')  # white, not the track's own quiet grey
+
+
+def test_paired_palettes_share_the_picked_panel_layout_on_a_light_mode_change(fw, st, card):
+    card.files[PICK] = LIGHT.replace(b'end', b'panel modern\npanel tile #aaaaaa\nend')
+    card.files[PAIR] = DARK.replace(b'end', b'panel minimal\npanel tile #bbbbbb\nend')
+    theme(fw, 4, THEME_ID='slate', LIGHT='1')
+    style = fw.fn('quick_style', C.c_int)
+    color = fw.fn('panel_color', C.c_uint, C.c_int, C.c_uint)
+    fw.fn('accent', C.c_int)()
+    assert (style(), color(1, 0)) == (2, 0xaaaaaa)
+    st('light').value = 0
+    fw.fn('card_theme_light', None)()
+    assert (style(), color(1, 0)) == (2, 0xbbbbbb)
 
 
 @pytest.mark.parametrize('accent', MODERN_ACCENTS)

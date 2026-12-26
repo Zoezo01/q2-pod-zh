@@ -2,6 +2,6 @@ contact_links:
   - name: Security problem
     url: https://github.com/DiamondBond/q2-pod/security/advisories/new
     about: Report it privately, not in an issue
-  - name: Question or suggestion
+  - name: Question
     url: https://discord.gg/MY3FTNuAdG
-    about: Ask on Discord
+    about: Ask other owners on Discord. A suggestion is a Feature request, above.

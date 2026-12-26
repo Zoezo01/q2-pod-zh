@@ -181,7 +181,7 @@ assert m.names(m.get(syms['p_deque_showlist']))==['Row 0'] and ('stock_localclas
 # the tracks query and handoff. The art thread itself runs on the host (test/coverflow.py).
 
 cards=[c[2]['name'] for c in decode((B/'ui'/HOME_PAGE).read_bytes())[3][1][3][0][3]]  # list_view_home's scroll_view's rows
-assert len(cards)==7 and cards[2]=='btn_coverflow', cards
+assert len(cards)==8 and cards[2]=='btn_coverflow', cards
 
 assert struct.unpack_from('<I',demo,fileoff(demo,home_hook[0]))[0]==j(payload_syms['coverflow_home'])
 passed()

@@ -142,11 +142,10 @@ for light, line in (('0', 0x38383a), ('1', 0xd1d1d6)):
 
 # Home's Split where no cover shows (coverflow_home.c home_pane_paint, pane_art): Classic's pane, which follows the rows, flat in
 # the half's colour, each row's icon flat in the half's ink at Classic's places, the caption quiet at 17 px in the system's face.
-P = sys.modules['__main__']  # test/patch.py's PaneMachine
 PANE_ROWS = [('note', '3 Songs'), ('note', '7 Songs'), ('icon_stack', '6 Albums'), ('icon_folder', None), ('icon_game', None),
              ('icon_wave', '3 Services'), ('icon_gear', '4.0 GB Free')]
 for light, pane, quiet in (('0', 0x1c1c1c, 0x98989d), ('1', 0xf2f2f7, 0x6e6e73)):
-    with as_cm(light): m = P.pane_home(SHORTCUT='6')
+    with as_cm(light): m = pane_home(SHORTCUT='6')
     view = named(m, m.top, 'scroll_view_home'); pane_nocover(m); m.advance(1500); m.paint(view); k = '_l' if light == '1' else ''
     for row, (icon, caption) in enumerate(PANE_ROWS):
         if row: assert m.call() == 11

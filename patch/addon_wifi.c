@@ -23,6 +23,7 @@
  * closeBluetooth) scans the card once it is in and starts them, hidden ones too; off stops them at
  * the next pass, and on again forgets the user's stops. ponytail: the flag says the switch, not the
  * stack: an app can start before bluetoothd is up, so it waits for the adapter itself. */
+#include "card_paths.h"
 #include "offsets.inc"
 #include "peq.h"
 #include "stock.h"
@@ -49,14 +50,14 @@ static void follow(int bt, int up, unsigned down_ms) {
         }
         if (!f->read && (!f->looked_at || now - f->looked_at >= 1000)) {
             f->looked_at = now | !now; /* never 0 */
-            if (card_mounted()) {
+            if (card_ready()) {
                 addon_scan();
                 f->read = 1;
             }
         }
         f->up = 1;
         f->down_at = 0;
-        addon_follow_start(bt);
+        if (f->read) addon_follow_start(bt);
         return;
     }
     if (f->up) {

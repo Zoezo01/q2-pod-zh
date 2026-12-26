@@ -10,7 +10,7 @@ import pytest
 import faults
 from faults import library  # noqa: F401 (a fixture, by name)
 from conftest import O, claim
-from test_coverflow import COVERS, SORT_ARTIST, SORT_PLAYED, SORT_RANDOM, SORT_RATING, SORT_YEAR, Cf
+from test_coverflow import COVERS, SORT_ADDED, SORT_ARTIST, SORT_PLAYED, SORT_RANDOM, SORT_RATING, SORT_YEAR, Cf
 from test_e2e_library import ALBUM, ALBUMS, int_of, music_card, q2, text_of  # noqa: F401 (q2: a fixture)
 from test_nav_library_pages import file_key
 
@@ -457,6 +457,18 @@ def sort(q, order):
     return q.fw.fn('coverflow_sort', C.c_int, C.c_void_p, C.c_int)(q.showlist, order)
 
 
+@pytest.mark.parametrize('by', [SORT_ARTIST, SORT_YEAR, SORT_ADDED])
+def test_sort_reads_ranks_without_making_another_albums_list(lib, by):
+    q, queries = lib
+    before = load(q)
+    made, reads = len(q.fw.calls('album_row')), len(queries.sql)
+    lookups = len(q.fw.calls('fw_deque_at'))
+    assert sort(q, by) == 1
+    assert len(queries.sql) == reads + 1 and len(q.fw.calls('album_row')) == made
+    assert len(q.fw.calls('fw_deque_at')) - lookups == len(before)  # the index also supplies the moves
+    assert sorted(rows(q)) == sorted(before) and rows(q)[-1][0] == -1
+
+
 def test_rating_is_by_the_albums_hearts_most_first(lib):
     q, _ = lib
     first = load(q)
@@ -520,6 +532,42 @@ def covers(lib):
     c = q.fw.var('cf', Cf)
     assert c.page and len(q.deques[c.albums]) > 4
     return q, c
+
+
+@pytest.mark.parametrize('fails, late', [("ifnull(albumsonger,'') COLLATE NOCASE", False),
+                                         ('select id,album,songer,fileurl from', True)], ids=('split', 'stock after its rows'))
+def test_covers_retry_a_failed_album_query_on_the_next_open(lib, fails, late):
+    q, count = lib
+    c, gen = q.fw.var('cf', Cf), q.fw.var('library_gen', C.c_uint)
+    opened, closed = (q.fw.fn(f, C.c_int, C.c_void_p, C.c_void_p) for f in ('coverflow_open', 'coverflow__closed'))
+    q.fw.fn('cf_restyle', None)()
+    count.fail, count.late = fails, late
+    opened(None, None)
+    assert q.deques[c.albums] and c.albums_gen != gen.value
+    for reads in (1, 0):  # a whole list is kept
+        closed(c.page, None)
+        count.take()
+        opened(None, None)
+        assert count.take()['getAllAlbum'] == reads and c.albums_gen == gen.value
+
+
+def test_homes_album_count_is_the_librarys_while_copies_are_hidden(lib):
+    """coverflow_count is Home's quick count, the covers' own list when that is every album, and -1 when Home must ask."""
+    q, _ = lib
+    q.library.tags['/mnt/mmc/Music/MP3/Zeta Live/01 D.mp3'] = dict(q.library.tags['/mnt/mmc/Music/Zeta/Live/01 D.flac'], album_artist='')
+    q.disk.files['/mnt/mmc/Music/MP3/Zeta Live/01 D.mp3'] = b'\0' * 64
+    q.update()
+    q.fw.fn('cf_restyle', None)()
+    opened, closed = (q.fw.fn(f, C.c_int, C.c_void_p, C.c_void_p) for f in ('coverflow_open', 'coverflow__closed'))
+    c, gen, counts = q.fw.var('cf', Cf), q.fw.var('library_gen', C.c_uint), []
+    for hide in '0', '1', '0':
+        q.st('pod_read').value, q.config['CFDUPALBUMS'] = 0, hide
+        opened(None, None)
+        counts.append((q.fw.fn('coverflow_count', C.c_int, C.c_uint)(gen.value), len(q.deques[c.albums])))
+        closed(c.page, None)
+        c.page = None
+    (every, shown), (hidden, fewer), last = counts
+    assert every == shown and fewer == shown - 1 and hidden == -1 and last == (every, shown)
 
 
 def named(q, c, artist, album='Live'):
@@ -595,6 +643,27 @@ def test_a_held_album_that_is_gone_leaves_the_last_centre(covers):
     assert centre(q, c) == ('Live', 'Zeta')
 
 
+def test_the_first_covers_after_a_restart_open_on_the_last_centre(covers):
+    q, c = covers
+    saved(q, c, named(q, c, 'Zeta')[1])
+    q.fw.fn('coverflow__closed', C.c_int, C.c_void_p, C.c_void_p)(c.page, None)
+    c.saved_album = 0  # only the card's copy is left
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert centre(q, c) == ('Live', 'Zeta')
+
+
+def test_the_covers_opened_after_a_build_that_died_leave_its_album_without_art(covers):
+    """The build's note names the album it was on; left there, the next build would end on it again."""
+    q, c = covers
+    note, key = '/mnt/mmc/.coverflow/building', q.fw.fn('album_key', C.c_uint, C.c_void_p)(named(q, c, 'Zeta')[1])
+    q.fw.fn('coverflow__closed', C.c_int, C.c_void_p, C.c_void_p)(c.page, None)
+    before = set(q.disk.files)
+    q.disk.files[note] = struct.pack('<I', key) + b'/mnt/mmc/z.flac'
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert note not in q.disk.files
+    assert [p for p in set(q.disk.files) - before if f'{key:08x}' in p and not q.disk.files[p]]  # its "no art" marker
+
+
 def test_a_page_closed_before_the_pick_s_load_takes_the_order_at_its_next_open(covers):
     q, c = covers
     saved(q, c, named(q, c, 'Zeta')[1])
@@ -607,6 +676,69 @@ def test_a_page_closed_before_the_pick_s_load_takes_the_order_at_its_next_open(c
     names = [text_of(r, 'artist').lower() for r in q.deques[c.albums] if int_of(r, 'id') != -1]
     assert c.sort == SORT_ARTIST and names == sorted(names)
     assert centre(q, c) == ('Live', 'Zeta')
+
+
+def shut(q, c):
+    q.fw.fn('coverflow__closed', C.c_int, C.c_void_p, C.c_void_p)(c.page, None)
+
+
+def reopen(q):
+    q.fw.fn('coverflow_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+
+
+def test_an_artist_s_covers_open_after_sort_was_changed_and_the_library_s_take_it_next(covers):
+    """docs/internals.md: Display's Sort is taken by Cover Flow's next open; an artist's covers have their own order."""
+    q, c = covers
+    shut(q, c)
+    q.fw.fn('coverflow_sort_step', None)()
+    mine = [r for r in q.deques[c.stock] if text_of(r, 'artist') == 'Beta']
+    assert len(mine) == 2
+    assert q.fw.fn('coverflow_artist', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_uint)(q.deques.new(mine), None, None, 5) == 1
+    assert sorted(text_of(r, 'album') for r in q.deques[c.albums]) == ['First', 'Second']
+    shut(q, c)
+    reopen(q)
+    names = [text_of(r, 'artist').lower() for r in q.deques[c.albums] if int_of(r, 'id') != -1]
+    assert c.sort == SORT_ARTIST and names == sorted(names) and len(names) > 4
+
+
+def test_the_rated_covers_keep_a_last_cover_of_their_own(covers):
+    """docs/ipod.md: Playlists and Ratings, Albums each keep their own place."""
+    q, c = covers
+    album_id, keep = q.fw.fn('album_id', C.c_uint, C.c_void_p), q.fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)
+    for artist in ('Delta', 'Eps'):
+        assert keep(1, album_id(named(q, c, artist)[1]), 5) == 1
+    saved(q, c, named(q, c, 'Zeta')[1])
+    shut(q, c)
+    assert q.fw.fn('coverflow_rated', C.c_int)() == 1 and centre(q, c)[1] in ('Delta', 'Eps')
+    shut(q, c)
+    reopen(q)
+    assert centre(q, c) == ('Live', 'Zeta')
+
+
+def test_hide_duplicate_albums_is_taken_at_the_next_open(lib):
+    """docs/internals.md: the kept list is built again when the switch has changed since."""
+    q, _ = lib
+    q.library.tags['/mnt/mmc/Music/MP3/Zeta Live/01 D.mp3'] = dict(q.library.tags['/mnt/mmc/Music/Zeta/Live/01 D.flac'], album_artist='')
+    q.disk.files['/mnt/mmc/Music/MP3/Zeta Live/01 D.mp3'] = b'\0' * 64
+    q.update()
+    q.fw.fn('cf_restyle', None)()
+    c = q.fw.var('cf', Cf)
+    cards = []
+    for hide in '101':
+        q.st('pod_read').value, q.config['CFDUPALBUMS'] = 0, hide
+        reopen(q)
+        cards.append([text_of(r, 'artist') for r in q.deques[c.albums]].count('Zeta'))
+        shut(q, c)
+    assert cards == [1, 2, 1]
+
+
+def test_a_song_played_from_an_album_s_cover_is_no_playlist_s(covers):
+    """docs/manual/guide.html: a song played from a playlist's cover has no Delete; an album's keeps it."""
+    q, c = covers
+    c.album, r = named(q, c, 'Alpha', 'First')
+    c.tracks = q.fw.fn('coverflow_album_tracks', C.c_void_p, C.c_void_p)(r)
+    q.fw.fn('coverflow_play', None, C.c_int)(1)
+    assert q.opened[-1].endswith('/02 Noon.flac') and q.fw.fn('coverflow_playlist_queue', C.c_int)() == 0
 
 
 def test_the_rated_covers_order_leaves_the_library_s_years(covers):

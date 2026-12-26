@@ -91,16 +91,15 @@ static int sr_way(void) { return 0; }
 static int sr_song_is_dsd(void) { return 0; }
 #else
 static int sr_way(void) { return mclGetOutputWay(); }
-/* The active queue's song is a DSF, DSDIFF or SACD ISO (the list is crossfade.c's).
+/* The active queue's song is a DSF, DSDIFF or SACD ISO.
  * ponytail: no lock on the queue, as queue_now's other readers on the UI thread
  * (np_sync) take none. */
 static int sr_song_is_dsd(void) {
     int status = mclGetPlayStatus();
-    if ((status != 2 && status != 3) || media_owner() != 1) return 0;
+    if ((status != 2 && status != 3) || media_owner() != OWNER_LOCAL) return 0;
     unsigned at, n;
     void *r = queue_now(&at, &n);
-    const char *p = r ? P(r, REC_PATH) : 0, *e = p ? strrchr(p, '.') : 0;
-    return e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff") || !strcasecmp(e, ".iso"));
+    return r && dsd_path(P(r, REC_PATH));
 }
 #endif
 
@@ -135,8 +134,8 @@ static int sr_alsa(sr_out *o) {
 }
 
 /* The bar's text now while mode (Show Sample Rate) is on, none on Bluetooth: its length, 0 for
- * none. It reads the PCMs each call; bar_rate_stale calls it on the tick and on the switch's click
- * (navigation.c); paints never do. */
+ * none. It reads the PCMs each call; bar_rate_stale calls it on the tick (status_bar.c) and on the
+ * switch's click (settings.c); paints never do. */
 int sr_now(int mode, char *buf, unsigned size) {
     sr_out o = { 0, 0, 0 };
     if (mode) {

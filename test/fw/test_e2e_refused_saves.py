@@ -61,6 +61,11 @@ def kept(q):
     return {path: data for path, data in q.disk.files.items() if path in (RATINGS, ALBUM_RATINGS)}
 
 
+def parts(q):
+    """What refused saves left on the flash beside the files."""
+    return [path for path in q.disk.files if path.startswith('/mnt/data/') and path.endswith('.tmp')]
+
+
 def play(q, title):
     """Library → Albums → Alpha's First, and its song picked."""
     q.albums()
@@ -87,6 +92,87 @@ def rate(q, n):
     assert key(win.value, KEY_CENTER)
 
 
+@pytest.mark.parametrize('recovers', [True, False], ids=['readable-again', 'still-unreadable'])
+def test_a_read_error_in_the_rating_picker_preserves_the_previous_table(q2, restart, recovers):
+    q = q2(*music_card())
+    q.update()
+    play(q, 'Dawn')
+    rate(q, 3)
+    q.next_key()
+    rate(q, 2)
+    files = q.disk.files
+    previous = files[RATINGS]
+    aside = RATINGS + '.bad'
+
+    q = restart(q)
+    reads = []
+
+    def error(f, *_):
+        if q.disk.handles[f][0] == RATINGS:
+            reads.append(f)
+            return 1  # the bytes arrived, but the stream reported an error
+        return 0
+
+    q.fw.mock('fw_ferror', error)
+    play(q, 'Dusk')
+    for attempt, choice in enumerate((1, 3), 1):
+        before = len(reads)
+        rate(q, choice)
+        assert len(reads) > before and q.toasts == [REFUSED] * attempt
+        assert files[RATINGS] == previous and aside not in files
+
+    # Reading the hearts to open the picker must not count towards the three failed saves.
+    if recovers:
+        q.fw.mock('fw_ferror', lambda *_: 0)
+    rate(q, 4)
+    assert q.toasts == [REFUSED] * 2 and hearts(q) == 4
+    assert files.get(aside) == (None if recovers else previous)
+
+    q = restart(q)
+    play(q, 'Dawn')
+    assert hearts(q) == (3 if recovers else 0)
+    q.next_key()
+    assert hearts(q) == (2 if recovers else 0)
+    q.next_key()
+    assert hearts(q) == 4 and files.get(aside) == (None if recovers else previous)
+
+
+def test_a_refused_move_of_unreadable_ratings_keeps_the_previous_hearts(q2, restart):
+    q = q2(*music_card())
+    q.update()
+    play(q, 'Dawn')
+    rate(q, 3)
+    original = q.disk.files[RATINGS]
+
+    q = restart(q)
+    aside = RATINGS + '.bad'
+    refused = []
+
+    def rename(src, dst, *_):
+        if C.string_at(dst).decode() == aside:
+            refused.append(C.string_at(src).decode())
+            return -1
+        return q.disk.rename(src, dst)
+
+    q.fw.mock('fw_ferror', lambda f, *_: int(q.disk.handles[f][0] == RATINGS))
+    q.fw.mock('fw_rename', rename)
+    play(q, 'Dusk')
+    for choice in (1, 2, 4):
+        rate(q, choice)
+    assert refused == [RATINGS] and q.toasts == [REFUSED] * 3
+    assert q.disk.files[RATINGS] == original and aside not in q.disk.files
+
+    q.fw.mock('fw_ferror', lambda *_: 0)
+    rate(q, 4)
+    assert hearts(q) == 4 and q.toasts == [REFUSED] * 3
+    q = restart(q)
+    play(q, 'Dawn')
+    assert hearts(q) == 3
+    q.next_key()
+    q.next_key()
+    assert hearts(q) == 4 and aside not in q.disk.files
+
+
 @pytest.mark.parametrize('step', STEPS)
 def test_a_rating_the_flash_refuses_says_so_and_stays_as_it_was_until_a_save_goes_through(q2, restart, step):
     q = q2(*music_card())
@@ -103,6 +189,7 @@ def test_a_rating_the_flash_refuses_says_so_and_stays_as_it_was_until_a_save_goe
     refused = flash.refused
     rate(q, 2)  # Noon, never rated: refused too
     assert flash.refused > refused and q.toasts == [REFUSED] * 2 and hearts(q) == 0 and kept(q) == saved
+    assert not parts(q)  # neither keeps the room the next save needs
 
     flash.mend()
     rate(q, 2)  # Noon's two go through, and Dawn's refused four are not saved with them
@@ -122,11 +209,12 @@ def test_a_restart_after_a_refused_rating_reads_the_last_one_saved(q2, restart, 
     rate(q, 3)
     saved = kept(q)
     flash = Flash(q, step)
+    q.fw.mock('fw_unlink', lambda *_: 0)  # the power cut before the refused save cleans up
     rate(q, 1)
     assert flash.refused and q.toasts == [REFUSED] and kept(q) == saved
 
-    # the flash as the refused save left it: no temporary file, an empty one, half of one or a whole one
-    # beside the table
+    # the flash as the cut left it: no temporary file, an empty one, half of one or a whole one beside the table
+    assert len(parts(q)) == (step != 'open')
     q = restart(q)
     play(q, 'Dawn')
     assert hearts(q) == 3

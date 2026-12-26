@@ -49,11 +49,12 @@ void kb_paint_key(widget_t *w, canvas_t *canvas) {
     if (!lcd) return;
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR);
     const char *name = widget_get_prop_str(w, "name", "");
-    char c = name ? *name : 0; /* opt:, page:, key:, action, space, or the character itself */
+    /* A single letter (including a, s, p and k) types itself on the full layouts. */
+    char c = name && name[0] && name[1] ? *name : 0;
     const unsigned *label = widget_get_text(w);
     /* a key: with a label is a letter: the pinyin page's 2 to 9 (language.c); the capitals' arrow
      * (page:lower with no label, their one case key) is lit, a letter's face with the arrow dark */
-    int bare = !(label && *label), caps = bare && !tk_strcmp(name, "page:lower");
+    int bare = !(label && *label), caps = bare && c == 'p' && !strncmp(name, "page:lower", 10);
     int action = c == 'a', space = c == 's', fn = (c == 'p' && !caps) || (c == 'k' && bare),
         white = action || fn;
     int kw = I(w, W_W), kh = I(w, W_H);
@@ -67,7 +68,10 @@ void kb_paint_key(widget_t *w, canvas_t *canvas) {
     const unsigned *s = action || space ? own : label;
     if (s && *s) {
         unsigned n = wide_len(s);
-        int px = white || space ? 24 : 27, fpx = px;
+        int px = white || space ? 24 : 27;
+        if (kw < 68) px = white ? 17 : 21;
+        if (!white && !space && n >= 4 && *s >= 0x400) px = n == 5 ? 19 : 22;
+        int fpx = px;
         const char *face = theme_face(s, (int)n, &fpx);
         rect_t under = { 0, white ? -1 : 1, kw, kh };
         final_text(canvas, face, s, &under, (unsigned)fpx, white ? 0x77000000u : 0xffffffffu);
@@ -256,7 +260,7 @@ void pl_box_open(widget_t *win) {
              *edit = widget_lookup(win, "ssedit", 1) ?: widget_lookup(win, "edit", 1),
              *back = widget_lookup(win, "img_return", 1);
     if (!item || !edit || !back) return;
-    for (unsigned s = 0; s < 5; ++s)
+    for (unsigned s = 0; s < INK_BUTTON; ++s)
         for (unsigned k = 0; k < sizeof prop_name / sizeof *prop_name; ++k)
             widget_set_prop_int(item, style_key(key, ink_state[s], prop_name[k]), 0);
     widget_move_resize(item, 72, 28, 244, 30);
@@ -317,7 +321,7 @@ void search_open(widget_t *win) {
     for (unsigned i = 0; i < sizeof tabs / sizeof *tabs; ++i) {
         if (!(c = widget_lookup(win, tabs[i], 1))) continue;
         widget_move_resize(c, (int)i * 327 / 4, 0, (int)(i + 1) * 327 / 4 - (int)i * 327 / 4, 30);
-        for (unsigned k = 0; k < 10; ++k) {
+        for (unsigned k = 0; k < INK_TAB; ++k) {
             widget_set_prop_int(c, style_key(key, ink_state[k], "bg_color"), 0);
             widget_set_prop_int(c, style_key(key, ink_state[k], "font_size"), 21);
             widget_set_prop_str(c, style_key(key, ink_state[k], "font_name"), "classic-light");
@@ -383,12 +387,13 @@ void search_paint(widget_t *w, canvas_t *canvas) {
 extern int stock_search_init_trampoline(widget_t *win, void *ctx);
 int ringnav_search_init(widget_t *win, void *ctx) {
     static const char *const names[] = { N_("Songs"), N_("Artists"), N_("Albums"), N_("Genres") };
-    int result = stock_search_init_trampoline(win, ctx);
-    unsigned name[32];
     if (win != st.search_win) { /* stock's tabs, which search_tabs_paint only fits */
         st.search_tabs = widget_lookup(win, "tab_button_group", 1);
         if (st.search_tabs) widget_on(win, EVT_DESTROY, search_gone, win);
-    } else
+    }
+    int result = stock_search_init_trampoline(win, ctx);
+    unsigned name[32];
+    if (win == st.search_win)
         for (unsigned i = 0, n = widget_count_children(st.search_tabs); i < n && i < 4; ++i) {
             wide_text(name, 32, tr(names[i]));
             widget_set_text(widget_get_child(st.search_tabs, i), name);
@@ -447,7 +452,7 @@ static int tab_fit(widget_t *tab, canvas_t *canvas, const char **face) {
     while (n && room > 0 && px > TAB_PX_MIN && canvas_measure_text(canvas, s, n) > room)
         canvas_set_font(canvas, *face, --px);
     if (px != was)
-        for (unsigned k = 0; k < 10; ++k)
+        for (unsigned k = 0; k < INK_TAB; ++k)
             widget_set_prop_int(tab, style_key(key, ink_state[k], "font_size"), px);
     return px;
 }
@@ -622,6 +627,22 @@ static int msg_gone(void *win, event_t *event) {
     }
     return 0;
 }
+/* Stock translates the words around the running count. A message with no number is
+ * already useful as it is, including the one that closes the dialog. */
+static int scan_number(const char *p) {
+    while (*p && (*p < '0' || *p > '9')) ++p;
+    return *p ? atoi(p) : -1;
+}
+/* Minimal keeps stock's dialog. Change just its zero before the label itself paints.
+ * Stock writes the next number over this text as soon as it has one. */
+void msg_initial(widget_t *win) {
+    if (tk_strcmp(widget_get_prop_str(win, "name", ""), "updatemusic_dialog")) return;
+    widget_t *src = widget_lookup(win, "label_msg", 1);
+    if (!src) return;
+    char now[sizeof cp.msg_seen] = { 0 };
+    widget_get_text_utf8(src, now, sizeof now);
+    if (!scan_number(now)) widget_set_text_utf8(src, tr("Reading folders…"));
+}
 /* Follows stock's label_msg, which it writes from the running count in the language's format, one
  * number, and which is hidden here: "312 of 704 songs" and the bar's part, held under its end until
  * the dialog closes. With no total to measure against (the first scan, a scan past it, a folder's
@@ -643,16 +664,16 @@ static int msg_sync(void) {
     widget_get_text_utf8(cp.msg_src, now, sizeof now);
     if (!tk_strcmp(now, cp.msg_seen)) return 0;
     tk_snprintf(cp.msg_seen, sizeof cp.msg_seen, "%s", now);
-    const char *p = now;
-    while (*p && (*p < '0' || *p > '9')) ++p;
-    int count = atoi(p), total = cp.msg_total, bar = flat_pages() ? MSG_FLAT_W : MSG_BAR_W;
+    int count = scan_number(now), total = cp.msg_total, bar = flat_pages() ? MSG_FLAT_W : MSG_BAR_W;
     cp.msg_part = -1;
-    if (*p && total && count <= total && *(volatile char *)SCAN_WHOLE == 1) {
+    if (count >= 0 && total && count <= total && *(volatile char *)SCAN_WHOLE == 1) {
         cp.msg_part = (short)(bar * count / total);
         if (cp.msg_part > bar * 99 / 100) cp.msg_part = (short)(bar * 99 / 100);
         tk_snprintf(line, sizeof line, tr("%d of %d songs"), count, total);
         widget_set_text_utf8(cp.msg_line, line);
-    } else
+    } else if (!count && !total && *(volatile char *)SCAN_WHOLE == 1 && !*(volatile int *)SCAN_DONE)
+        widget_set_text_utf8(cp.msg_line, tr("Reading folders…"));
+    else
         widget_set_text_utf8(cp.msg_line, now);
     return 1;
 }
@@ -709,7 +730,7 @@ void msg_open(widget_t *win) {
     }
     st.msg_win = win, cp.msg_src = src, cp.msg_btn = btn, cp.msg_line = c;
     widget_move_resize(btn, 127, 248, 121, flat ? 36 : 34);
-    for (unsigned i = 0; i < 5; ++i) {
+    for (unsigned i = 0; i < INK_BUTTON; ++i) {
         widget_set_prop_int(btn, style_key(key, ink_state[i], "bg_color"), 0);
         widget_set_prop_str(btn, style_key(key, ink_state[i], "font_name"),
                             flat ? flat_face() : "classic-light");

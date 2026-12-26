@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the actual C parser/storage and PCM DSP checks."""
+import array
 import cmath
 import ctypes as C
 import math
@@ -250,6 +251,19 @@ def dsp_check(lib):
     reference = process(lib, b, tone)[10000:]
     fade = [1 - (1 - 10**(-6/20)) * min(i + 1, 960) / 960 for i in range(10000)]
     assert max(abs(x - r*f) for x, r, f in zip(after, reference, fade)) < 1e-6
+    # A treble cut's state in a new bass cut used to ring above full scale, even into silence.
+    treble = parse(lib, 'Filter: ON PK Fc 8500 Hz Gain -8 dB Q 3')
+    bass = parse(lib, 'Filter: ON PK Fc 50 Hz Gain -4 dB Q 2')
+    for rate in (44100, 48000, 96000, 384000):
+        high_tone = [.25*math.cos(math.tau*8500*i/rate) for i in range(1024)]
+        for d in (a, b):
+            lib.peq_reset(C.byref(d), rate, 1, C.byref(treble))
+            process(lib, d, high_tone)
+        assert lib.peq_update(C.byref(a), C.byref(bass))
+        silence = [0.] * (a.ramp_length * 2)
+        tail, old = process(lib, a, silence), process(lib, b, silence)
+        assert max(abs(y - x*max(0, 1 - (i+1)/a.ramp_length))
+                   for i, (y, x) in enumerate(zip(tail, old))) < 1e-6
     # A band switched off mid-play drains its carried memory before it is skipped, then passes x through.
     p = parse(lib, 'Filter: ON PK Fc 100 Hz Gain 6 dB Q 1'); p.automatic = 2  # 0 dB picked, as below
     lib.peq_reset(C.byref(a), 48000, 1, C.byref(p))
@@ -398,7 +412,7 @@ extern volatile unsigned char g_equalizer_flag, g_backlight_status;
 list_item_create label_create hscroll_label_create hscroll_label_set_only_focus hscroll_label_set_ellipses list_view_create scroll_view_create widget_use_style
 widget_set_text_utf8 widget_on widget_get_prop_int widget_set_prop_int widget_destroy_children
 widget_resize scroll_view_set_offset widget_invalidate_force timer_add timer_remove
-navigator_back write_int_config widget_factory widget_factory_create_widget widget_set_prop_str
+navigator_back navigator_to_with_context write_int_config widget_factory widget_factory_create_widget widget_set_prop_str
 widget_get_text widget_get_text_utf8 widget_set_focused widget_lookup window_manager pages_set_active_by_name edit_set_select
 input_method input_method_request widget_set_name
 canvas_set_fill_color canvas_fill_rect canvas_get_vgcanvas vgcanvas_save vgcanvas_restore vgcanvas_translate
@@ -581,6 +595,7 @@ int page_x(void) { return shim_page_row == 48 ? 36 : 20; }
 int card_room(const char *dir, unsigned mb, unsigned pct) { return 1; }
 int card_mounted(void) { return 0; }
 int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write) { return 0; }
+int blob_load(const char *path, void *buf, unsigned size, unsigned *fails) { return 1; } /* read faults: test/fw/test_peq_page.py */
 void ringnav_wdt_long(void) {}
 int theme_font(void *x, int role, int was) { if (shim_page_row != 48) w[(long)x].px = 27; return 0; }
 /* The label starting with text on a row, or index i of the row reading it: x, px (0: the style's), height. */
@@ -663,7 +678,10 @@ int window_manager_close_window_force(void *wm, void *w) { return 0; }
 unsigned timer_add(int (*f)(const void *), void *ctx, unsigned ms) { timer_fn = f; return ++timers; }
 int timer_remove(unsigned id) { timer_fn = 0; ++removed; return 0; }
 int navigator_back(void) { return ++backs; }
+int navigator_to_with_context(const char *page, const void *ctx) { return 0; }
+void shortcut_notice(void *page, const char *text) {}
 static int eqflag = -1;
+int config_value(const char *s, const char *k, int n, int def) { return eqflag < 0 ? def : eqflag; }
 int write_int_config(int v, const char *s, const char *k) { if (!strcmp(s, "PLAYSET") && !strcmp(k, "EQFLAG")) eqflag = v; return 0; }
 int shim_eqflag(void) { return eqflag; }
 
@@ -676,7 +694,9 @@ static int eq_following;
 void shim_following(int on) { eq_following = on; }
 int pod_value(int i) { return i == POD_EQ_OUTPUT ? eq_following : 0; } /* EQ per Output's, settings.c's */
 const char *tr(const char *en) { return en; } /* language.c's, with no language: English */
-void ringnav_eq_output_toggle(void) { eq_following = !eq_following; }
+const char *tr_key(const char *key) { return key; }
+int ringnav_eq_output_toggle(void) { eq_following = !eq_following; return 1; }
+const char *eq_preset_output(const peq_preset *p) { return 0; }
 void shim_run(void) { int (*f)(const void *) = timer_fn; timer_fn = 0; if (f) f(0); }
 /* Click the row whose labels, caption and value joined by a space, start with text; optionally let
  * the deferred render run (1), or only find it (2). */
@@ -715,6 +735,7 @@ static int child(int bar) {
     return 0;
 }
 void stop_timer(unsigned *t) { if (*t) timer_remove(*t); *t = 0; }
+void rearm(unsigned *t, int (*fn)(const void *), unsigned ms) { stop_timer(t); *t = timer_add(fn, 0, ms); }
 int center_press(unsigned *timer, unsigned *at, int (*single)(const void *), int scrubbing) {
     single(0); return 1;
 }
@@ -877,6 +898,13 @@ def editor_check(lib, tmp):
     for _ in range(3): ui.shim_key(b'\b')
     ui.shim_blur(); click('Rename')
     assert title() == 'Renamed to HD650' and (saved/'HD650.peq').exists()
+    # The internal preset directory can hold two independent spellings.
+    original = (saved/'HD650.peq').read_bytes()
+    (saved/'hd650.peq').write_bytes(b'other curve')
+    click('Rename a preset'); click('HD650.peq'); ui.shim_type(b'hd650')
+    assert title() == 'Name taken; preset kept'
+    assert (saved/'HD650.peq').read_bytes() == original and (saved/'hd650.peq').read_bytes() == b'other curve'
+    (saved/'hd650.peq').unlink()
     # A name of any length a list shows (to 255 bytes) opens whole, so Done keeps it; one too long
     # to read back is refused, not taken as a cancel.
     long = 'L' * 250
@@ -1432,7 +1460,7 @@ def eq3_editor_check(lib, ui, tmp):
     ui.shim_close()
     after.mode = EQ_PEQ; assert lib.eq_save(C.byref(after))
     before = active.read_bytes(); ui.peq_boot(); assert active.read_bytes() == before  # PEQ stays on
-    # Simple's Presets, between the switch and R: Advanced's Stock presets screen, Return back to Simple.
+    # Simple's Presets, between the switch and R: saved files above the stock presets, Return back to Simple.
     # A pick plays at once as PEQ, 3EQ off and its gains kept; the switch shows it on under its name and
     # the sliders dim. A slider then turns 3EQ back on, PEQ's preset kept; the switch over a playing
     # PEQ turns the EQ off, holding nothing. Leaving from Presets reopens on Simple.
@@ -1444,7 +1472,10 @@ def eq3_editor_check(lib, ui, tmp):
     eq3 = gains(); after.mode = EQ_3; assert lib.eq_save(C.byref(after)); before = active.read_bytes()
     ui.shim_open(); assert label() == 'Presets'
     keys(PREV, PREV, CENTRE); ui.shim_run(); assert ui.shim_click(b'Rock', 2) and not ui.shim_click(b'Stock presets', 2)
+    assert 0 <= ui.shim_row_y(b'Batch 0000.peq') < ui.shim_row_y(b'Pop')
     ui.shim_return(); assert simple() and active.read_bytes() == before
+    keys(CENTRE); ui.shim_run(); assert ui.shim_click(b'Next page', 1) and ui.shim_click(b'Batch 0128.peq', 1)
+    assert simple() and state().mode == EQ_PEQ and label(0) == 'Batch 0128' and gains() == eq3
     keys(CENTRE); ui.shim_run(); assert ui.shim_click(b'Rock', 1)
     s = state(); assert simple() and (s.mode, s.hold) == (EQ_PEQ, 0) and s.peq.bands[0].gain == -2
     assert gains(s) == eq3 and ui.shim_flag() == 1 and label(0) == 'Rock' and label() == 'Presets' and title() == ''
@@ -1520,6 +1551,8 @@ static peq_preset active(double preamp, double gain) {
 }
 
 static int negotiate(af_instance *af, af_data *in) { return af->control(af, 0x10000100, in); }
+static int command_thread; /* gettid is getpid but there */
+int hci_id(int number) { return command_thread && number == 4222; }
 
 static void *mapped_file(const char *path, size_t size) {
     int fd = open(path, O_RDWR | O_CREAT, 0644);
@@ -1570,12 +1603,14 @@ static af_instance *track(af_instance *af, int rate) {
 }
 /* One stereo block: channel 0 a ramp from *n (the track's frame count), channel 1 level. Returns
  * the frames put out, into out. */
+static float scale = 1; /* keep frame numbers below the peak guard when mixing them */
 static unsigned block(af_instance *af, float *out, unsigned frames, unsigned *n, float level, int rate) {
-    for (unsigned i = 0; i < frames; ++i) out[2 * i] = (float)(*n + i), out[2 * i + 1] = level;
+    for (unsigned i = 0; i < frames; ++i) out[2 * i] = (*n + i) / scale, out[2 * i + 1] = level / scale;
     *n += frames;
     peq_pts = (double)*n / rate;
     af_data d = {out, (int)(frames * 8), rate, 2, 0x1d, 4};
     assert(af->play(af, &d) == &d && d.audio == out && d.len % 8 == 0);
+    for (int i = 0; i < d.len / 4; ++i) out[i] *= scale;
     return (unsigned)d.len / 8;
 }
 
@@ -1722,6 +1757,497 @@ static void feed_check(void) {
     puts("PEQ crossfeed: each level's filter, Mono Audio, only a gapless join carries it, Crossfade after it");
 }
 
+/* Turn Surround on during playback with EQ off. At 1 kHz the left speaker must reach
+ * both ears with the recorded gain and phase. A 30 kHz tone on the right passes through
+ * with the same delay as the direct sound. Check after the whole room has filled. */
+static void high_room(int base, int factor, int delay, float h[][4], unsigned taps) {
+    int rate = base * factor, direct = (base == 44100 ? 19 : 20) * factor;
+    double w = 6.283185307179586 * 1000 / rate, re[2] = {0}, im[2] = {0};
+    for (unsigned i = 0; i < taps; ++i)
+        for (int ch = 0; ch < 2; ++ch) {
+            re[ch] += h[i][ch] * cos(w * factor * i);
+            im[ch] -= h[i][ch] * sin(w * factor * i);
+        }
+    af_instance af;
+    *feed_file = 0;
+    track(&af, rate);
+    static float a[2 * 4096];
+    static const int sizes[] = {4096, 1, 137, 1920, 4095};
+    int joined = 0;
+    for (int at = 0, b = 0; at < rate + 8192; ++b) {
+        int n = sizes[b % 5];
+        for (int i = 0; i < n; ++i) {
+            a[2 * i] = 0.25f * sin(w * (at + i));
+            a[2 * i + 1] = 0.125f * sin(30 * w * (at + i));
+        }
+        if (b == 1) {
+            *feed_file = FEED_SURROUND;
+            a[0] = NAN, a[1] = INFINITY;
+        }
+        peq_length = joined ? 100 : 1;
+        peq_pts = (double)(at + n - joined) / rate;
+        af_data d = {a, n * 8, rate, 2, 0x1d, 4};
+        assert(af.play(&af, &d) == &d && d.audio == a && d.len == n * 8 && d.rate == rate);
+        if (b == 1) assert(isfinite(a[0]) && isfinite(a[1]));
+        for (int i = 0; i < n; ++i) {
+            if (at + i < rate) continue;
+            double t = w * (at + i - delay + direct);
+            for (int ch = 0; ch < 2; ++ch) {
+                double want = 0.25 * (re[ch] * sin(t) + im[ch] * cos(t));
+                if (ch) want += 0.125 * sin(30 * w * (at + i - delay));
+                assert(fabs(a[2 * i + ch] - want) < 1e-6);
+            }
+        }
+        at += n;
+        if (!joined && at >= rate) { /* carry the partial block and both filter phases */
+            af.uninit(&af);
+            track(&af, rate);
+            joined = at;
+        }
+    }
+    memset(a, 0, sizeof a);
+    feed_play(&af, a, 10 * rate, rate); /* a seek also clears the delay and filter history */
+    for (int i = 0; i < 2048; ++i) assert(a[i] == 0);
+    stereo_dsp *d = &((player_state *)af.setup)->stereo;
+    assert(d->room && !d->feed.on);
+    *feed_file = 2;
+    for (int i = 0; i < rate / 50; i += 1024)
+        feed_play(&af, a, 10 * rate + i + 1024, rate);
+    assert(!d->room && d->feed.on);
+    af.uninit(&af);
+}
+
+/* Both ears of both speakers. Compare every tap, including a partial block across a gapless
+ * join. A third pass sends the same impulse through the EQ and 50% width first. */
+static void room_check(int rate) {
+    static float h[32768][4], a[2 * 4096];
+    static const unsigned sizes[] = {1152, 1, 1360, 1488, 4096};
+    unsigned count = rate == 44100 ? 30106 : 32768;
+    FILE *f = fopen(rate == 44100 ? PEQ_ROOT "/etc/surround-44100.wav" : PEQ_ROOT "/etc/surround-48000.wav", "rb");
+    assert(f && !fseek(f, 56, SEEK_SET) && fread(h, sizeof *h, count, f) == count && !fclose(f));
+    for (unsigned i = 0; i < count; ++i)
+        for (int ch = 0; ch < 4; ++ch) h[i][ch] *= 0.7943f * 44100 / rate; /* 2 dB of headroom, and 48 kHz as loud as 44.1 */
+    high_room(rate, 2, rate == 44100 ? 230 : 152, h, count);
+    high_room(rate, 4, rate == 44100 ? 496 : 340, h, count);
+    high_room(rate, 8, rate == 44100 ? 1012 : 700, h, count);
+    for (int side = 0; side < 3; ++side) {
+        af_instance af;
+        if (side == 2) active(-6.0206, 0);
+        *feed_file = FEED_SURROUND | (side == 2 ? 1 << WIDTH_SHIFT : 0);
+        track(&af, rate);
+        for (unsigned at = 0, b = 0; at < count + 4096; ++b) {
+            unsigned n = sizes[b % 5];
+            memset(a, 0, n * 8);
+            if (!at) a[side == 1] = 1;
+            peq_length = at ? 100 : 10;
+            peq_pts = at ? (double)(at + n - sizes[0]) / rate : 10;
+            af_data d = {a, (int)(8 * n), rate, 2, 0x1d, 4};
+            assert(af.play(&af, &d) == &d && d.audio == a && d.len == (int)(8 * n));
+            for (unsigned i = 0; i < 2 * n; ++i) {
+                unsigned t = at + i / 2, ch = i % 2;
+                float want = t >= count ? 0 : side < 2 ? h[t][2 * side + ch] : 0.5f * (0.75f * h[t][ch] + 0.25f * h[t][ch + 2]);
+                assert(fabsf(a[i] - want) < 1e-6f);
+            }
+            if (!at) {
+                af.uninit(&af);
+                track(&af, rate);
+            }
+            at += n;
+        }
+        af.uninit(&af);
+    }
+    unlink(PEQ_ACTIVE);
+}
+/* Turned on and off while a song plays, each effect blends over 20 ms in both ears with what plays without it, across
+ * blocks shorter than that. The room starts empty at the switch, as it does on a track of its own. */
+static void switch_block(af_instance *af, float *a, unsigned end, int effect) {
+    *feed_file = effect;
+    peq_pts = end / 48000.0;
+    af_data d = {a, 512 * 8, 48000, 2, 0x1d, 4};
+    assert(af->play(af, &d) == &d && d.audio == a && d.len == 512 * 8);
+}
+static void switch_check(int effect) {
+    static float in[12][1024], wet[12][1024];
+    af_instance af;
+    float mix = 0, out[2048] = {0};
+    peq_length = 100;
+    track(&af, 48000);
+    for (unsigned b = 0; b < 12; ++b) {
+        for (int i = 0; i < 1024; ++i) in[b][i] = wet[b][i] = 0.4f * sinf((b * 1024 + i) * (i % 2 ? 0.0137f : 0.01f));
+        switch_block(&af, wet[b], (b + 1) * 512, effect);
+    }
+    af.uninit(&af);
+    track(&af, 48000);
+    switch_block(&af, out, 512, 0);
+    memcpy(out + 1024, in[0], sizeof in[0]); /* the slide must leave the next 512 frames untouched */
+    for (unsigned b = 0; b < 12; ++b) {
+        memcpy(out, in[b], sizeof in[b]);
+        switch_block(&af, out, (b + 2) * 512, b < 6 ? effect : 0);
+        assert(!memcmp(out + 1024, in[0], sizeof in[0]));
+        for (int i = 0; i < 1024; ++i) {
+            if (i % 2 == 0) mix = fminf(1, fmaxf(0, mix + (b < 6 ? 1 : -1) / 960.0f));
+            assert(fabsf(out[i] - (in[b][i] + (wet[b][i] - in[b][i]) * mix)) < 1e-5f);
+        }
+    }
+    af.uninit(&af);
+}
+enum { WIDE = 11 << WIDTH_SHIFT, SMART = WIDTH_SMART | WIDE, DYNAMICS_HIGH = 2 << DYNAMICS_SHIFT };
+
+/* The extra side at 150%, against the filter's difference equation in double. */
+static void smart_check(int rate) {
+    stereo_dsp d;
+    float in[2048], a[2048], b[2048];
+    double k = M_PI * 150 / rate, last = 0, high = 0;
+    feed_signal(in, &(unsigned){0});
+    in[0] = in[1] = 0.25f; /* centre */
+    in[2] = 0.5f, in[3] = 0; /* hard left */
+    memcpy(a, in, sizeof a);
+    stereo_reset(&d, rate);
+    stereo_run(&d, a, 1024, SMART);
+    for (int i = 0; i < 2048; i += 2) {
+        double side = (in[i] - (double)in[i + 1]) / 2;
+        high = ((1 - k) * high + side - last) / (1 + k), last = side;
+        assert(fabs(a[i] - in[i] - 0.5 * high) < 1e-6);
+        assert(fabs(a[i] - in[i] + (a[i + 1] - in[i + 1])) < 1e-7);
+    }
+    memcpy(b, in, sizeof b);
+    stereo_reset(&d, rate);
+    stereo_run(&d, b, 1, SMART);
+    stereo_run(&d, b + 2, 137, SMART);
+    stereo_run(&d, b + 276, 886, SMART);
+    assert(!memcmp(a, b, sizeof a));
+    /* Both ears get the same brief lift. Steady levels settle back to unity. */
+    for (int level = 1; level <= 2; ++level) {
+        stereo_reset(&d, rate);
+        for (int n = 0; n < rate / 16; n += 1024) {
+            for (int i = 0; i < 2048; i += 2) a[i] = 0.25f, a[i + 1] = -0.125f;
+            stereo_run(&d, a, 1024, level << DYNAMICS_SHIFT);
+            if (!n) assert(fabsf(a[0] - (0.25f + level * 0.05f)) < 0.001f);
+            for (int i = 0; i < 2048; i += 2) assert(a[i] == -2 * a[i + 1]);
+        }
+        assert(a[2046] == 0.25f);
+    }
+}
+static void shape_check(void) {
+    stereo_dsp d;
+    float a[4096], b[4096];
+    int rates[] = {8000, 44100, 48000, 96000, 192000, 384000};
+    for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) smart_check(rates[i]);
+    int bad[] = {SMART | 7, SMART | (3 << DYNAMICS_SHIFT), DYNAMICS_HIGH | (22 << WIDTH_SHIFT), -1};
+    feed_signal(a, &(unsigned){0});
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        stereo_reset(&d, 48000);
+        memcpy(b, a, 2048 * sizeof(float));
+        stereo_run(&d, b, 1024, bad[i]);
+        assert(!memcmp(a, b, 2048 * sizeof(float)));
+    }
+    float peaks[] = {NAN, INFINITY, 0.0001f, 0.0001f, 1.25f, -1.1f, 1, 0, 0.99f, -0.99f};
+    stereo_reset(&d, 48000);
+    stereo_run(&d, peaks, 5, SMART | DYNAMICS_HIGH);
+    assert(!peaks[0] && !peaks[1] && peaks[2] == 0.0001f && peaks[3] == peaks[2]);
+    assert(peaks[4] > 0.999f && peaks[4] <= 1 && peaks[8] == -peaks[9]);
+    for (int i = 4; i < 10; ++i) assert(fabsf(peaks[i]) <= 1);
+    /* A song at full scale is widened as much as any other, with both ears turned down alike. */
+    stereo_reset(&d, 48000);
+    for (int block = 0; block < 6; ++block) {
+        for (int i = 0; i < 4096; i += 2) a[i] = i % 4 ? 0.99f : 0.51f, a[i + 1] = 1.5f - a[i];
+        memcpy(b, a, sizeof a);
+        stereo_run(&d, a, 2048, SMART);
+        for (int i = 0; i < 4096; i += 2) {
+            float was = (b[i] - b[i + 1]) / (b[i] + b[i + 1]), now = (a[i] - a[i + 1]) / (a[i] + a[i + 1]);
+            assert(fabsf(a[i]) <= 1 && fabsf(a[i + 1]) <= 1 && a[i] + a[i + 1] > 1.3f);
+            if (block) assert(fabsf(now / was - 1.5f) < 1e-3f);
+        }
+    }
+    /* Switching on or off while the song is over full scale eases the cut in and out. */
+    for (int step = 11; step <= 20; ++step) {
+        float was = 0.625f;
+        stereo_reset(&d, 48000);
+        for (int block = 0; block < 6; ++block) {
+            for (int i = 0; i < 4096; i += 2) a[i] = 1.25f, a[i + 1] = 0.625f;
+            stereo_run(&d, a, 2048, block % 5 ? WIDTH_SMART | (width_id(step) + 1) << WIDTH_SHIFT : 0);
+            for (int i = 1; i < 4096; was = a[i], i += 2) assert(fabsf(a[i] - was) < 0.005f);
+            assert(block % 5 ? a[4094] <= 1 && a[4095] < 0.51f : a[4094] == 1.25f && a[4095] == 0.625f);
+        }
+    }
+    /* A mode switch keeps the treble's width all the way across. (Smart Width widens bass less: smart_check.) */
+    for (int from = WIDE; from <= SMART; from += WIDTH_SMART) {
+        stereo_reset(&d, 48000);
+        for (int block = 0; block < 4; ++block) {
+            for (int i = 0; i < 4096; i += 2) a[i] = i % 4 ? 0.3f : 0.1f, a[i + 1] = 0.4f - a[i];
+            stereo_run(&d, a, 2048, block < 2 ? from : from ^ WIDTH_SMART);
+            for (int i = 0; block && i < 4096; i += 2) {
+                float wide = 2 * fabsf(a[i] - a[i + 1]) / (a[i] + a[i + 1]);
+                assert(wide > 1.499f && wide < 1.57f);
+            }
+        }
+    }
+    /* Each hit out of a quieter passage gets the whole lift that fits, and a louder one stays louder. */
+    for (int level = 1; level <= 2; ++level) {
+        float last = 0;
+        for (int hit = 26; hit <= 100; ++hit) {
+            float x = hit * 0.01f, most = fminf(0.2f * level, 1 - x);
+            stereo_reset(&d, 48000);
+            for (int block = 0; block < 4; ++block) {
+                for (int i = 0; i < 4096; ++i) a[i] = 0.1f;
+                stereo_run(&d, a, 2048, level << DYNAMICS_SHIFT);
+            }
+            assert(a[4095] == 0.1f);
+            a[0] = a[1] = x;
+            stereo_run(&d, a, 1, level << DYNAMICS_SHIFT);
+            assert(fabsf(a[0] - x * (1 + most)) < 1e-3f && a[0] >= last && a[0] <= 1);
+            last = a[0];
+        }
+    }
+}
+static void shape_player(void) {
+    af_instance af;
+    float a[2048], want[2048];
+    peq_length = 10;
+    /* Dynamics precedes the headphones, Smart follows them, even if the room can't open. */
+    for (int level = 0; level <= FEED_SURROUND; level += 2) {
+        stereo_dsp first, phones, last;
+        stereo_reset(&first, 48000);
+        stereo_reset(&phones, 48000);
+        stereo_reset(&last, 48000);
+        *feed_file = SMART | DYNAMICS_HIGH | (level ? level : FEED_SURROUND);
+        peq_dsp eq;
+        if (level) {
+            peq_preset p = active(-3, 2);
+            peq_reset(&eq, 48000, 2, &p);
+        }
+        track(&af, 48000);
+        if (!level) left = 0;
+        for (unsigned n = 0; n < 4096;) {
+            feed_signal(a, &n);
+            memcpy(want, a, sizeof a);
+            if (level) peq_process(&eq, want, 1024);
+            stereo_run(&first, want, 1024, DYNAMICS_HIGH);
+            stereo_run(&phones, want, 1024, level);
+            stereo_run(&last, want, 1024, SMART);
+            assert(feed_play(&af, a, n, 48000) == 1024 && !memcmp(a, want, sizeof a));
+        }
+        if (!level) assert(left == -1); /* only one attempt */
+        free(phones.room);
+        af.uninit(&af);
+        unlink(PEQ_ACTIVE);
+    }
+    *feed_file = SMART | DYNAMICS_HIGH;
+    enum { JOIN, SKIP, RESUME, RATE, SEEK, BREAK, MONO };
+    for (int kind = JOIN; kind <= MONO; ++kind) {
+        stereo_dsp d;
+        stereo_reset(&d, 48000);
+        track(&af, 48000);
+        feed_signal(a, &(unsigned){0});
+        memcpy(want, a, sizeof a);
+        stereo_run(&d, want, 1024, *feed_file);
+        feed_play(&af, a, 480000, 48000);
+        int rate = kind == RATE ? 44100 : 48000;
+        if (kind == BREAK) {
+            af_data bad = {a, sizeof a, 44100, 2, 0x1d, 4};
+            assert(af.play(&af, &bad) == &bad);
+        } else if (kind != SEEK && kind != MONO) {
+            peq_next_flag = kind == SKIP;
+            af.uninit(&af);
+            peq_next_flag = 0;
+            track(&af, rate);
+        }
+        *mono_file = kind == MONO;
+        for (int i = 0; i < 2048; ++i) a[i] = want[i] = 0.125f;
+        if (kind != JOIN) stereo_reset(&d, rate);
+        stereo_run(&d, want, 1024, *mono_file ? 0 : *feed_file);
+        unsigned end = kind == MONO || kind == BREAK ? 481024 : kind == RESUME ? 96000 : 1024;
+        feed_play(&af, a, end, rate);
+        assert(!memcmp(a, want, sizeof a));
+        af.uninit(&af);
+    }
+    *mono_file = 0;
+}
+static void stereo_check(void) {
+    af_instance af;
+    float a[2048], in[2048];
+    room_check(44100);
+    room_check(48000);
+    shape_check();
+    shape_player();
+    switch_check(SMART);
+    switch_check(DYNAMICS_HIGH);
+    switch_check(FEED_SURROUND);
+    switch_check((width_id(0) + 1) << WIDTH_SHIFT);  /* 50% */
+    switch_check((width_id(20) + 1) << WIDTH_SHIFT); /* 150% */
+    for (int step = 0; step < WIDTH_STEPS; ++step) {
+        *feed_file = (width_id(step) + 1) << WIDTH_SHIFT;
+        track(&af, 48000);
+        for (int i = 0; i < 1024; ++i) a[2 * i] = 1, a[2 * i + 1] = i % 2 ? -1 : 1;
+        assert(feed_play(&af, a, 1024, 48000) == 1024);
+        assert(a[0] == a[1] && a[2] == -a[3] && a[0] <= 1 && a[2] <= 1);
+        assert(fabsf(a[2] / a[0] - (0.5f + step * 0.05f)) < 1e-6f);
+        *feed_file = 0;
+        feed_signal(in, &(unsigned){0});
+        memcpy(a, in, sizeof in);
+        feed_play(&af, a, 2048, 48000);
+        assert(!memcmp(a + 1920, in + 1920, 128 * sizeof(float))); /* settled at 20 ms */
+        assert(!memcmp(a, in, sizeof in) == (step == 10));
+        af.uninit(&af);
+    }
+    *feed_file = FEED_SURROUND;
+    for (int rate = 96000; rate >= 24000; rate /= 2) {
+        track(&af, rate);
+        left = 0; /* unsupported rates allocate nothing, supported rates try just once */
+        for (int i = 1; i <= 3; ++i) {
+            memcpy(a, in, sizeof in);
+            feed_play(&af, a, i * 1024, rate);
+            assert(!memcmp(a, in, sizeof in) && left == (rate == 24000 ? 0 : -1));
+        }
+        left = -1;
+        af.uninit(&af);
+    }
+    track(&af, 48000);
+    stereo_dsp *d = &((player_state *)af.setup)->stereo;
+    float top = 0;
+    for (unsigned b = 0; b < 40; ++b) { /* this opposite-phase tone overloads the room */
+        for (int i = 0; i < 1024; ++i) a[2 * i] = -(a[2 * i + 1] = sinf(0.08358f * (1024 * b + i)));
+        if (!b) a[0] = NAN, a[1] = INFINITY;
+        feed_play(&af, a, (b + 1) * 1024, 48000);
+        for (int i = 0; i < 2048; ++i) {
+            assert(fabsf(a[i]) <= 1);
+            if (fabsf(a[i]) > top) top = fabsf(a[i]);
+        }
+    }
+    assert(top > 0.999f && d->room && !d->feed.on);
+    /* a volume change adds stock's filter from the command thread: the song's memory stays as it was */
+    struct surround *room = d->room;
+    af_data again = {0, 0, 48000, 2, 0x1d, 4};
+    command_thread = 1;
+    assert(negotiate(&af, &again) == 1 && d->room == room && !((player_state *)af.setup)->fresh);
+    again = (af_data){0, 0, 48000, 2, 2, 2};
+    assert(!negotiate(&af, &again) && again.format == 0x1d && again.bps == 4 && d->room == room);
+    command_thread = 0;
+    memset(a, 0, sizeof a);
+    feed_play(&af, a, 480000, 48000); /* seek: none of that tone rings on */
+    for (int i = 0; i < 2048; ++i) assert(a[i] == 0);
+    *feed_file = 2;
+    feed_play(&af, a, 481024, 48000);
+    assert(!d->room && d->feed.on);
+    *feed_file = FEED_SURROUND;
+    feed_play(&af, a, 482048, 48000);
+    assert(d->room && !d->feed.on);
+    *mono_file = 1;
+    feed_play(&af, a, 483072, 48000);
+    assert(!d->room && !d->feed.on);
+    af.uninit(&af);
+    /* A hit at the end of the outgoing song must not ring in the incoming song
+     * a second early. Crossfade has held the hit back for the end of the mix. */
+    *mono_file = 0;
+    *feed_file = FEED_SURROUND | SMART | DYNAMICS_HIGH;
+    xfade_view(1000);
+    peq_length = 10;
+    track(&af, 48000);
+    for (int i = 120; i > 0; --i) {
+        memset(a, 0, sizeof a);
+        if (i == 1) a[2046] = 1;
+        feed_play(&af, a, 480000 - (i - 1) * 1024, 48000);
+    }
+    af.uninit(&af);
+    assert(xf_ring);
+    xfade_view(0);
+    track(&af, 48000);
+    for (int i = 1; i <= 50; ++i) {
+        memset(a, 0, sizeof a);
+        assert(feed_play(&af, a, i * 1024, 48000) == 1024);
+        if (i < 30)
+            for (unsigned j = 0; j < 2048; ++j) assert(a[j] == 0);
+    }
+    assert(!xf_ring);
+    af.uninit(&af);
+    *feed_file = *mono_file = 0;
+    puts("Stereo Width, Dynamics and Realistic Surround: 8 to 384 kHz, stage order, gapless, EQ, bounds, seek, switches and bypass");
+}
+
+/* Night Listening in hciplayer's chain with the EQ bypassed: what plays is night_listening.c's filter on the same signal
+ * (night_check holds that to its curve) at the level in the file, one filter for every instance, and Crossfade comes after
+ * it. */
+static volatile int *lift_file;
+static night_dsp lift_want;
+static float lift_block(af_instance *af, unsigned *n, int rate, int level) {
+    static float in[2048], want[2048], out[2048];
+    float top = 0;
+    for (int i = 0; i < 2048; ++i) in[i] = 0.01f * sinf(0.1f * (*n + i / 2));
+    *n += 1024;
+    memcpy(out, in, sizeof in), memcpy(want, in, sizeof in);
+    night_run(&lift_want, want, 1024, 2, rate, level);
+    assert(feed_play(af, out, *n, rate) == 1024 && !memcmp(out, want, sizeof out));
+    for (int i = 0; i < 2048; ++i) if (fabsf(out[i]) > top) top = fabsf(out[i]);
+    return top;
+}
+static void lift_check(void) {
+    static float out[2048], want[2048];
+    af_instance a, b;
+    unsigned n = 0;
+    unlink(PEQ_ACTIVE);
+    xfade_view(0);
+    peq_length = 1000;
+    track(&a, 48000);
+    for (int i = 0; i < 50; ++i) lift_block(&a, &n, 48000, 0); /* no file: exact */
+    lift_file = mapped_file(NIGHT_LISTENING_FILE, sizeof(int));
+    *lift_file = 0;
+    for (int i = 0; i < 50; ++i) lift_block(&a, &n, 48000, 0); /* found within a second, and still Off */
+    assert(!lift_want.on);
+    float was = 0, got;
+    for (int level = 1; level < 3; ++level) {
+        *lift_file = level;
+        for (int i = 0; i < 400; ++i) got = lift_block(&a, &n, 48000, level);
+        assert(got > was * 1.5f && got > 0.0195f), was = got;
+    }
+    /* the next track, at another rate, carries on from the same lift */
+    track(&b, 44100);
+    got = lift_block(&b, &n, 44100, 2);
+    assert(got > 0.99f * was && was > 0.037f);
+    a.uninit(&a), b.uninit(&b);
+    /* Crossfade holds what was lifted: the hold's first frames come out as the filter made them */
+    xfade_view(1000);
+    peq_length = 10;
+    track(&a, 48000);
+    n = 7 * 48000;
+    for (int i = 0; i < 1024; ++i) want[2 * i] = want[2 * i + 1] = 0.01f * sinf(0.1f * i);
+    memcpy(out, want, sizeof out);
+    night_run(&lift_want, want, 1024, 2, 48000, 2);
+    assert(feed_play(&a, out, n + 1024, 48000) == 512 && !memcmp(out, want, 512 * 8));
+    a.uninit(&a);
+    xfade_view(0);
+    *lift_file = 0;
+    clock_skew += 31; /* the held tail has gone stale */
+    track(&a, 48000);
+    for (int i = 0; i < 60; ++i) lift_block(&a, &n, 48000, 0);
+    assert(!lift_want.on);
+    a.uninit(&a);
+    peq_length = peq_pts = clock_skew = 0;
+    puts("PEQ night listening: each level, one lift across tracks, Crossfade after it");
+}
+
+/* Two identical loud tracks would overload halfway through. Preserve the pan
+ * and get back to unity at the end of the mix, even within a short block. */
+static void mix_peak_check(void) {
+    af_instance a;
+    float buf[2048];
+    unlink(PEQ_ACTIVE);
+    xfade_view(1000);
+    peq_length = 10;
+    for (int track_no = 0; track_no < 2; ++track_no) {
+        track(&a, 48000);
+        for (unsigned n = 0; n < (track_no ? 50000u : 480000u); n += 1024) {
+            for (int i = 0; i < 2048; i += 2) buf[i] = 0.875f, buf[i+1] = -0.4375f;
+            unsigned k = feed_play(&a, buf, n + 1024, 48000);
+            for (unsigned i = 0; i < k; ++i) {
+                float l = buf[2*i];
+                assert(l <= 1 && buf[2*i+1] == -0.5f*l);
+                if (track_no && n + i == 24000) assert(l > .9999f);
+                if (!track_no || n + i >= 48000) assert(l == 0.875f);
+            }
+        }
+        a.uninit(&a);
+    }
+}
 static void crossfade_check(void) {
     static float buf[2 * 1024];
     af_instance a, b;
@@ -1816,7 +2342,7 @@ static void crossfade_check(void) {
         af_data d1 = {buf, 1024 * 4, 48000, 1, 0x1d, 4};
         assert(b.play(&b, &d1) == &d1 && d1.len == 1024 * 4);
         for (unsigned i = 0; i < 1024 && m + i < 48000; ++i)
-            assert(fabsf(buf[i] - (out + m + i + 1.0f) / 2 * cosf((m + i + 0.5f) / 48000 * 1.5707963f)) < 1);
+            assert(fabsf(buf[i] * scale - (out + m + i + 1.0f) / 2 * cosf((m + i + 0.5f) / 48000 * 1.5707963f)) < 1);
     }
     b.uninit(&b);
     /* The flag clearing in the hold finishes it: in order, no jump, what is held mixed next. */
@@ -1910,7 +2436,7 @@ static void crossfade_check(void) {
 }
 
 /* Mono Audio (peq_player.c play): demo's MONO_FILE, looked for once a second of audio; set, each
- * stereo frame is its channels' mean, live; cleared, the block plays exactly. */
+ * stereo frame plays the mean or the selected channel in both ears, even with Swap L/R. */
 static void mono_check(void) {
     static float buf[2 * 1024];
     af_instance a;
@@ -1922,6 +2448,15 @@ static void mono_check(void) {
     unsigned n = 0, k = 0;
     for (int i = 0; i < 60; ++i) k = block(&a, buf, 1024, &n, -1, 48000); /* found within a second */
     for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == buf[2 * i + 1] && buf[2 * i] == (n - k + i - 1.0f) * 0.5f);
+    for (int mode = 2; mode <= 3; ++mode) {
+        *f = mode;
+        k = block(&a, buf, 1024, &n, -1, 48000);
+        assert(k == 1024);
+        for (unsigned i = 0; i < k; ++i) {
+            float want = mode == 2 ? (float)(n - k + i) : -1;
+            assert(buf[2 * i] == want && buf[2 * i + 1] == want);
+        }
+    }
     *f = 0;
     k = block(&a, buf, 1024, &n, -1, 48000);
     for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == -1 && buf[2 * i + 1] == (float)(n - k + i));
@@ -1932,6 +2467,77 @@ static void mono_check(void) {
     unlink(MONO_FILE);
     unlink(SWAP_FILE);
     peq_pts = -1;
+}
+
+/* What the tap says of the song (docs/internals.md#airplay-sender): four blocks from `from` seconds into it, a tone of
+ * its own in each ear. After a jump the ring holds the new place alone, from jump_seq. */
+static void cast_song(cast_tap *t, af_instance *af, int rate, double from, unsigned jump) {
+    static float a[2048];
+    unsigned at = t->seq, jumps = t->jumps + jump;
+    for (int b = 0; b < 4; ++b) {
+        for (int i = 0; i < 1024; ++i) {
+            double s = 6.283185307179586 * (from + (double)(b * 1024 + i) / rate);
+            a[2 * i] = 0.5f * (float)sin(441 * s), a[2 * i + 1] = 0.25f * (float)cos(1000 * s);
+        }
+        t->want = CAST_CLOCK(now_ns());
+        peq_pts = from + (b + 1) * 1024.0 / rate;
+        af_data d = {a, sizeof a, rate, 2, 0x1d, 4};
+        assert(af->play(af, &d) == &d);
+        assert(t->jumps == jumps && (!jump || t->jump_seq == at));
+        assert(t->id == (unsigned)((player_state *)af->setup)->id && t->pts_ms == (int)(peq_pts * 1000) && !t->dsd);
+    }
+    assert(fabs(t->seq - at - 4096.0 * CAST_RATE / rate) < 64);
+    for (unsigned i = rate == CAST_RATE ? 0 : 64; jump && i < t->seq - at; ++i) { /* past the resampler's run-in */
+        double s = 6.283185307179586 * (from + (double)i / CAST_RATE);
+        short *got = t->ring[(at + i) & (CAST_RING - 1)];
+        assert(fabs(got[0] - 16384 * sin(441 * s)) < 8 && fabs(got[1] - 8192 * cos(1000 * s)) < 8);
+    }
+}
+static void cast_song_check(cast_tap *t) {
+    af_instance a;
+    peq_length = 100;
+    const int rates[] = {44100, 48000, 96000};
+    for (unsigned r = 0; r < sizeof rates / sizeof *rates; ++r) {
+        int rate = rates[r];
+        double played = 4096.0 / rate;
+        track(&a, rate);
+        cast_song(t, &a, rate, 97.6, 1); /* a skip: the song before was not near its end */
+        unsigned id = t->id;
+        a.uninit(&a);
+        track(&a, rate);
+        cast_song(t, &a, rate, 0, 0); /* within 2.5 s of the end: it ran into this one */
+        assert(t->id != id);
+        id = t->id;
+        cast_song(t, &a, rate, played + 0.4, 0); /* under half a second off is no seek */
+        cast_song(t, &a, rate, 50, 1);
+        cast_song(t, &a, rate, 50 + played - 0.6, 1); /* back */
+        assert(t->id == id);
+        cast_song(t, &a, rate, 97.4 - played, 1);
+        a.uninit(&a);
+        track(&a, rate);
+        cast_song(t, &a, rate, 0, 1); /* more than 2.5 s before the end: a skip */
+        a.uninit(&a);
+    }
+    unsigned seq = t->seq;
+    track(&a, 7999); /* a song the filter leaves alone, as DSD */
+    float pass[2] = {0.5f, 0.5f};
+    af_data d = {pass, sizeof pass, 7999, 2, 0x1d, 4};
+    assert(a.play(&a, &d) == &d && t->dsd == 1 && t->seq == seq);
+    a.uninit(&a);
+    /* Muted, the Q2 leaves the EQ out, so the speaker gets the song without it; with the sound back it starts from rest. */
+    peq_preset p = active(-3, 6);
+    peq_dsp ref;
+    peq_reset(&ref, CAST_RATE, 2, &p);
+    track(&a, CAST_RATE);
+    t->mute = 0;
+    same(&a, &ref, CAST_RATE, 2);
+    t->mute = 1;
+    cast_song(t, &a, CAST_RATE, 50, 1);
+    t->mute = 0;
+    peq_reset(&ref, CAST_RATE, 2, &p);
+    same(&a, &ref, CAST_RATE, 2);
+    a.uninit(&a);
+    unlink(PEQ_ACTIVE);
 }
 
 /* AirPlay's tap (peq_player.c cast_live, cast_copy): CAST_FILE found within a second of audio; while the
@@ -1949,13 +2555,23 @@ static void cast_check(void) {
     assert(t->seq && t->seq % 1024 == 0 && t->seq < n);
     for (unsigned i = 1; i <= 1024; ++i) assert(t->ring[(t->seq - i) & (CAST_RING - 1)][1] == 8192);
     for (unsigned i = 0; i < 2 * k; ++i) assert(buf[i] == 0); /* muted */
-    *feed_file = 2; /* a speaker gets the song without Crossfeed */
+    *feed_file = 2 | SMART | DYNAMICS_HIGH; /* a speaker gets the song without the stereo effects */
     for (int i = 0; i < 4; ++i) {
         for (unsigned j = 0; j < 1024; ++j) buf[2 * j] = 0.25f, buf[2 * j + 1] = 0;
         feed_play(&a, buf, n += 1024, CAST_RATE);
     }
     for (unsigned i = 1; i <= 1024; ++i) assert(t->ring[(t->seq - i) & (CAST_RING - 1)][0] == 8192 && !t->ring[(t->seq - i) & (CAST_RING - 1)][1]);
     *feed_file = 0;
+    *lift_file = 2; /* nor lifted, from the block the mute starts in: 0.02 stays */
+    for (int i = 0; i < 100; ++i) {
+        for (unsigned j = 0; j < 2048; ++j) buf[j] = 0.0200042725f;
+        t->mute = i == 99, t->volume = -1; /* until then the Q2 plays too, its lift up */
+        t->want = CAST_CLOCK(now_ns());
+        feed_play(&a, buf, n += 1024, CAST_RATE);
+        assert(i != 98 || buf[0] > 0.03f);
+    }
+    assert(t->ring[(t->seq - 1) & (CAST_RING - 1)][0] >= 655 && t->ring[(t->seq - 1) & (CAST_RING - 1)][0] <= 656);
+    *lift_file = 0;
     unsigned seq = t->seq;
     t->want = CAST_CLOCK(now_ns()) - CAST_STALE_PLAYER; /* the app stopped beating */
     t->volume = 40; /* demo still at the speaker's level: silent */
@@ -1980,6 +2596,7 @@ static void cast_check(void) {
         assert(level >= 8192 - 2 && level <= 8192 + 2);
     }
     a.uninit(&a);
+    cast_song_check(t);
     t->want = CAST_CLOCK(now_ns()) - CAST_STALE_PLAYER; /* the filter keeps its map: the app gone */
     munmap(t, sizeof *t);
     unlink(CAST_FILE);
@@ -2253,10 +2870,17 @@ int main(void) {
     float gains[10]; /* stock's graphic EQ array */
     struct { float *gain; int channel; } ext = {gains, 1};
     peq_preset second = active(-3, -4);
+    /* A volume change between saving a preset and its gain command must not reset the filter. */
+    command_thread = 1;
+    assert(negotiate(&af, &in) == 1 && !memcmp(&s->preset, &first, sizeof(first)));
+    command_thread = 0;
     assert(af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &first, sizeof(first)));
     same(&af, &ref, 48000, 2);
     ext.channel = 0;
     assert(af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &second, sizeof(second)));
+    command_thread = 1;
+    assert(negotiate(&af, &in) == 1 && s->dsp.waiting); /* the pending edit survives too */
+    command_thread = 0;
     assert(peq_update(&ref, &second));
     for (int i = 0; i < 4; ++i) same(&af, &ref, 48000, 2); /* through the crossfade */
     /* An unchanged or unreadable active file keeps the current filter. */
@@ -2357,9 +2981,14 @@ int main(void) {
 
     af.uninit(&af);
     assert(!af.data && !af.setup);
+    lift_check();
     feed_check(); /* before mono_check, which unlinks the Mono file the player has mapped */
+    stereo_check();
+    mix_peak_check();
+    scale = 0x1p24f;
     crossfade_check();
     midmix_check();
+    scale = 1;
     mono_check();
     cast_check();
     carry_check();
@@ -2401,7 +3030,8 @@ int main(void) {
 class Xfeed(C.Structure):  # crossfeed.c's xfeed_dsp, as peq.h lays it out
     _fields_ = [('rate', C.c_int), ('to', C.c_int), ('ramp', C.c_int), ('on', C.c_int),
                 ('c', C.c_double * 5), ('to_c', C.c_double * 5), ('dc', C.c_double * 5),
-                ('lo', C.c_double * 2), ('hi', C.c_double * 2), ('prev', C.c_double * 2)]
+                ('lo', C.c_double * 2), ('hi', C.c_double * 2), ('prev', C.c_double * 2),
+                ('peak', C.c_float), ('release', C.c_float), ('mix', C.c_float)]
 
 def crossfeed_check(tmp):
     """crossfeed.c (bs2b): Off is bit-exact, a settled level is bs2b's impulse response, a level change or Mono Audio's
@@ -2449,6 +3079,26 @@ def crossfeed_check(tmp):
         impulse = [1.0, 0.0] + [0.0] * (2 * 1999)
         got, want = run(d, impulse, level), bs2b(level, 48000, impulse)
         assert max(abs(g - w) for g, w in zip(got, want)) < 1e-6, level
+        # and each channel is, with a sound of its own in both
+        d = reset(48000)
+        run(d, [0.0] * 2 * 4800, level)
+        assert max(abs(g - w) for g, w in zip(run(d, noise, level), bs2b(level, 48000, noise))) < 1e-6, level
+        # A reversal on the left adds its high-pass overshoot to the other ear's bass.
+        hot = [-1., 1.] * 4800 + [1., 1.]
+        l, r = bs2b(level, 48000, hot)[-2:]
+        d = reset(48000)
+        left, right = run(d, hot, level)[-2:]
+        assert l > 1 and .99999 < left <= 1 and abs(right - r/l) < 1e-6
+        assert run(d, noise, 0)[2*960:] == f32(noise)[2*960:]
+        # Switched on or off while the song is over full scale, the cut comes and goes with the slide. A change of level
+        # keeps it, and a song within full scale never leaves it.
+        d, loud = reset(48000), [1.25, .625] * 2000
+        parts = [run(d, loud, want) for want in (level, level % 3 + 1, 0)]
+        right = [.625] + [v for part in parts for v in part[1::2]]
+        assert max(abs(b - a) for a, b in zip(right, right[1:])) < .005 and parts[2][-2:] == [1.25, .625]
+        assert max(parts[0][2*960:]) <= 1 and max(parts[1]) <= 1
+        d = reset(48000)
+        assert max(abs(v) for want in (level, 0) for v in run(d, [-1., 1.] * 1200 + [1., 1.] * 1200, want)) <= 1
     # a level change or Mono Audio's switch is a slide: no step beyond what bs2b's steady output steps by
     sine = [0.5 * math.sin(2 * math.pi * 1000 * n / 48000) for n in range(4 * 9600)]
     stereo = [v for v in sine for _ in (0, 1)]
@@ -2471,11 +3121,87 @@ def crossfeed_check(tmp):
         out = run(d, body, 3)
         assert all(math.isfinite(v) for v in out) and max(abs(v) for v in out) < 4, rate
         poison = [math.nan, math.inf, -math.inf, math.nan] * 8
-        run(d, poison, 3)
+        assert all(math.isfinite(v) for v in run(d, poison, 3)), rate
         tail = run(d, [0.0] * (2 * rate), 3)
         assert all(v == 0 for v in tail[-2 * 1000:]), rate
         assert rest(d), rate  # not a tail of denormals
     print('crossfeed: Off bit-exact, bs2b impulse response, slide with no jump, carry, 8-384 kHz and a NaN burst')
+
+
+class Night(C.Structure):  # night_listening.c's night_dsp, as peq.h lays it out
+    _fields_ = [('heard', C.c_double), ('lift', C.c_float), ('room', C.c_float), ('gain', C.c_float), ('on', C.c_int)]
+
+def night_check(tmp):
+    """night_listening.c: Off is bit-exact, the lift's curve at both levels, loud passages left alone, no sample lifted past
+    -10 dBFS wherever a hit lands in a block and its channels in their ratio, and NaN, infinity and silence."""
+    so = compile_host(tmp, 'night.so', ROOT/'patch/night_listening.c')
+    so.night_run.argtypes = [C.POINTER(Night), C.POINTER(C.c_float), C.c_uint, C.c_int, C.c_int, C.c_int]
+    so.night_run.restype = None
+    def run(d, values, level, rate=48000, nch=2, block=1152):
+        out = array.array('f', values)
+        whole = (C.c_float * len(out)).from_buffer(out)
+        for at in range(0, len(out) // nch, block):
+            part = C.cast(C.byref(whole, 4 * at * nch), C.POINTER(C.c_float))
+            so.night_run(C.byref(d), part, min(block, len(out) // nch - at), nch, rate, level)
+        return out
+    def sine(db, frames, rate=48000, f=1000, nch=2):  # its mean square at db, on every channel
+        top = math.sqrt(2) * 10 ** (db / 20)
+        return array.array('f', [v for i in range(frames) for v in [top * math.sin(2 * math.pi * f * i / rate)] * nch])
+    def db(values): return 10 * math.log10(sum(v * v for v in values) / len(values))
+    rng = random.Random(4)
+    noise = array.array('f', [rng.uniform(-1, 1) for _ in range(2 * 4800)])
+
+    # Off, a level that isn't one, and Off again once the lift has gone: bit for bit
+    soft = sine(-45, 48000)
+    for level in (0, -1, 3, 1 << 30): assert run(Night(), noise, level) == noise and run(Night(), soft, level) == soft, level
+    d = Night()
+    assert run(d, sine(-45, 3 * 48000), 2) != sine(-45, 3 * 48000) and d.lift > 2
+    run(d, sine(-45, 48000), 0)
+    assert not d.on and run(d, noise, 0) == noise
+
+    # 2:1 under -20 dBFS, up to 6 and 12 dB; nothing above it is touched
+    for level, most in ((1, 6), (2, 12)):
+        for at in (-55, -45, -36, -30, -24, -15, -6):
+            got = db(run(Night(), sine(at, 8 * 48000), level)[-2 * 4800:]) - at
+            assert abs(got - min(most, max(0, (-20 - at) / 2))) < 0.15, (level, at, got)
+    loud = sine(-10, 48000)
+    assert run(Night(), loud, 2) == loud
+    def loudest(x, y):  # the most a sample came out over the louder of itself and -10 dBFS
+        return max(abs(b) - max(abs(a), 0.31623) for a, b in zip(x, y))
+    # a hit after a quiet passage, wherever it lands in a block: never louder than it was, its channels in their ratio while
+    # it is limited, and as it was within two steps
+    quiet = Night(); run(quiet, sine(-45, 8 * 48000), 2); assert quiet.lift > 3.9
+    for block in (64, 1152, 4096):
+        for hit in range(0, 2 * block, max(1, 2 * block // 41)):
+            for top in (0.9, 0.2):
+                d = Night.from_buffer_copy(quiet)
+                part = sine(-45, hit) + array.array('f', [v for i in range(1152) for v in (top / 9 * math.cos(0.05 * i), top * math.cos(0.05 * i))])
+                out = run(d, part, 2, block=block)
+                assert loudest(part, out) < 1e-6, (block, hit, top, loudest(part, out))
+                assert all(abs(r / 9 - l) < 1e-6 for l, r in zip(out[2 * hit::2], out[2 * hit + 1::2])), (block, hit, top)
+                assert top < 0.3 or out[2 * (hit + 128):] == part[2 * (hit + 128):], (block, hit)
+    # what the EQ already took past full scale is not lifted, nor pulled back
+    d = Night.from_buffer_copy(quiet)
+    over = sine(3, 4800); out = run(d, over, 2)
+    assert loudest(over, out) < 1e-6 and max(map(abs, out)) > 1.39 and out[-960:] == over[-960:]
+    # NaN, infinities and absurd samples, at every rate and channel count: finite, and the filter goes on working
+    poison = (math.nan, math.inf, -math.inf, 1e30, -1e7, 1e-42)
+    for rate in (8000, 44100, 192000, 384000):
+        for nch in (1, 2, 8):
+            d = Night()
+            out = run(d, [v for i in range(400) for v in [poison[i % 6]] * nch], 2, rate, nch)
+            assert all(map(math.isfinite, out)) and max(map(abs, out)) <= 1, (rate, nch)
+            run(d, sine(-40, rate // 4, rate, nch=nch), 2, rate, nch)
+            assert 1 < d.lift < 3.99, (rate, nch, d.lift)
+    # under -65 dBFS the lift stays about where it was, so a fade's end and hiss don't come up, and silence is silence
+    d = Night()
+    run(d, sine(-35, 6 * 48000), 2); was = d.lift
+    assert not any(run(d, [0.0] * 2 * 4800, 2))
+    run(d, sine(-80, 10 * 48000), 2); assert d.lift - was < 0.6, (was, d.lift)
+    # an EQ's tail (peq.c lets 2e-34 through) is squared as a double: a float's square would be a denormal, which a MIPS FPU traps on
+    fenv = C.CDLL('libm.so.6'); fenv.feclearexcept(0x10)  # FE_UNDERFLOW on x86
+    run(d, [1e-25] * 2 * 4800, 2); assert not fenv.fetestexcept(0x10)
+    print('night listening: Off bit-exact, the curve, no hit lifted or pulled to one side, bad samples and silence')
 
 
 def player_check(tmp):
@@ -2483,9 +3209,13 @@ def player_check(tmp):
     root = tmp/'player'
     (root/'mnt/data').mkdir(parents=True)
     (root/'tmp').mkdir()
+    (root/'etc').mkdir()
+    for wav in (ROOT/'assets/surround').glob('*.wav'):
+        (root/'etc'/wav.name).write_bytes(wav.read_bytes())
     (tmp/'player_test.c').write_text(PLAYER)
     binary = tmp/'player_test'
-    sources = [ROOT/'patch/peq_player.c', ROOT/'patch/peq.c', ROOT/'patch/crossfeed.c', tmp/'player_test.c']
+    sources = [ROOT/'patch/peq_player.c', ROOT/'patch/peq.c', ROOT/'patch/crossfeed.c', ROOT/'patch/stereo.c',
+               ROOT/'patch/surround.c', ROOT/'patch/night_listening.c', tmp/'player_test.c']
     subprocess.run(['cc', '-m32', '-DPEQ_HOST', f'-DPEQ_ROOT="{root}"', '-Dcalloc=test_calloc',
                     '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', str(ROOT/'patch'),
                     *map(str, sources), '-Wl,--wrap=clock_gettime', '-Wl,--wrap=free', '-lm', '-o', str(binary)], check=True)
@@ -2570,7 +3300,7 @@ static const char *cfg[7]; /* TOKEN, USER, PASSWORD, API_KEY, API_SECRET, ALBUM_
 int toolsReadConfig(const char *path, const char *section, const char *key, char *out, const char *def) {
     static const char *const keys[] = { "TOKEN", "USER", "PASSWORD", "API_KEY", "API_SECRET", "ALBUM_ARTIST", "AUTO" };
     static const char *const sections[] = { "LISTENBRAINZ", "LASTFM", "LASTFM", "LASTFM", "LASTFM", "SCROBBLE", "SCROBBLE" };
-    assert(strstr(path, "/mnt/mmc/.scrobble.ini"));
+    assert(strstr(path, "/mnt/mmc/.q2/data/scrobble.ini"));
     for (int i = 0; i < 7; i++)
         if (!strcmp(key, keys[i]) && !strcmp(section, sections[i]) && cfg[i]) { strcpy(out, cfg[i]); return 1; }
     return -1; /* stock leaves out alone for a missing file or key */
@@ -2801,10 +3531,10 @@ def video_check(tmp):
     lib.scale(pcm, 6, 0); assert list(pcm) == [0] * 6
     # Mono Audio: each frame's mean in both channels, never clipping at the ends.
     pcm = (C.c_short * 8)(32767, 32767, -32768, -32768, 1000, -3000, 7, 0)
-    lib.mono(pcm, 4); assert list(pcm) == [32767, 32767, -32768, -32768, -1000, -1000, 3, 3]
+    lib.mono(pcm, 4, 1); assert list(pcm) == [32767, 32767, -32768, -32768, -1000, -1000, 3, 3]
     pcm = (C.c_short * 4)(32767, -32768, 1000, -3000)
     lib.swap(pcm, 2); assert list(pcm) == [-32768, 32767, -3000, 1000]
-    lib.mono(pcm, 2); lib.swap(pcm, 2); assert list(pcm) == [-1, -1, -1000, -1000]
+    lib.mono(pcm, 2, 1); lib.swap(pcm, 2); assert list(pcm) == [-1, -1, -1000, -1000]
     # The station player (-r): the ICY tags in stock ffmpeg 4.2's report, in its input dump or as updates.
     out = C.create_string_buffer(16)
     def meta(line, key, n=16):
@@ -2971,14 +3701,16 @@ static void toast(const char *text) {}
 #define tr(en) (en) /* language.c's, with no language: English */
 static void reset_poweroptions_timer(int standby, int off, int screen) {}
 static void tidal_all_show(void) {}
+static void *read_all(const char *path, unsigned max, unsigned *size) { *size = 0; return NULL; }
+static int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write) { return 0; }
 #define mcl_pdeqplaylist (&queue)
-static int play_pos;
-#define MCL_POS (&play_pos)
+static void *queue_now(unsigned *pos, unsigned *n) { *pos = *n = 0; return 0; }
 static int play_type;
 #define MCL_TYPE (&play_type)
 static int addon_fav(const char *id, const char *kind, const char *key, int on) { return 0; }
 static int addon_wake(const char *id) { return 0; }
 static int addon_answers(const char *id) { return 1; }
+enum { OWNER_LOCAL = 1 };
 static int media_owner(void) { return 1; }
 static int media_playing(void) { return 0; }
 static int addon_game_audio(void) { return 0; }
@@ -3063,6 +3795,7 @@ static int renamed(const char *a, const char *b) { int r = rename(a, b); ++ended
 static int unlinked(const char *p) { int r = unlink(p); ++ended; return r; }
 #define rename renamed
 #define unlink unlinked
+#include "card_sync.h"
 TIDAL_SOURCE
 static void wait_for(_Atomic int *v, int want) { for (int i = 0; i < 3000 && *v != want; i++) usleep(1000); assert(*v == want); }
 static int has(const char *id) { char p[300]; snprintf(p, sizeof p, TIDAL_DIR "/%s-27.flac", id); return !access(p, 0); }
@@ -3184,7 +3917,7 @@ def shelf_check(tmp, lib):
     assert listed(b'.rockbox/a\0.rockbox/fonts/b\0', b'.rockbox/fonts/b') and not listed(b'.rockbox/a\0', b'.rockbox/') and not listed(None, b'x')
 
     # Install and remove on a scratch card, from zips laid out as the releases are.
-    card = tmp/'root/mnt/mmc'; staging = card/'.q2/staging'
+    card = tmp/'root/mnt/mmc'; staging = card/'.q2/store/staging'
     def zip_of(path, entries):
         with zipfile.ZipFile(path, 'w') as z:
             for name, data in entries: z.writestr(name, data)
@@ -3223,7 +3956,7 @@ def shelf_check(tmp, lib):
     ids = [a.id.decode() for a in apps[:7]]
     assert ids == ['rockbox', 'themes', 'rockwheel', 'librespot', 'deezer', 'soulseek', 'filebrowser'], ids
     def install(i, zip_path):
-        shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True); (card/'.q2/apps').mkdir(exist_ok=True)
+        shutil.rmtree(staging, ignore_errors=True); staging.mkdir(parents=True); (card/'.q2/store/apps').mkdir(exist_ok=True)
         shutil.copy(zip_path, staging/f'{ids[i]}.part')
         total = C.c_uint(); r = lib.shelf_list(i, C.byref(total))
         if r: return r
@@ -3231,7 +3964,7 @@ def shelf_check(tmp, lib):
         r = lib.shelf_place(i); shutil.rmtree(staging); return r
     def tree():
         return sorted(str(f.relative_to(card)) for f in card.rglob('*') if f.is_file() and '.q2' not in f.parts)
-    def files(i): return (card/f'.q2/apps/{ids[i]}.files').read_text().split('\n')[:-1]
+    def files(i): return (card/f'.q2/store/apps/{ids[i]}.files').read_text().split('\n')[:-1]
     shutil.rmtree(card, ignore_errors=True); (card/'.rockbox').mkdir(parents=True); (card/'.librespot/cache').mkdir(parents=True)
     (card/'.rockbox/config.cfg').write_bytes(b'mine'); (card/'.librespot/cache/credentials.json').write_bytes(b'login')
     (card/'Music').mkdir(); (card/'Music/a.flac').write_bytes(b'song')
@@ -3246,18 +3979,18 @@ def shelf_check(tmp, lib):
     assert font in files(0) and font in files(1)
     assert install(0, synthetic[0]) == 0 and tree() == have  # an update: the same files again
     lib.shelf_remove(1)  # the themes: the font Rockbox lists stays, and so does Rockbox
-    assert font in tree() and '.rockbox/rockbox' in tree() and not set(files(1) if (card/'.q2/apps/themes.files').exists() else []) and \
+    assert font in tree() and '.rockbox/rockbox' in tree() and not set(files(1) if (card/'.q2/store/apps/themes.files').exists() else []) and \
         not [f for f in tree() if f in set(have) - set(files(0)) and f.startswith('.rockbox/') and f != '.rockbox/config.cfg']
     lib.shelf_remove(0); lib.shelf_remove(3)
     assert tree() == ['.rockbox/config.cfg', 'Music/a.flac']  # a card app's folder goes whole, its login too
-    assert [d.name for d in (card/'.rockbox').iterdir()] == ['config.cfg'] and not list((card/'.q2/apps').iterdir())
+    assert [d.name for d in (card/'.rockbox').iterdir()] == ['config.cfg'] and not list((card/'.q2/store/apps').iterdir())
     # A failed codec replacement must leave the old binary and installed file list intact.
     (card/'.rockbox/rockbox').write_bytes(b'old')
     (card/'.rockbox/codecs').mkdir(); (card/'.rockbox/codecs/flac.codec').mkdir()
-    (card/'.q2/apps/rockbox.files').write_bytes(b'old list')
+    (card/'.q2/store/apps/rockbox.files').write_bytes(b'old list')
     assert install(0, synthetic[0]) == 3  # SH_CARD: a directory blocks the codec's rename
     assert (card/'.rockbox/rockbox').read_bytes() == b'old'
-    assert (card/'.q2/apps/rockbox.files').read_bytes() == b'old list'
+    assert (card/'.q2/store/apps/rockbox.files').read_bytes() == b'old list'
     evil = zip_of(tmp/'evil.zip', [('.rockbox/ok', b'x'), ('.rockbox/../../../escaped', b'x')])
     assert install(0, evil) == 5 and not (tmp/'escaped').exists() and not (card.parent/'escaped').exists()  # SH_BAD, nothing unpacked
     assert install(1, zip_of(tmp/'empty.zip', [('INSTALL.txt', b'readme')])) == 5  # nothing for the app's folder
@@ -3282,7 +4015,7 @@ def shelf_check(tmp, lib):
         (card/d/'stream').mkdir(); (card/d/'stream/01.flac').write_bytes(b'song')
         (card/f'{d}2').mkdir(); (card/f'{d}2/x').write_bytes(b'other')
         lib.shelf_remove(i)
-        assert not (card/d).exists() and not (card/f'.q2/apps/{ids[i]}.tag').exists(), i
+        assert not (card/d).exists() and not (card/f'.q2/store/apps/{ids[i]}.tag').exists(), i
         assert (card/'Music/a.flac').exists() and (card/f'{d}2/x').exists(), i
     print("Q2 Shelf: release JSON, unzip listing checks, install, update, failed move, remove and card apps passed.")
 
@@ -3507,7 +4240,7 @@ int main(void) {
     (tmp/'tidal_dl.c').write_text(TIDAL_DL.replace('TIDAL_SOURCE', body))
     binary = tmp/'tidal_dl'
     subprocess.run(['cc', '-pthread', '-D_GNU_SOURCE', f'-DTIDAL_DIR="{tmp}/tidal"', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
-                    str(tmp/'tidal_dl.c'), '-o', str(binary)], check=True)
+                    '-I', ROOT/'patch', str(tmp/'tidal_dl.c'), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=30)
     print('Tidal cache: stream file extensions, eviction at the chosen cap, failed deletion, Stop, re-fetch and skip downloads, Clear All under a download, Tidal lists paged to the end passed.')
 
@@ -3522,6 +4255,7 @@ if __name__ == '__main__':
         parser_check(lib, tmp)
         dsp_check(lib)
         crossfeed_check(tmp)
+        night_check(tmp)
         eq3_check(lib, tmp)
         editor_check(lib, tmp)
         output_check(tmp)
@@ -3531,8 +4265,13 @@ if __name__ == '__main__':
         video_check(tmp)
         audio_writer_check(tmp)
         q2spot_check(tmp)
-        tidal_check(tmp)
-        shelf_check(tmp, netupdate_check(tmp))
+        # The player uses fixed-size paths and the store changes directories. Give
+        # these tests a short absolute path even when TMPDIR is long or has spaces.
+        with tempfile.TemporaryDirectory(dir='/tmp') as short:
+            card = pathlib.Path(short)/'card'
+            card.symlink_to(tmp, target_is_directory=True)
+            tidal_check(card)
+            shelf_check(card, netupdate_check(card))
         online_check(tmp)
         album_check(tmp)
         if args.captures:

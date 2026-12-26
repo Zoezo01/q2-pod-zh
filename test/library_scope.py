@@ -213,7 +213,8 @@ def main():
         boot(); check({2, 4, 6, 7, 11})
         # A cut or malformed rules file, or none, fails open, until the next scan.
         text = rules.read_bytes()
-        for bad in (text[:-1], text[:text.index(b'\n') + 3], b'x' + text[1:], text[:1] + b'x' + text[1:], None):
+        for bad in (text[:-1], text[:text.index(b'\n') + 3], b'x' + text[1:], text[:1] + b'x' + text[1:],
+                    b'0/mnt/mmc/Music\0/Album\n' + text, None):  # a NUL must not hide the whole parent
             if bad is None: rules.unlink()
             else: rules.write_bytes(bad)
             boot(); check(set())
@@ -232,6 +233,19 @@ def main():
         unhide = marker('Needledrop/Keep/Hide', '.database.unignore')
         refresh(); check({2, 4, 7, 9, 11})
         hidden.unlink(); unhide.unlink()
+        # After a restart, Era's grouping and its outer query must use the same snapshot.
+        # Only one of the two tracks on Shared is visible. A quoted tag can itself contain
+        # the placeholder, even after an apostrophe escaped the way stock escapes it.
+        hide = marker('Singles', '.DATABASE.IGNORE')
+        keep = marker('Singles/Nested', '.Database.Unignore')
+        backup = marker('Music', 'Database.ignore.bak')
+        refresh()
+        hide.unlink(); keep.unlink(); backup.unlink()
+        boot(); check({1, 4, 6, 7, 11, 13})
+        sql = ("select id, 'DJ''s "+TOKEN+"' from songtable where "+TOKEN+
+               " and album in (select album from songtable where "+TOKEN+" group by album having count(*)=1)")
+        assert set(db.execute(expand(sql))) == {(i, "DJ's "+TOKEN) for i in (0, 2, 3, 5, 8, 9, 10, 12)}
+        refresh(); check({2, 4, 6, 7, 11})
         # A filesystem that doesn't say what an entry is: folders are told by stat, symlinks still not followed.
         shim = tmp/'shim.h'
         shim.write_text('''#include <dirent.h>
@@ -239,12 +253,19 @@ def main():
 #include <stdlib.h>
 #include <unistd.h>
 int fail_fflush, fail_fsync, fail_fclose, fail_calloc = -1;
+int read_limit;
+static inline size_t shim_fread(void *p, size_t size, size_t n, FILE *f) {
+    return fread(p, size, read_limit && (size_t)read_limit < n ? (size_t)read_limit : n, f);
+}
+static inline int shim_ferror(FILE *f) { return read_limit || ferror(f); }
 static inline struct dirent *shim_readdir(DIR *d) { struct dirent *e = readdir(d); if (e) e->d_type = 0; return e; }
 static inline int shim_fflush(FILE *f) { int r = fflush(f); return fail_fflush ? -1 : r; }
 static inline int shim_fsync(int f) { int r = fsync(f); return fail_fsync ? -1 : r; }
 static inline int shim_fclose(FILE *f) { int r = fclose(f); return fail_fclose ? -1 : r; }
 static inline void *shim_calloc(size_t n, size_t s) { return !fail_calloc-- ? 0 : calloc(n, s); }
 #define readdir shim_readdir
+#define fread shim_fread
+#define ferror shim_ferror
 #define fflush shim_fflush
 #define fsync shim_fsync
 #define fclose shim_fclose
@@ -254,6 +275,16 @@ static inline void *shim_calloc(size_t n, size_t s) { return !fail_calloc-- ? 0 
         boot(); refresh(); check({2, 4, 6, 7, 11})
         assert sorted(rules.read_text().splitlines()) == lines
         def fail(name, value): ctypes.c_int.in_dll(lib, name).value = value
+        # A read error just after a complete ignore line loses the exception for Keep.
+        # Neither browsing path should apply that valid-looking prefix.
+        parent = b'0/mnt/mmc/Needledrop\n'
+        snapshot = parent + b'1/mnt/mmc/Needledrop/Keep\n'
+        rules.write_bytes(snapshot)
+        boot(); fail('read_limit', len(parent))
+        check(set())
+        assert rules.read_bytes() == snapshot
+        boot(); check({4})
+        refresh(); check({2, 4, 6, 7, 11})
         # A write that fails leaves no markers, and the next scan brings them back.
         for name in ('fail_fflush', 'fail_fsync', 'fail_fclose'):
             fail(name, 1); refresh(); fail(name, 0)

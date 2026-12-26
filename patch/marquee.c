@@ -7,6 +7,75 @@ static struct {
     int marq_id, marq_passes;
 } mq __attribute__((section(".scratch")));
 
+/* Fit a prefix or suffix in the label's own font. Prefer whole words, but a file name
+ * without spaces can still show its extension. Bound the work even on a very long tag. */
+#define EDGE_CHARS 64
+static unsigned edge_chars(canvas_t *c, const unsigned *s, unsigned n, float room, int tail) {
+    unsigned lo = 0, hi = n - 1 < EDGE_CHARS ? n - 1 : EDGE_CHARS;
+    while (lo < hi) {
+        unsigned k = (lo + hi + 1) / 2;
+        if (canvas_measure_text(c, tail ? s + n - k : s, k) <= room)
+            lo = k;
+        else
+            hi = k - 1;
+    }
+    for (unsigned k = lo; k; --k)
+        if (s[tail ? n - k - 1 : k] == ' ' && s[tail ? n - k : k - 1] != ' ') return k;
+    /* Don't cut between a letter and its combining accent (script.c). */
+    while (lo) {
+        unsigned cut = tail ? n - lo : lo;
+        if (s[cut] - 0x300u > 0x6f && s[cut] != 0xfe0f && s[cut] != 0x200d && s[cut - 1] != 0x200d)
+            break;
+        --lo;
+    }
+    return lo;
+}
+
+/* Stock has measured the unabridged title and set the canvas font and clip. Change only
+ * this draw, never the widget's text, range or the string a recycled row passes to a click. */
+int ringnav_marquee_text(widget_t *w, canvas_t *c, const unsigned *text, unsigned length,
+                         const rect_t *r, int ellipses) {
+    if (length >= 4 && (w == mq.marq_label || (ellipses && B(w, HSCROLL_ONLY_FOCUS))) &&
+        !I(w, HSCROLL_XOFFSET) && I(w, HSCROLL_TEXT_W) > r->w) {
+        /* Use stock's end ellipsis through the selected row's initial hold too. */
+        if (!pod_value(POD_TITLE_ENDS)) return widget_draw_text_in_rect(w, c, text, length, r, 1);
+        const unsigned *s = text;
+        unsigned n = length;
+        while (n && *s == ' ') ++s, --n;
+        while (n && s[n - 1] == ' ') --n;
+        if (n < 4) return widget_draw_text_in_rect(w, c, text, length, r, ellipses);
+        unsigned title[2 * EDGE_CHARS + 2] = { 0x2026 };
+        float room = r->w - canvas_measure_text(c, title, 1);
+        /* Let either end word take more than half if both words fit together. */
+        unsigned first = 0, last = 0;
+        while (first < n && first < EDGE_CHARS && s[first] != ' ') ++first;
+        while (last < n && last < EDGE_CHARS && s[n - 1 - last] != ' ') ++last;
+        float head = room / 2;
+        if (first && last && first + last < n) {
+            float start = canvas_measure_text(c, s, first);
+            float end = canvas_measure_text(c, s + n - last, last);
+            if (start + end <= room) head = start > head ? start : end > head ? room - end : head;
+        }
+        unsigned a = edge_chars(c, s, n, head, 0);
+        unsigned b = a ? edge_chars(c, s, n, room - canvas_measure_text(c, s, a), 1) : 0;
+        if (a && b && a + b < n) {
+            memcpy(title, s, a * sizeof *s);
+            title[a] = 0x2026;
+            memcpy(title + a + 1, s + n - b, b * sizeof *s);
+            if (canvas_measure_text(c, title, a + b + 1) <= r->w) {
+                /* Stock skips the label's alignment on overflow. Draw the shorter preview
+                 * like a fitting title, even if the last draw centred the canvas. */
+                int align = I(c, CANVAS_ALIGN_H);
+                I(c, CANVAS_ALIGN_H) = style_get_int(P(w, W_ASTYLE), "text_align_h", ALIGN_H_LEFT);
+                int ret = widget_draw_text_in_rect(w, c, title, a + b + 1, r, 0);
+                I(c, CANVAS_ALIGN_H) = align;
+                return ret;
+            }
+        }
+    }
+    return widget_draw_text_in_rect(w, c, text, length, r, ellipses);
+}
+
 /* The selected row's long title scrolls, as an iPod's does, MARQUEE_PASSES times as soon as the
  * selection settles, through stock's scroller with every label's holds and pace
  * (ringnav_hscroll_start); every other row keeps its ellipsis. Only a title stock would scroll on
@@ -85,6 +154,20 @@ void marq_select(widget_t *row, int id) {
     mq.marq_row = row;
     mq.marq_id = id;
     rearm(&mq.marq_timer, marq_moved, 0);
+}
+
+/* A scrolling label tags focus and blur handlers on its parent and grandparent with its
+ * address. When Search replaces a history row, stock detaches the row first. By the time
+ * the label detaches it can no longer reach the list to remove those two handlers. */
+extern int stock_detach_parent_trampoline(widget_t *, widget_t *);
+int ringnav_detach_parent(widget_t *w, widget_t *parent) {
+    if (w && parent && P(parent, W_EMITTER)) {
+        for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
+            widget_t *child = widget_get_child(w, i);
+            if (hscroll_label_cast(child)) widget_off_by_tag(parent, (unsigned)child);
+        }
+    }
+    return stock_detach_parent_trampoline(w, parent);
 }
 
 /* Every hscroll_label's holds and pace. Stock's start (hscroll_label_start, which its focus, its

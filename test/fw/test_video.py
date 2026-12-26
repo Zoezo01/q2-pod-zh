@@ -87,10 +87,12 @@ def pcm(frames):
 
 
 def mix(sound, mono, swap):
-    """Mono Audio (each frame's channels their mean) then the channel swap, as the sound thread applies them."""
+    """Mono Audio then the channel swap, as the sound thread applies them."""
     out = array('h', sound)
     for i in range(0, len(out), 2):
-        if mono:
+        if mono in (2, 3):
+            out[i] = out[i + 1] = sound[i + mono - 2]
+        elif mono:
             out[i] = out[i + 1] = (out[i] + out[i + 1]) >> 1
         if swap:
             out[i], out[i + 1] = out[i + 1], out[i]
@@ -731,10 +733,10 @@ def q2(q2video, tmp_path):
     loaded = host.Fw(q2video, tmp_path)
     world = Q2(loaded)
     yield world
-    unknown = loaded.unknown()
+    unknown = os.environ.get('Q2_FW_STRICT') and loaded.unknown()
     loaded.close()
     assert not world.errors, world.errors
-    if unknown and os.environ.get('Q2_FW_STRICT'):
+    if unknown:
         pytest.fail(f'unmocked stubs with no known return type: {", ".join(unknown)}')
 
 
@@ -887,6 +889,7 @@ def test_a_station_connects_plays_and_follows_its_titles(q2):
     assert radio(q2) == 0
     names = [name for name, _ in q2.v.calls()]
     assert names.index('fw_rename') < names.index('fw_snd_pcm_open')  # connecting at once, the PCM waited for after
+    assert names.index('fw_bind') < names.index('fw_snd_pcm_open')  # already listening while the output is busy
     states = q2.radio_states()
     assert states[0]['state'] == 'connecting'
     assert all(set(s) == {'state', 'title', 'codec', 'bitrate', 'at', 'error'} for s in states)  # each whole
@@ -956,6 +959,24 @@ def test_a_volume_key_sets_the_station_s_soft_gain(q2, device, volume, gain):
     assert q2.au.gain == gain
 
 
+@pytest.mark.parametrize('device', [BT, USB])
+def test_a_station_starts_at_the_last_volume_sent_while_the_output_was_busy(q2, device):
+    q2.busy['plughw:1,0' if device == USB else device] = 1500
+    q2.press(b'v' + bytes([60]), 500)
+    q2.press(b'v' + bytes([20]), 1000)
+    tune(q2, 2500)
+    gains = []
+    q2.v.mock('fw_pthread_create', lambda *args: gains.append(q2.au.gain) or q2.thread(*args))
+    assert radio(q2, device, '100') == 0 and gains == [curve(20)]
+
+
+def test_a_quit_while_the_output_is_busy_starts_no_station(q2):
+    q2.params_busy[BT] = 1500
+    q2.press(b'q', 500)
+    assert radio(q2, BT, '100') == 0 and not q2.runs and not q2.threads
+    assert STATION_STATE not in q2.files and STATION_SOCK not in q2.files
+
+
 def test_a_station_on_an_output_that_won_t_open_says_why(q2):
     q2.busy[JACK] = 60000
     assert radio(q2) == 0
@@ -995,7 +1016,7 @@ def test_a_source_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume
     assert [e[0] for e in q2.pcm_log[-2:]] == ['drain', 'close'] and SINK_SOCK not in q2.files  # the buffer's last 200 ms still play
 
 
-@pytest.mark.parametrize('mono, swap', [(1, 0), (0, 1), (1, 1)])
+@pytest.mark.parametrize('mono, swap', [(1, 0), (0, 1), (1, 1), (2, 0), (3, 1)])
 def test_a_source_on_the_jack_follows_mono_audio_and_the_channel_swap(q2, mono, swap):
     sound = pcm(2048)
     q2.files[MONO], q2.files[SWAP] = struct.pack('<i', mono), struct.pack('<i', swap)

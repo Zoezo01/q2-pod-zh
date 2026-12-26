@@ -110,13 +110,13 @@ def package(stock, out):
     print(f'Validated and reproducible: {out}')
 
 
-def landed(gh, tag, names, out):
-    """Upload these files of out to the release, then download them back to check what landed."""
-    run(*gh, 'upload', tag, *(out/name for name in names), '--clobber')
+def landed(gh, tag, expected, out):
+    """Check the downloads against the packaged hashes, even if the local files changed during upload."""
+    run(*gh, 'upload', tag, *(out/name for name in expected), '--clobber')
     with tempfile.TemporaryDirectory(prefix='q2-release-verify-') as tmp:
         run(*gh, 'download', tag, '--dir', tmp)
-        for name in names:
-            check((pathlib.Path(tmp)/name).read_bytes() == (out/name).read_bytes(), f'Remote asset mismatch: {name}')
+        for name, digest in expected.items():
+            check(sha((pathlib.Path(tmp)/name).read_bytes()) == digest, f'Remote asset mismatch: {name}')
 
 
 def upload(out, publish=False):
@@ -126,7 +126,8 @@ def upload(out, publish=False):
     check(set(record['assets']) == {ASSET}, f'The release is {ASSET} alone')
     # package() validated this tree; the update bytes and source hash prove it is unchanged.
     data = (out/ASSET).read_bytes()
-    check(sha(data) == record['assets'][ASSET] and data == (out/'build/update.tar').read_bytes(),
+    digest = sha(data)
+    check(digest == record['assets'][ASSET] and data == (out/'build/update.tar').read_bytes(),
           'Release update mismatch')
     check(record.get('guide') == {name: sha((out/name).read_bytes()) for name in GUIDES}, 'User guide mismatch')
     # The notes packaged from the changelog then, which the source hash doesn't cover.
@@ -145,11 +146,11 @@ def upload(out, publish=False):
           f'Tag {VERSION} is on another commit: gh release delete {VERSION} --cleanup-tag, or delete the tag')
     run(*gh, 'edit' if existing else 'create', VERSION, '--draft', '--target', record['revision'], '--title', VERSION,
         '--notes-file', out/'release-notes.md')
-    landed(gh, VERSION, [ASSET], out)
+    landed(gh, VERSION, record['assets'], out)
     # Network Update installs from GitHub's own record of update.tar: its size and its digest.
     assets = json.loads(run(*gh, 'view', VERSION, '--json', 'assets'))['assets']
     tar = next((a for a in assets if a['name'] == ASSET), {})
-    check(tar.get('size') == len(data) and tar.get('digest') == f'sha256:{sha(data)}',
+    check(tar.get('size') == len(data) and tar.get('digest') == f'sha256:{digest}',
           f"GitHub's record of {ASSET} has no matching size and digest: Network Update would refuse it")
     if publish:
         # The guide's own release, a pre-release so it is never Latest, which Network Update offers.
@@ -157,7 +158,7 @@ def upload(out, publish=False):
             run(*gh, 'create', GUIDE_TAG, '--prerelease', '--latest=false', '--title', 'User Guide', '--notes',
                 'The Q2 Pod user guide for the latest release, as PDF, EPUB and Markdown.\n\n'
                 f'To install or update Q2 Pod, get update.tar from the [latest release](https://github.com/{REPO}/releases/latest).')
-        landed(gh, GUIDE_TAG, GUIDES, out)
+        landed(gh, GUIDE_TAG, record['guide'], out)
         run(*gh, 'edit', VERSION, '--draft=false')
     print(f'{"Published" if publish else "Verified draft"}: https://github.com/{REPO}/releases/tag/{VERSION}')
 

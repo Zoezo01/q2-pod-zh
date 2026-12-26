@@ -21,7 +21,8 @@ suite and asset checks on the first build, and compares the two builds' update.t
 run in separate processes, up to four at once by default. Set `Q2_JOBS=1` to run them
 one at a time. Packaging writes
 update.tar, the manifest, release notes and source revision/hash. A single direct build is never a release input. Upload sends the release notes as packaged (to fix them afterwards, use `gh release edit --notes-file`), re-checks them, the packaged bytes and the source hash
-and refuses stale, missing or changed artifacts and published releases. An upload/download
+and refuses stale, missing or changed artifacts and published releases. Each downloaded copy of the firmware
+and guides must match its SHA-256 in the original package record (`release.json`). An upload/download
 failure leaves the release unpublished; rerun upload to repair the draft. Packaging needs no GitHub credentials. The first build and the third-party checks need network access.
 
 ## Refresh the web guide

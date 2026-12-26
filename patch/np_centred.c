@@ -1,5 +1,4 @@
-/* Centred Now Playing (tools/ipod.py playing_stock): full screen on its cover's colour, with the
- * heart, play mode, Return and More around the art (view_buttons) for a moment on the art page.
+/* Centred Now Playing (tools/ipod.py playing_stock): optional cover colour and fading controls.
  *
  * The ground is the cover's main colour. An 8 x 8 lattice of its pixels is read, as the lock
  * screen reads one for its average (lock_glance.c). Each coloured sample (its brightest channel
@@ -39,7 +38,7 @@
 static struct {
     widget_t *win, *icons;
     unsigned timer, step, colour;
-    int x0, y0, read;
+    int x0, y0, read, options;
 } nc __attribute__((section(".scratch")));
 
 int np_centred(void) { return nc.win && nc.win == st.np_win; }
@@ -130,19 +129,20 @@ static void ground_of(const unsigned char *data, const unsigned char *o, unsigne
  * leaves the theme's. Left in the image manager's cache, for img_cover's paint. */
 void np_centred_cover(void) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
-    const char *name =
-        np_centred() && st.np_cover ? widget_get_prop_str(st.np_cover, "image", "") : "";
+    const char *name = np_centred() && !(nc.options & NP_PLAIN) && st.np_cover
+                           ? widget_get_prop_str(st.np_cover, "image", "")
+                           : "";
     nc.read = 0;
     if (!name || !*name) return;
     unsigned bitmap[64]; /* bitmap_t: width @0, height @4, format @14 */
     memset(bitmap, 0, sizeof bitmap);
     if (!widget_load_image(st.np_cover, name, bitmap)) {
         unsigned w = bitmap[0], h = bitmap[1], format = ((unsigned short *)bitmap)[7] - 1u;
-        const unsigned char *data = format < 4 && w && h && w <= 4096 && h <= 4096
-                                        ? bitmap_lock_buffer_for_read(bitmap)
-                                        : 0;
+        unsigned stride = bitmap_get_line_length(bitmap);
+        const unsigned char *data =
+            format < 4 && cover_rows(w, h, stride) ? bitmap_lock_buffer_for_read(bitmap) : 0;
         if (data) {
-            ground_of(data, at[format], w, h, bitmap_get_line_length(bitmap));
+            ground_of(data, at[format], w, h, stride);
             bitmap_unlock_buffer(bitmap);
         }
     }
@@ -196,9 +196,9 @@ static int icons_back(const void *unused) {
     return 0;
 }
 
-/* w's box in the window, which is the screen's: Centred's is full screen */
+/* Touches use screen coordinates, including the status bar when shown. */
 static int inside(widget_t *w, int x, int y) {
-    int x0 = 0, y0 = 0;
+    int x0 = I(nc.win, W_X), y0 = I(nc.win, W_Y);
     for (widget_t *p = w; p && p != nc.win; p = P(p, W_PARENT)) x0 += I(p, W_X), y0 += I(p, W_Y);
     return w && x >= x0 && y >= y0 && x < x0 + I(w, W_W) && y < y0 + I(w, W_H);
 }
@@ -242,20 +242,32 @@ static int gone(void *win, event_t *event) {
     return 0;
 }
 
-/* ringnav_playing, once stock's init has built the page and st.np_* are bound: Centred's page
- * takes its icons, page changes and touch, and shows the icons */
+/* A second Now Playing can cover this one. Leave the first one's switches with it until
+ * it comes back. Fixed buttons leave with the art page and need no timer or touch handlers. */
 void np_centred_open(widget_t *win) {
+    if (nc.win) widget_set_prop_int(nc.win, "_np_centred", nc.options);
     stop_timer(&nc.timer);
     nc.win = nc.icons = (void *)0;
     nc.read = 0;
-    if (!win || np_layout() != NP_CENTRED) return;
+    if (!win || st.np_open_layout != NP_CENTRED) return;
     nc.win = win;
+    nc.options = widget_get_prop_int(win, "_np_centred", 0);
+    int opening = !nc.options;
+    if (opening) {
+        nc.options = np_options() | NP_CENTRED;
+        if (card_theme_keep_icons()) nc.options |= NP_FIXED;
+        widget_on(win, EVT_DESTROY, gone, win);
+    }
+    if (nc.options & NP_FIXED) return;
     nc.icons = widget_lookup(win, "view_buttons", 1);
     nc.x0 = 1 << 20;
+    if (!opening) {
+        slid(win, (void *)0);
+        return;
+    }
     static const unsigned touch[] = { EVT_POINTER_DOWN, EVT_POINTER_UP_BEFORE, EVT_POINTER_ABORT };
     for (unsigned i = 0; i < sizeof touch / sizeof *touch; ++i)
         widget_on(win, touch[i], touched, win);
     if (st.np_slide) widget_on(st.np_slide, EVT_VALUE_CHANGED, slid, win);
-    widget_on(win, EVT_DESTROY, gone, win);
     icons_show();
 }

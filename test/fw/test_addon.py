@@ -17,7 +17,7 @@ from test_coverflow import png  # an icon's header
 from test_netupdate import JOB_INSTALL, JOB_REMOVE, SH_CANCELLED, SH_CARD, SH_NET, SH_OK, Sh, Store, needing  # test_netupdate.py keeps netupdate.c's App Store mirror
 from test_headset import Hs  # each file keeps its own state's mirror
 from test_tidal import Au, Queue, free_stubbed  # test_tidal.py keeps tidal.c's au mirror
-from test_nav_loop import toasts
+from test_nav_loop import Input, stock_bytes, toasts  # noqa: F401 (stock_bytes is a fixture)
 
 APPS_MAX = 64
 REPLY_MAX = 64 << 10
@@ -47,14 +47,14 @@ def playing_source(fw):
 
 
 class App(C.Structure):
-    _fields_ = [('id', C.c_char * 16), ('name', C.c_char * 32), ('tips', C.c_char * 32), ('bin', C.c_char * 48), ('run', C.c_char * 48),
-                ('pid', C.c_char * 32), ('state', C.c_char * 40), ('browse', C.c_char * 48), ('icon', C.c_char * 64), ('more', C.c_char * 48),
+    _fields_ = [('id', C.c_char * 16), ('name', C.c_char * 32), ('tips', C.c_char * 32), ('bin', C.c_char * 56), ('run', C.c_char * 96),
+                ('pid', C.c_char * 32), ('state', C.c_char * 40), ('browse', C.c_char * 48), ('icon', C.c_char * 72), ('more', C.c_char * 48),
                 *((n, C.c_int) for n in ('qr', 'game', 'audio', 'view', 'hidden', 'present', 'launched', 'hold', 'relaunch', 'restart', 'nostop',
                                          'nowifi', 'row', 'wifi', 'wifi_off')),
-                *((n, C.c_uint) for n in ('polled', 'launch_at', 'restart_at', 'play')), ('baricon', C.c_char * 56),
+                *((n, C.c_uint) for n in ('polled', 'launch_at', 'restart_at', 'play')), ('baricon', C.c_char * 64),
                 ('barword', C.c_char * 12), ('barw', C.c_int), ('root', C.c_int), ('takeover', C.c_int), ('player', C.c_int), ('lang', C.c_int),
                 ('needs', (C.c_char * 16) * 4), ('nneeds', C.c_int), ('bt', C.c_int), ('secrets', C.c_int), ('wifiplay', C.c_int),
-                ('wifi_hold', C.c_int), ('source', C.c_int), ('seek', C.c_int)]
+                ('wifi_hold', C.c_int), ('source', C.c_int), ('seek', C.c_int), ('typing', C.c_int)]
 
 
 class Ap(C.Structure):
@@ -125,12 +125,13 @@ class World:
         self.fw, self.files, self.dirs, self.now, self.ms = fw, dict(files or {}), dict(dirs or {}), now, 1000
         self.log, self.at, self.names, self.written, self.lists, self.mtime = [], {}, {}, {}, {}, {}
         self.owner = {}  # a path's st_uid, root's by default
+        self.links, self.names_of = {}, {}  # a symlink's target; a file's st_nlink, 1 by default
         self.fail_write = lambda name: False
         fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
         fw.mock('tk_str_end_with', lambda s, e, *_: C.string_at(s).endswith(C.string_at(e)))
         for stub, fn in (('fw_fopen', self.fopen), ('fw_fread', self.fread), ('fw_fseek', self.fseek), ('fw_fwrite', self.fwrite), ('fw_rename', self.rename),
                          ('fw_unlink', self.unlink), ('fw_system', self.system), ('chapter_kill', self.chapter_kill), ('fw_access', self.access), ('fw___xstat', self.stat),
-                         ('fw_opendir', self.opendir), ('fw_readdir', self.readdir)):
+                         ('fw___lxstat', self.lstat), ('fw_opendir', self.opendir), ('fw_readdir', self.readdir)):
             fw.mock(stub, fn)
         fw.mock('fw_time', self.time)
         fw.mock('time_now_ms', lambda *_: self.ms)
@@ -147,6 +148,7 @@ class World:
 
     def fopen(self, path, mode, *_):
         name, how = C.string_at(path), C.string_at(mode)
+        name = self.links.get(name, name)
         if b'r' in how and name not in self.files:
             return 0
         f = len(self.names) + 1
@@ -172,7 +174,7 @@ class World:
     def rename(self, a, b, *_):
         a, b = C.string_at(a), C.string_at(b)
         self.log.append(('rename', a, b))
-        self.files[b] = self.written.get(a, self.files.get(a, b''))
+        self.files[b] = self.written.get(a, self.files.pop(a, b''))
 
     def unlink(self, p, *_):
         self.log.append(('unlink', C.string_at(p)))
@@ -203,8 +205,16 @@ class World:
             return -1
         st = C.cast(info, C.POINTER(C.c_uint))
         st[5] = self.mode(name)
+        st[6] = self.names_of.get(name, 1)
         st[7] = self.owner.get(name, 0)
         st[16] = self.mtime.get(name, 1)
+
+    def lstat(self, version, path, info, *_):
+        name = C.string_at(path)
+        if name not in self.links:
+            return self.stat(version, path, info)
+        st = C.cast(info, C.POINTER(C.c_uint))
+        st[5], st[6], st[7] = 0o120777, 1, self.owner.get(name, 0)
 
     def opendir(self, path, *_):
         name = C.string_at(path)
@@ -262,6 +272,13 @@ def test_the_firmware_s_own_card_folders_are_no_app_s_id(fw, s, ok):
     assert valid_id(fw, s) == ok
 
 
+@pytest.mark.parametrize('s,ok', [(b'art-file', 0), (b'bt', 0), (b'log', 0), (b'player', 0), (b'playing', 0), (b'scan-file', 0),
+                                  (b'players', 1), (b'play', 1), (b'q2-bt', 1), (b'scan', 1)])
+def test_the_firmware_s_own_tmp_files_are_no_app_s_id(fw, s, ok):
+    """An app keeps its pid in /tmp/q2-<id>: the firmware's /tmp/q2-player and the rest are not one."""
+    assert valid_id(fw, s) == ok
+
+
 def test_every_byte_an_id_may_hold(fw):
     allowed = set(b'abcdefghijklmnopqrstuvwxyz0123456789-')
     for c in range(1, 256):
@@ -290,11 +307,11 @@ def slots(fw, *ids):
 def test_a_slots_paths(fw):
     (a,), _ = slots(fw, b'foo')
     a = a.contents
-    assert (a.id, a.bin, a.run, a.pid, a.state, a.browse) == (b'foo', b'/mnt/mmc/.foo/q2-foo', b'/bin/sh /mnt/mmc/.foo/run', b'/tmp/q2-foo',
+    assert (a.id, a.bin, a.run, a.pid, a.state, a.browse) == (b'foo', b'/mnt/mmc/.foo/q2-foo', b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run', b'/tmp/q2-foo',
                                                               b'/tmp/q2-foo.state', b'/tmp/q2-foo.browse.sock')
 
 
-APP_BIN, APP_PID, RUN = b'/mnt/mmc/.a/q2-a', b'/tmp/q2-a', (b'/bin/sh /mnt/mmc/.a/run',)
+APP_BIN, APP_PID, RUN = b'/mnt/mmc/.a/q2-a', b'/tmp/q2-a', (b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run',)
 
 
 # A URL queue's song on the app's own server (tidal.c app_track): its app, not running, starts as its page starts it,
@@ -394,6 +411,23 @@ def test_a_run_starts_as_app_uid_unless_root_1_or_the_card_isn_t_mounted_for_it(
     assert [(a[0], a[2]) for _, a in fw.calls('fw_waitpid')] == ([(4242, 0)] if user else [])  # waited for, as system() waits
 
 
+def test_a_runs_child_goes_before_demo_when_memory_runs_out(fw):
+    """Its score is set before it drops root and closes its files, and stays under a one-picture child's 1000."""
+    fw.mock('fw_open', lambda path, *_: 9 if C.string_at(path) == b'/proc/self/oom_score_adj' else -1)
+    _, calls, _ = woken(fw, b'name=A\n', APP_UID, fork=0)
+    order = [n for n, _ in calls]
+    at = order.index('fw_write')
+    fd, text, n = calls[at][1][:3]
+    assert (fd, C.string_at(text, n)) == (9, b'900')
+    assert order.index('fw_fork') < at < order.index('fw_close') < order.index('cf_syscall') < order.index('fw_execl')
+
+
+def test_a_runs_child_starts_without_a_score_it_cant_set(fw):
+    fw.mock('fw_open', lambda *_: -1)
+    _, calls, made = woken(fw, b'name=A\n', APP_UID, fork=0)
+    assert 'fw_write' not in [n for n, _ in calls] and made == DROP and fw.calls('fw_execl')
+
+
 def test_a_runs_child_closes_demos_files_drops_root_then_runs_the_launcher_in_a_shell(fw):
     _, calls, made = woken(fw, b'name=A\n', APP_UID, fork=0)
     order = [n for n, _ in calls]
@@ -464,7 +498,7 @@ def test_a_needed_app_the_user_stopped_still_starts(fw):
     scan(fw)
     ap(fw).a[1].wifi_off = 1
     assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 1
-    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.v/run', b'/bin/sh /mnt/mmc/.a/run']
+    assert [r[0] for r in world.of('system')] == [b'Q2_APP_DIR=/mnt/mmc/.v /bin/sh /mnt/mmc/.v/run', b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
     assert ap(fw).a[1].launched == 1
 
 
@@ -480,7 +514,7 @@ def test_a_needed_app_starts_when_its_app_is_relaunched_after_usb_storage(fw):
     fw.mock('navigator_window_is_exist', lambda *_: 0)
     world.ms = 2000
     fw.fn('addon__poll_one', None, C.POINTER(App))(C.pointer(a))
-    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.v/run', b'/bin/sh /mnt/mmc/.a/run']
+    assert [r[0] for r in world.of('system')] == [b'Q2_APP_DIR=/mnt/mmc/.v /bin/sh /mnt/mmc/.v/run', b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
 
 
 def test_a_needed_app_whose_binary_has_gone_since_the_scan_is_skipped(fw):
@@ -488,7 +522,7 @@ def test_a_needed_app_whose_binary_has_gone_since_the_scan_is_skipped(fw):
     scan(fw)
     del world.files[b'/mnt/mmc/.v/q2-v']
     assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 1
-    assert [r[0] for r in world.of('system')] == [b'/bin/sh /mnt/mmc/.a/run']
+    assert [r[0] for r in world.of('system')] == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
 
 
 def test_a_needed_app_being_replaced_isn_t_started_but_the_app_is(fw):
@@ -508,7 +542,7 @@ def test_after_usb_storage_a_needed_app_starts_once(fw):
     poll(C.pointer(a))
     poll(C.pointer(v))
     runs = [r[0] for r in world.of('system')]
-    assert runs.count(b'/bin/sh /mnt/mmc/.v/run') == 1 and runs.count(b'/bin/sh /mnt/mmc/.a/run') == 1
+    assert runs.count(b'Q2_APP_DIR=/mnt/mmc/.v /bin/sh /mnt/mmc/.v/run') == 1 and runs.count(b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run') == 1
 
 
 def test_an_app_being_replaced_starts_nothing_it_needs(fw):
@@ -622,8 +656,8 @@ def user_installs_a_needed_app(fw, installed):
     """Plex (needs=vault) installed and running, the user's own install of Vault from its row (an update when
     `installed` has it): Vault's runs after the install ends."""
     from test_netupdate import Disk, NEEDS_LIST, SOURCES, app_zip, github, one_app, store_net
-    tags = {b'/mnt/mmc/.q2/apps/%s.tag' % n: b'1.0' for n in installed}
-    bins = {b'/mnt/mmc/.q2/apps/%s.files' % n: b'.%s/q2-%s\n' % (n, n) for n in installed}
+    tags = {b'/mnt/mmc/.q2/store/apps/%s.tag' % n: b'1.0' for n in installed}
+    bins = {b'/mnt/mmc/.q2/store/apps/%s.files' % n: b'.%s/q2-%s\n' % (n, n) for n in installed}
     bins.update({b'/mnt/mmc/.%s/q2-%s' % (n, n): b'ELF' for n in installed})
     card = Disk(fw, {SOURCES: NEEDS_LIST, **tags, **bins, b'/mnt/mmc/.plex/q2app': b'name=Plex\nneeds=vault\n'})
     z = app_zip(one_app('vault', b''))  # 2.0: an update over an installed 1.0
@@ -719,7 +753,8 @@ def names(fw, fn):
 
 
 def test_a_scan_closes_the_card_s_folder(fw):
-    card(fw, a=b'name=A\n')
+    world = card(fw, a=b'name=A\n')
+    world.dirs[b'/mnt/mmc/.q2/apps'] = []
     scan(fw)
     assert len(fw.calls('fw_closedir')) == len(fw.calls('fw_opendir')) > 0
 
@@ -988,7 +1023,7 @@ def test_a_wifi_app_does_not_hold_the_radio(fw):
     running = fw.fn('addon_running', C.c_int)
     fw.fn('addon_follow_start', None, C.c_int)(0)
     vpn = [ap(fw).a[i] for i in range(2) if ap(fw).a[i].id == b'vpn'][0]
-    assert vpn.launched == 1 and world.of('system') == [(b'/bin/sh /mnt/mmc/.vpn/run',)]
+    assert vpn.launched == 1 and world.of('system') == [(b'Q2_APP_DIR=/mnt/mmc/.vpn /bin/sh /mnt/mmc/.vpn/run',)]
     assert running() == 0
     fw.fn('addon_follow_start', None, C.c_int)(0)  # already running: no second start
     assert len(world.of('system')) == 1
@@ -1024,10 +1059,10 @@ def test_the_follower_stop_leaves_wifi_off_clear(fw):
     assert (vpn.launched, vpn.wifi_off, foo.launched) == (0, 0, 1)  # a plain app is not the follower's
 
 
-def test_the_app_store_says_a_network_app_is_in_network_settings(fw):
+def test_the_app_store_says_a_network_app_is_in_network_services(fw):
     # netupdate.c's "<name> is ready in <where>" after an install: ROW_NETWORK had no entry
     card(fw, vpn=b'name=Tunnel\nrow=network\n')
-    assert fw.fn('addon_where', C.c_char_p, C.c_char_p)(b'vpn') == b'Network settings'
+    assert fw.fn('addon_where', C.c_char_p, C.c_char_p)(b'vpn') == b'Network Services'
 
 
 def test_network_rows_are_by_name_with_the_52_px_icon_first(fw):
@@ -1278,7 +1313,7 @@ def test_more_apps_than_slots(fw):
 def test_the_features_are_published_at_every_scan(fw):
     world = card(fw)
     scan(fw)
-    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom coverat options\n'
+    assert world.written[b'/tmp/q2-addon.caps.tmp'] == b'playlist progress pages library goto sleep game audio sections art window urls sort field more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch playkept playing takeover player input needs bt seen secrets places wifiplay wifihold source nowplaying covers cjkcustom coverat options playernow typing\n'
     assert world.of('rename') == [(b'/tmp/q2-addon.caps.tmp', b'/tmp/q2-addon.caps')]
 
 
@@ -1323,6 +1358,56 @@ def test_stopping_an_app_asks_its_loop_or_clears_a_stale_pid(fw):
 @pytest.mark.parametrize('raw', [None, b'', b'\n', b'-9 -1', b'1234 -9 -1\n', b'1234\n-1', b'123 456', b'+5', b'0x10', b'10000000', b'4294967297', b'1', b'0', b'-5', b'x', b'99999999999'])
 def test_a_pid_file_that_is_not_one_pid_kills_nothing(fw, raw):
     assert stop(fw, raw) == b'rm -f /tmp/q2-foo'
+
+
+@pytest.mark.parametrize('file, names, link, process, stops', [
+    (APP_UID, 1, False, APP_UID, True), (APP_UID, 1, False, 0, False), (APP_UID, 1, False, None, False), (0, 1, False, 0, True),
+    (APP_UID, 1, True, 0, False), (APP_UID, 1, True, APP_UID, True), (0, 1, True, 0, False), (0, 2, False, 0, False),
+    (0, 0, False, 0, False), (99, 1, False, 0, False)],
+    ids=['its-loop', 'demo', 'gone', 'root-app', 'link-to-roots', 'link-to-its-own', 'root-symlink', 'hard-link-to-roots',
+         'unlinked', 'another-users'])
+def test_an_apps_pid_file_has_root_stop_only_the_app_users_processes(fw, file, names, link, process, stops):
+    """A pid file is its app's to write: whatever pid one of the app user's names, only a process of that user is signalled.
+    Root's own file (a root=1 app's loop) is trusted, but not through another name the app user gave it."""
+    pid, target = b'/tmp/q2-foo', b'/tmp/other.pid'
+    world = World(fw, {target if link else pid: b'1234\n'}, {} if process is None else {b'/proc/1234': []})
+    world.links, world.names_of = {pid: target} if link else {}, {pid: names}
+    world.owner = {pid: file, b'/proc/1234': process}
+    out = block(fw, size=96)
+    fw.fn('addon__stop_cmd', None, C.c_char_p, C.c_void_p, C.c_uint)(pid, out, 96)
+    assert C.string_at(out) == (b'kill 1234 2>/dev/null || ' if stops else b'') + b'rm -f /tmp/q2-foo'
+
+
+def stop_with_environment(fw, data):
+    pid = b'/tmp/q2-foo'
+    world = World(fw, {pid: b'321', b'/proc/321/environ': data}, {b'/proc/321': []})
+    world.owner = {pid: APP_UID, b'/proc/321': APP_UID}
+    out = block(fw, size=96)
+    fw.fn('addon__stop_cmd', None, C.c_char_p, C.c_void_p, C.c_uint)(pid, out, 96)
+    return C.string_at(out)
+
+
+@pytest.mark.parametrize('entry, stops', [
+    (b'Q2_APP_DIR=/mnt/mmc/.foo\0', True),
+    (b'Q2_APP_DIR=/mnt/mmc/.q2/apps/foo\0', True),
+    (b'Q2_APP_DIR=/mnt/mmc/.foobar\0', False),
+    (b'Q2_APP_DIR=/mnt/mmc/.q2/apps/bar\0', False),
+    (b'OTHER=Q2_APP_DIR=/mnt/mmc/.bar\0', True),
+    (b'Q2_APP_DIR=/mnt/mmc/.bar', True),  # incomplete entry
+    (b'Q2_APP_DIR=/mnt/mmc/.bar/assets\0', True),  # not a launcher directory
+    (b'LANG=C\0', True),
+])
+def test_only_a_complete_different_launcher_directory_rules_out_an_app_pid(fw, entry, stops):
+    cmd = stop_with_environment(fw, b'PATH=/bin\0' + entry)
+    assert cmd == (b'kill 321 2>/dev/null || ' if stops else b'') + b'rm -f /tmp/q2-foo'
+
+
+@pytest.mark.parametrize('extra', [0, 1])
+def test_only_a_directory_terminated_inside_the_read_counts(fw, extra):
+    marker = b'Q2_APP_DIR=/mnt/mmc/.bar\0'
+    data = b'X=' + b'x' * (4096 + extra - len(marker) - 3) + b'\0' + marker
+    cmd = stop_with_environment(fw, data)
+    assert cmd == (b'kill 321 2>/dev/null || ' if extra else b'') + b'rm -f /tmp/q2-foo'
 
 
 def test_the_longest_stop_command_fits_its_buffer(fw):
@@ -2393,6 +2478,29 @@ def test_a_new_timer_replaces_the_old_another_apps_file_removed(fw, slot, remove
     assert sl(fw).owner == slot + 1 and sl(fw).at == s.boot + 900 and s.world.of('unlink') == removed
 
 
+def test_a_timer_changed_to_the_track_s_end_forgets_its_time(fw, mcl):
+    s, t = Sleep(fw), Track(fw, mcl, total=2000)
+    s.read(b'until %d' % (s.world.now + 600))
+    s.read(b'end')
+    s.boot += 601
+    t.at(900)
+    assert s.paused() == 0
+    t.ends()
+    assert s.paused() == 1
+
+
+def test_a_timer_set_for_the_track_s_end_counts_no_track_that_ended_before(fw, mcl):
+    s, t = Sleep(fw), Track(fw, mcl)
+    t.ends()
+    t.ends()
+    s.read(b'end')
+    t.at(50)
+    t.at(5, pos=9)  # another track picked
+    assert s.paused() == 0 and sl(fw).end == 1
+    t.ends()
+    assert s.paused() == 1
+
+
 @pytest.mark.parametrize('raw, shift', [(b'until %dx', 1), (b'until %d 2', 1), (b'until %d\r', 1), (b'until %d:', 10)])
 def test_a_time_still_to_come_with_anything_after_it_is_dropped(fw, raw, shift):
     """The shift-1 rows (x, space) are ten minutes ahead, so only the trailing character can drop them. The shift-10
@@ -2874,6 +2982,35 @@ def test_places_apply_in_order_and_a_final_no_op_still_saves_the_earlier_changes
     world.files[places] = b'400\t/mnt/mmc/a.mp3\n0\t/mnt/mmc/b.mp3\n'
     addon_poll(fw, world)
     assert places not in world.files and world.log.count(('rename', ring + b'.tmp', ring)) == 1
+
+
+def test_places_the_app_writes_during_the_save_wait_for_the_next_poll(fw):
+    """The save is a flash write long: a second file the app renames in meanwhile isn't the one that was read."""
+    world, _ = running(fw)
+    ring, places = b'/mnt/data/ringnav-resume', b'/tmp/q2-foo.places'
+    key = lambda name: fnv1a(b'/mnt/mmc/' + name) * 16777619 & 0xffffffff  # fnv over FNV_SEED
+    later = [b'200\t/mnt/mmc/b.mp3\n']
+    world.files[ring] = bytes(8 * O['RESUME_SLOTS'])
+
+    def saving(name):
+        if name == ring + b'.tmp' and later:
+            world.files[places] = later.pop()
+        return False
+
+    world.fail_write = saving
+    world.files[places] = b'100\t/mnt/mmc/a.mp3\n'
+    addon_poll(fw, world)
+    assert not later and world.files[places] == b'200\t/mnt/mmc/b.mp3\n'
+    addon_poll(fw, world)
+    kept = lambda: [p for p in struct.iter_unpack('<Ii', world.files[ring]) if p[0]]
+    assert kept() == [(key(b'b.mp3'), 200), (key(b'a.mp3'), 100)]
+    assert not [f for f in world.files if f.startswith(places)]
+    # demo ended in a save, so the file it had taken is still there: read first, the newer one after it
+    world.files |= {places + b'.read': b'300\t/mnt/mmc/a.mp3\n', places: b'400\t/mnt/mmc/a.mp3\n'}
+    addon_poll(fw, world)
+    assert kept()[0] == (key(b'a.mp3'), 300) and world.files[places] == b'400\t/mnt/mmc/a.mp3\n'
+    addon_poll(fw, world)
+    assert kept()[0] == (key(b'a.mp3'), 400) and not [f for f in world.files if f.startswith(places)]
 
 
 def test_importing_places_after_two_failed_reads_leaves_the_resume_ring_alone(fw):
@@ -3629,6 +3766,80 @@ def test_a_game_that_ends_with_the_sound_gives_it_back(fw):
     assert (gm.pid, gm.audio) == (0, 0) and [a[:1] for _, a in fw.calls('player_save_start')] == [(1,)]
 
 
+class Reaped:
+    """A game under USB storage's wait (addon_card_away): sleep_ms moves the clock, and the game goes after `goes` sleeps,
+    None never. Its end is waitpid's once, as the kernel's: asked again, -1."""
+    def __init__(self, fw, g, goes):
+        self.sleeps, self.pid = 0, g.PID
+
+        def sleep(ms, *_):
+            g.world.ms += ms
+            self.sleeps += 1
+
+        def waitpid(pid, status, options, *_):
+            assert pid == g.PID and options == 1  # WNOHANG
+            if goes is None or self.sleeps < goes:
+                return 0
+            pid, self.pid = self.pid, -1
+            if pid > 0:  # -1, no child left, writes no status
+                C.c_int.from_address(status).value = g.status
+            return pid
+        fw.mock('sleep_ms', sleep)
+        fw.mock('fw_waitpid', waitpid)
+        fw.fn('addon_card_away', None)()
+
+
+@pytest.mark.parametrize('app', [0, 1], ids=['alone', 'an app too'])
+def test_the_card_going_away_ends_a_game_and_waits_for_it(fw, app):
+    """A game runs from the card and saves there: it is gone before stock unmounts for USB storage."""
+    g = CardGame(fw)
+    assert g.start() == 1
+    if app:  # its loop outlasts the wait: the game's end alone doesn't stop it
+        g.world.files[b'/tmp/q2-a'] = b'1234'
+        a = ap(fw)
+        a.a[a.n].pid, a.n = b'/tmp/q2-a', a.n + 1
+    r = Reaped(fw, g, 4)
+    assert g.kills() == [(g.PID, 15)] and r.sleeps == (60 if app else 4)
+    g.poll()
+    assert g.on() == 0 and not g.toasts and g.kills() == [(g.PID, 15)]
+
+
+def test_a_game_that_couldn_t_start_is_told_after_usb_storage_s_wait_saw_it_end(fw):
+    g = CardGame(fw)
+    assert g.start() == 1
+    g.status = 127 << 8  # its exec failed: the wait takes the status, game_poll's own waitpid gets none
+    Reaped(fw, g, 1)
+    g.poll()
+    assert g.on() == 0 and g.toasts == [b"It couldn't start"]
+    fw.mock('fw_waitpid', lambda *_: -1)  # the next run ends with no status to read
+    assert g.start() == 1
+    g.poll()
+    assert g.on() == 0 and len(g.toasts) == 1  # and isn't told the last one's
+
+
+def test_a_game_still_there_when_usb_storage_s_wait_ends_is_killed(fw):
+    g = CardGame(fw)
+    assert g.start() == 1
+    assert Reaped(fw, g, None).sleeps == 60 and g.kills() == [(g.PID, 15), (g.PID, 9)]
+
+
+def test_usb_dac_mode_leaves_a_game_running(fw):
+    g = CardGame(fw)
+    assert g.start() == 1
+    fw.var('g_usbmode', C.c_ubyte).value = 1  # the card stays mounted
+    assert Reaped(fw, g, None).sleeps == 0 and not g.kills() and g.on() == g.PID
+
+
+@pytest.mark.parametrize('playing', [2, 3])
+def test_a_game_ended_for_usb_storage_starts_no_song_from_the_card(fw, playing):
+    g, gm = switched(fw, playing)
+    g.feed(SOUND, b'game', 500)
+    assert (gm.audio, gm.back) == (1, playing)
+    Reaped(fw, g, 1)
+    g.poll()
+    assert (gm.pid, gm.audio) == (0, 0) and not fw.calls('player_save_start')
+
+
 def played_at(fw, sec):
     def time(at, total, *_):
         C.c_int.from_address(at).value, C.c_int.from_address(total).value = sec, 300
@@ -3712,6 +3923,21 @@ def test_a_game_gives_now_playing_the_screen_the_way_stock_s_own_button_opens_it
     assert g.switched == [(b'playing_page', [0, 0, 0xff, 2])] * 2
 
 
+def test_centre_and_return_together_over_now_playing_leave_the_game_behind_its_keys(fw):
+    g, current = game_with_view(fw)
+    assert g.start() == 1
+    now_playing_opened(g, current)
+    Config(fw, CENTRERETURN=14)
+    window = C.create_string_buffer(b'window')
+    fw.mock('widget_get_type', lambda *_: C.addressof(window))
+    for kind, code in (KEY_DOWN, CENTRE), (KEY_DOWN, RETURN), (KEY_UP, CENTRE), (KEY_UP, RETURN):
+        g.world.ms += 40
+        ringnav_key(fw, kind, code)
+    game_given_back(g, current)
+    sent = len(g.sent)
+    assert g.key(KEY_DOWN, CENTRE) == 1 and g.sent[sent:][0][1] == b'k d 218'
+
+
 def test_a_dimmed_game_reads_its_sound_request_every_500_ms_still(fw):
     g, gm = switched(fw)
     fw.var('g_backlight_status', C.c_ubyte).value = 1
@@ -3748,6 +3974,54 @@ def test_a_second_game_request_answers_without_readying_the_jack_again(fw):
     g.feed(SOUND, b'game\n', 500)
     assert len(fw.calls('mclSetMute')) == mutes and len(fw.calls('player_save_stop')) == 1
     assert g.world.files[SOUND] == b'plughw:0,0\n'
+
+
+@pytest.mark.parametrize('was, jack', [(2, 0), (2, 1), (3, 0), (3, 1)])
+def test_a_game_gets_the_jack_back_once_before_its_volume_and_sound_replies(fw, was, jack):
+    # Stock switches from Bluetooth to wired with the DAC off. On USB unplug with the player
+    # stopped even the way stays at USB until config_outputchannel runs.
+    out, way = fw.var('g_headset_output', C.c_ubyte), C.c_int(was - 1)
+    out.value = was
+    fw.var('g_volume', C.c_ubyte).value = 40
+    fw.mock('mclGetOutputWay', lambda *_: way.value)
+    fw.mock('config_outputchannel', lambda *_: setattr(way, 'value', 0))
+    g, _ = switched(fw)
+    g.feed(SOUND, b'game', 500)
+    g.poll()  # record the starting volume and output
+    assert not fw.calls('config_outputchannel')
+    out.value = jack
+    if was == 2:
+        way.value = 0
+    g.feed(SOUND, b'game', 500)
+    assert g.sent == [(b'/tmp/q2-switch.input.sock', b'v 40')]
+    assert g.world.files[SOUND] == b'plughw:0,0\n'
+    assert [a[:2] for _, a in fw.calls('config_outputchannel')] == [(jack, 2)]
+    g.feed(SOUND, b'game', 500)
+    assert len(fw.calls('config_outputchannel')) == 1
+
+
+def test_a_game_owning_audio_from_launch_only_readies_the_jack_on_return_from_bluetooth_or_usb(fw):
+    out = fw.var('g_headset_output', C.c_ubyte)
+    out.value = 2
+    fw.mock('mclGetOutputWay', lambda *_: max(0, out.value - 1))
+    g = CardGame(fw, snake=b'name=Snake\ngame=1\naudio=1\n')
+    assert g.start() == 1
+    for output in (0, 1, 0, 2, 3, 1):  # Bluetooth drops before the first poll
+        out.value = output
+        g.poll()
+    assert [a[:2] for _, a in fw.calls('config_outputchannel')] == [(0, 2), (1, 2)]
+
+
+def test_a_game_leaves_a_return_to_the_jack_to_stock_until_it_takes_the_sound(fw):
+    out = fw.var('g_headset_output', C.c_ubyte)
+    out.value = 2
+    g, _ = switched(fw)
+    out.value = 0
+    g.poll()
+    assert not fw.calls('config_outputchannel')
+    g.feed(SOUND, b'game', 500)
+    g.poll()
+    assert [a[:2] for _, a in fw.calls('config_outputchannel')] == [(0, 2)]
 
 
 def test_headphones_required_is_left_to_stock_s_resume(fw):
@@ -3799,6 +4073,19 @@ def dimmable(fw, lightness=40, lit=1):
 
 def backlight(fw):
     return [a[0] for _, a in fw.calls('toolSetBackLight')]
+
+
+def test_the_screen_timeout_leaves_a_games_dim_request_alone_behind_now_playing(fw):
+    g = dimmable(fw)
+    g.feed(DIM, b'1', 500)
+    fw.var('addon__gm', Game).native = 1
+    seconds = fw.var('fw_ctx_g_backlight_time', C.c_int)
+    poll = fw.fn('dim_poll', None)
+    seconds.value = 3
+    poll()
+    seconds.value = 30
+    poll()
+    assert backlight(fw) == [1]
 
 
 def test_a_game_dims_the_panel_and_brings_it_back_the_setting_untouched(fw):
@@ -4191,8 +4478,9 @@ def test_the_child_runs_the_game_first_for_the_oom_killer_and_with_none_of_demos
     binary = b'/mnt/mmc/.snake/q2-snake'
     assert [C.string_at(p) if p else p for p in calls[execl][1][:3]] == [binary, binary, 0]
     assert order[execl + 1] == 'child_exit' and calls[execl + 1][1][0] == 127  # its exec failed
-    (name, value, over), = env  # the child's own, after demo's files: the theme's pop-up (test_games)
-    assert order.index('fw_setenv') == execl - 1 and name == b'Q2_POPUP' and over == 1
+    assert env[0] == (b'Q2_APP_DIR', b'/mnt/mmc/.snake', 1)
+    (name, value, over), = env[1:]  # the child's own, after demo's files: the theme's pop-up (test_games)
+    assert order.index('fw_setenv') == execl - 2 and name == b'Q2_POPUP' and over == 1
     assert value.split()[0] in (b'minimal', b'modern', b'classic') and len(value.split()) in (7, 71)
 
 
@@ -4485,7 +4773,12 @@ def test_the_seen_file_is_statted_once_each_idle_time(fw):
     Config(fw, KEEPLIT=b'1')
     g = CardGame(fw)
     g.start()
-    looks = lambda: sum(C.string_at(a[1]) == SEEN_FILE for _, a in fw.calls('fw___xstat'))
+    paths = []
+    def stat(version, path, info, *_):
+        paths.append(C.string_at(path))  # an app lookup can pass a temporary buffer
+        return g.world.stat(version, path, info)
+    fw.mock('fw___xstat', stat)
+    looks = lambda: paths.count(SEEN_FILE)
     g.poll(120000)
     assert looks() == 1
     g.poll(16)
@@ -4587,7 +4880,7 @@ def test_a_page_opens_on_the_apps_menu_and_starts_it(fw):
     p = Page(fw)
     assert p.request() == b'Q2SPOT/1\n1\tmenu\n' and C.string_at(p.req.path) == b'/tmp/q2-foo.browse.sock'
     assert p.ap.a[0].launched == 1 and p.top.title == b'Foo'
-    assert p.world.of('system') == [(b'/bin/sh /mnt/mmc/.foo/run',)]
+    assert p.world.of('system') == [(b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run',)]
 
 
 def test_a_page_opened_on_a_running_app_starts_nothing(fw):
@@ -4595,7 +4888,45 @@ def test_a_page_opened_on_a_running_app_starts_nothing(fw):
     fw.fn('addon__closed', C.c_int, C.c_void_p, C.c_void_p)(p.page, None)
     fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
     assert p.pg.page == p.page and p.request().endswith(b'\tmenu\n')
-    assert p.world.of('system') == [(b'/bin/sh /mnt/mmc/.foo/run',)]  # its one start
+    assert p.world.of('system') == [(b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run',)]  # its one start
+
+
+def followed(fw):
+    """An app that follows Bluetooth (bt=1), on and running, its page open; passes runs the follower some more."""
+    p = Page(fw, b'name=Foo\nbt=1\n', opens=False)
+    on = fw.var('g_bluetoothflag', C.c_ubyte)
+    follow = fw.fn('addon_wifi_poll', None)
+
+    def passes(bluetooth):
+        on.value = bluetooth
+        for _ in range(4):
+            p.world.ms += 500
+            follow()
+        return p.world.of('system').count(FOO_RUN)
+    del p.world.files[b'/tmp/q2-foo']
+    assert passes(1) == 1
+    p.world.files[b'/tmp/q2-foo'] = b'1234'
+    fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
+    return p, passes
+
+
+@pytest.mark.parametrize('how', ['its own stop row', 'Stop on its page', 'ended by itself'])
+def test_an_app_that_follows_bluetooth_stays_stopped_until_bluetooth_is_turned_on_again(fw, how):
+    p, passes = followed(fw)
+    if how == 'its own stop row':
+        p.answer(rows=[(b'action', b'stop', b'Stop', b'', b'', b'')])
+        p.click(0)
+        p.answer()
+    elif how == 'Stop on its page':
+        p.answer(status=b'error', msg=b'Not now')
+        assert p.top.state == K_ERROR
+        p.click(1)
+        assert p.toasts[-1] == b'Foo stopped'
+    del p.world.files[b'/tmp/q2-foo']  # its loop is gone
+    addon_poll(fw, p.world, 20000)
+    assert ap(fw).a[0].launched == 0 and passes(1) == 1
+    passes(0)
+    assert passes(1) == 2
 
 
 def test_rows_show_with_a_trailing_more_when_theres_a_cursor(fw):
@@ -4763,6 +5094,20 @@ def test_working_comes_back_on_a_list_drawn_again_while_the_action_waits(fw):
     assert written == [(kids[items[0]][1], 'Working…'.encode())] and p.pg.busy == 1
 
 
+def test_a_row_held_while_another_works_gives_the_other_its_own_text_back(fw):
+    rows = [item(1), item(2, hold=b'held')]
+    p = answered(fw, msg=b'refresh', rows=rows)
+    items, kids, written, _ = row_walk(p, rows)
+    p.click(0)
+    p.world.ms += 400
+    p.tick()
+    assert written == [(kids[items[0]][1], 'Working…'.encode())]
+    p.sel = 1
+    fw.mock('widget_get_prop_int', lambda w, key, default, *_: 1 if C.string_at(key) == b'_ringnav_index' else default)
+    assert fw.fn('addon_hold', C.c_int, C.c_void_p)(p.page) == 1
+    assert written[1:] == [(kids[items[0]][1], b'sub')] and p.request().endswith(b'\theld\n')
+
+
 def test_an_action_that_fails_puts_its_row_back_with_the_toast(fw):
     rows = [row_of(b'a', b'One', b'one')]
     p = answered(fw, msg=b'refresh', rows=rows)
@@ -4839,6 +5184,22 @@ def test_a_reply_to_another_request_is_dropped(fw):
     assert p.top.state == K_ERROR
 
 
+def test_a_page_opened_after_a_sign_in_waits_for_an_app_that_starts_again(fw):
+    """A field's text is never sent twice; a list's request is."""
+    p = answered(fw, rows=[PASSWORD])
+    field(p, 0)
+    p.answer(rows=[item(1, b'list')])
+    p.ap.a[0].restart = 1
+    p.click(0)
+    p.answer(**NONE)
+    assert p.top.state == K_WAIT and p.pg.again == p.world.ms + 500
+    p.ap.a[0].restart = 0
+    p.world.ms += 500
+    p.tick()
+    p.answer(rows=[item(2)])
+    assert p.top.state == K_READY and p.cell(0, 2) == b'Row 2'
+
+
 def test_no_socket_while_it_starts_waits(fw):
     p = Page(fw)
     p.world.ms += 500
@@ -4854,6 +5215,29 @@ def test_no_socket_long_after_says_so_and_retry_restarts_it(fw):
     p.click(0)
     assert p.ap.a[0].restart == 1 and p.top.state == K_LOAD
     assert p.world.of('system')[-1] == (b'kill 1234 2>/dev/null || rm -f /tmp/q2-foo',)
+
+
+def test_retry_starts_a_stopped_app_once_its_loop_is_gone(fw):
+    """docs/internals.md: the page waits as for a start, and the app starts again once the pid file is gone."""
+    p = Page(fw)
+    p.world.ms += 20000
+    p.answer(fail=SPOT_NOSOCK, raw=b'')
+    p.click(0)
+    start = (b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run',)
+    addon_poll(fw, p.world)
+    p.answer(fail=SPOT_NOSOCK, raw=b'')
+    assert p.top.state == K_WAIT and p.world.of('system').count(start) == 1  # its first start, no second yet
+    del p.world.files[b'/tmp/q2-foo']
+    addon_poll(fw, p.world)
+    addon_poll(fw, p.world)
+    assert p.world.of('system').count(start) == 2 and p.ap.a[0].launched == 1
+
+
+def test_retry_after_an_app_s_own_error_asks_again_and_stops_nothing(fw):
+    p = answered(fw, status=b'error', msg=b'No connection')
+    ran = p.world.of('system')
+    p.click(0)
+    assert p.top.state == K_LOAD and p.request().endswith(b'\tmenu\n') and p.world.of('system') == ran and not p.ap.a[0].restart
 
 
 def test_a_slow_start_offers_to_stop_it(fw):
@@ -5102,6 +5486,14 @@ def test_a_more_row_under_a_section_is_named_for_the_section(fw):
     assert p.top.title == b'S0 1/3'
     p.click(1)
     assert p.top.title == b'S0' and p.pg.depth == 2
+
+
+def test_a_section_s_more_keeps_the_section_s_context(fw):
+    p = answered(fw, msg=b'sections', rows=[(b'list', b'home', b'Home', b'', b'a b', b''), (b'list', b'b', b'B', b'', b'', b'')])
+    assert p.request().endswith(b'\thome\ta b\n')
+    p.answer(rows=[item(0)], cursor=b'c1')
+    p.click(1)
+    assert p.request().endswith(b'\thome\ta b\tc1\n')
 
 
 @pytest.mark.parametrize('kind,sel', [(b'search', 2), (b'sort', 2), (b'action', 1)])
@@ -5377,6 +5769,24 @@ def test_a_live_level_asks_again_on_its_time(fw):
     assert p.req.running == 1 and p.request().endswith(b'\tmenu\n')
 
 
+def test_a_live_level_waits_for_a_slow_answer_and_asks_nothing_while_its_box_is_typed_in(fw):
+    p = live(fw, [SEARCH, *rows_of(0, 1)])
+    p.world.ms += 2000
+    p.tick()
+    asked = p.req.id
+    for _ in range(3):
+        p.world.ms += 2000
+        p.tick()
+    assert p.req.id == asked  # an app may hold a request up to ADDON_WAIT_MS
+    p.answer(msg=b'refresh', rows=[SEARCH, *rows_of(5, 1)])
+    assert p.cell(1, 1) == b'op5'
+    tap_find(p)
+    box = p.pg.edit
+    p.world.ms += 5000
+    p.tick()
+    assert p.pg.edit == box and p.req.id == asked
+
+
 def test_a_refresh_with_the_same_rows_draws_nothing(fw):
     p = live(fw, rows_of(0, 2))
     drawn = len(fw.calls('list_item_create'))
@@ -5625,6 +6035,16 @@ def test_a_held_play_sends_a_rows_hold_op(fw):
     assert hold(None) == 0
 
 
+def test_play_pause_held_on_a_row_sends_its_op_from_the_button(fw):
+    """docs/internals.md, addon_hold: the button's own hold (ringnav_keylong), which stock's then never gets."""
+    p = answered(fw, rows=[item(1, b'list', b'c', b'dl'), item(2)])
+    p.sel = 0
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    held = fw.fn('ringnav_keylong', C.c_int, C.c_void_p, C.c_void_p)
+    assert held(None, key_event(O['KEY_PLAY'])) == 11 and p.request().endswith(b'\tdl\tc\n')  # RET_STOP
+    assert not fw.calls('stock_keylong_trampoline')
+
+
 # A screen row: the app's binary over the whole screen, as a card game's row runs a game.
 FOO_BIN, FOO_SOCK = b'/mnt/mmc/.foo/q2-foo', b'/tmp/q2-foo.input.sock'
 SCREEN = (b'screen', b'file%25 1.mkv', b'A film', b'23 min left', b'films%09new', b'mark')
@@ -5648,7 +6068,7 @@ def test_a_screen_row_s_child_runs_the_app_s_binary_with_the_row_s_uri_and_conte
     assert calls == [argv] and len(fw.calls('player_stop')) == handed and len(fw.calls('mclSetMute')) == (handed and not way)
     order = [n for n, _ in fw.calls()]
     assert not handed or order.index('player_stop') < order.index('fw_fork')  # handed over before the fork
-    assert env[0][0] == b'Q2_POPUP' and env[1:] == [(b'Q2_URI', b'file% 1.mkv', 1), (b'Q2_CONTEXT', b'films\tnew', 1)]  # as sent, unescaped
+    assert env[1][0] == b'Q2_POPUP' and env[2:] == [(b'Q2_URI', b'file% 1.mkv', 1), (b'Q2_CONTEXT', b'films\tnew', 1)]  # as sent, unescaped
     assert order.index('fw_setenv') > order.index('fw_close') and order.index('fw_execl') > len(order) - 1 - order[::-1].index('fw_setenv')
 
 
@@ -5678,7 +6098,7 @@ def test_a_screen_row_with_empty_fields_sets_both_empty_and_is_asked_again(fw):
     calls = execl(fw)
     fw.mock('fw_fork', lambda *_: 0)  # the child
     p.click(0)
-    assert env[1:] == [(b'Q2_URI', b'', 1), (b'Q2_CONTEXT', b'', 1)] and len(calls) == 1
+    assert env[2:] == [(b'Q2_URI', b'', 1), (b'Q2_CONTEXT', b'', 1)] and len(calls) == 1
     g = CardGame(fw, world=p.world)  # the parent's side
     p.click(0)
     assert fw.var('addon__gm', Game).screen == 1
@@ -6163,7 +6583,7 @@ def test_a_level_asked_while_the_app_restarts_still_waits(fw):
 
 
 # An app that ended itself under its page (idle) is started again by the page's next request for a level (revive).
-FOO_RUN = (b'/bin/sh /mnt/mmc/.foo/run',)
+FOO_RUN = (b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run',)
 NONE = dict(fail=SPOT_NOSOCK, raw=b'')  # a request that found no socket
 
 
@@ -6671,6 +7091,34 @@ def test_a_diagonal_move_up_or_down_is_the_lists_however_far_sideways(fw):
     assert touch(p, 'EVT_POINTER_MOVE_BEFORE', 80, 124) == 0 and not p.pg.sdown and not p.aborts
 
 
+@pytest.mark.parametrize('dx, dy', [(0, 0), (8, 0), (-40, 0), (-100, -60), (-80, -44)])
+def test_a_tap_and_a_scroll_on_a_section_stay_the_list_s(fw, dx, dy):
+    """docs/internals.md: SWIPE_CLAIM_PX up or down first is the list's scroll, however far it went sideways. Less than
+    twice as far sideways as up or down is no swipe either."""
+    p = sections(fw)
+    assert swipe(p, dx, dy) == (0, 0) and p.pg.cur == 0 and not p.aborts
+
+
+def test_a_swipe_past_the_first_or_last_section_asks_nothing(fw):
+    p = sections(fw, 2)
+    p.answer(rows=[item(0)])
+    asked = p.req.id
+    swipe(p, 100)
+    assert p.pg.cur == 0 and p.req.id == asked and p.top.state == K_READY
+    swipe(p, -100)
+    p.answer(rows=[item(1)])
+    asked = p.req.id
+    swipe(p, -100)
+    assert p.pg.cur == 1 and p.req.id == asked and p.top.state == K_READY
+
+
+def test_the_page_s_own_touches_are_its_swipe_s(fw):
+    p = Page(fw)
+    swipes = C.cast(fw.lib.addon__swipe, C.c_void_p).value
+    bound = {a[1] for _, a in fw.calls('widget_on') if a[0] == p.page and a[2] == swipes}
+    assert bound >= {O[k] for k in ('EVT_POINTER_DOWN', 'EVT_POINTER_MOVE_BEFORE', 'EVT_POINTER_UP_BEFORE', 'EVT_POINTER_ABORT')}
+
+
 def test_a_section_keeps_its_selection_context_and_title(fw):
     long_ctx, long_name = b'c' * 300, b'N' * 100
     p = answered(fw, msg=b'sections', rows=[(b'list', b'a', long_name, b'', long_ctx, b''), (b'list', b'b', b'B', b'', b'', b'')])
@@ -6895,8 +7343,18 @@ def test_a_page_the_app_store_is_replacing_waits_for_it(fw, job, stage, running,
     assert p.world.of('system') == []  # the app isn't started in its folder either way
 
 
+@pytest.mark.parametrize('job, stage', [(JOB_INSTALL, 1), (JOB_REMOVE, 4)])
+def test_an_app_the_app_store_isn_t_working_on_opens(fw, job, stage):
+    p = Page(fw, opens=False)
+    shelf(fw, b'me/bar')
+    sh = fw.var('netupdate__sh', Sh)
+    sh.running, sh.job, sh.app, sh.stage = 1, job, 0, stage
+    fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
+    assert p.pg.page == p.page and not p.toasts and p.request().endswith(b'\tmenu\n')
+
+
 def test_a_network_row_the_app_store_is_replacing_waits_for_it(fw):
-    # Network's row presses as Streaming's does: a remove's files going, no page and the App Store's toast
+    # A Network Services row presses as Streaming's does: a remove's files going, no page and the App Store's toast
     p = Page(fw, b'name=Foo\nrow=network\n', opens=False)
     assert fw.fn('addon_network', C.c_int)() == 1
     shelf(fw, b'me/foo')
@@ -7025,6 +7483,29 @@ def test_go_to_replaces_the_page_already_open(fw):
     assert p.pg.depth == 1 and p.top.op == b'goto' and len(fw.calls('window_manager_close_window_force')) == 1
 
 
+def test_go_to_over_an_apps_covers_closes_them_with_the_page_they_read(fw):
+    """Now Playing over an app's covers, and Go to Artist there: the covers stayed up under it with their page gone, and
+    Centre on one read the page's level through a null pointer, so the player crashed and the Q2 restarted."""
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw), Deques(fw)
+    p = Page(fw, b'name=Foo\ngoto=1\n')
+    fw.mock('window_create', lambda *_: block(fw, size=4096))  # a window of its own for the covers and the new page
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    p.answer(msg=b'covers', rows=rows_of(0, 5))
+    covers, old = fw.var('cf', Cf).page, p.pg.page
+    assert covers and covers != old
+    assert goto(fw, b'/mnt/mmc/.foo/a.flac', album=0) == 1
+    assert [a[1] for _, a in fw.calls('window_manager_close_window_force')] == [covers, old]
+    assert p.pg.depth == 1 and p.top.op == b'goto'
+
+
+@pytest.mark.parametrize('row', [0, 4, -1])
+def test_a_press_on_covers_with_no_page_under_them_only_closes_them(fw, row):
+    p = Page(fw, opens=False)
+    assert fw.fn('addon_cover_press', C.c_int, C.c_int)(row) == 0
+    assert not p.pg.leave and not p.pg.go and not p.pg.page
+
+
 class Qa(C.Structure):
     _fields_ = [('app', C.c_void_p), ('loads', C.c_uint)]
 
@@ -7093,6 +7574,18 @@ def test_now_playings_more_tapped_opens_the_apps_page_instead_of_stocks(fw, scra
     struct.pack_into('<i', event, O['EVENT_TYPE'], O['EVT_CLICK'])
     fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(p.view, C.addressof(event))
     assert (p.pg.page == p.page) == (not stock) and len(fw.calls('stock_dispatch_trampoline')) == stock
+
+
+def test_a_tap_elsewhere_while_an_app_s_queue_plays_is_the_control_s(fw, scratch):
+    p = Page(fw, b'name=Foo\nmore=playlists\n', opens=False)
+    qa = fw.var('addon__qa', Qa)
+    qa.app, qa.loads = C.addressof(p.ap.a[0]), fw.var('playback_loads', C.c_uint).value
+    C.c_void_p.from_address(C.addressof(fw.var('st', C.c_char)) + scratch['np_win']).value = block(fw, size=4096)
+    fw.mock('stock_dispatch_trampoline', lambda *_: 4)
+    event = C.create_string_buffer(0x40)
+    struct.pack_into('<i', event, O['EVENT_TYPE'], O['EVT_CLICK'])
+    fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)(block(fw, size=4096), C.addressof(event))
+    assert not p.pg.page and len(fw.calls('stock_dispatch_trampoline')) == 1
 
 
 def test_a_url_queue_marks_its_queue_the_apps(fw, mcl, songs):
@@ -7166,7 +7659,7 @@ def test_an_app_s_library_or_games_row_opens_its_page(fw, row):
         PRESSES[row](fw, k)
         assert bool(p.pg.page) == (k == 0)
     assert p.pg.page == p.page and (p.top.op, p.top.title) == (b'menu', b'Foo') and not fw.calls('fw_fork')
-    assert p.world.of('system') == [(b'/bin/sh /mnt/mmc/.foo/run',)]  # the app started, as from Streaming
+    assert p.world.of('system') == [(b'Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run',)]  # the app started, as from Streaming
 
 
 @pytest.mark.parametrize('row', [b'streaming', *PRESSES])
@@ -7177,7 +7670,7 @@ def test_an_install_s_toast_leaves_the_open_page_s_rows_on_their_apps(fw, row):
     p.world.files.update({b'/mnt/mmc/.bar/q2app': b'name=Bar\nrow=%s\n' % row, b'/mnt/mmc/.bar/q2-bar': b'ELF'})
     p.world.dirs[b'/mnt/mmc'].append(b'.bar')
     where = {b'streaming': b'Streaming', b'library': b"Library's Apps", b'games': b"Library's Games",
-             b'network': b'Network settings'}[row]
+             b'network': b'Network Services'}[row]
     assert fw.fn('addon_where', C.c_char_p, C.c_char_p)(b'bar') == where
     PRESSES.get(row, lambda fw, k: fw.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(k, None))(fw, 0)
     assert p.top.title == b'Foo'
@@ -8005,6 +8498,16 @@ def test_the_import_waits_for_the_scan_to_be_over(fw):
     assert lib.imports == [[b'a.m3u']] and lib.answer() == b'7 ok\n'
 
 
+def test_an_import_reads_its_songs_under_the_watchdog_s_long_span(fw, power):
+    from test_nav_library_pages import long_span
+    lib, seen = Library(fw, 'a.m3u'), []
+    asked, listing = long_span(power), lib.listing
+    fw.mock('toolsGetDirectoryM3u8', lambda *a: seen.append(asked()) or listing(*a))
+    lib.request(f'7\nimport {LIB_DIR}a.m3u\n'.encode())
+    lib.poll()
+    assert lib.imports == [[b'a.m3u']] and seen == [1]
+
+
 def test_a_scan_alone_is_answered_once_it_is_over(fw):
     lib = Library(fw)
     lib.request(b'7\nscan\n')
@@ -8020,6 +8523,22 @@ def test_a_scan_never_seen_is_an_error_not_an_ok(fw):
     lib.poll()
     lib.poll()
     assert lib.scans == 1 and lib.answer() == b"7 error Couldn't start the scan\n"
+
+
+def test_a_scan_over_before_the_next_look_is_ok_and_one_that_never_started_is_not(fw, monkeypatch):
+    lib = Library(fw)
+    monkeypatch.setattr(lib, 'poll', lambda: None)  # stock's dialog is over before a pass comes
+    lib.lingers = True  # the scan still shows as the dialog's call returns
+    lib.request(b'7\nscan\n')
+    addon_poll(fw, lib.world)
+    lib.scanning = False
+    addon_poll(fw, lib.world)
+    assert lib.scans == 1 and lib.answer() == b'7 ok\n'
+    lib.dialog = False
+    lib.request(b'8\nscan\n')
+    addon_poll(fw, lib.world)
+    addon_poll(fw, lib.world)
+    assert lib.scans == 2 and lib.answer() == b"8 error Couldn't start the scan\n"
 
 
 def test_a_playlist_stock_didnt_create_is_the_answer(fw):
@@ -8113,7 +8632,7 @@ def test_addon_poll_runs_the_wifi_follower(fw):
     poll()
     world.ms += 500
     poll()
-    assert world.of('system').count((b'/bin/sh /mnt/mmc/.vpn/run',)) == 1
+    assert world.of('system').count((b'Q2_APP_DIR=/mnt/mmc/.vpn /bin/sh /mnt/mmc/.vpn/run',)) == 1
 
 
 def test_addon_poll_takes_a_crashed_run_s_playing_file_away(fw):
@@ -8392,18 +8911,22 @@ def test_hostile_rules_files(fw):
         hidden(fw, b'/mnt/mmc/A/x')
 
 
-def shortcut(fw, app):
-    """IPOD SHORTCUT the card app with id app, every other key its default; Home's shortcut row's click."""
+def shortcut(fw, app, pinned=False):
+    """Home's shortcut row or pinned app with id app, clicked."""
+    if pinned:
+        Config(fw, SHORTCUT=b'0', SHORTCUT_APP=b'other', PINNED_APP=app)
+        return fw.fn('home_pinned_open', C.c_int, C.c_void_p, C.c_void_p)
     Config(fw, SHORTCUT=b'0', SHORTCUT_APP=app)
     return fw.fn('home_shortcut_open', C.c_int, C.c_void_p, C.c_void_p)
 
 
-def test_a_card_game_shortcut_starts_it_with_the_sound(fw):
+@pytest.mark.parametrize('pinned', [False, True])
+def test_a_card_game_shortcut_starts_it_with_the_sound(fw, pinned):
     card(fw, beats=b'name=Beats\ngame=1\naudio=1\n')
     fw.mock('fw_fork', lambda *_: 77)
     fw.mock('fw_socket', lambda *_: 9)
     seen = toasts(fw)
-    assert shortcut(fw, b'beats')(None, None) == 0 and seen == []
+    assert shortcut(fw, b'beats', pinned)(None, None) == 0 and seen == []
     gm = fw.var('addon__gm', Game)
     assert (gm.pid, gm.audio, gm.sock, gm.path) == (77, 1, 9, b'/tmp/q2-beats.input.sock')
     assert fw.calls('player_stop') and fw.calls('mclSetMute') and fw.calls('device_set_volume')  # the jack readied, dac_take
@@ -8420,12 +8943,30 @@ def test_a_card_app_shortcut_says_when_the_card_has_no_such_app(fw, folder, said
     assert seen == [said] and not fw.calls('fw_fork')
 
 
-def test_a_card_app_shortcut_opens_its_page(fw):
-    opened = shortcut(fw, b'foo')  # the settings read before the page's theme() reads them
+@pytest.mark.parametrize('pinned', [False, True])
+def test_a_card_app_shortcut_opens_its_page(fw, pinned):
+    opened = shortcut(fw, b'foo', pinned)  # the settings read before the page's theme() reads them
     fw.fn('accent', C.c_int)()
     p = Page(fw, b'name=Foo\nrow=library\n', opens=False)
     assert opened(None, None) == 0
     assert p.pg.page == p.page and (p.top.op, p.top.title) == (b'menu', b'Foo')
+
+
+@pytest.mark.parametrize('present', [False, True])
+def test_centre_return_launches_its_game_after_both_releases_or_names_the_missing_app(fw, stock_bytes, present):
+    keys = Input(fw, stock_bytes)
+    card(fw, **({'beats': b'name=Beats\ngame=1\n'} if present else {}))
+    Config(fw, SHORTCUT=2, CENTRERETURN=0, CENTRERETURN_APP=b'beats')
+    fw.mock('fw_fork', lambda *_: 77)
+    fw.mock('fw_socket', lambda *_: 9)
+    seen = toasts(fw)
+    keys(O['EVT_KEY_DOWN'], O['KEY_CENTER'])
+    keys(O['EVT_KEY_DOWN'], O['KEY_RETURN'], 70)
+    keys(O['EVT_KEY_UP'], O['KEY_CENTER'], 80)
+    assert not seen and not fw.calls('fw_fork')
+    keys(O['EVT_KEY_UP'], O['KEY_RETURN'], 30)
+    assert fw.var('addon__gm', Game).pid == (77 if present else 0)
+    assert seen == ([] if present else [b'beats is not on the card'])
 
 
 def test_a_card_game_that_can_t_fork_says_so(fw):
@@ -8760,6 +9301,48 @@ def test_stopping_the_apps_tells_a_stop_at_once(fw, mcl):
     assert len(n.writes()) == writes
 
 
+def full_tmp(n, full=True):
+    """/tmp with no room for the .now file, or room again."""
+    n.world.fail_write = (lambda name: name == b'/tmp/q2-now.tmp') if full else (lambda name: False)
+
+
+@pytest.mark.parametrize('change, told', [
+    (dict(status=STOPPED), b'4\t0\tstopped\t30\t200\n'), (dict(status=PAUSED), b'4\t0\tpaused\t30\t200\n'),
+    (dict(pos=1, sec=0), b'4\t1\tplaying\t0\t200\n'), (dict(pos=1), b'4\t1\tplaying\t30\t200\n'),
+    (dict(sec=90), b'4\t0\tplaying\t90\t200\n')])
+def test_a_change_tmp_had_no_room_for_is_told_once_it_has(fw, mcl, change, told):
+    """The file is all the app sees: a stop, a pause or a song it never got would leave it reporting the old one for
+    good."""
+    n = Now(fw, mcl)
+    n.start()
+    n.step(sec=30)
+    was = n.now()
+    full_tmp(n)
+    n.step(**change), n.step(ms=3000), n.step()
+    assert n.now() == was == b'4\t0\tplaying\t30\t200\n'
+    full_tmp(n, False)
+    n.step()
+    assert n.now() == told
+    writes = len(n.writes())
+    n.step()
+    assert len(n.writes()) == writes
+
+
+def test_a_new_queue_says_nothing_of_the_old_one_s_unwritten_stop(fw, mcl):
+    """The old queue's stop found no room as the next one started: the new queue's file is not written before it
+    plays."""
+    n = Now(fw, mcl)
+    n.start()
+    n.step(sec=30)
+    full_tmp(n)
+    n.start(seq=b'5')
+    full_tmp(n, False)
+    n.step(status=STOPPED), n.step(ms=3000), n.step()
+    assert n.now() == b'4\t0\tplaying\t30\t200\n'
+    n.step(status=PLAYING, sec=2)
+    assert n.now() == b'5\t0\tplaying\t2\t200\n'
+
+
 def test_a_restart_tells_a_stop_for_every_song_left_playing(fw):
     """demo restarted (a crash, the watchdog) with /tmp kept: at its first poll, every /tmp/q2-<id>.now that says
     playing or paused says stopped at its last place, its seq and n kept; anything else is left alone, and so is
@@ -8843,7 +9426,7 @@ def test_a_card_apps_first_song_waits_while_a_game_has_the_sound(fw, audio, time
 def test_a_theme_named_icon_is_taken_under_that_theme(fw, settings_read, theme, want):
     # icon-<theme>.png and icon-40-<theme>.png (theme()->name, lower case) before the plain ones: an app
     # drawn for Minimal's grey discs, its own icon elsewhere. Read at each scan, so a theme change shows
-    # at the next. Network rows take the 52 px first, as with the plain names.
+    # at the next. Network Services rows take the 52 px first, as with the plain names.
     boot(fw, settings_read, theme)
     card(fw, vpn=(b'name=Tunnel\nrow=network\n', ('icon.png', 'icon-40.png', 'icon-minimal.png', 'icon-40-minimal.png')))
     assert fw.fn('addon_network', C.c_int)() == 1
@@ -8912,6 +9495,16 @@ def test_covers_open_on_the_row_their_reply_names(fw, msg, at):
     assert p.top.covers and cf.scoped == APP_COVERS and cf.album == at
 
 
+def test_covers_after_a_live_wait_open_on_the_row_the_reply_names(fw):
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw), Deques(fw)
+    p = live(fw, [item(0, b'info')])
+    p.world.ms += 2000
+    p.tick()
+    p.answer(msg=b'covers 3', rows=rows_of(0, 5))
+    assert p.top.sel == fw.var('cf', Cf).album == 3
+
+
 # An action from the covers (Centre on its row, or the row's Play/Pause hold) keeps them up: the level asked again
 # draws them anew in place, on the row they were on, or on the same place when that row is gone; a list row's Centre
 # closes them, as before. An error closes them for its page.
@@ -8951,6 +9544,99 @@ def test_an_action_from_the_covers_keeps_them_and_its_reload_draws_them_on_the_s
     assert fw.calls('window_manager_close_window_force')[-1][1][1] == page
 
 
+def test_playernow_opens_the_player_over_the_same_covers_and_takes_the_new_centre(fw, mcl):
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw)
+    deques = Deques(fw)
+    queue = deques.new()
+    deques[queue].append(block(fw))
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = queue
+    mcl.pos = 0
+    p = Page(fw, b'name=Foo\nplayer=1\n')
+    stack = [p.page]
+    fw.mock('window_create', lambda *_: block(fw, size=4096))
+    fw.mock('window_manager_get_top_window', lambda *_: stack[-1])
+    p.answer(msg=b'covers 0', rows=rows_of(0, ADDON_ROWS), cursor=b'50')
+    p.answer(msg=b'covers 0', rows=rows_of(50, 20))
+    cf = fw.var('cf', Cf)
+    stack.append(cf.page)
+    struct.pack_into('<i', (C.c_char * 4096).from_address(cf.slide), O['SLIDE_INDEX'], 62)
+    press = fw.fn('addon_cover_press', C.c_int, C.c_int)
+    assert press(62) == 1
+    fw.fn('addon__go', C.c_int, C.c_void_p)(None)
+    assert p.request().endswith(b'\top62\n')
+
+    def switch(name, context, *_):
+        assert C.string_at(name) == b'playing_page'
+        assert list((C.c_int * 4).from_address(context)) == [0, 0, 0xff, 2]
+        stack.append(block(fw))
+        return 0
+
+    fw.mock('navigator_switch_to_with_context', switch)
+    fw.mock('mclGetPlayStatus', lambda *_: 3)  # the reply itself must not toggle playback
+    p.answer(msg=b'playernow')
+    assert len(stack) == 3 and not p.toasts and not fw.calls('player_play_pause')
+    assert p.request().endswith(b'\tmenu\n')
+    stack.pop()  # one Return from Now Playing, even before the new pages arrive
+    assert stack[-1] == cf.page and press(62) == 1 and not p.pg.go
+    # The selected song is now row 50 after the history window moved.
+    p.answer(msg=b'covers 50', rows=rows_of(12, ADDON_ROWS), cursor=b'50')
+    assert p.top.sel == 50 and press(62) == 1 and not p.pg.go
+    p.sel = p.top.sel  # fake_lists' selected row while the second page arrives
+    p.answer(msg=b'covers 50', rows=rows_of(62, 20))
+    assert stack[-1] == cf.page and cf.album == 50 and p.cell(cf.album, 1) == b'op62'
+    assert p.pg.depth == 1 and not p.backs
+
+
+@pytest.mark.parametrize('manifest,status,toast', [
+    (b'name=Foo\n', b'ok', True), (b'name=Foo\nsource=1\n', b'ok', True),
+    (b'name=Foo\nplayer=1\n', b'error', True), (b'name=Foo\nplayer=1\n', b'ok', False)])
+def test_playernow_requires_a_player_app_a_successful_action_and_a_loaded_song(fw, manifest, status, toast):
+    p = Page(fw, manifest)
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    p.answer(rows=[item(0)])
+    p.click(0)
+    p.answer(status=status, msg=b'playernow')
+    assert not fw.calls('navigator_switch_to_with_context')
+    assert p.toasts == ([b'playernow'] if toast else [])
+
+
+@pytest.mark.parametrize('manifest, msg, front, opens', [
+    (b'name=Foo\nplayer=1\n', b'playernow', 'page', 1), (b'name=Foo\nplayer=1\n', b'', 'page', 0),
+    (b'name=Foo\n', b'playernow', 'page', 0), (b'name=Foo\nplayer=1\n', b'playernow', 'another', 0),
+    (b'name=Foo\nplayer=1\n', b'playernow', 'returning', 0)])
+def test_only_a_player_app_in_front_that_asks_opens_now_playing(fw, mcl, manifest, msg, front, opens):
+    """docs/internals.md: with the app still in front and a song loaded."""
+    deques = Deques(fw)
+    queue = deques.new()
+    deques[queue].append(block(fw))
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = queue
+    mcl.pos = 0
+    p = Page(fw, manifest)
+    top = [p.page]
+    fw.mock('window_manager_get_top_window', lambda *_: top[0])
+    p.answer(rows=[item(0)])
+    p.click(0)
+    if front == 'another':
+        top[0] = block(fw, size=4096)
+    elif front == 'returning':
+        fw.fn('addon__keyup', C.c_int, C.c_void_p, C.c_void_p)(None, key_event(RETURN))
+        assert p.pg.leave
+    p.answer(msg=msg)
+    assert len(fw.calls('navigator_switch_to_with_context')) == opens
+
+
+def test_an_app_under_another_page_opens_no_covers_and_takes_no_held_key(fw):
+    p = answered(fw, rows=[item(1, b'list', b'c', b'dl')])
+    over = block(fw, size=4096)
+    fw.mock('window_manager_get_top_window', lambda *_: over)
+    asked, made = p.req.id, len(fw.calls('fw__create_deque'))
+    assert fw.fn('addon_hold', C.c_int, C.c_void_p)(over) == 0 and p.req.id == asked
+    p.click(0)
+    p.answer(msg=b'covers', rows=rows_of(0, 3))
+    assert p.top.n == 3 and len(fw.calls('fw__create_deque')) == made
+
+
 # An action's ok reply "options" (caps word options) is a menu of its action rows over the page, the hold menu's
 # dialog (qm_app), titled as the row: nothing is toasted and the level isn't asked again. A pick sends that row's uri
 # and context as an action of the held row; after it the level is asked again, as after any action.
@@ -8970,6 +9656,52 @@ def test_an_action_s_options_reply_is_a_menu_and_a_pick_sends_its_row(fw):
     assert p.request().endswith(b'\tdrop\ts 2\n') and p.pg.act == 1 and p.pg.arow == 1
     p.answer()
     assert p.request().endswith(b'\tmenu\n')  # the level again
+
+
+def test_an_options_menu_opened_while_the_next_page_loads_lets_the_list_finish(fw):
+    p = answered(fw, msg=b'pages', cursor=b'c1', rows=[item(k, hold=b'more') for k in range(ADDON_ROWS)])
+    assert p.pg.paging == 1 and fw.fn('addon_hold', C.c_int, C.c_void_p)(p.page) == 1
+    asked = p.req.id
+    p.answer(msg=b'options', rows=[(b'action', b'next', b'Play Next', b'', b's', b'')])
+    assert p.req.id != asked and p.request().endswith(b'\tmenu\tc1\n')  # the page the action dropped, asked again
+    p.answer(rows=rows_of(ADDON_ROWS, 3))
+    assert p.top.n == ADDON_ROWS + 3 and p.pg.paging == 0
+
+
+def test_a_second_options_menu_has_its_own_rows_alone(fw):
+    """docs/internals.md: up to MENU_ROWS action rows; one whose context doesn't fit is left out, not cut."""
+    rows = [item(1, ctx=b's1', hold=b'more'), item(2, ctx=b's2', hold=b'more')]
+    p = answered(fw, rows=rows)
+    hold, pick = fw.fn('addon_hold', C.c_int, C.c_void_p), fw.fn('addon_menu_pick', None, C.c_int)
+    text = fw.fn('addon_menu_text', C.c_char_p, C.c_int)
+    opened = []
+    fw.mock('timer_add', lambda fn, *_: opened.append(fn))  # 0: no menu pending from the one before
+    menu = lambda s: [(b'action', b'next', b'Play Next', b'', s, b''), (b'action', b'long', b'Long', b'', b'x' * 160, b''),  # noqa: E731
+                      (b'action', b'drop', b'Remove', b'', s, b'')]
+    for sel, s in enumerate((b's1', b's2')):
+        p.sel = sel
+        assert hold(p.page) == 1
+        p.answer(msg=b'options', rows=menu(s))
+        assert [text(i) for i in range(-1, 3)] == [b'Row %d' % (sel + 1), b'Play Next', b'Remove', None]
+        asked = p.req.id
+        pick(2)  # past its last
+        pick(-1)
+        assert p.req.id == asked
+        pick(1)
+        assert p.request().endswith(b'\tdrop\t' + s + b'\n')
+        pick(0)  # one action at a time
+        assert p.request().endswith(b'\tdrop\t' + s + b'\n')
+        p.answer()
+        pick(0)  # its level is being asked again: no row to act on
+        assert p.request().endswith(b'\tmenu\n')
+        p.answer(rows=rows)
+    menus = lambda: opened.count(C.cast(fw.lib.queue_menu__qm_open, C.c_void_p).value)  # noqa: E731
+    assert menus() == 2 and hold(p.page) == 1
+    p.answer(msg=b'options', rows=[(b'info', b'', b'Note', b'', b'', b'')])
+    assert menus() == 2  # no row it can use: no empty menu
+    hold(p.page)
+    p.answer(msg=b'options', rows=[(b'action', b'a%d' % i, b'Row %d' % i, b'', b'', b'') for i in range(8)])
+    assert menus() == 3 and text(5) == b'Row 5' and text(6) is None
 
 
 @pytest.mark.parametrize('msg', (b'', b'pages', b'refresh'))

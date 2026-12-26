@@ -73,11 +73,11 @@ int spot_reply(char *buf, unsigned len, char **f, int max) {
 #ifndef PEQ_HOST
 
 /* c to the datagram socket at path, *sock opened on first use. */
-void dgram_send(int *sock, const char *path, const char *c, unsigned n) {
+int dgram_send(int *sock, const char *path, const char *c, unsigned n) {
     if (*sock <= 0) *sock = socket(1, 1, 0); /* AF_UNIX, SOCK_DGRAM (MIPS numbering) */
     struct unix_addr to = { 1, { 0 } };
     memcpy(to.path, path, strlen(path) + 1);
-    sendto(*sock, c, n, 0x40, &to, sizeof to); /* MSG_DONTWAIT */
+    return sendto(*sock, c, n, 0x40, &to, sizeof to); /* MSG_DONTWAIT */
 }
 
 /* The value of key in raw into out (n bytes), "" without one. */

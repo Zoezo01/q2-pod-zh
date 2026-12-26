@@ -1,4 +1,4 @@
-/* Card apps without root (docs/internals.md#card-apps): a card app,
+/* Card apps without root (docs/internals.md#card-apps): a card app or a
  * card game runs as APP_UID, in groups video (the screen) and audio (ALSA,
  * and Bluetooth through bluealsa), unless its q2app says root=1 (addon.c). So a bug in an app's
  * server, which anyone on the same Wi-Fi can reach, can't read /mnt/data's secrets or change the
@@ -9,8 +9,9 @@
  * ponytail: this guards against a buggy app, not a hostile one: root=1 is the app's own word, an
  * app can rewrite what root runs or flashes from the card (.rockbox/rockbox, a root=1 app's run, a
  * takeover=1 app's q2-<id>, Network Update's update.tar), and root kills the pid an app's own pid
- * file names (addon.c stop_cmd takes one pid above 1 from it). An app that ran as root earlier in
- * the same boot leaves /tmp files it can no longer replace until a restart clears /tmp. */
+ * file names when it is an APP_UID process with no other app's marker (addon.c may_stop). An app
+ * that ran as root earlier in the same boot leaves /tmp files it can no longer replace until a
+ * restart clears /tmp. */
 #include "offsets.inc"
 #include "peq.h"
 #include "stock.h" /* APP_UID (tools/build.py) */
@@ -78,6 +79,10 @@ void app_system(const char *cmd) {
     }
     int status, pid = fork();
     if (!pid) {
+        /* Out of memory, the app goes before demo, whose end reboots the Q2: its loop and program
+         * inherit this. Under child_oom_first's 1000, so a cover's ffmpeg goes before a stream. */
+        int adj = open("/proc/self/oom_score_adj", 1); /* O_WRONLY; closed with demo's */
+        if (adj >= 0) write(adj, "900", 3);
         for (int fd = 3; fd < 1024; ++fd)
             close(fd); /* demo's: the watchdog, the database, sockets */
         app_user();

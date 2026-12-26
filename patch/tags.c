@@ -199,6 +199,51 @@ static int gbk_text(const char *s) {
     return high && !utf8_text(s);
 }
 
+/* U+3099 or U+309A, the marks a Mac's file names and some tags keep apart from their kana. */
+static inline __attribute__((always_inline)) int kana_mark(const unsigned char *p) {
+    return p[0] == 0xe3 && p[1] == 0x82 && (unsigned)(p[2] - 0x99) < 2;
+}
+
+/* The kana before o with mark n (1 U+3099, 2 U+309A) as the one letter Unicode has for the pair
+ * (NFC), in place; 0, nothing written, for a pair it has none for. V1.39 added n to the last byte
+ * whatever it was: right for most kana, but U+30BF (E3 82 BF) became E3 82 C0, which isn't UTF-8,
+ * and U+30A6 another kana. */
+static int kana_voice(unsigned char *o, unsigned n) {
+    if (o[-3] != 0xe3) return 0;
+    unsigned c = (o[-2] & 63u) << 6 | (o[-1] & 63u); /* past U+3000 */
+    unsigned k = c - (c > 0xa0 ? 0xa0 : 0x40);       /* katakana's rows are hiragana's */
+    int ha = k >= 0x2f && k <= 0x3b && k % 3 == 2;   /* the ha row, which takes either mark */
+    if (!ha && n != 1) return 0;
+    if (ha)
+        c += n;
+    else if ((k >= 0x0b && k <= 0x21 && k & 1) || k == 0x24 || k == 0x26 || k == 0x28 || k == 0x5d)
+        c += 1;      /* ka to chi, tsu, te, to and the repeat mark */
+    else if (k == 6) /* u */
+        c += 0x4e;
+    else if (c >= 0xef && c <= 0xf2) /* katakana wa to wo */
+        c += 8;
+    else
+        return 0;
+    o[-2] = (unsigned char)(0x80 | c >> 6), o[-1] = (unsigned char)(0x80 | (c & 63));
+    return 1;
+}
+
+/* The writable tag or display name, never the directory entry. Leave an unmarked string alone.
+ * After the first mark, close every gap in the same forward pass. A mark that no kana before it
+ * takes stays, so UTF-8 stays UTF-8. */
+void ringnav_kana(char *text) {
+    unsigned char *p = (unsigned char *)text;
+    while (*p && !kana_mark(p)) ++p;
+    if (!*p) return;
+    unsigned char *out = p;
+    while (*p)
+        if (kana_mark(p) && out - (unsigned char *)text >= 3 && kana_voice(out, p[2] - 0x98u))
+            p += 3;
+        else
+            *out++ = *p++;
+    *out = 0;
+}
+
 /* toolsFixId3ErrorCode allocates two copies and converts to UTF-8 and back even when it will
  * keep TagLib's UTF-8. Only plausible GBK needs stock's length and round-trip checks. Keep its
  * in-place kana composition and 256-byte copy on the direct path too. */
@@ -208,7 +253,7 @@ void ringnav_tag_text(int latin, const char *latin1, char *utf8, char *out, int 
         stock_tag_text_trampoline(latin, latin1, utf8, out, field);
         return;
     }
-    if (!latin) tools_fix_kana_combining_marks(utf8);
+    if (!latin) ringnav_kana(utf8);
     snprintf(out, 0x100, "%s", utf8);
 }
 
@@ -365,5 +410,5 @@ int tags_refresh(void *row, unsigned id) {
     if (n >= sizeof sql || !scan_quote(sql, sizeof sql, &n, path)) return 0;
     n += tk_snprintf(sql + n, sizeof sql - n, " and time=%d and time_end=%d", I(row, REC_CUE_START),
                      I(row, REC_CUE_END));
-    return n < sizeof sql && toolsUpdateDbTable("/mnt/data/database.db", sql) == 1;
+    return n < sizeof sql && scan_write(sql); /* scanSpecFolder commits the last of them */
 }

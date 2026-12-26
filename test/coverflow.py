@@ -48,6 +48,7 @@ static unsigned char shim_artist_type[4] __attribute__((unused)); /* Artists: Ar
 int shim_join(pthread_t, void **);
 #define pthread_join shim_join
 #define statfs shim_statfs
+#define __fxstat shim_fxstat
 #define __xstat shim_xstat /* o32's stat: st_size word 12, st_mtime word 16 */
 #define tk_snprintf snprintf
 void toolsTimeItoa(char *, int);
@@ -65,7 +66,7 @@ extern unsigned char shim_memory[0x800];
 extern unsigned char shim_guide;
 #define g_guideflag shim_guide
 int shim_lock(void *), shim_unlock(void *), shim_statfs(const char *, void *);
-int shim_xstat(int, const char *, void *);
+int shim_xstat(int, const char *, void *), shim_fxstat(int, int, void *);
 int tk_str_start_with(const char *, const char *);
 const unsigned *widget_get_text(void *);
 int canvas_set_font(void *, const char *, unsigned);
@@ -75,7 +76,7 @@ canvas_fill_rect getAllAlbum getMusicByAlbum toolsQueryDbTable toolsUpdateDbTabl
 deque_init _deque_push_back deque_pop_back
 deque_assign deque_destroy deque_size deque_at window_create widget_factory
 widget_factory_create_widget image_create hscroll_label_create set_hscroll_label_attribute
-slide_menu_set_value slide_menu_item_width list_view_create scroll_view_create list_item_create image_set_draw_type
+slide_menu_set_value slide_menu_item_width list_view_create scroll_view_create scroll_view_set_offset list_item_create image_set_draw_type
 image_base_set_image widget_load_image widget_unload_image widget_set_name widget_use_style
 widget_set_text_utf8 widget_restack widget_animator_prop_create widget_animator_prop_set_params widget_animator_start widget_set_visible widget_get_prop_int widget_set_prop_int
 widget_get_prop_str widget_on widget_destroy_children widget_invalidate_force
@@ -215,8 +216,18 @@ static unsigned clock_ms; /* the fake clock, time_now_ms's */
 static int decode_ms; /* a cache file's decode, on that clock */
 static int note_loads, note_drawn[4], note_fail; /* the pane image: a theme image, translucent */
 static char pane_image[32];
+/* Now Playing keeps its own cover loaded. */
+static unsigned player_art[4 * NP_IPOD_ART * NP_IPOD_ART], player_side, player_reads;
 int widget_load_image(void *x, const char *url, void *b) {
     struct stat s;
+    if (!strcmp(url, "player.jpg")) {
+        ++player_reads;
+        unsigned *bm = b;
+        bm[0] = bm[1] = player_side, bm[2] = player_side * 4;
+        ((unsigned short *)b)[7] = 1;
+        *(void **)((char *)b + 0x14) = player_art;
+        return 0;
+    }
     if (!strncmp(url, "classic_light_", 14)) {
         snprintf(pane_image, sizeof pane_image, "%s", url);
         memset(b, 0, 0x18);
@@ -279,13 +290,15 @@ const char *widget_get_prop_str(void *x, const char *k, const char *d) {
 static handler touch_fn, changed_fn; /* the covers' touch and the slide_menu's change */
 static handler foreground_fn; /* the page's, as a window over it closes */
 static void *np_win, *np_art, *np_gone_ctx; /* the Now Playing window the shim opened, its art, its destroy's */
-static handler np_gone;
+static handler np_gone, np_close; /* and its close's (back_close) */
+static void *np_close_ctx;
 unsigned widget_on(void *x, unsigned type, handler f, void *ctx) {
     if (!x) return 0;
     if (type == EVT_DESTROY && x == np_win) {
         np_gone = f, np_gone_ctx = ctx;
         return 1;
     }
+    if (type == EVT_WINDOW_CLOSE && x == np_win) np_close = f, np_close_ctx = ctx;
     if (type >= EVT_POINTER_DOWN && type <= EVT_POINTER_ABORT) touch_fn = f;
     if (type == EVT_VALUE_CHANGED) changed_fn = f;
     if (type == EVT_WINDOW_FOREGROUND) foreground_fn = f;
@@ -298,7 +311,7 @@ unsigned widget_on(void *x, unsigned type, handler f, void *ctx) {
 int widget_destroy_children(void *x) { W(x)->nkids = 0; return 0; }
 static int wm_repaints; /* whole-screen invalidations, from outside a paint */
 void *window_manager(void) { return &wm_repaints; }
-char system_bar[sizeof(void *)];  /* no bar: the window manager's first child is whatever the test put there */
+char system_bar[sizeof(void *)];  /* 0, no bar: the window manager's first child is whatever the test put there */
 static void *top_window;
 static int animating;
 void *window_manager_get_top_window(void *wm) { return top_window; }
@@ -334,9 +347,12 @@ void coverflow_letter(void *x, unsigned letter, unsigned now) { letter_shown = l
 void coverflow_letter_hold(void *x, unsigned letter) { letter_shown = letter, letter_held = 1, ++letters; }
 static void *invalidated; /* the last widget invalidated */
 static int invalid_rect[4], invalid_whole; /* the last invalidation's rect, or the whole widget */
+static widget *page;
+static int page_repaints, bar_repaints;    /* invalidations of Cover Flow's page, and of the status bar */
 int widget_invalidate_force(void *x, void *y) {
     wm_repaints += x == &wm_repaints;
     invalidated = x, invalid_whole = !y;
+    page_repaints += x == page, bar_repaints += x && x == *(void **)system_bar;
     if (y) memcpy(invalid_rect, y, sizeof invalid_rect);
     return 0;
 }
@@ -360,10 +376,9 @@ int ipod_home(void) { return home_mode; }
 int home_lib_on(void) { return 1; }
 int row_preview_on(void) { return 1; }
 int show_q2pod(void) { return 1; }
-int library_search(void) { return 1; }
 void library_rows(void *list) {}
 int addon_apps_sync(void *win, void *event) { return 0; }
-void stream_rows(void *list) {}
+void home_app_rows(void *list, int target, int previous) {}
 int tk_str_start_with(const char *s, const char *p) { return !strncmp(s, p, strlen(p)); }
 const unsigned *widget_get_text(void *w) { return 0; }
 int canvas_set_font(void *c, const char *f, unsigned px) { return 0; }
@@ -380,6 +395,7 @@ void face_states(void *w, const char *f, int px) {
 void font_weight_mark(void *w, int bold) {}
 void home_pane_read(int *services, int *games, int *free_tenths) { *services = 5; *games = 4; *free_tenths = 412; }
 extern volatile unsigned library_gen;
+unsigned library_failed;
 static int count_calls, count_answer = 704;
 static pthread_t count_thread_seen;
 int library_count(const char *sql) {
@@ -388,7 +404,8 @@ int library_count(const char *sql) {
 }
 int on_home_music_onclick(void *ctx, void *e) { return 0; }
 int on_home_stream_onclick(void *ctx, void *e) { return 0; }
-int widget_layout(void *w) { return 0; }
+static void *laid_out;
+int widget_layout(void *w) { laid_out = w; return 0; }
 void list_row_show(void *row, int on) {}
 int widget_paint(void *w, void *c) { return 0; }
 int widget_set_prop_str(void *x, const char *k, const char *v) {
@@ -398,10 +415,11 @@ int widget_set_prop_str(void *x, const char *k, const char *v) {
 int widget_destroy(void *w) { return 0; }
 int canvas_translate(void *c, int x, int y) { return 0; }
 /* Stock's off-screen canvas, when offline_ok: the screen's size and BGRA8888 format, its pixels offline[] */
-static int offline_ok;
+static int offline_ok, offline_asks;
 static unsigned offline[320 * 375];
 static char offline_lcd[0x200], offline_canvas[0x100];
 void *canvas_offline_create(unsigned ww, unsigned h, unsigned f) {
+    ++offline_asks;
     if (!offline_ok) return 0;
     assert(ww == 375 && h == 320 && f == LCD_BGRA8888);
     *(void **)(offline_canvas + CANVAS_LCD) = offline_lcd;
@@ -422,6 +440,10 @@ static int np_ready, layout_centred, lit_row = -1;
 static void *lit_list;
 int np_art_ready(void) { return np_ready; }
 int np_layout(void) { return layout_centred; }
+static unsigned np_ground_is; /* np_centred.c's, a color_t */
+static int card_centred;      /* card_theme.c's: a card theme that lays out Centred */
+unsigned np_ground(void) { return np_ground_is; }
+int card_playing_layout(void) { return !layout_centred || card_centred; }
 void ringnav_light(void *list, int index) { lit_list = list, lit_row = index; }
 static int held_drops;
 void drop_held(void) { ++held_drops; }
@@ -463,7 +485,20 @@ void paint_stops(void *c, int x, int y, int ww, int h, const stops_t *s) {
     ++stops_calls; stops_rect[0] = x; stops_rect[1] = y; stops_rect[2] = ww; stops_rect[3] = h; stops_arg = s;
 }
 int stock_canvas_set_fill_color(void *c, unsigned x) { fill_color = x; return 0; }
+/* The screen composed (BGRA8888), when screen_at says where the canvas's origin is: a full-screen Now Playing, the
+   status bar and Cover Flow's page each paint their part of it. */
+static unsigned screen[320 * 375];
+static int screen_on, screen_at[2];
+static void screen_put(int x, int y, unsigned p) { /* p in straight alpha */
+    x += screen_at[0], y += screen_at[1];
+    if (x < 0 || y < 0 || x >= 375 || y >= 320) return;
+    unsigned a = p >> 24, *o = &screen[y * 375 + x], out = 0xff000000u;
+    for (int i = 0; i < 24; i += 8) out |= ((p >> i & 255) * a + (*o >> i & 255) * (255 - a) + 127) / 255 << i;
+    *o = out;
+}
 int canvas_fill_rect(void *c, int x, int y, int ww, int h) {
+    for (int i = 0; screen_on && i < ww * h; ++i)
+        screen_put(x + i % ww, y + i / ww, (fill_color & 0xff00ff00u) | (fill_color & 255) << 16 | (fill_color >> 16 & 255));
     assert(fills < 1024);
     fill[fills].x = x; fill[fills].y = y; fill[fills].w = ww; fill[fills].h = h; fill[fills++].color = fill_color;
     return 0;
@@ -483,10 +518,20 @@ void hold_card_flat(canvas_t *c, const rect_t *r, int head, int over) {} /* flat
 static int square_art;
 int ipod_square_art(void) { return square_art; }
 int ipod_home_shown(void) { return 0; }
+int pinned_shown(void) { return 0; }
+const char *pinned_app(void) { return ""; }
+int pinned_target(void) { return PIN_NONE; }
+const char *pinned_name(int target) { return ""; }
+const char *addon_name_of(const char *id) { return id; }
+int home_pinned_open(void *x, void *e) { return 0; }
+void view_still(void *view) {}
+int scroll_view_set_offset(void *view, int x, int y) { return 0; }
 int shortcut_is_app(void) { return 1; }
 const char *shortcut_app(void) { return "rockbox"; } /* no pane.png on this card */
+int card_app_dir(char *dir, const char *id) { sprintf(dir, PEQ_ROOT "/mnt/mmc/.%s", id); return 0; }
 int card_home; /* card_rules.c's: no card theme here */
 int card_theme_home_mark(void) { return 0; }
+int card_theme_menu_backdrop(void) { return 0; }
 void card_rules_home(void *list) {}
 unsigned card_rules_art(const char **cover, unsigned key) { return key; }
 const char *ipod_home_shortcut(void) { return "Rockbox"; }
@@ -521,14 +566,15 @@ static void *nav_queue[64];
 static unsigned nav_n, navs;
 /* np_opens: playing_page opens a window (1, its img_cover at np_art_box; 2 without one; 3 a toast's), the queue
    its context's at MCL_POS (mapped by the test); nav_ms: the open's time on the clock */
+static int np_win_box[4] = { 0, 0, 375, 294 };
 static int np_opens, nav_ms, np_art_box[4] = { SPOT_ART_X, NP_IPOD_ART_Y, NP_IPOD_ART, NP_IPOD_ART + 40 };
 int navigator_to_with_context(const char *n, const void *c) {
     snprintf(nav_to, sizeof nav_to, "%s", n);
     memcpy(&nav_ctx, c, sizeof nav_ctx);
     clock_ms += nav_ms;
     if (np_opens && !strcmp(n, "playing_page")) {
-        top_window = np_win = placed(make(0, np_opens == 3 ? "msginfo_dialog" : "playing_page"), 0, 0, 375, 294);
-        void *body = placed(make(np_win, "view"), 0, 0, 375, 294);
+        top_window = np_win = placed(make(0, np_opens == 3 ? "msginfo_dialog" : "playing_page"), np_win_box[0], np_win_box[1], np_win_box[2], np_win_box[3]);
+        void *body = placed(make(np_win, "view"), 0, 0, np_win_box[2], np_win_box[3]);
         np_art = np_opens == 1 ? placed(make(body, "image"), np_art_box[0], np_art_box[1], np_art_box[2], np_art_box[3]) : 0;
         shim_queue = nav_ctx.dq, *(volatile int *)MCL_POS = nav_ctx.idx;
     }
@@ -546,7 +592,7 @@ static unsigned texel(unsigned p) { return (p & 0xff00ff00u) | (p & 255u) << 16 
    textures' order. */
 static unsigned drawn_format; /* the last frame drawn's: 3, the screen's BGRA8888, is copied */
 static int alpha_ok, drawn_opaque; /* a frame of straight alpha may be drawn (the landing's); the last was opaque */
-static int frames, frame_fail, tex_fail, locks, draws, drawn[4];
+static int frames, frame_fail, frame_asks, tex_fail, locks, draws, drawn[4];
 static unsigned shown[CF_VIEW_H * CF_VIEW_W];
 #undef calloc /* the payload's calloc is this shim; the tests' own is libc's */
 void *calloc(size_t, size_t);
@@ -556,8 +602,10 @@ static unsigned mem_kb = ~0u, mem_asks; /* /proc/meminfo's MemAvailable (chapter
 unsigned mem_available_kb(void) { return ++mem_asks, mem_kb; }
 #undef free /* the payload's free is this shim too, keeping land_tex and land_back */
 void free(void *);
+static void *player_tex;
 static void *land_tex, *land_back; /* the last art-sized (CF_TEXELS, 4) and back-sized calloc, until freed */
 void shim_free(void *p) {
+    if (p && p == player_tex) player_tex = 0;
     if (p && p == land_tex) land_tex = 0;
     if (p && p == land_back) land_back = 0;
     (free)(p);
@@ -567,6 +615,7 @@ void *shim_calloc(size_t n, size_t size) {
     more_asks += more;
     if (size == 160 * 160 * 4 && !more) tex_slots = (int)n;
     void *p = calloc_fail || (tex_fail && size == 160 * 160 * 4) || (more_fail && more) ? 0 : calloc(n, size);
+    if (size == 4 && player_side && (n == NP_IPOD_ART * NP_IPOD_ART || n == player_side * player_side)) player_tex = p;
     if (size == 4 && n == 160 * 160) land_tex = p;
     if (size == 4 && n == BACK_W * 285) land_back = p;
     return p;
@@ -614,6 +663,7 @@ int shim_wake(sem_t *s) {
 }
 void shim_install(void) { clock_ms += half_ms; }
 void *bitmap_create_ex(unsigned ww, unsigned h, unsigned line, unsigned format) {
+    ++frame_asks;
     if (frame_fail) return 0;
     unsigned *b = calloc(1, 0x48);
     b[0] = ww, b[1] = h, b[2] = line, ((unsigned short *)b)[7] = format;
@@ -628,6 +678,15 @@ unsigned bitmap_get_line_length(void *b) { return ((unsigned *)b)[2]; }
 static int moves_ok, moves, moved[2][2][4]; /* moves_ok: a draw elsewhere than its source, src and dst kept */
 int canvas_draw_image(void *c, void *b, const void *src, const void *dst) {
     const int *r = dst, *q = src;
+    if (screen_on) {
+        const unsigned *px = *(const unsigned **)((char *)b + 0x14), line = ((unsigned *)b)[2] / 4;
+        unsigned solid = ((unsigned short *)b)[6] & 1 ? 0xff000000u : 0;
+        assert(q[0] >= 0 && q[1] >= 0 && q[0] + q[2] <= ((int *)b)[0] && q[1] + q[3] <= ((int *)b)[1]);
+        for (int y = 0; y < q[3]; ++y) for (int x = 0; x < q[2]; ++x)
+            screen_put(r[0] + x, r[1] + y, px[(q[1] + y) * (int)line + q[0] + x] | solid);
+        ++draws;
+        return 0;
+    }
     if (!(((unsigned short *)b)[6] & 1) && (((unsigned *)b)[0] == 100 || ((unsigned *)b)[0] == 96)) {
         assert(!memcmp(q, (int[]){ 0, 0, ((unsigned *)b)[0], ((unsigned *)b)[1] }, 16));
         memcpy(note_drawn, r, sizeof note_drawn);
@@ -687,7 +746,10 @@ void _deque_push_back(void *d, ...) {
     ((deque *)d)->at[((deque *)d)->n++] = va_arg(a, void *);
     va_end(a);
 }
-void deque_destroy(void *d) { free(d); }
+void deque_destroy(void *d) {
+    if (shim_queue == d) shim_queue = 0; /* np_opens borrows the panel's deque */
+    free(d);
+}
 void deque_pop_back(void *d) { --((deque *)d)->n; }
 unsigned deque_size(const void *d) { return ((const deque *)d)->n; }
 void *deque_at(const void *d, unsigned i) { return i < ((const deque *)d)->n ? ((const deque *)d)->at[i] : 0; }
@@ -730,6 +792,7 @@ int getAllAlbum(void) {
     return albums;
 }
 static int music_only;
+const char *music_where(void) { return MUSIC_WHERE; }
 extern void *staged(int (*query)(void *), void *arg, int *count);
 void *staged_music(int (*query)(void *), void *arg, int *count) {
     music_only = 1;
@@ -800,17 +863,18 @@ int getMusicByAlbum(const char *a) {
    grouping allows. */
 static const char *ranked[16], *rank_sql;
 static char rank_rows[16][0x60];
-static int rank_year[16]; /* the Year query's year column, each ranked row's (split_row's REC_YEAR) */
+static int rank_year[16]; /* the Year query's year column */
 /* settings.c's Year order: newest first (0) or oldest. */
 static int year_old;
 /* settings.c's Fast Navigation: letters, years and half copies; main turns it on for their tests */
 static int big_library;
 static int artist_view;
 static int cf_position; /* Cover Flow's Position Bar */
+static int reduce_motion;
 /* settings.c's: those above, the rest (Artist Album Order, Hide ... on Home) off */
 int pod_value(int i) {
     return i == POD_YEAR_OLD ? year_old : i == POD_BIG_LIB ? big_library : i == POD_ARTIST_CF ? artist_view
-           : i == POD_CF_POSITION ? cf_position : 0;
+           : i == POD_CF_POSITION ? cf_position : i == POD_REDUCE_MOTION ? reduce_motion : 0;
 }
 /* Stock's row maker for a ranking query (split_row's first four columns): the album named by v[1]
    as a row of its own, added to the staged deque. */
@@ -819,9 +883,10 @@ int album_row(void *a, int n, char **v, char **c) {
     assert(n == 4 && rank_n < 16);
     char *r = rank_rows[rank_n++];
     memset(r, 0, 0x60);
-    for (int j = 0; j < albums; ++j)
-        if (!strcasecmp(names[j], v[1])) memcpy(r, records[j], 0x60);
+    *(int *)(r + REC_ID) = atoi(v[0]);
     *(const char **)(r + REC_ALBUM) = v[1]; /* ranked[]'s, which outlives the row */
+    *(const char **)(r + REC_ARTIST) = v[2];
+    *(const char **)(r + REC_PATH) = v[3];
     ((deque *)shim_dir)->at[((deque *)shim_dir)->n++] = r;
     return 0;
 }
@@ -829,6 +894,7 @@ int album_row(void *a, int n, char **v, char **c) {
 int db_song_row_callback(void *a, int n, char **v, char **c) { return 0; }
 int toolsUpdateDbTable(const char *db, const char *sql) { return 1; } /* only a drop-flag scan writes */
 int toolsGetUserStop(void) { return 0; }
+int card_mounted(void) { return 1; }
 int msg_counting(void) { return 0; }
 int toolsQueryDbTable(const char *db, const char *sql, void *row, int sort) {
     assert(!strcmp(db, "/mnt/data/database.db") && !sort && strstr(sql, "group by album COLLATE NOCASE,ifnull(albumsonger"));
@@ -855,6 +921,12 @@ int toolsQueryDbTable(const char *db, const char *sql, void *row, int sort) {
         char id[12], year[12];
         snprintf(id, sizeof id, "%d", i + 1), snprintf(year, sizeof year, "%d", rank_year[i]);
         char *v[6] = { id, (char *)ranked[i], "Artist", "/music/x/01.flac", 0, year };
+        for (int j = 0; j < albums; ++j)
+            if (!strcasecmp(names[j], ranked[i])) {
+                v[2] = *(char **)(records[j] + REC_ARTIST);
+                v[3] = *(char **)(records[j] + REC_PATH);
+                v[4] = *(char **)(records[j] + REC_ALBUM_ARTIST);
+            }
         ((int (*)(void *, int, char **, char **))row)(0, cols, v, 0);
     }
     ++queries;
@@ -915,11 +987,13 @@ int toolsGetExternCover(const char *src, const char *dst, int ww, int h) {
     return extern_found ? write_art(dst, "extern") : 0;
 }
 static unsigned free_blocks = 1 << 20, card_blocks = 1 << 21, statfs_calls; /* 4 GB free of 8 GB */
+static unsigned fills_after; /* the look at the space after which the card is full (under 16 MB) */
 int shim_statfs(const char *p, void *out) {
     assert(!strcmp(p, PEQ_ROOT "/mnt/mmc/.coverflow"));
     ++statfs_calls;
     unsigned *s = out;
     s[1] = 4096, s[3] = card_blocks, s[7] = free_blocks; /* MIPS o32 statfs: f_bsize, f_blocks, f_bavail */
+    if (statfs_calls == fills_after) free_blocks = 4000;
     return 0;
 }
 
@@ -1500,13 +1574,13 @@ static void land_geometry(void) {
     const double ks[8] = { 16, 22, 194, 22 + i, 194, 200 - i, 16, 200 };
     float q[8], deg, was = 0, cx_was = 1e9f;
     assert(land_ease(0) == 0 && land_ease(1) == 1 && land_ease(.5f) == .875f && land_ease(-1) == 0 && land_ease(2) == 1);
-    land_quad(from, to, 0, 400, 55, q, &deg);
+    land_quad(from, to, 0, 400, 55, 0, q, &deg);
     assert(deg == 180 && fabsf(q[0] - 334) <= .5f);
     float lo = 1e9f, hi = -1e9f, top = 1e9f, bot = -1e9f;
     for (int j = 0; j < 8; j += 2) lo = fminf(lo, q[j]), hi = fmaxf(hi, q[j]), top = fminf(top, q[j + 1]), bot = fmaxf(bot, q[j + 1]);
     assert(fabsf(lo - 40) <= .5f && fabsf(hi - 334) <= .5f && fabsf(top - 9) <= .5f && fabsf(bot - 294) <= .5f);
     for (int ms = 0; ms <= 420; ++ms) {
-        land_quad(from, to, ms, 400, 55, q, &deg);
+        land_quad(from, to, ms, 400, 55, 0, q, &deg);
         float cx = (q[0] + q[2] + q[4] + q[6]) / 4;
         top = 1e9f, bot = -1e9f;
         for (int j = 1; j < 8; j += 2) top = fminf(top, q[j]), bot = fmaxf(bot, q[j]);
@@ -1525,11 +1599,49 @@ static void land_geometry(void) {
     }
 }
 
+/* Centred's: from the same panel, the turn goes on to 360, onto the art's square itself, with no keystone; at the start
+   it is Left's to the pixel, and it never turns back. Either size, full screen (the panel 26 rows lower) or not. */
+static void land_geometry_flat(void) {
+    static const int cases[2][7] = { { 40, 35, 294, 285, 83, 12, 209 }, { 40, 9, 294, 285, 94, 8, 187 } };
+    for (int k = 0; k < 2; ++k) {
+        const int *from = cases[k], *to = cases[k] + 4;
+        float q[8], left[8], deg, was = 0, x = (float)to[0], y = (float)to[1], s = (float)to[2];
+        const float want[8] = { x, y, x + s, y, x + s, y + s, x, y + s };
+        land_quad(from, to, 0, 600, 55, 1, q, &deg);
+        land_quad(from, to, 0, 600, 55, 0, left, &was);
+        assert(deg == 180 && was == 180 && !memcmp(q, left, sizeof q));
+        for (int ms = 0; ms <= 620; ++ms) {
+            land_quad(from, to, ms, 600, 55, 1, q, &deg);
+            assert(deg >= was && deg <= 360);
+            if (ms && ms < 580) assert(deg > was);
+            if (ms >= 600) {
+                assert(deg == 360);
+                for (int j = 0; j < 8; ++j) assert(fabsf(q[j] - want[j]) < .01f);
+            }
+            was = deg;
+        }
+    }
+}
+
 /* The landing's frames: before Now Playing comes in, the whole frame, opaque: the paper, the shelf
    parted as the flip leaves it and fading out, the panel's back 1:1 at the start; then only the face
    and its reflection over alpha 0, the veil going; from the end, slant_render's art exactly, on
    either paper. The back reads as the panel did all the while it shows, the front as the art. */
 void slant_render(unsigned *, int, int, int, const unsigned *, int, unsigned);
+/* A texel that changes fast from one to the next, red across and green down. */
+static double wave(double at) { return 128 + 100 * sin(at * .9); }
+static unsigned wavy(int x, int y) { return 0xff000000u | (unsigned)wave(x) << 16 | (unsigned)wave(y) << 8; }
+/* Whether p is wavy's bilinear stretch to side x side at x, y. */
+static int blended(unsigned p, int x, int y, int side) {
+    int at[2] = { x, y }, ok = 1;
+    for (int i = 0; i < 2; ++i) {
+        double u = (at[i] + .5) * 160 / side - .5;
+        int a = u < 0 ? 0 : (int)u, b = u < 0 || a > 158 ? a : a + 1;
+        double want = (int)wave(a) + ((int)wave(b) - (int)wave(a)) * (u < 0 ? 0 : u - a);
+        ok &= fabs((int)(p >> (16 - 8 * i) & 255) - want) <= 6;
+    }
+    return ok;
+}
 static void land_frames(void) {
     enum { W = 375, H = 294, S = 178, REFL = (178 * 22 + 99) / 100 };
     static unsigned f[W * H], shelf[W * H], back[285 * 294], front[160 * 160], sback[285 * 294], sfront[160 * 160], want[S * (S + REFL)];
@@ -1540,7 +1652,7 @@ static void land_frames(void) {
     for (int i = 0; i < W * H; ++i) shelf[i] = 0xff00ff00u;
     for (int i = 0; i < 285 * 294; ++i) back[i] = 0xff0000ffu, sback[i] = 0xff000000u | (unsigned)(40 + 60 * (i % 294 * 4 / 294));
     for (int i = 0; i < 160 * 160; ++i) front[i] = 0xffff0000u, sfront[i] = 0xff000000u | (unsigned)(40 + 60 * (i % 160 / 40));
-    land_t L = { { 40, 9, 294, 285 }, { 16, 22, S }, 400, 55, 0, 110, 90, 100, shelf, back, front, 0xff000000u };
+    land_t L = { { 40, 9, 294, 285 }, { 16, 22, S }, 400, 55, 0, 110, 90, 100, shelf, back, front, 0xff000000u, 0, 0, 0, 0 };
     float q[8], deg;
 #define A(p) ((p) >> 24)
 #define R(p) ((p) >> 16 & 255)
@@ -1556,7 +1668,7 @@ static void land_frames(void) {
     assert(land_frame(f, W, 96, &L, box, &veil) == 0 && abs(veil - 240) <= 3);
     /* mid-way: the front, opaque inside, nothing outside it, the box holding it */
     assert(land_frame(f, W, 200, &L, box, &veil) == 0 && veil == 0);
-    land_quad(L.from, L.to, 200, 400, 55, q, &deg);
+    land_quad(L.from, L.to, 200, 400, 55, 0, q, &deg);
     float lo = 1e9f, hi = -1e9f, top = 1e9f, bot = -1e9f;
     for (int j = 0; j < 8; j += 2) lo = fminf(lo, q[j]), hi = fmaxf(hi, q[j]), top = fminf(top, q[j + 1]), bot = fmaxf(bot, q[j + 1]);
     assert(f[(int)((top + bot) / 2) * W + (int)((lo + hi) / 2)] == 0xffff0000u);
@@ -1564,7 +1676,7 @@ static void land_frames(void) {
     assert(box[0] <= (int)lo && box[1] <= (top < 0 ? 0 : (int)top) && box[0] + box[2] >= (int)ceilf(hi) && box[1] + box[3] >= (int)ceilf(bot));
     /* the reflection under the near edge, partly there, red */
     assert(land_frame(f, W, 300, &L, box, &veil) == 0);
-    land_quad(L.from, L.to, 300, 400, 55, q, &deg);
+    land_quad(L.from, L.to, 300, 400, 55, 0, q, &deg);
     int rx = (int)ceilf(q[6]) + 4, ry = (int)q[7] + 3;
     p = f[ry * W + rx];
     assert(A(p) > 0 && A(p) < 255 && R(p) > G(p) && R(p) > B(p));
@@ -1604,7 +1716,7 @@ static void land_frames(void) {
     for (int y = 0; y < 285; ++y) for (int x = 0; x < 294; ++x) assert(f[(9 + y) * W + 40 + x] == sback[y * 294 + x]);
     for (int ms = 50; ms <= 300; ms += 250) {
         land_frame(f, W, ms, &st, box, &veil);
-        land_quad(L.from, L.to, ms, 400, 55, q, &deg);
+        land_quad(L.from, L.to, ms, 400, 55, 0, q, &deg);
         int y = (int)((q[1] + q[7] + q[3] + q[5]) / 4), seen = 0, last = -1;
         for (int x = 0; x < W; ++x) {
             unsigned c = f[y * W + x];
@@ -1632,6 +1744,87 @@ static void land_frames(void) {
     assert(land_frame(f, W, 400, &light_paper, box, &veil) == 2);
     slant_render(want, S, S, S + REFL, front, 160, 0xf4);
     for (int y = 0; y < S + REFL; ++y) for (int x = 0; x < S; ++x) assert(f[(22 + y) * W + 16 + x] == want[y * S + x]);
+    /* Centred's, full screen: the frame 26 rows taller, the shelf and the panel that much lower, the paper above them */
+    enum { T = 26, FS = 209 };
+    static unsigned c[W * (H + T) + W], whole[160 * 160];
+    static unsigned short inset[160];
+    for (int i = 0; i < W; ++i) c[W * (H + T) + i] = 0xdeadbeefu; /* a row past it, never written */
+    for (int i = 0; i < 160 * 160; ++i) whole[i] = 0xff000000u | (unsigned)(i % 160) << 16 | (unsigned)(i / 160) << 8;
+    land_t C = { { 40, 9 + T, 294, 285 }, { 83, 12, FS }, 400, 55, 0, 110, 90, 100, shelf, back, front, 0xff000000u, T, 1, 0, 0 };
+    assert(land_frame(c, W, 0, &C, box, &veil) == 1 && veil == 255);
+    assert(land_frame(f, W, 0, &L, box, &veil) == 1);
+    for (int i = 0; i < W * T; ++i) assert(c[i] == 0xff000000u);
+    assert(!memcmp(c + W * T, f, sizeof f)); /* Left's first frame, lower */
+    assert(land_frame(c, W, 200, &C, box, &veil) == 0 && !veil);
+    land_quad(C.from, C.to, 200, 400, 55, 1, q, &deg);
+    assert(c[(int)((q[1] + q[7]) / 2) * W + (int)((q[0] + q[2]) / 2)] == 0xffff0000u);
+    /* no reflection at any ms: under the face's lowest row, nothing */
+    for (int ms = 90; ms <= 400; ms += 5) {
+        memset(c, 0, sizeof(unsigned) * W * (H + T));
+        land_frame(c, W, ms, &C, box, &veil);
+        land_quad(C.from, C.to, ms, 400, 55, 1, q, &deg);
+        int low = (int)ceilf(fmaxf(q[5], q[7])) + 1;
+        for (int i = low * W; i < W * (H + T); ++i) assert(!A(c[i]));
+    }
+    /* landed: 2, the art's square, the whole cover the right way round, its edges solid, clear outside it */
+    C.front = whole;
+    memset(c, 0, sizeof(unsigned) * W * (H + T));
+    for (int ms = 400; ms <= 900; ms += 500) {
+        assert(land_frame(c, W, ms, &C, box, &veil) == 2 && !veil);
+        assert(box[0] == 83 && box[1] == 12 && box[2] == FS && box[3] == FS);
+        for (int y = 0; y < H + T; ++y) for (int x = 0; x < W; ++x) {
+            unsigned v = c[y * W + x];
+            int in = x >= 83 && x < 83 + FS && y >= 12 && y < 12 + FS;
+            assert(A(v) == (in ? 255u : 0u));
+            if (in) assert(abs((int)R(v) - (x - 83) * 160 / FS) <= 1 && abs((int)G(v) - (y - 12) * 160 / FS) <= 1);
+        }
+    }
+    /* the cover, smaller than the art, blended between its texels, not some of them repeated */
+    for (int i = 0; i < 160 * 160; ++i) whole[i] = wavy(i % 160, i / 160);
+    land_frame(c, W, 400, &C, box, &veil);
+    for (int y = 0; y < FS; ++y) for (int x = 0; x < FS; ++x) assert(blended(c[(12 + y) * W + 83 + x], x, y, FS));
+    for (int i = 0; i < 160 * 160; ++i) whole[i] = 0xff000000u | (unsigned)(i % 160) << 16 | (unsigned)(i / 160) << 8;
+    /* ... even with Now Playing's fade as late as the end */
+    land_t end = C;
+    end.np_at = 400, end.np_ms = 0;
+    assert(land_frame(c, W, 399, &end, box, &veil) == 1 && land_frame(c, W, 400, &end, box, &veil) == 2 && !veil);
+    /* the shelf's corners: cut on the front only, all four alike; the back's are square */
+    for (int k = 0; k < 11; ++k) inset[k] = inset[159 - k] = (unsigned short)((11 - k) * 256);
+    land_t cut = C;
+    cut.inset = inset;
+    memset(c, 0, sizeof(unsigned) * W * (H + T));
+    land_frame(c, W, 400, &cut, box, &veil);
+    for (int j = 0; j < 20; ++j) for (int i = 0; i < 20; ++i) {
+        unsigned a = A(c[(12 + j) * W + 83 + i]);
+        assert(abs((int)a - (int)A(c[(12 + j) * W + 83 + FS - 1 - i])) <= 24);
+        assert(abs((int)a - (int)A(c[(12 + FS - 1 - j) * W + 83 + i])) <= 2);
+    }
+    assert(!A(c[12 * W + 83]) && A(c[12 * W + 83 + 40]) == 255 && A(c[(12 + 40) * W + 83]) == 255);
+    land_frame(c, W, 0, &cut, box, &veil);
+    for (int i = 0; i < 285 * 294; ++i) assert(c[(9 + T + i / 294) * W + 40 + i % 294] == 0xff0000ffu);
+    /* a cover not square: its bars (alpha 0) stay clear, in the motion and landed */
+    static unsigned wide[160 * 160];
+    for (int i = 0; i < 160 * 160; ++i) wide[i] = i / 160 < 20 || i / 160 >= 140 ? 0 : 0xffff0000u;
+    land_t bars = C;
+    bars.front = wide;
+    for (int ms = 300; ms <= 400; ms += 100) {
+        land_frame(c, W, ms, &bars, box, &veil);
+        assert(!A(c[(box[1] + 8) * W + box[0] + box[2] / 2]) && !A(c[(box[1] + box[3] - 9) * W + box[0] + box[2] / 2]));
+        assert(c[(box[1] + box[3] / 2) * W + box[0] + box[2] / 2] == 0xffff0000u);
+    }
+    /* any art, any ms: inside the frame */
+    for (int side = 1; side <= 294; side += 41)
+        for (int x = 0; x + side <= W; x += 60)
+            for (int y = 0; y + side <= H + T; y += 60) {
+                land_t any = cut;
+                any.to[0] = x, any.to[1] = y, any.to[2] = side;
+                for (int ms = 0; ms <= 400; ms += 20) {
+                    land_frame(c, W, ms, &any, box, &veil);
+                    assert(box[0] >= 0 && box[1] >= 0 && box[2] >= 0 && box[3] >= 0);
+                    assert(box[0] + box[2] <= W && box[1] + box[3] <= H + T);
+                }
+            }
+    for (int i = 0; i < W; ++i) assert(c[W * (H + T) + i] == 0xdeadbeefu);
 #undef A
 #undef R
 #undef G
@@ -1737,6 +1930,22 @@ static void classic_light_shelf(void) {
 #define G(x, y) g[(y) * PITCH + (x)]
     assert(G(21, 31) == colours[3] && G(21, 30 + 176) == colours[3] && G(19, 120) != colours[3]);
     assert(G(196, 120) == colours[3] && G(196, 30 + 8) != colours[3]); /* the far edge shorter: SLANT_FAR */
+    /* its texels blended, none repeated, across and down */
+    static unsigned waves[160 * 160];
+    for (int i = 0; i < 160 * 160; ++i) waves[i] = wavy(i / 160, i % 160);
+    const unsigned *centre = ring[3];
+    ring[3] = waves;
+    coverflow_render(g, PITCH, 0, ring);
+    int repeats = 0;
+    for (int i = 0; i < 140; ++i) repeats += G(40 + i, 120) == G(41 + i, 120) || G(100, 50 + i) == G(100, 51 + i);
+    assert(repeats <= 3);
+    /* A tick before the centre stops it is already on the shelf's pixel grid.
+       A rounded-down horizon used to blend two rows until draw_posed took over. */
+    cf_back_test(1, cb->land_back_at + cb->land_back_ms - 16, 20, 30);
+    coverflow_render(g, PITCH, 0, ring);
+    for (int y = 0; y < 160; ++y) for (int x = 0; x < 160; ++x)
+        assert(G(CF_CX - 80 + x, top + y) == waves[160 * x + y]);
+    ring[3] = centre;
     cf_back_test(1, 550, 20, 30);
     memcpy(g, f, sizeof g), coverflow_render(g, PITCH, 0, ring); /* f's guard pixels */
     assert(memcmp(f, g, sizeof f));
@@ -2005,11 +2214,12 @@ static void ref_column(const cf_style_t *c, unsigned paper, unsigned *d0, int pi
     int solid_top = solid[0], solid_bottom = solid[1];
     int y = clipped_top >> 8, end = (clipped_bottom + 255) >> 8, last = end < c->view_h ? end : c->view_h;
     int first = y, final = end - 1;
-    int v = (((y << 8) + 128 - top) >> 4) * step >> 4;
+    int v = ((y * 256 + 128 - top) >> 4) * step >> 4;
     if (y < 0) v -= y * step, y = 0;
     unsigned *px = d + y * pitch, wash = ref_shade(paper, 256u - (unsigned)bright);
     while (y < last) {
         if (y >= solid_top && y < solid_bottom) {
+            if (solid_bottom >= last) break;
             int skip = solid_bottom - y;
             v += skip * step, px += skip * pitch, y = solid_bottom;
             continue;
@@ -2049,6 +2259,31 @@ static void ref_column(const cf_style_t *c, unsigned paper, unsigned *d0, int pi
         return;
     solid[0] = (short)s0, solid[1] = (short)s1;
 }
+#define PIXEL() (r = r * 1103515245u + 12345u)
+#define RND() (PIXEL() >> 8)
+void cf_paper_row(unsigned *, unsigned);
+/* paper_row() byte for byte put() on every pixel: random rows of runs, each clear, whole, of any alpha or an alpha
+   next to an end, 1 to 12 pixels long, so they start and end anywhere in a group of five; the guard columns kept. */
+static void paper_fuzz(void) {
+    static const unsigned papers[4] = { 0xffffffu, 0xf4f4f4u, 0x000001u, 0x123456u }, near[4] = { 0, 1, 254, 255 };
+    unsigned a[PITCH], b[PITCH], r = 777, groups[3] = { 0 };
+    for (int n = 0; n < 40000; ++n) {
+        for (int x = 0, left = 0, kind = 0; x < PITCH; ++x, --left) {
+            if (!left) left = (int)(RND() % 12) + 1, kind = (int)(RND() % 4);
+            unsigned c = RND() & 0xffffffu;
+            a[x] = b[x] = kind == 0 ? 0u : c | (kind == 1 ? 255u : kind == 2 ? RND() % 256 : near[RND() % 4]) << 24;
+        }
+        for (int x = 0; x < CF_VIEW_W; x += 5) {
+            int whole = 0, clear = 0;
+            for (int k = 0; k < 5; ++k) whole += a[x + k] >> 24 == 255, clear += !a[x + k];
+            ++groups[whole == 5 ? 0 : clear == 5 ? 1 : 2];
+        }
+        for (int x = 0; x < CF_VIEW_W; ++x) ref_put(a + x, papers[n % 4], 256);
+        cf_paper_row(b, papers[n % 4]);
+        assert(!memcmp(a, b, sizeof a));
+    }
+    assert(groups[0] > 1000 && groups[1] > 1000 && groups[2] > 1000);
+}
 void cf_column(unsigned *, int, short *, int, const unsigned *, int, int, int);
 /* column() byte for byte its reference, over many random columns in Minimal and Classic, dark and
    light: any height to three times the rest's, brightness (whole half the time), corner inset,
@@ -2057,11 +2292,19 @@ static void column_fuzz(void) {
     enum { ROWS = 300, N = 40000 };
     static unsigned a[ROWS * PITCH], b[ROWS * PITCH], tex[160 * 160];
     unsigned r = 12345;
-#define RND() (r = r * 1103515245u + 12345u, r >> 8)
-    for (int i = 0; i < 160 * 160; ++i) tex[i] = RND() << 8 ^ RND();
+    for (int i = 0; i < 160 * 160; ++i) tex[i] = PIXEL();
     for (classic = 0; classic < 2; ++classic) {
         open_page();
         const cf_style_t *c = &theme()->cf;
+        /* A one-pixel reflection rounds to zero on a 1/16 px column. The body
+           still contributes its full coverage without making any row opaque. */
+        short solid[2] = { 0, 0 };
+        unsigned tiny[ROWS] = { 0 }, coverage = 0;
+        cfs.reflect = 1;
+        cf_column(tiny, 1, solid, 0, tex, 16, 256, 0);
+        cfs.reflect = c->reflect;
+        for (int y = 0; y < ROWS; ++y) coverage += tiny[y] >> 24;
+        assert(coverage == 16 && !solid[0] && !solid[1]);
         for (light = 0; light < 2; ++light)
             for (int n = 0; n < N; ++n) {
                 int col = (int)(RND() % CF_VIEW_W), h = (int)(RND() % (3 * 40960)), bright = RND() & 1 ? 256 : (int)(RND() % 256) + 1;
@@ -2073,9 +2316,10 @@ static void column_fuzz(void) {
                     sa[0] = (short)(s0 < s1 ? s0 : s1), sa[1] = (short)(s0 < s1 ? s1 : s0);
                 }
                 sb[0] = sa[0], sb[1] = sa[1];
+                if (h >= 16 && !sb[1] && (n & 1)) sb[0] = -1; /* an untouched column */
                 for (int y = 0; y < ROWS; ++y) {
-                    unsigned k = RND() % 4, p = RND() << 8 ^ RND();
-                    a[y * PITCH + col] = b[y * PITCH + col] = k == 0 ? 0 : k == 1 ? p | 0xff000000u : p;
+                    unsigned k = RND() % 4, p = PIXEL();
+                    a[y * PITCH + col] = b[y * PITCH + col] = sb[0] < 0 || k == 0 ? 0 : k == 1 ? p | 0xff000000u : p;
                 }
                 ref_column(c, light ? scheme()->paper : 0, a, PITCH, sa, col, t, h, bright, inset);
                 cf_column(b, PITCH, sb, col, t, h, bright, inset);
@@ -2084,8 +2328,140 @@ static void column_fuzz(void) {
             }
         close_page();
     }
-#undef RND
     classic = 0, light = 0;
+}
+
+/* land_frame with every pixel worked out by itself: land_fuzz's reference, over the box land_frame gave. */
+static int ref_row(int y, int top, int step, int ah) {
+    int v = ((y + 128 - top) >> 4) * step >> 20;
+    return v < 0 ? 0 : v < ah ? v : ah - 1;
+}
+static unsigned ref_mix(unsigned a, unsigned b, unsigned w) {
+    if (!(a >> 24) || !(b >> 24)) return w < 128 ? a : b;
+    unsigned c = 0xff000000u;
+    for (int k = 0; k < 24; k += 8)
+        c |= ((((a >> k) & 255) * (256 - w) + ((b >> k) & 255) * w) >> 8) << k;
+    return c;
+}
+/* The front at x, y in 1/256 texels. The reflection takes the centre of a row. */
+static unsigned ref_front(const unsigned *t, int x, int y) {
+    int last = (ART_SIZE - 1) * 256;
+    x = x < 128 ? 0 : x > last + 128 ? last : x - 128;
+    y = y < 128 ? 0 : y > last + 128 ? last : y - 128;
+    const unsigned *a = t + (y / 256) * ART_SIZE + x / 256, *b = y == last ? a : a + ART_SIZE;
+    int next = x < last;
+    return ref_mix(ref_mix(*a, a[next], x % 256), ref_mix(*b, b[next], x % 256), y % 256);
+}
+static void ref_land(unsigned *d, int pitch, int ms, const land_t *L, const int box[4], int opaque) {
+    enum { FLIP_H = 294, FLIP_PART = 24, BACK_H = 285 }; /* coverflow.h's */
+    float q[8], deg;
+    land_quad(L->from, L->to, ms, L->len, L->travel, L->flat, q, &deg);
+    float cs = cosf(deg * 3.14159265f / 180);
+    int back = cs < 0, i = back ? 2 : 0, j = 2 - i, aw = back ? BACK_W : ART_SIZE, ah = back ? BACK_H : ART_SIZE;
+    int ra = cs <= 0 || L->flat ? 0 : (int)fminf(SLANT_REFLECT_A * cs / .85150618f, SLANT_REFLECT_A); /* LAND_LEAN_COS */
+    int x0 = (int)(q[i] * 256 + .5f), t0 = (int)(q[i + 1] * 256 + .5f), b0 = (int)(q[7 - i] * 256 + .5f);
+    int x1 = (int)(q[j] * 256 + .5f), t1 = (int)(q[j + 1] * 256 + .5f), b1 = (int)(q[7 - j] * 256 + .5f), w = x1 - x0;
+    unsigned fade = ms <= L->out_at ? 0 : ms >= L->out_at + L->out_ms ? 256 : (unsigned)(256 * (ms - L->out_at) / L->out_ms);
+    const unsigned *t = back ? L->back : L->front;
+    for (int y = 0; y < FLIP_H + L->top; ++y)
+        for (int x = 0; x < CF_VIEW_W; ++x) {
+            unsigned *o = d + y * pitch + x;
+            int sy = y - L->top, in = x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3];
+            if (opaque) {
+                *o = L->paper;
+                if (L->shelf && sy >= 0 && sy < cfs.view_h && (x < CF_CX - FLIP_PART || x >= CF_CX + FLIP_PART))
+                    *o = (ref_shade(L->shelf[sy * CF_VIEW_W + (x < CF_CX ? x + FLIP_PART : x - FLIP_PART)], 256 - fade) + ref_shade(L->paper, fade)) | 0xff000000u;
+            } else if (in)
+                *o = 0;
+            int a = x << 8 > x0 ? x << 8 : x0, b = (x + 1) << 8 < x1 ? (x + 1) << 8 : x1, cx = b - a;
+            if (!in || w < 16 || !t || cx <= 0) continue;
+            int s = (((a + b) >> 1) - x0) * 4096 / w, y0 = t0 + ((t1 - t0) * s >> 12), y1 = b0 + ((b1 - b0) * s >> 12), h = y1 - y0;
+            if (h < 256) continue;
+            int u = (s * ((b1 - t1) >> 4) / (h >> 4)) * aw >> 4, col = u >> 8, step = (ah << 20) / (h >> 4);
+            col = col < aw ? col : aw - 1;
+            int cut = L->inset && !back ? h * L->inset[col] / (ART_SIZE * 256) : 0, a0 = y0 + cut, a1 = y1 - cut;
+            int under = h * SLANT_REFLECT_PCT / 100, end = ra ? y1 + under : a1, p = y * 256;
+            int f0 = p > a0 ? p : a0, f1 = p + 256 < a1 ? p + 256 : a1, r0 = p > y1 ? p : y1, r1 = p + 256 < end ? p + 256 : end;
+            unsigned fc = 0, rc = 0, wf = 0, wr = 0;
+            if (f1 > f0) {
+                fc = back ? t[ref_row(p, y0, step, ah) * aw + col] : ref_front(t, u, ((p + 128 - y0) >> 4) * step >> 12);
+                wf = fc >> 24 ? (unsigned)((f1 - f0) * cx >> 8) : 0;
+            }
+            if (r1 > r0) {
+                rc = ref_front(t, u, (ah - 1 - ref_row(p, y1, step, ah)) * 256 + 128);
+                wr = (unsigned)(((r1 - r0) * (ra * (under - ((r0 + r1) >> 1) + y1) / under) >> 8) * cx >> 8);
+            }
+            if (opaque)
+                *o = (ref_shade(*o, 256 - wf - wr) + ref_shade(fc, wf) + ref_shade(rc, wr)) | 0xff000000u;
+            else if (wf + wr) {
+                unsigned r = wr * 256 / (wf + wr), c = !wr ? fc : !wf ? rc : ref_shade(fc, 256 - r) + ref_shade(rc, r);
+                *o = (c & 0xffffffu) | (wf + wr > 255 ? 255 : wf + wr) << 24;
+            }
+        }
+}
+/* land_frame byte for byte its reference, over random landings: the panel and the art any size, on the
+   screen or off it; any ms, half the time a phase's first or last; either page height; Left's or Centred's;
+   the shelf, the back and the corners there or not; texels of any alpha, or a cover's clear bars; fades of
+   no length. The whole buffer is compared, so nothing round the frame is written either. */
+static void land_fuzz(void) {
+    enum { WIDE = CF_VIEW_W + 8, ROWS = 320, PAD = 2, SIZE = WIDE * (ROWS + 2 * PAD), N = 12000 };
+    enum { WHOLE, FACE, FADING, BACK, FRONT, EDGE_ON, SIDE_CUT, END_CUT, KINDS };
+    static unsigned a[SIZE], b[SIZE], shelf[CF_VIEW_W * 294], back[BACK_W * 285], front[ART_SIZE * ART_SIZE];
+    static unsigned short inset[ART_SIZE];
+    static const int panel[4] = { 40, 9, 294, 285 };
+    unsigned r = 4242;
+    int seen[KINDS] = { 0 };
+#define IN(lo, hi) ((lo) + (int)(RND() % (unsigned)((hi) - (lo) + 1)))
+    classic = 1;
+    open_page();
+    for (int n = 0; n < N; ++n) {
+        if (n % 50 == 0) { /* the textures: opaque, any alpha, clear bars */
+            int kind = n / 50 % 3, bar = IN(1, 79), radius = IN(1, 40);
+            unsigned solid = kind == 1 ? 0 : 0xff000000u;
+            for (int i = 0; i < CF_VIEW_W * 294; ++i) shelf[i] = PIXEL();
+            for (int i = 0; i < BACK_W * 285; ++i) back[i] = PIXEL() | solid;
+            for (int i = 0; i < ART_SIZE * ART_SIZE; ++i) {
+                int y = i / ART_SIZE, clear = kind == 1 ? RND() & 1 : kind == 2 && (y < bar || y >= ART_SIZE - bar);
+                front[i] = clear ? RND() & 0xffffffu : PIXEL() | solid;
+            }
+            for (int k = 0; k < ART_SIZE; ++k) {
+                int e = k < ART_SIZE / 2 ? k : ART_SIZE - 1 - k;
+                inset[k] = (unsigned short)(e < radius ? (radius - e) * 256 : 0);
+            }
+        }
+        int top = RND() & 1 ? 26 : 0, rows = 294 + top, len = IN(1, 900), out_at = IN(0, len), np_at = IN(0, len);
+        land_t L = { .from = { IN(-320, 400), IN(-300, 320), IN(1, 330), IN(1, 330) }, .to = { IN(-60, 360), IN(-60, 310), IN(1, 320) },
+                     .len = len, .travel = IN(1, 100), .out_at = out_at, .out_ms = RND() % 4 ? IN(0, len - out_at) : 0, .np_at = np_at,
+                     .np_ms = RND() % 4 ? IN(0, len - np_at) : 0, .shelf = RND() % 8 ? shelf : 0, .back = RND() % 8 ? back : 0, .front = front,
+                     .paper = RND() | 0xff000000u, .top = top, .flat = RND() & 1, .inset = RND() & 1 ? inset : 0 };
+        if (RND() & 1) memcpy(L.from, panel, sizeof panel), L.from[1] += top; /* as Cover Flow's */
+        const int marks[] = { 0, 1, out_at, out_at + 1, out_at + L.out_ms - 1, out_at + L.out_ms, np_at - 1, np_at, np_at + L.np_ms, len };
+        int ms = RND() & 1 ? marks[RND() % 10] : IN(0, len), last = L.flat ? len : len - 1; /* Left's len is slant_render's */
+        ms = ms < 0 ? 0 : ms > last ? last : ms;
+        float q[8], deg;
+        if (n % 8 == 0) /* edge on, the back giving way to the front */
+            for (ms = 0; ms < last && (land_quad(L.from, L.to, ms, len, L.travel, L.flat, q, &deg), deg < 269.5f);) ++ms;
+        int pitch = RND() & 1 ? CF_VIEW_W : WIDE, box[4], veil;
+        for (int i = 0; i < SIZE; ++i) a[i] = b[i] = PIXEL();
+        int got = land_frame(b + PAD * pitch, pitch, ms, &L, box, &veil);
+        ref_land(a + PAD * pitch, pitch, ms, &L, box, got == 1);
+        for (int i = 0; i < SIZE; ++i)
+            if (a[i] != b[i]) {
+                fprintf(stderr, "land_fuzz %d, ms %d of %d: %d, %d is %08x, not %08x\n", n, ms, len, i % pitch, i / pitch - PAD, b[i], a[i]);
+                abort();
+            }
+        land_quad(L.from, L.to, ms, len, L.travel, L.flat, q, &deg);
+        float lo = fminf(q[0], q[2]), hi = fmaxf(q[0], q[2]), high = fminf(q[1], q[3]), low = fmaxf(q[5], q[7]);
+        ++seen[got == 1 ? WHOLE : FACE], ++seen[deg < 270 ? BACK : FRONT];
+        seen[FADING] += got == 1 && L.shelf && ms > out_at && ms < out_at + L.out_ms, seen[EDGE_ON] += hi - lo < 1;
+        seen[SIDE_CUT] += (lo < 0 && hi > 0) || (lo < CF_VIEW_W && hi > CF_VIEW_W), seen[END_CUT] += (high < 0 && low > 0) || (high < rows && low > rows);
+    }
+    close_page();
+    classic = 0;
+    for (int k = 0; k < KINDS; ++k) assert(seen[k] >= 100); /* no kind of frame has dropped out of the draw */
+#undef IN
+#undef RND
+#undef PIXEL
 }
 #undef ART_SIZE
 
@@ -2123,7 +2499,7 @@ static void screen_bytes(void) {
     }
     light = 0, card_page = 0;
     loads = was[0], unloads = was[1], reads = was[2], next_pixels = was[3];
-    assert(hash == 0x3b501743u);
+    assert(hash == 0xb80e4d29u);
 }
 
 static void depth(void) {
@@ -2131,7 +2507,9 @@ static void depth(void) {
     pinned();
     bgra_frames();
     screen_bytes();
+    paper_fuzz();
     column_fuzz();
+    land_fuzz();
     /* On the page: the slide_menu spans the frame, one album per CF_STRIDE px, with empty children
        under the drawn covers; the captions sit under the covers, over the reflections' tail. */
     frame_fail = 0;
@@ -3141,9 +3519,10 @@ static void thumb_wheel(void) {
     run();
     s = slide(), top_window = page;
     index = (int *)(s->raw + SLIDE_INDEX), n = s->nkids;
-    for (int dir = 1; dir >= -1; dir -= 2) {
+    for (int still = 0; still < 2; ++still) for (int dir = 1; dir >= -1; dir -= 2) { /* Reduce Motion: no kick */
         int end = dir > 0 ? n - 1 : 0;
         float past = 0;
+        reduce_motion = still;
         wheel_held = 1, wheel_travel = 0;
         th_pass(0, 50); th_pass(0, 50);
         for (int i = 0; i < 300; ++i) {
@@ -3152,8 +3531,9 @@ static void thumb_wheel(void) {
             past = (th[T_POS] - e) * (float)dir > past ? (th[T_POS] - e) * (float)dir : past;
             assert(th[T_ON] ? th[T_GOAL] * (float)dir <= e * (float)dir : 1);
         }
-        assert(past > .1f && past <= .21f);
+        assert(still ? past < 1e-3f : past > .1f && past <= .21f);
         th_rest();
+        reduce_motion = 0;
         assert(*index == end && !*(int *)(s->raw + SLIDE_OFFSET));
     }
     leave_page();
@@ -3779,12 +4159,11 @@ static void enter_frames(void) {
     classic = 0, square_art = 0;
 }
 
-/* ---- At rest, nothing moving (a whole album at the middle), each built-in theme's frame is the bytes
-   it has always been, dark and light, square and rounded art: only frames while the covers move draw
-   the cover coming in at the edge. ---- */
+/* ---- Pin each built-in shelf at rest, dark and light, square and rounded art.
+   Only moving frames draw the cover coming in at the edge. ---- */
 void cf_shelf_still(int still);
 static void rest_pinned(void) {
-    static const unsigned pinned[3] = { 0x09b59e69u, 0x40a22303u, 0x09b59e69u };
+    static const unsigned pinned[3] = { 0x4df84dedu, 0x73df61b1u, 0x4df84dedu };
     static unsigned f[300 * PITCH], art[15][160 * 160];
     const cf_style_t fixture = shim_themes[1].cf;
     for (int i = 0; i < 15; ++i)
@@ -4668,7 +5047,7 @@ static void flip_turn(void) {
 }
 
 static int rated_sort(void) { return sort_in(PEQ_ROOT "/mnt/data/ringnav-ratedsort"); }
-/* An artist's All albums card plays every album of theirs, in the covers' order, as one library queue; Return closes
+/* An artist's All Albums card plays every album of theirs, in the covers' order, as one library queue; Return closes
    the artist page under the covers too. The rated albums' Sort card steps their own order, saved apart from the
    library's, and stays on the card. Go to Album's page is the album's tracks alone. */
 static void scoped_pages(void) {
@@ -4761,8 +5140,8 @@ static void scoped_pages(void) {
 
 /* An artist's Also Appears On… card (coverflow_artist's guests, the songs that credit the artist besides): there only
    while a guest is on an album that isn't the artist's, first after the covers. Its press shows those albums, one each,
-   with All albums for two; Return the artist's own, centred on the card, then the Artists list, and All albums still
-   plays the artist's own. A guest on the artist's own album alone, or none, makes no card: All albums as before. */
+   with All Albums for two; Return the artist's own, centred on the card, then the Artists list, and All Albums still
+   plays the artist's own. A guest on the artist's own album alone, or none, makes no card: All Albums as before. */
 static void also_appears(void) {
     rescan();
     deque *d = _create_deque(0), *guests = _create_deque(0);
@@ -4850,6 +5229,66 @@ static void cancel_build(void) {
     open_page();
     close_page();
     assert(size("Back") == 9);
+    albums -= 2;
+    rescan();
+}
+
+/* USB storage takes the card mid-build: the album in hand is done by the time stock's page may unmount, no other
+   starts, and the covers show, as after Cancel; the next open builds the rest. */
+static void usb_storage_mid_build(void) {
+    extern void coverflow_card_away(void);
+    coverflow_card_away(); /* no build: nothing to stop, no page to change */
+    album("Held", "cover.jpg"), album("Left", "cover.jpg");
+    rescan();
+    block_at = calls;
+    widget home;
+    memset(&home, 0, sizeof(home));
+    coverflow_home(&home, 0);
+    page = &w[nw + 1];
+    home.click(home.ctx, 0);
+    while (!blocked) usleep(1000);
+    pthread_t t;
+    joining = 0;
+    pthread_create(&t, 0, release, 0);
+    coverflow_card_away();
+    int built = calls;
+    assert(!blocked && size("Held") == 9 && size("Left") == -1 && !tmp_files());
+    pthread_join(t, 0);
+    block_at = -1;
+    run();
+    usleep(20000);
+    assert(calls == built && size("Left") == -1 && slide() && slide()->visible);
+    coverflow_card_away(); /* the covers are up: they stay */
+    assert(slide() && slide()->visible);
+    close_page();
+    open_page();
+    close_page();
+    assert(size("Left") == 9);
+    albums -= 2;
+    rescan();
+}
+
+/* The card fills mid-build: the album in hand finishes and the build ends there, so no album is left
+   with a "no art" marker for a picture that only lacked room; the next open with room builds the rest. */
+static void card_fills_mid_build(void) {
+    album("Fits", "cover.jpg"), album("Later", "cover.jpg");
+    rescan();
+    block_at = calls;
+    widget home;
+    memset(&home, 0, sizeof(home));
+    coverflow_home(&home, 0);
+    page = &w[nw + 1];
+    home.click(home.ctx, 0);
+    while (!blocked) usleep(1000);
+    free_blocks = 4000; /* under 16 MB of 4 KB blocks */
+    block_at = -1, blocked = 0;
+    run();
+    assert(size("Fits") == 9 && size("Later") == -1 && !tmp_files() && slide() && slide()->visible);
+    close_page();
+    free_blocks = 1 << 20;
+    open_page();
+    close_page();
+    assert(size("Later") == 9);
     albums -= 2;
     rescan();
 }
@@ -6665,6 +7104,14 @@ int shim_xstat(int ver, const char *path, void *out) {
     o[5] = s.st_mode, o[12] = (unsigned)s.st_size, o[16] = (unsigned)s.st_mtime;
     return 0;
 }
+int shim_fxstat(int ver, int fd, void *out) {
+    struct stat s;
+    unsigned *o = out;
+    if (fstat(fd, &s)) return -1;
+    memset(o, 0, 36 * 4);
+    o[5] = s.st_mode, o[12] = (unsigned)s.st_size, o[16] = (unsigned)s.st_mtime;
+    return 0;
+}
 /* A song of album in playlist cd, its file in music/<album>/. */
 static void pl_song(int cd, int id, const char *album) {
     char dir[500];
@@ -7253,6 +7700,33 @@ static void playlist_art_gone(void) {
     embedded_fails = fails;
 }
 
+/* The card fills while a playlist's art is built, so the build fails: neither its own picture nor its 2x2 is
+   marked as none, and the next ask with room builds it. */
+static void playlist_art_full(void) {
+    char url[700];
+    int empty = 0, fails = embedded_fails;
+    static const char own[] = PEQ_ROOT "/mnt/mmc/_explaylist_data/Full.jpg";
+    pl_n = 0;
+    pl_song(124, 2401, "PL Full");
+    pl_refresh();
+    for (int picture = 0; picture < 2; ++picture) {
+        if (picture) pl_picture(own, 300, 300, 0);
+        embedded_fails = 1, fills_after = statfs_calls + 1; /* after the build's own look */
+        assert(!playlist_art(124, "Full", 0, url, sizeof url));
+        run();
+        assert(free_blocks == 4000 && !pl_files("plc", 124, &empty) && !pl_files("pl", 124, &empty) && !tmp_files());
+        free_blocks = 1 << 20, embedded_fails = 0;
+        if (picture) pl_picture(own, 300, 300, 1);
+        assert(!playlist_art(124, "Full", 0, url, sizeof url));
+        run();
+        assert(pl_files(picture ? "plc" : "pl", 124, &empty) == 1 && !empty);
+        if (!picture) assert(playlist_art(124, "Full", 0, url, sizeof url) && !unlink(url + 7));
+    }
+    fills_after = 0;
+    unlink(own);
+    embedded_fails = fails;
+}
+
 /* Refresh Cover Flow with Playlists open under Settings, mid-build: the build stops first (a join),
    so the 2x2 whose cached cover Refresh deletes is not tiled from a missing file and marked as
    none: no pl_ file, empty or not, and the next ask builds it. */
@@ -7293,6 +7767,35 @@ int coverflow_playlists(void *lists), lettered(void *w), coverflow_bounded(void 
 void *coverflow_album(void *page), *coverflow_tracks(void *page), *coverflow_playlist(void *page);
 void *coverflow_playlists_close(void);
 unsigned coverflow_scope(void *page);
+void coverflow_play(int row);
+
+static void favourites_after_guests(void) {
+    rescan();
+    deque *d = _create_deque(0), *guests = _create_deque(0), *favs = _create_deque(0);
+    d->at[d->n++] = records[6], d->at[d->n++] = records[8];
+    guests->at[guests->n++] = records[0];
+    favs->at[favs->n++] = records[8];
+    page = &w[nw + 1];
+    assert(coverflow_artist(d, guests, favs, 1));
+    free(guests);
+    run();
+    widget *s = slide();
+    assert(s->nkids == 5);
+    w[s->kids[2]].click(w[s->kids[2]].ctx, 0); /* Also Appears On */
+    run();
+    key(KEY_RETURN);
+    s = slide();
+    assert(*(int *)(s->raw + SLIDE_INDEX) == 2);
+    w[s->kids[3]].click(w[s->kids[3]].ctx, 0); /* Favourites */
+    run();
+    void *tracks = coverflow_tracks(page);
+    assert(tracks && deque_size(tracks) == 1 && deque_at(tracks, 0) == records[8]);
+    assert(!coverflow_scope(page));
+    navs = 0;
+    coverflow_play(0);
+    assert(navs == 1 && nav_ctx.cls == 0xf001 && nav_n == 1 && !memcmp(nav_queue[0], records[8], REC_SIZE));
+    close_page();
+}
 static void *list_win;
 static int list_cd = -1;
 void playlist_open(void *win, int cd_num) { list_win = win, list_cd = cd_num; } /* playlists.c's */
@@ -7793,7 +8296,7 @@ static void unknown_resume(void) {
    the landed art then stays over Now Playing's own until that is this song's (np_art_ready), land_hold at most.
    The fixture's Classic has none (cf.land_ms 0); these switch on the shipped values. */
 int coverflow_landing(void), coverflow_turning(void);
-void coverflow_slant(void *, void *, unsigned);
+void coverflow_slant(void *, void *, unsigned), coverflow_slant_close(void);
 int cf_decode(const char *, unsigned *, int, unsigned);
 static int land_canvas[32];
 static char land_lcd[0x200];
@@ -7818,7 +8321,7 @@ static void land_setup(int on) { /* on, then off again as it was */
         t->painter[PAINT_PAGES] = was[0], t->font[ROLE_TITLE] = was[1], classic = was[2], square_art = was[3];
         offline_ok = was[4], moves_ok = was[5], pressed = (unsigned)was[6];
     }
-    alpha_ok = np_opens = on;
+    alpha_ok = np_opens = np_ready = on; /* by default the player has answered without a picture */
     land_values(on);
     if (on) {
         for (int i = 0; i < 320 * 375; ++i) offline[i] = 0xff302010u; /* the panel as stock paints it */
@@ -7931,7 +8434,8 @@ static void land_lifecycle(void) {
     assert(moves == 1 && !memcmp(moved[0][0], ((int[]){ 16, 22, 178, 218 }), 16));
     assert(!memcmp(moved[0][1], ((int[]){ 0, 0, 178, 218 }), 16) && fills == 1 && fill[0].w == 178);
     moves = 0;
-    /* The player's cover written but Now Playing's art not this song's yet: held. Then it is: handed over. */
+    /* The player's file changed. Hold until Now Playing has loaded it. */
+    np_ready = 0;
     snprintf(shim_lastcover, sizeof shim_lastcover, "%s", paths[1]);
     clock_ms = 1950;
     assert(tick(0) == 8 && coverflow_landing());
@@ -7940,17 +8444,18 @@ static void land_lifecycle(void) {
     land_gone_all(panel);
     assert(navs == 1 && land_paint_now() == 0);
     np_ready = 0;
-    /* A click after: a landing again. Nothing arrives: handed over land_hold after the landing. */
+    /* Nothing arrives. Keep the panel until land_hold from the first paint, then
+       release the whole frame without ever enlarging the album thumbnail. */
     row->click(row->ctx, 0);
     press = timer_fn, nav_ms = 0;
     clock_ms = 2000, press(0), tick = timer_fn;
     land_paint_now();
-    land_run(tick, 2600);
-    clock_ms = 4599;
-    assert(tick(0) == 8);
-    clock_ms = 4600;
-    assert(tick(0) == 0);
+    assert(land_run(tick, 3999) == 8 && land_back && coverflow_turning());
+    assert(land_paint_now() == 1 && drawn_opaque && shown[120 * CF_VIEW_W + PANEL_X + 5] == 0xff102030u);
+    clock_ms = 4000;
+    assert(tick(0) == 0 && invalidated == np_win && invalid_whole);
     land_gone_all(panel);
+    np_ready = 1;
     /* Now Playing destroyed mid-motion, and mid-hold: it ends, the covers drawn again; another window's goes by. */
     for (int k = 0; k < 2; ++k) {
         row->click(row->ctx, 0);
@@ -8071,6 +8576,7 @@ static void land_clock(void) {
     assert(land_run(tick, end - 1) == 8 && coverflow_turning());
     clock_ms = end;
     assert(!coverflow_turning() && tick(0) == 0 && timer_fn == tick && timer_ms == 50 && coverflow_landing());
+    np_ready = 0;
     clock_ms = end + 1999; /* the hold's 50 ms ticks are never slid: land_hold from the end */
     assert(tick(0) == 8 && coverflow_landing());
     clock_ms = end + 2000;
@@ -8144,10 +8650,11 @@ static void land_playlist(void) {
 /* Where it can't run, Now Playing opens as today: at the click, or at the press for the window's cases. */
 static void land_fallbacks(void) {
     land_setup(1);
-    for (int k = 0; k < 19; ++k) {
+    for (int k = 0; k < 20; ++k) {
         widget *panel = land_panel(k == 3 ? "None" : "Folder"), *row = row_under(panel, 0);
         navs = 0, clock_ms = 20000;
-        if (k == 0) layout_centred = 1;
+        if (k == 0) layout_centred = 1; /* Centred, but the art not square */
+        if (k == 19) layout_centred = card_centred = 1, np_art_box[3] = NP_IPOD_ART; /* a card theme's own Centred */
         if (k == 1) mem_kb = 1000;
         if (k == 2) frame_fail = 1;
         if (k == 4) classic = 0;
@@ -8165,7 +8672,7 @@ static void land_fallbacks(void) {
         if (k == 18) np_art_box[0] = CF_VIEW_W - NP_IPOD_ART + 1; /* past its right edge */
         row->click(row->ctx, 0);
         calloc_fail = 0;
-        if (k >= 6 && k != 13 && k != 14) {
+        if (!k || (k >= 6 && k != 13 && k != 14)) {
             assert(!navs && coverflow_landing());
             int (*press)(const void *) = timer_fn;
             if (k == 10) timer_fail = 1; /* no tick */
@@ -8181,7 +8688,7 @@ static void land_fallbacks(void) {
         }
         assert(navs == 1 && !strcmp(nav_to, "playing_page") && !coverflow_landing() && !land_tex && !land_back);
         assert(frames == 1 && panel->visible);
-        layout_centred = 0, mem_kb = ~0u, frame_fail = 0, classic = 1, timer_fail = 0, np_opens = 1, offline_ok = 1;
+        layout_centred = card_centred = 0, mem_kb = ~0u, frame_fail = 0, classic = 1, timer_fail = 0, np_opens = 1, offline_ok = 1;
         np_art_box[0] = SPOT_ART_X, np_art_box[1] = NP_IPOD_ART_Y, np_art_box[2] = NP_IPOD_ART, np_art_box[3] = NP_IPOD_ART + 40;
         close_page();
     }
@@ -8208,6 +8715,577 @@ static void land_fallbacks(void) {
     close_page();
     light = 0, art_h = 160;
     land_setup(0);
+}
+
+/* Centred Now Playing opened by a pick, full screen or under the status bar: Cover Flow's page 26 rows down, as on the
+   Q2, and a square image. */
+static void centred_page(int full, int side) {
+    layout_centred = 1;
+    ((int *)page->raw)[W_Y / 4] = 26;
+    memcpy(np_win_box, full ? (int[]){ 0, 0, 375, 320 } : (int[]){ 0, 26, 375, 294 }, 16);
+    np_art_box[0] = (375 - side) / 2, np_art_box[1] = full ? 12 : 8, np_art_box[2] = np_art_box[3] = side;
+}
+static void centred_off(void) {
+    layout_centred = card_centred = 0, np_ground_is = 0;
+    memcpy(np_win_box, (int[]){ 0, 0, 375, 294 }, 16);
+    memcpy(np_art_box, (int[]){ SPOT_ART_X, NP_IPOD_ART_Y, NP_IPOD_ART, NP_IPOD_ART + 40 }, 16);
+}
+#define GROUND 0xff3c2814u /* a color_t: red 20, green 40, blue 60 */
+#define GROUND_BGRA 0xff14283cu
+
+/* Now Playing's window as it paints: its ground, its art's own paint, then the landing over it. */
+static void centred_paint(int full) {
+    screen_on = 1, screen_at[0] = 0, screen_at[1] = full ? 0 : 26, fills = 0;
+    for (int i = 0; i < 375 * 320; ++i) screen[i] = i / 375 >= screen_at[1] ? GROUND_BGRA : 0xff777777u; /* the bar */
+    int *a = (int *)W(np_art)->raw;
+    screen_at[0] += a[0], screen_at[1] += a[1];
+    coverflow_paint(np_art, land_canvas);
+    screen_at[0] -= a[0], screen_at[1] -= a[1];
+    coverflow_paint(np_win, land_canvas);
+    screen_on = 0;
+}
+static void centred_landing(void) {
+    land_setup(1);
+    for (int k = 0; k < 4; ++k) { /* full screen or not, the cover square or wide */
+        int full = !(k & 1), side = full ? 209 : 187, top = full ? 12 : 26 + 8, left = (375 - side) / 2;
+        art_h = k & 2 ? 120 : 160;
+        light = k == 3, card_page = light ? GROUND_BGRA & 0xffffffu : 0; /* card paper, no cover colour */
+        widget *panel = land_panel("Folder"), *row = row_under(panel, 0);
+        centred_page(full, side);
+        np_ground_is = 0; /* Now Playing has not read its cover yet: the paper */
+        navs = 0, clock_ms = 1000;
+        row->click(row->ctx, 0);
+        assert(coverflow_landing() && land_tex);
+        unsigned *tex = land_tex; /* a wide cover's bars: none, for the ground to show */
+        assert(!tex[80] == !!(k & 2) && !tex[159 * 160 + 80] == !!(k & 2) && tex[80 * 160 + 80] >> 24 == 255);
+        int (*press)(const void *) = timer_fn;
+        press(0);
+        int (*tick)(const void *) = timer_fn;
+        assert(navs == 1 && coverflow_landing() && frames == 2 && timer_ms == 16);
+        /* the first paint: the panel where it stood on the screen, 26 + 9 down, in either window */
+        centred_paint(full);
+        assert(screen[(35 + 120) * 375 + 45] == 0xff302010u && screen[(35 + 284) * 375 + 40 + 293] == 0xff302010u);
+        assert(screen[319 * 375] == (0xff000000u | card_page)); /* the paper, to the screen's last row */
+        assert(screen[0] == (full ? 0xff000000u : 0xff777777u)); /* and its first, but under a status bar */
+        /* the cover read meanwhile: its colour comes in with Now Playing, in every pixel off the face */
+        if (!light) np_ground_is = GROUND;
+        assert(land_run(tick, 1200) == 8);
+        centred_paint(full);
+        if (light) assert(screen[319 * 375] == GROUND_BGRA); /* the paper's veil */
+        assert(land_run(tick, 1300) == 8 && coverflow_turning());
+        centred_paint(full);
+        assert(screen[319 * 375] == GROUND_BGRA && screen[319 * 375 + 374] == GROUND_BGRA);
+        /* landed: held at the art's place in its own paint, the ground round it and under its bars */
+        assert(land_run(tick, 1600) == 0 && !coverflow_turning() && coverflow_landing());
+        centred_paint(full);
+        for (int y = 0; y < 320; ++y) for (int x = 0; x < 375; ++x) {
+            unsigned p = screen[y * 375 + x];
+            int in = x >= left && x < left + side && y >= top && y < top + side;
+            int v = in ? (y - top) * 160 / side : 0;
+            if (!in) assert(p == (!full && y < 26 ? 0xff777777u : GROUND_BGRA));
+            else { /* between the texel there and those beside it, or a wide cover's bar */
+                int u = (x - left) * 160 / side, lo[3] = { 255, 255, 255 }, hi[3] = { 0 }, bar = 0;
+                for (int dv = -1; dv <= 1; ++dv) for (int du = -1; du <= 1; ++du)
+                    if (v + dv >= 0 && v + dv < 160 && u + du >= 0 && u + du < 160) {
+                        unsigned t = tex[(v + dv) * 160 + u + du];
+                        bar |= !t;
+                        for (int c = 0; t && c < 3; ++c) {
+                            int b = (int)(t >> 8 * c & 255);
+                            lo[c] = b < lo[c] ? b : lo[c], hi[c] = b > hi[c] ? b : hi[c];
+                        }
+                    }
+                for (int c = 0; c < 3 && !(bar && p == GROUND_BGRA); ++c)
+                    assert((int)(p >> 8 * c & 255) >= lo[c] && (int)(p >> 8 * c & 255) <= hi[c]);
+            }
+        }
+        assert(screen[(top + side / 2) * 375 + 187] != GROUND_BGRA);
+        /* handed over as Left's: to its own art once that is this song's */
+        np_ready = 1, clock_ms += 50;
+        assert(tick(0) == 0 && invalidated == np_art);
+        land_gone_all(panel);
+        fills = 0, coverflow_paint(np_art, land_canvas);
+        assert(!fills); /* and its paint its own again */
+        close_page(), shim_queue = 0; /* the page's own */
+        assert(!frames);
+        centred_off();
+    }
+    light = 0, card_page = 0, art_h = 160;
+    /* What it can't land on: Now Playing as it opened, nothing left. The art past each edge, no memory for the taller
+       frame, a window lower than Cover Flow's page. */
+    for (int k = 0; k < 6; ++k) {
+        widget *panel = land_panel("Folder"), *row = row_under(panel, 0);
+        centred_page(1, 209);
+        if (k == 0) np_art_box[0] = -1;
+        if (k == 1) np_art_box[1] = -1;
+        if (k == 2) np_art_box[0] = 375 - 208;
+        if (k == 3) np_art_box[1] = 320 - 208;
+        if (k == 5) np_win_box[1] = 40;
+        navs = 0, row->click(row->ctx, 0);
+        int (*press)(const void *) = timer_fn;
+        frame_fail = k == 4;
+        press(0);
+        frame_fail = 0;
+        assert(navs == 1 && !coverflow_landing() && !land_tex && !land_back && frames == 1 && panel->visible);
+        centred_off();
+        close_page(), shim_queue = 0;
+    }
+    land_setup(0);
+}
+
+/* Return from Centred (back_close): the panel shut at once, and the cover flies from where Centred had it to the shelf.
+   Full screen its top 14 rows start over the status bar, drawn there with no step at the seam; the cover's colour gives
+   way to the shelf's paper, everywhere at once, over back_at ms; and at the end the screen is the still shelf's. */
+int land_key(unsigned), back_frame(void);
+static widget *back_bar;
+static unsigned bar_px(int x, int y) { return 0xff000000u | (unsigned)(200 - y) * 0x010101u; }
+/* A frame as the window manager paints it; bar_last: the bar after the page, the other order. */
+static void back_screen(int bar_last) {
+    widget *sl = slide(), *covers = &w[sl->parent];
+    screen_on = 1, fills = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == bar_last) {
+            for (int i = 0; i < 26 * 375; ++i) screen[i] = bar_px(i % 375, i / 375);
+            screen_at[0] = screen_at[1] = 0;
+            coverflow_paint(back_bar, land_canvas);
+        } else {
+            for (int i = 26 * 375; i < 320 * 375; ++i) screen[i] = 0xff000000u; /* the page, its captions left out */
+            screen_at[0] = 0, screen_at[1] = 26;
+            coverflow_paint(sl, land_canvas);
+            coverflow_paint(covers, land_canvas);
+            coverflow_paint(page, land_canvas);
+        }
+    }
+    screen_on = 0;
+}
+/* Centred opened by a pick, its cover landed (or, short of memory, never flown) and the page under it: ready to close. */
+static void centred_opened(int full, int side, unsigned ground) {
+    widget *panel = land_panel("Folder"), *row = row_under(panel, 0);
+    centred_page(full, side);
+    ((int *)page->raw)[W_W / 4] = 375, ((int *)page->raw)[W_H / 4] = 294;
+    back_bar = placed(make(0, "view"), 0, 0, 375, 26);
+    *(void **)system_bar = back_bar;
+    np_ground_is = ground, np_ready = 1, clock_ms = 1000;
+    row->click(row->ctx, 0);
+    if (coverflow_landing()) {
+        int (*press)(const void *) = timer_fn;
+        press(0);
+        int (*tick)(const void *) = timer_fn;
+        centred_paint(full);
+        land_run(tick, 1600);
+        clock_ms += 50;
+        assert(tick(0) == 0);
+    }
+    assert(!coverflow_landing() && np_close && frames == 1);
+    timer_fn = 0;
+    wm_stack[0] = page, wm_stack[1] = np_win, wm_n = 2;
+}
+static void centred_closed(void) {
+    pressed = 0;
+    close_page(), shim_queue = 0;
+    assert(!frames);
+    wm_n = 0, *(void **)system_bar = 0, np_ready = 0, np_close = 0, timer_fn = 0;
+    centred_off();
+}
+/* Left and both sizes of Centred: the player's image arrives late.
+   One-pixel stripes across its middle; the upper right and lower left must not trade places. */
+static void player_flights(void) {
+    static unsigned left[NP_IPOD_ART * (NP_IPOD_ART + 40)];
+    land_setup(1);
+    cf_style_t *c = &shim_themes[1].cf;
+    c->land_back_ms = shipped.land_back_ms, c->land_back_at = shipped.land_back_at;
+    c->land_back_step = shipped.land_back_step, c->land_back_out = shipped.land_back_out;
+    for (int k = 0; k < 6; ++k) {
+        int flat = k > 0 && k < 4, full = k == 1, fail = k >= 3, n = flat ? (full ? NP_CENT_ART : 187) : NP_IPOD_ART;
+        widget *panel = land_panel("Folder"), *row = row_under(panel, 0);
+        if (flat) centred_page(full, n);
+        back_bar = placed(make(0, "view"), 0, 0, 375, 26);
+        *(void **)system_bar = back_bar;
+        clock_ms = 1000, player_reads = np_ready = 0;
+        row->click(row->ctx, 0);
+        int (*press)(const void *) = timer_fn;
+        press(0);
+        int (*tick)(const void *) = timer_fn;
+        player_side = (unsigned)(flat ? n : 2 * n);
+        for (unsigned y = 0; y < player_side; ++y) for (unsigned x = 0; x < player_side; ++x)
+            player_art[y * player_side + x] = y < player_side / 3 ? 0xff0000ffu :
+                                              x < player_side / 3 ? 0xffff0000u : x % 2 ? ~0u : 0xff000000u;
+        image_base_set_image(np_art, "player.jpg");
+        land_paint_now();
+        assert(land_run(tick, 1240) == 8 && land_back && land_tex && !player_reads);
+        /* Left needs 647 KiB over the 16 MiB reserve for the frame and its
+           temporary texture. A KiB short, don't even load the player's bitmap. */
+        int low = k == 5;
+        if (!flat) mem_kb = 16384 + 647 - low;
+        np_ready = 1, calloc_fail = fail && !low;
+        assert(tick(0) == 8 && land_ends_at(1240 + shipped.land_ms));
+        assert(land_run(tick, 1490) == 8 && !land_back);
+        calloc_fail = 0;
+        assert(player_reads == !low && !!player_tex == !fail && !!land_tex == fail);
+        if (!fail) {
+            /* The last moving frame must already show Now Playing's fine lines.
+               Left's slant samples them in perspective and settles a few ticks earlier. */
+            if (!flat) slant_render(left, n, n, n + 40, player_art, 2 * n, scheme()->paper & 255);
+            const unsigned *still = flat ? player_art : left;
+            for (int before = flat ? 8 : 56; before > 0; before -= 16) {
+                assert(land_run(tick, 1240 + shipped.land_ms - before) == 8 && land_paint_now() == 1);
+                int edge = before > 8; /* partial coverage until the last tick */
+                for (int j = 12; j < n - 12; ++j) {
+                    const unsigned *row = shown + (np_art_box[1] + j) * 375 + np_art_box[0];
+                    assert(!memcmp(row + edge, still + j * n + edge, (n - 2 * edge) * 4));
+                }
+            }
+        }
+        assert(land_run(tick, 1240 + shipped.land_ms) == 0);
+        clock_ms += 50;
+        if (fail) assert(!tick(0)); /* the usual hold with the small picture */
+        assert(!coverflow_landing() && !player_tex && !land_tex && player_reads == !low);
+        wm_stack[0] = page, wm_stack[1] = np_win, wm_n = 2, timer_fn = 0;
+        if (fail && !low) mem_kb = 1;
+        np_close(np_close_ctx, 0);
+        coverflow_slant_close(); /* np_gone: Return must own the pixels it still needs */
+        mem_kb = ~0u, top_window = page;
+        assert(timer_fn && !!player_tex == !fail && player_reads == 2u - fail - low);
+        back_screen(full);
+        if (!fail) {
+            int x = np_art_box[0], y = np_art_box[1] + (full ? 0 : 26);
+            assert(screen[(y + n / 5) * 375 + x + n / 2] == 0xffff0000u);
+            assert(screen[(y + n / 2) * 375 + x + n / 5] == 0xff0000ffu);
+            if (flat) for (int i = n / 2; i < n - 4; ++i)
+                assert(screen[(y + n / 2) * 375 + x + i] == (i % 2 ? ~0u : 0xff000000u));
+            if (!flat) for (int j = 12; j < n - 12; ++j) for (int i = 0; i < n; ++i)
+                assert(screen[(y + j) * 375 + x + i] == texel(left[j * n + i]));
+            if (full) assert(screen[18 * 375 + 187] == 0xffff0000u);
+        }
+        clock_ms += 610;
+        assert(timer_fn(0) == 8);
+        back_screen(!full);
+        assert(!land_key(KEY_NEXT) && !player_tex);
+        player_side = 0;
+        centred_closed();
+    }
+    c->land_back_ms = c->land_back_at = c->land_back_step = c->land_back_out = 0;
+    land_setup(0);
+}
+static void centred_way_back(void) {
+    land_setup(1);
+    cf_style_t *c = &shim_themes[1].cf;
+    c->land_back_ms = shipped.land_back_ms, c->land_back_at = shipped.land_back_at;
+    c->land_back_step = shipped.land_back_step, c->land_back_out = shipped.land_back_out;
+    assert(c->land_back_ms == 600 && c->land_back_at == 250);
+    static unsigned still[320 * 375], first[320 * 375];
+    for (int k = 0; k < 18; ++k) { /* 0, 1: full screen (the bar painted first, then last); 2: under the bar; 3: no colour read;
+                                      then what has no flight, and what cuts one short */
+        int full = k != 2, side = full ? 209 : 187, top = full ? 12 : 34, left = (375 - side) / 2, last = k == 1;
+        centred_opened(full, side, k == 3 ? 0 : GROUND);
+        if (k == 4) card_centred = 1;
+        if (k == 5) shim_queue = 0;                          /* nothing playing */
+        if (k == 6) wm_stack[0] = back_bar;                  /* another page under it */
+        if (k == 7) frame_fail = 1;                          /* no memory for the bar's part */
+        if (k == 8) ((int *)W(np_art)->raw)[W_H / 4] = 208;  /* not square */
+        if (k == 9) *(void **)system_bar = 0;                /* no bar to draw over */
+        if (k == 10) ((int *)back_bar->raw)[W_H / 4] = 20;   /* a gap between the bar and the shelf */
+        if (k == 11) ((int *)W(np_art)->raw)[W_Y / 4] = 80;  /* past the shelf's foot */
+        if (k == 12) reduce_motion = 1;
+        if (k == 13) timer_fail = 1;
+        int held = frames;
+        np_close(np_close_ctx, 0);
+        top_window = page;
+        if (k >= 4 && k <= 13) {
+            int shut = k >= 12; /* no motion, but the shelf all the same */
+            assert(!timer_fn && frames == held && slide()->visible == shut);
+            frame_fail = timer_fail = reduce_motion = card_centred = 0;
+            goto done;
+        }
+        int (*back)(const void *) = timer_fn;
+        assert(back && timer_ms == 16 && slide()->visible && frames == held + full);
+        /* the first frame: the cover where Centred had it, whole across the seam, on Centred's colour */
+        unsigned ground = k == 3 ? 0xff000000u : GROUND_BGRA, t0 = clock_ms;
+        back_screen(last);
+        memcpy(first, screen, sizeof first);
+        for (int y = 0; y < 320; ++y) for (int x = 0; x < 375; ++x) {
+            unsigned p = screen[y * 375 + x];
+            int in = x >= left && x < left + side && y >= top && y < top + side;
+            if (!in && x > left - 12 && x < left + side + 12) assert(p == (!full && y < 26 ? bar_px(x, y) : ground));
+        }
+        int rows = 0;
+        for (int y = top; y < top + side; ++y) rows += screen[y * 375 + 187] != ground;
+        assert(rows > side * 9 / 10);
+        /* on: the same frame whichever paints first, the ground one colour above, beside and below the shelf */
+        for (int at = 16; at < 900; at += 16) {
+            clock_ms = t0 + (unsigned)at;
+            invalidated = 0, page_repaints = bar_repaints = 0;
+            if (k == 14 && at > 300) top_window = np_win; /* a page over it */
+            if (k == 15 && at > 300) pressed = 1;         /* a touch */
+            if (k == 16 && at > 300) { /* the wheel: over at once, its own work still to do */
+                assert(!land_key(KEY_NEXT) && frames == 1 && !back_frame());
+                break;
+            }
+            if (k == 17 && at > 300) break;               /* Cover Flow closing */
+            int more = back(0);
+            if (k >= 14 && at > 300) {
+                assert(more == 0 && frames == 1);
+                break;
+            }
+            assert(more == (at < 900 ? 8 : 0));
+            /* outside the shelf's frame, only what changes: the page as long as the ground fades and once more, the bar
+               also under the cover, and nothing once that is clear of it */
+            int fading = at < c->land_back_at + 16;
+            assert(page_repaints == fading && (!fading || bar_repaints == full));
+            if (at == 304) assert(bar_repaints == full);
+            if (at > 800) assert(!bar_repaints);
+            back_screen(last);
+            memcpy(still, screen, sizeof still);
+            back_screen(!last);
+            if (full) assert(!memcmp(still, screen, sizeof still));
+            if (at < 250) {
+                unsigned a = screen[319 * 375 + 5], b = screen[(26 + c->view_h - 1) * 375 + left - 40];
+                for (int i = 0; i < 24; i += 8) assert(abs((int)(a >> i & 255) - (int)(b >> i & 255)) <= 2);
+            } else if (at >= 256 + 16)
+                assert(screen[319 * 375 + 5] == 0xff000000u);
+            if (at == 304 && full) { /* the cover between the two: over the bar still, its columns unbroken at the seam */
+                int over = 0;
+                for (int x = 0; x < 375; ++x) over += screen[25 * 375 + x] != bar_px(x, 25);
+                assert(over > 170 && over < 209);
+            }
+        }
+        if (k < 14) { /* the end: the shelf at rest, the bar its own, the strip gone */
+            clock_ms = t0 + 900;
+            assert(back(0) == 0 && frames == 1);
+            back_screen(last);
+            for (int i = 0; i < 26 * 375; ++i) assert(screen[i] == bar_px(i % 375, i / 375));
+            memcpy(still, screen, sizeof still);
+            clock_ms += 5000, back_screen(last);
+            assert(!memcmp(still, screen, sizeof still) && memcmp(still, first, sizeof still));
+        }
+    done:
+        centred_closed();
+    }
+    c->land_back_ms = c->land_back_at = c->land_back_step = c->land_back_out = 0;
+    land_setup(0);
+}
+/* A cover not square, Return from Centred: its bars are Centred's ground until the cover leaves, as round it, and the
+   shelf's black at the end; the picture between them is never touched, and nor is the slot's texture once a frame is drawn. */
+static void centred_way_back_bars(void) {
+    land_setup(1);
+    cf_style_t *c = &shim_themes[1].cf;
+    c->land_back_ms = shipped.land_back_ms, c->land_back_at = shipped.land_back_at;
+    c->land_back_step = shipped.land_back_step, c->land_back_out = shipped.land_back_out;
+    static unsigned end[320 * 375];
+    static const int sizes[][2] = { { 160, 120 }, { 120, 160 }, { 2, 160 }, { 1, 160 }, { 160, 1 } };
+    for (unsigned s = 0; s < sizeof sizes / sizeof *sizes; ++s) for (int k = 0; k < 6; ++k) {
+        /* Either page in dark or Light Mode on a colour, or in Light Mode on its paper. */
+        int full = k & 1, half = k / 2, side = full ? 209 : 187, top = full ? 12 : 34, left = (375 - side) / 2;
+        art_w = sizes[s][0], art_h = sizes[s][1];
+        int tall = art_w < art_h;
+        light = half > 0, card_page = half == 2 && full ? 0xe0c8b0 : 0;
+        centred_opened(full, side, half < 2 ? GROUND : 0);
+        np_close(np_close_ctx, 0);
+        top_window = page;
+        int (*back)(const void *) = timer_fn;
+        assert(back);
+        unsigned t0 = clock_ms, picture = 0;
+        /* one bar's middle and the other's */
+        int at[2][2] = { { left + (tall ? 14 : side / 2), top + (tall ? side / 2 : 16) },
+                         { left + (tall ? side - 15 : side / 2), top + (tall ? side / 2 : side - 17) } };
+        for (int ms = 0; ms < 250; ms += 16) {
+            clock_ms = t0 + (unsigned)ms;
+            if (ms) back(0);
+            back_screen(ms / 16 % 2); /* alternate paint order */
+            for (int i = 0; i < 2; ++i) {
+                unsigned p = screen[at[i][1] * 375 + at[i][0]];
+                assert(p == screen[(top + side + 6) * 375 + 187]); /* the shelf, under the cover */
+                if (!ms) assert(p == (half < 2 ? GROUND_BGRA : 0xff000000u | (scheme()->paper & 0xffffffu)));
+            }
+            /* A single row or column lands on texel 79, just short of the centre. */
+            unsigned p = screen[(top + side / 2 - 1) * 375 + 186];
+            if (!ms) picture = p;
+            assert(p == picture && p != 0xff000000u && p != screen[at[0][1] * 375 + at[0][0]]);
+        }
+        int x = tall ? 187 - 70 : 187, y = 26 + cfs.top + (tall ? 80 : 10);
+        clock_ms = t0 + 700, back(0), back_screen(0);
+        unsigned bar = screen[y * 375 + x] & 0xffffffu;
+        assert(light ? bar && bar < (scheme()->paper & 0xffffffu) : !bar);
+        clock_ms = t0 + 900;
+        assert(back(0) == 0);
+        back_screen(0);
+        memcpy(end, screen, sizeof end);
+        assert(end[y * 375 + x] == 0xff000000u && end[y * 375 + (tall ? 187 + 70 : 187)] == 0xff000000u);
+        clock_ms += 5000, back_screen(0);
+        assert(!memcmp(end, screen, sizeof end));
+        centred_closed();
+    }
+    /* Even without a landing the shelf knows which texels are bars. */
+    art_w = 160, art_h = 120, light = 0, card_page = 0;
+    mem_kb = 1000;
+    centred_opened(1, 209, GROUND);
+    mem_kb = ~0u;
+    np_close(np_close_ctx, 0), top_window = page;
+    assert(timer_fn);
+    back_screen(0);
+    assert(screen[28 * 375 + 187] == GROUND_BGRA && screen[28 * 375 + 78] == GROUND_BGRA);
+    centred_closed();
+    art_w = art_h = 160;
+    c->land_back_ms = c->land_back_at = c->land_back_step = c->land_back_out = 0;
+    land_setup(0);
+}
+
+/* Reduce Motion: Centre on a cover shows its album's panel at once and Return the covers; a track plays with Now Playing
+   open at once, the panel standing as it was. Turned on or off while a turn or a landing runs, what runs ends by itself. */
+static void reduced_motion(void) {
+    land_setup(1);
+    for (int mid = 0; mid < 2; ++mid) { /* on before the page opens; on with the panel turning */
+        reduce_motion = !mid;
+        open_page();
+        int created = frame_asks, captured = offline_asks;
+        frame_fail = !mid; /* no room for a turn, still room for the panel */
+        laid_out = 0;
+        widget *s = slide(), *cv = &w[s->parent];
+        int a = 0;
+        while (strcmp(names[a], "Folder")) ++a;
+        *(int *)(s->raw + SLIDE_INDEX) = a, *(int *)(s->raw + SLIDE_OFFSET) = 0;
+        w[s->kids[a]].click(w[s->kids[a]].ctx, 0);
+        int (*f)(const void *) = timer_fn;
+        timer_fn = 0, f(0);
+        if (mid) {
+            assert(coverflow_turning() && timer_fn);
+            reduce_motion = 1, f = timer_fn, clock_ms += 270;
+            assert(f(0) == 0);
+            timer_fn = 0;
+        }
+        widget *panel = panel_of();
+        assert(!coverflow_turning() && !timer_fn && panel && panel->visible && frames == 1 && !s->visible);
+        assert(laid_out == panel);
+        frame_fail = 0;
+        static int canvas[32];
+        static char lcd[0x200];
+        *(void **)((char *)canvas + CANVAS_LCD) = lcd;
+        moves = 0;
+        coverflow_paint(cv, canvas);
+        assert(moves == 2); /* the shelf parted around it, as at rest */
+        top_window = page, navs = 0;
+        widget *row = row_under(panel, 0);
+        unsigned asks = mem_asks;
+        row->click(row->ctx, 0);
+        assert(navs == 1 && !strcmp(nav_to, "playing_page") && !coverflow_landing() && !land_tex && !land_back);
+        assert(frames == 1 && panel->visible && mem_asks == asks && !timer_fn);
+        top_window = page;
+        key(KEY_RETURN);
+        assert(!coverflow_turning() && !timer_fn && s->visible && cv->visible && !cv->numb && frames == 1);
+        assert(frame_asks == created + mid && offline_asks == captured + mid); /* only the animated open */
+        close_page();
+        assert(!frames);
+    }
+    /* Off again: the turn and the landing. On with the cover in flight: it lands all the same. */
+    reduce_motion = 0;
+    widget *panel = land_panel("Folder"), *row = row_under(panel, 0);
+    row->click(row->ctx, 0);
+    int (*press)(const void *) = timer_fn;
+    assert(coverflow_landing() && press);
+    press(0);
+    int (*tick)(const void *) = timer_fn;
+    land_paint_now();
+    reduce_motion = 1;
+    land_run(tick, clock_ms + shipped.land_ms);
+    assert(coverflow_landing() && !coverflow_turning());
+    np_ready = 1, clock_ms += 50;
+    assert(tick(0) == 0);
+    np_ready = 0;
+    land_gone_all(panel);
+    close_page();
+    reduce_motion = 0;
+    land_setup(0);
+}
+
+/* Reduce Motion and the thumb: the covers follow the finger, and the pass that sees it lift lands them on the album they'd
+   have come to rest on without it: from part-way, a fast turn, the way into letters, letters held or (Fast Navigation off)
+   named as the covers go, and either way round. late: turned on only with the coast or the fold under way. */
+static void reduced_thumb(void) {
+    const cf_style_t fixture = shim_themes[1].cf;
+    shim_themes[1].cf = shipped;
+    int seen[5] = { 0 }; /* albums, the entry, letters, Fast Navigation off's, a fold */
+    for (int big = 0; big < 2; ++big) {
+        big_library = big;
+        open_classic();
+        widget *s = slide(), *cv = &w[s->parent];
+        int *index = (int *)(s->raw + SLIDE_INDEX), *offset = (int *)(s->raw + SLIDE_OFFSET);
+        top_window = page;
+        th_pass(0, 17);
+        for (int rate = 20; rate <= 190; rate += 17)
+            for (int ms = 100; ms <= 2600; ms += 230)
+                for (int k = 0; k < 8; ++k) { /* on, back, late */
+                    static int rest, lit;
+                    int on = k & 1, back = k >> 1 & 1, late = k >> 2;
+                    reduce_motion = 0, *index = 3, clock_ms += 3000;
+                    th_rest();
+                    reduce_motion = on && !late;
+                    unsigned was = letter_shown;
+                    letter_shown = 0;
+                    th_down();
+                    for (int t = 0, u = 0; t < ms; t += 17) {
+                        int to = (int)(rate * 200 / 36.f * (float)(t + 17) / 1000);
+                        th_pass(back ? to - u : u - to, 17), u = to;
+                    }
+                    int jump = th[T_JUMP] != 0, entry = jump && th[T_ENTER] > 0;
+                    wheel_held = 0, th_pass(0, 17); /* under contact_ms: still the finger's */
+                    if (late) for (int i = 0; i < 400 && th[T_ON] && (jump ? !th[T_FOLD] : i < 4); ++i) th_pass(0, 17);
+                    if (!on) {
+                        lit = letter_shown != 0, letter_shown = was;
+                        th_rest(), rest = *index;
+                        continue;
+                    }
+                    seen[entry ? 1 : jump ? 2 : lit ? 3 : 0] = 1, seen[4] |= th[T_FOLD] != 0;
+                    letter_shown = was;
+                    reduce_motion = 1;
+                    for (int i = 0; i <= shipped.contact_ms / 17; ++i) th_pass(0, 17); /* as th_rest's passes */
+                    assert(*offset == -(int)th[T_GOAL] * shipped.stride && th[T_POS] == th[T_GOAL] && !th[T_FOLD] && !th[T_JUMP] && !th[T_VEL] && !th[T_LEAD] && !th[T_ARCH]);
+                    char named[64];
+                    snprintf(named, sizeof named, "%s", album_caption(cv));
+                    th_rest();
+                    assert(*index == rest && !strcmp(named, names[rest]) && !strcmp(album_caption(cv), named));
+                }
+        /* Fast Navigation off: arcs with a short lift each add up to letters, on as off. */
+        for (int on = 0; !big && on < 2; ++on) {
+            reduce_motion = on, *index = 3, clock_ms += 3000;
+            int l0 = letters;
+            for (int arc = 0; arc < 6; ++arc) {
+                th_down();
+                th_spin(100, 725);
+                wheel_held = 0;
+                for (int i = 0; i < 5; ++i) th_pass(0, 17);
+            }
+            assert(letters > l0);
+            th_rest();
+            assert(!*offset);
+        }
+        /* A tap before the lift registers mustn't open the album named ahead of the moving covers.
+           Once landed, the next tap steps one cover even while the count towards letters drains. */
+        for (int on = 0; !big && on < 2; ++on) {
+            reduce_motion = on, *index = 3, clock_ms += 3000;
+            th_down();
+            for (int i = 0; i < 24; ++i) th_pass(-9, 17);
+            wheel_held = 0;
+            th_pass(0, 17);
+            assert(th[T_ON] && th[T_POS] != th[T_GOAL]);
+            int at = *index, from = *offset, mid = CF_TOP + 80, g = glides;
+            touch_at(EVT_POINTER_DOWN, CF_CX, mid, clock_ms);
+            assert(*index == at && *offset == from);
+            touch_at(EVT_POINTER_UP_BEFORE, CF_CX, mid, clock_ms + 80);
+            assert(!timer_fn && glides == g);
+            for (int i = 0; i < 4; ++i) th_pass(0, 17);
+            assert(th[T_ON]);
+            int side = CF_CX + CF_X1 * CF_EYE / (CF_EYE + CF_Z1);
+            touch_at(EVT_POINTER_DOWN, side, mid, clock_ms);
+            touch_at(EVT_POINTER_UP_BEFORE, side, mid, clock_ms + 80);
+            cf_thumb(th);
+            assert(on ? !th[T_ON] && glides == g + 1 && glide_goal == -shipped.stride
+                      : th[T_ON] && glides == g && *index == at);
+            th_rest();
+        }
+        leave_page();
+    }
+    for (int i = 0; i < 5; ++i) assert(seen[i]);
+    reduce_motion = 0, big_library = 1;
+    shim_themes[1].cf = fixture;
 }
 
 int main(void) {
@@ -8382,6 +9460,7 @@ int main(void) {
     edge_drawn();
     flip_frames();
     land_geometry();
+    land_geometry_flat();
     land_frames();
     sorting();
     unlettered_sorts();
@@ -8401,15 +9480,24 @@ int main(void) {
     land_lifecycle();
     land_clock();
     land_fallbacks();
+    centred_landing();
+    player_flights();
+    centred_way_back();
+    centred_way_back_bars();
+    reduced_motion();
     scoped_pages();
     also_appears();
+    favourites_after_guests();
     cancel_build();
+    usb_storage_mid_build();
+    card_fills_mid_build();
     unknown_resume();
     playlist_art_files();
     playlist_art_crash();
     playlist_art_kills();
     playlist_art_order();
     playlist_art_gone();
+    playlist_art_full();
     playlist_covers();
     playlist_covers_back();
     playlist_art_messy();
@@ -8712,6 +9800,7 @@ int main(void) {
     loader_test();
     no_more_reset();
     playlist_art_refresh_cf(); /* last: Refresh empties the cache the tests above share */
+    reduced_thumb();
     return 0;
 }
 """
@@ -8770,7 +9859,7 @@ def main():
     cf_style.append('-DCF_SHIPPED={ ' + ', '.join(f'.{f[3:]} = {v}' for f, v in classic_light.items() if f.startswith('cf.')) + ' }')
     cf_style.append('-DCF_SHIPPED0={ ' + ', '.join(f'.{f[3:]} = {v}' for f, v in builtins()[0].items() if f.startswith('cf.')) + ' }')
     cf_style.append('-DCF_SHIPPED2={ ' + ', '.join(f'.{f[3:]} = {v}' for f, v in builtins()[2].items() if f.startswith('cf.')) + ' }')
-    cf_style.append('-DPINNED_FRAMES=0x055534d4u')
+    cf_style.append('-DPINNED_FRAMES=0x3c0f81b4u')
     # The built-in numbers the checks use, as these files have them
     cf_style += [f'-D{k}={v}' for k, v in re.findall(r'^#define (CF_FOLD_MS|CF_ENTER_SPEED|FOLD_FROM|FOLD_TO|ENTER_RUN|LD_SLOTS|FX_ENTER_MS|FX_LETTERS_MS|FX_SLACK_MS|FX_LATE_MS|HALF_GAP_MS) (\d+)',
                                                  ''.join((ROOT/'patch'/f).read_text() for f in ('coverflow.h', 'coverflow_render.c', 'coverflow_letters.c', 'coverflow_loader.c')), re.M)]
@@ -8881,7 +9970,7 @@ def main():
           ' Sort by artist, year, recently added, most played and random, kept across opens, passed; an artist\'s albums alone passed;'
           ' Home art sources, fit, clip, cache and Split/Full layout in every theme, and Classic\'s pane, passed; Classic\'s slanted art and its one frame\'s key passed;'
           ' playlist art (own picture, 2x2, bad picture, songs changed mid-build, card full or gone) passed; playlists as covers (captions, art filling in, no letters, Centre, the Classic turn-over, Return) passed;'
-          ' Classic\'s flip into an album\'s panel and back, the scoped pages\' cards, Go to Album, the Cancel row and the Unknown Album card\'s resume after a restart passed.')
+          ' Classic\'s flip into an album\'s panel and back, the scoped pages\' cards, Go to Album, the Cancel row, a card that fills mid-build and the Unknown Album card\'s resume after a restart passed.')
 
 
 if __name__ == '__main__':

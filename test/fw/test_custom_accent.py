@@ -1,0 +1,238 @@
+"""Appearance's Custom swatch, editor, saved input and the colours drawn from it."""
+import ctypes as C
+import colorsys
+import struct
+
+import pytest
+
+import host
+from conftest import Config, Files, O, rgba
+from test_card_theme import scheme
+from test_card_theme_colors import ratio
+from test_nav_display_library import Ui, appearance, button_of, free, pick, picks, readings, remember_looks, theme_of, theme_picker, writes
+from test_nav_paint import Canvas, bitmaps, image_add, px, strings  # noqa: F401
+from test_nav_painters import Page, text_ink
+
+INI = '/mnt/data/config.ini'
+CUSTOM = O['CUSTOM_ACCENT']
+SLOTS = ['MINIMAL_ACCENT', 'CLASSIC_LIGHT_ACCENT', 'ACCENT', 'CLASSIC_LIGHT_ACCENT']
+OLD = {6: 0x903868, 8: 0x647f34, 10: 0xffbbdd, 11: 0xc3281c}
+
+
+def saved(key, rgb):
+    return {key: CUSTOM, **{key + '_' + c: rgb >> shift & 255 for c, shift in zip('RGB', (16, 8, 0))}}
+
+
+def config(values):
+    return b'[PLAYSET]\nVOLUME=23\n[SYSSET]\n[IPOD]\n' + ''.join(f'{k}={v}\n' for k, v in values.items()).encode()
+
+
+def editor(fw, **values):
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    ui = Ui(fw)
+    page = appearance(fw, ui, **values)
+    ui.click(button_of(page.view(), 'Accent'))
+    picker = page.view()
+    ui.click(button_of(picker, 'Custom'))
+    assert page.title() == 'Custom'
+    return ui, page, picker
+
+
+def preview(fw):
+    canvas = Canvas(fw)
+    fw.fn('accent_preview', None, C.c_void_p)(canvas.p)
+    labels = [t[0] for t in canvas.texts]
+    assert labels[:4] == ['Hue', 'Strength', 'Hex', '#']
+    assert labels[10] == 'Apply'
+    return int(''.join(labels[4:10]), 16), labels[11:], canvas.rounded[-1][1], canvas.texts[10][2]
+
+
+def turn(fw, page, *steps):
+    edit = fw.fn('edit_key', C.c_int, C.c_void_p, C.c_uint)
+    win = page.pages[-1].addr
+    for step in steps:
+        if step:
+            assert edit(win, O['KEY_NEXT' if step > 0 else 'KEY_PREV']) == 1
+        else:  # Centre's single-press callback
+            fw.fn('setting_edit__edit_single', C.c_int, C.c_void_p)(None)
+
+
+def tap(ui, page, x, row):
+    view = page.view()
+    win = page.pages[-1]
+    y = view.box[1] + (view.box[3] - 4 * 56) // 2 + 56 * row + 28
+    for w, kind in ((view, O['EVT_POINTER_DOWN']), (win, O['EVT_POINTER_UP_BEFORE'])):
+        event = C.create_string_buffer(64)
+        struct.pack_into('I', event, O['EVENT_TYPE'], kind)
+        struct.pack_into('ii', event, O['EVENT_X'], x, y)
+        (handler,) = [(fn, ctx) for addr, evt, fn, ctx in ui.handlers if addr == w.addr and evt == kind]
+        C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(handler[0])(handler[1], event)
+
+
+def back(ui, page):
+    win = page.pages.pop()
+    free(ui, win)
+    ui.wm.children.remove(win)
+
+
+@pytest.mark.parametrize('look', range(4))
+@pytest.mark.parametrize('old,rgb', OLD.items())
+def test_retired_selection_survives_cancel_and_is_kept_when_a_preset_is_chosen(fw, look, old, rgb):
+    key = SLOTS[look]
+    values = {'THEME': look, key: old}
+    disk = Files(fw, {INI: config(values)})
+    ui, page, picker = editor(fw, **values)
+    assert [name for name, mark in picks(picker) if mark == 'select'] == ['Custom']
+    assert scheme(fw)[0] == host.tools_theme.ACCENT_TONES[old]
+    assert preview(fw)[0] == rgb
+    turn(fw, page, 0, 1)
+    assert preview(fw)[0] != rgb
+    back(ui, page)
+    assert disk.files == {INI: config(values)} and not writes(fw)
+    assert scheme(fw)[0] == host.tools_theme.ACCENT_TONES[old]
+    ui.click(button_of(picker, 'Cobalt'))
+    assert fw.fn('accent', C.c_int)() == 4
+    for k, v in (saved(key, rgb) | {key: 4}).items():
+        assert f'{k}={v}\n'.encode() in disk.files[INI]
+
+
+def test_hex_changes_preview_only_until_apply_and_reopens_without_rounding(fw, library, tmp_path):
+    values = {'THEME': 2, 'ACCENT': 0}
+    disk = Files(fw, {INI: config(values)})
+    ui, page, picker = editor(fw, **values)
+    parent = page.pages[-3].find('scroll_view_display')
+    assert preview(fw)[0] == 0x424242
+    turn(fw, page, 1, 1, 0)
+    for steps in (3, 5, 3, 5, 3, 5):  # #777777, between the two text thresholds
+        turn(fw, page, *([1] * steps), 0)
+    requested, adjusted, fill, ink = preview(fw)
+    assert requested == 0x777777 and len(adjusted) == 1
+    actual = int(adjusted[0][1:], 16)
+    assert fill == rgba(actual) and ink == rgba(0xffffff) and ratio(actual, 0xffffff) >= 4.5
+    assert disk.files == {INI: config(values)} and readings(parent)['Accent'] == 'Graphite'
+    disk.fail_rename = True
+    turn(fw, page, 1, 0)
+    assert not fw.calls('navigator_back') and not fw.calls('image_manager_unload_all')
+    assert preview(fw)[0] == requested and disk.files == {INI: config(values)}
+    assert picks(picker)[1] == ('Graphite', 'select') and readings(parent)['Accent'] == 'Graphite'
+    disk.fail_rename = False
+    turn(fw, page, 0)
+    assert len(fw.calls('navigator_back')) == len(fw.calls('image_manager_unload_all')) == 1
+    assert readings(parent)['Accent'] == 'Custom' and picks(picker)[0] == ('Custom', 'select')
+    assert [m for _, m in picks(picker)].count('select') == 1
+    assert scheme(fw)[0][0] == actual
+    canvas = Canvas(fw)
+    fw.fn('accent_paint', None, C.c_void_p, C.c_void_p)(picker.children[0].addr, canvas.p)
+    assert canvas.rounded[-1][1] == fill
+    current = dict(line.split('=') for line in disk.files[INI].decode().splitlines() if '=' in line)
+    assert current == {k: str(v) for k, v in {'VOLUME': 23, 'THEME': 2, **saved('ACCENT', requested)}.items()}
+    back(ui, page)
+    ui.click(button_of(picker, 'Custom'))
+    assert preview(fw) == (requested, adjusted, fill, ink)
+    other = host.Fw(library, tmp_path)
+    try:
+        editor(other, **current)
+        assert scheme(other)[0][0] == actual and preview(other) == (requested, adjusted, fill, ink)
+    finally:
+        other.close()
+
+
+def test_wheel_wraps_and_touch_picks_values_digits_and_apply(fw):
+    disk = Files(fw, {INI: config({'THEME': 0})})
+    ui, page, picker = editor(fw)
+    tap(ui, page, 120, 0)
+    turn(fw, page, -1)
+    assert preview(fw)[0] == 0xffe5e8
+    turn(fw, page, 1)
+    tap(ui, page, 350, 1)
+    assert preview(fw)[0] == 0xff0000
+    tap(ui, page, 340, 2)
+    turn(fw, page, -1)
+    assert preview(fw)[0] == 0xff000f
+    tap(ui, page, 128, 2)
+    turn(fw, page, 1)
+    assert preview(fw)[0] == 0x0f000f
+    tap(ui, page, 170, 3)
+    assert len(fw.calls('navigator_back')) == 1 and picks(picker)[0] == ('Custom', 'select')
+    assert b'MINIMAL_ACCENT_B=15\n' in disk.files[INI]
+
+
+@pytest.mark.parametrize('look', range(4))
+def test_each_key_restores_its_own_input_including_zero(fw, look):
+    values = saved('ACCENT', 0) | saved('MINIMAL_ACCENT', 0xffffff) | saved('CLASSIC_LIGHT_ACCENT', 0xffbbdd)
+    ui, page, picker = editor(fw, THEME=look, **values)
+    rgb = [0xffffff, 0xffbbdd, 0, 0xffbbdd][look]
+    assert preview(fw)[0] == scheme(fw)[0][0] == rgb
+    back(ui, page)
+    ui.click(button_of(picker, 'Tidal'))
+    ui.click(button_of(picker, 'Custom'))
+    assert preview(fw)[0] == rgb and writes(fw) == [(SLOTS[look], 2)]
+
+
+def test_a_custom_accent_comes_back_with_its_theme(fw):
+    """docs/changelog.md: each theme remembers its accent, though another on its base has mixed a colour since."""
+    mixed = 0x3a7bd5
+    mine = {k: b'%d' % v for k, v in saved('MINIMAL_ACCENT', mixed).items()}
+    disk = Files(fw, {INI: config({'THEME': 0})})
+    ui, page, _ = theme_picker(fw, **mine)
+    values = remember_looks(fw, **mine)
+    shown = scheme(fw)[0][0]
+    pick(ui, page, theme_of(2))
+    values.update({k.encode(): b'%d' % v for k, v in saved('MINIMAL_ACCENT', 0x112233).items()})
+    pick(ui, page, theme_of(0))
+    assert fw.fn('accent', C.c_int)() == CUSTOM and scheme(fw)[0][0] == shown
+    kept = dict(line.split('=') for line in disk.files[INI].decode().splitlines() if '=' in line)
+    assert {k: kept[k] for k in mine} == {k: str(v) for k, v in saved('MINIMAL_ACCENT', mixed).items()}
+
+
+def test_wheel_grid_and_exact_hex_in_both_halves_and_auto(fw, st):
+    Config(fw, THEME=1, **saved('CLASSIC_LIGHT_ACCENT', 0))
+    theme = fw.fn('theme', C.c_void_p)()
+    cache = fw.fn('custom_cache', None, C.c_void_p, C.c_uint)
+    wheel = fw.fn('accent_pick__wheel_rgb', C.c_uint, C.c_int, C.c_int)
+    text = fw.fn('sel_text', C.c_uint, C.c_void_p)
+    inputs = set()
+    for hue in range(60):
+        for strength in range(1, 11):
+            rgb = wheel(hue, strength)
+            want = colorsys.hsv_to_rgb(hue / 60, strength / 10, 1)
+            assert all(abs((rgb >> k & 255) - x * 255) < 0.51 for k, x in zip((16, 8, 0), want))
+            inputs.add(rgb)
+    assert len(inputs) == 600
+    for rgb in inputs | {0, 0xffffff, 0x777777, 0x808080, 0xffff00, 0xffbbdd, 0x8f5958, 0x5e785b}:
+        cache(theme, rgb)
+        for light in (0, 1):
+            st('light').value = light
+            tones, _, s = scheme(fw)
+            fill, bottom, progress, marks, _ = tones
+            ink = text(s)
+            assert fill == bottom and ratio(ink, fill) >= 4.5
+            if max(ratio(rgb, 0xffffff), ratio(rgb, 0x171717)) >= 4.5:
+                assert fill == rgb
+            assert ratio(marks, 0xffffff) >= 3 and ratio(marks, 0xf4f4f4 if light else 0x2c2c2e) >= 3
+            assert ratio(progress, 0xcecece if light else 0x585758) >= 3
+            st('light').value = 2
+            st('light_day').value = light
+            assert scheme(fw)[0] == tones
+
+
+@pytest.mark.parametrize('look', range(4))
+@pytest.mark.parametrize('light,rgb,ink', [(0, 0, 0xffffff), (1, 0xffffff, 0x171717)])
+def test_a_selection_matching_the_page_has_an_edge_and_its_own_text(fw, st, look, light, rgb, ink):
+    values = saved(SLOTS[look], rgb) | {'LIGHT': light, 'ROUNDED': 0}
+    page = Page(fw, look, **{k: str(v).encode() for k, v in values.items()})
+    page.paint()
+    assert page.canvas.boxes == [((0, 48, 375, 48), rgba(ink), 0), ((1, 49, 373, 46), rgba(rgb), 0)]
+    assert text_ink(fw, st, page.rows[1].children[0]) == rgba(ink)
+
+
+@pytest.mark.parametrize('light', (0, 1))
+@pytest.mark.parametrize('rgb', (0, 0xffffff, 0xffbbdd, 0xffff00, 0x777777))
+def test_switch_with_white_knob_uses_the_mark_colour_and_greys_stay_neutral(fw, bitmaps, light, rgb):
+    strings(fw)
+    Config(fw, THEME=2, LIGHT=light, **saved('ACCENT', rgb))
+    marks = scheme(fw)[0][3]
+    bm = bitmaps(fw, [[px(0xff1448), px(0xffffff)]], fmt=1)
+    image_add(fw, b'switch_on', bm)
+    assert bm.rows() == [[px(marks), px(0xffffff)]]
+    assert ratio(marks, 0xffffff) >= 3

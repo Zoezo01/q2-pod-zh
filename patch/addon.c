@@ -1,7 +1,7 @@
 /* Card apps: programs that run from the card beside Q2 Pod, installed by Library's
  * App Store from their own GitHub releases (netupdate.c) or unzipped to the card by hand. Q2 Pod
  * knows none of them by name, except its own builds in
- * netupdate.c's special[]: each is a card folder .<id> holding
+ * netupdate.c's special[]: each is a card folder .<id> or .q2/apps/<id> holding
  *   q2app    its manifest, key=value lines: name (its Streaming row's), search (the search box's
  *            hint), qr (1: its row turns it on and shows its QR code once it answers), scrobble
  *            (0: its songs stay out of the scrobble log, addon_scrobbles), stop (0: its page has no
@@ -21,7 +21,10 @@
  *            docs/internals.md#card-apps-1), lang (1: a language pack,
  *            docs/internals.md#languages), needs (the ids of the apps it needs,
  *            docs/internals.md#card-apps-1), secrets (1: it keeps the scrobbling logins,
- *            docs/internals.md#scrobbling);
+ *            docs/internals.md#scrobbling), source (1: Now Playing's source while it plays,
+ *            source.c), seek (1: that Now Playing scrubs), relocatable (1: it may run from
+ *            .q2/apps/<id>, netupdate.c) and removes (a helper folder that the App Store's
+ *            Remove deletes too, netupdate.c);
  *   run      its launcher, which copies the app to /tmp and runs it there in a restart loop, so
  *            the card is never kept busy, leaving the loop's pid in /tmp/q2-<id>;
  *   q2-<id>  the app;
@@ -30,7 +33,7 @@
  *            one over ART_MAX px either way counts as none; without them, the shared stream_app;
  *   pane.png Home's pane on the Shortcut row while the app is the Shortcut (coverflow_home.c
  * pane_app). Streaming lists those on the card (home.c ringnav_stream), but the ones whose row says
- * the Library (Library's Apps page, addon_apps) or Games. A row starts its app and opens
+ * the Library (Library's Apps page, addon_apps), Games or network. A row starts its app and opens
  * addon_page, a list the app draws over Q2SPOT/1 (docs/librespot.md) on /tmp/q2-<id>.browse.sock:
  * each row's kind says what a press does (a local row plays a song or folder from the card,
  * library_lists.c's songs_open). Its status file /tmp/q2-<id>.state says whether to hold standby
@@ -79,6 +82,7 @@
  *
  * The card-app features this firmware has are words in /tmp/q2-addon.caps (ADDON_CAPS), written at
  * every Streaming scan. */
+#include "card_paths.h"
 #include "offsets.inc"
 #include "peq.h"
 #include "playback.h"
@@ -103,7 +107,7 @@
 #define SLOW_MS 3000     /* a page loading or starting this long offers to stop the app */
 #define BUSY_MS 400      /* an action unanswered this long shows Working… on its row */
 #define RESTART_MS 20000 /* Retry's restart starts the app by then, its old loop gone or not */
-#define QUIT_MS 20000    /* the Apps page's worker waits at most this long for an app to end */
+#define QUIT_MS 20000    /* the App Store's worker waits at most this long for an app to end */
 #define APP_ID 16        /* an id's bytes, its NUL included */
 #define QR_PX 186        /* the code's white plate: 5 px modules up to a 33-module code */
 #define QR_COL 214       /* the text beside it */
@@ -118,7 +122,7 @@
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
     "playkept playing takeover player input needs bt seen secrets places wifiplay wifihold "       \
     "source nowplaying "                                                                           \
-    "covers cjkcustom coverat options"
+    "covers cjkcustom coverat options playernow typing"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -136,7 +140,7 @@
  * last scan; relaunch: stopped for USB storage, to start again; restart: stopped by Retry (its
  * socket gone), to start again once its loop is gone. */
 typedef struct {
-    char id[APP_ID], name[32], tips[32], bin[48], run[48], pid[32], state[40], browse[48], icon[64];
+    char id[APP_ID], name[32], tips[32], bin[56], run[96], pid[32], state[40], browse[48], icon[72];
     char more[48]; /* q2app's more: an op, a space and a title (addon_more) */
     int qr, game, audio, view, hidden, present, launched, hold, relaunch, restart;
     int nostop;   /* q2app's stop=0: no Stop row on its page */
@@ -149,7 +153,7 @@ typedef struct {
     unsigned polled, launch_at, restart_at, play; /* play: its .play as read last (play_read) */
     /* its status file's bar= (bar_read): the word as read last, and file:// of the icon it names
      * (bar.png for 1, bar-<word>.png else) if one fits BAR_ICON_W x BAR_ICON_H; else "" */
-    char baricon[56], barword[12];
+    char baricon[64], barword[12];
     int barw;     /* the icon's width, for its slot in the bar */
     int root;     /* q2app's root=1: it runs as root, not as APP_UID (app_user.c) */
     int takeover; /* q2app's takeover=1: it runs in demo's place (takeover) */
@@ -164,6 +168,7 @@ typedef struct {
     int wifi_hold; /* .state's wifi_hold=1: hold Smart Wi-Fi on while running */
     int source;    /* q2app's source=1: Now Playing's source when it plays (source.c) */
     int seek;      /* q2app's seek=1: its Now Playing scrubs, sending S and the ms (source.c) */
+    int typing;    /* q2app's typing=1: keys for the open keyboard (typing.c) */
 } app_t;
 enum { ROW_STREAMING, ROW_GAMES, ROW_LIBRARY, ROW_NETWORK }; /* as addon_scan's rows[] names them */
 
@@ -226,6 +231,12 @@ static app_t *found(const char *id) {
     return 0;
 }
 
+/* A slot's id survives an upgrade or a different card. Refresh its paths on each scan. */
+static void app_paths(app_t *a, const char *dir) {
+    tk_snprintf(a->bin, sizeof a->bin, "%s/q2-%s", dir, a->id);
+    tk_snprintf(a->run, sizeof a->run, "Q2_APP_DIR=%s /bin/sh %s/run", dir, dir);
+}
+
 static app_t *slot(const char *id) {
     app_t *had = found(id);
     if (had) return had;
@@ -239,8 +250,9 @@ static app_t *slot(const char *id) {
      * taken as seen too; telling them apart needs the file's mtime against demo's start. */
     char raw[PLAY_RAW];
     play_read(id, raw, &a->play);
-    tk_snprintf(a->bin, sizeof a->bin, CARD "/.%s/q2-%s", id, id);
-    tk_snprintf(a->run, sizeof a->run, "/bin/sh " CARD "/.%s/run", id);
+    char dir[APP_DIR_SIZE];
+    card_app_dir(dir, id);
+    app_paths(a, dir);
     tk_snprintf(a->pid, sizeof a->pid, "/tmp/q2-%s", id);
     tk_snprintf(a->state, sizeof a->state, "/tmp/q2-%s.state", id);
     tk_snprintf(a->browse, sizeof a->browse, "/tmp/q2-%s.browse.sock", id);
@@ -250,14 +262,15 @@ static app_t *slot(const char *id) {
 /* The card's apps found again, their names read. A slot keeps its app (and its running state) from
  * scan to scan. */
 static void slots_read(void) {
-    char raw[512], path[64];
-    void *d = opendir(CARD);
+    char path[72];
+    card_prepare();
+    card_apps it = { 0 };
     for (int i = 0; i < ap.n; ++i) ap.a[i].present = 0;
-    for (struct dirent *e; d && (e = readdir(d));) {
-        app_t *a;
-        if (e->d_name[0] != '.' || !valid_id(e->d_name + 1)) continue;
-        tk_snprintf(path, sizeof path, CARD "/%s/q2app", e->d_name);
-        if (!state_read(path, raw, sizeof raw) || !(a = slot(e->d_name + 1))) continue;
+    while (card_app_next(&it)) {
+        app_t *a = slot(it.id);
+        if (!a) continue;
+        app_paths(a, it.dir);
+        const char *raw = it.raw;
         field(raw, "name", a->name, sizeof a->name);
         if (!a->name[0]) tk_snprintf(a->name, sizeof a->name, "%s", a->id);
         field(raw, "search", a->tips, sizeof a->tips);
@@ -269,6 +282,7 @@ static void slots_read(void) {
         a->view = number(raw, "gameview") == 1;
         a->hidden = number(raw, "hidden") == 1;
         a->root = number(raw, "root") == 1;
+        a->typing = a->root && number(raw, "typing") == 1;
         a->takeover = number(raw, "takeover") == 1;
         a->player = number(raw, "player") == 1;
         a->source = number(raw, "source") == 1;
@@ -317,14 +331,13 @@ static void slots_read(void) {
         for (int t = 0; t < 2; ++t)
             for (int i = 1; i >= 0; --i) {
                 int w = 0, h = 0;
-                tk_snprintf(path, sizeof path, CARD "/%s/%s%s%s.png", e->d_name,
+                tk_snprintf(path, sizeof path, "%s/%s%s%s.png", it.dir,
                             icons[a->row == ROW_NETWORK ? 1 - i : i], t ? "-" : "", t ? look : "");
                 if ((!t || n) && picture_size(path, &w, &h) && w && h && w <= ART_MAX &&
                     h <= ART_MAX)
                     tk_snprintf(a->icon, sizeof a->icon, "file://%s", path);
             }
     }
-    if (d) closedir(d);
 }
 
 /* App i put into order's first k slots by name: an insertion, APPS_MAX at most. */
@@ -333,8 +346,8 @@ static void by_name(int *order, int k, int i) {
     order[k] = i;
 }
 
-/* Streaming's page (navigation.c): the slots read again; how many apps there are, by name for
- * addon_name. */
+/* Streaming's page (home.c ringnav_stream): the slots read again; how many apps there are, by name
+ * for addon_name. */
 int addon_scan(void) {
     slots_read();
     memset(ap.cnt, 0, sizeof ap.cnt);
@@ -362,7 +375,7 @@ int addon_secrets(char *id, char *name, int scan) {
 }
 
 /* An app row's accessor: row k's app's field, 0 past the row's end (Streaming's, the Library's,
- * Network's and Games' rows). */
+ * Network Services and Games rows). */
 #define ROW_FIELD(fn, row, field)                                                                  \
     const char *fn(int k) { return k >= 0 && k < ap.cnt[row] ? ap.a[ap.rows[row][k]].field : 0; }
 ROW_FIELD(addon_name, ROW_STREAMING, name)
@@ -381,7 +394,7 @@ const char *addon_slot_id(int i) {
 /* Library's Apps rows (addon_apps): how many, the card read again, then one's name. */
 int addon_libs(void) { return addon_scan(), ap.cnt[ROW_LIBRARY]; }
 ROW_FIELD(addon_lib_name, ROW_LIBRARY, name)
-/* System settings → Network's card rows (netservice.c ringnav_netservice, row=network): how many,
+/* System → Network Services card rows (netservice.c ringnav_netservice, row=network): how many,
  * the card read again, then one's name and icon. */
 int addon_network(void) { return addon_scan(), ap.cnt[ROW_NETWORK]; }
 ROW_FIELD(addon_network_name, ROW_NETWORK, name)
@@ -403,14 +416,15 @@ const char *addon_takeover_name(int k) {
     return k >= 0 && k < ap.boots ? ap.a[ap.boot[k]].name : 0;
 }
 
-/* Whether an image's name is a card app's Streaming icon, file:///mnt/mmc/.<id>/icon*.png
- * (theme_images.c ringnav_image_add: Minimal greys it as Streaming's own icons). */
+/* Whether an image's name is a card app's Streaming icon, icon.png or icon-40.png in its folder
+ * (theme_images.c ringnav_image_add: Minimal greys it as Streaming's own icons, and leaves an
+ * icon-<theme>.png its colours). */
 int addon_is_icon(const char *name) {
     return name && tk_str_start_with(name, "file://" CARD "/.") &&
            (tk_str_end_with(name, "/icon.png") || tk_str_end_with(name, "/icon-40.png"));
 }
 
-/* Whether an image's name is a card app's status bar icon, file:///mnt/mmc/.<id>/bar*.png.
+/* Whether an image's name is a card app's status bar icon, a bar*.png in its folder.
  * Light Mode gives it the same ink as the bar's own glyphs (theme_images.c ringnav_image_add). */
 int addon_is_bar_icon(const char *name) {
     const char *f = name ? strrchr(name, '/') : (void *)0;
@@ -418,14 +432,53 @@ int addon_is_bar_icon(const char *name) {
            tk_str_end_with(f, ".png");
 }
 
+/* The id starts after the installation root, in either card layout. */
+static const char *card_id_start(const char *path) {
+    if (!path || !tk_str_start_with(path, CARD "/.")) return 0;
+    if (!strncmp(path, SD_APPS "/", sizeof SD_APPS)) return path + sizeof SD_APPS;
+    return path + sizeof CARD "/." - 1;
+}
+
+/* app_paths sets Q2_APP_DIR on the launcher. A different app's directory rules out this pid.
+ * ponytail: a launcher can clear the variable, or it can fall beyond the first 4 KiB. With no
+ * complete, recognised entry the owner check still lets older launchers stop as before. */
+static int other_app(int p, const char *id) {
+    char path[32], buf[4096];
+    snprintf(path, sizeof path, "/proc/%d/environ", p);
+    void *f = fopen(path, "rb");
+    if (!f) return 0;
+    unsigned n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    for (unsigned start = 0, i = 0; i < n; ++i) {
+        if (buf[i]) continue;
+        const char *s = buf + start;
+        start = i + 1;
+        if (strncmp(s, "Q2_APP_DIR=", sizeof "Q2_APP_DIR=" - 1)) continue;
+        const char *app = card_id_start(s + sizeof "Q2_APP_DIR=" - 1);
+        if (app && valid_id(app) && strcmp(app, id)) return 1;
+    }
+    return 0;
+}
+
+/* Only a regular pid file owned by root with a single name can stop a root=1 app.
+ * For all other files, including links, check the process owner. */
+static int may_stop(const char *file, int p) {
+    unsigned st[36] = { 0 }; /* o32 struct stat: mode, link count and uid are words 5 to 7 */
+    char proc[24];
+    if (!__lxstat(3, file, st) && (st[5] & 0170000) == 0100000 && st[6] == 1 && !st[7]) return 1;
+    snprintf(proc, sizeof proc, "/proc/%d", p);
+    if (__xstat(3, proc, st) || st[7] != APP_UID) return 0;
+    return !other_app(p, file + sizeof "/tmp/q2-" - 1);
+}
+
 /* A pid file whose loop is gone (crashed, or killed) is removed, so no wait spends its limit on it.
  * The file is the app's (a non-root user's): only its one decimal pid above 1 reaches kill
- * (pid_of), as an int, never the file's words (-9 -1, 1, 0 would signal everything); else it is
- * removed. ponytail: trusts the pid in the file; a loop that died without removing it, its pid
- * since reused, would TERM that process. A flock in run would close this. */
+ * (pid_of), as an int, never the file's words (-9 -1, 1, 0 would signal everything), and only if
+ * may_stop; else it is removed. ponytail: a reused pid without a different app's marker, or one
+ * reused between the check and the signal, can still stop the wrong process. */
 static void stop_cmd(const char *pid, char *cmd, unsigned n) {
     int p = pid_of(pid);
-    if (p)
+    if (p && may_stop(pid, p))
         snprintf(cmd, n, "kill %d 2>/dev/null || rm -f %s", p, pid);
     else
         snprintf(cmd, n, "rm -f %s", pid);
@@ -433,7 +486,7 @@ static void stop_cmd(const char *pid, char *cmd, unsigned n) {
 
 static void launch_one(app_t *a) {
     const char *busy = shelf_busy();
-    if (busy && !strcmp(busy + 1, a->id)) return; /* the Apps page is replacing its files */
+    if (busy && !strcmp(busy + 1, a->id)) return; /* the App Store is replacing its files */
     a->launched = 1;
     a->launch_at = time_now_ms();
     if (a->root) /* exits at once when the app runs already */
@@ -711,20 +764,22 @@ static struct {
     int swept;                /* now_sweep has run: this demo's .now files are its own */
 } nw __attribute__((section(".scratch")));
 
-static void now_write(int state, int sec, int total) {
+/* 0 when /tmp had no room: nothing is noted as written, so a later pass writes it. */
+static int now_write(int state, int sec, int total) {
     static const char *const names[] = { "stopped", "playing", "paused" }; /* status 1, 2, 3 */
     char path[48], line[96];
     int k = tk_snprintf(line, sizeof line, "%s\t%d\t%s\t%d\t%d\n", nw.seq, nw.n, names[state - 1],
                         sec, total);
     tk_snprintf(path, sizeof path, "/tmp/q2-%s.now", ap.a[nw.owner - 1].id);
-    blob_io(path, "/tmp/q2-now.tmp", line, (unsigned)k, 1);
+    if (!blob_io(path, "/tmp/q2-now.tmp", line, (unsigned)k, 1)) return 0;
     nw.state = state, nw.sec = sec, nw.total = total, nw.live = state != 1;
+    return 1;
 }
 
 /* a's URL queue started: the queue before it, if its file says it plays, stopped */
 static void now_start(app_t *a) {
     if (nw.live) now_write(1, nw.sec, nw.total);
-    nw.owner = (int)(a - ap.a) + 1, nw.n = -1, nw.stopped = 0;
+    nw.owner = (int)(a - ap.a) + 1, nw.n = -1, nw.stopped = nw.live = 0;
     tk_snprintf(nw.seq, sizeof nw.seq, "%s", sm.seq);
 }
 
@@ -761,7 +816,8 @@ static void now_poll(void) {
     unsigned ms = time_now_ms();
     if (!nw.owner || ms - nw.polled < ADDON_POLL_MS) return;
     nw.polled = ms;
-    int n = media_owner() == 1 ? app_urls_at() : -1, status = n < 0 ? 1 : mclGetPlayStatus();
+    int n = media_owner() == OWNER_LOCAL ? app_urls_at() : -1,
+        status = n < 0 ? 1 : mclGetPlayStatus();
     if (n < 0) { /* another queue or player */
         nw.stopped = 0;
         if (nw.live) now_write(1, nw.sec, nw.total);
@@ -777,8 +833,11 @@ static void now_poll(void) {
     player_playtime_and_length(&sec, &total);
     if ((status != 2 && status != 3) || sec < 0) return; /* between tracks: a later pass decides */
     if (!nw.live || n != nw.n || status != nw.state || total != nw.total ||
-        (sec != nw.sec && (status == 3 || sec < nw.sec || sec >= nw.sec + NOW_STEP_S)))
-        nw.n = n, now_write(status, sec, total);
+        (sec != nw.sec && (status == 3 || sec < nw.sec || sec >= nw.sec + NOW_STEP_S))) {
+        int was = nw.n;
+        nw.n = n;
+        if (!now_write(status, sec, total)) nw.n = was;
+    }
 }
 
 /* A URL queue's start, on a timer as stream_start's (a window opens); then the session is done:
@@ -971,8 +1030,8 @@ static void sleep_read(app_t *a) {
     sl.owner = slot + 1, sl.at = 0, sl.end = 0; /* and this app's earlier one */
     const char *req = raw + 1;                  /* state_read puts a newline first, for field() */
     if (tk_str_start_with(req, "end")) {
-        sl.end =
-            media_owner() == 1 && mclGetPlayStatus() != 1; /* the local player, playing or paused */
+        sl.end = media_owner() == OWNER_LOCAL &&
+                 mclGetPlayStatus() != 1; /* the local player, playing or paused */
         sl.pos = (unsigned)I(MCL_POS, 0), sl.nexts = auto_nexts, sl.sec = -1, sl.total = 0;
         sl.stopped = 0;
         if (!sl.end) sleep_done();
@@ -1011,7 +1070,7 @@ static void sleep_check(void) {
             return;
         }
         sl.stopped = 0;
-        if (media_owner() != 1) {
+        if (media_owner() != OWNER_LOCAL) {
             sleep_done(); /* another player: nothing to wait for */
             return;
         }
@@ -1037,12 +1096,16 @@ static void sleep_check(void) {
  * PLACES_MAX), no digits before its tab or more than 7, or a path card_path refuses is passed
  * over; a CR before the newline is dropped. Apply in file order, then sync the ring once. */
 static void places_read(app_t *a) {
-    char path[48];
+    char path[48], taken[56];
     tk_snprintf(path, sizeof path, "/tmp/q2-%s.places", a->id);
-    if (access(path, 0)) return;
+    /* Taken by another name first: one the app puts there during the save below stays for the next
+     * poll, not removed unread. One still there was taken before a crash, and goes first. */
+    tk_snprintf(taken, sizeof taken, "%s.read", path);
+    if (access(taken, 0) && (access(path, 0) || rename(path, taken))) return;
     char *raw = calloc(1, PLACES_MAX + 2); /* state_read's leading newline, and its nul */
+    if (!raw) return;
     int changed = 0;
-    if (raw && state_read(path, raw, PLACES_MAX + 2))
+    if (state_read(taken, raw, PLACES_MAX + 2))
         for (char *line = raw + 1, *end; (end = strstr(line, "\n")); line = end + 1) {
             *end = 0;
             if (end > line && end[-1] == '\r') end[-1] = 0;
@@ -1055,13 +1118,9 @@ static void places_read(app_t *a) {
         }
     free(raw);
     if (changed) ringnav_places_save();
-    unlink(path);
+    unlink(taken);
 }
 
-/* ringnav_sleep, every UI loop pass, paced to ADDON_POLL_MS once its row started it: standby and
- * auto power-off held while the app asks (hold=1), as a source's poll does while it plays; the
- * screen still turns off. An app that stopped by itself (idle, or from the phone) is let go, and
- * one stopped for USB storage starts again once the card is back. */
 /* An app's status bar icon from its status file's bar=: 1 is bar.png, a word of 1 to 8 of a-z0-9
  * bar-<word>.png (a VPN's bar=on and bar=off: connected, greyed), anything else none. Looked up
  * when the word changes, not every poll. */
@@ -1078,10 +1137,12 @@ static void bar_read(app_t *a, const char *raw) {
     for (unsigned i = 0; ok && i < n; ++i)
         ok = (word[i] >= 'a' && word[i] <= 'z') || (word[i] >= '0' && word[i] <= '9');
     if (!ok || !strcmp(word, "0")) return;
+    char dir[APP_DIR_SIZE];
+    card_app_dir(dir, a->id);
     if (!strcmp(word, "1"))
-        tk_snprintf(path, sizeof path, CARD "/.%s/bar.png", a->id);
+        tk_snprintf(path, sizeof path, "%s/bar.png", dir);
     else
-        tk_snprintf(path, sizeof path, CARD "/.%s/bar-%s.png", a->id, word);
+        tk_snprintf(path, sizeof path, "%s/bar-%s.png", dir, word);
     int w = 0, h = 0;
     if (picture_size(path, &w, &h) && w && h && w <= BAR_ICON_W && h <= BAR_ICON_H) {
         tk_snprintf(a->baricon, sizeof a->baricon, "file://%s", path);
@@ -1089,6 +1150,10 @@ static void bar_read(app_t *a, const char *raw) {
     }
 }
 
+/* ringnav_sleep, every UI loop pass, paced to ADDON_POLL_MS once its row started it: standby and
+ * auto power-off held while the app asks (hold=1), as a source's poll does while it plays; the
+ * screen still turns off. An app that stopped by itself (idle, or from the phone) is let go, and
+ * one stopped for USB storage starts again once the card is back. */
 static void poll_one(app_t *a) {
     unsigned now = time_now_ms();
     if (a->source && !a->launched) source_poll((int)(a - ap.a), a->id, 0); /* no source */
@@ -1186,6 +1251,8 @@ static struct {
     int native; /* Now Playing has the screen and the keys */
     int stock;  /* GAME_ bits pressed on Now Playing: stock's to their release */
     int screen; /* a screen row's run: its app's slot + 1 (screen_back) */
+    int out;    /* g_headset_output as game_poll last saw it */
+    int status; /* its end, from whichever wait saw it: game_poll's or addon_card_away's */
     /* .volume as acted on last, and the "v" datagram sent last */
     char vreq[8], vsent[16];
 } gm __attribute__((section(".scratch")));
@@ -1194,6 +1261,7 @@ int addon_games(void) { return addon_scan(), ap.cnt[ROW_GAMES]; }
 int addon_games_last(void) { return ap.cnt[ROW_GAMES]; }
 ROW_FIELD(addon_game_name, ROW_GAMES, name)
 int addon_game_front(void) { return gm.pid && !gm.native; }
+int addon_game_dimmed(void) { return gm.pid && gm.dim; }
 /* chord_gate's Centre drop skipped: a gameview game in front, or an eaten Centre, whose repeats and
  * release it would otherwise drop within CHORD_MS of an edge press, leaving the eat bit set */
 int addon_game_keys(void) { return (gm.view && addon_game_front()) || (gm.eat & GAME_CENTER); }
@@ -1213,7 +1281,7 @@ static void game_end(void) {
  * after it on a row. */
 const char *addon_where(const char *id) {
     static const char *const where[] = { N_("Streaming"), N_("Library's Games"),
-                                         N_("Library's Apps"), N_("Network settings") };
+                                         N_("Library's Apps"), N_("Network Services") };
     slots_read();
     app_t *a = found(id);
     if (!a || !a->present) return tr(where[ROW_STREAMING]);
@@ -1238,6 +1306,12 @@ static void game_view_back(void) {
     gm.seen = time_now_ms();
     __sync_lock_test_and_set(&wheel_travel, 0); /* Now Playing's raw travel is no game's */
     game_unlink("view");
+}
+
+/* Open the player's page over the app without starting or resuming anything. */
+static void show_player(void) {
+    static const int context[4] = { 0, 0, 0xff, 2 };
+    navigator_switch_to_with_context("playing_page", context, 0);
 }
 
 /* A gameview game's /tmp/q2-<id>.view, read every ADDON_POLL_MS: "now" (a line end allowed), once
@@ -1266,8 +1340,7 @@ static void game_view(void) {
     gm.held = 0;
     wheel_raw = 0;
     __sync_lock_test_and_set(&wheel_travel, 0);
-    static const int context[4] = { 0, 0, 0xff, 2 };
-    navigator_switch_to_with_context("playing_page", context, 0);
+    show_player();
     widget_invalidate_force(wm, 0);
 }
 
@@ -1309,7 +1382,7 @@ static void game_sound(void) {
     int take = !gm.audio, len = 0;
     gm.audio = 1; /* first: a Bluetooth link coming up during the take starts nothing */
     if (take) {
-        gm.back = media_owner() == 1 ? mclGetPlayStatus() : 0;
+        gm.back = media_owner() == OWNER_LOCAL ? mclGetPlayStatus() : 0;
         headset_manual();
         media_yield();
         station_stop();
@@ -1376,6 +1449,9 @@ static int game_start(app_t *a, const char *uri, const char *ctx) {
         dev = output_device(vol);
         if (!dev) dac_take();
     }
+    char dir[APP_DIR_SIZE];
+    const char *slash = strrchr(a->bin, '/');
+    snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - a->bin) : 0, a->bin);
     int user = !a->root && app_card(), pid = fork();
     if (!pid) {
         child_oom_first();
@@ -1384,6 +1460,7 @@ static int game_start(app_t *a, const char *uri, const char *ctx) {
         /* the child's alone: demo's environment stays as it was. ponytail: a fork while another
          * thread holds libc's environment lock (stock's toolsSetTimeZone) hangs the child here;
          * Return's hold ends it */
+        setenv("Q2_APP_DIR", dir, 1);
         setenv("Q2_POPUP", pop, 1);
         if (uri) setenv("Q2_URI", uri, 1), setenv("Q2_CONTEXT", ctx, 1);
         if (a->audio == 1) /* q2video's arguments: the device, then a soft output's volume */
@@ -1396,10 +1473,11 @@ static int game_start(app_t *a, const char *uri, const char *ctx) {
     gm.pid = pid;
     gm.audio = a->audio == 1;
     gm.swap = a->audio == 2;
-    gm.back = gm.dim = 0;
+    gm.back = gm.dim = gm.status = 0;
     gm.view = a->view;
     gm.native = gm.down = gm.stock = 0;
     gm.screen = uri ? (int)(a - ap.a) + 1 : 0;
+    gm.out = g_headset_output;
     gm.vreq[0] = gm.vsent[0] = 0;
     gm.polled = time_now_ms();
     gm.sock = socket(1, 1, 0); /* AF_UNIX, SOCK_DGRAM (MIPS numbering) */
@@ -1446,11 +1524,12 @@ int addon_game_input(event_t *e) {
             gm.held = 0;
         else if (!gm.held && type == EVT_KEY_DOWN)
             gm.held = (unsigned)time_now_ms() | 1;
-    } else if (keyish && key == KEY_RETURN)
-        gm.held = type == EVT_KEY_UP ? 0
-                  : type == EVT_KEY_DOWN && !gm.held
-                      ? (unsigned)time_now_ms() | 1 /* not a repeat's */
-                      : gm.held;
+    } else if (keyish && key == KEY_RETURN) {
+        if (type == EVT_KEY_UP)
+            gm.held = 0;
+        else if (!gm.held && type == EVT_KEY_DOWN) /* not a repeat's */
+            gm.held = (unsigned)time_now_ms() | 1;
+    }
     char m[32];
     m[0] = 0;
     if (type == EVT_KEY_DOWN || type == EVT_KEY_UP)
@@ -1512,9 +1591,8 @@ static void screen_back(int slot);
 /* every UI loop pass: the wheel's travel, the screen held in front, standby held, the idle quit,
  * its end */
 static void game_poll(void) {
-    int status = 0;
     if (!gm.pid) return;
-    if (waitpid(gm.pid, &status, 1)) { /* WNOHANG: it has ended */
+    if (waitpid(gm.pid, &gm.status, 1)) { /* WNOHANG: it has ended */
         close(gm.sock);
         /* a jack or USB change meanwhile ran stock's player_save_start(1): its start failed
          * (ringnav_start_player) but its pause stuck on nothing, so Play would do nothing */
@@ -1536,10 +1614,16 @@ static void game_poll(void) {
         if (I(g_pressdown_y, 0) < QS_PULL_Y) I(g_pressdown_y, 0) = QS_PULL_Y;
         widget_invalidate_force(window_manager(), 0);
         if (gm.screen) screen_back(gm.screen - 1);
-        if (status == 127 << 8) toast(tr("It couldn't start")); /* the child's execl failed */
+        if (gm.status == 127 << 8) toast(tr("It couldn't start")); /* the child's execl failed */
         return;
     }
     unsigned now = (unsigned)time_now_ms();
+    /* With the player stopped, stock leaves the DAC off on a return from Bluetooth or USB
+     * and can still report USB after unplug. Ready the jack before game_volume or game_sound
+     * asks for the output. Between jacks the game's PCM may already be open. */
+    int out = g_headset_output;
+    if (gm.audio && gm.out >= 2 && out < 2) dac_take();
+    gm.out = out;
     if (gm.audio) game_volume(now - gm.polled >= ADDON_POLL_MS); /* before game_files stamps it */
     if (gm.dim || now - gm.polled >= ADDON_POLL_MS) game_files(now);
     /* Back, Hold Return: Home, or it never opened; lit, as game_view's cancel */
@@ -1652,21 +1736,45 @@ int addon_wifi_hold(void) {
     return 0;
 }
 
+int addon_busy(const char *id) {
+    char pid[32];
+    snprintf(pid, sizeof pid, "/tmp/q2-%s", id);
+    app_t *a = found(id);
+    return !access(pid, 0) || (a && a->launched) || (gm.pid && !strcmp(id, gm.id));
+}
+
+static int reread __attribute__((section(".scratch")));
+static unsigned check_at __attribute__((section(".scratch")));
 void addon_poll(void) {
+    if (reread && g_usblink_status != 2 && !navigator_window_is_exist("usbmode_page") &&
+        (!check_at || (unsigned)time_now_ms() - check_at >= 1000)) {
+        check_at = (unsigned)time_now_ms() | 1;
+        if (card_ready()) {
+            reread = 0;
+            addon_scan(); /* before poll_one sees any of the old paths */
+            for (int i = 0; i < ap.n; ++i)
+                if (!ap.a[i].present) ap.a[i].relaunch = 0;
+        }
+    }
     if (!nw.swept) now_sweep();
     game_poll();
-    for (int i = 0; i < ap.n; ++i) poll_one(&ap.a[i]);
+    for (int i = 0; i < ap.n; ++i)
+        if (!reread || !ap.a[i].relaunch) poll_one(&ap.a[i]);
     sleep_check();
     now_poll();
     library_poll();
     addon_wifi_poll();
     addon_playing_poll();
     int player = 0; /* an app with player=1 launched or restarting: the state is kept */
-    for (int i = 0; i < ap.n; ++i)
+    int typing = 0;
+    for (int i = 0; i < ap.n; ++i) {
+        if (ap.a[i].typing && ap.a[i].launched) typing = 1;
         if (ap.a[i].player && (ap.a[i].launched || ap.a[i].restart)) {
             player = 1;
             if (ap.a[i].launched) addon_player_ask(i, ap.a[i].id);
         }
+    }
+    typing_poll(typing);
     addon_player_poll(player);
     /* the status bar picks its icon as it paints (bar_sync): an app starting, stopping or changing
      * its bar= repaints nothing else, so the bar is repainted when the icon changes */
@@ -1743,31 +1851,41 @@ void addon_follow_release(int bt) {
 /* usbmode_page_init's hook (navigation.c), before stock unmounts the card for USB storage: every
  * app asked to end at once, then up to AWAY_MS in all for their loops to be gone (each removes its
  * pid file once the app has exited), so nothing of them holds the card; each starts again after
- * (addon_poll). On the UI thread, so it must stay short; addon_quit is the Apps page's worker's.
+ * (addon_poll). A card game or screen row ends with them, KILLed if AWAY_MS runs out: it runs from
+ * the card and saves there. game_poll cleans up after it.
+ * On the UI thread, so it must stay short; addon_quit is the App Store's worker's.
  * ponytail: an app still saving on its TERM after AWAY_MS can write to the card as USB takes it;
  * the real fix defers stock's USB-mode call until the apps are gone, without sleeping. */
 static int apps_stale __attribute__((section(".scratch"))); /* addon_apps_sync scans again */
 void addon_card_away(void) {
     char cmd[96];
-    apps_stale = 1; /* what the card holds after USB storage */
+    card_away();
+    check_at = 0;
+    reread = apps_stale = 1; /* what the card holds after USB storage */
     addon_wifi_reread();
-    int left = 0;
+    int left = 0, game = gm.pid && g_usbmode != 1; /* USB DAC keeps the card */
+    /* no way back to the song its audio=2 stopped: that would open the card again */
+    if (game) gm.back = 0, game_end(), left = 1;
     for (int i = 0; i < ap.n; ++i) {
         app_t *a = &ap.a[i];
         int running = a->launched || a->restart || !access(a->pid, 0);
         if (!access(a->pid, 0)) stop_cmd(a->pid, cmd, sizeof cmd), system(cmd), left = 1;
         a->launched = a->hold = a->wifi_hold = a->restart = 0;
+        a->barword[0] = a->baricon[0] = 0;
         a->relaunch = running;
     }
     for (unsigned start = time_now_ms(); left && time_now_ms() - start < AWAY_MS;) {
         sleep_ms(50);
         left = 0;
         for (int i = 0; i < ap.n; ++i) left |= !access(ap.a[i].pid, 0);
+        if (game && waitpid(gm.pid, &gm.status, 1)) game = 0; /* WNOHANG: it has ended */
+        left |= game;
     }
+    if (game) chapter_kill(gm.pid, 9);
 }
 
-/* The Apps page (netupdate.c) replaces or removes the files in dir (".<id>"): the app there, if
- * one, asked to end and waited for on the Apps page's worker, so its files are closed before they
+/* The App Store (netupdate.c) replaces or removes the files in dir (".<id>"): the app there, if
+ * one, asked to end and waited for on the App Store's worker, so its files are closed before they
  * move (up to QUIT_MS: an app still saving on its TERM after 3 s, a login, would write it back
  * into a folder just removed); then, once they moved or went, forgotten on the UI thread, so its
  * row starts the new one (or none). An update that failed or was cancelled before it stopped the
@@ -1775,17 +1893,24 @@ void addon_card_away(void) {
 void addon_forget(const char *dir) {
     app_t *a = dir && dir[0] == '.' ? found(dir + 1) : 0;
     /* wifi_off too: the App Store's stop isn't the user's, nor the app ending itself */
-    if (a) a->launched = a->hold = a->wifi_hold = a->relaunch = a->restart = a->wifi_off = 0;
+    if (a) {
+        char path[APP_DIR_SIZE];
+        card_app_dir(path, a->id);
+        app_paths(a, path);
+        a->barword[0] = a->baricon[0] = 0;
+        a->launched = a->hold = a->wifi_hold = a->relaunch = a->restart = a->wifi_off = 0;
+    }
 }
-void addon_quit(const char *dir) { /* addon_card_away's wait, libc's clock and sleep, one app */
+int addon_quit(const char *dir) { /* addon_card_away's wait, libc's clock and sleep, one app */
     char pid[32], cmd[96];
-    if (!dir || dir[0] != '.' || !valid_id(dir + 1)) return;
+    if (!dir || dir[0] != '.' || !valid_id(dir + 1)) return 0;
     snprintf(pid, sizeof pid, "/tmp/q2-%s", dir + 1);
-    if (access(pid, 0)) return;
+    if (access(pid, 0)) return 1;
     stop_cmd(pid, cmd, sizeof cmd);
     system(cmd);
     for (unsigned long long end = now_ms() + QUIT_MS; !access(pid, 0) && now_ms() < end;)
         usleep(50000);
+    return access(pid, 0) != 0;
 }
 
 /* A Q2SPOT/1 request in flight on its pthread: written from buf, the reply then read into it, one
@@ -2014,10 +2139,13 @@ static void progress_row(widget_t *item, long permille) {
     set_pml(bar, permille);
 }
 
+static unsigned uri_hash(int i) {
+    return hash_bytes(FNV_SEED, (const unsigned char *)cell(i, 1), strlen(cell(i, 1)));
+}
+
 /* Row i's cover's file:// URL written to out (ART_URL bytes); no file is touched. */
 static void art_url(int i, char *out) {
-    unsigned key = hash_bytes(FNV_SEED, (const unsigned char *)cell(i, 1), strlen(cell(i, 1)));
-    key = hash_bytes(key, (const unsigned char *)"\t", 1);
+    unsigned key = hash_bytes(uri_hash(i), (const unsigned char *)"\t", 1);
     key = hash_bytes(key, (const unsigned char *)cell(i, 4), strlen(cell(i, 4)));
     tk_snprintf(out, ART_URL, "file:///tmp/q2-%s.art/%08x.jpg", app()->id, key);
 }
@@ -2069,10 +2197,6 @@ static void page_next(lv_t *l) {
     pg.act = 0;
     if ((pg.paging = cursor_args(l, a, sizeof a, pg.f[3])))
         req_send(app()->browse, l->op, a), l->id = req.id;
-}
-
-static unsigned uri_hash(int i) {
-    return hash_bytes(FNV_SEED, (const unsigned char *)cell(i, 1), strlen(cell(i, 1)));
 }
 
 static int is_tall(int i) { return i < ADDON_PAGES * ADDON_ROWS && pg.tall[i / 32] >> i % 32 & 1; }
@@ -2599,7 +2723,6 @@ static int revive(void) {
     return time_now_ms() - a->launch_at < ADDON_START_MS;
 }
 
-/* The finished request: an action's toast, or the top level's rows. */
 static void covers_up(lv_t *l);
 
 /* An action's ok reply "options" (caps word options): its action rows, up to MENU_ROWS, as the hold
@@ -2631,6 +2754,8 @@ void addon_menu_pick(int i) {
     if (pg.page && i >= 0 && i < mn.n && !pg.act && top()->state == K_READY)
         action(mn.row, mn.op[i], mn.ctx[i]);
 }
+
+/* The finished request: an action's toast, or the top level's rows. */
 static void got(void) {
     lv_t *l = top();
     char id[12], *g[4 + 6 * ADDON_ROWS], *reply = req.buf, *fit;
@@ -2660,13 +2785,15 @@ static void got(void) {
     pg.act = 0;
     if (act && ok && n > 0 && !strcmp(f[2], "options")) { /* a menu of them: nothing changed yet */
         options_open(g, n);
+        if (pg.paging) page_next(l); /* the action dropped its request */
         free(reply);
         return;
     }
-    /* a source app's ok "nowplaying" (caps word nowplaying): its Now Playing over the level */
+    /* A source's own Now Playing, or the Q2's for a player app. */
     int np = act && ok && app()->source && !strcmp(f[2], "nowplaying");
+    int player = act && ok && app()->player && !strcmp(f[2], "playernow");
     if (act) {
-        if (n >= 0 && f[2][0] && !np)
+        if (n >= 0 && f[2][0] && !np && !player)
             toast(f[2]);
         else if (!ok)
             toast(why);
@@ -2681,6 +2808,14 @@ static void got(void) {
         else
             keep_sel(), l->state = K_LOAD, show(); /* the level as the action left it */
         if (np) source_open((int)(app() - ap.a), app()->name);
+        if (player && pg.up && !pg.leave && queue_loaded()) {
+            widget_t *front = window_manager_get_top_window(window_manager());
+            if (front == pg.page || coverflow_app_at(front) >= 0) {
+                /* The play can move a paged list's start. Take the new covers reply's centre. */
+                if (l->covers) l->key = 0;
+                show_player();
+            }
+        }
         /* NOLINTNEXTLINE(bugprone-branch-clone): empty as sections' is: a stale reply is dropped */
     } else if (l->id != req.id) {
     } else if (pg.paging) { /* a next page appended, or the list ends at More… (rows kept) */
@@ -2715,8 +2850,9 @@ static void got(void) {
     } else {
         l->since = l->slow = 0;
         l->live = !strcmp(f[2], "refresh");
-        /* "covers <row>" (caps word coverat): the row they open on the first time the level shows,
-         * none kept (keep_sel) */
+        /* "covers <row>" (caps word coverat) chooses the first centre, even when a live
+         * list was waiting for the covers. Later replies keep the selected cover. */
+        int was_covers = l->covers;
         l->covers = !strncmp(f[2], "covers", 6) && (!f[2][6] || f[2][6] == ' ');
         int at = l->covers && f[2][6] ? (int)strtol(f[2] + 7, 0, 10) : -1;
         pg.again = now + ADDON_LIVE_MS;
@@ -2725,7 +2861,7 @@ static void got(void) {
             int same = l->state == K_READY && l->live && find == l->find && sort == l->sort &&
                        same_rows(l, g, n);
             keep_sel();
-            if (!l->key && at >= 0) l->sel = at;
+            if (at >= 0 && (!was_covers || !l->key)) l->key = 0, l->sel = at;
             if (same)
                 free(pg.buf[0]); /* same_rows: its one page, and the covers stay drawn */
             else
@@ -2791,12 +2927,16 @@ int addon_cover_art(unsigned i, char *url) {
 }
 /* Centre on the covers' row i (coverflow.c app_pressed), as the row's click, or Return (-1), the
  * page's. An action row's press keeps the covers up, its level asked again drawing them anew
- * (covers_up): 1. Any other, or one while the level isn't shown (a reload's wait or error, whose
- * Stop or Retry rows a press would take), closes them: 0. */
+ * (covers_up): 1. On a quick Return from Now Playing the old covers can still be up while their
+ * new rows load. Ignore presses on them. Other rows and Return close the covers: 0, as with no
+ * page under them. */
 int addon_cover_press(int i) {
+    if (!pg.page) return 0;
     lv_t *l = top();
     if (i < 0)
         rearm(&pg.leave, leave, 0);
+    else if (pg.paging || (l->state == K_LOAD && !l->slow))
+        return 1;
     else if (l->state == K_READY) {
         later(G_ROW, i);
         return i < l->n && !strcmp(cell(i, 0), "action");
@@ -3080,7 +3220,10 @@ static void page_opened(const app_t *a) {
 static int page_at(int k, const char *op, const char *args, const char *title, int qr,
                    int replace) {
     widget_t *old = pg.page;
-    if (replace && old) closed(old, 0), window_manager_close_window_force(window_manager(), old);
+    if (replace && old) {
+        coverflow_app(0, 0); /* its covers, under Now Playing: they read this page's level */
+        closed(old, 0), window_manager_close_window_force(window_manager(), old);
+    }
     const char *busy = shelf_busy(); /* a job on this app's folder */
     app_t *b = &ap.a[k];
     /* A page is refused when the folder is being deleted or moved into, and while an update
@@ -3163,6 +3306,24 @@ static int row_press(int row, void *ctx) {
  * link; holding the row as Streaming's (smart_hold) would cost every open up to SMART_CONNECT_MS
  * wherever there is no network. A q2app key for the wait, if an app ever needs the link first. */
 int addon_lib_open(void *ctx, event_t *event) { return row_press(ROW_LIBRARY, ctx); }
+
+/* Home's left list can survive a scan that reorders the card. Keep each click on the same
+ * slot, as Streaming does, but launch immediately as on the Library's Apps and Games pages. */
+static int home_press(void *ctx, event_t *event) {
+    int slot = (int)(long)ctx;
+    if (addon_slot_id(slot)) press(slot);
+    return 0;
+}
+void addon_home_rows(widget_t *view, int games) {
+    int row = games ? ROW_GAMES : ROW_LIBRARY;
+    int n = games ? addon_games() : addon_libs();
+    if (!n) library_row(view, "stream_app", 0, 0, games ? tr("No games") : tr("No apps"), 0);
+    for (int k = 0; k < n; ++k) {
+        int slot = ap.rows[row][k];
+        app_t *a = &ap.a[slot];
+        library_row(view, a->icon, home_press, (void *)(long)slot, a->name, 0);
+    }
+}
 
 /* Library's Apps page: its apps' rows by name, Games' chooser's (games.c), "No apps" with none. Its
  * rows are built again when their count changes (addon_apps_sync). ponytail: a count, not the
@@ -3249,9 +3410,9 @@ int addon_sorted(int game, int *slots) {
     return n;
 }
 
-/* Whether path is in an app's folder, CARD/.<id>/, and id the app's. */
+/* An app's id from a path under either installation root. */
 static int card_id(const char *path, char *id) {
-    const char *p = path && tk_str_start_with(path, CARD "/.") ? path + sizeof CARD "/." - 1 : 0;
+    const char *p = card_id_start(path);
     unsigned k = 0;
     while (p && p[k] && p[k] != '/' && k < APP_ID - 1) ++k; /* an id fits id with its NUL */
     if (!p || p[k] != '/') return 0;
@@ -3262,7 +3423,9 @@ static int card_id(const char *path, char *id) {
 static app_t *goto_app(const char *path) {
     char id[APP_ID], raw[512], file[64];
     if (!card_id(path, id)) return 0;
-    tk_snprintf(file, sizeof file, CARD "/.%s/q2app", id);
+    char dir[APP_DIR_SIZE];
+    card_app_dir(dir, id);
+    tk_snprintf(file, sizeof file, "%s/q2app", dir);
     if (!state_read(file, raw, sizeof raw) || number(raw, "goto") != 1) return 0;
     app_t *a = slot(id);
     if (a && !a->name[0]) addon_scan(); /* not listed by Streaming since boot: its name read */
@@ -3282,13 +3445,15 @@ int addon_goes(const char *path) {
 int addon_scrobbles(const char *path) {
     char id[APP_ID], raw[512], file[64], v[4];
     if (!card_id(path, id)) return 1;
-    tk_snprintf(file, sizeof file, CARD "/.%s/q2app", id);
+    char dir[APP_DIR_SIZE];
+    card_app_dir(dir, id);
+    tk_snprintf(file, sizeof file, "%s/q2app", dir);
     state_read(file, raw, sizeof raw);
     field(raw, "scrobble", v, sizeof v);
     return strcmp(v, "0") && strcmp(v, "0\r");
 }
 
-/* Hearts (docs/librespot.md): a press on an app's song goes to CARD/.<id>/fav.log as a line
+/* Hearts (docs/librespot.md): a press on an app's song goes to fav.log in its folder as a line
  * "\n<kind>\t<0|1>\t<key>\n" appended, which the app takes and sends to its server, whether it runs
  * now or starts later: kind "item" for a streamed song (tidal.c app_fav, key its queue line's
  * item), "path" for a song in its favdir (key its path). The LF before it ends a line a cut write
@@ -3299,7 +3464,9 @@ int addon_fav(const char *id, const char *kind, const char *key, int on) {
     char path[64], line[600];
     unsigned n = (unsigned)tk_snprintf(line, sizeof line, "\n%s\t%d\t%s\n", kind, on != 0, key);
     if (!valid_id(id) || n >= sizeof line) return 0; /* cut, it would name another song */
-    tk_snprintf(path, sizeof path, CARD "/.%s/fav.log", id);
+    char dir[APP_DIR_SIZE];
+    card_app_dir(dir, id);
+    tk_snprintf(path, sizeof path, "%s/fav.log", dir);
     void *f = fopen(path, "ab");
     int ok = f && fwrite(line, n, 1, f) == 1;
     if (f && fclose(f)) ok = 0;
@@ -3311,27 +3478,25 @@ int addon_fav(const char *id, const char *kind, const char *key, int on) {
  * name, its line maybe ending in a Windows editor's \r. Every app's q2app is read at each change,
  * so no scan is needed first: a press is rare. 0 when that app's card didn't take it. */
 int addon_fav_path(const char *path, int on) {
-    char raw[512], file[64], dir[64];
+    if (!path || !card_path(path)) return 1;
+    char dir[64];
     int ok = 1;
-    void *d = path && card_path(path) ? opendir(CARD) : 0;
-    for (struct dirent *e; d && (e = readdir(d));) {
-        if (e->d_name[0] != '.' || !valid_id(e->d_name + 1)) continue;
-        tk_snprintf(file, sizeof file, CARD "/%s/q2app", e->d_name);
-        if (!state_read(file, raw, sizeof raw)) continue;
-        field(raw, "favdir", dir, sizeof dir);
+    card_apps it = { 0 };
+    while (card_app_next(&it)) {
+        field(it.raw, "favdir", dir, sizeof dir);
         unsigned k = strlen(dir);
         if (k && dir[k - 1] == '\r') dir[--k] = 0;
         if (k && !strstr(dir, "/") && strcmp(dir, ".") && strcmp(dir, "..") &&
             !strncmp(path + sizeof CARD, dir, k) && path[sizeof CARD + k] == '/') {
-            ok = addon_fav(e->d_name + 1, "path", path, on);
+            ok = addon_fav(it.id, "path", path, on);
+            closedir(it.folder);
             break;
         }
     }
-    if (d) closedir(d);
     return ok;
 }
 
-/* Go to Album (album) or Go to Artist on a song in a card app's folder, /mnt/mmc/.<id>/…
+/* Go to Album (album) or Go to Artist on a song in a card app's folder
  * (queue_menu.c qm_goto): when its manifest says goto=1, its page opens at op "goto" ("album" or
  * "artist", then the song's path), the level the app answers with, titled title; Back leaves it
  * for the page under it. Its page already open (the song played from it) is closed first, as
@@ -3363,11 +3528,11 @@ int addon_more(void) {
     return page_at((int)(a - ap.a), op, "", title && title[1] ? title + 1 : a->name, 0, 1);
 }
 
-/* ringnav_keylong: Play/Pause held on a row with a hold op (a list: all of it downloaded) sends it;
- * 1 when it was one. A progress row's position is its bar, a field row's its box's text. */
 /* source.c's: app slot's q2app says seek=1, so its Now Playing scrubs. */
 int addon_seek(int slot) { return (unsigned)slot < APPS_MAX && ap.a[slot].seek; }
 
+/* ringnav_keylong: Play/Pause held on a row with a hold op (a list: all of it downloaded) sends it;
+ * 1 when it was one. A progress row's position is its bar, a field row's its box's text. */
 int addon_hold(widget_t *w) {
     int c = coverflow_app_at(w); /* its covers over the page: the centre's row */
     lv_t *l = pg.page && (w == pg.page || c >= 0) ? top() : 0;
@@ -3375,7 +3540,7 @@ int addon_hold(widget_t *w) {
             : l && l->state == K_READY && pg.view
                 ? widget_get_prop_int(pg.view, "_ringnav_index", -1)
                 : -1;
-    if (c >= 0 && (!l || l->state != K_READY)) return 0;
+    if (c >= 0 && (!l || l->state != K_READY || pg.paging)) return 0;
     if (i < 0 || i >= l->n || !cell(i, 5)[0] || !strcmp(cell(i, 0), "progress") ||
         !strcmp(cell(i, 0), "field"))
         return 0;

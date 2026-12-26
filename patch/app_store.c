@@ -6,9 +6,11 @@
  * with their count, red, or on the open part in its text colour (Minimal has none). netupdate.c
  * builds the page and keeps its state; this file draws it, in ringnav_paint after stock
  * (store_paint), and takes the tabs' taps. */
+#include "card_paths.h"
 #include "navigation.h" /* st: the selected row; theme(), scheme() */
 
 #define STRIP_H 44 /* Classic's strip, its bar holding the title */
+#define ICON_GAP 12
 /* The state's room at a row's end: the row's labels end 8 px before it. */
 #define STATE_X (375 - 16 - 84)
 #define SEG_X 14 /* the switch's box, SEG_H high, centred in the strip */
@@ -113,7 +115,8 @@ void store_tabs_set(widget_t *strip, int tab, const int *updates) {
 void store_state(widget_t *item, int state) {
     if (widget_get_prop_int(item, "_state", -2) == state) return; /* -2: none yet */
     const theme_t *T = theme(); /* page_row_detail's boxes for a row with a detail */
-    int x = T->page_x, w = STATE_X - 8 - x;
+    int x = T->page_x + (widget_get_prop_int(item, "_icon", -1) >= 0 ? STORE_ICON + ICON_GAP : 0),
+        w = STATE_X - 8 - x;
     widget_move_resize(widget_get_child(item, 0), x, T->page_cap_y, w, T->page_cap_h);
     widget_move_resize(widget_get_child(item, 1), x, T->page_det_y, state < 0 ? 375 - 16 - x : w,
                        T->page_det_h);
@@ -148,6 +151,33 @@ static void badge(canvas_t *canvas, int right, int cy, int n, int open) {
     fill_box(canvas, &r, rgba(fill, 255), 8);
     caption(canvas, d, r.x, r.y, r.w, r.h, face_px(11), rgba(ink, 255));
     ui_ink_raw(0);
+}
+
+enum { LEFT, MID, RIGHT }; /* text_at's align */
+/* s (UTF-8, its first 40 characters) in the theme's face at px, h rows from 0: from x, centred on
+ * it or ending at it. A theme with capitals on Home (Minimal) takes them here too, SUDO_TRACK
+ * apart. Returns its width.
+ * ponytail: capitals of a to z alone; a translation's other letters stay as written.
+ */
+static int text_at(canvas_t *canvas, const char *s, int x, int h, unsigned px, unsigned color,
+                   int align) {
+    unsigned wide[41], n = wide_text(wide, 41, s);
+    int cw[40], w = 0, caps = theme()->caps_home, fpx = (int)px;
+    for (unsigned k = 0; caps && k < n; ++k)
+        if (wide[k] >= 'a' && wide[k] <= 'z') wide[k] -= 32;
+    if (!n) return 0;
+    unsigned step = caps ? 1 : n; /* capitals a letter at a time, to space them */
+    int track = caps ? SUDO_TRACK : 0;
+    canvas_set_font(canvas, theme_face(wide, (int)n, &fpx), (unsigned)fpx);
+    for (unsigned k = 0; k < n; k += step)
+        w += cw[k] = (int)(canvas_measure_text(canvas, &wide[k], step) + 0.5f) + track;
+    w -= track;
+    x -= w * align / 2;
+    for (unsigned k = 0; k < n; x += cw[k], k += step) {
+        int r[4] = { x - 1, 0, cw[k] - track + 2, h };
+        draw_centred(canvas, &wide[k], step, r, px, color);
+    }
+    return w;
 }
 
 static void paint_strip(widget_t *w, canvas_t *canvas) {
@@ -220,6 +250,21 @@ static void paint_strip(widget_t *w, canvas_t *canvas) {
     }
 }
 
+/* The card's sheet (netupdate.c icons_fetch), eight icons across. The repo's line in its list picks
+ * the square, with square zero for unlisted artwork, and a row has no _icon while the card has no
+ * sheet. Load by path to keep the site's colours in every theme. */
+static void paint_icon(widget_t *w, canvas_t *canvas, int h) {
+    int i = widget_get_prop_int(w, "_icon", -1);
+    unsigned bitmap[64];
+    if (i < 0 || widget_load_image(w, "file://" STORE_ART ".png", bitmap) ||
+        bitmap[0] != STORE_COLS * STORE_ICON || (unsigned)i / STORE_COLS >= bitmap[1] / STORE_ICON)
+        return;
+    rect_t src = { i % STORE_COLS * STORE_ICON, i / STORE_COLS * STORE_ICON, STORE_ICON,
+                   STORE_ICON },
+           dst = { page_x(), (h - STORE_ICON) / 2, STORE_ICON, STORE_ICON };
+    canvas_draw_image(canvas, bitmap, &src, &dst);
+}
+
 /* An app's row: its state, a word at the row's end, after stock drew its labels. Update is in the
  * accent (Minimal: white) and the others muted; on the selected row, the row's ink (row_look). The
  * accent goes through Light Mode's flip, which keeps a colour and turns a neutral accent dark. */
@@ -241,10 +286,11 @@ void store_paint(widget_t *w, canvas_t *canvas) {
     int h = I(w, W_H);
     if (h != strip_h() && h != page_h(64)) return; /* no prop lookups for other widgets */
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
-    int state = widget_get_prop_int(w, "_state", -1);
-    if (state >= 0)
-        paint_row(w, canvas, state);
-    else if (widget_get_prop_int(w, "_tab", -1) >= 0)
+    int state = widget_get_prop_int(w, "_state", -2);
+    if (state != -2) {
+        paint_icon(w, canvas, h);
+        if (state >= 0) paint_row(w, canvas, state);
+    } else if (widget_get_prop_int(w, "_tab", -1) >= 0)
         paint_strip(w, canvas);
     stock_canvas_set_fill_color(canvas, fill);
 }

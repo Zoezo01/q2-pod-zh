@@ -71,7 +71,7 @@ static void quick_press(widget_t *icon) {
 }
 static int quick_down(void *icon, event_t *event) {
     int page = widget_get_prop_int(icon, QUICK_HOLD, 0);
-    if (own_pages()) quick_press(icon);
+    if (qs_own()) quick_press(icon);
     if (!page) return 0; /* a button with no hold */
     prop(icon, QUICK_HOLD, page < 0 ? -page : page);
     quick.win = window_manager_get_top_window(window_manager());
@@ -104,10 +104,10 @@ static int quick_moved(void *view, event_t *event) {
 #define QS_BAR_H 36
 const rect_t qs_bar_card = { 18, 226, 339, 62 }; /* the bar's card, round it */
 static void quick_open(widget_t *win) {
-    int flat = flat_pages();
+    int flat = qs_flat();
     widget_t *c = widget_lookup(win, "view_menu", 1);
     /* Classic's to the slider's foot; the flat look's the buttons' card and the gap under it */
-    if (c) widget_move_resize(c, 0, 0, I(c, W_W), flat ? 226 : I(c, W_Y) + I(c, W_H));
+    if (c) widget_move_resize(c, 0, 0, I(c, W_W), flat ? qs_bar_card.y : I(c, W_Y) + I(c, W_H));
     /* [flat]: Classic's 60 px buttons 24 apart; the flat look's 54 px ones 31 apart, 15 in from
      * the card's sides */
     static const short column[2][4] = { { 31, 115, 199, 283 }, { 33, 118, 203, 288 } },
@@ -142,7 +142,7 @@ int ringnav_quick_settings(widget_t *win, void *ctx) {
             prop(icon, QUICK_HOLD, i + 1);
             widget_on(icon, EVT_POINTER_DOWN, quick_down, icon);
         }
-        if (own_pages()) quick_open(win);
+        if (qs_own()) quick_open(win);
         widget_on(win, EVT_DESTROY, quick_cancel, win);
         widget_on(win, EVT_WINDOW_CLOSE, quick_cancel, win);
         widget_on(win, EVT_WINDOW_BACKGROUND, quick_cancel, win);
@@ -162,7 +162,7 @@ static int quick_slider(widget_t *w) {
 void quick_fill(widget_t *w) {
     if (!quick_slider(w)) return;
     /* the own pages' bar is quick_scrub's: stock's goes clear, and 1 says it went */
-    int clear = own_pages();
+    int clear = qs_own();
     int color = clear ? 1 : (int)RGBA(accent_tone(TONE_LIGHT));
     if (widget_get_prop_int(w, QFILL, 0) == color) return;
     widget_set_prop_int(w, QFILL, color);
@@ -227,7 +227,7 @@ static const unsigned qs_tile[2][2][3] = {
  * accent or off in light, _d off in dark); and its label. */
 static void quick_page_flat(widget_t *win, canvas_t *canvas);
 void quick_page(widget_t *win, canvas_t *canvas) {
-    if (flat_pages()) {
+    if (qs_flat()) {
         quick_page_flat(win, canvas);
         return;
     }
@@ -266,8 +266,8 @@ static void quick_scrub_flat(widget_t *w, canvas_t *canvas);
 void quick_scrub(widget_t *w, canvas_t *canvas) {
     static const stops_t track = { 2, { 0, 100 }, { 0x0a0a0a, 0x3a3c40 } };
     static const stops_t blue = { 3, { 0, 50, 100 }, { 0x8cc4f8, 0x2f85df, 0x165fc0 } };
-    if (!own_pages() || !quick_slider(w) || !P(canvas, CANVAS_LCD)) return;
-    if (flat_pages()) {
+    if (!qs_own() || !quick_slider(w) || !P(canvas, CANVAS_LCD)) return;
+    if (qs_flat()) {
         quick_scrub_flat(w, canvas);
         return;
     }
@@ -298,7 +298,8 @@ void quick_scrub(widget_t *w, canvas_t *canvas) {
 /* Quick Settings in the flat look, in final colours, [0] dark, [1] light: the two cards on the
  * page's ground, and a button or the bar at rest on a card, a step lighter in the dark half than
  * flat_rest, the pages' rest on the bare paper, so it stands off the card's grey. */
-static const unsigned qs_card[2] = { 0x1c1c1e, 0xffffff }, qs_rest[2] = { 0x3a3a3c, 0xe9e9ec };
+const unsigned qs_card[2] = { 0x1c1c1e, 0xffffff };
+static const unsigned qs_rest[2] = { 0x3a3a3c, 0xe9e9ec };
 #define QS_FLAT_W 86
 #define QS_FLAT_PX 14
 #define QS_FLAT_LINE 14 /* a line's pitch */
@@ -311,7 +312,8 @@ static void quick_line_flat(canvas_t *canvas, const unsigned *s, unsigned n, int
     if (n > sizeof line / sizeof *line - 1) n = sizeof line / sizeof *line - 1;
     for (unsigned i = 0; i < n; ++i) line[i] = s[i];
     line[n] = 0;
-    final_text(canvas, (void *)0, line, &r, QS_FLAT_PX, 0xff000000u | flat_quiet[ipod_light()]);
+    final_text(canvas, (void *)0, line, &r, QS_FLAT_PX,
+               0xff000000u | panel_color(QS_COL_TEXT, flat_quiet[ipod_light()]));
 }
 /* quick_label's, flat: a label under its button, x, y its first line's box, a second line when it
  * is wider than the box. */
@@ -343,12 +345,15 @@ static void quick_label_flat(canvas_t *canvas, widget_t *label, int x, int y) {
  */
 static void quick_page_flat(widget_t *win, canvas_t *canvas) {
     int light = ipod_light();
-    unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR), on = flat_on();
+    unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     unsigned ground = light && theme()->qs_ground ? theme()->qs_ground : flat_page();
+    unsigned card = panel_color(QS_COL_BG, qs_card[light]);
+    unsigned rest = panel_color(QS_COL_TILE, qs_rest[light]);
+    unsigned on = panel_color(QS_COL_TILE_ON, flat_on());
     rect_t buttons = { 18, 20, 339, 196 }, bar = qs_bar_card;
     bar_rect(canvas, RGBA(ground), 0, 0, I(win, W_W), I(win, W_H));
-    round_fill(canvas, &buttons, qs_card[light], 26);
-    round_fill(canvas, &bar, qs_card[light], 26);
+    round_fill(canvas, &buttons, card, 26);
+    round_fill(canvas, &bar, card, 26);
     for (unsigned i = 0; i < sizeof quick_icons / sizeof *quick_icons; ++i) {
         widget_t *icon = widget_lookup(win, quick_icons[i], 1);
         widget_t *label = widget_lookup(win, quick_labels[i], 1);
@@ -356,8 +361,8 @@ static void quick_page_flat(widget_t *win, canvas_t *canvas) {
         char name[40];
         const char *image = widget_get_prop_str(icon, "image", "");
         int lit = named_in(QS_LIT, image);
-        unsigned c = lit ? on : qs_rest[light];
-        const char *ink = (lit ? bright_tone(c) : light) ? "_l" : "";
+        unsigned c = lit ? on : rest;
+        const char *ink = bright_tone(c) ? "_l" : "";
         if (icon == quick.pressed) c = mix(c, 0, 1, 6);
         rect_t r = { I(icon, W_X), I(icon, W_Y), 54, 54 };
         round_fill(canvas, &r, c, 27);
@@ -366,6 +371,12 @@ static void quick_page_flat(widget_t *win, canvas_t *canvas) {
         if (label) quick_label_flat(canvas, label, r.x - (QS_FLAT_W - 54) / 2, r.y + 57);
     }
     stock_canvas_set_fill_color(canvas, fill);
+}
+/* The wheel's volume replaces brightness in the same panel. */
+static void panel_bar(widget_t *w, canvas_t *canvas, rect_t *r, int part, int marks) {
+    unsigned base = qs_rest[ipod_light()], rest = panel_color(QS_COL_TILE, base);
+    flat_bar_on(w, canvas, r, part, rest, marks, panel_color(QS_COL_ACCENT, flat_on()),
+                rest != base);
 }
 /* quick_scrub's, flat: the bar, its fill never less than its own round end, the suns in it; in the
  * window's coordinates less the slider's. */
@@ -379,7 +390,7 @@ static void quick_scrub_flat(widget_t *w, canvas_t *canvas) {
         part += (QS_BAR_W - QS_BAR_H) *
                 clamp_step(0, max - min, widget_get_prop_int(w, "value", 0) - min) / (max - min);
     rect_t r = { QS_BAR_X + ox, QS_BAR_Y + oy, QS_BAR_W, QS_BAR_H };
-    flat_bar(w, canvas, &r, part, qs_rest[ipod_light()], BAR_SUNS);
+    panel_bar(w, canvas, &r, part, BAR_SUNS);
     stock_canvas_set_fill_color(canvas, fill);
 }
 /* The volume over the flat page (vol_paint, the wheel on stock's volume), dy down the screen from
@@ -388,11 +399,11 @@ static void quick_scrub_flat(widget_t *w, canvas_t *canvas) {
 void quick_vol_flat(widget_t *w, canvas_t *canvas, int dy, int level, int max) {
     rect_t card = qs_bar_card, r = { QS_BAR_X, QS_BAR_Y + dy, QS_BAR_W, QS_BAR_H };
     card.y += dy;
-    round_fill(canvas, &card, qs_card[ipod_light()], 26);
-    flat_bar(w, canvas, &r,
-             QS_BAR_H + (max > 0 ? (QS_BAR_W - QS_BAR_H) * clamp_step(0, max, level) / max : 0),
-             qs_rest[ipod_light()], BAR_SPEAKERS);
-    limit_mark(canvas, RGBA(flat_ink[ipod_light()]), r.x + r.h, r.w - r.h, r.y + r.h, max);
+    round_fill(canvas, &card, panel_color(QS_COL_BG, qs_card[ipod_light()]), 26);
+    int part = QS_BAR_H + (max > 0 ? (QS_BAR_W - QS_BAR_H) * clamp_step(0, max, level) / max : 0);
+    panel_bar(w, canvas, &r, part, BAR_SPEAKERS);
+    limit_mark(canvas, RGBA(panel_color(QS_COL_TEXT, flat_ink[ipod_light()])), r.x + r.h, r.w - r.h,
+               r.y + r.h, max);
 }
 
 /* Quick Settings' swipe up under the own pages: a touch from QS_SWIPE_Y (the flat look's bar's
@@ -401,9 +412,9 @@ void quick_vol_flat(widget_t *w, canvas_t *canvas, int dy, int level, int max) {
 static void quick_swipe(widget_t *target, event_t *event) {
     int from = I(g_pressdown_y, 0);
     /* the flat look's from its bar's card, which its slider's touch fills from 233 */
-    if (from < (flat_pages() ? qs_bar_card.y : QS_SWIPE_Y) || from >= QS_SWIPE_STOCK ||
+    if (from < (qs_flat() ? qs_bar_card.y : QS_SWIPE_Y) || from >= QS_SWIPE_STOCK ||
         from - I(event, EVENT_Y) < SLIDE_PX || I(g_dropdown_menu_state, 0) != 3 ||
-        (quick.slider && quick.slide > 0) || !own_pages() ||
+        (quick.slider && quick.slide > 0) || !qs_own() ||
         tk_strcmp(widget_get_prop_str(target, "name", ""), "statusbar_dialog"))
         return;
     I(g_pressdown_y, 0) = QS_SWIPE_STOCK;
@@ -483,6 +494,17 @@ const char *quick_wheel_toggle(widget_t *top) {
     quick.wheel = 1 + volume;
     write_int_config(volume, "Q2POD", "QSVOLUME");
     return volume ? tr("Wheel: Volume") : tr("Wheel: Brightness");
+}
+
+/* A button pull uses the same eligibility checks and modal dialog as a swipe. No finger is
+ * down, so quick_poll below supplies the release that starts the slide. */
+void quick_pull(void) {
+    unsigned move[12];
+    int from = I(g_pressdown_y, 0);
+    I(g_pressdown_y, 0) = 0;
+    on_wm_tsmove_fun(window_manager(), pointer_event_init(move, EVT_POINTER_MOVE_BEFORE - 1,
+                                                          window_manager(), 0, 319));
+    I(g_pressdown_y, 0) = from;
 }
 
 /* Stock's swipe down opens Quick Settings at g_dropdown_menu_state 1 and starts its slide only on

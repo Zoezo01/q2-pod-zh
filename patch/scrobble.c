@@ -1,13 +1,13 @@
-/* Scrobble upload (docs/internals.md#scrobbling): the card's .scrobbler.log goes to ListenBrainz
- * and Last.fm, with the accounts in /mnt/mmc/.scrobble.ini, on one pthread through demo's libcurl.
+/* Scrobble upload (docs/internals.md#scrobbling): the card's scrobble log goes to ListenBrainz
+ * and Last.fm, with the accounts in scrobble.ini, on one pthread through demo's libcurl.
  * A batch leaves the log only once every configured service took it. */
+#include "card_paths.h"
 #include "peq.h"
+#include "card_sync.h"
 #ifndef PEQ_HOST
 #include "stock.h"
 #endif
 
-#define LOG_FILE PEQ_ROOT "/mnt/mmc/.scrobbler.log"
-#define INI_FILE PEQ_ROOT "/mnt/mmc/.scrobble.ini"
 /* supplied by the firmware, no card setup; netupdate.c and onlinematch.c verify by it too
  * (tls_easy): ISRG, GTS Root R4, DigiCert G2 and github.com's roots */
 #define CA_FILE PEQ_ROOT "/etc/scrobble-ca.pem"
@@ -86,9 +86,10 @@ static int fm_ready(char c[][256]) {
  * has its own API pair; a file with neither half takes Q2 Pod's, which signs only a session key: a
  * password without a pair of the file's own was no Last.fm before it, and stays none. */
 static int read_config(char c[][256], int *marks, int *own) {
+    const card_files *ini = card_ini();
     for (int i = 0; i < CONFIG_N; i++) {
         c[i][0] = 0;
-        toolsReadConfig(INI_FILE, i ? "LASTFM" : "LISTENBRAINZ", keys[i], c[i], "");
+        toolsReadConfig(ini->file, i ? "LASTFM" : "LISTENBRAINZ", keys[i], c[i], "");
     }
     *own = c[FM_KEY][0] && c[FM_SECRET][0];
     if (!c[FM_KEY][0] && !c[FM_SECRET][0]) {
@@ -101,15 +102,15 @@ static int read_config(char c[][256], int *marks, int *own) {
     *marks = 0;
     for (int bit = 1; bit < 4; bit <<= 1) {
         char v[256] = "";
-        if (!(on & bit)) toolsReadConfig(INI_FILE, SECTION(bit >> 1), "SECRETS", v, "");
+        if (!(on & bit)) toolsReadConfig(ini->file, SECTION(bit >> 1), "SECRETS", v, "");
         if (!strcmp(v, "1")) *marks |= bit;
     }
     return on | *marks;
 }
 
-/* *linkable: 1 the file has Last.fm's API pair, 2 only Q2 Pod's own. Network's Link Last.fm shows
- * with either; the Library's Upload Scrobbles, before an upload is possible, only with the file's
- * (a press opens Link Last.fm). */
+/* *linkable: 1 the file has Last.fm's API pair, 2 only Q2 Pod's own. Link Last.fm in Network
+ * Services shows with either; the Library's Upload Scrobbles, before an upload is possible, only
+ * with the file's (a press opens Link Last.fm). */
 int scrobble_ready(int *linkable) {
     char c[CONFIG_N][256];
     int marks, own, ready = read_config(c, &marks, &own);
@@ -129,7 +130,7 @@ void scrobble_pair(char *key, char *secret) {
  * (resume.c's resume_poll). */
 int scrobble_value(const char *key) {
     char v[256] = "";
-    toolsReadConfig(INI_FILE, "SCROBBLE", key, v, "");
+    toolsReadConfig(card_ini()->file, "SCROBBLE", key, v, "");
     return atoi(v);
 }
 
@@ -138,26 +139,31 @@ int scrobble_value(const char *key) {
  * (scrobble_ui.c's scrobble_auto). */
 int scrobble_flag(const char *key) { return scrobble_value(key) == 1; }
 
-/* [SCROBBLE] AUTO: Network's Automatic Uploads (netservice.c), and 0 when automatic uploads failed
- * too often (scrobble_ui.c); 1 once written. */
+/* [SCROBBLE] AUTO: Network Services → Automatic Uploads (netservice.c), and 0 when automatic
+ * uploads failed too often (scrobble_ui.c); 1 once written. */
 int scrobble_auto_set(int on) {
-    return !toolsWriteConfig(INI_FILE, "SCROBBLE", "AUTO", on ? "1" : "0");
+    const card_files *ini = card_ini();
+    data_parent(ini);
+    return !toolsWriteConfig(ini->file, "SCROBBLE", "AUTO", on ? "1" : "0");
 }
 
-/* The UI thread's listen; the upload's rewrite holds the same lock. 0 when the card didn't take
- * it whole: the log is cut back to what it was (or removed, if this was its start), so no torn
- * line joins the next listen. Cut after the close, which may still write the buffer's rest. */
+/* The UI thread's listen and the upload's rewrite hold the same lock. Return 0 when the card
+ * can't take the whole line. Roll back after close, which may still flush buffered bytes. */
 int scrobble_append(const char *line, unsigned n) {
     pthread_mutex_lock(up.lock);
-    int fresh = access(LOG_FILE, 0) != 0;
-    void *f = fopen(LOG_FILE, "ab");
+    const card_files *paths = card_log();
+    int missing = card_absent(paths->file);
+    if (missing) data_parent(paths);
+    void *f = fopen(paths->file, "ab");
     long at = f && !fseek(f, 0, 2) ? ftell(f) : -1;
-    int ok = at >= 0 && (!fresh || fwrite(header, sizeof header - 1, 1, f) == 1) &&
+    /* Only the open log's length tells us it is empty. A failed lookup can precede a good open. */
+    int ok = at >= 0 && (at > 0 || fwrite(header, sizeof header - 1, 1, f) == 1) &&
              fwrite(line, n, 1, f) == 1;
     if (f && fclose(f)) ok = 0;
-    if (!ok && fresh)
-        unlink(LOG_FILE); /* a headerless log would stay so */
-    else if (!ok && at >= 0 && (f = fopen(LOG_FILE, "r+b"))) {
+    /* A pre-existing root log, even empty, selects the desktop uploader's queue. */
+    if (!ok && at == 0 && (missing || card_in_data(paths)))
+        unlink(paths->file); /* discard a partial first entry or header */
+    else if (!ok && at >= 0 && (f = fopen(paths->file, "r+b"))) {
         /* ponytail: a failed cut leaves the torn line, which the next listen joins */
         if (ftruncate(fileno(f), at)) {}
         fclose(f);
@@ -216,16 +222,21 @@ static void put(buf_t *b, const char *s, int mode) {
     }
 }
 
-/* A line's time: 1 to 10 digits (a 32-bit time_t's), not all zero. The field goes raw into the
- * ListenBrainz JSON and Last.fm's form, so a damaged one (a byte of junk after the digits, which
- * atoi alone passed) would spoil the whole batch; such a line is skipped with the other junk. */
+/* A line's time: 1 to 10 digits (a 32-bit time_t's), from October 2002 on. The field goes raw into
+ * the ListenBrainz JSON and Last.fm's form, so a damaged one (a byte of junk after the digits,
+ * which atoi alone passed) would spoil the whole batch, and ListenBrainz refuses a whole batch for
+ * one listen before LB_OLDEST (its LISTEN_MINIMUM_TS), such as one logged with the clock unset.
+ * Such a line is skipped with the other junk.
+ * ponytail: it refuses one over an hour ahead of its own clock too, which this Q2 can't tell. */
+#define LB_OLDEST 1033430400u
 static int epoch(const char *s) {
-    int nonzero = 0, n = 0;
+    unsigned long long v = 0;
+    int n = 0;
     for (; *s; ++s, ++n) {
-        if (*s < '0' || *s > '9') return 0;
-        nonzero |= *s != '0';
+        if (*s < '0' || *s > '9' || n == 10) return 0;
+        v = v * 10 + (unsigned)(*s - '0');
     }
-    return nonzero && n <= 10;
+    return v >= LB_OLDEST;
 }
 
 /* One Rockbox line: artist, album, title, track, length, rating, time, MusicBrainz ID. Only
@@ -409,16 +420,27 @@ static int scrobble_lastfm(const entry_t *e, int n, const char *sk, buf_t *b, re
     return lastfm(p, m, b, r);
 }
 
+/* An upload may be waiting for a server when USB storage takes the card. Never retire its
+ * prefix from the next card, even when the two logs have the same name. */
+static volatile int away __attribute__((section(".scratch")));
+static const card_files *upload_log __attribute__((section(".scratch")));
+void scrobble_card_away(void) {
+    pthread_mutex_lock(up.lock);
+    away = 1;
+    pthread_mutex_unlock(up.lock);
+}
+
 /* Moves the first done bytes' scrobbles to .sent and keeps the rest under the header. The log is
  * only appended to meanwhile, so those bytes are the ones uploaded. The new log is written first,
  * so a full card fails before .sent gains anything; .sent is synced before the rename drops them.
  * Copied through a small buffer, so a long backlog holds no memory. */
 static int retire(unsigned done) {
     pthread_mutex_lock(up.lock);
+    const card_files *paths = upload_log ? upload_log : card_log();
     char chunk[4096];
-    void *in = fopen(LOG_FILE, "rb");
+    void *in = away || paths != card_log() ? 0 : fopen(paths->file, "rb");
     long size = in && !fseek(in, 0, 2) ? ftell(in) : -1;
-    void *f = size >= (long)done && !fseek(in, (long)done, 0) ? fopen(LOG_FILE ".tmp", "wb") : 0;
+    void *f = size >= (long)done && !fseek(in, (long)done, 0) ? fopen(paths->tmp, "wb") : 0;
     int ok = f != 0;
     if (f) {
         ok = fwrite(header, sizeof header - 1, 1, f) == 1;
@@ -427,7 +449,7 @@ static int retire(unsigned done) {
         if (ferror(in) || fflush(f) || fsync(fileno(f))) ok = 0;
         if (fclose(f)) ok = 0;
     }
-    void *sent = ok && !fseek(in, 0, 0) ? fopen(LOG_FILE ".sent", "ab") : 0;
+    void *sent = ok && !fseek(in, 0, 0) ? fopen(paths->backup, "ab") : 0;
     ok = sent != 0;
     int start = 1, skip = 0; /* a line may end in a later piece: a comment's rest is dropped too */
     for (unsigned left = done, k; ok && left; left -= k) {
@@ -445,8 +467,10 @@ static int retire(unsigned done) {
         if (fflush(sent) || fsync(fileno(sent))) ok = 0;
         if (fclose(sent)) ok = 0;
     }
-    if (ok) ok = !rename(LOG_FILE ".tmp", LOG_FILE);
-    if (!ok) unlink(LOG_FILE ".tmp"); /* a full card gets its room back */
+    if (ok) ok = !rename(paths->tmp, paths->file);
+    if (ok)
+        sync_file(paths->file); /* already submitted and committed, never resend on a late error */
+    if (!ok && f) unlink(paths->tmp); /* a full card gets its room back */
     pthread_mutex_unlock(up.lock);
     return ok;
 }
@@ -509,63 +533,78 @@ static void secrets_save(const char *got) {
     memset(now, 0, sizeof now), memset(was, 0, sizeof was);
 }
 
-/* Remove (scrobble_ui.c): .scrobble.ini again without the login lines of the sections in up.ask,
+/* The section bit (BIT) a trimmed header line p[s..e) names, in any case; 0 another section. */
+static int strip_section(const char *p, unsigned s, unsigned e) {
+    ++s, --e; /* the brackets */
+    while (s < e && BLANK(p[s])) ++s;
+    while (e > s && BLANK(p[e - 1])) --e;
+    return e - s == 6 && !strncasecmp(p + s, "LASTFM", 6)           ? 2
+           : e - s == 12 && !strncasecmp(p + s, "LISTENBRAINZ", 12) ? 1
+                                                                    : 0;
+}
+/* Whether the trimmed line p[s..e), in section in, goes: a login of a section in up.ask, or that
+ * section's SECRETS line, written anew under its header. */
+static int strip_drops(const char *p, unsigned s, unsigned e, int in) {
+    unsigned k = s;
+    while (k < e && p[k] != '=') ++k;
+    while (k > s && BLANK(p[k - 1])) --k;
+    for (int i = 0; in & up.ask && i <= CONFIG_N; i++) { /* CONFIG_N: SECRETS */
+        const char *key = i < CONFIG_N ? keys[i] : "SECRETS";
+        if ((i == CONFIG_N || (in == BIT(i) && KEPT(i))) && k - s == strlen(key) &&
+            !strncasecmp(p + s, key, k - s))
+            return 1;
+    }
+    return 0;
+}
+/* path read back as stock reads it: none of up.ask's logins left, each of its sections marked. */
+static int strip_checked(const char *path) {
+    for (int i = 0; i < CONFIG_N; i++) {
+        char v[256] = "";
+        toolsReadConfig(path, SECTION(i), keys[i], v, "");
+        if (BIT(i) & up.ask && KEPT(i) && v[0]) return 0;
+    }
+    for (int bit = 1; bit < 4; bit <<= 1) {
+        if (!(bit & up.ask)) continue;
+        char v[256] = "";
+        toolsReadConfig(path, SECTION(bit >> 1), "SECRETS", v, "");
+        if (strcmp(v, "1")) return 0;
+    }
+    return 1;
+}
+/* Remove (scrobble_ui.c): scrobble.ini again without the login lines of the sections in up.ask,
  * one SECRETS=1 under each of their headers, every other line as it was. Lines are
  * matched as stock's toolsReadConfig reads them (trimmed, any case), and the new file is read back
  * with it before it is renamed over the old one: 1 only when none of those logins is left. Written
- * beside it and synced, so a power cut leaves the old file or the new one; 0 and the old file on
- * any failure. ponytail: the old bytes can stay in the card's free space. */
+ * beside it and synced, so a power cut leaves the old file or the new one; 0 on any failure, with
+ * the old file, or the new one if only its last sync failed. ponytail: the old bytes can stay in
+ * the card's free space. */
 int scrobble_strip(void) {
     if (!up.ask) return 0; /* an automatic upload started under the prompt */
     unsigned size;
-    char *p = read_all(INI_FILE, 64 << 10, &size);
-    void *f = p ? fopen(INI_FILE ".tmp", "wb") : 0;
+    const card_files *ini = card_ini();
+    char *p = read_all(ini->file, 64 << 10, &size);
+    void *f = p ? fopen(ini->tmp, "wb") : 0;
     int ok = f != 0, in = 0; /* the section's bit, 0 another */
     for (unsigned at = 0, end; ok && at < size; at = end) {
         for (end = at; end < size && p[end++] != '\n';) {}
         unsigned s = at, e = end;
         while (s < e && BLANK(p[s])) ++s;
         while (e > s && BLANK(p[e - 1])) --e;
-        int drop = 0;
         if (e > s && p[s] == '[' && p[e - 1] == ']') {
-            unsigned a = s + 1, z = e - 1;
-            while (a < z && BLANK(p[a])) ++a;
-            while (z > a && BLANK(p[z - 1])) --z;
-            in = z - a == 6 && !strncasecmp(p + a, "LASTFM", 6)           ? 2
-                 : z - a == 12 && !strncasecmp(p + a, "LISTENBRAINZ", 12) ? 1
-                                                                          : 0;
+            in = strip_section(p, s, e);
             ok = fwrite(p + at, end - at, 1, f) == 1 &&
                  (p[end - 1] == '\n' || fwrite("\n", 1, 1, f));
             if (ok && in & up.ask) ok = fwrite("SECRETS=1\n", 10, 1, f) == 1;
-            continue;
-        }
-        unsigned k = s;
-        while (k < e && p[k] != '=') ++k;
-        while (k > s && BLANK(p[k - 1])) --k;
-        /* i == CONFIG_N: the section's SECRETS line, written anew under its header */
-        for (int i = 0; i <= CONFIG_N; i++) {
-            const char *key = i < CONFIG_N ? keys[i] : "SECRETS";
-            drop |= in & up.ask && (i == CONFIG_N || (in == BIT(i) && KEPT(i))) &&
-                    k - s == strlen(key) && !strncasecmp(p + s, key, k - s);
-        }
-        if (!drop) ok = fwrite(p + at, end - at, 1, f) == 1;
+        } else if (!strip_drops(p, s, e, in))
+            ok = fwrite(p + at, end - at, 1, f) == 1;
     }
     if (f) {
         if (fflush(f) || fsync(fileno(f))) ok = 0;
         if (fclose(f)) ok = 0;
     }
-    for (int i = 0; ok && i < CONFIG_N; i++) {
-        char v[256] = "";
-        toolsReadConfig(INI_FILE ".tmp", SECTION(i), keys[i], v, "");
-        ok = !(BIT(i) & up.ask && KEPT(i) && v[0]);
-    }
-    for (int bit = 1; ok && bit < 4; bit <<= 1) { /* and each section it took them from marked */
-        char v[256] = "";
-        if (bit & up.ask) toolsReadConfig(INI_FILE ".tmp", SECTION(bit >> 1), "SECRETS", v, "");
-        ok = !(bit & up.ask) || !strcmp(v, "1");
-    }
-    if (ok) ok = !rename(INI_FILE ".tmp", INI_FILE);
-    if (f && !ok) unlink(INI_FILE ".tmp");
+    if (ok) ok = strip_checked(ini->tmp) && !rename(ini->tmp, ini->file);
+    if (ok) ok = sync_file(ini->file);
+    if (f && !ok) unlink(ini->tmp);
     if (p) memset(p, 0, size), free(p);
     if (ok) up.ask = 0;
     return ok;
@@ -596,7 +635,9 @@ static void *worker(void *unused) {
     for (int more = 1; ok && more;) {
         unsigned done = 0;
         pthread_mutex_lock(up.lock);
-        char *log = read_head(LOG_FILE, LOG_HEAD, &size);
+        size = 0;
+        char *log = away ? 0 : read_head(upload_log->file, LOG_HEAD, &size);
+        if (away) ok = 0;
         pthread_mutex_unlock(up.lock);
         for (unsigned at = 0; ok && log;) {
             int n = 0;
@@ -639,6 +680,8 @@ int scrobble_start(void) {
     if (!(on & 2) && own) return -2;
     if (!on) return -1;
     if (!(on & 2)) up.cfg[FM_KEY][0] = 0; /* an incomplete Last.fm is off */
+    away = 0;
+    upload_log = card_log();
     up.done = 0;
     /* with no secrets app on the card and no SECRETS=1, none of secrets.c runs: the upload as ever
      */

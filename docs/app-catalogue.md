@@ -112,7 +112,7 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/js-surya/q2-tailscale">Tailscale</a></b></td>
-    <td>Puts the Q2 on your tailnet, so its apps reach your own music server from anywhere: sign in with a QR code, MagicDNS names, Taildrop to the card, in <b>System settings → Network → Tailscale</b>.</td>
+    <td>Puts the Q2 on your tailnet, so its apps reach your own music server from anywhere: sign in with a QR code, MagicDNS names, Taildrop to the card, in <b>System settings → Network Services → Tailscale</b>.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -122,12 +122,12 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-devices">Devices</a></b></td>
-    <td>An Xbox controller turns the wheel and presses the Q2's buttons, a Bluetooth remote plays, pauses and skips, and card games can read the whole controller. Pair it in <b>System settings → Bluetooth</b>; it runs while Bluetooth is on.</td>
+    <td>Use a Bluetooth Classic or LE keyboard, remote or gamepad to control the Q2. A keyboard can also type in text fields on Q2 Pod 2.0.9 or later. Pair in <b>System settings → Wireless → Bluetooth</b>. Devices starts when Bluetooth is on. It runs as root to send button presses and text to the Q2 and to claim USB keyboards. For controller compatibility it temporarily disables Bluetooth enhanced retransmission (ERTM) and restores the previous setting on exit.</td>
     <td></td>
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/lampsonlnguyen/q2-toolbox">Toolbox</a></b></td>
-    <td>Wallpaper collections (Ambient shows them behind its music), Lock Screen pictures, fonts, the Now Playing background, default album art and the startup screen in one place, in <b>Library → Apps → Toolbox</b>. For a saved boot GIF, leave Toolbox and select the GIF in <b>System settings → Display → Appearance → Startup Screen</b>. For other picks, run <b>Library → Apps → Apply Toolbox Changes</b> and set it in <b>System settings → Power → Boot to</b> to keep them after a restart.</td>
+    <td>Wallpaper collections (Ambient shows them behind its music), Lock Screen pictures, fonts, the Now Playing background, default album art and the startup screen in one place, in <b>Library → Apps → Toolbox</b>. For <a href="boot.md#startup-screen">Startup Screen</a>, choose a JPEG, PNG or MP4 from <code>bootanimations</code> in <b>System settings → Appearance</b>. For other picks, run <b>Library → Apps → Apply Toolbox Changes</b> and set it in <b>System settings → Power → Boot to</b> to keep them after a restart.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -167,7 +167,7 @@
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-upcoming">Upcoming</a></b></td>
-    <td>The play queue as Cover Flow: the songs that played, the song that plays and the songs that play next, by song, album or folder, shuffled or not. Centre plays a cover; hold Play/Pause on one to play it next or remove it from the queue. In <b>Library → Apps → Upcoming</b>. Needs Q2 Pod 2.0; the songs that played and the hold menu need Q2 Pod 2.0.4.</td>
+    <td>Open <b>Library → Apps → Upcoming</b> to browse the queue in Cover Flow, one cover per song. Press Centre to play a song and Return to come back from Now Playing. Hold Play/Pause to play a song next or remove it from the queue. Needs Q2 Pod 2.0, with history and the hold menu from 2.0.4 and Now Playing from 2.0.7.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -176,13 +176,43 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/hadad95/q2-musicsync">Music Sync</a></b></td>
+    <td>Mirror a music folder from your computer or NAS to the card over Wi-Fi using SMB, SFTP or WebDAV. In <b>Library → Apps → Music Sync</b>, choose <b>Check for changes</b> before <b>Sync now</b>. Files in the destination folder that are missing from the server will be deleted. The app stores the password in plain text on the card.</td>
+    <td><a href="https://github.com/hadad95/q2-musicsync#settings">Setup</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/YoYoGavri/q2-tunnel">Home Tunnel</a></b></td>
+    <td>Use Snapify, Jellyfin or Plex away from home with the same server addresses. You need a tunnel server at home. Open <b>System settings → Network Services → Home Tunnel</b>. It runs as root to set up those addresses. If internal storage is unavailable, the private key can remain on the card and setup may fail to reload.</td>
+    <td><a href="https://github.com/YoYoGavri/q2-tunnel#set-up">Setup</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/bryanmario/q2-recap">Recap</a></b></td>
+    <td>See your top songs, artists and albums over a week, a month, three months or a year. Recap uses the listening history on your Q2 and saves each screen as a picture on the card. Everything stays on the Q2. Removing Recap deletes the pictures. Requires Q2 Pod 2.0 or later.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-pocket">Pocket</a></b></td>
+    <td>Your Pocket Casts shows, Up Next and places on the Q2. Episodes download to the card with ads and sponsor reads cut out. You can turn that off for one show or all of them. Works without an account too: search for a show or add its feed.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-somafm">SomaFM</a></b></td>
+    <td>Listen to every SomaFM station, with station pictures, Cover Flow and song titles. Browse by genre, see recent songs and what each station is playing, or turn on the data saver. Hold Play/Pause on a station to add it to Favourites. In <b>Streaming → SomaFM</b>. Needs Q2 Pod 2.0.8 for everything. This is a fan project, not made or supported by SomaFM.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/DiamondBond/q2-manga">Manga</a></b></td>
+    <td>Read manga while your music plays. Turn the wheel to follow panels or pages, bookmark a spot and pick up where you left off. Open CBZ, ZIP or image folders from the card, browse MangaDex or add a catalogue and save chapters offline. Open <b>Library → Apps → Manga</b>.</td>
+    <td><a href="https://github.com/DiamondBond/q2-manga#sources">Sources</a></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
     <td>Q2 Pod in 33 more languages (<a href="https://github.com/DiamondBond/q2-langs#languages">the list</a>), Arabic among them, picked in <b>System settings → Language</b>; Arabic, Persian and Urdu titles, and Tamil and Hindi lyrics, show in any language.</td>
     <td></td>
   </tr>
 </table>
 
-**Themes:** the App Store's **Themes** tab installs themes from [q2-pod-themes](https://github.com/DiamondBond/q2-pod-themes); pick one in **System settings → Display → Appearance → Theme**.
+**Themes:** the App Store's **Themes** tab installs themes from [q2-pod-themes](https://github.com/DiamondBond/q2-pod-themes); pick one in **System settings → Appearance → Theme**.
 
 **Extras**
 
@@ -197,7 +227,7 @@
   </tr>
   <tr valign="top">
     <td><b>Boot logo</b></td>
-    <td>Put your own JPEG at <code>/Q2Pod/boot/boot-logo.jpg</code> on the card. It shows from the next power-on.</td>
+    <td>Put your own JPEG at <code>/.q2/boot/boot-logo.jpg</code> on the card. It shows from the next power-on.</td>
   </tr>
 </table>
 
@@ -236,6 +266,16 @@ Install these from the App Store's **Games** tab. Open Artemis from **Streaming*
   <tr valign="top">
     <td><b><a href="https://github.com/lampsonlnguyen/q2-cavestory">Cave Story</a></b></td>
     <td>The 2004 freeware cave adventure: Previous and Next walk, Centre jumps and the wheel changes weapon, or play with a Bluetooth gamepad through Devices.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-fish">Fishing</a></b></td>
+    <td>Cast near a shadow, press Centre when the bobber plunges, then turn the wheel to reel the fish in. Fill the Fishpedia across five locations and spend your coins on better tackle.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-poker">Poker</a></b></td>
+    <td>Play Texas Hold’em tournaments with play money. Turn the wheel to choose a move or size a bet, then press Centre.</td>
     <td></td>
   </tr>
   <tr valign="top">
@@ -313,8 +353,48 @@ Install these from the App Store's **Games** tab. Open Artemis from **Streaming*
     <td>One battle a day against RED with six random level-100 Pokémon, the same team for everyone that day. Brings no game: patch your own English Pokémon FireRed v1.0 ROM on the <a href="https://lampsonlnguyen.github.io/q2-dailyred/">patcher page</a> and copy the result into <b>.dailyred</b>.</td>
     <td><a href="https://github.com/lampsonlnguyen/q2-dailyred/blob/main/USER_GUIDE.md">Guide</a></td>
   </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/Airhead">Airhead!</a></b></td>
+    <td>Drag or use the buttons to steer each bounce onto the next platform. Unlock a hero every 100 floors. Your best floor and unlocked heroes stay on the card until you remove the game.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-magic8">Magic 8 Ball</a></b></td>
+    <td>Think of a yes-or-no question and press Centre to shake the ball. One of 20 answers floats into view.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2pinball">Q2 Pinball</a></b></td>
+    <td>Previous and Next move the flippers. Hold Play/Pause to pull the plunger back, and release it to fire. Score 100,000 points to open the gate for 30 seconds, then shoot the ball through it to escape. Centre nudges the table.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/marblemayhem">Marble Mayhem</a></b></td>
+    <td>Drop marbles into the jar and merge matching pairs, from Jellyfish up to Sunset. Turn the wheel to aim and press Centre to drop. Play/Pause shakes the jar once you earn a Shake. Your top five scores stay on the card.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-yoinktron">Yoink-o-Tron 9000</a></b></td>
+    <td>Grab the toy shown and drop it down the chute before time runs out. Turn the wheel to aim the claw, hold Centre to lower it and release to grab. Your high score and sound setting stay on the card until you remove the game.</td>
+    <td></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-latte">Latte Problems</a></b></td>
+    <td>Run a café and serve each order before the customer walks out. Press Centre to time espresso shots, turn the wheel to steam milk and spend tips on upgrades. Set <b>Sound</b> to <b>Off</b> to keep your music playing. Removing the game deletes your saved progress.</td>
+    <td><a href="https://github.com/causeburn/q2-latte#how-to-play">Guide</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-surfadelic">Surfadelic</a></b></td>
+    <td>Surf for points or distance. Turn the wheel to carve a wave or spin in the air. Press Centre to boost when the meter fills. Starting the game stops your music. Removing it deletes your high scores from the card.</td>
+    <td><a href="https://github.com/causeburn/q2-surfadelic#play">Guide</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/causeburn/q2-infernal">Infernal Rhythms</a></b></td>
+    <td>Scratch demons out of haunted records. Turn the wheel to pull the demon out, stop when the record turns red and press Centre when the demon growls. Starting the game stops your music. Removing it deletes your settings and best level from the card.</td>
+    <td><a href="https://github.com/causeburn/q2-infernal#how-to-play">Guide</a></td>
+  </tr>
 </table>
 
-**Controllers:** with [Devices](https://github.com/DiamondBond/q2-devices) from the Apps tab, an Xbox controller over Bluetooth turns the wheel and presses the buttons, in games too.
+With [Devices](https://github.com/DiamondBond/q2-devices) from the Apps tab, a Bluetooth gamepad turns the wheel and presses the buttons. Games can also read the controller’s sticks, triggers and buttons directly.
 
 [guide]: https://github.com/DiamondBond/q2-pod/releases/tag/guide

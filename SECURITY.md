@@ -4,6 +4,8 @@ Report security problems privately with **Report a vulnerability** on this repos
 
 Only the latest release gets fixes.
 
+[Read the security review](docs/security-review.md) for the version checked, the firmware checksum and what the review covered.
+
 ## Card apps are trusted code
 
 A card app (any `.<id>/` folder on the card, from the App Store or copied by hand) runs as an ordinary user, not as root: it can't read your saved Wi-Fi passwords or your Tidal and Baidu logins, or change the system's files. It does run as root when its `q2app` says `root=1` or `takeover=1`, or when the card couldn't be mounted for that user.

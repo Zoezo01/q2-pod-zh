@@ -1,5 +1,5 @@
-/* Clock and time: the time zone rows, the status bar's clock, and Classic's Set Date and Set Time
- * form with its clock face. */
+/* Clock and time: the time zone rows, the status bar's clock, and Set Date's and Set Time's form,
+ * Classic's and the flat look's, with its clock face. */
 #include "navigation.h"
 extern int stock_timezone_trampoline(void);
 extern void stock_timezone_row_trampoline(widget_t *, int);
@@ -432,9 +432,9 @@ static void time_text(canvas_t *canvas, const char *s, const rect_t *r, unsigned
     caption(canvas, s, r->x, r->y, r->w, r->h, px,
             alpha << 24 | (RGBA(flip_if(ipod_light(), rgb)) & 0xffffff));
 }
-/* The clock's parts for an ink and a face: the flat look's Set Time, in the half's ink, [0] dark
- * and [1] light (flat_ink), and the pivot's dot in its face's grey (flat_rest); Classic's clock
- * (time_clock). */
+/* The clock's parts for an ink and a face: the flat look's Set Time, in the half's own ink, [0]
+ * dark and [1] light (flat_ink0), as its face is an image no card theme recolours, and the pivot's
+ * dot in that face's grey (flat_rest); Classic's clock (time_clock). */
 #define TIME_HANDS(ink, face)                                                                      \
     {                                                                                              \
         { ink, 0, 5, 1, { { -12, 0 }, { -21, -60 }, { 0, -190 }, { 21, -60 }, { 12, 0 } } },       \

@@ -10,13 +10,43 @@ every host the firmware's own requests go to (GitHub and its asset host, Last.fm
 lyrics' and covers') against the firmware's CA bundle, refuses example.com (whose root
 the bundle lacks), a wrong host and a self-signed certificate, and verifies example.com against the
 host's bundle (needs the network; --offline skips those); a small C program reads a stock PNG through
-libpng 1.2 and round-trips zlib; SQLite runs an FTS3 and an R*Tree query; ffmpeg decodes, stacks and
-encodes as the payload's art paths do. Needs bwrap, unsquashfs, and the toolchain and
+libpng 1.2 and round-trips zlib; another scales and re-encodes a JPEG through libjpeg-turbo as through stock's
+libjpeg 7; ntfs-3g mounts an NTFS image, writes to it and finds it all at the next mount, and refuses a FAT and a
+blank one, which the card's scripts then give to mount; SQLite runs an FTS3 and an R*Tree query; ffmpeg decodes, stacks and
+encodes as the payload's art paths do. Needs bwrap, unsquashfs, ffmpeg, /dev/fuse, a range for this user in
+/etc/subuid and /etc/subgid (ntfs-3g drops its groups as it mounts), and the toolchain and
 component outputs tools/thirdparty.py caches (a build has made them).
 """
 import json, os, pathlib, re, shutil, ssl, subprocess, sys, tarfile, tempfile, zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 import thirdparty
+from build import STARTUP
+
+# Headless Q2 framebuffer for the packaged q2startup. Report each page flip without
+# penalising the emulated decoder for running more slowly than a physical player.
+FRAMEBUFFER = r'''
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+__attribute__((constructor)) static void player_only(void) { unsetenv("LD_PRELOAD"); }
+int clock_gettime(clockid_t id, struct timespec *t) { t->tv_sec = t->tv_nsec = 0; return 0; }
+int usleep(useconds_t delay) { return 0; }
+int ioctl(int fd, unsigned cmd, unsigned *v) {
+    switch (cmd) {
+    case 0x4600: /* FBIOGET_VSCREENINFO */
+        memset(v, 0, 160);
+        v[0] = v[2] = 320; v[1] = 375; v[3] = 750; v[6] = 32; v[8] = 16;
+        return 0;
+    case 0x4602: /* FBIOGET_FSCREENINFO */
+        v[5] = 750 * 1280; v[11] = 1280;
+        return 0;
+    case 0x4606: /* FBIOPAN_DISPLAY */
+        return write(1, v[5] == 375 ? "b" : v[5] ? "?" : "a", 1) != 1;
+    }
+    return -1;
+}
+'''
 
 PNG_TEST = r'''
 #include <stdio.h>
@@ -41,6 +71,68 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
+
+# The libjpeg calls demo makes: a picture scaled by 1/argv[3] to argv[2]. Prints its size and mean colour.
+JPEG_TEST = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <jpeglib.h>
+int main(int argc, char **argv) {
+    struct jpeg_error_mgr err;
+    struct jpeg_decompress_struct in = {.err = jpeg_std_error(&err)};
+    struct jpeg_compress_struct out = {.err = &err};
+    FILE *f = fopen(argv[1], "rb"), *o = fopen(argv[2], "wb");
+    if (!f || !o) return 2;
+    jpeg_create_decompress(&in);
+    jpeg_create_compress(&out);
+    jpeg_stdio_src(&in, f);
+    jpeg_stdio_dest(&out, o);
+    jpeg_read_header(&in, TRUE);
+    in.scale_num = 1;
+    in.scale_denom = atoi(argv[3]);
+    in.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&in);
+    out.image_width = in.output_width;
+    out.image_height = in.output_height;
+    out.input_components = 3;
+    out.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&out);
+    jpeg_set_quality(&out, 90, TRUE);
+    jpeg_start_compress(&out, TRUE);
+    JSAMPROW row = malloc(in.output_width * 3);
+    unsigned long long sum[3] = {0};
+    while (in.output_scanline < in.output_height) {
+        jpeg_read_scanlines(&in, &row, 1);
+        for (unsigned i = 0; i < in.output_width * 3; i++) sum[i % 3] += row[i];
+        jpeg_write_scanlines(&out, &row, 1);
+    }
+    unsigned n = in.output_width * in.output_height;
+    printf("%u %u %u %u %u\n", in.output_width, in.output_height, (unsigned)(sum[0] / n), (unsigned)(sum[1] / n),
+           (unsigned)(sum[2] / n));
+    jpeg_finish_decompress(&in);
+    jpeg_finish_compress(&out);
+    jpeg_destroy_decompress(&in);
+    jpeg_destroy_compress(&out);
+    return fclose(o) != 0 || err.num_warnings != 0;
+}
+'''
+
+# A card's life with ntfs-3g, as q2mount starts it. Each line's output is in NTFS_SAYS. cat writes the file, as cp
+# checks its close: ntfs-3g answers a flush with MIPS's ENOSYS, 89, which an x86 host's kernel takes for EDESTADDRREQ.
+NTFS_TEST = r'''
+cd /tmp && mkdir /mnt/mmc
+for i in ntfs fat blank; do dd if=/dev/zero of=$i bs=1M count=16 2>/dev/null; done
+mkdosfs fat >/dev/null 2>&1 && /opt/q2test/mkntfs -F -Q -q ntfs >/dev/null 2>&1; echo made $?
+for i in fat blank; do ntfs-3g $i /mnt/mmc 2>/dev/null && echo mounted $i; done
+ntfs-3g -o uid=1000,gid=1000 ntfs /mnt/mmc; echo mount $?
+mkdir '/mnt/mmc/Música 音楽' && cat /bin/busybox > /mnt/mmc/a && mv /mnt/mmc/a '/mnt/mmc/Música 音楽/b c.flac'; echo written $?
+umount /mnt/mmc; echo umount $?; sleep 1
+ntfs-3g -o uid=1000,gid=1000 ntfs /mnt/mmc; echo mount $?
+cmp /bin/busybox '/mnt/mmc/Música 音楽/b c.flac'; echo same $?
+ls -ldn /mnt/mmc/M* | awk '{ print $3, $4 }'
+umount /mnt/mmc
+'''
+NTFS_SAYS = ['made 0', 'mount 0', 'written 0', 'umount 0', 'mount 0', 'same 0', '1000 1000']
 
 
 def main(argv):
@@ -68,7 +160,8 @@ def main(argv):
         tools = tmp/'tools'
         tools.mkdir()
         # The tools built beside the libraries, run against the rootfs's copies of them
-        for name, rel in (('curl', 'usr/bin/curl'), ('openssl', 'usr/bin/openssl'), ('sqlite', 'usr/bin/sqlite3')):
+        for name, rel in (('curl', 'usr/bin/curl'), ('openssl', 'usr/bin/openssl'), ('sqlite', 'usr/bin/sqlite3'),
+                          ('ntfs-3g', 'usr/sbin/mkntfs')):
             if name in versions:
                 shutil.copy(thirdparty.build(name)/rel, tools/pathlib.Path(rel).name)
         # The host's CA bundle, wherever this distribution keeps it
@@ -83,9 +176,12 @@ def main(argv):
                            check=True)
         resolv = pathlib.Path('/etc/resolv.conf').resolve()
 
-        def mips(*cmd, timeout=120):
-            p = subprocess.run(['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-user', '--uid', '0', '--gid', '0',
+        def mips(*cmd, timeout=120, fuse=False):
+            user = (['bwrap', '--unshare-user', '--uid', '0', '--gid', '0'] if not fuse else
+                    ['unshare', '--user', '--map-root-user', '--map-auto', 'bwrap', '--cap-add', 'ALL'])
+            p = subprocess.run([*user, '--die-with-parent', '--unshare-pid',
                                 '--bind', root, '/', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run',
+                                *(['--dev-bind', '/dev/fuse', '/dev/fuse', '--tmpfs', '/mnt'] if fuse else []),
                                 '--ro-bind', qemu, '/usr/libexec/qemu-binfmt/mipsel-binfmt-P', '--ro-bind', resolv, '/tmp/resolv.conf',
                                 '--ro-bind', tools, '/opt/q2test', '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin:/sbin', *cmd],
                                capture_output=True, text=True, timeout=timeout)
@@ -116,7 +212,10 @@ def main(argv):
                                    ('https://lrclib.net/api/search?track_name=x',),
                                    ('https://musicbrainz.org/ws/2/release/?fmt=json&limit=1&query=x',),
                                    ('https://itunes.apple.com/search?entity=album&limit=1&term=x',), ('https://coverartarchive.org/',)):
-                    code, out = mips('/opt/q2test/curl', *ca, '--compressed', *more, url)
+                    cmd = ('/opt/q2test/curl', *ca, '--compressed', *more, url)
+                    code, out = mips(*cmd)
+                    if code == 28:  # retry a live host once on timeout
+                        code, out = mips(*cmd)
                     expect(f'{url} verifies against /etc/scrobble-ca.pem', code == 0 and out.strip().isdigit() and out.strip() != '000', f'exit {code}: {out}')
                 code, out = mips('/opt/q2test/curl', *ca, 'https://example.com/')
                 expect('https://example.com, whose root the bundle lacks, is refused', code == 60, f'exit {code}: {out}')
@@ -178,6 +277,29 @@ def main(argv):
             code, out = mips('/opt/q2test/pngtest', '/' + icon)
             expect(f'libpng {versions["libpng"]} reads a stock icon and zlib {versions["zlib"]} round-trips',
                    code == 0 and f'png {versions["libpng"]} ' in out and f'zlib {versions["zlib"]} ' in out, f'exit {code}: {out}')
+        if 'libjpeg-turbo' in versions:
+            lib = 'usr/lib/libjpeg.so.7.0.0'
+            expect(f'libjpeg is libjpeg-turbo {versions["libjpeg-turbo"]}',
+                   f'libjpeg-turbo version {versions["libjpeg-turbo"]} '.encode() in (root/lib).read_bytes())
+            turbo = thirdparty.build('libjpeg-turbo')
+            (tmp/'jpeg.c').write_text(JPEG_TEST)
+            subprocess.run([*thirdparty.Env({}, 0).cc.split(), '-O2', f'-I{turbo}/usr/include', tmp/'jpeg.c', '-o', tools/'jpegtest',
+                            f'-L{turbo}/usr/lib', '-ljpeg'], check=True)
+            (tools/'stock').mkdir()
+            (tools/'stock/libjpeg.so.7').write_bytes(subprocess.run(['unsquashfs', '-cat', build/'stock.squashfs', lib], check=True, capture_output=True).stdout)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1000x760', '-frames:v', '1', '-pix_fmt', 'yuvj420p',
+                            tools/'cover.jpg'], check=True)
+            for scale in ('1', '2', '8'):  # each through the new library, then stock's, by one program: the same structures
+                cmd = f'/opt/q2test/jpegtest /opt/q2test/cover.jpg /tmp/a.jpg {scale} && /opt/q2test/jpegtest /tmp/a.jpg /tmp/b.jpg 1'
+                (code, out), (was, old) = (mips('/bin/sh', '-c', f'export LD_LIBRARY_PATH={d}; {cmd}') for d in ('/usr/lib', '/opt/q2test/stock'))
+                expect(f'libjpeg scales a cover by 1/{scale} and writes it as stock\'s did',
+                       code == was == 0 and len(out.split()) == len(old.split()) == 10 and
+                       all(abs(int(a) - int(b)) <= 2 for a, b in zip(out.split(), old.split())), f'exit {code}: {out!r}, stock exit {was}: {old!r}')
+        if 'ntfs-3g' in versions:
+            _, out = mips('/usr/bin/ntfs-3g', '--help')
+            expect(f'ntfs-3g is {versions["ntfs-3g"]}', f'ntfs-3g {versions["ntfs-3g"]} ' in out, out[:200])
+            _, out = mips('/bin/sh', '-c', NTFS_TEST, fuse=True)
+            expect('ntfs-3g mounts, writes and remounts an NTFS card, and refuses FAT and blank ones', out.splitlines() == NTFS_SAYS, out)
         if 'ffmpeg' in versions:
             _, out = mips('/usr/bin/ffmpeg', '-hide_banner', '-version')
             expect(f'ffmpeg is {versions["ffmpeg"]}', out.startswith(f'ffmpeg version {versions["ffmpeg"]} '), out[:100])
@@ -186,10 +308,27 @@ def main(argv):
                              ' && /usr/bin/ffmpeg -nostdin -v error -i a.jpg -f rawvideo -pix_fmt rgb24 - | wc -c', timeout=300)
             expect('ffmpeg decodes PNG, stacks, scales, writes and reads JPEG', code == 0 and out.split()[-1:] == ['9600'],
                    f'exit {code}: {out}')
+            # Exercise the real player and its FFmpeg, including the last frame of a five-second clip.
+            (tmp/'fb.c').write_text(FRAMEBUFFER)
+            subprocess.run([*thirdparty.Env({}, 0).cc.split(), '-shared', '-fPIC', tmp/'fb.c', '-o', tools/'fb.so'], check=True)
+            whole = tools/'clip.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=376x320:rate=25:duration=5', '-pix_fmt', 'yuv420p',
+                            '-c:v', 'libx264', '-profile:v', 'baseline', '-maxrate', '1200k', '-bufsize', '1200k', whole], check=True)
+            data = whole.read_bytes()
+            (tools/'damaged.mp4').write_bytes(data[:4000] + bytes(len(data)//2) + data[4000 + len(data)//2:])
+            def played(name):
+                return mips('/bin/sh', '-c', 'dd if=/dev/zero of=/dev/fb0 bs=1280 count=750 2>/dev/null && '
+                            f'LD_PRELOAD=/opt/q2test/fb.so /{STARTUP} /opt/q2test/{name}', timeout=300)
+            pages = 'ba'*62 + 'b'
+            code, out = played('clip.mp4')
+            expect('startup player shows every frame', code == 0 and out == pages, f'exit {code}: {out}')
+            code, out = played('damaged.mp4')
+            expect('startup player ends on a damaged clip', 0 <= code < 126 and 0 < len(out) <= 125 and pages.startswith(out),
+                   f'exit {code}: {out}')
         # Every stock program on a replaced library still finds all of its libraries, and the Q2's own loader binds
         # every symbol it imports (LD_BIND_NOW and LD_WARN: ldd -r).
         for exe in ('release/bin/demo', 'usr/bin/hciplayer', 'usr/bin/bluetoothd', 'usr/bin/bluealsa', 'usr/sbin/wpa_supplicant',
-                    'usr/bin/ntpdate', 'usr/bin/shairport', 'usr/bin/ffmpeg'):
+                    'usr/bin/ntpdate', 'usr/bin/shairport', 'usr/bin/ffmpeg', 'usr/bin/display_logo', 'usr/bin/ntfs-3g'):
             code, out = mips('/bin/sh', '-c', 'LD_BIND_NOW=1 LD_WARN=1 /lib/ld-linux-mipsn8.so.1 --list /' + exe)
             expect(f'{exe} links', code == 0 and 'not found' not in out and 'undefined symbol' not in out and '=>' in out, out[-300:])
     print(f'{len(failures)} failed' if failures else 'all passed')

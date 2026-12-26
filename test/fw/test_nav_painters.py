@@ -82,7 +82,7 @@ class Node:
     def clickable(self, ctx=0):
         """An EVT_CLICK on its emitter (V1.39: emitter @0x60, its first item, type @8, next @0x20)."""
         item = C.create_string_buffer(0x28)
-        struct.pack_into('<Q', item, 0, ctx)
+        struct.pack_into('<q', item, 0, ctx)  # a slider's - steps by -1
         struct.pack_into('<i', item, O['EMIT_TYPE'], EVT_CLICK)
         if self.items:
             struct.pack_into('<Q', self.items[-1], O['EMIT_NEXT'], C.addressof(item))
@@ -662,6 +662,20 @@ def test_idle_stays_hidden_under_eq(fw):
     assert bar.w['label_eq'].visible and not bar.w['label_idle'].visible
 
 
+@pytest.mark.parametrize('index, keys, lit, hidden', [
+    (MODERN, {'SHOWEQ': b'0'}, 1, 1), (MINIMAL, {'SHOWEQ': b'0'}, 1, 1), (MODERN, {}, 1, 0), (MODERN, {'SHOWEQ': b'1'}, 1, 0),
+    (MODERN, {'SHOWEQ': b'0'}, 0, 0),  # dark: as stock left it, so no write each second
+    (CLASSIC, {'SHOWEQ': b'0'}, 1, 0)])  # no row: its bar keeps the label off-screen, stock's left alone
+def test_show_eq_off_hides_the_eq_mark_each_second_and_the_wordmark_takes_its_place(fw, index, keys, lit, hidden):
+    theme(fw, index, TIMETITLE=b'1', **keys)
+    g(fw, 'g_backlight_status', lit)
+    bar = Bar(fw, 0)
+    for _ in range(2):
+        bar.w['label_eq'].visible = 1  # stock shows it again each second the EQ is on
+        bar.sync()
+        assert (bar.w['label_eq'].visible, bar.w['label_idle'].visible) == (not hidden, hidden)
+
+
 def test_a_second_sync_with_nothing_new_sets_no_image(fw):
     """The image is set only when it changes (a set image is a relayout and a repaint); visibility
     writes are stock's no-ops when unchanged."""
@@ -1105,6 +1119,28 @@ def classic(fw, st, light=0, **config):
     for flag, value in (('g_backlight_status', 1), ('g_usblink_status', 0)):
         g(fw, flag, value)
     return Ui(fw)
+
+
+def test_import_playlists_paints_over_the_prompt_before_reading_the_folder(fw, st):
+    from test_nav_loop import Wm
+    ui = classic(fw, st)
+    page = ui.window('playlist_page')
+    confirm = Confirm(fw, ui, ['Import Playlists?'])
+    confirm.paint()
+    ui.top = page  # the dialog has quit but its close is queued for the next idle
+    wm = Wm(fw)
+    ui.nodes[wm.p] = ui.wm
+    fw.mock('window_manager', lambda *_: wm.p)
+    seen = []
+
+    def listing(*_):
+        top = confirm.win.children[-1]
+        seen.append((len(wm.painted), ui.text(top), top.box))
+        return 3
+
+    fw.mock('toolsGetDirectoryM3u8', listing)
+    assert fw.fn('addon_m3u_dir', C.c_int, C.c_char_p, C.c_void_p)(b'/mnt/mmc/_explaylist_data/', None) == 3
+    assert seen == [(1, 'Importing…', (0, 0, 375, 320))]
 
 
 def test_a_confirm_lays_its_buttons_side_by_side_centred_under_its_prompt(fw, st):
@@ -1794,26 +1830,46 @@ def click(ui, item):
     return ui.fire(button, EVT_CLICK)
 
 
-def test_power_adds_standby_charge_and_in_vehicle_rows_after_stocks(fw):
+def display_group(fw, ui, opener):
+    """Follow a row that opens a group on stock's display_page."""
+    page = ui.window('display_page', top=False)
+    choices = ui.add('scroll_view', page, name='scroll_view_display')
+    nav = ui.add('view', page, name='view_navbar')
+    title = ui.add('label', nav)
+
+    def open_page(name, *_):
+        assert C.string_at(name) == b'systemset/display_page'
+        ui.top = page
+        return fw.fn('ringnav_display', C.c_int, C.c_void_p, C.c_void_p)(page.addr, None)
+    fw.mock('navigator_to', open_page)
+    click(ui, opener)
+    assert ui.text(title) == ui.text(label_of(opener))
+    return choices
+
+
+def test_power_keeps_sleep_and_standby_then_groups_the_battery_rows(fw):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager', 2)
     fw.mock('stock_power_trampoline', build)
     assert fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None) == 3
     stock, ours = view.children[:2], view.children[2:]
-    assert [s.name for s in stock] == ['s0', 's1'] and len(ours) == 6
-    icons = [next(c.props['image'] for c in r.walk() if c.kind == 'image') for r in ours]
-    # Standby, Charge, USB DAC Charging, Smart Wi-Fi, In-Vehicle, Battery History
-    assert icons == ['system_powermanager', 'usb_chargeswitch', 'usb_chargeswitch', 'wifiset_wifi', 'system_carmode',
-                     'system_powermanager']
-    standby, charge, *_, history = (ui.text(label_of(r)) for r in ours)
-    assert standby.endswith('Off') and f'{O["CHARGE_STOP"]}%' in charge  # Standby off; where Charge stops
-    assert history == 'Battery History' and 'list_into' in [c.props.get('image') for c in ours[-1].walk()]  # opens a page
-    assert [switch(r) for r in ours] == [None, 'switch_off', None, 'switch_off', 'switch_off', None]  # USB DAC Charging: a value
-    for r in ours:  # stock's settings row: its button, the title clear of the icon, both the row's height
+    assert [s.name for s in stock] == ['s0', 's1']
+    assert [icon(r) for r in ours] == ['system_powermanager', 'usb_chargeswitch', 'wifiset_wifi', 'system_carmode']
+    assert ui.text(label_of(ours[0])).endswith('Off')
+    assert [switch(r) for r in ours] == [None, None, 'switch_off', 'switch_off']
+    battery = display_group(fw, ui, row(ui, view, 'Battery & Charging'))
+    charge, once, dac, history = battery.children
+    assert [icon(r) for r in battery.children] == ['usb_chargeswitch'] * 3 + ['system_powermanager']
+    assert f'{O["CHARGE_STOP"]}%' in ui.text(label_of(charge)) and ui.text(label_of(once)) == 'Full Charge Once'
+    assert ui.text(label_of(dac)).startswith('USB DAC Charging: ') and ui.text(label_of(history)) == 'Battery History'
+    assert [switch(r) for r in battery.children] == ['switch_off', 'switch_off', None, None]
+    for opener in (ours[1], history):
+        assert 'list_into' in [c.props.get('image') for c in opener.walk()]
+    for r in ours + battery.children:  # stock's settings row: its button, the title clear of the icon, both the row's height
         button, label = r.children[0], label_of(r)
-        icon = next(c for c in r.walk() if c.kind == 'image')
+        image = next(c for c in r.walk() if c.kind == 'image')
         assert button.box == stock[0].children[0].box
-        assert icon.box[0] + icon.box[2] <= label.box[0] and label.box[0] + label.box[2] <= button.box[2]
-        assert icon.box[3] == label.box[3] == button.box[3]
+        assert image.box[0] + image.box[2] <= label.box[0] and label.box[0] + label.box[2] <= button.box[2]
+        assert image.box[3] == label.box[3] == button.box[3]
     tr = [C.string_at(c[1][1]) for c in fw.calls('widget_set_tr_text')]
     assert tr == [b'system_carmode']  # stock's row, stock's translation
 
@@ -1931,7 +1987,7 @@ def test_standby_limit_without_auto_standby_says_so_and_keeps_its_choice(fw):
 def test_charge_limit_switches_and_takes_effect_on_the_next_pass(fw, st):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
-    charge = view.children[1]
+    charge = display_group(fw, ui, row(ui, view, 'Battery & Charging')).children[0]
     st('charge_at', C.c_uint).value = 12345
     click(ui, charge)
     assert switch(charge) == 'switch_on' and settings.written == [('CHARGELIMIT', 1)] and st('charge_at', C.c_uint).value == 0
@@ -1939,17 +1995,114 @@ def test_charge_limit_switches_and_takes_effect_on_the_next_pass(fw, st):
     assert switch(charge) == 'switch_off' and settings.written[-1] == ('CHARGELIMIT', 0)
 
 
+@pytest.mark.parametrize('limit, cable, otg, message', [
+    (0, 1, 0, b'Turn on Charge Limit first'),
+    (1, 0, 0, b'Connect a charger first'),
+    (1, 1, 1, b'Connect a charger first'),  # powering a USB device
+])
+def test_full_charge_once_needs_the_limit_and_a_charger(fw, limit, cable, otg, message):
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager',
+                                               CHARGELIMIT=b'%d' % limit)
+    fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    g(fw, 'g_usbdet_value', cable)
+    g(fw, 'g_last_otgid', otg)
+    battery = display_group(fw, ui, row(ui, view, 'Battery & Charging'))
+    once, said = row(ui, battery, 'Full Charge Once'), []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: said.append(C.string_at(info + 8)) and 0)
+    click(ui, once)
+    assert said == [message] and switch(once) == 'switch_off' and not settings.written
+
+
+@in_fork  # a freed label's parent is 0
+def test_unplug_after_leaving_battery_settings_restores_the_limit_without_touching_the_closed_page(fw, st):
+    from test_nav_hold import Battery, STOP_AT
+
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager',
+                                               CHARGELIMIT=b'1')
+    fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    opener = row(ui, view, 'Battery & Charging')
+    view = display_group(fw, ui, opener)
+    win = ui.top
+    battery = Battery(fw, ui, st)
+    g(fw, 'g_usbdet_value', 1)
+    click(ui, row(ui, view, 'Full Charge Once'))
+    gone = {n.addr for n in win.walk()}
+    free(ui, win)
+    calls = len(fw.calls())
+    battery.poll(STOP_AT)
+    assert battery.switches() == []  # leaving Battery & Charging did not cancel the exception
+    g(fw, 'g_usbdet_value', 0)
+    battery.poll(STOP_AT, state=0)
+    assert battery.switches() == [0] and not settings.written
+    assert not [c for c in fw.calls()[calls:] if gone & set(c[1])]
+
+    view = display_group(fw, ui, opener)
+    assert switch(row(ui, view, 'Full Charge Once')) == 'switch_off'
+
+
 def dac_power(fw, **charging):
-    """The Power page over usb_charge.c's guard, its settings loaded (test_usb_charge.Charging); its USB DAC
+    """Battery & Charging over usb_charge.c's guard, its settings loaded (test_usb_charge.Charging); its USB DAC
     Charging row."""
     from test_usb_charge import Charging
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
     q = Charging(fw, **charging)
     q.config()
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
-    dac = view.children[2]
+    dac = display_group(fw, ui, row(ui, view, 'Battery & Charging')).children[2]
     assert ui.text(label_of(dac)).startswith('USB DAC Charging: ')
-    return ui, win, dac, q
+    return ui, ui.top, dac, q
+
+
+@pytest.mark.parametrize('never, page, pin', [
+    (0, b'home_page', 0), (1, b'home_page', 1), (0, b'usbmode_page', 1), (0, b'airplay_page', 1),
+])
+def test_full_charge_once_respects_the_usb_guard_and_ends_even_on_a_quick_reconnect(fw, st, never, page, pin):
+    from test_nav_hold import Battery, STOP_AT
+
+    ui, win, _, usb = dac_power(fw, pref=0, cable=1, never=never)
+    once = row(ui, win.children[0], 'Full Charge Once')
+    battery = Battery(fw, ui, st)
+    g(fw, 'g_usbdet_value', 1)
+    fw.mock('switch_charge_enable', lambda on, *_: usb.charge(on))  # as hooked by tools/build.py
+    battery.poll(STOP_AT)
+    assert usb.gpio == 1
+    click(ui, once)
+    fw.mock('navigator_window_is_exist', lambda name, *_: C.string_at(name) == page)
+    battery.poll(STOP_AT, state=0)
+    assert usb.gpio == pin and switch(once) == 'switch_on'  # PE22 low enables charging
+
+    # Both detections before the next UI pass, so the UI still sees the cable in.
+    usb.cable = 0
+    usb.detect()
+    usb.cable = 1
+    usb.detect()
+    battery.poll(STOP_AT)
+    assert usb.gpio == 1 and switch(once) == 'switch_off'
+
+
+def test_full_charge_once_lasts_until_this_cable_is_out(fw, st):
+    """docs/manual/guide.html: unplugging ends it. A cable out before it was turned on doesn't, nor does the detector's
+    next look at the one that is in."""
+    from test_nav_hold import Battery, STOP_AT
+
+    ui, win, _, usb = dac_power(fw, cable=1, never=0)
+    once, battery = row(ui, win.children[0], 'Full Charge Once'), Battery(fw, ui, st)
+    g(fw, 'g_usbdet_value', 1)
+    fw.mock('switch_charge_enable', lambda on, *_: usb.charge(on))  # as hooked by tools/build.py
+    for cable in (0, 1):
+        usb.cable = cable
+        usb.detect()
+    battery.poll(STOP_AT)
+    assert usb.gpio == 1  # held at the limit
+    click(ui, once)
+    for _ in range(2):
+        usb.detect()
+        battery.poll(STOP_AT, state=0)
+        assert usb.gpio == 0 and switch(once) == 'switch_on'
+    usb.cable = 0
+    usb.detect()
+    battery.poll(STOP_AT)
+    assert usb.gpio == 1 and switch(once) == 'switch_off'
 
 
 def test_usb_dac_charging_cycles_off_on_never_and_drives_the_pin_at_once(fw):
@@ -1984,11 +2137,26 @@ def test_never_leaves_usb_storage_charging(fw):
     assert ui.text(label_of(dac)) == 'USB DAC Charging: Never' and q.gpio == 0
 
 
-def test_the_dac_screens_switch_shows_in_the_row_when_power_is_back(fw):
+def test_the_dac_screens_switch_shows_in_the_row_when_battery_settings_are_back(fw):
     ui, win, dac, q = dac_power(fw, pref=1)
     q.flag.value = 0  # the DAC screen's switch, over this page
     ui.fire(win, O['EVT_WINDOW_FOREGROUND'])
     assert ui.text(label_of(dac)) == 'USB DAC Charging: Never'  # the fixture's saved Never
+
+
+def test_return_to_battery_settings_updates_its_own_dac_label(fw):
+    ui, win, dac, q = dac_power(fw, pref=0, never=0)
+    other = ui.window('display_page')
+    view = ui.add('scroll_view', other, name='scroll_view_display')
+    fw.fn('usb_charge_row', None, C.c_void_p, C.c_void_p)(other.addr, view.addr)
+    click(ui, view.children[0])
+    assert q.flag.value == 1 and ui.text(label_of(dac)) == 'USB DAC Charging: Off'
+    free(ui, other)
+    ui.top = win
+    ui.fire(win, O['EVT_WINDOW_FOREGROUND'])
+    assert ui.text(label_of(dac)) == 'USB DAC Charging: On'
+    click(ui, dac)
+    assert ui.text(label_of(dac)) == 'USB DAC Charging: Never'
 
 
 def test_charge_limits_hold_wins_over_usb_dac_charging_on(fw, st):
@@ -2002,11 +2170,33 @@ def test_charge_limits_hold_wins_over_usb_dac_charging_on(fw, st):
     assert q.gpio == 0
 
 
+@pytest.mark.parametrize('pod,flag', [
+    ('POD_KEYTONE', 'g_keytone_flag'), ('POD_TIME24H', 'g_time24h_flag'),
+    ('POD_CARMODE', 'g_carmode'), ('POD_COVERMODE', 'g_bigcovermode'),
+    ('POD_FOLDERCOVER', 'g_foldercover_flag'), ('POD_ARTISTS', 'fw_ctx_artist_type'),
+    ('POD_ALBUM_GRID', 'fw_ctx_album_modetype')])
+def test_a_refused_setting_keeps_the_row_and_its_live_value(fw, pod, flag):
+    ui, win, view, _, _ = settings_page(fw, MINIMAL, 'display_page', 'scroll_view_display')
+    live = fw.var(flag, C.c_int if flag.startswith('fw_ctx') else C.c_ubyte)
+    live.value = 1
+    g(fw, 'g_carmode_state', 4)
+    pod_rows(fw, win, 'scroll_view_display', POD[pod], 1)
+    row, = view.children
+    before = ui.text(label_of(row)), switch(row)
+    said = []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: said.append(C.string_at(info + 8)))
+    fw.mock('write_int_config', lambda *_: -1)
+    click(ui, row)
+    assert said == [b'Could not save setting']
+    assert live.value == 1 and g(fw, 'g_carmode_state') == 4
+    assert (ui.text(label_of(row)), switch(row)) == before
+
+
 def test_in_vehicle_mode_is_stocks_byte_and_key(fw):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     g(fw, 'g_carmode_state', 4)
-    standby, charge, dac, smart, car, history = view.children
+    standby, battery, smart, car = view.children
     click(ui, car)
     assert (g(fw, 'g_carmode'), g(fw, 'g_carmode_state')) == (1, 0) and settings.written == [('CARMODE', 1)]
     assert switch(car) == 'switch_on'
@@ -2016,10 +2206,10 @@ def test_smart_wifi_switches_and_saves_its_own_key(fw, st):
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'powermanager_page', 'scroll_view_powermanager')
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     car_mode = g(fw, 'g_carmode')
-    standby, charge, dac, smart, car, history = view.children
+    standby, battery, smart, car = view.children
     click(ui, smart)
     assert switch(smart) == 'switch_on' and settings.written == [('SMARTWIFI', 1)] and st('smart_wifi').value == 1
-    assert switch(charge) == switch(car) == 'switch_off' and g(fw, 'g_carmode') == car_mode  # the other rows as they were
+    assert switch(car) == 'switch_off' and g(fw, 'g_carmode') == car_mode  # the other rows as they were
     click(ui, smart)
     assert switch(smart) == 'switch_off' and settings.written[-1] == ('SMARTWIFI', 0) and st('smart_wifi').value == 0
 
@@ -2027,7 +2217,8 @@ def test_smart_wifi_switches_and_saves_its_own_key(fw, st):
 def test_classic_shows_a_switch_as_its_value(fw, st):
     ui, win, view, settings, build = settings_page(fw, CLASSIC, 'powermanager_page', 'scroll_view_powermanager', CHARGELIMIT=b'1')
     fw.fn('ringnav_powermanager', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
-    standby, charge, dac, smart, car, history = view.children
+    standby, battery, smart, car = view.children
+    charge, once, *_ = display_group(fw, ui, battery).children
     assert value(ui, charge) == 'On' and value(ui, smart) == value(ui, car) == 'Off' and switch(charge) is None
     assert f'{O["CHARGE_STOP"]}%' in ui.text(label_of(charge))
     v = next(c for c in charge.walk() if c.name == '_setting_value')
@@ -2035,41 +2226,128 @@ def test_classic_shows_a_switch_as_its_value(fw, st):
     # the value in the trailing column to the row's end, the title's box ending where it starts
     assert title.box[0] + title.box[2] == v.box[0] and width // 2 < v.box[0] and v.box[0] + v.box[2] >= width
     assert ui.text(label_of(standby)).endswith('Off') and value(ui, standby) is None  # not a switch: its text whole
+    g(fw, 'g_usbdet_value', 1)
+    click(ui, once)
+    assert value(ui, once) == value(ui, charge) == 'On' and not settings.written
     click(ui, charge)
+    assert value(ui, once) == 'Off' and settings.written == [('CHARGELIMIT', 0)]
     assert value(ui, charge) == 'Off' and len([c for c in charge.walk() if c.name == '_setting_value']) == 1
 
 
-@pytest.mark.parametrize('bt', [1, 0])
-def test_bluetooth_adds_resume_device_volume_receive_and_reconnect_after_its_fourth_row(fw, bt):
-    """Iconless and as high as stock's rows (78 px on this page), each saving its own key."""
-    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 7, row_h=78)
+def bluetooth_options(fw, ui, win, view):
+    """Build the stock Bluetooth list, then open its Options row as a Display sub-page."""
+    fw.fn('ringnav_btrows', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    page = ui.window('display_page', top=False)
+    choices = ui.add('scroll_view', page, name='scroll_view_display')
+    nav = ui.add('view', page, name='view_navbar')
+    title = ui.add('label', nav)
+    def open_page(name, *_):
+        assert C.string_at(name) == b'systemset/display_page'
+        ui.top = page
+        return fw.fn('ringnav_display', C.c_int, C.c_void_p, C.c_void_p)(page.addr, None)
+    fw.mock('navigator_to', open_page)
+    fw.mock('btmenu_setting_row_build', lambda item, index, *_: setattr(ui.nodes[item], 'name', f's{index}'))
+    click(ui, row(ui, view, 'Bluetooth Options'))
+    assert ui.text(title) == 'BT Options'
+    return choices
+
+
+@pytest.mark.parametrize('bt, count', [(0, 1), (1, 5), (1, 9)])
+def test_bluetooth_puts_options_between_the_switch_and_scan_now(fw, bt, count):
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', count, row_h=78)
     fw.mock('stock_btrows_trampoline', build)
     g(fw, 'g_bluetoothflag', bt)
-    fw.fn('ringnav_btrows', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
-    rows = view.children
+    assert fw.fn('ringnav_btrows', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None) == 3
     if not bt:
-        assert [r.name for r in rows] == [f's{i}' for i in range(7)]
+        assert [r.name for r in view.children] == ['s0']
         return
-    ours = rows[4:8]
-    assert [r.name for r in rows[:4] + rows[8:]] == [f's{i}' for i in range(7)]
+    switch_row, options, scan, *devices = view.children
+    assert switch_row.name == 's0' and scan.name == 's4'
+    assert [r.name for r in devices] == [f's{i}' for i in range(5, count)]
+    assert ui.text(label_of(options)) == 'Bluetooth Options' and options.box[3] == 78
+    assert any(c.props.get('image') == 'list_into' for c in options.walk())
+
+
+def test_bluetooth_options_keep_the_saved_preferences_available_before_pairing(fw):
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 5)
+    fw.mock('stock_btrows_trampoline', build)
+    g(fw, 'g_bluetoothflag', 1)
+    choices = bluetooth_options(fw, ui, win, view)
+    quality, *ours = choices.children
+    assert quality.name == 's2' and len(ours) == 4
+    assert [ui.text(label_of(r)) for r in ours] == [
+        'Resume on Connect', 'Control Device Volume', 'Receive Audio', 'Auto Reconnect']
     for r in ours:
         click(ui, r)
-    # Resume on Connect, Control Device Volume, Receive Audio, Auto Reconnect
     assert settings.written == [('RESUME', 1), ('BTVOLLINK', 1), ('BTRECEIVE', 0), ('BTAUTO', 0)]
-    assert [r.box[3] for r in ours] == [rows[0].box[3]] * 4
-    beside = ui.add('scroll_view', win, (0, 0, 375, 100), 'beside')  # a settings row with an icon
-    with_icon = ui.nodes[fw.fn('list_row', C.c_void_p, C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p)(beside.addr, b'icon', None, None)]
-    assert [c.name for r in ours for c in r.walk() if c.kind == 'image'] == ['_setting_switch'] * 4  # no icon
-    assert [label_of(r).box[0] for r in ours] == [with_icon.parent.children[0].box[0]] * 4  # in the icon's place
+    assert [c.name for r in ours for c in r.walk() if c.kind == 'image'] == ['_setting_switch'] * 4
+
+
+def test_options_follow_the_radio_name_quality_and_output_and_stop_when_closed(fw):
+    ui, win, view, _, build = settings_page(fw, CLASSIC, 'bluetooth_page', 'scroll_view_bluetooth', 5)
+    fw.mock('stock_btrows_trampoline', build)
+    g(fw, 'g_bluetoothflag', 1)
+    choices = bluetooth_options(fw, ui, win, view)
+    refresh = fw.fn('bt_options_poll', None)
+    quality = choices.children[0]
+    assert value(ui, choices.children[1]) == 'Off'
+    refresh()
+    assert choices.children[0] is quality
+    g(fw, 'g_btcoding', 1)
+    refresh()
+    assert choices.children[0] is not quality
+    fw.var('fw_ctx_localBtName', C.c_char * 256).value = b'Q2'
+    g(fw, 'bt_linkstatus', 1)
+    ui.pressed = 1
+    refresh()
+    assert len(choices.children) == 5
+    ui.pressed = 0
+    refresh()
+    assert [r.name for r in choices.children if r.name] == ['s2', 's3', 's1']
+    click(ui, row(ui, choices, 'Headset Button Test'))
+    g(fw, 'bt_linkstatus', 0)
+    refresh()
+    assert [r.name for r in choices.children if r.name] == ['s2', 's1']
+    assert not fw.fn('headset_button_test', C.c_int, C.c_int)(163)
+    free(ui, ui.top)
+    g(fw, 'bt_linkstatus', 1)
+    refresh()
+    assert len(choices.children) == 6
+
+
+def test_bluetooth_options_and_listening_mode_that_closed_are_forgotten(fw, st):
+    """With AirPods on, whose reports write both pages, and the Headset Button Test running, which writes its row."""
+    from test_headset import BATTERY, Player, flags, hs, mode_packet, parse, poll
+    ui, win, view, _, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 7)
+    fw.mock('stock_btrows_trampoline', build)
+    flags(fw)
+    player, state = Player(fw), hs(fw)
+    state.running = state.linked = state.airpods = 1
+    view = bluetooth_options(fw, ui, win, view)
+    options = ui.top
+    parse(fw, BATTERY), parse(fw, mode_packet(2))
+    poll(fw, player)
+    click(ui, row(ui, view, 'Headset Button Test'))
+    listening = ui.window('display_page')
+    ui.add('scroll_view', listening, name='scroll_view_display')
+    fw.mock('navigator_to', lambda *_: fw.fn('ringnav_display', C.c_int, C.c_void_p, C.c_void_p)(listening.addr, None))
+    click(ui, view.children[0])
+    options_view, mode, button = (st(name, C.c_void_p) for name in ('bt_view', 'listening', 'button_test'))
+    assert options_view.value == view.addr and mode.value and button.value
+    free(ui, listening)
+    assert mode.value is None and options_view.value == view.addr
+    free(ui, options)
+    assert options_view.value is None and button.value is None
 
 
 @pytest.mark.parametrize('way, sent', [(1, 1), (0, 0)])
 def test_device_volume_off_gives_stock_its_gain_back_at_once(fw, way, sent):
-    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 0, BTVOLLINK=b'1')
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 5, BTVOLLINK=b'1')
+    fw.mock('stock_btrows_trampoline', build)
     g(fw, 'g_bluetoothflag', 1)
     g(fw, 'g_volume', 37)
     fw.mock('mclGetOutputWay', lambda *_: way)
-    fw.fn('ringnav_btrows', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    view = bluetooth_options(fw, ui, win, view)
     link = row(ui, view, 'Control Device Volume')
     bt_link = lambda: pod_value(fw, 'POD_BT_LINK')
     assert switch(link) == 'switch_on' and bt_link() == 1
@@ -2083,7 +2361,7 @@ def playset(fw, ui, view):
     def build(*_):
         for i in range(13):
             item = ui.add('list_item', view, (0, 0, 375, 70), f's{i}')
-            ui.add('button', item, (20, 0, 335, 70)).clickable()
+            ui.add('button', item, (20, 0, 335, 70), str(i)).clickable()
         return 0
     fw.mock('stock_audioset_trampoline', build)
 
@@ -2097,20 +2375,9 @@ def test_playback_orders_its_rows_and_ends_on_library_and_folders(fw):
     playset(fw, ui, view)
     fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     rows = view.children
-    ids = [r.name for r in rows]
-    # stock's Volume and Album Display is not offered; Folder skip is Library & Folders'
-    assert len(rows) == 20 and 's11' not in ids and 's12' not in ids
-    at = {r.name or icon(r): k for k, r in enumerate(rows)}
-    assert rows[-1] is row(ui, view, 'Library & Folders') and 'list_into' in [c.props.get('image') for c in rows[-1].walk()]
-    assert (at['s3'], at['s2']) == (0, 1)  # Play Mode, then EQ
-    assert at['playset_gapless'] == at['s7'] + 1 and at['playset_memplay'] == at['s6'] + 1  # Crossfade, Resume Songs
-    assert at['s8'] == at['playset_memplay'] + 1  # Require Output, after Resume Songs
-    balance = [k for k, r in enumerate(rows) if icon(r) == 'playset_balance']
-    assert balance == [at['s10'] + 1, at['s10'] + 2, at['s10'] + 3]  # Mono Audio, Crossfeed, then Swap L/R
-    assert at['s5'] == at['s4'] + 1 == 18  # DSD Output, then USB Audio last but one
-    # that page's rows, where V1.32 had them: the two volumes before Balance, Enlarged Album Art after Swap L/R
-    assert [at['playset_maxvol'], at['playset_bootvol'], at['s10']] == list(range(at['s9'] + 1, at['s9'] + 4))
-    assert at['playset_covermode'] == balance[2] + 1
+    assert [r.name or ui.text(label_of(r)).split(': ')[0] for r in rows] == [
+        's3', 's2', 's7', 'Crossfade', 'Resume & Skip', 'Volume', 'Channels', 'Audio Output', 'Library & Folders']
+    assert all('list_into' in [c.props.get('image') for c in r.walk()] for r in rows[3:])
 
 
 @pytest.mark.parametrize('crossfade', [0, 1])
@@ -2137,10 +2404,10 @@ def test_playback_s_gapless_row_is_refused_ahead_of_stocks_click_while_crossfade
     assert (len(stock_clicks), toasts) == ((0, ['Crossfade needs Gapless']) if crossfade else (1, []))
 
 
-def test_playback_s_volume_rows_open_stock_s_pages_and_enlarged_art_is_stock_s_switch(fw):
+def test_volume_rows_open_stocks_pages(fw):
     ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset')
     playset(fw, ui, view)
-    g(fw, 'g_bigcovermode', 0)
+    fw.var('settings__playset_sub', C.c_int).value = c_enum('PLAY_MAIN')['PLAY_VOLUME']
     fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     ours = {icon(r): r for r in view.children if not r.name}
     opened = []
@@ -2149,17 +2416,34 @@ def test_playback_s_volume_rows_open_stock_s_pages_and_enlarged_art_is_stock_s_s
         assert 'list_into' in [c.props.get('image') for c in ours[key].walk()]
         click(ui, ours[key])
     assert opened == ['playset/maxvol_page', 'playset/bootvol_page']
-    art = ours['playset_covermode']
+    assert [C.string_at(c[1][1]) for c in fw.calls('widget_set_tr_text')] == [b'playset_maxvol', b'playset_bootvol']
+
+
+def test_now_playing_enlarged_art_is_stocks_switch(fw):
+    ui, win, view, settings, build = settings_page(fw, MINIMAL, 'sysset_page', 'scroll_view_sysset', 10)
+    fw.mock('stock_systemset_trampoline', build)
+    fw.fn('ringnav_systemset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    appearance = display_group(fw, ui, row(ui, view, 'Appearance'))
+    g(fw, 'g_bigcovermode', 0)
+    playing = display_group(fw, ui, row(ui, appearance, 'Now Playing'))
+    art = playing.children[-2]
     assert switch(art) == 'switch_off' and ui.text(label_of(art)) == 'Enlarged Album Art'
-    # stock's rows, stock's translations
-    assert [C.string_at(c[1][1]) for c in fw.calls('widget_set_tr_text')] == [b'playset_maxvol', b'playset_bootvol', b'playset_covermode']
+    assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_covermode'
     click(ui, art)
     assert switch(art) == 'switch_on' and g(fw, 'g_bigcovermode') == 1 and settings.written == [('COVERMODE', 1)]
     click(ui, art)
     assert switch(art) == 'switch_off' and g(fw, 'g_bigcovermode') == 0 and settings.written[-1] == ('COVERMODE', 0)
 
 
-def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
+@pytest.mark.parametrize('group, order', [
+    ('Resume & Skip', ['s6', 'Resume Songs', 's12', 'Album Skip']),
+    ('Volume', ['playset_maxvol', 'playset_bootvol', 's0', 's9', 'Night Listening']),
+    ('Channels', ['s10', 'Mono Audio', 'Crossfeed', 'Realistic Surround', 'Stereo Width', 'Smart Width', 'Dynamics', 'Swap L/R']),
+    ('Audio Output', ['s8', 's1', 'DAC Boost (+1 dB)', 's4', 's5']),
+    ('Library & Folders', ['Album View', 'Artist View', 'Playlist View', 'Recently Added', 'Show in Library',
+                           'Tags & Sorting', 'Folder Root', 'Folder Album Cover']),
+])
+def test_playback_group_opens_stocks_page_again_and_keeps_stock_button_ids(fw, group, order):
     ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset')
     fw.var('fw_ctx_artist_type', C.c_int).value = 1
     playset(fw, ui, view)
@@ -2178,28 +2462,74 @@ def test_library_and_folders_is_stocks_page_again_with_the_library_rows(fw, st):
         return 0
 
     fw.mock('navigator_to', open_page)
-    opener = row(ui, view, 'Library & Folders')
+    opener = row(ui, view, group)
     click(ui, opener)
     assert sub['name'] == b'playset/playset_page' and sub['title'] == ui.text(label_of(opener))  # titled as its row
-    ours = sub['rows'][:9]
-    skip, album_skip, art = sub['rows'][9:]
-    # stock's Folder skip, then Album Skip, then Folder Album Cover (a row of stock's Volume and Album Display), last
-    assert skip.name == 's12' and icon(art) == 'playset_foldercover' and ui.text(label_of(art)) == 'Folder Album Cover'
-    assert C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'  # stock's row, stock's translation
-    was = g(fw, 'g_foldercover_flag')
-    for r in ours + [album_skip, art]:
-        click(ui, r)
-    # the library's rows, by the setting each saves: Artists, Split Artists and Split Genres under it, Album View, Artist
-    # album order, Year order, Disc Headings (on until then), Folder Root, Album Skip, Folder Album Cover
-    assert [key for key, _ in settings.written] == ['ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ALBUMTYPE', 'ADDEDALBUMS',
-                                                    'ARTISTAZ',
-                                                    'YEAROLD', 'DISCHEADINGS', 'FOLDERROOT', 'ALBUMSKIP', 'FOLDERCOVER']
-    assert ('DISCHEADINGS', 0) in settings.written
-    assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')
+    rows = sub['rows']
+    assert [r.name or ui.text(label_of(r)).split(': ')[0] or icon(r) for r in rows] == order
+    assert all(r.children[0].name == r.name[1:] for r in rows if r.name)
+    if group == 'Library & Folders':
+        art = rows[-1]
+        assert icon(art) == 'playset_foldercover' and C.string_at(fw.calls('widget_set_tr_text')[-1][1][1]) == b'playset_foldercover'
+        was = g(fw, 'g_foldercover_flag')
+        tags = display_group(fw, ui, rows[5])
+        assert [ui.text(label_of(r)).split(': ')[0] for r in tags.children] == [
+            'Artists', 'Split Artists', 'Split Genres', 'Artist Album Order', 'Year Order', 'Disc Headings']
+        for r in rows[:4] + tags.children + rows[6:]:
+            click(ui, r)
+        assert [key for key, _ in settings.written] == ['ALBUMTYPE', 'ARTISTCF', 'PLAYLISTCF', 'ADDEDALBUMS',
+                                                        'ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ARTISTAZ',
+                                                        'YEAROLD', 'DISCHEADINGS', 'FOLDERROOT', 'FOLDERCOVER']
+        assert ('DISCHEADINGS', 0) in settings.written
+        assert g(fw, 'g_foldercover_flag') == (not was) and switch(art) == ('switch_off' if was else 'switch_on')
+    if group == 'Resume & Skip':
+        click(ui, rows[-1])
+        assert settings.written == [('ALBUMSKIP', 1)]
     again = ui.add('scroll_view', ui.window('playset_page'), (0, 26, 375, 294), 'scroll_view_playset')
     playset(fw, ui, again)
     audioset(ui.top.addr, None)
-    assert len(again.children) == 20  # the next open is the main page again
+    assert len(again.children) == 9  # the next open is the main page again
+
+
+@pytest.mark.parametrize('saved,shown', [(None, 'On'), (b'1', 'On'), (b'0', 'Off'), (b'bad', 'On')])
+def test_dac_boost_keeps_the_running_level_if_the_save_fails(fw, saved, shown):
+    from test_nav_display_library import Prompts
+    config = {} if saved is None else {'DACBOOST': saved}
+    ui, win, view, _, _ = settings_page(fw, CLASSIC, 'playset_page', 'scroll_view_playset', **config)
+    fw.var('settings__playset_sub', C.c_int).value = c_enum('PLAY_MAIN')['PLAY_OUTPUT']
+    playset(fw, ui, view)
+    fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    boost = row(ui, view, 'DAC Boost (+1 dB)')
+    assert value(ui, boost) == shown and not fw.calls('write_int_config')
+    prompts = Prompts(fw, 10)
+    fw.mock('write_int_config', lambda *_: -1)
+    click(ui, boost)
+    assert [p[3] for p in prompts.seen] == ['Restart to apply?', 'Could not save setting']
+    assert value(ui, boost) == shown and not fw.calls('stock_reboot_trampoline')
+
+
+def test_cancelling_dac_boost_s_restart_changes_nothing(fw):
+    from test_nav_display_library import Prompts
+    ui, win, view, _, _ = settings_page(fw, CLASSIC, 'playset_page', 'scroll_view_playset', DACBOOST=b'1')
+    fw.var('settings__playset_sub', C.c_int).value = c_enum('PLAY_MAIN')['PLAY_OUTPUT']
+    playset(fw, ui, view)
+    fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    boost, prompts = row(ui, view, 'DAC Boost (+1 dB)'), Prompts(fw, 0)
+    click(ui, boost)
+    assert [p[3] for p in prompts.seen] == ['Restart to apply?'] and value(ui, boost) == 'On'
+    assert not fw.calls('write_int_config') and not fw.calls('stock_reboot_trampoline')
+
+
+def test_a_folder_root_that_cannot_be_saved_says_so_and_keeps_its_row(fw):
+    ui, win, view, _, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset', FOLDERROOT=b'Music')
+    fw.var('settings__playset_sub', C.c_int).value = c_enum('PLAY_MAIN')['PLAY_LIBRARY']
+    playset(fw, ui, view)
+    fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    root, said = row(ui, view, 'Folder Root: Music'), []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: said.append(C.string_at(info + 8)))
+    fw.mock('toolsWriteConfig', lambda *_: -1)
+    click(ui, root)  # the next root is the card itself
+    assert said == [b'Could not save setting'] and ui.text(label_of(root)) == 'Folder Root: Music'
 
 
 def test_artists_toggles_stocks_artist_type(fw):
@@ -2211,6 +2541,28 @@ def test_artists_toggles_stocks_artist_type(fw):
     click(ui, artists)
     assert fw.var('fw_ctx_artist_type', C.c_int).value == 0 and ui.text(label_of(artists)) == 'Artists: Artist'
     assert settings.written == [('ARTISTTYPE', 0)]
+
+
+def test_selecting_one_headphone_effect_pauses_the_other_and_off_brings_it_back(fw):
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset', CROSSFEED=b'2')
+    for key in ('POD_CROSSFEED', 'POD_SURROUND'):
+        pod_rows(fw, win, 'scroll_view_playset', POD[key], 1)
+    feed, room = view.children
+    def levels():
+        return [ui.text(label_of(row)) for row in (feed, room)]
+    assert levels() == ['Crossfeed: Medium', 'Realistic Surround: Off']
+    click(ui, room)
+    assert levels() == ['Crossfeed: Paused', 'Realistic Surround: On']
+    click(ui, room)
+    assert levels() == ['Crossfeed: Medium', 'Realistic Surround: Off']
+    click(ui, room)
+    click(ui, feed)
+    assert levels() == ['Crossfeed: Medium', 'Realistic Surround: Paused']
+    click(ui, feed)
+    click(ui, feed)
+    assert levels() == ['Crossfeed: Off', 'Realistic Surround: On']
+    click(ui, feed)
+    assert levels() == ['Crossfeed: Low', 'Realistic Surround: Paused']
 
 
 def test_crossfeed_shows_its_level_and_steps_through_off_low_medium_and_high(fw):
@@ -2225,6 +2577,40 @@ def test_crossfeed_shows_its_level_and_steps_through_off_low_medium_and_high(fw)
     assert settings.written == [('CROSSFEED', 3), ('CROSSFEED', 0), ('CROSSFEED', 1), ('CROSSFEED', 2)]
 
 
+def test_smart_width_and_dynamics_only_change_the_live_sound_if_saved(fw):
+    from test_crossfade import Shared
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset', STEREOWIDTH=b'6')
+    shared = Shared(fw)
+    pod_rows(fw, win, 'scroll_view_playset', POD['POD_WIDTH_MODE'], 2)
+    mode, dynamics = view.children
+    click(ui, mode)
+    assert ui.text(label_of(mode)) == 'Smart Width: On'
+    width = 256 | (7 << 3)
+    assert shared['/tmp/q2crossfeed'] == width
+    for level, name in [(1, 'Low'), (2, 'High'), (0, 'Off')]:
+        click(ui, dynamics)
+        assert ui.text(label_of(dynamics)) == 'Dynamics: ' + name
+        assert shared['/tmp/q2crossfeed'] == width | (level << 9)
+    assert settings.written == [('WIDTHMODE', 1), ('DYNAMICS', 1), ('DYNAMICS', 2), ('DYNAMICS', 0)]
+    fw.mock('write_int_config', lambda *_: -1)
+    click(ui, mode)
+    click(ui, dynamics)
+    assert shared['/tmp/q2crossfeed'] == width
+    assert [ui.text(label_of(item)) for item in (mode, dynamics)] == ['Smart Width: On', 'Dynamics: Off']
+
+
+def test_night_listening_is_off_until_chosen_and_steps_through_low_and_high(fw):
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset')
+    pod_rows(fw, win, 'scroll_view_playset', POD['POD_NIGHT_LISTENING'], 1)
+    night = view.children[0]
+    seen = [ui.text(label_of(night))]
+    for _ in range(3):
+        click(ui, night)
+        seen.append(ui.text(label_of(night)))
+    assert seen == ['Night Listening: Off', 'Night Listening: Low', 'Night Listening: High', 'Night Listening: Off']
+    assert settings.written == [('NIGHTLISTEN', 1), ('NIGHTLISTEN', 2), ('NIGHTLISTEN', 0)]
+
+
 
 def free(ui, node):
     """node destroyed as AWTK does it: its EVT_DESTROY handlers, its children's, then its block zeroed."""
@@ -2234,13 +2620,14 @@ def free(ui, node):
     C.memset(node.addr, 0, 0x200)
 
 
-@pytest.mark.parametrize('sub, title, key', [(1, 'Folder Root: Card', 'FOLDERROOT'), (0, 'Mono Audio', 'MONO')])
+@pytest.mark.parametrize('sub, title, key', [('PLAY_LIBRARY', 'Folder Root: Card', 'FOLDERROOT'),
+                                             ('PLAY_CHANNELS', 'Mono Audio', 'MONO')])
 @in_fork  # a freed label's parent is 0
 def test_a_row_under_a_closed_second_playback_page_writes_no_freed_label(fw, sub, title, key):
-    """Folder Root (Library & Folders) and Mono Audio (Playback) on a page a second copy replaced, that copy since
+    """Folder Root (Library & Folders) and Mono Audio (Channels) on a page a second copy replaced, that copy since
     closed: the click saves, and writes none of the second's labels."""
     ui, win, _, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset')
-    fw.var('settings__playset_sub', C.c_int).value = sub
+    fw.var('settings__playset_sub', C.c_int).value = c_enum('PLAY_MAIN')[sub]
     pages = []
     for _ in range(2):
         page = ui.window('playset_page')
@@ -2304,6 +2691,22 @@ def test_album_view_runs_stocks_switch_on_an_open_albums_page(fw, acts):
     assert ui.text(label_of(row_)) == 'Album View: Grid' and settings.written == ([] if acts else [('ALBUMTYPE', 1)])
 
 
+@pytest.mark.parametrize('pod, key, says', [
+    ('POD_ARTIST_CF', 'ARTISTCF', ('Artist View: Grid', 'Artist View: Cover Flow', 'Artist View: List')),
+    ('POD_PL_CF', 'PLAYLISTCF', ('Playlist View: List', 'Playlist View: Cover Flow')),
+    ('POD_ADDED_ALBUMS', 'ADDEDALBUMS', ('Recently Added: Songs', 'Recently Added: Albums')),
+    ('POD_ARTIST_AZ', 'ARTISTAZ', ('Artist Album Order: Year', 'Artist Album Order: A–Z')),
+    ('POD_YEAR_OLD', 'YEAROLD', ('Year Order: Newest First', 'Year Order: Oldest First'))])
+def test_a_library_and_folders_row_says_the_choice_each_saved_number_is(fw, pod, key, says):
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset', **{key: b'0'})
+    pod_rows(fw, win, 'scroll_view_playset', POD[pod], 1)
+    button, = view.children
+    for i, text in enumerate(says):
+        assert ui.text(label_of(button)) == text
+        click(ui, button)
+        assert settings.written[-1] == (key, (i + 1) % len(says))
+
+
 def pod_rows(fw, win, view_name, first, n):
     fw.fn('pod_rows', None, C.c_void_p, C.c_char_p, C.c_int, C.c_int, C.c_void_p)(
         win.addr, view_name.encode(), first, n, (C.c_char_p * n)(*[b'icon'] * n))
@@ -2326,14 +2729,20 @@ def test_cover_flow_sort_steps_and_refresh_says_when(fw):
 
 
 
-def test_scan_song_durations_turned_off_cancels_a_pass(fw):
+@pytest.mark.parametrize('refused', [True, False])
+def test_scan_song_durations_only_cancels_a_pass_after_the_setting_is_saved(fw, refused):
     from test_durations import Ds
     ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'display_page', 'scroll_view_display', SCANDURATIONS=b'1')
     pod_rows(fw, win, 'scroll_view_display', POD['POD_SCAN_DURATIONS'], 1)
     state = fw.var('durations__ds', Ds)
     state.due = 1  # an update's end, its paths not read yet
+    if refused:
+        fw.mock('write_int_config', lambda *_: -1)
     click(ui, view.children[0])
-    assert settings.written == [('SCANDURATIONS', 0)] and state.cancel and not state.due
+    if refused:
+        assert state.due and not state.cancel
+    else:
+        assert settings.written == [('SCANDURATIONS', 0)] and state.cancel and not state.due
 
 
 @pytest.mark.parametrize('was', [0, 1])
@@ -2629,44 +3038,99 @@ def test_closing_quick_settings_forgets_the_press(fw, st):
     assert [c[1][0] for c in fw.calls('widget_invalidate_force')] == [quick.icons['img_gain'].addr]
 
 
-# A page's switch as a row, under a set without stock's toolbars.
-def sleep_page(fw, st, geom=CLASSIC_SET):
-    theme(fw, CLASSIC)
-    st('geom').value = geom
+def sleep_page(fw, which=MINIMAL, left=0, **config):
+    settings = theme(fw, which, **config)
     ui = Ui(fw)
-    win = ui.window('sleeptimer_page')
-    toolbar = ui.add('view', win, (0, 270, 375, 50), 'view_toolbar')
-    sw = ui.add('image', toolbar, (300, 0, 50, 50), 'img_switch', image='switch_off')
-    ui.add('view', win, (0, 60, 375, 200), 'view_sleep')
-    timers = []
-    fw.mock('timer_add', lambda fn, ctx, ms, *_: timers.append(fn) or 1)
+    win = ui.window('sleepshutdown_page', (0, 0, 375, 290))
+    nav = ui.add('view', win, (0, 0, 375, 50), 'view_navbar')
+    nav.visible = int(which == MINIMAL)
+    panel = ui.add('view', win, (0, 50, 375, 240), 'view_sleep')
+    for name in ('hour', 'min'):
+        ui.add('text_selector', panel, name='tselector_' + name)
+    ui.add('button', panel, name='btn_enter')
+    fw.mock('list_view_create', lambda w, x, y, width, h, *_: ui.add('list_view', ui.nodes[w], (x, y, width, h)).addr)
+    fw.mock('text_selector_set_selected_index', lambda w, i, *_: setattr(ui.nodes[w].int_at(O['SELECTOR_INDEX']), 'value', i))
+    g(fw, 'g_sleepflag', int(left > 0))
+    seconds = fw.var('fw_ctx_g_sleep_time', C.c_int)
+    seconds.value = left
     fw.fn('ringnav_sleeptimer', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
-    return ui, win, sw, timers
+    assert nav.visible and not panel.visible
+    return ui, win, win.child('_sleep_list').children[0], settings, seconds
 
 
-def test_the_sleep_timers_switch_is_its_first_row_reading_the_switch(fw, st):
-    ui, win, sw, timers = sleep_page(fw, st)
-    label = win.child('_switch_row')
-    button = label.parent
-    s = SETS[CLASSIC_SET]
-    assert button.box == (0, 0, 375, s.set_row) and button.props['style'] == 's_btn_listitem'
-    assert label.box[0] == s.text_x and ui.text(label) == 'Sleep Timer' and value(ui, button) == 'Off'
+@pytest.mark.parametrize('which', [MINIMAL, MODERN, CLASSIC, CLASSIC_MODERN])
+def test_sleep_timer_opens_at_half_an_hour_and_a_tap_starts_it(fw, which):
+    ui, win, view, settings, seconds = sleep_page(fw, which)
+    assert [ui.text(label_of(item)) for item in view.children] == ['Off', '15 min', '30 min', '45 min', '60 min',
+                                                                  '75 min', '90 min', '105 min', '120 min', 'Custom']
+    assert view.props['_ringnav_index'] == 2 and seconds.value == 0 and not g(fw, 'g_sleepflag')
+    ui.fire(row(ui, view, '45 min'), EVT_CLICK)
+    assert g(fw, 'g_sleepflag') == 1 and seconds.value == 2700
+    assert settings.written == [('SLEEPMIN', 45)] and len(fw.calls('navigator_back')) == 1
 
 
-def test_the_rows_click_is_the_switchs_on_the_next_pass(fw, st):
-    ui, win, sw, timers = sleep_page(fw, st)
-    fw.mock('stock_dispatch_trampoline', lambda target, *_: sw.props.__setitem__('image', 'switch_on') or 0)
-    button = win.child('_switch_row').parent
-    ui.fire(button, EVT_CLICK)
-    assert not fw.calls('stock_dispatch_trampoline')  # a click rebuilds Lock Screen's list: it waits
-    C.CFUNCTYPE(C.c_int, C.c_void_p)(timers[-1])(None)
-    assert [c[1][0] for c in fw.calls('stock_dispatch_trampoline')] == [sw.addr]
-    assert value(ui, button) == 'On'
+@pytest.mark.parametrize('saved, selected', [(b'90', 6), (b'1439', 9), (b'0', 2), (b'1440', 2), (b'bad', 2)])
+def test_sleep_timer_restores_its_last_duration_for_one_press(fw, saved, selected):
+    ui, win, view, settings, seconds = sleep_page(fw, SLEEPMIN=saved)
+    assert view.props['_ringnav_index'] == selected
+    ui.fire(view.children[selected], EVT_CLICK)
+    assert seconds.value == (1439 if selected == 9 else selected * 15) * 60
+    assert g(fw, 'g_sleepflag') and not settings.written
 
 
-def test_a_set_with_toolbars_keeps_stocks_switch(fw, st):
-    ui, win, sw, timers = sleep_page(fw, st, geom=0)
-    assert not any(c.name == '_switch_row' for c in win.walk())
+@pytest.mark.parametrize('saved, pick', [(1, 15), (20, 20), (20, 30), (119, 120), (135, 135)])
+def test_sleep_timer_inserts_the_saved_time_among_the_presets(fw, saved, pick):
+    ui, win, view, settings, seconds = sleep_page(fw, SLEEPMIN=str(saved).encode())
+    minutes = sorted([*range(15, 121, 15), saved])
+    assert [ui.text(label_of(item)) for item in view.children] == ['Off', *(f'{m} min' for m in minutes), 'Custom']
+    assert view.props['_ringnav_index'] == minutes.index(saved) + 1
+    ui.fire(row(ui, view, f'{pick} min'), EVT_CLICK)
+    assert seconds.value == pick * 60
+    assert settings.written == ([] if pick == saved else [('SLEEPMIN', pick)])
+
+
+def test_running_sleep_timer_keeps_count_while_browsing_and_off_keeps_the_duration(fw):
+    ui, win, view, settings, seconds = sleep_page(fw, left=37, SLEEPMIN=b'45')
+    assert ui.text(win.child('view_navbar').children[0]) == 'Sleep Timer: 1 min' and view.props['_ringnav_index'] == 0
+    ui.fire(row(ui, view, 'Custom'), EVT_CLICK)
+    assert not view.parent.visible and win.child('view_sleep').visible
+    minute = win.child('tselector_min').int_at(O['SELECTOR_INDEX'])
+    assert minute.value == 45
+    minute.value = 9
+    seconds.value -= 1
+    assert ui.fire(win, O['EVT_KEY_UP'], key_event(O['KEY_RETURN'])) == [11]
+    assert view.parent.visible and not win.child('view_sleep').visible and not fw.calls('navigator_back')
+    ui.fire(win.child('btn_enter'), EVT_CLICK)  # a late release after Return
+    assert seconds.value == 36 and g(fw, 'g_sleepflag') and not settings.written
+    ui.fire(row(ui, view, 'Off'), EVT_CLICK)
+    assert not g(fw, 'g_sleepflag') and seconds.value == 0 and not settings.written
+
+
+def test_sleep_timer_start_custom_rejects_zero_and_saves_exact_minutes(fw):
+    ui, win, view, settings, seconds = sleep_page(fw, left=511, SLEEPMIN=b'1439')
+    ui.fire(row(ui, view, 'Custom'), EVT_CLICK)
+    start = win.child('btn_enter')
+    hour, minute = (win.child('tselector_' + name).int_at(O['SELECTOR_INDEX']) for name in ('hour', 'min'))
+    assert (hour.value, minute.value) == (23, 59) and ui.text(start) == 'Start'
+    hour.value = minute.value = 0
+    ui.fire(start, EVT_CLICK)
+    assert seconds.value == 511 and not settings.written and not fw.calls('navigator_back')
+    hour.value, minute.value = 1, 34
+    ui.fire(start, EVT_CLICK)
+    assert seconds.value == 94 * 60 and g(fw, 'g_sleepflag') and settings.written == [('SLEEPMIN', 94)]
+
+
+def test_return_from_the_sleep_timer_makes_no_change(fw):
+    ui, win, view, settings, seconds = sleep_page(fw, left=1570, SLEEPMIN=b'60')
+    assert ui.fire(win, O['EVT_KEY_UP'], key_event(O['KEY_RETURN'])) == [11]
+    assert len(fw.calls('navigator_back')) == 1 and seconds.value == 1570 and g(fw, 'g_sleepflag') and not settings.written
+
+
+def test_a_sleep_timer_starts_even_if_the_preference_cannot_be_saved(fw):
+    ui, win, view, settings, seconds = sleep_page(fw)
+    fw.mock('write_int_config', lambda *_: -1)
+    ui.fire(row(ui, view, '15 min'), EVT_CLICK)
+    assert seconds.value == 900 and g(fw, 'g_sleepflag') and fw.calls('navigator_to_with_context')
 
 
 def test_lock_screens_switch_row_heads_its_list(fw, st):
@@ -2744,7 +3208,9 @@ class Scan:
         fw.mock('toolsHanziToPinyin', lambda s, key, *_: C.memmove(key, C.string_at(s) + b'\0', len(C.string_at(s)) + 1) and 0)
         fw.mock('toolsTrimLeft', lambda s, *_: self.trim(s, bytes.lstrip))
         fw.mock('toolsTrimRight', lambda s, *_: self.trim(s, bytes.rstrip))
-        fw.mock('toolsUpdateDbTable', lambda db, sql, *_: self.sql.append((C.string_at(db), C.string_at(sql).decode())) and 0)
+        fw.mock('sqlite3_exec', lambda db, sql, *_: self.sql.append(C.string_at(sql).decode()) and 0)
+        self.pending = C.c_int.from_address(O['SCAN_PENDING'])  # stock's count of songs its COMMIT is still to take
+        self.pending.value = 0
         self.refresh = fw.fn('ringnav_scan_refresh', C.c_int, C.c_void_p, C.c_char_p, C.c_int)
 
     def info(self, out):
@@ -2764,16 +3230,19 @@ def test_a_rescanned_song_keeps_its_row_and_takes_its_files_tags(fw, song_row):
     so saved queues and favourites still name the same song."""
     scan = Scan(fw)
     assert scan.refresh(song_row(b'01 Song.flac', b'/mnt/mmc/Band/01 Song.flac'), b'songtable', 0) == 1
-    assert scan.sql == [(b'/mnt/data/database.db',
-                         "update songtable set album='Record',songer='Band',style='Rock',name='Song',composer='Writer',"
-                         f"albumsonger='The Band',Initial={ord('S')},year=1999,track=7,cd_num=2 where filename='01 Song.flac' "
-                         "and fileurl='/mnt/mmc/Band/01 Song.flac' and time=0 and time_end=0")]
+    assert scan.sql == ['BEGIN;',
+                        "update songtable set album='Record',songer='Band',style='Rock',name='Song',composer='Writer',"
+                        f"albumsonger='The Band',Initial={ord('S')},year=1999,track=7,cd_num=2 where filename='01 Song.flac' "
+                        "and fileurl='/mnt/mmc/Band/01 Song.flac' and time=0 and time_end=0"]
+    # the next song's goes in the same transaction, which scanSpecFolder's own toolsDatabaseCommit ends
+    assert scan.refresh(song_row(b'02 Song.flac', b'/mnt/mmc/Band/02 Song.flac'), b'songtable', 0) == 1
+    assert scan.pending.value == 2 and [q[:6] for q in scan.sql] == ['BEGIN;', 'update', 'update']
 
 
 def test_a_quote_in_a_tag_or_path_is_doubled(fw, song_row):
     scan = Scan(fw, songer=b"Guns N' Roses")
     scan.refresh(song_row(b"It's.flac", b"/mnt/mmc/It's.flac"), b'songtable', 0)
-    sql = scan.sql[0][1]
+    sql = scan.sql[1]
     assert "songer='Guns N'' Roses'" in sql and "filename='It''s.flac'" in sql and "fileurl='/mnt/mmc/It''s.flac'" in sql
 
 
@@ -2781,7 +3250,7 @@ def test_a_quote_in_a_tag_or_path_is_doubled(fw, song_row):
 def test_the_initial_is_the_titles_else_the_file_names(fw, song_row, title, initial):
     scan = Scan(fw, name=title)
     scan.refresh(song_row(b'name.flac', b'/mnt/mmc/name.flac'), b'songtable', 0)
-    assert f',Initial={ord(initial)},' in scan.sql[0][1]
+    assert f',Initial={ord(initial)},' in scan.sql[1]
 
 
 @pytest.mark.parametrize('readable, info', [(0, 1), (1, 0)])
@@ -3001,6 +3470,16 @@ def test_a_headset_resumes_only_what_was_going(fw, resume, saved, start):
     fw.mock('player_save_start', lambda pause, *_: 5)
     got = fw.fn('ringnav_bt_connect_start', C.c_int, C.c_int)(1)
     assert [c[1][0] for c in fw.calls('player_save_start')] == list(start) and got == (5 if start else 0)
+
+
+@pytest.mark.parametrize('saved', [2, 3])  # the queue left playing, or paused, before the app took the sound
+def test_a_headset_starts_no_queue_over_an_app_that_plays(fw, saved):
+    """docs/manual/guide.html, Resume on Connect off: a connection does not start or stop playback."""
+    from test_headset import source
+    Settings(fw, RESUME=b'0')
+    source(fw)
+    fw.mock('mclGetSavePlayStatus', lambda *_: saved)
+    assert fw.fn('ringnav_bt_connect_start', C.c_int, C.c_int)(1) == 0 and not fw.calls('player_save_start')
 
 
 # The lyrics' follow (LYRIC_FOLLOW) and the page's rebuild of its rows (LYRIC_ROWS).

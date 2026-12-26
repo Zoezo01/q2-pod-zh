@@ -571,6 +571,14 @@ def test_the_switch_off_leaves_the_list_as_stock_has_it(fw, deques):
     assert run(fw, deques, 0xf004, []) == (0, [])
 
 
+@pytest.mark.parametrize('config', [{}, {'SPLITARTISTS': 1}])
+def test_genres_stay_as_tagged_unless_their_own_switch_is_on(fw, deques, config):
+    """docs/manual/guide.html: Split Genres is off by default."""
+    Config(fw, **config)
+    tagged = [('Pop', 1), ('Rock', 2), ('Rock; Pop', 3)]
+    assert run(fw, deques, 0xf006, tagged) == (3, tagged)
+
+
 _far = [0x1001]
 
 

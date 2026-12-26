@@ -21,13 +21,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
       - run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-multilib clang lld llvm unzip ffmpeg lame
-          libavcodec-dev libavutil-dev libmad0-dev libssl-dev pkg-config busybox-static
+          libavcodec-dev libavutil-dev libmad0-dev libssl-dev pkg-config busybox-static dosfstools
       - run: pip install -r requirements.txt -r test/unit/requirements.txt gcovr==8.4
+      - name: Compile the MPRIS helper  # its host and Q2 libc declarations differ
+        run: |
+          cc -std=gnu99 -Wall -Wextra -Werror -c patch/mpris.c -o "$RUNNER_TEMP/mpris-host.o"
+          clang --target=mipsel-linux-gnu -march=mips32r2 -mfp64 -mnan=2008 -ffreestanding \
+            -Wall -Wextra -Werror -c patch/mpris.c -o "$RUNNER_TEMP/mpris-q2.o"
       - run: mkdir -p "$RUNNER_TEMP/c-coverage" && echo "Q2_COV=$RUNNER_TEMP/c-coverage" >> "$GITHUB_ENV"
       - name: Firmware tests  # test/unit runs in tests.yml; on every CPU here and under ASan (docs/building.md#firmware-tests)
         run: pip install pytest-xdist==3.8.0 && PATH="$PWD/test/coverage:$PATH" python3 -m pytest test/fw -q -n logical --dist loadfile --max-worker-restart 0
@@ -37,17 +44,22 @@ jobs:
       - name: Firmware under AddressSanitizer and UBSan
         env:
           Q2_FW_SANITIZE: '1'
-          ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1
+          # quarantine: 256 MB of freed memory a worker by default, on top of what ASan keeps of each test's load of fw.so
+          ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1:quarantine_size_mb=64
         run: LD_PRELOAD="$(cc -print-file-name=libasan.so)" python3 -m pytest test/fw -q -n logical --dist loadfile --max-worker-restart 0
       - name: Host suites  # build: only its checks that need no ZIP or build
         run: |
           export PATH="$PWD/test/coverage:$PATH"
           for t in library_scope mp3 peq coverflow coverflow_position chapters mp3_gapless remote build; do python3 "test/$t.py"; done
-      - name: Wi-Fi transfer's file manager  # assets/web/q2cgi under the runner's busybox ash (the Q2's is 1.31.1); root only mounts the tmpfs it runs on
+      - name: Wi-Fi transfer's file manager on tmpfs
         run: |
           sudo mkdir -p /mnt/mmc
           sudo mount -t tmpfs -o "uid=$(id -u),gid=$(id -g)" tmpfs /mnt/mmc
           bash test/wifi_transfer_cgi.sh
+      - name: Wi-Fi transfer's file manager on FAT32 (including 8.3 short names)
+        run: |
+          sudo umount /mnt/mmc
+          bash test/wifi_transfer_cgi.sh --fat
       - name: C coverage  # of the plain runs; navigation.c's UI is mostly test/patch.py's, which needs a stock build
         if: ${{ !cancelled() }}
         run: >-

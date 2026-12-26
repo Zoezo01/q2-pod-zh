@@ -2,6 +2,7 @@
  * LRCLIB alone (no Kugou or NetEase), and its cover match MusicBrainz's Cover Art Archive and
  * iTunes before stock's Kugou search. */
 #include "peq.h"
+#include "card_sync.h"
 
 /* part joined into out, the odd ones percent-encoded and, with lucene, a backslash before each "
  * and \ (MusicBrainz's query syntax); 0 if it does not fit in n. */
@@ -232,7 +233,7 @@ int album_lyrics(lyr_job *job, const lyr_track *t, int n,
             ++job->had, answered = 1, unanswered = 0;
             continue;
         }
-        if ((got == LRC_SAVED || got == LRC_PLAIN) && !rename(part, lrc)) {
+        if ((got == LRC_SAVED || got == LRC_PLAIN) && !rename(part, lrc) && sync_file(lrc)) {
             if (*t[i].shadow) unlink(t[i].shadow);
             ++job->saved, answered = 1, unanswered = 0;
             continue;
@@ -429,8 +430,9 @@ static int lrclib_search(const char *title, const char *artist, const char *out,
             plain_put(f, text);
         else
             fputs(text, f);
-        /* a failed write shows at close */
-        found = fclose(f) ? LRC_CARD : is_plain ? LRC_PLAIN : LRC_SAVED;
+        /* fclose tells only of its own last write: an earlier one that failed shows here */
+        int bad = ferror(f);
+        found = fclose(f) || bad ? LRC_CARD : is_plain ? LRC_PLAIN : LRC_SAVED;
     }
     cJSON_Delete(json);
     free(body);
@@ -493,7 +495,8 @@ static void *lrc_song(const char *name) {
     return 0;
 }
 
-/* tmp copied to lrc through lrc.part, renamed once whole; 1 if it was. lrc may be as long as the
+/* tmp copied to lrc through lrc.part, renamed once whole. 1 on success, 0 before rename,
+ * -1 if the final sync failed: leave any previous shadow copy alone. lrc may be as long as the
  * 0x400-byte snprintf stock names a picked cover's .downpic copy with (COPY_CALLS); a longer one
  * copies nothing. Whatever has the .part name is unlinked first and the .part made anew ("x"), so
  * no file or link left there is ever written. */
@@ -505,9 +508,10 @@ static int lrc_copy(const char *tmp, const char *lrc) {
     void *in = fopen(tmp, "rb"), *out = in ? fopen(part, "wbx") : 0;
     int ok = out != 0;
     while (ok && (got = fread(buf, 1, sizeof buf, in))) ok = fwrite(buf, 1, got, out) == got;
+    if (in && ferror(in)) ok = 0; /* cut short, not at its end */
     if (in) fclose(in);
     if (out && fclose(out)) ok = 0; /* a failed write shows at close */
-    if (ok && !rename(part, lrc)) return 1;
+    if (ok && !rename(part, lrc)) return !strncmp(lrc, "/tmp/", 5) || sync_file(lrc) ? 1 : -1;
     unlink(part);
     return 0;
 }
@@ -531,10 +535,9 @@ int ringnav_lyric_save(char *cmd, unsigned n, const char *fmt, const char *tmp, 
     char lrc[0x200 + 8], shadow[sizeof lrc];
     void *r = lrc_song(name);
     int named = downpic(shadow, sizeof shadow, name);
-    if (r && lrc_path(lrc, sizeof lrc, P(r, REC_PATH), ".lrc") && lrc_copy(tmp, lrc)) {
-        if (named) unlink(shadow);
-    } else if (named)
-        lrc_copy(tmp, shadow);
+    int saved = r && lrc_path(lrc, sizeof lrc, P(r, REC_PATH), ".lrc") ? lrc_copy(tmp, lrc) : 0;
+    if (named && saved > 0) unlink(shadow);
+    if (named && !saved) lrc_copy(tmp, shadow);
     return snprintf(cmd, n, ":");
 }
 

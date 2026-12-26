@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from build import fileoff, symbols
 from mips import STUBS, HEAP, helpers, peq_lib, player
 from peq import EQ_OPEN_SLOT, PLAYER_BASE
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_INTR
 from unicorn.mips_const import *
 
 out = pathlib.Path(sys.argv[1])/'peq'
@@ -77,6 +77,13 @@ def written_pts(u, address, size, _):
     ret_d(pts[0])
     u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
 u.hook_add(UC_HOOK_CODE, written_pts, begin=WRITTEN_PTS, end=WRITTEN_PTS)
+tid = 1
+def thread_id(u, intno, _):
+    """Only the main thread has gettid equal to getpid."""
+    nr = u.reg_read(UC_MIPS_REG_V0)
+    assert intno == 17 and nr in (4222, 4020)
+    u.reg_write(UC_MIPS_REG_V0, tid if nr == 4222 else 1)
+u.hook_add(UC_HOOK_INTR, thread_id)
 
 
 def track(rate, nch=2):
@@ -88,26 +95,27 @@ def track(rate, nch=2):
     return af
 
 BUF, DATA, MAX = alloc(8 * 4096), alloc(24), 4096
+SCALE = 1 << 24  # keep the frame-number ramps below the mixer's peak guard
 def block(af, frames, n, level, rate):
     """One stereo block: channel 0 a ramp from n (the track's frame count), channel 1 level. Returns
     the frames put out and them as (ch0, ch1) pairs."""
     pcm = []
-    for i in range(frames): pcm += [float(n + i), level]
+    for i in range(frames): pcm += [(n + i) / SCALE, level / SCALE]
     u.mem_write(BUF, struct.pack(f'<{2 * frames}f', *pcm))
     pts[0] = (n + frames) / rate
     w(DATA, BUF, frames * 8, rate, 2, 0x1d, 4)
     assert call(r(af + 12), af, DATA) == DATA and r(DATA) == BUF and r(DATA + 4) % 8 == 0
     k = r(DATA + 4) // 8
     got = struct.unpack(f'<{2 * k}f', u.mem_read(BUF, 8 * k))
-    return k, list(zip(got[::2], got[1::2]))
+    return k, [(l * SCALE, r * SCALE) for l, r in zip(got[::2], got[1::2])]
 def wide(af, frames, n, rate, nch):
     """One block of nch channels, each the ramp from n: the frames put out and the samples."""
-    u.mem_write(BUF, struct.pack(f'<{nch * frames}f', *[float(n + i) for i in range(frames) for _ in range(nch)]))
+    u.mem_write(BUF, struct.pack(f'<{nch * frames}f', *[(n + i) / SCALE for i in range(frames) for _ in range(nch)]))
     pts[0] = (n + frames) / rate
     w(DATA, BUF, frames * 4 * nch, rate, nch, 0x1d, 4)
     assert call(r(af + 12), af, DATA) == DATA and r(DATA) == BUF
     k = r(DATA + 4) // (4 * nch)
-    return k, struct.unpack(f'<{nch * k}f', u.mem_read(BUF, 4 * nch * k))
+    return k, [v * SCALE for v in struct.unpack(f'<{nch * k}f', u.mem_read(BUF, 4 * nch * k))]
 def uninit(af): call(r(af + 8), af)
 def skipped(af):
     """The instance freed by a press: the next flag up while it goes, as the idle loop clears it later."""
@@ -382,6 +390,15 @@ af = track(48000)
 for n in range(0, 10 * 48000, 1024):
     k, got = block(af, 1024, n, 1.0, 48000)
     assert k == 1024 and got[0] == (float(n), 1.0)
+# Volume renegotiates the sample format on the command thread. Only a new track resets the filter.
+setup = r(af + 16)
+before = bytes(u.mem_read(setup, sizes[setup]))
+tid = 2
+w(DATA, 0, 0, 48000, 2, 2, 2)
+assert call(r(af + 4), af, 0x10000100, DATA) == 0 and (r(DATA + 16), r(DATA + 20)) == (0x1d, 4)
+assert u.mem_read(setup, sizes[setup]) == before
+tid = 1
+assert call(r(af + 4), af, 0x10000100, DATA) == 1 and u.mem_read(setup, sizes[setup]) != before
 uninit(af)
 # The EQ: a 10-band PEQ's 1,024 stereo frames, its memory settled, go through in runs with both channels in step and
 # two bands a pass (patch/peq.c stereo) rather than a channel and a band at a time, or sample()'s tests at each.

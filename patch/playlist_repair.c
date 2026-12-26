@@ -193,9 +193,9 @@ static int rp_index(void) {
     return 1;
 }
 
+static int rp_pages(void *db, int library, int (*row)(void *, int, char **, char **));
 /* The playlist's rows, read whole, and the ones whose file is gone marked. 0 when the read fails.
  */
-static int rp_pages(void *db, int library, int (*row)(void *, int, char **, char **));
 static int rp_read(void *db) {
     char sql[160];
     int n = -1;
@@ -360,7 +360,7 @@ static int rp_fix(void *db) {
         int got = rp_update(db, rp.cd, m, song);
         bad = got < 0;
         if (got <= 0) continue;
-        m->missing = 0, m->path = path;
+        m->path = path;
         ++rp.repaired;
     }
     if (!bad && !sqlite3_exec(db, "commit", 0, 0, 0)) {
@@ -452,7 +452,8 @@ static int rp_gone(void *owner, event_t *event) {
 void repair_playlist(widget_t *page, int cd_num) {
     if (rp.running && rp.cd == RP_FAV && cd_num >= 0) {
         __atomic_store_n(&rp.cancel, 1, __ATOMIC_RELEASE);
-        pthread_join(rp.thread, 0); /* at its next row; what it wrote stands */
+        pthread_join(rp.thread, 0);          /* at its next row; what it wrote stands */
+        if (rp.repaired) ratings_copy_due(); /* rp_poll, which says so, never runs for it */
         stop_timer(&rp.timer);
         rp.running = 0;
         __atomic_store_n(&rp.fav_due, 1, __ATOMIC_RELEASE);

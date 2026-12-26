@@ -32,6 +32,15 @@ def test_files_refuses_a_mode_glibc_refuses(fw):
         assert fopen(b'/a', m) is None and errno()[0] == 22
 
 
+def test_a_forked_test_reports_an_exception_in_a_mock():
+    @in_fork
+    def run():
+        C.CFUNCTYPE(None)(lambda: 1 // 0)()
+
+    with pytest.raises(pytest.fail.Exception, match='ZeroDivisionError'):
+        run()
+
+
 def test_a_forked_test_cut_short_leaves_no_child(monkeypatch):
     """pytest-timeout's alarm raises in the parent's read of the child's pipe; the child never gets it."""
     pids, fork = [], os.fork

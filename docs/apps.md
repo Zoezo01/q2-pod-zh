@@ -10,7 +10,7 @@ Start with [a working app](../CONTRIBUTING.md#adding-an-app) and the [design gui
 
 ## Package an app
 
-For a repository named `q2-example`, use the id `example`. Use 1 to 15 lower-case letters, digits or hyphens. Choose an unused id. It determines the card folder, executable, temporary files and update history, even if the GitHub owner changes.
+For a repository named `q2-example`, use the id `example`. Use 1 to 15 lower-case letters, digits or hyphens. Choose an unused id. The Q2 keeps a few for its own folders and temporary files, `player`, `playing`, `bt` and `log` among them, and `tools/check_app.py` refuses those. The id determines the card folder, executable, temporary files and update history, even if the GitHub owner changes.
 
 ```text
 .example/
@@ -31,19 +31,34 @@ Use one `key=value` per line. The scanner reads the first 510 bytes. Keep the ma
 
 | Purpose | Keys and behaviour |
 | --- | --- |
+| Storage | Set `relocatable=1` only if the launcher, helpers and saved data work from either app directory. Without it the app stays at the root. |
 | Placement | `row=streaming` (default), `library`, `games` or `network`. A game defaults to Games. `hidden=1` omits the row. |
 | Menu | `name=` sets the title, `search=` the search hint, `qr=1` opens a pairing page and `stop=0` hides Stop. |
 | Startup | Omit `wifi` for on-demand network use. `wifi=0` means offline. `wifi=1` follows the Wi-Fi link. `bt=1` follows Bluetooth and takes precedence. `needs=a,b` lists up to four dependency ids. |
+| Text input | An input app with `root=1` and `typing=1` can send [keystrokes to the open keyboard](internals.md#card-keyboard-input). |
 | Playback | `source=1` with optional `seek=1` for your own audio, `player=1` to follow and control the player, `more=<op> <title>` for your queue’s menu, `goto=1` for album and artist actions, `favdir=` for synced favourites. |
 | Full screen | `game=1` launches the executable directly. `audio=1`, `audio=2` and `gameview=1` affect sound and keys. `takeover=1` exits the player and runs your executable as root. |
 | Services | `lang=1` identifies a language pack. `scrobble=0` excludes your songs from scrobbling. `secrets=1` with `root=1` can manage scrobbling credentials. |
 
 See [manifest, icons and launcher details](internals.md#card-app-manifest) and [scrobbling](internals.md#scrobbling).
 
+### App directory
+
+Keep shipping `.example/` at the root of the ZIP. With `relocatable=1`, the Store installs a new app in `.q2/apps/example/`. For an upgrade it stops the old app, updates it in place and moves its whole folder before restarting it. A compatible manual install moves on the next mount. Keep the same id so shortcuts, boot selection and dependencies still work.
+
+Q2 Pod sets `Q2_APP_DIR` to the absolute directory when starting a launcher, game or takeover app. Use it for assets, saved files and helpers. On older firmware a shell launcher can find its own directory from `$0`.
+
+```sh
+if [ -z "$Q2_APP_DIR" ]; then
+    Q2_APP_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd) || exit 1
+    export Q2_APP_DIR
+fi
+```
+
 ## Start and stop
 
-- The player waits for `/bin/sh /mnt/mmc/.example/run` on the UI thread. Return immediately if the loop already runs. Otherwise start it in the background and do slow work there. Games and takeover apps launch `q2-example` directly.
-- Write the loop’s decimal PID to `/tmp/q2-example`. On TERM, stop child processes, release audio, finish writes, close card files and remove the PID file last. USB storage waits up to three seconds for all apps together. An update or removal waits up to 20 seconds. Keep shutdown short enough for USB storage.
+- The player waits for `/bin/sh "$Q2_APP_DIR/run"` on the UI thread. Return immediately if the loop already runs. Otherwise start it in the background and do slow work there. Games and takeover apps launch `q2-example` directly.
+- Write the loop’s decimal PID to `/tmp/q2-example`. On TERM, stop child processes, release audio, finish writes, close card files and remove the PID file last. USB storage waits up to three seconds for all apps together. It ends a running game or screen row the same way, and kills one still there after that. An update or removal waits up to 20 seconds. Keep shutdown short enough for USB storage.
 - Write status to `/tmp/q2-example.state` by renaming a complete temporary file. Set `hold=1` only while you need to prevent standby and auto power-off. Clear holds when work ends. Expect temporary files to disappear on reboot.
 
 ## Menus and compatibility
@@ -73,7 +88,9 @@ Q2 Pod draws Cover Flow using the current theme. Send usable titles and actions 
 | `library`, `places`, `sleep`, `eq` | Request a scan or playlist import, restore playback positions, set a sleep timer or control EQ via `.library`, `.places`, `.sleep` and `.eq`. |
 | `playlist`, `urls`, `playkept`, `wake`, `now`, `playing` | Start a playlist or URL queue, leave an unchanged `.play` in place, wake a local relay, track a URL queue through `.now` or read the current card path from `/tmp/q2-playing`. |
 | `more`, `goto`, `fav` | Your queue’s menu, album and artist navigation, and favourite changes. |
-| `source`, `nowplaying`, `player`, `input` | Supply audio, open Now Playing from an action, control the player or send input. |
+| `source`, `nowplaying` | Supply audio and open your source’s Now Playing page from an action. |
+| `player`, `playernow`, `input` | Control the Q2’s player, open its Now Playing page from an action or send input. |
+| `typing` | Send printable ASCII and editing keys to the active text box. |
 | `game`, `screen`, `gameview`, `seen`, `dim`, `takeover` | Full-screen game, full-screen row, media keys and Now Playing, external input activity, dimming and [takeover](boot.md#apps-that-take-over-the-device). |
 | `audio`, `audio2`, `volume` | Own the output, request it temporarily, or control game volume. |
 
@@ -98,7 +115,7 @@ python3 tools/check_app.py q2-example example.zip
 python3 tools/check_app.py q2-example example.zip --keep profiles --keep old.ini
 ```
 
-The checker reads the ZIP without running the app. It checks the layout, launcher, manifest size and unpacked size. It rejects `userdata`, `settings`, `login`, `credentials`, `token` and `tokens` at the top of the app folder, including extensions, and the paths you give it. Matching ignores case. **`--keep` only checks the ZIP.** The installer has no list of these paths. Review other files for personal data and test the app on a Q2.
+The checker reads the ZIP without running the app. It checks the layout, launcher, manifest size and unpacked size. It also unpacks every file in memory and refuses a ZIP with a damaged or encrypted one, or a name that a FAT32 or exFAT card can’t store. It rejects `userdata`, `settings`, `login`, `credentials`, `token` and `tokens` at the top of the app folder, including extensions, and the paths you give it. Matching ignores case. **`--keep` only checks the ZIP.** The installer has no list of these paths. Review other files for personal data and test the app on a Q2.
 
 ## Publish and disclose access
 

@@ -31,6 +31,9 @@ class Flash:
         fw.mock('fw_fileno', lambda f, *_: f)
         fw.mock('fw_fsync', self.sync)
         fw.mock('fw_fread', self.read)
+        fw.mock('fw_fseek', self.seek)
+        fw.mock('fw_ftell', lambda f, *_: self.fds[f][1])
+        fw.mock('fw_fwrite', self.append)
         fw.mock('fw_ferror', lambda f, *_: self.fault == ('read', self.fds[f][0]))
         fw.mock('fw_fclose', lambda f, *_: self.fds.pop(f) and 0)
         fw.mock('fw_rename', self.rename)
@@ -104,6 +107,22 @@ class Flash:
         self.fds[f][1] += len(data)
         return len(data) // size
 
+    def seek(self, f, offset, whence, *_):
+        assert whence == 2
+        at = len(self.files[self.fds[f][0]]) + offset
+        if at < 0:
+            return -1
+        self.fds[f][1] = at
+        return 0
+
+    def append(self, buf, size, count, f, *_):
+        path = self.fds[f][0]
+        assert path.endswith('.new')  # never the file itself
+        if self.fault == 'append':
+            return 0
+        self.files[path] += C.string_at(buf, size * count)
+        return count
+
     def rename(self, old, new, *_):
         old, new = name(old), name(new)
         self.events.append(('rename', old, new))
@@ -119,14 +138,34 @@ def saved(flash, path=INI):
 
 def test_a_save_rewrites_a_copy_and_renames_it_over_the_file(fw):
     """Stock's writer truncates the file it is given and writes it again: it is given the copy, so the file is whole
-    whenever it is cut off. The copy is on the flash before the rename, and the folder after."""
+    whenever it is cut off. The copy is on the flash before the rename, and the file's new name and its folder after."""
     flash = Flash(fw, {INI: WHOLE})
     assert saved(flash) == 0
     assert flash.during == {INI: WHOLE, NEW: WHOLE}
     assert flash.files == {INI: WHOLE.replace(b'BLUETOOTH=0', b'BLUETOOTH=1')}
     assert flash.events == [('copy', INI, NEW), ('stock', NEW), ('sync', NEW), ('rename', NEW, INI),
-                            ('sync', '/mnt/data')]
+                            ('sync', INI), ('sync', '/mnt/data')]
     assert flash.depth == 0 and not flash.fds
+
+
+SCROBBLE = '/mnt/mmc/.q2/data/scrobble.ini'
+
+
+def test_the_card_s_scrobble_ini_is_on_the_card_under_its_name(fw):
+    """FAT writes a renamed file's first cluster and size with its inode, up to half a minute later: a card pulled before
+    then would hold no tokens at all, the old file replaced. The value counts as saved even if that sync fails, as the
+    file reads back with it."""
+    held = b'[SCROBBLE]\nTOKEN=0123-abc\nUSER=J\xc3\xb6rg\nPASSWORD=p=w\nAUTO=0'
+    for fails in False, True:
+        flash = Flash(fw, {SCROBBLE: held})
+        renamed = []
+        sync, rename = flash.sync, flash.rename
+        fw.mock('fw_rename', lambda *a: renamed.append(1) or rename(*a))
+        fw.mock('fw_fsync', lambda fd, *_: sync(fd) or -(fails and bool(renamed)))
+        assert flash.save(SCROBBLE.encode(), b'SCROBBLE', b'AUTO', b'1') == 0
+        assert flash.files == {SCROBBLE: held[:-1] + b'1\n'}
+        after = flash.events[flash.events.index(('rename', SCROBBLE + '.new', SCROBBLE)) + 1:]
+        assert after == [('sync', SCROBBLE), ('sync', '/mnt/mmc/.q2/data')] and not flash.fds and not flash.depth
 
 
 def test_a_file_that_is_there_takes_the_copy_whatever_its_mode(fw):
@@ -183,7 +222,49 @@ def test_a_last_line_without_its_newline_is_a_line(fw):
     flash = Flash(fw, {INI: whole}, ('keep', whole.rindex(b'NAVHIDE')))
     assert saved(flash) == -1 and flash.files == {INI: whole}
     flash = Flash(fw, {INI: whole})
+    assert saved(flash) == 0 and flash.files == {INI: whole.replace(b'BLUETOOTH=0', b'BLUETOOTH=1') + b'\n'}
+
+
+@pytest.mark.parametrize('whole, expected', [
+    (b'[OTHER]\nA=1', b'[OTHER]\nA=1\n[SYSSET]\nBLUETOOTH=1\n'),  # a new section
+    (b'[OTHER]\r\nA=1', b'[OTHER]\r\nA=1\n[SYSSET]\nBLUETOOTH=1\n'),
+    (b'[SYSSET]\nA=1', b'[SYSSET]\nA=1\nBLUETOOTH=1\n'),  # a new key in the last section
+    (b'[SYSSET]', b'[SYSSET]\nBLUETOOTH=1\n'),
+    (b'[SYSSET]\nBLUETOOTH=0', b'[SYSSET]\nBLUETOOTH=1\n'),  # the last line itself
+])
+def test_a_save_after_a_last_line_without_its_newline(fw, whole, expected):
+    """A scrobble.ini written by hand: the line stock adds doesn't run into the last one. A newline that can't be
+    written fails the save and leaves the file as it was."""
+    flash = Flash(fw, {INI: whole})
+    assert saved(flash) == 0 and flash.files == {INI: expected}
+    assert flash.depth == 0 and not flash.fds
+    flash = Flash(fw, {INI: whole}, 'append')
+    assert saved(flash) == -1 and flash.files == {INI: whole}
+    assert flash.depth == 0 and not flash.fds
+
+
+@pytest.mark.parametrize('operation', ['fseek', 'ftell', 'fread'])
+def test_a_failed_last_byte_check_stops_before_stock(fw, operation):
+    flash = Flash(fw, {INI: WHOLE})
+    fw.mock('fw_' + operation, lambda *_: 0 if operation == 'fread' else -1)
+    assert saved(flash) == -1 and flash.files == {INI: WHOLE}
+    assert flash.events == [('copy', INI, NEW)] and not flash.fds
+
+
+def test_a_long_line_broken_in_two_is_refused(fw):
+    """Only the file's last line may gain a newline: one 255 characters into a longer line changes its value."""
+    long = b'NOTE=' + b'x' * 250
+    whole = b'[OTHER]\n' + long + b'y\n[SYSSET]\nBLUETOOTH=0\n'
+    flash = Flash(fw, {INI: whole})
     assert saved(flash) == 0 and flash.files == {INI: whole.replace(b'BLUETOOTH=0', b'BLUETOOTH=1')}
+    flash = Flash(fw, {INI: whole})
+
+    def split(path, *args):
+        flash.stock(path, *args)
+        flash.files[NEW] = flash.files[NEW].replace(long, long + b'\n')
+        return 0
+    fw.mock('stock_config_write_trampoline', split)
+    assert saved(flash) == -1 and flash.files == {INI: whole}
 
 
 def test_an_empty_file_takes_a_save(fw):

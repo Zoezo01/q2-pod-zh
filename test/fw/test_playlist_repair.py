@@ -682,7 +682,7 @@ class Run:
     def __init__(self, fw, path):
         self.fw, self.threads, self.said = fw, [], []
         Card(fw, files={**{p: b'' for p in CARD}, '/tmp/mmc_add': b''})
-        real_sqlite(fw, path)
+        _, self.sql = real_sqlite(fw, path)
         fw.mock('timer_add', lambda *_: 7)
         fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: self.threads.append(fn) or 0)
         fw.mock('navigator_to_with_context', lambda w, info, *_: self.said.append(C.string_at(info + 8)))
@@ -724,6 +724,39 @@ def test_a_repair_after_update_library_repairs(fw, path):
     run.work()
     assert run.poll() == 0 and run.said == [b'4 songs repaired, 6 songs still missing']
     assert rows_of(path)[101][0] == '/mnt/mmc/New/a.flac'
+
+
+def test_playlist_repair_can_retry_on_the_same_page_after_a_busy_commit(fw, path):
+    build(path)
+    before = rows_of(path)
+    run = Run(fw, path)
+    reader = sqlite3.connect(path)
+    try:
+        # A read transaction allows BEGIN IMMEDIATE and the updates, but blocks COMMIT.
+        reader.execute('begin')
+        reader.execute('select id from playlist').fetchall()
+        run.start()
+        run.work()
+        assert run.sql[-2:] == [b'commit', b'rollback']
+        assert run.poll() == 0 and run.said == [b'Could not save playlist']
+        assert rows_of(path) == before and run.rp.repaired == 0
+        assert not fw.var('playlist_art__pl_changed', C.c_int).value
+        assert len(run.threads) == 1
+    finally:
+        reader.close()
+
+    run.threads.clear()
+    run.start()
+    assert run.rp.running
+    run.work()
+    assert run.sql[-1] == b'commit'
+    assert run.poll() == 0 and run.said == [b'Could not save playlist', b'4 songs repaired, 6 songs still missing']
+    after = rows_of(path)
+    assert after.keys() == before.keys()
+    assert {i: row[0] for i, row in after.items() if row != before[i]} == {
+        101: '/mnt/mmc/New/a.flac', 102: '/mnt/mmc/Y/b.flac', 106: '/mnt/mmc/Z/album.flac', 107: '/mnt/mmc/S/OLD/f.flac'}
+    assert after[106][3:5] == (120, 180)
+    assert run.threads[1:] == [C.cast(fw.lib.playlist_art__pl_worker, C.c_void_p).value]
 
 
 def test_the_playlists_title_reads_working_until_it_is_done(fw, path):
@@ -860,6 +893,27 @@ def test_a_scans_end_repairs_favourites_once_it_is_over_and_says_nothing(fw, pat
     assert run.threads[1:] == []  # no playlist art asked for
 
 
+def test_the_silent_repair_of_favourites_stays_silent_when_it_cannot_start(fw, path):
+    build_favs(path)
+    run = Run(fw, path)
+    fw.mock('fw_pthread_create', lambda *_: 11)
+    fw.fn('favourites_scanned', None)()
+    fw.fn('favourites_poll', None)()
+    assert run.said == [] and not run.rp.running
+
+
+def test_favourites_repaired_as_a_playlists_repair_starts_leave_the_ratings_copy_due(fw, path):
+    build_favs(path)
+    run = Run(fw, path)
+    fw.fn('favourites_scanned', None)()
+    fw.fn('favourites_poll', None)()
+    run.work()  # to its end, its poll not yet run
+    due = fw.var('ratings__rc_due', C.c_int)
+    due.value = 0
+    run.start(2)
+    assert run.rp.cd == 2 and favs_of(path)[1][0] == '/mnt/mmc/New/a.flac' and due.value == 1
+
+
 def test_a_playlists_repair_stops_the_favourites_and_they_go_again_after(fw, path):
     build_favs(path)
     run = Run(fw, path)
@@ -872,3 +926,34 @@ def test_a_playlists_repair_stops_the_favourites_and_they_go_again_after(fw, pat
     assert run.poll() == 0 and run.said == [b'4 songs repaired, 6 songs still missing']
     fw.fn('favourites_poll', None)()  # after the playlist's art worker, My Fav's own again
     assert len(run.threads) == 4 and run.threads[3] == run.threads[0] and run.rp.cd == FAV
+
+
+def test_favourites_wait_for_a_playlist_s_repair_the_ui_polls_through(fw, path):
+    """docs/internals.md: a repair of My Fav that Repair Playlist interrupted runs again afterwards."""
+    build_favs(path)
+    run, poll = Run(fw, path), fw.fn('favourites_poll', None)
+    fw.fn('favourites_scanned', None)()
+    poll()
+    run.start(2)
+    assert [a[0] for _, a in fw.calls('timer_remove')] == [7]  # the interrupted repair's
+    poll(), poll()
+    assert run.rp.fav_due == 1 and run.rp.cd == 2
+    THREAD(run.threads[1])(None)
+    run.poll()
+    poll()
+    assert run.rp.cd == FAV and run.rp.fav_due == 0
+    THREAD(run.threads[0])(None)
+    run.poll()
+    assert favs_of(path)[1][0] == '/mnt/mmc/New/a.flac'
+
+
+def test_a_finished_repair_of_the_favourites_is_not_ended_again(fw, path):
+    build_favs(path)
+    run, poll = Run(fw, path), fw.fn('favourites_poll', None)
+    fw.fn('favourites_scanned', None)()
+    poll()
+    run.work()
+    run.poll()
+    joins = len(fw.calls('fw_pthread_join'))
+    run.start(2)
+    assert len(fw.calls('fw_pthread_join')) == joins and run.rp.fav_due == 0 and run.rp.cd == 2

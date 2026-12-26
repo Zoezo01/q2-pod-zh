@@ -113,8 +113,8 @@ int ringnav_output(int way) {
 /* AVRCP absolute volume, as in PR #3. libbtctl returns 0 on a successful write.
  * Keep stock software gain unless the headset accepted the requested level. */
 static int bt_audio_ready(void) {
-    return pod_value(POD_BT_LINK) && g_bluetoothflag && bt_linkstatus &&
-           *(const volatile int *)bt_showcoding > 0 && !bt__recv_pageflag && mclGetOutputWay() == 1;
+    return pod_value(POD_BT_LINK) && *(const volatile int *)bt_showcoding > 0 &&
+           bt_handover_route();
 }
 
 static struct {

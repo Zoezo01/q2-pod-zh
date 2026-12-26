@@ -135,15 +135,6 @@ static int subset_lacks(const font_t *font, unsigned chr) {
                      &chr, 1);
 }
 
-/* AWTK's glyph_t (16 bytes, glyph_clone's copy): the ink's box from the pen, y its top from the
- * baseline (up is negative); canvas_draw_text moves the pen by advance. */
-typedef struct {
-    short x, y;
-    unsigned short w, h, advance;
-    unsigned char format, pitch;
-    const void *data;
-} glyph_t;
-
 /* A combining mark (U+0300-U+036F), as a Mac stores é or й in a file name, has no advance, and
  * stb_truetype reads no GPOS: each face drew it where its outline sits, bold.ttf's centred on the
  * pen (half over the next letter), stock's a fixed 0.28 em back, all at a lowercase letter's

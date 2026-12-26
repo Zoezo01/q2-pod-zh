@@ -38,7 +38,7 @@ GATE = 0.005
 FLAKY = {'T1.branch_missed': 1}  # one branch of playlist_art.c is taken on some runs and not on others
 HOST_SUITES = 'library_scope mp3 peq coverflow coverflow_position chapters mp3_gapless remote build'.split()  # firmware.yml's
 PARSERS = ('id3', 'mp4_chapters', 'lrc', 'cue', 'm3u', 'flac_frame', 'mp3_gapless', 'ogg_tags', 'config_ini', 'ratings_tsv',
-    'durations_cache', 'lyrics_response', 'scrobble_response', 'release_list')
+    'durations_cache', 'lyrics_response', 'scrobble_response', 'release_list', 'card_theme', 'card_theme_level2')
 FUZZ_SECONDS = 10
 SINKS = r'\b(?:system|popen|execl|execlp|execle|execv|execvp|execve|posix_spawn|posix_spawnp)\s*\('
 # patch/'s shell-outs by function, each read once (S1). These, and this many in each, take no outside value, so no
@@ -54,7 +54,7 @@ HOOKS = ('folder_delete.c:ringnav_folder_rm', 'onlinematch.c:ringnav_lyric_save'
 # Each install path's refusals (S2): Network Update, and the Apps list's install (both netupdate.c). update:traversal
 # is left out: update.tar goes to one fixed path and only stock's updater unpacks it.
 REFUSALS = ('update:hash', 'update:truncated', 'update:oversize', 'update:changed',
-    'addon:hash', 'addon:truncated', 'addon:oversize', 'addon:traversal', 'addon:changed')
+    'addon:hash', 'addon:truncated', 'addon:oversize', 'addon:traversal', 'addon:changed', 'addon:nobinary')
 
 
 def run(name, cmd, env=None, private_tmp=False):

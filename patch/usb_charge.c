@@ -7,8 +7,8 @@
 static struct {
     int mutex[6]; /* MIPS glibc's zero-initialized pthread_mutex_t */
     int ready, cable, requested, have_request, applied, have_applied;
-    int never;     /* Q2POD DACCHARGENEVER: Off held from the cable's first moment, not stock's */
-    widget_t *row; /* Power's USB DAC Charging label, while that page is built */
+    int never; /* Q2POD DACCHARGENEVER: Off held from the cable's first moment, not stock's */
+    unsigned unplugs; /* Full Charge Once must see even a reconnect between UI passes */
 } usb_charge __attribute__((section(".scratch")));
 
 /* Off allows what stock asks: usbmode_page_init asks for g_usbdac_chargeflag once a host links,
@@ -73,11 +73,15 @@ int ringnav_usb_config(void) {
 int ringnav_usb_detect(void) {
     int result = stock_usb_detect_trampoline();
     pthread_mutex_lock(usb_charge.mutex);
+    if (usb_charge.cable == 1 && result != 1)
+        __atomic_fetch_add(&usb_charge.unplugs, 1, __ATOMIC_RELAXED);
     usb_charge.cable = result;
     charge_apply(0);
     pthread_mutex_unlock(usb_charge.mutex);
     return result;
 }
+
+unsigned usb_unplugs(void) { return __atomic_load_n(&usb_charge.unplugs, __ATOMIC_RELAXED); }
 
 int ringnav_usb_status(void) {
     /* A mode change must inhibit before stock starts the DAC gadget, not a poll later. */
@@ -100,17 +104,17 @@ int usb_charge_wanted(void) {
                : 1;
 }
 
-/* System settings → Power → USB DAC Charging: Off, On or Never. Off and On are the DAC screen's
+/* Power → Battery & Charging → USB DAC Charging. Off and On are the DAC screen's
  * switch (g_usbdac_chargeflag); Never is Off held from the cable's first moment, for a phone that
  * rejects a DAC drawing charge while it connects. A click applies at once, asking for charging as
  * charge_poll hands it back; Charge Limit's hold still wins. The DAC screen's switch shows here
- * when Power comes back to the front. */
+ * when Battery & Charging comes back to the front. */
 static const char *const dac_names[] = { N_("Off"), N_("On"), N_("Never") };
 static int dac_mode(void) { return g_usbdac_chargeflag == 1 ? 1 : usb_charge.never ? 2 : 0; }
-static void dac_text(void) {
+static void dac_text(widget_t *label) {
     char text[96];
     tk_snprintf(text, sizeof text, tr("USB DAC Charging: %s"), tr(dac_names[dac_mode()]));
-    row_label(usb_charge.row, text);
+    row_label(label, text);
 }
 static int dac_click(void *ctx, event_t *event) {
     int mode = (dac_mode() + 1) % 3;
@@ -119,16 +123,17 @@ static int dac_click(void *ctx, event_t *event) {
     write_int_config(g_usbdac_chargeflag, "PLAYSET", "USBDAC_CHARGE");
     write_int_config(usb_charge.never, "Q2POD", "DACCHARGENEVER");
     ringnav_usb_charge(!st.charge_held && usb_charge_wanted());
-    dac_text();
+    dac_text(ctx);
     return 0;
 }
 static int dac_shown(void *ctx, event_t *event) {
-    dac_text();
+    dac_text(ctx);
     return 0;
 }
 void usb_charge_row(widget_t *win, widget_t *view) {
     if (!view) return;
-    usb_charge.row = list_row(view, "usb_chargeswitch", dac_click, 0);
-    dac_text();
-    widget_on(win, EVT_WINDOW_FOREGROUND, dac_shown, 0);
+    widget_t *label = list_row(view, "usb_chargeswitch", 0, 0);
+    widget_on(P(label, W_PARENT), EVT_CLICK, dac_click, label);
+    widget_on(win, EVT_WINDOW_FOREGROUND, dac_shown, label);
+    dac_text(label);
 }

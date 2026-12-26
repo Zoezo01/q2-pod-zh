@@ -581,6 +581,18 @@ def test_square_art_fills_a_disc_placeholder_s_corners_with_its_edge(fw, bitmaps
     assert bm.flags & OPAQUE
 
 
+@pytest.mark.parametrize('fmt', [1, 2, 3, 4])
+def test_a_square_disc_blends_only_the_translucent_rim(fw, bitmaps, fmt):
+    theme(fw, MODERN, ROUNDED='0')
+    edge = (120, 130, 140, 255)
+    original = [(45, 52, 27, a) for a in range(256)]
+    bm = bitmaps(fw, [[edge] * 256, original], fmt=fmt)
+    image_add(fw, b'play_defaultcover', bm)
+    assert bm.rows()[1] == [tuple((p[c] * a + edge[c] * (255 - a) + 127) // 255 for c in range(3)) + (255,)
+                            for a, p in enumerate(original)]
+    assert bm.padding() == {b'\x5a' * 8}
+
+
 def test_a_disc_with_a_clear_edge_stays_round(fw, bitmaps):
     theme(fw, MODERN, ROUNDED='0')
     bm = bitmaps(fw, disc(10, (0x70, 0x70, 0x70, 0)))
@@ -1792,6 +1804,9 @@ def test_songs_action_bar_is_found_with_the_title(fw, world, st):
     action = world.add(win, 'view_navbar_allplay')
     sync(fw, win)
     assert st('action_view', C.c_void_p).value == action
+    for gone in world.on(win, EVT_DESTROY):
+        gone()
+    assert st('action_view', C.c_void_p).value is None  # else the next page's paint draws the freed row
 
 
 def action_view(world, n):
@@ -2118,6 +2133,22 @@ def test_the_flat_lock_screen_reuses_the_numbered_volume_panel(fw, world, st, lo
         assert canvas.rounded[2][0][2] == canvas.rounded[1][0][2] * level // 100
 
 
+@pytest.mark.parametrize('look', [MINIMAL, CLASSIC, MODERN, '3', '4'])
+@pytest.mark.parametrize('light', ['0', '1'])
+def test_full_screen_art_shows_the_exact_volume_as_the_wheel_turns(fw, world, st, look, light):
+    theme(fw, look, LIGHT=light)
+    dialog, vol, _ = volume(fw, world, st, 0, under='bigcover_page')
+    art = world.find(world.wm, 'bigcover_page')
+    st('bc', C.c_void_p * 3)[2] = art
+    for level in (0, 37, 100):
+        world.set(vol, 'value', level)
+        canvas = vol_paint(fw, dialog)
+        ((text, box, _, _),) = canvas.texts
+        assert text == str(level) and inside(box, world.at(vol))
+    world.top = art
+    assert world.fire(1) == RET_OK
+
+
 def test_the_volume_with_no_range_is_empty(fw, world, st):
     theme(fw, MINIMAL)
     dialog, *_ = volume(fw, world, st, 5, maximum=0)
@@ -2250,6 +2281,13 @@ def test_over_now_playing_the_volume_takes_the_times_band(fw, world, st):
     assert [(t, r, f[1]) for t, r, _, f in canvas.texts] == [('Volume 37', (0, 270, 375, 16), O['NP_TIMES_PX'])]
 
 
+def test_now_playing_shows_the_volume_in_the_menu_language(fw, world, st):
+    theme(fw, MINIMAL, LANG='de')
+    Files(fw, {'/mnt/data/q2-lang-de.tsv': 'Volume\tVolume\tLautstärke\n'.encode()})
+    dialog, *_ = volume(fw, world, st, 37, under='playing_page', np=True)
+    assert [t for t, *_ in vol_paint(fw, dialog).texts] == ['Lautstärke 37']
+
+
 @pytest.mark.parametrize('level', [20, 80])
 def test_over_classic_s_now_playing_speakers_take_the_times_places(fw, world, st, level):
     theme(fw, CLASSIC)
@@ -2308,6 +2346,45 @@ def test_over_classic_s_now_playing_the_volume_s_percentage_takes_the_page_dots_
     world.window('home_page')  # the dialog gone: the dots are back and their page repainted
     assert world.fire(1) == RET_OK and world[dots].visible and world.invalid == [(page, None)]
     assert vd('vol_dots', C.c_void_p).value is None
+
+
+@pytest.mark.parametrize('beside', [False, True])
+def test_cover_repaints_leave_volume_changes_to_the_poll(fw, world, st, beside):
+    theme(fw, CLASSIC if beside else MINIMAL)
+    dialog, vol, _ = volume(fw, world, st, 20, under='playing_page', np=True, beside=beside)
+    world.add(st('np_win', C.c_void_p).value, 'slide_indicator1', 'slide_indicator', box=(0, 190, 375, 10))
+    vol_paint(fw, dialog)
+    world.fire(1)  # Classic hides the dots on the first paint
+    world.invalid.clear()
+    canvas = Canvas(fw)
+    canvas.clip = (100, 40, 160, 100)  # only the cover
+    vol_paint(fw, dialog, canvas)
+    assert world.fire(1) == RET_REPEAT and world.invalid == []
+    world.set(vol, 'value', 40)
+    vol_paint(fw, dialog, canvas)
+    assert world.fire(1) == RET_REPEAT and world.invalid == [(dialog, None)]
+
+
+@pytest.mark.parametrize('beside', [False, True])
+@pytest.mark.parametrize('partial', [False, True])
+def test_the_volume_wheel_can_reverse_between_polls_after_a_paint(fw, world, st, beside, partial):
+    theme(fw, CLASSIC if beside else MINIMAL)
+    dialog, vol, _ = volume(fw, world, st, 37, under='playing_page', np=True, beside=beside)
+    world.add(st('np_win', C.c_void_p).value, 'slide_indicator1', 'slide_indicator', box=(0, 190, 375, 10))
+    vol_paint(fw, dialog)
+    world.fire(1)
+    before = vol_paint(fw, dialog)
+    world.invalid.clear()
+    world.set(vol, 'value', 38)
+    canvas = Canvas(fw)
+    if partial:
+        canvas.clip = (0, 240, 375, 30)  # the bar, without Classic's percentage
+    vol_paint(fw, dialog, canvas)
+    assert canvas.fills != before.fills or canvas.rounded != before.rounded
+    world.set(vol, 'value', 37)
+    assert world.fire(1) == RET_REPEAT and world.invalid == [(dialog, None)]
+    world.invalid.clear()
+    assert world.fire(1) == RET_REPEAT and world.invalid == []
 
 
 def test_dots_hidden_by_another_or_a_volume_without_its_poll_keep_the_dots(fw, world, st, vd):
@@ -2472,6 +2549,38 @@ def search_paint(fw, world, st, results=True, keyboard=False, typed=''):
     fw.mock('widget_paint', lambda w, c, *_: canvas.arts.append(('widget_paint', w)))
     paint_bg(fw, win, canvas)
     return win, bar, canvas
+
+
+@pytest.mark.parametrize('look', [MINIMAL, CLASSIC, MODERN])
+def test_a_keyboard_loaded_slides_the_cursor_by_its_held_space(fw, st, look):
+    from test_kb_cursor import Keyboard, STOP
+    k = Keyboard(fw, attach=False)
+    theme(fw, look)
+    ui_load(fw, st, b'kb_default_t9', k.kb.addr)
+    k.down()
+    k.wait(500)
+    assert k.move(230) == [STOP] and k.cursor == 7
+
+
+@pytest.mark.parametrize('look', [CLASSIC, MODERN])
+def test_search_t9_and_the_playlists_box_take_classics_layout_in_classic_alone(fw, world, st, look):
+    theme(fw, look)
+    classic = look == CLASSIC
+
+    def held(name):
+        return st(name, C.c_void_p).value
+
+    win = search_window(world)
+    navbar, tabs = world[named(world, win, 'view_navbar')], named(world, win, 'tab_control')
+    stock = world.at(tabs)
+    ui_load(fw, st, b'search_dialog', win)
+    assert (held('search_win') == win, not navbar.visible, world.at(tabs) != stock) == (classic,) * 3
+    kb = world.window('kb_default_t9', box=(0, 60, 375, 260), top=False)
+    ui_load(fw, st, b'kb_default_t9', kb)
+    assert held('kb_win') == (kb if classic else None)
+    box = playlist_box(world)
+    ui_load(fw, st, b'addplaylist_dialog', box)
+    assert held('pl_box') == (box if classic else None)
 
 
 def test_search_s_tabs_split_the_field_s_width_under_it_with_no_gap(fw, world, st):
@@ -2997,6 +3106,22 @@ def test_one_count_answers_two_dialogs(fw, world, st):
     assert len(threads) == 1  # still running
 
 
+def test_update_library_drops_nothing_while_its_own_dialog_counts_the_songs(fw, world, st):
+    """docs/internals.md: the drop could not commit while a count still read, and stock skipped the update without a word."""
+    Files(fw, {'/proc/mounts': b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'})
+    _, threads = scan_dialog(fw, world, st)
+    log = []
+    fw.mock('stock_scan_all_trampoline', lambda *_: log.append('scan'))
+
+    def wait(us, *_):
+        log.append('wait')
+        if len(log) == 3:
+            count(fw, threads, 40)
+    fw.mock('fw_usleep', wait)
+    fw.fn('coverflow_scan_all', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert log == ['wait'] * 3 + ['scan']
+
+
 def test_a_count_that_can_t_start_lets_the_next_dialog_try(fw, world, st):
     _, threads = scan_dialog(fw, world, st, create=11)
     assert len(threads) == 1 and fw.calls('fw_pthread_detach') == []
@@ -3039,6 +3164,37 @@ def counted(fw, world, st, whole, text, songs=704):
     before = msg_paint(fw, win)
     count(fw, threads, songs)
     return win, scan_bar(added(msg_paint(fw, win), before))
+
+
+@pytest.mark.parametrize('look', [CLASSIC, MODERN])
+@pytest.mark.parametrize('zero', ['Updating No.0', '正在更新第0首'])
+def test_the_first_scan_reads_folders_until_it_has_a_count(fw, world, st, whole, zero, look):
+    whole.value = 1
+    win, threads = scan_dialog(fw, world, st, zero, look=look)
+    line = world[named(world, win, 'msg_line')]
+    before = msg_paint(fw, win)
+    assert line.text == 'Reading folders…'
+    count(fw, threads, 0)
+    poll(world)
+    assert line.text == 'Reading folders…' and not added(msg_paint(fw, win), before)
+    world[named(world, win, 'label_msg')].text = 'Updating No.1'
+    poll(world)
+    assert line.text == 'Updating No.1'
+
+
+def test_minimal_changes_only_the_initial_count_on_a_full_scan(fw, world, st, whole):
+    win, threads = scan_dialog(fw, world, st, 'Updating No.0', look=MINIMAL)
+    line = world[named(world, win, 'label_msg')]
+    whole.value = 0
+    msg_paint(fw, win)
+    assert line.text == 'Updating No.0'
+    whole.value = 1
+    msg_paint(fw, win)
+    assert line.visible and line.text == 'Reading folders…' and not threads and not world.timers
+    for text in ('Updating No.1', 'Library updated'):
+        line.text = text
+        msg_paint(fw, win)
+        assert line.text == text
 
 
 def test_the_scan_counts_against_the_library_before_it(fw, world, st, whole):
@@ -3207,6 +3363,22 @@ def test_no_lun_open_yet_is_no_eject(fw, world, st, files):
     assert [poll(world) for _ in range(3)] == [RET_REPEAT] * 3 and st('usb_lun').value == 0
 
 
+def test_the_next_connection_waits_for_its_own_eject(fw, world, st):
+    """docs/internals.md: once the file has read a path, an empty read is the eject. The last connection's doesn't count:
+    told so before this computer has let go, a user pulls the cable on a card in use."""
+    files = Files(fw, {USB_LUN: b'/dev/mmcblk0p1\n'})
+    for timer in (1, 2):
+        win = usb_page(fw, world, st)
+        heading = named(world, win, 'msg_heading')
+        was = world[heading].text
+        files.files[USB_LUN] = b''  # the gadget not built yet
+        assert world.fire(timer) == RET_REPEAT and world[heading].text == was
+        files.files[USB_LUN] = b'/dev/mmcblk0p1\n'
+        assert world.fire(timer) == RET_REPEAT and world[heading].text == was
+        files.files[USB_LUN] = b''
+        assert world.fire(timer) == RET_REMOVE and world[heading].text != was
+
+
 # Loading a window.
 
 def test_a_loaded_window_is_stock_s_root(fw, world, st):
@@ -3216,12 +3388,44 @@ def test_a_loaded_window_is_stock_s_root(fw, world, st):
     assert ui_load(fw, st, b'albums_page', 0)[0] == 0
 
 
-@pytest.mark.parametrize('centred, page', [('0', 'playing_page'), ('1', 'playing_page_stock'), ('2', 'playing_page_original')])
+@pytest.mark.parametrize('centred, page', [('0', 'playing_page'), ('1', 'playing_page_stock'), ('2', 'playing_page_bar')])
 def test_now_playing_loads_the_layout_centred_now_playing_picks(fw, world, st, centred, page):
     theme(fw, MINIMAL, NPCENTRED=centred)
     win = world.window('playing_page')
     _, asked = ui_load(fw, st, b'playing_page', win)
     assert asked[0].endswith(page)  # the set's own copy, if it has one, of that page
+
+
+@pytest.mark.parametrize('number', [CLASSIC, '3'], ids=['Classic', 'Classic Modern'])
+@pytest.mark.parametrize('layout, page', [('0', 'playing_page'), ('32', 'playing_page'), ('1', 'playing_page_stock'),
+                                          ('17', 'playing_page_bar'), ('2', 'playing_page_bar'), ('13', 'playing_page_stock')])
+def test_every_layout_prepares_the_cover_flow_landing_and_return(fw, world, st, number, layout, page):
+    """Left and Centred, either with the status bar or full screen, Centred's switches and the 1.x value."""
+    theme(fw, number, CLASSIC_NP=layout)
+    fw.var('fl', Flip).panel = world.window('coverflow_page')
+    # The landing checks the memory. Refuse it there, before any cover is read.
+    Files(fw, {'/proc/meminfo': b'MemAvailable: 0 kB\n'})
+    start = fw.fn('land_start', C.c_int, C.c_void_p, C.c_int, C.c_uint)
+    assert not start(None, 0, 100)
+    assert any(C.string_at(a[0]) == b'/proc/meminfo' for _, a in fw.calls('fw_fopen'))
+    win = world.window('playing_page')
+    assert ui_load(fw, st, b'playing_page', win)[1][0].endswith(page)
+    fw.fn('back_arm', None)()
+    assert world[win].props['close_anim_hint'] == ''
+
+
+@pytest.mark.parametrize('number', [MINIMAL, MODERN], ids=['Minimal', 'Modern'])
+@pytest.mark.parametrize('centred', ['0', '1'])
+def test_a_theme_with_no_landing_prepares_none(fw, world, st, number, centred):
+    theme(fw, number, NPCENTRED=centred)
+    fw.var('fl', Flip).panel = world.window('coverflow_page')
+    Files(fw, {'/proc/meminfo': b'MemAvailable: 0 kB\n'})
+    assert not fw.fn('land_start', C.c_int, C.c_void_p, C.c_int, C.c_uint)(None, 0, 100)
+    assert not fw.calls('fw_fopen') or not any(C.string_at(a[0]) == b'/proc/meminfo' for _, a in fw.calls('fw_fopen'))
+    win = world.window('playing_page')
+    ui_load(fw, st, b'playing_page', win)
+    fw.fn('back_arm', None)()
+    assert 'close_anim_hint' not in world[win].props
 
 
 @pytest.mark.parametrize('name', ['showsn_dialog', 'checkfw_dialog'])

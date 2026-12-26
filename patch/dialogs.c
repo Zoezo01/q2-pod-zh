@@ -273,6 +273,59 @@ void hold_paint(widget_t *w, canvas_t *canvas, int over) {
 #define TOAST_LABEL_W 331
 #define TOAST_LINE 24
 #define TOAST_PX 22
+
+/* Centre + Return must remain usable while its result is showing. One label on the page,
+ * replaced on the next press, with no modal loop or input of its own. */
+static widget_t *notice;
+static unsigned notice_timer;
+static int notice_gone(void *ctx, event_t *event) {
+    if (notice == ctx) {
+        notice = 0;
+        stop_timer(&notice_timer);
+    }
+    return 0;
+}
+static int notice_end(const void *unused) {
+    notice_timer = 0;
+    widget_t *w = notice;
+    notice = 0;
+    if (w) widget_destroy(w);
+    return 7; /* RET_REMOVE */
+}
+void shortcut_notice(widget_t *page, const char *text) {
+    /* A preset's caller may have closed while the picker was open. */
+    widget_t *wm = window_manager();
+    unsigned i = widget_count_children(wm);
+    while (i && widget_get_child(wm, i - 1) != page) --i;
+    if (!i) return;
+    if (notice && P(notice, W_PARENT) != page) {
+        stop_timer(&notice_timer);
+        notice_end(0);
+    }
+    if (!notice) {
+        notice = label_create(page, 22, 0, TOAST_LABEL_W, TOAST_LINE);
+        if (!notice) return;
+        if (!widget_on(notice, EVT_DESTROY, notice_gone, notice)) {
+            notice_end(0);
+            return;
+        }
+        widget_set_sensitive(notice, 0);
+        widget_use_style(notice, "s_label_white20c");
+        widget_set_prop_int(notice, "line_wrap", 1);
+        widget_set_prop_int(notice, "word_wrap", 1);
+        widget_set_prop_int(notice, "style:normal:round_radius", 10);
+    }
+    widget_set_text_utf8(notice, text);
+    face_label(notice, 20);
+    text_ink(notice, 0xffffffffu, INK_LABEL);
+    widget_set_prop_int(notice, "style:normal:bg_color", (int)flip_if(ipod_light(), TOAST_RGBA));
+    label_resize_to_content(notice, TOAST_LABEL_W, TOAST_LABEL_W, TOAST_LINE, 4 * TOAST_LINE);
+    int h = I(notice, W_H) + 12;
+    widget_move_resize(notice, 22, I(page, W_H) - 12 - h, TOAST_LABEL_W, h);
+    rearm(&notice_timer, notice_end, 1600);
+    if (!notice_timer) notice_end(0);
+}
+
 static void toast_paint(widget_t *w, canvas_t *canvas) {
     if (!w || P(w, W_PARENT) != window_manager() || !classic_dialogs()) return;
     const char *name = widget_get_prop_str(w, "name", "");

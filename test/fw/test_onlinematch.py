@@ -159,6 +159,7 @@ def body(fw, s):
     (b'[00:01.00 Mix : A\nSung', b'Sung'),                                    # an unclosed stamp is text
     (b'[00:01.00 Sung\nx', b'[00:01.00 Sung\nx'),
     (b'[', b'['), (b'[1', b'[1'),
+    (b'[00:01.00] Mix : A\n[00:02.00] And I will wait', b'[00:02.00] And I will wait'),  # a one-letter word is no colon
 ])
 def test_opening_credits(fw, s, kept):
     assert body(fw, s) == kept
@@ -316,6 +317,7 @@ class Card:
     """access, rename and unlink on a set of paths; each call's order kept."""
     def __init__(self, fw, *files):
         self.files, self.log = set(files), []
+        self.opened: list[bytes] = []
         def access(p, mode, *_):
             return 0 if C.string_at(p) in self.files else -1
         def rename(a, b, *_):
@@ -336,6 +338,8 @@ FETCH = C.CFUNCTYPE(C.c_int, C.POINTER(Track), C.c_char_p, C.POINTER(C.c_int))
 
 def album(fw, card, paths, answers, shadow=b''):
     """album_lyrics over paths, each fetch taking the next of answers; (state, job, [(title, part)])."""
+    fw.mock('fw_fopen', lambda p, *_: card.opened.append(C.string_at(p)) or 17)
+    fw.mock('fw_fileno', lambda f, *_: f)
     tracks = (Track * len(paths))()
     for t, p in zip(tracks, paths):
         t.path, t.title, t.artist, t.shadow = p, p.rsplit(b'/')[-1], b'Artist', shadow
@@ -358,6 +362,17 @@ def test_a_track_written_goes_through_its_part_file(fw):
     state, job, asked = album(fw, card, [b'/a/1.flac'], [LRC_SAVED])
     assert state == LJ_DONE and job.saved == 1 and asked == [(b'1.flac', b'/a/1.lrc.part')]
     assert card.log == [('rename', b'/a/1.lrc.part', b'/a/1.lrc')]
+    assert card.opened == [b'/a/1.lrc']
+    assert [n for n, _ in fw.calls() if n in ('fw_rename', 'fw_fsync', 'fw_fclose')] == ['fw_rename', 'fw_fsync', 'fw_fclose']
+    assert fw.calls('fw_fsync')[-1][1][0] == 17
+
+
+def test_a_failed_sync_keeps_the_shadow_and_stops_the_album_job(fw):
+    shadow = b'/mnt/mmc/.downpic/1.lrc'
+    card = Card(fw, b'/a/1.flac', shadow)
+    fw.mock('fw_fsync', lambda *_: -1)
+    state, job, _ = album(fw, card, [b'/a/1.flac'], [LRC_SAVED], shadow=shadow)
+    assert state == LJ_CARD and not job.saved and shadow in card.files
 
 
 def test_a_saved_track_removes_its_shadow_copy_after_the_rename(fw):
@@ -666,6 +681,15 @@ def test_a_file_that_cant_open_or_close_is_a_card_error(fw):
     assert search(fw) == LRC_CARD
 
 
+def test_a_write_that_failed_before_the_close_is_a_card_error(fw):
+    """glibc's fclose answers for its own last write only: on a full card a text longer than its buffer fails in fputs,
+    empties the buffer and closes with 0."""
+    Net(fw, {LRCLIB: results('[00:01.00] x\n')})
+    file = Written(fw)
+    fw.mock('fw_ferror', lambda *_: 1)
+    assert search(fw) == LRC_CARD and file.text
+
+
 def lrclib(fw, title, artist=b'A', plain=1):
     fn = fw.fn('onlinematch__lrclib', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_int)
     return fn(title, artist, b'/a/1.lrc.part', None, None, plain)
@@ -853,9 +877,10 @@ class Copy:
 
 
 def test_a_copy_goes_through_a_part_file(fw):
-    copy = Copy(fw, b'x' * 10000)
+    copy = Copy(fw, b'x' * 10000, opens=3)
     assert copy.fn(b'/tmp/oslyric_1', b'/a/1.lrc') == 1
-    assert copy.opened == [b'/tmp/oslyric_1', b'/a/1.lrc.part'] and copy.written == b'x' * 10000
+    assert copy.opened == [b'/tmp/oslyric_1', b'/a/1.lrc.part', b'/a/1.lrc'] and copy.written == b'x' * 10000
+    assert [n for n, _ in fw.calls() if n in ('fw_rename', 'fw_fsync')] == ['fw_rename', 'fw_fsync']
     assert copy.card.log == [('unlink', b'/a/1.lrc.part'), ('rename', b'/a/1.lrc.part', b'/a/1.lrc')]  # cleared first
 
 
@@ -864,6 +889,13 @@ def test_a_copy_that_fails_leaves_no_part_file(fw):
         copy = Copy(fw, b'x', **kind)
         assert copy.fn(b'/tmp/t', b'/a/1.lrc') == 0
         assert copy.card.log == [('unlink', b'/a/1.lrc.part')] * 2, kind  # cleared, then gone
+
+
+def test_a_copy_cut_short_by_a_read_error_leaves_no_file(fw):
+    copy = Copy(fw, b'x' * 5000)
+    fw.mock('fw_ferror', lambda f, *_: f == 1)  # the source's
+    assert copy.fn(b'/mnt/mmc/a.lrc', b'/a/1.lrc') == 0
+    assert copy.card.log == [('unlink', b'/a/1.lrc.part')] * 2  # cleared, then gone: never renamed
 
 
 def test_our_covers_go_before_stocks_kugou_search(fw):
@@ -979,6 +1011,7 @@ def test_now_playing_copies_a_picked_cover_and_leaves_the_shell_nothing(fw):
     cmd = block(fw, size=0x600)
     assert copy(cmd, 0x600, b'cp -f "%s" \'%s\'', src.encode(), b'/tmp/externpic.jpg') == 1 and C.string_at(cmd) == b':'
     assert disk.files == {src: b'jpeg', '/tmp/externpic.jpg': b'jpeg'}
+    assert not fw.calls('fw_fsync')
 
 
 @pytest.mark.hostile('onlinematch.c:ringnav_cover_copy')
@@ -1043,6 +1076,15 @@ def test_an_accepted_match_goes_beside_the_playing_song_and_its_hiding_copy_goes
     disk = Disk(fw, {'/tmp/oslyric_1': b'lyrics', '/mnt/mmc/.downpic/song.lrc': b'stock'})
     assert save(fw, b'song.lrc') == (1, ':')  # system() runs nothing
     assert disk.files == {'/tmp/oslyric_1': b'lyrics', '/m/Y/song.lrc': b'lyrics'}
+
+
+def test_an_accepted_match_keeps_the_old_shadow_when_the_final_sync_fails(fw, mcl, records):
+    Queue(fw, mcl, [records.song(b'/m/song.flac')])
+    shadow = '/mnt/mmc/.downpic/song.lrc'
+    disk = Disk(fw, {'/tmp/oslyric_1': b'lyrics', shadow: b'previous'})
+    fw.mock('fw_fsync', lambda *_: -1)
+    assert save(fw, b'song.lrc') == (1, ':')
+    assert disk.files[shadow] == b'previous' and disk.files['/m/song.lrc'] == b'lyrics'
 
 
 def test_an_accepted_match_for_another_queued_song_goes_beside_it(fw, mcl, records):
@@ -1372,6 +1414,20 @@ def test_usb_storage_stops_the_job_quietly(fw, mcl, records, more_rows):
     assert [c[1][0] for c in fw.calls('fw_pthread_join')] == [THREAD] and not net.urls  # cancelled before it asked
     assert not job.al.thread and not job.al.tracks and more.texts[-1] == 'Download Album Lyrics'  # its title again
     assert job.tick() == 0 and job.toasts == []
+
+
+def test_usb_storage_ends_the_job_before_stock_hands_over_the_card(fw, mcl, records, more_rows):
+    """The worker is joined before stock's page takes the card: none of its lyrics lands under the computer."""
+    disk = greatest_hits(fw, mcl, records)
+    net = lrclib_answers(fw, One='[00:01.00] one\n')
+    job, more = Run(fw), More(fw)
+    more.open()
+    more.click()
+    card, ended = dict(disk.files), []
+    fw.mock('stock_usbmode_trampoline', lambda *_: ended.append(job.ran) or 3)
+    assert fw.fn('ringnav_usbmode', C.c_int, *[C.c_void_p] * 4)(None, None, None, None) == 3
+    job.run()  # a worker still there goes on
+    assert ended == [True] and not net.urls and disk.files == card and job.toasts == []
 
 
 def test_the_page_gone_the_job_runs_on_and_still_says_how_it_went(fw, mcl, records, more_rows):

@@ -5,7 +5,7 @@
      home_lib 0). A card theme's rules take card_widgets.inc's boxes here, the place's narrower (card_rules.c box_of). -->
 <theme format="1" id="compact" name="Compact" index="4" extends="modern">
   <!-- Modern's options but Now Playing's iPod layout, the one a card theme's playing_page rules are for -->
-  <option key="STATUSBAR" label="Status Bar" default="Theme" preset="Theme"><value label="Theme"/><value label="Minimal"/><value label="Modern"/><value label="Classic"/></option>
+  <option key="STATUSBAR" label="Style" default="Theme" preset="Theme"><value label="Theme"/><value label="Minimal"/><value label="Modern"/><value label="Classic"/></option>
   <option setting="time_title" preset="off"/>
   <option key="SHOWQ2POD" label="Show Wordmark" default="On"><value label="Off"/><value label="On"/></option>
   <option setting="light" preset="on" keep="auto"/>

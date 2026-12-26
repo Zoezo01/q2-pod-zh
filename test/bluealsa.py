@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Run the actual MIPS DROP paths with the encoder signal deliberately delayed.
+"""Run the MIPS Bluetooth encoder and receiver paths.
 
 Usage: python test/bluealsa.py BUILD_DIRECTORY (requires the existing Unicorn).
 """
 import pathlib, struct, subprocess, sys
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_INTR
 from unicorn.mips_const import *
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
-from build import BLUEALSA, BT_DROP, BT_DROP_HANDLER, BT_PCM_CALLERS, BT_SILENCE_SAMPLES, bt_silence
-from mips import machine, read, word
+from build import BLUEALSA, BLUEALSA_APLAY, BT_DROP, BT_DROP_HANDLER, BT_PCM_CALLERS, BT_SILENCE_SAMPLES, bt_silence
+from mips import machine, read, stub_calls, word
 
 
 def check_drop(raw, queued, caller=None):
@@ -162,10 +162,117 @@ def check_silence(stock, raw):
     assert call(0, timeout=100) == 0 and log['drained'] and log['timeout_after'] == -1, 'no budget: drain as stock'
 
 
+def receiver(raw, device, fail=None, frames=24000, fd=9):
+    """bluealsa-aplay's worker through two writes, an idle timeout and two resumes."""
+    worker, name, pcm, data, sp = 0x1000000, 0x1000200, 0x1000300, 0x1000400, 0x100e000
+    u = machine(raw, worker)
+    u.reg_write(UC_MIPS_REG_SP, sp)
+    u.reg_write(UC_MIPS_REG_S7, worker)
+    word(u, 0x4199dc, name)
+    u.mem_write(name, device + b'\0')
+    u.mem_write(worker + 274, b'\2')
+    word(u, worker + 276, 48000)
+    word(u, sp + 504, 960)  # stereo S16
+    word(u, sp + 508, 2)
+    word(u, sp + 544, 2)
+    word(u, sp + 580, 0x420000)
+    word(u, sp + 608, 2)
+    packet = bytes(range(240)) * 8
+    u.mem_write(data, packet)
+    events = []
+
+    def call(address, a0, a1, a2, a3):
+        nonlocal incoming
+        if address == 0x405a0c:  # open, configure and prepare
+            assert (a0, a1, a3) == (worker + 320, name, 2)
+            if busy: return -1
+            word(u, a0, pcm)
+        elif address == 0x4092d0:  # snd_pcm_get_params
+            assert (a0, a1, a2) == (pcm, sp + 524, sp + 536)
+            word(u, a1, frames)
+            word(u, a2, 480)
+        elif address == 0x409060:  # snd_pcm_frames_to_bytes
+            assert (a0, a1) == (pcm, frames)
+            return frames * 4
+        elif address == 0x4093a0:  # snd_pcm_writei
+            assert a0 == pcm
+            if a1 == data:
+                assert a2 == 480 and u.mem_read(a1, a2 * 4) == packet
+                events.append('write')
+            else:
+                assert a2 == frames and not any(u.mem_read(a1, a2 * 4))
+                events.append('silence')
+            return a2
+        elif address == 0x409550:  # poll
+            assert (a0, a1) == (sp + 512, 1)
+            if not read(u, worker + 320):
+                assert a2 == 0xffffffff  # idle, blocked until the next samples
+                u.emu_stop()
+            else:
+                assert a2 == 500
+                return int(incoming)
+        elif address == 0x409280:  # read before timeout
+            assert incoming and (a1, a2) == (data, len(packet))
+            incoming = False
+            return a2
+        elif address == 0x409020:  # snd_pcm_close
+            assert a0 == pcm
+            events.append('close')
+        elif address == 0x4096d0:  # strcmp
+            assert a0 == name and u.mem_read(a1, 10) == b'plug:hw:0\0'
+            return int(device != b'plug:hw:0')
+        return 0
+
+    def syscall(u, interrupt, _):
+        nr, a0, a1, a2 = (u.reg_read(r) for r in (UC_MIPS_REG_V0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2))
+        assert interrupt == 17
+        if nr == 4005:
+            assert u.mem_read(a0, 18) == b'/dev/shanling_dac\0' and a1 == 2
+            events.append('open fd')
+        elif nr == 4054:
+            assert (a0, a1) == (fd, 0xc0044d1f)
+            events.append({1: 'mute', 0: 'release'}[read(u, a2)])
+        else:
+            assert nr == 4006 and a0 == fd
+            events.append('close fd')
+        u.reg_write(UC_MIPS_REG_A3, int(nr == fail))
+        u.reg_write(UC_MIPS_REG_V0, 5 if nr == fail else fd if nr == 4005 else 0)
+
+    stub_calls(u, (0x405a0c, 0x4092d0, 0x409060, 0x4093a0, 0x4095a0, 0x4096f0, 0x409550, 0x409280,
+                   0x409020, 0x4096d0), call)
+    u.hook_add(UC_HOOK_INTR, syscall)
+    for busy in (False, True, False, False):
+        incoming = True
+        word(u, sp + 496, data)
+        word(u, sp + 500, data + len(packet))
+        before = events.copy()
+        u.emu_start(0x406b14, 0x406b54, count=1000)
+        if busy:
+            assert u.reg_read(UC_MIPS_REG_PC) == 0x406b54 and events == before
+            continue
+        assert u.reg_read(UC_MIPS_REG_PC) == 0x409550
+        assert read(u, worker + 320) == 0 and u.reg_read(UC_MIPS_REG_SP) == sp
+    return events
+
+
+def check_receiver(stock, patched):
+    jack = b'plug:hw:0'
+    plain = ['write', 'write', 'close'] * 3
+    assert receiver(stock, jack) == receiver(patched, b'plug:hw:1') == plain
+    play = ['write', 'write', 'open fd', 'mute', 'close']
+    resume = ['release', 'close fd'] + play
+    assert receiver(patched, jack) == receiver(patched, jack, frames=32768, fd=0) == play + (['silence'] + resume) * 2
+    assert receiver(patched, jack, frames=32769) == play + resume * 2
+    assert receiver(patched, jack, 4005) == ['write', 'write', 'open fd', 'close'] * 3
+    assert receiver(patched, jack, 4054) == ['write', 'write', 'open fd', 'mute', 'close fd', 'close'] * 3
+    print("Bluetooth Receive Audio: mute on idle, resume on silence, retries and USB passed.")
+
+
 def check(directory):
     directory = pathlib.Path(directory)
-    def extract(name):
-        return subprocess.check_output(['unsquashfs', '-cat', str(directory / name), BLUEALSA])
+    def extract(name, path=BLUEALSA):
+        return subprocess.check_output(['unsquashfs', '-cat', str(directory / name), path])
+    check_receiver(extract('stock.squashfs', BLUEALSA_APLAY), extract('rootfs.squashfs', BLUEALSA_APLAY))
     stock, patched = extract('stock.squashfs'), extract('rootfs.squashfs')
     # Execute stock argument construction independently of the reset patch's
     # metadata: it must identify the actual caller's PCM tail, not nearby memory.

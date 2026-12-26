@@ -359,13 +359,29 @@ int run_child(const char *path) { if (setjmp(out)) return 1; chapters_start(path
     # A pipe that stays full can't hold up a UI tick: the poll returns with what it has read so far.
     c = script(reads=[4096]*20, waits=[0])
     assert poll(c) == 0 and s.read_calls < 20 and c.contents.used == 4096*s.read_calls and not c.contents.failed
+    # FFmpeg exits with more than one UI tick's worth of metadata still in the pipe.
+    # Split an escaped newline in a title exactly at the end of the first tick.
+    prefix = b';FFMETADATA1\r\ncomment='
+    chapter = b'\r\n[CHAPTER]\r\nTIMEBASE=1/1000\r\nSTART=3500\r\ntitle=Part\\'
+    first = prefix.ljust(16*4096 - len(chapter), b'x') + chapter
+    last = b'\nOne\r\n[CHAPTER]\r\nTIMEBASE=1/1\r\nSTART=9\r\ntitle=Two'
+    for final in (len(last), -5):  # complete output or a late pipe error
+        c = script(reads=[4096]*16 + [final], waits=[4242], feed=first + last)
+        r = c.contents
+        assert poll(c) == 0 and r.pid == 0 and r.fd == 40 and not r.done and not r.failed
+        assert s.read_calls == 16 and s.read_sizes[:16] == [4096]*16 and r.used == len(first)
+        assert poll(c) == 1 and s.wait_calls == 1 and sorted(closed()) == [40, 41] and not s.kills
+        if final > 0:
+            assert not r.failed and r.count == 2 and r.used == len(first) + len(last)
+            assert [(row.sec, row.title) for row in r.rows[:2]] == [(3, b'Part\nOne'), (9, b'Two')]
+        else:
+            assert r.failed and r.count == -1  # never publish a partial list
     # No read asks for more than the room left, and the last of the room is read whole.
     for room in (4097, 100):
         c = script(reads=[-11], waits=[0])
         c.contents.used = 256*1024 - room
         poll(c)
-        assert 0 < s.read_sizes[0] <= room, room
-    assert s.read_sizes[0] == 100
+        assert s.read_sizes[0] == min(room, 4096), room
     # A full buffer kills FFmpeg at once: without it the 10-second timeout still fails the read, only late.
     c = script(reads=[0], waits=[0])
     c.contents.used = 256*1024

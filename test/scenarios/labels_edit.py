@@ -35,6 +35,38 @@ for n,gap in ((40,141),(16,100)):
     m,w,rs,es=letter_machine(False,n)
     for _ in range(6): m.call(gap=gap)
     m.paint(w,gap=0); assert not m.letters and not m.timers; passed()
+# Search history rebuilds rows under a live scroll view. Run stock's attach, detach and emitter
+# code. A blur after the old label's memory is reused must reach only the surviving label.
+for patched in (False,True):
+    m=Machine(patched); m.mock('tk_calloc','tk_free',prefix='alloc:')
+    m.mock('widget_set_need_relayout_children')
+    for name in ('widget_is_instance_of','hscroll_label_cast','widget_off_by_tag','widget_off_by_func'):
+        del m.handlers[syms[name]]
+    old,live=m.node('hscroll_label'),m.node('hscroll_label')
+    row,other=m.node('list_item',children=[old]),m.node('list_item',children=[live])
+    view=m.node('scroll_view',children=[row,other]); parents(m,view)
+    for w in (view,row,other,old,live):
+        m.word(w+0x74,syms['g_'+m.nodes[w]['type']+'_vtable'])
+    for title,item in ((old,row),(live,other)):
+        assert m.call(address=syms['widget_vtable_on_attach_parent'],args=(title,item),gap=0)==0
+    em=m.get(view+O['W_EMITTER'])
+    def listeners():
+        it=m.get(em); found=[]
+        while it:
+            found.append((m.get(it),m.get(it+O['EMIT_TYPE'])))
+            it=m.get(it+O['EMIT_NEXT'])
+        return sorted(found)
+    def focus_pair(w): return [(w,O['EVT_FOCUS']),(w,O['EVT_BLUR'])]
+    assert listeners()==focus_pair(old)+focus_pair(live)
+    for parent,child in ((view,row),(row,old)):
+        assert m.call(address=syms['widget_remove_child_prepare'],args=(parent,child),gap=0)==0
+        m.nodes[parent]['children'].remove(child)
+    assert listeners()==(focus_pair(live) if patched else focus_pair(old)+focus_pair(live))
+    if patched:
+        m.word(old+0x74,0x42d60000)
+        m.word(m.event+O['EVENT_TARGET'],view)
+        assert m.call(address=syms['emitter_dispatch'],args=(em,m.event),gap=0,event_type=O['EVT_BLUR'])==0
+passed()
 # Stock's own scroll tick (0x5ff6f4), executed from the image, not mocked: it stops an unfocused
 # only_focus label at once and steps any other, which is why marq_moved clears only_focus.
 for only_focus,want,stepped in ((1,7,False),(0,None,True)):
@@ -128,6 +160,10 @@ passed()
 # that fits or stock scrolls by itself is left alone; in a table's pool, a new row in the same
 # widget counts as a move.
 
+from build import HSCROLL_DRAW
+for _,call in HSCROLL_DRAW:
+    assert struct.unpack_from('<I',demo,fileoff(demo,call))[0]==jal(payload_syms['ringnav_marquee_text'])
+passed()
 running=lambda m,labels: [t for t in labels if m.get(t+O['HSCROLL_TIMER'])]
 focus_only=lambda m,t: m.u.mem_read(t+O['HSCROLL_ONLY_FOCUS'],1)[0]
 m,w,labels=marquee_list(); sel=m.selected(w); assert sel>=0

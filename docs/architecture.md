@@ -55,7 +55,7 @@ The stock UI toolkit, **AWTK**, reuses a small set of widgets to show a long lis
 
 ## Where an app fits
 
-The firmware owns music playback and the shared interface. A separate app lives on the card under `/mnt/mmc/.<id>/`. The [App Store](internals.md#q2-shelf) installs a release. The [app host](internals.md#card-apps) discovers the files and reads [`q2app`](internals.md#card-app-manifest) to decide where to show the app and how to run it.
+The firmware owns music playback and the shared interface. A separate app lives on the card under `/mnt/mmc/.<id>/` or `/mnt/mmc/.q2/apps/<id>/`. The [App Store](internals.md#q2-shelf) installs a release. The [app host](internals.md#card-apps) discovers the files and reads [`q2app`](internals.md#card-app-manifest) to decide where to show the app and how to run it.
 
 For a menu, the app returns rows over [Q2SPOT/1](librespot.md#browsing-protocol-q2spot1) and the firmware draws them. The app can check `/tmp/q2-addon.caps` before using an optional feature. Keep service-specific behaviour in the app's repository. A new firmware capability must make sense for other apps too.
 

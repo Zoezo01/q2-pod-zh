@@ -1,4 +1,4 @@
-/* Stock V1.39 layout and ABI constants shared by patch/navigation.c and test/patch.py.
+/* Stock V1.39 layout and ABI constants and the payload's shared numbers, for patch/, tools/ and the tests.
  * The test harness parses this file, so a field change cannot leave the mocks behind.
  * Fields marked "same slot" are class-specific views of one offset. */
 #define I(p, o) (*(int *)((char *)(p) + (o)))
@@ -15,6 +15,8 @@
 #define IM_WIDGET 0x04 /* input_method_t's editing target, input_method_request @0x65cc78 */
 #define IM_KEYBOARD                                                                                \
     0x0c /* the default input method's open keyboard window, 0 once it closes (@0x6a314c) */
+#define KB_LETTER_TIMER 0x104 /* keyboard_t: an opt: key's letter is open to its next press, keyboard_on_key */
+#define EDIT_MODEL 0xc8       /* edit_t's text_edit_t, edit_set_cursor */
 #define W_EMITTER 0x60
 #define W_ASTYLE 0x64 /* widget_update_style reads it at 0x675750; 0x74 is the vtable */
 #define ALIGN_H_LEFT 2 /* stock's align_h_t, in a style's text_align_h */
@@ -86,6 +88,8 @@
 #define LCD_DIRTY 0xf8       /* the frame's rect, x y w h; lcd_begin_frame sets it */
 #define LCD_OFFLINE_FB 0x110 /* the buffer drawn into */
 #define LCD_LINE_LENGTH 0x124
+#define LCD_GLOBAL_ALPHA 0xe4 /* a byte, lcd_mem_draw_glyph @0x6a9ef4 reads it */
+#define SYSTEM_FLAGS 0x48     /* system_info_t: bit 0, the lcd drawn already turned (unset here) */
 #define LCD_FORMAT 0x128
 #define LCD_BGRA8888 3
 /* window_animator_t, a window's open or close animation (window_animator_create @0x69a528,
@@ -103,7 +107,7 @@
 #define FONT_GET_GLYPH 0x24     /* font_t's get_glyph, font_get_glyph @0x658890 calls it */
 #define STB_INFO 0x3c /* font_stb_t's stbtt_fontinfo: its get_glyph @0x68c054 passes it at 0x68c070 */
 #define FILL_RGB 0x2b2b2b /* the stock dark surface, under the letter and volume overlays */
-/* iPod accents, in the order of the Accent setting (IPOD/ACCENT in config.ini; 0 is the default):
+/* iPod accents, in stored order (IPOD/ACCENT in config.ini; 0 is the default):
  * { selection top, bottom, light tone, red tone, highlight }, 0xRRGGBB. Equal stops keep
  * selection flat on the Q2 panel; retain the fine top highlight. White text holds
  * 4.5:1 on every top. The light tone, the top lightened 12% toward white (Graphite keeps #6E6E6E),
@@ -124,7 +128,11 @@
                 { 0x647f34, 0x647f34, 0x778e4c, 0x778e4c, 0x778e4c }, /* Green, the green Q2 (#119: the shell's sage, darkened for white text); after Ivory so saved values keep */ \
                 { 0x2a6ad8, 0x2a6ad8, 0x447cdd, 0x447cdd, 0x447cdd }, /* Classic-Blue: Cobalt, Classic's own band fills */ \
                 { 0xffbbdd, 0xffbbdd, 0xc96396, 0xffb6de, 0xffbbdd }, /* Pink, pale */ \
-                { 0xc3281c, 0xc3281c, 0xca4237, 0xca4237, 0xca4237 }  /* Red, the red Q2 (Shanling's Chinese red); a new accent goes last, so saved values keep */
+                { 0xc3281c, 0xc3281c, 0xca4237, 0xca4237, 0xca4237 }, /* Red */ \
+                { 0x8f5958, 0x8f5958, 0x9c6c6c, 0x9c6c6c, 0x9c6c6c }, /* Burgundy */ \
+                { 0x5e785b, 0x5e785b, 0x71886e, 0x71886e, 0x71886e }, /* Mountain-Green */ \
+                { 0x424242, 0x424242, 0x6e6e6e, 0xd8d8d8, 0x555555 }  /* Custom: Graphite until set */
+#define CUSTOM_ACCENT 14
 #define CRIMSON 1
 #define MINIMAL_ACCENT 7 /* Ivory: Minimal theme only */
 /* The confirm pop-up's stock red discs (confirm_ok, confirm_cancel and their pressed images) take
@@ -148,6 +156,7 @@
 /* bitmap_t (docs/internals.md#accent): format u16 @0xe, 1 RGBA, 2 ABGR, 3 BGRA, 4 ARGB, 4 bytes a pixel
  * by bitmap_get_bpp_of_format; per format, the byte offsets of r, g, b and a. */
 #define BITMAP_RGBA_AT { { 0, 1, 2, 3 }, { 3, 2, 1, 0 }, { 2, 1, 0, 3 }, { 1, 2, 3, 0 } }
+#define BITMAP_RGBA8888 1
 #define BITMAP_PREMULTI 16 /* AWTK's BITMAP_FLAG_PREMULTI_ALPHA in bitmap_t's u16 flags @0xc */
 #define STYLE_COLOR_GRADIENT_RET 0x661510 /* style_get_color's bal style_get_gradient (0x661508) returns here */
 #define STOCK_RED 0xff1448
@@ -163,6 +172,7 @@
 #define VOL_PCT_PX 20 /* Classic's volume percentage, in the page dots' place */
 #define NP_CENT_PCT_PX 18 /* Centred's, a size down and 2 px lower: its dots sit close under the artist */
 #define NP_ART_RADIUS 12 /* Now Playing's art corners (paint_cover), as stock's play_defaultcover scaled to the art */
+#define NP_ART_RADIUS_AT 166 /* px, the art side that radius (and a theme's shelf radius) is for */
 /* Classic's Now Playing, an iPod classic's (coverflow_home.c slant_render, np_bar.c paint_scrubber),
  * fitted to Apple's own 320 x 240 capture: the art's far edge SLANT_FAR/256 of its near one (118 of
  * 135 px); its reflection from SLANT_REFLECT_A/256 fading out over SLANT_REFLECT_PCT of the
@@ -293,8 +303,6 @@ static inline int arc_out(int r, int y) {
 #define HOME_DOT_X 25
 #define HOME_DOT 6
 #define HOME_DOT_GAP 8
-/* Modern's Now Playing progress bar is an NP_BAR_CLASSIC capsule (Minimal's NP_BAR_MINIMAL line, Classic's NP_BAR_IPOD). Minimal's settings icons are grey and list_into
- * MINIMAL_CHEVRON under every accent; its own accent (MINIMAL_ACCENT) fills with MINIMAL_FILL. */
 #define HOME_SPLIT_W 187
 #define LOCALMUSIC_BG 0x538ac0 /* the Library page's EVT_WINDOW_BACKGROUND: stops its play gif's timer */
 #define STREAM_BG 0x544830 /* Streaming's, the same */
@@ -319,6 +327,8 @@ static inline int arc_out(int r, int y) {
 #define HOME_MODERN_ROW 369
 #define HOME_MODERN_TEXT_X 33
 #define HOME_MODERN_LABEL_END 33
+/* Modern's Now Playing progress bar is an NP_BAR_CLASSIC capsule (Minimal's NP_BAR_MINIMAL line, Classic's NP_BAR_IPOD). Minimal's settings icons are grey and list_into
+ * MINIMAL_CHEVRON under every accent; its own accent (MINIMAL_ACCENT) fills with MINIMAL_FILL. */
 #define NP_BAR_CLASSIC 8
 #define NP_BAR_MINIMAL 4
 #define MINIMAL_FILL 0xeeeeec
@@ -373,6 +383,7 @@ static inline int arc_out(int r, int y) {
 #define HSCROLL_YOYO 0x7b       /* a char: it scrolls back instead of snapping (0x5ff838) */
 #define HSCROLL_DELAY 0x88      /* ms its start waits before the first step (hscroll_label_start) */
 #define HSCROLL_SPEED 0x8c      /* a float, px per ms; 0 runs a pass in its duration (0x5ff344) */
+#define HSCROLL_XOFFSET 0x90    /* hscroll_label_set_xoffset: 0 before the first step */
 #define HSCROLL_TEXT_W 0x94     /* its measured text width: hscroll_label_get_range */
 #define HSCROLL_TIMER 0xa4      /* its running timer's id; 0 stopped (stock paints the ellipsis) */
 /* Every pass's fastest pace, 0.05f px per ms: stock Now Playing's title and artist (0x540c08); its
@@ -547,6 +558,7 @@ static inline int arc_out(int r, int y) {
 #define SMART_IDLE_MS 300000
 #define SMART_RELEASE_MS 30000
 #define SMART_CONNECT_MS 15000
+#define WLAN_OFF_MS 30000 /* Wi-Fi and Bluetooth both off this long: the chip's Wi-Fi side goes off too (wlan_poll) */
 #define NET_TYPE 0xa55d14 /* no symbol: initNetworkModule's type, 2 Wi-Fi; networkStart and networkStop act only then */
 #define SCAN_LISTING 0xa55d58 /* no symbol: toolsLoadAllFile's deque of stSongInfo, the library scan's listing */
 /* The Wi-Fi signal (ringnav_wifi_signal) is read from the driver again at most every
@@ -579,7 +591,7 @@ static inline int arc_out(int r, int y) {
  * same-direction detent after a pause of EDGE_PAUSE_MS moves to the other end of the same list. */
 #define BUMP_PX 6
 #define BUMP_MS 120
-#define EDGE_PAUSE_MS 300 /* well above WHEEL_RUN_MS, so a spin never counts as a pause */
+#define EDGE_PAUSE_MS 200 /* above WHEEL_RUN_MS, so a spin never counts as a pause */
 /* Following lyrics resist the wheel as a list's end does (lyric_poll): travel short of
  * LYRIC_PUSH_DETENTS within LYRIC_PUSH_MS of the last only nudges them BUMP_PX.
  * ponytail: fixed feel, tune these two if a stray touch still takes over or a deliberate one
@@ -655,6 +667,7 @@ static inline int arc_out(int r, int y) {
 #define SLIDE_SPACER 0x84
 #define SLIDE_OFFSET 0x94
 #define SLIDE_ANIMATOR 0xc8
+#define ANIM_WIDGET 0x04
 #define ANIM_ELAPSED 0x10
 #define ANIM_START_TIME 0x18
 #define ANIM_DURATION 0x20
@@ -730,7 +743,6 @@ static inline int arc_out(int r, int y) {
  * so a query has no second one: SQLite takes an album's name from the last min() or max()'s row. */
 #define ALBUM_DATE "max(case when year between 10000000 and 99999999 then year else (" SONG_YEAR ")*10000 end)"
 #define ALBUM_YEAR "(" ALBUM_DATE "/10000)"
-/* One row per album, as album_cmp tells them apart (coverflow_albums.c; library_lists.c's Era). */
 /* An album group's art track: its lowest disc then track then path, as Coverflow lists it. A bare
  * fileurl would be whichever row SQLite saw last, so an album whose tracks carry different covers
  * showed a random one. Each number is clamped to 0-9999 so its prefix stays four digits (a date as
@@ -739,6 +751,7 @@ static inline int arc_out(int r, int y) {
     "substr(10000+min(max(ifnull(cd_num,0),0),9999),2)||" \
     "substr(10000+min(max(ifnull(track,0),0),9999),2)||fileurl"
 #define ALBUM_TRACK "substr(min(" ALBUM_TRACK_KEY "),9)"
+/* One row per album, as album_cmp tells them apart (coverflow_albums.c; library_lists.c's Era). */
 #define ALBUM_GROUP " group by album COLLATE NOCASE," \
     "ifnull(albumsonger,'') COLLATE NOCASE,case ifnull(albumsonger,'') when '' then rtrim(fileurl,replace(fileurl,'/','')) end"
 #define CLASS_ARTIST_ALBUMS 0xff01 /* an artist's albums (load_localclass_list 0xff11) */

@@ -36,7 +36,7 @@ for name in ('open', 'dlsym'):
 class dev:  # what the stubs below see of the PCM (mute: MUTE_FILE's word, None for no file)
     state, trigger, appl, hw, status_rc, mute, most, calls, got, errors = 2, 0, 0, 0, 0, None, 1 << 30, 0, b'', []
     before = None  # the log at the first frame written since pause_at
-    lead = 0  # frames of dac_preroll's silence ahead of them, logged once as 'silence' and kept out of got
+    lead = 0  # frames of pcm_lead's silence ahead of them, logged once as 'silence' and kept out of got
     avail = 0
 heap, clock, freed, dac_log, pause_rc, press = [HEAP], [10**9], set(), [], [0], [None]  # press: PRESS_FILE's word
 real = {}  # imports the stock-init sections answer, by name
@@ -91,7 +91,7 @@ def libc(u, address, size, _):
     elif n == 'snd_pcm_prepare': dac_log.append('prepare'); dev.appl = dev.hw = 0; result = 0
     elif n == 'snd_pcm_writei':
         frames = a(2)
-        if a(1) == ps['dac_preroll.silence']:
+        if a(1) == ps['pcm_lead.silence']:
             fmt = r(AO_DATA + 8)
             width = (fmt >> 3 & 3) + 1
             zero = (128 << (8 * (width - 1)) if fmt & 2 else 0).to_bytes(width, 'little' if fmt & 1 else 'big')
@@ -619,7 +619,7 @@ for flag in (NEXT, STOP, PLAY_FLAG):
     w(PLAY_FLAG, 0)
     begin(2); end(1)
     got = nxt_pressed(flag, rate=48000)
-    assert got == [DRAIN, DROP, CLOSE, OPEN] and wall[0] == 0, (hex(flag), got)
+    assert got == [DRAIN, DROP, CLOSE, OPEN, PREROLL] and wall[0] == 0, (hex(flag), got)
     w(flag, 0)
 # The same through stock's own handler (0x42be80), for the commands demo sends: its string parsing answered here.
 def strchr():
@@ -644,7 +644,7 @@ for text, flag in ((STOP_CMD, STOP), (NEXT_CMD, NEXT), (SONG_CMD, PLAY_FLAG)):
     w(PLAY_FLAG, 0), w(STOP, 0), w(NEXT, 0)
     begin(2); end(1)
     during[0] = lambda: (stock_command(text), w(GAPLESS, 1))  # its fields set the Gapless word (0x42d300); off, USB waits 350 ms (0x4395b0)
-    assert nxt(48000) == [DRAIN, DROP, CLOSE, OPEN] and wall[0] == 0, text
+    assert nxt(48000) == [DRAIN, DROP, CLOSE, OPEN, PREROLL] and wall[0] == 0, text
     w(PLAY_FLAG, 0), w(STOP, 0), w(NEXT, 0)
 # And before init: stock's skip or stop disarms, stock's set-songurl (the cold route's own) doesn't.
 for text, want in ((STOP_CMD, JACK), (NEXT_CMD, JACK), (SONG_CMD, HEARD)):  # the triple kept here, as a preload's
@@ -884,13 +884,13 @@ press[0] = None
 # The drain's error: nothing changes, stock's own drain and reopen follow.
 begin(0); end(1); drain_rc[0] = -5
 assert nxt(48000) == HEARD and r(PCM) == 0x5000
-# USB: a natural format change now drains, stock's close and open as ever; a skip still closes at once.
+# USB: only a natural change drains. At a new rate both paths give the DAC time to lock.
 begin(2); end(1)
-assert nxt(48000) == [DRAIN, CLOSE, OPEN] and wall[0] == TAIL_MS
+assert nxt(48000) == [DRAIN, CLOSE, OPEN, PREROLL] and wall[0] == TAIL_MS
 begin(2); end(1)
 assert nxt(48000, entry=AO_INIT) == [CLOSE, OPEN] and wall[0] == 0
 begin(2); w(NEXT, 1); end(4); w(NEXT, 0)
-assert nxt(48000) == [CLOSE, OPEN]
+assert nxt(48000) == [CLOSE, OPEN, PREROLL]
 # Bluetooth: stock drains unmuted itself, so no second one.
 begin(BT); end(1)
 assert nxt(48000, fmt=0x19) == [DRAIN, CLOSE, OPEN]

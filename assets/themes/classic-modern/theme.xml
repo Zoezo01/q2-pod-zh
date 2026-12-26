@@ -16,9 +16,9 @@
   <!-- Split's pane where no cover shows: the flat pages' pale grey on paper, each row's flat icon in the half's ink
        (coverflow_home.c pane_art) and the caption quiet in the system's face -->
   <view name="home"><element name="pane" light.stops="#f2f2f7 0, #f2f2f7 100" count_px="17"/></view>
-  <!-- Classic's options again, as any <option> here replaces the inherited list; Status Bar presets Minimal -->
-  <option key="STATUSBAR" label="Status Bar" default="Theme" preset="Minimal"><value label="Theme"/><value label="Minimal"/><value label="Modern"/><value label="Classic"/></option>
-  <option setting="time_title" preset="on"/>
+  <!-- Any <option> replaces the inherited list. Classic Modern starts with Minimal's bar and a clock only on Home. -->
+  <option key="STATUSBAR" label="Style" default="Minimal" preset="Minimal"><value label="Theme"/><value label="Minimal"/><value label="Modern"/><value label="Classic"/></option>
+  <option setting="time_title" preset="home"/>
   <option key="SHOWQ2POD" label="Show Wordmark" default="On"><value label="Off"/><value label="On"/></option>
   <option setting="light" preset="on" keep="auto"/>
   <option setting="accent" key="CLASSIC_LIGHT_ACCENT" default="classic-blue" preset="classic-blue"/>
@@ -32,5 +32,6 @@
     <value label="Off" set="classic-light-text"/>
     <value label="On" set="classic-light"/>
   </option>
+  <option setting="np_layout" preset="ipod"/>
   <!-- the Lock Screen's At a Glance: the shine across slide to unlock (patch/lock_glance.c), Classic's alone, not here -->
 </theme>

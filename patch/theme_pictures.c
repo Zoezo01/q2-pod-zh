@@ -10,7 +10,8 @@
  * lcd_mem copies a row at a time; one with alpha stays RGBA8888, blended. A frame of our own, not
  * the decoded bitmap swapped in place, costs a copy loop more but never meets a second decode.
  * motion.png's frames go over playing.png, and select2.png takes select.png's place in a blink's
- * off half (theme_motion.c).
+ * off half (theme_motion.c). mask.png's alpha shapes Now Playing's cover, overlay.png goes over it,
+ * and marks.png holds Now Playing's marks (np_marks.c).
  * ponytail: each one held for the run (docs/internals.md, Limits). */
 #include "navigation.h"
 
@@ -32,13 +33,16 @@ static const char *const urls[PIC_N] = { "file://" CT_BAR,     "file://" CT_SELE
                                          "file://" CT_MOTION,  "file://" CT_SELECT2,
                                          "file://" CT_MARKS };
 /* each one's box, FORMAT.md's largest */
-static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 294 },
+static const unsigned short box[PIC_N][2] = { { 375, 30 },  { 128, 64 },  { 375, 320 },
                                               { 375, 320 }, { 256, 256 }, { 256, 256 },
                                               { 256, 128 }, { 128, 64 },  { 384, 48 } };
-/* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; pic: each one, 0 none;
- * slide: playing slide X Y W H rect inside playing.png that slides with st.np_slide (w=0 none).
- * cover: the masked cover drawn, turned cover_step; st.np_spin: the cropped source, kept
- * while spin (cover spin's ms a step, 0 none) runs; spin_step: the turn, 2 degrees a step. */
+/* on: 0 none, 1 the pick's start with its pictures not read yet, 2 read; set: each picture, 0 none,
+ * the pick's and, while paired, its partner's; other: 1 while the partner's are in use.
+ * slide: playing slide's X Y W H inside playing.png, the part that moves with st.np_slide (w 0
+ * none); last_shift: how far across it was last drawn whole; slide_timer repaints it as the slide
+ * moves. cover: the masked cover drawn, cover_key its track and file, turned cover_step;
+ * st.np_spin: the cropped source, kept while spin (cover spin's ms a step, 0 none) runs;
+ * spin_step: the turn, 2 degrees a step; spin_at: the last step's time. */
 static struct {
     int on, last_shift, spin, spin_step, cover_step;
     unsigned slide_timer, spin_at;
@@ -48,7 +52,7 @@ static struct {
     void *set[2][PIC_N]; /* bitmap_t, or struct cover_mask for PIC_MASK, pick and partner */
 } tp __attribute__((section(".scratch")));
 
-/* card_rule_line: "playing slide X Y W H" (inside 375x294) into tp.slide, or "cover spin [MS]" (a
+/* card_rule_line: "playing slide X Y W H" (inside 375x320) into tp.slide, or "cover spin [MS]" (a
  * step every MS ms, 25 to 400, 33 without; another MS is no spin) into tp.spin; 1 if verb matched.
  */
 int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
@@ -65,7 +69,8 @@ int theme_pictures_words(const char *const *w, const unsigned *n, unsigned k) {
     if (k != 6) return 1;
     for (int i = 0; i < 4; ++i)
         if (!card_whole(w[2 + i], n[2 + i], v + i)) return 1;
-    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[0] + v[2] > 375 || v[1] + v[3] > 294)
+    if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[0] + v[2] > box[PIC_PLAYING][0] ||
+        v[1] + v[3] > box[PIC_PLAYING][1])
         return 1;
     for (int i = 0; i < 4; ++i) tp.slide[i] = (short)v[i];
     return 1;
@@ -116,13 +121,28 @@ static void *tp_copy(int k, const unsigned char *s, unsigned pw, unsigned ph, un
     return out;
 }
 
+/* Card themes and the App Store sheet both go through stock's image manager. Check the file
+ * size and IHDR first. Return the colour type (2 RGB, 6 RGBA) or zero. */
+int png_header(const char *path, unsigned limit, unsigned *w, unsigned *h) {
+    unsigned char b[29];
+    void *f = fopen(path, "rb");
+    int ok = f && fread(b, 1, sizeof b, f) == sizeof b && !fseek(f, 0, 2) &&
+             (unsigned long)ftell(f) <= limit;
+    if (f) fclose(f);
+    if (!ok || memcmp(b, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || b[20] || b[21] || b[24] != 8 ||
+        (b[25] != 2 && b[25] != 6) || b[26] || b[27] || b[28])
+        return 0;
+    *w = (unsigned)b[18] << 8 | b[19];
+    *h = (unsigned)b[22] << 8 | b[23];
+    return b[25];
+}
+
 /* Slot k's copy in memory of our own, w (a widget) loading it, or 0: a PNG of at most
  * CT_FILE_MAX bytes (motion.png, select2.png and marks.png CT_SMALL_MAX) whose IHDR comes first, 8
  * bits a channel, RGB or RGBA (no palette), not interlaced, within k's box (a tile 3 px at least
  * each way), and decoded to that size in a 32-bit format (BITMAP_RGBA_AT). */
 static void *tp_read(widget_t *w, int k, int other) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
-    unsigned char h[29] = { 0 };
     unsigned bm[64]; /* bitmap_t */
     char path[64];
     const char *url = urls[k];
@@ -130,19 +150,14 @@ static void *tp_read(widget_t *w, int k, int other) {
         tk_snprintf(path, sizeof path, "file://" CT_PAIR "%s", url + sizeof("file://" CT_PICK) - 1);
         url = path;
     }
-    void *f = fopen(url + 7, "rb");
-    int ok = f && fread(h, 1, sizeof h, f) == sizeof h && !fseek(f, 0, 2) &&
-             (unsigned long)ftell(f) <= (k < PIC_MOTION ? CT_FILE_MAX : CT_SMALL_MAX);
-    if (f) fclose(f);
-    unsigned pw = (unsigned)h[18] << 8 | h[19], ph = (unsigned)h[22] << 8 | h[23],
-             least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
-    if (!ok || memcmp(h, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) || h[20] || h[21] || pw < least ||
-        ph < least || pw > box[k][0] || ph > box[k][1] || (k == PIC_MARKS && pw != 8 * ph) ||
-        (k == PIC_MASK && h[25] != 6) || h[24] != 8 || (h[25] != 2 && h[25] != 6) || h[26] ||
-        h[27] || h[28] || widget_load_image(w, url, bm))
+    unsigned pw, ph, least = k == PIC_SELECT || k == PIC_SELECT2 ? 3 : 1;
+    int type = png_header(url + 7, k < PIC_MOTION ? CT_FILE_MAX : CT_SMALL_MAX, &pw, &ph);
+    if (!type || pw < least || ph < least || pw > box[k][0] || ph > box[k][1] ||
+        (k == PIC_MARKS && pw != 8 * ph) || (k == PIC_MASK && type != 6) ||
+        widget_load_image(w, url, bm))
         return 0;
     unsigned fmt = ((unsigned short *)bm)[7] - 1u, line = bitmap_get_line_length(bm);
-    int opaque = h[25] == 2 || k == PIC_BACKDROP;
+    int opaque = type == 2 || k == PIC_BACKDROP;
     const unsigned char *s =
         bm[0] == pw && bm[1] == ph && line >= 4 * pw && line <= ~0u / ph && fmt < 4
             ? bitmap_lock_buffer_for_read(bm)
@@ -196,13 +211,11 @@ int theme_pictures_select(widget_t *w, canvas_t *canvas, const rect_t *r) {
     if (off && theme_motion_off() > 0) b = off; /* theme_motion.c: a blink's off half */
     return b && (canvas_draw_image_patch9(canvas, b, r), 1);
 }
-/* 1 when window w shows the backdrop: a window (not a dialog or the bar) but Cover Flow and
- * the lock screen, which paint their own whole frame, and Centred Now Playing, whose ground
- * np_centred_paint paints next. */
+/* Cover Flow and the lock screen paint their own frame. A theme must opt in to Centred. */
 static int tp_shown(widget_t *w) {
     return w && !tk_strcmp(widget_get_type(w), "window") &&
            !named_in("coverflow_page\0saverscreen_page\0", widget_get_prop_str(w, "name", "")) &&
-           (w != st.np_win || np_layout() == NP_IPOD);
+           (w != st.np_win || card_playing_layout());
 }
 static void tp_blit(canvas_t *canvas, unsigned *b, int sx, int sy, int sw, int sh, int dx, int dy) {
     if (sw <= 0 || sh <= 0) return;
@@ -261,10 +274,12 @@ static int isin180(int s) {
  * on the first pass due, never waking the loop early or catching up after a stall. */
 void theme_pictures_poll(void) {
     unsigned now = time_now_ms();
+    if (pod_value(POD_REDUCE_MOTION)) return;
     if (now - tp.spin_at < (unsigned)tp.spin) return;
     tp.spin_at = now;
+    widget_t *wm = window_manager();
     widget_t *c = st.np_cover;
-    if (!c || !st.np_win || window_manager_get_top_window(window_manager()) != st.np_win ||
+    if (!c || !st.np_win || (window_manager_get_top_window(wm) != st.np_win && !vol_band(wm)) ||
         !widget_get_visible(c) || mclGetPlayStatus() != 2)
         return;
     widget_t *parent = P(c, W_PARENT);
@@ -368,17 +383,18 @@ static int mask_cover(unsigned *out, unsigned *flat, const struct cover_mask *ma
 /* The parent paints the masked image instead of stock's square, keeping its touch target.
  * Without a usable mask the cover's own border hook draws the overlay after its corners. */
 void theme_cover_overlay(widget_t *w, canvas_t *canvas) {
-    if (!tp.cover && pictures()[PIC_OVERLAY] && np_layout() == NP_IPOD)
+    if (!tp.cover && pictures()[PIC_OVERLAY] && card_playing_layout())
         tp_draw(w, canvas, PIC_OVERLAY, 1);
 }
 static void paint_mask(widget_t *w, canvas_t *canvas, const struct cover_mask *mask) {
     int ww = I(w, W_W), wh = I(w, W_H);
     const char *name = widget_get_prop_str(w, "image", "");
-    if (!name || !*name || ww < 1 || wh < 1 || ww > 256 || wh > 256 || np_layout() != NP_IPOD) {
+    if (!name || !*name || ww < 1 || wh < 1 || ww > 256 || wh > 256 || !card_playing_layout()) {
         theme_cover_clear();
         return;
     }
     unsigned key = fnv(np_track(), (const unsigned char *)name);
+    if (pod_value(POD_REDUCE_MOTION)) tp.spin_step = 0; /* upright */
     if (tp.cover &&
         (key != tp.cover_key || tp.cover[0] != (unsigned)ww || tp.cover[1] != (unsigned)wh))
         theme_cover_clear();
@@ -408,10 +424,23 @@ static void paint_mask(widget_t *w, canvas_t *canvas, const struct cover_mask *m
         tp_blit(canvas, b, 0, 0, bw, bh, x + (ww - bw) / 2, y + (wh - bh) / 2);
     }
 }
+/* Settings shares Home's window. Keep the same ground under the window and its visible list. */
+static int backdrop(widget_t *w) {
+    if (!pictures()[PIC_BACKDROP]) return 0;
+    if (!card_theme_menu_backdrop()) return 1;
+    return named_in("home_page\0localmusic_page\0", widget_get_prop_str(w, "name", "")) &&
+           !coverflow_home_settings(w);
+}
+/* A solid corner painted in the cover's sampled colour would show over the picture.
+ * A mask, when supplied, already gives the art its shape. */
+int theme_cover_square(void) {
+    return np_centred() && card_playing_layout() &&
+           (pictures()[PIC_PLAYING] || backdrop(st.np_win));
+}
 /* A window gets the backdrop and, on Now Playing's art page, the centred picture. */
 static void paint_ground(widget_t *w, canvas_t *canvas) {
     unsigned *play = pictures()[PIC_PLAYING];
-    tp_draw(w, canvas, PIC_BACKDROP, 0);
+    if (backdrop(w)) tp_draw(w, canvas, PIC_BACKDROP, 0);
     if (w == st.np_win && play) {
         int page = st.np_slide ? widget_get_prop_int(st.np_slide, "value", 0) : 0;
         if (tp.slide[2] > 0) {
@@ -487,6 +516,9 @@ unsigned *theme_pictures_marks(void) { return pictures()[PIC_MARKS]; }
  * it then clears so the backdrop shows under its rows (Settings' pages, playlists and an album's
  * songs paint it black). */
 int theme_pictures_ground(void) {
-    return pictures()[PIC_BACKDROP] && st.paint_w &&
-           !tk_strcmp(widget_get_type(st.paint_w), "list_view") && tp_shown(window_of(st.paint_w));
+    if (!pictures()[PIC_BACKDROP] || !st.paint_w ||
+        tk_strcmp(widget_get_type(st.paint_w), "list_view"))
+        return 0;
+    widget_t *win = window_of(st.paint_w);
+    return tp_shown(win) && backdrop(win);
 }

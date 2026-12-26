@@ -4,12 +4,29 @@ You'll need a charged Shanling Q2, a microSD card, a USB-C cable and a computer 
 
 ## 1. Install Q2 Pod
 
+**Before updating an existing card**, make a backup that includes hidden files if you might go back to older firmware. Older versions may miss apps, themes, ratings and scrobble settings after the move. Restore the backup if you downgrade.
+
+If you use **Vault**, install [Vault v0.5](https://github.com/js-surya/q2-vault/releases/tag/q2-v0.5) or later before updating Q2 Pod. This lets Vault recognise apps that move and keep their saved logins.
+
 1. Download `update.tar` from the [latest release](https://github.com/DiamondBond/q2-pod/releases/latest).
 2. Turn on the Q2 and connect it to your computer. Open the card drive.
 3. Copy `update.tar` to the card's top level. Leave it packed. Eject the drive and unplug the Q2.
 4. On the Q2, select **System settings → System Update → TF card update**. Leave the card in until the Q2 restarts.
 
 Home appears. The first time, Setup opens over it. Select **Get Started** to choose Wi-Fi, language, playback, system, power and theme settings, or **Skip** to go straight to Home. Press Centre to close Tips. You can see them again under **System settings → About → Tips**.
+
+**“Memory is not enough” on a 2 TB card?** [Check how much space the Q2 sees](troubleshooting.md#power-and-updates). If the card has plenty of room, try the steps above with a separate, smaller microSD card. After the Q2 restarts, shut it down fully before putting your music card back.
+
+### Where Q2 Pod keeps its files
+
+At startup and after USB storage disconnects, Q2 Pod moves its files into the hidden `.q2/` folder. Turn on **Show Hidden Files** in your file manager to see it. Keep `update.tar` at the card’s top level. Your music, books, EQ presets and radio stations stay where you put them.
+
+- `.q2/apps/` holds apps that support the move, including their saved data. Leave other app folders and `.rockbox/` in place. You can keep using the same release ZIPs.
+- `.q2/themes/` holds installed themes. Theme Studio uses `.q2/theme.txt` and `.q2/images/`. The [boot logo](boot.md) goes in `.q2/boot/`. Older `Q2Pod/` exports still work.
+- `.q2/data/` holds ratings, scrobble settings and new scrobble logs. If you already have a `.scrobbler.log` at the root, the player keeps using it and its `.sent` history there for desktop uploaders.
+- `.q2/store/` holds the App Store’s records. Your own list stays at `.q2/custom-sources.list`.
+
+A busy app or a full or read-only card can delay a move. Q2 Pod keeps using the old location and tries again on the next mount. If both copies exist, it keeps them separate. An app or theme left at the root can appear again after you remove the copy in `.q2/`.
 
 ### Play your first song
 
@@ -28,7 +45,7 @@ Hold Return to jump to Now Playing from a list. Hold it again to go back. [Learn
 
 ### Revisit Setup or back up your preferences
 
-Open **System settings → Reset Settings**.
+Open **System settings → Backup & Reset**.
 
 - **Run Setup Again** opens the same walkthrough. You can leave with **Skip**. Only the settings you change are saved.
 - **Export Settings** saves `Q2 Pod Settings.q2` at the top of the SD card. The Q2 asks before replacing it. Copy the file to your computer to keep a second backup.
@@ -64,7 +81,7 @@ someone/q2-myapp My App
 someone/q2-mygame My Game
 ```
 
-The store reads up to 16 personal entries separately from the 96 official entries. Older firmware shares one limit between both files. If a row is missing, check the repository name. In `q2-myapp`, the id is `myapp`. Use 1 to 15 lower-case letters, digits or hyphens and an id the store doesn't already list or reserve. The latest release needs a zip containing `.myapp/q2-myapp`.
+The store reads up to 16 personal entries separately from the 128 official entries (96 from 2.0.4 through 2.1.0). Older firmware shares one limit between both files. If a row is missing, check the repository name. In `q2-myapp`, the id is `myapp`. Use 1 to 15 lower-case letters, digits or hyphens and an id the store doesn't already list or reserve. The latest release needs a zip containing `.myapp/q2-myapp`.
 
 Back up important files before updating. The store replaces any file included in the new ZIP. To stop following a personal listing, delete its line. To delete the app and its data, use **Remove** on the player before deleting the line.
 

@@ -452,9 +452,15 @@ def test_the_poll_is_paced_to_half_a_second(fw):
     assert len(fw.calls('reset_poweroptions_timer')) == 1
 
 
-def test_a_volume_change_reaches_q2video(fw):
+@pytest.mark.parametrize('full', [False, True])
+def test_a_volume_change_reaches_q2video(fw, full):
     u = url(fw, ends=False)
     fw.var('g_volume', C.c_ubyte).value = 40
+    if full:
+        fw.mock('fw_sendto', lambda *_: -1)  # no room in the socket while the output is busy
+        due(fw)
+        poll(fw)
+        fw.mock('fw_sendto', u.player.sendto)
     due(fw)
     poll(fw)
     assert u.player.keys()[-1] == b'v\x28'

@@ -5,7 +5,9 @@ import struct
 
 import pytest
 
-from conftest import O, ui_name
+import test_nav_playing as NP
+from conftest import O, pod_value, ui_name
+from test_nav_loop import Land
 from test_nav_playing import CLASSIC, MINIMAL, MODERN, RET_REPEAT, Canvas, Now, rgba, tap, theme, ui, st  # noqa: F401 (fixtures)
 
 DOWN, UP, ABORT = O['EVT_POINTER_DOWN'], O['EVT_POINTER_UP_BEFORE'], O['EVT_POINTER_ABORT']
@@ -14,7 +16,7 @@ DOWN, UP, ABORT = O['EVT_POINTER_DOWN'], O['EVT_POINTER_UP_BEFORE'], O['EVT_POIN
 class Page(Now):
     """Now Playing, its icons' view in the window, opened under theme t, Centred or not."""
     def __init__(self, fw, ui, mcl, st, t=MINIMAL, centred=1, light=0):
-        theme(fw, st, t, light, NPCENTRED=centred)
+        theme(fw, st, t, light, NPCENTRED=centred, CLASSIC_NP=centred)
         self.opacity, self.sensitive = {}, {}
         fw.mock('widget_set_opacity', lambda w, v, *_: self.opacity.__setitem__(w, v))
         fw.mock('widget_set_sensitive', lambda w, v, *_: self.sensitive.__setitem__(w, int(bool(v))))
@@ -106,6 +108,14 @@ def test_another_page_hides_them_at_once_and_the_art_s_shows_them(page):
     assert page.shown() == 0 and not page.ui.due('icons_fade')
     page.page(0)
     assert page.shown() == 1 and page.opacity[page.icons] == 255 and page.fade() == 2000
+
+
+def test_reduce_motion_leaves_the_icons_and_the_song_name_their_fades(fw, ui, mcl, st):
+    fw.fn('pod_settings', None)()
+    fw.var('settings__reduce_motion', C.c_int).value = 1
+    test_the_icons_show_as_the_page_opens_then_fade_and_hide(Page(fw, ui, mcl, st))
+    NP.test_the_song_name_and_its_shade_show_then_fade_out_together(fw, ui, mcl, st)
+    assert pod_value(fw, 'POD_REDUCE_MOTION')
 
 
 def test_a_return_mid_fade_shows_them_whole_again(page):
@@ -273,11 +283,50 @@ def test_the_ground_is_painted_under_the_page_and_the_art_s_corners(fw, ui, page
     assert canvas.rects == []  # not another's
 
 
+def test_the_cover_flow_landing_stands_on_the_page_s_ground(fw, ui, mcl, st):
+    """coverflow_land.c's landing on Centred: the art's box in the paper until the cover is read, then in its colour,
+    asked at each paint."""
+    page = Page(fw, ui, mcl, st, t=CLASSIC)
+    land = fw.var('coverflow_land__land', Land)
+    land.front, land.flat, land.win, land.art = 1, 1, page.win, page.cover
+    paint = fw.fn('land_paint', None, C.c_void_p, C.c_void_p)
+    w, h = (C.c_int.from_address(page.cover + O[k]).value for k in ('W_W', 'W_H'))
+    def filled():
+        canvas = Canvas(fw)
+        paint(page.cover, canvas.p)
+        assert canvas.fill == 0xff123456  # set back
+        return canvas.rects
+    assert ground(fw) == 0 and filled() == [(0, 0, w, h, 0xff000000)]
+    Cover(fw, ui, page, (30, 60, 160))
+    assert ground(fw) and filled() == [(0, 0, w, h, ground(fw))]
+    land.front = land.win = land.art = 0
+
+
 @pytest.mark.parametrize('layout', [0, 2])
-def test_no_ground_or_fade_off_full_screen(fw, ui, mcl, st, layout):
+def test_left_and_old_1x_have_no_ground_or_fade(fw, ui, mcl, st, layout):
     page = Page(fw, ui, mcl, st, centred=layout)
     Cover(fw, ui, page, (30, 60, 160))
     assert ground(fw) == 0 and page.run() == [] and page.shown()
+
+
+@pytest.mark.parametrize('value, fade, colour', [(1, True, True), (5, False, True), (9, True, False),
+                                                  (13, False, False), (17, True, True)])
+def test_independent_fade_and_cover_colour(fw, ui, mcl, st, value, fade, colour):
+    page = Page(fw, ui, mcl, st, centred=value)
+    assert bool(decoded(fw, ui, page)) == colour
+    assert bool(ground(fw)) == colour
+    assert bool(page.run()) == fade
+    assert page.shown() == (not fade)
+
+
+def test_status_bar_offsets_the_seek_area(fw, ui, mcl, st):
+    page = Page(fw, ui, mcl, st, centred=17)
+    ui.place(page.win, 0, 30, 375, 290)
+    page.run()
+    page.tap(100, 30 + 245 + 19)
+    assert not page.after()
+    page.tap(100, 246)
+    assert page.after()
 
 
 def decoded(fw, ui, page, fmt=1, size=(8, 8), refused=0, rgb=(30, 60, 160), alpha=255):
@@ -371,9 +420,11 @@ def test_light_mode_tints_the_paper_channel_by_channel(fw, ui, mcl, st, rgb, dar
     assert ground(fw) == rgba(want[0] << 16 | want[1] << 8 | want[2])
 
 
-def test_the_volume_over_centred_s_bar_papers_it_and_its_times_in_the_ground(fw, ui, page):
+@pytest.mark.parametrize('t', [MINIMAL, CLASSIC], ids=['Minimal', 'Classic'])
+def test_the_volume_over_centred_s_bar_papers_it_and_its_times_in_the_ground(fw, ui, mcl, st, t):
     """The times sit beside the bar, as Classic's: the volume takes their boxes and the bar's rows. The bar's track
     shows what is under it, so the progress is papered over first."""
+    page = Page(fw, ui, mcl, st, t)
     Cover(fw, ui, page, (30, 60, 160))
     dialog = ui.widget(ui.wm, 'volume_dialog', 0, 0, 375, 320)
     vol = ui.widget(dialog, 'slider_vol', 0, 100, 375, 40)

@@ -1,5 +1,8 @@
 #ifndef Q2_PLAYBACK_H
 #define Q2_PLAYBACK_H
+/* A local queue's play type: a folder's (1) or the library's (0xf...). A DLNA controller or an
+ * online queue (0xf1, 0xf2) keeps stock's way. */
+static inline int local_class(int cls) { return cls == 1 || (cls & 0xf000) == 0xf000; }
 int playback_option(int kind); /* 0 shuffle, 1 repeat, 2 grouping */
 int playback_shown(int kind);  /* 0 or 1 as it plays, stock's Play Mode too */
 unsigned rand_below(unsigned n);
@@ -20,6 +23,10 @@ int shuffle_forced(void);       /* navigation.c: a Play next stock Shuffle goes 
 unsigned playback_upcoming(unsigned *out, unsigned max); /* Up Next: queue indices, in play order */
 /* Play Next / Add: the tracks land at pos+1 (next) or the end; returns that index */
 unsigned playback_queue_insert(void *queue, void *add, int next);
+void playback_added(void); /* also when an empty queue takes its first songs */
+void playback_pick_begin(void), playback_pick_end(void); /* also around a new shuffle's redraw */
+int playback_has_previous(void), playback_restore_previous(void);
+void queue_force(int at); /* queue_menu.c: stock Shuffle's Play Next, -1 clears it */
 void playback_insert(unsigned at, unsigned n, int next); /* the advanced part alone */
 int playback_queue_remove(unsigned at); /* a row out, not the playing one; 0 when none goes */
 int playback_move(unsigned from); /* Up Next's hold: from plays next; its new index, else -1 */
@@ -39,6 +46,7 @@ void mono_sync(void);                    /* crossfade.c */
 int playback_resumed(void *r);
 void playback_save(void);
 void playback_flush(void); /* a held save, now: clean ends and Standby (system.c) */
+int ringnav_reboot(void);  /* a restart: the queue is saved first */
 void playback_clear(void);
 /* mclLoadPlayList's loads so far: a queue loaded later is another one (addon.c stream_queue) */
 extern unsigned playback_loads;

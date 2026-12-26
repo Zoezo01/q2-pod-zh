@@ -12,6 +12,15 @@
 
 Run commands from the repository root. Start with the [test closest to your change](../CONTRIBUTING.md#find-the-code-and-tests).
 
+### Existing Windows checkouts
+
+Run `git ls-files --eol -- assets/web/q2cgi patch/usb_charge.sh`. If either script shows `w/crlf`, save any local edits first. Check that `git status --short -- assets/web/q2cgi patch/usb_charge.sh` prints nothing. Move both scripts outside the checkout as a backup, then run these commands from the repository root. Both scripts should now show `w/lf`.
+
+```sh
+git restore --worktree -- assets/web/q2cgi patch/usb_charge.sh
+git ls-files --eol -- assets/web/q2cgi patch/usb_charge.sh
+```
+
 ### Without a Q2 or stock ZIP
 
 In a Python virtual environment, install the dependencies and run the Python tool tests.
@@ -37,9 +46,9 @@ After installing the [build requirements](#requirements), run
 tools/check.sh --full 'Q2 Firmware V1.39.zip'
 ```
 
-For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, clang-tidy and third-party builds to one job each. The sanitised run shares one firmware build and starts a fresh pytest process per test file to release memory between files. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
+For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, the firmware compile, clang-tidy and third-party builds to one job each. The sanitised run shares one firmware build and starts a fresh pytest process per test file to release memory between files. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
 
-The full check adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change.
+The full check adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change. The next full check removes builds no check has used for a day.
 
 Run this after changing `sources.list`, a painter, a row label or `patch/offsets.inc`. CI lacks the stock ZIP for [`test/patch.py`](../test/patch.py). If you can't run the full check, say so in the pull request. For a change that should leave Classic unchanged, [compare draw traces](#compare-draw-traces).
 
@@ -53,8 +62,8 @@ Try the affected controls, themes and audio outputs on the player. A [developmen
 - squashfs-tools 4.6 or later (tested with 4.6.1 and 4.7.5)
 - ImageMagick 6 or 7 for the iPod UI's settings icons (`convert` or `magick`; tested with 6.9.12)
 - The test dependencies: `pip install -r requirements.txt`
-- For the rebuilt third-party components ([third-party.md](third-party.md)): the network on the first build, which builds a MIPS toolchain and the pinned sources into `~/.cache/q2-thirdparty` (about a quarter of an hour with 16 jobs, once, and some 6 GB of disk meanwhile; it needs a C and C++ compiler, make, autoconf, automake, libtool, m4, bison, flex, texinfo, gawk, patch, perl, python3, pkg-config, the curses headers, and bzip2, xz, unzip, file and which); bwrap and qemu-mipsel for `test/thirdparty.py`
-- The original stock ZIP. Its SHA-256 is:
+- For the rebuilt third-party components ([third-party.md](third-party.md)): the network on the first build, which builds a MIPS toolchain and the pinned sources into `~/.cache/q2-thirdparty` (about a quarter of an hour with 16 jobs, once, and some 6 GB of disk meanwhile; it needs a C and C++ compiler, make, autoconf, automake, libtool, m4, bison, flex, texinfo, gawk, patch, perl, python3, cmake, pkg-config, the curses headers, and bzip2, xz, unzip, file and which); bwrap, qemu-mipsel, ffmpeg, `/dev/fuse` and a `/etc/subuid` range for `test/thirdparty.py`
+- [Q2 Firmware V1.39.zip](https://drive.google.com/file/d/1RkrLMuJQR3_6w4qNDK8skdnY4yVoc1zP/view?usp=drive_link) from Shanling. Keep the ZIP intact. The build checks it against the SHA-256 hash below.
 
 ```text
 e70d0d16e2bfc843f563287d3554c0f746eba31f4a74751b1353b80447ff656d
@@ -101,13 +110,14 @@ python3 test/mp3.py                        # native Xing seek bounds, CRC and tr
 python3 test/mp3_gapless.py                # gapless parser/PCM and generated LAME/FFmpeg comparisons (cc, lame, ffmpeg, pkg-config, libavcodec/libavutil/libmad development files)
 python3 test/mp3_gapless_player.py BUILD   # the built gapless hooks, then stock's demuxer and libmad under Unicorn on generated files (lame, unsquashfs, readelf)
 python3 test/build.py                      # the boot logo's size, dev tags, and the boot scripts (S90play's dual boot and crash log, S11logo's splash) under the host sh; no ZIP or emulator
-python3 test/build.py 'Q2 Firmware V1.39.zip'   # packaging checks (custom logo, quoted paths)
+python3 test/build.py 'Q2 Firmware V1.39.zip'   # packaging checks (custom logo, quoted paths, a file gone while packing)
 python3 test/build.py --build BUILD         # a finished build's payloads, separate wheel and screen releases in tslib, and packaging
 python3 test/remote.py                     # q2remote's host shell, auth, shots and --prof
-python3 test/thirdparty.py BUILD           # the rebuilt OpenSSL, curl, zlib, SQLite, libpng, BusyBox, wpa_supplicant and FFmpeg in a bwrap chroot of BUILD's rootfs under qemu-mipsel: versions, links, BusyBox against stock's, TLS (network; --offline skips it) (third-party.md)
-bash test/wifi_transfer_cgi.sh             # Wi-Fi transfer's file manager (assets/web/q2cgi) under the host's busybox ash (the Q2's is 1.38.0 with stock 1.31.1's applets, [third-party.md](third-party.md#busybox)): no ZIP or build; on a tmpfs at /mnt/mmc (one already there, or its own as root); --fat for a FAT32 image and its short-name cases (root). GitHub runs it on every pull request
+python3 test/thirdparty.py BUILD           # the rebuilt OpenSSL, curl, zlib, SQLite, libpng, libjpeg-turbo, ntfs-3g, BusyBox, wpa_supplicant and FFmpeg in a bwrap chroot of BUILD's rootfs under qemu-mipsel: versions, links, BusyBox and libjpeg against stock's, an NTFS mount, TLS (network; --offline skips it) (third-party.md)
+bash test/wifi_transfer_cgi.sh             # Wi-Fi transfer's file manager (assets/web/q2cgi) under the host's busybox ash (the Q2's is 1.38.0 with stock 1.31.1's applets, [third-party.md](third-party.md#busybox)): no ZIP or build; on a tmpfs at /mnt/mmc (one already there, or its own as root); --fat for a FAT32 image and its short-name cases (root). GitHub runs both on every pull request
 python3 test/playback.py /tmp/q2-build     # grouped traversal, snapshots and the wheel's ticks (cc)
 python3 test/patch.py /tmp/q2-build        # the patched MIPS payload, wheel and UI scenarios (cc)
+python3 test/patch.py /tmp/q2-build coverflow nav_lists  # only those files of test/scenarios/
 python3 test/chapters.py                   # embedded chapter parsing, both MP4 formats and async extraction
 python3 test/m4b.py /tmp/q2-build          # native TagLib M4B/MP4 metadata dispatch
 python3 test/id3.py /tmp/q2-build          # the built player's MP3 ReplayGain on ID3v2.3/2.4 tags
@@ -128,7 +138,7 @@ python3 -m pytest test/unit                # tools/: no stock ZIP, no build, no 
 python3 -m pytest test/fw --basetemp ~/.cache/q2-pytest/fw  # the firmware's C on this machine: no stock ZIP, no build, no Q2 (see Firmware tests)
 ```
 
-- **MIPS suite:** `test/patch.py` executes the actual patched payload and the stock key and touch filters under Unicorn. UI services are mocked; the one other mocked boundary is Key Tone's click of the speaker: its write to `/dev/mcu`, and the `system()` call stock makes when that fails. Case coverage lives in `test/patch.py`, the entry point, which runs its scenarios top to bottom. The emulator is `test/q2emu.py`: `Machine`, the mocks, and the machines, helpers and constants scenarios share, imported by name. A stretch of scenarios that reads no name an earlier one set, and sets none a later one reads, is a file in `test/scenarios/` named by area. Call `scenario(name)` in its place in `test/patch.py` to keep case order and numbers and release its machines afterwards. Only `flat_pages` stays imported because `classic_modern` uses its helpers. One that shares a machine or a name with others stays in `test/patch.py`. Run the payload, headset worker, metadata dispatch and packaging checks for both Stock and iPod builds.
+- **MIPS suite:** `test/patch.py` executes the actual patched payload and the stock key and touch filters under Unicorn. UI services are mocked; the one other mocked boundary is Key Tone's click of the speaker: its write to `/dev/mcu`, and the `system()` call stock makes when that fails. Case coverage lives in `test/scenarios/`, a file per area. `test/patch.py` lists them and runs each in a process of its own, `Q2_JOBS` (4) at a time, about 100 seconds in all, or only the files you name. It prints every file's output in the list's order and names each that failed. The emulator is `test/q2emu.py`: `Machine`, the mocks, and the machines, helpers and constants scenarios share, imported by name. A scenario file reads nothing another one sets: a helper two of them need goes in `q2emu.py`, and takes its machine as an argument. Add a new file to `SCENARIOS` in `test/patch.py`. `classic_modern` runs `flat_pages` as it imports its helpers, so only `classic_modern` is listed. Run the payload, headset worker, metadata dispatch and packaging checks for both Stock and iPod builds.
 - **Where a machine's hook runs:** `Machine.hook` (the mocks, and what a test's subclass adds) is Python, so Unicorn does not call it at every instruction: a small C filter, compiled as the suite starts (`cc`), calls it at each symbol's address, at each address a mock is set at and anywhere in the mocks' own region (`0x1000000` up). A hook that tests any other address itself (a place inside a stock function) names it first with `watch(address)`, or is never called there. `test/playback.py` and `test/headset_io.py` import the same machine from `test/q2emu.py`.
 ### Compare draw traces
 
@@ -145,10 +155,10 @@ python3 test/tracecmp.py /tmp/before.trace /tmp/after.trace
 ### What the build and emulator check
 
 - **Known gap:** the stock rounded vgcanvas branch can't run end to end under Unicorn 2.1.4. Stock is built `-mfp64`, and Unicorn's MIPS32 FPU only implements `FR=0`, so its 64-bit conversions trap. The test runs the branch up to that instruction and asserts the calls before it.
-- **Reproducibility:** two fresh builds must produce identical `update.tar` files. Packaging verifies MD5 entries, unchanged kernel and rootfs metadata, and a rootfs no larger than stock.
+- **Reproducibility:** the build writes the archive in a temporary directory under the output directory and renames it to `update.tar` after closing it and computing its SHA-256. Two fresh builds must produce identical `update.tar` files. Packaging verifies MD5 entries, unchanged kernel and rootfs metadata, and a rootfs no larger than stock.
 - **Space:** the payload is built with `-Oz`, and every stock executable and shared library ships its `.pdr` section (MIPS procedure descriptors, outside every segment, never read at run time) zeroed: demo's 438,656 bytes, and 3.3 MB in 192 others (`zero_pdr`), whose zeroing saves about 530 KB. Kernel modules keep theirs. mksquashfs packs file tails into fragments (`-tailends`), which saves about 26 KB.
 - **Free space:** the repacked `rootfs.squashfs` may be no larger than stock's, 50,688,000 bytes, the size the stock update proves fits, and must leave `ROOTFS_FREE_MIN` (`tools/build.py`) of it unused. mksquashfs pads to 4,096 bytes, so free space moves in such steps. A build under the floor stops before `update.tar` is written, with `Repacked rootfs leaves … bytes of stock size free` and how many it is short. `unsquashfs -ll` of its `rootfs.squashfs` beside the last release build's shows what grew: shrink that, or lower `ROOTFS_FREE_MIN` in the same change. A custom logo counts too: see [Boot](boot.md#making-a-logo-that-works). The build summary, `manifest.json` and the packaged `release.json` record the same three margins in bytes. `payload_room` measures the gap from the payload’s end to `SCRATCH`. `state_room` measures the gap from the end of its state to `SCRATCH + SCRATCH_MAX`. `rootfs_room` counts space left after the required reserve.
-- **Stock files:** the builder reads regular files by offset from the original `unsquashfs -pf` output. It edits the inode list separately so each replacement copies only that list. After hashing the original files it zeroes the audited `.pdr` sections and writes the new list followed by the file data.
+- **Stock files** are read by offset from a memory map of `root.pseudo`, the working copy made by `unsquashfs -pf`. The builder edits the inode list separately. After hashing the originals it zeroes the audited `.pdr` sections in place and shifts the file data to fit the new list. Repack verification keeps the inode list in memory and reads the file data in chunks. It doesn't compare sizes, so mksquashfs runs with `-exit-on-error`: a file it can't read stops the build instead of being packed empty.
 - **Manifest checks:** the runner refuses a `manifest.json` whose `source_sha256` doesn't match the current patch sources, and verifies the stock, patched and payload hashes against it.
 - **Guards:** the builder rejects any `patch/contexts.inc` name that isn't a window name in the stock rootfs UI assets, so an allowlist typo can't silently disable a screen. Widget offsets and shared ABI constants live in `patch/offsets.inc`, which both the payload and the test mocks read.
 - **Limits:** instruction counts are mocked-service measurements, not hardware latency.
@@ -223,7 +233,7 @@ python3 test/unit/report.py --survivors /tmp/survivors.txt  # score, table, each
 
 - **Needs no stock firmware:** the fixtures in `test/unit` are synthetic, and the stock ZIP is neither fetched nor kept. A function that pins a Shanling file's hash or links against one carries `# pragma: no mutate block` on its `def` line, so it has no mutants: `compile_payload`, `patch_asset`, `compile_common` and `patch_player`. They stay with the scripts above, which need a build. A new one gets the same pragma.
 - **Keep tests behind the fence:** a mutant changes a command before it runs, and `q2remote`'s commands are shell scripts for a live Q2. `test/unit/conftest.py` refuses every process but the compilers, along with sockets and signals, and hides `Q2_HOST`. `test/remote.py` runs real commands through a real shell, so it stays out of `test/unit`.
-- **`build()`** carries `# pragma: no mutate block`. mutmut writes out a whole copy of a function per mutant, so its 440 lines alone made a 96 MB file that never finished generating. The pragma is on art.py's `wave()` too: only `WAVES` calls it, at import, before mutmut can switch a mutant on, so all 21 of its mutants survived.
+- **`build()` and `patch_demo()`** carry `# pragma: no mutate block`. mutmut writes out a whole copy of a function per mutant, so one this long never finishes generating (440 lines made a 96 MB file). The pragma is on art.py's `wave()` too: only `WAVES` calls it, at import, before mutmut can switch a mutant on, so all 21 of its mutants survived.
 - **Survivors are not all gaps.** Most left are equivalent (`<I` as `<i` on a word under 2^31).
 
 ### C
@@ -262,7 +272,7 @@ All 9,753 took 27 minutes one file after another, pinned with `CMUT_CPUS` to fou
 
 The order for the rest:
 
-1. The rest of `test/fw`'s files, by size: `navigation.c` and `playback.c` among them. `test/patch.py` takes about 3.5 minutes a run and needs a stock build, so it can't run per mutant in public CI.
+1. The rest of `test/fw`'s files, by size: `navigation.c` and `playback.c` among them. `test/patch.py` takes about 100 seconds a run and needs a stock build, so it can't run per mutant in public CI.
 2. `coverflow.c` and the `peq*` files, through `test/coverflow.py` and `test/peq.py`, which need the 32-bit libraries.
 
 ## Coverage
@@ -270,7 +280,7 @@ The order for the rest:
 Both workflows count what their stock-free runs reach and fail under a floor, and each run's summary has the table.
 
 - **`tools/`:** `tests.yml` runs `test/unit` under [coverage.py](https://coverage.readthedocs.io), every branch counted, and fails under `fail_under` in `pyproject.toml`. The functions with `# pragma: no mutate block` on their def line and the command lines are left out, so the floor is all of the rest.
-- **C:** `firmware.yml` runs `test/fw` and the host suites with `test/coverage/cc` first on `PATH`: `cc` with gcov counters, which keeps each compile's counts under `$Q2_COV` when a suite deletes its build folder. [gcovr](https://gcovr.com) reads them, fails under the line and branch floors in the workflow, and uploads the per-line pages as `c-coverage`. The ASan run isn't counted. Most of `navigation.c` is `test/patch.py`'s, which needs a stock build, so it stays low here.
+- **C:** `firmware.yml` runs `test/fw` and the host suites with `test/coverage/cc` first on `PATH`: `cc` with gcov counters, which keeps each compile's counts under `$Q2_COV` when a suite deletes its build folder. [gcovr](https://gcovr.com) reads them, fails under the line and branch floors in the workflow, and uploads the per-line pages as `c-coverage`. The ASan run isn't counted.
 - **Floors:** they catch a collapse (a suite or the wrapper that stopped counting), not each change, so they sit a little under the measured figures: the C's are 98% of lines and 87% of branches, under the 98.7% and 88.1% a run on GitHub counts. Raise one by hand when the measured figure is well clear of it. The host suites run only counted in CI; `test/fw` also runs plain under ASan.
 
 ```sh

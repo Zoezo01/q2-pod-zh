@@ -6,14 +6,15 @@ import ctypes as C
 import pytest
 
 from test_addon import Ap
-from test_nav_library_pages import Up
+from test_nav_library_pages import PROMPT, Up, call, ui  # noqa: F401 (ui: a fixture)
 from test_scrobble import ACCOUNT, HEADER, INI, LB_ONLY, LOG, Card, Net, Upload, config, line
 
 SOCK = b'/tmp/q2-vault.sock'
 S_IFSOCK, S_IFLNK = 0o140000, 0o120000
 CALL = 'fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fread fw_fclose fw_pthread_mutex_unlock'.split()
 RETIRE = ('fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fopen fw_fwrite fw_fread fw_ferror fw_fflush fw_fileno fw_fsync '
-          'fw_fclose fw_fseek fw_fopen fw_fread fw_fwrite fw_fclose fw_fflush fw_fileno fw_fsync fw_fclose fw_rename fw_pthread_mutex_unlock '
+          'fw_fclose fw_fseek fw_fopen fw_fread fw_fwrite fw_fclose fw_fflush fw_fileno fw_fsync fw_fclose fw_rename '
+          'fw_fopen fw_fileno fw_fsync fw_fclose fw_pthread_mutex_unlock '
           'fw_pthread_join').split()
 
 
@@ -112,9 +113,10 @@ def test_without_a_secrets_app_the_upload_is_main_s(fw, values, reads):
     read = config(fw, values)
     card, net = Card(fw, {LOG: HEADER + line()}), Net(fw)
     assert Upload(fw).run() == (1, 1, 1)
-    names = [n for n, _ in fw.calls() if n not in ('tk_snprintf',) and not n.startswith(('fw_curl', 'fw_MD5'))]
+    names = [n for n, _ in fw.calls() if n not in ('tk_snprintf', 'fw_access') and not n.startswith(('fw_curl', 'fw_MD5'))]
     assert names == ['toolsReadConfig'] * reads + ['fw_pthread_create'] + CALL + RETIRE
-    assert len(read) == reads and card.opened == [(LOG, 'rb'), (LOG, 'rb'), (LOG + '.tmp', 'wb'), (LOG + '.sent', 'ab')]
+    assert len(read) == reads and card.opened == [
+        (LOG, 'rb'), (LOG, 'rb'), (LOG + '.tmp', 'wb'), (LOG + '.sent', 'ab'), (LOG, 'r')]
     assert len(net.to('listenbrainz')) == 1 and fw.var('scrobble__up', Up).app == b''
 
 
@@ -184,6 +186,64 @@ def test_nothing_to_upload_moves_nothing(fw):
     assert result == (1, 1, 0) and not vault.requests
 
 
+class Unsure(App):
+    """A secrets app whose answers, by op and by what it was last given to keep, are answer's."""
+    def __init__(self, fw, answer):
+        super().__init__(fw)
+        self.answer = answer
+
+    def recv(self, fd, buf, n, *_):
+        if self.out is None:
+            _, op, body = self.req.split(b'\n', 2)
+            self.requests.append((op.decode(), body))
+            self.copy = body if op == b'put' else self.copy
+            self.out = b'Q2VAULT/1\n' + self.answer(op, self.copy)
+        return super().recv(fd, buf, n)
+
+
+@pytest.mark.parametrize('kept', [lambda copy: copy + b'x', lambda copy: copy[:-2] + b'x\n', lambda copy: copy[:-2]],
+                         ids=['longer', 'different', 'cut'])
+def test_logins_the_app_does_not_give_back_as_put_stay_on_the_card(fw, kept):
+    """docs/internals.md: put in the app and read back. Offered for removal on its word alone, they could be gone from
+    both places."""
+    card = Card(fw, {INI: FILE, LOG: HEADER + line()})
+    ini(fw, card)
+    Net(fw)
+    vault = Unsure(fw, lambda op, copy: b'ok\n' if op == b'put' else b'none\n' if copy is None else b'ok\n' + kept(copy))
+    assert Upload(fw).run() == (1, 1, 1) and [op for op, _ in vault.requests] == ['get', 'put', 'get']
+    assert fw.var('scrobble__up', Up).ask == 0 and strip(fw) == 0 and card.files[INI] == FILE
+
+
+def test_an_app_that_can_t_open_its_copy_yet_is_asked_again_and_sends_nothing(fw):
+    """Any status but ok and none is no answer: the copy may well be there, so the user isn't told to type it again."""
+    fw.mock('fw_usleep', lambda *_: 0)
+    card = Card(fw, {INI: STRIPPED, LOG: HEADER + line()})
+    ini(fw, card)
+    net, vault = Net(fw), Unsure(fw, lambda op, copy: b'locked\n')
+    assert Upload(fw).run() == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert len(vault.requests) == 60 and fw.fn('scrobble_missing', C.c_int)() == 2
+
+
+def test_remove_takes_the_logins_off_the_card_and_says_so(fw, ui):  # noqa: F811
+    """Upload Scrobbles, its report, the prompt and Remove."""
+    card = Card(fw, {INI: FILE, LOG: HEADER + line()})
+    ini(fw, card)
+    Net(fw), App(fw)
+    said, threads = [], []
+
+    def dialog(name, info, *_):
+        said.append(C.string_at(info + 8).decode())
+        return 10 if said[-1] == PROMPT else 0
+    fw.mock('navigator_to_with_context', dialog)
+    fw.mock('get_wifisignal', lambda *_: 1)
+    fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: threads.append(fn) or 0)
+    call(fw, 'upload_scrobbles')
+    C.CFUNCTYPE(C.c_void_p, C.c_void_p)(threads.pop())(None)
+    ui.fire('upload_wait')
+    assert said == ['Uploading scrobbles', 'Scrobbles sent: 1', PROMPT, 'Logins removed from the card']
+    assert card.files[INI] == STRIPPED
+
+
 @pytest.mark.parametrize('why', ['no app', 'none saved', 'not answering', "Last.fm's gone", 'another user', 'no API pair'])
 def test_a_marked_section_left_without_its_logins_sends_nothing(fw, why):
     """Nothing goes, not even to ListenBrainz with its token in the file, so no listen leaves the log for one service."""
@@ -195,6 +255,22 @@ def test_a_marked_section_left_without_its_logins_sends_nothing(fw, why):
     assert fw.fn('scrobble_missing', C.c_int)() == (2 if why == 'not answering' else 1)  # 2: Upload Scrobbles says so
     if why == 'no app':
         assert not fw.calls('fw_socket') and not fw.calls('fw___lxstat')
+
+
+LASTFM_ALONE = b'[LASTFM]\nSECRETS=1\nUSER=u\nAPI_KEY=key\nAPI_SECRET=sec\n'
+
+
+@pytest.mark.parametrize('copy', [b'USER=u\nSESSION_KEY=SK123\n', COPY], ids=['its own', "an old ListenBrainz token's too"])
+def test_last_fm_alone_uploads_from_the_app_and_to_last_fm_alone(fw, copy):
+    result, card, net, vault = run(fw, LASTFM_ALONE, copy=copy)
+    assert result == (1, 1, 1) and net.forms()[-1]['sk'] == 'SK123' and not net.to('listenbrainz')
+    assert fw.fn('scrobble_missing', C.c_int)() == 0
+
+
+def test_a_copy_without_the_listenbrainz_token_sends_nothing_to_last_fm_either(fw):
+    result, card, net, vault = run(fw, STRIPPED, copy=b'USER=u\nSESSION_KEY=SK123\n')
+    assert result == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert fw.fn('scrobble_missing', C.c_int)() == 1
 
 
 def test_a_session_key_link_last_fm_saved_wins_and_moves_in(fw):
@@ -224,17 +300,26 @@ def test_only_a_socket_root_owns_is_asked(fw, mode, uid):
 def test_remove_takes_every_line_stock_reads_off_the_card(fw, file):
     result, card, net, vault = run(fw, file)
     assert result == (1, 1, 1) and strip(fw) == 1
+    assert card.opened[-1][0] == INI
+    assert [name for name, _ in fw.calls() if name in ('fw_rename', 'fw_fsync')][-2:] == ['fw_rename', 'fw_fsync']
     left = card.files[INI]
     assert b'tok' not in left and b'p&w' not in left and b'SK123' not in left
     assert b'key' in left and b'sec' in left  # the API pair stays
     assert left.count(b'SECRETS=1') == 2 and b'u' in left
 
 
-@pytest.mark.parametrize('fail', ['write:/mnt/mmc/.scrobble.ini.tmp', 'sync', 'rename'])
+@pytest.mark.parametrize('fail', ['write:/mnt/mmc/.q2/data/scrobble.ini.tmp', 'sync', 'rename'])
 def test_a_remove_that_fails_leaves_the_file(fw, fail):
     result, card, net, vault = run(fw, FILE)
     card.fail.add(fail)
     assert strip(fw) == 0 and card.files[INI] == FILE and INI + '.tmp' not in card.files
+
+
+def test_remove_does_not_confirm_the_rewrite_after_a_failed_final_sync(fw):
+    _, card, _, _ = run(fw, FILE)
+    fw.mock('fw_fsync', lambda fd, *_: -1 if card.open[fd][0] == INI else 0)
+    assert strip(fw) == 0 and INI in card.files and INI + '.tmp' not in card.files
+    assert card.files[INI] != FILE  # already renamed, so no claim that the old file survived
 
 
 def test_remove_fails_when_stock_still_reads_a_login_there(fw):
@@ -277,7 +362,7 @@ def test_the_app_is_woken_on_the_ui_thread(fw):
     ini(fw, card)
     App(fw, COPY)
     ap = fw.var('addon__ap', Ap)
-    ap.a[0].bin, ap.a[0].run, ap.a[0].pid = b'/mnt/mmc/.vault/q2-vault', b'/bin/sh /mnt/mmc/.vault/run', b'/tmp/q2-vault'
+    ap.a[0].bin, ap.a[0].run, ap.a[0].pid = b'/mnt/mmc/.vault/q2-vault', b'Q2_APP_DIR=/mnt/mmc/.vault /bin/sh /mnt/mmc/.vault/run', b'/tmp/q2-vault'
     fw.mock('fw_system', lambda *_: 0)
     assert fw.fn('scrobble_start', C.c_int)() == 1
     names = [n for n, _ in fw.calls() if n in ('fw_system', 'fw_pthread_create')]

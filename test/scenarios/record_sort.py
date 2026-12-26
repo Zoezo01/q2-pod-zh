@@ -73,11 +73,39 @@ class RowsMachine(Machine):
         assert all(bytes(self.u.mem_read(r, 0x58)) == self.before[self.get(r)] for r in self.rows)
 
 
+instructions = 0
+def count_block(u, address, size, unused):
+    global instructions
+    instructions += size // 4
+
 for case in ALBUM_ORDER:  # stock's questions and order, every row whole, nothing handed to stock's sort
     m = RowsMachine(case['keys'], case['discs'])
+    m.u.hook_add(UC_HOOK_BLOCK, count_block)
     m.sort()
     assert m.asked == case['count'] and fnv(m.serials()) == case['order'] and not m.stock, (case['n'], m.asked)
+    assert not any(c[0] == 'memcpy' for c in m.calls)  # copies of one row and swaps stay in the sorter
     m.whole()
+cost_line('album record sorts', instructions)
+assert instructions < 375_000, instructions  # 379k with a copy of each pivot
+# Already ordered tracks still get both comparisons, without saving or shifting a row.
+m = RowsMachine(range(200), [0] * 200)
+instructions = 0
+m.u.hook_add(UC_HOOK_BLOCK, count_block)
+m.sort()
+assert m.serials() == list(range(200)) and m.asked == 398 and instructions < 13_000, instructions
+m.whole()
+# Inserting at the front of a reverse-sorted list shifts 19,900 rows.
+# Move each contiguous part together, including across several block boundaries.
+m = RowsMachine(range(200, 0, -1), [0] * 200)
+instructions = 0
+m.u.hook_add(UC_HOOK_BLOCK, count_block)
+m.sort()
+assert m.serials() == list(range(199, -1, -1)) and m.asked == 199
+assert instructions < 145_000, instructions  # 148k rebuilding the gap address in each block
+m.whole()
+copies = [c for c in m.calls if c[0] in ('memcpy', 'memmove')]
+assert len(copies) < 3500 and any(c[3] == 15 * 0x58 for c in copies)
+passed()
 m = RowsMachine([2, 9, 1, 9], [0] * 4)
 m.sort(less=OFTEN_LESS)
 assert m.serials() == [1, 3, 0, 2] and not m.stock
@@ -87,6 +115,7 @@ m = RowsMachine([0, 0], [0, 0])
 for r, kind in zip(m.rows, (8, 4)): m.word(r + 0x34, kind)
 m.sort(less=FOLDER_LESS)
 assert m.serials() == [1, 0] and not m.stock
+assert not any(c[0] in ('memcpy', 'memmove') for c in m.calls)  # adjacent rows exchange in place
 passed()
 # another element type, part of a deque, or no comparator: stock's algo_sort_if gets the call as it came, word for word,
 # with no row read or moved

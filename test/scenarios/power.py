@@ -1,5 +1,9 @@
 """Power: idle sleep by screen and playback state, the dark wheel, the watchdog record and Smart Wi-Fi."""
 from q2emu import *
+from build import LOW_BATTERY
+
+assert struct.unpack_from('<I',demo,fileoff(demo,LOW_BATTERY[0]))[0]==jal(payload_syms['ringnav_low_battery'])
+passed()
 
 # The screen-off pass idles SCREEN_OFF_SLEEP_MS, and a screen-on pass with no input or animation for
 # IDLE_MS idles IDLE_SLEEP_MS. No file is touched.
@@ -198,13 +202,13 @@ m.pass_(SW_IDLE-1); assert not m.switch(); m.pass_(SW_POLL); assert m.switch()==
 # Any other write passes the hook untouched, Smart Wi-Fi's radio off or not.
 m.calls=[]; assert m.call(address=syms['write_int_config'],args=(3,m.string('SYSSET'),m.string('BACKLIGHT'),0),gap=0)==0
 assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(3,'SYSSET','BACKLIGHT')] and m.flag()==0; passed()
-# The row, after Charge Limit: off by default and saved as SMARTWIFI. Turned off while Smart Wi-Fi has
+# The row after Battery & Charging: off by default and saved as SMARTWIFI. Turned off while Smart Wi-Fi has
 # the radio off, the user's Wi-Fi comes back, unsaved, and is left alone.
 m,rows,texts,icons,click=settings_page('power','scroll_view_powermanager',cls=SmartMachine,config={'SMARTWIFI':'0'})
-assert texts()==['Standby Limit: Standby Off','Charge Limit (80%)','USB DAC Charging: Off','Smart Wi-Fi','system_carmode','Battery History'] and icons[3]=='wifiset_wifi'
-assert switch_image(m,rows[3])=='switch_off' and click(3)==[(1,'Q2POD','SMARTWIFI')] and switch_image(m,rows[3])=='switch_on'
+assert texts()==['Standby Limit: Standby Off','Battery & Charging','Smart Wi-Fi','system_carmode'] and icons[2]=='wifiset_wifi'
+assert switch_image(m,rows[2])=='switch_off' and click(2)==[(1,'Q2POD','SMARTWIFI')] and switch_image(m,rows[2])=='switch_on'
 m.pass_(1); m.pass_(SW_IDLE); assert m.flag()==0
-assert click(3)==[(0,'Q2POD','SMARTWIFI')] and switch_image(m,rows[3])=='switch_off'
+assert click(2)==[(0,'Q2POD','SMARTWIFI')] and switch_image(m,rows[2])=='switch_off'
 m.pass_(SW_POLL); assert m.switch()==['networkStart'] and m.flag()==1
 m.pass_(SW_IDLE); m.pass_(SW_IDLE); assert not m.switch(); passed()
 # The user's own off: saved, and Smart Wi-Fi never brings it back.

@@ -4,13 +4,14 @@ import datetime
 import random
 import re
 import struct
+import unicodedata
 
 import pytest
 
 import host
 from conftest import POD, text, Game, key_event, opus, pod_value, stock_stub
 from test_nav_painters import comments, mapped, strings
-from conftest import FNV_PRIME, O, Deques, Files, channels_low_first, claim, fnv1a, in_fork, rgba  # noqa: F401
+from conftest import FNV_PRIME, O, Deques, Files, Rows, channels_low_first, claim, fnv1a, in_fork, rgba  # noqa: F401
 
 STOCK_RED = O['STOCK_RED']
 PAPER, INK = O['LIGHT_PAPER'], O['LIGHT_INK']
@@ -539,6 +540,26 @@ def test_a_bluetooth_level_is_saved_under_its_device_and_comes_back_with_it(fw):
     assert volume.value == 70
 
 
+def test_a_second_headphone_s_level_loads_though_stock_set_the_output_to_bluetooth_again(fw):
+    """Stock moves the output with the new device already in the link list (bt_volume.c). From Bluetooth to Bluetooth no
+    level loads there, so the device must still be new to the next look."""
+    config, now = Config(fw, **{A_KEY.decode(): b'60', B_KEY.decode(): b'20'}), [1000]
+    fw.mock('stock_write_config_trampoline', lambda v, s, k, *_: config.values.__setitem__(C.string_at(k), b'%d' % v) or 0)
+    fw.mock('time_now_ms', lambda *_: now[0])
+    way = [0]
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    fw.var('g_maxvolume', C.c_ubyte).value = 100
+    volume, output = fw.var('g_volume', C.c_ubyte), fw.fn('ringnav_output', C.c_int, C.c_int)
+    for mac, want in ((A_MAC, 60), (B_MAC, 20), (A_MAC, 60)):
+        bt_device(fw, mac)
+        output(1)
+        way[0] = 1
+        now[0] += 500
+        fw.fn('bt_device_poll', None)()
+        assert volume.value == want and fw.calls('device_set_volume')[-1][1][0] == want
+    assert (config.values[A_KEY], config.values[B_KEY]) == (b'60', b'20')
+
+
 def test_the_device_look_waits_and_leaves_the_wire_alone(fw):
     now, way = [1000], [0]
     bt_device(fw, A_MAC)
@@ -881,6 +902,53 @@ def test_gbk_text_any_bytes(fw, heap):
     for data in hostile(random.Random(0x6b), SEEDS, 3000):
         block = heap.string(data)
         assert check(block) == gbk_like(data)
+        heap.free(block)
+
+
+KANA = [chr(c) for c in range(0x3000, 0x3100) if not unicodedata.combining(chr(c))]  # the CJK marks beside them too
+
+
+def test_a_kana_and_its_mark_become_unicode_s_one_letter(fw, heap):
+    """Every character of the kana blocks under either mark, against Python's own NFC; a pair with no letter of its
+    own keeps its mark. V1.39 made E3 82 C0, no UTF-8, of the katakana ta and U+3099."""
+    compose = fw.fn('ringnav_kana', None, C.c_void_p)
+    for kana in KANA:
+        for mark in '\u3099\u309a':
+            text = 'x' + kana + mark + 'y'
+            block = heap.string(text.encode())
+            compose(block)
+            assert C.string_at(block).decode() == unicodedata.normalize('NFC', text), (hex(ord(kana)), hex(ord(mark)))
+            heap.free(block)
+
+
+@pytest.mark.parametrize('text, want', [
+    ('\u30bf\u3099\u30f3\u30b9', 'ダンス'), ('\u30a6\u3099\u30a1', 'ヴァ'), ('は\u309a' * 32, 'ぱ' * 32), ('バンド', 'バンド'),
+    ('\u3099', '\u3099'), ('か', 'か'), ('é\u3099', 'é\u3099'), ('~\u309a', '~\u309a'), ('\u00bf\u3099', '\u00bf\u3099'),
+    ('は\u309a\u3099', 'ぱ\u3099'), ('\U0001f3b5\u3099か\u3099', '\U0001f3b5\u3099が'),
+])
+def test_a_mark_takes_only_its_own_kana(fw, heap, text, want):
+    block = heap.string(text.encode())
+    fw.fn('ringnav_kana', None, C.c_void_p)(block)
+    assert C.string_at(block).decode() == want
+
+
+def test_kana_marks_in_exact_size_buffers(fw, heap):
+    """Any text of kana, marks and others: UTF-8 stays UTF-8 and is its NFC, an unmarked string is as it was, and no byte is read or written
+    past the block."""
+    compose = fw.fn('ringnav_kana', None, C.c_void_p)
+    rng = random.Random(0x3099)
+    pool = [*KANA, *'\u3099\u309a' * 40, *'ab~\x7f', '\xbf', '\u07ff', '\uffff', '\u4e2d', '\U0001f3b5']
+    for _ in range(3000):
+        text = ''.join(rng.choice(pool) for _ in range(rng.randrange(1, 24)))
+        block = heap.string(text.encode())
+        compose(block)
+        assert C.string_at(block).decode() == unicodedata.normalize('NFC', text)
+        heap.free(block)
+    for raw in hostile(rng, [s.encode() for s in ('か\u3099は\u309a', '\u3099', 'a\u309a\u3099b', 'バンド')]):
+        block = heap.string(raw)
+        compose(block)
+        got = C.string_at(block)
+        assert len(got) <= len(raw) and (got == raw or b'\xe3\x82\x99' in raw or b'\xe3\x82\x9a' in raw)
         heap.free(block)
 
 
@@ -1573,6 +1641,15 @@ def test_song_folder_refuses(fw, heap, path):
     assert song_folder(fw, heap, path)[0] == 0
 
 
+def test_a_shorter_folder_after_a_longer_one_keeps_none_of_it(fw, heap):
+    """The hold menu reads every song's folder into one buffer."""
+    keep, out = [], heap.string(b'', 1024)
+    song_folder(fw, heap, b'/mnt/mmc/x.flac')  # each folder is there
+    folder = fw.fn('song_folder', C.c_int, C.c_void_p, C.c_void_p)
+    assert folder(record(keep, b'/mnt/mmc/Music/Artist/Album/a.flac'), out) == 5
+    assert folder(record(keep, b'/mnt/mmc/Music/b.flac'), out) == 3 and C.string_at(out) == b'/mnt/mmc/Music'
+
+
 def test_song_folder_of_a_record_with_no_path(fw, heap):
     assert song_folder(fw, heap, None)[0] == 0
 
@@ -1629,6 +1706,7 @@ class Wifi:
 
 @pytest.mark.parametrize('data, dbm', [
     (b'signal_strength:75\n', -25), (b'x\nsignal_strength:0\n', -100), (b'signal_strength:100', 0), (b'signal_strength:', -100),
+    (b'signal_strength: \t75 \n', -25), (b'signal_strength: 101', 0), (b'signal_strength:' + b'9' * 400, 0),
     (b'no such line', 0), (b'', 0), (b'x' * 600 + b'signal_strength:9', 0), (b'x' * 490 + b'signal_strength:9', -91),
     (b'x' * 494 + b'signal_strength:9', -91), (b'x' * 495 + b'signal_strength:9', -100),  # read cut after the colon
 ])
@@ -2170,29 +2248,35 @@ def listen_key(path, cue=0):
 def ranked_songs(fw, songs):
     index = (C.c_ushort * (2 * O['PLAYS_SLOTS']))()
     assert fw.fn('library_lists__plays_index', C.c_int, C.c_void_p)(index)
-    idx, score = (C.c_int * O['PLAYS_TOP'])(), (C.c_uint * O['PLAYS_TOP'])()
-    top = fw.fn('library_lists__mp_rank', C.c_int, *([C.c_void_p] * 4))(songs, idx, score, index)
-    return list(idx[:top])
+    deques = Rows(fw)
+    queue = deques.rows(songs)
+    rank = (C.c_uint * 2 * O['PLAYS_TOP'])()
+    top = fw.fn('library_lists__mp_rank', C.c_int, *([C.c_void_p] * 3))(queue, rank, index)
+    assert len(deques[queue]) == deques.live() == top and deques.peak == len(songs)
+    original = {C.string_at(r, O['REC_SIZE']): i for i, r in enumerate(songs)}
+    return [original[C.string_at(r, O['REC_SIZE'])] for r in deques[queue]]
 
 
 def test_most_played_ranks_by_count_then_recency(fw, st, scratch):
-    keep, deques = [], Deques(fw)
+    keep = []
     songs = [record(keep, b'/m/%d' % i) for i in range(5)]
     plays = (C.c_uint * 1024).from_address(C.addressof(fw.var('st', C.c_char)) + scratch['plays'])
     st('plays_read', C.c_uint).value = 1
     for slot, (i, n) in enumerate(((1, 2), (3, 9), (0, 2))):  # most recently counted first
         plays[2 * slot], plays[2 * slot + 1] = listen_key(b'/m/%d' % i), n
-    assert ranked_songs(fw, deques.new(songs)) == [3, 1, 0]
+    assert ranked_songs(fw, songs) == [3, 1, 0]
 
 
-def test_most_played_keeps_the_top_100(fw, st, scratch):
-    keep, deques = [], Deques(fw)
+@pytest.mark.parametrize('order', [list(range(149, -1, -1)), [*range(1, 100), 0, *range(100, 150)],
+                                   random.Random(23).sample(range(150), 150)], ids=['reverse', 'cycle', 'mixed'])
+def test_most_played_keeps_the_top_100(fw, st, scratch, order):
+    keep = []
     songs = [record(keep, b'/m/%d' % i) for i in range(150)]
     plays = (C.c_uint * 1024).from_address(C.addressof(fw.var('st', C.c_char)) + scratch['plays'])
     st('plays_read', C.c_uint).value = 1
-    for i in range(150):
-        plays[2 * i], plays[2 * i + 1] = listen_key(b'/m/%d' % i), i + 1
-    assert ranked_songs(fw, deques.new(songs)) == list(range(149, 49, -1))
+    for i, track in enumerate(reversed(order)):
+        plays[2 * i], plays[2 * i + 1] = listen_key(b'/m/%d' % track), i + 1
+    assert ranked_songs(fw, songs) == order[:100]
 
 
 # Ratings.
@@ -2243,7 +2327,7 @@ def test_a_rating_table_that_could_not_be_read_is_never_written_over(ratings):
 
 def test_a_rating_lookups_failed_read_doesnt_count_toward_a_set_aside(fw, ratings):
     files, keep, kept = ratings
-    fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in files.files else -1)
+    fw.mock('fw_access', files.access)
     old = struct.pack('<I', 0x100 | 2).ljust(O['RATE_SLOTS'] * 4, b'\0')
     files.files['/mnt/data/ringnav-ratings'], files.fail_open = old, 5
     for _ in range(5):
@@ -2481,16 +2565,14 @@ def test_era_name(fw, decade, name):
 
 
 # Playlists and SQL rows.
-def playlist_delete(fw, sql_fail=(), confirm=10, row_=0, ids=(3,)):
-    keep, deques = [], Deques(fw)
+def playlist_delete(fw, sql_fail=(), confirm=10, id_=3):
     sql = Sql(fw, fail=sql_fail)
     seen = []
     def navigate(name, *_):
         seen.append(C.string_at(name))
         return confirm if b'confirm' in seen[-1] else 0
     fw.mock('navigator_to_with_context', navigate)
-    fw.mock('widget_get_prop_int', lambda *_: row_)
-    fw.var('fw_ctx_p_deque_playlist', C.c_uint).value = deques.new([record(keep, id_=i) for i in ids])
+    fw.mock('widget_get_prop_int', lambda *_: id_)
     fw.fn('ringnav_playlist_delete', C.c_int, C.c_void_p, C.c_void_p)(None, None)
     return sql, seen
 
@@ -2535,9 +2617,26 @@ def test_a_failed_delete_rolls_back_and_says_so(fw):
     assert sql.log[-1] == b'rollback' and not fw.calls('navigator_back') and seen[-1] == b'dialog/msginfo_dialog'
 
 
-@pytest.mark.parametrize('row_, ids', [(-1, (3,)), (1, (3,)), (0, (100,)), (0, (-1,))])
-def test_a_row_that_is_no_playlist_is_left(fw, row_, ids):
-    sql, seen = playlist_delete(fw, row_=row_, ids=ids)
+@pytest.mark.parametrize('fail, says', [((), b'Playlist deleted'), ((b'delete',), b'Could not delete playlist'),
+                                        ((b'commit',), b'Could not delete playlist')])
+def test_a_delete_is_called_done_only_once_it_is(fw, fail, says):
+    Sql(fw, fail=fail)
+    said = []
+
+    def navigate(name, info, *_):
+        if b'confirm' in C.string_at(name):
+            return 10
+        said.append(C.string_at(info + 8))
+        return 0
+    fw.mock('navigator_to_with_context', navigate)
+    fw.mock('widget_get_prop_int', lambda *_: 3)
+    fw.fn('ringnav_playlist_delete', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert said == [says] and len(fw.calls('navigator_back')) == (not fail)
+
+
+@pytest.mark.parametrize('id_', [-1, 100])
+def test_a_page_of_no_playlist_deletes_nothing(fw, id_):
+    sql, seen = playlist_delete(fw, id_=id_)
     assert not sql.log and not seen
 
 
@@ -2667,6 +2766,11 @@ def test_every_id_taken_is_refused(fw):
 
 def test_a_failed_insert_says_so(fw):
     made, sql = create(fw, b'Mine', fail=(b'insert',))
+    assert made == -1 and sql.log[-1] == b'rollback'
+
+
+def test_a_new_playlist_whose_commit_fails_is_none(fw):
+    made, sql = create(fw, b'Mine', fail=(b'commit',))
     assert made == -1 and sql.log[-1] == b'rollback'
 
 
@@ -2836,6 +2940,7 @@ def test_a_retry_comes_sooner_with_more_listens(fw):
 
 def auto(fw, now, wifi=1, flag=b'', page=0):
     fw.mock('time_now_ms', lambda *_: now)
+    fw.var('g_wififlag', C.c_ubyte).value = 1
     fw.mock('get_wifisignal', lambda *_: wifi)
     fw.mock('navigator_window_is_exist', lambda *_: page)
     Config(fw, AUTO=flag)
@@ -3064,6 +3169,15 @@ def test_an_edge_press_ends_centres_click(fw, st):
     assert st('centre_rim').value == 0  # a late edge press leaves the click
 
 
+def test_centre_clicks_again_after_a_press_whose_release_was_lost(fw, st):
+    gate = Gate(fw, 'chord_gate')
+    gate(DOWN, KEY_CENTER), gate(DOWN, KEY_PLAY, 30)  # the rim's Centre: no click; its release never comes
+    gate(UP, KEY_PLAY, 50)
+    assert st('centre_rim').value == 1
+    gate(DOWN, KEY_CENTER, 1000)
+    assert st('centre_rim').value == 0
+
+
 def test_a_ghost_after_return_held_is_dropped_whole(fw):
     gate = Gate(fw, 'chord_gate')
     gate(DOWN, KEY_RETURN), gate(UP, KEY_RETURN, 700)
@@ -3154,6 +3268,20 @@ def test_a_remote_key_passes_the_buttons_lock(fw, post, guard):
     assert seen == [0] and lock.value == 1
     send(None, input_event(DOWN, KEY_PLAY, 5000))
     assert seen == [0, 1]
+
+
+def test_a_remote_key_s_release_passes_the_buttons_lock_too(fw, post, guard):
+    """docs/internals.md: SyncLink's keys are posted as a press and a release, and stock acts on the release (#113)."""
+    lock, seen = fw.var('g_keylock_flag', C.c_ubyte), []
+    lock.value = 1
+    fw.mock('stock_input_trampoline', lambda wm, e, *_: seen.append(lock.value) and 0)
+    send = fw.fn('ringnav_input', C.c_int, C.c_void_p, C.c_void_p)
+    post(KEY_PLAY), post(KEY_PLAY)  # from 1001 to 1002, and to 1004
+    send(None, input_event(DOWN, KEY_PLAY, 1001))
+    send(None, input_event(UP, KEY_PLAY, 1003))
+    assert seen == [0, 0] and lock.value == 1
+    send(None, input_event(UP, KEY_PLAY, 5000))  # the button's own
+    assert seen == [0, 0, 1]
 
 
 def test_a_dropped_key_never_reaches_stock(fw, guard):

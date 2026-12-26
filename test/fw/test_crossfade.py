@@ -50,6 +50,7 @@ class Shared:
         fw.mock('fw_write', lambda fd, data, n, *_: -1 if self.full else n)
         fw.mock('fw_mmap', lambda at, n, prot, flags, fd, *_: C.addressof(self.made[fd][1]))
         fw.mock('fw_rename', self.rename)
+        fw.mock('fw_unlink', lambda path, *_: 0 if self.files.pop(C.string_at(path).decode(), None) else -1)
 
     def open(self, path, *_):
         fd = 10 + len(self.made)
@@ -169,6 +170,25 @@ def test_the_fade_s_word_is_made_once_however_many_fades_follow(fade):
     fade.load('A', 'B', 'B', 'C')
     assert [fade.fade(pos) for pos in range(3)] == [7000, 0, 7000]  # another album, the same, another
     assert len(fade.shared.renamed) == 1
+
+
+def test_a_fade_an_earlier_demo_left_is_gone_before_the_player_can_map_it(fw, fade):
+    """Rockbox and back: demo and hciplayer are new, /tmp is not. The player mapped the old word and kept it, fading
+    inside an album and cutting a queue's last song short, with Crossfade off too."""
+    fade.shared.files[XFADE] = C.c_int(7000)
+    fw.fn('xfade_boot', None)()
+    assert XFADE not in fade.shared.files
+    fade.load('A', 'A', 'B')
+    assert fade.fade(0) == 0 and XFADE not in fade.shared.files  # an album stays gapless
+    assert fade.fade(1) == 7000 and len(fade.shared.renamed) == 1  # this demo's, the one the player will map
+
+
+@pytest.mark.parametrize('path', [MONO, SWAP])
+def test_a_mono_or_swap_an_earlier_demo_left_is_gone_before_the_player_can_map_it(fw, fade, path):
+    """The player keeps the first file it maps, so an old one left Mono Audio and Swap L/R doing nothing."""
+    fade.shared.files[path] = C.c_int(0)
+    fw.fn('xfade_boot', None)()
+    assert path not in fade.shared.files
 
 
 def test_a_fade_s_word_that_cannot_be_mapped_is_never_put_in_place(fw, fade):
@@ -743,6 +763,40 @@ def test_a_drag_plays_each_value_and_saves_once_the_page_closes(fw):
     assert page.config.written == [('XFADESEC', 11)]
 
 
+def test_width_previews_the_wheel_and_touch_and_only_saves_on_close(fw):
+    shared = Shared(fw)
+    page = opened(fw, 8)
+    assert page.text[page.title] == 'Stereo Width' and page.label() == '100%'
+    assert [fw.doubles(f'slider_set_{k}')[-1] for k in ('min', 'max', 'step', 'value')] == [0, 20, 1, 10]
+    before = len(fw.calls('widget_lookup'))
+    page.key(NEXT)
+    rows = {C.string_at(args[1]) for _, args in fw.calls('widget_lookup')[before:]}
+    assert rows == {b'label_xfade', b'label_wheel', b'label_resumemin'}
+    assert page.label() == '105%' and shared['/tmp/q2crossfeed'] == 17 << 3
+    for pos in (*range(21), 15):
+        page.shows = pos
+        page.fire('slider_bootvol', CHANGING)
+        saved = pos // 2 + (11 if pos % 2 else 0)
+        assert page.label() == f'{50 + 5 * pos}%' and shared['/tmp/q2crossfeed'] == (0 if pos == 10 else (saved + 1) << 3)
+    assert not page.config.written
+    page.fire('page', DESTROY)
+    assert page.config.written == [('STEREOWIDTH', 18)]
+
+
+@pytest.mark.parametrize('before, mode, word', [(5, 0, 0), (18, 0, 19 << 3), (5, 1, 0), (18, 1, 256 | (19 << 3))])
+def test_a_width_the_flash_refuses_goes_back_to_the_saved_one_and_says_so(fw, before, mode, word):
+    shared, toasts = Shared(fw), []
+    page = opened(fw, 8, {'STEREOWIDTH': before, 'WIDTHMODE': mode})
+    fw.mock('navigator_to_with_context', lambda name, info, *_: toasts.append(C.string_at(info + 8)) and 0)
+    fw.mock('write_int_config', lambda *_: -1)
+    page.key(NEXT)
+    assert shared['/tmp/q2crossfeed'] not in (word, 0)
+    assert shared['/tmp/q2crossfeed'] & 256 == mode << 8
+    page.fire('page', DESTROY)
+    assert toasts == [b'Could not save setting']
+    assert shared['/tmp/q2crossfeed'] == word  # heard at once, not after the next start
+
+
 def test_a_drag_to_off_keeps_the_length_for_the_switch(fw):
     page = opened(fw, 0, {'XFADE': 1, 'XFADESEC': 6})
     page.shows = 0
@@ -858,10 +912,9 @@ def test_a_change_left_on_the_page_after_reset_settings_removed_config_ini_is_dr
     assert not page.config.written
 
 
-@pytest.mark.parametrize('key', ['MONO', 'SWAPLR'])
-def test_mono_or_swap_set_past_1_is_off(fw, key):
-    """config_value's count, 2: a switch is 0 or 1, any other value its default."""
-    Config(fw, {key: 2})
+@pytest.mark.parametrize('key, invalid', [('MONO', 4), ('SWAPLR', 2)])
+def test_mono_or_swap_out_of_range_is_off(fw, key, invalid):
+    Config(fw, {key: invalid})
     assert fw.fn('opt_on', C.c_int, C.c_int)(key == 'SWAPLR') == 0
 
 
@@ -1299,6 +1352,12 @@ def test_swap_click_saves_and_tells_the_player(fw, kind, word, key):
     click = fw.fn(kind + '_click', C.c_int, C.c_void_p, C.c_void_p)
     click(None, None)
     assert config.written == [(key, 1)] and shared[word] == 1 and shared.apart(word) and row.state() != off
+    if kind == 'mono':
+        assert row.state()['value'] == b'Both'
+        for mode, label in [(2, b'Left'), (3, b'Right')]:
+            click(None, None)
+            assert config.written[-1] == (key, mode) and shared[word] == mode
+            assert row.state()['value'] == label
     click(None, None)
     assert config.written[-1] == (key, 0) and shared[word] == 0 and row.state() == off and len(shared.made) == 1
 
@@ -1311,7 +1370,7 @@ def test_mono_and_swap_are_read_and_saved_under_q2pod(fw, k, key, kind):
     Row(fw, kind + '_row')
     assert fw.fn('opt_on', C.c_int, C.c_int)(k) == 1
     fw.fn(kind + '_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
-    assert ini.written == [(0, b'Q2POD', key)]
+    assert ini.written == [(2 if kind == 'mono' else 0, b'Q2POD', key)]
 
 
 @pytest.mark.parametrize('maker, click, key', [('mono_row', 'mono_click', 'MONO'), ('swap_row', 'swap_click', 'SWAPLR')])
@@ -1344,14 +1403,14 @@ def test_with_stock_s_eq_on_mono_or_swap_puts_no_filter_in(fw, maker, click):
 
 def test_mono_turned_off_puts_no_filter_in_for_a_new_player(fw):
     """Mono's own call for the filter is made only while Mono is on: off, a new hciplayer (the filter out) gets none."""
-    Config(fw)
+    Config(fw, {'MONO': 3})
     Shared(fw)
     fw.var('g_equalizer_flag', C.c_ubyte).value = 0
     fw.mock('mclGetPlayStatus', lambda *_: 2)
-    Row(fw, 'mono_row')
+    assert Row(fw, 'mono_row').state()['value'] == b'Right'
     click = fw.fn('mono_click', C.c_int, C.c_void_p, C.c_void_p)
-    click(None, None)
-    click(None, None)  # on, then off
+    fw.fn('mono_sync', None)()
+    click(None, None)  # right to off
     fw.var('peq_chained', C.c_int).value = 0  # a new hciplayer: no filter
     fw.fn('mono_sync', None)()
     assert len(fw.calls('stock_eq_trampoline')) == 1

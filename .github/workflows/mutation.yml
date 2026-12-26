@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0  # a pull request's targets.py diffs against its base
       - name: Cache key
         id: key
@@ -118,6 +119,8 @@ jobs:
       FLOOR: ${{ matrix.floor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       # test/fw's files run under this Python, mounted read-only in the sandbox: position-independent,
       # unlike the image's own (docs/building.md#firmware-tests).
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0

@@ -41,6 +41,11 @@ DiamondBond/q2-listen-together Listen Together
 DiamondBond/q2-bandcamp Bandcamp
 DiamondBond/q2-upcoming Upcoming
 ozbytes/q2-yandexmusic Yandex Music
+hadad95/q2-musicsync Music Sync
+YoYoGavri/q2-tunnel Home Tunnel
+bryanmario/q2-recap Recap
+causeburn/q2-pocket Pocket
+causeburn/q2-somafm SomaFM
 [Games]
 DiamondBond/q2-fidget Buddy
 lampsonlnguyen/q2-arcade Arcade Games
@@ -48,6 +53,7 @@ lampsonlnguyen/q2-2048 2048
 lampsonlnguyen/q2-dino-runner Dino Runner
 lampsonlnguyen/q2-flappybird Flappy Bird
 lampsonlnguyen/q2-cavestory Cave Story
+lampsonlnguyen/q2-fish Fishing
 Carbon-66/q2-classicube ClassiCube
 Carbon-66/q2-doom Doom
 Carbon-66/q2-wings Wings
@@ -63,10 +69,20 @@ lampsonlnguyen/q2-emuhub Emu Hub
 Carbon-66/q2-artemis Artemis
 lampsonlnguyen/q2-quiiz Music Quiz
 lampsonlnguyen/q2-dailyred Daily Red
+causeburn/airhead Airhead!
+causeburn/q2-magic8 Magic 8 Ball
+causeburn/q2pinball Q2 Pinball
+causeburn/marblemayhem Marble Mayhem
+lampsonlnguyen/q2-poker Poker
+causeburn/q2-yoinktron Yoink-o-Tron 9000
+causeburn/q2-latte Latte Problems
+causeburn/q2-surfadelic Surfadelic
+causeburn/q2-infernal Infernal Rhythms
 # Languages last, behind [Apps]: firmware 1.9.0 and older, which has no language support, never reads it.
 # [Languages]: the lines after it are language packs. [Apps] stays above it for a reader that knows only [Games] and
 # [Apps]; the firmware reads any header but [Games] as apps.
 [Apps]
+DiamondBond/q2-manga Manga
 [Languages]
 # 中文版：用本仓库 Release 里的语言包（langs-zh-<版本>.zip，见 tools/langpack_zh.py），
 # 它只带简体中文一张表（我们自己的译法）。换成我们的仓库后，原版 Languages 不再列出。

@@ -4,8 +4,8 @@ as mutant name globs. A pull request's run mutates what it changes; the nightly 
 
 mutmut's own generator picks them, so each one has mutants. It skips a decorated function (but for a
 lone @staticmethod or @classmethod), one with nothing to mutate, such as `return self.x`, and one with
-`# pragma: no mutate block` on its def line. build() has the pragma as too big to mutate, art's wave()
-as it runs only at import, before mutmut can switch a mutant on, and the others as they pin the SHA-256
+`# pragma: no mutate block` on its def line. build() and patch_demo() have the pragma as too big to mutate, art's
+wave() as it runs only at import, before mutmut can switch a mutant on, and the others as they pin the SHA-256
 of a Shanling file or link against one, so no stock-free test can reach them: test/<name>.py runs them
 against the real thing, given a build.
 mutmut mutates Python only, so patch/*.c is out of scope here (docs/building.md#mutation-tests)."""

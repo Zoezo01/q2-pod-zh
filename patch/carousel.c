@@ -24,6 +24,7 @@ static int home_done(void *w, event_t *event) {
  */
 int carousel_glide(widget_t *w, int goal, unsigned ms, int easing) {
     widget_animator_t *a = P(w, SLIDE_ANIMATOR);
+    if (pod_value(POD_REDUCE_MOTION)) ms = 0, widget_invalidate_force(w, 0);
     if (a && !ms) { /* ms 0 is the immediate move, also over a glide still running */
         widget_animator_pause(a);
         widget_animator_destroy(a);
@@ -60,6 +61,12 @@ int carousel_glide(widget_t *w, int goal, unsigned ms, int easing) {
     P(a, ANIM_EASING) = easing == EASE_FOLLOW ? (void *)coverflow_follow : easing_get(easing);
     widget_animator_start(a);
     return 1;
+}
+
+/* slide_menu_scroll_to's last step: Home's arrows and a swipe's let-go, stock's own glide. */
+int ringnav_slide_start(widget_animator_t *a) {
+    return pod_value(POD_REDUCE_MOTION) ? carousel_glide(P(a, ANIM_WIDGET), I(a, ANIM_X_TO), 0, 0)
+                                        : widget_animator_start(a);
 }
 
 void home_step(widget_t *w, int dir, unsigned now, int jump) {

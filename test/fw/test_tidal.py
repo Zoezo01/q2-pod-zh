@@ -9,7 +9,7 @@ import re
 import pytest
 
 import host
-from conftest import O, Deques, Files, Game, claim, dir_readdir, high_halves, in_fork, libc, stock_stub
+from conftest import O, Deques, Files, Game, Rows, claim, dir_readdir, high_halves, in_fork, libc, stock_stub
 from test_headset import source  # a source app the owner
 from test_streaming import Td
 
@@ -205,6 +205,7 @@ def test_a_streamed_track_is_kept_on_the_card_and_plays_from_it_next_time(fw):
     assert t.played == [URL] and len(t.threads) == 1
     t.run()
     assert card.listing() == ['123-0.flac'] and card.files[cached('123-0.flac')] == cdn.bodies[URL]
+    assert fw.var('tidal_revision', C.c_uint).value == 1
     assert t.td.busy == 0 and len(fw.calls('fw_pthread_detach')) == 1  # it ended: the next track starts one
     # libcurl follows the CDN's redirects, raises no signal off the UI thread, gives up on a stalled transfer and
     # asks the progress callback, which can stop it
@@ -277,6 +278,7 @@ def test_a_card_that_wont_take_the_file_downloads_nothing(fw):
     t.play(URL, '1')
     t.run()
     assert cdn.fetched == [] and not fw.calls('fw_curl_easy_init') and card.listing() == []
+    assert fw.var('tidal_revision', C.c_uint).value == 0
 
 
 def test_a_libcurl_that_wont_start_leaves_no_empty_file(fw):
@@ -559,7 +561,7 @@ class Wake:
 def test_a_song_on_the_app_s_own_server_starts_the_app_and_waits_for_it(fw, queue, mcl):
     w = Wake(fw, queue, mcl, running=False, answers_at=4)
     w.run(w.start(0))
-    assert w.ran == [b'/bin/sh /mnt/mmc/.a/run'] and w.tries == 4 and w.slept == 3 * 100000 and w.played == [LOCAL]
+    assert w.ran == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run'] and w.tries == 4 and w.slept == 3 * 100000 and w.played == [LOCAL]
 
 
 @in_fork
@@ -594,7 +596,7 @@ def test_a_start_meanwhile_ends_the_wait_and_its_song_alone_plays(fw, queue, mcl
     w.run(first)
     assert w.slept == 100000 and w.played == []
     w.run(w.jobs[-1])
-    assert w.played == [b'https://x/b.flac'] and w.ran == [b'/bin/sh /mnt/mmc/.a/run']
+    assert w.played == [b'https://x/b.flac'] and w.ran == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
 
 
 # The URL goes to stock's player past ringnav_start_player, which moves a source app off the PCM and refuses under a
@@ -607,7 +609,38 @@ def test_something_else_started_during_the_wait_keeps_the_sound(fw, queue, mcl, 
     on = {'game': lambda: setattr(gm, 'pid', 4321) or setattr(gm, 'audio', 1), 'source': lambda: source(fw)}
     w.later = on[what]  # a game with audio=1 or a source app starts while the song waits
     w.run(w.start(0))
-    assert w.slept == 100000 and w.played == [] and w.ran == [b'/bin/sh /mnt/mmc/.a/run']
+    assert w.slept == 100000 and w.played == [] and w.ran == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
+
+
+@in_fork
+def test_another_queue_loaded_during_the_wait_drops_the_song(fw, queue, mcl):
+    w = Wake(fw, queue, mcl, running=False, answers_at=10 ** 6)
+    w.later = lambda: fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)(queue.handle, 0, 1)  # an album picked
+    w.run(w.start(0))
+    assert w.slept == 100000 and w.played == []
+
+
+@pytest.mark.parametrize('overtaken', [None, 'song', 'queue'])
+@in_fork
+def test_a_song_that_was_to_stay_paused_pauses_once_it_has_started_unless_another_did(fw, queue, mcl, overtaken):
+    load = fw.fn('ringnav_load', C.c_int, C.c_void_p, C.c_int, C.c_int)
+    load(queue.handle, 0, 0xf1)
+    w = Wake(fw, queue, mcl, running=True)
+    waits = fw.var('savestartbt', C.c_ubyte)
+    waits.value = 1  # stock's: restored at a restart, to wait for Play
+    pause = (C.c_ulonglong * 3)(*[~0 & (1 << 64) - 1] * 3)  # stock's mclSetPause writes its arguments here once called
+    stock_stub(int(re.findall(r'#define mclSetPause \(\(.*\)(0x[0-9a-f]+)u\)', (host.ROOT/'patch/tidal.c').read_text())[0], 16), 0, pause)
+    before = list(pause)
+    started = []
+
+    def start(url, *_):  # Next, or an album picked, while stock starts this one
+        started.append(C.string_at(url))
+        if overtaken:
+            w.start(1) if overtaken == 'song' else load(queue.handle, 0, 1)
+    fw.mock('stock_tidal_trampoline', start)
+    w.run(w.start(0))
+    assert started == [LOCAL]
+    assert (list(pause) != before, waits.value) == ((False, 1) if overtaken else (True, 0))
 
 
 # A song that didn't wait for its app goes to the player as before, whatever else reads as playing: ringnav_start_player
@@ -628,7 +661,51 @@ def test_a_second_song_while_the_app_starts_waits_without_starting_it_again(fw, 
     w.start(0)
     w.ms += 1000
     w.run(w.start(3))  # its loop's pid file not there yet: still starting
-    assert w.ran == [b'/bin/sh /mnt/mmc/.a/run'] and w.slept == 100000 and w.played == [b'http://127.0.0.1/d.flac']
+    assert w.ran == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run'] and w.slept == 100000 and w.played == [b'http://127.0.0.1/d.flac']
+
+
+@in_fork
+def test_a_streamed_song_started_arms_the_move_to_the_next(fw, queue, mcl):
+    """As stock's stream thread leaves it (docs/internals.md, Stream mode: URL queues): Now Playing's online tick goes on
+    to the next song at the end only once transposition is set. Dropped for a later start, it leaves that alone."""
+    w, armed = Wake(fw, queue, mcl, running=True), fw.var('transposition', C.c_ubyte)
+    dropped, job = w.start(1), w.start(2)
+    armed.value = 0
+    w.run(dropped)
+    assert armed.value == 0 and w.played == []
+    w.run(job)
+    assert armed.value == 1 and w.played == [b'http://127.0.0.10/c.flac']
+
+
+@in_fork
+def test_a_card_song_in_an_app_s_queue_plays_offline_where_a_streamed_one_stops(fw, queue, mcl):
+    """A synced song is on the card: it needs no link, and mclStartPlayer plays its file once this answers 1."""
+    w = Wake(fw, queue, mcl, running=True)
+    fw.mock('networkGetConnectStatus', lambda *_: 0)
+    row = C.create_string_buffer(0x60)
+    C.c_void_p.from_buffer(row, O['REC_TIDAL_ID']).value = queue.string('app:1:1')
+    C.c_void_p.from_buffer(row, O['REC_PATH']).value = queue.string('/mnt/mmc/Jellyfin/b.flac')
+    queue.deques[queue.handle].append(C.addressof(row))
+    mcl.pos = len(WAKE)
+    start = fw.fn('ringnav_tidal_track', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p)
+    assert start(0, 0, 0, 0) == 1 and not w.jobs and list(w.log)[:1] == [1] and not fw.calls('mclStop')
+    mcl.pos = 1
+    assert start(0, 0, 0, 0) == 0 and not w.jobs  # no link: stock's own answer, and nothing starts
+
+
+@pytest.mark.parametrize('tidal_id, kind', [('app:1:0', 2), ('12345', 4), (None, 4)])
+@in_fork
+def test_an_app_s_cover_is_fetched_as_a_url_and_tidal_s_own_as_tidal_s(fw, queue, tidal_id, kind):
+    """player_set_coverinfo's type (tidal.c app_coverinfo): 2 is a URL, 4 an image id for Tidal's server and session."""
+    log = (C.c_ulonglong * 3)()
+    stock_stub(int(re.findall(r'#define player_set_coverinfo \(\(.*\)(0x[0-9a-f]+)u\)', (host.ROOT/'patch/tidal.c').read_text())[0], 16),
+               0, log)
+    fw.mock('tk_str_start_with', lambda s, p, *_: C.string_at(s).startswith(C.string_at(p)))
+    if tidal_id:
+        queue.row(tidal_id)
+    row = queue.deques[queue.handle][0] if tidal_id else None
+    fw.fn('app_coverinfo', C.c_int, C.c_char_p, C.c_char_p, C.c_int, C.c_void_p)(b'cover', b'Song', 4, row)
+    assert log[2] & 0xffffffff == kind and C.string_at(log[0]) == b'cover'
 
 
 def test_a_url_queue_takes_web_urls_and_card_paths_alone(fw):
@@ -694,12 +771,95 @@ def test_the_song_playing_is_told_only_for_the_latest_queue_that_asked(fw, mcl, 
     assert at() == -1
 
 
+class Sent(Rows):
+    """What app_urls_play hands to Now Playing (playing_page, which copies it at once): each song's record, and the
+    song it starts at."""
+    def __init__(self, fw):
+        super().__init__(fw)
+        self.start, self.songs = None, []
+        fw.mock('navigator_to_with_context', self.open)
+
+    def open(self, name, ctx, *_):
+        assert C.string_at(name) == b'playing_page'
+        self.start = C.c_int.from_address(ctx + 8).value
+        self.songs = [self.copies[r] for r in self[C.c_void_p.from_address(ctx).value]]
+
+    def text(self, at, field):
+        """Only a field with no adjacent write over its high word holds a whole host pointer.
+        test/scenarios/card_apps.py checks all the neighbouring fields on the 32-bit player."""
+        return C.c_char_p.from_buffer(self.songs[at], O['REC_' + field]).value
+
+
+FOUR = [b'https://x/%c.flac\t%c' % (c, c - 32) for c in b'abcd']
+
+
+@pytest.mark.parametrize('header, start', [
+    (b'#Q2URLS/1\tstart=2', 2), (b'#Q2URLS/1\tnow=1\tstart=3', 3), (b'#Q2URLS/1\tstart=1\r', 1), (b'#Q2URLS/1', 0),
+    (b'#Q2URLS/1\tstart=4', 0), (b'#Q2URLS/1\tstart=-1', 0), (b'#Q2URLS/1\tstart=99999', 0)])
+def test_a_url_queue_starts_at_the_song_its_header_names(fw, header, start):
+    """The song pressed in the app's list. One the queue hasn't got is its first; a song's own text is no header."""
+    sent = Sent(fw)
+    assert urls_play(fw, Files(fw), [FOUR[0] + b' start=3', *FOUR[1:]], header=header) == 1
+    assert sent.start == start and len(sent.songs) == 4
+
+
+def test_a_url_queue_s_line_passed_over_is_not_counted_and_a_long_path_is_passed_over(fw):
+    """docs/librespot.md: a URL of 1,024 bytes or more is no song, and start= counts the songs kept."""
+    sent = Sent(fw)
+    fits = b'https://x/' + b'l' * 1013
+    assert len(fits) == 1023 and urls_play(fw, Files(fw), [fits + b'l\tLong', FOUR[0], b'\tNo URL', fits + b'\tFits', FOUR[1]],
+                                           header=b'#Q2URLS/1\tstart=1') == 1
+    assert len(sent.songs) == 3 and sent.start == 1
+    assert [sent.text(i, 'TITLE') for i in range(3)] == [b'A', b'Fits', b'B']
+    au = fw.var('tidal__au', Au)
+    assert (au.n, au.urls[1]) == (3, fits)
+
+
+def test_a_url_queue_s_records_hold_each_line_s_own_names(fw):
+    """What Now Playing and the lock screen show for songs with different tags."""
+    sent = Sent(fw)
+    lines = [b'https://x/a.flac\tSong\tSinger', b'/mnt/mmc/Jellyfin/b.flac\tTwo', b'https://x/c.flac', b'https://x/d.flac\tD\t\tRecord']
+    assert urls_play(fw, Files(fw), lines) == 1 and len(sent.songs) == 4
+    assert [sent.text(i, 'TITLE') for i in range(3)] == [b'Song', b'Two', b'Unknown']
+    assert [sent.text(i, 'ARTIST') for i in range(3)] == [b'Singer', None, None]
+    assert sent.text(3, 'ALBUM') == b'Record'
+    assert {C.c_int.from_buffer(r, O['REC_TYPE']).value for r in sent.songs} == {8}  # a song, not a folder
+
+
+@pytest.mark.parametrize('header', [b'#Q2STATIONS/1\tstart=0', b'#EXTM3U', b'#Q2URLS/', b''])
+def test_a_file_that_is_no_url_queue_plays_nothing(fw, header):
+    sent = Sent(fw)
+    assert urls_play(fw, Files(fw), FOUR, header=header) == 0 and sent.start is None and not fw.var('tidal__au', Au).n
+
+
+def test_a_url_queue_past_256_kb_or_5000_songs_keeps_its_whole_lines_alone(fw):
+    """The file is read to 256 KB: the line cut there would be a song with a cut URL."""
+    sent = Sent(fw)
+    line = b'https://x/' + b'l' * 989 + b'\tT\n'  # 1,002 bytes: the limit falls within the 262nd
+    assert urls_play(fw, Files(fw), [line[:-1]] * 300) == 1
+    assert len(sent.songs) == ((256 << 10) - len(b'#Q2URLS/1\n')) // len(line) == 261
+    assert fw.var('tidal__au', Au).urls[260] == line[:-3]
+    assert urls_play(fw, Files(fw), [b'https://x/a'] * 5001) == 1 and len(sent.songs) == 5000
+    Files(fw, {'/tmp/q2-b.urls': b'#Q2URLS/1\nhttps://x/a\nhttps://x/b'})  # a short file's last line is whole without its end
+    assert free_stubbed(lambda: fw.fn('app_urls_play', C.c_int, C.c_char_p)(b'/tmp/q2-b.urls')) == 1 and len(sent.songs) == 2
+
+
 def test_a_full_card_streams_without_a_download(fw):
     card = Card(fw, free_mb=8)
     Cdn(fw, {URL: b'a'})
     t = Tidal(fw, card)
     t.play(URL, '1')
     assert t.played == [URL] and t.threads == [] and t.td.job == 0
+
+
+def test_a_url_ending_tmp_streams_without_a_download(fw):
+    """Its copy would be named as a download still being written, which trim neither counts nor removes."""
+    url = 'https://cdn.example/a/0.tmp?token=1'
+    card = Card(fw)
+    Cdn(fw, {url: b'a'})
+    t = Tidal(fw, card)
+    t.play(url, '1')
+    assert t.played == [url] and t.threads == [] and t.td.job == 0 and card.listing() == []
 
 
 # Tags from the queue row.
@@ -820,6 +980,22 @@ def test_clear_all_while_a_finished_download_is_tagged_leaves_nothing_behind(fw,
     Ffmpeg(fw, card, then=fw.fn('tidal_clear', None))
     t = played(fw, card)
     assert card.listing() == [] and CACHE_SIZE in card.files  # .cache-size stays
+
+
+def test_clear_all_before_ffmpeg_has_written_leaves_nothing_behind_either(fw, queue):
+    """Its file comes after the folder was emptied: the copy Clear All cut short must not come back with it."""
+    card = Card(fw, {cached('7-0 Old.flac'): b'old'})
+    Cdn(fw, {URL: b'fLaC'})
+    queue.row('123', 'Song', 'Artist', 'Album', '')
+    ffmpeg = Ffmpeg(fw, card)
+
+    def wait(*a):
+        tmp, = [p for p in card.files if p.endswith('.tmp')]
+        ffmpeg.then = lambda: (fw.fn('tidal_clear', None)(), card.files.__setitem__(tmp + '.tag.tmp', b'TAGGED'))
+        return ffmpeg.wait(*a)
+    fw.mock('fw_waitpid', wait)
+    played(fw, card)
+    assert ffmpeg.waits == 1 and card.listing() == []
 
 
 def test_clear_all_mid_transfer_stops_it_and_a_later_play_caches_again(fw):
@@ -1234,6 +1410,154 @@ def test_a_played_song_s_download_and_download_all_s_take_turns(fw, queue, mcl):
     assert card.listing() == ['11-0.flac', '900-0.flac', '901-0.flac'] and len(a.t.threads) == 2
 
 
+PAUSED_IDS = cached('.paused')
+
+
+def test_low_battery_interrupts_a_copy_and_an_explicit_press_finishes_the_list(fw, queue, mcl):
+    card, cdn = Card(fw), Cdn(fw, {URL: b'a' * 4000, NEXT: b'fLaC'})
+    card.files[cached('10-0.flac')] = b'already saved'
+    a = All(fw, queue, mcl, card, ['10', '11', '22'])
+    a.press()
+    assert a.asked() == '11'
+    a.answer(URL, '11')
+    pause = fw.fn('tidal_pause_downloads', None)
+    cdn.on_chunk = lambda i: pause() if i == 0 else None
+    a.t.run()
+    assert not a.busy() and card.listing() == ['10-0.flac']
+    assert card.files[PAUSED_IDS] == b'11\n22\n'
+
+    # A new boot, with no playing queue. Stock copies the strings into its private deque.
+    C.memset(C.addressof(a.t.td), 0, fw.sizes['tidal__td'])
+    queue.deques[queue.handle].clear()
+    def copy(q, r, *_):
+        id_ = C.c_char_p.from_address(r + O['REC_TIDAL_ID']).value
+        assert id_ is not None
+        row = C.create_string_buffer(0x60)
+        queue.keep.append(row)
+        C.c_void_p.from_address(C.addressof(row) + O['REC_TIDAL_ID']).value = queue.string(id_.decode())
+        queue.deques[q].append(C.addressof(row))
+    fw.mock('fw__deque_push_back', copy)
+    cdn.on_chunk = lambda i: None
+    a.poll()
+    assert a.row() == 'Finish Paused Downloads' and not a.busy() and len(a.posts) == 1
+    a.press()
+    assert PAUSED_IDS not in card.files
+    for song in ('11', '22'):
+        assert a.asked() == song
+        assert a.answer(NEXT, song) == 1
+        a.t.run()
+        a.poll()
+    assert not a.busy() and not a.t.played and not queue.deques[queue.handle]
+    assert card.listing() == ['10-0.flac', '11-0.flac', '22-0.flac']
+
+
+def test_a_late_url_after_the_warning_neither_plays_nor_starts_a_job(fw, queue, mcl):
+    card = Card(fw)
+    a = All(fw, queue, mcl, card, ['11', '22'])
+    a.press()
+    fw.mock('navigator_to_with_context', lambda *_: int(PAUSED_IDS in card.files))
+    warn = fw.fn('ringnav_low_battery', C.c_int, C.c_char_p, C.c_void_p)
+    assert warn(b'dialog/msginfo_dialog', None) == 1
+    assert a.answer(URL, '11') == 1 and not a.t.played and not a.t.threads
+    assert card.files[PAUSED_IDS] == b'11\n22\n'
+    fw.fn('tidal_card_away', None)()
+    assert PAUSED_IDS in card.files
+    fw.fn('tidal_clear', None)()
+    assert PAUSED_IDS not in card.files and a.row() == ALL_ROW
+
+
+def test_finish_paused_downloads_takes_the_paused_list_alone_whatever_plays(fw, queue, mcl):
+    """docs/internals.md: the list is rebuilt from the card, not from the queue playing."""
+    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
+    a = All(fw, queue, mcl, card, ['33', '44'])
+    Cdn(fw, {URL: b'fLaC', NEXT: b'fLaC'})
+
+    def copy(q, r, *_):  # stock copies the strings: the list's own buffer is freed after
+        id_ = C.c_char_p.from_address(r + O['REC_TIDAL_ID']).value
+        assert id_ is not None
+        row = C.create_string_buffer(0x60)
+        queue.keep.append(row)
+        C.c_void_p.from_address(C.addressof(row) + O['REC_TIDAL_ID']).value = queue.string(id_.decode())
+        queue.deques[q].append(C.addressof(row))
+    fw.mock('fw__deque_push_back', copy)
+    assert a.row() == 'Finish Paused Downloads' and a.row(press=1) == 'Downloading 1 of 2. Press to stop'
+    for url, song in ((URL, '11'), (NEXT, '22')):
+        a.poll()
+        assert a.asked() == song
+        a.answer(url, song)
+        a.t.run()
+    a.poll()
+    assert card.listing() == ['11-0.flac', '22-0.flac'] and PAUSED_IDS not in card.files
+
+
+def test_stop_streaming_services_discards_the_paused_list(fw, queue, mcl):
+    card = Card(fw, {PAUSED_IDS: b'11\n'})
+    a = All(fw, queue, mcl, card, ['33'])
+    assert a.row() == 'Finish Paused Downloads'
+    fw.fn('tidal_all_stop', None)()
+    a.poll()
+    assert a.row() == ALL_ROW and PAUSED_IDS not in card.files
+
+
+def test_a_low_battery_with_nothing_downloading_leaves_no_paused_list(fw, queue, mcl):
+    """The song played last is saved: it isn't offered as a download to finish."""
+    card, cdn = Card(fw), Cdn(fw, {URL: b'fLaC'})
+    a = All(fw, queue, mcl, card, ['11'])
+    a.t.play(URL, '900')
+    a.t.run()
+    fw.fn('tidal_pause_downloads', None)()
+    a.poll()
+    assert card.listing() == ['900-0.flac'] and PAUSED_IDS not in card.files and a.row() == ALL_ROW
+
+
+def test_the_paused_list_is_on_the_card_under_its_name_before_the_power_goes(fw, queue, mcl):
+    card = Card(fw)
+    a = All(fw, queue, mcl, card, ['11', '22'])
+    a.press()
+    log = card_log(fw, card)
+    fw.fn('tidal_pause_downloads', None)()
+    assert log == [('fsync', PAUSED_IDS + '.tmp'), ('rename', PAUSED_IDS + '.tmp', PAUSED_IDS),
+                   ('fsync', TIDAL), ('fsync', PAUSED_IDS)]
+
+
+@pytest.mark.parametrize('previous', [None, b'11\n22\n'])
+def test_a_single_cache_transfer_does_not_replace_an_unclaimed_batch(fw, previous):
+    card = Card(fw, {PAUSED_IDS: previous} if previous else {})
+    t = Tidal(fw, card)
+    t.play(URL, '77')
+    fw.fn('tidal_pause_downloads', None)()
+    t.run()
+    assert card.files[PAUSED_IDS] == (previous or b'77\n')
+    assert not card.listing()
+
+
+@pytest.mark.parametrize('bad', [b'11\n22', b'11\napp:1:2\n', b'1' * 41 + b'\n', b'',
+                                 pytest.param(b'1' * 82001, id='oversized')])
+def test_a_damaged_paused_list_starts_nothing_and_frees_the_row(fw, queue, mcl, bad):
+    card = Card(fw, {PAUSED_IDS: bad})
+    a = All(fw, queue, mcl, card, ['99'])
+    a.press()
+    assert not a.posts and not a.busy() and a.row() == ALL_ROW
+    assert a.toasts == ['Could not read paused downloads']
+
+
+def test_a_paused_list_the_card_cannot_read_now_is_kept_and_still_offered(fw, queue, mcl):
+    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
+    a = All(fw, queue, mcl, card, ['99'])
+    fw.mock('fw_fread', lambda *_: 0)
+    assert a.row(press=1) == 'Finish Paused Downloads' and a.toasts == ['Could not read paused downloads']
+    assert card.files[PAUSED_IDS] == b'11\n22\n' and not a.busy() and not a.posts
+
+
+def test_a_failed_pause_write_still_stops_the_batch_and_removes_the_temporary_file(fw, queue, mcl):
+    card = Card(fw)
+    a = All(fw, queue, mcl, card, ['11'])
+    a.press()
+    card.fail_rename = True
+    fw.fn('tidal_pause_downloads', None)()
+    assert not a.busy() and PAUSED_IDS not in card.files and PAUSED_IDS + '.tmp' not in card.files
+
+
 def test_a_second_press_ends_download_all_and_its_transfer(fw, queue, mcl):
     card, cdn = Card(fw), Cdn(fw, {URL: b'a' * 4000})
     a = All(fw, queue, mcl, card, ['11', '22'])
@@ -1441,6 +1765,48 @@ def test_download_all_keeps_the_songs_it_passes_as_saved_and_counts_them_true(fw
     assert card.listing() == ['11-0.flac', '22-0.flac', '33-0.flac'] and a.t.td.full == 1
     a.poll(2)
     assert a.toasts == ['Tidal Cache full: 3 of 4 songs saved']
+
+
+def test_download_all_keeps_a_song_it_passes_that_is_older_than_the_one_before(fw, queue, mcl):
+    """The list's order is not the order its songs were saved in."""
+    card = Card(fw, {CACHE_SIZE: b'512', **{cached(f'{i}-0.flac'): b'' for i in ('old', '11', '22')}})
+    for name, age in ('old', 10), ('11', 60), ('22', 50), ('33', 100):
+        card.sizes[cached(f'{name}-0.flac')], card.ages[cached(f'{name}-0.flac')] = 200 * MB, age
+    Cdn(fw, {URL: b'fLaC'})
+    a = All(fw, queue, mcl, card, ['11', '22', '33', '44'])
+    a.press()
+    assert a.asked() == '33'
+    a.answer(URL, '33')
+    a.t.run()
+    assert card.listing() == ['11-0.flac', '22-0.flac', '33-0.flac']
+    a.poll(2)
+    assert a.toasts == ['Tidal Cache full: 3 of 4 songs saved']
+
+
+@pytest.mark.parametrize('run', ['over', 'nothing saved yet'])
+def test_the_cap_holds_for_a_played_song_whatever_download_all_did(fw, queue, mcl, run):
+    """Only the run's own songs are kept past the cap, and only while it runs."""
+    card = Card(fw, {CACHE_SIZE: b'512'})
+    for name, age in ('11', 100), ('22', 110), ('900', 200):
+        card.sizes[cached(f'{name}-0.flac')], card.ages[cached(f'{name}-0.flac')] = 200 * MB, age
+    Cdn(fw, {URL: b'fLaC', NEXT: b'fLaC'})
+    a = All(fw, queue, mcl, card, ['11', '22'] if run == 'over' else ['33'])
+    if run == 'over':
+        a.press()
+        for song in '11', '22':
+            assert a.asked() == song
+            a.answer(URL, song)
+            a.t.run()
+            a.poll()
+        assert not a.busy()
+    else:  # the cache is another list's, and the run is only starting
+        card.files.update({cached('11-0.flac'): b'', cached('22-0.flac'): b''})
+        a.press()
+        assert a.asked() == '33'
+    assert card.listing() == ['11-0.flac', '22-0.flac']
+    a.t.play(NEXT, '900')
+    a.t.run()
+    assert card.listing() == ['22-0.flac', '900-0.flac']
 
 
 def test_a_run_whose_last_song_fills_the_cache_says_downloaded(fw, queue, mcl):

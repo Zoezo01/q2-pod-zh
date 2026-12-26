@@ -23,12 +23,13 @@ out=dist/dev-$("$PY" -c 'import sys; sys.path.insert(0, "tools"); import build; 
 # The build of these sources (build.source_sha256, the hash test/patch.py checks the build against), whatever
 # the commit, if one is there already: an edit not yet committed builds anew, and a commit, rebase or amend
 # that leaves the build's sources alone reuses it, so the build checked is the one installed.
-# ponytail: every state of the build's sources keeps its own dist/dev-* folder, a failed build's too
-# (build.py writes stock.squashfs before anything compiles, and the next edit gets a new name), and nothing
-# removes them; delete old ones by hand. A change the source hash leaves out (requirements.txt's pins, such as
-# fonttools, which the build subsets fonts with; the clang or ImageMagick installed) reuses the build too:
-# delete its folder to rebuild.
+# Every state of the sources gets a dist/dev-HASH folder of some 320 MB, a failed build's too, so the ones no
+# check used for a day go. A folder named any other way is left alone.
+# ponytail: a change the source hash leaves out (requirements.txt's pins, such as fonttools, which the build
+# subsets fonts with; the clang or ImageMagick installed) reuses the build: delete its folder to rebuild.
 [ -e "$out/update.tar" ] || "$PY" tools/build.py "$zip" --dev --out "$out"
+touch "$out"
+find dist -maxdepth 1 -type d -regex 'dist/dev-[0-9a-f]*' -mtime +0 -exec rm -rf {} +
 "$PY" -c 'import pathlib, sys; sys.path.insert(0, "tools"); import release; release.suites(pathlib.Path(sys.argv[1]).resolve())' "$out"
 for t in library_scope coverflow_position chapters; do "$PY" "test/$t.py"; done
 asan=$(cc -print-file-name=libasan.so)

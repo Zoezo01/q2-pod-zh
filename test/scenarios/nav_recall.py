@@ -427,8 +427,7 @@ assert m.clicks==[ok] and [c[0] for c in m.calls].count('navigator_back')==1; pa
 m,sels,ok,slide=time_page('sleepshutdown_page')
 assert m.call()==11 and m.get(sels[0]+O['SELECTOR_INDEX'])==6
 assert m.call(O['KEY_FWD_BTN'])==11 and m.nodes[m.top]['_edit_field']==1 and m.call(O['KEY_BACK_BTN'])==11
-assert m.confirm()==11 and m.confirm()==11 and m.confirm()==11 and m.clicks==[ok]
-assert 'navigator_back' not in [c[0] for c in m.calls]; passed()  # the sleep timer's OK stays stock's
+assert m.confirm()==11 and m.confirm()==11 and m.clicks==[ok]; passed()  # Centre on the minute starts the timer
 
 # A picker opens on its checked option, not the row last chosen there.
 m=Machine(); w,es=m.page_list(4,name='playmode_page')

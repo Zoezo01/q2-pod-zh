@@ -13,7 +13,7 @@
 #define STATION_SOCK "/tmp/q2station.sock"
 #define SINK_SOCK "/tmp/q2sink.sock" /* as peq.h's, which video.c does not include */
 #define SWAP_FILE "/tmp/q2swap"
-#define MONO_FILE "/tmp/q2mono"              /* peq.h's: an int, 1 for Mono Audio */
+#define MONO_FILE "/tmp/q2mono"              /* peq.h's Mono Audio mode */
 #define STATION_STATE "/tmp/q2station.state" /* key=value lines, as source.c reads an app's */
 #define STATION_TRIES 5                      /* starts in a row without sound, then state=error */
 #define STATION_SILENT_MS 20000 /* a start without a sound heard: the output is stuck, give up */
@@ -45,9 +45,11 @@ void scale(short *s, unsigned n, int g) {
     for (unsigned i = 0; i < n; ++i) s[i] = (short)(s[i] * g >> 16);
 }
 
-/* Mono Audio: each of n stereo frames' channels their mean. */
-void mono(short *s, unsigned n) {
-    for (unsigned i = 0; i < 2 * n; i += 2) s[i] = s[i + 1] = (short)((s[i] + s[i + 1]) >> 1);
+/* Mono Audio: both channels mixed, or one channel in both ears. */
+void mono(short *s, unsigned n, int mode) {
+    if (mode <= 0) return;
+    for (unsigned i = 0; i < 2 * n; i += 2)
+        s[i] = s[i + 1] = mode == 2 ? s[i] : mode == 3 ? s[i + 1] : (short)((s[i] + s[i + 1]) >> 1);
 }
 
 void swap(short *s, unsigned n) {
@@ -187,7 +189,7 @@ static void *writer(void *unused) {
         unsigned frames = got / 4;
         if (!frames) break;
         if (au.gain < 65536) scale(buf, 2 * frames, au.gain);
-        if (mono_on && *mono_on > 0) mono(buf, frames);
+        if (mono_on) mono(buf, frames, *mono_on);
         if (swap_on && *swap_on > 0) swap(buf, frames);
         int recovered = 0;
         for (unsigned sent = 0; sent < frames;) {
@@ -328,11 +330,14 @@ static void radio_key(int sock, int soft, int *quit) {
  * TITLE an Ogg station's stream starts with. q quits, unlinking the state; giving up leaves
  * state=error. */
 static int radio(int argc, char **argv) {
+    int sock = dgram_listen(STATION_SOCK);
     radio_state("connecting");
     int soft = argc > 3 && argv[3][0] != 'h',
         dac = sound_open(argv[1], argc > 3 ? argv[3] : 0, RATE);
     int on = 1, quit = 0, tries = 0;
-    int sock = dgram_listen(STATION_SOCK);
+    /* Apply every key queued while the output was busy before the writer can play a sample. */
+    struct pollfd keys = { sock, 1, 0 };
+    while (!quit && poll(&keys, 1, 0) > 0 && (keys.revents & 1)) radio_key(sock, soft, &quit);
     while (au.pcm && !quit && tries++ < STATION_TRIES) {
         int ap[2], ep[2] = { -1, -1 }, len = 0;
         if (pipe2(ap, O_CLOEXEC) || pipe2(ep, O_CLOEXEC)) break;

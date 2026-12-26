@@ -20,7 +20,7 @@ SETTINGS = {'light': ('SETTING_LIGHT', ('off', 'on', 'auto')), 'accent': ('SETTI
             'battery': ('SETTING_BATTERY', ('icon', 'percent', 'both', 'inside')),
             'shortcut': ('SETTING_SHORTCUT', ('app', 'artists', 'albums', 'favorites', 'rated_albums', 'shuffle', 'games', 'playlists', 'podcasts', 'audiobooks', '(unused)', 'none', 'rated_artists', 'sleep_timer')),
             'time_title': ('SETTING_TIMETITLE', ('off', 'on', 'home')),
-            'np_layout': ('SETTING_NPCENTRED', ('ipod', 'centred', 'original'))}
+            'np_layout': ('SETTING_NPCENTRED', ('ipod', 'centred'))}
 ACCENT_KEYS = {'ACCENT': '&st.accent', 'MINIMAL_ACCENT': '&st.minimal_accent'}
 # The IPOD keys the payload reads itself (theme_engine.c setting_keys[], every "IPOD", "<KEY>" literal): a
 # theme's own key is never one of them.
@@ -369,9 +369,9 @@ GEOM_RANGES = {
     'search_meta_h': (16, lambda g: g.search_body),
     'toolbar': (0, 1),
 }
-THEME_GEOM_OFF = 4  # offsetof(theme_t, geom), right after name so no field moves it; asserted in navigation.c; test/patch.py pokes it
-THEME_MOTION_OFF = 8  # offsetof(theme_t, motion), right after geom; asserted in navigation.c; test/patch.py pokes it
-SCHEME_MODE_OFF = 5  # offsetof(scheme_t, mode) on MIPS, right after flags; asserted in navigation.c; test/patch.py pokes it
+THEME_GEOM_OFF = 4  # offsetof(theme_t, geom), right after name so no field moves it; asserted in theme_engine.c; test/patch.py pokes it
+THEME_MOTION_OFF = 8  # offsetof(theme_t, motion), right after geom; asserted in theme_engine.c; test/patch.py pokes it
+SCHEME_MODE_OFF = 5  # offsetof(scheme_t, mode) on MIPS, right after flags; asserted in theme_engine.c; test/patch.py pokes it
 
 
 def sets(t):
@@ -697,7 +697,7 @@ def offered(c, o, names, what):
     return sum(1 << names.index(n) for n in set(listed))
 
 
-PLAIN_KEYS = {'HOMELIB', 'ROWPREVIEW', 'STATUSBAR', 'SHOWQ2POD'}  # the plain own keys the payload reads (theme_engine.c home_lib_on, row_preview_on, bar_theme, show_q2pod)
+PLAIN_KEYS = {'HOMELIB', 'ROWPREVIEW', 'STATUSBAR', 'SHOWQ2POD', 'SHOWEQ'}  # the plain own keys the payload reads (theme_engine.c home_lib_on, row_preview_on, bar_theme, show_q2pod, eq_hidden)
 
 
 def own_option(c, known):
@@ -736,6 +736,72 @@ def own_option(c, known):
 def scheme_names(t):
     """The names accent values index: the ACCENTS rows, then the theme's own schemes."""
     return ACCENT_NAMES + [s['name'] for s in t['schemes'][len(ACCENT_NAMES):]]
+
+
+def color_scheme(t, c, macros):
+    """One <colorScheme> into t: its name, None for one that sets every scheme."""
+    n = c.attrs.get('name')  # none: every scheme the theme has
+    own = n is not None and 'base' in c.attrs  # a scheme of the theme's own, after the ACCENTS rows
+    labelled = n in ACCENT_NAMES and 'label' in c.attrs  # an ACCENTS row the theme makes its own
+    if own or labelled:
+        label = c.attrs.get('label', '')
+        if own and n in ACCENT_NAMES:
+            err(c, f'{n}: an ACCENTS row takes no base')
+        if own and c.attrs['base'] not in ACCENT_NAMES:
+            err(c, f'{n}: unknown base {c.attrs["base"]}')
+        if not label:
+            err(c, f'{n}: an own scheme needs a label')
+        if len(label.encode()) > 48 or re.search('[\x00-\x1f\x7f-\x9f]', label):
+            err(c, f'{n}: label: expected 1..48 bytes, no control characters')
+        if labelled:
+            t['schemes'][ACCENT_NAMES.index(n)]['label'] = label
+        elif n not in scheme_names(t):
+            b = t['schemes'][ACCENT_NAMES.index(c.attrs['base'])]
+            t['schemes'].append(dict(b, name=n, label=label, base=ACCENT_NAMES.index(c.attrs['base']),
+                                     light=dict(b['light'])))
+            t['accents'] |= 1 << len(t['schemes']) - 1
+    names = scheme_names(t)
+    if n is not None and n not in names:
+        err(c, f'unknown scheme {n}')
+    targets = t['schemes'] if n is None else [t['schemes'][names.index(n)]]
+    for attr, text in c.attrs.items():
+        if attr == 'name' or own and attr == 'base' or (own or labelled) and attr == 'label':
+            continue
+        h, k = split_half(attr)
+        path = f'scheme.{k}'
+        x = value(c, path, text, macros)
+        f = SCHEMA[path]
+        if k in ('paper', 'ink'):  # the light half's flip ends; the dark half's are fixed
+            if h != 'light':
+                err(c, f"{path}: the dark half's is {'#000000' if k == 'paper' else '#ffffff'}; write light.{k}")
+        elif h and not f.final:
+            err(c, f'{path}: one value for both halves')
+        elif h == 'dark' and k in c.attrs:
+            err(c, f'{path}: stated twice ({k} and dark.{k})')
+        for s in targets:
+            (s['light'] if h == 'light' and f.final else s)[f.field] = x
+    return n
+
+
+def derive_schemes(t):
+    """The gloss in each offered ACCENTS row that states none."""
+    for i, s in enumerate(t['schemes'][:len(ACCENT_NAMES)]):
+        if t['accents'] >> i & 1 and not s['sel'] and not s['light'].get('sel'):
+            top = ACCENT_TONES[i][0]
+            s['sel'] = tuple((p, int(h[1:], 16)) for p, h in derive_gloss(ACCENT_TONES[i]))
+            # the light rims are the light half's; on black the dark half's band starts on its first stop, its
+            # two top rows (a 0 would take the light half's: half()), and a tall row ends on its dark edge
+            for f, g in (('sel_top', GLOSS_TOP), ('sel_tall_top', GLOSS_TALL_TOP), ('sel_tall_line', GLOSS_TALL_LINE)):
+                s['light'].setdefault(f, s[f] or int(turn(g, top)[1:], 16))
+            s['sel_top'] = s['sel_top'] or s['sel'][0][1]
+            s['sel_tall_top'] = s['sel_tall_top'] or s['sel'][0][1]
+            s['sel_edge'] = s['sel_edge'] or int(turn(GLOSS_EDGE, top)[1:], 16)
+            if pale(top):  # Pink on Light Mode's paper: its rim turns white, its edge near black; one rose line, halfway
+                s['light']['sel_top'] = s['light']['sel_edge'] = mix(s['sel'][-1][1], int(turn(GLOSS_EDGE, top)[1:], 16))
+            s['sel_tall_edge'] = s['sel_tall_edge'] or int(turn(GLOSS_TALL_EDGE, top)[1:], 16)
+            s['sel_tall_line'] = s['sel_tall_line'] or s['sel_tall_edge']
+            for f in ('sel', 'sel_top', 'sel_edge', 'sel_tall_edge', 'sel_tall_line', 'sel_tall_top'):  # the gloss is both halves' design (Graphite's grey band flipped would turn upside down)
+                s['light'].setdefault(f, s[f])
 
 
 def resolve(root, by_id, seen=()):
@@ -783,48 +849,9 @@ def resolve(root, by_id, seen=()):
                     err(c, f'unknown scheme {n}')
                 t['accents'] |= 1 << names.index(n)
         elif c.tag == 'colorScheme':
-            n = c.attrs.get('name')  # none: every scheme the theme has
-            own = n is not None and 'base' in c.attrs  # a scheme of the theme's own, after the ACCENTS rows
-            labelled = n in ACCENT_NAMES and 'label' in c.attrs  # an ACCENTS row the theme makes its own
-            if own or labelled:
-                label = c.attrs.get('label', '')
-                if own and n in ACCENT_NAMES:
-                    err(c, f'{n}: an ACCENTS row takes no base')
-                if own and c.attrs['base'] not in ACCENT_NAMES:
-                    err(c, f'{n}: unknown base {c.attrs["base"]}')
-                if not label:
-                    err(c, f'{n}: an own scheme needs a label')
-                if len(label.encode()) > 48 or re.search('[\x00-\x1f\x7f-\x9f]', label):
-                    err(c, f'{n}: label: expected 1..48 bytes, no control characters')
-                if labelled:
-                    t['schemes'][ACCENT_NAMES.index(n)]['label'] = label
-                elif n not in scheme_names(t):
-                    b = t['schemes'][ACCENT_NAMES.index(c.attrs['base'])]
-                    t['schemes'].append(dict(b, name=n, label=label, base=ACCENT_NAMES.index(c.attrs['base']),
-                                             light=dict(b['light'])))
-                    t['accents'] |= 1 << len(t['schemes']) - 1
-            names = scheme_names(t)
-            if n is not None and n not in names:
-                err(c, f'unknown scheme {n}')
+            n = color_scheme(t, c, macros)
             if n is not None:
                 named.append((c, n))
-            targets = t['schemes'] if n is None else [t['schemes'][names.index(n)]]
-            for attr, text in c.attrs.items():
-                if attr == 'name' or own and attr == 'base' or (own or labelled) and attr == 'label':
-                    continue
-                h, k = split_half(attr)
-                path = f'scheme.{k}'
-                x = value(c, path, text, macros)
-                f = SCHEMA[path]
-                if k in ('paper', 'ink'):  # the light half's flip ends; the dark half's are fixed
-                    if h != 'light':
-                        err(c, f"{path}: the dark half's is {'#000000' if k == 'paper' else '#ffffff'}; write light.{k}")
-                elif h and not f.final:
-                    err(c, f'{path}: one value for both halves')
-                elif h == 'dark' and k in c.attrs:
-                    err(c, f'{path}: stated twice ({k} and dark.{k})')
-                for s in targets:
-                    (s['light'] if h == 'light' and f.final else s)[f.field] = x
         elif c.tag == 'geometry':
             if 'name' in c.attrs:
                 g = declare(c, sets(t))
@@ -900,30 +927,63 @@ def resolve(root, by_id, seen=()):
                 s[field] = v
         else:
             t[field] = v
-    if t.get('derive'):  # the gloss in each offered ACCENTS row that states none
-        for i, s in enumerate(t['schemes'][:len(ACCENT_NAMES)]):
-            if t['accents'] >> i & 1 and not s['sel'] and not s['light'].get('sel'):
-                top = ACCENT_TONES[i][0]
-                s['sel'] = tuple((p, int(h[1:], 16)) for p, h in derive_gloss(ACCENT_TONES[i]))
-                # the light rims are the light half's; on black the dark half's band starts on its first stop, its
-                # two top rows (a 0 would take the light half's: half()), and a tall row ends on its dark edge
-                for f, g in (('sel_top', GLOSS_TOP), ('sel_tall_top', GLOSS_TALL_TOP), ('sel_tall_line', GLOSS_TALL_LINE)):
-                    s['light'].setdefault(f, s[f] or int(turn(g, top)[1:], 16))
-                s['sel_top'] = s['sel_top'] or s['sel'][0][1]
-                s['sel_tall_top'] = s['sel_tall_top'] or s['sel'][0][1]
-                s['sel_edge'] = s['sel_edge'] or int(turn(GLOSS_EDGE, top)[1:], 16)
-                if pale(top):  # Pink on Light Mode's paper: its rim turns white, its edge near black; one rose line, halfway
-                    s['light']['sel_top'] = s['light']['sel_edge'] = mix(s['sel'][-1][1], int(turn(GLOSS_EDGE, top)[1:], 16))
-                s['sel_tall_edge'] = s['sel_tall_edge'] or int(turn(GLOSS_TALL_EDGE, top)[1:], 16)
-                s['sel_tall_line'] = s['sel_tall_line'] or s['sel_tall_edge']
-                for f in ('sel', 'sel_top', 'sel_edge', 'sel_tall_edge', 'sel_tall_line', 'sel_tall_top'):  # the gloss is both halves' design (Graphite's grey band flipped would turn upside down)
-                    s['light'].setdefault(f, s[f])
+    if t.get('derive'):
+        derive_schemes(t)
     t['schemes'] = [s if i >= len(ACCENT_NAMES) or t['accents'] >> i & 1 else zero_scheme() for i, s in enumerate(t['schemes'])]
     for o in t['opts']:
         if o['setting'] == 'SETTING_ACCENT':
             o['values'] = 0 if t['accents'] == ALL_ACCENTS else t['accents']
     t['undeclared'] = [m for m, _ in SETTINGS.values() if m not in [o['setting'] for o in t['opts']]]
     return t
+
+
+def validate_shelf(t, err):
+    """The Cover Flow shelf and landing rules of validate()."""
+    shelf = t['cf.top'] + 160 + t['cf.reflect']  # 160: coverflow.h's ART_SIZE
+    if shelf > t['cf.view_h']:
+        err(f"coverflow.shelf: top + 160 + reflect = {shelf} exceeds {t['cf.view_h']}")
+    near = 80 * math.sin(math.radians(t['cf.tilt']))  # half a side cover's width turned toward the eye
+    if t['cf.eye'] + t['cf.z1'] <= near:
+        err(f"coverflow.shelf: eye + z1 = {t['cf.eye'] + t['cf.z1']} doesn't clear 80 sin(tilt) = {near:.1f}")
+    if t['cf.swing'] == 1:  # and all through a step: depth follows the turn, less lift at most a quarter's worth mid-way
+        clear = t['cf.eye'] - max(0, 80 - t['cf.z1'] / math.sin(math.radians(t['cf.tilt']))) - t['cf.lift'] / 4
+        if clear <= 0:
+            err(f"coverflow.shelf: swing's near edge reaches the eye mid-step: eye - max(0, 80 - z1 / sin(tilt)) - lift / 4 = {clear:.1f}")
+        rest = (t['cf.x1'] + 80 * math.cos(math.radians(t['cf.tilt']))) * t['cf.eye'] / (t['cf.eye'] + t['cf.z1'] - near)
+        if rest >= 2048:  # pose()'s 1/16 px products stay in 32 bits below this
+            err(f"coverflow.shelf: swing's near edge rests {rest:.0f} px out, past 2048")
+    if t['cf.eye'] + t['cf.eye_turn'] > 2046:  # unproject's 1/16 px eye times a 16.16 cosine stays in 32 bits
+        err(f"coverflow.shelf: eye + eye_turn = {t['cf.eye'] + t['cf.eye_turn']} exceeds 2046")
+    if t['cf.thumb']:  # coverflow_wheel_poll, draw_row and the entry divide by these
+        for a in ('ticks_turn', 'ticks_album', 'track', 'snap', 'spin', 'far_left', 'rate_up', 'rate_down', 'lead_ms', 'row_edge',
+                  'enter_albums', 'slide_ms'):
+            if not t[f'cf.{a}']:
+                err(f'coverflow.shelf: thumb needs {a}')
+        if t['cf.arch_span']:  # th_arch and arch_pose divide by these; a span under an album would break a step's turn
+            for a in ('arch_in', 'arch_out', 'arch_tau'):
+                if not t[f'cf.{a}']:
+                    err(f'coverflow.shelf: arch_span needs {a}')
+            if t['cf.arch_span'] < 100 or t['cf.arch_full'] <= t['cf.arch_at']:
+                err('coverflow.shelf: arch_span must be an album (100) or more, and arch_full must pass arch_at')
+        for lo, hi in (('fast_at', 'fast_full'), ('fast_at', 'jump_at'), ('fast_at', 'big_jump_at'), ('lead_from', 'lead_full'), ('row_from', 'row_full')):
+            if t[f'cf.{hi}'] <= t[f'cf.{lo}']:
+                err(f'coverflow.shelf: {hi} {t[f"cf.{hi}"]} must pass {lo} {t[f"cf.{lo}"]}')
+        # The held row's covers on the screen, which entry_window's CF_WIDE must all draw: formed
+        # and shrunk, row_out px apart, each the side pose()'s at row_flat (1 album at least: a
+        # nearer one is mid-turn) narrowed by row_width
+        sh, f, a = 1 - t['cf.row_shrink'] / 100, max(t['cf.row_flat'] / 100, 1), math.radians(t['cf.tilt'])
+        x, z, eye = t['cf.x1'] + t['cf.xs'] * (f - 1), t['cf.z1'] + t['cf.zs'] * (f - 1), t['cf.eye']
+        edge = [(x + u * math.cos(a)) * eye / (eye + z - u * math.sin(a)) for u in (80, -80)]  # project()'s
+        w = (edge[0] - edge[1]) * (1 - t['cf.row_width'] / 100) * sh
+        n = math.ceil((O['CF_VIEW_W'] + w) / (t['cf.row_out'] * sh)) if t['cf.row_out'] else math.inf
+        if n > CF_WIDE:
+            err(f"coverflow.shelf: row_out {t['cf.row_out']} puts {n} covers of the held row on the screen, past CF_WIDE {CF_WIDE}")
+    if t['cf.land_ms']:  # the landing's two fades end with it, and its travel is what it flies
+        if not t['cf.land_travel']:
+            err('coverflow.land: ms needs travel')
+        for a in ('out', 'np'):
+            if t[f'cf.land_{a}_at'] + t[f'cf.land_{a}_ms'] > t['cf.land_ms']:
+                err(f"coverflow.land: {a}_at + {a}_ms = {t[f'cf.land_{a}_at'] + t[f'cf.land_{a}_ms']} exceeds ms {t['cf.land_ms']}")
 
 
 def validate(t, name):
@@ -939,7 +999,7 @@ def validate(t, name):
         if settings.count(s) > 1:
             err(f'{s} declared twice')
     flat = t['painter[PAINT_PAGES]'] & list(CHOICES['pages.own.painter']).index('flat')
-    if t['art_final'] and t['id'] != 'classic-light' and not flat:  # navigation.c's image hook knows its names alone
+    if t['art_final'] and t['id'] != 'classic-light' and not flat:  # theme_images.c's final_art knows its names alone
         err('pages.own: art_final is for classic-light\'s own images and the flat look\'s only')
     if (t['qs_ground'] or t['date_gap']) and not flat:
         err('pages.quick.light_ground and pages.date.gap are the flat look\'s')
@@ -1006,51 +1066,7 @@ def validate(t, name):
             err('scheme.paper: must be lighter than ink')
     if 'SETTING_LIGHT' in settings and any(s['mode'] for s in t['schemes']):
         err('light: a scheme with its own mode has no Light Mode option')
-    shelf = t['cf.top'] + 160 + t['cf.reflect']  # 160: coverflow.c's ART_SIZE
-    if shelf > t['cf.view_h']:
-        err(f"coverflow.shelf: top + 160 + reflect = {shelf} exceeds {t['cf.view_h']}")
-    near = 80 * math.sin(math.radians(t['cf.tilt']))  # half a side cover's width turned toward the eye
-    if t['cf.eye'] + t['cf.z1'] <= near:
-        err(f"coverflow.shelf: eye + z1 = {t['cf.eye'] + t['cf.z1']} doesn't clear 80 sin(tilt) = {near:.1f}")
-    if t['cf.swing'] == 1:  # and all through a step: depth follows the turn, less lift at most a quarter's worth mid-way
-        clear = t['cf.eye'] - max(0, 80 - t['cf.z1'] / math.sin(math.radians(t['cf.tilt']))) - t['cf.lift'] / 4
-        if clear <= 0:
-            err(f"coverflow.shelf: swing's near edge reaches the eye mid-step: eye - max(0, 80 - z1 / sin(tilt)) - lift / 4 = {clear:.1f}")
-        rest = (t['cf.x1'] + 80 * math.cos(math.radians(t['cf.tilt']))) * t['cf.eye'] / (t['cf.eye'] + t['cf.z1'] - near)
-        if rest >= 2048:  # pose()'s 1/16 px products stay in 32 bits below this
-            err(f"coverflow.shelf: swing's near edge rests {rest:.0f} px out, past 2048")
-    if t['cf.eye'] + t['cf.eye_turn'] > 2046:  # unproject's 1/16 px eye times a 16.16 cosine stays in 32 bits
-        err(f"coverflow.shelf: eye + eye_turn = {t['cf.eye'] + t['cf.eye_turn']} exceeds 2046")
-    if t['cf.thumb']:  # coverflow_wheel_poll, draw_row and the entry divide by these
-        for a in ('ticks_turn', 'ticks_album', 'track', 'snap', 'spin', 'far_left', 'rate_up', 'rate_down', 'lead_ms', 'row_edge',
-                  'enter_albums', 'slide_ms'):
-            if not t[f'cf.{a}']:
-                err(f'coverflow.shelf: thumb needs {a}')
-        if t['cf.arch_span']:  # th_arch and arch_pose divide by these; a span under an album would break a step's turn
-            for a in ('arch_in', 'arch_out', 'arch_tau'):
-                if not t[f'cf.{a}']:
-                    err(f'coverflow.shelf: arch_span needs {a}')
-            if t['cf.arch_span'] < 100 or t['cf.arch_full'] <= t['cf.arch_at']:
-                err('coverflow.shelf: arch_span must be an album (100) or more, and arch_full must pass arch_at')
-        for lo, hi in (('fast_at', 'fast_full'), ('fast_at', 'jump_at'), ('fast_at', 'big_jump_at'), ('lead_from', 'lead_full'), ('row_from', 'row_full')):
-            if t[f'cf.{hi}'] <= t[f'cf.{lo}']:
-                err(f'coverflow.shelf: {hi} {t[f"cf.{hi}"]} must pass {lo} {t[f"cf.{lo}"]}')
-        # The held row's covers on the screen, which entry_window's CF_WIDE must all draw: formed
-        # and shrunk, row_out px apart, each the side pose()'s at row_flat (1 album at least: a
-        # nearer one is mid-turn) narrowed by row_width
-        sh, f, a = 1 - t['cf.row_shrink'] / 100, max(t['cf.row_flat'] / 100, 1), math.radians(t['cf.tilt'])
-        x, z, eye = t['cf.x1'] + t['cf.xs'] * (f - 1), t['cf.z1'] + t['cf.zs'] * (f - 1), t['cf.eye']
-        edge = [(x + u * math.cos(a)) * eye / (eye + z - u * math.sin(a)) for u in (80, -80)]  # project()'s
-        w = (edge[0] - edge[1]) * (1 - t['cf.row_width'] / 100) * sh
-        n = math.ceil((O['CF_VIEW_W'] + w) / (t['cf.row_out'] * sh)) if t['cf.row_out'] else math.inf
-        if n > CF_WIDE:
-            err(f"coverflow.shelf: row_out {t['cf.row_out']} puts {n} covers of the held row on the screen, past CF_WIDE {CF_WIDE}")
-    if t['cf.land_ms']:  # the landing's two fades end with it, and its travel is what it flies
-        if not t['cf.land_travel']:
-            err('coverflow.land: ms needs travel')
-        for a in ('out', 'np'):
-            if t[f'cf.land_{a}_at'] + t[f'cf.land_{a}_ms'] > t['cf.land_ms']:
-                err(f"coverflow.land: {a}_at + {a}_ms = {t[f'cf.land_{a}_at'] + t[f'cf.land_{a}_ms']} exceeds ms {t['cf.land_ms']}")
+    validate_shelf(t, err)
     for k in (*MOTION_WINDOW, *MOTION_WIDGET):
         if not k.startswith('coverflow_step') and EASINGS[t[f'motion.{k}.easing']] == 'follow':
             err(f'motion.{k}.easing: follow is only for coverflow_step and coverflow_step_fast')
@@ -1091,7 +1107,7 @@ def c_name(t):
 
 
 def theme_keys(themes):
-    """The themes' own IPOD keys in read order, after the payload's thirteen: each theme's own accent key and own
+    """The themes' own IPOD keys in read order, after the payload's own: each theme's own accent key and own
     options, theme then declaration order, each key once. key -> (value count, default, the own option or None
     for an accent key)."""
     keys = {}
@@ -1148,8 +1164,13 @@ def builtins(root=ROOT/'assets/themes'):
         if len(card_sets) > 1:
             fail(n.file, n.line, f"card.theme.colors: patch/card_widgets.inc has boxes for set {SET0.name} and one other, "
                                  f"not {' and '.join(sorted(card_sets))}")
-    # An own key is one stored value too: its values and default alike; its preset is each theme's (as LIGHT's).
-    def shape(e): return e[:2] + ({k: v for k, v in e[2].items() if k not in ('preset', 'keep')} if e[2] else None,)
+    # Shared keys have the same values. A plain choice can default differently in each theme.
+    def shape(e):
+        o = e[2]
+        if not o:
+            return e
+        local = ('preset', 'keep') if o['sets'] else ('preset', 'keep', 'def')
+        return {k: v for k, v in o.items() if k not in local}
     owners = {}
     for _, n, t in found:
         for key, e in theme_keys([t]).items():

@@ -3,16 +3,18 @@
 extern unsigned char now_cover(void *r, const char **file);
 extern unsigned now_cover_written(const char *file);
 
+struct info_scroll {
+    widget_t *label;
+    unsigned timer;
+};
+
 static struct {
     unsigned bc_key, bc_box, bc_shape,
         bc_url;       /* the track, cover and image bc_fit sized for, the box
                        * it left, the image's w << 16 | h and its track */
     unsigned np_art;  /* the track and player cover img_cover last took (np_art_poll) */
     unsigned np_hold; /* since when the last song's cover stands in (np_update), 0 not */
-    /* The info page's Genre line: its label, np_info's copy (genre_fill), and px scrolled. */
-    widget_t *genre_label;
-    int genre_off;
-    unsigned genre_timer;
+    struct info_scroll album, genre, location;
     int held_sec; /* a paused seek to scrub_to on scrub_track: the player's second then, +1; 0 none
                    */
     unsigned keep_lit_at;
@@ -32,6 +34,10 @@ unsigned np_track(void) {
  * Now Playing: scrub and Smart Awake
  **************************************************************************************************/
 
+/* Scrub (docs/internals.md#scrub-ipod) follows stock's own key seek (0x541b20): the page's 250 ms
+ * timer stops, the slider and label_playtime preview the target, player_seek_time commits it once
+ * on exit in track seconds (it adds a CUE track's start), and the timer restarts. */
+
 /* Paused, the seek waits for Play (scrub_end) and the player's second stands still until then,
  * and the page's timer would put the bar back on it. The bar keeps the
  * target until the player reports it, the track changes or stops, or SETTLE_PLAY_MS of playing
@@ -41,9 +47,14 @@ unsigned np_track(void) {
 static int settle_poll(const void *info) {
     int sec = -1, total, status = mclGetPlayStatus();
     player_playtime_and_length(&sec, &total);
-    if (status == 2) st.settle_played += SETTLE_MS;
+    if (status == 2) { /* Play took the seek: nothing left to show again (held_show) */
+        st.settle_played += SETTLE_MS;
+        ng.held_sec = 0;
+    }
+    /* still on the second a paused seek was sent from: not taken yet, however near its target */
+    int unsent = ng.held_sec && ng.held_sec == sec + 1;
     if (st.np_win && np_track() == st.scrub_track &&
-        (sec < st.scrub_to - 1 || sec > st.scrub_to + 1) &&
+        (unsent || sec < st.scrub_to - 1 || sec > st.scrub_to + 1) &&
         (status == 3 || (status == 2 && st.settle_played < SETTLE_PLAY_MS)))
         return 8; /* RET_REPEAT: paused, or not there yet */
     st.settle_timer = 0;
@@ -86,6 +97,26 @@ static int scrub_expire(const void *info) {
     st.scrub_timer = 0;
     scrub_end();
     return 0;
+}
+
+/* A paused seek still waiting for Play, the player's second unmoved: the bar shows its target
+ * again, held as scrub_end holds it (settle_poll). Resumed or another track drops it.
+ * ponytail: a wait ended before Play (np_cancel) never polls, so held_sec lasts until the next
+ * call here; paused again on that very second, the old target would show. Clear it where the
+ * player resumes if that is ever seen. */
+static void held_show(widget_t *win) {
+    int sec = -1, total;
+    player_playtime_and_length(&sec, &total);
+    if (!ng.held_sec || ng.held_sec != sec + 1 || np_track() != st.scrub_track ||
+        mclGetPlayStatus() != 3 || !st.np_slider) {
+        ng.held_sec = 0;
+        return;
+    }
+    playing_timer_clear(win);
+    widget_set_prop_int(st.np_slider, "value", st.scrub_to);
+    clock_text(st.np_elapsed, 0, st.scrub_to);
+    st.settle_played = 0;
+    rearm(&st.settle_timer, settle_poll, SETTLE_MS);
 }
 
 /* Smart Awake (#57): Now Playing lit in front, a song playing, on its lyrics, info or
@@ -225,6 +256,13 @@ int np_key(widget_t *top, unsigned key) {
     return STOP;
 }
 
+static void info_stop(void) {
+    stop_timer(&ng.album.timer);
+    stop_timer(&ng.genre.timer);
+    stop_timer(&ng.location.timer);
+    ng.album.label = ng.genre.label = ng.location.label = (void *)0;
+}
+
 static int np_gone(void *win, event_t *event) {
     if (win == st.np_win) {
         st.np_win = (void *)0;
@@ -236,8 +274,7 @@ static int np_gone(void *win, event_t *event) {
         stop_timer(&st.np_marquee);
         stop_timer(&st.np_remain_timer);
         stop_timer(&st.np_fit_timer);
-        stop_timer(&ng.genre_timer);
-        ng.genre_label = (void *)0;
+        info_stop();
         np_cancel();
         coverflow_slant_close();
         theme_cover_clear();
@@ -302,7 +339,7 @@ static void np_art_load(unsigned key, const char *file) {
 static int np_update(widget_t *win, int force) {
     char was[64] = "";
     unsigned type = (unsigned)mclGetPlayType();
-    if (type != 1 && (type & 0xf000) != 0xf000)
+    if (!local_class(type))
         ng.np_hold = 0;
     else if (!classic_pages() && st.np_cover)
         tk_snprintf(was, sizeof was, "%s", widget_get_prop_str(st.np_cover, "image", ""));
@@ -437,6 +474,8 @@ int stream_ipod(widget_t *art, widget_t *const text[4], widget_t *elapsed, widge
     return 1;
 }
 
+static void np_bind(widget_t *win);
+
 /* playing_page_init: stock builds the page and starts its 250 ms timer, then the iPod labels bind.
  * Require Output with none to play to: stock toasts, closes the window it was given and
  * returns STOP before it builds anything (0x541fd4), so nothing binds. With no song loaded
@@ -456,14 +495,47 @@ int ringnav_playing(widget_t *win, void *ctx) {
     st.lyric_held = 0;
     int result = stock_playing_trampoline(win, ctx);
     if (!win || result == STOP) return result;
+    st.np_open_layout = np_layout();
+    st.np_slide = widget_lookup(win, "slide_view", 1);
     card_rules_apply(win, CARD_PLAYING); /* before rate_bind: a moved heart takes its badge */
+    if (st.np_open_layout == NP_IPOD && (np_options() & NP_LEFT_FULL)) {
+        /* Centre Left's 281 px of controls in the full window, clear of the rounded glass.
+         * Move the top-level children together so the theme's own placements stay aligned. */
+        widget_set_prop_int(win, "fullscreen", 1);
+        for (unsigned i = 0, n = widget_count_children(win); i < n; ++i) {
+            widget_t *w = widget_get_child(win, i);
+            widget_move_resize(w, I(w, W_X), I(w, W_Y) + NP_LEFT_PAD, I(w, W_W), I(w, W_H));
+        }
+    }
+    widget_t *lyric = widget_lookup(win, "view_lyric", 1);
+    static const unsigned touch[] = { EVT_POINTER_DOWN, EVT_POINTER_UP_BEFORE, EVT_POINTER_ABORT };
+    for (unsigned i = 0; lyric && i < sizeof touch / sizeof *touch; ++i)
+        widget_on(lyric, touch[i], np_lyric_touch, (void *)0);
+    widget_on(win, EVT_DESTROY, np_gone, win);
+    np_bind(win);
+    return result;
+}
+
+/* A song picked through Go to Folder or Go to Artist opens a second Now Playing. Whichever
+ * comes to the front owns the widgets the painters, input and polls use. Stock has just
+ * refreshed that page, but its album, queue position, time left and cover can all be stale. */
+static void np_bind(widget_t *win) {
     rate_bind(win);
-    /* np_gone leaves a replaced page's state alone: its Genre line is that page's. */
-    stop_timer(&ng.genre_timer);
-    ng.genre_label = (void *)0;
+    info_stop(); /* np_gone ignores the page this one replaces */
     theme_cover_clear();
     st.np_win = win;
     st.np_pos = widget_lookup(win, "label_ipod_pos", 1);
+    /* Between Return and the heart, Classic's count goes with the controls. Private takes
+     * its place on every theme. */
+    if (!st.np_pos && (st.private_session || classic_pages())) {
+        widget_t *buttons = widget_lookup(win, "view_buttons", 1);
+        if (buttons) {
+            int bar = np_options() & NP_CENTRED_BAR;
+            st.np_pos = hscroll_label_create(buttons, bar ? 13 : 6, bar ? 90 : 105, 70, 22);
+            widget_set_name(st.np_pos, "label_ipod_pos");
+            widget_use_style(st.np_pos, "s_scrlabel_white16c");
+        }
+    }
     st.np_album = widget_lookup(win, "label_ipod_album", 1);
     st.np_slider = widget_lookup(win, "slider_play", 1);
     st.np_remain = widget_lookup(win, "label_ipod_remain", 1);
@@ -471,15 +543,10 @@ int ringnav_playing(widget_t *win, void *ctx) {
     st.np_cover = widget_lookup(win, "img_cover", 1);
     st.np_title = widget_lookup(win, "scrlabel_title", 1);
     st.np_bold = -1;
-    st.np_slide = widget_lookup(win, "slide_view", 1);
     st.np_lrc = widget_lookup(win, "scroll_lrc", 1);
     np_centred_open(win);
     st.lyric_song = st.lyric_rows_song = np_track(); /* no song change at the start */
     lyric_init();                                    /* the rows stock's init built */
-    widget_t *lyric = widget_lookup(win, "view_lyric", 1);
-    static const unsigned touch[] = { EVT_POINTER_DOWN, EVT_POINTER_UP_BEFORE, EVT_POINTER_ABORT };
-    for (unsigned i = 0; lyric && i < sizeof touch / sizeof *touch; ++i)
-        widget_on(lyric, touch[i], np_lyric_touch, (void *)0);
     st.np_hash = ng.np_hold = 0;
     st.np_seen = np_shown(); /* stock's init drew it */
     const char *file;
@@ -488,7 +555,6 @@ int ringnav_playing(widget_t *win, void *ctx) {
     st.np_left = -1;
     np_fill(0);
     np_theme();
-    widget_on(win, EVT_DESTROY, np_gone, win);
     int sec = -1, total = 0;
     player_playtime_and_length(&sec, &total);
     /* Stock's first update sets the value before the max, so the asset's max clamps it and the
@@ -497,17 +563,7 @@ int ringnav_playing(widget_t *win, void *ctx) {
         widget_set_prop_int(st.np_slider, "max", total);
         widget_set_prop_int(st.np_slider, "value", sec);
     }
-    /* A paused seek still waiting for Play, the player's second unmoved: the bar shows its target
-     * again, held as scrub_end holds it (settle_poll). Resumed or another track drops it. */
-    if (ng.held_sec && ng.held_sec == sec + 1 && np_track() == st.scrub_track &&
-        mclGetPlayStatus() == 3 && st.np_slider) {
-        playing_timer_clear(win);
-        widget_set_prop_int(st.np_slider, "value", st.scrub_to);
-        clock_text(st.np_elapsed, 0, st.scrub_to);
-        st.settle_played = 0;
-        rearm(&st.settle_timer, settle_poll, SETTLE_MS);
-    } else
-        ng.held_sec = 0;
+    held_show(win); /* a paused seek still waiting for Play */
     /* The page opens fitted when the length is known; a track just picked reports 0 until stock's
      * status poll (mclSyncPlayerStatus) has it, so it opens on the build's widest bar and np_sync
      * narrows it for a long track.
@@ -516,6 +572,22 @@ int ringnav_playing(widget_t *win, void *ctx) {
     np_fit_due((void *)0);
     np_sync(win);
     visualizer_attach(win);
+}
+
+/* Stock's foreground handler (playing_page_resume_timer, 0x541510) refreshes the page and
+ * restarts its timer. After a dialog only a paused seek needs restoring. After another Now
+ * Playing, take back the original layout even if Appearance has changed since it opened. */
+int stock_np_front_trampoline(widget_t *win, event_t *event);
+int ringnav_np_front(widget_t *win, event_t *event) {
+    int result = stock_np_front_trampoline(win, event);
+    if (win == st.np_win)
+        held_show(win);
+    else if (win && win == window_manager_get_top_window(window_manager())) {
+        if (st.np_win) np_gone(st.np_win, (void *)0);
+        st.np_open_layout = widget_get_prop_int(win, "_np_centred", 0) & NP_CENTRED;
+        st.np_slide = widget_lookup(win, "slide_view", 1);
+        np_bind(win);
+    }
     return result;
 }
 
@@ -634,57 +706,71 @@ int ringnav_bigcover(widget_t *win, void *ctx) {
     return result;
 }
 
-/* The info page's Genre line: stock's centred label would clip a long value at both ends, and
- * stock's np_info rewrites it every 250 ms, which would reset an animation on it. So it stays
- * hidden as the value source, and a private hscroll_label shows the value, its text set only when
- * that changes. It scrolls as Minimal's album does (np_marquee), in front and lit only: covered,
- * dark or off the page the chain ends, and np_info's next fill restarts it. Stock measures text_w
- * on the first paint, so a new label starts moving on a fill after that.
+/* Stock rewrites Album, Genre and Location every 250 ms. In the single column keep its labels
+ * hidden as sources. Classic's rows already have separate scrolling labels for their values.
+ * Each line holds at its own ends, in front and lit only. Stock measures text_w on the first
+ * paint, so a later fill starts the timer, as it does after a return to the page.
  * ponytail: not in np_animating, so once idle its 50 ms step waits for the loop's slower passes and
  * it runs a little slower than the album's; add it there if that looks bad, at the cost of the
  * loop's fast pace while it moves. */
-#define GENRE_SCROLL "ringnav_genre_scroll"
-static int genre_over(void) {
-    widget_t *s = ng.genre_label;
-    if (!s || !g_backlight_status || window_manager_get_top_window(window_manager()) != st.np_win ||
+static int info_over(widget_t *s) {
+    if (!s || !g_backlight_status || !st.np_slide ||
+        window_manager_get_top_window(window_manager()) != st.np_win ||
         widget_get_prop_int(st.np_slide, "value", 0) != 2) /* view_info */
         return 0;
     return I(s, HSCROLL_TEXT_W) + 4 - I(s, W_W); /* stock's two 2 px margins, as marq_moved */
 }
-static int genre_step(const void *info) {
-    ng.genre_timer = 0;
-    int over = genre_over();
+static int info_step(const void *info) {
+    struct info_scroll *line = P(info, TIMER_CTX);
+    line->timer = 0;
+    int over = info_over(line->label);
     if (over <= 0) return 0;
-    int end = ng.genre_off >= over;
-    ng.genre_off = end ? 0 : ng.genre_off + MARQUEE_PX > over ? over : ng.genre_off + MARQUEE_PX;
-    hscroll_label_set_xoffset(ng.genre_label, ng.genre_off);
-    ng.genre_timer = timer_add(genre_step, (void *)0,
-                               end || ng.genre_off >= over ? MARQUEE_HOLD_MS : MARQUEE_MS);
+    int off = I(line->label, HSCROLL_XOFFSET);
+    off = off >= over ? 0 : off + MARQUEE_PX;
+    if (off > over) off = over;
+    hscroll_label_set_xoffset(line->label, off);
+    line->timer = timer_add(info_step, line, !off || off == over ? MARQUEE_HOLD_MS : MARQUEE_MS);
     return 0;
 }
-static void genre_fill(widget_t *win, widget_t *label, const char *text) {
-    widget_t *s = widget_lookup(win, GENRE_SCROLL, 1);
+static void info_fill(widget_t *win, widget_t *label, const char *text, struct info_scroll *line,
+                      const char *name) {
+    widget_t *s = name ? widget_lookup(win, name, 1) : label;
     if (!s) {
-        s = hscroll_label_create(P(label, W_PARENT), I(label, W_X), I(label, W_Y), I(label, W_W),
-                                 I(label, W_H));
+        /* A scroller centres vertically. Use one row even in Location's taller box. */
+        widget_t *parent = P(label, W_PARENT), *first = widget_get_child(parent, 0);
+        if (!first) return;
+        s = hscroll_label_create(parent, I(label, W_X), I(label, W_Y), I(label, W_W),
+                                 I(first, W_H));
         if (!s) return;
-        widget_set_name(s, GENRE_SCROLL);
+        widget_set_name(s, name);
         widget_use_style(s, "s_scrlabel_white16c");
-        hscroll_label_set_only_focus(s, 1); /* no stock timer: genre_step moves it */
+        /* The first value can arrive after the page's rules ran. */
+        if (st.card_rules && widget_get_prop_int(label, "_final_n", 0))
+            text_ink(s, (unsigned)widget_get_prop_int(label, "_final", 0), INK_BUTTON);
+        hscroll_label_set_only_focus(s, 1); /* no stock timer: info_step moves it */
         widget_set_visible(label, 0, 0);
     }
     char old[1024 + 64 + 8]; /* ringnav_np_info's out */
+    old[0] = 0;
     int same = !widget_get_text_utf8(s, old, sizeof old) && !strcmp(old, text);
     if (!same) {
         widget_set_text_utf8(s, text);
-        ng.genre_off = 0;
         hscroll_label_set_xoffset(s, 0);
     }
     if (win != st.np_win) return;
-    ng.genre_label = s;
-    if (!same) stop_timer(&ng.genre_timer); /* the new text holds at its start */
-    if (!ng.genre_timer && genre_over() > 0)
-        ng.genre_timer = timer_add(genre_step, (void *)0, MARQUEE_HOLD_MS);
+    line->label = s;
+    if (!same) stop_timer(&line->timer); /* the new text holds at its start */
+    if (!line->timer && info_over(s) > 0) line->timer = timer_add(info_step, line, MARQUEE_HOLD_MS);
+}
+
+/* An info row's value in the info role's face and the theme's grey, written when it changes. */
+static void info_value_look(widget_t *value) {
+    theme_font(value, ROLE_INFO, FONT_ROW);
+    int ink = (int)ui_ink(RGBA(theme()->np_info_value[ipod_light()]));
+    if (widget_get_prop_int(value, "_ink", 0) != ink) {
+        widget_set_prop_int(value, "_ink", ink);
+        widget_set_prop_int(value, "style:normal:text_color", ink);
+    }
 }
 
 /* Now Playing's info page: stock (0x53f798, from its one call, NP_INFO_CALL in tools/build.py)
@@ -693,19 +779,34 @@ static void genre_fill(widget_t *win, widget_t *label, const char *text) {
  * value, en_US's first player_unknown ("Unknown Artist"), reads "Unknown". Classic's page has
  * rows (tools/ipod.py np_ipod, #204's): stock's label keeps the name and its <name>_value the
  * value, in the info role's face, the value in the theme's grey (written through the flip, its own
- * inverse on the half's paper and ink), the genre with them, not genre_fill's marquee.
+ * inverse on the half's paper and ink). Only the value moves if it's too wide.
  * While Now Playing has a card theme's rules (st.card_rules), the quality line a rule places
  * (card_widgets.inc label_ipod_quality) too, filled before card_rules_apply shows it: the Format,
  * the Bit Depth of a lossless PCM codec or else the Bitrate, and the Sample Rate, as their lines
  * show them, " · " between and an unknown one left out: "FLAC · 24-bit · 96 kHz". The Format's
  * unknown is stock's player_unknown or hciplayer's UNK. */
 int ringnav_np_info(widget_t *win) {
-    static const char *const names[] = { "label_album", "label_genre",  "label_size",
-                                         "label_year",  "label_encode", "label_bits",
-                                         "label_kbps",  "label_sample", "label_location" },
-                             *const units[] = {
-                                 "", "", " MB", "", "", "-bit", " kbps", " kHz", ""
-                             };
+    enum {
+        NI_ALBUM,
+        NI_GENRE,
+        NI_SIZE,
+        NI_YEAR,
+        NI_ENCODE,
+        NI_BITS,
+        NI_KBPS,
+        NI_SAMPLE,
+        NI_LOCATION
+    };
+    static const char *const names[] = {
+        [NI_ALBUM] = "label_album", [NI_GENRE] = "label_genre",   [NI_SIZE] = "label_size",
+        [NI_YEAR] = "label_year",   [NI_ENCODE] = "label_encode", [NI_BITS] = "label_bits",
+        [NI_KBPS] = "label_kbps",   [NI_SAMPLE] = "label_sample", [NI_LOCATION] = "label_location"
+    };
+    static const char *const units[] = { [NI_ALBUM] = "",     [NI_GENRE] = "",
+                                         [NI_SIZE] = " MB",   [NI_YEAR] = "",
+                                         [NI_ENCODE] = "",    [NI_BITS] = "-bit",
+                                         [NI_KBPS] = " kbps", [NI_SAMPLE] = " kHz",
+                                         [NI_LOCATION] = "" };
     int result = np_info(win), rows = win && widget_lookup(win, "label_album_value", 1);
     char where[64] = "";
     getFormatString("player_location", where, sizeof where);
@@ -724,17 +825,17 @@ int ringnav_np_info(widget_t *win) {
         const char *name = s, *v = s, *colon = s;
         while (*colon && *colon != ':') ++colon;
         int n = (int)(colon - s);
-        if (i == 8 && !tk_str_start_with(s, loc)) /* the bare folder */
+        if (i == NI_LOCATION && !tk_str_start_with(s, loc)) /* the bare folder */
             name = loc, n = (int)strlen(loc);
         else if (*colon)
             v = colon + 1;
         else
             continue;
         while (*v == ' ') ++v;
-        int known = ql && i == 4 && strcmp(v, unknown) && strcmp(v, "UNK");
+        int known = ql && i == NI_ENCODE && strcmp(v, unknown) && strcmp(v, "UNK");
         if (!strcmp(v, "Unknown Artist")) v = tr("Unknown");
         char date[16];
-        unsigned ymd = i == 3 ? (unsigned)atoi(v) : 0; /* stock's %d: a full date (tags.c) */
+        unsigned ymd = i == NI_YEAR ? (unsigned)atoi(v) : 0; /* stock's %d: a full date (tags.c) */
         if (ymd - 10000000 < 90000000)
             tk_snprintf(date, sizeof date, "%u-%02u-%02u", ymd / 10000, ymd / 100 % 100, ymd % 100),
                 v = date;
@@ -742,12 +843,13 @@ int ringnav_np_info(widget_t *win) {
         int len = (int)strlen(v), u = (int)strlen(unit);
         int split = u && len > u && !strcmp(v + len - u, unit) && v[len - u - 1] >= '0' &&
                     v[len - u - 1] <= '9';
-        if (known || (ql && split && (i == 7 || (i == 5 && pcm) || (i == 6 && !depth)))) {
+        if (known || (ql && split &&
+                      (i == NI_SAMPLE || (i == NI_BITS && pcm) || (i == NI_KBPS && !depth)))) {
             unsigned at = (unsigned)strlen(q);
             tk_snprintf(q + at, sizeof q - at, "%s%.*s%s", at ? " \xc2\xb7 " : "",
                         split ? len - u : len, v, split ? units[i] : "");
-            depth |= i == 5;
-            if (i == 4) { /* hciplayer's lossless PCM codecs */
+            depth |= i == NI_BITS;
+            if (i == NI_ENCODE) { /* hciplayer's lossless PCM codecs */
                 char k[8];
                 tk_snprintf(k, sizeof k, " %.5s ", v);
                 pcm = strstr(" FLAC ALAC APE WAV AIFF TAK ", k) != (void *)0;
@@ -762,23 +864,20 @@ int ringnav_np_info(widget_t *win) {
             theme_font(label, ROLE_INFO, FONT_ROW);
             if (!value) continue;
             tk_snprintf(out, sizeof out, "%.*s%s", split ? len - u : len, v, split ? units[i] : "");
-            if (widget_get_text_utf8(value, s, sizeof s) || strcmp(s, out))
-                widget_set_text_utf8(value, out);
-            theme_font(value, ROLE_INFO, FONT_ROW);
-            int ink = (int)ui_ink(RGBA(theme()->np_info_value[ipod_light()]));
-            if (widget_get_prop_int(value, "_ink", 0) != ink) {
-                widget_set_prop_int(value, "_ink", ink);
-                widget_set_prop_int(value, "style:normal:text_color", ink);
-            }
-            continue;
+            label = value;
+        } else {
+            tk_snprintf(out, sizeof out, "%.*s: %.*s%s", n, name, split ? len - u : len, v,
+                        split ? units[i] : "");
         }
-        tk_snprintf(out, sizeof out, "%.*s: %.*s%s", n, name, split ? len - u : len, v,
-                    split ? units[i] : "");
-        if (i == 1) {
-            genre_fill(win, label, out);
-            continue;
-        }
-        if (strcmp(out, s)) widget_set_text_utf8(label, out);
+        if (i == NI_ALBUM)
+            info_fill(win, label, out, &ng.album, rows ? 0 : "ringnav_album_scroll");
+        else if (i == NI_GENRE)
+            info_fill(win, label, out, &ng.genre, rows ? 0 : "ringnav_genre_scroll");
+        else if (i == NI_LOCATION)
+            info_fill(win, label, out, &ng.location, rows ? 0 : "ringnav_location_scroll");
+        else if ((rows && widget_get_text_utf8(label, s, sizeof s)) || strcmp(out, s))
+            widget_set_text_utf8(label, out);
+        if (rows) info_value_look(label);
     }
     if (ql && text_differs(ql, q)) widget_set_text_utf8(ql, q);
     return result;

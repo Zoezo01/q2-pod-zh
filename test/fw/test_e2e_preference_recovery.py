@@ -9,7 +9,7 @@ from test_e2e_system import appearance, now_playing, q2  # noqa: F401 (fixture)
 
 RATINGS = '/mnt/data/ringnav-ratings'
 SONG = 0x12345678
-PAGES = [b'playing_page', b'playing_page_stock', b'playing_page_original']
+PAGES = [b'playing_page', b'playing_page_stock']
 
 
 def connect_flash(q2):
@@ -53,8 +53,8 @@ def connect_flash(q2):
 
 
 def edit(q2, hearts):
-    appearance(q2)
-    q2.screen.click('Now Playing:')
+    appearance(q2, 'Now Playing')
+    q2.screen.click('Layout:')
     return q2.fw.fn('rate_keep', C.c_int, C.c_int, C.c_uint, C.c_int)(0, SONG, hearts)
 
 
@@ -85,10 +85,10 @@ def test_edits_survive_independently_and_can_be_saved_again(q2, refuse):
     for path in refuse:
         assert files[path] == saved[path]
     assert NEW not in files
-    layout = 1 if INI in refuse else 2
+    layout = 1 if INI in refuse else 0
     hearts = 2 if RATINGS in refuse else 4
     assert q2.dialogs == (['dialog/msginfo_dialog'] if INI in refuse else [])
-    assert q2.screen.row('Now Playing:') == ('Now Playing: Centred' if INI in refuse else 'Now Playing: Centred 1.x')
+    assert q2.screen.row('Layout:') == ('Layout: Centred' if INI in refuse else 'Layout: Left')
     check(q2, layout, hearts)
 
     q2.power_on()

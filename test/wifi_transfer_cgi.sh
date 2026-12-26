@@ -22,9 +22,13 @@ command -v busybox >/dev/null || skip "busybox not found"
 if [ "${1:-}" = --fat ]; then
   grep -q ' /mnt/mmc ' /proc/mounts 2>/dev/null && { echo "ERROR: --fat mounts its own image, and /mnt/mmc is already a mount"; exit 2; }
   IMG=$(mktemp /tmp/q2fat.XXXXXX); truncate -s 96M "$IMG"; mkdir -p /mnt/mmc 2>/dev/null
-  { busybox mkdosfs "$IMG" >/dev/null 2>&1 && mount -o loop -t vfat "$IMG" /mnt/mmc 2>/dev/null; } || {  # busybox mkdosfs makes FAT32
-    rm -f "$IMG"; echo "ERROR: cannot make and mount a FAT32 image at /mnt/mmc (--fat needs a privileged container)"; exit 2; }
-  trap 'umount /mnt/mmc 2>/dev/null; rm -f "$IMG"' EXIT
+  # Keep both runs and their /tmp fixtures under the runner's uid. Only the mount needs root.
+  root=()
+  if [ -n "${CI:-}" ] && [ "$EUID" -ne 0 ]; then root=(sudo); fi
+  if command -v mkfs.fat >/dev/null; then mkfs.fat -F 32 "$IMG"; else busybox mkdosfs "$IMG"; fi &&
+    "${root[@]}" mount -t vfat -o "loop,uid=$EUID,gid=$(id -g)" "$IMG" /mnt/mmc || {
+    rm -f "$IMG"; echo "ERROR: cannot make and mount a FAT32 image at /mnt/mmc"; exit 2; }
+  trap '"${root[@]}" umount /mnt/mmc; rm -f "$IMG"' EXIT
 elif ! grep -q ' /mnt/mmc ' /proc/mounts 2>/dev/null; then
   mkdir -p /mnt/mmc 2>/dev/null
   mount -t tmpfs tmpfs /mnt/mmc 2>/dev/null || skip "nothing is mounted at /mnt/mmc, and a tmpfs can't be (need root)"
@@ -32,13 +36,15 @@ elif ! grep -q ' /mnt/mmc ' /proc/mounts 2>/dev/null; then
 fi
 FS=$(awk '$2=="/mnt/mmc"{t=$3} END{print t}' /proc/mounts)
 echo "=== /mnt/mmc is a $FS"
-[ "${1:-}" = --fat ] || [ "$FS" = tmpfs ] || { echo "ERROR: /mnt/mmc is a $FS: the suite empties it, so it runs only on a scratch tmpfs"; exit 2; }
+expected=tmpfs
+if [ "${1:-}" = --fat ]; then expected=vfat; fi
+[ "$FS" = "$expected" ] || { echo "ERROR: the suite empties /mnt/mmc, expected a scratch $expected mount"; exit 2; }
 rm -rf /mnt/mmc/* /mnt/mmc/.[!.]* 2>/dev/null
 # Reproduce the Q2's applet set: a PATH with ONLY the applets the stock rootfs symlinks to busybox
 # (notably NO bare `stat`), so a reliance on a tool the device lacks fails here too.
 BB=$(command -v busybox)
 DEV=/tmp/devbin; rm -rf "$DEV"; mkdir -p "$DEV"
-for a in sh ash sed tr grep awk tail head cat ls date mkdir rm rmdir mv cut printf dd wc mountpoint realpath busybox; do ln -sf "$BB" "$DEV/$a"; done
+for a in sh ash sed tr grep awk tail head cat ls date mkdir rm rmdir mv cut printf dd wc sync mountpoint realpath busybox; do ln -sf "$BB" "$DEV/$a"; done
 DEVPATH="$DEV"
 # The transfer page's own request, as thttpd passes it: Host cut at its ':', the port apart, the page as
 # Referer. Every request below sends this unless a case sets TH or TR; PAGE_ENV is it for the env -i calls.
@@ -294,6 +300,48 @@ run upload POST '' "multipart/form-data; boundary=$BND" "$B"
 [ ! -e /mnt/mmc/two.txt ] && ok "two-file-part upload writes no second file" || bad "two-part upload wrote two.txt ($(status))"
 rm -f /mnt/mmc/one.txt
 
+echo; echo "############ NOT THERE: an empty folder, what is gone since the page listed it, and a name that is taken"
+rm -rf /mnt/mmc/Gone; mkdir -p /mnt/mmc/Gone/Empty; printf 'SONG' > /mnt/mmc/Gone/song.flac
+run list GET 'path=/mnt/mmc/Gone/Empty' '' -
+[ "$(body)" = '[]' ] && ok "an empty folder lists no entry" || bad "empty folder list ($(status), $(body | head -c 200))"
+run list GET 'path=/mnt/mmc/Gone/Missing' '' -
+{ [ "$(status)" = 404 ] && [ "$(body)" != '[]' ]; } && ok "list of a folder that is gone is not found, not an empty folder" || bad "missing folder list ($(status), $(body | head -c 200))"
+run list GET 'path=/mnt/mmc/Gone/song.flac' '' -
+[ "$(status)" = 404 ] && ok "list of a file is not found" || bad "file list ($(status))"
+for p in Missing.flac Empty; do
+  run download GET "path=/mnt/mmc/Gone/$p" '' -
+  { [ "$(status)" = 404 ] && ! leaks attachment; } && ok "download of $p is not found, no file offered" || bad "download of $p ($(status))"
+done
+post create /mnt/mmc/Gone/song.flac
+{ [ "$(status)" = 500 ] && [ "$(cat /mnt/mmc/Gone/song.flac)" = SONG ]; } && ok "New Folder where a file has the name fails, the file stays" || bad "create over a file ($(status))"
+post create /mnt/mmc/Gone/New
+{ [ -z "$(status)" ] && [ "$(body)" = '{}' ] && [ -d /mnt/mmc/Gone/New ]; } && ok "New Folder answers the page once the folder is there" || bad "create's answer ($(status), $(body | head -c 200))"
+post delete /mnt/mmc/Gone/song.flac
+{ [ -z "$(status)" ] && [ "$(body)" = '{}' ] && [ ! -e /mnt/mmc/Gone/song.flac ]; } && ok "delete answers the page once the file is gone" || bad "delete's answer ($(status), $(body | head -c 200))"
+
+echo; echo "############ ROBUST: an upload's fields before the file: one path, no more and no less, and 64 KB of them at most"
+B=/tmp/mp_pp; BND=----q2pp
+part() { printf -- "--$BND\r\nContent-Disposition: form-data; $1\r\n$2\r\n$3\r\n"; }
+{ part 'name="path"' '' /mnt/mmc/Gone/First; part 'name="path"' '' /mnt/mmc/Gone/Second; part 'name="files[]"; filename="up.txt"' '' X; printf -- "--$BND--\r\n"; } > "$B"
+run upload POST '' "multipart/form-data; boundary=$BND" "$B"
+{ refused && [ ! -e /mnt/mmc/Gone/First ] && [ ! -e /mnt/mmc/Gone/Second ]; } && ok "an upload that names two folders is refused, neither made" || bad "two path fields ($(status), $(ls /mnt/mmc/Gone))"
+{ part 'name="files[]"; filename="nowhere.txt"' '' X; printf -- "--$BND--\r\n"; } > "$B"
+run upload POST '' "multipart/form-data; boundary=$BND" "$B"
+{ refused && [ ! -e /mnt/mmc/nowhere.txt ]; } && ok "an upload that names no folder is refused, nothing on the card's root" || bad "no path field ($(status))"
+for n in 8 10; do                                      # header lines of 7,009 bytes
+  long=$(for i in $(seq $n); do printf 'X-Long: '; head -c 6999 /dev/zero | tr '\0' a; printf '\\r\\n'; done)
+  { part 'name="path"' '' /mnt/mmc/Gone; part "name=\"files[]\"; filename=\"head$n.txt\"" "$long" X; printf -- "--$BND--\r\n"; } > "$B"
+  run upload POST '' "multipart/form-data; boundary=$BND" "$B"
+done
+{ [ "$(cat /mnt/mmc/Gone/head8.txt 2>/dev/null)" = X ] && refused && [ ! -e /mnt/mmc/Gone/head10.txt ]; } && ok "headers of 56 KB pass, of 70 KB are refused and write nothing" || bad "long headers ($(status), $(ls /mnt/mmc/Gone))"
+
+echo; echo "############ UPLOAD LEFTOVERS: the next upload removes a killed one's work file, never a running one's"
+mkdir -p /mnt/mmc/.q2upload; printf 'half' | tee /mnt/mmc/.q2upload/out.4194305 > /mnt/mmc/.q2upload/out.1   # no pid is that high; 1 always runs
+mp "$B" "$BND" /mnt/mmc/Gone next.txt hello
+run upload POST '' "multipart/form-data; boundary=$BND" "$B"
+{ [ "$(cat /mnt/mmc/Gone/next.txt)" = hello ] && [ "$(ls /mnt/mmc/.q2upload)" = out.1 ]; } && ok "the dead upload's file is gone, the live one's stays" || bad "work files left ($(status), $(ls /mnt/mmc/.q2upload))"
+rm -rf /mnt/mmc/Gone /mnt/mmc/.q2upload
+
 echo; echo "############ SYMLINK: no op may follow a symlink off the card (NTFS / reformatted card)"
 mkdir -p /tmp/offcard; printf SECRET > /tmp/offcard/secret
 ln -sf /etc /mnt/mmc/evil 2>/dev/null
@@ -413,6 +461,34 @@ midway /tmp/mp_w4 ----q2w4 'printf EARLIER > /mnt/mmc/Arrived.txt'
 { [ -e /tmp/midway.ran ] && ! refused && leaks '"files"' && [ "$(cat /mnt/mmc/Arrived.txt)" = UPLOADED ]; } && ok "an ordinary file made at an upload's name during it is replaced, as an upload replaces any" || bad "ordinary file made during an upload ($(status), now='$(cat /mnt/mmc/Arrived.txt 2>/dev/null)')"
 rm -rf /mnt/mmc/Arrived*
 
+echo; echo "############ UPLOAD FLUSH: the file is on the card before it replaces another"
+# dd as on a card that answers an fsync with an error: the cut is made, the status is dd's own for that.
+# sync prints what it finds on the card, ahead of the answer if it runs ahead of it
+printf 'old song' > /mnt/mmc/keep.flac; mp /tmp/bsync SY /mnt/mmc keep.flac 'new song'
+synced() { OUT=$(env -i PATH="$DEVPATH" "${PAGE_ENV[@]}" SCRIPT_NAME=/upload REQUEST_METHOD=POST CONTENT_TYPE='multipart/form-data; boundary=SY' \
+  CONTENT_LENGTH="$(stat -c %s /tmp/bsync)" $SH -c "dd() { command dd \"\$@\" || return; case \" \$* \" in *' conv=fsync '*) return $1;; esac; }
+    sync() { echo \"synced \$(cat /mnt/mmc/keep.flac), \$(ls /mnt/mmc/.q2upload | wc -l) work files\"; }; . \"\$0\"" "$CGI" < /tmp/bsync 2>/dev/null); }
+synced 1; [ "$(status)" = 500 ] && [ "$(cat /mnt/mmc/keep.flac)" = 'old song' ] && ok "a card that can't flush the upload keeps the old file (500)" || bad "flush failed ($(status)): $(cat /mnt/mmc/keep.flac)"
+[ -z "$(ls /mnt/mmc/.q2upload)" ] && ok "and no work file is left" || bad "work file left: $(ls /mnt/mmc/.q2upload)"
+synced 0; [ -z "$(status)" ] && body | grep -q '"name":"keep.flac"' && [ "$(cat /mnt/mmc/keep.flac)" = 'new song' ] && ok "one that can replaces it" || bad "flush worked ($(status)): $(cat /mnt/mmc/keep.flac)"
+[ "${OUT%%$'\n'*}" = 'synced new song, 0 work files' ] && ok "and the rename is flushed before the page is answered" || bad "rename not flushed first: $OUT"
+if [ "$FS" = vfat ]; then
+  # A power cut: a copy of the image has only what was written to the card by then.
+  cut_after() {
+    rm -rf /mnt/mmc/Cut; mkdir /mnt/mmc/Cut; printf 'old song' > /mnt/mmc/Cut/old.flac; sync; CUT=
+    for f in Cut/old.flac Cut/New/new.flac; do
+      mp /tmp/bsync SY "/mnt/mmc/${f%/*}" "${f##*/}" 'new song'
+      env -i PATH="$DEVPATH" "${PAGE_ENV[@]}" SCRIPT_NAME=/upload REQUEST_METHOD=POST CONTENT_TYPE='multipart/form-data; boundary=SY' \
+        CONTENT_LENGTH="$(stat -c %s /tmp/bsync)" $SH "$CGI" < /tmp/bsync > /dev/null 2>&1
+    done
+    cp "$IMG" /tmp/q2cut.img; mkdir -p /tmp/q2cut; "${root[@]}" mount -t vfat -o loop,ro /tmp/q2cut.img /tmp/q2cut || return
+    for f in Cut/old.flac Cut/New/new.flac; do CUT="$CUT[$(cat "/tmp/q2cut/$f" 2>/dev/null | tr -d '\0')]"; done
+    CUT="$CUT $(ls /tmp/q2cut/.q2upload | wc -l)"; "${root[@]}" umount /tmp/q2cut; rm -rf /tmp/q2cut /tmp/q2cut.img /mnt/mmc/Cut
+  }
+  cut_after; [ "$CUT" = '[new song][new song] 0' ] && ok "power lost after the answer leaves both files whole" || bad "power cut left: $CUT"
+fi
+rm -f /mnt/mmc/keep.flac /tmp/bsync
+
 echo; echo "############ PATH ROBUSTNESS: sibling-prefix, double-encoding, mid-name dot"
 post create '/mnt/mmcEVIL'
 { [ "$(status)" = 400 ] && [ ! -e /mnt/mmcEVIL ]; } && ok "sibling-prefix /mnt/mmcEVIL rejected" || bad "sibling-prefix ($(status))"
@@ -440,6 +516,39 @@ B=/tmp/mp_q; BND=----q2quoted
   printf -- "--$BND\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"q.txt\"\r\nContent-Type: text/plain\r\n\r\nQBODY\r\n--$BND--\r\n"; } > "$B"
 run upload POST '' "multipart/form-data; boundary=\"$BND\"" "$B"
 [ "$(cat /mnt/mmc/q.txt 2>/dev/null)" = QBODY ] && ok "quoted boundary accepted (RFC-legal)" || bad "quoted boundary ($(status))"
+
+echo; echo "############ USB STORAGE: a computer has the card, still mounted here"
+# The gadget's LUN names the card's partition from the cable going in to the eject, and its state is configured with
+# a computer. /tmp/usb.on holds both for the script's cat. $1 is when a computer comes, before the request (now), as its
+# first line is read (headers) or as its last byte is (late), or what is there instead. /tmp/usb.wrote: head ran.
+rm -rf /tmp/usb.on /mnt/mmc/Usb*; mkdir /mnt/mmc/Usb; printf 'KEEP' > /mnt/mmc/Usb/a.flac
+HOST='configured /dev/mmcblk4p1'
+usb() { # usb <now|headers|late|never|charger|dac|ejected> <name> <content type> <body file>
+  rm -f /tmp/usb.on /tmp/usb.wrote
+  case $1 in now) echo "$HOST";; charger) echo 'default /dev/mmcblk4p1';; dac|ejected) echo 'configured ';; esac > /tmp/usb.on
+  OUT=$(env -i PATH="$DEVPATH" "${PAGE_ENV[@]}" SCRIPT_NAME="/$2" REQUEST_METHOD=POST CONTENT_TYPE="$3" CONTENT_LENGTH="$(stat -c %s "$4")" \
+    $SH -c "cat() { case \$1 in */udc/*/state) cut -d' ' -f1 /tmp/usb.on;; */lun.0/file) cut -d' ' -f2 /tmp/usb.on;; *) command cat \"\$@\";; esac; }
+      wc() { [ $1 = headers ] && echo '$HOST' > /tmp/usb.on; command wc \"\$@\"; }
+      head() { : > /tmp/usb.wrote; command head \"\$@\" || return; [ $1 = late ] && echo '$HOST' > /tmp/usb.on; return 0; }; . \"\$0\"" "$CGI" < "$4" 2>/dev/null); }
+FORM=application/x-www-form-urlencoded; MP='multipart/form-data; boundary=USB'
+printf 'path=/mnt/mmc/UsbNew' > /tmp/busb1; printf 'path=/mnt/mmc/Usb' > /tmp/busb2; mp /tmp/busb3 USB /mnt/mmc/Usb a.flac 'NEW'
+left() { ls /mnt/mmc/.q2upload/out.* 2>/dev/null; }
+usb now create "$FORM" /tmp/busb1; { [ "$(status)" = 507 ] && [ ! -e /mnt/mmc/UsbNew ]; } && ok "New Folder refused (507)" || bad "create under USB storage ($(status))"
+usb now delete "$FORM" /tmp/busb2; { [ "$(status)" = 507 ] && [ -e /mnt/mmc/Usb/a.flac ]; } && ok "Delete refused, the folder stays" || bad "delete under USB storage ($(status))"
+usb now upload "$MP" /tmp/busb3; { [ "$(status)" = 507 ] && [ "$(cat /mnt/mmc/Usb/a.flac)" = KEEP ] && [ -z "$(left)" ]; } && ok "an upload refused before its first byte is written" || bad "upload under USB storage ($(status), $(left))"
+mp /tmp/busb4 USB /mnt/mmc/UsbNew b.flac 'NEW'
+usb headers upload "$MP" /tmp/busb4; { [ "$(status)" = 507 ] && [ ! -e /tmp/usb.wrote ] && [ ! -e /mnt/mmc/UsbNew ] && [ -z "$(left)" ]; } && ok "one still sending its headers as the cable goes in writes nothing" || bad "upload with late headers under USB storage ($(status), $(left))"
+usb late upload "$MP" /tmp/busb3; { [ "$(status)" = 507 ] && [ "$(cat /mnt/mmc/Usb/a.flac)" = KEEP ] && [ -z "$(left)" ]; } && ok "one that ends after the cable went in replaces nothing" || bad "upload ending under USB storage ($(status), $(left))"
+usb never upload "$MP" /tmp/busb3; { [ -z "$(status)" ] && [ "$(cat /mnt/mmc/Usb/a.flac)" = NEW ]; } && ok "the same upload with no computer goes in" || bad "upload without USB storage ($(status))"
+for how in never charger dac ejected; do
+  rm -rf /mnt/mmc/UsbNew; usb $how create "$FORM" /tmp/busb1
+  [ -d /mnt/mmc/UsbNew ] && ok "and so does New Folder (USB: $how)" || bad "create with USB $how ($(status))"
+done
+# The one under way as USB mode opens: ringnav_usbmode's killall ends its head, as this does. cat passes over a
+# process that has ended since the shell listed them; awk would stop there.
+midway /tmp/busb3 USB 'kill $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v p="$cgi" "\$4 == p { print \$1 }")'
+{ [ -e /tmp/midway.ran ] && [ "$(status)" = 507 ] && [ -z "$(left)" ] && [ "$(cat /mnt/mmc/Usb/a.flac)" = NEW ]; } && ok "an upload whose head is ended answers 507, leaves no work file and the old file as it was" || bad "upload ended by USB storage ($(status), $(left))"
+rm -rf /tmp/usb.* /tmp/busb? /mnt/mmc/Usb*
 
 echo; echo "############ REQUEST BODY: exactly CONTENT_LENGTH bytes, never to end-of-file"
 # thttpd gives a CGI the client's socket as stdin unless it already holds part of the body, and the
@@ -616,6 +725,7 @@ echo; echo "############ FAT 8.3 SHORT NAMES: a hidden entry is refused by its s
 # rule alone let .scrobble.ini be read, replaced and deleted as SCROBB~1.INI. q2cgi's hidden()
 # compares files, not names. Only a FAT mount has such names: run with --fat (see the header).
 if [ "$FS" = vfat ]; then
+  before=$pass
   rm -rf /mnt/mmc/.scrobble.ini /mnt/mmc/.spotify
   printf 'SECRETKEY' > /mnt/mmc/.scrobble.ini; printf 'LISTENS' > /mnt/mmc/.scrobbler.log
   mkdir -p /mnt/mmc/.spotify/cache /mnt/mmc/Albums/.private
@@ -688,6 +798,7 @@ if [ "$FS" = vfat ]; then
     bad "no short name found for update.tar.part, so its case can't run"
   fi
   rm -f /mnt/mmc/update.tar.part
+  echo "  FAT short-name cases passed: $((pass - before))"
 else
   echo "  SKIP: /mnt/mmc is a $FS, which keeps no short names: run with --fat (see the header) for these 18 cases"
 fi
@@ -708,9 +819,14 @@ fw_up /mnt/mmc/ update.tar; { refused && [ "$(cat /mnt/mmc/update.tar)" = OWNER 
 fw_up /mnt/mmc/ update.tar.part; { refused && [ "$(cat /mnt/mmc/update.tar.part)" = PART ]; } && ok "Network Update's download is not replaced" || bad "update.tar.part replaced ($(status), now '$(cat /mnt/mmc/update.tar.part)')"
 fw_up /mnt/mmc update.tar; { refused && [ "$(cat /mnt/mmc/update.tar)" = OWNER ]; } && ok "nor with the root named without its slash" || bad "update.tar by /mnt/mmc ($(status))"
 # a card with symlinks (FAT has none): the root reached through one is still the root
-ln -s /mnt/mmc /mnt/mmc/Keep/root 2>/dev/null
-fw_up /mnt/mmc/Keep/root update.tar; { refused && [ "$(cat /mnt/mmc/update.tar)" = OWNER ]; } && ok "update.tar through a symlink to the root refused" || bad "update.tar through a symlink ($(status), now '$(cat /mnt/mmc/update.tar)')"
-rm -f /mnt/mmc/Keep/root
+if ln -s /mnt/mmc /mnt/mmc/Keep/root 2>/dev/null; then
+  fw_up /mnt/mmc/Keep/root update.tar; { refused && [ "$(cat /mnt/mmc/update.tar)" = OWNER ]; } && ok "update.tar through a symlink to the root refused" || bad "update.tar through a symlink ($(status), now '$(cat /mnt/mmc/update.tar)')"
+  rm -f /mnt/mmc/Keep/root
+elif [ "$FS" = vfat ]; then
+  echo "  SKIP: FAT has no symlinks to the card root"
+else
+  bad "cannot create the symlink to the root on tmpfs"
+fi
 # The card's other name for the part is refused as well. On FAT that is its short name (the FAT section's
 # case); here a link beside it stands in, which firmware() refuses the same way.
 if ln /mnt/mmc/update.tar.part /mnt/mmc/Second.bin 2>/dev/null; then
@@ -737,6 +853,38 @@ for f in update.tar.gz update.tarx 'my update.tar' update.zip firmware.bin updat
   rm -f "/mnt/mmc/$f"
 done
 rm -rf /mnt/mmc/Keep
+
+echo; echo "############ REMOTE KEY: q2remote's key neither leaves nor arrives by this page"
+# On a --dev build whoever knows the card root's q2remote.key has a root shell (docs/remote.md), and
+# it is read again at each connection. q2remote push writes a new one to q2remote.key.part first.
+rm -f /mnt/mmc/q2remote.key; keep
+for f in q2remote.key Q2REMOTE.KEY Q2Remote.Key. 'q2remote.key ' q2remote.key.part; do
+  fw_up /mnt/mmc/ "$f"
+  { refused && kept; } && ok "upload of '$f' to the card's root refused, nothing made" || bad "upload of '$f' ($(status))"
+  rm -f "/mnt/mmc/$f"
+done
+for k in q2remote.key.part q2remote.key; do
+  printf SECRETKEY > "/mnt/mmc/$k"
+  fw_up /mnt/mmc/ "$k"; { refused && [ "$(cat "/mnt/mmc/$k")" = SECRETKEY ]; } && ok "the owner's $k is not replaced" || bad "$k replaced ($(status))"
+  run download GET "path=/mnt/mmc/$k" '' -; { refused && ! leaks SECRETKEY; } && ok "download of $k refused" || bad "$k download ($(status))"
+  run download GET "path=/mnt/mmc/Keep/../$k" '' -; ! leaks SECRETKEY && ok "nor by a path back up to it" || bad "$k by a path ($(status))"
+  if [ "$FS" = vfat ]; then
+    run download GET "path=/mnt/mmc/${k^^}" '' -; { refused && ! leaks SECRETKEY; } && ok "nor in another case" || bad "$k in another case ($(status))"
+  fi
+  if ln "/mnt/mmc/$k" /mnt/mmc/Second.bin 2>/dev/null; then
+    run download GET 'path=/mnt/mmc/Second.bin' '' -; { refused && ! leaks SECRETKEY; } && ok "nor by a second name for it" || bad "$k by a second name ($(status))"
+    fw_up /mnt/mmc/ Second.bin; { refused && [ "$(cat "/mnt/mmc/$k")" = SECRETKEY ]; } && ok "nor replaced by one" || bad "upload to a second name for $k ($(status))"
+    rm -f /mnt/mmc/Second.bin
+  fi
+done
+rm -f /mnt/mmc/q2remote.key.part
+post delete /mnt/mmc/q2remote.key; [ ! -e /mnt/mmc/q2remote.key ] && ok "q2remote.key can be deleted, which ends q2remote's access" || bad "q2remote.key delete ($(status))"
+# the name is the root's alone, and no other name is its
+fw_up /mnt/mmc/Keep q2remote.key; run download GET 'path=/mnt/mmc/Keep/q2remote.key' '' -
+[ "$(body)" = ATTACKER ] && ok "'q2remote.key' in a folder is an ordinary file" || bad "'q2remote.key' in a folder ($(status))"
+fw_up /mnt/mmc/ q2remote.key.txt; run download GET 'path=/mnt/mmc/q2remote.key.txt' '' -
+[ "$(body)" = ATTACKER ] && ok "'q2remote.key.txt' in the root is an ordinary file" || bad "'q2remote.key.txt' in the root ($(status))"
+rm -rf /mnt/mmc/Keep /mnt/mmc/q2remote.key.txt
 
 echo; echo "############ DEVICE APPLET: no dependency on 'stat' (absent from the device's busybox, which has stock 1.31.1's applets)"
 grep -qE 'stat -c|busybox stat' "$CGI" && bad "q2cgi invokes the 'stat' applet, which the device busybox lacks" || ok "no 'stat' applet dependency (size via ls -ln, mtime via date -r)"

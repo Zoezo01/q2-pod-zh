@@ -64,9 +64,9 @@
 
 ## 还原官方固件
 
-- 用 [山灵官方固件](https://en.shanling.com/download/150) 按同样步骤刷回即可。
+- 用 [山灵 Q2 官方固件 V1.39（ZIP）](https://drive.google.com/file/d/1RkrLMuJQR3_6w4qNDK8skdnY4yVoc1zP/view?usp=drive_link) 解压出的 `update.tar` 按同样步骤刷回即可。
 - 如果刷完开不了机：把[山灵恢复包](https://drive.google.com/file/d/1aINQfJu6n0JTQ4hOzzD1uSpSj3TS_NJj/view?usp=drive_link)里的 `recovery-update` 文件夹复制到卡根目录，按住 **Previous** 再用中键开机。
 
 ## 致谢
 
-固件的一切核心能力都来自上游 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（GPL-3.0），本仓库只做中文化分发与少量功能补丁。汉化的底子参考了 [Ericwyn/q2-pod](https://github.com/Ericwyn/q2-pod)（同一项目的简体中文汉化分支），术语表与译法风格大多沿用它的用词。问题反馈请优先到[上游仓库](https://github.com/DiamondBond/q2-pod/issues)；译法与中文版的 bug 在[本仓库的 Issues](https://github.com/Zoezo01/q2-pod-zh/issues) 提出。
+固件的一切核心能力都来自上游 [Q2 Pod](https://github.com/DiamondBond/q2-pod)（GPL-3.0），本仓库只做中文化分发与少量功能补丁。汉化的底子参考了 [Ericwyn/q2-pod](https://github.com/Ericwyn/q2-pod)（同一项目的简体中文汉化分支），术语表与译法风格大多沿用它的用词。上游新增的 Realistic Surround 扩声素材来自 Joe0Bloggs / JamesDSP，随固件按 GPL v2 分发（见上游 `assets/surround/`）。问题反馈请优先到[上游仓库](https://github.com/DiamondBond/q2-pod/issues)；译法与中文版的 bug 在[本仓库的 Issues](https://github.com/Zoezo01/q2-pod-zh/issues) 提出。

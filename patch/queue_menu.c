@@ -1,7 +1,7 @@
-/* The queue menu: Play/Pause held on a song, album, artist, composer or genre, folder or playlist
- * row, a Cover Flow cover or Now Playing opens stock's sortselect dialog rebuilt as that row's menu
- * (docs/internals.md#queue-menu): Play Next, Add to Queue, Shuffle, Favourites, Rate, Add to
- * Playlist, Go to, Now Playing's play modes and More…. */
+/* The queue menu (docs/internals.md#queue-menu): Play/Pause held on a song, album, artist, composer
+ * or genre, folder, playlist or Library Hi-Res row, a Cover Flow cover or Now Playing (stock's long
+ * press fires once a press) opens stock's sortselect dialog rebuilt as that row's menu: the QA_*
+ * actions, or the choices of a play mode, Sort, a card app or Hi-Res (qm_choice). */
 #include "navigation.h"
 
 /* The menu's row (qm_record): its kind (QM_*), the class its list holds, its record's and the
@@ -19,12 +19,9 @@ static struct {
     void *qm_queue;
     unsigned qm_queue_hash;
     unsigned char qm_classinfo[912];
-    void *qm_songs; /* an album's songs for Add to Playlist's picker, taken as it opens */
+    void *qm_songs; /* the row's or range's songs for Add to Playlist's picker (qm_own_songs) */
 } qm __attribute__((section(".scratch")));
 
-/* Play/Pause hold queue menu (docs/internals.md). Stock long press fires once per press, so a hold
- * on a local song, album, artist/composer/genre, folder or playlist row opens the stock sortselect
- * dialog rebuilt as that row's menu. */
 enum {
     QM_SONG = 1,
     QM_ALBUM,
@@ -60,10 +57,18 @@ enum {
     QA_IMPORT_PLAYLISTS,
     QA_REPAIR_PLAYLIST,
     QA_SORT,
-    QA_SAVE_QUEUE
+    QA_SAVE_QUEUE,
+    QA_START_RANGE,
+    QA_ADD_RANGE,
+    QA_CANCEL_RANGE,
+    QA_RANDOM_ALBUM,
+    QA_RESTORE_QUEUE
 };
+#define QA_CHOICE 100 /* a choice's row 0 (qm_open), past every QA_* */
+
 #define QM_SORTS 4 /* qm_choice: the held row's list's orders, after the play modes */
 #define QM_APP 5   /* and a card app's options (addon.c): addon_menu_text's rows, none ticked */
+#define QM_HIRES 6 /* the Library row's view, with no song record */
 
 /* Everything a row's tracks are resolved from; a change while the menu is open cancels it. */
 static unsigned browse_hash(void) { return local_hash(hash_bytes(FNV_SEED, g_folder_path, 1024)); }
@@ -92,6 +97,7 @@ static widget_t *qm_under(void) {
  * add reads them (0x503318), any other row's 0xf001. 0 for a song's own row, in a list or
  * playing, whose add stays stock's; but a Search song's is its own: stock's reads the showlist. */
 int qm_own_songs(void) {
+    if (qm.qm_action == QA_ADD_RANGE) return qm.qm_kind == QM_SONG && qm.qm_cls == 1 ? 1 : 0xf001;
     return (qm.qm_kind == QM_SONG && !qm.qm_search) || qm.qm_kind == QM_PLAYING ? 0
            : qm.qm_kind == QM_FOLDER                                            ? 1
                                                                                 : 0xf001;
@@ -115,7 +121,7 @@ static void *qm_list(void) {
 /* Only folder and library queues have the hold menu on Now Playing. */
 int qm_local_queue(void) {
     unsigned type = (unsigned)MCL(MCL_TYPE);
-    return (type == 1 || (type & 0xf000) == 0xf000) && airplayGetFlag() != 2;
+    return local_class(type) && airplayGetFlag() != 2;
 }
 
 void *qm_record(void) {
@@ -261,15 +267,16 @@ void *qm_collect(void *r) {
     return add;
 }
 
+void queue_force(int at) {
+    /* Stock Shuffle's only: advanced Shuffle Songs (also MCL_MODE 2) plays its own order. */
+    st.qm_forced = at >= 0 && MCL(MCL_MODE) == 2 && !playback_option(0) ? at + 1 : 0;
+    if (at >= 0) st.qm_forced_hash = rec_hash(deque_at(P(mcl_pdeqplaylist, 0), (unsigned)at));
+}
 /* Insert at pos+1 or append; playback_queue_insert keeps every queue index right. Shuffle picks at
  * random, so the first inserted track is forced once (ringnav_shuffle). */
 void qm_insert(void *queue, void *add, int next) {
     unsigned at = playback_queue_insert(queue, add, next);
-    if (next) {
-        /* stock Shuffle's only: advanced Shuffle Songs (also MCL_MODE 2) plays its own order */
-        st.qm_forced = MCL(MCL_MODE) == 2 && !playback_option(0) ? at + 1 : 0;
-        st.qm_forced_hash = rec_hash(deque_at(queue, at));
-    }
+    if (next) queue_force((int)at);
 }
 
 static int qm_apply(void *add, int next) {
@@ -277,11 +284,12 @@ static int qm_apply(void *add, int next) {
     if (!queue || airplayGetFlag() == 2) return 0;
     unsigned size = deque_size(queue), type = (unsigned)MCL(MCL_TYPE), n = deque_size(add);
     /* Only a local (folder or library) queue grows; streams keep theirs. */
-    if (size && type != 1 && (type & 0xf000) != 0xf000) return 0;
+    if (size && !local_class(type)) return 0;
     int album = qm.qm_kind == QM_COVERFLOW || qm.qm_kind == QM_COVERALBUM;
     if (n && !size) { /* loads without starting playback; only a real folder is class 1 */
         if (album) album_memory(deque_at(add, 0));
         mclLoadPlayList(add, 0, qm.qm_kind == QM_FOLDER ? 1 : album ? 0xff10 : (int)qm.qm_cls);
+        playback_added();
     } else if (n)
         qm_insert(queue, add, next);
     return n != 0;
@@ -309,13 +317,14 @@ void artist_page(unsigned cls, void *r) {
     navigator_to_with_context("localmusic/artistinfo_page", &context);
     qm_restore_on(page);
 }
-/* The row Go to Artist and Now Playing More's Artist info open the artist page with, which names
- * the page: under Album Artist (artist_type 1) r named by its album artist, the playing file's as
- * Now Playing reads it (a folder queue's rows have none), copied into row with r's strings, which
- * the page's init copies; with no album artist, or under Artist, r itself. */
+/* Go to Artist and More's Artist info name the page from a copy, leaving the track artist alone.
+ * For Library playback player_get_id3info copies the artist but omits the album artist. Use the
+ * row's album artist first, then the playing file's for a folder row without tags. */
 static void *artist_row(void *r, unsigned *row) {
-    const char *aa = now_tag(r, REC_ALBUM_ARTIST);
-    if (I(artist_type, 0) != 1 || !aa || !*aa) return r;
+    if (!r || I(artist_type, 0) != 1) return r;
+    const char *aa = P(r, REC_ALBUM_ARTIST);
+    if (!aa || !*aa) aa = now_tag(r, REC_ALBUM_ARTIST);
+    if (!aa || !*aa) return r;
     memcpy(row, r, REC_SIZE);
     P(row, REC_ARTIST) = (void *)aa;
     return row;
@@ -354,7 +363,6 @@ static void qm_goto(void *r, int album) {
     qm_restore_on(page);
 }
 
-/* Deferred so the dialog is never closed under its own click dispatch. */
 static int qm_open(const void *info);
 
 /* New Playlist (edit 0), Select Playlists… (1) and Import Playlists (2) run once the dialog is
@@ -391,27 +399,29 @@ static int qm_lit(const void *unused) {
     return 0; /* RET_REMOVE */
 }
 
+/* Deferred so the dialog is never closed under its own click dispatch. */
 static int qm_run(const void *unused) {
     qm.qm_timer = 0;
     if (!st.qm_dialog) return 0;
     unsigned edit = qm.qm_action - QA_NEW_PLAYLIST; /* playlists_edit's: New, Select, Import */
     if (edit <= 2) widget_on(st.qm_dialog, EVT_DESTROY, qm_edit_due, (void *)(long)edit);
-    if (qm.qm_action >= 100 && qm.qm_choice == QM_SORTS) {
+    if (qm.qm_action >= QA_CHOICE && qm.qm_choice == QM_SORTS) {
         /* before the close: Albums loads its list as it comes back, inside it */
         unsigned n;
         int now;
         const unsigned char *o = qm_orders(&n, &now);
         void *held = o ? qm_record() : 0;
         if (held)
-            (qm.qm_kind == QM_ALBUM ? album_order_pick : coverflow_sort_pick)(o[qm.qm_action - 100],
-                                                                              held);
+            (qm.qm_kind == QM_ALBUM ? album_order_pick
+                                    : coverflow_sort_pick)(o[qm.qm_action - QA_CHOICE], held);
         qm_close();
         return 0;
     }
-    if (qm.qm_action >= 100 && qm.qm_choice == QM_APP) {
+    if (qm.qm_action >= QA_CHOICE && (qm.qm_choice == QM_APP || qm.qm_choice == QM_HIRES)) {
+        void (*pick)(int) = qm.qm_choice == QM_HIRES ? hires_pick : addon_menu_pick;
         qm_close();
         qm.qm_choice = 0;
-        addon_menu_pick(qm.qm_action - 100);
+        pick(qm.qm_action - QA_CHOICE);
         return 0;
     }
     if (qm.qm_action != QA_NEXT && qm.qm_action != QA_ADD) qm_close(); /* they may blink first */
@@ -420,13 +430,16 @@ static int qm_run(const void *unused) {
     /* an album's or artist's own Favourites and Rate */
     unsigned artist = r ? qm_artist_id(r) : 0, aid = artist ? artist : r ? qm_album_id(r) : 0;
     int k = artist ? RATE_ARTISTS : RATE_ALBUMS;
-    if (r && a >= 100) {
-        if (!playback_set(qm.qm_choice - 1, a - 100)) toast(tr("Queue unchanged"));
+    if (r && a >= QA_CHOICE) {
+        if (!playback_set(qm.qm_choice - 1, a - QA_CHOICE)) toast(tr("Queue unchanged"));
         qm.qm_choice = 0;
     } else if (r && a == QA_CHAPTERS) {
         chapters_open(r);
     } else if (r && a == QA_SAVE_QUEUE) {
         playlist_save_queue(qm.qm_queue);
+    } else if (r && a == QA_RESTORE_QUEUE) {
+        if (!check_forbid_play_no_headset(0) && !playback_restore_previous())
+            toast(tr("Could not restore previous queue"));
     } else if (r && a == QA_QUEUE) {
         /* The Shuffle button draws one song at a time. Show its history and held next song
          * without starting a new shuffle or consuming a Play Next pick. */
@@ -460,6 +473,8 @@ static int qm_run(const void *unused) {
     } else if (r && a == QA_SORT) {
         qm.qm_choice = QM_SORTS;
         qm_open(0);
+    } else if (a == QA_RANDOM_ALBUM) {
+        if (r) coverflow_random_album(1);
     } else if (r && (a == QA_FAV || a == QA_UNFAV)) {
         if (a == QA_FAV) /* tags a folder file as batch-select's Add to My Fav does */
             qm_select(), batch_add_file(cls, 0xf00a, qm_list(), P(p_vector_select_record, 0), 0);
@@ -469,13 +484,21 @@ static int qm_run(const void *unused) {
         fav_told(r, a == QA_FAV);
         st.np_seen = 0; /* the menu's close drew Now Playing's heart before the change: again */
         if (a == QA_UNFAV && cls == 0xf00a)
-            g_delete_flag = 1;          /* My Fav reloads, as Now Playing's heart (0x54061c) */
-    } else if (r && a == QA_PLAYLIST) { /* the playlist page's add mode adds the selected row */
+            g_delete_flag = 1; /* My Fav reloads, as Now Playing's heart (0x54061c) */
+    } else if (a == QA_START_RANGE || a == QA_CANCEL_RANGE) {
+        if (r && qm_under() == qm.qm_page)
+            range_mark(qm.qm_page, qm_list(), qm.qm_browse, a == QA_START_RANGE);
+    } else if (r && (a == QA_PLAYLIST || a == QA_ADD_RANGE)) {
         unsigned n = 1;
         qm_songs_free();
         /* a row of songs' own now: the picker covers its page, so its row can't be read at the
          * pick. None, or more than one add writes (PL_ADD_MAX), is refused before the picker. */
-        if (qm_own_songs())
+        if (a == QA_ADD_RANGE) {
+            if (qm_under() != qm.qm_page) return 0;
+            qm.qm_songs = range_songs(qm.qm_page, qm_list(), qm.qm_browse);
+            if (!qm.qm_songs) return 0;
+            n = deque_size(qm.qm_songs);
+        } else if (qm_own_songs())
             n = deque_size(qm.qm_songs = qm_collect(r));
         else
             qm_select();
@@ -488,7 +511,7 @@ static int qm_run(const void *unused) {
             "localmusic/playlist_page",
             (void *)(long)((qm.qm_kind == QM_PLAYING ? 0x20000 : 0x10000) | cls));
         widget_t *top = window_manager_get_top_window(window_manager());
-        if ((qm.qm_kind != QM_SONG || qm.qm_search) &&
+        if ((qm.qm_kind != QM_SONG || qm.qm_search || a == QA_ADD_RANGE) &&
             !tk_strcmp(widget_get_prop_str(top, "name", ""), "playlist_page")) {
             st.qm_playlist = top;
             qm_playlist_bind(top, 0, qm_playlist_pick);
@@ -546,8 +569,6 @@ static int qm_pick(void *action, event_t *event) {
     return 0;
 }
 
-/* Deferred out of the long-press dispatch. The sortselect init is synchronous and non-modal
- * (it clears to_modal), so the dialog is the top window once navigator_to returns. */
 /* Hold menu rows: stock sortselect's list is 210, so three whole rows and the reading margin
  * (SCROLL_MARGIN) show at every scroll, never a half row under the title. */
 #define QM_ROW 66
@@ -617,13 +638,18 @@ static void qm_title(widget_t *dialog, const char *s) {
     widget_set_prop_int(title, "loop", 1);
     widget_set_text_utf8(title, s);
 }
+/* Deferred out of the long-press dispatch. The sortselect init is synchronous and non-modal
+ * (it clears to_modal), so the dialog is the top window once navigator_to returns. */
 static int qm_open(const void *info) {
     qm.qm_timer = 0;
     widget_t *wm = window_manager(), *page = window_manager_get_top_window(wm);
-    void *r = !usable() || window_manager_is_animating(wm) ? (void *)0
-              : qm.qm_choice == QM_APP                     ? (void *)&qm /* no record: its rows */
-                                                           : qm_record();
-    if (!r) return 0;
+    if (!usable() || window_manager_is_animating(wm)) return 0;
+    /* Keep the choice that determined whether we have a record across the dialog's open. */
+    int choice = qm.qm_choice;
+    if (choice == QM_HIRES && page != qm.qm_page) return 0;
+    int standalone = choice == QM_APP || choice == QM_HIRES;
+    void *r = standalone ? 0 : qm_record();
+    if (!standalone && !r) return 0;
     /* Song Options replaces the ⋯ page after its click returns. Rate needs Now Playing
      * underneath, and the menu's own More… can then open the dots again. */
     if (info && P(info, TIMER_CTX)) {
@@ -632,6 +658,8 @@ static int qm_open(const void *info) {
         page = window_manager_get_top_window(wm);
         if (page != st.np_win) return 0;
     }
+    int range = !choice && (qm.qm_kind == QM_SONG || qm.qm_kind == QM_COVERFLOW) && st.qm_rows > 1;
+    int marked = range && range_marked(page, qm_list(), qm.qm_browse);
     navigator_to("dialog/sortselect_dialog");
     widget_t *dialog = window_manager_get_top_window(wm);
     if (dialog == page) return 0;
@@ -642,7 +670,7 @@ static int qm_open(const void *info) {
     }
     /* The Play hold is a button, as Centre and Return: it ends a click's touch hiding
      * (hide_outline). A choice opens from a row's click, which may be a tap. */
-    if (!qm.qm_choice || qm.qm_choice == QM_APP) st.touch_mode = 0; /* an app's: its row's hold */
+    if (!choice || standalone) st.touch_mode = 0;
     widget_t *back = widget_lookup(dialog, "img_return", 1),
              *view = widget_lookup(dialog, "scroll_view", 1);
     widget_off_by_func(dialog, EVT_KEY_UP, (void *)SORTSELECT_KEYUP, dialog);
@@ -650,7 +678,7 @@ static int qm_open(const void *info) {
     widget_on(dialog, EVT_KEY_UP, qm_back, dialog);
     widget_on(back, EVT_CLICK, qm_back, dialog);
     widget_on(dialog, EVT_DESTROY, qm_gone, dialog);
-    if (qm.qm_choice) {
+    if (choice) {
         /* stock's play modes, its category named as Group by sets it (album or folder) */
         static const char *const shuffle[2][5] = {
             { N_("Off"), N_("All Songs"), N_("Songs in Album"), N_("Albums"),
@@ -665,7 +693,7 @@ static int qm_open(const void *info) {
               N_("Repeat Folder"), N_("Repeat All") }
         };
         static const char *const groups[] = { N_("Album"), N_("Folder") };
-        int kind = qm.qm_choice - 1,
+        int kind = choice - 1,
             count = kind == 0   ? 5
                     : kind == 1 ? 6
                                 : 2,
@@ -676,7 +704,7 @@ static int qm_open(const void *info) {
         const char *title = kind == 0 ? tr("Shuffle") : kind == 1 ? tr("Repeat") : tr("Group by");
         const unsigned char *orders = 0;
         char head[64];
-        if (qm.qm_choice == QM_SORTS) {
+        if (choice == QM_SORTS) {
             unsigned n = 0;
             int sort = 0;
             orders = qm_orders(&n, &sort);
@@ -686,9 +714,13 @@ static int qm_open(const void *info) {
             tk_snprintf(head, sizeof head, "%.*s", word == text ? 0 : (int)(word - text) - 2, text);
             title = head;
         }
-        if (qm.qm_choice == QM_APP) {
+        if (choice == QM_APP) {
             for (count = 0; addon_menu_text(count);) ++count;
             now = -1, title = addon_menu_text(-1);
+        }
+        if (choice == QM_HIRES) {
+            static const char *const views[] = { N_("Artists"), N_("Albums"), N_("All Songs") };
+            names = views, count = 3, now = hires_view(), title = tr_key("local_hr");
         }
         qm_title(dialog, title);
         widget_destroy_children(view);
@@ -699,12 +731,12 @@ static int qm_open(const void *info) {
             widget_use_style(item, "s_listitem_black");
             widget_t *label = hscroll_label_create(item, 30, 0, 310, row);
             widget_use_style(label, "s_scrlabel_white24l");
-            widget_set_text_utf8(label, qm.qm_choice == QM_APP ? addon_menu_text(i)
-                                        : orders               ? after_colon(sort_text(orders[i]))
-                                                               : tr(names[i]));
+            widget_set_text_utf8(label, choice == QM_APP ? addon_menu_text(i)
+                                        : orders         ? after_colon(sort_text(orders[i]))
+                                                         : tr(names[i]));
             if (painted) hold_label(item, label);
             if (i == now) image_base_set_image(image_create(item, w - 35, 0, 24, row), "select");
-            widget_on(item, EVT_CLICK, qm_pick, (void *)(long)(100 + i));
+            widget_on(item, EVT_CLICK, qm_pick, (void *)(long)(QA_CHOICE + i));
         }
         widget_set_prop_int(view, "virtual_h", count * row);
         if (painted) hold_open(dialog, count);
@@ -731,6 +763,8 @@ static int qm_open(const void *info) {
      * Go to is left out where its single-instance page is already open, or the album is the page.
      */
     unsigned char acts[20], n = 0;
+    /* Put the selection ahead of the single song's Add to Playlist. */
+    if (marked) acts[n++] = QA_ADD_RANGE, acts[n++] = QA_CANCEL_RANGE;
     /* Shuffle Albums/Folders only: skipping the group comes first */
     int group_first = qm.qm_kind == QM_PLAYING && playback_option(0) >= 3;
     /* Rate (the heart's hold) follows Next/Previous album */
@@ -744,6 +778,7 @@ static int qm_open(const void *info) {
         if (chapter_file(r)) acts[n++] = QA_CHAPTERS;
         acts[n++] = QA_QUEUE;
         acts[n++] = QA_SAVE_QUEUE;
+        if (playback_has_previous()) acts[n++] = QA_RESTORE_QUEUE;
     }
     if (!song) acts[n++] = QA_SHUFFLE;
     if (song) acts[n++] = checkFavExist(r) ? QA_UNFAV : QA_FAV;
@@ -784,6 +819,8 @@ static int qm_open(const void *info) {
         acts[n++] = QA_NEW_PLAYLIST;
         acts[n++] = geom_val(V_TOOLBAR) ? QA_IMPORT_PLAYLISTS : QA_EDIT_PLAYLISTS;
     }
+    if (range && !marked) acts[n++] = QA_START_RANGE;
+    if (qm.qm_kind == QM_COVERALBUM && coverflow_random_album(0)) acts[n++] = QA_RANDOM_ALBUM;
     unsigned orders_n;
     int order;
     if (qm_orders(&orders_n, &order)) acts[n++] = QA_SORT; /* last: the list's, not the album's */
@@ -811,7 +848,12 @@ static int qm_open(const void *info) {
                                         N_("Import Playlists"),
                                         N_("Repair Playlist"),
                                         0,
-                                        N_("Save Queue as Playlist") };
+                                        N_("Save Queue as Playlist"),
+                                        N_("Start Selection"),
+                                        N_("Add Selection to Playlist"),
+                                        N_("Cancel Selection"),
+                                        N_("Random Album"),
+                                        N_("Restore Previous Queue") };
     char rated[128];
     /* stock sortselect row styles */
     int painted = own_hold(), pitch = painted ? theme()->page_row : QM_ROW;
@@ -931,13 +973,21 @@ int qm_hold(void) {
     void *list = page_tracks(top);
     int coverflow = list != 0;
     widget_t *w = surface_under(top, (void *)0, (void *)0, 0);
+    int library = w && !tk_strcmp(widget_get_prop_str(w, "name", ""), "scroll_view_localmusic");
     /* Search's tab on show, while its rows are still its query's list; no position memory */
     int search = !tk_strcmp(name, "search_dialog") ? search_rows(top, w) : 0;
-    if ((!coverflow && !search && kind < CTX_FOLDER) || !w || !load(&g_menu, w, 1) ||
-        (g_menu.ctx < 0 && !search) || g_menu.kind == 3)
+    if ((!coverflow && !search && !library && kind < CTX_FOLDER) || !w || !load(&g_menu, w, 1) ||
+        (g_menu.ctx < 0 && !search && !library) || g_menu.kind == 3)
         return 0;
     int cur = reconcile(&g_menu, !moving(&g_menu));
     if (cur < 0) return 0;
+    if (library) {
+        if (!key || !click_bound(g_menu.at[cur], hires_open)) return 0;
+        qm.qm_choice = QM_HIRES;
+        qm.qm_page = top;
+        qm.qm_timer = timer_add(qm_open, (void *)0, 0);
+        return hold_taken(key);
+    }
     /* A playlist row's hold queues its songs; More… opens the page its trailing dots do. The Add
      * to Playlist picker shares playlist_page's name and keeps stock's hold: its add mode tells
      * the two apart, as the showlist under it is another page's. */

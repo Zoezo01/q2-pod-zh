@@ -380,7 +380,7 @@ int main(int argc, char **argv) {
     assert(coverflow_position_offset(-.4f, 400, 400, 295) ==
            0); /* playlists: the rubber band's deepest */
     assert(coverflow_position_offset(400.2f, 400, 401, 295) ==
-           295); /* bounce past the All albums card */
+           295); /* bounce past the All Albums card */
     for (int i = 1; i < 100000; ++i)
         assert(coverflow_position_offset((float)i, 100000, 100000, 295) >=
                coverflow_position_offset((float)(i - 1), 100000, 100000, 295));

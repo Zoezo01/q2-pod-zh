@@ -29,13 +29,13 @@ crlf() { printf '\r\n'; }
 fail() { emit "Status: $1 $2"; emit 'Content-type: application/json; charset=utf-8'; crlf; printf '{}'; exit 0; }
 
 # URL-decode: '+' -> space, %XX -> byte. Literal backslashes are escaped first so printf %b cannot
-# misread them. Call reject_nul on the raw string first.
+# misread them. Call has_nul on the raw string first.
 urldecode() {
   dec=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')
   printf '%b' "$dec"
 }
 # Refuse a NUL, encoded or raw (a raw NUL cannot survive in a shell variable, but be explicit).
-has_nul() { case $1 in *%00*|*%0[0-9A-Fa-f]0*) return 0;; esac; return 1; }
+has_nul() { case $1 in *%00*) return 0;; esac; return 1; }
 
 # Validate an ALREADY-DECODED path. Echo it on success; return 1 (no output) on anything unsafe.
 # Shell metacharacters ($ ` " \ & ; etc.) are NOT rejected — they are legal filename bytes, safe
@@ -75,7 +75,13 @@ path_from() { # source
 }
 
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\000-\037'; }
-card_mounted() { grep -q " $CARD " /proc/mounts 2>/dev/null; }
+# A computer has the card before the Q2 unmounts it, and a change made here then would be a second writer's.
+# The USB gadget's LUN names the card with any cable in, a wall charger's too, until an eject; only a
+# computer configures the gadget, the state stock's g_usblink_status 2 reads. USB DAC has no such LUN.
+LUN=/sys/kernel/config/usb_gadget/storage_demo/functions/mass_storage.msg/lun.0/file
+UDC=/sys/class/udc/13500000.otg/state
+exported() { [ "$(cat "$UDC" 2>/dev/null)" = configured ] && [ -n "$(cat "$LUN" 2>/dev/null)" ]; }
+card_mounted() { grep -q " $CARD " /proc/mounts 2>/dev/null && ! exported; }
 
 # Defence in depth past validate()'s purely lexical check. Resolve the deepest EXISTING ancestor of
 # the target with realpath (which follows symlinks) and require the real location to still be under
@@ -140,16 +146,18 @@ hidden() { # absolute path already returned by validate(); true when it reaches 
 # FAT reads it (either case, the dots and spaces at its end dropped), as the file may not be there yet;
 # the root by inode, so by any path that reaches it. Then by the file, as hidden() does and held open
 # for its reason: on FAT update.tar.part also answers to a short name (UPDATE~1.PAR), and a rename
-# over that name replaces the part itself.
+# over that name replaces the part itself. q2remote.key is the same: on a --dev build whoever knows it has
+# q2remote's root shell, and it is read again at each connection, so one put here would be let in. So is
+# q2remote.key.part, the new key while q2remote push syncs it, before its rename over the old one.
 firmware() { # <folder> <file name>
   [ "$1" -ef "$CARD" ] || return 1
   n=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
   while :; do case $n in *.|*' ') n=${n%?};; *) break;; esac; done
-  case $n in update.tar|update.tar.part) return 0;; esac
+  case $n in update.tar|update.tar.part|q2remote.key|q2remote.key.part) return 0;; esac
   [ -f "$1/$2" ] || return 1
   same=1                                               # stays 1 when the open fails
   { same=0
-    for h in "$CARD/update.tar" "$CARD/update.tar.part"; do [ "$1/$2" -ef "$h" ] && same=1; done
+    for h in update.tar update.tar.part q2remote.key q2remote.key.part; do [ "$1/$2" -ef "$CARD/$h" ] && same=1; done
   } 2>/dev/null 3< "$1/$2"
   [ "$same" = 1 ]
 }
@@ -230,6 +238,9 @@ case $name in
     f=$(path_from "$QUERY_STRING") || fail 400 Bad
     confine "$f" || fail 400 Bad
     [ -f "$f" ] || fail 404 NotFound
+    # q2remote's key, or the one push is writing, by any name, held open as in hidden(): a file that can't
+    # be opened has nothing to send
+    { [ ! "$f" -ef "$CARD/q2remote.key" ] && [ ! "$f" -ef "$CARD/q2remote.key.part" ]; } 2>/dev/null 3< "$f" || fail 400 Bad
     hdrname=$(printf '%s' "${f##*/}" | tr -d '"\000-\037')
     emit "Content-Disposition:attachment;filename=\"$hdrname\""
     fsize "$f"; emit "Content-Length:$sz"
@@ -311,6 +322,7 @@ case $name in
     # What is left of the request is the file's bytes and then "\r\n--bnd--\r\n".
     rest=$((CONTENT_LENGTH - used)); slen=$((${#bb} + 6))
     [ "$rest" -ge "$slen" ] || fail 400 Bad
+    card_mounted || fail 507 NoCard                    # the lines above came at the client's pace too
     mkdir -p -- "$dir" 2>/dev/null
     up=$CARD/.q2upload; mkdir -p "$up" 2>/dev/null     # on the card (hidden dotdir), so the rename below is one filesystem's
     # Reap work files an earlier upload left behind when it was killed before its trap ran (client
@@ -326,24 +338,32 @@ case $name in
     # The one write. The closing boundary goes to the card with the file and is held against what it
     # must be (CR, LF and NUL made visible, as $() drops trailing LFs); a short or wrong ending is a
     # refused upload, never a file with bytes missing or added. dd with no count, from /dev/null,
-    # then cuts it off: a truncate to the seek, no copy. A rename within the card puts the file in
-    # place, so a reader never sees a half-written file, and a failed write leaves none under its name.
+    # then cuts it off: a truncate to the seek, no copy, and conv=fsync waits until the file is on the
+    # card, so power lost after the rename can't leave its name on bytes never written. A rename within
+    # the card puts the file in place, so a reader never sees a half-written file, and a failed write
+    # leaves none under its name.
     head -c "$rest" > "$out" || fail 507 Full          # a write error here means the card filled
     fsize "$out"; [ "$sz" = "$rest" ] || fail 400 Bad  # the client stopped short
     vis() { tr '\r\n\0' '\1\2\3'; }
     eol=$(printf '\1\2')
     [ "$(tail -c "$slen" "$out" | vis)" = "$eol$bb--$eol" ] || fail 400 Bad
-    dd if=/dev/null of="$out" bs=1 seek="$((rest - slen))" 2>/dev/null || fail 500 Fail
+    dd if=/dev/null of="$out" bs=1 seek="$((rest - slen))" conv=fsync 2>/dev/null || fail 500 Fail
     fsize "$out"; [ "$sz" = "$((rest - slen))" ] || fail 500 Fail
     # The destination's checks again, now that the bytes are in: they came at the client's pace, and
     # meanwhile a hidden entry may have taken this name (on FAT a new one answers to its short name), as
     # may Network Update's part, or a folder may have been made here. What stays open is the moment
     # between these tests and mv's rename. ponytail: that moment stays open for update.tar too; a rename
     # that checks the name itself would close it, which busybox mv can't.
+    card_mounted || fail 507 NoCard                    # a computer took the card as the last bytes came
     hidden "$dest" && fail 400 Bad
     firmware "$dir" "$fname" && fail 400 Bad
     [ -d "$dest" ] && fail 400 Bad
     mv -f -- "$out" "$dest" 2>/dev/null || fail 500 Fail
+    # FAT writes a renamed file's size and first cluster later than its name: for most of a minute a
+    # power cut could leave a new file empty, or an older one's name on data already freed. So the page
+    # hears "done" only after this. All of the card, as a folder made above and the work folder count
+    # too: a work name left there shares the file's data, and the next upload's reaping would free it.
+    sync
     emit 'Content-type: application/json; charset=utf-8'; crlf
     printf '{"files":[{"name":"%s"}]}' "$(json_escape "$fname")"
     ;;

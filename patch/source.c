@@ -28,6 +28,12 @@ static src_t src __attribute__((section(".scratch"))), sta __attribute__((sectio
 
 static unsigned outs[APPS_MAX] __attribute__((section(".scratch"))); /* each .out's hash | 1 */
 
+/* A source app's Now Playing, built (stream_page) and painted (stream_paint) */
+typedef struct {
+    widget_t *page, *info, *msg, *art, *bar, *glyph, *title, *artist, *album, *elapsed, *remain,
+        *note;
+} stream_page_t;
+
 /* The page, while open: slot and name its app's; station: the name station_now gave while it
  * shows the station, else 0; faved: station_session + 1 when the heart was set. */
 static struct {
@@ -77,9 +83,7 @@ static void output(int slot, const char *id) {
     if (h == outs[slot]) return;
     path_of(id, ".out", path, sizeof path);
     path_of(id, ".out.tmp", tmp, sizeof tmp);
-    void *f = fopen(tmp, "w");
-    if (!f) return;
-    fwrite(out, 1, strlen(out), f), fclose(f), rename(tmp, path);
+    if (!blob_io(path, tmp, out, (unsigned)strlen(out), 1)) return; /* /tmp full: the next poll's */
     outs[slot] = h;
     if (src.slot == slot + 1 && source_status()) dgram_send(&src.sock, SINK_SOCK, v, 2);
 }
@@ -218,6 +222,15 @@ static unsigned position(const src_t *s) {
     return !s->duration || p < s->duration ? p : s->duration;
 }
 
+/* A Now Playing field's text, set only when it differs; title (the local page's first row) takes
+ * ROLE_NP's font. */
+static void stream_field(widget_t *w, const char *s, int title) {
+    if (!text_differs(w, s)) return;
+    widget_set_text_utf8(w, s);
+    widget_set_prop_int(w, "xoffset", 0);
+    if (title) theme_font(w, ROLE_NP, FONT_ROW);
+}
+
 /* The page from the station while it has the keys, else from src while its app is the source;
  * labels written only when they change.
  * ponytail: the cover is sized on the UI thread, one decode a change. */
@@ -341,8 +354,8 @@ int source_key(widget_t *top, unsigned key) {
 /* A source's bar, ms of len along (none without a len): Classic's (ipod_bar), or Now
  * Playing's capsule in the accent's light tone, white while it scrubs; and the play state in the
  * top row, a triangle playing, two bars otherwise. */
-void stream_paint(const stream_page_t *n, widget_t *w, canvas_t *canvas, int ipod, unsigned ms,
-                  unsigned len, int playing, int scrub) {
+static void stream_paint(const stream_page_t *n, widget_t *w, canvas_t *canvas, int ipod,
+                         unsigned ms, unsigned len, int playing, int scrub) {
     if (!P(canvas, CANVAS_LCD)) return;
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     if (w == n->bar) {
@@ -376,22 +389,13 @@ widget_t *label(widget_t *parent, int x, int y, int w, int h, const char *style,
     return l;
 }
 
-/* A Now Playing field's text, set only when it differs; title (the local page's first row) takes
- * ROLE_NP's font. */
-void stream_field(widget_t *w, const char *s, int title) {
-    if (!text_differs(w, s)) return;
-    widget_set_text_utf8(w, s);
-    widget_set_prop_int(w, "xoffset", 0);
-    if (title) theme_font(w, ROLE_NP, FONT_ROW);
-}
-
 /* A source's Now Playing: the track (info) and the note
  * when there is none (msg), the page's name top left (returned; 0: none opened), the play state's
- * glyph top right, the art, the title's, artist's and album's rows, a source's codec row (detail,
- * when asked), the bar and the times. Classic's places come after, from the caller (stream_ipod).
+ * glyph top right, the art, the title's, artist's and album's rows, the codec row (detail),
+ * the bar and the times. Classic's places come after, from the caller (stream_ipod).
  */
-widget_t *stream_page(stream_page_t *n, const char *name, int (*closed)(void *, event_t *),
-                      int (*keyup)(void *, event_t *), widget_t **detail) {
+static widget_t *stream_page(stream_page_t *n, const char *name, int (*closed)(void *, event_t *),
+                             int (*keyup)(void *, event_t *), widget_t **detail) {
     if (n->page || !(n->page = page_open(name, closed, keyup))) return 0;
     widget_factory_t *f = widget_factory();
     int h = widget_get_prop_int(n->page, "h", client_h());
@@ -409,11 +413,10 @@ widget_t *stream_page(stream_page_t *n, const char *name, int (*closed)(void *, 
     n->album = label(n->info, SPOT_TEXT_X, SPOT_ART_Y + 103, SPOT_TEXT_W, 22, "s_scrlabel_white20l",
                      NP_META_PX, 0xff000000u | NP_ALBUM_RGB);
     /* the codec and bitrate, short of a station's heart */
-    if (detail)
-        *detail = label(n->info, SPOT_TEXT_X, SPOT_ART_Y + 129, 303 - SPOT_TEXT_X, 20,
-                        "s_scrlabel_white20l", 14, SPOT_GREY);
-    widget_t *rows[] = { n->title, n->artist, n->album, detail ? *detail : 0 };
-    for (unsigned i = 0; i < 3u + !!detail; ++i) {
+    *detail = label(n->info, SPOT_TEXT_X, SPOT_ART_Y + 129, 303 - SPOT_TEXT_X, 20,
+                    "s_scrlabel_white20l", 14, SPOT_GREY);
+    widget_t *rows[] = { n->title, n->artist, n->album, *detail };
+    for (unsigned i = 0; i < 4; ++i) {
         hscroll_label_set_only_focus(rows[i], 0);
         hscroll_label_set_ellipses(rows[i], 0);
     }

@@ -41,8 +41,8 @@ static int np_animating(void) {
  * repaints every window once, so nothing drawn while dark, or only partly, stays on screen until
  * the next input; after a centre press woke it, it also restarts Wake's window for a dropped press
  * (woke_at). With the screen on, a pass idles IDLE_SLEEP_MS once input and window animations have
- * been still for IDLE_MS, except while Now Playing animates or the volume row's push runs (it
- * leaves 5.3 s after the last key). */
+ * been still for IDLE_MS, except while Now Playing animates or a card game is in front
+ * (np_animating), or Cover Flow flips a cover or lands a song (coverflow_turning). */
 static volatile int dark_quiet; /* read by ringnav_dark_usleep on stock's threads */
 int tone_dark;                  /* this pass clicked with the screen off (ringnav_buzzer) */
 int ringnav_dark_usleep(unsigned us) {
@@ -90,8 +90,8 @@ int ringnav_mainscheduling(void) {
      * DAC off after 31 s stopped, ask hciplayer to drain and close it (player_off).
      * Send only the command: demo's mclOrderStop also clears the next start's seek. */
     int timer = I(g_dacoff_time, 0);
-    if (counting && timer < 0 && status == 1 && !mclGetOutputWay() && media_owner() == 1 &&
-        I(MCL_PRELOAD, 0) != 1 && I(MCL_FD, 0) >= 0) {
+    if (counting && timer < 0 && status == 1 && !mclGetOutputWay() &&
+        media_owner() == OWNER_LOCAL && I(MCL_PRELOAD, 0) != 1 && I(MCL_FD, 0) >= 0) {
         static const char close_pcm[] = "{mcl-orderstop\\null}";
         send(I(MCL_FD, 0), close_pcm, sizeof close_pcm - 1, 0x4040); /* DONTWAIT | NOSIGNAL */
     }
@@ -130,11 +130,13 @@ int ringnav_sleep(void *loop) {
     if (library_fill_active()) library_fill_row_text();
     headset_poll();
     headset_eq_poll();
+    sound_panel_poll();
     bt_device_poll();
     bt_volume_poll();
     volume_save_poll();
     station_poll();
     tidal_poll();
+    tidal_refresh();
     addon_poll();
     airplay_poll();
     playback_poll();
@@ -144,6 +146,7 @@ int ringnav_sleep(void *loop) {
     thumb_poll();
     lyric_poll();
     keep_lit_poll();
+    dim_poll();
     info_poll();
     np_art_poll();
     if ((st.np_slide && widget_get_prop_int(st.np_slide, "value", 0)) || /* off the art page */
@@ -153,13 +156,14 @@ int ringnav_sleep(void *loop) {
         theme_pictures_poll();
     if (st.bc[0] && np_track() != st.bc_track) bc_show();
     if (!g_backlight_status) {
+        unsigned now = time_now_ms();
         st.dark |= 1;
         int calm = airplayGetFlag() != 2 && (signed char)bt__recv_pageflag != 2 &&
-                   time_now_ms() - st.wake_at >= WAKE_MS;
+                   now - st.wake_at >= WAKE_MS;
         int quiet = calm && I(g_dacoff_time, 0) < 0 && !media_playing();
         dark_quiet = quiet;
-        int still = time_now_ms() - st.last_input >= IDLE_MS || st.last_input == st.touch_at;
-        if ((unsigned)time_now_ms() - st.tick_at >= DARK_TURN_MS)
+        int still = now - st.last_input >= IDLE_MS || st.last_input == st.touch_at;
+        if (now - st.tick_at >= DARK_TURN_MS)
             loop_wait(!still                                           ? SCREEN_OFF_SLEEP_MS
                       : quiet                                          ? DARK_IDLE_SLEEP_MS
                       : calm && !addon_player_live() && far_in_track() ? DARK_PLAY_SLEEP_MS

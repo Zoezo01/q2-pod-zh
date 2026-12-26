@@ -14,14 +14,16 @@
  * held: that action runs now, so it is never held again; lone: 1 from an automatic scrobble
  * upload's own wake (smart_wifi_auto) until anything else uses the radio or it is switched again,
  * 2 once that upload's try is over (smart_wifi_release): the radio goes SMART_RELEASE_MS after its
- * last use, not SMART_IDLE_MS. */
+ * last use, not SMART_IDLE_MS; wlan_at: the last poll with a radio in use, or q2wlan's last run
+ * (wlan_poll). */
 static struct {
-    unsigned at, busy_at, woke_at, hold_timer;
+    unsigned at, busy_at, woke_at, hold_timer, wlan_at;
     int off, quiet, armed, up, held, lone;
     int (*hold_fn)(void *, event_t *);
     void *hold_ctx;
     widget_t *hold_win;
     char hold_name[32];
+    int linked_at_sleep;
 } sw __attribute__((section(".scratch")));
 
 /* Stock's own conditions for its switch: the network module up for Wi-Fi (NET_TYPE 2; networkStart
@@ -37,6 +39,15 @@ static int smart_ready(void) {
 /* wifi_switch(1) for Smart Wi-Fi: the radio off when g_wififlag is set, else back on. */
 static void smart_switch(unsigned now) {
     int wake = !g_wififlag;
+    /* The supplicant records the MHz of a completed join in /run. Only hand them to
+     * the next automatic start, after switching off a working link. A failed wake
+     * must not leave a hint for a second attempt. */
+    if (wake) {
+        unlink("/run/q2-wifi-first");
+        if (sw.linked_at_sleep) rename("/run/q2-wifi-joined", "/run/q2-wifi-first");
+        sw.linked_at_sleep = 0;
+    } else
+        sw.linked_at_sleep = sw.up;
     sw.quiet = 1;
     wifi_switch(1);
     sw.quiet = 0;
@@ -56,8 +67,10 @@ void smart_wake(void) {
  * mode): Smart Wi-Fi forgets it had the radio off and counts SMART_IDLE_MS from now (0). */
 int smart_config(const char *section, const char *key) {
     if (tk_strcmp(section, "SYSSET") || tk_strcmp(key, "WIFI")) return 0;
+    if (!g_wififlag) unlink(WLAN_WANT); /* a wifi_connect.sh still waiting for the chip gives up */
     if (sw.quiet) return 1;
-    sw.off = 0;
+    sw.off = sw.linked_at_sleep = 0;
+    unlink("/run/q2-wifi-first");
     sw.woke_at = 0;
     sw.busy_at = time_now_ms();
     sw.lone = 0;
@@ -67,6 +80,9 @@ int smart_config(const char *section, const char *key) {
 /* systemset_wifi_page_init: the Wi-Fi page builds its switch from g_wififlag, so the radio comes
  * back first and the page shows the user's setting. */
 int ringnav_wifi_page(widget_t *win, void *ctx) {
+    /* The picker needs every channel, even if an automatic wake already left a hint. */
+    sw.linked_at_sleep = 0;
+    unlink("/run/q2-wifi-first");
     smart_wake();
     return stock_wifi_page_trampoline(win, ctx);
 }
@@ -114,6 +130,19 @@ static int smart_needed(void) {
            (sw.up && addon_wifi_hold()) || net_page_open();
 }
 
+/* With Wi-Fi off, the user's switch or Smart Wi-Fi's, stock only takes wlan0 down and the chip's
+ * Wi-Fi side stays powered. Once Bluetooth has been off too for WLAN_OFF_MS, q2wlan (build.py)
+ * switches it off in the background; wifi_connect.sh brings it back before the supplicant starts.
+ * wlan0 is there again after a Standby, which reloads the drivers, so this looks each time. */
+static void wlan_poll(unsigned now) {
+    if (g_wififlag || g_bluetoothflag || !sw.wlan_at || !smart_ready()) {
+        sw.wlan_at = now | !now;
+    } else if (now - sw.wlan_at >= WLAN_OFF_MS) {
+        sw.wlan_at = now | !now;
+        if (!access("/sys/class/net/wlan0", 0)) system("/usr/bin/q2wlan off &");
+    }
+}
+
 /* power_poll, every SMART_POLL_MS. The row off, or the user's Wi-Fi off: stock's, and a radio Smart
  * Wi-Fi had off comes back. Otherwise a use or a new link restarts the count, a use wakes the
  * radio, and SMART_IDLE_MS without one, associated or not, turns it off: SMART_RELEASE_MS once an
@@ -122,6 +151,7 @@ void smart_poll(void) {
     unsigned now = time_now_ms();
     if (sw.at && now - sw.at < SMART_POLL_MS) return;
     sw.at = now | !now;
+    wlan_poll(now);
     /* ponytail: while stock refuses its switch (smart_ready), a waiter that asks after this expiry
      * starts another SMART_CONNECT_MS: one more 15 s at most; keep each waiter's own start if it
      * bites. */
