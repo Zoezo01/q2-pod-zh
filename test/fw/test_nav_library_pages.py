@@ -2895,16 +2895,17 @@ def deezer(name=b'Deezer'):
     return {'/mnt/mmc/.deez/q2app': b'name=%s\n' % name, '/mnt/mmc/.deez/q2-deez': b'ELF'}
 
 
-def test_streaming_drops_baidu_and_adds_the_payload_s_services(fw, ui):
+def test_streaming_keeps_baidu_and_adds_the_payload_s_services(fw, ui):
+    # 中文版：保留原厂的百度网盘行（上游在这里删掉了它）
     win, view = streaming(fw, ui)
-    assert page_rows(ui, view) == [(c, True) for c in ('TIDAL', 'Qobuz', 'Tidal Downloads', 'AirPlay', 'Configuration')]
+    assert page_rows(ui, view) == [(c, True) for c in ('TIDAL', 'Baidu Netdisk', 'Qobuz', 'Tidal Downloads', 'AirPlay', 'Configuration')]
     icons = [next(ui.image[w] for w in ui.subtree(row) if w in ui.image) for row in ui.kids[view]]
-    assert icons == ['stream_tidal', 'list_qobuz', 'stream_tidal', 'stream_airplay', 'stream_config']
+    assert icons == ['stream_tidal', 'list_baidu', 'list_qobuz', 'stream_tidal', 'stream_airplay', 'stream_config']
 
 
 def test_streaming_lists_the_card_s_apps_after_stock_s(fw, ui):
     win, view = streaming(fw, ui, files=deezer())
-    assert [c for c, _ in page_rows(ui, view)][1:4] == ['Qobuz', 'Deezer', 'Tidal Downloads']
+    assert [c for c, _ in page_rows(ui, view)][2:5] == ['Qobuz', 'Deezer', 'Tidal Downloads']  # 中文版：百度网盘行在前
 
 
 def test_streaming_hides_what_configuration_hid(fw, ui):

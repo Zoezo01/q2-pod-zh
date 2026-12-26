@@ -555,7 +555,7 @@ def test_centre_feedback_lasts_until_the_click_and_keeps_classic_unchanged(fw, u
     before = selection()
     clicks = Clicks(fw)
     key(fw, ui, KEY_CENTER, ui.now + SLOW)
-    assert (selection() == before) == (index == 1)
+    assert selection() == before  # 中文版：中心键按下不再把选中条压暗（右侧箭头也不高亮）
     assert not clicks.seen
     ui.fire(ui.due('confirm_center')[0])
     assert selection() == before and clicks.seen == [(page.rows[3].at, EVT_CLICK)]

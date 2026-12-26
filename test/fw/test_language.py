@@ -284,23 +284,22 @@ def test_the_row_needs_a_pack_with_a_table(fw, lang):
     offered = fw.fn('language_offered', C.c_int)
     Config(fw)
     assert offered() == 0
-    lang.pack('other', {'de': lines()}, q2app='name=Other\n')
-    lang.pack('Bad', {'de': lines()})  # not an id
+    lang.pack('other', {'zh_CN': lines()}, q2app='name=Other\n')
+    lang.pack('Bad', {'zh_CN': lines()})  # not an id
     assert offered() == 0
     lang.pack('empty')
     assert offered() == 0
     lang.pack('langs', {'de': lines(), 'zh_CN': lines(name='简体中文'), 'x': b'', 'notes': None or b'# no\n'})
     lang.dirs['/mnt/mmc/.langs/lang'] += ['README.md', 'de.tsv.bak']
-    assert offered() == 3 and picks(fw) == 3  # de, zh_CN and notes
+    assert offered() == 1 and picks(fw) == 1  # 中文版：只有 zh_CN.tsv 收（别的语言表一律不要）
 
 
 @pytest.mark.parametrize('name, listed', [
-    ('de.tsv', 1), ('es_AR.tsv', 1), ('en_ZA.tsv', 1), ('ab.tsv', 1), ('abcdefghijk.tsv', 1),
-    ('abcdefghijkl.tsv', 0), ('1de.tsv', 0), ('pt-BR.tsv', 0), ('de^.tsv', 0), ('a[b].tsv', 0),
-    ('de~.tsv', 0), ('.tsv', 0)])
+    ('zh_CN.tsv', 1), ('de.tsv', 0), ('es_AR.tsv', 0), ('en_ZA.tsv', 0), ('ab.tsv', 0), ('zh_CN.tsv.bak', 0),
+    ('zh-cn.tsv', 0), ('zh_CNs.tsv', 0), ('.tsv', 0)])
 def test_a_table_is_named_by_a_code_of_2_to_11_letters_and_underscores(fw, lang, name, listed):
-    """docs/internals.md, Languages: a pack's tables are lang/<code>.tsv, a code letters and _, 2 to 11 of them. Each
-    name here is alone in its pack and holds a table, so the rule alone decides; one table is enough for the row."""
+    """中文版：语言列表只保留 English 与简体中文——只有 lang/zh_CN.tsv 一张表被收，别的名字（不管合不合
+    docs/internals.md 的 code 规则）都不列。"""
     Config(fw)
     lang.pack('langs')
     lang.files['/mnt/mmc/.langs/lang/' + name] = lines(('Saved', 'Saved', 'Gespeichert'))
@@ -310,18 +309,19 @@ def test_a_table_is_named_by_a_code_of_2_to_11_letters_and_underscores(fw, lang,
 
 def test_every_table_of_a_big_pack_is_listed(fw, lang):
     Config(fw)
-    lang.pack('langs', {'l' + chr(97 + i // 26) + chr(97 + i % 26): lines() for i in range(40)})
-    assert fw.fn('language_offered', C.c_int)() == 40 and picks(fw) == 40
+    tables = {'l' + chr(97 + i // 26) + chr(97 + i % 26): lines() for i in range(40)}
+    tables['zh_CN'] = lines(name='简体中文')  # 中文版：大包里也只列我们的 zh_CN 表
+    lang.pack('langs', tables)
+    assert fw.fn('language_offered', C.c_int)() == 1 and picks(fw) == 1
 
 def test_the_page_reads_names(fw, lang):
     Config(fw)
     lang.pack('langs', {'de': lines(), 'zh_CN': lines(name='简体中文') + b'x' * 5000, 'fr': b'# Fran\xc3\xa7ais\r\nk\te\tt\n'})
     lang.pack('more', {'de': lines(name='Deutsch (2)'), 'it': lines(name='Italiano')})
-    assert fw.fn('language_offered', C.c_int)() == 4 and picks(fw) == 4  # de once, the first app's
+    assert fw.fn('language_offered', C.c_int)() == 1 and picks(fw) == 1  # 中文版：只有 zh_CN
     raw = bytes(fw.var('language__lg', C.c_char * 3000))
-    for name in ('Deutsch', '简体中文', 'Français', 'Italiano'):
-        assert name.encode() + b'\0' in raw
-    assert b'Deutsch (2)' not in raw and b'Fran\xc3\xa7ais\r' not in raw
+    assert '简体中文'.encode() + b'\0' in raw
+    assert b'Deutsch' not in raw and b'Fran\xc3\xa7ais' not in raw and b'Italiano' not in raw
 
 
 def test_remove_takes_the_copy(fw, lang):
@@ -406,7 +406,7 @@ def test_sync_writes_the_flash_only_for_a_change_and_only_whole(fw, lang):
 @pytest.fixture
 def picking(fw, lang):
     """The page's tables read, the confirm answered yes, the restart counted."""
-    lang.pack('langs', {'de': lines(('Saved', 'Saved', 'Gespeichert')), 'fr': lines(name='Français')})
+    lang.pack('langs', {'zh_CN': lines(('Saved', 'Saved', 'Gespeichert'), name='简体中文')})  # 中文版：只有 zh_CN 表
     answer = [10]
     fw.mock('navigator_to_with_context', lambda *_: answer[0])
     lang.answer = answer
@@ -421,23 +421,23 @@ def pick(fw, i):
 def test_a_pick_copies_then_names_then_restarts(fw, picking):
     Config(fw)
     pick(fw, 0)
-    assert picking.files[COPY] == picking.files['/mnt/mmc/.langs/lang/de.tsv'] and picking.written == [('LANG', 'de')]
+    assert picking.files['/mnt/data/q2-lang-zh_CN.tsv'] == picking.files['/mnt/mmc/.langs/lang/zh_CN.tsv'] and picking.written == [('LANG', 'zh_CN')]
 
 
 def test_a_pick_replaces_the_copy_in_use(fw, picking):
     Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
-    pick(fw, 1)
-    assert '/mnt/data/q2-lang-fr.tsv' in picking.files and COPY not in picking.files
-    assert picking.written == [('LANG', 'fr')]
+    picking.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
+    pick(fw, 0)
+    assert '/mnt/data/q2-lang-zh_CN.tsv' in picking.files and '/mnt/data/q2-lang-de.tsv' not in picking.files
+    assert picking.written == [('LANG', 'zh_CN')]
 
 
 def test_an_empty_table_is_copied_empty(fw, picking):
     Config(fw)
     fw.fn('language_offered', C.c_int)()
-    picking.files['/mnt/mmc/.langs/lang/fr.tsv'] = b''  # emptied since the page was built
-    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(1, None)
-    assert picking.files['/mnt/data/q2-lang-fr.tsv'] == b'' and picking.written == [('LANG', 'fr')]
+    picking.files['/mnt/mmc/.langs/lang/zh_CN.tsv'] = b''  # emptied since the page was built
+    fw.fn('language__lang_pick', C.c_int, C.c_long, C.c_void_p)(0, None)
+    assert picking.files['/mnt/data/q2-lang-zh_CN.tsv'] == b'' and picking.written == [('LANG', 'zh_CN')]
 
 
 def test_english_takes_the_copy_away(fw, picking):
@@ -472,12 +472,12 @@ def picked(fw, picking, i):
 
 def test_a_failed_copy_says_so_and_keeps_the_language(fw, picking):
     Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
-    fw.fn('language_offered', C.c_int)()  # the page lists de and fr
-    del picking.files['/mnt/mmc/.langs/lang/fr.tsv']  # gone since: the card out, or its pack removed
-    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
-    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n' and '/mnt/data/q2-lang-fr.tsv' not in picking.files
-    assert picked(fw, picking, 2) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
+    picking.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
+    fw.fn('language_offered', C.c_int)()  # the page lists zh_CN
+    del picking.files['/mnt/mmc/.langs/lang/zh_CN.tsv']  # gone since: the card out, or its pack removed
+    assert picked(fw, picking, 0) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files['/mnt/data/q2-lang-de.tsv'] == b'# Deutsch\n' and '/mnt/data/q2-lang-zh_CN.tsv' not in picking.files
+    assert picked(fw, picking, 1) == ([], 0) and picking.written == []  # one past the tables, the confirm yes
 
 
 @pytest.mark.parametrize('job,held', [(2, 1), (3, 1), (4, 1), (5, 1), (1, 0)], ids=['install', 'remove', 'erase', 'language pack', 'check'])
@@ -490,28 +490,28 @@ def test_a_pick_while_an_app_store_job_writes_the_card_says_to_wait_asks_nothing
     sh = fw.var('netupdate__sh', Sh)
     sh.job = job
     assert picked(fw, picking, -1) == ([], 0)  # English, in use
-    assert picked(fw, picking, 1) == ((['Wait until the App Store finishes'], 0) if held else ([], 1))
+    assert picked(fw, picking, 0) == ((['Wait until the App Store finishes'], 0) if held else ([], 1))
     assert len(fw.calls('navigator_to_with_context')) == 1  # the toast, or Restart to apply?
-    assert (picking.written == []) == held and ('/mnt/data/q2-lang-fr.tsv' in picking.files) != held and sh.cancel != held
+    assert (picking.written == []) == held and ('/mnt/data/q2-lang-zh_CN.tsv' in picking.files) != held and sh.cancel != held
 
 
 def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
     Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
-    picking.files['/mnt/data/q2-lang-fr.tsv'] = b'# Old\n'  # a copy already in place
+    picking.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
+    picking.files['/mnt/data/q2-lang-zh_CN.tsv'] = b'# Old\n'  # a copy already in place
     fw.fn('language_offered', C.c_int)()
     Files(fw, picking.files).fail_rename = True  # the copy's .new can't be put in its place
-    assert picked(fw, picking, 1) == (["Couldn't copy the language"], 0)
-    assert picking.written == [] and picking.files[COPY] == b'# Deutsch\n'
-    assert picking.files['/mnt/data/q2-lang-fr.tsv'] == b'# Old\n' and '/mnt/data/q2-lang-fr.tsv.new' not in picking.files
+    assert picked(fw, picking, 0) == (["Couldn't copy the language"], 0)
+    assert picking.written == [] and picking.files['/mnt/data/q2-lang-de.tsv'] == b'# Deutsch\n'
+    assert picking.files['/mnt/data/q2-lang-zh_CN.tsv'] == b'# Old\n' and '/mnt/data/q2-lang-zh_CN.tsv.new' not in picking.files
 
 
-@pytest.mark.parametrize('i', [1, -1], ids=['another table', 'English'])
+@pytest.mark.parametrize('i', [0, -1], ids=['zh_CN table', 'English'])
 def test_a_pick_whose_setting_isnt_saved_keeps_the_language_and_its_copy(fw, picking, i):
     """config.ini can't be written, as on a full /mnt/data: LANG still names de, so its copy stays, the new one gives its
     flash back and nothing restarts. The same pick goes through once the setting can be saved."""
     Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
+    picking.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
     fw.fn('language_offered', C.c_int)()
     before = dict(picking.files)
     fw.mock('toolsWriteConfig', lambda *_: -1)
@@ -519,14 +519,14 @@ def test_a_pick_whose_setting_isnt_saved_keeps_the_language_and_its_copy(fw, pic
     assert picking.files == before
     fw.mock('toolsWriteConfig', lambda *_: 0)
     assert picked(fw, picking, i) == ([], 1)
-    assert COPY not in picking.files and ('/mnt/data/q2-lang-fr.tsv' in picking.files) == (i == 1)
+    assert '/mnt/data/q2-lang-de.tsv' not in picking.files and ('/mnt/data/q2-lang-zh_CN.tsv' in picking.files) == (i == 0)
 
 
 def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_restarts_last(fw, picking):
     """language.c's order, so that a cut at any point keeps the old language, or English: LANG never names a table that
     isn't on flash yet, and the copy in use goes only once LANG names another."""
     Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
+    picking.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
     fw.fn('language_offered', C.c_int)()
     files, steps = Files(fw, picking.files), []
 
@@ -538,9 +538,9 @@ def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_rest
     fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: step(
         tuple(C.string_at(s).decode() for s in (path, section, key, value))))
     fw.mock('stock_reboot_trampoline', lambda *_: step('restart'))
-    picked(fw, picking, 1)
-    assert steps == [('in place', '/mnt/data/q2-lang-fr.tsv'), ('/mnt/data/config.ini', 'Q2POD', 'LANG', 'fr'),
-                     ('gone', COPY), 'restart']
+    picked(fw, picking, 0)
+    assert steps == [('in place', '/mnt/data/q2-lang-zh_CN.tsv'), ('/mnt/data/config.ini', 'Q2POD', 'LANG', 'zh_CN'),
+                     ('gone', '/mnt/data/q2-lang-de.tsv'), 'restart']
 
 
 def test_sync_copies_a_packs_font_in_any_language(fw, lang):
@@ -1115,21 +1115,18 @@ def language_page(fw, screen):
     return [(text, screen.icon(text)) for text in screen.rows()]
 
 
-@pytest.mark.parametrize('lang_value, copy, ticked', [('', 0, 'English'), ('fr', 1, 'Français'), ('fr', 0, 'English')])
+@pytest.mark.parametrize('lang_value, copy, ticked', [('', 0, 'English'), ('zh_CN', 1, '简体中文'), ('zh_CN', 0, 'English')])
 def test_the_language_page_lists_english_then_each_table_by_its_name_the_one_in_use_ticked(fw, lang, lang_value,
                                                                                             copy, ticked):
-    """docs/internals.md, Languages: stock's rows give way to English, then each table by its own name (its first
-    line's after "# ", else its code: picks_add), the one in use ticked as Theme's rows are; LANG naming a table whose
-    copy is gone is English. The tables come in the card's order, which nothing documents, so they are compared
-    sorted."""
+    """中文版：stock's rows give way to English, then only our zh_CN table by its own name (its first line after
+    "# "), the one in use ticked as Theme's rows are; LANG naming a table whose copy is gone is English."""
     Config(fw, LANG=lang_value)
     if copy:
-        lang.files['/mnt/data/q2-lang-fr.tsv'] = lines(name='Français')
-    lang.pack('langs', {'de': lines(), 'fr': lines(name='Français'), 'it': b'# Italiano', 'nl': b'k\te\tt\n',
+        lang.files['/mnt/data/q2-lang-zh_CN.tsv'] = lines(name='简体中文')
+    lang.pack('langs', {'de': lines(), 'zh_CN': lines(name='简体中文'), 'it': b'# Italiano', 'nl': b'k\te\tt\n',
                         'pt': b'# \n', 'sv': b'#Svenska\n'})
     rows = language_page(fw, Screen(fw))
-    assert rows[0][0] == 'English' and (
-        sorted(name for name, _ in rows[1:]) == ['Deutsch', 'Français', 'Italiano', 'nl', 'pt', 'sv'])
+    assert rows[0][0] == 'English' and sorted(name for name, _ in rows[1:]) == ['简体中文']
     assert [name for name, icon in rows if icon == 'select'] == [ticked]
     assert {icon for name, icon in rows if name != ticked} == {'unselect'}
 
@@ -1146,14 +1143,14 @@ def test_a_language_row_picks_its_table_and_the_next_page_ticks_it(fw, lang):
     fw.mock('toolsReadConfig', read)
     fw.mock('toolsWriteConfig', lambda path, section, key, value, *_: store.__setitem__(
         (C.string_at(path), C.string_at(section), C.string_at(key)), C.string_at(value)))
-    lang.pack('langs', {'de': lines(), 'fr': lines(('Saved', 'Saved', 'Enregistré'), name='Français')})
+    lang.pack('langs', {'de': lines(), 'zh_CN': lines(('Saved', 'Saved', 'Gespeichert'), name='简体中文')})
     screen = Screen(fw)
     assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['English']
     fw.mock('navigator_to_with_context', lambda *_: 10)  # Restart to apply? yes
-    screen.click('Français')
-    assert lang.files['/mnt/data/q2-lang-fr.tsv'] == lang.files['/mnt/mmc/.langs/lang/fr.tsv']
+    screen.click('简体中文')
+    assert lang.files['/mnt/data/q2-lang-zh_CN.tsv'] == lang.files['/mnt/mmc/.langs/lang/zh_CN.tsv']
     assert len(fw.calls('stock_reboot_trampoline')) == 1
-    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['Français']
+    assert [name for name, icon in language_page(fw, screen) if icon == 'select'] == ['简体中文']
 
 
 MB = 1 << 20

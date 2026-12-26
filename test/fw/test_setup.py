@@ -762,11 +762,11 @@ def test_more_languages_downloads_the_pack_and_its_end_fills_the_list(q2):
     q2.run_timers()  # a second on
     assert q2.rows() == ['Language', 'English', 'Downloading 42%']
     apps(q2.fw, b'me/q2-langs Languages')  # the job's end: the list it loaded, the pack installed
-    add(de='Deutsch')
+    add(zh_CN='简体中文')  # 中文版：只列 zh_CN 表
     sh.app, sh.result, sh.running = 0, SH_OK, 0
     q2.run_timers()  # the job joined, Setup told
     q2.run_timers()
-    assert q2.rows() == ['Language', 'English', 'Deutsch'] and q2.dialogs == [TOAST]
+    assert q2.rows() == ['Language', 'English', '简体中文'] and q2.dialogs == [TOAST]
 
 
 def test_more_languages_waits_for_an_app_store_job(q2):
@@ -805,31 +805,31 @@ def test_the_language_pack_s_job_holds_setup_s_restarts_until_it_ends(q2):
     q2.tapped('Classic')
     assert said == ['Wait until the App Store finishes'] and q2.dialogs == [TOAST] and q2.top() == 'setup_page'
     assert q2.flash.get('IPOD', 'THEME') is None and 'Classic' in q2.rows()
-    add(de='Deutsch')  # placed so far
+    add(zh_CN='简体中文')  # placed so far
     for _ in SCREENS[2:]:  # back to Language, built again from the card
         q2.key_up(KEY_RETURN)
         q2.run_timers()
-    q2.tapped('Deutsch')
-    assert said == ['Wait until the App Store finishes'] * 2 and q2.rows() == ['Language', 'English', 'Deutsch']
+    q2.tapped('简体中文')
+    assert said == ['Wait until the App Store finishes'] * 2 and q2.rows() == ['Language', 'English', '简体中文']
     assert q2.flash.get('Q2POD', 'LANG') is None and q2.flash.get('Q2POD', 'SETUP') == '0'
     assert not q2.fw.calls('stock_reboot_trampoline') and sh.job == JOB_LANG and sh.running and not sh.cancel
     apps(q2.fw, b'me/q2-langs Languages')  # the job's end
     sh.app, sh.result, sh.running = 0, SH_OK, 0
     q2.run_timers()
     q2.run_timers()
-    q2.tap('Deutsch')
+    q2.tap('简体中文')
     assert len(q2.fw.calls('stock_reboot_trampoline')) == 1
-    assert q2.flash.get('Q2POD', 'LANG') == 'de' and q2.flash.get('Q2POD', 'SETUP') == '3'
+    assert q2.flash.get('Q2POD', 'LANG') == 'zh_CN' and q2.flash.get('Q2POD', 'SETUP') == '3'
 
 
 def test_another_language_restarts_into_it_and_setup_comes_back_at_playback(q2):
-    on_card(q2, de='Deutsch')
+    on_card(q2, zh_CN='简体中文')
     lit(q2)
     reach(q2, 'Language')
-    assert q2.rows() == ['Language', 'English', 'Deutsch'] and q2.selected() == 0
-    q2.tap('Deutsch')
+    assert q2.rows() == ['Language', 'English', '简体中文'] and q2.selected() == 0
+    q2.tap('简体中文')
     assert q2.dialogs == [] and len(q2.fw.calls('stock_reboot_trampoline')) == 1  # nothing asked
-    assert q2.flash.get('Q2POD', 'LANG') == 'de' and q2.flash.get('Q2POD', 'SETUP') == '3'
+    assert q2.flash.get('Q2POD', 'LANG') == 'zh_CN' and q2.flash.get('Q2POD', 'SETUP') == '3'
     q2.power_on()
     q2.home()
     lit(q2)
@@ -840,20 +840,20 @@ def test_another_language_restarts_into_it_and_setup_comes_back_at_playback(q2):
 
 
 def test_the_language_in_use_is_selected_and_goes_on(fw, library, tmp_path):
-    q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='de'))
+    q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='zh_CN'))
     q.flash.files[CONFIG] = b''
-    q.flash.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
+    q.flash.files['/mnt/data/q2-lang-zh_CN.tsv'] = b'# 简体中文\n'
     q.home()
-    on_card(q, de='Deutsch')
+    on_card(q, zh_CN='简体中文')
     lit(q)
     reach(q, 'Language')
     assert q.selected() == 1
-    q.tap('Deutsch')
+    q.tap('简体中文')
     q.run_timers()
     assert 'Playback' in q.rows() and not q.fw.calls('stock_reboot_trampoline')
 
 
-@pytest.mark.parametrize('tables,rows', [({}, ['English']), ({'fr': 'Français'}, ['English', 'Français'])],
+@pytest.mark.parametrize('tables,rows', [({}, ['English']), ({'zh_CN': '简体中文'}, ['English', '简体中文'])],
                          ids=['no card', 'another language'])
 def test_a_language_in_use_with_no_row_selects_english_and_centre_keeps_it(fw, library, tmp_path, tables, rows):
     q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='de'))
@@ -876,7 +876,7 @@ def test_english_picked_over_a_language_on_the_card_restarts_into_english(fw, li
     q.flash.files[CONFIG] = b''
     q.flash.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
     q.home()
-    on_card(q, de='Deutsch')
+    on_card(q, zh_CN='简体中文')
     lit(q)
     reach(q, 'Language')
     q.tap('English')
@@ -885,13 +885,13 @@ def test_english_picked_over_a_language_on_the_card_restarts_into_english(fw, li
 
 
 def test_a_failed_copy_leaves_the_key_alone_and_setup_on_the_language_screen(q2):
-    on_card(q2, de='Deutsch')
+    on_card(q2, zh_CN='简体中文')
     lit(q2)
     reach(q2, 'Language')
-    del q2.flash.files['/mnt/mmc/.langs/lang/de.tsv']  # gone since the screen was built
-    q2.tapped('Deutsch')
+    del q2.flash.files['/mnt/mmc/.langs/lang/zh_CN.tsv']  # gone since the screen was built
+    q2.tapped('简体中文')
     assert q2.dialogs == [TOAST] and not q2.fw.calls('stock_reboot_trampoline')
-    assert q2.flash.get('Q2POD', 'SETUP') == '0' and q2.flash.get('Q2POD', 'LANG') is None and 'Deutsch' in q2.rows()
+    assert q2.flash.get('Q2POD', 'SETUP') == '0' and q2.flash.get('Q2POD', 'LANG') is None and '简体中文' in q2.rows()
 
 
 @pytest.mark.parametrize('bars', [0, 1])

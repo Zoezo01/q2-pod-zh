@@ -898,14 +898,15 @@ def test_a_copy_cut_short_by_a_read_error_leaves_no_file(fw):
     assert copy.card.log == [('unlink', b'/a/1.lrc.part')] * 2  # cleared, then gone: never renamed
 
 
-def test_our_covers_go_before_stocks_kugou_search(fw):
+def test_stocks_kugou_covers_go_before_ours(fw):
+    """中文版：酷狗优先（中文曲库它最全），找不到再用 MusicBrainz / iTunes 补充。"""
     art = json.dumps({'results': [{'artworkUrl100': 'https://i/100x100.jpg'}]}).encode()
     net = Net(fw, {'https://musicbrainz': groups(ID % 1), 'https://coverartarchive': b'', ITUNES: art})
     redirects(net, fw)
     covers, seen = Covers(fw, album=b'Al', artist=b'Ar'), []
     fw.mock('stock_kugoucover_trampoline', lambda keyword, *_: seen.append((C.string_at(keyword), list(covers.added))))
     fw.fn('ringnav_cover_search', None, C.c_char_p)(b'Ti&Ar')
-    assert seen == [(b'Ti&Ar', ['https://archive.org/x.jpg', 'https://i/600x600.jpg'])]
+    assert seen == [(b'Ti&Ar', [])] and covers.added == ['https://archive.org/x.jpg', 'https://i/600x600.jpg']
 
 
 # Stock's records, its queue and library, and the card, for the lyrics save and Download Album Lyrics.

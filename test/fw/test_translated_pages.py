@@ -185,7 +185,7 @@ def test_eras_pages_are_in_the_language_with_room_for_a_long_decade(fw, marked, 
 @pytest.mark.parametrize('pack', [0, 1])
 def test_system_settings_has_its_language_row_only_with_a_language_pack(fw, lang, pack):  # noqa: F811
     if pack:
-        lang.pack('langs', {'de': lines()})
+        lang.pack('langs', {'zh_CN': lines()})  # 中文版：语言包要带 zh_CN 表才有语言一行
     view = Settings(fw, Pages(fw)).view
     shown = [item.name for item in view.children if item.visible and item.name]
     assert ('stock_0' in shown) == bool(pack)

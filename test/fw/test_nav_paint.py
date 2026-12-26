@@ -1597,7 +1597,7 @@ def sync(fw, win):
     fw.fn('bar_title_sync', None, C.c_void_p)(win)
 
 
-@pytest.mark.parametrize('name, title', [('playing_page', 'Now Playing'), ('playing_page_stock', 'Now Playing'),
+@pytest.mark.parametrize('name, title', [('playing_page', ''), ('playing_page_stock', ''),  # 中文版：正在播放页顶栏不重复标题
                                          ('coverflow_page', 'Cover Flow'), ('equalizer_page', 'EQ'),
                                          ('usbmode_page', ''),  # USB mode's: no wordmark
                                          ('saverscreen_page', '')])  # the lock screen's date has the bar
@@ -1623,7 +1623,7 @@ def test_cover_flow_s_landing_keeps_the_bar_s_title_until_it_lands(fw, world, st
     assert world[label].text in ('', None) and not world.timers
     flip.dir = 0
     sync(fw, win)
-    assert world[label].text == 'Now Playing'
+    assert world[label].text == ''  # 中文版：正在播放页不重复居中标题
 
 
 @pytest.mark.parametrize('key, taken, stop', [('KEY_NEXT', 0, 0), ('KEY_RETURN', 1, 0), ('KEY_RETURN', 0, 1)])
@@ -1637,10 +1637,10 @@ def test_the_wheel_or_return_ends_cover_flow_s_landing_and_the_bar_names_now_pla
     land = fw.var('coverflow_land__land', Land)
     land.front, land.ms = LIBC.calloc(4, 1), -1  # clicked, not painted yet
     assert fw.fn('land_key', C.c_int, C.c_uint)(O[key]) == stop
-    assert not land.front and world[label].text == 'Now Playing'
+    assert not land.front and world[label].text == ''  # 中文版：正在播放页不重复居中标题
 
 
-@pytest.mark.parametrize('name, kind, title', [('msginfo_dialog', 'dialog', 'Now Playing'),
+@pytest.mark.parametrize('name, kind, title', [('msginfo_dialog', 'dialog', 'Cover Flow'),
                                               ('playerjumpinfo_page', 'window', 'Cover Flow')])
 def test_a_dialog_that_ends_cover_flow_s_landing_leaves_the_bar_naming_now_playing(fw, world, st, name, kind, title):
     """land_tick: a pop-up over Now Playing during the motion ends the landing. A dialog keeps the bar's title, which
@@ -1665,7 +1665,7 @@ def test_a_wheel_tick_after_the_landing_s_clock_but_before_its_last_frame_still_
     land = fw.var('coverflow_land__land', Land)
     land.front, land.ms, land.t0, land.len = LIBC.calloc(4, 1), 384, 4000, 400  # a stall: the clock 1000 on
     assert not fw.fn('coverflow_turning', C.c_int)() and fw.fn('land_key', C.c_int, C.c_uint)(O['KEY_NEXT']) == 0
-    assert not land.front and world[label].text == 'Now Playing'
+    assert not land.front and world[label].text == ''  # 中文版：正在播放页不重复居中标题
     land.front, land.ms = LIBC.calloc(4, 1), 400  # the last frame drawn: the hold's, the key Now Playing's
     assert fw.fn('land_key', C.c_int, C.c_uint)(O['KEY_NEXT']) == 0 and land.front
     fw.fn('coverflow_land__land_end', None)()
@@ -2011,7 +2011,7 @@ def test_home_keeps_its_title_while_music_plays_and_the_state_sits_by_the_batter
 
     home = world.window('home_page')
     on_home = shown()
-    assert on_home[:2] == ('Q2 Pod', 1) and on_home[2]
+    assert on_home[:2] == ('Q2 Pod', 0) and on_home[2]  # 中文版：播着歌时经典顶栏让位给“正在播放/播放暂停”词
     assert st('bar_timer', C.c_uint).value  # mid-paint: the bar again after this frame
     navbar_page(world)
     assert shown() == ('Albums', 1, on_home[2])  # over a page: the same image in the same img_state

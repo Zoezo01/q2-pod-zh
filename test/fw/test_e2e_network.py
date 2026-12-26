@@ -1150,7 +1150,7 @@ def test_a_worker_done_before_pthread_create_returns_is_still_reported(w):
 
 # Q2 Shelf: Library's App Store
 
-LIST_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list'
+LIST_URL = 'https://raw.githubusercontent.com/Zoezo01/q2-pod-zh/main/sources.list'  # 中文版：清单在本仓库
 THEMES_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod-themes/main/themes.list'  # asked after it, for the Themes tab
 ICONS_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/assets/icons/store'  # then the rows' icons
 STAGING = '/mnt/mmc/.q2/store/staging'

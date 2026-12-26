@@ -100,9 +100,9 @@ def start(library, tmp_path):
 
 
 def pack(text):
-    """A release of the language pack, its German for the App Store's first row."""
+    """A release of the language pack, its 简体中文 table for the App Store's first row (中文版：只收 zh_CN)."""
     return {'.langs/q2-langs': 'binary', '.langs/q2app': 'name=Languages\nhidden=1\nlang=1\n',
-            '.langs/lang/de.tsv': f'# Deutsch\nCheck for Updates\tCheck for Updates\t{text}\n'}
+            '.langs/lang/zh_CN.tsv': f'# 简体中文\nCheck for Updates\tCheck for Updates\t{text}\n'}
 
 
 def store_with(w, tag, text):
@@ -121,8 +121,8 @@ def test_a_language_pack_shows_from_the_next_start_at_its_install_update_and_rem
     w.ui.run(500)
     assert w.ui.toasts == ['Languages is ready in System settings']
     page = w.languages()
-    assert w.ui.texts(page) == ['English', 'Deutsch']
-    w.choose(page, 'Deutsch')
+    assert w.ui.texts(page) == ['English', '简体中文']
+    w.choose(page, '简体中文')
     assert w.asked == ['Restart to apply?'] and w.restarts() == 1
 
     w = start()
@@ -138,7 +138,7 @@ def test_a_language_pack_shows_from_the_next_start_at_its_install_update_and_rem
     # USB storage: a computer has the card, puts a newer pack on it and gives it back
     mounts = w.card.files.pop('/proc/mounts')
     w.ui.run(5000)
-    w.card.put('/mnt/mmc/.langs/lang/de.tsv', pack('Drei')['.langs/lang/de.tsv'].encode())
+    w.card.put('/mnt/mmc/.langs/lang/zh_CN.tsv', pack('Drei')['.langs/lang/zh_CN.tsv'].encode())
     w.card.files['/proc/mounts'] = mounts
     w.ui.run(5000)
 
@@ -164,7 +164,7 @@ def test_a_choice_that_restarts_the_q2_waits_for_an_install_and_then_goes_ahead(
         w.card.put('/mnt/mmc/' + path, data.encode())
     choose = {'DAC Boost': lambda: w.fn('settings__dac_boost_click', C.c_int, C.c_void_p, C.c_void_p)(1, None),
               'Import Settings': lambda: transfer(1, None),
-              'Language': lambda: w.choose(w.languages(), 'Deutsch')}[choice]
+              'Language': lambda: w.choose(w.languages(), '简体中文')}[choice]
 
     GitHub(w, LISTED).release('me/q2-foo', '1.0', app_zip('x' * 40000), during=lambda sent: choose())
     store = AppStore(w)

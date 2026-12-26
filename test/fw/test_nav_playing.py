@@ -1014,7 +1014,7 @@ def test_a_slider_page_or_set_time_keeps_the_bar_s_marks_and_its_battery(fw, st,
     assert shown(name) == plain
     boxes, visible, image, rects, *_ = plain
     assert all(0 <= x for x, *_ in boxes[:2]) and rects  # Bluetooth and Wi-Fi where the row put them
-    assert visible == [1, 0, 1, 1, 1, 1]  # all but this bar's Wi-Fi, which is off: the clock and the title too
+    assert visible == [1, 0, 1, 1, 0, 1]  # 中文版：播着歌的页面上经典顶栏标题让位给“正在播放/播放暂停”词
     assert image in (b'classic_light_play_d', b'classic_light_play_l')  # the theme's own play state, not a white one
 
 
@@ -1120,12 +1120,12 @@ def test_default_clock_gives_way_to_the_page_title_away_from_home(fw, st, ui):
     home = window(ui, 'home_page')
     bar_title(fw, bar, home)
     assert not ui.shown[bar.idle] and ui.text(bar.clock) == '12:00' and st.bar_titled == 0
-    assert ui.box(bar.clock)[0] == 48 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'left'
+    assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'center'  # 中文版：时钟始终居中
     bar_title(fw, bar, window(ui, 'display_page', 'Display'))
     assert ui.text(bar.clock) == 'Display' and st.bar_titled == 1
     assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'center'
     bar_title(fw, bar, home)
-    assert st.bar_titled == 0 and ui.box(bar.clock)[0] == 48
+    assert st.bar_titled == 0 and ui.box(bar.clock)[0] == 150
 
 
 def test_classics_home_clock_uses_the_titles_left_edge_only_on_home(fw, st, ui):
@@ -1147,7 +1147,7 @@ def test_with_time_in_title_on_the_clock_stays(fw, st, ui):
     assert ui.text(bar.clock) == '12:00'
 
 
-@pytest.mark.parametrize('name, navbar, want', [('playing_page', None, 'Now Playing'), ('coverflow_page', None, 'Cover Flow'),
+@pytest.mark.parametrize('name, navbar, want', [('playing_page', None, '12:00'), ('coverflow_page', None, 'Cover Flow'),  # 中文版：正在播放页顶栏不重复标题，交回时钟
                                                 ('display_page', 'Display', 'Display')])
 def test_the_bar_names_the_page_in_front(fw, st, ui, name, navbar, want):
     theme(fw, st, TIMETITLE=0)
@@ -1191,7 +1191,7 @@ def test_modern_names_the_page_in_its_bold_and_the_clock_goes_back_to_stocks_fac
     bar = Bar(fw, ui)
     st.np_win = top = window(ui, 'playing_page')
     bar_title(fw, bar, top)
-    assert ui.prop(bar.clock, b'style:normal:font_name') == b'bold'
+    assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold'  # 中文版：正在播放页顶栏不重复标题
     bar_title(fw, bar, window(ui, 'games_page', 'Games', navbar_shown=1))
     assert ui.prop(bar.clock, b'style:normal:font_name') == b'default' and len(ui.due('clock_due')) == 1
 
@@ -1202,9 +1202,9 @@ def test_modern_clock_loses_a_cjk_titles_bold_mark_when_the_title_goes(fw, st, u
     theme(fw, st, MODERN, TIMETITLE=0)
     bar = Bar(fw, ui)
     bar_title(fw, bar, window(ui, 'artist_page', '专辑'))
-    assert ui.prop(bar.clock, b'_q2_bold_fallback') == 1
+    assert not ui.prop(bar.clock, b'_q2_bold_fallback')  # 中文版：简约/现代页面名 16 px 不加粗，无粗体标记
     bar_title(fw, bar, window(ui, 'games_page', 'Games', navbar_shown=1))
-    assert ui.prop(bar.clock, b'_q2_bold_fallback') == 0
+    assert not ui.prop(bar.clock, b'_q2_bold_fallback')
 
 
 @pytest.mark.parametrize('wordmark, want', [(1, 'Q2 Pod'), (0, '')])

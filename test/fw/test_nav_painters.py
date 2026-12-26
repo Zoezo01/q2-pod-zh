@@ -2376,7 +2376,8 @@ def test_playback_orders_its_rows_and_ends_on_library_and_folders(fw):
     fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
     rows = view.children
     assert [r.name or ui.text(label_of(r)).split(': ')[0] for r in rows] == [
-        's3', 's2', 's7', 'Crossfade', 'Resume & Skip', 'Volume', 'Channels', 'Audio Output', 'Library & Folders']
+        's3', 's2', 's7', 'Crossfade', 'Resume & Skip', 'Volume', 'Channels', 'Audio Output', 'Library & Folders',
+        'Fill Covers & Lyrics']  # 中文版：最后一行“补全封面与歌词”
     assert all('list_into' in [c.props.get('image') for c in r.walk()] for r in rows[3:])
 
 
@@ -2441,7 +2442,7 @@ def test_now_playing_enlarged_art_is_stocks_switch(fw):
     ('Channels', ['s10', 'Mono Audio', 'Crossfeed', 'Realistic Surround', 'Stereo Width', 'Smart Width', 'Dynamics', 'Swap L/R']),
     ('Audio Output', ['s8', 's1', 'DAC Boost (+1 dB)', 's4', 's5']),
     ('Library & Folders', ['Album View', 'Artist View', 'Playlist View', 'Recently Added', 'Show in Library',
-                           'Tags & Sorting', 'Folder Root', 'Folder Album Cover']),
+                           'Tags & Sorting', 'Folder Root', 'Ignore Album Format Suffix', 'Folder Album Cover']),  # 中文版多了忽略专辑格式后缀
 ])
 def test_playback_group_opens_stocks_page_again_and_keeps_stock_button_ids(fw, group, order):
     ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset')
@@ -2475,7 +2476,13 @@ def test_playback_group_opens_stocks_page_again_and_keeps_stock_button_ids(fw, g
         tags = display_group(fw, ui, rows[5])
         assert [ui.text(label_of(r)).split(': ')[0] for r in tags.children] == [
             'Artists', 'Split Artists', 'Split Genres', 'Artist Album Order', 'Year Order', 'Disc Headings']
+        strip = next(r for r in rows if ui.text(label_of(r)).startswith('Ignore Album Format Suffix'))
         for r in rows[:4] + tags.children + rows[6:]:
+            if r is strip:
+                click(ui, r)
+                assert settings.written[-1][0] == 'ALBUMSTRIP' and settings.written[-1][1]
+                settings.written.pop()
+                continue
             click(ui, r)
         assert [key for key, _ in settings.written] == ['ALBUMTYPE', 'ARTISTCF', 'PLAYLISTCF', 'ADDEDALBUMS',
                                                         'ARTISTTYPE', 'SPLITARTISTS', 'SPLITGENRES', 'ARTISTAZ',
@@ -2488,7 +2495,7 @@ def test_playback_group_opens_stocks_page_again_and_keeps_stock_button_ids(fw, g
     again = ui.add('scroll_view', ui.window('playset_page'), (0, 26, 375, 294), 'scroll_view_playset')
     playset(fw, ui, again)
     audioset(ui.top.addr, None)
-    assert len(again.children) == 9  # the next open is the main page again
+    assert len(again.children) == 10  # the next open is the main page again (中文版：多了“补全封面与歌词”一行)
 
 
 @pytest.mark.parametrize('saved,shown', [(None, 'On'), (b'1', 'On'), (b'0', 'Off'), (b'bad', 'On')])
