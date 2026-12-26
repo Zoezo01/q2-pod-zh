@@ -336,7 +336,7 @@ def test_the_same_logo_is_not_written_again(fw, power):
     card = Card(fw, {LOGO_SRC: logo, LOGO_DST: logo})
     assert logo_sync(fw, power) is None and card.files[LOGO_DST] == logo
     opens = [C.string_at(c[1][1]) for c in fw.calls('fw_fopen') if C.string_at(c[1][0]) != b'/proc/mounts']
-    assert opens == [b'rb', b'rb']  # read both, wrote nothing (the card theme's check reads the mounts)
+    assert opens == [b'rb', b'rb', b'rb', b'rb']  # read both, wrote nothing (中文版：language_sync 先探 .pod-zh 的 q2app；card theme 再读 mounts)
 
 
 @pytest.mark.parametrize('size, accepted', [(512 * 1024, True), (512 * 1024 + 1, False)])
