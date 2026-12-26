@@ -2903,7 +2903,7 @@ static void wifi_detail_fit(widget_t *w) {
     widget_t *win = window_of(w);
     if (!win || tk_strcmp(widget_get_prop_str(win, "name", ""), "wifi_page")) return;
     char s[64];
-    if (!widget_get_text_utf8(w, s, sizeof s)) return;
+    if (widget_get_text_utf8(w, s, sizeof s)) return; /* 0 = 取到了文字 */
     if (tk_strcmp(s, tr("Connected")) && tk_strcmp(s, tr("Connecting…")) &&
         tk_strcmp(s, tr("Connecting")))
         return;
