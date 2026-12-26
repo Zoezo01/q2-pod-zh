@@ -872,16 +872,16 @@ def test_a_language_in_use_with_no_row_selects_english_and_centre_keeps_it(fw, l
 
 
 def test_english_picked_over_a_language_on_the_card_restarts_into_english(fw, library, tmp_path):
-    q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='de'))
+    q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='zh_CN'))
     q.flash.files[CONFIG] = b''
-    q.flash.files['/mnt/data/q2-lang-de.tsv'] = b'# Deutsch\n'
+    q.flash.files['/mnt/data/q2-lang-zh_CN.tsv'] = b'# \xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87\n'
     q.home()
     on_card(q, zh_CN='简体中文')
     lit(q)
     reach(q, 'Language')
     q.tap('English')
     assert len(q.fw.calls('stock_reboot_trampoline')) == 1 and q.flash.get('Q2POD', 'SETUP') == '3'
-    assert q.flash.get('Q2POD', 'LANG') == '' and '/mnt/data/q2-lang-de.tsv' not in q.flash.files
+    assert q.flash.get('Q2POD', 'LANG') == '' and '/mnt/data/q2-lang-zh_CN.tsv' not in q.flash.files
 
 
 def test_a_failed_copy_leaves_the_key_alone_and_setup_on_the_language_screen(q2):

@@ -2183,7 +2183,7 @@ def test_the_cover_search_offers_musicbrainz_and_itunes_first_then_stocks(w):
     w.net.route('https://itunes.apple.com/search', Reply(200, json.dumps({'results': [{'artworkUrl100': 'https://is1.mzstatic.com/a/100x100bb.jpg'}]}).encode()))
     w.fn('ringnav_cover_search', None, C.c_char_p)(b'Album B Artist B')
     ours = ['https://archive.org/download/mbid-1/front-500.jpg', 'https://is1.mzstatic.com/a/600x600bb.jpg']
-    assert covers == ours and ('kugou', ours) in w.log  # stock's sources after ours
+    assert covers == ours and ('kugou', []) in w.log  # 中文版：酷狗优先，找不到再用 MusicBrainz / iTunes
     assert [u for u in w.net.asked if 'coverartarchive' in u] == [f'https://coverartarchive.org/release-group/{g}/front-500' for g in (GROUP % 1, GROUP % 2)]
 
 

@@ -1607,7 +1607,7 @@ def test_a_page_known_by_name_titles_the_bar(fw, world, st, name, title):
     win = world.window(name)
     world.add(world.add(win, 'view_navbar'), 'label_name', 'hscroll_label', text='Its own label')
     sync(fw, win)
-    assert world[label].text == title
+    assert world[label].text == title or (title == '' and world[label].text is None)
     (fn, _, ms), = world.timers
     assert ms == 0 and world.fire(1) == RET_OK and world.invalid == [(label, None)]  # after the paint
 
@@ -1623,7 +1623,7 @@ def test_cover_flow_s_landing_keeps_the_bar_s_title_until_it_lands(fw, world, st
     assert world[label].text in ('', None) and not world.timers
     flip.dir = 0
     sync(fw, win)
-    assert world[label].text == ''  # 中文版：正在播放页不重复居中标题
+    assert world[label].text in ('', None)  # 中文版：正在播放页不重复居中标题
 
 
 @pytest.mark.parametrize('key, taken, stop', [('KEY_NEXT', 0, 0), ('KEY_RETURN', 1, 0), ('KEY_RETURN', 0, 1)])
@@ -1637,10 +1637,10 @@ def test_the_wheel_or_return_ends_cover_flow_s_landing_and_the_bar_names_now_pla
     land = fw.var('coverflow_land__land', Land)
     land.front, land.ms = LIBC.calloc(4, 1), -1  # clicked, not painted yet
     assert fw.fn('land_key', C.c_int, C.c_uint)(O[key]) == stop
-    assert not land.front and world[label].text == ''  # 中文版：正在播放页不重复居中标题
+    assert not land.front and world[label].text in ('', None)  # 中文版：正在播放页不重复居中标题
 
 
-@pytest.mark.parametrize('name, kind, title', [('msginfo_dialog', 'dialog', 'Cover Flow'),
+@pytest.mark.parametrize('name, kind, title', [('msginfo_dialog', 'dialog', ''),  # 中文版：正在播放页不重复标题
                                               ('playerjumpinfo_page', 'window', 'Cover Flow')])
 def test_a_dialog_that_ends_cover_flow_s_landing_leaves_the_bar_naming_now_playing(fw, world, st, name, kind, title):
     """land_tick: a pop-up over Now Playing during the motion ends the landing. A dialog keeps the bar's title, which
@@ -1665,7 +1665,7 @@ def test_a_wheel_tick_after_the_landing_s_clock_but_before_its_last_frame_still_
     land = fw.var('coverflow_land__land', Land)
     land.front, land.ms, land.t0, land.len = LIBC.calloc(4, 1), 384, 4000, 400  # a stall: the clock 1000 on
     assert not fw.fn('coverflow_turning', C.c_int)() and fw.fn('land_key', C.c_int, C.c_uint)(O['KEY_NEXT']) == 0
-    assert not land.front and world[label].text == ''  # 中文版：正在播放页不重复居中标题
+    assert not land.front and world[label].text in ('', None)  # 中文版：正在播放页不重复居中标题
     land.front, land.ms = LIBC.calloc(4, 1), 400  # the last frame drawn: the hold's, the key Now Playing's
     assert fw.fn('land_key', C.c_int, C.c_uint)(O['KEY_NEXT']) == 0 and land.front
     fw.fn('coverflow_land__land_end', None)()

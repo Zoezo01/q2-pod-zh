@@ -448,13 +448,14 @@ def test_english_takes_the_copy_away(fw, picking):
 
 
 def test_the_language_in_use_or_a_no_is_no_change(fw, picking):
-    Config(fw, LANG='de')
-    picking.files[COPY] = b'# Deutsch\n'
-    pick(fw, 0)
+    zh = '/mnt/data/q2-lang-zh_CN.tsv'
+    Config(fw, LANG='zh_CN')
+    picking.files[zh] = b'# \xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87\n'
+    pick(fw, 0)  # the table in use: no change
     picking.answer[0] = 0
-    pick(fw, 1)
+    pick(fw, -1)  # English, answered no
     pick(fw, 5)  # past the tables
-    assert picking.written == [] and set(picking.files) >= {COPY} and '/mnt/data/q2-lang-fr.tsv' not in picking.files
+    assert picking.written == [] and zh in picking.files
 
 
 def picked(fw, picking, i):

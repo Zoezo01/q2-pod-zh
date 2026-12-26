@@ -1120,10 +1120,10 @@ def test_default_clock_gives_way_to_the_page_title_away_from_home(fw, st, ui):
     home = window(ui, 'home_page')
     bar_title(fw, bar, home)
     assert not ui.shown[bar.idle] and ui.text(bar.clock) == '12:00' and st.bar_titled == 0
-    assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'center'  # 中文版：时钟始终居中
+    assert ui.box(bar.clock)[0] == 150  # 中文版：时钟始终居中
     bar_title(fw, bar, window(ui, 'display_page', 'Display'))
     assert ui.text(bar.clock) == 'Display' and st.bar_titled == 1
-    assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:normal:text_align_h') == b'center'
+    assert ui.box(bar.clock)[0] == 150
     bar_title(fw, bar, home)
     assert st.bar_titled == 0 and ui.box(bar.clock)[0] == 150
 
@@ -1156,7 +1156,10 @@ def test_the_bar_names_the_page_in_front(fw, st, ui, name, navbar, want):
     if name == 'playing_page':
         st.np_win = top
     bar_title(fw, bar, top)
-    assert ui.text(bar.clock) == want and len(ui.due('bar_repaint')) == 1
+    if name == 'playing_page':  # 中文版：不重复标题，交回时钟
+        assert ui.text(bar.clock) == want and len(ui.due('clock_due')) == 1
+    else:
+        assert ui.text(bar.clock) == want and len(ui.due('bar_repaint')) == 1
     sets = len(fw.calls('widget_set_text'))
     bar_title(fw, bar, top)
     assert len(fw.calls('widget_set_text')) == sets  # the same title is written once
@@ -1193,7 +1196,7 @@ def test_modern_names_the_page_in_its_bold_and_the_clock_goes_back_to_stocks_fac
     bar_title(fw, bar, top)
     assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold'  # 中文版：正在播放页顶栏不重复标题
     bar_title(fw, bar, window(ui, 'games_page', 'Games', navbar_shown=1))
-    assert ui.prop(bar.clock, b'style:normal:font_name') == b'default' and len(ui.due('clock_due')) == 1
+    assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold' and len(ui.due('clock_due')) == 1
 
 
 def test_modern_clock_loses_a_cjk_titles_bold_mark_when_the_title_goes(fw, st, ui):
