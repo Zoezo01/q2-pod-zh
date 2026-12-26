@@ -842,7 +842,7 @@ def test_another_language_restarts_into_it_and_setup_comes_back_at_playback(q2):
 def test_the_language_in_use_is_selected_and_goes_on(fw, library, tmp_path):
     q = Page(fw, library, tmp_path, keyless(Q2POD_LANG='zh_CN'))
     q.flash.files[CONFIG] = b''
-    q.flash.files['/mnt/data/q2-lang-zh_CN.tsv'] = b'# 简体中文\n'
+    q.flash.files['/mnt/data/q2-lang-zh_CN.tsv'] = b'# \xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87\n'
     q.home()
     on_card(q, zh_CN='简体中文')
     lit(q)
