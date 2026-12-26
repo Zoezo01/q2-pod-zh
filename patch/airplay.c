@@ -8,6 +8,7 @@
  * delay behind the Q2.
  *
  * Ported from group-a-study's fork (8f2aedf0, 4cc10246) without its Now Playing button. */
+#include "card_paths.h"
 #include "offsets.inc"
 #include "peq.h"
 #include "playback.h"
@@ -169,6 +170,15 @@ void airplay_poll(void) {
     if ((s != CAST_OFF) != air.picked) air_required(s != CAST_OFF);
 }
 
+/* A takeover app starts (ringnav_hand_over): no pass comes after to end the speaker's turn, and the
+ * app's file outlives demo in /tmp, where a volume left in it would keep the next player's filter
+ * silent. */
+void airplay_end(void) {
+    if (!air.on) return;
+    air_volume(air.t, 0);
+    if (air.t) air.t->volume = -1;
+}
+
 /* The lyrics' place (lyrics.c lyrics_now) while a speaker plays: the speaker's, from the app; the
  * song just begun while the speaker still finishes the last. 0 when the Q2's own place stands. */
 int airplay_lyrics(int *ms) {
@@ -195,7 +205,10 @@ static int air_open(void *ctx, event_t *event) {
  * on the card; whether it added one. */
 int airplay_more(widget_t *view) {
     char text[80] = "AirPlay";
-    if (access("/mnt/mmc/." AIR_ID "/q2-" AIR_ID, 0)) return 0;
+    char dir[APP_DIR_SIZE], bin[64];
+    card_app_dir(dir, AIR_ID);
+    snprintf(bin, sizeof bin, "%s/q2-" AIR_ID, dir);
+    if (access(bin, 0)) return 0;
     widget_t *label = list_row(view, "airplay", air_open, 0);
     widget_resize(label, 253, I(label, W_H));
     if (air.on && air.t->speaker[0]) snprintf(text, sizeof text, "AirPlay: %.60s", air.t->speaker);

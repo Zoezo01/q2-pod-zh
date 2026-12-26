@@ -205,6 +205,16 @@ def test_leaving_a_song_for_nothing_loaded_clears_its_numbers_and_its_heart(fw, 
     assert [s[k] for k in keys] == ['0'] * 5
 
 
+@pytest.mark.parametrize('kind, disc', [(0xf001, '2'), (1, '2'), (0xff13, '0')])
+def test_a_playlist_s_number_is_no_disc(fw, mcl, records, kind, disc):
+    """A playlist queue's rows hold the playlist's number where a library row has its disc."""
+    p = Player(fw, mcl, records)
+    p.deques[p.queue][0] = records.song(b'/mnt/mmc/A/x.flac', title=b'T', track=3, disc=2, genre=b'')
+    p.mcl.type = kind
+    s = p.state()
+    assert s['disc'] == disc and s['track'] == '3'
+
+
 def test_a_stream_s_song_has_no_heart_whatever_my_favourites_says(player):
     player.now['fav'], player.mcl.type = 1, 0xf1
     assert player.state()['heart'] == '0'
@@ -796,6 +806,15 @@ def test_remove_takes_a_row_out_and_every_index_after_it_down(player):
     assert player.ask(b'w\nremove 1\n') == b'w error 1: Not a local queue\n' and player.paths() == [B, C3]
 
 
+def test_a_remove_leaves_the_shuffle_the_songs_it_still_has_to_play(fw, mcl, records):
+    """The Shuffle button's pool holds what it hasn't played, so not the song playing: each of its songs keeps its row
+    as the one removed before them goes, and that one leaves the pool."""
+    p = Player(fw, mcl, records, paths=(A, B, C3, D), pos=1)
+    p.deques[p.pool].pop(1)  # B plays
+    assert p.ask(b'x\nremove 0\n') == b'x ok\n' and p.paths() == [B, C3, D]
+    assert [named(p, C.c_int.from_address(c).value) for c in p.deques[p.pool]] == [C3, D]
+
+
 def test_a_remove_under_advanced_play_keeps_its_play_next(fw, mcl, records):
     p = Player(fw, mcl, records, paths=(A, B, C3, D))
     assert p.ask(b'x\nplaynext 3\n') == b'x ok\n' and p.state()['upnext'] == '3,1,2'
@@ -900,6 +919,18 @@ def test_insert_keeps_the_first_row_for_a_shared_path_and_each_repeat(player):
     assert player.paths() == [A, *paths, B, C3]
     added = player.deques[player.queue][1:1 + len(paths)]
     assert [C.c_int.from_address(r + O['REC_CUE_START']).value for r, path in zip(added, paths) if path == B] == [10] * 3
+
+
+def test_a_song_moved_in_one_request_changes_the_queue_file_too(player):
+    """The protocol has no move: an app removes the song and adds it again in one request, which leaves the queue the size
+    it was at the last look, in the same deque and with no load since."""
+    listed = lambda: [line.split(b'\t')[0] for line in player.tmp.files[QUEUE].split(b'\n')[1:-1]]
+    was = player.state()['queue']
+    assert listed() == [A, B, C3]
+    player.tmp.files[LIST] = B + b'\n'
+    assert player.ask(b'x\nremove 1\ninsert end\n') == b'x ok\n' and player.paths() == [A, C3, B]
+    now = player.state()['queue']
+    assert now == player.hash() != was and listed() == [A, C3, B]
 
 
 LIST_MAX = 1 << 20

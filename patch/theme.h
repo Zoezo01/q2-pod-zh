@@ -32,10 +32,20 @@ enum {
     BATT_CLASSIC_LIGHT
 }; /* painter[PAINT_BATTERY]: the bar's battery and status marks */
 /* scheme_t.flags: Ivory in Minimal; Crimson; a card theme's own selection, its fill final and its
- * sel_text over a pale one too (card_theme_row) */
-enum { SCHEME_CARD = 1, SCHEME_RAW_RED = 2, SCHEME_SEL = 4 };
+ * sel_text over a pale one too (card_theme_row); Appearance's Custom accent (custom_cache) */
+enum { SCHEME_CARD = 1, SCHEME_RAW_RED = 2, SCHEME_SEL = 4, SCHEME_CUSTOM = 8 };
 enum { SCHEME_DERIVE, SCHEME_LIGHT, SCHEME_DARK }; /* scheme_t.mode */
-enum { NP_IPOD, NP_CENTRED, NP_ORIGINAL, NP_N };   /* theme_t.np_layout: np_pages[] index */
+enum { NP_IPOD, NP_CENTRED };                      /* theme_t.np_layout */
+/* NPCENTRED and CLASSIC_NP save the layout and its switches together. Keep 2 for old
+ * Centred 1.x settings. Each layout remembers its own change to the status bar. */
+enum {
+    NP_1X = 2,
+    NP_FIXED = 4,
+    NP_PLAIN = 8,
+    NP_CENTRED_BAR = 16,
+    NP_LEFT_FULL = 32,
+    NP_CHOICES = 64
+};
 enum {
     FONT_DEFAULT,
     FONT_BOLD,
@@ -82,7 +92,7 @@ typedef struct {
     signed char keep;      /* a stored value theme_preset leaves (Light's Auto 2); -1 none */
     unsigned values;       /* bitmask of values the row takes; 0: all of setting_counts[setting] */
 } option_t;
-/* a theme's own IPOD key (tools/theme.py theme_keys), read after the payload's thirteen in table
+/* a theme's own IPOD key (tools/theme.py theme_keys), read after the payload's own in table
  * order into st.own[] */
 typedef struct {
     const char *key;           /* the IPOD key; a theme-owned accent key's too */
@@ -222,7 +232,7 @@ typedef struct {
     const scheme_t *light; /* [n_schemes] each scheme's light half; == schemes when the theme states
                               no final value (Minimal, Classic) */
     unsigned char n_schemes; /* ACCENT_N, then any the theme adds */
-    const option_t *opts;    /* Appearance rows after Theme, in order */
+    const option_t *opts;    /* options available to Appearance and its groups */
     unsigned char n_opts;
     unsigned undeclared;     /* SETTING_* bits of the theme options it does not declare */
     unsigned char np_layout; /* NP_* */

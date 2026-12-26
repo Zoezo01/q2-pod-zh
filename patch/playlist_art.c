@@ -42,7 +42,6 @@ typedef struct {
 } pl_album_t;
 typedef struct {
     unsigned hash;
-    int collect; /* the worker's: each album's first song too */
     unsigned n;
     pl_album_t *albums;
     unsigned songs;
@@ -89,7 +88,7 @@ static struct {
 static int pl_changed;
 void playlist_art_changed(void) { __atomic_store_n(&pl_changed, 1, __ATOMIC_RELEASE); }
 
-/* A song: the hash over its fileurl, and for the worker its album, once. Not its id, which an
+/* A song: the hash over its fileurl, and its album, once. Not its id, which an
  * import of the same songs again (stock's, a sync's) renews. */
 static int song_row(void *ctx, int n, char **v, char **c) {
     pl_batch_t *b = ctx;
@@ -101,7 +100,7 @@ static int song_row(void *ctx, int n, char **v, char **c) {
     pl_songs_t *s = &b->at[i];
     ++s->songs;
     s->hash = fnv(s->hash, (const unsigned char *)v[1]);
-    if (!s->collect || !v[1] || s->n == PL_ALBUMS) return 0;
+    if (!v[1] || s->n == PL_ALBUMS) return 0;
     unsigned id = album_ident(v[2], v[4], v[1]);
     for (unsigned k = 0; k < s->n; ++k)
         if (s->albums[k].id == id) return 0;
@@ -193,7 +192,7 @@ static int songs(pl_batch_t *b, const pl_job_t *jobs, int waiting) {
     int n = waiting < PL_BATCH ? waiting : PL_BATCH;
     for (;;) {
         *b = (pl_batch_t){ .n = n, .left = PL_URLS };
-        for (int i = 0; i < n; ++i) b->at[i] = (pl_songs_t){ FNV_SEED, 1, 0, 0, 0, jobs[i].cd_num };
+        for (int i = 0; i < n; ++i) b->at[i] = (pl_songs_t){ FNV_SEED, 0, 0, 0, jobs[i].cd_num };
         if (query(PL_SONGS, song_row, b)) return 1;
         pl_drop(b);
         if (!b->oom || n == 1 || pl.cancel) return 0;
@@ -221,6 +220,15 @@ static void fat_name(char *out, unsigned size, const char *name) {
     for (; name && name[i] && i + 1 < size; ++i)
         out[i] = (unsigned char)name[i] < 32 || strrchr("\\/:*?\"<>|", name[i]) ? '_' : name[i];
     if (size) out[i] = 0;
+}
+
+/* M3U_NAME_CALL: stock's export makes its path from the playlist's name with this snprintf, then
+ * says it exported whether or not the file opened. ponytail: names that differ only in the
+ * characters FAT refuses share a file, the last one exported. */
+int ringnav_m3u_name(char *out, unsigned size, const char *fmt, const char *dir, const char *name) {
+    char fat[256];
+    fat_name(fat, sizeof fat, name);
+    return tk_snprintf(out, size, fmt, dir, fat);
 }
 
 /* The playlist's own picture in src (600 bytes), and a hash of its name, size and time; 0: none.
@@ -335,7 +343,9 @@ static int four(pl_songs_t *s, const char *at, unsigned kills) {
     /* stopped (the page closed, a join waits): nothing named, no marker; the 2x2 its own time */
     unsigned left = FF_WAIT_MS;
     int made = k && !pl.cancel && tile(cover, k, at, &left) && publish(at, &left);
-    if (!made && !pl.cancel && kills == ff_kills && !access(ART_DIR, 0)) mark(at);
+    /* a card that filled up meanwhile is no answer either: the next open with room tries again */
+    if (!made && !pl.cancel && kills == ff_kills && !access(ART_DIR, 0) && card_space(ART_DIR))
+        mark(at);
     for (unsigned i = 0; i < 4; ++i)
         if (temp & 1u << i) unlink(cover[i]);
     return made;
@@ -363,8 +373,9 @@ static int pl_build(pl_job_t *j, pl_batch_t *b, int waiting) {
             publish(at, &left))
             return 1;
         unlink(path);
-        if (pl.cancel || access(src, 4) || access(ART_DIR, 0) || kills != ff_kills)
-            return 0; /* stopped, gone, or ffmpeg killed */
+        if (pl.cancel || access(src, 4) || access(ART_DIR, 0) || !card_space(ART_DIR) ||
+            kills != ff_kills)
+            return 0; /* stopped, gone, the card full, or ffmpeg killed */
         mark(at);
     }
     if (__atomic_exchange_n(&pl_changed, 0, __ATOMIC_ACQUIRE)) pl_drop(b);

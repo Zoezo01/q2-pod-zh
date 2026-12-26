@@ -3,12 +3,14 @@ import ctypes
 import gc
 import hashlib
 import io
+from mmap import mmap
 import pathlib
 import re
 import runpy
 import shutil
 import struct
 import subprocess
+import tarfile
 
 import pytest
 
@@ -152,10 +154,33 @@ def test_pseudo_files_keeps_bytes_separate_from_inode_edits():
     metadata, files = build.pseudo_files(image)
     assert metadata == header and set(files) == {'a', 'b'}
     assert image[files['a']] == b'a\0b' and image[files['b']] == b'XY'
+    stream = io.BytesIO(image)
+    assert build.pseudo_inodes(stream) == [line.split()[:6] for line in header.splitlines()[:4]]
+    assert stream.read() == b'a\0bXY'
+    with pytest.raises(ValueError, match='Missing'):
+        build.pseudo_files(b'no marker')
+    with pytest.raises(ValueError, match='Missing'):
+        build.pseudo_inodes(io.BytesIO(b'no marker'))
+    with pytest.raises(ValueError, match='Incomplete'):
+        build.pseudo_inodes(io.BytesIO(header[:-2]))
     with pytest.raises(ValueError, match='Truncated pseudo file: b'):
         build.pseudo_files(image[:-1])
     with pytest.raises(ValueError, match='No stock file data'):
         build.pseudo_files(b'# START OF DATA - DO NOT MODIFY\n#\n')
+
+
+@pytest.mark.parametrize('name', [b'a', b'lib', b'long-library-name'])
+def test_rewrite_pseudo_moves_the_data_and_only_clears_the_pdr(tmp_path, name):
+    elf = sectioned()
+    header = (b'one R 1 644 0 0 3 0 0\nlib R 2 755 0 0 %d 3 0\n' % len(elf)
+              + b'# START OF DATA - DO NOT MODIFY\n#\n')
+    path = tmp_path/'root.pseudo'
+    path.write_bytes(header + b'x\0y' + elf + b'tail')
+    changed = header.replace(b'lib', name)
+    with path.open('r+b') as f, mmap(f.fileno(), 0) as image:
+        original, files = build.pseudo_files(image)
+        build.rewrite_pseudo(image, len(original), changed, files)
+    assert path.read_bytes() == changed + b'x\0y' + build.zero_pdr(elf, 'lib') + b'tail'
 
 
 @pytest.mark.parametrize('data,zeroed', [(sectioned(), True), (sectioned(e_type=2), True), (sectioned(flags=1), True),
@@ -186,23 +211,23 @@ def test_zero_pdr_refuses_anything_but_a_pdr_of_its_own_outside_every_segment(da
 # Stock's shape: sections of KEY=value lines. Only a key's own line counts, not one whose
 # name ends or starts with the key's.
 RESET_CONFIG = (b'[SYSTEM]\nLANGUAGE=1\nCOVERMODE=1\nXCOVERMODE=1\nSTANDBYMODE=1\nSTANDBYMODE2=1\n'
+                b'SAVEPOWERMODE=0\nXSAVEPOWERMODE=0\n'
                 b'[PLAY]\nWHEELMODE=1\nPLAYMODE=1\nNAVHIDE=0')
 
 
 def test_default_config():
-    # Enlarged Album Art, Standby and the Wheel Function start off and every other byte stays
+    # Auto-shutdown starts at 10 minutes. Enlarged Album Art, Standby and the Wheel Function start off.
     assert build.default_config(RESET_CONFIG) == (b'[SYSTEM]\nLANGUAGE=1\nCOVERMODE=0\nXCOVERMODE=1\nSTANDBYMODE=0\nSTANDBYMODE2=1\n'
+                                                  b'SAVEPOWERMODE=4\nXSAVEPOWERMODE=0\n'
                                                   b'[PLAY]\nWHEELMODE=0\nPLAYMODE=1\nNAVHIDE=0')
 
 
-@pytest.mark.parametrize('key', [b'COVERMODE', b'STANDBYMODE', b'WHEELMODE'])
-@pytest.mark.parametrize('wrong', ['gone', 'off already', 'twice'])
-def test_default_config_refuses_a_config_without_each_key_on_once(key, wrong):
-    # One key's line gone, off already or there a second time, on the next line, the other two as stock has them: the
-    # build stops
-    line = b'\n%s=1\n' % key
-    config = {'gone': RESET_CONFIG.replace(line, b'\n'), 'off already': RESET_CONFIG.replace(line, b'\n%s=0\n' % key),
-              'twice': RESET_CONFIG.replace(line, line + line[1:])}[wrong]
+@pytest.mark.parametrize('setting', [b'COVERMODE=1', b'STANDBYMODE=1', b'WHEELMODE=1', b'SAVEPOWERMODE=0'])
+@pytest.mark.parametrize('wrong', ['gone', 'changed', 'twice'])
+def test_default_config_requires_each_stock_setting_once(setting, wrong):
+    line = b'\n%s\n' % setting
+    replacement = {'gone': b'\n', 'changed': b'\n%s2\n' % setting[:-1], 'twice': line + line[1:]}[wrong]
+    config = RESET_CONFIG.replace(line, replacement)
     assert config != RESET_CONFIG
     with pytest.raises(ValueError, match=r'^Unexpected default config\.ini$'):
         build.default_config(config)
@@ -295,6 +320,20 @@ def test_timezone_offset(label, minutes):
     assert build.timezone_offset(label) == minutes
 
 
+def test_instruction_guard_checks_the_whole_sequence_including_the_delay_slot():
+    demo = image(size=64)
+    start = 0x400008
+    words = (0x8f99f69c, 0x0320f809, 0x8ea40000)
+    offset = build.fileoff(demo, start)
+    struct.pack_into('<3I', demo, offset, *words)
+    build.check_words(demo, start, words, 'queue size')
+    for i in range(len(words)):
+        demo[offset + 4*i] ^= 1
+        with pytest.raises(ValueError, match='^0x400008: unexpected queue size$'):
+            build.check_words(demo, start, words, 'queue size')
+        demo[offset + 4*i] ^= 1
+
+
 def test_filter_page_keeps_the_four_keys_and_accepts_nos_at_boot():
     demo = image()
     start = build.fileoff(demo, 0x781f20)
@@ -321,6 +360,17 @@ def test_pressure_filter_requires_the_exact_stock_library(monkeypatch):
     assert struct.unpack_from('<I', patched, 0x968)[0] == 0x24040024  # allocate 36 bytes per reader
 
 
+def test_dac_boost_off_requires_both_stock_output_levels():
+    module = bytearray(0x3000)
+    for at in (0x2ee0, 0x2fe8):
+        with pytest.raises(ValueError, match='Unexpected CS43131 output level'):
+            build.dac_no_boost(module)
+        struct.pack_into('<2I', module, at-4, 0x80000, 0x31)
+    quiet = build.dac_no_boost(module)
+    assert module[0x2ee0] == module[0x2fe8] == 0x31
+    assert quiet[0x2ee0] == quiet[0x2fe8] == 0x30
+
+
 def test_dac_filter_refuses_an_unknown_module_or_a_function_that_would_not_fit(monkeypatch):
     raw = bytes(0x8000)
     with pytest.raises(ValueError, match='Unexpected CS43131 module'):
@@ -334,6 +384,38 @@ def test_dac_filter_refuses_an_unknown_module_or_a_function_that_would_not_fit(m
     patched = build.patch_dac_filter(raw)
     assert len(patched) == len(raw) and patched[0x135c:0x1360] == b'code'
     assert struct.unpack_from('<4I', patched, 0x6294) == (0x12ec, 0x1205, 0x12f0, 0x1206)
+    assert struct.unpack_from('<4I', patched, 0x6a3c) == (0x38, 0x1205, 0x40, 0x1206)
+
+
+def test_msc_remove_requires_the_stock_module_and_fits_before_the_irq_path(monkeypatch):
+    raw = b'\xff' * 0xa000
+    with pytest.raises(ValueError, match='Unexpected SD slot module'):
+        build.patch_msc_remove(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: 'f251ccd853ca737cfb36c23ddf787fe6209e9545ce2e7bfdd33f8fa8ece30faf')
+    monkeypatch.setattr(build, 'assemble', lambda *_: (bytes(0x6c), {}))
+    with pytest.raises(ValueError, match='SD slot patch exceeds its slot'):
+        build.patch_msc_remove(raw)
+    monkeypatch.setattr(build, 'assemble', lambda *_: (b'code', dict(free_hi=0x10040)))
+    patched = build.patch_msc_remove(raw)
+    assert len(patched) == len(raw) and patched[0x2ef:0x2f8] == b'\xffcode' + bytes(4) and patched[0x357:0x359] == b'\0\xff'
+    assert struct.unpack_from('<4I', patched, 0x88d8) == (0x2c0, 0x17005, 0x2c4, 0x17006)
+    assert patched[0x88e8:0x8919] == bytes(0x30) + b'\xff'
+
+
+def test_aic_clocks_require_the_stock_module_and_layout(monkeypatch):
+    raw = bytes(0x6800)
+    with pytest.raises(ValueError, match='Unexpected AIC module'):
+        build.patch_aic_clocks(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: '97b141982aa39a0551aa0505cbf041ab4001d4a136bc3b5637ca11a1292d591c')
+    monkeypatch.setattr(build, 'assemble', lambda *_: (bytes(0x1508), {}))
+    with pytest.raises(ValueError, match='Unexpected AIC clock patch size'):
+        build.patch_aic_clocks(raw)
+    labels = dict(prepare=0x1146c, enable=0x11484, undo=0x114cc)
+    monkeypatch.setattr(build, 'assemble', lambda *_: (b'x' * 0x1504, labels))
+    patched = build.patch_aic_clocks(raw)
+    assert len(patched) == len(raw)
+    assert patched[0x70+0x5a4:0x70+0x5cc] == bytes(0x28)
+    assert struct.unpack_from('<4I', patched, 0x55c0) == (0x146c, 0x9205, 0x1470, 0x9206)
 
 
 def zones():
@@ -607,6 +689,100 @@ def test_t9_loses_no_character():
     pages = t9_pages(ipod.decode(build.english_ui('kb_default_t9.bin', ipod.encode(stock_t9()))))
     assert stock - {'《', '》'} <= set().union(*map(typed, pages.values())) and {'«', '»'} <= typed(pages['symbol'])
     assert {'.', '@', '_', '-'} <= typed(pages['lower']) and '.' in typed(pages['symnum'])
+
+
+@pytest.mark.parametrize('asset', sorted(build.KEYBOARDS))
+def test_keyboard_options_only_add_the_chosen_layouts_and_every_page_key_works(asset):
+    kana, code, full = build.KEYBOARDS[asset]
+    root = ipod.decode(build.english_ui(asset, ipod.encode(stock_t9())))
+    assert root[2]['name'] == 'kb_default_t9'
+    pages = t9_pages(root)
+    assert ('kana' in pages, 'lower_ru' in pages, 'lower_full' in pages, 'lower_ru_full' in pages) == (
+        kana, code == 'ru', full, code == 'ru' and full)
+    if code:
+        dest = {'ja': 'kana', 'zh': 'chinese'}.get(code, 'lower_' + code)
+        labels = {b[2].get('text'): b[2]['name'] for row in pages['lower'] for b in row[3]}
+        assert labels[code.upper()] == 'page:' + dest
+        assert any(b[2]['name'] == 'page:lower' and b[2].get('text') == 'EN' for row in pages[dest] for b in row[3])
+        # All letter pages are reachable, and all have a way back to English.
+        links = {p: {s[5:] for s in key_names(rows) if s.startswith('page:')} for p, rows in pages.items()}
+        reached = {'lower'}
+        while (more := set().union(*(links[p] for p in reached)) - reached):
+            reached |= more
+        assert reached == set(pages) - ({'chinese'} if code != 'zh' else set())
+        back = {'lower'}
+        while (more := {p for p in reached if links[p] & back} - back):
+            back |= more
+        assert back == reached
+    for name, rows in pages.items():
+        assert len(rows) == 4 and key_names(rows).count('space') == 1
+        assert all(k[5:] in pages for k in key_names(rows) if k.startswith('page:'))
+        for _, (x, _, w, _), props, buttons in rows:
+            assert 0 <= x and x + w <= 375
+            gap = int(props['children_layout'].split('s=')[-1].removesuffix(')'))
+            if buttons[0][1][2]:
+                widths = [b[1][2] for b in buttons]
+                assert min(widths) >= 27 and sum(widths) + gap * (len(widths) - 1) == w
+            else:
+                assert (w - 12 - gap * (len(buttons) - 1)) // len(buttons) >= 28
+        if name.startswith('lower') and not name[-1].isdigit():
+            suffix = name[5:]
+            if name not in ('lower_ar', 'lower_fa'):
+                assert ('page:upper' + suffix) in key_names(rows)
+                assert ('page:lower' + suffix) in key_names(pages['upper' + suffix])
+            for extra in ('symnum', 'symbol'):
+                assert 'page:' + extra + suffix in key_names(rows)
+                assert 'page:' + name in key_names(pages[extra + suffix])
+
+
+@pytest.mark.parametrize('code, row', [('cm', 'qwfpgjluy;'), ('dv', "',.pyfgcrl"), ('ko', 'ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ'),
+                                       ('de', 'qwertzuiopü'), ('fr', 'azertyuiop'), ('uk', 'йцукенгшщзхї')])
+def test_keyboard_typewriter_rows(code, row):
+    pages = t9_pages(ipod.decode(build.english_ui(f'kb_{code}_full.bin', ipod.encode(stock_t9()))))
+    name = 'lower_' + code + ('_full' if code not in ('ko', 'dv', 'cm') else '')
+    assert key_names(pages[name][:1]) == list(row)
+
+
+@pytest.mark.parametrize('code, extra, capitals', [('vi', 'ắộầẹớữỵ', 'ẮỘẦẸỚỮỴ'), ('tr', 'çğıöşü', 'ÇĞİIÖŞÜ'),
+                                                  ('el', 'άέήίόύώ', 'ΆΈΉΊΌΎΏ'), ('ro', 'ăâîșț', 'ĂÂÎȘȚ')])
+def test_keyboard_plus_key_reaches_extra_letters_in_both_cases(code, extra, capitals):
+    pages = t9_pages(ipod.decode(build.english_ui(f'kb_{code}_full.bin', ipod.encode(stock_t9()))))
+    for case, letters in [('lower', extra), ('upper', capitals)]:
+        for size in ('', '_full'):
+            page = case + '_' + code + size
+            plus = [b[2]['name'] for r in pages[page] for b in r[3] if b[2].get('text') == '+']
+            assert plus == ['page:' + page + '_0']
+            available = typed(pages[page])
+            for i in range(3 if code == 'vi' else 1):
+                marks = pages[f'{page}_{i}']
+                available |= typed(marks)
+                assert 'page:' + page in key_names(marks)
+            assert set(letters) <= available
+
+
+def test_keyboard_combining_marks_type_only_the_mark_on_the_dotted_circle():
+    for asset, mark in [('kb_th.bin', '้'), ('kb_ar.bin', 'َ')]:
+        root = ipod.decode(build.english_ui(asset, ipod.encode(stock_t9())))
+        keys = [b[2] for b in ipod.walk(root) if b[2].get('text') == '◌' + mark]
+        assert keys and all(k['name'] == mark for k in keys)
+
+
+def test_ru_and_full_keys_keep_case_and_layout_and_type_every_letter():
+    pages = t9_pages(ipod.decode(build.english_ui('kb_ru_full.bin', ipod.encode(stock_t9()))))
+    for case, letters in [('lower', str.lower), ('upper', str.upper)]:
+        groups = [b[2]['text'] for row in pages[case + '_ru'] for b in row[3] if b[2]['name'].startswith('opt:')]
+        assert groups[1:] == letters('абвг деёжз ийкл мноп рсту фхцч шщъы ьэюя').split()
+        assert groups[2][2] == letters('ё')  # the third press
+        assert typed(pages[case + '_ru_full']) == set(letters('абвгдеёжзийклмнопрстуфхцчшщъыьэюя'))
+        assert typed(pages[case + '_full']) == set(letters('abcdefghijklmnopqrstuvwxyz'))
+        for suffix, lang, layout, other, toggle in [('', 'RU', 'ABC', '_ru', '_full'),
+                                                   ('_ru', 'EN', 'АБВ', '', '_ru_full'),
+                                                   ('_full', 'RU', 'T9', '_ru_full', ''),
+                                                   ('_ru_full', 'EN', 'T9', '_full', '_ru')]:
+            keys = [b[2] for b in pages[case + suffix][-1][3]]
+            assert [(b['text'], b['name']) for b in keys[:2]] == [
+                (lang, 'page:' + case + other), (layout, 'page:' + case + toggle)]
+        assert pages[case + '_ru_full'][2][3][-1][1][2] >= 32  # delete image
 
 
 def test_t9_leaves_no_chinese_and_no_tr_text():
@@ -968,6 +1144,7 @@ LETTERS_FONT = {'a': LOWER, 'e': LOWER, 'o': LOWER, 'u': LOWER, 'y': LOWER, 'i':
                 '\u0300': (-94, -48, 151, 186, 0), '\u0301': (-88, -42, 151, 186, 0), '\u0302': (-110, -32, 151, 186, 0),
                 '\u0303': (-113, -29, 155, 183, 0), '\u0306': (-108, -34, 152, 185, 0), '\u0309': (-98, -44, 185, 229, 0),
                 '\u031b': (-26, 14, 84, 155, 0), '\u0323': (-82, -60, -54, -28, 0), '\u0325': (-94, -48, -54, -8, 0),
+                'S': CAPITAL, 's': LOWER, 'T': CAPITAL, 't': LOWER, '\u0326': (-83, -57, -54, -12, 0),
                 '\u1ea1': LOWER}
 
 
@@ -1019,15 +1196,15 @@ def test_font_letters_maps_every_stock_letter_to_a_composite_of_its_own_glyphs()
     before, after = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(build.font_letters(src)))
     letters = [u for lo, hi in build.STOCK_LETTERS for u in range(lo, hi + 1)]
     cmap = after.getBestCmap()
-    assert len(letters) == 94 and all(u in cmap for u in letters)
+    assert len(letters) == 98 and all(u in cmap for u in letters)
     added = [u for u in letters if u not in before.getBestCmap()]
-    assert len(added) == 93 and after['maxp'].numGlyphs == before['maxp'].numGlyphs + 93
+    assert len(added) == 97 and after['maxp'].numGlyphs == before['maxp'].numGlyphs + 97
     for u in added:
         glyph = after['glyf'][cmap[u]]
         assert after.getGlyphID(cmap[u]) >= before['maxp'].numGlyphs and glyph.isComposite()  # a glyph of its own
         assert all(after.getGlyphID(p.glyphName) < before['maxp'].numGlyphs for p in glyph.components)  # stock's glyphs, by id
         assert after['hmtx'][cmap[u]][1] == glyph.xMin
-    assert len({after.getGlyphID(cmap[u]) for u in added}) == 93 and after['post'].formatType == 3  # a glyph each; no names
+    assert len({after.getGlyphID(cmap[u]) for u in added}) == 97 and after['post'].formatType == 3  # a glyph each; no names
     # By glyph ids, as in letter_parts
     assert after.getGlyphID(cmap[0x1ea1]) == before.getGlyphID('u1EA1') and not after['glyf'][cmap[0x1ea1]].isComposite()  # ạ was there: left alone
     assert {u: after.getGlyphID(n) for u, n in after['cmap'].getcmap(1, 0).cmap.items()} == {0x61: before.getGlyphID('u0061')}
@@ -1049,6 +1226,8 @@ def test_font_letters_maps_every_stock_letter_to_a_composite_of_its_own_glyphs()
     ('ị', [('i', 0, 0), ('\u0323', 99, 0)], 56),               # the dot keeps i's dot
     ('ỵ', [('y', 0, 0), ('\u0323', 166, 0)], 142),             # the dot under y's stem
     ('Ỵ', [('Y', 0, 0), ('\u0323', 156, 0)], 170),             # centred under a capital Y
+    ('Ș', [('S', 0, 0), ('\u0326', 156, 0)], 170),
+    ('ț', [('t', 0, 0), ('\u0326', 142, 0)], 142),
     ('ơ', [('o', 0, 0), ('\u031b', 142, 0)], 156),             # the horn at the advance, which grows
     ('Ư', [('U', 0, 0), ('\u031b', 170, 47)], 184),            # raised by the base's top over o's
     ('Ợ', [('O', 0, 0), ('\u031b', 170, 64), ('\u0323', 156, 0)], 184)])
@@ -1257,6 +1436,27 @@ def test_bt_silence():
     for name in ('timeout', 'fill', 'read'):
         assert build.BT_SILENCE <= symbols[name] < build.BT_SILENCE + len(code)
     assert symbols['timeout'] == build.BT_SILENCE  # its entry
+
+
+def test_bt_receive_pins_the_worker_and_only_hooks_idle_close_and_successful_open(monkeypatch):
+    raw = image(0xa000, null=True)
+    with pytest.raises(ValueError, match='Unexpected bluealsa-aplay'):
+        build.patch_bt_receive(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: 'b23d32462cf3a8537ae257349b25934ace806fefb08710151b6505eeb3320b3a')
+    sites = {0x406948: (0x409020, 'idle'), 0x406b88: (0x4092d0, 'ready')}
+    for site, (old, _) in sites.items():
+        struct.pack_into('<I', raw, build.fileoff(raw, site), build.jal(old))
+    code, symbols = build.assemble('bt_receive', 0x420000, f'-DSILENCE_BYTES={build.BT_RECEIVE_BYTES}')
+    patched = build.patch_bt_receive(raw)
+    segment = build.segments(patched)[-1][1]
+    assert segment[2] == 0x420000 and patched.endswith(code)
+    assert segment[4:6] == (len(code), len(code) + 128 * 1024)
+    for site, (_, name) in sites.items():
+        assert build.word(patched, site) == build.jal(symbols[name])
+        struct.pack_into('<I', raw, build.fileoff(raw, site), build.jal(symbols[name]))
+    header = build.segments(raw)[-1][0]
+    raw[header:header+32] = patched[header:header+32]
+    assert patched[:len(raw)] == raw
 
 
 def bluealsa():
@@ -1537,6 +1737,54 @@ const unsigned long h_sizes[] = {{sizeof h_zones / sizeof *h_zones, sizeof h_cit
     assert array(ctypes.c_ushort, 'h_bold', bold) == [0x20, 0x7e]
 
 
+@pytest.mark.parametrize('failure', ['write', 'readback', 'rename'])
+def test_an_interrupted_update_never_gets_its_final_name(tmp_path, monkeypatch, failure):
+    dest = tmp_path/'update.tar'
+
+    def fail(*args):
+        assert not dest.exists()
+        raise OSError(failure)
+
+    def members():
+        yield tarfile.TarInfo('firmware_v20.info')
+        if failure == 'write':
+            # Staging under the output keeps the final rename on the same filesystem.
+            assert any(p.is_file() for p in tmp_path.rglob('*'))
+            fail()  # the first member has already been written
+
+    blobs = {'firmware_v20.info': b'Q2\n'}
+    with monkeypatch.context() as fault:
+        if failure == 'readback':
+            fault.setattr(pathlib.Path, 'read_bytes', fail)
+        if failure == 'rename':
+            fault.setattr(pathlib.Path, 'replace', fail)
+        with pytest.raises(OSError, match=f'^{failure}$'):
+            build.write_update(tmp_path, members(), blobs)
+    assert not list(tmp_path.iterdir())
+    digest = build.write_update(tmp_path, [tarfile.TarInfo('firmware_v20.info')], blobs)
+    assert digest == hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
+def test_write_update_preserves_stock_metadata_and_uses_the_new_sizes(tmp_path):
+    folder = tarfile.TarInfo('recovery-update')
+    folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+    rootfs = tarfile.TarInfo('recovery-update/rootfs.squashfs')
+    rootfs.size, rootfs.mtime = 1, 123456789
+    data = b'R' * 513
+    digest = build.write_update(tmp_path, [folder, rootfs], {rootfs.name: data})
+    dest = tmp_path/'update.tar'
+    assert list(tmp_path.iterdir()) == [dest]
+    raw = dest.read_bytes()
+    assert raw.startswith(folder.tobuf(format=tarfile.GNU_FORMAT))
+    assert digest == hashlib.sha256(raw).hexdigest()
+    with tarfile.open(dest) as archive:
+        directory, image = archive.getmembers()
+        assert directory.isdir() and directory.name == folder.name and directory.mode == 0o755
+        assert image.name == rootfs.name and image.mtime == 123456789 and image.size == len(data)
+        payload = archive.extractfile(image)
+        assert payload is not None and payload.read() == data
+
+
 def test_build_refuses_a_zip_that_is_not_the_audited_one(tmp_path):
     zip_path = tmp_path/'stock.zip'
     zip_path.write_bytes(b'not the audited ZIP')
@@ -1686,3 +1934,37 @@ def test_cjk_fonts_full_cuts_nothing_above_u_ffff_either(monkeypatch):
     monkeypatch.setattr(build, 'CJK_KEEP', 'full')
     cut, pack, macro = build.cjk_fonts(cjk_test_font([0x41, 0x4e02, 0x20000]), set())
     assert set(TTFont(io.BytesIO(cut)).getBestCmap()) == {0x41, 0x4e02, 0x20000}
+
+
+BLUETOOTHD_SHA = '75282531b4c8f7ad5bfaa41a50b5ed0ab0b4c0974136df13b456300f2a2da6ee'
+
+
+def bluetooth_daemon():
+    """Stock's hook sites, with its file offsets mapped at the same offsets in memory."""
+    raw = program((1, 0, 0, 0, 0x13f000, 0x13f000, 5, 0x1000), NULL, size=0x13f000)
+    for offset, word in [(0x11f6dc, 0x38c14), (0x3d0bc, 0x24040044), (0x3d260, 0x8f9995b0),
+                         (0x39c38, 0x8f8595b0), (0x3e930, 0x8e110000),
+                         (0x3e934, 0x9622002e), (0x3d474, 0x34440106), (0x3d488, 0x34422106)]:
+        struct.pack_into('<I', raw, offset, word)
+    return bytes(raw)
+
+
+@pytest.mark.skipif(not all(map(shutil.which, ('clang', 'llvm-objcopy', 'readelf'))), reason='need clang, llvm-objcopy and readelf')
+def test_bluetooth_player(tmp_path, monkeypatch):
+    raw = bluetooth_daemon()
+    with pytest.raises(ValueError, match='Unexpected bluetoothd'):
+        build.patch_avrcp(tmp_path, raw)
+    monkeypatch.setattr(build, 'sha', lambda _: BLUETOOTHD_SHA)
+    patched = build.patch_avrcp(tmp_path, raw)
+    assert patched[0x3bf74:0x3c260] != raw[0x3bf74:0x3c260]
+    assert struct.unpack_from('<I', patched, 0x11f6dc)[0] == 0x140100
+    assert struct.unpack_from('<I', patched, 0x3d260)[0] == 0x27991be0  # disconnect
+    assert struct.unpack_from('<I', patched, 0x39c38)[0] == 0x27851be0  # adapter removal
+    _, ph = build.segments(patched)[-1]
+    assert ph[6] == 5
+    for name, addr in [('disconnect', 0x140000), ('subscribe', 0x140100), ('tick', 0x140500), ('change', 0x140900)]:
+        code = (tmp_path / (name + '.bin')).read_bytes()
+        offset = ph[1] + addr - ph[2]
+        assert code and patched[offset:offset + len(code)] == code
+    with pytest.raises(ValueError, match='position hook mismatch'):
+        build.patch_avrcp(tmp_path, raw[:0x39c38] + bytes(4) + raw[0x39c3c:])

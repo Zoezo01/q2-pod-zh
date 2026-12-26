@@ -262,7 +262,7 @@ def test_utf8_latin1_is_strict_utf8_its_latin1_range_and_copy_on_any_bytes(fw):
     assert seen == {0, 1, 2}
 
 
-# On into the library scan's tags (navigation.c ogg_music_info).
+# On into the library scan's tags (tags.c ogg_music_info).
 
 INFO, TITLE_AT, ARTIST_AT, ALBUM_AT, GENRE_AT, COMPOSER_AT = 0x698, 0x280, 0x100, 0, 0x200, 0x480
 ALBUMARTIST_AT = O['MUSIC_INFO_ALBUM_ARTIST']

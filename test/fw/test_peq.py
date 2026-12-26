@@ -4,6 +4,7 @@ import ctypes as C
 import math
 import random
 import re
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -40,6 +41,7 @@ V1_BANDS = Preset.bands.offset + 10 * C.sizeof(Band)
 
 def test_structs_are_the_saved_layout():
     assert (C.sizeof(Band), C.sizeof(Preset), V2) == (32, 992, 984)
+    assert (Preset.width_mode.offset, Preset.dynamics.offset, Preset.output_gain.offset) == (986, 987, 988)
 
 
 def api(fw):
@@ -128,9 +130,11 @@ def test_a_flat_3eq_is_all_identity(fw):
 
 # peq_valid
 
-GOOD = (('count', 0), ('count', 30), ('bypass', 1), ('preamp', -60), ('preamp', 24), ('balance', -12), ('balance', 12), ('automatic', 2))
+GOOD = (('count', 0), ('count', 30), ('bypass', 1), ('preamp', -60), ('preamp', 24), ('balance', -12), ('balance', 12), ('automatic', 2),
+        ('width_mode', 2), ('dynamics', 3), ('output_gain', 2), ('crossfeed', 4), ('width', 11), ('width', 21), ('surround', 2))
 BAD = (('count', -1), ('count', 31), ('bypass', 2), ('bypass', -1), ('preamp', -60.001), ('preamp', 24.001), ('preamp', math.nan),
-       ('preamp', math.inf), ('balance', -12.001), ('balance', 12.001), ('balance', math.nan), ('automatic', 3), ('automatic', -1))
+       ('preamp', math.inf), ('balance', -12.001), ('balance', 12.001), ('balance', math.nan), ('automatic', 3), ('automatic', -1),
+       ('width_mode', 3), ('dynamics', 4), ('output_gain', 3), ('crossfeed', 5), ('width', 22), ('surround', 3), ('surround', 4))
 BAND_GOOD = (('enabled', 0), ('enabled', 3), ('type', 2), ('frequency', 20), ('frequency', 20000), ('gain', -24), ('gain', 24), ('q', 0.1), ('q', 10))
 BAND_BAD = (('enabled', -1), ('enabled', 4), ('type', -1), ('type', 3), ('frequency', 19.99), ('frequency', 20000.1), ('frequency', math.nan),
             ('gain', -24.01), ('gain', 24.01), ('gain', -math.inf), ('q', 0.099), ('q', 10.01), ('q', math.nan))
@@ -170,7 +174,9 @@ def oracle_valid(p):
         return math.isfinite(x) and lo <= x <= hi
     if not 0 <= p.count <= BANDS or p.bypass not in (0, 1) or not within(p.preamp, -60, 24) or not within(p.balance, -12, 12):
         return False
-    if not 0 <= p.automatic <= 2:
+    if not 0 <= p.automatic <= 2 or p.width_mode > 2 or p.dynamics > 3 or p.output_gain > 2 or p.crossfeed > 4:
+        return False
+    if p.width > 21 or p.surround > 3 or (p.surround == 3 and p.crossfeed < 2):
         return False
     return all(0 <= b.enabled <= 3 and 0 <= b.type <= 2 and within(b.frequency, 20, 20000) and within(b.gain, -24, 24) and
                within(b.q, .1, 10) for b in p.bands[:p.count])
@@ -698,6 +704,35 @@ def test_bypass_is_crossfaded_in_and_out(fw):
     assert math.isnan(play(g, d, samples)[0])  # steady bypass again
 
 
+@pytest.mark.parametrize('before, after', [
+    ({'bypass': 1}, {'bands': ((PK, 1000, 6, 1), (LS, 200, 3, .7))}),
+    ({'bands': ((PK, 1000, 6, 1),)}, {'bands': ((PK, 1000, -6, 1), (LS, 200, 3, .7), (HS, 5000, -4, .7))}),
+], ids=['on in mid-song', 'other bands'])
+def test_bands_fade_in_alike_whatever_the_block(fw, before, after):
+    """docs/internals.md: a change crosses over in the engine's 20 ms ramp, which a player's blocks cut anywhere (at the
+    highest rates a block is shorter than the ramp)."""
+    g = api(fw)
+    tone = [.25 * math.sin(math.tau * 1000 * k / 96000) for k in range(6000)]
+
+    def heard(*blocks):
+        d = dsp(g, preset(g, *before.get('bands', ()), bypass=before.get('bypass', 0)), rate=96000, channels=1)
+        first = play(g, d, tone[:480])
+        g.peq_update(r(d), r(preset(g, *after['bands'])))
+        out, at = [], 480
+        while at < len(tone):
+            for size in blocks:
+                out += play(g, d, tone[at:at + size])
+                at += size
+        assert d.ramp_length > max(blocks) or len(blocks) == 1
+        return first + out[:len(tone) - 480]
+
+    whole, cut = heard(len(tone)), heard(512, 7, 300)
+    assert cut == whole
+    gain = math.sqrt(sum(y * y for y in whole[-960:]) / sum(x * x for x in tone[-960:]))
+    left, _ = response(g, compiled(g, preset(g, *after['bands']), 96000), 96000, 1000)
+    assert gain == pytest.approx(math.sqrt(left), rel=1e-3)
+
+
 def test_a_preamp_edit_keeps_filter_memory_so_no_transient(fw):
     g = api(fw)
     bands = (PK, 1000, 6, 1), (LS, 200, 3, .7)
@@ -803,6 +838,19 @@ def test_eq_effective(fw, mode, hold, automatic):
         assert (out.count, out.preamp, out.balance) == (0, -5, 0)  # 3EQ's preamp alone
     else:
         assert (out.count, out.preamp, out.balance) == (source.count, source.preamp, source.balance)
+
+
+def test_simple_s_off_comparison_plays_no_band_of_either_eq(fw):
+    """docs/internals.md, Hold: plays the 3EQ's preamp alone, so every frequency is as loud, whatever Advanced holds."""
+    g = api(fw)
+    s = EqState(EQ_OFF, 1)
+    s.peq = preset(g, (PK, 1000, 6, 1), bypass=1)
+    s.eq3 = preset(g, (LS, 155, 3, .7), (PK, 1750, 3, .7), (HS, 5000, 3, .7), preamp=-5)
+    out = Preset()
+    g.eq_effective(r(s), r(out))
+    e = compiled(g, out)
+    assert [db(response(g, e, 48000, f)[0]) for f in (50, 155, 1000, 1750, 5000, 15000)] == pytest.approx([0] * 6)
+    assert [db(gain ** 2) for gain in e.gain[:2]] == pytest.approx([-5, -5])
 
 
 # APO text
@@ -1089,6 +1137,16 @@ def test_peq_save_asks_before_replacing(fw):
     assert g.peq_save(b'/x/a', r(p), 1) == 1 and card.files['/x/a'] != b'old'
 
 
+@pytest.mark.parametrize('error', (5, 13))  # EIO, EACCES
+def test_an_uncertain_preset_name_stops_before_the_temporary_file(fw, error):
+    g = api(fw)
+    card = Card(fw, {'/x/a': b'old'})
+    card.fail_access = error
+    assert g.peq_save(b'/x/a', r(preset(g)), 0) == 0
+    assert card.files == {'/x/a': b'old'}
+    assert not fw.calls('fw_fopen') and not fw.calls('fw_rename')
+
+
 def test_peq_save_refuses_an_invalid_preset(fw):
     g = api(fw)
     card = Card(fw)
@@ -1124,6 +1182,24 @@ def test_peq_load_a_v2_file_from_before_automatic(fw):
     Card(fw, {'/a': magic(2) + bytes(p)[:V2]})
     q = Preset()
     assert g.peq_load(b'/a', r(q)) and q.automatic == 0 and q.count == 1 and q.bands[0].gain == 6
+
+
+def test_peq_load_the_two_old_16_bit_choices_keeps_width_and_surround(fw):
+    g = api(fw)
+    Card(fw, {'/a': magic(2) + bytes(preset(g))[:-4] + b'\x02\0\x03\0'})
+    q = Preset()
+    assert g.peq_load(b'/a', r(q))
+    assert (q.output_gain, q.crossfeed, q.width, q.surround) == (2, 3, 0, 0)
+
+
+def test_the_old_preamp_word_and_channel_bytes_round_trip_without_selecting_effects(fw):
+    g = api(fw)
+    before = magic(2) + bytes(preset(g))[:V2] + struct.pack('<I4B', 2, 1, 17, 3, 2)
+    card = Card(fw, {'/a': before})
+    q = Preset()
+    assert g.peq_load(b'/a', r(q))
+    assert (q.automatic, q.width_mode, q.dynamics, q.width) == (2, 0, 0, 17)
+    assert g.peq_save(b'/b', r(q), 0) == 1 and card.files['/b'] == before
 
 
 def test_peq_load_a_v1_file_has_ten_bands_and_no_balance(fw):
@@ -1251,7 +1327,8 @@ def test_eq_load_the_1_3_5_record_moves_3eq_into_place(fw):
     Card(fw, {ACTIVE: magic(3) + old})
     t = EqState()
     assert g.eq_load(r(t)) == 1
-    assert t.mode == EQ_3 and t.peq.automatic == 0 and t.peq.spare == 0 and t.eq3.automatic == 0
+    assert t.mode == EQ_3 and t.peq.automatic == 0 and t.peq.output_gain == t.peq.crossfeed == 0 and t.eq3.automatic == 0
+    assert t.peq.width == t.peq.surround == t.eq3.width == t.eq3.surround == 0
     assert t.eq3.preamp == -3 and t.eq3.count == 3 and t.eq3.bands[2].gain == 3 and t.peq.bands[0].gain == 6
 
 

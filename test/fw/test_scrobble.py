@@ -10,7 +10,8 @@ import pytest
 
 from conftest import O
 
-LOG, INI, CA = '/mnt/mmc/.scrobbler.log', '/mnt/mmc/.scrobble.ini', '/etc/scrobble-ca.pem'
+LOG, INI, CA = '/mnt/mmc/.q2/data/scrobbler.log', '/mnt/mmc/.q2/data/scrobble.ini', '/etc/scrobble-ca.pem'
+ROOT_LOG = '/mnt/mmc/.scrobbler.log'
 HEADER = b'#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n'
 LB_URL, FM_URL = 'https://api.listenbrainz.org/1/submit-listens', 'https://ws.audioscrobbler.com/2.0/'
 BODY_MAX = 384 << 10
@@ -24,7 +25,7 @@ libc.free.argtypes = [C.c_void_p]
 
 
 def config(fw, values):
-    """/mnt/mmc/.scrobble.ini by (section, key); stock leaves out alone for a key it hasn't."""
+    """/mnt/mmc/.q2/data/scrobble.ini by (section, key); stock leaves out alone for a key it hasn't."""
     read = []
 
     def lookup(path, section, key, out, default, *_):
@@ -40,8 +41,8 @@ def config(fw, values):
 
 class Card:
     """The card's files as a dict: read, write and append, each fopen's mode; fail names what fails ('open:path',
-    'write:path', 'write+:path' for every write after the first, 'sync', 'close', 'rename', 'short' for a read that stops
-    early, 'readerr' for a read error)."""
+    'lookup:path', 'write:path', 'write+:path' when the output already holds bytes, 'seek', 'sync', 'close',
+    'rename', 'short' for a read that stops early, 'readerr' for a read error)."""
     def __init__(self, fw, files=None):
         self.files, self.open, self.fail, self.opened = dict(files or {}), {}, set(), []
         fw.mock('fw_fopen', self.fopen)
@@ -57,7 +58,16 @@ class Card:
         fw.mock('fw_ftruncate', self.ftruncate)
         fw.mock('fw_rename', self.rename)
         fw.mock('fw_unlink', lambda path, *_: self.files.pop(C.string_at(path).decode(), None) and 0)
-        fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in self.files else -1)
+        self.errno = fw.var('fw_errno', C.c_int)
+        fw.mock('fw_access', self.access)
+
+    def access(self, path, *_):
+        name = C.string_at(path).decode()
+        failed = f'lookup:{name}' in self.fail
+        if not failed and name in self.files:
+            return 0
+        self.errno.value = 5 if failed else 2  # EIO or ENOENT
+        return -1
 
     def fopen(self, path, mode, *_):
         path, mode = C.string_at(path).decode(), C.string_at(mode).decode()
@@ -79,6 +89,8 @@ class Card:
         return len(data) // size
 
     def fseek(self, f, offset, whence, *_):
+        if 'seek' in self.fail:
+            return -1
         state = self.open[f]
         end = len(self.files[state[0]] if state[2] is None else state[2])  # an append's file may be new
         state[1] = C.c_long(offset).value + {0: 0, 1: state[1], 2: end}[whence]
@@ -258,6 +270,37 @@ def test_a_listen_starts_the_log_with_its_header_once_under_the_lock(fw):
     assert {m for p, m in card.opened} == {'ab'}
 
 
+@pytest.mark.parametrize('path', (LOG, ROOT_LOG))
+def test_an_empty_log_gets_one_header_when_listening_resumes(fw, path):
+    card = Card(fw, {path: b''})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+    for title in ('One', 'Two'):
+        entry = line(title=title)
+        assert append(entry, len(entry)) == 1
+    assert card.files == {path: HEADER + line(title='One') + line(title='Two')}
+
+
+@pytest.mark.parametrize('fault', ('close', 'seek'))
+def test_a_missed_lookup_and_failed_append_keep_the_queue_for_retry_and_upload(fw, fault):
+    config(fw, LB_ONLY)
+    first, second = line(title='One'), line(title='Two', time='1700000001')
+    card = Card(fw, {LOG: HEADER + first})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+    card.fail.add(f'lookup:{LOG}')  # the lookup fails but opening the log still works
+    card.fail.add(fault)
+    assert append(second, len(second)) == 0
+    assert card.files == {LOG: HEADER + first} and not card.open
+    card.fail.remove(fault)
+    assert append(second, len(second)) == 1
+    assert card.files[LOG] == HEADER + first + second
+
+    card.fail.clear()
+    net = Net(fw)
+    assert Upload(fw).run() == (1, 1, 2)
+    assert net.listens() == [[(1700000000, 'Art', 'One', 'Album'), (1700000001, 'Art', 'Two', 'Album')]]
+    assert card.files == {LOG: HEADER, LOG + '.sent': first + second} and not card.open
+
+
 def test_a_listen_the_card_can_t_take_still_lets_go_of_the_lock(fw):
     card = Card(fw)
     card.fail.add(f'open:{LOG}')
@@ -280,13 +323,28 @@ def test_a_listen_the_card_takes_only_part_of_leaves_the_log_as_it_was(fw, fail)
     assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 2
 
 
-def test_a_first_listen_the_card_can_t_take_leaves_no_log(fw):
-    card = Card(fw)
-    card.fail.add('close')
+@pytest.mark.parametrize('files', ({}, {LOG: b''}), ids=('missing', 'empty'))
+@pytest.mark.parametrize('fault', (f'write:{LOG}', f'write+:{LOG}', 'close'), ids=('header', 'entry', 'close'))
+def test_a_first_listen_the_card_can_t_take_leaves_no_log(fw, files, fault):
+    card = Card(fw, files)
+    card.fail.add(fault)
     append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
-    assert append(line(), len(line())) == 0 and LOG not in card.files  # a headerless log would stay so
+    assert append(line(), len(line())) == 0 and LOG not in card.files
     card.fail.clear()
     assert append(line(), len(line())) == 1 and card.files[LOG] == HEADER + line()
+
+
+@pytest.mark.parametrize('fault', (f'write:{ROOT_LOG}', f'write+:{ROOT_LOG}', 'close'), ids=('header', 'entry', 'close'))
+def test_a_failed_first_listen_keeps_the_desktop_log_in_use(fw, fault):
+    other = HEADER + line(title='Other')
+    card = Card(fw, {ROOT_LOG: b'', LOG: other})
+    card.fail.add(fault)
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+    assert append(line(), len(line())) == 0
+    assert card.files == {ROOT_LOG: b'', LOG: other} and not card.open
+    card.fail.clear()
+    assert append(line(), len(line())) == 1
+    assert card.files == {ROOT_LOG: HEADER + line(), LOG: other} and not card.open
 
 
 # read_all, which navigation.c shares.
@@ -444,7 +502,7 @@ def test_a_card_s_own_api_pair_wins_over_q2_pods(fw):
     ({**LB_ONLY, ('LASTFM', 'USER'): 'u', ('LASTFM', 'PASSWORD'): 'p'}, 2)])  # a password: Q2 Pod's pair signs none
 def test_q2_pods_pair_alone_is_no_last_fm(fw, values, linkable):
     """With no session key, Q2 Pod's pair leaves ListenBrainz uploading on its own (the file's pair waits for its
-    approval, -2), and only Network's Link Last.fm shows for it (linkable 2), not the Library's Upload Scrobbles."""
+    approval, -2), and only Link Last.fm in Network Services shows for it (linkable 2), not the Library's Upload Scrobbles."""
     app_pair(fw)
     got = C.c_int()
     config(fw, values)
@@ -472,16 +530,27 @@ def test_an_api_pair_awaiting_approval_keeps_the_batch_for_both_services(fw):
 
 def test_linking_a_card_without_the_file_writes_its_section_first(fw):
     """Q2 Pod's pair and no .scrobble.ini: save_session makes the file with its [LASTFM] header before stock's writer
-    adds the key, then the upload starts with that key."""
+    adds the key. With no Automatic Uploads setting the log stays on the card."""
     app_pair(fw, key=b'key', secret=b'sec')
     made = []
+    fw.var('fw_errno', C.c_int).value = 2  # ENOENT
     fw.mock('fw_access', lambda path, mode, *_: -1)
     fw.mock('fw_fopen', lambda path, mode, *_: made.append([C.string_at(path), C.string_at(mode), b'']) or 0x6000)
     fw.mock('fw_fwrite', lambda p, size, n, f, *_: made[-1].__setitem__(2, made[-1][2] + C.string_at(p, size * n)) or n)
     fw.mock('fw_fclose', lambda f, *_: 0)
     link = Link(fw, {})
     assert link.poll() == 0 and link.writes == SAVED and link.linked()
-    assert made[0] == [b'/mnt/mmc/.scrobble.ini', b'wb', b'[LASTFM]\n']
+    assert made[0] == [b'/mnt/mmc/.q2/data/scrobble.ini', b'wb', b'[LASTFM]\n']
+
+
+def test_linking_over_a_file_that_cannot_be_looked_up_leaves_it_alone(fw):
+    """A card error on the lookup doesn't say the file is missing: it is never opened to be written anew."""
+    app_pair(fw, key=b'key', secret=b'sec')
+    fw.var('fw_errno', C.c_int).value = 5  # EIO
+    fw.mock('fw_access', lambda path, mode, *_: -1)
+    link = Link(fw, {}, write='refused')
+    assert link.poll() == 0 and link.shown() == REFUSED
+    assert not [c for c in fw.calls('fw_fopen') if C.string_at(c[1][1]).startswith(b'w')]
 
 
 def test_link_signs_both_calls_and_only_the_exchange_sends_the_token(fw):
@@ -521,6 +590,44 @@ def test_a_batch_a_service_refuses_stays_in_the_log(fw, why, reply):
     assert (result, sent) == (-1, 0) and card.files[LOG] == log and LOG + '.sent' not in card.files
 
 
+@pytest.mark.parametrize('answer', [(503, '<html>Service Unavailable</html>'), (None, '')], ids=['a 503 page', 'no connection'])
+def test_listens_last_fm_alone_misses_stay_until_it_has_them(fw, answer):
+    """docs/internals.md: a batch counts as sent only when every configured service answered 200. The session key is in
+    the file, so no sign-in fails first, and the answer holds no "error": to go by."""
+    log = HEADER + line() + line('Bob', time='1700000001')
+    config(fw, {**LB_ONLY, **KEYED})
+    card, net, job = Card(fw, {LOG: log}), Net(fw), Upload(fw)
+    net.reply = lambda url, body: answer if 'audioscrobbler' in url else Net.ok(url, body)
+    assert job.run() == (1, -1, 0) and card.files == {LOG: log}
+    net.reply = Net.ok
+    assert job.run() == (1, 1, 2) and card.files[LOG] == HEADER
+    assert (net.forms()[-1]['artist[0]'], net.forms()[-1]['artist[1]']) == ('Art', 'Bob')
+
+
+@pytest.mark.parametrize('bad', [line(''), line(title=''), line(time='17000x0000'), line(time='17000 0000')],
+                         ids=['no artist', 'no title', 'a letter in its time', 'a space in its time'])
+def test_a_damaged_line_holds_up_no_other_listen(fw, bad):
+    """A desktop's or a Rockbox player's log is taken too. Either service refuses a whole batch for a listen without a
+    name or a time, so one such line left in would stop every upload after it. It leaves unsent, with the junk."""
+    def strict(url, body):
+        if 'listenbrainz' in url:
+            try:
+                listens = [(x['listened_at'], *x['track_metadata'].values()) for x in json.loads(body)['payload']]
+            except ValueError:
+                return 400, '{"code":400,"error":"Cannot parse JSON document"}'
+            if not all(all(names[:2]) for _, *names in listens):
+                return 400, '{"code":400,"error":"JSON document is missing a name."}'
+        elif not all(v.isdigit() if k.startswith('timestamp') else v
+                     for k, v in urllib.parse.parse_qsl(body, keep_blank_values=True) if not k.startswith('album')):
+            return 400, '{"error":6,"message":"Invalid parameters"}'
+        return Net.ok(url, body)
+
+    log = HEADER + line('One') + bad + line('Two', time='1700000001')
+    (_, result, sent), card, net = upload(fw, log, {**LB_ONLY, **KEYED}, reply=strict)
+    assert (result, sent) == (1, 2) and [names for _, names, *_ in net.listens()[0]] == ['One', 'Two']
+    assert card.files[LOG] == HEADER and bad in card.files[LOG + '.sent']
+
+
 @pytest.mark.parametrize('code, result', ((4, -2), (26, -2), (8, -1), (11, -1), (16, -1), (29, -1)))
 def test_a_password_last_fm_refuses_asks_for_the_link_and_a_passing_error_does_not(fw, code, result):
     """A refused auth.getMobileSession (a wrong password, or Last.fm no longer taking one) is scrobble_poll's -2, for
@@ -535,6 +642,18 @@ def test_a_password_last_fm_refuses_asks_for_the_link_and_a_passing_error_does_n
     assert Upload(fw).run()[1:] == (1, 1)
 
 
+def test_an_upload_with_no_connection_after_a_refused_login_was_linked_is_only_a_failure(fw):
+    log = HEADER + line()
+    refused = failing(lambda url, body, code, text: (403, '{"error":4,"message":"No"}') if 'getMobile' in body else (code, text))
+    (_, result, _), card, net = upload(fw, log, reply=refused)
+    assert result == -2  # Link Last.fm asks for an approval
+    config(fw, {**ACCOUNT, ('LASTFM', 'SESSION_KEY'): 'SK9'})  # given
+    net.reply = lambda url, body: (None, '')
+    assert Upload(fw).run() == (1, -1, 0) and card.files[LOG] == log
+    net.reply = Net.ok
+    assert Upload(fw).run() == (1, 1, 1)
+
+
 def utf8_only(url, body):
     """The services reading a body as their servers do: as UTF-8, a 400 when it isn't. ListenBrainz's submit-listens
     decodes the JSON so before reading it; Last.fm's form is %-escaped, and its bytes are read the same way."""
@@ -546,6 +665,21 @@ def utf8_only(url, body):
     except UnicodeDecodeError:
         return 400, '{"code":400,"error":"Cannot parse JSON document"}'
     return Net.ok(url, body)
+
+
+@pytest.mark.parametrize('time, sent', [('1', 1), ('3600', 1), ('1033430399', 1), ('1033430400', 2), ('01033430400', 1), ('4294967295', 2)])
+def test_a_listen_from_before_listenbrainz_s_first_day_holds_up_no_other(fw, time, sent):
+    """ListenBrainz refuses a whole batch for one listen before October 2002 (its LISTEN_MINIMUM_TS), as a player logs with
+    its clock unset; a refused batch stays, so every upload after stopped at it. The line leaves unsent, with the junk."""
+    def dated(url, body):
+        if url == LB_URL and any(listen['listened_at'] < 1033430400 for listen in json.loads(body)['payload']):
+            return 400, '{"code":400,"error":"Value for key listened_at is too low."}'
+        return Net.ok(url, body)
+
+    old, new = line(title='Old', time=time), line(title='New', time='1700000001')
+    (_, result, count), card, net = upload(fw, HEADER + old + new, reply=dated)
+    assert (result, count) == (1, sent) and card.files[LOG] == HEADER
+    assert old in card.files[LOG + '.sent'] and new in card.files[LOG + '.sent']
 
 
 def test_a_name_cut_inside_a_character_goes_up_without_it(fw):
@@ -607,6 +741,33 @@ def test_the_second_batch_refused_keeps_it_and_retires_the_first(fw):
     assert card.files[LOG + '.sent'].count(b'\n') == 50
 
 
+def test_a_listen_logged_during_a_refused_batch_follows_it_on_retry(fw):
+    config(fw, LB_ONLY)
+    first = b''.join(line(f'A{i}', time=str(1700000000 + i)) for i in range(50))
+    pending = line('Pending', time='1700000050')
+    latest = line('Latest', time='1700000051')
+    card = Card(fw, {LOG: HEADER + first + pending})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+
+    def reply(url, body):
+        if len(net.requests) == 2:  # the next listen arrives while the service considers the last batch
+            append(latest, len(latest))
+            return 500, ''
+        return Net.ok(url, body)
+
+    net = Net(fw, reply)
+    job = Upload(fw)
+    assert job.run() == (1, -1, 50)
+    assert card.files[LOG] == HEADER + pending + latest and card.files[LOG + '.sent'] == first
+    assert job.run() == (1, 1, 2)
+    assert card.files[LOG] == HEADER and card.files[LOG + '.sent'] == first + pending + latest
+    assert job.run() == (1, 1, 0)
+    batches = net.listens()
+    assert [len(batch) for batch in batches] == [50, 1, 2]
+    assert batches[1] == [(1700000050, 'Pending', 'Song', 'Album')]
+    assert batches[2] == batches[1] + [(1700000051, 'Latest', 'Song', 'Album')]
+
+
 @pytest.mark.parametrize('fail', ('eof', 'close'))
 def test_a_sent_list_that_fails_midway_keeps_the_whole_log(fw, fail):
     """The log's second read stops short of what was uploaded, or .sent's last write fails: nothing is dropped."""
@@ -639,7 +800,7 @@ def test_a_batch_fits_its_json_body_and_a_line_too_big_for_it_is_retired_unsent(
     assert card.files[LOG] == HEADER and card.files[LOG + '.sent'].count(b'\n') == 50  # gone, not blocking
 
 
-@pytest.mark.parametrize('one, sent', ((line('&' * 2547, album='&', title='&', length='1', time='1'), 50),  # all sent fields escaped, at the cap
+@pytest.mark.parametrize('one, sent', ((line('&' * 2538, album='&', title='&', length='1', time='1033430400'), 50),  # all sent fields escaped, at the cap
                                        (line('&' * (BODY_MAX // 50 // 3)), 0)))  # over the cap: the form would overrun
 def test_a_batch_fits_its_form_and_a_line_too_big_for_it_is_retired_unsent(fw, one, sent):
     log = HEADER + one * 50
@@ -689,6 +850,27 @@ def test_a_batch_refused_in_a_later_window_keeps_the_rest_and_the_earlier_window
     assert card.files[LOG] == HEADER + b''.join(lines[sent:]) and card.files[LOG + '.sent'] == b''.join(lines[:sent])
 
 
+def test_usb_storage_between_two_windows_ends_the_upload_and_the_next_one_goes_on(fw):
+    """A computer takes the card (system.c card_away) while a long log goes up: the upload touches it no more and says it
+    failed, and with the card back the next one sends the rest."""
+    lines = long_lines(3 * (1 << 20) // 2 // len(line('a' * 1000)))  # a window and a half
+    config(fw, LB_ONLY)
+    card, net, job = Card(fw, {LOG: HEADER + b''.join(lines)}), Net(fw), Upload(fw)
+    away = []
+
+    def fsync(f, *_):
+        if card.open[f][:3:2] == [LOG, None] and not away:  # the first window's end, the log just replaced
+            away.append(len(card.opened))
+            fw.fn('scrobble_card_away', None)()
+        return 0
+    fw.mock('fw_fsync', fsync)
+    started, result, sent = job.run()
+    assert (started, result) == (1, -1) and 0 < sent < len(lines) and len(card.opened) == away[0]
+    assert card.files[LOG] == HEADER + b''.join(lines[sent:])
+    assert job.run() == (1, 1, len(lines) - sent) and card.files[LOG] == HEADER
+    assert sum(map(len, net.listens())) == len(lines)
+
+
 def test_a_megabyte_with_no_newline_is_dropped_as_junk(fw):
     log = HEADER + b'x' * (1 << 20) + b'\n' + line()
     (_, result, sent), card, _ = upload(fw, log, values=LB_ONLY)
@@ -711,15 +893,39 @@ def test_a_log_rewrite_that_fails_keeps_the_listens(fw, fail):
     assert (result, sent) == (-1, 1) and card.files[LOG] == log and LOG + '.tmp' not in card.files  # sent, but kept to send again
 
 
+def test_a_line_with_more_fields_than_the_log_has_is_still_a_listen(fw):
+    (_, result, sent), card, net = upload(fw, HEADER + line()[:-1] + b'mbid' + b'\tmore' * 40 + b'\n', values=LB_ONLY)
+    assert (result, sent) == (1, 1) and net.listens() == [[(1700000000, 'Art', 'Song', 'Album')]]
+
+
+@pytest.mark.parametrize('call', ['fw_fflush', 'fw_fsync', 'fw_fclose'])
+@pytest.mark.parametrize('file', ['.tmp', '.sent'])
+def test_the_log_is_replaced_only_once_both_its_files_are_on_the_card(fw, file, call):
+    """docs/internals.md: the rest of the log is written and synced, then .sent, and only then does the rename drop what
+    was sent. One of the two that fails at any step keeps the log."""
+    config(fw, LB_ONLY)
+    log = HEADER + line() + b'Art\tAl'
+    card = Card(fw, {LOG: log})
+    Net(fw)
+
+    def step(f, *_):
+        failed = card.open[f][0] == LOG + file
+        if call == 'fw_fclose':
+            card.fclose(f)
+        return -failed
+    fw.mock(call, step)
+    assert Upload(fw).run() == (1, -1, 1) and card.files[LOG] == log and LOG + '.tmp' not in card.files
+
+
 def test_the_rewrite_holds_the_lock_and_writes_the_new_log_before_sent(fw):
     log = HEADER + line()
     upload(fw, log)
     names = [(n, C.string_at(a[0]).decode() if n == 'fw_fopen' else '') for n, a in fw.calls()
              if n in ('fw_pthread_mutex_lock', 'fw_pthread_mutex_unlock', 'fw_fopen', 'fw_rename')]
-    assert names[-6:] == [('fw_pthread_mutex_lock', ''), ('fw_fopen', LOG), ('fw_fopen', LOG + '.tmp'), ('fw_fopen', LOG + '.sent'),
-                          ('fw_rename', ''), ('fw_pthread_mutex_unlock', '')]
+    assert names[-7:] == [('fw_pthread_mutex_lock', ''), ('fw_fopen', LOG), ('fw_fopen', LOG + '.tmp'), ('fw_fopen', LOG + '.sent'),
+                          ('fw_rename', ''), ('fw_fopen', LOG), ('fw_pthread_mutex_unlock', '')]
     syncs = [n for n, _ in fw.calls() if n in ('fw_fsync', 'fw_rename')]
-    assert syncs == ['fw_fsync', 'fw_fsync', 'fw_rename']  # both files on the card before the old log goes
+    assert syncs == ['fw_fsync', 'fw_fsync', 'fw_rename', 'fw_fsync']
 
 
 def test_a_second_start_while_one_runs_is_refused(fw):
@@ -779,6 +985,7 @@ class Link:
         for name, value in state.items():
             setattr(self.fm, name, value)
         config(fw, self.ini)
+        fw.var('g_wififlag', C.c_ubyte).value = 1
         fw.mock('toolsWriteConfig', self.put)
         fw.mock('navigator_window_is_exist', lambda name, *_: usb and C.string_at(name) == b'usbmode_page')
         fw.mock('window_manager_get_top_window', lambda *_: 77)
@@ -800,10 +1007,34 @@ class Link:
     def shown(self):
         return self.text.get(79), self.text.get(80)
 
-    def linked(self):
-        """The page left and Upload Scrobbles started, with nothing said on the page."""
-        return len(self.fw.calls('navigator_back')) == 1 and self.toasts == ['Uploading scrobbles'] and \
-            len(self.threads) == 1 and self.shown() == (None, None)
+    def linked(self, uploading=False):
+        """The page left after saving the key, with an upload only when enabled."""
+        return len(self.fw.calls('navigator_back')) == 1 and self.shown() == (None, None) and \
+            self.toasts == ['Uploading scrobbles' if uploading else 'Done'] and len(self.threads) == int(uploading)
+
+
+@pytest.mark.parametrize('auto', [None, '0', '1'])
+def test_linking_keeps_both_services_listens_for_a_manual_upload_unless_automatic_uploads_are_on(fw, auto):
+    log = HEADER + line()
+    card, net = Card(fw, {INI: b'', LOG: log}), Net(fw)
+    link = Link(fw, {**PAIR, **LB_ONLY})
+    if auto is not None:
+        link.ini['SCROBBLE', 'AUTO'] = auto
+    assert link.poll() == 0 and link.writes == SAVED and link.linked(uploading=auto == '1')
+    if auto != '1':
+        assert card.files[LOG] == log and not net.requests
+        fw.fn('upload_scrobbles', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    worker, = link.threads
+    C.CFUNCTYPE(C.c_void_p, C.c_void_p)(worker)(None)
+    assert net.listens() == [[(1700000000, 'Art', 'Song', 'Album')]]
+    form, = net.forms()
+    assert form['method'] == 'track.scrobble' and form['sk'] == 'new' and card.files[LOG] == HEADER
+
+
+def test_switching_wifi_off_before_last_fm_replies_saves_the_key_without_uploading(fw):
+    link = Link(fw, {**PAIR, ('SCROBBLE', 'AUTO'): '1'})
+    fw.var('g_wififlag', C.c_ubyte).value = 0  # the signal bars still show
+    assert link.poll() == 0 and link.writes == SAVED and link.linked()
 
 
 @pytest.mark.parametrize('ini, previous, usb, write, writes, linked', [
@@ -822,12 +1053,12 @@ def test_a_session_key_is_saved_and_uploads_start_only_when_it_reads_back(fw, in
                                                                           linked):
     """Done's exchange came back with a key. save_session writes it only while the card's API pair is the page's,
     the card isn't USB storage's and the key there is still the one the page opened with (previous), and counts it
-    saved once it reads back; then the page leaves and Upload Scrobbles starts. Each refusal differs from the first
+    saved once it reads back. With Automatic Uploads on, the upload starts then. Each refusal differs from the first
     row by that one condition."""
-    link = Link(fw, {**PAIR, **ini}, write=write, usb=usb, previous=previous)
+    link = Link(fw, {**PAIR, **ini, ('SCROBBLE', 'AUTO'): '1'}, write=write, usb=usb, previous=previous)
     assert link.poll() == 0 and link.writes == writes and link.fm.running == 0
     if linked:
-        assert link.linked() and link.ini[('LASTFM', 'SESSION_KEY')] == 'new'
+        assert link.linked(uploading=True) and link.ini[('LASTFM', 'SESSION_KEY')] == 'new'
     else:
         assert link.shown() == REFUSED and not fw.calls('navigator_back') and not link.toasts and not link.threads
         if write != 'cut':
@@ -840,7 +1071,7 @@ def test_retry_after_a_failed_save_saves_the_same_key_without_asking_last_fm_aga
     assert link.poll() == 0 and link.shown() == REFUSED
     link.write, link.text = 'saves', {}
     assert fw.fn('lastfm_link__proceed', C.c_int, C.c_void_p, C.c_void_p)(None, None) == 0  # Retry's press
-    assert link.writes == SAVED * 2 and link.linked()  # its one thread the upload's, no new request
+    assert link.writes == SAVED * 2 and link.linked()  # no new request
 
 
 @pytest.mark.parametrize('token, error, said, kept', [
@@ -918,6 +1149,29 @@ def test_opening_the_page_loads_the_api_pair_and_the_key_it_may_replace(fw, ini,
         assert (link.fm.api, link.fm.secret, link.fm.previous) == (b'key', b'sec', b'old')
 
 
+def test_link_last_fm_opens_with_q2_pods_own_pair_on_a_card_without_one(fw):
+    app_pair(fw)
+    link = Link(fw, {}, page=None, running=0, token=b'', session=b'', api=b'', secret=b'')
+    fw.mock('window_create', lambda *_: 77)
+    fw.mock('timer_add', lambda *_: 3)
+    fw.fn('lastfm_link', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert link.toasts == [] and len(link.threads) == 1 and link.fm.page == 77  # a code asked for
+    assert (link.fm.api, link.fm.secret, link.fm.previous) == (b'appkey', b'sec', b'')
+
+
+def test_link_last_fm_opened_again_while_its_last_request_ends_waits_for_it(fw):
+    link = Link(fw, PAIR, page=None, finished=0)
+    fw.mock('window_create', lambda *_: 77)
+    opens = fw.fn('lastfm_link', C.c_int, C.c_void_p, C.c_void_p)
+    opens(None, None)
+    assert link.toasts == ['Finishing Last.fm request'] and not fw.calls('window_create') and not link.threads
+    assert (link.fm.running, link.fm.token) == (1, b'tok')  # the request's own fields, still its thread's
+    link.fm.finished = 1
+    link.poll()
+    opens(None, None)
+    assert len(fw.calls('window_create')) == 1 and link.fm.page == 77
+
+
 class Json:
     """stock cJSON over json.loads: an item has its valuestring at byte 16 and valueint at 20, as the Q2's."""
     def __init__(self, fw):
@@ -964,6 +1218,36 @@ def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'} if token else
                            {'api_key': 'key', 'method': 'auth.getToken'}]
     assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
+
+
+def test_linking_goes_from_the_code_to_the_key_one_request_at_a_time(fw):
+    """docs/manual/guide.html: the page asks for its code as it opens, the phone opens the code's address and approves,
+    and Done fetches the key. Each step waits for its own answer, whatever is pressed meanwhile."""
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    link = Link(fw, PAIR)
+    C.memset(C.addressof(link.fm), 0, C.sizeof(Fm))
+    replies = ['{"token":"TOK-1"}', '{"session":{"name":"u","key":"SK1"}}']
+    net, made = Net(fw, lambda url, body: (200, replies.pop(0))), []
+    Json(fw)
+    fw.mock('window_create', lambda *_: 77)
+    fw.mock('timer_add', lambda *_: 5)
+    fw.mock('fw_open', lambda *_: 5)
+    fw.mock('toolsMakeQrcode', lambda text, path, *_: made.append((C.string_at(text), C.string_at(path))) or 1)
+    event = (C.c_uint * 16)()
+    event[O['EVENT_KEY'] // 4] = 218  # KEY_CENTER
+    center = fw.fn('lastfm_link__link_key', C.c_int, C.c_void_p, C.c_void_p)
+    fw.fn('lastfm_link', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert len(link.threads) == 1
+    for step in 1, 2:
+        assert center(None, event) == 11 and len(link.threads) == step and link.poll() == 8  # its answer is still out
+        C.CFUNCTYPE(C.c_void_p, C.c_void_p)(link.threads[-1])(None)
+        assert link.poll() == 0
+        if step == 1:
+            assert made == [(b'https://www.last.fm/api/auth/?api_key=key&token=TOK-1', b'/tmp/q2-lastfm-link.png')]
+            assert 'Scan and approve on your phone' in link.text.values() and not link.writes
+            center(None, event)
+    assert [f['method'] for f in net.forms()] == ['auth.getToken', 'auth.getSession'] and net.forms()[1]['token'] == 'TOK-1'
+    assert link.writes == [(INI, 'LASTFM', 'SESSION_KEY', 'SK1')] and link.toasts == ['Done'] and len(link.threads) == 2
 
 
 def test_an_upload_keeps_one_handle_and_never_sends_one_host_s_token_to_the_other(fw):

@@ -10,19 +10,27 @@
 #include "navigation.h"
 
 /* What stock's toolsTrimLeft trims: tab, LF, CR and space. */
-static const char *trimmed(const char *s) {
+static inline __attribute__((always_inline)) const char *trimmed(const char *s) {
     if (!s) return "";
     while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') ++s;
     return s;
 }
 
+/* SORT_TRIMS and Cover Flow pass writable copies. Skip blanks and the article
+ * together so a name moves at most once. */
+void ringnav_sort_key(char *s) {
+    const char *key = trimmed(s);
+    key += article(key);
+    if (key != s) memmove(s, key, strlen(key) + 1);
+}
+
+/* The first CJK block below starts at U+1100, so only three- and four-byte sequences qualify. */
 static unsigned sort_initial(const char *s) {
     const unsigned char *p = (const unsigned char *)s;
     unsigned c = *p++;
-    if (c < 0x80) return c;
-    if (c < 0xc2 || c > 0xf4) return 0;
-    unsigned n = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-    unsigned min = n == 1 ? 0x80 : n == 2 ? 0x800 : 0x10000;
+    if (c < 0xe0 || c > 0xf4) return 0;
+    unsigned n = c < 0xf0 ? 2 : 3;
+    unsigned min = n == 2 ? 0x800 : 0x10000;
     c &= (1u << (6 - n)) - 1;
     while (n--) {
         if ((*p & 0xc0) != 0x80) return 0;
@@ -62,56 +70,106 @@ extern void stock_name_cmp_pinyin_trampoline(void *, void *, unsigned *),
  * as these places do. */
 enum { BY_STOCK = 1, AS_IS = 2 };
 #define PLACE(n, how) ((n) << 2 | (how))
-/* one past each range: below '0', digits, : to @, A to Z, [ to `, a to z, { to ~, 0x7f to 0xdf,
- * 0xe0 (Thai), 0xe1 and 0xe2, 0xe3 (kana), 0xe4-0xe9 (Chinese), 0xea-0xec (Korean), the rest */
-static const unsigned char RANGE_END[] = { '0',  ':',  'A',  '[',  'a',  '{', 0x7f,
-                                           0xe0, 0xe1, 0xe3, 0xe4, 0xea, 0xed };
-static const unsigned char PLACES[2][sizeof RANGE_END + 1] = {
-    { PLACE(9, 0), PLACE(0, 0), PLACE(8, 0), PLACE(1, 0), PLACE(7, 0), PLACE(1, 0), PLACE(6, 0),
-      PLACE(2, 0), PLACE(5, 0), PLACE(2, 0), PLACE(3, 0), PLACE(1, BY_STOCK), PLACE(4, 0),
-      PLACE(2, 0) },
-    { PLACE(8, 0), PLACE(4, AS_IS), PLACE(7, 0), PLACE(0, 0), PLACE(6, 0), PLACE(0, 0), PLACE(5, 0),
-      PLACE(3, 0), PLACE(10, 0), PLACE(3, 0), PLACE(1, BY_STOCK), PLACE(2, BY_STOCK), PLACE(9, 0),
-      PLACE(3, 0) },
+/* Index by unsigned byte, then order. Keep the two ranks for each range together. */
+static const unsigned char places[256][2] = {
+    [0 ... '/'] = { PLACE(9, 0), PLACE(8, 0) },
+    ['0' ... '9'] = { PLACE(0, 0), PLACE(4, AS_IS) },
+    [':' ... '@'] = { PLACE(8, 0), PLACE(7, 0) },
+    ['A' ... 'Z'] = { PLACE(1, 0), PLACE(0, 0) },
+    ['[' ... '`'] = { PLACE(7, 0), PLACE(6, 0) },
+    ['a' ... 'z'] = { PLACE(1, 0), PLACE(0, 0) },
+    ['{' ... '~'] = { PLACE(6, 0), PLACE(5, 0) },
+    [0x7f ... 0xdf] = { PLACE(2, 0), PLACE(3, 0) },
+    [0xe0] = { PLACE(5, 0), PLACE(10, 0) }, /* Thai */
+    [0xe1 ... 0xe2] = { PLACE(2, 0), PLACE(3, 0) },
+    [0xe3] = { PLACE(3, 0), PLACE(1, BY_STOCK) },                 /* kana */
+    [0xe4 ... 0xe9] = { PLACE(1, BY_STOCK), PLACE(2, BY_STOCK) }, /* Chinese */
+    [0xea ... 0xec] = { PLACE(4, 0), PLACE(9, 0) },               /* Korean */
+    [0xed ... 0xff] = { PLACE(2, 0), PLACE(3, 0) },
 };
-static unsigned place(unsigned c, int jp) {
-    if ((c | 32) - 'a' < 26) return PLACES[jp][3]; /* A-Z and a-z have the same place */
-    unsigned k = 0;
-    while (k < sizeof RANGE_END && c >= RANGE_END[k]) ++k;
-    return PLACES[jp][k];
-}
 
 /* Both orders use the same trimmed title past its article. A blank title falls back to
  * the file name, as is for stock and trimmed for the CJK check. Stock's body still decides a
  * missing title or one with more than 23 leading blanks if the CJK check leaves it to stock. */
 static const unsigned char *name_key(void *row, const char **initial) {
-    const char *s = P(row, REC_TITLE), *t = trimmed(s);
-    int valid = s && t - s <= 23;
-    if (*t) {
-        *initial = t + article(t);
-        return valid ? (const unsigned char *)*initial : 0;
+    const char *s = P(row, REC_TITLE), *t = s, *file = 0;
+    int valid = 1;
+    if (!s || (unsigned char)*s <= ' ') {
+        t = trimmed(s);
+        valid = s && t - s <= 23;
+        if (!*t) {
+            file = P(row, REC_NAME);
+            t = trimmed(file);
+            valid = valid && file;
+        }
     }
-    const char *file = P(row, REC_NAME);
-    t = trimmed(file);
     *initial = t + article(t);
-    return valid ? (const unsigned char *)file : 0;
+    return valid ? (const unsigned char *)(file ? file : *initial) : 0;
 }
 
-/* Stock passes the first ten digits to the Q2's 32-bit atoi, saturating at INT_MAX. */
+/* Stock passes the first ten digits to the Q2's 32-bit atoi. Only a tenth
+ * digit can overflow, so check for saturation once. */
 static unsigned name_number(const unsigned char *s) {
     const unsigned limit = 0x7fffffff;
-    unsigned v = 0;
-    for (unsigned i = 0; i < 10 && DIGIT(s[i]); ++i) {
+    unsigned v = s[0] - '0'; /* numbers_at checked the first digit */
+    for (unsigned i = 1; i < 9; ++i) {
         unsigned digit = s[i] - '0';
-        if (v > limit / 10 || (v == limit / 10 && digit > limit % 10)) return limit;
+        if (digit >= 10) return v;
         v = v * 10 + digit;
     }
-    return v;
+    unsigned last = s[9] - '0';
+    if (last >= 10) return v;
+    if (v > limit / 10 || (v == limit / 10 && last > limit % 10)) return limit;
+    return v * 10 + last;
 }
 
-/* Stock copies both names into cleared 1 KB buffers and looks for a number with a strlen for
- * every byte. Read the records' strings up to the first difference instead. Keep the two entries'
- * frames small under stock's 5,832-byte one when handing a pair to stock's body. */
+/* A number matters only after identical, nonempty text. Stop at the first
+ * difference or digit, even when the rest of both names is long. */
+static inline __attribute__((always_inline)) unsigned
+name_prefix(const unsigned char *a, const unsigned char *b, unsigned limit) {
+    static const unsigned char end[256] = { [0] = 1, ['0' ... '9'] = 1 };
+    unsigned i = 0;
+#pragma GCC unroll 2
+    while (i < limit && a[i] == b[i] && !end[a[i]]) ++i;
+    return i;
+}
+static inline __attribute__((always_inline)) int
+numbers_at(const unsigned char *a, const unsigned char *b, unsigned i, unsigned *pair) {
+    if (!i || !DIGIT(a[i]) || !DIGIT(b[i])) return 0;
+    pair[0] = name_number(a + i);
+    pair[1] = name_number(b + i);
+    return 1;
+}
+
+/* The folder and file name orders only read their keys. Borrow the record's
+ * string unless V1.39's 1 KB buffer would have truncated it. */
+const char *ringnav_sort_file(char *buf, const char *name) {
+    if (!name) return "(null)";
+    if (strlen(name) < 1024) return name;
+    memcpy(buf, name, 1023);
+    buf[1023] = 0;
+    return buf;
+}
+
+/* Titles need writable copies for the trim, and the CUE walk keeps the
+ * name after erasing the row. Both use snprintf only for "%s". */
+void ringnav_sort_copy(char *dst, unsigned size, const char *format, const char *name) {
+    if (!size) return;
+    if (!name) name = "(null)";
+    unsigned n = strlen(name);
+    if (n >= size) n = size - 1;
+    memcpy(dst, name, n);
+    dst[n] = 0;
+}
+
+/* V1.39's six comparators pass their NUL-terminated keys and reuse
+ * the digit buffer for the two integers. Stock still breaks a numeric tie. */
+int ringnav_sort_numbers(const unsigned char *a, const unsigned char *b, unsigned *pair) {
+    return numbers_at(a, b, name_prefix(a, b, 1023), pair);
+}
+
+/* Keep the two entries' frames small under stock's 5,832-byte one when handing
+ * a pair to stock's body. */
 enum { JAPANESE = 1, CJK_LAST = 2 };
 __attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *less, int order) {
     const char *x, *y;
@@ -125,7 +183,6 @@ __attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *le
     }
     int jp = order & JAPANESE;
     unsigned ta = (unsigned)I(ra, REC_TYPE), tb = (unsigned)I(rb, REC_TYPE);
-    unsigned i = 0;
     if ((ta == 4 && tb == 8) || (ta == 8 && tb == 4)) { /* record types 4 and 8: 4 first */
         *less = ta == 4;
         return;
@@ -136,17 +193,16 @@ __attribute__((noinline)) static void name_less(void *ra, void *rb, unsigned *le
     unsigned ca = *(unsigned char *)P(ra, REC_TITLE) - 0xe3u;
     unsigned cb = *(unsigned char *)P(rb, REC_TITLE) - 0xe3u;
     if (ca < 7 && cb < 7 && (jp ? !ca == !cb : ca && cb)) goto stock;
-    while (i < NEAR && a[i] == b[i] && a[i] && !DIGIT(a[i])) ++i;
+    unsigned i = name_prefix(a, b, NEAR), pair[2];
     if (i == NEAR) goto stock;
-    if (i && DIGIT(a[i]) && DIGIT(b[i])) {
-        /* the same text up to a number in each: by the numbers, "Track 2" before "Track 10" */
-        unsigned na = name_number(a + i), nb = name_number(b + i);
-        if (na != nb) {
-            *less = na < nb;
+    if (numbers_at(a, b, i, pair)) {
+        if (pair[0] != pair[1]) {
+            *less = pair[0] < pair[1];
             return;
         }
-    } else {
-        unsigned pa = place(a[0], jp), pb = place(b[0], jp);
+    } else if (!i || a[0] >= 0x80) {
+        /* A shared non-digit ASCII initial always has the same rank and no special tie rule. */
+        unsigned pa = places[a[0]][jp], pb = places[b[0]][jp];
         if ((pa ^ pb) >> 2) {
             *less = pa < pb;
             return;

@@ -21,7 +21,7 @@ static struct {
 int side_seek(unsigned key, int phase) {
     if (key != KEY_BACK_BTN && key != KEY_FWD_BTN) return 0;
     if (phase == 3 && !ss.key && !g_backlight_status && mclGetPlayStatus() == 2 &&
-        media_owner() == 1 && !media_focused() && !addon_game_audio() &&
+        media_owner() == OWNER_LOCAL && !media_focused() && !addon_game_audio() &&
         !(g_keylock_flag && (g_keylock_mode == 2 || g_keylock_mode == 3))) {
         player_playtime_and_length(&ss.to, &ss.total);
         if (ss.to >= 0) ss.key = key, ss.track = np_track();

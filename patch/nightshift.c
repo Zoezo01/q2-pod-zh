@@ -47,6 +47,7 @@ static struct {
     void *lcd;                   /* the screen's, its end_frame night_end; 0 while off */
     int (*end)(void *);          /* stock's end_frame */
     unsigned char g[256], b[256];
+    int msa; /* 0 unchecked, 1 available, -1 scalar only */
 } ns __attribute__((section(".scratch")));
 
 /* The Autos' times' keys and what each is unset: Night Shift's hours are Light Mode's dark ones. */
@@ -101,29 +102,60 @@ int auto_time(int i) {
     return ns.at[i];
 }
 
+/* Four aligned pixels at a time. For a byte product v, (v + 127) / 255 is
+ * (t + (t >> 8)) >> 8 where t = v + 128. Keep green in its byte and select
+ * the original word for each pixel already marked NS_DONE. */
+#ifdef __mips__
+__attribute__((target("arch=mips32r5,msa"), noinline))
+#endif
+static void warm_four(unsigned *p, unsigned *end, unsigned g, unsigned b) {
+    typedef unsigned pixels __attribute__((vector_size(16), may_alias));
+    for (; p < end; p += 4) {
+        pixels c = *(pixels *)p;
+        pixels done = (pixels)((c >> 24) == NS_DONE);
+        pixels green = ((c >> 8) & 255) * g + 128, blue = (c & 255) * b + 128;
+        pixels out = (NS_DONE << 24) | (c & 0xff0000u) | ((green + (green >> 8)) & 0xff00u) |
+                     ((blue + (blue >> 8)) >> 8);
+        *(pixels *)p = (done & c) | (~done & out);
+    }
+}
+
+static inline __attribute__((always_inline)) void warm_pixel(unsigned *p) {
+    unsigned c = *p;
+    if (c >> 24 != NS_DONE)
+        *p = NS_DONE << 24 | (c & 0xff0000) | ns.g[c >> 8 & 255] << 8 | ns.b[c & 255];
+}
+
 /* The frame's new pixels warmed: its rect, the buffer's rows the canvas's width (stock's 375 x 320
  * lcd_mem, which the flush thread turns onto /dev/fb0); another layout is left as drawn. */
 static void warm(void *lcd) {
     unsigned *fb = P(lcd, LCD_OFFLINE_FB), w = I(lcd, LCD_W), h = I(lcd, LCD_H);
     if (!fb || (unsigned)I(lcd, LCD_LINE_LENGTH) != 4 * w) return;
+    int x = I(lcd, LCD_DIRTY), y = I(lcd, LCD_DIRTY + 4);
+    long long right = (long long)x + I(lcd, LCD_DIRTY + 8);
+    long long bottom = (long long)y + I(lcd, LCD_DIRTY + 12);
+    x = x < 0 ? 0 : x, y = y < 0 ? 0 : y;
+    if (right <= x || bottom <= y || x >= (int)w || y >= (int)h) return;
+    int x1 = right > w ? (int)w : (int)right, y1 = bottom > h ? (int)h : (int)bottom;
+    unsigned i = (unsigned)(ns.kelvin - NS_WARM) / NS_STEP;
     if (ns.built != ns.kelvin) {
-        unsigned i = (unsigned)(ns.kelvin - NS_WARM) / NS_STEP;
         for (unsigned v = 0; v < 256; ++v)
             ns.g[v] = (unsigned char)((v * ns_green[i] + 127) / 255),
             ns.b[v] = (unsigned char)((v * ns_blue[i] + 127) / 255);
         ns.built = ns.kelvin;
     }
-    int x = I(lcd, LCD_DIRTY), y = I(lcd, LCD_DIRTY + 4);
-    int x1 = x + I(lcd, LCD_DIRTY + 8), y1 = y + I(lcd, LCD_DIRTY + 12);
-    x = x < 0 ? 0 : x, y = y < 0 ? 0 : y;
-    x1 = x1 > (int)w ? (int)w : x1, y1 = y1 > (int)h ? (int)h : y1;
-    if (x1 <= x || y1 <= y) return;
-    for (unsigned *line = fb + y * w + x, *last = fb + y1 * w + x; line < last; line += w)
-        for (unsigned *p = line, *end = line + (x1 - x); p < end; ++p) {
-            unsigned c = *p;
-            if (c >> 24 != NS_DONE)
-                *p = NS_DONE << 24 | (c & 0xff0000) | ns.g[c >> 8 & 255] << 8 | ns.b[c & 255];
+    int wide = x1 - x >= 32;
+    if (wide && !ns.msa) ns.msa = have_msa() ? 1 : -1;
+    for (; y < y1; ++y) {
+        unsigned *p = fb + y * w + x, *end = p + (x1 - x);
+        if (wide && ns.msa == 1) {
+            while ((unsigned long)p & 15) warm_pixel(p++);
+            unsigned *tail = p + ((end - p) & ~3);
+            warm_four(p, tail, ns_green[i], ns_blue[i]);
+            p = tail;
         }
+        while (p < end) warm_pixel(p++);
+    }
 }
 
 /* The screen's end_frame while on. Window snapshots are drawn on canvas_offline's own lcd, so

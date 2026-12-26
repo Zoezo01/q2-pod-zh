@@ -60,6 +60,33 @@ void row_meta(widget_t *w) {
     if (fresh || muted) widget_set_prop_int(w, "style:normal:text_color", (int)SPOT_GREY);
 }
 
+/* The title in a row's child: the child itself, or a label one level inside it. */
+static widget_t *title_in(widget_t *child) {
+    if (!tk_strcmp(widget_get_type(child), "hscroll_label")) return child;
+    for (unsigned i = 0; i < widget_count_children(child); ++i) {
+        widget_t *label = widget_get_child(child, i);
+        if (!tk_strcmp(widget_get_type(label), "hscroll_label")) return label;
+    }
+    return (void *)0;
+}
+
+/* After stock's layout: an art row's leading image and its text on the theme's columns. Stock's
+ * choice box keeps stock's places. */
+static void place_art_row(const theme_t *T, widget_t *row, unsigned count, widget_t *text) {
+    widget_t *art = 0;
+    for (unsigned i = 0; i < count && widget_get_child(row, i) != text; ++i) {
+        widget_t *child = widget_get_child(row, i);
+        if (!widget_get_visible(child)) continue;
+        if (tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice")) return;
+        art = art ?: child;
+        widget_move_resize(child, T->art_x - I(row, W_X), I(child, W_Y), I(child, W_W),
+                           I(child, W_H));
+    }
+    if (art)
+        widget_move_resize(text, T->art_text_x - 2 - I(row, W_X), I(text, W_Y), I(text, W_W),
+                           I(text, W_H));
+}
+
 /* Only audited ordinary row constructors install this per-instance layouter. Stock still
  * positions every child, skips hidden controls, and owns clone/destruction and text overflow. */
 static int compact_row_layout(void *layout, widget_t *row) {
@@ -77,14 +104,7 @@ static int compact_row_layout(void *layout, widget_t *row) {
      * first, either directly in the row or one level inside its text container. */
     for (unsigned i = 0; i < count && !text; ++i) {
         widget_t *child = widget_get_child(row, i);
-        if (!tk_strcmp(widget_get_type(child), "hscroll_label")) text = title = child;
-        for (unsigned j = 0; j < widget_count_children(child) && !text; ++j) {
-            widget_t *label = widget_get_child(child, j);
-            if (!tk_strcmp(widget_get_type(label), "hscroll_label")) {
-                text = child;
-                title = label;
-            }
-        }
+        if ((title = title_in(child))) text = child;
     }
     if (text && (plain || one_line(row))) {
         for (unsigned i = 0; i < count; ++i) {
@@ -149,23 +169,7 @@ static int compact_row_layout(void *layout, widget_t *row) {
     }
     int ret =
         ((int (*)(void *, widget_t *))((const unsigned *)DEFAULT_LAYOUT_VTABLE)[2])(layout, row);
-    if (tall && text && widget_get_visible(text)) { /* stock's choice box keeps stock's places */
-        widget_t *art = 0;
-        for (unsigned i = 0; i < count && widget_get_child(row, i) != text; ++i) {
-            widget_t *child = widget_get_child(row, i);
-            if (!widget_get_visible(child)) continue;
-            if (tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice")) {
-                art = 0;
-                break;
-            }
-            art = art ?: child;
-            widget_move_resize(child, T->art_x - I(row, W_X), I(child, W_Y), I(child, W_W),
-                               I(child, W_H));
-        }
-        if (art)
-            widget_move_resize(text, T->art_text_x - 2 - I(row, W_X), I(text, W_Y), I(text, W_W),
-                               I(text, W_H));
-    }
+    if (tall && text && widget_get_visible(text)) place_art_row(T, row, count, text);
     /* Stock flows its chevron after the text's box, which a theme's column ends: a theme that shows
      * stock's at its own chevron_x (Compact's) puts it there, as Local Music's sits */
     if (into && T->chevron_x && !T->chevron_sel)

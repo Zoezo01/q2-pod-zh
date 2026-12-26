@@ -1,15 +1,20 @@
 /* Tidal cache (docs/internals.md#tidal-cache): each stream stock's Tidal thread plays is also
  * downloaded to the card, and a track already there plays from the card instead. */
 #include "peq.h"
+#include "card_sync.h"
 
-/* The file's extension from the URL's path, without the query: ".flac", ".mp4"; 0 without one. */
+/* Take the extension (".flac", ".mp4") from the path, before any query or fragment. Return 0 for
+ * a missing extension or ".tmp". A copy ending in ".tmp" would look like an unfinished download,
+ * which trim neither counts nor removes. */
 const char *tidal_ext(const char *url, char *out, unsigned n) {
-    const char *q = strstr(url, "?"), *end = q ? q : url + strlen(url), *dot = end;
+    const char *end = url;
+    while (*end && *end != '?' && *end != '#') ++end;
+    const char *dot = end;
     while (dot > url && *dot != '.' && *dot != '/') --dot;
     if (*dot != '.' || end - dot >= (int)n || end - dot < 2) return 0;
     memcpy(out, dot, end - dot);
     out[end - dot] = 0;
-    return out;
+    return strcmp(out, ".tmp") ? out : 0;
 }
 
 /* The cached file's name: "<key> <artist> - <title><ext>", the label left out when empty or cut to
@@ -79,6 +84,9 @@ static struct {
     unsigned since;
     unsigned char full;
 } td __attribute__((section(".scratch")));
+
+/* The UI samples this only while Tidal Downloads is open. */
+unsigned tidal_revision __attribute__((section(".scratch")));
 
 /* mcl_tidalStartPlayer's only caller, the stream-URL thread (0x487ca8), keeps its own copy of the
  * song id it fetched in $s2 from 0x48739c until it frees it after the call, so a skip that has
@@ -160,14 +168,6 @@ static int progress(void *stopped_at, long long a, long long b, long long c, lon
     return td.gen != td.want || (*at && (int)(now - *at) >= TIDAL_STOP_MS);
 }
 
-/* path on the card, synced (a folder: the names in it); 0 when it can't be opened or synced. */
-static int synced(const char *path) {
-    void *f = fopen(path, "r");
-    int ok = f && !fsync(fileno(f));
-    if (f) fclose(f);
-    return ok;
-}
-
 /* tmp remuxed by stock ffmpeg with the queue row's tags and, into a FLAC, its cover: Tidal's files
  * carry none, so played from the card (Tidal Downloads) a copy showed Unknown Artist and no art.
  * The remux is synced before it replaces tmp, as tmp was. On any failure, a sync too, tmp stays as
@@ -193,7 +193,7 @@ static void tag(const char *tmp, char (*tags)[TIDAL_TAG], int pic) {
         child_exit(127);
     }
     unsigned left = TIDAL_TAG_MS; /* a hung remux is killed: a failure, as any */
-    if (!ff_reap(pid, &left) && file_size(out) > 0 && synced(out) && !rename(out, tmp)) return;
+    if (!ff_reap(pid, &left) && file_size(out) > 0 && sync_file(out) && !rename(out, tmp)) return;
     if (!access(out, 0)) unlink(out);
 }
 
@@ -287,9 +287,10 @@ static void *download(void *unused) {
         /* The rename onto the card: FAT gives the new name its size and first cluster only when the
          * file is written back, so the folder's sync alone would leave it there at 0 bytes. Neither
          * result changes what is kept: the data was synced before the rename. */
-        if (ok)
-            synced(TIDAL_DIR), synced(path), trim();
-        else
+        if (ok) {
+            sync_file(TIDAL_DIR), sync_file(path), trim();
+            __atomic_fetch_add(&tidal_revision, 1, __ATOMIC_RELEASE);
+        } else
             unlink(tmp);
     }
 }
@@ -320,6 +321,16 @@ static void all_drop(void) {
     if (!td.busy && dl_curl) curl_easy_cleanup(dl_curl), dl_curl = 0;
 }
 
+#define PAUSED_NAME ".paused"
+#define PAUSED_IDS TIDAL_DIR "/" PAUSED_NAME
+
+int tidal_paused(void) {
+    void *f = fopen(PAUSED_IDS, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
 /* Tidal Downloads' Clear All Downloads: every file in TIDAL_DIR, finished copies and .tmp ones;
  * .cache-size (a dot file, as trim and cached skip them) stays. There is no index: the list is the
  * folder. Under td.lock, with cleared counted: a download running or queued now renames nothing
@@ -333,7 +344,8 @@ void tidal_clear(void) {
     all_drop();
     void *d = opendir(TIDAL_DIR);
     for (struct dirent *e; d && (e = readdir(d));)
-        if (e->d_name[0] != '.')
+        if (e->d_name[0] != '.' || !strcmp(e->d_name, PAUSED_NAME) ||
+            !strcmp(e->d_name, PAUSED_NAME ".tmp"))
             tk_snprintf(path, sizeof path, TIDAL_DIR "/%s", e->d_name), unlink(path);
     if (d) closedir(d);
     pthread_mutex_unlock(td.lock);
@@ -642,11 +654,8 @@ static int au_at(const char *id) {
  * the playing Tidal track (isFav_playing, which Now Playing's update draws for a 0xf1 queue) with
  * it; its new state, or -2 when the card didn't take the press, the heart left as it was. */
 int app_fav(void) {
-    void *q = P(mcl_pdeqplaylist, 0);
-    int pos = I(MCL_POS, 0);
-    void *r = *(volatile int *)MCL_TYPE == 0xf1 && q && pos >= 0 && pos < (int)deque_size(q)
-                  ? deque_at(q, (unsigned)pos)
-                  : 0;
+    unsigned pos, n;
+    void *r = *(volatile int *)MCL_TYPE == 0xf1 ? queue_now(&pos, &n) : 0;
     const char *id = r ? P(r, REC_TIDAL_ID) : 0;
     char item[AU_ITEM] = "", app[sizeof au.app];
     pthread_mutex_lock(au.lock);
@@ -679,11 +688,8 @@ void app_fav_load(void) {
  * Tidal or local queue, an older one, or one that didn't ask. The record is the 0xf1 queue's at
  * MCL_POS, as get_tidal_trackurl finds it. */
 int app_urls_at(void) {
-    void *q = P(mcl_pdeqplaylist, 0);
-    int pos = I(MCL_POS, 0);
-    void *r = I(MCL_TYPE, 0) == 0xf1 && q && pos >= 0 && pos < (int)deque_size(q)
-                  ? deque_at(q, (unsigned)pos)
-                  : 0;
+    unsigned pos, n;
+    void *r = I(MCL_TYPE, 0) == 0xf1 ? queue_now(&pos, &n) : 0;
     pthread_mutex_lock(au.lock);
     int at = au.now ? au_at(r ? P(r, REC_TIDAL_ID) : 0) : -1;
     pthread_mutex_unlock(au.lock);
@@ -722,7 +728,9 @@ typedef struct {
  * job started meanwhile (the app's wait) mustn't take the PCM from it; one that didn't wait
  * goes as before. Stock's own player isn't asked: an earlier URL still inside stock's start lands
  * after app_track's mclStop. */
-static int au_other(void) { return (media_owner() > 1 && media_playing()) || addon_game_audio(); }
+static int au_other(void) {
+    return (media_owner() > OWNER_LOCAL && media_playing()) || addon_game_audio();
+}
 
 static void *app_start(void *arg) {
     au_job *j = arg;
@@ -821,9 +829,8 @@ extern int stock_tidaltrack_trampoline(void *a, void *b, void *c, void *d);
  * Playing) wakes the stream thread, after stock has set its flag (0x484198); a card app's is
  * answered here (app_track) and never reaches stock's. */
 int ringnav_tidal_track(void *a, void *b, void *c, void *d) {
-    void *q = P(mcl_pdeqplaylist, 0);
-    int pos = I(MCL_POS, 0);
-    void *r = q && pos >= 0 && pos < (int)deque_size(q) ? deque_at(q, (unsigned)pos) : 0;
+    unsigned pos, n;
+    void *r = queue_now(&pos, &n);
     const char *id = r ? P(r, REC_TIDAL_ID) : 0;
     /* A song to play comes before one Download All asked for: the fetch in flight's answer
      * tidal_play passes over (dropped), its flag is cleared, which stock raises again for its own
@@ -843,6 +850,67 @@ int ringnav_tidal_track(void *a, void *b, void *c, void *d) {
     return ret;
 }
 
+/* Power can go away immediately after the final warning. Save only track IDs on this
+ * card, never URLs or credentials. The current song may finish during the save: the
+ * normal cache check on resume skips it. Stop the worker as Clear All does, leaving
+ * completed files alone. */
+static int track_id(const char *id) {
+    unsigned n = 0;
+    while (id && n < 40 && id[n] >= '0' && id[n] <= '9') ++n;
+    return n && !id[n];
+}
+
+void tidal_pause_downloads(void) {
+    pthread_mutex_lock(td.lock);
+    unsigned n = td.all ? deque_size(td.all) : 0;
+    unsigned left = n > td.at ? n - td.at : 0;
+    if (!td.all && td.busy && !tidal_paused()) left = 1;
+    char *ids = left && left <= TIDAL_MAX_TRACKS ? calloc(left, 41) : 0;
+    unsigned len = 0;
+    for (unsigned i = 0; ids && i < left; ++i) {
+        const char *id = td.all ? P(deque_at(td.all, td.at + i), REC_TIDAL_ID) : td.id;
+        if (!track_id(id)) continue;
+        while (*id) ids[len++] = *id++;
+        ids[len++] = '\n';
+    }
+    ++td.cleared, ++td.gen, td.job = 0;
+    all_drop();
+    pthread_mutex_unlock(td.lock);
+    /* the folder and the new name synced too, as a kept copy's: the power may go now */
+    if (len && blob_io(PAUSED_IDS, PAUSED_IDS ".tmp", ids, len, 1))
+        sync_file(TIDAL_DIR), sync_file(PAUSED_IDS);
+    free(ids);
+}
+
+/* Rebuild Download All's private list, not the playing queue. As for app_urls_play,
+ * the deque copies each record, including its strings. Reject a partial list as a unit. */
+static int paused_songs(void *all) {
+    unsigned size;
+    char *ids = read_all(PAUSED_IDS, TIDAL_MAX_TRACKS * 41, &size);
+    if (!ids) {
+        /* Keep the list after a transient read failure, but never offer an oversized one again. */
+        if (file_size(PAUSED_IDS) > TIDAL_MAX_TRACKS * 41) unlink(PAUSED_IDS);
+        return 0;
+    }
+    unsigned count = 0;
+    for (char *p = ids, *end; p < ids + size; p = end + 1) {
+        end = strstr(p, "\n");
+        if (!end || ++count > TIDAL_MAX_TRACKS) goto bad;
+        *end = 0;
+        if (!track_id(p)) goto bad;
+        unsigned rec[0x58 / 4] = { 0 };
+        P(rec, REC_TIDAL_ID) = p;
+        _deque_push_back(all, rec);
+    }
+    if (!count) goto bad;
+    free(ids);
+    return (unsigned)deque_size(all) == count;
+bad:
+    free(ids);
+    unlink(PAUSED_IDS); /* a damaged list must not block the normal download row */
+    return 0;
+}
+
 /* Download All (docs/internals.md#tidal-download-all) ends, on the UI thread: its count is told
  * once the screen is on (tidal_poll). */
 static void all_end(void) {
@@ -856,6 +924,7 @@ static void all_end(void) {
 /* Stop Streaming Services (settings.c sc_click). */
 void tidal_all_stop(void) {
     if (td.all) all_end();
+    unlink(PAUSED_IDS);
 }
 
 /* USB Storage takes the card (navigation.c ringnav_usbmode): every transfer ends, Download All's
@@ -864,7 +933,7 @@ void tidal_all_stop(void) {
  * remux 3 s after USB Storage starts writes as USB takes the card: the remux, then its renames and
  * trim; kill the child if that bites. */
 void tidal_card_away(void) {
-    tidal_all_stop();
+    if (td.all) all_end(); /* leave a paused list on the card */
     pthread_mutex_lock(td.lock);
     ++td.gen, td.job = 0;
     pthread_mutex_unlock(td.lock);
@@ -876,11 +945,23 @@ void tidal_card_away(void) {
  * "app:"), kept as a copy, so another queue played meanwhile changes nothing; or ends it. */
 void tidal_all(int press, char *out, unsigned size) {
     void *q = I(MCL_TYPE, 0) == 0xf1 ? P(mcl_pdeqplaylist, 0) : 0;
+    int paused = !td.all && tidal_paused();
     if (press && td.all)
         all_end();
     else if (press) {
         void *all = song_list();
-        for (unsigned i = 0, n = q ? deque_size(q) : 0; i < n; ++i) {
+        if (paused) {
+            if (!paused_songs(all)) {
+                deque_destroy(all);
+                toast(tr("Could not read paused downloads"));
+                tk_snprintf(out, size, "%s",
+                            tidal_paused() ? tr("Finish Paused Downloads")
+                                           : tr("Download Playing Songs"));
+                return;
+            }
+            unlink(PAUSED_IDS);
+        }
+        for (unsigned i = 0, n = !paused && q ? deque_size(q) : 0; i < n; ++i) {
             void *r = deque_at(q, i);
             const char *id = P(r, REC_TIDAL_ID);
             if (id && *id && strlen(id) < sizeof td.asked && !tk_str_start_with(id, "app:"))
@@ -902,7 +983,8 @@ void tidal_all(int press, char *out, unsigned size) {
         tk_snprintf(out, size, tr("Downloading %u of %u. Press to stop"), td.at < n ? td.at + 1 : n,
                     n);
     else
-        tk_snprintf(out, size, "%s", tr("Download Playing Songs"));
+        tk_snprintf(out, size, "%s",
+                    paused ? tr("Finish Paused Downloads") : tr("Download Playing Songs"));
 }
 
 /* ringnav_sleep, every UI loop pass, paced to a second while Download All runs or has its count to

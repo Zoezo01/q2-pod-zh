@@ -95,7 +95,7 @@ def own_strings(root=ROOT):
 def asset_strings():
     """The English the build gives assets as their tr_text: build.py's english_ui and
     ipod.py's Home labels and confirm buttons; and what the build's headers hand tr(): the time zones' cities
-    (clock.c) and the themes' own options and schemes (navigation.c)."""
+    (clock.c) and the themes' own options and schemes (settings.c, accent_pick.c)."""
     import build
     import ipod
     import theme

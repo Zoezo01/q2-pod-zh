@@ -3,8 +3,8 @@
 
 /* A Library row titled text; into: one that opens another list, with stock's own list_into
  * trailing image as the stock Local Music categories place it. Returns the row's list_item. */
-static widget_t *library_row(widget_t *view, const char *icon, int (*click)(void *, event_t *),
-                             void *ctx, const char *text, int into) {
+widget_t *library_row(widget_t *view, const char *icon, int (*click)(void *, event_t *), void *ctx,
+                      const char *text, int into) {
     widget_t *label = list_row_core(view, icon, click, ctx, into ? 210 : 260, into);
     widget_set_text_utf8(label, text);
     return P(P(label, W_PARENT), W_PARENT);
@@ -28,17 +28,12 @@ enum {
     L_STOCK
 };
 
-/* 1 when the Library leads with Search, in a set without Library icons (Classic): the pull-down's
- * own stock search (0x538bf4, which ignores its arguments) shown, as Home's Split list hides the
- * pull. Home's pane counts Shuffle's row from it (coverflow_home.c coverflow_home_row). */
-int library_search(void) { return !geom_val(V_LIB_ART); }
-
 /* Every Library row, stock's and the added ones: its label takes the list titles' role. In a set
  * without Library icons (Classic) it also drops its icon and starts its label at the set's
  * text inset on screen, its right edge kept. */
 static void library_look(widget_t *view) {
     const theme_t *T = theme();
-    int bare = library_search();
+    int bare = !geom_val(V_LIB_ART);
     if (!bare && !T->font[ROLE_TITLE] && !T->font_px[ROLE_TITLE]) return;
     for (unsigned i = 0, n = widget_count_children(view); i < n; ++i) {
         widget_t *row = widget_get_child(view, i);
@@ -59,10 +54,10 @@ static void library_look(widget_t *view) {
     }
 }
 
-/* The Library: Search (library_search), one Shuffle row opening its menu, browsing, the user's own
+/* The Library: Search, one Shuffle row opening its menu, browsing, the user's own
  * lists, listening history, the card's other media, Apps (the card apps whose q2app says
  * row=library, addon.c addon_apps), Games (the card games, addon_games) and App Store
- * (netupdate.c), then upkeep; Appearance's Hide leaves out all but Search, Shuffle, Artists,
+ * (netupdate.c), then upkeep; Show in Library can hide all but Search, Shuffle, Artists,
  * Albums, Songs, Playlists and Update Library. Apps and Games show while the card
  * has one: addon_apps_sync finds them by name, as the page comes back on top (one handler, should
  * stock build the page twice) or an App Store job ends. The added rows' buttons have no name, so
@@ -74,11 +69,13 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
     widget_t *stock[L_STOCK];
     for (int i = 0; i < L_STOCK; i++) stock[i] = widget_get_child(view, i);
     unsigned n = 0; /* each row moves to n as it comes, so Update Library, left, ends last */
-    if (library_search())
-        widget_restack(library_row(view, (void *)0, stock_search, 0, tr("Search"), 1), n++);
+    /* The pull-down's own Search, reachable with Centre in every theme and in Split. */
+    const char *glass = geom_val(V_LIB_ART) ? "navbar_search" : 0;
+    widget_restack(library_row(view, glass, stock_search, 0, tr("Search"), 1), n++);
     widget_restack(library_row(view, "local_shuffle", shuffle_menu, 0, tr("Shuffle"), 1), n++);
-    /* stock's rows Hide hides: kept, hidden in place as My Fav, so stock's click keeps its index */
+    /* Keep hidden stock rows in place so stock's click keeps its index. */
     static const unsigned char hidden[][2] = { { L_GENRES, POD_HIDE_GENRES },
+                                               { L_FAV, POD_HIDE_FAV },
                                                { L_ADDED, POD_HIDE_ADDED },
                                                { L_RECENT, POD_HIDE_RECENT },
                                                { L_HIRES, POD_HIDE_HIRES } };
@@ -91,12 +88,11 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
             widget_restack(stock[L_GENRES], n++);
             if (!pod_value(POD_HIDE_ERA))
                 widget_restack(library_row(view, "local_era", era_menu, 0, tr("Era"), 1), n++);
-        } else if (middle[i] == L_FAV) { /* My Fav is Ratings' Loved, its row kept hidden */
+        } else if (middle[i] == L_FAV) { /* stock's My Fav opens the same list as Home */
+            widget_restack(stock[L_FAV], n++);
             if (!pod_value(POD_HIDE_RATINGS))
                 widget_restack(library_row(view, "local_fav", ratings_menu, 0, tr("Ratings"), 1),
                                n++);
-            widget_set_visible(stock[L_FAV], 0, 0);
-            widget_restack(stock[L_FAV], n++);
         } else if (middle[i] == L_ADDED && pod_value(POD_ADDED_ALBUMS) &&
                    !pod_value(POD_HIDE_ADDED)) {
             widget_set_visible(stock[L_ADDED], 0, 0);
@@ -111,6 +107,7 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
             library_row(view, "local_frequentplay", most_played, 0, tr("Most Played"), 1), n++);
     widget_set_visible(stock[L_FREQUENT], 0, 0); /* Most Played is its list, from every listen */
     widget_restack(stock[L_FREQUENT], n++);
+    hires_bind(stock[L_HIRES]);
     widget_restack(stock[L_HIRES], n++);
     if (!pod_value(POD_HIDE_LONG))
         widget_restack(library_row(view, "local_longsongs", long_songs, 0, tr("Long Songs"), 1),
@@ -140,9 +137,9 @@ int ringnav_localmusic(widget_t *win, void *ctx) {
     widget_on(win, EVT_WINDOW_FOREGROUND, addon_apps_sync, win);
     if (!pod_value(POD_HIDE_STORE))
         widget_restack(library_row(view, "local_store", shelf_open, 0, tr("App Store"), 1), n++);
-    /* Link Last.fm is System settings → Network's row (netservice.c) */
+    /* Link Last.fm is under System → Network Services (netservice.c) */
     int linkable, ready = scrobble_ready(&linkable);
-    /* not with only Q2 Pod's API pair: Network's Link Last.fm is where that starts */
+    /* With only Q2 Pod's API pair, start with Link Last.fm in Network Services. */
     if ((ready || linkable == 1) && !pod_value(POD_HIDE_SCROBBLES))
         widget_restack(
             library_row(view, "local_scrobble", upload_scrobbles, 0, tr("Upload Scrobbles"), 0),
@@ -180,11 +177,13 @@ void library_rows(widget_t *list) {
     widget_off_by_ctx(list, list);
 }
 
-/* Whether w, or a widget in it, shows the image name. */
-static int shows_image(widget_t *w, const char *name) {
-    if (!tk_strcmp(widget_get_prop_str(w, "image", ""), name)) return 1;
-    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i)
-        if (shows_image(widget_get_child(w, i), name)) return 1;
+/* Stock's Streaming rows are identified by their leading image. */
+static widget_t *row_image(widget_t *w, const char *name) {
+    if (!tk_strcmp(widget_get_prop_str(w, "image", ""), name)) return w;
+    for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
+        widget_t *image = row_image(widget_get_child(w, i), name);
+        if (image) return image;
+    }
     return 0;
 }
 
@@ -225,22 +224,25 @@ int ringnav_stream(widget_t *win, void *ctx) {
     int result = stock_stream_trampoline(win, ctx);
     widget_t *view = win ? widget_lookup(win, "scroll_view_streamsset", 1) : (void *)0;
     for (int i = view ? (int)widget_count_children(view) : 0; i-- > 0;)
-        if (shows_image(widget_get_child(view, (unsigned)i), "list_baidu"))
+        if (row_image(widget_get_child(view, (unsigned)i), "list_baidu"))
             widget_destroy(widget_get_child(view, (unsigned)i));
     if (view) {
         char hide[SVC_HIDE];
         int i = 1;
         st.svc_n = addon_scan(); /* at most APPS_MAX */
         svc_hidden(hide);
-        for (unsigned c = 0, stock = widget_count_children(view); c < stock; ++c)
-            if (shows_image(widget_get_child(view, c), "list_tidal"))
-                svc_row(widget_get_child(view, c), 0, hide);
+        for (unsigned c = 0, stock = widget_count_children(view); c < stock; ++c) {
+            widget_t *row = widget_get_child(view, c), *image = row_image(row, "list_tidal");
+            if (!image) continue;
+            image_base_set_image(image, "stream_tidal");
+            svc_row(row, 0, hide);
+        }
         for (int k = 0; k < st.svc_n; ++k)
             svc_row(library_row(view, addon_icon(k), addon_open, (void *)(long)addon_slot(k),
                                 addon_name(k), 1),
                     i++, hide);
-        svc_row(library_row(view, "list_tidal", tidal_downloads, 0, tr("Tidal Downloads"), 1), i++,
-                hide);
+        svc_row(library_row(view, "stream_tidal", tidal_downloads, 0, tr("Tidal Downloads"), 1),
+                i++, hide);
         /* Streaming's AirPlay row: stock's own receiver (Shairport 1.1.1, AirPlay 1), whose switch
          * is on System settings' Network service page; that page, one press from Streaming. */
         svc_row(library_row(view, "stream_airplay", to_page, (void *)"systemset/netservice_page",
@@ -262,6 +264,27 @@ void stream_rows(widget_t *list) {
     library_look(widget_lookup(list, "scroll_view_streamsset", 1));
 }
 
+/* Reuse Split's Streaming list for the two local lists. A switch between lists starts at
+ * the top even if the two have the same length. Only Streaming wakes Smart Wi-Fi. */
+void home_app_rows(widget_t *list, int target, int previous) {
+    widget_t *view = widget_lookup(list, "scroll_view_streamsset", 1);
+    if (view && (target || previous)) {
+        view_still(view);
+        widget_destroy_children(view);
+        if (target != previous) {
+            prop(view, COUNT, -1);
+            prop(view, SEL, -1);
+            scroll_view_set_offset(view, 0, 0);
+        }
+    }
+    if (!target)
+        stream_rows(list);
+    else if (view) {
+        addon_home_rows(view, target == PIN_GAMES);
+        library_look(view);
+    }
+}
+
 static int home_image(widget_t *row, const char *name) {
     return !tk_strcmp(widget_get_prop_str(row, "name", ""), name) || widget_lookup(row, name, 1);
 }
@@ -270,6 +293,10 @@ static int home_image(widget_t *row, const char *name) {
 int home_hold_row(widget_t *row) {
     if (home_image(row, "img_cover_flow"))
         display_open((void *)DISPLAY_COVERFLOW, 0);
+    else if (home_image(row, "img_rockbox"))
+        display_open((void *)DISPLAY_SHORTCUT, 0);
+    else if (home_image(row, "img_pinned"))
+        display_open((void *)DISPLAY_PINNED, 0);
     else if (home_image(row, "img_library") || home_image(row, "img_localmusic"))
         navigator_to("updatemusic_page");
     else

@@ -76,11 +76,11 @@ def has(runs, text):
 
 PTRS = set('''msg_win bar_bt bar_wifi bar_pct bar_slot bar_icon bar_idle bar_state bar_eq bar_title np_win np_pos
     np_album np_slider np_remain np_elapsed np_cover np_title np_slide np_lrc slider_win slider_w slider_sw slider_hint
-    t9_page t9_back kb_win search_win search_tabs pl_box stream_art genre_label number_face'''.split())
+    t9_page t9_back kb_win search_win search_tabs pl_box stream_art number_face'''.split())
 BYTES = {'slider_kind'}
 UNSIGNED = set('''codec_timer batt_key bar_timer np_hash np_art np_marquee np_remain_timer np_fit_timer np_press
     np_press_at scrub_timer scrub_track settle_timer lyric_song lyric_rows_song
-    bc_timer bc_track bc_repaint bc_key bc_box bc_shape bc_url clock_key clock_timer keep_lit_at genre_timer
+    bc_timer bc_track bc_repaint bc_key bc_box bc_shape bc_url clock_key clock_timer keep_lit_at
     last_input'''.split())
 
 
@@ -1047,6 +1047,48 @@ def test_showface_shows_the_play_state_and_answers_as_stock(fw, st, ui, status, 
     assert ui.shown[bar.idle] == (not shown)  # neither state nor EQ: the idle label
 
 
+def test_show_sample_rate_follows_a_new_rate_at_the_bars_next_tick(fw, st, ui):
+    from test_bar_rate import Pcm
+    theme(fw, st, SAMPLERATE=1)
+    bar, pcm, lit, redrawn = Bar(fw, ui), Pcm(fw), fw.var('g_backlight_status', C.c_ubyte), []
+    fw.mock('widget_invalidate_force', lambda w, *_: redrawn.append(w))
+    showface = fw.fn('ringnav_showface', C.c_int, C.c_void_p)
+
+    def tick():
+        redrawn.clear()
+        showface(bar.bar)
+        return redrawn == [bar.bar]
+    lit.value = 1
+    tick()
+    assert not tick()  # the same rate
+    pcm.rate = 96000
+    assert tick() and not tick()
+    lit.value, pcm.rate = 0, 192000
+    fw.var('fw_log_n', C.c_int).value = 0
+    assert not tick() and not [a for _, a in fw.calls('fw_open') if b'asound' in C.string_at(a[0])]  # dark: not even read
+    lit.value = 1
+    assert tick()
+
+
+def test_home_s_app_rows_are_looked_for_each_second_not_at_each_paint(fw, st, ui):
+    """The look reads the card: the bar paints with every frame of a moving screen."""
+    theme(fw, st, PINNED_APP='foo')
+    bar, looks = Bar(fw, ui), []
+    fw.mock('fw___xstat', lambda version, path, *_: looks.append(C.string_at(path)) or -1)
+    fw.mock('fw_fopen', lambda path, *_: looks.append(C.string_at(path)) or 0)
+    card = lambda: [p for p in looks if b'/mnt/mmc' in p]
+    lit = fw.var('g_backlight_status', C.c_ubyte)
+    showface = fw.fn('ringnav_showface', C.c_int, C.c_void_p)
+    for _ in range(3): bar.sync()
+    assert not card()
+    lit.value = 0
+    showface(bar.bar)
+    assert not card()  # nor with the screen off
+    lit.value = 1
+    showface(bar.bar)
+    assert any(b'foo' in p for p in card())
+
+
 def test_classics_play_state_is_its_own_art(fw, st, ui):
     theme(fw, st, CLASSIC, light=1)
     bar = Bar(fw, ui)
@@ -1381,7 +1423,7 @@ def test_classics_home_keeps_the_clock_with_time_in_title_on(fw, st, ui):
 LATIN, CYRILLIC, CJK = 'Albums', 'Альбом', '专辑'
 VIETNAMESE = ('Mỹ Anh', 'Tiếng Việt')  # letters with tone marks, past the Latin block
 TITLE_PX = CLASSIC['font_px[ROLE_TITLE]']
-FACES = [b'default', b'bold', b'classic-light']  # navigation.c's font_faces, by FONT_*
+FACES = [b'default', b'bold', b'classic-light']  # theme_fonts.c's font_faces, by FONT_*
 
 
 def first_face(ranges, text):
@@ -1543,6 +1585,11 @@ class Now:
     def open(self):
         return self.fw.fn('ringnav_playing', C.c_int, C.c_void_p, C.c_void_p)(self.win, 0x77)
 
+    def front(self):
+        self.ui.top = self.win
+        self.fw.mock('stock_np_front_trampoline', lambda w, event, *_: 7)
+        assert self.fw.fn('ringnav_np_front', C.c_int, C.c_void_p, C.c_void_p)(self.win, None) == 7
+
     def playtime(self, sec, total, *_):
         C.c_int.from_address(sec).value, C.c_int.from_address(total).value = self.sec, self.total
 
@@ -1572,6 +1619,61 @@ def test_the_page_shows_its_tracks_place_album_and_time_left(fw, ui, now):
     assert now.value() == 50 and ui.ints[now.slider, b'max'] == 200
 
 
+def test_left_without_the_status_bar(fw, ui, mcl, st):
+    theme(fw, st, MINIMAL, NPCENTRED=32)
+    page = Now(fw, ui, mcl, st)
+    assert ui.ints[page.win, b'fullscreen'] == 1
+    assert ui.box(page.slider)[1] == 265
+    other = Now(fw, ui, mcl, st)
+    ui.emit(other.win, O['EVT_DESTROY'])
+    page.front()
+    assert st.np_slider == page.slider and ui.box(page.slider)[1] == 265  # shifted only once
+
+
+@pytest.mark.parametrize('t', [CLASSIC, THEMES[3]], ids=['Classic', 'Classic Modern'])
+@pytest.mark.parametrize('layout', [1, 2])
+def test_classics_centred_title_count_and_plain_bar(fw, ui, mcl, st, t, layout):
+    theme(fw, st, t, CLASSIC_NP=layout)
+    page = Now(fw, ui, mcl, st, opened=False)
+    buttons = ui.widget(page.win, 'view_buttons', 0, 0, 375, 225)
+    ui.rename(page.pos, 'unused')
+    ui.rename(page.album, 'unused')
+    ui.resize(page.title, 335, 24)
+    assert page.open() == 41
+    assert ui.parent(st.np_pos) == buttons and ui.text(st.np_pos) == '3 of 12'
+    assert label_font(ui, page.title) == (b'classic-light', 24)
+    theme(fw, st, t, CLASSIC_NP=0)  # picking Left only changes the next page
+    canvas = Canvas(fw)
+    scrubber(fw, page.slider, canvas)
+    assert not canvas.rects
+    for scrub, size in [(0, O['NP_BAR_MINIMAL']), (1, O['NP_BAR_CLASSIC'])]:
+        fw.fn('np_fill', None, C.c_int)(scrub)
+        assert ui.ints[page.slider, b'bar_size'] == size
+    count = st.np_pos
+    other = Now(fw, ui, mcl, st)
+    assert fw.fn('np_centred', C.c_int)() == 0
+    page.front()
+    ui.emit(other.win, O['EVT_DESTROY'])
+    assert fw.fn('np_centred', C.c_int)() == 1 and st.np_pos == count
+    assert len(ui.due('icons_fade')) == (layout == 1)  # 1.x has fixed buttons
+
+
+@pytest.mark.parametrize('centred', [False, True])
+def test_private_session_shows_a_reminder_on_now_playing(fw, ui, mcl, st, centred):
+    theme(fw, st, MINIMAL)
+    now = Now(fw, ui, mcl, st, opened=False)
+    if centred:
+        ui.rename(now.pos, 'unused')
+        buttons = ui.widget(now.win, 'view_buttons', 0, 0, 375, 221)
+    st.private_session = 1
+    now.open()
+    assert ui.text(st.np_pos) == 'Private'
+    assert ui.parent(st.np_pos) == (buttons if centred else now.win)
+    mcl.pos = 4
+    fw.fn('np_sync', C.c_int, C.c_void_p)(now.win)
+    assert ui.text(st.np_pos) == 'Private'
+
+
 def test_the_labels_are_written_only_when_their_source_changes(fw, ui, mcl, now, st):
     sync = fw.fn('np_sync', C.c_int, C.c_void_p)
     writes = len(fw.calls('widget_set_text_utf8'))
@@ -1582,6 +1684,34 @@ def test_the_labels_are_written_only_when_their_source_changes(fw, ui, mcl, now,
     sync(now.win)
     assert ui.text(now.pos) == '4 of 12' and ui.text(now.album) == ''  # the parsed tags are another track's
     assert sync(ui.wm) == 0
+
+
+@pytest.mark.parametrize('album, waits', [(b'Blue', []), (b'The Complete Village Vanguard Recordings', [O['MARQUEE_HOLD_MS']])])
+def test_the_next_songs_album_starts_at_its_first_letter_whatever_the_last_had_scrolled(fw, ui, mcl, st, album, waits):
+    from test_nav_lists import Canvas as TextCanvas
+    theme(fw, st, MINIMAL)
+    now, canvas = Now(fw, ui, mcl, st), TextCanvas(fw)
+
+    def play(at, name):
+        info = C.addressof(fw.var('fw_ctx_g_play_id3_info', C.c_char * 2716))
+        C.memmove(info, now.paths[at], len(now.paths[at]))
+        C.memmove(info + O['ID3_ALBUM'], name + b'\0', len(name) + 1)
+        mcl.pos = at
+        fw.fn('np_sync', C.c_int, C.c_void_p)(now.win)
+
+    def painted():
+        canvas.texts.clear()
+        fw.fn('navigation__paint_caps', None, C.c_void_p, C.c_void_p)(now.win, canvas.at)
+        return canvas.texts[0][:2]
+    play(3, b'A Night at the Village Vanguard')
+    letter, x = painted()
+    for _ in range(12):
+        ui.run(ui.due('np_marquee')[0])
+    assert letter == 'A' and painted()[1] < x and st.np_off > 0
+    play(4, album)
+    assert not ui.due('np_marquee')
+    assert painted() == (album[:1].decode(), x)
+    assert [ui.timers[t][2] for t in ui.due('np_marquee')] == waits
 
 
 def test_a_stopped_queue_shows_no_place_and_a_slider_past_its_end_no_negative_time(fw, ui, mcl, now):
@@ -1751,6 +1881,16 @@ def test_a_scrub_ends_by_itself_after_its_time_and_seeks(fw, ui, now, st):
     assert st.scrub == 0 and now.seeks() == [now.sec + O['SCRUB_STEP']]
 
 
+def test_each_tick_gives_a_scrub_its_whole_time_again(fw, ui, now):
+    """Counted from the scrub's start, it would seek in the middle of a turn longer than that."""
+    scrub(now)
+    begun, = ui.due('scrub_expire')
+    ui.now += 300
+    now.key(KEY_NEXT)
+    again, = ui.due('scrub_expire')
+    assert again != begun and ui.timers[again][2] == O['SCRUB_MS']
+
+
 def test_another_track_drops_the_scrub_without_a_seek(fw, ui, mcl, now, st):
     scrub(now)
     ui.now += 300
@@ -1776,6 +1916,42 @@ def test_a_paused_scrub_seeks_on_play_and_the_bar_holds_its_target(fw, ui, mcl, 
         assert ui.run(settle) == RET_REPEAT  # paused: the player's second stands still
     assert fw.calls('playing_timer_start') == []
     now.status, now.sec = 2, to  # Play: the player gets there
+    assert ui.run(settle) == 0 and len(fw.calls('playing_timer_start')) == 1 and st.held_sec == 0
+
+
+def test_a_second_paused_scrub_left_with_return_keeps_its_own_target(fw, ui, mcl, st):
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, status=3)
+    scrub(now)
+    ui.now += 300
+    now.key(KEY_NEXT)
+    press(now, ui.now + 1000)  # the first seek: paused, it waits for Play
+    first = now.value()
+    assert len(ui.due('settle_poll')) == 1
+    scrub(now, ui.now + 1000)
+    for _ in range(2):
+        ui.now += 300
+        now.key(KEY_NEXT)
+    to = now.value()
+    assert to > first
+    fw.fn('np_cancel', None)()  # Return
+    assert [s[1] for s in now.seeks()] == [first, to] and now.value() == to
+    assert len(ui.due('settle_poll')) == 1 and fw.calls('playing_timer_start') == []
+
+
+def test_a_paused_seek_a_second_away_still_waits_for_play(fw, ui, mcl, st):
+    """At a track's end the target can be the next second. The player's second, unmoved, is within one of it, yet
+    the seek is not taken until Play."""
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, sec=199, total=200, status=3)
+    scrub(now)
+    ui.now += 300
+    now.key(KEY_NEXT)
+    press(now, ui.now + 1000)
+    settle, = ui.due('settle_poll')
+    assert now.value() == 200 and [ui.run(settle) for _ in range(3)] == [RET_REPEAT] * 3
+    assert fw.calls('playing_timer_start') == []
+    now.status = 2  # Play: a second from the target is there
     assert ui.run(settle) == 0 and len(fw.calls('playing_timer_start')) == 1
 
 
@@ -1805,6 +1981,38 @@ def test_reopening_the_page_mid_wait_shows_the_target_again(fw, ui, mcl, st):
     assert again.value() == to and ui.text(again.elapsed) == clock(to) and len(ui.due('settle_poll')) == 1
     third = Now(fw, ui, mcl, st, status=2)  # playing again: the target is gone
     assert third.value() == now.sec and st.held_sec == 0
+
+
+@pytest.mark.parametrize('case, held', [('waiting', 1), ('wait ended', 1), ('playing', 0), ('second moved', 0)])
+def test_a_window_closing_over_the_page_mid_wait_shows_the_target_again(fw, ui, mcl, st, case, held):
+    """The lock screen, the volume or a menu closes: stock's handler puts the bar on the player's second and restarts
+    its timer. The target comes back after it, also when a key under that window ended the wait (np_cancel)."""
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, status=3)
+    scrub(now)
+    ui.now += 300
+    now.key(KEY_NEXT)
+    press(now, ui.now + 1000)
+    to = now.sec + O['SCRUB_STEP']
+    if case == 'wait ended':
+        fw.fn('np_cancel', None)()
+        assert ui.due('settle_poll') == []
+    now.status, now.sec = (2 if case == 'playing' else 3), now.sec + (case == 'second moved')
+
+    def stock(win, event, *_):
+        ui.ints[now.slider, b'value'] = now.sec
+        ui.set_text(now.elapsed, clock(now.sec))
+        return 7
+    fw.mock('stock_np_front_trampoline', stock)
+    front = fw.fn('ringnav_np_front', C.c_int, C.c_void_p, C.c_void_p)
+    assert front(now.win + 8, None) == 7 and now.value() == now.sec  # another window's: stock's alone
+    assert front(now.win, None) == 7
+    order = [name for name, _ in fw.calls() if name in ('stock_np_front_trampoline', 'playing_timer_clear')]
+    if held:
+        assert now.value() == to and ui.text(now.elapsed) == clock(to)
+        assert order[-2:] == ['stock_np_front_trampoline', 'playing_timer_clear'] and len(ui.due('settle_poll')) == 1
+    else:
+        assert now.value() == now.sec and st.held_sec == 0 and order[-1] == 'stock_np_front_trampoline'
 
 
 def test_a_single_press_turns_the_screen_off_as_stocks_release(fw, ui, now):
@@ -2016,6 +2224,114 @@ def scrubber(fw, w, canvas):
     fw.fn('paint_scrubber', None, C.c_void_p, C.c_void_p)(w, canvas.p)
 
 
+@pytest.mark.parametrize('t', THEMES, ids=lambda t: t['name'])
+@pytest.mark.parametrize('destroy_first', [False, True])
+def test_return_to_centred_now_playing_keeps_all_four_cover_corners_round(fw, ui, mcl, st, t, destroy_first):
+    theme(fw, st, t, light=1, NPCENTRED=1, CLASSIC_NP=1, ROUNDED=1)
+    page = Now(fw, ui, mcl, st)
+    side = O['NP_CENT_ART']
+    ui.resize(page.cover, side, side)
+    paint = fw.fn('ringnav_paint', C.c_int, C.c_void_p, C.c_void_p)
+
+    def corners():
+        canvas = Canvas(fw)
+        paint(page.cover, canvas.p)
+        return canvas.pixels()
+
+    before = corners()
+    assert all((x, y) in before for x in (0, side - 1) for y in (0, side - 1))
+    other = Now(fw, ui, mcl, st)
+    mcl.pos = 3
+    if destroy_first:
+        ui.emit(other.win, O['EVT_DESTROY'])
+    page.front()
+    if not destroy_first:
+        ui.emit(other.win, O['EVT_DESTROY'])
+    assert corners() == before
+    assert fw.fn('np_centred', C.c_int)()
+
+
+@pytest.fixture
+def centred_pages(fw, ui, mcl, st):
+    """A Now Playing with Centred's icons, and another opened over it."""
+    theme(fw, st, MODERN, NPCENTRED=1)
+    fw.mock('list_item_create', lambda p, x, y, w, h, *_: ui.widget(p, '', x, y, w, h))
+    page = Now(fw, ui, mcl, st, opened=False)
+    icons = ui.widget(page.win, 'view_buttons', 0, 0, 375, 225)
+    assert page.open() == 41
+    return page, icons, lambda: Now(fw, ui, mcl, st)
+
+
+def turn_slide(ui, page, to):
+    ui.ints[page.slide, b'value'] = to
+    ui.emit(page.slide, O['EVT_VALUE_CHANGED'])
+
+
+@pytest.mark.parametrize('left_on, shown', [(0, 1), (1, 0)], ids=['the art', 'the lyrics'])
+def test_centred_s_icons_come_back_with_the_page_they_belong_to(ui, centred_pages, left_on, shown):
+    page, icons, open_another = centred_pages
+    turn_slide(ui, page, left_on)
+    handlers = [h for h in ui.handlers if h[0] in (page.win, page.slide)]
+    other = open_another()
+    page.front()
+    ui.emit(other.win, O['EVT_DESTROY'])
+    assert ui.shown.get(icons, 1) == shown and bool(ui.due('icons_fade')) == shown
+    assert [h for h in ui.handlers if h[0] in (page.win, page.slide)] == handlers  # each still once
+
+
+def test_the_halo_s_art_is_found_again_on_the_page_that_had_it(ui, centred_pages, fw):
+    """The visualizer's Halo has the cover in its middle: on the page come back to, that cover shows as before."""
+    page, _, open_another = centred_pages
+    Config(fw, VIS=3)
+    ui.set_str(page.cover, b'image', b'file:///tmp/coverpic.jpg')
+    fw.mock('image_base_set_image', lambda w, src, *_: ui.set_str(w, b'image', C.string_at(src)))
+    other = open_another()
+    page.front()
+    ui.emit(other.win, O['EVT_DESTROY'])
+    turn_slide(ui, page, len(ui.kids[page.slide]) - 1)
+    tick, = ui.due('visualizer__tick')
+    ui.run(tick)
+    art = ui.lookup(page.win, 'vis_art', 0)
+    assert ui.shown[art] == 1 and ui.prop(art, b'image') == b'file:///tmp/coverpic.jpg'
+
+
+@pytest.mark.parametrize('t', [CLASSIC, THEMES[3]], ids=['Classic', 'Classic Modern'])
+@pytest.mark.parametrize('destroy_first', [False, True])
+def test_return_to_an_earlier_now_playing_restores_its_cover_and_bar(fw, ui, mcl, st, t, destroy_first):
+    theme(fw, st, t, light=1)
+    fw.mock('list_item_create', lambda p, x, y, w, h, *_: ui.widget(p, '', x, y, w, h))
+    page = Now(fw, ui, mcl, st)
+    ui.resize(page.cover, 178, 218)  # Classic leaves room for the reflection
+    ui.set_str(page.cover, b'image', b'file:///tmp/coverpic.jpg')
+    paint = fw.fn('navigation__paint_cover', None, C.c_void_p, C.c_void_p)
+
+    def draws():
+        canvas = Canvas(fw)
+        paint(page.cover, canvas.p)
+        scrubber(fw, page.slider, canvas)
+        return canvas.loaded, canvas.rects
+
+    before = draws()
+    assert before[0] and before[1]
+    other = Now(fw, ui, mcl, st)
+    handlers = list(ui.handlers)
+    mcl.pos = 3
+    if destroy_first:
+        ui.emit(other.win, O['EVT_DESTROY'])
+    page.front()
+    if not destroy_first:
+        ui.emit(other.win, O['EVT_DESTROY'])
+    assert draws() == before
+    assert ui.handlers == handlers
+    assert (ui.text(page.album), ui.text(page.pos)) == ('', '4 of 12')
+    ui.ints[page.slider, b'value'] = 80
+    fw.fn('np_sync', C.c_int, C.c_void_p)(page.win)
+    assert ui.text(page.remain) == '-2:00'
+    ui.ints[page.slide, b'value'] = len(ui.kids[page.slide]) - 1
+    ui.emit(page.slide, O['EVT_VALUE_CHANGED'])
+    assert len(ui.due('visualizer__tick')) == 1
+
+
 def test_the_played_part_is_the_accents_band_and_the_rest_the_tracks(fw, ui, now, st):
     canvas = Canvas(fw)
     scrubber(fw, now.slider, canvas)
@@ -2204,6 +2520,16 @@ def test_a_turn_takes_the_lyrics_a_line_a_ticks_worth_and_holds_them(fw, ui, mcl
     assert lyr.settle() == taken - (detents + 1) * SLOT
 
 
+def test_a_turn_back_takes_the_followed_lyrics_as_a_turn_on_does(fw, ui, mcl, st, wheel):
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st, sec=85)
+    assert lyr.settle() == centre(8)
+    detents = O['LYRIC_PUSH_DETENTS']
+    wheel[0].value = detents * O['WHEEL_TICK_UNITS']
+    lyr.poll(1)
+    assert lyr.settle() == centre(8) - detents * SLOT and st.lyric_held == 1
+
+
 # A scrub (Centre) on the lyrics page takes the wheel as ticks: the lyrics give it up, unmoved, and take it back when
 # the scrub ends. They held it raw before, and their first turn ended the scrub.
 def test_a_scrub_on_the_lyrics_page_has_the_wheel_until_it_ends(fw, ui, mcl, st, wheel):
@@ -2221,6 +2547,17 @@ def test_a_scrub_on_the_lyrics_page_has_the_wheel_until_it_ends(fw, ui, mcl, st,
     st.scrub = 0
     lyr.poll(1)
     assert raw.value == 1
+
+
+def test_a_scrub_s_ticks_on_the_lyrics_page_move_its_target_and_no_lyrics(fw, ui, mcl, st):
+    """docs/changelog.md, 1.8.3: the first turn ended the scrub."""
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st, sec=35)
+    home, tick = lyr.settle(), fw.fn('np_lyrics', C.c_int, C.c_uint)
+    st.scrub = 1
+    assert tick(KEY_NEXT) == tick(KEY_PREV) == 0 and st.scrub == 1 and st.lyric_held == 0 and lyr.settle() == home
+    st.scrub = 0
+    assert tick(KEY_NEXT) == 1
 
 
 def test_a_small_turn_only_nudges_and_springs_back_still_following(fw, ui, mcl, st, wheel):
@@ -2351,9 +2688,10 @@ def tap_line(ui, lyr, y):
     return tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, at)
 
 
+@pytest.mark.parametrize('t', [MINIMAL, CLASSIC], ids=['Minimal', 'Classic'])
 @pytest.mark.parametrize('layout', [1, 2])
-def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl, st, layout):
-    theme(fw, st, MINIMAL, NPCENTRED=layout)  # Classic has no Centred layout
+def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl, st, layout, t):
+    theme(fw, st, t, NPCENTRED=layout, CLASSIC_NP=layout)
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
     col, slide, at = ui.box(lyr.col), ui.box(lyr.slide), ui.kids[lyr.win].index(lyr.col)
     tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
@@ -2365,6 +2703,20 @@ def test_centreds_tap_on_the_lyrics_takes_them_full_screen_and_back(fw, ui, mcl,
     assert ui.prop(lyr.col, b'style:normal:bg_color') == b'#00000000'
     restacks = [a[1] for _, a in fw.calls('widget_restack')]
     assert restacks == [len(ui.kids[lyr.win]), at]  # over all, then its own place again, under the bar
+
+
+@pytest.mark.parametrize('look', [MINIMAL, CLASSIC, MODERN, COMPACT])
+@pytest.mark.parametrize('centred', [0, 1])
+def test_now_playing_that_closed_is_forgotten(fw, ui, mcl, st, look, centred):
+    theme(fw, st, look, NPCENTRED=centred)
+    now = Lyrics(fw, ui, mcl, st, sec=35)
+    now.poll(1)
+    tap_line(ui, now, 100)  # its lyrics over the whole page
+    assert st.np_full and st.np_win == now.win and st.np_cover == now.cover
+    ui.emit(now.win, O['EVT_DESTROY'])
+    assert not st.np_full
+    for field in ('np_win', 'np_pos', 'np_album', 'np_remain', 'np_slider', 'np_elapsed', 'np_cover', 'np_slide', 'np_lrc', 'np_title'):
+        assert not getattr(st, field), field
 
 
 @pytest.mark.parametrize('layout', [0, 1])
@@ -2418,20 +2770,31 @@ def test_a_line_without_a_playable_time_does_not_seek(fw, ui, mcl, st, stamp, to
     assert not st.np_full and lyr.seeks() == []
 
 
-def test_a_lyric_cannot_seek_in_the_next_song(fw, ui, mcl, st):
+@pytest.mark.parametrize('rebuilt', [False, True])
+def test_a_lyric_cannot_seek_in_the_next_song(fw, ui, mcl, st, rebuilt):
     theme(fw, st, CLASSIC)
     lyr = Lyrics(fw, ui, mcl, st)
     tap_line(ui, lyr, SLOT + SLOT // 2)
     y = ui.screen(lyr.lrc)[1] + SLOT + SLOT // 2
     tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, y)
     mcl.pos += 1
+    if rebuilt:
+        from types import SimpleNamespace
+        from test_nav_painters import rows_rebuilt
+        for row, (text, _) in zip(lyr.rows, LINES):
+            ui.set_text(row, text)
+        rows_rebuilt(fw, SimpleNamespace(addr=lyr.win))
     tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, y)
     assert lyr.seeks() == []
+    if rebuilt:
+        assert st.np_full
+        tap_line(ui, lyr, SLOT + SLOT // 2)
+        assert lyr.seeks() == [0]  # A fresh tap belongs to the new song.
 
 
 @pytest.mark.parametrize('end', ['far', 'abort', 'page', 'reopen'])
 def test_full_screen_lyrics_end_with_a_swipe_or_off_their_page(fw, ui, mcl, st, end):
-    theme(fw, st, MINIMAL, NPCENTRED=1)  # Classic has no Centred layout
+    theme(fw, st, MINIMAL, NPCENTRED=1)
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
     tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
     tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)
@@ -2454,16 +2817,16 @@ def test_full_screen_lyrics_end_with_a_swipe_or_off_their_page(fw, ui, mcl, st, 
 
 
 def test_without_lyrics_a_tap_stays_in_the_column(fw, ui, mcl, st):
-    theme(fw, st, MINIMAL, NPCENTRED=1)  # Classic has no Centred layout
+    theme(fw, st, MINIMAL, NPCENTRED=1)
     lyr = Lyrics(fw, ui, mcl, st, lyrics=())
     tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
     tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)
     assert st.np_full == 0 and fw.calls('widget_restack') == []
 
 
-@pytest.mark.parametrize('t, centred, switch', [(CLASSIC, 1, 0), (MINIMAL, 0, 0), (MINIMAL, 0, 1)])
-def test_the_ipod_pages_tap_takes_the_lyrics_over_the_whole_window_and_back(fw, ui, mcl, st, t, centred, switch):
-    theme(fw, st, t, NPCENTRED=centred)  # Classic leaves the option undeclared: it reads 0
+@pytest.mark.parametrize('t, switch', [(CLASSIC, 1), (MINIMAL, 0), (MINIMAL, 1)])
+def test_the_ipod_pages_tap_takes_the_lyrics_over_the_whole_window_and_back(fw, ui, mcl, st, t, switch):
+    theme(fw, st, t)
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
     places = []  # widget_set_self_layout_params' x, y, w and h, as the C passes them
     fw.mock('widget_set_self_layout_params',
@@ -2484,7 +2847,7 @@ def test_the_ipod_pages_tap_takes_the_lyrics_over_the_whole_window_and_back(fw, 
     # pages) less the gap: the lines stop as far above the dots as the dots sit above the window's foot.
     assert places == [(lyr.dots, '0', str(foot), '100%', str(dots[3])), (view, '0', '0', '100%', str(-gap))]
     if switch:  # Centred switched on while full screen: it changes only the next Now Playing's page
-        theme(fw, st, t, NPCENTRED=1)
+        theme(fw, st, t, NPCENTRED=1, CLASSIC_NP=1)
         assert layout() != ipod
     lyr.scroll(0)
     tap_line(ui, lyr, ui.box(lyr.rows[0])[1] // 2)  # the blank slot over the first line: the column back
@@ -2607,6 +2970,18 @@ def test_a_new_track_shows_the_name_again_and_the_page_going_stops_it(fw, ui, mc
     st.bc_repaint = ui.timer_add(0, 0, 0)
     ui.emit(big.win, O['EVT_DESTROY'], 0)
     assert ui.due('bc_fade') == [] and st.bc_repaint == 0 and st.ref('bc', 2).value is None
+
+
+def test_the_full_screen_art_names_each_new_song_as_the_player_goes_on(fw, ui, mcl, st):
+    """docs/ipod.md: the name and its shade show again for each new song while the page is open."""
+    theme(fw, st, CLASSIC)
+    big, ui_pass = Big(fw, ui, mcl, st), fw.fn('ringnav_sleep', C.c_int, C.c_void_p)
+    ui.run_all('bc_fade')
+    ui_pass(None)
+    assert big.opacity[big.title][-1] == 0 and not ui.due('bc_fade')  # the same song: the art alone
+    mcl.pos += 1
+    ui_pass(None)
+    assert big.opacity[big.title][-1] == big.opacity[big.shade][-1] == 255 and len(ui.due('bc_fade')) == 1
 
 
 def clears_glass(x, y, w, h):
@@ -3194,6 +3569,14 @@ def test_the_keys_faces_and_labels(fw, st, ui):
     assert min(pr, pg, pb) > 200 and max(pr, pg, pb) - min(pr, pg, pb) < 8  # near white
     fr, fg, fb = channels_low_first(mid_row(fn, 60))
     assert max(fr, fg, fb) < min(pr, pg, pb) and fb >= fr  # a darker slate
+
+
+@pytest.mark.parametrize('letter', ['a', 's', 'p', 'k', 'ё', 'Ё'])
+def test_classic_full_keyboard_letters_keep_their_own_label_and_colour(fw, st, ui, letter):
+    theme(fw, st, CLASSIC)
+    kb, cand, row = keyboard(fw, ui)
+    text, down, lighter, px = label(paint_key(fw, ui, row, letter, letter, w=28))
+    assert (text, down > 0, lighter) == (letter, True, True) and px < 27
 
 
 def test_a_pinyin_letter_key_paints_as_a_letter(fw, st, ui):

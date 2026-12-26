@@ -28,8 +28,8 @@ void *create(const unsigned char *h, unsigned n) {
     p->skip = p->start;
     return p;
 }
-int process(mp3_private *p, unsigned char *a, unsigned n, unsigned bps) {
-    af_data d = {a, n, p->rate, p->channels, 0, bps};
+int process(mp3_private *p, unsigned char *a, unsigned n, unsigned bps, unsigned rate, unsigned channels) {
+    af_data d = {a, n, rate, channels, 0, bps};
     mp3_trim(p, &d);
     memmove(a, d.audio, d.len);
     return d.len;
@@ -40,7 +40,7 @@ void destroy(mp3_private *p) { free(p->tail); free(p); }
         '-fno-sanitize-recover=undefined', str(src), '-o', str(tmp/'check.so'))
     lib = C.CDLL(str(tmp/'check.so'))
     lib.create.argtypes, lib.create.restype = [C.c_char_p, C.c_uint], C.c_void_p
-    lib.process.argtypes = [C.c_void_p, C.c_void_p, C.c_uint, C.c_uint]
+    lib.process.argtypes = [C.c_void_p, C.c_void_p] + [C.c_uint] * 4
     lib.destroy.argtypes = [C.c_void_p]
     lib.mp3_gapless.argtypes = [C.c_char_p, C.c_uint] + [C.POINTER(C.c_uint)] * 4
     decoder = tmp/'decode.c'
@@ -287,6 +287,11 @@ int main(int argc, char **argv) {
     assert smpb(audio, itunes(priming=16384))[0] == 16384 + 529
     assert smpb(audio, itunes(remainder=4095))[1] == 4095 - 529
     assert smpb(audio, itunes(remainder=100))[1] == 0
+    # The decoder delay absorbs 529 samples. The next sample must still be held back.
+    for remainder in (529, 530):
+        assert smpb(audio, itunes(remainder=remainder))[1] == remainder - 529
+    for bad in (b'H', b'h', b'`'):
+        assert smpb(audio, itunes().replace(b'086A', b'086' + bad)) is None
     for text in (itunes(priming=16385), itunes(remainder=4096), itunes(samples=0), itunes(samples=1 << 40), b'', b' 0 210 86A',
                  b' 0 210 86A 66486'.replace(b'210', b'00000000000000210'), b'iTunSMPB'):
         assert smpb(audio, text) is None, text
@@ -316,6 +321,17 @@ int main(int argc, char **argv) {
     assert smpb(bytes(vbri_count), itunes()) == (1152 + 1057, 1625, 44100, 2)
     vbri_count[50:54] = struct.pack('>I', 365)
     assert smpb(bytes(vbri_count), itunes()) is None
+    # At 16 kbit/s and 22.05 kHz the VBRI name fits, but its four-byte count
+    # at offset 50 runs into the next frame. The demuxer can hand us both.
+    for pad in (0, 1):
+        frame = bytearray(52 + pad)
+        frame[:4] = bytes([0xff, 0xf3, 0x20 | (pad << 1), 0])
+        frame[36:42] = b'VBRI\0\1'
+        following = bytes(frame[:4]) + bytes(len(frame) - 4)
+        for data in (bytes(frame), bytes(frame) + following):
+            assert found(data) == 2 and parse(data) == (576, 0, 22050, 2)
+            assert smpb(data, itunes()) == (576 + 1057, 1625, 22050, 2)
+        assert smpb(bytes(frame[:-1]), itunes()) is None  # the first frame itself is incomplete
     has_audio = bytearray(counted(366))
     has_audio[10] = 1
     assert smpb(bytes(has_audio), itunes()) is None
@@ -386,12 +402,13 @@ int main(int argc, char **argv) {
     def trim(h, pcm, bps, chunks):
         p = lib.create(h, len(h))
         assert p
-        unit = parse(h)[3] * bps
+        _, _, rate, channels = parse(h)
+        unit = channels * bps
         output, at, i = [], 0, 0
         while at < len(pcm):
             n = min(chunks[i % len(chunks)] * unit, len(pcm) - at)
             a = C.create_string_buffer(pcm[at:at+n])
-            used = lib.process(p, a, n, bps)
+            used = lib.process(p, a, n, bps, rate, channels)
             assert 0 <= used <= n and used % unit == 0
             output.append(a.raw[:used])
             at += n
@@ -409,6 +426,36 @@ int main(int argc, char **argv) {
                 pcm = rng.randbytes(20000 * unit)
                 for chunks in ([1], [1, 17, 100, 3000, 7], [25000]):
                     assert trim(h, pcm, bps, chunks) == pcm[start*unit:len(pcm)-tail*unit]
+
+    # Keep one decoder alive across a format transition. With three frames of
+    # padding we can follow each held stereo frame by its bytes.
+    h = header(pad=532)
+    start, tail, rate, channels = parse(h)
+    assert (tail, rate, channels) == (3, 44100, 2)
+    p = lib.create(h, len(h))
+    assert p
+    def block(pcm, bps=2, hz=rate, nch=channels):
+        buf = C.create_string_buffer(pcm)
+        used = lib.process(p, buf, len(pcm), bps, hz, nch)
+        assert 0 <= used <= len(pcm)
+        return buf.raw[:used]
+    try:
+        # An incompatible block passes through without consuming any encoder delay.
+        assert block(b'fast', hz=48000) == b'fast'
+        assert block(b'mono', nch=1) == b'mono'
+        assert block(b'part!') == b'part!'
+        assert block(b'zero', bps=0) == b'zero'
+        assert block(b'0123456789', bps=5) == b'0123456789'
+        assert block(bytes((start - 1) * 4)) == b''
+        assert block(b'skipAAAABBBBCCCC') == b''
+        # An empty block does not discard the held 16-bit frames. A real switch
+        # to 24-bit must discard them and hold exactly three frames at the new width.
+        assert block(b'', bps=3) == b''
+        assert block(b'DDDDEEEE') == b'AAAABBBB'
+        assert block(b'111111222222333333444444', bps=3) == b'111111'
+        assert block(b'555555', bps=3) == b'222222'
+    finally:
+        lib.destroy(p)
 
     cases = 0
     # 48 kHz stereo: FFmpeg's -q:a 2 puts its tag in a 64 kbit/s frame, 192 bytes, which the extension fills to the

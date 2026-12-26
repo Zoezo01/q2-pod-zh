@@ -7,7 +7,7 @@ import pytest
 
 from test_e2e_library import (ALBUM, LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart,  # noqa: F401
                               text_of, title_of)
-from test_playback import QUEUE_FILE
+from test_playback import CHECKPOINT, QUEUE_FILE
 
 
 def album(q2, memory_play, pick):
@@ -43,6 +43,49 @@ def test_an_album_powered_off_mid_song_comes_back_there_and_plays_on_to_its_end(
     assert q.elapsed() == (12 if memory_play == LOCATION else 0) + 3 and q.seeks == []
     q.play_for(2 * SONG)
     assert [title_of(q, p) for p in q.opened] == ['Noon', 'Dusk'] and q.status == STOPPED  # the album's end, not round
+
+
+@pytest.mark.parametrize('action, order', [
+    ('NEXT', ['Dawn', 'Rise', 'Noon', 'Dusk']),
+    ('ADD', ['Dawn', 'Noon', 'Dusk', 'Rise']),
+])
+def test_a_new_queue_ignores_the_previous_queues_checkpoint_then_accepts_its_own(q2, restart, action, order):
+    q = album(q2, LOCATION, 'Dawn')
+    q.play_for(12)
+    q.call('save_memoryplay_info')
+    files = q.disk.files
+    previous, elapsed = files[QUEUE_FILE], files[CHECKPOINT]
+    refused = []
+
+    def rename(src, dst, *_):
+        if C.string_at(dst) == CHECKPOINT.encode():
+            refused.append(files[QUEUE_FILE])
+            return -1
+        return q.disk.rename(src, dst)
+
+    q.fw.mock('fw_rename', rename)
+    q.play_for(5)
+    q.songs()
+    q.hold('Rise', QA[action])
+    q.call('save_memoryplay_info')
+    assert files[QUEUE_FILE] != previous and files[QUEUE_FILE] in refused
+    assert files[CHECKPOINT] == elapsed
+
+    q, queue = resumed(q, restart, LOCATION)
+    assert queue == order and q.status == PAUSED and q.elapsed() == 17
+    q.call('player_play_pause')
+    q.play_for(4)
+    q.call('save_memoryplay_info')
+    snapshot = files[QUEUE_FILE]
+    q.play_for(4)
+    q.call('save_memoryplay_info')
+    assert files[QUEUE_FILE] == snapshot and files[CHECKPOINT] != elapsed
+
+    q, queue = resumed(q, restart, LOCATION)
+    assert queue == order and q.status == PAUSED and q.elapsed() == 25
+    q.call('player_play_pause')
+    q.play_for(len(order) * SONG)
+    assert [title_of(q, p) for p in q.opened] == order and q.status == STOPPED
 
 
 @pytest.mark.parametrize('end', ['power-off', 'none'])

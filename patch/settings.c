@@ -6,14 +6,30 @@ extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(w
     night_menu_row(widget_t *label), auto_row(widget_t *label, int i),
     xfade_gapless_row(widget_t *view);
 extern int mono_click(void *ctx, event_t *event), swap_click(void *ctx, event_t *event);
-extern int ringnav_reboot(void);
+
+typedef struct {
+    char device[16]; /* the connected device's Hide Track Info key, empty while unavailable */
+    unsigned char output, named, quality;
+} bt_options_t;
+
+static const struct {
+    const char *title;
+    int flag;
+} np_switches[] = { { N_("Show Status Bar"), NP_CENTRED_BAR },
+                    { N_("Fade Buttons"), NP_FIXED },
+                    { N_("Coloured Background"), NP_PLAIN } };
+enum { NP_SWITCHES = sizeof np_switches / sizeof *np_switches };
 
 static struct {
     widget_t *sc_check[SVC_MAX]; /* the Configuration page's switch labels, by service */
     widget_t *pod_label[POD_COUNT];
+    widget_t *np_label[NP_SWITCHES];
     widget_t *root_label; /* Playback settings' Folder Root row */
-    widget_t *listening;
+    widget_t *bt_view, *listening;
+    bt_options_t bt;
     airpods_t airpods;
+    widget_t *button_test;
+    unsigned presses;
 } sg __attribute__((section(".scratch")));
 
 /***************************************************************************************************
@@ -121,15 +137,14 @@ void list_value(widget_t *label, const char *title, const char *value) {
     value_row(label, title, value, 142);
 }
 
-/* Under a set without stock's toolbars (toolbar 0) a page's switch is a row: stock's img_switch
- * stays, hidden with its toolbar, for stock's callbacks to find by name, and the row's click is
- * its click. A click rebuilds Lock Screen's list, this row with it, so it waits for the next loop
- * pass. Under Lock Screen the row is first in the list; the Sleep Timer's list-less page has it
- * over its fields, tools/ipod.py moving them down. The row reads what the image shows. */
+/* Under a set without stock's toolbars (toolbar 0) Lock Screen's switch is a row: stock's
+ * img_switch stays, hidden with its toolbar, for stock's callbacks to find by name, and the row's
+ * click is its click. A click rebuilds Lock Screen's list, this row with it, so it waits for the
+ * next loop pass. The row reads what the image shows. */
 #define SWITCH_ROW "_switch_row"
 static void switch_text(widget_t *win, widget_t *label) {
     widget_t *sw = widget_lookup(win, "img_switch", 1);
-    list_toggle(label, widget_lookup(win, "view_sleep", 1) ? tr("Sleep Timer") : tr("Lock Screen"),
+    list_toggle(label, tr("Lock Screen"),
                 sw && !tk_strcmp(widget_get_prop_str(sw, "image", ""), "switch_on"));
 }
 static int switch_due(const void *info) {
@@ -142,7 +157,7 @@ static int switch_due(const void *info) {
     if (label) switch_text(win, label);
     return 0;
 }
-int switch_click(void *ctx, event_t *event) {
+static int switch_click(void *ctx, event_t *event) {
     timer_add(switch_due, (void *)0, 0);
     return 0;
 }
@@ -152,23 +167,6 @@ void switch_row(widget_t *win, widget_t *view) {
     widget_set_name(label, SWITCH_ROW);
     switch_text(win, label);
     widget_restack(P(P(label, W_PARENT), W_PARENT), 0);
-}
-extern int stock_sleeptimer_trampoline(widget_t *win, void *ctx);
-int ringnav_sleeptimer(widget_t *win, void *ctx) {
-    int result = stock_sleeptimer_trampoline(win, ctx);
-    if (win && !geom_val(V_TOOLBAR)) {
-        int h = geom_val(V_SET_ROW);
-        widget_t *button = button_create(win, 0, 0, 375, h);
-        widget_use_style(button, "s_btn_listitem");
-        widget_on(button, EVT_CLICK, switch_click, (void *)0);
-        widget_t *label = hscroll_label_create(button, geom_val(V_TEXT_X), 0, 200, h);
-        widget_use_style(label, "s_scrlabel_white24l");
-        set_hscroll_label_attribute(label);
-        widget_set_name(label, SWITCH_ROW);
-        switch_text(win, label);
-        theme_font(label, ROLE_TITLE, FONT_ROW);
-    }
-    return result;
 }
 
 /* A settings row's "Title: value" text; a set_text theme shows it as list_value, its bare text
@@ -268,20 +266,20 @@ int ringnav_keylock_rows(widget_t *win) {
  * Q2 Pod settings and settings pages
  **************************************************************************************************/
 
-/* Power's Charge limit and Wake (docs/internals.md#charge-limit, #wake), Q2POD CHARGELIMIT and
- * WAKEDOUBLE in config.ini, Display's Artist albums
- * (ARTISTCF), Playback's Year order (YEAROLD, coverflow_albums.c's year ranks) and Artists, which
- * is stock's own PLAYSET ARTISTTYPE (artist_type, the artist page's switch;
+/* Charge Limit and Wake (docs/internals.md#charge-limit, #wake), Q2POD CHARGELIMIT and
+ * WAKEDOUBLE in config.ini, Library & Folders' Artist View
+ * (ARTISTCF), Tags & Sorting's Year Order (YEAROLD, coverflow_albums.c's year ranks) and Artists,
+ * which is stock's own PLAYSET ARTISTTYPE (artist_type, the artist page's switch;
  * docs/internals.md#album-artists), and Bluetooth's Resume on connect (RESUME, so a missing key
  * holds playback; docs/internals.md#resume-on-connect), and the Lock screen's Clock (LOCKCLOCK,
- * lockscreen.c; docs/internals.md#lock-screen), and Playback's Artist album order (ARTISTAZ), and
- * Power's Volume guard (VOLGUARD, playback.c's wheel_guard; docs/internals.md#volume-guard), and
- * Display's Hold Return (HOLDRETURN, compact_now_playing; docs/ipod.md#hold-return), and Power's
- * Standby limit (STANDBYLIMIT, ringnav_standby; docs/internals.md#standby-limit), and Bluetooth's
- * Control Device Volume (BTVOLLINK, bt_audio_ready; docs/internals.md#headset-controls-and-volume),
- * and Power's Smart Wi-Fi (SMARTWIFI, smart_poll; docs/internals.md#smart-wi-fi), and Display's
- * Fast Navigation (BIGLIBRARY, Cover Flow's letters; docs/internals.md#coverflow-thumb) and
- * Playlist View (PLAYLISTCF).
+ * lockscreen.c; docs/internals.md#lock-screen), and Tags & Sorting's Artist Album Order (ARTISTAZ),
+ * and Controls' Volume Guard (VOLGUARD, playback.c's wheel_guard; docs/internals.md#volume-guard),
+ * and Controls' Hold Return (HOLDRETURN, compact_now_playing; docs/ipod.md#hold-return), and
+ * Power's Standby limit (STANDBYLIMIT, ringnav_standby; docs/internals.md#standby-limit), and
+ * Bluetooth's Control Device Volume (BTVOLLINK, bt_audio_ready;
+ * docs/internals.md#headset-controls-and-volume), and Power's Smart Wi-Fi (SMARTWIFI, smart_poll;
+ * docs/internals.md#smart-wi-fi), and Cover Flow's Fast Navigation (BIGLIBRARY, Cover Flow's
+ * letters; docs/internals.md#coverflow-thumb) and Library & Folders' Playlist View (PLAYLISTCF).
  */
 /* Bluetooth's Control Device Volume on: the Q2's volume is the device's own (bt_audio_ready). */
 static int bt_vol_link __attribute__((section(".scratch")));
@@ -289,26 +287,31 @@ static int bt_vol_link __attribute__((section(".scratch")));
 static int bt_receive __attribute__((section(".scratch")));
 /* Bluetooth's Auto Reconnect (BTAUTO), on unless the key is 0: headset.c headset_bt_autolink. */
 static int bt_auto __attribute__((section(".scratch")));
-/* Appearance's Hide Apps, Hide Games, Hide App Store and Hide Hi-Res (HIDEAPPS, HIDEGAMES,
- * HIDESTORE, HIDEHIRES), then Hide Genres to Hide Upload Scrobbles: Library's rows, gone at its
- * next open (home.c ringnav_localmusic). */
-static int hide_lib[14] __attribute__((section(".scratch")));
-/* Display's Log Failed Artwork (CFARTLOG): coverflow_art.c build_art. */
+/* Show in Library, applied at its next open (ringnav_localmusic). */
+static int hide_lib[15] __attribute__((section(".scratch")));
+/* Cover Flow's Log Failed Artwork (CFARTLOG): coverflow_art.c build_art. */
 static int cf_art_log __attribute__((section(".scratch")));
-/* Display's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS):
- * coverflow_albums.c music_albums and coverflow_cover_tracks. */
+/* Cover Flow's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS):
+ * coverflow_albums.c album_copies and coverflow_cover_tracks. */
 static int cf_dups[2] __attribute__((section(".scratch")));
-/* Library & Folders' Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
+/* Tags & Sorting's Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
 static int split_on[2] __attribute__((section(".scratch")));
 static int added_albums __attribute__((section(".scratch")));
 static int np_anim __attribute__((section(".scratch")));
+static int reduce_motion __attribute__((section(".scratch")));
+static int title_ends __attribute__((section(".scratch")));
 static int tidal_title __attribute__((section(".scratch")));
-/* Library & Folders' Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
+/* Tags & Sorting's Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
 static int disc_heads __attribute__((section(".scratch")));
 /* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
  * (LOCKLAYOUT, LOCKGROUND, LOCKSLIDER, LOCKRETURN, LOCKWHEEL): lockscreen.c and lock_glance.c read
  * them as each lock window opens, Return Unlocks at each Return and Wheel Unlocks at each tick. */
 static int lock_rows[5] __attribute__((section(".scratch")));
+static int keyboard[4] __attribute__((section(".scratch")));
+static int stereo_width __attribute__((section(".scratch")));
+static int surround __attribute__((section(".scratch")));
+static int width_mode __attribute__((section(".scratch")));
+static int dynamics __attribute__((section(".scratch")));
 static const struct {
     int *value;
     const char *key;
@@ -373,7 +376,21 @@ static const struct {
              { &hide_lib[13], "HIDESCROBBLES" },
              { &added_albums, "ADDEDALBUMS" },
              { &tidal_title, "TIDALTITLE" },
-             { &np_anim, "NPANIM" } };
+             { &np_anim, "NPANIM" },
+             { &st.charge_once, 0 },
+             { &st.private_session, 0 },
+             { &hide_lib[14], "HIDEFAV" },
+             { &st.night_listening, "NIGHTLISTEN" },
+             { &reduce_motion, "REDUCEMOTION" },
+             { &title_ends, "TITLEENDS" },
+             { &keyboard[0], "KBRUSSIAN" },
+             { &keyboard[1], "KBFULL" },
+             { &keyboard[2], "KBWHEEL" },
+             { &keyboard[3], "KBLAYOUT" },
+             { &stereo_width, "STEREOWIDTH" },
+             { &surround, "SURROUND" },
+             { &width_mode, "WIDTHMODE" },
+             { &dynamics, "DYNAMICS" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* STANDBYLIMIT 3 stays 24 h. Cycle through 12 h (4) between 8 h and 24 h. */
 static const unsigned char standby_next[] = { 1, 2, 4, 0, 3 };
@@ -385,6 +402,11 @@ const char *pod_key(unsigned i) { return pods[i].key; }
 int pod_choices(unsigned i) {
     if (i == POD_STANDBY) return sizeof standby_next;
     if (i == POD_CROSSFEED) return 4;
+    if (i == POD_WIDTH) return WIDTH_STEPS;
+    if (i == POD_SURROUND) return 3;
+    if (i == POD_DYNAMICS) return DYNAMICS_LEVELS;
+    if (i == POD_NIGHT_LISTENING) return NL_LEVELS;
+    if (i == POD_KB_LAYOUT) return keyboard_count();
     return i == POD_ARTIST_CF || i == POD_LOCKGROUND || i == POD_LOCKSLIDER ? 3 : 2;
 }
 void pod_settings(void) {
@@ -393,13 +415,18 @@ void pod_settings(void) {
         if (pods[i].key) /* Artist albums and Playlist View default to Coverflow, Update
                             Notifications, Receive Audio, Return Unlocks, Disc Headings, Auto
                             Reconnect, Scan Song Durations, Hide Duplicate Albums and Songs,
-                            and Animate Now Playing to On */
-            *pods[i].value =
-                config_value("Q2POD", pods[i].key, pod_choices(i),
-                             i == POD_ARTIST_CF || i == POD_REMIND_DAILY || i == POD_BT_RECEIVE ||
-                                 i == POD_LOCKRETURN || i == POD_DISC_HEADS || i == POD_BT_AUTO ||
-                                 i == POD_PL_CF || i == POD_SCAN_DURATIONS || i == POD_NP_ANIM ||
-                                 i == POD_CF_DUP_ALBUMS || i == POD_CF_DUP_SONGS);
+                            Animate Now Playing to On. Favourites, Hi-Res and Long Songs start
+                            hidden. */
+            *pods[i].value = config_value(
+                "Q2POD", pods[i].key, pod_choices(i),
+                i == POD_WIDTH
+                    ? WIDTH_NORMAL
+                    : (i == POD_KB_LAYOUT && keyboard[0]) || i == POD_ARTIST_CF ||
+                          i == POD_REMIND_DAILY || i == POD_BT_RECEIVE || i == POD_LOCKRETURN ||
+                          i == POD_DISC_HEADS || i == POD_BT_AUTO || i == POD_PL_CF ||
+                          i == POD_SCAN_DURATIONS || i == POD_NP_ANIM || i == POD_CF_DUP_ALBUMS ||
+                          i == POD_CF_DUP_SONGS || i == POD_HIDE_FAV || i == POD_HIDE_HIRES ||
+                          i == POD_HIDE_LONG);
     st.pod_read = 1;
 }
 /* A pod_rows row's value (POD_*, one with a pods entry), read once from config.ini. */
@@ -407,13 +434,79 @@ int pod_value(int i) {
     pod_settings();
     return *pods[i].value;
 }
-/* Advanced EQ's row. Turned off, what plays stays. */
-void ringnav_eq_output_toggle(void) {
+/* Advanced EQ's row. Turned off, what plays stays. 0 when it can't be saved: nothing changes, as a
+ * restart would turn it on again with its owner forgotten. */
+int ringnav_eq_output_toggle(void) {
     pod_settings();
-    st.eq_output = !st.eq_output;
-    write_int_config(st.eq_output, "Q2POD", "EQOUTPUT");
-    if (!st.eq_output) eq_output_forget();
+    int on = !st.eq_output;
+    if (write_int_config(on, "Q2POD", "EQOUTPUT")) return 0;
+    st.eq_output = on;
+    if (!on) eq_output_forget();
+    return 1;
 }
+
+/* Width's slider previews each step and writes once on close. */
+void width_preview(int step) {
+    stereo_width = step;
+    pod_text(POD_WIDTH);
+    crossfeed_sync();
+}
+
+static int save_channel(int i, int value) {
+    if (value < 0 || value == pod_value(i)) return 1;
+    if (write_int_config(value, "Q2POD", pod_key(i))) return 0;
+    *pods[i].value = value;
+    /* The two headphone labels depend on each other and refresh together below. */
+    if (i != POD_CROSSFEED && i != POD_SURROUND) pod_text(i);
+    return 1;
+}
+
+/* Both headphone effects remember their choices. A click on the paused one takes over.
+ * Publish the pair in one word, even when only part of a preset could be saved. */
+static int headphones(int level, int mode) {
+    if (level > 0 && mode < 0 && pod_value(POD_SURROUND)) mode = SURROUND_PAUSED;
+    int ok = save_channel(POD_CROSSFEED, level) && save_channel(POD_SURROUND, mode);
+    pod_text(POD_CROSSFEED);
+    pod_text(POD_SURROUND);
+    crossfeed_sync();
+    return ok;
+}
+
+/* A preset the listener chose, once its EQ is saved. Line Out locks gain, as on Playback
+ * (0x4bd18c). After a settings failure we can still lower gain, never raise it. */
+const char *eq_preset_output(const peq_preset *p) {
+    int gain = p->output_gain - 1, level = p->crossfeed - 1;
+    const char *error = 0;
+    int effects = p->width || p->width_mode || p->dynamics;
+    int channels = !save_channel(POD_WIDTH, p->width - 1);
+    channels |= !save_channel(POD_WIDTH_MODE, p->width_mode - 1);
+    channels |= !save_channel(POD_DYNAMICS, p->dynamics - 1);
+    if (level >= 0 || p->surround || effects) {
+        if (!headphones(level, p->surround - 1)) {
+            if (effects || p->surround || pod_value(POD_SURROUND))
+                channels = 1;
+            else
+                error = tr("EQ applied. Could not save crossfeed");
+        }
+    }
+    if (channels) {
+        error = tr("EQ applied. Check output settings");
+        if (gain == 1 || g_output_way) return error;
+    }
+    if (gain >= 0 && gain != mclGetGainMode()) {
+        if (g_output_way)
+            return error ? tr("EQ applied. Gain locked. Crossfeed not saved")
+                         : tr("EQ applied. Gain locked on Line Out");
+        if (error && gain) return tr("EQ applied. Gain and crossfeed unchanged");
+        if (write_int_config(gain, "PLAYSET", "GAIN")) {
+            if (error && !channels) return tr("Gain still High. Only EQ applied");
+            return gain ? tr("EQ applied. Could not save gain") : tr("EQ applied. Gain still High");
+        }
+        mclSetGainMode(gain, 1);
+    }
+    return error;
+}
+
 /* read_artistype_value (a Library list's or artist page's init) and boot (playback.c
  * ringnav_bootmode): Artists as stock reads it, PLAYSET ARTISTTYPE, but Album Artist when no choice
  * is saved; stock writes the key only when Artists or the artist page's switch toggles. */
@@ -429,19 +522,17 @@ void ringnav_read_artistype(void) {
 int ringnav_bt_connect_start(int pause) {
     if (addon_game_audio()) return 0;
     if (pod_value(POD_RESUME)) return player_save_start(pause);
-    int saved = media_owner() == 1 ? mclGetSavePlayStatus() : 0; /* 2 playing, 3 paused */
+    int saved = media_owner() == OWNER_LOCAL ? mclGetSavePlayStatus() : 0; /* 2 playing, 3 paused */
     return saved == 2 || saved == 3 ? player_save_start(saved == 3) : 0;
 }
-/* Appearance's Hide page uses system switches in every theme, Home first, then Library in row
- * order. */
-static const unsigned char hides[] = { POD_HIDE_STREAM,   POD_HIDE_FOLDER,   POD_HIDE_GENRES,
-                                       POD_HIDE_ERA,      POD_HIDE_RATINGS,  POD_HIDE_ADDED,
-                                       POD_HIDE_RECENT,   POD_HIDE_PLAYED,   POD_HIDE_HIRES,
-                                       POD_HIDE_LONG,     POD_HIDE_PODCASTS, POD_HIDE_AUDIOBOOKS,
-                                       POD_HIDE_APPS,     POD_HIDE_GAMES,    POD_HIDE_STORE,
-                                       POD_HIDE_SCROBBLES };
+/* Show in Library, in Library order. The saved HIDE keys still mean hidden. */
+static const unsigned char hides[] = { POD_HIDE_GENRES,   POD_HIDE_ERA,        POD_HIDE_FAV,
+                                       POD_HIDE_RATINGS,  POD_HIDE_ADDED,      POD_HIDE_RECENT,
+                                       POD_HIDE_PLAYED,   POD_HIDE_HIRES,      POD_HIDE_LONG,
+                                       POD_HIDE_PODCASTS, POD_HIDE_AUDIOBOOKS, POD_HIDE_APPS,
+                                       POD_HIDE_GAMES,    POD_HIDE_STORE,      POD_HIDE_SCROBBLES };
 
-void pod_text(int i) {
+static const char *pod_name(int i, int v) {
     static const char *const names[][4] = {
         { N_("Charge Limit (%u%%)") },
         { N_("Wake: Single Press"), N_("Wake: Double Press") },
@@ -467,14 +558,14 @@ void pod_text(int i) {
         { N_("Playlist View: List"), N_("Playlist View: Cover Flow") },
         { N_("Scan Song Durations") },
         { N_("Position Bar") },
-        { N_("Hide Streaming") },
-        { N_("Hide Folder") },
+        { N_("Show Streaming") },
+        { N_("Show Folder") },
         { N_("Update Notifications: Off"), N_("Update Notifications: On") },
         { N_("Album View: List"), N_("Album View: Grid") },
-        { N_("Hide Apps") },
-        { N_("Hide Games") },
-        { N_("Hide App Store") },
-        { N_("Hide Hi-Res") },
+        { N_("Apps") },
+        { N_("Games") },
+        { N_("App Store") },
+        { "local_hr" },
         { N_("Receive Audio") },
         { N_("Log Failed Artwork") },
         { N_("Hide Duplicate Albums") },
@@ -494,22 +585,54 @@ void pod_text(int i) {
         { N_("Disc Headings") },
         { N_("24-Hour") },
         { N_("Auto Reconnect") },
-        { N_("Hide Genres") },
-        { N_("Hide Era") },
-        { N_("Hide Ratings") },
-        { N_("Hide Recently Added") },
-        { N_("Hide Recently Played") },
-        { N_("Hide Most Played") },
-        { N_("Hide Long Songs") },
-        { N_("Hide Podcasts") },
-        { N_("Hide Audiobooks") },
-        { N_("Hide Upload Scrobbles") },
+        { "local_genre" },
+        { N_("Era") },
+        { N_("Ratings") },
+        { "local_recentadd" },
+        { "local_recentplay" },
+        { N_("Most Played") },
+        { N_("Long Songs") },
+        { N_("Podcasts") },
+        { N_("Audiobooks") },
+        { N_("Upload Scrobbles") },
         { N_("Recently Added: Songs"), N_("Recently Added: Albums") },
         { N_("Tidal Downloads: Newest"), N_("Tidal Downloads: Title") },
         { N_("Animate Now Playing") },
+        { N_("Full Charge Once") },
+        { N_("Private Session") },
+        { "local_fav" },
+        { N_("Night Listening: Off"), N_("Night Listening: Low"), N_("Night Listening: High") },
+        { N_("Reduce Motion") },
+        { N_("Show Both Ends") },
+        { 0 }, /* KBRUSSIAN, only read for compatibility */
+        { N_("Full Keyboard") },
+        { N_("Wheel Typing") },
+        { N_("Extra Layout") },
+        { N_("Stereo Width: %d%%") },
+        { N_("Realistic Surround: Off"), N_("Realistic Surround: On"),
+          N_("Realistic Surround: Paused") },
+        { N_("Smart Width: Off"), N_("Smart Width: On") },
+        { N_("Dynamics: Off"), N_("Dynamics: Low"), N_("Dynamics: High") },
     };
-    if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
+    if (i == POD_CROSSFEED && v && surround == SURROUND_ON) return N_("Crossfeed: Paused");
+    if (i == POD_SURROUND && surround_active(st.crossfeed, v)) v = SURROUND_ON;
+    return names[i][v];
+}
+
+void pod_text(int i) {
+    if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
+    const char *name = pod_name(i, 0);
+    if (i == POD_WIDTH) {
+        char text[128];
+        tk_snprintf(text, sizeof text, tr(name), width_percent(stereo_width));
+        widget_set_text_utf8(sg.pod_label[i], text);
+        return;
+    }
+    if (i == POD_KB_LAYOUT) {
+        list_value(sg.pod_label[i], tr(name), keyboard_label(pod_value(i)));
+        return;
+    }
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
         widget_set_text_utf8(sg.pod_label[i], coverflow_sort_name());
         return;
@@ -523,19 +646,21 @@ void pod_text(int i) {
             : i == POD_TIME24H     ? g_time24h_flag != 0
             : pods[i].value        ? *pods[i].value
                                    : 0;
-    const char *toggle = names[i][0] && !names[i][1] && i != POD_CF_REFRESH ? tr(names[i][0]) : 0;
+    for (unsigned k = 0; k < sizeof hides; ++k)
+        if (hides[k] == i) {
+            /* The Library's own tr_text key or Q2 Pod label, even for an unavailable row. */
+            list_switch(sg.pod_label[i], tr_key(name), !v);
+            return;
+        }
+    if (i == POD_HIDE_FOLDER || i == POD_HIDE_STREAM) v = !v;
+    const char *toggle = name && !pod_name(i, 1) && i != POD_CF_REFRESH ? tr(name) : 0;
     char room[128];
-    const char *text = toggle ? toggle : tr(names[i][i == POD_STANDBY ? !!v : v]);
+    const char *text = toggle ? toggle : tr(pod_name(i, i == POD_STANDBY ? !!v : v));
     if (i == POD_STANDBY && !g_standbyflag) /* only Auto-standby's timer starts a Standby */
         text = tr("Standby Limit: Standby Off");
     else if (i == POD_CHARGE || (i == POD_STANDBY && v))
         tk_snprintf(room, sizeof room, text, i == POD_CHARGE ? CHARGE_STOP : standby_hours[v]),
             text = room;
-    for (unsigned k = 0; k < sizeof hides; ++k)
-        if (hides[k] == i) {
-            list_switch(sg.pod_label[i], text, v);
-            return;
-        }
     if (toggle)
         list_toggle(sg.pod_label[i], text, v);
     else
@@ -547,6 +672,44 @@ void pod_text(int i) {
     if (i == POD_FOLDERCOVER) widget_set_tr_text(sg.pod_label[i], "playset_foldercover");
     if (i == POD_TIME24H) widget_set_tr_text(sg.pod_label[i], "timedate_24h");
 }
+
+/* A paused Crossfeed takes its turn at the remembered level before cycling again. */
+int channel_step(int i) {
+    pod_settings();
+    if (i == POD_WIDTH_MODE || i == POD_DYNAMICS) {
+        if (!save_channel(i, (pod_value(i) + 1) % pod_choices(i))) return 0;
+        crossfeed_sync();
+        return 1;
+    }
+    int level = st.crossfeed;
+    if (i == POD_SURROUND)
+        return headphones(-1, surround_active(level, surround) ? 0 : SURROUND_ON);
+    if (!level || surround != SURROUND_ON) level = (level + 1) % 4;
+    return headphones(level, -1);
+}
+
+void channel_shortcut(widget_t *top, int i) {
+    pod_settings();
+    int other = i == POD_CROSSFEED ? POD_SURROUND : POD_CROSSFEED;
+    int active = surround_active(st.crossfeed, surround);
+    if (!channel_step(i)) {
+        shortcut_notice(top, tr("Could not save setting"));
+        return;
+    }
+    const char *value = tr(pod_name(i, pod_value(i)));
+    const char *detail = 0;
+    if (i == POD_WIDTH_MODE && width_mode && width_percent(stereo_width) <= 100)
+        detail = tr("Set Stereo Width above 100%");
+    else if (active != surround_active(st.crossfeed, surround) && pod_value(other))
+        detail = tr(pod_name(other, pod_value(other)));
+    if (detail) {
+        char text[256];
+        tk_snprintf(text, sizeof text, "%s\n%s", value, detail);
+        shortcut_notice(top, text);
+    } else
+        shortcut_notice(top, value);
+}
+
 /* Centre or tap toggles and saves. Charge limit takes effect on the next UI loop pass
  * (power_poll), Smart Wi-Fi within SMART_POLL_MS; Artists on the next load of an artist list, as
  * the artist page's switch does; Album View at Albums' next open, or at once on one that is open;
@@ -560,6 +723,21 @@ int pod_click(void *ctx, event_t *event) {
         toast(tr("Turn on Auto-standby first"));
         return 0;
     }
+    if (i == POD_FULL_ONCE && !st.charge_once) {
+        st.charge_unplugs = usb_unplugs();
+        if (!st.charge_limit) {
+            toast(tr("Turn on Charge Limit first"));
+            return 0;
+        }
+        if (g_usbdet_value != 1 || g_last_otgid) {
+            toast(tr("Connect a charger first"));
+            return 0;
+        }
+    }
+    if (i == POD_CROSSFEED || i == POD_SURROUND || i == POD_WIDTH_MODE || i == POD_DYNAMICS) {
+        if (!channel_step(i)) goto refused;
+        return 0;
+    }
     if (i == POD_CF_SORT)
         coverflow_sort_step();
     else if (i == POD_CF_REFRESH) {
@@ -567,41 +745,56 @@ int pod_click(void *ctx, event_t *event) {
         toast(tr("Cover Flow rebuilds artwork next time"));
     } else if (i == POD_ARTISTS) {
         int v = I(artist_type, 0) != 1;
+        if (write_int_config(v, "PLAYSET", "ARTISTTYPE")) goto refused;
         I(artist_type, 0) = v;
-        write_int_config(v, "PLAYSET", "ARTISTTYPE");
     } else if (i == POD_ALBUM_GRID) {
-        album_view_toggle();
+        if (album_view_toggle()) goto refused;
     } else if (i == POD_KEYTONE) {
-        g_keytone_flag = !g_keytone_flag;
-        write_int_config(g_keytone_flag, "SYSSET", "KEYTONE");
+        unsigned char v = !g_keytone_flag;
+        if (write_int_config(v, "SYSSET", "KEYTONE")) goto refused;
+        g_keytone_flag = v;
         /* Click With Headphones, built just after this row on Controls, shows while it is on.
          * Setup's Key Tone has no such row: its click must not reach the one Controls left. */
         widget_t *top = window_manager_get_top_window(window_manager());
-        if (st.setting_label[9] && top &&
+        if (st.setting_label[SETTING_KEYTONEHP] && top &&
             tk_strcmp(widget_get_prop_str(top, "name", ""), "setup_page")) {
-            widget_t *item = P(P(st.setting_label[9], W_PARENT), W_PARENT);
+            widget_t *item = P(P(st.setting_label[SETTING_KEYTONEHP], W_PARENT), W_PARENT);
             widget_set_visible(item, g_keytone_flag != 0, 0);
             widget_layout(P(item, W_PARENT));
         }
     } else if (i == POD_CARMODE) {
-        g_carmode = !g_carmode;
-        write_int_config(g_carmode, "SYSSET", "CARMODE");
+        unsigned char v = !g_carmode;
+        if (write_int_config(v, "SYSSET", "CARMODE")) goto refused;
+        g_carmode = v;
         g_carmode_state = 0;         /* as stock's row (0x4d3bd0) */
     } else if (i == POD_COVERMODE) { /* these two as stock's rows (0x4c0884) */
-        g_bigcovermode = g_bigcovermode != 1;
-        write_int_config(g_bigcovermode, "PLAYSET", "COVERMODE");
+        unsigned char v = g_bigcovermode != 1;
+        if (write_int_config(v, "PLAYSET", "COVERMODE")) goto refused;
+        g_bigcovermode = v;
     } else if (i == POD_FOLDERCOVER) {
-        g_foldercover_flag = !g_foldercover_flag;
-        write_int_config(g_foldercover_flag, "PLAYSET", "FOLDERCOVER");
+        unsigned char v = !g_foldercover_flag;
+        if (write_int_config(v, "PLAYSET", "FOLDERCOVER")) goto refused;
+        g_foldercover_flag = v;
     } else if (i == POD_TIME24H) { /* the status bar's clock_show sees the flag change itself */
-        g_time24h_flag = !g_time24h_flag;
-        write_int_config(g_time24h_flag, "SYSSET", "TIME24H");
+        unsigned char v = !g_time24h_flag;
+        if (write_int_config(v, "SYSSET", "TIME24H")) goto refused;
+        g_time24h_flag = v;
     } else {
         int *value = pods[i].value;
-        *value = i == POD_STANDBY ? standby_next[*value] : (*value + 1) % pod_choices(i);
-        write_int_config(*value, "Q2POD", pods[i].key);
+        int next = i == POD_STANDBY ? standby_next[*value] : (*value + 1) % pod_choices(i);
+        if (pods[i].key && write_int_config(next, "Q2POD", pods[i].key)) goto refused;
+        *value = next;
+        if (i == POD_PRIVATE) {
+            private_listen();
+            st.np_hash = 0;
+        }
+        if (i == POD_CHARGE && st.charge_once) {
+            st.charge_once = 0;
+            pod_text(POD_FULL_ONCE);
+        }
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
+        if (i == POD_REDUCE_MOTION && *value) motion_cut();
         if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
         if (i == POD_SAMPLERATE && bar_rate_stale()) bar_repaint(0); /* the tick's read, now */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
@@ -617,6 +810,9 @@ int pod_click(void *ctx, event_t *event) {
     }
     pod_text(i);
     return 0;
+refused:
+    toast(tr("Could not save setting"));
+    return 0;
 }
 static int setting_gone(void *label, event_t *event);
 /* A row pod_rows or Setup (setup.c) builds for pod id i: its label is kept here until the row is
@@ -627,31 +823,61 @@ void pod_label(widget_t *label, int i) {
     sg.pod_label[i] = label;
     pod_text(i);
 }
+static void pod_row(widget_t *view, int i, const char *icon) {
+    pod_label(list_row(view, icon, pod_click, (void *)(long)i), i);
+}
 void pod_rows(widget_t *win, const char *view_name, int first, int n, const char *const *icons) {
     widget_t *view = win ? widget_lookup(win, view_name, 1) : (void *)0;
     pod_settings();
-    for (int i = 0; view && i < n; ++i)
-        pod_label(list_row(view, icons[i], pod_click, (void *)(long)(first + i)), first + i);
+    for (int i = 0; view && i < n; ++i) pod_row(view, first + i, icons[i]);
 }
 
-/* systemset_powermanager_page_init and playset_playset_page_init: stock builds its rows, then
- * these follow in the same widgets and styles (list_row), with the value in the label. */
+/* Stock's display_page hosts these lists. A group's row and page use the same title. */
+static const char *const display_titles[] = { 0,
+                                              N_("Appearance"),
+                                              N_("Cover Flow"),
+                                              N_("Controls"),
+                                              N_("Theme"),
+                                              N_("Show in Library"),
+                                              N_("Shortcut"),
+                                              N_("Startup Screen"),
+                                              N_("Accent"),
+                                              N_("Centre+Return"),
+                                              N_("Night Shift"),
+                                              N_("Light Mode"),
+                                              N_("Listening Mode"),
+                                              N_("Custom"),
+                                              N_("Pinned App"),
+                                              N_("Variant"),
+                                              N_("BT Options"),
+                                              N_("Home Screen"),
+                                              N_("Status Bar"),
+                                              N_("Now Playing"),
+                                              N_("Battery & Charging"),
+                                              N_("Tags & Sorting"),
+                                              N_("Keyboard"),
+                                              N_("Extra Layout") };
+static void display_link(widget_t *view, const char *icon, int sub) {
+    widget_set_text_utf8(list_row_into(view, icon, display_open, (void *)(long)sub),
+                         tr(display_titles[sub]));
+}
+static void settings_title(widget_t *win, const char *name) {
+    widget_t *nav = widget_lookup(win, "view_navbar", 1),
+             *title = nav ? widget_get_child(nav, 0) : 0;
+    if (title) widget_set_text_utf8(title, tr(name));
+}
+
+/* Stock's Sleep Timer and Standby, then our rows. */
 static void boot_row(widget_t *view);
 int ringnav_powermanager(widget_t *win, void *ctx) {
-    static const char *const icons[] = { "usb_chargeswitch", "system_powermanager",
-                                         "system_carmode", "wifiset_wifi" };
     int result = stock_power_trampoline(win, ctx);
-    pod_rows(win, "scroll_view_powermanager", POD_STANDBY, 1,
-             icons + 1); /* beside stock's Standby */
-    pod_rows(win, "scroll_view_powermanager", POD_CHARGE, 1, icons);
     widget_t *view = win ? widget_lookup(win, "scroll_view_powermanager", 1) : (void *)0;
-    usb_charge_row(win, view);
-    sleep_row(win); /* stock's Sleep Timer row, its time left */
-    pod_rows(win, "scroll_view_powermanager", POD_SMART_WIFI, 1, icons + 3);
-    pod_rows(win, "scroll_view_powermanager", POD_CARMODE, 1, icons + 2);
-    if (view) /* battery.c's page */
-        widget_set_text_utf8(list_row_into(view, "system_powermanager", battery_history, 0),
-                             tr("Battery History"));
+    if (!view) return result;
+    sleep_row(win);
+    pod_row(view, POD_STANDBY, "system_powermanager");
+    display_link(view, "usb_chargeswitch", DISPLAY_CHARGING);
+    pod_row(view, POD_SMART_WIFI, "wifiset_wifi");
+    pod_row(view, POD_CARMODE, "system_carmode");
     boot_row(view);
     return result;
 }
@@ -663,7 +889,7 @@ static int listening_pick(void *ctx, event_t *event) {
     return 0;
 }
 /* Reports can arrive after stock builds the list. Insert each row only on its first report,
- * keeping the wheel on the same device when a row comes or goes above it. */
+ * keeping the wheel on the same option when a row comes or goes above it. */
 static void airpods_rows(widget_t *view) {
     const unsigned char *level = sg.airpods.level;
     for (int battery = 0; battery <= 1; ++battery) {
@@ -676,8 +902,7 @@ static void airpods_rows(widget_t *view) {
                                   battery ? 320 : 270, !battery);
             widget_set_name(label, name);
             widget_t *item = P(P(label, W_PARENT), W_PARENT);
-            widget_resize(item, I(item, W_W), 78);
-            widget_restack(item, 8 + (battery && sg.airpods.mode));
+            widget_restack(item, battery && sg.airpods.mode);
             widget_set_visible(item, 0, 0);
         }
         list_row_show(P(P(label, W_PARENT), W_PARENT), show);
@@ -697,8 +922,7 @@ static void airpods_rows(widget_t *view) {
 void airpods_update(airpods_t report) {
     if (report.word == sg.airpods.word) return;
     sg.airpods = report;
-    widget_t *label = sg.pod_label[POD_BT_AUTO];
-    if (label) airpods_rows(P(P(P(label, W_PARENT), W_PARENT), W_PARENT));
+    if (sg.bt_view && sg.bt.output) airpods_rows(sg.bt_view);
     if (sg.listening) {
         check_pick(sg.listening, report.mode - 1);
         if (!report.mode &&
@@ -706,29 +930,105 @@ void airpods_update(airpods_t report) {
             navigator_back();
     }
 }
-/* The Bluetooth page's list (stock's local builder, btmenu_rows), rebuilt whole on every search and
- * link change: its rows, five with Bluetooth on (one, the switch, off), then the device lists.
- * With Bluetooth on, Resume on connect, Control Device Volume, Receive Audio and Auto Reconnect
- * follow the fourth, Bluetooth Headset Volume Control (bt_adjvol), each time, iconless and 78 high
- * as stock's rows. */
-int ringnav_btrows(widget_t *win, void *ctx) {
-    static const char *const icons[] = { 0 };
-    int result = stock_btrows_trampoline(win, ctx);
-    if (!g_bluetoothflag) return result;
-    pod_rows(win, "scroll_view_bluetooth", POD_RESUME, 1, icons);
-    pod_rows(win, "scroll_view_bluetooth", POD_BT_LINK, 1, icons);
-    pod_rows(win, "scroll_view_bluetooth", POD_BT_RECEIVE, 1, icons);
-    pod_rows(win, "scroll_view_bluetooth", POD_BT_AUTO, 1, icons);
-    widget_t *view = win ? widget_lookup(win, "scroll_view_bluetooth", 1) : (void *)0;
-    unsigned n = view ? widget_count_children(view) : 0;
-    if (n < 4) return result;
-    for (unsigned k = 0; k < 4; ++k) {
-        widget_t *row = widget_get_child(view, n - 4 + k);
-        widget_resize(row, I(row, W_W), 78);
-        widget_restack(row, 4 + k);
+static int button_test_click(void *label, event_t *event) {
+    sg.button_test = sg.button_test == label ? (void *)0 : label;
+    sg.presses = 0;
+    widget_set_text_utf8(label,
+                         sg.button_test ? tr("Press a headset button") : tr("Headset Button Test"));
+    return 0;
+}
+
+/* The row exists only on a connected output. Count even identical presses before the repeat
+ * filter, without sending them to a player. A link change or leaving Bluetooth Options ends the
+ * test. */
+int headset_button_test(int code) {
+    if (!sg.button_test) return 0;
+    if (window_of(sg.button_test) != window_manager_get_top_window(window_manager())) {
+        button_test_click(sg.button_test, 0);
+        return 0;
     }
-    if (bt_linkstatus && !bt__recv_pageflag && sg.airpods.word) airpods_rows(view);
+    const char *name = code == HK_NEXT                          ? tr("Next")
+                       : code == HK_PREVIOUS                    ? tr("Previous")
+                       : code == HK_PLAYPAUSE                   ? tr("Play/Pause")
+                       : code == HK_PLAYCD || code == HK_PLAY   ? tr("Play")
+                       : code == HK_PAUSE || code == HK_PAUSECD ? tr("Pause")
+                       : code == HK_STOP                        ? tr("Stop")
+                       : code == 115                            ? tr("Volume up")
+                       : code == 114                            ? tr("Volume down")
+                                                                : tr("Key");
+    char text[96];
+    tk_snprintf(text, sizeof text, "%u · %s (%d)", ++sg.presses, name, code);
+    widget_set_text_utf8(sg.button_test, text);
+    return 1;
+}
+
+/* Stock names each button by its original index. Put Options between the switch and Scan now
+ * (4) each time the radio rebuilds the list on a search or link change. */
+int ringnav_btrows(widget_t *win, void *ctx) {
+    int result = stock_btrows_trampoline(win, ctx);
+    if (!win || !g_bluetoothflag) return result;
+    widget_t *view = widget_lookup(win, "scroll_view_bluetooth", 1);
+    if (!view || widget_count_children(view) < 5) return result;
+    for (int i = 3; i > 0; --i) widget_destroy(widget_get_child(view, i));
+    widget_t *label = list_row_core(view, 0, display_open, (void *)DISPLAY_BT_OPTIONS, 270, 1);
+    widget_set_text_utf8(label, tr("Bluetooth Options"));
+    widget_t *item = P(P(label, W_PARENT), W_PARENT);
+    widget_resize(item, I(item, W_W), 78);
+    widget_restack(item, 1);
     return result;
+}
+
+/* Use stock's builder for the name, codec and headset +/- controls, including its busy check.
+ * A Display sub-page avoids starting a second Bluetooth scan. */
+static void bt_setting(widget_t *view, int index) {
+    /* The settings layouter recognises stock's height and gives Quality two lines in Classic. */
+    widget_t *item = list_item_create(view, 0, 0, 0, SET_STOCK_ROW);
+    widget_use_style(item, "s_listitem_black");
+    btmenu_setting_row_build(item, index);
+}
+static void bt_options(widget_t *view) {
+    bt_options_t bt = { .named = g_bluetoothflag && *localBtName, .quality = g_btcoding };
+    if (g_bluetoothflag && bt_linkstatus && !bt__recv_pageflag) {
+        bt.output = !headset_phone_link();
+        btmeta_key(bt.device);
+    }
+    if (view) {
+        sg.bt_view = view;
+        widget_on(view, EVT_DESTROY, setting_gone, view);
+    } else {
+        if (!memcmp(&sg.bt, &bt, sizeof bt)) return;
+        /* End the test on a link change even if a touch postpones rebuilding the list. */
+        if (sg.button_test) button_test_click(sg.button_test, 0);
+        if (pointer_down()) return;
+        view = sg.bt_view;
+        widget_destroy_children(view);
+    }
+    sg.bt = bt;
+    bt_setting(view, 2); /* Quality */
+    static const unsigned char prefs[] = { POD_RESUME, POD_BT_LINK, POD_BT_RECEIVE, POD_BT_AUTO };
+    for (unsigned i = 0; i < sizeof prefs; ++i)
+        pod_label(list_row(view, 0, pod_click, (void *)(long)prefs[i]), prefs[i]);
+    if (*bt.device) btmeta_row(view, bt.device);
+    if (bt.output) {
+        bt_setting(view, 3); /* Bluetooth Headset Volume Control */
+        widget_t *label = list_row_core(view, 0, 0, 0, 315, 0);
+        widget_set_text_utf8(label, tr("Headset Button Test"));
+        widget_on(P(label, W_PARENT), EVT_CLICK, button_test_click, label);
+        widget_on(label, EVT_DESTROY, setting_gone, label);
+        if (sg.airpods.word) airpods_rows(view);
+    }
+    if (bt.named) bt_setting(view, 1); /* Bluetooth Name */
+}
+
+/* The parent page's timer stops while Options is open. Follow the link and Quality on the
+ * existing headset poll, leaving a touch on its original row until the finger lifts. */
+void bt_options_poll(void) {
+    if (!sg.bt_view) return;
+    if (window_of(sg.bt_view) != window_manager_get_top_window(window_manager())) {
+        if (sg.button_test) button_test_click(sg.button_test, 0);
+        return;
+    }
+    bt_options(0);
 }
 /* A settings list's rows, stock's (in its table's order, each button named by its place there,
  * which its click looks up, so order is free) and then ours, restacked into order; any other count
@@ -740,50 +1040,25 @@ static void reorder(widget_t *view, const unsigned char *order, unsigned n) {
     for (unsigned i = 0; i < n; i++) widget_restack(rows[order[i]], i);
 }
 
-/* Everyday listening, what plays next, level, channels, then specialist output controls; the ring
- * puts Library & Folders one detent from the top. Stock's rows 0-10 (ringnav_audioset drops its
- * Volume and Album Display and Folder skip), then ours as built. */
-static const unsigned char playset_order[] = {
-    3 /* Play Mode */,      2 /* EQ */,
-    7 /* Gapless */,        11 /* Crossfade */,
-    6 /* Memory play */,    12 /* Resume Songs */,
-    8 /* Require Output */, 0 /* Gain */,
-    9 /* ReplayGain */,     16 /* Max Volume */,
-    17 /* Default Vol */,   10 /* Balance */,
-    13 /* Mono Audio */,    19 /* Crossfeed */,
-    14 /* Swap L/R */,      18 /* Enlarged art */,
-    1 /* Filters */,        4 /* DSD Output */,
-    5 /* USB Audio */,      15 /* Library & Folders */,
-};
-/* Library & Folders: stock's Folder skip (0), then ours as built. */
-static const unsigned char library_order[] = {
-    2 /* Artists */,     3 /* Split Artists */,   4 /* Split Genres */,
-    8 /* Album View */,  11 /* Recently Added */, 5 /* Artist album order */,
-    1 /* Year order */,  10 /* Disc Headings */,  6 /* Folder Root */,
-    0 /* Folder skip */, 9 /* Album Skip */,      7 /* Folder art */,
-};
-/* Connections, personalisation and daily controls, then device maintenance and About, then
- * stock's Certification (its tenth row, the FCC ID page).
- * Stock's Wheel Function, In-Vehicle, General and System stay hidden, its page left whole: the
- * wheel is Q2 Pod's (tools/build.py WHEEL_MODE), Power and Controls have In-Vehicle's, Key tone's
- * and Buttons lock's rows (pod_click, and the keylock page row), and the rows stock moved to System
- * are here, as they were (ringnav_systemset). */
+/* Stock's Wheel Function, In-Vehicle, General, System and Certification stay hidden.
+ * Controls and Power have the buttons and In-Vehicle, About has Certification. */
 static const unsigned char sysset_order[] = {
     1 /* Wireless */,
-    2 /* Network */,
+    2 /* Network Services */,
     3 /* Display */,
-    10 /* Controls */,
+    10 /* Appearance */,
+    11 /* Controls */,
     4 /* Power */,
-    11 /* Date and time */,
+    12 /* Date and time */,
     0 /* Language, with a language pack */,
-    12 /* Update */,
-    13 /* Reset */,
-    5 /* Wheel Function, hidden */,
-    6 /* In-Vehicle, hidden */,
-    7 /* General, hidden */,
-    8 /* System, hidden */,
-    14 /* About */,
-    9 /* Certification */,
+    13 /* Update */,
+    14 /* Backup & Reset */,
+    15 /* About */,
+    5,
+    6,
+    7,
+    8,
+    9 /* hidden */
 };
 
 /* Folder Root (Q2POD FOLDERROOT): the card's top-level folder Home's Folder opens in, "" the card
@@ -833,8 +1108,10 @@ static int root_click(void *ctx, event_t *event) {
     char name[256];
     q2pod_read("FOLDERROOT", name);
     root_next(name);
-    toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "FOLDERROOT", name);
-    root_text(name);
+    if (toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "FOLDERROOT", name))
+        toast(tr("Could not save setting"));
+    else
+        root_text(name);
     return 0;
 }
 
@@ -843,75 +1120,148 @@ int to_page(void *ctx, event_t *event) {
     navigator_to((const char *)ctx);
     return 0;
 }
-/* Playback's Library & Folders opens stock's page again (as Display's sub-pages do) with only the
- * library rows: stock's Folder skip (12) kept, its others dropped. The main page drops it instead,
- * and stock's Volume and Album Display (11): that page's four rows are here as they were, Max
- * Volume, Default Volume and Enlarged Album Art on Playback and Folder Album Cover on Library &
- * Folders, opening stock's pages and flipping stock's switches (pod_click). Each page builds only
- * its own rows, so a row's kept label is its page's. Setup's rows (setup.c) share these ids; a
- * row's label is let go as the row is destroyed (setting_gone), and each page sets its rows' labels
- * again when it is built, before any click. */
+/* Only playset_page builds stock's Playback buttons. Open it again for each group, keeping
+ * each button (and its name, the stock click's index) on just one page. Stock's Volume and
+ * Album Display (11) is replaced by its individual rows. */
+enum { PLAY_MAIN, PLAY_RESUME, PLAY_VOLUME, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY };
 static int playset_sub __attribute__((section(".scratch")));
-static int library_open(void *ctx, event_t *event) {
-    playset_sub = 1;
+static int playset_open(void *ctx, event_t *event) {
+    playset_sub = (int)(long)ctx;
     navigator_to("playset/playset_page");
     playset_sub = 0;
     return 0;
 }
+/* The CS43131 takes its boost at power-up. Leave the running setting alone until the
+ * restart, when codec_cs43131.sh loads the chosen initialisation tables. */
+static int dac_boost_click(void *ctx, event_t *event) {
+    if (shelf_hold_restart() || !restart_asked()) return 0;
+    if (write_int_config(!ctx, "Q2POD", "DACBOOST"))
+        toast(tr("Could not save setting"));
+    else
+        ringnav_reboot();
+    return 0;
+}
 int ringnav_audioset(widget_t *win, void *ctx) {
-    static const char *const icons[] = { "playset_covermode", "playset_folderjump" },
-                             *const cover_icons[] = { "playset_covermode", "playset_foldercover" },
-                             *const split_icons[] = { "playset_filter", "playset_playmode" };
+    static const unsigned char page[] = {
+        PLAY_VOLUME,   /* Gain */
+        PLAY_OUTPUT,   /* Digital Filters */
+        PLAY_MAIN,     /* EQ */
+        PLAY_MAIN,     /* Play Mode */
+        PLAY_OUTPUT,   /* DSD */
+        PLAY_OUTPUT,   /* USB Audio */
+        PLAY_RESUME,   /* Memory Playback */
+        PLAY_MAIN,     /* Gapless */
+        PLAY_OUTPUT,   /* Require Output */
+        PLAY_VOLUME,   /* ReplayGain */
+        PLAY_CHANNELS, /* Balance */
+        255,           /* Volume and Album Display */
+        PLAY_RESUME    /* Folder Skip */
+    };
+    static const struct {
+        const char *title, *icon;
+    } groups[] = {
+        [PLAY_RESUME] = { N_("Resume & Skip"), "playset_memplay" },
+        [PLAY_VOLUME] = { N_("Volume"), "playset_maxvol" },
+        [PLAY_CHANNELS] = { N_("Channels"), "playset_balance" },
+        [PLAY_OUTPUT] = { N_("Audio Output"), "playset_noplay" },
+        [PLAY_LIBRARY] = { N_("Library & Folders"), "playset_folderjump" },
+    };
     int sub = playset_sub, result = stock_audioset_trampoline(win, ctx);
     widget_t *view = win ? widget_lookup(win, "scroll_view_playset", 1) : (void *)0;
     if (!view) return result;
-    for (int i = (int)widget_count_children(view); i-- > 0;)
-        if (sub ? i != 12 : i >= 11) widget_destroy(widget_get_child(view, (unsigned)i));
-    if (sub) {
-        widget_t *nav = widget_lookup(win, "view_navbar", 1),
-                 *title = nav ? widget_get_child(nav, 0) : (void *)0;
-        if (title) widget_set_text_utf8(title, tr("Library & Folders"));
-        pod_rows(win, "scroll_view_playset", POD_YEAR_OLD, 2, icons);
-        pod_rows(win, "scroll_view_playset", POD_SPLIT_ARTISTS, 2, split_icons); /* under Artists */
-        pod_rows(win, "scroll_view_playset", POD_ARTIST_AZ, 1, icons);
+    for (unsigned i = widget_count_children(view); i-- > 0;)
+        if (i >= sizeof page || page[i] != sub) widget_destroy(widget_get_child(view, i));
+    if (sub) settings_title(win, groups[sub].title);
+    if (sub == PLAY_MAIN) {
+        static const unsigned char order[] = { 1, 0, 2 }; /* Play Mode, EQ, Gapless */
+        reorder(view, order, sizeof order);
+        xfade_row(list_row_into(view, "playset_gapless", xfade_open, (void *)XFADE_LENGTH));
+        xfade_gapless_row(view);
+        for (int i = PLAY_RESUME; i <= PLAY_LIBRARY; ++i)
+            widget_set_text_utf8(list_row_into(view, groups[i].icon, playset_open, (void *)(long)i),
+                                 tr(groups[i].title));
+    } else if (sub == PLAY_RESUME) {
+        static const unsigned char order[] = { 0, 2, 1,
+                                               3 }; /* Resume Songs after Memory Playback */
+        resume_row(list_row_into(view, "playset_memplay", xfade_open, (void *)XFADE_RESUME));
+        pod_row(view, POD_ALBUM_SKIP, "playset_folderjump");
+        reorder(view, order, sizeof order);
+    } else if (sub == PLAY_VOLUME) {
+        static const unsigned char order[] = { 2, 3, 0, 1, 4 }; /* limits before Gain, ReplayGain */
+        widget_set_tr_text(
+            list_row_into(view, "playset_maxvol", to_page, (void *)"playset/maxvol_page"),
+            "playset_maxvol");
+        widget_set_tr_text(
+            list_row_into(view, "playset_bootvol", to_page, (void *)"playset/bootvol_page"),
+            "playset_bootvol");
+        pod_row(view, POD_NIGHT_LISTENING, "playset_replaygain");
+        reorder(view, order, sizeof order);
+    } else if (sub == PLAY_CHANNELS) {
+        mono_row(list_row(view, "playset_balance", mono_click, 0));
+        pod_row(view, POD_CROSSFEED, "playset_balance");
+        pod_row(view, POD_SURROUND, "playset_balance");
+        pod_label(list_row_into(view, "playset_balance", xfade_open, (void *)XFADE_WIDTH),
+                  POD_WIDTH);
+        pod_row(view, POD_WIDTH_MODE, "playset_balance");
+        pod_row(view, POD_DYNAMICS, "playset_replaygain");
+        swap_row(list_row(view, "playset_balance", swap_click, 0));
+    } else if (sub == PLAY_OUTPUT) {
+        static const unsigned char order[] = { 3, 0, 4, 1, 2 }; /* boost after Digital Filters */
+        char saved[256];
+        q2pod_read("DACBOOST", saved);
+        int boost = strcmp(saved, "0") != 0;
+        list_toggle(list_row(view, "playset_gain", dac_boost_click, (void *)(long)boost),
+                    tr("DAC Boost (+1 dB)"), boost);
+        reorder(view, order, sizeof order);
+    } else if (sub == PLAY_LIBRARY) {
+        pod_row(view, POD_ALBUM_GRID, "playset_covermode");
+        pod_row(view, POD_ARTIST_CF, "playset_covermode");
+        pod_row(view, POD_PL_CF, "playset_covermode");
+        pod_row(view, POD_ADDED_ALBUMS, "playset_covermode");
+        display_link(view, "system_display", DISPLAY_SHOW_LIBRARY);
+        display_link(view, "playset_filter", DISPLAY_TAGS);
         char name[256];
         q2pod_read("FOLDERROOT", name);
         sg.root_label = list_row(view, "playset_folderjump", root_click, 0);
         widget_on(sg.root_label, EVT_DESTROY, setting_gone, sg.root_label);
         root_text(name);
-        pod_rows(win, "scroll_view_playset", POD_FOLDERCOVER, 1, cover_icons + 1);
-        pod_rows(win, "scroll_view_playset", POD_ALBUM_GRID, 1, icons);     /* under Artists */
-        pod_rows(win, "scroll_view_playset", POD_ALBUM_SKIP, 1, icons + 1); /* after Folder Skip */
-        pod_rows(win, "scroll_view_playset", POD_DISC_HEADS, 1, icons);     /* after Year Order */
-        pod_rows(win, "scroll_view_playset", POD_ADDED_ALBUMS, 1, icons);
-        reorder(view, library_order, sizeof library_order);
-        return result;
+        pod_row(view, POD_FOLDERCOVER, "playset_foldercover");
     }
-    xfade_row(list_row_into(view, "playset_gapless", xfade_open, (void *)0));  /* crossfade.c */
-    xfade_gapless_row(view);                                                   /* crossfade.c */
-    resume_row(list_row_into(view, "playset_memplay", xfade_open, (void *)2)); /* crossfade.c */
-    mono_row(list_row(view, "playset_balance", mono_click, 0));
-    swap_row(list_row(view, "playset_balance", swap_click, 0));
-    widget_set_text_utf8(list_row_into(view, "playset_folderjump", library_open, 0),
-                         tr("Library & Folders"));
-    widget_set_tr_text(
-        list_row_into(view, "playset_maxvol", to_page, (void *)"playset/maxvol_page"),
-        "playset_maxvol");
-    widget_set_tr_text(
-        list_row_into(view, "playset_bootvol", to_page, (void *)"playset/bootvol_page"),
-        "playset_bootvol");
-    pod_rows(win, "scroll_view_playset", POD_COVERMODE, 1, cover_icons);
-    /* Crossfeed, last so the ids above stay; the balance icon as Mono Audio's and Swap L/R's */
-    static const char *const feed_icons[] = { "playset_balance" };
-    pod_rows(win, "scroll_view_playset", POD_CROSSFEED, 1, feed_icons);
-    reorder(view, playset_order, sizeof playset_order);
     return result;
 }
 
 static widget_t *light_row; /* Light Mode's row on its own page (DISPLAY_LIGHT), while it is open */
+static widget_t *pinned_label;
+void pinned_text(void) {
+    if (!pinned_label) return;
+    const char *value = pinned_name(pinned_target());
+    if (theme()->set_text) {
+        list_value(pinned_label, tr("Pinned App"), value);
+        return;
+    }
+    char text[192];
+    tk_snprintf(text, sizeof text, tr("Pinned App: %s"), value);
+    widget_set_text_utf8(pinned_label, text);
+}
+/* Keep a layout's choices in their rows, out of the wheel and touch paths while unused. */
+static void show_setting(widget_t *label, int on) {
+    if (!label) return;
+    widget_t *item = P(P(label, W_PARENT), W_PARENT);
+    widget_set_sensitive(item, on);
+    list_row_show(item, on);
+}
+static void home_visibility(void) {
+    int list = st.home != 2; /* Carousel has its own cards */
+    show_setting(pinned_label, list);
+    show_setting(sg.pod_label[POD_HIDE_FOLDER], list);
+    show_setting(sg.pod_label[POD_HIDE_STREAM], list);
+    show_setting(st.setting_label[SETTING_OWN + OWN_HOMELIB], !st.home);
+    show_setting(st.setting_label[SETTING_OWN + OWN_ROWPREVIEW], !st.home);
+}
 void setting_text(int i) {
     if (!st.setting_label[i]) return; /* its row has gone (setting_gone) */
-    static const char *const home[] = { N_("Home: Split"), N_("Home: Full"), N_("Home: Carousel") },
+    static const char *const home[] = { N_("Layout: Split"), N_("Layout: Full"),
+                                        N_("Layout: Carousel") },
                              *const battery[] = { N_("Battery: Icon"), N_("Battery: Percent"),
                                                   N_("Battery: Icon + Percent"),
                                                   N_("Battery: Percent Inside") },
@@ -921,28 +1271,26 @@ void setting_text(int i) {
     const scheme_t *S = scheme();
     /* the card theme's rows (card_theme_sets) name it, not a stored value */
     const char *const names[] = {
-        card_theme_sets(SETTING_ACCENT) ? N_("Accent: Theme")
-        : S->label                      ? (const char *)0
-                                        : accent_names[a],
-        home[st.home],
-        card_theme_sets(SETTING_BATTERY) ? N_("Battery: Theme") : battery[st.battery],
-        (const char *)0,
-        (const char *)0,
-        (const char *)0,
-        card_theme_sets(SETTING_LIGHT) ? N_("Light Mode: Theme") : light[st.light]
+        [SETTING_ACCENT] = card_theme_sets(SETTING_ACCENT) ? N_("Accent: Theme")
+                           : S->label                      ? (const char *)0
+                                                           : accent_names[accent_choice(a)],
+        [SETTING_HOME] = home[st.home],
+        [SETTING_BATTERY] =
+            card_theme_sets(SETTING_BATTERY) ? N_("Battery: Theme") : battery[st.battery],
+        [SETTING_LIGHT] = card_theme_sets(SETTING_LIGHT) ? N_("Light Mode: Theme") : light[st.light]
     };
     char text[192];
-    if (i == 0 && S->label) {
+    if (i == SETTING_ACCENT && S->label) {
         tk_snprintf(text, sizeof text, tr("Accent: %s"), tr(S->label));
-        row_label(st.setting_label[0], text);
+        row_label(st.setting_label[SETTING_ACCENT], text);
         return;
     }
-    if (i == 3 || i == 4 || i >= SETTING_OWN) {
-        if (i == 3)
+    if (i == SETTING_THEME || i == SETTING_SHORTCUT || i >= SETTING_OWN) {
+        if (i == SETTING_THEME)
             tk_snprintf(text, sizeof text, tr("Theme: %s"), card_theme_name());
-        else if (i == 4 && shortcut() == SHORTCUT_NONE)
+        else if (i == SETTING_SHORTCUT && shortcut() == SHORTCUT_NONE)
             tk_snprintf(text, sizeof text, "%s", tr("Shortcut: None"));
-        else if (i == 4)
+        else if (i == SETTING_SHORTCUT)
             tk_snprintf(text, sizeof text, tr("Shortcut: %s"), tr(ipod_home_shortcut()));
         else {
             const theme_key_t *K = &theme_keys[i - SETTING_OWN];
@@ -958,9 +1306,17 @@ void setting_text(int i) {
         return;
     }
     if (i == SETTING_NPCENTRED) {
-        static const char *const layouts[] = { N_("Now Playing: Left"), N_("Now Playing: Centred"),
-                                               N_("Now Playing: Centred 1.x") };
-        row_label(st.setting_label[i], tr(layouts[st.np_centred]));
+        int v = np_options(), centred = v & NP_CENTRED;
+        row_label(st.setting_label[i], centred ? tr("Layout: Centred") : tr("Layout: Left"));
+        for (int k = 0; k < NP_SWITCHES; ++k) {
+            int flag = np_switches[k].flag;
+            widget_t *label = sg.np_label[k];
+            if (!label) continue;
+            int on = flag == NP_CENTRED_BAR ? (centred ? !!(v & flag) : !(v & NP_LEFT_FULL))
+                                            : !(v & flag);
+            list_toggle(label, tr(np_switches[k].title), on);
+            if (flag != NP_CENTRED_BAR) show_setting(label, centred);
+        }
         return;
     }
     if (i == SETTING_TIMETITLE) {
@@ -977,8 +1333,8 @@ void setting_text(int i) {
     static const char *const toggles[] = { N_("Rounded Corners"),       0,
                                            N_("Smart Awake"),           0,
                                            N_("Click With Headphones"), N_("Single Press Scrub") };
-    if (i == 5 || i >= 7) {
-        list_toggle(st.setting_label[i], tr(toggles[i - 5]), *setting_values[i]);
+    if (i == SETTING_ROUNDED || i >= SETTING_KEEPLIT) {
+        list_toggle(st.setting_label[i], tr(toggles[i - SETTING_ROUNDED]), *setting_values[i]);
         return;
     }
     row_label(st.setting_label[i], tr(names[i]));
@@ -996,21 +1352,50 @@ void setting_text(int i) {
 static void setting_put(int *value, int v, const char *key) {
     if (*value != v) write_int_config(*value = v, "IPOD", key);
 }
-/* live 0 saves the preset alone (restart_confirm: the running state keeps the booted theme). from
+/* Restore the theme's layout and accent, falling back to presets on a first pick.
+ * live 0 writes only the config: the running state keeps the booted theme. from
  * is the theme being left. A theme whose settings are another's (its accent key the same: Classic
- * Modern's are Classic's) keeps matching presets, except that both start with square corners. */
-static void theme_preset(const theme_t *T, const theme_t *from, int live) {
+ * Modern's are Classic's) keeps matching presets, except that both start with square corners
+ * and the Left layout. */
+static int theme_preset(const theme_t *T, const theme_t *from, int live, const char *id) {
+    theme_look look;
+    int saved = theme_recall(T, id, &look);
     int buf[11];
     if (live) st.light_day = light_day(clock_now(buf));
     for (int k = 0; k < T->n_opts; ++k) {
         const option_t *o = &T->opts[k];
+        const char *key = option_key(T, o->setting);
         int *v = option_slot(T, o->setting), was = *v;
-        const option_t *p =
-            !tk_strcmp(from->accent_key, T->accent_key) ? option_of(from, o->setting) : 0;
-        if (o->preset >= 0 && *v != o->keep &&
-            (o->setting == SETTING_ROUNDED || !p || p->preset != o->preset))
-            setting_put(live ? v : &was, o->preset, option_key(T, o->setting));
+        int next = saved ? look.value[o->setting] : -1;
+        if (next < 0) {
+            const option_t *p =
+                !tk_strcmp(from->accent_key, T->accent_key) ? option_of(from, o->setting) : 0;
+            if (o->preset < 0 || *v == o->keep ||
+                (p && p->preset == o->preset && o->setting != SETTING_ROUNDED &&
+                 tk_strcmp(key, CLASSIC_NP_KEY)))
+                continue;
+            next = (unsigned char)o->preset;
+        }
+        if (o->setting == SETTING_ACCENT && next == CUSTOM_ACCENT && saved) {
+            if (!save_accent(T, next, look.rgb)) {
+                toast(tr("Could not save setting"));
+                continue;
+            }
+            if (live) {
+                *v = next;
+                for (int t = 0; t < THEME_N; ++t)
+                    if (themes[t].accent_slot == v) custom_cache(&themes[t], look.rgb);
+            }
+        } else if (o->setting == SETTING_ACCENT && accent_choice(was) != was) {
+            if (save_accent(T, next, accent_input(T)) && live) *v = next;
+        } else {
+            /* Across a restart the running layout can belong to a different key. */
+            if (o->setting == SETTING_NPCENTRED && tk_strcmp(key, option_key(from, o->setting)))
+                was = config_value("IPOD", key, NP_CHOICES, NP_IPOD);
+            setting_put(live ? v : &was, next, key);
+        }
     }
+    return saved ? look.palette : -1;
 }
 
 static int display_sub __attribute__((section(".scratch")));
@@ -1021,12 +1406,31 @@ int display_open(void *ctx, event_t *event) {
     return 0;
 }
 
+/* All four rows change one preference, also saved by theme_remember. */
+static int np_click(void *ctx, event_t *event) {
+    int flag = (int)(long)ctx, v = np_saved();
+    if (flag == NP_CENTRED_BAR && card_theme_bar_locked()) {
+        toast(tr("Set by theme"));
+        return 0;
+    }
+    if (flag == NP_CENTRED_BAR && !(card_theme_playing(v) & NP_CENTRED)) flag = NP_LEFT_FULL;
+    v ^= flag; /* never write a card theme's layout lock into the preference */
+    if (write_int_config(v, "IPOD", option_key(theme(), SETTING_NPCENTRED))) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
+    st.np_centred = v;
+    setting_text(SETTING_NPCENTRED);
+    return 0;
+}
+
 static int setting_click(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     if (card_theme_sets(i)) { /* nothing to cycle or save while the card theme sets it */
         toast(tr("Set by theme"));
         return 0;
     }
+    if (i == SETTING_NPCENTRED) return np_click((void *)NP_CENTRED, event);
     const theme_t *T = theme();
     int *value = option_slot(T, i), was = *value;
     const char *key = option_key(T, i);
@@ -1065,16 +1469,18 @@ static int setting_click(void *ctx, event_t *event) {
     }
     if (i == SETTING_OWN + OWN_STATUSBAR)
         st.pct_digit = st.pct_sign = 0; /* the battery's digits, measured again at its size */
-    if (i == 2 || i == SETTING_OWN + OWN_STATUSBAR)
+    if (i == SETTING_BATTERY || i == SETTING_OWN + OWN_STATUSBAR)
         widget_invalidate_force(*(void *const *)system_bar, (void *)0); /* bar_sync applies it */
-    else if (i == 1 || i == 4)
+    else if (i == SETTING_HOME || i == SETTING_SHORTCUT) {
         coverflow_home_layout();
-    else if (i == 5) {
+        if (i == SETTING_HOME) home_visibility();
+    } else if (i == SETTING_ROUNDED) {
         if (theme()->art_square)
             image_manager_unload_all(image_manager()); /* its thumbnails' corners */
         widget_invalidate_force(window_manager(), (void *)0);
-    } else if (i < 7) { /* the switches from Smart Awake on only need their toggle drawn, Centred
-                         * Now Playing the next open (ringnav_ui_load) */
+    } else if (i < SETTING_KEEPLIT) {
+        /* the switches from Smart Awake on only need their toggle drawn, Centred Now Playing the
+         * next open (ringnav_ui_load) */
         np_fill(0);
         image_manager_unload_all(image_manager());
         widget_invalidate_force(window_manager(), (void *)0);
@@ -1088,8 +1494,9 @@ static int setting_click(void *ctx, event_t *event) {
  * has none to write), the per-theme caches dropped and everything repainted. */
 static void theme_switch(int t, int labels) {
     const theme_t *was = theme();
+    theme_remember();
     setting_put(&st.theme, t, "THEME");
-    theme_preset(theme(), was, 1);
+    theme_preset(theme(), was, 1, 0);
     coverflow_home_layout();
     settings_layout(window_manager());
     np_theme();
@@ -1097,13 +1504,22 @@ static void theme_switch(int t, int labels) {
     if (labels) {
         const theme_t *T = theme();
         setting_text(SETTING_THEME);
+        home_visibility();
         for (int k = 0; k < T->n_opts; ++k) setting_text(T->opts[k].setting);
     }
     np_fill(0);
     image_manager_unload_all(image_manager());
     widget_invalidate_force(window_manager(), (void *)0);
 }
-int theme_restart(int t) { return geom_with(&themes[t], -1, 0, 1) != st.geom; }
+int theme_restart(int t) {
+    const theme_t *T = &themes[t];
+    theme_look look;
+    /* A saved Row Art choice can require a different set even between the two Classics. */
+    int row = SETTING_OWN + OWN_ROWART;
+    if (option_of(T, row) && theme_recall(T, 0, &look))
+        return geom_with(T, row, look.value[row], 0) != st.geom;
+    return geom_with(T, -1, 0, 1) != st.geom;
+}
 /* Setup's Theme pick (setup.c): 1 when Setup goes on to Tips, the running theme (nothing written)
  * or a live switch; a restart asked for is restart_confirm's answer, 1 when it went ahead. */
 int theme_setup(int t) {
@@ -1123,19 +1539,23 @@ int restart_asked(void) { return confirm_over(tr("Restart to apply?"), tr("Resta
  * restart went ahead, else 0. */
 int restart_confirm(int setting, int value) {
     if (shelf_hold_restart() || !restart_asked()) return 0;
-    if (setting == SETTING_THEME) theme_unpick(); /* a built-in ends a pick */
-    restart_into(setting, value);
+    if (setting == SETTING_THEME) {
+        theme_remember();
+        theme_unpick(); /* a built-in ends a pick */
+    }
+    restart_into(setting, value, 0);
     ringnav_reboot();
     return 1;
 }
 /* What the restart goes into: value as setting's, a theme with its preset, and Setup's screen
  * (setup_restart); the caller reboots. */
-void restart_into(int setting, int value) {
+int restart_into(int setting, int value, const char *id) {
     const theme_t *T = theme();
     int was = *option_slot(T, setting);
     setting_put(&was, value, option_key(T, setting));
-    if (setting == SETTING_THEME) theme_preset(&themes[value], T, 0);
+    int palette = setting == SETTING_THEME ? theme_preset(&themes[value], T, 0, id) : -1;
     setup_restart();
+    return palette;
 }
 /* A built-in theme; a restart whenever a pick runs (theme_pick.c: its copy goes). */
 static int theme_pick(void *ctx, event_t *event) {
@@ -1165,12 +1585,17 @@ static int setting_gone(void *label, event_t *event) {
     for (unsigned i = 0; i < sizeof st.setting_label / sizeof *st.setting_label; ++i)
         if (st.setting_label[i] == label) st.setting_label[i] = (void *)0;
     if (light_row == label) light_row = (void *)0;
+    if (pinned_label == label) pinned_label = (void *)0;
+    for (int i = 0; i < NP_SWITCHES; ++i)
+        if (sg.np_label[i] == label) sg.np_label[i] = (void *)0;
     for (unsigned i = 0; i < POD_COUNT; ++i)
         if (sg.pod_label[i] == label) sg.pod_label[i] = (void *)0;
     for (unsigned i = 0; i < SVC_MAX; ++i)
         if (sg.sc_check[i] == label) sg.sc_check[i] = (void *)0;
     if (sg.root_label == label) sg.root_label = (void *)0;
+    if (sg.bt_view == label) sg.bt_view = (void *)0;
     if (sg.listening == label) sg.listening = (void *)0;
+    if (sg.button_test == label) sg.button_test = (void *)0;
     return 0;
 }
 
@@ -1189,61 +1614,148 @@ static void setting_row(widget_t *view, int i) {
         list_row(view, icon, page ? display_open : setting_click, (void *)(long)(page ? page : i));
     widget_on(label, EVT_DESTROY, setting_gone, label);
     st.setting_label[i] = label;
+    if (i == SETTING_NPCENTRED)
+        for (int k = 0; k < NP_SWITCHES; ++k) {
+            widget_t *l = list_row(view, icon, np_click, (void *)(long)np_switches[k].flag);
+            widget_on(l, EVT_DESTROY, setting_gone, l);
+            sg.np_label[k] = l;
+        }
     setting_text(i);
 }
 
-/* systemset_display_page_init: stock builds its four rows (0x4c6c94: a s_listitem_black list_item
- * holding a 335x70 s_btn_listitem button with a 52px icon, a 24px label at x 72 and list_into).
- * Its fourth, Show Navigation Bar, goes: the themes own the bar and each list's box, so stock's
- * switch is held on (tools/build.py NAV_SHOWN). Smart Awake and Night Shift (the brightness icon,
- * opening a page of its slider page's row and its Auto's two hours', crossfade.c) join them, then
- * Appearance and Coverflow, each opening
- * stock's page again (display_open) with its stock rows dropped and its own instead: Theme, Light
- * Mode, Accent, Corners, Home, Shortcut, Battery, Time in Title, Centred Now Playing; Artist View,
- * Sort and Refresh Cover Flow. Controls is System settings' row (ringnav_systemset) on the
- * same page: the wheel, the buttons and what the buttons do. The value rows show it in the label
- * and have no chevron, since they change in place. ponytail: stock's page opened over itself; its
- * own rows' state is never touched on a sub-page. */
-int ringnav_display(widget_t *win, void *ctx) {
-    static const char *const titles[] = { 0,
-                                          N_("Appearance"),
-                                          N_("Cover Flow"),
-                                          N_("Controls"),
-                                          N_("Theme"),
-                                          N_("Hide"),
-                                          N_("Shortcut"),
-                                          N_("Startup Screen"),
-                                          N_("Accent"),
-                                          N_("Night Shift"),
-                                          N_("Light Mode"),
-                                          N_("Listening Mode") },
-                             *const sub_icons[] = { 0, "system_display", "playset_covermode",
-                                                    "playset_folderjump" };
-    static const char *const cf_icons[] = { "playset_covermode", "playset_covermode",
-                                            "system_update", "playset_covermode" };
+/* Keep the page order independent of theme.xml. A missing option keeps its stored value. */
+static void option_row(widget_t *view, int i) {
+    if (option_of(theme(), i)) setting_row(view, i);
+}
+
+static void layout_rows(widget_t *view, int sub) {
+    if (sub == DISPLAY_HOME) {
+        option_row(view, SETTING_HOME);
+        option_row(view, SETTING_SHORTCUT);
+        pinned_label = list_row(view, "playset_covermode", display_open, (void *)DISPLAY_PINNED);
+        widget_on(pinned_label, EVT_DESTROY, setting_gone, pinned_label);
+        pinned_text();
+        pod_row(view, POD_HIDE_FOLDER, "system_display");
+        pod_row(view, POD_HIDE_STREAM, "system_display");
+        option_row(view, SETTING_OWN + OWN_HOMELIB);
+        option_row(view, SETTING_OWN + OWN_ROWPREVIEW);
+        home_visibility();
+    } else {
+        option_row(view, SETTING_NPCENTRED);
+        pod_row(view, POD_COVERMODE, "playset_covermode");
+        pod_row(view, POD_NP_ANIM, "system_display");
+    }
+}
+
+/* Centre + Return can open System over a layout page. If a second copy took its labels,
+ * rebuild the first one's rows on return so Layout still shows and hides the right rows. */
+static int layout_front(void *ctx, event_t *event) {
+    int sub = (int)(long)ctx;
+    widget_t *win = P(event, EVENT_TARGET);
+    widget_t *label = sub == DISPLAY_HOME ? pinned_label : sg.pod_label[POD_COVERMODE];
+    widget_t *view = widget_lookup(win, "scroll_view_display", 1);
+    if (!view) return 0;
+    if (window_of(label) != win) {
+        /* Map the selection back to the full list before the new layout hides its rows. */
+        for (unsigned i = 0, n = widget_count_children(view); i < n; ++i)
+            list_row_show(widget_get_child(view, i), 1);
+        widget_destroy_children(view);
+        layout_rows(view, sub);
+        widget_layout(view);
+    }
+    /* A live theme switch can also move the selected row offscreen without rebuilding it. */
+    int sel = widget_get_prop_int(view, SEL, -1), count = widget_get_prop_int(view, COUNT, -1);
+    if (sel >= 0 && sel < count) ringnav_select(view, sel, count);
+    return 0;
+}
+
+static int keyboard_pick(void *ctx, event_t *event) {
+    int choice = (int)(long)ctx;
+    if (!keyboard_available(choice)) return keyboard_fonts(ctx, event);
+    if (write_int_config(choice, "Q2POD", pod_key(POD_KB_LAYOUT))) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
+    *pods[POD_KB_LAYOUT].value = choice;
+    pod_text(POD_KB_LAYOUT);
+    navigator_back();
+    return 0;
+}
+
+static void appearance_rows(widget_t *view) {
+    const theme_t *T = theme();
+    setting_row(view, SETTING_THEME);
+    const char *variant = theme_variant_name();
+    if (variant) {
+        char vlabel[64];
+        tk_snprintf(vlabel, sizeof vlabel, "%s: %s", tr("Variant"), variant);
+        widget_set_text_utf8(
+            list_row_into(view, "system_display", display_open, (void *)DISPLAY_VARIANT), vlabel);
+    }
+    option_row(view, SETTING_LIGHT);
+    option_row(view, SETTING_ACCENT);
+    option_row(view, SETTING_ROUNDED);
+    display_link(view, "playset_covermode", DISPLAY_HOME);
+    display_link(view, "system_display", DISPLAY_STATUS);
+    display_link(view, "playset_covermode", DISPLAY_PLAYING);
+    pod_row(view, POD_REDUCE_MOTION, "system_display");
+    pod_row(view, POD_TITLE_ENDS, "system_display");
+    /* A theme's other keys (Row Art on both Classics) follow the shared rows. */
+    for (int k = 0; k < T->n_opts; ++k) {
+        int i = T->opts[k].setting, own = i - SETTING_OWN;
+        if (own >= 0 && own != OWN_HOMELIB && own != OWN_ROWPREVIEW && own != OWN_STATUSBAR &&
+            own != OWN_SHOWQ2POD && own != OWN_SHOWEQ)
+            setting_row(view, i);
+    }
+    if (startup_offered()) display_link(view, "system_display", DISPLAY_STARTUP);
+}
+static void controls_rows(widget_t *win, widget_t *view) {
     static const char *const hold_icon[] = { "playset_folderjump" },
                              *const tone_icon[] = { "system_keytone" },
-                             *const lock_icon[] = { "system_keylock" },
-                             *const home_icons[] = { "system_display", "system_display" };
-    static const unsigned char main_order[] = { 0, 1, 3, 4, 2, 5, 6 };
+                             *const lock_icon[] = { "system_keylock" };
+    wheel_row(list_row_into(view, "system_display", xfade_open, (void *)XFADE_WHEEL));
+    pod_rows(win, "scroll_view_display", POD_HOLD_HOME, 1, hold_icon);
+    widget_set_text_utf8(
+        list_row_into(view, "playset_folderjump", display_open, (void *)DISPLAY_CENTRE_RETURN),
+        tr("Shortcut Gesture"));
+    setting_row(view, SETTING_SCRUBSINGLE);
+    display_link(view, "system_language", DISPLAY_KEYBOARD);
+    pod_rows(win, "scroll_view_display", POD_KEYTONE, 1, tone_icon);
+    setting_row(view, SETTING_KEYTONEHP); /* Click With Headphones shows while Key Tone is on */
+    widget_set_visible(P(P(st.setting_label[SETTING_KEYTONEHP], W_PARENT), W_PARENT),
+                       g_keytone_flag != 0, 0);
+    widget_set_tr_text(
+        list_row_into(view, "system_keylock", to_page, (void *)"systemset/keylock_page"),
+        "system_keylock");
+    pod_rows(win, "scroll_view_display", POD_WAKE, 1, lock_icon);
+    pod_rows(win, "scroll_view_display", POD_VOL_GUARD, 1, lock_icon);
+}
+
+/* Display keeps stock's first three rows. The other pages reuse its list without stock's rows. */
+int ringnav_display(widget_t *win, void *ctx) {
+    static const unsigned char main_order[] = { 0, 1, 3, 4, 2, 5 };
     int sub = display_sub, result = stock_display_trampoline(win, ctx);
     widget_t *view = win ? widget_lookup(win, "scroll_view_display", 1) : (void *)0;
     if (!view) return result;
     if (!sub) {
         widget_destroy(widget_get_child(view, 3)); /* Show Navigation Bar */
-        setting_row(view, 7);
+        setting_row(view, SETTING_KEEPLIT);
         night_menu_row(
             list_row_into(view, "display_backlight", display_open, (void *)DISPLAY_NIGHT));
-        for (int i = DISPLAY_APPEARANCE; i <= DISPLAY_COVERFLOW; ++i)
-            widget_set_text_utf8(list_row_into(view, sub_icons[i], display_open, (void *)(long)i),
-                                 tr(titles[i]));
+        display_link(view, "playset_covermode", DISPLAY_COVERFLOW);
         reorder(view, main_order, sizeof main_order);
         return result;
     }
     widget_destroy_children(view);
-    widget_t *nav = widget_lookup(win, "view_navbar", 1),
-             *title = nav ? widget_get_child(nav, 0) : 0;
-    if (title) widget_set_text_utf8(title, tr(titles[sub]));
+    settings_title(win, display_titles[sub]);
+    if (sub == DISPLAY_BT_OPTIONS) {
+        bt_options(view);
+        return result;
+    }
+    if (sub == DISPLAY_CUSTOM) {
+        accent_edit(win, view);
+        return result;
+    }
     if (sub == DISPLAY_THEMES) { /* the built-ins, then theme_pick.c's */
         accent();
         for (int i = 0; i < THEME_ROWS; ++i) {
@@ -1254,7 +1766,13 @@ int ringnav_display(widget_t *win, void *ctx) {
         theme_view = view;
         return result;
     }
-    if (sub == DISPLAY_SHORTCUT || sub == DISPLAY_ACCENT || sub == DISPLAY_LISTENING) {
+    if (sub == DISPLAY_VARIANT) {
+        theme_variant_rows(view);
+        theme_view = view;
+        return result;
+    }
+    if (sub == DISPLAY_SHORTCUT || sub == DISPLAY_PINNED || sub == DISPLAY_CENTRE_RETURN ||
+        sub == DISPLAY_ACCENT || sub == DISPLAY_LISTENING) {
         if (sub == DISPLAY_LISTENING) {
             sg.listening = view;
             widget_on(view, EVT_DESTROY, setting_gone, view);
@@ -1264,7 +1782,7 @@ int ringnav_display(widget_t *win, void *ctx) {
         } else if (sub == DISPLAY_ACCENT)
             accent_rows(view);
         else
-            shortcut_rows(view);
+            shortcut_rows(view, sub);
         theme_view = view;
         return result;
     }
@@ -1273,68 +1791,83 @@ int ringnav_display(widget_t *win, void *ctx) {
         return result;
     }
     if (sub == DISPLAY_NIGHT) { /* Night Shift's slider page, then its Auto's two hours' */
-        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)3));
-        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)4), 0);
-        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)5), 1);
+        night_row(list_row_into(view, "display_backlight", xfade_open, (void *)XFADE_NIGHT));
+        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)XFADE_AUTO), 0);
+        auto_row(list_row_into(view, "display_backlight", xfade_open, (void *)(XFADE_AUTO + 1)), 1);
         return result;
     }
     if (sub == DISPLAY_LIGHT) { /* Light Mode's switch and its Auto times */
         light_row = list_row(view, "system_display", setting_click, (void *)SETTING_LIGHT);
         widget_on(light_row, EVT_DESTROY, setting_gone, light_row);
         setting_text(SETTING_LIGHT);
-        auto_row(list_row_into(view, "system_display", xfade_open, (void *)6), 2);
-        auto_row(list_row_into(view, "system_display", xfade_open, (void *)7), 3);
+        auto_row(list_row_into(view, "system_display", xfade_open, (void *)(XFADE_AUTO + 2)), 2);
+        auto_row(list_row_into(view, "system_display", xfade_open, (void *)(XFADE_AUTO + 3)), 3);
         return result;
     }
     if (sub == DISPLAY_COVERFLOW) {
-        pod_rows(win, "scroll_view_display", POD_ARTIST_CF, 1, cf_icons);
-        pod_rows(win, "scroll_view_display", POD_PL_CF, 1, cf_icons);
-        pod_rows(win, "scroll_view_display", POD_CF_SORT, 2, cf_icons + 1);
-        static const unsigned char more[] = { POD_BIG_LIB,      POD_SCAN_DURATIONS,
-                                              POD_CF_POSITION,  POD_CF_DUP_ALBUMS,
-                                              POD_CF_DUP_SONGS, POD_CF_ART_LOG };
-        for (unsigned i = 0; i < sizeof more; ++i)
-            pod_rows(win, "scroll_view_display", more[i], 1, cf_icons + 3);
+        static const unsigned char rows[] = { POD_CF_REFRESH,     POD_CF_SORT,
+                                              POD_BIG_LIB,        POD_CF_POSITION,
+                                              POD_SCAN_DURATIONS, POD_CF_DUP_ALBUMS,
+                                              POD_CF_DUP_SONGS,   POD_CF_ART_LOG };
+        for (unsigned i = 0; i < sizeof rows; ++i)
+            pod_row(view, rows[i],
+                    rows[i] == POD_CF_REFRESH ? "system_update" : "playset_covermode");
         return result;
     }
     if (sub == DISPLAY_APPEARANCE) {
-        /* Theme, then the active theme's options in order, Show Sample Rate after the bar's rows
-         * (Show Wordmark ends them; at the end for a theme without it), then Startup Screen (while
-         * there is a GIF to pick or one in use) and Hide last */
-        const theme_t *T = theme();
-        int rate = 0;
-        setting_row(view, SETTING_THEME);
-        for (int k = 0; k < T->n_opts; ++k) {
-            setting_row(view, T->opts[k].setting);
-            if (T->opts[k].setting == SETTING_OWN + OWN_SHOWQ2POD && !rate++)
-                pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
-        }
-        if (!rate) pod_rows(win, "scroll_view_display", POD_SAMPLERATE, 1, home_icons);
-        pod_rows(win, "scroll_view_display", POD_NP_ANIM, 1, home_icons);
-        if (startup_offered())
-            widget_set_text_utf8(
-                list_row_into(view, "system_display", display_open, (void *)DISPLAY_STARTUP),
-                tr("Startup Screen"));
-        widget_set_text_utf8(
-            list_row_into(view, "system_display", display_open, (void *)DISPLAY_HIDE), tr("Hide"));
+        appearance_rows(view);
         return result;
     }
-    if (sub == DISPLAY_HIDE) {
-        for (unsigned i = 0; i < sizeof hides; ++i)
-            pod_rows(win, "scroll_view_display", hides[i], 1, home_icons);
+    if (sub == DISPLAY_HOME || sub == DISPLAY_PLAYING) {
+        layout_rows(view, sub);
+        widget_on(win, EVT_WINDOW_FOREGROUND, layout_front, (void *)(long)sub);
         return result;
     }
-    wheel_row(list_row_into(view, "system_display", xfade_open, (void *)1));
-    pod_rows(win, "scroll_view_display", POD_HOLD_HOME, 1, hold_icon);
-    setting_row(view, 10);
-    pod_rows(win, "scroll_view_display", POD_KEYTONE, 1, tone_icon);
-    setting_row(view, 9); /* Click With Headphones shows while Key Tone is on */
-    widget_set_visible(P(P(st.setting_label[9], W_PARENT), W_PARENT), g_keytone_flag != 0, 0);
-    widget_set_tr_text(
-        list_row_into(view, "system_keylock", to_page, (void *)"systemset/keylock_page"),
-        "system_keylock");
-    pod_rows(win, "scroll_view_display", POD_WAKE, 1, lock_icon);
-    pod_rows(win, "scroll_view_display", POD_VOL_GUARD, 1, lock_icon);
+    if (sub == DISPLAY_STATUS) {
+        option_row(view, SETTING_OWN + OWN_STATUSBAR);
+        option_row(view, SETTING_BATTERY);
+        option_row(view, SETTING_TIMETITLE);
+        option_row(view, SETTING_OWN + OWN_SHOWQ2POD);
+        option_row(view, SETTING_OWN + OWN_SHOWEQ);
+        pod_row(view, POD_SAMPLERATE, "system_display");
+        return result;
+    }
+    if (sub == DISPLAY_CHARGING) {
+        pod_row(view, POD_CHARGE, "usb_chargeswitch");
+        pod_row(view, POD_FULL_ONCE, "usb_chargeswitch");
+        usb_charge_row(win, view);
+        widget_set_text_utf8(list_row_into(view, "system_powermanager", battery_history, 0),
+                             tr("Battery History"));
+        return result;
+    }
+    if (sub == DISPLAY_TAGS) {
+        pod_row(view, POD_ARTISTS, "playset_folderjump");
+        pod_row(view, POD_SPLIT_ARTISTS, "playset_filter");
+        pod_row(view, POD_SPLIT_GENRES, "playset_playmode");
+        pod_row(view, POD_ARTIST_AZ, "playset_covermode");
+        pod_row(view, POD_YEAR_OLD, "playset_covermode");
+        pod_row(view, POD_DISC_HEADS, "playset_covermode");
+        return result;
+    }
+    if (sub == DISPLAY_KEYBOARD) {
+        pod_label(list_row(view, "system_language", display_open, (void *)DISPLAY_KB_LAYOUT),
+                  POD_KB_LAYOUT);
+        pod_row(view, POD_KB_FULL, "system_language");
+        pod_row(view, POD_KB_WHEEL, "system_language");
+        widget_set_text_utf8(list_row(view, "system_language", keyboard_fonts, 0),
+                             tr("Keyboard Fonts"));
+        return result;
+    }
+    if (sub == DISPLAY_KB_LAYOUT) {
+        keyboard_rows(view, keyboard_pick);
+        theme_view = view;
+        return result;
+    }
+    if (sub == DISPLAY_SHOW_LIBRARY) {
+        for (unsigned i = 0; i < sizeof hides; ++i) pod_row(view, hides[i], "system_display");
+        return result;
+    }
+    controls_rows(win, view); /* DISPLAY_CONTROLS, the one sub left */
     return result;
 }
 
@@ -1360,7 +1893,6 @@ static int boot_click(void *label, event_t *event) {
     int k = boot_place() + 1;
     const char *id = addon_takeover_id(k), *value = id ? id : "q2pod";
     if (!blob_io(BOOT_TARGET, BOOT_TARGET ".tmp", (void *)value, strlen(value), 1)) {
-        unlink(BOOT_TARGET ".tmp");
         toast(tr("Could not save boot choice"));
         return 0;
     }
@@ -1422,13 +1954,12 @@ int ringnav_systemset(widget_t *win, void *ctx) {
                                                 { "system_update", "systemset/fwupdate_page" },
                                                 { "system_reset", "systemset/reset_page" },
                                                 { "system_about", "systemset/about_page" } };
-        widget_set_text_utf8(
-            list_row_into(view, "playset_folderjump", display_open, (void *)DISPLAY_CONTROLS),
-            tr("Controls"));
+        display_link(view, "system_display", DISPLAY_APPEARANCE);
+        display_link(view, "playset_folderjump", DISPLAY_CONTROLS);
         for (unsigned i = 0; i < 4; ++i)
             widget_set_tr_text(list_row_into(view, moved[i][0], to_page, (void *)moved[i][1]),
                                moved[i][0]);
-        for (unsigned i = 5; i <= 8; ++i) widget_set_visible(widget_get_child(view, i), 0, 0);
+        for (unsigned i = 5; i <= 9; ++i) widget_set_visible(widget_get_child(view, i), 0, 0);
         /* Language: only while the card has a language pack's tables, which its page lists
          * (language.c); stock's own tables leave Q2 Pod's pages English. */
         if (!language_offered()) widget_set_visible(widget_get_child(view, 0), 0, 0);
@@ -1490,11 +2021,10 @@ static int svc_toggle(int i) {
     svc_hidden(hide);
     /* ROOT_MAX, not sizeof hide: stock's config line (a 257-byte sprintf, a 255-byte fgets) */
     int hidden = csv_toggle(hide, ROOT_MAX, key);
-    if (hidden < 0) {
+    if (hidden < 0 || toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "STREAMHIDE", hide)) {
         toast(tr("Could not save setting"));
         return 0;
     }
-    toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "STREAMHIDE", hide);
     if (sg.sc_check[i]) list_toggle(sg.sc_check[i], svc(i, 1), !hidden);
     /* The page's rows, and a set with home_lib's list on Home's window, by window: Home's comes
      * first and may be the empty one. */
@@ -1522,7 +2052,7 @@ static int sc_click(void *ctx, event_t *event) {
         station_stop();
         addon_stop();
         tidal_all_stop();
-        if (type != 1 && (type & 0xf000) != 0xf000 && mclGetPlayStatus() != 1) player_stop();
+        if (!local_class(type) && mclGetPlayStatus() != 1) player_stop();
         toast(tr("Streaming stopped"));
         return 0;
     }
@@ -1624,6 +2154,9 @@ int ringnav_about(widget_t *win, void *ctx) {
         about_label(button, 10, 166, "s_scrlabel_white24l", tr("CFW. Version"));
         about_label(button, 176, 149, "s_scrlabel_white20r", Q2POD_VERSION);
         widget_restack(P(button, W_PARENT), 2);
+        widget_set_tr_text(
+            list_row_into(view, "system_prove", to_page, (void *)"systemset/prove_page"),
+            "system_prove");
         button = list_button(view);
         about_label(button, 10, 166, "s_scrlabel_white24l", tr("Credits"));
         widget_on(button, EVT_CLICK, about_credits, 0);

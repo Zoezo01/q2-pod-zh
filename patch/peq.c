@@ -1,6 +1,7 @@
 #include "peq.h"
 
 #ifdef PEQ_HOST
+#include <errno.h>
 int __isoc99_sscanf(const char *, const char *,
                     ...); /* stdio.h may hide it behind C23's sscanf redirect */
 #endif
@@ -27,7 +28,10 @@ static int valid_band(const peq_band *b) {
 
 int peq_valid(const peq_preset *p) {
     if (!p || p->count < 0 || p->count > PEQ_BANDS || (p->bypass != 0 && p->bypass != 1) ||
-        !between(p->preamp, -60, 24) || !between(p->balance, -12, 12) || (unsigned)p->automatic > 2)
+        !between(p->preamp, -60, 24) || !between(p->balance, -12, 12) || p->automatic > 2 ||
+        p->width_mode > 2 || p->dynamics > DYNAMICS_LEVELS || p->output_gain > 2 ||
+        p->crossfeed > 4 || p->width > WIDTH_STEPS || p->surround > 3 ||
+        (p->surround == 3 && p->crossfeed < 2))
         return 0;
     for (int i = 0; i < p->count; ++i)
         if (!valid_band(&p->bands[i])) return 0;
@@ -68,6 +72,114 @@ int peq_number(const char *s, double *out) {
     return 1;
 }
 
+/* s, a line, cut in place into tokens: a colon is one of its own, even in "Filter 1:" and
+ * "Preamp:"; a '#' ends the line. How many, or -1 past 16. */
+static int tokens(char *s, char *t[16]) {
+    int n = 0;
+    while (*s && *s != '#') {
+        if (*s == ' ' || *s == '\t' || *s == '\r') {
+            ++s;
+            continue;
+        }
+        if (n == 16) return -1;
+        if (*s == ':') {
+            t[n++] = ":";
+            ++s;
+            continue;
+        }
+        t[n++] = s;
+        while (*s && *s != ' ' && *s != '\t' && *s != '\r' && *s != ':' && *s != '#') ++s;
+        char delimiter = *s;
+        if (*s) *s++ = 0;
+        if (delimiter == ':') {
+            if (n == 16) return -1;
+            t[n++] = ":";
+        }
+        if (delimiter == '#') break;
+    }
+    return n;
+}
+
+/* A Channel line's tokens into *scope: what is wrong with them, else 0. */
+static const char *channel_line(char **t, int n, int *scope) {
+    int l = 0, r = 0;
+    if (n < 3 || strcmp(t[1], ":")) return N_("expected Channel: L, R or all");
+    for (int i = 2; i < n; ++i) {
+        if (!strcmp(t[i], "L"))
+            l = 1;
+        else if (!strcmp(t[i], "R"))
+            r = 1;
+        else if (!strcmp(t[i], "all"))
+            l = r = 1;
+        else
+            return N_("only channels L, R and all are supported");
+    }
+    *scope = l && r ? 1 : l ? 2 : 3;
+    return 0;
+}
+
+/* A Filter line's band into p, on scope's channels; none for a slot APO leaves empty. What is wrong
+ * with the line, else 0. */
+static const char *filter_line(char **t, int n, int scope, peq_preset *p) {
+    int k = 1;
+    if (n > 1 && strcmp(t[1], ":")) {
+        for (char *s = t[1]; *s; ++s)
+            if (*s < '0' || *s > '9') return N_("invalid filter label");
+        ++k;
+    }
+    if (n <= k || strcmp(t[k++], ":")) return N_("expected Filter [number]:");
+    if (n - k == 2 && !strcmp(t[k + 1], "None")) return 0; /* REW/APO empty slot */
+    if (n - k != 8 && n - k != 10) return N_("unsupported filter form");
+    peq_band b = { 0, 0, 0, 0, 0.7071067811865476 };
+    if (!strcmp(t[k], "ON"))
+        b.enabled = scope;
+    else if (strcmp(t[k], "OFF"))
+        return N_("expected ON or OFF");
+    ++k;
+    if (!strcmp(t[k], "PK") || !strcmp(t[k], "PEQ"))
+        b.type = 0;
+    else if (!strcmp(t[k], "LS") || !strcmp(t[k], "LSC"))
+        b.type = 1;
+    else if (!strcmp(t[k], "HS") || !strcmp(t[k], "HSC"))
+        b.type = 2;
+    else
+        return N_("unsupported filter type");
+    int corner = !t[k][2]; /* APO: LS/HS take a corner frequency, LSC/HSC the centre */
+    ++k;
+    if (strcmp(t[k], "Fc") || strcmp(t[k + 2], "Hz") || strcmp(t[k + 3], "Gain") ||
+        strcmp(t[k + 5], "dB"))
+        return N_("expected Fc <Hz> Hz Gain <dB> dB");
+    if (!peq_number(t[k + 1], &b.frequency) || !peq_number(t[k + 4], &b.gain))
+        return N_("invalid frequency or gain number");
+    k += 6;
+    if (k < n) {
+        if (strcmp(t[k], "Q") || !peq_number(t[k + 1], &b.q)) return N_("expected Q <number>");
+    } else if (!b.type)
+        return N_("peaking filter requires Q");
+    if (b.type && valid_band(&b)) {
+        /* Match Equalizer APO: no Q means slope 0.9 at Fc; LS/HS with Q shift the corner to the
+         * centre. */
+        double a = pow(10, b.gain / 40), ab = a + 1 / a;
+        if (k >= n)
+            b.q = 1 / __builtin_sqrt(ab * (1 / 0.9 - 1) + 2);
+        else if (corner) {
+            double f = pow(10, __builtin_fabs(b.gain) / 80 * ((1 / (b.q * b.q) - 2) / ab + 1));
+            b.frequency = b.type == 1 ? b.frequency * f : b.frequency / f;
+            /* The shift can leave 20..20000 Hz; clamp instead of rejecting the whole file. */
+            if (b.frequency > 20000) b.frequency = 20000;
+            if (b.frequency < 20) b.frequency = 20;
+        }
+    }
+    if (!valid_band(&b)) {
+        if (!b.enabled)
+            return 0; /* APO ignores OFF filters; exporters fill blank slots with Fc 0 Q 0 */
+        return N_("range: 20..20000 Hz, -24..24 dB, Q 0.1..10");
+    }
+    if (p->count == PEQ_BANDS) return N_("more than 30 bands");
+    p->bands[p->count++] = b;
+    return 0;
+}
+
 int peq_parse(const char *text, unsigned size, peq_preset *out, peq_error *error) {
     peq_preset p;
     peq_default(&p);
@@ -92,31 +204,9 @@ int peq_parse(const char *text, unsigned size, peq_preset *out, peq_error *error
         }
         if (pos < size) ++pos;
         buf[length] = 0;
-        int n = 0;
-        char *s = buf;
-        while (*s && *s != '#') {
-            if (*s == ' ' || *s == '\t' || *s == '\r') {
-                ++s;
-                continue;
-            }
-            if (n == 16) return error_at(error, line, N_("unsupported filter form"));
-            /* A colon is a separate token, even in "Filter 1:" and "Preamp:". */
-            if (*s == ':') {
-                t[n++] = ":";
-                ++s;
-                continue;
-            }
-            t[n++] = s;
-            while (*s && *s != ' ' && *s != '\t' && *s != '\r' && *s != ':' && *s != '#') ++s;
-            char delimiter = *s;
-            if (*s) *s++ = 0;
-            if (delimiter == ':') {
-                if (n == 16) return error_at(error, line, N_("unsupported filter form"));
-                t[n++] = ":";
-            }
-            if (delimiter == '#') break;
-        }
+        int n = tokens(buf, t);
         if (!n) continue;
+        if (n < 0) return error_at(error, line, N_("unsupported filter form"));
         if (!strcmp(t[0], "Preamp")) {
             double gain;
             if (n != 4 || strcmp(t[1], ":") || strcmp(t[3], "dB"))
@@ -130,82 +220,12 @@ int peq_parse(const char *text, unsigned size, peq_preset *out, peq_error *error
             preamp_line = line;
             continue;
         }
-        if (!strcmp(t[0], "Channel")) {
-            int l = 0, r = 0;
-            if (n < 3 || strcmp(t[1], ":"))
-                return error_at(error, line, N_("expected Channel: L, R or all"));
-            for (int i = 2; i < n; ++i) {
-                if (!strcmp(t[i], "L"))
-                    l = 1;
-                else if (!strcmp(t[i], "R"))
-                    r = 1;
-                else if (!strcmp(t[i], "all"))
-                    l = r = 1;
-                else
-                    return error_at(error, line, N_("only channels L, R and all are supported"));
-            }
-            scope = l && r ? 1 : l ? 2 : 3;
-            continue;
-        }
-        if (strcmp(t[0], "Filter")) return error_at(error, line, N_("unsupported command"));
-        int k = 1;
-        if (n > 1 && strcmp(t[1], ":")) {
-            for (s = t[1]; *s; ++s)
-                if (*s < '0' || *s > '9') return error_at(error, line, N_("invalid filter label"));
-            ++k;
-        }
-        if (n <= k || strcmp(t[k++], ":"))
-            return error_at(error, line, N_("expected Filter [number]:"));
-        if (n - k == 2 && !strcmp(t[k + 1], "None")) continue; /* REW/APO empty slot */
-        if (n - k != 8 && n - k != 10) return error_at(error, line, N_("unsupported filter form"));
-        peq_band b = { 0, 0, 0, 0, 0.7071067811865476 };
-        if (!strcmp(t[k], "ON"))
-            b.enabled = scope;
-        else if (strcmp(t[k], "OFF"))
-            return error_at(error, line, N_("expected ON or OFF"));
-        ++k;
-        if (!strcmp(t[k], "PK") || !strcmp(t[k], "PEQ"))
-            b.type = 0;
-        else if (!strcmp(t[k], "LS") || !strcmp(t[k], "LSC"))
-            b.type = 1;
-        else if (!strcmp(t[k], "HS") || !strcmp(t[k], "HSC"))
-            b.type = 2;
-        else
-            return error_at(error, line, N_("unsupported filter type"));
-        int corner = !t[k][2]; /* APO: LS/HS take a corner frequency, LSC/HSC the centre */
-        ++k;
-        if (strcmp(t[k], "Fc") || strcmp(t[k + 2], "Hz") || strcmp(t[k + 3], "Gain") ||
-            strcmp(t[k + 5], "dB"))
-            return error_at(error, line, N_("expected Fc <Hz> Hz Gain <dB> dB"));
-        if (!peq_number(t[k + 1], &b.frequency) || !peq_number(t[k + 4], &b.gain))
-            return error_at(error, line, N_("invalid frequency or gain number"));
-        k += 6;
-        if (k < n) {
-            if (strcmp(t[k], "Q") || !peq_number(t[k + 1], &b.q))
-                return error_at(error, line, N_("expected Q <number>"));
-        } else if (!b.type)
-            return error_at(error, line, N_("peaking filter requires Q"));
-        if (b.type && valid_band(&b)) {
-            /* Match Equalizer APO: no Q means slope 0.9 at Fc; LS/HS with Q shift the corner to the
-             * centre. */
-            double a = pow(10, b.gain / 40), ab = a + 1 / a;
-            if (k >= n)
-                b.q = 1 / __builtin_sqrt(ab * (1 / 0.9 - 1) + 2);
-            else if (corner) {
-                double f = pow(10, __builtin_fabs(b.gain) / 80 * ((1 / (b.q * b.q) - 2) / ab + 1));
-                b.frequency = b.type == 1 ? b.frequency * f : b.frequency / f;
-                /* The shift can leave 20..20000 Hz; clamp instead of rejecting the whole file. */
-                if (b.frequency > 20000) b.frequency = 20000;
-                if (b.frequency < 20) b.frequency = 20;
-            }
-        }
-        if (!valid_band(&b)) {
-            if (!b.enabled)
-                continue; /* APO ignores OFF filters; exporters fill blank slots with Fc 0 Q 0 */
-            return error_at(error, line, N_("range: 20..20000 Hz, -24..24 dB, Q 0.1..10"));
-        }
-        if (p.count == PEQ_BANDS) return error_at(error, line, N_("more than 30 bands"));
-        p.bands[p.count++] = b;
+        const char *bad = N_("unsupported command");
+        if (!strcmp(t[0], "Channel"))
+            bad = channel_line(t, n, &scope);
+        else if (!strcmp(t[0], "Filter"))
+            bad = filter_line(t, n, scope, &p);
+        if (bad) return error_at(error, line, bad);
     }
     /* Per-channel preamps become the louder one's common preamp plus a balance that turns the other
      * down. */
@@ -278,7 +298,10 @@ int peq_save_file(const char *path, const char *magic, const void *data, unsigne
 
 int peq_save(const char *path, const peq_preset *p, int replace) {
     if (!peq_valid(p)) return 0;
-    if (!replace && !access(path, 0)) return 2;
+    if (!replace) {
+        if (!access(path, 0)) return 2;
+        if (*__errno_location() != 2) return 0; /* only ENOENT means the name is free */
+    }
     return peq_save_file(path, "Q2PEQ02", p, sizeof(*p));
 }
 
@@ -323,7 +346,7 @@ int eq_load_from(const char *path, eq_state *s) {
         peq_preset eq3;
         memcpy(&eq3, (char *)&file.s.peq + PEQ_PRESET_V2, sizeof(eq3));
         file.s.eq3 = eq3;
-        file.s.peq.automatic = file.s.peq.spare = 0;
+        memset((char *)&file.s.peq + PEQ_PRESET_V2, 0, sizeof(peq_preset) - PEQ_PRESET_V2);
     }
     if (ok && !memcmp(file.magic, "Q2PEQ03", 8) && eq_valid(&file.s)) {
         *s = file.s;
@@ -625,13 +648,20 @@ void peq_process(peq_dsp *d, float *audio, unsigned frames) {
             d->next = d->pending;
             d->waiting = 0;
             d->ramp = d->ramp_length;
-            /* Carry filter memory over so unchanged bands and preamp-only edits crossfade without a
-             * transient. */
-            if (!d->current.bypass) memcpy(d->next.z, d->current.z, sizeof(d->next.z));
-            /* Bands dropped from the end still run until their carried memory drains. */
-            for (int b = d->next.used; b < d->current.used; ++b)
-                for (int ch = 0; ch < PEQ_CHANNELS; ++ch)
-                    if (d->next.z[ch][b][0] || d->next.z[ch][b][1]) d->next.used = b + 1;
+            /* A transposed biquad's memory belongs to its coefficients. A new bass
+             * filter can ring loudly on a treble filter's state. Keep unchanged
+             * bands warm and let removed bands drain through the identity. */
+            for (int b = 0; !d->current.bypass && b < d->current.used; ++b) {
+                const peq_coeff *c = &d->next.c[b], *old = &d->current.c[b];
+                if (!identity(c) && (c->b0 != old->b0 || c->b1 != old->b1 || c->b2 != old->b2 ||
+                                     c->a1 != old->a1 || c->a2 != old->a2))
+                    continue;
+                for (int ch = 0; ch < d->channels; ++ch) {
+                    double *z = d->current.z[ch][b];
+                    memcpy(d->next.z[ch][b], z, sizeof d->next.z[ch][b]);
+                    if (b >= d->next.used && (z[0] || z[1])) d->next.used = b + 1;
+                }
+            }
             nn = live(&d->next, nxt);
         }
         for (int ch = 0; ch < d->channels; ++ch, ++audio) {

@@ -53,7 +53,7 @@ int remain_due(const void *info) {
  * theme's Centred page; the other themes' iPod page puts them under the bar): outside the slider's
  * repaint. */
 int np_beside(void) {
-    if (!st.np_remain || !st.np_slider || !st.np_elapsed) return 0;
+    if (!st.np_remain || !st.np_slider || !st.np_elapsed || card_rules_bar_moved()) return 0;
     int bh = widget_get_prop_int(st.np_slider, "bar_size", 8);
     return I(st.np_elapsed, W_Y) < I(st.np_slider, W_Y) + (I(st.np_slider, W_H) + bh) / 2;
 }
@@ -74,9 +74,13 @@ int np_fit_due(const void *info) {
  * seek, a pause or a rate change keeps it. */
 int np_sync(widget_t *top) {
     if (!top || top != st.np_win) return 0;
-    /* the title, as it changes: Centred's bold */
-    st.np_bold = np_centred() ? font_as(st.np_title, FONT_BOLD, 0, ROLE_NP, st.np_bold)
-                              : theme_font(st.np_title, ROLE_NP, st.np_bold);
+    /* Classic's face fits the shorter title box under the art at the box's height. */
+    if (st.np_open_layout != NP_IPOD && classic_pages() && st.np_title)
+        st.np_bold =
+            font_as(st.np_title, theme()->font[ROLE_NP], I(st.np_title, W_H), ROLE_NP, st.np_bold);
+    else
+        st.np_bold = np_centred() ? font_as(st.np_title, FONT_BOLD, 0, ROLE_NP, st.np_bold)
+                                  : theme_font(st.np_title, ROLE_NP, st.np_bold);
     unsigned at, n;
     void *r = queue_now(&at, &n);
     const char *album = now_tag(r, REC_ALBUM);
@@ -87,7 +91,7 @@ int np_sync(widget_t *top) {
     if (h != st.np_hash) {
         st.np_hash = h;
         if (r) tk_snprintf(s, sizeof s, tr("%d of %d"), pos[0] + 1, n);
-        widget_set_text_utf8(st.np_pos, s);
+        widget_set_text_utf8(st.np_pos, st.private_session ? tr("Private") : s);
         widget_set_text_utf8(st.np_album, album ? album : "");
         st.np_off = 0;
         stop_timer(&st.np_marquee); /* the next paint restarts it if the album overflows */
@@ -100,6 +104,8 @@ int np_sync(widget_t *top) {
     if (left == st.np_left) return 0;
     st.np_left = left;
     clock_text(st.np_remain, 1, left);
+    /* A moved remaining time can fall outside the slider's repaint too. */
+    if (card_rules_bar_moved()) rearm(&st.np_remain_timer, remain_due, 0);
     return 1;
 }
 
@@ -156,6 +162,33 @@ static void home_clock(widget_t *bar, int left) {
         widget_move_resize(clock, x, I(clock, W_Y), I(clock, W_W), I(clock, W_H));
 }
 
+/* The title of top, a page under a bar without its own label: Now Playing's, Cover Flow's or
+ * Home's into named, else its hidden navbar's; 0 for none. */
+static const unsigned *page_words(widget_t *top, unsigned named[48]) {
+    widget_t *nav = widget_lookup(top, "view_navbar", 0), *t = (void *)0;
+    if (nav && !widget_get_visible(nav)) {
+        t = widget_lookup(nav, "scrlabel_title", 0);
+        if (!t && widget_count_children(nav)) t = widget_get_child(nav, 0);
+        if (t && tk_strcmp(widget_get_type(t), "hscroll_label")) t = (void *)0;
+    }
+    const char *word = top == st.np_win ? tr("Now Playing")
+                       : !tk_strcmp(widget_get_prop_str(top, "name", ""), "coverflow_page")
+                           ? tr("Cover Flow")
+                           : (const char *)0;
+    if (word) wide_text(named, 48, word);
+    const unsigned *title = word ? named : t ? widget_get_text(t) : (void *)0;
+    if (title && !*title) title = (void *)0;
+    static const unsigned null_name[] = { '(', 'n', 'u', 'l', 'l', ')', 0 };
+    const unsigned *a = title, *b = null_name; /* stock's "%s" of a NULL name: no title */
+    while (a && *a && *a == *b) ++a, ++b;
+    if (a && !*a && !*b) title = (void *)0;
+    if (home_menu(top)) {
+        wide_text(named, 48, coverflow_home_title());
+        title = named;
+    }
+    return title;
+}
+
 /* Time in Title off: the bar's centre names the page in front, as an iPod's, in Modern's bold:
  * Now Playing or Cover Flow, Home by coverflow_home_title (Q2 Pod; nothing with Show Wordmark off,
  * and no clock either way), else stock's title in the page's hidden navbar (scrlabel_title, or a
@@ -170,7 +203,7 @@ static void home_clock(widget_t *bar, int left) {
  * which drops the label's invalidate, so bar_repaint follows; the clock waits for its timer. */
 void bar_title(widget_t *bar, widget_t *top) {
     static const unsigned none = 0;
-    unsigned named[48]; /* Now Playing's, Cover Flow's or Home's title, read below its block */
+    unsigned named[48]; /* page_words' title, read below */
     widget_t *page = page_of(top);
     static int bare; /* a page with no clock in front (above); the last one's with none found */
     if (page) {
@@ -221,30 +254,9 @@ void bar_title(widget_t *bar, widget_t *top) {
     if (!top || tk_strcmp(widget_get_type(top), "window")) return;
     widget_t *label = widget_lookup(bar, "label_clock", 1);
     if (!label) return;
-    const unsigned *title = bare ? &none : (void *)0; /* USB's: an empty title, so no clock */
-    if (!clock_on && !bare) {
-        widget_t *nav = widget_lookup(top, "view_navbar", 0), *t = (void *)0;
-        if (nav && !widget_get_visible(nav)) {
-            t = widget_lookup(nav, "scrlabel_title", 0);
-            if (!t && widget_count_children(nav)) t = widget_get_child(nav, 0);
-            if (t && tk_strcmp(widget_get_type(t), "hscroll_label")) t = (void *)0;
-        }
-        const char *word = top == st.np_win ? tr("Now Playing")
-                           : !tk_strcmp(widget_get_prop_str(top, "name", ""), "coverflow_page")
-                               ? tr("Cover Flow")
-                               : (const char *)0;
-        if (word) wide_text(named, 48, word);
-        title = word ? named : t ? widget_get_text(t) : (void *)0;
-        if (title && !*title) title = (void *)0;
-        static const unsigned null_name[] = { '(', 'n', 'u', 'l', 'l', ')', 0 };
-        const unsigned *a = title, *b = null_name; /* stock's "%s" of a NULL name: no title */
-        while (a && *a && *a == *b) ++a, ++b;
-        if (a && !*a && !*b) title = (void *)0;
-        if (home_menu(top)) {
-            wide_text(named, 48, coverflow_home_title());
-            title = named;
-        }
-    }
+    const unsigned *title = bare       ? &none /* USB's: an empty title, so no clock */
+                            : clock_on ? (void *)0
+                                       : page_words(top, named);
     if (!title && home_only && !clock_on) title = &none;
     if (!title) {
         if (!st.bar_titled) return;
@@ -285,11 +297,7 @@ void slider_knobless(widget_t *slider) {
         widget_set_prop_int(slider, knob[i], 0);
 }
 
-/* Scrub (docs/internals.md#scrub-ipod) follows stock's own key seek (0x541b20): the page's 250 ms
- * timer stops, the slider and label_playtime preview the target, player_seek_time commits it once
- * on exit in track seconds (it adds a CUE track's start), and the timer restarts. */
-/* The accent's light tone (Minimal's own accent: MINIMAL_FILL) fills the progress bar in every
- * state a touch passes through; a white fill (Minimal: a thicker line) marks the scrub. */
+/* A plain slider's fill in color, in every state a touch passes through, and no knob. */
 void slider_fill(widget_t *slider, unsigned color) {
     static const char *const fill[] = { "style:normal:fg_color", "style:pressed:fg_color",
                                         "style:over:fg_color", "style:focused:fg_color" };
@@ -297,6 +305,16 @@ void slider_fill(widget_t *slider, unsigned color) {
         widget_set_prop_int(slider, fill[i], (int)color);
     slider_knobless(slider);
 }
+/* Keep even the thicker scrub inside a small slider. */
+static int track_height(int h) {
+    if (card_rules_bar_moved()) {
+        if (I(st.np_slider, W_H) < h) h = I(st.np_slider, W_H);
+        if (I(st.np_slider, W_W) < h) h = I(st.np_slider, W_W);
+    }
+    return h;
+}
+/* The accent's light tone (Minimal's own accent: MINIMAL_FILL) fills the progress bar in every
+ * state a touch passes through; a white fill (Minimal: a thicker line) marks the scrub. */
 void np_fill(int scrub) {
     if (!st.np_slider) return;
     slider_fill(st.np_slider, scrub ? 0xffffffff : RGBA(accent_tone(TONE_LIGHT)));
@@ -304,9 +322,11 @@ void np_fill(int scrub) {
      * Centred's does. */
     const theme_t *T = theme();
     if (np_centred())
-        widget_set_prop_int(st.np_slider, "bar_size", scrub ? NP_BAR_CLASSIC : NP_BAR_MINIMAL);
+        widget_set_prop_int(st.np_slider, "bar_size",
+                            track_height(scrub ? NP_BAR_CLASSIC : NP_BAR_MINIMAL));
     else if (T->np_scrub != T->np_bar)
-        widget_set_prop_int(st.np_slider, "bar_size", scrub ? T->np_scrub : T->np_bar);
+        widget_set_prop_int(st.np_slider, "bar_size",
+                            track_height(scrub ? T->np_scrub : T->np_bar));
     widget_invalidate_force(st.np_slider, (void *)0);
 }
 
@@ -335,8 +355,8 @@ int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark) {
     unsigned saved = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR), paper = scheme()->paper,
              line = track->rgb[track->n - 1];
     const stops_t side = { 2, { 0, 100 }, { line, line } };
-    bar_part(canvas, T->np_fill->n && T->schemes[accent()].label ? T->np_fill : scheme()->sel, x, y,
-             on, T->np_bar, paper);
+    bar_part(canvas, T->np_fill->n && T->schemes[accent()].label ? T->np_fill : progress_band(), x,
+             y, on, T->np_bar, paper);
     bar_part(canvas, track, x + on, y, bw - on, T->np_bar, paper);
     bar_part(canvas, &side, x, y, 1, T->np_bar, paper);
     bar_part(canvas, &side, x + bw - 1, y, 1, T->np_bar, paper);
@@ -355,7 +375,7 @@ int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark) {
 /* Classic's progress bar over stock's plain one, centred in the slider as stock's, the scrub's cue
  * on it while a scrub runs; the times sit beside it (tools/ipod.py np_ipod). */
 void paint_scrubber(widget_t *w, canvas_t *canvas) {
-    if (!w || w != st.np_slider || !P(canvas, CANVAS_LCD)) return;
+    if (!w || w != st.np_slider || st.np_open_layout != NP_IPOD || !P(canvas, CANVAS_LCD)) return;
     int bw = I(w, W_W), lo = widget_get_prop_int(w, "min", 0),
         n = widget_get_prop_int(w, "max", 100) - lo,
         v = clamp_step(0, n, widget_get_prop_int(w, "value", 0) - lo);
@@ -368,7 +388,7 @@ void paint_scrubber(widget_t *w, canvas_t *canvas) {
 void paint_rows_bar(canvas_t *canvas, int x, int y, int w, int h, int fill_w) {
     const theme_t *T = theme();
     const unsigned (*rows)[NP_ROWS] = T->np_rows + 2 * ipod_light();
-    const stops_t *band = T->schemes[accent()].label ? (const stops_t *)0 : scheme()->sel;
+    const stops_t *band = T->schemes[accent()].label ? (const stops_t *)0 : progress_band();
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     for (int j = 0; j < h && j < NP_ROWS; ++j) {
         scrub_row(canvas, rows[0][j], x, y + j, w);
@@ -390,6 +410,7 @@ void np_theme(void) {
     widget_t *glyph = st.np_win ? widget_lookup(st.np_win, "img_playstate", 1) : (void *)0;
     const theme_t *T = theme();
     int h = np_centred() ? NP_BAR_MINIMAL : T->np_bar;
+    if (st.np_slider) h = track_height(h);
     for (unsigned i = 0; st.np_slider && i < sizeof radius / sizeof *radius; ++i)
         widget_set_prop_int(st.np_slider, radius[i], h / 2);
     if (st.np_slider) widget_set_prop_int(st.np_slider, "bar_size", h);

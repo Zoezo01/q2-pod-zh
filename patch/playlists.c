@@ -3,6 +3,7 @@
 #include "navigation.h"
 #include "playlist_art.h"
 
+enum { PLE_LIST, PLE_ADD, PLE_ACTIONS, PLE_REMOVE, PLE_SEARCH }; /* ple.mode: the editor's page */
 /* Entry IDs are stock's order. Keep our records separate from browsing and the live queue. */
 static struct {
     widget_t *page, *view;
@@ -123,8 +124,8 @@ done:
 /* The stored order (stock V1.39's Time added, V1.32's only one), not getMusicByPlayList's: a move
  * swaps two neighbours' ids, which means nothing in a list sorted by name. */
 static int ple_query(void *ctx) { return sort_playlist_addtime(ple.dest); }
-/* The editor shows the playlist's songs in that order (mode 0), not the A to Z Add Songs picker. */
-int ple_listing(void) { return ple.page && !ple.mode; }
+/* The editor shows the playlist's songs in that order (PLE_LIST), not Add Songs' A to Z. */
+int ple_listing(void) { return ple.page && ple.mode == PLE_LIST; }
 static void ple_reload(void) {
     int n;
     void *songs = staged(ple_query, 0, &n);
@@ -197,7 +198,7 @@ int ple_key(unsigned key, int phase) {
     if (!ple.page && !(ple.key & bit)) return 0;
     if (phase == 1 && !(ple.key & bit)) {
         ple.key |= bit;
-        if (live && !ple.mode && !ple.timer && usable())
+        if (live && ple.mode == PLE_LIST && !ple.timer && usable())
             ple_move(widget_get_prop_int(ple.view, SEL, ple.selected + 2) - 2,
                      key == KEY_FWD_BTN ? 1 : -1);
     }
@@ -208,13 +209,13 @@ static int ple_run(const void *unused);
 static int ple_back(void *ctx, event_t *event) {
     if (I(event, EVENT_KEY) != KEY_RETURN) return 0;
     /* The search box's text is applied by the next loop pass, never under its own key event. */
-    if (ple.mode == 4) {
+    if (ple.mode == PLE_SEARCH) {
         if (!ple.timer) ple.timer = timer_add(ple_run, 0, 0);
         return STOP;
     }
     stop_timer(&ple.timer);
-    if (ple.mode) {
-        ple.mode = 0;
+    if (ple.mode != PLE_LIST) {
+        ple.mode = PLE_LIST;
         ple_reload();
         ple_show();
     } else
@@ -227,7 +228,7 @@ static int ple_run(const void *unused) {
     ple.timer = 0;
     if (!ple.page) return 0;
     int action = ple.pending, mode = ple.mode;
-    if (!mode) {
+    if (mode == PLE_LIST) {
         if (action == 1) {
             navigator_back();
             return 0;
@@ -245,14 +246,14 @@ static int ple_run(const void *unused) {
                 ple.gen = n < 0 ? ~gen : gen;
             }
             ple_filter();
-            ple.mode = 1;
+            ple.mode = PLE_ADD;
         } else {
             ple.selected = action - 2;
-            ple.mode = 2;
+            ple.mode = PLE_ACTIONS;
         }
-    } else if (mode == 1) {
+    } else if (mode == PLE_ADD) {
         if (!action)
-            ple.mode = 4;
+            ple.mode = PLE_SEARCH;
         else if ((unsigned)(action - 1) >= (unsigned)ple.nmatch)
             return 0;
         else {
@@ -272,26 +273,26 @@ static int ple_run(const void *unused) {
             }
             return 0; /* picker stays on its selected song */
         }
-    } else if (mode == 4) {
+    } else if (mode == PLE_SEARCH) {
         if (!ple.edit || widget_get_text_utf8(ple.edit, ple.query, sizeof ple.query))
             ple.query[0] = 0;
-        ple.mode = 1;
+        ple.mode = PLE_ADD;
         ple_filter();
-    } else if (mode == 2) {
+    } else if (mode == PLE_ACTIONS) {
         if (action == 2)
-            ple.mode = 3;
+            ple.mode = PLE_REMOVE;
         else {
-            ple.mode = 0;
+            ple.mode = PLE_LIST;
             ple_move(ple.selected, action ? 1 : -1);
         }
-    } else {
+    } else { /* PLE_REMOVE */
         if (!action && (unsigned)ple.selected < deque_size(ple.songs)) {
             if (ple_mutate(ple.dest, deque_at(ple.songs, (unsigned)ple.selected), 0))
                 ple_reload();
             else
                 toast(tr("Could not save playlist"));
         }
-        ple.mode = 0;
+        ple.mode = PLE_LIST;
     }
     ple_show();
     return 0;
@@ -332,29 +333,29 @@ static void ple_search_show(void) {
 }
 static void ple_show(void) {
     int mode = ple.mode;
-    if (mode == 4) {
+    if (mode == PLE_SEARCH) {
         ple_search_show();
         return;
     }
     ple.edit = 0;
     int shown = ple.nmatch < PLE_ROWS ? ple.nmatch : PLE_ROWS, rest = ple.nmatch > shown;
-    int n = mode == 0   ? (int)deque_size(ple.songs) + 2
-            : mode == 1 ? (ple.nmatch ? shown + 1 + rest : 2)
-            : mode == 2 ? 3
-                        : 2;
+    int n = mode == PLE_LIST      ? (int)deque_size(ple.songs) + 2
+            : mode == PLE_ADD     ? (ple.nmatch ? shown + 1 + rest : 2)
+            : mode == PLE_ACTIONS ? 3
+                                  : 2;
     char title[256], name[512];
     tk_snprintf(title, sizeof title,
-                mode == 0   ? tr("Editing: %s")
-                : mode == 1 ? tr("Add Songs: %s")
-                : mode == 2 ? tr("Song Actions: %s")
-                            : tr("Remove song?: %s"),
+                mode == PLE_LIST      ? tr("Editing: %s")
+                : mode == PLE_ADD     ? tr("Add Songs: %s")
+                : mode == PLE_ACTIONS ? tr("Song Actions: %s")
+                                      : tr("Remove song?: %s"),
                 ple.name);
     /* a bar that holds captions has room for the task's name alone, and no first line for it */
-    ple.view = page_list(ple.page, ple.page, 0,
-                         mode == 1 && !theme()->page_title_h ? tr("Add Songs") : title, n, 48);
+    ple.view = long_list(
+        ple.page, mode == PLE_ADD && !theme()->page_title_h ? tr("Add Songs") : title, n, 48);
     static const char *const actions[] = { N_("Move Up"), N_("Move Down"),
                                            N_("Remove from Playlist") };
-    if (mode == 1) {
+    if (mode == PLE_ADD) {
         char search[192];
         tk_snprintf(search, sizeof search, tr("Search: %s"), ple.query);
         page_row_detail(ple.view, 0, *ple.query ? search : tr("Search"), 0, ple_pick);
@@ -373,11 +374,12 @@ static void ple_show(void) {
     } else
         for (int i = 0; i < n; i++) {
             const char *caption =
-                mode == 0 && i < 2 ? (i ? tr("Done") : tr("Add Songs"))
-                : mode == 2        ? tr(actions[i])
-                : mode == 3 ? (i ? tr("Cancel") : tr("Remove from Playlist"))
-                            : track_name(name, sizeof name,
-                                         deque_at(ple.songs, (unsigned)(i - (mode == 0 ? 2 : 0))));
+                mode == PLE_LIST && i < 2 ? (i ? tr("Done") : tr("Add Songs"))
+                : mode == PLE_ACTIONS     ? tr(actions[i])
+                : mode == PLE_REMOVE
+                    ? (i ? tr("Cancel") : tr("Remove from Playlist"))
+                    : track_name(name, sizeof name,
+                                 deque_at(ple.songs, (unsigned)(i - (mode == PLE_LIST ? 2 : 0))));
             page_row_detail(ple.view, i, caption, 0, ple_pick);
         }
     /* only the selected row's long title moves, as Songs' */
@@ -385,13 +387,15 @@ static void ple_show(void) {
         hscroll_label_set_only_focus(widget_get_child(widget_get_child(ple.view, i), 0), 1);
     /* the song the list was on; Remove song? on its Cancel, as every confirm opens */
     if (n)
-        ringnav_select(ple.view,
-                       mode == 0 ? ple.selected + 2 < n ? ple.selected + 2 : 0 : mode == 3, n);
+        ringnav_select(
+            ple.view,
+            mode == PLE_LIST ? ple.selected + 2 < n ? ple.selected + 2 : 0 : mode == PLE_REMOVE, n);
 }
+/* The editor on playlist ctx, its cd_num. */
 static int ple_open(void *ctx, event_t *event) {
     if (ple.page) return 0;
-    unsigned at = (unsigned)(long)ctx;
     void *lists = P(p_deque_playlist, 0);
+    unsigned at = playlist_index(lists, (int)(long)ctx);
     if (!lists || at >= deque_size(lists)) return 0;
     void *r = deque_at(lists, at);
     ple.dest = I(r, REC_DISC);
@@ -534,7 +538,7 @@ static int pl_queue_track(void *db, void *r, int id, int dest) {
 void playlist_save_queue(void *queue) {
     unsigned count = deque_size(queue);
     if (count > PL_ADD_MAX) {
-        toast(tr("Too many songs to add"));
+        toast(tr("Save up to 500 songs. Queue unchanged."));
         return;
     }
     void *db = 0;
@@ -576,6 +580,13 @@ done:
         toast(tr("Could not save playlist"));
 }
 
+/* A volume window can cover our modal dialog while its UI loop is running. */
+int confirm_active(void) {
+    if (st.confirm_verb) return 1;
+    widget_t *top = window_manager_get_top_window(window_manager());
+    return top && !strcmp(widget_get_prop_str(top, "name", ""), "confirminfo_dialog");
+}
+
 /* A confirm whose second cell says verb, under a theme that dresses it the tray (a row action's:
  * the prompt's own text isn't read) or the page. A newline in text starts a second line: stock's
  * two-line prompt, kind 2, which reads that line at its context's 0x208. */
@@ -600,10 +611,8 @@ int confirm_over(const char *text, const char *verb, int tray) {
     return answer;
 }
 int ringnav_playlist_delete(widget_t *win, event_t *event) {
-    void *list = P(p_deque_playlist, 0), *db = 0;
-    int row = widget_get_prop_int(win, "_playlist", -1), ok = 0;
-    if (!list || row < 0 || (unsigned)row >= deque_size(list)) return 0;
-    int id = I(deque_at(list, (unsigned)row), REC_ID);
+    void *db = 0;
+    int id = widget_get_prop_int(win, "_playlist", -1), ok = 0;
     if (id < 0 || id >= 100) return 0;
     if (confirm_over(tr("Delete Playlist?"), tr("Delete"), 1) != 10) return 0;
     char sql[256];
@@ -628,10 +637,24 @@ done:
     return 0;
 }
 
+/* The More page in front again: the row stock's Rename reads, where its playlist is now.
+ * ponytail: a playlist deleted meanwhile has none, and Rename still takes the old row. */
+static int more_front(void *win, event_t *event) {
+    void *lists = P(p_deque_playlist, 0);
+    unsigned at = playlist_index(lists, widget_get_prop_int(win, "_playlist", -1));
+    if (lists && at < deque_size(lists)) I(PL_RENAME_ROW, 0) = (int)at;
+    return 0;
+}
 int ringnav_playlistsmore(widget_t *win, void *ctx) {
     int result = stock_playlistsmore_trampoline(win, ctx);
     if (win) {
-        widget_set_prop_int(win, "_playlist", (int)ctx);
+        /* The playlist itself, not its row: a playlist made while this page is open (Now Playing's
+         * Add to Playlist) loads the list again, and the row can then be another's. */
+        void *lists = P(p_deque_playlist, 0);
+        unsigned at = (unsigned)(long)ctx;
+        int id = lists && at < deque_size(lists) ? I(deque_at(lists, at), REC_DISC) : -1;
+        widget_set_prop_int(win, "_playlist", id);
+        widget_on(win, EVT_WINDOW_FOREGROUND, more_front, win);
         /* Stock's row says Delete Song; this page deletes the whole playlist. Rename only this
          * label, as Now Playing's Delete Song still deletes the song. As its translation key, so a
          * re-translation keeps it (stock's tables lack the key, so it reads as given or as a
@@ -647,7 +670,7 @@ int ringnav_playlistsmore(widget_t *win, void *ctx) {
         widget_use_style(item, "s_listitem_black");
         widget_t *button = button_create(item, 20, 0, 335, inner);
         widget_use_style(button, "s_btn_listitem");
-        widget_on(button, EVT_CLICK, ple_open, ctx);
+        widget_on(button, EVT_CLICK, ple_open, (void *)(long)id);
         widget_t *image = image_create(button, 10, 0, 52, inner);
         image_base_set_image(image, "rename");
         image_set_draw_type(image, IMAGE_DRAW_CENTER);
@@ -714,8 +737,7 @@ static void *pl_record(widget_t *button);
  * slice of the songs a pass of the UI's loop, each as the editor adds one (pl_add_one) as class
  * cls, so the loop paints, takes keys, runs stock's idle tick (0x523418: a song that ends plays
  * the next) and feeds the watchdog between slices. pa is the add under way: its timer (0 none),
- * the next song, the first there was to add, the playlist's cd_num, the class and the playlist's
- * count before.
+ * the next song, the destination, the class and the counts below.
  * The pick is refused, with nothing written, for a row that is no playlist of the list (its index,
  * and a cd_num of 0-99: the table's rows above them are songs), a scan running (it writes on
  * stock's shared connection from its own thread), a count that can't be read, no song to add, or
@@ -723,28 +745,24 @@ static void *pl_record(widget_t *button);
  * is there: stock's add reads a folder file's tags without a look at the file (0x5268f0) and
  * writes a NULL path as text (0x5de844).
  * A pass adds songs until PL_ADD_SLICE_MS is used, one at least, and asks for the next after
- * PL_ADD_GAP_MS; under a scan it adds none and looks again after PL_ADD_WAIT_MS, and so does the
- * end, which asks stock of the first song on that connection (checkPlayListExist). The picker going
- * (qm_playlist_gone) stops the add: what was written stays, and nothing is said. No menu opens
+ * PL_ADD_GAP_MS; under a scan it adds or checks none and looks again after PL_ADD_WAIT_MS.
+ * Closing the picker (qm_playlist_gone) stops the add and keeps what was written. No menu opens
  * while the picker is up (qm_hold), so no other add starts and nothing else frees the songs.
  * The end waits, a look every PL_ADD_WAIT_MS, for the picker on top and still: under a lock
  * screen, another's toast or its own close's slide the toast would nest and the close meet a
- * window that is going. Stock's insert fails without a word, so the count before and after tells,
- * as the editor's add: grown, Added to Playlist and the picker closes; unread, the same when the
- * playlist has the first song; else Already in playlist when it has it, or Could not save
- * playlist, the picker left with the songs for another playlist. The songs go before the toast,
- * whose loop may close the picker or bring a second pick. The title reads Working… meanwhile
- * (pl_title).
- * ponytail: an add that wrote only some of its songs reads as added, as does one whose count
- * can't be read after when the playlist had the first song before. The slice and the gap are feel
- * numbers, to tune on a Q2: a longer slice adds sooner and answers the wheel later. Classic's
+ * window that is going. Stock silently skips both duplicates and failed inserts. If the count
+ * grew by less than requested, check membership in slices too. A partial add leaves the picker
+ * up for a retry. Only a confirmed add frees the songs before the toast, whose loop may close
+ * the picker or bring a second pick.
+ * ponytail: a longer slice adds sooner and answers the wheel later. Classic's
  * rebuild of the rows (pl_rows, after New Playlist…) writes Playlists over Working… mid-add. */
 #define PL_ADD_SLICE_MS 100
 #define PL_ADD_GAP_MS 10
 #define PL_ADD_WAIT_MS 250
 static struct {
-    unsigned timer, at, first;
-    int dest, cls, before;
+    unsigned timer, at;
+    int dest, cls, before, requested, present;
+    int added; /* -1 while adding, then the count increase while checking */
 } pa __attribute__((section(".scratch")));
 static int pl_song(void *t) {
     return I(t, REC_TYPE) == 8 && P(t, REC_PATH) && !access(P(t, REC_PATH), 0);
@@ -771,7 +789,13 @@ static int pl_add_pass(const void *unused) {
     if (!songs) return 0; /* the picker went */
     while (!library_scanning() && pa.at < n) {
         void *t = deque_at(songs, pa.at++);
-        if (pl_song(t)) pl_add_one(pa.cls, t, 0xf00b, pa.dest);
+        if (I(t, REC_TYPE) == 8) {
+            if (pa.added < 0) {
+                pa.requested++;
+                if (pl_song(t)) pl_add_one(pa.cls, t, 0xf00b, pa.dest);
+            } else if (P(t, REC_PATH) && checkPlayListExist(t, pa.dest) > 0)
+                pa.present++;
+        }
         if ((unsigned)time_now_ms() - start >= PL_ADD_SLICE_MS) break;
     }
     /* nothing to add this pass: it waits for the scan's end, or the picker on top and still */
@@ -784,15 +808,31 @@ static int pl_add_pass(const void *unused) {
             pa.timer = next;
             return 0;
         }
-        if (blocked) return 8; /* RET_REPEAT: keep this timer until finishing is safe */
+        return 8; /* RET_REPEAT: this timer can still finish the work */
+    }
+    if (pa.added < 0) {
+        int after = pl_count(pa.dest);
+        pa.added = after < 0 ? -1 : after - pa.before;
+        if (pa.added >= 0 && pa.added < pa.requested) {
+            pa.at = 0;
+            return 8; /* verify without inserting again */
+        }
+        pa.present = pa.added;
     }
     pa.timer = 0;
-    int after = pl_count(pa.dest);
-    int in = after <= pa.before && checkPlayListExist(deque_at(songs, pa.first), pa.dest);
-    int added = after > pa.before || (after < 0 && in);
-    const char *said = added ? tr("Added to Playlist")
-                       : in  ? tr("Already in playlist")
-                             : tr("Could not save playlist");
+    char message[128];
+    int added = pa.added > 0 && pa.present == pa.requested;
+    const char *said;
+    if (pa.added < 0 || pa.added > pa.requested || pa.present < pa.added)
+        said = tr("Could not verify playlist");
+    else if (!pa.present)
+        said = tr("Could not save playlist");
+    else if (pa.present < pa.requested) {
+        tk_snprintf(message, sizeof message, tr("%d of %d songs in playlist"), pa.present,
+                    pa.requested);
+        said = message;
+    } else
+        said = added ? tr("Added to Playlist") : tr("Already in playlist");
     if (added)
         qm_songs_free();
     else
@@ -809,11 +849,13 @@ static int pl_add_songs(widget_t *button, int cls) {
     pa.cls = cls;
     pa.at = (unsigned)pa.dest < 100 && !library_scanning() ? 0 : n; /* else no song is looked for */
     while (pa.at < n && !pl_song(deque_at(songs, pa.at))) ++pa.at;
-    pa.first = pa.at;
     if (pa.at < n && (pa.before = pl_count(pa.dest)) >= 0 &&
-        (pa.timer = timer_add(pl_add_pass, (void *)0, PL_ADD_GAP_MS)))
+        (pa.timer = timer_add(pl_add_pass, (void *)0, PL_ADD_GAP_MS))) {
+        pa.at = 0;
+        pa.requested = pa.present = 0;
+        pa.added = -1;
         pl_title(st.qm_playlist, 1);
-    else
+    } else
         toast(tr("Could not save playlist"));
     return 0;
 }
@@ -1190,9 +1232,9 @@ static int pl_arts(widget_t *win) {
     return asked;
 }
 
-/* Display's Playlist View: Cover Flow: the page, opened unseen, gets the playlists' covers over it
- * on the next pass (coverflow_playlists), then shows under them for their Return (library_pages.c's
- * Artist View, cf_veil). The page pending them: */
+/* Library & Folders' Playlist View: Cover Flow: the page, opened unseen, gets the playlists' covers
+ * over it on the next pass (coverflow_playlists), then shows under them for their Return
+ * (library_pages.c's Artist View, cf_veil). The page pending them: */
 static widget_t *pl_cf_win __attribute__((section(".scratch")));
 static unsigned pl_cf_timer __attribute__((section(".scratch")));
 static int pl_cf_open(const void *unused) {

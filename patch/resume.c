@@ -32,6 +32,20 @@ int plays_load(unsigned *fails) {
 
 unsigned listen_key(void *r) { return listen_path(P(r, REC_PATH), I(r, REC_CUE_START)); }
 
+/* Either end of a Private Session can fall before the first poll of a song or repeat.
+ * Mark the playing listen now, leaving the next one to start its own count as usual. */
+void private_listen(void) {
+    unsigned at, n;
+    void *r = queue_now(&at, &n);
+    if (!r || mclGetPlayStatus() == 1) return;
+    unsigned key = listen_key(r);
+    int sec, total;
+    if (key != st.ls_key || (player_playtime_and_length(&sec, &total) >= 0 && sec < 2))
+        st.ls_sec = st.ls_heard = 0;
+    st.ls_key = key;
+    st.ls_done = st.ls_sent = 1;
+}
+
 /* Moves key's place to the front at sec, or forgets it near either end. 1 for a change. */
 static int spot_update(unsigned key, int sec, int total) {
     if (!spots_load(&st.spots_fails)) return 0; /* never written over a ring not read */
@@ -88,9 +102,9 @@ static void play_count(void *r, unsigned key) {
     ringnav_places_save();
 }
 
-/* Scrobbling (docs/internals.md#scrobbling): a Rockbox-style AudioScrobbler 1.1 log at the card's
- * root, for any .scrobbler.log uploader or Upload Scrobbles (scrobble.c). Artist, album and title
- * are the player's parsed tags when it has parsed this track (now_tag), or with .scrobble.ini's
+/* Scrobbling (docs/internals.md#scrobbling): a Rockbox-style AudioScrobbler 1.1 log on the card,
+ * for a desktop uploader or Upload Scrobbles (scrobble.c). Artist, album and title
+ * are the player's parsed tags when it has parsed this track (now_tag), or with scrobble.ini's
  * ALBUM_ARTIST the song's album artist when it has one (parsed too: folder queues' records have
  * none); untagged (artist-less) tracks are skipped, as scrobblers reject them. */
 char *scrobble_tag(char *o, char *end, const char *s) {
@@ -137,6 +151,20 @@ static void scrobble(void *r, int total, int heard) {
 static void spot_save(int sec) {
     if (!(st.rs_cue || st.rs_end) || sec >= RESUME_EDGE_S)
         spot_keep(st.rs_file, st.rs_cue + sec, st.rs_end ? 0x7fffffff : st.rs_cue + st.rs_total);
+}
+
+/* The final battery warning can come between the ordinary minute saves. Do not replace
+ * an outstanding resume seek or file a new song's second against the previous song. */
+void resume_checkpoint(void) {
+    if (!st.rs_long || st.rs_pending) return;
+    unsigned at, n;
+    int sec, total;
+    void *r = queue_now(&at, &n);
+    if (!r || listen_key(r) != st.rs_key) return;
+    if (player_playtime_and_length(&sec, &total) >= 0 && total > 0)
+        spot_save(sec);
+    else if (mclGetPlayStatus() == 1)
+        spot_save(st.rs_sec);
 }
 
 /* Would starting the polled track again lose a place worth keeping? spot_keep keeps none near
@@ -211,6 +239,9 @@ void resume_poll(void) {
             st.rs_sec >= RESUME_EDGE_S && st.rs_sec < st.rs_total - RESUME_EDGE_S)
             st.rs_pending = st.rs_sec;
     }
+    /* A file may have been replaced at the same path. Check even while waiting for Play,
+     * as the reported length can settle after the saved place was read. */
+    if (st.rs_pending < 0 || st.rs_pending >= total - RESUME_EDGE_S) st.rs_pending = 0;
     if (st.ch_key == key)
         st.rs_pending = 0;
     else
@@ -227,6 +258,8 @@ void resume_poll(void) {
             st.ls_pct = pct >= 1 && pct <= 100 ? pct : 0;
         }
         int d = sec - st.ls_sec;
+        /* Keep the whole listen out of Most Played and the log, even after switching off. */
+        if (st.private_session) st.ls_done = st.ls_sent = 1;
         if (d > 0 && d <= 2) st.ls_heard += d;
         st.ls_sec = sec;
         int listen = total / 2 < LISTEN_MAX_S ? total / 2 : LISTEN_MAX_S;
@@ -281,12 +314,13 @@ void ringnav_hand_over(void) {
     save_memoryplay_info();
     player_stop();
     station_stop();
-    addon_stop(); /* the card apps' loops run on past demo: each asked to end */
+    addon_stop();  /* the card apps' loops run on past demo: each asked to end */
+    airplay_end(); /* before the maximum volume limit is read: a speaker's turn lifts it */
     bt_handover_quiet(quiet_bt);
     if (st.charge_held) switch_charge_enable(1);
     /* An app's software mixer would be capped by the headset's absolute volume, left at the Q2's:
      * open it to the maximum volume limit. Demo syncs it back on return. */
-    if (pod_value(POD_BT_LINK) && g_bluetoothflag && bt_linkstatus &&
+    if (pod_value(POD_BT_LINK) && g_bluetoothflag && bt_linkstatus && !headset_phone_link() &&
         (unsigned)btctl_transport_get_volume() <= 127)
         btctl_transport_set_volume(((g_maxvolume < 100 ? g_maxvolume : 100) * 127 + 50) / 100);
     ringnav_clean_end(); /* the watchdog would outlive demo's kill; nothing to report */

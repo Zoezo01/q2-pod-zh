@@ -39,9 +39,9 @@ FLAGS = ['-O0', '-g', '-fno-builtin', '-ffreestanding', '-fPIC', '-fkeep-static-
          '-Wno-format', '-Wno-attributes', '-D__asm__(...)=']
 STUB_ARGS = 6
 # What a real call refuses however a test answers it, so its mock sees only calls the Q2 would carry out: glibc's o32
-# __xstat and __lxstat (stock links glibc) know the struct versions _STAT_VER_KERNEL 1 and _STAT_VER_LINUX 3 and fail
-# any other with EINVAL (xstatconv).
-REFUSES = {name: lambda version, *_: ctypes.c_int(version).value not in (1, 3) for name in ('fw___xstat', 'fw___lxstat')}
+# __xstat, __fxstat and __lxstat (stock links glibc) know the struct versions _STAT_VER_KERNEL 1 and _STAT_VER_LINUX 3
+# and fail any other with EINVAL (xstatconv).
+REFUSES = {name: lambda version, *_: ctypes.c_int(version).value not in (1, 3) for name in ('fw___xstat', 'fw___fxstat', 'fw___lxstat')}
 # Stock's context data as host arrays; a 4-byte cell holds a pointer (P(x, 0) reads one), 8 bytes here.
 CONTEXT = {name: max(size, 8) for name, size in tools_build.CONTEXT_DATA.items()}
 FLOATS = ('float', 'double')
@@ -188,9 +188,10 @@ def build(out, extra=()):
     return library
 
 
+@functools.cache
 def offsets(obj, type_name):
     """A struct typedef's field offsets as this build lays it out (its pointers move them), from obj's
-    debug info: {field: offset}."""
+    debug info: {field: offset}. Read once a run and shared, so read-only as tables()'s are."""
     dump = subprocess.run(['readelf', '--debug-dump=info', str(obj)], capture_output=True, text=True, check=True).stdout
     kind = tools_build.need(re.search(rf': {type_name}\n(?:.*\n)*?\s+<\w+>\s+DW_AT_type\s*: <0x(\w+)>', dump), f'No {type_name} in {obj}')[1]
     body = dump[dump.index(f' <1><{kind}>:'):]
@@ -201,7 +202,7 @@ def offsets(obj, type_name):
         where = re.search(r'DW_AT_data_member_location\s*:\s*(\d+)', chunk)
         if name and where:
             found[name[1]] = int(where[1])
-    return found
+    return MappingProxyType(found)
 
 
 @functools.cache

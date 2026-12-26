@@ -5,7 +5,7 @@ the .epub and .md beside it with pandoc.
 Two passes: the first finds which page each heading lands on (via hidden
 @@id@@ markers read back with pdftotext), the second fills in the contents.
 """
-import html, re, shutil, subprocess, sys, tempfile
+import html, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
@@ -40,8 +40,17 @@ print(f"wrote {out}")
 # The EPUB and Markdown: the text without the print cover, contents and page numbers.
 # ponytail: the "at a glance" diagram is CSS-drawn, so there it is a line of labels.
 flow = re.sub(r'<section class="(cover|toc)">.*?</section>|<div class="num">\d+</div>', "", src, flags=re.S)
-subprocess.run([pandoc, "-f", "html-native_divs", "--toc", "--split-level=1", f"--resource-path={here}",
-                "-o", str(out.with_suffix(".epub"))], input=flow, check=True, capture_output=True, text=True)
+with tempfile.TemporaryDirectory() as d:
+    book = Path(d) / "guide.epub"
+    subprocess.run([pandoc, "-f", "html-native_divs", "--toc", "--split-level=1", f"--resource-path={here}",
+                    "-o", str(book)], input=flow, check=True, capture_output=True, text=True)
+    # Pandoc copies heading icons from text/ into the contents one directory higher.
+    with zipfile.ZipFile(book) as source, zipfile.ZipFile(out.with_suffix(".epub"), "w") as epub:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "EPUB/nav.xhtml":
+                data = data.replace(b'src="../media/', b'src="media/')
+            epub.writestr(entry, data)
 # The Markdown takes its pictures from GitHub at this commit, so the file reads anywhere, and its links
 # go to GitHub's anchors, made from a heading's text.
 rev = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()

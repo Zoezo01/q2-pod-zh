@@ -35,7 +35,7 @@ timeout = 60
 # test/score.py's S1 and S2 read these off the source and count the tests that pass.
 markers = [
     "hostile(site): feeds the shell-out in patch/<file>:<function> a value that would do harm unquoted",
-    "refusal(case): drives an install path's refusal: update or addon, then hash, truncated, oversize, traversal or changed",
+    "refusal(case): drives an install path's refusal: update or addon, then hash, truncated, oversize, traversal, changed or nobinary",
 ]
 # A mock that raises inside a ctypes callback is only a warning: make it a failure.
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]

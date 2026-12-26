@@ -7,10 +7,10 @@ It listens on TCP port 2302 and sends the key and every command **unencrypted**.
 ## Setup
 
 1. Install a `--dev` update on the Q2 and join it to the same Wi-Fi network as your PC.
-2. Put a key on the card: 16-126 characters from `A-Z a-z 0-9 _ -`, one line. With the Q2 connected over USB storage:
+2. Connect the Q2 over USB storage. If `q2remote.key` is a symbolic link, remove the link first so the command below leaves its target untouched. Save the key in a regular file at the card's root, on one line of 16-126 characters from `A-Z a-z 0-9 _ -`.
 
    ```sh
-   openssl rand -hex 16 > /run/media/$USER/<card>/q2remote.key
+   openssl rand -hex 16 > "/run/media/$USER/<card>/q2remote.key"
    ```
 
 3. **Eject, then unplug the cable or restart the Q2.** While the card is shared over USB storage the Q2 unmounts it, so a new key is read only once the cable is out, or at the next boot, before USB storage takes the card. q2remote keeps a copy in `/mnt/data/q2remote.key` and uses it while the card is away, so a cable in, even from boot, doesn't lock you out.
@@ -28,7 +28,7 @@ It listens on TCP port 2302 and sends the key and every command **unencrypted**.
    Instead of `Q2_KEY`, `Q2_KEY_FILE` can name the file, and without either the client reads
    `q2remote.key` from the repository root, which git ignores.
 
-Each connection rereads `/mnt/mmc/q2remote.key` while the card is mounted, so replacing the file rotates the key and deleting it revokes access, the internal copy included. A change made over USB storage applies once the cable is out.
+Each connection rereads `/mnt/mmc/q2remote.key` while the card is mounted, so replacing the file rotates the key and deleting it revokes access. The internal copy follows at the next connection or restart with the card mounted, if internal storage can be written. The Wi-Fi transfer page neither sends the file nor accepts one: change it over USB storage or with `push`. A change made over USB storage applies once the cable is out.
 
 ## Commands
 
@@ -51,7 +51,7 @@ Each connection rereads `/mnt/mmc/q2remote.key` while the card is mounted, so re
 | `devices`                      | Lists the input devices and their key and axis codes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `find`                         | Lists the addresses on this network where q2remote answers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `prof S [--all] [--build DIR]` | Samples demo's main thread (`--all`: every thread, at 20 Hz) at 100 Hz for `S` seconds through `q2remote --prof`, which stops each thread for an instant with ptrace, and prints the most frequent stacks by state (running, blocked in D, sleeping). `--build` (or `Q2_BUILD`) names the installed build's directory for demo's and the payload's symbols; libraries are pulled once into `~/.cache/q2-prof`. Callers past `$ra` come from a scan of the stack and may include a stale word. `Q2_PROF_BIN` runs another copy of the helper. |
-| `reboot [--wait]`              | Syncs and reboots into the saved boot target; q2remote answers again once the Q2 rejoins Wi-Fi, which can take a few minutes. `--wait` returns once it does.                                                                                                                                                                                                                                                                                                                                                                                 |
+| `reboot [--wait]`              | Syncs and reboots into the saved boot target; q2remote answers again once the Q2 rejoins Wi-Fi, which can take a few minutes. `--wait` returns once it does and names a new boot id.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Input
 

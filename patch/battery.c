@@ -1,6 +1,7 @@
 /* Battery History: the level's falls since the charger was last unplugged, kept on the flash, and
  * Power's page that graphs and lists them and exports them to the card. */
 #include "navigation.h"
+#include "card_sync.h"
 
 /* Battery History (docs/internals.md#battery-history): charge_poll hands battery_tick the level it
  * reads every CHARGE_POLL_MS. With the cable out, a level under the last row's is a row, the time
@@ -27,7 +28,47 @@ static struct {
     int read, cable; /* cable: in at the last tick */
     int stale;       /* a row the open page doesn't show yet: it came while the screen was off */
     widget_t *page, *graph, *view;
+    unsigned minutes, target;
 } bh __attribute__((section(".scratch")));
+
+/* Percentage steps, not the many equal readings between them. Keep the last four on
+ * this cable in RAM. A pause, a falling gauge or 15 minutes without a rise starts over. */
+static struct {
+    unsigned at[4], count, unplugs;
+    int level[4];
+} charge __attribute__((section(".scratch")));
+
+static unsigned charge_minutes(int level, int cable, int target) {
+    /* Stock leaves g_power_chargestate unchanged on a Discharging read (-1). */
+    if (!cable || g_last_otgid || st.charge_held || usb_charge_held() || level <= 0 ||
+        level >= target || toolsGetChargeStatus() != 1) {
+        charge.count = 0;
+        return 0;
+    }
+    unsigned now = time_now_ms(), unplugs = usb_unplugs(), n = charge.count;
+    if (n && (unplugs != charge.unplugs || level < charge.level[n - 1] ||
+              now - charge.at[n - 1] >= 15 * 60000))
+        n = 0;
+    charge.unplugs = unplugs;
+    if (!n || level != charge.level[n - 1]) {
+        if (n == 4) {
+            for (unsigned i = 1; i < n; ++i) {
+                charge.at[i - 1] = charge.at[i];
+                charge.level[i - 1] = charge.level[i];
+            }
+            --n;
+        }
+        charge.at[n] = now;
+        charge.level[n] = level;
+        charge.count = ++n;
+    }
+    if (n < 3) return 0;
+    unsigned elapsed = charge.at[n - 1] - charge.at[0];
+    if (elapsed < 60000) return 0;
+    /* At most three intervals under 15 minutes each, so the product fits in 32 bits. */
+    unsigned per_minute = 60000 * (level - charge.level[0]);
+    return (elapsed * (target - level) + per_minute - 1) / per_minute;
+}
 
 /* A missing or damaged voltage leaves the level and time intact. */
 static unsigned short bh_mv(unsigned mv) {
@@ -75,11 +116,19 @@ static unsigned short bh_voltage(void) {
     return bh_mv(mv);
 }
 void battery_tick(int level, int cable) {
-    if (bh.stale && bh_live()) bh_fill();
+    unsigned target = st.charge_limit && !st.charge_once ? CHARGE_STOP : 100;
+    unsigned minutes = charge_minutes(level, cable, target);
+    if (minutes != bh.minutes || (minutes && target != bh.target)) {
+        bh.minutes = minutes;
+        bh.target = target;
+        bh.stale = 1;
+    }
+    /* An unplug below will replace the whole graph. Refresh only once. */
+    int unplugged = bh.cable && !cable;
+    if (bh.stale && (!unplugged || level <= 0 || level > 100) && bh_live()) bh_fill();
     if (level <= 0 || level > 100) return; /* not read yet */
     bh_load();
     unsigned n = bh.rec.n;
-    int unplugged = bh.cable && !cable;
     bh.cable = cable;
     if (cable) return;
     if (unplugged || !n || level > (int)bh.rec.row[n - 1].pct + BH_REBOUND)
@@ -158,7 +207,8 @@ unsigned battery_log(char *out, unsigned size) {
     return strlen(out);
 }
 
-/* Export Log: the log written whole to the card's root, temp and rename; not while a computer has
+/* Export Log: the log written whole to the card's root, temp, rename and a sync of its name, as the
+ * card may come out once the toast says Saved; not while a computer has
  * the card (USB storage) or without a megabyte free. */
 static int bh_export(void *ctx, event_t *event) {
     char out[BH_ROWS * 64 + 64];
@@ -168,8 +218,9 @@ static int bh_export(void *ctx, event_t *event) {
         toast(tr("Storage unavailable"));
     else if (!card_room(PEQ_ROOT "/mnt/mmc", 1, 0))
         toast(tr("The card is full"));
-    else if (!blob_io(BH_LOG, BH_LOG ".tmp", out, battery_log(out, sizeof out), 1))
-        unlink(BH_LOG ".tmp"), toast(tr("Couldn't save"));
+    else if (!blob_io(BH_LOG, BH_LOG ".tmp", out, battery_log(out, sizeof out), 1) ||
+             !sync_file(BH_LOG))
+        toast(tr("Couldn't save"));
     else
         toast(tr("Saved to battery-log.txt"));
     return 0;
@@ -191,8 +242,12 @@ static void bh_fill(void) {
         offset = bh.view ? widget_get_prop_int(bh.view, "yoffset", 0) : 0;
     bh.stale = 0;
     bh.graph = 0;
-    widget_t *view = bh.view = page_list_or(bh.page, bh.page, tr("Battery History"),
-                                            tr("Unplug to start"), n ? (int)n + 1 : 0, 48);
+    char estimate[64];
+    if (bh.minutes)
+        tk_snprintf(estimate, sizeof estimate, tr("About %u min to %u%%"), bh.minutes, bh.target);
+    widget_t *view = bh.view =
+        page_list_or(bh.page, bh.page, n && bh.minutes ? estimate : tr("Battery History"),
+                     bh.minutes ? estimate : tr("Unplug to start"), n ? (int)n + 1 : 0, 48);
     if (!n) return;
     widget_t *list = P(view, W_PARENT);
     int rh = page_h(48), head = 2 * rh, y = I(list, W_Y),
@@ -212,7 +267,7 @@ static void bh_fill(void) {
     if (sel >= 0) ringnav_select(view, sel, (int)n + 1); /* rows only ever join the end */
     scroll_view_set_offset(view, 0, offset);
 }
-/* Power's Battery History row. */
+/* Battery & Charging → Battery History. */
 int battery_history(void *ctx, event_t *event) {
     if (bh.page || !(bh.page = page_open("battery_page", bh_closed, page_keyup))) return 0;
     bh_load();

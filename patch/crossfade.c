@@ -1,18 +1,19 @@
 /* Crossfade (docs/internals.md#crossfade): Playback's row, its page and the fade hciplayer's
  * filter applies (peq_player.c). The page is stock's Boot volume page re-dressed: its slider runs
  * Off (0) and XF_MIN..XF_MAX seconds, so it needs no switch; the switch and Centre still turn it on
- * and off. Controls' Wheel sensitivity row opens the same page (xf.ctx 1): 10-200% in tens, no
- * switch, the wheel a ten a tick and Centre back, as on Brightness (setting_edit.c edit_key). Audio
- * settings' Resume Songs row opens it too (xf.ctx 2): Off and RS_MIN..RS_MAX minutes in fives, the
- * same way, the length a music track needs to keep its place (resume.c resume_poll). Display's
- * Night Shift row opens it as well (xf.ctx 3): the switch and Centre cycle Off, On and Auto, as
- * Light Mode's row does, and the slider runs NS_COOL to NS_WARM, warmer to the right, a NS_STEP a
- * tick (nightshift.c). Auto From and Auto Until, beside that row on Display's Night Shift page
- * (settings.c DISPLAY_NIGHT), open it too (xf.ctx 4 and 5): no switch, the time
- * Auto starts and ends at, shown as the bar's clock shows one (hour_text); the wheel steps
- * NS_TICK minutes and a drag lands on a quarter hour. Light Mode's page (DISPLAY_LIGHT) has
- * the same two rows for Light Mode's Auto (xf.ctx 6 and 7). Mono
- * Audio's row lives here too (mono_sync). Crossfade fades only with
+ * and off. Controls' Wheel sensitivity row opens the same page (XFADE_WHEEL): 10-200% in tens, no
+ * switch, the wheel a ten a tick and Centre back, as on Brightness (setting_edit.c edit_key).
+ * Resume & Skip's Resume Songs row opens it too (XFADE_RESUME): Off and RS_MIN..RS_MAX minutes in
+ * fives, the same way, the length a music track needs to keep its place (resume.c resume_poll). The
+ * Night Shift page's own row (settings.c DISPLAY_NIGHT) opens it as well (XFADE_NIGHT): the switch
+ * and Centre cycle Off, On and Auto, as Light Mode's row does, and the slider runs NS_COOL to
+ * NS_WARM, warmer to the right, a NS_STEP a tick (nightshift.c). Auto From and Auto Until, beside
+ * that row, open it too (XFADE_AUTO and + 1): no switch, the time Auto starts and ends at, shown as
+ * the bar's clock shows one (hour_text); the wheel steps NS_TICK minutes and a drag lands on a
+ * quarter hour. Light Mode's page (DISPLAY_LIGHT) has the same two rows for Light Mode's Auto
+ * (XFADE_AUTO + 2 and + 3). The Stereo Width row in Channels opens the page without a switch
+ * (XFADE_WIDTH). The slider runs from 50% to 150% in 5% steps.
+ * Mono Audio's row lives here too (mono_sync). Crossfade fades only with
  * stock's Gapless on, so turning it on turns Gapless on and, while it is on, Gapless's row stays on
  * (gapless_on, gapless_click, xfade_boot). */
 #include "offsets.inc"
@@ -33,13 +34,15 @@
 #define RS_MAX 120
 #define RS_DEFAULT 30
 
-static int feed_level;          /* Crossfeed: the level demo last wrote to CROSSFEED_FILE */
-static volatile int *feed_flag; /* its shared int, made on the first change */
+/* A level hciplayer's filter maps: what demo last wrote, and its shared int, made on the first
+ * change */
+typedef struct {
+    int last;
+    volatile int *flag;
+} level_file;
 static struct {
     int read, on, seconds, done, key[8], stops, counted;
-    /* 0 Crossfade, 1 Wheel sensitivity, 2 Resume Songs, 3 Night Shift, 4 and 5 its Auto times,
-     * 6 and 7 Light Mode's Auto times */
-    int ctx;
+    int ctx;             /* the setting whose page it is (XFADE_LENGTH and on) */
     int was[2], setting; /* the page's values last saved (xfade_save); refresh's own set */
     int rs_read, rs_min;
     int opt_read[2], opt[2]; /* Mono Audio (0) and Swap L/R (1) */
@@ -79,7 +82,7 @@ static void wheel_text(widget_t *label) {
     widget_set_text_utf8(label, t);
 }
 
-/* Display's row (settings.c ringnav_display makes it): the label, named for refresh(). */
+/* Controls' row (settings.c ringnav_display makes it): the label, named for refresh(). */
 void wheel_row(widget_t *label) {
     widget_set_name(label, WHEEL_ROW);
     wheel_text(label);
@@ -138,8 +141,8 @@ static void hour_text(char *t, unsigned size, int minute) {
     else
         tk_snprintf(t, size, hour < 12 ? tr("%d:%02d AM") : tr("%d:%02d PM"), h12, minute % 60);
 }
-/* The Autos' times (auto_time's i), xf.ctx 4 on: their pages' titles and their rows' labels'
- * names. */
+/* The Autos' times (auto_time's i), xf.ctx XFADE_AUTO on: their pages' titles and their rows'
+ * labels' names. */
 static const char *const at_title[] = { N_("Auto From"), N_("Auto Until") }, *const at_row[] = {
     "label_nightfrom", "label_nighttill", "label_lightfrom", "label_lighttill"
 };
@@ -182,7 +185,7 @@ static volatile int *shared_int(const char *tmp, const char *path) {
 int press_natural __attribute__((section(".scratch")));
 static int press_word(void) {
     unsigned type = *(volatile unsigned *)MCL_TYPE;
-    if (!(type == 1 || (type & 0xf000) == 0xf000)) return 0;
+    if (!local_class(type)) return 0;
     if (!xf.press_file) xf.press_file = shared_int(PRESS_FILE ".tmp", PRESS_FILE);
     return xf.press_file != 0;
 }
@@ -230,38 +233,66 @@ void peq_chain(void) {
  * Audio for hciplayer's filter and q2video, which map it (peq_player.c, video.c), so a change is
  * heard at once. The filter mixes after the EQ. */
 static const char *const opt_key[2] = { "MONO", "SWAPLR" };
+static const char *const mono_modes[] = { N_("Off"), N_("Both"), N_("Left"), N_("Right") };
+static const int opt_count[] = { 4, 2 };
 int opt_on(int k) {
-    if (!xf.opt_read[k]) xf.opt[k] = config_value("Q2POD", opt_key[k], 2, 0), xf.opt_read[k] = 1;
+    if (!xf.opt_read[k]) {
+        xf.opt[k] = config_value("Q2POD", opt_key[k], opt_count[k], 0);
+        xf.opt_read[k] = 1;
+    }
     return xf.opt[k];
 }
 void mono_sync(void) {
-    if (!xf.opt_flag[1] && opt_on(1)) xf.opt_flag[1] = shared_int(SWAP_FILE ".tmp", SWAP_FILE);
-    if (xf.opt_flag[1]) *xf.opt_flag[1] = opt_on(1);
-    if (opt_on(1)) peq_chain();
-    if (!xf.opt_flag[0] &&
-        (!opt_on(0) || !(xf.opt_flag[0] = shared_int(MONO_FILE ".tmp", MONO_FILE))))
-        return; /* no file reads as off */
-    *xf.opt_flag[0] = opt_on(0);
-    if (opt_on(0)) peq_chain();
+    int swap = opt_on(1);
+    if (!xf.opt_flag[1] && swap) xf.opt_flag[1] = shared_int(SWAP_FILE ".tmp", SWAP_FILE);
+    if (xf.opt_flag[1]) *xf.opt_flag[1] = swap;
+    if (swap) peq_chain();
+    int mono = opt_on(0);
+    if (!xf.opt_flag[0] && mono) xf.opt_flag[0] = shared_int(MONO_FILE ".tmp", MONO_FILE);
+    if (xf.opt_flag[0]) {
+        *xf.opt_flag[0] = mono;
+        if (mono) peq_chain();
+    }
 }
 
-/* Crossfeed (crossfeed.c): the level for the output playing, which hciplayer's filter mixes:
- * Playback's setting (POD_CROSSFEED) on a headphone output, 0 on Line Out, USB and with nothing
- * plugged in. Called from the 500 ms output poll (headset_eq_poll), so a change is within a second;
- * the file is written only when the level changes, and not made until a level is on; one a demo
- * before this left in /tmp is written over. */
-void crossfeed_sync(void) {
-    int setting = pod_value(POD_CROSSFEED), level = setting && headset_headphones() ? setting : 0;
-    if (level) peq_chain(); /* as Mono Audio's: the filter in the chain while it is on */
-    if (level == feed_level && (feed_flag || access(CROSSFEED_FILE, 0) != 0)) return;
-    if (!feed_flag && !(feed_flag = shared_int(CROSSFEED_FILE ".tmp", CROSSFEED_FILE)))
+/* A level for hciplayer's filter, put in the chain while it is on, as Mono Audio's. The file is
+ * written only when the level changes, and not made until one is on; one a demo before this left in
+ * /tmp is written over. */
+static void level_sync(level_file *f, int level, const char *tmp, const char *path) {
+    if (level) peq_chain();
+    if (level == f->last && (f->flag || access(path, 0) != 0)) return;
+    if (!f->flag && !(f->flag = shared_int(tmp, path)))
         return; /* nothing made yet: tried again at the next poll */
-    *feed_flag = feed_level = level;
+    *f->flag = f->last = level;
+}
+
+/* Width and Dynamics follow every stereo output. The headphone effects share a selector, so a
+ * preset or the 500 ms output poll can never ask hciplayer to run both at once. */
+void crossfeed_sync(void) {
+    static level_file feed;
+    int level = pod_value(POD_CROSSFEED), mode = pod_value(POD_SURROUND);
+    int width = pod_value(POD_WIDTH);
+    if (surround_active(level, mode)) level = FEED_SURROUND;
+    if (level && !headset_headphones()) level = 0;
+    if (width != WIDTH_NORMAL) level |= (width + 1) << WIDTH_SHIFT;
+    if (width_percent(width) > 100 && pod_value(POD_WIDTH_MODE)) level |= WIDTH_SMART;
+    level |= pod_value(POD_DYNAMICS) << DYNAMICS_SHIFT;
+    level_sync(&feed, level, CROSSFEED_FILE ".tmp", CROSSFEED_FILE);
+}
+/* Night Listening (night_listening.c): Playback's setting (POD_NIGHT_LISTENING) on every output, at
+ * the same poll. */
+void night_listening_sync(void) {
+    static level_file night;
+    level_sync(&night, pod_value(POD_NIGHT_LISTENING), NIGHT_LISTENING_FILE ".tmp",
+               NIGHT_LISTENING_FILE);
 }
 
 static void opt_text(int k) {
-    if (xf.opt_label[k])
-        list_toggle(xf.opt_label[k], k ? tr("Swap L/R") : tr("Mono Audio"), opt_on(k));
+    if (!xf.opt_label[k]) return;
+    if (k)
+        list_toggle(xf.opt_label[k], tr("Swap L/R"), opt_on(k));
+    else
+        list_value(xf.opt_label[k], tr("Mono Audio"), tr(mono_modes[opt_on(k)]));
 }
 
 /* Playback's rows (settings.c ringnav_audioset makes them): the label, kept for opt_click and let
@@ -277,7 +308,7 @@ static void opt_row(widget_t *label, int k) {
     opt_text(k);
 }
 static int opt_click(int k) {
-    xf.opt[k] = !opt_on(k);
+    xf.opt[k] = (opt_on(k) + 1) % opt_count[k];
     write_int_config(xf.opt[k], "Q2POD", opt_key[k]);
     mono_sync();
     opt_text(k);
@@ -311,8 +342,13 @@ void xfade_gapless_row(widget_t *view) {
     if (sw) widget_on(P(sw, W_PARENT), EVT_CLICK, gapless_click, 0);
 }
 /* config_init, before it loads stock's Gapless (playback.c ringnav_bootmode): Crossfade saved on,
- * so is Gapless, which stock then loads and sets. */
+ * so is Gapless, which stock then loads and sets. A fade an earlier demo left in /tmp goes first (a
+ * takeover app ran since), its Mono Audio and Swap L/R too: the new player would map them and never
+ * see this demo's. */
 void xfade_boot(void) {
+    unlink(XFADE_FILE);
+    unlink(MONO_FILE);
+    unlink(SWAP_FILE);
     settings();
     if (xf.on && config_value("PLAYSET", "GAPLESS", 2, 0) != 1)
         write_int_config(1, "PLAYSET", "GAPLESS");
@@ -321,23 +357,28 @@ void xfade_boot(void) {
 /* The slider's value: the sensitivity; Resume's minutes, RS_MIN - 5 for Off; Night Shift's steps
  * below NS_COOL, on or off; an Auto's time; or 0 for Off, else the length. */
 static int value(void) {
-    if (xf.ctx >= 4) return auto_time(xf.ctx - 4);
-    if (xf.ctx == 3) return (NS_COOL - night_kelvin()) / NS_STEP;
-    if (xf.ctx == 2) return resume_min() ? resume_min() : RS_MIN - 5;
-    return xf.ctx ? wheel_pct() : xf.on ? xf.seconds : 0;
+    if (xf.ctx == XFADE_WIDTH) return width_step(pod_value(POD_WIDTH));
+    if (xf.ctx >= XFADE_AUTO) return auto_time(xf.ctx - XFADE_AUTO);
+    if (xf.ctx == XFADE_NIGHT) return (NS_COOL - night_kelvin()) / NS_STEP;
+    if (xf.ctx == XFADE_RESUME) return resume_min() ? resume_min() : RS_MIN - 5;
+    return xf.ctx != XFADE_LENGTH ? wheel_pct() : xf.on ? xf.seconds : 0;
 }
 /* a tick or +/-, by xf.ctx */
-static const int steps[] = { 1, 10, 5, 1, NS_TICK, NS_TICK, NS_TICK, NS_TICK };
+static const int steps[] = { 1, 10, 5, 1, NS_TICK, NS_TICK, NS_TICK, NS_TICK, 1 };
 
 /* Whether the page has its switch: Crossfade's and Night Shift's. */
-static int switched(void) { return xf.ctx == 0 || xf.ctx == 3; }
+static int switched(void) { return xf.ctx == XFADE_LENGTH || xf.ctx == XFADE_NIGHT; }
 
 /* The page's keys by xf.ctx and their values now; Night Shift's are nightshift.c's (night_save). */
 static const char *const page_key[3][2] = { { "XFADE", "XFADESEC" },
                                             { "WHEELSENSITIVITY" },
                                             { "RESUMEMIN" } };
 static void page_values(int *v) {
-    v[0] = xf.ctx == 2 ? resume_min() : xf.ctx ? wheel_pct() : xf.on;
+    if (xf.ctx == XFADE_WIDTH) {
+        v[0] = value();
+        return;
+    }
+    v[0] = xf.ctx == XFADE_RESUME ? resume_min() : xf.ctx != XFADE_LENGTH ? wheel_pct() : xf.on;
     v[1] = xf.seconds;
 }
 /* The page's choice into config.ini: each tick applies at once (the fade, the wheel, the tint) but
@@ -350,7 +391,17 @@ void xfade_save(void) {
     /* no config.ini: Reset Settings Only removed it before its reboot, and stock's writer would
      * make a file of this one key (as volume_save_flush) */
     if (!xf.page || access("/mnt/data/config.ini", 0)) return;
-    if (xf.ctx >= 3) {
+    if (xf.ctx == XFADE_WIDTH) {
+        if (value() != xf.was[0]) {
+            if (write_int_config(pod_value(POD_WIDTH), "Q2POD", pod_key(POD_WIDTH))) {
+                width_preview(width_id(xf.was[0]));
+                toast(tr("Could not save setting"));
+            } else
+                xf.was[0] = value();
+        }
+        return;
+    }
+    if (xf.ctx >= XFADE_NIGHT) {
         night_save();
         return;
     }
@@ -364,29 +415,31 @@ void xfade_save(void) {
 
 /* The page and the rows from xf. */
 static void refresh(void) {
-    if (!xf.ctx) gapless_on(); /* at once, a drag too: a drag plays its value */
+    if (xf.ctx == XFADE_LENGTH) gapless_on(); /* at once, a drag too: a drag plays its value */
     widget_t *row = widget_lookup(window_manager(), XF_ROW, 1);
     if (row) row_text(row);
     if ((row = widget_lookup(window_manager(), WHEEL_ROW, 1))) wheel_text(row);
     if ((row = widget_lookup(window_manager(), RS_ROW, 1))) rs_text(row);
-    if (xf.ctx == 3) {
+    if (xf.ctx == XFADE_NIGHT) {
         if ((row = widget_lookup(window_manager(), NS_ROW, 1))) night_text(row);
         if ((row = widget_lookup(window_manager(), ND_ROW, 1))) night_text(row);
-    } else if (xf.ctx >= 4) {
-        int i = xf.ctx - 4;
+    } else if (xf.ctx >= XFADE_AUTO && xf.ctx < XFADE_WIDTH) {
+        int i = xf.ctx - XFADE_AUTO;
         if ((row = widget_lookup(window_manager(), at_row[i], 1))) hours_text(row, i);
     }
     if (!xf.page) return;
     char t[32];
     const char *shown = t; /* a number, or a word translated */
-    if (xf.ctx >= 4)
+    if (xf.ctx == XFADE_WIDTH)
+        tk_snprintf(t, sizeof t, "%d%%", width_percent(pod_value(POD_WIDTH)));
+    else if (xf.ctx >= XFADE_AUTO)
         hour_text(t, sizeof t, value());
-    else if (xf.ctx == 1)
+    else if (xf.ctx == XFADE_WHEEL)
         tk_snprintf(t, sizeof t, "%d%%", wheel_pct());
-    else if (xf.ctx == 2) {
+    else if (xf.ctx == XFADE_RESUME) {
         tk_snprintf(t, sizeof t, "%d min", xf.rs_min);
         if (!xf.rs_min) shown = tr("Off");
-    } else if (xf.ctx == 3) {
+    } else if (xf.ctx == XFADE_NIGHT) {
         tk_snprintf(t, sizeof t, "%dK", night_kelvin());
         shown = night_on() == 2 ? tr("Auto") : night_on() ? t : tr("Off");
         image_base_set_image(xf.sw, night_on() ? "switch_on" : "switch_off");
@@ -405,22 +458,26 @@ static void refresh(void) {
 }
 
 static void take(int n) {
-    if (xf.ctx >= 4) { /* shown at once in Auto, saved as the rest (xfade_save) */
+    if (xf.ctx == XFADE_WIDTH) {
+        n = n < 0 ? 0 : n >= WIDTH_STEPS ? WIDTH_STEPS - 1 : n;
+        if (n == value()) return;
+        width_preview(width_id(n));
+    } else if (xf.ctx >= XFADE_AUTO) { /* shown at once in Auto, saved as the rest (xfade_save) */
         int top = value() > NS_DAY - NS_TICK ? value() : NS_DAY - NS_TICK; /* a later one, kept */
         n = n < 0 ? 0 : n > top ? top : n;
         if (n == value()) return;
-        auto_set(xf.ctx - 4, n);
-    } else if (xf.ctx == 3) { /* a move turns it on, Auto kept */
+        auto_set(xf.ctx - XFADE_AUTO, n);
+    } else if (xf.ctx == XFADE_NIGHT) { /* a move turns it on, Auto kept */
         int top = (NS_COOL - NS_WARM) / NS_STEP;
         n = n < 0 ? 0 : n > top ? top : n;
         if (n == value() && night_on()) return;
         /* shown at once, saved as the rest (xfade_save) */
         night_set(night_on() ? night_on() : 1, NS_COOL - n * NS_STEP);
-    } else if (xf.ctx == 2) {
+    } else if (xf.ctx == XFADE_RESUME) {
         n = n < RS_MIN ? 0 : n > RS_MAX ? RS_MAX : (n + 2) / 5 * 5; /* the nearest five */
         if (n == resume_min()) return;
         xf.rs_min = n;
-    } else if (xf.ctx) {
+    } else if (xf.ctx != XFADE_LENGTH) {
         wheel_set_pct(n); /* rounds and clamps; refresh snaps the slider to the ten */
     } else {
         n = n < 0 ? 0 : n > XF_MAX ? XF_MAX : n;
@@ -433,7 +490,7 @@ static void take(int n) {
 
 static int toggle(void *ctx, event_t *event) {
     if (!switched()) return 0;
-    if (xf.ctx == 3)
+    if (xf.ctx == XFADE_NIGHT)
         night_set((night_on() + 1) % 3, night_kelvin()); /* Off, On, Auto */
     else
         xf.on = !xf.on;
@@ -448,7 +505,8 @@ static int step(void *ctx, event_t *event) {
 static int slid(void *ctx, event_t *event) {
     if (xf.setting) return 0;
     int n = widget_get_prop_int(xf.slider, "value", value());
-    if (xf.ctx >= 4) n = (n + 7) / 15 * 15, n = n > NS_DAY - 15 ? NS_DAY - 15 : n; /* a quarter */
+    if (xf.ctx >= XFADE_AUTO && xf.ctx < XFADE_WIDTH)
+        n = (n + 7) / 15 * 15, n = n > NS_DAY - 15 ? NS_DAY - 15 : n; /* a quarter */
     take(n);
     return 0;
 }
@@ -462,11 +520,10 @@ static int gone(void *ctx, event_t *event) {
 
 int xfade_page(widget_t *top) { return xf.page && top == xf.page; }
 
-/* The row's click: stock's Boot volume page, its handlers swapped for these; ctx 1 for Wheel
- * sensitivity's row, 2 for Resume Songs', 3 for Night Shift's, 4 and 5 for its From and Until, 6
- * and 7 for Light Mode's. */
+/* The row's click: stock's Boot volume page, its handlers swapped for these; ctx the setting
+ * (XFADE_LENGTH and on). */
 int xfade_open(void *ctx, event_t *event) {
-    int mode = (int)(long)ctx, wheel = mode == 1;
+    int mode = (int)(long)ctx, wheel = mode == XFADE_WHEEL;
     settings();
     if (xf.page) return 0;
     widget_t *wm = window_manager(), *below = window_manager_get_top_window(wm);
@@ -497,11 +554,12 @@ int xfade_open(void *ctx, event_t *event) {
     widget_on(xf.slider, EVT_VALUE_CHANGING, slid, 0);
     widget_on(xf.slider, EVT_VALUE_CHANGED, slid, 0);
     widget_on(page, EVT_DESTROY, gone, page);
-    widget_set_text_utf8(title, mode >= 4   ? tr(at_title[mode & 1])
-                                : mode == 3 ? tr("Night Shift")
-                                : mode == 2 ? tr("Resume Songs")
-                                : wheel     ? tr("Wheel Sensitivity")
-                                            : tr("Crossfade"));
+    widget_set_text_utf8(title, mode == XFADE_WIDTH    ? tr("Stereo Width")
+                                : mode >= XFADE_AUTO   ? tr(at_title[(mode - XFADE_AUTO) & 1])
+                                : mode == XFADE_NIGHT  ? tr("Night Shift")
+                                : mode == XFADE_RESUME ? tr("Resume Songs")
+                                : wheel                ? tr("Wheel Sensitivity")
+                                                       : tr("Crossfade"));
     /* Stock shows and enables it only while Boot volume's switch is on: disabled, touch misses the
      * slider and +/- (#140). */
     widget_set_visible(xf.view, 1, 0);
@@ -510,15 +568,16 @@ int xfade_open(void *ctx, event_t *event) {
     xf.ctx = mode;
     page_values(xf.was);
     if (!switched()) widget_set_visible(xf.sw, 0, 0);
-    slider_set_min(xf.slider, mode == 2 ? RS_MIN - 5 : wheel ? WHEEL_PCT_MIN : 0);
-    slider_set_max(xf.slider, mode >= 4   ? NS_DAY - NS_TICK
-                              : mode == 3 ? (NS_COOL - NS_WARM) / NS_STEP
-                              : mode == 2 ? RS_MAX
-                              : wheel     ? 200
-                                          : XF_MAX);
+    slider_set_min(xf.slider, mode == XFADE_RESUME ? RS_MIN - 5 : wheel ? WHEEL_PCT_MIN : 0);
+    slider_set_max(xf.slider, mode == XFADE_WIDTH    ? WIDTH_STEPS - 1
+                              : mode >= XFADE_AUTO   ? NS_DAY - NS_TICK
+                              : mode == XFADE_NIGHT  ? (NS_COOL - NS_WARM) / NS_STEP
+                              : mode == XFADE_RESUME ? RS_MAX
+                              : wheel                ? 200
+                                                     : XF_MAX);
     slider_set_step(xf.slider, steps[mode]);
     xf.page = page;
-    if (switched()) slider_centre_hint(page, mode == 3);
+    if (switched()) slider_centre_hint(page, mode == XFADE_NIGHT);
     refresh();
     return 0;
 }
@@ -546,6 +605,12 @@ int xfade_key(widget_t *top, unsigned key) {
     return 1;
 }
 
+/* A DSF, DSDIFF or SACD ISO, by its extension. */
+int dsd_path(const char *p) {
+    const char *e = p ? strrchr(p, '.') : 0;
+    return e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff") || !strcasecmp(e, ".iso"));
+}
+
 /* playback_poll, each UI pass: the next change's fade into XFADE_FILE, made whole under another
  * name first as the visualizer's tap is. A fade only when Crossfade and stock's Gapless are on and
  * the next track is another album's (album_cmp), so albums stay gapless; stock Shuffle's next
@@ -556,10 +621,10 @@ int xfade_key(widget_t *top, unsigned key) {
  * its modal toast, passes running under it, before it plays the next (on_wm_timer_dialog,
  * 0x4f54a0). A stop during a toast isn't counted. */
 static int fades_into(void *r) {
-    const char *p = P(r, REC_PATH), *e = p ? strrchr(p, '.') : 0;
+    const char *p = P(r, REC_PATH);
     unsigned st[36];
     /* DSD skips the filter; a missing or empty file never plays: nothing would mix the tail */
-    if (e && (!strcasecmp(e, ".dsf") || !strcasecmp(e, ".dff") || !strcasecmp(e, ".iso"))) return 0;
+    if (dsd_path(p)) return 0;
     /* over 2 GB, o32's stat fails: that's a file */
     return !p || p[0] != '/' || (!access(p, 0) && (__xstat(3, p, st) || st[12]));
 }

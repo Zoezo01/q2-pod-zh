@@ -1,5 +1,6 @@
 /* Home (docs/ipod.md): its art and the pan, the pane beside the list, its lists and their layout;
  * and Classic's Now Playing art, slanted, which shares the pan's filter. */
+#include "card_paths.h"
 #include "coverflow.h"
 
 /* Home's without a theme's pane (home_pane_paint), at 290px (stock's: 110) */
@@ -15,6 +16,10 @@ static struct {
     unsigned key, repaint; /* repaint: the timer of home_repaint */
     /* drift: home_drift's timer; drift_ms: the pan's phase, ms shown */
     unsigned drift, drift_ms, drift_last;
+    /* what tex shows, 0 unknown: the player's file, held open, its cover_stamp and the paper
+     * under it (cover_same), and the album (tags_key) */
+    void *from;
+    unsigned written, paper, album;
     /* home_tex's zoomed cover (tw 0: the still stock image, which never pans) and the panel's
      * frame, drawn from it at du dv (1/256 px, -1 for none yet); ring: home_render's rows */
     unsigned *tex;
@@ -26,7 +31,7 @@ static struct {
         *row_label; /* a Streaming row's image and name widgets, found once per row */
     void *svc;      /* a card app's icon at the pane's size (pane_scaled), its name */
     char svc_name[72];
-    /* the Shortcut's card app's pane.png in the theme's look (pane_app), its file and look; look
+    /* a Home app's pane.png in the theme's look (pane_app), its file and look; look
      * -1: the file can't be drawn */
     void *app;
     char app_name[72];
@@ -43,17 +48,20 @@ static struct {
     unsigned ring[4][HOME_PW];
     int clip[4]; /* the canvas clip while the art paints, restored after */
     int clipped;
-    int playing; /* Now Playing's row shown, as last laid out (queue_loaded) */
+    int playing;    /* Now Playing's row shown, as last laid out (queue_loaded) */
+    widget_t *view; /* main list's scroll view */
+    int content;    /* height of its shown rows only */
+    int pin;        /* home.stream holds PIN_APPS, PIN_GAMES or 0 for Streaming */
 } home __attribute__((section(".scratch")));
-extern int ipod_home(void), ipod_home_shown(void), shortcut_is_app(void),
-    home_shortcut_open(void *, event_t *), home_lib_on(void), row_preview_on(void),
-    show_q2pod(void), library_search(void);
-extern void library_rows(widget_t *list), stream_rows(widget_t *list);
+extern int ipod_home(void), ipod_home_shown(void), pinned_shown(void), shortcut_is_app(void),
+    home_shortcut_open(void *, event_t *), home_pinned_open(void *, event_t *), home_lib_on(void),
+    row_preview_on(void), show_q2pod(void);
+extern void view_still(widget_t *w);
+extern void library_rows(widget_t *list), home_app_rows(widget_t *list, int target, int previous);
 extern void home_pane_read(int *services, int *games, int *free_tenths);
 extern int msg_counting(void);
 extern unsigned flat_ink[2]; /* flat.c */
-extern const char *ipod_home_shortcut(void), *shortcut_app(void);
-/* Split's menu width; the art fills the rest. */
+extern const char *ipod_home_shortcut(void), *shortcut_app(void), *pinned_app(void);
 
 /* player_parsecover_thd writes the playing track's cover and then sets g_playcover_type, as Now
  * Playing reads it: 1 embedded, 2 folder image, 4 downloaded; 0 while parsing or stopped, 3 none.
@@ -62,18 +70,24 @@ static const char *const player_covers[] = { 0, "file://" PEQ_ROOT "/tmp/coverpi
                                              "file://" PEQ_ROOT "/tmp/externpic.jpg", 0,
                                              "file://" PEQ_ROOT "/tmp/externpic.jpg" };
 
+/* A file's size and modification time, of its o32 stat: st_size word 12, st_mtime word 16, its
+ * nanoseconds 17. */
+static unsigned cover_stamp(const unsigned st[36]) {
+    return hash_bytes(hash_bytes(FNV_SEED, (const unsigned char *)&st[12], 4),
+                      (const unsigned char *)&st[16], 8);
+}
+
 /* The player's file (now_cover's) as last written: its size and modification time, 0 for none. The
  * art's keys take it: a card app's URL queue has no path and a cover by URL leaves g_lastcover_url
  * empty, so type and path are the same for every song, and stock clears its request before the
  * download, so only the file tells one song's cover from the last, even one downloaded after the
  * next song's request. The cover thread waits 100 ms between covers, so two writes never share a
- * time. o32 stat: st_size word 12, st_mtime word 16, its nanoseconds 17.
+ * time.
  * ponytail: a stat of tmpfs each time a key is made. */
 unsigned now_cover_written(const char *file) {
     unsigned st[36];
     if (!file || __xstat(3, file + 7, st)) return 0; /* past "file://" */
-    return hash_bytes(hash_bytes(FNV_SEED, (const unsigned char *)&st[12], 4),
-                      (const unsigned char *)&st[16], 8);
+    return cover_stamp(st);
 }
 
 /* The player's cover of r: its type once the cover thread has parsed r (g_lastcover_url is its
@@ -101,7 +115,8 @@ static int drift_at(int range, unsigned period) {
     return (int)((unsigned)range * 256 * ((t < period ? t : 2 * period - t) >> 4) / (period >> 4));
 }
 
-/* Where the panel's top left is in the zoomed cover, in 1/256 px: the old crop, then the pan. */
+/* Where the panel's top left is in home.tex, in 1/256 px: the old crop's place there (u0 v0: the
+ * columns the pan never reaches are left out), then the pan. */
 static int pan_u(void) { return home.u0 * 256 + drift_at(home.rx, DRIFT_X_MS); }
 static int pan_v(void) { return home.v0 * 256 + drift_at(home.ry, DRIFT_Y_MS); }
 
@@ -125,7 +140,8 @@ enum {
     PANE_STREAM,
     PANE_SETTINGS,
     PANE_SERVICE, /* Streaming's list: home.row's icon and name */
-    PANE_SLEEP    /* the Shortcut's Sleep Timer: Settings' icon, no caption */
+    PANE_SLEEP,   /* the Shortcut's Sleep Timer: Settings' icon, no caption */
+    PANE_PINNED   /* distinct from the Shortcut so moving between apps repaints */
 };
 static const char *const pane_icons[] = { "classic_light_note",        "classic_light_note",
                                           "classic_light_icon_note",   "classic_light_icon_stack",
@@ -137,6 +153,7 @@ static int pane_covers(void) { return home.kind <= PANE_LIBRARY && !home.pane; }
  * ink's (_l) on the light half's pane; a flat pane that doesn't follow the rows shows the note. */
 static const char *pane_art(unsigned kind, char *to, unsigned size) {
     if (kind == PANE_SLEEP) kind = PANE_SETTINGS;
+    if (kind == PANE_PINNED) kind = PANE_GAMES;
     if (!flat_pages()) return pane_icons[kind];
     const char *name = pane_icons[kind] + sizeof "classic_light_" - 1;
     if (!theme()->pane_icon_x || !tk_strcmp(name, "icon_note"))
@@ -150,8 +167,9 @@ static const char *pane_art(unsigned kind, char *to, unsigned size) {
  * that shows it. */
 static int drift_live(void) {
     widget_t *wm = window_manager();
-    return home.tw && pane_covers() && g_backlight_status && !g_lockscreen_pageflag &&
-           window_manager_get_top_window(wm) == home.win && !window_manager_is_animating(wm);
+    return !pod_value(POD_REDUCE_MOTION) && home.tw && pane_covers() && g_backlight_status &&
+           !g_lockscreen_pageflag && window_manager_get_top_window(wm) == home.win &&
+           !window_manager_is_animating(wm);
 }
 
 /* The pan's step; once it no longer shows the timer goes, and the next Home paint arms it again
@@ -179,11 +197,24 @@ static void home_fit(unsigned w, unsigned h, int *fw, int *fh) {
     }
 }
 
-/* home_sharpen's kernel on one channel, the low byte of each texel given: inlined a channel, as a
- * loop over the three would shift by a variable and branch for every one. */
+/* home_sharpen's green channel, shifted down to the low byte. */
 HOT unsigned sharpened(unsigned prev, unsigned c, unsigned next) {
     int v = (6 * (int)(c & 255) - (int)(prev & 255) - (int)(next & 255) + 2) >> 2;
     return (unsigned)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+/* Sharpen red and blue together. Add 1024 before the two subtractions in each halfword.
+ * The biased sum is 516..2556, so neither half can borrow from the other. Bit 10 marks
+ * 1024..2047 (keep the rounded byte), bit 11 clips to 255, neither clips to 0. */
+HOT unsigned sharpen_rb(unsigned prev, unsigned c, unsigned next) {
+    unsigned mask = 0xff00ff;
+    unsigned v = 6 * (c & mask) + 0x04020402u - (prev & mask) - (next & mask);
+    unsigned keep = v & 0x04000400u, high = v & 0x08000800u;
+    return ((v >> 2 & (keep - (keep >> 10))) | (high - (high >> 11))) & mask;
+}
+
+HOT unsigned sharpen_pixel(unsigned prev, unsigned c, unsigned next) {
+    return 0xff000000u | sharpen_rb(prev, c, next) | sharpened(prev >> 8, c >> 8, next >> 8) << 8;
 }
 
 /* [-1,6,-1]/4 along n opaque texels step apart, in place, rounded and clamped a channel; the ends
@@ -192,57 +223,109 @@ HOT unsigned sharpened(unsigned prev, unsigned c, unsigned next) {
  * blurs every phase about alike but is soft on its own; this brings the detail back, about twice
  * the old [1,2,1]/4 and bilinear's, and the pulse stays small (a tenth of the sharpness on a
  * photo, a fifth on lettering).
- * ponytail: the frame costs about 2.3x the bilinear's, five a second while Home is lit; an exact
+ * ponytail: the frame costs more than bilinear, five a second while Home is lit. An exact
  * cubic-spline prefilter (an IIR each way) sharpens no more than this does here. */
 void home_sharpen(unsigned *t, int n, int step) { /* test/coverflow.py */
-    unsigned prev = t[0];
-    for (int i = 0; i < n; ++i) {
-        unsigned c = t[i * step], next = i + 1 < n ? t[(i + 1) * step] : c;
-        t[i * step] = 0xff000000u | sharpened(prev, c, next) |
-                      sharpened(prev >> 8, c >> 8, next >> 8) << 8 |
-                      sharpened(prev >> 16, c >> 16, next >> 16) << 16;
-        prev = c;
+    if (n <= 0) return;
+    unsigned prev = *t, c = prev;
+#pragma GCC unroll 2
+    while (--n) {
+        unsigned next = t[step];
+        *t = sharpen_pixel(prev, c, next);
+        prev = c, c = next;
+        t += step;
     }
+    *t = sharpen_pixel(prev, c, c);
 }
 
-/* The decoded image (data, stride, channel order o, w x h) box filtered to aw x ah texels at out,
- * ostride texels a row, over paper (a texel, red low). Alpha-weighted sums, so only the average
- * divides; at most 4 x 4 samples a texel, so a huge embedded cover filters as quickly as a small
- * one. */
+/* The high word of sum * ceil(2^32 / n) gives sum / n exactly. The rounding adds
+ * less than sum / 2^32, below 1/n since sum <= 255*n and n <= 16*255. */
+HOT unsigned box_mean(unsigned sum, unsigned inv) {
+    return (unsigned)(((unsigned long long)sum * inv) >> 32);
+}
+
+/* The decoded image (data, stride, channel order o, w x h) box filtered to aw x ah texels, the cols
+ * columns from left alone at out, ostride texels a row, over paper (a texel, red low).
+ * Alpha-weighted sums, so only the average divides; at most 4 x 4 samples a texel, so a huge
+ * embedded cover filters as quickly as a small one. */
 static void box_filter(const unsigned char *data, unsigned stride, const unsigned char *o,
-                       unsigned w, unsigned h, unsigned *out, int ostride, int aw, int ah,
-                       unsigned paper) {
+                       unsigned w, unsigned h, unsigned *out, int ostride, int aw, int ah, int left,
+                       int cols, unsigned paper) {
+    /* The colours are consecutive in every supported bitmap, with alpha first or last. */
+    unsigned first = o[3] == 0;
+    int alpha = (int)o[3] - (int)first, reverse = o[0] > o[2];
     for (int y = 0; y < ah; ++y) {
         unsigned *px_out = out + y * ostride;
         unsigned y0 = (unsigned)y * h / (unsigned)ah, y1 = (unsigned)(y + 1) * h / (unsigned)ah;
         y1 += y1 == y0;
-        for (int x = 0; x < aw; ++x) {
-            unsigned x0 = (unsigned)x * w / (unsigned)aw, x1 = (unsigned)(x + 1) * w / (unsigned)aw;
-            x1 += x1 == x0;
-            unsigned r = 0, g = 0, b = 0, a = 0, n = 0, xs = (x1 - x0 + 3) / 4 * 4,
-                     ys = (y1 - y0 + 3) / 4;
-            for (unsigned sy = y0; sy < y1; sy += ys)
-                for (const unsigned char *px = data + sy * stride + x0 * 4,
-                                         *end = data + sy * stride + x1 * 4;
-                     px < end; px += xs, n += 255) {
-                    unsigned k = px[o[3]];
-                    r += px[o[0]] * k, g += px[o[1]] * k, b += px[o[2]] * k, a += k;
-                }
-            unsigned m = n - a;
-            /* NOLINTNEXTLINE(clang-analyzer-core.DivideZero): n >= 255: x1 > x0, y1 > y0 */
-            *px_out++ = 0xff000000u | (r + (paper & 255) * m) / n |
-                        (g + (paper >> 8 & 255) * m) / n << 8 |
-                        (b + (paper >> 16 & 255) * m) / n << 16;
+        unsigned ys = (y1 - y0 + 3) / 4, x0 = (unsigned)left * w / (unsigned)aw;
+        for (int x = left; x < left + cols; ++x) {
+            unsigned next = (unsigned)(x + 1) * w / (unsigned)aw, x1 = next + (next == x0);
+            unsigned r = 0, g = 0, b = 0, a = 0, n = 0;
+            /* Walk the row in bytes. Even when enlarging each box has 1..4 samples per axis. */
+            unsigned xs = 4 * ((x1 - x0 + 3) / 4);
+            unsigned sy = y0;
+            do {
+                const unsigned char *row = data + sy * stride + first;
+                unsigned sx = 4 * x0;
+#pragma GCC unroll 4
+                do {
+                    const unsigned char *px = row + sx;
+                    unsigned k = px[alpha];
+                    r += px[0] * k, g += px[1] * k, b += px[2] * k, a += k, n += 255;
+                    sx += xs;
+                } while (sx < 4 * x1);
+                sy += ys;
+            } while (sy < y1);
+            x0 = next; /* when enlarging, adjacent boxes can start at the same pixel */
+            if (reverse) {
+                unsigned tmp = r;
+                r = b, b = tmp;
+            }
+            unsigned m = n - a, inv = ~0u / n + 1;
+            if (m) {
+                r += (paper & 255) * m;
+                g += (paper >> 8 & 255) * m;
+                b += (paper >> 16 & 255) * m;
+            }
+            *px_out++ =
+                0xff000000u | box_mean(r, inv) | box_mean(g, inv) << 8 | box_mean(b, inv) << 16;
         }
     }
 }
 
-/* The cover at url, box filtered once to its fit zoomed DRIFT_ZOOM_PCT (home.tex, tw x th) and
+static void *slant_image(widget_t *w, const char *url, unsigned paper);
+
+/* The landing and the way back take their own copy in screen order by columns.
+ * Left can first need its frame and a texture twice the size in each direction.
+ * slant_image frees that texture before we allocate the copy. */
+unsigned *cf_player_art(widget_t *art, int size, int flat) {
+    if (size <= ART_SIZE || size > NP_CENT_ART) return 0;
+    const char *name = widget_get_prop_str(art, "image", "");
+    if (!name || !*name || !tk_strcmp(name, "play_defaultcover")) return 0;
+    unsigned need = (unsigned)size * (flat ? size : 4 * size + I(art, W_H));
+    if (mem_available_kb() < MP4_SPARE_KB + (need + 255) / 256) return 0;
+    unsigned original[64], *bitmap = original; /* bitmap_t */
+    if (!flat) {
+        bitmap = slant_image(art, name, scheme()->paper & 255);
+        if (!bitmap) return 0;
+    } else if (widget_load_image(art, name, bitmap))
+        return 0;
+    unsigned *tex = calloc((unsigned)(size * size), 4);
+    if (tex && !cf_pixels(bitmap, tex, (unsigned)size, CF_CLEAR, !flat)) {
+        free(tex);
+        return 0;
+    }
+    return tex;
+}
+
+/* The cover at url, box filtered once to its fit zoomed DRIFT_ZOOM_PCT (home.tex: only the tw
+ * columns the pan reaches, about two thirds of a square cover's) and
  * composited over the page as Coverflow's decode does, for the pan to draw from. It pans across
  * the zoom's margin only (rx ry), from the old crop (u0 v0), so its edges never show. 1 when it
  * pans, -1 when nothing loads, 0 for a 16-bit decode or a cover too long for DRIFT_TEXELS, which
  * the stock fill shows still. home.tex holds it inside a border of its edges, a texel left and
- * above and two right and below (aw + 3 texels a row): home_render reads that far past the panel.
+ * above and two right and below (tw + 3 texels a row): home_render reads that far past the panel.
  * ponytail: only the playing track's cover, no iPod slideshow of library covers or crossfades;
  * library thumbnails are too small for the panel, so each change would decode a full cover. Light
  * Mode's paper behind a transparent cover changes with the next cover. */
@@ -254,31 +337,37 @@ static int home_tex(const char *url) {
     int fw, fh;
     home_fit(w, h, &fw, &fh);
     int aw = fw * DRIFT_ZOOM_PCT / 100, ah = fh * DRIFT_ZOOM_PCT / 100;
+    /* The pan starts at column crop and goes aw - fw right. home_render reads one column left of
+     * the panel and two right of it, and home_sharpen one more a side. */
+    int crop = (fw - HOME_PW) / 2, left = crop > 2 ? crop - 2 : 0;
+    int cols = crop + aw - fw + HOME_PW + 3 - left;
+    if (cols > aw - left) cols = aw - left;
     const unsigned char *data = 0;
+    unsigned stride = bitmap_get_line_length(bitmap);
     if (!home.frame) home.frame = opaque_frame(HOME_PW, client_h(), 1);
-    if (home.frame && format < 4 && w && h && w <= 8192 && h <= 8192 && aw <= DRIFT_TEXELS / ah) {
+    if (home.frame && format < 4 && cover_rows_fit(w, h, stride, 8192) && aw <= DRIFT_TEXELS / ah) {
         free(home.tex);
-        home.tex = calloc((unsigned)(ah + 3) * (unsigned)(aw + 3), 4);
+        home.tex = calloc((unsigned)(ah + 3) * (unsigned)(cols + 3), 4);
         data = home.tex ? bitmap_lock_buffer_for_read(bitmap) : 0;
     }
     if (data) {
-        unsigned stride = bitmap_get_line_length(bitmap), paper = RGBA(flat_page()) & 0xffffff;
-        int ts = aw + 3;                   /* home.tex's row, its border included */
+        unsigned paper = RGBA(flat_page()) & 0xffffff;
+        int ts = cols + 3;                 /* home.tex's row, its border included */
         unsigned *tex = home.tex + ts + 1; /* texel 0, 0 */
-        box_filter(data, stride, at[format], w, h, tex, ts, aw, ah, paper);
+        box_filter(data, stride, at[format], w, h, tex, ts, aw, ah, left, cols, paper);
         bitmap_unlock_buffer(bitmap);
-        for (int y = 0; y < ah; ++y) home_sharpen(tex + y * ts, aw, 1);
-        for (int x = 0; x < aw; ++x) home_sharpen(tex + x, ah, ts);
+        for (int y = 0; y < ah; ++y) home_sharpen(tex + y * ts, cols, 1);
+        for (int x = 0; x < cols; ++x) home_sharpen(tex + x, ah, ts);
         for (int y = 0; y < ah; ++y) {
             unsigned *row = tex + y * ts;
-            row[-1] = row[0], row[aw] = row[aw + 1] = row[aw - 1];
+            row[-1] = row[0], row[cols] = row[cols + 1] = row[cols - 1];
         }
         /* then rows -1, ah and ah + 1, from the edge rows and their border */
         memcpy(home.tex, home.tex + ts, (unsigned)ts * 4);
         for (int y = ah + 1; y < ah + 3; ++y)
             memcpy(home.tex + y * ts, home.tex + ah * ts, (unsigned)ts * 4);
-        home.tw = aw, home.rx = aw - fw, home.ry = ah - fh;
-        home.u0 = (fw - HOME_PW) / 2, home.v0 = (fh - client_h()) / 2, home.du = -1;
+        home.tw = cols, home.rx = aw - fw, home.ry = ah - fh;
+        home.u0 = crop - left, home.v0 = (fh - client_h()) / 2, home.du = -1;
     }
     widget_unload_image(home.art, bitmap);
     return data != 0;
@@ -294,13 +383,13 @@ static void bspline_w(unsigned t, unsigned *w) {
 }
 
 /* Four opaque texels weighted w, rounded. Weights >= 0 summing to 256 keep each channel within
- * its 16 bits, so red and blue blend in one word. */
+ * its 16 bits, so red and blue blend in one word. Subtract their unrounded sum from the
+ * weighted pixels to leave green in bits 8..23. Alpha and unsigned wrap affect only higher bits. */
 HOT unsigned tap4(unsigned a, unsigned b, unsigned c, unsigned e, const unsigned *w) {
     unsigned rb = (a & 0xff00ffu) * w[0] + (b & 0xff00ffu) * w[1] + (c & 0xff00ffu) * w[2] +
-                  (e & 0xff00ffu) * w[3] + 0x800080u,
-             g = (a & 0xff00u) * w[0] + (b & 0xff00u) * w[1] + (c & 0xff00u) * w[2] +
-                 (e & 0xff00u) * w[3] + 0x8000u;
-    return 0xff000000u | (rb >> 8 & 0xff00ffu) | (g >> 8 & 0xff00u);
+                  (e & 0xff00ffu) * w[3];
+    unsigned g = a * w[0] + b * w[1] + c * w[2] + e * w[3] - rb;
+    return 0xff000000u | ((rb + 0x800080u) >> 8 & 0xff00ffu) | ((g + 0x8000u) >> 8 & 0xff00u);
 }
 
 /* The panel from the zoomed cover at u, v (1/256 px), so the pan moves by fractions of a pixel:
@@ -314,10 +403,17 @@ static void home_render(unsigned *d, int pitch, int u, int v) {
     const unsigned *s = home.tex + (v >> 8) * ts + (u >> 8); /* texel -1, -1 from u, v */
     for (int y = -3, h = client_h(); y < h; ++y, s += ts) {
         unsigned *o = home.ring[(y + 3) & 3];
-        for (int x = 0; x < HOME_PW; ++x) o[x] = tap4(s[x], s[x + 1], s[x + 2], s[x + 3], wx);
+        unsigned a = s[0], b = s[1], c = s[2];
+#pragma GCC unroll 4
+        for (int x = 0; x < HOME_PW; ++x) {
+            unsigned e = s[x + 3];
+            o[x] = tap4(a, b, c, e, wx);
+            a = b, b = c, c = e;
+        }
         if (y < 0) continue;
         const unsigned *r0 = home.ring[y & 3], *r1 = home.ring[(y + 1) & 3],
                        *r2 = home.ring[(y + 2) & 3], *r3 = home.ring[(y + 3) & 3];
+#pragma GCC unroll 4
         for (int x = 0; x < HOME_PW; ++x) d[x] = tap4(r0[x], r1[x], r2[x], r3[x], wy);
         d += pitch;
     }
@@ -335,6 +431,10 @@ static void home_paint(canvas_t *canvas) {
     }
     canvas_draw_image(canvas, home.frame, r, r);
 }
+
+/* Two opaque samples, halfway, rounding up. In each byte, OR minus half the differing
+ * bits gives the rounded average without a carry or borrow between colours. */
+HOT unsigned average(unsigned a, unsigned b) { return (a | b) - (((a ^ b) >> 1) & 0x7f7f7fu); }
 
 /* a to b by k of 256, per channel */
 HOT unsigned lerp(unsigned a, unsigned b, unsigned k) {
@@ -372,24 +472,31 @@ void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *te
                   u = t * (near - h) * far / (h * (near - far)), k = t / h;
             for (int y = 0; y < rows; ++y) {
                 /* the pixel's shares of the cover, the reflection and the paper, of 256 */
-                unsigned cover = bg, mirror = bg, w[4] = { 0, 0, 256, 0 };
+                unsigned out, cover = bg, cw = 0;
                 float a = y > top ? y : top, b = y + 1 < bot ? y + 1 : bot, q = (b - a) / 4;
                 if (b > a) {
-                    cover = lerp(bilerp(tex, t, u, (a + q - top) * k),
-                                 bilerp(tex, t, u, (b - q - top) * k), 128);
-                    w[0] = (unsigned)((b - a) * 256);
+                    cover = average(bilerp(tex, t, u, (a + q - top) * k),
+                                    bilerp(tex, t, u, (b - q - top) * k));
+                    cw = (unsigned)((b - a) * 256);
                 }
-                a = y > bot ? y : bot, b = y + 1 < bot + fade ? y + 1 : bot + fade, q = (b - a) / 4;
-                if (b > a) {
-                    unsigned s = lerp(bilerp(tex, t, u, t - (a + q - bot) * k),
-                                      bilerp(tex, t, u, t - (b - q - bot) * k), 128);
-                    mirror =
-                        lerp(bg, s, (unsigned)(SLANT_REFLECT_A * (1 - ((a + b) / 2 - bot) / fade)));
-                    w[1] = (unsigned)((b - a) * 256);
+                if (cw == 256)
+                    out = cover;
+                else {
+                    unsigned mirror = bg, mw = 0;
+                    a = y > bot ? y : bot, b = y + 1 < bot + fade ? y + 1 : bot + fade;
+                    if (b > a) {
+                        q = (b - a) / 4;
+                        unsigned s = average(bilerp(tex, t, u, t - (a + q - bot) * k),
+                                             bilerp(tex, t, u, t - (b - q - bot) * k));
+                        mirror = lerp(
+                            bg, s, (unsigned)(SLANT_REFLECT_A * (1 - ((a + b) / 2 - bot) / fade)));
+                        mw = (unsigned)((b - a) * 256);
+                    }
+                    const unsigned w[4] = { cw, mw, 256 - cw - mw, 0 };
+                    out = mw == 256 ? mirror : tap4(cover, mirror, bg, bg, w);
                 }
-                w[2] = 256 - w[0] - w[1];
-                unsigned out = tap4(cover, mirror, bg, bg, w), *px = d + y * pitch + x;
-                *px = half ? lerp(*px, out, 128) : out;
+                unsigned *px = d + y * pitch + x;
+                *px = half ? average(*px, out) : out;
             }
         }
 }
@@ -414,25 +521,21 @@ void coverflow_slant_close(void) {
     memset(&slant, 0, sizeof slant);
 }
 
-void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper) {
+static void *slant_image(widget_t *w, const char *url, unsigned paper) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
-    unsigned bitmap[64];       /* bitmap_t */
-    if (coverflow_landing()) { /* the landing's art, not rendered under it */
-        land_art(w, canvas);
-        return;
-    }
-    const char *url = widget_get_prop_str(w, "image", (void *)0);
-    if (!url || !*url || widget_load_image(w, url, bitmap)) return; /* stock's copy: kept loaded */
+    unsigned bitmap[64]; /* bitmap_t */
+    if (!url || !*url || widget_load_image(w, url, bitmap))
+        return 0; /* stock's copy: kept loaded */
     unsigned bw = bitmap[0], bh = bitmap[1], format = ((unsigned short *)bitmap)[7] - 1u;
-    const unsigned char *data = format < 4 && bw && bh && bw <= 8192 && bh <= 8192
+    unsigned stride = bitmap_get_line_length(bitmap);
+    const unsigned char *data = format < 4 && cover_rows_fit(bw, bh, stride, 8192)
                                     ? bitmap_lock_buffer_for_read(bitmap)
                                     : 0;
-    if (!data) return;
+    if (!data) return 0;
     int side = I(w, W_W), rows = I(w, W_H), t = 2 * side;
-    unsigned stride = bitmap_get_line_length(bitmap),
-             key = hash_bytes(fnv(FNV_SEED, (const unsigned char *)url),
-                              (const unsigned char *)bitmap, 8) ^
-                   paper;
+    unsigned key =
+        hash_bytes(fnv(FNV_SEED, (const unsigned char *)url), (const unsigned char *)bitmap, 8) ^
+        paper;
     for (unsigned j = 1; j < 16; j += 2)
         for (unsigned i = 1; i < 16; i += 2)
             key = hash_bytes(key, data + bh * j / 16 * stride + bw * i / 16 * 4, 4);
@@ -444,17 +547,29 @@ void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper) {
     if (d) { /* fitted whole and centred on the paper */
         unsigned fit = bw > bh ? bw : bh;
         int aw = (int)(t * bw / fit), ah = (int)(t * bh / fit);
-        for (int i = 0; i < t * t; ++i) tex[i] = 0xff000000u | paper * 0x010101u;
+        if (aw != t || ah != t)
+            for (int i = 0; i < t * t; ++i) tex[i] = 0xff000000u | paper * 0x010101u;
         box_filter(data, stride, at[format], bw, bh, tex + (t - ah) / 2 * t + (t - aw) / 2, t, aw,
-                   ah, paper * 0x010101u);
+                   ah, 0, aw, paper * 0x010101u);
         slant_render(d, (int)(bitmap_get_line_length(slant.frame) / 4), side, rows, tex, t, paper);
         bitmap_unlock_buffer(slant.frame);
         slant.key = key;
     }
     free(tex);
     bitmap_unlock_buffer(bitmap);
-    int r[4] = { 0, 0, side, rows };
-    if (slant.frame && slant.key == key) canvas_draw_image(canvas, slant.frame, r, r);
+    return slant.key == key ? slant.frame : 0;
+}
+
+void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper) {
+    if (coverflow_landing()) {
+        land_art(w, canvas);
+        return;
+    }
+    void *frame = slant_image(w, widget_get_prop_str(w, "image", (void *)0), paper);
+    if (frame) {
+        int r[4] = { 0, 0, I(w, W_W), I(w, W_H) };
+        canvas_draw_image(canvas, frame, r, r);
+    }
 }
 
 /* The theme's pane shadow down the panel's left edge at x, y. */
@@ -664,20 +779,22 @@ static int pane_tint(void *bitmap, int look) {
     return 1;
 }
 
-/* The Shortcut row's card app's own image in its pane: pane.png in its folder, white on clear and
+/* A Home app's own image in its pane: pane.png in its folder, white on clear and
  * at most PANE_APP_PX either way, in the theme's icons' look and place (pane_tint). Read once for
  * the app and look, and again after home_counts' card read; 0 when it has none, for the Games icon.
  * ponytail: a file that isn't there is looked for at each paint until that read. */
-static int pane_app(canvas_t *canvas, int x, int y) {
+static int pane_app(canvas_t *canvas, int x, int y, const char *id) {
     const theme_t *T = theme();
     int flat = flat_pages(), look = flat ? 1 + ipod_light() : 0, w = 0, h = 0;
-    unsigned bitmap[64]; /* bitmap_t */
-    char name[72];
+    unsigned bitmap[64];                   /* bitmap_t */
     if (flat && !T->pane_icon_x) return 0; /* a flat pane that doesn't follow the rows */
-    tk_snprintf(name, sizeof name, "file:///mnt/mmc/.%s/pane.png", shortcut_app());
-    if (tk_strcmp(home.app_name, name) || (home.app_look != look && home.app_look >= 0)) {
+    if (!*id) return 0;
+    if (tk_strcmp(home.app_name, id) || (home.app_look != look && home.app_look >= 0)) {
+        char dir[APP_DIR_SIZE], name[APP_DIR_SIZE + 16];
+        card_app_dir(dir, id);
+        tk_snprintf(name, sizeof name, "file://%s/pane.png", dir);
         home.app_look = -1;
-        tk_snprintf(home.app_name, sizeof home.app_name, "%s", name);
+        tk_snprintf(home.app_name, sizeof home.app_name, "%s", id);
         if (picture_size(name + 7, &w, &h) && w && h && w <= PANE_APP_PX && h <= PANE_APP_PX &&
             !widget_load_image(home.art, name, bitmap)) {
             if (pane_tint(bitmap, look)) home.app_look = look;
@@ -714,7 +831,9 @@ void home_pane_paint(canvas_t *canvas, int x, int y, int w, int h) {
     }
     int flat = flat_pages(), light = ipod_light();
     char name[40];
-    int app = home.kind == PANE_ROCKBOX && shortcut_is_app() && pane_app(canvas, x, y);
+    int app = home.kind == PANE_PINNED ? pane_app(canvas, x, y, pinned_app())
+                                       : home.kind == PANE_ROCKBOX && shortcut_is_app() &&
+                                             pane_app(canvas, x, y, shortcut_app());
     if (!app && !widget_load_image(home.art, pane_art(home.kind, name, sizeof name), bitmap)) {
         int note = home.kind <= PANE_SHUFFLE;
         int src[4] = { 0, 0, (int)bitmap[0], (int)bitmap[1] },
@@ -757,7 +876,7 @@ void coverflow_home_row(widget_t *surface, widget_t *row, int id, int painting) 
     else if (list == home.sets)
         kind = PANE_SETTINGS;
     else if (list == home.lib)
-        kind = id == library_search() ? PANE_SHUFFLE : PANE_LIBRARY;
+        kind = id == 1 ? PANE_SHUFFLE : PANE_LIBRARY; /* after Search */
     else if (list == home.stream) {
         kind = PANE_SERVICE;
         home.row_image = widget_lookup_by_type(row, "image", 0);
@@ -770,6 +889,10 @@ void coverflow_home_row(widget_t *surface, widget_t *row, int id, int painting) 
             if (names[i] && !tk_strcmp(name, names[i])) kind = (int)i;
         /* a set without home_lib: stock's name */
         if (!tk_strcmp(name, "img_stream")) kind = PANE_STREAM;
+        if (!tk_strcmp(name, "img_pinned")) {
+            int target = pinned_target();
+            kind = target == PIN_APP ? PANE_PINNED : target == PIN_GAMES ? PANE_GAMES : PANE_NOW;
+        }
         if (kind == PANE_ROCKBOX) { /* the Shortcut row: the Games icon, its count only for Games;
                                      * the Podcasts and Audiobooks folders, Folder's icon */
             const char *s = ipod_home_shortcut();
@@ -857,12 +980,41 @@ static int home_foreground(void *ctx, event_t *event) {
     return 0;
 }
 
+/* Limit both the unlinked file kept in /tmp and the bytes compared on the UI thread.
+ * Larger covers load as usual. */
+#define HOME_KEEP_BYTES (128u * 1024)
+
+/* The cover thread unlinks the old file before writing the next. Compare the open files
+ * only if the old one still matches the texture and their sizes agree. */
+static int cover_same(void *f, unsigned left) {
+    unsigned old[36];
+    if (!home.from || home.paper != flat_page() || __fxstat(3, fileno(home.from), old) ||
+        old[12] != left || cover_stamp(old) != home.written || fseek(home.from, 0, 0))
+        return 0;
+    char was[2048], now[2048];
+    for (unsigned n; left; left -= n) {
+        n = left < sizeof now ? left : sizeof now;
+        if (fread(now, 1, n, f) != n || fread(was, 1, n, home.from) != n || memcmp(was, now, n))
+            return 0;
+    }
+    return 1;
+}
+
+/* tex is no longer of home.from, or of an album. */
+static void cover_forget(void) {
+    if (home.from) fclose(home.from);
+    home.from = 0;
+    home.album = 0;
+}
+
 /* The player's cover, else the Coverflow cache of the track's album (now_tag), else the theme's
  * pane or the placeholder. The player's files belong to the track whose path it copies to
  * g_lastcover_url after writing them, so right after a track change they count only once that is
  * this track. Runs whenever a window or the status bar paints (at least once a second), for Home
  * in Split, and reloads only when the track, the cover it can use or its parsed tags change;
- * home_repaint then shows the new art whole. */
+ * home_repaint then shows the new art whole. A cover that pans is kept when the player's new file
+ * holds the same picture (cover_same), and until that file is written when the new track is of the
+ * same album. */
 void coverflow_home_art(widget_t *top) {
     if (!home.art || top != home.win || !widget_get_visible(home.art)) return;
     if (!home.drift && drift_live()) {
@@ -874,13 +1026,31 @@ void coverflow_home_art(widget_t *top) {
     const char *path = r ? P(r, REC_PATH) : (void *)0;
     const char *cover;
     unsigned char type = now_cover(r, &cover);
-    unsigned album = tags_key(now_tag(r, REC_ARTIST), now_tag(r, REC_ALBUM));
+    const char *name = now_tag(r, REC_ALBUM);
+    unsigned album = tags_key(now_tag(r, REC_ARTIST), name), written = now_cover_written(cover);
     unsigned key = hash_bytes(hash_bytes(fnv(FNV_SEED, (const unsigned char *)path), &type, 1),
                               (const unsigned char *)&album, sizeof(album)) ^
-                   now_cover_written(cover);
+                   written;
+    const char *player = cover;
     if (card_home & CARD_HOME_ART) key = card_rules_art(&cover, key); /* a card theme's turn */
     if (key == home.key) return;
     home.key = key;
+    unsigned held = cover == player && name && *name ? album : 0;
+    if (!cover && !type && home.tw && held && held == home.album && home.paper == flat_page())
+        return;
+    /* A new song can replace the file between the stat and the open. Check the file we got. */
+    unsigned info[36];
+    void *from = cover && cover == player && written ? fopen(cover + 7, "rbe") : 0;
+    if (from && (__fxstat(3, fileno(from), info) || !info[12] || info[12] > HOME_KEEP_BYTES ||
+                 cover_stamp(info) != written)) {
+        fclose(from);
+        from = 0;
+    }
+    int same = from && cover_same(from, info[12]);
+    cover_forget();
+    home.album = held, home.paper = flat_page();
+    home.from = from, home.written = written;
+    if (same) return;
     home.pane = 0;
     char url[600] = "file://";
     if (r) art_path(url + 7, album, "");
@@ -893,6 +1063,11 @@ void coverflow_home_art(widget_t *top) {
     if (cover) image_manager_unload_bitmap_by_name(image_manager(), cover);
     int pans = cover ? home_tex(cover) : -1;
     if (pans < 0 && r) pans = home_tex(url), src = url;
+    /* Only retain the source of a panning cover that stayed put throughout the decode. */
+    if (from && (pans <= 0 || src != cover || now_cover_written(cover) != written)) {
+        fclose(from);
+        home.from = 0;
+    }
     if (pans > 0) {
         image_base_set_image(home.art, ""); /* home_paint draws it */
     } else {
@@ -936,6 +1111,8 @@ void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin) {
         home.clipped = 0;
         return;
     }
+    /* A native list layout counts hidden children again. Keep touch and wheel bounds equal. */
+    if (w == home.list && home.view) I(home.view, VIEW_CONTENT_H) = home.content;
     int clip[4], art = w == home.art, x = HOME_SPLIT_W,
                  pane = widget_get_visible(home.art) ? x : 375;
     clip_within(canvas, home.clip, clip, I(canvas, CANVAS_X) - I(w, W_X) + (art ? x : 0),
@@ -960,12 +1137,18 @@ static void home_width(widget_t *w, int outer, int inner, int x, int end, int de
         if (mark == HOME_MARK_CHEVRON || mark == HOME_MARK_NONE) {
             if (x > 18) x = 18;
             if (mark == HOME_MARK_CHEVRON && end < 22) end = 22;
+        } else if (mark == HOME_MARK_PROMPT && w == home.list && x < 35) {
+            x = 35;
         } else if (mark == HOME_MARK_DOT && x < 39) {
             x = 39;
         }
     }
-    widget_move_resize(w, I(w, W_X), depth ? I(w, W_Y) : theme()->home_top,
-                       depth < 2 ? outer : inner, I(w, W_H));
+    int y = depth ? I(w, W_Y) : theme()->home_top;
+    if (depth == 2 && P(w, W_PARENT) == home.view) {
+        y = home.content;
+        if (widget_get_visible(w)) home.content += I(w, W_H);
+    }
+    widget_move_resize(w, I(w, W_X), y, depth < 2 ? outer : inner, I(w, W_H));
     for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
         widget_t *child = widget_get_child(w, i);
         if (!tk_strcmp(widget_get_type(child), "hscroll_label")) {
@@ -981,13 +1164,15 @@ static void home_width(widget_t *w, int outer, int inner, int x, int end, int de
 void home_show(widget_t *w, int on) {
     widget_set_visible(w, on, 0);
     widget_set_sensitive(w, on);
+    /* Opening or closing Settings also changes the backdrop below the list. */
+    if (w == home.sets && card_theme_menu_backdrop()) widget_invalidate_force(home.win, 0);
 }
 
 /* Stored HOME=0/1/2 is Split/Full/Carousel in every theme: Split halves the screen, the art in the
  * right panel; Full hides the art and widens the list, its rows to the theme's home_full_row;
  * Carousel hides the art and shows stock's cards (tools/ipod.py ipod_home) in the
  * lists' place, and leaving it, the main list. Now Playing with no song loaded (queue_loaded, as an
- * iPod's), a card app's Shortcut without the app, and Folder and Streaming hidden in Appearance,
+ * iPod's), a card app's Shortcut without the app, and Folder and Streaming hidden in Home Screen,
  * are restacked last, as the native layout includes hidden rows, and made insensitive, as hidden
  * rows keep their taps. Now Playing's row moves the list's count and selection with it
  * (list_row_show): it comes and goes while Home shows (bar_sync). */
@@ -997,20 +1182,21 @@ void coverflow_home_layout(void) {
     /* The art goes back to the panel; Split's next paint resumes the pan. */
     stop_timer(&home.drift);
     if (!home.list) return;
-    /* Now Playing, Folder, the Shortcut and Streaming in their places (HOME_ROWS), then the hidden
-     * ones last, as the native layout includes hidden rows; hidden, they take no taps (the Shortcut
-     * would take Streaming's). ponytail: Carousel keeps Now Playing's, Folder's and Streaming's
-     * cards, as it keeps the Shortcut's (below); Now Playing's card with nothing loaded opens
-     * nothing (ringnav_playing). Building the carousel's cards again would take it out. */
-    static const char *const rows[] = { "btn_playing", "btn_folder", "btn_rockbox", "btn_stream" };
-    static const unsigned char at[] = { 0, 3, 4, 5 };
+    /* Now Playing, Folder, both shortcuts and Streaming in their places (HOME_ROWS), then the
+     * hidden ones last, as the native layout includes hidden rows; hidden, they take no taps (the
+     * Shortcut would take Streaming's). ponytail: Carousel keeps Now Playing's, Folder's and
+     * Streaming's cards, as it keeps the Shortcut's (below); Now Playing's card with nothing loaded
+     * opens nothing (ringnav_playing). Building the carousel's cards again would take it out. */
+    static const char *const rows[] = { "btn_playing", "btn_folder", "btn_rockbox", "btn_pinned",
+                                        "btn_stream" };
+    static const unsigned char at[] = { 0, 3, 4, 5, 6 };
     int shown[] = { home.playing = queue_loaded(), !pod_value(POD_HIDE_FOLDER), ipod_home_shown(),
-                    !pod_value(POD_HIDE_STREAM) };
+                    pinned_shown(), !pod_value(POD_HIDE_STREAM) };
     for (int pass = 0; pass < 2; ++pass)
-        for (int i = 0; i < 4; ++i) {
+        for (unsigned i = 0; i < sizeof at; ++i) {
             widget_t *row = widget_lookup(home.list, rows[i], 1); /* not the carousel's cards */
             if (!row || (pass && shown[i])) continue;
-            widget_restack(row, pass ? 6 : at[i]);
+            widget_restack(row, pass ? 7 : at[i]);
             if (!i && !pass) list_row_show(row, shown[i]); /* in its place: the selection's row */
             home_show(row, shown[i]);
         }
@@ -1024,10 +1210,25 @@ void coverflow_home_layout(void) {
             widget_set_text_utf8(widget_lookup(home.carousel[0], "label_rockbox", 1),
                                  tr(ipod_home_shortcut()));
     }
+    if (shown[3]) {
+        int pin = pinned_target();
+        widget_set_text_utf8(widget_lookup(home.list, "label_pinned", 1),
+                             pin == PIN_APPS ? tr("Apps") : pinned_name(pin));
+    }
     if (card_home & CARD_HOME_ROWS) card_rules_home(home.list); /* a card theme's, before widths */
     int split = HOME_SPLIT_W, outer = full ? 375 : split, inner = !full ? split : T->home_full_row,
         x = T->home_text_x, end = T->home_label_end[full];
+    home.content = 0;
     home_width(home.list, outer, inner, x, end, 0);
+    if (home.view) {
+        int end_y = home.content - I(home.view, W_H);
+        I(home.view, VIEW_CONTENT_H) = home.content;
+        /* A row can disappear during a fling or with Settings scrolled into view. */
+        view_still(home.view);
+        if (end_y < 0) end_y = 0;
+        int top = I(home.view, SCROLL_Y);
+        if (top < 0 || top > end_y) scroll_view_set_offset(home.view, 0, top < 0 ? 0 : end_y);
+    }
     if (home.sets) home_width(home.sets, outer, inner, x, end, 0);
     widget_move_resize(home.art, split, 0, 375 - split, client_h());
     widget_set_visible(home.art, !mode, 0);
@@ -1043,6 +1244,7 @@ void coverflow_home_layout(void) {
         if (home.sets) home_show(home.sets, 0);
     }
     home.key = ~0u; /* Split shows the current cover again, next frame if laid out mid-paint */
+    cover_forget();
     rearm(&home.repaint, home_repaint, 0);
 }
 
@@ -1109,16 +1311,23 @@ static int home_library(void *ctx, event_t *event) {
     return 0;
 }
 
-/* Home's Streaming row, the same way (home.c stream_rows). The rebuild frees the rows, and
- * home.row is read only under PANE_SERVICE, so that goes first. */
-static int home_streaming(void *ctx, event_t *event) {
-    if (ipod_home() || !home.stream) return on_home_stream_onclick(ctx, event);
-    if (widget_get_visible(home.stream)) return 0;
-    home.kind = PANE_STREAM;
+/* Streaming and the pinned Apps and Games lists share one surface. Leave PANE_SERVICE
+ * before rebuilding, as it reads the old row. Zero asks the caller to open the full page. */
+int coverflow_home_apps(int target) {
+    if (ipod_home() || !home.stream) return 0;
+    if (widget_get_visible(home.stream)) return 1;
+    /* An empty pinned list has no selectable row to replace its preview. */
+    home.kind = !target                                   ? PANE_STREAM
+                : target == PIN_GAMES && row_preview_on() ? PANE_GAMES
+                                                          : PANE_NOW;
     home.row = (void *)0;
-    stream_rows(home.stream);
+    home_app_rows(home.stream, target, home.pin);
+    home.pin = target;
     home_fill(home.stream, 1);
-    return 0;
+    return 1;
+}
+static int home_streaming(void *ctx, event_t *event) {
+    return coverflow_home_apps(0) ? 0 : on_home_stream_onclick(ctx, event);
 }
 
 /* The list open on Home, 0: its main list. */
@@ -1153,12 +1362,18 @@ void coverflow_home_top(void) {
 
 int coverflow_home_main(void) { return !home_open(); }
 
+int coverflow_home_settings(widget_t *win) {
+    return win == home.win && home.sets && widget_get_visible(home.sets);
+}
+
 /* Classic's bar title on Home (status_bar.c bar_title_sync). */
 const char *coverflow_home_title(void) {
     widget_t *open = home_open();
     return !open                 ? show_q2pod() ? "Q2 Pod" : ""
            : open == home.lib    ? tr("Library")
-           : open == home.stream ? tr("Streaming")
+           : open == home.stream ? home.pin == PIN_APPS    ? tr("Apps")
+                                   : home.pin == PIN_GAMES ? tr("Games")
+                                                           : tr("Streaming")
                                  : tr("Settings");
 }
 
@@ -1169,6 +1384,7 @@ int coverflow_home(widget_t *win, void *ctx) {
     int result = stock_home_trampoline(win, ctx);
     widget_on(widget_lookup(win, "img_cover_flow", 1), EVT_CLICK, coverflow_open, 0);
     widget_on(widget_lookup(win, "img_rockbox", 1), EVT_CLICK, home_shortcut_open, 0);
+    widget_on(widget_lookup(win, "img_pinned", 1), EVT_CLICK, home_pinned_open, 0);
     widget_on(widget_lookup(win, "img_settings", 1), EVT_CLICK, home_settings, 0);
     home.win = win;
     widget_t *art = widget_lookup(win, "img_homeart", 1);
@@ -1178,6 +1394,7 @@ int coverflow_home(widget_t *win, void *ctx) {
     if (art) widget_set_sensitive(art, 0);
     widget_t *list = widget_lookup(win, "list_view_home", 1);
     home.list = list; /* a new Home window's own, so still the asset's width */
+    home.view = widget_lookup(list, "scroll_view_home", 1);
     home.sets = widget_lookup(win, "list_view_homeset", 1);
     if (home.sets) widget_set_sensitive(home.sets, 0);
     home.lib = widget_lookup(win, "list_view_homelib", 1);
@@ -1186,6 +1403,7 @@ int coverflow_home(widget_t *win, void *ctx) {
         widget_on(widget_lookup(win, "img_library", 1), EVT_CLICK, home_library, win);
     }
     home.stream = widget_lookup(win, "list_view_homestream", 1);
+    home.pin = 0;
     if (home.kind == PANE_SERVICE) home.kind = PANE_STREAM; /* the last Home's rows */
     if (home.stream) {
         widget_set_sensitive(home.stream, 0);

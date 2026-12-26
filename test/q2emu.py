@@ -1,14 +1,14 @@
 """test/patch.py's emulator: Machine runs the payload and stock's code under Unicorn against mocked UI services;
 the machines and helpers its scenarios share. Imported by test/patch.py, test/scenarios/, test/playback.py and
 test/headset_io.py, with the build directory as argv[1]."""
-import ctypes, hashlib, io, json, math, os, pathlib, re, sqlite3, struct, subprocess, sys, tempfile
+import ctypes, hashlib, io, json, math, os, pathlib, re, sqlite3, struct, subprocess, sys, tempfile, weakref
 from functools import cache, cmp_to_key
 from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_HOOK_INTR
 from unicorn.unicorn_py3.unicorn import uclib, uccallback, uc_hook_h, HOOK_CODE_CFUNC  # 2.1.4's own: Machine.hooked registers a C hook
 from unicorn.mips_const import *
 sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first
 from mips import elf_loader
-from build import jal, j, segments, symbols, BASE, SCRATCH, SCRATCH_MAX, HOOKS, WM_PAINT_LEAF, FUNCTIONS, GLOBALS, CONTEXT_DATA, ROOT, source_sha256, sha, PRIVATE_FUNCTIONS, TAG, VERSION, BETA, dev_tag
+from build import APP_UID, jal, j, segments, symbols, BASE, SCRATCH, SCRATCH_MAX, HOOKS, WM_PAINT_LEAF, FUNCTIONS, GLOBALS, CONTEXT_DATA, ROOT, source_sha256, sha, PRIVATE_FUNCTIONS, TAG, VERSION, BETA, dev_tag
 B=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else 'build')
 payload_syms=symbols(B/'patch.elf')
 manifest=json.loads((B/'manifest.json').read_text())
@@ -34,7 +34,7 @@ DC=O['DOUBLE_CLICK_MS']  # centre double-press window
 ACCENTS=[tuple(r) for r in ACCENT_TONES]
 # MINIMAL_ACCENT's row (Minimal only, Ivory) draws as Graphite.
 assert ACCENTS[O['MINIMAL_ACCENT']]==ACCENTS[0]
-CLASSIC=[p for p in range(len(ACCENTS)) if p not in (O['MINIMAL_ACCENT'],9)]  # the values Classic's and Modern's Accent rows both take
+CLASSIC=[p for p in range(O['CUSTOM_ACCENT']) if p not in (O['MINIMAL_ACCENT'],9)]  # the values Classic's and Modern's Accent rows both take
 def color_t(rgb): return 0xff000000|(rgb&255)<<16|(rgb>>8&255)<<8|rgb>>16
 O_GLYPH=re.search(r'#define BT_GLYPH "(\w+)"',INC)[1]  # the plain Bluetooth glyph a codec badge fades into
 CONFIG={}  # config.ini [IPOD] keys a new Machine starts with; the payload reads them on first use
@@ -56,15 +56,17 @@ def _loader(patched):
     just before one (the 64-bit integer's high word, as hscroll_label_step's 0x5ff3a8) is dropped:
     the W form doesn't read it, and under FR=0 it would overwrite the odd register beside it."""
     data=bytearray(demo if patched else stock_demo)
+    long_fmt,high=(0x11<<5)|0x15,(0x11<<5)|0x07  # COP1 L and MTHC1, the top 11 bits
     for _,(t,o,_,_,f,_,flags,_) in segments(data):
         if t!=1 or not flags&1: continue
-        words=struct.unpack_from(f'<{f//4}I',data,o)
-        for i,w in enumerate(words):
-            if w>>26&0x3f==0x11 and w>>21&0x1f==0x15:
-                struct.pack_into('<I',data,o+4*i,(w&~(0x1f<<21))|(0x14<<21))
-            elif w>>26&0x3f==0x11 and w>>21&0x1f==0x07 and any(x>>26&0x3f==0x11 and x>>21&0x1f==0x15 for x in words[i+1:i+4]):
-                struct.pack_into('<I',data,o+4*i,0)
-    return elf_loader(bytes(data))
+        # Walk complete words in place, with at most three untouched words of lookahead.
+        code=memoryview(data)[o:o+f//4*4]
+        for i,(w,) in enumerate(struct.iter_unpack('<I',code)):
+            if w>>21==long_fmt:
+                struct.pack_into('<I',code,4*i,(w&~(0x1f<<21))|(0x14<<21))
+            elif w>>21==high and any(x>>21==long_fmt for x, in struct.iter_unpack('<I',code[4*i+4:4*i+16])):
+                struct.pack_into('<I',code,4*i,0)
+    return elf_loader(data, shared=True)
 REGS=[UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3]
 SAVED=[UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_S2,UC_MIPS_REG_S3,
        UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_S6,UC_MIPS_REG_S7,UC_MIPS_REG_FP]
@@ -148,6 +150,7 @@ class Handlers(dict):
         super().__setitem__(a,name)
     def update(self,other):
         for a,name in other.items(): self[a]=name
+GET=0x1000600  # a style vtable's get_gradient
 class Machine:
     def __init__(self, patched=True):
         self.u=Uc(UC_ARCH_MIPS, UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN)
@@ -181,6 +184,7 @@ class Machine:
                      'widget_animator_scroll_set_params','slide_menu_set_value','toolsTimeItoa','on_wm_keyup_fun','table_client_get_virtual_h',
                      'mclGetPlayType','networkGetConnectStatus','wifi_switch',  # Smart Wi-Fi's: stock's, as before it named them
                      'bitmap_get_physical_line_length','bitmap_get_physical_height',  # the flush's: stock's, as before it named them
+                     'bitmap_get_physical_width','system_info','lcd_mem_get_line_length','glyph_pixel_bgra8888','blend_pixel_bgra8888',  # ... and raster.c's
                      'albuminfo_row','songlist_row',  # the album pages' rows: stock's, as before discs.c named them
                      'get_albumcover_listsize','local_songercover_task','local_albumsmallcover_task',  # Search's kept rows': stock's, as before it named them
                      'tk_sha256_init','tk_sha256_hash','tk_sha256_done'):  # Network Update's read-back: stock's own SHA-256
@@ -299,6 +303,10 @@ class Machine:
             if end>=0: return bytes(out+page[:end])
             out+=page; a+=len(page)
         return bytes(out)
+    def strstr(self, a, b):
+        # The result is a byte offset. A suffix need not start at a UTF-8 boundary.
+        i = self.raw(a).find(self.raw(b))
+        return a + i if i >= 0 else 0
     def text(self,a): return self.raw(a).decode()
     def node(self,t='scroll_view',name='',children=(),visible=1,**kw):
         a=self.alloc(); self.nodes[a]=dict(type=t,name=name,children=list(children),visible=visible,enable=1,**kw)
@@ -332,6 +340,10 @@ class Machine:
     def touch(self): return self.call(address=HOOKS['on_wm_tsdown_before_fun'][0],event_type=O['EVT_POINTER_DOWN'])
     def click(self,w,gap=1000): return self.call(address=HOOKS['widget_dispatch'][0],args=(w,self.event,0,0),event_type=O['EVT_CLICK'],gap=gap)
     def hook(self,u,address,size,_):
+        if address==GET and getattr(self,'get_gradient',None): return self.get_gradient(u)
+        if self.handlers.get(address)=='stock_color' and hasattr(self,'stock_color'):  # style_color's: the colour the stock style holds
+            a=u.reg_read(UC_MIPS_REG_A0); self.word(a,self.stock_color); self.calls.append(('stock_color',a))
+            return self.returns(a)
         if address==syms['widget_animator_scroll_set_params']:
             assert u.reg_read(UC_MIPS_REG_A0) not in self.slides, 'retarget must pause first'
             self.calls.append(('widget_animator_scroll_set_params',*[u.reg_read(r) for r in REGS[:3]]))
@@ -352,6 +364,7 @@ class Machine:
                 if k!='_': out.append(render(self,k,v))
             trace(name,*out)
         if name in ('memcpy','memmove'): self.u.mem_write(a,bytes(self.u.mem_read(b,c))); ret=a
+        elif name=='strcpy@GLIBC_2.0': self.u.mem_write(a,self.raw(b)+b'\0'); ret=a
         elif name=='strncpy@GLIBC_2.0': self.u.mem_write(a,self.raw(b)[:c].ljust(c,b'\0')); ret=a
         elif name=='memset': self.u.mem_write(a,bytes([b&255])*c); ret=a
         elif name=='thread:run': self.nested(c,d); ret=0
@@ -452,7 +465,10 @@ class Machine:
             elif self.text(b) not in ('/mnt/mmc/.rockbox/rockbox','/mnt/mmc/.rockbox/q2-rockbox'): ret=-1  # Tidal Downloads' rows: no such files here
             else: self.word(c+20,self.rockbox_mode); ret=0 if self.rockbox_mode else -1
         elif name=='strlen@GLIBC_2.0': ret=len(self.raw(a))  # bytes: stock strips a path's UTF-8 name byte by byte
-        elif name=='strrchr@GLIBC_2.0': i=self.text(a).encode().rfind(bytes([b&255])); ret=a+i if i>=0 else 0
+        elif name=='strrchr@GLIBC_2.0':
+            data = self.raw(a)
+            i = data.rfind(b & 255) if b & 255 else len(data)
+            ret = a + i if i >= 0 else 0
         elif name=='memcmp@GLIBC_2.0': x,y=bytes(u.mem_read(a,c)),bytes(u.mem_read(b,c)); ret=(x>y)-(x<y)
         elif name=='strncmp@GLIBC_2.0':
             assert a and b,'strncmp(NULL) faults in libc'
@@ -503,7 +519,7 @@ class Machine:
         elif name=='strtol@GLIBC_2.0':  # saturates, as a 32-bit long's does; *endptr past the digits (nptr when none)
             t=re.match(r'\s*[-+]?\d+',self.text(a)); ret=max(-2**31,min(2**31-1,int(t[0]))) if t else 0
             if b: self.word(b,a+(len(t[0]) if t else 0))
-        elif name=='strstr@GLIBC_2.0': i=self.text(a).find(self.text(b)); ret=a+i if i>=0 else 0
+        elif name=='strstr@GLIBC_2.0': ret=self.strstr(a,b)
         elif name=='strcasestr@GLIBC_2.2': i=self.raw(a).lower().find(self.raw(b).lower()); ret=a+i if i>=0 else 0
         elif name=='bitmap_get_line_length': ret=self.get(a+8)
         elif name=='bitmap_lock_buffer_for_write': ret=self.get(a+0x14)  # a test bitmap keeps its pixels' address there
@@ -554,6 +570,7 @@ class Machine:
             # An unnamed widget's name is NULL too, whatever the default: stock answers its value_str.
             ret=0 if self.text(b)=='text' else self.string(n.get(self.text(b),''))
             if self.text(b)=='name' and not n.get('name'): ret=0
+            if self.text(b).endswith('anim_hint') and self.text(b) not in n: ret=0  # a window's hint never set (window_base_get_prop, 0x6824e8)
             if self.text(b)=='image' and n.get('type')=='image' and not n.get('image'): ret=0  # so is an image's that names none
         elif name=='widget_get_text': ret=self.wide_string(n.get('text',''))
         elif name=='player_playtime_and_length' and hasattr(self,'playtime'): self.word(a,self.playtime); self.word(b,getattr(self,'length',225)); ret=0
@@ -741,7 +758,14 @@ class Machine:
         self.u.reg_write(UC_MIPS_REG_PC,self.u.reg_read(UC_MIPS_REG_RA))
     def hooked(self,begin=1,end=0):
         """Hook begin..end (everything, as unicorn reads 1..0) with the hook behind FILTER; returns unicorn's handle."""
-        hook=self.hook; python=uccallback(self.u,HOOK_CODE_CFUNC)(lambda u,address,size,_: hook(u,address,size,None))
+        # Uc keeps the callback. A bound method or a strong uccallback argument would
+        # keep its native pages alive until cyclic GC. Capture the hook selected now
+        # (the style tests temporarily replace Machine.hook) and pass the real objects.
+        owner,hook=weakref.ref(self),type(self).hook
+        @uccallback(weakref.proxy(self.u),HOOK_CODE_CFUNC)
+        def python(_,address,size,unused):
+            m=owner()
+            hook(m,m.u,address,size,None)
         handle=uc_hook_h()
         assert not uclib.uc_hook_add(self.u._uch,ctypes.byref(handle),UC_HOOK_CODE,FILTER.filter,ctypes.cast(python,ctypes.c_void_p),begin,end)
         self.u._callbacks[handle.value]=python  # kept alive as Uc.hook_add's are, where hook_del looks
@@ -753,7 +777,7 @@ class Machine:
         self.hooked(0,BASE-1)
         self.hooked(SCRATCH,0xffffffff)
         for a in list(self.handlers):
-            if BASE<=a<SCRATCH: self.u.hook_add(UC_HOOK_CODE,self.hook,begin=a,end=a)
+            if BASE<=a<SCRATCH: self.hooked(a,a)
     budget=100000  # instructions per call
     def call(self,key=O['KEY_NEXT'],address=HOOKS['on_wm_keyup_before_fun'][0],args=None,event_type=0x114,gap=1000,stack=(),clear=True,debounce=False,count=None):
         # Independent input steps occur after the stock key debounce timer expires.
@@ -1137,6 +1161,7 @@ def disturb(m,w,change,n):
 class GridMachine(Machine):
     def __init__(self,**kw):
         super().__init__(**kw); self.handlers[syms['deque_size']]='grid:deque_size'
+        self.mock('deque_at'); self.row_record=self.alloc(0x60)  # an album row, not a song
     def hook(self,u,address,size,unused):
         if self.handlers.get(address)=='grid:deque_size':
             assert u.reg_read(REGS[0])==self.showlist; return self.returns(self.albums)
@@ -1286,7 +1311,7 @@ class QueueMachine(Machine):
         super().__init__()
         self.deqs={}; self.toasts=[]; self.sent=[]; self.picks=[]; self.airplay=0
         self.imports=[]; self.import_ret=1; self.m3u_files=[]; self.uncreated=set(); self.on_toast=None; self.on_open=None
-        for n in ('_create_deque','deque_init','deque_init_copy','deque_size','deque_at','_deque_push_back',
+        for n in ('_create_deque','deque_init','deque_init_copy','deque_size','deque_at','_deque_push_back','_deque_push_front',
                   'deque_assign','deque_clear','deque_destroy','deque_pop_back','send@GLIBC_2.0','window_manager_get_input_device_status',
                   'navigator_to','navigator_to_with_context','window_close','widget_on','widget_destroy_children',
                   'getMusicByAlbum','getMusicByAlbumAndSonger','getMusicByAlbumAndAlbumSonger','toolsLoadDirectory',
@@ -1357,6 +1382,7 @@ class QueueMachine(Machine):
         elif name=='deque_size': ret=len(self.items(a))
         elif name=='deque_at': ret=self.items(a)[b]
         elif name=='_deque_push_back': self.items(a).append(self.copy(self.deqs[a][0],b))
+        elif name=='_deque_push_front': self.items(a).insert(0,self.copy(self.deqs[a][0],b))
         elif name=='deque_destroy': del self.deqs[a]
         elif name=='deque_pop_back': self.items(a).pop()
         elif name=='send@GLIBC_2.0': self.sent.append((a,bytes(u.mem_read(b,c)),c,d)); ret=c
@@ -1452,8 +1478,7 @@ class LookupMachine(QueueMachine):
         elif name in ('window_manager_close_window_force','window_close'):
             w=b if name=='window_manager_close_window_force' else a
             self.closed.append(self.nodes[w]['name']); self.stack.remove(w); self.top=self.stack[-1]
-        elif name=='strstr@GLIBC_2.0':
-            i=self.text(a).find(self.text(b)); ret=a+i if i>=0 else 0
+        elif name=='strstr@GLIBC_2.0': ret=self.strstr(a,b)
         elif name=='strcpy@GLIBC_2.0': self.u.mem_write(a,self.text(b).encode()+b'\0'); ret=a
         elif name=='strtok@GLIBC_2.0':
             if a: self.token=a
@@ -1739,6 +1764,31 @@ class BtLinkMachine(Machine):
         self.returns(ret,clobber=True)
 a_mac,b_mac='AA:AA:AA:AA:AA:AA','BB:BB:BB:BB:BB:BB'
 
+class BtTrackMachine(BtLinkMachine):
+    """Stock's own sendBtHeadsetPlayInfo over a song in g_play_id3_info; sent: each track libbtctl was given."""
+    def __init__(self,links):
+        super().__init__(links); self.handlers.pop(syms['sendBtHeadsetPlayInfo']); self.sent=[]
+        self.mock('btctl_notify_track_changed','mclGetPlayPos','mclGetPlayStatus','deque_size','deque_at','player_playtime_and_length',
+                  'strcpy@GLIBC_2.0')
+        self.word(0xa3f74c,0x1000014); self.handlers[0x1000014]='malloc'  # lazy-bound, as RolloverMachine's
+        self.byte(syms['bt_linkstatus'],1); self.word(syms['bt_showcoding'],1)
+        for off,text in ((O['ID3_TITLE'],b'Song'),(O['ID3_ARTIST'],b'Artist'),(O['ID3_ALBUM'],b'Album'),(0x604,b'Genre')):
+            self.u.mem_write(syms['g_play_id3_info']+off,text+b'\0')
+    def hook(self,u,addr,size,_):
+        name=self.handlers.get(addr); a,b=[u.reg_read(r) for r in REGS[:2]]
+        if name=='btctl_notify_track_changed':
+            words=[self.get(a+4*i) for i in range(7)]
+            self.sent.append((*map(signed,words[:3]),*(self.text(w) if w else None for w in words[3:]))); return self.returns(0,clobber=True)
+        if name=='malloc': return self.returns(self.alloc(a),clobber=True)
+        if name=='strcpy@GLIBC_2.0': u.mem_write(a,self.raw(b)+b'\0'); return self.returns(a,clobber=True)
+        if name=='player_playtime_and_length': self.word(b,200); return self.returns(0,clobber=True)
+        fixed={'mclGetPlayPos':3,'mclGetPlayStatus':2,'deque_size':12,'deque_at':0}
+        if name in fixed: return self.returns(fixed[name],clobber=True)
+        super().hook(u,addr,size,_)
+    def send(self):
+        self.sent=[]; assert self.call(address=syms['sendBtHeadsetPlayInfo'],args=(0,0,0,0),gap=0)==1
+        return self.sent
+
 # Bluetooth volume runs through the shared hook. Mock only headset I/O
 # and stock gain; device_set_volume itself executes its native output routing.
 class OutputVolumeMachine(Machine):
@@ -1871,8 +1921,8 @@ class SongBindMachine(Machine):
         return super().hook(u,address,size,unused)
 
 class SortMachine(Machine):
-    def __init__(self):
-        super().__init__(); self.handlers.pop(syms['toolsTrimLeft']); self.mock('strlen@GLIBC_2.0','snprintf@GLIBC_2.0')
+    def __init__(self, patched=True):
+        super().__init__(patched); self.handlers.pop(syms['toolsTrimLeft']); self.mock('strlen@GLIBC_2.0','snprintf@GLIBC_2.0')
         for n in ('__ctype_b_loc@GLIBC_2.3','__ctype_tolower_loc@GLIBC_2.3','strncmp@GLIBC_2.0','atoi@GLIBC_2.0',
                   'strcasecmp@GLIBC_2.0','strcmp@GLIBC_2.0','strncpy@GLIBC_2.0'): self.handlers[syms[n]]='s:'+n
         b=self.alloc(0x400); t=self.alloc(0x600)  # glibc's tables from -128 to 255: the digit class, ASCII lowercase
@@ -2198,6 +2248,7 @@ class CoverflowMachine(QueueMachine):
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if name=='opendir@GLIBC_2.0' and self.cover_files is not False and self.text(u.reg_read(REGS[0]))=='/mnt/mmc/.coverflow': self.scope_tree['/mnt/mmc/.coverflow']=self.art_names()
+        if name=='card_in': return self.returns(self.card_in)
         if not name.startswith('c:'): return super().hook(u,address,size,unused)
         assert name=='c:dbquery' or u.reg_read(UC_MIPS_REG_T9)==address, name
         name=name[2:].split('@')[0]; a,b,c,d=[u.reg_read(r) for r in REGS]; sp=u.reg_read(UC_MIPS_REG_SP); ret=0
@@ -2277,9 +2328,12 @@ class CoverflowMachine(QueueMachine):
         self.call(address=f,args=(ctx,self.event,0,0),gap=0); self.advance(0)
         view=self.find('scroll_view'); self.paint(view)
         return view
+    def scans_card(self,card=1):  # a scan's card, in or out: this machine has no /proc/mounts
+        self.handlers[payload_syms['card_mounted']]='card_in'; self.card_in=card
     def rescan(self,writer='scanAllMusicFile'):
         """A songtable writer runs: its hook, then its (mocked) stock body. A scan walks the folder
         markers into SCOPE_RULES first and indexes songtable after it, a delete doesn't."""
+        self.scans_card()
         assert self.call(address=HOOKS[writer][0],args=(1,2,0,0),gap=0)==0
         assert [c[:3] for c in self.calls if c[0].startswith('stock_')]==[(WRITERS[writer],1,2)]
         walked=[c for c in self.calls if c[0].startswith('fopen') and self.text(c[1])==SCOPE_RULES+'.tmp']
@@ -2445,7 +2499,7 @@ class PlaylistLifecycleMachine(PlaylistEditMachine):
         for ident,name in self.db.execute('select id,name from playlist where id<=100 order by name'):
             r=self.song(name,4); self.word(r+O['REC_ID'],ident); self.word(r+O['REC_DISC'],ident); records.append(r)
         self.word(syms['p_deque_playlist'],self.deque(records))
-        self.more=self.node('window','playlistsmore_page'); self.nodes[self.more]['_playlist']=5
+        self.more=self.node('window','playlistsmore_page'); self.nodes[self.more]['_playlist']=0  # Zulu's cd_num
         self.answer=10; self.backs=0
         self.handlers[syms['navigator_back']]='life:back'
     def hook(self,u,address,size,unused):
@@ -2859,7 +2913,7 @@ class FileMocks:
     def file_op(self,u,name,a,b,c,d):
         if name=='fopen':
             path,mode=self.text(a),self.text(b)
-            if (mode=='wb' and not self.fail_write) or (mode=='rb' and path in self.files):
+            if (mode=='wb' and not self.fail_write) or (mode in ('r','rb') and path in self.files):
                 f=0x2000000+16*next(i for i in range(64) if 0x2000000+16*i not in self.open_files); self.open_files[f]=[path,b'',0]; return f
         elif name=='fread':
             o=self.open_files[d]; data=self.files[o[0]][o[2]:]; n=min(c,len(data)//b); o[2]+=n*b
@@ -3100,7 +3154,6 @@ class TagTextMachine(Machine):
         self.handlers[syms['strcpy@GLIBC_2.0']]='t:strcpy'; self.handlers[syms['toolsIconvConvert']]='t:iconv'
         self.handlers[syms['strcmp@GLIBC_2.0']]='t:strcmp'  # on bytes: GBK isn't UTF-8
         self.mock('snprintf@GLIBC_2.0'); self.iconv=self.copies=0
-        self.handlers.pop(syms['tools_fix_kana_combining_marks'])
         self.handlers.pop(syms['toolsFixId3ErrorCode'])  # stock's own runs here (ogg_music_info calls it)
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
@@ -3473,14 +3526,27 @@ def rest_view(m):  # the covers' paint composed: each draw's source rect at its 
 class LandMachine(FlipMachine):
     def hook(self,u,address,size,unused):
         opening=self.handlers.get(address,'')=='c:navigator_to_with_context' and self.text(u.reg_read(REGS[0]))=='playing_page'
+        if opening: ctx=u.reg_read(REGS[1])
         ret=super().hook(u,address,size,unused)
         if opening:
             art=self.node('image','img_cover'); self.np=self.node('window','playing_page',[art]); self.word(art+O['W_PARENT'],self.np)
-            for off,v in (('W_X',O['SPOT_ART_X']),('W_Y',O['NP_IPOD_ART_Y']),('W_W',O['NP_IPOD_ART']),('W_H',O['NP_IPOD_ART']+40)): self.word(art+O[off],v)
             self.top=self.np; self.stack.append(self.np); self.np_art=art
+            if self.full is None:
+                place(self,art,O['SPOT_ART_X'],O['NP_IPOD_ART_Y'],O['NP_IPOD_ART'],O['NP_IPOD_ART']+40)
+            else:  # Centred, full screen or under the status bar
+                side=O['NP_CENT_ART'] if self.full else 187
+                place(self,art,(375-side)//2,O['NP_CENT_ART_Y'] if self.full else 8,side,side)
+                place(self,self.np,0,0 if self.full else 26,375,320 if self.full else 294)
+                place(self,self.page,0,26,375,294)
+                self.bar=self.node('window','system_bar'); self.word(syms['system_bar'],self.bar); place(self,self.bar,0,0,375,26)
+            # Bind the layout and the playing track's artwork as on the player.
+            init=HOOKS['playing_page_init'][0]; self.handlers[init+12]='stock_playing'
+            assert self.nested(init,self.np,ctx,0,0)==0
         return ret
-def land_click():
-    m=classic_light_new(LandMachine); m.stock_load=1; m.open(); flip_click(m); m.advance(300); view=m.find('scroll_view'); r=m.nodes[view]['children'][1]
+def land_click(full=None):
+    m=classic_light_new(LandMachine) if full is None else built_with(LandMachine,{'THEME':'1','LIGHT':'1','CLASSIC_NP':'1' if full else '17'})
+    m.full=full; m.stock_load=1; m.open(); flip_click(m); m.advance(300); view=m.find('scroll_view'); r=m.nodes[view]['children'][1]
+    m.byte(syms['g_playcover_type'],3); m.u.mem_write(syms['g_lastcover_url'],b'/p/T2\0')  # no picture, use the album's
     f,ctx=m.handler(r,O['EVT_CLICK']); m.call(address=f,args=(ctx,m.event,0,0),gap=0); assert not m.plays
     return m
 def landing(m): return m.call(address=payload_syms['coverflow_landing'],args=(0,0,0,0),gap=0)
@@ -3571,10 +3637,9 @@ def drawn_list(config):
 
 from ipod import imagemagick
 
-def setting_rows(m,view):  # Accent, Home, Battery, Theme: as ringnav_display's index
-    lab=lambda r: m.nodes[m.nodes[m.nodes[r]['children'][0]]['children'][1]].get('text','')
-    kids=m.nodes[view]['children']
-    return [next(r for r in kids if lab(r).startswith(k)) for k in ('Accent','Home','Battery','Theme')]
+# Sub-pages of stock's display_page (navigation.h) and playset_page (settings.c).
+DISPLAY_HOME, DISPLAY_STATUS, DISPLAY_PLAYING, DISPLAY_CHARGING, DISPLAY_TAGS, DISPLAY_KEYBOARD = range(17, 23)
+PLAY_RESUME, PLAY_VOLUME, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY = range(1, 6)
 
 from ipod import AUDIT, VALUE_NAMES
 
@@ -3688,7 +3753,7 @@ def stacked_row(m,view):
 
 def row_labels(m,k):
     n=m.nodes[k]
-    if n['type']=='hscroll_label' and n.get('text') and not re.fullmatch(r'[a-z0-9_]+',n['text']): yield k
+    if n['type']=='hscroll_label' and n.get('text'): yield k
     for c in n.get('children',[]): yield from row_labels(m,c)
 def stock_rows(m,view,n):  # stock's own rows (list_item, button at x 20, its label), as its page built them
     for _ in range(n):
@@ -3861,10 +3926,10 @@ class ShuffleMachine(CoverflowMachine):
         self.calls.append(('toolsQueryDbTable' if address==syms['toolsQueryDbTable'] else 'dbquery',a,b,c))
         self.returns(len(rows),clobber=True); return True
 
-def shuffle_note(m,row=0):  # row: Shuffle's (Classic's Library has Search first)
+def shuffle_note(m):  # Search comes first in every Library
     view=m.node('scroll_view','scroll_view_localmusic',[m.node('list_item') for _ in range(11)]); m.top=m.node('window','localmusic_page',[view])
     assert m.call(address=HOOKS['localmusic_page_init'][0],args=(m.top,5,0,0),gap=0)==0
-    f,ctx=m.handler(m.nodes[m.nodes[view]['children'][row]]['children'][0],O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
+    f,ctx=m.handler(m.nodes[m.nodes[view]['children'][1]]['children'][0],O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
     note=m.nodes[m.top]['children'][-1]; assert m.nodes[note]['text']=='Albums and folders take a moment to shuffle' and m.nodes[note]['style:normal:font_size']==16
     return note
 
@@ -4157,6 +4222,7 @@ class CardMachine(DepthMachine):
         elif name=='sendto':
             sp=u.reg_read(UC_MIPS_REG_SP); to=self.get(sp+16)
             self.sent.append((a,bytes(self.u.mem_read(b,c)).decode('latin1'),c,d,self.get(to)&0xffff,self.text(to+2),self.get(sp+20)))
+            ret=c  # sendto returns the number of bytes accepted
         elif name=='canvas_draw_text':
             sp=u.reg_read(UC_MIPS_REG_SP)
             self.lines.append((''.join(chr(self.get(b+4*j)) for j in range(c)),signed(d),signed(self.get(sp+16)),
@@ -4175,8 +4241,9 @@ class SpotMachine(CardMachine):
     def __init__(self,files):
         super().__init__({},files)
         for n in ('system@GLIBC_2.0','clock_gettime@GLIBC_2.2','toolsThumbSpecCover','pthread_mutex_lock@GLIBC_2.0',
-                  'pthread_mutex_unlock@GLIBC_2.0','sleep_ms','mclGetPlayStatus','connect@GLIBC_2.0'):
+                  'pthread_mutex_unlock@GLIBC_2.0','sleep_ms','mclGetPlayStatus','connect@GLIBC_2.0','__lxstat@GLIBC_2.0'):
             self.handlers[syms[n]]='s:'+n
+        self.owner={}  # the uid of a pid file or of a process's /proc/<pid>, the app user's by default
         self.alive=True  # an app's datagram socket takes a connection
         for x in ('stream','start_player'):
             tramp=int(manifest['patch_symbols'][f'stock_{x}_trampoline'],16)
@@ -4187,9 +4254,15 @@ class SpotMachine(CardMachine):
         self.handlers[HOOKS['window_manager_dispatch_input_event'][0]+12]='stock_input'
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
+        if name=='rockbox_stat' and self.text(u.reg_read(REGS[1])).startswith('/proc/'): name='s:__xstat'
         if not name.startswith('s:'): return super().hook(u,address,size,unused)
         name=name[2:].split('@')[0]; a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
         if name=='system': self.systems.append(self.text(a))
+        elif name in ('__lxstat','__xstat'):
+            assert a==3; path=self.text(b); ret=0 if path in self.files or path.startswith('/proc/') else -1
+            if not ret:
+                self.word(c+20,0o040755 if name=='__xstat' else 0o100644)
+                self.word(c+24,1); self.word(c+28,self.owner.get(path,APP_UID))  # st_nlink, st_uid
         elif name=='clock_gettime': assert a in (1,7); self.word(b,self.now//1000); self.word(b+4,self.now%1000*1000000)
         elif name=='toolsThumbSpecCover':
             self.thumbs.append((self.text(a),self.text(b),c,d)); ret=1 if self.text(a) in self.files else 0
@@ -4246,7 +4319,7 @@ def stream_page(m):
     assert len(m.nodes[view]['children'])==4
     # Tidal Downloads, after the card apps (none here): the card's cached Tidal tracks, here none.
     tidal=m.nodes[m.nodes[view]['children'][1]]['children'][0]; icon,label=m.nodes[tidal]['children'][:2]
-    assert m.nodes[icon]['image']=='list_tidal' and m.nodes[label]['text']=='Tidal Downloads'
+    assert m.nodes[icon]['image']=='stream_tidal' and m.nodes[label]['text']=='Tidal Downloads'
     top=m.top; f,ctx=m.handler(tidal,O['EVT_CLICK']); m.calls=[]; assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0
     assert [m.text(c[1]) for c in m.calls if c[0]=='toolsLoadDirectory']==['/mnt/mmc/.tidal']
     assert m.nodes[m.top]['name']=='tidal_downloads' and 'Download Playing Songs' in [n.get('text') for n in m.nodes.values()]  # its first row, Download All's
@@ -4367,7 +4440,7 @@ class LyricSaveMachine(AlbumLyricsMachine):
         name=name[3:].split('@')[0]; a,b,c,d=[u.reg_read(r) for r in REGS]; ret=0
         if name=='fopen':
             path,mode=self.text(a),self.text(b)
-            if mode=='rb' and path in self.files or mode in ('wb','wbx') and not self.fail_write and not ('x' in mode and path in self.files):
+            if mode in ('r','rb') and path in self.files or mode in ('wb','wbx') and not self.fail_write and not ('x' in mode and path in self.files):
                 ret=0x2000000+16*len(self.open_files); self.open_files[ret]=[path,mode,0,b'']
         elif name=='fread':
             f=self.open_files[d]; data=self.files[f[0]][f[2]:f[2]+b*c]; f[2]+=len(data); u.mem_write(a,data); ret=len(data)//b
@@ -4637,6 +4710,9 @@ class ShelfMachine(NetMachine):
             finally: self.code,self.location,self.codes=saved
         if name=='c:statfs@GLIBC_2.0':
             b=u.reg_read(UC_MIPS_REG_A1); self.word(b+4,4096); self.word(b+28,self.free>>12); self.returns(0,clobber=True); return
+        if name=='rockbox_stat' and self.text(u.reg_read(UC_MIPS_REG_A1)) in self.files:
+            assert u.reg_read(UC_MIPS_REG_A0)==3
+            self.word(u.reg_read(UC_MIPS_REG_A2)+20,0o100644); self.returns(0,clobber=True); return
         if name=='b:rename@GLIBC_2.0': self.moves.append(self.text(u.reg_read(UC_MIPS_REG_A1)))
         if name=='s:system@GLIBC_2.0':
             cmd=self.text(u.reg_read(UC_MIPS_REG_A0)); out=cmd.split(' > ')[-1]
@@ -4644,8 +4720,10 @@ class ShelfMachine(NetMachine):
             elif 'unzip -o' in cmd:
                 for path,data in self.staged: self.files[cmd.split('-d ')[1].split(' ')[0]+'/'+path]=bytearray(data)
             elif ' find ' in cmd: self.files[out]=bytearray(''.join(path+'\n' for path,_ in self.staged).encode())
-            elif cmd.startswith('rm -rf /mnt/mmc/.q2/staging'):
-                for f in [f for f in self.files if f.startswith('/mnt/mmc/.q2/staging')]: del self.files[f]
+            elif cmd.startswith('rm -rf '):
+                folder=cmd.removeprefix('rm -rf ').strip("'")
+                self.dirs.pop(folder,None)
+                for path in [p for p in self.files if p==folder or p.startswith(folder+'/')]: del self.files[path]
         return super().hook(u,address,size,unused)
 def apps_open(m):
     assert m.call(address=payload_syms['shelf_open'],args=(0,m.event,0,0),gap=0,count=5_000_000)==0
@@ -4666,7 +4744,7 @@ class ResumeMachine(QueueMachine):
         self.handlers[payload_syms['stock_seek_time_trampoline']]='r:player_seek_time'
         self.epoch=1700000000
         self.mock('tk_snprintf','strstr@GLIBC_2.0')
-        self.mock('pthread_mutex_lock@GLIBC_2.0','pthread_mutex_unlock@GLIBC_2.0')  # scrobble.c's log lock
+        self.mock('mkdir@GLIBC_2.0','pthread_mutex_lock@GLIBC_2.0','pthread_mutex_unlock@GLIBC_2.0')  # scrobble.c's data folder and log lock
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if not name.startswith('r:'): return super().hook(u,address,size,unused)
@@ -4712,13 +4790,13 @@ def chapter(m,r,start,end,path=book):
 
 def counts(m): return [(k,n) for k,n in struct.iter_unpack('<II',m.files.get('/mnt/data/ringnav-plays',b'')) if k]
 
-def logged(m): return len(m.files.get('/mnt/mmc/.scrobbler.log',b'').split(b'\n'))-4
+def logged(m): return len(m.files.get('/mnt/mmc/.q2/data/scrobbler.log',b'').split(b'\n'))-4
 
 def settings_page(hook,view_name,config={},stock_rows=2,bt=1,boot=False,cls=QueueMachine,sub=0):
     m=cls(); m.config.update(config); m.restack=True
     m.present.add('/mnt/data/config.ini')  # a slider page's close writes only into a settings file that is there
     if hook=='display': m.word(payload_syms['display_sub'],sub)  # 3: Controls
-    if hook=='audioset': m.word(payload_syms['playset_sub'],sub)  # 1: Library & Folders
+    if hook=='audioset': m.word(payload_syms['playset_sub'],sub)
     if boot:
         m.handlers[payload_syms['peq_boot']]='stock_peq_boot'  # FP64 storage checked by test/peq.py
         m.call(address=payload_syms['ringnav_bootmode'],args=(3,0,0,0),gap=0)  # config_init's play mode
@@ -5000,13 +5078,20 @@ def warmed(c,k=3400):
     i=(k-2000)//100; g,b=[137,142,146,151,155,159,163,167,170,174,177,180,184,187,190,193,195,198,201,203,206,208,211,213,215,218,220,222,224,226,228][i],[14,27,39,50,61,70,79,87,95,103,110,117,123,129,135,141,146,151,157,161,166,171,175,179,183,187,191,195,199,202,206][i]
     return 0xf7000000|c&0xff0000|((c>>8&255)*g+127)//255<<8|((c&255)*b+127)//255
 
-def sleep_page(boot):
-    m,sels,ok,slide=time_page('sleepshutdown_page'); boot(m); sw=m.node('image','img_switch',image='switch_off'); fields_=m.node('view','view_sleep',[slide,ok],visible=0)
-    m.top=m.node('window','sleepshutdown_page',[m.node('view','view_navbar',[sw],visible=0),fields_]); m.word(m.top+O['W_PARENT'],m.wm); m.nodes[m.wm]={'children':[m.top]}
-    m.handlers[int(manifest['patch_symbols']['stock_sleeptimer_trampoline'],16)]='stock_sleeptimer'
-    m.mock('button_create','hscroll_label_create','widget_use_style','set_hscroll_label_attribute','widget_set_name','widget_on')
-    assert m.call(address=HOOKS['systemset_sleepshutdown_page_init'][0],args=(m.top,0,0,0),gap=0)==0 and m.calls[0][0]=='stock_sleeptimer'
-    return m,sw,fields_,ok
+def sleep_page(boot, last=30, left=0):
+    m=CoverflowMachine(); boot(m)
+    m.config['SLEEPMIN']=str(last)
+    m.byte(syms['g_sleepflag'],int(left>0)); m.word(syms['g_sleep_time'],left)
+    path='../classic-light_sleepshutdown_page.bin' if boot is classic_light_on else 'systemset/sleepshutdown_page.bin'
+    m.top=asset_tree(m,path); m.nodes[m.wm]={'children':[m.top]}
+    nav=named(m,m.top,'view_navbar')
+    m.mock('widget_set_enable','widget_set_visible','widget_set_name','widget_set_text_utf8','widget_use_style',
+           'hscroll_label_create','list_item_create','image_create','set_hscroll_label_attribute','navigator_back')
+    m.on_click=lambda w,e: m.nested(m.handler(w,O['EVT_CLICK'])[0],m.handler(w,O['EVT_CLICK'])[1],e)
+    assert m.call(address=HOOKS['systemset_sleepshutdown_page_init'][0],args=(m.top,0,0,0),gap=0)==0
+    assert m.nodes[nav]['enable'] and m.nodes[nav]['visible']
+    view=m.nodes[named(m,m.top,'_sleep_list')]['children'][0]
+    return m,view,named(m,m.top,'view_sleep')
 
 def hand_tip(m,x,y): return [b for b in m.bands if b[3]==1 and b[4]&0xffffff==0xffffff and b[0]<=x+1 and b[0]+b[2]>=x-1 and abs(b[1]-y)<=1]
 def screen_box(m,w):
@@ -5254,7 +5339,7 @@ class LogoMachine(PowerMachine):
         if name=='fseek': f=self.open[a]; f[2]=signed(b)+(len(f[3]) if c==2 else 0)
         elif name=='ftell': ret=self.open[a][2]
         elif name=='memcmp': ret=int(bytes(u.mem_read(a,c))!=bytes(u.mem_read(b,c)))
-        elif name=='strstr': i=self.text(a).find(self.text(b)); ret=a+i if i>=0 else 0
+        elif name=='strstr': ret=self.strstr(a,b)
         elif name=='pthread_create': self.word(a,77); self.threads.append(c)
         elif name=='open': ret=0xffffffff  # the child's oom_score_adj write: refused here
         elif name=='fork': ret=0 if self.child else 4242
@@ -5310,10 +5395,10 @@ def boot_row(value=None,app=True):
     assert m.calls[0][:3]==('stock_power',m.top,5)
     kids=m.nodes[view]['children']
     if not app:  # no Boot to
-        assert len(kids)==8  # stock's two, then Standby Limit, Charge Limit, USB DAC Charging, Smart Wi-Fi, In-Vehicle and Battery History
+        assert len(kids)==6  # stock's two, then Standby Limit, Battery & Charging, Smart Wi-Fi and In-Vehicle
         return m,None,None
-    assert len(kids)==9
-    button=m.nodes[kids[8]]['children'][0]
+    assert len(kids)==7
+    button=m.nodes[kids[-1]]['children'][0]
     label=m.nodes[button]['children'][1]
     return m,button,label
 def toggle_boot(m,button):
@@ -5385,18 +5470,27 @@ class InfoMachine(Machine):
             self.returns(0); return
         return super().hook(u,address,size,unused)
 
-class GenreMachine(InfoMachine,QueueMachine): pass
+class InfoPageMachine(InfoMachine,QueueMachine): pass
 np_page=HOOKS['playing_page_init'][0]
-def genre_page(genre,text_w):
-    m=GenreMachine(queue=3,pos=1); m.handlers[syms['getFormatString']]='i:format'; m.handlers[np_page+12]='stock_playing'
-    source=m.node('label','label_genre',text='Genre:'+genre); m.word(source+O['W_X'],75); m.word(source+O['W_W'],225)
-    page=m.node('view','view_info',[source]); sv=m.node('slide_view','slide_view',value=2)
+def info_page(field,value,text_w,rows=False):
+    m=InfoPageMachine(queue=3,pos=1); m.handlers[syms['getFormatString']]='i:format'; m.handlers[np_page+12]='stock_playing'
+    m.handlers.pop(syms['hscroll_label_set_xoffset']); m.mock('widget_invalidate')  # stock moves the text
+    text=value if field=='location' else field.title()+':'+value
+    source=m.node('label','label_'+field,text=text); m.word(source+O['W_X'],75); m.word(source+O['W_W'],225)
+    labels=[source]
+    if rows:
+        s=m.node('hscroll_label','label_'+field+'_value'); m.word(s+O['W_W'],235); labels.append(s)
+        if field!='album': labels.append(m.node('hscroll_label','label_album_value'))
+    page=m.node('view','view_info',labels); sv=m.node('slide_view','slide_view',value=2)
     win=m.node('window','playing_page',[sv,page,m.node('slider','slider_play',max=225,value=100)])
-    for w,parent in ((source,page),(page,win),(sv,win),(win,m.wm)): m.word(w+O['W_PARENT'],parent)
+    for w in labels: m.word(w+O['W_PARENT'],page)
+    for w,parent in ((page,win),(sv,win),(win,m.wm)): m.word(w+O['W_PARENT'],parent)
     m.top=win; m.call(address=np_page,args=(win,7,0,0),gap=0); m.timers.clear()
-    def fill(): m.call(address=payload_syms['ringnav_np_info'],args=(win,0,0,0),gap=0)
+    def fill():
+        if rows: m.nodes[source]['text']=text
+        m.call(address=payload_syms['ringnav_np_info'],args=(win,0,0,0),gap=0)
     fill()  # stock measures on the first paint: nothing to scroll yet
-    s=next(w for w,n in m.nodes.items() if n.get('name')=='ringnav_genre_scroll')
+    if not rows: s=next(w for w,n in m.nodes.items() if n.get('name')=='ringnav_'+field+'_scroll')
     assert not m.timers and m.get(s+O['HSCROLL_TEXT_W'])==0
     m.word(s+O['HSCROLL_TEXT_W'],text_w)
     return m,win,sv,source,s,fill
@@ -5445,7 +5539,8 @@ def shows_empty(m,bar,message,name): assert message in [n.get('text') for n in m
 def empty_row(m):  # Local Music's row, opened
     view=m.node('scroll_view','scroll_view_localmusic',[m.node('list_item') for _ in range(11)]); m.top=m.node('window','localmusic_page',[view])
     assert m.call(address=HOOKS['localmusic_page_init'][0],args=(m.top,5,0,0),gap=0,count=5_000_000)==0
-    f,ctx=m.handler(m.nodes[m.nodes[view]['children'][11]]['children'][0],O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0; m.page=m.top
+    row,=(r for r in m.nodes[view]['children'] if m.nodes[r]['children'] and row_text(m,r)=='Most Played')
+    f,ctx=m.handler(m.nodes[row]['children'][0],O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0,count=5_000_000)==0; m.page=m.top
 
 class EqOutputMachine(BtLinkMachine):
     def __init__(self,links=(),way=0,headset=0,po=0,bal=0,on=1):
@@ -5456,8 +5551,11 @@ class EqOutputMachine(BtLinkMachine):
         name=self.handlers.get(addr,'')
         if not name.startswith('eo:'): return super().hook(u,addr,size,_)
         if name=='eo:key': self.keys.append(self.text(u.reg_read(REGS[0])))
-        if name=='eo:on' and u.reg_read(REGS[0])==POD['POD_CROSSFEED']: self.returns(0); return  # its poll asks here too
-        if name=='eo:on': assert u.reg_read(REGS[0])==POD['POD_EQ_OUTPUT']
+        if name=='eo:on':
+            key=u.reg_read(REGS[0])
+            if key in (POD['POD_CROSSFEED'],POD['POD_SURROUND'],POD['POD_NIGHT_LISTENING'],POD['POD_WIDTH_MODE'],POD['POD_DYNAMICS']): self.returns(0); return
+            if key==POD['POD_WIDTH']: self.returns(5); return  # 100%
+            assert key==POD['POD_EQ_OUTPUT']
         self.returns({'eo:way':self.way,'eo:on':self.on}.get(name,0))
     def poll(self): self.call(address=payload_syms['headset_eq_poll'],args=(0,0,0,0),gap=1000); return self.keys
 
@@ -5485,3 +5583,247 @@ def sb_thumb(y,n,rgb):
     ends=lambda y:([(x,y,1,1,a),(x+3,y,1,1,a),(x+1,y,1,1,b),(x+2,y,1,1,b)],[(x,y,1,1,b),(x+3,y,1,1,b),(x+1,y,2,1,c)])
     top,bottom=ends(y),ends(y+n-1)
     return top[0]+[(b_[0],b_[1]+1,*b_[2:]) for b_ in top[1]]+[(x,y+2,4,n-4,c)]*(n>4)+[(b_[0],b_[1]-1,*b_[2:]) for b_ in bottom[1]]+bottom[0]
+
+# --- Pages and steps more than one scenario file builds on
+tramp={n:int(manifest['patch_symbols'][f'stock_{n}_trampoline'],16) for n in ('color','image','display')}
+playing=HOOKS['playing_page_init'][0]
+PLAY_STATUS,OUTPUT_WAY=0xa55cc4,0xa55cc8  # mclGetPlayStatus, mclGetOutputWay: their stock leaves read these
+FILL_HI,FG=signed(color_t(O['MINIMAL_FILL'])),'style:normal:fg_color'  # Minimal's selected fill, and the property it is set by
+LYRIC_ROWS=(20,50,20,20,25)+(20,)*7  # tops 0 20 70 90 110 ...; 275 px of content, at most 97 down
+SOURCES_LIST='/mnt/mmc/.q2/store/sources.list'
+DEMO_TEXT=[(v,((v+m_+4095)&~4095)-v) for _,(t,o,v,_,f,m_,fl,_) in segments((B/'demo').read_bytes()) if t==1 and fl&1 and v<BASE][0]  # demo's code, page-aligned
+ERA_SONGS=[('Alpha','A1','','/mnt/mmc/m/a/1.mp3',1990),('Beta','B1','Beta Band','/mnt/mmc/m/b/1.mp3',1998),
+           ('Beta','B2','Beta Band','/mnt/mmc/m/b/2.mp3',1999),('Gamma','C1','','/mnt/mmc/m/c/1.mp3',2000),
+           ('Delta','D1','','/mnt/mmc/m/d/1.mp3',0),('Eta','E1','','/mnt/mmc/m/e/1.mp3',1989),
+           ('Book','W1','','/mnt/mmc/audiobooks/w/1.mp3',1995),('Tale','T1','','/mnt/mmc/m/t.m4b',1993),
+           ('Pod','P1','','/mnt/mmc/podcasts/p/1.mp3',1996),('','U1','','/mnt/mmc/m/u.mp3',1994)]
+# A recreated page recalls the last selected row and reveals it without a sacrificial press.
+def walk(n,steps,texts=(),extent=1000,**kw):
+    """Paint a fresh labelled list of n entries, then wheel down steps rows."""
+    m=Machine(); w,es=m.page_list(n,extent=extent,**kw); m.label(es,texts); m.paint(w)
+    for _ in range(steps): assert m.call()==11
+    assert m.selected(w)==steps
+    return m,w,es
+# Execute native parameter writes and stock completion; only the scheduler is
+# deterministic. Check live origin, destination, duration, focus and one active animator.
+def slide(m,w):
+    a=m.get(w+O['SLIDE_ANIMATOR'])
+    assert a and list(m.slides)==[a]
+    return a,signed(m.get(a+0x68)),signed(m.get(a+O['ANIM_X_TO'])),m.get(a+O['ANIM_DURATION'])
+def step_ticks(m,w,*ticks):
+    for gap,ms,e in ticks:
+        m.slide_easing=e; assert m.call(gap=gap)==11 and slide(m,w)[3]==ms
+        assert m.get(m.get(w+O['SLIDE_ANIMATOR'])+O['ANIM_EASING'])==m.call(address=syms['easing_get'],args=(e,0,0,0),gap=0)
+# Each row gets the menu that fits it. Songs: favourite as stock's heart, add to a playlist and go
+# to album and artist; collections shuffle instead; folders have no favourite; Coverflow (below)
+# has no playlist. Go to is left out where it would land on the page itself or a second instance.
+def menu(m,setup=None):
+    if setup: setup(m)
+    m.press(5); assert m.hold()==11; t=m.nodes[m.title]['text']; got=m.labels(); m.release(); return t,got
+# Chevrons: the stock list_into, where stock rows put img_into, on each visible row of a
+# drill window (contexts.inc), clipped to the surface; Home's only on its selection bar.
+# Stock draws its own on folder, category, album-list and Local Music rows, so those windows,
+# song lists and grids get none from here.
+def loaded(m): return [m.text(c[2]) for c in m.calls if c[0]=='widget_load_image']
+# Neither a still cover nor the placeholder pans (the pan itself: after DepthMachine).
+def drifts(m): return [t for t in m.timers.values() if t[1]==payload_syms['home_drift']]
+# Classic's volume, slider pages and rating: windows as stock's loader hands them over.
+def bg(m,w): m.call(address=HOOKS['widget_on_paint_background'][0],args=(w,m.canvas,0,0),gap=0)
+def vol_np(light='1',remain=1,theme='1',**config):
+    q=built_with(LoadQueue,dict(THEME=theme,LIGHT=light,**config),queue=3,pos=1)
+    q.handlers[playing+12]='stock_playing'
+    q.slider=q.node('slider','slider_play',max=300,value=100); q.elapsed,q.remain=q.node('label','label_playtime'),q.node('label','label_ipod_remain')
+    q.win=q.top=q.node('window','playing_page',[q.slider,q.elapsed,q.remain]); q.word(q.win+O['W_PARENT'],q.wm); parents(q,q.win)
+    place(q,q.win,0,26,375,294); place(q,q.slider,63,213,248,43); place(q,q.elapsed,18,240,42,16)
+    q.word(syms['system_bar'],q.node('window','system_bar')); assert q.call(address=playing,args=(q.win,7,0,0),gap=0)==0
+    q.nodes[q.remain]['visible']=remain
+    q.sv,q.lv=q.node('slider','slider_vol',max=100,value=40,visible=0),q.node('label','label_vol',visible=0)
+    q.dlg=q.node('dialog','volume_dialog',[q.sv,q.lv]); q.word(q.dlg+O['W_PARENT'],q.wm); place(q,q.dlg,0,0,375,320)
+    q.nodes[q.wm]={'children':[q.win,q.dlg]}; q.top=q.dlg; q.mock('window_close')
+    ui_loaded(q,'dialog/volume_dialog',q.dlg)
+    return q
+# Classic's message screens: stock's Update Library dialog and USB mode, as the loader hands them over.
+def msg_win(m,text):
+    anim,msg,scan,btn=m.node('image_animation','img_animation'),m.node('label','label_msg',text=text),m.node('label','label_scanfolder'),m.node('button','btn_no',text='Cancel')
+    win=m.node('dialog','updatemusic_dialog',[anim,msg,scan,btn]); parents(m,win); m.word(win+O['W_PARENT'],m.wm)
+    place(m,win,0,0,375,320); place(m,btn,44,266,287,40); m.top=win; m.nodes[m.wm]={'children':[win]}; ui_loaded(m,'dialog/updatemusic_dialog',win)
+    return win,anim,msg,scan,btn
+def usb_page(mode,theme_='1',light='1',y=26,machine=None):
+    m=(machine or MsgMachine)(); m.config.update(THEME=theme_,LIGHT=light); m.byte(syms['g_usbmode'],mode)
+    ret,img,info,charge,dacset=m.node('image','img_return'),m.node('image','img_usbmode'),m.node('hscroll_label','scrlabel_info'),m.node('image','img_daccharge'),m.node('image','img_dacset')
+    win=m.node('window','usbmode_page',[ret,img,info,charge,dacset]); parents(m,win); m.word(win+O['W_PARENT'],m.wm)
+    place(m,win,0,y,375,320-y); place(m,ret,20,0,80,60); place(m,charge,247,0,50,50); place(m,dacset,305,0,50,50); m.top=win; m.nodes[m.wm]={'children':[win]}; ui_loaded(m,'usbmode_page',win)
+    return m,win,ret,img,info,charge,dacset
+def scrub_page(value=100,mx=225,m=None):  # m: Now Playing opened again on that machine
+    if not m: m=QueueMachine(queue=3,pos=1); m.handlers[playing+12]='stock_playing'
+    m.slider=m.node('slider','slider_play',max=mx,value=value)
+    m.elapsed,m.remain=m.node('label','label_playtime'),m.node('label','label_ipod_remain')
+    m.win=m.top=m.node('window','playing_page',[m.slider,m.elapsed,m.remain])
+    m.word(m.win+O['W_PARENT'],m.wm)
+    assert m.call(address=playing,args=(m.win,7,0,0),gap=0)==0
+    return m
+def did(m,name): return [c[1] for c in m.calls if c[0]==name]
+def keep(m):
+    m.seeks=getattr(m,'seeks',[])+did(m,'player_seek_time'); m.starts=getattr(m,'starts',[])+did(m,'playing_timer_start')
+def step(m,*a,**k):  # one input or timer step, keeping every seek and timer restart it makes
+    r=(m.advance if k.pop('wait',False) else m.call)(*a,**k); keep(m); return r
+def centre(m,gap=1000):  # a double press
+    assert m.call(O['KEY_CENTER'],gap=gap)==11 and not did(m,'playing_timer_clear')
+    assert m.call(O['KEY_CENTER'],gap=100,clear=False)==11
+    m.advance(DC,clear=False); keep(m); assert not m.screens  # no single press left behind
+def style_color(m,stock,name='text_color'):
+    m.handlers[tramp['color']]='stock_color'; out=m.alloc(4); m.stock_color=stock
+    return m.call(address=HOOKS['style_get_color'][0],args=(out,0x1234,m.string(name),0),gap=0)&0xffffffff,m.get(out),out
+# Real paint order, no persistent widget styles: normal, metadata, disabled alpha,
+# recycled text, touch hiding, Home siblings, and every accent.
+def end(m,w): m.call(address=HOOKS['widget_on_paint_border'][0],args=(w,m.canvas,0,0),gap=0)
+# Theme images flip in Light Mode when colourless and mostly glyph; a disc or a coloured image,
+# and stock's, stay. 4x4 BGRA: one white pixel on transparent, or on a grey plate.
+def light_image(config,name,plate,prep=None):
+    m=Machine(); m.config=config
+    if prep: prep(m)
+    m.handlers[tramp['image']]='stock_image'
+    bm=m.alloc(0x60); data=m.alloc(64)
+    m.word(bm,4); m.word(bm+4,4); m.word(bm+8,16); m.u.mem_write(bm+0xe,struct.pack('<H',3)); m.word(bm+0x14,data)
+    m.u.mem_write(data,bytes([0xff,0xff,0xff,0xff])+(bytes([0x44,0x44,0x44,0xff]) if plate else bytes(4))*15)
+    m.call(address=HOOKS['image_manager_add'][0],args=(0x1000500,m.string(name),bm,0),gap=0)
+    return bytes(m.u.mem_read(data,8))
+# Images: decoded 32-bit theme bitmaps are mapped in place before stock caches them; covers by
+# path or URL, Home: Carousel's cards, Crimson and other formats are left alone. bitmap_t w @0, h @4, line_length @8, format @0xe.
+def image(config,name,fmt=3,prep=None,px=None):
+    m=Machine(); m.config=config; m.handlers[tramp['image']]='stock_image'
+    if prep: prep(m)
+    bm=m.alloc(0x60); data=m.alloc(64)
+    m.word(bm,2); m.word(bm+4,2); m.word(bm+8,12); m.u.mem_write(bm+0xe,struct.pack('<H',fmt)); m.word(bm+0x14,data)
+    px=px or [bytes([0x48,0x14,0xff,0x80]),bytes([0x80,0x80,0x80,0xff])]  # BGRA: translucent red, grey
+    for y in range(2): m.u.mem_write(data+12*y,px[0]+px[1]+b'\xee'*4)  # 4 bytes of row padding
+    ret=m.call(address=HOOKS['image_manager_add'][0],args=(0x1000500,m.string(name),bm,0),gap=0)
+    assert ret==0 and [c[1:] for c in m.calls if c[0]=='stock_image'][0][2]==bm
+    return [bytes(m.u.mem_read(data+12*y,12)) for y in range(2)]
+# The confirm pop-up's red discs take the dark CONFIRM_SURFACE under every accent, Crimson too:
+# the stock OK disc (#FF1448, white glyph) and Cancel's tint (#FF4871 with a #FFE4EA glyph) keep
+# their glyphs at 4.5:1 or more; the pressed images darken; other images keep the accent's tone.
+def image_pixels(config,name,pixels_,fmt=3):
+    m=Machine(); m.config=config; m.handlers[tramp['image']]='stock_image'
+    bm=m.alloc(0x60); data=m.alloc(4*len(pixels_))
+    m.word(bm,len(pixels_)); m.word(bm+4,1); m.word(bm+8,4*len(pixels_)); m.u.mem_write(bm+0xe,struct.pack('<H',fmt)); m.word(bm+0x14,data)
+    at=((0,1,2,3),(3,2,1,0),(2,1,0,3),(1,2,3,0))[fmt-1]
+    def packed(c,a):
+        p=bytearray(4)
+        for offset,value in zip(at,(c>>16,c>>8&255,c&255,a)): p[offset]=value
+        return p
+    m.u.mem_write(data,b''.join(packed(c,a) for c,a in pixels_))
+    m.call(address=HOOKS['image_manager_add'][0],args=(0x1000500,m.string(name),bm,0),gap=0)
+    raw=bytes(m.u.mem_read(data,4*len(pixels_)))
+    return [(raw[4*i+at[0]]<<16|raw[4*i+at[1]]<<8|raw[4*i+at[2]],raw[4*i+at[3]]) for i in range(len(pixels_))]
+# Display and the groups that reuse its stock list. The page selector applies to one open.
+def display_page(m,sub):
+    m.word(payload_syms['display_sub'],sub)
+    view=m.node('scroll_view','scroll_view_display',[m.entry(0) for _ in range(3)])
+    for e in m.nodes[view]['children']: m.word(e+O['W_PARENT'],view)
+    m.top=m.node('window','display_page',[m.node('list_view','list_view_display',[view])])
+    m.nodes[m.wm]={'type':'window_manager','children':[m.top]}
+    m.calls=[]; assert m.call(address=HOOKS['systemset_display_page_init'][0],args=(m.top,5,0,0),gap=0)==0
+    assert m.calls[0][:3]==('stock_display',m.top,5)
+    m.icons_set=[m.text(c[2]) for c in m.calls if c[0]=='image_base_set_image']
+    return view
+def display(config,card=True,sub=1,cls=None,setup=None):
+    CONFIG.clear(); CONFIG.update(config); SETUP[:]=[setup] if setup else []; m=(cls or QueueMachine)(); SETUP.clear(); m.restack=True; m.rockbox_mode=0o100755 if card else 0; m.handlers[tramp['display']]='stock_display'
+    view=display_page(m,sub)
+    return m,view,m.nodes[view]['children']
+def row_text(m,r):  # a row's label; a Classic value row (list_value) reads "title: value"
+    b=m.nodes[m.nodes[r]['children'][0]]; t=m.nodes[b['children'][1]]['text']
+    v=[m.nodes[k]['text'] for k in b['children'] if m.nodes[k].get('name')=='_setting_value']
+    return f'{t}: {v[0]}' if v else t
+# Settings rows (docs/ipod.md#settings). The real stock builders create their rows; the build
+# points the list_view layouter's vtable slot at ipod_list_layout, which normalises stock 78px
+# items, runs the stock layout (stacking modelled here: item_height, else the item's own height,
+# else default_item_height, as 0x601404 onward) and maps each row's children. Stock's
+# list_view(m=0,s=0) has no keep_invisible, so widget_get_children_for_layout (0x601024) drops a
+# hidden row: it is neither placed nor sized.
+def settings(builder,default=SET['ROW'],sub=0,boot=None):
+    m=SettingsMachine(); m.layouts=0; m.restack=True; boot and boot(m)
+    m.mock('list_item_create','button_create','image_create','hscroll_label_create','label_create','widget_use_style',
+           'widget_set_name','image_set_draw_type','image_base_set_image','set_hscroll_label_attribute','widget_on',
+           'widget_set_text_utf8','widget_set_visible','widget_move_resize')
+    m.handlers[syms['widget_destroy_children']]='widget_destroy_children'
+    for n in syms:  # string helpers the builders format their names with
+        if n.endswith('@GLIBC_2.0') and syms[n] not in m.handlers: m.handlers[syms[n]]=n
+    m.handlers[O['LIST_VIEW_LAYOUT']]='stock_list_layout'
+    page='display_page' if builder=='display' else 'playset_page' if builder==HOOKS['playset_playset_page_init'][0] else 'sysset_page'
+    view=m.node('scroll_view'); lst=m.node('list_view','list_view',[view]); m.top=m.node('window',page,[lst])
+    m.word(view+O['W_PARENT'],lst); m.word(lst+O['W_PARENT'],m.top); m.word(m.top+O['W_PARENT'],m.wm)
+    m.word(lst+O['ROW_HEIGHT'],0); m.word(lst+O['LIST_DEFAULT_ITEM_HEIGHT'],default)
+    m.word(lst+O['W_Y'],SET['TOP']); m.word(lst+O['W_H'],SET['ROWS']*SET['ROW'])
+    m.nodes[m.wm]={'type':'window_manager','children':[m.top]}
+    m.word(view+O['W_W'],375); m.word(view+O['W_H'],SET['ROWS']*SET['ROW'])
+    if builder=='display':
+        m.handlers[tramp['display']]='stock_display'; m.nodes[view]['name']='scroll_view_display'; m.word(payload_syms['display_sub'],sub)
+        assert m.call(address=HOOKS['systemset_display_page_init'][0],args=(m.top,5,0,0),gap=0)==0
+    else:
+        for unused in range(2):  # learn the names it looks up, its scroll view's and its list view's: it stops at the first one missing
+            result=m.call(address=builder,args=(m.top,0,0,0),gap=0)
+            if m.nodes[view]['children']:  # the page needed only its scroll view
+                assert result==0
+                return m,view
+            for c in m.calls:
+                if c[0]=='widget_lookup' and m.text(c[2])!='view_navbar': m.nodes[view if m.text(c[2]).startswith('scroll_view') else lst]['name']=m.text(c[2])
+            m.calls.clear()
+        assert m.call(address=builder,args=(m.top,0,0,0),gap=0)==0
+    return m,view
+def lay(m,view): return m.call(address=m.get(O['LIST_VIEW_LAYOUT_SLOT']),args=(0x1234,view,0,0),gap=0)
+# Compare with the shipped constructor, whose iPod body and icon x differ from stock's.
+library_body,library_icon_w,library_icon_x,library_draw_type=[struct.unpack_from('<I',demo,fileoff(demo,a))[0]&0xffff
+                                                           for a in (0x539060,0x53918c,0x539198,0x5391c4)]
+def library_geometry(m,k):
+    b=m.nodes[k]['children'][0]; icon=m.nodes[b]['children'][0]
+    assert [m.get(icon+O[f]) for f in ('W_X','W_Y','W_W','W_H')]==[library_icon_x,0,library_icon_w,library_body] and m.nodes[icon]['draw_type']==library_draw_type
+    assert all(m.get(c+O['W_H'])==library_body for c in [b,*m.nodes[b]['children']])
+def ltitled(m,lbar,ltitle):
+    m.call(address=HOOKS['widget_on_paint_background'][0],args=(lbar,m.canvas,0,0),gap=0); return m.nodes[ltitle].get('text')
+# Classic, Home's Split: the pane follows the highlighted row. Each row's icon and caption from counts read while Home comes back to
+# the top, never on a wheel move: an icon alone where the count isn't known, the Library's and Shuffle's the song count, Now
+# Playing's the queue's. No cover here: Now Playing and Library show the note. Singular forms. Under the instruction cap.
+class PaneMachine(EraMachine):
+    def __init__(self,songs=ERA_SONGS):
+        super().__init__(songs)
+        self.threads=[]
+        self.handlers[syms['pthread_create@GLIBC_2.2']]='pane_thread'; self.handlers[syms['pthread_join@GLIBC_2.0']]='pane_join'
+    def advance(self,ms,clear=True):  # home_counts' count_worker runs as its thread would, then its timer publishes
+        super().advance(ms,clear)
+        while getattr(self,"threads",None):
+            fn,arg=self.threads.pop(0); self.call(address=fn,args=(arg,0,0,0),gap=0,count=5_000_000,clear=False)
+            super().advance(1500,False)
+    def hook(self,u,address,size,unused):
+        if self.handlers.get(address)=='pane_thread':
+            self.word(u.reg_read(UC_MIPS_REG_A0),77); self.threads.append((u.reg_read(UC_MIPS_REG_A2),u.reg_read(UC_MIPS_REG_A3)))
+            self.returns(0,clobber=True); return
+        if self.handlers.get(address)=='pane_join': self.returns(0,clobber=True); return
+        if self.handlers.get(address)=='rockbox_stat':  # the card a device of its own, under /mnt
+            path=self.text(u.reg_read(UC_MIPS_REG_A1))
+            if path in ('/mnt/mmc','/mnt'):
+                self.word(u.reg_read(UC_MIPS_REG_A2),2 if path=='/mnt/mmc' else 1); self.returns(0,clobber=True); return
+        return super().hook(u,address,size,unused)
+def pane_home(**config):
+    CONFIG.update(HOME='0',**config); m=classic_light_new(PaneMachine); [CONFIG.pop(k) for k in ('HOME',*config)]; classic_light_on(m)
+    m.top=asset_tree(m,'../classic-light_'+HOME_PAGE); m.rockbox_mode=0o100755
+    for name in HOME_ROWS_PANE: click_target(m,named(m,m.top,name))
+    assert m.call(address=HOOKS['home_page_init'][0],args=(m.top,0,0,0),gap=0)==0
+    return m
+HOME_ROWS_PANE=('img_playing','img_library','img_folder','img_rockbox','img_services','img_settings','img_cover_flow')
+def box(pm,w): return [signed(pm.get(w+O[k])) for k in ('W_X','W_Y','W_W','W_H')]
+def labels(m,w): return [m.nodes[x].get('text') for x in m.nodes if m.nodes[x]['type']=='hscroll_label' and m.get(x+O['W_PARENT']) in m.nodes and x in m.nodes[m.get(x+O['W_PARENT'])]['children'] and under(m,x,w)]
+def under(m,x,w):
+    while x and x!=w: x=m.get(x+O['W_PARENT']) if m.get(x+O['W_PARENT']) in m.nodes else 0
+    return x==w
+def texts(m,w): return [t for t in labels(m,w) if t is not None]
+def call_payload(m,name,*args): return m.call(address=payload_syms[name],args=(*args,0,0,0,0)[:4],gap=0,clear=False)
+# A spoken CUE book: a chapter keeps its file's place (CUE start + seconds) and never jumps by itself;
+# a chapter row's hold menu starts with Resume, which plays the list's songs from the chapter holding
+# the place and seeks into it once that chapter starts. A chapter within RESUME_EDGE_S of the file's
+# start keeps the book's place; the last chapter's end forgets it. A music CUE image gets neither.
+def resume_place(sec,path=book): return {'/mnt/data/ringnav-resume':struct.pack('<II',fnv(path),sec)+bytes(8*O['RESUME_SLOTS']-8)}
+def plays_on(m,sec,total=3600,pos=None,n=1):  # n polls a second apart while it plays on from sec
+    m.poll(sec,total,pos)
+    for _ in range(n-1): m.poll(m.play[0]+1,total)
+    return m

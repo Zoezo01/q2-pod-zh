@@ -1,5 +1,6 @@
-/* What every input event passes before the window manager: the wheel, chord and wake gates, a touch
- * whose release went missing, the keys' hold time and the key tone. */
+/* What every input event passes before the window manager: the wheel, chord, Centre + Return and
+ * wake gates, the dimmed screen's touch, a touch whose release went missing, the keys' hold time,
+ * posted keys and the key tone. */
 #include "navigation.h"
 
 /* The window manager's pointer stays "pressed" when a touch's release never reaches it: every tick
@@ -48,6 +49,14 @@ void stale_heal(void) {
         wm, pointer_event_init(up, EVT_POINTER_UP_BEFORE - 1, wm, st.touch_x, st.touch_y));
 }
 
+/* The first press has already reached AWTK. Keep its timer and send it its release, without
+ * the click. The second stays here, as do both buttons' repeats. */
+static struct {
+    unsigned first, down, seen, return_hold;
+    int target;
+    widget_t *top;
+} pair __attribute__((section(".scratch")));
+
 /* Hold time (HOLD_KEYS in tools/build.py; docs/internals.md#queue-menu): Play/Pause and Return fire
  * their long press after KEY_HOLD_MS, every other key stock's 1000 ms (500 for key 232, unused on
  * the Q2). ringnav_hold_timer replaces the key-down's timer_add, ringnav_hold_info the timer's
@@ -63,6 +72,7 @@ const int *ringnav_hold_info(void *ids, int key) {
 unsigned ringnav_hold_timer(int (*fn)(const void *), void *ids, unsigned ms, int key) {
     unsigned id = timer_add(fn, ids, key == KEY_PLAY || key == KEY_RETURN ? KEY_HOLD_MS : ms);
     if (key == KEY_CENTER) st.centre_hold = id; /* chord_gate may end it */
+    if (key == KEY_RETURN) pair.return_hold = id;
     return id;
 }
 
@@ -143,6 +153,9 @@ static int wake_gate(event_t *e) {
  * drop the event. */
 #define CHORD_MS 500
 #define RETURN_GHOST_MS 135
+/* a held key's repeat follows within 258 ms: a down later than this is a new press, its last
+ * release lost */
+#define REPEAT_MS 300
 static int chord_gate(event_t *e) {
     unsigned type = (unsigned)I(e, EVENT_TYPE), key = (unsigned)I(e, EVENT_KEY);
     unsigned now = (unsigned)time_now_ms();
@@ -152,11 +165,10 @@ static int chord_gate(event_t *e) {
                     : key == KEY_BACK_BTN ? 4
                     : key == KEY_FWD_BTN  ? 8
                                           : 0;
-    /* a repeat follows its press within 258 ms; a later down is a new press (a lost release) */
     if (edge && type == EVT_KEY_UP)
         st.edge_held &= ~edge;
     else if (edge &&
-             (!(st.edge_held & edge) || (type == EVT_KEY_DOWN && now - st.edge_seen > 300))) {
+             (!(st.edge_held & edge) || (type == EVT_KEY_DOWN && now - st.edge_seen > REPEAT_MS))) {
         st.edge_held |= edge;
         st.edge_at = now;
         if (st.centre_at && (int)(now - st.centre_at) < CHORD_MS) {
@@ -167,9 +179,9 @@ static int chord_gate(event_t *e) {
     }
     if (edge && type != EVT_KEY_UP) st.edge_seen = now;
     if (key == KEY_RETURN) {
-        /* a repeat follows its press within 258 ms; a later down is a new press */
+        if (type == EVT_KEY_UP) pair.return_hold = 0;
         if (type == EVT_KEY_DOWN && !st.return_at &&
-            (!st.return_eat || now - st.return_eat_at > 300))
+            (!st.return_eat || now - st.return_eat_at > REPEAT_MS))
             st.return_eat = st.return_up && (int)(now - st.return_up) < RETURN_GHOST_MS;
         if (st.return_eat) {
             st.return_eat_at = now;
@@ -188,8 +200,7 @@ static int chord_gate(event_t *e) {
         return 0;
     }
     if (key != KEY_CENTER) return 0;
-    /* a repeat follows its press within 258 ms; a later down is a new press (a lost release) */
-    int fresh = type == EVT_KEY_DOWN && (!st.chord_eat || now - st.chord_at > 300);
+    int fresh = type == EVT_KEY_DOWN && (!st.chord_eat || now - st.chord_at > REPEAT_MS);
     if (fresh) /* at the press: a hand-off to or from a card game mid-press keeps its fate */
         st.chord_eat = !addon_game_keys() && st.edge_held && now - st.edge_at < CHORD_MS ? 1 : -1;
     if (fresh) st.centre_rim = 0;
@@ -202,9 +213,74 @@ static int chord_gate(event_t *e) {
     return eat;
 }
 
+/* A lit page, Quick Settings or the DSP Panel itself. Prompts, keyboards, wake gestures and games
+ * keep their own keys. Check again at release in case the page went away during the chord. */
+static widget_t *pair_page(widget_t *wm) {
+    if (!usable() || st.dark || g_power_longkey || g_ingore_bootkey_flag ||
+        *(volatile unsigned char *)BOOT_KEY_GUARD || addon_game_front() || addon_game_keys() ||
+        pointer_down() || window_manager_is_animating(wm))
+        return 0;
+    widget_t *top = window_manager_get_top_window(wm);
+    if (!top) return 0;
+    const char *page = widget_get_prop_str(top, "name", "");
+    if (!tk_strcmp(page, "statusbar_dialog") || sound_panel_page(top)) return top;
+    if (!tk_strcmp(page, "confirminfo_dialog") || tk_strcmp(widget_get_type(top), "window"))
+        return 0;
+    return top;
+}
+
+/* Either order, with both down inside the rim guard's window. The first key's real up
+ * clears AWTK's key state. Wait for both ups before giving the keys to a new app or dialog. */
+static int pair_input(widget_t *wm, event_t *e) {
+    unsigned type = (unsigned)I(e, EVENT_TYPE);
+    if (type != EVT_KEY_DOWN && type != EVT_KEY_LONG && type != EVT_KEY_UP) return 0;
+    unsigned key = (unsigned)I(e, EVENT_KEY);
+    if (key != KEY_CENTER && key != KEY_RETURN) return 0;
+    unsigned now = (unsigned)time_now_ms(), bit = key == KEY_CENTER ? 1 : 2;
+    if (pair.down && type == EVT_KEY_DOWN && now - pair.seen > REPEAT_MS)
+        pair.down = 0; /* a lost release, as in chord_gate */
+    if (pair.down) {
+        pair.seen = now;
+        if (type != EVT_KEY_UP) {
+            pair.down |= bit;
+            return 1;
+        }
+        if (key == pair.first) {
+            chord_gate(e);
+            wake_gate(e);
+            /* A game behind Now Playing also tracks which keys belong to the player. */
+            if (!addon_game_input(e)) stock_input_trampoline(wm, e);
+            pair.first = 0;
+        }
+        pair.down &= ~bit;
+        if (!pair.down && pair.top == pair_page(wm)) centre_return_open(pair.top, pair.target);
+        return 1;
+    }
+    if (type != EVT_KEY_DOWN || now - st.woke_at < WAKE_MS || st.return_eat) return 0;
+    if (key == KEY_CENTER) {
+        if (st.chord_eat || st.edge_held != 1 || !st.return_at ||
+            (int)(now - st.return_at) >= CHORD_MS)
+            return 0;
+    } else if (st.edge_held || !st.centre_at || st.wake_down != 1 || st.centre_rim ||
+               (int)(now - st.centre_at) >= CHORD_MS ||
+               (st.return_up && (int)(now - st.return_up) < RETURN_GHOST_MS))
+        return 0;
+    pair.top = pair_page(wm);
+    if (!pair.top || (pair.target = centre_return_target()) == SHORTCUT_NONE) return 0;
+    pair.down = 3;
+    pair.seen = now;
+    pair.first = key == KEY_CENTER ? KEY_RETURN : KEY_CENTER;
+    stop_timer(key == KEY_CENTER ? &pair.return_hold : &st.centre_hold);
+    drop_input();
+    st.held = 0;
+    reset_poweroptions_timer(1, 1, 1);
+    return 1;
+}
+
 /* ringnav: 1 stops a rim press's Centre release (centre_rim), which clicks nothing. Under stock's
  * power-key rules it goes on to stock, which drops it too and clears them. */
 int rim_centre(unsigned key) {
+    if (pair.down && key == pair.first) return 1;
     if (key != KEY_CENTER || !st.centre_rim) return 0;
     st.centre_rim = 0;
     return !g_power_longkey && !g_ingore_bootkey_flag && !*(volatile unsigned char *)BOOT_KEY_GUARD;
@@ -238,10 +314,6 @@ static int remote_key(event_t *e) {
     return 0;
 }
 
-/* window_manager_dispatch_input_event: a card game (addon.c) takes every event but the music's
- * keys of one without the sound or gameview=1, and none while Now Playing is over it, nor a key
- * pressed there, to its release. Every event times ringnav_sleep's idle. */
-int ringnav(void *ctx, event_t *event);
 /* A wheel tick needs a ring frame with pressure within WHEEL_FRESH_MS (wheel_sample stamps it
  * before it posts), and no stop from Return, so a tick with no finger behind it goes no further,
  * whatever posted it. Its release follows its press, so AWTK never keeps a press with no release.
@@ -280,9 +352,50 @@ void vol_step(unsigned key) {
     device_set_volume(value, 1);
     write_int_config(value, "PLAYSET", "VOLUME");
 }
+/* check_to_poweroption counts the screen's seconds down to zero. Follow that timer so a
+ * page keeping the display awake (or a wheel turn) also cancels the warning. Only the
+ * panel changes, never the saved brightness. Stock restores it on waking from dark. */
+static int dimmed, dim_touch;
+
+static void undim(void) {
+    if (dimmed && g_backlight_status) toolSetBackLight(g_lightness + 1);
+    dimmed = 0;
+}
+
+void dim_poll(void) {
+    int left = I(g_backlight_time, 0);
+    if (addon_game_dimmed()) {
+        dimmed = 0; /* the game owns the panel, even behind Now Playing */
+        return;
+    }
+    if (!g_backlight_status || left <= 0 || left > 3 || !g_lightness || addon_game_front()) {
+        undim();
+    } else if (!dimmed) {
+        toolSetBackLight(1);
+        dimmed = 1;
+    }
+}
+
+/* Consume the whole waking gesture, including a drag off the row. A new down starts
+ * afresh even if the preceding up was lost. Physical controls still perform their action. */
+static int dim_input(unsigned type) {
+    if (type == EVT_POINTER_FIRST) dim_touch = dimmed && g_backlight_status;
+    if (dimmed && (type == EVT_POINTER_FIRST || type == EVT_KEY_DOWN)) {
+        undim();
+        if (g_backlight_status) reset_poweroptions_timer(1, 1, 1);
+    }
+    if (!dim_touch || type < EVT_POINTER_FIRST || type > EVT_POINTER_ABORT) return 0;
+    if (type == EVT_POINTER_UP_BEFORE - 1 || type == EVT_POINTER_ABORT) dim_touch = 0;
+    return 1;
+}
+
+/* window_manager_dispatch_input_event. Only an event the gates above pass times ringnav_sleep's
+ * idle. A card game (addon.c) takes every event but the music's keys of one without the sound or
+ * gameview=1, and none while Now Playing is over it, nor a key pressed there, to its release. */
 int ringnav_input(widget_t *wm, event_t *e) {
+    if (e && dim_input((unsigned)I(e, EVENT_TYPE))) return 0;
     if (e && tick_gate(e)) return 0;
-    if (e && (chord_gate(e) || wake_gate(e))) return 0;
+    if (e && (pair_input(wm, e) || chord_gate(e) || wake_gate(e))) return 0;
     st.last_input = time_now_ms();
     unsigned type = e ? (unsigned)I(e, EVENT_TYPE) : 0;
     unsigned key = e ? (unsigned)I(e, EVENT_KEY) : 0;

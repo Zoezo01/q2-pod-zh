@@ -221,7 +221,7 @@ def confirm_flat(light='0', boot=lambda m: None, **config):
     return m, d, cells
 
 
-# A confirm under Modern (navigation.c confirm_dress, confirm_track_flat, confirm_lit, confirm_labels): two 36 px pills 8
+# A confirm under Modern (dialogs.c confirm_dress, confirm_labels; flat.c confirm_track_flat, confirm_lit): two 36 px pills 8
 # apart on the page form's row, Cancel holding in what is on, OK grey; the words with no shadow; no image.
 for light in '01':
     m, d, cells = confirm_flat(light); m.paint(d)

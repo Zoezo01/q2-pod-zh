@@ -139,7 +139,7 @@ assert m.open()==('/mnt/mmc/Podcasts',3) and m.back()[::2]==(0,0); passed()
 # folder_back, run here, climbs a folder at a time to the card and out of the page, or to the storage
 # selector with a drive. The path is copied as it is: percent signs, format directives and UTF-8 stay literal.
 
-GO=[*SONG_MENU,'Go to Folder']
+GO=[*SONG_MENU,'Go to Folder','Start Selection']
 DEEP='/mnt/mmc/Music/100% %s%n/Ünï cødé'
 for otg in (0,1):
     m=GoMachine(DEEP+'/song.flac',['/mnt/mmc/Music/100% %s%n',DEEP],otg=otg); m.push(5,6)  # a visit left deep
@@ -156,8 +156,8 @@ for path,dirs,row in (('/mnt/mmcx/a.mp3',['/mnt/mmcx'],0),('/mnt/mmc/A/../a.mp3'
         ('/mnt/mmc/./a.mp3',['/mnt/mmc/.'],0),('/mnt/mmc/A//a.mp3',['/mnt/mmc/A/'],0),('/mnt/mmc/Gone/a.mp3',[],0),
         ('/mnt/mmc/'+'d'*1015+'/a.mp3',['/mnt/mmc/'+'d'*1015],0),('/mnt/mmc/'+'d'*1014+'/a.mp3',['/mnt/mmc/'+'d'*1014],1),
         ('/mnt/mmc/..a/.b/a.mp3',['/mnt/mmc/..a/.b'],1)):
-    assert GoMachine(path,dirs).menu()[1]==(GO if row else SONG_MENU),path; passed()
-m=GoMachine(DEEP+'/a.mp3',[DEEP]); m.open_pages.add('folder_page'); assert m.menu()[1]==SONG_MENU; passed()
+    assert GoMachine(path,dirs).menu()[1]==(GO if row else [*SONG_MENU,'Start Selection']),path; passed()
+m=GoMachine(DEEP+'/a.mp3',[DEEP]); m.open_pages.add('folder_page'); assert m.menu()[1]==[*SONG_MENU,'Start Selection']; passed()
 # Gone between the menu and the pick: a toast, no page, and the next Folder visit opens as before.
 m=GoMachine(DEEP+'/a.mp3',[DEEP]); m.menu(); m.dirs.clear(); m.go()
 assert m.toasts[-1][3]=='Folder not found' and m.opened[-1][0]!='folder_page' and m.open()==('/mnt/mmc',2); passed()

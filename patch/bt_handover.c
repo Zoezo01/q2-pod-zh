@@ -1,7 +1,7 @@
 #include "navigation.h"
 
 int bt_handover_route(void) {
-    return g_bluetoothflag && bt_linkstatus && !bt__recv_pageflag && mclGetOutputWay() == 1;
+    return g_bluetoothflag && bt_linkstatus && !headset_phone_link() && mclGetOutputWay() == 1;
 }
 
 /* Stock has no timeout applet. Keep the finite silence write in its own session, before the

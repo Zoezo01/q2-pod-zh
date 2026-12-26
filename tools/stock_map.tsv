@@ -285,6 +285,7 @@ demo	0x4e6bf4	0x480	tidal_genres_rows	Builds the genres list's rows (list_view_t
 demo	0x4e7ff4	0x480	tidal_main_rows	Builds Tidal's main list (list_view_tidalmain, scroll_view_tidalmain) once /tmp/josnfile is in.
 demo	0x4ec0cc	0x744	tidal_music_rows	Builds list_view_tidalmusic's rows (track_%d, imgcover_%d) for a Tidal music class.
 demo	0x4f0388	0xad4	tidal_viewall_rows	Builds a Tidal View All list (list_view_tidalviewall in scroll_view_tidalall) from parseTidalAlbumsJson's result, or shows Load Failure.
+demo	0x4f20e4	0x10c	low_battery_warning	Shows msg_autoshutdown and closes a USB mode, AirPlay or Bluetooth receiver page before power-off.
 demo	0x4f5b60	0x1bb8	navigator_create_page_by_name	Opens the named window and dispatches by page-name string to the matching page or dialog init.
 demo	0x4fd720	0x88	btctl_prompt_callback	Bluetooth prompt callback: on prompt 5 stores the formatted text in the prompt info and returns 1; others return 0.
 demo	0x4ffb80	0x200	openbluetooth_device_status_cb	Bluetooth device-status callback registered by openBluetooth: events 3 to 9 update the link list and set the link-ready flag.
@@ -426,10 +427,14 @@ demo	0x5c3038	0x444	mcl_send_play_url	Shared player start: mutes and waits for w
 demo	0x5c9788	0x88	albumcover_task_destroy	Destroy function of the 12-byte album cover task type: frees its two strings and zeroes it.
 demo	0x5c9edc	0x124	albumcover_task_copy	Copy function for a 12-byte album cover task: frees old name and path, duplicates the source's strings, copies flags.
 demo	0x5ca0ec	0x484	stsonginfo_copy	Copy function for an stSongInfo row: frees old string fields and duplicates the source's strings and numbers.
+demo	0x5cab40	0x9d0	folder_cmp_pinyin	toolsLoadDirectory's default folder comparator. Groups by type and CUE, then sorts file names with numeric runs and pinyin.
+demo	0x5cb510	0x8bc	filename_cmp_pinyin	Default file name comparator for library lists. Orders folders before songs and compares numbers after a shared prefix.
 demo	0x5cbdcc	0x10c	tools_fix_kana_combining_marks	Merges UTF-8 combining voiced/semi-voiced marks (E3 82 99/9A) into the preceding kana and removes the mark.
 demo	0x5ccb00	0x8c	tools_db_open	Opens stock's shared database connection on first use, and again once an error has closed it: sqlite3_open of its caller's path into the handle at 0xa55d54, then (since V1.36) PRAGMA auto_vacuum=INCREMENTAL on it; every toolsInitDatabase, toolsQueryDbTable and other tools*Db* call runs it first.
 demo	0x5ccf8c	0x3ac	png_load_file	Reads a PNG file with libpng into row pixels; rejects images over 1024 px and unsupported color types.
 demo	0x5cd908	0x350	jpeg_thumb_file	Sizes a JPEG file into a JPEG of the size asked for; one decoded at full size and smaller both ways is copied as it is. jpeg_thumb (0x5cdc58) checks its two paths and branches here.
+demo	0x5cde34	0xb20	folder_cmp_japanese	toolsLoadDirectory's Japanese comparator for folders, songs and CUE tracks.
+demo	0x5ce954	0x81c	filename_cmp_japanese	Japanese file name comparator for library lists. Uses the same numeric scan as the default order.
 demo	0x5cf170	0x23c	png_thumb	Sizes a PNG file (png_load_file) into a JPEG of the size asked for; one smaller both ways is copied as it is.
 demo	0x5d0808	0x918	library_name_cmp_pinyin	Name comparator for sorted library lists that converts names to pinyin; used when the flag at 0xa3bf4d is clear.
 demo	0x5d1120	0x884	library_name_cmp	Name comparator for sorted library lists used when the flag at 0xa3bf4d is set; trims both names before comparing.
@@ -512,6 +517,7 @@ demo	0x6a9708	0xec	lcd_mem_begin_frame	Slot 0 of the lcd table: stores the frame
 demo	0x6a97f4	0x2c	lcd_mem_set_online_fb	Stores the online frame buffer pointer at +0x110 and registers it with the dirty rects; returns bad params for NULL lcd.
 demo	0x6a9820	0x328	lcd_mem_init_impl	Shared lcd_mem setup for a 32-bit format: dirty rects, optional buffer alloc, and the lcd method pointers.
 demo	0x6a9b48	0x1bc	lcd_mem_create	Allocates the 0x160-byte lcd_mem with tk_calloc and runs lcd_mem_init_impl.
+demo	0x6a9be4	0x120	glyph_pixel_bgra8888	Static leaf: writes a color_t, its alpha the coverage, blended over a BGRA8888 pixel's value to the address in the first argument.
 demo	0x6a9d04	0x1f0	lcd_mem_draw_points	Draws a list of points in the stroke color with the stroke alpha, rotating each point for the orientation.
 demo	0x6a9ef4	0x58c	lcd_mem_draw_glyph	Alpha-blends an 8-bit glyph bitmap into the 32-bit lcd buffer in the text color, with orientation handling.
 demo	0x6aa480	0x23c	lcd_mem_draw_vline	Draws a vertical line of h pixels in the stroke color, with alpha blending, stepping by the line length (or by 4 when rotated).
@@ -529,6 +535,7 @@ demo	0x6b6fa0	0x18	tk_free_destroy_thunk	Tail-call thunk to tk_free, handed to d
 demo	0x6b6fb8	0x1d0	input_device_status_shift_key	Maps a key code to its shifted form: digit/punctuation table pairs when the flag is set, else upper/lower case by shift and caps state.
 demo	0x6b7188	0x674	input_device_status_handle_event	Dispatches an input event (key, pointer, wheel, gesture) to the target widget, with long press and double click.
 demo	0x6b7894	0x248	input_device_status_on_long_press_timer	Timer tick that scans pressed keys and fires long-press for those held past the threshold.
+demo	0x6c90f0	0x280	blend_pixel_bgra8888	Static leaf: blends one BGRA8888 pixel over another by a global alpha, its colours premultiplied or not.
 demo	0x72e130	0x30c	utf16_to_utf8_convert	Converts a UTF-16 buffer to UTF-8, logging on a partial sequence, bad input or too-small output.
 hciplayer	0x40a1dc	0x140	ff_flacdsp_init	Fills FFmpeg's FLAC DSP context: decorrelate functions by sample format (S16/S32/S16P/S32P), then the LPC and LPC-encode pointers
 hciplayer	0x41e330	0x54	swr_free	libswresample's swr_free: closes the context, frees its resampler state, then frees it and nulls the caller's pointer

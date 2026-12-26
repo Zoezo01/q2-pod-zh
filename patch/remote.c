@@ -1,4 +1,5 @@
-/* Development-only key-gated remote shell and read-only framebuffer capture. */
+/* Development-only key-gated remote shell, read-only framebuffer capture (--shot) and thread
+ * sampler (--prof). */
 #ifndef PORT
 #define PORT 2302
 #endif
@@ -24,6 +25,7 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
@@ -34,6 +36,8 @@
 #define O_SAVE (O_WRONLY | O_CREAT | O_TRUNC)
 #else
 #define O_SAVE 0x301 /* MIPS O_WRONLY | O_CREAT | O_TRUNC */
+#define O_NOFOLLOW 0x20000
+#define LOCK_EX 2
 #define AF_INET 2
 #define SOCK_STREAM 2
 #define SOL_SOCKET 0xffff
@@ -58,7 +62,7 @@ void (*signal(int, void (*)(int)))(int);
 void _exit(int);
 int usleep(unsigned);
 int strcmp(const char *, const char *);
-int unlink(const char *), rename(const char *, const char *), fsync(int),
+int unlink(const char *), rename(const char *, const char *), fsync(int), flock(int, int),
     memcmp(const void *, const void *, unsigned);
 char *strstr(const char *, const char *);
 long ptrace(int, int, void *, void *);
@@ -83,7 +87,9 @@ static int line(int fd, char *s, int cap) {
 }
 
 static int key_load(const char *path, char *key) {
-    int fd = open(path, 0), n = 0;
+    /* never through a link, which an NTFS card can hold: the Wi-Fi transfer page may write the file
+     * it leads to */
+    int fd = open(path, O_NOFOLLOW), n = 0;
     if (fd < 0) return -1;
     while (n < 128) {
         int r = read(fd, key + n, 128 - n);
@@ -104,7 +110,7 @@ static int key_load(const char *path, char *key) {
 
 /* demo unmounts the card while it is shared over USB storage, from boot if the cable is in, so the
  * last key read from the card is kept on internal storage and used only while the card is away.
- * Removing the card's key revokes the copy the next time the card is mounted and a client connects.
+ * Removing the card's key revokes the copy at the next connection or restart with the card mounted.
  */
 static int card_mounted(void) {
     char m[4096]; /* ponytail: the Q2's few mounts fit; read in a loop if they ever don't */
@@ -114,7 +120,7 @@ static int card_mounted(void) {
     return strstr(m, " " CARD " ") != 0;
 }
 
-static int key_read(char *key) {
+static int key_current(char *key) {
     if (!card_mounted()) return key_load(CACHE_FILE, key);
     char old[128];
     int n = key_load(KEY_FILE, key);
@@ -130,6 +136,16 @@ static int key_read(char *key) {
         key[n] = 0;
         if (!ok || rename(CACHE_FILE ".tmp", CACHE_FILE)) unlink(CACHE_FILE ".tmp");
     }
+    return n;
+}
+
+/* One connection at a time: one that read a key just before its removal could otherwise put the
+ * copy back after another had revoked it. */
+static int key_read(char *key) {
+    int lock = open("/proc/self/exe", 0); /* any file every connection can open */
+    if (lock < 0) return -1;
+    int n = flock(lock, LOCK_EX) ? -1 : key_current(key);
+    close(lock); /* unlocks it, before the shell would inherit it */
     return n;
 }
 
@@ -260,6 +276,7 @@ int main(int argc, char **argv) {
     if (!fork()) {
         for (int i = 0; i < 150 && !card_mounted(); ++i) usleep(200000);
         char key[128];
+        alarm(HELLO_S); /* a card read that never returned would keep the lock */
         key_read(key);
         _exit(0);
     }

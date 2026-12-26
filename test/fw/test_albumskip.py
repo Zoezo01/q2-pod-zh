@@ -221,6 +221,14 @@ def test_shuffle_and_repeat_set_back_to_off_is_list_play(q2):
     assert len(q.opened) == n and q.status == STOPPED
 
 
+def test_with_album_skip_off_shuffle_and_repeat_set_back_to_off_stop_at_the_end(q2):
+    q = first_album(q2, 'Dusk', on='0')
+    choose = q.fw.fn('playback_set', C.c_int, C.c_int, C.c_int)
+    choose(0, 1), choose(0, 0)
+    q.play_for(3 * SONG)
+    assert opened(q) == ['Dusk'] and q.status == STOPPED
+
+
 def test_songs_and_albums_gone_from_the_card_are_passed_over(q2):
     q = first_album(q2, 'Dusk')
     del q.disk.files[BETA + 'First/01 Other.flac'], q.disk.files['/mnt/mmc/Music/Junk/Keep/Gem.flac']

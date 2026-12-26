@@ -227,8 +227,6 @@ def note(svg):
 
 SORT = 'M0 0H16V2H0ZM0 5H11V7H0ZM0 10H6V12H0Z'
 SORT_BOX = (0, 0, 16, 12)  # Songs' Sort, white as stock's glyphs: Light Mode flips it to the ink
-# Home's pane (coverflow_home.c): original drawings in the note's coordinates. Each but the note is fitted into a 92 px box
-# centred on PANE_CENTRE, the note's own place standing for its size; all share one fill and stroke (icon).
 # The volume bar's two ends (volume.c vol_paint), where an iPod classic's are: a speaker, and one with its
 # waves, the iPod bar's height; white as SORT, Light Mode flips them to the ink. The waves end within the cone's
 # height, so the box's rows hold them.
@@ -245,6 +243,8 @@ def wave(r):  # pragma: no mutate block
 
 
 WAVES = [wave(r) for r in (3.2, 6.6, 10)]
+# Home's pane (coverflow_home.c): original drawings in the note's coordinates. Each but the note is fitted into a 92 px box
+# centred on PANE_CENTRE, the note's own place standing for its size; all share one fill and stroke (icon).
 PANE_ICONS = {
     'note': 'M254 82.5 317 71.5V156A16 12.5 -12 1 1 308.5 145.5V101L262 109.5V165A17 12.5 -12 1 1 254 153.5Z',
     'folder': 'M230 92q0-6 6-6h24l8 9h43q6 0 6 6v60q0 6-6 6h-75q-6 0-6-6Z',
@@ -372,7 +372,7 @@ ORB_USB_HEADS = 'M0 -32 -8 -20H8Z'
 ORB_USB_SQUARE = 'M13 -24H23V-15H13Z'
 ORB_USB_DISCS = ((-18, -13, 5), (0, 29, 6))
 # Set Time and Set Date. A box's soft shadow as CSS's box-shadow draws it, clear under the box. Each image reaches past
-# its box by its PAD; navigation.c's TIME_*_PAD say the same.
+# its box by its PAD; clock.c's TIME_*_PAD say the same.
 TRAY_H, TRAY_R, TRAY_PAD, TRAY_WIDTHS = 48, 7, 7, (108, 165, 164)
 TRAY_STOPS = ((0, 0x565c66), (20, 0x3a3f47), (44, 0x22252c), (50, 0x121419), (100, 0x0f1014))
 CELL_H, CELL_R, CELL_PAD, CELL_WIDTHS = 42, 6, 4, (45, 60)
@@ -522,7 +522,7 @@ def qs_mark(glyph, opacity, ink):
     """One button's glyph, RGBA bytes on clear, at opacity."""
     return faded(60, qs_glyph(glyph, ink), opacity)
 def qs_lit():
-    """QS_LIT: the names whose button is on, NUL-separated, for navigation.c."""
+    """QS_LIT: the names whose button is on, NUL-separated, for quick_settings.c."""
     return ''.join(f'drop_{n}\\0' for n, (_, lit, _) in QS_BUTTONS.items() if lit)
 @functools.lru_cache(maxsize=None)
 def qs_track():
@@ -769,7 +769,7 @@ def clock_shadow():
     return png(w, h, compose((0, 0, w, h), [(path(f'M0 {h / 2}A{w / 2} {h / 2} 0 1 1 {w} {h / 2}A{w / 2} {h / 2} 0 1 1 0 {h / 2}Z'), paint)]))
 
 
-# The flat look's own images (a theme whose pages.own painter is flat: navigation.c FLAT_ART), one family of solid shapes
+# The flat look's own images (a theme whose pages.own painter is flat: theme.h FLAT_ART), one family of solid shapes
 # and lines with round ends, each thing drawn once, under FLAT_ART rather than a theme's id: they are the look's, final in
 # every theme that takes it. Quick Settings (quick_settings.c quick_page_flat) paints each 54 px round button and its
 # glyph over it in the button's ink: FLAT_INK, white, or _l, dark, at rest in the light half and on a bright accent.

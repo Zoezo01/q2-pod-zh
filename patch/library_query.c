@@ -2,8 +2,7 @@
 #include "navigation.h"
 
 extern int stock_sorted_query_trampoline(const char *, const char *, void *, int);
-extern int stock_dbquery_trampoline(const char *, const char *, void *, int),
-    stock_content_query_trampoline(const char *, const char *, void *, void *, int);
+extern int stock_content_query_trampoline(const char *, const char *, void *, void *, int);
 
 int library_music __attribute__((section(".scratch")));
 /* failed library reads: an Albums load or a Search query one touched isn't kept, library_lists.c */
@@ -19,10 +18,17 @@ extern const char *cf_guests_where; /* coverflow_albums.c */
 extern unsigned long cf_guests_thread;
 extern int coverflow_guest_row(void *ctx, int n, char **v, char **c);
 
+/* Use getAllHr's cutoff before grouping, including the artist's longer queries that
+ * go straight to stock (coverflow_albums.c of_names). */
+#define HIRES_RATE "samprate >= 88000"
+const char *music_where(void) {
+    return hires_active ? HIRES_RATE " and " MUSIC_WHERE : MUSIC_WHERE;
+}
+
 /* Split stock's filter from its ordering or grouping. A tag's grouping follows the last
  * quote, even for a name containing " group by ". */
 static const char *filter_tail(const char *test) {
-    static const char rate[] = "samprate >= 88000";
+    static const char rate[] = HIRES_RATE;
     if (!strncmp(test, rate, sizeof rate - 1) &&
         !strcmp(test + sizeof rate - 1, " ORDER BY samprate DESC"))
         return test + sizeof rate - 1;
@@ -86,10 +92,13 @@ static int library_query(int content, const char *db, const char *sql, void *row
         /* Test tags and Hi-Res's sample rate first too. Keep the guests' OR inside the test so the
          * path filter applies to both branches, before any grouping. */
         const char *tail = test && !bare ? filter_tail(test) : 0;
+        /* All Songs already carries this test and its original order. */
+        const char *music =
+            tail && !strncmp(test, HIRES_RATE, sizeof HIRES_RATE - 1) ? MUSIC_WHERE : music_where();
         int n;
         if (bare)
-            n = tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql,
-                            MUSIC_WHERE, limit);
+            n = tk_snprintf(filtered, sizeof filtered, "%s collate nocase and (%s)%s", sql, music,
+                            limit);
         else if (tail) {
             /* One artist's or composer's albums: reading the table in order and sorting the
              * matches saves a seek per song through songtable_album. Keep the index available
@@ -98,11 +107,11 @@ static int library_query(int content, const char *db, const char *sql, void *row
                        !strstr(test, "%") && !strstr(test, "_");
             n = tk_snprintf(filtered, sizeof filtered, "%.*s%s where (%.*s%s) and (%s)%s%s",
                             (int)(rest - sql), sql, scan ? " not indexed" : "", (int)(tail - test),
-                            test, guests, MUSIC_WHERE, tail, limit);
+                            test, guests, music, tail, limit);
         } else
             n = tk_snprintf(filtered, sizeof filtered,
                             "%.*s from (select * from songtable where %s)%s%s%s", (int)(from - sql),
-                            sql, MUSIC_WHERE, rest, guests, limit);
+                            sql, music, rest, guests, limit);
         if (n < 0 || (unsigned)n >= sizeof filtered) goto done;
         if (*guests) row = (void *)coverflow_guest_row;
         sql = filtered;

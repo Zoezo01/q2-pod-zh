@@ -11,8 +11,12 @@ inc=$(mktemp -d)
 trap 'rm -rf "$inc"' EXIT
 flags=$("$PY" -c 'import pathlib, sys; sys.path[:0] = ["test/fw", "tools"]; import build, host
 host.headers(pathlib.Path(sys.argv[1]))
-print(*(f for f in build.FLAGS if f != "-Werror"))' "$inc" 2>/dev/null)
-[ $# -gt 0 ] || set -- $("$PY" -c 'import sys; sys.path[:0] = ["test/fw"]; import host; print(*host.SOURCES)' 2>/dev/null)
+print(*(f for f in build.FLAGS if f != "-Werror"))' "$inc")
+if [ "$#" -eq 0 ]; then
+    files=$("$PY" -c 'import sys; sys.path[:0] = ["test/fw"]; import host; print(*host.SOURCES)')
+    # shellcheck disable=SC2086 # set -- alone would hide a failed source lookup
+    set -- $files
+fi
 jobs=${Q2_JOBS:-$(nproc)}
 [ "$jobs" -gt 0 ] || { echo "Q2_JOBS must be positive" >&2; exit 1; }
 # shellcheck disable=SC2086 # flags is a word list

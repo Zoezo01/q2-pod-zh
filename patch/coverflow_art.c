@@ -24,7 +24,7 @@ static int art_name(const char *name, unsigned *key) {
     }
     return !strcmp(name + 8, ".jpg");
 }
-/* qsort's order of unsigned keys (library_lists.c's and ratings.c's too) */
+/* qsort's order of unsigned keys (ratings.c's too) */
 int key_cmp(const void *a, const void *b) {
     unsigned x = *(const unsigned *)a, y = *(const unsigned *)b;
     return x < y ? -1 : x > y;
@@ -72,7 +72,7 @@ unsigned key_at(const unsigned *keys, unsigned n, unsigned key) {
             hi = (lo + hi) / 2;
     return lo;
 }
-/* Whether key is in keys[0..n), sorted (library_lists.c's and ratings.c's too). */
+/* Whether key is in keys[0..n), sorted (ratings.c's too). */
 int has_key(const unsigned *keys, unsigned n, unsigned key) {
     unsigned i = key_at(keys, n, key);
     return i < n && keys[i] == key;
@@ -292,21 +292,25 @@ __attribute__((noinline)) unsigned char *folders_shared(void *albums, unsigned c
     return shared;
 }
 
-/* The cover and folder images beside track through fit (none when shared: a folder shared with
- * other albums, whose cover.jpg would be theirs too). */
+/* Try the original six names first. A shared folder's pictures could belong to another album. */
 static int beside_art(const char *track, const char *dst, int w, int h, int shared, unsigned *left,
                       int (*fit)(const char *, const char *, int, int, unsigned *)) {
     char src[1024];
     const char *slash = strrchr(track, '/');
     int folder = slash ? (int)(slash - track) : 0, ok = 0;
-    static const char *const names[] = { "cover.jpg",  "folder.jpg", "cover.png",
-                                         "folder.png", "cover.webp", "folder.webp" };
+    static const char *const names[] = {
+        "cover.jpg",     "folder.jpg",   "cover.png",    "folder.png",    "cover.webp",
+        "folder.webp",   "cover.jpeg",   "folder.jpeg",  "front.jpg",     "front.jpeg",
+        "front.png",     "front.webp",   "albumart.jpg", "albumart.jpeg", "albumart.png",
+        "albumart.webp", "album.jpg",    "album.jpeg",   "album.png",     "album.webp",
+        "artwork.jpg",   "artwork.jpeg", "artwork.png",  "artwork.webp"
+    };
     for (unsigned i = 0; i < sizeof(names) / sizeof(*names) && !ok && !shared; ++i) {
         if (snprintf(src, sizeof(src), "%.*s/%s", folder, track, names[i]) >= (int)sizeof src)
             continue; /* cut: a prefix of the name, another file's at best */
-        ok = !access(src, 4) && fit(src, dst, w, h, left);
+        if (!access(src, 4)) ok = fit(src, dst, w, h, left);
     }
-    return ok;
+    return ok > 0; /* ff_big stops at a picture it leaves to stock */
 }
 
 /* Whether Coverflow marked the album of the track the player parsed (g_play_id3_info, keyed as
@@ -318,13 +322,10 @@ static int marked_empty(const char *track) {
     return !file_size(art_path(art, tags_key(id3 + ID3_ARTIST, id3 + ID3_ALBUM), ""));
 }
 
-/* beside_art's fit ahead of stock's finder: a cover or folder image stock would hold whole goes to
- * ffmpeg, as the finder's probe (ringnav_picture_info) refuses it and the finder would take the
- * folder's next picture (a back cover, a scan) in its place. ponytail: a small cover.jpg beside a
- * kept folder.jpg gives way to that one, through ffmpeg; stop at the first name there if that
- * shows. */
+/* Ahead of stock's finder, give a picture stock would hold whole to ffmpeg. Stop on a small
+ * picture so a later, large fallback cannot take its place before stock sees it. */
 static int ff_big(const char *src, const char *dst, int w, int h, unsigned *left) {
-    return big_picture(src) && ff_thumb(src, dst, w, h, left);
+    return big_picture(src) ? ff_thumb(src, dst, w, h, left) : -1;
 }
 
 /* player_parsecover_thd's folder-image call, after its embedded art failed, under
@@ -364,9 +365,7 @@ static volatile unsigned art_refused __attribute__((section(".scratch")));
  * ffmpeg's read of the track as well, so a big cover ffmpeg can't decode is a miss after one show.
  * ponytail: 1024 misses until a reboot, oldest overwritten; a picture since added to a track shows
  * after a reboot. An album row without art has its folder read twice, here and by stock's
- * fallback; a patched stock call if that shows. Only beside_art's names go to ffmpeg first, so for
- * a kept cover.jpeg or folder.jpeg stock's finder takes the folder's next picture; more names if
- * those turn up. */
+ * fallback; a patched stock call if that shows. Only beside_art's names go to ffmpeg first. */
 static int grid_cover(const char *track, const char *dst, int w, int h, int album) {
     static unsigned *miss __attribute__((section(".scratch"))),
         n __attribute__((section(".scratch")));
@@ -598,7 +597,8 @@ void build_art(const job_t *j) {
             crash_log("== cover flow art stopped\n", j->track);
         return;
     }
-    if (access(j->track, 0)) return;
+    /* Space may have run out since the worker started this album. Leave it for the next open. */
+    if (access(j->track, 0) || !card_space(ART_DIR)) return;
     void *f = fopen(dst, "w");
     if (f) fclose(f);
 }

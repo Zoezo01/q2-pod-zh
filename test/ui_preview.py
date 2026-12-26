@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix='q2-ui-preview-') as tmp:
     def rect(args, x, y, w, h, color):
         args += ['-fill', color, '-draw', f'rectangle {x},{y} {x+w-1},{y+h-1}']
     def recolour(p, minimal_ink=None, luminance=False):
-        """Minimal's runtime image work (navigation.c ringnav_image_add): a settings icon's disc
+        """Minimal's runtime image work (theme_images.c ringnav_image_add): a settings icon's disc
         MINIMAL_CHEVRON (blended to its white glyph by saturation) or list_into's ink, alpha kept."""
         dest=tmp/(('luma-' if luminance else 'ink-' if minimal_ink else 'grey-')+p.parent.name+'-'+p.name)
         if dest.exists(): return dest

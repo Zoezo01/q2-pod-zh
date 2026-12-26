@@ -26,6 +26,7 @@ static const struct {
     short hold_w, hold_h, big_hold_y, big_hold_h;
 } G = { 36,  339, 16, 44, 40, 17, 25, 19,  15, 50,  104, 122, 24, 168, 18, 76,  150, 8,  124,
         174, 12,  20, 38, 16, 60, 15, 104, 14, 234, 48,  66,  40, 4,   24, 220, 80,  44, 126 };
+#define GL_TRAVEL (G.right - G.x - G.knob_w - 2 * G.knob_in) /* the knob's, px along the track */
 #define GL_TEXT_A 209   /* the album, place and count's ink, of 255 */
 #define GL_DAY_A 220    /* ... the large clock's date's */
 #define GL_BAND_H 88    /* over a picture, the flat band behind the clock */
@@ -148,6 +149,9 @@ static unsigned tone(unsigned avg) {
  * drawn back bilinearly, each pixel tone()'s. Shapes and colours stay; nothing in it is sharp. */
 #define GL_GW 47 /* the grid: the screen at a cell each 8 px */
 #define GL_GH 40
+/* so no sample or cell in blur falls outside */
+_Static_assert(GL_BLUR_PX >= GL_W && GL_GW * 8 >= GL_W && GL_GH * 8 >= GL_H,
+               "the grid covers the screen");
 static int blur(const unsigned char *data, const unsigned char *o, unsigned w, unsigned h,
                 unsigned stride) {
     unsigned short (*grid)[GL_GW][3] = calloc(2 * GL_GH, sizeof *grid);
@@ -166,8 +170,7 @@ static int blur(const unsigned char *data, const unsigned char *o, unsigned w, u
                 int sx = i * 8 + 2 + (k & 1) * 4 + (px - GL_W) / 2,
                     sy = j * 8 + 2 + (k >> 1) * 4 + (px - GL_H) / 2;
                 unsigned u = (unsigned)sx * w / (unsigned)px, v = (unsigned)sy * h / (unsigned)px;
-                const unsigned char *p =
-                    data + (v < h ? v : h - 1) * stride + (u < w ? u : w - 1) * 4;
+                const unsigned char *p = data + v * stride + u * 4; /* sx, sy < px: u < w, v < h */
                 sum[0] += p[o[0]], sum[1] += p[o[1]], sum[2] += p[o[2]];
             }
             for (int c = 0; c < 3; ++c) grid[j][i][c] = (unsigned short)(sum[c] / 4);
@@ -189,17 +192,15 @@ static int blur(const unsigned char *data, const unsigned char *o, unsigned w, u
     for (int y = 0; y < GL_H; ++y) {
         int gy = y * 256 / 8 - 128, j = gy < 0 ? 0 : gy >> 8, fy = gy < 0 ? 0 : gy & 255;
         int j1 = j + 1 < GL_GH ? j + 1 : GL_GH - 1;
-        if (j >= GL_GH) j = GL_GH - 1;
         for (int x = 0; x < GL_W; ++x) {
             int gx = x * 256 / 8 - 128, i = gx < 0 ? 0 : gx >> 8, fx = gx < 0 ? 0 : gx & 255;
             int i1 = i + 1 < GL_GW ? i + 1 : GL_GW - 1;
-            if (i >= GL_GW) i = GL_GW - 1;
             unsigned rgb = 0;
             for (int c = 0; c < 3; ++c) {
                 int top = grid[j][i][c] * (256 - fx) + grid[j][i1][c] * fx,
                     bottom = grid[j1][i][c] * (256 - fx) + grid[j1][i1][c] * fx;
                 unsigned v = (unsigned)(top * (256 - fy) + bottom * fy) >> 16;
-                rgb |= (v > 255 ? 255 : v) << (16 - 8 * c);
+                rgb |= v << (16 - 8 * c);
             }
             d[(unsigned)y * line + (unsigned)x] = RGBA(tone(rgb));
         }
@@ -225,11 +226,12 @@ static void sample(void) {
     image_manager_unload_bitmap_by_name(image_manager(), name);
     if (widget_load_image(gl.cover, name, bitmap)) return;
     unsigned w = bitmap[0], h = bitmap[1], format = ((unsigned short *)bitmap)[7] - 1u;
+    unsigned stride = bitmap_get_line_length(bitmap);
     const unsigned char *data =
-        format < 4 && w && h && w <= 4096 && h <= 4096 ? bitmap_lock_buffer_for_read(bitmap) : 0;
+        format < 4 && cover_rows(w, h, stride) ? bitmap_lock_buffer_for_read(bitmap) : 0;
     if (data) {
         const unsigned char *o = at[format];
-        unsigned stride = bitmap_get_line_length(bitmap), paper = flat_page(), sum[3] = { 0 };
+        unsigned paper = flat_page(), sum[3] = { 0 };
         for (unsigned j = 0; j < 8; ++j)
             for (unsigned i = 0; i < 8; ++i) {
                 const unsigned char *p =
@@ -319,7 +321,7 @@ static void song_lines(void) {
     const char *album = r ? now_tag(r, REC_ALBUM) : 0;
     retext(gl.album, album && strcmp(album, "(null)") ? album : "");
     int sec = 0, total = 0;
-    mclGetPlayTime(&sec, &total);
+    player_playtime_and_length(&sec, &total); /* Now Playing's: a CUE track's own, not its file's */
     if (sec < 0) sec = 0;
     if (total < 0) total = 0;
     tk_snprintf(s, sizeof s, "%d:%02d / %d:%02d", sec / 60, sec % 60, total / 60, total % 60);
@@ -371,7 +373,7 @@ static void sync(int force) {
     if (changed) widget_invalidate_force(gl.win, 0);
 }
 
-/* The shine that crosses slide to unlock (Classic Slider's): a step of GL_SHINE_STEP px each
+/* The shine that crosses slide to unlock (Slider: Classic): a step of GL_SHINE_STEP px each
  * GL_SHINE_MS while the screen is lit, the slider repainted only while a band is over the words
  * or has just left them. It stops with the screen, and glance_poll starts it again. */
 static int shine_lit(int at) {
@@ -409,7 +411,8 @@ static int tick(const void *info) {
  * screen still dark, and the shine's first step can end it while the slower tick lives on. */
 void glance_poll(void) {
     if (!gl.img || !g_backlight_status) return;
-    if (gl.shiny && !gl.shine_timer) rearm(&gl.shine_timer, shine, GL_SHINE_MS);
+    if (gl.shiny && !gl.shine_timer && !pod_value(POD_REDUCE_MOTION))
+        rearm(&gl.shine_timer, shine, GL_SHINE_MS);
     if (gl.timer) return;
     sync(0);
     rearm(&gl.timer, tick, 1000);
@@ -481,7 +484,7 @@ void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
     /* gl.flip stays: the view the clock's hold left is the next lock's, until demo restarts */
     gl.wheel_at = 0, gl.knob = gl.shine = gl.words_w = gl.drag = gl.step = gl.hold = gl.fade = 0;
     gl.mode = -1, gl.queue = -1, gl.resample = 1;
-    if (gl.shiny) rearm(&gl.shine_timer, shine, GL_SHINE_MS);
+    if (gl.shiny && !pod_value(POD_REDUCE_MOTION)) rearm(&gl.shine_timer, shine, GL_SHINE_MS);
     sync(1);
     rearm(&gl.timer, tick, 1000);
 }
@@ -525,9 +528,9 @@ static void paint_picture(canvas_t *canvas) {
     }
 }
 
-/* The slider. Flat (Classic Slider off): its track the labels' ink at GL_TRACK_A, the knob where
+/* The slider. Flat: its track the labels' ink at GL_TRACK_A, the knob where
  * the finger has it in the theme's "on" colour with a plain arrow, the words right of the knob's
- * rest in the ink, fading as the knob leaves. Classic Slider on, alike in every theme and either
+ * rest in the ink, fading as the knob leaves. Classic, alike in every theme and either
  * half (the user's pick, the one place the flat rule is lifted): a white rim round a see-through
  * black track, a grey two-tone knob with a grey arrow, the words white, and the shine: the same
  * words brighter inside its bands, the innermost brightest, on the words alone. */
@@ -643,7 +646,7 @@ static int turn(const void *info) {
     gl.hold_timer = 0;
     if (!gl.hold || !gl.img || gl.queue != 1) return 0;
     gl.hold = 0;
-    if (!gl.veil) { /* no veil: the turn alone */
+    if (!gl.veil || pod_value(POD_REDUCE_MOTION)) { /* no veil: the turn alone */
         gl.flip = !gl.flip;
         sync(1);
         return 0;
@@ -675,7 +678,7 @@ int glance_wheel(widget_t *wm, unsigned type, unsigned key) {
         return 0;
     reset_poweroptions_timer(1, 1, 1);
     if (type != EVT_KEY_DOWN || gl.step || gl.drag) return 1;
-    int travel = G.right - G.x - G.knob_w - 2 * G.knob_in, done = travel * GL_DONE / 1000;
+    int travel = GL_TRAVEL, done = travel * GL_DONE / 1000;
     int at = gl.knob + (key == KEY_NEXT ? 1 : -1) * (done / GL_WHEEL_TICKS + 1);
     gl.knob = at < 0 ? 0 : at > travel ? travel : at;
     unsigned t = (unsigned)time_now_ms();
@@ -705,7 +708,7 @@ int lockscreen_touch(widget_t *wm, event_t *e, unsigned type) {
     /* an input event's place is the panel's, a quarter turn from the screen's: x up the screen
      * from its bottom edge, y across it */
     int x = I(e, EVENT_Y), y = GL_H - 1 - I(e, EVENT_X);
-    int travel = G.right - G.x - G.knob_w - 2 * G.knob_in;
+    int travel = GL_TRAVEL;
     int was = gl.knob, drag = gl.drag, hold = gl.hold;
     if (type == EVT_POINTER_FIRST) {
         int kx = G.x + G.knob_in + gl.knob, ky = G.track_y + (G.track_h - G.knob_h) / 2;

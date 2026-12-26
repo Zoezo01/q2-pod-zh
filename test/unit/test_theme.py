@@ -119,8 +119,9 @@ def opt(setting, default=-1, preset=-1, keep=-1, values=0):
 def own(key, label, names, sets, default=-1, preset=-1):  # a theme's own option, as resolve() keeps it
     return {**opt('SETTING_OWN', default, preset), 'key': key, 'label': label, 'names': list(names), 'sets': sets and list(sets)}
 HOMELIB, ROWPREVIEW = (own(k, label, ('Off', 'On'), None, default=1, preset=1) for k, label in (('HOMELIB', 'Library on Home'), ('ROWPREVIEW', 'Row Preview')))
-STATUSBAR = own('STATUSBAR', 'Status Bar', ('Theme', 'Minimal', 'Modern', 'Classic'), None, default=0, preset=0)
+STATUSBAR = own('STATUSBAR', 'Style', ('Theme', 'Minimal', 'Modern', 'Classic'), None, default=0, preset=0)
 SHOWQ2POD = own('SHOWQ2POD', 'Show Wordmark', ('Off', 'On'), None, default=1)
+SHOWEQ = own('SHOWEQ', 'Show EQ', ('Off', 'On'), None, default=1)  # Minimal's and Modern's alone: their rows hold the EQ mark
 
 
 CLASSIC_THUMB = dict(thumb=1, ticks_turn=36, ticks_album=7, fast_at=23, fast_full=90, top_speed=20, track=30, snap=25, spin=130, far_left=250,
@@ -150,28 +151,28 @@ MOTION_TODAY = {**{f'motion.{k}.{a}': 0 for k in ('page', 'playing', 'coverflow'
 MINIMAL = {
     **MOTION_TODAY,
     'page_row': 48, 'page_detail': 64, 'page_title_h': 48, 'page_x': 36, 'page_cap_y': 4, 'page_cap_h': 32, 'page_det_y': 36, 'page_det_h': 24,
-    'id': 'minimal', 'index': 0, 'name': 'Minimal', 'accents': 0xdff, 'accent_key': 'MINIMAL_ACCENT',
+    'id': 'minimal', 'index': 0, 'name': 'Minimal', 'accents': 0x7dff, 'accent_key': 'MINIMAL_ACCENT',
     'painter[PAINT_SELECTION]': 0, 'painter[PAINT_BAR]': 0, 'painter[PAINT_BATTERY]': 0, 'chevron_home': 0, 'chevron_sel': 0, 'caps_mark': 1, 'caps_home': 1, 'caps_np': 1,
     'icons_mono': 1, 'icons_badge_muted': 1, 'icons_addon_mono': 1, 'icons_badge_ink': 0, 'art_final': 0, 'page_fill': 0, 'qs_ground': 0, 'date_gap': 0, 'font[ROLE_NP]': 0, 'font[ROLE_INFO]': 0, 'font_px[ROLE_INFO]': 0, 'np_info_value': 0, 'np_album_op': 0, 'np_state_op': 0,
     'home_top': 8, 'home_full_row': 375, 'home_text_x': 39, 'home_label_end[0]': 8, 'home_label_end[1]': 33,
     'home_pane': (), 'pane_shadow': 0, 'pane_shadow_w': 0, 'pane_shadow_a': (), 'pane_light_a': 0, 'pane_icon_x': 0, 'pane_icon_y': 0, 'pane_note_x': 0, 'pane_note_y': 0, 'pane_count_y': 0, 'pane_count_w': 0, 'pane_count_px': 0, 'pane_svc_x': 0, 'pane_svc_y': 0, 'pane_svc_px': 0,
     'set_top': 8, 'set_text': 0, 'painter[PAINT_SCRUB]': 0, 'painter[PAINT_VOLUME]': 0, 'painter[PAINT_CONFIRM]': 0, 'painter[PAINT_PAGES]': 0, 'np_rows[0]': (), 'np_rows[1]': (), 'np_rows[2]': (), 'np_rows[3]': (), 'np_bar': 4, 'np_scrub': 8, 'np_track': (), 'np_fill': (), 'font[ROLE_TITLE]': 0, 'font[ROLE_META]': 0, 'font_px[ROLE_TITLE]': 0, 'font_px[ROLE_META]': 0, 'font_px[ROLE_NP]': 0, 'font[ROLE_HOME]': 0, 'font_px[ROLE_HOME]': 0, 'font[ROLE_BAR]': 0, 'font_px[ROLE_BAR]': 0, 'art_square': 0, 'card_colors': 1, 'art_x': 0, 'art_text_x': 0, 'art_text_end': 0, 'art_placeholder': 0, 'row_text_end': 0, 'sep': (), 'font[ROLE_TALL]': 0, 'font_px[ROLE_TALL]': 0, 'chevron_x': 0, 'home_chevron_x': 0, 'letter_raw': 0, 'letter_px': 0, 'batt': (), 'batt_empty': (), 'batt_low': 0, 'batt_low_w': 0, 'batt_line': 0, 'batt_edge': 0, 'batt_corner_a': 0, 'batt_foot_a': 0, 'batt_shade_a': 0, 'batt_soft_a': 0, 'batt_soft_top_a': 0, 'batt_emboss_a': 0, 'batt_emboss_nub_a': 0, 'bar_bt_dy': 0, 'bar_wifi_dy': 0, 'sb_w': 0, 'sb_right': 0, 'sb_top': 0, 'sb_bottom': 0, 'sb_min': 0, 'sb_thumb': 0, 'bolt': 0, 'bolt_halo_a': 0, 'state_stops': (), 'state_edge': (), 'state_halo_light': 0, 'state_halo_dark': 0, 'light': {}, 'np_layout': 0, 'geom_set': 'ipod', 'geoms': {},
-    'schemes': [ZERO if v == 9 else {**MINIMAL_ROLES, 'raw_red': int(v == 1), 'card': int(v == 7)} for v in range(12)],
-    'opts': [STATUSBAR, opt('SETTING_TIMETITLE', preset=1), SHOWQ2POD, opt('SETTING_LIGHT', preset=0, keep=2),
-             opt('SETTING_ACCENT', default=0, preset=0, values=0xdff), opt('SETTING_ROUNDED', preset=1), opt('SETTING_HOME', preset=0),
+    'schemes': [ZERO if v == 9 else {**MINIMAL_ROLES, 'raw_red': int(v == 1), 'card': int(v == 7)} for v in range(15)],
+    'opts': [STATUSBAR, opt('SETTING_TIMETITLE', preset=1), SHOWEQ, SHOWQ2POD, opt('SETTING_LIGHT', preset=0, keep=2),
+             opt('SETTING_ACCENT', default=0, preset=0, values=0x7dff), opt('SETTING_ROUNDED', preset=1), opt('SETTING_HOME', preset=0),
              opt('SETTING_SHORTCUT'), opt('SETTING_BATTERY'), opt('SETTING_NPCENTRED', preset=0)], 'undeclared': [], **CF_TODAY}
 # Modern: the hand-written table's Classic, before Classic took Classic Light's look.
 MODERN = {
-    **MINIMAL, 'id': 'modern', 'index': 2, 'name': 'Modern', 'accents': 0xd7f, 'accent_key': 'ACCENT',
+    **MINIMAL, 'id': 'modern', 'index': 2, 'name': 'Modern', 'accents': 0x7d7f, 'accent_key': 'ACCENT',
     'painter[PAINT_SELECTION]': 2, 'chevron_home': 1, 'caps_mark': 0, 'caps_home': 0, 'caps_np': 0,
     'icons_mono': 0, 'icons_badge_muted': 0, 'icons_addon_mono': 0, 'font[ROLE_NP]': 1, 'np_album_op': 255, 'np_state_op': 255,
     'home_top': 0, 'home_full_row': 369, 'home_text_x': 33, 'home_label_end[0]': 33, 'home_label_end[1]': 33,
     'set_top': 0, 'np_bar': 8, 'np_scrub': 8, 'art_square': 1, 'painter[PAINT_PAGES]': 2, 'painter[PAINT_CONFIRM]': 2, 'painter[PAINT_VOLUME]': 2, 'art_final': 1,
     'home_pane': ((0, 0x1c1c1c), (100, 0x1c1c1c)), 'light': {'home_pane': ((0, 0xf2f2f7), (100, 0xf2f2f7))},
     'pane_note_x': 40, 'pane_note_y': 57, 'pane_count_y': 185, 'pane_count_w': 182, 'pane_count_px': 17,
-    'schemes': [ZERO if v in (7, 9) else {**MODERN_ROLES, 'raw_red': int(v == 1)} for v in range(12)],
-    'opts': [STATUSBAR, opt('SETTING_TIMETITLE', preset=0), SHOWQ2POD, opt('SETTING_LIGHT', preset=1, keep=2),
-             opt('SETTING_ACCENT', default=0, preset=4, values=0xd7f), opt('SETTING_ROUNDED', preset=0), opt('SETTING_HOME', preset=0),
+    'schemes': [ZERO if v in (7, 9) else {**MODERN_ROLES, 'raw_red': int(v == 1)} for v in range(15)],
+    'opts': [STATUSBAR, opt('SETTING_TIMETITLE', preset=0), SHOWEQ, SHOWQ2POD, opt('SETTING_LIGHT', preset=1, keep=2),
+             opt('SETTING_ACCENT', default=0, preset=4, values=0x7d7f), opt('SETTING_ROUNDED', preset=0), opt('SETTING_HOME', preset=0),
              opt('SETTING_SHORTCUT'), opt('SETTING_BATTERY'), opt('SETTING_NPCENTRED', preset=1)], 'undeclared': []}
 
 
@@ -199,7 +200,7 @@ def set0_themes(tmp_path):
 
 
 def test_accent_names():
-    assert theme.ACCENT_NAMES == ['graphite', 'crimson', 'tidal', 'champagne', 'cobalt', 'tangerine', 'plum', 'ivory', 'green', 'classic-blue', 'pink', 'red']
+    assert theme.ACCENT_NAMES == ['graphite', 'crimson', 'tidal', 'champagne', 'cobalt', 'tangerine', 'plum', 'ivory', 'green', 'classic-blue', 'pink', 'red', 'burgundy', 'mountain-green', 'custom']
     assert theme.ACCENT_NAMES[theme.O['CRIMSON']] == 'crimson'
     assert theme.ACCENT_NAMES[theme.O['MINIMAL_ACCENT']] == 'ivory'
 
@@ -211,7 +212,7 @@ def test_frozen_table():
 
 def test_extends():
     assert bare(resolved('', 'id="t" name="T" index="2" extends="modern"')) == {**MODERN, 'id': 't', 'name': 'T', 'index': 2}
-    assert resolved('<option setting="accent" key="ACCENT"/>', 'id="t" name="T" index="2" extends="modern"')['opts'] == [opt('SETTING_ACCENT', values=0xd7f)]
+    assert resolved('<option setting="accent" key="ACCENT"/>', 'id="t" name="T" index="2" extends="modern"')['opts'] == [opt('SETTING_ACCENT', values=0x7d7f)]
     t = resolved('<colorSchemes accents="cobalt green"/><option setting="accent" key="ACCENT" default="cobalt"/>',
                  'id="t" name="T" index="2" extends="modern"')
     assert (t['accents'], t['schemes'][0], t['schemes'][4], t['opts']) == (0x110, ZERO, MODERN_ROLES, [opt('SETTING_ACCENT', default=4, values=0x110)])
@@ -310,7 +311,7 @@ ROWS_NEEDED = 'playing.scrubber: painter rows and volume.panel classic-light nee
     (A + '<geometry name="pico" bar_px="18"/><option key="ART" label="Art" default="Off">'
          '<value label="Off" set="ipod"/><value label="On" set="pico"/></option>', None,
      "bar.title.font_size 0 is not set pico's bar_px 18"),
-    (A + ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky"/>' for i in range(21)), None, '33 accents, at most 32'),
+    (A + ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky"/>' for i in range(18)), None, '33 accents, at most 32'),
     (A + '<option setting="battery" default="percent"/>', None,
      "SETTING_BATTERY: default has no effect without values (settings_read holds a stock setting's default)"),
     (A + '<option setting="battery" default="icon"/>', None,
@@ -342,10 +343,10 @@ def test_accent_option_values():
         assert t['opts'][0]['values'] == mask
 
     # A theme's own colours can fill the last bit and serve as the default.
-    colours = ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky {i}"/>' for i in range(20))
-    t = resolved('<colorSchemes accents="graphite"/>' + colours + '<option setting="accent" key="ACCENT" default="sky19"/>')
+    colours = ''.join(f'<colorScheme name="sky{i}" base="cobalt" label="Sky {i}"/>' for i in range(17))
+    t = resolved('<colorSchemes accents="graphite"/>' + colours + '<option setting="accent" key="ACCENT" default="sky16"/>')
     theme.validate(t, 't.xml')
-    assert t['opts'] == [opt('SETTING_ACCENT', default=31, values=0xfffff001)]
+    assert t['opts'] == [opt('SETTING_ACCENT', default=31, values=0xffff8001)]
 
 
 def test_validate_accepts():
@@ -553,7 +554,7 @@ MINIMAL_FIELDS = [('name', '"Minimal"'), ('painter[PAINT_SELECTION]', 'SEL_CARD'
                   ('font_px[ROLE_TITLE]', 0), ('font_px[ROLE_META]', 0), ('font[ROLE_BAR]', 'FONT_DEFAULT'), ('font_px[ROLE_BAR]', 0),
                   ('batt', 'theme_array0'), ('batt_line', '{0, 0}'), ('batt_empty', 'theme_array0'), ('batt_low', 0), ('batt_low_w', 0), ('batt_edge', 0), ('batt_corner_a', 0), ('batt_foot_a', 0), ('batt_shade_a', 0), ('batt_soft_a', 0), ('batt_soft_top_a', 0), ('batt_emboss_a', 0), ('batt_emboss_nub_a', 0), ('bar_bt_dy', 0), ('bar_wifi_dy', 0), ('sb_w', 0), ('sb_right', 0), ('sb_top', 0), ('sb_bottom', 0), ('sb_min', 0), ('sb_thumb', '{0, 0}'),
                   ('np_rows', 0), ('accent_slot', '&st.minimal_accent'), ('accent_key', '"MINIMAL_ACCENT"'),
-                  ('schemes', 'minimal_schemes'), ('light', 'minimal_schemes'), ('n_schemes', 12), ('opts', 'minimal_opts'), ('n_opts', 10),
+                  ('schemes', 'minimal_schemes'), ('light', 'minimal_schemes'), ('n_schemes', 15), ('opts', 'minimal_opts'), ('n_opts', 11),
                   ('undeclared', 0), ('np_layout', 'NP_IPOD'),
                   *CF_TODAY.items(), ('page_row', 48), ('page_detail', 64), ('page_title_h', 48), ('page_x', 36), ('page_cap_y', 4), ('page_cap_h', 32), ('page_det_y', 36), ('page_det_h', 24), ('geom', 0),
                   ('motion[MOTION_PAGE].hint', 0), ('motion[MOTION_PLAYING].hint', '"htranslate(duration=200,easing=sin_inout)"'),
@@ -572,15 +573,16 @@ def test_emit(tmp_path):
         'static const scheme_t minimal_schemes[] = {',
         *(f'    {{ .tones = accents[{v}], .flags = {flags.get(v, 0)}, .fill = 0x{"000000" if v == 9 else "eeeeec"}, .chevron = 0x{"000000" if v == 9 else "777777"}, '
           f'.muted = 0x{"000000" if v == 9 else "8c8c8c"}, .bar_light = 0x000000, .sel = theme_array0, .sel_top = 0x000000, .sel_edge = 0x000000, .sel_tall_edge = 0x000000, .sel_tall_line = 0x000000, .sel_tall_top = 0x000000, '
-          f'.sel_text = 0x000000, .mode = SCHEME_DERIVE, .paper = 0xf4f4f4, .ink = 0x161616, .bar = theme_array0, .bar_line = 0x000000, .bar_line2 = 0x000000 }},' for v in range(12)),
+          f'.sel_text = 0x000000, .mode = SCHEME_DERIVE, .paper = 0xf4f4f4, .ink = 0x161616, .bar = theme_array0, .bar_line = 0x000000, .bar_line2 = 0x000000 }},' for v in range(15)),
         '};',
         '_Static_assert(sizeof minimal_schemes / sizeof *minimal_schemes >= ACCENT_N, "one scheme per ACCENTS row, then the theme\'s own");',
         'static const option_t minimal_opts[] = {',
         '    { .setting = SETTING_OWN + 0, .def = 0, .preset = 0, .keep = -1, .values = 0x0 },',
         '    { .setting = SETTING_TIMETITLE, .def = -1, .preset = 1, .keep = -1, .values = 0x0 },',
         '    { .setting = SETTING_OWN + 1, .def = 1, .preset = -1, .keep = -1, .values = 0x0 },',
+        '    { .setting = SETTING_OWN + 2, .def = 1, .preset = -1, .keep = -1, .values = 0x0 },',
         '    { .setting = SETTING_LIGHT, .def = -1, .preset = 0, .keep = 2, .values = 0x0 },',
-        '    { .setting = SETTING_ACCENT, .def = 0, .preset = 0, .keep = -1, .values = 0xdff },',
+        '    { .setting = SETTING_ACCENT, .def = 0, .preset = 0, .keep = -1, .values = 0x7dff },',
         '    { .setting = SETTING_ROUNDED, .def = -1, .preset = 1, .keep = -1, .values = 0x0 },',
         '    { .setting = SETTING_HOME, .def = -1, .preset = 0, .keep = -1, .values = 0x0 },',
         '    { .setting = SETTING_SHORTCUT, .def = -1, .preset = -1, .keep = -1, .values = 0x0 },',
@@ -605,7 +607,7 @@ def test_emit_both(tmp_path):
     assert ('    { .tones = accents[7], .flags = 0, .fill = 0x000000, .chevron = 0x000000, .muted = 0x000000, .bar_light = 0x000000, '
             '.sel = theme_array0, .sel_top = 0x000000, .sel_edge = 0x000000, .sel_tall_edge = 0x000000, .sel_tall_line = 0x000000, .sel_tall_top = 0x000000, .sel_text = 0x000000, .mode = SCHEME_DERIVE, .paper = 0xf4f4f4, '
             '.ink = 0x161616, .bar = theme_array0, .bar_line = 0x000000, .bar_line2 = 0x000000 },\n    { .tones = accents[8]') in text
-    assert '    { .setting = SETTING_ACCENT, .def = 0, .preset = 4, .keep = -1, .values = 0xd7f },' in text
+    assert '    { .setting = SETTING_ACCENT, .def = 0, .preset = 4, .keep = -1, .values = 0x7d7f },' in text
     assert '        .accent_slot = &st.accent,\n        .accent_key = "ACCENT",\n        .schemes = modern_schemes,' in text
     assert '    },\n};\nconst volatile unsigned short boot_values' in text
     assert (tmp_path/'themes.h').read_text().startswith('/* tools/theme.py wrote this from assets/themes/<id>/theme.xml; edit those. */\nenum { GEOM_IPOD, GEOM_N };\n')
@@ -977,7 +979,7 @@ def test_scheme_mode_paper_ink():
     assert {(s['mode'], s['paper'], s['ink']) for s in minimal['schemes']} == {(0, 0xf4f4f4, 0x161616)}
     assert {(s['mode'], s['paper'], s['ink']) for s in classic['schemes'] if s['sel']} == {(0, 0xffffff, 0)}
     assert (minimal['undeclared'], set0_builtins()[1]['undeclared']) == ([], [])
-    assert classic['undeclared'] == ['SETTING_NPCENTRED']
+    assert classic['undeclared'] == []
     assert classic['opts'][3] == opt('SETTING_LIGHT', preset=1, keep=2)
     assert not (theme.shared(classic) or not theme.shared(minimal) or not theme.shared(set0_builtins()[1]))
 
@@ -1049,8 +1051,7 @@ def test_emit_mode_and_undeclared(tmp_path):
     dark, light = (inc.split(f'static const scheme_t classic_light_{a}[] = {{')[1].split('};')[0] for a in ('schemes', 'light'))
     assert '.paper = 0x000000, .ink = 0xffffff' in dark and '.paper = 0xffffff, .ink = 0x000000' in light
     assert '.light = classic_light_light,' in inc and '_Static_assert(sizeof classic_light_light == sizeof classic_light_schemes' in inc
-    assert inc.count('.undeclared = (1 << SETTING_NPCENTRED),') == 2
-    assert inc.count('.undeclared = 0,') == 3
+    assert inc.count('.undeclared = 0,') == 5
 
 
 def test_derive_gloss():
@@ -1146,7 +1147,7 @@ def test_classic_blue_is_classic_s_row():
             dark, light = theme.scheme_half(s, False), theme.scheme_half(s, True)
             assert dark['sel_top'] == dark['sel_tall_top'] == s['sel'][0][1] and dark['sel_tall_line'] == dark['sel_tall_edge'], i
             assert light['sel_tall_top'] != s['sel'][0][1] and light['sel_tall_line'] != light['sel_tall_edge'], i
-    assert classic_light['accents'] == 0xf7f and classic_light['opts'][4] == opt('SETTING_ACCENT', default=9, preset=9, values=0xf7f)
+    assert classic_light['accents'] == 0x7f7f and classic_light['opts'][4] == opt('SETTING_ACCENT', default=9, preset=9, values=0x7f7f)
     # each offered band is the same in both halves (Graphite's grey gloss is designed, not flipped)
     assert all(theme.scheme_half(s, True)['sel'] == theme.scheme_half(s, False)['sel'] for s in classic_light['schemes'])
     assert classic_light['schemes'][4]['sel'] == tuple((p, int(h[1:], 16)) for p, h in theme.derive_gloss(theme.ACCENT_TONES[4]))
@@ -1169,7 +1170,7 @@ def test_own_scheme_rejects(body, message):
 
 def test_own_scheme_label_takes_48_bytes():
     t = resolved(f'<colorScheme name="sky" base="cobalt" label="{"é" * 24}"/>')
-    assert theme.scheme_names(t)[12:] == ['sky'] and t['schemes'][12]['label'] == 'é' * 24
+    assert theme.scheme_names(t)[15:] == ['sky'] and t['schemes'][15]['label'] == 'é' * 24
 
 
 def test_inherited_scheme_can_be_offered_again():
@@ -1185,37 +1186,37 @@ def test_inherited_scheme_can_be_offered_again():
     assert theme.resolve(themes['plain'], themes)['accents'] == 1
     t = theme.resolve(themes['both'], themes)
     theme.validate(t, 'both.xml')
-    assert t['accents'] == 0x1001 and theme.scheme_names(t)[12:] == ['sky']
-    assert t['schemes'][12]['muted'] == 0x123456
+    assert t['accents'] == 0x8001 and theme.scheme_names(t)[15:] == ['sky']
+    assert t['schemes'][15]['muted'] == 0x123456
 
 
 def test_own_scheme_restated_is_its_row():
     # stated twice, an own scheme is one row; a theme on Classic restating Classic Blue changes that row and adds none
     sky = '<colorScheme name="sky" base="cobalt" label="Sky" muted="#{}" light.sel.top="#234567"/>'
     t = resolved(sky.format('abcdef') + sky.format('123456'))
-    assert theme.scheme_names(t)[12:] == ['sky'] and t['schemes'][12]['muted'] == 0x123456
-    assert t['schemes'][12]['base'] == 4 and t['schemes'][12]['light']['sel_top'] == 0x234567
+    assert theme.scheme_names(t)[15:] == ['sky'] and t['schemes'][15]['muted'] == 0x123456
+    assert t['schemes'][15]['base'] == 4 and t['schemes'][15]['light']['sel_top'] == 0x234567
     assert not t['schemes'][4]['light'].get('sel_top')  # Sky's override leaves Cobalt alone
     t = resolved('<colorScheme name="classic-blue" label="Classic Blue" muted="#123456"/>',
                  'id="t" name="T" index="2" extends="classic-light"')
     assert theme.scheme_names(t) == theme.ACCENT_NAMES and t['schemes'][9]['muted'] == 0x123456
-    assert t['accents'] == 0xf7f  # Classic's: every row but Ivory's
+    assert t['accents'] == 0x7f7f  # Classic's: every row but Ivory's
 
 
 def test_emit_own_scheme(tmp_path):
     inc = boot_inc(tmp_path, theme.builtins())
     assert '    { .tones = accents[9], ' in inc.split('static const scheme_t classic_light_schemes[] = {')[1].split('\n')[10]
-    assert '.label = "Classic Blue" }' in inc and inc.count('.n_schemes = 12,') == 5
+    assert '.label = "Classic Blue" }' in inc and inc.count('.n_schemes = 15,') == 5
     assert inc.count('/ sizeof *minimal_schemes >= ACCENT_N') == 1
 
 
 def test_own_option():
     m, n, c, *_ = theme.builtins()
     row_art = own('ROWART', 'Row Art', ('Off', 'On'), ('classic-light-text', 'classic-light'), default=1, preset=1)
-    assert n['opts'][-1] == row_art and [o['key'] for o in m['opts'] + c['opts'] if o.get('key')] == ['STATUSBAR', 'SHOWQ2POD', 'STATUSBAR', 'SHOWQ2POD']
+    assert row_art in n['opts'] and [o['key'] for o in m['opts'] + c['opts'] if o.get('key')] == ['STATUSBAR', 'SHOWEQ', 'SHOWQ2POD', 'STATUSBAR', 'SHOWEQ', 'SHOWQ2POD']
     assert theme.geometry(n) == CLASSIC_LIGHT and theme.geometry(n, {'ROWART': 'Off'}) == CLASSIC_LIGHT_TEXT
     assert theme.geometry(n, {'ROWART': 'On'}) == CLASSIC_LIGHT and theme.geometry(m, {'ROWART': 'Off'}) is SET0
-    assert theme.theme_keys([m, n]) == {'STATUSBAR': (4, 0, STATUSBAR), 'SHOWQ2POD': (2, 1, SHOWQ2POD), 'CLASSIC_LIGHT_ACCENT': (12, 9, None), 'HOMELIB': (2, 1, HOMELIB), 'ROWPREVIEW': (2, 1, ROWPREVIEW), 'ROWART': (2, 1, row_art)}
+    assert theme.theme_keys([m, n]) == {'STATUSBAR': (4, 0, STATUSBAR), 'SHOWEQ': (2, 1, SHOWEQ), 'SHOWQ2POD': (2, 1, SHOWQ2POD), 'CLASSIC_LIGHT_ACCENT': (15, 9, None), 'HOMELIB': (2, 1, HOMELIB), 'ROWPREVIEW': (2, 1, ROWPREVIEW), 'ROWART': (2, 1, row_art)}
     assert {'ACCENT', 'MINIMAL_ACCENT', 'HOME', 'BATTERY', 'THEME', 'LIGHT', 'VIS'} <= theme.PAYLOAD_KEYS
     assert not {'ROWART', 'CLASSIC_LIGHT_ACCENT'} & theme.PAYLOAD_KEYS and set(theme.ACCENT_KEYS) == {'ACCENT', 'MINIMAL_ACCENT'}
     assert not hasattr(theme, 'ROW_ART_OFF')
@@ -1279,7 +1280,7 @@ def test_builtins_rejects_a_shared_own_key(tmp_path):
             '<view name="card"><element name="theme" colors="0"/></view>'
             f'<option setting="accent" key="ACCENT" default="graphite"/><option key="ART" label="{label}"{presets}>{V.replace("ipod", "pico")}</option></theme>')
     put('a', 2, 'Art', ' preset="On"'); put('b', 3, 'Art', ' preset="Off" keep="On"')
-    assert list(theme.theme_keys(theme.builtins(tmp_path))) == ['STATUSBAR', 'SHOWQ2POD', 'ART']  # one key, one slot each
+    assert list(theme.theme_keys(theme.builtins(tmp_path))) == ['STATUSBAR', 'SHOWEQ', 'SHOWQ2POD', 'ART']  # one key, one slot each
     assert {t['id']: (t['opts'][-1]['preset'], t['opts'][-1]['keep']) for t in theme.builtins(tmp_path)[2:]} == {'a': (1, -1), 'b': (0, 1)}
     put('b', 3, 'Row Art')
     assert error(theme.builtins, tmp_path) == "b/theme.xml:1: ART is a's, with other values or default"
@@ -1288,18 +1289,19 @@ def test_builtins_rejects_a_shared_own_key(tmp_path):
 def test_emit_own_options(tmp_path):
     inc = boot_inc(tmp_path, theme.builtins())
     classic_light_opts = inc.split('static const option_t classic_light_opts[] = {\n')[1].split('};')[0].splitlines()
-    assert classic_light_opts[-1] == '    { .setting = SETTING_OWN + 5, .def = 1, .preset = 1, .keep = -1, .values = 0x0 },'
-    assert inc.count('.accent_slot = &st.own[2],') == 2 and 'classic_light_accent' not in inc  # Classic's key, Classic Modern's too
+    assert '    { .setting = SETTING_OWN + 6, .def = 1, .preset = 1, .keep = -1, .values = 0x0 },' in classic_light_opts
+    assert inc.count('.accent_slot = &st.own[3],') == 2 and 'classic_light_accent' not in inc  # Classic's key, Classic Modern's too
     assert ('const theme_key_t theme_keys[THEME_KEYS] = {\n'
-            '    { .key = "STATUSBAR", .label = "Status Bar", .names = (const char *const[]){"Theme", "Minimal", "Modern", "Classic"}, .sets = 0, .n = 4, .def = 0 },\n'
+            '    { .key = "STATUSBAR", .label = "Style", .names = (const char *const[]){"Theme", "Minimal", "Modern", "Classic"}, .sets = 0, .n = 4, .def = 0 },\n'
+            '    { .key = "SHOWEQ", .label = "Show EQ", .names = (const char *const[]){"Off", "On"}, .sets = 0, .n = 2, .def = 1 },\n'
             '    { .key = "SHOWQ2POD", .label = "Show Wordmark", .names = (const char *const[]){"Off", "On"}, .sets = 0, .n = 2, .def = 1 },\n'
-            '    { .key = "CLASSIC_LIGHT_ACCENT", .label = 0, .names = 0, .sets = 0, .n = 12, .def = 9 },\n'
+            '    { .key = "CLASSIC_LIGHT_ACCENT", .label = 0, .names = 0, .sets = 0, .n = 15, .def = 9 },\n'
             '    { .key = "HOMELIB", .label = "Library on Home", .names = (const char *const[]){"Off", "On"}, .sets = 0, .n = 2, .def = 1 },\n'
             '    { .key = "ROWPREVIEW", .label = "Row Preview", .names = (const char *const[]){"Off", "On"}, .sets = 0, .n = 2, .def = 1 },\n'
             '    { .key = "ROWART", .label = "Row Art", .names = (const char *const[]){"Off", "On"}, '
             '.sets = (const unsigned char[]){GEOM_CLASSIC_LIGHT_TEXT, GEOM_CLASSIC_LIGHT}, .n = 2, .def = 1 },\n};') in inc
     assert inc.index('const theme_key_t theme_keys') > inc.index('enum { GEOM_IPOD, GEOM_CLASSIC_LIGHT, GEOM_COMPACT, GEOM_CLASSIC_LIGHT_TEXT, GEOM_N };')
-    assert '#define OWN_STATUSBAR 0\n#define OWN_SHOWQ2POD 1\n#define OWN_CLASSIC_LIGHT_ACCENT 2\n#define OWN_HOMELIB 3\n#define OWN_ROWPREVIEW 4\n#define OWN_ROWART 5\n' in inc
+    assert '#define OWN_STATUSBAR 0\n#define OWN_SHOWEQ 1\n#define OWN_SHOWQ2POD 2\n#define OWN_CLASSIC_LIGHT_ACCENT 3\n#define OWN_HOMELIB 4\n#define OWN_ROWPREVIEW 5\n#define OWN_ROWART 6\n' in inc
 
 
 def test_classic_light_sets_from_its_theme_file():
@@ -1429,10 +1431,11 @@ def test_emit_refuses_a_set0_redirect(tmp_path):
 
 def test_classic_light_builtin():
     m, n, c, *_ = theme.builtins()
-    assert (n['id'], n['name'], n['index'], n['geom_set'], n['accent_key'], n['accents']) == ('classic-light', 'Classic', 1, 'classic-light', 'CLASSIC_LIGHT_ACCENT', 0xf7f)
+    assert (n['id'], n['name'], n['index'], n['geom_set'], n['accent_key'], n['accents']) == ('classic-light', 'Classic', 1, 'classic-light', 'CLASSIC_LIGHT_ACCENT', 0x7f7f)
     assert n['opts'] == [STATUSBAR, opt('SETTING_TIMETITLE', preset=1), SHOWQ2POD, opt('SETTING_LIGHT', preset=1, keep=2),
-                         opt('SETTING_ACCENT', default=9, preset=9, values=0xf7f), opt('SETTING_ROUNDED', preset=0), opt('SETTING_HOME', preset=0), opt('SETTING_SHORTCUT'),
-                         opt('SETTING_BATTERY', default=3, values=0b1011), HOMELIB, ROWPREVIEW, own('ROWART', 'Row Art', ('Off', 'On'), ('classic-light-text', 'classic-light'), default=1, preset=1)]
+                         opt('SETTING_ACCENT', default=9, preset=9, values=0x7f7f), opt('SETTING_ROUNDED', preset=0), opt('SETTING_HOME', preset=0), opt('SETTING_SHORTCUT'),
+                         opt('SETTING_BATTERY', default=3, values=0b1011), HOMELIB, ROWPREVIEW, own('ROWART', 'Row Art', ('Off', 'On'), ('classic-light-text', 'classic-light'), default=1, preset=1),
+                         opt('SETTING_NPCENTRED', preset=0)]
     assert theme.geometry_sets([m, c, n]) == [SET0, CLASSIC_LIGHT, CLASSIC_LIGHT_TEXT]
 
 
@@ -1453,7 +1456,7 @@ def test_emit_writes_each_stops_and_rows_array_once(tmp_path):
     arrays = dict(re.findall(r'static const (?:stops_t|unsigned) (theme_array\d+)\S* = (.*);', inc))
     assert len(set(arrays.values())) == len(arrays)
     sel = re.findall(r'\.sel = (\w+),', inc)
-    assert len(sel) == 48 and len(set(sel)) == 12 and arrays[sel[0]] == '{{0}}'  # none, and Classic's 11 bands, both halves
+    assert len(sel) == 60 and len(set(sel)) == 14 and arrays[sel[0]] == '{{0}}'  # none, and Classic's 13 distinct bands, both halves
     rows, track = (re.findall(rf'\.{f} = (\w+),', inc) for f in ('np_rows', 'np_track'))
     assert rows[0] == rows[2] == rows[4] == '0' and rows[1] == rows[3] in arrays  # rows only where painted
     assert track[1] == track[3] != track[0] and arrays[track[0]] == '{{0}, {0}}' and arrays[track[1]].startswith('{{13, ')
@@ -1475,9 +1478,7 @@ def test_classic_modern_builtin():
     mine = ('id', 'name', 'index', 'line', 'painter[PAINT_PAGES]', 'painter[PAINT_CONFIRM]', 'painter[PAINT_VOLUME]', 'qs_ground', 'date_gap',
             'pane_count_px', 'page_fill', 'light', 'opts')
     assert {k: v for k, v in cm.items() if k not in mine} == {k: v for k, v in n.items() if k not in mine}
-    bar = lambda t: next(o for o in t['opts'] if o.get('key') == 'STATUSBAR')
-    assert (bar(n)['preset'], bar(cm)['preset']) == (0, 1)  # Classic Modern's Status Bar: Minimal; the rest of the list is Classic's
-    assert [dict(o, preset=0) if o is bar(cm) else o for o in cm['opts']] == [dict(o, preset=0) if o is bar(n) else o for o in n['opts']]
+    assert cm['opts'] == [{**STATUSBAR, 'def': 1, 'preset': 1}, opt('SETTING_TIMETITLE', preset=2), *n['opts'][2:]]
     assert {k: v for k, v in cm['light'].items() if k not in mine + ('home_pane',)} == {k: v for k, v in n['light'].items() if k != 'home_pane'}
     assert theme.geometry(cm) == theme.geometry(n) and theme.theme_keys([cm]).keys() == theme.theme_keys([n]).keys()
 
@@ -1498,8 +1499,9 @@ def test_compact_builtin():
     assert (c['chevron_x'], c['home_label_end[1]'], c['home_chevron_x']) == (302, 52, 0)
     mine = ('id', 'name', 'index', 'line', 'geom_set', 'geoms', 'opts', 'chevron_x', 'home_label_end[1]', *classic)
     assert {k: v for k, v in c.items() if k not in mine} == {k: v for k, v in modern.items() if k not in mine}
-    assert c['opts'] == [dict(o, preset=0) if o['setting'] == 'SETTING_NPCENTRED' else o for o in modern['opts']]
-    assert theme.theme_keys([c]) == theme.theme_keys([modern])
+    # no Show EQ: its bar holds the title, and that row shows no EQ mark (tools/ipod.py)
+    assert c['opts'] == [dict(o, preset=0) if o['setting'] == 'SETTING_NPCENTRED' else o for o in modern['opts'] if o != SHOWEQ]
+    assert theme.theme_keys([c]) == {k: v for k, v in theme.theme_keys([modern]).items() if k != 'SHOWEQ'}
 
 
 def test_bar_font_size_without_bar_px(tmp_path):
@@ -1516,7 +1518,7 @@ def test_emit_classic_light_sets(tmp_path):
     inc = boot_inc(tmp_path, theme.builtins())
     assert 'enum { GEOM_IPOD, GEOM_CLASSIC_LIGHT, GEOM_COMPACT, GEOM_CLASSIC_LIGHT_TEXT, GEOM_N };' in inc and '#define CLIENT_H_MAX 294' in inc
     assert 'const char *const geom_names[GEOM_N] = {"ipod", "classic-light", "compact", "classic-light-text"};' in inc
-    assert re.findall(r'\.geom = (\d+)', inc) == ['0', '1', '0', '1', '2'] and '.accent_slot = &st.own[2],' in inc
+    assert re.findall(r'\.geom = (\d+)', inc) == ['0', '1', '0', '1', '2'] and '.accent_slot = &st.own[3],' in inc
 
 
 def test_rows_key():

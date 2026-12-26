@@ -264,6 +264,14 @@ def test_a_reset_or_a_bad_lang_is_english(fw, lang):
     assert lang.tr('Saved') == 'Saved'
 
 
+def test_a_missing_lang_ignores_a_previous_code_even_if_its_copy_remains(fw, lang):
+    lang.files[COPY] = lines(('Saved', 'Saved', 'Gespeichert'))
+    fw.mock('toolsReadConfig', lambda *_: -1)  # an empty default leaves the buffer alone
+    code, path = C.create_string_buffer(b'de', 256), C.create_string_buffer(96)
+    active = fw.fn('language__active', C.c_int, C.c_void_p, C.c_void_p, C.c_uint)
+    assert active(code, path, len(path)) == 0 and code.value == b''
+
+
 @pytest.mark.parametrize('value', ['', '..', 'de/../x', 'd', 'abcdefghijkl', 'fr'])
 def test_lang_names_only_a_code_with_its_copy(fw, lang, value):
     lang.files[COPY] = lines(('Saved', 'Saved', 'Gespeichert'))
@@ -317,7 +325,7 @@ def test_the_page_reads_names(fw, lang):
 
 
 def test_remove_takes_the_copy(fw, lang):
-    removing = fw.fn('language_removing', None, C.c_char_p)
+    pack = fw.fn('language_pack', C.c_int, C.c_char_p)
     Config(fw, LANG='de')
     lang.pack('langs', {'de': lines()})
     lang.pack('other', {}, q2app='name=Other\n')
@@ -327,9 +335,8 @@ def test_remove_takes_the_copy(fw, lang):
     others = ['q2-lang-de.txt', 'my-lang-de.tsv']  # a copy's start with another end, and its end with another start
     lang.files.update({'/mnt/data/' + name: b'x' for name in others})
     lang.dirs['/mnt/data'] = ['config.ini', 'q2-lang-de.tsv', 'q2-lang-fr.tsv', 'q2-lang-.tsv', 'q2-lang-de.tsv.new', *others]
-    removing(b'.other')
-    assert COPY in lang.files
-    removing(b'.langs')
+    assert not pack(b'.other') and pack(b'.langs')
+    fw.fn('language_removed', None)()
     assert COPY not in lang.files and '/mnt/data/q2-lang-fr.tsv' not in lang.files
     assert '/mnt/data/config.ini' in lang.files and all('/mnt/data/' + name in lang.files for name in others)
     assert lang.written == []  # config.ini is the UI thread's
@@ -499,6 +506,22 @@ def test_a_copy_flash_refuses_says_so_and_leaves_no_half_of_it(fw, picking):
     assert picking.files['/mnt/data/q2-lang-fr.tsv'] == b'# Old\n' and '/mnt/data/q2-lang-fr.tsv.new' not in picking.files
 
 
+@pytest.mark.parametrize('i', [1, -1], ids=['another table', 'English'])
+def test_a_pick_whose_setting_isnt_saved_keeps_the_language_and_its_copy(fw, picking, i):
+    """config.ini can't be written, as on a full /mnt/data: LANG still names de, so its copy stays, the new one gives its
+    flash back and nothing restarts. The same pick goes through once the setting can be saved."""
+    Config(fw, LANG='de')
+    picking.files[COPY] = b'# Deutsch\n'
+    fw.fn('language_offered', C.c_int)()
+    before = dict(picking.files)
+    fw.mock('toolsWriteConfig', lambda *_: -1)
+    assert picked(fw, picking, i) == (['Could not save setting'], 0)
+    assert picking.files == before
+    fw.mock('toolsWriteConfig', lambda *_: 0)
+    assert picked(fw, picking, i) == ([], 1)
+    assert COPY not in picking.files and ('/mnt/data/q2-lang-fr.tsv' in picking.files) == (i == 1)
+
+
 def test_a_pick_puts_its_copy_in_place_names_it_then_drops_the_old_copy_and_restarts_last(fw, picking):
     """language.c's order, so that a cut at any point keeps the old language, or English: LANG never names a table that
     isn't on flash yet, and the copy in use goes only once LANG names another."""
@@ -529,7 +552,7 @@ def test_sync_copies_a_packs_font_in_any_language(fw, lang):
     fw.fn('language_sync', None)()
     assert lang.files['/mnt/data/q2-font.ttf'] == sfnt() + b'2' and lang.dirs['/mnt/mmc/.langs/lang'] == ['font.ttf']
     lang.dirs['/mnt/data'] = []
-    fw.fn('language_removing', None, C.c_char_p)(b'.langs')
+    fw.fn('language_removed', None)()
     assert '/mnt/data/q2-font.ttf' not in lang.files
 
 
@@ -947,7 +970,7 @@ def test_a_japanese_packs_keyboard_starts_on_kana_and_its_case_key_leads_there(f
 
 
 @pytest.mark.parametrize('code, asset', [('', 'kb_default_t9'), ('de', 'kb_default_t9'), ('zh_CN', 'kb_default_t9'),
-                                         ('ja', 'kb_kana'), ('ja_JP', 'kb_kana')])
+                                         ('ja', 'kb_kana'), ('ja_JP', 'kb_kana'), ('da', 'kb_default_t9'), ('jv', 'kb_default_t9')])
 def test_a_japanese_pack_alone_opens_the_keyboard_with_the_kana_pages(fw, lang, code, asset):
     """The load hook opens build.py's kb_kana (kb_default_t9 with the kana pages) in kb_default_t9's place with a
     Japanese pack, reading its table first; with none, or any other, every text box's keyboard is kb_default_t9, its
@@ -955,7 +978,7 @@ def test_a_japanese_pack_alone_opens_the_keyboard_with_the_kana_pages(fw, lang, 
     if code[:2] in ('ja', 'zh'):
         (japanese if code[:2] == 'ja' else chinese)(fw, lang, code)
     elif code:
-        lang.files[COPY] = lines(('OK', 'OK', 'OK'))
+        lang.files[f'/mnt/data/q2-lang-{code}.tsv'] = lines(('OK', 'OK', 'OK'))
         Config(fw, LANG=code)
     else:
         Config(fw)
@@ -965,6 +988,64 @@ def test_a_japanese_pack_alone_opens_the_keyboard_with_the_kana_pages(fw, lang, 
     assert not load(b'kb_default_t9', 0x4000) and not load(b'search_dialog', 0x4000)
     assert asked == [asset, 'search_dialog']
     assert fw.fn('language_ja', C.c_int)() == (asset == 'kb_kana')
+
+
+@pytest.mark.parametrize('code', ['', 'ru', 'zh_CN', 'ja_JP'])
+@pytest.mark.parametrize('ru, full, name', [(1, 0, 'kb_ru'), (0, 1, 'kb_full'), (1, 1, 'kb_ru_full'), (2, 2, '')])
+def test_keyboard_choices_are_independent_of_language_and_wheel_typing(fw, lang, code, ru, full, name):
+    if code:
+        lang.files[f'/mnt/data/q2-lang-{code}.tsv'] = lines(('OK', 'OK', 'OK'))
+    Config(fw, LANG=code, KBRUSSIAN=ru, KBFULL=full, KBWHEEL=1)
+    asked = []
+    fw.mock('stock_ui_load_trampoline', lambda n, *_: asked.append(C.string_at(n).decode()))
+    load = fw.fn('ringnav_ui_load', C.c_void_p, C.c_char_p, C.c_void_p)
+    load(b'kb_default_t9', 0x4000)
+    load(b'search_dialog', 0x4000)
+    expected = (name or 'kb') + '_kana' if code == 'ja_JP' and ru != 1 else name or 'kb_default_t9'
+    assert asked == [expected, 'search_dialog']
+
+
+@pytest.mark.parametrize('full', [0, 1])
+def test_every_extra_layout_names_a_built_keyboard(fw, full):
+    Config(fw, KBFULL=full, KBLAYOUT=0, KBRUSSIAN=1)
+    name = fw.fn('keyboard_name', C.c_char_p)
+    assert name() == (b'kb_full' if full else b'kb_default_t9')  # Off overrides the old switch
+    pick = fw.fn('settings__keyboard_pick', C.c_int, C.c_void_p, C.c_void_p)
+    found = []
+    for i in range(1, fw.fn('keyboard_count', C.c_int)()):
+        pick(i, None)
+        found.append(name().decode() + '.bin')
+    assert set(found) == {key for key, (_, code, wide) in host.tools_build.KEYBOARDS.items() if code and wide == full}
+    # KBLAYOUT is a saved index. New keyboards follow the ones in 2.0.8.
+    codes = 'ru ar be bs bg ca zh cm cs da nl dv fi fr de el hu is it ja ko lt no fa pl pt ro sk sl es sv th tr uk vi'.split()
+    suffix = '_full.bin' if full else '.bin'
+    assert found[:len(codes)] == [f'kb_{code}{suffix}' for code in codes]
+
+
+@pytest.mark.parametrize('choice, asset', [(2, b'kb_ar'), (24, b'kb_fa')])
+def test_an_alphabet_missing_from_the_builtin_font_waits_for_the_pack(fw, lang, choice, asset):
+    Config(fw, KBLAYOUT=1)
+    name = fw.fn('keyboard_name', C.c_char_p)
+    pick = fw.fn('settings__keyboard_pick', C.c_int, C.c_void_p, C.c_void_p)
+    pick(choice, None)
+    assert name() == b'kb_ru' and not fw.calls('write_int_config')
+    lang.files['/mnt/data/q2-font.ttf'] = b'font'
+    pick(choice, None)
+    assert name() == asset and [a[0] for _, a in fw.calls('write_int_config')] == [choice]
+    del lang.files['/mnt/data/q2-font.ttf']
+    assert name() == b'kb_default_t9'  # the user removed the pack
+    lang.files['/mnt/data/q2-font.ttf'] = b'font'
+    assert name() == asset
+
+
+@pytest.mark.parametrize('choice, strip', [(1, False), (7, True), (20, False), (21, False)])
+@pytest.mark.parametrize('field', [0, 1])
+def test_an_explicit_choice_starts_in_english_with_a_switch_even_in_a_card_field(fw, lang, choice, strip, field):
+    lang.files['/mnt/data/q2-lang-ja.tsv'] = lines(('OK', 'OK', 'OK'))
+    Config(fw, LANG='ja', KBLAYOUT=choice)
+    kb = Keyboard(fw, letters=field)
+    assert kb.open() == ([], []) and not kb.renamed
+    assert kb.strip()[0] == ([(kb.W['candidates'], 1)] if strip else [])
 
 
 def test_a_chinese_packs_keyboard_gets_stocks_strip_back_and_its_case_key_loses_the_arrow(fw, lang):
@@ -1318,16 +1399,15 @@ def test_sync_and_remove_leave_the_custom_cjk_font_alone(fw, cjk):
     custom = cjk.files[CJK_CUSTOM] = sfnt() + b'custom'
     fw.fn('language_sync', None)()
     assert cjk.files[CJK_CUSTOM] == custom and cjk.files[CJK_COPY] == sfnt()
-    fw.fn('language_removing', None, C.c_char_p)(b'.langs')
+    fw.fn('language_removed', None)()
     assert cjk.files[CJK_CUSTOM] == custom and CJK_COPY not in cjk.files
 
 
 def test_remove_takes_the_cjk_copy_and_its_tmp(fw, cjk):
-    removing = fw.fn('language_removing', None, C.c_char_p)
     cjk.pack('langs', {})
     cjk.files[CJK_COPY] = sfnt()
     cjk.files[CJK_COPY + '.tmp'] = b'x'
-    removing(b'.langs')
+    fw.fn('language_removed', None)()
     assert CJK_COPY not in cjk.files and CJK_COPY + '.tmp' not in cjk.files
 
 
@@ -1336,7 +1416,7 @@ def test_a_sync_and_a_remove_each_hold_one_lock_across_their_files(fw, cjk):
     Config(fw)
     cjk_pack(cjk, sfnt())
     fw.fn('language_sync', None)()
-    fw.fn('language_removing', None, C.c_char_p)(b'.langs')
+    fw.fn('language_removed', None)()
     marks = {'fw_pthread_mutex_lock': '(', 'fw_pthread_mutex_unlock': ')', 'fw_rename': 'r', 'fw_unlink': 'u'}
     assert ''.join(marks.get(name, '') for name, _ in fw.calls()) == '(uur)(uuu)'
     assert len({args[0] for _, args in fw.calls('fw_pthread_mutex_lock')}) == 1

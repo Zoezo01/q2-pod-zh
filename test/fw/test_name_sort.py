@@ -168,3 +168,14 @@ def test_a_record_against_itself(fw, name, handed):
     for jp in (0, 1):
         got, calls = n.ask(jp, r, r)
         assert (got, calls) == ((STOCK, [(jp, r, r, C.addressof(n.out))]) if 'PJ'[jp] in handed else (0, [])), (name, jp)
+
+
+@pytest.mark.parametrize('length', [1, 2, 3, 958, 959])
+def test_shared_text_stops_at_either_terminator_or_a_number(fw, length):
+    n = Names(fw)
+    prefix = 'x' * length
+    for a, b in ((prefix, prefix + '2'), (prefix + '2', prefix + '10')):
+        ra, rb = n.record(a, F), n.record(b, G)
+        for jp in (0, 1):
+            assert n.ask(jp, ra, rb) == (1, [])
+            assert n.ask(jp, rb, ra) == (0, [])

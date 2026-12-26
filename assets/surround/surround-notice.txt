@@ -1,0 +1,28 @@
+Realistic Surround impulse responses
+
+Credit to Joe0Bloggs for Realistic Surround, and to the JamesDSP and
+RootlessJamesDSP projects for the four signal paths and their gains.
+JamesDSP credits Joseph Young for impulse responses.
+
+These audio files retain JamesDSP Main's GNU GPL version 2 license.
+See surround-license.txt. There is no warranty.
+
+Source for CCConv.flac, the unmodified 202118 bytes of CCConv in
+Main/libjamesdsp/jni/jamesdsp/jdsp/binaryBlobs.c
+https://github.com/timschneeb/JamesDSPManager/tree/1b9f89dbd4b332a07724beb41d58bc2ffcb05395/Main
+
+On 2026-12-23 Q2 Pod prepared two four-channel, float32 WAVE files
+from CCConv.flac, following jdspController.c at that revision. Decode
+the 32768 frames to float at 48000 Hz. For each rate (44100 and 48000),
+run JamesDSPOfflineResampling (src_simple, converter 0, four channels),
+including the 1:1 case. Keep ceil(32768 * rate / 48000) frames, padding
+with zero if short. Multiply each channel by its ccconv gain in double
+precision and store the results as little-endian IEEE floats.
+
+Left to left      0.436295747756958
+Left to right     0.076013274490833
+Right to left     0.052141785621643
+Right to right    0.455354899168015
+
+The original audio and both conversions are available together at
+https://github.com/DiamondBond/q2-pod/tree/main/assets/surround

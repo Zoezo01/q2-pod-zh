@@ -91,8 +91,8 @@ assert hp_keys('KEY_PLAY',True)==([(1,'pause')],0) and hp_keys('KEY_FWD_BTN',Tru
 
 assert np_opens()==(11,['window_close'],False,1) and np_opens(0xff)==(0,[],True,0)
 assert np_opens(g_po_status=1)==np_opens(g_block_withoutphone_flag=0)==(0,['player_start'],True,0); passed()
-# Resume on connect (docs/internals.md#resume-on-connect), local music and a source app. Off (default): a
-# headset's PLAY within CONNECT_HOLD_MS (5 s) of the link starts nothing, a later one plays. On: it plays.
+# Resume on Connect, local music and a source app. Off: the car's first PLAY starts nothing,
+# the driver's next press works inside the same five seconds. On: the first PLAY works.
 for owner in (1,4):
     for off in (0,1):
         m=HeadsetMachine(owner); m.playing=False
@@ -100,8 +100,8 @@ for owner in (1,4):
         for name in ('g_bluetoothflag','bt_linkstatus'): m.byte(syms[name],1)
         m.fn('headset_poll',gap=200); m.command(200)
         if not off: assert m.playing; passed(); continue
-        m.command(164); m.command(207); assert not m.playing and not m.actions
-        m.command(200,gap=5000); assert m.playing and m.actions==[(owner,'play')]; passed()
+        assert not m.playing and not m.actions
+        m.command(207); assert m.playing and m.actions==[(owner,'play')]; passed()
 # Stock's restart once A2DP comes up (BT_CONNECT_START): on, player_save_start(0) as stock. Off (default): a
 # playing queue goes on, a paused one comes back paused, a stopped one or a stream's turn starts nothing.
 from build import BT_CONNECT_START
@@ -126,16 +126,18 @@ stock_lines={'label_album':'Album:Kid A','label_genre':'Genre:Unknown Artist','l
 lines={k:m.node('label',k,text=v) for k,v in stock_lines.items()}
 win=m.node('window','playing_page',list(lines.values()))
 for l in lines.values(): m.word(l+O['W_PARENT'],win)
-want=['Album: Kid A','Genre:Unknown Artist','File Size: 35.92 MB','Year: 2000','Encoding: FLAC','Bit Depth: 16-bit',
-      'Bitrate: 950 kbps','Sample Rate: 44.1 kHz','Location: SD:/Music/Radiohead']
+want=['Album:Kid A','Genre:Unknown Artist','File Size: 35.92 MB','Year: 2000','Encoding: FLAC','Bit Depth: 16-bit',
+      'Bitrate: 950 kbps','Sample Rate: 44.1 kHz','SD:/Music/Radiohead']
 for _ in range(2):
     m.call(address=payload_syms['ringnav_np_info'],args=(win,0,0,0),gap=0)
     assert [c[1] for c in m.calls if c[0]=='np_info']==[win] and [m.nodes[l]['text'] for l in lines.values()]==want, [m.nodes[l]['text'] for l in lines.values()]
+assert next(n for n in m.nodes.values() if n.get('name')=='ringnav_album_scroll')['text']=='Album: Kid A'
 assert next(n for n in m.nodes.values() if n.get('name')=='ringnav_genre_scroll')['text']=='Genre: Unknown'
+assert next(n for n in m.nodes.values() if n.get('name')=='ringnav_location_scroll')['text']=='Location: SD:/Music/Radiohead'
 passed()
 # Classic's page has rows (#204's): beside each of stock's labels a <name>_value one (tools/ipod.py np_ipod); stock's
 # keeps the name, the value goes beside it, both in the info role's face and size, the value in playing.info.value's
-# grey for the half, the genre with them (no scroller); a second pass writes nothing.
+# grey for the half. A second pass writes no values.
 CONFIG.clear(); CONFIG.update(THEME='1',LIGHT='0')
 m=InfoMachine(); m.handlers[syms['getFormatString']]='i:format'
 lines={k:m.node('label',k,text=v) for k,v in stock_lines.items()}
@@ -152,20 +154,19 @@ for i in range(2):
 for w in (*lines.values(),*values.values()):
     assert (m.nodes[w]['style:normal:font_name'],m.nodes[w]['style:normal:font_size'])==('classic-light',17),m.nodes[w]
 assert {m.nodes[v]['style:normal:text_color'] for v in values.values()}=={signed(color_t(0x8a8a8a))}
-assert not any(n.get('name')=='ringnav_genre_scroll' for n in m.nodes.values()); passed()
+assert not any(n.get('name') in ('ringnav_album_scroll','ringnav_genre_scroll','ringnav_location_scroll') for n in m.nodes.values()); passed()
 CONFIG.clear()
-# Genre shows in a private scroller, stock's label hidden as its source and left alone; its text is set once,
-# so stock's next 250 ms fill resets nothing. Only a value wider than the label moves, on the album marquee's
-# chain, and only in front, lit, on the info page.
+# The column uses private scrollers so stock's next 250 ms fill resets nothing.
+# Only a value wider than its label moves, and only in front, lit, on the info page.
 
-m,win,sv,source,s,fill=genre_page('流行',100); fill()
+m,win,sv,source,s,fill=info_page('genre','流行',100); fill()
 assert m.nodes[source]['visible']==0 and m.nodes[source]['text']=='Genre:流行' and m.nodes[s]['text']=='Genre: 流行'
 assert m.nodes[s]['type']=='hscroll_label' and m.nodes[s]['style']=='s_scrlabel_white16c' and m.get(s+O['W_X'])==75 and m.get(s+O['W_W'])==225
 assert m.nodes[s]['hscroll_label_set_only_focus']==1
 assert not m.timers and not [c for c in m.calls if c[0]=='widget_set_text_utf8' and c[1]==s]; passed()
 # 79 px over (2 px at a step): MARQUEE_HOLD_MS, 40 steps to the end, a hold there, back to the start, a hold.
-m,win,sv,source,s,fill=genre_page('Rock',300); pause,ms=O['MARQUEE_HOLD_MS'],50
-def shift(): return m.nodes[s]['hscroll_label_set_xoffset']
+m,win,sv,source,s,fill=info_page('album','Marathon, Vol. I: Somewhere in the Heavens',300); pause,ms=O['MARQUEE_HOLD_MS'],50
+def shift(): return m.get(s+O['HSCROLL_XOFFSET'])
 fill(); assert len(m.timers)==1 and shift()==0; fill(); assert len(m.timers)==1
 m.advance(pause-1); assert shift()==0; m.advance(1); assert shift()==2; m.advance(ms); assert shift()==4
 m.advance(ms*37); assert shift()==78; m.advance(ms); assert shift()==79  # never past the end
@@ -178,20 +179,28 @@ for off_front,on_front in ((lambda:m.byte(syms['g_backlight_status'],0),lambda:m
     was=shift(); off_front(); m.advance(ms); assert not m.timers and shift()==was
     fill(); assert not m.timers
     on_front(); fill(); assert len(m.timers)==1; m.advance(pause); assert shift()==was+2; passed()
-# A short genre after a long one, on the same page: back at the start, its timer gone once measured, none again.
-m.nodes[source]['text']='Genre:Pop'; fill(); assert m.nodes[s]['text']=='Genre: Pop' and shift()==0 and len(m.timers)==1
+# A short album after a long one, on the same page: back at the start, its timer gone once measured, none again.
+m.nodes[source]['text']='Album:Kid A'; fill(); assert m.nodes[s]['text']=='Album: Kid A' and shift()==0 and len(m.timers)==1
 m.word(s+O['HSCROLL_TEXT_W'],60); m.advance(pause); assert shift()==0 and not m.timers
 fill(); assert not m.timers; passed()
 # A long one after a long one holds at its start; a page closing, or a new one replacing it, ends the chain.
-m,win,sv,source,s,fill=genre_page('Rock',300); fill(); m.advance(pause+ms); assert shift()==4
+m,win,sv,source,s,fill=info_page('genre','Rock',300); fill(); m.advance(pause+ms); assert shift()==4
 m.nodes[source]['text']='Genre:Metal'; fill(); assert shift()==0 and len(m.timers)==1 and min(t[0] for t in m.timers.values())==m.now+pause
-m.call(address=np_page,args=(m.node('window','playing_page'),7,0,0),gap=0); assert not [t for t in m.timers.values() if t[1]==payload_syms['genre_step']]
-m,win,sv,source,s,fill=genre_page('Rock',300); fill(); assert len(m.timers)==1
+m.call(address=np_page,args=(m.node('window','playing_page'),7,0,0),gap=0); assert not [t for t in m.timers.values() if t[1]==payload_syms['info_step']]
+m,win,sv,source,s,fill=info_page('album','Kid A',300); fill(); assert len(m.timers)==1
+pending=m.timers.copy()
 f,ctx=m.handler(win,O['EVT_DESTROY']); m.call(address=f,args=(ctx,m.event,0,0),gap=0); assert not m.timers
-m.top=0; was=len(m.calls); m.call(address=payload_syms['genre_step'],args=(0,0,0,0),gap=0)
-assert not m.timers and not any(c[0]=='hscroll_label_set_xoffset' for c in m.calls); passed()
+m.top=0; m.timers.update(pending); m.advance(pause)  # a pass already due as the page went
+assert not m.timers and shift()==0; passed()
 # A missing player_location ("(key)") reads Location; a long (CJK) folder, past 512 bytes, stays whole.
 m=InfoMachine(); m.handlers[syms['getFormatString']]='i:format'; m.location=b'(player_location)\0'
 folder='SD:/Music/'+'\u97f3\u697d'*150; label=m.node('label','label_location',text=folder)
-m.call(address=payload_syms['ringnav_np_info'],args=(m.node('window','playing_page',[label]),0,0,0),gap=0)
-assert m.nodes[label]['text']=='Location: '+folder; passed()
+win=m.node('window','playing_page',[label]); m.word(label+O['W_PARENT'],win)
+m.call(address=payload_syms['ringnav_np_info'],args=(win,0,0,0),gap=0)
+assert next(n for n in m.nodes.values() if n.get('name')=='ringnav_location_scroll')['text']=='Location: '+folder; passed()
+# Classic's existing right column moves on its own. Even a one-pixel overflow holds at both ends.
+for field,text in [('album','Marathon, Vol. I: Somewhere in the Heavens'),('genre','Game Soundtrack'),('location',folder)]:
+    m,win,sv,source,s,fill=info_page(field,text,232,rows=True)
+    fill(); m.advance(pause); fill()
+    assert m.nodes[source]['text']==field.title() and m.nodes[s]['text']==text and shift()==1
+    m.advance(pause); assert shift()==0; passed()

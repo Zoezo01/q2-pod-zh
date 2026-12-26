@@ -15,6 +15,7 @@ import hashlib
 import re
 import shlex
 import struct
+import threading
 
 import pytest
 
@@ -73,10 +74,11 @@ class Card:
     def __init__(self, w, room=4 << 30):
         self.w, self.room, self.log = w, room, w.log
         self.files, self.dirs, self.mtime, self.reads = {}, {'/', '/mnt', '/mnt/mmc', '/tmp', '/etc', '/proc'}, {}, {}
+        self.owner = {}  # a path's uid, root's by default
         self.files['/proc/mounts'] = b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'  # the card is in (card_mounted)
         self.handles, self.lists, self.listed, self.next = {}, {}, {}, 0x3000
         for name in ('fopen', 'fread', 'fwrite', 'fputs', 'fseek', 'ftell', 'fclose', 'fflush', 'ferror', 'fileno', 'fsync', 'rename',
-                     'unlink', 'mkdir', 'rmdir', 'access', '__xstat', 'statfs', 'opendir', 'readdir', 'closedir'):
+                     'unlink', 'mkdir', 'rmdir', 'access', '__xstat', '__lxstat', 'statfs', 'opendir', 'readdir', 'closedir'):
             w.mock('fw_' + name, getattr(self, name.strip('_')))
 
     @staticmethod
@@ -220,16 +222,22 @@ class Card:
         return 0
 
     def access(self, path, mode, *_):
-        return 0 if self.exists(s(path)) else -1
+        if self.exists(s(path)):
+            return 0
+        self.w.fw.fn('fw___errno_location', C.POINTER(C.c_int))()[0] = 2  # ENOENT
+        return -1
 
     def xstat(self, version, path, info, *_):
         p = s(path)
         if not self.exists(p):
             return -1
-        st = C.cast(info, C.POINTER(C.c_uint))  # glibc 2.28 MIPS o32: mode word 5, size 12, mtime 16
+        st = C.cast(info, C.POINTER(C.c_uint))  # glibc 2.28 MIPS o32: mode word 5, links 6, uid 7, size 12, mtime 16
         st[5] = 0o100644 if p in self.files else 0o040755
+        st[6], st[7] = 1, self.owner.get(p, 0)
         st[12], st[16] = len(self.files.get(p, b'')), self.mtime.get(p, 1)
         return 0
+
+    lxstat = xstat  # no links here
 
     def statfs(self, path, buf, *_):
         words = C.cast(buf, C.POINTER(C.c_uint))  # MIPS o32: f_bsize word 1, f_bavail word 7
@@ -694,7 +702,7 @@ class CardApps:
     app served here listens on its page's socket half a second after it starts."""
     def __init__(self, w):
         self.w, self.started = w, {}
-        w.shell.hook(r'/bin/sh /mnt/mmc/\.([a-z0-9-]+)/run', self.run)
+        w.shell.hook(r'Q2_APP_DIR=/mnt/mmc/\.[a-z0-9-]+ /bin/sh /mnt/mmc/\.([a-z0-9-]+)/run', self.run)
         w.shell.hook(r'kill [0-9]+ 2>/dev/null \|\| rm -f (/tmp/q2-[a-z0-9-]+)', lambda m: w.card.drop(m[1]))
 
     def run(self, m):
@@ -742,6 +750,10 @@ class World:
 
     def byte(self, name, value):
         self.fw.var(name, C.c_ubyte).value = value
+
+    def usb(self, stock=lambda *_: 0):
+        self.mock('stock_usbmode_trampoline', stock)
+        self.fn('ringnav_usbmode', C.c_int, *[C.c_void_p] * 4)(None, None, None, None)
 
 
 @pytest.fixture
@@ -820,9 +832,9 @@ def test_network_update_checks_downloads_and_hands_the_tar_to_stocks_tf_update(w
     assert seen == ['Downloading 25%', 'Downloading 50%', 'Downloading 75%', 'Downloading 100%']
     assert w.card.files[TAR] == UPDATE_TAR and PART not in w.card.files
     assert page.text == 'tr:update_online' and not w.ui.toasts
-    # the part whole on the card, renamed, and the rename's entry on the card, before stock flashes it
+    # The whole part, the final file and its directory entry precede the stock handoff.
     steps = [e for e in w.log if e[0] in ('fsync', 'rename', 'fwupdate_tf')]
-    assert steps == [('fsync', PART), ('rename', PART, TAR), ('fsync', '/mnt/mmc'), ('fwupdate_tf',)]
+    assert steps == [('fsync', PART), ('rename', PART, TAR), ('fsync', TAR), ('fsync', '/mnt/mmc'), ('fwupdate_tf',)]
     assert w.net.asked == [LATEST, API + NEWER, ASSET]
     assert w.card.reads[PART] == 3 and '/tmp/q2-update.json' not in w.card.files  # sized for the room, sized to carry on (none yet), then read back once
     held = w.calls('reset_poweroptions_timer')
@@ -942,8 +954,177 @@ def test_leaving_system_update_cancels_its_download_and_keeps_what_came(w):
     releases(w, during=lambda sent: sent == quarter and w.ui.destroy(page.page))
     page.press()
     w.ui.run(500)
-    assert w.ui.toasts == ['Download cancelled'] and w.card.tree() == {'update.tar.part': UPDATE_TAR[:2 * quarter]}  # ended at the next progress call
+    assert w.ui.toasts == ['Download cancelled'] and w.card.tree() == {'update.tar.part': UPDATE_TAR[:quarter]}
     assert len(w.net.asked) == 3 and not w.calls('fwupdate_tf')
+
+
+@pytest.mark.parametrize('dac, stalled', [(False, False), (False, True), (True, False)], ids=['storage', 'timeout', 'dac'])
+def test_usb_storage_waits_for_the_update_to_close_the_part_but_dac_keeps_downloading(w, dac, stalled):
+    """Resume the download on the first wait, or only after stock has taken the card."""
+    w.ui.wifi, quarter = 3, len(UPDATE_TAR) // 4
+    w.byte('g_usbmode', dac)
+    page, held = SystemUpdate(w), []
+    plugged, resume = threading.Event(), threading.Event()
+    download = threading.Thread(target=w.ui.work)
+
+    def during(sent):
+        if sent == quarter:
+            plugged.set()
+            resume.wait(10)
+
+    def finish():
+        resume.set()
+        download.join(10)
+
+    releases(w, during=during)
+    if not stalled:
+        w.clock.hooks.append(finish)
+    page.press()
+    download.start()
+    try:
+        assert plugged.wait(10)
+        start = w.clock.ms
+        w.usb(lambda *_: held.extend(h.path for h in w.card.handles.values()) or 0)
+        if stalled:
+            assert w.clock.ms - start == 10000 and download.is_alive()
+    finally:
+        if not stalled:
+            w.clock.hooks.remove(finish)
+        finish()
+    assert not download.is_alive()
+    w.ui.run(500)
+    if dac:
+        assert held == [PART] and w.card.files[TAR] == UPDATE_TAR and w.calls('fwupdate_tf') and not w.ui.toasts
+        return
+    assert held == ([PART] if stalled else []) and w.ui.toasts == ['Download cancelled']
+    assert w.card.tree() == {'update.tar.part': UPDATE_TAR[:quarter]} and not w.calls('fwupdate_tf')
+    page.press()
+    w.ui.run(500)
+    assert w.card.files[TAR] == UPDATE_TAR and PART not in w.card.files and w.net.asked.count(ASSET) == 2
+
+
+@pytest.mark.parametrize('usb', [False, True], ids=['removed', 'usb-card-back'])
+def test_an_update_downloaded_as_the_card_goes_isnt_handed_to_stock(w, usb):
+    w.ui.wifi = 3
+    page = SystemUpdate(w)
+    releases(w)
+    page.press()
+    w.ui.work()  # the worker finished, but the timer hasn't joined it yet
+    if usb:  # the card is mounted again by the time the timer runs
+        w.usb()
+    else:
+        w.card.files['/proc/mounts'] = b''
+    w.ui.run(500)
+    assert w.ui.toasts == ['Update downloaded: use TF card update'] and not w.calls('fwupdate_tf')
+    assert w.card.files[TAR] == UPDATE_TAR and page.text == 'tr:update_online'
+
+
+@pytest.mark.parametrize('leave', [False, True], ids=['cancel', 'leave-page'])
+def test_cancel_during_update_readback_preserves_the_old_release_until_retry(w, leave):
+    w.ui.wifi = 3
+    w.card.put(TAR, b'previous release', count=False)
+    page = SystemUpdate(w)
+    releases(w)
+    readbacks = []
+
+    def read(out, size, n, f, *_):
+        handle = w.card.handles[f]
+        if handle.path == PART and not handle.at:
+            readbacks.append(len(w.card.files[PART]))
+            if len(readbacks) == 1:  # cancel as the worker reads the completed file back
+                if leave:
+                    w.ui.destroy(page.page)
+                else:
+                    page.press()
+        return w.card.fread(out, size, n, f)
+
+    w.mock('fw_fread', read)
+    page.press()
+    w.ui.run(500)
+    assert w.ui.toasts == ['Download cancelled'] and not w.calls('fwupdate_tf')
+    assert w.card.files[TAR] == b'previous release'
+    assert w.card.files.get(PART) == (UPDATE_TAR if leave else None)
+
+    assert readbacks == [len(UPDATE_TAR)]
+    if leave:
+        page = SystemUpdate(w)
+    page.press()
+    w.ui.run(500)
+    assert readbacks == [len(UPDATE_TAR)] * 2  # even a retained, complete part is checked again
+    assert w.net.asked.count(ASSET) == (1 if leave else 2)
+    assert w.card.files[TAR] == UPDATE_TAR and PART not in w.card.files
+    assert len(w.calls('fwupdate_tf')) == 1
+
+
+def refuse_readback_close(w, path):
+    """The first complete read succeeds, but the card reports an error on close."""
+    refused = []
+
+    def close(f, *_):
+        h = w.card.handles[f]
+        result = w.card.fclose(f)
+        if h.path == path and not h.write and h.at and not refused:
+            refused.append(h.at)
+            return -1
+        return result
+
+    w.mock('fw_fclose', close)
+    return refused
+
+
+def test_a_failed_verification_close_keeps_the_previous_update_until_retry(w):
+    w.ui.wifi = 3
+    w.card.put(TAR, b'previous release', count=False)
+    releases(w)
+    page = SystemUpdate(w)
+    refused = refuse_readback_close(w, PART)
+    page.press()
+    w.ui.run(500)
+    assert refused == [len(UPDATE_TAR)] and w.ui.toasts == ["Can't write to the card"]
+    assert w.card.tree() == {'update.tar': b'previous release'} and not w.calls('fwupdate_tf')
+
+    page.press()
+    w.ui.run(500)
+    assert w.net.asked.count(ASSET) == 2 and w.card.tree() == {'update.tar': UPDATE_TAR}
+    assert len(w.calls('fwupdate_tf')) == 1
+
+
+@pytest.mark.parametrize('fault', ['rename', 'sync'])
+def test_a_late_card_error_prevents_flash_until_the_download_is_retried(w, fault):
+    w.ui.wifi = 3
+    w.card.put(TAR, b'old release', count=False)
+    releases(w)
+    page = SystemUpdate(w)
+    refused = []
+
+    def rename(src, dst, *_):
+        if fault == 'rename' and s(src) == PART and s(dst) == TAR:
+            refused.append('rename')
+            return -1
+        return w.card.rename(src, dst)
+
+    def sync(fd, *_):
+        if fault == 'sync' and w.card.handles[fd].path == TAR:
+            refused.append('sync')
+            return -1
+        return w.card.fsync(fd)
+
+    w.mock('fw_rename', rename)
+    w.mock('fw_fsync', sync)
+    page.press()
+    w.ui.run(500)
+    assert refused == [fault] and w.ui.toasts == ["Can't write to the card"]
+    assert not w.calls('fwupdate_tf') and PART not in w.card.files
+    assert w.card.files[TAR] == (b'old release' if fault == 'rename' else UPDATE_TAR)
+
+    w.mock('fw_rename', w.card.rename)
+    w.mock('fw_fsync', w.card.fsync)
+    retry = len(w.log)
+    page.press()
+    w.ui.run(500)
+    assert w.net.asked.count(ASSET) == 2 and w.card.files[TAR] == UPDATE_TAR and PART not in w.card.files
+    steps = [e for e in w.log[retry:] if e[0] in ('fsync', 'rename', 'fwupdate_tf')]
+    assert steps == [('fsync', PART), ('rename', PART, TAR), ('fsync', TAR), ('fsync', '/mnt/mmc'), ('fwupdate_tf',)]
 
 
 def test_a_download_that_ends_as_the_page_closes_says_where_it_is(w):
@@ -971,7 +1152,8 @@ def test_a_worker_done_before_pthread_create_returns_is_still_reported(w):
 
 LIST_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/sources.list'
 THEMES_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod-themes/main/themes.list'  # asked after it, for the Themes tab
-STAGING = '/mnt/mmc/.q2/staging'
+ICONS_URL = 'https://raw.githubusercontent.com/DiamondBond/q2-pod/main/assets/icons/store'  # then the rows' icons
+STAGING = '/mnt/mmc/.q2/store/staging'
 
 
 def api(repo):
@@ -1055,8 +1237,8 @@ class AppStore:
 def installed(w, tag='1.0', extra=None, sources='me/q2-foo Foo\n'):
     """Foo as an install left it, with what it saved since."""
     for name, data in {'.foo/q2-foo': b'binary 1', '.foo/q2app': b'name=Foo\n', '.foo/run': b'#!/bin/sh\n',
-                       '.q2/apps/foo.files': b'.foo/q2-foo\n.foo/q2app\n.foo/run\n', '.q2/apps/foo.tag': tag.encode(),
-                       '.q2/sources.list': sources.encode(), **(extra or {})}.items():
+                       '.q2/store/apps/foo.files': b'.foo/q2-foo\n.foo/q2app\n.foo/run\n', '.q2/store/apps/foo.tag': tag.encode(),
+                       '.q2/store/sources.list': sources.encode(), **(extra or {})}.items():
         w.card.put('/mnt/mmc/' + name, data, count=False)
 
 
@@ -1074,9 +1256,9 @@ def test_the_app_store_lists_installs_and_streaming_finds_the_app(w):
     _, data = hub.release('me/q2-foo', '1.0', app_zip('x' * 40000), during=lambda sent: (w.ui.run(500), shown.append(store.detail('Foo'))))
     assert store.rows() == [] and store.detail(store.CHECK) == 'Checking…'  # no list on the card yet
     w.ui.run(500)
-    assert store.rows() == [('Foo', 'Install')] and w.net.asked == [LIST_URL, THEMES_URL]
+    assert store.rows() == [('Foo', 'Install')] and w.net.asked == [LIST_URL, THEMES_URL, ICONS_URL + '.list']
     assert not w.ui.toasts  # nothing installed to update, and the opening check isn't Check for Updates
-    assert w.card.files['/mnt/mmc/.q2/sources.list'] == b'me/q2-foo Foo\n'  # the page's list offline
+    assert w.card.files['/mnt/mmc/.q2/store/sources.list'] == b'me/q2-foo Foo\n'  # the page's list offline
     store.press('Foo')
     shown.append(store.detail('Foo'))
     w.shell.watch = lambda cmd: (w.ui.run(500), shown.append(store.detail('Foo')))
@@ -1087,9 +1269,9 @@ def test_the_app_store_lists_installs_and_streaming_finds_the_app(w):
     assert len(percents) == len(stages[1:-2]) and percents == sorted(percents) and percents[-1] == 100
     assert w.ui.toasts == ['Foo is ready in Streaming'] and store.rows() == [('Foo', 'Installed')]
     card = w.card.tree()
-    assert set(card) == FOO_FILES | {'.q2/apps/foo.files', '.q2/apps/foo.tag', '.q2/sources.list'}
-    assert card['.foo/q2-foo'] == b'x' * 40000 and card['.q2/apps/foo.tag'] == b'1.0'
-    assert set(card['.q2/apps/foo.files'].decode().split('\n')) == FOO_FILES | {''}
+    assert set(card) == FOO_FILES | {'.q2/store/apps/foo.files', '.q2/store/apps/foo.tag', '.q2/store/sources.list'}
+    assert card['.foo/q2-foo'] == b'x' * 40000 and card['.q2/store/apps/foo.tag'] == b'1.0'
+    assert set(card['.q2/store/apps/foo.files'].decode().split('\n')) == FOO_FILES | {''}
     assert STAGING not in w.card.dirs and not [p for p in w.card.files if p.startswith(STAGING)]
     moved = [e[2] for e in w.log if e[0] == 'rename' and e[2].startswith('/mnt/mmc/.foo/')]
     assert sorted(moved) == sorted('/mnt/mmc/' + f for f in FOO_FILES) and moved[-1] == '/mnt/mmc/.foo/q2-foo'  # the binary last
@@ -1114,30 +1296,71 @@ def test_the_app_store_updates_an_app_stopping_it_first_and_keeping_what_it_save
     assert store.update_all() is None
     card = w.card.tree()
     assert card['.foo/q2-foo'] == b'binary 2' and card['.foo/lib.so'] == b'new' and card['.foo/settings.cfg'] == b'volume=3'
-    assert card['.q2/apps/foo.tag'] == b'1.1' and '.foo/lib.so' in card['.q2/apps/foo.files'].decode().split('\n')
+    assert card['.q2/store/apps/foo.tag'] == b'1.1' and '.foo/lib.so' in card['.q2/store/apps/foo.files'].decode().split('\n')
     stop = w.log.index(('system', 'kill 321 2>/dev/null || rm -f /tmp/q2-foo'))
     first = next(i for i, e in enumerate(w.log) if e[0] == 'rename' and e[2].startswith('/mnt/mmc/.foo/'))
     assert stop < first and '/tmp/q2-foo' not in w.card.files
     assert streaming(w) == ['Foo']
     w.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)  # Streaming's row starts the new one
-    assert w.shell.ran.count('/bin/sh /mnt/mmc/.foo/run') == 1
+    assert w.shell.ran.count('Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run') == 1
+
+
+@pytest.mark.parametrize('end', ['usb-storage', 'stop-streaming-services', 'app-store'])
+def test_an_app_whose_pid_file_names_the_player_has_root_stop_only_apps(w, end):
+    """Foo's server, reachable from the same Wi-Fi, was made to write demo's pid over its loop's. However the apps are asked
+    to end, root signals Bar's loop alone, and Foo's file goes, so nothing waits for it."""
+    installed(w, extra={'.bar/q2-bar': b'b', '.bar/q2app': b'name=Bar\n', '.bar/run': b''})
+    assert streaming(w) == ['Bar', 'Foo']
+    w.card.dirs |= {'/proc/77', '/proc/321'}
+    w.card.put('/tmp/q2-foo', b'77\n')
+    w.card.put('/tmp/q2-bar', b'321\n')
+    w.card.owner = dict.fromkeys(['/tmp/q2-foo', '/tmp/q2-bar', '/proc/321'], host.tools_build.APP_UID)
+    since, ran = w.clock.ms, len(w.shell.ran)
+    if end == 'app-store':
+        for folder in (b'.bar', b'.foo'):
+            assert w.fn('addon_quit', C.c_int, C.c_char_p)(folder) == 1
+    elif end == 'usb-storage':
+        w.usb()
+    else:
+        w.fn('addon_stop', None)()
+    uploads = ['killall -q head'] * (end == 'usb-storage')  # and a Wi-Fi transfer's upload
+    assert sorted(w.shell.ran[ran:]) == ['kill 321 2>/dev/null || rm -f /tmp/q2-bar', *uploads, 'rm -f /tmp/q2-foo']
+    assert not {'/tmp/q2-foo', '/tmp/q2-bar'} & set(w.card.files) and w.clock.ms - since <= 50
+
+
+def test_stopping_one_app_preserves_another_apps_loop_until_usb_storage(w):
+    installed(w, extra={'.bar/q2-bar': b'b', '.bar/q2app': b'name=Bar\n', '.bar/run': b''})
+    assert streaming(w) == ['Bar', 'Foo']
+    foo, bar = '/tmp/q2-foo', '/tmp/q2-bar'
+    w.card.put(foo, b'321\n')  # stale after the pid was reused by Bar
+    w.card.put(bar, b'321\n')
+    w.card.put('/proc/321/environ', b'LANG=C\0Q2_APP_DIR=/mnt/mmc/.bar\0PATH=/bin\0')
+    w.card.owner = dict.fromkeys([foo, bar, '/proc/321'], host.tools_build.APP_UID)
+    ran = len(w.shell.ran)
+    assert w.fn('addon_quit', C.c_int, C.c_char_p)(b'.foo') == 1
+    assert w.shell.ran[ran:] == ['rm -f /tmp/q2-foo']
+    assert foo not in w.card.files and w.card.files[bar] == b'321\n'
+    w.usb()
+    assert [cmd for cmd in w.shell.ran[ran:] if cmd.startswith('kill ')] == ['kill 321 2>/dev/null || rm -f /tmp/q2-bar']
+    assert bar not in w.card.files
 
 
 def test_the_app_store_removes_an_app_with_what_it_saved_and_without_wifi(w):
     installed(w, extra={'.foo/login.json': b'{"token":1}', '.bar/q2-bar': b'b', '.bar/q2app': b'name=Bar\n', '.bar/run': b'',
-                        '.q2/apps/bar.files': b'.bar/q2-bar\n.bar/q2app\n.bar/run\n', '.q2/apps/bar.tag': b'2.0'},
+                        '.q2/store/apps/bar.files': b'.bar/q2-bar\n.bar/q2app\n.bar/run\n', '.q2/store/apps/bar.tag': b'2.0'},
               sources='me/q2-foo Foo\nme/q2-bar Bar\n')
     assert streaming(w) == ['Bar', 'Foo']
     store = AppStore(w)
     assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Installed')]
     store.press('Foo')
-    assert store.detail('Foo') == 'Press again to remove'
+    assert store.detail('Foo') == 'Press again to delete app and data'
+    assert w.card.tree()['.foo/login.json'] == b'{"token":1}'
     store.press('Foo')
     assert store.detail('Foo') == 'Removing…'
     w.ui.run(500)
     assert w.ui.toasts == ['Foo removed'] and store.rows() == [('Bar', 'Installed'), ('Foo', 'Install')]
     assert not [p for p in w.card.tree() if 'foo' in p] and '/mnt/mmc/.foo' not in w.card.dirs
-    assert set(w.card.tree()) == {'.bar/q2-bar', '.bar/q2app', '.bar/run', '.q2/apps/bar.files', '.q2/apps/bar.tag', '.q2/sources.list'}
+    assert set(w.card.tree()) == {'.bar/q2-bar', '.bar/q2app', '.bar/run', '.q2/store/apps/bar.files', '.q2/store/apps/bar.tag', '.q2/store/sources.list'}
     assert not w.net.asked and streaming(w) == ['Bar']
 
 
@@ -1197,7 +1420,27 @@ def test_an_install_without_room_says_how_much_more_and_downloads_nothing(w):
     w.ui.run(500)
     short = -(-(len(data) + 64 * MB - have) // MB)  # its zip and 64 MB beside it, in whole MB
     assert w.ui.toasts == [f'Needs {short} MB more space'] and url not in w.net.asked
-    assert set(w.card.tree()) == {'.q2/sources.list'} and store.rows() == [('Foo', 'Install')]
+    assert set(w.card.tree()) == {'.q2/store/sources.list'} and store.rows() == [('Foo', 'Install')]
+
+
+def test_a_failed_verification_close_keeps_the_installed_app_until_retry(w):
+    w.ui.wifi = 3
+    installed(w)
+    hub = GitHub(w, 'me/q2-foo Foo\n')
+    url, data = hub.release('me/q2-foo', '1.1', app_zip('binary 2'))
+    store = AppStore(w)
+    w.ui.run(500)
+    before = w.card.tree()
+    refused = refuse_readback_close(w, STAGING + '/foo.part')
+    store.press('Foo')
+    w.ui.run(500)
+    assert refused == [len(data)] and w.ui.toasts[-1] == "Can't write to the card"
+    assert w.card.tree() == before and STAGING not in w.card.dirs and store.detail('Foo') == 'Update'
+
+    store.press('Foo')
+    w.ui.run(500)
+    assert w.net.asked.count(url) == 2 and store.detail('Foo') == 'Installed'
+    assert w.card.tree()['.foo/q2-foo'] == b'binary 2' and w.card.tree()['.q2/store/apps/foo.tag'] == b'1.1'
 
 
 @pytest.mark.refusal('addon:hash')
@@ -1217,6 +1460,29 @@ def test_an_update_whose_zip_isnt_the_release_s_leaves_the_app_as_it_was(w):
     assert w.card.tree() == before and before['.foo/q2-foo'] == b'binary 1' and STAGING not in w.card.dirs
 
 
+@pytest.mark.parametrize('upgrade', [False, True])
+@pytest.mark.parametrize('asset', ['.foo/lib.so', '.foo/q2-foo/lib.so'])
+@pytest.mark.refusal('addon:nobinary')
+def test_a_release_without_a_binary_keeps_the_app_files_and_tag_unchanged(w, upgrade, asset):
+    """The binary is missing or its name belongs to a directory."""
+    w.ui.wifi = 3
+    if upgrade:
+        installed(w)
+        w.card.put('/tmp/q2-foo', b'321')
+    hub = GitHub(w, 'me/q2-foo Foo\n')
+    hub.release('me/q2-foo', '1.1', {'.foo/q2app': 'name=New Foo\n', asset: 'new'})
+    store = AppStore(w)
+    w.ui.run(500)
+    before = w.card.tree()
+    store.press('Foo')
+    w.ui.run(500)
+    assert w.ui.toasts[-1] == 'The download is not a usable app'
+    assert store.rows() == [('Foo', 'Update' if upgrade else 'Install')]
+    assert w.card.tree() == before and STAGING not in w.card.dirs
+    if upgrade:
+        assert w.card.files['/tmp/q2-foo'] == b'321'
+
+
 @pytest.mark.refusal('addon:truncated')
 def test_an_install_cut_off_midway_leaves_the_card_as_it_was(w):
     w.ui.wifi = 3
@@ -1228,7 +1494,7 @@ def test_an_install_cut_off_midway_leaves_the_card_as_it_was(w):
     store.press('Foo')
     w.ui.run(500)
     assert w.ui.toasts == ["Can't reach GitHub"] and store.rows() == [('Foo', 'Install')]
-    assert set(w.card.tree()) == {'.q2/sources.list'} and STAGING not in w.card.dirs and w.card.room == room
+    assert set(w.card.tree()) == {'.q2/store/sources.list'} and STAGING not in w.card.dirs and w.card.room == room
 
 
 def test_a_second_press_cancels_an_install_and_another_app_waits(w):
@@ -1256,25 +1522,107 @@ def test_a_second_press_cancels_an_install_and_another_app_waits(w):
     assert [u for u in w.net.asked if 'q2-bar.zip' in u]
 
 
-def test_update_all_updates_each_app_in_turn(w):
-    """Update All under Check for Updates: every app with an update, one after another, and the row gone after."""
+def two_installed_apps(w, bar_version='1.0'):
+    """Open the store with an update for Foo and the specified release for Bar."""
     w.ui.wifi = 3
-    installed(w, sources='me/q2-foo Foo\nme/q2-bar Bar\n')
-    for name, data in {'.bar/q2-bar': b'binary 1', '.q2/apps/bar.files': b'.bar/q2-bar\n', '.q2/apps/bar.tag': b'1.0'}.items():
-        w.card.put('/mnt/mmc/' + name, data, count=False)
-    hub = GitHub(w, 'me/q2-foo Foo\nme/q2-bar Bar\n')
+    sources = 'me/q2-foo Foo\nme/q2-bar Bar\n'
+    installed(w, sources=sources, extra={'.bar/q2-bar': b'binary 1', '.q2/store/apps/bar.files': b'.bar/q2-bar\n',
+                                        '.q2/store/apps/bar.tag': b'1.0'})
+    hub = GitHub(w, sources)
     hub.release('me/q2-foo', '1.1', app_zip('binary 2'))
-    hub.release('me/q2-bar', '1.1', {'.bar/q2-bar': 'binary 2'})
+    hub.release('me/q2-bar', bar_version, {'.bar/q2-bar': 'binary 2'})
     store = AppStore(w)
     w.ui.run(500)
+    return store
+
+
+def test_update_all_updates_each_app_in_turn(w):
+    """Update All under Check for Updates: every app with an update, one after another, and the row gone after."""
+    store = two_installed_apps(w, '1.1')
     assert store.rows() == [('Bar', 'Update'), ('Foo', 'Update')] and store.update_all() == '2 updates'
     store.press(AppStore.ALL)
-    assert store.rows() == [('Bar', 'Waiting…'), ('Foo', 'Checking…')]
+    assert store.rows() == [('Bar', 'Waiting…'), ('Foo', 'Checking…')] and store.update_all() == 'Updating 1/2'
     w.ui.run(500)
     assert w.ui.toasts[1:] == ['Foo is ready in Streaming'] and store.rows() == [('Bar', 'Checking…'), ('Foo', 'Installed')]
+    assert store.update_all() == 'Updating 2/2'
     w.ui.run(500)
     assert w.ui.toasts[1:] == ['Foo is ready in Streaming', 'Bar is ready in Streaming']
     assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Installed')] and store.update_all() is None
+
+
+def test_update_all_counts_only_the_apps_left_and_ends_on_a_cancel(w):
+    """An app taken off Update All's wait leaves its count; the one updating cancelled, the row counts updates again."""
+    store = two_installed_apps(w, '1.1')
+    store.press(AppStore.ALL)
+    store.press('Bar')
+    assert store.rows() == [('Bar', 'Update'), ('Foo', 'Checking…')] and store.update_all() == 'Updating 1/1'
+    store.press('Foo')
+    w.ui.run(500)
+    assert w.ui.toasts[1:] == ['Download cancelled', '0 updated, 0 failed, 2 skipped']  # sh_next's summary
+    assert store.update_all() == '2 updates'
+
+
+def test_the_app_store_keeps_the_selected_row_when_rows_change(w):
+    """Foo stays selected when the check inserts Bar and Update All above it."""
+    w.ui.wifi = 3
+    installed(w)
+    hub = GitHub(w, 'me/q2-bar Bar\nme/q2-foo Foo\n')
+    hub.release('me/q2-foo', '1.1', app_zip('binary 2'))
+    store = AppStore(w)
+    view = w.ui.get(w.ui.row(store.page, 'Foo')).parent
+    w.ui.selected[view] = 1  # Check for Updates, then Foo
+    w.ui.run(500)
+    assert store.update_all() == '1 update' and selected(w, store) == 3
+
+
+def test_update_all_waits_behind_another_apps_install(w):
+    """Update All pressed while Bar installs: Waiting… until Bar is done, then Updating 1/1."""
+    w.ui.wifi = 3
+    installed(w, sources='me/q2-foo Foo\nme/q2-bar Bar\n')
+    hub = GitHub(w, 'me/q2-foo Foo\nme/q2-bar Bar\n')
+    hub.release('me/q2-foo', '1.1', app_zip('binary 2'))
+    hub.release('me/q2-bar', '1.0', {'.bar/q2-bar': 'b'})
+    store = AppStore(w)
+    w.ui.run(500)
+    store.press('Bar')
+    store.press(AppStore.ALL)
+    assert store.rows() == [('Bar', 'Checking…'), ('Foo', 'Waiting…')] and store.update_all() == 'Waiting…'
+    w.ui.run(500)
+    assert store.rows() == [('Bar', 'Installed'), ('Foo', 'Checking…')] and store.update_all() == 'Updating 1/1'
+
+
+def selected(w, store):
+    """The row ringnav_select last gave the page's list, None if the list was built with none."""
+    view = w.ui.get(w.ui.row(store.page, AppStore.CHECK)).parent
+    return w.ui.props.get((view, '_ringnav_index'))
+
+
+def test_an_updates_end_keeps_the_selected_app_as_update_all_goes(w):
+    """Bar selected while Foo updates: Update All's row goes at the end, and Bar, a row up, stays selected."""
+    store = two_installed_apps(w)
+    view = w.ui.get(w.ui.row(store.page, 'Bar')).parent
+    store.press('Foo')
+    w.ui.selected[view] = 2  # Bar
+    w.ui.run(500)
+    assert store.update_all() is None and selected(w, store) == 1
+
+
+def test_a_selected_row_that_goes_leaves_the_selection_at_its_place(w):
+    """Update All selected as the last update ends: its row goes, and the row now in its place is selected."""
+    store = two_installed_apps(w)
+    view = w.ui.get(w.ui.row(store.page, AppStore.ALL)).parent
+    store.press(AppStore.ALL)
+    w.ui.selected[view] = 1  # Update All
+    w.ui.run(500)
+    assert store.update_all() is None and selected(w, store) == 1  # Bar
+
+
+def test_a_new_tab_starts_at_the_top(w):
+    """Foo selected, then the Games tab: its rows are built with no selection carried over."""
+    store = two_installed_apps(w)
+    w.ui.selected[w.ui.get(w.ui.row(store.page, 'Foo')).parent] = 3
+    w.fn('shelf_tab', None, C.c_int)(1)
+    assert selected(w, store) is None
 
 
 # An installed card app from Streaming: its page over Q2SPOT/1, and the library update its sync asks for
@@ -1356,7 +1704,7 @@ def test_an_installed_app_draws_its_page_and_its_sync_updates_the_library_once_t
     assert streaming(w) == ['Foo']
     w.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)  # Foo's Streaming row
     page = w.ui.top()
-    assert w.shell.ran.count('/bin/sh /mnt/mmc/.foo/run') == 1
+    assert w.shell.ran.count('Q2_APP_DIR=/mnt/mmc/.foo /bin/sh /mnt/mmc/.foo/run') == 1
     w.ui.run(250)
     assert w.ui.texts(page) == ['Starting Foo…']  # no socket yet
     w.ui.run(1000)
@@ -1389,6 +1737,24 @@ def test_a_card_app_reply_that_lands_before_pthread_create_returns_is_still_take
     page = w.ui.top()
     w.ui.run(3000)
     assert w.ui.rows(page) == [('Sync now', 'From your server'), ('Albums', '')]
+
+
+def test_a_level_left_before_its_reply_gives_the_one_under_it_back(w):
+    """The request in flight is dropped, and the next one is a request of its own."""
+    installed(w)
+    app = Foo(w)
+    w.card.put('/tmp/q2-foo', b'321')
+    assert streaming(w) == ['Foo']
+    w.fn('addon_open', C.c_int, C.c_void_p, C.c_void_p)(0, None)
+    page = w.ui.top()
+    w.ui.run(1000)
+    menu = [('Sync now', 'From your server'), ('Albums', '')]
+    assert w.ui.rows(page) == menu
+    w.ui.press(page, 'Albums')
+    w.ui.run(0)  # asked, not answered
+    w.fn('addon__leave', C.c_int, C.c_void_p)(None)
+    w.ui.run(1000)
+    assert w.ui.rows(page) == menu and app.ops[-1] == b'menu' and not w.ui.toasts
 
 
 # Tidal: a track list paged whole, and the card's copy of each stream
@@ -1559,6 +1925,39 @@ def test_a_tidal_stream_is_kept_on_the_card_and_plays_from_it_after(w, low):
     assert q.played[-1] == TIDAL + '/123-2.flac' and w.net.asked == [cdn(1)] and w.ui.started == 1
 
 
+@pytest.mark.parametrize('fault', ['truncated', 'sync'])
+def test_a_failed_tidal_copy_is_fetched_again_then_plays_from_the_card(w, low, fault):
+    q = TidalQueue(w, low)
+    q.add('123')
+    saved = {'456-2.flac': b'fLaC already on the card'}
+    w.card.put(TIDAL + '/456-2.flac', saved['456-2.flac'], count=False)
+    track = b'fLaC' + bytes(50000)
+    first, retry = cdn(1), cdn(1, token=2)
+    w.net.route(first, Reply(200, track, cut=10000 if fault == 'truncated' else None))
+    w.net.route(retry, Reply(200, track))
+    refused = []
+
+    def sync(fd, *_):
+        if fault == 'sync' and w.card.handles[fd].path == TIDAL + '/123-2.flac.tmp':
+            refused.append(fd)
+            return -1
+        return w.card.fsync(fd)
+
+    w.mock('fw_fsync', sync)
+    q.play(first, '123')
+    w.ui.run(0)
+    assert bool(refused) == (fault == 'sync')
+    assert q.played == [first] and w.net.asked == [first] and w.card.tree(TIDAL) == saved
+
+    w.mock('fw_fsync', w.card.fsync)
+    q.play(retry, '123')
+    w.ui.run(0)
+    assert w.card.tree(TIDAL) == {**saved, '123-2.flac': track}
+    q.play(cdn(1, token=3), '123')
+    w.ui.run(0)
+    assert q.played == [first, retry, TIDAL + '/123-2.flac'] and w.net.asked == [first, retry]
+
+
 def test_a_tidal_copy_is_named_and_tagged_from_its_queue_row(w, low):
     q = TidalQueue(w, low)
     q.add('123', 'Song', 'Artist')
@@ -1718,6 +2117,33 @@ def test_lyrics_for_the_playing_song_go_beside_it_and_load_to_the_millisecond(w,
     # stock reloads them: its list in whole seconds, blank line and all, until ringnav_lyric's replace it
     assert w.fn('ringnav_lyric', C.c_int)() == 1
     assert lyrics.stock == [(1, 'First line'), (2, ''), (3, 'Second line')]
+    assert lyrics.lines == [(1, 'First line'), (3, 'Second line')] and published(w) == [1500, 3250]
+
+
+def test_a_lyric_sync_failure_keeps_the_shadow_until_a_retry_loads_the_new_lines(w, lyrics):
+    # The download is complete. The card accepts the rename but cannot confirm the new file.
+    tmp = '/tmp/oslyric_0'
+    data = SYNCED.split('\n', 1)[1].encode()
+    w.card.put(tmp, data)
+    save = w.fn('ringnav_lyric_save', C.c_int, C.c_void_p, C.c_uint, C.c_char_p, C.c_char_p, C.c_char_p)
+    cmd = C.create_string_buffer(512)
+    refused = []
+
+    def sync(fd, *_):
+        if w.card.handles[fd].path == LRC:
+            refused.append(fd)
+            return -1
+        return w.card.fsync(fd)
+
+    w.mock('fw_fsync', sync)
+    save(cmd, 512, STOCK_CP.encode(), tmp.encode(), b'01 Song 2.lrc')
+    assert refused and w.card.files[LRC] == data and w.card.files[SHADOW] == b'stale'
+    assert LRC + '.part' not in w.card.files and SHADOW + '.part' not in w.card.files
+
+    w.mock('fw_fsync', w.card.fsync)
+    save(cmd, 512, STOCK_CP.encode(), tmp.encode(), b'01 Song 2.lrc')
+    assert ('fsync', LRC) in w.log and SHADOW not in w.card.files
+    assert w.fn('ringnav_lyric', C.c_int)() == 1
     assert lyrics.lines == [(1, 'First line'), (3, 'Second line')] and published(w) == [1500, 3250]
 
 

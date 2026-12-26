@@ -120,6 +120,8 @@ class Ui:
 
     def prop_str(self, w, name, default, *_):
         value = self.by[w].props.get(C.string_at(name)) if w in self.by else None
+        if C.string_at(name) in (b'anim_hint', b'open_anim_hint', b'close_anim_hint') and value is None:
+            return 0  # a window's hint never set, whatever the default
         return self.cstr(value) if isinstance(value, bytes) else default
 
     def prop_int(self, w, name, default, *_):
@@ -233,6 +235,7 @@ def ui(fw):
         C.memset(a, 0, 1)
     C.memset(O['SCAN_DONE'], 0, 4)
     fw.var('g_backlight_status', C.c_ubyte).value = 1
+    fw.mock('stock_keyup_trampoline', lambda *_: 0)  # unlocked, so stock accepts the release
     yield Ui(fw)
     for a, b in zip(STOCK_BYTES + [O['SCAN_DONE']], saved):
         C.memmove(a, b, len(b))
@@ -403,10 +406,35 @@ def test_a_ring_list_bumps_at_its_end_and_wraps_after_a_pause(fw, ui):
     assert page.selected == 29  # the first detent past the end bumps
     (bump,) = ui.due('fx_expire')
     assert ui.timers[bump][2] == O['BUMP_MS']
-    key(fw, ui, KEY_NEXT, ui.now + O['EDGE_PAUSE_MS'] - 1)
-    assert page.selected == 29  # a spin hard-stops at the end
-    key(fw, ui, KEY_NEXT, ui.now + O['EDGE_PAUSE_MS'])
-    assert page.selected == 0 and page.offset == 0  # a detent after a pause carries over
+    key(fw, ui, KEY_NEXT, ui.now + 199)
+    assert page.selected == 29  # a short pause restarts the wait
+    key(fw, ui, KEY_NEXT, ui.now + 200)
+    assert page.selected == 0 and page.offset == 0  # 200 ms since the last detent
+
+
+def test_the_wheel_and_centre_cross_the_512_row_boundary_in_a_long_list(fw, ui):
+    page = Page(ui, titles(600), name='rated_page')
+    page.view.props[b'_ringnav_pitch'] = ROW_H
+    page.scroll(510 * ROW_H + 5)
+    paint(fw, page)
+    assert page.selected == 511
+    key(fw, ui, KEY_NEXT, ui.now + SLOW)
+    assert page.selected == 512 and page.shows(512)
+    clicks = Clicks(fw)
+    key(fw, ui, KEY_CENTER, ui.now + SLOW)
+    (confirm,) = ui.due('confirm_center')
+    ui.fire(confirm)
+    assert clicks.seen == [(page.rows[512].at, EVT_CLICK)]
+
+
+def test_a_long_list_wraps_to_the_real_end_then_back_to_the_start(fw, ui):
+    page = Page(ui, titles(600), name='longsongs_page')
+    page.view.props[b'_ringnav_pitch'] = ROW_H
+    paint(fw, page)
+    for direction, end in [(KEY_PREV, 599), (KEY_NEXT, 0)]:
+        key(fw, ui, direction, ui.now + SLOW)
+        key(fw, ui, direction, ui.now + O['EDGE_PAUSE_MS'])
+        assert page.selected == end and page.shows(end)
 
 
 def test_a_ring_list_wraps_from_its_top_to_its_last_row(fw, ui):
@@ -575,8 +603,9 @@ def test_a_new_page_on_top_cancels_the_click(fw, ui):
 def chosen(fw, ui, page, row):
     """The user's pick on page: the wheel to row, then the page's paint."""
     paint(fw, page)
-    while page.selected < row:
+    while (before := page.selected) < row:
         key(fw, ui, KEY_NEXT, ui.now + SLOW)
+        assert page.selected > before
     paint(fw, page)
     return page
 
@@ -655,6 +684,41 @@ def test_opening_an_artist_keeps_a_root_collections_row(fw, ui, name, cls, kept)
     again = Page(ui, titles(40), name=name)
     paint(fw, again)
     assert again.selected == (25 if kept else 0)
+
+
+@pytest.mark.parametrize('name, cls', [('localclass_page', 0xf004), ('album_page', O['CLASS_ALBUMS'])])
+def test_hi_res_and_the_full_library_each_remember_their_own_row_on_return(fw, ui, name, cls):
+    fw.var('fw_ctx_g_class_type', C.c_int).value = cls
+    active = fw.var('hires_active', C.c_int)
+    info = fw.var('fw_ctx_g_local_classinfo_save', C.c_ubyte * 912)
+    chosen(fw, ui, Page(ui, titles(40), name=name), 25)
+    active.value = 1
+    chosen(fw, ui, Page(ui, titles(40), name=name), 8)
+    info[0x10] = 7  # opening an album writes the detail query
+    again = Page(ui, titles(40), name=name)
+    paint(fw, again)
+    assert again.selected == 8
+    active.value = info[0x10] = 0
+    again = Page(ui, titles(40), name=name)
+    paint(fw, again)
+    assert again.selected == 25
+
+
+def test_recently_addeds_albums_and_albums_each_remember_their_own_row(fw, ui):
+    """One page and one class for both; Recently Added's is by date (albums_by_date)."""
+    fw.var('fw_ctx_g_class_type', C.c_int).value = O['CLASS_ALBUMS']
+    by_date = fw.var('albums_by_date', C.c_int)
+
+    def opened(recent):
+        by_date.value = recent
+        page = Page(ui, titles(40), name='album_page')
+        paint(fw, page)
+        return page
+    chosen(fw, ui, opened(0), 25)
+    recent = opened(1)
+    assert recent.selected == 0  # its newest album
+    chosen(fw, ui, recent, 8)
+    assert [opened(r).selected for r in (0, 1, 0)] == [25, 8, 25]
 
 
 def folder(fw, path):
@@ -917,6 +981,70 @@ class Table:
     def holder(self, i):
         (row,) = [r for r in self.pool if r.int(O['ROW_INDEX']) == i]
         return row
+
+
+def show_songs(fw, records):
+    fw.var('fw_ctx_p_deque_showlist', C.c_ulong).value = Deques(fw).new(records)
+
+
+def above_text(fw, view):
+    canvas = Canvas(fw)
+    fw.fn('paint_new_above', None, C.c_void_p, C.c_void_p)(view.at, canvas.at)
+    if canvas.boxes:
+        assert canvas.clips[-1] == canvas.clip
+    return [text for text, _, _ in canvas.boxes]
+
+
+@pytest.mark.parametrize('reopen, above, below', [(False, 13, 2), (True, 1, 0), (False, 0, 4)])
+def test_songs_added_during_browsing_keep_the_row_and_centre_on_the_same_cue_track(fw, ui, reopen, above, below):
+    from test_nav_library_pages import Songs
+    song = Songs()
+    records = [song(b'/mnt/mmc/album.flac', cue=i * 60) for i in range(30)]
+    show_songs(fw, records)
+    table = chosen(fw, ui, Table(fw, ui, len(records)), 12)
+    top = table.client.int(O['TABLE_TOP'])
+    assert top > 0
+    # The rescan returns new records. Every song has the same title and file, but a different CUE start.
+    fresh = [song(b'/mnt/mmc/album.flac', cue=i * 60) for i in range(-above, 30 + below)]
+    show_songs(fw, fresh)
+    if reopen:
+        table = Table(fw, ui, len(fresh))
+    else:
+        table.n, table.names = len(fresh), titles(len(fresh))
+        table.client.int(O['TABLE_ROWS'], table.n)
+        table.bind(0)  # a stock reload can reset the viewport and recycle all the rows
+    paint(fw, table)
+    assert table.selected == 12 + above and table.client.int(O['TABLE_TOP']) == top + above * ROW_H
+    assert above_text(fw, table.view) == ([f'{above} new above'] if above else [])
+    if above:
+        ui.fire(ui.due('above_expire')[0])
+    paint(fw, table)
+    assert not ui.due('above_expire') and not above_text(fw, table.view)
+    clicks = Clicks(fw)
+    key(fw, ui, KEY_CENTER, ui.now + SLOW)
+    ui.fire(ui.due('confirm_center')[0])
+    assert clicks.seen == [(table.holder(12 + above).at, EVT_CLICK)]
+
+
+@pytest.mark.parametrize('change', ['other query', 'gone', 'mismatched count', 'touch'])
+def test_a_reload_never_follows_an_unverified_song_or_moves_a_row_under_a_finger(fw, ui, change):
+    from test_nav_library_pages import Songs
+    song = Songs()
+    tracks = [song(f'/mnt/mmc/{i}.flac'.encode()) for i in range(20)]
+    show_songs(fw, tracks)
+    table = chosen(fw, ui, Table(fw, ui, len(tracks)), 10)
+    if change == 'other query':
+        fw.var('fw_ctx_g_local_classinfo_save', C.c_ubyte * 912)[16] = 7
+    if change == 'gone':
+        tracks[10] = song(b'/mnt/mmc/other.flac')
+    if change != 'mismatched count':
+        show_songs(fw, [song(b'/mnt/mmc/new.flac'), *tracks])
+    ui.pressed = int(change == 'touch')
+    table.n, table.names = 21, titles(21)
+    table.client.int(O['TABLE_ROWS'], 21)
+    table.bind(0)
+    paint(fw, table)
+    assert table.client.int(O['TABLE_TOP']) == 0 and not ui.due('above_expire')
 
 
 def test_the_wheel_walks_a_virtual_tables_logical_rows(fw, ui):
@@ -1976,6 +2104,76 @@ class Marquee:
         self.moved = fw.fn('marquee__marq_moved', C.c_int, C.c_void_p)
 
 
+def draw_title(fw, label, text, width, ellipses=1, *, style_align=None):
+    canvas = C.create_string_buffer(0x100)
+    align = C.c_int.from_buffer(canvas, O['CANVAS_ALIGN_H'])
+    align.value = 1  # a previous draw left the canvas centred
+    label.ptr(O['W_ASTYLE'], 0x1234)
+    def style_int(style, key, default, *_):
+        if style == 0x1234 and C.string_at(key) == b'text_align_h' and style_align is not None:
+            return style_align
+        return default
+    fw.mock('style_get_int', style_int)
+    drawn = []
+    def draw(w, c, s, n, r, dots):
+        drawn.append((''.join(map(chr, (C.c_uint * n).from_address(s))), dots, align.value))
+        return 17
+    fw.mock('canvas_measure_text', lambda c, s, n, *_: float(n * 10))
+    fw.mock('widget_draw_text_in_rect', draw)
+    paint = fw.fn('ringnav_marquee_text', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_uint, C.c_void_p, C.c_int)
+    title = wide(text)
+    rect = (C.c_int * 4)(2, 0, width, 20)
+    assert paint(label.at, canvas, title, len(text), rect, ellipses) == 17
+    assert align.value == 1
+    assert list(title) == list(wide(text))
+    assert len(drawn) == 1
+    return drawn[0]
+
+
+@pytest.mark.parametrize('text, width, preview', [
+    ('Song from the long album Remastered', 150, 'Song…Remastered'),
+    ('Symphony recorded in Paris Live', 130, 'Symphony…Live'),
+    ('  夜曲 played in Paris Live    ', 70, '夜曲…Live'),
+    ('abcdefghij.flac', 90, 'abcd…flac'),
+    ('abcde\u0301fghijklmnop', 110, 'abcd…klmnop'),
+])
+def test_a_long_row_shows_both_ends_in_the_space_stock_allows(fw, ui, st, text, width, preview):
+    AllKeysConfig(fw, TITLEENDS=1)
+    m = Marquee(fw, ui, st, len(text) * 10)
+    assert draw_title(fw, m.label, text, width) == (preview, 0, O['ALIGN_H_LEFT'])
+
+
+def test_a_preview_with_space_to_spare_uses_the_rows_alignment(fw, ui, st):
+    AllKeysConfig(fw, TITLEENDS=1)
+    text = 'Another Self Portrait The Bootleg Series, Vol. 10'
+    m = Marquee(fw, ui, st, len(text) * 10)
+    for align in (O['ALIGN_H_LEFT'], 1, 3):
+        assert draw_title(fw, m.label, text, 310, style_align=align) == ('Another Self…Series, Vol. 10', 0, align)
+
+
+@pytest.mark.parametrize('stored', [None, 0, 1, 2, 'x'])
+def test_the_preview_gives_way_to_the_full_title_as_the_selected_row_moves(fw, ui, st, stored):
+    AllKeysConfig(fw, **({} if stored is None else {'TITLEENDS': stored}))
+    m = Marquee(fw, ui, st, 400)
+    text = 'Song from the concert in London Live'
+    preview = ('Song…Live', 0, O['ALIGN_H_LEFT']) if stored == 1 else (text, 1, 1)
+    assert draw_title(fw, m.label, text, 90) == preview
+    assert draw_title(fw, m.label, text, 90, 0) == (text, 0, 1)  # another scroller
+    m.moved(None)
+    assert draw_title(fw, m.label, text, 90, 0) == preview
+    m.label.int(O['HSCROLL_XOFFSET'], 1)
+    assert draw_title(fw, m.label, text, 90, 0) == (text, 0, 1)
+    m.label.int(O['HSCROLL_XOFFSET'], 0)
+    assert draw_title(fw, m.label, text, 90, 0) == preview
+
+
+@pytest.mark.parametrize('width, focus', [(90, 1), (20, 1), (50, 0)])
+def test_fitting_tiny_or_unrelated_labels_keep_stocks_text_and_ellipsis(fw, ui, st, width, focus):
+    AllKeysConfig(fw, TITLEENDS=1)
+    m = Marquee(fw, ui, st, 90, only_focus=focus)
+    assert draw_title(fw, m.label, 'A B C End', width) == ('A B C End', 1, 1)
+
+
 def test_the_selected_rows_long_title_scrolls(fw, ui, st):
     marquee = Marquee(fw, ui, st, 400)
     marquee.moved(None)
@@ -2440,10 +2638,10 @@ def test_now_playing_animations_off_disables_both_directions(fw, ui):
     assert not {b'anim_hint', b'open_anim_hint', b'close_anim_hint'} & playing.props.keys()
 
 
-@pytest.mark.parametrize('keys, layout', [({}, 0), ({'NPCENTRED': 1}, 1), ({'NPCENTRED': 2}, 2), ({'NPCENTRED': 3}, 0)])
+@pytest.mark.parametrize('keys, layout', [({}, 0), ({'NPCENTRED': 1}, 1), ({'NPCENTRED': 2}, 1), ({'NPCENTRED': 3}, 0)])
 def test_centred_now_playing_forces_the_centred_layout(fw, keys, layout):
     theme(fw, 0, **keys)
-    assert fw.fn('np_layout', C.c_int)() == layout  # NP_IPOD, NP_CENTRED, NP_ORIGINAL
+    assert fw.fn('np_layout', C.c_int)() == layout  # NP_IPOD, NP_CENTRED
 
 
 def test_a_set_with_a_list_end_keeps_the_selected_row_above_it(fw, ui, st):
@@ -2486,6 +2684,14 @@ def test_a_text_shadow_is_its_text_in_black_at_its_alpha(fw):
     assert canvas.text_color == 0x0abcdef0 and struct.unpack_from('<2i', canvas.block, O['CANVAS_ALIGN_V']) == (2, 0)
     shadow(canvas.at, b'default', wide(''), C.byref(r), 20, 0x4d)
     assert len(canvas.boxes) == 1
+
+
+def test_a_right_to_left_text_s_shadow_is_drawn_as_the_label_over_it(fw):
+    canvas, r, drawn = Canvas(fw), Rect(10, 20, 200, 30), []
+    fw.mock('canvas_draw_text_bidi_in_rect', lambda c, s, n, box, *_: drawn.append(((C.c_uint * n).from_address(s)[:], box)) or 0)
+    shadow = fw.fn('text_shadow', None, C.c_void_p, C.c_char_p, C.c_void_p, C.POINTER(Rect), C.c_uint, C.c_uint)
+    shadow(canvas.at, b'default', wide('שלום'), C.byref(r), 20, 0x4d)
+    assert drawn == [([ord(c) for c in 'שלום'], C.addressof(r))] and canvas.boxes == []
 
 
 def test_without_vgcanvas_the_letters_box_is_square(fw, ui):
@@ -2687,3 +2893,17 @@ def test_a_source_takes_play_on_every_page_but_while_a_phone_plays_to_the_q2(fw,
     ui.top = ui.widget(kind, ui.wm, (0, 30, 375, 290), name=page)
     assert (key(fw, ui, O['KEY_PLAY']) == STOP) == (not flag)
     assert sent(fw) == ([] if flag else [b'p'])  # the source's Play/Pause, as test_headset.py sends it
+
+
+@pytest.mark.parametrize('button, command', [('KEY_FWD_BTN', b'n'), ('KEY_BACK_BTN', b'b')])
+@pytest.mark.parametrize('page', ['playing_page', 'songs_page'])
+def test_a_source_takes_next_and_previous_too_but_not_a_press_stock_refused(fw, ui, button, command, page):
+    """docs/internals.md: playing or paused, the source owns Play/Pause and the side buttons. A press stock's filter
+    stops (Buttons Lock, dark) is nobody's."""
+    source(fw)
+    ui.top = ui.widget('window', ui.wm, (0, 30, 375, 290), name=page)
+    refused = [STOP]
+    fw.mock('stock_keyup_trampoline', lambda *_: refused.pop() if refused else 0)
+    assert key(fw, ui, O[button]) == STOP and sent(fw) == []
+    assert key(fw, ui, O[button]) == STOP and sent(fw) == [command]
+    assert not fw.calls('next_quick_click') and not fw.calls('prev_quick_click')

@@ -1,13 +1,17 @@
 """The MIPS harness test/*.py's Unicorn runners share: an ELF's LOAD pages, a machine, words, a call, PLT stubs."""
+import ctypes
+import mmap
 import pathlib
 import re
 import struct
 import subprocess
 import sys
+import tempfile
+import weakref
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from build import segments  # noqa: E402
-from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN  # noqa: E402
+from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_PROT_ALL  # noqa: E402
 from unicorn.mips_const import (UC_CPU_MIPS32_24KF, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2,  # noqa: E402
                                 UC_MIPS_REG_A3, UC_MIPS_REG_CP0_STATUS, UC_MIPS_REG_F12, UC_MIPS_REG_PC, UC_MIPS_REG_RA,
                                 UC_MIPS_REG_SP, UC_MIPS_REG_T9, UC_MIPS_REG_V0)
@@ -16,7 +20,7 @@ from unicorn.mips_const import (UC_CPU_MIPS32_24KF, UC_MIPS_REG_A0, UC_MIPS_REG_
 DONE, STUBS, HEAP, STACK = 0x2000000, 0x2800000, 0x3000000, 0x40f0000
 
 
-def elf_loader(*images, load=0):
+def elf_loader(*images, load=0, shared=False):
     """Prepare the LOAD pages and bytes once for any number of independent machines.
 
     A linker script may place text, rodata and data in separate LOAD segments sharing their boundary
@@ -25,6 +29,8 @@ def elf_loader(*images, load=0):
     """
     pages, loads = set(), []
     for image in images:
+        if shared:
+            image = memoryview(image)
         for _, (kind, off, base, _, filesz, memsz, _, _) in segments(image):
             if kind != 1 or not memsz:
                 continue
@@ -41,6 +47,27 @@ def elf_loader(*images, load=0):
             ranges.append((start, end + 4096 - start))
             start = page
         end = page
+    if shared:
+        # The UI suite keeps many machines live. Give each a private mapping of the
+        # same prepared pages, so only pages it writes cost another copy.
+        first = ordered[0]
+        backing = tempfile.TemporaryFile()
+        backing.truncate(ordered[-1] + 4096 - first)
+        for base, _, data in loads:
+            backing.seek(base - first)
+            backing.write(data)
+        backing.flush()
+
+        def map_copy(u):
+            view = mmap.mmap(backing.fileno(), 0, access=mmap.ACCESS_COPY)
+            # Unicorn borrows the host pointer for the lifetime of the mapping.
+            u.__dict__.setdefault('_q2_pages', []).append(view)
+            ptr = ctypes.addressof(ctypes.c_char.from_buffer(view))
+            for address, size in ranges:
+                u.mem_map_ptr(address, size, UC_PROT_ALL, ptr + address - first)
+        weakref.finalize(map_copy, backing.close)
+        return map_copy
+
     def apply(u):
         for address, size in ranges:
             u.mem_map(address, size)
@@ -63,6 +90,21 @@ def machine(raw, scratch, load=0):
 
 def word(u, address, value): u.mem_write(address, struct.pack('<I', value & 0xffffffff))
 def read(u, address): return struct.unpack('<I', u.mem_read(address, 4))[0]
+
+
+def stub_calls(u, addresses, answer, nargs=4):
+    """Return answer(address, *args) from each stub. o32 puts arguments after a3 at sp + 16."""
+    from unicorn import UC_HOOK_CODE
+
+    def hook(u, address, size, _):
+        args = [u.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)]
+        sp = u.reg_read(UC_MIPS_REG_SP)
+        args.extend(read(u, sp + 4 * i) for i in range(4, nargs))
+        u.reg_write(UC_MIPS_REG_V0, answer(address, *args) & 0xffffffff)
+
+    for address in addresses:
+        u.mem_write(address, struct.pack('<2I', 0x03e00008, 0))  # jr $ra, nop
+        u.hook_add(UC_HOOK_CODE, hook, None, address, address)
 
 
 def player(raw):

@@ -180,6 +180,7 @@ def trim(fw, s, marks=()):
     (b'\xc2\xa0', b''),
     (b'\xc3\xa9 ', b'\xc3\xa9'),                         # a letter's last byte is no space's
     (b'a\xa0', b'a\xa0'), (b'a\xc2', b'a\xc2'), (b'a\x80\x80', b'a\x80\x80'),
+    *((c.encode(), c.encode()) for c in '\u3080\u30c0\u500b\u300b\u7eff\u6eff'),  # letters two of a space's three bytes are in
 ])
 def test_trim(fw, s, kept):
     assert trim(fw, s)[0] == kept

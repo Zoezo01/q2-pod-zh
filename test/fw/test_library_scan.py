@@ -8,7 +8,7 @@ import pytest
 
 import faults
 from conftest import O, Files, claim, high_halves
-from test_coverflow import SONGTABLE
+from test_coverflow import OGG_TAGS_MAX, SONGTABLE, ogg
 from test_nav_display_library import Config, Ui, button_of, titles
 from test_nav_painters import mapped
 from test_playlist_art import real_sqlite
@@ -16,14 +16,15 @@ from test_playlist_art import real_sqlite
 NAME, PATH = (h for h in high_halves(2))
 NAME_AT, PATH_AT = NAME << 32, PATH << 32 | NAME
 ROOT, STAMPS = '/mnt/mmc', '/mnt/data/q2-scan'
-MAGIC = b'Q2SCAN1\0'
+MAGIC = b'Q2SCAN2\0'
+MOUNTS, MOUNTED = '/proc/mounts', b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'
 
 
 class Library:
     """card: path -> [size, mtime, title] and nanoseconds, or for a sheet's image a list of [start, end, year, title]
     rows. walk lists it."""
     def __init__(self, fw, db):
-        self.fw, self.path, self.card, self.files = fw, db, {}, Files(fw)
+        self.fw, self.path, self.card, self.files = fw, db, {}, Files(fw, {MOUNTS: MOUNTED})
         self.disk = sqlite3.connect(db, isolation_level=None)
         self.disk.execute(SONGTABLE)
         for table in ('playlist', 'myfav'):
@@ -235,7 +236,14 @@ def test_a_missing_or_old_stamp_header_skips_the_library_read(lib):
         assert lib.drops == 1 and not any(sql.startswith(b'select id,fileurl') for sql in lib.sqls)
 
 
-def test_scan_keys_still_match_q2scan1(lib):
+def test_a_scan_before_the_kana_fix_is_read_again(lib):
+    lib.scan()
+    lib.files.files[STAMPS] = b'Q2SCAN1\0' + lib.files.files[STAMPS][8:]
+    lib.scan()
+    assert lib.drops == 1 and sorted(lib.read) == sorted(lib.card) and lib.files.files[STAMPS][:8] == MAGIC
+
+
+def test_scan_keys_still_match_q2scan2(lib):
     lib.card = {f'{ROOT}/Música/É.flac': [1, 1, 'Song'], f'{ROOT}/Disc.CUE': [[0, 98, 1990], [98, 0, 1990]]}
     lib.scan()
     keys = [k for k, _ in struct.iter_unpack('<QI', lib.files.files[STAMPS][8:])]
@@ -247,7 +255,7 @@ def test_stamp_batches_keep_the_last_record_and_check_order_across_reads(lib):
     lib.scan()
     assert lib.stamps() == 129 and len(lib.fw.calls('fw_fwrite')) == 4  # header, 64, 64, 1
     lib.scan()
-    assert not lib.read and not lib.wrote() and len(lib.fw.calls('fw_fread')) == 5  # plus EOF
+    assert not lib.read and not lib.wrote() and len(lib.fw.calls('fw_fread')) == 7  # plus EOF, and /proc/mounts once a scan
     data = lib.files.files[STAMPS]
     at = len(MAGIC) + 63 * 12
     lib.files.files[STAMPS] = data[:at] + data[at + 12:at + 24] + data[at:at + 12] + data[at + 24:]
@@ -335,6 +343,41 @@ def test_a_tracks_new_title_keeps_its_row(lib):
     assert lib.disk.execute('select filename from songtable where fileurl=? order by id', (image,)).fetchall() == [("One's",), ('Two',)]
     lib.scan()
     assert not lib.wrote()
+
+
+TAGS = high_halves(6)  # a sheet's own title, album, artist, genre, composer and album artist, as TAGGED has them
+
+
+def test_an_edited_sheet_s_tracks_take_all_its_tags_the_open_last_one_too(lib):
+    """docs/internals.md: a CUE entry's tags are its sheet's, freshly read; the image's own stay out of it."""
+    image, plain, sheet = f'{ROOT}/A/image.flac', lib.row, {}
+
+    def row(path, start=0, end=0, year=0, title=''):
+        r = plain(path, start, end, year, title)
+        if path == image:
+            words = [PATH, *TAGS]  # each text at the 64-bit address its own word and the next make
+            for low, high, s in zip(words, TAGS, sheet[start][2:]):
+                C.memmove(high << 32 | low, s.encode() + b'\0', len(s.encode()) + 1)
+            struct.pack_into('<7I', lib.record, O['REC_TITLE'], *words)
+            struct.pack_into('<i', lib.record, O['REC_TRACK'], sheet[start][0])
+            struct.pack_into('<i', lib.record, O['REC_DISC'], sheet[start][1])
+        return r
+    lib.row = row
+    lib.card = {image: [[0, 10, 1990, 'One'], [10, 20, 1990, 'Two'], [20, 0, 1990, 'Three']]}
+    for start, name in ((0, 'One'), (10, 'Two'), (20, 'Three')):
+        sheet[start] = (start // 10 + 1, 1, name, 'Live', 'Band', 'Rock', 'Writer', 'Band')
+    kept = 'select time,id,track,cd_num,name,album,songer,style,composer,albumsonger from songtable order by id'
+    with mapped(*((at << 32, 0x8000) for at in TAGS)):
+        lib.scan()
+        ids = [r[:2] for r in lib.disk.execute(kept)]
+        sheet[10] = (12, 2, 'Second', "Live '90", 'Guest', 'Jazz', 'Other', 'Various')
+        sheet[20] = (13, 2, 'Last', 'Encore', 'Host', 'Folk', 'Third', 'Several')
+        lib.card[image][1][3], lib.card[image][2][3] = 'Second', 'Last'
+        lib.scan()
+        assert [r for r in lib.disk.execute(kept)][1:] == [(*ids[1], *sheet[10]), (*ids[2], *sheet[20])]
+        sheet[20] = (*sheet[20][:4], 'New Host', *sheet[20][5:])  # the open last track's artist alone
+        lib.scan()
+        assert len(lib.wrote()) == 1 and [r for r in lib.disk.execute(kept)][2] == (*ids[2], *sheet[20])
 
 
 def test_two_sheets_for_one_image_keep_their_rows(lib):
@@ -460,14 +503,38 @@ def test_a_row_outside_the_cards_folder_is_left_alone(lib):
     assert lib.rows() == sorted([*lib.card, '/mnt/mmc2/A/gone.flac', '/mnt/usb/gone.flac'])
 
 
-def test_a_card_that_lists_nothing_takes_nothing_away_and_the_next_scan_is_full(lib):
+def test_repeated_empty_walks_keep_the_library_and_the_next_scan_quick(lib):
     lib.scan()
+    rows, ids, stamps = lib.rows(), lib.rows('id'), lib.files.files[STAMPS]
     lib.card, card = {}, lib.card
-    lib.scan()
-    assert len(lib.rows()) == 6 and STAMPS not in lib.files.files
+    for _ in range(2):
+        lib.scan()
+        assert not lib.drops and not lib.wrote()
+        assert lib.rows() == rows and lib.rows('id') == ids
+        assert lib.files.files.get(STAMPS) == stamps
     lib.card = card
+    changed = f'{ROOT}/A/1.flac'
+    lib.card[changed] = [101, 6, 'Changed']
     lib.scan()
-    assert lib.drops == 1 and len(lib.rows()) == 6
+    assert not lib.drops and lib.read == [changed] and lib.rows('id') == ids
+    assert 'Changed' in lib.rows('name') and lib.stamps() == 6
+
+
+@pytest.mark.parametrize('full', [False, True])
+def test_with_no_card_an_update_keeps_the_library_and_the_folder_markers(lib, full):
+    """Stock's dialog starts its scan with no card in. A full one drops the table before it walks the empty folder."""
+    lib.scan()
+    files, rows, ids, card = lib.files.files, lib.rows(), lib.rows('id'), lib.card
+    files['/mnt/data/q2-library-scope'] = b'0/A\n'
+    if full:
+        del files[STAMPS]
+    files[MOUNTS], lib.card = b'', {}
+    before = dict(files)
+    lib.scan()
+    assert files == before and lib.rows() == rows and lib.rows('id') == ids
+    files[MOUNTS], lib.card = MOUNTED, card
+    lib.scan()
+    assert lib.drops == full and lib.rows() == rows and lib.stamps() == 6
 
 
 def test_a_folder_hidden_renamed_or_in_another_case_leaves_one_row_a_song(lib):
@@ -615,6 +682,17 @@ def test_an_empty_last_file_is_not_what_tells_the_card_answers(lib):
     assert asked == [b"/proc/self/fd/50/It's/o'ne.mp3"] and lib.stamps() == 7
 
 
+def test_the_card_check_keeps_the_last_paths_bytes_after_the_walk_reuses_its_row(lib):
+    path = f'{ROOT}/z/' + ('歌' * 80 + '/') * 4 + 'a' * 43 + '.flac'
+    assert len(path.encode()) == 1023
+    lib.card[path] = [100, 1, 'Last']
+    lib.during = lambda: C.memset(PATH_AT, 0, 1024)
+    asked = []
+    lib.fw.mock('fw_open', lambda p, *_: 50 if C.string_at(p) == ROOT.encode() else asked.append(C.string_at(p)) or 51)
+    lib.scan()
+    assert asked == [('/proc/self/fd/50' + path[len(ROOT):]).encode()]
+
+
 def test_a_failed_insert_of_stocks_undoes_updates_which_are_done_again(lib):
     """Its ROLLBACK takes the open transaction's rows; a sheet's new rows may be lost with it, so the image's old one stays."""
     image = f'{ROOT}/A/image.flac'
@@ -668,6 +746,33 @@ def test_a_delete_that_fails_makes_the_next_scan_full(lib):
     lib.refuse = lambda sql: 13 if sql.startswith(b'delete') else 0
     lib.scan()
     assert STAMPS not in lib.files.files and len(lib.rows()) == 6
+
+
+def test_a_failed_second_delete_batch_rebuilds_once_then_scans_quickly(lib):
+    """One batch is already gone when the flash fills. The remaining rows no longer match the old stamps."""
+    lib.card = {f'{ROOT}/{i:04}.mp3': [1, 1, 'Song'] for i in range(515)}
+    lib.scan()
+    for path in list(lib.card)[:513]:  # two batches of 256 and a final row
+        del lib.card[path]
+    deletes = []
+
+    def refuse(sql):
+        if sql.startswith(b'delete'):
+            deletes.append(sql)
+            if len(deletes) == 2:
+                return 13  # SQLITE_FULL
+        return 0
+
+    lib.refuse = refuse
+    lib.scan()
+    assert len(deletes) == 2 and len(lib.rows()) == 515 - 256
+    assert set(lib.card) <= set(lib.rows()) and STAMPS not in lib.files.files
+
+    lib.refuse = lambda sql: 0
+    lib.scan()
+    assert lib.drops == 1 and lib.rows() == sorted(lib.card) and lib.stamps() == 2
+    lib.scan()
+    assert not lib.drops and not lib.read and not lib.wrote() and lib.rows() == sorted(lib.card)
 
 
 def test_no_space_on_the_flash_makes_the_next_scan_full(lib):
@@ -725,12 +830,49 @@ def test_stamps_cut_at_a_record_read_those_songs_again(lib):
     assert not lib.drops and len(lib.read) == 4 and lib.rows() == sorted(lib.card)
 
 
-def test_stamps_that_cant_be_read_or_written(lib):
+@pytest.mark.parametrize('fault', ['open', 'header', 'records', 'close', 'busy', 'io', 'back'])
+def test_a_quick_scan_interrupted_while_loading_keeps_the_library_for_a_retry(lib, fault):
     lib.scan()
-    lib.fw.mock('fw_ferror', lambda *_: 1)
+    before = list(lib.disk.execute('select * from songtable order by id'))
+    stamps = lib.files.files[STAMPS]
+    changed = f'{ROOT}/A/0.flac'
+    lib.card[changed][1:] = [6, 'Changed']
+    if fault == 'open':
+        lib.files.fail_open = 5  # EIO
+    elif fault in ('header', 'records', 'back'):
+        def short(out, size, count, f, *_):
+            if fault == 'back':
+                lib.stop.value = 1
+            elif fault == 'header' or count > len(MAGIC):
+                count = 3  # short header or partial record
+            return lib.files.fread(out, size, count, f)
+        lib.fw.mock('fw_fread', short)
+        lib.fw.mock('fw_ferror', lambda *_: fault != 'back')
+    elif fault == 'close':
+        lib.fw.mock('fw_fclose', lambda f, *_: lib.files.fclose(f) or -1)
+    else:
+        lib.refuse = lambda sql: (5 if fault == 'busy' else 10) if sql.startswith(b'select id,fileurl') else 0
+    lib.stop_at = 1  # Back at the first song would leave just one row after a drop
     lib.scan()
-    assert lib.drops == 1
+    assert not lib.drops and not lib.wrote() and not lib.files.open
+    assert list(lib.disk.execute('select * from songtable order by id')) == before
+    assert lib.files.files[STAMPS] == stamps
+
+    lib.stop_at = None
+    lib.files.fail_open = 0
+    lib.fw.mock('fw_fread', lib.files.fread)
+    lib.fw.mock('fw_fclose', lib.files.fclose)
     lib.fw.mock('fw_ferror', lambda *_: 0)
+    lib.refuse = lambda sql: 0
+    lib.scan()
+    assert not lib.drops and lib.read == [changed] and 'Changed' in lib.rows('name')
+    assert lib.rows('id') == [row[0] for row in before] and lib.stamps() == len(before)
+    lib.scan()
+    assert not lib.read and not lib.wrote()
+
+
+def test_a_failed_stamp_rename_discards_the_old_stamps(lib):
+    lib.scan()
     lib.files.fail_rename = True
     lib.card[f'{ROOT}/A/0.flac'][1] = 6
     lib.scan()
@@ -746,17 +888,19 @@ def test_a_library_that_cant_be_taken_row_by_row_makes_a_full_scan(lib, spoil):
     assert lib.drops == 1 and lib.rows() == sorted(lib.card)
 
 
-def test_a_library_that_cant_be_read_makes_a_full_scan(lib):
+def test_a_corrupt_library_makes_a_full_scan(lib):
     lib.scan()
     lib.refuse = lambda sql: 11 if sql.startswith(b'select') else 0
     lib.scan()
     assert lib.drops == 1 and len(lib.rows()) == 6
 
 
-def test_a_database_that_wont_open_scans_nothing(lib):
-    lib.fw.mock('toolsInitDatabase', lambda *_: -1)
-    lib.fw.mock('toolsLoadAllFile', lambda *_: pytest.fail('walked'))
-    assert lib.fw.fn('library_update', C.c_int, C.c_char_p, C.c_void_p)(ROOT.encode(), 1) == 1
+def test_a_database_that_wont_open_is_not_opened_again_to_drop_it(lib):
+    lib.scan()
+    stamps = lib.files.files[STAMPS]
+    lib.fw.mock('toolsInitDatabase', lambda db, table, drop, *_: lib.init(db, table, drop) if drop else -1)
+    lib.scan()
+    assert not lib.drops and not lib.read and lib.files.files[STAMPS] == stamps
 
 
 def test_an_older_drop_flag_is_stocks_own_scan(lib):
@@ -922,6 +1066,29 @@ def test_a_full_scan_stopped_midway_leaves_the_next_one_full(lib):
 def test_a_folder_scan_asks_stock(lib):
     lib.refresh(lib.row(f'{ROOT}/A/0.flac'), b'songtable', 0)
     assert lib.lookups == 1 and not lib.sqls
+
+
+def test_a_folder_scan_after_an_update_still_asks_stock(lib):
+    """docs/internals.md: a folder scan updates rows in place. Unasked, each song it reads would go in again."""
+    lib.scan()
+    for path in lib.card:
+        lib.refresh(lib.row(path), b'songtable', 0)
+    assert lib.lookups == len(lib.card)
+
+
+def test_a_folder_scan_takes_the_tags_of_a_song_with_an_oversized_ogg_header(lib):
+    """docs/internals.md: xiph.c reads such a header, TagLib never does."""
+    song = f'{ROOT}/A/cover.ogg'
+    lib.card = {song: [1, 1, 'Old']}
+    lib.scan()
+    lib.files.files[song] = ogg(OGG_TAGS_MAX + 1)
+    lib.card[song][2] = 'New'
+    before = len(lib.fw.calls('taglib_file_new'))
+    lib.fw.mock('toolsCheckItemExist', lambda *_: 1)
+    assert lib.refresh(lib.row(song), b'songtable', 0) == 1
+    assert len(lib.fw.calls('taglib_file_new')) == before
+    update = lib.wrote()[-1]
+    assert update.startswith(b'update songtable') and b"name='New'" in update
 
 
 class TestNoRoom(faults.NoRoom):

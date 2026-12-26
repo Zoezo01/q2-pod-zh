@@ -78,7 +78,7 @@ for i in range(8):  # stock's seven rows and its thanks, the eighth child
     if i<2: assert m.call(address=0x4c0f54,args=(row,i,0,0),gap=0)==0
 rows=list(m.nodes[view]['children'])
 assert m.call(address=HOOKS['systemset_about_page_init'][0],args=(m.top,5,0,0),gap=0)==0 and m.calls[0][:3]==('stock_about',m.top,5)
-kids=m.nodes[view]['children']; assert kids[:2]==rows[:2] and kids[3:8]==rows[2:7] and len(kids)==10
+kids=m.nodes[view]['children']; assert kids[:2]==rows[:2] and kids[3:8]==rows[2:7] and len(kids)==11
 fw=m.nodes[m.nodes[rows[1]]['children'][0]]['children'][1]; assert m.nodes[fw]['text']=='V1.39'
 item=kids[2]; button=m.nodes[item]['children'][0]; title,value=m.nodes[button]['children']
 # Stock's row, title and value widgets alike.
@@ -86,9 +86,14 @@ want=tree(m.nodes[rows[1]]['children'][0])
 assert m.nodes[item]['style']=='s_listitem_black' and tree(button)==want
 assert m.nodes[title]['text']=='CFW. Version' and m.nodes[value]['text']==f"{VERSION}{f" dev {manifest['dev']}" if manifest['dev'] else f' beta {BETA}' if BETA else ''}"
 assert not m.nodes[button].get('handlers') and not m.nodes[button].get('name'); passed()
-# Credits, then Tips last: rows as stock's, each its title alone, which a press opens (settings.c about_credits, tips_click).
-cbutton=m.nodes[kids[8]]['children'][0]; assert tree(cbutton)[:3]==want[:3] and m.nodes[m.nodes[cbutton]['children'][0]]['text']=='Credits'
-tbutton=m.nodes[kids[9]]['children'][0]; assert tree(tbutton)[:3]==want[:3] and m.nodes[m.nodes[tbutton]['children'][0]]['text']=='Tips'
+# Certification opens stock's page before the last two rows, Credits and Tips.
+prove=m.nodes[kids[8]]['children'][0]
+assert m.nodes[m.nodes[prove]['children'][1]]['text']=='system_prove'
+f,ctx=m.handler(prove,O['EVT_CLICK'])
+assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0
+assert [m.text(c[1]) for c in m.calls if c[0]=='navigator_to']==['systemset/prove_page']
+cbutton=m.nodes[kids[9]]['children'][0]; assert tree(cbutton)[:3]==want[:3] and m.nodes[m.nodes[cbutton]['children'][0]]['text']=='Credits'
+tbutton=m.nodes[kids[10]]['children'][0]; assert tree(tbutton)[:3]==want[:3] and m.nodes[m.nodes[tbutton]['children'][0]]['text']=='Tips'
 assert m.nodes[cbutton].get('handlers'); passed()
 m.nodes[view]['children']=rows[:7]; assert m.call(address=HOOKS['systemset_about_page_init'][0],args=(m.top,5,0,0),gap=0)==0 and m.nodes[view]['children']==rows[:7]; passed()
 # Under Classic the CFW. Version row's title takes the Classic font (about_label), its value a second line's: stock's regular.

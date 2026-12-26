@@ -13,7 +13,7 @@ Q2 Pod's firmware is a music player. Other features belong in card apps with the
 - the output in use (wired, Bluetooth with the codec, or USB), for sound problems
 - `q2-crash.log` from the card's root, if there is one, and `q2-crash.log.1` and `.2` beside it (the two before it)
 
-Ideas go in a feature request issue or on Discord. Security problems go through [SECURITY.md](SECURITY.md), not an issue.
+Ideas go in a feature request issue, not on Discord. Security problems go through [SECURITY.md](SECURITY.md), not an issue.
 
 ## Adding an app
 
@@ -38,7 +38,7 @@ Themes live in one repo, [q2-pod-themes](https://github.com/DiamondBond/q2-pod-t
 - a screenshot for the review, `screenshots/<id>.png`;
 - its line in `themes.list`: `id  version  level  Name`, the fields two or more spaces apart, never a tab. The version and the name are its `theme.txt`'s, and the level is the highest [level](https://github.com/DiamondBond/q2-pod-themes/blob/main/FORMAT.md#levels) of anything the theme holds: a Q2 whose firmware draws fewer levels leaves the theme off the tab, so a theme never half-applies.
 
-The id is the folder's name: lower-case letters and digits in words joined by single hyphens, at most 15 bytes, such as `my-theme`. The Q2 skips a line whose id is one of its own card folders: `coverflow`, `downpic`, `q2`, `sldp` and `tidal`. The version is a whole number of at most 7 digits. Run `python3 tools/check.py` in that repo before the pull request: it checks every theme and `themes.list` with Q2 Pod's own reader, built from a checkout beside it (`--firmware PATH` for another), and needs a C compiler, binutils and fontTools.
+The id is the folder's name: lower-case letters and digits in words joined by single hyphens, at most 15 bytes, such as `my-theme`. The Q2 skips a line whose id is one of its own card folders, `coverflow`, `downpic`, `q2`, `sldp` and `tidal`, or of its own files in `/tmp`, `art-file`, `bt`, `log`, `player`, `playing` and `scan-file`. The version is a whole number of at most 7 digits. Run `python3 tools/check.py` in that repo before the pull request: it checks every theme and `themes.list` with Q2 Pod's own reader, built from a checkout beside it (`--firmware PATH` for another), and needs a C compiler, binutils and fontTools.
 
 Each version is a release of that repo, tagged `<id>-<version>` with the asset `<id>.zip`, the address the Q2 builds from the list line. `tools/pack.py` makes the zip: the folder's files under `Q2Pod/themes/<id>/`, the only folder the Q2 unpacks, 1 MB at most in all. The Q2 installs it only when that `theme.txt`'s `version` line, in its first 510 bytes, is the list's. So a change to a theme is a new version, in `theme.txt` and `themes.list` both, released under its own tag: a theme changed under the same version never shows **UPDATE** on a Q2 that has it.
 

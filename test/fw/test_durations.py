@@ -598,6 +598,7 @@ def test_with_the_switch_off_an_update_measures_nothing(fw, tmp_path):
 @pytest.mark.parametrize('stop', (0, 1, 2))  # Back; /mnt/data full
 def test_update_local_music_and_a_folder_scan_ask_for_a_pass_unless_stopped(fw, stop):
     Config(fw, SCANDURATIONS=b'1')
+    Files(fw, {'/proc/mounts': b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'})
     fw.fn('pod_settings', None)()
     fw.mock('toolsGetUserStop', lambda *_: stop)
     state = fw.var('durations__ds', Ds)
@@ -940,8 +941,7 @@ def test_a_track_list_with_any_length_gives_every_row_the_detail_height(fw, ui, 
     assert len(details) == (2 if want[0][1] else 0) and all(d in centre for d in details)  # under its centred title
 
 
-# Minimal's and Modern's album over its songs: each row's artist (the album artist when the album has one, else the
-# song's own) then its length, and two short rules either side of the name; Classic's rows as before, no rules.
+# Minimal and Modern show the song's artist and length, with two short rules either side of the album name.
 def album_list(fw, ui, song, tracks, theme, album_artist=None, title=b'Blue', canvas=True):
     from test_coverflow import Cf, themed
     Files(fw)
@@ -1034,12 +1034,19 @@ def test_without_lengths_the_rows_stay_one_line_with_no_artist(fw, ui, song, sto
     assert len(rules(fw, ui, page)) == 2
 
 
-@pytest.mark.parametrize('album_artist,want', [(None, ['X', 'Y']), (b'', ['X', 'Y']), (b'Various', ['Various', 'Various'])])
-def test_a_compilation_shows_each_song_s_artist_unless_the_album_has_one(fw, ui, song, stock_clock, st, album_artist, want):
+@pytest.mark.parametrize('theme', [0, 2])
+@pytest.mark.parametrize('artist_type', [0, 1])
+@pytest.mark.parametrize('album_artist', [None, b'', b'Various Artists'])
+def test_a_compilation_prefers_each_song_s_artist(fw, ui, song, stock_clock, st, theme, artist_type, album_artist):
     st('scan_durations').value, st('pod_read').value = 1, 1
-    tracks = [song(b'/m/a.flac', b'One', b'X', end=200), song(b'/m/b.flac', b'Two', b'Y', end=200)]
-    _, rows, heights, _ = album_list(fw, ui, song, tracks, 2, album_artist)
-    assert [d for _, d in rows] == [f'{w} · 03:20' for w in want] and heights == {fw.fn('page_h', C.c_int, C.c_int)(64)}
+    fw.var('fw_ctx_artist_type', C.c_int).value = artist_type
+    tracks = [song(b'/m/a.flac', b'One', b'X', track=1, end=200), song(b'/m/b.flac', b'Two', b'Y', track=2, end=200),
+              song(b'/m/c.flac', b'Three', b'', track=3, end=200), song(b'/m/d.flac', b'Four', track=4, end=200)]
+    C.c_uint64.from_address(tracks[3] + O['REC_ARTIST']).value = 0
+    _, rows, heights, _ = album_list(fw, ui, song, tracks, theme, album_artist)
+    fallback = 'Various Artists · 03:20' if album_artist else '03:20'
+    assert rows == [('One', 'X · 03:20'), ('Two', 'Y · 03:20'), ('Three', fallback), ('Four', fallback)]
+    assert heights == {fw.fn('page_h', C.c_int, C.c_int)(64)}
 
 
 @pytest.mark.parametrize('title,canvas', [(b'A' * 34, True), (b'Blue', False)])  # scrolls, or no canvas: no rules

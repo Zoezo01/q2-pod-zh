@@ -215,7 +215,7 @@ def jpeg(w, h, marker=0xc0, bits=8, parts=3, before=b'', tag=b''):
 
 def jpeg_size(fw, data):
     block = C.create_string_buffer(data, len(data) or 1)
-    return fw.fn('system__jpeg_size', C.c_uint, C.c_void_p, C.c_uint)(block, len(data))
+    return fw.fn('jpeg_size', C.c_uint, C.c_void_p, C.c_uint)(block, len(data))
 
 
 @pytest.mark.parametrize('w, h', [(320, 375), (375, 320), (1, 1), (0xffff, 0xffff)])
@@ -337,6 +337,16 @@ def test_the_same_logo_is_not_written_again(fw, power):
     assert logo_sync(fw, power) is None and card.files[LOGO_DST] == logo
     opens = [C.string_at(c[1][1]) for c in fw.calls('fw_fopen') if C.string_at(c[1][0]) != b'/proc/mounts']
     assert opens == [b'rb', b'rb']  # read both, wrote nothing (the card theme's check reads the mounts)
+
+
+@pytest.mark.parametrize('size, accepted', [(512 * 1024, True), (512 * 1024 + 1, False)])
+def test_a_boot_logo_of_512_kb_is_taken_and_a_larger_one_is_not(fw, power, size, accepted):
+    """docs/boot.md: a baseline JPEG, at most 512 KB."""
+    old = jpeg(320, 375, tag=b'old')
+    logo = jpeg(320, 375).ljust(size, b'\0')
+    card = Card(fw, {LOGO_SRC: logo, LOGO_DST: old})
+    assert (logo_sync(fw, power) is None) == accepted
+    assert card.files[LOGO_DST] == (logo if accepted else old)
 
 
 def test_a_landscape_logo_is_turned_upright_by_ffmpeg(fw, power):
@@ -498,6 +508,69 @@ def test_card_space_is_read_once_per_mount_even_when_the_marker_arrives_first(fw
 
 def logo_poll(fw):
     fw.fn('system__logo_poll', None)()
+
+
+@pytest.mark.parametrize('busy', ['confirm', 'power-off', 'game'])
+def test_the_offer_to_finish_downloads_comes_once_the_question_power_off_or_game_is_over(fw, power, st, busy):
+    card = Card(fw, {'/mnt/mmc/.tidal/.paused': b'11\n'})
+    Mounts(fw, card)
+    said = []
+    fw.mock('navigator_to_with_context', lambda page, ctx, *_: said.append(C.string_at(ctx + 8)))
+    fw.var('g_backlight_status', C.c_ubyte).value = fw.var('g_usbdet_value', C.c_ubyte).value = 1
+    state = {'confirm': st('confirm_win', C.c_void_p), 'power-off': fw.var('g_poweroff_state', C.c_ubyte),
+             'game': fw.var('addon__gm', C.c_int)}[busy]  # its first field, the game's pid
+    logo_poll(fw)
+    offer = fw.fn('system__offer_downloads', None)
+    state.value = 1
+    offer()
+    assert not said
+    state.value = 0
+    offer(), offer()
+    assert said == [b'Finish paused downloads in Tidal Downloads']
+
+
+def test_the_offer_to_finish_downloads_waits_for_the_card_and_an_unlocked_screen(fw, power):
+    clock = Clock(fw)
+    card = Card(fw, {'/mnt/mmc/.tidal/.paused': b'11\n'})
+    mounts = Mounts(fw, card, mounted=False)
+    offer = fw.fn('system__offer_downloads', None)
+    said = []
+    fw.mock('navigator_to_with_context', lambda page, ctx, *_: said.append(C.string_at(ctx + 8)))
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    cable = fw.var('g_usbdet_value', C.c_ubyte)
+    cable.value = 1
+    logo_poll(fw)
+    offer()
+    mounts.set(True)
+    clock.now += O['CHARGE_POLL_MS']
+    logo_poll(fw)
+    locked = fw.var('g_lockscreen_pageflag', C.c_ubyte)
+    locked.value = 1
+    offer()
+    assert not said
+    locked.value = 0
+    offer()
+    offer()
+    assert said == [b'Finish paused downloads in Tidal Downloads']
+    cable.value = 0
+    offer()
+    cable.value = 1
+    offer()
+    assert len(said) == 2 and not fw.calls('fw_sem_post')
+
+
+@pytest.mark.parametrize('paused', [True, False])
+def test_the_charger_offers_to_finish_downloads_only_when_some_were_paused(fw, stock_bytes, paused):
+    """Through the UI loop's own passes, as a Q2 put on the charger runs them."""
+    loop = Loop(fw, stock_bytes)
+    Mounts(fw, Card(fw, {'/mnt/mmc/.tidal/.paused': b'11\n'} if paused else {}))
+    said = []
+    fw.mock('navigator_to_with_context', lambda page, ctx, *_: said.append(C.string_at(ctx + 8)) or 0)
+    for cable in 0, 1:
+        fw.var('g_usbdet_value', C.c_ubyte).value = cable
+        for _ in range(4):
+            loop(O['CHARGE_POLL_MS'])
+        assert said == ([b'Finish paused downloads in Tidal Downloads'] if paused and cable else [])
 
 
 def test_the_card_mounting_lit_syncs_the_logo(fw, power):
@@ -676,13 +749,13 @@ def test_the_cards_volume_is_its_largest_partition(fw, parts, dev):
 
 
 @pytest.mark.parametrize('fails, mounted, gone, tries', [(0, 1, 0, 1), (99, 0, 0, 1), (3, 1, 0, 4), (99, 1, 3, 3),
-                                                        (99, 1, 0, 20)])
-def test_standby_unmount_retries_then_remounts_read_only_and_detaches(fw, fails, mounted, gone, tries):
+                                                        (99, 1, 0, 20), (0, 2, 0, 2), (3, 2, 0, 5)])
+def test_the_cards_unmount_retries_then_remounts_read_only_and_detaches(fw, fails, mounted, gone, tries):
     """A sync, then stock's command each 100 ms while the card is still in /proc/mounts (gone: the try it leaves
     after), up to 20 tries; then the holders' record, the read-only remount, a sync and umount -l, whose result is
-    returned."""
+    returned. mounted: two are partitions of one size, the second over the first, and a try takes off one."""
     mounts = Mounts(fw, Files(fw), mounted)
-    log, left = [], [fails]
+    log, left, layers = [], [fails], [mounted]
     def system(cmd, *_):
         cmd = C.string_at(cmd).decode()
         log.append(cmd)
@@ -690,11 +763,15 @@ def test_standby_unmount_retries_then_remounts_read_only_and_detaches(fw, fails,
             left[0] -= 1
             if fails - left[0] == gone:
                 mounts.set(False)
-            return int(left[0] >= 0)
+            if left[0] >= 0:
+                return 1
+            layers[0] -= 1
+            mounts.set(layers[0] > 0)
+            return 0
         return 7 if cmd == 'umount -l /mnt/mmc' else 0
     fw.mock('fw_system', system)
     fw.mock('fw_usleep', lambda us, *_: log.append(us))
-    result = fw.fn('ringnav_standby_umount', C.c_int, C.c_char_p)(b'umount /mnt/mmc')
+    result = fw.fn('ringnav_card_umount', C.c_int, C.c_char_p)(b'umount /mnt/mmc')
     expect = ['sync'] + [x for i in range(tries) for x in ([100000] if i else []) + ['umount /mnt/mmc']]
     if tries < 20:
         assert log == expect and result == 0
@@ -705,8 +782,100 @@ def test_standby_unmount_retries_then_remounts_read_only_and_detaches(fw, fails,
         assert (sync, detach) == ('sync', 'umount -l /mnt/mmc')
 
 
+@pytest.mark.parametrize('usb', [2, 0], ids=['usb-storage', 'standby'])
+def test_an_upload_that_starts_writing_during_the_unmount_is_ended(fw, usb):
+    """One past q2cgi's card check when ringnav_usbmode ended the others: its head starts only now, and would write on
+    under the computer. Standby's unmount ends no upload."""
+    mounts = Mounts(fw, Files(fw), True)
+    log, uploads = [], [1]
+    def system(cmd, *_):
+        cmd = C.string_at(cmd).decode()
+        log.append(cmd)
+        if cmd == 'killall -q head':
+            uploads.clear()
+        if cmd == 'umount /mnt/mmc' and uploads:
+            return 256
+        if cmd.startswith('umount '):
+            mounts.set(False)
+        return 0
+    fw.mock('fw_system', system)
+    fw.mock('fw_usleep', lambda us, *_: log.append(us))
+    fw.var('g_usblink_status', C.c_ubyte).value = usb
+    assert fw.fn('ringnav_card_umount', C.c_int, C.c_char_p)(b'umount /mnt/mmc') == 0 and not mounts.mounted
+    if usb:
+        assert log == ['sync', 'umount /mnt/mmc', 'killall -q head', 100000, 'umount /mnt/mmc']  # its page cleans up in the wait
+    else:
+        assert log.count('umount /mnt/mmc') == 20 and log[-1] == 'umount -l /mnt/mmc' and 'killall -q head' not in log
+
+
+@pytest.mark.parametrize('end', ['busy', 'mounted', 'removed', 'idle', 'writer', 'standby'])
+def test_only_a_reader_outlasting_usb_storage_needs_another_mount(fw, end):
+    """A detached read-only volume refuses the usual read-write mount until its last reader closes."""
+    clock, usb = Clock(fw), fw.var('g_usblink_status', C.c_ubyte)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    card = Card(fw, {'/proc/partitions': PARTS + b' 179 1 204800 mmcblk4p1\n 179 2 2147245056 mmcblk4p2\n'})
+    mounts, tries = Mounts(fw, card), []
+
+    def system(cmd, *_):
+        cmd = C.string_at(cmd)
+        if cmd == b'umount /mnt/mmc' and end != 'idle':
+            return 256
+        if cmd.startswith(b'mount -o remount,ro') and end == 'writer':
+            return 256
+        if cmd.startswith(b'umount '):
+            mounts.set(False)
+        if cmd.startswith(b'q2mount '):
+            tries.append(cmd)
+            if len(tries) == 1:
+                return 256  # still held on the first poll after disconnect
+            mounts.set(True)
+        return 0
+    fw.mock('fw_system', system)
+    usb.value = 0 if end == 'standby' else 2
+    assert fw.fn('ringnav_card_umount', C.c_int, C.c_char_p)(b'umount /mnt/mmc') == 0
+    card.files['/tmp/mmc_add'] = b''
+    logo_poll(fw)
+    assert not mounts.mounted and not tries
+    if end == 'mounted':
+        mounts.set(True)  # stock's mount worked
+    if end == 'removed':
+        del card.files['/tmp/mmc_add']
+    for state in (3, 0, 0):  # USB exit, unplugged, then another poll after the successful retry
+        usb.value = state
+        clock.now += O['CHARGE_POLL_MS']
+        logo_poll(fw)
+    assert tries == ([b'q2mount /dev/mmcblk4p2'] * 2 if end == 'busy' else [])
+    assert mounts.mounted == (end in ('mounted', 'busy'))
+
+
+def test_a_card_a_reader_held_through_usb_storage_comes_back_with_the_cable_still_in(fw):
+    """USB storage left, not unplugged (g_usblink_status 3, charging on): the music is there without pulling the cable."""
+    clock, usb = Clock(fw), fw.var('g_usblink_status', C.c_ubyte)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    card = Card(fw, {'/proc/partitions': PARTS + b' 179 1 204800 mmcblk4p1\n 179 2 2147245056 mmcblk4p2\n'})
+    mounts = Mounts(fw, card)
+
+    def system(cmd, *_):
+        cmd = C.string_at(cmd)
+        if cmd == b'umount /mnt/mmc':
+            return 256  # the reader has it: detached read-only instead
+        if cmd.startswith((b'umount ', b'q2mount ')):
+            mounts.set(cmd.startswith(b'q2mount '))
+        return 0
+    fw.mock('fw_system', system)
+    usb.value = 2
+    fw.fn('ringnav_card_umount', C.c_int, C.c_char_p)(b'umount /mnt/mmc')
+    card.files['/tmp/mmc_add'] = b''
+    logo_poll(fw)
+    assert not mounts.mounted
+    usb.value = 3
+    clock.now += O['CHARGE_POLL_MS']
+    logo_poll(fw)
+    assert mounts.mounted
+
+
 # The card's copy of the ratings (docs/internals.md#ratings).
-RC_FILE, RC_MINE = '/mnt/mmc/.ratings.tsv', '/mnt/data/ringnav-ratings-card'
+RC_FILE, RC_MINE = '/mnt/mmc/.q2/data/ratings.tsv', '/mnt/data/ringnav-ratings-card'
 RC_HEADER = b'#song\thearts\tpath\tcue_start\n#album\thearts\tname\talbum_artist\tfolder\n#artist\thearts\tname\n'
 
 
@@ -1008,6 +1177,20 @@ def test_the_card_copy_names_each_rated_artist_once_by_either_tag(fw, st):
     assert lib.copy() == RC_HEADER + b'artist\t5\tWings\nartist\t2\tPaul McCartney\n' + key_line(1, 2, artist_id(b'Nobody')) + RC_END
 
 
+@pytest.mark.parametrize('name', [b'Ban\td', b'Ban\nd', b'Ban\rd'])
+def test_an_artist_whose_name_would_break_a_line_keeps_its_hearts_over_the_card(fw, st, name):
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac', songer=name)
+    key = fw.fn('artist_id', C.c_uint, C.c_char_p)(name)
+    assert lib.keep_fn(2, key, 4) == 1
+    assert lib.run() and lib.copy() == RC_HEADER + key_line(4, 2, key) + RC_END
+    lib.keep_fn(2, key, 0)  # a reset, the card left in
+    del lib.card.files[RC_MINE]
+    fw.fn('ratings_copy_due', None)()
+    assert lib.kept(2, key) == 0 and RC_FILE in lib.card.files
+    assert lib.run() and lib.kept(2, key) == 4
+
+
 def test_a_cue_track_keeps_its_start(fw, st):
     lib = Library(fw)
     lib.song(b'/mnt/mmc/live.flac', cue=0)
@@ -1101,6 +1284,17 @@ def test_a_shorter_copy_keeps_the_longer_one_as_dot_1(fw, st):
     assert lib.copy() == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n' + rc_end(longer)
 
 
+def test_a_failed_migration_rotates_ratings_at_the_root_only(fw, st):
+    path = '/mnt/mmc/.ratings.tsv'
+    longer = RC_HEADER + b'x\n' * 6
+    lib = Library(fw, {path: longer})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    assert lib.run() and lib.card.files[path + '.1'] == longer
+    assert lib.card.files[path] == RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n' + rc_end(longer)
+    assert RC_FILE not in lib.card.files and RC_FILE + '.1' not in lib.card.files
+
+
 def test_a_dot_1_with_more_lines_still_is_kept(fw, st):
     longest, longer = RC_HEADER + b'x\n' * 9, RC_HEADER + b'x\n' * 3
     lib = Library(fw, {RC_FILE: longer, RC_FILE + '.1': longest})
@@ -1152,6 +1346,160 @@ def test_a_failed_ratings_replacement_keeps_the_old_copy_and_retries(fw, failed)
     assert lib.card.files[RC_FILE + '.1'] == original
 
 
+@pytest.mark.parametrize('retry', ['timer', 'busy', 'rating', 'card', 'scan'])
+def test_a_card_that_takes_no_ratings_copy_is_tried_three_times_then_less_often(fw, st, retry):
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    lib.card.fail_rename = True
+    start = lib.clock.now
+    for attempt in (1, 2, 3):
+        assert lib.run(10) and lib.rc().at == start + attempt * 5000
+    assert not lib.run(45) and len(fw.calls('sqlite3_open')) == 3
+    lib.clock.now = lib.rc().at + 599999
+    lib.poll()
+    assert not lib.rc().db and len(fw.calls('sqlite3_open')) == 3
+    lib.clock.now += 1
+    if retry == 'busy':
+        st('last_input', C.c_uint).value = lib.clock.now
+        lib.poll()
+        assert not lib.rc().db
+        lib.clock.now += 5000
+    lib.poll()
+    assert lib.rc().db and len(fw.calls('sqlite3_open')) == 4
+    assert lib.run(10) and not lib.copy()  # still full, so the next pass is ten minutes away too
+    lib.card.fail_rename = False
+    if retry == 'rating':
+        lib.rate(b'/mnt/mmc/a.flac', 4)
+    elif retry == 'card':
+        fw.fn('ratings_card_away', None)()
+    elif retry == 'scan':
+        C.c_uint.in_dll(fw.lib, 'library_gen').value += 1
+    else:
+        lib.clock.now = lib.rc().at + 599999
+        lib.poll()
+        assert not lib.rc().db
+        lib.clock.now += 1
+        lib.poll()
+        assert lib.rc().db
+    assert lib.run(10) and len(fw.calls('sqlite3_open')) == 5
+    assert b'song\t%d\t/mnt/mmc/a.flac' % (4 if retry == 'rating' else 3) in lib.copy()
+
+
+@pytest.mark.parametrize('path', [RC_FILE, '/mnt/mmc/.ratings.tsv'])
+@pytest.mark.parametrize('restore', [True, False], ids=['restore', 'restore-refused'])
+def test_a_failed_sync_of_the_rotated_ratings_copy_preserves_it_for_retry(fw, path, restore):
+    original = RC_HEADER + b'x\n' * 5
+    backup = path + '.1'
+    lib = Library(fw, {path: original, RC_MINE: fnv_mine(original)})
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    card, synced = lib.card, []
+
+    def sync(fd, *_):
+        if card.open[fd][0] == backup:
+            synced.append((card.files.get(path), card.files.get(backup)))
+            if len(synced) == 1:
+                card.fail_rename = not restore  # the move back can fail too
+                return -1
+            if not restore and len(synced) == 2:
+                return -1  # renames work again, but the backup still won't sync
+        return 0
+
+    fw.mock('fw_fileno', lambda f, *_: f)
+    fw.mock('fw_fsync', sync)
+    assert lib.run() and synced == [(None, original)]
+    assert not card.open and path + '.tmp' not in card.files
+    assert card.files[RC_MINE] == fnv_mine(original)
+    assert card.files[path if restore else backup] == original
+    assert (backup if restore else path) not in card.files
+
+    card.fail_rename = False
+    if not restore:
+        assert lib.run() and synced == [(None, original)] * 2
+        assert not card.open and path not in card.files and path + '.tmp' not in card.files
+        assert card.files[backup] == original and card.files[RC_MINE] == fnv_mine(original)
+
+    assert lib.run()
+    shorter = RC_HEADER + b'song\t3\t/mnt/mmc/a.flac\t\n' + RC_END
+    assert card.files[path] == shorter and card.files[backup] == original
+    assert card.files[RC_MINE] == fnv_mine(shorter)
+    assert synced == [(None, original)] * (2 if restore else 3)
+
+
+def test_the_ratings_copy_is_synced_under_its_final_name(fw):
+    lib = Library(fw)
+    lib.song(b'/mnt/mmc/a.flac')
+    lib.rate(b'/mnt/mmc/a.flac', 3)
+    card, log = lib.card, []
+
+    def rename(old, new, *_):
+        log.append(('rename', C.string_at(new).decode()))
+        return card.rename(old, new)
+
+    fw.mock('fw_fileno', lambda f, *_: f)
+    fw.mock('fw_fsync', lambda fd, *_: log.append(('fsync', card.open[fd][0])) or 0)
+    fw.mock('fw_rename', rename)
+    assert lib.run() and lib.copy() != RC_HEADER
+    at = log.index(('rename', RC_FILE))
+    assert ('fsync', RC_FILE + '.tmp') in log[:at] and log[at + 1] == ('fsync', RC_FILE)
+
+
+class MineFaults:
+    """A read error (EIO) at the open of RC_MINE, while bad; every other file as Files has it."""
+    def __init__(self, lib):
+        self.lib, self.bad = lib, True
+        lib.fw.mock('fw_fopen', self.fopen)
+        lib.fw.mock('fw_access', lib.card.access)
+
+    def fopen(self, path, mode, *_):
+        if self.bad and C.string_at(path) == RC_MINE.encode() and b'r' in C.string_at(mode):
+            self.lib.card.errno()[0] = 5
+            return 0
+        return self.lib.card.fopen(path, mode)
+
+    def polls(self, n):
+        for _ in range(n):
+            self.lib.clock.now += 5000
+            self.lib.poll()
+
+
+def rated_and_cleared(fw):
+    """A song rated and copied to the card, then its rating cleared, before the next copy."""
+    path, lib = b'/mnt/mmc/a.flac', Library(fw)
+    lib.song(path)
+    lib.rate(path, 3)
+    assert lib.run() and b'a.flac' in lib.copy()
+    lib.rate(path, 0)
+    return lib, lib.listen_key(record(lib.keep, path))
+
+
+def test_a_cleared_rating_stays_cleared_when_the_copys_record_cant_be_read(fw):
+    """Without its record the card's copy passes for another Q2's, whose ratings are taken in."""
+    lib, key = rated_and_cleared(fw)
+    was, faults = lib.copy(), MineFaults(lib)
+    faults.polls(2)
+    assert lib.kept(0, key) == 0 and lib.copy() == was and not lib.rc().db and not lib.card.open
+    faults.bad = False
+    assert lib.run() and lib.kept(0, key) == 0 and b'a.flac' not in lib.copy()
+
+
+def test_a_copys_record_that_stays_unreadable_is_set_aside_at_the_third_try_in_a_row(fw):
+    lib, _ = rated_and_cleared(fw)
+    faults = MineFaults(lib)
+    faults.polls(2)
+    faults.bad = False
+    assert lib.run()
+    faults.bad = True
+    lib.rate(b'/mnt/mmc/a.flac', 4)
+    faults.polls(2)
+    assert RC_MINE + '.bad' not in lib.card.files  # the read between starts the count again
+    faults.polls(1)
+    assert RC_MINE + '.bad' in lib.card.files
+    faults.bad = False
+    assert lib.run() and b'a.flac' in lib.copy()
+
+
 @pytest.mark.parametrize('error', ['open', 'read', 'close'])
 def test_an_unreadable_ratings_copy_waits_for_a_retry(fw, error):
     theirs = b'song\t3\t/mnt/mmc/theirs.flac\t\n'
@@ -1188,6 +1536,43 @@ def test_an_unreadable_ratings_copy_waits_for_a_retry(fw, error):
     fw.mock('fw_ferror', lambda *_: 0)
     fw.mock('fw_fclose', card.fclose)
     assert lib.run() and lib.copy() == RC_HEADER + theirs + b'song\t4\t/mnt/mmc/mine.flac\t\n' + rc_end(original)
+
+
+@pytest.mark.parametrize('fault', ['seek', 'read', 'close', 'table'])
+def test_another_q2_s_copy_not_read_to_its_end_stays_on_the_card(fw, st, fault):
+    """docs/internals.md: a read that can't finish ends the pass unwritten with no hash kept, and the next one reads the
+    file again. Here a later page of it fails, or the table it changed isn't saved."""
+    first, last = b'/mnt/mmc/first.flac', b'/mnt/mmc/last.flac'
+    line = b'song\t%d\t%s\t\n'
+    theirs = RC_HEADER + line % (3, first) + b'# another line\n' * (2 * RC_LINE // 15) + line % (4, last) + RC_END
+    lib = Library(fw, {RC_FILE: theirs})
+    lib.song(first), lib.song(last)
+    card = lib.card
+    later: set[int] = set()  # the open file, while a page after the first is read through it
+
+    def fread(p, size, n, f, *_):
+        if n == RC_LINE and lib.rc().pos:
+            later.add(f)
+        return 0 if fault == 'read' and f in later else card.fread(p, size, n, f)
+
+    def fclose(f, *_):
+        failed = fault == 'close' and f in later
+        later.discard(f)
+        return card.fclose(f) or -failed
+    fw.mock('fw_fread', fread), fw.mock('fw_fclose', fclose)
+    fw.mock('fw_ferror', lambda f, *_: fault == 'read' and f in later)
+    if fault == 'seek':
+        fw.mock('fw_fseek', lambda f, at, whence, *_: -1 if lib.rc().pos else card.fseek(f, at, whence))
+    elif fault == 'table':
+        rename_fails_onto(lib, '/mnt/data/ringnav-ratings')
+    assert lib.run(100)
+    assert lib.copy() == theirs and RC_MINE not in card.files
+    fw.mock('fw_fseek', card.fseek), fw.mock('fw_fread', card.fread), fw.mock('fw_ferror', lambda *_: 0)
+    fw.mock('fw_fclose', card.fclose), fw.mock('fw_rename', card.rename)
+    if fault == 'table':  # a read that failed is tried again by itself
+        fw.fn('ratings_copy_due', None)()
+    assert lib.run(100) and lib.words(0) == {lib.listen_key(record(lib.keep, first)) & ~7 | 3, lib.listen_key(record(lib.keep, last)) & ~7 | 4}
+    assert lib.copy().startswith(RC_HEADER) and lib.copy().endswith(rc_end(theirs))
 
 
 @pytest.mark.parametrize('unreadable', [RC_FILE, RC_FILE + '.1'])
@@ -1702,6 +2087,38 @@ def test_a_copy_that_wins_removes_nothing_until_every_step_finishes(fw, st):
     assert lib.run(100) and hearts(lib) == THEIRS_WON and lib.card.files[RC_MINE] == fnv_mine(lib.copy(), theirs)
 
 
+def test_a_rating_given_while_a_winning_copy_clears_favourites_stops_it(fw, st):
+    lib = two_q2s(fw, THEIRS + rc_end(OLDER))
+    for _ in range(100):
+        lib.clock.now += 1000
+        lib.poll()
+        if lib.deletes:
+            break
+    assert len(lib.deletes) == 1  # one favourite cleared there is out, one to go
+    lib.rate(M + b'gone.flac', 4)
+    assert lib.run(100) and len(lib.deletes) == 1
+    songs, albums, artists = hearts(lib)
+    assert (songs['gone'], songs['mine'], songs['both']) == (4, 5, 5) and albums[1] == 2 and artists[1] == 3  # this Q2's stay
+    assert b'song\t4\t' + M + b'gone.flac\t\n' in lib.copy() and b'song\t5\t' + M + b'mine.flac\t\n' in lib.copy()
+
+
+@pytest.mark.parametrize('fault', ['my fav unread', 'table'])
+def test_a_copy_that_wins_waits_for_my_fav_s_rows_and_its_own_tables(fw, st, fault):
+    theirs = THEIRS + rc_end(OLDER)
+    lib = two_q2s(fw, theirs)
+    mine, favs = lib.card.files[RC_MINE], list(lib.myfav)
+    if fault == 'table':
+        rename_fails_onto(lib, '/mnt/data/ringnav-ratings')
+    else:
+        fw.mock('stock_dbquery_trampoline', lambda *_: -1)
+    assert lib.run(100) and lib.copy() == theirs and lib.card.files[RC_MINE] == mine
+    assert fault == 'table' or all(f in lib.myfav for f in favs)
+    fw.mock('stock_dbquery_trampoline', lib.fav_page)
+    rename_fails_onto(lib, None)
+    fw.fn('ratings_copy_due', None)()
+    assert lib.run(100) and hearts(lib) == THEIRS_WON
+
+
 def test_a_win_whose_rc_mine_cant_be_kept_writes_no_copy_and_wins_again(fw, st):
     """RC_MINE not kept after the tables are the copy's: this Q2's copy is not written over the card's (it would read
     as another Q2's at the next pass), and the next pass takes the card's in again, to the same ratings."""
@@ -1748,6 +2165,12 @@ def test_a_marked_copy_past_its_bound_only_adds(fw, st):
     the lines it would have to keep in memory are bounded."""
     lib = two_q2s(fw, THEIRS + b'artist\t4\tBand\n' * O['RATE_SLOTS'] + rc_end(OLDER))
     assert lib.run(600) and hearts(lib) == ADDED and not lib.deletes
+
+
+def test_a_copy_over_half_its_bound_still_wins(fw, st):
+    """Its lines are read twice, to add and then to clear: they count once towards the most a copy may hold."""
+    lib = two_q2s(fw, THEIRS + b'artist\t5\tBand\n' * (O['RATE_SLOTS'] // 2 + 1) + rc_end(OLDER))
+    assert lib.run(600) and hearts(lib) == THEIRS_WON and len(lib.deletes) == 2
 
 
 def test_a_ratings_import_keeps_the_first_hearts_across_index_growth(fw):
@@ -2026,6 +2449,21 @@ def test_the_headsets_level_is_read_at_its_pace(fw, lit, failed, limit, gap):
     assert vol.reads() == reads + 1
 
 
+def test_a_headset_that_takes_a_level_after_refusing_one_is_read_at_the_usual_pace(fw, stock_bytes):
+    stock_bytes(0xa527f5, 1)  # stock responseSetVolume's level
+    vol = VolPoll(fw, level=128, ready=False)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    fw.mock('device_set_volume', lambda v, *_: vol.headset.btvol(v, v) and 0)  # as stock's reaches it
+    vol.headset.btvol(50, 50)  # refused: no absolute volume yet
+    vol.headset.level = 64
+    vol.clock.now += O['BT_VOLUME_SLOW_MS']
+    vol.poll()
+    vol.headset.level = 100
+    vol.clock.now += 400
+    vol.poll()
+    assert fw.var('g_volume', C.c_ubyte).value == round(100 * 100 / 127)
+
+
 @pytest.mark.parametrize('limit, want', [(100, reads_as(100)), (60, 60)])
 def test_the_headsets_own_keys_move_the_q2s_volume_to_the_limit(fw, stock_bytes, limit, want):
     level = stock_bytes(0xa527f5, 1)  # stock responseSetVolume's level
@@ -2035,6 +2473,18 @@ def test_the_headsets_own_keys_move_the_q2s_volume_to_the_limit(fw, stock_bytes,
     assert fw.var('g_volume', C.c_ubyte).value == want and C.c_byte.from_address(level).value == want
     assert [c[1][:2] for c in fw.calls('device_set_volume')][-1] == (want, 1)
     assert [(c[1][0], C.string_at(c[1][1]), C.string_at(c[1][2])) for c in fw.calls('write_int_config')] == [(want, b'PLAYSET', b'VOLUME')]
+
+
+def test_a_headset_turned_down_to_silence_by_its_own_keys_stays_silent(fw, stock_bytes):
+    """Level 0 is a level: taken for a lost reading, the Q2 would put its old volume back in the ears."""
+    stock_bytes(0xa527f5, 1)
+    vol = VolPoll(fw, volume=40)
+    vol.headset.level = 0
+    for _ in range(3):
+        vol.poll()
+        vol.clock.now += O['BT_VOLUME_SLOW_MS']
+    assert fw.var('g_volume', C.c_ubyte).value == 0 and vol.headset.level == 0
+    assert [(c[1][0], C.string_at(c[1][2])) for c in fw.calls('write_int_config')] == [(0, b'VOLUME')]
 
 
 def test_the_volume_dialogs_slider_follows_the_headset(fw, stock_bytes):
@@ -2813,6 +3263,7 @@ class Keys:
 
 @pytest.fixture
 def keys(fw, stock_bytes):
+    fw.mock('stock_keyup_trampoline', lambda *_: 0)  # stock lets the release reach the page
     return Keys(fw, stock_bytes)
 
 
@@ -2826,10 +3277,11 @@ def test_the_wheel_moves_the_selection_a_row_a_tick(fw, keys):
 class Land(C.Structure):  # coverflow_land.c's land, the landing's state
     _fields_ = [('from_', C.c_int * 4), ('to', C.c_int * 3), ('len', C.c_int), ('travel', C.c_int), ('out_at', C.c_int),
                 ('out_ms', C.c_int), ('np_at', C.c_int), ('np_ms', C.c_int), ('shelf', C.c_void_p), ('l_back', C.c_void_p),
-                ('l_front', C.c_void_p), ('paper', C.c_uint), ('win', C.c_void_p), ('art', C.c_void_p),
+                ('l_front', C.c_void_p), ('paper', C.c_uint), ('l_top', C.c_int), ('flat', C.c_int),
+                ('inset', C.c_void_p), ('pixels', C.c_int), ('win', C.c_void_p), ('art', C.c_void_p),
                 ('frame', C.c_void_p), ('top', C.c_void_p), ('back', C.c_void_p), ('front', C.c_void_p),
                 ('timer', C.c_uint), ('at', C.c_uint), ('t0', C.c_uint), ('path', C.c_uint), ('row', C.c_int),
-                ('ms', C.c_int), ('got', C.c_int), ('veil', C.c_int), ('box', C.c_int * 4)]
+                ('ms', C.c_int), ('got', C.c_int), ('veil', C.c_int), ('box', C.c_int * 4), ('waiting', C.c_int)]
 
 
 LIBC = C.CDLL(None)
@@ -3200,8 +3652,21 @@ def test_a_finished_scans_dialog_closes_at_once(fw, keys, done, closed):
     assert len(fw.calls('dialog_quit')) == closed
 
 
+def test_after_a_scan_centre_and_return_are_the_page_s_again(fw, keys):
+    """Stock clears SCAN_DONE only as its next scan's dialog opens."""
+    ui, _ = list_ui(fw, 1)
+    C.c_int.from_address(O['SCAN_DONE']).value = 3
+    assert keys(KEY_CENTER) == STOP
+    keys.clock.now += O['DOUBLE_CLICK_MS']
+    ui.fire('navigation__confirm_center')
+    assert ui.clicks == [(b'row1', EVT_CLICK)]
+    assert keys(KEY_RETURN, 1000) == 0 and not fw.calls('dialog_quit')  # stock's, which goes back
+
+
 def search_edit(fw, ui, name):
-    im, edit = C.create_string_buffer(0x40), W(ui, 'edit', name)
+    im = C.create_string_buffer(0x40)
+    field = ui.top.find(name.encode()) if ui.top else None
+    edit = field or W(ui, 'edit', name)
     struct.pack_into('<Q', im, O['IM_WIDGET'], edit.p)
     fw.mock('input_method', lambda *_: C.addressof(im))
     return im, edit
@@ -3268,6 +3733,223 @@ def test_the_wheel_over_the_keyboard_and_centre_over_the_volume_stay_stocks(fw, 
     assert keys(KEY_NEXT) == 0  # the volume
     ui.window('volume_dialog', 'dialog')
     assert keys(KEY_CENTER, 1000) == 0  # stock's screen off
+
+
+def typing(fw, on=1, edit='search_edit', name='kb_default_t9', ui=None):
+    Config(fw, KBWHEEL=on)
+    if ui is None:
+        ui = Ui(fw)
+        ui.window('search_dialog', 'dialog')
+    search_edit(fw, ui, edit)
+    kb = ui.window(name, 'keyboard')
+    panel = kb.add(W(ui, 'pages', 'panel', active=0))
+    for page, rows in [('lower', ['. abc def del', 'ghi jkl mno shift', 'pqrs tuv wxyz action', 'sym 123 space']),
+                       ('symnum', ['1 2 3 del', '4 5 6 0', '7 8 9 action', '. abc space'])]:
+        group = panel.add(W(ui, 'clip_view', page))
+        for row in rows:
+            line = group.add(W(ui, 'view'))
+            for key in row.split():
+                line.add(W(ui, 'button', key, w=68, h=60))
+    fw.fn('kb_cursor', None, C.c_void_p)(kb.p)
+    return ui, kb, panel
+
+
+def library_search(fw, results=False, rows=0):
+    ui = Ui(fw)
+    sv = list_page(ui, 'search_dialog', rows)
+    win = ui.top
+    assert win is not None
+    win.kind = b'dialog'
+    field = win.add(W(ui, 'list_item', 'list_item_search', click=True))
+    field.add(W(ui, 'edit', 'search_edit'))
+    tabs = win.add(W(ui, 'tab_control', 'tab_control'))
+    tabs.visible = int(results)
+    group = tabs.add(W(ui, 'tab_button_group', 'tab_button_group'))
+    pages = tabs.add(W(ui, 'pages', 'pages', active=0))
+    for name in ('track', 'artist', 'album', 'genre'):
+        group.add(W(ui, 'tab_button', 'btn_' + name, click=True))
+        pages.add(W(ui, 'view', name))
+    fw.fn('ringnav_search_init', C.c_int, C.c_void_p, C.c_void_p)(win.p, None)
+    return ui, sv, pages
+
+
+@pytest.mark.parametrize('results, rows, key', [
+    (False, 0, KEY_CENTER), (False, 2, KEY_BACK_BTN), (False, 2, KEY_FWD_BTN),
+    (True, 2, KEY_BACK_BTN), (True, 0, KEY_CENTER)])
+def test_open_library_search_with_the_keys_gives_just_that_keyboard_the_wheel(fw, keys, st, results, rows, key):
+    ui, _, _ = library_search(fw, results, rows)
+    win = ui.top
+    st('touch_mode').value = 1
+    lockout = C.c_ubyte.from_address(O['KEY_LOCKOUT'])
+    lockout.value = 8
+    assert keys(key) == STOP and ui.clicks == [(b'list_item_search', EVT_CLICK)]
+    assert not lockout.value
+    assert not fw.calls('prev_quick_click') and not fw.calls('next_quick_click')
+    _, kb, _ = typing(fw, on=0, ui=ui)
+    assert keys(KEY_NEXT, 100) == STOP and keys(KEY_CENTER, 100) == STOP
+    assert ui.clicks[-1] == (b'abc', EVT_CLICK)
+    ui.emit(kb, EVT_DESTROY)
+    ui.top = win
+    st('touch_mode').value = 1
+    typing(fw, on=0, ui=ui)  # the next one opened by touch
+    assert keys(KEY_NEXT, 100) == STOP
+
+
+@pytest.mark.parametrize('touch, other', [(False, False), (True, False), (False, True), (True, True)])
+def test_search_can_focus_its_keyboard_as_the_dialog_opens(fw, keys, st, touch, other):
+    ui, _, _ = library_search(fw)
+    st('touch_mode').value = touch
+    if other:
+        ui.window('other_dialog', 'dialog')
+    typing(fw, on=0, ui=ui)
+    assert (keys(KEY_NEXT) == STOP) == (not other)
+
+
+def test_search_keys_change_category_without_opening_a_pending_row_or_skipping_music(fw, keys):
+    ui, sv, pages = library_search(fw, True, 3)
+    select(fw, sv, 0)
+    assert keys(KEY_NEXT) == STOP and sv.ints[SEL] == 1
+    assert keys(KEY_CENTER, 100) == STOP and ui.due('navigation__confirm_center')
+    for before, after in [(0, 1), (1, 2), (2, 3), (3, 3), (3, 2), (2, 1), (1, 0)]:
+        pages.ints[b'active'] = before
+        count = len(ui.clicks)
+        assert keys(KEY_BACK_BTN if after < before else KEY_FWD_BTN, 100) == STOP
+        assert not ui.due('navigation__confirm_center')
+        if after == before:
+            assert len(ui.clicks) == count
+        else:
+            button = ui.top.find((b'btn_track', b'btn_artist', b'btn_album', b'btn_genre')[after])
+            assert button.ints[b'value'] == 1 and ui.clicks[count:] == [(button.name, EVT_CLICK)]
+    ui.window('other_page')
+    assert keys(KEY_FWD_BTN, 100) == 0
+
+
+@pytest.mark.parametrize('rows', [0, 1, 3])
+@pytest.mark.parametrize('tab, key, target', [
+    (None, KEY_PREV, b'list_item_search'), (0, KEY_PREV, b'list_item_search'),
+    (0, KEY_NEXT, b'btn_artist'), (1, KEY_NEXT, b'btn_album'), (2, KEY_NEXT, b'btn_genre'),
+    (3, KEY_PREV, b'btn_album'), (3, KEY_NEXT, b'list_item_search')])
+def test_the_wheel_alone_can_leave_a_search_list_for_the_next_tab_or_the_field(fw, keys, rows, tab, key, target):
+    ui, sv, pages = library_search(fw, tab is not None, rows)
+    pages.ints[b'active'] = tab or 0
+    if rows:
+        end = rows - 1 if key == KEY_NEXT else 0
+        select(fw, sv, end)
+        assert keys(key) == STOP and keys(key, O['EDGE_PAUSE_MS'] - 1) == STOP
+        assert sv.ints[SEL] == end and not ui.clicks
+    assert keys(key, O['EDGE_PAUSE_MS']) == STOP
+    assert ui.clicks == [(target, EVT_CLICK)]
+    assert not fw.calls('prev_quick_click') and not fw.calls('next_quick_click')
+
+
+def test_library_search_history_still_opens_by_wheel(fw, keys):
+    ui, sv, _ = library_search(fw, rows=3)
+    select(fw, sv, 0)
+    assert keys(KEY_NEXT) == STOP and keys(KEY_CENTER, 100) == STOP
+    keys.clock.now += O['DOUBLE_CLICK_MS']
+    ui.fire('navigation__confirm_center')
+    assert ui.clicks == [(b'row1', EVT_CLICK)]
+
+
+def test_search_alternates_taps_and_turns_and_return_keeps_the_query(fw, keys, st):
+    ui, _, _ = library_search(fw)
+    st('touch_mode').value = 1
+    edit = ui.top.find(b'search_edit')
+    edit.utf8 = b'abc'
+    _, kb, _ = typing(fw, on=0, ui=ui)
+    fw.mock('widget_index_of', lambda w, *_: ui.by[w].parent.children.index(ui.by[w]))
+    tap = fw.fn('ringnav_dispatch', C.c_int, C.c_void_p, C.c_void_p)
+    for name, step, next_key in [(b'shift', KEY_NEXT, b'pqrs'), (b'sym', KEY_PREV, b'action')]:
+        tap(kb.find(name).p, key_event(0, EVT_CLICK))
+        assert keys(step) == STOP and keys(KEY_CENTER) == STOP
+        assert ui.clicks[-2:] == [(name, EVT_CLICK), (next_key, EVT_CLICK)]
+    assert keys(KEY_PLAY) == 0  # normal playback
+    assert keys(KEY_RETURN) == STOP and len(fw.calls('input_method_request')) == 1
+    assert edit.utf8 == b'abc' and not fw.calls('navigator_back')
+
+
+def test_wheel_typing_scrolls_through_all_rows_and_centre_clicks_the_key(fw, keys):
+    ui, kb, panel = typing(fw)
+    canvas = Canvas(fw)
+    focus = fw.var('kb_focus', C.c_void_p)
+    assert focus.value == kb.find(b'.').p
+    fw.fn('kb_wheel_paint', None, C.c_void_p, C.c_void_p)(focus.value, canvas.p)
+    assert 'canvas_fill_rect' in canvas.drawn and canvas.fill() == 0xff123456
+    buttons = [key for line in panel.children[0].children for key in line.children]
+    for step in (KEY_NEXT, KEY_PREV):
+        for button in (buttons if step == KEY_NEXT else [buttons[0], *buttons[:0:-1]]):
+            assert focus.value == button.p and keys(KEY_CENTER, 100) == STOP
+            assert ui.clicks[-1] == (button.name, EVT_CLICK)
+            assert keys(step, 100) == STOP
+        assert focus.value == buttons[0].p
+    assert not screen_offs(fw) and not fw.calls('input_method_request')
+    # Touch and wheel page changes both go through the panel, including a direct jump to numbers.
+    panel.ints[b'active'] = 1
+    ui.emit(panel, O['EVT_VALUE_CHANGED'])
+    assert keys(KEY_CENTER) == STOP and ui.clicks[-1] == (b'1', EVT_CLICK)
+    assert keys(KEY_NEXT) == STOP and keys(KEY_CENTER) == STOP and ui.clicks[-1] == (b'2', EVT_CLICK)
+
+
+def test_wheel_typing_reaches_only_live_pinyin_candidates_and_returns_to_the_keypad(fw, keys):
+    ui, kb, panel = typing(fw)
+    focus = fw.var('kb_focus', C.c_void_p)
+    strip = kb.add(W(ui, 'candidates', 'candidates', w=100))
+    syllable = strip.add(W(ui, 'button', 'ni', text='ni', w=40))
+    hanzi = strip.add(W(ui, 'button', 'choice', text='你', x=80, w=40))
+    strip.add(W(ui, 'button', 'unused', text='old')).visible = 0
+    panel.children[0].name = b'chinese'
+    ui.emit(panel, EVT_VALUE_CHANGED)
+    assert keys(KEY_PREV) == STOP and focus.value == hanzi.p and strip.ints[b'xoffset'] == 20
+    assert keys(KEY_PREV) == STOP and focus.value == syllable.p and strip.ints[b'xoffset'] == 0
+    assert keys(KEY_NEXT) == STOP and keys(KEY_CENTER) == STOP
+    assert ui.clicks == [(b'choice', EVT_CLICK)] and focus.value == kb.find(b'.').p
+    assert keys(KEY_PREV) == STOP and focus.value == hanzi.p
+    ui.emit(kb, O['EVT_POINTER_UP_BEFORE'])  # a tap can replace the suggestions
+    assert focus.value == kb.find(b'.').p
+    assert keys(KEY_PREV) == STOP
+    hanzi.visible = 0
+    assert keys(KEY_CENTER) == STOP and len(ui.clicks) == 1
+    syllable.set_text('')
+    assert keys(KEY_PREV) == STOP and focus.value == kb.find(b'space').p
+
+
+@pytest.mark.parametrize('on, name', [(0, 'kb_default_t9'), (2, 'kb_default_t9'), (1, 'other_keyboard')])
+def test_wheel_typing_needs_a_saved_opt_in_and_the_shared_keyboard(fw, keys, on, name):
+    ui, kb, panel = typing(fw, on, name=name)
+    assert keys(KEY_NEXT) == 0 and keys(KEY_CENTER) == STOP and not ui.clicks
+    assert keys(KEY_RETURN) == STOP and fw.calls('input_method_request')
+
+
+def test_wheel_typing_only_while_frontmost_and_lit(fw, keys):
+    ui, kb, panel = typing(fw)
+    ui.window('volume_dialog', 'dialog')
+    assert keys(KEY_CENTER) == 0 and not ui.clicks
+    ui.top = kb
+    lit = fw.var('g_backlight_status', C.c_ubyte)
+    lit.value = 0
+    keys(KEY_NEXT)
+    keys(KEY_PLAY)
+    assert len(fw.calls('stock_keyup_trampoline')) == 3
+    lit.value = 1
+    assert keys(KEY_CENTER) == STOP and ui.clicks == [(b'.', EVT_CLICK)]
+    ui.emit(kb, O['EVT_DESTROY'])
+    assert not fw.var('kb_focus', C.c_void_p).value
+    assert keys(KEY_NEXT) == 0  # even if a new window reuses the old address
+    assert keys(KEY_CENTER) == STOP and len(ui.clicks) == 1
+
+
+@pytest.mark.parametrize('edit', ['search_edit', EDIT_NAME, 'playlist_name'])
+@pytest.mark.parametrize('hold', [False, True])
+def test_wheel_typing_return_closes_the_edit_and_keeps_the_page(fw, keys, edit, hold):
+    ui, kb, panel = typing(fw, edit=edit)
+    if hold:
+        C.c_ubyte.from_address(O['RETURN_RELEASE_LATCH']).value = 1
+        assert fw.fn('compact_now_playing', C.c_int)() == 0
+    else:
+        assert keys(KEY_RETURN) == STOP
+    assert len(fw.calls('input_method_request')) == 1
+    assert not fw.calls('navigator_back_to_home') and not fw.calls('navigator_to')
+    assert bool(fw.calls('widget_set_text_utf8')) == (edit == EDIT_NAME)
 
 
 def test_a_key_stock_takes_is_stocks_and_ends_the_run(fw, keys, st):
@@ -3563,43 +4245,34 @@ def test_the_sleep_timers_two_fields(fw, keys):
     keys(KEY_PREV, 10)
     assert index(top, 'tselector_min') == 29
     centre(ui, keys)
-    centre(ui, keys)
     assert ui.clicks == [(b'btn_enter', EVT_CLICK)]
 
 
-def test_a_side_button_onto_the_sleep_timers_ok_drops_a_pending_centre(fw, keys):
+def test_return_cancels_a_pending_centre_on_the_sleep_timers_minutes(fw, keys):
     ui = Ui(fw)
     top = time_window(ui, 'sleepshutdown_page')
     top.find(b'time').add(W(ui, 'view', 'view_sleep'))
-    top.ints[b'_edit_field'] = 1  # the minute, its last field
+    top.ints[b'_edit_field'] = 1
+    keys(KEY_CENTER)
+    assert ui.due('setting_edit__edit_single')
+    keys(KEY_RETURN, 10)
+    assert not ui.due('setting_edit__edit_single') and not ui.clicks
+
+
+def test_a_side_button_onto_the_sleep_timers_minutes_drops_a_pending_centre(fw, keys):
+    ui = Ui(fw)
+    top = time_window(ui, 'sleepshutdown_page')
+    top.find(b'time').add(W(ui, 'view', 'view_sleep'))
     keys(KEY_CENTER)
     keys(KEY_FWD_BTN, 10)
-    assert field(top) == 2  # OK is next
+    assert field(top) == 1
     keys.clock.now += O['DOUBLE_CLICK_MS']
     for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
-    assert field(top) == 2 and ui.clicks == []  # the Centre from before the key doesn't press it
+    keys(KEY_FWD_BTN, 10)
+    assert field(top) == 1 and ui.clicks == []
     centre(ui, keys)
-    assert ui.clicks == [(b'btn_enter', EVT_CLICK)]  # a Centre of its own does
-
-
-def no_toolbar(fw, st):
-    """theme_boot's geometry set as an iPod theme's: no stock toolbar (geom_vals' toolbar 0)."""
-    names = host.tools_theme.GEOM_VALS
-    table = (C.c_short * (fw.sizes['theme_engine__geom_vals'] // 2)).in_dll(fw.lib, 'theme_engine__geom_vals')
-    st('geom').value = next(g for g in range(len(table) // len(names)) if not table[g * len(names) + names.index('toolbar')])
-
-
-def test_the_sleep_timer_switched_off_has_its_row_to_switch(fw, keys, st):
-    no_toolbar(fw, st)
-    ui = Ui(fw)
-    top = time_window(ui, 'sleepshutdown_page')
-    top.find(b'time').add(W(ui, 'view', 'view_sleep')).visible = 0  # only the switch's row shows
-    top.add(W(ui, 'image', 'img_switch'))
-    centre(ui, keys)
-    assert ui.due('settings__switch_due') and field(top) == 0
-    ui.fire('settings__switch_due')
-    assert ui.clicks == [(b'img_switch', EVT_CLICK)]
+    assert ui.clicks == [(b'btn_enter', EVT_CLICK)]
 
 
 class Canvas:
@@ -3697,6 +4370,15 @@ def open_time(fw, ui, twelve=True, at=(4, 2, 4, 21, 5)):
     return top, title
 
 
+def test_after_a_swipe_to_the_time_the_wheel_turns_the_hour_and_no_hidden_month(fw, keys, classic):
+    """A 12-hour clock's page has six fields, its AM or PM the last."""
+    top, _ = open_time(fw, Ui(fw))
+    top.ints[b'_edit_field'] = 1  # the month
+    top.find(b'slide_view').ints[b'value'] = 1  # swiped to the time
+    keys(KEY_NEXT)
+    assert (index(top, 'tselector_hour'), index(top, 'tselector_month')) == (22, 2)
+
+
 DATE = {b'tselector_year': 2022, b'tselector_month': 1, b'tselector_day': 1}  # what each stock selector's option 0 means
 
 
@@ -3745,6 +4427,18 @@ def test_classic_twelve_hour_has_an_am_pm_cell_that_crosses_noon(fw, keys, class
     assert index(top, 'tselector_hour') == 21 and field(top) == 5
     ui.emit(ampm[0], EVT_CLICK)
     assert index(top, 'tselector_hour') == 9
+
+
+@pytest.mark.parametrize('hour, other', [(12, 0), (0, 12), (23, 11)])
+def test_am_pm_moves_half_a_day_at_noon_and_midnight_too_and_stays_there(fw, keys, classic, hour, other):
+    """The selector tells the window of the change AM/PM made (EVT_VALUE_CHANGED), which must not be taken for a drag."""
+    ui = Ui(fw)
+    top, _ = open_time(fw, ui, at=(4, 2, 4, hour, 5))
+    ampm, = [w for w in top.find(b'time').children if w.kind == b'image']
+    for want in other, hour:
+        ui.emit(ampm, EVT_CLICK)
+        ui.emit(top.find(b'tselector_hour'), EVT_VALUE_CHANGED)
+        assert index(top, 'tselector_hour') == want
 
 
 def test_classic_twenty_four_hour_has_no_am_pm(fw, keys, classic):
@@ -3821,6 +4515,29 @@ def test_a_twelve_hour_drag_keeps_the_hours_half(fw, keys, classic):
     hour.int(SELECTOR_INDEX, 8)  # the drag landed on 8, in the AM half
     ui.emit(hour, EVT_VALUE_CHANGED)
     assert index(top, 'tselector_hour') == 20 and field(top) == 3
+
+
+@pytest.mark.parametrize('name, to', [('tselector_day', 5), ('tselector_min', 40), ('tselector_month', 0)])
+def test_a_drag_of_another_field_leaves_the_hour(fw, keys, classic, name, to):
+    ui = Ui(fw)
+    top, _ = open_time(fw, ui, at=(4, 2, 4, 21, 5))  # 9 PM
+    dragged = top.find(name.encode())
+    dragged.int(SELECTOR_INDEX, to)
+    ui.emit(dragged, EVT_VALUE_CHANGED)
+    assert (index(top, name), index(top, 'tselector_hour')) == (to, 21)
+    top.ints[b'_edit_field'] = 3
+    ui.emit(top.find(b'slide_view'), EVT_VALUE_CHANGED)  # a swipe: the drag is not taken for a new one
+    assert field(top) == 3
+
+
+def test_the_wheel_on_the_minute_leaves_the_hour_in_its_half(fw, keys, classic):
+    ui = Ui(fw)
+    top, _ = open_time(fw, ui, at=(4, 2, 4, 21, 5))  # 9 PM
+    top.ints[b'_edit_field'] = 4
+    top.find(b'slide_view').ints[b'value'] = 1
+    keys(KEY_NEXT)
+    ui.emit(top.find(b'tselector_min'), EVT_VALUE_CHANGED)  # the selector tells the window of the wheel's change too
+    assert (index(top, 'tselector_min'), index(top, 'tselector_hour')) == (6, 21)
 
 
 def test_a_swipe_alone_changes_no_field(fw, keys, classic):
@@ -4002,6 +4719,116 @@ def test_a_dark_wheel_turn_keeps_stocks_pace(fw, stock_bytes, st):
     assert loop(1) == [O['DARK_IDLE_SLEEP_MS']]
 
 
+class CoversLoop(Loop):
+    """Cover Flow's page open on the library's covers, eight albums, under the UI loop's own pass."""
+    SLIDE_INDEX, SLIDE_SPACER = 0x78, 0x84
+
+    def __init__(self, fw, stock_bytes):
+        from test_coverflow import CLASSIC, COVERS, Fx, Rec, Th, cf, deque_of, themed
+        super().__init__(fw, stock_bytes)
+        themed(fw, CLASSIC)
+        fw.fn('cf_restyle', None)()
+        self.recs = [Rec(n, artist='Band') for n in 'ABCDEFGH']
+        deque_of(fw, self.recs)
+        fw.mock('slide_menu_item_width', lambda *_: 100)
+        self.slide, name, artist = (self.page.add(W(self.ui, k)) for k in ('slide_menu', 'label', 'label'))
+        self.slide.int(self.SLIDE_SPACER, 10)
+        fw.mock('slide_menu_set_value', lambda w, i, *_: self.slide.int(self.SLIDE_INDEX, i) or 0)
+        for _ in self.recs:
+            self.slide.add(W(self.ui, 'image'))
+        c = cf(fw)
+        c.page, c.slide, c.name, c.artist, c.albums, c.screen = self.page.p, self.slide.p, name.p, artist.p, 0x5000, COVERS
+        fw.var('fx', Fx).frame = 1
+        self.raw, self.travel, self.held = (fw.var(f'wheel_{k}', C.c_int) for k in ('raw', 'travel', 'held'))
+        self.th = fw.var('th', Th)
+
+    def turn(self, units, ms=17):
+        """A pass ms later, the wheel turned units more since the last: whether it kept the screen lit, and its clicks."""
+        self.travel.value += units
+        self.fw.var('fw_log_n', C.c_int).value = 0  # the log of stub calls holds 8192
+        self(ms)
+        asked = self.fw.calls()
+        return [('reset_poweroptions_timer', (1, 1, 1)) in [(n, tuple(a[:3])) for n, a in asked], [n for n, _ in asked].count('buzzeer_switch')]
+
+    def touch(self):
+        """The page takes the wheel and a finger comes to rest on it."""
+        self.fw.var('wheel_frame_at', C.c_uint).value = self.clock.now + 1000  # its frames keep coming
+        self.turn(0)
+        self.held.value = 1
+        self.turn(0, 50), self.turn(0, 50)
+
+    def lift(self):
+        self.held.value = 0
+
+    def index(self):
+        return self.slide.int(self.SLIDE_INDEX)
+
+
+@pytest.fixture
+def covers(fw, stock_bytes):
+    loop = CoversLoop(fw, stock_bytes)
+    yield loop
+    for v in (loop.raw, loop.travel, loop.held):
+        v.value = 0
+
+
+def test_the_wheel_turns_cover_flow_s_covers(fw, st, covers):
+    """docs/internals.md: every UI pass while the covers are open. No key event comes, so the turn itself keeps the
+    screen lit and the loop awake, and each album passed clicks."""
+    covers.touch()
+    assert covers.raw.value == 2 and not covers.th.on
+    clicks = 0
+    for _ in range(10):  # clockwise: on through the albums
+        lit, click = covers.turn(-6)
+        clicks += click
+        assert lit and st('last_input', C.c_uint).value == covers.clock.now
+    covers.lift()
+    rest = [covers.turn(0) for _ in range(200)]
+    assert not any(lit for lit, _ in rest) and not covers.th.on  # landed
+    assert covers.index() == clicks + sum(click for _, click in rest) > 0
+
+
+@pytest.mark.parametrize('why', ['a key just pressed', 'return', 'no finger', 'rating', 'dark'])
+def test_a_turn_that_isn_t_cover_flow_s_moves_no_cover_then_or_later(fw, st, covers, why):
+    """docs/internals.md: the gates ticks have, for raw travel; the rating picker over the covers has the wheel itself."""
+    covers.touch()
+    frame, mute = fw.var('wheel_frame_at', C.c_uint), fw.var('wheel_mute', C.c_int)
+    lockout, lit = C.c_byte.from_address(O['KEY_LOCKOUT']), fw.var('g_backlight_status', C.c_ubyte)
+    fresh = frame.value
+
+    def gate(on):
+        if why == 'a key just pressed':
+            lockout.value = 8 * on
+        elif why == 'return':
+            mute.value = on
+        elif why == 'no finger':
+            frame.value = covers.clock.now - O['WHEEL_FRESH_MS'] if on else fresh
+        elif why == 'rating':
+            st('rate_on', C.c_void_p).value = covers.page.p if on else None
+        else:
+            lit.value = not on
+    gate(1)
+    for _ in range(10):
+        assert covers.turn(-6) == [False, 0]
+    assert covers.raw.value == (0 if why in ('rating', 'dark') else 2)
+    gate(0)
+    for _ in range(20):
+        covers.turn(0)
+    assert not covers.th.on and covers.index() == 0
+    for _ in range(10):
+        covers.turn(-6)
+    assert covers.th.on and covers.th.goal > 0
+
+
+def test_the_wheel_is_ticks_again_once_cover_flow_is_left(fw, covers):
+    from test_coverflow import cf
+    covers.touch()
+    c = cf(fw)
+    c.slide = c.page = 0
+    covers.turn(-6)
+    assert covers.raw.value == 0
+
+
 def test_dark_a_pass_clicks_once(fw, stock_bytes):
     loop, buzzer = Loop(fw, stock_bytes, lit=False), Buzzer(fw, lit=False)
     buzzer.click(1), buzzer.click(1)  # two ticks one idle slept through
@@ -4179,6 +5006,173 @@ class Input:
         if kind not in (DOWN, UP, LONG):
             struct.pack_into('<ii', e, O['EVENT_X'], x, y)
         return self.send(self.ui.wm.p, e)
+
+
+@pytest.mark.parametrize('first, second', [(KEY_CENTER, KEY_RETURN), (KEY_RETURN, KEY_CENTER)])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_centre_return_cancels_the_hold_and_toggles_quick_settings_after_both_releases(fw, stock_bytes, first, second, reverse):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=14)
+    keys.ui.window('playing_page')
+    up = (second, first) if reverse else (first, second)
+    timer = fw.fn('ringnav_hold_timer', C.c_uint, C.c_void_p, C.c_void_p, C.c_uint, C.c_int)
+    start = fw.var('fw_ctx_g_pressdown_y', C.c_int)
+    start.value = 210
+    pulls, releases = [], []
+    fw.mock('on_wm_tsmove_fun', lambda *_: pulls.append(start.value))
+    rim = fw.fn('rim_centre', C.c_int, C.c_uint)
+
+    def stock(wm, e, *_):
+        kind, key = (C.c_int.from_address(e + at).value for at in (EVENT_TYPE, EVENT_KEY))
+        keys.stock.append((kind, key))
+        if kind == UP:
+            releases.append(rim(key))
+        return 0
+
+    fw.mock('stock_input_trampoline', stock)
+    keys(DOWN, first)
+    hold = timer(None, None, 1000, first)
+    assert hold in keys.ui.timers
+    keys(DOWN, second, 90)
+    assert hold not in keys.ui.timers
+    for _ in range(5):
+        keys(DOWN, first, 210), keys(DOWN, second, 10)
+    keys(LONG, first), keys(LONG, second)
+    keys(UP, up[0], 10)
+    assert pulls == []
+    keys(UP, up[1], 40)
+    assert keys.stock == [(DOWN, first), (UP, first)] and releases == [1]
+    assert pulls == [0] and start.value == 210
+    quick = keys.ui.window('statusbar_dialog', 'dialog')
+    keys(DOWN, second, 900), keys(DOWN, first, 60), keys(UP, first, 100), keys(UP, second)
+    assert [c[1][0] for c in fw.calls('dialog_quit')] == [quick.p] and pulls == [0]
+    keys(DOWN, first, 900), keys(UP, first, 100)
+    assert releases == [1, 1, 0] and keys.stock[-2:] == [(DOWN, first), (UP, first)]
+
+
+@pytest.mark.parametrize('value, page', [(15, b'systemset/sysset_page'), (16, b'playset/playset_page'),
+                                         (17, b'playset/equalizer_page'), (22, b'dialog/sortselect_dialog'),
+                                         (7, b'localmusic/playlist_page'), (13, b'systemset/sleepshutdown_page')])
+def test_centre_return_opens_the_selected_page(fw, stock_bytes, value, page):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=value)
+    opened = []
+    for fn in ('navigator_to', 'navigator_to_with_context'):
+        fw.mock(fn, lambda path, *_: opened.append(C.string_at(path)))
+    keys(DOWN, KEY_RETURN), keys(DOWN, KEY_CENTER, 140), keys(UP, KEY_RETURN, 10), keys(UP, KEY_CENTER, 50)
+    assert opened == [page] and not fw.calls('on_wm_tsmove_fun')
+
+
+def sound_gesture(fw, stock_bytes, target, **settings):
+    keys = Input(fw, stock_bytes)
+    ui = keys.ui
+    top: W = ui.wm.add(ui.window('playing_page'))
+    config = Config(fw, CENTRERETURN=target, **settings)
+    fw.mock('label_create', lambda w, x, y, width, h, *_: ui.by[w].add(W(ui, 'label', x=x, y=y, w=width, h=h)).p)
+
+    def press():
+        keys(DOWN, KEY_CENTER, 350), keys(DOWN, KEY_RETURN, 40), keys(UP, KEY_CENTER, 20), keys(UP, KEY_RETURN)
+        assert ui.top is top and not fw.calls('navigator_back') and not fw.calls('navigator_to_with_context')
+        return top.children[-1].utf8.decode()
+
+    return ui, config, press
+
+
+def test_centre_return_cycles_crossfeed_in_place_replacing_one_nonmodal_notice(fw, stock_bytes):
+    ui, _, press = sound_gesture(fw, stock_bytes, 18)
+    assert [press() for _ in range(4)] == ['Crossfeed: Low', 'Crossfeed: Medium', 'Crossfeed: High', 'Crossfeed: Off']
+    assert len(ui.top.children) == 1 and len(ui.due('dialogs__notice_end')) == 1
+    label = ui.top.children[0]
+    assert any(args[:2] == (label.p, 0) for _, args in fw.calls('widget_set_sensitive'))
+    ui.fire('dialogs__notice_end')
+    assert fw.calls('widget_destroy')[-1][1][0] == label.p
+    assert press() == 'Crossfeed: Low'
+    ui.emit(label, O['EVT_DESTROY'])  # a late destroy for the previous notice
+    assert ui.due('dialogs__notice_end')
+    ui.emit(ui.top.children[-1], O['EVT_DESTROY'])  # the page closes before its timer
+    assert not ui.due('dialogs__notice_end')
+
+
+def test_centre_return_explains_when_the_other_headphone_effect_pauses_or_resumes(fw, stock_bytes):
+    ui, config, press = sound_gesture(fw, stock_bytes, 19, CROSSFEED=2)
+    assert press() == 'Realistic Surround: On\nCrossfeed: Paused'
+    assert press() == 'Realistic Surround: Off\nCrossfeed: Medium'
+    assert press() == 'Realistic Surround: On\nCrossfeed: Paused'
+    config.values[b'CENTRERETURN'] = b'18'
+    assert press() == 'Crossfeed: Medium\nRealistic Surround: Paused'
+    assert press() == 'Crossfeed: High'
+    assert press() == 'Crossfeed: Off\nRealistic Surround: On'
+    assert press() == 'Crossfeed: Low\nRealistic Surround: Paused'
+    assert len(ui.top.children) == 1
+    fw.mock('write_int_config', lambda *_: -1)
+    assert press() == 'Could not save setting'
+    fw.mock('write_int_config', lambda *_: 0)
+    assert press() == 'Crossfeed: Medium'
+
+
+def test_centre_return_explains_how_to_hear_smart_at_the_default_width(fw, stock_bytes):
+    _, _, press = sound_gesture(fw, stock_bytes, 20)
+    assert press() == 'Smart Width: On\nSet Stereo Width above 100%'
+    assert press() == 'Smart Width: Off'
+
+
+def test_centre_return_width_and_dynamics_keep_the_percentage_and_each_other(fw, stock_bytes):
+    from test_crossfade import Shared
+    ui, config, press = sound_gesture(fw, stock_bytes, 20, STEREOWIDTH=16)
+    shared = Shared(fw)
+    assert press() == 'Smart Width: On'
+    width = 256 | (17 << 3)
+    assert shared['/tmp/q2crossfeed'] == width
+    config.values[b'CENTRERETURN'] = b'21'
+    for level, name in [(1, 'Low'), (2, 'High'), (0, 'Off'), (1, 'Low')]:
+        assert press() == 'Dynamics: ' + name
+        assert shared['/tmp/q2crossfeed'] == width | (level << 9)
+    config.values[b'CENTRERETURN'] = b'20'
+    assert press() == 'Smart Width: Off'
+    fw.mock('write_int_config', lambda *_: -1)
+    assert press() == 'Could not save setting'
+    assert shared['/tmp/q2crossfeed'] == (17 << 3) | 512
+    assert len(ui.top.children) == 1
+
+
+@pytest.mark.parametrize('case', ['single', 'successive', 'late', 'off', 'wake', 'dark', 'locked', 'game',
+                                  'prompt', 'keyboard', 'touch', 'animating', 'changed', 'other edge', 'ghost'])
+def test_centre_return_leaves_unrelated_presses_and_protected_screens_alone(fw, stock_bytes, st, case):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=11 if case == 'off' else 14)
+    if case == 'prompt':
+        keys.ui.window('confirminfo_dialog', 'dialog')
+    if case == 'keyboard':
+        keys.ui.window('keyboard', 'keyboard')
+    if case == 'game':
+        fw.var('addon__gm', C.c_int).value = 78
+    if case == 'locked':
+        fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
+    if case == 'dark':
+        fw.var('g_backlight_status', C.c_ubyte).value = 0
+    if case == 'wake':
+        st('woke_at', C.c_uint).value = keys.clock.now
+    if case == 'ghost':
+        st('return_up', C.c_uint).value = keys.clock.now
+    if case == 'animating':
+        keys.ui.animating = 1
+    if case == 'touch':
+        fw.mock('window_manager_get_pointer_pressed', lambda *_: 1)
+    keys(DOWN, KEY_CENTER)
+    if case == 'other edge':
+        keys(DOWN, KEY_PLAY, 20)
+    if case == 'successive':
+        keys(UP, KEY_CENTER, 40)
+    if case != 'single':
+        keys(DOWN, KEY_RETURN, 600 if case == 'late' else 50)
+        keys(UP, KEY_RETURN, 30)
+    if case == 'changed':
+        keys.ui.window('another_page')
+    if case != 'successive':
+        keys(UP, KEY_CENTER, 50)
+    assert not fw.calls('on_wm_tsmove_fun')
+    if case == 'off':
+        assert keys.stock == [(DOWN, KEY_CENTER), (DOWN, KEY_RETURN), (UP, KEY_RETURN), (UP, KEY_CENTER)]
 
 
 @pytest.mark.parametrize('age, passes', [(0, True), (O['WHEEL_FRESH_MS'] - 1, True), (O['WHEEL_FRESH_MS'], False), (-5, True)])
@@ -4531,6 +5525,49 @@ def test_a_second_next_on_the_restart_toast_skips(fw, keys, age, skipped):
     assert not fw.calls('prev_quick_click')
 
 
+@pytest.mark.parametrize('asked, skipped', [(0, 1), (1, 0)])  # the button that asked: Previous, or Next
+def test_a_second_previous_on_the_restart_toast_goes_back(fw, keys, asked, skipped):
+    """docs/internals.md: a second press of the same key goes ahead."""
+    ui = Ui(fw)
+    ui.window('msginfo_dialog', 'dialog')
+    fw.var('playback__restart_at', C.c_uint).value = keys.clock.now - 1000
+    fw.var('playback__restart_key', C.c_int).value = asked
+    assert (keys(KEY_BACK_BTN) == STOP) == bool(skipped) and len(fw.calls('prev_quick_click')) == skipped
+    assert not fw.calls('next_quick_click')
+
+
+# The pages with keys of their own: each page's tests call its function; here its presses come from the buttons.
+def test_crossfade_s_page_gets_the_wheel_and_centre_from_the_buttons(fw, keys, stock_gapless):
+    from test_crossfade import opened
+    page, timers = opened(fw, 0, {'XFADE': 1, 'XFADESEC': 5}), []
+    fw.mock('timer_add', lambda fn, *_: timers.append(fn) or 5)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    seconds, on = page.label(), page.switch()
+    assert keys(KEY_NEXT) == STOP and page.label() != seconds
+    assert keys(KEY_PREV, 200) == STOP and page.label() == seconds
+    assert keys(KEY_CENTER, 200) == STOP
+    C.CFUNCTYPE(C.c_int, C.c_void_p)(timers[-1])(None)  # no second press: the screen stays on
+    assert page.switch() != on
+
+
+def test_the_eq_page_gets_the_wheel_from_the_buttons(fw, keys):
+    from test_peq_page import page
+    p = page(fw).open()
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    focus = p.e3.focus
+    assert keys(KEY_NEXT) == STOP and p.e3.focus == focus + 1
+    assert keys(KEY_PREV) == STOP and p.e3.focus == focus
+
+
+def test_the_wheel_sets_a_page_s_brightness_though_the_pull_down_s_is_the_volume(fw, keys):
+    """docs/internals.md: Quick Settings' switch (QSVOLUME) is its own wheel's."""
+    Config(fw, QSVOLUME=b'1')
+    ui = Ui(fw)
+    slider_window(ui)
+    assert keys(KEY_NEXT) == STOP and ui.clicks == [(b'img_add', EVT_CLICK)]
+
+
 def slides_page(ui):
     top = ui.window('games_page')
     menu = top.add(W(ui, 'slide_menu', 'menu', h=200))
@@ -4545,6 +5582,19 @@ def test_a_slide_menu_page_steps_its_slides(fw, keys, key, stub):
     ui = Ui(fw)
     menu = slides_page(ui)
     assert keys(key) == STOP and [c[1][0] for c in fw.calls(stub)] == [menu.p]
+
+
+def test_a_seek_app_s_page_gets_its_scrub_from_the_buttons(fw, keys):
+    from test_source import on_top, scrubbing
+    src, np, _ = scrubbing(fw)
+    on_top(fw, b'sourcenp_page')
+    kind = C.create_string_buffer(b'window')
+    fw.mock('widget_get_type', lambda *_: C.addressof(kind))
+    fw.mock('window_manager_get_top_window', lambda *_: np.ui.page)
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    assert keys(KEY_CENTER) == keys(KEY_CENTER) == STOP and np.ui.scrub
+    start = np.ui.scrub_ms
+    assert keys(KEY_NEXT) == STOP and np.ui.scrub_ms == start + 5000
 
 
 def test_an_overdue_click_that_locks_the_screen_drops_the_next_centre(fw, keys):

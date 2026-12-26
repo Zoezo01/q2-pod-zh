@@ -1,6 +1,6 @@
-/* Split Artists and Split Genres (Playback → Library & Folders; docs/internals.md "Split artists
- * and genres"): a tag naming several artists ("A; B", "A feat. B") or genres ("Rock; Pop") is
- * listed under each name, and each name's songs and albums include the songs that name it. The
+/* Split Artists and Split Genres (Library & Folders → Tags & Sorting; docs/internals.md "Split
+ * artists and genres"): a tag naming several artists ("A; B", "A feat. B") or genres ("Rock; Pop")
+ * is listed under each name, and each name's songs and albums include the songs that name it. The
  * rules are fixed. Artists split on ";", on " / " (the spaces TagLib puts between values) and on
  * the words feat., ft. and featuring as whole words, case aside, also in brackets ("A (feat. B)").
  * Genres split on ";" and " / " only. So AC/DC, Simon & Garfunkel, Earth, Wind & Fire, Tyler, the

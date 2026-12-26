@@ -434,7 +434,7 @@ def judge(text, lits, views, anchors=(), home=None, table=False, prose=False):
       told   a file about the binary judged the value an address
       line   every literal on its line, two or more, is word-aligned in the binary's code
       note   it is in a comment
-    Past 0x40 bytes the last three count only for the file's binaries: home, and any with three solid
+    Of these, near past 0x40 bytes, line and note count only for the file's binaries: home, and any with three solid
     literals in the file. Of two binaries with weak evidence home has it, then the only one named as an owner
     ("demo's") in the 60 characters before the literal, then one a file about it judged the value for, then the file's. A
     literal two binaries still claim alike goes to home, else to the binary of the nearest literal with solid
@@ -523,7 +523,7 @@ def judge(text, lits, views, anchors=(), home=None, table=False, prose=False):
 DATA = ('.rodata', '.data', '.data.rel.ro', '.bss', '.sbss', '.got')
 # The binary a file is about, first match; in a table of patch sites every literal in the binary's range is its address.
 HOMES = ((r'tools/peq\.py', 'hciplayer', True), (r'tools/(build|ipod)\.py|patch/ipod\.json', 'demo', True),
-         (r'patch/(peq_player|crossfeed|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
+         (r'patch/(peq_player|crossfeed|stereo|surround|night_listening|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
          (r'patch/', 'demo', False))
 
 def about(rel):

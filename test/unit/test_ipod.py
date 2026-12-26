@@ -357,23 +357,41 @@ def test_card_widgets_match_the_layout(col):
     parent = {c[2].get('name'): node[2].get('name') for node in ipod.walk(root) for c in node[3]}
     lock = (ipod.ROOT/'patch/lockscreen.c').read_text()
     home = {view[2]['name']: view for view in ipod.home_list('home', ipod.HOME_ROWS, ipod.SET0)[3][0][3]}
-    assert len(CARD_WIDGETS) == 28 and CARD_WIDGETS[0][1] == 'img_cover' and CARD_WIDGETS[6][1] == 'label_ipod_pos'  # card_rules.c's ART, POS
-    assert [name for page_id, name, *_ in CARD_WIDGETS[-7:] if page_id == 'CARD_HOME'] == list(home)  # its HOME
+    assert len(CARD_WIDGETS) == 33 and CARD_WIDGETS[0][1] == 'img_cover' and CARD_WIDGETS[6][1] == 'label_ipod_pos'  # card_rules.c's ART, POS
+    assert [name for page_id, name, *_ in CARD_WIDGETS[-8:] if page_id == 'CARD_HOME'] == list(home)  # its HOME
+    bars = ['label_playtime', 'label_ipod_remain', 'slider_play', 'slider_vol']
+    assert [row[1] for row in CARD_WIDGETS[8:12]] == bars
+    assert [row[1] for row in CARD_WIDGETS[12:16]] == ['slide_indicator1', 'scroll_lrc', 'view_info', 'visualizer']
+    room_h = 320 - (other if col else ipod.SET0).bar
     for page_id, name, acts, font, box in CARD_WIDGETS:
-        box = OTHER_POS if col and name == 'label_ipod_pos' else box
+        if col and name == 'label_ipod_pos': box = OTHER_POS
+        if col and name in bars: box = [375, 294]
         assert (box != [0] * 2) == bool(acts & {'CR_MOVE', 'CR_SIZE'}) and bool(font) == ('CR_FONT' in acts), name
         if page_id == 'CARD_HOME':
             assert home[name][3][0][0] == 'hscroll_label' and font == ipod.O['HOME_CAPS_PX'], name
             # the Shortcut row's label is the Shortcut's; Settings is always there
-            assert acts == {'CR_HIDE', 'CR_FONT', 'CR_TEXT'} - {{'btn_rockbox': 'CR_TEXT', 'btn_settings': 'CR_HIDE'}.get(name)}, name
+            assert acts == {'CR_HIDE', 'CR_FONT', 'CR_TEXT'} - {{'btn_rockbox': 'CR_TEXT', 'btn_pinned': 'CR_TEXT', 'btn_settings': 'CR_HIDE'}.get(name)}, name
             continue
         if page_id == 'CARD_LOCK':
             assert f'"{name}"' in lock and box in ([0] * 2, [375, 320]), name
             continue
+        if name == 'slider_vol':
+            assert box == [375, room_h] and '"slider_vol"' in (ipod.ROOT/'patch/volume.c').read_text()
+            continue
+        if name == 'visualizer':
+            assert box == n['slide_view'][1][2:]
+            continue
+        if name in ('img_cover', 'scroll_lrc', 'view_info'):  # both layouts, up to Centred's height
+            assert parent[name] == {'img_cover': 'view_album', 'scroll_lrc': 'view_lrc', 'view_info': 'slide_view'}[name]
+            assert box == [375, ipod.NP_CENT_SLIDE_H - (20 if name == 'scroll_lrc' else 0)]
+            continue
         x, y, w, h = n[name][1]
         if box != [0] * 2:
             up = 'slide_view' if parent[name] == 'view_album' else parent[name]
-            room = n[up][1][2:] if name != 'label_ipod_pos' else [n['img_more'][1][0], n[up][1][3]]
+            room = ([375, 320] if name in ('label_ipod_quality', 'slide_indicator1')
+                    else [375, room_h] if up == 'playing_page'
+                    else n[up][1][2:] if name != 'label_ipod_pos'
+                    else [n['img_more'][1][0], n[up][1][3]])
             assert box == [*room] and x + w <= box[0] and y + h <= box[1], name
         built = n[name][2].get('style:normal:font_size')
         if built:
@@ -506,6 +524,19 @@ def test_playing_page_classic_ipod(g):
     assert play[2]['style:normal:text_align_h'] == 'right' and remain[2]['style:normal:text_align_h'] == 'left'
 
 
+def test_classic_keeps_the_complete_text_for_scrolling_info_values():
+    root = playing()
+    fields = ('label_album', 'label_genre', 'label_location', 'label_year')
+    named(root)['view_info'][3] = [w(key, kind='label') for key in fields]
+    ipod.playing_page(root, CLASSIC_NP)
+    n = named(root)
+    for key in fields:
+        value = n[key + '_value']
+        assert n[key][2]['ellipses'] == 'true'
+        assert value[0] == 'hscroll_label' and value[2]['only_focus'] == 'true'
+        assert value[2]['ellipses'] == ('true' if key == 'label_year' else 'false')
+
+
 def test_playing_page_classic_short_reflection(monkeypatch):
     # With a short reflection the page still takes swipes below the art, and the dots fit their parent.
     monkeypatch.setattr(ipod, 'NP_REFLECT', 18)
@@ -635,20 +666,19 @@ def audited(monkeypatch):
     return install
 
 
-def test_playing_original(audited):
-    root = ipod.decode(ipod.playing_stock(audited(stock_page()), original=True))
+def test_centred_with_status_bar(audited):
+    root = ipod.decode(ipod.playing_stock(audited(stock_page()), status_bar=True))
     n = named(root)
     assert root[2].get('fullscreen') != 'true'
-    assert n['slide_view_view'][1] == [80, 0, 225, 290] and n['img_cover'][1] == [22, 8, 180, 180]
-    assert n['img_fav'][1] == [2, 132, 86, 73] and n['img_playmode'][1] == [287, 129, 86, 73]
-    assert n['img_return'][1] == [3, 0, 85, 60] and n['img_more'][1] == [295, 0, 70, 60]
-    assert n['img_playstate'][1] == [52, 38, 120, 120] and n['image_wait'][1] == [165, 70, 54, 54]
-    assert n['slider_play'][1] == [50, 255 - ipod.NP_TOUCH // 2, 290, ipod.NP_TOUCH]
-    assert n['img_repeata'][1] == n['img_repeatb'][1] == [50, 250, 3, 10]
-    assert n['label_playtime'][1] == [52, 266, 48, 14]
-    assert 'label_ipod_remain' not in n and n['label_playlen'][1] == [288, 266, 48, 14]
-    assert n['view_lrc'][2]['self_layout'] == 'default(x=0,y=0,w=100%,h=-20)'
-    assert n['label_lyricmsg'][2]['self_layout'] == 'default(x=0,y=73,w=100%,h=28)'
+    assert n['img_cover'][1] == [96, 8, 183, 183]
+    assert n['slide_view'][1] == [0, 0, 375, 195]
+    assert n['view_album'][3][0] is n['view_buttons']
+    assert n['view_info'][0] == 'clip_view'
+    assert n['view_lrc'][2]['self_layout'] == 'default(x=0,y=8,w=100%,h=-20)'
+    assert n['scrlabel_title'][1] == [20, 199, 335, 24]
+    assert n['label_ipod_quality'][2]['visible'] == 'false'
+    assert n['slide_indicator1'][1] == [0, 245, 375, 10]
+    assert n['slider_play'][1] == [83, 246, 209, 44]
 
 
 def test_playing_stock(audited):
@@ -658,19 +688,24 @@ def test_playing_stock(audited):
     n = named(root)
     art, top, x = ipod.NP_CENT_ART, ipod.NP_CENT_ART_Y, ipod.NP_CENT_BAR_X
     assert root[2]['fullscreen'] == 'true'
-    assert x == (375 - art) // 2 == 75 + (225 - art) // 2  # the art's left edge, in the window and the column
-    assert n['img_cover'][1] == [(225 - art) // 2, top, art, art] and n['img_cover'][2]['style:normal:bg_color'] == '#00000000'
-    assert n['img_playstate'][1] == [(225 - art) // 2 + (art - 120) // 2, top + (art - 120) // 2, 120, 120]
+    assert x == (375 - art) // 2  # the art's left edge, in the window and in the column, which spans it
+    assert n['img_cover'][1] == [x, top, art, art] and n['img_cover'][2]['style:normal:bg_color'] == '#00000000'
+    assert n['img_playstate'][1] == [x + (art - 120) // 2, top + (art - 120) // 2, 120, 120]
     assert n['image_wait'][1] == [x + (art - 54) // 2, top + (art - 54) // 2, 54, 54]
-    assert n['slide_view'][1] == [0, 0, 225, top + art + 4] and n['slide_view_view'][1] == [75, 0, 225, ipod.NP_CENT_DOTS_Y + 10]
+    assert n['slide_view'][1] == [0, 0, 375, top + art + 4] and n['slide_view_view'][1] == [0, 0, 375, ipod.NP_CENT_DOTS_Y + 10]
+    # The icons are the art page's, under the art, and out of the window, where the column would be over them
+    assert n['view_album'][3][0] is n['view_buttons'] and n['view_buttons'] not in root[3]
+    assert [c[2]['name'] for c in n['view_buttons'][3]] == ['img_return', 'img_fav', 'img_more', 'img_playmode']
+    assert all(c[1][0] + c[1][2] <= x or c[1][0] >= x + art for c in n['view_buttons'][3])  # beside the art, not on it
     assert n['scroll_lrc'][2]['self_layout'] == 'default(x=0,y=0,w=100%,h=100%)'
     assert n['view_lrc'][2]['self_layout'] == f'default(x=0,y={top},w=100%,h=-20)'
     y = (n['slide_view'][1][3] - 28) // 2
-    assert n['label_lyricmsg'][1] == [0, y, 225, 28]
+    assert n['label_lyricmsg'][1] == [0, y, 375, 28]
     assert n['label_lyricmsg'][2]['self_layout'] == f'default(x=0,y={y},w=100%,h=28)'
-    assert n['label_album'][1][1] == top and n['label_genre'][1][1] == 16 + top
+    assert n['view_info'][0] == 'clip_view'
+    assert n['label_album'][1][:2] == [75, ipod.NP_CENT_INFO_Y] and n['label_genre'][1][:2] == [77, 16 + ipod.NP_CENT_INFO_Y]
     dots = n['slide_indicator1']
-    assert dots[1] == [0, ipod.NP_CENT_DOTS_Y, 225, 10] and dots[2]['size'] == '6' and dots[2]['spacing'] == '12'
+    assert dots[1] == [0, ipod.NP_CENT_DOTS_Y, 375, 10] and dots[2]['size'] == '6' and dots[2]['spacing'] == '12'
     assert dots[2]['self_layout'] == f'default(x=0,y={dots[1][1]},w=100%,h=10)'
     assert n['view_buttons'][1] == [0, 0, 375, n['slide_view'][1][3]]
     assert (dots[2]['style:normal:selected_fg_color'], dots[2]['style:normal:fg_color']) == ('#FFFFFF', ipod.NP_CENT_DOT_OFF)
@@ -685,6 +720,9 @@ def test_playing_stock(audited):
     left = ipod.NP_CENT_TEXT_X
     assert n['scrlabel_title'][1] == [left, ipod.NP_CENT_TITLE_Y, 375 - 2 * left, 24]
     assert n['scrlabel_artist'][1] == [left, ipod.NP_CENT_ARTIST_Y, 375 - 2 * left, 18]
+    quality = n['label_ipod_quality']
+    assert quality in root[3] and quality[1] == [left, 298, 375 - 2 * left, 22]
+    assert quality[2]['visible'] == quality[2]['sensitive'] == 'false' and quality[2]['text'] == ''
     bar = n['slider_play']
     assert bar[1] == [x, ipod.NP_CENT_BAR_Y - ipod.NP_TOUCH // 2, 375 - 2 * x, ipod.NP_TOUCH]
     assert bar[2]['bar_size'] == str(ipod.inc('NP_BAR_MINIMAL')) and bar[2]['style:normal:bg_color'] == ipod.NP_CENT_TRACK
@@ -705,7 +743,7 @@ def test_playing_stock_centres_no_lyrics_on_an_even_page(audited, monkeypatch):
     monkeypatch.setattr(ipod, 'NP_CENT_SLIDE_H', ipod.NP_CENT_ART_Y + ipod.NP_CENT_ART + 4)
     n = named(ipod.decode(ipod.playing_stock(audited(stock_page()))))
     msg = n['label_lyricmsg']
-    assert n['slide_view'][1][3] == 224 and msg[1] == [0, 98, 225, 28]
+    assert n['slide_view'][1][3] == 224 and msg[1] == [0, 98, 375, 28]
     assert msg[2]['self_layout'] == 'default(x=0,y=98,w=100%,h=28)'
 
 
@@ -972,9 +1010,9 @@ def test_ipod_home_art_fills_the_client_height():
 
 def test_classic_light_home_rows_are_32():
     root = home(); ipod.ipod_home(root, g=CLASSIC_LIGHT); n = named(root)
-    assert n['list_view_home'][1] == [0, ipod.HOME_TOP, 375, 7 * 32] and n['list_view_home'][2]['item_height'] == '32'
+    assert n['list_view_home'][1] == [0, ipod.HOME_TOP, 375, 8 * 32] and n['list_view_home'][2]['item_height'] == '32'
     rows = named(n['list_view_home'])  # the carousel's cards take the same names
-    assert [rows['btn_' + r][1] for r in ipod.HOME_ROWS] == [[0, 32 * i, 375, 32] for i in range(7)]
+    assert [rows['btn_' + r][1] for r in ipod.HOME_ROWS] == [[0, 32 * i, 375, 32] for i in range(8)]
     assert n['list_view_homeset'][1] == [0, ipod.HOME_TOP, 375, 2 * 32] and n['list_view_homeset'][2]['item_height'] == '32'
     root = home(); ipod.ipod_home(root); assert named(root)['list_view_home'][2]['item_height'] == '39'
 
@@ -1358,7 +1396,7 @@ def test_stock_tables_keep_their_toolbar_and_boxes(monkeypatch, path):
 
 
 def test_toolbar_switch_pages(monkeypatch):
-    # Lock Screen is a settings list, and the Sleep Timer's panel makes room for the row its switch becomes. Crossfade's page keeps its toolbar. SET0's keep theirs and their rows.
+    # Lock Screen is a settings list, and the Sleep Timer's Custom fields keep a row's space above them. Crossfade's page keeps its toolbar. SET0's keep theirs and their rows.
     lock, sleep, boot = 'systemset/screensaver_page.bin', 'systemset/sleepshutdown_page.bin', 'playset/bootvol_page.bin'
     pages = {lock: stock_list_page('screensaver_page'),
              sleep: w('sleepshutdown_page', w('view_navbar', at=[0, 0, 375, 50]), w('view_sleep', at=[0, 50, 375, 240]), kind='window'),

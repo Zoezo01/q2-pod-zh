@@ -427,7 +427,7 @@ def crossfade(exe, root, aud, tmp, sources):
 def bluetooth(exe, root, aud, tmp):
     """Through the 48 kHz resampler: M4A's seam against FLAC's, the same music with no seam at all."""
     player = Player(exe, root, aud, tmp)
-    for command in '{mcl-setoutputway\\1}', '{mcl-setvol\\100}', '{mcl-softvolflag\\1}':  # without a volume, silence
+    for command in '{mcl-setoutputway\\1}', '{mcl-setvol\\%d}' % (100 << 8 | 100), '{mcl-softvolflag\\1}':
         player.e.send_cmd(command)
         player.e.run_for(0.05)
     frames = SAMPLES * 48000 // 44100

@@ -1,8 +1,8 @@
-/* System settings → Network's Link Last.fm. The phone approves the request token; the card keeps
+/* System → Network Services → Link Last.fm. The phone approves the request token; the card keeps
  * the session key. */
+#include "card_paths.h"
 #include "navigation.h"
 
-#define SCROBBLE_INI "/mnt/mmc/.scrobble.ini"
 #define LINK_PNG "/tmp/q2-lastfm-link.png"
 
 static struct {
@@ -16,7 +16,7 @@ static struct {
 
 static void fm_setting(const char *name, char out[256]) {
     out[0] = 0;
-    toolsReadConfig(SCROBBLE_INI, "LASTFM", name, out, "");
+    toolsReadConfig(card_ini()->file, "LASTFM", name, out, "");
 }
 
 /* Both a URL parameter and an INI value must fit whole, without delimiters. */
@@ -68,9 +68,11 @@ static int save_session(void) {
     if (!strcmp(current, fm.session)) return 1;
     if (strcmp(current, fm.previous)) return 0;
     /* a card without the file, linked with Q2 Pod's pair: its section first, for stock's writer */
-    void *f = access(SCROBBLE_INI, 0) ? fopen(SCROBBLE_INI, "wb") : 0;
+    const card_files *ini = card_ini();
+    data_parent(ini);
+    void *f = card_absent(ini->file) ? fopen(ini->file, "wb") : 0;
     if (f) fwrite("[LASTFM]\n", 9, 1, f), fclose(f);
-    if (toolsWriteConfig(SCROBBLE_INI, "LASTFM", "SESSION_KEY", fm.session)) return 0;
+    if (toolsWriteConfig(ini->file, "LASTFM", "SESSION_KEY", fm.session)) return 0;
     fm_setting("SESSION_KEY", current);
     return !strcmp(current, fm.session);
 }
@@ -81,7 +83,11 @@ static void linked(void) {
         return;
     }
     navigator_back();
-    upload_scrobbles(0, 0);
+    /* Done approves the account. Leave the log for Upload Scrobbles unless the user opted in. */
+    if (g_wififlag && scrobble_flag("AUTO"))
+        upload_scrobbles(0, 0);
+    else
+        toast(tr("Done"));
 }
 
 static int link_poll(const void *unused) {

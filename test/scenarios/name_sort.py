@@ -23,10 +23,10 @@ class NameMachine(SortMachine):
     are (no pointer as "(null)"), atoi stops at 32 bits; stock's two pinyin calls copy their input, a stand-in, so a
     pair the hook leaves to stock is answered by stock's own body both ways. Records and strings stay where they are,
     rewritten for each pair; entries to stock's bodies and instructions are counted."""
-    def __init__(self):
-        super().__init__()
+    def __init__(self, patched=True):
+        super().__init__(patched)
         for n in ('snprintf@GLIBC_2.0', 'atoi@GLIBC_2.0', 'utf8_to_pinyin', 'utf8_2_pinyin'): self.handlers[syms[n]] = 'n:' + n
-        self.stock_runs = self.insns = 0
+        self.stock_runs = self.insns = self.formats = 0
         for at in STOCK: self.u.hook_add(UC_HOOK_CODE, lambda *_: setattr(self, 'stock_runs', self.stock_runs + 1), begin=at, end=at)
         self.u.hook_add(UC_HOOK_BLOCK, lambda u, a, size, x: setattr(self, 'insns', self.insns + size // 4))
         self.recs = [self.alloc(0x58) for _ in range(2)]; self.out = self.alloc(4)
@@ -38,6 +38,7 @@ class NameMachine(SortMachine):
         a, b, c, d = [u.reg_read(r) for r in REGS]
         name = name[2:].split('@')[0]
         if name == 'snprintf':
+            self.formats += 1
             assert self.raw(c) == b'%s'; s = self.raw(d) if d else b'(null)'
             u.mem_write(a, s[:b - 1] + b'\0'); ret = len(s)
         elif name == 'atoi':
@@ -70,6 +71,67 @@ class NameMachine(SortMachine):
 
 
 m = NameMachine()
+# Exercise both file name orders, both folder orders and the two title bodies
+# against the unmodified V1.39 comparator. Avoid articles here so the title
+# trampolines and the original entries trim the same text.
+original = NameMachine(False)
+frame = 0x7000f000 - 5832  # all six comparators use the same stack layout
+
+
+def check_file_key(machine, row, field, offset, key):
+    """A fitting file name or CUE path leaves the old copy buffer untouched."""
+    source = machine.get(row + O[field])
+    assert (machine.raw(source) if source else None) == key
+    buf = bytes(machine.u.mem_read(frame + offset, 1024))
+    assert buf == (key[:1023] + b'\0' if key and len(key) >= 1024 else b'9' * 1024)
+
+
+digits = random.Random(0x5caf50)
+number_pairs = [(b'Track ' + str(digits.randrange(10**n)).encode() + b'.flac',
+                 b'Track ' + str(digits.randrange(10**n)).encode() + b'.flac') for n in range(1, 13)]
+for old, new in ((0x5cab40, 0x5cab40), (0x5cde34, 0x5cde34), (0x5cb510, 0x5cb510),
+                 (0x5ce954, 0x5ce954), *zip(ENTRY, STOCK)):
+    files = [(b'x' * 1023 + b'Z', b'x' * 1023 + b'A'), (b'a' * 1022 + '歌'.encode(), b'a' * 1022 + b'Z'),
+             (b'A' * 1024, b'Z'), (None, b'(null)'), (b'', None)]
+    for a, b in ((b'', b'x'), (b'1', b'2'), (b'X2', b'X10'), (b'x02', b'x2'),
+                 (b'X2', b'x10'), (b'XYZ', b'XY9'), (b'X1y3', b'X1y12'),
+                 (b'X2147483646', b'X2147483647'), (b'x2147483648', b'x2147483647'),
+                 (b'x999999999', b'x1000000000'), (b'x00000000001', b'x00000000009'),
+                 (b'x2147483648', b'x99999999999'), (b'x00000000009', b'x9'),
+                 ('音楽 2'.encode(), '音楽 10'.encode()), (b'x'*1022 + b'2', b'x'*1022 + b'10'),
+                 (b'x'*1023, b'y'*1023), *number_pairs, *files):
+        pair = ((a, a, 8), (b, b, 8))
+        x, y = original.records(*pair)
+        p, q = m.records(*pair)
+        for first, second, left, right in ((x, y, p, q), (y, x, q, p)):
+            # A shorter name may reuse a stack buffer that held a much longer name.
+            m.u.mem_write(frame + 3168, b'9' * 2048)
+            m.u.mem_write(frame + 5760, b'9' * 32)
+            original.formats = m.formats = 0
+            before = m.insns
+            assert original.less(old, first, second) == m.less(new, left, right), (hex(old), a, b)
+            fallbacks = (a, b).count(b'') if old in ENTRY else 0
+            assert original.formats == 2 + fallbacks and m.formats == 0
+            assert not any(c[0] == 'memset' and c[3] == 1024 for c in m.calls)
+            for r, offset in ((left, 4192), (right, 3168)):
+                if old in ENTRY:
+                    assert m.raw(frame + offset) == original.raw(frame + offset)
+                else:
+                    check_file_key(m, r, 'REC_NAME', offset, a if r == p else b)
+            if a and len(a) == 1023:
+                assert sum(c[0].startswith('strlen@') for c in original.calls) >= 2048
+                assert sum(c[0].startswith('strlen@') for c in m.calls) <= 2
+                if a[0] != b[0]: assert m.insns - before < 1000  # stop at the first difference
+    if old in ENTRY:
+        # Both blank titles fall back to untrimmed file names. Neither source may change.
+        rows = ((b' \t\n\r', b' The Cure', 8), (b'', b'x' * 1024, 8))
+        original.formats = m.formats = 0
+        assert original.less(old, *original.records(*rows)) == m.less(new, *m.records(*rows))
+        assert original.formats == 4 and not m.formats
+        for offset, r, (title, file, _) in zip((4192, 3168), m.recs, rows):
+            assert m.raw(frame + offset) == original.raw(frame + offset) == file[:1023]
+            assert m.raw(m.get(r + 16)) == title and m.raw(m.get(r + 8)) == file
+passed()
 assert len(CASES) > 60
 for label, a, b, default, japanese, handed in CASES:
     for jp in (0, 1):
@@ -149,4 +211,54 @@ passed()
 # name_less's, what a sort pays for the pair
 x, y = m.records(record('Midnight City (Extended Mix) Live 2019 A', F), record('Midnight City (Extended Mix) Live 2019 B', G))
 n = m.insns; m.less(ENTRY[0], x, y); n = m.insns - n
+assert n < 900, n
 cost_line('name order pair 40 bytes', n); passed()
+
+# Run the real first-letter converter, including its Han table. A caller
+# can have text already in the output, even beyond its first NUL.
+pinyin = syms['utf8_to_pinyin']
+for machine in (original, m): del machine.handlers[pinyin]
+for src in (b'', b'AB\x7fxyz', bytes(range(1, 128)), b'\x7f\x7f', '春の音楽 ABC 月'.encode(),
+            'A中B文\x7f歌C'.encode(), b'A\xe4', b'B\xe4\xb8', b'ABC' * 200, '中文'.encode() * 100):
+    for prefix in (b'', b'old\0x\0yz'):
+        outputs = []
+        before = m.insns
+        for machine in (original, m):
+            text, out = machine.strs[:2]
+            machine.u.mem_write(text, src + b'\0')
+            machine.u.mem_write(out, prefix.ljust(1024, b'\0') + b'END')
+            machine.call(address=pinyin, args=(text, out, 0, 0), gap=0)
+            assert machine.raw(text) == src
+            outputs.append(machine.u.mem_read(out, 1027))
+        assert outputs[0] == outputs[1] and outputs[1].endswith(b'END')
+        assert not any(c[0].startswith('strlen@') for c in m.calls)
+        if len(src) == 600 and src.startswith(b'ABC'):
+            assert sum(c[0].startswith('strlen@') for c in original.calls) == 600
+            assert m.insns - before < 5000  # one ASCII run, including any old output
+passed()
+
+# The folder orders compare CUE paths separately. Tracks in the same file
+# take the early exit, even when their time ranges differ.
+for at in (0x5cab40, 0x5cde34):
+    for a, b in ((b'/same', b'/same'), (b'A', b'Z'), ('歌'.encode(), '風'.encode()),
+                 ('/音楽/a'.encode(), b'/music/b'),
+                 (b'/' + b'a' * 1021 + '歌'.encode(), b'/' + b'a' * 1021 + b'z'),
+                 (b'x' * 1023 + b'Z', b'x' * 1023 + b'A')):
+        answers = []
+        for machine in (original, m):
+            x, y = machine.records((None, a, 8), (None, b, 8))
+            for r, cue in ((x, 'REC_CUE_START'), (y, 'REC_CUE_END')):
+                machine.word(r + O[cue], 30)
+                machine.word(r + O['REC_PATH'], machine.get(r + O['REC_NAME']))
+            machine.u.mem_write(frame + 3168, b'9' * 2048)
+            machine.formats = 0
+            answer = machine.less(at, x, y)
+            assert machine.formats == (2 if machine is original and a != b else 0)
+            clears = [c[3] for c in machine.calls if c[0] == 'memset']
+            assert clears.count(1024) == machine.formats
+            answers.append((answer, clears.count(1563)))  # keep stock’s pinyin output clears
+            for r, offset, path in ((x, 4192, a), (y, 3168, b)):
+                if machine is m: check_file_key(machine, r, 'REC_PATH', offset, path)
+                elif a != b: assert machine.raw(frame + offset) == path[:1023]
+        assert answers[0] == answers[1]
+passed()

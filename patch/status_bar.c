@@ -36,7 +36,8 @@ static int pct_width(unsigned level) {
 /* What the playing source reports: 2 playing, 3 paused. */
 int bar_status(void) { return station_status() ?: source_status() ?: mclGetPlayStatus(); }
 /* img_state follows whichever player plays, stock's, a station's or a source's, and
- * label_idle shows when neither it nor label_eq does. Returns whether a state image changed. */
+ * label_idle shows when neither it nor label_eq does. Returns whether a state image changed, or
+ * Show EQ's hide took the label off. */
 static int bar_state_sync(widget_t *bar) {
     int changed = 0;
     if (!st.bar_bt && bar) {
@@ -74,6 +75,14 @@ static int bar_state_sync(widget_t *bar) {
             }
         }
     }
+    /* Show EQ off: stock shows label_eq again each second the EQ is on, so it goes again after
+     * each, before a paint. Lit only: dark, the label stays as stock left it and the wake's paint
+     * hides it before it draws. ponytail: the pair of writes repaints the bar once a second
+     * while lit; a hook on stock's write would not. */
+    if (st.bar_eq && g_backlight_status && eq_hidden() && widget_get_visible(st.bar_eq)) {
+        widget_set_visible(st.bar_eq, 0, 0);
+        changed = 1;
+    }
     if (st.bar_idle && st.bar_state && st.bar_eq)
         widget_set_visible(
             st.bar_idle,
@@ -104,11 +113,6 @@ int bar_repaint(const void *info) {
     return 0;
 }
 
-/* The status bar's codec badge, then the Battery setting (docs/ipod.md#status-bar-and-clock):
- * view_battery paints the charge-level icon, the percentage, both, or the percentage inside, sized
- * to its ink so every gap is STATUS_GAP, and the icon wherever the group's ink would reach more
- * than BATT_ROOM (a wide badge while it shows). widget_set_visible does nothing for an unchanged
- * state and relayouts the view for a new one. */
 /* The bar's title's place, where the lock screen's date sits on the bar: its text's first column
  * (an hscroll_label keeps 2 px each side of its box) and its row, set for bar_px. */
 int bar_title_x(void) { return st.bar_title ? I(st.bar_title, W_X) + 2 : 0; }
@@ -144,6 +148,11 @@ static unsigned battery_now(void) {
 }
 /* That key now, for a screen that repaints itself when it changes (the lock screen's tick). */
 unsigned bar_battery_key(void) { return st.bar_icon && st.bar_pct ? battery_now() : 0; }
+/* The status bar's codec badge, then the Battery setting (docs/ipod.md#status-bar-and-clock):
+ * view_battery paints the charge-level icon, the percentage, both, or the percentage inside, sized
+ * to its ink so every gap is STATUS_GAP, and the icon wherever the group's ink would reach more
+ * than BATT_ROOM (a wide badge while it shows). widget_set_visible does nothing for an unchanged
+ * state and relayouts the view for a new one. */
 void bar_sync(widget_t *bar) {
     if (bar_state_sync(bar) && !st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
     if (!st.bar_bt || !st.bar_wifi || !st.bar_pct || !st.bar_slot || !st.bar_icon) return;
@@ -162,7 +171,6 @@ void bar_sync(widget_t *bar) {
     accent(); /* reads the settings */
     /* Now Playing's row on Home, as a song loads or the last goes */
     coverflow_home_sync();
-    if (shortcut() == SHORTCUT_APP && st.home_app != shortcut_app_there()) coverflow_home_layout();
     /* Classic's battery: the set's body, which Percent Inside keeps */
     const theme_t *T = theme(), *B = bar_theme();
     /* The look's rows off the row layout's, y 0 in every set's row. A relayout puts them back
@@ -241,6 +249,12 @@ void bar_sync(widget_t *bar) {
 int ringnav_showface(widget_t *bar) {
     int result = stock_showface_trampoline(bar);
     bar_state_sync(bar); /* no I/O, and a relayout waits for a paint */
+    /* Home's app rows as the card gains or loses their binaries. Each look reads the card, so once
+     * a second here, not in bar_sync, which every frame of a moving screen runs. */
+    if (g_backlight_status &&
+        ((shortcut() == SHORTCUT_APP && st.home_app != shortcut_app_there(shortcut_app())) ||
+         st.home_pin != shortcut_app_there(pinned_app())))
+        coverflow_home_layout();
     if (st.bar_pct && st.bar_icon && g_backlight_status) {
         unsigned key = battery_now();
         if (key != st.batt_key) {
@@ -438,8 +452,9 @@ static widget_t *page_caption(widget_t *win) {
     return first;
 }
 
-/* The bar title for window win: Now Playing, Coverflow and EQ by name; else 0, and *label is
- * a stock page's (hidden) navbar title, else a payload page's 48 px caption row (page_title). */
+/* The bar title for window win: its own for a page named here, "" for no title and no clock; else
+ * 0, and *label is a stock page's (hidden) navbar title, else a payload page's 48 px caption row
+ * (page_title). */
 const char *bar_title_of(widget_t *win, widget_t **label) {
     const char *name = widget_get_prop_str(win, "name", "");
     if (tk_str_start_with(name, "playing_page")) return tr("Now Playing");

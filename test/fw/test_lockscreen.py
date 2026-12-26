@@ -1112,6 +1112,7 @@ def clock(fw):
     def local(now, out, *_):
         C.c_int.from_address(out + 4).value = state['minutes'] % 60
         C.c_int.from_address(out + 8).value = state['minutes'] // 60
+        (C.c_int * 4).from_address(out + 12)[:] = [14, 10, 123, 2]  # At a Glance shows the date too (Tue 14 Nov 2023).
         return out
     fw.mock('fw_time', lambda *_: -1 if state['minutes'] is None else 1700000000)
     fw.mock('fw_localtime_r', local)
@@ -1224,6 +1225,65 @@ def test_info_poll_starts_it_again_when_the_screen_lights(fw, clock):
     poll()  # running already
     assert len(added) == 2
     assert tick(0) == RET_REPEAT and invalidated(fw) == []
+
+
+def test_a_skip_while_dark_waits_for_the_lock_window_to_be_visible_again(fw):
+    from test_nav_painters import Ui
+    ui = Ui(fw)
+    lock = ui.window('saverscreen_page')
+    card = ui.add('view', lock, name='view_playinfo')
+    title = ui.add('hscroll_label', card, name='scrlabel_title')
+    artist = ui.add('hscroll_label', card, name='scrlabel_artist')
+    locked = fw.var('g_lockscreen_pageflag', C.c_ubyte)
+    lit = fw.var('g_backlight_status', C.c_ubyte)
+    song = fw.var('fw_ctx_g_song_name', C.c_char * 512)
+    band = fw.var('fw_ctx_g_song_artist', C.c_char * 256)
+    poll = fw.fn('info_poll', None)
+    lit.value = 1
+    song.value, band.value = b'First', b'One'
+    poll()
+    assert not fw.calls('widget_set_text_utf8')  # still unlocked
+    locked.value = 1
+    poll()
+    assert (ui.text(title), ui.text(artist)) == ('First', 'One')
+
+    lit.value = 0
+    song.value, band.value = b'Skipped', b'Two'
+    poll()
+    assert (ui.text(title), ui.text(artist)) == ('First', 'One')
+    ui.window('volume_dialog')
+    lit.value = 1
+    song.value, band.value = b'Latest', b'Three'
+    poll()
+    assert len(fw.calls('widget_set_text_utf8')) == 2
+    ui.top = lock
+    poll()  # the dialog must not have consumed the tag change
+    assert (ui.text(title), ui.text(artist)) == ('Latest', 'Three')
+    looked = len(fw.calls('widget_lookup'))
+    poll()
+    assert len(fw.calls('widget_lookup')) == looked
+    song.value = b'Encore'
+    poll()
+    assert (ui.text(title), ui.text(artist)) == ('Encore', 'Three')
+    band.value = b''  # the next track has the same title but no artist
+    poll()
+    assert ui.text(title) == 'Encore' and ui.text(artist) == ''
+    writes = [a[0] for _, a in fw.calls('widget_set_text_utf8')]
+    assert writes.count(title.addr) == 3 and writes.count(artist.addr) == 3
+
+
+@pytest.mark.parametrize('name, expected', [('scrlabel_title', 'Track'), ('scrlabel_artist', 'Artist')])
+def test_a_lock_layout_with_one_song_label_still_refreshes_it(fw, name, expected):
+    from test_nav_painters import Ui
+    ui = Ui(fw)
+    label = ui.add('hscroll_label', ui.window('saverscreen_page'), name=name)
+    fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    fw.var('fw_ctx_g_song_name', C.c_char * 512).value = b'Track'
+    fw.var('fw_ctx_g_song_artist', C.c_char * 256).value = b'Artist'
+    fw.fn('info_poll', None)()
+    assert ui.text(label) == expected
+    assert [a[0] for _, a in fw.calls('widget_set_text_utf8')] == [label.addr]
 
 
 def test_info_poll_without_the_info_screen_does_nothing(fw, clock):
@@ -1851,6 +1911,48 @@ def test_with_return_unlocks_off_only_return_on_the_lock_window_or_its_volume_pa
 def test_with_the_lock_screen_not_up_nothing_is_closed_or_taken(fw, top, kind, key):
     """Unlocked, the volume panel keeps the finger that lands on it, and Return is stock's whatever is in front."""
     assert lock_input(fw, top, kind, key, locked=0, LOCKRETURN='0') == (0, [])
+
+
+@pytest.mark.parametrize('wheel', ['0', '1'])
+def test_wheel_unlock_after_a_cancelled_swipe_uses_only_live_ticks(fw, mcl, clock, wheel):
+    """Send both inputs through lockscreen_input, including the events stock should still receive."""
+    from test_lock_glance import Glance, KNOB_X, STEP, fronted, knob, run
+    g = Glance(fw, mcl, queue=1, LOCKWHEEL=wheel)
+    fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
+    light = fw.var('g_backlight_status', C.c_ubyte)
+    name = C.create_string_buffer(b'saverscreen_page')
+    fw.mock('widget_get_prop_str', lambda w, k, d, *_: C.addressof(name) if C.string_at(k) == b'name' else d)
+    fw.mock('tk_strcmp', lambda a, b, *_: C.string_at(a) != C.string_at(b))
+    dispatch = fw.fn('lockscreen_input', C.c_int, C.c_void_p, C.c_void_p)
+    def send(kind, key=O['KEY_NEXT'], x=None):
+        event = C.create_string_buffer(0x40)
+        C.c_int.from_buffer(event, O['EVENT_TYPE']).value = kind
+        if x is None:
+            C.c_int.from_buffer(event, O['EVENT_KEY']).value = key
+        else:  # the touch panel is turned a quarter turn from the screen
+            C.c_int.from_buffer(event, O['EVENT_X']).value = 319 - 258
+            C.c_int.from_buffer(event, O['EVENT_Y']).value = x
+        return dispatch(0x4400, C.addressof(event))
+
+    fronted(fw)
+    assert send(DOWN, x=KNOB_X + 33) == 1 and send(MOVE, x=KNOB_X + 133) == 1
+    assert knob(fw, g) == KNOB_X + 100
+    assert send(ABORT, x=KNOB_X + 133) == 1 and knob(fw, g) == KNOB_X
+    light.value = 0
+    assert send(KEY_DOWN) == 0  # dark, the wheel still adjusts volume
+    light.value = 1
+    assert send(KEY_DOWN_BEFORE) == 0 and send(KEY_DOWN, KEY_PLAY) == 0
+    if wheel == '0':
+        assert send(KEY_DOWN) == 0 and knob(fw, g) == KNOB_X
+        assert not g.timers.of(fw, 'unlock')
+        return
+    assert send(KEY_DOWN) == send(KEY_LONG) == send(KEY_UP) == 1
+    assert knob(fw, g) == KNOB_X + STEP
+    assert send(KEY_DOWN, O['KEY_PREV']) == 1 and knob(fw, g) == KNOB_X
+    assert send(KEY_DOWN) == send(KEY_DOWN) == 1 and not g.timers.of(fw, 'unlock')
+    assert send(KEY_DOWN) == 1 and len(g.timers.of(fw, 'unlock')) == 1
+    run(fw, g, 'unlock')
+    assert [a[:2] for _, a in fw.calls('saver_unlock')] == [(0x7700, 0)]
 
 
 def test_no_event_takes_nothing(fw):

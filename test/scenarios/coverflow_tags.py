@@ -30,7 +30,7 @@ for action,want in ((0,['A','T2','B','C']),(1,['A','B','C','T2'])):
     m=CoverflowMachine(cls=O['CLASS_ALBUMS']); m.open(); view=m.tracks()
     m.call(); assert m.selected(view)==1
     m.press(100); assert m.hold()==11 and m.nodes[m.title]['text']=='T2' and m.release()==0
-    assert m.labels()==['Play Next','Add to Queue','Add to Favourites','Go to Artist']
+    assert m.labels()==['Play Next','Add to Queue','Add to Favourites','Go to Artist','Start Selection']
     assert m.hold()==0  # a repeated hold while the dialog is open cannot open another
     m.pick(action); m.pick(action); m.advance(0); blink_out(m)
     assert m.names()==want and m.top==m.page and m.selected(view)==1 and not m.playback() and not m.plays

@@ -1,7 +1,7 @@
 """Checked Q2 V1.39 PEQ hooks and target ABI imports; no vendor code is distributed."""
 import re
 import struct
-from build import ROOT, FLAGS, FUNCTIONS, GLOBALS, PRIVATE_FUNCTIONS, append_payload, check, fileoff, need, run, sha, symbols, jal, j, zero_pdr
+from build import ROOT, FLAGS, FUNCTIONS, GLOBALS, PRIVATE_FUNCTIONS, append_payload, check, compile_all, fileoff, need, run, sha, symbols, jal, j, zero_pdr
 from ipod import patch_word
 
 PLAYER_SHA = 'a5b6cfb9dfc0609ee8a8acc0dae5bf2af7f2435b999fb2df313b19cf0a01ecea'
@@ -36,6 +36,16 @@ EQ_DESC, EQ_OPEN_SLOT, EQ_OPEN = 0x895278, 0x89528c, 0x450614
 # lavcresample's descriptor open slot (af_info at 0x8a5b30; stock open 0x4ad610), which becomes rs_open: the
 # resampler Bluetooth's 48 kHz output appends keeps its state across a gapless change (docs/internals.md).
 RS_OPEN_SLOT, RS_OPEN = 0x8a5b44, 0x4ad610
+# mixer_setvolume's software path: mixer_volume gets the filter stream, the two saved levels
+# and the eight linear gains. Resume at stock's dB conversion and volume control, or its done
+# path when neither channel needs attenuation (docs/internals.md#headset-controls-and-volume).
+MIXER_VOLUME = (0x428828, 0x45010003, 'mixer_volume')
+MIXER_WORDS = ((0x428820, 0xc460777c, 0x00402025),  # move $a0, $v0
+               (0x428824, 0x4600a032, 0x27a50038),  # addiu $a1, $sp, 0x38
+               (0x42882c, 0x4600b132, 0x27a60018),  # addiu $a2, $sp, 0x18 (delay slot)
+               (0x428830, 0x4504004d, 0x10400026),  # beqz $v0, 0x4288cc (delay slot already nop)
+               (0x428838, 0x8c500004, 0x10000064),  # b 0x4289cc
+               (0x42883c, 0x12000023, 0))
 # ao_alsa's descriptor init slot (0x890b14; stock init 0x4389b8), which becomes ao_init: on Bluetooth or a USB DAC
 # the same request asks for the rate and format it negotiated last time, so a gapless change keeps the PCM open.
 AO_INIT_SLOT, AO_INIT = 0x890b1c, 0x4389b8
@@ -125,6 +135,7 @@ LIBC = {
     'fflush': ('int', 'void *'), 'fileno': ('int', 'void *'), 'fsync': ('int', 'int'),
     'rename': ('int', 'const char *, const char *'), 'unlink': ('int', 'const char *'),
     '__xstat': ('int', 'int, const char *, void *'),
+    '__fxstat': ('int', 'int, int, void *'),
     '__lxstat': ('int', 'int, const char *, void *'),  # secrets.c: a socket's own owner, not a link's target
     'access': ('int', 'const char *, int'), 'mkdir': ('int', 'const char *, unsigned'),
     'rmdir': ('int', 'const char *'),  # Apps' Remove (netupdate.c)
@@ -140,11 +151,11 @@ LIBC = {
     'deque_init_copy': ('void', 'void *, const void *'), 'deque_size': ('unsigned', 'const void *'),
     'deque_at': ('void *', 'const void *, unsigned'), '_deque_push_back': ('void', 'void *, ...'),
     'deque_assign': ('void', 'void *, const void *'), 'deque_clear': ('void', 'void *'),
-    'deque_pop_back': ('void', 'void *'),
+    'deque_pop_back': ('void', 'void *'), '_deque_push_front': ('void', 'void *, ...'),
     'deque_destroy': ('void', 'void *'), 'send': ('int', 'int, const void *, unsigned, int'),
-    # record_sort.c: a deque's two iterators, seven words each and returned through the first argument, and the sort
-    # that takes both by value, then its comparator
+    # libcstl's seven-word iterators are returned through the first argument on o32.
     'deque_begin': ('void', 'void *, const void *'), 'deque_end': ('void', 'void *, const void *'),
+    'iterator_get_pointer': ('void *', 'row_it'), 'iterator_next': ('void', 'row_it *, row_it'),
     'algo_sort_if': ('void', 'void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, '
                      'void *, void *, void *, void (*)(const void *, const void *, unsigned *)'),
     # Coverflow's art thread (coverflow.c)
@@ -159,6 +170,9 @@ LIBC = {
     'strncmp': ('int', 'const char *, const char *, unsigned'),
     'strncasecmp': ('int', 'const char *, const char *, unsigned'),
     '__ctype_tolower_loc': ('const int **', 'void'),  # strcasecmp's own table (name_sort.c)
+    # Pairing replies on the Bluetooth control loop (headset.c)
+    'btctl_reply': ('int', 'int, const char *'),
+    'g_idle_add_alone': ('unsigned', 'int (*)(void *), void *'),
     # iPod status bar clock (clock.c)
     'time': ('long', 'long *'),
     'localtime_r': ('const int *', 'const long *, int *'), 'tzset': ('void', 'void'),
@@ -180,6 +194,7 @@ LIBC = {
     'system': ('int', 'const char *'),
     'waitpid': ('int', 'int, int *, int'), '__errno_location': ('int *', 'void'), 'socket': ('int', 'int, int, int'), 'close': ('int', 'int'),
     'connect': ('int', 'int, const void *, unsigned'),
+    'bind': ('int', 'int, const void *, unsigned'),
     'recv': ('int', 'int, void *, unsigned, int'),
     'select': ('int', 'int, void *, void *, void *, void *'),
     'getsockopt': ('int', 'int, int, int, void *, unsigned *'),
@@ -247,6 +262,18 @@ def compile_common(out, binary, player=False, flac_fast_paths=False):  # pragma:
     for name, (ret, args) in LIBC.items():
         # Unused I/O is removed by --gc-sections in the player payload.
         alias = {'fopen': 'fopen64', 'readdir': 'readdir64', 'pow': '__pow_finite'}.get(name, name) if player else name
+        if name == 'g_idle_add_alone' and not player:
+            # demo has already called the registration function before a code can arrive.
+            # Its resolved GOT slot locates libbtctl's private loop, unlike GLib's default.
+            bt = symbols(out/'libbtctl.so')
+            slot = got['btctl_set_prompt_callback']
+            header += ['static inline unsigned g_idle_add_alone(int (*fn)(void *), void *data) {',
+                       f'    unsigned base = *(volatile unsigned *){slot:#x}u - {bt["btctl_set_prompt_callback"]:#x}u;',
+                       '    if (!base || (base & 4095)) return 0;',
+                       f'    if (!*(void *volatile *)(base + {bt["main_context"]:#x}u)) return 0;',
+                       f'    return ((unsigned (*)(int (*)(void *), void *))(base + {bt[name]:#x}u))(fn, data);',
+                       '}']
+            continue
         if name == 'localtime_r' and not player:
             libc = symbols(out/'libc-2.28.so')
             delta = libc['localtime_r@@GLIBC_2.0'] - libc['tzset@@GLIBC_2.0']
@@ -302,11 +329,11 @@ def compile_common(out, binary, player=False, flac_fast_paths=False):  # pragma:
     (out/'peq_imports.S').write_text('\n'.join(asm)+'\n')
     flags = [*FLAGS, '-fno-math-errno', '-ffunction-sections', '-fdata-sections']
     if player: flags += ['-mnan=2008']
-    objects = []
-    for name in (['peq.c', 'peq_player.c', 'crossfeed.c', 'mp3_gapless.c', 'lavf_gapless.c'] + (list(FLAC_SOURCES) if flac_fast_paths else [])) if player else UI_SOURCES:
-        obj = out/(name+'.o')
-        run('clang', *flags, '-I', out, '-c', ROOT/'patch'/name, '-o', obj)
-        objects.append(obj)
+    names = (['peq.c', 'peq_player.c', 'crossfeed.c', 'stereo.c', 'surround.c', 'night_listening.c', 'mp3_gapless.c', 'lavf_gapless.c'] + (list(FLAC_SOURCES) if flac_fast_paths else [])) if player else UI_SOURCES
+    objects = [out/(name+'.o') for name in names]
+    # Only the convolver needs MSA. stereo.c checks the kernel's HWCAP before calling it.
+    audio_flags = {'stereo.c': ['-O3'], 'surround.c': ['-O3', '-march=mips32r5', '-mmsa', '-ffp-contract=fast']}
+    compile_all(('clang', *flags, *audio_flags.get(name, []), '-I', out, '-c', ROOT/'patch'/name, '-o', obj) for name, obj in zip(names, objects))
     obj = out/'peq_imports.o'
     run('clang', *flags, '-c', out/'peq_imports.S', '-o', obj)
     return [*objects, obj]
@@ -327,7 +354,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
                       '.data : { *(.data*) *(.sdata*) } .bss : { *(.bss*) *(.sbss*) } '
                       '__end = .; /DISCARD/ : { *(.comment) *(.note*) *(.pdr) *(.mdebug*) '
                       '*(.MIPS.abiflags) *(.reginfo) } }')
-    jal_hooks = (*DAC_RELEASE, PRELOAD_FAILED, FORCED_EOF, EXIT_HOLD, *STOP_SITES, *STOP_STORES, COLD_CLEAR)
+    jal_hooks = (*DAC_RELEASE, MIXER_VOLUME, PRELOAD_FAILED, FORCED_EOF, EXIT_HOLD, *STOP_SITES, *STOP_STORES, COLD_CLEAR)
     j_hooks = (*PROBE_STOP, PRELOAD_PUBLISH, STOP_FILL, *PRELOAD_CLOSE, FLAC_GATE, SEEK_NOSYNC)
     run('ld.lld', '-m', 'elf32ltsmip', '--gc-sections', '-T', script, '-e', 'peq_open', '--undefined=mp3_seek', '--undefined=id3_gain',
         '--undefined=mp3_private_alloc', '--undefined=mp3_filter_entry', '--undefined=mp3_close', '--undefined=mp3_read', '--undefined=mp3_fill',
@@ -350,7 +377,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
         patch_word(data, a, s, jal(ps[n]), n)
     for a, s, n in j_hooks:
         patch_word(data, a, s, j(ps[n]), n)
-    for a, s, v in (*EQ_RATE_GATES, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF,
+    for a, s, v in (*EQ_RATE_GATES, *MIXER_WORDS, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF,
                     *MEDIA_INFO_NULL, LAVF_PRIV, MOV_EDITS):
         patch_word(data, a, s, v, 'player word')
     patch_word(data, SEEK_SLOT, STOCK_SEEK, ps['mp3_seek'], 'Audio demuxer seek slot')
@@ -365,7 +392,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
     for address in ID3_CALLS:
         patch_word(data, address, jal(STOCK_ID3), jal(ps['id3_gain']), 'MP3 ReplayGain')
     for address, stock, patched in flac_words(flac_fast_paths, ps):
-        patch_word(data, address, stock, patched, 'Experimental FLAC')
+        patch_word(data, address, stock, patched, 'FLAC fast path')
     append_payload(data, payload, PLAYER_BASE, max(len(payload), ps['__end']-PLAYER_BASE), 'player')
     data = zero_pdr(data, 'hciplayer')
     (out/'hciplayer').write_bytes(data)

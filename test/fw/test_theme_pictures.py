@@ -260,8 +260,24 @@ def test_explicit_home_mark_replaces_the_selection_picture(fw, card, theme, mark
     assert [b[1] for b in canvas.boxes] == ([rgba(0x112233)] if mark == b'dot #112233' else [])
 
 
-def test_home_mark_leaves_other_lists_selection_picture_alone(fw, card):
-    pics, _ = selection(fw, card, {'select.png': png(12, 32)}, 'modern', lines=(b'home mark dot #e86a24',))
+@pytest.mark.parametrize('pitch', [32, 48])
+def test_home_prompt_keeps_its_shape_and_uses_the_selected_text(fw, card, pitch):
+    lines = (b'home mark prompt', b'list mark none', b'color bg #111111', b'color select #111111',
+             b'color select-text #ffb4d1')
+    picked(fw, card, {'select.png': png(60, 30)}, lines=lines)
+    view, _ = library(fw, Ui(fw), name='home_page', pitch=pitch)
+    view.props.update({'_ringnav_count': 4, '_ringnav_scope': 0, '_ringnav_index': 2})
+    canvas = RowCanvas(fw)
+    pics = Pictures(fw, card)
+    paint_rows(fw, view, canvas)
+    assert not pics.nine and not canvas.boxes
+    top = 2 * pitch + pitch // 2 - 8
+    assert canvas.rects == [((15 + min(y, 15 - y), top + y, 3, 1), rgba(0xffb4d1)) for y in range(16)]
+
+
+@pytest.mark.parametrize('mark', [b'dot #e86a24', b'prompt'])
+def test_home_mark_leaves_other_lists_selection_picture_alone(fw, card, mark):
+    pics, _ = selection(fw, card, {'select.png': png(12, 32)}, 'modern', lines=(b'home mark ' + mark,))
     assert pics.nine == [(0, (0, 48, 375, 48))]
 
 
@@ -285,13 +301,14 @@ def test_a_tile_out_of_its_box_is_refused(fw, card, w, h, theme):
 
 # Now Playing
 def window_paint(fw, card, st, world, files, name='playing_page', np=True, theme='compact', kind='window', page=None,
-                 **config):
+                 box=(0, 26, 375, 294), **config):
     """A pick's start, then a window of name (Now Playing's: st.np_win, its slide_view st.np_slide on page) under the
     bar painted: Pictures."""
     picked(fw, card, files, theme, **config)
-    win = world.window(name, kind, box=(0, 26, 375, 294))
+    win = world.window(name, kind, box=box)
     if np:
         st('np_win', C.c_void_p).value = win
+        st('np_open_layout').value = fw.fn('np_layout', C.c_int)()
     if page is not None:
         st('np_slide', C.c_void_p).value = world.add(win, 'slide_view', 'slide_view', value=page)
     canvas = Canvas(fw)
@@ -330,6 +347,27 @@ def test_volume_repaints_only_its_band_of_the_picture(fw, card, st, world, clip,
     assert all(world[st(name, C.c_void_p).value].visible for name in ('np_slider', 'np_elapsed'))
 
 
+@pytest.mark.parametrize('page', [0, 1])
+def test_centred_volume_restores_the_page_under_the_speakers_and_track(fw, card, st, world, page):
+    from test_nav_paint import volume, vol_paint
+    picked(fw, card, {'playing.png': png(30, 20), 'backdrop.png': png(40, 30)}, lines=(b'playing lock centred',))
+    dialog, *_ = volume(fw, world, st, under='playing_page', np=True, beside=True)
+    win = st('np_win', C.c_void_p).value
+    st('np_open_layout').value = 1
+    st('np_slide', C.c_void_p).value = world.add(win, 'slide_view', 'slide_view', value=page)
+    fw.fn('np_centred_open', None, C.c_void_p)(win)
+    canvas = Canvas(fw)
+    pics = Pictures(fw, card)
+    paint_bg(fw, win, canvas)
+    before = list(pics.draws)
+    assert len(before) == 2 - page
+    clips = []
+    fw.mock('canvas_set_clip_rect', lambda c, r, *_: clips.append(rect(r)))
+    vol_paint(fw, dialog, canvas)
+    assert clips[::2] == [(16, 247, 46, 16), (313, 247, 46, 16), (66, 253, 243, 4)]
+    assert pics.draws == before * 4
+
+
 def test_a_one_pixel_picture_is_read(fw, card, st, world):
     assert len(window_paint(fw, card, st, world, {'playing.png': png(1, 1)}).draws) == 1
 
@@ -356,14 +394,45 @@ def test_a_page_change_repaints_all_of_now_playing_under_a_picture(fw, card, st,
 
 
 @pytest.mark.parametrize('name, np, centred', [('playing_page', True, 1), ('localmusic_page', False, 0)])
-def test_only_now_playing_in_its_ipod_layout_has_it(fw, card, st, world, name, np, centred):
+def test_a_left_picture_stays_off_other_pages_and_centred(fw, card, st, world, name, np, centred):
     pics = window_paint(fw, card, st, world, {'playing.png': png(300, 200)}, name, np, NPCENTRED=centred)
     assert not pics.draws
 
 
+@pytest.mark.parametrize('line', [b'playing lock centred', b'playing icons keep'])
+def test_a_centred_theme_draws_the_backdrop_then_the_art_page_picture(fw, card, st, world, line):
+    pics = window_paint(fw, card, st, world, {'playing.png': png(30, 20), 'backdrop.png': png(40, 30)},
+                        lines=(line,), NPCENTRED=2)
+    assert [n for n, _, _ in pics.draws] == [1, 0]
+
+
+@pytest.mark.parametrize('name, lines, square', [
+    ('playing.png', (b'playing lock centred',), True),
+    ('backdrop.png', (b'playing icons keep',), True),
+    ('backdrop.png', (b'playing lock centred', b'backdrop menus'), False),
+    ('playing.png', (), False),
+])
+def test_centred_cover_keeps_its_rounding_only_on_a_plain_ground(fw, card, st, world, name, lines, square):
+    window_paint(fw, card, st, world, {name: png(375, 320)}, lines=lines, NPCENTRED=1, theme='minimal')
+    win = st('np_win', C.c_void_p).value
+    fw.fn('np_centred_open', None, C.c_void_p)(win)
+    cover = st('np_cover', C.c_void_p).value = world.add(win, 'img_cover', 'image', (83, 12, 209, 209))
+    canvas = Canvas(fw)
+    fw.fn('navigation__paint_cover', None, C.c_void_p, C.c_void_p)(cover, canvas.p)
+    assert bool(canvas.fills) == (not square)
+
+
+def test_fullscreen_centred_picture_and_slide_reach_the_last_row(fw, card, st, world):
+    screen = (0, 0, 375, 320)
+    pics = window_paint(fw, card, st, world, {'playing.png': png(375, 320)}, box=screen,
+                        lines=(b'playing lock centred', b'playing slide 0 0 375 320'))
+    assert pics.draws == [(0, screen, screen)]
+    assert fw.fn('theme_pictures_slides', C.c_int, C.c_int, C.c_int)(374, 319)
+
+
 @pytest.mark.hostile('theme_pictures.c:tp_read')
-@pytest.mark.parametrize('w, h', [(376, 200), (300, 295)])
-def test_a_now_playing_picture_past_375_by_294_is_refused(fw, card, st, world, w, h):
+@pytest.mark.parametrize('w, h', [(376, 200), (300, 321)])
+def test_a_now_playing_picture_past_375_by_320_is_refused(fw, card, st, world, w, h):
     pics = window_paint(fw, card, st, world, {'playing.png': png(w, h)})
     assert not pics.loads and not pics.draws
 
@@ -374,6 +443,48 @@ def test_a_window_has_the_backdrop_from_the_screens_top_under_the_bar(fw, card, 
     assert pics.draws == [(0, (0, 0, 375, 320), (0, -26, 375, 320))]
     w, h, flags, fmt, data = pics.picture(0)
     assert (flags & OPAQUE, fmt) == (OPAQUE, BGRA8888) and data[:8] == bytes((7, 0, 0, 255, 7, 0, 1, 255))  # alpha dropped
+
+
+@pytest.mark.parametrize('name, shown', [('home_page', True), ('localmusic_page', True), ('sysset_page', False),
+                                          ('playset_page', False), ('localclass_page', False), ('playing_page', False)])
+def test_menu_backdrop_stays_on_home_and_library(fw, card, st, world, name, shown):
+    pics = window_paint(fw, card, st, world, {'backdrop.png': png(40, 30)}, name, False,
+                        lines=(b'backdrop menus', b'color bg #112233'))
+    assert bool(pics.draws) == shown
+    st('paint_w', C.c_void_p).value = world.add(world.top, 'list_view_set', 'list_view')
+    assert gradient_hook(fw, [rgba(0)])[0][0] == (0 if shown else rgba(0x112233))
+
+
+@pytest.mark.parametrize('lines, behind_settings', [((b'backdrop menus',), False), ((), True)])
+def test_homes_backdrop_follows_the_list_through_settings_and_return(fw, card, st, world, lines, behind_settings):
+    from test_coverflow import Home
+    picked(fw, card, {'backdrop.png': png(40, 30)}, lines=(b'color bg #112233', *lines))
+    home = fw.var('coverflow_home__home', Home)
+    home.win = world.window('home_page')
+    home.list = world.add(home.win, 'list_view_home', 'list_view')
+    home.sets = world.add(home.win, 'list_view_homeset', 'list_view')
+    world[home.sets].visible = 0
+    canvas, pics = Canvas(fw), Pictures(fw, card)
+
+    def check(view, shown):
+        assert world[view].visible
+        pics.draws.clear()
+        paint_bg(fw, home.win, canvas)
+        assert bool(pics.draws) == shown
+        st('paint_w', C.c_void_p).value = view
+        assert gradient_hook(fw, [rgba(0)])[0][0] == (0 if shown else rgba(0x112233))
+
+    check(home.list, True)
+    world.invalid.clear()
+    fw.fn('coverflow_home__home_settings', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    check(home.sets, behind_settings)
+    assert fw.fn('coverflow_home_back', C.c_int, C.c_void_p)(home.win)
+    check(home.list, True)
+    # The wallpaper extends below the list. Both swaps must repaint the whole window.
+    assert world.invalid.count((home.win, None)) == (0 if behind_settings else 2)
+    world[home.list].visible = 0
+    home.lib = world.add(home.win, 'list_view_homelib', 'list_view')
+    check(home.lib, True)
 
 
 def test_now_playing_has_the_backdrop_then_its_picture(fw, card, st, world):
@@ -594,6 +705,7 @@ def cover_page(fw, card, st, world, files, lines=()):
     picked(fw, card, files, lines=lines)
     win = world.window('playing_page')
     st('np_win', C.c_void_p).value = win
+    st('np_open_layout').value = fw.fn('np_layout', C.c_int)()
     parent = world.add(win, 'art_page')
     cover = world.add(parent, 'img_cover', 'image', (7, 9, 8, 8), image='album')
     st('np_cover', C.c_void_p).value = cover
@@ -605,9 +717,10 @@ def cover_page(fw, card, st, world, files, lines=()):
     return cover, pics, opacity, canvas, lambda: paint_bg(fw, parent, canvas)
 
 
-def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_changes(fw, card, st, world):
+@pytest.mark.parametrize('layout', [b'left', b'centred'])
+def test_mask_scales_alpha_and_keeps_the_result_until_the_cover_or_palette_changes(fw, card, st, world, layout):
     cover, pics, opacity, canvas, paint = cover_page(fw, card, st, world, {
-        'mask.png': png(2, 2, 6, alpha=128), 'overlay.png': png(10, 10, 6)})
+        'mask.png': png(2, 2, 6, alpha=128), 'overlay.png': png(10, 10, 6)}, (b'playing lock ' + layout,))
     pair = fw.fn('theme_pictures_pair', None, C.c_int)
     pair(0)
     paint()
@@ -723,6 +836,23 @@ def test_cover_spin_takes_no_step_while_the_cover_is_not_seen(fw, card, st, worl
     assert not shown
     checks = [args[0] for _, args in fw.calls('widget_get_visible')[before:]]
     assert checks.count(cover) == (away == 'hidden')
+
+
+@pytest.mark.parametrize('under, steps', [('playing_page', 1), ('localmusic_page', 0)])
+def test_cover_spin_under_volume_only_on_now_playing(fw, card, st, world, poll, under, steps):
+    clock = Clock(fw)
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    g(fw, 'g_backlight_status', 1)
+    *_, paint = cover_page(fw, card, st, world, {'mask.png': png(8, 8, 6)}, lines=(b'cover spin',))
+    shown = []
+    fw.mock('widget_invalidate_force', lambda w, r, *_: shown.append(rect(r)) or 0)
+    paint()
+    if under != 'playing_page':
+        world.window(under)
+    world.window('volume_dialog', 'dialog')
+    clock.now += 1000
+    poll()
+    assert shown == [(7, 9, 8, 8)] * steps
 
 
 def test_no_memory_for_the_spin_frame_keeps_a_still_cover(fw, card, st, world, poll):

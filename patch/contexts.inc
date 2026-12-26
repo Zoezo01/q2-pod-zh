@@ -72,6 +72,7 @@
 { "powermanager_page", CTX_FIXED, 0 },
 { "reset_page", CTX_FIXED, 0 },
 { "screensaver_page", CTX_FIXED, CHOICE },
+{ "sleepshutdown_page", CTX_FIXED, 0 },
 { "standby_page", CTX_FIXED, CHOICE },
 { "synclink_page", CTX_FIXED, 0 },
 { "sysset_page", CTX_FIXED, 0 },

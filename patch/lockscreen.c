@@ -3,7 +3,8 @@
 #include "peq.h"
 
 #define WALLS 6
-#define WALL_GRID 5 /* the colour field is evaluated every 5 pixels and interpolated */
+#define WALL_BLACK (WALLS - 1) /* q2pod:black, the last: the window's own ground */
+#define WALL_GRID 5            /* the colour field is evaluated every 5 pixels and interpolated */
 
 typedef struct {
     float u, v, r, g, b;
@@ -458,7 +459,7 @@ static void info_screen(widget_t *win, widget_t *img, int id) {
     lk.hint = hint;
     lk.large = large;
     lk.clock = !info || widget_get_visible(info); /* Show Time: stock hid view_timeinfo for off */
-    lk.black = id == WALLS - 1;
+    lk.black = id == WALL_BLACK;
     lk.page = id < 0 && (!*PICTURE || !tk_strcmp(PICTURE, "screensaver_default"));
     if (lk.page) image_base_set_image(img, ""); /* the page paints here */
     lk.img = img;
@@ -513,7 +514,7 @@ int lockscreen_init(widget_t *win, void *ctx) {
         lk.img = img;
         if (!lk.full || lk.full_key != key) {
             if (lk.full) bitmap_destroy(lk.full);
-            lk.full = id == WALLS - 1
+            lk.full = id == WALL_BLACK
                           ? 0
                           : wall_bitmap(I(img, W_W), I(img, W_H), id); /* Black: the window's own */
             lk.full_key = key;
@@ -523,7 +524,7 @@ int lockscreen_init(widget_t *win, void *ctx) {
     if (glance) {
         /* a picture of the user's, or a built-in but Black; stock's default counts as none */
         int picture =
-            id >= 0 ? id != WALLS - 1 : *PICTURE && tk_strcmp(PICTURE, "screensaver_default");
+            id >= 0 ? id != WALL_BLACK : *PICTURE && tk_strcmp(PICTURE, "screensaver_default");
         if (id < 0 && !picture) image_base_set_image(img, ""); /* the clock on black */
         glance_init(win, img, picture, id >= 0 ? lk.full : (void *)0);
         return result;
@@ -550,12 +551,7 @@ int lockscreen_cover(widget_t *win) {
 static widget_t *layout_row __attribute__((section(".scratch")));
 static widget_t *rows_win __attribute__((section(".scratch")));
 
-/* The Lock screen page's list (stock 0x4d05a0), rebuilt whole when its switch turns: Time show and
- * About, then the picture grid with the switch on. Layout (settings.c's POD_LOCKLAYOUT) follows
- * Time show, then Clock under Default, or Background and Slider under At a Glance, then
- * Return Unlocks, and Wheel Unlocks under At a Glance, 78 high as stock's rows, and the built-ins'
- * thumbnails are found for lockscreen_paint.
- */
+/* settings.c's row pod added to view as its child at, 78 high as stock's rows. */
 static widget_t *pod_row(widget_t *win, widget_t *view, int pod, int at) {
     static const char *const icons[] = { 0 };
     pod_rows(win, "scroll_view", pod, 1, icons);
@@ -564,6 +560,12 @@ static widget_t *pod_row(widget_t *win, widget_t *view, int pod, int at) {
     widget_restack(row, at);
     return row;
 }
+/* The Lock screen page's list (stock 0x4d05a0), rebuilt whole when its switch turns: Time show and
+ * About, then the picture grid with the switch on. Layout (settings.c's POD_LOCKLAYOUT) follows
+ * Time show, then Clock under Default, or Background and Slider under At a Glance, then
+ * Return Unlocks, and Wheel Unlocks under At a Glance, 78 high as stock's rows, and the built-ins'
+ * thumbnails are found for lockscreen_paint.
+ */
 int lockscreen_rows(widget_t *win) {
     int result = stock_saverrows_trampoline(win);
     widget_t *view = widget_lookup(win, "scroll_view", 1);

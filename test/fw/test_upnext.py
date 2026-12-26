@@ -8,7 +8,7 @@ import struct
 
 import pytest
 
-from conftest import O, Deques, libc
+from conftest import O, Deques, key_event, libc
 
 PAGE = 0x7000
 EVT_CLICK, EVT_DESTROY, SEL, COUNT = O['EVT_CLICK'], O['EVT_DESTROY'], b'_ringnav_index', b'_ringnav_count'
@@ -371,6 +371,18 @@ def test_a_hold_on_a_row_no_longer_listed_says_the_queue_changed(fw, up, low):
     assert page.run() == 0 and page.toasts == ['Queue changed'] and 'Late.flac' in page.names
 
 
+def test_play_pause_held_on_a_row_moves_it_and_plays_or_pauses_nothing(fw, up):
+    """docs/internals.md, un_hold: the button's own hold (ringnav_keylong) on the shuffle's list is Play Next."""
+    queue, page = up
+    page.open()
+    before = page.names
+    page.props[C.addressof(page.view), SEL] = 5
+    fw.mock('window_manager_get_top_window', lambda *_: PAGE)
+    held = fw.fn('ringnav_keylong', C.c_int, C.c_void_p, C.c_void_p)
+    assert held(None, key_event(O['KEY_PLAY'])) == 11 and page.run() == 0  # RET_STOP
+    assert queue.played(1) == [before[5]] and not fw.calls('stock_keylong_trampoline')
+
+
 def test_the_page_follows_the_playing_track(fw, up):
     queue, page = up
     page.open()
@@ -529,6 +541,30 @@ def test_previous_under_the_shuffle_button_counts_back_one(fw, mcl, low):
     fw.var('playback__back_to', C.c_int).value = 0  # Next returns to the song Previous left (ringnav_shuffle)
     mcl.pos = 6
     assert count(fw, mcl) == 3
+
+
+def test_a_pick_of_the_song_previous_landed_on_is_no_second_previous(fw, mcl, low):
+    stock(fw, mcl, low)
+    pick = fw.fn('ringnav_start_queue', C.c_int, C.c_int)
+    mcl.pos = 6
+    count(fw, mcl)
+    previous(fw, mcl, 2)
+    for k, pos in ((2, 6), (3, 2)):  # View Queue's rows
+        pick(pos)
+        mcl.pos = pos
+        assert count(fw, mcl) == k
+    assert played(fw) == [2, 6]
+
+
+def test_play_next_s_song_picked_by_hand_is_not_played_again(fw, mcl, low):
+    stock(fw, mcl, low)
+    force, forced = fw.fn('queue_force', None, C.c_int), fw.fn('shuffle_forced', C.c_int)
+    pick = fw.fn('ringnav_start_queue', C.c_int, C.c_int)
+    force(3)
+    pick(5)
+    assert forced() == 3  # another song's pick leaves it next
+    pick(3)
+    assert forced() == -1
 
 
 def played(fw, most=300):

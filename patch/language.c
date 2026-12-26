@@ -9,10 +9,10 @@
  * through tr(), its key the English itself. A line counts only for the English it was written
  * for, with the same printf conversions and a text: a relabelled row, a changed sentence or a key
  * the pack hasn't caught up with shows English. */
+#include "card_paths.h"
 #include "navigation.h"
 
-#define LANG_DATA PEQ_ROOT "/mnt/data" /* the copy, q2-lang-<code>.tsv */
-#define LANG_CARD PEQ_ROOT "/mnt/mmc"
+#define LANG_DATA PEQ_ROOT "/mnt/data"     /* the copy, q2-lang-<code>.tsv */
 #define LANG_BYTES (1u << 20)              /* a table's most */
 #define LANG_FONT LANG_DATA "/q2-font.ttf" /* script.c's GLYPH_FONT, a pack's lang/font.ttf */
 #define LANG_FONT_BYTES (4u << 20)
@@ -26,7 +26,7 @@
 #define LANG_PICKS 48 /* the page's tables */
 
 extern const char *stock_locale_tr_trampoline(void *, const char *);
-extern int stock_language_trampoline(widget_t *, void *), ringnav_reboot(void);
+extern int stock_language_trampoline(widget_t *, void *);
 static int active(char *code, char *copy, unsigned n);
 
 typedef struct {
@@ -188,6 +188,96 @@ int language_ja(void) {
     return lg.ja;
 }
 
+/* KBLAYOUT is an index, including in settings backups. Append here and in tools/keyboards.py.
+ * Off preserves the original pack's choice. The first switch (KBRUSSIAN=1) seeds Russian. */
+static const struct {
+    const char *code, *label;
+} layouts[] = {
+    { "", N_("Off") },
+    { "ru", N_("Russian") },
+    { "ar", N_("Arabic") },
+    { "be", N_("Belarusian") },
+    { "bs", N_("Bosnian / Croatian") },
+    { "bg", N_("Bulgarian") },
+    { "ca", N_("Catalan") },
+    { "zh", N_("Chinese (Pinyin)") },
+    { "cm", N_("Colemak") },
+    { "cs", N_("Czech") },
+    { "da", N_("Danish") },
+    { "nl", N_("Dutch") },
+    { "dv", N_("Dvorak") },
+    { "fi", N_("Finnish") },
+    { "fr", N_("French (AZERTY)") },
+    { "de", N_("German (QWERTZ)") },
+    { "el", N_("Greek") },
+    { "hu", N_("Hungarian") },
+    { "is", N_("Icelandic") },
+    { "it", N_("Italian") },
+    { "ja", N_("Japanese (Kana)") },
+    { "ko", N_("Korean (2-set)") },
+    { "lt", N_("Lithuanian") },
+    { "no", N_("Norwegian") },
+    { "fa", N_("Persian") },
+    { "pl", N_("Polish") },
+    { "pt", N_("Portuguese") },
+    { "ro", N_("Romanian") },
+    { "sk", N_("Slovak") },
+    { "sl", N_("Slovenian") },
+    { "es", N_("Spanish") },
+    { "sv", N_("Swedish") },
+    { "th", N_("Thai") },
+    { "tr", N_("Turkish") },
+    { "uk", N_("Ukrainian") },
+    { "vi", N_("Vietnamese") },
+};
+enum { LAYOUT_COUNT = sizeof layouts / sizeof *layouts };
+int keyboard_count(void) { return LAYOUT_COUNT; }
+
+const char *keyboard_label(int i) { return tr(layouts[i].label); }
+
+/* These two alphabets have no letters in the built-in font. A saved layout works
+ * again as soon as a pack supplies the font, even with English menus. */
+int keyboard_available(int i) {
+    const char *code = layouts[i].code;
+    return (strcmp(code, "ar") && strcmp(code, "fa")) || !access(LANG_FONT, 0);
+}
+
+int keyboard_fonts(void *ctx, event_t *event) {
+    toast(!access(LANG_FONT, 0) && !access(LANG_CJK, 0)
+              ? tr("Language fonts installed")
+              : tr("Install Languages from the App Store"));
+    return 0;
+}
+
+static int keyboard_layout(void) {
+    int choice = pod_value(POD_KB_LAYOUT);
+    return keyboard_available(choice) ? choice : 0;
+}
+
+static int by_label(const void *a, const void *b) {
+    return strcmp(keyboard_label(*(const int *)a), keyboard_label(*(const int *)b));
+}
+
+void keyboard_rows(widget_t *view, int (*pick)(void *, event_t *)) {
+    int order[LAYOUT_COUNT], current = pod_value(POD_KB_LAYOUT);
+    for (int i = 0; i < LAYOUT_COUNT; ++i) order[i] = i;
+    qsort(order + 1, LAYOUT_COUNT - 1, sizeof *order, by_label);
+    for (int i = 0; i < LAYOUT_COUNT; ++i)
+        pick_row(view, order[i] == current, keyboard_label(order[i]), pick, order[i]);
+}
+
+/* Each asset has the same root name, kb_default_t9. Only the selected pair is loaded. */
+const char *keyboard_name(void) {
+    int full = pod_value(POD_KB_FULL), i = keyboard_layout();
+    if (!i) {
+        if (language_ja()) return full ? "kb_full_kana" : "kb_kana";
+        return full ? "kb_full" : "kb_default_t9";
+    }
+    static char name[24];
+    tk_snprintf(name, sizeof name, "kb_%s%s", layouts[i].code, full ? "_full" : "");
+    return name;
+}
+
 /* Q2 Pod's own English, translated: the same pointer when the language has no line for it. */
 const char *tr(const char *en) {
     if (!lg.loaded) lang_load();
@@ -241,11 +331,21 @@ const char *tr_key(const char *key) { return ringnav_locale_tr(lg.locale, key); 
  * for theirs), Wi-Fi's editwifi_dialog, whose one text box takes a network's name or its
  * password, and a card app's field (addon.c marks it _ringnav_letters).
  * ponytail: stock's engine has Simplified pinyin alone (0x6b5010: zh_cn or en_us), so a
- * Traditional pack gets Simplified candidates, Japanese has kana and no kanji, and Korean has no
- * method; another needs an engine of its own. A box is a sign-in only by those marks: q2app has
+ * Traditional pack gets Simplified candidates. Japanese has kana and no kanji. Korean is an
+ * explicit layout with its own composer. A box is a sign-in only by those marks: q2app has
  * no password field, so a card app's field rows all keep the letters, a Chinese user name too. */
 void language_keyboard(widget_t *kb) {
     if (tk_strcmp(widget_get_prop_str(kb, "name", ""), "kb_default_t9")) return;
+    /* The explicit layout always starts with English, including card app fields.
+     * The user can open pinyin with ZH. The candidate strip is separate from the keys. */
+    int layout = keyboard_layout();
+    if (layout) {
+        if (!strcmp(layouts[layout].code, "zh")) {
+            widget_t *panel = widget_lookup(kb, "panel", 1);
+            if (panel) t9_strip(kb, panel);
+        }
+        return;
+    }
     input_method_t *im = input_method();
     widget_t *box = im ? P(im, IM_WIDGET) : (void *)0; /* set before it loads (0x6a36e4) */
     if (!box || widget_get_prop_int(box, "input_type", -1) ||
@@ -289,6 +389,7 @@ static int table_code(const char *name, char *code) {
  * copy, /mnt/data/q2-lang-<code>.tsv, into copy, is there. A config.ini replaced (Reset) or
  * emptied, or a copy gone (Remove), is English: 0, code "". */
 static int active(char *code, char *copy, unsigned n) {
+    *code = 0; /* stock leaves it alone when the key is missing */
     toolsReadConfig("/mnt/data/config.ini", "Q2POD", "LANG", code, "");
     code[255] = 0;
     if (*code && code_len(code) == strlen(code)) {
@@ -301,16 +402,16 @@ static int active(char *code, char *copy, unsigned n) {
 
 /* Each card app whose q2app says lang=1: fn(its lang folder, ctx), until fn says stop (nonzero). */
 static void lang_apps(int (*fn)(const char *dir, void *ctx), void *ctx) {
-    char raw[512], path[96];
-    void *d = opendir(LANG_CARD);
-    for (struct dirent *e; d && (e = readdir(d));) {
-        if (e->d_name[0] != '.' || !valid_id(e->d_name + 1)) continue;
-        tk_snprintf(path, sizeof path, LANG_CARD "/%s/q2app", e->d_name);
-        if (!state_read(path, raw, sizeof raw) || number(raw, "lang") != 1) continue;
-        tk_snprintf(path, sizeof path, LANG_CARD "/%s/lang", e->d_name);
-        if (fn(path, ctx)) break;
+    char path[96];
+    card_apps it = { 0 };
+    while (card_app_next(&it)) {
+        if (number(it.raw, "lang") != 1) continue;
+        tk_snprintf(path, sizeof path, "%s/lang", it.dir);
+        if (fn(path, ctx)) {
+            closedir(it.folder);
+            break;
+        }
     }
-    if (d) closedir(d);
 }
 
 /* A lang folder's tables into lg's picks (the UI thread's: the page's rows), a code once, the
@@ -358,7 +459,8 @@ static int copy_buf(const char *dst, void *b, unsigned n) {
 /* Pick i (-1 English): the new table's copy, then LANG, then the old copy gone, so a cut keeps the
  * old language, or English. 1 once LANG names it (a restart applies it); 0 for the language in use;
  * -1 when the restart is held for an App Store job (shelf_hold_restart), ask's Restart to apply? is
- * refused or the copy fails. Setup's pick asks nothing (setup.c). */
+ * refused, the copy fails or LANG can't be saved, which keeps the old copy and frees the new one's
+ * flash. Setup's pick asks nothing (setup.c). */
 int language_pick(int i, int ask) {
     char was[256], old[96], copy[96];
     int had = active(was, old, sizeof old);
@@ -375,7 +477,11 @@ int language_pick(int i, int ask) {
             return -1;
         }
     }
-    toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "LANG", i < 0 ? "" : lg.code[i]);
+    if (toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "LANG", i < 0 ? "" : lg.code[i])) {
+        if (i >= 0) unlink(copy);
+        toast(tr("Could not save setting"));
+        return -1;
+    }
     if (had) unlink(old);
     return 1;
 }
@@ -496,7 +602,7 @@ static void cjk_sync(void) {
     unlink(tmp);
 }
 
-/* language_sync's and language_removing's: the logo thread's sync and the App Store worker's can
+/* language_sync's and language_removed's: the logo thread's sync and the App Store worker's can
  * run at once, and they write and delete the same copies and .tmp. Never the UI thread's: a sync
  * holds it through a CJK copy. */
 static unsigned sync_lock[16]; /* a zeroed pthread mutex, 24 bytes on MIPS glibc */
@@ -519,14 +625,18 @@ void language_sync(void) {
     pthread_mutex_unlock(sync_lock);
 }
 
-/* The App Store's Remove of the app in the card folder dir (netupdate.c's worker, before its
- * files go): when its q2app says lang=1, every copy and the font go, so the next start is English.
- * Only the copies: config.ini is the UI thread's to write, and LANG without its copy reads as
- * English. */
-void language_removing(const char *dir) {
-    char raw[512], path[128];
-    tk_snprintf(path, sizeof path, LANG_CARD "/%s/q2app", dir);
-    if (!state_read(path, raw, sizeof raw) || number(raw, "lang") != 1) return;
+/* Read the manifest before removal. Only discard the copies once the remove succeeds. */
+int language_pack(const char *dir) {
+    char raw[512], path[128], app[APP_DIR_SIZE];
+    if (!dir || dir[0] != '.' || !valid_id(dir + 1)) return 0;
+    card_app_dir(app, dir + 1);
+    tk_snprintf(path, sizeof path, "%s/q2app", app);
+    return state_read(path, raw, sizeof raw) && number(raw, "lang") == 1;
+}
+
+/* LANG without its copy reads as English. config.ini stays the UI thread's to write. */
+void language_removed(void) {
+    char path[128];
     pthread_mutex_lock(sync_lock); /* a sync running finishes first, so it can't publish after */
     unlink(LANG_FONT);
     unlink(LANG_CJK), unlink(LANG_CJK ".tmp");

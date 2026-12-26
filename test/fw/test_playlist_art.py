@@ -16,7 +16,7 @@ from conftest import O, Card, Deques, Mallinfo2, fnv1a
 
 
 class Songs(C.Structure):
-    _fields_ = [('hash', C.c_uint), ('collect', C.c_int), ('n', C.c_uint), ('albums', C.c_void_p),
+    _fields_ = [('hash', C.c_uint), ('n', C.c_uint), ('albums', C.c_void_p),
                 ('songs', C.c_uint), ('cd_num', C.c_int)]
 
 
@@ -32,12 +32,12 @@ class Job(C.Structure):
 ROW = C.POINTER(C.c_char_p)
 
 
-def songs(fw, rows, collect=0, cd=3):
+def songs(fw, rows, cd=3):
     """rows (id, fileurl[, album, songer, albumsonger]) of playlist cd through the query's row callback,
     in order, each padded to PL_SONGS' six columns (its cd_num last)."""
     row = fw.fn('playlist_art__song_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
     b = Batch(n=1, left=256 << 10)
-    b.at[0] = Songs(2166136261, collect, 0, None, 0, cd)
+    b.at[0] = Songs(2166136261, 0, None, 0, cd)
     for r in rows:
         r = (*r, *[''] * (5 - len(r)), str(cd))
         v = (C.c_char_p * len(r))(*(x.encode() if isinstance(x, str) else x for x in r))
@@ -63,9 +63,8 @@ def test_albums_told_apart_as_album_cmp(fw):
             ('103', '/mnt/mmc/C/1.flac', '', 'Z', ''),
             ('104', '/mnt/mmc/D/1.flac', '', 'Z', ''),  # untagged: by folder
             ('105', '/mnt/mmc/D/CD2/2.flac', '', 'Z', '')]  # its second disc
-    s = songs(fw, rows, collect=1)
+    s = songs(fw, rows)
     assert s.n == 3
-    assert songs(fw, rows).n == 0  # the UI's hash keeps no albums
 
 
 def test_fat_name(fw):
@@ -77,6 +76,14 @@ def test_fat_name(fw):
     assert out.value == b'_______ Mix'
     escape(out, 4, b'Road Trip')
     assert out.value == b'Roa'
+
+
+def test_an_exported_playlist_s_file_name_is_one_fat_takes(fw):
+    path = fw.fn('ringnav_m3u_name', C.c_int, C.c_char_p, C.c_uint, C.c_char_p, C.c_char_p, C.c_char_p)
+    out = C.create_string_buffer(256)
+    for name, file in ((b'What? AC/DC', b'What_ AC_DC'), (b'Road Trip', b'Road Trip')):
+        path(out, 256, b'%s/%s.m3u', b'/mnt/mmc/_explaylist_data', name)
+        assert out.value == b'/mnt/mmc/_explaylist_data/' + file + b'.m3u'
 
 
 def test_quad(fw):
@@ -130,7 +137,7 @@ def test_a_playlist_of_20k_albums_keeps_64_and_hashes_every_song(fw, messy):
     """PL_ALBUMS: the 2x2 picks from the first 64 albums by id, so the dedup, the heap and the pick stay
     bounded; the hash and count still cover every song, so the art's name is the same as the UI's."""
     rows = messy[1][1]
-    whole = songs(fw, rows, collect=1)
+    whole = songs(fw, rows)
     assert whole.n == 64 and whole.songs == 20000 and whole.hash == songs(fw, [r[:2] for r in rows]).hash
 
 
@@ -139,7 +146,7 @@ def test_a_cancel_stops_the_read(fw):
     row = fw.fn('playlist_art__song_row', C.c_int, C.c_void_p, C.c_int, ROW, ROW)
     pl = fw.var('playlist_art__pl', Pl)
     b = Batch(n=1, left=256 << 10)
-    b.at[0] = Songs(2166136261, 1, 0, None, 0, 3)
+    b.at[0] = Songs(2166136261, 0, None, 0, 3)
     s = b.at[0]
     v = (C.c_char_p * 6)(b'101', b'/a.flac', b'A', b'X', b'', b'3')
     pl.cancel = 1
@@ -323,7 +330,7 @@ def test_a_playlist_of_huge_tags_keeps_a_small_heap(fw, messy):
     libc.mallinfo2.restype = Mallinfo2
     rows = messy[1][2]
     before = libc.mallinfo2().uordblks
-    s = songs(fw, rows, collect=1)
+    s = songs(fw, rows)
     grown = libc.mallinfo2().uordblks - before
     assert s.n == 64 and s.songs == 5000 and grown < 128 << 10, grown
     print(f'cd 2 (500 albums, 4 KB tags, 800-byte urls): {s.n} albums kept, heap +{grown // 1024} KB')
@@ -370,6 +377,16 @@ def test_a_playlist_s_own_read_pages_every_row(fw, messy):
 
 
 ART = '/mnt/mmc/.coverflow'
+
+
+def test_a_refresh_makes_the_art_folder_before_its_worker_starts(fw):
+    """Cover Flow's build makes .coverflow too, but a card that never opened Cover Flow has it from here alone: the
+    worker ends at once where the folder is missing."""
+    order = []
+    fw.mock('fw_mkdir', lambda path, *_: order.append(C.string_at(path).decode()) or 0)
+    fw.mock('fw_pthread_create', lambda *_: order.append('worker') or 0)
+    fw.fn('playlist_art_refresh', None)()
+    assert order == [ART, 'worker']
 
 
 def waiting(fw, *cds):

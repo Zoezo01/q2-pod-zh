@@ -149,10 +149,11 @@ void station_poll(void) {
     }
     reset_poweroptions_timer(1, 1, 0);
     if (I(g_dacoff_time, 0) > 0) I(g_dacoff_time, 0) = 0;
-    if (stn.volume != headset_gain() + 1u) {
-        char v[2] = { 'v', (char)headset_gain() };
-        stn.volume = headset_gain() + 1u;
-        dgram_send(&stn.sock, STATION_SOCK, v, 2);
+    unsigned volume = headset_gain();
+    if (stn.volume != volume + 1) {
+        char v[2] = { 'v', (char)volume };
+        /* A socket not yet bound or already full gets the latest volume next poll. */
+        if (dgram_send(&stn.sock, STATION_SOCK, v, 2) == 2) stn.volume = volume + 1;
     }
 }
 

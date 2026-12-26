@@ -172,7 +172,7 @@ class Player:
         KernelEmu.transport = transport
         KernelEmu.reads = 0
         self.e = e = KernelEmu(player, root, work, log=work/'player.log', fsmap={'/mnt/mmc': str(aud)}, auth_off=True)
-        for name in 'mnt_data_peq-active', 'tmp_q2xfade', 'tmp_q2press':
+        for name in 'mnt_data_peq-active', 'tmp_q2xfade', 'tmp_q2press', 'tmp_q2nightlisten':
             (e.tmp/name).unlink(missing_ok=True)
         self.excess, self.jumped, self.looks = None, 0, 0
         e.watch_fn(ps['ao_write'], self.first_write)
@@ -417,7 +417,9 @@ for way in 1, 2:
     held = pause_resume(p, 1.5)  # n2 under way, on the PCM n1 opened
     p.run(0.3)
     pcm = p.e.pcm
-    fill, ring = p.e.r32(ps['ps.1']), bytes(p.e.u.mem_read(ps['ps_ring'], 1 << 16))
+    # Clang may keep ps intact or split its fields into separate symbols. fill is the second word.
+    fill_at = ps['ps'] + 4 if 'ps' in ps else ps['ps.1']
+    fill, ring = p.e.r32(fill_at), bytes(p.e.u.mem_read(ps['ps_ring'], 1 << 16))
     assert fill == 0 and not any(ring) and pcm.released == 1 and not pcm.epochs, (way, fill, pcm.released, len(pcm.epochs))
     assert len(p.e.streams) == 1, (way, len(p.e.streams))
 print('Bluetooth and USB: a write keeps nothing beside the ring, a kept PCM too, and an unpause is stock\'s.')
@@ -474,12 +476,69 @@ mid = sorted(levels)[len(levels) // 2]
 assert mid > 0.01 and all(abs(20 * math.log10(max(x, 1e-6) / mid)) < 1.5 for x in levels[1:-1]), [round(x, 3) for x in levels]
 print('Crossfade on the stay-open route: the level stays within 1.5 dB through the hold and the mix.')
 # Bluetooth and USB, real chain, with a volume: way 1 writes zeros without one. What leaves the player is compared.
-def heard(way, transport=None):
+def setvol(p, left, right):
+    p.e.send_cmd('{mcl-setvol\\%d}' % (left << 8 | right))
+def heard(way, transport=None, level=100):
     p = Player(way, transport)
-    for command in '{mcl-setvol\\100}', '{mcl-softvolflag\\1}':
-        p.e.send_cmd(command)
+    setvol(p, level, level)
+    p.e.send_cmd('{mcl-softvolflag\\1}')
     p.run(0.05)
     return p
+
+# Control Device Volume can send 100/100 at every wheel step. The mixer must leave the converters
+# around a float filter even when both ends of the chain are the same integer format.
+for name, codec in [('gain.mp3', ['-b:a', '320k']), ('gain.flac', ['-sample_fmt', 's32', '-bits_per_raw_sample', '24'])]:
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'sine=f={TONE}:r=48000:d=5', '-af', 'volume=5.66', '-ac', '2',
+                    '-metadata', 'REPLAYGAIN_ALBUM_GAIN=-6.04 dB', '-metadata', 'REPLAYGAIN_TRACK_GAIN=-3.43 dB', *codec, aud/name], check=True)
+def mixed(name, mode, level, changes, way=1, transport=48000, eq=False):
+    p = heard(way, transport, level)
+    formats = set()
+    def watch(e):
+        # af_data.format on entry and the format negotiated into af_instance.data.
+        formats.add((e.r32(e.a(1) + 16), e.r32(e.r32(e.a(0) + 20) + 16)))
+    p.e.watch_fn(ps['play'] if eq else 0x45cbec, watch)
+    p.e.send_cmd('{mcl-replaygain\\%d}' % mode)
+    if eq: p.e.send_cmd('{mcl-seteq\\0|0|0|0|0|0|0|0|0|0|1}')
+    p.run(0.05)
+    p.song(name)
+    parts = []
+    for i, change in enumerate([None, *changes]):
+        formats.clear()
+        if change is not None: setvol(p, *change)
+        p.run(0.45 if i else 0.9)
+        assert formats == ({(29, 29)} if mode or eq else set()), (name, mode, change, formats)
+        pcm = p.e.pcm
+        assert (pcm.rate, pcm.ch, pcm.fmt, pcm.lost) == (transport, 2, 10 if name == 'gain.flac' else 2, 0)
+        data = written(pcm.chunks)
+        # The last 4096 frames are clear of any audio already filtered at the change.
+        parts.append(array.array('h' if pcm.fmt == 2 else 'i', data[-4096 * pcm.bytes():]))
+    return data, parts
+
+def sample_peak(samples):
+    return max(map(abs, samples))
+
+full, low = (100, 100), (45, 45)
+for name, mode, way, rate, eq in [('gain.mp3', 2, 1, 48000, False), ('gain.flac', 1, 1, 48000, False),
+                                  ('gain.flac', 2, 1, 96000, False), ('gain.mp3', 2, 2, 48000, False),
+                                  ('gain.mp3', 0, 1, 48000, True), ('gain.flac', 0, 1, 48000, False)]:
+    ref, loud = mixed(name, mode, 100, [None] * 3, way, rate, eq)
+    repeat, _ = mixed(name, mode, 100, [full] * 3, way, rate, eq)
+    assert any(ref) and repeat == ref, (name, mode, way, rate, eq)
+    _, steps = mixed(name, mode, 45, [full, low, full], way, rate, eq)
+    assert steps[1::2] == loud[1::2], (name, mode, way, rate, eq)
+    for i in (0, 2): assert 0.08 < sample_peak(steps[i]) / sample_peak(loud[i]) < 0.10, (name, mode, way, rate, eq, i)
+
+_, off = mixed('gain.mp3', 0, 100, [])
+_, on = mixed('gain.mp3', 2, 100, [(100, 0), (0, 100), (0, 0), (75, 25), (25, 75), full])
+album = sample_peak(on[0])
+assert 0.49 < album / sample_peak(off[0]) < 0.51  # the tagged gain is still applied
+# Balance can put just one channel at full gain or the two on opposite sides of the curve's knee.
+for part, pair in zip(on[1:], [(1, 0), (0, 1), (0, 0), (0.55, 0.05), (0.05, 0.55), (1, 1)]):
+    for c, want in enumerate(pair):
+        got = sample_peak(part[c::2])
+        assert (abs(got / album - want) < 0.01 if want else got == 0), (pair, c, got)
+print('Software volume, repeated and switched: ReplayGain and EQ keep float, the balance and mute hold, plain 24-bit returns intact.')
+
 ROUTES = (1, None), (1, 96000), (2, None)  # Bluetooth at AAC's and SBC's 48 kHz, at LDAC's 96 kHz; a USB DAC
 def out_rate(way, transport, name):
     return transport or (48000 if way == 1 else FILES.get(name, (44100,))[0])
@@ -525,7 +584,8 @@ for transport in (None, 96000):
 print('Bluetooth, 44.1 and 48 kHz files either way round: one PCM, the pitch right on each side, at 48 and 96 kHz.')
 # Gapless off, another bit depth and channels: a reopen; nothing of the old track lost.
 for way, transport in ROUTES:
-    for second, keep in (('b44.flac', 0), ('c96.flac', 1), ('d44.flac', 1)):
+    for second, keep in (('b44.flac', 0), ('b48.flac', 1), ('c96.flac', 1), ('d44.flac', 1)):
+        if way == 1 and second == 'b48.flac': continue  # Bluetooth keeps its stream, covered above
         p = heard(way, transport)
         p.song('a44.flac')
         assert p.until(p.ended, 8)
@@ -535,11 +595,21 @@ for way, transport in ROUTES:
         assert all(pcm.lost == 0 for pcm in p.e.streams), (way, transport, second)
         assert any(k['left'] > 0 for _, n, k in p.e.events if n == 'pcm_drain'), (way, transport, second)
         for pcm in p.e.streams:
-            f, rms, peak = tone(pcm.samples(), pcm.rate)
+            first = p.e.streams[0]
+            lead = pcm.rate * 150 // 1000 if way == 2 and pcm.rate != first.rate else 0
+            data = written(pcm.chunks)
+            assert data[:lead * pcm.bytes()] == bytes(lead * pcm.bytes()), (second, pcm.rate)
+            f, rms, peak = tone(pcm.samples()[lead:], pcm.rate)
             assert abs(f - TONE) < 2 and peak > 0.3 and abs(rms / peak - 0.707) < 0.03, (way, transport, second, f, rms, peak)
-            frames = len(written(pcm.chunks)) // pcm.bytes()
+            frames = len(data) // pcm.bytes() - lead
             assert abs(frames - SECONDS * pcm.rate) < 64, (way, transport, second, frames)  # the resampler's few short of a file
 print('Bluetooth and USB: Gapless off, another bit depth and channels reopen, with what the buffer held drained first, tone and level right on both sides.')
+# A DAC fixed at 48 kHz: two different file rates, no change at the DAC.
+p = heard(2, 48000)
+p.cold('a44.flac', 'b48.flac', marked=False)
+assert all(pcm.rate == 48000 for pcm in p.e.streams)
+assert abs(sum(len(written(pcm.chunks)) // pcm.bytes() for pcm in p.e.streams) - 2 * SECONDS * 48000) < 128
+print('USB lead-in: 150 ms on a rate change only, with every music frame kept.')
 # Bluetooth with the next track late: under BT_STAY_MS of the ring left, stock's reopen and its Drain; more, it stays.
 def late(ms_left, transport=None):
     p = heard(1, transport)
@@ -743,4 +813,41 @@ for way in (0, 2):
     assert hit and pcm.lost == 0 and pcm.forwards, (way, hit, pcm.lost, pcm.forwards)
     assert written(pcm.chunks) == written(clean.chunks), (way, 'a frame lost or moved')
 print('A stream stalled 3 s mid-song, on the jack and USB: it resumes where it stopped, no frame lost behind hw_ptr.')
+
+# Night Listening: 5 s at -43 dBFS, then 2 s at -13, on each output. The quiet part is lifted, the loud one is not.
+for name, rate in (('night.flac', 48000), ('night192.flac', 192000)):
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f"aevalsrc='if(lt(t,5),0.01,0.316)*1.414*sin(2*PI*1000*t)':s={rate}:d=7",
+                    '-ac', '2', '-sample_fmt', 's32', '-bits_per_raw_sample', '24', '-c:a', 'flac', aud/name], check=True)
+def night(way, level, name):
+    """What plays: its quiet and loud parts' levels in dB."""
+    p = Player(way)
+    (p.e.tmp/'tmp_q2nightlisten').write_bytes(struct.pack('<i', level))
+    setvol(p, 40, 40)
+    if way: p.e.send_cmd('{mcl-softvolflag\\1}')
+    p.e.send_cmd('{mcl-seteq\\0|0|0|0|0|0|0|0|0|0|1}')
+    p.run(0.05)
+    p.song(name)
+    p.run(7.5)
+    s, rate = p.e.streams[-1].samples(), p.e.streams[-1].rate
+    end = len(s) - 1
+    while abs(s[end]) < 1e-5: end -= 1
+    part = lambda a, b: 10 * math.log10(sum(v * v for v in s[end - int(a * rate):end - int(b * rate)]) / (int(a * rate) - int(b * rate)))
+    return part(3, 2.2), part(1.5, 0.2)
+for way, name in ((0, 'night.flac'), (1, 'night.flac'), (2, 'night.flac'), (2, 'night192.flac')):
+    off = night(way, 0, name)
+    assert abs(off[1] - off[0] - 30) < 0.3, (way, name, off)
+    for level, lift in ((1, 6), (2, 11)):  # -43 dBFS in each channel: 11.5 dB on High, still on its way up
+        on = night(way, level, name)
+        assert abs(on[0] - off[0] - lift) < 0.6 and abs(on[1] - off[1]) < 0.15, (way, name, level, on, off)
+print('Night Listening on the jack, Bluetooth and USB at 48 and 192 kHz: the quiet part lifted, the loud part as it was.')
+def plain(name, level, way=0):
+    p = Player(way)
+    if level is not None: (p.e.tmp/'tmp_q2nightlisten').write_bytes(struct.pack('<i', level))
+    p.e.send_cmd('{mcl-seteq\\0|0|0|0|0|0|0|0|0|0|1}')
+    p.song(name)
+    p.run(2)
+    return written(p.e.pcm.chunks)
+for name in ('n1.flac', 'a192.flac', 'a44.mp3'): assert plain(name, None) == plain(name, 0) and any(plain(name, 0)), name
+for name in ('z.dsf', '256.dsf'): assert plain(name, 0) == plain(name, 2) and any(plain(name, 2)), name
+print('Night Listening off leaves every byte, and on, DSD\'s.')
 shutil.rmtree(work, ignore_errors=True)

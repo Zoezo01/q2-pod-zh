@@ -27,7 +27,7 @@ class PlaybackMachine(QueueMachine):
         self.sent_speed = None; self.toasts = []
         for name in ('calloc@GLIBC_2.0','qsort@GLIBC_2.0','memcmp@GLIBC_2.0','strcmp@GLIBC_2.0',
                      'fopen@GLIBC_2.2','fread@GLIBC_2.0','fwrite@GLIBC_2.0','fclose@GLIBC_2.2',
-                     'rename@GLIBC_2.0','unlink@GLIBC_2.0','access@GLIBC_2.0','mclGetPlayTime',
+                     'rename@GLIBC_2.0','unlink@GLIBC_2.0','access@GLIBC_2.0','statfs@GLIBC_2.0','mclGetPlayTime',
                      'mclStartPlayer','mclStop','mclSetStartSeekTime','mcl_open_preload','toolsRandnum','getAllMusic'):
             self.handlers[syms[name]] = 'p:'+name.split('@')[0]
         self.word(0xa3f8d4, 0x1000010); self.handlers[0x1000010] = 'p:free'
@@ -87,6 +87,7 @@ class PlaybackMachine(QueueMachine):
             else: self.files[self.text(b)]=self.files.pop(self.text(a))
         elif name=='unlink': self.files.pop(self.text(a),None)
         elif name=='access': ret=-1 if self.text(a) in self.missing else 0
+        elif name=='statfs': self.word(b+4,4096); self.word(b+28,4096)  # 16 MiB free
         elif name=='speed': self.sent_speed=a; ret=1
         elif name=='toast': self.toasts.append(self.text(a))
         elif name=='mp4_fits': self.mp4_checks.append(self.text(a)); ret=self.fits
@@ -103,7 +104,8 @@ class PlaybackMachine(QueueMachine):
             self.deqs[self.get(syms['tools_pdeq_directory'])][1]=[self.copy('stSongInfo',e) for e in self.library_rows]; ret=len(self.library_rows)
         elif name=='dbquery':  # songs_by_path's SQL on stock's toolsQueryDbTable: select * rows (0x509ed8), unsorted
             assert self.text(a)=='/mnt/data/database.db' and (c,d)==(0x509ed8,0)
-            assert self.text(b).startswith('select * from songtable not indexed where fileurl in (')
+            assert self.text(b).startswith(('select * from songtable not indexed where fileurl in (',
+                                            'select * from songtable not indexed where id in ('))
             found=self.songtable(self.text(b),self.library_rows); self.fetched+=len(found)
             self.deqs[self.get(syms['tools_pdeq_directory'])][1]+=[self.copy('stSongInfo',e) for e in found]; ret=len(found)
         elif name=='folder_skip': self.folder_skips+=1
@@ -197,9 +199,9 @@ was=m.fn('playback_unshuffle'); mode(2,1); m.fn('ringnav_load',m.deque([m.song('
 m.fn('ringnav_load',m.deque([m.song('album')]),0,0xff10)
 assert m.mcl('MCL_MODE')==3 and m.fn('playback_option',0)==0; checks+=1
 # Shuffle Albums straight after restores it too, and keeps its groups.
-m=PlaybackMachine(); m.handlers.pop(syms['config_playmode'],None); all=m.deque(list(m.items(m.get(syms['mcl_pdeqplaylist'])))); mode(3)
+m=PlaybackMachine(); m.handlers.pop(syms['config_playmode'],None); songs=m.deque(list(m.items(m.get(syms['mcl_pdeqplaylist'])))); mode(3)
 was=m.fn('playback_unshuffle'); mode(2,1); m.fn('ringnav_load',m.deque([m.song('a'),m.song('b')]),0,0xf001); m.fn('playback_shuffle',was)
-assert m.fn('playback_groups',all,0)==1 and m.mcl('MCL_MODE')==3 and m.fn('playback_option',0)==3; checks+=1
+assert m.fn('playback_groups',songs,0)==1 and m.mcl('MCL_MODE')==3 and m.fn('playback_option',0)==3; checks+=1
 
 # A card app's playnext (playback_listable): stock Shuffle (MCL_MODE 2, no advanced play) becomes Shuffle
 # Songs, keeping no mode to restore; any other stock mode lists stock's queue. Advanced play keeps
@@ -218,15 +220,48 @@ for shuffle in (1,2,3,4):
     checks+=1
 m=PlaybackMachine(); m.options(0,5,0); assert m.fn('playback_place',m.current())==m.current(); checks+=1
 
-# Over SAVE_LIMIT (999) tracks nothing is saved, and an older snapshot goes.
+# Only a queue out of group and track order needs the sort, even if the
+# first inversion comes at the last track.
+for tracks in ((1, 2, 3, 4), (1, 2, 4, 3)):
+    m=PlaybackMachine()
+    m.install([(str(i),f'/L/{i}.flac','L',1,i,0,0) for i in tracks])
+    sorts=[]
+    m.u.hook_add(UC_HOOK_CODE, lambda *_: sorts.append(1), begin=syms['qsort@GLIBC_2.0'], end=syms['qsort@GLIBC_2.0'])
+    assert m.fn('playback_set',0,0)==1 and len(sorts)==int(tracks[-1]==3)
+    assert [tracks[i] for i in m.sequence()]==[1,2,3,4]
+    checks+=1
+
+# Unedited lists past one batch (999) still resume from their source.
 for n,kept in ((999,True),(1000,False)):
     m=PlaybackMachine({'/mnt/data/ringnav-queue':b'old'}); m.budget=100000000; m.install([(f't{i}',f'/L/{i}.flac','L',1,i,0,0) for i in range(n)])
     assert m.fn('playback_shuffle')==1 and ('/mnt/data/ringnav-queue' in m.files)==kept and m.files.get('/mnt/data/ringnav-queue')!=b'old'; checks+=1
 
-# A failed rebuild ends advanced play and drops the older queue's snapshot, so a reboot cannot
-# restore it.
+# Play Next at the end of a 999-track list. Home's stock load hands the temporary rows to
+# the queue, each once, with a full shuffle pool and the inserted track still next.
+tracks=[(f't{i}',f'/L/{i}.flac','L',1,i,0,0) for i in range(1000)]
+m=PlaybackMachine(); m.budget=100000000; m.install(tracks[:999],998)
+for i,row in enumerate(m.library_rows): m.word(row+O['REC_ID'],i)
+m.byte(syms['g_memory_play'],2); m.word(O['MCL_MODE'],2)
+extra=m.song('t999'); m.word(extra+O['REC_PATH'],m.string('/L/999.flac')); m.word(extra+O['REC_ID'],999)
+at=m.fn('playback_queue_insert',m.get(syms['mcl_pdeqplaylist']),m.deque([extra]),1)
+assert at==999
+m.fn('queue_force',at); m.fn('playback_save')
+r=PlaybackMachine(m.files); r.budget=100000000; r.install(tracks)
+r.byte(syms['g_memory_play'],2); r.word(O['MCL_MODE'],2)
+out=r.deque([]); assert r.fn('ringnav_memory',out)==998 and r.seek==37
+r.fn('ringnav_load',out,998,r.get(syms['g_memory_info']))
+assert not r.items(out) and r.names()==[t[0] for t in tracks] and r.pool()==list(range(1000))
+assert r.current()==998 and r.fn('shuffle_forced')==999; checks+=1
+
+# A second draw reuses the tables. Only saving asks for memory, so a failed
+# save leaves the last good snapshot. A resize really needs new tables: a
+# failed rebuild ends advanced play and drops the older queue's snapshot.
 m=PlaybackMachine(); assert m.fn('playback_shuffle')==1 and '/mnt/data/ringnav-queue' in m.files
-m.fail='alloc'; assert m.fn('playback_shuffle')==0 and '/mnt/data/ringnav-queue' not in m.files and m.fn('playback_option',0)==0; checks+=1
+before, files = m.allocations, dict(m.files)
+m.fail='alloc'
+assert m.fn('playback_shuffle')==1 and m.allocations==before+1 and m.files==files; checks+=1
+m.install([('new','/E/new.flac','E',1,1,0,0)])
+assert m.fn('playback_shuffle')==0 and '/mnt/data/ringnav-queue' not in m.files and m.fn('playback_option',0)==0; checks+=1
 
 # The Now Playing hold's View Queue opens the Up Next list only while a shuffle is on (stock's page
 # otherwise); it lists those rows, in play order, and opens nothing else. No separate Up Next row.
@@ -259,6 +294,28 @@ for folder,want in ((0,[1,0]),(1,[1])):
     assert m.sequence()==want
 m=PlaybackMachine(); m.install([('a','/a/1','A',0,0,0,0),('b','/b/1','B',0,0,0,0),('c','/c/1','C',0,0,0,0)],1)
 m.options(0,2,0); assert m.sequence()==[1,2]
+# Play Next rotates the tail in place. One song makes a single cycle, twelve
+# make twelve. Each row moves once, plus one save per cycle.
+for n in (1, 12):
+    m=PlaybackMachine()
+    m.install([(str(i),f'/L/{i}.flac','L',1,i,0,0) for i in range(97)])
+    q=m.get(syms['mcl_pdeqplaylist'])
+    add=m.deque([m.song(f'new {i}') for i in range(n)])
+    def records(d): return [bytes(m.u.mem_read(r,O['REC_SIZE'])) for r in m.items(d)]
+    old, new=records(q), records(add)
+    moves=[]; copy=ps['song_copy_words']
+    m.u.hook_add(UC_HOOK_CODE, lambda *_: moves.append(1), begin=copy, end=copy)
+    assert m.fn('playback_queue_insert',q,add,1)==1
+    assert records(q)==old[:1]+new+old[1:] and records(add)==new
+    assert sorted(c[2] for c in m.calls if c[:2]==('deque_at',q))==list(range(1,97+n))
+    assert len(moves)==96+2*n and not any(c[0]=='memcpy' for c in m.calls)
+    moves.clear()
+    assert m.fn('playback_queue_remove',n)==1  # the last new row and the same tail, one cycle
+    assert records(q)==old[:1]+new[:-1]+old[1:] and records(add)==new
+    assert sorted(c[2] for c in m.calls if c[:2]==('deque_at',q))==list(range(n,97+n))
+    assert len(moves)==98 and not any(c[0]=='memcpy' for c in m.calls)
+    checks+=1
+
 # Play Next of an album track the order sorts before the cursor plays next, then the album goes on;
 # a second Play Next before the first plays goes first and keeps the first.
 album=[(f't{k}',f'/a/0{k}','A',1,k,0,0) for k in range(1,7)]
@@ -427,7 +484,8 @@ for corrupt in (b'',files['/mnt/data/ringnav-queue'][:-1],b'bad'+files['/mnt/dat
     r=PlaybackMachine({'/mnt/data/ringnav-queue':corrupt}); r.byte(syms['g_memory_play'],2)
     before=r.names(); assert r.fn('ringnav_memory',r.deque([]))==-1 and r.names()==before
 r=PlaybackMachine(files); r.byte(syms['g_memory_play'],1)
-assert r.fn('ringnav_memory',r.deque([]))>=0 and r.seek==0
+assert r.fn('ringnav_memory',r.deque([]))==want
+assert r.seek==r.get(r.items(r.get(syms['mcl_pdeqplaylist']))[want]+O['REC_CUE_START'])
 r=PlaybackMachine(files); assert r.fn('ringnav_memory',r.deque([]))==-1
 # A failed index or SQL allocation must leave the snapshot and existing queue intact; the SQL's
 # fails before any query.
@@ -579,8 +637,8 @@ for mode,want in ((1,6),(3,0)):
 
 # The Library's grouped shuffles are library queues, including when grouping by folders.
 for folder in (0,1):
-    m=PlaybackMachine(); all=m.deque(list(m.items(m.get(syms['mcl_pdeqplaylist']))))
-    assert m.fn('playback_groups',all,folder)==1
+    m=PlaybackMachine(); songs=m.deque(list(m.items(m.get(syms['mcl_pdeqplaylist']))))
+    assert m.fn('playback_groups',songs,folder)==1
     assert m.mcl('MCL_TYPE')==0xf001 and m.opened[-1][3]==0xf001
     assert m.get(ps['playback_loads'])==1 and m.mcl('MCL_POS')==m.opened[-1][2]
     checks+=1
@@ -675,14 +733,17 @@ for cls in (0xf001,0xff10,0xff11):
                     checks+=1
 
 # Stock List Play must discard advanced repeat preloads and retain queue provenance on reboot.
-for cls in (0xf001,0xff10,1):
+for cls in (0xf001,0xff10,0xff13,1):
     for skip in (0,1):
         m=PlaybackMachine(); m.word(O['MCL_TYPE'],cls); m.word(O['MCL_POS'],6)
+        if cls==0xff13: # a playlist's rows hold its number where the library's have their discs, 0 and 1
+            for row in m.items(m.get(syms['mcl_pdeqplaylist'])): m.word(row+O['REC_DISC'],2)
         m.options(0,5,0); m.fn('ringnav_preload'); m.fn('playback_save')
         r=PlaybackMachine(m.files); r.byte(syms['g_memory_play'],2); out=r.deque([])
         assert r.fn('ringnav_memory',out)==6
         assert r.mcl('MCL_TYPE')==cls
         assert r.get(syms['g_memory_info'])==cls
+        assert {r.get(row+O['REC_DISC']) for row in r.items(out)}==({2} if cls==0xff13 else {0,1})
         r.fn('ringnav_load',out,6,1) # legacy startup caller must not reclassify the restored queue
         assert r.mcl('MCL_TYPE')==cls
         r.fn('ringnav_preload'); assert r.mcl('MCL_PRELOAD')==1
@@ -1518,6 +1579,15 @@ class BodyMachine(PickMachine):
         self.handlers[ps['stock_load_trampoline']]='x:loaded'; self.handlers[syms['mclStartPlayer']]='x:started'
 m=BodyMachine(); r=[e for e in m.picked(q=m.rows_of('/a/1'),at=0) if e!='body']; assert r==['go_back','loaded','started'],r
 m=BodyMachine(); r=[e for e in m.picked() if e!='body']; assert r==[],r
+# Leave the second track at 37 seconds and return through stock's player_start and mclLoadPlayList.
+m=BodyMachine(); m.handlers.pop(ps['stock_load_trampoline'])
+m.handlers[syms['mclStartPlayer']]='p:mclStartPlayer'
+m.word(O['MCL_TYPE'],0xf001); m.mock('pthread_mutex_lock@GLIBC_2.0','pthread_mutex_unlock@GLIBC_2.0')
+m.picked(q=m.other,at=0,cls=0xf001)
+assert m.names()==['/a/y','/a/z'] and m.starts==[0] and m.fn('playback_has_previous')
+m.elapsed=5
+assert m.fn('playback_restore_previous') and m.names()==['x','1'] and m.starts==[0,1] and m.seek==37
+assert not m.fn('playback_has_previous') and not m.fn('playback_restore_previous'); checks+=1
 # The return itself, through the real poll: stock's load plays the file from 0, the poll seeks back and the place stands.
 class ReturnMachine(RealKeyMachine):
     def __init__(self):
@@ -1579,8 +1649,9 @@ for n in (8,128):
         m.install([(str(i),'/a/'+str(i),'A' if i==0 else 'B',0,i,0,0) for i in range(n)],0)
         m.options(0,repeat,0)
         cost=[0]; visits=[0]
-        # playback's o32 layout: order/cycle follow 88 words (scalar state, then Play Next's list).
-        tables=[m.get(ps['s']+352),m.get(ps['s']+356)]
+        # playback's o32 layout: 12 words, Play Next's 64 slots and 13 more words through resume_pos.
+        tables=[m.get(ps['s']+356),m.get(ps['s']+360)]
+        assert all(tables) and tables[0]!=tables[1]
         def count_traversal(u,access,address,size,value,unused):
             if any(start<=address<start+n*8 for start in tables): visits[0]+=1
         read_hook=m.u.hook_add(UC_HOOK_MEM_READ,count_traversal)

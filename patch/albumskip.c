@@ -1,4 +1,4 @@
-/* Album Skip (docs/internals.md#album-skip): Playback → Library & Folders' switch, off by default.
+/* Album Skip (docs/internals.md#album-skip): Playback → Resume & Skip switch, off by default.
  * A queue that is one album, played from the Albums page, an artist's album grid or Cover Flow,
  * plays the next album of that page's order when it ends by itself in List Play. The idea is M1+
  * Music's Continue Playing (MIT); no code is taken from it.
@@ -21,7 +21,7 @@
 #define TRIES 8
 
 typedef struct {
-    int cls, by_album_artist, unknown_artist;
+    int cls, by_album_artist, unknown_artist, hires;
     char who[256]; /* a grid's artist */
     unsigned gen, n, id[];
 } order_t;
@@ -72,6 +72,7 @@ void albumskip_browsed(int cls, void *list, void *r) {
         (p.order = calloc(1, sizeof *p.order + n * sizeof *p.order->id))) {
         order_t *o = p.order;
         o->cls = cls, o->gen = library_gen, o->n = n;
+        o->hires = hires_active;
         o->by_album_artist = I(g_artist_type, 0) == 1;
         o->unknown_artist = g_local_classinfo_save[0xa];
         const char *who =
@@ -117,8 +118,11 @@ static int name_songs(void *r) {
 }
 static void *songs_of(void *r) {
     int n, cls = live.order->cls;
-    if (cls == ALBUM_SONGS) return coverflow_cover_tracks(r);
-    void *t = staged_music(name_songs, r, &n);
+    /* The listener may have left Hi-Res or opened it over a regular queue. */
+    int saved = hires_active;
+    hires_active = live.order->hires;
+    void *t = cls == ALBUM_SONGS ? coverflow_cover_tracks(r) : staged_music(name_songs, r, &n);
+    hires_active = saved;
     if (t && cls == CLASS_ALBUMS) album_only(t, r, 0);
     return t;
 }

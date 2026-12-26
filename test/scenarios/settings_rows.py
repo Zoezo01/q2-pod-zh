@@ -1,23 +1,24 @@
 """Settings rows: Swap L/R, Folder Root, Crossfade, Resume Songs, wheel sensitivity, Hold Return and Night Shift."""
 from q2emu import *
 
-# Swap L/R uses its own persistent flag, immediately below Mono Audio.
-m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,cls=MonoMachine)
-assert texts()[3]=='Swap L/R'
-assert click(3)==[(1,'Q2POD','SWAPLR')] and texts()[3]=='Swap L/R' and m.get(m.flag)==1
-assert click(3)==[(0,'Q2POD','SWAPLR')] and texts()[3]=='Swap L/R' and m.get(m.flag)==0
-m,rows,texts,*_=settings_page('audioset','scroll_view_playset',{'SWAPLR':'1'},stock_rows=13)
-assert texts()[3]=='Swap L/R'; passed()
+# Swap L/R uses its own persistent flag, after the stereo effects.
+m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=PLAY_CHANNELS,cls=MonoMachine)
+assert texts()==['Mono Audio','Crossfeed: Off','Realistic Surround: Off','Stereo Width: 100%','Smart Width: Off','Dynamics: Off','Swap L/R']
+assert click(6)==[(1,'Q2POD','SWAPLR')] and texts()[6]=='Swap L/R' and m.get(m.flag)==1
+assert click(6)==[(0,'Q2POD','SWAPLR')] and texts()[6]=='Swap L/R' and m.get(m.flag)==0
+cfg={'SWAPLR':'1','CROSSFEED':'2','SURROUND':'1','STEREOWIDTH':'9','WIDTHMODE':'1','DYNAMICS':'2'}
+m,rows,texts,*_=settings_page('audioset','scroll_view_playset',cfg,stock_rows=13,sub=PLAY_CHANNELS)
+assert texts()[1:]==['Crossfeed: Paused','Realistic Surround: On','Stereo Width: 140%','Smart Width: On','Dynamics: High','Swap L/R']; passed()
 # Folder Root (#49): the row cycles the card's top-level folders, case aside, then the card, saving Q2POD
 # FOLDERROOT each time. Not offered: files, dot-folders, names with an edge space or over 200 bytes (a
 # config.ini line can't keep them). A saved folder gone moves on to the next name after it.
 card=[('Zeta',4),('.Trash',4),('Música ñ',4),('alpha',4),('notes.txt',8),(' Edge',4),('B'*200,4),('C'*201,4),('Unknown',0)]
-m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',{'FOLDERROOT':'Deleted'},stock_rows=13,sub=1,cls=lambda:RootMachine(card=card))
-assert texts()[5]=='Folder Root: Deleted'
+m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',{'FOLDERROOT':'Deleted'},stock_rows=13,sub=PLAY_LIBRARY,cls=lambda:RootMachine(card=card))
+assert texts()[6]=='Folder Root: Deleted'
 saved=[]
 for _ in range(6):
-    assert click(5)==[] and [(m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='toolsWriteConfig']==[('Q2POD','FOLDERROOT')]
-    saved.append((m.config['FOLDERROOT'],texts()[5]))
+    assert click(6)==[] and [(m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='toolsWriteConfig']==[('Q2POD','FOLDERROOT')]
+    saved.append((m.config['FOLDERROOT'],texts()[6]))
 assert [v for v,_ in saved]==['Música ñ','Unknown','Zeta','','alpha','B'*200]
 assert [t for _,t in saved]==['Folder Root: '+(v or 'Card') for v,_ in saved]; passed()
 # Crossfade (crossfade.c): the row shows the saved length while on; an unreadable one is the default.
@@ -28,10 +29,10 @@ passed()
 # Resume Songs (crossfade.c resume_min): the row shows Q2POD RESUMEMIN, 30 min unless 0 or a five in 20-120.
 for config,text in (({},'30 min'),({'RESUMEMIN':'0'},'Off'),({'RESUMEMIN':'120'},'120 min'),({'RESUMEMIN':'125'},'30 min'),
                     ({'RESUMEMIN':'22'},'30 min'),({'RESUMEMIN':'15'},'30 min'),({'RESUMEMIN':'x'},'30 min')):
-    m,rows,texts,*_=settings_page('audioset','scroll_view_playset',config,stock_rows=13)
-    assert texts()[1]=='Resume Songs: '+text and m.nodes[m.nodes[m.nodes[rows[1]]['children'][0]]['children'][1]].get('name')=='label_resumemin',config
+    m,rows,texts,*_=settings_page('audioset','scroll_view_playset',config,stock_rows=13,sub=PLAY_RESUME)
+    assert texts()[0]=='Resume Songs: '+text and m.nodes[m.nodes[m.nodes[rows[0]]['children'][0]]['children'][1]].get('name')=='label_resumemin',config
 passed()
-# Wheel sensitivity (playback.c wheel_pct, test/playback.py's travel): Display → Controls' last row in both
+# Wheel sensitivity (playback.c wheel_pct, test/playback.py's travel): System → Controls' first row in both
 # builds, Q2POD WHEELSENSITIVITY as 1.0.6 saved it, 50% unless a canonical ten in 10-200.
 for config,pct in (({},50),({'WHEELSENSITIVITY':'130'},130),({'WHEELSENSITIVITY':'200'},200),({'WHEELSENSITIVITY':'40'},40),({'WHEELSENSITIVITY':'0'},50),
                    ({'WHEELSENSITIVITY':'135'},50),({'WHEELSENSITIVITY':'210'},50),({'WHEELSENSITIVITY':'x'},50)):
@@ -82,27 +83,27 @@ assert m.confirm()==11 and [c[0] for c in m.calls].count('navigator_back')==1
 assert press(m.top,O['EVT_DESTROY'])==[(200,*W)]; passed()  # the page goes: the one change, once
 # Resume Songs' row opens the same page: no switch, Off below 20, then 20-120 min in fives, live, saved
 # as the page closes; Centre goes back.
-m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
+m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=PLAY_RESUME)
 m.stack=[m.top]; m.nodes[m.wm]=dict(type='window_manager',name='',children=m.stack,visible=1)
-assert click(1)==[] and m.nodes[m.top]['name']=='bootvol_page' and m.nodes[m.title]['text']=='Resume Songs'
+assert click(0)==[] and m.nodes[m.top]['name']=='bootvol_page' and m.nodes[m.title]['text']=='Resume Songs'
 assert m.nodes[m.switch]['visible']==0 and m.nodes[m.vol]['text']=='30 min'
 R='Q2POD','RESUMEMIN'
-assert turn()==[] and m.nodes[m.vol]['text']=='35 min' and texts()[1]=='Resume Songs: 35 min'
+assert turn()==[] and m.nodes[m.vol]['text']=='35 min' and texts()[0]=='Resume Songs: 35 min'
 assert press(m.dec)==[] and turn(O['KEY_PREV'])==[] and turn(O['KEY_PREV'])==[] and m.nodes[m.vol]['text']=='20 min'
-assert turn(O['KEY_PREV'])==[] and m.nodes[m.vol]['text']=='Off' and texts()[1]=='Resume Songs: Off'
+assert turn(O['KEY_PREV'])==[] and m.nodes[m.vol]['text']=='Off' and texts()[0]=='Resume Songs: Off'
 assert turn(O['KEY_PREV'])==[] and press(m.add)==[] and m.nodes[m.vol]['text']=='20 min'  # Off is the bottom; up from it is 20
 m.nodes[m.slider]['value']=63; assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and m.nodes[m.vol]['text']=='65 min'
 m.nodes[m.slider]['value']=300; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and m.nodes[m.vol]['text']=='120 min'
 assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and turn()==[]
-m.nodes[m.slider]['value']=15; assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and texts()[1]=='Resume Songs: Off'
+m.nodes[m.slider]['value']=15; assert press(m.slider,O['EVT_VALUE_CHANGED'])==[] and texts()[0]=='Resume Songs: Off'
 assert m.confirm()==11 and [c[0] for c in m.calls].count('navigator_back')==1
 assert press(m.top,O['EVT_DESTROY'])==[(0,*R)]  # the page goes: 30 min to Off, once
 # A page closed mid-drag saves the dragged value once, as it closes.
-m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
+m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=PLAY_RESUME)
 m.stack=[m.top]; m.nodes[m.wm]=dict(type='window_manager',name='',children=m.stack,visible=1)
-assert click(1)==[]
-m.nodes[m.slider]['value']=53; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and texts()[1]=='Resume Songs: 55 min'
-assert press(m.top,O['EVT_DESTROY'])==[(55,*R)] and texts()[1]=='Resume Songs: 55 min'; passed()
+assert click(0)==[]
+m.nodes[m.slider]['value']=53; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and texts()[0]=='Resume Songs: 55 min'
+assert press(m.top,O['EVT_DESTROY'])==[(55,*R)] and texts()[0]=='Resume Songs: 55 min'; passed()
 # Crossfade's row opens it with its switch: Off or XF_MIN..XF_MAX s. Every change is live; the close
 # saves the keys that changed.
 m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
@@ -120,8 +121,7 @@ assert press(m.add)==[] and turn()==[] and m.nodes[m.vol]['text']=='2 s'  # up f
 m.nodes[m.slider]['value']=0; assert press(m.slider,O['EVT_VALUE_CHANGING'])==[] and m.nodes[m.vol]['text']=='Off'
 assert press(m.top,O['EVT_DESTROY'])==[(2,'Q2POD','XFADESEC')]  # Off as it opened: only the length is new
 passed()
-# Night Shift (nightshift.c): the main Display page's last row, after Appearance,
-# Coverflow and Controls; Q2POD NIGHTSHIFT and NIGHTK, 3400K unless a hundred in 2000-5000.
+# Night Shift (nightshift.c): after Smart Awake on Display; Q2POD NIGHTSHIFT and NIGHTK, 3400K unless a hundred in 2000-5000.
 for config,text in (({},'Off'),({'NIGHTSHIFT':'1'},'3400K'),({'NIGHTSHIFT':'1','NIGHTK':'2700'},'2700K'),({'NIGHTSHIFT':'1','NIGHTK':'5000'},'5000K'),
                     ({'NIGHTSHIFT':'1','NIGHTK':'2750'},'3400K'),({'NIGHTSHIFT':'1','NIGHTK':'6500'},'3400K'),({'NIGHTK':'2000'},'Off')):
     m,rows,texts,icons,click=settings_page('display','scroll_view_display',config,stock_rows=3)
@@ -226,20 +226,22 @@ for clock,hooked in (((22,0),True),((6,59),True),((7,0),False),('localtime',Fals
     m,fb,end=tint_machine({'NIGHTSHIFT':'2'},clock=clock); m.call(address=payload_syms['night_paint'],args=(m.canvas,0,0,0),gap=0)
     assert (m.get(m.lcd+0x7c)==payload_syms['night_end'])==hooked,clock
 passed()
-# Bluetooth's list (btmenu_rows, rebuilt on every search) gains Resume on connect, Control Device Volume,
-# Receive Audio and Auto Reconnect with Bluetooth on, right after its fourth row, Bluetooth Headset Volume Control,
-# as stock's rows: no icon, 78 high. The first two off unless Q2POD RESUME / BTVOLLINK is 1
-# (docs/internals.md#resume-on-connect, #headset-controls-and-volume); off, the Q2's volume is its own gain and the
-# device keeps its own volume. Receive Audio on unless BTRECEIVE is 0 (docs/internals.md#bluetooth-receive-audio),
-# Auto Reconnect unless BTAUTO is 0 (docs/internals.md#bluetooth-boot-reconnect).
-m,rows,texts,icons,click=settings_page('btrows','scroll_view_bluetooth',stock_rows=7)  # 5 rows, 2 devices
+# Options sits between the switch and Scan now, above both device lists.
+m,rows,texts,icons,click=settings_page('btrows','scroll_view_bluetooth',stock_rows=7)
+assert texts()==['Bluetooth Options'] and m.get(rows[0]+O['W_H'])==78
+assert m.nodes[m.settings_view]['children']==[m.entries[0],rows[0],*m.entries[4:]]
+f,bt_sub=m.handler(m.nodes[rows[0]]['children'][0],O['EVT_CLICK'])
+assert f==payload_syms['display_open']
+# Bluetooth Options uses Display's page. Stock builds Quality, and the four switches keep their keys.
+m,rows,texts,icons,click=settings_page('display','scroll_view_display',sub=bt_sub)
+assert [c[2] for c in m.calls if c[0]=='btmenu_setting_row_build']==[2]
 names=['Resume on Connect','Control Device Volume','Receive Audio','Auto Reconnect']
 assert len(rows)==4 and icons==[None]*4 and texts()==names
 for k,row in enumerate(rows):
     kids=m.nodes[m.nodes[row]['children'][0]]['children']  # the label and its switch
-    assert len(kids)==2 and m.get(kids[0]+O['W_X'])==10 and m.get(row+O['W_H'])==78
+    assert len(kids)==2 and m.get(kids[0]+O['W_X'])==10
     assert switch_image(m,row)==('switch_on' if k>=2 else 'switch_off')
-    assert m.nodes[named(m,m.top,'scroll_view_bluetooth')]['children'].index(row)==4+k
+    assert m.nodes[m.settings_view]['children'].index(row)==1+k
 assert click(0)==[(1,'Q2POD','RESUME')] and switch_image(m,rows[0])=='switch_on'
 assert click(0)==[(0,'Q2POD','RESUME')] and switch_image(m,rows[0])=='switch_off'
 assert click(1)==[(1,'Q2POD','BTVOLLINK')] and switch_image(m,rows[1])=='switch_on'
@@ -250,7 +252,7 @@ assert click(2)==[(1,'Q2POD','BTRECEIVE')] and switch_image(m,rows[2])=='switch_
 assert click(3)==[(0,'Q2POD','BTAUTO')] and switch_image(m,rows[3])=='switch_off'
 assert click(3)==[(1,'Q2POD','BTAUTO')] and switch_image(m,rows[3])=='switch_on'
 assert texts()==names; passed()
-m,rows,texts,*_=settings_page('btrows','scroll_view_bluetooth',{'RESUME':'1','BTVOLLINK':'1','BTRECEIVE':'0','BTAUTO':'0'},stock_rows=7)
+m,rows,texts,*_=settings_page('display','scroll_view_display',{'RESUME':'1','BTVOLLINK':'1','BTRECEIVE':'0','BTAUTO':'0'},sub=bt_sub)
 assert [switch_image(m,r) for r in rows]==['switch_on','switch_on','switch_off','switch_off']; passed()
 m,rows,*_=settings_page('btrows','scroll_view_bluetooth',stock_rows=1,bt=0)  # just the switch
 assert rows==[]; passed()

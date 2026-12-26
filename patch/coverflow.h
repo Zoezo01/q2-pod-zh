@@ -1,7 +1,7 @@
 #ifndef Q2_COVERFLOW_H
 #define Q2_COVERFLOW_H
-/* What coverflow.c shares with coverflow_thumb.c, coverflow_letters.c, coverflow_loader.c and
- * coverflow_land.c: the page's state, the depth renderer's and the flip's, which the thumb reads,
+/* What the coverflow*.c files and playlist_art.c share:
+ * the page's state, the depth renderer's and the flip's, which the thumb reads,
  * the thumb's follower, which the renderer reads, the poses and columns the letters draw with, the
  * texture pool the loader fills, and the flip's geometry, buffers and pixels the landing turns. */
 #include "offsets.inc"
@@ -18,9 +18,9 @@ enum { ARTIST_ALBUMS = 1, RATED_ALBUMS, ALBUM_TRACKS, PLAYLISTS, APP_COVERS }; /
 /* an artist's covers, its own, with albums it appears on: the Also Appears On… card, first */
 #define ALSO_CARD (cf.also && !cf.appearing)
 #define FAVS_CARD (cf.favs && !cf.appearing) /* the artist's Favourites card */
-/* after the albums: an artist's Also Appears On… and All albums (two or more), the rated albums'
+/* after the albums: an artist's Also Appears On… and All Albums (two or more), the rated albums'
  * Sort; none after the library's, whose Sort and Refresh are Cover Flow settings' Sort and Refresh
- * Cover Flow (coverflow_sort_step, coverflow_refresh_art), nor after the playlists */
+ * Cover Flow (coverflow_sort_step, coverflow_refresh_art), nor after the playlists or an app's */
 #define CARDS                                                                                      \
     (cf.scoped == ARTIST_ALBUMS ? ALSO_CARD + FAVS_CARD + (deque_size(cf.albums) > 1)              \
                                 : cf.scoped && cf.scoped != PLAYLISTS && cf.scoped != APP_COVERS)
@@ -47,11 +47,12 @@ typedef struct {
     unsigned saved_album, albums_gen; /* albums_gen: library_gen when albums was queried */
     int screen, album, running, text_albums;
     volatile int done, total, cancel;
-    /* Scoped (ARTIST_ALBUMS, RATED_ALBUMS, ALBUM_TRACKS or PLAYLISTS, else 0): an artist's albums
-     * (coverflow_artist), albums holding them, the rated ones (coverflow_rated), stock holding them
-     * in the library's order and sort their own order, one album's tracks alone
-     * (coverflow_goto_album), or the playlists, albums holding their containers
-     * (coverflow_playlists); all_albums, all_stock and all_sort the library's, back on close.
+    /* Scoped (ARTIST_ALBUMS, RATED_ALBUMS, ALBUM_TRACKS, PLAYLISTS or APP_COVERS, else 0): an
+     * artist's albums (coverflow_artist), albums holding them, the rated ones (coverflow_rated),
+     * stock holding them in the library's order and sort their own order, one album's tracks alone
+     * (coverflow_goto_album), the playlists, albums holding their containers
+     * (coverflow_playlists), or a card app's covers, albums an empty record for each
+     * (coverflow_app); all_albums, all_stock and all_sort the library's, back on close.
      * saved_album belongs to the library alone. */
     int scoped, all_sort;
     void *all_albums, *all_stock;
@@ -100,13 +101,24 @@ typedef struct {
     int xc, zc, c, s, bright, eye;
 } pose_t;
 
+/* The centre cover on its way back from Now Playing. hz is the horizon in 1/256 percent.
+ * Mix the player's picture (already slanted for Left, lean) into the shelf's by weight of
+ * 256. lift_line sets the column's rows and how far it extends above and below the face
+ * in 1/256 px. */
+typedef struct {
+    int y, hz, size, lean, rows, above, below;
+    const unsigned *art;
+    unsigned weight;
+} lift_t;
+
 /* The frame being drawn, nearest cover first: each pixel's alpha byte holds the coverage so far
  * (255 opaque), and a layer only fills what is left, which composites as drawing back to front
  * would. Per column, rows solid_top to solid_bottom are known opaque and skipped outright, so the
- * hidden parts of side covers cost nothing. */
+ * hidden parts of side covers cost nothing. A negative solid_top marks an untouched column. */
 typedef struct {
     unsigned *d;
     int pitch;
+    lift_t *lift;
     short solid_top[CF_VIEW_W], solid_bottom[CF_VIEW_W];
 } shelf_t;
 
@@ -129,8 +141,9 @@ typedef struct {
     unsigned half_at;           /* and when it last made a copy, ms (HALF_GAP_MS) */
     int half_ms, full_ms;       /* the last load's ms, a half copy wanted or not */
     /* The loader: a thread that reads the half copies fx_window asks for into stage, ld[s]'s
-     * at stage + s * HALF_TEXELS. state (LD_*) hands each request over, atomically; the rest of
-     * a request is the UI thread's while it is LD_FREE, ok the loader's while LD_READ. */
+     * at stage + s * HALF_TEXELS. state (LD_*) hands each request over, atomically; key and album
+     * are the UI thread's while it is LD_FREE, ok the loader's while LD_READ. rank the UI thread
+     * moves in any state while the loader compares it, so both sides use atomics. */
     struct {
         unsigned key;
         int album, rank, state, ok;
@@ -157,8 +170,43 @@ HOT unsigned shade(unsigned p, unsigned b) {
 HOT unsigned bgra(unsigned p) { /* R and B from p turned half way round (one rotr) */
     return 0xff000000u | (p & 0xff00u) | ((p >> 16 | p << 16) & 0xff00ffu);
 }
+/* A decoded cover pixel over the page (RGBA), in the screen's BGRA. */
+HOT unsigned cover_pixel(const unsigned char *px, const unsigned char *o, unsigned paper) {
+    unsigned a = px[o[3]], r = px[o[0]], g = px[o[1]], b = px[o[2]], k = 255 - a;
+    if (a < 255)
+        r = (r * a + (paper & 255) * k) / 255, g = (g * a + (paper >> 8 & 255) * k) / 255,
+        b = (b * a + (paper >> 16 & 255) * k) / 255;
+    return 0xff000000u | r << 16 | g << 8 | b;
+}
 HOT unsigned tilt_mix(unsigned a, unsigned b, unsigned w) { /* a to b, w of 256 */
     return shade(a, 256 - w) + shade(b, w);
+}
+/* a to b by w of 256, both opaque; where either is clear (a cover's bars), the nearer as it is */
+HOT unsigned texel_mix(unsigned a, unsigned b, unsigned w) {
+    if (!(a >> 24 && b >> 24)) return w < 128 ? a : b;
+    unsigned rb = (a & 0xff00ffu) * (256 - w) + (b & 0xff00ffu) * w;
+    unsigned rgb = a * (256 - w) + b * w;
+    return 0xff000000u | ((rb >> 8) & 0xff00ffu) | (((rgb - rb) >> 8) & 0xff00u);
+}
+/* Down texel_line's column at v (16.16 texels). Left's slant has already been
+ * filtered at display size. On its way to and from the shelf, blend only over
+ * the middle half between pixel centres, holding fine strokes near either end. */
+static inline unsigned texel_down(const unsigned *line, int size, int v, int filtered) {
+    int y = v - 0x8000;
+    if ((unsigned)y >= (unsigned)(size - 1) << 16) return line[y < 0 ? 0 : size - 1];
+    unsigned w = (unsigned)y >> 8 & 255;
+    line += y >> 16;
+    if (filtered) {
+        if (w < 64 || w >= 192) return line[w >> 7];
+        w = 2 * w - 128;
+    }
+    return texel_mix(line[0], line[1], w);
+}
+
+/* The texel row, of ah, at y (1/256 px) in a column from top down, step (12 bits) a px. */
+HOT int texel_row(int y, int top, int step, int ah) {
+    int v = ((y + 128 - top) >> 4) * step >> 20;
+    return v < 0 ? 0 : v < ah ? v : ah - 1;
 }
 
 /* Classic's flip to the tracks panel (flip_open): its frame, the panel as painted and the turn. */
@@ -222,6 +270,7 @@ unsigned tags_key(const char *artist, const char *album);
 int coverflow_bounded(widget_t *w);
 int covers_live(void);
 float ff_decay(float s);
+void coverflow_wheel_land(void); /* coverflow_thumb.c */
 int stride_of(widget_t *s);
 void titles(unsigned c);
 int push_x(widget_t *w, int dx, const motion_t *m);
@@ -231,6 +280,7 @@ int touched(void);
 int retitle(const void *unused);
 
 /* coverflow_home.c */
+unsigned *cf_player_art(widget_t *art, int size, int flat);
 void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
                   unsigned paper);
 void home_show(widget_t *w, int on);
@@ -264,6 +314,8 @@ void *sorted(void);
 void *appearances(void *guests, void *own);
 
 /* coverflow_render.c */
+#define CF_CLEAR ~0u /* cf_decode's bar: none */
+int cf_pixels(unsigned *bitmap, unsigned *out, unsigned size, unsigned bar, int lean);
 int cf_decode(const char *url, unsigned *out, int unload, unsigned bar);
 void cf_transpose(unsigned *t, int n);
 /* the texture pool (fx_window): the shelf's slots, then the placeholder */
@@ -280,8 +332,11 @@ void turn(int a, int other, pose_t *p);
 void pose(int t, pose_t *p);
 int project(const pose_t *p, int u);
 int unproject(const pose_t *p, int dx, int *u, int *h);
-void draw_posed(shelf_t *f, const pose_t *p, int side, const unsigned *tex);
-void draw_quad(shelf_t *f, int xl, int xr, int hl, int hr, const unsigned *tex, int bright);
+void draw_posed(shelf_t *f, const pose_t *p, int side, const unsigned *tex, int spread);
+void texel_line(unsigned *line, const unsigned *tex, int size, int rows, int x, int filtered);
+int slant_column(float p, int left, int right, int *height);
+void draw_quad(shelf_t *f, int xl, int xr, int hl, int hr, const unsigned *tex, int bright,
+               unsigned bar);
 int cf_floor(float x);
 int cf_round(float x);
 float cf_smooth(float x);
@@ -331,8 +386,9 @@ void land_drop(void);
 /* coverflow_land.c: the way back from Now Playing to the shelf */
 void back_arm(void);
 int back_frame(void);
+unsigned back_paper(unsigned paper);
 int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex);
-extern int cf_lift_y, cf_lift_hz;
+extern unsigned short cf_inset[ART_SIZE];
 void flip_done(void); /* coverflow.c: the panel's turn over; at rest, the panel shut */
 extern const char *cf_guests_where; /* coverflow_albums.c: an artist's guests' where term, or 0 */
 extern unsigned long cf_guests_thread; /* and the thread reading with it */

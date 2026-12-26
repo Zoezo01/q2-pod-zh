@@ -118,6 +118,6 @@ void addon_eq_poll(int slot, const char *id) {
                      modes[g_equalizer_flag ? s.mode : EQ_OFF]);
         m += eq_text(&s.peq, raw + m, EQ_RAW - m);
     }
-    if (!blob_io(done, EQ_TMP, raw, m, 1)) unlink(EQ_TMP); /* /tmp full: the app's wait runs out */
+    blob_io(done, EQ_TMP, raw, m, 1); /* /tmp full: the app's wait runs out */
     free(raw);
 }

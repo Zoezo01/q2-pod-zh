@@ -7,7 +7,8 @@
  * (now_tag, as Now Playing shows them), track, disc, its CUE range in ms, sec and len
  * (player_playtime_and_length), volume, maxvolume, output, shuffle, repeat (playback_shown), group
  * (playback_option), heart (checkFavExist, asked again on a new track, a favourite change or a
- * heart command), pos and count, the queue's queue_hash in hex, accent (accent_tone(0), rrggbb) and
+ * heart command), pos and count, the queue's queue_hash in hex, accent (accent_tone(0), rrggbb),
+ * screen (on while the backlight is, else off) and
  * upnext, up to UPNEXT indices of playback_upcoming, empty when they are the queue's own from pos
  * on. PLAYER_QUEUE is written whole whenever that hash changes: the hash, then a line a record, up
  * to QUEUE_LINES, "more\t<count>" after them for a longer queue. With no such app running both
@@ -35,7 +36,6 @@
 #define UPNEXT 50
 #define FIELD_MAX 1023     /* a value's bytes at most, so a line's tail always fits */
 #define LIST_MAX (1 << 20) /* an app's .list read this far: 5000 paths of 200 bytes */
-#define LOCAL(t) ((t) == 1 || ((t) & 0xf000) == 0xf000) /* a folder or library queue */
 
 static struct {
     unsigned said;   /* the state text written, hashed | 2; 1 the files removed; 0 before a look */
@@ -91,7 +91,7 @@ static const char *title(void *r) {
 static void *local_queue(void) {
     void *q = P(mcl_pdeqplaylist, 0);
     unsigned type = (unsigned)MCL(MCL_TYPE);
-    return q && airplayGetFlag() != 2 && LOCAL(type) ? q : (void *)0;
+    return q && airplayGetFlag() != 2 && local_class(type) ? q : (void *)0;
 }
 
 /* Ask about the playing record on the next poll. A menu may have changed another song. */
@@ -111,15 +111,16 @@ static unsigned state_text(char *out, unsigned size) {
                              (const unsigned char *)on_card(P(r, REC_PATH))) |
                              1
                        : 0;
-    if (track != pr.track) pr.track = track, pr.heart = r && LOCAL(type) && checkFavExist(r) != 0;
+    if (track != pr.track)
+        pr.track = track, pr.heart = r && local_class(type) && checkFavExist(r) != 0;
     if (r) player_playtime_and_length(&sec, &len);
     key(&t, "status", status == 2 ? "playing" : status == 3 ? "paused" : "stopped");
     key(&t, "owner",
-        addon_game_audio() ? "game"
-        : owner == 3       ? "radio"
-        : owner == 4       ? "source"
-        : r                ? "player"
-                           : "none");
+        addon_game_audio()       ? "game"
+        : owner == OWNER_STATION ? "radio"
+        : owner == OWNER_SOURCE  ? "source"
+        : r                      ? "player"
+                                 : "none");
     num(&t, "kind", "%x", (int)type);
     key(&t, "path", r ? on_card(P(r, REC_PATH)) : "");
     key(&t, "title", r ? title(r) : "");
@@ -128,7 +129,7 @@ static unsigned state_text(char *out, unsigned size) {
     key(&t, "albumartist", r ? now_tag(r, REC_ALBUM_ARTIST) : "");
     key(&t, "genre", r ? P(r, REC_GENRE) : "");
     num(&t, "track", "%d", r ? I(r, REC_TRACK) : 0);
-    num(&t, "disc", "%d", r ? I(r, REC_DISC) : 0);
+    num(&t, "disc", "%d", r && type != 0xff13 ? I(r, REC_DISC) : 0); /* a playlist's number there */
     num(&t, "cuestart", "%d", r ? I(r, REC_CUE_START) * 1000 : 0);
     num(&t, "cueend", "%d", r ? I(r, REC_CUE_END) * 1000 : 0);
     num(&t, "sec", "%d", sec);
@@ -327,7 +328,7 @@ static void heart_set(void *r, int on) {
 
 /* A start of the Q2's own player, Require Output asked first (stock's message shown) */
 static int refused(void) {
-    return media_owner() == 1 && !addon_game_audio() && check_forbid_play_no_headset(0);
+    return media_owner() == OWNER_LOCAL && !addon_game_audio() && check_forbid_play_no_headset(0);
 }
 
 /* The screen's and keys' commands (the caps word "input"), as the hardware's: a key's press, or
@@ -384,7 +385,7 @@ static const char *run(char *l, const char *id) {
     int v = arg_number(arg), none = !sp;
     unsigned pos, n, at = (unsigned)v;
     void *r = queue_now(&pos, &n), *q = P(mcl_pdeqplaylist, 0), *lq = local_queue();
-    int loaded = r || media_owner() != 1;
+    int loaded = r || media_owner() != OWNER_LOCAL;
     if (!strcmp(l, "play") || !strcmp(l, "pause") || !strcmp(l, "toggle")) {
         int play = l[0] == 't' ? !media_playing() : l[1] == 'l';
         if (!none) return BAD;
@@ -400,7 +401,7 @@ static const char *run(char *l, const char *id) {
     } else if (!strcmp(l, "seek")) {
         int sec, len = -1, status = mclGetPlayStatus();
         if (v < 0) return BAD;
-        if (!r || media_owner() != 1 || (status != 2 && status != 3)) return NOTHING;
+        if (!r || media_owner() != OWNER_LOCAL || (status != 2 && status != 3)) return NOTHING;
         player_playtime_and_length(&sec, &len);
         sec = (v + 500) / 1000;
         seek_position(len > 0 && sec > len ? len : sec);
@@ -417,7 +418,7 @@ static const char *run(char *l, const char *id) {
     } else if (!strcmp(l, "heart")) {
         if (v != 0 && v != 1) return BAD;
         if (!r) return NOTHING;
-        if (!LOCAL((unsigned)MCL(MCL_TYPE))) return NOT_LOCAL;
+        if (!local_class(MCL(MCL_TYPE))) return NOT_LOCAL;
         if ((checkFavExist(r) != 0) != v)
             heart_set(r, v);
         else
@@ -437,7 +438,11 @@ static const char *run(char *l, const char *id) {
         if (!lq) return NOT_LOCAL;
         if (at >= deque_size(lq)) return NO_SONG;
         if (at == pos) return BAD;
-        if (l[0] == 'r') return playback_queue_remove(at) ? 0 : NO_SONG;
+        if (l[0] == 'r') {
+            if (!playback_queue_remove(at)) return NO_SONG;
+            pr.qkey = 0; /* hashed again even when an insert in this request restores the size */
+            return 0;
+        }
         /* Advanced play first, keeping shuffle on when the Shuffle button set it. */
         if (playback_move(at) < 0 &&
             (!(playback_listable() || playback_set(2, playback_option(2))) ||
@@ -504,6 +509,6 @@ void addon_player_ask(int slot, const char *id) {
     }
     int m = why ? snprintf(raw, sizeof raw, "%s error %d: %s\n", seq, line, why)
                 : snprintf(raw, sizeof raw, "%s ok\n", seq);
-    if (!blob_io(done, PLAYER_TMP, raw, (unsigned)m, 1)) unlink(PLAYER_TMP);
+    blob_io(done, PLAYER_TMP, raw, (unsigned)m, 1);
     pr.force = 1;
 }

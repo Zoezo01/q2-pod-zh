@@ -216,12 +216,18 @@ static int artist_cf_open(const void *unused) {
     widget_t *veiled = lp.art_cf_veil;
     lp.art_cf_timer = 0;
     lp.art_cf_list = lp.art_cf_veil = lp.art_cf_guests = lp.art_cf_favs = (void *)0;
-    if (veiled && top == veiled && coverflow_artist(all, guests, favs, artist_id(artist_name())))
+    /* This timer runs after the artist load. Keep its fallback album queries in Hi-Res too,
+     * and remember a separate cover for the artist's shorter list. */
+    int saved = library_music;
+    if (hires_active) library_music = 1;
+    if (veiled && top == veiled &&
+        coverflow_artist(all, guests, favs, artist_id(artist_name()) ^ (unsigned)hires_active))
         lp.art_cf_win = top;
     else {
         deque_destroy(all);
         if (favs) deque_destroy(favs);
     }
+    library_music = saved;
     if (guests) deque_destroy(guests);
     if (veiled) cf_veil(veiled, 0);
     return 0;
@@ -503,7 +509,7 @@ static int class_load(int cls) {
         staged_into(list, class_rows, &cls);
     deque_clear(dir); /* as stock leaves it */
     /* Stock writes the genre name for its songs class alone. */
-    music_nagvation_title(cls == 0xff03 ? 0xff09 : cls);
+    music_nagvation_title(cls == 0xff03 ? 0xff09 : hires_active ? 0xf002 : cls);
     return (int)deque_size(list);
 }
 
@@ -553,9 +559,11 @@ int ringnav_localclass(int cls) {
         deque_clear(dir);
         if (empty) deque_pop_back(list), n--;
     }
-    library_music = saved;
+    /* A CD copy's year or play count must not decide the order of the Hi-Res albums. */
+    library_music = hires_active ? 1 : saved;
     if (cls == CLASS_ALBUMS && albums_by_date) music_nagvation_title(0xf009);
     if (cls == CLASS_ALBUMS) album_sort(list, n);
+    library_music = saved;
     if (cls == CLASS_ALBUMS) albums_made(n > 0 && failed == library_failed, gen);
     if (n <= 0) { /* say so, not a black page; once the page that loads it is up */
         lp.empty_kind = cls - CLASS_ALBUMS;

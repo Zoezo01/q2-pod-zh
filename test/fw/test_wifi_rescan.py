@@ -74,6 +74,7 @@ def script_text(tmp, wait):
     text = STOCK.encode().replace(b'WPA_CONF=/mnt/data/wpa_supplicant.conf', f'WPA_CONF={tmp}/wpa.conf'.encode())
     text = text.replace(b'/tmp/wpasupplicant_initsuccess', f'{tmp}/init'.encode())
     text = text.replace(*WPA_HOOK)
+    text = text.replace(b'/sys/class/net/$INTERFACE', str(tmp).encode())  # wlan0 is there (test_wlan_power.py has it gone)
     if wait:  # the script's own last line waits for the watcher, so the test sees its end
         assert text.count(b'\nexit 0\n') == 1
         text = text.replace(b'\nexit 0\n', b'\nwait\nexit 0\n')

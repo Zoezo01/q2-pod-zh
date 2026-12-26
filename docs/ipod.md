@@ -55,9 +55,10 @@ label, with every label's holds and pace (docs/internals.md, `ringnav_hscroll_st
 held `MARQUEE_HOLD_MS`, a scroll at Now Playing's pace, its end held as long, then back to its start.
 The lull at each pass's end counts it, and after `MARQUEE_PASSES` (3) the title rests on its start
 until the selection moves; each pass repaints every 16 ms while it moves. `only_focus` is off while
-it runs, since stock's timer (`0x5ff75c`) stops an unfocused `only_focus` label on its first tick;
-once running, stock's paint (`0x5fffa0`) drops the ellipsis, so the selected title shows its start
-without one as it holds. A paint that moves the selection, to another widget or to another row in the
+it runs, since stock's timer (`0x5ff75c`) stops an unfocused `only_focus` label on its first tick.
+At rest and during the initial hold, long titles end in an ellipsis. **System → Appearance → Show Both Ends**
+puts it in the middle instead, so you can spot a Live or Remastered version before the title scrolls.
+A paint that moves the selection, to another widget or to another row in the
 same pooled widget, stops it from a timer. A title that fits costs one timer per selection.
 Stock's start paints nothing, so the label is invalidated whole as it starts: a repaint of only part
 of it before it moved showed its text over the ellipsis.
@@ -105,12 +106,30 @@ instead: the gloss band and the white chevron on the selected row (below, and [T
 **Theme: Modern** does the same with its accent bar, from the top of the screen, its text at
 `HOME_MODERN_TEXT_X` and Full's rows `HOME_MODERN_ROW` wide, with the chevron on the bar.
 
-The seven destinations remain Now Playing, Library, Cover Flow, Folder, the Shortcut, Streaming and
-Settings. As on an iPod, Now Playing is on Home only while a song is loaded (playing, paused or stopped on it;
+Home lists Now Playing, Library, Cover Flow, Folder, Shortcut, Pinned App, Streaming and Settings.
+In **System → Appearance → Home Screen → Pinned App**, the first choices are **All Apps**, **Games**,
+**App Store** and **None** (the default). **All Apps** appears as **Apps** on Home and opens Library's
+Apps list. Apps and Games use the left side in Split where the theme supports it. Elsewhere they
+open their usual pages. App Store always opens its full page.
+
+Individual apps follow, then games, each group in alphabetical order. The pin appears below Shortcut
+in Split and Full. Either row can be turned off, and both can open the same app. The list scrolls
+when all eight rows don't fit. Carousel keeps its original cards.
+
+The pin stays on this player, outside settings backups. `IPOD/PINNED_APP` holds the app's ID,
+`@apps`, `@games` or `@store`. An empty or unknown value means None. Removing an individually
+pinned app or its card hides that row until the app returns. Split uses the app's `pane.png` or
+the Games icon when the theme previews rows.
+
+As on an iPod, Now Playing is on Home only while a song is loaded (playing, paused or stopped on it;
 `queue_loaded`): after a start with nothing restored it is not there, and it comes back first once a song loads,
 whether Home is on screen or under a page (`bar_sync` lays Home out again when that changes). The list's count and
 selection move with the row (`list_row_show`, as the Library's Apps row): a selection on it goes to Library, which
-takes its place, and the wheel wraps over the rows left. Display → Appearance → **Hide**'s **Hide Streaming** and **Hide Folder** (`Q2POD HIDESTREAM`, `HIDEFOLDER`, off; on Appearance after every theme's own rows until 1.9.3; "… on Home" until 1.8.4, too long for a switch row's label) hide those rows of Home in Split and Full as a missing Shortcut app is hidden: restacked last and insensitive (`coverflow_home_layout`). The Library's switches after them, **Hide Genres**, **Hide Era**, **Hide Ratings**, **Hide Recently Added**, **Hide Recently Played**, **Hide Most Played**, **Hide Hi-Res**, **Hide Long Songs**, **Hide Podcasts**, **Hide Audiobooks**, **Hide Apps**, **Hide Games**, **Hide App Store** and **Hide Upload Scrobbles** (all off), leave those rows out of the Library and Home's Library list ([internals](internals.md#shuffle)); Search, Shuffle, Artists, Albums, Songs, Playlists and Update Library always show. Carousel keeps their cards, as it keeps the Shortcut's. Display → Appearance's **Shortcut** (`IPOD/SHORTCUT` 0-13, read as a decimal by `config_value`) chooses that row: Artists, Albums, Favourites, Rated Albums, Rated Artists, Shuffle, Games, Playlists, Podcasts, Audiobooks, Sleep Timer, or a card app or game (0, `SHORTCUT_APP`, its id in `IPOD/SHORTCUT_APP`, read with `toolsReadConfig` and checked with `valid_id`) (`home_shortcut_open`; a card app's row is pressed through `addon_open_app`, wherever its row is: a game starts, a takeover app ends Q2 Pod for itself, any other opens its page, a Streaming row's after Smart Wi-Fi's link; with no present, unhidden app of that id it toasts "%s is not on the card"; the row shows only while `/mnt/mmc/.<id>/q2-<id>` is a regular file (`shortcut_app_there`, cached as `st.home_app`; `bar_sync` relays out Home when that changes), named as its `q2app` names it (`addon_name_of`, its id until a scan has read it); Rated Albums is Ratings → Albums, `rated_albums`; Rated Artists (12, `SHORTCUT_RATED_ARTISTS`) is Ratings → Artists, `rated_artists`; Sleep Timer (13, `SHORTCUT_SLEEP`) is stock's `systemset/sleepshutdown_page`, Power's Sleep Timer, its pane Settings' gear with no caption (`PANE_SLEEP`); Shuffle is the Library's Shuffle page, `shuffle_menu`; Playlists is the Library's list, opened as stock's Home opens it; Podcasts and Audiobooks are the card's folders, opened as their Local Music rows open them, `media_click`, which toasts "No Podcasts folder on the card" without one; Split's pane shows Folder's icon for them, and the Games icon for a card app, `shortcut_is_app`); None (11, `SHORTCUT_NONE`) takes the row off Home's list, as a missing app does (`ipod_home_shown` returns 0), in Split, Full and every theme; the list's count changes, so its selection starts over, and it wraps over the rows left; with no key, or a value this build does not know (14 and up), it is Playlists. A build before 1.9.4 read 0 as Rockbox and 10 as Groovebox: 0 with no `SHORTCUT_APP` is the app `rockbox`, and 10 the app `groovebox`. The row opens a picker, a Display sub-page as Theme's (`shortcut_pick.c` `shortcut_rows`): Favourites, Shuffle, Rated Albums, Rated Artists, Playlists, Artists, Albums, Games, Podcasts, Audiobooks, None, then the card's apps (not games) by name, then its games by name (`addon_sorted`; hidden apps left out), the chosen one checked. A press saves it (`shortcut_set`), lays Home out again and goes back. Settings opens Playback and
+takes its place, and the wheel wraps over the rows left. System → Appearance → Home Screen has **Show Folder** and **Show Streaming** in Split and Full. Turning either off moves its row to the end and makes it insensitive (`coverflow_home_layout`). The stored `Q2POD` keys `HIDEFOLDER` and `HIDESTREAM` still read 1 for hidden. Carousel keeps its cards and offers only Layout and Shortcut.
+
+**Playback → Library & Folders → Show in Library** controls both the Library and Home's Library list ([internals](internals.md#shuffle)). On shows a row when available. Favourites, Hi-Res and Long Songs start off. Search, Shuffle, Artists, Albums, Songs, Playlists and Update Library always show.
+
+System → Appearance → Home Screen → **Shortcut** (`IPOD/SHORTCUT` 0-13, read as a decimal by `config_value`) chooses that row: Artists, Albums, Favourites, Rated Albums, Rated Artists, Shuffle, Games, Playlists, Podcasts, Audiobooks, Sleep Timer, or a card app or game (0, `SHORTCUT_APP`, its id in `IPOD/SHORTCUT_APP`, read with `toolsReadConfig` and checked with `valid_id`) (`home_shortcut_open`; a card app's row is pressed through `addon_open_app`, wherever its row is: a game starts, a takeover app ends Q2 Pod for itself, any other opens its page, a Streaming row's after Smart Wi-Fi's link; with no present, unhidden app of that id it toasts "%s is not on the card"; the row shows only while `q2-<id>` in the app's folder is a regular file (`shortcut_app_there`, cached as `st.home_app`; `bar_sync` relays out Home when that changes), named as its `q2app` names it (`addon_name_of`, its id until a scan has read it); Rated Albums is Ratings → Albums, `rated_albums`; Rated Artists (12, `SHORTCUT_RATED_ARTISTS`) is Ratings → Artists, `rated_artists`; Sleep Timer (13, `SHORTCUT_SLEEP`) is stock's `systemset/sleepshutdown_page`, Power's Sleep Timer, its pane Settings' gear with no caption (`PANE_SLEEP`); Shuffle is the Library's Shuffle page, `shuffle_menu`; Playlists is the Library's list, opened as stock's Home opens it; Podcasts and Audiobooks are the card's folders, opened as their Local Music rows open them, `media_click`, which toasts "No Podcasts folder on the card" without one; Split's pane shows Folder's icon for them, and the Games icon for a card app, `shortcut_is_app`); None (11, `SHORTCUT_NONE`) takes the row off Home's list, as a missing app does (`ipod_home_shown` returns 0), in Split, Full and every theme; the list's count changes, so its selection starts over, and it wraps over the rows left; with no key, or a value this build does not know (14 and up), it is Playlists. A build before 1.9.4 read 0 as Rockbox and 10 as Groovebox: 0 with no `SHORTCUT_APP` is the app `rockbox`, and 10 the app `groovebox`. The row opens a picker, a Display sub-page as Theme's (`shortcut_pick.c` `shortcut_rows`): Favourites, Shuffle, Rated Albums, Rated Artists, Playlists, Artists, Albums, Games, Podcasts, Audiobooks, None, then the card's apps (not games) by name, then its games by name (`addon_sorted`; hidden apps left out), the chosen one checked. A press saves it (`shortcut_set`), lays Home out again and goes back. Settings opens Playback and
 System; Return restores the menu's previous selection, and a short Return on the main menu selects
 its first row, Now Playing; a short Return with Now Playing selected opens it without changing playback. With no
 song loaded the first row is Library, and a short Return on it does nothing: every way that only looks at Now
@@ -129,8 +148,8 @@ translated labels ellipsize and scroll, in the stock font under Minimal.
 The background view paints before the transparent menus, and both menus are clipped to the
 window while sliding.
 
-Display settings offers **Home: Split / Full / Carousel**, stored as `IPOD/HOME` 0, 1 or 2; invalid or absent
-values mean Split. `coverflow_home_layout` moves the asset's widgets at runtime, in every theme:
+**System → Appearance → Home Screen → Layout** offers Split, Full and Carousel.
+`IPOD/HOME` stores 0, 1 or 2 respectively. Invalid or absent values mean Split. `coverflow_home_layout` moves the asset's widgets at runtime, in every theme:
 Split narrows both menus to `HOME_SPLIT_W` (187, half the screen) and shows the cover itself in the 290-pixel-high panel right of them
 (`img_homeart` is an `image` for this, fitted to the cover's proportions and clipped to the panel,
 the menus clipped left of it; `default_album_home` without a cover); Full hides the art and
@@ -140,8 +159,8 @@ start at x 20 and end 20 pixels before the art in Split, 33 from the screen edge
 
 The art is the player's cover once `g_lastcover_url` matches the current queue path, else the
 current album's Cover Flow thumbnail, else the placeholder; the previous track's player file is
-never used as a fallback. It reloads only when its key (the queue path, usable player-cover type
-and parsed album tags) changes, and not at all in Full. The reload runs inside a paint, and AWTK
+never loaded as a fallback. Split checks the queue path, cover type, file size and modification time
+and parsed album tags for changes. Full skips that check. The reload runs inside a paint, and AWTK
 drops what a paint invalidates when the frame ends, so a 0 ms timer then repaints the whole screen;
 otherwise the new art and its fit would reach only the regions repainted later. `g_playcover_finishflag` remains
 stock-owned. Now Playing and a source app's page keep their black background behind the art.
@@ -149,6 +168,10 @@ stock-owned. Now Playing and a source app's page keep their black background beh
 **Carousel** replaces the lists and the art with stock's home carousel. It has eight cards: Now Playing, Library, Cover Flow, Folder, the Shortcut, Streaming, Playback Settings and System Settings. The Now Playing card stays with no song loaded, as the slide menu lays out hidden cards too, and its tap then opens nothing. The Shortcut card is the Shortcut row: it opens what the Shortcut setting chooses, and stays when that row is hidden (its card app not on the card), where tapping it shows a message. With Shortcut: None it stays too, and shows and opens what no choice would (Playlists): None applies to Home's list. The cards keep their own colours, as on the stock Home, whatever the Theme, accent or Light Mode. The wheel moves through the carousel ([internals.md](internals.md#home-carousel)), Centre opens the card and touch drags and taps as in stock; Return keeps stock's behaviour there. Leaving Carousel for Split or Full shows the main list.
 
 The player writes every track's cover to the same `/tmp` file, so before Split loads it `coverflow_home_art` drops AWTK's cached bitmap of that name, as the full-screen art does; otherwise the image manager hands back the last track's cover.
+
+The cover thread removes the old file before writing the new one. Split holds one file open for a panning cover of up to 128 KiB. This bounds the space held in `/tmp` and the work on the UI thread. For two files of the same size, `cover_same` compares their bytes. An exact match on the same background lets Home keep its filtered picture. A change of layout closes the file. Larger covers and still pictures load each time.
+
+While the next track's cover is pending, Split keeps the picture if both tracks share an artist and a nonempty album tag. A track with its own picture on that album shows the previous picture until the player reports the new cover or says it has none. Other tracks use the thumbnail or placeholder while waiting.
 
 In Split a cover pans slowly, as an iPod classic's menu art did: `home_tex` box filters it once
 (at most 4 × 4 samples a texel) to its fit zoomed `DRIFT_ZOOM_PCT` (110), and each axis runs its
@@ -163,11 +186,14 @@ rendering does. Bilinear would keep a whole-pixel frame's texels but mix a half-
 so the cover's sharpness would pulse with the pan's phase, most visibly in lettering. The
 B-spline blurs every phase about alike but is soft, so `home_tex` sharpens the filtered cover
 once, `[-1,6,-1]/4` across and down (`home_sharpen`), and keeps it inside a border of its edges (a
-texel left and above, two right and below) for the filter's reads past the panel. The art is about
+texel left and above, two right and below) for the filter's reads past the panel. Only the columns
+the pan reaches are made, 222 of a square cover's 319. The art is about
 twice as sharp as a `[1,2,1]/4` softening with bilinear, and its sharpness changes with the phase by
-about a tenth on a photo and a fifth on lettering. A frame costs about 4.8 million instructions,
-2.3 times the bilinear's, five a second while Home shows; the sharpening adds about 13 million
-once a cover. A cover whose zoomed fit passes `DRIFT_TEXELS` (four panels: wider
+about a tenth on a photo and a fifth on lettering. A frame costs about 3.65 million instructions,
+five frames a second while Home shows. Each step across a row reuses three of its four texels.
+Both sharpening passes together take about 5.7 million instructions once per square cover.
+They process red and blue in parallel.
+A cover whose zoomed fit passes `DRIFT_TEXELS` (four panels: wider
 than about 2:1, or taller than 5:1), a decode that is not 32-bit, the placeholder and Full stay still and unzoomed,
 drawn by the stock fill. Nothing is stored: the pan's phase counts only time shown, so leaving
 Home, a new cover or a Theme change resumes it where it was. One `DRIFT_TICK_MS` (200 ms, about 0.3 px a step; a late tick steps at most `DRIFT_MAX_STEP_MS`, 500 ms) timer
@@ -184,7 +210,7 @@ stops the timer first.
 
 ## Status bar and clock
 
-**Status Bar** (`STATUSBAR`, an own option every theme declares, under Theme) swaps the look of the bar alone. `bar_theme()` names the theme whose fill, battery and play state are painted, the theme's own at **Theme**, and `bar_scheme()` that theme's row at its own stored accent, in the half this theme's Light Mode picks. The row itself is still the booted set's: its height, its widgets' places and the title's face and case stay the theme's, so a choice applies at the next paint with no restart (a look that moved them would need a geometry set per bar). What a look says of its own group goes with it onto any row: the battery's size (`bar_geom_val`) and the rows Bluetooth and Wi-Fi sit off the layout's (`bar.icons`, Classic's a row down and a row up). Either battery centres on the row's height (`batt_top`), as the icons beside it do, not on its slot's, which is the bar's: Classic's row is 22 px of its bar's 26, sized so the body lands in the middle of the rows above the bar's two lines, and on Minimal's 30 px row the same rule keeps Classic's body level with its icons and the clock, which that row centres on the bar's whole height: 2 px below the middle of the rows above the lines. What the row has room for is the layout's, so `bar_sync` counts Classic's right-hand group by `theme()`. Every screen that shows the bar shows this one, in the half shown: the slider pages, Set Time, Update Library and Classic's lock screen had a fixed dark bar of their own, with a neutral battery, and now paint the real bar ([internals.md](internals.md#themes), `paint_bar`). A flat look still turns `dark_bar_rows`, the strip behind Classic's search field, plain black. Choosing a theme presets the row to **Theme**, Classic Modern to **Minimal**.
+**Appearance → Status Bar → Style** (`STATUSBAR`, an option every theme declares) changes the look of the bar alone. `bar_theme()` names the theme whose fill, battery and play state are painted, the theme's own at **Theme**, and `bar_scheme()` that theme's row at its own stored accent, in the half this theme's Light Mode picks. The row itself is still the booted set's: its height, its widgets' places and the title's face and case stay the theme's, so a choice applies at the next paint with no restart (a look that moved them would need a geometry set per bar). What a look says of its own group goes with it onto any row: the battery's size (`bar_geom_val`) and the rows Bluetooth and Wi-Fi sit off the layout's (`bar.icons`, Classic's a row down and a row up). Either battery centres on the row's height (`batt_top`), as the icons beside it do, not on its slot's, which is the bar's: Classic's row is 22 px of its bar's 26, sized so the body lands in the middle of the rows above the bar's two lines, and on Minimal's 30 px row the same rule keeps Classic's body level with its icons and the clock, which that row centres on the bar's whole height: 2 px below the middle of the rows above the lines. What the row has room for is the layout's, so `bar_sync` counts Classic's right-hand group by `theme()`. Every screen that shows the bar shows this one, in the half shown: the slider pages, Set Time, Update Library and Classic's lock screen had a fixed dark bar of their own, with a neutral battery, and now paint the real bar ([internals.md](internals.md#themes), `paint_bar`). A flat look still turns `dark_bar_rows`, the strip behind Classic's search field, plain black. Choosing a theme presets the row to **Theme**, Classic Modern to **Minimal**.
 
 `systembar_showface` (`0x5452d0`, run by `system_bar_init` and then a 1 s widget
 timer) finds each status bar widget with a recursive `widget_lookup` from the bar,
@@ -204,9 +230,11 @@ the bar and writes the time into `label_clock` (see
 [internals.md](internals.md#status-bar-ipod)); the widest text, `12:59 PM`, is 69 pixels in the
 stock font at 16 pixels.
 
-**Time in Title.** Display → Appearance offers Off, On and **Only on Home** (`IPOD TIMETITLE` 0, 1 and 2). With no saved setting, Only on Home puts the clock at the left in place of the wordmark, clear of any play and EQ icons. Opening a list or page gives the space back to its title. Choosing Only on Home turns Show Wordmark off. Turning the wordmark back on sets Time in Title to Off. Theme presets still apply when choosing a theme. Under Minimal and Modern, off, `label_clock` names the page in front instead of the time, as an iPod's title bar does (`bar_title`): "Now Playing" or "Cover Flow", Home by `coverflow_home_title` as Classic's bar names it ("Q2 Pod", or nothing with Show Wordmark off: Home has no clock either way), else stock's title in the page's hidden navbar (`scrlabel_title`, or a settings page's unnamed first child). A page showing its navbar and a page with no title keep the clock, and a pop-up or keyboard leaves the bar as it is. A title past the clock's width ends in an ellipsis. Classic's bar names the page in a title of its own, and the switch decides only its clock ([Theme](#theme)). ponytail: the payload's other pages (Games) have no navbar, so the bar stays on the clock there, most with a heading on the page; naming them means reading each page's caption.
+**Time in Title.** System → Appearance → Status Bar offers Off, On and **Only on Home** (`IPOD TIMETITLE` 0, 1 and 2). With no saved setting, Only on Home puts the clock at the left in place of the wordmark, clear of any play and EQ icons. Opening a list or page gives the space back to its title. Choosing Only on Home turns Show Wordmark off. Turning the wordmark back on sets Time in Title to Off. Theme presets still apply when choosing a theme. Under Minimal and Modern, off, `label_clock` names the page in front instead of the time, as an iPod's title bar does (`bar_title`): "Now Playing" or "Cover Flow", Home by `coverflow_home_title` as Classic's bar names it ("Q2 Pod", or nothing with Show Wordmark off: Home has no clock either way), else stock's title in the page's hidden navbar (`scrlabel_title`, or a settings page's unnamed first child). A page showing its navbar and a page with no title keep the clock, and a pop-up or keyboard leaves the bar as it is. A title past the clock's width ends in an ellipsis. Classic's bar names the page in a title of its own, and the switch decides only its clock ([Theme](#theme)). ponytail: the payload's other pages (Games) have no navbar, so the bar stays on the clock there, most with a heading on the page; naming them means reading each page's caption.
 
-**Show Sample Rate.** Display → Appearance's switch under Show Wordmark (`Q2POD SAMPLERATE`, off unless chosen) shows the rate the headphone jacks or a USB DAC are sent, as a USB DAC's display does: `44.1k`, `96k`, `192k`, `DSD64`. It takes only room nothing else in the bar uses, so it hides when the title, the clock or the icons need it, with nothing open, and over Bluetooth. Now Playing's info pane shows the song's own rate.
+**Show EQ.** Minimal's and Modern's bars show stock's EQ mark beside the play state while the EQ is on. Their System → Appearance → Status Bar row below Show Wordmark (`IPOD SHOWEQ`, on unless chosen) hides it when off, and the wordmark and the title take its room. Classic, Classic Modern and Compact show no EQ mark and offer no row; a Status Bar look leaves the row's layout the theme's, so the row follows the theme, not the look.
+
+**Show Sample Rate.** The last switch in System → Appearance → Status Bar (`Q2POD SAMPLERATE`, off unless chosen) shows the rate the headphone jacks or a USB DAC are sent, as a USB DAC's display does: `44.1k`, `96k`, `192k`, `DSD64`. It takes only room nothing else in the bar uses, so it hides when the title, the clock or the icons need it, with nothing open, and over Bluetooth. Now Playing's info pane shows the song's own rate.
 
 **Codec.** The Bluetooth images are 42-pixel canvases with their ink at the right: the glyph takes
 10 pixels, while stock's codec badges take up to 41 (aptX HD). A new badge shows for a second
@@ -237,10 +265,10 @@ The navbar is hidden, as on the local pages, on the settings pages
 (`systemset/*`, `playset/*`), `audiosetting_page` and `stream_page`, listed in
 `navbar_only` in `ipod.json` with their pinned hashes. Their native
 inits destroy the navbar's children and create an unnamed title `hscroll_label`,
-back, Home and Now Playing buttons; none has a control the keys lack, except the on/off switches
-of the sleep timer, Startup volume (`img_bootswitch`, which `playset_bootvol_page_init` puts in
-the navbar; Crossfade reuses the page) and Lock screen (`img_switch`), whose fields hide while off:
-those three pages (`TOOLBAR_SWITCHES`) keep it. There the switch takes the toolbar's right-hand
+back, Home and Now Playing buttons. Startup volume (`img_bootswitch`, which `playset_bootvol_page_init`
+puts in the navbar, also used for Crossfade) and Lock screen (`img_switch`) keep a switch. Sleep Timer shares their
+`TOOLBAR_SWITCHES` asset layout and uses its navbar for the duration list at runtime.
+On the two switch pages the switch takes the toolbar's right-hand
 slot and the title runs up to it (225 pixels); the Home and Now Playing buttons are 0 wide, as the
 keys do what they did (`immediates` in `ipod.json`). A set with `toolbar` 0 (Classic) hides those toolbars
 too, Startup volume's aside: `settings.c`'s `switch_row` makes the switch a row whose click is
@@ -279,8 +307,8 @@ is no `CHOICE` context, opens on its mark under a `set_text` theme as a `CHOICE`
 under such a theme every picker does so when a tap opened it too. Another list whose `default_item_height` equals the set's
 `set_row` carries an explicit `item_height`, so only the settings pages are told apart by it.
 
-System Settings puts Wireless and Network first, then Display, Controls and Power, then Date & Time and device
-maintenance, with About last; neither list has headings. Play Mode, EQ, Gapless and Crossfade come first; specialist output controls come next, and Library & Folders last, one reverse detent from the top on Playback's ring. While Crossfade is on, Gapless's switch stays on: a press on it is refused with the short message "Crossfade needs Gapless". Added binary settings
+System opens with Wireless, Network Services, Display and Appearance, followed by Controls, Power, Date & Time, Language (with a pack), System Update, Backup & Reset and About. Certification is in About above Credits and Tips.
+Playback opens with Play Mode, EQ, Gapless and Crossfade. Resume & Skip, Volume, Channels and Audio Output group the other controls. Library & Folders comes last, one wheel step up from Play Mode. While Crossfade is on, Gapless's switch stays on: a press on it is refused with the short message "Crossfade needs Gapless". Added binary settings
 use Shanling's `switch_on` / `switch_off` images with the whole row as the tap target. Settings
 that cycle between named choices retain their value labels. Crossfade, Resume Songs and Wheel
 Sensitivity show a chevron, as do the added Library browsing rows.
@@ -335,9 +363,9 @@ place, keeping its inode metadata. The build fails if an input's hash or format 
 output is not 40-pixel 8-bit RGBA with the same transparency; the manifest records both hashes
 and the ImageMagick version under `changed_assets` and `tools`. `test/build.py` checks the
 packaged bytes, the sizes, and that each icon's average colour on black and on the Graphite
-selection grey matches the stock icon's, and that Minimal's runtime grey is neutral on black. Other 52-pixel images that land in settings rows, such as
-Streaming's Tidal logo (`list_tidal`, which the folder root may also use) and the card app rows'
-build-added icon (`stream_app`), keep their bytes and still scale down. A
+selection grey matches the stock icon's, and that Minimal's runtime grey is neutral on black.
+Streaming uses a 40-pixel copy (`stream_tidal`) for TIDAL and Tidal Downloads, like its other
+built-in row icons. Folder keeps the original 52-pixel `list_tidal`. A
 source app's Now Playing page uses Now Playing's layout (`NP_*`), rounded art included. The recolouring of accent-red artwork
 (`ringnav_image_add`) works on the decoded bitmap, so it applies at either size.
 
@@ -349,6 +377,21 @@ the images stay, named, with no image and no size, since stock looks them up. Th
 settings slider and custom volume overlay retain their layouts.
 
 ## Quick settings
+
+**Centre + Return** is off by default. In **System settings → Controls → Shortcut Gesture**
+you can assign one action. **DSP Panel** opens a pop-up above your current screen. Tap a
+control or turn the wheel and press Centre. The wheel starts on **EQ** at the top and moves
+clockwise to **Smart Width**, **Dynamics** and **Surround**. With EQ selected, press Centre to switch
+EQ off or on. Hold Centre or touch and hold **EQ** to pick a preset. Do the same on
+**Smart Width** to set the Stereo Width. Press Return or
+Centre + Return, tap × or tap outside to close the panel. It also closes after five idle seconds.
+
+You can also choose a single action. **EQ Presets** opens Simple's preset list. Pick one to apply it and
+return, or press Return to cancel. **Cycle Crossfeed** steps through Off, Low, Medium and High.
+**Toggle Surround** switches Realistic Surround on or off. A paused effect resumes at its previous
+setting on the first press. **Toggle Smart Width** turns it on or off, keeping the
+Stereo Width percentage. **Cycle Dynamics** steps through Off, Low and High. The result appears briefly
+on the current page.
 
 The pull-down (`dialog/statusbar_dialog.bin`) covers the whole screen when open. Under Minimal its eight 60-pixel
 controls keep their four columns in two rows from y 20. Every label is the stock 16-pixel white
@@ -387,12 +430,12 @@ brightness), all in the top 220 pixels of the page
 the artist under that in 20-pixel grey (`#AAAAAA`, stock secondary text), and both, like the
 track list's title and rows and the progress and empty messages, keep 36 pixels (`CF_EDGE`) from
 each side, where the lowest visible track row's text clears the bottom corners. The covers stand as an iPod's do in every theme, from the Cover Flow Parameter Lab in [#329](https://github.com/DiamondBond/q2-pod/issues/329); Classic's side covers have no darkening. Long names still
-scroll within that. A card (an artist's Also Appears On… and All albums, the rated albums' Sort) uses the album line.
+scroll within that. A card (an artist's Also Appears On… and All Albums, the rated albums' Sort) uses the album line.
 Values are `coverflow.shelf` in Minimal's `theme.xml` and `CF_*` in `patch/offsets.inc`.
 
 From Home, Cover Flow centres the current song’s album when it can, otherwise the last album you highlighted. Playlists and Ratings → Albums each keep their own place until power-off. For the last 16 artists you opened in Cover Flow, the artist’s albums and **Also Appears On…** each keep a separate place. You only need to bring a cover to the middle. Opening it is optional.
 
-In every theme the wheel holds the covers directly ([internals](internals.md#coverflow-thumb)): turned slowly, about 70 degrees moves one album at the default Wheel Sensitivity (50%; half that at 100%) and a cover stays part-way while your thumb does; let go, it settles on the nearest. Turned faster they speed up smoothly to at most 20 albums a second, and from about a turn and a half a second the covers bend into an arch: the ones near the middle drop back level with the side covers and lean in gradually, none swinging out towards you, and as you slow or stop they open out again onto the album the caption names. (With Fast Navigation on there is no arch: the side covers form a narrower row that slides along as the caption goes on ahead.) Turned at about a turn a second (at 50%) for 0.7 s, sorted by album or artist, they go by letters (with Fast Navigation on, at about two turns a second for a quarter of a second), and a thumb re-gripping on the way doesn't start the wait again. Sorted by recently added, most played or at random, and on an artist's or the rated albums, they never do. With Fast Navigation off (Display → Cover Flow; off unless you turn it on) the letters are as they were: the big letter shows and the covers keep flowing through the alphabet, about six letters a second however hard you spin, and a gentler turn steps through them more slowly. Slowing down or turning back carries straight on album by album from where you are. Letting go lands on the letter's first album, and picking the spin back up while the letter still shows goes on by letters. With Fast Navigation on, sorted by year they go by years too, newest or oldest first as Playback → Library & Folders' Year Order has them, each year shown big ("1994") and the albums with no year last, shown as "–", and letters and years go like this. Going in, you overtake the cover facing you: it leaves the screen the way you were turning as the first letter shows big, and the row carries your speed on into that letter's first album. Each further letter is about one tick of turn, at any speed and either way: the big letter changes at once and the row slides to that letter's first album, faster the farther it is, the caption naming each album it passes. Letters last until your thumb lifts: slowing down or resting your thumb keeps them, and turning back steps back a letter. Past the last letter it goes round to the first, and back, as the albums do. Lifting lets the row reach the letter's first album, then the covers fold out onto it in about half a second, none passing through another; turning meanwhile doesn't steer it. Centre, Return, a touch or the screen going dark land on the caption's album at once. To go by letters smoothly Fast Navigation keeps a half-size copy of each cover beside its cache (about 26 MB for 1000 albums, or up to 128 MB on a card formatted with 128 KB clusters), made while it sits idle, about ten a second, which Refresh Cover Flow removes with the rest. The numbers are `coverflow.shelf`'s.
+In every theme the wheel holds the covers directly ([internals](internals.md#coverflow-thumb)): turned slowly, about 70 degrees moves one album at the default Wheel Sensitivity (50%; half that at 100%) and a cover stays part-way while your thumb does; let go, it settles on the nearest. Turned faster they speed up smoothly to at most 20 albums a second, and from about a turn and a half a second the covers bend into an arch: the ones near the middle drop back level with the side covers and lean in gradually, none swinging out towards you, and as you slow or stop they open out again onto the album the caption names. (With Fast Navigation on there is no arch: the side covers form a narrower row that slides along as the caption goes on ahead.) Turned at about a turn a second (at 50%) for 0.7 s, sorted by album or artist, they go by letters (with Fast Navigation on, at about two turns a second for a quarter of a second), and a thumb re-gripping on the way doesn't start the wait again. Sorted by recently added, most played or at random, and on an artist's or the rated albums, they never do. With Fast Navigation off (Display → Cover Flow; off unless you turn it on) the letters are as they were: the big letter shows and the covers keep flowing through the alphabet, about six letters a second however hard you spin, and a gentler turn steps through them more slowly. Slowing down or turning back carries straight on album by album from where you are. Letting go lands on the letter's first album, and picking the spin back up while the letter still shows goes on by letters. With Fast Navigation on, sorted by year they go by years too, newest or oldest first as Playback → Library & Folders → Tags & Sorting → Year Order has them, each year shown big ("1994") and the albums with no year last, shown as "–", and letters and years go like this. Going in, you overtake the cover facing you: it leaves the screen the way you were turning as the first letter shows big, and the row carries your speed on into that letter's first album. Each further letter is about one tick of turn, at any speed and either way: the big letter changes at once and the row slides to that letter's first album, faster the farther it is, the caption naming each album it passes. Letters last until your thumb lifts: slowing down or resting your thumb keeps them, and turning back steps back a letter. Past the last letter it goes round to the first, and back, as the albums do. Lifting lets the row reach the letter's first album, then the covers fold out onto it in about half a second, none passing through another; turning meanwhile doesn't steer it. Centre, Return, a touch or the screen going dark land on the caption's album at once. To go by letters smoothly Fast Navigation keeps a half-size copy of each cover beside its cache (about 26 MB for 1000 albums, or up to 128 MB on a card formatted with 128 KB clusters), made while it sits idle, about ten a second, which Refresh Cover Flow removes with the rest. The numbers are `coverflow.shelf`'s.
 
 Under Classic (`classic_pages()`), Centre on a cover turns it over: the album's query and its panel come first, so a slow album waits at the cover, and then over 270 ms, eased out (fastest at the press, a cubic), the cover turns 180 degrees about the vertical axis on the centre line, right edge toward the viewer, growing from its 160 × 160 place to the panel at (40, 35), while the side covers and their reflections part 24 pixels each way. The caption goes on the first frame and the turning cover has no reflection. Return runs the same path backwards, eased out as well, from the panel as it then stands. A key during the turn waits or does nothing: the wheel's ticks land after it, a Centre or Return is dropped. The covers stay insensitive behind the panel, parted.
 
@@ -400,9 +443,9 @@ The panel is 294 × 285 on paper, framed by a flat 1-pixel border just outside i
 
 Under Classic Modern the panel is the hold menu's round card ([Classic Modern](#classic-modern)), a pixel inside the same 294 × 285 so it turns with its border: the album and artist in the half's ink on the paper, the card's line under the header and no shadow, and only whole rows, six of 32 pixels (a playlist's four of 45) over 10 pixels of paper, so its border stays clear of the glass's corners as the hold menu's does.
 
-Under Classic, picking a song on the panel turns the panel over once more and lands it on Now Playing, as an iPod nano's does: the song plays at once, and the panel, its covers fading out behind it, turns about its centre from its back round to a cover leaning like Now Playing's art, shrinking and flying to the art's place over 600 ms, eased out with no overshoot. Now Playing fades in under it, and the cover stays there until the song's own art has loaded, or for 2 seconds at most. From the pick until the cover lands (Now Playing's first paint, about 0.7 seconds on the Q2, then the 600 ms) Centre is ignored; a touch, a turn of the wheel or Return ends the landing at once, Now Playing as it is, and the wheel or Return then works as it does on Now Playing; a Return in the first moment, before Now Playing is ready, only ends the landing. Without room for it, or with no art for the song (a placeholder), Now Playing opens as under Minimal. The numbers are `coverflow.land`'s ([internals](internals.md#coverflow-depth)). Return from a Now Playing opened that way goes back to the covers, not the panel, as in the Cover Flow lab (#507): the panel is gone at once, the side covers slide in from the edges, an album's cover a tenth of a second after the one before, and after a quarter of a second the cover leaves Now Playing's art and flies to the middle, each over 600 ms, eased out. A key or a touch ends it, the covers at rest. It needs the song still on the album in the middle and Now Playing's leaning art; a playlist's covers come back at once.
+Under Classic, picking a song on the panel turns the panel over once more and lands it on Now Playing, as an iPod nano's does: the song plays at once, and the panel, its covers fading out behind it, turns about its centre from its back round to a cover leaning like Now Playing's art (facing you, under Centred), shrinking and flying to the art's place over 600 ms, eased out with no overshoot. Now Playing fades in under it. If the player is still reading the cover, the selected row stays lit until the picture is ready. After 2 seconds it opens Now Playing without the turn. From the pick until the cover lands, Centre is ignored. A touch, a turn of the wheel or Return ends the landing at once. The wheel or Return then works as it does on Now Playing. A Return in the first moment, before Now Playing is ready, only ends the landing. Without room for it, or with no art for the song (a placeholder), Now Playing opens as under Minimal. The numbers are `coverflow.land`'s ([internals](internals.md#coverflow-depth)). Return from a Now Playing opened that way goes back to the covers, not the panel, as in the Cover Flow lab (#507): the panel is gone at once, the side covers slide in from the edges, an album's cover a tenth of a second after the one before, and after a quarter of a second the cover leaves Now Playing's art and flies to the middle, each over 600 ms, eased out. A key or a touch ends it, the covers at rest. It needs the song still on the album in the middle; a playlist's covers come back at once, and so do they after a Centred page a card theme lays out itself, which has no landing either.
 
-**Playlists as covers.** Display → Cover Flow's **Playlist View: Cover Flow** (`Q2POD PLAYLISTCF`, the default) opens the Playlists list ([internals.md](internals.md#playlist-art)) as covers, from every entry (Library, Home's list, the shortcut): the page opens veiled, and on the next pass the covers open over it, the playlists in the list's order, stopping at both ends. Return closes both and goes back to where Playlists was opened. With no playlists, or in the Add to Playlist picker, the list shows. A cover is the playlist's art at 160 pixels (a placeholder until it is made), in every theme and whatever Row Art says: the covers are the view; the caption is its name over "N songs" (or "1 song"), in the album's two lines. There are no letters, no Sort cards and no remembered position. Centre opens the playlist. Under Classic the cover turns over to the panel of its songs, audiobooks and podcasts left out as in its list: its header is the name over its song count, and its rows are 45 pixels, five showing, each the title in bold over the artist in `#AAAAAA`, both to 282, the title narrowed for a length as an album's are. Minimal and Modern open the playlist's own list over the covers, as a tap on its row does, and Return comes back to them. A song plays in the list's order; Now Playing's More then has no Delete, which for those songs would take the song out of the library, not the playlist, until another queue plays. Edits made from the covers show as they come back to them: after More…'s Rename or Delete a deleted playlist's cover goes and a renamed one shows its new name, a new playlist gets a cover, and a playlist whose songs changed shows its new count and art. Hold Play/Pause on a cover gives Play Next, Add to Queue, Shuffle and More… as on the list's row, then **New Playlist**, which closes the covers for stock's New over the Playlists page, and, under Classic, **Select Playlists…**, which closes them for its select mode, or under Minimal and Modern **Import Playlists**, which closes them for the page's own Import.
+**Playlists as covers.** Playback → Library & Folders → **Playlist View: Cover Flow** (`Q2POD PLAYLISTCF`, the default) opens the Playlists list ([internals.md](internals.md#playlist-art)) as covers, from every entry (Library, Home's list, the shortcut): the page opens veiled, and on the next pass the covers open over it, the playlists in the list's order, stopping at both ends. Return closes both and goes back to where Playlists was opened. With no playlists, or in the Add to Playlist picker, the list shows. A cover is the playlist's art at 160 pixels (a placeholder until it is made), in every theme and whatever Row Art says: the covers are the view; the caption is its name over "N songs" (or "1 song"), in the album's two lines. There are no letters, no Sort cards and no remembered position. Centre opens the playlist. Under Classic the cover turns over to the panel of its songs, audiobooks and podcasts left out as in its list: its header is the name over its song count, and its rows are 45 pixels, five showing, each the title in bold over the artist in `#AAAAAA`, both to 282, the title narrowed for a length as an album's are. Minimal and Modern open the playlist's own list over the covers, as a tap on its row does, and Return comes back to them. A song plays in the list's order; Now Playing's More then has no Delete, which for those songs would take the song out of the library, not the playlist, until another queue plays. Edits made from the covers show as they come back to them: after More…'s Rename or Delete a deleted playlist's cover goes and a renamed one shows its new name, a new playlist gets a cover, and a playlist whose songs changed shows its new count and art. Hold Play/Pause on a cover gives Play Next, Add to Queue, Shuffle and More… as on the list's row, then **New Playlist**, which closes the covers for stock's New over the Playlists page, and, under Classic, **Select Playlists…**, which closes them for its select mode, or under Minimal and Modern **Import Playlists**, which closes them for the page's own Import.
 
 ## Rounded corners
 
@@ -479,6 +522,9 @@ Page slides take 200 ms. Now Playing slides in and out over the same time unless
 **Animate Now Playing**. In Classic and Classic Modern, when the [Cover Flow](#cover-flow) cover
 flies into Now Playing or back to the shelf, the window stays still.
 
+**Reduce Motion** follows the **Now Playing** link on **Appearance**. It is off by default.
+Turn it on to skip page slides and cover animations ([internals.md](internals.md#reduce-motion)).
+
 Home, dialogs, Quick Settings, the queue, More and jump pages over Now Playing open immediately.
 So do Tidal, the other online pages, Wi-Fi transfer and the firmware download. Moving between folders reloads the
 folder page in place, so only opening and leaving that page slides. Stock drops every key and touch
@@ -490,8 +536,8 @@ Home's split line (`HOME_SPLIT_W`, between Home's list and its art), its left ha
 the left and its right half off to the right, each by its own width, over 200 ms (`sin_inout`), and
 Cover Flow shows between them, still; Return closes it the same way back. Its covers are as its
 first frame draws them, placeholders where a cover isn't decoded yet, and the status bar stays
-still, as for a slide. An artist's covers and the playlists' (Display's Artist View and Playlist
-View) open at once, as before, as the page under them opened unseen; they close with the split.
+still, as for a slide. An artist's covers and the playlists' (Artist View and Playlist
+View in Playback → Library & Folders) open at once, as before, as the page under them opened unseen; they close with the split.
 Artist View's List, and an album's songs from Go to Album or Era, show no covers, so they open and
 close at once, with no split.
 The split is the payload's own animation, which stock's window manager runs as it runs its slides
@@ -622,7 +668,8 @@ The art, title, artist and album are the slide_view's first page, so a swipe rep
 with the lyrics or info page. The info page keeps its stock 225-pixel column, centred; the lyrics
 page spans the screen (**Lyrics** below). The info page's lines read `Label: value`, with spaced units
 (`35.92 MB`, `16-bit`, `950 kbps`, `44.1 kHz`), **Genre** and **Year** for stock's Genres and Era,
-`Unknown` for a missing value and `Location:` before the folder (`ringnav_np_info`). A Genre line too long for the column scrolls at the album marquee's pace while the page shows (`genre_step`). The play/pause overlay has zero opacity, retaining its original gesture target without
+`Unknown` for a missing value and `Location:` before the folder (`ringnav_np_info`). Long Album, Genre and Location lines
+scroll independently while the info page is visible (`info_step`). The play/pause overlay has zero opacity, retaining its original gesture target without
 a transport glyph; stock may update its visibility without making it appear. The loading
 spinner stays centred on the artwork. The on-screen Return icon moves off-screen, as on the pages whose navbars are
 hidden; the hardware Return does the same. More keeps its place at the top row's right. The play
@@ -781,33 +828,21 @@ builds four rows with `0x4c6c94`: a `list_item_create(view, 0, 0, 0, 0)` in `s_l
 `s_btn_listitem` with a click handler, and in it a 52-pixel icon at x 10, a
 `s_scrlabel_white24l` `hscroll_label` at (72, 0, 210, 70) and `list_into` at x 282. The rows
 show no value; each opens a sub-page (iPod's [settings rows](#settings) then lay them out 68
-pixels high). The build drops the fourth, Show Navigation Bar, then adds a "Smart Awake" switch and Night Shift, and, the same way with stock's `list_into` chevron, **Appearance**
-(`system_display`) and **Cover Flow** (Play settings' cover mode icon, `playset_covermode`), restacked as Brightness, Screen Off Time, Smart Awake, Night Shift, Lock Screen, Appearance, Cover Flow. System settings' **Controls** row (Play settings' folder jump icon, `playset_folderjump`) is the third sub-page. Each opens stock's
-Display page again (`display_open`, `display_sub` naming the sub-page while its init runs), which
-drops the stock rows, takes the sub-page's title and builds only its own rows:
+pixels high). The build drops the fourth, Show Navigation Bar, and restacks the list as Brightness, Screen Off Time, Smart Awake, Night Shift, Lock Screen and Cover Flow. Appearance and Controls open directly from System. Each group reuses stock's Display page (`display_open` sets `display_sub` while the page opens). The builder drops the stock rows, sets the title and adds the group's own rows.
 
-- Appearance, under Minimal (Classic's rows: [Theme](#theme)): "Theme: Minimal", "Status Bar: Theme", "Time in Title: Only on Home" ([Status bar and clock](#status-bar-and-clock)) and "Show Wordmark: Off" (`IPOD SHOWQ2POD`), "Light Mode: Off" ([Light Mode](#light-mode)), "Accent: Graphite" (opens a list with colour previews on the right; under a card theme that lists accents of its own, the list is the theme's, by its names: [Card themes](internals.md#themes))
-  and a "Rounded Corners" switch (stock's `switch_on`/`switch_off`, via `list_toggle`) with the System settings Display icon (`system_display`), "Home: Split" and "Shortcut: Rockbox" (`playset_covermode`) and "Battery: Icon" (Icon,
-  Percent, Icon + Percent, Percent Inside; see [Status bar and clock](#status-bar-and-clock)) with
-  the power manager icon (`system_powermanager`), then "Now Playing" (`IPOD NPCENTRED`,
-  `playset_covermode`). The row cycles through Left (0), Centred (1) and Centred 1.x (2).
-  Left uses the theme's page. Centred 1.x keeps the status bar, 180 px cover, plain background
-  and fixed controls of `playing_page_original.bin`. For Centred, `ringnav_ui_load`, hooked on every window's asset load
-  (`ui_loader_load_widget_with_parent`), builds the next Now Playing from stock's own page
-  (`tools/ipod.py` `PLAYING_STOCK`, `playing_page_stock.bin`, still named `playing_page`), which
-  `ringnav_playing` binds by the same widget names; it has no "3 of 12" or album line, so those stay
-  unbound, and its remaining time is the iPod page's `label_ipod_remain`. It fills the screen, with no
-  status bar, on its cover's colour (`np_centred.c`): the art centred over the bold title, the artist
-  and the dots; Return and More beside the art's top, the heart and play mode beside its foot, shown a
-  moment on the art page; and the iPod page's progress bar (`np_slider`: the accent's fill on a faint
-  white track, `NP_BAR_MINIMAL` high in every theme) where stock's images drew theirs, the times
-  beside it. Its pages are stock's 225 px column: the lyrics wrap at their rows' width and the
-  visualizer draws at its slide's (`lyrics.c` `ly.w`, `visualizer.c` `PAGE_W`). A tap on the lyrics, while there are
+- **Appearance** starts with Theme, Variant when offered, [Light Mode](#light-mode), Accent and Rounded Corners. Accent opens a list with colour previews, using the [card theme's](internals.md#themes) own names when present. Home Screen, Status Bar and Now Playing open the groups below. [Reduce Motion](internals.md#reduce-motion) and Show Both Ends follow, then any remaining theme options, such as Classic's Row Art, and [Startup Screen](boot.md#startup-screen) when a custom screen is saved or the card’s `bootanimations` folder contains a JPEG, PNG or MP4.
+- **Home Screen** has Layout, Shortcut, Pinned App, Show Folder and Show Streaming. In Split, both Classics add Library on Home and Row Preview. In Carousel only Layout and Shortcut show. The hidden rows keep their values.
+- **Status Bar** has Style, Battery, Time in Title, Show Wordmark, Show EQ when offered, and Show Sample Rate ([Status bar and clock](#status-bar-and-clock)).
+- **Now Playing** starts with Layout and Show Status Bar. Left and Centred each remember the bar setting. Centred adds Fade Buttons and Coloured Background. Enlarged Album Art and Animate Now Playing (`Q2POD NPANIM`, on by default) follow in either layout.
+  `ringnav_ui_load` selects the appropriate size of the Centred page on the next open.
+  The title, artist and dots sit below the cover, with the times beside the progress bar.
+  The lyrics, info and visualizer use the full width in both layouts. A tap on the lyrics, while there are
   lyrics, shows them full screen, as on the iPod page: the column covers the rest of the page in its ground at the window's width, the lyrics
   down to the page dots, wrapped again at that width (`np_full`, `lyrics_fit`) and back on the playing line; a tap or
   Return brings the column back, as do a swipe, another page and leaving the page; a window over the page leaves it
   full screen
-  ([Word-timed lyrics](internals.md#word-timed-lyrics)); "Show Sample Rate" after "Show Wordmark", the last of the bar's rows (at the end of the theme's rows for a theme without it). "Animate Now Playing" (`Q2POD NPANIM`, on by default) controls both opening and closing. Last comes every theme's "Hide" row, a page (`DISPLAY_HIDE`) of the "Hide Streaming" and "Hide Folder" switches, then one for each Library row but Search, Shuffle, Artists, Albums, Songs, Playlists and Update Library, in the Library's order, "Hide Genres" to "Hide Upload Scrobbles". Choosing a Theme loads its preset (`theme_preset`), before the restart where there is one: Minimal sets Light Mode Off, Graphite (`MINIMAL_ACCENT` 0), rounded corners, Split, Time in Title on and Now Playing set to Left; Classic sets Light Mode On, Classic Blue (`CLASSIC_LIGHT_ACCENT` 9), Square, Split, and Time in Title, Library on Home, Row Preview and Row Art on; Modern sets Light Mode On, Cobalt (`ACCENT` 4), Square, Split, Time in Title off and Now Playing set to Centred; Classic Modern sets Classic's with Status Bar: Minimal. Switching between Classic and Classic Modern resets Status Bar and Rounded Corners and keeps the other shared choices. Only changed values are saved.
+  ([Word-timed lyrics](internals.md#word-timed-lyrics)).
+- Choosing a theme for the first time loads its preset (`theme_preset`), before the restart where there is one: Minimal sets Light Mode Off, Graphite (`MINIMAL_ACCENT` 0), rounded corners, Split, Time in Title on and Now Playing set to Left; Classic sets Light Mode On, Classic Blue (`CLASSIC_LIGHT_ACCENT` 9), Square, Split, and Time in Title, Library on Home, Row Preview and Row Art on; Modern sets Light Mode On, Cobalt (`ACCENT` 4), Square, Split, Time in Title off and Now Playing set to Centred; Classic Modern uses Classic's settings with Status Bar set to Minimal and Time in Title set to Only on Home. A first switch between Classic and Classic Modern sets Now Playing to Left and resets Status Bar, Time in Title and Rounded Corners. It keeps the other shared choices. Switching back restores the saved layout and accent. Only changed values are saved.
 - Display's main page: a "Smart Awake" switch (`IPOD KEEPLIT`, off;
   `keep_lit_poll`): with Now Playing lit in front on its lyrics, info or visualizer page, or its
   full-screen art (`bigcover_page`) in front, and a song playing, it calls
@@ -817,22 +852,11 @@ drops the stock rows, takes the sub-page's title and builds only its own rows:
   or not, with no idle quit ([Card games](internals.md#card-apps)). Enlarged Album Art never opens off the art page (#57): while Now Playing's slide view is on
   another page, each `ringnav_sleep` pass holds stock's countdown (`BC_IDLE`) at its full 10 s; under Classic it holds it over the rating picker too, whose Return and taps the art would take.
   Before, the window opened and closed a pass later, flashing over the lyrics every 10 s (#153).
-- Cover Flow: "Artist View: Cover Flow" (`Q2POD ARTISTCF`, the default; Grid and List, same icon;
-  Cover Flow ends with an All albums card, after an Also Appears On… one when the artist sings on others' albums, see
-  [internals.md](internals.md#artist-albums-in-coverflow)), "Playlist View: Cover Flow"
-  (`Q2POD PLAYLISTCF`, the default, or List; [Playlists as covers](#cover-flow)), "Sort:
-  Album" (the Sort card's words), "Refresh Cover Flow" (`system_update`; it empties `.coverflow/`, the playlists' art
-  with the albums', which builds again), a "Fast Navigation" switch (`Q2POD BIGLIBRARY`, off;
-  `playset_covermode`): letters held until the lift and years on a fast spin, and the half copies
-  they read, a "Scan Song Durations" switch (`Q2POD SCANDURATIONS`, off; `playset_covermode`;
-  durations.c), a "Position Bar" switch (`Q2POD CFPOSITION`, off; `playset_covermode`;
-  coverflow_position.c), "Hide Duplicate Albums" and "Hide Duplicate Songs" switches
-  (`Q2POD CFDUPALBUMS`, `CFDUPSONGS`, off; `playset_covermode`; [internals.md](internals.md#coverflow)),
-  and a "Log Failed Artwork" switch (`Q2POD CFARTLOG`, off;
-  `playset_covermode`; build_art, [internals.md](internals.md#coverflow)).
+- **Cover Flow** has Refresh Cover Flow (clears the cached art, including playlists), Sort, Fast Navigation (`Q2POD BIGLIBRARY`, off), Position Bar (`CFPOSITION`, off), Scan Song Durations (`SCANDURATIONS`, on), Hide Duplicate Albums and Hide Duplicate Songs (`CFDUPALBUMS`, `CFDUPSONGS`, on), and Log Failed Artwork (`CFARTLOG`, off). See [Cover Flow](internals.md#coverflow).
+  **Artist View** (`ARTISTCF`) and **Playlist View** (`PLAYLISTCF`) are in **Playback → Library & Folders**. Both default to Cover Flow. Artists also offer Grid and List ([Artist albums](internals.md#artist-albums-in-coverflow)), and playlists offer List ([Playlists as covers](#cover-flow)).
 - Controls: Wheel Sensitivity, which opens its slider page; "Hold Return: Recent"
   (`Q2POD HOLDRETURN`, [Hold Return](#hold-return), `playset_folderjump`); a "Single Press Scrub" switch (`IPOD SCRUBSINGLE`, off; `np_key`): on Now Playing a single
-  centre press starts the scrub and a double press turns the screen off (Scrub, above); "Key Tone"; "Click With Headphones" (`IPOD KEYTONEHP`), shown while Key Tone is on ([Key Tone](internals.md#key-tone)); Buttons Lock, which opens stock's page; "Wake: Single Press"; and "Volume Guard".
+  centre press starts the scrub and a double press turns the screen off (Scrub, above). **Keyboard** follows Single Press Scrub. Extra Layout (`Q2POD KBLAYOUT`) pairs English with one of 35 layouts independently of the menu language. Full Keyboard (`KBFULL`) adds ABC or АБВ and T9 on layouts with a choice of key size. Library Search always lets you use the wheel and Centre to select keys and Chinese suggestions. Wheel Typing (`KBWHEEL`) extends this to other text fields. All three settings default to Off. Keyboard Fonts shows whether the extra fonts are installed and directs users to Languages in the App Store. The remaining rows are Key Tone, Click With Headphones (`IPOD KEYTONEHP`, shown while Key Tone is on), Buttons Lock, Wake and Volume Guard. See [Key Tone](internals.md#key-tone).
 
 All are among the [settings icons](#settings-icons) the build pre-sizes. A value row has its value
 in the label (260 pixels wide, to where the chevron ends) and no chevron, since Centre or a tap
@@ -843,14 +867,14 @@ The page is `CTX_FIXED`, so the wheel walks onto them like the stock rows.
 
 A change is saved at once with the stock `write_int_config(value, "IPOD", key)` (`0x50207c`):
 `sprintf("%d")`, then `toolsWriteConfig("/mnt/data/config.ini", section, key, text)`, which
-rewrites the key or appends `[IPOD]` with it (`"[%s]\n%s=%s\n"`). The keys are `MINIMAL_ACCENT` (Minimal's accent), `CLASSIC_LIGHT_ACCENT` (Classic's), `ACCENT` (Modern's), `ROUNDED` (Rounded Corners: 0 off, 1 on), `LIGHT` (Light Mode: 0 Off, 1 On, 2 Auto; missing is Off), `HOME`, `BATTERY`, `THEME`, and Classic's own `HOMELIB`, `ROWPREVIEW` and `ROWART`. The values are read once,
+rewrites the key or appends `[IPOD]` with it (`"[%s]\n%s=%s\n"`). The keys include `MINIMAL_ACCENT` (Minimal's accent), `CLASSIC_LIGHT_ACCENT` (Classic's), `ACCENT` (Modern's), `ROUNDED` (Rounded Corners: 0 off, 1 on), `LIGHT` (Light Mode: 0 Off, 1 On, 2 Auto; missing is Off), `HOME`, `BATTERY`, `THEME`, and Classic's own `HOMELIB`, `ROWPREVIEW` and `ROWART`. The values are read once,
 on the payload's first use (after stock `config_init`: `application_init` runs `platform_init`, which
 calls it, before it opens any window), with `toolsReadConfig` (`0x5d3fa4`), in the order stock `config_init`
 calls it: `(path, section, key, out, default)`. It reads the file line by line
 (`strcasecmp` on the section and the key), copies the trimmed value to `out` and returns 1; a
 missing key copies the default and returns -1. The default must not be null (stock reads its
-first byte). The payload passes `"0"`, so a missing or unreadable entry, or any value that is not
-one valid number, is Split, Icon and Minimal (a stored `THEME=4` or past reads as Minimal); a missing `MINIMAL_ACCENT` is Graphite (0), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` round on Minimal, square otherwise. A
+first byte). The payload passes each key's default as text (`config_value`), so a missing or unreadable entry, or any value that is not
+one valid number, is Split, Icon and Minimal (so is a stored `THEME` of 5 or more); a missing `MINIMAL_ACCENT` is Graphite (0), a missing `CLASSIC_LIGHT_ACCENT` Classic Blue (9), a missing `ACCENT` Graphite (0), and a missing `ROUNDED` round on Minimal, square otherwise. A
 card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Minimal card from before
 1.4.6 keeps its off-white look whatever `ACCENT` holds.
 
@@ -868,17 +892,25 @@ card from 1.0.1 or earlier, which has no `THEME`, keeps 1.0.1's look, and a Mini
 | Classic Blue (9) | `#447CDD` (Cobalt's)                 | `#447CDD`        |
 | Pink (10)        | `#C96396`                            | `#FFB6DE`        |
 | Red (11)         | `#CA4237`                            | `#CA4237`        |
+| Burgundy (12)    | `#9C6C6C`                            | `#9C6C6C`        |
+| Mountain Green (13) | `#71886E`                         | `#71886E`        |
+| Custom (14)      | Fitted to the track                  | Fitted to the page and white controls |
 
-The selection colours (Minimal's card under that accent, and the tone Classic's gloss band is
-turned to) are Graphite `#424242`, Crimson `#E8123F`, Tidal `#13838D`, Champagne `#8C732C`, Cobalt
-`#2A6AD8`, Tangerine `#C45400` (the orange Q2), Plum `#903868` (the purple Q2), Green `#647F34`
-(the green Q2), Pink `#FFBBDD` and Red `#C3281C` (the red Q2, Shanling's Chinese red). Tangerine, Plum and Green are as close to the shells as white text at 4.5:1 allows,
-and no shade of theirs reads as stock red to the mapper, so a second map would change nothing. Red's darkest blends do read as stock red, which is harmless as no colour is mapped twice: images as they decode, colours in the style hooks. Ivory (7) is
-Minimal's only, and Graphite its default: Classic's cycle goes from Plum to Green, Pink and Red, and a stored `CLASSIC_LIGHT_ACCENT` of 7
-reads as Classic Blue. Green is row 8, after Ivory, so cards that saved 7 keep Ivory. Classic Blue
-(9) is Classic's own and its default: Cobalt's tones under its own gloss band. Pink is row 10, after it: a new accent goes last, so saved values keep. It is the one pale accent
-(`bright_tone`): the selected row's text, chevron and marks are dark on it, progress fills are `#FFBBDD`, and its light tone is
-for what is under white, such as a switch, and for every mark on Light Mode's paper. Red is row 11, after Pink.
+**Appearance → Accent** opens on the checked colour. Custom comes first, followed by Graphite
+`#424242`, Crimson `#E8123F`, Tidal `#13838D`, Champagne `#8C732C`, Cobalt `#2A6AD8`, Tangerine
+`#C45400`, Burgundy `#8F5958` and Mountain Green `#5E785B`. Minimal adds Ivory at the end.
+Classic and Classic Modern add Classic Blue there. A card theme with its own colours keeps its list.
+
+A preset applies immediately. **Custom** opens the saved colour, or the current selection the first
+time. Turn the wheel between rows and press Centre to edit. Hue wraps in 6° steps. Strength runs
+from pastel to vivid in ten steps. In Hex, turn through 0–9 and A–F and press Centre to advance
+through the six digits. You can also tap either strip or a digit. **Apply** previews the actual
+selection and text. If white and near-black text both fall short of 4.5 to 1 contrast, the button
+also shows the adjusted colour. Apply saves the original input. Return discards the draft.
+
+An older choice of Plum `#903868`, Green `#647F34`, Pink `#FFBBDD` or Red `#C3281C` appears as
+Custom and keeps its original rendering until you change it. Choosing a preset keeps that colour
+available in Custom. The numbers in the table are stored values, independent of picker order.
 
 Existing accent preference values and the red-tone mapping stay compatible; greys and artwork
 remain unchanged by the live accent mapper. See [internals.md](internals.md#accent) for the mapping.
@@ -891,26 +923,24 @@ The Theme list shows Minimal, Modern, Classic, Classic Modern (`theme_rows`), wh
 **Theme: Minimal** (`THEME=0`, the default) is the look described above. **Theme: Classic**
 (`1`) is a light iPod look with a dark half, on its own layout (below). **Theme: Modern** (`2`)
 is 1.6.5's Classic on Minimal's layout (below). **Theme: Classic Modern** (`3`) is Classic with
-Modern's flat screens (below). A stored `THEME=4` or past reads as Minimal.
+Modern's flat screens (below). A stored `THEME=4` is Compact, a base for card themes that the list does not offer; 5 or more reads as Minimal.
 Choosing Classic or Classic Modern from Minimal or Modern, or the other way, asks "Restart to apply?", because Classic lays its rows out
 from its own geometry sets ([internals.md](internals.md#themes)): Cancel changes nothing; OK
-saves the theme and its preset ([Display settings](#display-settings)) and restarts the Q2.
-Classic and Classic Modern share their sets, so a change between them applies at once, as between Minimal and Modern. Status Bar's values stay Theme, Minimal, Modern and Classic.
+saves the theme and restarts the Q2. Each built-in and installed theme remembers its own accent,
+corners and layout. On a first visit it uses the [Display settings](#display-settings) presets.
+Minimal and Modern switch immediately. Classic and Classic Modern switch immediately when the saved Row Art settings match. Status Bar's values stay Theme, Minimal, Modern and Classic.
 
 Rounded Corners starts on in Minimal and off in Modern, Classic and Classic Modern. Every theme insets an album grid's cover inside the tile (`album_children`), so the selection card frames it; Classic and Modern use the accent colour for the card.
 
-Each theme keeps its own accent, and the Accent row follows Theme in each. Minimal's
-(`MINIMAL_ACCENT`) cycles Ivory, Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green, Pink, Red;
-its default is Graphite, as its preset, and Rounded Corners is on until chosen off; Ivory draws Graphite's greys with its own fills (the progress bars, a source app's, the
+Minimal (`MINIMAL_ACCENT`) starts on Graphite with Rounded Corners on. Ivory draws Graphite's greys with its own fills (the progress bars, a source app's, the
 PEQ curve and the visualizer) in `MINIMAL_FILL`, white on the dark track; a scrub's fill is pure
 white. Another accent colours the selection card, those fills and every mapped red, as in Classic,
 and the card keeps the rows' own ink and stock's `#AAAAAA` metadata. Minimal's grey icons and
 codec badges stay grey, but `list_into`, the Bluetooth marks and `list_delete` stay white, as
 their grey copies were only for the off-white card; the edit pages' OK stays off-white in every
-theme. Classic's (`CLASSIC_LIGHT_ACCENT`) is Classic Blue, its own scheme and the default, then
-Graphite, Crimson, Tidal, Champagne, Cobalt, Tangerine, Plum, Green, Pink and Red, each a gloss band turned to
-the accent's colour; Ivory is Minimal's only. Modern's (`ACCENT`, 1.6.5's Classic's key) skips
-Ivory too, and choosing Modern starts it on Cobalt. Now Playing's bar has no thumb:
+theme. Classic and Classic Modern share `CLASSIC_LIGHT_ACCENT` and start on Classic Blue.
+Their presets use Classic's bands. Custom draws a flat selection in every theme.
+Choosing Modern (`ACCENT`) starts it on Cobalt. Now Playing's bar has no thumb:
 stock draws its dragger (a box and knob, the stock theme's blue) unless `border_color` is clear
 and the style has no `icon`, so `playing_page` clears the first in every state and `slider_knobless`
 the second, which stock's default slider style would otherwise supply. 1.3.9 first painted it white, which drew the box at rest.
@@ -941,18 +971,19 @@ own drawing) keeps Minimal's layout under this theme's colours and font.
 - **The bar.** A gloss bar (the dark half's flat `#1c1c1c` over a hairline) with the page's title on the left, the clock centred, and Bluetooth, Wi-Fi, the play state and the battery on the right (no EQ mark), on every page, Home's own list included. The title and clock are 21 px, three quarters of a row's caps; the title has 105 px of text beside the clock, so the Library's Update Library page shows whole. Under this bar **Time in Title** controls the clock (choosing Classic turns it on): off, the clock makes way while the page has a title, so the bar names the page once, and the title takes the clock's room; on Home it makes way with Show Wordmark off too, though the title is then empty, and a pop-up over Home keeps that. The play state is a blue gloss triangle or pair of bars with a dark edge and no halo, as an iPod's. The battery has five states: low (a red sliver), part full, full, charging (a bolt) and full on power (a plug). **Battery** is Icon, Percent or Percent Inside (Icon by default); a stored Icon + Percent reads as Percent Inside.
 - **Lists.** 32 px rows, eight to a screen, the values on the right, the white chevron on the selected row only, no settings or Library icons; other icons keep their colours. The selection is the accent's gloss band, square and full width by default. With Rounded Corners on, the accent colour fills an inset pill. On the square band, its light 1 px top line is the light half's, and on black the band starts on its first stop. Stock's grey placeholder tiles, Folder view's folders and songs (`list_folder`, `list_song`; Album info's rows use `list_song` too, so theirs is 38 px as well), are drawn 38 px in the middle of their 52 px row (`list.art.placeholder`, by the image hook), so they have room above and below; a real cover keeps the row's size. A long title on the selected row scrolls, as in Minimal. Songs are two lines at 52 px, title and artist; Play All and Sort are a plain row at the top of Songs, and Play All at the top of an album's songs, reached by touch, not the wheel.
 - **Row Art.** It controls album covers in 52 px rows, square unless Rounded Corners is on: the Library is always 32 px text. A change restarts the Q2.
-- **Now Playing.** An iPod classic's: the art, 178 px, up beside More and turned in perspective over its reflection, with no play/pause glyph on it; "3 of 12" under the album, 2 px in from the scrolling labels' boxes as their own text is; the title in Classic's face and the album line as a label; and a 20-pixel bar, the accent's gloss over a near-white track with a faint reflection, the elapsed and remaining times beside it in Classic's face at 21 px, in boxes sized to the track's length, so the bar is as wide as the times allow, opening at its widest and narrowing only for a long track: 35 px boxes under ten minutes (the bar 66 to 309, 243 px), 43 px under an hour (74 to 301, 227 px) and 56 px from an hour, which hold "-1:02:03" (87 to 288, 201 px), the outer edges and the 8 px gap the same in each; while you scrub, a diamond in the ink marks the point on the bar ([Now Playing](#now-playing), [internals.md](internals.md#slanted-art)). Turning the volume shows it on that bar, a speaker in each time's place and no number ([internals.md](internals.md#now-playing-ipod), Volume).
-- **Appearance's rows.** Theme, Status Bar, Time in Title, Show Wordmark, Show Sample Rate, Light Mode, Accent, Rounded Corners, Home, Shortcut, Battery, Library on Home, Row Preview, Row Art and Animate Now Playing, then every theme's Startup Screen ([Startup animation](boot.md#startup-animation)), while the card has a GIF for it or one is in use, and Hide last, a page of Hide Streaming, Hide Folder and a switch for each Library row that can go, Hide Genres to Hide Upload Scrobbles. Minimal, Modern and Compact offer the Now Playing layout. Classic keeps its stored value. Light Mode Off is Classic's dark half; choosing Classic turns Light Mode on unless it is on Auto.
+- **Now Playing → Left.** An iPod classic's: the art, 178 px, up beside More and turned in perspective over its reflection, with no play/pause glyph on it; "3 of 12" under the album, 2 px in from the scrolling labels' boxes as their own text is; the title in Classic's face and the album line as a label; and a 20-pixel bar, the accent's gloss over a near-white track with a faint reflection, the elapsed and remaining times beside it in Classic's face at 21 px, in boxes sized to the track's length, so the bar is as wide as the times allow, opening at its widest and narrowing only for a long track: 35 px boxes under ten minutes (the bar 66 to 309, 243 px), 43 px under an hour (74 to 301, 227 px) and 56 px from an hour, which hold "-1:02:03" (87 to 288, 201 px), the outer edges and the 8 px gap the same in each; while you scrub, a diamond in the ink marks the point on the bar ([Now Playing](#now-playing), [internals.md](internals.md#slanted-art)). Turning the volume shows it on that bar, a speaker in each time's place and no number ([internals.md](internals.md#now-playing-ipod), Volume).
+- **Centred.** The title uses Classic's face below the cover. The queue position appears between Return and the heart and fades with the controls when Fade Buttons is on. Tap beside the cover to see the controls again. The thin progress bar thickens while scrubbing. The cover flies to and from Cover Flow, as in Left: it lands flat on the cover's colour, and on Return that colour fades to the shelf before the cover flies back, over the status bar when the page was full screen.
+- **Appearance's rows.** Both Classics place Row Art after Show Both Ends and before Startup Screen when available. Home Screen shows Library on Home and Row Preview in Split. Show Folder and Show Streaming read On or Off in the value column. Show in Library keeps its switch images. Now Playing defaults to Left. Light Mode Off is Classic's dark half; choosing Classic turns Light Mode on unless it is on Auto.
 - **Home.** 32 px rows in Classic's face, the gloss band and the white chevron on the selected row. In Split, with **Library on Home** on, Library is a list on Home's left with the pane beside it (off, Library opens its page). With **Row Preview** on, the pane shows the highlighted row (off, it shows Now Playing's art on every row, and Home reads no counts). Both are Classic's own switches (`IPOD HOMELIB`, `IPOD ROWPREVIEW`, on unless chosen), saved at once with no restart, and choosing Classic turns them on. With both on: Now Playing and the Library's rows the current cover, Shuffle the note and the song count, Cover Flow the album count, Folder its icon, Games the game count, Streaming the services, Settings the card's free space.
-- **Library's Search row.** The Library, its page and Home's list, leads with **Search** (`library_search`, a set without Library icons), the pull-down's stock search: Home's list hides the pull. Its pane is the Library's, and Shuffle's note moves to the row after it.
-- **Update Library and USB mode.** A round icon on the page, not stock's screens. While the library updates the line reads "312 of 704 songs" over a progress bar, against the songs it had before, with Cancel by touch; a first scan or a folder's shows stock's text and no bar. Connected says to eject before disconnecting under USB Storage; USB Audio and DAC have no line. Classic's status bar stays over USB mode's page, as over every other page, with no title (no Q2 Pod) and no clock. Update Library's dialog covers the bar, so it paints the same bar itself, titled Update Library with no clock. The slider pages, Set Time and the lock screen have it too: Set Time's reads the date being set with no clock, and the lock screen's has the date at its left, where a title is, with no clock. Once the computer ejects the card, USB Storage's page says OK to Disconnect, in every theme. See [internals.md](internals.md#themes).
+- **Library's Search row.** The Library page and Home’s Library list lead with **Search** in every theme. The row opens the same dialog as pulling down on the Library page. Home’s list hides the pull. Its pane is the Library's, and Shuffle's note moves to the row after it.
+- **Update Library and USB mode.** A round icon on the page, not stock's screens. While the library updates the line reads "312 of 704 songs" over a progress bar, against the songs it had before, with Cancel by touch; a first scan starts with “Reading folders…” and then shows the running count. A folder scan keeps its own text. Connected says to eject before disconnecting under USB Storage; USB Audio and DAC have no line. Classic's status bar stays over USB mode's page, as over every other page, with no title (no Q2 Pod) and no clock. Update Library's dialog covers the bar, so it paints the same bar itself, titled Update Library with no clock. The slider pages, Set Time and the lock screen have it too: Set Time's reads the date being set with no clock, and the lock screen's has the date at its left, where a title is, with no clock. Once the computer ejects the card, USB Storage's page says OK to Disconnect, in every theme. See [internals.md](internals.md#themes).
 - **A source app's Now Playing.** It takes local Now Playing's places: the 178 px art at x 16, y 22, turned over its reflection; the title, artist and album at x 206 from y 38 (34 and 62 under it); the 20-pixel bar from x 66 to 309 at y 245 with the 21 px times beside it, narrowed as local Now Playing's for a long track. The bar shows its position and the scrub's diamond; the page's name and play state are in the title bar.
-- **Info.** Now Playing's third page is a list of nine rows in Classic's face, each name on the left and its value on the right in grey, a long value ending in an ellipsis: 20 px rows from under the top row to the page dots, names 100 px wide from x 20, values to x 355.
+- **Info.** Now Playing's third page has nine 20 px rows in Classic's face between the top row and the page dots. Each name starts at x 20 and takes 100 px. The grey value ends at x 355. Long Album, Genre and Location values scroll within that column. The names stay still.
 - **Its font.** The face is a subset of TeX Gyre Heros Bold (`assets/fonts`, GUST Font License), a play mark added at U+25B6 (View Queue's, [Queue menu](internals.md#queue-menu)), renamed and shipped as `fonts/classic-light.ttf`; `assets/fonts/README-classic-light.txt` says what changed and where the original is. Where it lacks a character, `fonts/bold.ttf` stands in ([Home](#home)).
 
 #### Classic Modern
 
-**Theme: Classic Modern** is Classic in everything, its rows, bar, Home, Now Playing, Cover Flow, accents (`CLASSIC_LIGHT_ACCENT`, Classic Blue first), options, lock screen, toast and the pop-up a card game is given, but for the screens Modern draws flat ([Modern](#modern)): Quick Settings, the slider pages (Brightness, Max Volume, Balance and Default Volume), Update Library and USB mode, the confirm prompts, Set Date and Set Time, the volume panel, the hold menu (a round card on Classic's rows, six before it scrolls) and Cover Flow's flip panel (the same card, six songs showing), Now Playing's More, play mode and heart, and Home's pane where no cover shows: a flat pale grey (`#f2f2f7`, `#1c1c1c` in the dark half) that still follows the rows, each row's icon flat in the half's ink, the caption smaller and grey. The lock screen's info page keeps Classic's colours. Those are Modern's flat screens on Classic's paper, with Classic's typeface for their words and what is on in the colour of Classic's lit Quick Settings tiles: `#207cde` under Classic Blue, another accent's red tone. In the light half Quick Settings' cards sit on a pale grey (`#f2f2f7`), and Set Date's year and month are 6 px apart left of the day. Max Volume's and Default Volume's speakers are Classic's: white on the fill, the far one Classic's grey until the fill reaches it.
+**Theme: Classic Modern** is Classic in everything, its rows, bar, Home, Now Playing, Cover Flow, accents (`CLASSIC_LIGHT_ACCENT`, Classic Blue last), options, lock screen, toast and the pop-up a card game is given, but for the screens Modern draws flat ([Modern](#modern)): Quick Settings, the slider pages (Brightness, Max Volume, Balance and Default Volume), Update Library and USB mode, the confirm prompts, Set Date and Set Time, the volume panel, the hold menu (a round card on Classic's rows, six before it scrolls) and Cover Flow's flip panel (the same card, six songs showing), Now Playing's More, play mode and heart, and Home's pane where no cover shows: a flat pale grey (`#f2f2f7`, `#1c1c1c` in the dark half) that still follows the rows, each row's icon flat in the half's ink, the caption smaller and grey. The lock screen's info page keeps Classic's colours. Those are Modern's flat screens on Classic's paper, with Classic's typeface for their words and what is on in the colour of Classic's lit Quick Settings tiles: `#207cde` under Classic Blue, another accent's red tone. In the light half Quick Settings' cards sit on a pale grey (`#f2f2f7`), and Set Date's year and month are 6 px apart left of the day. Max Volume's and Default Volume's speakers are Classic's: white on the fill, the far one Classic's grey until the fill reaches it.
 
 ### Light Mode
 
@@ -991,7 +1022,7 @@ inside its square (`cf_decode`).
 
 ## Games
 
-**Library → Games** shows while a card game is installed, and **Hide Games** takes it out. It lists the card games by name, and the page says “No games” when there are none. A card game takes every key but Play/Pause and the side buttons, which stay the music's unless the game takes them ([Card games](internals.md#card-apps)). The rule, the chooser and the pop-up look are in [internals](internals.md#games).
+**Library → Games** shows while a card game is installed, and turning off **Games** in **Show in Library** takes it out. It lists the card games by name, and the page says “No games” when there are none. A card game takes every key but Play/Pause and the side buttons, which stay the music's unless the game takes them ([Card games](internals.md#card-apps)). The rule, the chooser and the pop-up look are in [internals](internals.md#games).
 
 ## Review sheets
 

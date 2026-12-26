@@ -208,13 +208,15 @@ def test_real_pipeline_has_finite_silence_and_cleans_up_its_process_group(tmp_pa
 #define child_exit _exit
 #define chapter_kill kill
 #define execl handover_execl
-extern int g_bluetoothflag, bt_linkstatus, bt__recv_pageflag;
+extern int g_bluetoothflag, bt_linkstatus;
+int headset_phone_link(void);
 int mclGetOutputWay(void), handover_execl(const char *, const char *, ...);
 void child_oom_first(void), sleep_ms(unsigned), bt_handover_quiet(int);
 ''')
     harness = tmp_path/'main.c'
     harness.write_text('''
-int g_bluetoothflag = 1, bt_linkstatus = 1, bt__recv_pageflag;
+int g_bluetoothflag = 1, bt_linkstatus = 1;
+int headset_phone_link(void) { return 0; }
 int mclGetOutputWay(void) { return 1; }
 void child_oom_first(void) {}
 void sleep_ms(unsigned ms) { usleep(ms * 1000); }

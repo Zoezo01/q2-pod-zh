@@ -298,11 +298,13 @@ class Emu:
         """Run for seconds of virtual time from now."""
         self.run(until=(self.clock - 10**12) / 1e9 + seconds)
     def until(self, done, limit, step=0.02):
-        """Run in steps until done() or limit virtual seconds on; done() at the end."""
+        """Run until done(), the deadline or a stopped clock. Check done() again at the end."""
         end = self.clock + int(limit * 10**9)
         while self.clock < end:
             if done(): return True
+            before = self.clock
             self.run_for(step)
+            if self.clock == before: break  # the player exited or all threads are blocked
         return done()
 
     def _kick(self):

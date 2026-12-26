@@ -1,6 +1,42 @@
-/* System settings → Network's own rows: Link Last.fm, then card apps (row=network, addon.c), a
- * VPN's say, after stock's rows. */
+/* System → Network Services: after stock's rows, Link Last.fm, Automatic Uploads, Private Session,
+ * then card apps (row=network, addon.c), such as a VPN's. And the DLNA receiver's stop on a lost
+ * link, on a worker (dlna_disconnect). */
 #include "navigation.h"
+
+/* On loss of the link, dmr_mainscheduling calls dmrStopService on the UI thread. Its
+ * stopRenderer joins the old receiver, which can outlast the watchdog. Let stock clear
+ * dmr_serverflag first so it sends no more notifications, then do the join on a worker.
+ * The DLNA switch, Standby and power-off still run their own stops in place. */
+extern int stock_dmr_poll_trampoline(void);
+static struct {
+    int pending, busy;
+} dlna __attribute__((section(".scratch")));
+
+void dlna_disconnect(void) { dlna.pending = 1; }
+
+static void *dlna_stop(void *unused) {
+    dmrStopService();
+    __atomic_store_n(&dlna.busy, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
+/* A new link can arrive before the old receiver has stopped. Only stock's next poll
+ * after the join may start another. A failed thread start leaves the stop pending. */
+int ringnav_dmr_poll(void) {
+    if (__atomic_load_n(&dlna.busy, __ATOMIC_ACQUIRE)) return 0;
+    int action = dlna.pending ? 0 : stock_dmr_poll_trampoline();
+    if (dlna.pending) {
+        unsigned long tid;
+        __atomic_store_n(&dlna.busy, 1, __ATOMIC_RELAXED);
+        if (pthread_create(&tid, 0, dlna_stop, 0))
+            __atomic_store_n(&dlna.busy, 0, __ATOMIC_RELAXED);
+        else {
+            dlna.pending = 0;
+            pthread_detach(tid);
+        }
+    }
+    return action;
+}
 
 /* Automatic Uploads: [SCROBBLE] AUTO (scrobble_ui.c's scrobble_auto). The switch reads the file
  * after each write, so it shows what was saved. */
@@ -23,9 +59,9 @@ static int auto_shown(void *label, event_t *event) {
 }
 
 /* Stock's DLNA, AirPlay and Wi-Fi File Transfer, then Link Last.fm while .scrobble.ini has
- * Last.fm's API pair or the build has Q2 Pod's own (lastfm_link.c), and Automatic Uploads, then
- * card apps whose q2app says row=network, by name, such as a VPN. A Q2 with neither shows stock's
- * page as is. Hooked on stock's systemset_netservice_page_init (tools/build.py). */
+ * Last.fm's API pair or the build has Q2 Pod's own (lastfm_link.c), and Automatic Uploads.
+ * Private Session applies even without an account: the card log can be uploaded later.
+ * Card apps whose q2app says row=network follow by name. */
 int ringnav_netservice(void *win, void *ctx) {
     int result = stock_netservice_trampoline(win, ctx), linkable = 0, ready = 0;
     void *view = win ? widget_lookup(win, "scroll_view_netservice", 1) : (void *)0;
@@ -40,6 +76,7 @@ int ringnav_netservice(void *win, void *ctx) {
         auto_text(label);
         widget_set_visible(P(P(label, W_PARENT), W_PARENT), ready != 0, 0);
     }
+    pod_rows(win, "scroll_view_netservice", POD_PRIVATE, 1, (const char *[]){ "local_scrobble" });
     for (int k = 0, n = view ? addon_network() : 0; k < n; ++k)
         widget_set_text_utf8(
             /* settings.c list_row_into's settings row, its label clear of the chevron */

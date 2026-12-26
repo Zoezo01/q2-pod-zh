@@ -9,18 +9,18 @@
  * - Paint primitives
  * - Chevrons, letters and marquees
  * - Row paint and ringnav_paint
- * - Tap select, the playing track and seeking
+ * - Tap select and seeking
  * - Geometry sets
- * - Sliders and UI load
+ * - Final colours, USB's eject and UI load
  * - Album tiles
- * - Pressed rows and the bar's title
+ * - Pressed rows and empty pages
  * - Background paint hook
  * - Accent colours
  * - Touch and click dispatch
  * - Boot resume and the Return hold
  * - Play hold, record hashes and class queries
  * - Toast, song lists and page Return
- * - Folders, USB mode and About
+ * - USB mode and the player's start
  * - Long keys and shuffle
  * - Window paint and key press
  * - Setting editors
@@ -91,14 +91,15 @@ int context_id(const char *name) {
     return -1;
 }
 
-/* One rule for list ends: every list of two rows or more carries over after the pause, but a
+/* Every list of two rows or more carries over after the pause, but a
  * confirm's buttons (BUTTONS) and a list that loads more at its end (MORE), where the next rows
- * are still to come. By the top window's name, not m->ctx: a dynamic page (the hold menu) has no
- * memory context. */
+ * are still to come. Search carries over to the next tab even with a single row. By the top
+ * window's name, not m->ctx: a dynamic page (the hold menu) has no memory context. */
 static int ring_list(const menu_t *m) {
     widget_t *top = window_manager_get_top_window(window_manager());
     int ctx = context_id(top ? widget_get_prop_str(top, "name", (void *)0) : (void *)0);
-    return m->w && ctx >= 0 && !(contexts[ctx].flags & (BUTTONS | MORE)) && m->rows >= 2;
+    return m->w && ctx >= 0 && !(contexts[ctx].flags & (BUTTONS | MORE)) &&
+           (m->rows >= 2 || (st.search_tabs && window_of(st.search_tabs) == top));
 }
 
 /* The view kinds load() actually navigates: a vertical scroll view, a table client, a slide
@@ -182,7 +183,7 @@ typedef struct {
 } entries_t;
 
 /* Visible, enabled tap targets in pre-order; a target's descendants belong to it.
- * ponytail: capped walk; raise MAX_ENTRIES if a real list outgrows 512. */
+ * ponytail: capped walk for mixed widgets. A long uniform list gives load_rows its pitch. */
 static void collect(widget_t *w, entries_t *s, int depth) {
     if (!w || !widget_get_visible(w) || !widget_get_prop_bool(w, "enable", 1)) return;
     if (depth == 16 || s->n == s->cap || --s->budget < 0) return;
@@ -328,6 +329,13 @@ static void motion_hint(widget_t *win, int kind) {
 }
 /* A window as it loads. Themes with no window hints read nothing. */
 static void motion_load(widget_t *root, int np) {
+    if (pod_value(POD_REDUCE_MOTION)) { /* stock's own slide goes too */
+        if (slides(root)) widget_set_prop_str(root, "anim_hint", "");
+        /* the lock screen's, its only one; a window with none answers 0, whatever the default */
+        const char *hint = widget_get_prop_str(root, "close_anim_hint", (void *)0);
+        if (hint && *hint) widget_set_prop_str(root, "close_anim_hint", "");
+        return;
+    }
     const motion_t *M = theme()->motion;
     if (!M[MOTION_PAGE].hint && !M[MOTION_PLAYING].hint) return;
     if (np) {
@@ -337,7 +345,17 @@ static void motion_load(widget_t *root, int np) {
 }
 /* page_open's page: Cover Flow's takes the theme's hint, if it has one. */
 void motion_open(widget_t *page, const char *name) {
-    if (!tk_strcmp(name, "coverflow_page")) motion_hint(page, MOTION_COVERFLOW);
+    if (!pod_value(POD_REDUCE_MOTION) && !tk_strcmp(name, "coverflow_page"))
+        motion_hint(page, MOTION_COVERFLOW);
+}
+/* Reduce Motion turned on: the windows already open close at once too. An empty anim_hint is both
+ * hints. Turned off again, they stay so until they next open. */
+void motion_cut(void) {
+    widget_t *wm = window_manager();
+    for (unsigned i = 0; i < widget_count_children(wm); ++i) {
+        widget_t *win = widget_get_child(wm, i);
+        if (!tk_strcmp(widget_get_type(win), "window")) widget_set_prop_str(win, "anim_hint", "");
+    }
 }
 
 /* The animator's destination is the intended icon, even before stock commits its index.
@@ -552,17 +570,20 @@ static int context_now(unsigned *scope) {
         unsigned h = local_hash(FNV_SEED);
         int cls = I(g_class_type, 0);
         /* Root collections ignore the saved detail query, which opening an artist overwrites. */
-        if (!tk_strcmp(name, "localclass_page") && cls >= CLASS_ALBUMS && cls <= 0xf006) {
+        if ((!tk_strcmp(name, "localclass_page") && cls >= CLASS_ALBUMS && cls <= 0xf006) ||
+            (hires_active && cls == CLASS_ALBUMS && !tk_strcmp(name, "album_page"))) {
             h = hash_bytes(FNV_SEED, g_class_type, 4);
             h = hash_bytes(h, g_artist_type, 4);
         }
         if (cls == CLASS_ALBUMS && albums_by_date) h ^= 1; /* its own place in Recently Added */
+        if (hires_active) h ^= 2; /* Hi-Res shares these pages, with different rows */
         *scope = hash_bytes(h, album_modetype, 4);
     } else if (contexts[ctx].kind == CTX_FIXED) {
         *scope = 1;
     } else if (!tk_strcmp(name, "coverflow_page")) {
         *scope = coverflow_scope(top);
         if (!*scope) return -1;
+        if (hires_active) *scope ^= 2;
     } else {
         if (!tk_strcmp(name, "search_dialog") || !tk_strcmp(name, "tidal_search_dialog")) {
             widget_t *edit = widget_lookup(top, "search_edit", 1);
@@ -610,7 +631,8 @@ static void select(menu_t *m, int id) {
             int p = position(m);
             if (p < 0) p = POS_MEM - 1;
             for (; p > 0; --p) st.pos[p] = st.pos[p - 1];
-            st.pos[0] = (position_t){ ctx, id + 1, m->scope, hash, hash2 };
+            st.pos[0] = (position_t){ ctx, id + 1, m->scope, hash, hash2, 0, 0, 0 };
+            if (m->kind == 2) song_remember(m, &st.pos[0]);
         }
     }
     prop(m->w, SEL, id);
@@ -635,7 +657,18 @@ int load_rows(menu_t *m, widget_t *w) {
     if (m->kind == 2 && (m->row <= 0 || m->rows < 0 || m->rows > 0x7fffffff / m->row)) return 0;
     unsigned n = widget_count_children(w);
     if (m->kind == 1 && I(w, VIEW_CONTENT_H) < 0) return 0;
-    if (m->kind == 1 || m->kind == 4) {
+    if (m->kind == 1 && n > MAX_ENTRIES && (m->row = widget_get_prop_int(w, PAGE_PITCH, 0)) > 0) {
+        /* long_list's children already have absolute ids. Keep only those in view,
+         * including a cut row at either edge, as a table keeps its live rows. */
+        if (n > 0x7fffffffu / (unsigned)m->row) return 0;
+        m->rows = (int)n;
+        int first = clamp_step(I(w, SCROLL_Y) / m->row, m->rows - 1, 0);
+        int last = clamp_step(first, m->rows - 1, (m->height - 1) / m->row + 1);
+        for (int i = first; i <= last && m->n < MAX_ENTRIES; ++i) {
+            m->at[m->n] = widget_get_child(w, i);
+            m->id[m->n++] = i;
+        }
+    } else if (m->kind == 1 || m->kind == 4) {
         entries_t s = { m->at, 0, MAX_ENTRIES, 4096 };
         for (unsigned i = 0; i < n && s.n < s.cap && s.budget >= 0; ++i)
             collect(widget_get_child(w, i), &s, 1);
@@ -683,8 +716,9 @@ static int paint_rows(widget_t *w) {
     return 1;
 }
 
-/* The Theme, Accent or Shortcut picker's rows, while it shows. ponytail: compared, never
- * dereferenced; a picker is its only caller in use. */
+/* The rows of the picker page opened last (settings.c ringnav_display: Theme, Accent, Shortcut and
+ * the like). ponytail: never cleared, so it can be a freed page's: compared, and followed only by
+ * accent_pick.c's refresh, which runs with the Accent page open. */
 widget_t *theme_view __attribute__((section(".scratch")));
 
 /* A row holding stock's "select" check image: a CHOICE picker's current option. */
@@ -718,13 +752,22 @@ int load(menu_t *m, widget_t *w, int recall) {
     if (st.fx_surface && (st.fx_surface != w || scope != m->scope || count != m->rows)) fx_cancel();
     if (count != m->rows) {
         if (st.wheel_surface == w) drop_wheel();
+        int before = widget_get_prop_int(w, SEL, -1);
         prop(w, SEL, -1);
         prop(w, COUNT, m->rows);
+        /* A live reload and the first paint after a rescan can both have new rows above us.
+         * Never rebind the row under a finger or during synchronous click delivery. */
+        if (recall && m->kind == 2 && m->rows > count && !pointer_down()) {
+            int p = position(m);
+            if (p >= 0 && (count < 0 || (before == st.pos[p].id - 1 && count == st.pos[p].rows)) &&
+                song_restore(m, &st.pos[p]))
+                return 1;
+        }
     }
     /* A recreated page has never seen this surface (COUNT unset) and lost its selection: put the
-     * user back where they left off. A live page whose count changed resets the selection but
-     * keeps its viewport, so it does not re-read the table. A non-virtual list prefers the
-     * remembered first text, breaks ties by the second text and then by the remembered index,
+     * user back where they left off. Other live count changes keep the viewport.
+     * A non-virtual list prefers the remembered first text, breaks ties by the second text
+     * and then by the remembered index,
      * and falls back to the index when no text matches. */
     if (m->kind != 3 && count < 0 && (recall || theme()->set_text || w == theme_view)) {
         /* A picker opens on its current option rather than the row last chosen; the Theme picker
@@ -762,8 +805,8 @@ int load(menu_t *m, widget_t *w, int recall) {
             reveal(m, id, slides(window_manager_get_top_window(window_manager())));
             st.reveal_surface = m->w;
             st.reveal_id = id;
-            /* A synchronous table rebind changes the row pool; discard the pre-scroll snapshot. */
-            if (m->kind == 2) return load_rows(m, w);
+            /* A table or long list may now have a different set of visible rows. */
+            if (m->row > 0) return load_rows(m, w);
         }
     }
     return 1;
@@ -782,7 +825,7 @@ static int view_top(menu_t *m) {
 /* The height a selected row scrolls in: the surface's, cut at the set's list_end, a row of the
  * client under the bar (W_Y summed up to the window), where the rows below draw on to the glass but
  * a selected one's text would not show. */
-static int sel_height(menu_t *m) {
+int sel_height(menu_t *m) {
     int y = 0, end = geom_val(V_LIST_END);
     if (!end || m->kind == 3 || m->kind == 4) return m->height;
     widget_t *wm = window_manager();
@@ -851,7 +894,7 @@ void list_stop_scroll(widget_t *w) {
 
 /* Wheel offsets are synchronous; table setters can replace the recycled row pool. Scroll end
  * loads the covers in view, as after a touch scroll. */
-static void wheel_offset(menu_t *m, int top) {
+void wheel_offset(menu_t *m, int top) {
     stop_scroll(m);
     if (m->kind == 2) {
         table_client_set_yoffset(m->w, top);
@@ -872,7 +915,7 @@ static void wheel_offset(menu_t *m, int top) {
 void reveal(menu_t *m, int id, int immediate) {
     int top = view_top(m);
     int y, h;
-    if (m->kind == 2) {
+    if (m->row > 0) { /* table or long_list: the target may be outside the loaded rows */
         y = id / m->cols * m->row;
         h = m->row;
     } else {
@@ -898,7 +941,7 @@ void reveal(menu_t *m, int id, int immediate) {
     if (m->kind == 1 && id == 0 && y + h + margin <= height) want = 0;
     want = clamp_step(want, scroll_end(m, sel_height(m)), 0);
     const theme_t *T = theme();
-    if (immediate || !T->recall_ms) {
+    if (immediate || !T->recall_ms || pod_value(POD_REDUCE_MOTION)) {
         wheel_offset(m, want);
         return;
     }
@@ -972,6 +1015,13 @@ int reconcile(menu_t *m, int settle) {
     if (cur >= 0) {
         rect_t r = bounds(m, cur);
         if (r.y < m->height && r.y + r.h > 0) {
+            if (settle && m->kind == 2 && m->ctx >= 0) {
+                /* Recall doesn't promote an entry, so the arriving row needn't be pos[0]. */
+                int p = st.reveal_surface == m->w ? position(m) : 0;
+                if (p >= 0 && st.pos[p].ctx == m->ctx && st.pos[p].scope == m->scope &&
+                    st.pos[p].id == id + 1)
+                    st.pos[p].y = r.y;
+            }
             st.reveal_surface = (void *)0; /* the glide arrived, or the user brought it back */
             return cur;
         }
@@ -981,7 +1031,7 @@ int reconcile(menu_t *m, int settle) {
     if (st.reveal_surface == m->w && st.reveal_id == id) {
         st.reveal_surface = (void *)0;
         reveal(m, id, 0);
-        if (m->kind == 2) return load_rows(m, m->w) ? index_of(m, id) : -1;
+        if (m->row > 0) return load_rows(m, m->w) ? index_of(m, id) : -1;
         return cur;
     }
     int best = -1, best_dist = 0, partial = -1, partial_dist = 0, had = id >= 0;
@@ -1406,23 +1456,9 @@ static int clip_surface(canvas_t *canvas, menu_t *m, rect_t *old) {
     return 1;
 }
 
-/* Library sorting ignores a leading "The ", "A " or "An " (Apple's rule) when a name follows it:
- * the length to skip, else 0. */
-unsigned article(const char *s) {
-    unsigned n;
-    if ((s[0] | 32) == 'a')
-        n = (s[1] | 32) == 'n' ? 2 : 1;
-    else if ((s[0] | 32) == 't' && (s[1] | 32) == 'h' && (s[2] | 32) == 'e')
-        n = 3;
-    else
-        return 0;
-    return s[n] == ' ' && (unsigned char)s[n + 1] > ' ' ? n + 1 : 0;
-}
-
-/* Text centred in r in the default font at px, in color; text color and alignment are restored,
- * the font is not (stock sets it before its own text). Shared with peq_ui.c and visualizer.c.
- * Right-to-left text goes through AWTK's bidi, as the label it may shadow draws it (bidi_text.c).
- */
+/* Text centred in r in face at px, in color; text color and alignment are restored, the font is not
+ * (stock sets it before its own text). Right-to-left text goes through AWTK's bidi, as the label it
+ * may shadow draws it (bidi_text.c). */
 static void draw_in_face(canvas_t *canvas, const char *face, const unsigned *s, unsigned n,
                          const void *r, unsigned px, unsigned color) {
     unsigned text = (unsigned)I(P(canvas, CANVAS_LCD), LCD_TEXT_COLOR);
@@ -1443,10 +1479,10 @@ unsigned wide_len(const unsigned *s) {
     while (s && s[n]) ++n;
     return n;
 }
+/* draw_in_face in the theme's face, or the system default font. */
 void draw_centred(canvas_t *canvas, const unsigned *s, unsigned n, const void *r, unsigned px,
                   unsigned color) {
     int fpx = (int)px;
-    /* the theme's face, or the system default font */
     const char *face = theme_face(s, (int)n, &fpx);
     draw_in_face(canvas, face, s, n, r, (unsigned)fpx, color);
 }
@@ -1542,7 +1578,7 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
         box = home && ipod_home() != 1 ? T->home_chevron_x : T->chevron_x;
     /* a picker's tap adds and closes: no `>` */
     if (g_navbar_status || !kind(w) || !P(canvas, CANVAS_LCD) || !(drill(w) || T->chevron_sel) ||
-        (sel_only && widget_get_prop_int(win, PL_MODE, 0)) ||
+        card_theme_no_arrows() || (sel_only && widget_get_prop_int(win, PL_MODE, 0)) ||
         (home && (!(mark ? mark == HOME_MARK_CHEVRON : T->chevron_home) || st.sel_w != w)) ||
         (T->chevron_sel && st.sel_w != w && !drill(w)) || !paint_rows(w) ||
         (T->chevron_sel && !drill(w) &&
@@ -1707,7 +1743,7 @@ static void paint_cover(widget_t *w, canvas_t *canvas) {
         coverflow_slant(w, canvas, scheme()->paper & 255);
         return;
     }
-    if (ipod_square_art()) return;
+    if (ipod_square_art() || (w == st.np_cover && theme_cover_square())) return;
     int x = 0, y0 = 0;
     if (w == st.bc[2]) {
         w = widget_lookup(w, "img_bigcover", 1);
@@ -1718,7 +1754,7 @@ static void paint_cover(widget_t *w, canvas_t *canvas) {
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR),
              g = w == st.np_cover ? np_ground() : 0;
     int ww = I(w, W_W), h = I(w, W_H);
-    int r = (ww < h ? ww : h) * NP_ART_RADIUS / 166;
+    int r = (ww < h ? ww : h) * NP_ART_RADIUS / NP_ART_RADIUS_AT;
     for (int i = 0; i < r; ++i) {
         int out = arc_out(r, i), n = out >> 4;
         for (int c = 0; c < 4; ++c) {
@@ -1833,10 +1869,18 @@ static void paint_caps(widget_t *w, canvas_t *canvas) {
         int room = I(a, W_W) - NP_CAPS_INSET;
         /* Minimal paints the capitals itself, so take text_ink's final colour from the label. */
         unsigned ink = rules ? (unsigned)widget_get_prop_int(a, "_final", 0) : 0;
-        unsigned raw = ui_ink_raw(st.raw_ink | !!ink);
-        st.np_over = draw_spaced(canvas, widget_get_text(a), I(a, W_X) + NP_CAPS_INSET - st.np_off,
-                                 I(a, W_Y) + (I(a, W_H) - px) / 2, px,
-                                 RGBA(ink ? ink & 0xffffff : NP_ALBUM_RGB), room + st.np_off) -
+        unsigned raw = ui_ink_raw(st.raw_ink | !!ink),
+                 color = RGBA(ink ? ink & 0xffffff : NP_ALBUM_RGB);
+        const unsigned *s = widget_get_text(a);
+        int x = I(a, W_X) + NP_CAPS_INSET, y = I(a, W_Y) + (I(a, W_H) - px) / 2;
+        int align = rules ? widget_get_prop_int(a, "_card_align", 0) : 0;
+        /* Minimal draws the album itself. Only centre and right need the width up front. */
+        if (align > 1 && !st.np_off) {
+            int width = draw_spaced(canvas, s, x, y, px, color, -1) - SUDO_TRACK;
+            int gap = room - NP_CAPS_INSET - width;
+            if (gap > 0) x += align == 2 ? gap / 2 : gap;
+        }
+        st.np_over = draw_spaced(canvas, s, x - st.np_off, y, px, color, room + st.np_off) -
                      SUDO_TRACK - room;
         ui_ink_raw(raw);
         canvas_set_clip_rect(canvas, old);
@@ -1859,6 +1903,52 @@ static void paint_caps(widget_t *w, canvas_t *canvas) {
 /***************************************************************************************************
  * Row paint and ringnav_paint
  **************************************************************************************************/
+
+/* A prompt's lit cell itself, not nudged; the row and place kept as paint_selection keeps them. */
+static void paint_confirm_cell(canvas_t *canvas, widget_t *w, int form, int i) {
+    widget_t *e = g_menu.at[i];
+    rect_t cell = { I(e, W_X), I(e, W_Y), I(e, W_W), I(e, W_H) };
+    if (flat_dialogs())
+        confirm_lit(canvas, &cell);
+    else if (form == FORM_TRAY) {
+        /* The tray's lit cell: an outer ring. */
+        rect_t ring = { cell.x - 1, cell.y - 1, cell.w + 2, cell.h + 2 };
+        round_ring(canvas, &ring, 7, 0x77000000u);
+        lit_rows(canvas, &cell, ROUND_LEFT | ROUND_RIGHT);
+    } else
+        pale_lit(canvas, &cell, !i);
+    st.sel_w = w;
+    st.sel_row = i;
+    st.sel_y = cell.y + cell.h / 2;
+}
+
+/* Classic's full-width band over r. */
+static void paint_band(canvas_t *canvas, const scheme_t *S, const rect_t *r) {
+    int lid = !!S->sel_top, tall = S->sel_tall_edge && r->h > geom(G_PITCH),
+        edge = tall ? 2 : !!S->sel_edge;
+    if (tall) paint_stops(canvas, r->x, r->y, r->w, r->h, S->sel); /* its lines go over them */
+    if (lid) bar_rect(canvas, RGBA(S->sel_top), r->x, r->y, r->w, 1);
+    if (tall && S->sel_tall_top) bar_rect(canvas, RGBA(S->sel_tall_top), r->x, r->y + lid, r->w, 1);
+    if (!tall) paint_stops(canvas, r->x, r->y + lid, r->w, r->h - lid - edge, S->sel);
+    if (tall) {
+        bar_rect(canvas, RGBA(S->sel_tall_edge), r->x, r->y + r->h - 2, r->w, 1);
+        bar_rect(canvas, RGBA(S->sel_tall_line), r->x, r->y + r->h - 1, r->w, 1);
+    } else if (edge) {
+        bar_rect(canvas, RGBA(S->sel_edge), r->x, r->y + r->h - 1, r->w, 1);
+    }
+}
+
+/* More's Speed row over its band: cells on the paper, the wheel's (speed_cell, at cell) framed. */
+static void paint_speed_cells(canvas_t *canvas, widget_t *speed_cell, const rect_t *cell) {
+    widget_t *button = P(speed_cell, W_PARENT);
+    for (unsigned c = 0, n = widget_count_children(button); c < n; ++c) {
+        widget_t *e = widget_get_child(button, c);
+        if (!speed_stop(e) || !widget_get_visible(e)) continue;
+        rect_t plate = { cell->x + I(e, W_X) - I(speed_cell, W_X), cell->y, I(e, W_W), cell->h };
+        fill_box(canvas, &plate, RGBA(0), SEL_RADIUS); /* black in stock's terms: the paper */
+    }
+    frame_box(canvas, cell, 0xffffffff, SEL_RADIUS);
+}
 
 /* Load and settle the painted surface's selection, then draw it behind the rows: Minimal's card
  * (a dot on Home), Modern's full-width accent bar (SEL_BAR) or Classic's stops band (SEL_STOPS). */
@@ -1895,28 +1985,16 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
     if (i < 0 || (!shown && !home && g_menu.kind != 4)) return;
     rect_t r = bounds(&g_menu, i), old;
     /* A boundary detent nudges the selection against the end until it springs back. */
-    if (fx_live(w) && st.bump_dir) r.y -= st.bump_dir * theme()->bump_px;
+    if (fx_live(w) && st.bump_dir && !pod_value(POD_REDUCE_MOTION))
+        r.y -= st.bump_dir * theme()->bump_px;
     if (r.w < 5 || r.h < 5 || !P(canvas, CANVAS_LCD)) return;
     void *lcd = P(canvas, CANVAS_LCD);
     unsigned fill_color = (unsigned)I(lcd, LCD_FILL_COLOR);
     unsigned stroke_color = (unsigned)I(lcd, LCD_STROKE_COLOR);
     if (!clip_surface(canvas, &g_menu, &old)) return;
     int form = g_menu.kind == 4 ? confirm_form(g_menu.w) : FORM_NONE;
-    if (form) { /* the cell itself, not nudged */
-        widget_t *e = g_menu.at[i];
-        rect_t cell = { I(e, W_X), I(e, W_Y), I(e, W_W), I(e, W_H) };
-        if (flat_dialogs())
-            confirm_lit(canvas, &cell);
-        else if (form == FORM_TRAY) {
-            /* The tray's lit cell: an outer ring. */
-            rect_t ring = { cell.x - 1, cell.y - 1, cell.w + 2, cell.h + 2 };
-            round_ring(canvas, &ring, 7, 0x77000000u);
-            lit_rows(canvas, &cell, ROUND_LEFT | ROUND_RIGHT);
-        } else
-            pale_lit(canvas, &cell, !i);
-        st.sel_w = w;
-        st.sel_row = i;
-        st.sel_y = cell.y + cell.h / 2;
+    if (form) {
+        paint_confirm_cell(canvas, w, form, i);
         stock_canvas_set_fill_color(canvas, fill_color);
         stock_canvas_set_stroke_color(canvas, stroke_color);
         canvas_set_clip_rect(canvas, &old);
@@ -1951,7 +2029,9 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
      * Home so the base's fallback band doesn't show behind the mark either. */
     int mark = home ? card_theme_home_mark() : 0;
     int painter = theme()->painter[PAINT_SELECTION], corners = setting(SETTING_ROUNDED);
-    int band = painter != SEL_CARD && !(mark && theme_pictures_has_select(w));
+    /* The prompt keeps the selected text colour, with no bar or stretched tile. */
+    int band = mark == HOME_MARK_PROMPT ||
+               (painter != SEL_CARD && !(mark && theme_pictures_has_select(w)));
     /* Acknowledge Centre in the existing selection while its double press is undecided. */
     int pressed = st.center_timer && st.center_surface == w && painter != SEL_STOPS;
     const scheme_t *S = scheme();
@@ -1965,29 +2045,23 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
                         ? (home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i])
                         : (void *)0;
     unsigned raw = ui_ink_raw(st.raw_ink | !!(S->flags & SCHEME_SEL)); /* a card theme's: final */
-    if (!tile && !st.sel_home && !mark && theme_pictures_select(w, canvas, &r))
+    if (mark == HOME_MARK_PROMPT) {
+        unsigned ink = RGBA(S->flags & SCHEME_SEL ? S->sel_text : S->ink);
+        for (int y = 0; y < 16; ++y)
+            bar_rect(canvas, ink, 15 + (y < 8 ? y : 15 - y), r.y + r.h / 2 - 8 + y, 3, 1);
+    } else if (!tile && !st.sel_home && !mark && theme_pictures_select(w, canvas, &r))
         ; /* a picked theme's select.png (theme_pictures.c) */
     else if (band && (!tile || g_menu.kind == 4)) {
         if (speed) st.sel_accent = speed;
         rect_t bar = r;
         int pill = !tile && corners ? sel_shape(g_menu.at[i], &bar) : 0;
-        if (painter == SEL_STOPS && pill) {
+        if (S->flags & SCHEME_CUSTOM)
+            custom_selection(canvas, S, &bar, pill, pressed);
+        else if (painter == SEL_STOPS && pill) {
             ui_ink_raw(1); /* As on the square band, Graphite stays dark on paper. */
             fill_box(canvas, &bar, RGBA(S->tones[0]), pill);
-        } else if (painter == SEL_STOPS) { /* Classic's full-width band */
-            int lid = !!S->sel_top, tall = S->sel_tall_edge && r.h > geom(G_PITCH),
-                edge = tall ? 2 : !!S->sel_edge;
-            if (tall) paint_stops(canvas, r.x, r.y, r.w, r.h, S->sel); /* its lines go over them */
-            if (lid) bar_rect(canvas, RGBA(S->sel_top), r.x, r.y, r.w, 1);
-            if (tall && S->sel_tall_top)
-                bar_rect(canvas, RGBA(S->sel_tall_top), r.x, r.y + lid, r.w, 1);
-            if (!tall) paint_stops(canvas, r.x, r.y + lid, r.w, r.h - lid - edge, S->sel);
-            if (tall) {
-                bar_rect(canvas, RGBA(S->sel_tall_edge), r.x, r.y + r.h - 2, r.w, 1);
-                bar_rect(canvas, RGBA(S->sel_tall_line), r.x, r.y + r.h - 1, r.w, 1);
-            } else if (edge) {
-                bar_rect(canvas, RGBA(S->sel_edge), r.x, r.y + r.h - 1, r.w, 1);
-            }
+        } else if (painter == SEL_STOPS) {
+            paint_band(canvas, S, &r);
         } else if (pressed) {
             fill_box(canvas, &bar, RGBA(mix(S->tones[0], 0, 1, 5)), pill);
         } else {
@@ -2000,31 +2074,23 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         rect_t card = { r.x + in, r.y + vertical, r.w - 2 * in, r.h - 2 * vertical };
         int radius = !corners ? 0 : tile ? SEL_RADIUS : sel_shape(g_menu.at[i], &card);
         unsigned color = S->flags & SCHEME_CARD ? S->fill : S->tones[0];
-        fill_box(canvas, &card, RGBA(pressed ? mix(color, 0, 1, 5) : color), radius);
+        if (S->flags & SCHEME_CUSTOM)
+            custom_selection(canvas, S, &card, radius, pressed);
+        else
+            fill_box(canvas, &card, RGBA(pressed ? mix(color, 0, 1, 5) : color), radius);
     }
-    if (home) {
-        if (mark == HOME_MARK_DOT || (!mark && !band)) {
-            unsigned mc = card_theme_home_mark_color();
-            int size = HOME_DOT + 2 * pressed;
-            rect_t dot = { HOME_DOT_X - pressed, r.y + (r.h - size) / 2, size, size };
-            if (!mc && band && st.sel_accent) mc = sel_text(S) ?: 0xffffff;
-            if (mc) ui_ink_raw(1);
-            fill_box(canvas, &dot,
-                     mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
-                     size / 2);
-        }
+    if (home && (mark == HOME_MARK_DOT || (!mark && !band))) {
+        unsigned mc = card_theme_home_mark_color();
+        int size = HOME_DOT + 2 * pressed;
+        rect_t dot = { HOME_DOT_X - pressed, r.y + (r.h - size) / 2, size, size };
+        if (!mc && band && st.sel_accent) mc = sel_text(S) ?: 0xffffff;
+        if (mc) ui_ink_raw(1);
+        fill_box(canvas, &dot,
+                 mc ? RGBA(mc & 0xffffff) : (S->flags & SCHEME_SEL ? RGBA(S->ink) : 0xffffffff),
+                 size / 2);
     }
     ui_ink_raw(raw);
-    if (speed) {
-        widget_t *button = P(speed_cell, W_PARENT);
-        for (unsigned c = 0, n = widget_count_children(button); c < n; ++c) {
-            widget_t *e = widget_get_child(button, c);
-            if (!speed_stop(e) || !widget_get_visible(e)) continue;
-            rect_t plate = { cell.x + I(e, W_X) - I(speed_cell, W_X), cell.y, I(e, W_W), cell.h };
-            fill_box(canvas, &plate, RGBA(0), SEL_RADIUS); /* black in stock's terms: the paper */
-        }
-        frame_box(canvas, &cell, 0xffffffff, SEL_RADIUS);
-    }
+    if (speed) paint_speed_cells(canvas, speed_cell, &cell);
     st.sel_w = w;
     st.sel_row = i;
     st.sel_y = r.y + r.h / 2;
@@ -2136,7 +2202,7 @@ static void paint_radio(widget_t *w, canvas_t *canvas) {
     int more = tk_str_start_with(widget_get_prop_str(w, "name", ""), "img_more");
     int dot = !tk_strcmp(image, "select"), del = !tk_strcmp(image, "navbar_delete");
     if (!more && !dot && !del && tk_strcmp(image, "unselect") &&
-        !(sel && tk_str_start_with(image, "switch_")))
+        !(sel && tk_str_start_with(image, "switch_") && !card_theme_stock_switch()))
         return;
     void *row = P(w, W_PARENT);
     for (int depth = 0; row && row != lit && depth < 8; ++depth) row = P(row, W_PARENT);
@@ -2190,7 +2256,7 @@ static void paint_into(widget_t *w, canvas_t *canvas) {
     if (!w ||
         !(sel_only || scheme()->flags & SCHEME_SEL || (ipod_light() && !bright_tone(tones()[0]))) ||
         !st.sel_accent || !P(canvas, CANVAS_LCD) ||
-        tk_strcmp(widget_get_prop_str(w, "image", ""), "list_into") ||
+        tk_strcmp(widget_get_prop_str(w, "image", ""), "list_into") || card_theme_no_arrows() ||
         !painting_in(st.sel_accent) ||
         (sel_only && !tk_strcmp(widget_get_prop_str(window_of(w), "name", ""), "folder_page")) ||
         widget_load_image(w, box ? "classic_light_chevron" : LIST_INTO_WHITE, bitmap))
@@ -2277,7 +2343,9 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
     }
     edit_paint(w, canvas);
+    if (w && w == kb_focus) kb_wheel_paint(w, canvas);
     rate_fill_paint(w, canvas);
+    if (w && w == accent_editor) accent_preview(canvas);
     if (theme_view && w && P(w, W_PARENT) == theme_view) accent_paint(w, canvas);
     source_paint(w, canvas);
     if (theme()->sb_w) {
@@ -2300,6 +2368,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
     paint_radio(w, canvas);
     paint_into(w, canvas);
     paint_letter(w, canvas);
+    paint_new_above(w, canvas);
     paint_cover(w, canvas);
     if (w && w == st.np_cover) theme_cover_overlay(w, canvas);
     paint_scrubber(w, canvas);
@@ -2316,7 +2385,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
 }
 
 /***************************************************************************************************
- * Tap select, the playing track and seeking
+ * Tap select and seeking
  **************************************************************************************************/
 
 /* Nearest collected ancestor of a tap: a clickable child selects the row that owns it. */
@@ -2470,11 +2539,6 @@ int ringnav_ab_x(int t) {
     return I(st.np_slider, W_X) + (x - x0) * I(st.np_slider, W_W) / w0;
 }
 
-/* ui_loader_load_widget_with_parent, every window's asset (window_open's): the theme's layout
- * (np_layout(); Centred Now Playing forces NP_CENTRED) picks the page. Stock's own page
- * (tools/ipod.py PLAYING_STOCK) is named playing_page too, which ringnav_playing binds as the iPod
- * one; any opener comes through here. */
-extern widget_t *stock_ui_load_trampoline(const char *name, widget_t *parent);
 /* key: STYLE_KEY bytes. */
 const char *style_key(char *key, const char *state, const char *name) {
     tk_snprintf(key, STYLE_KEY, "style:%s:%s", state, name);
@@ -2482,7 +2546,7 @@ const char *style_key(char *key, const char *state, const char *name) {
 }
 
 /***************************************************************************************************
- * Sliders and UI load
+ * Final colours, USB's eject and UI load
  **************************************************************************************************/
 
 /* A label's final ink, 0xAARRGGBB in its first n states, stored as what Light Mode's style hook
@@ -2536,7 +2600,7 @@ void final_text(canvas_t *canvas, const char *face, const unsigned *s, const voi
                      (RGBA(color & 0xffffffu) & 0xffffffu) | (color & 0xff000000u));
     st.raw_ink = raw;
 }
-/* The dark strip behind Classic's search field (once every dark bar's): its rows and its line,
+/* The dark strip behind Classic's search fields (Search's, t9_box's): its rows and its line,
  * the last of h rows from y: the scheme's dark half in either half, over the bar's own line, with
  * no second one; a flat Status Bar's plain black. Final colours. */
 void dark_bar_rows(canvas_t *canvas, int y, int h) {
@@ -2608,6 +2672,11 @@ static int usb_poll(const void *info) {
 }
 
 static int shutdown_opening;
+/* ui_loader_load_widget_with_parent, every window's asset (window_open's): the theme's layout
+ * (np_layout(); Centred Now Playing forces NP_CENTRED) picks the page. Stock's own page
+ * (tools/ipod.py PLAYING_STOCK) is named playing_page too, which ringnav_playing binds as the iPod
+ * one; any opener comes through here. */
+extern widget_t *stock_ui_load_trampoline(const char *name, widget_t *parent);
 widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
     char path[64]; /* this call's own: a window stock loads inside this one keeps its name */
     /* application_init's first window. theme_boot reads the settings through theme(). */
@@ -2616,14 +2685,16 @@ widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
         theme_boot();
     }
     int np = name && !tk_strcmp(name, "playing_page");
-    if (np) name = np_pages[np_layout()];
-    /* a Japanese pack's keyboard: build.py's kb_kana, kb_default_t9 with the kana pages */
-    if (name && !tk_strcmp(name, "kb_default_t9") && language_ja()) name = "kb_kana";
+    if (np) name = np_page();
+    if (name && !tk_strcmp(name, "kb_default_t9")) name = keyboard_name();
     widget_t *root = stock_ui_load_trampoline(ui_redirect(name, path), parent);
-    if (shutdown_opening && name && !tk_strcmp(name, "dialog/confirminfo_dialog")) {
-        shutdown_opening = 0;
-        widget_t *ok = root ? widget_lookup(root, "img_enter", 0) : (void *)0;
-        if (ok) widget_set_tr_text(ok, N_("Shut Down"));
+    if (name && !tk_strcmp(name, "dialog/confirminfo_dialog")) {
+        headset_pair_window(root);
+        if (shutdown_opening) {
+            shutdown_opening = 0;
+            widget_t *ok = root ? widget_lookup(root, "img_enter", 0) : (void *)0;
+            if (ok) widget_set_tr_text(ok, N_("Shut Down"));
+        }
     }
     /* the two small dialogs stock leaves dimming what's under them; its others clear it themselves
      */
@@ -2643,6 +2714,7 @@ widget_t *ringnav_ui_load(const char *name, widget_t *parent) {
             pl_box_open(root);
         if (time_form(root)) time_open(root);
     }
+    if (root) kb_cursor(root);
     if (root && g_usbmode != 1 && !tk_strcmp(widget_get_prop_str(root, "name", ""), "usbmode_page"))
         st.usb_lun = 0, usb_cover(root), widget_add_timer(root, usb_poll, 500);
     if (root) motion_load(root, np);
@@ -2708,7 +2780,7 @@ unsigned sel_text(const scheme_t *S) {
 }
 
 /***************************************************************************************************
- * Pressed rows and the bar's title
+ * Pressed rows and empty pages
  **************************************************************************************************/
 
 /* A list row's touch target: its own (page rows), else a button over its top (the Library's,
@@ -2825,8 +2897,8 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
         result = stock_paint_bg_trampoline(w, canvas);
     widget_t *wm = window_manager(), *bar = *(void *const *)system_bar;
     int form = confirm_background(w, canvas);
-    theme_pictures_paint(w, canvas);
     np_centred_paint(w, canvas);
+    theme_pictures_paint(w, canvas);
     np_marks(w, canvas);
     hold_paint(w, canvas, 0);
     if (w && w == st.search_tabs) search_tabs_paint(w, canvas);
@@ -2845,16 +2917,20 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
     }
     if (!w || P(w, W_PARENT) != wm) return result;
+    if (sound_panel_page(w)) sound_panel_paint(canvas);
     if (w == st.slider_win) { /* one sliding out too */
         if (st.slider_w)
             slider_paint(w, canvas);
         else
             time_paint(w, canvas);
     }
-    if (own_pages() && P(canvas, CANVAS_LCD) &&
+    if (qs_own() && P(canvas, CANVAS_LCD) &&
         !tk_strcmp(widget_get_prop_str(w, "name", ""), "statusbar_dialog"))
         quick_page(w, canvas);
-    if (w == st.msg_win || w == st.usb_win) msg_paint(w, canvas);
+    if (w == st.msg_win || w == st.usb_win)
+        msg_paint(w, canvas);
+    else if (*(volatile char *)SCAN_WHOLE == 1 && !*(volatile int *)SCAN_DONE)
+        msg_initial(w);
     if (w == st.search_win) search_paint(w, canvas);
     if (w && w == st.pl_box) pl_box_paint(w, canvas);
     if (w == st.t9_page && P(canvas, CANVAS_LCD)) {
@@ -3116,6 +3192,8 @@ int ringnav_dispatch(widget_t *target, event_t *event) {
     if (st.pull_page && (!event || !pull_live() || I(event, EVENT_TYPE) == EVT_KEY_DOWN_BEFORE))
         pull_cancel();
     if (target && event && I(event, EVENT_TYPE) == EVT_CLICK) {
+        if (kb_wheel_win) kb_tap(target);
+        if (kb_hangul_click(target)) return STOP;
         for (widget_t *w = target; w; w = P(w, W_PARENT))
             if (widget_get_prop_int(w, PULL_SUPPRESS, 0)) return STOP;
         pull_cancel();
@@ -3167,6 +3245,13 @@ int compact_now_playing(void) {
     widget_t *top = window_manager_get_top_window(wm);
     fx_cancel();
     if (usable() && top && !window_manager_is_animating(wm)) {
+        if (top == kb_wheel_win) return kb_wheel_exit(), 0;
+        /* Close the DSP Panel before routing the hold. Its destroy handler releases comparison. */
+        if (sound_panel_page(top)) {
+            if (window_manager_close_window_force(wm, top)) return 0;
+            top = window_manager_get_top_window(wm);
+            if (!top) return 0;
+        }
         const char *name = widget_get_prop_str(top, "name", "");
         if (!tk_strcmp(name, "statusbar_dialog")) {
             if (!dialog_quit(top, 0)) st.qs_hold = (unsigned)time_now_ms(); /* not one refused */
@@ -3322,12 +3407,12 @@ int page_keyup(void *ctx, event_t *event) {
 }
 
 /***************************************************************************************************
- * Folders, USB mode and About
+ * USB mode and the player's start
  **************************************************************************************************/
 
 /* usbmode_page_init, as a cable to a computer opens USB mode, before stock unmounts the card for
- * USB storage: the card apps, which write to it (downloads, uploads), end first, so nothing of
- * theirs keeps it busy (they run from /tmp: addon.c), as do Tidal's downloads (tidal.c), Download
+ * USB storage: the card apps, which write to it (downloads, uploads), and a card game end first,
+ * so nothing of theirs keeps it busy (addon.c), as do Tidal's downloads (tidal.c), Download
  * Album Lyrics' job, playlist art's worker, the song durations' (durations.c) and the Startup
  * Screen's ffmpeg (startup_pick.c). */
 int ringnav_usbmode(void *a, void *b, void *c, void *d) {
@@ -3337,7 +3422,10 @@ int ringnav_usbmode(void *a, void *b, void *c, void *d) {
     playlist_art_stop();
     durations_shutdown(0);
     startup_card_away();
+    if (g_usbmode != 1) netupdate_card_away(), coverflow_card_away(); /* USB DAC keeps the card */
     shelf_settle(); /* the App Store's job, never cut placing: stock takes the card next */
+    /* a Wi-Fi transfer's upload (q2cgi), which starts no other while a computer has the card */
+    if (g_usbmode != 1) system("killall -q head");
     return stock_usbmode_trampoline(a, b, c, d);
 }
 
@@ -3370,7 +3458,7 @@ static int home_hold(widget_t *top) {
     widget_t *row = cur >= 0 ? g_menu.at[cur] : 0;
     return row && home_hold_row(row);
 }
-/* Stock long-key callback: everything except a taken Play/Pause hold runs the stock body. On
+/* The DSP Panel takes Centre on EQ and Smart Width. Other holds here are Play/Pause. On
  * Home it opens Cover Flow's settings or Update Library, on a card app's row its hold op
  * (addon_hold: a Deezer list downloaded whole), in Quick Settings the wheel's brightness/volume
  * switch, on View Queue's shuffle list Play Next (un_hold), on a Ratings list's row Shuffle
@@ -3382,6 +3470,7 @@ int ringnav_keylong(void *ctx, event_t *event) {
     /* Stock wakes the screen, then opens a modal confirm. Give that button its translation
      * key at load time so it keeps its name through a wake or another window painting over it. */
     if (event && I(event, EVENT_KEY) == KEY_CENTER && !g_poweroff_state) {
+        if (sound_panel_hold()) return STOP;
         shutdown_opening = 1;
         int ret = stock_keylong_trampoline(ctx, event);
         shutdown_opening = 0;
@@ -3389,6 +3478,7 @@ int ringnav_keylong(void *ctx, event_t *event) {
     }
     if (!event || I(event, EVENT_KEY) != KEY_PLAY) return stock_keylong_trampoline(ctx, event);
     widget_t *top = window_manager_get_top_window(window_manager());
+    if (top && top == kb_wheel_win && usable()) return STOP;
     const char *said = quick_wheel_toggle(top);
     int taken = said || addon_hold(top) || un_hold(top) || home_hold(top) || rated_hold(top);
     if (!taken && qm_hold()) return STOP;
@@ -3424,15 +3514,6 @@ int ringnav_shuffle(int forward) {
     return result;
 }
 
-/* Replaces the name comparators' toolsTrimLeft calls (SORT_TRIMS): each trims its own copy of a
- * name, which then sorts without its article. */
-void ringnav_sort_key(char *s) {
-    toolsTrimLeft(s);
-    unsigned n = article(s);
-    if (n)
-        for (char *d = s; (*d = d[n]); ++d) {}
-}
-
 /***************************************************************************************************
  * Window paint and key press
  **************************************************************************************************/
@@ -3451,16 +3532,16 @@ int ringnav_wm_paint(widget_t *wm) {
     return paint ? paint(wm) : away ? 0 : 0x10; /* RET_BAD_PARAMS, as stock */
 }
 
+/* The keys a list takes: the wheel's ticks and Centre. */
+static int menu_key(unsigned key) {
+    return key == KEY_PREV || key == KEY_NEXT || key == KEY_CENTER;
+}
 /* on_wm_keydown_before_fun. Stock clicks (buzzeer_switch, which reads g_keytone_flag) on the press,
  * before the release moves anything. A wheel press on a page whose release ringnav() takes as row
  * navigation runs the whole stock body with the flag off for that one synchronous call, so its
  * gates and latches still run, and the release clicks when the selection changes. The test reads
  * the tree only: nothing is loaded, selected or restored. Carousels, the pixel-scroll fallback,
  * scrub, the volume and every other key keep the stock click. */
-/* The keys a list takes: the wheel's ticks and Centre. */
-static int menu_key(unsigned key) {
-    return key == KEY_PREV || key == KEY_NEXT || key == KEY_CENTER;
-}
 int ringnav_keydown(void *ctx, event_t *event) {
     unsigned key = event ? (unsigned)I(event, EVENT_KEY) : 0;
     if (ple_key(key, 1) || side_seek(key, 1)) return STOP;
@@ -3520,7 +3601,6 @@ static void edit_paint(widget_t *w, canvas_t *canvas) {
  **************************************************************************************************/
 
 static int replay_wheel(const void *info);
-int ringnav(void *ctx, event_t *event);
 /* A wheel tick the page cannot take yet: counted, its event kept for replay. Replay's own tick,
  * held again, always counts back in (replay_wheel takes it off); live events never equal
  * st.held_event, so the cap still holds at intake. */
@@ -3578,8 +3658,13 @@ int search_key(unsigned key) {
 /* These pages get first refusal before the stock key-up filter. */
 static int priority_key(unsigned key) {
     widget_t *front = window_manager_get_top_window(window_manager());
+    if (front && front == kb_wheel_win && usable() && key == KEY_RETURN &&
+        !*(volatile unsigned char *)RETURN_RELEASE_LATCH)
+        return kb_wheel_exit(), STOP;
     if (usable() && field_key(front, key)) return STOP;      /* before stock's track skip */
     if (usable() && store_tabs_key(front, key)) return STOP; /* the App Store's and Era's tabs */
+    if ((key == KEY_BACK_BTN || key == KEY_FWD_BTN) && usable() && search_controls(front, key))
+        return STOP;
     /* The restart toast's msginfo_dialog stops Previous and Next itself (0x49b948), for its 2 s of
      * the 3 s: the same key goes on. ponytail: the toast stays up its time; another key is still
      * stopped. */
@@ -3656,7 +3741,7 @@ static int filter_release(void *ctx, event_t *event, unsigned key, int *owned) {
     if (key == KEY_PLAY && hold_released()) return STOP;
     /* Media controls follow the active source, including when local Now Playing is visible; while
      * the Bluetooth receive page is open they are the phone's, so they go on to stock. */
-    if (!result && !media_receiving() && (media_focused() || media_owner() != 1) &&
+    if (!result && !media_receiving() && (media_focused() || media_owner() != OWNER_LOCAL) &&
         (key == KEY_PLAY || key == KEY_FWD_BTN || key == KEY_BACK_BTN)) {
         media_key(key);
         return STOP;
@@ -3728,6 +3813,8 @@ static int page_release(unsigned key) {
 }
 
 static int editor_key(widget_t *top, unsigned key) {
+    if (top && top == kb_wheel_win) return kb_wheel_key(key), 1;
+    if (sound_panel_key(top, key)) return STOP;
     if (source_key(top, key)) return STOP; /* a source's page: Centre scrubs (q2app seek=1) */
     if (xfade_key(top, key))
         return STOP; /* Crossfade's page: Centre toggles, the wheel sets the length */
@@ -3883,12 +3970,15 @@ static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now
         if (next == 0 || next == g_menu.rows - 1) drop_wheel();
         if (next == id) {
             if (!wheel_wrap(w, id, dir, now)) return STOP;
+            if (search_controls(top, dir > 0 ? KEY_NEXT : KEY_PREV)) return STOP;
             next = dir > 0 ? 0 : g_menu.rows - 1;
         }
         st.edge_id = -1; /* left the end: the next boundary detent bumps again */
         select(&g_menu, next);
         /* Stop momentum even when the selected row already fits the viewport. */
         reveal(&g_menu, next, 1);
+        if (g_menu.kind == 2 && g_menu.ctx >= 0 && st.pos[0].song && st.pos[0].ctx == g_menu.ctx)
+            st.pos[0].y = next * g_menu.row - view_top(&g_menu);
         /* Home's pane repaints in this frame, with the row. */
         if (home_menu(top) && index_of(&g_menu, next) >= 0)
             coverflow_home_row(w, g_menu.at[index_of(&g_menu, next)], next, 0);
@@ -3949,7 +4039,9 @@ int ringnav(void *ctx, event_t *event) {
     if (!dir) coverflow_wheel_land(); /* Centre opens the album the caption names */
     widget_t *w = surface_under(top, (void *)0, (void *)0, dir != 0);
     if (!is_home(top, w) || w != st.home_surface) st.home_surface = (void *)0;
-    if (!w || !load(&g_menu, w, 1)) {
+    int loaded = w && load(&g_menu, w, 1);
+    if ((!loaded || !g_menu.n) && search_controls(top, key)) return STOP;
+    if (!loaded) {
         drop_input();
         return dir ? hold_wheel(ctx, event, dir) : result;
     }

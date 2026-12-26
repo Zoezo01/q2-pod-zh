@@ -77,6 +77,10 @@ SOURCES = {
                '1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8'),
     'libpng': ('1.2.59', 'https://download.sourceforge.net/libpng/libpng-1.2.59.tar.xz',
                'b4635f15b8adccc8ad0934eea485ef59cc4cae24d0f0300a9a941e51974ffcc7'),
+    'libjpeg-turbo': ('3.2.2', 'https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz',
+                      '6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a'),
+    'ntfs-3g': ('2026.12.17', 'https://download.tuxera.com/opensource/ntfs-3g_ntfsprogs-2026.12.17.tgz',
+                'dc40c20fbfc559629155980c58e71e3565a127775129715e765e6ec940f5b774'),
 }
 
 
@@ -301,6 +305,27 @@ def build_libpng(src, stage, env, log):
     autotools(src, stage, env, log)
 
 
+def build_libjpeg_turbo(src, stage, env, log):
+    # WITH_JPEG7: libjpeg 7's structures, soname and symbol versions, which demo and display_logo were built
+    # against. The library alone, in C: its MIPS SIMD is for Loongson's 64-bit cores.
+    run('cmake', '-S', src, '-B', src/'build', '-G', 'Unix Makefiles', '-DCMAKE_SYSTEM_NAME=Linux', '-DCMAKE_SYSTEM_PROCESSOR=mipsel',
+        '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=/usr', '-DCMAKE_INSTALL_LIBDIR=lib', '-DWITH_JPEG7=1',
+        '-DWITH_SIMD=0', '-DWITH_TURBOJPEG=0', '-DWITH_TOOLS=0', '-DENABLE_STATIC=0', '-DCMAKE_SKIP_INSTALL_RPATH=1', env=env.vars, log=log)
+    run('make', '-C', src/'build', f'-j{JOBS}', env=env.vars, log=log)
+    run('make', '-C', src/'build', 'install', f'DESTDIR={stage}', env=env.vars, log=log)
+
+
+def build_ntfs_3g(src, stage, env, log):
+    # Stock's: its own FUSE, no ACLs. Without plugins, which stock looked for in a folder of its build host.
+    # mkntfs is built beside it for test/thirdparty.py.
+    # The library takes stock's soname (upstream's is .so.93): ntfs-3g is its only user, and both are replaced.
+    run('./configure', f'--host={env.host}', '--prefix=/usr', '--disable-static', '--disable-ldconfig',
+        '--disable-mount-helper', '--disable-plugins', '--with-fuse=internal', '--without-uuid', '--without-hd',
+        cwd=src, env=env.vars, log=log)
+    for goal in ([], ['install', f'DESTDIR={stage}']):
+        run('make', f'-j{JOBS}', 'LIBNTFS_3G_VERSION=88', *goal, cwd=src, env=env.vars, log=log)
+
+
 def build_libnl(src, stage, env, log):
     # Only to compile and link wpa_supplicant against: the rootfs keeps stock's libnl 3 (the same
     # sonames, libnl-3.so.200 and libnl-genl-3.so.200; check_abi confirms stock's provides every import).
@@ -362,8 +387,90 @@ CONFIG_BUILD_WPA_CLIENT_SO=y
 '''
 
 
+# Smart Wi-Fi hands the last association's MHz back to one initial scan (patch/smart_wifi.c).
+# /run is root-owned tmpfs. Keep this out of initial_freq_list: SAVE_CONFIG would write it
+# to the shared network file, which stock's 2.9 could no longer read. Normal scans, manual
+# requests and the configured frequency lists take precedence. On a miss let the supplicant
+# itself start the full scan immediately, without another poller or a race with a new join.
+WPA_RECONNECT = {
+    'wpa_supplicant.c': ('wpa_s->new_connection = 0;', """wpa_s->new_connection = 0;
+        if (os_strcmp(wpa_s->ifname, "wlan0") == 0) {
+            FILE *f = fopen("/run/q2-wifi-joined", "wb");
+            if (f) {
+                fwrite(&wpa_s->assoc_freq, sizeof(wpa_s->assoc_freq), 1, f);
+                fclose(f);
+            }
+        }"""),
+    'wpa_supplicant_i.h': ('int *last_scan_freqs;', 'bool q2_short_scan;\n\tint *last_scan_freqs;'),
+    'scan.c': ('/* Use current associated channel? */', """wpa_s->q2_short_scan = false;
+    if (wpa_s->last_scan_req == INITIAL_SCAN_REQ && os_strcmp(wpa_s->ifname, "wlan0") == 0) {
+        FILE *f = fopen("/run/q2-wifi-first", "rb");
+        if (f) {
+            int mhz[2] = { 0, 0 };
+            unlink("/run/q2-wifi-first");
+            if (!params.freqs && !wpa_s->conf->scan_cur_freq &&
+                wpa_supplicant_enabled_networks(wpa_s) == 1 &&
+                fread(mhz, sizeof(int), 1, f) == 1 &&
+                ((mhz[0] >= 2412 && mhz[0] <= 2484) ||
+                 (mhz[0] >= 5000 && mhz[0] <= 5885))) {
+                params.freqs = os_memdup(mhz, sizeof(mhz));
+                wpa_s->q2_short_scan = params.freqs != NULL;
+            }
+            fclose(f);
+        }
+    }
+
+    /* Use current associated channel? */"""),
+    'events.c': ('if (wpa_supplicant_req_sched_scan(wpa_s))', """if (wpa_s->q2_short_scan &&
+                wpa_s->last_scan_req == INITIAL_SCAN_REQ) {
+                wpa_s->q2_short_scan = false;
+                wpa_supplicant_req_new_scan(wpa_s, 0, 0);
+            } else if (wpa_supplicant_req_sched_scan(wpa_s))"""),
+}
+
+
+# WPA3-only networks (docs/internals.md#wi-fi-security). Demo knows no security name but WPA-PSK, so SAE is
+# added to its networks here, whichever of key_mgmt and psk it sends first; a raw hexadecimal psk can't do SAE.
+# The file keeps saying WPA-PSK: demo reads a saved password only beside exactly that, and sends a network
+# saved as SAE back as an open one. SAE, and the management frame protection it needs, is used only where the
+# network offers no WPA2-PSK, so every other join is as it was.
+WPA_WPA3 = {
+    'config.c': ('\tssid->was_recently_reconfigured = true;\n', """\tssid->was_recently_reconfigured = true;
+	if (ssid->passphrase && (ssid->key_mgmt & WPA_KEY_MGMT_PSK))
+		ssid->key_mgmt |= WPA_KEY_MGMT_SAE;
+"""),
+    'config_file.c': ('\tvalue = wpa_config_get(ssid, "key_mgmt");\n', """\tint key_mgmt = ssid->key_mgmt;
+	if (ssid->passphrase && (key_mgmt & WPA_KEY_MGMT_SAE))
+		ssid->key_mgmt = (key_mgmt & ~WPA_KEY_MGMT_SAE) | WPA_KEY_MGMT_PSK;
+	value = wpa_config_get(ssid, "key_mgmt");
+	ssid->key_mgmt = key_mgmt;
+"""),
+    'events.c': ('\t\tif ((ie.capabilities & WPA_CAPABILITY_MFPR) &&\n', """\t\tif ((ie.capabilities & WPA_CAPABILITY_MFPR) &&
+		    !(ssid->ieee80211w == MGMT_FRAME_PROTECTION_DEFAULT &&
+		      (ie.key_mgmt & ssid->key_mgmt & WPA_KEY_MGMT_SAE)) &&
+"""),
+    'wpa_supplicant.c': ("""\t} else if (sel & WPA_KEY_MGMT_SAE) {
+		wpa_s->key_mgmt = WPA_KEY_MGMT_SAE;
+""", """\t} else if ((sel & WPA_KEY_MGMT_SAE) && !(sel & WPA_KEY_MGMT_PSK)) {
+		wpa_s->key_mgmt = WPA_KEY_MGMT_SAE;
+		if (ssid->ieee80211w == MGMT_FRAME_PROTECTION_DEFAULT &&
+		    wpas_get_ssid_pmf(wpa_s, ssid) == NO_MGMT_FRAME_PROTECTION)
+			ssid->ieee80211w = MGMT_FRAME_PROTECTION_OPTIONAL;
+"""),
+    # The RTL8733BS driver runs SAE through external auth without necessarily advertising it.
+    '../src/drivers/driver_nl80211_capa.c': ('\tif (flags & NL80211_FEATURE_SAE)\n\t\tcapa->flags |= WPA_DRIVER_FLAGS_SAE;\n',
+                                             '\tcapa->flags |= WPA_DRIVER_FLAGS_SAE;\n'),
+}
+
+
 def build_wpa_supplicant(src, stage, env, log):
     d = src/'wpa_supplicant'
+    for label, patches in (('Smart Wi-Fi', WPA_RECONNECT), ('WPA3 joins', WPA_WPA3)):
+        for file, (old, new) in patches.items():
+            source = (d/file).read_text()
+            if source.count(old) != 1:
+                sys.exit(f'thirdparty: unexpected wpa_supplicant/{file} for {label}')
+            (d/file).write_text(source.replace(old, new))
     ssl, nl = env.deps['openssl'], env.deps['libnl']
     (d/'.config').write_text(WPA_CONFIG + f'CFLAGS += -I{ssl}/usr/include -I{nl}/usr/include/libnl3\n'
                              f'LIBS += -L{ssl}/usr/lib -L{nl}/usr/lib\n')
@@ -497,6 +604,8 @@ RECIPES = {'openssl': (build_openssl, []),
            'mbedtls': (build_mbedtls, []), 'curl': (build_curl, ['mbedtls', 'zlib']),
            'sqlite': (build_sqlite, []),
            'libpng': (build_libpng, ['zlib']),
+           'libjpeg-turbo': (build_libjpeg_turbo, []),
+           'ntfs-3g': (build_ntfs_3g, []),
            'busybox': (build_busybox, []),
            'libnl': (build_libnl, []), 'wpa_supplicant': (build_wpa_supplicant, ['openssl', 'libnl']),
            'ffmpeg': (build_ffmpeg, ['openssl', 'zlib'])}
@@ -675,6 +784,8 @@ INSTALL = {
     'curl': {'usr/lib/libcurl.so.4.7.0': 'usr/lib/libcurl.so.4.8.0'},
     'sqlite': {'usr/lib/libsqlite3.so.0.8.6': 'usr/lib/libsqlite3.so.3.55.0'},
     'libpng': {'usr/lib/libpng12.so.0.37.0': 'usr/lib/libpng12.so.0.59.0'},
+    'libjpeg-turbo': {'usr/lib/libjpeg.so.7.0.0': 'usr/lib/libjpeg.so.7.4.0'},
+    'ntfs-3g': {'usr/bin/ntfs-3g': 'bin/ntfs-3g', 'usr/lib/libntfs-3g.so.88.0.0': 'usr/lib/libntfs-3g.so.88.0.0'},
     'busybox': {'bin/busybox': 'bin/busybox'},
     'wpa_supplicant': {f'usr/sbin/{n}': f'usr/sbin/{n}' for n in ('wpa_supplicant', 'wpa_cli')} |
                       {'usr/lib/libwpa_client.so': 'usr/lib/libwpa_client.so'},

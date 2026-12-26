@@ -62,12 +62,15 @@ def test_own_strings(tmp_path):
 def test_own_strings_of_this_tree():
     texts = dict(langpack.own_strings())
     assert texts['Restart to apply?'] == 'settings.c'
+    assert {'Status Bar', 'Home Screen', 'Now Playing', 'Battery & Charging', 'Resume & Skip', 'Volume', 'Channels',
+            'Audio Output', 'Library & Folders', 'Show in Library', 'Tags & Sorting', 'Layout: Split', 'Layout: Full',
+            'Layout: Carousel', 'Layout: Left', 'Layout: Centred', 'Show Folder', 'Show Streaming'} <= texts.keys()
 
 
 def test_asset_strings():
     texts = langpack.asset_strings()
     assert {'Library', 'Playback', 'System', 'Cover Flow', 'Settings', 'Cancel', 'OK', 'Albums', 'Battery Test',
-            'Kolkata', 'Status Bar', 'Show Wordmark', 'Classic Blue'} <= set(texts)
+            'Kolkata', 'Style', 'Show Wordmark', 'Classic Blue'} <= set(texts)
     assert 'abc' not in texts and '«»' not in texts and len(texts) == len(set(texts))
 
 

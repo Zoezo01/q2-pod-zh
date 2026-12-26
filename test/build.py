@@ -17,28 +17,24 @@ print('Dev build tag checks passed.')
 def boot_check():
     """S90play's dual boot (build.py BOOT_HOOK) under the host sh, with stand-in programs."""
     import os, subprocess, tempfile, pathlib, shutil, time
-    from build import BOOT_HOOK, WHEEL_LOG_HOOK, LOG_HOOK, TAKEOVER_FLAG, WIFI_OFF, BOOT_GIF, BOOT_GIF_FPS, BOOT_GIF_FRAME_MS, BOOT_GIF_MARGIN_MS, BOOT_PLAY, BOOT_PLAY_GIF, BOOT_GIF_FILE, BOOT_GIF_GIF_MS
+    from build import BOOT_HOOK, WHEEL_LOG_HOOK, LOG_HOOK, TAKEOVER_FLAG, WIFI_OFF, BOOT_PICK, BOOT_CLIP_MS, STARTUP
     with tempfile.TemporaryDirectory(prefix='q2-boot-') as tmp:
         r = pathlib.Path(tmp)
         def host(hook):
             script = hook.decode().replace(' &\n', '\n')
-            for old in ('/mnt/', '/tmp/mmc_add', TAKEOVER_FLAG, '/usr/bin/q2boot', '/usr/bin/ffmpeg', '/dev/fb0', '/usr/bin/q2mpris', '/tmp/q2-bt', '/release/bin/demo', '/proc/mounts', '/tmp/q2-demo.log',
+            for old in ('/mnt/', '/tmp/mmc_add', TAKEOVER_FLAG, '/usr/bin/q2boot', '/'+STARTUP, '/usr/bin/q2mpris', '/tmp/q2-bt', '/release/bin/demo', '/proc/mounts', '/tmp/q2-demo.log',
                         '/tmp/q2-scan-file', '/tmp/q2-scan.log', '/tmp/q2-art-file', '/tmp/q2-art.log', '/tmp/rtk_init_success', '/tmp/bt_startup'):
                 script = script.replace(old, f'{r}{old}')
             script = script.replace('usleep 200000\n', ':\n').replace('usleep 500000', ':')
-            # Startup Screen's animation (BOOT_GIF): one ffmpeg, its stand-in below, and the whole run's bound: 0.1 s a frame
-            # plus 0.5 s here for JPEG frames, 0.9 s here for a GIF. Its kill is the Q2's own, by ffmpeg's pid, so it runs
-            # here as it is.
-            bound, gif_bound = f'b=$(($#*{BOOT_GIF_FRAME_MS}+{BOOT_GIF_MARGIN_MS}))', f'b={BOOT_GIF_GIF_MS}\n'
-            here = lambda cmd: cmd.replace('/usr/bin/ffmpeg', f'{r}/usr/bin/ffmpeg').replace('/dev/fb0', f'{r}/dev/fb0').replace('/mnt/', f'{r}/mnt/')
-            assert script.count(f'{here(BOOT_PLAY)} & p=$!') == script.count(bound) == 1
-            assert script.count(f'{here(BOOT_PLAY_GIF)} & p=$!') == script.count(gif_bound) == 1
-            for arg in ('-re', f'-framerate {BOOT_GIF_FPS}', '-threads 1', '-probesize 32', '-pix_fmt bgra', '-f fbdev'): assert f' {arg} ' in BOOT_PLAY, arg
-            for arg in ('-re', '-f gif', '-vf transpose=1', '-threads 1', '-probesize 32', '-pix_fmt bgra', '-f fbdev'): assert f' {arg} ' in BOOT_PLAY_GIF, arg
-            assert '-framerate' not in BOOT_PLAY_GIF  # the GIF's own delays pace it
-            script = script.replace(bound, f'b=$(($#*100+500))').replace(gif_bound, 'b=900\n')
+            # Use the same watchdog as S90play, shortened for this test.
+            assert 5000 < BOOT_CLIP_MS <= 7000
+            timeout = f'usleep {BOOT_CLIP_MS * 1000}; kill -9 $p'
+            assert script.count(timeout) == 1
+            script = script.replace(timeout, 'usleep 800000; kill -9 $p')
             assert script.count('echo 1 > /proc/sys/kernel/print-fatal-signals\n') == 1  # the PC's is left alone
             script = script.replace('/proc/sys/kernel/print-fatal-signals', f'{r}/fatal-signals')
+            assert script.count('/proc/sys/') == script.count('/proc/sys/vm/') == 1
+            script = script.replace('/proc/sys/vm/', f'{r}/vm-')
             # demo's stderr file, and its cap's minute: one pass here while {r}/minute exists
             script = script.replace('/tmp/q2-demo.err', f'{r}/tmp/q2-demo.err')
             # a --dev log's own tmpfs (build.py LOG_HOOK): capfs stands in for mount, failing unless {r}/capfs-ok exists
@@ -60,9 +56,11 @@ def boot_check():
             script = script.replace('usleep 2000000', f'echo late >> {r}/order')  # runs in line here: & is stripped above
             for real in ('killall -9', 'ifconfig', 'wlan0', 'wpa_supplicant', 'udhcpc', 'wifi_connect'): assert real not in script, real
             return script
-        script = host(BOOT_HOOK[1])
+        script = host(BOOT_HOOK[1].replace(b'usleep 200000\n', b'card\n'))  # Boot to's wait for the card: bin/card for each 0.2 s
         for d in ('proc', 'mnt/data', 'mnt/mmc/.rockbox', 'tmp', 'usr/bin', 'release/bin', 'bin'): (r/d).mkdir(parents=True)
         def exe(path, body): (r/path).write_text('#!/bin/sh\n' + body + '\n'); (r/path).chmod(0o755)
+        exe('bin/card', ':')
+        exe('bin/sync', f'echo >> {r}/syncs')  # not the PC's
         exe('bin/usleep', 'sleep $(printf %d.%06d $(($1/1000000)) $(($1%1000000)))')  # the bound's only one left: microseconds as seconds
         # Real host processes/GPIO must never be touched. A failed stand-in also checks that cleanup
         # cannot prevent demo from starting; reset observes whether both stale readiness files are gone.
@@ -95,7 +93,7 @@ def boot_check():
             (r/'ran').write_text(''); (r/'order').write_text('')
             for marker in ready: marker.write_text('left by the preceding Bluetooth helpers\n')
             subprocess.run(['sh', '-c', script], check=True, env=dict(os.environ, PATH=f'{r}/bin:' + os.environ['PATH']))
-            assert config.read_bytes() == saved_config
+            assert (config.read_bytes() if config.exists() else None) == saved_config
             ran = (r/'ran').read_text().split()
             assert all(not marker.exists() if any(p.startswith(f'{r}/mnt/mmc/.') for p in ran) else marker.exists() for marker in ready)
             return ran, target.exists() and target.read_text().strip()
@@ -129,8 +127,52 @@ def boot_check():
         assert (beat/'q2-beat.log').read_text() == 'exit 0\n'
         for bad in ('x/../beat', 'Beat', 'a b', '.beat', 'beat;x'):  # an id valid_id would refuse runs nothing
             target.write_text(bad); assert boot(False, False) == (['demo'], bad.strip())
+        # A Boot to app can move before the player starts. Its working directory and environment
+        # agree on both paths, even with an older installation alongside it.
+        target.write_text('beat')
+        (beat/'q2app').write_text('takeover=1\nrelocatable=1\r\n')
+        exe(beat/'q2-beat', f'[ "$PWD" = "$Q2_APP_DIR" ] && pwd >> {r}/ran; exit 0')
+        assert boot(False, False) == ([str(beat), 'demo'], 'beat')
+        (r/'proc/mounts').write_text(f'/dev/mmcblk0p1 {r}/mnt/mmc vfat rw 0 0\n')
+        nested = r/'mnt/mmc/.q2/apps/beat'
+        exe(beat/'q2-beat', f'[ "$PWD" = "$Q2_APP_DIR" ] && wc -l < {r}/syncs >> {r}/started && pwd >> {r}/ran; exit 0')
+        for _ in range(2):  # the folder's new name is on the card before the app runs, once
+            (r/'syncs').write_text('')
+            assert boot(False, False) == ([str(nested), 'demo'], 'beat') and not beat.exists()
+        moved, there = map(int, (r/'started').read_text().split())
+        assert moved == there + 1, (moved, there)
+        beat.mkdir()
+        exe(beat/'q2-beat', f'pwd >> {r}/ran')
+        (beat/'q2app').write_text('takeover=1\n')
+        assert boot(False, False) == ([str(nested), 'demo'], 'beat')
+        (nested/'q2app').write_text('takeover=1\nrelocatable=0\n')
+        assert boot(False, False) == ([str(beat), 'demo'], 'beat')
+        (r/'proc/mounts').write_text('')
         shutil.rmtree(beat)
         target.unlink()
+        # The card's marker with nothing mounted yet (stock's script makes it at the whole disk's event): Boot to's app
+        # is waited for until the mount, 15 times at most, and a mounted card isn't
+        card, slot, waits, mounted = launcher.parent, r/'slot', r/'waits', f'/dev/mmcblk0p1 {r}/mnt/mmc vfat rw 0 0\n'
+        (r/'tmp/mmc_add').write_text(''); target.write_text('rockbox')
+        for mount_at, runs, waited in ((3, True, 3), (15, True, 15), (16, False, 15)):
+            exe(launcher, f'pwd >> {r}/ran; exit 0'); manifest.write_text('takeover=1\n'); launcher.rename(launcher.with_name('later'))
+            waits.write_text(''); (r/'proc/mounts').write_text('')
+            exe('bin/card', f'echo >> {waits}; [ $(wc -l < {waits}) -eq {mount_at} ] || exit 0; mv {card}/later {launcher}; '
+                            f'echo "{mounted.strip()}" > {r}/proc/mounts')
+            (r/'ran').write_text(''); shortcuts.write_text('0\n'); (r/'code').write_text('0\n')
+            subprocess.run(['sh', '-c', script], check=True, env=dict(os.environ, PATH=f'{r}/bin:' + os.environ['PATH']))
+            assert (r/'ran').read_text().split() == (rockbox if runs else ['demo']), mount_at
+            assert len(waits.read_text()) == waited, mount_at
+            (card/'later').unlink(missing_ok=True)
+        waits.write_text(''); (r/'proc/mounts').write_text(mounted)
+        assert boot(False, True, 1) == (rockbox, 'rockbox') and not waits.read_text()
+        # A card gone read-only: its log can't be opened (a folder in its place stands in), and the app runs without it
+        app_log = launcher.with_name('q2-rockbox.log')
+        app_log.unlink(); app_log.mkdir()
+        assert boot(False, True, 1) == (rockbox, 'rockbox')
+        target.unlink()
+        assert boot(True, True, 81, 1) == (['demo', *rockbox], False) and not any(app_log.iterdir())
+        app_log.rmdir(); exe('bin/card', ':'); (r/'tmp/mmc_add').unlink(); (r/'proc/mounts').write_text('')
         # a takeover app's row: the app, then Q2 Pod again, as often as it is taken; the flag is gone after
         assert boot(True, True, 81, 1) == (['demo', *rockbox], False)
         assert (r/'mnt/mmc/.rockbox/q2-rockbox.log').read_text() == 'exit 81\n'  # the launcher's log, beside it
@@ -156,60 +198,39 @@ def boot_check():
         assert order(True, True) == ['demo']                    # Play/Pause held
         target.write_text('q2pod'); assert order(False, True) == ['demo']; target.unlink()
         assert all(marker.exists() for marker in ready)  # no actual Rockbox execution: leave Bluetooth alone
-        # Startup Screen's animation (startup_pick.c): BOOT_GIF names a slot whose frames one ffmpeg shows in order before
-        # Q2 Pod or Boot to's app. ffmpeg's stand-in fills in the -i pattern itself and logs each frame, in the image2
-        # demuxer's order, from 001 with none missing; on a frame that reads hang it hangs as sleep, under the same pid.
-        # It writes /dev/fb0 as given, so the stand-in checks the path is the one the hook names. With no BOOT_GIF nothing
-        # of it runs.
-        mark, logo_pid = pathlib.Path(f'{r}{BOOT_GIF}'), r/'logo.pid'
-        exe('usr/bin/ffmpeg', f'for a; do [ "$prev" = -i ] && pat=$a; prev=$a; done; [ "$a" = {r}/dev/fb0 ] || exit 9; '
-                              f'case $pat in *.gif) echo gif:${{pat##*/}} >> {r}/order; grep -q hang $pat && echo $$ > {logo_pid} && exec sleep 30; exit 0;; esac; '
-                              f'n=1; while f=$(printf "$pat" $n); [ -f $f ]; do echo logo:${{f##*/}} >> {r}/order; '
-                              f'grep -q hang $f && echo $$ > {logo_pid} && exec sleep 30; n=$((n+1)); done')
-        def frames(slot, *names):
-            for d in ('a', 'b'): shutil.rmtree(f'{r}{BOOT_GIF}-{d}', ignore_errors=True)
-            pathlib.Path(f'{r}{BOOT_GIF}-{slot}').mkdir()
-            for n in names: pathlib.Path(f'{r}{BOOT_GIF}-{slot}/{n}').write_bytes(b'\xff\xd8')
-        frames('b', '001.jpg', '002.jpg', '003.jpg')
-        shown = ['logo:001.jpg', 'logo:002.jpg', 'logo:003.jpg']
-        assert order(False, True) == ['demo'] and not mark.exists()  # frames but no BOOT_GIF: nothing shown
-        mark.write_text('b\nwave.gif')
-        assert order(False, False) == [*shown, 'demo']           # its frames in order, then Q2 Pod
+        # Only the marked slot's MP4 starts q2startup. A still needs no player.
+        mark, pid = pathlib.Path(f'{r}{BOOT_PICK}'), r/'player.pid'
+        clip = pathlib.Path(f'{mark}-b.mp4')
+        exe(STARTUP, f'echo "$1" >> {r}/order; grep -q hang "$1" && echo $$ > {pid} && exec sleep 30; exit 0')
+        clip.write_bytes(b'clip')
+        (r/'mnt/data/boot-gif').write_text('b\nold.gif')
+        assert order(False, True) == ['demo']
+        for bad in ('a\nstill.jpg', 'c\nbad.mp4', '../b\n', ''):
+            mark.write_text(bad)
+            assert order(False, True) == ['demo']
+        mark.write_text('b\nwave.mp4')
+        assert order(False, False) == [str(clip), 'demo']
         target.write_text('rockbox')
-        assert order(False, True, 1) == [*shown, *session]        # then Boot to's app
-        # Play/Pause held at power-on and let go while the animation plays: read before it, Q2 Pod this session
-        assert order(False, True, 1, q2boot=f'[ -e {r}/released ] && exit 1; touch {r}/released; exit 0') == [*shown, 'demo']
+        assert order(False, True, 1) == [str(clip), *session]
+        assert order(False, True, 1, q2boot=f'[ -e {r}/released ] && exit 1; touch {r}/released; exit 0') == [str(clip), 'demo']
         (r/'released').unlink()
-        assert order(True, True) == [*shown, 'demo']
-        for bad in ('c\nwave.gif', '../x\n', ''):                 # a slot BOOT_GIF can't name: nothing shown
-            mark.write_text(bad); assert order(False, True, 1) == session
-        # a frame that hangs: the whole run is killed at its bound (0.1 s a frame in the slot plus 0.5 s here) and the boot
-        # goes on, the frames after it unshown. ffmpeg goes by its pid, and S11's display_logo stays. The bound grows with the frames: 3 of them are killed after 0.8 s, 12 after 1.7 s.
-        mark.write_text('a\nwave.gif'); frames('a', '001.jpg', '002.jpg', '003.jpg')
-        pathlib.Path(f'{r}{BOOT_GIF}-a/002.jpg').write_text('hang')
-        (r/'splash').mkdir(); exe('splash/display_logo', 'sleep 30')
-        splash = subprocess.Popen([r/'splash/display_logo'])
+        for line, plays in (('REDUCEMOTION=1', False), ('REDUCEMOTION=0', True), ('#REDUCEMOTION=1', True), ('REDUCEMOTION=10', True)):
+            was = saved_config
+            saved_config = was + f'{line}\nNPANIM=1\n'.encode()
+            config.write_bytes(saved_config)
+            assert order(False, True, 1) == [*([str(clip)] if plays else []), *session], line
+            assert order(True, True) == [*([str(clip)] if plays else []), 'demo'], line
+            config.write_bytes(was)
+            saved_config = was
+        clip.write_bytes(b'hang')
         started = time.monotonic()
-        assert order(False, True, 1) == ['logo:001.jpg', 'logo:002.jpg', *session]
-        short = time.monotonic() - started
-        assert 0.75 <= short < 1.6
-        frames('a', *[f'{n:03d}.jpg' for n in range(1, 13)]); pathlib.Path(f'{r}{BOOT_GIF}-a/002.jpg').write_text('hang')
-        started = time.monotonic()
-        assert order(False, True, 1) == ['logo:001.jpg', 'logo:002.jpg', *session]
-        took = time.monotonic() - started
-        assert 1.65 <= took < 5 and took - short > 0.6
-        assert subprocess.run(['kill', '-0', logo_pid.read_text().strip()], capture_output=True).returncode  # it's gone
-        # a slot the picker saved now: its GIF, played whole by one ffmpeg, and no JPEG frame beside it is shown
-        frames('b', BOOT_GIF_FILE, '001.jpg'); mark.write_text('b\nwave.gif')
-        assert order(False, True, 1) == [f'gif:{BOOT_GIF_FILE}', *session]
-        # a GIF that hangs: killed at its fixed bound (0.9 s here), whatever the slot's count, and the boot goes on
-        pathlib.Path(f'{r}{BOOT_GIF}-b/{BOOT_GIF_FILE}').write_text('hang')
-        logo_pid.unlink(); started = time.monotonic()
-        assert order(False, True, 1) == [f'gif:{BOOT_GIF_FILE}', *session]
-        assert 0.85 <= time.monotonic() - started < 1.8
-        assert subprocess.run(['kill', '-0', logo_pid.read_text().strip()], capture_output=True).returncode  # it's gone
-        assert splash.poll() is None; splash.kill(); splash.wait()  # S11's stays
-        mark.unlink(); target.unlink(); frames('a')
+        assert order(False, True, 1) == [str(clip), *session]
+        assert 0.75 <= time.monotonic() - started < 2.5
+        assert subprocess.run(['kill', '-0', pid.read_text().strip()], capture_output=True).returncode
+        exe(STARTUP, 'exit 1')
+        assert order(False, True, 1) == session
+        mark.unlink()
+        target.unlink()
         (r/'bt-fail').touch()
         for held, shortcut_count in ((False, 0), (True, 1)):
             target.write_text('rockbox')  # power-on's Rockbox, or a takeover's
@@ -246,9 +267,11 @@ def boot_check():
         assert card() == [fourth, third, second]  # two kept before the newest, the oldest dropped
         boot(True, False, status=0); assert card() == [fourth, third, second]  # nothing new: nothing moves
         # a full card: the copy fails, so nothing moves and the log stays on /mnt/data for the next boot
-        fifth = crashed(140); exe('bin/cp', 'exit 1')
+        # and the part that did fit goes, not to hold the card's last space
+        fifth = crashed(140); exe('bin/cp', 'for f; do :; done; printf part > "$f"; exit 1')
         boot(True, False, status=0); assert card() == [fourth, third, second] and crash.read_text() == fifth
-        (r/'bin/cp').unlink(); copy.with_name('q2-crash.log.new').unlink(missing_ok=True)
+        assert not copy.with_name('q2-crash.log.new').exists()
+        (r/'bin/cp').unlink()
         boot(True, False, status=0); assert card() == [fifth, fourth, third] and not crash.exists()
         for f in logs: f.unlink()
         out, cp = logged(139, False)
@@ -281,6 +304,8 @@ def boot_check():
         exe('release/bin/demo', 'i=0; while [ $i -lt 70 ]; do i=$((i+1)); echo "err $i" >&2; done; ' + demo)
         err.unlink(missing_ok=True); out, cp = logged(137, False)
         assert (r/'fatal-signals').read_text() == '1\n'  # the kernel logs a fatal signal's registers, for the dmesg tail
+        assert {p.name: p.read_text() for p in r.glob('vm-*')} == {
+            'vm-dirty_background_bytes': '2097152\n', 'vm-dirty_bytes': '8388608\n', 'vm-watermark_boost_factor': '0\n'}
         lines = out.split('== stderr\n')[1].splitlines()
         assert len(lines) == 60 and lines[0] == 'err 11' and lines[-1] == 'err 70' and err.read_text() == noise
         out, cp = logged(137, False)
@@ -365,7 +390,7 @@ boot_check()
 def logo_check():
     """S11logo_display_shell's splash choice (build.py LOGO_HOOK) under the host sh."""
     import subprocess, tempfile, pathlib
-    from build import LOGO_HOOK, LOGO, LOGO_LIGHT, TIMEZONES
+    from build import LOGO_HOOK, LOGO, LOGO_LIGHT, TIMEZONES, BOOT_PICK
     with tempfile.TemporaryDirectory(prefix='q2-logo-') as tmp:
         tmp = pathlib.Path(tmp)
         user, config, dark, light = tmp/'boot-logo.jpg', tmp/'config.ini', tmp/'logo.jpg', tmp/'logo-light.jpg'
@@ -395,6 +420,23 @@ def logo_check():
         user.write_bytes(b'')
         config.write_text('[IPOD]\nLIGHT=1\n')
         assert shown() == str(user)  # the card's logo wins in either mode
+        mark = tmp/pathlib.Path(BOOT_PICK).name
+        image, clip = pathlib.Path(f'{mark}-a.jpg'), pathlib.Path(f'{mark}-a.mp4')
+        image.write_bytes(b'picture')
+        assert shown() == str(user)  # incomplete pick
+        mark.write_text('a\nsky.jpg')
+        assert shown() == str(image)
+        config.write_text('REDUCEMOTION=1\n')
+        assert shown() == str(image)  # stills stay visible
+        clip.write_bytes(b'clip')
+        mark.write_text('a\nwave.mp4')
+        assert shown() == str(user)  # skip the first frame too
+        config.write_text('REDUCEMOTION=0\n')
+        assert shown() == str(image)
+        image.unlink()
+        assert shown() == str(user)
+        mark.unlink()
+
         user.unlink()
         config.write_text('[IPOD]\nLIGHT=2\n')  # Auto: light from 07:00 to 18:59 by the clock
         assert at('0659') == str(dark) and at('0700') == str(light) and at('1859') == str(light) and at('1900') == str(dark)
@@ -465,6 +507,87 @@ def mount_check():
         assert mounted(hooked, FAT='1')[1] == [f'ntfs-3g {dev} /mnt/mmc', f'mount {dev} /mnt/mmc']
     print('Card mount: for the card apps\' uid, else as stock mounts it, and stock\'s own lines after a failed q2mount, passed.')
 mount_check()
+
+def row_guards(path, stock, payload):
+    """Reject a changed delay slot, skipped copy or cleanup even on an otherwise matching player."""
+    from mmap import ACCESS_COPY, mmap
+    import build
+    syms = build.symbols(path) | build.PRIVATE_FUNCTIONS
+    lw = {name: 0x8f990000 | offset & 0xffff for name, offset in build.got(path, syms).items()}
+
+    def rejects(patch, sites, *args):
+        # Each trial starts from stock and copies only the pages the patch writes.
+        with path.open('rb') as f:
+            with mmap(f.fileno(), 0, access=ACCESS_COPY) as image:
+                patch(image, lw, *args)
+            for site in sites:
+                with mmap(f.fileno(), 0, access=ACCESS_COPY) as image:
+                    image[build.fileoff(image, site)] ^= 1
+                    try:
+                        patch(image, lw, *args)
+                    except ValueError as error:
+                        assert 'unexpected' in str(error)
+                    else:
+                        raise AssertionError(f'{patch.__name__} accepted changed instruction at {site:#x}')
+
+    sort_sites = [build.word(stock, build.GP - 32736) - 1180]  # snprintf's "%s"
+    for at in build.CUE_SORT_PATHS:
+        sort_sites.extend(range(at, at + 156, 4))
+    for start, _, _, _, key, jp in build.SORT_DIGITS:
+        setup = start - (264 if key == 'title' else 160)
+        sort_sites.extend(range(setup, start, 4))
+        sort_sites.extend(setup - d for d in ((4,) if key == 'folder' else (92, 68, 64, 60, 56)))
+        sort_sites.extend(range(start, start + (352 if key == 'folder' and not jp else 348), 4))
+    rejects(build.patch_sort_digits, sort_sites, syms, payload)
+    kana = syms['tools_fix_kana_combining_marks']
+    rejects(build.check_kana, [*range(kana, kana + 0x10c, 4), 0x5dcaa0, 0x5dcaa4], syms)
+    _, delete, table = build.PINYIN_APPENDS
+    rejects(build.patch_pinyin, [*range(syms['utf8_to_pinyin'] + 24, delete + 104, 4),
+                                 *range(table, table + 72, 4)], syms)
+    # Every old release through the flags, including delay slots in skipped copies.
+    deque = [*range(0x5ca104, 0x5ca558, 4), *range(0x5c9ef4, 0x5c9fe8, 4)]
+    for size, at, release, *_ in build.QUEUE_ROWS:
+        deque.extend(range(size, size + 24, 4))
+        deque.extend(range(at - 32, release + 20, 4))  # both lookups through selection and the loop delay slot
+    rejects(build.patch_deque_strings, deque)
+    library = []
+    for start, _, release, _, columns in build.ROW_STRINGS:
+        # From the row's memset load to the free's delay slot, including skipped copies.
+        library.extend(range(start - (68 if columns[0] else 60), release + 8, 4))
+    for at in (0x50a98c, 0x50abb8):
+        library.extend(range(at, at + 44, 4))  # both ways into the album row
+    rejects(build.patch_library_rows, library)
+    # Folder view's name copy follows the loop back. Check every skipped instruction too.
+    covers = []
+    for size, _, field, _, _, back, _ in build.COVER_ROWS:
+        covers.extend(range(size, size + 24, 4))
+        covers.extend(range(size + 72, back + (112 if field == 'REC_NAME' else 8), 4))
+    rejects(build.patch_cover_rows, covers)
+    suffixes = list(range(build.IMAGE_SUFFIX, build.IMAGE_SUFFIX + 32, 4))
+    base = build.word(stock, build.GP - 32736)
+    suffixes.extend((base + 2152, base - 1180))  # char * and %s
+    for (cue, start, four), site in zip(build.LISTING_SUFFIXES, build.AUDIO_EXTENSION_CALLS, strict=True):
+        suffixes.extend(range(cue - 104, cue + 172, 4))
+        suffixes.extend(range(start, site + 28, 4))
+        suffixes.extend(range(four, four + 28, 4))
+    rejects(build.patch_listing_suffixes, suffixes, payload)
+    cues = [build.word(stock, build.GP - 32736) - 1180]
+    for scan, (setup, size, step) in enumerate(build.CUE_MATCHES):
+        cues.extend(range(setup, setup + (12 if scan else 16), 4))
+        cues.extend(range(size, step + 124, 4))  # search, copy, erase and both iterator loops
+    rejects(build.patch_cue_matches, cues, payload)
+    listing = [build.word(stock, build.GP - 32736) - 18096]
+    listing.extend(range(build.DIRECTORY_BUFFER, build.DIRECTORY_BUFFER + 20, 4))
+    listing.extend(range(build.DIRECTORY_FREE - 60, build.DIRECTORY_FREE + 16, 4))
+    listing.extend((0x5d92b0, 0x5d92b4, *range(0x5d9428, 0x5d9454, 4)))
+    loop, start, release, song = build.SCAN_STRINGS
+    listing.extend(range(loop, loop + 28, 4))  # readdir through the name address
+    listing.extend(range(start, release + 16, 4))
+    listing.extend(range(song, song + 36, 4))
+    listing.extend(range(build.M3U_STRINGS[0], build.M3U_STRINGS[-1] + 16, 4))
+    for name, _, path_copy, _ in build.DIRECTORY_STRINGS:
+        listing.extend(range(name - 28, path_copy + 56, 4))
+    rejects(build.patch_listing_strings, listing, syms, payload)
 
 def library_queries(stock, demo):
     """V1.39's format strings in place. Its existence callback wants 18 columns and only needs one row."""
@@ -541,6 +664,122 @@ def pressure_filter(module):
             assert read(dev) is None  # the remote's extra BTN_TOUCH release
             assert u.mem_read(dev+36, 4) == b'XXXX'
 
+def aic_clocks(module):
+    """Run the packaged aic_startup and aic_shutdown with the kernel clock calls recorded."""
+    import struct
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+
+    text, data, dai, stream = 0x10000, 0x20000, 0x30000, 0x31000
+    u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32)
+    u.mem_map(text, 0x50000)
+    u.mem_write(text, module[0x70:0x70+0x2330])
+    # V1.39 .rel.text. Resolve the HI16 and LO16 of each clock call and aic_datas.
+    rate, prepare, enable, disable, unprepare = range(0x40000, 0x40050, 16)
+    symbols = {139: rate, 146: prepare, 153: data, 181: disable, 192: enable, 196: unprepare}
+    for off, info in struct.iter_unpack('<II', module[0x4d58:0x5db0]):
+        if (0x540 <= off < 0x5cc or 0x13c0 <= off < 0x1574) and info >> 8 in symbols:
+            base = symbols[info >> 8]
+            u.mem_write(text+off, struct.pack('<H', {5: base >> 16, 6: base & 0xffff}[info & 255]))
+    calls = []
+    def call(cpu, address, size, ctx):
+        calls.append((address, cpu.reg_read(UC_MIPS_REG_A0)))
+        cpu.reg_write(UC_MIPS_REG_V0, -5 if calls[-1] == fail else 0)
+        cpu.reg_write(UC_MIPS_REG_A0, 0)  # caller-saved
+    for address in (rate, prepare, enable, disable, unprepare):
+        u.mem_write(address, struct.pack('<II', 0x03e00008, 0))  # jr ra; nop
+        u.hook_add(UC_HOOK_CODE, call, begin=address, end=address)
+    def run(entry):
+        u.reg_write(UC_MIPS_REG_A0, stream)
+        u.reg_write(UC_MIPS_REG_A1, dai)
+        u.reg_write(UC_MIPS_REG_RA, 0x50000)
+        u.reg_write(UC_MIPS_REG_SP, 0x5fff0)
+        u.emu_start(text+entry, 0x50000, count=300)
+        assert u.reg_read(UC_MIPS_REG_SP) == 0x5fff0
+        return u.reg_read(UC_MIPS_REG_V0)
+    gate, rx, tx = 1, 2, 3
+    u.mem_write(dai+4, struct.pack('<I', 1))
+    u.mem_write(data+256+212, struct.pack('<3I', gate, rx, tx))
+    for direction, clk in enumerate((tx, rx)):
+        u.mem_write(stream+48, struct.pack('<I', direction))
+        take = [(prepare, clk), (enable, clk), (prepare, gate), (enable, gate)]
+        drop = [(disable, clk), (unprepare, clk)]
+        fail = None
+        for freq in (0, 44100):
+            # Stock changes rate on playback with sys_freq set, capture with it clear.
+            u.mem_write(data+256+232+16*direction, struct.pack('<I', freq))
+            before = [(rate, clk)] if bool(freq) != direction else []
+            calls.clear()
+            assert run(0x13c0) == 0
+            assert calls == before + take
+            calls.clear()
+            run(0x540)
+            assert calls == [(disable, gate), (unprepare, gate)] + drop
+        u.mem_write(data+256+232+16*direction, struct.pack('<I', direction))
+        for i, cleanup in enumerate(([], [(unprepare, clk)], drop, [(unprepare, gate)] + drop)):
+            fail = take[i]
+            calls.clear()
+            assert run(0x13c0) == 0xfffffffb  # -EIO
+            assert calls == take[:i+1] + cleanup
+
+def msc_remove(module):
+    """Run the packaged sdhci_ingenic_remove on a slot off and on the driver's list, with the kernel's calls recorded and
+    the host's memory gone at sdhci_free_host."""
+    import struct
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+
+    text, pdev, host, pdata, pins, head, other = 0x10000, 0x20000, 0x30000, 0x40000, 0x41000, 0x42000, 0x43000
+    calls_at, end = 0x50000, 0x5f000
+    names = {404: 'clk_put', 420: 'sdhci_remove_host', 411: 'autosuspend', 414: 'pm_disable', 409: 'clk_disable',
+             422: 'clk_unprepare', 393: 'sdhci_free_host', 354: 'free_irq', 368: 'gpio_free'}
+    u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32)
+    u.mem_map(text, 0x60000)
+    u.mem_write(text, module[0x70:0x70+0x1a00])
+    seen = {}
+    for i, (off, info) in enumerate(struct.iter_unpack('<II', module[0x8790:0x9490])):
+        if 0x1a8 <= off < 0x360 and info & 255:
+            at = calls_at + 16*(info >> 8)
+            seen.setdefault(info >> 8, []).append(info & 255)
+            u.mem_write(text+off, struct.pack('<H', {5: at >> 16, 6: at & 0xffff}[info & 255]))
+    assert set(seen) == set(names) and all(v[-1] == 6 for v in seen.values())  # each symbol's HI16s are closed by a LO16
+    calls = []
+    def call(cpu, address, size, ctx):
+        name = names[(address-calls_at)//16]
+        calls.append((name, cpu.reg_read(UC_MIPS_REG_A0)))
+        if name == 'sdhci_free_host': cpu.mem_write(host, b'\xa5'*0x300)
+        for reg in range(UC_MIPS_REG_V0, UC_MIPS_REG_V0+14): cpu.reg_write(reg, 0xdeadbeef)  # caller-saved: v0 to t7
+    for n in names:
+        u.mem_write(calls_at+16*n, struct.pack('<II', 0x03e00008, 0))
+        u.hook_add(UC_HOOK_CODE, call, begin=calls_at+16*n, end=calls_at+16*n)
+    def word(at): return struct.unpack('<I', u.mem_read(at, 4))[0]
+    def run(listed, gpios):
+        """remove, the slot between other and head on the list or on none."""
+        calls.clear()
+        u.mem_write(host, bytes(0x300))
+        node = host+0x214
+        u.mem_write(host+0x210, struct.pack('<I', pdata))
+        u.mem_write(host+0x21c, struct.pack('<I', 0x77))  # clk_cgu
+        for a, b in ([(head, node), (node, other), (other, head)] if listed else [(head, other), (other, head)]):
+            u.mem_write(a, struct.pack('<I', b))
+            u.mem_write(b+4, struct.pack('<I', a))
+        u.mem_write(pdata+0x28, struct.pack('<I', pins))
+        u.mem_write(pins, b''.join(struct.pack('<hh', n, 1) for n in gpios))
+        u.mem_write(pdev+0x50, struct.pack('<I', host))
+        u.reg_write(UC_MIPS_REG_A0, pdev)
+        u.reg_write(UC_MIPS_REG_RA, end)
+        u.reg_write(UC_MIPS_REG_SP, 0x5eff0)
+        u.emu_start(text+0x1a8, end, count=400)
+        assert u.reg_read(UC_MIPS_REG_SP) == 0x5eff0 and u.reg_read(UC_MIPS_REG_V0) == 0 == word(pdev+0x50)
+        assert (word(head), word(head+4), word(other), word(other+4)) == (other, other, head, head)
+        assert u.mem_read(host, 0x300) == b'\xa5'*0x300  # nothing written to the freed host
+        assert calls[:6] == [('sdhci_remove_host', host), ('autosuspend', pdev+16), ('pm_disable', pdev+16),
+                             ('clk_disable', 0x77), ('clk_unprepare', 0x77), ('sdhci_free_host', host)]
+        return calls[6:]
+    assert run(True, (-1, -1, -1, -1)) == []  # MSC1, the radio's
+    assert run(False, (-1, -1, 12, -1)) == [('gpio_free', 12)]  # MSC2, the card's: its power pin
+    assert run(False, (1, 2, 3, 4)) == [('gpio_free', n) for n in (1, 2, 3, 4)]
+
 def dac_filter(module):
     """Run V1.39's relocated dac_set_filter with I²C transfers and msleep recorded."""
     import struct
@@ -559,6 +798,18 @@ def dac_filter(module):
         assert (a, lo, b) == (sym*256+5, hi+4, sym*256+6) and 0x12ec <= hi < 0x1400
         u.mem_write(text+hi, struct.pack('<H', base >> 16))
     assert not any(module[0x62d4:0x633c])
+    # The last PCM close releases the AIC clocks. Run cs43131_shutdown
+    # with the DAC already off (idle) and still on (a quick reopen).
+    shutdown = text+0x1e80+0x38
+    assert struct.unpack_from('<4I', module, 0x6a3c) == (0x38, 0x1205, 0x40, 0x1206)
+    assert not any(module[0x6a4c:0x6a6c])
+    u.mem_write(shutdown, module[0x1f28:0x1f48])
+    u.mem_write(shutdown, struct.pack('<H', bss >> 16))
+    for power in (0, 1, 2):
+        u.mem_write(bss+0x60, bytes([1, 1, power, 1]))
+        u.reg_write(UC_MIPS_REG_RA, 0x50000)
+        u.emu_start(shutdown, 0x50000, count=16)
+        assert u.mem_read(bss+0x60, 4) == bytes([1, 0, power, 1])
     writes = []
     def call(cpu, address, size, ctx):
         chip, reg, value = (cpu.reg_read(UC_MIPS_REG_A0+i) for i in range(3))
@@ -583,21 +834,162 @@ def dac_filter(module):
         return [(i, reg, val) for i in (0x31, 0x32, 0x30, 0x33)]
     failed = 0
     mute, release = chips(0x90003, 0xa3), chips(0x90003, 0xa0)
+    filters = (0x42, 0xc2, 0x02, 0x82, 0x22)
     for old in range(5):
-        for new, val in enumerate((0x42, 0xc2, 0x02, 0x82, 0x22)):
+        for new, val in enumerate(filters):
             change = chips(0x90000, val)
             assert run(old, new) == new
             assert writes == (mute + [150] + change + release if 4 in (old, new) else change)
-    for i in range(1, 5):
-        assert run(2, 4, fail=i) == 2 and writes == mute + release
-        assert run(4, 1, fail=i+5) == 4 and writes[-4:] == release
+    for new, val in enumerate(filters):
+        switch = mute + [150] + chips(0x90000, val) + release
+        for i in range(1, 14):
+            if i == 5: continue  # msleep
+            saved = run(2 if new == 4 else 4, new, fail=i)
+            assert writes == (mute + release if i <= 4 else switch)
+            # DAC init passes the saved byte back. Retry the requested filter
+            # under mute, even when leaving NOS failed on just one chip.
+            assert run(saved, saved) == new and writes == switch
+            assert run(saved, 2) == 2 and writes == mute + [150] + chips(0x90000, 2) + release
     assert run(0, 4, power=1) == 4 and not writes
-    assert run(4, 1, clock=0) == 1 and not writes
+    # A filter picked with the PCM closed waits for the next hw_params.
+    for power in (0, 1, 2):
+        assert run(4, 1, power=power, clock=0) == 1 and not writes
+        assert u.mem_read(bss+0x62, 1)[0] == min(power, 1)
     assert run(1, 255) == 0 and writes == chips(0x90000, 0x42)
+
+def dac_loader(stock, installed):
+    """Run S11's codec script with insmod reporting the module and its arguments."""
+    import pathlib, subprocess, tempfile
+    from build import DAC_CODEC, DAC_HOOK, DAC_NO_BOOST
+    assert installed == stock.replace(*DAC_HOOK)
+    script = installed.replace(b'/mnt/data/config.ini', b'config.ini').replace(b'insmod ', b'echo insmod ')
+    with tempfile.TemporaryDirectory() as tmp:
+        config = pathlib.Path(tmp)/'config.ini'
+        def load(): return subprocess.check_output(['sh', '-c', script], cwd=tmp)
+        assert load() == stock  # first boot or reset
+        for settings in ('[PLAYSET]\nGAIN=0\n', '[Q2POD]\nDACBOOST=1\n', '[Q2POD]\nDACBOOST=bad\n',
+                         '[Q2POD]\n[SYSSET]\nDACBOOST=0\n'):
+            config.write_text(settings)
+            assert load() == stock
+        config.write_text('[Q2POD]\nDACBOOST=0\n[SYSSET]\n')
+        assert load() == stock.replace(pathlib.Path(DAC_CODEC).name.encode(), pathlib.Path(DAC_NO_BOOST).name.encode())
+
+def check_avrcp(daemon):
+    """The packaged handlers with one live player and a receiver."""
+    import struct
+    from unicorn import UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+    from mips import player, helpers
+    u = player(daemon)
+    w, r, arg, _, _, call = helpers(u)
+    session, target, pdu, link, channel = (0x3000000 + i * 1024 for i in range(5))
+    w(session + 4, link, 0, target)
+    w(target, target + 64)
+    w(link + 0x24, channel)
+    w(channel + 16, 672 << 16)
+    w(session + 0x2c, 32)
+    timers, sent, freed = {}, [], []
+    w(0x1379d0, 0x2800000)  # g_free
+    w(0x13764c, 0x2800004)  # strcasecmp in the stock status event
+    w(r(target) + 4, target + 128)
+    w(target + 128, session, 0)  # player's list of sessions
+
+    def stub(u, pc, size, _):
+        sp = u.reg_read(UC_MIPS_REG_SP)
+        result = 0
+        if pc == r(0x137570):  # g_list_prepend
+            result = arg(1)
+        elif pc == 0x36f38:  # control formatter
+            assert arg(0) == r(target) and arg(1) in (1, 2)
+            field = bytes.fromhex('00000001006a000158' if arg(1) == 1 else '00000002006a0000')
+            u.mem_write(arg(2), field)
+            u.mem_write(arg(3), struct.pack('<H', len(field)))
+        elif pc == 0x37324:  # GetPlayStatus
+            u.mem_write(arg(1) + 7, struct.pack('>IIB', 200000, now, status))
+            result = 12
+        elif pc == r(0x13749c):
+            assert not timers and arg(2) == session
+            timers[arg(0)] = arg(1)
+            result = 9
+        elif pc == r(0x137604):
+            assert timers and arg(0) == 9
+            timers.clear()
+        elif pc == 0x2800000:
+            assert not timers
+            freed.append(arg(0))
+        elif pc == 0x2800004:
+            result = 0
+        elif pc == 0x351f0:
+            sent.append((arg(1), bytes(u.mem_read(r(sp + 16), 12))))
+            if failing:
+                result = 0xffffffff
+        else:
+            return
+        u.reg_write(UC_MIPS_REG_V0, result)
+        u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
+
+    u.hook_add(UC_HOOK_CODE, stub)
+    u.mem_write(pdu, bytes.fromhex('73001003' + '00'*10 + '0100000001'))
+    call(0x3bf74, session, pdu, 1, 19)
+    assert bytes(u.mem_read(pdu, 14)) == bytes.fromhex('73000b040100000001006a000158')
+    u.mem_write(pdu, bytes.fromhex('73001003' + '00'*10 + '0100000002'))
+    call(0x3bf74, session, pdu, 1, 19)
+    assert bytes(u.mem_read(pdu, 13)) == bytes.fromhex('73000a040100000002006a0000')
+    def subscribe(seconds):
+        u.mem_write(pdu, bytes.fromhex('0019583100000505') + struct.pack('>I', seconds))
+        assert call(r(0x12f6dc), session, pdu, 7) == 15
+
+    def event(number):
+        call(0x3e7d8, r(target), number, pdu)  # stock dispatch through the patched event loop
+
+    event(2)  # no subscription, no position read or timer
+    assert not timers and not sent
+    now, status, failing = 4000, 1, False
+    subscribe(4294967)
+    assert 4294967000 in timers
+    subscribe(1)  # replace the old deadline
+    assert 1000 in timers
+    now = 84000
+    event(1)
+    event(2)
+    assert call(timers.pop(50), session) == 0 and not timers
+    assert sent == [(7, bytes.fromhex('0019583100000505') + struct.pack('>I', now))]
+    event(3)
+    assert not timers  # a successful reply consumed the request
+
+    status = 2  # paused
+    subscribe(1)
+    assert not timers
+    now = 20000
+    event(1)
+    assert call(timers.pop(50), session) == 0 and not timers
+    assert sent[-1][1][8:] == struct.pack('>I', now)
+
+    # On send failure wait for a player event.
+    status, failing = 1, True
+    subscribe(1)
+    now += 1000
+    assert call(timers.pop(1000), session) == 0 and not timers
+    failing = False
+    event(1)
+    assert call(timers.pop(50), session) == 0 and not timers
+    assert sent[-1] == (7, bytes.fromhex('0019583100000505') + struct.pack('>I', now))
+
+    subscribe(1)
+    w(r(target) + 0x24, 1)  # player reset rejects the existing label
+    event(5)
+    assert not timers
+    w(r(target) + 0x24, 0)
+    subscribe(1)
+    event(2)
+    assert 50 in timers
+    call(0x140000, session)
+    assert freed == [session] and not timers
+
 
 def validate_assets(directory):
     import functools, json, struct, subprocess
-    from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
+    from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, CARD_UMOUNTS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
     from ipod import (ART_PLACEHOLDERS, sized_art, AUDIT, TOOLBAR_SWITCHES, BOTTOM, CONFIRM, VOLUME, BIGCOVER, BC_ART, BC_TITLE_PAD, QUICK_SETTINGS, QS_TOP, QS_LABEL_GAP, QS_LABEL_H,
                       QS_LABEL_W, QS_ROW_GAP, QS_PITCH, QS_BAR, QS_TOUCH, QS_EDGE, QS_SUN, HOME_LABEL_END, HOME_LIST_W, HOME_TEXT_X, HOME_TOP, PITCH, ARTIST_PAGE, HOME_OURS, HOME_PAGE, HOME_ROWS, NAVBAR_ONLY, PLAYING_PAGE, SET_ROW, SET_ROWS, SET_TOP, UI_ASSETS,
                       NP_BAR, NP_TOUCH, NP_MARGIN, NP_POS_X, NP_TOP, STATUS_BAR, STATUS_HIDDEN, STATUS_LEFT, STATUS_MARGIN, STATUS_RIGHT, CLOCK_MIN, CLOCK_TEXT, corner_inset, corner_x,
@@ -611,6 +1003,7 @@ def validate_assets(directory):
     assert manifest['payload_room'] == SCRATCH - BASE - (directory/'patch.bin').stat().st_size
     assert manifest['state_room'] == SCRATCH + SCRATCH_MAX - payload_symbols['__scratch_end']
     assert manifest['rootfs_room'] == (directory/'stock.squashfs').stat().st_size - (directory/'rootfs.squashfs').stat().st_size - ROOTFS_FREE_MIN
+    row_guards(directory/'stock-demo', stock, payload_symbols)
     library_queries(stock, demo)
     from build import patch_timezones, TIMEZONES, CJK, english_ui
     zones = bytearray(stock)
@@ -673,7 +1066,8 @@ def validate_assets(directory):
         return pages[key]
     # Stock's other executables and libraries ship their .pdr zeroed too (build.py zero_pdr), each otherwise stock's;
     # hciplayer's, patched, too.
-    from build import zero_pdr, DAC_CODEC, patch_dac_filter, PTHRES, patch_pthres
+    from build import zero_pdr, DAC_CODEC, patch_dac_filter, AIC, patch_aic_clocks, MSC, patch_msc_remove, PTHRES, patch_pthres
+    from build import BLUEALSA_APLAY, patch_bt_receive
     for rel in ('usr/bin/shairport', 'release/bin/libawtk.so', 'usr/lib/libasound.so.2.0.0'):
         old = read('stock.squashfs', rel)
         assert read('rootfs.squashfs', rel) == zero_pdr(old, rel) != old, rel
@@ -697,7 +1091,10 @@ def validate_assets(directory):
     # language.c renames the capitals' first page:lower, which must be their one case key, the arrow (t9_layout), in
     # both keyboards: kb_default_t9.bin has T9_PAGES' pages alone, kb_kana.bin (a Japanese pack's) is its tree and
     # root name with the kana pages after them
-    from build import KANA_UI, T9_KANA, T9_PAGES
+    from build import KANA_UI, KEYBOARDS, T9_KANA, T9_PAGES
+    stock_keyboard = read('stock.squashfs', ui+'kb_default_t9.bin')
+    for name in KEYBOARDS:
+        assert read('rootfs.squashfs', ui+name) == english_ui(name, stock_keyboard), name
     t9, kana = (decode(read('rootfs.squashfs', ui+rel)) for rel in ('kb_default_t9.bin', KANA_UI))
     assert [page[2]['name'] for page in t9[3][1][3]] == list(T9_PAGES)
     assert [page[2]['name'] for page in kana[3][1][3][len(T9_PAGES):]] == list(T9_KANA)
@@ -708,7 +1105,7 @@ def validate_assets(directory):
     patched_ui = set(UI_ASSETS)
     assert set(changed) == {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
         'release/assets/default/raw/styles/'+p for p in AUDIT['styles']} | {
-        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, PTHRES, *WEB} | {
+        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, AIC, MSC, PTHRES, BLUEALSA_APLAY, *WEB} | {
         'usr/share/web/cgi-bin/%s.cgi' % n for n in ('create', 'delete', 'list', 'download', 'upload')} | {
         xx+n for n in STOCK_NAMED_ICONS}
     master = (ROOT/'assets/icons/default_album_home.png').read_bytes()
@@ -726,6 +1123,15 @@ def validate_assets(directory):
     # Library's Apps and App Store rows: the card app's 52 px square disc, stock's System Update icon
     assert read('rootfs.squashfs', xx+'local_apps.png') == (ROOT/'assets/icons/stream_app.png').read_bytes()
     assert read('rootfs.squashfs', xx+'local_store.png') == read('stock.squashfs', xx+'system_update.png')
+    # Only Streaming uses the smaller TIDAL logo. Folder still has the stock copy.
+    assert read('rootfs.squashfs', xx+'list_tidal.png') == read('stock.squashfs', xx+'list_tidal.png')
+    assert png_header(read('rootfs.squashfs', xx+'stream_tidal.png')) == (SET_ICON, SET_ICON, 8, 6)
+    # The Store ships the credits. Check the published sheet's fallback and every listed square.
+    art = ROOT/'assets/icons'
+    assert read('rootfs.squashfs', xx+'store-NOTICE.txt') == (art/'store-NOTICE.txt').read_bytes()
+    count = len((art/'store.list').read_bytes().splitlines())  # one per repo, plus the fallback in place of the digest
+    visible = imagemagick('png:-', '-crop', '40x40', '-alpha', 'extract', '-format', '%[fx:maxima] ', 'info:', data=(art/'store.png').read_bytes())
+    assert visible.split()[:count] == [b'1'] * count
     # Now Playing's heart: the rating fill (ratings.c) cuts play_fav's rows FAV_HEART_TOP for FAV_HEART_ROWS
     heart = imagemagick('png:-', '-format', '%@', 'info:', data=read('rootfs.squashfs', xx+'play_fav.png'))
     rows = {k: int(re.search(rf'#define {k} (\d+)', (ROOT/'patch/ratings.c').read_text())[1]) for k in ('FAV_HEART_TOP', 'FAV_HEART_ROWS')}
@@ -738,10 +1144,24 @@ def validate_assets(directory):
         assert read('rootfs.squashfs', xx+name) == (ROOT/'assets/icons'/name).read_bytes(), name
     for name in STOCK_NAMED_ICONS:  # stock V1.39's Album Wall card icons have Cover Flow's names: ours take their place
         assert name in ICONS and changed[xx+name] == dict(original_sha256=sha(read('stock.squashfs', xx+name)), sha256=sha((ROOT/'assets/icons'/name).read_bytes()))
+    from build import DAC_LOADER, DAC_NO_BOOST
     old, new = read('stock.squashfs', DAC_CODEC), read('rootfs.squashfs', DAC_CODEC)
     assert changed[DAC_CODEC] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_dac_filter(old) and len(new) == len(old)
+    dac_loader(read('stock.squashfs', DAC_LOADER), read('rootfs.squashfs', DAC_LOADER))
+    # The default keeps stock's +1dB_EN. Off changes only that bit in the two init tables.
+    boosted, quiet = (struct.pack('<2I', 0x80000, v) for v in (0x31, 0x30))
+    assert old.count(boosted) == new.count(boosted) == 2
+    assert read('rootfs.squashfs', DAC_NO_BOOST) == new.replace(boosted, quiet)
     dac_filter(new)
+    old, new = read('stock.squashfs', AIC), read('rootfs.squashfs', AIC)
+    assert changed[AIC] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == patch_aic_clocks(old) and len(new) == len(old)
+    aic_clocks(new)
+    old, new = read('stock.squashfs', MSC), read('rootfs.squashfs', MSC)
+    assert changed[MSC] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == patch_msc_remove(old) and len(new) == len(old)
+    msc_remove(new)
     old, new = read('stock.squashfs', PTHRES), read('rootfs.squashfs', PTHRES)
     assert changed[PTHRES] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_pthres(old) and len(new) == len(old)
@@ -757,6 +1177,8 @@ def validate_assets(directory):
     for path in WEB:  # Wi-Fi transfer's page: English, folder uploads
         old, new = read('stock.squashfs', path), read('rootfs.squashfs', path)
         assert new == patch_web(path, old)
+        if path.endswith('/jquery.fileupload.js'):
+            assert re.search(rb'\bfile,\s*file\.uploadName \|\| file\.name\s*\);', new)  # raw filename in FormData.append
         assert changed[path] == dict(original_sha256=sha(old), sha256=sha(new))
     q2cgi = (ROOT/'assets/web/q2cgi').read_bytes()  # the safe file-manager CGI replaces all five stock CGIs
     for n in ('create', 'delete', 'list', 'download', 'upload'):
@@ -782,7 +1204,7 @@ def validate_assets(directory):
     assert [table[k] for k, _, _ in LABELS] == [v for _, _, v in LABELS] and table[b'powerm_sleep'] == b'Sleep Timer'
     # Settings icons: the audited 52px artwork, packaged as SET_ICON RGBA with the same transparency
     # and, on a plain background, the same average colour. Minimal greys them
-    # as they load (navigation.c ringnav_image_add: every disc MINIMAL_CHEVRON, glyphs white).
+    # as they load (theme_images.c ringnav_image_add: every disc MINIMAL_CHEVRON, glyphs white).
     def mean(png, bg):
         cmd = ['png:-', '-background', bg, '-flatten', '-format', '%[fx:mean.r],%[fx:mean.g],%[fx:mean.b]', 'info:']
         return [float(v) for v in imagemagick(*cmd, data=png).split(b',')]
@@ -811,6 +1233,9 @@ def validate_assets(directory):
     # Rockbox's dual boot: q2boot likewise, and S90play differs from stock only in starting demo.
     boot = read('rootfs.squashfs', BOOT)
     assert sha(boot) == manifest['q2boot_sha256'] and boot[:4] == b'\x7fELF' and boot[36:40] == helper[36:40]
+    from build import STARTUP
+    starter = read('rootfs.squashfs', STARTUP)
+    assert sha(starter) == manifest['q2startup_sha256'] and starter[:4] == b'\x7fELF' and starter[36:40] == helper[36:40]
     expected_start = read('stock.squashfs', S90PLAY).replace(*BOOT_HOOK)
     if manifest['dev']:
         remote = read('rootfs.squashfs', REMOTE)
@@ -837,13 +1262,26 @@ def validate_assets(directory):
     assert read('rootfs.squashfs', WIFI_CONNECT) == read('stock.squashfs', WIFI_CONNECT).replace(*WPA_HOOK)
     for path, hook in ((PASSWD, PASSWD_HOOK), (GROUP, GROUP_HOOK)):  # APP_UID in audio for bluealsa's dbus policy
         assert read('rootfs.squashfs', path) == read('stock.squashfs', path).replace(*hook)
-    assert read('rootfs.squashfs', Q2MOUNT) == Q2MOUNT_SH
-    mode = next(l for l in run('unsquashfs', '-lls', directory/'rootfs.squashfs', Q2MOUNT).splitlines() if l.endswith('/'+Q2MOUNT)).split()[0]
-    assert mode.startswith('-rwx') and mode[9] == 'x', mode
+    from build import Q2WLAN, Q2WLAN_SH
+    for path, script in ((Q2MOUNT, Q2MOUNT_SH), (Q2WLAN, Q2WLAN_SH)):
+        assert read('rootfs.squashfs', path) == script
+        mode = next(l for l in run('unsquashfs', '-lls', directory/'rootfs.squashfs', path).splitlines() if l.endswith('/'+path)).split()[0]
+        assert mode.startswith('-rwx') and mode[9] == 'x', mode
     assert demo[fileoff(demo, CARD_MOUNT_FMT):][:20] == CARD_MOUNT_LINE[1]
     assert read('rootfs.squashfs', BLUEALSA2) == read('stock.squashfs', BLUEALSA2).replace(*BT_KEEPALIVE)  # keep-alive 5 s, Receive Audio
     daemon = read('stock.squashfs', BLUETOOTHD)  # a connection the other side opens: 30 s to 1 s
-    assert read('rootfs.squashfs', BLUETOOTHD) == zero_pdr(daemon.replace(*BT_GRACE), BLUETOOTHD) != zero_pdr(daemon, BLUETOOTHD)
+    from build import patch_avrcp
+    import tempfile, pathlib
+    with tempfile.TemporaryDirectory() as tmp:
+        expected = zero_pdr(patch_avrcp(pathlib.Path(tmp), daemon).replace(*BT_GRACE), BLUETOOTHD)
+        installed = read('rootfs.squashfs', BLUETOOTHD)
+        assert installed == expected and BT_GRACE[1] in installed
+    check_avrcp(installed)
+    old, new = read('stock.squashfs', BLUEALSA_APLAY), read('rootfs.squashfs', BLUEALSA_APLAY)
+    assert new == patch_bt_receive(old)
+    assert changed[BLUEALSA_APLAY] == dict(original_sha256=sha(old), sha256=sha(new))
+    for card, address in ((0, 0x7879f0), (1, 0x7879cc)):  # bt_usb_output(0) for the jacks, (1) for USB
+        assert demo.startswith(f'bluealsa-aplay -D plug:hw:{card} %s &\0'.encode(), fileoff(demo, address))
     # bluealsa: the A2DP Sink default, the two DROP jumps, the silence sites, and one appended LOAD payload.
     from build import BT_DROP, BT_DROP_HANDLER, BT_DROP_PAYLOAD, BT_SILENCE_SITES, BT_SINK_DEFAULT, patch_bluealsa
     old, new = read('stock.squashfs', BLUEALSA), read('rootfs.squashfs', BLUEALSA)
@@ -893,8 +1331,9 @@ def validate_assets(directory):
     assert abs(g[empty].xMin - g[full].xMin) <= 1 and abs(g[empty].xMax - g[full].xMax) <= 1
     assert abs(g[empty].yMin - g[full].yMin) <= 1 and abs(g[empty].yMax - g[full].yMax) <= 1
     letters = [u for lo, hi in STOCK_LETTERS for u in range(lo, hi + 1) if u not in old.getBestCmap()]
-    assert len(letters) == 94 and all(new['glyf'][new.getBestCmap()[u]].isComposite() for u in letters)
-    assert new['maxp'].numGlyphs == old['maxp'].numGlyphs + 94
+    assert len(letters) == 98 and set(map(ord, 'ȘșȚț')) <= set(letters)
+    assert all(new['glyf'][new.getBestCmap()[u]].isComposite() for u in letters)
+    assert new['maxp'].numGlyphs == old['maxp'].numGlyphs + len(letters)
     assert not any(hasattr(p, 'transform') for u in letters for p in new['glyf'][new.getBestCmap()[u]].components)
     assert all(new.reader[t] == old.reader[t] for t in old.reader.keys() if t not in ('cmap', 'head', 'glyf', 'loca', 'hmtx', 'hhea', 'maxp', 'post'))
     for t, grown in (('hhea', {'numberOfHMetrics'}), ('maxp', {'numGlyphs', 'maxComponentDepth', 'maxComponentElements', 'maxCompositeContours', 'maxCompositePoints'})):
@@ -922,10 +1361,22 @@ def validate_assets(directory):
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
         assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
+    # Standby's and USB storage's unmount of the card (system, jalr $25) is system.c's, which waits for it.
+    for address in CARD_UMOUNTS:
+        off = fileoff(stock, address)
+        assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+        assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_card_umount'])
     # The stream thread's copy of a Tidal URL (strcpy, jalr $25) is tidal.c's, which bounds it.
     off = fileoff(stock, TIDAL_URL_COPY)
     assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
     assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_tidal_url'])
+    # Tidal's API over https alone: stock asks three addresses over http, the login token in their headers.
+    from build import TIDAL_HTTP
+    for address, url in TIDAL_HTTP:
+        off, end = fileoff(stock, address), fileoff(stock, address) + len(url) + 6
+        assert stock[off:end] == b'http' + url + bytes(2) and demo[off:end] == b'https' + url + b'\0'
+        assert stock[end:end+16] == demo[end:end+16]  # the string after it is stock's
+    assert stock.count(b'http://api.tidal.com') == len(TIDAL_HTTP) and b'http://api.tidal.com' not in demo
     # Stock's status sync and cover pollers sleep through the dark usleeps (ui_loop.c).
     for address, name in DARK_POLLS:
         off = fileoff(stock, address)
@@ -941,13 +1392,14 @@ def validate_assets(directory):
     # the DSF, DFF and ISO checks' stop stores, now hooks, and the preload's publish, its failure
     # stores, moved to its exit, and the cold path's clear of the same word; the forced EOF's store, now a hook;
     # the stores of the stop on the thread's other paths, the close handlers, the preload's open;
-    # the FLAC seek's gate exit, no-sync scan and near-the-end steps.
+    # the FLAC seek's gate exit, no-sync scan and near-the-end steps, and the software mixer.
+    from peq import MIXER_VOLUME, MIXER_WORDS
     from peq import VBR_SCAN, EQ_RATE_GATES, MQA_OFF, ID3_CALLS, PAUSE_WAIT, CMD_DONE, IDLE_WAIT, MP3_ALLOC, MP3_FILTER, MP3_CLOSE, MP3_READ, MP3_FILL, USB_BUFFER, DAC_RELEASE, PROBE_STOP, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, PRELOAD_FAIL_STORES, COLD_CLEAR, FORCED_EOF, STOP_SITES, STOP_STORES, STOP_NOPS, STOP_FILL, PRELOAD_CLOSE, FLAC_GATE, SEEK_NOSYNC, SEEK_WORDS, FLAC_META_EOF, MEDIA_INFO_NULL
     old, new = read('stock.squashfs', 'usr/bin/hciplayer'), read('rootfs.squashfs', 'usr/bin/hciplayer')
     off = fileoff(old, VBR_SCAN)
-    words = (*EQ_RATE_GATES, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
+    words = (*EQ_RATE_GATES, *MIXER_WORDS, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
     gates = [fileoff(old, a) for a in (*(a for a, _, _ in (*words, *DAC_RELEASE, *PROBE_STOP, *STOP_SITES, *STOP_STORES, STOP_FILL, *PRELOAD_CLOSE, FORCED_EOF, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, COLD_CLEAR, FLAC_GATE, SEEK_NOSYNC)), *ID3_CALLS, MP3_ALLOC, MP3_FILTER, MP3_READ,
-                                       IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0])]
+                                       IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0], MIXER_VOLUME[0])]
     # The FLAC fast paths (tools/peq.py flac_words, on by default) patch hciplayer's sync calls and LPC/output pointers.
     from peq import flac_words
     ps = symbols(directory/'peq'/'peq.elf')
@@ -963,6 +1415,7 @@ def validate_assets(directory):
     assert [struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _, _ in flac] == [p for _, _, p in flac]
     assert {struct.unpack_from('<I', new, fileoff(old, a))[0] for a in ID3_CALLS} == {jal(ps['id3_gain'])}
     for address, value in ((IDLE_WAIT[0], jal(ps['hci_idle_wait'])),
+                           (MIXER_VOLUME[0], jal(ps['mixer_volume'])),
                            (PAUSE_WAIT[0], jal(ps['hci_pause_wait'])), (CMD_DONE[0], jal(ps['hci_command'])),
                            (MP3_ALLOC, jal(ps['mp3_private_alloc'])),
                            (MP3_FILTER, jal(ps['mp3_filter_entry'])), (MP3_CLOSE, ps['mp3_close']),
@@ -975,6 +1428,7 @@ def validate_assets(directory):
     paths = [l.removeprefix('squashfs-root/') for l in stock_listing
              if ('/raw/ui/' in l or '/raw/styles/' in l) and l.endswith('.bin') or l.endswith('/config.ini')]
     names = set(run('unsquashfs', '-l', directory/'rootfs.squashfs').splitlines())
+    assert not {'squashfs-root/'+xx+name for name in ('store.png', 'store.list')} & names
     # Light Mode's splash ships with the default logo only (build.py LOGO_HOOK)
     light = (ROOT/'assets/boot-logo-light.jpg').read_bytes()
     default = manifest['logo_sha256'] == sha((ROOT/'assets/boot-logo.jpg').read_bytes())
@@ -1178,7 +1632,7 @@ def validate_assets(directory):
             assert shade[1] == [x, y + BC_ART - 50, BC_ART, 50] and shade[2] == decode(original)[3][1][2]
             assert title[1] == [x + BC_TITLE_PAD, y + BC_ART - 50 + 11, BC_ART - 2 * BC_TITLE_PAD, 28] and title[2] == decode(original)[3][2][2]
             continue
-        if short == HOME_PAGE:  # seven rows with the stock names, beside the art; bytes equal patch_asset above
+        if short == HOME_PAGE:  # eight rows with the stock names, beside the art; bytes equal patch_asset above
             art, (lv, lg, _, [sv]), (sl, sg, sp, [ss]), *carousel = root[3]
             assert lv == 'list_view' and sv[0] == 'scroll_view' and art[2]['name'] == 'img_homeart'
             # The Settings list: stock's Playback and System setting rows (stock binds them; their
@@ -1197,7 +1651,7 @@ def validate_assets(directory):
                 # Labels end before the chevron's glyph; longer ones scroll (only_focus) or end in an ellipsis.
                 assert label[1][0] + label[1][2] == image[1][2] - HOME_LABEL_END and label[1][2] >= 100
                 assert label[2]['only_focus'] == 'true' and label[2]['ellipses'] == 'true'
-            assert [r[3][0][2].get('text') for r in sv[3]] == [None, 'Library', 'Cover Flow', None, 'Rockbox', None, 'Settings']
+            assert [r[3][0][2].get('text') for r in sv[3]] == [None, 'Library', 'Cover Flow', None, 'Rockbox', None, None, 'Settings']
             assert lg == [0, HOME_TOP, HOME_LIST_W, 7*SET0.home_row] and HOME_TOP + 7*SET0.home_row <= BOTTOM - HOME_TOP
             # Home: Carousel's: stock's carousel and arrows after the lists, hidden and taking no taps
             # until chosen (coverflow_home_layout); its cards stock's in their places, Library's label
@@ -1484,7 +1938,7 @@ def validate_assets(directory):
 if __name__ == '__main__':
     import argparse, json, pathlib, subprocess, tempfile
     from unittest.mock import patch
-    from build import build, run, sha
+    from build import build, check, run, sha
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('zip',type=pathlib.Path,nargs='?')
     ap.add_argument('--build', type=pathlib.Path)
@@ -1496,10 +1950,16 @@ if __name__ == '__main__':
             root=pathlib.Path(tmp)
             custom=root/"custom ' logo.jpg"
             custom.write_bytes(logo)
-            def change_source(*command):
-                if command[0]=='mksquashfs': custom.write_bytes(b'edited during compression')
-                return run(*command)
             a=root/"build ' a"
+            def change_source(*command):
+                if command[0]=='mksquashfs':
+                    custom.write_bytes(b'edited during compression')
+                    (a/'demo').rename(a/'demo.gone')  # a file it can't read stops it, not packed empty
+                    try: run(*command)
+                    except subprocess.CalledProcessError: pass
+                    else: check(False, 'mksquashfs packed a missing demo')
+                    (a/'demo.gone').rename(a/'demo')
+                return run(*command)
             with patch('build.run',side_effect=change_source):
                 build(args.zip,a,custom)
             validate_assets(a)

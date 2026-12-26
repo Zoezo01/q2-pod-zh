@@ -73,20 +73,19 @@ def sort(fw, rows, less, first=None, last=None):
 
 def asker(rows, rule):
     """A comparator by rule (serial, key, serial, key, the word as found) -> the answer or None to leave the word, that
-    keeps each question as (serial, serial, word found, word left), every address it is handed that is no row's, and
-    for each question which of its two is a row."""
-    asked, others, kinds = [], set(), []
+    keeps each question as (serial, serial, word found, word left) and every address outside the live rows."""
+    asked, others = [], set()
     rowset = {rows.at(i) for i in range(rows.n)}
 
     def less(a, b, out):
-        for p in (a, b):
-            if p not in rowset: others.add(p)
-        kinds.append((a in rowset, b in rowset))
+        if a not in rowset or b not in rowset:
+            others.update({a, b} - rowset)
+            return
         sa, sb, was = C.c_uint32.from_address(a).value, C.c_uint32.from_address(b).value, out[0]
         got = rule(sa, C.c_int32.from_address(a + 0x3c).value, sb, C.c_int32.from_address(b + 0x3c).value, was)
         if got is not None: out[0] = got
         asked.append((sa, sb, was, out[0]))
-    return LESS(less), asked, others, kinds
+    return LESS(less), asked, others
 
 
 RULES = {'key': lambda sa, ka, sb, kb, was: int(ka < kb), 'killer': lambda sa, ka, sb, kb, was: int(ka < kb),
@@ -94,24 +93,39 @@ RULES = {'key': lambda sa, ka, sb, kb, was: int(ka < kb), 'killer': lambda sa, k
 
 
 @pytest.mark.parametrize('case', CASES, ids=[f"{c['cmp']}-{c['n']}-{c['trace']:08x}" for c in CASES])
-def test_the_same_questions_and_order_as_stocks_sort(fw, case):
-    rows = Rows(fw, case['keys'])
-    less, asked, others, kinds = asker(rows, RULES[case['cmp']])
+@pytest.mark.parametrize('start', [7, 16])  # partly consumed first block and a fresh deque
+def test_the_same_questions_and_order_as_stocks_sort(fw, case, start):
+    rows = Rows(fw, case['keys'], start=start)
+    less, asked, others = asker(rows, RULES[case['cmp']])
     sort(fw, rows, less)
     assert len(asked) == case['count']
     assert fnv([w for q in asked for w in q]) == case['trace']
     assert fnv(rows.serials()) == case['order']
     rows.whole()
-    assert len(others) <= 1  # the row being placed, or the pivot: one spare, as stock's
-    # stock's insertion sort asks with its spare first and a row second; nothing asks the spare of itself
-    assert (False, False) not in kinds
-    if case['n'] <= 200: assert set(kinds) <= {(False, True)}
+    assert not any(rows.blocks[0][:start * REC])
+    assert not any(rows.blocks[-1][(start + rows.n) % 16 * REC:])
+    assert not others  # both the insertion candidate and the pivot stay in the deque
     assert not fw.calls('fw_algo_sort_if') and not fw.calls('fw_deque_at')
 
 
 @pytest.mark.parametrize('start', [0, 1, 7, 15, 16])
-def test_sort_starts_at_the_first_live_row_and_leaves_the_rest_of_each_block_alone(fw, start):
-    keys = list(range(33, 0, -1))
+def test_insertion_walk_crosses_blocks_and_stops_at_the_first_live_row(fw, start):
+    # The lowest key stays first, so every later insertion walks to it across the block boundaries.
+    keys = [0, *range(63, 0, -1)]
+    rows = Rows(fw, keys, start=start)
+    less, asked, others = asker(rows, RULES['key'])
+    sort(fw, rows, less)
+    assert rows.serials() == [0, *range(63, 0, -1)]
+    assert [b for a, b, *_ in asked if a == 63] == [0, *range(1, 63), 0]
+    assert not others
+    rows.whole()
+    assert not any(rows.blocks[0][:start * REC])
+
+
+@pytest.mark.parametrize('start', [0, 1, 7, 15, 16])
+@pytest.mark.parametrize('n', [33, 257])  # insertion and partition scans
+def test_sort_starts_at_the_first_live_row_and_leaves_the_rest_of_each_block_alone(fw, start, n):
+    keys = list(range(n, 0, -1))
     rows = Rows(fw, keys, start=start)
     less, *_ = asker(rows, RULES['key'])
     sort(fw, rows, less)
@@ -132,13 +146,13 @@ def test_the_depth_limit_cases_are_there():
 @pytest.mark.parametrize('how', ['before', 'flip'])
 def test_a_comparator_stock_cannot_sort_with_stays_in_the_list(fw, n, how):
     """Every row before every other, itself too, or answers that turn over each time: stock's scans would leave the
-    list. Here every question is of the list's rows or its one spare, and each row ends whole, once."""
+    list. Here every question is of the list's rows and each row ends whole, once."""
     rows = Rows(fw, list(range(n)))
     flips = iter(range(10 ** 9))
     rule = {'before': lambda *_: 1, 'flip': lambda *_: next(flips) & 1}[how]
-    less, asked, others, kinds = asker(rows, rule)
+    less, asked, others = asker(rows, rule)
     sort(fw, rows, less)
-    assert asked and len(others) <= 1 and (False, False) not in kinds  # one below row 0 is ~0u, the spare's index
+    assert asked and not others
     rows.whole()
 
 
@@ -149,23 +163,25 @@ def test_each_partition_starts_with_a_cleared_word(fw, n):
     against the pivot left to the word, stock's backward scan would read the row before row 0, so each partition ends
     on the guard with the word at 1: the next partition's first forward question must still find it cleared."""
     rows = Rows(fw, list(range(n)))
-    rowset, found, kinds = {rows.at(i) for i in range(n)}, [], []
+    found = []
+    # Two true answers choose the middle row. Leave the forward scan's word alone,
+    # then answer true for all n backward comparisons, right down to the guard.
+    partition = n + 3
+    depth = 2 * (n.bit_length() - 1)
 
     def less(a, b, out):
-        kinds.append((a in rowset, b in rowset))
+        step = len(found) % partition
         found.append(out[0])
-        if kinds[-1] == (False, True): out[0] = 1
-        elif kinds[-1] == (True, True): out[0] = int(C.c_int32.from_address(a + 0x3c).value < C.c_int32.from_address(b + 0x3c).value)
+        if step != 2: out[0] = 1
     sort(fw, rows, LESS(less))
-    firsts = [found[i] for i in range(1, len(found)) if kinds[i] == (True, False) and kinds[i - 1] == (True, True)]
-    assert len(firsts) > 1 and set(firsts) == {0}
+    assert found[:partition * depth] == ([0, 1, 0, 0] + [1] * (n - 1)) * depth
     rows.whole()
 
 
 @pytest.mark.parametrize('n', [0, 1])
 def test_no_rows_to_order_ask_nothing(fw, n):
     rows = Rows(fw, list(range(n)))
-    less, asked, _, _ = asker(rows, RULES['key'])
+    less, asked, _ = asker(rows, RULES['key'])
     sort(fw, rows, less)
     assert not asked and not fw.calls('fw_algo_sort_if') and not fw.calls('fw_deque_at')
 
@@ -187,7 +203,7 @@ def test_a_list_it_does_not_cover_is_stocks_before_a_row_moves(fw, kind):
     if kind == 'first map slot': first.w[3] += 8
     if kind == 'last map slot': last.w[3] += 8
     if kind == 'no type record': C.c_void_p.from_buffer(rows.head, DEQUE_TYPE).value = None
-    less, asked, _, _ = asker(rows, RULES['key'])
+    less, asked, _ = asker(rows, RULES['key'])
     sort(fw, rows, LESS() if kind == 'no comparator' else less, first, last)
     (call,) = fw.calls('fw_algo_sort_if')
     assert list(call[1]) == [first.w[k] or 0 for k in range(6)]

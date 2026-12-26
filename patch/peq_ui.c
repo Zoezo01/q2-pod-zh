@@ -1,9 +1,14 @@
 #include "peq.h"
+#include "card_paths.h"
+#include "card_sync.h"
 #include "offsets.inc"
 
 extern int stock_eq_trampoline(int mode);
 int peq_chained __attribute__((
     section(".scratch"))); /* a peq_stock_eq since hciplayer connected: the filter is in */
+/* DSP Panel remembers the last switch on this output. Off by itself names neither EQ. */
+static int last_eq __attribute__((section(".scratch")));
+static int panel_hold __attribute__((section(".scratch")));
 /* All calls, including restored playback, instantiate the replacement even in bypass.
  * Afterwards the flag only drives the status-bar EQ icon (systembar_showface @0x545570): on
  * while 3EQ or PEQ is. */
@@ -14,25 +19,52 @@ int peq_stock_eq(int mode) {
     eq_state s;
     eq_load(&s);
     g_equalizer_flag = s.mode != EQ_OFF;
+    if (s.mode) last_eq = s.mode;
     return result;
 }
 
-/* Off's comparison preamp belongs to the open page, which cannot survive a restart. */
-void peq_boot(void) {
+/* Off's comparison preamp belongs to the open page. Tell the player only
+ * after the new level has reached the file it reads. */
+static int end_comparison(int notify) {
     eq_state s;
-    if (eq_load(&s) && s.hold) {
-        s.hold = 0;
-        if (eq_save(&s) && peq_chained) peq_stock_eq(1);
-    }
+    if (!eq_load(&s)) return 0;
+    if (!s.hold) return 1;
+    s.hold = 0;
+    if (!eq_save(&s)) return 0;
+    if (notify) peq_stock_eq(1);
+    return 1;
+}
+
+/* path's state: 1 with what the file holds, -1 with eq_load's defaults when there is none or it
+ * holds no record, 0 when it can't be read; one that stays unreadable is set aside at the third try
+ * (blob_load). */
+static int eq_read(const char *path, eq_state *s, unsigned *fails) {
+    char raw[8 + sizeof *s];
+    if (eq_load_from(path, s)) return 1;
+    if (!blob_load(path, raw, sizeof raw, fails)) return 0;
+    return eq_load_from(path, s) ? 1 : -1;
+}
+
+/* The saved state, for an edit to change and save whole, over a file that is missing or holds no
+ * record too. 0 when it can't be read, so no edit is saved over the bands and gains in it.
+ * ponytail: a page opened during such a fault shows the defaults, and an edit made on it once the
+ * file reads again saves the ones it shows. */
+static int eq_edit(eq_state *s) {
+    static unsigned fails __attribute__((section(".scratch")));
+    return eq_read(PEQ_ACTIVE, s, &fails);
 }
 
 /* Every EQ change goes through here: s saved, the stock switch's config key (boot instantiates
  * the filter only when it is set) written when on/off changes, and the player told. */
+static int eq_notify(const eq_state *s) {
+    int on = s->mode != EQ_OFF;
+    int saved = on == g_equalizer_flag || !write_int_config(on, "PLAYSET", "EQFLAG");
+    peq_stock_eq(1);
+    return saved;
+}
 static int eq_commit(eq_state *s) {
     if (!eq_save(s)) return 0;
-    int on = s->mode != EQ_OFF;
-    if (on != g_equalizer_flag) write_int_config(on, "PLAYSET", "EQFLAG");
-    peq_stock_eq(1);
+    eq_notify(s);
     return 1;
 }
 
@@ -60,8 +92,9 @@ enum {
 };
 /* clang-format off */
 enum { BACK = 1000, APPLY, RESET, BYPASS, PER_OUTPUT, MENU, IMPORT, SAVE, ENABLE, TYPE, RAISE, LOWER, TYPED, CHANNEL, STEP,
-       YES, CANCEL, DELETE, BALANCE, PREAMP, GAIN, /* these three open the picker, in picks[] order */
-       FREQUENCY, QUALITY, /* and these two the value menu */ KEYBOARD, STOCK, FILE_PREV, FILE_NEXT, RENAME, NAMED, IMPORT_ALL, EXPORT };
+       YES, CANCEL, DELETE, BALANCE, PREAMP, GAIN, STEREO_WIDTH, /* pickers in picks[] order */
+       FREQUENCY, QUALITY, /* and these two the value menu */ KEYBOARD, STOCK, FILE_PREV, FILE_NEXT, RENAME, NAMED, IMPORT_ALL, EXPORT,
+       OUTPUT_GAIN, CROSSFEED, SURROUND, UPDATE_PRESET, RETRY_OUTPUT, WIDTH_MODE, DYNAMICS };
 /* clang-format on */
 #define FILE_PAGE 128
 #define GRAPH_W (375 - 2 * PEQ_GRAPH_X)
@@ -77,7 +110,7 @@ static struct {
     int capacity, file_page;
     int tab, tabs;   /* tabs: the wheel is on the tab bar, over Advanced's list */
     int channel;     /* the open band's channels as its switch turned it off; 0: none yet, Both */
-    int from_simple; /* Advanced's Stock presets screen, opened from Simple's Presets */
+    int from_simple; /* Simple's Presets adds saved files to STOCKS and plays a pick at once */
     double typed;
     peq_preset draft, candidate, named; /* named: the preset applied under applied's name */
     char (*names)[256];
@@ -86,19 +119,23 @@ static struct {
         applied[256];        /* the draft's preset, and the active one's, when loaded from a file */
     float curve[2][GRAPH_W]; /* the left and right response, in graph rows */
     int drag;                /* the band a finger holds on the graph, + 1 (graph_touch) */
+    int from_file, applied_file; /* a built-in and a saved file can have the same name */
+    int recall;       /* apply the preset's output choices once, never on later band edits */
+    int retry_output; /* Advanced can retry just the failed settings until the next action */
+    widget_t *origin; /* Centre + Return's page, possibly the EQ page itself */
+    int origin_tab;
 } ui __attribute__((section(".scratch")));
 
 static const int steps[] = { 1, 10, 100, 1000 };
-/* Wheel pickers in 0.5 dB rows: row i is first + step * i. Preamp's row 0 is Auto (first is unused
- * there). */
+/* Row i is first + step * i. Preamp's row 0 is Auto, Stereo Width's is Keep current. */
 static const struct {
     double first, step;
     int rows;
-} picks[] = { { -12, 0.5, 49 }, { 12.5, -0.5, 74 }, { 24, -0.5, 97 } };
+} picks[] = { { -12, 0.5, 49 }, { 12.5, -0.5, 74 }, { 24, -0.5, 97 }, { 0, 1, WIDTH_STEPS + 1 } };
 /* Simple, 3EQ (docs/internals.md#3eq): Low, Mid and High, -6 to +6 dB in 0.5 dB steps, on a view
  * that e3_paint draws: the switch, Presets and Reset (R) under the tabs, then a slider per band
  * over a 0 dB line. The wheel moves between the tabs and the six; Centre flips the switch, opens
- * Advanced's Presets screen, resets, or takes a slider, whose gain the wheel then turns until
+ * the saved and stock presets, resets, or takes a slider, whose gain the wheel then turns until
  * Centre or Return. A touch on a slider drags it. Edits are saved at most every E3_SAVE_MS, and at
  * once when an adjustment ends; the player hears them only while 3EQ is on, which turns PEQ off.
  * A preset picked from Presets plays as PEQ at once; taking a slider then turns 3EQ back on. */
@@ -123,26 +160,70 @@ static struct {
  * output keeps what plays. An open EQ page follows it (page_load). owner is on disk so an edit just
  * before power-off still goes to the right output. */
 static char eq_owner[20] __attribute__((section(".scratch")));
+#define OWNER EQ_OUTPUTS "/owner"
+#define OWNER_NEXT OWNER ".next"
+#define ACTIVE_NEXT PEQ_ACTIVE ".next"
 static void eq_slot(char *path, unsigned n, const char *key) {
     snprintf(path, n, EQ_OUTPUTS "/%s", key);
 }
-static void owner_set(const char *key) {
+/* Stage both records before replacing PEQ_ACTIVE. Its rename is the commit: with ACTIVE_NEXT
+ * still there the old owner stands, without it OWNER_NEXT names what plays, even after an edit.
+ * Finish or discard the pair before filing another output, including on the first pass at boot. */
+static int owner_finish(void) {
+    if (access(OWNER_NEXT, 0)) return *__errno_location() == 2;
+    if (!access(ACTIVE_NEXT, 0)) {
+        if (unlink(OWNER_NEXT)) return 0;
+        unlink(ACTIVE_NEXT);
+        return 1;
+    }
+    /* A cut or failed config write after the commit can leave the boot switch on the old
+     * output. Restore it before peq_attach can save Off over the incoming curve. */
+    eq_state s;
+    if (*__errno_location() != 2 || !eq_load(&s)) return 0;
+    unsigned char on = s.mode != EQ_OFF;
+    g_equalizer_flag = on;
+    if (config_value("PLAYSET", "EQFLAG", 2, !on) != on &&
+        write_int_config(on, "PLAYSET", "EQFLAG"))
+        return 0;
+    return !rename(OWNER_NEXT, OWNER);
+}
+void peq_boot(void) {
+    owner_finish();
+    end_comparison(peq_chained);
+}
+static int owner_set(const char *key, const eq_state *change, int notify) {
     char file[sizeof eq_owner] = { 0 };
     snprintf(file, sizeof file, "%s", key);
-    memcpy(eq_owner, file, sizeof file);
     mkdir(EQ_OUTPUTS, 0700);
-    peq_save_file(EQ_OUTPUTS "/owner", "Q2OWNER", file, sizeof file);
+    if (change && !eq_save_to(ACTIVE_NEXT, change)) return 0;
+    if (!peq_save_file(change ? OWNER_NEXT : OWNER, "Q2OWNER", file, sizeof file)) {
+        if (change) unlink(ACTIVE_NEXT);
+        return 0;
+    }
+    if (change && rename(ACTIVE_NEXT, PEQ_ACTIVE)) {
+        if (!owner_finish()) eq_owner[0] = 0;
+        return 0;
+    }
+    if (change && ((notify && !eq_notify(change)) || rename(OWNER_NEXT, OWNER)))
+        eq_owner[0] = 0; /* owner_read will retry before using the old name */
+    else
+        memcpy(eq_owner, file, sizeof file);
+    return 1;
 }
-static void owner_read(void) {
+static int owner_read(void) {
+    if (eq_owner[0]) return 1;
+    if (!owner_finish()) return 0;
     struct {
         char magic[8], key[sizeof eq_owner];
     } file = { { 0 }, { 0 } };
-    void *f = fopen(EQ_OUTPUTS "/owner", "rb");
-    if (!f) return;
+    void *f = fopen(OWNER, "rb");
+    if (!f) return *__errno_location() == 2;
     unsigned n = fread(&file, 1, sizeof file, f);
-    fclose(f);
+    int bad = ferror(f);
+    if (fclose(f) || bad) return 0;
     if (n == sizeof file && !memcmp(file.magic, "Q2OWNER", 8) && !file.key[sizeof file.key - 1])
         memcpy(eq_owner, file.key, sizeof eq_owner);
+    return 1;
 }
 /* Bluetooth slots kept, a MAC's 17 characters naming them. */
 static int eq_devices(void) {
@@ -157,7 +238,7 @@ static int eq_devices(void) {
 /* The bar's message as the EQ page opens: which output's EQ this is. */
 static const char *eq_output_caption(void) {
     if (!pod_value(POD_EQ_OUTPUT)) return 0;
-    if (!eq_owner[0]) owner_read();
+    owner_read();
     return !eq_owner[0]                 ? 0
            : !strcmp(eq_owner, "3.5mm") ? tr("EQ for 3.5 mm")
            : !strcmp(eq_owner, "4.4mm") ? tr("EQ for 4.4 mm")
@@ -183,9 +264,9 @@ static int eq_file(eq_state *now) {
  * can't hold unsaved gains here: the row is on Advanced, and tab_to won't leave them behind. */
 void eq_output_forget(void) {
     eq_state now;
-    if (!eq_owner[0]) owner_read();
-    eq_file(&now);
-    unlink(EQ_OUTPUTS "/owner");
+    if (owner_read()) eq_file(&now);
+    unlink(OWNER_NEXT);
+    unlink(OWNER);
     eq_owner[0] = 0;
 }
 static void e3_done(void);
@@ -196,23 +277,24 @@ static int render(const void *unused);
  * output's EQ plays until it closes; the rebuild would have to keep the typing to do better. */
 void eq_output(const char *key) {
     if (ui.edit) return;
-    if (!eq_owner[0]) owner_read();
-    if (!strcmp(key, eq_owner)) return;
+    if (!owner_read() || !strcmp(key, eq_owner)) return;
     eq_state now, next;
     char to[256];
+    static unsigned fails __attribute__((section(".scratch"))); /* a slot's reads, in a row */
     e3_done();
-    if (e3.dirty || !eq_file(&now)) return; /* kept for the next pass: nothing is lost */
+    if (e3.dirty) return; /* kept for the next pass: nothing is lost */
+    /* A slot that can't be read waits too: taken for none, the next swap would file over it. */
     eq_slot(to, sizeof to, key);
-    if (!eq_load_from(to, &next)) next = now;
+    int slot = eq_read(to, &next, &fails);
+    if (!slot) return;
+    fails = 0;
+    if (!sound_eq_close() || !eq_file(&now)) return;
+    if (slot < 0) next = now;
     /* Off to Off is silent, so the filter stays out of the chain (peq_chain may still want it). */
     /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): no padding; any changed bit saves */
-    if (memcmp(&next, &now, sizeof next) &&
-        !(now.mode == EQ_OFF && next.mode == EQ_OFF ? eq_save(&next) : eq_commit(&next)))
-        return;
-    /* ponytail: power lost before owner is saved files the new output's EQ under the old one, once.
-     * A failed save is the same at the next boot; RAM moves on either way, as staying would file
-     * the new EQ over the old slot at the next pass. */
-    owner_set(key);
+    int changed = memcmp(&next, &now, sizeof next);
+    if (!owner_set(key, changed ? &next : 0, now.mode != EQ_OFF || next.mode != EQ_OFF)) return;
+    last_eq = next.mode;
     if (ui.page) {
         page_load();
         if (!ui.timer) ui.timer = timer_add(render, 0, 1);
@@ -244,8 +326,8 @@ static widget_t *fit(widget_t *label) {
  * cut one from the label's left, so it can end up to a letter short of them, and scrolls it while
  * the row is selected (only_focus: the marquee's). ponytail: a fixed column, not the caption's
  * measured width, so a theme with a wider row font has to move it. */
-static widget_t *long_value(widget_t *item, const char *value, int rh) {
-    widget_t *label = hscroll_label_create(item, 130, 0, 316 - 130, rh);
+static widget_t *long_value(widget_t *item, const char *value, int rh, int x, int end) {
+    widget_t *label = hscroll_label_create(item, x, 0, end - x, rh);
     widget_use_style(label, "s_scrlabel_white20r");
     widget_set_prop_int(label, "style:normal:text_color", (int)CF_GREY);
     widget_set_prop_int(label, "style:normal:margin_right", 0);
@@ -261,6 +343,9 @@ static widget_t *row_dim(widget_t *view, int index, const char *text, const char
     widget_t *item = list_item_create(view, 0, (ui.graph ? graph_head() : 0) + index * rh, 375, rh),
              *label = 0;
     widget_use_style(item, "s_listitem_black");
+    /* Both columns can be long in translation. Let each scroll within its half on focus. */
+    int option = ui.screen == SAVES && value && !(flags & LONG);
+    if (option) flags |= NAME | LONG;
     for (int i = 0; i < 1 + (value && !(flags & LONG)); ++i) {
         if (flags & NAME) {
             /* a caption of any length (a file's name), in stock's ellipsis label as long_value's:
@@ -280,8 +365,12 @@ static widget_t *row_dim(widget_t *view, int index, const char *text, const char
         theme_font(label, ROLE_TITLE, FONT_ROW); /* by its text */
         if (!i && flags & SMALL) widget_set_prop_int(label, "style:normal:font_size", 16);
     }
-    if (value && flags & LONG) label = long_value(item, value, rh);
+    if (value && flags & LONG && !option) label = long_value(item, value, rh, 130, 316);
     if (flags & INTO) row_into(item, rh);
+    if (option) {
+        widget_resize(fit(label), 191 - ROW_X, rh);
+        label = long_value(item, value, rh, 192, flags & INTO ? 316 : 375 - ROW_X);
+    }
     widget_on(item, EVT_CLICK, action, (void *)(long)id);
     return label;
 }
@@ -411,24 +500,30 @@ static void auto_text(char *s, unsigned n) {
 }
 
 /* A Preamp pick sticks to the saved preset it was loaded from (its copy in PEQ_SAVED, never the
- * card's .txt); its bands stay as saved until Save. ponytail: keyed on ui.name, so a stock preset
- * named like a saved one ("Rock") writes to that file; keep the loaded path if that matters. */
+ * card's .txt); its bands and output choices stay as saved until Save. */
 static void remember_preamp(void) {
     char path[600];
     peq_preset p;
     snprintf(path, sizeof(path), PEQ_SAVED "/%s.peq", ui.name);
-    if (!ui.name[0] || !peq_load(path, &p)) return; /* a stock preset, Reset or none */
+    if (!ui.from_file || !peq_load(path, &p)) return;
     p.automatic = ui.draft.automatic, p.preamp = ui.draft.preamp;
     peq_save(path, &p, 1);
 }
 
 static int compare_names(const void *a, const void *b) { return strcmp(a, b); }
 
+static int has_file_rows(void) {
+    return ui.screen == PRESETS || ui.screen == IMPORTS || ui.screen == DELETES ||
+           ui.screen == RENAMES || ui.from_simple;
+}
+
 static void list_files(const char *folder, const char *extension) {
     ui.count = 0;
     void *dir = opendir(folder);
     if (!dir) {
-        snprintf(ui.status, sizeof(ui.status), "%s", tr("Folder missing or unavailable"));
+        /* Before the first save there may be no folder. Simple still has its stock presets. */
+        if (!ui.from_simple || !card_absent(folder))
+            snprintf(ui.status, sizeof(ui.status), "%s", tr("Folder missing or unavailable"));
         return;
     }
     struct dirent *entry;
@@ -457,7 +552,7 @@ static void list_files(const char *folder, const char *extension) {
     }
     closedir(dir);
     if (ui.count) qsort(ui.names, ui.count, 256, compare_names);
-    if (!ui.count && !ui.status[0])
+    if (!ui.count && !ui.status[0] && !ui.from_simple)
         snprintf(ui.status, sizeof(ui.status), "%s", tr("No presets found"));
 }
 
@@ -502,7 +597,8 @@ static void import_all(void) {
 /* Every saved preset to the card's /EQ as the text Import reads back (peq_parse): the preamp, the
  * balance as a side's Preamp, and every band, an off one as OFF, under a Channel line where its
  * side changes. A name already on the card (FAT matches it case aside) is kept and counted; a
- * file is written under .tmp and renamed, so a failed write leaves none. Numbers go to 15
+ * file is written under .tmp, renamed and synced under its name, so a failed write leaves none and
+ * the card can come out once the page counts it. Numbers go to 15
  * significant digits (%.15g), so one that needs 16 or 17 comes back to 15 digits.
  * ponytail: Import makes every preamp Auto, so a picked one comes back as Auto with its value; the
  * loop holds the UI thread for every saved preset, a card write, fsync and rename each, with no
@@ -530,7 +626,7 @@ static void export_all(void) {
             ++kept;
             continue;
         }
-        if (!peq_load(ui.destination, p)) {
+        if (*__errno_location() != 2 /* ENOENT */ || !peq_load(ui.destination, p)) {
             ++bad;
             continue;
         }
@@ -550,17 +646,30 @@ static void export_all(void) {
                 b->enabled ? "ON" : "OFF", (const char *[]){ "PK", "LSC", "HSC" }[b->type],
                 b->frequency, b->gain, b->q);
         }
-        if (blob_io(path, tmp, text, n, 1))
+        if (blob_io(path, tmp, text, n, 1) && sync_file(path))
             ++made;
         else
-            unlink(tmp), ++bad;
+            unlink(path), ++bad; /* never left half there: the next export keeps it */
     }
+    if (made) sync_file(PEQ_IMPORT); /* its own entry in the card's root, when mkdir made it */
     snprintf(ui.status, sizeof(ui.status), tr("Exported %u; %u already there; %u failed"), made,
              kept, bad);
 }
 
 /* File name in ui.destination: sizeof skips PEQ_SAVED and its "/". */
-static const char *deleting(void) { return ui.destination + sizeof(PEQ_SAVED); }
+static const char *destination_file(void) { return ui.destination + sizeof(PEQ_SAVED); }
+
+/* On a case-insensitive volume the new spelling can already name the source. On internal
+ * storage two such names can be separate presets. An unreadable identity proves nothing. */
+static int same_preset(const char *from, const char *to) {
+#ifdef PEQ_HOST
+    struct stat a, b;
+    return !stat(from, &a) && !stat(to, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#else
+    unsigned a[40], b[40]; /* MIPS o32 stat: st_dev at 0, st_ino at 16 */
+    return !__xstat(3, from, a) && !__xstat(3, to, b) && a[0] == b[0] && a[4] == b[4];
+#endif
+}
 
 /* ui.destination (a saved preset's path) renamed to the edit's text, kept if that starts with a
  * dot, holds a character the card's FAT cannot, names another preset or is too long to read back
@@ -568,7 +677,7 @@ static const char *deleting(void) { return ui.destination + sizeof(PEQ_SAVED); }
  * (search_key), goes back to the list. The editor's and the active preset's names follow it. */
 static void rename_preset(void) {
     char text[256], to[600], old[256]; /* a whole name: list_files takes up to 255 bytes */
-    const char *from = deleting();
+    const char *from = destination_file();
     const unsigned *wide = ui.edit ? widget_get_text(ui.edit) : 0;
     if (!ui.edit || widget_get_text_utf8(ui.edit, text, sizeof text)) text[0] = 0;
     int typed = wide && *wide;
@@ -588,21 +697,22 @@ checked:
         snprintf(ui.status, sizeof(ui.status), "%s", tr("Name not allowed; preset kept"));
     else if (!strcmp(t, old))
         return;
-    else if (snprintf(to, sizeof to, PEQ_SAVED "/%s.peq", t), strcasecmp(t, old) && !access(to, 0))
+    else if (snprintf(to, sizeof to, PEQ_SAVED "/%s.peq", t),
+             !card_absent(to) && (strcasecmp(t, old) || !same_preset(ui.destination, to)))
         snprintf(ui.status, sizeof(ui.status), "%s", tr("Name taken; preset kept"));
     else if (rename(ui.destination, to))
         snprintf(ui.status, sizeof(ui.status), "%s", tr("Rename failed; preset kept"));
     else {
-        if (!strcmp(ui.name, old)) snprintf(ui.name, sizeof(ui.name), "%s", t);
-        if (!strcmp(ui.applied, old)) snprintf(ui.applied, sizeof(ui.applied), "%s", t);
+        if (ui.from_file && !strcmp(ui.name, old)) snprintf(ui.name, sizeof(ui.name), "%s", t);
+        if (ui.applied_file && !strcmp(ui.applied, old))
+            snprintf(ui.applied, sizeof(ui.applied), "%s", t);
         snprintf(ui.status, sizeof(ui.status), tr("Renamed to %.100s"), t);
     }
 }
 
 /* Stock's genre presets, built in: reset_user_eq's table (modes 4-11), in dB over the ten default
- * bands. Picking one loads it into the editor as a saved preset does; nothing is written. Only
- * the Stock presets rows say a name translated: the editor keeps it English, as ui.name is a saved
- * preset's file name too. */
+ * bands. As with a saved preset, Advanced loads a draft and Simple plays it. Only the stock rows
+ * translate the names: the editor keeps them English, as ui.name is a saved file's name too. */
 static const char stock_names[][10] = { N_("Pop"),   N_("Rock"),  N_("Dance"),     N_("Blues"),
                                         N_("Metal"), N_("Vocal"), N_("Classical"), N_("Jazz") };
 static const signed char stock_gains[][10] = {
@@ -613,15 +723,26 @@ static const signed char stock_gains[][10] = {
 };
 #define STOCK_N (int)(sizeof(stock_names) / sizeof(*stock_names))
 
+/* Simple shows files first, but keeps ids 0..STOCK_N-1 for the built-ins on every page. */
+static int first_file_id(void) { return ui.from_simple ? STOCK_N : 0; }
+
+/* A file name includes .peq, a stock name is already the caption. */
+static void draft_source(const char *name, int file) {
+    ui.from_file = file;
+    ui.dirty = ui.recall = 1;
+    snprintf(ui.name, sizeof(ui.name), "%.*s", (int)strlen(name) - (file ? 4 : 0), name);
+}
+
 /* Into the editor, not active: Apply is the activation step. */
-static void load_draft(peq_preset *p, const char *name, int length) {
+static void load_draft(peq_preset *p, const char *name, int file) {
     p->bypass = ui.draft.bypass; /* ON/OFF is live state, not part of the edit */
     ui.draft = *p;
     follow_auto();
-    ui.dirty = 1;
-    snprintf(ui.name, sizeof(ui.name), "%.*s", length, name);
+    draft_source(name, file);
     ui.screen = HOME;
-    snprintf(ui.status, sizeof(ui.status), "%s", tr("Preset loaded; choose Apply to activate"));
+    snprintf(ui.status, sizeof(ui.status), "%s",
+             p->output_gain == 2 ? tr("Apply will select High gain")
+                                 : tr("Preset loaded; choose Apply to activate"));
 }
 
 /* Search fits above T9's screen y=60 (page y=30), so opening the keyboard won't shift the page. */
@@ -659,25 +780,53 @@ static void save_candidate(int replace) {
     if (result == 2) {
         ui.previous = ui.screen;
         ui.screen = CONFIRM;
-    } else
-        snprintf(ui.status, sizeof(ui.status), "%s",
-                 result ? tr("Preset saved; active EQ unchanged")
-                        : tr("Save failed; settings unchanged"));
+        return;
+    }
+    if (result && ui.screen == SAVES) {
+        /* Return or a failed save leaves the draft alone. Apply can use a successful save now. */
+        ui.draft.output_gain = ui.candidate.output_gain;
+        ui.draft.crossfeed = ui.candidate.crossfeed;
+        ui.draft.surround = ui.candidate.surround;
+        ui.draft.width = ui.candidate.width;
+        ui.draft.width_mode = ui.candidate.width_mode;
+        ui.draft.dynamics = ui.candidate.dynamics;
+        draft_source(destination_file(), 1);
+        ui.rendered = -1; /* show Update at the top after moving a Manual slot there */
+    }
+    snprintf(ui.status, sizeof(ui.status), "%s",
+             result ? tr("Preset saved; active EQ unchanged")
+                    : tr("Save failed; settings unchanged"));
 }
 
 /* The draft into the saved state under its name, playing if it shows On or on is set (Simple's
- * Presets; 3EQ goes off). 0 if it cannot be saved. */
-static int apply(int on) {
+ * Presets; 3EQ goes off). The error to show, if any. */
+static const char *apply(int on) {
     eq_state s;
-    eq_load(&s);
+    if (!eq_edit(&s)) return tr("Apply failed; active EQ unchanged");
     s.peq = ui.draft;
+    /* Only named presets need these choices. Older readers of the active
+     * and per-output EQ include both bytes in the Auto preamp word. */
+    s.peq.width_mode = s.peq.dynamics = 0;
     if (on) s.peq.bypass = s.hold = 0;
     if (!s.peq.bypass) s.mode = EQ_PEQ; /* the draft shows On only while PEQ plays */
-    if (!eq_commit(&s)) return 0;
+    if (!eq_commit(&s)) return tr("Apply failed; active EQ unchanged");
     ui.draft.bypass = s.peq.bypass;
-    ui.dirty = 0;
     memcpy(ui.applied, ui.name, sizeof(ui.name));
+    ui.applied_file = ui.from_file;
     ui.named = ui.draft;
+    const char *error = ui.recall ? eq_preset_output(&ui.draft) : 0;
+    ui.dirty = ui.recall = 0;
+    return error;
+}
+
+/* The panel and card apps both leave the editor open on its current tab. */
+static int switch_eq(eq_state *s, int preset) {
+    if (!eq_commit(s)) return 0;
+    if (ui.page) {
+        if (preset) ui.dirty = ui.channel = 0; /* another preset: none of the open band's */
+        page_load();
+        if (!ui.timer) ui.timer = timer_add(render, 0, 1);
+    }
     return 1;
 }
 
@@ -693,21 +842,141 @@ const char *eq_set(const peq_preset *p, int mode) {
     if (ui.edit) return "The EQ page on the Q2 is editing a value";
     e3_done();
     if (e3.dirty) return "Couldn't save the EQ";
-    eq_load(&s);
+    if (!eq_edit(&s)) return "Couldn't save the EQ";
     if (p) s.peq = *p, s.peq.bypass = 0, mode = EQ_PEQ;
     s.mode = mode;
     s.hold = 0;
-    if (!eq_commit(&s)) return "Couldn't save the EQ";
-    if (ui.page) {
-        if (p) ui.dirty = ui.channel = 0; /* another preset: none of the open band's */
-        page_load();
-        if (!ui.timer) ui.timer = timer_add(render, 0, 1);
-    }
-    return 0;
+    return switch_eq(&s, p != 0) ? 0 : "Couldn't save the EQ";
 }
 
 static void load(eq_state *s);
 static void e3_show(void);
+
+/* Return on a screen under the main one: the screen it was opened from. 0 on the main one. */
+static int step_back(void) {
+    if (ui.screen == HOME) return 0;
+    if (ui.screen == PICK)
+        ui.screen = ui.pick == GAIN ? BAND : ui.pick == STEREO_WIDTH ? SAVES : HOME;
+    else if (ui.screen == ADJUST)
+        ui.screen = BAND;
+    else if (ui.screen == NAMING)
+        ui.screen = RENAMES;
+    else
+        ui.screen = ui.from_simple || ui.screen == BAND || ui.screen == PRESETS ||
+                            (ui.screen == CONFIRM && ui.previous == HOME)
+                        ? HOME
+                        : PRESETS;
+    return 1;
+}
+
+/* YES on a Confirm screen: the reset, the delete or the save it asked about. */
+static void confirmed(void) {
+    if (ui.previous == HOME) {
+        /* The draft returns to peq_default; On/Off is live state, not part of the edit. */
+        int bypass = ui.draft.bypass;
+        peq_default(&ui.draft);
+        ui.draft.bypass = bypass;
+        follow_auto();
+        ui.name[0] = 0;
+        ui.from_file = ui.recall = 0;
+        ui.dirty = 1;
+        snprintf(ui.status, sizeof(ui.status), "%s", tr("Reset; choose Apply to activate"));
+        ui.screen = HOME;
+        return;
+    }
+    ui.screen = ui.previous;
+    if (ui.screen != DELETES) save_candidate(1);
+    /* Saved presets are copies; the active EQ and the editor draft are untouched. */
+    else if (unlink(ui.destination))
+        snprintf(ui.status, sizeof(ui.status), "%s", tr("Delete failed; preset kept"));
+    else {
+        char old[256];
+        const char *file = destination_file();
+        snprintf(old, sizeof old, "%.*s", (int)strlen(file) - 4, file);
+        if (!strcmp(ui.name, old)) ui.from_file = 0;
+        if (!strcmp(ui.applied, old)) ui.applied_file = 0;
+        snprintf(ui.status, sizeof(ui.status), tr("Deleted %.100s; active EQ unchanged"), file);
+    }
+}
+
+/* A list row (ids under 256), by the screen it is on: a band, a picked value, a stock preset, a
+ * slot or a file. b: the open band. */
+static void row_chosen(int id, peq_band *b) {
+    int file = ui.file_page * FILE_PAGE + id - first_file_id();
+    if (ui.screen == HOME && id < PEQ_BANDS) {
+        ui.band = id;
+        ui.channel = 0;
+        ui.screen = BAND;
+    } else if (ui.screen == PICK && id < picks[ui.pick - BALANCE].rows) {
+        if (ui.pick == STEREO_WIDTH) {
+            ui.candidate.width = id ? (unsigned char)(width_id(id - 1) + 1) : 0;
+            ui.screen = SAVES;
+            return;
+        }
+        /* Preamp's Auto row: the band-edit cut, which later band edits then keep up to date. */
+        *picked() = ui.pick == PREAMP && !id
+                        ? autos()[1]
+                        : picks[ui.pick - BALANCE].first + picks[ui.pick - BALANCE].step * id;
+        if (ui.pick == PREAMP) ui.draft.automatic = id ? 2 : 1, remember_preamp();
+        if (ui.pick == GAIN && !b->enabled)
+            b->enabled = ui.channel ? ui.channel : 1; /* picking a gain is using the band */
+        ui.dirty = 1;
+        ui.screen = ui.pick == GAIN ? BAND : HOME;
+    } else if (ui.screen == STOCKS && id < STOCK_N) {
+        peq_preset p;
+        peq_default(&p);
+        for (int k = 0; k < 10; ++k)
+            p.bands[k].enabled = (p.bands[k].gain = stock_gains[id][k]) != 0;
+        p.automatic = 1; /* load_draft sets the preamp */
+        load_draft(&p, stock_names[id], 0);
+    } else if (ui.screen == SAVES && id < 10) {
+        snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/Manual %02d.peq", id + 1);
+        save_candidate(0);
+    } else if (file < ui.count && ui.screen == IMPORTS) {
+        char path[600];
+        peq_error error;
+        snprintf(path, sizeof(path), PEQ_IMPORT "/%s", ui.names[file]);
+        if (!peq_import_file(path, &ui.candidate, &error))
+            snprintf(ui.status, sizeof(ui.status), tr("Line %u: %s"), error.line,
+                     tr(error.reason)); /* peq.c's reasons, marked N_ */
+        else {
+            unsigned n = strlen(ui.names[file]) - 4;
+            snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%.*s.peq", (int)n,
+                     ui.names[file]);
+            save_candidate(0);
+        }
+    } else if (file < ui.count && ui.screen == RENAMES) {
+        snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s", ui.names[file]);
+        ui.screen = NAMING;
+    } else if (file < ui.count && ui.screen == DELETES) {
+        snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s", ui.names[file]);
+        ui.previous = DELETES;
+        ui.screen = CONFIRM;
+    } else if ((ui.screen == PRESETS || ui.from_simple) && file >= 0 && file < ui.count) {
+        char path[600];
+        snprintf(path, sizeof(path), PEQ_SAVED "/%s", ui.names[file]);
+        peq_preset p;
+        if (peq_load(path, &p))
+            load_draft(&p, ui.names[file], 1);
+        else
+            snprintf(ui.status, sizeof(ui.status), "%s",
+                     tr("Cannot read preset; settings unchanged"));
+    }
+}
+
+static void preset_notice(widget_t *page) {
+    char text[320];
+    snprintf(text, sizeof text, "%s: %s%s", tr("EQ"), ui.applied_file ? ui.applied : tr(ui.applied),
+             ui.applied_file ? ".peq" : "");
+    shortcut_notice(page, text);
+}
+
+/* On the EQ page itself, render replaces all the children, so add the notice afterwards. */
+static int preset_return(const void *unused) {
+    render(0);
+    preset_notice(ui.page);
+    return 7;
+}
 
 static int action(void *ctx, event_t *event) {
     int id = (int)(long)ctx;
@@ -725,27 +994,18 @@ static int action(void *ctx, event_t *event) {
     }
     if (id == NAMED && ui.screen != NAMING)
         return 0; /* the row's click after the edit's blur renamed */
+    if (id == RETRY_OUTPUT && !ui.retry_output) return 0; /* the output or draft changed */
     peq_band *b = &ui.draft.bands[ui.band];
     ui.status[0] = 0;
+    ui.retry_output = 0;
     ui.tabs = 0;
     /* Band edits keep the preamp on Auto (just enough cut for the boosts) only if it was there. */
     int edit = (id >= ENABLE && id < STEP) || (id < 256 && ui.screen == PICK && ui.pick == GAIN);
     if (id == BACK) {
-        if (ui.screen == HOME) {
+        if (!step_back()) {
             navigator_back();
             return 0;
         }
-        if (ui.screen == PICK)
-            ui.screen = ui.pick == GAIN ? BAND : HOME;
-        else if (ui.screen == ADJUST)
-            ui.screen = BAND;
-        else if (ui.screen == NAMING)
-            ui.screen = RENAMES;
-        else
-            ui.screen = ui.from_simple || ui.screen == BAND || ui.screen == PRESETS ||
-                                (ui.screen == CONFIRM && ui.previous == HOME)
-                            ? HOME
-                            : PRESETS;
     } else if (id == MENU)
         ui.screen = PRESETS;
     else if (id == IMPORT)
@@ -761,28 +1021,48 @@ static int action(void *ctx, event_t *event) {
         ui.screen = RENAMES;
     else if (id == NAMED)
         rename_preset();
-    else if (id >= BALANCE && id <= GAIN) {
+    else if (id >= BALANCE && id <= STEREO_WIDTH) {
         ui.pick = id;
         ui.screen = PICK;
     } else if (id == FREQUENCY || id == QUALITY) {
         ui.adjust = id;
         ui.screen = ADJUST;
-    } else if (id == SAVE)
+    } else if (id == SAVE) {
+        ui.candidate = ui.draft;
         ui.screen = SAVES;
-    else if (id == BYPASS) {
+    } else if (id == OUTPUT_GAIN)
+        ui.candidate.output_gain = (ui.candidate.output_gain + 1) % 3;
+    else if (id == CROSSFEED) {
+        peq_preset *p = &ui.candidate;
+        if (p->crossfeed < 2 || p->surround != SURROUND_ON + 1)
+            p->crossfeed = (p->crossfeed + 1) % 5;
+        if (p->surround > 1) p->surround = p->crossfeed > 1 ? SURROUND_PAUSED + 1 : SURROUND_ON + 1;
+    } else if (id == SURROUND)
+        ui.candidate.surround = ui.candidate.surround == SURROUND_PAUSED + 1
+                                    ? SURROUND_ON + 1
+                                    : (ui.candidate.surround + 1) % 3;
+    else if (id == WIDTH_MODE)
+        ui.candidate.width_mode = (ui.candidate.width_mode + 1) % 3;
+    else if (id == DYNAMICS)
+        ui.candidate.dynamics = (ui.candidate.dynamics + 1) % (DYNAMICS_LEVELS + 1);
+    else if (id == UPDATE_PRESET) {
+        snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s.peq", ui.name);
+        save_candidate(0);
+    } else if (id == BYPASS) {
         /* Takes effect at once and keeps unapplied band edits out of the active preset. On turns
          * 3EQ off. */
         eq_state s;
-        eq_load(&s);
+        int read = eq_edit(&s);
         s.mode = ui.draft.bypass ? EQ_PEQ : EQ_OFF;
         s.hold = 0;
-        if (eq_commit(&s))
+        if (read && eq_commit(&s))
             ui.draft.bypass = s.mode != EQ_PEQ;
         else
             snprintf(ui.status, sizeof(ui.status), "%s", tr("Switch failed; EQ unchanged"));
-    } else if (id == PER_OUTPUT)
-        ringnav_eq_output_toggle();
-    else if (id == ENABLE) {
+    } else if (id == PER_OUTPUT) {
+        if (!ringnav_eq_output_toggle())
+            snprintf(ui.status, sizeof(ui.status), "%s", tr("Could not save setting"));
+    } else if (id == ENABLE) {
         /* Off, then on again on the channels it had. ponytail: an off band's enabled holds no
          * channel, so leaving its screen or saving forgets them; a field of its own in peq_band
          * if that matters. */
@@ -800,95 +1080,23 @@ static int action(void *ctx, event_t *event) {
         *value = id == TYPED ? ui.typed : *value + (id == RAISE ? step : -step);
         if (*value < (k ? 0.1 : 20)) *value = k ? 0.1 : 20;
         if (*value > (k ? 10 : 20000)) *value = k ? 10 : 20000;
-    } else if (id == APPLY) {
-        snprintf(ui.status, sizeof(ui.status), "%s",
-                 apply(0) ? tr("Applied") : tr("Apply failed; active EQ unchanged"));
+    } else if (id == APPLY || id == RETRY_OUTPUT) {
+        const char *error = id == APPLY ? apply(0) : eq_preset_output(&ui.draft);
+        ui.retry_output = error && !ui.dirty; /* the EQ itself was saved */
+        snprintf(ui.status, sizeof(ui.status), "%s", error ? error : tr("Applied"));
     } else if (id == RESET) {
         ui.previous = HOME; /* asks first: the unsaved band edits cannot be got back */
         ui.screen = CONFIRM;
-    } else if (id == YES && ui.previous == HOME) {
-        /* The draft returns to peq_default; On/Off is live state, not part of the edit. */
-        int bypass = ui.draft.bypass;
-        peq_default(&ui.draft);
-        ui.draft.bypass = bypass;
-        follow_auto();
-        ui.name[0] = 0;
-        ui.dirty = 1;
-        snprintf(ui.status, sizeof(ui.status), "%s", tr("Reset; choose Apply to activate"));
-        ui.screen = HOME;
-    } else if (id == YES) {
-        ui.screen = ui.previous;
-        if (ui.screen != DELETES) save_candidate(1);
-        /* Saved presets are copies; the active EQ and the editor draft are untouched. */
-        else if (unlink(ui.destination))
-            snprintf(ui.status, sizeof(ui.status), "%s", tr("Delete failed; preset kept"));
-        else
-            snprintf(ui.status, sizeof(ui.status), tr("Deleted %.100s; active EQ unchanged"),
-                     deleting());
-    } else if (id == CANCEL)
+    } else if (id == YES)
+        confirmed();
+    else if (id == CANCEL)
         ui.screen = ui.previous;
     else if (id == IMPORT_ALL)
         import_all();
     else if (id == EXPORT)
         export_all();
-    else if (id < 256) {
-        int file = ui.file_page * FILE_PAGE + id;
-        if (ui.screen == HOME && id < PEQ_BANDS) {
-            ui.band = id;
-            ui.channel = 0;
-            ui.screen = BAND;
-        } else if (ui.screen == PICK && id < picks[ui.pick - BALANCE].rows) {
-            /* Preamp's Auto row: the band-edit cut, which later band edits then keep up to date. */
-            *picked() = ui.pick == PREAMP && !id
-                            ? autos()[1]
-                            : picks[ui.pick - BALANCE].first + picks[ui.pick - BALANCE].step * id;
-            if (ui.pick == PREAMP) ui.draft.automatic = id ? 2 : 1, remember_preamp();
-            if (ui.pick == GAIN && !b->enabled)
-                b->enabled = ui.channel ? ui.channel : 1; /* picking a gain is using the band */
-            ui.dirty = 1;
-            ui.screen = ui.pick == GAIN ? BAND : HOME;
-        } else if (ui.screen == STOCKS && id < STOCK_N) {
-            peq_preset p;
-            peq_default(&p);
-            for (int k = 0; k < 10; ++k)
-                p.bands[k].enabled = (p.bands[k].gain = stock_gains[id][k]) != 0;
-            p.automatic = 1; /* load_draft sets the preamp */
-            load_draft(&p, stock_names[id], sizeof(stock_names[id]));
-        } else if (ui.screen == SAVES && id < 10) {
-            snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/Manual %02d.peq", id + 1);
-            ui.candidate = ui.draft;
-            save_candidate(0);
-        } else if (file < ui.count && ui.screen == IMPORTS) {
-            char path[600];
-            peq_error error;
-            snprintf(path, sizeof(path), PEQ_IMPORT "/%s", ui.names[file]);
-            if (!peq_import_file(path, &ui.candidate, &error))
-                snprintf(ui.status, sizeof(ui.status), tr("Line %u: %s"), error.line,
-                         tr(error.reason)); /* peq.c's reasons, marked N_ */
-            else {
-                unsigned n = strlen(ui.names[file]) - 4;
-                snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%.*s.peq", (int)n,
-                         ui.names[file]);
-                save_candidate(0);
-            }
-        } else if (file < ui.count && ui.screen == RENAMES) {
-            snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s", ui.names[file]);
-            ui.screen = NAMING;
-        } else if (file < ui.count && ui.screen == DELETES) {
-            snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s", ui.names[file]);
-            ui.previous = DELETES;
-            ui.screen = CONFIRM;
-        } else if (file < ui.count && ui.screen == PRESETS) {
-            char path[600];
-            snprintf(path, sizeof(path), PEQ_SAVED "/%s", ui.names[file]);
-            peq_preset p;
-            if (peq_load(path, &p))
-                load_draft(&p, ui.names[file], (int)strlen(ui.names[file]) - 4);
-            else
-                snprintf(ui.status, sizeof(ui.status), "%s",
-                         tr("Cannot read preset; settings unchanged"));
-        }
-    }
+    else if (id < 256)
+        row_chosen(id, b);
     if (edit) { /* ENABLE, TYPE, RAISE, LOWER, TYPED, CHANNEL and a picked gain */
         ui.dirty = 1;
         follow_auto();
@@ -896,14 +1104,32 @@ static int action(void *ctx, event_t *event) {
     /* Simple's Presets: Back to Advanced's main screen returns to Simple, and so does a pick
      * (load_draft), which plays at once. */
     if (ui.from_simple && ui.screen == HOME) {
-        int ok = id == BACK || apply(1);
+        const char *error = id == BACK ? 0 : apply(1);
+        if (ui.origin && error) {
+            ui.dirty = 0;
+            ui.screen = STOCKS;
+            page_load();
+            snprintf(ui.status, sizeof ui.status, "%s", error);
+            if (!ui.timer) ui.timer = timer_add(render, 0, 1);
+            return 0;
+        }
         eq_state s;
         load(&s);
         ui.from_simple = 0;
-        ui.tab = SIMPLE;
+        ui.tab = ui.origin ? ui.origin_tab : SIMPLE;
         ui.status[0] = 0;
-        e3.focus = E3_PRESETS;
-        e3.status = ok ? 0 : tr("Apply failed; active EQ unchanged");
+        e3.status = error;
+        if (ui.origin) {
+            widget_t *origin = ui.origin;
+            ui.origin = 0;
+            if (origin != ui.page) {
+                if (id != BACK) preset_notice(origin);
+                navigator_back();
+                return 0;
+            }
+            if (id != BACK) rearm(&ui.timer, preset_return, 1);
+        } else
+            e3.focus = E3_PRESETS;
     }
     if (screen != ui.screen) ui.file_page = 0;
     if (!ui.timer) ui.timer = timer_add(render, 0, 1);
@@ -913,89 +1139,19 @@ static int action(void *ctx, event_t *event) {
 static widget_t *bar(widget_t *page, int x, int w);
 static int e3_touch(void *ctx, event_t *event);
 
-static int render(const void *unused) {
-    ui.timer = 0;
-    if (!ui.page) return 7;
-    stop_timer(&ui.keyboard_timer);
-    /* Release T9 before replacing its editing target, as the search fields do. */
-    if (ui.edit) {
-        ui.edit = 0; /* Ignore blur callbacks from the field being replaced. */
-        input_method_request(input_method(), 0);
-    }
-    if (ui.tab == SIMPLE) { /* the sliders' view, under the tabs */
-        ui.view = ui.graph = ui.edit = 0;
-        ui.rendered = -1;
-        widget_destroy_children(ui.page);
-        e3.view = widget_factory_create_widget(widget_factory(), "view", ui.page, 0, 0, 375, e3.h);
-        widget_on(e3.view, EVT_POINTER_DOWN, e3_touch, 0);
-        ui.bar = bar(ui.page, 0, 375);
-        e3_show();
-        return 7;
-    }
-    e3.view = 0;
-    int selection = 0, offset = 0;
-    int height = widget_get_prop_int(ui.page, "h", 320),
-        graph = ui.screen == HOME || ui.screen == BAND;
-    int head = graph * graph_head(), rh = page_h(48);
-    /* Whole rows only, so the last row is never clipped. */
-    int rows = (height - 48) / rh * rh;
-    int fresh = !(ui.view && ui.rendered == ui.screen),
-        reset_back = ui.screen == HOME && ui.rendered == CONFIRM && ui.previous == HOME;
-    if (!fresh) {
-        selection = widget_get_prop_int(ui.view, "_ringnav_index", 0);
-        offset = widget_get_prop_int(ui.view, "yoffset", 0);
-    } else if (ui.screen ==
-               PICK) { /* opens on the nearest row to the current value (Auto if on it), centred */
-        int last = picks[ui.pick - BALANCE].rows - 1;
-        double r =
-            (*picked() - picks[ui.pick - BALANCE].first) / picks[ui.pick - BALANCE].step + 0.5;
-        selection = r < 0 ? 0 : r > last ? last : (int)r;
-        if (ui.pick == PREAMP && on_auto())
-            selection = 0;
-        else if (ui.pick == PREAMP && !selection)
-            selection = 1;
-        offset = selection * rh - (rows - rh) / 2;
-        /* clang-format off */
-        offset = offset < 0 ? 0 : offset > (last + 1) * rh - rows ? (last + 1) * rh - rows : offset;
-        /* clang-format on */
-    } else if (ui.screen == CONFIRM) {
-        /* Cancel, as every confirm opens: a second Centre deletes or replaces nothing */
-        selection = 1;
-    }
-    if (reset_back) selection = 1; /* the Reset to defaults row, where the user was */
-    ui.rendered = ui.screen;
-    ui.edit = 0;
-    widget_destroy_children(ui.page);
-    /* No item_height: stock's layout (0x601434) would give the graph a row's height; the rows are
-     * the theme's high themselves. */
-    widget_t *list = list_view_create(ui.page, 0, 48, 375, rows);
-    /* The theme's default list_view is a light card; stock pages paint theirs black inline. */
-    widget_set_prop_int(list, "style:normal:bg_color", (int)0xff000000u);
-    widget_set_prop_int(list, "style:normal:border_color", 0);
-    widget_t *view = scroll_view_create(list, 0, 0, 375, rows);
-    ui.view = view;
-    widget_set_prop_int(view, "yslidable", 1);
-    widget_set_prop_int(view, "xslidable", 0);
-    widget_set_prop_int(view, "_ringnav_index", ui.tabs && ui.screen == HOME ? -1 : selection);
-    /* The graph heads the list and scrolls off with it. It takes no click, so ringnav's rows, row 0
-     * first, are the ones under it; peq_paint draws it from its own paint, inside the list's clip.
-     * A press on a band's ring drags its gain (graph_touch).
-     */
-    ui.drag = 0; /* a new view, which scrolls */
-    ui.graph =
-        graph ? widget_factory_create_widget(widget_factory(), "view", view, 0, 0, 375, head) : 0;
-    if (graph) {
-        curve();
-        widget_on(ui.graph, EVT_POINTER_DOWN, e3_touch, 0);
-        widget_on(ui.graph, EVT_POINTER_ABORT, e3_touch, 0);
-    }
-    char text[sizeof ui.status], value[96]; /* text holds a status; value a translated Auto */
+/* The open screen's rows into view, rh high each: how many. fresh: the screen just opened; *offset:
+ * 0 when the page of files it was on has gone. */
+static int screen_rows(widget_t *view, int rh, int fresh, int *offset) {
+    char text[sizeof ui.status], value[96]; /* value holds a translated Auto */
     int n = 0;
     static const char *const types[] = { N_("Peaking"), N_("Low shelf"), N_("High shelf") };
     /* No Back row: Return steps back on every screen (keyup). */
     if (ui.screen == HOME) {
-        row(view, n++, ui.dirty ? tr("Apply changes") : tr("Nothing to apply"),
-            ui.dirty ? APPLY : -1);
+        if (ui.retry_output)
+            row(view, n++, tr("Retry preset settings"), RETRY_OUTPUT);
+        else
+            row(view, n++, ui.dirty ? tr("Apply changes") : tr("Nothing to apply"),
+                ui.dirty ? APPLY : -1);
         row(view, n++, tr("Reset to defaults"), RESET);
         list_toggle(row(view, n++, "", BYPASS), tr("Enabled"), !ui.draft.bypass);
         list_toggle(row(view, n++, "", PER_OUTPUT), tr("EQ per Output"), pod_value(POD_EQ_OUTPUT));
@@ -1062,7 +1218,11 @@ static int render(const void *unused) {
     } else if (ui.screen == PICK) {
         for (int i = 0; i < picks[ui.pick - BALANCE].rows; ++i) {
             double v = picks[ui.pick - BALANCE].first + picks[ui.pick - BALANCE].step * i;
-            if (ui.pick == BALANCE && i == 24)
+            if (ui.pick == STEREO_WIDTH && !i)
+                snprintf(text, sizeof(text), "%s", tr("Keep current"));
+            else if (ui.pick == STEREO_WIDTH)
+                snprintf(text, sizeof(text), "%d%%", width_percent(width_id(i - 1)));
+            else if (ui.pick == BALANCE && i == 24)
                 snprintf(text, sizeof(text), "%s", tr("Centre"));
             else if (ui.pick == BALANCE) /* L 12.0 dB to R 12.0 dB */
                 snprintf(text, sizeof(text), "%s %.1f dB", v < 0 ? "L" : "R", __builtin_fabs(v));
@@ -1077,7 +1237,7 @@ static int render(const void *unused) {
                NAMING) { /* the name in the edit over the title (below); the row is Done */
         row(view, n++, tr("Rename"), NAMED);
     } else if (ui.screen == CONFIRM && ui.previous == DELETES) {
-        snprintf(text, sizeof(text), tr("Delete %.100s? Confirm"), deleting());
+        snprintf(text, sizeof(text), tr("Delete %.100s? Confirm"), destination_file());
         fit(row(view, n++, text, YES));
         row(view, n++, tr("Cancel"), CANCEL);
     } else if (ui.screen == CONFIRM && ui.previous == HOME) {
@@ -1086,14 +1246,50 @@ static int render(const void *unused) {
     } else if (ui.screen == CONFIRM) {
         fit(row(view, n++, tr("Replace existing preset? Confirm"), YES));
         row(view, n++, tr("Cancel replacement"), CANCEL);
-    } else if (ui.screen == STOCKS) {
-        for (int i = 0; i < STOCK_N; ++i) row(view, n++, tr(stock_names[i]), i);
     } else if (ui.screen == SAVES) {
+        /* Not tr("Low") and tr("High"), Simple's sliders: a translation says bass and treble.
+         * Gain's words are stock's, Crossfeed's the ends of its Playback row's. */
+        static const char *const levels[] = { N_("Crossfeed: Off"), N_("Crossfeed: Low"),
+                                              N_("Crossfeed: Medium"), N_("Crossfeed: High") };
+        unsigned gain = ui.candidate.output_gain, feed = ui.candidate.crossfeed;
+        unsigned room = ui.candidate.surround;
+        const char *level = feed > 1 && room == SURROUND_ON + 1 ? tr("Paused")
+                            : feed                              ? tr(levels[feed - 1])
+                                                                : tr("Keep current");
+        const char *end = feed ? strstr(level, ": ") : 0;
+        row_dim(view, n++, tr("Output gain"),
+                gain ? tr_key(gain == 1 ? "gain_low" : "gain_high") : tr("Keep current"),
+                OUTPUT_GAIN, 0);
+        row_dim(view, n++, tr("Crossfeed"), end ? end + 2 : level, CROSSFEED, 0);
+        row_dim(view, n++, tr("Realistic Surround"),
+                !room                     ? tr("Keep current")
+                : room == 1               ? tr("Off")
+                : room == SURROUND_ON + 1 ? tr("On")
+                                          : tr("Paused"),
+                SURROUND, 0);
+        if (ui.candidate.width)
+            snprintf(value, sizeof(value), "%d%%", width_percent(ui.candidate.width - 1));
+        row_dim(view, n++, tr("Stereo Width"), ui.candidate.width ? value : tr("Keep current"),
+                STEREO_WIDTH, INTO);
+        unsigned mode = ui.candidate.width_mode, dynamics = ui.candidate.dynamics;
+        row_dim(view, n++, tr("Smart Width"),
+                !mode       ? tr("Keep current")
+                : mode == 1 ? tr("Off")
+                            : tr("On"),
+                WIDTH_MODE, 0);
+        row_dim(view, n++, tr("Dynamics"),
+                !dynamics       ? tr("Keep current")
+                : dynamics == 1 ? tr("Off")
+                                : tr_key(dynamics == 2 ? "gain_low" : "gain_high"),
+                DYNAMICS, 0);
+        if (ui.from_file) row_dim(view, n++, tr("Update"), ui.name, UPDATE_PRESET, LONG);
         for (int i = 0; i < 10; ++i) {
+            snprintf(value, sizeof(value), "Manual %02d", i + 1);
+            if (ui.from_file && !strcmp(value, ui.name)) continue; /* already offered as Update */
             snprintf(text, sizeof(text), tr("Save as Manual %02d"), i + 1);
             row(view, n++, text, i);
         }
-    } else {
+    } else if (has_file_rows()) {
         if (ui.screen == PRESETS) {
             row_dim(view, n++, tr("Stock presets"), 0, STOCK, INTO);
             row_dim(view, n++, tr("Import from SD /EQ"), 0, IMPORT, INTO);
@@ -1107,7 +1303,7 @@ static int render(const void *unused) {
         int last = ui.count ? (ui.count - 1) / FILE_PAGE : 0;
         if (ui.file_page < 0) ui.file_page = 0;
         if (ui.file_page > last) { /* the card lost the page's files: its last page, from the top */
-            ui.file_page = last, offset = 0;
+            ui.file_page = last, *offset = 0;
             widget_set_prop_int(view, "_ringnav_index", 0); /* set above, from the page that went */
         }
         /* Import all is one tick up from the first file, so a stray Centre imports one file */
@@ -1119,11 +1315,151 @@ static int render(const void *unused) {
         if (ui.file_page < last) row(view, n++, tr("Next page"), FILE_NEXT);
         for (int i = 0, start = ui.file_page * FILE_PAGE; i < FILE_PAGE && start + i < ui.count;
              ++i)
-            row_dim(view, n++, ui.names[start + i], 0, i, NAME);
+            row_dim(view, n++, ui.names[start + i], 0, first_file_id() + i, NAME);
     }
+    if (ui.screen == STOCKS)
+        for (int i = 0; i < STOCK_N; ++i) row(view, n++, tr(stock_names[i]), i);
+    return n;
+}
+
+/* The title bar's words: a message until the next action, else the screen's name, "" on the main
+ * one. */
+static void title_text(char *text, unsigned size) {
+    text[0] = 0;
+    if (ui.status[0])
+        snprintf(text, size, "%s", ui.status);
+    else if (ui.screen == CONFIRM && ui.previous == HOME)
+        snprintf(text, size, "%s", tr("Reset to defaults"));
+    else if (ui.screen == SAVES)
+        snprintf(text, size, "%s", tr("Save editor preset"));
+    else if (ui.screen == BAND)
+        snprintf(text, size, tr("Band %d"), ui.band + 1);
+    else if (ui.screen == PICK && ui.pick == GAIN)
+        snprintf(text, size, tr("Band %d Gain"), ui.band + 1);
+    else if (ui.screen == PICK && ui.pick == STEREO_WIDTH)
+        snprintf(text, size, "%s", tr("Stereo Width"));
+    else if (ui.screen == PICK)
+        snprintf(text, size, "%s", ui.pick == PREAMP ? tr("Preamp") : tr("Balance"));
+    else if (has_file_rows() && ui.count > FILE_PAGE)
+        snprintf(text, size, tr("Presets %d/%d"), ui.file_page + 1, (ui.count - 1) / FILE_PAGE + 1);
+    else if (ui.screen != HOME && ui.screen != ADJUST && ui.screen != NAMING)
+        snprintf(text, size, "%s", tr("Presets"));
+}
+
+/* The value or name in an edit over the title, after it so a tap reaches the edit, as the
+ * search fields': its bottom (page y 28) clears T9's top (page y 30), so the keyboard neither
+ * covers it nor moves the page. Under T9, as row 0, it showed nothing the user typed and lost
+ * the keys. Action text "done": stock edit_on_event acts on the keyboard's OK only for "done"
+ * (close the keyboard, then EVT_VALUE_CHANGED) or "next". Text input: typed() validates on
+ * Done, as stock's numeric edit rewrites unfinished decimals. */
+static void edit_open(void) {
+    peq_band *b = &ui.draft.bands[ui.band];
+    char s[256]; /* a whole name, as rename_preset reads it */
+    ui.edit = edit_create(ui.page);
+    if (ui.screen == NAMING)
+        snprintf(s, sizeof s, "%.*s", (int)strlen(destination_file()) - 4, destination_file());
+    else
+        snprintf(s, sizeof s, ui.adjust == QUALITY ? "%.2f" : "%.0f",
+                 ui.adjust == QUALITY ? b->q : b->frequency);
+    widget_set_text_utf8(ui.edit, s);
+    widget_on(ui.edit, EVT_VALUE_CHANGED, ui.screen == NAMING ? named : typed, 0);
+    if (ui.screen == ADJUST)
+        widget_on(ui.edit, EVT_FOCUS, focused, 0);
+    else {
+        /* The name opens with the keyboard up and the cursor where stock's text setter leaves
+         * it, at the end (0x62afd8). Stock's focus otherwise selects it all (an idle,
+         * 0x6263a0), so a key replaced the name. Done confirms an unchanged name too. */
+        widget_set_prop_int(ui.edit, "select_none_when_focused", 1);
+        widget_on(ui.edit, EVT_IM_ACTION, named, 0);
+        widget_set_focused(ui.edit, 1);
+    }
+}
+
+static int render(const void *unused) {
+    ui.timer = 0;
+    if (!ui.page) return 7;
+    stop_timer(&ui.keyboard_timer);
+    /* Release T9 before replacing its editing target, as the search fields do. */
+    if (ui.edit) {
+        ui.edit = 0; /* Ignore blur callbacks from the field being replaced. */
+        input_method_request(input_method(), 0);
+    }
+    if (ui.tab == SIMPLE) { /* the sliders' view, under the tabs */
+        ui.view = ui.graph = ui.edit = 0;
+        ui.rendered = -1;
+        widget_destroy_children(ui.page);
+        e3.view = widget_factory_create_widget(widget_factory(), "view", ui.page, 0, 0, 375, e3.h);
+        widget_on(e3.view, EVT_POINTER_DOWN, e3_touch, 0);
+        ui.bar = bar(ui.page, 0, 375);
+        e3_show();
+        return 7;
+    }
+    e3.view = 0;
+    int selection = 0, offset = 0;
+    int height = widget_get_prop_int(ui.page, "h", 320),
+        graph = ui.screen == HOME || ui.screen == BAND;
+    int head = graph * graph_head(), rh = page_h(48);
+    /* Whole rows only, so the last row is never clipped. */
+    int rows = (height - 48) / rh * rh;
+    int fresh = !(ui.view && ui.rendered == ui.screen),
+        reset_back = ui.screen == HOME && ui.rendered == CONFIRM && ui.previous == HOME;
+    if (!fresh) {
+        selection = widget_get_prop_int(ui.view, "_ringnav_index", 0);
+        offset = widget_get_prop_int(ui.view, "yoffset", 0);
+    } else if (ui.screen ==
+               PICK) { /* opens on the nearest row to the current value (Auto if on it), centred */
+        int last = picks[ui.pick - BALANCE].rows - 1;
+        double v = ui.pick != STEREO_WIDTH ? *picked()
+                   : ui.candidate.width    ? width_step(ui.candidate.width - 1) + 1
+                                           : 0;
+        double r = (v - picks[ui.pick - BALANCE].first) / picks[ui.pick - BALANCE].step + 0.5;
+        selection = r < 0 ? 0 : r > last ? last : (int)r;
+        if (ui.pick == PREAMP && on_auto())
+            selection = 0;
+        else if (ui.pick == PREAMP && !selection)
+            selection = 1;
+        offset = selection * rh - (rows - rh) / 2;
+        /* clang-format off */
+        offset = offset < 0 ? 0 : offset > (last + 1) * rh - rows ? (last + 1) * rh - rows : offset;
+        /* clang-format on */
+    } else if (ui.screen == SAVES && ui.rendered == PICK) {
+        selection = 3; /* back on Stereo Width */
+    } else if (ui.screen == CONFIRM) {
+        /* Cancel, as every confirm opens: a second Centre deletes or replaces nothing */
+        selection = 1;
+    }
+    if (reset_back) selection = 1; /* the Reset to defaults row, where the user was */
+    ui.rendered = ui.screen;
+    ui.edit = 0;
+    widget_destroy_children(ui.page);
+    /* No item_height: stock's layout (0x601434) would give the graph a row's height; the rows are
+     * the theme's high themselves. */
+    widget_t *list = list_view_create(ui.page, 0, 48, 375, rows);
+    /* The theme's default list_view is a light card; stock pages paint theirs black inline. */
+    widget_set_prop_int(list, "style:normal:bg_color", (int)0xff000000u);
+    widget_set_prop_int(list, "style:normal:border_color", 0);
+    widget_t *view = scroll_view_create(list, 0, 0, 375, rows);
+    ui.view = view;
+    widget_set_prop_int(view, "yslidable", 1);
+    widget_set_prop_int(view, "xslidable", 0);
+    widget_set_prop_int(view, "_ringnav_index", ui.tabs && ui.screen == HOME ? -1 : selection);
+    /* The graph heads the list and scrolls off with it. It takes no click, so ringnav's rows, row 0
+     * first, are the ones under it; peq_paint draws it from its own paint, inside the list's clip.
+     * A press on a band's ring drags its gain (graph_touch).
+     */
+    ui.drag = 0; /* a new view, which scrolls */
+    ui.graph =
+        graph ? widget_factory_create_widget(widget_factory(), "view", view, 0, 0, 375, head) : 0;
+    if (graph) {
+        curve();
+        widget_on(ui.graph, EVT_POINTER_DOWN, e3_touch, 0);
+        widget_on(ui.graph, EVT_POINTER_ABORT, e3_touch, 0);
+    }
+    int n = screen_rows(view, rh, fresh, &offset);
     widget_set_prop_int(view, "virtual_h", head + n * rh);
     /* ringnav keeps the selection above on a view whose row count it already knows. */
-    if (ui.screen == PICK || ui.screen == CONFIRM || reset_back)
+    if (ui.screen == PICK || ui.screen == CONFIRM || (ui.screen == SAVES && selection) ||
+        reset_back)
         widget_set_prop_int(view, "_ringnav_count", n);
     if (head + n * rh <
         rows) { /* short lists: shrink so the list's white background never shows below the rows */
@@ -1135,62 +1471,18 @@ static int render(const void *unused) {
      * main screen the bar otherwise shows the tabs (peq_paint). */
     widget_t *title = ui.screen == HOME ? bar(ui.page, 0, 375) : bar(ui.page, 8, 359);
     ui.bar = ui.screen == HOME ? title : 0;
-    text[0] = 0;
-    if (ui.status[0])
-        snprintf(text, sizeof(text), "%s", ui.status);
-    else if (ui.screen == CONFIRM && ui.previous == HOME)
-        snprintf(text, sizeof(text), "%s", tr("Reset to defaults"));
-    else if (ui.screen == BAND)
-        snprintf(text, sizeof(text), tr("Band %d"), ui.band + 1);
-    else if (ui.screen == PICK && ui.pick == GAIN)
-        snprintf(text, sizeof(text), tr("Band %d Gain"), ui.band + 1);
-    else if (ui.screen == PICK)
-        snprintf(text, sizeof(text), "%s", ui.pick == PREAMP ? tr("Preamp") : tr("Balance"));
-    else if ((ui.screen == IMPORTS || ui.screen == PRESETS || ui.screen == DELETES ||
-              ui.screen == RENAMES) &&
-             ui.count > FILE_PAGE)
-        snprintf(text, sizeof(text), tr("Presets %d/%d"), ui.file_page + 1,
-                 (ui.count - 1) / FILE_PAGE + 1);
-    else if (ui.screen != HOME && ui.screen != ADJUST && ui.screen != NAMING)
-        snprintf(text, sizeof(text), "%s", tr("Presets"));
+    char text[sizeof ui.status];
+    title_text(text, sizeof text);
     widget_set_text_utf8(title, text);
-    /* The value or name in an edit over the title, after it so a tap reaches the edit, as the
-     * search fields': its bottom (page y 28) clears T9's top (page y 30), so the keyboard neither
-     * covers it nor moves the page. Under T9, as row 0, it showed nothing the user typed and lost
-     * the keys. Action text "done": stock edit_on_event acts on the keyboard's OK only for "done"
-     * (close the keyboard, then EVT_VALUE_CHANGED) or "next". Text input: typed() validates on
-     * Done, as stock's numeric edit rewrites unfinished decimals. */
-    if (ui.screen == ADJUST || ui.screen == NAMING) {
-        peq_band *b = &ui.draft.bands[ui.band];
-        char s[256]; /* a whole name, as rename_preset reads it */
-        ui.edit = edit_create(ui.page);
-        if (ui.screen == NAMING)
-            snprintf(s, sizeof s, "%.*s", (int)strlen(deleting()) - 4, deleting());
-        else
-            snprintf(s, sizeof s, ui.adjust == QUALITY ? "%.2f" : "%.0f",
-                     ui.adjust == QUALITY ? b->q : b->frequency);
-        widget_set_text_utf8(ui.edit, s);
-        widget_on(ui.edit, EVT_VALUE_CHANGED, ui.screen == NAMING ? named : typed, 0);
-        if (ui.screen == ADJUST)
-            widget_on(ui.edit, EVT_FOCUS, focused, 0);
-        else {
-            /* The name opens with the keyboard up and the cursor where stock's text setter leaves
-             * it, at the end (0x62afd8). Stock's focus otherwise selects it all (an idle,
-             * 0x6263a0), so a key replaced the name. Done confirms an unchanged name too. */
-            widget_set_prop_int(ui.edit, "select_none_when_focused", 1);
-            widget_on(ui.edit, EVT_IM_ACTION, named, 0);
-            widget_set_focused(ui.edit, 1);
-        }
-    }
+    if (ui.screen == ADJUST || ui.screen == NAMING) edit_open();
     widget_invalidate_force(ui.page, 0);
     return 7; /* RET_REMOVE */
 }
 
-/* 0xRRGGBB and an alpha to a color_t, whose bytes are r, g, b, a. Shared with visualizer.c. */
+/* 0xRRGGBB and an alpha to a color_t, whose bytes are r, g, b, a. */
 unsigned rgba(unsigned c, unsigned a) { return a << 24 | (c & 255) << 16 | (c & 0xff00) | c >> 16; }
 
-/* UTF-8 s centred in x, y, w, h (draw_centred); a stray continuation byte is drawn as itself.
- * Shared with visualizer.c. */
+/* UTF-8 s centred in x, y, w, h (draw_centred); a stray continuation byte is drawn as itself. */
 void caption(canvas_t *canvas, const char *s, int x, int y, int w, int h, unsigned px,
              unsigned color) {
     unsigned wide[32], n = 0;
@@ -1300,10 +1592,11 @@ static int closed(void *ctx, event_t *event) {
     if (ctx != ui.page) return 0;
     stop_timer(&e3.press);
     e3_flush();
-    eq_state s;
-    if (eq_load(&s) && s.hold && (s.hold = 0, eq_save(&s))) peq_stock_eq(1);
+    end_comparison(1);
     memset(&e3, 0, sizeof e3);
-    if (ui.from_simple) ui.tab = SIMPLE, ui.from_simple = 0; /* reopens on Simple */
+    if (ui.from_simple) ui.tab = ui.origin ? ui.origin_tab : SIMPLE;
+    ui.from_simple = 0;
+    ui.origin = 0;
     ui.bar = 0;
     stop_timer(&ui.timer);
     stop_timer(&ui.keyboard_timer);
@@ -1347,6 +1640,7 @@ static void tab_to(int tab) {
     ui.tab = tab;
     ui.tabs = 1;
     ui.screen = HOME;
+    ui.retry_output = 0;
     ui.status[0] = 0;
     e3.focus = E3_TABS;
     e3.status = 0;
@@ -1375,6 +1669,7 @@ static widget_t *bar(widget_t *page, int x, int w) {
 static void page_load(void) {
     eq_state s;
     peq_preset edits = ui.draft;
+    ui.retry_output = 0;
     const char *output = eq_output_caption();
     eq_load(&s);
     ui.draft = s.peq;
@@ -1382,19 +1677,43 @@ static void page_load(void) {
      * to apply. */
     follow_auto();
     load(&s);
-    ui.named.bypass = ui.draft.bypass;
-    /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): no padding; named copies the draft */
-    if (memcmp(&ui.draft, &ui.named, sizeof(ui.named))) ui.applied[0] = 0; /* replaced since */
+    if (ui.applied[0]) {
+        /* Keep the preset's choices for Update while its curve still matches. */
+        ui.draft.width_mode = ui.named.width_mode;
+        ui.draft.dynamics = ui.named.dynamics;
+        ui.named.bypass = ui.draft.bypass;
+        /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): no padding in peq_preset */
+        if (memcmp(&ui.draft, &ui.named, sizeof(ui.named))) {
+            ui.applied[0] = 0;
+            ui.draft.width_mode = s.peq.width_mode;
+            ui.draft.dynamics = s.peq.dynamics;
+        }
+    }
     if (ui.dirty) {
         edits.bypass = ui.draft.bypass; /* live state, as load_draft */
         ui.draft = edits;
-    } else
+    } else {
         memcpy(ui.name, ui.applied, sizeof(ui.name));
+        ui.from_file = ui.name[0] && ui.applied_file;
+        ui.recall = 0;
+        /* A replacement awaiting confirmation belongs to the previous draft. */
+        if (ui.screen == CONFIRM && ui.previous == SAVES) ui.screen = SAVES;
+        if (ui.screen == PICK && ui.pick == STEREO_WIDTH) ui.screen = SAVES;
+        if (ui.screen == SAVES) ui.candidate = ui.draft;
+    }
     if (output) {
         e3.caption = 1;
         e3.status = output;
         snprintf(ui.status, sizeof(ui.status), "%s", output);
     }
+}
+
+static void preset_list(void) {
+    ui.tab = ADVANCED;
+    ui.screen = STOCKS;
+    ui.from_simple = 1;
+    ui.tabs = ui.file_page = 0;
+    ui.status[0] = 0;
 }
 
 /* Playback's EQ row: opens on the tab it was last on (ui.tab, zeroed to Simple at boot).
@@ -1409,6 +1728,10 @@ int peq_page_init(widget_t *page, void *context) {
     ui.tabs = 0;
     ui.dirty = 0;
     page_load();
+    if (context == &ui)
+        preset_list();
+    else
+        ui.origin = 0;
     e3.focus = E3_LOW;
     e3.h = widget_get_prop_int(page, "h", client_h());
     widget_on(page, EVT_DESTROY, closed, page);
@@ -1426,6 +1749,57 @@ int peq_page_init(widget_t *page, void *context) {
 void peq_page_replace(widget_t *old) {
     closed(old, 0);
     window_manager_close_window_force(window_manager(), old);
+}
+
+static int shortcut_ready(widget_t *top) {
+    if (!ui.page) return 1;
+    e3_done();
+    /* The save page can hold output choices without a band edit, even under Now Playing. */
+    if (!ui.edit && !ui.dirty && !e3.dirty && ui.screen == HOME) return 1;
+    shortcut_notice(top, e3.dirty ? e3.status : tr("Finish editing EQ first"));
+    return 0;
+}
+
+/* A short press restores the last mode on this output. An Off file has no
+ * mode to restore after a restart, so use its saved Advanced curve. Only an
+ * explicit preset pick recalls output settings. */
+void sound_eq_toggle(widget_t *top) {
+    if (!shortcut_ready(top)) return;
+    eq_state s;
+    if (eq_edit(&s)) {
+        int mode = g_equalizer_flag ? s.mode : EQ_OFF;
+        s.mode = mode ? EQ_OFF : last_eq ? last_eq : EQ_PEQ;
+        s.hold = mode == EQ_3;
+        if (switch_eq(&s, 0)) {
+            if (mode) last_eq = mode;
+            panel_hold = s.hold;
+            return;
+        }
+    }
+    shortcut_notice(top, tr("Switch failed; EQ unchanged"));
+}
+
+int sound_eq_close(void) {
+    /* A failed write waits for the next close or output change. */
+    if (panel_hold && end_comparison(peq_chained)) panel_hold = 0;
+    return !panel_hold;
+}
+
+void peq_presets(widget_t *top) {
+    if (ui.page == top && ui.from_simple) {
+        action((void *)(long)BACK, 0);
+        return;
+    }
+    if (!shortcut_ready(top)) return;
+    if (ui.page && ui.page != top) peq_page_replace(ui.page);
+    ui.origin = top;
+    ui.origin_tab = ui.tab;
+    if (ui.page) {
+        stop_timer(&e3.press);
+        preset_list();
+        rearm(&ui.timer, render, 1);
+    } else
+        navigator_to_with_context("playset/equalizer_page", &ui);
 }
 
 /* The sliders' travel, under their names and over their values, which stay clear of the iPod
@@ -1451,9 +1825,9 @@ static int e3_flush(void) {
     stop_timer(&e3.save);
     if (!e3.dirty) return 1;
     eq_state s;
-    eq_load(&s);
+    int read = eq_edit(&s);
     e3_preset(&s.eq3);
-    if (!eq_save(&s)) {
+    if (!read || !eq_save(&s)) {
         e3.status = tr("Save failed; EQ unchanged"); /* kept dirty: the next edit tries again */
         return 0;
     }
@@ -1486,11 +1860,11 @@ static void e3_done(void) {
  * comparing against bypass is not suddenly louder; turning a playing PEQ off holds nothing. */
 static void e3_switch(int on) {
     eq_state s;
-    eq_load(&s);
+    int read = eq_edit(&s);
     e3_preset(&s.eq3);
     s.mode = on ? EQ_3 : EQ_OFF;
     s.hold = !on && e3.on;
-    if (!eq_commit(&s)) {
+    if (!read || !eq_commit(&s)) {
         e3.status = tr("Switch failed; EQ unchanged");
         return;
     }
@@ -1505,15 +1879,11 @@ static void e3_take(void) {
     if (ui.draft.bypass) e3.adjusting = 1; /* not over a PEQ the switch failed to stop */
 }
 
-/* Advanced's Stock presets screen, from Simple; unsaved gains keep Simple (as tab_to). */
+/* The stock list with saved presets above it. Unsaved gains keep Simple (as tab_to). */
 static void e3_presets(void) {
     e3_done();
     if (e3.dirty) return;
-    ui.tab = ADVANCED;
-    ui.screen = STOCKS;
-    ui.from_simple = 1;
-    ui.tabs = ui.file_page = 0;
-    ui.status[0] = 0;
+    preset_list();
     if (!ui.timer) ui.timer = timer_add(render, 0, 1); /* not inside the press's own widget */
 }
 
@@ -1629,6 +1999,7 @@ static int graph_touch(int type, int x, int y) {
     b->gain = g;
     ui.band = ui.drag - 1;
     ui.dirty = 1;
+    ui.retry_output = 0;
     ui.status[0] = 0;
     curve();
     widget_invalidate_force(ui.graph, 0);
@@ -1654,11 +2025,11 @@ static int e3_touch(void *ctx, event_t *event) {
         }
         e3.focus = E3_LOW + (xy[0] < 125 ? 0 : xy[0] < 250 ? 1 : 2);
         e3_take();
-        e3.dragging = 1;
+        e3.dragging = ui.draft.bypass; /* as adjusting: not over a PEQ the switch failed to stop */
     }
     if (type == EVT_POINTER_UP_BEFORE)
         e3_done();
-    else {
+    else if (e3.dragging) {
         double half = (e3_bottom() - e3_top()) / 2.0,
                g = ((int)((e3_top() + e3_bottom()) / 2) - xy[1]) * E3_MAX / half;
         e3_set(e3.focus - E3_LOW, (int)(g * 2 + (g < 0 ? -0.5 : 0.5)) / 2.0);

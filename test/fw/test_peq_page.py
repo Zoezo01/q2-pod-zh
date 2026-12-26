@@ -4,11 +4,13 @@ touches, Return, closing), eq_key and peq_paint, with ringnav's real list_toggle
 between, and the EQ state on a card of fopen and friends. EQ per Output (eq_output) too. test_misc.py has
 the page's rules a function at a time; test/peq.py the same flows through its own shim."""
 import ctypes as C
+import re
 import struct
 
 import pytest
 
-from conftest import Dirent, O
+from conftest import Config, Dirent, O
+from test_language import COPY, lang, lines  # noqa: F401
 from test_nav_paint import rgb_of as rgb
 from test_nav_painters import bright, i32
 
@@ -37,7 +39,9 @@ class Band(C.Structure):
 
 class Preset(C.Structure):
     _fields_ = [('count', C.c_int), ('bypass', C.c_int), ('preamp', C.c_double), ('bands', Band * BANDS),
-                ('balance', C.c_double), ('automatic', C.c_int), ('spare', C.c_int)]
+                ('balance', C.c_double), ('automatic', C.c_ushort), ('width_mode', C.c_ubyte), ('dynamics', C.c_ubyte),
+                ('output_gain', C.c_ubyte), ('width', C.c_ubyte),
+                ('crossfeed', C.c_ubyte), ('surround', C.c_ubyte)]
 
 
 class EqState(C.Structure):
@@ -49,7 +53,9 @@ class Ui(C.Structure):
                 *((k, C.c_int) for k in 'screen band step count previous rendered dirty pick adjust tries capacity file_page tab tabs channel from_simple'.split()),
                 ('typed', C.c_double), ('draft', Preset), ('candidate', Preset), ('named', Preset), ('names', C.c_void_p),
                 ('destination', C.c_char * 600), ('status', C.c_char * 256), ('name', C.c_char * 256), ('applied', C.c_char * 256),
-                ('curve', (C.c_float * GRAPH_W) * 2), ('drag', C.c_int)]
+                ('curve', (C.c_float * GRAPH_W) * 2), ('drag', C.c_int),
+                ('from_file', C.c_int), ('applied_file', C.c_int), ('recall', C.c_int), ('retry_output', C.c_int),
+                ('origin', C.c_void_p), ('origin_tab', C.c_int)]
 
 
 class E3(C.Structure):
@@ -67,16 +73,28 @@ class Card:
         fw.mock('fw_fread', self.fread)
         fw.mock('fw_fwrite', self.fwrite)
         fw.mock('fw_fclose', self.fclose)
-        fw.mock('fw_rename', lambda old, new, *_: self.files.__setitem__(C.string_at(new).decode(), self.files.pop(C.string_at(old).decode())))
+        fw.mock('fw_rename', self.rename)
         fw.mock('fw_unlink', lambda path, *_: 0 if self.files.pop(C.string_at(path).decode(), None) is not None else -1)
-        fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in self.files else -1)
+        self.errno = fw.fn('fw___errno_location', C.POINTER(C.c_int))
+        fw.mock('fw_access', self.access)
         fw.mock('fw_opendir', self.opendir)
         fw.mock('fw_readdir', lambda d, *_: next(self.dirs[d], 0))
         fw.mock('fw_mkdir', lambda path, *_: self.folders.add(C.string_at(path).decode()))
 
+    def rename(self, old, new, *_):
+        self.files[C.string_at(new).decode()] = self.files.pop(C.string_at(old).decode())
+        return 0
+
+    def access(self, path, *_):
+        if C.string_at(path).decode() in self.files:
+            return 0
+        self.errno()[0] = 2  # ENOENT
+        return -1
+
     def fopen(self, path, mode, *_):
         path, mode = C.string_at(path).decode(), C.string_at(mode).decode()
         if 'w' in mode and self.fail_writes or 'r' in mode and path not in self.files:
+            self.errno()[0] = 28 if 'w' in mode else 2  # ENOSPC, ENOENT
             return 0
         self.folders.add(path.rpartition('/')[0])
         handle = 0x2000 + len(self.open) + len(self.files)
@@ -174,6 +192,8 @@ class Page:
         fw.mock('timer_add', lambda fn, ctx, ms, *_: self.timers.append((fn, i32(ms))) or len(self.timers))
         fw.mock('timer_remove', lambda timer, *_: self.removed.add(timer))
         fw.mock('time_now_ms', lambda *_: self.now)
+        stock = {b'gain_low': C.create_string_buffer(b'Low'), b'gain_high': C.create_string_buffer(b'High')}
+        fw.mock('stock_locale_tr_trampoline', lambda info, key, *_: C.addressof(stock[k]) if (k := C.string_at(key)) in stock else key)
         self.im, self.keyboard, self.panel = C.create_string_buffer(0x20), 0, 0
         fw.mock('input_method', lambda *_: C.addressof(self.im))
         fw.mock('input_method_request', self.request)
@@ -540,7 +560,7 @@ def test_a_file_s_name_too_long_for_its_row_ellipsises_in_the_box_a_plain_row_s_
     name = 'LETSHUOER DEFIANT-to-iBASSO Exemplar'
     p = page(fw, files={f'{SAVED}/{name}.peq': b'x', f'{IMPORT}/{name}.txt': b'Preamp: -3 dB\n'}).advanced()
     p.click('Presets', 'Save editor preset')
-    plain = p.children(p.rows()[0][1])[0]  # Save as Manual 01: a row's plain label
+    plain = p.children(dict(p.rows())['Save as Manual 01'])[0]
     x, _, w, _ = struct.unpack_from('<4i', p.blocks[plain], 0)
     assert style[plain] == 's_label_white20l'
     p.ret()
@@ -678,6 +698,38 @@ def test_a_gain_picked_for_an_off_band_turns_it_on_with_its_channels(fw):
     assert p.captions()[:2] == ['Band On', 'Channels Right']
 
 
+def test_a_gain_picked_for_a_band_in_use_keeps_its_side_and_other_picks_turn_none_on(fw):
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6, enabled=2))).advanced()
+    p.click('1  ')
+    assert p.captions()[:2] == ['Band On', 'Channels Left']
+    p.click('Gain', '+3.0 dB')
+    assert p.captions()[:2] == ['Band On', 'Channels Left']
+    p.click('Band')  # off
+    p.ret()
+    p.click('Balance', 'R 1.0 dB', 'Preamp', '-3.0 dB', '1  ')
+    assert p.captions()[0] == 'Band Off'
+
+
+def bands_shown(p):
+    return [int(m[1]) for text in p.captions() if (m := re.match(r'(\d+)  ', text))]
+
+
+def test_every_band_of_a_long_preset_is_on_the_page_with_one_to_spare(fw):
+    """docs/internals.md: ten band rows, plus a spare past the last used band, up to 30."""
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6, count=12))).advanced()
+    assert bands_shown(p) == list(range(1, 14))
+    p.click('12  ', 'Gain', '+2.0 dB')
+    p.ret()
+    p.click('13  ', 'Gain', '+1.0 dB')
+    p.ret()
+    assert bands_shown(p) == list(range(1, 15))
+    p.click('Apply changes')
+    s = p.card.state()
+    assert s.peq.count == 13 and [s.peq.bands[k].gain for k in (0, 11, 12)] == [6, 2, 1]
+    full = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6, count=BANDS))).advanced()
+    assert bands_shown(full) == list(range(1, BANDS + 1))
+
+
 def test_a_card_app_s_preset_under_an_open_band_takes_none_of_its_channels(fw):
     p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6))).advanced()
     p.click('1  ', 'Channels', 'Channels', 'Band')
@@ -772,6 +824,20 @@ def test_a_render_lets_t9_go_before_replacing_its_edit(fw):
     assert requests[-1] == 0 and p.edit() != old and p.ui.keyboard_timer == 0
 
 
+def test_the_keyboards_ok_takes_the_name_typed(fw):
+    """Stock's edit acts on it (closes the keyboard, then EVT_VALUE_CHANGED) only when its action text is done or next."""
+    p = page(fw, files={f'{SAVED}/Rock.peq': b'x'}).advanced()
+    props: dict[tuple[int, bytes], bytes] = {}
+    fw.mock('widget_set_prop_str', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.string_at(v)))
+    p.click('Presets', 'Rename a preset', 'Rock.peq')
+    edit = p.edit()
+    p.text[edit] = 'Jazz'
+    if props.get((edit, b'action_text'), b'') in (b'done', b'next'):
+        p.handler(edit, EVT_VALUE_CHANGED)()
+        p.settle()
+    assert f'{SAVED}/Jazz.peq' in p.card.files and p.title() == 'Renamed to Jazz'
+
+
 @pytest.mark.parametrize('pick, value, title, rows, row', (('Balance', 0, 'Balance', 49, 24), ('Balance', -3, 'Balance', 49, 18),
                                                           ('Preamp', None, 'Preamp', 74, 0), ('Preamp', -3, 'Preamp', 74, 31)))
 def test_a_picker_opens_centred_on_its_value(fw, pick, value, title, rows, row):
@@ -791,6 +857,13 @@ def test_a_picker_opens_centred_on_its_value(fw, pick, value, title, rows, row):
         assert p.captions()[0] == 'L 12.0 dB' and p.captions()[24] == 'Centre' and p.captions()[-1] == 'R 12.0 dB'
     else:
         assert p.captions()[0].startswith('Auto (') and p.captions()[1] == '+12.0 dB' and p.captions()[-1] == '-24.0 dB'
+
+
+def test_the_width_picked_leaves_the_wheel_on_its_row(fw):
+    p = page(fw).advanced()
+    p.click('Presets', 'Save editor preset', 'Stereo Width', '140%')
+    at, count = (p.props[(p.ui.view, k)] for k in ('_ringnav_index', '_ringnav_count'))
+    assert p.captions()[at] == 'Stereo Width 140%' and count == len(p.rows())  # another count, and ringnav starts at the top
 
 
 def test_a_picked_preamp_at_its_top_opens_on_its_row_not_auto(fw):
@@ -860,15 +933,43 @@ def test_a_page_the_card_no_longer_fills_is_its_last(fw):
 def test_saving_offers_ten_slots_and_asks_before_replacing(fw):
     p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6))).advanced()
     p.click('Presets', 'Save editor preset')
-    assert p.captions() == [f'Save as Manual {k:02}' for k in range(1, 11)] and p.title() == 'Presets'
+    options = ('Output gain', 'Crossfeed', 'Realistic Surround', 'Stereo Width', 'Smart Width', 'Dynamics')
+    assert p.captions()[:6] == [f'{label} Keep current' for label in options]
+    assert p.captions()[6:] == [f'Save as Manual {k:02}' for k in range(1, 11)] and p.title() == 'Save editor preset'
     p.click('Save as Manual 03')
     assert f'{SAVED}/Manual 03.peq' in p.card.files and p.title() == 'Preset saved; active EQ unchanged'
-    p.click('Save as Manual 03')
+    assert 'Save as Manual 03' not in p.captions()
+    p.click('Update Manual 03')
     assert p.captions() == ['Replace existing preset? Confirm', 'Cancel replacement'] and p.ui.screen == CONFIRM
     assert p.props[(p.ui.view, '_ringnav_index')] == 1  # it opens on Cancel, as every confirm does
     assert p.props[(p.ui.view, '_ringnav_count')] == 2  # which the list keeps only on a view it knows the rows of
     p.click('Cancel replacement')
     assert p.ui.screen == SAVES
+
+
+def fail_lookup(fw, card, destination, error):
+    def lookup(path, *_):
+        if C.string_at(path).decode() != destination:
+            return card.access(path)
+        card.errno()[0] = error
+        return -1
+    fw.mock('fw_access', lookup)
+
+
+def test_a_failed_slot_lookup_never_bypasses_replace_confirmation(fw):
+    path = f'{SAVED}/Manual 01.peq'
+    p = page(fw, files={path: b'mine'}).advanced()
+    p.click('Presets', 'Save editor preset')
+    fail_lookup(fw, p.card, path, 5)  # EIO
+    p.click('Save as Manual 01')
+    assert p.title() == 'Save failed; settings unchanged' and p.ui.screen == SAVES
+    assert p.card.files[path] == b'mine' and path + '.tmp' not in p.card.files
+    fw.mock('fw_access', p.card.access)
+    p.click('Save as Manual 01')
+    assert p.ui.screen == CONFIRM and p.card.files[path] == b'mine'
+    p.click('Replace existing preset? Confirm')
+    assert p.title() == 'Preset saved; active EQ unchanged'
+    assert p.card.files[path].startswith(b'Q2PEQ02\0')
 
 
 def test_a_failed_save_says_so(fw):
@@ -877,6 +978,120 @@ def test_a_failed_save_says_so(fw):
     p.card.fail_writes = True
     p.click('Save as Manual 01')
     assert p.title() == 'Save failed; settings unchanged' and f'{SAVED}/Manual 01.peq' not in p.card.files
+
+
+@pytest.mark.parametrize('call', ['fw_fwrite', 'fw_fflush', 'fw_fclose', 'fw_rename'])
+def test_a_write_that_fails_part_way_keeps_the_last_good_file_and_is_never_called_saved(fw, call):
+    """docs/internals.md: written whole (.tmp, fsync, rename), and a failed save says so. The card or the flash fills up
+    after the file was opened: a preset, the EQ that plays and a card app's request each keep what was there."""
+    path = f'{SAVED}/Manual 01.peq'
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6)), {path: b'Q2PEQ02\0' + bytes(peak(fw, 2))}).advanced()
+    p.click('1  ', 'Gain', '+3.0 dB')
+    p.ret()
+    card, kept = p.card, dict(p.card.files)
+
+    def on_the_q2(f):
+        return card.open[f][0].startswith('/mnt/')  # not the app's answer, in /tmp
+
+    def close(f, *_):
+        failed = on_the_q2(f)
+        card.fclose(f)
+        return -failed
+
+    fw.mock(call, {
+        'fw_fwrite': lambda data, size, n, f, *_: card.fwrite(data, size, n // 2 if n > 8 and on_the_q2(f) else n, f),
+        'fw_fflush': lambda f, *_: -on_the_q2(f),
+        'fw_fclose': close,
+        'fw_rename': lambda old, new, *_: -1 if C.string_at(new).startswith(b'/mnt/') else card.rename(old, new)}[call])
+    p.click('Presets', 'Save editor preset', 'Save as Manual 01', 'Replace existing preset? Confirm')
+    assert p.title() == 'Save failed; settings unchanged' and card.files == kept
+    p.ret()
+    p.ret()
+    p.click('Apply changes')
+    assert p.title() == 'Apply failed; active EQ unchanged' and card.files == kept
+    assert ask(fw, card, b'a1\nFilter 1: ON PK Fc 2000 Hz Gain 1 dB Q 1\n') == b"a1 error Couldn't save the EQ\n"
+    assert card.files[ACTIVE] == kept[ACTIVE] and not fw.calls('stock_eq_trampoline')
+
+
+EDITS = {  # each edit that saves the whole EQ state, and whether it says it was saved
+    '3EQ slider': lambda fw, p: fw.fn('peq_ui__e3_flush', C.c_int)() == 1,
+    '3EQ switch': lambda fw, p: (fw.fn('peq_ui__e3_switch', None, C.c_int)(1), p.e3.status != b'Switch failed; EQ unchanged')[1],
+    'Apply': lambda fw, p: not fw.fn('peq_ui__apply', C.c_char_p, C.c_int)(0),
+    'PEQ switch': lambda fw, p: (p.click('Enabled'), p.title() != 'Switch failed; EQ unchanged')[1],
+    'card app': lambda fw, p: not fw.fn('eq_set', C.c_char_p, C.c_void_p, C.c_int)(None, EQ_OFF),
+}
+
+
+def edited(fw, s):
+    """Advanced over the saved state s, a slider's and a band's gain changed and not saved yet."""
+    p = page(fw, s).advanced()
+    p.e3.gain[0], p.e3.dirty, p.ui.draft.bands[0].gain, p.ui.dirty = 5, 1, 4, 1
+    return p
+
+
+def unreadable(fw, card, error, name=ACTIVE):
+    """name fails to open for reading with errno error, or with error None opens and fails its reads."""
+    def fopen(path, mode, *_):
+        if C.string_at(path) == name.encode() and b'r' in C.string_at(mode) and error:
+            card.errno()[0] = error
+            return 0
+        return card.fopen(path, mode)
+    bad = lambda f: f in card.open and card.open[f][0] == name
+    fw.mock('fw_fopen', fopen)
+    fw.mock('fw_fread', lambda out, size, n, f, *_: 0 if not error and bad(f) else card.fread(out, size, n, f))
+    fw.mock('fw_ferror', lambda f, *_: int(not error and bad(f)))
+
+
+def readable(fw, card):
+    fw.mock('fw_fopen', card.fopen)
+    fw.mock('fw_fread', card.fread)
+    fw.mock('fw_ferror', lambda *_: 0)
+
+
+@pytest.mark.parametrize('error', [24, 12, 5, None], ids=['EMFILE', 'ENOMEM', 'EIO', 'a failed read'])
+@pytest.mark.parametrize('edit', EDITS)
+def test_an_edit_isnt_saved_over_an_eq_that_cant_be_read(fw, edit, error):
+    """Each edit reads the saved state, changes its part and saves it whole. With the read failed it went on from the
+    defaults, so a slider's save lost the PEQ's bands and Apply the 3EQ's gains. It says it wasn't saved, the file stays
+    as it was, and the same edit goes through once the file reads again, with the rest of the state kept."""
+    p = edited(fw, state(fw, EQ_PEQ, gains=(3, -2, 1), peq=peak(fw, 6)))
+    if edit == 'card app':
+        p.e3.dirty = 0  # a slider's unsaved gain is saved first, and would stop it there
+    before = dict(p.card.files)
+    unreadable(fw, p.card, error)
+    assert not EDITS[edit](fw, p)
+    assert p.card.files == before
+    readable(fw, p.card)
+    if edit != '3EQ slider':
+        p.e3.status = None
+    assert EDITS[edit](fw, p)
+    after = p.card.state()
+    assert after.eq3.bands[1].gain == -2 and after.eq3.bands[2].gain == 1
+    assert after.peq.bands[0].gain == (4 if edit == 'Apply' else 6)
+
+
+@pytest.mark.parametrize('held', [None, b'junk'], ids=['no file', 'no record'])
+@pytest.mark.parametrize('edit', EDITS)
+def test_an_edit_replaces_a_missing_or_damaged_eq(fw, edit, held):
+    p = edited(fw, state(fw, EQ_PEQ, peq=peak(fw, 6)))
+    del p.card.files[ACTIVE]
+    if held:
+        p.card.files[ACTIVE] = held
+    assert EDITS[edit](fw, p) and p.card.state()
+
+
+@pytest.mark.parametrize('error, aside', [(5, True), (None, True), (24, False)], ids=['EIO', 'a failed read', 'EMFILE'])
+def test_an_eq_that_stays_unreadable_is_set_aside_at_the_third_edit(fw, error, aside):
+    """So the EQ can be changed again (blob_load), with the old file kept; a Q2 short of descriptors sets nothing aside."""
+    p = edited(fw, state(fw, EQ_PEQ, peq=peak(fw, 6)))
+    before = p.card.files[ACTIVE]
+    unreadable(fw, p.card, error)
+    slider = EDITS['3EQ slider']
+    assert [slider(fw, p) for _ in range(3)] == [False, False, aside]
+    if aside:
+        assert p.card.files[ACTIVE + '.bad'] == before and p.card.state().eq3.bands[0].gain == 5
+    else:
+        assert p.card.files[ACTIVE] == before and ACTIVE + '.bad' not in p.card.files
 
 
 def test_deleting_asks_then_deletes(fw):
@@ -923,7 +1138,7 @@ def test_a_failed_delete_says_so(fw):
 
 
 def test_the_stock_presets(fw):
-    p = page(fw).advanced()
+    p = page(fw, files={f'{SAVED}/Mix.peq': b'x'}).advanced()
     p.click('Presets', 'Stock presets')
     assert p.captions() == ['Pop', 'Rock', 'Dance', 'Blues', 'Metal', 'Vocal', 'Classical', 'Jazz']
     p.click('Jazz')
@@ -969,6 +1184,31 @@ def test_import_all_saves_the_new_names_and_counts_the_rest(fw):
     assert p.card.files[f'{SAVED}/c.peq'] == b'mine' and p.ui.screen == IMPORTS
     assert not [n for n in p.card.files if n.endswith('.tmp')]
     assert p.title() == 'Imported 1; 1 already saved; 1 failed'
+
+
+@pytest.mark.parametrize('export', (False, True), ids=('import', 'export'))
+def test_a_failed_destination_lookup_skips_only_that_preset_and_counts_a_failure(fw, export):
+    source, target = f'{IMPORT}/{{}}.txt', f'{SAVED}/{{}}.peq'
+    data = b'Preamp: -3 dB\nFilter 1: ON PK Fc 500 Hz Gain -3 dB Q 2\n'
+    if export:
+        source, target = target, source
+        data = b'Q2PEQ02\0' + bytes(default(fw))
+    old, new = target.format('a'), target.format('b')
+    room(fw)
+    p = page(fw, files={**MOUNTED, source.format('a'): data, source.format('b'): data, old: b'mine'}).advanced()
+    p.click('Presets')
+    if not export:
+        p.click('Import from SD /EQ')
+    action = 'Export to SD /EQ' if export else 'Import all'
+    fail_lookup(fw, p.card, old, 13)  # EACCES
+    p.click(action)
+    assert p.title() == ('Exported 1; 0 already there; 1 failed' if export else 'Imported 1; 0 already saved; 1 failed')
+    assert p.card.files[old] == b'mine' and p.card.files[new]
+    assert not any(name.endswith('.tmp') for name in p.card.files)
+    fw.mock('fw_access', p.card.access)
+    p.click(action)
+    assert p.title() == ('Exported 0; 2 already there; 0 failed' if export else 'Imported 0; 2 already saved; 0 failed')
+    assert p.card.files[old] == b'mine'
 
 
 def test_import_all_writes_at_most_the_page_shown(fw):
@@ -1030,6 +1270,35 @@ def test_export_then_import_all_gives_the_presets_back(fw):
         for g, w in zip(got.bands[:got.count], want.bands[:want.count]):
             assert (g.enabled, g.type, g.gain) == (w.enabled, w.type, w.gain)
             assert g.frequency == pytest.approx(w.frequency, rel=1e-14) and g.q == pytest.approx(w.q, rel=1e-14)
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_export_counts_a_preset_once_it_is_on_the_card_under_its_name(fw, fails):
+    """The page's "Exported" is when the card comes out. FAT writes a renamed file's first cluster and size with its
+    inode, up to half a minute later, so each file is synced under its name; one that can't be counts as failed and is
+    gone, as the next export keeps any file it finds."""
+    x = b'Q2PEQ02\0' + bytes(default(fw))
+    names = ['Björk', 'Rock 100%']
+    p = page(fw, files={**MOUNTED, **{f'{SAVED}/{n}.peq': x for n in names}}).advanced()
+    events, rename = [], p.card.rename
+    fw.mock('fw_fileno', lambda f, *_: f)
+    def sync(f, *_):
+        path = p.card.open[f][0]
+        events.append(('sync', path))
+        return -(fails and path == f'{IMPORT}/Björk.txt')
+    fw.mock('fw_fsync', sync)
+    fw.mock('fw_rename', lambda old, new, *_: events.append(('rename', C.string_at(new).decode())) or rename(old, new))
+    p.click('Presets', 'Export to SD /EQ')
+    for n in names:
+        file = f'{IMPORT}/{n}.txt'
+        assert [e for e in events if e[1].startswith(file)] == [('sync', file + '.tmp'), ('rename', file), ('sync', file)]
+    assert C.string_at(fw.calls('fw_fopen')[-1][1][0]).decode() == IMPORT  # the folder, new to the card as well
+    assert p.title() == ('Exported 1; 0 already there; 1 failed' if fails else 'Exported 2; 0 already there; 0 failed')
+    assert (f'{IMPORT}/Björk.txt' in p.card.files) == (not fails) and not p.card.open
+    fw.mock('fw_fsync', lambda *_: 0)
+    p.click('Export to SD /EQ')
+    assert p.title() == ('Exported 1; 1 already there; 0 failed' if fails else 'Exported 0; 2 already there; 0 failed')
+    assert all(p.card.files[f'{IMPORT}/{n}.txt'].startswith(b'Preamp: ') for n in names)
 
 
 def test_export_keeps_a_file_already_on_the_card(fw):
@@ -1108,6 +1377,23 @@ def test_the_switch_and_per_output_rows(fw):
     assert ('Q2POD', 'EQOUTPUT', 1) in p.config and 'EQ per Output On' in p.captions()
 
 
+def test_a_per_output_switch_that_can_t_be_saved_changes_nothing(fw):
+    """Shown off and its owner forgotten, it would be on again after a restart and give the output its old EQ back."""
+    own = f'{OUTPUTS}/owner'
+    card = Card(fw, {ACTIVE: saved(state(fw, EQ_3, gains=(5, 0, 0))), own: b'Q2OWNER\0' + b'usb'.ljust(20, b'\0')})
+    p = Page(fw, card, {('Q2POD', 'EQOUTPUT'): '1'}).advanced()
+    files = dict(card.files)
+    fw.mock('write_int_config', lambda *_: -1)
+    p.click('EQ per Output')
+    assert 'EQ per Output On' in p.captions() and p.ui.status == b'Could not save setting' and card.files == files
+    fw.mock('write_int_config', lambda *_: 0)
+    p.click('EQ per Output')
+    assert 'EQ per Output Off' in p.captions() and own not in card.files
+    fw.mock('write_int_config', lambda *_: -1)
+    p.click('EQ per Output')
+    assert 'EQ per Output Off' in p.captions() and p.ui.status == b'Could not save setting'
+
+
 # Closing.
 
 def test_closing_saves_simple_s_gains_and_ends_the_held_comparison(fw):
@@ -1118,6 +1404,54 @@ def test_closing_saves_simple_s_gains_and_ends_the_held_comparison(fw):
     assert s.hold == 0 and list(s.eq3.bands[k].gain for k in range(3)) == [3, 2, 0] and fw.calls('stock_eq_trampoline')
     assert p.ui.page is None and p.ui.view is None and p.ui.names is None and p.e3.view is None
     assert p.key(KEY_NEXT) == 0  # nothing open
+
+
+def test_closing_on_the_off_comparison_gives_the_full_level_back_at_once(fw):
+    """docs/manual/guide.html: Off keeps the headroom cut while the page is open. With nothing left to save, closing
+    still ends it, and the player hears of it after the file says so."""
+    p = page(fw, state(fw, EQ_OFF, hold=1, gains=(3, 0, 0))).open()
+    told = []
+    fw.mock('stock_eq_trampoline', lambda *_: told.append(p.card.state().hold))
+    p.handler(p.page, EVT_DESTROY)()
+    assert p.card.state().hold == 0 and told == [0]
+
+
+def reopen(p):
+    """The page left, then opened again on the tab it was on."""
+    p.handler(p.page, EVT_DESTROY)()
+    return p.open()
+
+
+def test_a_preset_only_looked_at_is_gone_once_the_page_is_left(fw):
+    """Unapplied edits are the page's alone, and docs/manual/guide.html: later band edits leave a preset's output
+    settings alone. Pair, loaded and edited but not applied, must not come with the next edit of what plays, nor may
+    that edit put back the High gain its own preset chose once and the user has turned off since."""
+    plays, pair = peak(fw, 5), peak(fw, 2)
+    plays.output_gain, plays.crossfeed = 2, 4
+    pair.output_gain, pair.crossfeed = 2, 3
+    p = page(fw, state(fw, EQ_PEQ, peq=plays), {f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(pair)}).advanced()
+    p.click('Presets', 'Pair.peq')
+    assert p.title() == 'Apply will select High gain'
+    p.click('1  ', 'Gain', '+1.0 dB')
+    reopen(p)
+    assert p.ui.draft.bands[0].gain == 5 and 'Nothing to apply' in p.captions()
+    p.click('1  ', 'Gain', '+4.0 dB')
+    p.ret()
+    p.click('Apply changes')
+    s = p.card.state()
+    assert p.title() == 'Applied' and (s.peq.bands[0].gain, s.peq.output_gain, s.peq.crossfeed) == (4, 2, 4)
+    assert not p.config and not fw.calls('mclSetGainMode')
+
+
+def test_the_file_that_plays_is_still_known_after_a_switch_and_another_file_s_delete(fw):
+    preset = b'Q2PEQ02\0' + bytes(peak(fw))
+    p = page(fw, files={f'{SAVED}/Desk.peq': preset, f'{SAVED}/Other.peq': preset}).advanced()
+    p.click('Presets', 'Desk.peq', 'Apply changes', 'Enabled')
+    p.click('Presets', 'Delete a preset', 'Other.peq', 'Delete Other.peq? Confirm')
+    reopen(p)
+    assert 'Enabled Off' in p.captions() and 'Presets Desk' in p.captions()
+    p.click('Presets', 'Save editor preset')
+    assert p.captions()[6] == 'Update Desk'
 
 
 def test_a_page_replaced_lets_go_at_once_and_its_late_destroy_leaves_the_new_one(fw):
@@ -1165,6 +1499,141 @@ def test_closing_frees_the_preset_list(fw):
 
 # Simple's tab.
 
+def shortcut_presets(p):
+    wm = p.new(0, 0, 0, 375, 320)
+    origin = p.new(wm, 0, 0, 375, 290)
+    p.fw.mock('window_manager', lambda *_: wm)
+    init = p.fw.fn('peq_page_init', C.c_int, C.c_void_p, C.c_void_p)
+    p.fw.mock('navigator_to_with_context', lambda path, ctx, *_: init(p.page, ctx))
+    p.fw.fn('peq_presets', None, C.c_void_p)(origin)
+    return origin
+
+
+@pytest.mark.parametrize('pick', ['Rock', 'Rock.peq', None])
+@pytest.mark.parametrize('tab', [SIMPLE, ADVANCED])
+def test_shortcut_opens_directly_on_simple_presets_and_returns_to_the_caller(fw, pick, tab):
+    p = page(fw, state(fw, EQ_3), {f'{SAVED}/Rock.peq': b'Q2PEQ02\0' + bytes(peak(fw, 3))})
+    p.ui.tab = tab
+    before = dict(p.card.files)
+    origin = shortcut_presets(p)
+    assert p.ui.screen == STOCKS and p.title() == 'Presets' and not p.e3.view
+    assert p.captions()[:3] == ['Rock.peq', 'Pop', 'Rock'] and p.card.files == before
+    if pick:
+        p.handler(dict(p.rows())[pick], EVT_CLICK)()
+        assert p.card.state().mode == EQ_PEQ
+        assert p.ui.applied_file == (pick == 'Rock.peq')
+        assert [p.text[c] for c in p.children(origin)] == [f'EQ: {pick}']
+    else:
+        p.ret()
+        assert p.card.files == before and not p.children(origin)
+    assert len(fw.calls('navigator_back')) == 1 and not p.pending('render')
+    p.handler(p.page, EVT_DESTROY)()
+    p.open()
+    assert p.ui.tab == tab and p.ui.screen == HOME and not p.ui.origin
+
+
+@pytest.mark.parametrize('mode, dynamics, word', [(2, 3, 256 | (2 << 9)), (1, 1, 0)])
+def test_preset_shortcut_recalls_effects_without_needing_a_saved_percentage(fw, mode, dynamics, word):
+    from test_crossfade import Shared
+    shared = Shared(fw)
+    pair = peak(fw, 3)
+    pair.width_mode, pair.dynamics = mode, dynamics
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(pair)},
+             values={('Q2POD', 'STEREOWIDTH'): '16', ('Q2POD', 'WIDTHMODE'): str(2 - mode), ('Q2POD', 'DYNAMICS'): '1'})
+    fw.mock('fw_rename', lambda src, dst, *_: (shared if C.string_at(dst).startswith(b'/tmp/') else p.card).rename(src, dst))
+    origin = shortcut_presets(p)
+    p.handler(dict(p.rows())['Pair.peq'], EVT_CLICK)()
+    assert shared['/tmp/q2crossfeed'] == word | (17 << 3)
+    assert p.config == [('Q2POD', 'WIDTHMODE', mode - 1), ('Q2POD', 'DYNAMICS', dynamics - 1)]
+    assert [p.text[c] for c in p.children(origin)] == ['EQ: Pair.peq']
+
+
+def test_shortcut_failed_apply_stays_on_the_list_without_claiming_success(fw):
+    p = page(fw, state(fw, EQ_3))
+    origin = shortcut_presets(p)
+    p.card.fail_writes = True
+    p.click('Rock')
+    assert p.title() == 'Apply failed; active EQ unchanged' and p.ui.screen == STOCKS
+    assert not p.children(origin) and not fw.calls('navigator_back') and p.card.state().mode == EQ_3
+    p.card.fail_writes = False
+    p.click('Jazz')
+    assert fw.calls('navigator_back') and p.text[p.children(origin)[0]] == 'EQ: Jazz'
+
+
+@pytest.mark.parametrize('tab', [SIMPLE, ADVANCED])
+def test_shortcut_on_the_eq_page_reuses_it_and_preserves_unapplied_edits(fw, tab):
+    p = page(fw)
+    p.ui.tab = tab
+    p.open()
+    fw.mock('window_manager', lambda *_: 0)
+    presets = fw.fn('peq_presets', None, C.c_void_p)
+    presets(p.page)
+    p.settle()
+    assert p.ui.screen == STOCKS
+    presets(p.page)
+    p.settle()
+    assert p.ui.screen == HOME and p.ui.tab == tab
+    presets(p.page)
+    p.settle()
+    p.click('Blues')
+    p.run('preset_return')
+    assert p.ui.tab == tab and p.text[p.children(p.page)[-1]] == 'EQ: Blues'
+    p.ui.dirty = 1
+    presets(p.page)
+    assert p.ui.dirty and p.ui.screen == HOME and p.text[p.children(p.page)[-1]] == 'Finish editing EQ first'
+    assert not fw.calls('navigator_back') and not fw.calls('navigator_to_with_context')
+
+
+def test_the_shortcut_s_pick_on_the_eq_page_gives_its_own_rows_back_and_they_still_open(fw):
+    p = page(fw).advanced()
+    rows = p.captions()
+    fw.mock('window_manager', lambda *_: 0)
+    fw.fn('peq_presets', None, C.c_void_p)(p.page)
+    p.settle()
+    p.click('Blues')
+    p.run('preset_return')
+    assert len(p.captions()) == len(rows) and 'Presets Blues' in p.captions() and 'Jazz' not in p.captions()
+    p.click('1  ')
+    assert p.captions()[0].startswith('Band ')
+
+
+def test_the_shortcut_over_a_page_above_the_eq_page_moves_the_eq_page_up(fw):
+    """Return held on the EQ page puts Now Playing above it; one page's state has no room for a second (#397), so the one
+    below closes and the list opens on top."""
+    p = page(fw).advanced()
+    under = p.page
+    p.page = p.new(0, 0, 0, 375, 320)
+    p.props[(p.page, 'h')] = 290
+    origin = shortcut_presets(p)
+    assert [a[1] for _, a in fw.calls('window_manager_close_window_force')] == [under]
+    assert len(fw.calls('navigator_to_with_context')) == 1 and p.ui.page == p.page and p.ui.screen == STOCKS
+    p.click('Jazz')
+    assert [p.text[c] for c in p.children(origin)] == ['EQ: Jazz'] and len(fw.calls('navigator_back')) == 1
+
+
+def test_the_shortcut_over_now_playing_leaves_the_preset_being_saved_under_it(fw):
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 3))).advanced()
+    p.click('Presets', 'Save editor preset', 'Stereo Width', '140%', 'Output gain', 'Crossfeed', 'Crossfeed Off')
+    choices = p.captions()
+    assert not p.ui.dirty and 'Stereo Width 140%' in choices
+    origin = shortcut_presets(p)
+    assert not fw.calls('window_manager_close_window_force') and not fw.calls('navigator_to_with_context')
+    assert [p.text[c] for c in p.children(origin)] == ['Finish editing EQ first']
+    assert p.ui.screen == SAVES and p.captions() == choices
+
+
+@pytest.mark.parametrize('tab', [SIMPLE, ADVANCED])
+def test_the_shortcuts_presets_closed_by_a_hold_home_leave_the_tab_as_it_was(fw, tab):
+    p = page(fw)
+    p.ui.tab = tab
+    before = p.card.files[ACTIVE]
+    shortcut_presets(p)
+    p.handler(p.page, EVT_DESTROY)()  # no Return first
+    assert not p.ui.origin
+    p.open()
+    assert p.ui.tab == tab and p.ui.screen == HOME and p.card.files[ACTIVE] == before
+
+
 def test_simple_s_presets_play_a_stock_preset_at_once_and_come_back(fw):
     p = page(fw, state(fw, EQ_3, gains=(2, 0, 0))).open()
     p.e3.focus = E3_PRESETS
@@ -1172,7 +1641,8 @@ def test_simple_s_presets_play_a_stock_preset_at_once_and_come_back(fw):
     p.run('e3_single')
     p.settle()
     stocks = p.captions()
-    assert p.ui.screen == STOCKS and 'Rock' in stocks
+    assert p.ui.screen == STOCKS and p.title() == 'Presets'
+    assert stocks == ['Pop', 'Rock', 'Dance', 'Blues', 'Metal', 'Vocal', 'Classical', 'Jazz']
     p.click('Rock')
     s = p.card.state()
     rock = list(fw.var('peq_ui__stock_gains', (C.c_byte * 10) * len(stocks))[stocks.index('Rock')])  # its row in stock's table
@@ -1180,6 +1650,554 @@ def test_simple_s_presets_play_a_stock_preset_at_once_and_come_back(fw):
     assert [s.peq.bands[k].enabled for k in range(10)] == [int(g != 0) for g in rock]  # a band at 0 dB is off
     assert p.ui.tab == SIMPLE and p.e3.focus == E3_PRESETS and p.e3.status is None and p.e3.view
     assert p.ui.applied == b'Rock'
+
+
+def test_simples_presets_with_the_last_saved_file_deleted_are_the_built_in_ones(fw):
+    p = page(fw, files={f'{SAVED}/Rock.peq': b'Q2PEQ02\0' + bytes(peak(fw))}).advanced()
+    p.click('Presets', 'Delete a preset', 'Rock.peq', 'Delete Rock.peq? Confirm')
+    assert SAVED in p.card.folders and not [f for f in p.card.files if f.startswith(SAVED)]
+    p.ret(), p.ret()
+    p.tab(50)
+    simple_presets(p)
+    assert p.title() == 'Presets' and len(p.captions()) == 8 and p.captions()[:2] == ['Pop', 'Rock']
+
+
+def simple_presets(p):
+    p.touch(p.e3.view, EVT_POINTER_DOWN, 230, 70)
+    p.settle()
+
+
+def test_two_presets_on_the_same_jack_switch_gain_and_stereo_effects_with_the_eq(fw):
+    from test_crossfade import Shared
+    shared = Shared(fw)
+    fw.var('g_headset_output', C.c_ubyte).value = fw.var('g_bal_status', C.c_ubyte).value = 1  # 4.4 mm
+    gain = []
+    fw.mock('mclGetGainMode', lambda *_: gain[-1][0] if gain else 0)
+    fw.mock('mclSetGainMode', lambda mode, remember, *_: gain.append((mode, remember)) or 1)
+    text = b'Preamp: -3.5 dB\nFilter: ON PK Fc 220 Hz Gain -3 dB Q 0.9\n'
+    p = page(fw, state(fw, EQ_3), {f'{IMPORT}/Headphones.txt': text}, {('Q2POD', 'CROSSFEED'): '1'}).advanced()
+    fw.mock('fw_rename', lambda src, dst, *_: (shared if C.string_at(dst).startswith(b'/tmp/') else p.card).rename(src, dst))
+    before = p.card.files[ACTIVE]
+    p.click('Presets', 'Import from SD /EQ', 'Headphones.txt')
+    p.ret()
+    p.click('Headphones.peq', 'Presets', 'Save editor preset')
+    assert p.captions()[6] == 'Update Headphones'
+    p.click('Stereo Width', '110%', 'Smart Width', 'Smart Width Off', 'Dynamics', 'Dynamics Off')
+    p.click('Output gain', 'Output gain Low', 'Crossfeed', 'Update Headphones', 'Replace existing preset? Confirm')
+    assert p.captions()[:2] == ['Output gain High', 'Crossfeed Off']
+    p.ret()
+    p.ret()
+    p.click('1  ', 'Gain', '+2.0 dB')
+    p.ret()
+    p.click('Presets', 'Save editor preset', 'Output gain High', 'Output gain Keep current', 'Crossfeed Off')
+    p.click('Stereo Width', '100%', 'Smart Width On', 'Smart Width Keep current', 'Dynamics Low', 'Dynamics High',
+            'Dynamics Keep current', 'Save as Manual 01')
+    assert p.captions()[:2] == ['Output gain Low', 'Crossfeed Low']
+    assert p.captions()[3:6] == ['Stereo Width 100%', 'Smart Width Off', 'Dynamics Off']
+    assert p.card.files[ACTIVE] == before and p.card.files[f'{IMPORT}/Headphones.txt'] == text
+    assert not p.config and not gain
+    p.ret()
+    p.ret()
+    p.tab(50)
+    simple_presets(p)
+    p.click('Headphones.peq')
+    assert p.ui.tab == SIMPLE and p.e3.status is None
+    assert p.card.state().mode == EQ_PEQ and p.card.state().peq.bands[0].gain == -3
+    headphones = (7 << 3) | 256 | 512  # 110%, Smart Width on, Low Dynamics
+    assert gain == [(1, 1)] and shared['/tmp/q2crossfeed'] == headphones
+    assert ('Q2POD', 'CROSSFEED', 0) in p.config and ('PLAYSET', 'GAIN', 1) in p.config
+    simple_presets(p)
+    p.click('Manual 01.peq')
+    assert p.card.state().peq.bands[0].gain == 2 and shared['/tmp/q2crossfeed'] == 1
+    manual = Preset.from_buffer_copy(p.card.files[f'{SAVED}/Manual 01.peq'], 8)
+    assert (manual.width_mode, manual.dynamics) == (1, 1)
+    assert ('Q2POD', 'CROSSFEED', 1) in p.config and ('PLAYSET', 'GAIN', 0) in p.config
+    assert gain == [(1, 1), (0, 1)]
+    simple_presets(p)
+    p.click('Headphones.peq')
+    assert gain[-1] == (1, 1) and shared['/tmp/q2crossfeed'] == headphones
+
+
+def test_a_translated_gain_and_crossfeed_do_not_read_as_the_sliders_bass_and_treble(fw, lang):  # noqa: F811
+    Config(fw, LANG='de')
+    lang.files[COPY] = lines(('Low', 'Low', 'Tiefen'), ('High', 'High', 'Höhen'), ('gain_low', 'Low', 'Niedrig'), ('gain_high', 'High', 'Hoch'),
+                             *((f'Crossfeed: {en}',) * 2 + (f'Crossfeed: {de}',)
+                               for en, de in (('Off', 'Aus'), ('Low', 'Niedrig'), ('Medium', 'Mittel'), ('High', 'Hoch'))))
+    assert lang.tr('High') == 'Höhen'
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 6))).advanced()
+    p.click('Presets', 'Save editor preset')
+    seen = [p.captions()[:2]]
+    for _ in range(4):
+        p.click('Output gain', 'Crossfeed')
+        seen.append(p.captions()[:2])
+    assert [g.removeprefix('Output gain ') for g, _ in seen] == ['Keep current', 'Niedrig', 'Hoch', 'Keep current', 'Niedrig']
+    assert [c.removeprefix('Crossfeed ') for _, c in seen] == ['Keep current', 'Aus', 'Niedrig', 'Mittel', 'Hoch']
+
+
+def test_advanced_recalls_the_choices_only_on_apply_and_only_once(fw):
+    preset = peak(fw)
+    preset.output_gain, preset.crossfeed = 2, 3
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    p.click('Presets', 'Pair.peq')
+    assert p.title() == 'Apply will select High gain'
+    p.click('Presets', 'Save editor preset')
+    assert p.captions()[:2] == ['Output gain High', 'Crossfeed Medium'] and p.captions()[6] == 'Update Pair'
+    p.click('Crossfeed Medium', 'Crossfeed High', 'Output gain High', 'Update Pair', 'Cancel replacement')
+    assert p.captions()[:2] == ['Output gain Keep current', 'Crossfeed Keep current']
+    p.ret()
+    p.ret()
+    assert not p.config and not fw.calls('mclSetGainMode')
+    p.card.fail_writes = True
+    p.click('Apply changes')
+    assert not p.config and not fw.calls('mclSetGainMode')
+    p.card.fail_writes = False
+    p.click('Apply changes')
+    assert p.title() == 'Applied' and sorted(p.config) == [('PLAYSET', 'GAIN', 1), ('Q2POD', 'CROSSFEED', 2)]
+    p.click('1  ', 'Gain', '+4.0 dB')
+    p.ret()
+    p.click('Apply changes')
+    assert p.card.state().peq.bands[0].gain == 4 and len(fw.calls('mclSetGainMode')) == 1
+
+
+@pytest.mark.parametrize('extra', [0, 256 | (2 << 9)])
+def test_preset_width_and_headphone_priority_wait_for_apply_then_survive_a_round_trip(fw, extra):
+    from test_crossfade import Shared
+    shared = Shared(fw)
+    fw.var('g_headset_output', C.c_ubyte).value = fw.var('g_bal_status', C.c_ubyte).value = 1
+    values = {('Q2POD', 'WIDTHMODE'): '1', ('Q2POD', 'DYNAMICS'): '2'} if extra else {}
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 3)), values=values).advanced()
+    fw.mock('fw_rename', lambda src, dst, *_: (shared if C.string_at(dst).startswith(b'/tmp/') else p.card).rename(src, dst))
+    before = p.card.files[ACTIVE]
+    p.click('Presets', 'Save editor preset', 'Stereo Width')
+    assert p.title() == 'Stereo Width' and p.captions() == ['Keep current'] + [f'{k}%' for k in range(50, 151, 5)]
+    p.click('140%')
+    assert p.ui.screen == SAVES and p.props[(p.ui.view, '_ringnav_index')] == 3
+    p.click('Stereo Width 140%')
+    assert p.props[(p.ui.view, '_ringnav_index')] == 19
+    p.ret()
+    p.click('Crossfeed', 'Crossfeed Off', 'Crossfeed Low', 'Realistic Surround', 'Realistic Surround Off')
+    assert p.captions()[1:4] == ['Crossfeed Paused', 'Realistic Surround On', 'Stereo Width 140%']
+    p.click('Save as Manual 01', 'Crossfeed Paused')
+    assert p.captions()[1:3] == ['Crossfeed Medium', 'Realistic Surround Paused']
+    p.click('Stereo Width', '105%', 'Save as Manual 02')
+    assert p.card.files[ACTIVE] == before and not p.config
+    p.ret()
+    p.click('Manual 01.peq')
+    assert not p.config
+    p.click('Apply changes')
+    assert shared['/tmp/q2crossfeed'] == extra | 4 | (10 << 3)
+    assert p.card.state().peq.bands[0].gain == 3
+    assert set(p.config) == {('Q2POD', 'STEREOWIDTH', 9), ('Q2POD', 'SURROUND', 1), ('Q2POD', 'CROSSFEED', 2)}
+    p.tab(50)
+    simple_presets(p)
+    p.click('Manual 02.peq')
+    assert shared['/tmp/q2crossfeed'] == extra | 2 | (17 << 3) and p.card.state().peq.surround == 3
+    assert p.card.state().peq.width == 17
+
+
+def test_the_save_screen_s_crossfeed_and_surround_always_make_a_preset_that_holds_what_it_shows(fw):
+    """docs/manual/guide.html: of Crossfeed and Surround the last one turned on plays, the preset remembers which one is
+    Paused, and Keep current on any row keeps the existing choice."""
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 3))).advanced()
+
+    def shown():
+        return [c.removeprefix(k) for c, k in zip(p.captions()[1:4], ('Crossfeed ', 'Realistic Surround ', 'Stereo Width '))]
+
+    def press(row):
+        p.click(row)
+        return shown()[:2]
+
+    p.click('Presets', 'Save editor preset')
+    assert [press('Realistic Surround') for _ in range(2)] == [['Keep current', 'Off'], ['Keep current', 'On']]
+    assert [press('Crossfeed') for _ in range(5)] == [
+        ['Off', 'On'], ['Low', 'Paused'], ['Medium', 'Paused'], ['High', 'Paused'], ['Keep current', 'On']]
+    press('Crossfeed')
+    assert press('Crossfeed') == ['Low', 'Paused']
+    p.click('Save as Manual 01')
+    assert p.title() == 'Preset saved; active EQ unchanged'
+    assert press('Realistic Surround') == ['Paused', 'On'] and press('Crossfeed') == ['Low', 'Paused']  # back, not on
+    assert [press('Realistic Surround') for _ in range(2)] == [['Paused', 'On'], ['Low', 'Keep current']]
+    assert press('Realistic Surround') == ['Low', 'Off']
+    assert [press('Crossfeed') for _ in range(5)] == [
+        ['Medium', 'Off'], ['High', 'Off'], ['Keep current', 'Off'], ['Off', 'Off'], ['Low', 'Off']]
+    p.click('Stereo Width', '120%')
+    assert shown() == ['Low', 'Off', '120%']
+    p.click('Stereo Width', 'Keep current', 'Save as Manual 02')
+    assert shown() == ['Low', 'Off', 'Keep current']
+    held = [Preset.from_buffer_copy(p.card.files[f'{SAVED}/Manual {k}.peq'], 8) for k in ('01', '02')]
+    assert [(h.crossfeed, h.surround, h.width) for h in held] == [(2, 3, 0), (2, 1, 0)]
+
+
+def test_apply_straight_after_a_save_takes_the_stereo_settings_just_saved(fw):
+    from test_crossfade import Shared
+    shared = Shared(fw)
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 3))).advanced()
+    fw.mock('fw_rename', lambda src, dst, *_: (shared if C.string_at(dst).startswith(b'/tmp/') else p.card).rename(src, dst))
+    p.click('Presets', 'Save editor preset', 'Realistic Surround', 'Realistic Surround Off', 'Stereo Width', '120%')
+    p.click('Smart Width', 'Smart Width Off', 'Dynamics', 'Dynamics Off', 'Dynamics Low')
+    p.click('Save as Manual 01')
+    p.ret()
+    p.click('Save editor preset')
+    assert p.captions()[2:7] == ['Realistic Surround On', 'Stereo Width 120%', 'Smart Width On', 'Dynamics High', 'Update Manual 01']
+    p.ret()
+    p.ret()
+    assert not p.config
+    p.click('Apply changes')
+    s = p.card.state()
+    assert (s.peq.surround, s.peq.width, s.peq.width_mode, s.peq.dynamics) == (2, 8, 0, 0)
+    assert set(p.config) == {('Q2POD', 'SURROUND', 1), ('Q2POD', 'STEREOWIDTH', 7),
+                             ('Q2POD', 'WIDTHMODE', 1), ('Q2POD', 'DYNAMICS', 2)}
+    assert shared['/tmp/q2crossfeed'] == (8 << 3) | 256 | (2 << 9)
+    reopen(p).click('Presets', 'Save editor preset')
+    assert p.captions()[4:7] == ['Smart Width On', 'Dynamics High', 'Update Manual 01']
+
+
+def test_only_the_named_preset_needs_a_new_reader_for_smart_and_dynamics(fw):
+    pair = peak(fw, 5)
+    pair.width_mode, pair.dynamics = 2, 3
+    path = f'{SAVED}/Desk.peq'
+    p = page(fw, files={path: b'Q2PEQ02\0' + bytes(pair), f'{OUTPUTS}/usb': saved(state(fw))})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm')
+    p.advanced().click('Presets', 'Desk.peq', 'Apply changes')
+    active = p.card.files[ACTIVE]
+    output(b'usb')
+    p.settle()
+    assert (p.ui.draft.width_mode, p.ui.draft.dynamics) == (0, 0)
+    assert p.card.files[path] == b'Q2PEQ02\0' + bytes(pair)
+    assert p.card.files[f'{OUTPUTS}/3.5mm'] == active
+    previous = EqState.from_buffer_copy(active, 8).peq
+    assert previous.bands[0].gain == 5
+    # Older firmware reads all four bytes as the Auto preamp choice.
+    assert C.c_int.from_buffer_copy(previous, Preset.automatic.offset).value == pair.automatic
+
+
+def test_an_import_is_a_copy_that_leaves_the_draft_being_edited_alone(fw):
+    """docs/manual/guide.html: import, then choose the new .peq file to edit it."""
+    desk = peak(fw, 2)
+    desk.output_gain = 2
+    text = b'Preamp: -3.5 dB\nFilter: ON PK Fc 220 Hz Gain -3 dB Q 0.9\n'
+    p = page(fw, files={f'{SAVED}/Desk.peq': b'Q2PEQ02\0' + bytes(desk), f'{IMPORT}/HD650.txt': text}).advanced()
+    p.click('Presets', 'Desk.peq', '1  ', 'Gain', '+4.0 dB')
+    p.ret()
+    p.click('Presets', 'Import from SD /EQ', 'HD650.txt')
+    assert p.title() == 'Preset saved; active EQ unchanged'
+    p.ret()
+    p.click('Save editor preset')
+    assert p.captions()[0] == 'Output gain High' and p.captions()[6] == 'Update Desk'
+    assert (p.ui.draft.bands[0].gain, p.ui.draft.bands[0].frequency) == (4, 1000)
+    assert Preset.from_buffer_copy(p.card.files[f'{SAVED}/HD650.peq'], 8).bands[0].gain == -3
+
+
+def test_advanced_can_retry_low_gain_without_rewriting_the_eq(fw):
+    preset = peak(fw)
+    preset.output_gain, preset.crossfeed = 1, 2
+    p = page(fw, files={f'{SAVED}/IEM.peq': b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    fw.mock('mclGetGainMode', lambda *_: 1)
+    fw.mock('write_int_config', lambda v, s, k, *_: -int(C.string_at(k) == b'GAIN'))
+    p.click('Presets', 'IEM.peq', 'Apply changes')
+    assert p.title() == 'EQ applied. Gain still High' and not fw.calls('mclSetGainMode')
+    assert p.card.state().peq.bands[0].gain == 6
+    p.card.fail_writes = True  # Retry only needs the missing setting
+    fw.mock('write_int_config', lambda v, s, k, *_: p.config.append((C.string_at(s).decode(), C.string_at(k).decode(), v)))
+    p.click('Retry preset settings')
+    assert p.title() == 'Applied' and p.config == [('PLAYSET', 'GAIN', 0)]
+    assert fw.calls('mclSetGainMode')[-1][1][:2] == (0, 1) and 'Retry preset settings' not in p.captions()
+
+
+@pytest.mark.parametrize('failed, value', [('SURROUND', 1), ('STEREOWIDTH', 7), ('WIDTHMODE', 1), ('DYNAMICS', 2)])
+def test_any_stereo_setting_failing_defers_high_gain_until_retry(fw, failed, value):
+    preset = peak(fw)
+    preset.output_gain, preset.surround, preset.width = 2, 2, 8
+    preset.width_mode, preset.dynamics = 2, 3
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    fw.mock('write_int_config', lambda v, s, k, *_: -int(C.string_at(k).decode() == failed))
+    p.click('Presets', 'Pair.peq', 'Apply changes')
+    assert p.title() == 'EQ applied. Check output settings' and not fw.calls('mclSetGainMode')
+    p.card.fail_writes = True
+    fw.mock('write_int_config', lambda v, s, k, *_: p.config.append((C.string_at(s).decode(), C.string_at(k).decode(), v)))
+    p.click('Retry preset settings')
+    assert p.title() == 'Applied' and p.config == [('Q2POD', failed, value), ('PLAYSET', 'GAIN', 1)]
+    assert fw.calls('mclSetGainMode')[-1][1][:2] == (1, 1)
+
+
+def test_a_band_edit_after_a_failed_high_gain_pick_never_retries_it(fw):
+    preset = peak(fw)
+    preset.output_gain = 2
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    fw.mock('write_int_config', lambda *_: -1)
+    p.click('Presets', 'Pair.peq', 'Apply changes')
+    assert 'Retry preset settings' in p.captions()
+    fw.mock('write_int_config', lambda *_: 0)
+    p.click('1  ', 'Gain', '+4.0 dB')
+    p.ret()
+    p.click('Apply changes')
+    assert p.card.state().peq.bands[0].gain == 4 and not fw.calls('mclSetGainMode')
+
+
+def test_deleting_the_loaded_file_frees_its_save_slot_and_keeps_the_active_eq(fw):
+    path = f'{SAVED}/Manual 04.peq'
+    p = page(fw, files={path: b'Q2PEQ02\0' + bytes(peak(fw))}).advanced()
+    p.click('Presets', 'Manual 04.peq', 'Apply changes')
+    active = p.card.files[ACTIVE]
+    p.click('Presets', 'Delete a preset', 'Manual 04.peq', 'Delete Manual 04.peq? Confirm')
+    p.ret()
+    p.click('Save editor preset')
+    assert 'Update Manual 04' not in p.captions() and 'Save as Manual 04' in p.captions()
+    assert path not in p.card.files and p.card.files[ACTIVE] == active
+
+
+@pytest.mark.parametrize('then, offered', [('rename', 'Update Road'), ('delete', None)])
+def test_the_playing_preset_is_known_by_its_file_s_new_name_and_by_none_once_deleted(fw, then, offered):
+    p = page(fw, files={f'{SAVED}/Desk.peq': b'Q2PEQ02\0' + bytes(peak(fw)), f'{SAVED}/Other.peq': b'Q2PEQ02\0' + bytes(peak(fw, 3))}).advanced()
+    p.click('Presets', 'Desk.peq', 'Apply changes', 'Presets', 'Other.peq')  # Desk plays, Other is the draft
+    if then == 'rename':
+        p.click('Presets', 'Rename a preset', 'Desk.peq')
+        p.text[p.edit()] = 'Road'
+        p.handler(p.edit(), EVT_IM_ACTION)()
+        p.settle()
+    else:
+        p.click('Presets', 'Delete a preset', 'Desk.peq', 'Delete Desk.peq? Confirm')
+        p.ret()
+    p.click('Save editor preset')
+    assert 'Update Other' in p.captions()  # the draft's own file is another
+    p.ret(), p.ret()
+    p.ui.dirty = 0
+    reopen(p).click('Presets', 'Save editor preset')
+    assert [c for c in p.captions() if c.startswith('Update')] == ([offered] if offered else [])
+
+
+def test_a_built_in_preset_keeps_its_name_when_a_file_of_that_name_is_renamed(fw):
+    p = page(fw, files={f'{SAVED}/Rock.peq': b'Q2PEQ02\0' + bytes(peak(fw))}).advanced()
+    p.click('Presets', 'Stock presets', 'Rock', 'Apply changes', 'Presets', 'Rename a preset', 'Rock.peq')
+    p.text[p.edit()] = 'Desk'
+    p.handler(p.edit(), EVT_IM_ACTION)()
+    p.settle()
+    assert f'{SAVED}/Desk.peq' in p.card.files and p.title() == 'Renamed to Desk'
+    assert (p.ui.applied, p.ui.name) == (b'Rock', b'Rock')  # as Simple's switch says, and the draft
+
+
+def test_a_reset_draft_belongs_to_no_preset_and_its_apply_changes_only_the_curve(fw):
+    preset, path = peak(fw), f'{SAVED}/Desk.peq'
+    preset.output_gain = 2
+    p = page(fw, files={path: b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    p.click('Presets', 'Desk.peq', 'Reset to defaults', 'Reset all bands? Confirm')
+    p.click('Presets', 'Save editor preset')
+    assert not [c for c in p.captions() if c.startswith('Update')]
+    p.ret(), p.ret()
+    p.click('Apply changes')
+    assert p.title() == 'Applied' and not any(band.gain for band in p.card.state().peq.bands)
+    assert not fw.calls('mclSetGainMode') and not p.config
+
+
+@pytest.mark.parametrize('leave', ['tab', 'page', 'output'])
+def test_a_retry_of_a_preset_s_settings_ends_with_its_page_tab_or_output(fw, leave):
+    preset = peak(fw)
+    preset.output_gain = 2
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}, values={('Q2POD', 'EQOUTPUT'): '1'})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'4.4mm')
+    p.advanced()
+    fw.mock('write_int_config', lambda *_: -1)
+    p.click('Presets', 'Pair.peq', 'Apply changes')
+    assert 'Retry preset settings' in p.captions()
+    fw.mock('write_int_config', lambda *_: 0)
+    if leave == 'tab':
+        p.tab(60)
+        p.tab(300)
+    elif leave == 'page':
+        reopen(p)
+    else:
+        output(b'usb')
+        p.settle()
+    assert 'Retry preset settings' not in p.captions() and 'Nothing to apply' in p.captions()
+    assert not fw.calls('mclSetGainMode')
+
+
+def test_dragging_a_ring_after_a_failed_setting_is_an_edit_to_apply(fw):
+    preset = peak(fw)
+    preset.output_gain = 2
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}).advanced()
+    fw.mock('write_int_config', lambda *_: -1)
+    p.click('Presets', 'Pair.peq', 'Apply changes')
+    assert 'Retry preset settings' in p.captions()
+    fw.mock('write_int_config', lambda *_: 0)
+    graph, x = p.ui.graph, round(fw.fn('peq_ui__graph_x', C.c_float, C.c_double)(1000))
+    y = lambda db: 48 + 42 - round(db * 2.4)  # page y
+    p.touch(graph, EVT_POINTER_DOWN, x, y(6))
+    p.touch(graph, EVT_POINTER_MOVE_BEFORE, x, y(-5))
+    p.touch(graph, EVT_POINTER_UP_BEFORE, x, y(-5))
+    p.settle()
+    assert 'Apply changes' in p.captions() and 'Retry preset settings' not in p.captions()
+    p.click('Apply changes')
+    assert p.card.state().peq.bands[0].gain == -5 and not fw.calls('mclSetGainMode')
+
+
+@pytest.mark.parametrize('busy', ['list', 'name', 'unsaved slider'])
+def test_the_shortcut_leaves_a_list_a_name_or_a_slider_not_saved_yet_as_it_is(fw, busy):
+    p = page(fw, state(fw, EQ_3, gains=(2, 0, 0)), files={f'{SAVED}/Rock.peq': b'x'})
+    if busy == 'unsaved slider':
+        p.open()
+        p.card.fail_writes = True
+        p.e3.gain[0], p.e3.dirty = 4, 1
+    else:
+        p.advanced().click('Presets', *(['Rename a preset', 'Rock.peq'] if busy == 'name' else []))
+    screen = p.ui.screen
+    fw.mock('window_manager', lambda *_: 0)
+    fw.fn('peq_presets', None, C.c_void_p)(p.page)
+    p.settle()
+    assert p.ui.screen == screen and not fw.calls('navigator_to_with_context')
+    if busy == 'unsaved slider':
+        assert (p.e3.gain[0], p.e3.dirty) == (4, 1)
+
+
+def test_an_output_change_cancels_replacement_of_a_different_draft_without_recalling_gain(fw):
+    pair = peak(fw, 2)
+    pair.output_gain, pair.crossfeed = 2, 3
+    pair.width_mode, pair.dynamics = 2, 3
+    path = f'{SAVED}/Desk.peq'
+    original = b'Q2PEQ02\0' + bytes(peak(fw))
+    p = page(fw, files={path: original, f'{OUTPUTS}/usb': saved(state(fw, peq=pair))}, values={('Q2POD', 'EQOUTPUT'): '1'})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'4.4mm')
+    p.advanced()
+    p.click('Presets', 'Desk.peq', 'Apply changes', 'Presets', 'Save editor preset', 'Output gain', 'Update Desk')
+    assert p.ui.screen == CONFIRM
+    output(b'usb')
+    p.settle()
+    assert p.ui.screen == SAVES and p.captions()[:2] == ['Output gain High', 'Crossfeed Medium']
+    assert p.captions()[4:6] == ['Smart Width On', 'Dynamics High']
+    assert p.captions()[6] == 'Save as Manual 01'
+    assert p.card.files[path] == original and p.ui.draft.bands[0].gain == 2
+    assert not p.config and not fw.calls('mclSetGainMode')
+
+
+def test_an_output_change_under_the_width_list_saves_the_new_outputs_eq(fw):
+    """EQ per Output: the editor shows the output that plays, and so does a preset saved from it."""
+    p = page(fw, files={f'{OUTPUTS}/usb': saved(state(fw, peq=peak(fw, 2)))}, values={('Q2POD', 'EQOUTPUT'): '1'})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'4.4mm')
+    p.advanced()
+    p.click('Presets', 'Save editor preset', 'Stereo Width')
+    assert p.title() == 'Stereo Width'
+    output(b'usb')
+    p.settle()
+    assert p.ui.screen == SAVES and p.ui.draft.bands[0].gain == 2
+    p.click('Stereo Width', '120%', 'Save as Manual 01')
+    data = p.card.files[f'{SAVED}/Manual 01.peq']
+    assert data.startswith(b'Q2PEQ02\0') and Preset.from_buffer_copy(data, 8).bands[0].gain == 2
+
+
+def test_a_stock_preset_cannot_update_a_same_named_file_or_recall_its_gain(fw):
+    preset = peak(fw)
+    preset.output_gain = 2
+    path, original = f'{SAVED}/Rock.peq', b'Q2PEQ02\0' + bytes(preset)
+    p = page(fw, files={path: original}).advanced()
+    p.click('Presets', 'Rock.peq', 'Presets', 'Stock presets', 'Rock', 'Apply changes', 'Preamp', '-3.0 dB')
+    p.click('Presets', 'Save editor preset')
+    assert p.captions()[6] == 'Save as Manual 01'
+    assert p.card.files[path] == original and not p.config and not fw.calls('mclSetGainMode')
+
+
+@pytest.mark.parametrize('gain, crossfeed, expected', [
+    (0, 0, []),  # the old zeroed spare word
+    (1, 2, []),  # both already set
+    (0, 4, [('Q2POD', 'CROSSFEED', 3)]),
+    (2, 0, [('PLAYSET', 'GAIN', 1)]),
+])
+def test_a_preset_changes_only_the_settings_it_needs_to(fw, gain, crossfeed, expected):
+    preset = peak(fw)
+    preset.output_gain, preset.crossfeed = gain, crossfeed
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}, values={('Q2POD', 'CROSSFEED'): '1'}).open()
+    simple_presets(p)
+    p.click('Pair.peq')
+    assert p.config == expected and bool(fw.calls('mclSetGainMode')) == (gain == 2)
+
+
+@pytest.mark.parametrize('failed, gain, line_out, message', [
+    ('GAIN', 2, False, b'EQ applied. Could not save gain'),
+    ('GAIN', 1, False, b'EQ applied. Gain still High'),
+    ('both', 1, False, b'Gain still High. Only EQ applied'),
+    ('CROSSFEED', 2, False, b'EQ applied. Gain and crossfeed unchanged'),
+    ('CROSSFEED', 1, False, b'EQ applied. Could not save crossfeed'),
+    (None, 2, True, b'EQ applied. Gain locked on Line Out'),
+    ('CROSSFEED', 2, True, b'EQ applied. Gain locked. Crossfeed not saved'),
+])
+def test_a_failed_setting_or_line_out_never_raises_gain(fw, failed, gain, line_out, message):
+    preset = peak(fw)
+    preset.output_gain, preset.crossfeed = gain, 2
+    p = page(fw, files={f'{SAVED}/Pair.peq': b'Q2PEQ02\0' + bytes(preset)}).open()
+    fw.var('g_output_way', C.c_ubyte).value = line_out
+    fw.mock('mclGetGainMode', lambda *_: int(gain == 1))
+    keys = []
+    fw.mock('write_int_config', lambda v, s, k, *_: keys.append(C.string_at(k).decode()) or -int(failed in (keys[-1], 'both')))
+    simple_presets(p)
+    p.click('Pair.peq')
+    assert p.e3.status == message and p.card.state().peq.bands[0].gain == 6
+    assert [args[0] for _, args in fw.calls('mclSetGainMode')] == ([0] if gain == 1 and failed == 'CROSSFEED' else [])
+    assert 'CROSSFEED' in keys and ('GAIN' in keys) == (failed == 'GAIN' or gain == 1)
+
+
+def test_simple_lists_saved_presets_first_and_plays_the_file_even_with_a_stock_name(fw):
+    vocal = peak(fw, 3, 2000, enabled=2)
+    vocal.automatic, vocal.preamp, vocal.balance = 2, -4.5, 1.5
+    files = {f'{SAVED}/Vocal.peq': b'Q2PEQ02\0' + bytes(vocal), f'{SAVED}/Mix.peq': b'bad',
+             f'{SAVED}/._Mix.peq': b'x', f'{IMPORT}/Stage.txt': b'Preamp: -3 dB\n'}
+    p = page(fw, state(fw, EQ_OFF, hold=1, gains=(2, 0, -1)), files).open()
+    simple_presets(p)
+    assert p.captions() == ['Mix.peq', 'Vocal.peq', 'Pop', 'Rock', 'Dance', 'Blues', 'Metal', 'Vocal', 'Classical', 'Jazz']
+    before = dict(p.card.files)
+    p.click('Mix.peq')
+    assert p.title() == 'Cannot read preset; settings unchanged' and p.card.files == before
+    p.click('Vocal.peq')
+    s = p.card.state()
+    assert (s.mode, s.hold, bytes(s.peq)) == (EQ_PEQ, 0, bytes(vocal))
+    assert list(p.e3.gain) == [2, 0, -1] and not p.e3.on
+    assert p.ui.tab == SIMPLE and p.e3.focus == E3_PRESETS and p.ui.applied == b'Vocal'
+    assert p.config == [('PLAYSET', 'EQFLAG', 1)] and fw.calls('stock_eq_trampoline')
+    assert {path: p.card.files[path] for path in files} == files
+    simple_presets(p)
+    p.handler(dict(p.rows())['Vocal'], EVT_CLICK)()  # the built-in, not Vocal.peq
+    p.settle()
+    assert p.card.state().peq.bands[0].gain == -4 and p.ui.tab == SIMPLE
+
+
+def test_simple_pages_saved_presets_and_uses_the_page_of_the_pick(fw):
+    files = {f'{SAVED}/{k:03}.peq': b'Q2PEQ02\0' + bytes(peak(fw, k % 5)) for k in range(130)}
+    p = page(fw, files=files).open()
+    simple_presets(p)
+    assert p.title() == 'Presets 1/2' and p.captions()[1:129] == [f'{k:03}.peq' for k in range(128)]
+    p.click('Next page')
+    assert p.title() == 'Presets 2/2' and p.captions()[:4] == ['Previous page', '128.peq', '129.peq', 'Pop']
+    p.click('129.peq')
+    assert p.ui.tab == SIMPLE and p.ui.applied == b'129' and p.card.state().peq.bands[0].gain == 4
+    simple_presets(p)
+    assert p.title() == 'Presets 1/2'
+    p.click('127.peq')
+    assert p.ui.applied == b'127' and p.card.state().peq.bands[0].gain == 2
+
+
+def test_simple_plays_an_import_on_the_output_in_use_when_picked(fw):
+    headset = '00:11:22:33:44:55'
+    files = {f'{IMPORT}/Stage.txt': b'Filter: ON PK Fc 1000 Hz Gain 3 dB Q 1\n',
+             f'{OUTPUTS}/{headset}': saved(state(fw, EQ_OFF))}
+    p = page(fw, state(fw, EQ_3, gains=(2, 0, 0)), files, {('Q2POD', 'EQOUTPUT'): '1'})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm')
+    p.advanced()
+    p.click('Presets', 'Import from SD /EQ', 'Stage.txt')
+    p.ret()
+    p.ret()
+    p.tab(50)
+    simple_presets(p)
+    output(headset.encode())
+    p.settle()
+    p.click('Stage.peq')
+    assert p.ui.tab == SIMPLE and p.ui.applied == b'Stage' and p.card.state().mode == EQ_PEQ
+    output(b'3.5mm')
+    assert p.card.state().mode == EQ_3 and p.card.state().eq3.bands[0].gain == 2
+    output(headset.encode())
+    assert p.card.state().mode == EQ_PEQ and p.card.state().peq.bands[0].gain == 3
 
 
 def test_back_from_simple_s_presets_changes_nothing(fw):
@@ -1193,15 +2211,18 @@ def test_back_from_simple_s_presets_changes_nothing(fw):
     assert p.ui.tab == SIMPLE and p.card.files == before and p.e3.focus == E3_PRESETS
 
 
-def test_a_failed_apply_from_simple_s_presets_says_so_on_simple(fw):
-    p = page(fw, state(fw, EQ_3)).open()
+@pytest.mark.parametrize('choice', ['Rock', 'Mix.peq'])
+def test_a_failed_apply_from_simple_s_presets_says_so_on_simple(fw, choice):
+    p = page(fw, state(fw, EQ_3), {f'{SAVED}/Mix.peq': b'Q2PEQ02\0' + bytes(peak(fw))}).open()
+    before = dict(p.card.files)
     p.e3.focus = E3_PRESETS
     p.centre()
     p.run('e3_single')
     p.settle()
     p.card.fail_writes = True
-    p.click('Rock')
+    p.click(choice)
     assert p.ui.tab == SIMPLE and p.e3.status == b'Apply failed; active EQ unchanged'
+    assert p.card.files == before and not fw.calls('stock_eq_trampoline')
 
 
 def test_unsaved_gains_keep_simple_when_presets_can_t_save_them(fw):
@@ -1433,6 +2454,20 @@ def test_each_output_keeps_its_own_eq(fw):
     assert len(fw.calls('fw_rename')) == calls
 
 
+def test_an_output_left_before_any_eq_was_made_keeps_none(fw):
+    """docs/manual/guide.html: outputs keep their own EQ. None at all is the first one's: the EQ then made on the
+    headphones must not become the jack's too."""
+    card, headphones = Card(fw), b'00:11:22:33:44:55'
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm')
+    output(headphones)
+    card.files[ACTIVE] = saved(state(fw, EQ_PEQ, peq=peak(fw, 6)))
+    output(b'3.5mm')
+    assert card.state().mode == EQ_OFF and card.state().peq.bands[0].gain == 0
+    output(headphones)
+    assert card.state().mode == EQ_PEQ and card.state().peq.bands[0].gain == 6
+
+
 def test_off_to_off_leaves_the_filter_out(fw):
     card = Card(fw, {ACTIVE: saved(state(fw, EQ_OFF)), f'{OUTPUTS}/usb': saved(state(fw, EQ_OFF, gains=(1, 0, 0)))})
     output = fw.fn('eq_output', None, C.c_char_p)
@@ -1450,6 +2485,140 @@ def test_a_new_output_s_eq_that_can_t_be_saved_keeps_the_old_owner(fw):
     fw.mock('fw_fopen', lambda path, mode, *_: 0 if C.string_at(path).startswith(ACTIVE.encode()) and b'w' in C.string_at(mode) else real(path, mode))
     output(b'usb')
     assert owner(card) == '3.5mm' and card.state().mode == EQ_3 and len(fw.calls('fw_rename')) == renames + 1  # only 3.5mm's slot
+
+
+def two_outputs(fw):
+    """3.5 mm's EQ plays, and USB has its own."""
+    card = Card(fw, {ACTIVE: saved(state(fw, EQ_3, gains=(3, 0, 0))), f'{OUTPUTS}/usb': saved(state(fw, EQ_3, gains=(-4, 0, 0)))})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm')
+    return card, output
+
+
+def test_a_failed_owner_save_cannot_give_the_jack_the_usb_eq_after_a_restart(fw):
+    card, output = two_outputs(fw)
+    fw.mock('fw_rename', lambda old, new, *_: -1 if C.string_at(new) == f'{OUTPUTS}/owner'.encode() else card.rename(old, new))
+    output(b'usb')
+    fw.mock('fw_rename', card.rename)
+    fw.var('peq_ui__eq_owner', C.c_char * 20).value = b''
+    fw.fn('peq_boot', None)()
+    output(b'3.5mm')
+    assert owner(card) == '3.5mm' and card.state().eq3.bands[0].gain == 3
+    output(b'usb')
+    assert owner(card) == 'usb' and card.state().eq3.bands[0].gain == -4
+    output(b'3.5mm')
+    assert card.state().eq3.bands[0].gain == 3
+
+
+@pytest.mark.parametrize('cut', [1, 2, 3, 4, 5])
+def test_power_loss_at_each_rename_of_an_output_change(fw, cut):
+    card, output = two_outputs(fw)
+    images = []
+
+    def rename(old, new, *_):
+        card.rename(old, new)
+        images.append(dict(card.files))
+        return 0
+
+    fw.mock('fw_rename', rename)
+    output(b'usb')
+    fw.mock('fw_rename', card.rename)
+    card.files = images[cut - 1]
+    fw.var('peq_ui__eq_owner', C.c_char * 20).value = b''
+    fw.fn('peq_boot', None)()
+    output(b'3.5mm')
+    assert card.state().eq3.bands[0].gain == 3 and owner(card) == '3.5mm'
+    output(b'usb')
+    assert card.state().eq3.bands[0].gain == -4 and owner(card) == 'usb'
+    assert set(card.files) == {ACTIVE, *(f'{OUTPUTS}/{name}' for name in ('owner', '3.5mm', 'usb'))}
+
+
+@pytest.mark.parametrize('on', [0, 1])
+@pytest.mark.parametrize('restart', [False, True])
+def test_a_failed_output_switch_setting_is_recovered_with_the_curve(fw, on, restart):
+    modes = (EQ_OFF, EQ_3)
+    card = Card(fw, {ACTIVE: saved(state(fw, modes[1 - on])), f'{OUTPUTS}/usb': saved(state(fw, modes[on]))})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    flag = fw.var('g_equalizer_flag', C.c_ubyte)
+    flag.value = 1 - on
+    Config(fw, EQFLAG=flag.value)
+    output(b'3.5mm')
+    fw.mock('write_int_config', lambda *_: -1)
+    output(b'usb')
+    assert card.state().mode == modes[on] and flag.value == on and f'{OUTPUTS}/owner.next' in card.files
+    if restart:
+        flag.value = 1 - on
+        fw.var('peq_ui__eq_owner', C.c_char * 20).value = b''
+        fw.fn('peq_boot', None)()
+    assert flag.value == on and f'{OUTPUTS}/owner.next' in card.files
+    writes = []
+    fw.mock('write_int_config', lambda v, s, k, *_: writes.append((C.string_at(s), C.string_at(k), v)))
+    output(b'usb')
+    assert writes == [(b'PLAYSET', b'EQFLAG', on)] and owner(card) == 'usb' and f'{OUTPUTS}/owner.next' not in card.files
+    output(b'3.5mm')
+    assert flag.value == 1 - on and card.state().mode == modes[1 - on]
+
+
+@pytest.mark.parametrize('fail', [ACTIVE, f'{OUTPUTS}/owner.next', ACTIVE + '.next'])
+def test_a_failed_output_change_retries_on_the_next_pass(fw, fail):
+    card, output = two_outputs(fw)
+    fw.mock('fw_rename', lambda old, new, *_: -1 if C.string_at(new) == fail.encode() else card.rename(old, new))
+    output(b'usb')
+    assert owner(card) == '3.5mm' and card.state().eq3.bands[0].gain == 3
+    assert not fw.calls('stock_eq_trampoline')
+    fw.mock('fw_rename', card.rename)
+    output(b'usb')
+    assert card.state().eq3.bands[0].gain == -4 and owner(card) == 'usb'
+    output(b'3.5mm')
+    assert card.state().eq3.bands[0].gain == 3
+
+
+@pytest.mark.parametrize('error', [24, 12, 5, None], ids=['EMFILE', 'ENOMEM', 'EIO', 'a failed read'])
+def test_an_output_s_eq_that_can_t_be_read_waits_for_the_next_pass(fw, error):
+    """Taken for an output with none, USB kept the 3.5 mm EQ, and the next change filed that over its own. Nothing is
+    written while it waits: a pass comes every 500 ms."""
+    card, output = two_outputs(fw)
+    before = dict(card.files)
+    for _ in range(2):  # and again after a good read: two in a row set nothing aside
+        unreadable(fw, card, error, f'{OUTPUTS}/usb')
+        output(b'usb')
+        output(b'usb')
+        assert card.files == before and owner(card) == '3.5mm'
+        readable(fw, card)
+        output(b'usb')
+        assert owner(card) == 'usb' and card.state().eq3.bands[0].gain == -4
+        output(b'3.5mm')
+        assert owner(card) == '3.5mm' and card.state().eq3.bands[0].gain == 3
+        before = dict(card.files)
+    assert card.state(f'{OUTPUTS}/usb').eq3.bands[0].gain == -4
+
+
+def test_an_output_s_eq_that_reads_at_the_second_try_plays_at_once(fw):
+    card, output = two_outputs(fw)
+    tries = []
+
+    def fopen(path, mode, *_):
+        if C.string_at(path) == f'{OUTPUTS}/usb'.encode() and not tries:
+            tries.append(1)
+            card.errno()[0] = 24  # EMFILE
+            return 0
+        return card.fopen(path, mode)
+    fw.mock('fw_fopen', fopen)
+    output(b'usb')
+    assert tries and owner(card) == 'usb' and card.state().eq3.bands[0].gain == -4
+
+
+@pytest.mark.parametrize('error, aside', [(5, True), (None, True), (24, False)], ids=['EIO', 'a failed read', 'EMFILE'])
+def test_an_output_s_eq_that_stays_unreadable_is_set_aside_at_the_third_pass(fw, error, aside):
+    card, output = two_outputs(fw)
+    slot = f'{OUTPUTS}/usb'
+    own = card.files[slot]
+    unreadable(fw, card, error, slot)
+    for _ in range(3):
+        assert owner(card) == '3.5mm'
+        output(b'usb')
+    assert (owner(card) == 'usb') == aside and card.files[f'{slot}.bad' if aside else slot] == own
+    assert card.state().eq3.bands[0].gain == 3  # what played, on it now
 
 
 @pytest.mark.parametrize('kept', (31, 32))  # EQ_DEVICES (peq.h) less one, and all of them

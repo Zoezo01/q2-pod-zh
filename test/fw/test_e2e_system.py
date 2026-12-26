@@ -9,6 +9,7 @@ import pytest
 
 import host
 from conftest import NAVIGATION_SOURCE, O, Files, in_fork
+from test_addon import card
 from test_navigation import A_KEY, A_MAC, B_KEY, B_MAC, bt_device
 
 W_PARENT, EVT_CLICK, TIMER_CTX = O['W_PARENT'], O['EVT_CLICK'], O['TIMER_CTX']
@@ -262,7 +263,7 @@ class Q2:
         fw.mock('stock_standby_trampoline', self.suspend)
         self.builders = {
             'systemset/display_page': lambda: self.build('ringnav_display', 'display_page', 'scroll_view_display'),
-            'systemset/systemset_page': lambda: self.build('ringnav_systemset', 'systemset_page', 'scroll_view_sysset'),
+            'systemset/sysset_page': lambda: self.build('ringnav_systemset', 'sysset_page', 'scroll_view_sysset'),
             'systemset/powermanager_page': lambda: self.build('ringnav_powermanager', 'powermanager_page',
                                                               'scroll_view_powermanager'),
         }
@@ -369,15 +370,17 @@ def q2(fw, library, tmp_path):
     q.close()
 
 
-def appearance(q2):
-    """System settings → Display → Appearance."""
-    q2.open('systemset/display_page')
+def appearance(q2, group=None):
+    """System settings → Appearance."""
+    q2.open('systemset/sysset_page')
     q2.screen.click('Appearance')
+    if group:
+        q2.screen.click(group)
 
 
 def controls(q2):
     """System settings → Controls."""
-    q2.open('systemset/systemset_page')
+    q2.open('systemset/sysset_page')
     q2.screen.click('Controls')
 
 
@@ -539,14 +542,18 @@ def test_a_boot_fallen_back_to_minimal_reads_the_settings_as_minimal_does(fw, li
     boot(q2, refuse=1)
     appearance(q2)
     assert q2.screen.row('Theme') == 'Theme: Minimal'
+    q2.screen.click('Status Bar')
     assert q2.screen.row('Battery') == 'Battery: Icon + Percent'  # Minimal takes every style; Classic not this one
+    q2.screen.back()
     assert q2.screen.switch('Rounded Corners') == 'switch_on'
     assert q2.flash.get('IPOD', 'BATTERY') == '2' and q2.flash.get('IPOD', 'ROUNDED') is None
     q2.power_on()
     boot(q2)
     appearance(q2)
     assert q2.screen.row('Theme') == 'Theme: Classic'
+    q2.screen.click('Status Bar')
     assert q2.screen.row('Battery') == 'Battery: Percent Inside'
+    q2.screen.back()
     assert q2.screen.row('Rounded Corners') == 'Rounded Corners: Off'
     q2.close()
 
@@ -559,7 +566,9 @@ def test_a_fallback_keeps_the_card_battery_and_explicit_square_corners(fw, libra
     boot(q2, refuse=1)
     appearance(q2)
     assert q2.screen.row('Theme') == 'Theme: Minimal'
+    q2.screen.click('Status Bar')
     assert q2.screen.row('Battery') == 'Battery: Theme'
+    q2.screen.back()
     assert fw.fn('ipod_battery', C.c_int)() == 2
     assert q2.screen.switch('Rounded Corners') == 'switch_off'
     q2.close()
@@ -587,14 +596,60 @@ def now_playing(q2):
     return C.string_at(q2.fw.calls('stock_ui_load_trampoline')[-1][1][0])
 
 
+def test_now_playing_switches_survive_restart_and_layout_changes(q2):
+    appearance(q2, 'Now Playing')
+    q2.screen.click('Show Status Bar')
+    assert q2.screen.switch('Show Status Bar') == 'switch_off'
+    q2.screen.click('Layout:')
+    assert q2.screen.switch('Show Status Bar') == 'switch_off'
+    q2.screen.click('Coloured Background')
+    q2.screen.click('Show Status Bar')
+    assert now_playing(q2) == b'playing_page_bar'
+    q2.power_on()
+    appearance(q2, 'Now Playing')
+    assert q2.screen.switch('Fade Buttons') == 'switch_on'
+    assert q2.screen.switch('Coloured Background') == 'switch_off'
+    assert q2.screen.switch('Show Status Bar') == 'switch_on'
+    q2.screen.click('Fade Buttons')
+    q2.screen.click('Layout:')
+    assert q2.screen.switch('Show Status Bar') == 'switch_off'
+    assert now_playing(q2) == b'playing_page'
+    q2.screen.click('Layout:')
+    assert q2.screen.switch('Fade Buttons') == 'switch_off'
+    assert now_playing(q2) == b'playing_page_bar'
+
+
 def test_centred_now_playing_loads_its_page_from_the_next_open_and_after_a_restart(q2):
     assert now_playing(q2) == b'playing_page'
-    for value, page in [('1', b'playing_page_stock'), ('2', b'playing_page_original'), ('0', b'playing_page')]:
-        appearance(q2)
-        q2.screen.click('Now Playing:')
+    for value, page in [('1', b'playing_page_stock'), ('0', b'playing_page')]:
+        appearance(q2, 'Now Playing')
+        q2.screen.click('Layout:')
         assert q2.flash.get('IPOD', 'NPCENTRED') == value and now_playing(q2) == page
         q2.power_on()
         assert now_playing(q2) == page
+
+
+@pytest.mark.parametrize('theme, other', [('1', 'Classic Modern'), ('3', 'Classic')])
+@pytest.mark.parametrize('old', ['1', '2'])
+@in_fork
+def test_classic_starts_left_after_an_upgrade_and_remembers_its_own_choice(fw, library, tmp_path, theme, other, old):
+    # 2.0.5 left the previous theme's NPCENTRED in flash while both Classics always opened Left.
+    q = Q2(fw, library, tmp_path, Flash(IPOD_THEME=theme, IPOD_NPCENTRED=old))
+    boot(q)
+    appearance(q, 'Now Playing')
+    assert q.screen.row('Layout:') == 'Layout: Left'
+    assert now_playing(q).endswith(b'playing_page')
+    q.screen.click('Layout:')
+    q.power_on()
+    boot(q)
+    assert now_playing(q) == b'playing_page_stock'
+    appearance(q)
+    q.screen.click('Theme')
+    q.screen.click(other)
+    assert now_playing(q).endswith(b'playing_page')
+    q.screen.click('Classic' if theme == '1' else 'Classic Modern')
+    assert now_playing(q) == b'playing_page_stock'
+    q.close()
 
 
 # Home (docs/ipod.md#home): Split, Full or Carousel, and its Shortcut row.
@@ -602,10 +657,11 @@ def test_centred_now_playing_loads_its_page_from_the_next_open_and_after_a_resta
 def home(q2):
     """Home (home_page_init, hooked: coverflow_home) with its list, art panel, carousel and Shortcut row."""
     win = q2.screen.window('home_page', 'img_homeart', 'list_view_home', 'slide_menu', 'img_left', 'img_right',
-                           ('btn_rockbox', 'button', 'list_view_home'), 'label_rockbox')
+                           ('btn_rockbox', 'button', 'list_view_home'), 'label_rockbox',
+                           ('btn_pinned', 'button', 'list_view_home'), ('label_pinned', 'label', 'btn_pinned'))
     q2.fw.fn('coverflow_home', C.c_int, C.c_void_p, C.c_void_p)(win, 0)
     return {name: q2.screen.lookup(win, name)
-            for name in ('img_homeart', 'list_view_home', 'slide_menu', 'label_rockbox')}
+            for name in ('img_homeart', 'list_view_home', 'slide_menu', 'label_rockbox', 'btn_pinned', 'label_pinned')}
 
 
 def test_home_takes_a_new_layout_at_once_and_boots_into_it(q2):
@@ -614,24 +670,130 @@ def test_home_takes_a_new_layout_at_once_and_boots_into_it(q2):
     assert shown[w['img_homeart']] and not shown[w['slide_menu']]  # Split: the list beside the art
     split = width()
     assert split < 375
-    appearance(q2)
-    q2.screen.click('Home')
-    assert q2.screen.row('Home') == 'Home: Full' and q2.flash.get('IPOD', 'HOME') == '1'
+    appearance(q2, 'Home Screen')
+    q2.screen.click('Layout')
+    assert q2.screen.row('Layout') == 'Layout: Full' and q2.flash.get('IPOD', 'HOME') == '1'
     assert not shown[w['img_homeart']] and width() == 375 > split  # the same Home, never rebuilt, relaid at once
     q2.power_on()
     w = home(q2)
     shown = q2.screen.shown
     assert not shown[w['img_homeart']] and width() == 375
-    appearance(q2)
-    q2.screen.click('Home')
-    assert q2.screen.row('Home') == 'Home: Carousel'
+    appearance(q2, 'Home Screen')
+    q2.screen.click('Layout')
+    assert q2.screen.row('Layout') == 'Layout: Carousel'
     assert shown[w['slide_menu']] and not shown[w['list_view_home']] and not shown[w['img_homeart']]
+
+
+@pytest.mark.parametrize('group, choice, row, via_theme', [
+    ('Home Screen', 'Carousel', 'Show Folder', False),
+    ('Now Playing', 'Left', 'Fade Buttons', False),
+    ('Now Playing', 'Left', 'Fade Buttons', True),
+])
+def test_return_to_layout_after_centre_return(q2, group, choice, row, via_theme):
+    from test_nav_lists import Widget
+
+    appearance(q2, group)
+    screen = q2.screen
+    first = screen.top
+    view = screen.lookup(first, 'scroll_view_display')
+
+    def back_to_first():
+        while screen.top != first:
+            closed = set(screen.subtree(screen.top))
+            for w, evt, fn, ctx in screen.handlers:
+                if w in closed and evt == O['EVT_DESTROY']:
+                    C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(fn)(ctx, None)
+            screen.back()
+
+    if via_theme:
+        screen.click('Layout')  # Minimal will remember Centred
+        appearance(q2)
+        screen.click('Theme')
+        screen.click('Modern')
+        back_to_first()
+        screen.click('Layout')  # Left in Modern
+        assert screen.row('Layout') == 'Layout: Left'
+
+    # The first paint after Return replaces an offscreen selection. Centred adds two rows above Animate.
+    height = O['SET_ROW']
+    q2.var('g_backlight_status').value = 1
+    screen.types[view] = 'scroll_view'
+    screen.resize(view, 375, height * O['SET_ROWS'])
+    C.c_ubyte.from_address(view + O['VIEW_VERTICAL']).value = 1
+    offset = C.c_int.from_address(view + O['SCROLL_Y'])
+    button = Widget('button', click=True)
+
+    def visible():
+        return [item for item in screen.kids[view] if screen.shown.get(item, 1)]
+
+    def stack_rows(w, *_):
+        if w != view:
+            return
+        rows = visible()
+        C.c_int.from_address(view + O['VIEW_CONTENT_H']).value = len(rows) * height
+        for i, item in enumerate(rows):
+            target = screen.kids[item][0]
+            screen.box(item, 0, i * height, 375, height)
+            screen.box(target, 0, 0, 375, height)
+            C.c_void_p.from_address(target + O['W_EMITTER']).value = C.addressof(button.emitter)
+
+    q2.fw.mock('widget_layout', stack_rows)
+    q2.fw.mock('widget_get_prop_bool', lambda w, key, default, *_: default)
+    q2.fw.mock('scroll_view_set_offset', lambda w, x, y, *_: setattr(offset, 'value', y))
+    stack_rows(view)
+    # Select the last visible row, Show Streaming or Animate Now Playing.
+    count = len(visible())
+    q2.fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(view, count - 1, count)
+    event = C.create_string_buffer(0x40)
+    C.c_void_p.from_buffer(event, O['EVENT_TARGET']).value = first
+
+    def foreground():
+        for w, evt, fn, ctx in screen.handlers:
+            if w == first and evt == O['EVT_WINDOW_FOREGROUND']:
+                C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(fn)(ctx, event)
+
+    layout = screen.button('Layout')
+    foreground()
+    assert screen.button('Layout') == layout  # ordinary returns keep the existing rows
+    q2.fw.fn('centre_return_open', None, C.c_void_p, C.c_int)(first, 15)  # System Settings
+    screen.click('Appearance')
+    if via_theme:
+        screen.click('Theme')
+        screen.click('Minimal')
+    else:
+        screen.click(group)
+        screen.click('Layout')
+    back_to_first()
+    foreground()
+    if via_theme:
+        assert screen.button('Layout') == layout and screen.row('Layout') == 'Layout: Centred'
+    assert screen.props[view]['_ringnav_count'] == len(visible())
+    q2.fw.fn('navigation__paint_selection', None, C.c_void_p, C.c_void_p)(view, C.create_string_buffer(0x100))
+    assert screen.props[view]['_ringnav_index'] == len(visible()) - 1
+    assert screen.shown.get(screen.parent(screen.button(row)), 1)
+    screen.click('Layout')
+    assert screen.row('Layout') == 'Layout: ' + choice
+    assert screen.shown.get(screen.parent(screen.button(row)), 1) == 0
+
+
+def test_a_live_theme_switch_updates_a_home_screen_open_under_system(q2):
+    appearance(q2, 'Home Screen')
+    screen = q2.screen
+    first = screen.top
+    screen.click('Layout')
+    screen.click('Layout')
+    folder = screen.parent(screen.button('Show Folder'))
+    assert screen.row('Layout') == 'Layout: Carousel' and not screen.shown[folder]
+    appearance(q2)
+    screen.click('Theme')
+    screen.click('Modern')
+    assert screen.row('Layout', first) == 'Layout: Split' and screen.shown[folder]
 
 
 def test_the_shortcut_picked_names_homes_row_now_and_after_a_restart(q2):
     w = home(q2)
     before = q2.screen.texts[w['label_rockbox']]
-    appearance(q2)
+    appearance(q2, 'Home Screen')
     assert q2.screen.row('Shortcut') == f'Shortcut: {before}'
     q2.screen.click('Shortcut')  # its picker
     q2.screen.click('Shuffle')
@@ -643,7 +805,51 @@ def test_the_shortcut_picked_names_homes_row_now_and_after_a_restart(q2):
     assert q2.screen.texts[w['label_rockbox']] == after
 
 
-# Display settings saved and read back after a restart.
+@pytest.mark.parametrize('pick, label, key', [('All Apps', 'Apps', '@apps'), ('Games', 'Games', '@games'),
+                                              ('App Store', 'App Store', '@store')])
+def test_builtin_pins_stay_on_home_across_restarts_without_a_card_app(q2, pick, label, key):
+    w = home(q2)
+    appearance(q2, 'Home Screen')
+    q2.screen.click('Pinned App')
+    q2.screen.click(pick)
+    assert q2.flash.get('IPOD', 'PINNED_APP') == key
+    assert q2.screen.shown[w['btn_pinned']] and q2.screen.texts[w['label_pinned']] == label
+    q2.power_on()
+    w = home(q2)
+    assert q2.screen.shown[w['btn_pinned']] and q2.screen.texts[w['label_pinned']] == label
+    assert q2.screen.texts[w['label_rockbox']] == 'Playlists'
+
+
+def test_pinned_app_keeps_its_own_choice_across_restarts(q2):
+    apps = dict(alpha=b'name=Alpha\n', beats=b'name=Beats\ngame=1\n')
+    def insert(fw):
+        card(fw, **apps)
+        fw.mock('fw_fclose', lambda *_: 0)  # card's files have their own handles
+    insert(q2.fw)
+    w = home(q2)
+    assert not q2.screen.shown[w['btn_pinned']]
+    appearance(q2, 'Home Screen')
+    for pick in ('Alpha', 'Beats'):
+        q2.screen.click('Pinned App')
+        q2.screen.click(pick)
+        assert q2.screen.texts[w['label_pinned']] == pick and q2.screen.shown[w['btn_pinned']]
+        assert q2.screen.texts[w['label_rockbox']] == 'Playlists'
+    q2.screen.click('Shortcut')
+    q2.screen.click('Alpha')
+    assert q2.flash.get('IPOD', 'PINNED_APP') == 'beats' and q2.flash.get('IPOD', 'SHORTCUT_APP') == 'alpha'
+    insert(q2.power_on())
+    w = home(q2)
+    assert [q2.screen.texts[w[k]] for k in ('label_rockbox', 'label_pinned')] == ['Alpha', 'Beats']
+    appearance(q2, 'Home Screen')
+    q2.screen.click('Pinned App')
+    q2.screen.click('None')
+    assert not q2.screen.shown[w['btn_pinned']] and q2.screen.texts[w['label_rockbox']] == 'Alpha'
+    insert(q2.power_on())
+    w = home(q2)
+    assert not q2.screen.shown[w['btn_pinned']] and q2.screen.texts[w['label_rockbox']] == 'Alpha'
+
+
+# Appearance settings saved and read back after a restart.
 
 def test_the_accent_picked_is_saved_drawn_and_drawn_again_after_a_restart(q2):
     appearance(q2)
@@ -719,7 +925,7 @@ def test_the_battery_style_reaches_the_bar_at_once_and_the_lock_clock_after_a_re
     assert q2.screen.row('Clock') == 'Clock: Large' and q2.flash.get('Q2POD', 'LOCKCLOCK') == '1'
     win = lock_window(q2)
     assert not q2.screen.shown[q2.screen.lookup(win, 'label_battery')]  # Battery: Icon shows no percent
-    appearance(q2)
+    appearance(q2, 'Status Bar')
     q2.screen.click('Battery')
     assert q2.screen.row('Battery') == 'Battery: Percent' and q2.flash.get('IPOD', 'BATTERY') == '1'
     assert invalidated(q2)[-1] == (bar, 0)  # the bar repaints
@@ -992,6 +1198,69 @@ def test_a_lit_screen_idles_only_once_input_has_been_still_for_a_while(q2):
     assert len(q2.fw.calls('stock_sleep_trampoline')) == 4  # stock's own pacing follows each of the four passes
 
 
+# Screen Off Time. Stock counts down the seconds and restores the panel on wake.
+
+def panel_levels(q2):
+    return [a[0] for _, a in q2.fw.calls('toolSetBackLight')]
+
+
+def test_the_last_three_seconds_dim_once_and_a_timeout_never_relights_the_panel(q2):
+    left = q2.var('fw_ctx_g_backlight_time', C.c_int)
+    q2.var('g_lightness').value = 42
+    left.value = 4
+    lit(q2)
+    assert panel_levels(q2) == []
+    for left.value in (3, 3, 2, 1):
+        q2.loop()
+    assert panel_levels(q2) == [1] and q2.var('g_lightness').value == 42
+    left.value = 0
+    dark(q2)
+    left.value = 15
+    lit(q2)
+    assert panel_levels(q2) == [1]
+
+
+@pytest.mark.parametrize('end', [O['EVT_POINTER_UP_BEFORE'] - 1, O['EVT_POINTER_ABORT'], None])
+def test_a_touch_during_the_warning_wakes_without_dispatching_the_gesture(q2, end):
+    left = q2.var('fw_ctx_g_backlight_time', C.c_int)
+    q2.var('g_lightness').value = 67
+    left.value = 2
+    lit(q2)
+    down = O['EVT_POINTER_FIRST']
+    assert not q2.key(0, down)
+    assert panel_levels(q2) == [1, 68]
+    assert q2.fw.calls('reset_poweroptions_timer')[-1][1][:3] == (1, 1, 1)
+    left.value = 30  # the reset above
+    q2.loop()
+    assert not q2.key(0, O['EVT_POINTER_MOVE_BEFORE'] - 1)
+    if end is not None:
+        assert not q2.key(0, end)
+    assert q2.key(0, down) and q2.key(0, O['EVT_POINTER_UP_BEFORE'] - 1)
+    assert panel_levels(q2) == [1, 68]
+
+
+def test_a_button_still_acts_and_a_keep_awake_reset_cancels_a_later_warning(q2):
+    left = q2.var('fw_ctx_g_backlight_time', C.c_int)
+    left.value = 1
+    q2.var('g_lightness').value = 49
+    lit(q2)
+    assert q2.press(KEY_PLAY) == (True, True)
+    assert panel_levels(q2) == [1, 50]
+    left.value = 3
+    q2.loop()
+    left.value = 60
+    q2.loop()
+    assert panel_levels(q2) == [1, 50, 1, 50]
+
+
+@pytest.mark.parametrize('seconds, brightness', [(0, 42), (-1, 42), (3, 0)])
+def test_no_warning_means_no_extra_tap(q2, seconds, brightness):
+    q2.var('fw_ctx_g_backlight_time', C.c_int).value = seconds
+    q2.var('g_lightness').value = brightness
+    lit(q2)
+    assert q2.key(0, O['EVT_POINTER_FIRST']) and not panel_levels(q2)
+
+
 # Waking (docs/internals.md#wake).
 
 def test_wake_double_press_chosen_on_controls_wakes_only_on_a_second_press_after_a_restart(q2):
@@ -1105,6 +1374,67 @@ def test_without_a_limit_a_clock_or_an_alarm_standby_is_stocks(q2, limit, rtc, a
 
 # Power: the charge limit, the watchdog and the state record (docs/internals.md#charge-limit, #watchdog).
 
+def test_full_charge_once_can_be_chosen_before_the_limit_and_only_for_this_cable(q2):
+    level = q2.var('fw_ctx_g_power_capacity', C.c_int)
+    cable = q2.var('g_usbdet_value')
+    cable.value, level.value = 1, O['CHARGE_STOP'] - 1
+    q2.var('fw_ctx_g_power_chargestate', C.c_int).value = 1
+    q2.open('systemset/powermanager_page')
+    q2.screen.click('Battery & Charging')
+    q2.screen.click('Charge Limit')
+    q2.screen.click('Full Charge Once')
+    q2.loop()
+    level.value += 1
+    q2.loop(ms=O['CHARGE_POLL_MS'])
+    assert not q2.fw.calls('switch_charge_enable')  # already charging, keep going
+
+    cable.value = 0
+    q2.loop(ms=1)
+    cable.value = 1
+    q2.loop(ms=O['CHARGE_POLL_MS'])
+    assert q2.screen.switch('Full Charge Once') == 'switch_off'
+    assert q2.fw.calls('switch_charge_enable')[-1][1][0] == 0
+
+
+@pytest.mark.parametrize('end', ['unplug', 'cancel', 'restart'])
+def test_full_charge_once_leaves_the_saved_limit_on(q2, end):
+    stop, poll = O['CHARGE_STOP'], O['CHARGE_POLL_MS']
+    cable = q2.var('g_usbdet_value')
+    level = q2.var('fw_ctx_g_power_capacity', C.c_int)
+    state = q2.var('fw_ctx_g_power_chargestate', C.c_int)
+    cable.value, level.value, state.value = 1, stop, 1
+    q2.open('systemset/powermanager_page')
+    q2.screen.click('Battery & Charging')
+    q2.screen.click('Charge Limit')
+    q2.loop()
+    assert q2.fw.calls('switch_charge_enable')[-1][1][0] == 0
+
+    state.value = 0  # the limit has stopped charging
+    q2.screen.click('Full Charge Once')
+    q2.loop()
+    assert q2.fw.calls('switch_charge_enable')[-1][1][0] == 1
+    level.value, state.value = 100, 2  # Full, still on the same cable
+    q2.loop(ms=poll)
+    assert q2.screen.switch('Full Charge Once') == 'switch_on'
+    assert [args[0] for _, args in q2.fw.calls('switch_charge_enable')] == [0, 1]
+    assert q2.flash.get('Q2POD', 'CHARGELIMIT') == '1'
+
+    if end == 'unplug':
+        cable.value = 0
+    elif end == 'cancel':
+        q2.screen.click('Full Charge Once')
+    else:
+        q2.power_on()
+        q2.var('g_usbdet_value').value = 1
+        q2.var('fw_ctx_g_power_capacity', C.c_int).value = stop + 1
+        q2.open('systemset/powermanager_page')
+        q2.screen.click('Battery & Charging')
+    q2.loop(ms=1)  # don't wait another five seconds for the limit
+    assert q2.screen.switch('Charge Limit') == 'switch_on'
+    assert q2.screen.switch('Full Charge Once') == 'switch_off'
+    assert q2.fw.calls('switch_charge_enable')[-1][1][0] == 0
+
+
 def test_a_charge_limit_chosen_on_power_holds_charging_between_its_resume_and_stop_levels_after_a_restart(q2):
     stop, resume, poll = O['CHARGE_STOP'], O['CHARGE_RESUME'], O['CHARGE_POLL_MS']
     enable = lambda: [args[0] for _, args in q2.fw.calls('switch_charge_enable')]  # noqa: E731
@@ -1112,6 +1442,7 @@ def test_a_charge_limit_chosen_on_power_holds_charging_between_its_resume_and_st
     q2.fw.var('fw_ctx_g_power_chargestate', C.c_int).value = 1  # charging
     q2.loop()
     q2.open('systemset/powermanager_page')
+    q2.screen.click('Battery & Charging')
     assert q2.screen.switch('Charge Limit') == 'switch_off'
     q2.screen.click('Charge Limit')
     assert q2.screen.switch('Charge Limit') == 'switch_on' and q2.flash.get('Q2POD', 'CHARGELIMIT') == '1'
@@ -1167,6 +1498,49 @@ def test_the_watchdog_starts_with_the_ui_loop_is_fed_each_pass_and_rests_through
     assert events == [(9, WDT_STOP, None), 'suspend', (9, WDT_START, O['WDT_MS']), (9, WDT_FEED, None)]
 
 
+@pytest.mark.parametrize('out_of_memory', [False, True])
+def test_a_refused_update_gives_the_watchdog_and_the_state_record_back(q2, out_of_memory):
+    """Stock leaves the modal loop on refusal, even if no destroy handler could be installed."""
+    events = watchdog(q2)
+    q2.loop()
+    if out_of_memory:
+        q2.fw.mock('widget_on', lambda *_: 0)
+    win = q2.build('ringnav_checkfw', 'checkfw_dialog', 'view')
+    q2.loop()
+    assert events[1:] == [(9, WDT_STOP, None)] and STATE not in q2.flash.files  # resting while the flash may be written
+    if out_of_memory:
+        q2.fw.mock('idle_add', lambda *_: 0)  # the close itself need not be queued for feeding to resume
+    close = q2.fw.fn('ringnav_dialog_close', C.c_int, C.c_void_p, C.c_void_p)
+    close(0x65618c, win)
+    q2.loop()
+    assert events[2:] == [(9, WDT_START, O['WDT_MS']), (9, WDT_FEED, None)] and STATE in q2.flash.files
+    del events[:]
+    close(0x65618c, win)  # the same address later belongs to another dialog
+    assert not events
+    q2.screen.back()
+    standby(q2, 3600)
+    q2.loop()
+    assert events[-2:] == [(9, WDT_START, O['WDT_MS']), (9, WDT_FEED, None)]
+
+
+def test_another_dialog_and_standby_leave_the_watchdog_off_during_an_update(q2):
+    events = watchdog(q2)
+    q2.loop()
+    win = q2.build('ringnav_checkfw', 'checkfw_dialog', 'view')
+    other = q2.screen.window('confirminfo_dialog')
+    close = q2.fw.fn('ringnav_dialog_close', C.c_int, C.c_void_p, C.c_void_p)
+    close(0x65618c, other)
+    q2.screen.back()
+    standby(q2, 3600)
+    q2.loop()
+    assert events[1:] == [(9, WDT_STOP, None), (9, WDT_STOP, None), 'suspend']
+    q2.fw.fn('ringnav_reboot', C.c_int)()  # success commits to reboot even if the window later closes
+    close(0x65618c, win)
+    q2.loop()
+    assert STATE not in q2.flash.files
+    assert events[-1] == 'suspend'
+
+
 def test_the_state_record_says_what_the_q2_does_and_a_power_off_removes_it(q2):
     events = watchdog(q2)
     q2.fw.var('fw_ctx_g_power_capacity', C.c_int).value = 64
@@ -1200,6 +1574,63 @@ def test_a_state_record_not_written_whole_leaves_the_last_one(q2):
 
 
 # The headset (docs/internals.md#headset-controls-and-volume).
+
+def test_a_fast_reconnect_discards_the_old_headsets_keys_before_the_new_links_first_play(q2):
+    from test_headset import PLAYKEY, PLAYPAUSE, hs, queue, threads
+
+    fw = q2.fw
+    threads(fw)
+    q2.status, q2.way = PLAYING, 1
+    q2.var('g_bluetoothflag').value = 1
+    link = q2.var('bt_linkstatus')
+    link.value = 1
+    q2.loop()
+    worker = hs(fw)
+    assert worker.running and worker.worker_generation == worker.generation
+    queue(fw, PLAYKEY, PLAYPAUSE)
+    link.value = 0
+    q2.loop()
+    assert q2.status == PAUSED and len(fw.calls('stock_pause_trampoline')) == 1
+
+    # The old worker hasn't observed the disconnect yet. It must not feed the new link.
+    link.value = 1
+    q2.loop()
+    assert worker.worker_generation != worker.generation and q2.status == PAUSED
+    worker.running = 0
+    q2.loop()
+    assert worker.worker_generation == worker.generation and worker.head == worker.tail
+    assert q2.status == PAUSED and len(fw.calls('stock_pause_trampoline')) == 1
+
+    queue(fw, PLAYKEY)  # automatic Play on the new connection
+    q2.loop(ms=300)
+    assert q2.status == PAUSED
+    queue(fw, PLAYKEY)  # the listener's own press
+    q2.loop(ms=300)
+    assert q2.status == PLAYING and len(fw.calls('stock_pause_trampoline')) == 2
+
+
+def test_a_car_connects_sends_play_and_takes_a_dashboard_press_on_each_trip(q2):
+    from test_headset import PLAYKEY, PLAYPAUSE, hs, queue
+
+    q2.status, q2.way = PAUSED, 1
+    q2.var('g_bluetoothflag').value = 1
+    link = q2.var('bt_linkstatus')
+    for trip in range(2):
+        link.value = 1
+        q2.loop()
+        queue(q2.fw, PLAYKEY)  # the car sends Play automatically
+        q2.loop(ms=500)
+        assert q2.status == PAUSED and len(q2.fw.calls('stock_pause_trampoline')) == 2 * trip
+        queue(q2.fw, PLAYKEY)  # the driver presses Play well before five seconds
+        q2.loop(ms=300)
+        assert q2.status == PLAYING
+        queue(q2.fw, PLAYPAUSE)
+        q2.loop(ms=300)
+        assert q2.status == PAUSED
+        link.value = 0
+        q2.loop()
+        hs(q2.fw).running = 0  # the old worker exits on seeing its generation change
+
 
 @pytest.mark.parametrize('status, after', [(PLAYING, PAUSED), (PAUSED, PAUSED), (STOPPED, STOPPED)])
 def test_a_bluetooth_headset_going_pauses_what_plays_and_coming_back_resumes_nothing(q2, status, after):
@@ -1415,6 +1846,38 @@ def test_a_volume_set_just_before_standby_or_a_power_off_is_saved_first(q2):
     assert q2.flash.get('PLAYSET', 'VOLUME') == '44'
 
 
+def test_an_unreadable_config_keeps_the_quieter_level_through_an_output_switch(q2):
+    q2.var('g_maxvolume').value = 100
+    set_volume(q2, 70)
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '70'
+
+    def unavailable(path, *_):
+        if C.string_at(path) != b'/mnt/data/config.ini':
+            return 0
+        q2.disk.errno()[0] = 5  # EIO, not the missing file after Reset Settings
+        return -1
+
+    q2.fw.mock('fw_access', unavailable)
+    set_volume(q2, 15)
+    q2.loop(ms=VOLUME_SAVE_MS)
+    bt_device(q2.fw, A_MAC)
+    output(q2, 1)
+    set_volume(q2, 9)
+    output(q2, 0)
+    assert [a[0] for _, a in q2.fw.calls('device_set_volume')] == [15, 15]
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '70'
+
+    q2.fw.mock('fw_access', lambda *_: 0)
+    q2.loop(ms=VOLUME_SAVE_MS - 1)
+    assert saves(q2) == [(70, b'VOLUME')]
+    q2.loop(ms=1)
+    assert q2.flash.get('PLAYSET', 'VOLUME') == '15'
+    assert q2.flash.ini[b'Q2POD', A_KEY] == b'9'
+    q2.loop(ms=VOLUME_SAVE_MS)
+    assert sorted(saves(q2)) == [(9, A_KEY), (15, b'VOLUME'), (70, b'VOLUME')]
+
+
 def test_a_volume_still_to_save_after_reset_settings_removed_config_ini_is_dropped(q2):
     set_volume(q2, 42)
     # Reset Settings Only: stock's init_usersetting removed config.ini, then device_reboot
@@ -1478,8 +1941,9 @@ def test_control_device_volume_hands_the_volume_to_the_headset_and_follows_its_k
     q2.loop()
     q2.loop(ms=500)
     assert headset.level == 64 and q2.var('g_volume').value == 55  # Off: each keeps its own
-    q2.build('ringnav_btrows', 'bluetooth_page', 'scroll_view_bluetooth',  # System settings → Bluetooth
-             *((f'stock_{i}', 'list_item', 'scroll_view_bluetooth') for i in range(4)))
+    q2.build('ringnav_btrows', 'bluetooth_page', 'scroll_view_bluetooth',  # System settings → Wireless → Bluetooth
+             *((f'stock_{i}', 'list_item', 'scroll_view_bluetooth') for i in range(5)))
+    q2.screen.click('Bluetooth Options')
     q2.screen.click('Control Device Volume')
     assert q2.screen.switch('Control Device Volume') == 'switch_on' and q2.flash.get('Q2POD', 'BTVOLLINK') == '1'
     # the Q2's level sent, as the headset's nearest step, and the Q2's own gain full

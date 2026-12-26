@@ -32,7 +32,8 @@ class Vz(C.Structure):
                 ('ridge', (C.c_float * HALO) * ROWS), ('row', C.c_int),
                 *((k, C.c_void_p) for k in 'win slide page art cover tap'.split()),
                 *((k, C.c_uint) for k in 'timer last named heard retry'.split()),
-                *((k, C.c_int) for k in 'ox oy page_x style quiet'.split())]
+                *((k, C.c_int) for k in 'ox oy page_x inset'.split()), ('ink', C.c_uint),
+                ('style', C.c_int), ('quiet', C.c_int)]
 
 
 def vz(fw):
@@ -553,7 +554,7 @@ class Tap:
         self.set(seq, rate, now_ms * 1000000 - age_ms * 1000000)
         self.fixed, self.clock, self.exists, self.opened = now_ms * 1000000, clock, exists, []
         fw.mock('fw_open', self.open)
-        fw.mock('fw_ftruncate', lambda fd, n, *_: 0 if n == TAP_SIZE else -1)
+        fw.mock('fw_write', lambda fd, data, n, *_: n if C.string_at(data, n) == bytes(TAP_SIZE) else -1)
         fw.mock('fw_rename', lambda *_: 0)
         fw.mock('fw_mmap', lambda addr, n, prot, flags, fd, *_: C.addressof(self.mem) if n == TAP_SIZE else -1)
         fw.mock('fw_clock_gettime', lambda which, t, *_: struct.pack_into(
@@ -666,7 +667,7 @@ def test_a_tap_already_there_is_mapped_as_it_is(fw):
     """hciplayer may have it mapped: a new file under its name would leave the writer on the old one."""
     tap = Tap(fw)
     assert capture(fw) == 44100
-    assert tap.opened == [('/tmp/q2vis', 2)] and fw.calls('fw_ftruncate') == fw.calls('fw_rename') == []
+    assert tap.opened == [('/tmp/q2vis', 2)] and fw.calls('fw_write') == fw.calls('fw_rename') == []
 
 
 @pytest.mark.parametrize('exists', [True, False])
@@ -686,19 +687,38 @@ def test_the_tap_is_mapped_whole_shared_and_writable(fw):
     assert (addr, size, prot & 0xffffffff, flags & 0xffffffff, fd & 0xffffffff, offset) == (0, TAP_SIZE, 3, 1, 5, 0)
 
 
-@pytest.mark.parametrize('fail', ['open', 'ftruncate', 'rename', 'mmap'])
+@pytest.mark.parametrize('fail', ['open', 'write', 'rename', 'mmap'])
 def test_no_tap_is_silence(fw, fail):
     tap = Tap(fw, exists=False)
     if fail == 'open':
         fw.mock('fw_open', lambda *_: -1)
-    elif fail == 'ftruncate':
-        fw.mock('fw_ftruncate', lambda *_: -1)
+    elif fail == 'write':
+        fw.mock('fw_write', lambda *_: -1)
     elif fail == 'rename':
         fw.mock('fw_rename', lambda *_: -1)
     else:
         fw.mock('fw_mmap', lambda *_: -1)
     assert capture(fw) == 0 and tap.want == 0 and vz(fw).tap is None
     assert len(fw.calls('fw_close')) == (fail != 'open')
+
+
+@pytest.mark.parametrize('now, later', [(50000, 101), (50001, 101), (2 ** 32 - 1500, 101), (2 ** 32 - 500, 101),
+                                        (50000, 2 ** 31 + 5000)])  # round the clock's wrap, and weeks later
+def test_a_full_tmp_makes_no_tap_and_is_asked_again_after_a_second(fw, now, later):
+    """A file sized with no room behind it kills demo or hciplayer at the first store (SIGBUS): so its bytes are
+    written, what fitted of them is given back, and not at each tick."""
+    clock, room = [now], [TAP_SIZE - 1]
+    fw.mock('time_now_ms', lambda *_: clock[0] & 0xffffffff)
+    tap = Tap(fw, exists=False)
+    fw.mock('fw_write', lambda fd, data, n, *_: min(n, room[0]))
+    for _ in range(3):
+        assert capture(fw) == 0 and vz(fw).tap is None and not fw.calls('fw_mmap') and not fw.calls('fw_rename')
+        clock[0] += 300
+    assert len(fw.calls('fw_write')) == len(fw.calls('fw_close')) == 1
+    assert [C.string_at(a[0]) for _, a in fw.calls('fw_unlink')] == [b'/tmp/q2vis.tmp']
+    room[0] = TAP_SIZE
+    clock[0] += later
+    assert capture(fw) == 44100 and tap.want == 1 and len(fw.calls('fw_unlink')) == 1
 
 
 # The page.

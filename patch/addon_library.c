@@ -3,7 +3,7 @@
  * on its first line (23 bytes at most), then "scan" (Update Library), "import <path>" and
  * "add <path>" lines, LF or CRLF, each path a playlist directly in LIB_DIR whose name is
  * LIB_NAME - 1 bytes at most, LIB_MAX bytes in all. library_poll, once per addon_poll pass, takes a
- * seq new for its app, any app on the card, running or not, from one read of the file. A new seq is
+ * seq new for its app, any app with a row, running or not, from one read of the file. A new seq is
  * checked whole first: any error is its answer at once and nothing runs. Then the scan, then
  * stock's Import Playlists (importPlayList, which replaces a playlist of the same name) limited to
  * the files named (addon_m3u_dir), each once library_safe() lets it; an add's file only if no
@@ -65,7 +65,7 @@ static void library_done(const char *why) {
         if (*l == 'e') n += tk_snprintf(b + n, LIB_ANSWER - n, "exists " LIB_DIR "%s\n", l + 1);
     if (!blob_io(libup.done, LIB_TMP, b, n, 1)) {
         n = tk_snprintf(b, LIB_ANSWER, "%s error Couldn't write the answer\n", libup.seq);
-        if (!blob_io(libup.done, LIB_TMP, b, n, 1)) unlink(LIB_TMP);
+        blob_io(libup.done, LIB_TMP, b, n, 1);
     }
     libup.state = L_IDLE;
 }
@@ -335,11 +335,25 @@ static int import_row(void *r) {
     return path && listed(path);
 }
 
+/* The confirmation has quit, so get_top_window skips it, but stock closes it on the next
+ * idle. Paint over it now: importPlayList reads the folder and tags on the UI thread. */
+static void importing(void) {
+    widget_t *wm = window_manager(), *win = widget_lookup(wm, "confirminfo_dialog", 0);
+    if (!win) return;
+    widget_t *label = text(win, 0, 0, I(win, W_W), I(win, W_H));
+    if (!label) return;
+    widget_set_prop_int(label, "style:normal:bg_color", (int)0xff000000u);
+    widget_set_text_utf8(label, tr("Importing…"));
+    widget_invalidate_force(win, (void *)0);
+    ringnav_wm_paint(wm);
+}
+
 /* M3U_DIR_CALL: importPlayList's listing of LIB_DIR's playlists; while a card app's request
  * imports, only the files it named, so the user's own exports there aren't imported again over
  * playlists edited since. Stock's own Import Playlists row gets the whole folder. */
 int addon_m3u_dir(const char *dir, void *dq) {
     ringnav_wdt_long(); /* the import reads every listed song's tags next, on this thread */
+    if (!libup.only) importing();
     int n = toolsGetDirectoryM3u8(dir, dq);
     return libup.only ? (int)songs_keep(dq, deque_size(dq), import_row) : n;
 }

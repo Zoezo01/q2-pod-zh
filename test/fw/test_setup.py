@@ -4,11 +4,12 @@ Auto-standby is off after it, Auto-shutdown's row agrees with the Standby page, 
 language restarts into it and Setup goes on, a theme pick goes on to Tips (through a restart too), Tips' Centre ends it,
 and Return goes back a screen. About's Tips row shows the tips alone, and Return closes them."""
 import ctypes as C
+import struct
 
 import pytest
 
 import host
-from conftest import O, dir_readdir, in_fork
+from conftest import O, dir_readdir, fnv1a, in_fork
 from test_e2e_system import EVT_CLICK, KEY_RETURN, Flash, Q2, appearance, boot, controls, dark, lit
 from test_netupdate import JOB_LANG, SH_OK, Sh, Sw, apps
 
@@ -25,8 +26,12 @@ FROM_1X = {'Q2POD_RESUME': '1', 'Q2POD_CHARGELIMIT': '1', 'PLAYSET_ARTISTTYPE': 
 # The Tips screen's rows in order, each caption over its line (setup.c tips)
 TIPS = [('Hold Play/Pause', 'Options for a song, album or playlist.'),
         ('Hold Return', 'Opens Now Playing. Hold it again to go back.'),
+        ('Controls → Shortcut Gesture', 'Set a shortcut for Centre + Return.'),
+        ('Press and release Centre + Return', 'Runs your shortcut. Off by default.'),
         ('Hold the heart', 'On Now Playing: rate the song, 0 to 5 hearts.'),
-        ('Pull the Library list down', 'Search. In the Classic themes, select Search.'),
+        ('Highlight Library on Home', 'Hold Play/Pause to open Update Library.'),
+        ('Shortcut or Pinned App on Home', 'Highlight it and hold Play/Pause to change it.'),
+        ('Library → Search', 'Open with Centre to type with the wheel.'),
         ('Swipe down from the top', 'Quick Settings. Hold Play/Pause there: volume.'),
         ('Push Centre two times', 'Screen off. On Now Playing, push one time.'),
         ('Controls → Volume Guard', 'Turn on: a brush in a pocket keeps the volume.'),
@@ -253,6 +258,16 @@ def test_auto_standby_is_off_after_setup_whatever_it_was(q2):
     assert q2.flash.get('SYSSET', 'STANDBYMODE') == '0'
 
 
+@pytest.mark.parametrize('mode,text', [(0, 'Off'), (4, '10min'), (6, '20min')])
+def test_first_setup_keeps_the_auto_shutdown_setting(q2, mode, text):
+    q2.var('g_savepower_mode').value = mode
+    q2.flash.ini[b'SYSSET', b'SAVEPOWERMODE'] = b'%d' % mode
+    lit(q2)
+    reach(q2, 'Power')
+    assert q2.row('Auto-shutdown') == f'Auto-shutdown: {text}'
+    assert q2.flash.get('SYSSET', 'SAVEPOWERMODE') == str(mode)
+
+
 def test_stocks_guide_is_off_when_home_is_built(q2):
     guide = q2.var('g_guideflag')
     seen = []
@@ -364,8 +379,31 @@ def test_a_power_row_writes_its_key(q2, starts, key):
     assert q2.flash.get('Q2POD', key) is not None
 
 
+@pytest.mark.parametrize('screen,starts,section,key', [
+    ('System', 'Key Tone', 'SYSSET', 'KEYTONE'), ('Power', 'Charge Limit', 'Q2POD', 'CHARGELIMIT')])
+def test_refusing_a_setting_then_retrying_saves_the_original_choice(q2, screen, starts, section, key):
+    lit(q2)
+    reach(q2, screen)
+    said = toasts(q2)
+    before = q2.row(starts), q2.screen.switch(starts)
+    writes = []
+
+    def write(value, group, name, *_):
+        writes.append(value)
+        return 1 if len(writes) == 1 else q2.put(group, name, b'%d' % value)
+
+    q2.fw.mock('stock_write_config_trampoline', write)
+    q2.click(starts)
+    assert said == ['Could not save setting'] and q2.flash.get(section, key) is None
+    assert (q2.row(starts), q2.screen.switch(starts)) == before
+    q2.click(starts)
+    assert len(writes) == 2 and writes[0] == writes[1]
+    assert q2.flash.get(section, key) == str(writes[0]) and len(said) == 1
+    assert (q2.row(starts), q2.screen.switch(starts)) != before
+
+
 def closed_to_home(q, page):
-    """page (System settings → Controls, or Display → Appearance) opened and closed again before the first lit pass:
+    """page (System settings → Controls, or Appearance) opened and closed again before the first lit pass:
     the harness runs no destroy handlers, so its labels stay set, as a Q2's did before a closed page let them go.
     Returns its window."""
     page(q)
@@ -531,7 +569,7 @@ def test_a_theme_pick_that_restarts_is_refused_and_setup_stays(q2):
 
 
 def test_a_restart_from_appearance_over_another_setup_screen_leaves_the_key_at_0(q2):
-    """Only Theme's screen sends a restart back to Tips: a theme picked in Display → Appearance, opened over Playback,
+    """Only Theme's screen sends a restart back to Tips: a theme picked in System → Appearance, opened over Playback,
     restarts with the key Setup wrote as it opened."""
     lit(q2)
     reach(q2, 'Playback')
@@ -982,7 +1020,7 @@ def test_a_screen_number_setup_has_no_screen_for_opens_nothing(fw, library, tmp_
 BACKUP = '/mnt/mmc/Q2 Pod Settings.q2'
 PREFS = (b'[PLAYSET]\nMEMORYPLAY=2\nGAPLESS=1\nVOLUME=35\nMAXVOLUME=60\nGAIN=1\n'
          b'[SYSSET]\nTIME24H=1\nSTANDBYMODE=1\nWIFI=0\n[Q2POD]\nSETUP=0\nWHEELSENSITIVITY=90\n'
-         b'PLAYLISTCF=0\nHIDEAPPS=1\nVOLGUARD=1\n[IPOD]\nTHEME=1\nROWART=0\nTIMETITLE=2\n')
+         b'MONO=3\nPLAYLISTCF=0\nHIDEAPPS=1\nVOLGUARD=1\n[IPOD]\nTHEME=1\nROWART=0\nTIMETITLE=2\n')
 PERSONAL = b'[ACCOUNT]\nPASSWORD=private account\n[Q2POD BTV]\n123ABCDEF456=73\n'
 
 
@@ -1045,12 +1083,91 @@ def saved(reset):
     return q, said
 
 
+@pytest.mark.parametrize('interruption', ['unmount', 'usb'])
+def test_a_card_lost_during_export_confirmation_keeps_the_old_backup_until_retry(saved, monkeypatch, interruption):
+    q, said = saved
+    files = q.flash.files
+    previous = files[BACKUP]
+    files[CONFIG] = PREFS.replace(b'[IPOD]', b'TITLEENDS=1\n[IPOD]')
+    dialog = q.dialog
+
+    with monkeypatch.context() as fault:
+        def interrupt(name):
+            if name == CONFIRM:
+                if interruption == 'unmount':
+                    fault.delitem(files, '/proc/mounts')
+                else:
+                    fault.setattr(q.var('g_usblink_status'), 'value', 2)
+            return dialog(name)
+
+        fault.setattr(q, 'dialog', interrupt)
+        q.tap('Export Settings')
+
+    assert said[-1] == 'Could not export settings'
+    assert files[BACKUP] == previous and BACKUP + '.tmp' not in files
+    assert not q.fw.calls('stock_reboot_trampoline')
+
+    q.tap('Export Settings')
+    assert said[-1] == 'Settings saved to SD card' and files[BACKUP] != previous
+    files[CONFIG] = PREFS.replace(b'VOLUME=35', b'VOLUME=12')
+    q.tap('Import Settings')
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 1
+    assert b'TITLEENDS=1' in files[CONFIG].splitlines() and b'VOLUME=12' in files[CONFIG].splitlines()
+
+
+@pytest.mark.parametrize('fault', ['short', 'extra', 'read', 'close'])
+def test_an_unverified_export_keeps_the_previous_settings_backup(saved, fault):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] = PREFS.replace(b'THEME=1', b'THEME=2')
+    before = files.copy()
+    tmp = BACKUP + '.tmp'
+    checked = []
+
+    def close(f, *_):
+        path, _, written = q.disk.open[f]
+        result = q.disk.fclose(f)
+        if path == tmp:
+            if written is None:
+                checked.append(path)
+                if fault == 'close':
+                    return -1
+            elif fault == 'short':
+                files[tmp] = written[:-1]
+            elif fault == 'extra':
+                files[tmp] = written + b'\0'
+        return result
+
+    q.fw.mock('fw_fclose', close)
+    q.fw.mock('fw_ferror', lambda f, *_: int(fault == 'read' and q.disk.open[f][0] == tmp))
+    q.tap('Export Settings')
+    assert checked == [tmp] and not q.disk.open
+    assert said[-1] == 'Could not export settings' and files == before
+
+
+def test_a_failed_final_sync_does_not_report_a_successful_settings_export(saved):
+    q, said = saved
+    syncs = []
+    q.fw.mock('fw_fileno', lambda f, *_: f)
+
+    def sync(fd, *_):
+        syncs.append(q.disk.open[fd][0])
+        return -1 if syncs[-1] == BACKUP else 0
+
+    q.fw.mock('fw_fsync', sync)
+    q.tap('Export Settings')
+    assert syncs == [BACKUP + '.tmp', BACKUP]
+    assert said[-1] == 'Could not export settings' and not q.disk.open
+    assert BACKUP in q.flash.files and BACKUP + '.tmp' not in q.flash.files
+
+
 def test_local_preferences_and_accounts_do_not_change_the_backup(saved):
     q, said = saved
     files = q.flash.files
     original = files[BACKUP]
     files[CONFIG] = (PREFS.replace(b'VOLUME=35', b'VOLUME=12').replace(b'GAIN=1', b'GAIN=0')
-                     .replace(b'STANDBYMODE=1', b'STANDBYMODE=0') + b'SHORTCUT=2\n')
+                     .replace(b'[Q2POD]\n', b'[Q2POD]\nDACBOOST=0\n')
+                     .replace(b'STANDBYMODE=1', b'STANDBYMODE=0') + b'SHORTCUT=2\nPINNED_APP=alpha\n')
     q.tap('Export Settings')
     assert CONFIRM in q.dialogs and said == ['Settings saved to SD card'] * 2
     assert files[BACKUP] == original
@@ -1072,14 +1189,14 @@ def test_import_restores_portable_values_and_preserves_other_keys(saved):
     q, said = saved
     files = q.flash.files
     files[CONFIG] = (b'[PLAYSET]\nVOLUME=12\nMAXVOLUME=42\nGAIN=0\nGAPLESS=0\n'
-                     b'[SYSSET]\nWIFI=1\nSTANDBYMODE=0\n[Q2POD]\nSETUP=0\nEQOUTPUT=1\nSMARTWIFI=1\n' + PERSONAL)
+                     b'[SYSSET]\nWIFI=1\nSTANDBYMODE=0\n[Q2POD]\nSETUP=0\nEQOUTPUT=1\nDACBOOST=0\nSMARTWIFI=1\n' + PERSONAL)
     q.tap('Import Settings')
     assert q.dialogs[-1] == CONFIRM and len(q.fw.calls('stock_reboot_trampoline')) == 1
     text = files[CONFIG]
     assert PERSONAL in text and b'VOLUME=12\nMAXVOLUME=42\nGAIN=0\n' in text and b'WIFI=1\n' in text
-    assert b'SETUP=0\nEQOUTPUT=1\n' in text and b'SMARTWIFI' not in text
+    assert b'SETUP=0\nEQOUTPUT=1\nDACBOOST=0\n' in text and b'SMARTWIFI' not in text
     for value in (b'GAPLESS=1', b'MEMORYPLAY=2', b'TIME24H=1', b'STANDBYMODE=0', b'WHEELSENSITIVITY=90',
-                  b'PLAYLISTCF=0', b'HIDEAPPS=1', b'VOLGUARD=1', b'THEME=1', b'ROWART=0', b'TIMETITLE=2'):
+                  b'MONO=3', b'PLAYLISTCF=0', b'HIDEAPPS=1', b'VOLGUARD=1', b'THEME=1', b'ROWART=0', b'TIMETITLE=2'):
         assert text.count(value + b'\n') == 1
     assert b'GAPLESS=0' not in text and not q.disk.open
 
@@ -1128,6 +1245,52 @@ def test_missing_card_or_damaged_backup_never_prompts_or_restarts(saved):
     assert not q.fw.calls('stock_reboot_trampoline')
 
 
+class Option(C.Structure):  # settings_backup.c's: a key, its section and how many values it has
+    _fields_ = [('key', C.c_char_p), ('section', C.c_int), ('count', C.c_int)]
+
+
+def altered(q, key, value):
+    """The backup on the card with key's value changed and its checksum made right again, as a sound file has it."""
+    layouts = q.fw.var('settings_backup__layouts', C.c_ubyte * q.fw.sizes['settings_backup__layouts'])
+    keys, sums = (Option * max(layouts))(), (C.c_uint * len(layouts))()
+    q.fw.fn('settings_backup__options', None, C.c_void_p, C.c_void_p)(keys, sums)
+    data = bytearray(q.flash.files[BACKUP])
+    kept = int.from_bytes(data[4:8], 'little')
+    end, start = next((8 + 2 * n, s) for n, s in zip(layouts, sums) if fnv1a(data[8:8 + 2 * n], s) == kept)
+    at = 8 + 2 * [k.key for k in keys].index(key)
+    data[at:at + 2] = (value + 1).to_bytes(2, 'little')
+    data[4:8] = fnv1a(data[8:end], start).to_bytes(4, 'little')
+    return bytes(data)
+
+
+@pytest.mark.parametrize('key, good, bad', [(b'MONO', 3, 4), (b'RESUMEMIN', 25, 27), (b'RESUMEMIN', 0, 15), (b'NIGHTFROM', 2359, 2160),
+                                            (b'WHEELSENSITIVITY', 90, 95), (b'WHEELSENSITIVITY', 10, 0),
+                                            (b'XFADESEC', 1, 0), (b'NIGHTFROM', 0, 2360)])
+def test_a_sound_backup_with_a_value_no_row_offers_is_refused_whole(saved, key, good, bad):
+    q, said = saved
+    files = q.flash.files
+    exported, before = files[BACKUP], files[CONFIG]
+    files[BACKUP] = altered(q, key, bad)
+    q.tap('Import Settings')
+    assert said[-1] == 'No valid settings backup' and files[CONFIG] == before and CONFIRM not in q.dialogs
+    assert not q.fw.calls('stock_reboot_trampoline')
+    files[BACKUP] = exported
+    files[BACKUP] = altered(q, key, good)
+    q.tap('Import Settings')
+    assert b'%s=%d\n' % (key, good) in files[CONFIG] and len(q.fw.calls('stock_reboot_trampoline')) == 1
+
+
+@pytest.mark.parametrize('line', [b'MONO=4', b'MONO=3\nMONO=3', b'MONO=', b'MONO=3x', b'MONO=-1', b'MONO=3 3', b'MONO=99999999993'])
+def test_a_setting_repeated_or_out_of_range_exports_nothing(saved, line):
+    q, said = saved
+    files = q.flash.files
+    assert files[CONFIG].count(b'MONO=3\n') == 1
+    files[CONFIG] = files[CONFIG].replace(b'MONO=3\n', line + b'\n')
+    before = files.copy()
+    q.tap('Export Settings')
+    assert said[-1] == 'Could not export settings' and files == before
+
+
 @pytest.mark.parametrize('action', ['Import Settings', 'Export Settings'])
 @pytest.mark.parametrize('fault', ['cancel', 'write', 'sync', 'rename', 'read'])
 def test_cancel_and_failed_saves_keep_both_old_files(saved, action, fault):
@@ -1149,3 +1312,217 @@ def test_cancel_and_failed_saves_keep_both_old_files(saved, action, fault):
     else:
         assert said[-1] in ('No valid settings backup', 'Could not import settings', 'Could not export settings')
     assert files == before and not q.disk.open and not q.fw.calls('stock_reboot_trampoline')
+
+
+def test_an_export_the_card_takes_all_but_the_last_step_of_isn_t_called_saved(saved):
+    q, said = saved
+    files = q.flash.files
+    files[CONFIG] = PREFS.replace(b'THEME=1', b'THEME=2')
+    before = files.copy()
+    q.fw.mock('fw_rename', lambda old, new, *_: -1 if C.string_at(new).decode() == BACKUP
+              else q.disk.rename(old, new))
+    q.tap('Export Settings')
+    assert said[-1] == 'Could not export settings' and files == before
+    q.fw.mock('fw_rename', q.disk.rename)
+    q.tap('Export Settings')
+    assert said[-1] == 'Settings saved to SD card' and files[BACKUP] != before[BACKUP]
+
+
+def test_settings_move_all_three_custom_swatches_including_inactive_ones(saved):
+    q, said = saved
+    files = q.flash.files
+    rgb = (b'ACCENT=14\nACCENT_R=0\nACCENT_G=255\nACCENT_B=128\n'
+           b'MINIMAL_ACCENT=3\nMINIMAL_ACCENT_R=1\nMINIMAL_ACCENT_G=2\nMINIMAL_ACCENT_B=3\n'
+           b'CLASSIC_LIGHT_ACCENT=14\nCLASSIC_LIGHT_ACCENT_R=119\nCLASSIC_LIGHT_ACCENT_G=119\nCLASSIC_LIGHT_ACCENT_B=119\n')
+    files[CONFIG] = PREFS + rgb
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS + b'ACCENT_G=123\n'
+    q.tap('Import Settings')
+    assert all(files[CONFIG].splitlines().count(line) == 1 for line in rgb.splitlines())
+    assert b'ACCENT_G=123\n' not in files[CONFIG] and len(q.fw.calls('stock_reboot_trampoline')) == 1
+
+
+def test_settings_restore_classics_own_layout_and_clear_it_on_an_older_import(saved):
+    q, _ = saved
+    files = q.flash.files
+    previous = files[BACKUP]
+    files[CONFIG] = PREFS.replace(b'[IPOD]', b'REDUCEMOTION=1\n[IPOD]') + b'NPCENTRED=1\nCLASSIC_NP=2\n'
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    for line in (b'NPCENTRED=1', b'CLASSIC_NP=2', b'REDUCEMOTION=1'):
+        assert line in files[CONFIG].splitlines()
+    files[BACKUP] = previous
+    q.tap('Import Settings')
+    assert b'CLASSIC_NP' not in files[CONFIG]
+
+
+@pytest.mark.parametrize('classic', [b'', b'CLASSIC_NP=2\n'])
+def test_show_both_ends_round_trips_and_older_backups_restore_the_default(saved, classic):
+    q, _ = saved
+    files = q.flash.files
+    files[CONFIG] = PREFS + classic
+    q.tap('Export Settings')
+    previous = files[BACKUP]
+    files[CONFIG] = PREFS.replace(b'[IPOD]', b'TITLEENDS=1\n[IPOD]') + classic
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert b'TITLEENDS=1' in files[CONFIG].splitlines()
+    assert classic in files[CONFIG]
+    files[BACKUP] = previous
+    q.tap('Import Settings')
+    assert b'TITLEENDS' not in files[CONFIG] and classic in files[CONFIG]
+
+
+@pytest.mark.parametrize('key', [b'KBRUSSIAN', b'KBFULL', b'KBWHEEL', b'KBLAYOUT', b'STEREOWIDTH', b'SURROUND',
+                                 b'WIDTHMODE', b'DYNAMICS'])
+def test_keyboard_and_channel_settings_are_portable_and_older_backups_clear_them(saved, key):
+    q, _ = saved
+    files = q.flash.files
+    previous = PREFS.replace(b'[IPOD]', b'TITLEENDS=1\n[IPOD]')
+    files[CONFIG] = previous
+    q.tap('Export Settings')
+    old = files[BACKUP]
+    files[CONFIG] = previous.replace(b'[IPOD]', key + b'=1\n[IPOD]')
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert key + b'=1' in files[CONFIG].splitlines()
+    files[BACKUP] = old
+    q.tap('Import Settings')
+    assert key not in files[CONFIG] and b'TITLEENDS=1' in files[CONFIG].splitlines()
+
+
+@pytest.mark.parametrize('key', [b'WIDTHMODE', b'DYNAMICS'])
+def test_replacing_a_backup_warns_only_when_a_new_effect_needs_newer_firmware(saved, key):
+    q, _ = saved
+    files = q.flash.files
+    old = files[BACKUP]
+    prompts = []
+
+    def cancel(name, info, *_):
+        assert C.string_at(name).decode() == CONFIRM
+        prompts.append((C.string_at(info + 8), C.string_at(info + 0x208)))
+        return 0
+
+    q.fw.mock('navigator_to_with_context', cancel)
+    for value in (b'0', b'1'):
+        files[CONFIG] = PREFS.replace(b'[IPOD]', key + b'=' + value + b'\n[IPOD]')
+        q.tap('Export Settings')
+        assert files[BACKUP] == old
+    assert prompts == [(b'Replace the settings backup?', b''), (b'Replace backup?', b"Older versions can't import it.")]
+
+
+@pytest.mark.parametrize('choice', [b'0', b'21', b'35'])
+def test_the_extra_layout_including_off_overrides_the_old_russian_switch_in_backups(saved, choice):
+    q, _ = saved
+    files = q.flash.files
+    layout = b'KBLAYOUT=' + choice
+    files[CONFIG] = PREFS.replace(b'[IPOD]', b'KBRUSSIAN=1\n' + layout + b'\n[IPOD]')
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert {b'KBRUSSIAN=1', layout} <= set(files[CONFIG].splitlines())
+
+
+def test_settings_restore_favourites_and_ignore_the_previous_layouts_padding(saved):
+    q, said = saved
+    files = q.flash.files
+    # The HIDEFAV slot was padding in the 97-slot export of PREFS.
+    previous = bytes.fromhex('51325331f7f68238') + files[BACKUP][8:202] + b'\x01\x00'
+    files[CONFIG] = PREFS.replace(b'HIDEAPPS=1', b'HIDEFAV=0')
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert b'HIDEFAV=0\n' in files[CONFIG]
+    files[BACKUP] = previous
+    q.tap('Import Settings')
+    assert b'HIDEFAV' not in files[CONFIG] and b'HIDEAPPS=1\n' in files[CONFIG]
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 2
+
+
+def test_settings_restore_night_listening_and_the_layout_before_it(saved):
+    q, said = saved
+    files = q.flash.files
+    # The 98-slot export of these preferences, before Night Listening.
+    files[CONFIG] = PREFS.replace(b'HIDEAPPS=1', b'HIDEFAV=0')
+    q.tap('Export Settings')
+    previous = bytes.fromhex('513253311741952a') + files[BACKUP][8:204]
+    files[CONFIG] = PREFS.replace(b'HIDEAPPS=1', b'NIGHTLISTEN=2')
+    q.tap('Export Settings')
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert files[CONFIG].count(b'NIGHTLISTEN=2\n') == 1
+    files[BACKUP] = previous
+    q.tap('Import Settings')
+    assert b'NIGHTLISTEN' not in files[CONFIG] and b'HIDEFAV=0\n' in files[CONFIG]
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 2
+    for bad in (previous[:-2], previous + bytes(4), previous[:8] + b'\1' + previous[9:]):
+        files[BACKUP] = bad
+        q.tap('Import Settings')
+        assert said[-1] == 'No valid settings backup'
+
+
+@pytest.mark.parametrize('motion', [b'', b'REDUCEMOTION=0\n', b'REDUCEMOTION=1\n'])
+def test_reduce_motion_exports_still_open_on_a_player_with_night_listening(saved, motion):
+    q, _ = saved
+    files = q.flash.files
+    prefs = PREFS.replace(b'HIDEAPPS=1', b'NIGHTLISTEN=2')
+    files[CONFIG] = prefs.replace(b'[IPOD]', motion + b'[IPOD]')
+    q.tap('Export Settings')
+    data = files[BACKUP]
+    # The old reader checks the file length and the checksum of its 99 slots, ignoring the tail.
+    assert len(data) == 208 and data[:8] == bytes.fromhex('51325331869a044b')
+    files[CONFIG] = PREFS.replace(b'HIDEAPPS=1', b'REDUCEMOTION=1')
+    q.tap('Import Settings')
+    assert b'NIGHTLISTEN=2\n' in files[CONFIG]
+    assert [line for line in files[CONFIG].splitlines() if line.startswith(b'REDUCEMOTION=')] == motion.splitlines()
+
+
+def test_settings_restore_reduce_motion_and_the_layout_before_it(saved):
+    q, _ = saved
+    files = q.flash.files
+    # A 99-slot export with nonzero padding and the full 100-slot layout.
+    files[CONFIG] = PREFS.replace(b'HIDEAPPS=1', b'NIGHTLISTEN=2')
+    q.tap('Export Settings')
+    previous = files[BACKUP][:206] + b'\x02\x00'
+    files[BACKUP] = bytes.fromhex('5132533130db2fe9') + previous[8:]
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert files[CONFIG].count(b'REDUCEMOTION=1\n') == 1
+    files[BACKUP] = previous
+    q.tap('Import Settings')
+    assert b'REDUCEMOTION' not in files[CONFIG] and b'NIGHTLISTEN=2\n' in files[CONFIG]
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 2
+
+
+@pytest.mark.parametrize('header, tail, expected', [
+    ('5132533180c214d6', (2, 3, 0), (b'REDUCEMOTION=1', b'CLASSIC_NP=2')),
+    ('51325331cb039d50', (0, 0, 2), (b'TITLEENDS=1',)),
+    ('51325331c3254860', (0, 0, 0, 0, 2, 0, 0), (b'KBFULL=1',)),
+    ('51325331d00910c4', (0, 0, 0, 0, 0, 0, 22), (b'KBLAYOUT=21',)),
+    ('5132533196487c67', (0, 0, 0, 0, 0, 0, 0, 8, 2), (b'STEREOWIDTH=7', b'SURROUND=1'))])
+def test_an_export_from_2_0_8_still_opens(saved, header, tail, expected):
+    q, _ = saved
+    files = q.flash.files
+    # 2.0.8 exported only the keys above. The 99 slots before Reduce Motion are empty.
+    files[BACKUP] = bytes.fromhex(header) + bytes(99 * 2) + struct.pack(f'<{len(tail)}H', *tail)
+    files[CONFIG] = PREFS
+    q.tap('Import Settings')
+    assert set(expected) <= set(files[CONFIG].splitlines())
+
+
+def test_pre_custom_settings_restore_retired_colours_without_local_channels(saved):
+    q, said = saved
+    files = q.flash.files
+    old = b'CLASSIC_LIGHT_ACCENT=10\nACCENT=6\nMINIMAL_ACCENT=8\n'
+    files[CONFIG] = PREFS + old
+    q.tap('Export Settings')
+    # Header from the previous firmware's export of these preferences, followed by its 88 slots.
+    files[BACKUP] = bytes.fromhex('513253312cfa0d0c') + files[BACKUP][8:184]
+    files[CONFIG] = PREFS + b'ACCENT=14\nACCENT_R=0\nACCENT_G=0\nACCENT_B=0\n'
+    q.tap('Import Settings')
+    assert len(q.fw.calls('stock_reboot_trampoline')) == 1
+    assert all(line in files[CONFIG].splitlines() for line in old.splitlines())
+    assert b'ACCENT_' not in files[CONFIG]

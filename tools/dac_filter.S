@@ -2,6 +2,8 @@
  * V1.39 codec_cs43131.ko, dac_set_filter. Both callers (ioctl and DAC
  * initialization) hold ioctl_mutex. The module loader fills in the four
  * address pairs below. Keep the filter across power cycles, as stock does.
+ * Only DAC init passes gloal_filter back to us. Bit 7 means a transfer
+ * failed and the chips may disagree. Keep the requested index below it.
  *
  * CS43131 DS1155F2 §5.9: change NOS only with both PCM channels soft
  * muted on every chip. Both stock init tables set 0x90003 to 0xa0 (soft
@@ -18,26 +20,29 @@
     sw    $18, 32($sp)
     sw    $20, 24($sp)
     sw    $21, 20($sp)
-    sw    $22, 16($sp)
 state:
     lui   $16, 0                    /* .bss */
     addiu $16, $16, 0
-    sltiu $17, $4, 5
-    movn  $17, $4, $17              /* guard the table even on the init path */
+    andi  $17, $4, 0x7f
+    sltiu $2, $17, 5
+    movz  $17, $zero, $2            /* guard the table even on the init path */
     lbu   $2, 0x62($16)             /* dac_power */
     li    $3, 2
     bne   $2, $3, save
     lbu   $2, 0x61($16)             /* mclk_enable */
-    beqz  $2, save
+    bnez  $2, ready
     lbu   $18, 0x56($16)            /* gloal_filter */
+    li    $2, 1                     /* still powered, PCM closed: let the next */
+    b     save                      /* hw_params apply this filter at DAC init */
+    sb    $2, 0x62($16)
+ready:
     or    $18, $18, $17
-    andi  $18, $18, 4               /* entering, leaving or restoring NOS */
+    andi  $18, $18, 0x84            /* entering, leaving or restoring NOS, or retrying */
     beqz  $18, change
     li    $20, 0x03a3
     bal   all
     nop
-    bnez  $22, release              /* couldn't mute all four, leave filter alone */
-    movn  $17, $3, $22              /* retain the old selection on mute failure */
+    bnez  $2, release               /* couldn't mute all four, leave filter alone */
 delay:
     lui   $25, 0                    /* msleep */
     addiu $25, $25, 0
@@ -52,13 +57,11 @@ filters:
     lbu   $20, 0($2)
     beqz  $18, save
     nop
-    movn  $17, $18, $22            /* partial switch: treat as NOS until all chips leave it */
 release:
     bal   all
     li    $20, 0x03a0
 save:
     sb    $17, 0x56($16)
-    lw    $22, 16($sp)
     lw    $21, 20($sp)
     lw    $20, 24($sp)
     lw    $18, 32($sp)
@@ -73,7 +76,6 @@ save:
 all:
     sw    $ra, 48($sp)
     li    $21, 0x33303231          /* stock order 31, 32, 30, 33 */
-    move  $22, $zero
 writer:
     lui   $25, 0                    /* .text + cs43131_i2c_write.part.0 */
     addiu $25, $25, 0x2e8
@@ -84,9 +86,10 @@ writer:
     jalr  $25
     andi  $6, $20, 0xff
     xori  $2, $2, 1
-    or    $22, $22, $2
+    ori   $3, $17, 0x80
+    movn  $17, $3, $2              /* a successful unmute must keep an earlier failure */
     srl   $21, $21, 8
     bnez  $21, writer
     lw    $ra, 48($sp)
     jr    $ra
-    lbu   $3, 0x56($16)
+    andi  $2, $17, 0x80

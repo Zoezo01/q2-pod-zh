@@ -198,7 +198,7 @@ static void th_turn(widget_t *s, int travel, unsigned now, int n, int ms) {
         float g = th.goal < lo ? lo : th.goal > hi ? hi : th.goal;
         if (g != th.goal) {
             th.goal = g;
-            if (!th.bounced && ABS(th.pos - g) < .02f)
+            if (!th.bounced && ABS(th.pos - g) < .02f && !pod_value(POD_REDUCE_MOTION))
                 th.pos = g + (float)dir / CF_BOUNCE, th.vel = 0, th.bounced = 1;
         } else
             th.bounced = 0;
@@ -293,6 +293,58 @@ static void th_beat(widget_t *s, int n, int travel, unsigned now, int ms, int si
     }
 }
 
+/* The covers on the goal, with nothing left to move. */
+static void th_stop(void) { th.pos = th.goal, th.vel = th.lead = th.lead_v = th.arch = 0; }
+
+/* Fast Navigation's letters: at big_jump_at or more for big_jump_ms the spin goes by them, where
+ * the sort has them: one each jump_ticks of travel at any rate and either way, the first once the
+ * row is in (coverflow_wheel_poll), the row leaning against the way the spin went, as the covers
+ * the facing point left behind do. Only a lift ends them (th_slide): slowing, resting on the wheel
+ * or turning back is reading them, so a false start costs more than th_beat's and takes a faster
+ * spin of its own. big_jump_at counts towards big_jump_ms; a dip under it, still at fast_at (a
+ * thumb re-gripping), drains the count rather than dropping it; a lift or under fast_at drops it.
+ */
+static void th_fast_nav(widget_t *s, int ms) {
+    th.capped = !th.finger || th.rate < cfs.fast_at ? 0
+                : th.rate >= cfs.big_jump_at        ? th.capped + ms
+                : th.capped > ms                    ? th.capped - ms
+                                                    : 0;
+    if (!th.jump && th.capped && th.capped >= cfs.big_jump_ms && cfs.jump_ticks && lettered(s)) {
+        th.jump = 1, th.lean = -th.dir, th.stretch = 0;
+        th.enter = (float)cfs.enter_albums;
+    }
+}
+
+/* Going by letters, the row in: it slides to the letter, slide_ms, over follow ms; there to half a
+ * px. still: let go under Reduce Motion, so it lands at once. */
+static void th_slide(widget_t *s, int n, float follow, int still, unsigned now) {
+    /* Speeding up, it grows by e^(ms / slide_ms) a pass at most, from the entry's speed at
+     * least (coverflow_enter_v) going on, from CF_ENTER_SPEED turning round (a step back behind
+     * it), moving by the mean of the two: a letter's whole slide in a slide_ms would take the
+     * spin's speed many times over in a few passes. Slowing isn't held, so it lands where the
+     * follow does. */
+    float p0 = th.pos, v0 = th.vel, on = coverflow_enter_v(), e = ff_decay(follow / cfs.slide_ms);
+    th_follow(&th.pos, &th.vel, th.goal, cfs.slide_ms, follow);
+    float most = (th.vel * v0 > 0 ? on : (float)CF_ENTER_SPEED / 1000) / e;
+    if (ABS(th.vel) > most)
+        th.vel = th.vel > 0 ? most : -most, th.pos = p0 + (v0 + th.vel) / 2 * follow;
+    if (ABS(th.pos - th.goal) * cfs.row_out < .5f) th.pos = th.goal, th.vel = 0;
+    if (still) th_stop();
+    /* The lift: once the row is within fold_near of the letter's first album, it folds back
+     * out onto it for CF_FOLD_MS, from where it is and at the speed it has (fold_off,
+     * fold_vel), so the follower's slow tail doesn't hold it back; the wheel steers nothing
+     * till it ends, then counts again from there. A lift on the way in waits for the entry's
+     * end, so the fold starts from the held row. */
+    float left = th.goal - th.pos;
+    if (!th.finger && ABS(left) * 100 <= cfs.fold_near) {
+        th_rebase(s, cf_round(th.goal), n);
+        th.fold_off = th.pos, th.fold_vel = th.vel, th.pos = th.vel = 0;
+        th.jump = 0, th.fold = !still, th.fold_at = now;
+        coverflow_letter(s, 0, now);
+    } else if (!left && th.goal)
+        th_rebase(s, cf_round(th.goal), n); /* at rest on it */
+}
+
 /* usable: navigation.c's; gated: travel is to be dropped (ui_loop.c's gates). Answers THUMB_*. */
 int coverflow_wheel_poll(int usable, int gated) {
     widget_t *s = cf.slide, *wm = window_manager();
@@ -337,6 +389,8 @@ int coverflow_wheel_poll(int usable, int gated) {
         if (held) th.early += travel;
         travel = 0;
     }
+    /* let go under Reduce Motion: this pass lands where the coast, entry or fold would have */
+    int still = !th.finger && pod_value(POD_REDUCE_MOTION);
     /* Into letters (enter_albums): the row goes on at the speed it had, CF_ENTER_SPEED albums
      * a second at least, the wheel's travel the entry's own, the facing point running on ahead of
      * it off the screen; then the first letter, which always shows, as a change of art. */
@@ -344,7 +398,7 @@ int coverflow_wheel_poll(int usable, int gated) {
     float follow = (float)ms; /* the letters' follow this pass */
     if (th.on && th.jump && th.enter > 0) {
         float v = coverflow_enter_v();
-        th.enter -= v * (float)ms;
+        th.enter = still ? 0 : th.enter - v * (float)ms;
         if (th.enter > 0) {
             widget_invalidate_force(s, 0);
             return THUMB_MOVED;
@@ -355,7 +409,7 @@ int coverflow_wheel_poll(int usable, int gated) {
         entered = th_letter(s, n, 1) ? THUMB_CLICK : 0;
     }
     if (th.on && th.fold) { /* not after a load or a close dropped the covers mid-fold */
-        if ((int)(now - th.fold_at) >= CF_FOLD_MS)
+        if (still || (int)(now - th.fold_at) >= CF_FOLD_MS)
             th.early = 0, th_commit(0); /* a touch while folding steered nothing: it lands too */
         else
             widget_invalidate_force(s, 0); /* a frame each pass, so the loop never idles */
@@ -381,57 +435,19 @@ int coverflow_wheel_poll(int usable, int gated) {
     if (!th.beat || (th.finger && th.held))
         th.rate += (inst - th.rate) * (1 - ff_decay((float)ms / tc));
     th.ticks = 0;
-    /* At big_jump_at or more for big_jump_ms the spin goes by letters, where the sort has them: one
-     * each jump_ticks of travel at any rate and either way, the first once the row is in (above),
-     * the row leaning against the way the spin went, as the covers the facing point left behind do.
-     * Only a lift ends them (above): slowing, resting on the wheel or turning back is reading
-     * them, so a false start costs more than th_beat's and takes a faster spin of its own. That is
-     * Fast Navigation's; off, th_beat's, at jump_at for jump_ms. */
-    int since = (int)(now - th.tick_at), big = pod_value(POD_BIG_LIB);
-    /* big_jump_at counts towards big_jump_ms; a dip under it, still at fast_at (a thumb
-     * re-gripping), drains the count rather than dropping it; a lift or under fast_at drops it. */
-    if (big)
-        th.capped = !th.finger || th.rate < cfs.fast_at ? 0
-                    : th.rate >= cfs.big_jump_at        ? th.capped + ms
-                    : th.capped > ms                    ? th.capped - ms
-                                                        : 0;
+    int since = (int)(now - th.tick_at);
+    if (pod_value(POD_BIG_LIB))
+        th_fast_nav(s, ms);
     else
         th_beat(s, n, travel, now, ms, since);
-    if (big && !th.jump && th.capped && th.capped >= cfs.big_jump_ms && cfs.jump_ticks &&
-        lettered(s)) {
-        th.jump = 1, th.lean = -th.dir, th.stretch = 0;
-        th.enter = (float)cfs.enter_albums;
-    }
     for (; th.jump && th.enter <= 0 && th.stretch >= cfs.jump_ticks; th.stretch -= cfs.jump_ticks)
         if (th_letter(s, n, 0)) r |= THUMB_CLICK;
-    if (th.jump && th.enter <= 0) { /* the row slides to the letter, slide_ms; there to half a px */
-        /* Speeding up, it grows by e^(ms / slide_ms) a pass at most, from the entry's speed at
-         * least (coverflow_enter_v) going on, from CF_ENTER_SPEED turning round (a step back behind
-         * it), moving by the mean of the two: a letter's whole slide in a slide_ms would take the
-         * spin's speed many times over in a few passes. Slowing isn't held, so it lands where the
-         * follow does. */
-        float p0 = th.pos, v0 = th.vel, on = coverflow_enter_v(),
-              e = ff_decay(follow / cfs.slide_ms);
-        th_follow(&th.pos, &th.vel, th.goal, cfs.slide_ms, follow);
-        float most = (th.vel * v0 > 0 ? on : (float)CF_ENTER_SPEED / 1000) / e;
-        if (ABS(th.vel) > most)
-            th.vel = th.vel > 0 ? most : -most, th.pos = p0 + (v0 + th.vel) / 2 * follow;
-        if (ABS(th.pos - th.goal) * cfs.row_out < .5f) th.pos = th.goal, th.vel = 0;
-        /* The lift: once the row is within fold_near of the letter's first album, it folds back
-         * out onto it for CF_FOLD_MS, from where it is and at the speed it has (fold_off,
-         * fold_vel), so the follower's slow tail doesn't hold it back; the wheel steers nothing
-         * till it ends, then counts again from there. A lift on the way in waits for the entry's
-         * end, so the fold starts from the held row. */
-        float left = th.goal - th.pos;
-        if (!th.finger && ABS(left) * 100 <= cfs.fold_near) {
-            th_rebase(s, cf_round(th.goal), n);
-            th.fold_off = th.pos, th.fold_vel = th.vel, th.pos = th.vel = 0;
-            th.jump = 0, th.fold = 1, th.fold_at = now;
-            coverflow_letter(s, 0, now);
-        } else if (!left && th.goal)
-            th_rebase(s, cf_round(th.goal), n); /* at rest on it */
-    } else
+    if (th.jump && th.enter <= 0)
+        th_slide(s, n, follow, still, now);
+    else {
         th_albums(s, n, since, ms);
+        if (still) th_stop();
+    }
     int q = cf_round(th.pos);
     if (q >= TH_REBASE || q <= -TH_REBASE) th_rebase(s, q, n);
     I(s, SLIDE_OFFSET) = -cf_round(th.pos * (float)stride_of(s));
@@ -447,8 +463,10 @@ int coverflow_wheel_poll(int usable, int gated) {
         th.clicked = cf_round(th.goal);
         r |= THUMB_CLICK;
     }
+    /* Reduce Motion, landed: th_beat's count drains before the rest is committed, as in a coast, so
+     * short arcs with a lift each still add up to its letters */
     if (!th.jump && !th.beat && !th.fold && !th.lead && !th.arch && th.pos == th.goal &&
-        th.goal == (float)cf_round(th.goal))
+        th.goal == (float)cf_round(th.goal) && !(th.capped && pod_value(POD_REDUCE_MOTION)))
         th_commit(cf_round(th.goal));
     return r;
 }

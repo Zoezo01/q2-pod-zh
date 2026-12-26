@@ -103,7 +103,7 @@ def test_targets_skip_the_stock_bound_and_import_only_functions():
     art, build, ipod, peq = (targets.functions((targets.ROOT/f'tools/{m}.py').read_text())
                              for m in ('art', 'build', 'ipod', 'peq'))
     assert all((art, build, ipod, peq))  # each still has functions to mutate
-    assert not {'build', 'compile_payload'} & set(build)
+    assert not {'build', 'patch_demo', 'compile_payload'} & set(build)
     assert 'patch_asset' not in ipod and 'patch_code' in ipod  # patch_code pins no stock hash: test_patch_code
     assert not {'compile_common', 'patch_player'} & set(peq)
     assert 'wave' not in art

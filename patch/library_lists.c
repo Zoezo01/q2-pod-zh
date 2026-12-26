@@ -9,14 +9,13 @@
 static struct {
     widget_t *td_page;
     void *td_list;
-    widget_t *td_all;
+    widget_t *td_all, *td_view;
+    unsigned td_revision;
     unsigned td_timer;
     int td_asking;
     unsigned mp_gen;
     widget_t *sp_page;
 } ll __attribute__((section(".scratch")));
-
-extern int stock_dbquery_trampoline(const char *, const char *, void *, int);
 
 /* songs_unsorted(0)'s rows whose path is one of paths, in its order, in a deque of their own; 0
  * without memory for the SQL. One IN list: one table scan (`not indexed`: songtable_time_create's
@@ -51,7 +50,7 @@ void *songs_by_path(const char *const *paths, unsigned n) {
 /* The same for the rows of n ids that are the Library's music (MUSIC_WHERE, its scope token
  * expanded here as library_query would, and without memory for that the whole library), a rowid
  * lookup each, in getAllMusic(3)'s order: its walk of songtable_time_create, equal stamps by id. */
-void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
+static void *id_rows(const unsigned *ids, unsigned n, int scoped) {
     static const char head[] = "select * from songtable not indexed where id in (";
     static const char tail[] = ") and " MUSIC_WHERE " order by time_create desc,id";
     unsigned size = sizeof head + sizeof tail + 11 * n, at = sizeof head - 1;
@@ -60,8 +59,11 @@ void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
     memcpy(sql, head, at);
     for (unsigned i = 0; i < n; ++i) /* 10 digits and a comma at most */
         at += (unsigned)tk_snprintf(sql + at, size - at, i ? ",%u" : "%u", ids[i]);
-    memcpy(sql + at, tail, sizeof tail);
-    char *expanded = library_scope_query(sql);
+    if (scoped)
+        memcpy(sql + at, tail, sizeof tail);
+    else
+        sql[at] = ')';
+    char *expanded = scoped ? library_scope_query(sql) : 0;
     int count;
     void *out = staged(path_query, expanded ? expanded : sql, &count);
     if (count < 0) ++library_failed; /* path_query bypasses the hook that counts failed reads */
@@ -69,6 +71,9 @@ void *songs_by_id(const unsigned *ids, unsigned n) { /* and albumskip.c's */
     free(sql);
     return out;
 }
+void *songs_by_id(const unsigned *ids, unsigned n) { return id_rows(ids, n, 1); }
+/* Like songs_by_path, a restored queue includes songs outside the current Library scope. */
+void *resume_by_id(const unsigned *ids, unsigned n) { return id_rows(ids, n, 0); }
 
 /* Collection Shuffle is Shuffle Songs over the collection. */
 int shuffle_play(void *all) {
@@ -84,10 +89,12 @@ int shuffle_play(void *all) {
         }
         if (check_forbid_play_no_headset(0)) return size;
         unsigned loads = playback_loads;
+        playback_pick_begin();
         int mode = playback_unshuffle();
         playback_clear(); /* stock Shuffle keeps Shuffle Albums/Folders otherwise */
         config_playmode(2, 1);
         play_folder(all, at, 0xf001);
+        playback_pick_end();
         /* Now Playing checks Require Output again. Without a load this is still the old queue. */
         if (playback_loads == loads)
             config_playmode(mode, 1);
@@ -162,21 +169,38 @@ static unsigned play_slot(const play_index *ix, unsigned key) {
     return PLAYS_SLOTS;
 }
 
-/* The PLAYS_TOP most played of songs, their indices in idx, most played first and, among equal
- * counts, most recently counted first (the table keeps that order); returns how many. */
-static int mp_rank(void *songs, int *idx, unsigned *score, const play_index *ix) {
-    int top = 0, size = (int)deque_size(songs);
-    for (int i = 0; i < size; i++) {
+typedef struct {
+    unsigned index, score;
+} ranked_song;
+
+/* Each source occurs once. If an earlier swap displaced it, follow the recorded
+ * destinations to its current slot. Move the whole owned row and let the deque
+ * release only the rows below the cut. */
+static void keep_ranked(void *songs, ranked_song *rank, unsigned top, unsigned size) {
+    for (unsigned i = 0; i < top; ++i) {
+        unsigned from = rank[i].index;
+        while (from < i) from = rank[from].index;
+        rank[i].index = from;
+        if (from != i) song_swap(songs, i, deque_at(songs, from));
+    }
+    for (; size > top; --size) deque_pop_back(songs);
+}
+
+/* Keep the PLAYS_TOP most played songs in place, most played first and, among
+ * equal counts, most recently counted first. Return how many remain. */
+static int mp_rank(void *songs, ranked_song *rank, const play_index *ix) {
+    unsigned top = 0, size = deque_size(songs);
+    for (unsigned i = 0; i < size; i++) {
         unsigned j = play_slot(ix, listen_key(deque_at(songs, i)));
         if (j == PLAYS_SLOTS) continue;
         unsigned c = st.plays[j].n * PLAYS_SLOTS + PLAYS_SLOTS - j;
-        if (!c || (top == PLAYS_TOP && score[top - 1] >= c)) continue;
-        int at = top < PLAYS_TOP ? top++ : PLAYS_TOP - 1;
-        for (; at > 0 && score[at - 1] < c; at--) score[at] = score[at - 1], idx[at] = idx[at - 1];
-        score[at] = c;
-        idx[at] = i;
+        if (!c || (top == PLAYS_TOP && rank[top - 1].score >= c)) continue;
+        unsigned at = top < PLAYS_TOP ? top++ : PLAYS_TOP - 1;
+        for (; at > 0 && rank[at - 1].score < c; at--) rank[at] = rank[at - 1];
+        rank[at] = (ranked_song){ i, c };
     }
-    return top;
+    keep_ranked(songs, rank, top, size);
+    return (int)top;
 }
 
 /* Most Played's counted songs' ids. */
@@ -242,7 +266,8 @@ void album_plays(int (*album_of)(void *), unsigned *sum) {
 
 /* Where key is among Most Played's tracks, -1 when not (or none are kept). */
 static int mp_find(unsigned key) {
-    for (unsigned i = 0; st.mp_list && i < deque_size(st.mp_list); i++)
+    if (!st.mp_list) return -1;
+    for (unsigned i = 0, size = deque_size(st.mp_list); i < size; i++)
         if (listen_key(deque_at(st.mp_list, i)) == key) return (int)i;
     return -1;
 }
@@ -275,8 +300,8 @@ static int mp_closed(void *ctx, event_t *event) {
  * tags). */
 int most_played(void *ctx, event_t *event) {
     if (st.mp_page || !(st.mp_page = page_open("mostplayed_page", mp_closed, page_keyup))) return 0;
-    int idx[PLAYS_TOP];
-    unsigned score[PLAYS_TOP], gen = library_gen;
+    ranked_song rank[PLAYS_TOP];
+    unsigned gen = library_gen;
     play_index ix;
     int any = plays_index(&ix);
     void *from = st.mp_list;
@@ -288,19 +313,16 @@ int most_played(void *ctx, event_t *event) {
         if (!from) from = staged(songs_unsorted, (void *)1, &n);
         ll.mp_gen = st.plays_read && failed == library_failed && n >= 0 ? gen : ~gen;
     }
-    int top = mp_rank(from, idx, score, &ix);
-    void *ranked = song_list();
-    for (int i = 0; i < top; i++) _deque_push_back(ranked, deque_at(from, idx[i]));
+    int top = mp_rank(from, rank, &ix);
     if (st.mp_list && st.mp_list != from) deque_destroy(st.mp_list);
-    deque_destroy(from);
-    st.mp_list = ranked;
+    st.mp_list = from;
     widget_t *view =
         page_list_or(st.mp_page, st.mp_page, tr("Most Played"), tr("No plays yet"), top, 64);
     char name[512], detail[300], count[64];
     for (int i = 0; i < top; i++) { /* the artist, if tagged, and the play count, under the title */
         void *t = deque_at(st.mp_list, (unsigned)i);
         const char *artist = P(t, REC_ARTIST);
-        unsigned plays = (score[i] - 1) / PLAYS_SLOTS, a = artist && *artist;
+        unsigned plays = (rank[i].score - 1) / PLAYS_SLOTS, a = artist && *artist;
         tk_snprintf(count, sizeof count, plays == 1 ? tr("%u play") : tr("%u plays"), plays);
         tk_snprintf(detail, sizeof detail, a ? "%s · %s" : "%s%s", a ? artist : "", count);
         page_row_detail(view, i, track_name(name, sizeof name, t), detail, mp_play);
@@ -371,31 +393,39 @@ static int td_all(void *ctx, event_t *event) {
 void tidal_all_show(void) { td_all_text(0); }
 /* The same order for the page and playback. */
 enum { TD_NEWEST, TD_ALBUM, TD_TITLE };
-static void *card_songs(const char *dir, int order) {
+static void *card_songs(const char *dir, int order, int refreshing) {
     int n = 0;
-    void *rows = staged(directory, (void *)dir, &n);
+    void *rows = staged(directory, (void *)dir, &n), *songs = 0;
     unsigned size = deque_size(rows), info[36];
     td_row *v = calloc(size + 1, sizeof *v);
+    /* Stock can also return no rows for a missing directory. Keep the live page on an
+     * incomplete read, but allow a genuinely empty directory to replace it. */
+    if (refreshing && (n < 0 || (size ? !v : access(dir, 0)))) goto done;
     n = 0;
     for (unsigned i = 0; v && i < size; i++) { /* songs only: .tmp, .part, folders aren't audio */
         void *r = deque_at(rows, i);
-        if (I(r, REC_TYPE) == 8 && P(r, REC_PATH) && !__xstat(3, P(r, REC_PATH), info))
-            v[n++] = (td_row){ (long)info[16], r };
+        if (I(r, REC_TYPE) != 8 || !P(r, REC_PATH)) continue;
+        if (__xstat(3, P(r, REC_PATH), info)) {
+            if (refreshing) goto done;
+            continue;
+        }
+        v[n++] = (td_row){ (long)info[16], r };
     }
     if (n)
         qsort(v, (unsigned)n, sizeof *v,
               order == TD_ALBUM   ? td_named
               : order == TD_TITLE ? td_by_title
                                   : td_newer);
-    void *songs = song_list();
+    songs = song_list();
     for (int i = 0; i < n; i++) _deque_push_back(songs, v[i].r);
+done:
     free(v);
     deque_destroy(rows);
     return songs;
 }
 /* A card app's stream folder's songs in play order (addon.c stream_poll), a deque the caller
  * destroys. */
-void *app_album_songs(const char *dir) { return card_songs(dir, TD_ALBUM); }
+void *app_album_songs(const char *dir) { return card_songs(dir, TD_ALBUM, 0); }
 
 /* A song's label from its file: Tidal's after its "<id>-<quality> ", a card app's before a
  * trailing " [<id>]" (q2-deezer's, as OpenDeezer names them), either less its extension. */
@@ -419,13 +449,19 @@ static int td_clear(void *ctx, event_t *event) {
 /* The page's songs, read again; Tidal's (tidal 1) start with Download All's row and end with Clear
  * All Downloads…. Returns the list. */
 static widget_t *songs_rows(const char *dir, const char *title, int tidal, int album) {
+    unsigned revision = __atomic_load_n(&tidal_revision, __ATOMIC_ACQUIRE);
+    void *next =
+        card_songs(dir, tidal && pod_value(POD_TIDAL_TITLE) ? TD_TITLE : album, tidal && ll.td_all);
+    if (!next) return 0;
     if (ll.td_list) deque_destroy(ll.td_list);
-    ll.td_list = card_songs(dir, tidal && pod_value(POD_TIDAL_TITLE) ? TD_TITLE : album);
+    ll.td_list = next;
     int n = (int)deque_size(ll.td_list);
-    widget_t *view = page_list_or(ll.td_page, ll.td_page, title, tr("No downloads yet"),
-                                  n + tidal + (tidal && n), 48);
+    widget_t *view =
+        tidal ? long_list(ll.td_page, title, n ? n + 2 : 1, 48)
+              : page_list_or(ll.td_page, ll.td_page, title, tr("No downloads yet"), n, 48);
     char name[256];
     if (tidal) {
+        ll.td_view = view;
         ll.td_all = widget_get_child(page_row_detail(view, 0, "", 0, td_all), 0);
         tidal_all_show();
     }
@@ -434,8 +470,55 @@ static widget_t *songs_rows(const char *dir, const char *title, int tidal, int a
         page_row_detail(view, i + tidal, name, 0, td_play);
     }
     if (tidal && n) page_row_detail(view, n + 1, tr("Clear All Downloads…"), 0, td_clear);
+    ll.td_revision = revision; /* another save during the read still needs a refresh */
     return view;
 }
+
+/* Don't retry a failed directory read on every UI pass. Clear or closing cancels the wait. */
+static int td_retry(const void *unused) {
+    ll.td_timer = 0;
+    return 0;
+}
+
+/* A completed save, on the UI thread. Wait until the list owns the screen and a press or
+ * fling has finished before replacing the widgets. Row zero and the last row are actions. */
+void tidal_refresh(void) {
+    if (!ll.td_all || ll.td_asking || ll.td_timer ||
+        ll.td_revision == __atomic_load_n(&tidal_revision, __ATOMIC_ACQUIRE))
+        return;
+    widget_t *wm = window_manager(), *view = ll.td_view;
+    if (window_manager_get_top_window(wm) != ll.td_page || window_manager_is_animating(wm) ||
+        pointer_down() || st.center_timer || P(view, VIEW_ANIMATOR) || library_scanning())
+        return;
+    int old = (int)deque_size(ll.td_list), id = widget_get_prop_int(view, SEL, -1);
+    int top = I(view, SCROLL_Y), pitch = page_h(48);
+    unsigned key = id > 0 && id <= old ? listen_key(deque_at(ll.td_list, (unsigned)id - 1)) : 0;
+    view = songs_rows(TIDAL_DIR, tr("Tidal Downloads"), 1, 0);
+    if (!view) {
+        rearm(&ll.td_timer, td_retry, 1000);
+        return;
+    }
+    int n = (int)deque_size(ll.td_list), rows = n ? n + 2 : 1;
+    /* Trimming can evict an older download on the same save, leaving the count unchanged. */
+    int found = key ? song_find(ll.td_list, key, 0, n) : -1;
+    int shift = found < 0 ? 0 : found + 1 - id;
+    if (found >= 0) {
+        id += shift;
+        top += shift * pitch;
+    } else if (old && id == old + 1) {
+        top += (rows - 1 - id) * pitch;
+        id = rows - 1;
+    } else if (key)
+        id = -1; /* the song itself was evicted */
+    top = clamp_step(top, rows * pitch - I(view, W_H), 0);
+    if (id >= 0 && id < rows) {
+        prop(view, COUNT, rows);
+        prop(view, SEL, id);
+    }
+    scroll_view_set_offset(view, 0, top);
+    new_above(view, shift, id * pitch - top);
+}
+
 /* Clear All Downloads' confirmation in the list's place, on Cancel;
  * or the list again, on its Clear row. */
 static int td_show(const void *unused) {
@@ -459,6 +542,7 @@ static int td_show(const void *unused) {
 }
 static int td_closed(void *ctx, event_t *event) {
     ll.td_page = 0;
+    ll.td_view = 0;
     ll.td_all = 0;
     ll.td_asking = 0;
     stop_timer(&ll.td_timer);
@@ -497,7 +581,7 @@ int songs_open(const char *path, const char *title, int album) {
     char *slash = strrchr(dir, '/');
     if (!slash || slash == dir) return 0;
     *slash = 0;
-    void *songs = card_songs(dir, album);
+    void *songs = card_songs(dir, album, 0);
     int at = -1;
     for (unsigned i = 0; at < 0 && i < deque_size(songs); i++) {
         const char *p = P(deque_at(songs, i), REC_PATH);
@@ -630,6 +714,8 @@ static void *era_record(unsigned i, void **songs, int *n) {
 static void *era_songs(void) {
     void *all = song_list();
     unsigned failed = 0;
+    /* a query an album: until a scan has made songtable_album, each reads the whole table */
+    ringnav_wdt_long();
     for (unsigned i = 0; i < era.m; ++i) {
         int n;
         void *songs, *r = era_record(i, &songs, &n);
@@ -669,7 +755,7 @@ static void *era_shuffle_songs(void) {
     if (n < 0) deque_destroy(out), out = 0; /* rows then an error: not the decade's songs */
     return out;
 }
-/* Play All from the first song as a library queue, as Coverflow's All albums; Shuffle is Shuffle
+/* Play All from the first song as a library queue, as Coverflow's All Albums; Shuffle is Shuffle
  * Songs over them; an album opens its tracks in Coverflow. */
 static int era_pick(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
@@ -717,7 +803,7 @@ static void era_open(int from, int to, int count, const char *name) {
         era_free();
         return;
     }
-    widget_t *view = page_list(era.albums, era.albums, 0, name, (int)era.m + 2, 64);
+    widget_t *view = long_list(era.albums, name, (int)era.m + 2, 64);
     tk_snprintf(detail, sizeof detail, era.m == 1 ? tr("%u album") : tr("%u albums"), era.m);
     page_row_detail(view, 0, tr("Play All"), detail, era_pick);
     page_row_detail(view, 1, tr("Shuffle"), tr("Every song, shuffled"), era_pick);
@@ -780,9 +866,6 @@ int era_menu(void *ctx, event_t *event) {
 /* Long Songs shares durations.c's cache and worker with Cover Flow. With Scan Song Durations off,
  * closing the page stops its pass as Cancel does, keeping what was measured; on, the pass goes on
  * and Cover Flow shows what it measures. */
-typedef struct {
-    unsigned key, sec;
-} length_t;
 static struct {
     unsigned timer;
     void *songs;
@@ -790,38 +873,40 @@ static struct {
 } ls __attribute__((section(".scratch")));
 
 static int by_length(const void *a, const void *b) {
-    unsigned x = ((const length_t *)a)->sec, y = ((const length_t *)b)->sec;
+    unsigned x = ((const ranked_song *)a)->score, y = ((const ranked_song *)b)->score;
     return (x < y) - (x > y);
 }
 
 /* The page's list: the songs over LONG_SONG_S, longest first, each row's artist and length under
  * its title, a row playing the list from itself as Most Played's. */
 static void ls_show(void) {
-    void *songs = ls.songs, *list = _create_deque("stSongInfo");
-    unsigned size = deque_size(songs), n = 0;
-    length_t *v = calloc(size + 1, sizeof *v); /* key: the song's index */
-    deque_init(list);
-    for (unsigned i = 0; v && i < size; i++) {
-        int sec = duration_seconds(deque_at(songs, i));
-        if (sec > LONG_SONG_S) v[n].key = i, v[n++].sec = (unsigned)sec;
+    void *list = ls.songs;
+    unsigned size = deque_size(list), n = 0;
+    ranked_song *rank = calloc(size, sizeof *rank);
+    for (unsigned i = 0; rank && i < size; i++) {
+        int sec = duration_seconds(deque_at(list, i));
+        if (sec > LONG_SONG_S) rank[n++] = (ranked_song){ i, (unsigned)sec };
     }
-    if (n) qsort(v, n, sizeof *v, by_length);
-    for (unsigned i = 0; i < n; i++) _deque_push_back(list, deque_at(songs, v[i].key));
+    if (n > 1) qsort(rank, n, sizeof *rank, by_length);
+    keep_ranked(list, rank, n, size);
+    ls.songs = 0;
     st.rt_list = list;
-    widget_t *view = page_list(st.rt_page, st.rt_page, 0, tr("Long Songs"), n ? (int)n : 1, 64);
+    widget_t *view = long_list(st.rt_page, tr("Long Songs"), n ? (int)n : 1, 64);
     char name[512], detail[300], t[16];
     for (unsigned i = 0; i < n; i++) {
         void *r = deque_at(list, i);
         const char *artist = P(r, REC_ARTIST);
-        toolsTimeItoa(t, (int)v[i].sec);
+        toolsTimeItoa(t, (int)rank[i].score);
         tk_snprintf(detail, sizeof detail, artist && *artist ? "%s · %s" : "%s%s",
                     artist && *artist ? artist : "", t);
         page_row_detail(view, (int)i, track_name(name, sizeof name, r), detail, rt_play);
     }
-    if (!n) page_row_detail(view, 0, tr("No songs over 10 minutes"), 0, 0);
-    free(v);
-    deque_destroy(songs);
-    ls.songs = 0;
+    if (!n) {
+        const char *empty =
+            size && !rank ? tr("Not enough memory") : tr("No songs over 10 minutes");
+        page_row_detail(view, 0, empty, 0, 0);
+    }
+    free(rank);
 }
 
 /* The page gone: what was probed is kept. Its list is ratings.c's slot, whose rows play it
@@ -881,13 +966,14 @@ int long_songs(void *ctx, event_t *event) {
  * PLAYSET ALBUMTYPE and rebuilds the table at the other row height from its top. It does nothing
  * without its button (the toolbar's batch-select state), and with no page open there is none to
  * rebuild: the value and the key alone, which Albums' next open builds from. */
-void album_view_toggle(void) {
+int album_view_toggle(void) {
     int was = I(album_modetype, 0);
     widget_t *page = widget_lookup(window_manager(), "album_page", 0);
     if (page) album_covermode(page, (void *)0);
-    if (I(album_modetype, 0) != was) return;
+    if (I(album_modetype, 0) != was) return 0;
+    if (write_int_config(!was, "PLAYSET", "ALBUMTYPE")) return -1;
     I(album_modetype, 0) = !was;
-    write_int_config(!was, "PLAYSET", "ALBUMTYPE");
+    return 0;
 }
 
 /* Library -> Albums as its last whole load made it (library_pages.c ringnav_localclass), with the
@@ -910,7 +996,7 @@ static struct {
     void *aside;
     widget_t *page; /* the Albums page the deque aside waits for: its EVT_DESTROY frees it */
     unsigned gen, n, hash;
-    int order; /* album_order_state */
+    int order, hires; /* album_order_state and which songs the albums were made from */
 } al __attribute__((section(".scratch")));
 static unsigned albums_hash(void *list) {
     unsigned h = FNV_SEED;
@@ -928,8 +1014,8 @@ int albums_again(int cls) {
     if (cls == 0xf00b) return 0; /* Playlists: stock fills p_deque_playlist, not the showlist */
     void **show = &P(p_deque_showlist, 0);
     /* a scan rereads the card's folder markers before its writer moves library_gen */
-    int same =
-        al.n && al.gen == library_gen && al.order == album_order_state() && !library_scanning();
+    int same = al.n && al.gen == library_gen && al.hires == hires_active &&
+               al.order == album_order_state() && !library_scanning();
     if (al.aside) { /* the Albums list back on show (read below if stale), or gone */
         if (same && cls == 0xff10) return 0; /* its songs again: it waits on */
         if (cls == CLASS_ALBUMS)
@@ -950,14 +1036,17 @@ int albums_again(int cls) {
     }
     /* as stock's load leaves them: the staging deque empty, the page's title its own again */
     deque_clear(P(tools_pdeq_directory, 0));
-    music_nagvation_title(albums_by_date ? 0xf009 : cls);
+    music_nagvation_title(albums_by_date ? 0xf009 : hires_active ? 0xf002 : cls);
     return (int)al.n;
 }
 /* Kept at gen, the generation it was read from: one a writer ran across never matches again. */
 void albums_made(int whole, unsigned gen) {
     void *list = P(p_deque_showlist, 0);
     al.n = whole && !library_scanning() ? deque_size(list) : 0;
-    if (al.n) al.gen = gen, al.hash = albums_hash(list), al.order = album_order_state();
+    if (al.n) {
+        al.gen = gen, al.hash = albums_hash(list), al.order = album_order_state();
+        al.hires = hires_active;
+    }
 }
 
 /* Search's rows as its last query left them (ringnav_search_foreground below). A tab's

@@ -1,36 +1,60 @@
-/* Display → Appearance → Shortcut's picker (settings.c ringnav_display, as Theme's): the fixed
+/* Shortcut, Pinned App and Centre + Return (settings.c ringnav_display): the fixed
  * targets in the order the row once cycled them, then the card's apps by name, then its games by
- * name (addon_sorted), the chosen one checked. A press saves it (shortcut_set), lays Home out
- * again, writes the Shortcut row's label and goes back. A row's ctx: a fixed value, or
- * PICK_SLOT + an app's slot, which stays its app's. */
+ * name (addon_sorted), the chosen one checked. Pinned App has its own fixed choices.
+ * A row's ctx: a fixed value, or PICK_SLOT + an app's slot, which stays its app's. */
 #include "navigation.h"
 
-#define PICK_SLOT 16
+#define PICK_SLOT 32
 
-static int shortcut_pick(void *ctx, event_t *event) {
+static int pick(void *ctx, int sub) {
+    int pinned = sub == DISPLAY_PINNED;
     int c = (int)(long)ctx;
     const char *id = c >= PICK_SLOT ? addon_slot_id(c - PICK_SLOT) : (void *)0;
     if (c >= PICK_SLOT && !id) return 0; /* gone from the card since the page opened */
-    shortcut_set(id ? SHORTCUT_APP : c, id);
+    if (sub == DISPLAY_CENTRE_RETURN) {
+        if (centre_return_set(id ? SHORTCUT_APP : c, id)) navigator_back();
+        return 0;
+    }
+    if (pinned) {
+        if (!pinned_set(id ? PIN_APP : c, id)) return 0;
+    } else
+        shortcut_set(id ? SHORTCUT_APP : c, id);
     coverflow_home_layout();
-    setting_text(SETTING_SHORTCUT);
+    if (pinned)
+        pinned_text();
+    else
+        setting_text(SETTING_SHORTCUT);
     navigator_back();
     return 0;
 }
 
-void shortcut_rows(widget_t *view) {
-    /* Favourites, Shuffle, Rated Albums, Rated Artists, Playlists, Artists, Albums, Games,
-     * Podcasts, Audiobooks, Sleep Timer, None */
+static int shortcut_pick(void *ctx, event_t *event) { return pick(ctx, DISPLAY_SHORTCUT); }
+static int pinned_pick(void *ctx, event_t *event) { return pick(ctx, DISPLAY_PINNED); }
+static int gesture_pick(void *ctx, event_t *event) { return pick(ctx, DISPLAY_CENTRE_RETURN); }
+
+void shortcut_rows(widget_t *view, int sub) {
+    int pinned = sub == DISPLAY_PINNED;
     static const unsigned char fixed[] = {
-        3, 5, 4, SHORTCUT_RATED_ARTISTS, 7, 1, 2, 6, 8, 9, SHORTCUT_SLEEP, SHORTCUT_NONE
+        SHORTCUT_FAVOURITES, SHORTCUT_SHUFFLE,    SHORTCUT_RATED_ALBUMS, SHORTCUT_RATED_ARTISTS,
+        SHORTCUT_PLAYLISTS,  SHORTCUT_ARTISTS,    SHORTCUT_ALBUMS,       SHORTCUT_GAMES,
+        SHORTCUT_PODCASTS,   SHORTCUT_AUDIOBOOKS, SHORTCUT_SLEEP,        SHORTCUT_NONE
     };
-    int s = shortcut(), slots[APPS_MAX];
-    for (unsigned k = 0; k < sizeof fixed; ++k)
-        pick_row(view, s == fixed[k], tr(shortcut_names[fixed[k]]), shortcut_pick, fixed[k]);
+    const char *chosen = pinned ? pinned_app() : shortcut_app();
+    int s = pinned ? pinned_target() : shortcut(), slots[APPS_MAX];
+    int (*press)(void *, event_t *) = pinned ? pinned_pick : shortcut_pick;
+    if (sub == DISPLAY_CENTRE_RETURN) {
+        press = gesture_pick;
+        s = centre_return_rows(view, press, &chosen);
+    }
+    if (pinned) {
+        for (int i = PIN_APPS; i <= PIN_NONE; ++i) pick_row(view, s == i, pinned_name(i), press, i);
+    } else
+        for (unsigned k = 0; k < sizeof fixed; ++k)
+            pick_row(view, s == fixed[k], tr(shortcut_names[fixed[k]]), press, fixed[k]);
     for (int game = 0; game < 2; ++game)
         for (int k = 0, n = addon_sorted(game, slots); k < n; ++k) {
             const char *id = addon_slot_id(slots[k]);
-            pick_row(view, s == SHORTCUT_APP && !strcmp(id, shortcut_app()), addon_name_of(id),
-                     shortcut_pick, PICK_SLOT + slots[k]);
+            pick_row(view, s == (pinned ? PIN_APP : SHORTCUT_APP) && !strcmp(id, chosen),
+                     addon_name_of(id), press, PICK_SLOT + slots[k]);
         }
 }

@@ -100,6 +100,7 @@ def main():
 
     unicorn.Uc.emu_start = emu_start
     sys.argv = [PATCH, str(build)]
+    os.environ['Q2_JOBS'] = '1'  # every scenario in this process, where emu_start is ours
     try: runpy.run_path(PATCH, run_name='__main__')
     except BaseException: traceback.print_exc()  # an instruction limit reached: the profile still prints
     report()

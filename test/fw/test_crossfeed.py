@@ -7,7 +7,7 @@ import pytest
 
 from conftest import Config
 from test_crossfade import Shared
-from test_headset import BLUETOOTH, USB, Player
+from test_headset import BLUETOOTH, HEADPHONE, USB, Player
 
 
 @pytest.mark.parametrize('left, level', [(0, None), (1, 0)])
@@ -34,6 +34,39 @@ def test_crossfeed_follows_the_output_with_eq_per_output_off_too(fw):
         levels.append(shared.files['/tmp/q2crossfeed'].value)
         assert chained.value == 1  # the EQ is off: Crossfeed alone puts the filter in the chain
     assert levels == [2, 0, 2]
+
+
+@pytest.mark.parametrize('level, mode, heard', [(2, 1, 4), (2, 2, 2), (0, 2, 4), (0, 0, 0)])
+def test_width_follows_all_outputs_and_only_the_active_headphone_effect_follows_bluetooth(fw, level, mode, heard):
+    player, shared, way = Player(fw), Shared(fw), [BLUETOOTH]
+    Config(fw, EQOUTPUT=b'0', CROSSFEED=str(level).encode(), SURROUND=str(mode).encode(), STEREOWIDTH=b'7')
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    for way[0] in (BLUETOOTH, USB, BLUETOOTH):
+        player.now += 500
+        fw.fn('headset_eq_poll', None)()
+        assert shared['/tmp/q2crossfeed'] == (8 << 3) | (heard if way[0] == BLUETOOTH else 0)
+        assert fw.var('peq_chained', C.c_int).value == 1
+
+
+def test_smart_width_and_dynamics_stay_on_when_surround_leaves_the_jack(fw):
+    player, shared, way = Player(fw), Shared(fw), [HEADPHONE]
+    Config(fw, STEREOWIDTH=b'16', WIDTHMODE=b'1', DYNAMICS=b'2', SURROUND=b'1')
+    fw.var('g_po_status', C.c_ubyte).value = 1
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    for way[0], line, room in [(HEADPHONE, 0, 4), (HEADPHONE, 1, 0), (USB, 0, 0), (BLUETOOTH, 0, 4)]:
+        fw.var('g_output_way', C.c_ubyte).value = line
+        player.now += 500
+        fw.fn('headset_eq_poll', None)()
+        assert shared['/tmp/q2crossfeed'] == (2 << 9) | 256 | (17 << 3) | room
+
+
+@pytest.mark.parametrize('width, dynamics, word', [(5, 0, 0), (5, 1, 512), (4, 0, 5 << 3), (5, 3, 0)])
+def test_smart_at_or_below_100_percent_needs_no_mode_bit(fw, width, dynamics, word):
+    shared = Shared(fw)
+    Config(fw, STEREOWIDTH=str(width).encode(), WIDTHMODE=b'1', DYNAMICS=str(dynamics).encode())
+    fw.fn('crossfeed_sync', None)()
+    assert shared['/tmp/q2crossfeed'] == word
+    assert bool(fw.var('peq_chained', C.c_int).value) == bool(word)
 
 
 @pytest.mark.parametrize('setting, way', [(b'0', BLUETOOTH), (b'2', USB)], ids=['off', 'a level on the usb dac'])
@@ -65,7 +98,7 @@ def test_the_level_file_is_made_once_and_each_level_lands_where_hciplayer_mapped
         if mapped is None:
             mapped = shared.files['/tmp/q2crossfeed']  # as the file first appears
         levels.append(mapped.value)
-    assert levels == [2, 0, 2] and len(shared.made) == 1 and shared.apart('/tmp/q2crossfeed')
+    assert levels == [2, 0, 2] and [path for path, _ in shared.made.values()].count('/tmp/q2crossfeed.tmp') == 1 and shared.apart('/tmp/q2crossfeed')
 
 
 def test_a_level_an_earlier_demo_left_is_found_by_the_file_being_there(fw):
