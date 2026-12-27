@@ -2096,7 +2096,9 @@ static void sc_text(void) {
     static const char *const sizes[] = { "512 MB", "1 GB", "2 GB", "4 GB", "8 GB" };
     char s[96];
     tk_snprintf(s, sizeof s, tr("Tidal Cache: %s"), sizes[stream_cache()]);
-    widget_set_text_utf8(widget_get_child(st.sc_row, 0), s);
+    widget_t *label = widget_get_child(st.sc_row, 0);
+    widget_set_text_utf8(label, s);
+    theme_font(label, ROLE_TITLE, FONT_ROW); /* 中文版：换了文字按新文字重算主题字体 */
 }
 
 /* The services Streaming lists, each shown or hidden by a check row on its Configuration page:
@@ -2185,6 +2187,12 @@ int stream_config(void *ctx, event_t *event) {
         sg.sc_check[i] = widget_get_child(page_row_detail(view, 3 + i, "", 0, sc_click), 0);
         widget_on(sg.sc_check[i], EVT_DESTROY, setting_gone, sg.sc_check[i]);
         list_toggle(sg.sc_check[i], svc(i, 1), !svc_find(hide, i));
+    }
+    /* 中文版：上面的动态行先用空标题建出来、后来才填文字；按最终文字重算主题字体，
+     * 否则中文会按空标题时的 classic-light 27 px 回退，比这一页其他中文字大一号。 */
+    for (int i = 0; i < 3 + n; ++i) {
+        widget_t *item = widget_get_child(view, i);
+        if (item) theme_font(widget_get_child(item, 0), ROLE_TITLE, FONT_ROW);
     }
     return 0;
 }
