@@ -477,7 +477,8 @@ def test_the_header_comes_with_a_single_album_s_page_and_names_the_bar(fw, ui, s
     action = ui.add('view', win, (0, 0, 375, 32), 'view_navbar_allplay')
     listing = ui.add('list_view', win, (0, 32, 375, 262), 'list_view')
     usual, sync = len(win.children), fw.fn('bar_title_sync', None, C.c_void_p)
-    for page, title in ((win, 'Album' if header else 'Tracks'), (playing, 'Now Playing')) * 2:
+    # 中文版：正在播放页左侧已有“正在播放/播放暂停”状态词，顶栏不重复标题
+    for page, title in ((win, 'Album' if header else 'Tracks'), (playing, '')) * 2:
         fw.mock('window_manager_get_top_window', lambda *_: page.addr)
         sync(page.addr)
         assert bar.text == title
