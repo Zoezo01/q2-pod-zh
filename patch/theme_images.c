@@ -5,16 +5,40 @@
  * ipod.json): their red is a category colour, like the purple and orange ones, not an accent. */
 static int settings_icon(const char *name) { return named_in(SETTINGS_ICON_NAMES, name); }
 
-/* Clamp straight alpha to the arc coverage: reusing an already rounded bitmap is harmless. */
-static void round_corners(unsigned char *px, int w, int h, int stride, int alpha) {
-    int r = (w < h ? w : h) * NP_ART_RADIUS / NP_ART_RADIUS_AT;
+/* Stock steps by a truncated scale, sampling the top left of each pixel. Put a
+ * bilinear sample of its centre there once, before caching. When shrinking,
+ * each write is behind the next read, so the input buffer doubles as output. */
+static void smooth_thumbnail(unsigned char *px, int w, int h, int stride, int side) {
+    if (w <= side || h <= side) return;
+    int dx = (w << 16) / side, dy = (h << 16) / side;
+    for (int y = 0; y < side; ++y) {
+        int v = (y * dy + dy / 2 - 32768 + 128) >> 8, fy = v & 255;
+        unsigned char *row = px + (y * dy >> 16) * stride;
+        for (int x = 0; x < side; ++x) {
+            int u = (x * dx + dx / 2 - 32768 + 128) >> 8, fx = u & 255;
+            const unsigned char *a = px + (v >> 8) * stride + 4 * (u >> 8), *b = a + stride;
+            unsigned char *d = row + 4 * (x * dx >> 16);
+            for (int c = 0; c < 4; ++c) {
+                int top = a[c] * (256 - fx) + a[c + 4] * fx;
+                int bottom = b[c] * (256 - fx) + b[c + 4] * fx;
+                d[c] = (unsigned char)((top * (256 - fy) + bottom * fy + 32768) >> 16);
+            }
+        }
+    }
+}
+
+/* Clamp straight alpha to the arc coverage. For inset albums, mirror on the displayed
+ * square and mark the source pixels stock samples. Scaling skips the last row and column. */
+static void round_corners(unsigned char *px, int w, int h, int stride, int alpha, int side) {
+    int r = (side ?: (w < h ? w : h)) * NP_ART_RADIUS / NP_ART_RADIUS_AT;
     for (int y = 0; y < r; ++y) {
         int out = arc_out(r, y);
         for (int x = 0; x <= out / 16; ++x) {
             unsigned coverage = x < out / 16 ? 0 : (unsigned)(16 - (out & 15)) * 255 / 16;
             for (int c = 0; c < 4; ++c) {
-                unsigned char *a =
-                    px + (c & 1 ? h - 1 - y : y) * stride + (c & 2 ? w - 1 - x : x) * 4 + alpha;
+                int u = c & 2 ? (side ?: w) - 1 - x : x, v = c & 1 ? (side ?: h) - 1 - y : y;
+                if (side) u = u * w / side, v = v * h / side;
+                unsigned char *a = px + v * stride + u * 4 + alpha;
                 if (*a > coverage) *a = (unsigned char)coverage;
             }
         }
@@ -132,6 +156,10 @@ static void mark_image(const scheme_t *sc, const char *name, unsigned mark, void
     int premul = *(unsigned short *)((char *)bitmap + 0xc) & BITMAP_PREMULTI;
     unsigned tint[2] = { mark, mark }, lo = 255, stride = bitmap_get_line_length(bitmap);
     int knob = card_theme_knob(sc, name, tint);
+    if (knob && card_theme_glass() &&
+        named_in("switch_on.png\0switch_off.png\0", name + STOCK_XX) &&
+        glass_switch(bitmap, one, o, !tk_strcmp(name + STOCK_XX, "switch_on.png"), tint))
+        return;
     for (int pass = !knob; pass < 2; ++pass)
         for (int y = 0; y < I(bitmap, 4); ++y)
             for (unsigned char *p = one + y * stride, *end = p + 4 * I(bitmap, 0); p < end;
@@ -183,22 +211,6 @@ static int mono_name(const char *name) {
             named_in("airplay\0dlna\0wifitransport\0", name)) &&
            !named_in("play_defaultcover\0playlist_default\0tidal_user\0", name) &&
            !tk_str_start_with(name, "tidal_shan");
-}
-/* A square image cut to a disc in its alpha (byte alpha of a pixel), its edge a pixel soft. */
-static void cut_disc(void *bitmap, int alpha) {
-    unsigned char *px = bitmap_lock_buffer_for_write(bitmap);
-    if (!px) return;
-    unsigned stride = bitmap_get_line_length(bitmap);
-    int w = I(bitmap, 0), h = I(bitmap, 4), r = (w < h ? w : h) - 2; /* radius x2 */
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            unsigned char *a = px + y * stride + 4 * x + alpha;
-            int dx = 2 * x + 1 - w, dy = 2 * y + 1 - h, d = dx * dx + dy * dy;
-            int q = r - 2; /* sqrt(d), in the two-pixel band only */
-            while (q < r + 2 && (q + 1) * (q + 1) <= d) ++q;
-            *a = (unsigned char)(*a * (r + 2 - q) / 4);
-        }
-    bitmap_unlock_buffer(bitmap);
 }
 /* Minimal: a card app's Streaming icon (addon.c, a file:// image) greys as Streaming's own stream_
  * icons do (mono_name), so its row matches theirs; Classic keeps its colours. */
@@ -272,23 +284,29 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
      * paths are stock's album/artist thumbnails, Folder view's (.downpic/fd*, its cover
      * thread's) and a playlist's row art (playlist_art.c, pl_ and plc_, the _s.jpg ones: Cover
      * Flow insets its covers' own corners); playing covers are rounded after scaling. */
-    int square_art = format < 4 && name && ipod_square_art();
-    if (format < 4 && name && !square_art &&
-        (tk_str_start_with(name, "file:///mnt/mmc/.sldp/") ||
-         tk_str_start_with(name, "file:///mnt/mmc/.downpic/fd") ||
+    int valid = format < 4 && name, square_art = valid && ipod_square_art();
+    int album = valid && tk_str_start_with(name, "file:///mnt/mmc/.sldp/");
+    int side = valid ? card_theme_album_px() : 0;
+    int disc = side && !tk_strcmp(name, "default_album_small");
+    int thumb = side && (disc || (album && tk_str_end_with(name, "0.jpg")));
+    if (square_art || disc) square_disc(name, bitmap, at[format]);
+    if (valid && (thumb || !square_art) &&
+        (disc || album || tk_str_start_with(name, "file:///mnt/mmc/.downpic/fd") ||
          (tk_str_start_with(name, "file:///mnt/mmc/.coverflow/pl") &&
           tk_str_end_with(name, "_s.jpg")))) {
         int w = I(bitmap, 0), h = I(bitmap, 4), stride = bitmap_get_line_length(bitmap);
         if (cover_rows(w, h, stride)) {
             unsigned char *px = bitmap_lock_buffer_for_write(bitmap);
             if (px) {
-                round_corners(px, w, h, stride, at[format][3]);
-                *(unsigned short *)((char *)bitmap + 0xc) &= ~1u;
+                if (thumb) smooth_thumbnail(px, w, h, stride, side);
+                if (!square_art) {
+                    round_corners(px, w, h, stride, at[format][3], thumb ? side : 0);
+                    *(unsigned short *)((char *)bitmap + 0xc) &= ~1u;
+                }
                 bitmap_unlock_buffer(bitmap);
             }
         }
     }
-    if (square_art) square_disc(name, bitmap, at[format]);
     const char *s = name;
     int dark = s && tk_str_start_with(s, CONFIRM_IMAGE);
     int control = s && tk_str_start_with(s, DROPDOWN_IMAGE) && !tk_str_start_with(s, DROPDOWN_SUN);
@@ -336,21 +354,17 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
         addon_mono = card_theme_icons_mono(T->icons_addon_mono);
     unsigned tint = card_theme_icon_tint();
     int mono = s && !*s && icons_mono && mono_name(name);
-    /* Baidu's is a white square, the only list icon without a disc: cut to one, its edge a pixel
-     * soft. Minimal greys it inverted below (a grey disc, the logo white), as its neighbours. */
-    int square = s && !*s && !tk_strcmp(name, "list_baidu");
-    int fill = tint && s && !*s && !square &&
+    int fill = tint && s && !*s &&
                (tint >> 16 & 255) * 299 + (tint >> 8 & 255) * 587 + (tint & 255) * 114 < 128000;
     /* A dark tint would black out the symbols on Streaming's rows and TIDAL's OK and Cancel. */
     if (fill && (named_in("stream_tidal\0stream_config\0stream_airplay\0stream_app\0", name) ||
                  tk_str_start_with(name, "tidal_confirm_")))
         icon = 1;
-    if (square && format < 4) cut_disc(bitmap, at[format][3]);
     unsigned char *px = ((icon && icons_mono) || into) && format < 4
                             ? bitmap_lock_buffer_for_write(bitmap)
                             : (void *)0;
     if (px) {
-        card_theme_disc(bitmap, px, at[format], icon, square, sc->chevron, fill);
+        card_theme_disc(bitmap, px, at[format], icon, sc->chevron, fill);
         bitmap_unlock_buffer(bitmap);
     }
     int mapped = px && icon && tint; /* an explicit tint or an accent-mapped image is final */
@@ -387,6 +401,8 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
     /* An icons_badge_ink theme's codec badges (Classic's monochrome marks) in the half's ink:
      * every pixel that colour, alpha kept, final. */
     int mark = pale_chevron(sc, name, format);
+    if (format < 4 && name && card_theme_glass() && !tk_strcmp(name, "list_into"))
+        mark = (int)mix(sc->paper, flat_quiet[ipod_light()], 7, 10);
     if (format < 4 && s && !*s && T->icons_badge_ink)
         if (codec_badge(name)) mark = (int)sc->ink;
     unsigned char *one = mark >= 0 ? bitmap_lock_buffer_for_write(bitmap) : (void *)0;
@@ -423,5 +439,12 @@ int ringnav_image_add(void *manager, const char *name, void *bitmap) {
      * size. */
     if (T->art_placeholder && s && !*s && format < 4 && named_in("list_folder\0list_song\0", name))
         shrink_centred(bitmap, T->art_placeholder, at[format][3]);
+    if (card_theme_glass() && s && !*s && format < 4 && named_in("switch_on\0switch_off\0", name)) {
+        data = bitmap_lock_buffer_for_write(bitmap);
+        if (data) {
+            glass_switch(bitmap, data, at[format], !tk_strcmp(name, "switch_on"), 0);
+            bitmap_unlock_buffer(bitmap);
+        }
+    }
     return stock_image_trampoline(manager, name, bitmap);
 }

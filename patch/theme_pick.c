@@ -202,16 +202,17 @@ static int copy_set(const char *id, const char *partner, int half, int theme, co
         free(b);
         if (!ok) break;
     }
-    if (k < TP_FILES || !card_mounted() || !card_room("/mnt/data", TP_KEEP_MB, 0)) {
+    if (k < TP_FILES || !card_mounted() || !card_room("/mnt/data", TP_KEEP_MB, 0) ||
+        (!card_absent(copies[0][set]) && unlink(copies[0][set]))) {
         for (k = 0; k < TP_FILES; ++k)
             if (copies[k][set]) unlink(tmp[k]);
         return -1;
     }
-    unlink(copies[0][set]);
     if (!partner) discard(2); /* no old partner beside a new pick, even after a cut */
     for (k = TP_FILES; --k;)
         if (copies[k][set] && rename(tmp[k], copies[k][set])) unlink(copies[k][set]);
-    return rename(*tmp, copies[0][set]) ? -1 : base;
+    /* pick_copy publishes the primary after saving its id. */
+    return partner && rename(*tmp, copies[0][set]) ? -1 : base;
 }
 void theme_unpick(void) {
     discard(1);
@@ -234,12 +235,27 @@ static int copy_pair(const char *id, const char *changed, int removing) {
     unlink(CT_TRY);
     return half;
 }
-static int pick_copy(const char *id, const char *wanted) {
+static int pick_copy(const char *id, const char *wanted, int selecting) {
     int base = copy_set(id, 0, 0, 0, wanted);
-    if (base >= 0) {
-        unlink(CT_TRY);
-        copy_pair(id, 0, 0);
+    if (base < 0) return -1;
+    if (selecting) theme_remember(); /* still the running pick's id */
+    /* A cut while changing ids leaves no pick, never the new theme with the old theme's
+     * preferences, even on the same base. Variants and store refreshes keep the id. */
+    char old[256];
+    int change = selecting && !wanted;
+    if (change) {
+        theme_id(old);
+        if (toolsWriteConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", id)) {
+            unlink(CT_PICK ".tmp");
+            return -1;
+        }
     }
+    if (rename(CT_PICK ".tmp", CT_PICK)) {
+        if (change) toolsWriteConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", old);
+        return -1;
+    }
+    unlink(CT_TRY);
+    copy_pair(id, 0, 0);
     return base;
 }
 
@@ -266,7 +282,7 @@ const char *theme_sync(const char *id) {
         if (!b) return N_("Could not save theme");
         card_theme_words(b, "variant-id ", vid, sizeof vid);
         free(b);
-        if (pick_copy(id, vid) < 0) return N_("Could not save theme");
+        if (pick_copy(id, vid, 0) < 0) return N_("Could not save theme");
     }
     return N_("Theme saved. Restart to apply");
 }
@@ -321,12 +337,10 @@ static int save_pick(const char *id, const char *vid) {
     /* held for an App Store job (shelf_hold_restart), as every restart asked for: its theme_sync
      * shares pick_copy's files, and a check writes none */
     if (shelf_hold_restart() || !restart_asked()) return 0;
-    if ((base = pick_copy(id, vid)) < 0) {
+    if ((base = pick_copy(id, vid, 1)) < 0) {
         toast(tr("Could not save theme"));
         return 0;
     }
-    theme_remember(); /* still the running pick's THEME_ID */
-    if (!vid) toolsWriteConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", id);
     pick_lines(restart_into(SETTING_THEME, base, id));
     ringnav_reboot();
     return 0;

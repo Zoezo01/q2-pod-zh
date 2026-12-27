@@ -62,8 +62,10 @@ static void lavf_window(window *w, char *fc, int id, int rate, long long first) 
         /* The last page's granule, which ogg_get_length read: lavf shortens the last packet's
          * duration by it but the decoder hears nothing of that. With all the audio on one page (a
          * short track, or a cut one) the first packet decodes to nothing and the first block
-         * doesn't start at the start: its end can't be placed. */
-        if (first != from) return;
+         * doesn't start at the start: its end can't be placed. It starts at most half the largest
+         * block (8192) in; a first block further in is a song started part-way (a saved place),
+         * whose end can be placed. */
+        if (first != from && first - from <= 4096) return;
         w->end = end;
     } else if (format == OGG_FORMAT && codec == CODEC_OPUS) {
         /* RFC 7845's pre-skip (stock's opus_header copies it to delay): lavf starts the first

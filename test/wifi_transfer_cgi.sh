@@ -151,6 +151,8 @@ body=(b'--'+bnd+b'\r\nContent-Disposition: form-data; name=\"path\"\r\n\r\n/mnt/
 open('/tmp/mp_bin','wb').write(body)"
 run upload POST '' 'multipart/form-data; boundary=----q2b' /tmp/mp_bin
 cmp -s "/mnt/mmc/sub/clip.bin" /tmp/expect.bin && ok "upload BINARY byte-exact (NUL + CRLF + boundary-like content; nested dir)" || bad "upload binary mismatch (size $(stat -c %s /mnt/mmc/sub/clip.bin 2>/dev/null) vs $(stat -c %s /tmp/expect.bin))"
+mp /tmp/mp_deep ----q2d /mnt/mmc/Deep/Album/CD1/ 01.flac SONG; run upload POST '' 'multipart/form-data; boundary=----q2d' /tmp/mp_deep
+[ "$(cat /mnt/mmc/Deep/Album/CD1/01.flac 2>/dev/null)" = SONG ] && ok "an upload makes its folder and that folder's parents" || bad "nested upload ($(status))"
 
 # (a) a $()-bearing filename WITHOUT a slash -> stored literally, no execution. Run with cwd /mnt/mmc
 #     so that if $(touch pwned4y) DID execute it would drop /mnt/mmc/pwned4y, which we then check for.

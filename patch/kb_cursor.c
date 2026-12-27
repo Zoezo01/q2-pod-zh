@@ -119,14 +119,38 @@ void kb_wheel_exit(void) {
     if (!search_key(KEY_RETURN)) input_method_request(input_method(), (void *)0);
 }
 
-/* Inside the key's rounded corners, over the stock or Classic face. */
+/* Stock paints its 50 px function glyphs into the background. Put the
+ * same glyph above the tint. A page key with a label keeps that label. */
+static const char *key_icon(widget_t *w) {
+    const char *name = widget_get_prop_str(w, "name", "");
+    if (!name) return 0;
+    if (!tk_strcmp(name, "action")) return "keyboard_enter"; /* its text is transparent */
+    const unsigned *label = widget_get_text(w);
+    if (label && *label) return 0;
+    if (!tk_strcmp(name, "key:backspace")) return "keyboard_del";
+    if (!tk_strcmp(name, "space")) return "keyboard_space";
+    if (!strncmp(name, "page:lower", 10)) return "keyboard_upper";
+    if (!strncmp(name, "page:upper", 10)) return "keyboard_lower";
+    return 0;
+}
+
+/* Glass tints the key under stock's label. The other themes outline it
+ * over the stock or Classic face. */
 void kb_wheel_paint(widget_t *w, canvas_t *canvas) {
     void *lcd = P(canvas, CANVAS_LCD);
     if (!lcd) return;
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR);
-    for (int i = 0; i < 3; ++i) {
-        rect_t r = { i, i, I(w, W_W) - 2 * i, I(w, W_H) - 2 * i };
-        round_ring(canvas, &r, 6 - i, 0xffff951au);
+    if (card_theme_glass()) {
+        rect_t r = { 0, 0, I(w, W_W), I(w, W_H) };
+        int down = !tk_strcmp(widget_get_prop_str(w, "state_for_style", ""), "pressed");
+        glass_button(canvas, &r, 8, flat_on(), 1, glass_pressure(w, canvas, &r, down));
+        const char *icon = key_icon(w);
+        if (icon) paint_art(w, canvas, icon, (r.w - 50) / 2, (r.h - 50) / 2);
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            rect_t r = { i, i, I(w, W_W) - 2 * i, I(w, W_H) - 2 * i };
+            round_ring(canvas, &r, 6 - i, 0xffff951au);
+        }
     }
     stock_canvas_set_fill_color(canvas, fill);
 }

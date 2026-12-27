@@ -278,6 +278,7 @@ static int np_gone(void *win, event_t *event) {
         np_cancel();
         coverflow_slant_close();
         theme_cover_clear();
+        np_blur_clear();
         lyrics_gone(); /* the next page's rows may take its rows' place */
     }
     return 0;
@@ -320,7 +321,10 @@ int np_art_ready(void) {
 static void np_art_load(unsigned key, const char *file) {
     theme_cover_clear();
     ng.np_art = key;
-    if (!file || !st.np_cover) return;
+    if (!file || !st.np_cover) {
+        np_blur_clear();
+        return;
+    }
     image_manager_unload_bitmap_by_name(image_manager(), file);
     image_base_set_image(st.np_cover, file);
     coverflow_slant_close(); /* the same file, another cover: Classic's art drawn again */

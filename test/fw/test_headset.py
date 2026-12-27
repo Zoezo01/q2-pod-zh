@@ -7,6 +7,7 @@ import struct
 
 import pytest
 
+import host
 from conftest import O, ROOT, Config, Files, Game, claim
 
 KEY_PLAY, KEY_BACK_BTN, KEY_FWD_BTN = O['KEY_PLAY'], O['KEY_BACK_BTN'], O['KEY_FWD_BTN']
@@ -23,7 +24,7 @@ class Hs(C.Structure):
                                           'recent_session last_at session linked_at eq_checked').split()),
                 *((n, C.c_int) for n in 'linked known ears want paused owner automatic last_key'.split()),
                 ('address', C.c_ubyte * 14), ('airpods', C.c_int), ('pods', C.c_ubyte * 4), ('request', C.c_uint),
-                ('ignore_play', C.c_int)]
+                ('ignore_play', C.c_int), ('heard', C.c_int)]
 
 
 def hs(fw):
@@ -785,6 +786,11 @@ def poll(fw, player, step=100):
     fw.fn('headset_poll', None)()
 
 
+def speaker_on(fw, library):
+    """airplay_on's flag: an AirPlay speaker plays, whatever the output way."""
+    return C.c_int.from_address(C.addressof(fw.var('airplay__air', C.c_char)) + host.offsets(library.parent/'airplay.o', 'air')['on'])
+
+
 def threads(fw, ok=True):
     started = []
     def create(t, attr, fn, arg, *_):
@@ -837,6 +843,7 @@ def test_a_poll_within_100_ms_does_nothing(fw):
 def test_the_link_dropping_pauses_and_ends_the_worker_s_generation(fw):
     player = Player(fw)
     threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
     flags(fw)
     poll(fw, player)
     generation = hs(fw).generation
@@ -845,6 +852,91 @@ def test_the_link_dropping_pauses_and_ends_the_worker_s_generation(fw):
     poll(fw, player)
     state = hs(fw)
     assert player.toggles() == 1 and state.generation == generation + 1 and state.known == 0 and state.linked == 0
+
+
+def test_a_link_drop_while_the_jack_plays_pauses_nothing(fw):
+    player = Player(fw)
+    threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: HEADPHONE)
+    flags(fw)
+    poll(fw, player)
+    poll(fw, player)
+    flags(fw, link=0)
+    poll(fw, player)
+    assert player.toggles() == 0 and hs(fw).linked == 0
+
+
+def test_buds_coming_out_while_the_jack_plays_leave_it_playing(fw):
+    """Stock moved the music to the jack and the headset stays linked with both buds out: each Play holds."""
+    player = Player(fw)
+    threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: HEADPHONE)
+    flags(fw)
+    poll(fw, player)
+    hs(fw).report = 4  # both buds out
+    for _ in range(4):
+        player.status = PLAYING
+        poll(fw, player)
+        assert player.status == PLAYING
+
+
+def test_buds_back_in_on_bluetooth_resume_nothing_paused_before_the_jack_played(fw):
+    """Buds out pause Bluetooth's music; the jack plays; Bluetooth again with the buds in: its first report, no resume."""
+    player, way = Player(fw), [BLUETOOTH]
+    threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    flags(fw)
+    poll(fw, player)
+    hs(fw).report = 4 | 3
+    poll(fw, player)
+    hs(fw).report = 4  # both buds out: paused
+    poll(fw, player)
+    assert player.toggles() == 1
+    way[0] = HEADPHONE
+    hs(fw).report = 4 | 3
+    poll(fw, player)
+    way[0] = BLUETOOTH
+    poll(fw, player)
+    assert player.toggles() == 1 and player.status == PAUSED
+
+
+def test_a_link_drop_seen_once_the_jack_has_the_music_pauses_it_once(fw):
+    """The output may have moved by the poll that sees the drop: the headset was what played at the one before."""
+    player, way = Player(fw), [BLUETOOTH]
+    threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: way[0])
+    flags(fw)
+    poll(fw, player)
+    way[0] = HEADPHONE
+    flags(fw, link=0)
+    for _ in range(3):
+        poll(fw, player)
+        assert player.toggles() == 1 and player.status == PAUSED
+
+
+@pytest.mark.parametrize('gone', ['link', 'buds'])
+def test_a_linked_headset_going_leaves_an_airplay_speaker_playing(fw, library, gone):
+    player, speaker = Player(fw), speaker_on(fw, library)
+    threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)  # the way stays the headset's under a speaker
+    flags(fw)
+    hs(fw).report = 4 | 3
+    poll(fw, player)
+    speaker.value = 1
+    poll(fw, player)
+    if gone == 'link':
+        flags(fw, link=0)
+    else:
+        hs(fw).report = 4  # both buds out
+    poll(fw, player)
+    poll(fw, player)
+    assert player.toggles() == 0
+    speaker.value = 0
+    flags(fw)
+    hs(fw).report = 4 | 3
+    poll(fw, player)
+    poll(fw, player)
+    assert player.toggles() == 0 and player.status == PLAYING
 
 
 def queue(fw, *codes):
@@ -939,6 +1031,7 @@ def test_a_stale_worker_s_keys_wait(fw):
 def test_the_poll_reads_the_ears(fw):
     player = Player(fw)
     threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
     flags(fw)
     poll(fw, player)
     hs(fw).report = 4 | 3
@@ -980,6 +1073,7 @@ def test_each_link_change_syncs_the_headset_s_volume_afresh(fw, before, after):
 def test_a_new_link_s_first_report_isn_t_measured_against_the_last_link_s(fw):
     player = Player(fw)
     threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
     flags(fw)
     poll(fw, player)
     hs(fw).report = 4 | 3
@@ -1923,7 +2017,8 @@ def test_bluetooth_settings_offer_the_button_test_only_for_a_headset(fw, incomin
 
 
 def test_a_declined_phone_is_not_an_output_for_volume_or_app_handover(fw, incoming, power):
-    from test_nav_loop import Headset, bt_link, hand_over
+    from test_nav_loop import hand_over
+    from test_output_volume import Headset, bt_link
     _, flag, _, timer = incoming
     assert timer() == 0 and flag.value == 0
     bt_link(fw)  # codec ready, output still set to Bluetooth and Control Device Volume on
@@ -1938,6 +2033,7 @@ def test_a_declined_phone_is_not_an_output_for_volume_or_app_handover(fw, incomi
 def test_declining_a_phone_keeps_the_song_and_the_next_headset_works(fw, incoming):
     player, flag, opened, timer = incoming
     started = threads(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
     service = fw.fn('headset_bt_service', C.c_int, C.c_char_p)
     fw.mock('getBtService', lambda *_: 3)
     assert service(PHONE.encode()) == 3  # a two-way device, direction not yet known
@@ -2073,6 +2169,31 @@ def test_only_the_current_pairing_request_can_receive_a_queued_choice(fw, stock_
     dispatch()
     (_, (kind, text, *_)), = fw.calls('fw_btctl_reply')
     assert kind == 5 and C.string_at(text) == (b'yes' if answer == 10 else b'no')
+
+
+def test_a_pairing_code_still_being_written_is_shown_once_the_request_is_whole(fw, stock_status):
+    """The timer took the pending byte while the request was odd, its code still being written: the first call gives
+    the byte back and shows nothing; the next, with the request whole, shows the dialog and answers the car."""
+    status_callback(fw)(3, b'11:22:33:44:55:66', None, None)
+    publish = fw.fn('headset_pair_prompt', C.c_int, C.c_int, C.c_char_p)
+    show = fw.fn('headset_pair_code', None, C.c_char_p, C.c_void_p)
+    fw.mock('navigator_to_with_context', lambda *_: 10)
+    queue = []
+    fw.mock('fw_g_idle_add_alone', lambda fn, data, *_: queue.append((fn, data)) or 1)
+    request, pending = fw.var('headset__bt_pairing', C.c_uint), fw.var('fw_ctx_promptinfo_bt', C.c_ubyte)
+    assert publish(5, b'012345') == 1
+    request.value |= 1
+    pending.value = 0
+    show(b'dialog/confirminfo_dialog', 1)
+    assert pending.value == 1 and not fw.calls('navigator_to_with_context') and not queue
+    request.value &= ~1
+    pending.value = 0
+    show(b'dialog/confirminfo_dialog', 1)
+    assert len(fw.calls('navigator_to_with_context')) == 1 and len(queue) == 1
+    fn, data = queue.pop(0)
+    assert C.CFUNCTYPE(C.c_int, C.c_void_p)(fn)(data) == 0
+    (_, (kind, text, *_)), = fw.calls('fw_btctl_reply')
+    assert kind == 5 and C.string_at(text) == b'yes'
 
 
 def test_pair_code_cancels_only_its_own_disconnected_dialog_then_allows_a_retry(fw, st, stock_status):

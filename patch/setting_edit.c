@@ -89,7 +89,10 @@ void slider_open(widget_t *win) {
     for (; !s && kind < sizeof sliders / sizeof *sliders; ++kind)
         s = widget_lookup(win, sliders[kind], 1);
     if (!s) return;
-    slider_knobless(s); /* in every theme: the page's slider is a plain one */
+    if (card_theme_glass() && flat_pages())
+        slider_clear(s); /* glass draws the track between the marks */
+    else
+        slider_knobless(s);
     if (!own_pages()) return;
     --kind;
     /* the flat look's: its bar wider and taller, the number with L and R over the bar's ends */

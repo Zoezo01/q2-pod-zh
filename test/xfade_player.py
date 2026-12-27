@@ -20,6 +20,7 @@ ps = symbols(out/'peq.elf')
 assert struct.unpack_from('<I', raw, fileoff(raw, EQ_OPEN_SLOT))[0] == ps['peq_open']
 WRITTEN_PTS, LENGTH, MPCTX = 0x44690c, 0xb122c4, 0xafb270  # peq_player.c decoded(), LENGTH, MPCTX
 NEXT_FLAG = 0xb122ac  # up at a skip's uninit, not at a file's end
+SEEKED = 0xb121a0  # stock's seek sets it
 
 u = player(raw)
 imports = {}  # each peq_lib_* stub's GOT word (peq_imports.S) points at a stub of our own
@@ -94,7 +95,7 @@ def track(rate, nch=2):
     assert call(r(af + 4), af, 0x10000100, data) == 1
     return af
 
-BUF, DATA, MAX = alloc(8 * 4096), alloc(24), 4096
+BUF, DATA, MAX, CHAIN = alloc(8 * 4096), alloc(24), 4096, alloc(8)
 SCALE = 1 << 24  # keep the frame-number ramps below the mixer's peak guard
 def block(af, frames, n, level, rate):
     """One stereo block: channel 0 a ramp from n (the track's frame count), channel 1 level. Returns
@@ -103,8 +104,8 @@ def block(af, frames, n, level, rate):
     for i in range(frames): pcm += [(n + i) / SCALE, level / SCALE]
     u.mem_write(BUF, struct.pack(f'<{2 * frames}f', *pcm))
     pts[0] = (n + frames) / rate
-    w(DATA, BUF, frames * 8, rate, 2, 0x1d, 4)
-    assert call(r(af + 12), af, DATA) == DATA and r(DATA) == BUF and r(DATA + 4) % 8 == 0
+    w(DATA, BUF, frames * 8, rate, 2, 0x1d, 4), w(CHAIN, af, af)
+    assert call(ps['mp3_filter'], CHAIN, DATA, sh) == DATA and r(DATA) == BUF and r(DATA + 4) % 8 == 0
     k = r(DATA + 4) // 8
     got = struct.unpack(f'<{2 * k}f', u.mem_read(BUF, 8 * k))
     return k, [(l * SCALE, r * SCALE) for l, r in zip(got[::2], got[1::2])]
@@ -374,6 +375,17 @@ hold(48000, 10, 1000, 0)
 dsd_track()
 clock[0] += 5 * 10**9
 alone(48000)
+# A seek, even a short one, drops what is held, before the track's end or in the mix, and only once.
+for mid in (0, 1):
+    if mid: hold(48000, 10, 1000, 0)
+    w(flag, 1000 * (not mid)), w(LENGTH, 10)
+    af = track(48000)
+    for n in range(0, 4 * 1024 if mid else 7 * 48000, 1024): k, got = block(af, 1024, n, 1.0, 48000)
+    assert r(ps['xf']) and (mid or k < 1024)
+    w(SEEKED, 1)
+    k, got = block(af, 1024, 48000, 0.0, 48000)
+    assert k == 1024 and got[0] == (48000.0, 0.0) and not r(ps['xf']) and not r(SEEKED), (mid, k, got[0])
+    uninit(af)
 # A stop mid-mix, seen by the count, drops what is left, however soon the next track comes.
 hold(48000, 10, 1000, 0)
 af = track(48000)

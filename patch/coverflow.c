@@ -88,6 +88,7 @@ int coverflow_scan_folder(void *a, void *b) {
     return library_scan(stock_scan_folder_trampoline, a, b, 0);
 }
 int coverflow_delete_song(void *a, void *b) {
+    favourites_again();
     return library_write(stock_delete_song_trampoline, a, b);
 }
 
@@ -99,8 +100,8 @@ void *coverflow_tracks(widget_t *page) {
 /* The live cover at the centre, an album's or a playlist's: never a Sort or All Albums card, nor
  * with a screen change due */
 static void *centred(widget_t *page, int playlists) {
-    if (page != cf.page || cf.screen != COVERS || !cf.slide || cf.timer ||
-        (cf.scoped == PLAYLISTS) != playlists || cf.scoped == APP_COVERS)
+    if (page != cf.page || !covers_live() || (cf.scoped == PLAYLISTS) != playlists ||
+        cf.scoped == APP_COVERS)
         return 0;
     unsigned i = (unsigned)I(cf.slide, SLIDE_INDEX);
     return cf.albums && i < deque_size(cf.albums) ? deque_at(cf.albums, i) : 0;
@@ -753,6 +754,13 @@ int retitle(const void *unused) {
     return 0;
 }
 
+/* A card palette's ink is final. Refit both captions when its half changes. */
+void coverflow_inks(void) {
+    if (!cf.covers) return;
+    text_ink(cf.name, 0xff000000u | flat_page_ink(), 1);
+    text_ink(cf.artist, 0xff000000u | flat_quiet[ipod_light()], 1);
+}
+
 /* One child per album plus the cards (CARDS), moved by the wheel and by touch on the covers' view
  * (touch); the slide_menu itself takes no touch. With depth it spans the frame, so every step
  * repaints all of it, and its cfs.view_h square items with a negative spacer move one album per
@@ -779,7 +787,10 @@ static void covers(int dir) {
                                                 depth ? cfs.view_h : ART_SIZE);
         if (depth) slide_menu_set_spacer(cf.slide, cfs.stride - cfs.view_h);
         widget_set_sensitive(cf.slide, 0);
-        for (unsigned i = 0, n = deque_size(cf.albums); i < n + CARDS; ++i) {
+        unsigned n = deque_size(cf.albums) + CARDS;
+        /* the card to centre is gone: Show Action Covers turned off in Settings over the build */
+        if (cf.album >= (int)n) cf.album = (int)n - 1;
+        for (unsigned i = 0; i < n; ++i) {
             widget_t *img = image_create(cf.slide, 0, 0, 0, 0);
             image_set_draw_type(img, 4); /* scale_auto, as the stock cover rows */
             if (!depth) image_base_set_image(img, PLACEHOLDER);
@@ -793,10 +804,13 @@ static void covers(int dir) {
         cf.artist =
             text(cf.covers, CF_EDGE, cfs.text_y + cfs.artist_y, 375 - 2 * CF_EDGE, CF_ARTIST_H);
         widget_set_prop_int(cf.artist, "style:normal:font_size", cfs.artist_px);
-        widget_set_prop_int(cf.artist, "style:normal:text_color",
-                            !caption_bold() ? (int)CF_GREY
-                            : ipod_light()  ? (int)0xffffffffu /* the ink, as the album's */
-                                            : (int)CF_GREY_BOLD);
+        if (card_theme_glass())
+            coverflow_inks();
+        else
+            widget_set_prop_int(cf.artist, "style:normal:text_color",
+                                !caption_bold() ? (int)CF_GREY
+                                : ipod_light()  ? (int)0xffffffffu /* the ink, as the album's */
+                                                : (int)CF_GREY_BOLD);
         slide_menu_set_value(cf.slide, cf.album);
         widget_on(cf.slide, EVT_VALUE_CHANGED, changed, 0);
         tc.down = th.on = 0; /* a touch or thumb on the covers these replace */
@@ -891,7 +905,8 @@ int coverflow_count(unsigned gen) {
                                                                          : -1;
 }
 static void load_albums(unsigned t0) {
-    int on_sort = cf.on_sort, held = cf.held_id; /* taken whatever this load shows */
+    /* taken whatever this load shows; no card to centre once Show Action Covers is turned off */
+    int on_sort = cf.on_sort && CARDS, held = cf.held_id;
     cf.on_sort = cf.held_id = 0;
     if (cf.resort && !cf.scoped) { /* Sort changed: its order read again */
         cf.resort = cf.sort_read = 0;
@@ -968,7 +983,7 @@ static void load_albums(unsigned t0) {
     unsigned have, *keys = art_keys(&have); /* 0: nothing is built this open, the next retries */
     cf_trace(t0, "keys=", have, 0);
     cf.jobs = calloc(count, sizeof(job_t));
-    unsigned char *shared = folders_shared(cf.albums, count);
+    unsigned char *shared = 0;
     for (unsigned i = 0; i < count; ++i) {
         if (i && !(i % 1000)) cf_trace(t0, "jobs ", i, count);
         void *r = deque_at(cf.albums, i);
@@ -981,6 +996,8 @@ static void load_albums(unsigned t0) {
         if (j && keys && P(r, REC_PATH) && !has_key(keys, have, key) &&
             (j->track = strdup(P(r, REC_PATH)))) {
             cf_cold(t0);
+            /* most opens build no cover, so the folders are found at the first job alone */
+            if (!cf.total) shared = folders_shared(cf.albums, count);
             j->key = key;
             j->shared = shared ? shared[i] : 1; /* no memory: no cover.jpg that may be another's */
             ++cf.total;
@@ -1446,8 +1463,9 @@ static int to_tracks(const void *unused) {
 }
 
 /* The All Albums card: every album's tracks, the covers' order and each album's in album order,
- * from the first, as a library queue (0xff10 would resume one album of the name). ponytail: a
- * query per album; one artist query split back into albums if a large artist drags. */
+ * from the first with a file on the card, as a library queue (0xff10 would resume one album of
+ * the name). ponytail: a query per album; one artist query split back into albums if a large
+ * artist drags. */
 static int play_all(const void *unused) {
     cf.timer = 0;
     void *all = song_list();
@@ -1456,8 +1474,9 @@ static int play_all(const void *unused) {
         for (unsigned j = 0; j < deque_size(t); ++j) _deque_push_back(all, deque_at(t, j));
         deque_destroy(t);
     }
-    if (deque_size(all) && !access(P(deque_at(all, 0), REC_PATH), 0))
-        play_folder(all, 0, 0xf001);
+    unsigned at = first_on_card(all);
+    if (at < deque_size(all))
+        play_folder(all, (int)at, 0xf001);
     else
         widget_set_text_utf8(cf.name, tr("Storage unavailable"));
     deque_destroy(all);
@@ -1497,6 +1516,7 @@ void coverflow_refresh_art(void) {
         if (dir) closedir(dir);
     }
     image_manager_unload_all(image_manager());
+    favourites_again();
     ++library_gen;
 }
 
@@ -1639,7 +1659,13 @@ static void playlist_ready(int cd_num) {
     cf.titled = 0; /* the next frame, or changed below, names the centre's count again */
     for (int i = 0; i < fx_slots(); ++i) {
         void *r = fx.album[i] ? deque_at(cf.albums, (unsigned)fx.album[i] - 1) : 0;
-        if (r && I(r, REC_DISC) == cd_num) fx.art[i] = 0, fx.drawn = 0;
+        if (r && I(r, REC_DISC) == cd_num) {
+            if (fx.blurred == fx.album[i]) {
+                fx.blurred = 0;
+                bar_background_changed();
+            }
+            fx.art[i] = 0, fx.drawn = 0;
+        }
     }
     if (!fx.frame) changed(0, 0); /* the flat covers' images, by name */
     widget_invalidate_force(cf.page, 0);
@@ -1827,7 +1853,7 @@ unsigned playlist_index(void *lists, int cd_num) {
 static int all_playlists(void *unused) { return getAllPlayList(); }
 static int playlists_again(const void *unused) {
     pl_again = 0;
-    if (cf.scoped != PLAYLISTS || cf.screen != COVERS || !cf.slide || cf.timer) return 0;
+    if (cf.scoped != PLAYLISTS || !covers_live()) return 0;
     int n;
     void *now = staged(all_playlists, 0, &n), *was = centred(cf.page, 1);
     unsigned k = deque_size(now), c = (unsigned)I(cf.slide, SLIDE_INDEX),
@@ -1917,10 +1943,8 @@ int coverflow_app(int n, int at) {
 }
 /* The centre cover's row while an app's covers are up on w, for its Play/Pause hold; else -1. */
 int coverflow_app_at(widget_t *w) {
-    return w && w == cf.page && cf.scoped == APP_COVERS && cf.screen == COVERS && cf.slide &&
-                   !cf.timer
-               ? I(cf.slide, SLIDE_INDEX)
-               : -1;
+    return w && w == cf.page && cf.scoped == APP_COVERS && covers_live() ? I(cf.slide, SLIDE_INDEX)
+                                                                         : -1;
 }
 /* The same whatever is over them: its options' menu, still closing as the level's reply comes. */
 int coverflow_app_row(void) { return coverflow_app_at(cf.page); }

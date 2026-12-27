@@ -10,7 +10,7 @@ from conftest import Files, block
 from test_durations import Ds  # each mirror stays in its file's tests
 from test_lyrics import FAR, TAG_MAX, Line, Mark
 from test_nav_library_pages import LENGTHS, lengths, path_key, song  # noqa: F401
-from test_nav_loop import RC_FILE, RC_HEADER, Rc
+from test_ratings_card import RC_FILE, RC_HEADER, Rc
 
 # lrc_space's spaces: none is left at a line's end
 SPACES = (b' ', b'\t', b'\v', b'\f', b'\xc2\xa0', b'\xe3\x80\x80', b'\xe2\x80\x8b', b'\xef\xbb\xbf')
@@ -92,7 +92,7 @@ def test_fuzz_lrc(fw):
         assert 0 <= n <= 1 + sum(read.count(c) for c in (b'\n', b'\r', b'['))
         cut = C.string_at(buf, len(data) + 1)
         lines = list(struct.iter_unpack('iiPII', C.string_at(lp, n * C.sizeof(Line))))
-        marks = list(struct.iter_unpack('iI', C.string_at(mp, room * C.sizeof(Mark)))) if room else []
+        marks = list(struct.iter_unpack('iI', C.string_at(mp, room * C.sizeof(Mark)))) if mp else []
         shown = collections.Counter(line[2] for line in lines)
         synced = bool(lines) and lines[0][0] != FAR
         for i, (time, at, text, mark, count) in enumerate(lines):

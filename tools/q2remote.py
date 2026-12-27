@@ -97,7 +97,7 @@ def run(script, timeout=TIMEOUT):
              'printf "\\n\\0q2rc=%d\\n" $r')
     try:
         out = shell(f"exec setsid sh -c {shlex.quote(inner)}", script.encode(), timeout,
-                    done=lambda reply: TRAILER.search(reply))
+                    done=lambda reply: TRAILER.search(reply, max(0, len(reply) - 32)))  # it is last, and under 32 bytes
     except KeyboardInterrupt:
         with contextlib.suppress(OSError):
             shell(f"p=$(cat {pid} 2>/dev/null) && kill -- -$p; rm -f {pid}", timeout=5)

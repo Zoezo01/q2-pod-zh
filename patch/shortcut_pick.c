@@ -17,8 +17,8 @@ static int pick(void *ctx, int sub) {
     }
     if (pinned) {
         if (!pinned_set(id ? PIN_APP : c, id)) return 0;
-    } else
-        shortcut_set(id ? SHORTCUT_APP : c, id);
+    } else if (!shortcut_set(id ? SHORTCUT_APP : c, id))
+        return 0;
     coverflow_home_layout();
     if (pinned)
         pinned_text();

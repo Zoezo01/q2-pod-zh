@@ -290,6 +290,8 @@ void *mp3_private_alloc(unsigned size) {
 }
 
 void lavf_trim(void *d, void *sh, af_data *data);
+#define SEEKED (*(volatile int *)0xb121a0u) /* seek sets it (0x42b0a4), stock never reads it */
+int sought;
 af_data *mp3_filter(void *filters, af_data *data, void *sh) {
     void *ds = AT(sh, 0, void *), *d = ds ? AT(ds, 0x58, void *) : 0;
     mp3_private *p = mp3_state(d);
@@ -325,6 +327,8 @@ af_data *mp3_filter(void *filters, af_data *data, void *sh) {
     }
     if (p && p->start) mp3_trim(p, data);
     lavf_trim(d, sh, data);
+    if (data->len > 0)
+        sought = SEEKED, SEEKED = 0; /* trimmed to nothing: left for the next block */
     return ((af_data * (*)(void *, af_data *))0x44d840u)(filters, data);
 }
 

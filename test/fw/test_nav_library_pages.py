@@ -407,6 +407,14 @@ def test_all_albums_plays_a_song_held_twice_once_while_copies_are_hidden(fw, ui,
     assert [field(r, 'path') for r in queue] == [b'/m/%s/%s' % (a, s) for a in (b'Blue', b'Red') for s in songs] and at == 0
 
 
+def test_all_albums_starts_at_the_first_song_with_a_file(fw, ui, held_twice):
+    _, songs = held_twice
+    fw.mock('fw_access', lambda p, *_: -1 if C.string_at(p) == b'/m/Blue/1.flac' else 0)
+    fw.fn('coverflow__play_all', C.c_int, C.c_void_p)(None)
+    (queue, at, _), = ui.played
+    assert [field(r, 'path') for r in queue] == [b'/m/%s/%s' % (a, s) for a in (b'Blue', b'Red') for s in songs] and at == 1
+
+
 @pytest.mark.parametrize('albums', [4, 40])
 def test_an_artists_albums_keep_split_order_and_share_one_unknown_card(fw, ui, song, albums):
     rows = [song(b'/m/%d/1.flac' % i, album=b'Same') for i in range(albums)]
@@ -3423,6 +3431,17 @@ def test_a_pinned_apps_row_stays_on_its_app_after_another_sorts_ahead_of_it(fw, 
     assert page_rows(ui, view) == [('No apps', True)] and not row_click(ui, view, 'No apps')
 
 
+def test_a_pinned_app_removed_over_usb_says_it_isnt_on_the_card(fw, ui):
+    disk = Disk(fw, TOOLS.copy()).files
+    Config(fw)
+    fw.mock('fw_pthread_create', lambda *_: 0)
+    win, view = stock_page(ui, 'scroll_view_streamsset')
+    fw.fn('home_app_rows', None, C.c_void_p, C.c_int, C.c_int)(win, 1, 0)
+    disk.clear()
+    assert fw.fn('addon_libs', C.c_int)() == 0
+    assert press_row(fw, ui, view, 'Utilities') == (b'Utilities', b"Utilities isn't on the card")
+
+
 @in_fork
 @pytest.mark.parametrize('job', ['install', 'remove'])
 @pytest.mark.parametrize('sort', ['the job ends on Home', 'Home is back on top', 'the AirPlay row', 'none'])
@@ -3888,8 +3907,9 @@ class Albums:
 
 
 def test_era_counts_both_controls_and_play_all_includes_albums_beyond_row_512(fw, ui, song):
-    Albums(fw, ui, song)
-    _, page = era_decade(fw, ui, [ERA_ALBUMS[1]] * 510 + [ERA_ALBUMS[2]])
+    albums = Albums(fw, ui, song)
+    albums.songs.update({b'G%d' % i: [song(b'/m/g%d/1.flac' % i, b'T%d' % i, album=b'G%d' % i)] for i in range(510)})
+    _, page = era_decade(fw, ui, [(b'G%d' % i, b'', b'1995', b'/m/g%d/1.flac' % i) for i in range(510)] + [ERA_ALBUMS[2]])
     view = ui.view(page)
     assert ui.props[view, '_ringnav_pitch'] * 513 == ui.props[view, 'virtual_h']
     assert ui.captions(page)[512] == 'Red'
@@ -3905,6 +3925,17 @@ def test_play_all_plays_the_decade_s_albums_in_order(fw, ui, song):
     assert len(fw.calls('getMusicByAlbum')) == len(ERA_ALBUMS)
     (queue, at, cls), = ui.played
     assert [field(r, 'title') for r in queue] == [b'B1', b'B2', b'G1', b'R1'] and at == 0 and cls == LIBRARY
+
+
+def test_play_all_queues_an_album_split_into_disc_folders_once(fw, ui, song):
+    """Each disc folder is a row with no album artist, but Live is one album: its songs are queued at its first row only."""
+    albums = Albums(fw, ui, song)
+    albums.songs[b'Live'] = [song(b'/m/live/CD1/1.flac', b'L1', album=b'Live'), song(b'/m/live/CD2/1.flac', b'L2', album=b'Live')]
+    _, page = era_decade(fw, ui, [(b'Live', b'', b'1995', b'/m/live/CD1/1.flac'), (b'Live', b'', b'1995', b'/m/live/CD2/1.flac'),
+                                  ERA_ALBUMS[2]])
+    ui.click(page, 0)
+    (queue, at, cls), = ui.played
+    assert [field(r, 'title') for r in queue] == [b'L1', b'L2', b'R1'] and at == 0 and cls == LIBRARY
 
 
 def long_span(power):
@@ -3923,8 +3954,18 @@ def test_play_all_reads_the_decade_s_albums_under_the_watchdog_s_long_span(fw, u
     assert seen == [1] * len(ERA_ALBUMS)
 
 
-def test_play_all_with_the_card_away_says_so(fw, ui, song):
+def test_play_all_starts_at_the_first_song_with_a_file(fw, ui, song):
+    """Blue's first track is off the card: Play All queues the decade whole, from Blue's other track."""
     Albums(fw, ui, song, gone={b'/m/blue/1.flac'})
+    db, page = era_decade(fw, ui)
+    ui.click(page, 0)
+    (queue, at, cls), = ui.played
+    assert [field(r, 'title') for r in queue] == [b'B1', b'B2', b'G1', b'R1'] and at == 1 and cls == LIBRARY
+
+
+def test_play_all_with_the_card_away_says_so(fw, ui, song):
+    Albums(fw, ui, song)
+    fw.mock('fw_access', lambda *_: -1)  # no song of the decade has a file
     db, page = era_decade(fw, ui)
     ui.click(page, 0)
     assert ui.toasts == ['Storage unavailable'] and not ui.played
@@ -3940,6 +3981,21 @@ def test_shuffle_plays_the_decade_s_songs_shuffled(fw, ui, song, mcl):
     (queue, at, cls), = ui.played
     assert queue == songs[1:] and cls == LIBRARY and library.asked == []  # the library itself is never read
     assert [c[1][:2] for c in fw.calls('config_playmode')] == [(2, 1)]  # Shuffle Songs: stock's Shuffle mode saved
+
+
+def test_shuffle_plays_a_decade_whose_first_song_is_off_the_card(fw, ui, song, mcl):
+    songs = [song(b'/m/%d.flac' % i, id_=i) for i in (5, 9, 1)]
+    Library(fw, ui, songs)
+    gone = {b'/m/9.flac'}
+    fw.mock('fw_access', lambda p, *_: -1 if C.string_at(p) in gone else 0)
+    db, page = era_decade(fw, ui)
+    db.albums = [(b'2',), (b'3',)]
+    ui.click(page, 1)
+    (queue, _, cls), = ui.played
+    assert queue == songs[1:] and cls == LIBRARY and not ui.toasts
+    gone.add(b'/m/1.flac')  # none left
+    ui.click(page, 1)
+    assert len(ui.played) == 1 and ui.toasts == ['Storage unavailable']
 
 
 def test_shuffle_s_query_groups_only_the_names_dated_in_the_decade(fw, ui):

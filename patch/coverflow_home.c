@@ -7,6 +7,9 @@
 #define HOME_PLACEHOLDER "default_album_home"
 
 #define HOME_PW (375 - HOME_SPLIT_W) /* Split's art panel, client_h() high */
+#define HOME_COVER 128
+#define HOME_COVER_X ((HOME_PW - HOME_COVER) / 2)
+#define HOME_COVER_Y ((320 - HOME_COVER - 60) / 2) /* cover and two lines, centred */
 /* iPod Home (docs/ipod.md): the playing track's art beside the list. */
 static struct {
     widget_t *win, *art, *list, *sets; /* sets: the Settings list, in the list's place while open */
@@ -23,7 +26,7 @@ static struct {
     /* home_tex's zoomed cover (tw 0: the still stock image, which never pans) and the panel's
      * frame, drawn from it at du dv (1/256 px, -1 for none yet); ring: home_render's rows */
     unsigned *tex;
-    void *frame;
+    void *frame, *blur;
     int tw, rx, ry, u0, v0, du, dv;
     int pane;      /* no cover shows: coverflow_home_clip paints the theme's pane */
     widget_t *row; /* the highlighted row and what it shows in the pane (PANE_*) */
@@ -52,6 +55,8 @@ static struct {
     widget_t *view; /* main list's scroll view */
     int content;    /* height of its shown rows only */
     int pin;        /* home.stream holds PIN_APPS, PIN_GAMES or 0 for Streaming */
+    /* CUE tracks can share the same native image. */
+    unsigned caption_pos;
 } home __attribute__((section(".scratch")));
 extern int ipod_home(void), ipod_home_shown(void), pinned_shown(void), shortcut_is_app(void),
     home_shortcut_open(void *, event_t *), home_pinned_open(void *, event_t *), home_lib_on(void),
@@ -149,6 +154,19 @@ static const char *const pane_icons[] = { "classic_light_note",        "classic_
                                           "classic_light_icon_game",   "classic_light_icon_wave",
                                           "classic_light_icon_gear" };
 static int pane_covers(void) { return home.kind <= PANE_LIBRARY && !home.pane; }
+/* Continue a visible cover up behind the status bar, never over another page. */
+void *home_blur(widget_t *win) {
+    return win == home.win && home.blur && pane_covers() && widget_get_visible(home.art) ? home.blur
+                                                                                         : 0;
+}
+void *bar_blur(widget_t *win, widget_t *playing) {
+    if (!playing_blur() && !fx.blurred && !home.blur) return 0;
+    if (!win) win = bar_page(window_manager_get_top_window(window_manager()));
+    if (!win) return 0;
+    if (win == playing) return playing_blur();
+    if (win == cf.page && cf.screen == COVERS && fx.blurred) return fx.blur;
+    return home_blur(win);
+}
 /* A row's image: the theme's, or in the flat look the flat family's (tools/art.py flat_pane_*), the
  * ink's (_l) on the light half's pane; a flat pane that doesn't follow the rows shows the note. */
 static const char *pane_art(unsigned kind, char *to, unsigned size) {
@@ -167,9 +185,9 @@ static const char *pane_art(unsigned kind, char *to, unsigned size) {
  * that shows it. */
 static int drift_live(void) {
     widget_t *wm = window_manager();
-    return !pod_value(POD_REDUCE_MOTION) && home.tw && pane_covers() && g_backlight_status &&
-           !g_lockscreen_pageflag && window_manager_get_top_window(wm) == home.win &&
-           !window_manager_is_animating(wm);
+    return !home.blur && !pod_value(POD_REDUCE_MOTION) && home.tw && pane_covers() &&
+           g_backlight_status && !g_lockscreen_pageflag &&
+           window_manager_get_top_window(wm) == home.win && !window_manager_is_animating(wm);
 }
 
 /* The pan's step; once it no longer shows the timer goes, and the next Home paint arms it again
@@ -185,9 +203,14 @@ static int home_drift(const void *unused) {
     return 8; /* RET_REPEAT */
 }
 
-/* A w x h image's size just covering the panel at its proportions; unknown sizes fill it. */
+/* Full Cover uses Split's usual pan. Glass otherwise keeps the square even without Blur. */
+static int glass_cover(void) { return card_theme_glass() && !pod_value(POD_FULL_COVER); }
+static int blurred_cover(void) { return pod_value(POD_BLUR) && !pod_value(POD_FULL_COVER); }
+
+/* Fit the panel or its foreground square at the image's proportions. */
 static void home_fit(unsigned w, unsigned h, int *fw, int *fh) {
     int pw = HOME_PW, ph = client_h();
+    if (glass_cover()) pw = ph = HOME_COVER;
     *fw = pw, *fh = ph;
     if (w && h && w <= 8192 && h <= 8192) {
         if ((unsigned)pw * h > (unsigned)ph * w)
@@ -332,6 +355,15 @@ unsigned *cf_player_art(widget_t *art, int size, int flat) {
 static int home_tex(const char *url) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned bitmap[64]; /* bitmap_t */
+    int blur = blurred_cover();
+    /* Give the pan's memory back before the decode. */
+    if (home.frame && (blur || glass_cover())) {
+        free(home.tex);
+        home.tex = 0;
+        bitmap_destroy(home.frame);
+        home.frame = 0;
+    }
+    if (!blur && glass_cover()) return 0; /* the widget's own image, decoded once */
     if (widget_load_image(home.art, url, bitmap)) return -1;
     unsigned w = bitmap[0], h = bitmap[1], format = ((unsigned short *)bitmap)[7] - 1u;
     int fw, fh;
@@ -344,6 +376,41 @@ static int home_tex(const char *url) {
     if (cols > aw - left) cols = aw - left;
     const unsigned char *data = 0;
     unsigned stride = bitmap_get_line_length(bitmap);
+    if (blur && format < 4 && cover_rows(w, h, stride) &&
+        (data = bitmap_lock_buffer_for_read(bitmap))) {
+        /* Put the cover directly in the same native frame as the still background. */
+        home.tw = 0;
+        if (cover_blur(&home.blur, data, at[format], w, h, stride, BLUR_HOME)) {
+            unsigned *dst = (unsigned *)bitmap_lock_buffer_for_write(home.blur);
+            if (dst) {
+                const unsigned char *o = at[format];
+                unsigned char bgra[4] = { o[2], o[1], o[0], o[3] };
+                int pitch = (int)bitmap_get_line_length(home.blur) / 4;
+                dst += HOME_COVER_Y * pitch + ((int *)home.blur)[0] - HOME_PW + HOME_COVER_X;
+                /* Centre-crop the foreground square. The blur still samples the whole cover. */
+                unsigned side = w < h ? w : h;
+                const unsigned char *square = data + (h - side) / 2 * stride + (w - side) / 2 * 4;
+                box_filter(square, stride, bgra, side, side, dst, pitch, HOME_COVER, HOME_COVER, 0,
+                           HOME_COVER, flat_page());
+                bitmap_unlock_buffer(home.blur);
+                home.tw = HOME_COVER;
+            }
+        }
+        bitmap_unlock_buffer(bitmap);
+        if (home.tw) {
+            widget_unload_image(home.art, bitmap);
+            return 1;
+        }
+        data = 0;
+    }
+    if (home.blur) bitmap_destroy(home.blur);
+    home.blur = 0;
+    /* With Blur off or the cache unavailable, keep the native image on
+     * solid paper. A zoom texture would cost more than the failed cache. */
+    if (glass_cover()) {
+        widget_unload_image(home.art, bitmap);
+        return 0;
+    }
     if (!home.frame) home.frame = opaque_frame(HOME_PW, client_h(), 1);
     if (home.frame && format < 4 && cover_rows_fit(w, h, stride, 8192) && aw <= DRIFT_TEXELS / ah) {
         free(home.tex);
@@ -419,8 +486,44 @@ static void home_render(unsigned *d, int pitch, int u, int v) {
     }
 }
 
+/* The foreground square in the coordinates of the panel or the fitted native image. */
+static rect_t home_cover(void) {
+    return (rect_t){ HOME_SPLIT_W + HOME_COVER_X - I(home.art, W_X),
+                     HOME_COVER_Y - (320 - client_h()) - I(home.art, W_Y), HOME_COVER, HOME_COVER };
+}
+
 /* The pan's frame over the art (its image is empty), rendered again only once the pan moved. */
 static void home_paint(canvas_t *canvas) {
+    if (home.blur || glass_cover()) {
+        rect_t art = home_cover();
+        int y = art.y + HOME_COVER + 12;
+        int glass = card_theme_glass();
+        if (home.blur && !glass) /* glass: coverflow_home_clip drew it with the menu's side */
+            blur_draw(canvas, home.blur, 0, 320 - client_h(), HOME_PW, client_h());
+        if (glass && !ipod_square_art()) glass_art(canvas, home.blur, &art, 1);
+        unsigned pos, n;
+        void *track = queue_now(&pos, &n);
+        for (int i = 0; i < 2; ++i) {
+            const char *tag = now_tag(track, i ? REC_ARTIST : REC_TITLE);
+            if (!tag || !*tag) continue;
+            unsigned text[48], len = wide_text(text, 48, tag);
+            int px = i ? 20 : 22;
+            const char *face = !i && script_face(FONT_BOLD, text, (int)len, 0) ? "bold" : 0;
+            canvas_set_font(canvas, face, (unsigned)px);
+            int width = (int)canvas_measure_text(canvas, text, len);
+            while (len > 1 && width > HOME_PW - HOME_COVER_X - 8) {
+                text[--len - 1] = 0x2026;
+                width = (int)canvas_measure_text(canvas, text, len);
+            }
+            text[len] = 0;
+            int box[4] = { art.x, y + 23 * i, width, 24 };
+            unsigned ink =
+                glass ? 0xff000000u | (i ? flat_quiet[ipod_light()] : flat_page_ink())
+                      : (i ? 0xd0000000u : 0xff000000u) | (ipod_light() ? 0x111215 : 0xffffff);
+            final_text(canvas, face, text, box, (unsigned)px, ink);
+        }
+        return;
+    }
     int u = pan_u(), v = pan_v(), r[4] = { 0, 0, HOME_PW, client_h() };
     if (u != home.du || v != home.dv) {
         unsigned *d = (unsigned *)bitmap_lock_buffer_for_write(home.frame);
@@ -816,14 +919,19 @@ static int pane_app(canvas_t *canvas, int x, int y, const char *id) {
 void home_pane_paint(canvas_t *canvas, int x, int y, int w, int h) {
     const theme_t *T = theme();
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR), bitmap[64]; /* bitmap_t */
-    paint_stops(canvas, x, y, w, h, &T->home_pane[ipod_light()]);
+    int glass = card_theme_glass();
+    if (glass) {
+        stock_canvas_set_fill_color(canvas, RGBA(flat_page()));
+        canvas_fill_rect(canvas, x, y, w, h);
+    } else
+        paint_stops(canvas, x, y, w, h, &T->home_pane[ipod_light()]);
     /* the light: a band per alpha, as eight bits can tell no finer */
-    for (int a = T->pane_light_a, n = a; a > 0; --a) {
+    for (int a = glass ? 0 : T->pane_light_a, n = a; a > 0; --a) {
         int x0 = w * (n - a) / n;
         stock_canvas_set_fill_color(canvas, 0xffffffu | (unsigned)a << 24);
         canvas_fill_rect(canvas, x + x0, y, w * (n - a + 1) / n - x0, h);
     }
-    pane_shadow(canvas, x, y, h);
+    if (!glass) pane_shadow(canvas, x, y, h);
     if (home.kind == PANE_SERVICE) {
         pane_service(canvas, x, y);
         stock_canvas_set_fill_color(canvas, fill);
@@ -840,6 +948,10 @@ void home_pane_paint(canvas_t *canvas, int x, int y, int w, int h) {
             dst[4] = { x + (note ? T->pane_note_x : T->pane_icon_x),
                        y + (note ? T->pane_note_y : T->pane_icon_y), src[2], src[3] };
         canvas_draw_image(canvas, bitmap, src, dst);
+        if (note && glass) {
+            stock_canvas_set_fill_color(canvas, 0x60000000u | (RGBA(flat_page()) & 0xffffff));
+            canvas_fill_rect(canvas, dst[0], dst[1], dst[2], dst[3]);
+        }
     }
     char t[80]; /* "%u Services" in any language */
     if (pane_caption(t, sizeof t) > 0) {
@@ -964,8 +1076,8 @@ static int home_counts(const void *unused) {
     if (!home.pane_read || now - home.pane_read >= PANE_READ_MS) {
         home.pane_read = now | 1;
         home_pane_read(&home.services, &home.games, &home.free_tenths);
-        home.app_name[0] = 0; /* the Shortcut app's pane.png, read again */
-        unsigned bitmap[64];  /* bitmap_t: decoded once, so no row's first show reads it */
+        home.app_name[0] = home.svc_name[0] = 0; /* the apps' pane.png and icon, read again */
+        unsigned bitmap[64]; /* bitmap_t: decoded once, so no row's first show reads it */
         char name[40];
         for (unsigned i = 0; i < sizeof pane_icons / sizeof *pane_icons; ++i)
             widget_load_image(home.art, pane_art(i, name, sizeof name), bitmap);
@@ -976,7 +1088,9 @@ static int home_counts(const void *unused) {
 
 static int home_foreground(void *ctx, event_t *event) {
     rearm(&home.count_timer, home_counts, PANE_COUNT_MS);
-    home.row = 0; /* the pane's kind again: Row Preview may have changed in Settings */
+    /* The pane's kind again: Row Preview may have changed in Settings. A service's pane paints
+     * before its list names the row again, so its row stays unless the preview went off. */
+    if (home.kind != PANE_SERVICE || !row_preview_on()) home.row = 0;
     return 0;
 }
 
@@ -988,8 +1102,8 @@ static int home_foreground(void *ctx, event_t *event) {
  * only if the old one still matches the texture and their sizes agree. */
 static int cover_same(void *f, unsigned left) {
     unsigned old[36];
-    if (!home.from || home.paper != flat_page() || __fxstat(3, fileno(home.from), old) ||
-        old[12] != left || cover_stamp(old) != home.written || fseek(home.from, 0, 0))
+    if (!home.from || __fxstat(3, fileno(home.from), old) || old[12] != left ||
+        cover_stamp(old) != home.written || fseek(home.from, 0, 0))
         return 0;
     char was[2048], now[2048];
     for (unsigned n; left; left -= n) {
@@ -1033,11 +1147,24 @@ void coverflow_home_art(widget_t *top) {
                    written;
     const char *player = cover;
     if (card_home & CARD_HOME_ART) key = card_rules_art(&cover, key); /* a card theme's turn */
-    if (key == home.key) return;
+    /* A blurred panel also bakes in Light Mode, even on the same paper. */
+    unsigned paper = flat_page();
+    if (blurred_cover()) {
+        paper |= 1u << (24 + ipod_light());
+        key = hash_bytes(key, (const unsigned char *)&pos, sizeof pos); /* shared CUE path */
+    }
+    int same_paper = home.paper == paper;
+    if (key == home.key && same_paper) {
+        if (pos != home.caption_pos && glass_cover() && pane_covers()) {
+            if (!home.pane_timer) rearm(&home.pane_timer, pane_after, 0);
+            if (home.pane_timer) home.caption_pos = pos;
+        }
+        return;
+    }
+    home.caption_pos = pos;
     home.key = key;
     unsigned held = cover == player && name && *name ? album : 0;
-    if (!cover && !type && home.tw && held && held == home.album && home.paper == flat_page())
-        return;
+    if (!cover && !type && home.tw && held && held == home.album && same_paper) goto retained;
     /* A new song can replace the file between the stat and the open. Check the file we got. */
     unsigned info[36];
     void *from = cover && cover == player && written ? fopen(cover + 7, "rbe") : 0;
@@ -1046,11 +1173,11 @@ void coverflow_home_art(widget_t *top) {
         fclose(from);
         from = 0;
     }
-    int same = from && cover_same(from, info[12]);
+    int same = same_paper && from && cover_same(from, info[12]);
     cover_forget();
-    home.album = held, home.paper = flat_page();
+    home.album = held, home.paper = paper;
     home.from = from, home.written = written;
-    if (same) return;
+    if (same) goto retained;
     home.pane = 0;
     char url[600] = "file://";
     if (r) art_path(url + 7, album, "");
@@ -1063,6 +1190,10 @@ void coverflow_home_art(widget_t *top) {
     if (cover) image_manager_unload_bitmap_by_name(image_manager(), cover);
     int pans = cover ? home_tex(cover) : -1;
     if (pans < 0 && r) pans = home_tex(url), src = url;
+    if (pans <= 0 && home.blur) {
+        bitmap_destroy(home.blur);
+        home.blur = 0;
+    }
     /* Only retain the source of a panning cover that stayed put throughout the decode. */
     if (from && (pans <= 0 || src != cover || now_cover_written(cover) != written)) {
         fclose(from);
@@ -1072,7 +1203,9 @@ void coverflow_home_art(widget_t *top) {
         image_base_set_image(home.art, ""); /* home_paint draws it */
     } else {
         int shown = pans == 0 && image_show(home.art, src, size);
-        if (!shown && theme()->home_pane[ipod_light()].n) {
+        if (!shown && pans == 0 && src != url && r && glass_cover()) /* not tried in home_tex */
+            shown = image_show(home.art, url, size);
+        if (!shown && (theme()->home_pane[ipod_light()].n || card_theme_glass())) {
             image_base_set_image(home.art, ""); /* home_pane_paint draws it, the whole panel */
             home.pane = 1;
         } else {
@@ -1083,8 +1216,15 @@ void coverflow_home_art(widget_t *top) {
             home_fit(size[0], size[1], &fw, &fh);
         }
     }
-    widget_move_resize(home.art, HOME_SPLIT_W + (HOME_PW - fw) / 2, (ch - fh) / 2, fw, fh);
+    int y = glass_cover() && !home.pane && !home.blur
+                ? HOME_COVER_Y - (320 - ch) - (fh - HOME_COVER) / 2
+                : (ch - fh) / 2;
+    widget_move_resize(home.art, HOME_SPLIT_W + (HOME_PW - fw) / 2, y, fw, fh);
     rearm(&home.repaint, home_repaint, 0);
+    return;
+retained:
+    /* The title and artist can change even when we reuse the same pixels. */
+    if (home.blur) rearm(&home.pane_timer, pane_after, 0);
 }
 
 /* The art paints only inside its panel and the lists only left of it, so a sliding list
@@ -1092,12 +1232,20 @@ void coverflow_home_art(widget_t *top) {
  * origin is the widget's) before stock draws it, and ringnav_paint puts the old clip back after its
  * children, the pan's frame painted inside it first. */
 void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin) {
+    /* Paint the whole pane, including any space below a short menu. */
+    if (begin && w && w == home.win && card_theme_glass() && home_blur(w))
+        blur_draw(canvas, home.blur, 0, 320 - client_h(), 375, client_h());
     if (!w ||
         (w != home.art && w != home.list && w != home.sets && w != home.lib && w != home.stream))
         return;
+    int native = w == home.art && !home.blur && pane_covers() && glass_cover();
     if (!begin) {
+        if (native && home.clipped) { /* the captions sit below the crop */
+            canvas_set_clip_rect(canvas, home.clip);
+            home.clipped = 0;
+        }
         int covers = pane_covers();
-        if (w == home.art && covers && home.tw) home_paint(canvas);
+        if (w == home.art && covers && (home.tw || native)) home_paint(canvas);
         /* The art's box is the image's fit, so the panel's edge and rows are measured from it. */
         else if (w == home.art && !covers)
             home_pane_paint(canvas, HOME_SPLIT_W - I(w, W_X), -I(w, W_Y), HOME_PW, client_h());
@@ -1115,9 +1263,15 @@ void coverflow_home_clip(widget_t *w, canvas_t *canvas, int begin) {
     if (w == home.list && home.view) I(home.view, VIEW_CONTENT_H) = home.content;
     int clip[4], art = w == home.art, x = HOME_SPLIT_W,
                  pane = widget_get_visible(home.art) ? x : 375;
-    clip_within(canvas, home.clip, clip, I(canvas, CANVAS_X) - I(w, W_X) + (art ? x : 0),
-                I(canvas, CANVAS_Y) - I(w, W_Y) + (art ? 0 : I(w, W_Y)), art ? 375 - x : pane,
-                art ? client_h() : I(w, W_H));
+    if (native) {
+        rect_t r = home_cover();
+        clip_within(canvas, home.clip, clip, I(canvas, CANVAS_X) + r.x, I(canvas, CANVAS_Y) + r.y,
+                    r.w, r.h);
+    } else {
+        clip_within(canvas, home.clip, clip, I(canvas, CANVAS_X) - I(w, W_X) + (art ? x : 0),
+                    I(canvas, CANVAS_Y) - I(w, W_Y) + (art ? 0 : I(w, W_Y)), art ? 375 - x : pane,
+                    art ? client_h() : I(w, W_H));
+    }
     canvas_set_clip_rect(canvas, clip);
     home.clipped = 1;
 }

@@ -213,7 +213,7 @@ def table(stock, work):
     for (i, y), used in sorted(users.items()):
         b = list(bins)[i]
         name, what = bins[b].note(y)
-        if name.startswith('sub_') and b != 'bluealsa': loose.append(f'{b} {y:#x} in {name}: {used[0]}')
+        if name.startswith('sub_') and not b.startswith('bluealsa'): loose.append(f'{b} {y:#x} in {name}: {used[0]}')
         rows.append('\t'.join((b, f'{y:#x}', f'{spans.get((b, y), 4):#x}', name, f'{what}; {", ".join(dict.fromkeys(used))}')))
     return HEAD.format(stock.version) + '\n'.join(rows) + '\n', loose
 

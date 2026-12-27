@@ -10,7 +10,7 @@ import keyboards
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ZIP_SHA = 'e70d0d16e2bfc843f563287d3554c0f746eba31f4a74751b1353b80447ff656d'
 DEMO_SHA = '64f6ffbeb8690bda210f32c8d16204fe16bb80fe0b7c10c3926703ac7352b04a'
-VERSION = '2.1.1'  # major.minor.patch, single digits, shown as is (About and release tag)
+VERSION = '2.1.2'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
 REPO = 'DiamondBond/q2-pod'  # whose releases Network Update fetches (--update-repo) and release.py publishes
 # The updater's identity (firmware_v20.info and demo's version literal) must be 5 characters and
@@ -578,10 +578,11 @@ WIFI_RESCAN = b'''	(
 	) </dev/null >/dev/null 2>&1 &
 '''
 WIFI_CONNECT = 'usr/bin/wifi_connect.sh'
-# The chip's Wi-Fi side comes back first when q2wlan has it off. WLAN_WANT goes if Wi-Fi is switched off again meanwhile
-# (smart_wifi.c smart_config): stock's off has then already killed the supplicant, so none may start after it.
+# The chip's Wi-Fi side comes back first when q2wlan has it off or is switching it off now: its lock.
+# WLAN_WANT goes if Wi-Fi is switched off again meanwhile (smart_wifi.c smart_config): stock's off has
+# then already killed the supplicant, so none may start after it.
 WLAN_WANT = '/tmp/q2-wlan.want'
-WLAN_ON = f'''\t[ -e /sys/class/net/$INTERFACE ] || {{
+WLAN_ON = f'''\t[ -e /sys/class/net/$INTERFACE ] && [ ! -e /tmp/q2-wlan.lock ] || {{
 \t\t: > {WLAN_WANT}
 \t\t/usr/bin/q2wlan on
 \t\t[ -e {WLAN_WANT} ] || exit 0
@@ -1243,35 +1244,15 @@ LABELS = tuple((k.encode(), o.encode(), n.encode()) for k, o, n in (
     ('scan_startscan', 'Scanning', 'Scan')))  # Scan specified folders' button; wifi_scan keeps its "Scanning"
 
 # Wi-Fi transfer's web page (stock thttpd on :8888): in English, an Upload Folder button, and a folder,
-# picked or dropped, keeps its tree: each file's folders are made with stock's create (a plain mkdir) before
-# it goes, as stock's upload only moves a file into an existing folder. The formats Q2 Pod's pages read, and videos and books, are allowed too.
-MKDIR_JS = r'''// Each folder of a folder upload is made once per batch, parents first; stock's create is a plain mkdir,
-// so a folder that exists fails harmlessly and a real failure shows as its files' upload error.
-// ponytail: the stock CGIs run mkdir and mv through system() in double quotes, so a name with " ` or $
-// can't be uploaded (plain files too); replacing the CGIs would lift it.
-var _made = {};
-function _mkdir(path, base) {
-  if (path == base)
-    return $.Deferred().resolve();
-  if (!_made[path]) {
-    var made = $.Deferred();
-    _mkdir(path.replace(/[^\/]*\/$/, ""), base).always(function() {
-      $.ajax({url: 'create', type: 'POST', data: {path: path.slice(0, -1)}, dataType: 'json'})
-        .always(function() { made.resolve(); });
-    });
-    _made[path] = made;
-  }
-  return _made[path];
-}
-
-function _showError('''
+# picked or dropped, keeps its tree: each file names its folder, and q2cgi's upload makes it and its parents.
+# The formats Q2 Pod's pages read, and videos and books, are allowed too.
 WEB = {
   'usr/share/web/index.html': [
     ('山灵音乐', 'Shanling Q2'),
     ('<meta charset="utf-8">', '<meta charset="utf-8"><script>if(top!==self){stop();document.documentElement.remove()}</script>'),
     ('支持音频格式:ISO,DFF,DSF,APE,FLAC,AIF,AIFF,WAV,M4A,AAC,MP2,AC3,DTS,MP3,OGG,WMA,CUE,M3U,M3U8<br/>图片格式:PNG,JPG,JPEG<br/>歌词格式:LRC<br/>固件升级包:BIN',
      'Audio: ISO, DFF, DSF, APE, FLAC, AIF, AIFF, WAV, M4A, M4B, AAC, MP2, AC3, DTS, MP3, OGG, WMA, CUE, M3U, M3U8<br/>'
-     'Pictures: PNG, JPG, JPEG<br/>Lyrics: LRC<br/>Videos: MP4, M4V, MKV, WEBM, AVI, MOV, MPG, MPEG, WMV, FLV, TS, M2TS, 3GP, OGV<br/>Books: TXT, EPUB, MOBI, PRC<br/>Firmware: BIN'),
+     'Pictures: PNG, JPG, JPEG<br/>Lyrics: LRC<br/>Videos: MP4, M4V, MKV, WEBM, AVI, MOV, MPG, MPEG, WMV, FLV, TS, M2TS, 3GP, OGV<br/>Books: TXT, EPUB, MOBI, PRC'),
     ('''上传文件
           <input id="fileupload" type="file" name="files[]" multiple>
         </button>''', '''Upload Files
@@ -1282,10 +1263,10 @@ WEB = {
           <input id="folderupload" type="file" name="files[]" multiple webkitdirectory>
         </button>'''),
     ('创建文件夹', 'New Folder'), ('返回上一级', 'Up'), ('正在进行文件上传', 'Uploading'), ('新建文件夹', 'New Folder'),
-    ('请输入要创建的文件夹的名称:', 'Folder name:'), ('取消', 'Cancel'), ('移动项目', 'Move'), ('请输入此项的新位置:', 'New location:')],
+    ('请输入要创建的文件夹的名称:', 'Folder name:'), ('取消', 'Cancel'), ('移动项目', 'Move'), ('请输入此项的新位置:', 'New location:'),
+    ('<p class="edit">', '<p>')],  # stock's click-to-rename posts to a `move` neither stock nor q2cgi has
   'usr/share/web/js/index.js': [
     ('"LRC","BIN"];', '"LRC","BIN","M4B","MP4","M4V","MKV","WEBM","AVI","MOV","MPG","MPEG","WMV","FLV","TS","M2TS","3GP","OGV","TXT","EPUB","MOBI","PRC"];'),
-    ('function _showError(', MKDIR_JS),
     ('''  $("#upload-file").click(function(event) {
     $("#fileupload").click();
   });
@@ -1298,10 +1279,6 @@ WEB = {
 '''),
     ('$("#fileupload").click(function(event) {', '$("#fileupload, #folderupload").click(function(event) {'),
     ('    dropZone: $(document),', '    fileInput: $("#fileupload, #folderupload"),\n    dropZone: $(document),'),
-    ('''      $(".uploading").hide();''', '''      if (!$("#uploads").children().length) {  // rows still waiting on their folders keep it up
-        $(".uploading").hide();
-        _made = {};
-      }'''),
     ('''      var file = data.files[0];
       if(_isValidFileType(file.name)) {
         data.formData = {
@@ -1309,11 +1286,7 @@ WEB = {
         };
         data.context = $(tmpl("template-uploads", {
           path: _path + file.name
-        })).appendTo("#uploads");
-        var jqXHR = data.submit();
-        data.context.find("button").click(function(event) {
-          jqXHR.abort();
-        });''', '''      var file = data.files[0];
+        })).appendTo("#uploads");''', '''      var file = data.files[0];
       // a dropped folder's files carry relativePath ("Album/CD1/"), a picked one's webkitRelativePath ("Album/CD1/01.flac")
       var dir = _path + (file.relativePath || (file.webkitRelativePath || "").replace(/[^\\/]*$/, ""));
       if (dir != _path && file.name.charAt(0) == ".")
@@ -1324,16 +1297,7 @@ WEB = {
         };
         data.context = $(tmpl("template-uploads", {
           path: dir + file.name
-        })).appendTo("#uploads");
-        $(".uploading").show();  // before its upload starts: it may wait on its folders
-        var jqXHR = null;
-        _mkdir(dir, _path).always(function() {
-          if (data.context.parent().length)  // not cancelled while its folder was made
-            jqXHR = data.submit();
-        });
-        data.context.find("button").click(function(event) {
-          if (jqXHR) jqXHR.abort(); else data.context.remove();
-        });'''),
+        })).appendTo("#uploads");'''),
     ('"无法获取列表内容 - \\""', '"Can\'t list \\""'),
     ('"无法创建\\"" + name + "\\"到\\""', '"Can\'t create \\"" + name + "\\" in \\""'), ('"无法移动\\""', '"Can\'t move \\""'), ('"\\"到\\""', '"\\" to \\""'),
     ('"无效的命名 - \'\'"', '"Invalid name - \'\'"'), ('"你确定要删除吗?"', '"Delete this item?"'),
@@ -2460,6 +2424,7 @@ FUNCTIONS = {
  'toolsWriteConfig': ('int', 'const char *, const char *, const char *, const char *'),
  'toolsMakeQrcode': ('int', 'const char *, const char *'),  # URL to PNG, through stock libqrencode: > 0 written, -1 not
  'toolsReadConfig': ('int', 'const char *, const char *, const char *, char *, const char *'),
+ 'toolsMd5String': ('void', 'const char *, char *, int'),  # stock album artwork filenames
  'toolsCopyFile': ('int', 'const char *, const char *'),  # the bytes read, -1 when either can't open (system.c)
  'button_create': ('widget_t *', 'widget_t *, int, int, int, int'),
  'widget_move_resize': ('int', 'widget_t *, int, int, int, int'),
@@ -2757,7 +2722,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'dialogs.c', 'marquee.c', 'theme_images.c', 'library_query.c', 'hires.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'card_layout.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'list_position.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'setup.c', 'settings_backup.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'clock.c', 'queue_menu.c', 'playlist_range.c', 'np_marks.c', 'np_centred.c', 'rotate.c', 'raster.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'kb_cursor.c', 'typing.c', 'hangul.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'accent_pick.c', 'startup_pick.c', 'theme_pick.c', 'theme_memory.c', 'theme_fonts.c', 'theme_pictures.c', 'theme_motion.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c', 'centre_return.c', 'sound_panel.c', 'source.c', 'station.c']
+NAVIGATION = ['navigation.c', 'dialogs.c', 'marquee.c', 'theme_images.c', 'cover_blur.c', 'library_query.c', 'hires.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'card_layout.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'list_position.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'setup.c', 'settings_backup.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'glass.c', 'clock.c', 'queue_menu.c', 'playlist_range.c', 'np_marks.c', 'np_centred.c', 'rotate.c', 'raster.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'kb_cursor.c', 'typing.c', 'hangul.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'accent_pick.c', 'startup_pick.c', 'theme_pick.c', 'theme_memory.c', 'theme_fonts.c', 'theme_pictures.c', 'theme_motion.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'album_header.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c', 'centre_return.c', 'sound_panel.c', 'source.c', 'station.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as

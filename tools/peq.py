@@ -46,6 +46,12 @@ MIXER_WORDS = ((0x428820, 0xc460777c, 0x00402025),  # move $a0, $v0
                (0x428830, 0x4504004d, 0x10400026),  # beqz $v0, 0x4288cc (delay slot already nop)
                (0x428838, 0x8c500004, 0x10000064),  # b 0x4289cc
                (0x42883c, 0x12000023, 0))
+# Stock's volume filter asks for 16-bit samples unless it is offered floats, and scales them by a gain cut to 1/256
+# steps, rounded down. It always takes floats: beqz $v1, 0x45ca4c -> b. The converter after it then rounds each
+# sample with s16 (peq_player.c), its lrintf call; the delay slot no longer scales by 32768.
+VOLUME_FLOAT = (0x45ca24, 0x10600009, 0x10000009)
+PCM16 = (0x4521a0, 0x0c2b729c, 's16')
+PCM16_SCALE = (0x4521a4, 0x46146302, 0)
 # ao_alsa's descriptor init slot (0x890b14; stock init 0x4389b8), which becomes ao_init: on Bluetooth or a USB DAC
 # the same request asks for the rate and format it negotiated last time, so a gapless change keeps the PCM open.
 AO_INIT_SLOT, AO_INIT = 0x890b1c, 0x4389b8
@@ -354,7 +360,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
                       '.data : { *(.data*) *(.sdata*) } .bss : { *(.bss*) *(.sbss*) } '
                       '__end = .; /DISCARD/ : { *(.comment) *(.note*) *(.pdr) *(.mdebug*) '
                       '*(.MIPS.abiflags) *(.reginfo) } }')
-    jal_hooks = (*DAC_RELEASE, MIXER_VOLUME, PRELOAD_FAILED, FORCED_EOF, EXIT_HOLD, *STOP_SITES, *STOP_STORES, COLD_CLEAR)
+    jal_hooks = (*DAC_RELEASE, MIXER_VOLUME, PCM16, PRELOAD_FAILED, FORCED_EOF, EXIT_HOLD, *STOP_SITES, *STOP_STORES, COLD_CLEAR)
     j_hooks = (*PROBE_STOP, PRELOAD_PUBLISH, STOP_FILL, *PRELOAD_CLOSE, FLAC_GATE, SEEK_NOSYNC)
     run('ld.lld', '-m', 'elf32ltsmip', '--gc-sections', '-T', script, '-e', 'peq_open', '--undefined=mp3_seek', '--undefined=id3_gain',
         '--undefined=mp3_private_alloc', '--undefined=mp3_filter_entry', '--undefined=mp3_close', '--undefined=mp3_read', '--undefined=mp3_fill',
@@ -378,7 +384,7 @@ def patch_player(raw, out, flac_fast_paths=False):  # pragma: no mutate block
     for a, s, n in j_hooks:
         patch_word(data, a, s, j(ps[n]), n)
     for a, s, v in (*EQ_RATE_GATES, *MIXER_WORDS, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF,
-                    *MEDIA_INFO_NULL, LAVF_PRIV, MOV_EDITS):
+                    *MEDIA_INFO_NULL, LAVF_PRIV, MOV_EDITS, VOLUME_FLOAT, PCM16_SCALE):
         patch_word(data, a, s, v, 'player word')
     patch_word(data, SEEK_SLOT, STOCK_SEEK, ps['mp3_seek'], 'Audio demuxer seek slot')
     patch_word(data, RS_OPEN_SLOT, RS_OPEN, ps['rs_open'], 'Resampler open slot')

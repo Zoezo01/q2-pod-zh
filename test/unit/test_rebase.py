@@ -872,6 +872,7 @@ def test_about():
     assert A('patch/peq_player.c') == ('hciplayer', False, False) and A('patch/flac_frame.c') == ('hciplayer', False, False)
     assert A('patch/mp3_gapless.c') == ('hciplayer', False, False) and A('patch/lavf_gapless.c') == ('hciplayer', False, False)
     assert A('tools/bt_resample.S') == ('bluealsa', False, False) and A('patch/navigation.c') == ('demo', False, False)
+    assert A('tools/bt_receive.S') == ('bluealsa-aplay', False, False)
     assert A('docs/internals.md') == (None, False, True) and A('test/patch.py') == (None, False, False) and A('tools/buildx.py') == (None, False, False)
     assert A('xtools/build.py') == (None, False, False) and A('tools/peqs.py') == (None, False, False) and A('patch/flac_.c') == ('demo', False, False)
     assert list(rebase.about('x')) == ['home', 'table', 'prose']

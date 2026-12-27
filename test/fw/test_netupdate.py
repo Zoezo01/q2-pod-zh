@@ -1173,6 +1173,12 @@ def test_a_reply_that_isnt_the_range_asked_for_starts_the_part_again(fw, ignored
     assert (PART,) in card.of('unlink')
 
 
+@pytest.mark.parametrize('code', [403, 429, 503])
+def test_an_error_page_at_the_start_is_thrown_away_and_the_next_try_starts_at_byte_0(fw, code):
+    state, net, card = update(fw, asset=[(0, code, None, b'<html>Try again later'), (0, 200, None, BODY)])
+    assert state == NU_DONE and net.froms[2:] == [0, 0] and card.files[TAR] == BODY and PART not in card.files
+
+
 @pytest.mark.parametrize('cancel, kept', [(1, False), (2, True)])
 def test_a_cancel_between_tries_ends_the_wait(fw, cancel, kept):
     """A press's cancel deletes the part; leaving the page keeps it."""
@@ -2578,6 +2584,8 @@ def test_a_download_finished_off_the_page_waits_for_the_card_update(fw):
     (replies(api=(0, 200, None, github(NEWER.decode(), ('update.tar', len(BODY))))), 'No update for this build'),  # no digest
     (replies(asset=(0, 404, None, b'Not Found')), 'No update for this build'),
     (replies(asset=(28, 0, None)), "Can't reach GitHub"),  # timed out, each try
+    (replies(asset=(0, 503, None, b'')), "Can't reach GitHub"),  # a server error is tried again, not 'no update'
+    (replies(asset=[(0, 429, None, b'Too many requests'), (0, 429, None, b'')]), "Can't reach GitHub"),  # its page is no part of the tar
     (replies(asset=(0, 200, None, BODY[:-1] + b'!')), 'The download was damaged, try again'),
 ])
 def test_each_ending_says_why_and_keeps_the_old_tar(fw, answers, said):
@@ -3715,6 +3723,8 @@ ROOM = 64 << 20  # left free beyond what a download or an unpack needs
     (dict(api=(7, 0, None)), "Can't reach GitHub"),
     (dict(zip=(0, 404, None, b'Not Found')), 'No update for this build'),
     (dict(zip=(28, 200, None, b'PK partial')), "Can't reach GitHub"),
+    (dict(zip=(0, 503, None, b'')), 'GitHub is busy, try later'),
+    (dict(zip=(0, 429, None, b'')), 'GitHub is busy, try later'),
     (dict(files={'INSTALL.txt': b'x', 'other/q2-foo': b'y'}), 'The download is not a usable app'),
     (dict(files={**FOO, '.foo/../x': b'up'}), 'The download is not a usable app'),
     (dict(unpack=1), "Can't write to the card"),
@@ -4846,11 +4856,12 @@ def test_a_card_theme_s_strip_is_its_stated_select_and_its_other_name_its_muted(
     no card theme keeps Modern's switch, the other name the row's colour. The selected app's word is the select-text
     too, final (Paper's was its select's own #161513)."""
     import test_nav_loop
+    import test_system
     from test_card_theme import DST, INDEX, theme_file
     from test_games import rgba, tone, words
     from test_nav_paint import strings
     test_nav_loop.Clock(fw)
-    test_nav_loop.Card(fw, {DST: theme_file(*lines)} if lines else {})
+    test_system.Card(fw, {DST: theme_file(*lines)} if lines else {})
     strings(fw)
     s = Strip(fw, str(INDEX['compact']).encode())
     ops = s.paint(tab, (0, 0))
@@ -4873,11 +4884,12 @@ def test_a_card_theme_s_other_name_on_minimal_is_its_muted(fw, lines, muted, tab
     """A store theme on Minimal, whose strip is the names: the other name is its muted too, as the switch's, not
     Minimal's #5c5c5c flipped (Zune's #313131 on black, Paper's #a4a19a on its #f3efe6)."""
     import test_nav_loop
+    import test_system
     from test_card_theme import DST, INDEX, theme_file
     from test_games import rgba, words
     from test_nav_paint import strings
     test_nav_loop.Clock(fw)
-    test_nav_loop.Card(fw, {DST: theme_file(*lines)})
+    test_system.Card(fw, {DST: theme_file(*lines)})
     strings(fw)
     got = {t.lower(): c for t, c, _ in words(Strip(fw, str(INDEX['minimal']).encode()).paint(tab, (0, 0)))}
     assert got[['apps', 'games'][1 - tab]] == rgba(muted)

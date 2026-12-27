@@ -10,7 +10,7 @@ import pytest
 
 import fuzz
 import host
-from conftest import O, Config, block, rgba
+from conftest import O, Config, block, pod_value, rgba
 from test_coverflow import ART, bgra, decoded, tex_rig
 from test_coverflow import bitmap as cover
 from test_coverflow import rgba as cover_pixels
@@ -18,7 +18,8 @@ from test_language import MB, statfs_free
 from test_nav_display_library import Ui, appearance, button_of, readings, row_of, writes
 from test_nav_display_library import picks as picker
 from test_navigation import clock  # noqa: F401 (fixture)
-from test_nav_loop import Card, Clock, Mounts, logo_poll, toasts
+from test_nav_loop import Clock, toasts
+from test_system import Card, Mounts, logo_poll
 from test_nav_painters import mix
 from test_nav_paint import WHITE, Canvas, bitmaps, channels, image_add, paint_bg, px, rgb_of, strings, style_color, system_bar, world  # noqa: F401 (bitmaps, world: fixtures)
 
@@ -375,6 +376,16 @@ def test_the_second_failed_start_sets_the_theme_aside(fw, card, ct):
     assert card.files[BAD] == AUBERGINE and DST not in card.files and TRY not in card.files
     assert ct('accent').value == 0 and fw.fn('ipod_battery', C.c_int)() == 0
     assert said(fw, seen) == 'Theme turned off after a failed start'
+
+
+@pytest.mark.parametrize('pick', [False, True])
+def test_a_theme_turned_off_after_failed_starts_leaves_no_blur_on(fw, card, pick):
+    lines = b'color bg #123456', b'blur on', b'coverflow blur on', b'popup blur on', b'full cover on'
+    theme = theme_file(b'name Slate', b'base compact', *lines) if pick else theme_file(*lines)
+    keys = 'POD_BLUR', 'POD_CF_BLUR', 'POD_POPUP_BLUR', 'POD_FULL_COVER'
+    card.files.update({PICK if pick else DST: theme, TRY: b'2'})
+    start(fw, THEME=INDEX['compact'], **({'THEME_ID': 'slate'} if pick else {}))
+    assert TRY not in card.files and [pod_value(fw, k) for k in keys] == [0, 0, 0, 0]
 
 
 def test_a_start_that_cant_keep_count_runs_without_the_theme(fw, card, ct):
@@ -1113,7 +1124,7 @@ EARLIER = {PICK: theme_file(b'name Ember', b'base modern')} | {COPY[f]: b'ember 
 
 
 def pick_copy(fw, variant=None):
-    return fw.fn('theme_pick__pick_copy', C.c_int, C.c_char_p, C.c_char_p)(b'slate', variant)
+    return fw.fn('theme_pick__pick_copy', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(b'slate', variant, 0)
 
 
 def copies(card):
@@ -1369,12 +1380,95 @@ def test_a_pair_set_aside_stays_away_when_light_mode_changes(fw, card, st, schem
     assert PICK not in card.files and paper_ink(fw, scheme_at) not in ((0x121212, 0xedeeff), (0xf4ecd8, 0x112233))
 
 
-@pytest.mark.parametrize('line', [b'list mark none', b'playing lock centred', b'icon #ffcc88', b'icon mono', b'home mark dot', b'home mark none'])
+@pytest.mark.parametrize('line', [b'list mark none', b'album art inset', b'album header', b'playing lock centred', b'icon #ffcc88', b'icon mono', b'home mark dot', b'home mark none'])
 def test_a_line_that_shows_makes_the_file_count_its_starts(fw, card, line):
     """Such a file changes what a start draws, so one that never finishes is set aside after two like any other."""
     card.files[DST] = theme_file(line)
     start(fw, THEME=INDEX['compact'])
     assert card.files[TRY] == b'1' and fw.fn('card_theme_on', C.c_int)() == 1
+
+
+@pytest.mark.parametrize('base, line, enabled', [
+    ('compact', b'album header', True), ('compact', b'album header extra', False),
+    ('compact', b'album art inset', False), ('classic-light', b'album header', False)])
+def test_album_header_is_an_independent_compact_option(fw, card, base, line, enabled):
+    card.files[DST] = theme_file(line, b'controls raised')
+    start(fw, THEME=INDEX[base])
+    assert fw.fn('card_theme_album_header', C.c_int)() == enabled
+
+
+@pytest.mark.parametrize('base, line, inset', [
+    ('compact', b'album art inset', True), ('compact', b'', False),
+    ('compact', b'album art inset 4', False), ('classic-light', b'album art inset', False)])
+def test_album_art_inset_sizes_the_cover_and_playing_mark_once(fw, card, world, base, line, inset):
+    strings(fw)
+    card.files[DST] = theme_file(line, b'corners 11 6 0')
+    start(fw, THEME=INDEX[base])
+    row = world.add(None, 'row', 'button', (20, 0, 335, 52))
+    art = world.add(row, 'img_icon', 'image', (48, 0, 52, 52))
+    shade = world.add(art, 'img_gifbg', 'image', (0, 0, 50, 52))
+    mark = world.add(shade, 'playing_gif_medium', 'gif', (0, 0, 50, 50))
+    text = world.add(row, 'view_info', box=(112, 0, 232, 52))
+    place = fw.fn('row_layout__place_art_row', None, C.c_void_p, C.c_void_p, C.c_uint, C.c_void_p)
+    for _ in range(2):  # stock reuses the row as the list scrolls
+        place(fw.fn('theme', C.c_void_p)(), row, 2, text)
+        assert world.at(art) == ((6, 4, 44, 44) if inset else (2, 0, 52, 52))
+        assert world.at(shade) == ((0, 0, 44, 44) if inset else (0, 0, 50, 52))
+        assert world.at(mark) == ((0, 0, 44, 44) if inset else (0, 0, 50, 50))
+        assert world.at(text) == (60, 0, 232, 52) and world.at(row) == (20, 0, 335, 52)
+    if inset:
+        shape = fw.fn('navigation__sel_shape', C.c_int, C.c_void_p, C.c_void_p)
+        assert shape(row, (C.c_int * 4)(0, 0, 375, 52)) == 11
+
+
+@pytest.mark.parametrize('base', ['minimal', 'modern'])
+def test_album_art_inset_is_nothing_without_art_columns(fw, card, world, base):
+    """Its start isn't counted, so it is there for a switch to Compact, and the highlight keeps clear of the full-size cover."""
+    row = world.add(None, 'row', 'button', (20, 0, 335, 68))
+    world.add(row, 'img_icon', 'image', (8, 0, 52, 68))
+    shape = fw.fn('navigation__sel_shape', C.c_int, C.c_void_p, C.c_void_p)
+    card.files[DST] = theme_file(b'album art inset')
+    start(fw, THEME=INDEX[base])
+    assert TRY not in card.files and fw.fn('card_theme_on', C.c_int)() == 0
+    card.files[DST] = theme_file(b'album art inset', b'corners 11 6 0')
+    fw.fn('card_theme_load', None)()
+    assert shape(row, (C.c_int * 4)(0, 0, 375, 68)) == 2
+
+
+@pytest.mark.parametrize('name, size', [(b'default_album_small', 52), (b'file:///mnt/mmc/.sldp/abc0.jpg', 80)])
+@pytest.mark.parametrize('rounded', [0, 1])
+def test_album_art_inset_has_matching_corners_after_scaling(fw, card, bitmaps, name, size, rounded):
+    strings(fw)
+    card.files[DST] = theme_file(b'album art inset')
+    start(fw, THEME=INDEX['compact'], ROUNDED=rounded)
+    rows = [[WHITE] * size for _ in range(size)]
+    if size == 52:  # the placeholder already has transparent corners
+        rows[0][:3] = [(0, 0, 0, 0)] * 3
+    bm = bitmaps(fw, rows)
+    image_add(fw, name, bm)
+    samples = [i * ((size << 16) // 44) >> 16 for i in range(44)]
+    alpha = [[bm.get(x, y)[3] for x in samples] for y in samples]
+    assert alpha == alpha[::-1] and all(row == row[::-1] for row in alpha)
+    assert alpha[0][0] == (0 if rounded else 255) and alpha[0][3] == 255
+
+
+@pytest.mark.parametrize('name, size', [(b'default_album_small', 52), (b'file:///mnt/mmc/.sldp/abc0.jpg', 80)])
+@pytest.mark.parametrize('rounded', [0, 1])
+def test_inset_covers_filter_both_axes_at_the_displayed_pixel_centres(fw, card, bitmaps, name, size, rounded):
+    strings(fw)
+    card.files[DST] = theme_file(b'album art inset')
+    start(fw, THEME=INDEX['compact'], ROUNDED=rounded)
+    rows = [[(0, 255 * (y % 2), 255 * (x % 2), 255) for x in range(size)] for y in range(size)]
+    bm = bitmaps(fw, rows, fmt=3)
+    image_add(fw, name, bm)
+    for i in range(44):
+        p = (i + .5) * size / 44 - .5
+        expected = 255 * (1 - abs(p % 2 - 1))
+        x, mid = i * ((size << 16) // 44) >> 16, size // 2 - 1
+        assert bm.get(x, mid)[2] == pytest.approx(expected, abs=1)
+        assert bm.get(mid, x)[1] == pytest.approx(expected, abs=1)
+        assert bm.get(x, mid)[::3] == (0, 255)
+    assert bm.padding() == {b'\x5a' * 8}
 
 
 @pytest.mark.parametrize('reverse', [False, True])
@@ -1405,6 +1499,45 @@ def test_a_pair_leaves_light_mode_open_for_off_on_and_auto(fw, card, clock, sche
         ui.click(button_of(page.view(), 'Light Mode'))
         assert labels(page, 'Light Mode') == ['Light Mode: ' + mode] and paper_ink(fw, scheme_at)[0] == bg
     assert writes(fw) == [('LIGHT', 1), ('LIGHT', 2), ('LIGHT', 0)]
+
+
+@pytest.mark.parametrize('paired', [False, True])
+def test_centred_glass_labels_follow_auto_from_settings_and_the_clock(fw, card, clock, st, paired):
+    strings(fw)
+    fw.mock('stock_systemset_trampoline', lambda *_: 0)
+    if paired:
+        card.files[PICK] = DARK.replace(b'end\n', b'material glass\ncolor muted #b4bbcb\nend\n')
+        card.files[PAIR] = LIGHT.replace(b'end\n', b'color muted #45331c\nend\n')
+        day, night = 0x45331c, 0xb4bbcb
+    else:
+        card.files[PICK] = theme_file(b'name Ink', b'base compact', b'material glass')
+        day, night = 0x6e6e73, 0x98989d  # the base's quiet colours without a card page
+    clock['hour'] = 22
+    ui = Ui(fw)
+    win = ui.window('playing_page')
+    labels = [ui.add('label', win, name=k) for k in ('label_playtime', 'label_ipod_remain', 'scrlabel_artist')]
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode(), THEME_ID=b'ink', NPCENTRED=b'1', LIGHT=b'1')
+    for key, w in zip(('np_win', 'np_elapsed', 'np_remain'), (win, *labels[:2])):
+        st(key, C.c_void_p).value = w.addr
+    st('np_open_layout').value = 1
+    fw.fn('np_centred_open', None, C.c_void_p)(win.addr)
+    fw.fn('np_theme', None)()
+
+    def check(ink):
+        for label in labels:
+            st('paint_w', C.c_void_p).value = label.addr
+            for state in ('normal', 'disable'):
+                stored = label.props['style:' + state + ':text_color']
+                assert style_color(fw, stored, b'text_color') == rgba(ink)
+        st('paint_w', C.c_void_p).value = None
+
+    check(day)
+    ui.click(button_of(page.view(), 'Light Mode'))
+    ui.click(button_of(page.view(), 'Light Mode'))  # On to Auto, already night
+    check(night)
+    for hour, ink in [(7, day), (19, night)]:
+        fw.fn('light_apply', None, C.c_void_p)((C.c_int * 11)(0, 0, hour))
+        check(ink)
 
 
 @pytest.mark.parametrize('partner', [None, DARK[:-5], DARK.replace(b'compact', b'modern'), DARK.replace(b'slate', b'other'),
@@ -1472,7 +1605,7 @@ def test_a_pick_without_a_partner_keeps_none_of_the_last_one_s_and_leaves_light_
     store.files.update({THEME_DIR + 'theme.txt': LIGHT, INK_DIR + 'theme.txt': DARK, INK_DIR + 'playing.png': b'night',
                         ember + 'theme.txt': STORE.replace(b'Slate', b'Ember')})
     assert pick_copy(fw) == INDEX['compact'] and PAIR + '.playing.png' in store.files
-    assert fw.fn('theme_pick__pick_copy', C.c_int, C.c_char_p, C.c_char_p)(b'ember', None) == INDEX['compact']
+    assert fw.fn('theme_pick__pick_copy', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(b'ember', None, 0) == INDEX['compact']
     assert not any(p.startswith(PAIR) for p in store.files)
     st('light').value = 0
     store.files[PICK] = LIGHT  # names a partner the card hasn't
@@ -1575,6 +1708,14 @@ def test_a_pick_among_them_is_saved_and_the_scheme_takes_its_tones_at_once(fw, c
     fw.fn('card_theme_accent_pick', None, C.c_int)(1)
     assert writes(fw) == [('THEME_ACCENT', 1)] and own(fw)[1] == 1
     assert scheme(fw)[0] == tones(0xc04a8a)
+
+
+def test_a_pick_the_flash_refuses_is_not_taken(fw, card):
+    card.files[DST] = OWN
+    start(fw, THEME=INDEX['compact'])
+    fw.mock('write_int_config', lambda *_: -1)
+    assert fw.fn('card_theme_accent_pick', C.c_int, C.c_int)(1) == 0
+    assert own(fw)[1] == 0 and scheme(fw)[0] == tones(0x336699)
 
 
 def test_a_pick_fits_the_selected_rows_text_again_from_the_stated_one(fw, card, scheme_at):
@@ -1706,6 +1847,33 @@ def test_appearances_accent_names_the_pick_and_its_picker_lists_the_themes_own(f
     assert scheme(fw)[0] == tones(0xc04a8a)
 
 
+def test_a_themes_own_accent_the_flash_refuses_keeps_the_old_one_ticked_and_says_so(fw, card):
+    card.files[DST] = OWN
+    ui, seen = Ui(fw), toasts(fw)
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode())
+    parent = page.view()
+    ui.click(button_of(parent, 'Accent'))
+    fw.mock('write_int_config', lambda *_: -1)
+    ui.click(button_of(page.view(), 'Rose'))
+    assert seen == [b'Could not save setting'] and scheme(fw)[0] == tones(0x336699)
+    assert picker(page.view()) == [('Blue', 'select'), ('Rose', 'unselect'), ('Pale Gold', 'unselect')]
+    assert button_of(parent, 'Accent').labels()[0].text == 'Accent: Blue'
+    fw.mock('write_int_config', lambda *_: 0)
+    ui.click(button_of(page.view(), 'Rose'))
+    assert len(seen) == 1 and scheme(fw)[0] == tones(0xc04a8a)
+
+
+def test_a_themes_own_accent_leaves_the_base_themes_as_it_was(fw, card):
+    """The base's accent is what is remembered for it (theme_memory.c), and what it shows once the theme is off."""
+    card.files[DST] = OWN
+    ui = Ui(fw)
+    page = appearance(fw, ui, THEME=str(INDEX['compact']).encode(), ACCENT=3)
+    accent = fw.fn('accent', C.c_int)
+    ui.click(button_of(page.view(), 'Accent'))
+    ui.click(button_of(page.view(), 'Rose'))
+    assert own(fw)[1] == 1 and accent() == 3
+
+
 def test_the_pickers_swatches_are_the_themes_accents_as_drawn(fw, card):
     card.files[DST] = OWN
     ui = Ui(fw)
@@ -1729,6 +1897,19 @@ def test_a_pick_of_a_theme_starts_on_the_first_of_its_accents(fw, store, st, sav
     st('light').value = 2  # Auto: the pick writes no half
     fw.fn('theme_pick__pick_lines', None, C.c_int)(-1)
     assert writes(fw) == written
+
+
+def test_a_pick_never_transfers_blur_from_the_running_theme(fw, store, st):
+    store.files[PICK] = theme_file(b'name Slate', b'base compact', b'blur on', b'coverflow blur on', b'popup blur on')
+    st('light').value = 2
+    fw.fn('theme_pick__pick_lines', None, C.c_int)(-1)
+    assert not writes(fw)
+
+
+def test_raised_controls_are_opt_in(fw):
+    raised = fw.fn('card_theme_raised', C.c_int)
+    for line, on in [(b'controls raised', 1), (b'controls raised extra', 0), (b'panel modern', 0)]:
+        assert parse(fw, theme_file(line)) and raised() == on
 
 
 # A theme's corners line: the selected row's radius and insets under Rounded Corners

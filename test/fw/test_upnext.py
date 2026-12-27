@@ -270,6 +270,23 @@ def test_repeat_all_s_next_round_counts_from_1_again(fw, up):
     assert queue.count() == 1
 
 
+def test_repeat_all_counts_back_with_previous_and_into_the_round_before(fw, up):
+    queue, _ = up
+    assert fw.fn('playback_set', C.c_int, C.c_int, C.c_int)(1, 5) == 1  # Repeat All
+    queue.played(3)
+    counted = []
+    for step in 'back', 'back', 'on':
+        queue.back() if step == 'back' else queue.played(1)
+        counted.append(queue.count())
+    assert counted == [3, 2, 3]
+    queue.played(len(NAMES) - 2)  # the rest of the round and the next one's first
+    assert queue.count() == 1
+    queue.back()
+    assert queue.count() == len(NAMES)
+    queue.played(1)
+    assert queue.count() == 1
+
+
 def test_view_queue_takes_500_rows_around_the_playing_one_of_a_longer_queue(fw, mcl):
     low = Low(1 << 18)
     queue, page = Queue(fw, mcl, low, names=[b'%03d Song.flac' % k for k in range(600)]), Page(fw)
@@ -681,6 +698,15 @@ def test_a_shuffle_draw_expires_when_the_queue_reuses_its_rows(fw, mcl, low, edi
         fw.var('playback_loads', C.c_uint).value += 1
         C.memmove(queue[at], queue[at + 1], O['REC_SIZE'])
     assert held() == -1 and fw.fn('playback_peek', C.c_int, C.c_uint)(0) == -1
+
+
+@pytest.mark.parametrize('removed, want', [(2, 4), (7, 5), (5, -1)])
+def test_a_remove_keeps_the_shuffle_button_s_play_next_on_its_song(fw, mcl, low, removed, want):
+    deques, _ = stock(fw, mcl, low, pos=0)
+    fw.mock('fw_deque_pop_back', lambda q, *_: deques[q].pop() and 0)
+    fw.fn('queue_force', None, C.c_int)(5)
+    assert fw.fn('playback_queue_remove', C.c_int, C.c_uint)(removed) == 1
+    assert fw.fn('shuffle_forced', C.c_int)() == fw.fn('playback_held', C.c_int)() == want
 
 
 def test_up_next_under_the_shuffle_button_lists_the_counted_the_playing_and_the_next_and_switches_nothing(fw, mcl, low):

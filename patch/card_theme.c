@@ -28,7 +28,8 @@ static struct card_theme {
     unsigned list[CT_ACCENTS];
     int battery, store, caps, home_mark, listed, raw;
     char name[CT_NAME], names[CT_ACCENTS][CT_ACCENT_NAME];
-    unsigned char round[3], stock_switch, no_arrows, menu_backdrop, keep_icons, bar_lock;
+    unsigned char round[3], stock_switch, no_arrows, album_px, menu_backdrop, keep_icons, bar_lock,
+        glass, raised, album_header;
     int panel_style; /* 1 + PAGES_*, 0 follows the base */
     int playing;     /* 1 + NP_* for a fixed layout, 0 follows Appearance */
     const char *note;
@@ -143,7 +144,15 @@ static int card_theme_parse(char *text, unsigned n) {
     const char *q = text ? whole(text, n) : 0;
     drop(0), ct.battery = st.card_page = 0;
     if (!q) return 0;
-    while (*q) {
+    for (const char *next = q; *next;) {
+        q = next;
+        while (*next && *next++ != '\n') {}
+        if (*q == 'b')
+            for (int m = 0; m < 4; ++m)
+                if (line(q, styles[m])) ct.battery = m + 1;
+        if (*q == 'm' && line(q, "material glass")) ct.glass = ct.raised = 1;
+        /* Classic keeps its own painters. Skip the colours and widget rules. */
+        if (!themes[st.theme].card_colors) continue;
         unsigned a = card_colour(q, "accent #"), b = card_colour(q, "color bg #");
         if (a) ct.accent = a;
         if (b) ct.bg = b;
@@ -154,11 +163,12 @@ static int card_theme_parse(char *text, unsigned n) {
             for (int k = 0; k < C_N; ++k)
                 if ((a = card_colour(q, cols[k]))) ct.col[k] = a;
         }
-        for (int m = 0; m < 4; ++m)
-            if (line(q, styles[m])) ct.battery = m + 1;
         ct.caps |= line(q, "caps bar") * CAPS_BAR | line(q, "caps home") * CAPS_HOME;
         if (line(q, "switch stock")) ct.stock_switch = 1;
         if (line(q, "list mark none")) ct.no_arrows = 1;
+        /* nothing to inset without art columns, so nothing for load to count */
+        if (themes[st.theme].art_x && line(q, "album art inset")) ct.album_px = 44;
+        if (themes[st.theme].art_x && line(q, "album header")) ct.album_header = 1;
         if (line(q, "backdrop menus")) ct.menu_backdrop = 1;
         if (line(q, "icon color"))
             ct.icon_tint = 1;
@@ -178,6 +188,7 @@ static int card_theme_parse(char *text, unsigned n) {
             ct.home_mark = HOME_MARK_PROMPT, ct.home_mark_color = 0;
         else if (line(q, "home mark none"))
             ct.home_mark = HOME_MARK_NONE, ct.home_mark_color = 0;
+        if (line(q, "controls raised")) ct.raised = 1;
         if (!strncmp(q, "panel ", 6)) {
             if (line(q, "panel minimal"))
                 ct.panel_style = 1 + PAGES_STOCK;
@@ -187,21 +198,18 @@ static int card_theme_parse(char *text, unsigned n) {
                 for (int k = 0; k < QS_COL_N; ++k)
                     if ((a = card_colour(q, panels[k]))) ct.panel_col[k] = a;
         }
-        if (themes[st.theme].card_colors) { /* Classic keeps only the battery style. */
-            if (line(q, "playing lock left"))
-                ct.playing = 1 + NP_IPOD;
-            else if (line(q, "playing lock centred"))
-                ct.playing = 1 + NP_CENTRED;
-            else if (line(q, "playing icons keep"))
-                ct.keep_icons = 1;
-            else if (line(q, "playing bar off"))
-                ct.bar_lock = NP_LEFT_FULL;
-            else if (line(q, "playing bar on"))
-                ct.bar_lock = NP_CENTRED_BAR;
-            else
-                card_rule_line(q);
-        }
-        while (*q && *q++ != '\n') {}
+        if (line(q, "playing lock left"))
+            ct.playing = 1 + NP_IPOD;
+        else if (line(q, "playing lock centred"))
+            ct.playing = 1 + NP_CENTRED;
+        else if (line(q, "playing icons keep"))
+            ct.keep_icons = 1;
+        else if (line(q, "playing bar off"))
+            ct.bar_lock = NP_LEFT_FULL;
+        else if (line(q, "playing bar on"))
+            ct.bar_lock = NP_CENTRED_BAR;
+        else
+            card_rule_line(q);
     }
     return 1;
 }
@@ -210,12 +218,16 @@ static int card_theme_parse(char *text, unsigned n) {
 static void drop(int all) {
     ct.accent = ct.bg = ct.caps = ct.icon_tint = ct.home_mark_color = ct.sel_text = ct.raw = 0;
     ct.base = 0; /* rebuild the cached row even when the base scheme stays the same */
-    ct.home_mark = ct.listed = ct.stock_switch = ct.no_arrows = ct.menu_backdrop = 0;
+    ct.home_mark = ct.listed = ct.stock_switch = ct.no_arrows = ct.album_px = ct.menu_backdrop = 0;
     ct.panel_style = ct.playing = ct.keep_icons = ct.bar_lock = 0;
     memset(ct.round, 0, sizeof ct.round);
     memset(ct.col, 0, sizeof ct.col);
     memset(ct.panel_col, 0, sizeof ct.panel_col);
-    if (all) ct.battery = ct.store = alt_page = 0;
+    ct.glass = ct.raised = ct.album_header = 0;
+    if (all) {
+        ct.battery = ct.store = alt_page = 0;
+        theme_blur_load(0, "");
+    }
     card_rules_clear();
     theme_motion_clear();
     theme_pictures_clear();
@@ -353,27 +365,34 @@ void card_theme_accent_restore(int value) {
         write_int_config(value, "IPOD", "THEME_ACCENT");
 }
 /* accent_pick: accent i of the list, saved, and both halves' tones and selected row's text fitted
- * to it, their rows made again (card_theme_row).
+ * to it, their rows made again (card_theme_row). 0 when the save is refused, nothing changed.
  * ponytail: one THEME_ACCENT for both halves of a pair, whose lists load cuts to the shorter;
  * tools/check.py in q2-pod-themes holds them to the same names in the same order, and a half's
  * own names show in the picker only once it is opened again. A key each would let them differ.
  * With no page colour only a raw accent gets its own fitted selection text. */
-void card_theme_accent_pick(int i) {
-    write_int_config(accent_at = i, "IPOD", "THEME_ACCENT");
+int card_theme_accent_pick(int i) {
+    if (write_int_config(i, "IPOD", "THEME_ACCENT")) return 0;
+    accent_at = i;
     for (struct card_theme *p = &ct; p; p = p == &ct && alt_page ? &alt : 0) {
         listed_accent(p);
         accent_tones(p);
         if (p->bg) selected(p); /* level 2's, which rides the page */
         p->base = 0;
     }
+    return 1;
 }
 
 /* Both palettes are fitted at startup, each in its own half of flat_ink and flat_quiet.
  * Changing the active half needs no file access or widget layout. */
 void card_theme_light(void) {
-    if (!alt_page) return;
-    st.card_page = 1 + (st.light == 2 ? st.light_day : st.light);
-    theme_pictures_pair(st.card_page == alt_page);
+    if (alt_page) {
+        st.card_page = 1 + (st.light == 2 ? st.light_day : st.light);
+        theme_pictures_pair(st.card_page == alt_page);
+    }
+    if (ct.glass && st.settings_read) {
+        np_centred_inks();
+        coverflow_inks();
+    }
 }
 
 /* Read the partner before the pick. The pick's parse clears all the widget, motion and slide
@@ -394,7 +413,7 @@ static void load_pair(const char *text, const char *id) {
 }
 
 static int panel_used(void) {
-    if (ct.panel_style) return 1;
+    if (ct.panel_style || ct.raised || ct.album_header) return 1;
     for (int k = 0; k < QS_COL_N; ++k)
         if (ct.panel_col[k]) return 1;
     return 0;
@@ -403,7 +422,7 @@ static int panel_used(void) {
  * ponytail: a lone fade line shows and isn't seen here; it needs a test in theme_motion.c. */
 static int look_used(void) {
     return (ct.accent | ct.bg | ct.caps | ct.icon_tint | ct.home_mark | ct.playing | ct.bar_lock |
-            ct.no_arrows | ct.round[0] | panel_used()) != 0;
+            ct.no_arrows | ct.album_px | ct.round[0] | panel_used()) != 0;
 }
 /* settings_read, once, before the first frame: the /mnt/data copy (the card may mount later), the
  * pick's while THEME_ID names one and its base is the theme (else it goes: a Reset, a cut pick,
@@ -426,12 +445,16 @@ void card_theme_load(void) {
     memcpy(flat_ink, flat_ink0, sizeof flat_ink); /* level2 writes a stated text's and muted's */
     memcpy(flat_quiet, flat_quiet0, sizeof flat_quiet);
     char *b = read_all(CT_PICK, CT_MAX, &n), id[256];
-    if (b && (!theme_id(id) || card_theme_head(b, n, ct.name) != st.theme))
+    if (b && (!theme_id(id) || !valid_id(id) || card_theme_head(b, n, ct.name) != st.theme))
         free(b), b = 0, theme_unpick();
     ct.store = b != 0;
     if (b) load_pair(b, id);
     if (!b) b = read_all(CT_DST, CT_MAX, &n);
-    card_theme_parse(b, n); /* a missing copy clears the previous palette too */
+    int accepted = card_theme_parse(b, n); /* a missing copy clears the previous palette too */
+    /* A glass file offered as a Studio theme must not turn on any of
+     * Classic's blurs. Keep its saved switches and older files' defaults. */
+    if (ct.glass && !themes[st.theme].card_colors) accepted = 0;
+    theme_blur_load(ct.store ? id : 0, accepted ? b : "");
     free(b);
     if (!themes[st.theme].card_colors) drop(0); /* Classic: only a battery style */
     if (!ct.bg) memset(ct.col, 0, sizeof ct.col);
@@ -556,7 +579,7 @@ unsigned card_theme_icon_tint(void) {
 }
 /* A list disc blends towards its white glyph as its saturation falls. A dark tint goes on
  * the disc itself. A glyph without a disc still takes the stated tint. */
-void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon, int square,
+void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, int icon,
                      unsigned chevron, int fill) {
     unsigned tint = card_theme_icon_tint(), stride = bitmap_get_line_length(bitmap);
     unsigned rgb = tint ? tint : (chevron & 255) * 0x010101;
@@ -594,7 +617,7 @@ void card_theme_disc(void *bitmap, unsigned char *px, const unsigned char *o, in
                 /* Without a tint the three channels are identical. */
                 for (int k = 0; k < (tint ? 3 : 1); ++k) {
                     int ink = (255 - ch[k]) * sat / disc;
-                    p[o[k]] = (unsigned char)(square ? ch[k] + ink : 255 - ink);
+                    p[o[k]] = (unsigned char)(255 - ink);
                 }
                 if (!tint) p[o[1]] = p[o[2]] = p[o[0]];
             }
@@ -610,6 +633,8 @@ int card_theme_round(int *x, int *y) {
 }
 /* Layout stays with the pick when Light Mode switches palettes. */
 int card_theme_no_arrows(void) { return ct.no_arrows; }
+int card_theme_album_px(void) { return ct.album_px; }
+int card_theme_album_header(void) { return ct.album_header; }
 int card_theme_menu_backdrop(void) { return ct.menu_backdrop; }
 /* Home's selection mark (HOME_MARK_*). */
 int card_theme_home_mark(void) {
@@ -624,6 +649,8 @@ int quick_style(void) {
     const theme_t *T = theme();
     return ct.panel_style ? ct.panel_style - 1 : T->painter[PAINT_PAGES];
 }
+int card_theme_raised(void) { return ct.raised; }
+int card_theme_glass(void) { return ct.glass; }
 unsigned panel_color(int role, unsigned fallback) {
     unsigned c = palette()->panel_col[role];
     return c ? c & 0xffffff : fallback;

@@ -125,6 +125,17 @@ def test_standby_with_the_slots_driver_out_is_left_alone(tmp_path):
     assert chip.wlan('on') == chip.wlan('off') == (0, [])
 
 
+def test_the_saved_networks_stay_readable_by_root_alone(tmp_path):
+    """The supplicant saves a network to a new file that it renames over the old: that one is 600 as well."""
+    chip = Chip(tmp_path)
+    chip.fake('wpa_supplicant', f'''for a; do case $a in -c*) c=${{a#-c}} ;; esac; done
+stat -c %a "$c" >> {chip.log}
+cat "$c" > "$c.tmp" && mv "$c.tmp" "$c"
+stat -c %a "$c" >> {chip.log}''')
+    code, log = chip.connect()
+    assert code == 0 and [line for line in log if line.isdigit()] == ['600', '600']
+
+
 def test_wifi_on_waits_for_the_chip_before_the_supplicant(tmp_path):
     chip = Chip(tmp_path)
     off(chip)
@@ -132,6 +143,15 @@ def test_wifi_on_waits_for_the_chip_before_the_supplicant(tmp_path):
     assert code == 0 and log[:6] == ['killall', 'killall', 'PD01 output1', f'bind {SLOT}', 'ifconfig', 'wpa_supplicant']
     code, log = chip.connect()  # wlan0 there already, as always with this off
     assert code == 0 and log[:4] == ['killall', 'killall', 'ifconfig', 'wpa_supplicant']
+
+
+def test_wifi_on_while_the_chip_is_switched_off_binds_it_before_the_supplicant(tmp_path):
+    chip = Chip(tmp_path)
+    chip.lock.mkdir()  # q2wlan off still running: wlan0 and the slot go away under this, then its lock
+    (tmp_path/'during').write_text(f'rm -rf {chip.net} {chip.host/SLOT} {chip.sdio}/mmc1* {chip.lock} {tmp_path}/during\n')
+    code, log = chip.connect()
+    assert code == 0 and log[:6] == ['killall', 'killall', 'PD01 output1', f'bind {SLOT}', 'ifconfig', 'wpa_supplicant']
+    assert chip.net.exists()
 
 
 def test_wifi_switched_off_while_the_chip_comes_back_starts_no_supplicant(tmp_path):

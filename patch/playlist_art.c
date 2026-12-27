@@ -6,6 +6,7 @@
  * playlist at a time, touching only files, its own SQLite connection and Cover Flow's art calls. */
 #include "playlist_art.h"
 #include "coverflow.h"
+#include "card_sync.h"
 
 #define PL_DIR PEQ_ROOT "/mnt/mmc/_explaylist_data"
 #define PL_SMALL 52  /* stock's playlist row image */
@@ -273,7 +274,11 @@ static int publish(const char *at, unsigned *left) {
     named(tmp, at, ".tmp.jpg"), named(stmp, at, "_s.tmp.jpg");
     int ok = thumb_within(tmp, stmp, PL_SMALL, PL_SMALL, left) &&
              !rename(stmp, named(small, at, "_s.jpg"));
-    if (ok && !rename(tmp, named(big, at, ".jpg"))) return 1;
+    if (ok) sync_file(small); /* before at.jpg, which means both */
+    if (ok && !rename(tmp, named(big, at, ".jpg"))) {
+        sync_file(big);
+        return 1;
+    }
     if (ok) unlink(small);
     unlink(tmp), unlink(stmp);
     return 0;

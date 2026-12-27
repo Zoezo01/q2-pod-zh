@@ -33,20 +33,13 @@ find dist -maxdepth 1 -type d -regex 'dist/dev-[0-9a-f]*' -mtime +0 -exec rm -rf
 "$PY" -c 'import pathlib, sys; sys.path.insert(0, "tools"); import release; release.suites(pathlib.Path(sys.argv[1]).resolve())' "$out"
 for t in library_scope coverflow_position chapters; do "$PY" "test/$t.py"; done
 asan=$(cc -print-file-name=libasan.so)
-export Q2_FW_SANITIZE=1 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1
-check_sanitized() {
-	LD_PRELOAD="$asan" "$PY" -m pytest -q "$@"
-}
-if [ "${Q2_JOBS:-}" = 1 ]; then
-	# ASan retains memory across library unloads. Share one build, but release the
-	# sanitizer's state between files, as separate pytest workers do.
-	fw=$(mktemp -d)
-	trap 'rm -rf "$fw"' EXIT
-	"$PY" -c 'import pathlib, sys; sys.path.insert(0, "test/fw"); import host
+export Q2_FW_SANITIZE=1 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1:quarantine_size_mb=64
+# ASan keeps about 0.8 MB for each test's load of fw.so until its process ends: one build, a few files a process.
+fw=$(mktemp -d)
+trap 'rm -rf "$fw"' EXIT
+"$PY" -c 'import pathlib, sys; sys.path.insert(0, "test/fw"); import host
 host.build(pathlib.Path(sys.argv[1]), host.flags())' "$fw"
-	export Q2_FW_LIBRARY="$fw/fw.so"
-	for t in test/fw/test_*.py; do check_sanitized "$t"; done
-else
-	check_sanitized test/fw
-fi
+jobs=2
+[ "${Q2_JOBS:-}" != 1 ] || jobs=1
+printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$fw/fw.so" LD_PRELOAD="$asan" xargs -P "$jobs" -n 4 "$PY" -m pytest -q
 echo "check.sh --full: all passed ($out)"

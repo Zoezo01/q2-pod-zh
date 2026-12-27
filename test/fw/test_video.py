@@ -337,7 +337,7 @@ class Q2:
     # What the test reads
     def radio_states(self):
         """Each STATION_STATE demo could read, as key=value lines."""
-        return [{k: v for k, _, v in (line.partition('=') for line in data.decode().splitlines())}
+        return [{k: v for k, _, v in (line.partition('=') for line in data.decode(errors='surrogateescape').splitlines())}
                 for _, path, data in self.renamed if path == STATION_STATE]
 
     def events(self, *what):
@@ -704,7 +704,7 @@ class Q2:
         lines = [] if '-hide_banner' in run.argv else [(0, x) for x in BANNER]
         lines += self.station(run, run.opt('-i'))
         if report is not None and run.opt('-loglevel') != 'quiet':
-            report.feed(run, sorted((run.start + t, (x + '\n').encode()) for t, x in lines))
+            report.feed(run, sorted((run.start + t, (x + '\n').encode(errors='surrogateescape')) for t, x in lines))
 
     def station(self, run, url):
         tries = self.stations.get(url) or [Station(REFUSED, end=0)]
@@ -923,6 +923,22 @@ def test_an_ogg_station_shows_the_song_its_stream_starts_with(q2, artist, title,
     assert [n for n, _ in outputs(run.argv)] == [4]  # the sound alone
 
 
+def test_a_utf_8_title_cut_inside_a_character_ends_before_that_character(q2):
+    q2.stations[URL] = [Station(icy('a' * 254 + '\u00e9' + 'b' * 9), sound=500)]  # the é's first byte is the 255th
+    q2.press(b'q', 3000)
+    assert radio(q2) == 0
+    assert songs(q2) == ['a' * 254]
+
+
+def test_a_latin_1_title_keeps_its_last_accent(q2):
+    """docs/internals.md: only a title that fills its 255 bytes is cut; the station player reads one that isn't UTF-8."""
+    title = 'Halo - Beyonc\udce9'  # the byte e9, which in UTF-8 starts a character of three
+    q2.stations[URL] = [Station(icy(title), sound=500)]
+    q2.press(b'q', 3000)
+    assert radio(q2) == 0
+    assert songs(q2) == [title]
+
+
 def test_a_dropped_stream_starts_again_at_once_then_a_second_later_each_silent_start(q2):
     q2.stations[URL] = [Station(icy(), sound=500, end=3000), Station(REFUSED, end=0)]
     assert radio(q2) == 0
@@ -1012,7 +1028,7 @@ def test_a_source_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume
     q2.real_writer = True
     q2.stdin(sound.tobytes())
     assert sink(q2, BT, volume) == 0
-    assert q2.written == array('h', [s * gain >> 16 for s in sound])
+    assert q2.written == array('h', [(s * gain + 32768) >> 16 for s in sound])
     assert [e[0] for e in q2.pcm_log[-2:]] == ['drain', 'close'] and SINK_SOCK not in q2.files  # the buffer's last 200 ms still play
 
 
@@ -1133,4 +1149,4 @@ def test_a_short_last_block_plays_and_half_a_frame_does_not(q2):
 def test_the_gain_scales_every_sample_down_and_never_wraps(q2):
     sound = pcm(1024)
     writer(q2, sound.tobytes(), gain=curve(99))
-    assert q2.written == array('h', [s * curve(99) >> 16 for s in sound])
+    assert q2.written == array('h', [(s * curve(99) + 32768) >> 16 for s in sound])

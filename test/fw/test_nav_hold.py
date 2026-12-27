@@ -1117,6 +1117,37 @@ def test_a_dark_hold_seeks_the_song_it_began_on_and_never_the_next(fw, mcl, recs
     assert [args[0] for _, args in fw.calls('player_seek_time')] == ([] if ended else [195]) and not fw.calls('player_next_music')
 
 
+def dark(fw, at, total=200, status=2, lit=0):
+    fw.var('g_backlight_status', C.c_ubyte).value = lit
+    fw.mock('mclGetPlayStatus', lambda *_: status)
+    fw.mock('player_playtime_and_length', lambda sec, length, *_: struct.pack_into('<i', (C.c_char * 4).from_address(sec), 0, at)
+            or struct.pack_into('<i', (C.c_char * 4).from_address(length), 0, total))
+    return fw.fn('side_seek', C.c_int, C.c_uint, C.c_int)
+
+
+@pytest.mark.parametrize('key, at, total, lands', [(KEY_BACK_BTN, 7, 200, 0), (KEY_FWD_BTN, 192, 200, 200), (KEY_FWD_BTN, 60, 0, 75)])
+def test_a_dark_hold_stops_at_the_songs_ends(fw, key, at, total, lands):
+    """docs/internals.md: the target moves within [0, length]; a length the player can't tell is no end."""
+    side_seek = dark(fw, at, total)
+    assert [side_seek(key, phase) for phase in (3, 1, 1, 1, 2)] == [1] * 5
+    assert [args[0] for _, args in fw.calls('player_seek_time')] == [lands]
+
+
+def test_a_song_paused_under_a_dark_hold_stays_where_it_was(fw):
+    side_seek = dark(fw, 60)
+    side_seek(KEY_FWD_BTN, 3)
+    side_seek(KEY_FWD_BTN, 1)
+    fw.mock('mclGetPlayStatus', lambda *_: 3)  # a headset or a call paused it
+    assert side_seek(KEY_FWD_BTN, 2) == 1 and not fw.calls('player_seek_time')
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    assert side_seek(KEY_FWD_BTN, 1) == 0 and side_seek(KEY_FWD_BTN, 2) == 0  # the next press is stock's
+
+
+def test_a_lit_hold_of_a_side_button_is_left_to_stock(fw):
+    side_seek = dark(fw, 60, lit=1)
+    assert [side_seek(KEY_FWD_BTN, phase) for phase in (3, 1, 2)] == [0, 0, 0] and not fw.calls('player_seek_time')
+
+
 STAND_IN_LOGS = []  # each stand-in's log: its code writes there at every call, until the child exits
 
 
@@ -1312,11 +1343,11 @@ def classic(fw, ui, recs, st, stock_globals):
     return lambda **kw: Playlists(fw, ui, recs, **kw)
 
 
-def test_classic_playlists_rows_are_new_edit_then_the_playlists_with_their_counts(classic, ui):
+def test_classic_playlists_rows_are_new_edit_the_playlists_with_their_counts_then_import(classic, ui):
     p = classic()
     assert p.ring(p.win) == 0x31
     assert p.shown() == [('New Playlist…',), ('Select Playlists…',), ('Gym', '12 Songs'), ('Road Trip', '1 Song'),
-                         ('Sleep', '0 Songs')]
+                         ('Sleep', '0 Songs'), ('Import Playlists',)]
     assert p.title() == 'Playlists' and not ui.lookup(p.win, '_pl_none', 0)
 
 
@@ -1530,6 +1561,19 @@ def test_done_leaves_select_mode_for_the_list_on_edit(classic, ui, fw):
     assert p.title() == 'Playlists'
 
 
+@pytest.mark.parametrize('lit, then', [('Select All', 'Gym'), ('Gym', 'Gym'), ('Sleep', 'Sleep'),
+                                       ('Import Playlists', 'Select Playlists…'), ('Done', 'Select Playlists…')])
+def test_leaving_select_mode_keeps_a_playlists_highlight_and_moves_an_actions(classic, ui, fw, lit, then):
+    p = classic()
+    p.ring(p.win)
+    select_mode(p, ui, fw)
+    at = ui.nodes[p.view].props
+    at['_ringnav_index'] = [row[0] for row in p.shown()].index(lit)
+    fw.var('g_navbar_status', C.c_ubyte).value = 0  # stock's Done
+    p.ring(p.win)
+    assert p.shown()[at['_ringnav_index']][0] == then
+
+
 @in_fork
 def test_a_mark_outside_select_mode_changes_nothing(classic, ui, fw):
     p = classic()
@@ -1705,6 +1749,16 @@ def test_go_to_artist_names_the_artist_as_artists_groups_them(fw, ui, recs, arti
         fw.var('fw_ctx_g_play_id3_info', C.c_char * 2716).value = b'/mnt/mmc/p.flac'
     fw.fn('queue_menu__qm_goto', None, C.c_void_p, C.c_int)(r, 0)
     assert seen == [named] and field(r, REC_ARTIST) == 'Paul McCartney'  # a copy is named, the row stays
+
+
+@pytest.mark.parametrize('artist_type, album_artist, named', [(1, 'The Beatles', 'The Beatles'), (1, '', 'Paul McCartney'),
+                                                             (0, 'The Beatles', 'Paul McCartney')])
+def test_artist_info_names_the_playing_songs_artist_as_go_to_artist_does(fw, recs, artist_type, album_artist, named):
+    fw.var('fw_ctx_artist_type', C.c_int).value = artist_type
+    r = recs(artist='Paul McCartney', album_artist=album_artist, path='/mnt/mmc/p.flac')
+    queue = Deques(fw).new([recs(artist='Other', album_artist='Another', path='/mnt/mmc/o.flac'), r])
+    row = fw.fn('ringnav_more_artist', C.c_void_p, C.c_void_p, C.c_uint)(queue, 1)
+    assert field(row, REC_ARTIST) == named and field(r, REC_ARTIST) == 'Paul McCartney'  # a copy is named, the queue's row stays
 
 
 def test_go_to_artist_takes_the_playing_files_album_artist_a_folder_row_lacks(fw, ui, recs):
@@ -2345,15 +2399,15 @@ def test_a_choice_is_its_sort_text_past_the_colon(fw, text, word):
     assert fw.fn('after_colon', C.c_char_p, C.c_char_p)(text) == word
 
 
-def test_a_playlist_cover_s_hold_under_classic_adds_new_playlist_and_select_playlists(hold, classic, ui, fw):
-    """Classic's Playlists page has no toolbar: its covers' menu offers the list's own two rows."""
+def test_a_playlist_cover_s_hold_under_classic_adds_new_select_and_import_playlists(hold, classic, ui, fw):
+    """Classic's Playlists page has no toolbar: its covers' menu offers the list's own three rows."""
     p = classic()
     cf = cover_flow(fw, ui, 1)  # COVERS
     slide = C.create_string_buffer(0x100)
     cf.slide, cf.albums, cf.scoped = C.addressof(slide), p.deques.new([p.headers[1]]), PLAYLISTS  # Road Trip's cover
     hold.hold()
     assert hold.menu() == ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…', 'New Playlist',
-                           'Select Playlists…']
+                           'Select Playlists…', 'Import Playlists']
 
 
 def test_a_playlist_cover_s_hold_under_a_toolbar_adds_new_playlist_and_import_playlists(hold, ui, fw, st, recs,
@@ -2447,7 +2501,8 @@ def test_song_options_replaces_more_with_the_playing_songs_menu(hold, recs, ui, 
 
 def test_more_opens_the_apps_page_while_its_queue_plays(hold, recs, ui, st):
     # addon.c addon_more: an app's q2app said more=, and the queue playing is the one its .play started.
-    from test_addon import Ap, Qa
+    from test_addon import Ap
+    from test_addon_page import Qa
     hold.now_playing([song(recs, i) for i in range(3)])
     st('np_win', C.c_void_p).value = hold.page
     ui.nodes[ui.child(hold.page, 'image')].name = 'img_more'
@@ -3003,6 +3058,17 @@ def test_a_pick_while_an_add_is_checked_does_nothing(hold, recs, ui, fw):
     assert not lists.paths(2) and {dest for _, _, dest in lists.calls} == {1} and ui.toasts == ['Added to Playlist']
 
 
+@pytest.mark.parametrize('hide', [1, 0])
+def test_a_covers_menu_takes_a_song_the_album_holds_twice_as_its_tracks_show_it(hold, recs, ui, fw, hide):
+    """docs/internals.md: Hide Duplicate Songs runs over a cover's hold menu too."""
+    Config(fw, CFDUPSONGS=hide)
+    twice = [recs(path=f'/mnt/mmc/Music/1.{kind}', title='Come Together', album='Abbey Road', artist='The Beatles', track=1)
+             for kind in ('flac', 'mp3')]
+    rows, _, lists = added(hold, recs, ui, fw, [*twice, song(recs, 2, track=2)])
+    pick(ui, rows[0])
+    assert len(lists.paths(1)) == (2 if hide else 3) and lists.paths(1)[-1] == '/mnt/mmc/Music/2.flac'
+
+
 @pytest.mark.parametrize('name, cd_num, adds', [('0', 1, True), ('7', 1, False), ('', 1, False), ('0', 100, False),
                                                 ('0', -1, False), ('0', 0, True), ('0', 99, True)])
 def test_the_picked_row_must_be_a_playlist_of_the_list(hold, recs, ui, fw, name, cd_num, adds):
@@ -3451,6 +3517,16 @@ def test_an_album_rows_sort_saves_the_order_before_the_menu_closes(hold, recs, u
     assert fw.calls('widget_invalidate_force')[-1][1][0] == table
     _, row, scope = st('pos', C.c_int * 3)
     assert (row, scope) == (1, C.c_int(props['_ringnav_scope']).value)  # the next open's row too, + 1
+
+
+def test_an_album_sort_that_cannot_be_saved_keeps_the_order_and_says_so(hold, recs, ui, fw):
+    albums = [recs(album=a, artist='The Beatles', kind=4, id_=i + 1) for i, a in enumerate(('Help!', 'Revolver'))]
+    hold.songs_page('album_page', albums, sel=1, cls=0xf003)
+    fw.mock('write_int_config', lambda *_: -1)  # the config can't be written
+    hold.choose('Sort: Album')
+    hold.pick('Year')
+    assert fw.fn('album_order', C.c_int)() == 0 and ui.toasts == ['Could not save setting']  # SORT_ALBUM stays
+    assert not fw.var('album_sort__held', C.c_int).value
 
 
 @pytest.mark.parametrize('page, held', [('artistinfo_page', 1), ('album_page', 9)])
@@ -3937,10 +4013,14 @@ def test_a_hold_on_a_page_with_no_list_is_stocks(hold, ui, fw):
     assert hold.hold() == 0x77 and not ui.timers
 
 
-def test_classic_swallows_a_hold_with_no_menu(fw, ui, st, recs, mcl):
+@pytest.mark.parametrize('under', ['notes_page', 'wheel_keyboard'])
+def test_classic_swallows_a_hold_with_no_menu(fw, ui, st, recs, mcl, under):
     use_set(st, CLASSIC)
     hold = Hold(fw, ui, st, recs, mcl)
-    ui.window('notes_page')
+    if under == 'notes_page':
+        ui.window('notes_page')
+    else:
+        fw.var('kb_wheel_win', C.c_void_p).value = ui.window('kb_default_t9', 'keyboard')
     assert hold.hold() == STOP and not fw.calls('stock_keylong_trampoline') and st('qm_press', C.c_ulonglong).value == 0x51
 
 
@@ -4590,6 +4670,43 @@ def test_the_chapters_page_suppresses_a_jump(player, recs, st):
     st('ch_key', C.c_uint).value = key_of(LONG)
     player.poll(0), player.poll(0), player.poll(1)
     assert player.seeks == []
+
+
+def test_a_book_stopped_after_a_chapter_pick_comes_back_to_where_it_stopped(player, recs, st):
+    player.play([recs(path=LONG)])
+    player.poll(0), player.poll(0)
+    st('ch_key', C.c_uint).value = key_of(LONG)  # a chapter picked at 20 minutes
+    player.poll(1200), player.poll(1300)
+    total, player.total, player.status = player.total, 0, 1  # stopped
+    player.poll()
+    player.total, player.status = total, 2
+    player.poll(1)
+    assert player.seeks == [1300]
+
+
+def test_a_book_left_for_a_moment_after_a_chapter_pick_comes_back_to_its_place(player, recs, st):
+    """Next, then Previous before the other song has settled."""
+    player.play([recs(path=LONG), recs(path='/mnt/mmc/next.flac')])
+    player.poll(0), player.poll(0)
+    st('ch_key', C.c_uint).value = key_of(LONG)
+    player.poll(1200), player.poll(1300)
+    player.mcl.pos = 1
+    player.poll(0)
+    player.mcl.pos = 0
+    player.poll(0), player.poll(0), player.poll(1)
+    assert player.seeks == [1300]
+
+
+def test_a_stop_before_a_picked_book_settled_leaves_its_saved_place(player, recs, st):
+    player.card.files[RESUME_FILE] = places_file((key_of(LONG), 700))
+    player.play([recs(path=LONG)])
+    player.poll(0)
+    st('ch_key', C.c_uint).value = key_of(LONG)
+    total, player.total, player.status = player.total, 0, 1  # stopped within a second of the pick
+    player.poll()
+    player.total, player.status = total, 2
+    player.poll(0), player.poll(1)
+    assert player.seeks == [700]
 
 
 # Listens: a play count (Most Played) and a scrobble once half the track (or LISTEN_MAX_S) is heard.

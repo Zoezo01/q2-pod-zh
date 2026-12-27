@@ -422,6 +422,25 @@ def test_the_poll_reads_q2video_s_state(fw):
     assert (s.state, s.title, s.codec, s.bitrate, s.since) == (b'playing', b'Artist - Song', b'MP3', b'128', 123456)
 
 
+def test_a_latin_1_title_shows_as_utf_8_and_keeps_its_codec_and_start(fw):
+    u = url(fw, ends=False)
+    u.world.files[STATE] = b'state=playing\ntitle=Beyonc\xe9 - Halo\ncodec=MP3\nbitrate=128\nerror=\nat=123456\n'
+    due(fw)
+    poll(fw)
+    s = stn(fw)
+    assert (s.title, s.codec, s.since) == ('Beyoncé - Halo'.encode(), b'MP3', 123456)
+
+
+def test_a_long_latin_1_title_does_not_cut_the_fields_after_it(fw):
+    u = url(fw, ends=False)
+    # 249 high bytes and an ASCII one: GBK-looking bytes would take stock's conversion, which the host lacks
+    u.world.files[STATE] = b'state=playing\ntitle=' + b'\xe9' * 249 + b'x\ncodec=MP3\nbitrate=128\nerror=\nat=123456\n'
+    due(fw)
+    poll(fw)
+    s = stn(fw)
+    assert (s.codec, s.since) == (b'MP3', 123456)
+
+
 def test_while_it_plays_standby_and_the_dac_s_countdown_are_held(fw):
     url(fw, ends=False)
     dac = fw.var('fw_ctx_g_dacoff_time', C.c_int)

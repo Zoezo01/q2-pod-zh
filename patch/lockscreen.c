@@ -101,7 +101,6 @@ static float noise(unsigned x, float k) {
 
 /* The wallpaper id (0..WALLS-1) into w x h RGBA8888 pixels, stride in pixels. */
 int wall_render(unsigned *dst, int stride, int w, int h, int id) {
-    static const unsigned char bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
     int gw = w / WALL_GRID + 2, gh = h / WALL_GRID + 2;
     float *grid = calloc((unsigned)(gw * gh * 3), sizeof(float)), aspect = (float)w / (float)h;
     if (!grid) return 0;
@@ -119,13 +118,12 @@ int wall_render(unsigned *dst, int stride, int w, int h, int id) {
             float fx = (float)(x % WALL_GRID) / WALL_GRID;
             const float *a = grid + (j * gw + i) * 3, *b = a + 3, *c = a + gw * 3, *d = c + 3;
             float grain = id == 2 ? row + noise((unsigned)(y * 977 + x / 24), 0.012f) : 0;
-            float dither = ((float)bayer[(y & 3) * 4 + (x & 3)] + 0.5f) / 16;
             unsigned px = 0xff000000u;
             for (int k = 0; k < 3; ++k) {
                 /* NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): i + 1 < gw, j + 1 < gh */
                 float top = a[k] + (b[k] - a[k]) * fx, bottom = c[k] + (d[k] - c[k]) * fx;
-                float value = (top + (bottom - top) * fy + grain) * 255 + dither;
-                px |= (unsigned)(value < 0 ? 0 : value > 255 ? 255 : (int)value) << (8 * k);
+                float value = clamp01(top + (bottom - top) * fy + grain) * (255 * 65536);
+                px |= panel_level((unsigned)value, k == 1, x, y) << (8 * k);
             }
             dst[y * stride + x] = px;
         }
@@ -209,12 +207,9 @@ static int forget(void *ctx, event_t *event) {
 }
 
 /* get_screensaver_image: stock lists screensaver_default and up to five card images, and resets a
- * picture that is neither the default nor a file. The built-ins go between them, and a built-in
- * that was picked is kept. */
+ * picture that is neither the default nor a file. The built-ins go between them. */
 int lockscreen_images(void) {
-    char saved[256], cards[5][256];
-    memcpy(saved, PICTURE, sizeof saved);
-    saved[255] = 0;
+    char cards[5][256];
     int result = stock_saverlist_trampoline();
     void *list = PICTURES;
     unsigned n = list ? deque_size(list) : 0, kept = 0;
@@ -227,7 +222,6 @@ int lockscreen_images(void) {
         for (int i = 0; i < WALLS; ++i) _deque_push_back(list, walls[i]);
         while (kept) _deque_push_back(list, cards[--kept]);
     }
-    if (wall_id(saved) >= 0 && strcmp(PICTURE, saved)) { memcpy(PICTURE, saved, sizeof saved); }
     return result;
 }
 

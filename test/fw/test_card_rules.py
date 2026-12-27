@@ -502,6 +502,20 @@ def test_centred_now_playing_skips_lefts_cover_and_controls(fw, page, t, layout)
     assert (p.w['scrlabel_title'], b'_final') not in p.ui.ints
 
 
+def test_glass_keeps_a_stated_colour_and_size_on_centred_s_times_and_artist(fw, page):
+    p = page(b'playing lock centred', b'material glass', b'color label_playtime #bdff95', b'font label_playtime 12',
+             b'color scrlabel_artist #bdff95', t=COMPACT, NPCENTRED=1)
+
+    def shown():
+        ink = [p.ui.ints[p.w[name], b'_final'] & 0xffffffff for name in ('label_playtime', 'scrlabel_artist', 'label_ipod_remain')]
+        return ink, [p.ui.ints[p.w[name], b'style:normal:font_size'] for name in ('label_playtime', 'label_ipod_remain')]
+
+    want = ([0xffbdff95, 0xffbdff95, 0xff98989d], [12, 16])  # the rule's colour and size; glass's grey where no rule is
+    assert shown() == want
+    fw.fn('card_theme_light', None)()  # a light flip writes the glass grey again, unless the rule holds
+    assert shown() == want
+
+
 @pytest.mark.parametrize('layout, slide_h, col_h', [(0, 186, 192), (1, 225, 285), (2, 195, 255)])
 def test_dots_and_pages_after_the_cover_survive_full_screen_lyrics(fw, card, ui, mcl, st, parents, layout, slide_h, col_h):
     card.files[DST] = rules(b'move slide_indicator1 93 8', b'move scroll_lrc 12 7', b'size scroll_lrc 300 150',

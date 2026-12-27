@@ -83,7 +83,7 @@ void disc_caption(widget_t *item, void *r, int right, int centred) {
 /* Stock's rows show one album's songs: its class, and no artist's, genre's or composer's All row
  * (classinfo +8). Search's genres open the album page too (0xff09), a playlist's class (0xff13) has
  * a page of its own. */
-static int one_album(void) {
+int one_album(void) {
     const unsigned char *info = (const unsigned char *)g_local_classinfo_save;
     int cls = I(info, 0);
     return cls == 0xff10 || ((cls == 0xff11 || cls == 0xff12 || cls == 0xff14) && !info[8]);
@@ -95,8 +95,11 @@ int ringnav_album_row(widget_t *item, int i) {
     int ret = albuminfo_row(item, i);
     void *list = P(p_deque_showlist, 0);
     widget_t *button = widget_get_child(item, 0);
-    if (button && one_album() && disc_head(list, (unsigned)i))
-        disc_set(disc_label(button), deque_at(list, (unsigned)i));
+    if (button && one_album()) {
+        if (disc_head(list, (unsigned)i)) disc_set(disc_label(button), deque_at(list, (unsigned)i));
+        if (card_theme_album_header())
+            album_number(button, deque_at(list, (unsigned)i), (unsigned)i);
+    }
     return ret;
 }
 

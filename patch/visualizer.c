@@ -12,7 +12,6 @@
 #define VIS_W (375 - 2 * VIS_X) /* the widest page's drawing, its buffers' size */
 #define PAGE_W (vz.w - 2 * VIS_X) /* drawing width inside the slide's margins */
 #define VIS_H 186            /* tools/ipod.py NP_SLIDE_H, the page's height, from the lyrics' top */
-#define VIS_ART 88           /* the Halo's centre */
 #define VIS_ROWS 20          /* the Pulsar's lines, a tick each */
 #define VIS_REST_MS 1500     /* after the last sound, until all is at rest; a style's name shows as long */
 #define CONTOUR_LINES 18     /* the contour's ridgelines */
@@ -513,34 +512,52 @@ static void meters(vgcanvas_t *vg, canvas_t *canvas, unsigned tone, unsigned now
     }
 }
 
+/* Keep the cover and its mask together. The larger ring leaves the caption's 22 px clear. */
+static rect_t halo_box(void) {
+    int large = card_theme_raised(), size = large ? 120 : 88;
+    return (rect_t){ (vz.w - size) / 2, (VIS_H - (large ? 22 : 0) - size) / 2, size, size };
+}
+
 /* Apple's radial spectrum: VIS_HALO bars, mirrored left and right, radiating from Now Playing's art
  * in a circle, turning slowly, with the bass pulsing the ring. */
-static void halo(vgcanvas_t *vg, unsigned tone) {
-    float cx = vz.w / 2.0f, cy = VIS_H / 2.0f, art = VIS_ART / 2.0f, r0 = art + 7 + 5 * vz.bass;
-    vgcanvas_set_line_width(vg, art * 0.42f + 2); /* round the art: black over its corners */
-    vgcanvas_begin_path(vg);
-    vgcanvas_arc(vg, cx, cy, art * 1.21f + 1, 0, TAU, 0);
-    vgcanvas_set_stroke_color(vg, rgba(0, 255));
-    vgcanvas_stroke(vg);
+static void halo(vgcanvas_t *vg, canvas_t *canvas, unsigned tone) {
+    rect_t box = halo_box();
+    int large = box.w == 120;
+    float art = box.w / 2.0f, cx = vz.w / 2.0f, cy = box.y + art;
+    /* Leave room for the spectrum even at full bass with the larger cover. */
+    float r0 = art + 7 + (large ? 2 : 5) * vz.bass;
+    if (!blur_circle(canvas, playing_blur(), box.x, box.y, box.w)) {
+        vgcanvas_set_line_width(vg, art * 0.42f + 2); /* round the art: black over its corners */
+        vgcanvas_begin_path(vg);
+        vgcanvas_arc(vg, cx, cy, art * 1.21f + 1, 0, TAU, 0);
+        vgcanvas_set_stroke_color(vg, rgba(0, 255));
+        vgcanvas_stroke(vg);
+    }
     vgcanvas_set_line_width(vg, 2);
     vgcanvas_begin_path(vg);
     vgcanvas_arc(vg, cx, cy, art + 3, 0, TAU, 0);
-    vgcanvas_set_stroke_color(vg, rgba(tone, 0x50 + (unsigned)(0xaf * vz.bass)));
+    if (large) tone = ipod_light() ? 0x17181c : 0xffffff;
+    int glass = card_theme_glass();
+    if (glass) tone = mix(scheme()->tones[0], flat_page_ink(), 2, 3);
+    float spin = glass && pod_value(POD_REDUCE_MOTION) ? 0 : vz.spin;
+    vgcanvas_set_stroke_color(vg, rgba(tone, large ? 0x99 : 0x50 + (unsigned)(0xaf * vz.bass)));
     vgcanvas_stroke(vg);
     vgcanvas_set_line_cap(vg, "round");
     vgcanvas_set_line_width(vg, 3);
     for (int level = 0; level < 6; ++level) { /* a stroke per shade, its bars all in one path */
         vgcanvas_begin_path(vg);
         for (int i = 0; i < VIS_HALO; ++i) {
-            float v = bar(i < VIS_HALO / 2 ? i : VIS_HALO - 1 - i),
-                  a = vz.spin + TAU * i / VIS_HALO;
+            float v = bar(i < VIS_HALO / 2 ? i : VIS_HALO - 1 - i), a = spin + TAU * i / VIS_HALO;
             if ((v >= 1 ? 5 : (int)(v * 6)) != level) continue;
-            float c = cosf(a), s = sinf(a), len = 3 + v * (cy - r0 - 6);
+            float c = cosf(a), s = sinf(a);
+            float len = 3 + v * (cy - r0 - 6);
             vgcanvas_move_to(vg, cx + c * r0, cy + s * r0);
             vgcanvas_line_to(vg, cx + c * (r0 + len), cy + s * (r0 + len));
         }
-        vgcanvas_set_stroke_color(
-            vg, rgba(mix(DARK(tone), BRIGHT(tone), 35 + 65 * (2 * level + 1) / 12, 100), 255));
+        unsigned ink =
+            large ? rgba(tone, 170 + 14 * level)
+                  : rgba(mix(DARK(tone), BRIGHT(tone), 35 + 65 * (2 * level + 1) / 12, 100), 255);
+        vgcanvas_set_stroke_color(vg, ink);
         vgcanvas_stroke(vg);
     }
     vgcanvas_set_line_cap(vg, "butt");
@@ -707,7 +724,7 @@ void visualizer_paint(widget_t *w, canvas_t *canvas) {
         else if (vz.style == METERS)
             meters(vg, canvas, tone, now);
         else if (vz.style == HALO)
-            halo(vg, tone);
+            halo(vg, canvas, tone);
         else if (vz.style == PULSAR)
             pulsar(vg, tone);
         else
@@ -772,7 +789,7 @@ void visualizer_attach(widget_t *win) {
              *dots = widget_lookup(win, "slide_indicator1", 1);
     if (vz.win) gone(vz.win, 0);
     if (!slide) return;
-    vz.style = config_value("IPOD", "VIS", STYLES, 0);
+    vz.style = config_value("IPOD", "VIS", STYLES, card_theme_raised() ? HALO : SPECTRUM);
     vz.win = win;
     vz.slide = slide;
     vz.cover = widget_lookup(win, "img_cover", 1);
@@ -804,11 +821,15 @@ void visualizer_attach(widget_t *win) {
     widget_on(vz.page, EVT_CLICK, next_style, 0);
     /* The art is the window's child, over the slide area's centre, for the same reason as the
      * drawing. */
-    vz.art = image_create(win, vz.ox + vz.inset + (vz.w - VIS_ART) / 2,
-                          vz.oy + (VIS_H - VIS_ART) / 2, VIS_ART, VIS_ART);
+    rect_t art = halo_box();
+    vz.art = image_create(win, vz.ox + vz.inset + art.x, vz.oy + art.y, art.w, art.h);
     widget_set_name(vz.art, "vis_art");
     widget_set_sensitive(vz.art, 0);
     widget_set_visible(vz.art, 0, 0);
+    if (dots && card_theme_glass()) {
+        widget_set_prop_int(dots, "size", 5);
+        widget_set_prop_int(dots, "spacing", 12);
+    }
     if (dots) widget_set_prop_int(dots, "max", (int)widget_count_children(slide));
     widget_on(slide, EVT_VALUE_CHANGED, slid, 0);
     widget_on(win, EVT_DESTROY, gone, win);

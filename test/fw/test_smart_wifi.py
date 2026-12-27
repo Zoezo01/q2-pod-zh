@@ -874,7 +874,7 @@ def test_another_page_where_the_closed_one_was_does_not_get_its_press(q2):
 
 @pytest.mark.parametrize('row, press, held', [(b'streaming', 'addon_open', True), (b'library', 'addon_lib_open', False)])
 def test_a_card_app_s_streaming_row_is_held_for_the_link_and_its_library_row_is_not(fw, q2, row, press, held):
-    """What a Library app lists is on the card: its row waits for no link (its page: test_addon.py)."""
+    """What a Library app lists is on the card: its row waits for no link (its page: test_addon_page.py)."""
     q2.idle()
     card(fw, foo=b'name=Foo\nrow=%s\n' % row)  # its files; the clock stays the Q2's
     fw.mock('time_now_ms', lambda *_: q2.now & 0xffffffff)
@@ -949,6 +949,29 @@ def test_network_service_holds_wifi_transfer_alone_dlna_and_airplay_switch_at_on
     q2.up()
     q2.tick()
     assert stock == [(items[2].addr, 0) if held else (buttons[index].addr, 0x77)]
+
+
+@pytest.mark.parametrize('refused', [0, 1])
+def test_a_lost_link_stops_the_dlna_receiver_on_a_worker_and_starts_no_other_before_it_ends(fw, refused):
+    """docs/internals.md: the worker is tried again at the next poll, and polls are skipped until it returns."""
+    stock, stops, workers, lost, rc = [], [], [], [0], [11] * refused
+    disconnect, poll = fw.fn('dlna_disconnect', None), fw.fn('ringnav_dmr_poll', C.c_int)
+
+    def stock_poll(*_):
+        stock.append(1)
+        if lost and not lost.pop():
+            disconnect()  # as stock's own poll does on a lost link
+        return 7
+
+    fw.mock('stock_dmr_poll_trampoline', stock_poll)
+    fw.mock('dmrStopService', lambda *_: stops.append(1))
+    fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: rc.pop() if rc else workers.append(fn) or 0)
+    assert poll() == 7 and len(stock) == 1 and len(workers) == 1 - refused
+    for _ in range(3):  # a link is up again
+        assert poll() == 0 and len(stock) == 1 and len(workers) == 1 and not stops
+    C.CFUNCTYPE(C.c_void_p, C.c_void_p)(workers[0])(None)
+    assert stops == [1]
+    assert poll() == 7 and len(stock) == 2 and len(workers) == 1 and stops == [1]
 
 
 @pytest.mark.parametrize('page,pressed,held', [('playermore_page', 'top', 1), ('playermore_page', 'home', 0), ('playing_page', 'top', 0)])

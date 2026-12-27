@@ -44,6 +44,21 @@ void np_marks_page(widget_t *win) {
     if (!win || !use_marks()) return;
     for (unsigned i = 0; i < 3; ++i) image[i] = widget_lookup(win, names[i], 1);
     np_mark_add(image, 3);
+    if (card_theme_glass() && np_centred()) {
+        widget_t *back = widget_lookup(win, "img_return", 1);
+        if (back) {
+            widget_set_prop_int(back, "style:normal:x_offset", 6);
+            widget_set_prop_int(back, "style:pressed:x_offset", 6);
+        }
+    }
+}
+/* Keep the artwork and the widgets' full hit areas. Centred's stock Return
+ * glyph has an optical offset within its 60 px button (tools/ipod.py). */
+static void glass_mark(widget_t *m, canvas_t *canvas, int h, int dy) {
+    rect_t box = { I(m, W_X) + (I(m, W_W) - 42) / 2, I(m, W_Y) + (I(m, W_H) - h) / 2 + dy, 42, h };
+    int down = !tk_strcmp(widget_get_prop_str(m, "state_for_style", ""), "pressed");
+    glass_button(canvas, &box, h / 2, flat_rest[ipod_light()], 0,
+                 glass_pressure(m, canvas, &box, down));
 }
 void np_marks(widget_t *w, canvas_t *canvas) {
     static const char *const glyphs[][2] = {
@@ -93,6 +108,21 @@ void np_marks(widget_t *w, canvas_t *canvas) {
         if (art == bitmap && widget_load_image(m, image, bitmap)) continue;
         int bh = (int)art[1], bw = art == bitmap ? (int)art[0] : bh, src[4] = { sx, 0, bw, bh },
             dst[4] = { I(m, W_X) + (I(m, W_W) - bw) / 2, I(m, W_Y) + (I(m, W_H) - bh) / 2, bw, bh };
+        if (!sheet && card_theme_glass() && st.np_win && window_of(m) == st.np_win) {
+            const char *key = widget_get_prop_str(m, "name", "");
+            int more = !tk_strcmp(key, "img_more"), centred = np_centred();
+            /* Centre the two flat glyphs on the same baseline. The stock
+             * heart (and its rating overlay) sits 3 px below play mode. */
+            int dy = centred && !tk_strcmp(key, "img_playmode") ? 3 : 0;
+            dst[1] += dy;
+            unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
+            glass_mark(m, canvas, more ? (centred ? 30 : 26) : 42, dy);
+            if (more && centred) {
+                widget_t *back = widget_lookup(w, "img_return", 0);
+                if (back && widget_get_visible(back)) glass_mark(back, canvas, 30, -5);
+            }
+            stock_canvas_set_fill_color(canvas, fill);
+        }
         canvas_draw_image(canvas, art, src, dst);
     }
 }

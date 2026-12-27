@@ -308,8 +308,12 @@ static void opt_row(widget_t *label, int k) {
     opt_text(k);
 }
 static int opt_click(int k) {
-    xf.opt[k] = (opt_on(k) + 1) % opt_count[k];
-    write_int_config(xf.opt[k], "Q2POD", opt_key[k]);
+    int next = (opt_on(k) + 1) % opt_count[k];
+    if (write_int_config(next, "Q2POD", opt_key[k])) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
+    xf.opt[k] = next;
     mono_sync();
     opt_text(k);
     return 0;
@@ -519,6 +523,7 @@ static int gone(void *ctx, event_t *event) {
 }
 
 int xfade_page(widget_t *top) { return xf.page && top == xf.page; }
+int width_editing(void) { return xf.page && xf.ctx == XFADE_WIDTH; }
 
 /* The row's click: stock's Boot volume page, its handlers swapped for these; ctx the setting
  * (XFADE_LENGTH and on). */
@@ -662,4 +667,10 @@ void xfade_poll(int next, int shuffled) {
     if (!xf.flag && ms && !(xf.flag = shared_int(XFADE_FILE ".tmp", XFADE_FILE))) return;
     if (xf.flag) *xf.flag = ms | (xf.stops & 0x7fff) << XF_STOPS;
     xf.done = 1;
+}
+
+/* resume_poll is about to seek the song by itself: a mix under way goes on under the jump. The
+ * next change's word clears the mark. */
+void xfade_resumed(void) {
+    if (xf.flag) *xf.flag |= XF_RESUMED;
 }

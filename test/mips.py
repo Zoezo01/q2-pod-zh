@@ -17,7 +17,7 @@ from unicorn.mips_const import (UC_CPU_MIPS32_24KF, UC_MIPS_REG_A0, UC_MIPS_REG_
                                 UC_MIPS_REG_SP, UC_MIPS_REG_T9, UC_MIPS_REG_V0)
 
 # The player runners' (xfade_player.py, bt_resample.py) return address, import stubs, heap and stack top.
-DONE, STUBS, HEAP, STACK = 0x2000000, 0x2800000, 0x3000000, 0x40f0000
+DONE, STUBS, HEAP, STACK = 0x2000000, 0x2800000, 0x3000000, 0x50f0000
 
 
 def elf_loader(*images, load=0, shared=False):
@@ -112,7 +112,7 @@ def player(raw):
     u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
     u.ctl_set_cpu_model(UC_CPU_MIPS32_24KF)
     load_elf(u, raw)
-    for base, size in ((DONE, 0x10000), (STUBS, 0x1000), (HEAP, 0x1000000), (STACK - 0xf0000, 0x100000)):
+    for base, size in ((DONE, 0x10000), (STUBS, 0x1000), (HEAP, 0x2000000), (STACK - 0xf0000, 0x100000)):
         u.mem_map(base, size)
     u.reg_write(UC_MIPS_REG_CP0_STATUS, u.reg_read(UC_MIPS_REG_CP0_STATUS) | 1 << 29 | 1 << 26)  # CU1, FR
     return u

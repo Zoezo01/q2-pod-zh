@@ -4,9 +4,13 @@ import ctypes as C
 import pytest
 
 from conftest import Config, O, key_event, pod_value, rgba
+from test_headset import source, speaker_on
 from test_nav_display_library import Hold, stand_in  # noqa: F401 a fixture, by name
+from test_nav_loop import STOP, Loop, keys, stock_bytes  # noqa: F401 fixtures, by name
 from test_nav_painters import CLASSIC, MINIMAL, MODERN, Canvas, Ui, g, mix
-from test_peq_page import ACTIVE, EQ_3, EQ_OFF, EQ_PEQ, Card, owner, saved, state
+from test_onlinematch import Queue, records  # noqa: F401 a fixture, by name
+from test_peq_page import (ACTIVE, EQ_3, EQ_OFF, EQ_PEQ, OUTPUTS, Card, ask, owner, peak, readable, saved, state,
+                           unreadable)
 
 HOLDS = [(0, b'playset/equalizer_page'), (1, b'playset/bootvol_page')]  # EQ and Smart Width
 
@@ -131,6 +135,15 @@ def test_panel_taps_keep_width_and_offer_the_slider_only_when_needed(fw):
     assert p.labels(2) == ['Dynamics', 'Off'] and p.text(p.dialog.children[-1]) == 'Could not save setting'
 
 
+def test_panel_follows_a_running_apps_dsp_change(fw):
+    p = Panel(fw, EQ_PEQ)
+    assert ask(fw, p.card, b'a\ndsp set smart=on dynamics=low surround=on width=125').startswith(b'a ok\n')
+    assert [p.labels(i) for i in (1, 2, 3)] == [['Smart Width', 'On', 'Hold · 125%'], ['Dynamics', 'Low'], ['Surround', 'On']]
+    fw.mock('write_int_config', lambda v, s, k, *_: -int(C.string_at(k) == b'WIDTHMODE'))
+    assert ask(fw, p.card, b'b\ndsp set smart=off dynamics=high').startswith(b'b error ')
+    assert [p.labels(i)[:2] for i in (1, 2)] == [['Smart Width', 'On'], ['Dynamics', 'High']]  # what was saved shows
+
+
 def test_smart_explains_the_threshold_when_a_slider_is_already_open(fw):
     from test_misc import xf
     p = Panel(fw)
@@ -152,6 +165,46 @@ def test_short_press_restores_eq_without_recalling_output_settings(fw, mode):
     p.card.fail_writes = True
     p.click(0)
     assert p.card.state().mode == mode and p.text(p.dialog.children[-1]) == 'Switch failed; EQ unchanged'
+
+
+@pytest.mark.parametrize('error', [5, None], ids=['EIO', 'a failed read'])
+def test_an_eq_that_cant_be_read_stays_as_it_is_and_the_next_press_switches_it(fw, error):
+    p = Panel(fw, EQ_3)
+    before = dict(p.card.files)
+    unreadable(fw, p.card, error)
+    p.click(0)
+    assert p.text(p.dialog.children[-1]) == 'Switch failed; EQ unchanged' and p.card.files == before
+    readable(fw, p.card)
+    p.click(0)
+    s = p.card.state()
+    assert s.mode == EQ_OFF and [b.gain for b in s.eq3.bands[:3]] == [3, -2, 0]
+
+
+def test_a_press_brings_back_the_eq_an_app_turned_off(fw):
+    """docs/internals.md: the switch recalls the last active mode, whoever turned it off."""
+    p = Panel(fw, EQ_3)
+    fw.fn('peq_stock_eq', C.c_int, C.c_int)(1)  # as boot leaves it
+    for id in b'a', b'b':
+        assert ask(fw, p.card, id + b'\noff').startswith(id + b' ok')
+        p.poll(500)
+        assert p.labels(0)[1] == 'Off'
+        p.click(0)
+        s = p.card.state()
+        assert s.mode == EQ_3 and [b.gain for b in s.eq3.bands[:3]] == [3, -2, 0] and p.labels(0)[1] == 'On'
+
+
+def test_another_output_brings_its_own_eq_to_the_switch(fw):
+    """EQ per Output: USB, saved Off with a curve of its own, plays that curve at a press and not the jack's Simple."""
+    p = Panel(fw, EQ_3)
+    p.card.files[f'{OUTPUTS}/usb'] = saved(state(fw, EQ_OFF, peq=peak(fw, 6)))
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm'), output(b'usb')
+    p.poll(500)
+    assert p.labels(0)[1] == 'Off'
+    p.click(0)
+    assert p.card.state().mode == EQ_PEQ and p.card.state().peq.bands[0].gain == 6
+    output(b'3.5mm')
+    assert p.card.state().mode == EQ_3 and p.card.state().eq3.bands[0].gain == 3
 
 
 def test_first_short_press_switches_on_the_saved_advanced_curve(fw):
@@ -280,13 +333,19 @@ def test_close_releases_simple_comparison_preamp_and_forgets_the_dialog(fw, how)
     assert not p.caller.children
 
 
+@pytest.mark.parametrize('fault', ['write', 'read'])
 @pytest.mark.parametrize('retry', ['close', 'output'])
-def test_failed_comparison_release_retries_before_changing_output(fw, retry):
+def test_failed_comparison_release_retries_before_changing_output(fw, retry, fault):
+    def fail(on):
+        if fault == 'write':
+            p.card.fail_writes = on
+        else:
+            unreadable(fw, p.card, 5) if on else readable(fw, p.card)
     p = Panel(fw, EQ_3)
     output = fw.fn('eq_output', None, C.c_char_p)
     output(b'3.5mm')
     p.click(0)
-    p.card.fail_writes = True
+    fail(True)
     told = []
     fw.mock('stock_eq_trampoline', lambda *_: told.append(p.card.state().hold))
     p.fire(p.dialog, O['EVT_DESTROY'])
@@ -295,16 +354,63 @@ def test_failed_comparison_release_retries_before_changing_output(fw, retry):
     if retry == 'output':
         output(b'usb')
         assert owner(p.card) == '3.5mm' and not told
-        p.card.fail_writes = False
+        fail(False)
         output(b'usb')
         assert owner(p.card) == 'usb'
     else:
-        p.card.fail_writes = False
+        fail(False)
         p.top = p.caller
         fw.fn('centre_return_open', None, C.c_void_p, C.c_int)(p.caller.addr, 22)
         p.fire(p.top, O['EVT_DESTROY'])
     assert p.card.state().mode == EQ_OFF and not p.card.state().hold
     assert told and told[0] == 0
+
+
+def chord(p):
+    """Centre + Return through the window manager's input hook, 1.5 s after anything before it."""
+    send = p.fw.fn('ringnav_input', C.c_int, C.c_void_p, C.c_void_p)
+    for key, kind, after in (('CENTER', 'DOWN', 1500), ('RETURN', 'DOWN', 40), ('CENTER', 'UP', 100), ('RETURN', 'UP', 20)):
+        p.now += after
+        send(p.wm.addr, key_event(O['KEY_' + key], O['EVT_KEY_' + kind]))
+
+
+@pytest.mark.parametrize('over', [None, 'equalizer_page', 'bootvol_page'], ids=['the panel', 'presets', 'width'])
+def test_the_gesture_closes_the_panel_and_leaves_a_page_opened_from_it(fw, stock_bytes, over):
+    for at in 'KEY_LOCKOUT', 'BOOT_KEY_GUARD', 'RETURN_RELEASE_LATCH':
+        stock_bytes(O[at], 1)
+    fw.mock('stock_input_trampoline', lambda *_: 0)
+    p = Panel(fw)
+    p.fire(p.dialog, O['EVT_KEY_UP'], key_event(O['KEY_PLAY'], O['EVT_KEY_UP']))  # a track key's release isn't Return's
+    assert not fw.calls('window_close')
+    if over:
+        p.window(over)
+    chord(p)
+    assert [a[0] for _, a in fw.calls('window_close')] == ([] if over else [p.dialog.addr])
+    assert p.routes == [b'dialog/sortselect_dialog']
+
+
+def test_the_ui_loop_closes_an_idle_panel(fw, stock_bytes):
+    loop = Loop(fw, stock_bytes)
+    p = Panel(fw, EQ_3)
+    p.click(0)
+    p.now += 4999
+    loop.run(None)
+    assert not fw.calls('window_close')
+    p.now += 1
+    loop.run(None)
+    assert [a[0] for _, a in fw.calls('window_close')] == [p.dialog.addr]
+
+
+def test_the_key_and_paint_hooks_reach_the_panel(fw, keys):
+    p = Panel(fw)
+    for _ in range(2):
+        assert keys(O['KEY_NEXT']) == STOP
+    assert keys(O['KEY_CENTER']) == STOP and p.labels(2) == ['Dynamics', 'Low']
+    fw.mock('stock_paint_bg_trampoline', lambda *_: 0)
+    canvas = Canvas(fw)
+    fw.fn('ringnav_paint_bg', C.c_int, C.c_void_p, C.c_void_p)(p.dialog.addr, canvas.addr)
+    drawn = p.paint().boxes
+    assert drawn and canvas.boxes == drawn
 
 
 def test_bypassed_channels_explain_why_without_overwriting_the_preset(fw):
@@ -313,6 +419,37 @@ def test_bypassed_channels_explain_why_without_overwriting_the_preset(fw):
     p.click(2)
     assert p.text(p.dialog.children[-1]) == 'Turn off Mono Audio'
     assert pod_value(fw, 'POD_DYNAMICS') == 1
+
+
+@pytest.mark.parametrize('playing, why', [('dsd', 'DSD bypasses sound effects'), ('app', 'Play music on the Q2'),
+                                         ('phone', 'Play music on the Q2'), ('speaker', 'Play music on the Q2'),
+                                         ('flac', None)])
+def test_dsd_and_another_players_sound_bypass_every_control(fw, mcl, records, library, playing, why):
+    """Before Mono Audio's own reason, and with nothing saved by a tap."""
+    fw.mock('mclGetPlayStatus', lambda *_: 2)
+    fw.mock('mclGetOutputWay', lambda *_: 1)
+    Queue(fw, mcl, [records.song(b'/mnt/mmc/a.dsf' if playing == 'dsd' else b'/mnt/mmc/a.flac')])
+    if playing == 'app':
+        source(fw)
+    fw.var('bt__recv_pageflag', C.c_ubyte).value = 2 if playing == 'phone' else 0
+    speaker_on(fw, library).value = playing == 'speaker'
+    p = Panel(fw, EQ_PEQ, STEREOWIDTH=6, WIDTHMODE=1, DYNAMICS=1, SURROUND=1, MONO=int(why is not None))
+    assert [p.labels(i)[1] for i in range(4)] == (['Bypassed'] * 4 if why else ['On', 'On', 'Low', 'On'])
+    if why:
+        files = dict(p.card.files)
+        for i in range(4):
+            p.click(i)
+            assert p.text(p.dialog.children[-1]) == why
+        assert not fw.calls('write_int_config') and p.card.files == files
+
+
+@pytest.mark.parametrize('crossfeed, surround, said', [(2, 0, 'Crossfeed: Paused'), (2, 1, 'Crossfeed resumed'), (0, 0, None)])
+def test_surround_in_the_panel_says_what_it_does_to_crossfeed(fw, crossfeed, surround, said):
+    p = Panel(fw, CROSSFEED=crossfeed, SURROUND=surround)
+    n = len(p.dialog.children)
+    p.click(3)
+    assert p.labels(3) == ['Surround', 'Off' if surround else 'On'] and pod_value(fw, 'POD_CROSSFEED') == crossfeed
+    assert [p.text(c) for c in p.dialog.children[n:]] == ([said] if said else [])
 
 
 def test_panel_tracks_the_output_and_resumes_surround_without_a_write(fw):

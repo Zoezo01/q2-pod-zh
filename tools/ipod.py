@@ -847,7 +847,8 @@ def playing_stock(data, *, status_bar=False):
     dots[2]['self_layout'] = f'default(x=0,y={dots_y},w=100%,h=10)'
     restyle(dots[2], ':selected_fg_color', '#FFFFFF')
     restyle(dots[2], ':fg_color', NP_CENT_DOT_OFF)
-    dots[2].update(size=str(NP_CENT_DOT), spacing=str(NP_CENT_DOT_PITCH))
+    # Anchored as playing_page's dots are, so a swipe doesn't take them along.
+    dots[2].update(size=str(NP_CENT_DOT), spacing=str(NP_CENT_DOT_PITCH), anchor_x=f'{375 // 2}px', anchor_y='0px')
     # The art, with the play-state badge and the wait centred on it; under a cover not square, the page's colour
     check(named['img_cover'][1] == [18, 0, 188, 188] and named['img_playstate'][1] == [52, 34, 120, 120],
           'Unexpected stock cover')

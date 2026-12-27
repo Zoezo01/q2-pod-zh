@@ -325,7 +325,7 @@ static void all_drop(void) {
 #define PAUSED_IDS TIDAL_DIR "/" PAUSED_NAME
 
 int tidal_paused(void) {
-    void *f = fopen(PAUSED_IDS, "rb");
+    void *f = td.all ? 0 : fopen(PAUSED_IDS, "rb"); /* a run's own list stays until it ends */
     if (!f) return 0;
     fclose(f);
     return 1;
@@ -921,7 +921,7 @@ static void all_end(void) {
     pthread_mutex_unlock(td.lock);
 }
 
-/* Stop Streaming Services (settings.c sc_click). */
+/* A run over, or Stop Streaming Services (settings.c sc_click): no list left to finish. */
 void tidal_all_stop(void) {
     if (td.all) all_end();
     unlink(PAUSED_IDS);
@@ -945,9 +945,9 @@ void tidal_card_away(void) {
  * "app:"), kept as a copy, so another queue played meanwhile changes nothing; or ends it. */
 void tidal_all(int press, char *out, unsigned size) {
     void *q = I(MCL_TYPE, 0) == 0xf1 ? P(mcl_pdeqplaylist, 0) : 0;
-    int paused = !td.all && tidal_paused();
+    int paused = tidal_paused();
     if (press && td.all)
-        all_end();
+        tidal_all_stop();
     else if (press) {
         void *all = song_list();
         if (paused) {
@@ -959,7 +959,6 @@ void tidal_all(int press, char *out, unsigned size) {
                                            : tr("Download Playing Songs"));
                 return;
             }
-            unlink(PAUSED_IDS);
         }
         for (unsigned i = 0, n = !paused && q ? deque_size(q) : 0; i < n; ++i) {
             void *r = deque_at(q, i);
@@ -1043,7 +1042,7 @@ void tidal_poll(void) {
     }
     if (td.at >= n || td.misses >= 3 || (td.full && id) || ++td.idle > TIDAL_ALL_IDLE ||
         !card_space(TIDAL_DIR))
-        all_end();
+        tidal_all_stop();
     if (!td.all || td.at != was) tidal_all_show();
     if (!td.all || *td.asked || !id) return;
     pthread_mutex_lock(td.lock);

@@ -78,6 +78,11 @@ static void refresh(void) {
     widget_invalidate_force(panel.dialog, 0);
 }
 
+/* A control here or in a running card app. A covered panel refreshes on foreground. */
+void sound_panel_changed(void) {
+    if (front()) refresh();
+}
+
 /* One moving outline for focus. The short marks under enabled effects stay put. */
 void sound_panel_paint(canvas_t *canvas) {
     void *lcd = P(canvas, CANVAS_LCD);
@@ -209,7 +214,7 @@ static void activate(int i) {
                                                                      : tr("Crossfeed resumed"));
     else if (i == WIDTH && pod_value(POD_WIDTH_MODE) && width_percent(pod_value(POD_WIDTH)) <= 100)
         width_slider(tr("Set Stereo Width above 100%"));
-    if (front()) refresh();
+    sound_panel_changed();
 }
 
 static int tap(void *ctx, event_t *event) {

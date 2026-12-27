@@ -37,4 +37,8 @@ def test_the_song_playing_is_in_the_file_while_it_plays_or_pauses(fw, mcl, recor
     assert look(pos=0) == b'/mnt/mmc/A/a.flac'
     assert look(pos=7) is None  # past the queue's end
     assert look(pos=0) == b'/mnt/mmc/A/a.flac'
+    files.fail_rename = True
+    assert look(pos=2) == b'/mnt/mmc/A/a.flac'  # a full /tmp: the file couldn't be put in place
+    files.fail_rename = False
+    assert look() == b'/mnt/mmc/A/b.flac'  # so the next look writes it, the song the same
     assert look(STOPPED) is None

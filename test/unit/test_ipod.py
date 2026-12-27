@@ -678,6 +678,7 @@ def test_centred_with_status_bar(audited):
     assert n['scrlabel_title'][1] == [20, 199, 335, 24]
     assert n['label_ipod_quality'][2]['visible'] == 'false'
     assert n['slide_indicator1'][1] == [0, 245, 375, 10]
+    assert n['slide_indicator1'][2]['anchor_x'] == '187px' and n['slide_indicator1'][2]['anchor_y'] == '0px'
     assert n['slider_play'][1] == [83, 246, 209, 44]
 
 
@@ -693,6 +694,7 @@ def test_playing_stock(audited):
     assert n['img_playstate'][1] == [x + (art - 120) // 2, top + (art - 120) // 2, 120, 120]
     assert n['image_wait'][1] == [x + (art - 54) // 2, top + (art - 54) // 2, 54, 54]
     assert n['slide_view'][1] == [0, 0, 375, top + art + 4] and n['slide_view_view'][1] == [0, 0, 375, ipod.NP_CENT_DOTS_Y + 10]
+    assert n['slide_indicator1'][2]['anchor_x'] == '187px' and n['slide_indicator1'][2]['anchor_y'] == '0px'
     # The icons are the art page's, under the art, and out of the window, where the column would be over them
     assert n['view_album'][3][0] is n['view_buttons'] and n['view_buttons'] not in root[3]
     assert [c[2]['name'] for c in n['view_buttons'][3]] == ['img_return', 'img_fav', 'img_more', 'img_playmode']

@@ -432,14 +432,15 @@ static int pl_create(void *db, int id, const char *name) {
         tk_snprintf(title, sizeof title, "%s", name);
     else
         tk_snprintf(title, sizeof title, "Playlist%d", id);
+    int cut = name && strlen(name) >= sizeof title; /* maybe inside a character */
+    if (cut) utf8_mend(title);
     if (!scan_quote(quoted, sizeof quoted, &n, title)) return -1;
     int exists = 0;
     tk_snprintf(sql, sizeof sql, "select count(*) from playlist where id <= 100 and filename=%s",
                 quoted);
     /* As stock, the whole name: a cut one matching would make importPlayList file its songs
      * under -2. */
-    if ((!name || strlen(name) < sizeof title) && sqlite3_exec(db, sql, ple_number, &exists, 0))
-        return -1;
+    if (!cut && sqlite3_exec(db, sql, ple_number, &exists, 0)) return -1;
     if (exists) return -2;
     tk_snprintf(sql, sizeof sql,
                 "insert into playlist values (%d,%s,'','','','',%s,'','',0,0,%d,0,0,0,0,0,0);"
@@ -1064,8 +1065,7 @@ static void pl_rows(widget_t *win) {
     for (int i = 0; marking && i < n; ++i) marks += batch_get_selectitem(i) == 1;
     char words[96];
     widget_t *row[PL_N] = { 0 };
-    int show[PL_N] = { marking,   !marking, !marking && n > 0, marking || !n, marks > 0,
-                       marks > 0, marking };
+    int show[PL_N] = { marking, !marking, !marking && n > 0, 1, marks > 0, marks > 0, marking };
     for (int i = 0; i < count; ++i) {
         widget_t *item = widget_get_child(view, i);
         int action = widget_get_prop_int(item, PL_ACT, 0) - 1;
@@ -1123,8 +1123,8 @@ static void pl_rows(widget_t *win) {
     if (load_rows(&g_menu, view)) {
         int id = widget_get_prop_int(view, SEL, -1);
         /* select mode's rows: Select All, the playlists, its actions; the list's: New, Edit (with
-         * playlists), the playlists. Leaving, Select All goes to the first playlist, an action to
-         * Edit (Import on an empty list). */
+         * playlists), the playlists, Import. Leaving, Select All goes to the first playlist, an
+         * action to Edit (Import on an empty list). */
         if (marking != was)
             id = marking ? (n ? 1 : 0) : id <= 0 ? (n ? 2 : 0) : id <= n ? id + 1 : 1;
         prop(view, COUNT, g_menu.rows);
@@ -1272,7 +1272,7 @@ void playlist_open(widget_t *win, int cd_num) {
 }
 
 /* A playlist cover's hold: New Playlist (edit 0), Select Playlists… (1, Classic's: its select mode)
- * or Import Playlists (2, a toolbar's page's) on this page, the covers closed over it: stock's own
+ * or Import Playlists (2) on this page, the covers closed over it: stock's own
  * button for it, clicked as Classic's rows click it (pl_click; PL_NEW, PL_EDIT, PL_IMPORT). */
 void playlists_edit(int edit) {
     if (coverflow_playlists_close()) pl_click((void *)(long)(PL_NEW + edit), 0);

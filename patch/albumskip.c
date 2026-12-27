@@ -126,6 +126,12 @@ static void *songs_of(void *r) {
     if (t && cls == CLASS_ALBUMS) album_only(t, r, 0);
     return t;
 }
+/* The first of q's songs with a file on the card; q's size when none has one. */
+unsigned first_on_card(void *q) {
+    unsigned i = 0, n = deque_size(q);
+    while (i < n && access(P(deque_at(q, i), REC_PATH), 0)) ++i;
+    return i;
+}
 /* The queue's natural end in List Play (playback.c next_song): with the queue still the album that
  * was loaded, the order's next album with a file on the card replaces it, from its first such
  * song, and 1 has the caller start it. 0 stops, as the end does. A try is one keyed read and one
@@ -140,8 +146,7 @@ int albumskip_next(void) {
     for (unsigned i = live.at + 1, end = i + TRIES; !ok && i < o->n && i < end; ++i) {
         void *one = songs_by_id(&o->id[i], 1), *r = one && deque_size(one) ? deque_at(one, 0) : 0,
              *t = r ? songs_of(r) : 0;
-        unsigned n = t ? deque_size(t) : 0, k = 0;
-        while (k < n && access(P(deque_at(t, k), REC_PATH), 0)) ++k;
+        unsigned n = t ? deque_size(t) : 0, k = t ? first_on_card(t) : 0;
         if (k < n) {
             album_memory(r);
             joining = 1;

@@ -36,6 +36,7 @@ void playback_track_speed(void);         /* a track's start: the folder's speed,
 int playback_start_fits(void);           /* 0: the track at MCL_POS is too long to open */
 int player_no_room(const char *path);    /* tidal.c: path too long for stock's player */
 void xfade_poll(int next, int shuffled); /* crossfade.c */
+void xfade_resumed(void);                /* crossfade.c */
 void btmeta_poll(void);                  /* btmeta.c */
 void up_next_poll(void);                 /* upnext.c: View Queue follows the playing track */
 void up_next_changed(void);              /* refresh the rows after a queue or order edit */

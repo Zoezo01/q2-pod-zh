@@ -46,7 +46,7 @@ After installing the [build requirements](#requirements), run
 tools/check.sh --full 'Q2 Firmware V1.39.zip'
 ```
 
-For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, the firmware compile, clang-tidy and third-party builds to one job each. The sanitised run shares one firmware build and starts a fresh pytest process per test file to release memory between files. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
+For a lighter load on your PC, run `Q2_JOBS=1 tools/check.sh --full`. This runs the release suites one at a time and limits the host C build, the firmware compile, clang-tidy and third-party builds to one job each. The sanitised run shares one firmware build and starts a pytest process for every four test files, two at a time or one with `Q2_JOBS=1`, to release memory between them. An explicit `Q2_THIRDPARTY_JOBS` still takes precedence for third-party builds.
 
 The full check adds a development build, the MIPS tests, the host suites and a sanitised firmware run. It reuses `dist/dev-<hash>` while the build inputs match. Remove that directory to force a rebuild after a toolchain change. The next full check removes builds no check has used for a day.
 
@@ -100,8 +100,10 @@ Development builds also start `q2remote`, a key-gated root shell with screenshot
 
 ## Tests
 
+The C programs that the host suites build live in `test/host_c/` as `.inc` files, not `.c`, so [`tools/format.sh`](../tools/format.sh) leaves their text alone. `test/peq.py`'s are `peq_*.inc`; `test/coverflow.py` joins its `coverflow_*.inc` parts, in order, into one C file, so the parts' statics see each other.
+
 ```sh
-python3 test/peq.py                        # PEQ parser, storage, DSP, EQ page (both tabs), 3EQ filters, player, visualizer FFT and scrobble upload (host cc; player needs -m32 libs, upload libcrypto)
+python3 test/peq.py                        # PEQ parser, storage, DSP, EQ page (both tabs), 3EQ filters, player, visualizer FFT and scrobble upload (host cc; player needs -m32 libs, upload libcrypto, surround recording ffmpeg)
 python3 test/peq.py --captures /tmp/eq --font BUILD/default.ttf  # the same, plus the EQ page's Simple tab in both iPod themes as PNGs
 python3 test/coverflow_position.py          # position pixels, wheel/touch redraw and fade (host cc)
 python3 test/coverflow.py                  # Coverflow art cache and depth renderer (host cc -m32, pthreads)
@@ -173,13 +175,13 @@ python3 test/tracecmp.py /tmp/before.trace /tmp/after.trace
 python3 -m pytest test/fw --basetemp ~/.cache/q2-pytest/fw
 python3 -m pytest test/fw -n logical --dist loadfile --max-worker-restart 0  # the same on every CPU, as GitHub runs it (pip install pytest-xdist==3.8.0)
 Q2_FW_SANITIZE=1 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 LD_PRELOAD=$(cc -print-file-name=libasan.so) \
-    python3 -m pytest test/fw --basetemp ~/.cache/q2-pytest/fw-asan  # AddressSanitizer and UBSan
+    python3 -m pytest test/fw/test_lyrics.py --basetemp ~/.cache/q2-pytest/fw-asan  # AddressSanitizer and UBSan, a few files at a time: the whole suite in one process needs about 14 GB (tools/check.sh --full splits it)
 Q2_FW_STRICT=1 python3 -m pytest test/fw    # fail a test that reaches a stub tools/ doesn't declare, unmocked
 Q2_FW_PSEUDO=1 python3 -m pytest test/fw    # every text tr() knows three times its bytes; with Q2_FW_SANITIZE, what a long translation overflows
 ```
 
 - **Where it writes:** each test opens the built library and closes it afterwards. Only overlapping loads need private copies. A passing test's directory goes (`tmp_path_retention_policy`); a run leaves the session's build, a few MB. pytest's default base is under `/tmp`, which is RAM on many systems, so `--basetemp` on disk is the safer habit. A test that crashes the C (a segfault, a divide by zero) ends the whole run: `-v` names it.
-- **On every CPU:** with [pytest-xdist](https://pytest-xdist.readthedocs.io), `-n logical` starts a worker for each CPU, `--dist loadfile` gives each test file to one worker, in the file's own order, and `--max-worker-restart 0` ends the run at a test that crashes the C, with the test named in the summary. The workers share one build of the library, which the first to need it makes (`conftest.py`'s `library`), and gcovr finds the same lines and branches as one process leaves. Both of `firmware.yml`'s `test/fw` runs go this way.
+- **On every CPU:** with [pytest-xdist](https://pytest-xdist.readthedocs.io), `-n logical` starts a worker for each CPU, `--dist loadfile` gives each test file to one worker, in the file's own order, and `--max-worker-restart 0` ends the run at a test that crashes the C, with the test named in the summary. The workers share one build of the library, which the first to need it makes (`conftest.py`'s `library`), and gcovr finds the same lines and branches as one process leaves. `firmware.yml`'s plain `test/fw` run goes this way; its sanitised one starts a process for every four files, which gives ASan's memory back.
 - **Python:** stock's fixed addresses (0x400000-0xc00000) must be free, so the python has to be position-independent. Debian's and Ubuntu's own `/usr/bin/python3` isn't; one built with the toolchain's default `-pie` (Arch's, Fedora's, `actions/setup-python`'s builds) is. conftest stops with a message on one that isn't.
 - **Mirrors:** `fw.var` checks a ctypes Structure mirror against the symbol's size, so a C struct that changed fails there instead of reading wrong offsets; `host.offsets(obj, type)` reads a struct's offsets from the debug info where a mirror would be fragile.
 - **q2video:** `patch/video.c` is a program of its own on the Q2, so `test/fw/video_host.py` builds it into a library of its own, the same way: the glibc and alsa-lib calls it declares are stubs, and `fw_video_run` runs `main` to its return. `test/fw/test_video.py` answers the stubs as a simulated Q2.

@@ -2558,7 +2558,8 @@ def test_era_key_cmp_is_unsigned(fw, a, b, order):
     assert fw.fn('key_cmp', C.c_int, C.POINTER(C.c_uint), C.POINTER(C.c_uint))(C.c_uint(a), C.c_uint(b)) == order
 
 
-@pytest.mark.parametrize('decade, name', [(1960, b'60s'), (1990, b'90s'), (1900, b'00s'), (2000, b'2000s'), (2010, b'2010s')])
+@pytest.mark.parametrize('decade, name', [(1960, b'60s'), (1990, b'90s'), (1900, b'00s'), (2000, b'2000s'), (2010, b'2010s'),
+                                          (1820, b'1820s'), (1890, b'1890s')])
 def test_era_name(fw, decade, name):
     out = C.create_string_buffer(16)
     assert fw.fn('library_lists__era_name', C.c_char_p, C.c_void_p, C.c_uint, C.c_int)(out, 16, decade) == name
@@ -2747,6 +2748,12 @@ def test_a_long_name_is_cut_and_not_matched(fw):
     made, sql = create(fw, b'n' * 70)
     assert made == 0 and any(b"(0,'" + b'n' * 63 + b"'" in s for s in sql.log)
     assert not any(s.startswith(b'select count') for s in sql.log)
+
+
+def test_a_long_name_cut_inside_a_character_ends_on_a_whole_one(fw):
+    """A name of 40 Cyrillic letters is 80 bytes: cut at 63, its 32nd letter would be half a letter in the file."""
+    made, sql = create(fw, ('я' * 40).encode())
+    assert made == 0 and any(b"(0,'" + 'я'.encode() * 31 + b"'," in s for s in sql.log)
 
 
 def test_no_name_is_playlist_and_its_id(fw):

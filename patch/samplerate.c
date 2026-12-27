@@ -159,7 +159,7 @@ int sr_setting
  */
 static struct {
     char text[16];
-    int used, at, w, clock, title;
+    int used, at, w, clock, title, clock_end;
     unsigned key;
 } rb __attribute__((section(".scratch")));
 
@@ -173,6 +173,17 @@ int bar_rate_stale(void) {
     return 1;
 }
 void bar_rate_room(int used) { rb.used = used; }
+
+/* On blurred Split Home, put the clock just before the live icon group. */
+int bar_clock_end(int split) {
+    widget_t *slot = st.bar_slot, *row = split && slot ? P(slot, W_PARENT) : (void *)0;
+    int end = row ? I(row, W_X) + I(slot, W_X) + I(slot, W_W) - rb.used - STATUS_GAP : 0;
+    if (end < HOME_SPLIT_W + 48) end = 0;
+    /* An icon can move the clock during a paint clipped to the icon's old box. */
+    if (end != rb.clock_end) bar_background_changed();
+    rb.clock_end = end;
+    return rb.clock_end;
+}
 
 /* s's width at px in the face draw_centred draws it in. */
 static int measure(canvas_t *canvas, const unsigned *s, unsigned n, int px) {
@@ -225,7 +236,10 @@ void bar_rate_paint(widget_t *bar, canvas_t *canvas) {
             if (clock) c0 = I(clock, W_X), c1 = c0 + I(clock, W_W);
         }
         /* Only on Home puts the clock where the wordmark starts. */
-        if (st.time_title == TIME_HOME && !st.bar_titled) {
+        if (rb.clock_end) {
+            c1 = rb.clock_end;
+            c0 = c1 - rb.clock;
+        } else if (st.time_title == TIME_HOME && !st.bar_titled) {
             left += rb.clock + (t ? 2 : STATUS_GAP);
             c0 = c1 = left;
         }

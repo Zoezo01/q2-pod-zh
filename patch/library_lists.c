@@ -689,11 +689,12 @@ static int era_closed(void *ctx, event_t *event) {
     if (ctx == era.albums) era.albums = 0, era_free();
     return 0;
 }
-/* A row's name: "60s" to "90s", then "2000s" on, in the language's words; a year on Years. */
+/* A row's name: "60s" to "90s" for the 1900s, every other decade whole ("1820s", "2000s"), in the
+ * language's words; a year on Years. */
 static const char *era_name(char *buf, unsigned size, int at) {
     if (era.tab)
         tk_snprintf(buf, size, "%d", at);
-    else if (at < 2000)
+    else if (at >= 1900 && at < 2000)
         tk_snprintf(buf, size, tr("%02ds"), at % 100);
     else
         tk_snprintf(buf, size, tr("%ds"), at);
@@ -720,6 +721,9 @@ static void *era_songs(void) {
         int n;
         void *songs, *r = era_record(i, &songs, &n);
         failed += n < 0;
+        /* a disc folder is its own row (ALBUM_GROUP), but its album's songs are queued already */
+        for (unsigned j = 0; r && j < deque_size(all); ++j)
+            if (!album_cmp(deque_at(all, j), r)) r = 0;
         if (r && n >= 0) {
             songs = album_tracks_in_order(songs, r);
             for (unsigned j = 0; j < deque_size(songs); ++j)
@@ -755,8 +759,8 @@ static void *era_shuffle_songs(void) {
     if (n < 0) deque_destroy(out), out = 0; /* rows then an error: not the decade's songs */
     return out;
 }
-/* Play All from the first song as a library queue, as Coverflow's All Albums; Shuffle is Shuffle
- * Songs over them; an album opens its tracks in Coverflow. */
+/* Play All from the first song with a file as a library queue, as Coverflow's All Albums; Shuffle
+ * is Shuffle Songs over them; an album opens its tracks in Coverflow. */
 static int era_pick(void *ctx, event_t *event) {
     int i = (int)(long)ctx;
     if (i < 2) {
@@ -765,12 +769,13 @@ static int era_pick(void *ctx, event_t *event) {
             toast(tr("Era unavailable")); /* as a decade's albums: not a card that's away */
             return 0;
         }
-        if (!deque_size(all) || access(P(deque_at(all, 0), REC_PATH), 0))
+        unsigned at = first_on_card(all);
+        if (at == deque_size(all))
             toast(tr("Storage unavailable"));
         else if (i)
             shuffle_play(all);
         else
-            play_folder(all, 0, 0xf001);
+            play_folder(all, (int)at, 0xf001);
         deque_destroy(all);
         return 0;
     }

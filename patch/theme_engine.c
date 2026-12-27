@@ -288,6 +288,7 @@ void light_apply(const int *tm) {
     if (st.light != 2 || card_theme_sets(SETTING_LIGHT) || light_day(tm) == st.light_day) return;
     st.light_day = !st.light_day;
     card_theme_light();
+    if (playing_blur()) np_centred_cover();
     np_fill(0);
     text_inks(window_manager());
     image_manager_unload_all(image_manager());
@@ -303,6 +304,7 @@ void light_now(void) {
 static int boot_battery;
 void theme_fallback(void) {
     st.theme = 0;
+    theme_blur_load(0, "");
     st.battery = boot_battery;
     st.rounded = config_value("IPOD", setting_keys[SETTING_ROUNDED], SETTING_N_CORNERS, 1);
     st.np_centred = config_value("IPOD", setting_keys[SETTING_NPCENTRED], NP_CHOICES, NP_IPOD);
@@ -391,14 +393,14 @@ const scheme_t *scheme(void) {
     return card_theme_row(v == CUSTOM_ACCENT ? &custom[st.theme][light].row
                                              : &(light ? T->light : T->schemes)[v]);
 }
-/* scheme() for code that runs only where the flip is on (flip, red_map's light term), so after
- * ipod_light()'s accent(): the light row, or the card theme's copy of it while it sets a page
- * (card_theme_row), without a second accent() and light_on() on these per-colour paths (a Classic
- * folder paint sets ~470 colours). */
+/* The light row, for code that runs only where the flip is on (flip, red_map's light
+ * term), after ipod_light()'s accent(). While a card theme sets a page it is scheme()'s own
+ * row: card_theme_row keeps one copy per palette, so asking it with another row would rewrite
+ * the one scheme()'s callers hold. Without a page it is read directly (a Classic folder paint
+ * sets ~470 colours). */
 static const scheme_t *light_row(void) {
     const theme_t *T = &themes[st.theme];
-    const scheme_t *s = &T->light[*T->accent_slot];
-    return st.card_page ? card_theme_row(s) : s;
+    return st.card_page ? scheme() : &T->light[*T->accent_slot];
 }
 /* An option the theme does not declare reads 0, its stored key untouched (ponytail: 0 is every
  * hidden option's value today; a theme hiding Home or Battery needs a value per bit). */
@@ -453,14 +455,18 @@ int pinned_set(int target, const char *id) {
     pin_read(id);
     return 1;
 }
-/* The picker's choice: v, and for SHORTCUT_APP the app's id, saved. */
-void shortcut_set(int v, const char *id) {
+/* The picker's choice: v, and for SHORTCUT_APP the app's id, saved first: 0 when refused. */
+int shortcut_set(int v, const char *id) {
     accent();
-    if (v == SHORTCUT_APP) {
-        tk_snprintf(shortcut_id, sizeof shortcut_id, "%s", id);
-        toolsWriteConfig("/mnt/data/config.ini", "IPOD", "SHORTCUT_APP", shortcut_id);
+    if ((v == SHORTCUT_APP &&
+         toolsWriteConfig("/mnt/data/config.ini", "IPOD", "SHORTCUT_APP", id)) ||
+        write_int_config(v, "IPOD", "SHORTCUT")) {
+        toast(tr("Could not save setting"));
+        return 0;
     }
-    write_int_config(st.shortcut = v, "IPOD", "SHORTCUT");
+    if (v == SHORTCUT_APP) tk_snprintf(shortcut_id, sizeof shortcut_id, "%s", id);
+    st.shortcut = v;
+    return 1;
 }
 /* What the Shortcut opens and names: None's card, in Carousel, is the default's.
  * ponytail: Carousel keeps the card (home_card clones in stock's slide_menu, which lays out hidden

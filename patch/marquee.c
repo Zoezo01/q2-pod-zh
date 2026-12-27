@@ -35,8 +35,14 @@ static unsigned edge_chars(canvas_t *c, const unsigned *s, unsigned n, float roo
  * this draw, never the widget's text, range or the string a recycled row passes to a click. */
 int ringnav_marquee_text(widget_t *w, canvas_t *c, const unsigned *text, unsigned length,
                          const rect_t *r, int ellipses) {
-    if (length >= 4 && (w == mq.marq_label || (ellipses && B(w, HSCROLL_ONLY_FOCUS))) &&
-        !I(w, HSCROLL_XOFFSET) && I(w, HSCROLL_TEXT_W) > r->w) {
+    /* Let a long title, artist or album read as a whole word during the
+     * initial hold on Now Playing. Stock scrolls the original tag. */
+    int preview = length >= 4 && !I(w, HSCROLL_XOFFSET) && I(w, HSCROLL_TEXT_W) > r->w;
+    int metadata = preview && card_theme_glass() && st.np_win &&
+                   (w == st.np_title || w == st.np_album ||
+                    (!tk_strcmp(widget_get_prop_str(w, "name", ""), "scrlabel_artist") &&
+                     window_of(w) == st.np_win));
+    if (preview && (metadata || w == mq.marq_label || (ellipses && B(w, HSCROLL_ONLY_FOCUS)))) {
         /* Use stock's end ellipsis through the selected row's initial hold too. */
         if (!pod_value(POD_TITLE_ENDS)) return widget_draw_text_in_rect(w, c, text, length, r, 1);
         const unsigned *s = text;

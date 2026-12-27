@@ -334,7 +334,7 @@ int ringnav_artist_covers(void *list) {
 int ringnav_art_header(char *buf, unsigned size, const char *fmt, const char *album) {
     void *covers = P(pdeq_albumcoverlist, 0);
     unsigned i = (unsigned)I(ALBUMINFO_ROW, 0), n = strlen(album);
-    const char *key = i < deque_size(covers) ? P(deque_at(covers, i), 4) : 0;
+    const char *key = covers && i < deque_size(covers) ? P(deque_at(covers, i), 4) : 0;
     return snprintf(buf, size, fmt,
                     key && !strncasecmp(key, album, n) && key[n] == 0x1f ? key : album);
 }

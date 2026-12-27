@@ -93,9 +93,16 @@ static void vol_flat(widget_t *top, canvas_t *canvas, rect_t *area, int level, i
     rect_t track = { area->x + 40, area->y + area->h / 2 - 2, area->w - 92, 4 }, on = track;
     on.w = vol_part(track.w, level, max);
     if (on.w && on.w < 4) on.w = 4; /* the least it shows is its own round ends */
-    flat_box(canvas, area, TOAST_RGBA, 12);
-    round_fill(canvas, &track, 0x6b6b6b, 2);
-    if (on.w) round_fill(canvas, &on, 0xffffff, 2);
+    if (card_theme_glass()) {
+        glass_panel(top, canvas, area, 13);
+        --track.y;
+        track.h = 6;
+        glass_track(canvas, &track, on.w, flat_on());
+    } else {
+        flat_box(canvas, area, TOAST_RGBA, 12);
+        round_fill(canvas, &track, 0x6b6b6b, 2);
+        if (on.w) round_fill(canvas, &on, 0xffffff, 2);
+    }
     limit_mark(canvas, RGBA(0xffffff), track.x, track.w, track.y + track.h, max);
     paint_art(top, canvas, FLAT_ART "spk_quiet", area->x + 16, area->y + 17);
     paint_art(top, canvas, FLAT_ART "spk_loud", area->x + area->w - 38, area->y + 17);
@@ -190,7 +197,12 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
             area.h = text.y + text.h - y;
         }
         if (custom) {
-            area = (rect_t){ 0, dy, text.w, I(st.np_win, W_H) };
+            /* The touch: 12 to 44 rows each way from the bar's middle, as far as the number's row.
+             * A theme's times can be anywhere, and over the whole page a swipe set the volume. */
+            int from = bar.y + bar.h / 2 - 44, to = from + 56;
+            from += clamp_step(0, 32, text.y - from);
+            to += clamp_step(0, 32, text.y + text.h - to);
+            area = (rect_t){ bar.x, from, bar.w, to - from };
         } else if (beside) {
             int end = bar.y + bh + SCRUB_REFLECT_ROWS;
             area.y = ty < bar.y ? ty : bar.y;
@@ -206,7 +218,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         bar = (rect_t){ x, area.y + (area.h - VOL_PANEL_BAR) / 2, bw, VOL_PANEL_BAR };
         text = (rect_t){ x + bw, area.y, VOL_PANEL_TEXT, area.h };
     }
-    if (I(vol, W_Y) != area.y || I(vol, W_H) != area.h)
+    if (I(vol, W_Y) != area.y || I(vol, W_H) != area.h || I(vol, W_W) != area.w)
         widget_move_resize(vol, area.x, area.y, area.w, area.h);
     widget_set_visible(vol, 0, 0);
     if (label) widget_set_visible(label, 0, 0);
@@ -235,16 +247,29 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         clear_box(top, canvas, &lo);
         if (st.np_remain) clear_box(top, canvas, &hi);
         /* Centred's track is translucent. A moved volume bar can leave progress uncovered. */
-        if (custom || np_centred()) clear_box(top, canvas, &progress);
+        if (card_theme_glass()) {
+            progress.y -= (20 - progress.h) / 2;
+            progress.h = 20;
+            clear_box(top, canvas, &progress);
+        } else if (custom || np_centred())
+            clear_box(top, canvas, &progress);
     } else if (np) {
         clear_box(top, canvas, &area);
     } else {
         /* unsigned, as draw_letter's: 0xd9 << 24 is past INT_MAX */
-        fill_box(canvas, &area, ((unsigned)LETTER_ALPHA << 24) | FILL_RGB, LETTER_RADIUS);
+        if (card_theme_glass())
+            glass_panel(top, canvas, &area, 13);
+        else
+            fill_box(canvas, &area, ((unsigned)LETTER_ALPHA << 24) | FILL_RGB, LETTER_RADIUS);
     }
     /* Pills, like the progress capsule: a non-zero fill is at least round, never a sliver. Over
      * Classic's Now Playing, its own bar. */
-    if (!np || st.np_open_layout != NP_IPOD || !ipod_bar(canvas, bar.x, bar.y, bar.w, w, 0)) {
+    if (card_theme_glass()) {
+        bar.y += (bar.h - 6) / 2;
+        bar.h = 6;
+        glass_track(canvas, &bar, w, flat_on());
+    } else if (!np || st.np_open_layout != NP_IPOD ||
+               !ipod_bar(canvas, bar.x, bar.y, bar.w, w, 0)) {
         fill_box(canvas, &bar,
                  np && np_centred() ? NP_CENT_TRACK : RGBA(np ? TRACK_COLOR : VOL_PANEL_TRACK),
                  bar.h / 2);
@@ -253,10 +278,14 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
         /* Over Now Playing it is the progress bar's own: the accent's fill */
         if (w) fill_box(canvas, &on, RGBA(np ? accent_tone(TONE_LIGHT) : 0xffffff), bar.h / 2);
     }
-    /* Classic's times' paper under the bar, else the band's or panel's white, as the setter shows
-     * it */
-    limit_mark(canvas, beside ? RGBA(scheme()->ink) : ui_ink(0xffffffffu), bar.x, bar.w,
-               bar.y + bar.h, max);
+    /* Classic's times' paper under the bar, else the times' own colour in a theme that gives one,
+     * or the band's or panel's white, as the setter shows it */
+    unsigned ink = np ? card_volume_ink() : 0, own = RGBA(ink & 0xffffff);
+    limit_mark(canvas,
+               beside ? RGBA(scheme()->ink)
+               : ink  ? own
+                      : ui_ink(0xffffffffu),
+               bar.x, bar.w, bar.y + bar.h, max);
     stock_canvas_set_fill_color(canvas, fill);
     if (beside) {
         vol_end(top, canvas, "classic_light_vol_lo", lo.x + lo.w, 1, &bar);
@@ -268,5 +297,7 @@ void vol_paint(widget_t *top, canvas_t *canvas) {
     unsigned s[40], k = 0;
     if (np) k = wide_text(s, 32, tr("Volume")), s[k++] = ' ';
     k += put_num(s + k, (unsigned)clamp_step(0, 999, level));
-    draw_centred(canvas, s, k, &text, px ? px : NP_TIMES_PX, 0xffffffff);
+    unsigned raw = ui_ink_raw(st.raw_ink | !!ink);
+    draw_centred(canvas, s, k, &text, px ? px : NP_TIMES_PX, ink ? own : 0xffffffff);
+    ui_ink_raw(raw);
 }

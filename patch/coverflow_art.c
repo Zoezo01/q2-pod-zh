@@ -1,5 +1,6 @@
 /* The covers' files: stock's and ffmpeg's thumbnails, and Coverflow's art cache. */
 #include "coverflow.h"
+#include "card_sync.h"
 #include "playlist_art.h"
 
 #define CRASH_LOG PEQ_ROOT "/mnt/mmc/q2-crash.log"
@@ -586,7 +587,10 @@ void build_art(const job_t *j) {
     art_path(dst, j->key, "");
     art_path(tmp, j->key, ".tmp");
     unsigned kills = ff_kills, left = FF_WAIT_MS; /* the album's every ffmpeg, so a join's wait */
-    if (album_art(j->track, tmp, j->shared, &left) && !rename(tmp, dst)) return;
+    if (album_art(j->track, tmp, j->shared, &left) && !rename(tmp, dst)) {
+        sync_file(dst); /* its size too: an empty file is the no-art marker */
+        return;
+    }
     unlink(tmp);
     if (cf.cancel) return; /* stopped mid-album: no verdict, the next open retries */
     /* No marker when an ffmpeg run meanwhile never reached its own exit (a refused fork, or killed:

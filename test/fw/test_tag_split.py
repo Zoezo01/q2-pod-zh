@@ -12,7 +12,7 @@ import faults
 from faults import library  # noqa: F401 (a fixture, by name)
 import pytest
 
-from conftest import O, Config, Rows
+from conftest import O, Config, Rows, high_halves, libc
 
 
 @pytest.mark.parametrize('tag, name, artists, want', [
@@ -579,20 +579,16 @@ def test_genres_stay_as_tagged_unless_their_own_switch_is_on(fw, deques, config)
     assert run(fw, deques, 0xf006, tagged) == (3, tagged)
 
 
-_far = [0x1001]
+FAR = iter(high_halves(64))  # this file's (conftest)
 
 
 def far_string(data):
     """A NUL-ended copy at a multiple of 4 GB, above ASan's shadow: the low half of its address is 0, so the 8-byte read
     of a genre row's artist slot, which takes in that half, reads none, as the Q2's 4-byte slot does."""
-    libc = C.CDLL(None)
-    libc.mmap.restype, libc.mmap.argtypes = C.c_void_p, [C.c_void_p, C.c_size_t, C.c_int, C.c_int, C.c_int, C.c_long]
-    for _ in range(64):
-        want, _far[0] = _far[0] << 32, _far[0] + 1
-        if libc.mmap(want, 4096, 3, 0x22 | 0x100000, -1, 0) == want:  # PRIVATE|ANONYMOUS|FIXED_NOREPLACE
-            C.memmove(want, data + b'\0', len(data) + 1)
-            return want
-    raise AssertionError('no page at a multiple of 4 GB')
+    want = next(FAR) << 32
+    assert libc.mmap(want, 4096, 3, 0x100022, -1, 0) == want  # PRIVATE|ANONYMOUS|FIXED_NOREPLACE
+    C.memmove(want, data + b'\0', len(data) + 1)
+    return want
 
 
 def test_the_genres_list_is_split_on_the_genre_rule_with_its_own_switch(fw, deques):

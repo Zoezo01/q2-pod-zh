@@ -86,6 +86,7 @@ Q2 Pod draws Cover Flow using the current theme. Send usable titles and actions 
 | `wifi`, `network`, `bt`, `wifiplay`, `wifihold` | Follow a link, place a Network row, follow Bluetooth, keep Wi-Fi during playback with `wifiplay=1` on a Wi-Fi service, or request `wifi_hold=1` in status. |
 | `bar`, `needs`, `secrets`, `cjkcustom` | Status icon, dependencies, scrobbling credentials and a custom CJK fallback font. |
 | `library`, `places`, `sleep`, `eq` | Request a scan or playlist import, restore playback positions, set a sleep timer or control EQ via `.library`, `.places`, `.sleep` and `.eq`. |
+| `dsp` | Read or change [Playback DSP](#playback-dsp) through the same `.eq` file. |
 | `playlist`, `urls`, `playkept`, `wake`, `now`, `playing` | Start a playlist or URL queue, leave an unchanged `.play` in place, wake a local relay, track a URL queue through `.now` or read the current card path from `/tmp/q2-playing`. |
 | `more`, `goto`, `fav` | Your queue’s menu, album and artist navigation, and favourite changes. |
 | `source`, `nowplaying` | Supply audio and open your source’s Now Playing page from an action. |
@@ -95,6 +96,38 @@ Q2 Pod draws Cover Flow using the current theme. Send usable titles and actions 
 | `audio`, `audio2`, `volume` | Own the output, request it temporarily, or control game volume. |
 
 [Menu examples](internals.md#app-menus) and [capability details](internals.md#app-capabilities) describe the individual requests and replies.
+
+## Playback DSP
+
+Check for `dsp` in `/tmp/q2-addon.caps`. With only `eq`, keep using the existing EQ commands. A DSP request leaves the EQ curve and switch, hardware gain and volume alone.
+
+While your app runs, write a temporary file and rename it to `/tmp/q2-<id>.eq`. Use a fresh sequence of 1 to 23 ASCII letters or digits on the first line, followed by a newline. Put `dsp get` on the second line to read all five settings, or `dsp set` with one or more space-separated choices to change them. This request widens the sound and leaves both headphone settings alone.
+
+```text
+a17
+dsp set width=115 smart=on dynamics=low
+```
+
+Wait for the matching sequence in `/tmp/q2-<id>.eq.done` before sending another EQ or DSP request. The player polls every 500 ms. Both DSP commands return the current settings, including any choices you omitted. In this example Crossfeed was already on Medium.
+
+```text
+a17 ok
+dsp width=115 smart=on dynamics=low crossfeed=medium surround=off
+```
+
+| Key | Accepted values |
+| --- | --- |
+| `width` | `50` to `150` in steps of 5. Normal stereo is `100`. |
+| `smart` | `off`, `on`. Smart Width takes effect above 100%. |
+| `dynamics` | `off`, `low`, `high` |
+| `crossfeed` | `off`, `low`, `medium`, `high`. The level is remembered while Surround plays. |
+| `surround` | `off`, `on`, `paused`. Paused requires a nonzero Crossfeed level. |
+
+Crossfeed and Realistic Surround take turns. Setting a Crossfeed level pauses Surround if it was on. An explicit `surround=on` wins even if the request also sets a level. Use `surround=paused` to restore a pair with Crossfeed in front. Turning off the selected effect resumes the other if remembered.
+
+Send changes when the listener confirms them in your app, not during a drag: each changed setting rewrites the Q2’s settings file. Changes persist across restarts and apply across outputs, even with EQ per Output enabled. The reply describes the controls. Playback still follows the [output and bypass rules](internals.md#crossfeed), and an app playing its own preview handles its own processing.
+
+An error is one line, `<seq> error <reason>`. An unknown key, duplicate key, invalid value or extra line rejects the whole request. While the Stereo Width slider is open, reads show the live preview and requests that set `width` are rejected. A storage error can leave some changes in place. Send a fresh `dsp get` to check before retrying.
 
 ## Audio ownership
 

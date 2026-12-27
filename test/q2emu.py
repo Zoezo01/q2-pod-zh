@@ -3293,6 +3293,10 @@ int ipod_light(void) { return %d; }
 int ipod_square_art(void) { return 0; }
 unsigned time_now_ms(void) { return 0; } /* the fold's clock: fold_at counts back from 0 */
 int pod_value(int i) { return 0; } /* the MIPS machines' own: Fast Navigation off */
+/* Default backgrounds never touch a bitmap. */
+const unsigned char *bitmap_lock_buffer_for_read(void *b) { __builtin_trap(); }
+unsigned bitmap_get_line_length(void *b) { __builtin_trap(); }
+int bitmap_unlock_buffer(void *b) { __builtin_trap(); }
 void cf_thumb_lead(float), cf_thumb_lean(int), cf_thumb_fold(int, unsigned), cf_thumb_enter(int, float, float);
 void cf_thumb_speed(float, float), cf_thumb_held(float, float, float, float, int);
 float cf_thumb_hold(int, float, int);
@@ -5431,16 +5435,6 @@ class HeadsetMachine(Machine):
     def fn(self,name,value=0,gap=0): return self.call(address=payload_syms[name],args=(value,0,0,0),gap=gap)
     def ears(self,mask,gap=100): return self.fn('headset_ears',4|mask,gap)
     def command(self,code,gap=200): return self.fn('headset_command',code,gap)
-
-def ready_gain(m,ready,volume):
-    m.way=1; m.config['BTVOLLINK']='1'; m.word(payload_syms['bt_vol_link'],1)  # Control Device Volume on, read or not
-    for name in ('g_bluetoothflag','bt_linkstatus'): m.byte(syms[name],1)
-    m.word(syms['bt_showcoding'],1); m.byte(syms['g_volume'],volume)
-    m.word(payload_syms['btvol']+4 if 'btvol' in payload_syms else payload_syms['btvol.1'],ready)  # clang may split scalar fields
-
-def conf_open(m):
-    m.top=m.node('window','home_page'); m.stream(); view=m.nodes[m.top]['children'][0]
-    m.click(m.nodes[m.nodes[view]['children'][3]]['children'][0]); m.page=m.top
 
 GATE=syms['check_forbid_play_no_headset']
 def hp_on(m,**state):

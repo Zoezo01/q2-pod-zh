@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot logo size and --dev tag checks; optionally pass the stock ZIP to test packaging with a custom logo and quoted paths too."""
 import io, math, re, sys; sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first: test/build.py must import tools/build.py
-from build import jal, j, ICONS, LABELS, relabel, ROOT, STOCK_EQ, STOCK_PAGES, TAG, dev_tag, jpeg_size, FONT, TAG_C, patch_m4b_cover, TAGLIB, patch_id3_frames, WEB, patch_web, DEFAULT_CONFIG, default_config
+from build import jal, j, ICONS, LABELS, relabel, ROOT, STOCK_EQ, STOCK_PAGES, TAG, dev_tag, jpeg_size, FONT, TAG_C, patch_m4b_cover, TAGLIB, patch_id3_frames, WEB, patch_web, DEFAULT_CONFIG, default_config, DAC_HOOK
 
 logo = (ROOT/'assets/boot-logo.jpg').read_bytes()
 assert jpeg_size(logo) == (320, 375)
@@ -20,8 +20,10 @@ def boot_check():
     from build import BOOT_HOOK, WHEEL_LOG_HOOK, LOG_HOOK, TAKEOVER_FLAG, WIFI_OFF, BOOT_PICK, BOOT_CLIP_MS, STARTUP
     with tempfile.TemporaryDirectory(prefix='q2-boot-') as tmp:
         r = pathlib.Path(tmp)
-        def host(hook):
-            script = hook.decode().replace(' &\n', '\n')
+        def host(hook, *beside):  # beside: the texts whose & stays, run in the background as on the Q2
+            script = hook.decode()
+            for text in beside: script = script.replace(text + ' &\n', text + ' @\n')
+            script = script.replace(' &\n', '\n').replace(' @\n', ' &\n')
             for old in ('/mnt/', '/tmp/mmc_add', TAKEOVER_FLAG, '/usr/bin/q2boot', '/'+STARTUP, '/usr/bin/q2mpris', '/tmp/q2-bt', '/release/bin/demo', '/proc/mounts', '/tmp/q2-demo.log',
                         '/tmp/q2-scan-file', '/tmp/q2-scan.log', '/tmp/q2-art-file', '/tmp/q2-art.log', '/tmp/rtk_init_success', '/tmp/bt_startup'):
                 script = script.replace(old, f'{r}{old}')
@@ -141,6 +143,9 @@ def boot_check():
             assert boot(False, False) == ([str(nested), 'demo'], 'beat') and not beat.exists()
         moved, there = map(int, (r/'started').read_text().split())
         assert moved == there + 1, (moved, there)
+        takeover.write_text('beat')  # its row runs it there too, whatever Boot to says
+        assert boot(True, False, shortcut=1) == (['demo', str(nested), 'demo'], 'beat') and (nested/'q2-beat.log').read_text() == 'exit 0\n'
+        takeover.write_text('rockbox')
         beat.mkdir()
         exe(beat/'q2-beat', f'pwd >> {r}/ran')
         (beat/'q2app').write_text('takeover=1\n')
@@ -198,6 +203,14 @@ def boot_check():
         assert order(True, True) == ['demo']                    # Play/Pause held
         target.write_text('q2pod'); assert order(False, True) == ['demo']; target.unlink()
         assert all(marker.exists() for marker in ready)  # no actual Rockbox execution: leave Bluetooth alone
+        # q2mpris runs beside demo. It is told to end once demo has, and waited for: its player is withdrawn before an app starts
+        q2mpris = '/usr/bin/q2mpris 2>>/tmp/q2-demo.err'
+        was, script = script, host(BOOT_HOOK[1], q2mpris)
+        exe('usr/bin/q2mpris', f'trap "sleep .2; echo mpris-end >> {r}/order; exit" TERM; : > {r}/up; for i in $(seq 200); do sleep .05; done')
+        exe('release/bin/demo', f'for i in $(seq 100); do [ -f {r}/up ] && break; sleep .05; done; rm -f {r}/up; {demo}')
+        assert order(True, True, 81, 1) == ['demo', 'mpris-end', *handover, *session, 'mpris-end']
+        script = was
+        exe('usr/bin/q2mpris', f'echo mpris >> {mpris}; echo old > {record}'); exe('release/bin/demo', demo)
         # Only the marked slot's MP4 starts q2startup. A still needs no player.
         mark, pid = pathlib.Path(f'{r}{BOOT_PICK}'), r/'player.pid'
         clip = pathlib.Path(f'{mark}-b.mp4')
@@ -274,6 +287,15 @@ def boot_check():
         (r/'bin/cp').unlink()
         boot(True, False, status=0); assert card() == [fifth, fourth, third] and not crash.exists()
         for f in logs: f.unlink()
+        # demo starts at once, the log waiting for the card beside it: the card comes only once demo has run
+        was, script = script, host(BOOT_HOOK[1].replace(b'usleep 500000', b'later'), q2mpris, 'rm -f $c\n        )')
+        exe('bin/later', f'sleep .05; [ ! -s {r}/ran ] || echo "/dev/mmcblk0p1 {r}/mnt/mmc vfat rw 0 0" > {mounts}')
+        crash.write_text(fifth); mounts.write_text(''); boot(True, False, status=0)
+        for _ in range(100):
+            if copy.exists() and not crash.exists(): break
+            time.sleep(.05)
+        assert card() == [fifth, False, False] and not crash.exists()
+        script = was; copy.unlink()
         out, cp = logged(139, False)
         assert 'demo exit 139' in out and cp is False
         assert logged(0, True) == (False, False) and logged(143, True) == (False, False)
@@ -874,6 +896,9 @@ def dac_loader(stock, installed):
         config.write_text('[Q2POD]\nDACBOOST=0\n[SYSSET]\n')
         assert load() == stock.replace(pathlib.Path(DAC_CODEC).name.encode(), pathlib.Path(DAC_NO_BOOST).name.encode())
 
+dac_line = b'insmod codec_cs43131.ko a=1 b=2\n'  # stock's own script, in the ZIP, is asked below
+dac_loader(dac_line, dac_line.replace(*DAC_HOOK))
+
 def check_avrcp(daemon):
     """The packaged handlers with one live player and a receiver."""
     import struct
@@ -1393,13 +1418,13 @@ def validate_assets(directory):
     # stores, moved to its exit, and the cold path's clear of the same word; the forced EOF's store, now a hook;
     # the stores of the stop on the thread's other paths, the close handlers, the preload's open;
     # the FLAC seek's gate exit, no-sync scan and near-the-end steps, and the software mixer.
-    from peq import MIXER_VOLUME, MIXER_WORDS
+    from peq import MIXER_VOLUME, MIXER_WORDS, PCM16, PCM16_SCALE, VOLUME_FLOAT
     from peq import VBR_SCAN, EQ_RATE_GATES, MQA_OFF, ID3_CALLS, PAUSE_WAIT, CMD_DONE, IDLE_WAIT, MP3_ALLOC, MP3_FILTER, MP3_CLOSE, MP3_READ, MP3_FILL, USB_BUFFER, DAC_RELEASE, PROBE_STOP, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, PRELOAD_FAIL_STORES, COLD_CLEAR, FORCED_EOF, STOP_SITES, STOP_STORES, STOP_NOPS, STOP_FILL, PRELOAD_CLOSE, FLAC_GATE, SEEK_NOSYNC, SEEK_WORDS, FLAC_META_EOF, MEDIA_INFO_NULL
     old, new = read('stock.squashfs', 'usr/bin/hciplayer'), read('rootfs.squashfs', 'usr/bin/hciplayer')
     off = fileoff(old, VBR_SCAN)
-    words = (*EQ_RATE_GATES, *MIXER_WORDS, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
+    words = (*EQ_RATE_GATES, *MIXER_WORDS, VOLUME_FLOAT, PCM16_SCALE, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
     gates = [fileoff(old, a) for a in (*(a for a, _, _ in (*words, *DAC_RELEASE, *PROBE_STOP, *STOP_SITES, *STOP_STORES, STOP_FILL, *PRELOAD_CLOSE, FORCED_EOF, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, COLD_CLEAR, FLAC_GATE, SEEK_NOSYNC)), *ID3_CALLS, MP3_ALLOC, MP3_FILTER, MP3_READ,
-                                       IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0], MIXER_VOLUME[0])]
+                                       IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0], MIXER_VOLUME[0], PCM16[0])]
     # The FLAC fast paths (tools/peq.py flac_words, on by default) patch hciplayer's sync calls and LPC/output pointers.
     from peq import flac_words
     ps = symbols(directory/'peq'/'peq.elf')

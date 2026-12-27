@@ -16,6 +16,7 @@ import pytest
 
 import build
 import ipod
+import keyboards
 import theme
 
 
@@ -758,6 +759,19 @@ def test_keyboard_plus_key_reaches_extra_letters_in_both_cases(code, extra, capi
                 available |= typed(marks)
                 assert 'page:' + page in key_names(marks)
             assert set(letters) <= available
+
+
+@pytest.mark.parametrize('full', [False, True])
+@pytest.mark.parametrize('code', sorted(keyboards.ALPHABETS))
+def test_every_letter_of_an_extra_layout_can_be_typed_in_both_cases(code, full):
+    """On the large keys, the typewriter rows and the + pages, of 27 letters each: Vietnamese fills three."""
+    layout = keyboards.ALPHABETS[code]
+    pages = t9_pages(ipod.decode(build.english_ui(f'kb_{code}{"_full" * full}.bin', ipod.encode(stock_t9()))))
+    shifted = layout.shifted or keyboards.upper(code, layout.rows)
+    for page, letters in [(f'lower_{code}', layout.rows + layout.marks), (f'upper_{code}', shifted + keyboards.upper(code, layout.marks))]:
+        for size in ('', '_full') if page + '_full' in pages else ('',):
+            plus = [typed(rows) for name, rows in pages.items() if re.fullmatch(page + size + r'_\d+', name)]
+            assert set(letters) - {' '} <= typed(pages[page + size]).union(*plus)
 
 
 def test_keyboard_combining_marks_type_only_the_mark_on_the_dotted_circle():

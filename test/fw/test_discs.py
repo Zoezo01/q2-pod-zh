@@ -7,6 +7,7 @@ import struct
 import pytest
 
 from conftest import Config, Files, O, libc
+from test_card_theme import parse, theme_file
 from test_nav_display_library import Rows, Ui, theme_of, default_layout, geometry, stand_in  # noqa: F401  the last three are fixtures
 from test_language import COPY, lang, lines  # noqa: F401  lang is a fixture
 
@@ -234,6 +235,85 @@ def test_the_album_page_s_layouter_ends_the_title_before_the_caption(fw, ui, st,
     assert widths[1] - widths[0] == cap.box[2] + SPACING
 
 
+@pytest.mark.parametrize('album, track, number', [(b'One', 7, '7'), (b'One', 0, '2'), (b'', 7, None)])
+def test_album_numbers_share_the_hidden_artist_box_and_leave_disc_room(fw, ui, st, geometry, default_layout, album, track, number):  # noqa: F811
+    rows = Rows(fw, ui, st, geometry, theme=b'4', geom='GEOM_COMPACT')
+    fw.fn('theme', C.c_void_p)()
+    assert parse(fw, theme_file(b'album header'))
+    assert fw.fn('card_theme_album_header', C.c_int)()
+    classinfo(fw, ALBUM)
+    songs = Songs(fw)
+    songs.show([1, 2], album)
+    C.c_int.from_buffer(songs.recs[1], O['REC_TRACK']).value = track
+    button = rows.row(32, ('view', (0, 0, 327, 32), 'view_info', [
+        ('hscroll_label', (0, 4, 319, 24), 'labeltrack_1'), ('hscroll_label', (0, 8, 300, 16), 'labelartist_1')]))
+    button.box = (20, 0, 335, 32)
+    item = ui.add('list_item', None, (0, 32, 375, 32))
+    item.children.append(button)
+    fw.mock('albuminfo_row', lambda *_: 0)
+    fw.fn('ringnav_album_row', C.c_int, C.c_void_p, C.c_int)(item.addr, 1)
+    for _ in range(2):
+        rows(button)
+        title, label = button.children[0].children
+        assert (label.text if label.visible else None) == number
+        assert title.box[0] == (36 if number else 0)
+        if number:
+            assert label.box[0] + label.box[2] <= title.box[0]
+            assert caption_of(button).text == 'Disc 2'
+            assert title.box[0] + title.box[2] == button.children[0].box[2]
+
+
+@pytest.mark.parametrize('n, year', [(1, None), (3, 2024)])
+def test_album_header_uses_stock_art_and_moves_the_list_only_once(fw, ui, stand_in, n, year):  # noqa: F811
+    Config(fw, THEME=b'4')
+    classinfo(fw, ALBUM)
+    stand_in(O['ALBUMINFO_ROW'], struct.pack('<i', 0))
+    songs = Songs(fw)
+    songs.show([1] * n)
+    by = C.create_string_buffer(b'Band')
+    fw.var('fw_ctx_artist_type', C.c_int).value = 1
+    C.c_void_p.from_buffer(songs.recs[0], O['REC_ALBUM_ARTIST']).value = C.addressof(by)
+    C.c_int.from_buffer(songs.recs[0], O['REC_ID']).value = 37
+    win = ui.window('albuminfo_page', (0, 26, 375, 294))
+    action = ui.add('view', win, (0, 0, 375, 32), 'view_navbar_allplay')
+    listing = ui.add('list_view', win, (0, 32, 375, 262), 'list_view')
+    fw.mock('toolsMd5String', lambda s, out, size, *_: C.memmove(out, b'cover\0', 6))
+    fw.mock('widget_load_image', lambda *_: 0 if year else -1)
+
+    def query(db, sql, callback, ctx, *_):
+        if callback and year:
+            assert C.string_at(sql).endswith(b'from songtable where id=37')
+            call = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.POINTER(C.c_char_p), C.c_void_p)(callback)
+            return call(ctx, 1, (C.c_char_p * 1)(str(year).encode()), None)
+        return 0
+    fw.mock('sqlite3_open', lambda path, db, *_: C.c_void_p.from_address(db).__setattr__('value', 0xdb) or 0)
+    fw.mock('sqlite3_exec', query)
+    show = fw.fn('album_header', C.c_int, C.c_void_p, C.c_void_p)
+    for _ in range(2):
+        assert show(win.addr, action.addr)
+        assert action.box == (0, 94, 375, 32) and listing.box == (0, 126, 375, 168)
+        assert win.children[2].props['image'] == (b'file:///mnt/mmc/.sldp/cover1.jpg' if year else b'default_album_big')
+        assert [w.text for w in win.children[3:]] == ['Album', 'Band', '2024 · 3 songs' if year else '1 song']
+        assert len(fw.calls('toolsMd5String')) == 1
+    assert len(fw.calls('widget_add_timer')) == (0 if year else 1)
+    if not year:
+        art = win.children[2]
+        timer = C.create_string_buffer(O['TIMER_CTX'] + C.sizeof(C.c_void_p))
+        C.c_void_p.from_buffer(timer, O['TIMER_CTX']).value = art.addr
+        tick = fw.fn('album_header__album_art_ready', C.c_int, C.c_void_p)
+        cache, path = Files(fw), '/mnt/mmc/.sldp/cover1.jpg'
+        assert tick(timer) == 8 and len(fw.calls('widget_load_image')) == 1
+        cache.files[path] = b'partial'
+        assert tick(timer) == tick(timer) == 8 and len(fw.calls('widget_load_image')) == 2
+        assert art.props['image'] == b'default_album_big'
+        cache.files[path] += b'complete'
+        fw.mock('widget_load_image', lambda *_: 0)
+        assert tick(timer) == 7 and art.props['image'] == b'file:///mnt/mmc/.sldp/cover1.jpg'
+        cache.files.clear()  # an album without one: the looking ends
+        art.props['_looks'] = 0
+        assert [tick(timer) for _ in range(31)] == [8] * 30 + [7]
+
+
 def test_go_to_album_s_pooled_button_takes_the_caption_of_the_row_it_shows(fw, ui, st, geometry):  # noqa: F811
     """A recycled button: each bind writes its row's caption, or hides it; the text's boxes give up what it takes and
     get it back; another list of the same length is read anew, as nothing of a list is kept."""
@@ -373,3 +453,34 @@ def test_classic_s_panel_puts_the_caption_left_of_a_song_s_length_and_keeps_the_
             x, _, w, _ = struct.unpack_from('<4i', ui.blocks[cap])
             time_x, title_x = (struct.unpack_from('<i', ui.blocks[k])[0] for k in (time, title))
             assert ui.text[time] == '3:45' and x + w == time_x - 8 and title_x == 12
+
+
+@pytest.mark.parametrize('cls, everything, album, header', [(ALBUM, 0, b'Album', True), (0xff11, 1, b'Album', False), (ALBUM, 0, b'', False)],
+                         ids=['album', "an artist's All", 'Unknown'])
+def test_the_header_comes_with_a_single_album_s_page_and_names_the_bar(fw, ui, st, stand_in, cls, everything, album, header):  # noqa: F811
+    """docs/internals.md: an artist's All list and the Unknown album keep the usual rows."""
+    Config(fw, THEME=b'4')
+    st('geom').value = fw.fn('theme_geom', C.c_int, C.c_void_p)(fw.fn('theme', C.c_void_p)())
+    assert parse(fw, theme_file(b'album header'))
+    classinfo(fw, cls, everything)
+    stand_in(O['ALBUMINFO_ROW'], struct.pack('<i', 0))
+    songs, by = Songs(fw), C.create_string_buffer(b'Band')
+    songs.show([1, 1], album)
+    fw.var('fw_ctx_artist_type', C.c_int).value = 1
+    C.c_void_p.from_buffer(songs.recs[0], O['REC_ALBUM_ARTIST']).value = C.addressof(by)
+    fw.mock('toolsMd5String', lambda s, out, size, *_: C.memmove(out, b'cover\0', 6))
+    fw.mock('widget_load_image', lambda *_: 0)
+    bar = ui.add('hscroll_label', ui.window('system_bar', (0, 0, 375, 26)), (142, 0, 91, 26))
+    st('bar_title', C.c_void_p).value = bar.addr
+    playing, win = [ui.window(name, (0, 26, 375, 294)) for name in ('playing_page', 'albuminfo_page')]
+    ui.add('hscroll_label', ui.add('view', win, (0, 0, 375, 32), 'view_navbar'), (0, 0, 300, 32)).text = 'Tracks'
+    action = ui.add('view', win, (0, 0, 375, 32), 'view_navbar_allplay')
+    listing = ui.add('list_view', win, (0, 32, 375, 262), 'list_view')
+    usual, sync = len(win.children), fw.fn('bar_title_sync', None, C.c_void_p)
+    for page, title in ((win, 'Album' if header else 'Tracks'), (playing, 'Now Playing')) * 2:
+        fw.mock('window_manager_get_top_window', lambda *_: page.addr)
+        sync(page.addr)
+        assert bar.text == title
+        assert (action.box, listing.box) == (((0, 94, 375, 32), (0, 126, 375, 168)) if header else
+                                             ((0, 0, 375, 32), (0, 32, 375, 262)))
+        assert len(win.children) == usual + (4 if header else 0)  # the art, the album, its artist and its songs

@@ -172,7 +172,7 @@ class Player:
         KernelEmu.transport = transport
         KernelEmu.reads = 0
         self.e = e = KernelEmu(player, root, work, log=work/'player.log', fsmap={'/mnt/mmc': str(aud)}, auth_off=True)
-        for name in 'mnt_data_peq-active', 'tmp_q2xfade', 'tmp_q2press', 'tmp_q2nightlisten':
+        for name in 'mnt_data_peq-active', 'tmp_q2xfade', 'tmp_q2press', 'tmp_q2nightlisten', 'tmp_q2crossfeed':
             (e.tmp/name).unlink(missing_ok=True)
         self.excess, self.jumped, self.looks = None, 0, 0
         e.watch_fn(ps['ao_write'], self.first_write)
@@ -525,8 +525,31 @@ for name, mode, way, rate, eq in [('gain.mp3', 2, 1, 48000, False), ('gain.flac'
     repeat, _ = mixed(name, mode, 100, [full] * 3, way, rate, eq)
     assert any(ref) and repeat == ref, (name, mode, way, rate, eq)
     _, steps = mixed(name, mode, 45, [full, low, full], way, rate, eq)
-    assert steps[1::2] == loud[1::2], (name, mode, way, rate, eq)
+    for x, y in zip(steps[1::2], loud[1::2]):  # each play's own dither, under 1.5 of 16 bits either way
+        assert len(x) == len(y) and max(abs(v - w) for v, w in zip(x, y)) <= 3 << 8 * x.itemsize - 16, (name, mode, way, rate, eq)
     for i in (0, 2): assert 0.08 < sample_peak(steps[i]) / sample_peak(loud[i]) < 0.10, (name, mode, way, rate, eq, i)
+
+# The EQ's limiter (peq_player.c eq_limit): the tone, half of full scale, passes it 9 dB up. It comes out a sine just under
+# it, a clipped one's rms being well over 0.8 of its peak, and at a low software volume, which leaves it room, untouched.
+def preset(preamp, *bands):  # peq_preset, the preamp as picked
+    rows = [*bands, *[(1, 0, 1000, 0, 1)] * (30 - len(bands))]
+    return struct.pack('<2id', len(bands), 0, preamp) + b''.join(struct.pack('<2i3d', *b) for b in rows) + struct.pack('<dH6B', 0, 2, *[0] * 6)
+def boosted(way, level):
+    p = heard(way, None, level)
+    (p.e.tmp/'mnt_data_peq-active').write_bytes(b'Q2PEQ03\0' + struct.pack('<2i', 2, 0) + preset(0, (1, 0, TONE, 9, 0.7)) + preset(0, *[(1, 0, 1000, 0, 1)] * 3))
+    p.e.send_cmd('{mcl-seteq\\0|0|0|0|0|0|0|0|0|0|1}')
+    p.run(0.05)
+    p.song('gain.flac')
+    p.run(1.2)
+    s = p.e.pcm.samples()
+    return tone(s[len(s) // 2:], p.e.pcm.rate)
+for way in (0, 1, 2):
+    f, rms, peak = boosted(way, 100)
+    assert abs(f - TONE) < 2 and 0.98 < peak <= 1 and abs(rms / peak - 0.707) < 0.02, (way, f, rms, peak)
+    if not way: continue  # the jacks' volume is the DAC's
+    f, rms, peak = boosted(way, 45)
+    assert abs(peak - 0.5 * 10**0.45 * 0.09) < 0.002 and abs(rms / peak - 0.707) < 0.02, (way, f, rms, peak)
+print('EQ over full scale: limited, still a sine, on the jacks, Bluetooth and USB; at a low software volume, untouched.')
 
 _, off = mixed('gain.mp3', 0, 100, [])
 _, on = mixed('gain.mp3', 2, 100, [(100, 0), (0, 100), (0, 0), (75, 25), (25, 75), full])
@@ -537,6 +560,9 @@ for part, pair in zip(on[1:], [(1, 0), (0, 1), (0, 0), (0.55, 0.05), (0.05, 0.55
     for c, want in enumerate(pair):
         got = sample_peak(part[c::2])
         assert (abs(got / album - want) < 0.01 if want else got == 0), (pair, c, got)
+# Stock's integer volume was silent at 1 and the same at 2 and 3: the filter takes floats (tools/peq.py VOLUME_FLOAT).
+_, low = mixed('gain.mp3', 0, 100, [(n, n) for n in (1, 2, 3)])
+for n, part in enumerate(low[1:], 1): assert abs(sample_peak(part) / sample_peak(low[0]) - n * 0.002) < 0.0002, (n, sample_peak(part))
 print('Software volume, repeated and switched: ReplayGain and EQ keep float, the balance and mute hold, plain 24-bit returns intact.')
 
 ROUTES = (1, None), (1, 96000), (2, None)  # Bluetooth at AAC's and SBC's 48 kHz, at LDAC's 96 kHz; a USB DAC
@@ -577,7 +603,8 @@ for transport in (None, 96000):
         s, rate = pcm.samples(), pcm.rate
         change = int(LONG.get(first, SECONDS) * rate)
         frames = len(written(pcm.chunks)) // pcm.bytes()
-        assert abs(frames - change - SECONDS * rate) < 64, (transport, first, frames)
+        # Each file's resampler keeps its last 16 frames of input, up to 35 at 96 kHz.
+        assert abs(frames - change - SECONDS * rate) < 72, (transport, first, frames)
         for part in s[:change], s[change:]:
             f, rms, peak = tone(part, rate)
             assert abs(f - TONE) < 2 and abs(rms / peak - 0.707) < 0.03, (transport, first, f, rms, peak)
@@ -604,6 +631,24 @@ for way, transport in ROUTES:
             frames = len(data) // pcm.bytes() - lead
             assert abs(frames - SECONDS * pcm.rate) < 64, (way, transport, second, frames)  # the resampler's few short of a file
 print('Bluetooth and USB: Gapless off, another bit depth and channels reopen, with what the buffer held drained first, tone and level right on both sides.')
+def as_preload(pcm, other):
+    """Every frame in its place. Not bytes: the mix's gains are exact at each block's start, and the routes cut blocks apart, a 16-bit LSB at most, and a 16-bit output's dither moves each play up to 1.5. Bluetooth's resampler may keep a few more of the very last frames, by where the last blocks were cut."""
+    x, y = pcm.samples(), other.samples()
+    return abs(len(x) - len(y)) < 16 and all(abs(v - w) < 5 / 32768 for v, w in zip(x, y))
+# The same tone twice. A reopened PCM starts Crossfeed and the resampler from rest,
+# whether Gapless was turned off for the next song or the buffer ran dry first.
+for way, transport in ROUTES:
+    for gapless in (0, 1):
+        p = heard(way, transport)
+        (p.e.tmp/'tmp_q2crossfeed').write_bytes(struct.pack('<i', 2))
+        p.e.send_cmd('{mcl-seteq\\0|0|0|0|0|0|0|0|0|0|1}')
+        p.song('a44.flac')
+        assert p.until(p.ended, 8)
+        if gapless: p.run(0.85)
+        p.song('b44.flac', gapless)
+        p.run(SECONDS + 0.8)
+        first, second = p.e.streams
+        assert any(first.samples()) and as_preload(second, first), (way, transport, gapless)
 # A DAC fixed at 48 kHz: two different file rates, no change at the DAC.
 p = heard(2, 48000)
 p.cold('a44.flac', 'b48.flac', marked=False)
@@ -644,10 +689,6 @@ def fade_over(way, transport, first, second, preload=False):
     p.run(4)
     assert total[0] > 40000, (way, transport, first, total)
     return p
-def as_preload(pcm, other):
-    """Every frame in its place. Not bytes: the mix's gains are exact at each block's start, and the routes cut blocks apart, a 16-bit LSB at most."""
-    x, y = pcm.samples(), other.samples()
-    return len(x) == len(y) and all(abs(v - w) < 2**-14 for v, w in zip(x, y))
 def holes(s):
     run = worst = 0
     for v in s:

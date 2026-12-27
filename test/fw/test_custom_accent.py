@@ -9,7 +9,9 @@ import host
 from conftest import Config, Files, O, rgba
 from test_card_theme import scheme
 from test_card_theme_colors import ratio
-from test_nav_display_library import Ui, appearance, button_of, free, pick, picks, readings, remember_looks, theme_of, theme_picker, writes
+from test_nav_display_library import (COMPACT, PICK, Prompts, ThemeCard, Ui, appearance, button_of, free, pick, picks, readings,
+                                      remember_looks, theme_of, theme_picker, theme_txt, writes)
+from test_nav_display_library import tap as tap_row
 from test_nav_paint import Canvas, bitmaps, image_add, px, strings  # noqa: F401
 from test_nav_painters import Page, text_ink
 
@@ -183,6 +185,27 @@ def test_a_custom_accent_comes_back_with_its_theme(fw):
     assert fw.fn('accent', C.c_int)() == CUSTOM and scheme(fw)[0][0] == shown
     kept = dict(line.split('=') for line in disk.files[INI].decode().splitlines() if '=' in line)
     assert {k: kept[k] for k in mine} == {k: str(v) for k, v in saved('MINIMAL_ACCENT', mixed).items()}
+
+
+def test_a_custom_accent_is_saved_again_before_the_restart_into_its_theme(fw, st):
+    """Two installed themes on one base share its accent key: Custom is the same number in both, so the colour tells."""
+    mine, theirs = 0x3a7bd5, 0x112233
+    slate, ember = (theme_txt(name=n) for n in (b'Slate', b'Ember'))
+    card = ThemeCard(fw, [('slate', slate), ('ember', ember)], {PICK: ember, INI: config(saved('ACCENT', theirs))})
+    ui, page, _ = theme_picker(fw, THEME=COMPACT, THEME_ID=b'ember', **saved('ACCENT', theirs))
+    values = remember_looks(fw, THEME_ID=b'slate', **saved('ACCENT', mine))
+    recolour, theme = fw.fn('custom_cache', None, C.c_void_p, C.c_uint), fw.fn('theme', C.c_void_p)()
+    recolour(theme, mine)
+    fw.fn('theme_remember', None)()  # as Slate was left
+    values.update({k.encode(): b'%d' % v for k, v in saved('ACCENT', theirs).items()})
+    values[b'THEME_ID'] = b'ember'
+    recolour(theme, theirs)
+    Prompts(fw, 10, st)
+    at_restart = []
+    fw.mock('stock_reboot_trampoline', lambda *_: at_restart.append(card.files[INI].decode()))
+    tap_row(ui, page, 'Slate')
+    kept = dict(line.split('=') for line in at_restart[0].splitlines() if '=' in line)
+    assert {k: kept[k] for k in saved('ACCENT', mine)} == {k: str(v) for k, v in saved('ACCENT', mine).items()}
 
 
 def test_wheel_grid_and_exact_hex_in_both_halves_and_auto(fw, st):

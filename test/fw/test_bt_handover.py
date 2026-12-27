@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from conftest import O, Files
-from test_nav_loop import bt_link, hand_over, toasts
+from test_nav_loop import hand_over, toasts
+from test_output_volume import bt_link
 
 COMMAND = b'head -c 32768 /dev/zero | aplay -q -D bluealsa -t raw -f S16_LE -r 48000 -c 2'
 PID = 4321

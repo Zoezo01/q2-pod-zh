@@ -180,7 +180,7 @@ def saturation(p):
 RED_PX, WHITE, CLEAR = px(STOCK_RED), (255, 255, 255, 255), (0, 0, 0, 0)
 
 
-@pytest.mark.parametrize('name, look', [(b'list_baidu', MINIMAL), (b'list_into', MINIMAL),
+@pytest.mark.parametrize('name, look', [(b'list_album', MINIMAL), (b'list_into', MINIMAL),
                                        (b'img_flac', CLASSIC), (b'file:///mnt/mmc/.q2apps/radio/icon.png', MINIMAL)])
 def test_an_icons_stride_is_read_at_most_once_per_pass(fw, bitmaps, name, look):
     theme(fw, look, MINIMAL_ACCENT=str(IVORY))
@@ -351,30 +351,6 @@ def test_another_minimal_accent_keeps_the_list_marks_white(fw, bitmaps):
     bm = bitmaps(fw, [[WHITE]])
     image_add(fw, b'list_into', bm)
     assert bm.rows() == [[WHITE]]
-
-
-def test_baidu_s_square_is_cut_to_a_disc(fw, bitmaps):
-    """Cut to one as wide as the square, its edge soft at the square's sides."""
-    theme(fw, MODERN, ACCENT=str(TIDAL))
-    bm = bitmaps(fw, fill(12, 12, WHITE))
-    image_add(fw, b'list_baidu', bm)
-    alpha = [[p[3] for p in row] for row in bm.rows()]
-    assert alpha[0][0] == alpha[0][11] == alpha[11][0] == alpha[11][11] == 0  # its corners gone
-    assert alpha[5][5] == alpha[6][6] == 255 and 0 < alpha[6][0] < 255  # its middle kept, its edge soft
-    assert alpha[6][6:] == sorted(alpha[6][6:], reverse=True)  # falling outwards
-    assert all(row == row[::-1] for row in alpha) and alpha == [list(r) for r in zip(*alpha)]  # round
-    assert all(p[:3] == (255, 255, 255) for row in bm.rows() for p in row)
-
-
-def test_minimal_greys_baidu_inverted(fw, bitmaps, scheme):
-    """Its white square becomes the grey disc and the blue logo white, as its neighbours' discs and glyphs."""
-    theme(fw, MINIMAL, MINIMAL_ACCENT=str(TIDAL))
-    rows = fill(12, 12, WHITE)
-    rows[6][6] = (0x20, 0x60, 0xff, 255)
-    bm = bitmaps(fw, rows)
-    image_add(fw, b'list_baidu', bm)
-    grey = scheme('chevron') & 255
-    assert bm.get(6, 6) == WHITE and bm.get(3, 6) == (grey, grey, grey, 255) and bm.get(0, 0)[3] == 0
 
 
 def test_minimal_s_navigation_icons_are_grey_after_the_accent(fw, bitmaps):

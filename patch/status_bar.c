@@ -113,6 +113,10 @@ int bar_repaint(const void *info) {
     return 0;
 }
 
+void bar_background_changed(void) {
+    if (!st.bar_timer) st.bar_timer = timer_add(bar_repaint, 0, 0);
+}
+
 /* The bar's title's place, where the lock screen's date sits on the bar: its text's first column
  * (an hscroll_label keeps 2 px each side of its box) and its row, set for bar_px. */
 int bar_title_x(void) { return st.bar_title ? I(st.bar_title, W_X) + 2 : 0; }
@@ -148,6 +152,9 @@ static unsigned battery_now(void) {
 }
 /* That key now, for a screen that repaints itself when it changes (the lock screen's tick). */
 unsigned bar_battery_key(void) { return st.bar_icon && st.bar_pct ? battery_now() : 0; }
+/* Raised controls use a 24 x 14 body and a two-pixel terminal. */
+#define ROUND_BATT_W 24
+
 /* The status bar's codec badge, then the Battery setting (docs/ipod.md#status-bar-and-clock):
  * view_battery paints the charge-level icon, the percentage, both, or the percentage inside, sized
  * to its ink so every gap is STATUS_GAP, and the icon wherever the group's ink would reach more
@@ -183,8 +190,9 @@ void bar_sync(widget_t *bar) {
                            I(st.bar_wifi, W_H));
     int classic_row = T->font_px[ROLE_BAR] != 0, /* the set's bar holds the title: its layout */
         classic_light = B->painter[PAINT_BATTERY] == BATT_CLASSIC_LIGHT,
-        body =
-            classic_light ? bar_geom_val(V_BATT_W) + 1 : BATT_BODY_W, /* its soft edge's column */
+        body = classic_light         ? bar_geom_val(V_BATT_W) + 1
+               : card_theme_raised() ? ROUND_BATT_W
+                                     : BATT_BODY_W, /* its soft edge's column */
         inside = classic_light ? body : BATT_INSIDE_W;
     /* the widest the face in use draws it: Classic's 100% is 37 px, which fits beside Bluetooth,
      * Wi-Fi and the play state where BATT_PCT_W, the stand-in, did not */
@@ -388,7 +396,13 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
-    const int bw = inside ? BATT_INSIDE_W : BATT_BODY_W, bh = inside ? BATT_INSIDE_H : BATT_BODY_H,
+    int rounded = !inside && card_theme_raised();
+    const int bw = inside    ? BATT_INSIDE_W
+                   : rounded ? ROUND_BATT_W
+                             : BATT_BODY_W,
+              bh = inside    ? BATT_INSIDE_H
+                   : rounded ? 14
+                             : BATT_BODY_H,
               nh = BATT_NUB_H, y = batt_top(w, bh);
     if (inside) {
         /* Clip the fill and its digits together. Both halves use final colours, so a
@@ -419,13 +433,25 @@ void paint_battery(widget_t *w, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
         return;
     }
-    canvas_set_fill_color(canvas, color);
-    canvas_fill_rect(canvas, 1, y, bw - 2, 1);
-    canvas_fill_rect(canvas, 1, y + bh - 1, bw - 2, 1);
-    canvas_fill_rect(canvas, 0, y + 1, 1, bh - 2);
-    canvas_fill_rect(canvas, bw - 1, y + 1, 1, bh - 2);
-    canvas_fill_rect(canvas, bw, y + (bh - nh) / 2, BATT_NUB_W, nh);
-    canvas_fill_rect(canvas, 2, y + 2, (bw - 4) * (key & 2 ? 100 : level) / 100, bh - 4);
+    if (rounded) {
+        unsigned ink = ipod_light() ? 0 : 0xffffff, edge = 0x90u << 24 | ink;
+        int width = ((bw - 6) * (key & 2 ? 100 : level) + 50) / 100;
+        round_ring(canvas, &(rect_t){ 0, y, bw, bh }, 4, edge);
+        bar_rect(canvas, edge, bw + 1, y + 5, 1, 4);
+        if (level || key & 2) {
+            if (width < 2) width = 2;
+            round_fill(canvas, &(rect_t){ 3, y + 3, width, bh - 6 }, key & 3 ? rgb : ink,
+                       width < 4 ? 0 : 2);
+        }
+    } else {
+        canvas_set_fill_color(canvas, color);
+        canvas_fill_rect(canvas, 1, y, bw - 2, 1);
+        canvas_fill_rect(canvas, 1, y + bh - 1, bw - 2, 1);
+        canvas_fill_rect(canvas, 0, y + 1, 1, bh - 2);
+        canvas_fill_rect(canvas, bw - 1, y + 1, 1, bh - 2);
+        canvas_fill_rect(canvas, bw, y + (bh - nh) / 2, BATT_NUB_W, nh);
+        canvas_fill_rect(canvas, 2, y + 2, (bw - 4) * (key & 2 ? 100 : level) / 100, bh - 4);
+    }
     if (st.batt_mode == 2) {
         int x = bw + BATT_NUB_W + BATT_GAP;
         rect_t r = { x, 0, I(w, W_W) - x, I(w, W_H) };
@@ -540,6 +566,10 @@ void bar_title_sync(widget_t *win) {
         t = bar_title_of(win, &st.title_lbl);
         /* a page may have Songs' action bar: only a set with action_row looks */
         if (geom_val(V_ACTION_ROW)) st.action_view = widget_lookup(win, "view_navbar_allplay", 0);
+        if (st.action_view && card_theme_album_header() && album_header(win, st.action_view)) {
+            t = tr("Album");
+            st.title_lbl = (void *)0;
+        }
         if (st.title_lbl) widget_on(st.title_lbl, EVT_DESTROY, title_gone, st.title_lbl);
     } else {
         if (!st.title_lbl) return;

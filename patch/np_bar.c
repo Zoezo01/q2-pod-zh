@@ -16,6 +16,11 @@ static const int time_w[2][3] = { { NP_IPOD_TIME_W1, NP_IPOD_TIME_W2, NP_IPOD_TI
  * takes the rest, mirrored. */
 static int ipod_bar_x(int sec) {
     const int c = np_centred(), *w = time_w[c];
+    if (c && card_theme_glass()) {
+        /* The 16 px times keep their outer margins and the art's alignment
+         * for a short song. Longer times take space from both ends equally. */
+        return NP_CENT_BAR_X + (sec < 600 ? 0 : sec < 3600 ? 8 : 20);
+    }
     return bar_x0[c] - w[0] + w[sec < 600 ? 0 : sec < 3600 ? 1 : 2];
 }
 
@@ -25,9 +30,11 @@ static int ipod_bar_x(int sec) {
  * repaints where it was and where it goes, so the caller is outside a paint, which loses its
  * invalidates (#116). */
 void ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec) {
-    if (sec <= 0) return;
     const int c = np_centred();
+    int glass = c && card_theme_glass();
+    if (sec <= 0 && !glass) return;
     int x = ipod_bar_x(sec), tw = x - (bar_x0[c] - time_w[c][0]), bw = 375 - 2 * x;
+    if (glass) tw += 6;
     widget_t *w[] = { elapsed, remain, bar };
     const int to[3][2] = { { x - NP_IPOD_TIME_GAP - tw, tw },
                            { x + bw + NP_IPOD_TIME_GAP, tw },
@@ -112,7 +119,7 @@ int np_sync(widget_t *top) {
 /* The page in front: top, or under a pop-up the window it is over, read from the window manager's
  * stack, so a page that went from under a pop-up (the lock screen, opened over Search and closed)
  * is not still the one in front. The scan's dialog counts: it names the bar it covers. */
-static widget_t *page_of(widget_t *top) {
+widget_t *bar_page(widget_t *top) {
     widget_t *wm = window_manager();
     unsigned i = widget_count_children(wm);
     while (top && top != st.msg_win && tk_strcmp(widget_get_type(top), "window"))
@@ -142,18 +149,21 @@ static int clock_room(widget_t *clock, int w) {
     return room < 0 ? 0 : room < w ? room : w;
 }
 
-/* Only on Home uses the wordmark's left edge, after any play and EQ icons. Keep the
- * clock's original box for page titles and for the ordinary On setting. */
-static void home_clock(widget_t *bar, int left) {
-    static int centre; /* the original x + 1 while left-aligned */
-    if (!left && !centre) return;
+/* Only on Home uses the wordmark's left edge. Split Home keeps the clock
+ * on the artwork side. Restore its original box on leaving Home. */
+static void home_clock(widget_t *bar, int left, int right) {
+    static int centre, was;
+    int side = left ? 1 : right ? 2 : 0;
+    if (!side && !was) return;
     widget_t *clock = widget_lookup(bar, "label_clock", 1);
     if (!clock) return;
-    int x = left ? (st.bar_title ? I(st.bar_title, W_X) : bar_left_end(bar) + STATUS_GAP - 2)
-                 : centre - 1;
-    if (left != !!centre) {
-        centre = left ? I(clock, W_X) + 1 : 0;
-        const char *align = left ? "left" : "center";
+    if (!was) centre = I(clock, W_X);
+    int x = left    ? (st.bar_title ? I(st.bar_title, W_X) : bar_left_end(bar) + STATUS_GAP - 2)
+            : right ? right - I(clock, W_W)
+                    : centre;
+    if (side != was) {
+        was = side;
+        const char *align = left ? "left" : right ? "right" : "center";
         widget_set_prop_str(clock, "style:normal:text_align_h", align);
         /* Stock disables system_bar, so its clock paints with the disabled style. */
         widget_set_prop_str(clock, "style:disable:text_align_h", align);
@@ -204,7 +214,14 @@ static const unsigned *page_words(widget_t *top, unsigned named[48]) {
 void bar_title(widget_t *bar, widget_t *top) {
     static const unsigned none = 0;
     unsigned named[48]; /* page_words' title, read below */
-    widget_t *page = page_of(top);
+    widget_t *page = bar_page(top);
+    /* The pane or shelf can change under a stationary bar, including under a popup. */
+    static unsigned long previous;
+    unsigned long background = (unsigned long)bar_blur(page, st.np_win);
+    if (background != previous) {
+        previous = background;
+        bar_background_changed();
+    }
     static int bare; /* a page with no clock in front (above); the last one's with none found */
     if (page) {
         const char *name = widget_get_prop_str(page, "name", "");
@@ -217,6 +234,7 @@ void bar_title(widget_t *bar, widget_t *top) {
     int home_only = st.time_title == TIME_HOME;
     int left = home_only && home_menu(page) && coverflow_home_main();
     int clock_on = st.time_title == TIME_ON || left;
+    int right = bar_clock_end(!bare && st.time_title == TIME_ON && home_blur(page));
     if (st.bar_title) { /* this bar names the page in its own label: off, the clock makes way */
         const unsigned *own = widget_get_text(st.bar_title);
         static int home; /* Home in front: no clock under its title though it is empty */
@@ -225,9 +243,12 @@ void bar_title(widget_t *bar, widget_t *top) {
         static int title_w, beside; /* the title's box as built, and beside the clock */
         widget_t *clock =
             titled != st.bar_titled || !title_w ? widget_lookup(bar, "label_clock", 1) : (void *)0;
-        if (!clock) return;
+        if (!clock) {
+            home_clock(bar, left, right);
+            return;
+        }
         if (!title_w) beside = clock_room(clock, title_w = I(st.bar_title, W_W));
-        home_clock(bar, left);
+        home_clock(bar, left, right);
         if (titled == st.bar_titled && beside == title_w) return;
         if (titled != st.bar_titled) {
             st.bar_titled = titled;
@@ -249,7 +270,7 @@ void bar_title(widget_t *bar, widget_t *top) {
         if (!st.bar_timer) st.bar_timer = timer_add(bar_repaint, (void *)0, 0);
         return;
     }
-    home_clock(bar, left);
+    home_clock(bar, left, right);
     if (clock_on && !st.bar_titled && !bare) return; /* the clock, every paint */
     if (!top || tk_strcmp(widget_get_type(top), "window")) return;
     widget_t *label = widget_lookup(bar, "label_clock", 1);
@@ -305,6 +326,14 @@ void slider_fill(widget_t *slider, unsigned color) {
         widget_set_prop_int(slider, fill[i], (int)color);
     slider_knobless(slider);
 }
+/* Keep the native slider and all its events under a painted track. */
+void slider_clear(widget_t *slider) {
+    static const char *const track[] = { "style:normal:bg_color", "style:pressed:bg_color",
+                                         "style:over:bg_color", "style:focused:bg_color" };
+    slider_fill(slider, 0);
+    for (unsigned i = 0; i < sizeof track / sizeof *track; ++i)
+        widget_set_prop_int(slider, track[i], 0);
+}
 /* Keep even the thicker scrub inside a small slider. */
 static int track_height(int h) {
     if (card_rules_bar_moved()) {
@@ -317,7 +346,10 @@ static int track_height(int h) {
  * state a touch passes through; a white fill (Minimal: a thicker line) marks the scrub. */
 void np_fill(int scrub) {
     if (!st.np_slider) return;
-    slider_fill(st.np_slider, scrub ? 0xffffffff : RGBA(accent_tone(TONE_LIGHT)));
+    if (card_theme_glass())
+        slider_clear(st.np_slider);
+    else
+        slider_fill(st.np_slider, scrub ? 0xffffffff : RGBA(accent_tone(TONE_LIGHT)));
     /* Minimal's fill is near white already: its scrub thickens the line to Classic's, as
      * Centred's does. */
     const theme_t *T = theme();
@@ -375,11 +407,17 @@ int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark) {
 /* Classic's progress bar over stock's plain one, centred in the slider as stock's, the scrub's cue
  * on it while a scrub runs; the times sit beside it (tools/ipod.py np_ipod). */
 void paint_scrubber(widget_t *w, canvas_t *canvas) {
-    if (!w || w != st.np_slider || st.np_open_layout != NP_IPOD || !P(canvas, CANVAS_LCD)) return;
+    if (!w || w != st.np_slider || !P(canvas, CANVAS_LCD)) return;
+    int glass = card_theme_glass();
+    if (!glass && st.np_open_layout != NP_IPOD) return;
     int bw = I(w, W_W), lo = widget_get_prop_int(w, "min", 0),
         n = widget_get_prop_int(w, "max", 100) - lo,
         v = clamp_step(0, n, widget_get_prop_int(w, "value", 0) - lo);
-    ipod_bar(canvas, 0, (I(w, W_H) - theme()->np_bar) / 2, bw, n > 0 ? bw * v / n : 0, st.scrub);
+    int part = n > 0 ? bw * v / n : 0;
+    if (glass)
+        glass_progress(w, canvas, part);
+    else
+        ipod_bar(canvas, 0, (I(w, W_H) - theme()->np_bar) / 2, bw, part, st.scrub);
 }
 
 /* The rows painter's bar (the volume panel, a card app's progress): the track's rows, then the
@@ -398,6 +436,19 @@ void paint_rows_bar(canvas_t *canvas, int x, int y, int w, int h, int fill_w) {
     }
     stock_canvas_set_fill_color(canvas, fill);
 }
+/* Glass's muted ink on Centred's label w, or the theme's own color line for it. */
+static void centred_ink(widget_t *w) {
+    unsigned quiet = 0xff000000u | flat_quiet[ipod_light()];
+    if (w) text_ink(w, (unsigned)widget_get_prop_int(w, "_card_ink", (int)quiet), INK_BUTTON);
+}
+/* Resolve the muted colour again when Auto changes the palette under an open page. */
+void np_centred_inks(void) {
+    if (!np_centred()) return;
+    centred_ink(st.np_elapsed);
+    centred_ink(st.np_remain);
+    centred_ink(widget_lookup(st.np_win, "scrlabel_artist", 1));
+}
+
 /* The Theme's progress bar over the asset's (Minimal's square 4px line): its np_bar, Modern's
  * NP_BAR_CLASSIC capsule or Classic's NP_BAR_IPOD (paint_scrubber draws it), Centred's
  * NP_BAR_MINIMAL line in every theme, and stock's play-state
@@ -415,6 +466,11 @@ void np_theme(void) {
         widget_set_prop_int(st.np_slider, radius[i], h / 2);
     if (st.np_slider) widget_set_prop_int(st.np_slider, "bar_size", h);
     if (glyph) widget_set_opacity(glyph, card_rules_art_hidden() ? 0 : T->np_state_op);
+    if (np_centred() && card_theme_glass()) {
+        if (st.np_elapsed) face_states(st.np_elapsed, "default", card_rule_px(st.np_elapsed, 16));
+        if (st.np_remain) face_states(st.np_remain, "default", card_rule_px(st.np_remain, 16));
+        np_centred_inks();
+    }
     /* Minimal: the album is paint_caps' capitals. */
     if (st.np_album) widget_set_opacity(st.np_album, T->np_album_op);
     np_marks_page(st.np_win); /* the flat look's marks, as the page opens or the theme changes */

@@ -44,9 +44,12 @@ jobs:
       - name: Firmware under AddressSanitizer and UBSan
         env:
           Q2_FW_SANITIZE: '1'
-          # quarantine: 256 MB of freed memory a worker by default, on top of what ASan keeps of each test's load of fw.so
+          # quarantine: 256 MB of freed memory a process by default
           ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1:quarantine_size_mb=64
-        run: LD_PRELOAD="$(cc -print-file-name=libasan.so)" python3 -m pytest test/fw -q -n logical --dist loadfile --max-worker-restart 0
+        # ASan keeps about 0.8 MB for each test's load of fw.so until its process ends: one build, a few files a process
+        run: |
+          python3 -c 'import pathlib, sys; sys.path.insert(0, "test/fw"); import host; host.build(pathlib.Path(sys.argv[1]), host.flags())' "$RUNNER_TEMP/fw"
+          printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$RUNNER_TEMP/fw/fw.so" LD_PRELOAD="$(cc -print-file-name=libasan.so)" xargs -P "$(nproc)" -n 4 python3 -m pytest -q
       - name: Host suites  # build: only its checks that need no ZIP or build
         run: |
           export PATH="$PWD/test/coverage:$PATH"

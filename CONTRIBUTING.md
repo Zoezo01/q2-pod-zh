@@ -66,7 +66,7 @@ Use these as starting points. A focused test gives quick feedback while editing.
 | Cover Flow | [`coverflow.c`](patch/coverflow.c) · [Rendering](docs/internals.md#coverflow-depth) | [Browsing](test/fw/test_coverflow.py) · [Renderer](test/coverflow.py) |
 | Queue or Now Playing | [`playback.c`](patch/playback.c) · [`now_playing.c`](patch/now_playing.c) | [Playback](test/fw/test_playback.py) · [Now Playing](test/fw/test_nav_playing.py) |
 | EQ | [`peq_ui.c`](patch/peq_ui.c) · [`peq_player.c`](patch/peq_player.c) | [EQ page](test/fw/test_peq_page.py) · [Audio filters](test/peq.py) |
-| App discovery or installation | [`addon.c`](patch/addon.c) · [`netupdate.c`](patch/netupdate.c) | [App host](test/fw/test_addon.py) · [Installer](test/fw/test_netupdate.py) |
+| App discovery or installation | [`addon.c`](patch/addon.c) · [`netupdate.c`](patch/netupdate.c) | [App host](test/fw/test_addon.py) · [App page](test/fw/test_addon_page.py) · [Installer](test/fw/test_netupdate.py) |
 | Build or stock layout | [`build.py`](tools/build.py) · [`offsets.inc`](patch/offsets.inc) | [Builder](test/unit/test_build.py) · [MIPS payload](test/patch.py) |
 
 ### Where new code goes

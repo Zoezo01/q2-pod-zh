@@ -294,11 +294,17 @@ static int cf_art_log __attribute__((section(".scratch")));
 /* Cover Flow's Hide Duplicate Albums and Hide Duplicate Songs (CFDUPALBUMS, CFDUPSONGS):
  * coverflow_albums.c album_copies and coverflow_cover_tracks. */
 static int cf_dups[2] __attribute__((section(".scratch")));
+/* Cover Flow's Show Action Covers (CFCARDS): coverflow.h CARDS. */
+static int cf_cards __attribute__((section(".scratch")));
 /* Tags & Sorting's Split Artists and Split Genres (SPLITARTISTS, SPLITGENRES): tag_split.c. */
 static int split_on[2] __attribute__((section(".scratch")));
 static int added_albums __attribute__((section(".scratch")));
 static int np_anim __attribute__((section(".scratch")));
 static int reduce_motion __attribute__((section(".scratch")));
+static int blur[4] __attribute__((section(".scratch")));
+/* The last theme file's switches, and 16 when it has the Full Cover line. */
+static int file_blur __attribute__((section(".scratch")));
+static char blur_key[32] __attribute__((section(".scratch")));
 static int title_ends __attribute__((section(".scratch")));
 static int tidal_title __attribute__((section(".scratch")));
 /* Tags & Sorting's Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
@@ -351,6 +357,7 @@ static const struct {
              { &cf_art_log, "CFARTLOG" },
              { &cf_dups[0], "CFDUPALBUMS" },
              { &cf_dups[1], "CFDUPSONGS" },
+             { &cf_cards, "CFCARDS" },
              { &lock_rows[0], "LOCKLAYOUT" },
              { &lock_rows[1], "LOCKGROUND" },
              { &lock_rows[2], "LOCKSLIDER" },
@@ -390,7 +397,11 @@ static const struct {
              { &stereo_width, "STEREOWIDTH" },
              { &surround, "SURROUND" },
              { &width_mode, "WIDTHMODE" },
-             { &dynamics, "DYNAMICS" } };
+             { &dynamics, "DYNAMICS" },
+             { &blur[0], 0 },
+             { &blur[1], 0 },
+             { &blur[2], 0 },
+             { &blur[3], 0 } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* STANDBYLIMIT 3 stays 24 h. Cycle through 12 h (4) between 8 h and 24 h. */
 static const unsigned char standby_next[] = { 1, 2, 4, 0, 3 };
@@ -399,6 +410,23 @@ const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_
 _Static_assert(sizeof standby_hours / sizeof *standby_hours == sizeof standby_next,
                "hours for each Standby Limit choice");
 const char *pod_key(unsigned i) { return pods[i].key; }
+
+/* One word per theme, written only on a click. A switch (even across a restart)
+ * just reads that theme's word. Older firmware can still read every LOOK_ record.
+ * text 0 keeps the last file's defaults (a live switch keeps its Studio copy); "" has none. */
+void theme_blur_load(const char *id, const char *text) {
+    static const char *const keys[] = { "blur ", "coverflow blur ", "popup blur ", "full cover " };
+    char word[8];
+    if (text) file_blur = 0;
+    for (int i = 0; text && i < 4; ++i)
+        if (card_theme_words(text, keys[i], word, sizeof word))
+            file_blur |= !strcmp(word, "on") << i | (i == 3) << 4;
+    tk_snprintf(blur_key, sizeof blur_key, "BLUR_%d_%s", st.theme, id ? id : "");
+    int mask = config_value("Q2POD", blur_key, 16, file_blur & 15);
+    for (int i = 0; i < 4; ++i) blur[i] = mask >> i & 1;
+    blur[3] &= file_blur >> 4;
+}
+
 int pod_choices(unsigned i) {
     if (i == POD_STANDBY) return sizeof standby_next;
     if (i == POD_CROSSFEED) return 4;
@@ -414,9 +442,9 @@ void pod_settings(void) {
     for (unsigned i = 0; i < sizeof pods / sizeof *pods; ++i)
         if (pods[i].key) /* Artist albums and Playlist View default to Coverflow, Update
                             Notifications, Receive Audio, Return Unlocks, Disc Headings, Auto
-                            Reconnect, Scan Song Durations, Hide Duplicate Albums and Songs,
-                            Animate Now Playing to On. Favourites, Hi-Res and Long Songs start
-                            hidden. */
+                            Reconnect, Scan Song Durations, Hide Duplicate Albums and Songs, Show
+                            Action Covers, Animate Now Playing to On. Favourites, Hi-Res and Long
+                            Songs start hidden. */
             *pods[i].value = config_value(
                 "Q2POD", pods[i].key, pod_choices(i),
                 i == POD_WIDTH
@@ -425,8 +453,8 @@ void pod_settings(void) {
                           i == POD_REMIND_DAILY || i == POD_BT_RECEIVE || i == POD_LOCKRETURN ||
                           i == POD_DISC_HEADS || i == POD_BT_AUTO || i == POD_PL_CF ||
                           i == POD_SCAN_DURATIONS || i == POD_NP_ANIM || i == POD_CF_DUP_ALBUMS ||
-                          i == POD_CF_DUP_SONGS || i == POD_HIDE_FAV || i == POD_HIDE_HIRES ||
-                          i == POD_HIDE_LONG);
+                          i == POD_CF_DUP_SONGS || i == POD_CF_CARDS || i == POD_HIDE_FAV ||
+                          i == POD_HIDE_HIRES || i == POD_HIDE_LONG);
     st.pod_read = 1;
 }
 /* A pod_rows row's value (POD_*, one with a pods entry), read once from config.ini. */
@@ -570,6 +598,7 @@ static const char *pod_name(int i, int v) {
         { N_("Log Failed Artwork") },
         { N_("Hide Duplicate Albums") },
         { N_("Hide Duplicate Songs") },
+        { N_("Show Action Covers") },
         { N_("Layout: Default"), N_("Layout: At a Glance") },
         { N_("Background: Cover Colour"), N_("Background: Plain"),
           N_("Background: Blurred Cover") },
@@ -613,6 +642,10 @@ static const char *pod_name(int i, int v) {
           N_("Realistic Surround: Paused") },
         { N_("Smart Width: Off"), N_("Smart Width: On") },
         { N_("Dynamics: Off"), N_("Dynamics: Low"), N_("Dynamics: High") },
+        { N_("Blur") },
+        { N_("Blurred Background") },
+        { N_("Popup Blur") },
+        { N_("Full Cover") },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CROSSFEED && v && surround == SURROUND_ON) return N_("Crossfeed: Paused");
@@ -710,6 +743,20 @@ void channel_shortcut(widget_t *top, int i) {
         shortcut_notice(top, value);
 }
 
+/* Keep a layout's choices in their rows, out of the wheel and touch paths while unused. */
+static void show_setting(widget_t *label, int on) {
+    if (!label) return;
+    widget_t *item = P(P(label, W_PARENT), W_PARENT);
+    widget_set_sensitive(item, on);
+    list_row_show(item, on);
+}
+
+/* For a theme that names it, on or off. Plain Split Home already fills the pane. */
+static void show_full_cover(void) {
+    show_setting(sg.pod_label[POD_FULL_COVER],
+                 file_blur >> 4 && !st.home && (pod_value(POD_BLUR) || card_theme_glass()));
+}
+
 /* Centre or tap toggles and saves. Charge limit takes effect on the next UI loop pass
  * (power_poll), Smart Wi-Fi within SMART_POLL_MS; Artists on the next load of an artist list, as
  * the artist page's switch does; Album View at Albums' next open, or at once on one that is open;
@@ -783,6 +830,10 @@ int pod_click(void *ctx, event_t *event) {
         int *value = pods[i].value;
         int next = i == POD_STANDBY ? standby_next[*value] : (*value + 1) % pod_choices(i);
         if (pods[i].key && write_int_config(next, "Q2POD", pods[i].key)) goto refused;
+        if (i >= POD_BLUR && i <= POD_FULL_COVER) {
+            int mask = blur[0] | blur[1] << 1 | blur[2] << 2 | blur[3] << 3;
+            if (write_int_config(mask ^ (1 << (i - POD_BLUR)), "Q2POD", blur_key)) goto refused;
+        }
         *value = next;
         if (i == POD_PRIVATE) {
             private_listen();
@@ -794,8 +845,15 @@ int pod_click(void *ctx, event_t *event) {
         }
         if (i == POD_SCAN_DURATIONS && !*value) durations_cancel();
         if (i == POD_CF_POSITION) coverflow_position_reset();
+        if (i == POD_BLUR) {
+            show_setting(sg.pod_label[POD_POPUP_BLUR], *value);
+            show_full_cover();
+            coverflow_home_layout();
+            if (st.np_win) np_centred_cover();
+        }
         if (i == POD_REDUCE_MOTION && *value) motion_cut();
-        if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER) coverflow_home_layout();
+        if (i == POD_HIDE_STREAM || i == POD_HIDE_FOLDER || i == POD_FULL_COVER)
+            coverflow_home_layout();
         if (i == POD_SAMPLERATE && bar_rate_stale()) bar_repaint(0); /* the tick's read, now */
         /* Layout: the Lock Screen page's rows again (Clock is Default's); the next lock window
          * takes it */
@@ -1243,13 +1301,6 @@ void pinned_text(void) {
     tk_snprintf(text, sizeof text, tr("Pinned App: %s"), value);
     widget_set_text_utf8(pinned_label, text);
 }
-/* Keep a layout's choices in their rows, out of the wheel and touch paths while unused. */
-static void show_setting(widget_t *label, int on) {
-    if (!label) return;
-    widget_t *item = P(P(label, W_PARENT), W_PARENT);
-    widget_set_sensitive(item, on);
-    list_row_show(item, on);
-}
 static void home_visibility(void) {
     int list = st.home != 2; /* Carousel has its own cards */
     show_setting(pinned_label, list);
@@ -1257,6 +1308,7 @@ static void home_visibility(void) {
     show_setting(sg.pod_label[POD_HIDE_STREAM], list);
     show_setting(st.setting_label[SETTING_OWN + OWN_HOMELIB], !st.home);
     show_setting(st.setting_label[SETTING_OWN + OWN_ROWPREVIEW], !st.home);
+    show_full_cover();
 }
 void setting_text(int i) {
     if (!st.setting_label[i]) return; /* its row has gone (setting_gone) */
@@ -1466,6 +1518,7 @@ static int setting_click(void *ctx, event_t *event) {
         int buf[11];
         st.light_day = light_day(clock_now(buf));
         card_theme_light();
+        if (playing_blur()) np_centred_cover();
     }
     if (i == SETTING_OWN + OWN_STATUSBAR)
         st.pct_digit = st.pct_sign = 0; /* the battery's digits, measured again at its size */
@@ -1492,14 +1545,22 @@ static int setting_click(void *ctx, event_t *event) {
 /* A switch to theme t that keeps the set: THEME, then t's preset, Home and the settings inset
  * relaid, the Appearance rows (Theme and t's options) redrawn if labels is set (Setup's pick
  * has none to write), the per-theme caches dropped and everything repainted. */
-static void theme_switch(int t, int labels) {
+static int theme_switch(int t, int labels) {
     const theme_t *was = theme();
     theme_remember();
-    setting_put(&st.theme, t, "THEME");
+    if (write_int_config(t, "IPOD", "THEME")) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
+    st.theme = t;
     theme_preset(theme(), was, 1, 0);
+    theme_blur_load(0, 0);
+    for (int i = POD_BLUR; i <= POD_FULL_COVER; ++i) pod_text(i);
+    show_setting(sg.pod_label[POD_POPUP_BLUR], pod_value(POD_BLUR));
     coverflow_home_layout();
     settings_layout(window_manager());
     np_theme();
+    if (st.np_win && (playing_blur() || pod_value(POD_BLUR))) np_centred_cover();
     st.pct_digit = st.pct_sign = 0; /* the battery's digits, measured again in t's font */
     if (labels) {
         const theme_t *T = theme();
@@ -1510,6 +1571,7 @@ static void theme_switch(int t, int labels) {
     np_fill(0);
     image_manager_unload_all(image_manager());
     widget_invalidate_force(window_manager(), (void *)0);
+    return 1;
 }
 int theme_restart(int t) {
     const theme_t *T = &themes[t];
@@ -1525,9 +1587,9 @@ int theme_restart(int t) {
 int theme_setup(int t) {
     accent();
     if (t == st.theme) return 1;
-    if (theme_restart(t)) return restart_confirm(SETTING_THEME, t);
-    theme_switch(t, 0);
-    return 1;
+    /* an installed theme's copy goes only with a restart, as in theme_pick */
+    if (card_theme_on() == 2 || theme_restart(t)) return restart_confirm(SETTING_THEME, t);
+    return theme_switch(t, 0);
 }
 /* The Restart to apply? confirm: 1 when the user says yes. */
 int restart_asked(void) { return confirm_over(tr("Restart to apply?"), tr("Restart"), 0) == 10; }
@@ -1567,7 +1629,7 @@ static int theme_pick(void *ctx, event_t *event) {
         restart_confirm(SETTING_THEME, t);
         return 0;
     }
-    theme_switch(t, 1);
+    if (!theme_switch(t, 1)) return 0;
     widget_t *win = window_manager_get_top_window(window_manager());
     widget_t *view = win ? widget_lookup(win, "scroll_view_display", 1) : (void *)0;
     for (unsigned i = 0;
@@ -1639,6 +1701,7 @@ static void layout_rows(widget_t *view, int sub) {
         pod_row(view, POD_HIDE_STREAM, "system_display");
         option_row(view, SETTING_OWN + OWN_HOMELIB);
         option_row(view, SETTING_OWN + OWN_ROWPREVIEW);
+        pod_row(view, POD_FULL_COVER, "playset_covermode");
         home_visibility();
     } else {
         option_row(view, SETTING_NPCENTRED);
@@ -1698,6 +1761,9 @@ static void appearance_rows(widget_t *view) {
     display_link(view, "playset_covermode", DISPLAY_HOME);
     display_link(view, "system_display", DISPLAY_STATUS);
     display_link(view, "playset_covermode", DISPLAY_PLAYING);
+    pod_row(view, POD_BLUR, "system_display");
+    pod_row(view, POD_POPUP_BLUR, "system_display");
+    show_setting(sg.pod_label[POD_POPUP_BLUR], pod_value(POD_BLUR));
     pod_row(view, POD_REDUCE_MOTION, "system_display");
     pod_row(view, POD_TITLE_ENDS, "system_display");
     /* A theme's other keys (Row Art on both Classics) follow the shared rows. */
@@ -1805,10 +1871,10 @@ int ringnav_display(widget_t *win, void *ctx) {
         return result;
     }
     if (sub == DISPLAY_COVERFLOW) {
-        static const unsigned char rows[] = { POD_CF_REFRESH,     POD_CF_SORT,
-                                              POD_BIG_LIB,        POD_CF_POSITION,
-                                              POD_SCAN_DURATIONS, POD_CF_DUP_ALBUMS,
-                                              POD_CF_DUP_SONGS,   POD_CF_ART_LOG };
+        static const unsigned char rows[] = { POD_CF_REFRESH,    POD_CF_SORT,        POD_BIG_LIB,
+                                              POD_CF_POSITION,   POD_SCAN_DURATIONS, POD_CF_CARDS,
+                                              POD_CF_DUP_ALBUMS, POD_CF_DUP_SONGS,   POD_CF_ART_LOG,
+                                              POD_CF_BLUR };
         for (unsigned i = 0; i < sizeof rows; ++i)
             pod_row(view, rows[i],
                     rows[i] == POD_CF_REFRESH ? "system_update" : "playset_covermode");

@@ -393,6 +393,11 @@ int ringnav_search_init(widget_t *win, void *ctx) {
     }
     int result = stock_search_init_trampoline(win, ctx);
     unsigned name[32];
+    if (card_theme_glass()) {
+        /* The longer hint already appears below the field on the empty page. */
+        widget_t *edit = widget_lookup(win, "search_edit", 1);
+        if (edit) widget_set_prop_str(edit, "tips", tr("Search"));
+    }
     if (win == st.search_win)
         for (unsigned i = 0, n = widget_count_children(st.search_tabs); i < n && i < 4; ++i) {
             wide_text(name, 32, tr(names[i]));
@@ -521,8 +526,13 @@ static void slider_switch_flat(canvas_t *canvas, widget_t *sw) {
     const char *image = widget_get_prop_str(sw, "image", "");
     /* stock's two names, switch_on and switch_off, first differ at [8] */
     int held = image[0] && image[8] == 'n';
-    round_fill(canvas, &track, flat_rest[light], 18);
-    round_fill(canvas, held ? &right : &left, lit, 18);
+    if (card_theme_glass()) {
+        glass_button(canvas, &track, 18, flat_rest[light], 0, 0);
+        glass_button(canvas, held ? &right : &left, 18, lit, 1, 0);
+    } else {
+        round_fill(canvas, &track, flat_rest[light], 18);
+        round_fill(canvas, held ? &right : &left, lit, 18);
+    }
     final_text(canvas, flat_face(), off, &left, 19, held ? ink : over);
     final_text(canvas, flat_face(), on, &right, 19, held ? over : ink);
 }
@@ -775,12 +785,20 @@ static void msg_paint_flat(widget_t *w, canvas_t *canvas, unsigned fill) {
         rect_t cancel = { 127, 248, 121, 36 },
                bar = { MSG_FLAT_X, MSG_FLAT_Y, MSG_FLAT_W, MSG_FLAT_H };
         msg_text(cp.msg_btn, flat_ink[light], INK_BUTTON);
-        if (cp.msg_part >= 0) {
-            round_fill(canvas, &bar, flat_rest[light], 2);
-            bar.w = cp.msg_part && cp.msg_part < MSG_FLAT_H ? MSG_FLAT_H : cp.msg_part;
-            if (bar.w) round_fill(canvas, &bar, on, 2);
+        if (card_theme_glass()) {
+            if (cp.msg_part >= 0) glass_track(canvas, &bar, cp.msg_part, on);
+            int down =
+                !tk_strcmp(widget_get_prop_str(cp.msg_btn, "state_for_style", ""), "pressed");
+            glass_button(canvas, &cancel, 18, flat_rest[light], 0,
+                         glass_pressure(cp.msg_btn, canvas, &cancel, down));
+        } else {
+            if (cp.msg_part >= 0) {
+                round_fill(canvas, &bar, flat_rest[light], 2);
+                bar.w = cp.msg_part && cp.msg_part < MSG_FLAT_H ? MSG_FLAT_H : cp.msg_part;
+                if (bar.w) round_fill(canvas, &bar, on, 2);
+            }
+            round_fill(canvas, &cancel, flat_rest[light], 18);
         }
-        round_fill(canvas, &cancel, flat_rest[light], 18);
     }
     stock_canvas_set_fill_color(canvas, fill);
 }

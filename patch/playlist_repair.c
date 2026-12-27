@@ -485,6 +485,11 @@ void repair_playlist(widget_t *page, int cd_num) {
 
 /* Update Library's or a folder scan's end, on stock's scan thread (library_scan). */
 void favourites_scanned(void) { __atomic_store_n(&rp.fav_due, 1, __ATOMIC_RELEASE); }
+/* Before a deleted song or Refresh Cover Flow steps library_gen, which stops My Fav's repair: it
+ * goes again after, unless a scan stopped it first (one the user stops leaves half a library). */
+void favourites_again(void) {
+    if (rp.running && rp.cd == RP_FAV && !rp_cancelled()) favourites_scanned();
+}
 /* Every UI pass: My Fav repaired once a scan that ended is over, with the card in and no repair
  * running; else it waits. */
 void favourites_poll(void) {

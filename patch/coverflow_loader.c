@@ -11,13 +11,14 @@
 #define HALF_TEXELS (HALF * HALF)
 
 /* Album key's half copy read whole into half, HALF_TEXELS, by columns and in BGRA8888 as a texture
- * is (the file is by rows, red low); 0 when it has none whole. Files only: the loader's thread
- * calls it. */
+ * is (the file is by rows, red low); 0 when it has none whole, and a copy found short is removed,
+ * so the idle pass makes it again. Files only: the loader's thread calls it. */
 static int half_load(unsigned key, unsigned *half) {
     char path[512];
     void *f = fopen(art_path(path, key, ".half"), "rb");
     int ok = f && fread(half, HALF_TEXELS * 4, 1, f) == 1;
     if (f) fclose(f);
+    if (f && !ok) unlink(path); /* cut short by a power cut: coverflow_halves makes it again */
     if (ok) cf_transpose(half, HALF);
     for (int i = 0; ok && i < HALF_TEXELS; ++i) half[i] = bgra(half[i]);
     return ok;

@@ -466,6 +466,7 @@ static void time_paint_flat(widget_t *w, canvas_t *canvas) {
     int at = field_on_page(widget_get_prop_int(w, "_edit_field", 0), time);
     int hour = time_value(3), minute = time_value(4), light = ipod_light();
     unsigned on = flat_on(), ink = flat_ink[light], rest = flat_rest[light], over = flat_over(on);
+    int glass = card_theme_glass();
     const time_row_t *row = time_row(time);
     char b[6];
     bar_rect(canvas, RGBA(flat_page()), 0, 0, 375, 294);
@@ -476,7 +477,10 @@ static void time_paint_flat(widget_t *w, canvas_t *canvas) {
     } else { /* the month in what is on, over the day */
         rect_t head = { TIME_TILE_X, TIME_TILE_Y + 6, TIME_TILE_W, 26 },
                day = { TIME_TILE_X, TIME_TILE_Y + 26, TIME_TILE_W, 70 };
-        flat_box(canvas, &tile, RGBA(rest), 13);
+        if (glass)
+            glass_button(canvas, &tile, 13, rest, 0, 0);
+        else
+            flat_box(canvas, &tile, RGBA(rest), 13);
         time_text(canvas, time_month(), &head, 21, on, 255);
         tk_snprintf(b, sizeof b, "%02d", time_value(2));
         time_text(canvas, b, &day, 64, ink, 255);
@@ -484,15 +488,25 @@ static void time_paint_flat(widget_t *w, canvas_t *canvas) {
     for (int i = 0; i < row->n; ++i) {
         int f = row->first + i;
         rect_t r = { field_x(row, i), TIME_CELL_Y, f ? TIME_CELL_W : TIME_YEAR_W, TIME_CELL_H };
-        flat_box(canvas, &r, RGBA(f == at ? on : rest), 10);
+        if (glass && row->sep_x && f != TIME_AMPM) r.x += 2, r.w -= 4;
+        if (glass)
+            glass_button(canvas, &r, 10, f == at ? on : rest, f == at, 0);
+        else
+            flat_box(canvas, &r, RGBA(f == at ? on : rest), 10);
         const char *t = cell_text(b, sizeof b, row, f, hour);
-        time_text(canvas, t, &r, f == TIME_AMPM ? 23 : 27, f == at ? over : ink, 255);
+        int px = f == TIME_AMPM ? 23 : glass && !f ? 23 : 27;
+        time_text(canvas, t, &r, px, f == at ? over : ink, 255);
     }
     if (row->sep_x) {
         rect_t r = { row->sep_x, TIME_CELL_Y, 12, TIME_CELL_H };
         time_text(canvas, ":", &r, 27, ink, 255);
     }
-    flat_box(canvas, &pill, RGBA(rest), 18);
+    if (glass) {
+        widget_t *save = field_widget(w, fields(w));
+        int down = save && !tk_strcmp(widget_get_prop_str(save, "state_for_style", ""), "pressed");
+        glass_button(canvas, &pill, 18, rest, 0, glass_pressure(save, canvas, &pill, down));
+    } else
+        flat_box(canvas, &pill, RGBA(rest), 18);
     time_text(canvas, tr("Save"), &pill, CONFIRM_FLAT_PX, ink, 255);
     stock_canvas_set_fill_color(canvas, fill);
 }

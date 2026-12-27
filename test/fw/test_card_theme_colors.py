@@ -56,10 +56,35 @@ def test_the_card_volume_track_needs_an_opt_in_on_centred(fw, card, st, world, l
     canvas = vol_paint(fw, dialog)
     if layout == 0 or rule:
         assert (66, 283, 243, 4, rgba(0)) in canvas.fills  # the entire progress track
-        assert world.at(vol) == (0, 30, 375, 290)
+        assert world.at(vol) == (275, 300, 100, 30)  # the touch: the bar and the number's row, never the page
         assert [r for r, *_ in canvas.rounded] == [(275, 316, 100, 4), (275, 316, 50, 4)]
     else:
         assert canvas.rounded[0][0] == (66, 283, 243, 4)
+
+
+@pytest.mark.parametrize('time_y, touch', [(243, (28, 258, 319, 40)), (0, (28, 226, 319, 56)), (180, (28, 226, 319, 56)),
+                                           (270, (28, 258, 319, 56))])
+def test_a_moved_bar_s_volume_leaves_the_page_to_swipes(fw, card, st, world, time_y, touch):
+    """After's bar: however far away the times are, a touch off the bar's own strip isn't the volume's."""
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(b'playing lock left', b'page playing_page', b'move slider_play 28 238'), 'modern')
+    dialog, vol, _ = volume(fw, world, st, 50, under='playing_page', np=True, beside=True)
+    world.box(st('np_win', C.c_void_p).value, 0, 30, 375, 290)
+    world.box(st('np_slider', C.c_void_p).value, 28, 238, 319, 4)
+    world.box(st('np_elapsed', C.c_void_p).value, 29, time_y, 69, 25)
+    vol_paint(fw, dialog)
+    assert world.at(vol) == touch
+
+
+@pytest.mark.parametrize('line, want', [(b'color label_playtime #bdff95', 0xbdff95), (b'', 0x191a16)])
+def test_the_volume_s_number_takes_the_times_colour(fw, card, st, world, line, want):
+    from test_nav_paint import volume, vol_paint
+    load(fw, card, theme_file(b'color bg #f7f5ed', b'color text #191a16', b'playing lock left', b'page playing_page',
+                              b'move slider_play 28 238', line), 'modern')
+    dialog, _, _ = volume(fw, world, st, 50, under='playing_page', np=True, beside=True, limit=80)
+    canvas = vol_paint(fw, dialog)
+    assert [(t, c) for t, _, c, _ in canvas.texts] == [('Volume 50', rgba(want))]
+    assert canvas.fills[-1][-1] == rgba(want)  # Max Volume's mark, under the same bar
 
 
 @pytest.mark.parametrize('value', [b'1', b'7', b'29', b'-12', b'12px', b'11 12', b' 11', b'0 ', b'4294967304', b'9' * 120])
@@ -949,6 +974,16 @@ def test_minimal_homes_other_rows_take_the_stated_muted(fw, card, st, ct, lines,
     own = fw.fn('ui_ink', C.c_uint, C.c_uint)(rgba(O['SUDO_MUTED']))
     assert drawn and set(drawn) == {own if role is None else rgba(col(ct)[role] & 0xffffff)}
     assert st('raw_ink', C.c_uint).value == 0
+
+
+@pytest.mark.parametrize('theme', ['compact', 'modern'])
+def test_a_grey_flipped_while_a_grey_custom_accent_s_row_is_held_leaves_that_row_as_it_was(fw, card, scheme_at, theme):
+    """A pop-up holds scheme()'s row across the greys it flips, so the flip must not rewrite that row under it."""
+    load(fw, card, theme_file(b'color bg #101820'), theme, ACCENT=O['CUSTOM_ACCENT'], ACCENT_R=0xc0, ACCENT_G=0xc0, ACCENT_B=0xc0)
+    s = fw.fn('scheme', C.c_void_p)()
+    held = (C.c_ubyte.from_address(s + scheme_at['flags']).value, C.c_uint.from_address(s + scheme_at['sel_text']).value)
+    fw.fn('ui_ink', C.c_uint, C.c_uint)(0xff808080)
+    assert (C.c_ubyte.from_address(s + scheme_at['flags']).value, C.c_uint.from_address(s + scheme_at['sel_text']).value) == held
 
 
 @pytest.mark.parametrize('theme', ['modern', 'compact'])

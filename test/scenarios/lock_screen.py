@@ -26,16 +26,13 @@ passed()
 
 # Lock screen (docs/internals.md#lock-screen). The picture list gains the six built-ins between
 # stock's default and the card images, once however often it is rebuilt, and a picked built-in
-# survives stock's reset of a picture that is no file.
+# stays picked.
 WALLS=['q2pod:'+n for n in ('aurora','sunrise','graphite','tide','ember','black')]
 class LockMachine(QueueMachine):
-    reset=False
     def hook(self,u,address,size,unused):
         if address==syms['strcpy@GLIBC_2.0']:
             a,b=[u.reg_read(r) for r in REGS[:2]]
             self.u.mem_write(a,self.raw(b)+b'\0'); self.returns(a); return
-        if self.handlers.get(address)=='stock_saverlist' and self.reset:
-            self.u.mem_write(syms['g_screensaver_picture'],b'screensaver_default\0')
         return super().hook(u,address,size,unused)
 def lock_machine(picture='screensaver_default',config={}):
     m=LockMachine(); m.config.update(config); m.restack=True
@@ -63,14 +60,14 @@ for picture in WALLS+['screensaver_default','/mnt/mmc/missing.jpg','/mnt/mmc/exi
         assert not any(c[0]=='toolsWriteConfig' for c in m.calls)
 passed()
 cards=['/mnt/mmc/lockscreenimage/a.jpg','/mnt/mmc/lockscreenimage/b.png']
-m=lock_machine('q2pod:tide'); m.reset=True
+m=lock_machine('q2pod:tide')
 m.word(syms['p_deque_screensaverlist'],m.deque([m.string(n) for n in ['screensaver_default',*cards]],'char*'))
 listed=lambda:[m.text(e) for e in m.items(m.get(syms['p_deque_screensaverlist']))]
 for _ in range(2):
     m.calls=[]; assert m.call(address=HOOKS['get_screensaver_image'][0],args=(0,0,0,0),gap=0)==0
     assert listed()==['screensaver_default',*WALLS,*cards] and m.text(syms['g_screensaver_picture'])=='q2pod:tide'
     assert not [c for c in m.calls if c[0]=='toolsWriteConfig']
-m.u.mem_write(syms['g_screensaver_picture'],cards[0].encode()+b'\0'); m.reset=False; m.calls=[]
+m.u.mem_write(syms['g_screensaver_picture'],cards[0].encode()+b'\0'); m.calls=[]
 assert m.call(address=HOOKS['get_screensaver_image'][0],args=(0,0,0,0),gap=0)==0
 assert listed()==['screensaver_default',*WALLS,*cards] and not [c for c in m.calls if c[0]=='toolsWriteConfig']; passed()
 # The Lock screen page's list: Layout right after Time show, then Clock and Return Unlocks, iconless and 78 high as stock's rows,
@@ -895,7 +892,8 @@ assert [cm.text(c[1]) for c in cm.calls if c[0]=='stock_ui_load']==['compact_sys
 tramp={n:int(manifest['patch_symbols'][f'stock_{n}_trampoline'],16) for n in ('color','image','display')}  # display's, rebound since
 m,view,_=display({'THEME':'4'})
 assert [row_text(m,r) for r in m.nodes[view]['children']]==['Theme: Compact','Light Mode: Off','Accent: Graphite',
-    'Rounded Corners','Home Screen','Status Bar','Now Playing','Reduce Motion','Show Both Ends']
+    'Rounded Corners','Home Screen','Status Bar','Now Playing','Blur','Popup Blur','Reduce Motion','Show Both Ends']
+assert not m.nodes[m.nodes[view]['children'][8]]['visible']  # Popup Blur stays hidden while Blur is off
 assert [row_text(m,r) for r in m.nodes[display_page(m,DISPLAY_STATUS)]['children']]==[
     'Style: Theme','Battery: Icon','Time in Title: Only on Home','Show Wordmark: Off','Show Sample Rate']
 m,view,_=display({'THEME':'4'},sub=4)

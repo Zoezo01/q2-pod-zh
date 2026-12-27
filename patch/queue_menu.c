@@ -597,7 +597,10 @@ static void hold_open(widget_t *dialog, int n) {
     widget_set_visible(widget_lookup(nav, "img_return", 1), 0, 0);
     widget_move_resize(title, 12, (QM_HEAD - 33) / 2, BACK_W - 24, 33);
     if (flat) { /* the rows' size and ink: white, which Light Mode turns on the paper */
-        panel_font(title, 25, 1);
+        if (card_theme_glass() && script_face(FONT_BOLD, widget_get_text(title), -1, 0))
+            face_states(title, "bold", 22);
+        else
+            panel_font(title, 25, 1);
         widget_set_prop_int(title, "style:normal:text_color", (int)0xffffffffu);
     } else {
         panel_font(title, 31, 1);
@@ -802,11 +805,11 @@ static int qm_open(const void *info) {
     if (qm.qm_kind == QM_PLAYLIST && I(r, REC_DISC) >= 0 && I(r, REC_DISC) <= 100)
         acts[n++] = QA_REPAIR_PLAYLIST;
     if (qm.qm_kind == QM_PLAYLIST) acts[n++] = QA_MORE; /* its dots' page */
-    /* the list's own rows, which its covers hide: Select Playlists… is Classic's select mode, which
-     * holds Import; a toolbar's page imports from its Import tile */
+    /* the list's own rows, which its covers hide: Select Playlists… is Classic's select mode */
     if (qm.qm_kind == QM_PLAYLIST && coverflow_playlist(page)) {
         acts[n++] = QA_NEW_PLAYLIST;
-        acts[n++] = geom_val(V_TOOLBAR) ? QA_IMPORT_PLAYLISTS : QA_EDIT_PLAYLISTS;
+        if (!geom_val(V_TOOLBAR)) acts[n++] = QA_EDIT_PLAYLISTS;
+        acts[n++] = QA_IMPORT_PLAYLISTS;
     }
     if (range && !marked) acts[n++] = QA_START_RANGE;
     if (qm.qm_kind == QM_COVERALBUM && coverflow_random_album(0)) acts[n++] = QA_RANDOM_ALBUM;

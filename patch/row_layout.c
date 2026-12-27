@@ -70,6 +70,11 @@ static widget_t *title_in(widget_t *child) {
     return (void *)0;
 }
 
+int inset_album_px(widget_t *image) {
+    int side = card_theme_album_px();
+    return side && !tk_strcmp(widget_get_prop_str(image, "name", ""), "img_icon") ? side : 0;
+}
+
 /* After stock's layout: an art row's leading image and its text on the theme's columns. Stock's
  * choice box keeps stock's places. */
 static void place_art_row(const theme_t *T, widget_t *row, unsigned count, widget_t *text) {
@@ -79,8 +84,17 @@ static void place_art_row(const theme_t *T, widget_t *row, unsigned count, widge
         if (!widget_get_visible(child)) continue;
         if (tk_str_start_with(widget_get_prop_str(child, "name", ""), "img_choice")) return;
         art = art ?: child;
-        widget_move_resize(child, T->art_x - I(row, W_X), I(child, W_Y), I(child, W_W),
-                           I(child, W_H));
+        int x = T->art_x - I(row, W_X), side = inset_album_px(child);
+        if (side) {
+            /* Size the cover and its nested playing shade and GIF from the reusable row. */
+            int pad = (I(row, W_H) - side) / 2;
+            widget_move_resize(child, x + pad, pad, side, side);
+            while (widget_count_children(child)) {
+                child = widget_get_child(child, 0);
+                widget_resize(child, side, side);
+            }
+        } else
+            widget_move_resize(child, x, I(child, W_Y), I(child, W_W), I(child, W_H));
     }
     if (art)
         widget_move_resize(text, T->art_text_x - 2 - I(row, W_X), I(text, W_Y), I(text, W_W),
@@ -106,6 +120,7 @@ static int compact_row_layout(void *layout, widget_t *row) {
         widget_t *child = widget_get_child(row, i);
         if ((title = title_in(child))) text = child;
     }
+    int numbered = 0;
     if (text && (plain || one_line(row))) {
         for (unsigned i = 0; i < count; ++i) {
             widget_t *child = widget_get_child(row, i);
@@ -115,9 +130,15 @@ static int compact_row_layout(void *layout, widget_t *row) {
             else if (widget_get_visible(child))
                 choice = 1;
         }
-        for (unsigned j = 0; !plain && text != title && j < widget_count_children(text); ++j)
-            if (widget_get_child(text, j) != title)
-                widget_set_visible(widget_get_child(text, j), 0, 0);
+        for (unsigned j = 0; !plain && text != title && j < widget_count_children(text); ++j) {
+            widget_t *label = widget_get_child(text, j);
+            if (label == title) continue;
+            if (card_theme_album_header() &&
+                !tk_strcmp(widget_get_prop_str(label, "name", ""), "album_number"))
+                numbered = 1;
+            else
+                widget_set_visible(label, 0, 0);
+        }
     }
     if (text && widget_get_visible(text)) {
         int width = I(row, W_W) - 2 * B(layout, DEFAULT_LAYOUT_X_MARGIN);
@@ -147,7 +168,10 @@ static int compact_row_layout(void *layout, widget_t *row) {
          * glyphs smeared over the moving clip; focus-only (no row takes AWTK focus) keeps the
          * ellipsis, as the selected row shows it. */
         hscroll_label_set_only_focus(title, 1);
-        theme_font(title, tall ? ROLE_TALL : ROLE_TITLE, FONT_ROW);
+        if (numbered)
+            font_as(title, FONT_BOLD, 20, ROLE_TITLE, FONT_ROW);
+        else
+            theme_font(title, tall ? ROLE_TALL : ROLE_TITLE, FONT_ROW);
         if (title != text) {
             int available = width - I(title, W_X);
             widget_resize(title, available > 0 ? available : 0, I(title, W_H));

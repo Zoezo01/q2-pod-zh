@@ -58,8 +58,11 @@ void album_order_pick(int sort, void *r) {
     int i = 0;
     while (orders[i] != sort) ++i;
     if (orders[i] == album_order()) return;
+    if (write_int_config(i, "Q2POD", "ALBUMSORT")) {
+        toast(tr("Could not save setting"));
+        return;
+    }
     at_read = i + 1;
-    write_int_config(i, "Q2POD", "ALBUMSORT");
     held = I(r, REC_ID);
 }
 /* The held album's row lit and in view, once the page has its table over the new list. */

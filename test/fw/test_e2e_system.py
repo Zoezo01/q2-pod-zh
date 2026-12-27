@@ -966,13 +966,13 @@ def startup_picture(q2):
 class Pictures:
     """Stock's get_screensaver_image (stock_saverlist_trampoline) and p_deque_screensaverlist, which it fills: the
     default and the card's images. It resets a picture that is neither the default nor a file by its access call
-    (0x5091d0): hooked, tools/build.py's lockscreen_access; unhooked, stock's own, to which no built-in is a file."""
-    def __init__(self, q2, names, hooked=True):
+    (0x5091d0), which is tools/build.py's lockscreen_access."""
+    def __init__(self, q2, names):
         self.names, self.held = list(names), []
         access = q2.fw.fn('lockscreen_access', C.c_int, C.c_char_p, C.c_int)
         def stock(*_):
             name = picture(q2).value
-            if name != DEFAULT_WALL and (access(name, 4) if hooked else -1) != 0:
+            if name != DEFAULT_WALL and access(name, 4) != 0:
                 picture(q2).value = DEFAULT_WALL
             return 0
         q2.fw.mock('stock_saverlist_trampoline', stock)
@@ -1004,14 +1004,11 @@ class Bitmaps:
         return C.addressof(header)
 
 
-@pytest.mark.parametrize('hooked', [True, False], ids=['access-hooked', 'stock-reset'])
-def test_a_built_in_wallpaper_picked_is_kept_across_a_restart_and_drawn_on_the_lock_screen(q2, hooked):
-    """hooked: the picker's check goes through lockscreen_access, as built; else stock's own check resets the
-    picture, and the picker's hook (lockscreen_images) puts the built-in back."""
+def test_a_built_in_wallpaper_picked_is_kept_across_a_restart_and_drawn_on_the_lock_screen(q2):
     no_such_file(q2)
     startup_picture(q2)
     card = b'/mnt/mmc/lockscreenimage/a.jpg'
-    pics = Pictures(q2, [DEFAULT_WALL, card], hooked)
+    pics = Pictures(q2, [DEFAULT_WALL, card])
     q2.fw.fn('lockscreen_images', C.c_int)()  # the Lock screen page's picker
     assert pics.names == [DEFAULT_WALL, *WALLS, card] and picture(q2).value == DEFAULT_WALL
     tide = pics.names[1 + WALLS.index(b'q2pod:tide')]
@@ -1021,7 +1018,7 @@ def test_a_built_in_wallpaper_picked_is_kept_across_a_restart_and_drawn_on_the_l
     no_such_file(q2)
     startup_picture(q2)
     assert picture(q2).value == tide  # read back at boot: a built-in passes stock's check
-    pics = Pictures(q2, [DEFAULT_WALL], hooked)
+    pics = Pictures(q2, [DEFAULT_WALL])
     q2.fw.fn('lockscreen_images', C.c_int)()  # the picker opened again
     assert picture(q2).value == tide and pics.names == [DEFAULT_WALL, *WALLS]
     bitmaps = Bitmaps(q2)
@@ -1635,6 +1632,7 @@ def test_a_car_connects_sends_play_and_takes_a_dashboard_press_on_each_trip(q2):
 @pytest.mark.parametrize('status, after', [(PLAYING, PAUSED), (PAUSED, PAUSED), (STOPPED, STOPPED)])
 def test_a_bluetooth_headset_going_pauses_what_plays_and_coming_back_resumes_nothing(q2, status, after):
     q2.var('g_bluetoothflag').value = q2.var('bt_linkstatus').value = 1
+    q2.way = 1  # Bluetooth is the output
     q2.status = status
     q2.loop()
     q2.loop()

@@ -16,6 +16,7 @@ from test_nav_painters import MINIMAL, Quick as QuickInit
 from test_card_theme import DST, LIGHT, DARK, PICK, PAIR, card, theme_file  # noqa: F401 (fixture)
 from test_nav_paint import quick_page as paint_quick_page
 import test_nav_loop as loop
+import test_setting_edit as setting
 from test_nav_loop import SELECTOR_INDEX, keys, stock_bytes  # noqa: F401 (fixtures, by name)
 from test_nav_display_library import POINTER_MOVE, SLIDE_PX, QuickPage, Stock, Ui, pressdown
 MODERN_ACCENTS = [0, 1, 2, 3, 4, 5, 6, 8, 10, 11]  # Modern's colorSchemes, by ACCENT
@@ -568,16 +569,16 @@ class TimeCanvas(loop.Canvas):
         return [c for fx, fy, fw_, fh, c in self.fills if fx <= x + ww // 2 < fx + fw_ and fy <= y + h // 2 < fy + fh][-1]
 
 
-@pytest.mark.parametrize('edited', range(len(loop.DATE)))
+@pytest.mark.parametrize('edited', range(len(setting.DATE)))
 def test_modern_paints_the_date_page_flat(fw, keys, edited):
     Config(fw, THEME=b'2')
-    top, _ = loop.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
+    top, _ = setting.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
     top.ints[b'_edit_field'] = edited
     canvas = TimeCanvas(fw)
-    loop.time_paint(fw, top, canvas)
-    cells = [top.find(n) for n in loop.DATE]
-    assert [[int(t) for t in loop.in_box(canvas, w)] for w in cells] == [[w.int(SELECTOR_INDEX) + first] for w, first in zip(cells, loop.DATE.values())]
-    assert calendar.month_abbr[loop.held(top)[0]] in [t for t, _ in canvas.texts]  # the tile's month
+    setting.time_paint(fw, top, canvas)
+    cells = [top.find(n) for n in setting.DATE]
+    assert [[int(t) for t in setting.in_box(canvas, w)] for w in cells] == [[w.int(SELECTOR_INDEX) + first] for w, first in zip(cells, setting.DATE.values())]
+    assert calendar.month_abbr[setting.held(top)[0]] in [t for t, _ in canvas.texts]  # the tile's month
     faces = [canvas.over(w) for w in cells]
     assert len(set(faces)) == 2 and faces.count(faces[edited]) == 1  # the edited field's cell alone holds
     assert canvas.art == [] and canvas.fill() == 0xff123456  # the tile and the cells are boxes, not images
@@ -586,15 +587,15 @@ def test_modern_paints_the_date_page_flat(fw, keys, edited):
 @pytest.mark.parametrize('twelve, hour, shown', [(True, 21, ['9', '05', 'PM']), (False, 21, ['21', '05'])])
 def test_modern_paints_the_time_page_flat(fw, keys, twelve, hour, shown):
     Config(fw, THEME=b'2')
-    top, _ = loop.open_time(fw, loop.Ui(fw), twelve=twelve, at=(4, 2, 4, hour, 5))
+    top, _ = setting.open_time(fw, loop.Ui(fw), twelve=twelve, at=(4, 2, 4, hour, 5))
     top.find(b'slide_view').ints[b'value'] = 1
     top.ints[b'_edit_field'] = 3
     canvas = TimeCanvas(fw)
-    loop.time_paint(fw, top, canvas)
+    setting.time_paint(fw, top, canvas)
     boxes = [top.find(b'tselector_hour'), top.find(b'tselector_min')] + [w for w in top.find(b'time').children if w.kind == b'image']
-    assert [t for w in boxes for t in loop.in_box(canvas, w)] == shown
+    assert [t for w in boxes for t in setting.in_box(canvas, w)] == shown
     ok = top.find(b'btn_enter')
-    assert ok.box() == (127, 224, 121, 36) and loop.in_box(canvas, ok) == [ok.utf8.decode()]  # Save's pill, its touch
+    assert ok.box() == (127, 224, 121, 36) and setting.in_box(canvas, ok) == [ok.utf8.decode()]  # Save's pill, its touch
     faces = [canvas.over(w) for w in boxes]
     assert ':' in [t for t, _ in canvas.texts] and len(set(faces)) == 2 and faces.count(faces[0]) == 1  # the hour holds
     assert canvas.art == ['flat_clock_face_d'] and canvas.over(ok) == faces[1]  # the dark half's face; Save at rest
@@ -604,10 +605,10 @@ def test_modern_s_date_page_in_the_light_half_is_final(fw, keys):
     """The boxes in their final colours, Light Mode's ink held off them (flat_box): the tile and Save at the light
     half's rest, the field being set in what is on, as Quick Settings has them."""
     Config(fw, THEME=b'2', LIGHT=b'1')
-    top, _ = loop.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
+    top, _ = setting.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
     top.ints[b'_edit_field'] = 1
     canvas = TimeCanvas(fw)
-    loop.time_paint(fw, top, canvas)
+    setting.time_paint(fw, top, canvas)
     on, rest = fw.fn('flat_on', C.c_uint)(), fw.var('flat_rest', C.c_uint * 2)[1]
     final = rgba
     assert canvas.over(top.find(b'tselector_month')) == final(on)  # the field being set
@@ -621,19 +622,19 @@ def test_modern_set_time_walks_its_fields_then_saves(fw, keys, twelve, last):
     with no stop on OK; the side buttons stop at the last field."""
     Config(fw, THEME=b'2')
     ui = loop.Ui(fw)
-    top, _ = loop.open_time(fw, ui, twelve=twelve)
+    top, _ = setting.open_time(fw, ui, twelve=twelve)
     assert fw.fn('fields', C.c_int, C.c_void_p)(top.p) == last + 1
     seen = []
     for _ in range(last):
-        loop.centre(ui, keys)
-        seen.append(loop.field(top))
+        setting.centre(ui, keys)
+        seen.append(setting.field(top))
     assert seen == list(range(1, last + 1)) and ui.clicks == []
-    loop.centre(ui, keys)
+    setting.centre(ui, keys)
     assert ui.clicks == [(b'btn_enter', loop.EVT_CLICK)]
-    top, _ = loop.open_time(fw, loop.Ui(fw), twelve=twelve)
+    top, _ = setting.open_time(fw, loop.Ui(fw), twelve=twelve)
     for _ in range(8):
         keys(loop.KEY_FWD_BTN, 10)
-    assert loop.field(top) == last
+    assert setting.field(top) == last
 
 
 # Home's pane where no cover shows (coverflow_home.c home_pane_paint), Modern's: flat, the note and the queue's count.
