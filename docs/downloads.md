@@ -113,4 +113,4 @@ Retain HTTP status and filesystem causes in errors/logs. `storage` means check c
 - Evict all temporary cache; protected music survives. Remove shared playlists, independent tracks and multiple selections across pages; clear/sign out while work waits. No resurrection or unrelated account/login/settings loss.
 - New firmware with older backends; old operations against the new backend. Build/validate stock and iPod plus matching backend artifacts, without publishing or installing.
 
-Automated tests cover storage/manifest/queue logic, synthetic retry errors and emulated firmware UI/protocol. Live Spotify authentication, actual provider throttling/lazy-page responses and card power-loss durability require device validation before release.
+Automated tests cover storage/manifest/queue logic, synthetic retry errors and emulated firmware UI/protocol.

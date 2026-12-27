@@ -118,6 +118,17 @@ static void confirm_dress(widget_t *w, canvas_t *canvas, int form) {
             face_label(rest, 28);
         }
     }
+    /* Keep the buttons and any deletion checkbox exactly where stock tests
+     * them. A short question fits in the same sheet as its two actions. */
+    if (flat && card_theme_glass() && !check && line > 0 && line <= 5) {
+        int first = 226 - line * 30;
+        widget_set_prop_int(w, "_question", first);
+        for (unsigned i = 0, n = widget_count_children(w); i < n; ++i) {
+            widget_t *c = widget_get_child(w, i);
+            if (tk_strcmp(widget_get_type(c), "button"))
+                widget_move_resize(c, 24, first + I(c, W_Y) - 61, 327, 30);
+        }
+    }
     for (int k = 0; k < 2; ++k) {
         const unsigned *s = widget_get_text(cell[k]);
         int px = flat ? CONFIRM_FLAT_PX : CONFIRM_CELL_PX, n = (int)wide_len(s);
@@ -258,9 +269,12 @@ void hold_paint(widget_t *w, canvas_t *canvas, int over) {
     if (!list || !P(canvas, CANVAS_LCD)) return;
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     rect_t card = { I(nav, W_X), I(nav, W_Y), BACK_W, I(nav, W_H) + I(list, W_H) + HOLD_FOOT };
-    if (flat)
-        hold_card_flat(canvas, &card, I(nav, W_H), over);
-    else
+    if (!over && flat && card_theme_raised())
+        bar_rect(canvas, card_theme_glass() ? 0x99000000 : 0x70000000, 0, 0, 375, 320);
+    if (flat) {
+        int blurred = !over && popup_blur(w, canvas, &card, card_theme_raised() ? 13 : 10);
+        hold_card_flat(canvas, &card, I(nav, W_H), over, blurred);
+    } else
         coverflow_panel_paint(canvas, I(nav, W_X), I(nav, W_Y), I(nav, W_H),
                               I(nav, W_H) + I(list, W_H), over);
     stock_canvas_set_fill_color(canvas, fill);
@@ -363,7 +377,10 @@ static void toast_paint(widget_t *w, canvas_t *canvas) {
     /* a line too long scrolls or wraps inside its label: never a box wider than that */
     int bw = widest + 44 < TOAST_LABEL_W ? widest + 44 : TOAST_LABEL_W;
     rect_t box = { (375 - bw) / 2, 138, bw, high + 15 };
-    fill_box(canvas, &box, flip_if(light, TOAST_RGBA), 12);
+    if (flat_dialogs() && card_theme_glass())
+        glass_panel(w, canvas, &box, 12);
+    else if (!flat_dialogs() || !popup_blur(w, canvas, &box, 12))
+        fill_box(canvas, &box, flip_if(light, TOAST_RGBA), 12);
     stock_canvas_set_fill_color(canvas, fill);
 }
 

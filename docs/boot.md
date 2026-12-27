@@ -22,7 +22,7 @@ demo's `platform_init` starts `checkappprocess.sh &`, the watchdog: it checks wi
 
 ## Framebuffer
 
-`/dev/fb0` is 320x375 (portrait), 32 bpp, red at bit 16 (BGRA in memory), with two pages: `module_driver/soc_fb.sh` loads `soc_fb.ko` with `layer0_frames=2` and `is_rotated=0`, and the driver makes `yres_virtual` = `yres` x frames. Landscape content is stored turned 90° clockwise, as the stock splash is.
+`/dev/fb0` is 320x375 (portrait), 32 bpp, red at bit 16 (BGRA in memory), though the panel itself takes 16 bits a pixel (5-6-5: `lcd_h0209s.ko` sets it up with `3A 55`), with two pages: `module_driver/soc_fb.sh` loads `soc_fb.ko` with `layer0_frames=2` and `is_rotated=0`, and the driver makes `yres_virtual` = `yres` x frames. Landscape content is stored turned 90° clockwise, as the stock splash is.
 
 - `display_logo` opens the framebuffer through `libhardware2` (`fb_open`, `fb_enable`), refuses a depth under 18 bpp, writes each pixel as `0xff000000 | R << 16 | G << 8 | B` and pans to page 0 (`fb_pan_display(fd, info, 0)`). It does not scale.
 - demo's AWTK flush thread draws one page while the other is shown and swaps them with `FBIOPAN_DISPLAY`, then `FBIO_WAITFORVSYNC`. The pan is the wait: `soc_fb.sh` loads the driver with `pan_display_sync=1`, so `lcdc_pan_display` sleeps until the display controller's interrupt (`jzfb_irq_handler` wakes it) before it returns (that the controller takes the new page between two frames, so nothing tears, is inferred from that wait). `jzfb_ioctl` answers `FBIO_WAITFORVSYNC` with 0 at once. The panel's table in `lcd_h0209s.ko` (`lcdc_data`) gives 60 Hz.
@@ -116,13 +116,21 @@ Use an upright **JPEG or PNG** up to **720 × 540 pixels** and **2.5 MB**. The Q
 
 ### Video
 
-Use a silent **H.264 MP4** at **376 × 320 pixels**, up to **1 MB**, **5 seconds** and **25 fps**. Export it upright as a single, unfragmented file. The Q2 ignores rotation metadata and drops the rightmost column to fit its 375-pixel screen. Any opening delay counts towards the five seconds.
+GIFs don't play. Use an MP4 that meets all of these limits:
 
-This [FFmpeg](https://ffmpeg.org) command takes the first five seconds, crops the video to fill the screen and removes audio. Replace `input.mp4` with your video. To start 12 seconds in, add `-ss 12` before `-i`.
+- **Format:** H.264, with no audio track
+- **Dimensions:** exactly 376 × 320 pixels, upright
+- **Length:** 5 seconds or less
+- **Frame rate:** 25 fps or less
+- **File size:** 1 MB or less
+
+This [FFmpeg](https://ffmpeg.org) command makes one from a video or GIF. It takes the first five seconds, crops the picture to fill the screen and removes audio. Replace `input.mp4` with your file. To start 12 seconds in, add `-ss 12` before `-i`.
 
 ```sh
 ffmpeg -i input.mp4 -t 5 -an -vf "scale=376:320:force_original_aspect_ratio=increase,crop=376:320,fps=25,format=yuv420p" -c:v libx264 -profile:v baseline -preset slow -crf 24 -maxrate 1200k -bufsize 1200k -movflags +faststart clip.mp4
 ```
+
+If you use another editor, export a single, unfragmented file. The Q2 ignores rotation metadata and drops the rightmost column to fit its 375-pixel screen. Any opening delay counts towards the five seconds.
 
 The first frame replaces the splash. The clip plays on each start, including restarts after an update or a settings change. Q2 Pod or your **Boot to** app starts when playback finishes or after a seven-second timeout. **Reduce Motion** skips the clip and its first frame. A selected still picture stays visible. Holding Play/Pause at power-on still starts Q2 Pod for that session.
 

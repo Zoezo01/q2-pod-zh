@@ -162,7 +162,11 @@ class Screen(Q2):
         return SCREEN
 
     def usleep(self, us, *_): self.now += us // 1000; return 0
-    def pipe2(self, out, *_): self.words(out, 5, 6); return 0
+    def pipe2(self, out, flags, *_):
+        assert flags == 0x80000  # O_CLOEXEC: with a read end of its own, ffmpeg would wait on a full pipe, and q2startup on ffmpeg
+        self.words(out, 5, 6)
+        return 0
+
     def open(self, path, *_): return 4 if self.text(path) == b'/dev/fb0' else -1
     def malloc(self, *_): return FRAME
     def fork(self, *_): return self.pid

@@ -1166,7 +1166,7 @@ def test_local_preferences_and_accounts_do_not_change_the_backup(saved):
     files = q.flash.files
     original = files[BACKUP]
     files[CONFIG] = (PREFS.replace(b'VOLUME=35', b'VOLUME=12').replace(b'GAIN=1', b'GAIN=0')
-                     .replace(b'[Q2POD]\n', b'[Q2POD]\nDACBOOST=0\n')
+                     .replace(b'[Q2POD]\n', b'[Q2POD]\nDACBOOST=0\nBLUR_0_=1\nBLUR_4_slate=7\n')
                      .replace(b'STANDBYMODE=1', b'STANDBYMODE=0') + b'SHORTCUT=2\nPINNED_APP=alpha\n')
     q.tap('Export Settings')
     assert CONFIRM in q.dialogs and said == ['Settings saved to SD card'] * 2
@@ -1394,8 +1394,10 @@ def test_keyboard_and_channel_settings_are_portable_and_older_backups_clear_them
     assert key not in files[CONFIG] and b'TITLEENDS=1' in files[CONFIG].splitlines()
 
 
-@pytest.mark.parametrize('key', [b'WIDTHMODE', b'DYNAMICS'])
-def test_replacing_a_backup_warns_only_when_a_new_effect_needs_newer_firmware(saved, key):
+@pytest.mark.parametrize('key, plain, new', [(b'WIDTHMODE', b'0', b'1'), (b'DYNAMICS', b'0', b'1'), (b'STEREOWIDTH', b'5', b'16'),
+                                             (b'SURROUND', b'0', b'1'), (b'KBFULL', b'0', b'1'), (b'KBWHEEL', b'0', b'1'),
+                                             (b'TITLEENDS', b'0', b'1'), (b'KBLAYOUT', None, b'0')])
+def test_replacing_a_backup_warns_only_when_a_new_effect_needs_newer_firmware(saved, key, plain, new):
     q, _ = saved
     files = q.flash.files
     old = files[BACKUP]
@@ -1407,8 +1409,8 @@ def test_replacing_a_backup_warns_only_when_a_new_effect_needs_newer_firmware(sa
         return 0
 
     q.fw.mock('navigator_to_with_context', cancel)
-    for value in (b'0', b'1'):
-        files[CONFIG] = PREFS.replace(b'[IPOD]', key + b'=' + value + b'\n[IPOD]')
+    for value in (plain, new):
+        files[CONFIG] = PREFS if value is None else PREFS.replace(b'[IPOD]', key + b'=' + value + b'\n[IPOD]')
         q.tap('Export Settings')
         assert files[BACKUP] == old
     assert prompts == [(b'Replace the settings backup?', b''), (b'Replace backup?', b"Older versions can't import it.")]
@@ -1502,11 +1504,12 @@ def test_settings_restore_reduce_motion_and_the_layout_before_it(saved):
     ('51325331cb039d50', (0, 0, 2), (b'TITLEENDS=1',)),
     ('51325331c3254860', (0, 0, 0, 0, 2, 0, 0), (b'KBFULL=1',)),
     ('51325331d00910c4', (0, 0, 0, 0, 0, 0, 22), (b'KBLAYOUT=21',)),
-    ('5132533196487c67', (0, 0, 0, 0, 0, 0, 0, 8, 2), (b'STEREOWIDTH=7', b'SURROUND=1'))])
+    ('5132533196487c67', (0, 0, 0, 0, 0, 0, 0, 8, 2), (b'STEREOWIDTH=7', b'SURROUND=1')),
+    ('51325331449438bb', (0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3), (b'WIDTHMODE=1', b'DYNAMICS=2'))])  # 2.1.0's
 def test_an_export_from_2_0_8_still_opens(saved, header, tail, expected):
     q, _ = saved
     files = q.flash.files
-    # 2.0.8 exported only the keys above. The 99 slots before Reduce Motion are empty.
+    # 2.0.8 (2.1.0 in the last) exported only the keys above. The 99 slots before Reduce Motion are empty.
     files[BACKUP] = bytes.fromhex(header) + bytes(99 * 2) + struct.pack(f'<{len(tail)}H', *tail)
     files[CONFIG] = PREFS
     q.tap('Import Settings')

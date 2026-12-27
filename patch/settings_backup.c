@@ -46,7 +46,8 @@ static const option extra[] = {
     { "MINIMAL_ACCENT", IPOD, ACCENT_N },
 };
 
-/* Power's warnings, output and connection policies and the Home app shortcut stay local. */
+/* Power's warnings, output and connection policies, the Home app shortcut and pinned app,
+ * Show Action Covers and each theme's blur choices stay local. */
 static const unsigned char portable[] = {
     POD_WAKE,          POD_ARTIST_CF,       POD_YEAR_OLD,       POD_LOCKCLOCK,
     POD_ARTIST_AZ,     POD_VOL_GUARD,       POD_HOLD_HOME,      POD_SMART_WIFI,
@@ -375,7 +376,7 @@ int settings_transfer(void *ctx, event_t *event) {
             layout = LAYOUT_CHANNELS;
         if (b.value[CHANNEL_SLOTS] > 1 || b.value[CHANNEL_SLOTS + 1] > 1) layout = LAYOUT_DSP;
         if (ok && !missing) {
-            const char *ask = layout == LAYOUT_DSP
+            const char *ask = layout >= LAYOUT_TITLE /* 2.0.7 and earlier refuse these */
                                   ? tr("Replace backup?\nOlder versions can't import it.")
                                   : tr("Replace the settings backup?");
             if (confirm_over(ask, tr("Replace"), 0) != 10) return 0;

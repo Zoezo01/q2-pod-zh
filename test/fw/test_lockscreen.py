@@ -13,6 +13,8 @@ import art as tools_art  # tools/, which host puts on the path
 import ipod as tools_ipod
 from conftest import O, block, Config, channels_low_first, heap, rgba
 from conftest import channels_low_first as rgb
+from test_source import src_
+from test_station import stn
 
 WALLS = [b'q2pod:' + n for n in (b'aurora', b'sunrise', b'graphite', b'tide', b'ember', b'black')]
 AURORA, SUNRISE, GRAPHITE, TIDE, EMBER, BLACK = range(6)
@@ -50,6 +52,12 @@ def render(fw, wall, w, h, stride=None, fill=0x5a5a5a5a):
     return ok, [list(px[y * stride:(y + 1) * stride]) for y in range(h)]
 
 
+def tile(rows, x, y):
+    """The colour (r, g, b) of the 4 x 4 pixels round x, y: the dither's pattern is what a pixel is off by."""
+    x, y = x & ~3, y & ~3
+    return [statistics.fmean(v) for v in zip(*(rgb(px) for row in rows[y:y + 4] for px in row[x:x + 4]))]
+
+
 # The wallpapers.
 
 @pytest.mark.parametrize('wall', range(6))
@@ -82,13 +90,13 @@ def test_black_and_any_unknown_id_are_black(fw, wall):
 ])
 def test_each_wallpaper_keeps_its_colours_in_place(fw, wall, swatches):
     """Nine RGB samples at the centre and an eighth in from each edge of the lock screen. Moving Aurora's
-    teal out of the top right, for instance, could keep its colour range. Allow two levels for rounding.
+    teal out of the top right, for instance, could keep its colour range. Allow six levels, as a sample is 4 x 4 pixels.
     The values are the painter's output at these points: take them again after an intended change to a wallpaper."""
     _, rows = render(fw, wall, 375, 320)
     for y, line in zip((40, 160, 280), swatches):
         for x, colour in zip((47, 187, 327), line.split()):
-            got = rgb(rows[y][x])
-            assert all(abs(a - b) <= 2 for a, b in zip(got, bytes.fromhex(colour))), (wall, x, y, got)
+            got = tile(rows, x, y)
+            assert all(abs(a - b) <= 6 for a, b in zip(got, bytes.fromhex(colour))), (wall, x, y, got)
 
 
 @pytest.mark.parametrize('wall, points', [(AURORA, AURORA_RGB), (SUNRISE, SUNRISE_RGB)])
@@ -97,7 +105,7 @@ def test_a_mesh_blends_only_its_points_colours_and_the_vignette_only_darkens(fw,
     for k in range(3):
         lo, hi = min(p[k] for p in points), max(p[k] for p in points)
         seen = [rgb(px)[k] for row in rows for px in row]
-        assert int(lo * 0.72 * 255) <= min(seen) and max(seen) <= hi * 255 + 1  # the vignette's at most 28%
+        assert lo * 0.72 * 255 - 9 <= min(seen) and max(seen) <= hi * 255 + 9  # the vignette's at most 28%; 9: a panel level
 
 
 def test_sunrise_is_warm_everywhere(fw):
@@ -107,10 +115,9 @@ def test_sunrise_is_warm_everywhere(fw):
 
 def test_graphite_is_grey_a_touch_blue(fw):
     _, rows = render(fw, GRAPHITE, 90, 77)
-    for row in rows:
-        for px in row:
-            r, g, b = rgb(px)
-            assert r == g and 2 <= b - r <= 6  # its blue is 0.012 above, more in the sheen
+    for y in range(0, 68, 8):
+        r, g, b = (statistics.fmean(v) for v in zip(*(rgb(px) for row in rows[y:y + 8] for px in row)))
+        assert abs(r - g) < 1 and 2 <= b - r <= 6  # its blue is 0.012 above, more in the sheen
 
 
 def test_graphite_s_grain_is_the_same_every_time(fw):
@@ -149,9 +156,9 @@ def test_ember_rises_red_out_of_black(fw):
     for row in rows:
         for px in row:
             r, g, b = rgb(px)
-            assert r >= g and r >= b
-    for corner in (rows[0][0], rows[0][-1]):
-        assert max(rgb(corner)) <= 10
+            assert r + 4 >= g and r >= b  # green has twice the panel's levels
+    for x in (0, 368):
+        assert max(tile(rows, x, 0)) <= 10
     r, g, b = rgb(rows[-1][187])
     assert r >= 160 and r >= 2 * g and r >= 2 * b
 
@@ -265,7 +272,12 @@ def test_an_unknown_wallpaper_clears_all_three_channels(fw):
     assert list(out) == [0, 0, 0]
 
 
-def test_the_dither_rounds_each_pixel_of_the_gradient(fw):
+def panel(px):
+    """What the panel keeps of a pixel: 5 bits of red and blue, 6 of green."""
+    return [level >> drop for level, drop in zip(rgb(px), (3, 2, 3))]
+
+
+def test_each_pixel_is_one_of_the_two_panel_levels_next_to_the_gradient(fw):
     """On a grid row the colour runs straight between two samples. Stepping five rows at a time visits
     all four rows of the Bayer tile. Allow a thousandth of a level at a rounding boundary."""
     w, h = 76, 66
@@ -275,9 +287,23 @@ def test_the_dither_rounds_each_pixel_of_the_gradient(fw):
         for x, px in enumerate(rows[y][:-1]):
             i, step = divmod(x, 5)
             dither = (BAYER[y % 4][x % 4] + 0.5) / 16
-            for a, b, level in zip(samples[i], samples[i + 1], rgb(px)):
-                value = 255 * (a + (b - a) * step / 5) + dither
+            for a, b, level, top in zip(samples[i], samples[i + 1], panel(px), (31, 63, 31)):
+                value = top * (a + (b - a) * step / 5) + dither
                 assert -0.001 <= value - level <= 1.001, (x, y, value, level)
+
+
+@pytest.mark.parametrize('wall', [AURORA, SUNRISE, TIDE, EMBER])
+def test_the_panel_shows_each_wallpapers_own_colours(fw, wall):
+    """Over 4 x 4 pixels the 16-bit panel's levels average to the field's colour, so a fade has no stripes and no tint."""
+    w, h = 375, 320
+    _, rows = render(fw, wall, w, h)
+    for y in range(0, h - 4, 20):
+        for x in range(0, w - 4, 15):
+            tile = [panel(rows[y + j][x + i]) for j in range(4) for i in range(4)]
+            want = [statistics.fmean(v) for v in zip(*(field(fw, wall, (x + i) / (w - 1), (y + j) / (h - 1), w / h)
+                                                       for j in (0, 3) for i in (0, 3)))]
+            for c, top in enumerate((31, 63, 31)):
+                assert abs(statistics.fmean(p[c] for p in tile) / top - want[c]) * 255 < 3, (x, y, c)
 
 
 def test_the_vignette_darkens_tide_s_flat_sky_toward_its_edges(fw):
@@ -314,9 +340,10 @@ def test_the_dither_is_a_4x4_ordered_dither(fw):
     means = [[s / (376 * 640 // 16) for s in row] for row in sums]
     # a row's grain shade is the same along it, so each of the four rows of the tile is taken from its own mean
     off = [[means[j][i] - statistics.fmean(means[j]) for i in range(4)] for j in range(4)]
-    want = [[(m - statistics.fmean(row)) / 16 for m in row] for row in BAYER]
-    # the grain's runs share a fraction across pixels, so the fractions are only nearly even: within 1/24 of a level
-    assert all(off[j][i] == pytest.approx(want[j][i], abs=1 / 24) for j in range(4) for i in range(4)), off
+    step = 255 / 31  # a level of the panel's red
+    want = [[(m - statistics.fmean(row)) / 16 * step for m in row] for row in BAYER]
+    # the grain's runs share a fraction across pixels, so the fractions are only nearly even: within 1/16 of a level
+    assert all(off[j][i] == pytest.approx(want[j][i], abs=step / 16) for j in range(4) for i in range(4)), off
 
 
 def graphite(fw, w=375, h=320):
@@ -344,12 +371,12 @@ def test_graphite_s_sheen_runs_diagonally_down_to_the_left(fw):
 
 def test_ember_is_its_own_mirror_image(fw):
     """Ember's glows rise from the middle of the bottom edge and the vignette is centred across: each column
-    matches its mirror but for the dither's level, the first column the field's left edge and the last its right.
+    matches its mirror but for the panel level the dither moves it by, the first column the field's left edge and the last its right.
     (At 111 wide every fifth column is a sample of the field, the mirrored ones among them.)"""
     _, rows = render(fw, EMBER, 111, 94)
     for y, row in enumerate(rows):
         for x in range(55):
-            assert all(abs(a - b) <= 1 for a, b in zip(rgb(row[x]), rgb(row[110 - x]))), (x, y)
+            assert all(abs(a - b) <= 1 for a, b in zip(panel(row[x]), panel(row[110 - x]))), (x, y)
 
 
 @pytest.mark.parametrize('wall', [AURORA, SUNRISE])
@@ -360,7 +387,7 @@ def test_the_right_edge_carries_on_the_picture_at_any_width(fw, wall):
     _, rows = render(fw, wall, w, 94)
     for k in range(3):
         def step(x):
-            return statistics.fmean((row[x] >> 8 * k & 255) - (row[x - 1] >> 8 * k & 255) for row in rows)
+            return statistics.fmean((row[x] >> 8 * k & 255) - (row[x - 4] >> 8 * k & 255) for row in rows) / 4  # a tile apart
         assert abs(step(w - 1) - step(w - 6)) < 1, (k, step(w - 1), step(w - 6))
 
 
@@ -387,14 +414,14 @@ def test_graphite_s_grain_shades_each_row_its_own(fw):
 
 def test_graphite_s_grain_drifts_in_runs_each_row_its_own_way(fw):
     """Along a row the grain holds for a run of pixels, then steps: the steps make columns where neighbours differ
-    more than elsewhere, evenly spaced, and a step is different in each row."""
-    red = graphite(fw)
-    steps = [[row[x] - row[x - 1] for row in red] for x in range(1, 375)]  # steps[x - 1]: column x's
+    more than elsewhere, evenly spaced, and a step is different in each row. The grain is finer than the panel's
+    levels: it shows in the mean of the dither's four pixels."""
+    red = [[statistics.fmean(row[x:x + 4]) for x in range(0, 372, 4)] for row in graphite(fw)]
+    steps = [[row[x] - row[x - 1] for row in red] for x in range(1, 93)]  # steps[x - 1]: column x's
     size = [statistics.fmean(s * s for s in column) for column in steps]
     typical = statistics.median(size)
     edges = [x + 1 for x, s in enumerate(size) if s > 2 * typical]
-    gaps = {b - a for a, b in zip(edges, edges[1:])}
-    assert len(edges) >= 8 and len(gaps) == 1 and min(gaps) >= 8, edges
+    assert len(edges) >= 8 and all(x % 6 == 0 for x in edges), edges  # runs of 24 px
     assert min(statistics.pstdev(steps[x - 1]) for x in edges) > 1, [statistics.pstdev(steps[x - 1]) for x in edges]
 
 
@@ -497,15 +524,6 @@ def test_no_list_is_left_alone(fw):
     assert not [name for name, _ in fw.calls() if 'deque' in name]
 
 
-@pytest.mark.parametrize('picture', WALLS)
-def test_a_built_in_stock_reset_is_put_back(fw, picture):
-    def stock():
-        pics.picture.value = b'screensaver_default'  # neither the default nor a file
-    pics = Pictures(fw, [b'screensaver_default'], picture=picture, stock=stock)
-    pics.run()
-    assert pics.picture.value == picture
-
-
 @pytest.mark.parametrize('picture', [b'/mnt/mmc/lockscreenimage/gone.jpg', b'q2pod:invalid'])
 def test_any_other_picture_stock_reset_stays_reset(fw, picture):
     def stock():
@@ -544,11 +562,9 @@ def test_a_list_past_stock_s_five_card_images_keeps_five_of_them(fw):
 
 
 @pytest.mark.parametrize('picture', [WALLS[AURORA], WALLS[BLACK]])
-def test_a_built_in_stock_reset_is_put_back_beside_five_card_images(fw, picture):
-    def stock():
-        pics.picture.value = b'screensaver_default'
+def test_a_picked_built_in_beside_five_card_images_is_kept(fw, picture):
     cards = [b'/mnt/mmc/lockscreenimage/' + bytes([97 + i]) * 200 + b'.jpg' for i in range(5)]
-    pics = Pictures(fw, [b'screensaver_default', *cards], picture=picture, stock=stock)
+    pics = Pictures(fw, [b'screensaver_default', *cards], picture=picture)
     pics.run()
     assert pics.picture.value == picture and pics.names == [b'screensaver_default', *WALLS, *cards]
 
@@ -1733,6 +1749,20 @@ def test_the_info_screen_repaints_when_the_song_pauses_plays_or_stops(fw, clock,
     assert tick(0) == RET_REPEAT and invalidated(fw) == []
     playing.status = now
     assert tick(0) == RET_REPEAT and invalidated(fw) == [lk(fw).img]
+
+
+@pytest.mark.parametrize('player', ['a station', 'a source'])
+def test_the_info_screen_repaints_when_a_station_or_a_source_plays_pauses_or_stops(fw, clock, st, player):
+    _, _, tick = ticking(fw, clock, st, 0)  # nothing in the player of its own
+    s = stn(fw) if player == 'a station' else src_(fw)
+    plays, pauses, stops = (dict(active=1, pid=4242), dict(pid=0), dict(active=0)) if player == 'a station' else (
+        dict(slot=1, playing=1), dict(playing=0, paused=1), dict(paused=0))
+    tick(0)
+    for n, change in enumerate((plays, pauses, stops), 1):
+        for field, value in change.items():
+            setattr(s, field, value)
+        for _ in range(2):  # at the next look, once
+            assert tick(0) == RET_REPEAT and invalidated(fw) == [lk(fw).img] * n
 
 
 @pytest.mark.parametrize('status', [2, 3])

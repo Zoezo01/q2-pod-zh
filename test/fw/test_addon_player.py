@@ -318,6 +318,14 @@ def test_a_queue_file_that_can_t_be_put_in_place_leaves_no_tmp_and_is_written_at
     assert player.tmp.files[QUEUE].count(b'\n') == 4
 
 
+def test_a_state_file_that_can_t_be_put_in_place_is_written_at_the_next_look(player):
+    player.poll()
+    player.now['status'], player.tmp.fail_rename = PAUSED, True
+    assert player.poll().startswith(b'status=playing\n')
+    player.tmp.fail_rename = False
+    assert player.poll().startswith(b'status=paused\n')  # nothing has changed since
+
+
 @pytest.mark.parametrize('rows, lines, fails', [(3, 1 + 3, 2), (5003, 1 + 5000 + 1, 5002)],
                          ids=['3 rows: the first record', '5003 rows: the "more" line'])
 def test_a_queue_file_whose_write_fails_is_not_put_in_place_and_is_written_at_the_next_look(fw, player, rows, lines, fails):

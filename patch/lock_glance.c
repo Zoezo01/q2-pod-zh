@@ -41,7 +41,6 @@ static const struct {
 #define GL_SHINE_MS 50   /* GL_SHINE_MS, round a run of GL_SHINE_RUN */
 #define GL_SHINE_STEP 7
 #define GL_SHINE_RUN 420
-#define GL_BLUR_PX 495 /* the blurred cover: a square this wide centred behind the screen */
 #define GL_HOLD_MS 1000
 #define GL_HOLD_SLOP 14
 #define GL_FADE_MS 160     /* each half of the flip */
@@ -138,79 +137,6 @@ static void box(canvas_t *canvas, int x, int y, int w, int h, unsigned color, un
     fill_box(canvas, &r, (RGBA(color & 0xffffffu) & 0xffffffu) | (color & 0xff000000u), radius);
 }
 
-/* A cover's colour as the ground behind white text, or a pale tint of it under Light Mode's ink.
- * ponytail: 3/8 and 1/4 of the cover are starting points; tune on the device. */
-static unsigned tone(unsigned avg) {
-    return ipod_paper() ? mix(avg, flat_page(), 3, 4) : mix(avg, 0, 5, 8);
-}
-
-/* The cover's pixels blurred into gl.blur: sampled onto a grid of 8 px cells from a square
- * GL_BLUR_PX wide centred behind the screen, the grid smoothed twice with its neighbours, then
- * drawn back bilinearly, each pixel tone()'s. Shapes and colours stay; nothing in it is sharp. */
-#define GL_GW 47 /* the grid: the screen at a cell each 8 px */
-#define GL_GH 40
-/* so no sample or cell in blur falls outside */
-_Static_assert(GL_BLUR_PX >= GL_W && GL_GW * 8 >= GL_W && GL_GH * 8 >= GL_H,
-               "the grid covers the screen");
-static int blur(const unsigned char *data, const unsigned char *o, unsigned w, unsigned h,
-                unsigned stride) {
-    unsigned short (*grid)[GL_GW][3] = calloc(2 * GL_GH, sizeof *grid);
-    unsigned short (*t)[GL_GW][3] = grid ? grid + GL_GH : 0;
-    if (grid && !gl.blur) gl.blur = bitmap_create_ex(GL_W, GL_H, GL_W * 4, 1 /* RGBA8888 */);
-    unsigned *d = grid && gl.blur ? (unsigned *)bitmap_lock_buffer_for_write(gl.blur) : 0;
-    if (!d) {
-        free(grid);
-        return 0;
-    }
-    int px = GL_BLUR_PX;
-    for (int j = 0; j < GL_GH; ++j)
-        for (int i = 0; i < GL_GW; ++i) {
-            unsigned sum[3] = { 0, 0, 0 };
-            for (int k = 0; k < 4; ++k) { /* four points in the cell */
-                int sx = i * 8 + 2 + (k & 1) * 4 + (px - GL_W) / 2,
-                    sy = j * 8 + 2 + (k >> 1) * 4 + (px - GL_H) / 2;
-                unsigned u = (unsigned)sx * w / (unsigned)px, v = (unsigned)sy * h / (unsigned)px;
-                const unsigned char *p = data + v * stride + u * 4; /* sx, sy < px: u < w, v < h */
-                sum[0] += p[o[0]], sum[1] += p[o[1]], sum[2] += p[o[2]];
-            }
-            for (int c = 0; c < 3; ++c) grid[j][i][c] = (unsigned short)(sum[c] / 4);
-        }
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int j = 0; j < GL_GH; ++j)
-            for (int i = 0; i < GL_GW; ++i)
-                for (int c = 0; c < 3; ++c) {
-                    unsigned sum = 0, n = 0;
-                    for (int y = j - 1; y <= j + 1; ++y)
-                        for (int x = i - 1; x <= i + 1; ++x)
-                            if (y >= 0 && y < GL_GH && x >= 0 && x < GL_GW)
-                                sum += grid[y][x][c], ++n;
-                    t[j][i][c] = (unsigned short)(sum / n);
-                }
-        memcpy(grid, t, GL_GH * sizeof *grid);
-    }
-    unsigned line = bitmap_get_line_length(gl.blur) / 4;
-    for (int y = 0; y < GL_H; ++y) {
-        int gy = y * 256 / 8 - 128, j = gy < 0 ? 0 : gy >> 8, fy = gy < 0 ? 0 : gy & 255;
-        int j1 = j + 1 < GL_GH ? j + 1 : GL_GH - 1;
-        for (int x = 0; x < GL_W; ++x) {
-            int gx = x * 256 / 8 - 128, i = gx < 0 ? 0 : gx >> 8, fx = gx < 0 ? 0 : gx & 255;
-            int i1 = i + 1 < GL_GW ? i + 1 : GL_GW - 1;
-            unsigned rgb = 0;
-            for (int c = 0; c < 3; ++c) {
-                int top = grid[j][i][c] * (256 - fx) + grid[j][i1][c] * fx,
-                    bottom = grid[j1][i][c] * (256 - fx) + grid[j1][i1][c] * fx;
-                unsigned v = (unsigned)(top * (256 - fy) + bottom * fy) >> 16;
-                rgb |= v << (16 - 8 * c);
-            }
-            d[(unsigned)y * line + (unsigned)x] = RGBA(tone(rgb));
-        }
-    }
-    bitmap_unlock_buffer(gl.blur);
-    free(grid);
-    *(unsigned short *)((char *)gl.blur + 0xc) |= 1; /* BITMAP_FLAG_OPAQUE */
-    return 1;
-}
-
 /* The ground behind the song from the playing cover (the lock window's own img_playcover image, as
  * stock loaded it): an 8 x 8 lattice of its pixels, each over the half's paper, averaged and
  * tone()'d; and with Blurred Cover the blur. Once per cover key and half (sync): a cover that
@@ -240,8 +166,9 @@ static void sample(void) {
                 for (int c = 0; c < 3; ++c)
                     sum[c] += (p[o[c]] * a + (paper >> (16 - 8 * c) & 255) * (255 - a)) / 255;
             }
-        gl.ground = tone(sum[0] / 64 << 16 | sum[1] / 64 << 8 | sum[2] / 64);
-        gl.sampled = gl.background != GROUND_BLUR || blur(data, o, w, h, stride);
+        gl.ground = cover_tone(sum[0] / 64 << 16 | sum[1] / 64 << 8 | sum[2] / 64);
+        gl.sampled =
+            gl.background != GROUND_BLUR || cover_blur(&gl.blur, data, o, w, h, stride, BLUR_LOCK);
         bitmap_unlock_buffer(bitmap);
     }
     widget_unload_image(gl.cover, bitmap);
@@ -361,10 +288,12 @@ static void sync(int force) {
         /* another song, or its cover file written since (np_art_key holds the file's size and
          * time): every song's cover shares one file name, so the ground is sampled again; and
          * when the half turned under the window (Light Mode's Auto): the ground is toned for its
-         * half, and a label's ink turns with the half as it paints */
+         * half, and a label's ink turns with the half as it paints. A key of 0 (the player still
+         * parsing the new song's cover, its file deleted) keeps the last ground, as the window
+         * keeps the last cover; stock's new cover then sets resample */
         unsigned key = np_art_key();
         int paper = ipod_paper();
-        if (gl.resample || key != gl.art_key || paper != gl.paper) {
+        if (gl.resample || (key && key != gl.art_key) || paper != gl.paper) {
             gl.art_key = key, gl.paper = paper, gl.resample = 0, changed = 1;
             sample();
         }
@@ -396,13 +325,14 @@ static int shine(const void *info) {
  * glance_poll starts it again at the first loop pass lit. */
 static int tick(const void *info) {
     (void)info;
+    if (gl.wheel_at && !gl.step && !gl.drag &&
+        (!g_backlight_status || time_now_ms() - gl.wheel_at >= GL_WHEEL_REST)) {
+        gl.wheel_at = 0, gl.knob = 0; /* the wheel stopped short: a pocket's nudges never add up */
+        if (gl.slider) widget_invalidate_force(gl.slider, 0);
+    }
     if (!g_backlight_status || !gl.img) {
         gl.timer = 0;
         return 0; /* RET_OK: a timer's end */
-    }
-    if (gl.wheel_at && !gl.step && !gl.drag && time_now_ms() - gl.wheel_at >= GL_WHEEL_REST) {
-        gl.wheel_at = 0, gl.knob = 0; /* the wheel stopped short: a pocket's nudges never add up */
-        if (gl.slider) widget_invalidate_force(gl.slider, 0);
     }
     sync(0);
     return 8; /* RET_REPEAT */

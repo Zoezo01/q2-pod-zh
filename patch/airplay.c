@@ -151,7 +151,7 @@ static void air_track(cast_tap *t) {
 void airplay_poll(void) {
     cast_tap *t = air_map();
     /* The app's state while it runs; CAST_OFF once it stopped beating. */
-    int s = t && CAST_CLOCK(now_ns()) - t->want < CAST_STALE ? t->state : CAST_OFF;
+    int s = t && (int)(CAST_CLOCK(now_ns()) - t->want) < CAST_STALE ? t->state : CAST_OFF;
     if (t) {
         t->status = mclGetPlayStatus();
         t->volume = air.on ? g_volume : -1; /* the speaker's once it plays, never the earphones' */
@@ -211,7 +211,8 @@ int airplay_more(widget_t *view) {
     if (access(bin, 0)) return 0;
     widget_t *label = list_row(view, "airplay", air_open, 0);
     widget_resize(label, 253, I(label, W_H));
-    if (air.on && air.t->speaker[0]) snprintf(text, sizeof text, "AirPlay: %.60s", air.t->speaker);
+    if (air.on && air.t->speaker[0]) snprintf(text, sizeof text, "AirPlay: %.63s", air.t->speaker);
+    utf8_mend(text); /* the app cuts a long name at 63 bytes, maybe inside a character */
     widget_set_text_utf8(label, text);
     widget_restack(P(P(label, W_PARENT), W_PARENT), 0);
     return 1;

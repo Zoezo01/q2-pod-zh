@@ -92,6 +92,13 @@ static int position_place(int *left, int *bottom, int *mid) {
            y + POSITION_STRIP_H <= height;
 }
 
+/* Lit from now, its hold starting again: the covers moved, a press, the lift. */
+static void position_wake(int redraw) {
+    position.moved = (unsigned)time_now_ms(), position.dirty |= redraw, position.alpha = 255;
+    if (!position.timer && !(position.timer = timer_add(position_tick, 0, POSITION_TICK_MS)))
+        position.alpha = 0; /* a failed timer must not leave an indicator stuck onscreen */
+}
+
 /* The shelf invalidates only its own height. A changed position or opacity asks for the small
  * footer strip too. Queue damage on the UI timer, not from inside a paint: toolkit
  * paint cleanup can otherwise consume the new damage before it reaches the screen. */
@@ -122,12 +129,8 @@ void coverflow_position_paint(widget_t *w, canvas_t *canvas) {
         position.r[0] = left, position.r[1] = y;
         position.r[2] = width, position.r[3] = POSITION_STRIP_H;
         if (pos != position.pos) {
-            unsigned old_alpha = position.alpha;
-            position.pos = pos, position.moved = (unsigned)time_now_ms(), position.alpha = 255;
-            if (!position.timer &&
-                !(position.timer = timer_add(position_tick, 0, POSITION_TICK_MS)))
-                position.alpha = 0; /* a failed timer must not leave an indicator stuck onscreen */
-            if (position.x != x || old_alpha != position.alpha) position.dirty = 1;
+            position.pos = pos;
+            position_wake(position.x != x || position.alpha != 255);
         }
         position.x = x;
         return;
@@ -158,13 +161,6 @@ void coverflow_position_paint(widget_t *w, canvas_t *canvas) {
  * glide and farther at once, as coverflow_tail moves them, the album's letter over them while the
  * sort has letters. The lift leaves them there. Only with Position Bar on and two albums or more;
  * coverflow.c's touch() asks here first, after its own checks (the covers live, no thumb). */
-
-/* Lit from now, its hold starting again: the press, the lift. */
-static void position_wake(void) {
-    position.moved = (unsigned)time_now_ms(), position.dirty = 1, position.alpha = 255;
-    if (!position.timer && !(position.timer = timer_add(position_tick, 0, POSITION_TICK_MS)))
-        position.alpha = 0; /* a failed timer must not leave an indicator stuck onscreen */
-}
 
 /* The covers on album t, from wherever they show now: d albums on from the centre's, the goal
  * taken from the live offset's whole albums, so a glide in progress or a wrapped ring goes the
@@ -213,7 +209,7 @@ int coverflow_position_press(int x, int y) {
     position.r[0] = left, position.r[1] = mid - POSITION_STRIP_H / 2;
     position.r[2] = ART_SIZE, position.r[3] = POSITION_STRIP_H;
     position.held = 1, position.album = -1;
-    position_wake();
+    position_wake(1);
     position_scrub(xy[0] - left);
     return 1;
 }
@@ -226,7 +222,7 @@ void coverflow_position_lift(void) {
     position.held = 0;
     if (!position_live() || position_stale()) return;
     widget_invalidate_force(cf.slide, 0);
-    position_wake();
+    position_wake(1);
 }
 
 int coverflow_position_held(void) { return position.held; }

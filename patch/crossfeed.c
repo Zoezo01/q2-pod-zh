@@ -84,8 +84,8 @@ static void flush(xfeed_dsp *d) {
  * exactly. The slide to Off ends on the identity and drops the memory. Playback loop, from play()
  * in peq_player.c, after the EQ, Mono Audio and Swap L/R, before crossfade() (so a held tail is
  * not crossfed a second time). */
-void xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want) {
-    if (!d->rate || !a) return;
+unsigned xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want, stereo_output *out) {
+    if (!d->rate || !a) return 0;
     if (want < 0 || want > 3) want = 0;
     if (want != d->to) {
         d->to = want;
@@ -94,13 +94,21 @@ void xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want) {
         for (int k = 0; k < 5; ++k) d->dc[k] = (d->to_c[k] - d->c[k]) / d->ramp;
         d->on = 1;
     }
-    if (!d->on) return; /* Off and settled: bit-exact */
+    if (!d->on) return 0; /* Off and settled: bit-exact */
     for (unsigned i = 0; i < frames; ++i, a += 2) {
         if (!(i & (XF_BLOCK - 1))) flush(d);
         if (d->ramp) {
             for (int k = 0; k < 5; ++k) d->c[k] += d->dc[k];
-            d->mix += (!!d->to - d->mix) / d->ramp;
-            if (!--d->ramp) memcpy(d->c, d->to_c, sizeof d->c);
+            if (out) d->mix += (!!d->to - d->mix) / d->ramp;
+            if (!--d->ramp) {
+                if (!d->to) {
+                    float over = d->peak;
+                    xfeed_reset(d, d->rate);
+                    if (!out || out->smart || out->left) d->peak = over;
+                    return i; /* identity from this frame on */
+                }
+                memcpy(d->c, d->to_c, sizeof d->c);
+            }
         }
         double l = a[0], r = a[1];
         if (!__builtin_isfinite(l)) l = 0;
@@ -112,22 +120,11 @@ void xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want) {
         d->prev[0] = l, d->prev[1] = r;
         a[0] = (float)(hi_l + lo_r);
         a[1] = (float)(hi_r + lo_l);
-        if (d->to || d->ramp) {
-            float x = __builtin_fabsf(a[0]), y = __builtin_fabsf(a[1]), top = x > y ? x : y;
-            if (d->ramp) { /* what was over full scale without Crossfeed is eased in and out */
-                double dry =
-                    __builtin_fabs(l) > __builtin_fabs(r) ? __builtin_fabs(l) : __builtin_fabs(r);
-                if (dry > 1) top /= (float)(dry + (1 - dry) * d->mix);
-            }
-            float gain = peak_gain(&d->peak, top, d->release, d->to ? 0 : d->ramp + 1);
-            a[0] *= gain, a[1] *= gain;
-        }
+        if (!out) continue; /* the room limits its mix */
+        float dry = 0;
+        if (d->ramp)
+            dry = __builtin_fabs(l) > __builtin_fabs(r) ? __builtin_fabs(l) : __builtin_fabs(r);
+        stereo_limit(d, out, a, dry, 1 - d->mix, d->to ? 0 : d->ramp + 1);
     }
-    if (!d->ramp && !d->to) { /* the slide to Off has landed: the identity, nothing to remember */
-        d->on = 0;
-        d->peak = 0;
-        memset(d->lo, 0, sizeof d->lo);
-        memset(d->hi, 0, sizeof d->hi);
-        memset(d->prev, 0, sizeof d->prev);
-    }
+    return frames;
 }

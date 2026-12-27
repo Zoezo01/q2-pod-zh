@@ -1,3 +1,14 @@
+/* Diamond Sound Engine™ (DSE). Copyright (c) 2026 Diamond Bond
+ * SPDX-License-Identifier: GPL-3.0-only
+ *
+ * Additional terms under GPLv3 section 7(b) and 7(c): preserve this notice
+ * and the line below in this material and in the Appropriate Legal Notices
+ * displayed by works containing it. Mark changed versions as changed, and
+ * do not misrepresent their origin.
+ *
+ * "Contains the Diamond Sound Engine (DSE) by Diamond Bond,
+ * https://github.com/DiamondBond/q2-pod" */
+
 /* Realistic Surround. Joe0Bloggs' four speaker-to-ear responses, as used in JamesDSP
  * (assets/surround/surround-notice.txt). One stereo FFT per direction per block, with
  * the long impulse split into blocks so we can use the whole recording without waiting
@@ -103,8 +114,7 @@ struct surround {
     /* Room output, also the four-channel WAVE buffer at open. Leave space for
      * the last reconstructed group and a partial vector. */
     float samples[2 * (HIGH_BLOCK + MAX_FACTOR + 2)];
-    int wet;
-    float peak, release;
+    int wet, soft;    /* frames into the switch, and left of the input's fade in */
     unsigned factor;  /* native frames per room frame */
     high_rate high[]; /* only allocated above 48 kHz */
 };
@@ -339,8 +349,9 @@ static int load(struct surround *s, int fd, int rate) {
         return 0;
     prepare(s);
     /* The same recording has more samples to add up at 48 kHz, 0.74 dB louder. Match the
-     * quieter 44.1 kHz. 2 dB below that, only the loudest songs give the limiter much to do. */
-    float gain = 0.7943f * 44100 / rate;
+     * quieter 44.1 kHz. 6 dB below that, the limiter has next to nothing to do even in loud
+     * songs. */
+    float gain = 0.5012f * 44100 / rate;
     /* The four short partitions occupy the space after the long ones. */
     s->room.h = s->h;
     s->room.history = s->history;
@@ -388,7 +399,6 @@ static int load(struct surround *s, int fd, int rate) {
         frames -= n;
     }
 
-    s->release = (float)pow(2.718281828459045, -10.0 / (rate * s->factor));
     return 1;
 }
 
@@ -591,14 +601,6 @@ static void high_run(struct surround *s, const float *a, unsigned n) {
     h->pending -= n;
 }
 
-/* Full-scale protection linked across the two ears. Only an overload reduces gain,
- * with immediate attack and 100 ms release. No per-sample division below threshold. */
-static inline void limit(struct surround *s, float *l, float *r) {
-    float a = __builtin_fabsf(*l), b = __builtin_fabsf(*r);
-    float gain = peak_gain(&s->peak, a > b ? a : b, s->release, 0);
-    *l *= gain, *r *= gain;
-}
-
 static inline int above_limit(four l, four r) {
     words above = (l > 1.0f) | (r > 1.0f) | (l < -1.0f) | (r < -1.0f);
 #ifdef __mips_msa
@@ -611,38 +613,59 @@ static inline int above_limit(four l, four r) {
 
 /* Take the wet and dry signals from the same input. During the 20 ms switch the dry
  * path can be Crossfeed, but its output never goes through the room or vice versa. */
-void surround_run(stereo_dsp *d, float *a, unsigned frames, int level) {
+unsigned surround_run(stereo_dsp *d, float *a, unsigned frames, int level, stereo_output *out) {
     int on = level == FEED_SURROUND, fade = d->feed.rate / 50;
     struct surround *s = d->room;
     if (!s || !d->started) {
         if (!s) s = d->room = start(d->feed.rate);
         if (!s) {
             d->unavailable = 1;
-            xfeed_run(&d->feed, a, frames, 0);
-            return;
+            return 0;
         }
         /* A new track or seek starts with the selected effect. A live switch fades in. */
         clear(&s->room);
         s->have = 0;
-        s->peak = 0;
         s->wet = d->started ? 0 : fade;
+        /* Every echo would repeat the edge of a song cut in mid-wave as a tick. So the room's own
+         * input fades in as well, over the first quarter of the switch. */
+        s->soft = d->started ? fade / 4 : 0;
         if (s->factor > 1) high_reset(s, d->feed.rate / (int)s->factor);
     }
     high_rate *h = s->factor > 1 ? s->high : 0;
+    /* Only a slide to or from Off can pass an existing input overload. Track
+     * that slide across both effects, even if a switch reverses halfway. */
+    float active = d->started ? d->feed.mix : 1;
+    unsigned used = 0;
     while (frames) {
+        /* Return the first fully dry frame to Crossfeed or Smart Width. */
+        if (!on && s->wet <= 1) {
+            if (!d->feed.on) active = 0;
+            free(s);
+            d->room = 0;
+            break;
+        }
         unsigned n = BLOCK - s->have;
         if (h) {
             n = n * s->factor + h->pending;
             if (n > HIGH_BLOCK) n = HIGH_BLOCK;
         }
         if (n > frames) n = frames;
+        if (!on && n >= (unsigned)s->wet) n = s->wet - 1;
+        const float *in = a;
+        if (s->soft) {
+            float *b = memcpy(s->work, a, 8 * n);
+            for (unsigned i = 0; i < n && s->soft; ++i) {
+                float gain = 1 - (float)s->soft-- / (fade / 4);
+                b[2 * i] *= gain, b[2 * i + 1] *= gain;
+            }
+            in = b;
+        }
         if (h)
-            high_run(s, a, n);
+            high_run(s, in, n);
         else
-            room(s, a, s->samples, n);
-        if (!on || d->feed.on) xfeed_run(&d->feed, a, n, on ? 0 : level);
+            room(s, in, s->samples, n);
         unsigned i = 0;
-        if (on && s->wet == fade && !s->peak) {
+        if (on && s->wet == fade && !d->feed.peak && !d->feed.on && !out->dry) {
             for (; i + 4 <= n; i += 4, a += 8) {
                 four u = LOAD(s->samples + 2 * i), v = LOAD(s->samples + 2 * i + 4);
                 if (h) {
@@ -660,10 +683,12 @@ void surround_run(stereo_dsp *d, float *a, unsigned frames, int level) {
                 l += h->dry[2 * i];
                 r += h->dry[2 * i + 1];
             }
-            limit(s, &l, &r);
+            float x = __builtin_fabsf(a[0]), y = __builtin_fabsf(a[1]);
+            float dry = x > y ? x : y;
+            if (d->feed.on || (!on && level)) xfeed_run(&d->feed, a, 1, on ? 0 : level, 0);
             if (on && s->wet == fade) {
                 a[0] = l, a[1] = r;
-            } else if (s->wet || on) {
+            } else {
                 s->wet += on ? 1 : -1;
                 float mix = (float)s->wet / fade;
                 if (!__builtin_isfinite(a[0])) a[0] = 0;
@@ -671,17 +696,17 @@ void surround_run(stereo_dsp *d, float *a, unsigned frames, int level) {
                 a[0] += (l - a[0]) * mix;
                 a[1] += (r - a[1]) * mix;
             }
+            int left = s->wet > d->feed.ramp ? s->wet : d->feed.ramp;
+            if (active != !!level) active += (!!level - active) / (1 + (on ? fade - s->wet : left));
+            stereo_limit(&d->feed, out, a, dry, 1 - active, level ? 0 : left);
         }
         frames -= n;
-        if (!on && !s->wet) {
-            free(s);
-            d->room = 0;
-            if (frames) xfeed_run(&d->feed, a, frames, level);
-            return;
-        }
+        used += n;
         if (h) {
             memmove(h->dry, h->dry + 2 * n, 8 * h->delay);
             if (h->pending) memmove(s->samples, s->samples + 2 * n, 8 * h->pending);
         }
     }
+    d->feed.mix = active;
+    return used;
 }

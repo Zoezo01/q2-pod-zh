@@ -18,7 +18,8 @@ import argparse, bisect, collections, difflib, gzip, hashlib, io, pathlib, re, s
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # The stock executables our files name addresses in, by their place in the rootfs. Libraries load anywhere:
 # our files pin those by SHA-256 and name offsets, which this tool leaves alone.
-BINARIES = {'demo': 'release/bin/demo', 'hciplayer': 'usr/bin/hciplayer', 'bluealsa': 'usr/bin/bluealsa'}
+BINARIES = {'demo': 'release/bin/demo', 'hciplayer': 'usr/bin/hciplayer', 'bluealsa': 'usr/bin/bluealsa',
+            'bluealsa-aplay': 'usr/bin/bluealsa-aplay'}
 # Our names for stock's unnamed functions and data: binary, address, size, name, what it does.
 STOCK_MAP = ROOT/'tools/stock_map.tsv'
 # How to find each patch site again, in the same columns: binary, address, 4, the function it is in, where in it and
@@ -523,7 +524,7 @@ def judge(text, lits, views, anchors=(), home=None, table=False, prose=False):
 DATA = ('.rodata', '.data', '.data.rel.ro', '.bss', '.sbss', '.got')
 # The binary a file is about, first match; in a table of patch sites every literal in the binary's range is its address.
 HOMES = ((r'tools/peq\.py', 'hciplayer', True), (r'tools/(build|ipod)\.py|patch/ipod\.json', 'demo', True),
-         (r'patch/(peq_player|crossfeed|stereo|surround|night_listening|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
+         (r'patch/(peq_player|crossfeed|stereo|surround|night_listening|mp3_gapless|lavf_gapless|flac_\w+)\.c', 'hciplayer', False), (r'tools/bt_receive\.S', 'bluealsa-aplay', False), (r'tools/bt_\w+\.S', 'bluealsa', False),
          (r'patch/', 'demo', False))
 
 def about(rel):

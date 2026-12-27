@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Native check of the actual Xing parser, including seek bounds and CRC frames, the ID3v2 TXXX decoder and
-id3_gain's walk of a tag's frames."""
+"""Native check of the actual Xing parser, including seek bounds and CRC frames, the ID3v2 TXXX decoder,
+id3_gain's walk of a tag's frames, mp3_seek's place and time, forced_eof_c's end of a song and mixer_volume's curve."""
 from pathlib import Path
 import subprocess
 import tempfile
 
-source = (Path(__file__).resolve().parents[1] / 'patch/peq_player.c').read_text()
-def cut(*names): return ''.join(source[(s := source.index(n)):source.index('\n}\n', s) + 2] for n in names)
+patch = Path(__file__).resolve().parents[1] / 'patch'
+source, gapless = ((patch / name).read_text() for name in ('peq_player.c', 'mp3_gapless.c'))
+def cut(*names, source=source): return ''.join(source[(s := source.index(n)):source.index('\n}\n', s) + 2] for n in names)
 parser = cut('int mp3_toc(', 'unsigned id3_txxx(')
 # id3_gain's world: the stream's fd reads tag[], and the stock calls (the vendor's walker, av_dict_set,
 # av_dict_free, ff_replaygain_export) only note what they are given.
 world = r'''
 #include <assert.h>
 #define AT(p, o, type) (*(type *)((char *)(p) + (o)))
-static unsigned char tag[4096];
+static unsigned char tag[8192];
 static long long tag_len, fd_at;
 static unsigned tag_n, seeks, kept, exports;
 static char pairs[4][2][32];
@@ -46,6 +47,26 @@ static int export_gains(void *st, void *d) { exports++; return 0; }
 #define RG_EXPORT export_gains
 '''
 walker = cut('unsigned id3_int(', 'void id3_gain(')
+# mp3_seek's and forced_eof_c's: stock's seek notes what it is given and sets a time of its own, as stock does.
+player = r'''
+static struct { int n, flags, start; float to; } sought;
+static int hr_mp3_seek, dsd_file, full;
+static void stock_seek(void *d, float to, float delay, int flags) {
+    assert(delay == 0.25f);
+    sought.n++, sought.to = to, sought.flags = flags;
+    AT(AT(d, 0xc70, void *), 8, double) = 999;
+}
+static void mp3_gapless_seek(void *d, int at_start) { sought.start = at_start; }
+typedef struct { int unused; } af_stream;
+static void mixer_full(af_stream *s) { full++; }
+static float soft_gain;
+#define STOCK_SEEK stock_seek
+#define HR_MP3_SEEK hr_mp3_seek
+#define DSD_FILE dsd_file
+#define AUDIO_DEMUXER 0x8a1230u
+''' + ''.join(gapless[(s := gapless.index(n)):gapless.index(';\n', s) + 2] for n in ('const unsigned short mp3_rates', 'const unsigned short mp3_kbps')) \
+    + cut('unsigned mp3_frame_bytes(', source=gapless) \
+    + cut('void mp3_seek(', 'static int frames_follow(', 'int forced_eof_c(', 'int mixer_volume(').replace('*(const float *)0xafaf44u', '20.0f')
 check = r'''
 #include <assert.h>
 #include <math.h>
@@ -68,6 +89,88 @@ static void walk(unsigned pad) { /* id3_gain on the tag, pad zero bytes after it
     id3_gain(stream, size);
     assert(fd_at == 1234 && exports == 1);
 }
+/* An MP3's demuxer at now seconds: its frames from tag[100] on, the stream's fd at 1234. */
+static long long demuxer[0x190], stream[4], priv[2];
+static void song(const unsigned char *head, unsigned n, double now) {
+    memset(tag, 0, sizeof tag);
+    memcpy(tag + 100, head, n);
+    AT(stream, 0x14, int) = 3;
+    AT(demuxer, 0, unsigned) = AUDIO_DEMUXER;
+    AT(demuxer, 0x10, long long) = 100, AT(demuxer, 0x18, long long) = 1000100;
+    AT(demuxer, 0x20, void *) = stream, AT(demuxer, 0xc70, void *) = priv;
+    AT(priv, 0, int) = 1, AT(priv, 8, double) = now;
+    tag_len = sizeof tag, fd_at = 1234, seeks = 0, sought.n = 0, sought.start = -1;
+}
+static double seek_to(float to, int flags) { /* where the player says it is after it */
+    mp3_seek(demuxer, to, 0.25f, flags);
+    assert(sought.n == 1 && fd_at == 1234);
+    return AT(priv, 8, double);
+}
+static void seek_check(unsigned char *h, unsigned n, double length) { /* h: a frame with a Xing table */
+    static const struct { float to; int flags; double at; } seeks_to[] = {
+        { 60, 1, 60 }, { 10, 0, 40 }, { -10, 0, 20 }, { -100, 0, 0 }, { 0, 1, 0 }, { 1e6f, 1, -1 }, { 1e6f, 0, -1 } };
+    double frac, whole;
+    for (unsigned i = 0; i < sizeof seeks_to / sizeof *seeks_to; i++) {
+        double at = seeks_to[i].at < 0 ? length : seeks_to[i].at;
+        song(h, n, 30);
+        assert(seek_to(seeks_to[i].to, seeks_to[i].flags) == at); /* its time is the second asked for, not stock's guess */
+        assert(mp3_toc(h, n, at, &frac, &whole) && sought.to == (float)frac && sought.flags == 3); /* its place the table's */
+        assert(sought.start == (at == 0));
+    }
+    /* stock's own seek, as it was asked: by a fraction, a file stock has walked, one of a constant bitrate, another format */
+    for (int i = 0; i < 4; i++) {
+        song(h, n, 30);
+        if (i == 1) hr_mp3_seek = 1;
+        if (i == 2) memcpy(tag + 100 + 36, "Info", 4);
+        if (i == 3) AT(priv, 0, int) = 2;
+        assert(seek_to(0.5f, i ? 1 : 3) == 999 && sought.to == 0.5f && sought.flags == (i ? 1 : 3));
+        assert(sought.start == (i == 3 ? -1 : 0));
+        hr_mp3_seek = 0;
+    }
+}
+/* A song counted at 10 s (383 frames), the player at pos seconds, junk with a false sync in it at the file's cursor or,
+ * when real, frames. */
+static int ends(int pos, int real, long long left, const char *header) {
+    static void *mp[6];
+    static unsigned char h[64] = { 0xff, 0xfb, 0x90, 0 };
+    AT(mp, 0x28, void *) = demuxer;
+    memcpy(h + 36, header, 4);
+    h[43] = 1, h[46] = 383 >> 8, h[47] = 383 & 255;
+    song(h, sizeof h, 0);
+    for (unsigned i = 200; i < sizeof tag; i++) tag[i] = i * 37 | 1;
+    for (unsigned i = 1300; i + 4 <= sizeof tag; i += real ? 417 : sizeof tag) memcpy(tag + i, h, 4);
+    tag_len = 1234 + left;
+    int end = forced_eof_c((char *)mp, pos);
+    assert(fd_at == 1234); /* asked once a pass: the player reads on where it was */
+    return end;
+}
+static void end_check(void) {
+    for (int xing = 0; xing < 2; xing++) {
+        const char *header = xing ? "Xing" : "Info";
+        assert(!ends(11, 0, 4096, header) && ends(12, 0, 4096, header)); /* over a second past its count */
+        assert(!ends(12, 1, 4096, header) && !ends(600, 1, 4096, header)); /* joined files play on */
+        assert(!ends(12, 0, 4095, header)); /* the file's own end is near */
+    }
+    assert(!ends(12, 0, 4096, "LAME")); /* no count: any length is a guess */
+    dsd_file = 1;
+    assert(ends(0, 1, 4096, "Xing"));
+    dsd_file = 0;
+}
+static void volume_check(void) { /* the player's own volume, a level for each side: Balance's two may be on either side of 50 */
+    for (int l = 0; l <= 100; l++)
+        for (int r = 0; r <= 100; r++) {
+            float level[2] = { l, r }, gain[8];
+            int own = mixer_volume(0, level, gain);
+            assert(own == !(l == 100 && r == 100) && full == !own);
+            full = 0;
+            if (!own) continue;
+            for (int i = 0; i < 2; i++) {
+                float v = level[i];
+                assert(fabsf(gain[i] - (v < 50 ? 0.002f * v : 0.1f + 0.018f * (v - 50))) < 1e-6f);
+            }
+            assert(soft_gain == fmaxf(gain[0], gain[1]));
+        }
+}
 int main(void) {
     unsigned char h[192] = {0xff, 0xfb, 0x90, 0};
     memcpy(h + 36, "Xing\0\0\0\x07", 8);
@@ -81,6 +184,9 @@ int main(void) {
     assert(!mp3_toc(h, sizeof h, INFINITY, &frac, &length));
     assert(mp3_toc(h, sizeof h, length / 2, &frac, &length));
     double half = frac;
+    seek_check(h, sizeof h, length);
+    end_check();
+    volume_check();
     memmove(h + 38, h + 36, 116);
     h[1] &= ~1; /* CRC after the MPEG header */
     assert(mp3_toc(h, sizeof h, length / 2, &frac, &length) && frac == half);
@@ -142,8 +248,8 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as tmp:
     src, exe = Path(tmp) / 'mp3.c', Path(tmp) / 'mp3'
-    src.write_text('#include <string.h>\n' + parser + world + walker + check)
+    src.write_text('#include <string.h>\n' + parser + world + walker + player + check)
     subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-fsanitize=undefined', '-fno-sanitize-recover=undefined',
-                    str(src), '-o', str(exe)], check=True)
+                    str(src), '-lm', '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print('Xing seek bounds, nonfinite input, CRC and truncated headers; TXXX encodings; the ID3v2 frame walk: OK')
+print('Xing seek bounds, nonfinite input, CRC and truncated headers; TXXX encodings; the ID3v2 frame walk; seeks, early ends and Balance: OK')

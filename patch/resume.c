@@ -200,9 +200,12 @@ void resume_poll(void) {
     if (!r || player_playtime_and_length(&sec, &total) < 0 || total <= 0) {
         /* a stop (not a load's or seek's -1) saves where it stopped, as a track change does: a
          * track that ends its queue is forgotten there, not left at its last minute's save */
-        if (st.rs_long && mclGetPlayStatus() == 1 && !st.rs_stopped) {
-            st.rs_stopped = 1;
-            if (!st.rs_pending) spot_save(st.rs_sec);
+        if (mclGetPlayStatus() == 1) {
+            st.ch_key = 0; /* a chapter picked since the last poll: the next start is no pick */
+            if (st.rs_long && !st.rs_stopped) {
+                st.rs_stopped = 1;
+                if (!st.rs_pending) spot_save(st.rs_sec);
+            }
         }
         return;
     }
@@ -242,10 +245,8 @@ void resume_poll(void) {
     /* A file may have been replaced at the same path. Check even while waiting for Play,
      * as the reported length can settle after the saved place was read. */
     if (st.rs_pending < 0 || st.rs_pending >= total - RESUME_EDGE_S) st.rs_pending = 0;
-    if (st.ch_key == key)
-        st.rs_pending = 0;
-    else
-        st.ch_key = 0;
+    if (st.ch_key == key) st.rs_pending = 0;
+    st.ch_key = 0; /* once: a later start of the file still goes to its place */
     /* A listen: half the track or LISTEN_MAX_S heard, seeks and pauses aside; a repeat starts over.
      * It scrobbles then too, or with [SCROBBLE] PERCENT once that share of it is heard (of all but
      * its last 2 s, which a poll a second apart may not see). */
@@ -284,6 +285,7 @@ void resume_poll(void) {
         if (sec < 1) return; /* not playing yet: a paused boot resume waits for Play */
         if (sec < RESUME_START_S) {
             /* blocks the UI up to 2 s, as Scrub's commit; past the hook: nobody pressed, no wait */
+            xfade_resumed();
             stock_seek_time_trampoline(st.rs_pending);
             sec = st.rs_pending;
         }

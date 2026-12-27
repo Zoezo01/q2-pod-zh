@@ -35,6 +35,30 @@ def test_cjk_title_sort(fw, a, b, want):
         assert n.ask(jp | 2, ra, rb)[0] == expected  # CJK_LAST, including trimming and file fallback
 
 
+@pytest.mark.parametrize('a, b, pair', [
+    (b'Track 2.flac', b'Track 10.flac', [2, 10]), (b'Track 10.flac', b'Track 2.flac', [10, 2]), (b'CD 1-09', b'CD 1-1', [1, 1]),
+    (b'x99999999999', b'x2147483646', [0x7fffffff, 2147483646]),
+    (b'2.flac', b'10.flac', None), (b'Track 2', b'Trick 10', None), (b'track 2', b'Track 10', None), (b'Track 2', b'Track B', None)])
+def test_names_alike_up_to_a_number_go_by_it(fw, a, b, pair):
+    """The two numbers, left then right, for stock's comparators, which break a tie; where names differ otherwise, or before any text, none."""
+    got = (C.c_uint * 2)(7, 7)
+    assert fw.fn('ringnav_sort_numbers', C.c_int, C.c_char_p, C.c_char_p, C.c_void_p)(a, b, got) == (pair is not None)
+    assert list(got) == (pair or [7, 7])
+
+
+@pytest.mark.parametrize('n', [0, 5, 1023, 1024, 3000])
+def test_a_sort_key_is_the_name_or_its_first_1023_bytes(fw, n):
+    name, buf = block(fw, b'n' * n), block(fw, size=1024)
+    file = fw.fn('ringnav_sort_file', C.c_void_p, C.c_void_p, C.c_void_p)
+    copy = fw.fn('ringnav_sort_copy', None, C.c_void_p, C.c_uint, C.c_char_p, C.c_void_p)
+    key = file(buf, name)
+    assert key == (name if n < 1024 else buf) and C.string_at(key) == b'n' * min(n, 1023)
+    copy(buf, 1024, b'%s', name)
+    assert C.string_at(buf) == b'n' * min(n, 1023)
+    copy(buf, 1024, b'%s', None)
+    assert C.string_at(buf) == C.string_at(file(buf, None)) == b'(null)'  # as stock's own "%s" reads a record with no name
+
+
 @pytest.mark.parametrize('suffix', ['', '_pinyin'])
 def test_cjk_library_comparator_preserves_stock_and_uses_title(fw, recs, suffix):
     cmp = fw.fn('ringnav_name_cmp' + suffix, None, C.c_void_p, C.c_void_p, C.POINTER(C.c_uint))

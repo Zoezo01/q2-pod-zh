@@ -893,6 +893,18 @@ def test_a_scans_end_repairs_favourites_once_it_is_over_and_says_nothing(fw, pat
     assert run.threads[1:] == []  # no playlist art asked for
 
 
+@pytest.mark.parametrize('stop', (0, 1, 2))  # Back; /mnt/data full
+def test_only_a_scan_that_was_not_stopped_repairs_favourites(fw, stop):
+    """docs/internals.md: a stopped one leaves part of the library, where a favourite's twin may be missing."""
+    rp = fw.var('playlist_repair__rp', Repair)
+    Card(fw, {'/proc/mounts': b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'})
+    fw.mock('toolsGetUserStop', lambda *_: stop)
+    for scan, asks in (('coverflow_scan_all', not stop), ('coverflow_scan_folder', not stop), ('coverflow_delete_song', 0)):
+        rp.fav_due = 0
+        fw.fn(scan, C.c_int, C.c_void_p, C.c_void_p)(None, None)
+        assert rp.fav_due == asks, scan
+
+
 def test_the_silent_repair_of_favourites_stays_silent_when_it_cannot_start(fw, path):
     build_favs(path)
     run = Run(fw, path)
@@ -926,6 +938,29 @@ def test_a_playlists_repair_stops_the_favourites_and_they_go_again_after(fw, pat
     assert run.poll() == 0 and run.said == [b'4 songs repaired, 6 songs still missing']
     fw.fn('favourites_poll', None)()  # after the playlist's art worker, My Fav's own again
     assert len(run.threads) == 4 and run.threads[3] == run.threads[0] and run.rp.cd == FAV
+
+
+@pytest.mark.parametrize('scan_first', [False, True])
+@pytest.mark.parametrize('write', ['coverflow_delete_song', 'coverflow_refresh_art'])
+def test_favourites_go_again_after_a_write_that_leaves_the_library_whole(fw, path, write, scan_first):
+    """A deleted song or Refresh Cover Flow stops the repair, which starts over; not after a scan the user stopped, which
+    leaves part of the library."""
+    build_favs(path)
+    run, poll = Run(fw, path), fw.fn('favourites_poll', None)
+    fw.fn('favourites_scanned', None)()
+    poll()
+    if scan_first:
+        fw.mock('toolsGetUserStop', lambda *_: 1)
+        fw.fn('coverflow_scan_folder', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    fw.fn(write, None, C.c_void_p, C.c_void_p)(None, None)
+    THREAD(run.threads[0])(None)
+    run.poll()
+    assert favs_of(path)[1][0] != '/mnt/mmc/New/a.flac'  # stopped before it saved any
+    poll()
+    assert len(run.threads) == 1 + (not scan_first)
+    for thread in run.threads[1:]:
+        THREAD(thread)(None)
+    assert (favs_of(path)[1][0] == '/mnt/mmc/New/a.flac') == (not scan_first)
 
 
 def test_favourites_wait_for_a_playlist_s_repair_the_ui_polls_through(fw, path):

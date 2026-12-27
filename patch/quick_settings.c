@@ -64,9 +64,17 @@ static int quick_long(const void *unused) {
                              : "playset/equalizer_page"); /* as Playback's EQ row (0x4bd284) */
     return 0;
 }
+static void quick_damage(widget_t *icon) {
+    if (!icon) return;
+    if (card_theme_glass() && P(icon, W_PARENT)) {
+        rect_t tile = { I(icon, W_X) - 4, I(icon, W_Y) - 1, 62, 56 };
+        widget_invalidate_force(P(icon, W_PARENT), &tile);
+    } else
+        widget_invalidate_force(icon, (void *)0);
+}
 static void quick_press(widget_t *icon) {
-    if (quick.pressed) widget_invalidate_force(quick.pressed, (void *)0);
-    if (icon) widget_invalidate_force(icon, (void *)0);
+    quick_damage(quick.pressed);
+    quick_damage(icon);
     quick.pressed = icon;
 }
 static int quick_down(void *icon, event_t *event) {
@@ -105,6 +113,7 @@ static int quick_moved(void *view, event_t *event) {
 const rect_t qs_bar_card = { 18, 226, 339, 62 }; /* the bar's card, round it */
 static void quick_open(widget_t *win) {
     int flat = qs_flat();
+    if (flat && card_theme_glass()) widget_set_prop_int(win, "style:normal:bg_color", 0);
     widget_t *c = widget_lookup(win, "view_menu", 1);
     /* Classic's to the slider's foot; the flat look's the buttons' card and the gap under it */
     if (c) widget_move_resize(c, 0, 0, I(c, W_W), flat ? qs_bar_card.y : I(c, W_Y) + I(c, W_H));
@@ -166,13 +175,10 @@ void quick_fill(widget_t *w) {
     int color = clear ? 1 : (int)RGBA(accent_tone(TONE_LIGHT));
     if (widget_get_prop_int(w, QFILL, 0) == color) return;
     widget_set_prop_int(w, QFILL, color);
-    slider_fill(w, clear ? 0 : (unsigned)color);
-    if (clear) {
-        static const char *const track[] = { "style:normal:bg_color", "style:pressed:bg_color",
-                                             "style:over:bg_color", "style:focused:bg_color" };
-        for (unsigned i = 0; i < sizeof track / sizeof *track; ++i)
-            widget_set_prop_int(w, track[i], 0);
-    }
+    if (clear)
+        slider_clear(w);
+    else
+        slider_fill(w, (unsigned)color);
 }
 #define QS_TEXT_W 80
 #define QS_TEXT_PX 17
@@ -322,13 +328,14 @@ static void quick_label_flat(canvas_t *canvas, widget_t *label, int x, int y) {
     unsigned n = wide_len(s), cut = 0, k = 1;
     if (!n) return;
     canvas_set_font(canvas, (void *)0, QS_FLAT_PX);
-    int wrap = canvas_measure_text(canvas, s, n) > QS_FLAT_W, h = QS_FLAT_BOX + wrap * QS_FLAT_LINE;
+    int width = card_theme_glass() ? QS_FLAT_W - 10 : QS_FLAT_W;
+    int wrap = canvas_measure_text(canvas, s, n) > width, h = QS_FLAT_BOX + wrap * QS_FLAT_LINE;
     if (widget_get_prop_int(label, "_ringnav_box", 0) != h) {
         widget_set_prop_int(label, "_ringnav_box", h);
         slider_label(label, x, y, QS_FLAT_W, h, QS_FLAT_PX, "default");
         widget_set_prop_int(label, "style:normal:text_color", 0);
     }
-    for (; wrap && k < n && canvas_measure_text(canvas, s, k) <= QS_FLAT_W; ++k)
+    for (; wrap && k < n && canvas_measure_text(canvas, s, k) <= width; ++k)
         if (s[k] == ' ') cut = k;
     if (!wrap) cut = n;
     if (!cut) cut = k > 1 ? k - 1 : 1;
@@ -344,16 +351,30 @@ static void quick_label_flat(canvas_t *canvas, widget_t *label, int x, int y) {
  * in the disc's ink (white, or _l at rest in the light half and on a bright fill), and its label.
  */
 static void quick_page_flat(widget_t *win, canvas_t *canvas) {
-    int light = ipod_light();
+    int light = ipod_light(), raised = card_theme_raised(), glass = card_theme_glass();
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
     unsigned ground = light && theme()->qs_ground ? theme()->qs_ground : flat_page();
     unsigned card = panel_color(QS_COL_BG, qs_card[light]);
     unsigned rest = panel_color(QS_COL_TILE, qs_rest[light]);
     unsigned on = panel_color(QS_COL_TILE_ON, flat_on());
     rect_t buttons = { 18, 20, 339, 196 }, bar = qs_bar_card;
-    bar_rect(canvas, RGBA(ground), 0, 0, I(win, W_W), I(win, W_H));
-    round_fill(canvas, &buttons, card, 26);
-    round_fill(canvas, &bar, card, 26);
+    if (glass) {
+        rect_t panel = { 9, 16, 357, 288 };
+        popup_capture(win, canvas, &panel);
+        /* the page shows only round the panel, as far in as its corners */
+        int w = I(win, W_W), top = panel.y + 21, foot = panel.y + panel.h - 21;
+        unsigned page = RGBA(flat_page());
+        bar_rect(canvas, page, 0, 0, w, top);
+        bar_rect(canvas, page, 0, top, panel.x, foot - top);
+        bar_rect(canvas, page, panel.x + panel.w, top, w - panel.x - panel.w, foot - top);
+        bar_rect(canvas, page, 0, foot, w, I(win, W_H) - foot);
+        glass_panel(win, canvas, &panel, 21);
+    } else
+        bar_rect(canvas, RGBA(raised ? card : ground), 0, 0, I(win, W_W), I(win, W_H));
+    if (!raised) {
+        round_fill(canvas, &buttons, card, 26);
+        round_fill(canvas, &bar, card, 26);
+    }
     for (unsigned i = 0; i < sizeof quick_icons / sizeof *quick_icons; ++i) {
         widget_t *icon = widget_lookup(win, quick_icons[i], 1);
         widget_t *label = widget_lookup(win, quick_labels[i], 1);
@@ -363,9 +384,16 @@ static void quick_page_flat(widget_t *win, canvas_t *canvas) {
         int lit = named_in(QS_LIT, image);
         unsigned c = lit ? on : rest;
         const char *ink = bright_tone(c) ? "_l" : "";
-        if (icon == quick.pressed) c = mix(c, 0, 1, 6);
+        if (icon == quick.pressed && !glass) c = mix(c, 0, 1, 6);
         rect_t r = { I(icon, W_X), I(icon, W_Y), 54, 54 };
-        round_fill(canvas, &r, c, 27);
+        if (glass) {
+            rect_t tile = { r.x - 4, r.y - 1, 62, 56 };
+            glass_button(canvas, &tile, 13, c, lit,
+                         glass_pressure(icon, canvas, &tile, icon == quick.pressed));
+        } else if (raised)
+            raised_button(canvas, &(rect_t){ r.x - 4, r.y - 1, 62, 56 }, c, 13);
+        else
+            round_fill(canvas, &r, c, 27);
         tk_snprintf(name, sizeof name, FLAT_ART "%s%s", image, ink);
         paint_art(win, canvas, name, r.x, r.y);
         if (label) quick_label_flat(canvas, label, r.x - (QS_FLAT_W - 54) / 2, r.y + 57);
@@ -399,7 +427,10 @@ static void quick_scrub_flat(widget_t *w, canvas_t *canvas) {
 void quick_vol_flat(widget_t *w, canvas_t *canvas, int dy, int level, int max) {
     rect_t card = qs_bar_card, r = { QS_BAR_X, QS_BAR_Y + dy, QS_BAR_W, QS_BAR_H };
     card.y += dy;
-    round_fill(canvas, &card, panel_color(QS_COL_BG, qs_card[ipod_light()]), 26);
+    if (card_theme_glass())
+        glass_panel(w, canvas, &card, 13);
+    else
+        round_fill(canvas, &card, panel_color(QS_COL_BG, qs_card[ipod_light()]), 26);
     int part = QS_BAR_H + (max > 0 ? (QS_BAR_W - QS_BAR_H) * clamp_step(0, max, level) / max : 0);
     panel_bar(w, canvas, &r, part, BAR_SPEAKERS);
     limit_mark(canvas, RGBA(panel_color(QS_COL_TEXT, flat_ink[ipod_light()])), r.x + r.h, r.w - r.h,

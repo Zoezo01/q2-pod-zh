@@ -313,19 +313,19 @@ for stale in (False,True):
 
 # Classic's Playlists: rows over stock's own page. Stock's toolbar builder, row builder, row click and
 # its handlers run for real; each hidden widget's click runs its real handlers, nested, as stock's dispatch.
-NEW,EDIT='New Playlist…','Select Playlists…'
+NEW,EDIT,IMPORT='New Playlist…','Select Playlists…','Import Playlists'
 
 # The list: stock's rows two lines high, its tile row and toolbar hidden; New Playlist and Edit
-# Playlists head it, each 32 px; the bar says Playlists; none of select mode's rows show.
+# Playlists head it and Import Playlists ends it, each 32 px; the bar says Playlists; none of select mode's other rows show.
 m=ClassicPlaylistMachine(); kids=m.rebuild()
-assert m.rows()==[NEW,EDIT]+LISTS and m.bar()=='Playlists'
+assert m.rows()==[NEW,EDIT]+LISTS+[IMPORT] and m.bar()=='Playlists'
 assert m.nodes[kids[0]]['visible']==0 and m.nodes[m.nav]['visible']==0
 assert [m.row_text(r) for r in kids[1:4]]==['Select All',NEW,EDIT]
 for row,text in zip(kids[4:7],LISTS):
     button=m.nodes[row]['children'][0]; info=next(k for k in m.nodes[button]['children'] if m.nodes[k]['name']=='view_info')
     title,second=m.nodes[info]['children']
     assert m.get(row+O['W_H'])==52 and m.get(button+O['W_H'])==52 and m.get(button+O['W_W'])==375
-    assert m.nodes[row]['name']==('' if text==LISTS[-1] else '_page_tall')
+    assert m.nodes[row]['name']=='_page_tall'
     # A label draws nothing in a box shorter than its font: 28 and 17 px under Classic.
     assert m.nodes[second]['text']=='3 Songs' and m.get(title+O['W_H'])==28 and m.get(second+O['W_H'])==18
     assert signed(m.get(title+O['W_Y']))==-1 and m.get(second+O['W_Y'])==28 and m.get(info+O['W_X'])==20 and m.get(info+O['W_W'])==289
@@ -334,7 +334,7 @@ for row,text in zip(kids[4:7],LISTS):
 action=[r for r in kids if m.row_text(r)==NEW][0]
 assert m.get(action+O['W_H'])==32 and m.get(m.nodes[m.nodes[action]['children'][0]]['children'][0]+O['W_H'])==32>=27
 # ... the separators: every shown row but the list's last.
-assert [m.nodes[r]['name'] for r in kids if m.nodes[r]['visible']]==['_page_tall']*4+['']; passed()
+assert [m.nodes[r]['name'] for r in kids if m.nodes[r]['visible']]==['_page_tall']*5+['']; passed()
 
 # New Playlist and Select Playlists head the list; the page opens on its first playlist below them, as stock's and the
 # iPod's lists of playlists alone do. The wheel reaches them, and Centre reaches stock's own handlers.
@@ -358,7 +358,7 @@ assert m.nodes[choice]['visible']==1 and m.get(choice+O['W_X'])==333 and m.get(i
 f,ctx=m.handler(m.top,O['EVT_KEY_UP']); assert f!=0x4f2a24
 ev=m.alloc(0x40); m.word(ev,O['EVT_KEY_UP']); m.word(ev+O['EVENT_KEY'],O['KEY_RETURN'])
 assert m.call(address=f,args=(ctx,ev,0,0),gap=0,clear=False)==11; m.advance(0,clear=False)
-assert m.navbar()==0 and m.top in m.stack and m.rows()==[NEW,EDIT]+LISTS and m.bar()=='Playlists' and m.selected(m.view)==2
+assert m.navbar()==0 and m.top in m.stack and m.rows()==[NEW,EDIT]+LISTS+[IMPORT] and m.bar()=='Playlists' and m.selected(m.view)==2
 # ... and out of it, Return is stock's: the page closes.
 assert m.call(address=f,args=(ctx,ev,0,0),gap=0,clear=False)==11 and any(c[0]=='q:window_close' or c[0]=='window_close' for c in m.calls); passed()
 
@@ -388,7 +388,7 @@ m.tap(m.row_button('Export 1 Playlist'))
 assert m.confirms and m.exports==[(0,[0,1,0])] and not m.deletes
 # A dialog's close is stock's mode's end: its foreground handler rebuilds, and the rows follow.
 m.answer=0; assert m.call(address=m.REBUILD_DONE,args=(m.top,0,0,0),gap=0,clear=False)==0; m.stack_rows()
-assert m.navbar()==0 and m.rows()==[NEW,EDIT]+LISTS and m.bar()=='Playlists'
+assert m.navbar()==0 and m.rows()==[NEW,EDIT]+LISTS+[IMPORT] and m.bar()=='Playlists'
 # ... and Export all goes through Select All.
 m.tap(m.row_button(EDIT)); m.stack_rows(); m.tap(m.row_button('Select All')); m.answer=10; m.tap(m.row_button('Export 3 Playlists'))
 assert m.exports[-1]==(0,[1,1,1]); passed()
@@ -406,14 +406,17 @@ cpm_centre(m); assert m.marks==[0,1,1] and not m.confirms and not m.deletes  # t
 m.answer=0; m.tap(m.row_button('Delete 2 Playlists…')); assert len(m.confirms)==1 and not m.deletes
 m.answer=10; m.tap(m.row_button('Delete 2 Playlists…')); assert len(m.confirms)==2 and m.deletes==[[0,1,1]]; passed()
 
-# Import is inside Select Playlists, and on an empty list a row of its own beside New Playlist, over a label that holds its font.
+# Import is a row of the list, empty or not, and of Select Playlists; an empty list's label holds its font.
 m=ClassicPlaylistMachine(0); kids=m.rebuild()
 assert m.rows()==[NEW,'Import Playlists'] and m.nodes[m.row_button(NEW)]['visible']
 note=next(k for k in m.nodes[m.top]['children'] if m.nodes[k]['name']=='_pl_none')
 assert m.nodes[note]['text']=='No Playlists' and m.nodes[note]['visible']==1 and m.get(note+O['W_H'])==32>=27 and m.get(note+O['W_Y'])==124
 m.tap(m.row_button('Import Playlists')); assert m.confirms and any(c[0]=='importPlayList' for c in m.calls)
-m.lists('Made'); m.rebuild(); assert m.rows()==[NEW,EDIT,'Made'] and m.nodes[note]['visible']==0
-m.tap(m.row_button(EDIT)); m.stack_rows(); m.tap(m.row_button('Import Playlists')); assert any(c[0]=='importPlayList' for c in m.calls); passed()
+m.lists('Made'); m.rebuild(); assert m.rows()==[NEW,EDIT,'Made',IMPORT] and m.nodes[note]['visible']==0
+for mode in (0,1):
+    if mode: m.tap(m.row_button(EDIT)); m.stack_rows()
+    n=sum(c[0]=='importPlayList' for c in m.calls); m.tap(m.row_button(IMPORT)); assert m.navbar()==mode and sum(c[0]=='importPlayList' for c in m.calls)==n+1
+passed()
 
 # The picker: no toolbar, the list's rows without dots, New Playlist first (no Edit), opening on the first playlist,
 # and a tap where dots would be picks, never More.
@@ -481,7 +484,7 @@ m=ClassicPlaylistMachine(); m.rebuild(); m.tap(m.row_button(EDIT)); m.stack_rows
 ev=m.alloc(0x30); m.word(ev,O['EVT_CLICK']); m.on_click(m.row_button('Delete 1 Playlist…'),ev)
 f,ctx=m.handler(m.top,O['EVT_KEY_UP']); key=m.alloc(0x40); m.word(key,O['EVT_KEY_UP']); m.word(key+O['EVENT_KEY'],O['KEY_RETURN'])
 assert m.call(address=f,args=(ctx,key,0,0),gap=0,clear=False)==11; m.advance(0,clear=False)
-assert not m.confirms and not m.deletes and m.navbar()==0 and m.rows()==[NEW,EDIT]+LISTS
+assert not m.confirms and not m.deletes and m.navbar()==0 and m.rows()==[NEW,EDIT]+LISTS+[IMPORT]
 m.tap(m.row_button(EDIT)); m.stack_rows()
 for w,v in m.nodes.items():  # stock's Done gone from every widget it was bound to
     if (O['EVT_CLICK'],0x4b475c) in [h[:2] for h in v.get('handlers',())]: m.word(m.get(m.get(w+O['W_EMITTER']))+12,0)
@@ -530,7 +533,7 @@ for theme,mode in (('0',0),('2',0),('0',1),('0',2)):
 # Classic with Row Art on: a playlist's row is an album row, its art at x 22 and 52 px, the text from 80 to the dots'
 # column; the dots, and select mode's marks, where they were.
 m=ClassicPlaylistMachine(rowart='1'); m.art={11:PL_ART(11)}; m.rebuild()
-assert m.rows()==[NEW,EDIT]+LISTS and m.asks==[(10,'List 0',1),(11,'List 1',1),(12,'List 2',1)]
+assert m.rows()==[NEW,EDIT]+LISTS+[IMPORT] and m.asks==[(10,'List 0',1),(11,'List 1',1),(12,'List 2',1)]
 for name,image in zip(LISTS,('playlist_default',PL_ART(11),'playlist_default')):
     button=m.row_button(name); art=pl_art_of(m,button); info=next(k for k in m.nodes[button]['children'] if m.nodes[k]['name']=='view_info')
     more=next(k for k in m.nodes[button]['children'] if m.nodes[k]['name'].startswith('img_more'))
@@ -642,7 +645,7 @@ m.lists('Added',*LISTS)
 page=m.node('window','playlist_page',[m.node('scroll_view','scroll_view')]); m.word(m.nodes[page]['children'][0]+O['W_PARENT'],page)
 m.nav=m.node('view','view_navbar',visible=0); m.nodes[page]['children'].insert(0,m.nav)
 m.stack[-1]=m.top=page; m.view=m.nodes[page]['children'][-1]; m.rebuild(); m.paint(m.view)
-assert m.rows()==[NEW,EDIT,'Added']+LISTS and m.rows()[m.selected(m.view)]=='List 1'; passed()
+assert m.rows()==[NEW,EDIT,'Added']+LISTS+[IMPORT] and m.rows()[m.selected(m.view)]=='List 1'; passed()
 
 # Short press toggles once; a hold opens one menu titled by its row, its release is swallowed and
 # the next short press toggles again. A repeated long event of the same press opens nothing.

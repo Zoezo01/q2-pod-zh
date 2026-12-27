@@ -4,12 +4,14 @@ import ctypes as C
 import pytest
 
 from conftest import Config
-from test_addon import App, ap, bar_icon, goes, png, scan
+from test_addon import App, ap, bar_icon, png, scan
+from test_addon_page import goes
 from test_card_theme import DARK, LIGHT, PAIR, PICK
 from test_language import MB, statfs_free
 from test_nav_library_pages import Up
 from test_nav_loop import jpeg
-from test_netupdate import Disk, FOO, MOUNTS, NEEDS_LIST, SOURCES, Sh, Store, app_zip, github, one_app, store_net, theme_store, theme_txt
+from test_netupdate import (Disk, FOO, LISTED_THEMES, MOUNTS, NEEDS_LIST, SOURCES, Sh, Store, app_zip, github, one_app, store_net,
+                            theme_rows, theme_store, theme_txt)
 from test_scrobble import HEADER, LB_ONLY, LOG, Card, Net, Upload, config, line
 
 ROOT = b'/mnt/mmc/'
@@ -543,6 +545,11 @@ def test_a_good_new_logo_and_studio_file_win_over_the_old_folder_s(fw):
                        ROOT + b'Q2Pod/theme.txt': b'q2theme 1\naccent 445566\nend\n', POD + b'theme.txt': studio})
     fw.fn('system__logo_sync', C.c_void_p, C.c_void_p)(None)
     assert card.files[b'/mnt/data/boot-logo.jpg'] == new and card.files[b'/mnt/data/q2pod-theme'] == studio
+
+
+@pytest.mark.parametrize('listed, rows', [(b'cut', ['Chalk', 'Slate Night']), (b'mint  1  1  Mint\n', ['Mint'])])
+def test_a_themes_list_that_was_not_moved_shows_only_in_place_of_a_damaged_one(fw, listed, rows):
+    assert theme_rows(fw, theme_store(fw, {POD + b'themes.list': LISTED_THEMES}, listed=listed)) == rows
 
 
 def test_empty_hidden_cache_and_tag_leave_the_offline_store_usable(fw):

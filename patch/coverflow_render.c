@@ -157,14 +157,17 @@ static unsigned cf_paper;
 /* The paper under a row of the frame, every pixel's alpha 255 after. Most are in runs whole or
  * clear, so five at a time: only a group with an edge or a reflection in it takes put. */
 _Static_assert(CF_VIEW_W % 5 == 0, "paper_row's groups");
-static void paper_row(unsigned *p) {
-    unsigned solid = cf_paper | 0xff000000u;
+static void paper_row(unsigned *p, const unsigned *bg) {
     for (int x = CF_VIEW_W; x; x -= 5, p += 5) {
         if ((p[0] & p[1] & p[2] & p[3] & p[4]) >= 0xff000000u) continue;
-        if (!(p[0] | p[1] | p[2] | p[3] | p[4]))
-            p[0] = p[1] = p[2] = p[3] = p[4] = solid;
-        else
-            for (int k = 0; k < 5; ++k) put(p + k, cf_paper, 256);
+        const unsigned *row = bg ? bg + CF_VIEW_W - x : 0;
+        if (!(p[0] | p[1] | p[2] | p[3] | p[4])) {
+            if (row)
+                __builtin_memcpy(p, row, 5 * sizeof *p);
+            else
+                p[0] = p[1] = p[2] = p[3] = p[4] = cf_paper | 0xff000000u;
+        } else
+            for (int k = 0; k < 5; ++k) put(p + k, row ? row[k] : cf_paper, 256);
     }
 }
 
@@ -357,7 +360,7 @@ void cf_column(unsigned *d, int pitch, short *solid, int col, const unsigned *te
     solid[0] = f.solid_top[col], solid[1] = f.solid_bottom[col];
 }
 /* test/coverflow.py's paper_fuzz: paper_row() alone. */
-void cf_paper_row(unsigned *p, unsigned paper) { cf_paper = paper, paper_row(p); }
+void cf_paper_row(unsigned *p, unsigned paper) { cf_paper = paper, paper_row(p, 0); }
 #endif
 
 unsigned short cf_inset[ART_SIZE] __attribute__((section(".scratch"))); /* 1/256 texel, symmetric */
@@ -569,10 +572,17 @@ void coverflow_render(unsigned *d, int pitch, int frac, const unsigned *const *r
     /* Over black, or Light Mode's paper as the page's black flips to it, opaque, as stock copies it
      * (opaque_frame): stock's blends and Night Shift read the alpha it leaves on the screen. The
      * texels are the screen's BGRA8888 already. */
+    /* the track panel, its gap and the status bar over it are the plain page */
+    const unsigned *bg =
+        fx.blurred && !fl.panel ? (const unsigned *)bitmap_lock_buffer_for_read(fx.blur) : 0;
+    int line = bg ? (int)bitmap_get_line_length(fx.blur) / 4 : 0;
+    int bar = bg ? 320 - client_h() : 0;
     for (int y = 0; y < cfs.view_h; ++y) {
         unsigned *p = d + y * pitch;
-        if (cf_paper) {
-            paper_row(p);
+        if (bg && y + bar < BLUR_SHELF_H) {
+            paper_row(p, bg + (y + bar) * line);
+        } else if (cf_paper) {
+            paper_row(p, 0);
         } else {
             int x = CF_VIEW_W; /* just the alpha byte of each BGRA pixel */
 #pragma GCC unroll 15
@@ -580,6 +590,7 @@ void coverflow_render(unsigned *d, int pitch, int frac, const unsigned *const *r
             while (--x);
         }
     }
+    if (bg) bitmap_unlock_buffer(fx.blur);
 }
 
 /* The ring offset of the frontmost cover body (not its reflection) drawn at frame pixel x, y at
@@ -627,6 +638,7 @@ static void fit_axis(unsigned short *at, unsigned size, unsigned span, unsigned 
     }
 }
 
+#define CF_DISC (~1u) /* use the disc's own grey under its transparent corners */
 /* A 32-bit image into a square of screen pixels, by columns. Left's already
  * tilted cover occupies the first square of the frame above its reflection. */
 int cf_pixels(unsigned *bitmap, unsigned *out, unsigned size, unsigned bar, int lean) {
@@ -638,7 +650,12 @@ int cf_pixels(unsigned *bitmap, unsigned *out, unsigned size, unsigned bar, int 
     if (!data) return 0;
     unsigned short sx[NP_CENT_ART], sy[NP_CENT_ART];
     unsigned side = w > h ? w : h;
-    unsigned paper = RGBA(flat_page()), pad = bar == CF_CLEAR ? 0 : 0xff000000u | bar * 0x010101u;
+    unsigned paper = RGBA(flat_page());
+    if (bar == CF_DISC) {
+        bar = data[4 * (w / 2) + at[format][0]];
+        paper = bar * 0x010101u;
+    }
+    unsigned pad = bar == CF_CLEAR ? 0 : 0xff000000u | bar * 0x010101u;
     fit_axis(sx, size, w, side);
     fit_axis(sy, size, h, side);
     for (unsigned y = 0; y < size; ++y)
@@ -670,17 +687,20 @@ void cf_transpose(unsigned *t, int n) {
 
 void fx_close(void) {
     ld_quit();
+    if (fx.blur) bitmap_destroy(fx.blur);
     if (fx.frame) bitmap_destroy(fx.frame);
     free(fx.tex);
     free(fx.more);
     memset(&fx, 0, sizeof(fx));
 }
 
+static int shelf_look(void) { return ipod_light() | pod_value(POD_CF_BLUR) << 1; }
+
 static void fx_placeholder(void) {
     unsigned *placeholder = FX_PLACEHOLDER;
-    if (!cf_decode(PLACEHOLDER, placeholder, 0, 0)) /* a theme image: the manager keeps it */
+    if (!cf_decode(PLACEHOLDER, placeholder, 0, pod_value(POD_CF_BLUR) ? CF_DISC : 0))
         for (int i = 0; i < CF_TEXELS; ++i) placeholder[i] = 0xff3a3a3au;
-    fx.light = ipod_light();
+    fx.style = shelf_look();
 }
 /* A w x h bitmap of format (1 RGBA8888, or LCD_BGRA8888) the renderers fill whole, so flagged
  * opaque; 0 when out of memory. Stock's draw_image copies an opaque 1:1 image of the screen's own
@@ -911,8 +931,10 @@ int cf_fx_letters(void) {
 
 /* The covers round album c of n for this frame, in Light Mode's colours. */
 static void fx_ring(int c, int n, const unsigned **ring) {
-    if (fx.light != ipod_light()) {
+    if (fx.style != shelf_look()) {
         fx_placeholder();
+        if (fx.blurred) bar_background_changed();
+        fx.blurred = 0;
         memset(fx.album, 0, sizeof fx.album); /* decoded art may have transparent corners too */
         fx.drawn = 0;
     }
@@ -1066,7 +1088,7 @@ static void panel_paint(canvas_t *canvas, int over) {
         stock_canvas_set_fill_color(canvas, (ipod_light() ? scheme()->paper : 0) | 0xff000000u);
         canvas_fill_rect(canvas, 0, 0, BACK_W, BACK_H);
     }
-    hold_card_flat(canvas, &card, PANEL_HEAD - 1, over);
+    hold_card_flat(canvas, &card, PANEL_HEAD - 1, over, 0);
 }
 
 /* ringnav_paint over the panel's widgets; 1 when w was the frame's. */
@@ -1189,6 +1211,20 @@ void coverflow_paint(widget_t *w, canvas_t *canvas) {
         unsigned *d = (unsigned *)bitmap_lock_buffer_for_write(fx.frame);
         if (!d) return;
         cf_still = still;
+        /* Hold the last background throughout a gesture. Only sample a settled cover. */
+        if (still && pod_value(POD_CF_BLUR)) {
+            static const unsigned char bgra[] = { 2, 1, 0, 3 };
+            int previous = fx.blurred;
+            const unsigned *tex = ring[CF_REACH];
+            if (!tex || tex == FX_PLACEHOLDER)
+                fx.blurred = 0;
+            else if (fx.blurred != c + 1)
+                fx.blurred = cover_blur(&fx.blur, (const unsigned char *)tex, bgra, ART_SIZE,
+                                        ART_SIZE, ART_SIZE * 4, BLUR_SHELF)
+                                 ? c + 1
+                                 : 0;
+            if (fx.blurred != previous) bar_background_changed();
+        }
         coverflow_render(d, (int)(bitmap_get_line_length(fx.frame) / 4), frac, ring);
         cf_still = 0;
         bitmap_unlock_buffer(fx.frame);

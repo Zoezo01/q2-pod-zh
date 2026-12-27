@@ -737,6 +737,7 @@ hciplayer	0x4288cc	0x4	mixer_setvolume	`sw $zero, 0xc($17)`, after "=====del vol
 hciplayer	0x4289cc	0x4	mixer_setvolume	`lui $2, 0x88` (5th of 7 such), before the only call to sub_45b67c, after "=====del volume success==="; tools/peq.py MIXER_WORDS
 hciplayer	0x42a4dc	0x4	exit_sighandler	`sw $2, 0x22b0($3)` (2nd of 2 such), before 4th of 5 calls to mp_msg, after "exit_sighandler"; patch/peq_player.c PROBE_OPEN_RA
 hciplayer	0x42b1c4	0x4	mplayer_seek	the only call to hci_dac_mute, after "seek_audio_reset"; tools/peq.py DAC_RELEASE
+hciplayer	0x42b244	0x4	mplayer_seek	2nd of 2 calls to mixer_setvolume, after "seek_audio_reset"; patch/peq_player.c control
 hciplayer	0x42b6ac	0x4	heartbeat_set_flag	`sb $3, 0x22a8($2)`, before the only call to pthread_mutex_unlock; patch/flac_sync.c flac_sync_check
 hciplayer	0x42b6f0	0x4	heartbeat_consume_flag	`sb $zero, 0x22a8($2)`, before the only call to pthread_mutex_unlock; patch/flac_sync.c flac_sync_check
 hciplayer	0x42b734	0x4	heartbeat_set_check_cancel	`sb $3, 0x22a8($2)`, before the only call to pthread_mutex_unlock; patch/flac_sync.c flac_sync_check
@@ -796,6 +797,9 @@ hciplayer	0x439a90	0x4	ao_alsa_init	`sw $3, 0x17c($fp)`, after "hw:1,0"; tools/p
 hciplayer	0x439b8c	0x4	ao_alsa_init	the only call to ao_alsa_init, after "hw:1,0"; patch/peq_player.c OUTPUT_WAY
 hciplayer	0x439d44	0x4	ao_alsa_reset	the only call to ao_alsa_init; patch/peq_player.c OUTPUT_WAY
 hciplayer	0x43b47c	0x4	ao_alsa_play	the only call to snd_pcm_writei; patch/peq_player.c ao_write, tools/peq.py DAC_RELEASE
+hciplayer	0x4521a0	0x4	sub_452104	the only call to lrintf; tools/peq.py PCM16
+hciplayer	0x4521a4	0x4	sub_452104	`mul.s $f12, $f12, $f20`, the delay slot of the only call to lrintf; tools/peq.py PCM16_SCALE
+hciplayer	0x45ca24	0x4	sub_45c88c	`beqz $3, +9 words`; tools/peq.py VOLUME_FLOAT
 hciplayer	0x46c674	0x4	sacd_iso_fill	`sw $3, 0x22b4($2)` (1st of 2 such); patch/peq_player.c PROBE_OPEN_RA, patch/peq_player.c STOP_STORE, tools/peq.py STOP_FILL
 hciplayer	0x479030	0x4	demux_sacd_iso_open	`lui $2, 0xb1` (11th of 14 such), before the only call to scarletbook_output_destroy, after "dsf"; tools/peq.py STOP_SITES
 hciplayer	0x479040	0x4	demux_sacd_iso_open	`lui $2, 0xb1` (12th of 14 such), before the only call to scarletbook_output_destroy, after "dsf"; tools/peq.py STOP_NOPS
@@ -853,13 +857,7 @@ hciplayer	0x5b8478	0x4	flac_decode_frame	`move $2, $20` (1st of 5 such); patch/p
 hciplayer	0x5b86e8	0x4	flac_decode_frame	`lui $6, 0x8f` (15th of 24 such), before 9th of 21 calls to av_log; tools/peq.py FLAC_GATE
 hciplayer	0x5b9114	0x4	flac_decode_frame	`b -651 words` (47th of 53 such), before 18th of 21 calls to av_log; patch/peq_player.c flac_last, tools/peq.py FLAC_GATE
 bluealsa	0x403efc	0x4	sub_403920	`sh $5, 0x1580($2)`, after "v1.3"; tools/build.py BT_SINK_DEFAULT
-bluealsa	0x4058c0	0x4	sub_4055b8	`sb $9, 0x6($16)` (5th of 7 such), before 1st of 16 calls to sub_403890; tools/bt_receive.S failed
 bluealsa	0x40647c	0x4	sub_4060c0	`bgtz $2, +22 words` (1st of 2 such), before 3rd of 4 calls to __errno_location, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS
-bluealsa	0x406948	0x4	sub_406918	`lui $6, 0x43` (2nd of 2 such), before 2nd of 2 calls to sub_40cba0, after "ba-a2dp-sbc"; tools/bt_receive.S 2, tools/build.py patch_bt_receive
-bluealsa	0x406b28	0x4	sub_406acc	`jr $ra` (1st of 2 such), before the only call to strncasecmp; tools/bt_receive.S idle
-bluealsa	0x406b88	0x4	sub_406acc	`lb $4, 0x1($2)`; tools/bt_receive.S failed, tools/build.py patch_bt_receive
-bluealsa	0x409020	0x4	sub_4086f8	`lw $4, 0x4($18)`, before 10th of 21 calls to sub_4082c4, after "Unsupported +ANDROID value: %s%s%s"; tools/build.py patch_bt_receive
-bluealsa	0x4092d0	0x4	sub_4086f8	`move $4, $20`, the delay slot of 3rd of 4 calls to sub_40c12c, after "ERROR"; tools/build.py patch_bt_receive
 bluealsa	0x41463c	0x4	sub_4145b0	`lw $6, 0x30($18)`, before the only call to poll; tools/bt_silence.S, tools/build.py BT_SILENCE_SITES
 bluealsa	0x414644	0x4	sub_4145b0	`addiu $4, $sp, 0x18`, before the only call to poll; tools/bt_silence.S 1
 bluealsa	0x414664	0x4	sub_4145b0	`move $5, $zero` (2nd of 6 such), before 2nd of 4 calls to pthread_setcancelstate; tools/bt_silence.S 1, tools/build.py BT_SILENCE_SITES
@@ -874,3 +872,7 @@ bluealsa	0x41744c	0x4	sub_416cec	`bgtz $2, +40 words` (1st of 3 such), before 1s
 bluealsa	0x4180f4	0x4	sub_417e60	`bgtz $2, +16 words` (1st of 2 such), before 2nd of 5 calls to __errno_location, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS
 bluealsa	0x418c64	0x4	sub_418968	`bgtz $2, +16 words`, before 2nd of 5 calls to __errno_location, after "PCM poll and read error: %s"; tools/build.py BT_PCM_CALLERS
 bluealsa	0x41a6cc	0x4	sub_419e48	`bgtz $2, -9 words`, before the only call to sub_40c5c4, after "Couldn't set LDAC ABR thresholds"; tools/build.py BT_PCM_CALLERS
+bluealsa-aplay	0x4058c0	0x4	sub_40584c	`teq $17, $zero, 0x7`, before the only call to snd_pcm_sw_params_set_start_threshold; tools/bt_receive.S failed
+bluealsa-aplay	0x406948	0x4	sub_406374	the only call to snd_pcm_close, after "PCM FIFO poll error: %s"; tools/bt_receive.S 2, tools/build.py patch_bt_receive
+bluealsa-aplay	0x406b28	0x4	sub_406374	`lw $5, -0x6624($3)`, before the only call to sub_405a0c, after "PCM FIFO poll error: %s"; tools/bt_receive.S idle
+bluealsa-aplay	0x406b88	0x4	sub_406374	the only call to snd_pcm_get_params, after "PCM FIFO poll error: %s"; tools/bt_receive.S failed, tools/build.py patch_bt_receive

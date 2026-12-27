@@ -5,8 +5,8 @@ import ctypes as C
 
 import pytest
 
-from test_e2e_library import (ALBUM, LOCATION, PAUSED, QA, SONG, STOPPED, TRACK, music_card, q2, restart,  # noqa: F401
-                              text_of, title_of)
+from test_e2e_library import (ALBUM, LOCATION, PAUSED, PLAYING, QA, SONG, SONGS, STOPPED, TRACK, music_card, q2,  # noqa: F401
+                              restart, text_of, title_of)
 from test_playback import CHECKPOINT, QUEUE_FILE
 
 
@@ -156,3 +156,60 @@ def test_an_album_restarts_after_play_next_fails_to_save(q2, restart, recovers, 
     q.call('player_play_pause')
     q.play_for(2 * SONG)
     assert [title_of(q, p) for p in q.opened] == [playing, 'Dusk'] and q.status == STOPPED
+
+
+@pytest.mark.parametrize('edited', [True, False], ids=['edited', 'as its list'])
+def test_restore_previous_queue_keeps_a_large_queues_edits_for_the_next_restart(q2, restart, edited):
+    """Past 999 songs only a queue that was added to is kept for a restart. The queue put back is still the one that was,
+    or still the list as it is, which stock resumes from its source."""
+    q = q2(*music_card())
+    q.fw.var('g_memory_play', C.c_ubyte).value = LOCATION
+    q.update()
+    names = q.songs()
+    q.deques[q.showlist].extend([q.rows()[names.index('Fall')]] * (1000 - len(names)))
+    q.pick('Dawn', SONGS)
+    q.play_for(5)
+    if edited:
+        q.songs()
+        q.hold('Gem', QA['NEXT'])
+    queue = [text_of(r, 'path') for r in q.deques[q.queue]]
+    q.albums()
+    q.open_album('Second', 'Beta')
+    q.pick('Rise')
+    q.play_for(3)
+    q.hold_playing(QA['RESTORE_QUEUE'])
+    assert title_of(q, q.opened[-1]) == 'Dawn' and [text_of(r, 'path') for r in q.deques[q.queue]] == queue
+    q.play_for(2)
+    q.call('save_memoryplay_info')
+    assert (QUEUE_FILE in q.disk.files) == edited
+    if not edited:
+        return
+    q = restart(q, LOCATION)
+    q.boot_resume()
+    q.call('player_play_pause')
+    assert [text_of(r, 'path') for r in q.deques[q.queue]] == queue and q.elapsed() == 7
+    q.play_for(SONG - 7)
+    assert [title_of(q, p) for p in q.opened] == ['Dawn', 'Gem']
+
+
+def test_a_song_picked_before_play_after_a_restart_leaves_the_resumed_second_to_restore(q2, restart):
+    """The queue a restart brings back waits paused, and the player tells no time until Play."""
+    q = q2(*music_card())
+    q.fw.var('g_memory_play', C.c_ubyte).value = LOCATION
+    q.update()
+    q.songs()
+    q.pick('Noon', SONGS)
+    q.play_for(12)
+    q.call('save_memoryplay_info')
+
+    q = restart(q, LOCATION)
+    q.fw.mock('mclGetPlayTime', lambda sec, total, *_: 0)
+    q.boot_resume()
+    assert title_of(q, q.opened[-1]) == 'Noon' and q.status == PAUSED
+    q.albums()
+    q.open_album('Second', 'Beta')
+    q.pick('Rise')
+    q.fw.mock('mclGetPlayTime', q.play_time)
+    q.play_for(3)
+    q.hold_playing(QA['RESTORE_QUEUE'])
+    assert title_of(q, q.opened[-1]) == 'Noon' and q.elapsed() == 12 and q.status == PLAYING

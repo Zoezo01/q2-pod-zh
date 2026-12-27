@@ -202,6 +202,7 @@ static struct {
     int airpods;
     unsigned pods, request;
     int ignore_play;
+    int heard; /* the link was what played at the last linked poll */
 } hs __attribute__((section(".scratch")));
 
 void headset_manual(void) {
@@ -634,10 +635,11 @@ void headset_poll(void) {
         hs.linked_at = now;
         hs.ignore_play = on;
         hs.last_key = 0; /* a new link's first key cannot be a repeat of the old one's */
-        if (!on && !phone && media_playing()) media_set_playing(0);
+        if (!on && !phone && hs.heard && media_playing()) media_set_playing(0);
     }
     bt_options_poll();
     if (!on) return;
+    hs.heard = mclGetOutputWay() == 1 && !airplay_on();
     if (!hs.running) headset_start();
     if (hs.worker_generation != hs.generation) return;
     if (hs.airpods)
@@ -648,5 +650,9 @@ void headset_poll(void) {
         ++hs.tail;
         headset_command(code);
     }
-    headset_ears(hs.report);
+    /* Off Bluetooth, the next report back on it is a first one: it never resumes a pause. */
+    if (hs.heard)
+        headset_ears(hs.report);
+    else
+        hs.known = hs.paused = 0;
 }

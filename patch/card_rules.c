@@ -468,7 +468,10 @@ void card_rules_apply(widget_t *win, int page) {
             if (i == ALBUM) widget_set_prop_int(w, "_card_align", al);
         }
         /* A label over playing.png can have a different background from the page. */
-        if (f & CR_COLOR) text_ink(w, cr.ink[i], INK_BUTTON);
+        if (f & CR_COLOR) {
+            text_ink(w, cr.ink[i], INK_BUTTON);
+            widget_set_prop_int(w, "_card_ink", (int)cr.ink[i]); /* np_centred_inks keeps it */
+        }
         if (f & (CR_MOVE | CR_SIZE) && rows[i].acts & CR_SHOW) widget_set_visible(w, 1, 0);
         if (f & CR_HIDE) hide(w);
         if (i != ART) continue;
@@ -512,8 +515,8 @@ void card_rules_home(widget_t *list) {
         if (row[i] && !widget_get_visible(row[i])) widget_restack(row[i], ROWS - HOME - 1);
 }
 
-/* paint_caps, for Minimal's capitals over label w (Now Playing's album, Home's labels): the px a
- * font rule gave it, 0 when a rule hid it, else def. */
+/* paint_caps, for Minimal's capitals over label w (Now Playing's album, Home's labels, Centred's
+ * times under glass): the px a font rule gave it, 0 when a rule hid it, else def. */
 int card_rule_px(widget_t *w, int def) {
     if (!st.card_rules) return def;
     return widget_get_visible(w) ? widget_get_prop_int(w, "_card_px", def) : 0;
@@ -538,6 +541,8 @@ int card_rules_bar_moved(void) {
            ((cr.flags[ELAPSED] | cr.flags[REMAIN] | cr.flags[PLAY_BAR]) & (CR_MOVE | CR_SIZE));
 }
 int card_volume_px(void) { return card_playing_layout() ? cr.vol_px : 0; }
+/* The volume's number, in the times' place, takes the elapsed time's colour: 0xffRRGGBB, 0 none */
+unsigned card_volume_ink(void) { return card_playing_layout() ? cr.ink[ELAPSED] : 0; }
 int card_volume_beside(void) { return cr.vol_beside && card_playing_layout(); }
 /* The volume track follows the progress track, including its thickness. A rule
  * can give it its own origin and width in Now Playing's coordinates. */

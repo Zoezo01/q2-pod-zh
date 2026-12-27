@@ -1362,6 +1362,19 @@ def test_swap_click_saves_and_tells_the_player(fw, kind, word, key):
     assert config.written[-1] == (key, 0) and shared[word] == 0 and row.state() == off and len(shared.made) == 1
 
 
+@pytest.mark.parametrize('kind, word', [('swap', SWAP), ('mono', MONO)])
+def test_a_mono_or_swap_the_storage_refuses_changes_nothing_and_says_so(fw, kind, word):
+    Config(fw)
+    shared, toasts = Shared(fw), []
+    row = Row(fw, kind + '_row')
+    off = row.state()
+    fw.mock('write_int_config', lambda *_: -1)
+    fw.mock('navigator_to_with_context', lambda name, info, *_: toasts.append(C.string_at(info + 8)) and 0)
+    fw.fn(kind + '_click', C.c_int, C.c_void_p, C.c_void_p)(None, None)
+    assert row.state() == off and shared[word] == 0 and not shared.made
+    assert toasts == [b'Could not save setting']
+
+
 @pytest.mark.parametrize('k, key, kind', [(0, b'MONO', 'mono'), (1, b'SWAPLR', 'swap')])
 def test_mono_and_swap_are_read_and_saved_under_q2pod(fw, k, key, kind):
     """Q2POD MONO and SWAPLR: read from Q2POD whatever another section holds under the key, and saved there."""

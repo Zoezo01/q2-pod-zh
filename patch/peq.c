@@ -62,8 +62,6 @@ int peq_number(const char *s, double *out) {
         ++n;
     }
     buf[n] = 0;
-    const char *p = buf + (buf[0] == '+' || buf[0] == '-');
-    if (!n || (p[0] == '0' && (p[1] | 32) == 'x')) return 0; /* no hex floats */
     int len = 0;
     double v;
     if (__isoc99_sscanf(buf, "%lf%n", &v, &len) != 1 || len != (int)n || !__builtin_isfinite(v))
@@ -426,16 +424,18 @@ int peq_compile(const peq_preset *p, int rate, peq_engine *out) {
             a1 = 2 * ((a - 1) - (a + 1) * c);
             a2 = (a + 1) - (a - 1) * c - r;
         }
-        e.c[i] = (peq_coeff){ b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
+        /* A fractional Hz just below Nyquist can round a pole onto the unit circle.
+         * Leave that band at identity too. Test the coefficients that will actually run. */
+        peq_coeff q = { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
+        if (__builtin_fabs(q.a2) < 1 && __builtin_fabs(q.a1) < 1 + q.a2) e.c[i] = q;
     }
     *out = e;
     return 1;
 }
 
 /* |H|^2 of the engine's left and right chains, without preamp or balance. */
-void peq_response(const peq_engine *e, int rate, double f, double *l, double *r) {
-    double w = 6.283185307179586 * f / rate, c1 = cos(w), s1 = sin(w), c2 = 2 * c1 * c1 - 1,
-           s2 = 2 * s1 * c1;
+static void response_at(const peq_engine *e, double c1, double s1, double *l, double *r) {
+    double c2 = 2 * c1 * c1 - 1, s2 = 2 * s1 * c1;
     *l = *r = 1;
     for (int i = 0; i < e->used; ++i) { /* bands past used are identity */
         const peq_coeff *q = &e->c[i];
@@ -447,22 +447,62 @@ void peq_response(const peq_engine *e, int rate, double f, double *l, double *r)
     }
 }
 
+void peq_response(const peq_engine *e, int rate, double f, double *l, double *r) {
+    double w = 6.283185307179586 * f / rate;
+    response_at(e, cos(w), sin(w), l, r);
+}
+
+typedef struct {
+    double power, cosine;
+} peq_peak;
+
+static void check_peak(const peq_engine *e, peq_peak top[2], double c, double s) {
+    double power[2];
+    response_at(e, c, s, &power[0], &power[1]);
+    for (int ch = 0; ch < 2; ++ch)
+        if (power[ch] > top[ch].power) top[ch] = (peq_peak){ power[ch], c };
+}
+
 /* The loudest |H|^2 of e (p compiled at rate), either channel, at least 1 (Auto never boosts) and
  * at most 60 dB. Includes DC, Nyquist and each band's centre: near Nyquist a peak can be narrower
  * than the grid. shortcut: sampled steady-state peaks, not a transient or intersample bound. */
 static double peak(const peq_engine *e, const peq_preset *p, int rate) {
-    double nyquist = rate * 0.5, best = 1;
+    double nyquist = rate * 0.5;
+    peq_peak top[2] = { { 1, 1 }, { 1, 1 } };
     for (int k = -2; k < 1024 + p->count; ++k) {
         double f = k == -2    ? 0
                    : k == -1  ? nyquist
                    : k < 1024 ? pow(nyquist, k / 1023.0)
                               : p->bands[k - 1024].frequency;
         if (f >= nyquist && k != -1) continue;
-        double l, r;
-        peq_response(e, rate, f, &l, &r);
-        if (l > best) best = l;
-        if (r > best) best = r;
+        double w = 6.283185307179586 * f / rate;
+        check_peak(e, top, cos(w), sin(w));
     }
+    /* A resonant shelf peaks away from its centre. In x = (tan(w/2) / tan(w0/2))^2
+     * its two extrema solve x + 1/x = 2h. Check the whole chain at the maximum. */
+    for (int i = 0; i < e->used; ++i) {
+        const peq_band *b = &p->bands[i];
+        if (!b->type || !b->enabled || !b->gain || b->frequency >= nyquist || b->q * b->q <= 0.5)
+            continue;
+        double a = pow(10, b->gain / 40), h = (a + 1 / a) / (2 - 1 / (b->q * b->q));
+        double x = h + __builtin_sqrt(h * h - 1);
+        if ((b->type == 1) == (b->gain > 0)) x = 1 / x; /* low boost or high cut */
+        double c = cos(6.283185307179586 * b->frequency / rate), u = 1 + c, v = x * (1 - c);
+        check_peak(e, top, (u - v) / (u + v), 2 * __builtin_sqrt(u * v) / (u + v));
+    }
+    /* Overlapping bands can peak between centres. Refine each channel's loudest point
+     * in cos(w). A step proportional to sin²(w) narrows with the bands at both ends. */
+    for (int ch = 0; ch < 2; ++ch) {
+        if (ch && top[0].cosine == top[1].cosine) break;
+        double c = top[ch].cosine, step = (1 - c * c) / 32;
+        for (int k = 0; k < 12 && step > 0; ++k) {
+            double lo = top[ch].cosine - step, hi = top[ch].cosine + step;
+            check_peak(e, top, lo, __builtin_sqrt(1 - lo * lo));
+            check_peak(e, top, hi, __builtin_sqrt(1 - hi * hi));
+            step *= 0.5;
+        }
+    }
+    double best = top[0].power > top[1].power ? top[0].power : top[1].power;
     return best < 1.0000230261 ? 1 : best > 1e6 ? 1e6 : best; /* under 0.0001 dB is none */
 }
 
@@ -515,7 +555,7 @@ static inline __attribute__((always_inline)) double biquad(const peq_coeff *c, d
 static int live(const peq_engine *e, int *list) {
     int n = 0;
     for (int i = 0; i < e->used; ++i) {
-        int on = e->only[i] || !identity(&e->c[i]);
+        int on = !identity(&e->c[i]);
         for (int ch = 0; ch < PEQ_CHANNELS && !on; ++ch) on = e->z[ch][i][0] || e->z[ch][i][1];
         if (on) list[n++] = i;
     }
@@ -596,12 +636,8 @@ static void stereo(peq_engine *e, const int *list, int n, float *audio, unsigned
     }
 }
 
-/* A steady block (no ramp, no update waiting): unless a listed band is at identity (draining to
- * rest, or a one-channel band past Nyquist), sample()'s tests answer the same all block, so each
- * channel runs its own bands over the block instead. 0: sample() runs it.
- * ponytail: a one-channel band at or above half the rate (a stream at 40 kHz or less) stays listed
- * at identity, so its preset takes sample() every block; skipping an identity band with no memory
- * here, as sample() does, would lift it.
+/* With no ramp or update waiting, each channel can run its own bands over the whole block.
+ * Return 0 for sample() to handle a band still draining through the identity.
  * ponytail: mono, more than two channels and a preset with a one-channel band take the loop below,
  * which waits on each multiply and add in turn, about 80% more time a sample than stereo(); give
  * each channel stereo()'s runs, two bands a pass, if such music is common. */
@@ -674,8 +710,8 @@ void peq_process(peq_dsp *d, float *audio, unsigned frames) {
                 double mix = (double)(d->ramp_length - d->ramp + 1) / d->ramp_length;
                 y += (wet - y) * mix;
             }
-            /* Keep float headroom for downstream volume; the output converter owns full-scale
-             * clipping. */
+            /* Keep float headroom: the player limits what the volume after this leaves over full
+             * scale (peq_player.c eq_limit). */
             *audio = (float)y;
         }
         /* NOLINTNEXTLINE(clang-analyzer-unix.cstring.UninitializedRead): only cur[0..nc) is read */

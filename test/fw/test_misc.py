@@ -880,7 +880,7 @@ def listed(fw):
 
 def test_list_files_by_extension_sorted(fw):
     files(fw, [b'b.peq', b'a.peq', b'x.txt', b'.peq', b'c.PEQ', b'peq'])(b'/d', b'.peq')
-    assert listed(fw) == [b'a.peq', b'b.peq']
+    assert listed(fw) == [b'a.peq', b'b.peq', b'c.PEQ']
     assert ui(fw).capacity == 128
 
 
@@ -1789,6 +1789,19 @@ def test_a_file_s_conversion_quotes_its_path(fw, tmp_path, entry, n):
         cmd = command(host.tools_build.ICONV_FORMATS[0], path)
         assert len(C.string_at(cmd)) == size and run(cmd) == said
         assert out.read_bytes() == b''  # no file, or none named: no line of the last file's
+
+
+@pytest.mark.parametrize('ini, receives', [(None, True), ('[Q2POD]\nBTRECEIVE=1\n', True), ('[Q2POD]\nBTRECEIVE=0\n', False)])
+def test_bluealsas_launcher_offers_a_phone_the_q2_unless_receive_audio_is_off(tmp_path, ini, receives):
+    """usr/bin/bluealsa2 as tools/build.py edits it, under the host's sh: it reads config.ini at each Bluetooth on."""
+    config, daemon = tmp_path/'config.ini', tmp_path/'bluealsa'
+    if ini:
+        config.write_text(ini)
+    daemon.write_text('#!/bin/sh\necho "$@"\n')
+    daemon.chmod(0o755)
+    launcher = host.tools_build.BT_KEEPALIVE[1].decode().replace('/mnt/data/config.ini', str(config))
+    said = subprocess.run(['sh', '-c', launcher], env={'PATH': f'{tmp_path}:{os.environ["PATH"]}'}, capture_output=True, text=True, check=True)
+    assert said.stdout.split() == ['--keep-alive=5', *(['-p', 'a2dp-sink'] if receives else []), '-c', 'LDAC']
 
 
 def test_the_lyrics_loader_s_conversion_takes_a_card_path_of_0x3ff_bytes(fw):

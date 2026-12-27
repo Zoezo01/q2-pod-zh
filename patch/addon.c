@@ -53,7 +53,7 @@
  * (tags.c card_tags).
  *
  * An app's /tmp/q2-<id>.sleep asks for a sleep timer: playback pauses at a time, or as the track
- * playing ends (sleep_read, sleep_check). Its /tmp/q2-<id>.eq sets the EQ or reads it
+ * playing ends (sleep_read, sleep_check). Its /tmp/q2-<id>.eq reads or sets the EQ and DSP
  * (addon_eq.c), the answer in .eq.done. Its /tmp/q2-<id>.places puts places in songs on the card
  * in the resume ring, as if they had played there, so each starts there (places_read: a place
  * moved on another device). Each opening of its page is noted in /tmp/q2-<id>.open (page_opened).
@@ -122,7 +122,7 @@
     "more fav now fieldtext wake audio2 dim gameview eq screen volume wifi network bar switch "    \
     "playkept playing takeover player input needs bt seen secrets places wifiplay wifihold "       \
     "source nowplaying "                                                                           \
-    "covers cjkcustom coverat options playernow typing"
+    "covers cjkcustom coverat options playernow typing dsp"
 #define ADDON_SECTIONS 8  /* sections an app's first page may have */
 #define SWIPE_CLAIM_PX 24 /* a sideways move this far, twice as far as up or down, is a swipe's */
 #define SWIPE_PX 60       /* and this far at the lift, more than up or down, changes section */
@@ -1872,7 +1872,7 @@ void addon_card_away(void) {
         if (!access(a->pid, 0)) stop_cmd(a->pid, cmd, sizeof cmd), system(cmd), left = 1;
         a->launched = a->hold = a->wifi_hold = a->restart = 0;
         a->barword[0] = a->baricon[0] = 0;
-        a->relaunch = running;
+        a->relaunch |= running; /* one still waiting from the last USB storage stays marked */
     }
     for (unsigned start = time_now_ms(); left && time_now_ms() - start < AWAY_MS;) {
         sleep_ms(50);
@@ -2803,6 +2803,8 @@ static void got(void) {
             app()->launched = app()->hold = app()->wifi_hold = 0;
             app()->wifi_off = app()->wifi | app()->bt;
             navigator_back();
+        } else if (pg.edit && !np && !player) { /* the box stays over its rows, asked again after */
+            l->live = 1, l->hash = 0, pg.again = now;
         } else if (ok && l == top() && l->state == K_READY && l->live)
             keep_sel(), fetch(l); /* a live level stays shown, asked again now: no Loading… page */
         else
@@ -3030,6 +3032,7 @@ static int swipe(void *ctx, event_t *event) {
  * so a key would replace it. */
 static void search_box(int field) {
     keep_sel();
+    if (!pg.act && !pg.paging) req_cancel(); /* a live level's: its rows would take the box down */
     pg.field = field;
     widget_destroy_children(pg.page), pg.view = 0; /* the box alone */
     pg.edit = edit_create(pg.page);
@@ -3308,10 +3311,10 @@ static int row_press(int row, void *ctx) {
 int addon_lib_open(void *ctx, event_t *event) { return row_press(ROW_LIBRARY, ctx); }
 
 /* Home's left list can survive a scan that reorders the card. Keep each click on the same
- * slot, as Streaming does, but launch immediately as on the Library's Apps and Games pages. */
+ * slot, as Streaming does, but launch immediately as on the Library's Apps and Games pages; a
+ * removed app's says it isn't on the card. */
 static int home_press(void *ctx, event_t *event) {
-    int slot = (int)(long)ctx;
-    if (addon_slot_id(slot)) press(slot);
+    press((int)(long)ctx);
     return 0;
 }
 void addon_home_rows(widget_t *view, int games) {

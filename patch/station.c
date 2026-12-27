@@ -136,11 +136,14 @@ void station_poll(void) {
     char raw[512]; /* behind a '\n', as field() reads */
     if (state_read(STATION_STATE, raw, sizeof raw)) {
         field(raw, "state", stn.state, sizeof stn.state);
-        field(raw, "title", stn.title, sizeof stn.title);
         field(raw, "codec", stn.codec, sizeof stn.codec);
         field(raw, "bitrate", stn.bitrate, sizeof stn.bitrate);
         field(raw, "error", stn.error, sizeof stn.error);
         stn.since = number(raw, "at");
+        /* last: a title as the station sent it, Latin-1 or GBK too, grows as UTF-8 and may cut
+         * what follows it */
+        ringnav_cue_text(raw, "utf-8", "gbk");
+        field(raw, "title", stn.title, sizeof stn.title);
     }
     if (ended) {
         stn.pid = 0;

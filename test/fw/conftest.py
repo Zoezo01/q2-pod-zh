@@ -203,7 +203,7 @@ class CJson:
         return self.node(value[name]) if isinstance(value, dict) and name in value else 0
 
 def fake_lists(ui, fw):
-    """A list page's widgets on ui (test_streaming's Browser, test_addon's Page): ui.page and ui.view as every
+    """A list page's widgets on ui (test_streaming's Browser, test_addon_page's Page): ui.page and ui.view as every
     widget, ui.timers counted, ui.drawn the rows since the last list, toasts' texts in ui.toasts, ui.sel the
     selected row and ui.y, if it has one, the scroll. No worker pthread starts."""
     def timer(*_):

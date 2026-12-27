@@ -591,7 +591,12 @@ typedef struct {
     unsigned rank;
     unsigned short year; /* Year: the query's, 0 undated or unranked */
 } order_t;
-static int name_cmp(void *a, void *b) { return strcasecmp(album_name(a), album_name(b)); }
+/* A text field compared, ASCII case aside, a missing one as empty. */
+static int text_cmp(void *a, void *b, int field) {
+    const char *x = P(a, field), *y = P(b, field);
+    return strcasecmp(x ? x : "", y ? y : "");
+}
+static int name_cmp(void *a, void *b) { return text_cmp(a, b, REC_ALBUM); }
 static int tie(int d, const row_t *p, const row_t *q) {
     return d ? d : (p->j > q->j) - (p->j < q->j);
 }
@@ -731,9 +736,8 @@ static void *without_copies(void *list, int (*cmp)(void *, void *), int all) {
  * (album_cmp), so the covers neither open on it nor follow it (coverflow_tail); tags_cmp there
  * would find its card. */
 static int tags_cmp(void *a, void *b) {
-    const char *x = P(a, REC_ARTIST), *y = P(b, REC_ARTIST);
     int d = name_cmp(a, b);
-    return d ? d : strcasecmp(x ? x : "", y ? y : "");
+    return d ? d : text_cmp(a, b, REC_ARTIST);
 }
 /* list less its copies under Hide Duplicate Albums, else list: the library's covers, an artist's
  * and the rated ones (after their hearts, so a rated copy stays when the first isn't). */
@@ -1165,13 +1169,9 @@ void *coverflow_album_tracks(void *r) {
  * number a playlist's position). A song with no title is never a copy (its path and CUE start tell
  * it apart): disc folders' 01.flac are two. */
 static int song_cmp(void *a, void *b) {
-    const char *x = P(a, REC_TITLE), *y = P(b, REC_TITLE), *s = P(a, REC_ARTIST),
-               *t = P(b, REC_ARTIST);
-    int d = strcasecmp(x ? x : "", y ? y : "");
-    if (!d && x && *x) d = strcasecmp(s ? s : "", t ? t : "");
-    if (d || (x && *x)) return d;
-    d = strcmp(P(a, REC_PATH) ? P(a, REC_PATH) : "", P(b, REC_PATH) ? P(b, REC_PATH) : "");
-    return d ? d : number_cmp(I(a, REC_CUE_START), I(b, REC_CUE_START));
+    const char *x = P(a, REC_TITLE);
+    int d = text_cmp(a, b, REC_TITLE);
+    return d ? d : x && *x ? text_cmp(a, b, REC_ARTIST) : track_cmp(a, b, 1);
 }
 /* r's tracks as Cover Flow lists and plays them: its covers, All Albums, Go to Album and a cover's
  * hold menu (queue_menu.c), the first copy of each song alone under Hide Duplicate Songs; the

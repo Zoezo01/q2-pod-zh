@@ -10,9 +10,10 @@ import pytest
 
 import host
 from conftest import Files
-from test_addon import Page as AppPage  # a card app's page on its world
+from test_addon_page import Page as AppPage  # a card app's page on its world
 from test_nav_library_pages import Config
-from test_nav_loop import bt_link, hand_over
+from test_nav_loop import hand_over
+from test_output_volume import bt_link
 from test_navigation import A_KEY, A_MAC, B_MAC, bt_device
 from test_onlinematch import More, Queue, records  # noqa: F401  Now Playing's ⋯ page, the play queue and its songs
 
@@ -431,6 +432,17 @@ def test_a_volume_the_app_says_anew_is_taken_while_the_speaker_plays(fw):
     assert tap.volume.value == 45 and tap.limit.value == 100
 
 
+def test_a_beat_one_tick_ahead_of_the_clock_read_is_still_a_live_app(fw):
+    """The app's beat can land after demo read the clock: the difference wrapped and the live app read as gone."""
+    tap = Tap(fw)
+    tap.shown(state=CAST_ON, spk=20)
+    tap.poll()
+    assert tap.t.volume != -1
+    tap.shown(want=NOW + 1)
+    tap.poll()
+    assert tap.t.volume != -1
+
+
 # The lyrics.
 def place(fw):
     """airplay_lyrics: whether a speaker's place stands in for the Q2's, and the place in ms."""
@@ -487,6 +499,19 @@ def test_the_row_names_the_speaker_while_one_plays(fw):
     tap.shown(state=CAST_OFF)
     more.open()  # stopped: the name stays in the file
     assert more.texts == ['AirPlay', 'AirPlay', 'AirPlay: Kitchen', 'AirPlay']
+
+
+@pytest.mark.parametrize('speaker, shown', [
+    (('a' * 59 + 'é').encode(), 'a' * 59 + 'é'),  # 61 bytes, a character across the old 60-byte cut
+    (b'a' * 62 + b'\xc3', 'a' * 62),  # the app's 63-byte cut, inside a character
+])
+def test_a_long_speaker_name_keeps_its_row_text_valid(fw, speaker, shown):
+    tap, more = Tap(fw), More(fw)
+    tap.files.add(BIN)
+    tap.app(speaker=speaker)
+    tap.shown(state=CAST_ON, spk=20)
+    more.open()
+    assert more.texts == ['AirPlay: ' + shown]
 
 
 def test_the_page_has_no_airplay_row_until_the_app_is_on_the_card(fw):

@@ -703,7 +703,6 @@ static inline int arc_out(int r, int y) {
 #define REC_CREATED 0x50 /* songtable's time_create (toolsGetFileCreateTime) */
 #define REC_CUE_START 0x48      /* a CUE track's start and end seconds, 0 otherwise */
 #define REC_CUE_END 0x4c
-#define REC_YEAR REC_CUE_END /* a Year ranking row's year (coverflow_albums.c), matched, never played */
 #define REC_TWIN REC_CUE_END /* -1 on a sorted Albums row whose name is another album's too (art_key); never played */
 /* A row's size, as platformTypeRegister registers stSongInfo (0x5ca720). Its copy (0x5ca0ec) gives
  * each of the 11 strings at 0x04-0x2c its own buffer, so a row owns them and nothing points into it. */

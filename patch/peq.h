@@ -219,7 +219,8 @@ unsigned long long now_ms_on(int clock);
 #define XFADE_FILE                                                                                 \
     PEQ_ROOT "/tmp/q2xfade" /* the next fade's ms (XF_MS), under demo's count of stops (XF_STOPS)  \
                              */
-#define XF_MS 0xffff
+#define XF_MS 0x7fff
+#define XF_RESUMED 0x8000 /* demo sought the playing track to its saved place itself */
 #define XF_STOPS 16
 /* Mono Audio: 0 stereo, 1 mean, 2 left, 3 right in both ears. hciplayer's filter and q2video
  * map it read-only (video.c keeps its own copy of the path). */
@@ -356,10 +357,36 @@ typedef struct {
     double c[5], to_c[5], dc[5];  /* a0lo, b1lo, a0hi, a1hi, b1hi (the gain in a0lo, a0hi, a1hi),
                                      now, the level's, and a step a frame */
     double lo[2], hi[2], prev[2]; /* the low-pass and high boost per channel, and the last input */
-    float peak, release, mix;     /* mix: 0 Off to 1 at any level, over the slide */
+    float peak, release, mix;     /* output envelope, release and headphone mix (0 Off to 1) */
 } xfeed_dsp;
 void xfeed_reset(xfeed_dsp *d, int rate);
-void xfeed_run(xfeed_dsp *d, float *audio, unsigned frames, int want);
+/* A headphone effect returns the number of frames it processed. The last effect
+ * on each frame applies one linked gain. Crossfeed under a room mix gets a null
+ * output so the gain is applied only after the two paths meet. */
+typedef struct {
+    const float *dry; /* input peaks still allowed through as Smart Width slides to or from Off */
+    int smart, left;  /* target on, frames until Off */
+    float cut;        /* 1 - the gain of a software volume after the filter, 0 without one */
+} stereo_output;
+unsigned xfeed_run(xfeed_dsp *d, float *audio, unsigned frames, int want, stereo_output *out);
+static inline void stereo_limit(xfeed_dsp *d, stereo_output *out, float *a, float dry, float bypass,
+                                int left) {
+    if (out->dry)
+        dry = *out->dry++;
+    else if (out->smart)
+        dry = 0;
+    if (out->left) {
+        if (left && out->left > left) left = out->left;
+        --out->left;
+    }
+    float x = __builtin_fabsf(a[0]), y = __builtin_fabsf(a[1]), top = x > y ? x : y;
+    if (top <= 1 && !d->peak) return;
+    top *= 1 - out->cut, dry *= 1 - out->cut; /* full scale is what the volume leaves */
+    /* Fade an overload already on the dry input. Catch any added by the effects at once. */
+    if (dry > 1 && bypass > 0 && __builtin_isfinite(dry)) top /= 1 + (dry - 1) * bypass;
+    float gain = peak_gain(&d->peak, top, d->release, out->smart ? 0 : left);
+    a[0] *= gain, a[1] *= gain;
+}
 /* The stereo stage after the EQ and Swap L/R. Only a running Realistic Surround owns a
  * convolution buffer. Move it with the filter state across a gapless join. */
 typedef struct {
@@ -368,28 +395,30 @@ typedef struct {
 } stereo_ramp;
 typedef struct {
     stereo_ramp smart, dynamics;
-    float bass, over; /* Smart Width's one-pole and peak protection */
+    float bass, band; /* Smart Width's shelf */
     float peak, body; /* Dynamics' linked envelopes */
+    float hit, wide;  /* highest peaks of this attack before and after Smart Width */
+    int wait;         /* frames left before their fast release */
 } stereo_history;
 typedef struct {
     xfeed_dsp feed;
     struct surround *room;
     int started, unavailable;
-    stereo_ramp width;
+    stereo_ramp width, cross; /* cut from this channel and signed mix from the other */
     stereo_history history;
-    float low, release, follow;
+    float shelf, norm, follow, cut; /* cut: stereo_output's */
 } stereo_dsp;
 static inline int ramp_on(const stereo_ramp *r) { return r->choice || r->left; }
 void stereo_reset(stereo_dsp *d, int rate);
 void stereo_run(stereo_dsp *d, float *a, unsigned frames, int setting);
-void surround_run(stereo_dsp *d, float *a, unsigned frames, int level);
+unsigned surround_run(stereo_dsp *d, float *a, unsigned frames, int level, stereo_output *out);
 /* Night Listening's filter (night_listening.c): one for every instance, so a track change keeps the
  * lift. */
 #define NL_LEVELS 3 /* Off, Low, High */
 typedef struct {
-    double heard;     /* the level heard, as mean square */
-    float lift, room; /* what it asks for, and the most the peaks allow */
-    float gain;       /* what the last frame got */
+    double heard;      /* the level heard, as mean square */
+    double lift, room; /* even a one-frame step at 384 kHz must move the gain */
+    float gain;        /* what the last frame got */
     int on;
 } night_dsp;
 void night_run(night_dsp *d, float *audio, unsigned frames, int nch, int rate, int level);
@@ -399,9 +428,11 @@ typedef struct {
     peq_dsp dsp;
     peq_preset preset;
     stereo_dsp stereo;
-    double position; /* the last decoded block, to drop the room's tail on a seek */
     int id, fresh, ending;
 } player_state;
+/* mp3_filter: the block going through the filters is the first since a seek, by stock's own mark.
+ * No position test: WMA and old APE files move the position over half a second at a time. */
+extern int sought;
 
 /* The payload's shared helpers: coverflow.c's pages and hashes, navigation.c's. */
 widget_t *text(widget_t *parent, int x, int y, int w, int h);
@@ -545,6 +576,7 @@ int center_press(unsigned *timer, unsigned *at, int (*single)(const void *), int
 int config_value(const char *section, const char *key, int n,
                  int def); /* theme_engine.c: a config.ini decimal */
 int image_show(widget_t *img, const char *url, unsigned *size);
+const char *cover_artist(void *r);
 int album_cmp(void *a, void *b), folder_cmp(void *a, void *b);
 int track_cmp(void *a, void *b, int folder);
 int spoken(const char *path);         /* library_pages.c: under Podcasts or Audiobooks, or an M4B */
@@ -603,6 +635,7 @@ enum {
      * coverflow_cover_tracks */
     POD_CF_DUP_ALBUMS,
     POD_CF_DUP_SONGS,
+    POD_CF_CARDS,   /* Display's Show Action Covers: coverflow.h CARDS, on by default */
     POD_LOCKLAYOUT, /* the Lock Screen's Layout: 1 At a Glance (lock_glance.c), else Default */
     POD_LOCKGROUND, /* At a Glance's Background: 0 Cover Colour, 1 Plain, 2 Blurred Cover */
     POD_LOCKSLIDER, /* At a Glance's Slider: 0 (default) Flat, 1 Classic, the grey slider and its
@@ -649,6 +682,10 @@ enum {
     POD_SURROUND,
     POD_WIDTH_MODE,
     POD_DYNAMICS,
+    POD_BLUR,
+    POD_CF_BLUR,
+    POD_POPUP_BLUR,
+    POD_FULL_COVER,
     POD_ALBUM_STRIP,  /* 中文版：Library & Folders 的忽略专辑格式后缀开关 */
     POD_LIBRARY_FILL, /* 中文版：补全封面与歌词（动作，无值无 key） */
     POD_COUNT
@@ -664,6 +701,7 @@ static inline int surround_active(int level, int mode) {
     return mode == SURROUND_ON || (mode == SURROUND_PAUSED && !level);
 }
 void width_preview(int step);
+int width_editing(void); /* crossfade.c: the slider owns the width until it closes */
 
 int pod_value(int i);
 const char *pod_key(unsigned i);
@@ -731,6 +769,7 @@ int duration_seconds(void *song);
 const char *duration_text(char *text, unsigned size, void *song);
 void durations_scanned(void);  /* a library scan's end, on its thread */
 void favourites_scanned(void); /* playlist_repair.c: the same, My Fav repaired after it */
+void favourites_again(void);   /* its repair, about to be stopped by a write, goes again */
 int thread_lower(int idle);    /* coverflow_loader.c: a worker's nice 19 and its I/O class */
 /* coverflow.c: the o32 statx syscall, as demo imports none */
 int ringnav_statx(int dirfd, const char *path, int flags, unsigned mask, void *buf);
@@ -761,6 +800,8 @@ int blob_load(const char *path, void *buf, unsigned size, unsigned *fails);
 int file_holds(const char *path, const void *b, unsigned n, unsigned max);
 int clip_within(canvas_t *canvas, int *old, int *clip, int x, int y, int w, int h);
 void play_folder(void *dq, int idx, int cls);
+/* albumskip.c: q's first song with a file, or q's size when none has one */
+unsigned first_on_card(void *q);
 int app_urls_play(const char *path); /* tidal.c: a card app's Q2URLS/1 queue, played */
 int app_lyrics(const char *id, char *out, unsigned size); /* tidal.c: an app track's .lrc path */
 int app_fav(void);         /* tidal.c: Now Playing's heart on an app's streamed song, -1 not one */
@@ -920,6 +961,7 @@ int bidi_visual(const unsigned *s, unsigned n, unsigned *out);
 int lrc_shows(const char *t); /* lyrics.c: t, untimed, has a line its loader shows */
 int utf8_text(const char *s); /* xiph.c: valid UTF-8, a 4-byte character too */
 void utf8_mend(char *s);      /* xiph.c: s valid UTF-8, the bytes of no whole character gone */
+int ringnav_cue_text(char *s, const char *to, const char *from); /* tags.c; s: 512 bytes */
 /* Lyrics as lyrics.c's loader reads them: each line's start (ms, LRC_FAR unsynced), the order it
  * came in, its UTF-8 text and its word stamps (A2's <mm:ss.xx>), each the ms a word starts and its
  * byte offset in the text. */
@@ -960,7 +1002,7 @@ void fill_box(canvas_t *canvas, rect_t *r, unsigned color, unsigned radius);
  * screen's corners: the ring is at 39) */
 #define HOLD_FOOT 10
 #define QM_FOOT 308
-void hold_card_flat(canvas_t *canvas, const rect_t *card, int head, int over);
+void hold_card_flat(canvas_t *canvas, const rect_t *card, int head, int over, int blurred);
 /* theme_engine.c: from towards to, j parts of n. const: the result rests on the arguments alone, so
  * clang can keep one call for several, as with navigation.h's pure ones, whose results rest on
  * memory too. */
@@ -1148,6 +1190,36 @@ static inline int cover_rows_fit(unsigned w, unsigned h, unsigned stride, unsign
 static inline int cover_rows(unsigned w, unsigned h, unsigned stride) {
     return cover_rows_fit(w, h, stride, 4096);
 }
+/* cover_blur.c */
+enum { BLUR_LOCK, BLUR_PAGE, BLUR_HOME, BLUR_SHELF, BLUR_POPUP };
+#define BLUR_SHELF_H 208 /* first plain row at the foot of the shelf */
+void *home_blur(widget_t *win);
+widget_t *bar_page(widget_t *top);
+void *bar_blur(widget_t *win, widget_t *playing);
+void bar_background_changed(void);
+void *playing_blur(void);
+int blur_circle(canvas_t *canvas, void *image, int x, int y, int size);
+unsigned cover_tone(unsigned avg);
+/* The panel takes 16-bit pixels (lcd_h0209s.ko sets it up with 3A 55): 5 bits of red and blue, 6 of
+ * green. A plain fade shows as stripes there, and a grey one changes tint at each, as the three
+ * step at different places. So each pixel is one of the two nearest levels the panel has, in an
+ * ordered 4 x 4 pattern: copy such an image pixel for pixel, as stretched, the pattern shows.
+ * v is the channel, 0 to 255, in 1/65536. */
+static inline unsigned panel_level(unsigned v, int green, int x, int y) {
+    static const unsigned char bayer[4][4] = {
+        { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 }
+    };
+    unsigned q = (v / 255 * (green ? 63 : 31) + (2u * bayer[y & 3][x & 3] + 1) * 2048) >> 16;
+    return green ? q << 2 | q >> 4 : q << 3 | q >> 2;
+}
+/* A plain 0xRRGGBB as the panel shows it. */
+static inline unsigned panel_plain(unsigned rgb) {
+    return (rgb & 0xf8fcf8) | (rgb >> 5 & 0x070007) | (rgb >> 6 & 0x000300);
+}
+int cover_blur(void **out, const unsigned char *data, const unsigned char *o, unsigned w,
+               unsigned h, unsigned stride, int kind);
+void blur_draw(canvas_t *canvas, void *image, int x, int sy, int w, int h);
+
 /* now_playing.c */
 unsigned np_art_key(void);    /* the playing track and its cover file, 0 none */
 unsigned np_titles_key(void); /* the title and artist the two windows draw */
@@ -1166,7 +1238,8 @@ int ipod_battery(void);        /* theme_engine.c: IPOD BATTERY, 0 Icon, else a p
 int title_gone(void *w, event_t *event); /* status_bar.c: forgets a title source that went */
 int bar_title_fits(widget_t *label);     /* label's text fits the bar's title box */
 int ipod_light(void);                    /* theme_engine.c: Light Mode */
-unsigned flat_page(void);    /* flat.c: the page's ground, 0xRRGGBB, 0 unless the flip is on */
+/* flat.c: the page's ground and text, 0xRRGGBB, black and white unless the flip is on */
+unsigned flat_page(void), flat_page_ink(void);
 unsigned unflip(unsigned v); /* theme_engine.c: the grey Light Mode's flip turns into v */
 int ipod_square_art(void);   /* navigation.c: Classic, and Modern under Square */
 /* card_rules.c: a card theme's rules for a page, on its window as it opens */
@@ -1212,6 +1285,10 @@ const char *theme_removing(const char *id);
 int card_theme_words(const char *text, const char *key, char *to, unsigned max);
 enum { HOME_MARK_DEFAULT, HOME_MARK_DOT, HOME_MARK_CHEVRON, HOME_MARK_NONE, HOME_MARK_PROMPT };
 int card_theme_home_mark(void);
+int card_theme_raised(void);
+int card_theme_glass(void);
+/* glass.c, shared with Split Home */
+void glass_art(canvas_t *canvas, void *image, const rect_t *r, int home);
 int card_theme_menu_backdrop(void);
 /* stock's T9 as it loads: a Chinese pack's starts in pinyin */
 void language_keyboard(widget_t *kb);
@@ -1244,7 +1321,7 @@ void netupdate_poll(void);             /* power_poll: a newer release told on Ho
 const char *coverflow_sort_name(void); /* coverflow.c */
 void coverflow_home_layout(void);      /* coverflow_home.c: Home laid out for its HOME and rows */
 void ringnav_sort_key(char *s);        /* name_sort.c: a name made to sort without its article */
-void coverflow_sort_step(void), coverflow_refresh_art(void);
+void coverflow_sort_step(void), coverflow_refresh_art(void), coverflow_inks(void);
 void coverflow_card_away(void); /* coverflow.c: USB storage ends its art build */
 void coverflow_clean_end(void); /* coverflow_art.c: a clean end mid-build strikes no album */
 /* Playlists as Cover Flow: coverflow.c's covers of lists (p_deque_playlist), 0 when it has none,

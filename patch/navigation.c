@@ -1260,6 +1260,8 @@ static int pill_radius(widget_t *row, int h, int inset, int up) {
             widget_get_prop_int(c, "draw_type", 0) == IMAGE_DRAW_CENTER)
             continue;
         int x = I(c, W_X) - inset, y = I(c, W_Y) - up, ch = I(c, W_H);
+        /* The inset cover is relative to its button, the highlight to the full row. */
+        if (inset_album_px(c)) x += I(row, W_X);
         if (I(c, W_W) <= 0 || ch <= 0 || x < 0 || x >= r) continue;
         if (h - y - ch < y) y = h - y - ch; /* the nearer of its top and bottom corners */
         while (r > 2 && y >= 0 && y < r && (r - x) * (r - x) + (r - y) * (r - y) > r * r) --r;
@@ -1605,6 +1607,7 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
               st.sel_w == w &&
               !widget_load_image(w, sel_only ? "classic_light_chevron" : LIST_INTO_WHITE, white);
     unsigned mc = home ? card_theme_home_mark_color() : 0;
+    if (home && card_theme_raised() && !mc) mc = sel_text(scheme()) ?: 0xffffff;
     for (int i = 0; i < g_menu.n; ++i) {
         rect_t r = bounds(&g_menu, i);
         /* the row's own tests last: an unmarked row under a selected-only chevron pays nothing */
@@ -1619,7 +1622,10 @@ static void paint_chevrons(widget_t *w, canvas_t *canvas) {
                           (home ? (ipod_home() == 1 ? HOME_FULL_CHEVRON_SHIFT : HOME_CHEVRON_SHIFT)
                                 : 0);
             int cy = home ? st.sel_y : r.y + r.h / 2;
-            if (mc) {
+            if (home && card_theme_raised() && ipod_home() != 1) cx -= 5;
+            if (card_theme_glass())
+                glass_chevron(canvas, cx, cy, st.sel_w == w && i == st.sel_row, mc);
+            else if (mc) {
                 unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
                 for (int k = -5; k <= 5; ++k) {
                     int d = k < 0 ? -k : k;
@@ -1754,7 +1760,12 @@ static void paint_cover(widget_t *w, canvas_t *canvas) {
         coverflow_slant(w, canvas, scheme()->paper & 255);
         return;
     }
-    if (ipod_square_art() || (w == st.np_cover && theme_cover_square())) return;
+    if (ipod_square_art()) return;
+    if (w == st.np_cover && theme_cover_square()) return;
+    if (w == st.np_cover && card_theme_glass()) {
+        glass_art(canvas, playing_blur(), &(rect_t){ 0, 0, I(w, W_W), I(w, W_H) }, 0);
+        return;
+    }
     int x = 0, y0 = 0;
     if (w == st.bc[2]) {
         w = widget_lookup(w, "img_bigcover", 1);
@@ -1915,11 +1926,28 @@ static void paint_caps(widget_t *w, canvas_t *canvas) {
  * Row paint and ringnav_paint
  **************************************************************************************************/
 
+/* Row i's glass selection at r, which is moved to where its glide has got to. Returns the row
+ * nearest to it: its ink and arrow go with the selection, not ahead of it. */
+static int glass_lit(widget_t *w, canvas_t *canvas, rect_t *r, int radius, int pressed, int i) {
+    rect_t to = *r;
+    glass_selection(w, canvas, r, radius, pressed);
+    if (r->x == to.x && r->y == to.y) return i;
+    for (int k = 0, best = 1 << 30; k < g_menu.n; ++k) {
+        rect_t b = bounds(&g_menu, k);
+        int dx = 2 * (b.x - r->x) + b.w - r->w, dy = 2 * (b.y - r->y) + b.h - r->h;
+        int far = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+        if (far < best) best = far, i = k;
+    }
+    return i;
+}
+
 /* A prompt's lit cell itself, not nudged; the row and place kept as paint_selection keeps them. */
 static void paint_confirm_cell(canvas_t *canvas, widget_t *w, int form, int i) {
     widget_t *e = g_menu.at[i];
     rect_t cell = { I(e, W_X), I(e, W_Y), I(e, W_W), I(e, W_H) };
-    if (flat_dialogs())
+    if (flat_dialogs() && card_theme_glass())
+        i = glass_lit(w, canvas, &cell, 18, 0, i);
+    else if (flat_dialogs())
         confirm_lit(canvas, &cell);
     else if (form == FORM_TRAY) {
         /* The tray's lit cell: an outer ring. */
@@ -2049,6 +2077,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
     const scheme_t *S = scheme();
     st.sel_widget = band ? (void *)0 : home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i];
     st.sel_home = home && !band;
+    st.sel_raised = 0;
     /* Light Mode: ink on a coloured bar or card stays white (ringnav_style_color); so does the
      * stops band's, or its sel_text, and a card theme's own selection's. */
     st.sel_accent = (painter == SEL_STOPS || (!neutral(S->tones[0]) && !(S->flags & SCHEME_CARD)) ||
@@ -2057,6 +2086,7 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
                         ? (home ? P(g_menu.at[i], W_PARENT) : g_menu.at[i])
                         : (void *)0;
     unsigned raw = ui_ink_raw(st.raw_ink | !!(S->flags & SCHEME_SEL)); /* a card theme's: final */
+    int lit = i, off = 0; /* glass: the row its gliding selection is over, and how far from row i */
     if (mark == HOME_MARK_PROMPT) {
         unsigned ink = RGBA(S->flags & SCHEME_SEL ? S->sel_text : S->ink);
         for (int y = 0; y < 16; ++y)
@@ -2067,7 +2097,16 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         if (speed) st.sel_accent = speed;
         rect_t bar = r;
         int pill = !tile && corners ? sel_shape(g_menu.at[i], &bar) : 0;
-        if (S->flags & SCHEME_CUSTOM)
+        if (card_theme_glass()) {
+            lit = glass_lit(w, canvas, &bar, pill, pressed, i);
+            off = bar.y - r.y - (r.h - bar.h) / 2;
+        } else if (raised_hold(w)) {
+            st.sel_accent = g_menu.at[i];
+            st.sel_raised = 1;
+            raised_button(canvas, &bar, ipod_light() ? 0x25272b : 0xf4f5f7, pill);
+        } else if (pill && !pressed && !S->sel_edge && card_theme_raised()) {
+            raised_button(canvas, &bar, S->tones[0], pill);
+        } else if (S->flags & SCHEME_CUSTOM)
             custom_selection(canvas, S, &bar, pill, pressed);
         else if (painter == SEL_STOPS && pill) {
             ui_ink_raw(1); /* As on the square band, Graphite stays dark on paper. */
@@ -2086,15 +2125,22 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
         rect_t card = { r.x + in, r.y + vertical, r.w - 2 * in, r.h - 2 * vertical };
         int radius = !corners ? 0 : tile ? SEL_RADIUS : sel_shape(g_menu.at[i], &card);
         unsigned color = S->flags & SCHEME_CARD ? S->fill : S->tones[0];
-        if (S->flags & SCHEME_CUSTOM)
+        if (card_theme_glass())
+            lit = glass_lit(w, canvas, &card, radius, pressed, i);
+        else if (S->flags & SCHEME_CUSTOM)
             custom_selection(canvas, S, &card, radius, pressed);
         else
             fill_box(canvas, &card, RGBA(pressed ? mix(color, 0, 1, 5) : color), radius);
     }
+    if (lit != i) {
+        widget_t *at = home ? P(g_menu.at[lit], W_PARENT) : g_menu.at[lit];
+        if (st.sel_widget) st.sel_widget = at;
+        if (st.sel_accent) st.sel_accent = at;
+    }
     if (home && (mark == HOME_MARK_DOT || (!mark && !band))) {
         unsigned mc = card_theme_home_mark_color();
         int size = HOME_DOT + 2 * pressed;
-        rect_t dot = { HOME_DOT_X - pressed, r.y + (r.h - size) / 2, size, size };
+        rect_t dot = { HOME_DOT_X - pressed, r.y + off + (r.h - size) / 2, size, size };
         if (!mc && band && st.sel_accent) mc = sel_text(S) ?: 0xffffff;
         if (mc) ui_ink_raw(1);
         fill_box(canvas, &dot,
@@ -2104,8 +2150,8 @@ static void paint_selection(widget_t *w, canvas_t *canvas) {
     ui_ink_raw(raw);
     if (speed) paint_speed_cells(canvas, speed_cell, &cell);
     st.sel_w = w;
-    st.sel_row = i;
-    st.sel_y = r.y + r.h / 2;
+    st.sel_row = lit;
+    st.sel_y = r.y + r.h / 2 + off;
     theme_motion_row(w, canvas, &r); /* theme_motion.c: the fade's and the blink's row */
     marq_select(g_menu.at[i], g_menu.id[i]);
     /* a pop-up button's tile: framed white on any accent; Classic's band has its own top line and
@@ -2281,8 +2327,9 @@ static void paint_into(widget_t *w, canvas_t *canvas) {
     rect_t clear = { x - (int)bitmap[0] / 4, y - (int)bitmap[1] / 4, (int)bitmap[0] / 2,
                      (int)bitmap[1] / 2 };
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
-    /* none on a card theme's selection: the flip would turn its tone, and it covers select.png */
-    if (!sel_only && !(scheme()->flags & SCHEME_SEL)) fill_box(canvas, &clear, RGBA(tones()[0]), 0);
+    /* Keep the surface visible under the glyph on glass and on a card's own selection. */
+    if (!sel_only && !(scheme()->flags & SCHEME_SEL) && !card_theme_glass())
+        fill_box(canvas, &clear, RGBA(tones()[0]), 0);
     canvas_draw_icon(canvas, bitmap, x, y);
     stock_canvas_set_fill_color(canvas, fill);
 }
@@ -2355,7 +2402,7 @@ int ringnav_paint(widget_t *w, canvas_t *canvas) {
         stock_canvas_set_fill_color(canvas, fill);
     }
     edit_paint(w, canvas);
-    if (w && w == kb_focus) kb_wheel_paint(w, canvas);
+    if (w && w == kb_focus && !card_theme_glass()) kb_wheel_paint(w, canvas);
     rate_fill_paint(w, canvas);
     if (w && w == accent_editor) accent_preview(canvas);
     if (theme_view && w && P(w, W_PARENT) == theme_view) accent_paint(w, canvas);
@@ -2561,10 +2608,9 @@ const char *style_key(char *key, const char *state, const char *name) {
  * Final colours, USB's eject and UI load
  **************************************************************************************************/
 
-/* A label's final ink, 0xAARRGGBB in its first n states, stored as what Light Mode's style hook
- * turns into it, so stored for this half: on a card page, whose flip is no inverse of itself, as
- * it is, which the style hook passes by (_final_n). text_inks writes it again when the half
- * changes. */
+/* A label's final ink, 0xAARRGGBB in its first n states. Card pages and glass controls
+ * use the resolved colour directly, even without a card background. The style hook skips
+ * those states (_final_n). Elsewhere store the half's input to the Light Mode flip. */
 const char *const ink_state[] = { "normal",
                                   "pressed",
                                   "over",
@@ -2582,7 +2628,8 @@ const char *const ink_state[] = { "normal",
                                   "changed" };
 void text_ink(widget_t *w, unsigned color, int n) {
     char key[STYLE_KEY];
-    unsigned c = color & 0xffffffu, ink = st.card_page ? c : flip_if(ipod_light(), c);
+    unsigned c = color & 0xffffffu;
+    unsigned ink = st.card_page || card_theme_glass() ? c : flip_if(ipod_light(), c);
     ink = (RGBA(ink) & 0xffffffu) | (color & 0xff000000u);
     widget_set_prop_int(w, "_final", (int)color);
     widget_set_prop_int(w, "_final_n", n);
@@ -2825,17 +2872,22 @@ static int pressed_pill(widget_t *w, canvas_t *canvas) {
     if (!w) return 0;
     if (!is_row(w)) {
         widget_t *row = P(w, W_PARENT);
-        if (!is_row(row) || !pressed_row(w)) return 0;
+        if (!is_row(row)) return 0;
+        int down = pressed_row(w);
+        if (!down && !glass_contact(w)) return 0;
         if (!tile_in(w, row)) /* the row drew it: skip its button's box */
-            return touch_target(row) == w && I(row, W_W) > 2 * SEL_INSET + I(row, W_H);
+            return down && touch_target(row) == w && I(row, W_W) > 2 * SEL_INSET + I(row, W_H);
         rect_t card = { TILE_INSET, TILE_INSET, I(w, W_W) - 2 * TILE_INSET,
                         I(w, W_H) - 2 * TILE_INSET };
+        if (card_theme_glass())
+            return glass_touch(w, canvas, &card, setting(SETTING_ROUNDED) ? SEL_RADIUS : 0, down);
         fill_box(canvas, &card, PRESS_GREY, setting(SETTING_ROUNDED) ? SEL_RADIUS : 0);
         return 1;
     }
     widget_t *b = touch_target(w);
+    int down = pressed_row(b);
     /* childless: not a row but a page, such as Now Playing's visualizer; a tile draws its own */
-    if (!pressed_row(b) || tile_in(b, w) || !widget_count_children(w) ||
+    if ((!down && !glass_contact(w)) || tile_in(b, w) || !widget_count_children(w) ||
         I(w, W_W) <= 2 * SEL_INSET + I(w, W_H)) {
         if (w == st.press_row) {
             st.press_row = (void *)0;
@@ -2843,9 +2895,20 @@ static int pressed_pill(widget_t *w, canvas_t *canvas) {
         }
         return 0;
     }
-    st.press_row = w;
     rect_t pill = { 0, 0, I(w, W_W), I(w, W_H) };
-    fill_box(canvas, &pill, PRESS_GREY, setting(SETTING_ROUNDED) ? sel_shape(b, &pill) : 0);
+    int radius = setting(SETTING_ROUNDED) ? sel_shape(b, &pill) : 0;
+    if (card_theme_glass()) {
+        int painted = glass_touch(w, canvas, &pill, radius, down);
+        /* With Reduce Motion or a failed release timer, the row still needs
+         * a repaint outside the button. Keep it pending if both timers fail. */
+        if (!glass_contact(w)) {
+            if (!down) rearm(&st.press_timer, press_repaint, 0);
+            if (down || !st.press_timer) st.press_row = w;
+        }
+        return painted && b == w;
+    }
+    st.press_row = w;
+    fill_box(canvas, &pill, PRESS_GREY, radius);
     return b == w; /* a page row's own (clear) background */
 }
 
@@ -2859,8 +2922,12 @@ static void action_row(widget_t *view) {
     int h = geom_val(V_ACTION_ROW), n = widget_count_children(view);
     if (n < 2 || I(widget_get_child(view, 0), W_H) == h) return;
     widget_t *label = widget_get_child(view, 0), *play = widget_get_child(view, 1);
-    widget_move_resize(label, geom_val(V_TEXT_X), 0, 280, h);
-    theme_font(label, ROLE_TITLE, FONT_ROW);
+    int heading = card_theme_album_header() && I(view, W_Y) == ALBUM_HEADER_H;
+    widget_move_resize(label, heading ? 30 : geom_val(V_TEXT_X), 0, 280, h);
+    if (heading)
+        font_as(label, FONT_BOLD, 20, ROLE_TITLE, FONT_ROW);
+    else
+        theme_font(label, ROLE_TITLE, FONT_ROW);
     widget_use_style(play, "default");
     widget_move_resize(play, 0, 0, 300, h);
     if (n < 3) return; /* Recently Added and the like have no Sort */
@@ -2928,6 +2995,7 @@ int ringnav_paint_bg(widget_t *w, canvas_t *canvas) {
         search_x(w, canvas);
     else if (!pressed_pill(w, canvas))
         result = stock_paint_bg_trampoline(w, canvas);
+    if (w && w == kb_focus && card_theme_glass()) kb_wheel_paint(w, canvas);
     widget_t *wm = window_manager(), *bar = *(void *const *)system_bar;
     int form = confirm_background(w, canvas);
     np_centred_paint(w, canvas);
@@ -3064,8 +3132,8 @@ unsigned *ringnav_style_color(unsigned *color, void *style, const char *name, un
         return color;
     }
     if (st.paint_w && name && tk_str_end_with(name, "text_color")) {
-        if (st.card_page && widget_get_prop_int(st.paint_w, "_final_n", 0))
-            return color;         /* text_ink's final: a card page's flip is no inverse of itself */
+        if ((st.card_page || card_theme_glass()) && widget_get_prop_int(st.paint_w, "_final_n", 0))
+            return color;         /* text_ink already resolved this half's colour */
         if (kb_key(st.paint_w)) { /* kb_paint_key draws it */
             *color &= 0xffffff;
             return color;
@@ -3081,7 +3149,7 @@ unsigned *ringnav_style_color(unsigned *color, void *style, const char *name, un
                 if (!widget_get_prop_bool(w, "enable", 1)) enabled = 0;
             *color = (*color & 0xff000000u) | (enabled ? 0xffffff : 0xaaaaaa);
         }
-        unsigned ink = sel_text(S);
+        unsigned ink = st.sel_raised ? (ipod_light() ? 0xffffff : 0x17181c) : sel_text(S);
         /* Modern's coloured bar: stock's grey second line is a soft white, 3/16 of the way from
          * white to the bar (Cobalt's #D7E3F7), a step under the row's white, in both halves; a card
          * theme's stated muted stays its own */
@@ -3511,7 +3579,6 @@ int ringnav_keylong(void *ctx, event_t *event) {
     }
     if (!event || I(event, EVENT_KEY) != KEY_PLAY) return stock_keylong_trampoline(ctx, event);
     widget_t *top = window_manager_get_top_window(window_manager());
-    if (top && top == kb_wheel_win && usable()) return STOP;
     const char *said = quick_wheel_toggle(top);
     int taken = said || addon_hold(top) || un_hold(top) || home_hold(top) || rated_hold(top);
     if (!taken && qm_hold()) return STOP;
@@ -4001,8 +4068,9 @@ static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now
         int next = clamp_step(id < 0 ? (cur >= 0 ? g_menu.id[cur] : 0) : id, g_menu.rows - 1,
                               id < 0 ? 0 : dir * step);
         if (next == 0 || next == g_menu.rows - 1) drop_wheel();
+        if (next == id && !wheel_wrap(w, id, dir, now)) return STOP;
+        if (owned && id >= 0) buzzeer_switch(1); /* one click per row or tab change, however far */
         if (next == id) {
-            if (!wheel_wrap(w, id, dir, now)) return STOP;
             if (search_controls(top, dir > 0 ? KEY_NEXT : KEY_PREV)) return STOP;
             next = dir > 0 ? 0 : g_menu.rows - 1;
         }
@@ -4015,7 +4083,6 @@ static int wheel_move(widget_t *top, widget_t *w, int cur, int dir, unsigned now
         /* Home's pane repaints in this frame, with the row. */
         if (home_menu(top) && index_of(&g_menu, next) >= 0)
             coverflow_home_row(w, g_menu.at[index_of(&g_menu, next)], next, 0);
-        if (owned && id >= 0) buzzeer_switch(1); /* one click per row change, however far */
     } else {
         /* no row to select: the view's own end, not the selection's list_end */
         int at = view_top(&g_menu), end = scroll_end(&g_menu, g_menu.height);

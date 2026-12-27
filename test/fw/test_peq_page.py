@@ -1153,6 +1153,13 @@ def test_an_import_with_a_bad_line_says_which(fw):
     assert p.title() == 'Line 2: unsupported command' and f'{SAVED}/x.peq' not in p.card.files
 
 
+def test_an_import_file_with_a_capital_extension_is_listed_and_imported(fw):
+    p = importing(fw, {'HD600.TXT': b'Preamp: -3 dB\n'})
+    assert 'HD600.TXT' in p.captions()
+    p.click('HD600.TXT')
+    assert f'{SAVED}/HD600.peq' in p.card.files
+
+
 def test_an_import_list_leaves_out_macos_sidecar_files(fw):
     p = page(fw, files={f'{IMPORT}/x.txt': b'Preamp: -3 dB\n', f'{IMPORT}/._x.txt': b'\x00\x05\x16\x07'}).advanced()
     p.click('Presets', 'Import from SD /EQ')
@@ -1367,6 +1374,22 @@ def test_return_steps_back_and_leaves_from_the_main_screen(fw):
     assert p.ui.screen == HOME and not fw.calls('navigator_back')
     p.ret()
     assert fw.calls('navigator_back')
+
+
+def test_return_on_a_confirm_goes_back_to_the_screen_it_came_from(fw):
+    """Cancel on a confirm goes back to the screen it came from, and Return must too: from Save editor preset,
+    Return on Update used to land on the Presets menu and drop the save choices made."""
+    p = page(fw, files={f'{SAVED}/Desk.peq': b'Q2PEQ02\0' + bytes(peak(fw))}).advanced()
+    p.click('Presets', 'Desk.peq', 'Apply changes', 'Presets', 'Save editor preset', 'Output gain', 'Output gain')
+    p.click('Update Desk')
+    assert p.ui.screen == CONFIRM
+    p.ret()
+    assert p.ui.screen == SAVES and 'Output gain High' in p.captions()
+    p.ret()
+    p.click('Delete a preset', 'Desk.peq')
+    assert p.ui.screen == CONFIRM
+    p.ret()
+    assert p.ui.screen == DELETES
 
 
 def test_the_switch_and_per_output_rows(fw):
@@ -1620,6 +1643,18 @@ def test_the_shortcut_over_now_playing_leaves_the_preset_being_saved_under_it(fw
     assert not fw.calls('window_manager_close_window_force') and not fw.calls('navigator_to_with_context')
     assert [p.text[c] for c in p.children(origin)] == ['Finish editing EQ first']
     assert p.ui.screen == SAVES and p.captions() == choices
+
+
+@pytest.mark.parametrize('clicks', [('Rename a preset', 'Rock.peq'), ('Save editor preset', 'Crossfeed')], ids=['name', 'choices'])
+def test_the_panels_eq_switch_waits_for_an_edit_left_under_now_playing(fw, clicks):
+    p = page(fw, state(fw, EQ_PEQ, peq=peak(fw, 3)), files={f'{SAVED}/Rock.peq': saved(state(fw))}).advanced()
+    p.click('Presets', *clicks)
+    before = p.ui.screen, p.captions(), dict(p.card.files)
+    origin = p.new(0, 0, 0, 375, 290)
+    p.fw.fn('sound_eq_toggle', None, C.c_void_p)(origin)
+    assert [p.text[c] for c in p.children(origin)] == ['Finish editing EQ first']
+    p.settle()
+    assert (p.ui.screen, p.captions(), p.card.files) == before
 
 
 @pytest.mark.parametrize('tab', [SIMPLE, ADVANCED])
@@ -2476,6 +2511,22 @@ def test_off_to_off_leaves_the_filter_out(fw):
     assert card.state().eq3.bands[0].gain == 1 and not fw.calls('stock_eq_trampoline')
 
 
+def test_an_off_comparison_held_on_the_page_ends_when_the_output_changes(fw):
+    """Off on the 3.5 mm jack holds its preamp for comparison; the plug moves to USB, whose EQ is Off too. The player
+    must hear that the hold is gone, or it keeps the old level until the next track."""
+    p = page(fw, state(fw, EQ_3, gains=(6, 0, 0)), {f'{OUTPUTS}/usb': saved(state(fw, EQ_OFF, gains=(1, 0, 0)))},
+             {('Q2POD', 'EQOUTPUT'): '1'})
+    output = fw.fn('eq_output', None, C.c_char_p)
+    output(b'3.5mm')
+    p.open()
+    fw.fn('peq_ui__e3_switch', None, C.c_int)(0)
+    assert p.card.state().hold == 1
+    told = len(fw.calls('stock_eq_trampoline'))
+    output(b'usb')
+    assert p.card.state().hold == 0 and p.card.state().eq3.bands[0].gain == 1
+    assert len(fw.calls('stock_eq_trampoline')) > told
+
+
 def test_a_new_output_s_eq_that_can_t_be_saved_keeps_the_old_owner(fw):
     card = Card(fw, {ACTIVE: saved(state(fw, EQ_3)), f'{OUTPUTS}/usb': saved(state(fw, EQ_PEQ, peq=peak(fw, 6)))})
     output = fw.fn('eq_output', None, C.c_char_p)
@@ -2770,6 +2821,96 @@ def test_get_changes_nothing_and_says_what_plays(fw, flag, word):
     fw.var('g_equalizer_flag', C.c_ubyte).value = flag
     assert ask(fw, card, b'c1\nget\n') == b'c1 ok\nmode ' + word + b'\nFilter 1: ON PK Fc 1000 Hz Gain 6 dB Q 1\n'
     assert len(fw.calls('fw_rename')) == 1 and not fw.calls('stock_eq_trampoline')  # the answer's alone
+
+
+def dsp_page(fw, mode=EQ_3, **settings):
+    """The EQ files and the word mapped by the player's stereo stage."""
+    from test_crossfade import Shared
+    from test_headset import BLUETOOTH
+    shared = Shared(fw)
+    p = page(fw, state(fw, mode, gains=(1, 2, 3)), values={('Q2POD', k): str(v) for k, v in settings.items()})
+    fw.mock('fw_rename', lambda src, dst, *_: (shared if C.string_at(dst) == b'/tmp/q2crossfeed' else p.card).rename(src, dst))
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
+    return p, shared
+
+
+def test_app_dsp_reads_and_sets_the_five_choices_without_touching_eq_or_gain(fw):
+    p, shared = dsp_page(fw, STEREOWIDTH=11, CROSSFEED=1)
+    before = p.card.files[ACTIVE]
+    assert ask(fw, p.card, b'a\ndsp get') == b'a ok\ndsp width=55 smart=off dynamics=off crossfeed=low surround=off\n'
+    assert not p.config and not shared.files
+    choices = b'width=115 smart=on dynamics=low crossfeed=medium surround=on'
+    assert ask(fw, p.card, b'b\ndsp set ' + choices + b'\r\n') == b'b ok\ndsp ' + choices + b'\n'
+    assert p.config == [('Q2POD', k, v) for k, v in [('STEREOWIDTH', 17), ('WIDTHMODE', 1), ('DYNAMICS', 1),
+                                                     ('CROSSFEED', 2), ('SURROUND', 1)]]
+    assert shared['/tmp/q2crossfeed'] == (1 << 9) | 256 | (18 << 3) | 4
+    assert ask(fw, p.card, b'c\ndsp set ' + choices) == b'c ok\ndsp ' + choices + b'\n'
+    assert ask(fw, p.card, b'd\ndsp get\n') == b'd ok\ndsp ' + choices + b'\n'
+    assert len(p.config) == 5 and not fw.calls('mclSetGainMode') and not fw.calls('stock_eq_trampoline')
+    assert p.card.files[ACTIVE] == before and ask(fw, p.card, b'e\nget').startswith(b'e ok\nmode 3eq\n')
+
+
+def test_app_dsp_width_uses_percent_for_both_sets_of_saved_ids(fw):
+    p, shared = dsp_page(fw, EQ_OFF, WIDTHMODE=1)
+    for i, percent in enumerate([*range(50, 151, 10), *range(55, 150, 10)]):
+        assert ask(fw, p.card, f'w{i}\ndsp set width={percent}'.encode()) == (
+            f'w{i} ok\ndsp width={percent} smart=on dynamics=off crossfeed=off surround=off\n'.encode())
+        assert p.config[-1] == ('Q2POD', 'STEREOWIDTH', i)
+        assert shared['/tmp/q2crossfeed'] == (0 if i == 5 else (i + 1) << 3) | (256 if percent > 100 else 0)
+    assert p.card.state().mode == EQ_OFF and fw.calls('stock_eq_trampoline')
+
+
+def test_app_dsp_headphone_settings_keep_the_paused_effect_across_an_output_change(fw):
+    from test_headset import USB
+    p, shared = dsp_page(fw, SURROUND=1, DYNAMICS=2)
+    answer = b'dsp width=100 smart=off dynamics=high crossfeed=high surround=paused\n'
+    assert ask(fw, p.card, b'a\ndsp set crossfeed=high') == b'a ok\n' + answer
+    assert shared['/tmp/q2crossfeed'] == (2 << 9) | 3
+    assert ask(fw, p.card, b'b\ndsp set crossfeed=off').endswith(b'crossfeed=off surround=on\n')
+    assert shared['/tmp/q2crossfeed'] == (2 << 9) | 4
+    fw.mock('mclGetOutputWay', lambda *_: USB)
+    assert ask(fw, p.card, b'c\ndsp set ' + answer[4:]) == b'c ok\n' + answer
+    assert shared['/tmp/q2crossfeed'] == 2 << 9
+    assert ask(fw, p.card, b'd\ndsp set surround=on').endswith(b'crossfeed=high surround=on\n')
+    assert ask(fw, p.card, b'e\ndsp set surround=paused').endswith(b'crossfeed=high surround=paused\n')  # the level saved
+    assert ask(fw, p.card, b'f\ndsp set surround=off').endswith(b'crossfeed=high surround=off\n')
+
+
+@pytest.mark.parametrize('body', [
+    b'get width=105', b'set', b'set ', b'set smart=on smart=off', b'set width=55 width=55',
+    b'set smart=on gain=high', b'set width=105 volume=5', b'set dynamics=medium', b'set crossfeed=1',
+    b'set smart=yes', b'set gain=105', b'set smart=on foo=125', b'set surround=paused', b'set surround=paused crossfeed=off', b'set surround=',
+    b'set width=45', b'set width=151', b'set width=155', b'set width=101', b'set width=-55', b'set width=+55', b'set width=055', b'set width=105%',
+    b'set width=4294967401', b'set width=105\0more', b'set smart=on\noff', b'set smart=on\n\n',
+])
+def test_invalid_app_dsp_changes_nothing(fw, body):
+    p, shared = dsp_page(fw)
+    before = p.card.files[ACTIVE]
+    assert ask(fw, p.card, b'x\ndsp ' + body) == b'x error Invalid DSP request\n'
+    assert not p.config and not shared.files and p.card.files[ACTIVE] == before
+    assert not fw.calls('mclSetGainMode') and not fw.calls('stock_eq_trampoline')
+
+
+def test_app_dsp_reports_a_partial_save_and_reads_back_what_played(fw):
+    p, shared = dsp_page(fw)
+    fw.mock('write_int_config', lambda v, s, k, *_: -int(C.string_at(k) == b'WIDTHMODE'))
+    assert ask(fw, p.card, b'a\ndsp set smart=on dynamics=high width=110') == b'a error Could not save all DSP settings\n'
+    assert ask(fw, p.card, b'b\ndsp get') == b'b ok\ndsp width=110 smart=off dynamics=high crossfeed=off surround=off\n'
+    assert shared['/tmp/q2crossfeed'] == (2 << 9) | (7 << 3)
+
+
+def test_app_dsp_does_not_overwrite_the_open_width_slider(fw):
+    from test_misc import xf
+    p, shared = dsp_page(fw)
+    fw.fn('pod_settings', None)()  # the slider loads Playback's width before the first preview
+    xf(fw).page, xf(fw).ctx = p.page, 8  # XFADE_WIDTH
+    fw.fn('width_preview', None, C.c_int)(6)
+    assert ask(fw, p.card, b'a\ndsp set smart=on width=110') == b'a error The Q2 is editing Stereo Width\n'
+    assert not p.config and shared['/tmp/q2crossfeed'] == 7 << 3
+    assert ask(fw, p.card, b'b\ndsp set dynamics=low').startswith(b'b ok\ndsp width=110 smart=off dynamics=low ')
+    assert p.config == [('Q2POD', 'DYNAMICS', 1)]
+    xf(fw).ctx = 0  # Crossfade's slider: another setting's
+    assert ask(fw, p.card, b'c\ndsp set width=125').startswith(b'c ok\ndsp width=125 ')
 
 
 def test_a_seq_is_acted_on_once_after_demo_restarts_too(fw):

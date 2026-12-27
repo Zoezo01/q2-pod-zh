@@ -44,15 +44,14 @@ static int accent_pick(void *ctx, event_t *event) {
     if (card_theme_sets(SETTING_ACCENT)) return 0;
     if (!own && value == CUSTOM_ACCENT) return display_open((void *)DISPLAY_CUSTOM, event);
     if (value == (own ? card_theme_accent() : accent())) return 0;
-    if (own)
-        card_theme_accent_pick(value);
-    else {
-        int old = accent();
-        if (accent_choice(old) != old ? !save_accent(T, value, accent_input(T))
-                                      : write_int_config(value, "IPOD", T->accent_key)) {
-            toast(tr("Could not save setting"));
-            return 0;
-        }
+    int old = accent();
+    if (own                         ? !card_theme_accent_pick(value)
+        : accent_choice(old) != old ? !save_accent(T, value, accent_input(T))
+                                    : write_int_config(value, "IPOD", T->accent_key)) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
+    if (!own) {
         *T->accent_slot = value;
         swatch(T);
     }

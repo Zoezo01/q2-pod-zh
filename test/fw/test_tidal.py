@@ -1441,14 +1441,13 @@ def test_low_battery_interrupts_a_copy_and_an_explicit_press_finishes_the_list(f
     a.poll()
     assert a.row() == 'Finish Paused Downloads' and not a.busy() and len(a.posts) == 1
     a.press()
-    assert PAUSED_IDS not in card.files
     for song in ('11', '22'):
         assert a.asked() == song
         assert a.answer(NEXT, song) == 1
         a.t.run()
         a.poll()
     assert not a.busy() and not a.t.played and not queue.deques[queue.handle]
-    assert card.listing() == ['10-0.flac', '11-0.flac', '22-0.flac']
+    assert card.listing() == ['10-0.flac', '11-0.flac', '22-0.flac'] and PAUSED_IDS not in card.files
 
 
 def test_a_late_url_after_the_warning_neither_plays_nor_starts_a_job(fw, queue, mcl):
@@ -1466,13 +1465,9 @@ def test_a_late_url_after_the_warning_neither_plays_nor_starts_a_job(fw, queue, 
     assert PAUSED_IDS not in card.files and a.row() == ALL_ROW
 
 
-def test_finish_paused_downloads_takes_the_paused_list_alone_whatever_plays(fw, queue, mcl):
-    """docs/internals.md: the list is rebuilt from the card, not from the queue playing."""
-    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
-    a = All(fw, queue, mcl, card, ['33', '44'])
-    Cdn(fw, {URL: b'fLaC', NEXT: b'fLaC'})
-
-    def copy(q, r, *_):  # stock copies the strings: the list's own buffer is freed after
+def copied(fw, queue):
+    """Stock's push copies the strings: the paused list's own buffer is freed after."""
+    def copy(q, r, *_):
         id_ = C.c_char_p.from_address(r + O['REC_TIDAL_ID']).value
         assert id_ is not None
         row = C.create_string_buffer(0x60)
@@ -1480,6 +1475,43 @@ def test_finish_paused_downloads_takes_the_paused_list_alone_whatever_plays(fw, 
         C.c_void_p.from_address(C.addressof(row) + O['REC_TIDAL_ID']).value = queue.string(id_.decode())
         queue.deques[q].append(C.addressof(row))
     fw.mock('fw__deque_push_back', copy)
+
+
+def test_usb_storage_ending_finish_paused_downloads_leaves_the_list_to_finish(fw, queue, mcl):
+    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
+    a = All(fw, queue, mcl, card, ['33'])
+    Cdn(fw, {URL: b'fLaC', NEXT: b'fLaC'})
+    copied(fw, queue)
+    a.press()
+    paused = fw.fn('tidal_paused', C.c_int)
+    a.poll()
+    a.answer(URL, '11')
+    a.t.run()
+    assert a.busy() and not paused()  # running: nothing to offer
+    fw.fn('tidal_card_away', None)()
+    assert not a.busy() and paused() and a.row(press=1) == 'Downloading 1 of 2. Press to stop'
+    a.poll()
+    assert a.asked() == '22'  # 11 is on the card
+    a.answer(NEXT, '22')
+    a.t.run()
+    a.poll()
+    assert card.listing() == ['11-0.flac', '22-0.flac'] and PAUSED_IDS not in card.files
+
+
+def test_a_press_that_stops_finish_paused_downloads_discards_the_list(fw, queue, mcl):
+    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
+    a = All(fw, queue, mcl, card, ['33'])
+    copied(fw, queue)
+    a.press()
+    assert a.row(press=1) == ALL_ROW and PAUSED_IDS not in card.files
+
+
+def test_finish_paused_downloads_takes_the_paused_list_alone_whatever_plays(fw, queue, mcl):
+    """docs/internals.md: the list is rebuilt from the card, not from the queue playing."""
+    card = Card(fw, {PAUSED_IDS: b'11\n22\n'})
+    a = All(fw, queue, mcl, card, ['33', '44'])
+    Cdn(fw, {URL: b'fLaC', NEXT: b'fLaC'})
+    copied(fw, queue)
     assert a.row() == 'Finish Paused Downloads' and a.row(press=1) == 'Downloading 1 of 2. Press to stop'
     for url, song in ((URL, '11'), (NEXT, '22')):
         a.poll()

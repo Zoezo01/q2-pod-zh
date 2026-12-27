@@ -10,12 +10,13 @@ import re
 import subprocess
 import tempfile
 import sys; sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first
-from build import FUNCTIONS, ROOT
+from build import FUNCTIONS, ROOT, sha
 from peq import LIBC
 sys.path.insert(0, str(ROOT/'test/fw'))  # the EQ structs, one copy: test/fw/test_peq.py's
 from test_peq import Band, Dsp as DSP, Engine, EqState as State, EQ_OFF, EQ_3, EQ_PEQ, Error, Preset, V2  # noqa: E402
 
 PROTOTYPES = {**FUNCTIONS, **LIBC}  # the stock calls the host shims stand in for
+HERE = pathlib.Path(__file__).resolve().parent  # the C programs below are test/host_c/*.inc
 
 def compile_host(tmp, name, *sources):
     path = tmp/name
@@ -423,364 +424,7 @@ widget_to_local on_wm_keyup_fun window_manager_close_window_force
 /* peq_ui.c paints through the stock wrapper, which firmware maps to the real call. */
 #define stock_canvas_set_fill_color canvas_set_fill_color
 """
-SHIM = r"""
-static struct { int parent, x, y, h, bg, px; char text[400]; handler click, destroy, keyup, change, focus, down, move, up, action; void *ctx; } w[4096];
-static int count = 1, timers, removed, backs, chevrons[4096];
-static int (*timer_fn)(const void *);
-volatile unsigned char g_equalizer_flag, g_backlight_status = 1;
-static int stock_eq_calls;
-int stock_eq_trampoline(int mode) { ++stock_eq_calls; return mode; }
-int shim_chained(void) { return stock_eq_calls; }
-int client_h(void) { return 290; }
-static void *make(void *parent, int h) {
-    ++count; w[count].parent = (int)(long)parent; w[count].h = h; w[count].x = w[count].y = w[count].px = 0;
-    w[count].text[0] = 0; chevrons[count] = 0; w[count].click = w[count].change = w[count].focus = w[count].down = w[count].action = 0; w[count].bg = 0; return (void *)(long)count;
-}
-/* The value menu's edit: its text, the keyboard it asks for, whether it took focus; its selection, as
- * start and end (stock's ufloat refuses "." where its text less this has one), and whether its focus
- * leaves the text unselected. */
-static int edit_widget, edit_parent, edit_bottom, focused, keyboard_owner, select_none;
-static unsigned selected[2];
-static char at_focus[sizeof w->text]; /* the edit's text when it took focus */
-#include "offsets.inc"
-/* The input method's editing target (IM_WIDGET) and open keyboard (IM_KEYBOARD, stock's window 4000). */
-static unsigned char im[32];
-static char edit_name[16];
-void *input_method(void) { return im; }
-int input_method_request(void *x, void *edit) {
-    keyboard_owner = (int)(long)edit;
-    P(im, IM_WIDGET) = edit, P(im, IM_KEYBOARD) = edit ? (void *)4000L : 0;
-    return 0;
-}
-int widget_set_name(void *x, const char *name) { if ((long)x == edit_widget) snprintf(edit_name, sizeof edit_name, "%s", name); return 0; }
-const char *shim_edit_name(void) { return edit_name; }
-int shim_keyboard_owner(void) { return keyboard_owner; }
-void shim_dismiss_keyboard(void) { input_method_request(im, 0); }
-static char keyboard[32], input_type[16];
-void *widget_factory(void) { return 0; }
-void *widget_factory_create_widget(void *f, const char *type, void *p, int x, int y, int ww, int h) {
-    void *e = make(p, h);
-    if (!strcmp(type, "edit")) { edit_name[0] = 0; edit_widget = (int)(long)e; edit_parent = (int)(long)p; edit_bottom = y + h; keyboard[0] = 0; focused = 0; select_none = selected[0] = selected[1] = 0; }
-    return e;
-}
-/* The curve's vgcanvas drawing (peq_paint) only has to link here. Filled
-   rectangles land in screen and captions in texts, for 3EQ's captures. */
-static unsigned fill_color, screen[290 * 375];
-static struct { int r[4]; unsigned px, color; char s[32]; } texts[64];
-static int ntexts;
-int canvas_set_fill_color(void *c, unsigned v) { fill_color = v; return 0; }
-int canvas_fill_rect(void *c, int x, int y, int ww, int h) {
-    for (int j = y < 0 ? 0 : y; j < y + h && j < 290; ++j)
-        for (int i = x < 0 ? 0 : x; i < x + ww && i < 375; ++i) screen[j * 375 + i] = fill_color;
-    return 0;
-}
-void *canvas_get_vgcanvas(void *c) { return 0; }
-#define VG(name, ...) int name(void *vg, ##__VA_ARGS__) { return 0; }
-VG(vgcanvas_save) VG(vgcanvas_restore) VG(vgcanvas_begin_path) VG(vgcanvas_close_path) VG(vgcanvas_fill) VG(vgcanvas_stroke)
-int vgcanvas_translate(void *vg, float x, float y) { return 0; }
-int vgcanvas_move_to(void *vg, float x, float y) { return 0; }
-int vgcanvas_line_to(void *vg, float x, float y) { return 0; }
-int vgcanvas_arc(void *vg, float x, float y, float r, float a, float b, int ccw) { return 0; }
-int vgcanvas_set_fill_color(void *vg, unsigned c) { return 0; }
-int vgcanvas_set_stroke_color(void *vg, unsigned c) { return 0; }
-int vgcanvas_set_line_width(void *vg, float w) { return 0; }
-int vgcanvas_set_fill_linear_gradient(void *vg, float a, float b, float c, float d, unsigned e, unsigned f) {
-    return 0;
-}
-void draw_centred(void *canvas, const unsigned *s, unsigned n, const void *r, unsigned px, unsigned color) {
-    if (ntexts == 64) return;
-    memcpy(texts[ntexts].r, r, sizeof texts[ntexts].r);
-    texts[ntexts].px = px, texts[ntexts].color = color;
-    for (unsigned i = 0; i < n && i < 31; ++i) texts[ntexts].s[i] = (char)s[i], texts[ntexts].s[i + 1] = 0;
-    ++ntexts;
-}
-/* iPod builds' theme: Classic's Graphite light tone, or Minimal's fill. */
-static int shim_classic_on = 1;
-unsigned accent_tone(int tone) { return shim_classic_on ? 0x6e6e6e : 0xeeeeec; }
-void shim_classic(int on) { shim_classic_on = on; }
-int widget_set_prop_str(void *x, const char *k, const char *v) {
-    if ((long)x == edit_widget && !strcmp(k, "keyboard")) snprintf(keyboard, sizeof(keyboard), "%s", v);
-    if ((long)x == edit_widget && !strcmp(k, "input_type")) snprintf(input_type, sizeof(input_type), "%s", v);
-    return 0;
-}
-const unsigned *widget_get_text(void *x) {
-    static unsigned s[sizeof w->text];
-    unsigned i = 0;
-    for (; w[(long)x].text[i]; ++i) s[i] = (unsigned char)w[(long)x].text[i];
-    s[i] = 0;
-    return s;
-}
-int widget_get_text_utf8(void *x, char *s, unsigned size) {
-    s[0] = 0;
-    if (strlen(w[(long)x].text) < size) snprintf(s, size, "%s", w[(long)x].text);
-    return 0;
-}
-int widget_set_focused(void *x, int v) {
-    if ((long)x == edit_widget && focused != v) {
-        focused = v;
-        input_method_request(input_method(), v ? x : 0);
-        if (v && !select_none) selected[0] = 0, selected[1] = strlen(w[edit_widget].text); /* stock's idle, 0x6263a0 */
-        if (v) snprintf(at_focus, sizeof at_focus, "%s", w[edit_widget].text);
-        if (v && w[edit_widget].focus) w[edit_widget].focus(0, 0);
-    }
-    return 0;
-}
-/* The stock keyboard window (4000) and its page panel (4001); the page it was switched to. */
-static char page[16];
-void *window_manager(void) { return (void *)3999L; }
-void *widget_lookup(void *x, const char *name, int recursive) {
-    if ((long)x == 3999 && !strcmp(name, "kb_default_t9")) return (void *)4000L;
-    return (long)x == 4000 && !strcmp(name, "panel") ? (void *)4001L : 0;
-}
-int pages_set_active_by_name(void *x, const char *name) { if ((long)x == 4001) snprintf(page, sizeof(page), "%s", name); return 0; }
-const char *shim_page(void) { return page; }
-void shim_page_reset(void) { page[0] = 0; }
-int edit_set_select(void *x, unsigned start, unsigned end) { selected[0] = start, selected[1] = end; return 0; }
-unsigned shim_selected(int i) { return selected[i]; }
-void shim_select_reset(void) { selected[0] = selected[1] = 0; }
-const char *shim_edit(void) { return edit_widget ? w[edit_widget].text : ""; }
-const char *shim_keyboard(void) { return keyboard; }
-const char *shim_input_type(void) { return input_type; }
-int shim_focused(void) { return focused; }
-/* The edit on the page itself, its bottom in page y: T9's window starts at page y 30. */
-int shim_edit_clear(void) { return edit_parent == 1 && edit_bottom <= 30; }
-void shim_run(void);
-/* Return with the keyboard up, as navigation.c's search_key does to an EDIT_NAME edit: emptied, then
- * blurred, which shuts the keyboard and reports EVT_VALUE_CHANGED. */
-void shim_cancel(void) {
-    w[edit_widget].text[0] = 0, focused = 0;
-    input_method_request(im, 0);
-    w[edit_widget].change(0, 0); shim_run();
-}
-/* Typing a value and closing the keyboard: the edit reports EVT_VALUE_CHANGED, as stock does only
- * for a text changed since the focus. */
-void shim_type(const char *text) {
-    assert(keyboard_owner == edit_widget);
-    snprintf(w[edit_widget].text, sizeof w->text, "%s", text);
-    input_method_request(input_method(), 0); /* stock Done closes T9 before reporting the value */
-    if (strcmp(w[edit_widget].text, at_focus)) w[edit_widget].change(0, 0);
-    if (w[edit_widget].action) w[edit_widget].action(0, 0); /* then EVT_IM_ACTION's own handler */
-    shim_run();
-}
-/* The focus leaving the edit, as a tap on a row takes it: EVT_VALUE_CHANGED for a changed text. */
-void shim_blur(void) {
-    focused = 0;
-    input_method_request(im, 0);
-    if (strcmp(w[edit_widget].text, at_focus)) w[edit_widget].change(0, 0);
-}
-/* A T9 key: it replaces the selection, which here always runs to the end (stock's select-all), else
- * goes at the end, where stock's text setter leaves the cursor; "\b" deletes. */
-void shim_key(const char *s) {
-    char *t = w[edit_widget].text;
-    unsigned n = strlen(t), at = selected[1] > selected[0] ? selected[0] : n && !strcmp(s, "\b") ? n - 1 : n;
-    assert(keyboard_owner == edit_widget);
-    t[at] = 0, selected[0] = selected[1] = 0;
-    if (strcmp(s, "\b")) snprintf(t + at, sizeof w->text - at, "%s", s);
-}
-/* The rows: each one's y in the scroll view, and the last one's bottom. */
-static int rows_bottom;
-void *list_item_create(void *p, int x, int y, int ww, int h) { void *r = make(p, h); w[(long)r].y = y; rows_bottom = y + h; return r; }
-int shim_row0_y(void) { for (int i = 2; i <= count; ++i) if (w[i].click) return w[i].y; return -1; }
-int shim_rows_bottom(void) { return rows_bottom; }
-void *label_create(void *p, int x, int y, int ww, int h) { void *r = make(p, h); w[(long)r].x = x; return r; }
-void *hscroll_label_create(void *p, int x, int y, int ww, int h) { return label_create(p, x, y, ww, h); }
-int hscroll_label_set_only_focus(void *x, int on) { return 0; }
-int hscroll_label_set_ellipses(void *x, int on) { return 0; }
-/* The theme's rows: a theme with its own pitch has its own text column and, as navigation.c's
- * theme_font, its own font size; the stock pitch's themes write none. */
-static int shim_page_row = 48;
-void shim_theme_rows(int h) { shim_page_row = h; }
-int page_h(int h) { return h == 48 ? shim_page_row : h; }
-int page_x(void) { return shim_page_row == 48 ? 36 : 20; }
-int card_room(const char *dir, unsigned mb, unsigned pct) { return 1; }
-int card_mounted(void) { return 0; }
-int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write) { return 0; }
-int blob_load(const char *path, void *buf, unsigned size, unsigned *fails) { return 1; } /* read faults: test/fw/test_peq_page.py */
-void ringnav_wdt_long(void) {}
-int theme_font(void *x, int role, int was) { if (shim_page_row != 48) w[(long)x].px = 27; return 0; }
-/* The label starting with text on a row, or index i of the row reading it: x, px (0: the style's), height. */
-int shim_label(const char *text, int i, int what) {
-    for (int p = 2; p <= count; ++p)
-        for (int k = p + 1; k <= count; ++k)
-            if (w[p].click && w[k].parent == p && !strncmp(w[k].text, text, strlen(text))) {
-                for (int l = k; l <= count; ++l)
-                    if (w[l].parent == p && !i--) return what == 0 ? w[l].x : what == 1 ? w[l].px : w[l].h;
-                return -1;
-            }
-    return -1;
-}
-/* coverflow.c's chevron: a textless child, marked. */
-void row_into(void *item, int h) { chevrons[(long)make(item, h)] = 1; }
-/* Whether the row reading text (as shim_click finds it) ends in list_into. */
-int shim_chevron(const char *text) {
-    for (int p = 2; p <= count; ++p) {
-        char joined[400] = "";
-        int into = 0;
-        for (int i = p + 1; i <= count; ++i)
-            if (w[i].parent == p) {
-                into |= chevrons[i];
-                if (w[i].text[0]) snprintf(joined + strlen(joined), sizeof(joined) - strlen(joined), "%s%s", *joined ? " " : "", w[i].text);
-            }
-        if (w[p].click && *joined && !strncmp(joined, text, strlen(text))) return into;
-    }
-    return -1;
-}
-/* settings.c's switch beside label: here a child after it reading On or Off, so a row reads
- * "Enabled On" as the value rows read. */
-void list_toggle(void *label, const char *title, int on) {
-    int row = w[(long)label].parent, sw = (long)label + 1;
-    if (sw > count || w[sw].parent != row) sw = (int)(long)make((void *)(long)row, 48);
-    snprintf(w[(long)label].text, sizeof w->text, "%s", title);
-    snprintf(w[sw].text, sizeof w->text, "%s", on ? "On" : "Off");
-}
-void *list_view_create(void *p, int x, int y, int ww, int h) { return make(p, h); }
-void *scroll_view_create(void *p, int x, int y, int ww, int h) { return make(p, h); }
-int widget_use_style(void *x, const char *s) { return 0; }
-int widget_set_text_utf8(void *x, const char *s) { snprintf(w[(long)x].text, sizeof w->text, "%s", s); return 0; }
-unsigned widget_on(void *x, unsigned type, handler f, void *ctx) {
-    long i = (long)x;
-    if (type == 0x10c) { w[i].click = f; w[i].ctx = ctx; }
-    else if (type == 0x0c) w[i].destroy = f;
-    else if (type == 0x0e) w[i].change = f;
-    else if (type == 0x10e) w[i].focus = f;
-    else if (type == 0x13a) w[i].action = f;
-    else if (type == 0x100) w[i].down = f;
-    else if (type == 0x102) w[i].move = f;
-    else if (type == 0x104) w[i].up = f;
-    else w[i].keyup = f;
-    return 1;
-}
-static int selection, offset, virtual_h;
-int widget_get_prop_int(void *x, const char *k, int d) {
-    return (long)x == 1 && !strcmp(k, "h") ? 290 : !strcmp(k, "_ringnav_index") ? selection
-           : !strcmp(k, "yoffset") ? offset : d;
-}
-int widget_set_prop_int(void *x, const char *k, int v) {
-    if (!strcmp(k, "style:normal:bg_color")) w[(long)x].bg = v;
-    if (!strcmp(k, "style:normal:font_size")) w[(long)x].px = v;
-    if ((long)x == edit_widget && !strcmp(k, "select_none_when_focused")) select_none = v;
-    if (!strcmp(k, "_ringnav_index")) selection = v;
-    if (!strcmp(k, "virtual_h")) virtual_h = v;
-    return 0;
-}
-int widget_destroy_children(void *x) { assert(!keyboard_owner); count = 1; return 0; }
-int widget_resize(void *x, int ww, int h) { w[(long)x].h = h; return 0; }
-int scroll_view_set_offset(void *x, int a, int b) { offset = b; return 0; }
-int shim_selection(void) { return selection; }
-int shim_offset(void) { return offset; }
-int shim_virtual_h(void) { return virtual_h; }
-void shim_select(int i) { selection = i; }
-void shim_scroll(int y) { offset = y; } /* a touch scroll */
-int shim_parent(int x) { return w[x].parent; }
-int shim_h(int x) { return w[x].h; }
-int widget_invalidate_force(void *x, void *y) { return 0; }
-int window_manager_close_window_force(void *wm, void *w) { return 0; }
-unsigned timer_add(int (*f)(const void *), void *ctx, unsigned ms) { timer_fn = f; return ++timers; }
-int timer_remove(unsigned id) { timer_fn = 0; ++removed; return 0; }
-int navigator_back(void) { return ++backs; }
-int navigator_to_with_context(const char *page, const void *ctx) { return 0; }
-void shortcut_notice(void *page, const char *text) {}
-static int eqflag = -1;
-int config_value(const char *s, const char *k, int n, int def) { return eqflag < 0 ? def : eqflag; }
-int write_int_config(int v, const char *s, const char *k) { if (!strcmp(s, "PLAYSET") && !strcmp(k, "EQFLAG")) eqflag = v; return 0; }
-int shim_eqflag(void) { return eqflag; }
-
-int peq_page_init(void *page, void *context);
-int shim_open(void) { count = 1; w[1].destroy = w[1].keyup = 0; return peq_page_init((void *)1, 0); }
-int shim_pending(void) { return timer_fn != 0; }
-int shim_removed(void) { return removed; }
-unsigned char shim_flag(void) { return g_equalizer_flag; }
-static int eq_following;
-void shim_following(int on) { eq_following = on; }
-int pod_value(int i) { return i == POD_EQ_OUTPUT ? eq_following : 0; } /* EQ per Output's, settings.c's */
-const char *tr(const char *en) { return en; } /* language.c's, with no language: English */
-const char *tr_key(const char *key) { return key; }
-int ringnav_eq_output_toggle(void) { eq_following = !eq_following; return 1; }
-const char *eq_preset_output(const peq_preset *p) { return 0; }
-void shim_run(void) { int (*f)(const void *) = timer_fn; timer_fn = 0; if (f) f(0); }
-/* Click the row whose labels, caption and value joined by a space, start with text; optionally let
- * the deferred render run (1), or only find it (2). */
-int shim_click(const char *text, int run) {
-    for (int p = 2; p <= count; ++p) {
-        char joined[400] = "";
-        for (int i = p + 1; i <= count; ++i)
-            if (w[i].parent == p && w[i].text[0]) snprintf(joined + strlen(joined), sizeof(joined) - strlen(joined), "%s%s", *joined ? " " : "", w[i].text);
-        if (w[p].click && *joined && !strncmp(joined, text, strlen(text))) {
-            if (run == 2) return 1; /* only look */
-            w[p].click(w[p].ctx, 0);
-            if (run) shim_run();
-            return 1;
-        }
-    }
-    return 0;
-}
-int shim_row_y(const char *text) {
-    for (int p = 2; p <= count; ++p)
-        for (int i = p + 1; i <= count; ++i)
-            if (w[p].click && w[i].parent == p && !strncmp(w[i].text, text, strlen(text))) return w[p].y;
-    return -1;
-}
-void shim_return(void) { int event[8] = {0}; event[6] = 170; w[1].keyup(0, event); shim_run(); }
-void shim_close(void) { w[1].destroy((void *)1L, 0); } /* ctx: the page, as widget_on's */
-const char *shim_title(void) { /* past the list, 48 high with one row */
-    for (int i = 3; i <= count; ++i) if (w[i].parent == 1 && w[i].h == 48) return w[i].text;
-    return "";
-}
-int shim_list_height(void) { return w[2].h; } /* the list view is the page's first child */
-/* The Simple tab: its view the page's child with a press handler, the tab bar the 48px one. Centre's
- * single press runs at once; a double press is the screen's. */
-static int offs;
-static int child(int bar) {
-    for (int i = count; i > 1; --i) if (w[i].parent == 1 && w[i].down && (w[i].h == 48) == bar) return i;
-    return 0;
-}
-void stop_timer(unsigned *t) { if (*t) timer_remove(*t); *t = 0; }
-void rearm(unsigned *t, int (*fn)(const void *), unsigned ms) { stop_timer(t); *t = timer_add(fn, 0, ms); }
-int center_press(unsigned *timer, unsigned *at, int (*single)(const void *), int scrubbing) {
-    single(0); return 1;
-}
-int on_wm_keyup_fun(void *a, void *b) { return ++offs; }
-void screen_off(void) { on_wm_keyup_fun(0, 0); }
-int widget_to_local(void *x, void *xy) { return 0; }
-int eq_key(void *top, unsigned key);
-int shim_e3_key(int k) { return eq_key((void *)1, (unsigned[]){KEY_PREV, KEY_NEXT, KEY_CENTER}[k]); }
-void shim_e3_return(void) { int event[8] = {0}; event[EVENT_KEY / 4] = KEY_RETURN; w[1].keyup(0, event); }
-int shim_e3_touch(int type, int x, int y) {
-    int event[8] = {0}, view = child(0);
-    event[EVENT_TYPE / 4] = type; event[EVENT_X / 4] = x; event[EVENT_Y / 4] = y;
-    handler f = type == EVT_POINTER_DOWN ? w[view].down : type == EVT_POINTER_UP_BEFORE ? w[1].up : w[1].move;
-    return f ? f(0, event) : -1;
-}
-/* A tap on the tab bar at x, and the render it asks for. */
-int shim_tab_touch(int x) {
-    int event[8] = {0}, bar = child(1);
-    event[EVENT_X / 4] = x;
-    if (!bar) return 0;
-    w[bar].down(0, event); shim_run(); return 1;
-}
-const char *shim_e3_title(void) {
-    for (int i = count; i > 1; --i) if (w[i].parent == 1 && w[i].h == 48) return w[i].text;
-    return "";
-}
-int shim_timers(void) { return timers; }
-/* 3EQ's page painted black first, as the window's background is; then its rectangles and captions. */
-void peq_paint(void *w, void *canvas);
-const unsigned *shim_e3_paint(void) {
-    static char canvas[0x100], lcd[0x100];
-    *(void **)(canvas + CANVAS_LCD) = lcd;
-    for (int i = 0; i < 290 * 375; ++i) screen[i] = 0xff000000u;
-    ntexts = 0;
-    peq_paint((void *)(long)child(0), canvas);
-    peq_paint((void *)(long)child(1), canvas); /* the tabs, at the page's origin as the view is */
-    return screen;
-}
-int shim_texts(void) { return ntexts; }
-const char *shim_text(int i, int *r, unsigned *px, unsigned *color) {
-    memcpy(r, texts[i].r, sizeof texts[i].r); *px = texts[i].px; *color = texts[i].color; return texts[i].s;
-}
-int shim_backs(void) { return backs; }
-unsigned shim_list_bg(void) { return (unsigned)w[2].bg; }
-"""
+SHIM = (HERE/'host_c/peq_shim.inc').read_text()
 
 def editor_check(lib, tmp):
     """The editor's promises, driven through its real click and render paths."""
@@ -1498,1534 +1142,7 @@ def eq3_editor_check(lib, ui, tmp):
 
 # Drives patch/peq_player.c the way hciplayer's af chain does. Built 32-bit like the device,
 # so the file's ABI asserts hold; checked against the shared DSP driven directly.
-PLAYER = r"""
-#include <assert.h>
-#include "peq.h"
-int mp3_toc(const unsigned char *h, unsigned n, double t, double *frac, double *length);
-unsigned id3_txxx(const unsigned char *f, unsigned n, char *out, unsigned cap);
-int peq_open(af_instance *af);
-
-char *peq_mpctx; /* the player's MPContext pointer; null: no codec to check */
-double peq_pts = -1; /* written_audio_pts: seconds decoded */
-int peq_next_flag;   /* the next and stop flags, up at a press's uninit */
-int peq_length;      /* {media-info}'s whole seconds */
-static unsigned clock_reads;
-static long clock_skew; /* seconds added: a pause without waiting for one */
-int __real_clock_gettime(clockid_t clock, struct timespec *t);
-int __wrap_clock_gettime(clockid_t clock, struct timespec *t) {
-    ++clock_reads;
-    int result = __real_clock_gettime(clock, t);
-    t->tv_sec += clock_skew;
-    return result;
-}
-static int left = -1; /* calloc calls before one fails; -1: never */
-static void *xf_ring;  /* crossfade's 6 MB ring while the filter holds it */
-static float *kernel;  /* the AirPlay tap's resampler kernel (RS_PHASES floats a tap, and one), a NaN at each end */
-void *test_calloc(size_t n, size_t size) {
-    if (!left--) return 0;
-    if (size == sizeof(float) && n % 512 == 1 && !kernel) { /* a read past either end comes out as NaN */
-        float *p = malloc((n + 2) * sizeof(float));
-        if (!p) return p;
-        p[0] = p[n + 1] = __builtin_nanf("");
-        return kernel = memset(p + 1, 0, n * size);
-    }
-    void *p = malloc(n * size);
-    if (p && n * size == 6u << 20) xf_ring = p;
-    return p ? memset(p, 0, n * size) : p;
-}
-void __real_free(void *p);
-void __wrap_free(void *p) {
-    if (p && p == xf_ring) xf_ring = 0;
-    if (p && p == kernel) p = kernel - 1, kernel = 0;
-    __real_free(p);
-}
-
-static peq_preset active(double preamp, double gain) {
-    peq_preset p;
-    peq_default(&p);
-    p.bypass = 0; p.preamp = preamp; p.count = 1;
-    p.automatic = 2; /* a set preamp: these check the gain as saved */
-    p.bands[0] = (peq_band){1, 0, 1000, gain, 1};
-    assert(peq_save(PEQ_ACTIVE, &p, 1) == 1);
-    return p;
-}
-
-static int negotiate(af_instance *af, af_data *in) { return af->control(af, 0x10000100, in); }
-static int command_thread; /* gettid is getpid but there */
-int hci_id(int number) { return command_thread && number == 4222; }
-
-static void *mapped_file(const char *path, size_t size) {
-    int fd = open(path, O_RDWR | O_CREAT, 0644);
-    assert(fd >= 0 && !ftruncate(fd, size));
-    void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    assert(p != MAP_FAILED && !close(fd));
-    return p;
-}
-/* The visualizer's tap (demo creates the file before the player maps it). */
-static vis_tap *tap_view(void) {
-    static vis_tap *t;
-    if (!t) t = mapped_file(VIS_FILE, sizeof(vis_tap));
-    return t;
-}
-
-/* One block through the filter equals the same block through the reference DSP, and is filtered. */
-static void same(af_instance *af, peq_dsp *ref, int rate, int nch) {
-    float a[1024], b[1024], in[1024];
-    unsigned frames = 1024 / nch;
-    for (int i = 0; i < 1024; ++i) a[i] = b[i] = in[i] = 0.5f * sinf(i * 0.05f);
-    af_data d = {a, (int)(frames * nch * 4), rate, nch, 0x1d, 4};
-    ++tap_view()->want; /* the visualizer is watching */
-    assert(af->play(af, &d) == &d);
-    peq_process(ref, b, frames);
-    assert(!memcmp(a, b, sizeof(a)) && memcmp(a, in, sizeof(a)));
-    /* The tap ends with what played: the first two channels, every rate / 44100th frame above 48 kHz. */
-    vis_tap *t = tap_view();
-    unsigned step = rate > 48000 ? (unsigned)rate / 44100 : 1, n = (frames + step - 1) / step;
-    assert(t->rate == (unsigned)rate / step && t->stamp > 0);
-    for (unsigned i = 0; i < n; ++i)
-        for (int ch = 0; ch < 2; ++ch)
-            assert(t->ring[(t->seq - n + i) % VIS_RING][ch] == a[i * step * nch + (ch && nch > 1)]);
-}
-
-/* Crossfade (peq_player.c crossfade): demo's flag, one filter instance per track. */
-static volatile int *xfade_view(int ms) {
-    static volatile int *f;
-    if (!f) f = mapped_file(XFADE_FILE, sizeof *f);
-    *f = ms;
-    return f;
-}
-static af_instance *track(af_instance *af, int rate) {
-    memset(af, 0, sizeof(*af));
-    assert(peq_open(af) == 1);
-    af_data in = {0, 0, rate, 2, 0x1d, 4};
-    assert(negotiate(af, &in) == 1);
-    return af;
-}
-/* One stereo block: channel 0 a ramp from *n (the track's frame count), channel 1 level. Returns
- * the frames put out, into out. */
-static float scale = 1; /* keep frame numbers below the peak guard when mixing them */
-static unsigned block(af_instance *af, float *out, unsigned frames, unsigned *n, float level, int rate) {
-    for (unsigned i = 0; i < frames; ++i) out[2 * i] = (*n + i) / scale, out[2 * i + 1] = level / scale;
-    *n += frames;
-    peq_pts = (double)*n / rate;
-    af_data d = {out, (int)(frames * 8), rate, 2, 0x1d, 4};
-    assert(af->play(af, &d) == &d && d.audio == out && d.len % 8 == 0);
-    for (int i = 0; i < d.len / 4; ++i) out[i] *= scale;
-    return (unsigned)d.len / 8;
-}
-
-/* Crossfeed in hciplayer's chain with the EQ bypassed (peq_player.c play, feed_leave and feed_adopt): what plays is
- * crossfeed.c's filter on the same signal (crossfeed_check holds that to bs2b) at the level in the file; Mono Audio
- * slides it out; a gapless join carries its memory, and nothing else does; Crossfade comes after it. */
-static volatile int *feed_file, *mono_file;
-static xfeed_dsp feed_want; /* the filter the blocks should come from */
-static void feed_signal(float *a, unsigned *n) { /* one block of 1024 frames from frame *n */
-    for (unsigned i = 0; i < 1024; ++i, ++*n) a[2 * i] = 0.5f * sinf(0.01f * *n), a[2 * i + 1] = 0.25f * cosf(0.0137f * *n);
-}
-static unsigned feed_play(af_instance *af, float *a, unsigned n, int rate) { /* the frames put out */
-    peq_pts = (double)n / rate;
-    af_data d = {a, 1024 * 8, rate, 2, 0x1d, 4};
-    assert(af->play(af, &d) == &d && d.audio == a && d.len % 8 == 0);
-    return (unsigned)d.len / 8;
-}
-static void feed_block(af_instance *af, unsigned *n, int rate, int level) {
-    static float in[2048], want[2048], out[2048];
-    feed_signal(in, n);
-    memcpy(out, in, sizeof in);
-    if (*mono_file)
-        for (int i = 0; i < 1024; ++i) in[2 * i] = in[2 * i + 1] = (in[2 * i] + in[2 * i + 1]) * 0.5f;
-    memcpy(want, in, sizeof in);
-    xfeed_run(&feed_want, want, 1024, level);
-    assert(feed_play(af, out, *n, rate) == 1024 && !memcmp(out, want, sizeof out));
-    assert(!feed_want.on || memcmp(out, in, sizeof out)); /* a level is heard */
-}
-static void feed_end(af_instance *af, unsigned *n) { /* a track from rest, played to its end: 9 s on of 10 */
-    clock_skew += 4; /* past any memory left before */
-    xfeed_reset(&feed_want, 48000);
-    track(af, 48000);
-    *n = 9 * 48000;
-    for (int i = 0; i < 4; ++i) feed_block(af, n, 48000, 2);
-}
-static void feed_next(unsigned *n, int rate, int carried) { /* the next track: carries on, or starts from rest */
-    af_instance b;
-    if (!carried) xfeed_reset(&feed_want, rate);
-    track(&b, rate);
-    for (int i = 0; i < 4; ++i) feed_block(&b, n, rate, 2);
-    b.uninit(&b);
-}
-#define FEED_MIX 60 /* blocks of the next track: the 1 s mix, and after it */
-static void feed_mix(float *out, int filtered) { /* a crossfade of two tracks, each crossfed before it plays, or by the player */
-    static float a[2048];
-    af_instance af;
-    unsigned n = 5 * 48000;
-    clock_skew += 4;
-    xfeed_reset(&feed_want, 48000);
-    *feed_file = filtered ? 0 : 2;
-    xfade_view(1000);
-    track(&af, 48000);
-    while (n < 10 * 48000) {
-        feed_signal(a, &n);
-        if (filtered) xfeed_run(&feed_want, a, 1024, 2);
-        feed_play(&af, a, n, 48000);
-    }
-    af.uninit(&af);
-    xfade_view(0);
-    track(&af, 48000);
-    for (unsigned i = 0; i < FEED_MIX; ++i, out += 2048) {
-        feed_signal(a, &n);
-        if (filtered) xfeed_run(&feed_want, a, 1024, 2);
-        assert(feed_play(&af, a, (i + 1) * 1024, 48000) == 1024);
-        memcpy(out, a, sizeof a);
-    }
-    af.uninit(&af);
-}
-static void feed_check(void) {
-    static float mono[2048], as[2048], mix[2][FEED_MIX * 2048];
-    af_instance a, p;
-    unsigned n = 0;
-    unlink(PEQ_ACTIVE); /* the EQ bypassed: the filter runs for Crossfeed alone */
-    xfade_view(0);
-    mono_file = mapped_file(MONO_FILE, sizeof(int));
-    feed_file = mapped_file(CROSSFEED_FILE, sizeof(int));
-    *mono_file = *feed_file = 0;
-    /* the watch is shared by every instance: a second's audio maps the file, then all read it alike */
-    peq_length = 1000;
-    xfeed_reset(&feed_want, 48000);
-    track(&a, 48000);
-    for (int i = 0; i < 60; ++i) feed_block(&a, &n, 48000, 0);
-    /* Low, Medium, High, then Mono Audio (the mono mean, once it has slid out), and Off */
-    for (int level = 1; level < 4; ++level) {
-        *feed_file = level;
-        for (int i = 0; i < 3; ++i) feed_block(&a, &n, 48000, level);
-    }
-    *mono_file = 1;
-    for (int i = 0; i < 4; ++i) feed_block(&a, &n, 48000, 0);
-    assert(!feed_want.on);
-    *mono_file = 0;
-    feed_block(&a, &n, 48000, 3);
-    *feed_file = 0;
-    for (int i = 0; i < 3; ++i) feed_block(&a, &n, 48000, 0);
-    a.uninit(&a);
-
-    *feed_file = 2;
-    peq_length = 10;
-    feed_end(&a, &n); /* a gapless join, the next instance negotiated with the last gone */
-    a.uninit(&a);
-    feed_next(&n, 48000, 1);
-    feed_end(&a, &n); /* the same instance, negotiated again, and again before it plays */
-    af_data in = {0, 0, 48000, 2, 0x1d, 4};
-    assert(negotiate(&a, &in) == 1 && negotiate(&a, &in) == 1);
-    feed_block(&a, &n, 48000, 2);
-    a.uninit(&a);
-    feed_end(&a, &n); /* a pause: 3 s */
-    a.uninit(&a);
-    clock_skew += 4;
-    feed_next(&n, 48000, 0);
-    feed_end(&a, &n); /* another rate */
-    a.uninit(&a);
-    feed_next(&n, 44100, 0);
-    feed_end(&a, &n); /* a track passed through in between, its instance still there */
-    a.uninit(&a);
-    track(&p, 7999);
-    af_data d = {mono, sizeof mono, 7999, 2, 0x1d, 4};
-    assert(p.play(&p, &d) == &d);
-    feed_next(&n, 48000, 0);
-    p.uninit(&p);
-    feed_end(&a, &n); /* a mono track in between, untouched, to its end */
-    a.uninit(&a);
-    memset(&p, 0, sizeof p);
-    in = (af_data){0, 0, 48000, 1, 0x1d, 4};
-    assert(peq_open(&p) == 1 && negotiate(&p, &in) == 1);
-    for (int i = 0; i < 4; ++i) {
-        feed_signal(mono, &(unsigned){0});
-        memcpy(as, mono, sizeof mono);
-        d = (af_data){mono, 1024 * 4, 48000, 1, 0x1d, 4};
-        assert(p.play(&p, &d) == &d && !memcmp(mono, as, sizeof mono));
-    }
-    p.uninit(&p);
-    feed_next(&n, 48000, 0);
-    feed_mix(mix[0], 1); /* Crossfade mixes what Crossfeed made of each track: the mix is not crossfed again */
-    feed_mix(mix[1], 0);
-    assert(!memcmp(mix[0], mix[1], sizeof mix[0]));
-    *feed_file = 2; /* a skip mid-track */
-    feed_end(&a, &n);
-    n = 48000;
-    feed_block(&a, &n, 48000, 2);
-    a.uninit(&a);
-    feed_next(&(unsigned){48000}, 48000, 0);
-    *feed_file = clock_skew = 0;
-    puts("PEQ crossfeed: each level's filter, Mono Audio, only a gapless join carries it, Crossfade after it");
-}
-
-/* Turn Surround on during playback with EQ off. At 1 kHz the left speaker must reach
- * both ears with the recorded gain and phase. A 30 kHz tone on the right passes through
- * with the same delay as the direct sound. Check after the whole room has filled. */
-static void high_room(int base, int factor, int delay, float h[][4], unsigned taps) {
-    int rate = base * factor, direct = (base == 44100 ? 19 : 20) * factor;
-    double w = 6.283185307179586 * 1000 / rate, re[2] = {0}, im[2] = {0};
-    for (unsigned i = 0; i < taps; ++i)
-        for (int ch = 0; ch < 2; ++ch) {
-            re[ch] += h[i][ch] * cos(w * factor * i);
-            im[ch] -= h[i][ch] * sin(w * factor * i);
-        }
-    af_instance af;
-    *feed_file = 0;
-    track(&af, rate);
-    static float a[2 * 4096];
-    static const int sizes[] = {4096, 1, 137, 1920, 4095};
-    int joined = 0;
-    for (int at = 0, b = 0; at < rate + 8192; ++b) {
-        int n = sizes[b % 5];
-        for (int i = 0; i < n; ++i) {
-            a[2 * i] = 0.25f * sin(w * (at + i));
-            a[2 * i + 1] = 0.125f * sin(30 * w * (at + i));
-        }
-        if (b == 1) {
-            *feed_file = FEED_SURROUND;
-            a[0] = NAN, a[1] = INFINITY;
-        }
-        peq_length = joined ? 100 : 1;
-        peq_pts = (double)(at + n - joined) / rate;
-        af_data d = {a, n * 8, rate, 2, 0x1d, 4};
-        assert(af.play(&af, &d) == &d && d.audio == a && d.len == n * 8 && d.rate == rate);
-        if (b == 1) assert(isfinite(a[0]) && isfinite(a[1]));
-        for (int i = 0; i < n; ++i) {
-            if (at + i < rate) continue;
-            double t = w * (at + i - delay + direct);
-            for (int ch = 0; ch < 2; ++ch) {
-                double want = 0.25 * (re[ch] * sin(t) + im[ch] * cos(t));
-                if (ch) want += 0.125 * sin(30 * w * (at + i - delay));
-                assert(fabs(a[2 * i + ch] - want) < 1e-6);
-            }
-        }
-        at += n;
-        if (!joined && at >= rate) { /* carry the partial block and both filter phases */
-            af.uninit(&af);
-            track(&af, rate);
-            joined = at;
-        }
-    }
-    memset(a, 0, sizeof a);
-    feed_play(&af, a, 10 * rate, rate); /* a seek also clears the delay and filter history */
-    for (int i = 0; i < 2048; ++i) assert(a[i] == 0);
-    stereo_dsp *d = &((player_state *)af.setup)->stereo;
-    assert(d->room && !d->feed.on);
-    *feed_file = 2;
-    for (int i = 0; i < rate / 50; i += 1024)
-        feed_play(&af, a, 10 * rate + i + 1024, rate);
-    assert(!d->room && d->feed.on);
-    af.uninit(&af);
-}
-
-/* Both ears of both speakers. Compare every tap, including a partial block across a gapless
- * join. A third pass sends the same impulse through the EQ and 50% width first. */
-static void room_check(int rate) {
-    static float h[32768][4], a[2 * 4096];
-    static const unsigned sizes[] = {1152, 1, 1360, 1488, 4096};
-    unsigned count = rate == 44100 ? 30106 : 32768;
-    FILE *f = fopen(rate == 44100 ? PEQ_ROOT "/etc/surround-44100.wav" : PEQ_ROOT "/etc/surround-48000.wav", "rb");
-    assert(f && !fseek(f, 56, SEEK_SET) && fread(h, sizeof *h, count, f) == count && !fclose(f));
-    for (unsigned i = 0; i < count; ++i)
-        for (int ch = 0; ch < 4; ++ch) h[i][ch] *= 0.7943f * 44100 / rate; /* 2 dB of headroom, and 48 kHz as loud as 44.1 */
-    high_room(rate, 2, rate == 44100 ? 230 : 152, h, count);
-    high_room(rate, 4, rate == 44100 ? 496 : 340, h, count);
-    high_room(rate, 8, rate == 44100 ? 1012 : 700, h, count);
-    for (int side = 0; side < 3; ++side) {
-        af_instance af;
-        if (side == 2) active(-6.0206, 0);
-        *feed_file = FEED_SURROUND | (side == 2 ? 1 << WIDTH_SHIFT : 0);
-        track(&af, rate);
-        for (unsigned at = 0, b = 0; at < count + 4096; ++b) {
-            unsigned n = sizes[b % 5];
-            memset(a, 0, n * 8);
-            if (!at) a[side == 1] = 1;
-            peq_length = at ? 100 : 10;
-            peq_pts = at ? (double)(at + n - sizes[0]) / rate : 10;
-            af_data d = {a, (int)(8 * n), rate, 2, 0x1d, 4};
-            assert(af.play(&af, &d) == &d && d.audio == a && d.len == (int)(8 * n));
-            for (unsigned i = 0; i < 2 * n; ++i) {
-                unsigned t = at + i / 2, ch = i % 2;
-                float want = t >= count ? 0 : side < 2 ? h[t][2 * side + ch] : 0.5f * (0.75f * h[t][ch] + 0.25f * h[t][ch + 2]);
-                assert(fabsf(a[i] - want) < 1e-6f);
-            }
-            if (!at) {
-                af.uninit(&af);
-                track(&af, rate);
-            }
-            at += n;
-        }
-        af.uninit(&af);
-    }
-    unlink(PEQ_ACTIVE);
-}
-/* Turned on and off while a song plays, each effect blends over 20 ms in both ears with what plays without it, across
- * blocks shorter than that. The room starts empty at the switch, as it does on a track of its own. */
-static void switch_block(af_instance *af, float *a, unsigned end, int effect) {
-    *feed_file = effect;
-    peq_pts = end / 48000.0;
-    af_data d = {a, 512 * 8, 48000, 2, 0x1d, 4};
-    assert(af->play(af, &d) == &d && d.audio == a && d.len == 512 * 8);
-}
-static void switch_check(int effect) {
-    static float in[12][1024], wet[12][1024];
-    af_instance af;
-    float mix = 0, out[2048] = {0};
-    peq_length = 100;
-    track(&af, 48000);
-    for (unsigned b = 0; b < 12; ++b) {
-        for (int i = 0; i < 1024; ++i) in[b][i] = wet[b][i] = 0.4f * sinf((b * 1024 + i) * (i % 2 ? 0.0137f : 0.01f));
-        switch_block(&af, wet[b], (b + 1) * 512, effect);
-    }
-    af.uninit(&af);
-    track(&af, 48000);
-    switch_block(&af, out, 512, 0);
-    memcpy(out + 1024, in[0], sizeof in[0]); /* the slide must leave the next 512 frames untouched */
-    for (unsigned b = 0; b < 12; ++b) {
-        memcpy(out, in[b], sizeof in[b]);
-        switch_block(&af, out, (b + 2) * 512, b < 6 ? effect : 0);
-        assert(!memcmp(out + 1024, in[0], sizeof in[0]));
-        for (int i = 0; i < 1024; ++i) {
-            if (i % 2 == 0) mix = fminf(1, fmaxf(0, mix + (b < 6 ? 1 : -1) / 960.0f));
-            assert(fabsf(out[i] - (in[b][i] + (wet[b][i] - in[b][i]) * mix)) < 1e-5f);
-        }
-    }
-    af.uninit(&af);
-}
-enum { WIDE = 11 << WIDTH_SHIFT, SMART = WIDTH_SMART | WIDE, DYNAMICS_HIGH = 2 << DYNAMICS_SHIFT };
-
-/* The extra side at 150%, against the filter's difference equation in double. */
-static void smart_check(int rate) {
-    stereo_dsp d;
-    float in[2048], a[2048], b[2048];
-    double k = M_PI * 150 / rate, last = 0, high = 0;
-    feed_signal(in, &(unsigned){0});
-    in[0] = in[1] = 0.25f; /* centre */
-    in[2] = 0.5f, in[3] = 0; /* hard left */
-    memcpy(a, in, sizeof a);
-    stereo_reset(&d, rate);
-    stereo_run(&d, a, 1024, SMART);
-    for (int i = 0; i < 2048; i += 2) {
-        double side = (in[i] - (double)in[i + 1]) / 2;
-        high = ((1 - k) * high + side - last) / (1 + k), last = side;
-        assert(fabs(a[i] - in[i] - 0.5 * high) < 1e-6);
-        assert(fabs(a[i] - in[i] + (a[i + 1] - in[i + 1])) < 1e-7);
-    }
-    memcpy(b, in, sizeof b);
-    stereo_reset(&d, rate);
-    stereo_run(&d, b, 1, SMART);
-    stereo_run(&d, b + 2, 137, SMART);
-    stereo_run(&d, b + 276, 886, SMART);
-    assert(!memcmp(a, b, sizeof a));
-    /* Both ears get the same brief lift. Steady levels settle back to unity. */
-    for (int level = 1; level <= 2; ++level) {
-        stereo_reset(&d, rate);
-        for (int n = 0; n < rate / 16; n += 1024) {
-            for (int i = 0; i < 2048; i += 2) a[i] = 0.25f, a[i + 1] = -0.125f;
-            stereo_run(&d, a, 1024, level << DYNAMICS_SHIFT);
-            if (!n) assert(fabsf(a[0] - (0.25f + level * 0.05f)) < 0.001f);
-            for (int i = 0; i < 2048; i += 2) assert(a[i] == -2 * a[i + 1]);
-        }
-        assert(a[2046] == 0.25f);
-    }
-}
-static void shape_check(void) {
-    stereo_dsp d;
-    float a[4096], b[4096];
-    int rates[] = {8000, 44100, 48000, 96000, 192000, 384000};
-    for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) smart_check(rates[i]);
-    int bad[] = {SMART | 7, SMART | (3 << DYNAMICS_SHIFT), DYNAMICS_HIGH | (22 << WIDTH_SHIFT), -1};
-    feed_signal(a, &(unsigned){0});
-    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
-        stereo_reset(&d, 48000);
-        memcpy(b, a, 2048 * sizeof(float));
-        stereo_run(&d, b, 1024, bad[i]);
-        assert(!memcmp(a, b, 2048 * sizeof(float)));
-    }
-    float peaks[] = {NAN, INFINITY, 0.0001f, 0.0001f, 1.25f, -1.1f, 1, 0, 0.99f, -0.99f};
-    stereo_reset(&d, 48000);
-    stereo_run(&d, peaks, 5, SMART | DYNAMICS_HIGH);
-    assert(!peaks[0] && !peaks[1] && peaks[2] == 0.0001f && peaks[3] == peaks[2]);
-    assert(peaks[4] > 0.999f && peaks[4] <= 1 && peaks[8] == -peaks[9]);
-    for (int i = 4; i < 10; ++i) assert(fabsf(peaks[i]) <= 1);
-    /* A song at full scale is widened as much as any other, with both ears turned down alike. */
-    stereo_reset(&d, 48000);
-    for (int block = 0; block < 6; ++block) {
-        for (int i = 0; i < 4096; i += 2) a[i] = i % 4 ? 0.99f : 0.51f, a[i + 1] = 1.5f - a[i];
-        memcpy(b, a, sizeof a);
-        stereo_run(&d, a, 2048, SMART);
-        for (int i = 0; i < 4096; i += 2) {
-            float was = (b[i] - b[i + 1]) / (b[i] + b[i + 1]), now = (a[i] - a[i + 1]) / (a[i] + a[i + 1]);
-            assert(fabsf(a[i]) <= 1 && fabsf(a[i + 1]) <= 1 && a[i] + a[i + 1] > 1.3f);
-            if (block) assert(fabsf(now / was - 1.5f) < 1e-3f);
-        }
-    }
-    /* Switching on or off while the song is over full scale eases the cut in and out. */
-    for (int step = 11; step <= 20; ++step) {
-        float was = 0.625f;
-        stereo_reset(&d, 48000);
-        for (int block = 0; block < 6; ++block) {
-            for (int i = 0; i < 4096; i += 2) a[i] = 1.25f, a[i + 1] = 0.625f;
-            stereo_run(&d, a, 2048, block % 5 ? WIDTH_SMART | (width_id(step) + 1) << WIDTH_SHIFT : 0);
-            for (int i = 1; i < 4096; was = a[i], i += 2) assert(fabsf(a[i] - was) < 0.005f);
-            assert(block % 5 ? a[4094] <= 1 && a[4095] < 0.51f : a[4094] == 1.25f && a[4095] == 0.625f);
-        }
-    }
-    /* A mode switch keeps the treble's width all the way across. (Smart Width widens bass less: smart_check.) */
-    for (int from = WIDE; from <= SMART; from += WIDTH_SMART) {
-        stereo_reset(&d, 48000);
-        for (int block = 0; block < 4; ++block) {
-            for (int i = 0; i < 4096; i += 2) a[i] = i % 4 ? 0.3f : 0.1f, a[i + 1] = 0.4f - a[i];
-            stereo_run(&d, a, 2048, block < 2 ? from : from ^ WIDTH_SMART);
-            for (int i = 0; block && i < 4096; i += 2) {
-                float wide = 2 * fabsf(a[i] - a[i + 1]) / (a[i] + a[i + 1]);
-                assert(wide > 1.499f && wide < 1.57f);
-            }
-        }
-    }
-    /* Each hit out of a quieter passage gets the whole lift that fits, and a louder one stays louder. */
-    for (int level = 1; level <= 2; ++level) {
-        float last = 0;
-        for (int hit = 26; hit <= 100; ++hit) {
-            float x = hit * 0.01f, most = fminf(0.2f * level, 1 - x);
-            stereo_reset(&d, 48000);
-            for (int block = 0; block < 4; ++block) {
-                for (int i = 0; i < 4096; ++i) a[i] = 0.1f;
-                stereo_run(&d, a, 2048, level << DYNAMICS_SHIFT);
-            }
-            assert(a[4095] == 0.1f);
-            a[0] = a[1] = x;
-            stereo_run(&d, a, 1, level << DYNAMICS_SHIFT);
-            assert(fabsf(a[0] - x * (1 + most)) < 1e-3f && a[0] >= last && a[0] <= 1);
-            last = a[0];
-        }
-    }
-}
-static void shape_player(void) {
-    af_instance af;
-    float a[2048], want[2048];
-    peq_length = 10;
-    /* Dynamics precedes the headphones, Smart follows them, even if the room can't open. */
-    for (int level = 0; level <= FEED_SURROUND; level += 2) {
-        stereo_dsp first, phones, last;
-        stereo_reset(&first, 48000);
-        stereo_reset(&phones, 48000);
-        stereo_reset(&last, 48000);
-        *feed_file = SMART | DYNAMICS_HIGH | (level ? level : FEED_SURROUND);
-        peq_dsp eq;
-        if (level) {
-            peq_preset p = active(-3, 2);
-            peq_reset(&eq, 48000, 2, &p);
-        }
-        track(&af, 48000);
-        if (!level) left = 0;
-        for (unsigned n = 0; n < 4096;) {
-            feed_signal(a, &n);
-            memcpy(want, a, sizeof a);
-            if (level) peq_process(&eq, want, 1024);
-            stereo_run(&first, want, 1024, DYNAMICS_HIGH);
-            stereo_run(&phones, want, 1024, level);
-            stereo_run(&last, want, 1024, SMART);
-            assert(feed_play(&af, a, n, 48000) == 1024 && !memcmp(a, want, sizeof a));
-        }
-        if (!level) assert(left == -1); /* only one attempt */
-        free(phones.room);
-        af.uninit(&af);
-        unlink(PEQ_ACTIVE);
-    }
-    *feed_file = SMART | DYNAMICS_HIGH;
-    enum { JOIN, SKIP, RESUME, RATE, SEEK, BREAK, MONO };
-    for (int kind = JOIN; kind <= MONO; ++kind) {
-        stereo_dsp d;
-        stereo_reset(&d, 48000);
-        track(&af, 48000);
-        feed_signal(a, &(unsigned){0});
-        memcpy(want, a, sizeof a);
-        stereo_run(&d, want, 1024, *feed_file);
-        feed_play(&af, a, 480000, 48000);
-        int rate = kind == RATE ? 44100 : 48000;
-        if (kind == BREAK) {
-            af_data bad = {a, sizeof a, 44100, 2, 0x1d, 4};
-            assert(af.play(&af, &bad) == &bad);
-        } else if (kind != SEEK && kind != MONO) {
-            peq_next_flag = kind == SKIP;
-            af.uninit(&af);
-            peq_next_flag = 0;
-            track(&af, rate);
-        }
-        *mono_file = kind == MONO;
-        for (int i = 0; i < 2048; ++i) a[i] = want[i] = 0.125f;
-        if (kind != JOIN) stereo_reset(&d, rate);
-        stereo_run(&d, want, 1024, *mono_file ? 0 : *feed_file);
-        unsigned end = kind == MONO || kind == BREAK ? 481024 : kind == RESUME ? 96000 : 1024;
-        feed_play(&af, a, end, rate);
-        assert(!memcmp(a, want, sizeof a));
-        af.uninit(&af);
-    }
-    *mono_file = 0;
-}
-static void stereo_check(void) {
-    af_instance af;
-    float a[2048], in[2048];
-    room_check(44100);
-    room_check(48000);
-    shape_check();
-    shape_player();
-    switch_check(SMART);
-    switch_check(DYNAMICS_HIGH);
-    switch_check(FEED_SURROUND);
-    switch_check((width_id(0) + 1) << WIDTH_SHIFT);  /* 50% */
-    switch_check((width_id(20) + 1) << WIDTH_SHIFT); /* 150% */
-    for (int step = 0; step < WIDTH_STEPS; ++step) {
-        *feed_file = (width_id(step) + 1) << WIDTH_SHIFT;
-        track(&af, 48000);
-        for (int i = 0; i < 1024; ++i) a[2 * i] = 1, a[2 * i + 1] = i % 2 ? -1 : 1;
-        assert(feed_play(&af, a, 1024, 48000) == 1024);
-        assert(a[0] == a[1] && a[2] == -a[3] && a[0] <= 1 && a[2] <= 1);
-        assert(fabsf(a[2] / a[0] - (0.5f + step * 0.05f)) < 1e-6f);
-        *feed_file = 0;
-        feed_signal(in, &(unsigned){0});
-        memcpy(a, in, sizeof in);
-        feed_play(&af, a, 2048, 48000);
-        assert(!memcmp(a + 1920, in + 1920, 128 * sizeof(float))); /* settled at 20 ms */
-        assert(!memcmp(a, in, sizeof in) == (step == 10));
-        af.uninit(&af);
-    }
-    *feed_file = FEED_SURROUND;
-    for (int rate = 96000; rate >= 24000; rate /= 2) {
-        track(&af, rate);
-        left = 0; /* unsupported rates allocate nothing, supported rates try just once */
-        for (int i = 1; i <= 3; ++i) {
-            memcpy(a, in, sizeof in);
-            feed_play(&af, a, i * 1024, rate);
-            assert(!memcmp(a, in, sizeof in) && left == (rate == 24000 ? 0 : -1));
-        }
-        left = -1;
-        af.uninit(&af);
-    }
-    track(&af, 48000);
-    stereo_dsp *d = &((player_state *)af.setup)->stereo;
-    float top = 0;
-    for (unsigned b = 0; b < 40; ++b) { /* this opposite-phase tone overloads the room */
-        for (int i = 0; i < 1024; ++i) a[2 * i] = -(a[2 * i + 1] = sinf(0.08358f * (1024 * b + i)));
-        if (!b) a[0] = NAN, a[1] = INFINITY;
-        feed_play(&af, a, (b + 1) * 1024, 48000);
-        for (int i = 0; i < 2048; ++i) {
-            assert(fabsf(a[i]) <= 1);
-            if (fabsf(a[i]) > top) top = fabsf(a[i]);
-        }
-    }
-    assert(top > 0.999f && d->room && !d->feed.on);
-    /* a volume change adds stock's filter from the command thread: the song's memory stays as it was */
-    struct surround *room = d->room;
-    af_data again = {0, 0, 48000, 2, 0x1d, 4};
-    command_thread = 1;
-    assert(negotiate(&af, &again) == 1 && d->room == room && !((player_state *)af.setup)->fresh);
-    again = (af_data){0, 0, 48000, 2, 2, 2};
-    assert(!negotiate(&af, &again) && again.format == 0x1d && again.bps == 4 && d->room == room);
-    command_thread = 0;
-    memset(a, 0, sizeof a);
-    feed_play(&af, a, 480000, 48000); /* seek: none of that tone rings on */
-    for (int i = 0; i < 2048; ++i) assert(a[i] == 0);
-    *feed_file = 2;
-    feed_play(&af, a, 481024, 48000);
-    assert(!d->room && d->feed.on);
-    *feed_file = FEED_SURROUND;
-    feed_play(&af, a, 482048, 48000);
-    assert(d->room && !d->feed.on);
-    *mono_file = 1;
-    feed_play(&af, a, 483072, 48000);
-    assert(!d->room && !d->feed.on);
-    af.uninit(&af);
-    /* A hit at the end of the outgoing song must not ring in the incoming song
-     * a second early. Crossfade has held the hit back for the end of the mix. */
-    *mono_file = 0;
-    *feed_file = FEED_SURROUND | SMART | DYNAMICS_HIGH;
-    xfade_view(1000);
-    peq_length = 10;
-    track(&af, 48000);
-    for (int i = 120; i > 0; --i) {
-        memset(a, 0, sizeof a);
-        if (i == 1) a[2046] = 1;
-        feed_play(&af, a, 480000 - (i - 1) * 1024, 48000);
-    }
-    af.uninit(&af);
-    assert(xf_ring);
-    xfade_view(0);
-    track(&af, 48000);
-    for (int i = 1; i <= 50; ++i) {
-        memset(a, 0, sizeof a);
-        assert(feed_play(&af, a, i * 1024, 48000) == 1024);
-        if (i < 30)
-            for (unsigned j = 0; j < 2048; ++j) assert(a[j] == 0);
-    }
-    assert(!xf_ring);
-    af.uninit(&af);
-    *feed_file = *mono_file = 0;
-    puts("Stereo Width, Dynamics and Realistic Surround: 8 to 384 kHz, stage order, gapless, EQ, bounds, seek, switches and bypass");
-}
-
-/* Night Listening in hciplayer's chain with the EQ bypassed: what plays is night_listening.c's filter on the same signal
- * (night_check holds that to its curve) at the level in the file, one filter for every instance, and Crossfade comes after
- * it. */
-static volatile int *lift_file;
-static night_dsp lift_want;
-static float lift_block(af_instance *af, unsigned *n, int rate, int level) {
-    static float in[2048], want[2048], out[2048];
-    float top = 0;
-    for (int i = 0; i < 2048; ++i) in[i] = 0.01f * sinf(0.1f * (*n + i / 2));
-    *n += 1024;
-    memcpy(out, in, sizeof in), memcpy(want, in, sizeof in);
-    night_run(&lift_want, want, 1024, 2, rate, level);
-    assert(feed_play(af, out, *n, rate) == 1024 && !memcmp(out, want, sizeof out));
-    for (int i = 0; i < 2048; ++i) if (fabsf(out[i]) > top) top = fabsf(out[i]);
-    return top;
-}
-static void lift_check(void) {
-    static float out[2048], want[2048];
-    af_instance a, b;
-    unsigned n = 0;
-    unlink(PEQ_ACTIVE);
-    xfade_view(0);
-    peq_length = 1000;
-    track(&a, 48000);
-    for (int i = 0; i < 50; ++i) lift_block(&a, &n, 48000, 0); /* no file: exact */
-    lift_file = mapped_file(NIGHT_LISTENING_FILE, sizeof(int));
-    *lift_file = 0;
-    for (int i = 0; i < 50; ++i) lift_block(&a, &n, 48000, 0); /* found within a second, and still Off */
-    assert(!lift_want.on);
-    float was = 0, got;
-    for (int level = 1; level < 3; ++level) {
-        *lift_file = level;
-        for (int i = 0; i < 400; ++i) got = lift_block(&a, &n, 48000, level);
-        assert(got > was * 1.5f && got > 0.0195f), was = got;
-    }
-    /* the next track, at another rate, carries on from the same lift */
-    track(&b, 44100);
-    got = lift_block(&b, &n, 44100, 2);
-    assert(got > 0.99f * was && was > 0.037f);
-    a.uninit(&a), b.uninit(&b);
-    /* Crossfade holds what was lifted: the hold's first frames come out as the filter made them */
-    xfade_view(1000);
-    peq_length = 10;
-    track(&a, 48000);
-    n = 7 * 48000;
-    for (int i = 0; i < 1024; ++i) want[2 * i] = want[2 * i + 1] = 0.01f * sinf(0.1f * i);
-    memcpy(out, want, sizeof out);
-    night_run(&lift_want, want, 1024, 2, 48000, 2);
-    assert(feed_play(&a, out, n + 1024, 48000) == 512 && !memcmp(out, want, 512 * 8));
-    a.uninit(&a);
-    xfade_view(0);
-    *lift_file = 0;
-    clock_skew += 31; /* the held tail has gone stale */
-    track(&a, 48000);
-    for (int i = 0; i < 60; ++i) lift_block(&a, &n, 48000, 0);
-    assert(!lift_want.on);
-    a.uninit(&a);
-    peq_length = peq_pts = clock_skew = 0;
-    puts("PEQ night listening: each level, one lift across tracks, Crossfade after it");
-}
-
-/* Two identical loud tracks would overload halfway through. Preserve the pan
- * and get back to unity at the end of the mix, even within a short block. */
-static void mix_peak_check(void) {
-    af_instance a;
-    float buf[2048];
-    unlink(PEQ_ACTIVE);
-    xfade_view(1000);
-    peq_length = 10;
-    for (int track_no = 0; track_no < 2; ++track_no) {
-        track(&a, 48000);
-        for (unsigned n = 0; n < (track_no ? 50000u : 480000u); n += 1024) {
-            for (int i = 0; i < 2048; i += 2) buf[i] = 0.875f, buf[i+1] = -0.4375f;
-            unsigned k = feed_play(&a, buf, n + 1024, 48000);
-            for (unsigned i = 0; i < k; ++i) {
-                float l = buf[2*i];
-                assert(l <= 1 && buf[2*i+1] == -0.5f*l);
-                if (track_no && n + i == 24000) assert(l > .9999f);
-                if (!track_no || n + i >= 48000) assert(l == 0.875f);
-            }
-        }
-        a.uninit(&a);
-    }
-}
-static void crossfade_check(void) {
-    static float buf[2 * 1024];
-    af_instance a, b;
-    unlink(PEQ_ACTIVE); /* the defaults: bypass, so the filter leaves samples exact */
-    xfade_view(1000);
-    peq_length = 10;
-    /* Outgoing: untouched until the hold window (2 x 1 s + 2 s before the end), then half of each
-     * block until a second is held; what comes out is the track in order, nothing skipped. */
-    track(&a, 48000);
-    unsigned n = 0, out = 0, held;
-    while (n < 10 * 48000) {
-        unsigned k = block(&a, buf, 1024, &n, 1, 48000);
-        if (n <= 6 * 48000) assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)out++);
-    }
-    held = n - out;
-    assert(held == 48000);
-    a.uninit(&a);
-    /* Incoming: its first second mixed with the held tail, equal power (ch 1: 1 out, 0 in, so the
-     * tail's cos), the tail's frames in order; then the track alone. Every frame comes out. */
-    track(&b, 48000);
-    xfade_view(0); /* disabling the next fade must still finish the already held tail */
-    unsigned m = 0, mixed = 0;
-    while (m < 2 * 48000) {
-        unsigned start = m, k = block(&b, buf, 1024, &m, 0, 48000);
-        assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i, ++mixed) {
-            if (mixed < held) {
-                float p = (mixed + 0.5f) / held * 1.5707963f;
-                assert(fabsf(buf[2 * i + 1] - cosf(p)) < 1e-5f);
-                assert(fabsf(buf[2 * i] - ((start + i) * sinf(p) + (out + mixed) * cosf(p))) < 0.5f);
-            } else
-                assert(buf[2 * i] == (float)(start + i) && buf[2 * i + 1] == 0);
-        }
-    }
-    /* Halfway the two are at equal power: cos^2 + sin^2 = 1, each at 0.707. */
-    float p = (held / 2 + 0.5f) / held * 1.5707963f;
-    assert(fabsf(cosf(p) - 0.70710678f) < 1e-3f);
-    b.uninit(&b);
-
-    /* No fade asked (another album next, Crossfade off, Gapless off): every block whole. */
-    xfade_view(0);
-    track(&a, 48000);
-    /* Let the unwatched visualizer tap settle before counting clock queries. */
-    for (n = 0; n < 2 * 48000;) assert(block(&a, buf, 1024, &n, 1, 48000) == 1024);
-    unsigned reads = clock_reads;
-    for (n = 0; n < 10 * 48000;) assert(block(&a, buf, 1024, &n, 1, 48000) == 1024);
-    assert(clock_reads == reads);
-    a.uninit(&a);
-
-    /* A seek while holding drops the held audio (it was left behind) and plays on whole. */
-    xfade_view(1000);
-    track(&a, 48000);
-    for (n = 0; n < 9 * 48000;) block(&a, buf, 1024, &n, 1, 48000);
-    n = 2 * 48000; /* back to 2 s */
-    assert(block(&a, buf, 1024, &n, 1, 48000) == 1024 && buf[0] == 2 * 48000);
-    a.uninit(&a);
-    /* A tail followed by another rate plays at that rate, linearly interpolated: 48000 held frames
-     * are 44100 frames out, the ramp 48000/44100 a frame, under the same equal-power gains. */
-    track(&a, 48000);
-    for (n = out = 0; n < 10 * 48000;) {
-        unsigned k = block(&a, buf, 1024, &n, 1, 48000);
-        for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)out++);
-    }
-    assert(n - out == 48000);
-    a.uninit(&a);
-    track(&b, 44100);
-    for (m = mixed = 0; m < 2 * 44100;) {
-        unsigned start = m, k = block(&b, buf, 1024, &m, 0, 44100);
-        assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i, ++mixed) {
-            if (mixed < 44100) {
-                float p = (mixed + 0.5f) / 44100 * 1.5707963f;
-                assert(fabsf(buf[2 * i + 1] - cosf(p)) < 1e-5f);
-                assert(fabsf(buf[2 * i] - ((start + i) * sinf(p) + (out + mixed * (48000.0f / 44100)) * cosf(p))) < 0.5f);
-            } else
-                assert(buf[2 * i] == (float)(start + i) && buf[2 * i + 1] == 0);
-        }
-    }
-    b.uninit(&b);
-    /* A mono track next: each held frame's mean (ramp and level 1) under it, all of it. */
-    track(&a, 48000);
-    for (n = out = 0; n < 10 * 48000;) out += block(&a, buf, 1024, &n, 1, 48000);
-    a.uninit(&a);
-    memset(&b, 0, sizeof b);
-    assert(peq_open(&b) == 1);
-    af_data mono_in = {0, 0, 48000, 1, 0x1d, 4};
-    assert(negotiate(&b, &mono_in) == 1);
-    for (m = 0; m < 48000; m += 1024) {
-        for (unsigned i = 0; i < 1024; ++i) buf[i] = 0;
-        peq_pts = (m + 1024.0) / 48000;
-        af_data d1 = {buf, 1024 * 4, 48000, 1, 0x1d, 4};
-        assert(b.play(&b, &d1) == &d1 && d1.len == 1024 * 4);
-        for (unsigned i = 0; i < 1024 && m + i < 48000; ++i)
-            assert(fabsf(buf[i] * scale - (out + m + i + 1.0f) / 2 * cosf((m + i + 0.5f) / 48000 * 1.5707963f)) < 1);
-    }
-    b.uninit(&b);
-    /* The flag clearing in the hold finishes it: in order, no jump, what is held mixed next. */
-    xfade_view(1000);
-    track(&a, 48000);
-    for (n = out = 0; n < 10 * 48000;) {
-        if (n >= 7 * 48000) xfade_view(0);
-        unsigned k = block(&a, buf, 1024, &n, 1, 48000);
-        for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)out++);
-    }
-    a.uninit(&a);
-    held = n - out;
-    assert(held > 0 && held < 48000);
-    track(&b, 48000);
-    for (m = mixed = 0; mixed < held;) {
-        unsigned k = block(&b, buf, 1024, &m, 0, 48000);
-        for (unsigned i = 0; i < k && mixed < held; ++i, ++mixed) {
-            float p = (mixed + 0.5f) / held * 1.5707963f;
-            assert(fabsf(buf[2 * i + 1] - cosf(p)) < 1e-5f);
-            assert(fabsf(buf[2 * i] - (mixed * sinf(p) + (out + mixed) * cosf(p))) < 1);
-        }
-    }
-    b.uninit(&b);
-    /* A stop since the hold began drops the tail, however soon the next track comes. */
-    xfade_view(1000);
-    track(&a, 48000);
-    for (n = 0; n < 10 * 48000;) block(&a, buf, 1024, &n, 1, 48000);
-    a.uninit(&a);
-    xfade_view(1 << XF_STOPS);
-    track(&b, 48000);
-    m = 0;
-    assert(block(&b, buf, 1024, &m, 0, 48000) == 1024 && buf[0] == 0 && buf[1] == 0);
-    b.uninit(&b);
-    xfade_view(1000);
-    /* The same instance starting over at the end (a chain kept across the change) is the next track. */
-    track(&a, 48000);
-    for (n = 0; n < 10 * 48000;) block(&a, buf, 1024, &n, 1, 48000);
-    peq_length = 30; /* the next track's, once the player has switched */
-    m = 0;
-    for (mixed = 0; m < 2 * 48000;) {
-        unsigned start = m, k = block(&a, buf, 1024, &m, 0, 48000);
-        assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i, ++mixed)
-            if (mixed < 48000) assert(fabsf(buf[2 * i + 1] - cosf((mixed + 0.5f) / 48000 * 1.5707963f)) < 1e-5f);
-            else assert(buf[2 * i] == (float)(start + i) && buf[2 * i + 1] == 0);
-    }
-    a.uninit(&a);
-    peq_length = 10;
-    /* Unknown length or position: no hold. */
-    peq_length = 0;
-    track(&a, 48000);
-    for (n = 0; n < 10 * 48000;) assert(block(&a, buf, 1024, &n, 1, 48000) == 1024);
-    a.uninit(&a);
-    /* A 15 s fade, the longest: the hold wraps the ring; odd block sizes; order and the equal-power gain hold. */
-    xfade_view(15000);
-    peq_length = 60;
-    static const unsigned sizes[] = {1024, 333, 17, 1000};
-    unsigned j = 0;
-    track(&a, 48000);
-    for (n = out = 0; n < 60 * 48000;) {
-        unsigned k = block(&a, buf, sizes[j++ % 4], &n, 1, 48000);
-        for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)out++);
-    }
-    held = n - out;
-    a.uninit(&a);
-    track(&b, 48000);
-    for (m = mixed = 0; mixed < held;) {
-        unsigned k = block(&b, buf, sizes[j++ % 4], &m, 0, 48000);
-        for (unsigned i = 0; i < k && mixed < held; ++i, ++mixed)
-            assert(fabsf(buf[2 * i + 1] - cosf((mixed + 0.5f) / held * 1.5707963f)) < 1e-5f);
-    }
-    block(&b, buf, 1024, &m, 0, 48000);
-    assert(!xf_ring); /* the mix done: the ring goes back */
-    b.uninit(&b);
-    peq_length = 10;
-    /* DSD (or a format the filter leaves alone) after a hold drops the tail and gives the ring back. */
-    xfade_view(1000);
-    track(&a, 48000);
-    for (n = 0; n < 10 * 48000;) block(&a, buf, 1024, &n, 1, 48000);
-    a.uninit(&a);
-    assert(xf_ring);
-    memset(&b, 0, sizeof b);
-    assert(peq_open(&b) == 1);
-    af_data raw = {0, 0, 48000, 2, 64, 4};
-    assert(negotiate(&b, &raw) == 1 && !((player_state *)b.setup)->dsp.channels);
-    af_data d = {buf, 1024 * 8, 48000, 2, 64, 4};
-    assert(b.play(&b, &d) == &d && !xf_ring);
-    b.uninit(&b);
-    xfade_view(0);
-    peq_pts = -1;
-}
-
-/* Mono Audio (peq_player.c play): demo's MONO_FILE, looked for once a second of audio; set, each
- * stereo frame plays the mean or the selected channel in both ears, even with Swap L/R. */
-static void mono_check(void) {
-    static float buf[2 * 1024];
-    af_instance a;
-    volatile int *f = mapped_file(MONO_FILE, sizeof *f), *swap = mapped_file(SWAP_FILE, sizeof *swap);
-    *swap = 1;
-    *f = 1;
-    unlink(PEQ_ACTIVE); /* bypass */
-    track(&a, 48000);
-    unsigned n = 0, k = 0;
-    for (int i = 0; i < 60; ++i) k = block(&a, buf, 1024, &n, -1, 48000); /* found within a second */
-    for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == buf[2 * i + 1] && buf[2 * i] == (n - k + i - 1.0f) * 0.5f);
-    for (int mode = 2; mode <= 3; ++mode) {
-        *f = mode;
-        k = block(&a, buf, 1024, &n, -1, 48000);
-        assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i) {
-            float want = mode == 2 ? (float)(n - k + i) : -1;
-            assert(buf[2 * i] == want && buf[2 * i + 1] == want);
-        }
-    }
-    *f = 0;
-    k = block(&a, buf, 1024, &n, -1, 48000);
-    for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == -1 && buf[2 * i + 1] == (float)(n - k + i));
-    *swap = 0;
-    k = block(&a, buf, 1024, &n, -1, 48000);
-    for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)(n - k + i) && buf[2 * i + 1] == -1);
-    a.uninit(&a);
-    unlink(MONO_FILE);
-    unlink(SWAP_FILE);
-    peq_pts = -1;
-}
-
-/* What the tap says of the song (docs/internals.md#airplay-sender): four blocks from `from` seconds into it, a tone of
- * its own in each ear. After a jump the ring holds the new place alone, from jump_seq. */
-static void cast_song(cast_tap *t, af_instance *af, int rate, double from, unsigned jump) {
-    static float a[2048];
-    unsigned at = t->seq, jumps = t->jumps + jump;
-    for (int b = 0; b < 4; ++b) {
-        for (int i = 0; i < 1024; ++i) {
-            double s = 6.283185307179586 * (from + (double)(b * 1024 + i) / rate);
-            a[2 * i] = 0.5f * (float)sin(441 * s), a[2 * i + 1] = 0.25f * (float)cos(1000 * s);
-        }
-        t->want = CAST_CLOCK(now_ns());
-        peq_pts = from + (b + 1) * 1024.0 / rate;
-        af_data d = {a, sizeof a, rate, 2, 0x1d, 4};
-        assert(af->play(af, &d) == &d);
-        assert(t->jumps == jumps && (!jump || t->jump_seq == at));
-        assert(t->id == (unsigned)((player_state *)af->setup)->id && t->pts_ms == (int)(peq_pts * 1000) && !t->dsd);
-    }
-    assert(fabs(t->seq - at - 4096.0 * CAST_RATE / rate) < 64);
-    for (unsigned i = rate == CAST_RATE ? 0 : 64; jump && i < t->seq - at; ++i) { /* past the resampler's run-in */
-        double s = 6.283185307179586 * (from + (double)i / CAST_RATE);
-        short *got = t->ring[(at + i) & (CAST_RING - 1)];
-        assert(fabs(got[0] - 16384 * sin(441 * s)) < 8 && fabs(got[1] - 8192 * cos(1000 * s)) < 8);
-    }
-}
-static void cast_song_check(cast_tap *t) {
-    af_instance a;
-    peq_length = 100;
-    const int rates[] = {44100, 48000, 96000};
-    for (unsigned r = 0; r < sizeof rates / sizeof *rates; ++r) {
-        int rate = rates[r];
-        double played = 4096.0 / rate;
-        track(&a, rate);
-        cast_song(t, &a, rate, 97.6, 1); /* a skip: the song before was not near its end */
-        unsigned id = t->id;
-        a.uninit(&a);
-        track(&a, rate);
-        cast_song(t, &a, rate, 0, 0); /* within 2.5 s of the end: it ran into this one */
-        assert(t->id != id);
-        id = t->id;
-        cast_song(t, &a, rate, played + 0.4, 0); /* under half a second off is no seek */
-        cast_song(t, &a, rate, 50, 1);
-        cast_song(t, &a, rate, 50 + played - 0.6, 1); /* back */
-        assert(t->id == id);
-        cast_song(t, &a, rate, 97.4 - played, 1);
-        a.uninit(&a);
-        track(&a, rate);
-        cast_song(t, &a, rate, 0, 1); /* more than 2.5 s before the end: a skip */
-        a.uninit(&a);
-    }
-    unsigned seq = t->seq;
-    track(&a, 7999); /* a song the filter leaves alone, as DSD */
-    float pass[2] = {0.5f, 0.5f};
-    af_data d = {pass, sizeof pass, 7999, 2, 0x1d, 4};
-    assert(a.play(&a, &d) == &d && t->dsd == 1 && t->seq == seq);
-    a.uninit(&a);
-    /* Muted, the Q2 leaves the EQ out, so the speaker gets the song without it; with the sound back it starts from rest. */
-    peq_preset p = active(-3, 6);
-    peq_dsp ref;
-    peq_reset(&ref, CAST_RATE, 2, &p);
-    track(&a, CAST_RATE);
-    t->mute = 0;
-    same(&a, &ref, CAST_RATE, 2);
-    t->mute = 1;
-    cast_song(t, &a, CAST_RATE, 50, 1);
-    t->mute = 0;
-    peq_reset(&ref, CAST_RATE, 2, &p);
-    same(&a, &ref, CAST_RATE, 2);
-    a.uninit(&a);
-    unlink(PEQ_ACTIVE);
-}
-
-/* AirPlay's tap (peq_player.c cast_live, cast_copy): CAST_FILE found within a second of audio; while the
- * app beats, what plays goes to the ring at CAST_RATE, 16-bit, and mute silences the Q2's own output;
- * a stale beat gives the sound back and writes nothing; another rate is resampled at unity gain. */
-static void cast_check(void) {
-    static float buf[2 * 1024];
-    af_instance a;
-    cast_tap *t = mapped_file(CAST_FILE, sizeof(cast_tap));
-    t->magic = CAST_MAGIC, t->size = sizeof *t, t->mute = 1, t->want = CAST_CLOCK(now_ns());
-    unlink(PEQ_ACTIVE); /* bypass */
-    track(&a, CAST_RATE);
-    unsigned n = 0, k = 0;
-    for (int i = 0; i < 60; ++i) k = block(&a, buf, 1024, &n, 0.25f, CAST_RATE); /* found within a second */
-    assert(t->seq && t->seq % 1024 == 0 && t->seq < n);
-    for (unsigned i = 1; i <= 1024; ++i) assert(t->ring[(t->seq - i) & (CAST_RING - 1)][1] == 8192);
-    for (unsigned i = 0; i < 2 * k; ++i) assert(buf[i] == 0); /* muted */
-    *feed_file = 2 | SMART | DYNAMICS_HIGH; /* a speaker gets the song without the stereo effects */
-    for (int i = 0; i < 4; ++i) {
-        for (unsigned j = 0; j < 1024; ++j) buf[2 * j] = 0.25f, buf[2 * j + 1] = 0;
-        feed_play(&a, buf, n += 1024, CAST_RATE);
-    }
-    for (unsigned i = 1; i <= 1024; ++i) assert(t->ring[(t->seq - i) & (CAST_RING - 1)][0] == 8192 && !t->ring[(t->seq - i) & (CAST_RING - 1)][1]);
-    *feed_file = 0;
-    *lift_file = 2; /* nor lifted, from the block the mute starts in: 0.02 stays */
-    for (int i = 0; i < 100; ++i) {
-        for (unsigned j = 0; j < 2048; ++j) buf[j] = 0.0200042725f;
-        t->mute = i == 99, t->volume = -1; /* until then the Q2 plays too, its lift up */
-        t->want = CAST_CLOCK(now_ns());
-        feed_play(&a, buf, n += 1024, CAST_RATE);
-        assert(i != 98 || buf[0] > 0.03f);
-    }
-    assert(t->ring[(t->seq - 1) & (CAST_RING - 1)][0] >= 655 && t->ring[(t->seq - 1) & (CAST_RING - 1)][0] <= 656);
-    *lift_file = 0;
-    unsigned seq = t->seq;
-    t->want = CAST_CLOCK(now_ns()) - CAST_STALE_PLAYER; /* the app stopped beating */
-    t->volume = 40; /* demo still at the speaker's level: silent */
-    k = block(&a, buf, 1024, &n, 0.25f, CAST_RATE);
-    assert(t->seq == seq && buf[1] == 0 && buf[2 * k - 1] == 0);
-    t->volume = -1; /* the earphones' level back */
-    k = block(&a, buf, 1024, &n, 0.25f, CAST_RATE);
-    assert(t->seq == seq && buf[1] == 0.25f && buf[2 * k - 1] == 0.25f);
-    a.uninit(&a);
-    t->want = CAST_CLOCK(now_ns());
-    track(&a, 48000);
-    n = 0;
-    for (int i = 0; i < 60 && t->seq == seq; ++i) block(&a, buf, 1024, &n, 0.25f, 48000); /* idle: a second */
-    assert(t->seq != seq);
-    unsigned from = n;
-    seq = t->seq;
-    for (int i = 0; i < 47; ++i) block(&a, buf, 1024, &n, 0.25f, 48000); /* 1 s */
-    unsigned got = t->seq - seq, want = (n - from) * 441u / 480; /* at CAST_RATE */
-    assert(got + 2 >= want && got <= want + 2);
-    for (unsigned i = 0; i < got; ++i) { /* each frame of it: none took a tap past the kernel's ends */
-        short level = t->ring[(seq + i) & (CAST_RING - 1)][1];
-        assert(level >= 8192 - 2 && level <= 8192 + 2);
-    }
-    a.uninit(&a);
-    cast_song_check(t);
-    t->want = CAST_CLOCK(now_ns()) - CAST_STALE_PLAYER; /* the filter keeps its map: the app gone */
-    munmap(t, sizeof *t);
-    unlink(CAST_FILE);
-    peq_pts = -1;
-}
-
-/* A gapless change (#137): the next instance, or this one renegotiated, carries on the last one's filter
- * memory, so a continuous signal comes out as one uninterrupted DSP puts it; another preset, a skip
- * mid-track, a pause and a passed-through track start from zero. */
-static void sine(float *x, unsigned *n) {
-    for (unsigned i = 0; i < 1024; ++i, ++*n) x[i] = 0.5f * sinf(*n / 2 * 0.05f);
-}
-static void continues(af_instance *af, peq_dsp *ref, unsigned *n) {
-    float x[1024], y[1024];
-    sine(x, n);
-    memcpy(y, x, sizeof x);
-    af_data d = {x, sizeof x, 44100, 2, 0x1d, 4};
-    assert(af->play(af, &d) == &d);
-    peq_process(ref, y, 512);
-    assert(!memcmp(x, y, sizeof x));
-}
-static void carry_check(void) {
-    xfade_view(0);
-    peq_length = 1, peq_pts = 0.5; /* each track filtered to its end */
-    peq_preset p = active(-3, 6);
-    peq_dsp ref;
-    peq_reset(&ref, 44100, 2, &p);
-    af_instance a, b;
-    unsigned n = 0;
-    track(&a, 44100);
-    continues(&a, &ref, &n);
-    a.uninit(&a);
-    track(&b, 44100);
-    continues(&b, &ref, &n);
-    af_data in = {0, 0, 44100, 2, 0x1d, 4};
-    assert(negotiate(&b, &in) == 1);
-    continues(&b, &ref, &n);
-    p = active(-3, 3);
-    peq_reset(&ref, 44100, 2, &p);
-    track(&a, 44100); /* negotiated while b is still there */
-    b.uninit(&b);
-    continues(&a, &ref, &n);
-    a.uninit(&a);
-    track(&b, 44100);
-    continues(&b, &ref, &n);
-    p = active(-3, 6);
-    peq_reset(&ref, 44100, 2, &p);
-    assert(negotiate(&b, &in) == 1);
-    continues(&b, &ref, &n);
-    b.uninit(&b);
-    /* A pause or stop before the next track: the old memory would ring into it, so it starts from zero. */
-    clock_skew += 4;
-    track(&a, 44100);
-    peq_reset(&ref, 44100, 2, &p);
-    continues(&a, &ref, &n);
-    a.uninit(&a);
-    /* A passed-through track in between (here a rate the EQ leaves alone): the next starts from zero. */
-    track(&b, 7999);
-    float pass[2] = {0.5f, 0.5f};
-    af_data d = {pass, sizeof pass, 7999, 2, 0x1d, 4};
-    assert(b.play(&b, &d) == &d && pass[0] == 0.5f);
-    b.uninit(&b);
-    track(&a, 44100);
-    peq_reset(&ref, 44100, 2, &p);
-    continues(&a, &ref, &n);
-    a.uninit(&a);
-    clock_skew = 0;
-    /* A skip mid-track (or a stop): the next track starts from silence, so from zero. */
-    peq_length = 60, peq_pts = 10;
-    track(&b, 44100); /* still after a track that ended */
-    continues(&b, &ref, &n);
-    b.uninit(&b);
-    peq_length = 1, peq_pts = 0.5;
-    track(&a, 44100);
-    peq_reset(&ref, 44100, 2, &p);
-    continues(&a, &ref, &n);
-    a.uninit(&a);
-    /* Mid-track with EQ on, once the unwatched tap settles: no clock reads. */
-    peq_length = 60, peq_pts = 10;
-    track(&a, 44100);
-    for (int i = 0; i < 100; ++i) continues(&a, &ref, &n);
-    unsigned reads = clock_reads;
-    for (int i = 0; i < 20; ++i) continues(&a, &ref, &n);
-    assert(clock_reads == reads);
-    a.uninit(&a);
-    peq_length = 0, peq_pts = -1;
-    assert(!unlink(PEQ_ACTIVE));
-}
-
-/* The tap before demo has made its file: looked for on the first block, then once a second of audio
- * has played since; the block that starts past that second finds it and writes what plays. */
-static void tap_wait_check(void) {
-    static float buf[1000];
-    af_instance af;
-    unlink(VIS_FILE);
-    memset(&af, 0, sizeof af);
-    assert(peq_open(&af) == 1);
-    af_data in = {0, 0, 44100, 1, 0x1d, 4};
-    assert(negotiate(&af, &in) == 1);
-    af_data d = {buf, sizeof buf, 44100, 1, 0x1d, 4};
-    assert(af.play(&af, &d) == &d); /* the first look: no file */
-    vis_tap *t = tap_view();         /* demo makes it now */
-    unsigned since = 0;              /* frames played since that look */
-    for (; since < 44100; since += 1000)
-        assert(af.play(&af, &d) == &d && !t->seq); /* not looked for again within the second */
-    for (int i = 0; i < 1000; ++i) buf[i] = (float)i / 1000;
-    assert(af.play(&af, &d) == &d && t->seq == 1000 && t->rate == 44100);
-    for (int i = 0; i < 1000; ++i) assert(t->ring[i][0] == buf[i] && t->ring[i][1] == buf[i]); /* mono: both sides */
-    af.uninit(&af);
-}
-
-/* Mid-mix (the next track under the held tail): demo's stop drops what is left, as does another track
- * more than XF_STALE_NS after the last mixed block, while the mixing track's own pause only waits. A
- * track cut short hands the rest to the next, which plays it at its own rate: 96 kHz reads the 48 kHz
- * tail half a frame a frame, and the fade goes on from the same share of its second. */
-static unsigned hold_tail(af_instance *a) { /* a 10 s track at 48 kHz holds its last second; its frames out */
-    static float buf[2 * 1024];
-    unsigned n = 0, out = 0;
-    track(a, 48000);
-    while (n < 10 * 48000) out += block(a, buf, 1024, &n, 1, 48000);
-    a->uninit(a);
-    assert(n - out == 48000);
-    return out;
-}
-static void alone(const float *buf, unsigned k, unsigned m) { /* the track's own block, no tail under it */
-    for (unsigned i = 0; i < k; ++i) assert(buf[2 * i] == (float)(m - k + i) && buf[2 * i + 1] == 0);
-}
-static void midmix_check(void) {
-    static float buf[2 * 1024];
-    af_instance a, b, c;
-    unsigned m, k, out, mixed;
-    unlink(PEQ_ACTIVE); /* bypass: exact samples */
-    xfade_view(1000);
-    peq_length = 10;
-    hold_tail(&a);
-    track(&b, 48000);
-    for (m = 0; m < 10 * 1024;) assert(block(&b, buf, 1024, &m, 0, 48000) == 1024 && buf[2 * 1023 + 1] > 0.9f);
-    xfade_view(1000 | 1 << XF_STOPS); /* a stop since the tail was held */
-    k = block(&b, buf, 1024, &m, 0, 48000);
-    assert(k == 1024);
-    alone(buf, k, m);
-    b.uninit(&b);
-
-    xfade_view(1000);
-    hold_tail(&a);
-    track(&b, 48000);
-    for (m = 0; m < 10 * 1024;) block(&b, buf, 1024, &m, 0, 48000);
-    clock_skew += 4; /* the mixing track paused */
-    k = block(&b, buf, 1024, &m, 0, 48000);
-    assert(k == 1024 && fabsf(buf[1] - cosf((10240 + 0.5f) / 48000 * 1.5707963f)) < 1e-5f);
-    b.uninit(&b);
-    clock_skew += 4; /* the next track as long after */
-    track(&c, 48000);
-    m = 0;
-    k = block(&c, buf, 1024, &m, 0, 48000);
-    assert(k == 1024);
-    alone(buf, k, m);
-    c.uninit(&c);
-    clock_skew = 0;
-
-    out = hold_tail(&a);
-    track(&b, 48000);
-    for (m = 0; m < 10 * 1024;) block(&b, buf, 1024, &m, 0, 48000); /* 10240 of the tail's 48000 */
-    b.uninit(&b);
-    track(&c, 96000);
-    for (m = mixed = 0; m < 2 * 96000;) {
-        unsigned start = m;
-        k = block(&c, buf, 1024, &m, 0, 96000);
-        assert(k == 1024);
-        for (unsigned i = 0; i < k; ++i, ++mixed)
-            if (mixed < 2 * (48000 - 10240)) {
-                float p = (2 * 10240 + mixed + 0.5f) / 96000 * 1.5707963f;
-                assert(fabsf(buf[2 * i + 1] - cosf(p)) < 1e-5f);
-                assert(fabsf(buf[2 * i] - ((start + i) * sinf(p) + (out + 10240 + mixed * 0.5f) * cosf(p))) < 0.5f);
-            } else
-                assert(buf[2 * i] == (float)(start + i) && buf[2 * i + 1] == 0);
-    }
-    c.uninit(&c);
-    xfade_view(0);
-    peq_length = 10, peq_pts = -1;
-}
-
-/* An ID3v2 TXXX body as "description\0value" in ASCII: Latin-1 and UTF-8 a byte a character, UTF-16 by
- * its BOM, either order, or big-endian (2), BOMs dropped; past ASCII a '?'. Never past cap - 1
- * characters and the NUL; an empty body, an unknown encoding or no room gives nothing. */
-static void txxx(const char *body, unsigned n, unsigned cap, const char *want, unsigned k) {
-    char out[64];
-    memset(out, 'x', sizeof out);
-    assert(id3_txxx((const unsigned char *)body, n, out, cap) == k && !memcmp(out, want, k + 1));
-}
-static void txxx_check(void) {
-    char out[4] = "xyz";
-    txxx("\0RG\0-6.5 dB", 11, 64, "RG\0-6.5 dB", 10);
-    txxx("\0Caf\xe9", 5, 64, "Caf?", 4);
-    txxx("\x03" "Caf\xc3\xa9", 6, 64, "Caf??", 5);
-    txxx("\x01" "\xff\xfe" "R\0" "G\0" "\0\0" "\xff\xfe" "-\0" "3\0", 15, 64, "RG\0-3", 5);
-    txxx("\x01" "\xfe\xff" "\0R" "\0G" "\0\0" "\xfe\xff" "\0-" "\0" "3", 15, 64, "RG\0-3", 5);
-    txxx("\x02" "\0R" "\0G" "\0\0" "\0-" "\0" "3", 11, 64, "RG\0-3", 5);
-    txxx("\x02" "\x20\xac" "\0A", 5, 64, "?A", 2); /* the euro sign */
-    txxx("\x02" "\0A" "\0", 4, 64, "A", 1);         /* half a character at the end */
-    txxx("\0ABCDEF", 7, 4, "ABC", 3);
-    assert(!id3_txxx((const unsigned char *)"\0AB", 0, out, 4) && !id3_txxx((const unsigned char *)"\x04" "AB", 3, out, 4));
-    assert(!id3_txxx((const unsigned char *)"\0AB", 3, out, 0) && !strcmp(out, "xyz"));
-}
-
-int main(void) {
-    af_instance af;
-    tap_wait_check();
-    tap_view();
-    /* A failed open is cleaned up by af_create calling uninit on the partial state. */
-    for (int n = 0; n < 2; ++n) {
-        memset(&af, 0, sizeof(af));
-        left = n;
-        assert(peq_open(&af) == -2);
-        af.uninit(&af);
-        assert(!af.data && !af.setup);
-    }
-    left = -1;
-    memset(&af, 0, sizeof(af));
-    assert(peq_open(&af) == 1 && af.mul == 1 && !af.delay && af.data && af.setup);
-    player_state *s = af.setup;
-
-    /* Format negotiation: bad channel counts fail, unsupported rates and formats pass through as they
-       come (never detach: af_add would hand back the freed filter), other formats are asked to convert
-       to float, and float is accepted. */
-    af_data in = {0, 0, 48000, 0, 0x1d, 4};
-    assert(negotiate(&af, 0) == -2);
-    assert(negotiate(&af, &in) == -2);
-    in.nch = PEQ_CHANNELS + 1; assert(negotiate(&af, &in) == -2);
-    in.nch = 2; in.rate = 7999; assert(negotiate(&af, &in) == 1 && af.data->rate == 7999);
-    in.rate = 384001; assert(negotiate(&af, &in) == 1 && af.data->rate == 384001);
-    in.rate = 48000; in.format = 64; assert(negotiate(&af, &in) == 1 && af.data->format == 64);
-    /* DSD passes through untouched, by the vendor's dsdiff driver or an FFmpeg ffdsd codec; other codecs negotiate. */
-    static char *mp[12], *sh[2], *codec[0x3e4 / 4];
-    peq_mpctx = (char *)mp; mp[0x2c / 4] = (char *)sh; sh[1] = (char *)codec;
-    in.format = 0x1d;
-    float dop[4] = {0.5f, -0.5f, 0.25f, -0.25f};
-    af_data pass = {dop, sizeof(dop), 48000, 2, 0x1d, 4};
-    codec[0x3e0 / 4] = "dsdiff"; assert(negotiate(&af, &in) == 1 && !memcmp(af.data, &in, sizeof(in)));
-    codec[0x3e0 / 4] = "ffmpeg"; codec[0x3d0 / 4] = "ffdsdmsbf"; assert(negotiate(&af, &in) == 1);
-    codec[0x3d0 / 4] = "ffflac"; assert(negotiate(&af, &in) == 1 && s->dsp.channels == 2);
-    codec[0x3e0 / 4] = "dsdiff"; assert(negotiate(&af, &in) == 1); /* after PCM, as a reinit would */
-    assert(af.play(&af, &pass) == &pass && pass.len == sizeof(dop) && dop[0] == 0.5f && dop[3] == -0.25f);
-    peq_mpctx = 0;
-    peq_preset first = active(-6, 6);
-    in.format = 0x11; in.bps = 2;
-    assert(negotiate(&af, &in) == 0 && in.format == 0x1d && in.bps == 4);
-    assert(in.rate == 48000 && in.nch == 2);
-    assert(negotiate(&af, &in) == 1);
-    assert(af.data->format == 0x1d && af.data->bps == 4);
-    assert(af.data->rate == 48000 && af.data->nch == 2);
-    assert(s->dsp.rate == 48000 && s->dsp.channels == 2);
-    assert(!memcmp(&s->preset, &first, sizeof(first)));
-    peq_dsp ref;
-    peq_reset(&ref, 48000, 2, &first);
-    same(&af, &ref, 48000, 2);
-
-    /* Buffers not in the negotiated format pass through untouched and leave the state alone. */
-    float a[64] = {0.25f}, keep[64];
-    memcpy(keep, a, sizeof(a));
-    af_data bad[] = {
-        {a, 256, 44100, 2, 0x1d, 4}, {a, 256, 48000, 1, 0x1d, 4}, {a, 256, 48000, 2, 0x11, 4},
-        {a, 256, 48000, 2, 0x1d, 2}, {a, 252, 48000, 2, 0x1d, 4}, {a, 0, 48000, 2, 0x1d, 4},
-    };
-    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
-        assert(af.play(&af, &bad[i]) == &bad[i] && !memcmp(a, keep, sizeof(a)));
-    assert(af.play(&af, 0) == 0);
-    same(&af, &ref, 48000, 2);
-
-    /* Live updates arrive through the stock gain query on the playback loop, channel 0 only. */
-    float gains[10]; /* stock's graphic EQ array */
-    struct { float *gain; int channel; } ext = {gains, 1};
-    peq_preset second = active(-3, -4);
-    /* A volume change between saving a preset and its gain command must not reset the filter. */
-    command_thread = 1;
-    assert(negotiate(&af, &in) == 1 && !memcmp(&s->preset, &first, sizeof(first)));
-    command_thread = 0;
-    assert(af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &first, sizeof(first)));
-    same(&af, &ref, 48000, 2);
-    ext.channel = 0;
-    assert(af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &second, sizeof(second)));
-    command_thread = 1;
-    assert(negotiate(&af, &in) == 1 && s->dsp.waiting); /* the pending edit survives too */
-    command_thread = 0;
-    assert(peq_update(&ref, &second));
-    for (int i = 0; i < 4; ++i) same(&af, &ref, 48000, 2); /* through the crossfade */
-    /* An unchanged or unreadable active file keeps the current filter. */
-    assert(af.control(&af, 0x40001d00, &ext) == 1);
-    FILE *f = fopen(PEQ_ACTIVE, "wb");
-    assert(f && fputs("junk", f) >= 0 && !fclose(f));
-    assert(af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &second, sizeof(second)));
-    same(&af, &ref, 48000, 2);
-    /* The stock graphic gains read back as flat; malformed queries fail. */
-    for (int i = 0; i < 10; ++i) gains[i] = 1;
-    assert(af.control(&af, 0x40001d01, &ext) == 1);
-    for (int i = 0; i < 10; ++i) assert(gains[i] == 0);
-    assert(af.control(&af, 0x40001d00, 0) == -2);
-    ext.channel = PEQ_CHANNELS; assert(af.control(&af, 0x40001d00, &ext) == -2);
-    ext.channel = -1; assert(af.control(&af, 0x40001d00, &ext) == -2);
-    ext.channel = 0; ext.gain = 0; assert(af.control(&af, 0x40001d00, &ext) == -2);
-    assert(af.control(&af, 0x20000300, 0) == 1 && af.control(&af, 0x12345, 0) == -1);
-
-    /* A new track renegotiates: new rate and channels, the active preset reread, fresh state. */
-    peq_preset third = active(0, 3);
-    in = (af_data){0, 0, 96000, 1, 0x1d, 4};
-    assert(negotiate(&af, &in) == 1 && s->dsp.rate == 96000 && s->dsp.channels == 1);
-    assert(!memcmp(&s->preset, &third, sizeof(third)));
-    peq_reset(&ref, 96000, 1, &third);
-    same(&af, &ref, 96000, 1);
-    memcpy(a, keep, sizeof(a));
-    af_data old = {a, 256, 48000, 2, 0x1d, 4};
-    assert(af.play(&af, &old) == &old && !memcmp(a, keep, sizeof(a)));
-    /* Auto (1, or never picked: 0) plays each rate's own cut, worked out as a track negotiates, the
-     * editor never opened, whatever number was saved with it; a picked preamp (2) plays as set at
-     * every rate. 50 kHz: not a standard rate, its own response all the same. */
-    peq_preset hi;
-    peq_default(&hi);
-    hi.bypass = 0, hi.count = 2, hi.preamp = -1;
-    hi.bands[0] = (peq_band){1, 2, 9000, 6, 0.707};
-    hi.bands[1] = (peq_band){1, 0, 15000, 6, 2};
-    static const int modes[] = {2, 0, 1}, rates[] = {32000, 44100, 48000, 96000, 50000};
-    for (int m = 0; m < 3; ++m)
-        for (unsigned i = 0; i < 5; ++i) {
-            hi.automatic = modes[m];
-            assert(peq_save(PEQ_ACTIVE, &hi, 1) == 1);
-            in = (af_data){0, 0, rates[i], 2, 0x1d, 4};
-            assert(negotiate(&af, &in) == 1 && s->preset.automatic == (modes[m] == 2 ? 2 : 1));
-            double want = modes[m] == 2 ? -1 : peq_auto(&hi, rates[i]);
-            assert(fabs(s->dsp.current.gain[0] - pow(10, want / 20)) < 1e-12 && s->dsp.current.gain[1] == s->dsp.current.gain[0]);
-            /* Only the gain moves: the filters are the saved preamp's, and nothing is written back. */
-            peq_engine e;
-            peq_preset saved;
-            assert(peq_compile(&hi, rates[i], &e) && !memcmp(e.c, s->dsp.current.c, sizeof(e.c)));
-            assert(!memcmp(e.only, s->dsp.current.only, sizeof(e.only)) && e.used == s->dsp.current.used);
-            assert(peq_load(PEQ_ACTIVE, &saved) && !memcmp(&saved, &hi, sizeof(hi)));
-        }
-    assert(peq_auto(&hi, 32000) < peq_auto(&hi, 96000) - 0.5); /* -12.0 against -11.4 dB */
-    /* An applied edit: the new cut at the playing rate, through the update ramp. */
-    peq_reset(&ref, 50000, 2, &s->preset);
-    same(&af, &ref, 50000, 2);
-    hi.bands[1].gain = 9;
-    ext.gain = gains, ext.channel = 0;
-    assert(peq_save(PEQ_ACTIVE, &hi, 1) == 1 && af.control(&af, 0x40001d00, &ext) == 1 && s->dsp.waiting);
-    assert(fabs(s->dsp.pending.gain[0] - pow(10, peq_auto(&hi, 50000) / 20)) < 1e-12);
-    assert(peq_update(&ref, &s->preset));
-    for (int i = 0; i < 4; ++i) same(&af, &ref, 50000, 2);
-    in = (af_data){0, 0, 96000, 1, 0x1d, 4};
-    /* A 3EQ state record: the live update plays the 3EQ, then Off's held preamp alone, then nothing. */
-    eq_state st;
-    double g[3] = {3, -2, 1};
-    assert(eq_load(&st) && st.mode == EQ_PEQ);
-    eq3_bands(&st.eq3, g);
-    st.eq3.preamp = -3, st.mode = EQ_3;
-    ext.gain = gains;
-    assert(eq_save(&st) && af.control(&af, 0x40001d00, &ext) == 1 && !memcmp(&s->preset, &st.eq3, sizeof(st.eq3)));
-    assert(fabs(s->dsp.pending.gain[0] - pow(10, -3 / 20.0)) < 1e-12); /* 3EQ keeps its saved preamp */
-    /* The hold keeps 3EQ's preamp though the PEQ beside it is on Auto, whose cut for no bands is 0 dB. */
-    st.mode = EQ_OFF, st.hold = 1;
-    assert(st.peq.automatic == 1 && eq_save(&st) && af.control(&af, 0x40001d00, &ext) == 1);
-    assert(!s->preset.bypass && !s->preset.count && s->preset.preamp == -3);
-    assert(fabs(s->dsp.pending.gain[0] - pow(10, -3 / 20.0)) < 1e-12);
-    st.hold = 0;
-    assert(eq_save(&st) && af.control(&af, 0x40001d00, &ext) == 1 && s->preset.bypass);
-    /* Without an active file a track starts on the defaults. */
-    assert(!unlink(PEQ_ACTIVE));
-    in.rate = 44100;
-    assert(negotiate(&af, &in) == 1);
-    peq_preset defaults;
-    peq_default(&defaults);
-    assert(!memcmp(&s->preset, &defaults, sizeof(defaults)));
-
-    /* With nobody watching for a second of audio, the tap stops copying; a bump resumes it. */
-    vis_tap *t = tap_view();
-    unsigned seq = t->seq;
-    float block[2 * 1000] = {0};
-    af_data idle = {block, (int)sizeof(block), 44100, 1, 0x1d, 4};
-    for (int i = 0; i < 100; ++i) af.play(&af, &idle); /* 200000 frames, past 44100 */
-    unsigned after = t->seq;
-    assert(after != seq && after - seq < 50000);
-    af.play(&af, &idle); assert(t->seq == after);
-    ++t->want; af.play(&af, &idle); assert(t->seq == after + 2000);
-
-    af.uninit(&af);
-    assert(!af.data && !af.setup);
-    lift_check();
-    feed_check(); /* before mono_check, which unlinks the Mono file the player has mapped */
-    stereo_check();
-    mix_peak_check();
-    scale = 0x1p24f;
-    crossfade_check();
-    midmix_check();
-    scale = 1;
-    mono_check();
-    cast_check();
-    carry_check();
-
-    /* Exact VBR seeking: a 44.1 kHz stereo MPEG-1 Layer III Xing frame, 3600 s long, whose table
-     * puts the first half of the time in the first quarter of the bytes. */
-    unsigned char h[192] = {0xff, 0xfb, 0x90, 0x00};
-    unsigned frames = 3600 * 44100 / 1152; /* 137812 frames, 3599.98 s */
-    memcpy(h + 36, "Xing\0\0\0\x07", 8);
-    h[44] = frames >> 24; h[45] = frames >> 16; h[46] = frames >> 8; h[47] = frames;
-    for (int i = 0; i < 100; i++) h[52 + i] = i < 50 ? i * 64 / 50 : 64 + (i - 50) * 192 / 50;
-    double frac, length;
-    assert(mp3_toc(h, sizeof h, 0, &frac, &length) && frac == 0 && fabs(length - frames * 1152.0 / 44100) < 1e-9);
-    assert(mp3_toc(h, sizeof h, length / 2, &frac, &length) && fabs(frac - 0.25) < 1e-9);
-    assert(mp3_toc(h, sizeof h, length / 4, &frac, &length) && fabs(frac - 0.125) < 1e-9);
-    assert(mp3_toc(h, sizeof h, length * 0.995, &frac, &length) && frac > 0.98 && frac < 1);
-    assert(mp3_toc(h, sizeof h, length, &frac, &length) && frac == 1);
-    h[1] = 0xfa;                                          /* a CRC frame: LAME keeps the header where it was */
-    assert(mp3_toc(h, sizeof h, length / 2, &frac, &length) && fabs(frac - 0.25) < 1e-9);
-    memmove(h + 38, h + 36, 120);                         /* and other encoders put it past the CRC */
-    assert(mp3_toc(h, sizeof h, length / 2, &frac, &length) && fabs(frac - 0.25) < 1e-9);
-    assert(!mp3_toc(h, 38 + 115, 10, &frac, &length));    /* cut short there too */
-    memmove(h + 36, h + 38, 120); h[1] = 0xfb;
-    assert(!mp3_toc(h, 100, 10, &frac, &length));        /* cut short */
-    h[43] = 3;                                            /* no table */
-    assert(!mp3_toc(h, sizeof h, 10, &frac, &length));
-    h[43] = 7; memcpy(h + 36, "Info", 4);                 /* CBR: stock is already exact */
-    assert(!mp3_toc(h, sizeof h, 10, &frac, &length));
-    memcpy(h + 36, "Xing", 4); h[1] = 0xfd;               /* Layer III only */
-    assert(!mp3_toc(h, sizeof h, 10, &frac, &length));
-    h[1] = 0xf3; h[2] = 0x90;                             /* MPEG-2, 22.05 kHz: side info 17, 576 a frame */
-    memmove(h + 21, h + 36, 120);
-    assert(mp3_toc(h, sizeof h, 0, &frac, &length) && fabs(length - frames * 576.0 / 22050) < 1e-9);
-    txxx_check();
-    return 0;
-}
-"""
+PLAYER = (HERE/'host_c/peq_player.inc').read_text()
 
 class Xfeed(C.Structure):  # crossfeed.c's xfeed_dsp, as peq.h lays it out
     _fields_ = [('rate', C.c_int), ('to', C.c_int), ('ramp', C.c_int), ('on', C.c_int),
@@ -3039,12 +1156,15 @@ def crossfeed_check(tmp):
     poison the state."""
     so = compile_host(tmp, 'crossfeed.so', ROOT/'patch/crossfeed.c')
     so.xfeed_reset.argtypes = [C.POINTER(Xfeed), C.c_int]
-    so.xfeed_run.argtypes = [C.POINTER(Xfeed), C.POINTER(C.c_float), C.c_uint, C.c_int]
+    so.xfeed_run.argtypes = [C.POINTER(Xfeed), C.POINTER(C.c_float), C.c_uint, C.c_int, C.c_void_p]
+    class Output(C.Structure):
+        _fields_ = [('dry', C.c_void_p), ('smart', C.c_int), ('left', C.c_int), ('cut', C.c_float)]
+    solo = C.byref(Output())
     def reset(rate):
         d = Xfeed(); so.xfeed_reset(C.byref(d), rate); return d
     def run(d, values, want):  # interleaved stereo in, out
         buf = (C.c_float * len(values))(*values)
-        so.xfeed_run(C.byref(d), buf, len(values) // 2, want)
+        so.xfeed_run(C.byref(d), buf, len(values) // 2, want, solo)
         return list(buf)
     def bs2b(level, rate, values):  # bs2b's own arithmetic (libbs2b 3.1.0, as M1+'s stereo.c), from zero memory
         fc, feed = {1: (650, 9.5), 2: (700, 6.0), 3: (700, 4.5)}[level]
@@ -3070,6 +1190,11 @@ def crossfeed_check(tmp):
     run(d, noise, 2); assert run(d, noise, 0)[-2 * 100:] == f32(noise)[-2 * 100:] and not d.on
     rest = lambda d: not any((*d.lo, *d.hi, *d.prev))
     assert rest(d)  # and nothing remembered for the next time it is on
+    # Reaching Off partway through a block must also leave signed zeros and NaNs alone.
+    run(d, noise, 2)
+    tail = (C.c_uint32 * 1924)(*([0] * 1918 + [0x80000000, 0x7fc00001] * 3))
+    so.xfeed_run(C.byref(d), C.cast(tail, C.POINTER(C.c_float)), 962, 0, solo)
+    assert tail[1918:] == [0x80000000, 0x7fc00001] * 3 and rest(d)
     for level in (-1, 4): assert run(d, noise, level) == f32(noise)
     for rate in (7999, 384001): assert run(reset(rate), noise, 2) == f32(noise)
     # a settled level is bs2b's impulse response from rest (the slide ends in 20 ms: silence first)
@@ -3129,7 +1254,42 @@ def crossfeed_check(tmp):
 
 
 class Night(C.Structure):  # night_listening.c's night_dsp, as peq.h lays it out
-    _fields_ = [('heard', C.c_double), ('lift', C.c_float), ('room', C.c_float), ('gain', C.c_float), ('on', C.c_int)]
+    _fields_ = [('heard', C.c_double), ('lift', C.c_double), ('room', C.c_double), ('gain', C.c_float), ('on', C.c_int)]
+
+def width_tail_check(tmp):
+    """Smart Width's filter must not decay into denormals when a song stops: a MIPS FPU traps on each. Built apart from
+    the player's test, whose x87 registers would hold them without a sign."""
+    harness = tmp/'width_tail.c'
+    harness.write_text(r"""
+#include <fenv.h>
+#include <math.h>
+#include "peq.h"
+unsigned surround_run(stereo_dsp *d, float *a, unsigned frames, int level, stereo_output *out) {
+    (void)d, (void)a, (void)frames, (void)level, (void)out;
+    return 0;
+}
+int underflows(int rate, int read, float rest, int dynamics) {
+    static float a[2 * 3840];
+    int bad = 0;
+    stereo_dsp d;
+    stereo_reset(&d, rate);
+    for (int at = 0; at < 2 * rate; at += read) {
+        for (int i = 0; i < read; ++i) a[2 * i] = at + i < rate / 2 ? 0.3f * sinf(0.05f * (at + i)) : rest, a[2 * i + 1] = -0.5f * a[2 * i];
+        feclearexcept(FE_UNDERFLOW);
+        stereo_run(&d, a, read, WIDTH_SMART | (11 << WIDTH_SHIFT) | (dynamics << DYNAMICS_SHIFT));
+        bad += !!fetestexcept(FE_UNDERFLOW);
+    }
+    return bad;
+}
+""")
+    lib = compile_host(tmp, 'width_tail.so', harness, ROOT/'patch/stereo.c', ROOT/'patch/crossfeed.c', '-I', ROOT/'patch')
+    lib.underflows.argtypes = [C.c_int, C.c_int, C.c_float, C.c_int]
+    for rate in (8000, 22050, 44100, 96000, 384000):
+        for read in (1376, 3840):
+            for rest in (0, 0.01):  # silence, and a constant offset
+                for dynamics in (0, 2):
+                    assert lib.underflows(rate, read, rest, dynamics) == 0, (rate, read, rest, dynamics)
+    print('Smart Width: no denormals when a song stops, 8-384 kHz')
 
 def night_check(tmp):
     """night_listening.c: Off is bit-exact, the lift's curve at both levels, loud passages left alone, no sample lifted past
@@ -3158,6 +1318,10 @@ def night_check(tmp):
     assert run(d, sine(-45, 3 * 48000), 2) != sine(-45, 3 * 48000) and d.lift > 2
     run(d, sine(-45, 48000), 0)
     assert not d.on and run(d, noise, 0) == noise
+    # At the end of the slide to Off, a one-frame step can be below a float's resolution.
+    d = Night(.01, 1.0009, 3, 1.0009, 1)
+    run(d, [0.] * 19200, 0, rate=384000, nch=1, block=1)
+    assert not d.on
 
     # 2:1 under -20 dBFS, up to 6 and 12 dB; nothing above it is touched
     for level, most in ((1, 6), (2, 12)):
@@ -3168,6 +1332,10 @@ def night_check(tmp):
     assert run(Night(), loud, 2) == loud
     def loudest(x, y):  # the most a sample came out over the louder of itself and -10 dBFS
         return max(abs(b) - max(abs(a), 0.31623) for a, b in zip(x, y))
+    # A slow fall lets the peak cap rise a little over each 512-frame step.
+    falling = [0.29 - i * .000009 for i in range(16) for _ in range(512)]
+    d = Night(.001, 3, 3, 3, 1)
+    assert max(run(d, falling, 2, rate=384000, nch=1, block=512)) < .316231
     # a hit after a quiet passage, wherever it lands in a block: never louder than it was, its channels in their ratio while
     # it is limited, and as it was within two steps
     quiet = Night(); run(quiet, sine(-45, 8 * 48000), 2); assert quiet.lift > 3.9
@@ -3180,6 +1348,18 @@ def night_check(tmp):
                 assert loudest(part, out) < 1e-6, (block, hit, top, loudest(part, out))
                 assert all(abs(r / 9 - l) < 1e-6 for l, r in zip(out[2 * hit::2], out[2 * hit + 1::2])), (block, hit, top)
                 assert top < 0.3 or out[2 * (hit + 128):] == part[2 * (hit + 128):], (block, hit)
+    # one sharp peak takes the lift, and it comes back over about 0.2 s
+    d = Night.from_buffer_copy(quiet)
+    part = sine(-45, 48000); part[0] = part[1] = 0.2
+    out = run(d, part, 2)
+    def lift(ms): return db(out[96 * ms:96 * ms + 960]) - db(part[96 * ms:96 * ms + 960])  # over 10 ms
+    assert lift(10) < 5 and 7 < lift(200) < 11 and lift(800) > 10, (lift(10), lift(200), lift(800))
+    # a passage that starts just over -20 dBFS may be louder at first, and is as it was within about 40 ms
+    d = Night.from_buffer_copy(quiet)
+    part = sine(-19, 9600)
+    out = run(d, part, 2)
+    def louder(ms, end): return db(out[96 * ms:96 * end]) - db(part[96 * ms:96 * end])
+    assert louder(0, 5) < 7.5 and louder(40, 60) < 1 and louder(100, 200) < 0.2, (louder(0, 5), louder(40, 60), louder(100, 200))
     # what the EQ already took past full scale is not lifted, nor pulled back
     d = Night.from_buffer_copy(quiet)
     over = sine(3, 4800); out = run(d, over, 2)
@@ -3204,14 +1384,75 @@ def night_check(tmp):
     print('night listening: Off bit-exact, the curve, no hit lifted or pulled to one side, bad samples and silence')
 
 
+def surround_check():
+    """Both WAVs against CCConv.flac: a sound equal in both channels no longer reaches the left ear first, each speaker
+    gives the two ears together what it did, and the centre still has a room around it."""
+    folder = ROOT/'assets/surround'
+    gains = [float(g) for g in re.findall(r'0\.\d{15}', (folder/'surround-notice.txt').read_text())]
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(folder/'CCConv.flac'), '-f', 'f32le', '-'], stdout=subprocess.PIPE, check=True).stdout
+    def listen(paths, rate):
+        lean, both = {}, []
+        for band in (125, 160, 200, 250, 315, 400, 500):  # nine tones across each 1/3 octave
+            cross = 0
+            for k in range(-4, 5):
+                z, tones = cmath.exp(-2j * math.pi * band * 2 ** (k / 24) / rate), []
+                for path in paths:
+                    total = 0
+                    for v in reversed(path): total = total * z + v
+                    tones.append(total / rate)
+                ll, lr, rl, rr = tones  # speaker, ear
+                cross += (ll + rl) * (lr + rr).conjugate()
+                both += [ll + lr, rl + rr]
+            lean[band] = cmath.phase(cross) / (2 * math.pi * band) * 1e6  # us, + the left ear first
+        return lean, both
+    def balance(paths, rate):
+        # A resonator about a third octave wide. Compare the near-to-far level difference
+        # for opposite pans, independently of the bands used to fit the reflections, and the
+        # ears' difference with their sum for a centred sound: how much room is around it.
+        def power(path, pole):
+            y, energy = 0j, 0
+            for x in path:
+                y = pole * y + x
+                energy += abs(y) ** 2
+            return energy
+        errors, room = [], 0
+        apart, together = ([ll + rl + sign * (lr + rr) for ll, lr, rl, rr in zip(*paths)] for sign in (-1, 1))
+        for hz in (1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500):
+            pole = cmath.exp(2 * math.pi * hz / rate * (1j - (2 ** (1/6) - 2 ** (-1/6)) / 2))
+            ll, lr, rl, rr = (power(path, pole) for path in paths)
+            errors.append(10 * math.log10((ll / lr) / (rr / rl)))
+            room += power(apart, pole) / power(together, pole)
+        return math.sqrt(sum(e * e for e in errors) / len(errors)), room
+    source = [[v * gain for v in array.array('f', raw)[ch::4]] for ch, gain in enumerate(gains)]
+    (lean, both), (_, recorded) = listen(source, 48000), balance(source, 48000)
+    assert lean[160] > 150 and lean[315] > 200, lean  # as recorded
+    for rate in (44100, 48000):
+        data = array.array('f', (folder/f'surround-{rate}.wav').read_bytes()[56:])
+        paths = [data[ch::4] for ch in range(4)]
+        now, sums = listen(paths, rate)
+        error, room = balance(paths, rate)
+        assert error < 0.4, (rate, error)  # dB RMS, 0.89 before the reflection edit
+        assert max(map(abs, now.values())) < 60, (rate, now)
+        assert all(abs(a - b) < 0.03 * abs(b) for a, b in zip(sums, both)), rate
+        assert room > 0.8 * recorded, (rate, room / recorded)
+        assert max(data[::4]) > 3 * max(data[1::4]) and max(data[3::4]) > 3 * max(data[2::4]), rate  # each speaker loudest in its own ear
+    print('surround recording: centred bass, balanced pans, both ears together and the room')
+
+
 def player_check(tmp):
     """hciplayer's filter: negotiation, track changes, live updates and cleanup."""
     root = tmp/'player'
     (root/'mnt/data').mkdir(parents=True)
     (root/'tmp').mkdir()
     (root/'etc').mkdir()
-    for wav in (ROOT/'assets/surround').glob('*.wav'):
-        (root/'etc'/wav.name).write_bytes(wav.read_bytes())
+    # JamesDSPRefreshBlob, recentred (surround-notice.txt), all four paths interleaved as little-endian
+    # floats before Q2's level trim. room_check compares the player against every one of these taps.
+    for rate, digest in ((44100, 'b09a781874690d524153a94b3496d5f4d01417aa0dfb4da0a2e95eb1d7bf7ee8'),
+                         (48000, 'a868eb7c3f8d139fea3612330dd0b57a546b2ccee1b0005a6cf4c78d90135658')):
+        wav = ROOT/'assets/surround'/f'surround-{rate}.wav'
+        data = wav.read_bytes()
+        assert sha(data[56:]) == digest, wav
+        (root/'etc'/wav.name).write_bytes(data)
     (tmp/'player_test.c').write_text(PLAYER)
     binary = tmp/'player_test'
     sources = [ROOT/'patch/peq_player.c', ROOT/'patch/peq.c', ROOT/'patch/crossfeed.c', ROOT/'patch/stereo.c',
@@ -3286,179 +1527,7 @@ void check_styles(void) {
     checked.check_styles()
     print('Visualizer: FFT bands, selected-style work, stereo scope/VU and pause decay passed.')
 
-SCROBBLE = r"""
-#include <assert.h>
-#include <signal.h>
-#include <stdarg.h>
-#include <sys/resource.h>
-#include <sys/stat.h>
-#include "peq.h"
-int scrobble_ready(int *), scrobble_start(void), scrobble_poll(int *), scrobble_flag(const char *);
-int scrobble_append(const char *, unsigned);
-
-static const char *cfg[7]; /* TOKEN, USER, PASSWORD, API_KEY, API_SECRET, ALBUM_ARTIST, AUTO */
-int toolsReadConfig(const char *path, const char *section, const char *key, char *out, const char *def) {
-    static const char *const keys[] = { "TOKEN", "USER", "PASSWORD", "API_KEY", "API_SECRET", "ALBUM_ARTIST", "AUTO" };
-    static const char *const sections[] = { "LISTENBRAINZ", "LASTFM", "LASTFM", "LASTFM", "LASTFM", "SCROBBLE", "SCROBBLE" };
-    assert(strstr(path, "/mnt/mmc/.q2/data/scrobble.ini"));
-    for (int i = 0; i < 7; i++)
-        if (!strcmp(key, keys[i]) && !strcmp(section, sections[i]) && cfg[i]) { strcpy(out, cfg[i]); return 1; }
-    return -1; /* stock leaves out alone for a missing file or key */
-}
-
-/* libcurl: every request is dumped as url, headers, verify, body; replies are scripted. */
-typedef unsigned (*writer)(const char *, unsigned, unsigned, void *);
-typedef struct node { const char *s; struct node *next; } node;
-static struct { const char *url, *body; node *h; writer w; void *ctx; long verify, code; } easy;
-static int requests, fail_at = -1, no_key, append_at = -1;
-static FILE *dump;
-void *curl_easy_init(void) { memset(&easy, 0, sizeof easy); return &easy; }
-void *curl_slist_append(void *list, const char *s) {
-    node *n = calloc(1, sizeof *n), *l = list;
-    n->s = s;
-    if (!l) return n;
-    while (l->next) l = l->next;
-    l->next = n;
-    return list;
-}
-void curl_slist_free_all(void *list) { for (node *n = list, *x; n; n = x) x = n->next, free(n); }
-int curl_easy_setopt(void *c, int opt, ...) {
-    va_list a;
-    va_start(a, opt);
-    assert(c == &easy);
-    if (opt == 10002) easy.url = va_arg(a, const char *);
-    else if (opt == 10015) easy.body = va_arg(a, const char *);
-    else if (opt == 10023) easy.h = va_arg(a, node *);
-    else if (opt == 20011) easy.w = va_arg(a, writer);
-    else if (opt == 10001) easy.ctx = va_arg(a, void *);
-    else if (opt == 64) { easy.verify = va_arg(a, long); assert(easy.verify == 1); }
-    else if (opt == 81) assert(va_arg(a, long) == 2);
-    else if (opt == 10065) assert(strstr(va_arg(a, const char *), "/etc/scrobble-ca.pem"));
-    else assert(opt == 99 || opt == 13 || opt == 78 || opt == 81); /* no SSL_CTX_FUNCTION: libcurl checks no dates */
-    va_end(a);
-    return 0;
-}
-int curl_easy_perform(void *c) {
-    int i = requests++;
-    if (i == append_at) scrobble_append("New\tB\tListen\t\t100\tL\t1700009999\t\n", 33); /* a listen meanwhile */
-    fprintf(dump, "%s\t", easy.url);
-    for (node *n = easy.h; n; n = n->next) fprintf(dump, "%s|", n->s);
-    fprintf(dump, "\t%ld\t%s\n", easy.verify, easy.body);
-    const char *reply = !strstr(easy.url, "audioscrobbler") ? "{\"status\":\"ok\"}"
-                        : strstr(easy.body, "auth.getMobileSession") ? (no_key ? "{\"session\":{}}" : "{\"session\":{\"name\":\"u\",\"key\":\"SK123\"}}")
-                        : "{\"scrobbles\":{\"@attr\":{\"accepted\":1,\"ignored\":0}}}";
-    easy.code = i == fail_at ? 500 : 200;
-    easy.w(reply, 1, (unsigned)strlen(reply), easy.ctx);
-    return 0;
-}
-int curl_easy_getinfo(void *c, int opt, ...) {
-    va_list a;
-    va_start(a, opt);
-    assert(c == &easy && opt == 0x200002);
-    *va_arg(a, long *) = easy.code;
-    va_end(a);
-    return 0;
-}
-void curl_easy_cleanup(void *c) { assert(c == &easy); }
-
-static char *slurp(const char *path) {
-    static char s[1 << 20];
-    FILE *f = fopen(path, "rb");
-    size_t n = f ? fread(s, 1, sizeof s - 1, f) : 0;
-    if (f) fclose(f);
-    s[n] = 0;
-    return f ? s : 0;
-}
-static int lines(const char *s) { int n = 0; for (; s && *s; s++) n += *s == '\n'; return n; }
-static int run(int *sent) {
-    int r, started = scrobble_start();
-    if (started <= 0) return started - 10;
-    while (!(r = scrobble_poll(sent))) usleep(1000);
-    assert(!scrobble_poll(sent)); /* reported once */
-    return r;
-}
-static void write_log(int n) {
-    FILE *f = fopen(ROOT "/mnt/mmc/.scrobbler.log", "wb");
-    fputs("#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n", f);
-    for (int i = 0; i < n; i++)
-        fprintf(f, "Art \"%d\" \\ &=+%%\xc3\xa9\t%s\tTitle %d\t%d\t%d\tL\t%d\t\n", i, i % 10 ? "Alb/um" : "", i, i, 200 + i, 1700000000 + i);
-    fputs("Skipped\tA\tT\t\t200\tS\t1700000000\t\njunk\n# a comment\n", f);
-    fclose(f);
-}
-#define LOG ROOT "/mnt/mmc/.scrobbler.log"
-#define HEADER "#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n"
-
-int main(void) {
-    int sent = -1;
-    dump = fopen(ROOT "/requests", "w");
-    setvbuf(dump, 0, _IONBF, 0);
-    assert(!scrobble_ready(NULL) && run(&sent) == -11); /* no accounts: no row, and never an upload */
-    assert(!scrobble_flag("ALBUM_ARTIST")); /* [SCROBBLE] flags: off unless 1 */
-    cfg[5] = "0";
-    assert(!scrobble_flag("ALBUM_ARTIST"));
-    cfg[5] = "1";
-    assert(scrobble_flag("ALBUM_ARTIST") && !scrobble_flag("AUTO") && !scrobble_ready(NULL)); /* not an account */
-    cfg[6] = "1";
-    assert(scrobble_flag("AUTO"));
-    cfg[0] = "tok";
-    assert(scrobble_ready(NULL) == 1);
-    cfg[1] = "u", cfg[2] = "p&w", cfg[3] = "key";
-    assert(scrobble_ready(NULL) == 1); /* Last.fm needs all four */
-    cfg[4] = "sec";
-    assert(scrobble_ready(NULL) == 3);
-    assert(run(&sent) == 1 && !sent && !requests); /* no log: nothing to upload */
-
-    write_log(120);
-    append_at = 0;
-    assert(run(&sent) == 1 && sent == 120 && requests == 7); /* 50, 50, 20 to each, one session */
-    assert(!strcmp(slurp(LOG), HEADER "New\tB\tListen\t\t100\tL\t1700009999\t\n"));
-    char *s = slurp(LOG ".sent");
-    assert(lines(s) == 122 && !strstr(s, "#") && strstr(s, "junk\n"));
-
-    write_log(60); /* ListenBrainz fails the second batch: the first leaves, the rest stays */
-    append_at = -1, fail_at = 10;
-    assert(run(&sent) == -1 && sent == 50);
-    s = slurp(LOG);
-    assert(!strncmp(s, HEADER "Art \"50\"", sizeof HEADER + 7) && lines(s) == 3 + 10 + 3);
-    assert(lines(slurp(LOG ".sent")) == 172);
-
-    char before[1 << 16];
-    strcpy(before, slurp(LOG)); /* no session key: nothing changes */
-    fail_at = -1, no_key = 1;
-    assert(run(&sent) == -1 && !sent && !strcmp(slurp(LOG), before) && lines(slurp(LOG ".sent")) == 172);
-    cfg[3] = 0, no_key = 0; /* An old card CA file is ignored: firmware supplies trust. */
-    fclose(fopen(ROOT "/mnt/mmc/.scrobble.pem", "w"));
-    assert(run(&sent) == 1 && sent == 10 && !strcmp(slurp(LOG), HEADER));
-    /* A log rewrite that fails (a full card) keeps the listens to resend, and .sent gains none. */
-    assert(!mkdir(LOG ".tmp", 0755));
-    write_log(1); strcpy(before, slurp(LOG));
-    assert(run(&sent) == -1 && sent == 1 && !strcmp(slurp(LOG), before) && lines(slurp(LOG ".sent")) == 184);
-    rmdir(LOG ".tmp");
-    /* A full archive must never discard the source listens after network success. */
-    unlink(LOG ".sent"); assert(!symlink("/dev/full", LOG ".sent"));
-    assert(run(&sent) == -1 && sent == 1 && !strcmp(slurp(LOG), before));
-    unlink(LOG ".sent");
-    /* A time that isn't 1-10 digits (a damaged line) is skipped with the junk, never sent raw into the JSON. */
-    FILE *f = fopen(LOG, "wb");
-    fputs(HEADER "Art \"2\" \\ &=+%\xc3\xa9\tAlb/um\tTitle 2\t2\t202\tL\t1700000002x\t\n"
-                 "Art \"1\" \\ &=+%\xc3\xa9\tAlb/um\tTitle 1\t1\t201\tL\t1700000001\t\n", f);
-    fclose(f);
-    assert(run(&sent) == 1 && sent == 1 && !strcmp(slurp(LOG), HEADER));
-    /* A full card on real stdio (a file size limit just past the log): fclose reports the write that
-     * stopped short, and the log is cut back to what it was, or is gone when the listen started it. */
-    struct rlimit was, full;
-    assert(!getrlimit(RLIMIT_FSIZE, &was));
-    full = was, full.rlim_cur = sizeof HEADER + 9;
-    signal(SIGXFSZ, SIG_IGN);
-    const char *listen = "Full\tB\tCard\t\t100\tL\t1700009999\t\n";
-    assert(!setrlimit(RLIMIT_FSIZE, &full) && !scrobble_append(listen, (unsigned)strlen(listen)) && !strcmp(slurp(LOG), HEADER));
-    unlink(LOG);
-    assert(!scrobble_append(listen, (unsigned)strlen(listen)) && access(LOG, 0));
-    assert(!setrlimit(RLIMIT_FSIZE, &was) && scrobble_append(listen, (unsigned)strlen(listen)) && !strcmp(slurp(LOG), HEADER "Full\tB\tCard\t\t100\tL\t1700009999\t\n"));
-    fclose(dump);
-    return 0;
-}
-"""
+SCROBBLE = (HERE/'host_c/peq_scrobble.inc').read_text()
 
 def scrobble_check(tmp):
     """Upload Scrobbles: config, log parsing and batching, the ListenBrainz JSON, the signed Last.fm
@@ -3527,7 +1596,7 @@ def video_check(tmp):
         [0, 0, 131, 3276, 6422, 6553, 36044, 64356, 65536, 65536]
     pcm = (C.c_short * 6)(32767, -32768, 1000, -1000, 1, -1)
     lib.scale(pcm, 6, 65536); assert list(pcm) == [32767, -32768, 1000, -1000, 1, -1]
-    lib.scale(pcm, 5, lib.bt_gain(50)); assert list(pcm) == [3276, -3277, 99, -100, 0, -1]
+    lib.scale(pcm, 5, lib.bt_gain(50)); assert list(pcm) == [3276, -3276, 100, -100, 0, -1]
     lib.scale(pcm, 6, 0); assert list(pcm) == [0] * 6
     # Mono Audio: each frame's mean in both channels, never clipping at the ends.
     pcm = (C.c_short * 8)(32767, 32767, -32768, -32768, 1000, -3000, 7, 0)
@@ -3643,206 +1712,7 @@ def q2spot_check(tmp):
     assert lib.spot_escape(b'abc', out, 3) == -1 and lib.spot_escape(b'%', out, 3) == -1 and lib.spot_escape(b'%', out, 4) == 3
     print('Q2SPOT/1: replies, escapes and malformed input passed.')
 
-TIDAL_DL = r'''#include <assert.h>
-#include <dirent.h>
-#include <errno.h>
-#include <sys/wait.h>
-#include <pthread.h>
-#include <semaphore.h>
-#include <stdarg.h>
-#include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#define tk_snprintf snprintf
-#define pthread_mutex_lock(m) pthread_mutex_lock((pthread_mutex_t *)(m))
-#define pthread_mutex_unlock(m) pthread_mutex_unlock((pthread_mutex_t *)(m))
-#define sem_wait(s) sem_wait((sem_t *)(s))
-#define sem_post(s) sem_post((sem_t *)(s))
-#define ringnav_dark_usleep usleep
-#define I(p, o) (*(int *)((char *)(p) + (o)))
-#define P(p, o) (*(void **)((char *)(p) + (o)))
-#define REC_TIDAL_ID 0
-#define REC_TITLE 0
-#define REC_ARTIST 0
-#define REC_ALBUM 0
-#define REC_COVER 0
-#define fork() (-1) /* tag's ffmpeg: no remux here, the copy stays as downloaded */
-#define child_exit _exit
-#define child_oom_first() ((void)0)
-static int thumb(const char *s, const char *d, int w, int h) { return 0; }
-/* card apps' URL queues (app_urls_play, app_track): built here, not run */
-#define REC_NAME 0
-#define REC_PATH 0
-#define REC_TYPE 0
-#define tk_str_start_with(s, p) (!strncmp(s, p, strlen(p)))
-static unsigned char savestartbt, transposition, tidalfurlstart, isFav_playing;
-static unsigned playback_loads;
-static int networkGetConnectStatus(void) { return 0; }
-static int mclStop(void) { return 0; }
-static void *song_list(void) { return 0; }
-static void _deque_push_back(void *q, void *r) {}
-static void deque_destroy(void *q) {}
-static void play_folder(void *q, int i, int cls) {}
-static int card_path(const char *s) { return 1; }
-static long file_size(const char *p) { return -1; }
-static int ff_reap(int pid, unsigned *left) { return -1; }
-static int quality = 27; static void *queue;
-#define tidalStreamingLevelNow (&quality)
-#define tidalStreamingLevelNext (&quality)
-/* Download All's (tidal_all, tidal_poll; test/fw/test_tidal.py runs them): what they reach, here only so tidal.c builds */
-static unsigned char g_backlight_status, tidal_id_mutex[24];
-static char tidal_song_id[0x400];
-#define tidalmutex tidal_id_mutex
-#define tidalsongid tidal_song_id
-static void toast(const char *text) {}
-#define tr(en) (en) /* language.c's, with no language: English */
-static void reset_poweroptions_timer(int standby, int off, int screen) {}
-static void tidal_all_show(void) {}
-static void *read_all(const char *path, unsigned max, unsigned *size) { *size = 0; return NULL; }
-static int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write) { return 0; }
-#define mcl_pdeqplaylist (&queue)
-static void *queue_now(unsigned *pos, unsigned *n) { *pos = *n = 0; return 0; }
-static int play_type;
-#define MCL_TYPE (&play_type)
-static int addon_fav(const char *id, const char *kind, const char *key, int on) { return 0; }
-static int addon_wake(const char *id) { return 0; }
-static int addon_answers(const char *id) { return 1; }
-enum { OWNER_LOCAL = 1 };
-static int media_owner(void) { return 1; }
-static int media_playing(void) { return 0; }
-static int addon_game_audio(void) { return 0; }
-static _Atomic int status = 1, gate, performing, performs, ended, polls, hold, parked;
-static _Atomic unsigned long long clk = 1000;
-static char last[64];
-static int mclGetPlayStatus(void) { ++polls; return status; }
-static unsigned long long now_ms(void) { return clk; }
-static unsigned time_now_ms(void) { return (unsigned)clk; }
-static void sleep_ms(unsigned ms) { usleep(ms * 1000); }
-/* stTidalTracks as on MIPS: total, limit, offset and the deque at byte 12, here rows' address. */
-static unsigned char tracks[24], tidal_albuminfo_thread_run, tidal_collection_thread_run;
-static int rows, runs, fail_at, reopen_at;
-#define stTidalTracks tracks
-static int deque_size(void *q) { return q == &rows ? rows : 0; }
-static void *deque_at(void *q, unsigned i) { return 0; }
-/* a stock list thread only saves the reply; its page's parser appends what the file holds, so a
- * reply left from the last page would append that page again */
-static int page(void) { /* the page at the offset, unless scripted to fail */
-    if (++runs == reopen_at) I(tracks, 8) = 0;
-    char p[32]; snprintf(p, sizeof p, "/tmp/tidal_%u", (unsigned)pthread_self());
-    FILE *f = runs != fail_at ? fopen(p, "w") : 0;
-    if (f) fputs("{}", f), fclose(f);
-    return 0;
-}
-static int parse(const char *path) {
-    char want[32]; snprintf(want, sizeof want, "/tmp/tidal_%u", (unsigned)pthread_self()); assert(!strcmp(path, want));
-    if (access(path, 0)) return -1;
-    rows = I(tracks, 8) + I(tracks, 4) < I(tracks, 0) ? I(tracks, 8) + I(tracks, 4) : I(tracks, 0);
-    return 1;
-}
-#define parseTidalPlaylistDetailJson parse
-#define parseTidalAlbumDetailJson parse
-#define parseTidalColTracksJson parse
-static int stubbed(void) { /* the page's own parse is left an empty reply; removes it */
-    char p[32], b[32] = ""; snprintf(p, sizeof p, "/tmp/tidal_%u", (unsigned)pthread_self());
-    FILE *f = fopen(p, "r"); if (!f) return 0;
-    fgets(b, sizeof b, f); fclose(f); remove(p); return !strcmp(b, "{\"items\":[]}");
-}
-int stock_tidalplaylist_trampoline(void *id) { assert(id == &runs); return page(); }
-int stock_tidalalbum_trampoline(void *id) { return page(); }
-int stock_tidalfavs_trampoline(void *offset) { assert((long)offset == I(tracks, 8)); return page(); }
-static void list(int total, int offset, int fail, int reopen) {
-    I(tracks, 0) = total, I(tracks, 4) = 50, I(tracks, 8) = offset, P(tracks, 12) = &rows;
-    rows = offset, runs = 0, fail_at = fail, reopen_at = reopen;
-    tidal_albuminfo_thread_run = tidal_collection_thread_run = 1;
-}
-static void headset_manual(void) {}
-static int card_space(const char *d) { return 1; }
-static int stream_cache(void) { return 2; }
-int stock_tidal_trampoline(const char *u) { return 0; }
-int stock_tidaltrack_trampoline(void *a, void *b, void *c, void *d) { return 0; }
-static int __xstat(int v, const char *p, unsigned *st) {
-    struct stat s; if (stat(p, &s)) return -1; st[12] = s.st_size, st[16] = s.st_mtime; return 0;
-}
-typedef unsigned (*sink_t)(const void *, unsigned, unsigned, void *);
-typedef int (*prog_t)(void *, long long, long long, long long, long long);
-static struct { sink_t sink; void *data; prog_t prog; void *pdata; const char *url; } h;
-static void *curl_easy_init(void) { return &h; }
-static int curl_easy_setopt(void *c, int o, ...) {
-    va_list ap; va_start(ap, o);
-    if (o == 10002) h.url = va_arg(ap, const char *);
-    if (o == 20011) h.sink = va_arg(ap, sink_t);
-    if (o == 10001) h.data = va_arg(ap, void *);
-    if (o == 20219) h.prog = va_arg(ap, prog_t);
-    if (o == 10057) h.pdata = va_arg(ap, void *);
-    va_end(ap); return 0;
-}
-static int curl_easy_perform(void *c) {
-    snprintf(last, sizeof last, "%s", h.url); ++performs; performing = 1;
-    while (gate) {
-        while (hold) { parked = 1; usleep(1000); } /* held between two progress calls (park) */
-        parked = 0;
-        if (h.prog(h.pdata, 0, 0, 0, 0)) { performing = 0; return 42; } else usleep(1000);
-    }
-    h.sink("data", 1, 4, h.data); performing = 0; return 0;
-}
-static int curl_easy_getinfo(void *c, int i, long *code) { *code = 200; return 0; }
-static void curl_easy_cleanup(void *c) { }
-static unsigned curl_save(const void *d, unsigned size, unsigned n, void *f) { return fwrite(d, size, n, f) * size; } /* netupdate.c's */
-static int renamed(const char *a, const char *b) { int r = rename(a, b); ++ended; return r; }
-static int unlinked(const char *p) { int r = unlink(p); ++ended; return r; }
-#define rename renamed
-#define unlink unlinked
-#include "card_sync.h"
-TIDAL_SOURCE
-static void wait_for(_Atomic int *v, int want) { for (int i = 0; i < 3000 && *v != want; i++) usleep(1000); assert(*v == want); }
-static int has(const char *id) { char p[300]; snprintf(p, sizeof p, TIDAL_DIR "/%s-27.flac", id); return !access(p, 0); }
-static void play(const char *id) { char u[64]; snprintf(u, sizeof u, "https://x/%s.flac", id); tidal_play(u, id, 0); }
-static void finish(int n) { usleep(20000); gate = 0; wait_for(&ended, n); usleep(20000); }
-/* The transfer has asked the play status since this call. progress() reads the clock before it asks, so the stop it
- * stamps or measures then is at the clock as it was: no sleep is long enough for that on a loaded machine. */
-static void polled(void) { int n = polls; for (int i = 0; i < 3000 && polls == n; i++) usleep(1000); assert(polls != n); }
-/* The transfer held between two progress calls until hold = 0, so the test's calls all run before its next progress() call. */
-static void park(void) { hold = 1; wait_for(&parked, 1); }
-int main(void) {
-    gate = 1; play("A"); wait_for(&performing, 1); /* stopped 2.5 s between tracks, then playing: kept */
-    polled(); clk += 2500; polled(); polled(); status = 2; finish(1); assert(has("A"));
-    gate = 1; play("B"); wait_for(&performing, 1); /* stopped 3 s: Stop, dropped */
-    status = 1; polled(); clk += 3001; wait_for(&ended, 2); assert(!has("B"));
-    status = 2; gate = 1; play("C"); wait_for(&performing, 1); /* the same id again: one transfer */
-    play("C"); finish(3); assert(has("C") && performs == 3);
-    gate = 1; play("D"); wait_for(&performing, 1); /* a skip: D dropped, the same worker takes E */
-    play("E"); wait_for(&ended, 4); wait_for(&performing, 1); assert(!strcmp(last, "https://x/E.flac"));
-    finish(5); assert(!has("D") && has("E"));
-    gate = 1; play("F"); wait_for(&performing, 1); /* G's job overtaken by a cached play: dropped */
-    park(); play("G"); play("A"); hold = 0; /* both before the transfer looks: else it may start G's first */
-    finish(6); usleep(50000); assert(!has("F") && !has("G") && performs == 6);
-    /* Clear All under a running download: every file but .cache-size goes, and the copy that then
-     * finishes is dropped, not renamed into place. */
-    FILE *f = fopen(TIDAL_DIR "/.cache-size", "w"); fputs("2048M", f); fclose(f);
-    gate = 1; play("H"); wait_for(&performing, 1);
-    park(); tidal_clear(); int e = ended; hold = 0; /* read before the transfer's own drop is counted */
-    wait_for(&performing, 0); /* Clear All stopped it itself */
-    finish(e + 1);
-    int left = 0; DIR *d = opendir(TIDAL_DIR);
-    for (struct dirent *x; (x = readdir(d));) left += strcmp(x->d_name, ".") && strcmp(x->d_name, "..");
-    closedir(d); assert(left == 1 && !access(TIDAL_DIR "/.cache-size", 0) && !has("H"));
-    /* Track lists: every page, then the done flag; a failed page or a re-open ends the run. */
-    list(120, 0, 0, 0); ringnav_tidal_playlist(&runs);
-    assert(rows == 120 && runs == 3 && I(tracks, 8) == 100 && tidal_albuminfo_thread_run == 2 && stubbed());
-    list(50, 0, 0, 0); ringnav_tidal_album(0); assert(rows == 50 && runs == 1 && I(tracks, 8) == 0 && stubbed());
-    list(300, 0, 2, 0); ringnav_tidal_album(0); assert(rows == 50 && runs == 2 && tidal_albuminfo_thread_run == 2 && stubbed());
-    list(300, 0, 1, 0); ringnav_tidal_album(0); assert(rows == 0 && runs == 1 && !stubbed()); /* stock's own error */
-    list(300, 0, 0, 2); ringnav_tidal_playlist(&runs); assert(runs == 2 && stubbed());
-    list(5000, 0, 0, 0); ringnav_tidal_playlist(&runs); assert(rows == 2000 && runs == 40 && stubbed());
-    /* favourites from the scroll handler's second page: the offset is the thread's argument */
-    list(175, 50, 0, 0); ringnav_tidal_favs((void *)50L);
-    assert(rows == 175 && runs == 3 && I(tracks, 8) == 150 && tidal_collection_thread_run == 2 && stubbed());
-    return 0;
-}
-'''
+TIDAL_DL = (HERE/'host_c/peq_tidal_dl.inc').read_text()
 
 SHELF_SHIM = r"""
 #include <stdio.h>
@@ -4255,10 +2125,12 @@ if __name__ == '__main__':
         parser_check(lib, tmp)
         dsp_check(lib)
         crossfeed_check(tmp)
+        width_tail_check(tmp)
         night_check(tmp)
         eq3_check(lib, tmp)
         editor_check(lib, tmp)
         output_check(tmp)
+        surround_check()
         player_check(tmp)
         visualizer_check(tmp)
         scrobble_check(tmp)

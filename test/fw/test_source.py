@@ -8,7 +8,9 @@ import re
 import pytest
 
 from conftest import O, ROOT, Config, block, key_event
-from test_addon import CardGame, Page, ap, card, scan
+from test_addon import ap, card, scan
+from test_addon_games import CardGame
+from test_addon_page import Page
 from test_nav_loop import jpeg
 
 class Widgets:
@@ -734,7 +736,7 @@ def test_an_output_change_while_it_plays_rewrites_the_out_file_once_and_tells_th
 @pytest.mark.parametrize('level, gain', [(0, 100), (128, VOLUME)], ids=['the headset keeps it', 'no absolute volume'])
 def test_a_source_on_bluetooth_gets_full_gain_while_the_headset_has_the_volume(fw, level, gain):
     """The app's file (its sink's device and volume) and the sink that plays already: 100, never the volume twice."""
-    from test_nav_loop import Headset, bt_link
+    from test_output_volume import Headset, bt_link
     bt_link(fw)
     src, headset = playing(fw), Headset(fw, level)
     src.way = 1

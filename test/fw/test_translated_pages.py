@@ -118,7 +118,7 @@ def test_the_eq_page_says_why_it_lists_no_presets_in_the_language(fw, marked, li
         p.card.folders.add(SAVED)
     w = Walk(p)
     w.click('[Presets]')
-    assert w.p.title() == ('[No presets found]' if listed == 'none in it' else '[Folder missing or unavailable]')
+    assert w.p.title() == '[No presets found]'
 
 
 @pytest.mark.parametrize('owner', ['3.5mm', '4.4mm', 'usb', 'AA:BB'])

@@ -624,6 +624,18 @@ class Paint:
         return canvas
 
 
+def test_rounded_battery_fits_the_slot_and_fills_from_the_left(fw, st, ui, ct):
+    theme(fw, st, BATTERY=0)
+    ct('raised', C.c_int).value = 1
+    bar = Bar(fw, ui)
+    paint = Paint(fw, ui, bar)
+    for level, width in [(1, 2), (50, 9), (100, 18)]:
+        canvas = paint(f'{level}%')
+        assert slot_width(ui, bar) == 26
+        assert any(x == 3 and w == width and c == 0xffffffff for x, y, w, h, c in canvas.rects)
+        assert all(0 <= x < x + w <= 26 for x, y, w, h, c in canvas.rects)
+
+
 def test_percent_alone_is_the_level_and_a_percent_sign_centred_in_the_slot(fw, st, ui):
     theme(fw, st, BATTERY=1)
     bar = Bar(fw, ui)
@@ -1140,6 +1152,30 @@ def test_classics_home_clock_uses_the_titles_left_edge_only_on_home(fw, st, ui):
     assert ui.prop(bar.clock, b'style:disable:text_align_h') == b'center'
 
 
+def test_only_the_visible_split_cover_moves_the_clock_to_the_right(fw, st, ui):
+    from test_coverflow import Home
+    theme(fw, st, TIMETITLE=1)
+    bar = Bar(fw, ui, title=True)
+    st.bar_title = bar.title
+    bar.sync()
+    home = fw.var('coverflow_home__home', Home)
+    home.win, home.art, home.blur = window(ui, 'home_page'), bar.slot, 1
+    bar_title(fw, bar, home.win)
+    assert ui.box(bar.clock)[0] >= 187 and ui.prop(bar.clock, b'style:disable:text_align_h') == b'right'
+    x = ui.box(bar.clock)[0]
+    ui.run_all('bar_repaint')
+    ui.shown[bar.wifi] = 1
+    bar.sync()
+    bar_title(fw, bar, home.win)
+    assert ui.box(bar.clock)[0] < x and len(ui.due('bar_repaint')) == 1
+    ui.run_all('bar_repaint')
+    bar_title(fw, bar, home.win)
+    assert not ui.due('bar_repaint')
+    home.blur = None
+    bar_title(fw, bar, home.win)
+    assert ui.box(bar.clock)[0] == 150 and ui.prop(bar.clock, b'style:disable:text_align_h') == b'center'
+
+
 def test_with_time_in_title_on_the_clock_stays(fw, st, ui):
     theme(fw, st, TIMETITLE=1)
     bar = Bar(fw, ui)
@@ -1166,7 +1202,8 @@ def test_the_bar_names_the_page_in_front(fw, st, ui, name, navbar, want):
 
 
 def test_a_card_themes_caps_bar_names_the_page_in_capitals_once(fw, st, ui):
-    from test_nav_loop import Card, Clock
+    from test_nav_loop import Clock
+    from test_system import Card
     Clock(fw)
     Card(fw, {'/mnt/data/q2pod-theme': b'q2theme 1\ncaps bar\nend\n'})
     theme(fw, st, TIMETITLE=0)
@@ -2611,6 +2648,20 @@ def test_a_drag_holds_the_lyrics_and_a_tap_holds_nothing(fw, ui, mcl, st):
     assert st.lyric_held == 1 and lyr.settle() == at + 70
 
 
+def test_a_touch_that_began_on_another_page_holds_nothing(fw, ui, mcl, st):
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st, sec=35, page=0)
+    lyr.poll(1)
+    lyr.pressed = 1
+    lyr.poll(1)
+    ui.ints[lyr.slide, b'value'] = 1  # the swipe brings the lyrics in under the finger
+    lyr.poll(1)
+    lyr.pressed = 0
+    lyr.poll(1)
+    lyr.sec = 75
+    assert st.lyric_held == 0 and lyr.settle() == centre(7)
+
+
 def test_a_swipe_away_and_back_keeps_the_hold_and_a_new_song_starts_at_the_top(fw, ui, mcl, st, wheel):
     theme(fw, st, CLASSIC)
     lyr = Lyrics(fw, ui, mcl, st, sec=35)
@@ -2817,6 +2868,26 @@ def test_full_screen_lyrics_end_with_a_swipe_or_off_their_page(fw, ui, mcl, st, 
     else:
         Lyrics(fw, ui, mcl, st, sec=35)
     assert st.np_full == 0 and ui.box(lyr.col)[::2] == (80, 225)
+
+
+@pytest.mark.parametrize('away', ['a window over the page', 'a dark screen'])
+@pytest.mark.parametrize('t, centred', [(MINIMAL, 1), (CLASSIC, 0)], ids=['Centred', 'iPod'])
+def test_full_screen_lyrics_stay_under_another_window_and_a_dark_screen(fw, ui, mcl, st, t, centred, away):
+    theme(fw, st, t, NPCENTRED=centred, CLASSIC_NP=centred)
+    lyr = Lyrics(fw, ui, mcl, st, sec=35)
+    tap(ui, lyr.lyric, O['EVT_POINTER_DOWN'], 100, 100)
+    tap(ui, lyr.lyric, O['EVT_POINTER_UP_BEFORE'], 100, 100)
+    full, col, top = st.np_full, ui.box(lyr.col), ui.top
+    lit = fw.var('g_backlight_status', C.c_ubyte)
+    assert full
+    if away == 'a dark screen':
+        lit.value = 0
+    else:
+        ui.top = lyr.win + 1
+    lyr.poll(8, ms=250)
+    assert st.np_full == full
+    ui.top, lit.value, lyr.sec = top, 1, 75
+    assert lyr.settle() == centre(7) and st.np_full == full and ui.box(lyr.col) == col
 
 
 def test_without_lyrics_a_tap_stays_in_the_column(fw, ui, mcl, st):

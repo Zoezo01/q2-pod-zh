@@ -487,9 +487,10 @@ def test_outlines_a_space_is_an_advance_with_no_polygon():
 def test_every_literal_corner_radius_is_in_the_table():
     source = ''.join(p.read_text() for p in sorted((pathlib.Path(__file__).parents[2] / 'patch').glob('*.c')))
     def literal(names):
-        return {int(r) for r in re.findall(rf'(?:{names})\([^;]*?,\s*(\d+)(?:,[^;]*?)?\);', source)}
-    radii = literal('paint_round_rows|round_row|row_below|inset_top|round_ring')
-    radii.update(int(r) for r in re.findall(r'\bround_fill\([^;]*,\s*(\d+)\);', source))
+        # The third argument is the radius. A literal after it can be a row number.
+        return {int(r) for r in re.findall(rf'\b(?:{names})\([^,;]*,[^,;]*,\s*(\d+),', source)}
+    radii = literal('round_row|row_below|inset_top|round_ring')
+    radii.update(int(r) for r in re.findall(r'\b(?:round_fill|paint_round_rows|raised_button)\([^;]*,\s*(\d+)\);', source))
     assert radii and radii <= set(art.CORNERS)
     assert {r - 1 for r in literal('round_ring')} <= set(art.CORNERS)  # a ring reads its radius less one too
     lit = {int(r) for r in re.findall(r'cover_of\((\d+)\)', source)}

@@ -190,10 +190,12 @@ zero_tail = bytearray(h)
 zero_tail[69:72] = ((576 << 12) | 529).to_bytes(3, 'big')
 tr = track(0, zero_tail)
 counts = imports_called.copy()
-assert feed(tr, pcm[:2048*8]) == b''
-assert feed(tr, pcm[2048*8:]) == pcm[2257*8:]
+SEEKED = 0xb121a0  # stock's seek sets it: kept through a block trimmed to nothing, then up for one block
+w(SEEKED, 1)
+assert feed(tr, pcm[:2048*8]) == b'' and r(SEEKED) and not r(syms['sought'])
+assert feed(tr, pcm[2048*8:]) == pcm[2257*8:] and not r(SEEKED) and r(syms['sought'])
 for _ in range(20):
-    assert feed(tr, pcm) == pcm
+    assert feed(tr, pcm) == pcm and not r(syms['sought'])
 for name in ('calloc', 'realloc', 'memcpy', 'memmove'):
     assert imports_called[name] == counts[name], (name, imports_called, counts)
 assert imports_called['read'] == counts['read'] + 2  # the first frame and the file's last bytes, once

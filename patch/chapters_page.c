@@ -33,6 +33,8 @@ static int chapter_pick(void *ctx, event_t *event) {
         unsigned at, n;
         void *r = queue_now(&at, &n);
         st.ch_key = listen_key(r);
+        /* a settled track's place from now on, for a stop before the next poll */
+        if (st.rs_long && st.rs_key == st.ch_key) st.rs_sec = st.ch->rows[i].sec;
         st.rs_pending = 0;
         st.rs_go_key = 0;
         np_seek(st.ch_track, st.ch->rows[i].sec);

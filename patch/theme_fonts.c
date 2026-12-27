@@ -72,7 +72,8 @@ void face_states(widget_t *w, const char *face, int px) {
 const char *const font_faces[] = { "default", "bold", "classic-light" }; /* [FONT_*] */
 int theme_font(widget_t *w, int role, int was) {
     const theme_t *T = theme();
-    return font_as(w, w ? T->font[role] : FONT_DEFAULT, T->font_px[role], role, was);
+    int face = role == ROLE_HOME && card_theme_raised() ? FONT_BOLD : T->font[role];
+    return font_as(w, w ? face : FONT_DEFAULT, T->font_px[role], role, was);
 }
 /* theme_font's answer for a face and px the caller picks (Centred Now Playing's bold title) */
 int font_as(widget_t *w, int face, int px, int role, int was) {

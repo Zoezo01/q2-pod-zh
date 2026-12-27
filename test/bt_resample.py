@@ -4,7 +4,7 @@ lavcresample and libswresample under Unicorn.
 
 A tone split across two files comes out of two instances exactly as one instance plays it whole
 at AAC/SBC's 48 kHz and LDAC's 96 kHz. Stock's (and a skip mid-track, a rate change or a pause)
-start the second from a fresh resampler, which loses the first's tail.
+start the second from a fresh resampler, which loses the first's tail. So does a seek, in the same instance.
 Then a USB DAC's and Bluetooth's init across a change (ao_init): a repeated request asks for what it negotiated.
 Then the wired outputs' start (dac_*): at stock's own unmute sites a press writes silence, once, before audio flows.
 Then the old track's end (ao_uninit, ao_init): a natural change that reopens drains, mutes, reopens, unmutes and waits;
@@ -25,6 +25,7 @@ raw = (out/'hciplayer').read_bytes()
 ps = symbols(out/'peq.elf')
 assert struct.unpack_from('<I', raw, fileoff(raw, RS_OPEN_SLOT))[0] == ps['rs_open']
 INFO = RS_OPEN_SLOT - 20
+STOP, NEXT, SEEKED = 0xb122b0, 0xb122ac, 0xb121a0  # SEEKED: stock's seek sets it
 
 u = player(raw)
 imports = stubs(u, out/'hciplayer', STUBS)
@@ -45,6 +46,7 @@ w, r, a, f12, cstr, call = helpers(u)
 def alloc(n, align=16):
     p = (heap[0] + align - 1) & ~(align - 1)
     heap[0] = p + n
+    assert heap[0] < STACK - 0x10000, 'the heap reached the stack'
     u.mem_write(p, bytes(n))
     return p
 MATH = {'sin': math.sin, 'cos': math.cos, 'exp': math.exp, 'floor': math.floor, 'ceil': math.ceil,
@@ -125,24 +127,28 @@ def instance(rate, output_rate, open_fn):
     return af
 
 def play(af, pcm, block=4096):
-    got = b''
+    """pcm through mp3_filter and stock's af_play, with af alone in the chain."""
+    got, chain, sh = b'', alloc(8), alloc(256)
+    w(chain, af, af)
     for at in range(0, len(pcm), block):
         chunk = pcm[at:at + block]
         buf, data = alloc(len(chunk)), alloc(24)
         u.mem_write(buf, chunk)
         w(data, buf, len(chunk), 0, 2, 9, 2)
-        result = call(r(af + 12), af, data)
+        result = call(ps['mp3_filter'], chain, data, sh)
         got += bytes(u.mem_read(r(result), r(result + 4)))
     return got
 
-def tone(rate, frames): return b''.join(struct.pack('<hh', s, s) for s in (int(16000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(frames)))
+def tone(rate, frames, hz=220): return b''.join(struct.pack('<hh', s, s) for s in (int(16000 * math.sin(2 * math.pi * hz * i / rate)) for i in range(frames)))
 
-def change(first, second, rate, output_rate, rate2=None, ending=1, pause=0, open_fn=ps['rs_open']):
+def change(first, second, rate, output_rate, rate2=None, ending=1, pause=0, open_fn=ps['rs_open'], flag=None):
     """first through one instance, then second through the next one, as at a track change."""
     old = instance(rate, output_rate, open_fn)
     got = play(old, first)
     u.mem_write(ps['rs_end'], struct.pack('<q', clock[0] * ending))  # the last block near its end
+    if flag: w(flag, 1)
     call(r(old + 8), old)
+    if flag: w(flag, 0)
     new = instance(rate2 or rate, output_rate, open_fn)
     clock[0] += pause
     return got, play(new, second)
@@ -157,17 +163,36 @@ for rate, output_rate in ((96000, 48000), (44100, 48000), (44100, 96000), (48000
     x, y = change(first, second, rate, output_rate)
     assert x + y == whole, (rate, output_rate, len(x + y), len(whole))
     # Stock's own open loses the first file's tail and resets the second file's phase.
+    stock = play(instance(rate, output_rate, RS_OPEN), pcm)
     x, y = change(first, second, rate, output_rate, open_fn=RS_OPEN)
-    lost = (len(whole) - len(x + y)) // 4
-    assert lost > 0 and y == fresh and x == whole[:len(x)], (rate, output_rate, lost)
+    lost = (len(stock) - len(x + y)) // 4
+    assert lost > 0 and x == stock[:len(x)], (rate, output_rate, lost)
+    assert y == play(instance(rate, output_rate, RS_OPEN), second), (rate, output_rate)
     # A skip, a pause past CARRY_STALE_NS, or another input rate starts fresh.
     assert change(first, second, rate, output_rate, ending=0)[1] == fresh
+    for flag in (NEXT, STOP):  # even in the last two seconds
+        assert change(first, second, rate, output_rate, flag=flag)[1] == fresh
     assert change(first, second, rate, output_rate, pause=4 * 10**9)[1] == fresh
+    # A seek in the track starts fresh, once.
+    af = instance(rate, output_rate, ps['rs_open'])
+    before = play(af, first)
+    w(SEEKED, 1)
+    assert before + play(af, second) == whole[:len(before)] + fresh and not r(SEEKED), (rate, output_rate)
     rate2 = 88200 if rate == 44100 else 44100
     other = tone(rate2, 8192)
     assert change(first, other, rate, output_rate, rate2=rate2)[1] == play(instance(rate2, output_rate, ps['rs_open']), other)
     print(f'Bluetooth resampler {rate}->{output_rate}: continuous samples across a change '
-          f'(stock loses {lost} frames); skip, pause and input-rate change start fresh.')
+          f'(stock loses {lost} frames); skip, seek, pause and input-rate change start fresh.')
+
+# The treble (rs_open's filter): 18 kHz keeps its level, where stock's filter takes 3 dB off it.
+def loss(rate, output_rate, open_fn):
+    got = play(instance(rate, output_rate, open_fn), tone(rate, 8192, 18000))
+    left = [s for s, _ in struct.iter_unpack('<hh', got)][500:-500]
+    return -20 * math.log10(math.sqrt(2 * sum(s * s for s in left) / len(left)) / 16000)
+for rate, output_rate in ((44100, 48000), (96000, 48000)):
+    ours, stocks = loss(rate, output_rate, ps['rs_open']), loss(rate, output_rate, RS_OPEN)
+    assert abs(ours) < 0.1 and stocks > 2.5, (rate, output_rate, ours, stocks)
+print('Bluetooth resampler: 18 kHz keeps its level to 48 kHz.')
 
 # A USB DAC's init across a change (patch/peq_player.c ao_init, on ao_alsa's init slot). The stub is
 # stock's init as a DAC: it keeps the PCM open when the request equals the saved triple (the last
@@ -351,7 +376,7 @@ print('Wired start: a press writes silence once before audio flows; a natural ch
 # rate (snd_pcm_ioplug_set_param_minmax(HW_RATE, sampling, sampling)) and resampling is off, so set_rate_near
 # lands on it; plug converts the format. A call's name and arguments go in `alsa` in order.
 u.hook_del(init_hook)
-SET_RATE_NEAR, S16LE, GAPLESS, DSD_FILE, STOP, NEXT = 'snd_pcm_hw_params_set_rate_near', 9, 0xb12298, 0xb1229c, 0xb122b0, 0xb122ac
+SET_RATE_NEAR, S16LE, GAPLESS, DSD_FILE = 'snd_pcm_hw_params_set_rate_near', 9, 0xb12298, 0xb1229c
 TRIPLE, BT = (0xafb5a8, 0xafb5ac, 0xafb5a4), 1
 alsa, pcm_state, pcm_seen, queries = [], [2], [2], []  # the ioplug's real state, and what snd_pcm_state last showed
 transport = [48000]
@@ -800,6 +825,13 @@ w(NEXT, 0)
 cold(44100); pressed(NEXT); w(NEXT, 0)
 got = nxt(); assert got == [*JACK, PREROLL], got
 got = nxt(); assert got == [], got
+# Bluetooth, a preload asked for too late: the triple stays, so the PCM does, dry or not. What the filters
+# saved crosses only into a PCM still playing.
+for state, gapless, calls, kept in ((3, 1, [], 7), (4, 1, [], 0), (3, 0, [DRAIN, CLOSE, OPEN], 0)):  # RUNNING, XRUN, Gapless off
+    begin(BT, 48000, gapless=gapless, answer=48000); w(PRELOADED, 1); file_end_section(); end(1)
+    w(ps['last_id'], 7); pcm_state[0] = state
+    assert nxt(48000) == calls and r(ps['last_id']) == kept, (state, gapless)
+    pcm_state[0] = 2
 # Bluetooth and USB: demo's mute is way 0's only (0x5c33ec tests its output way), so no mark is looked for and the same
 # format stays open with any word or none. A press's stamp, too: it hears the buffer's rest first (the limit in
 # docs/internals.md). LDAC's answer and AAC's and SBC's 48 kHz both meet the compare; neither way waits for a line.

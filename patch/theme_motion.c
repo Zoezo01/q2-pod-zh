@@ -31,7 +31,7 @@ static struct {
     } l;
     unsigned *pic, *play;
     unsigned timer, last, loop, once, blink, once_n;
-    unsigned char frame[TM_ROWS], places[TM_ROWS], off, busy;
+    unsigned char frame[TM_ROWS], places[TM_ROWS], off, busy, interval;
     int sel, left;
     widget_t *list, *win, *left_w;
     rect_t sel_r, list_r;
@@ -111,12 +111,18 @@ static int on_art(widget_t *top) {
            card_playing_layout() && !(st.np_slide && widget_get_prop_int(st.np_slide, "value", 0));
 }
 static int tick(const void *unused);
-/* The timer, unless it runs, its clock from now (visualizer.c's arm). */
-static void arm(void) {
-    if (tm.timer) return;
-    tm.last = time_now_ms();
-    tm.timer = timer_add(tick, 0, TM_TICK_MS);
+/* Keep the fastest requested pace while an interaction runs. A playhead
+ * alone needs far fewer wakeups than the brief glide or release. */
+int theme_motion_arm(unsigned ms) {
+    if (tm.timer && ms < tm.interval) stop_timer(&tm.timer);
+    if (!tm.timer) {
+        tm.last = time_now_ms();
+        tm.interval = (unsigned char)ms;
+        tm.timer = timer_add(tick, 0, ms);
+    }
+    return tm.timer != 0;
 }
+static void arm(void) { theme_motion_arm(TM_TICK_MS); }
 /* Row r's place k (0, or 2 for its second) in w: a cell from playing.png's top left as tp_draw
  * centres it, in w's coordinates. */
 static rect_t place(widget_t *w, int r, int k) {
@@ -274,6 +280,16 @@ static int tick(const void *unused) {
     if ((half > 0) != tm.off) {
         tm.off = half > 0;
         if (front) widget_invalidate_force(top, &tm.sel_r);
+    }
+    if (card_theme_glass()) {
+        unsigned ms = glass_tick(top, now);
+        if (more && (!ms || TM_TICK_MS < ms)) ms = TM_TICK_MS;
+        if (ms && ms != tm.interval) {
+            tm.timer = 0;
+            theme_motion_arm(ms);
+            return 7; /* the slower timer takes over */
+        }
+        more = ms != 0;
     }
     if (!more) tm.timer = 0;
     return more ? 8 : 7; /* RET_REPEAT, RET_REMOVE */

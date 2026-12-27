@@ -288,6 +288,7 @@ void eq_output(const char *key) {
     int slot = eq_read(to, &next, &fails);
     if (!slot) return;
     fails = 0;
+    if (ui.page) end_comparison(1); /* the page's own: Off to Off below tells the player nothing */
     if (!sound_eq_close() || !eq_file(&now)) return;
     if (slot < 0) next = now;
     /* Off to Off is silent, so the filter stays out of the chain (peq_chain may still want it). */
@@ -521,9 +522,7 @@ static void list_files(const char *folder, const char *extension) {
     ui.count = 0;
     void *dir = opendir(folder);
     if (!dir) {
-        /* Before the first save there may be no folder. Simple still has its stock presets. */
-        if (!ui.from_simple || !card_absent(folder))
-            snprintf(ui.status, sizeof(ui.status), "%s", tr("Folder missing or unavailable"));
+        snprintf(ui.status, sizeof(ui.status), "%s", tr("Folder missing or unavailable"));
         return;
     }
     struct dirent *entry;
@@ -531,7 +530,7 @@ static void list_files(const char *folder, const char *extension) {
         const char *name = entry->d_name;
         unsigned n = strlen(name), e = strlen(extension);
         if (entry->d_type != 8 && entry->d_type != 0) continue;
-        if (n <= e || n >= 256 || strcmp(name + n - e, extension)) continue;
+        if (n <= e || n >= 256 || strcasecmp(name + n - e, extension)) continue;
         if (name[0] == '.' && name[1] == '_')
             continue; /* macOS's ._ copy beside each file: not a preset */
         if (ui.count == ui.capacity) {
@@ -607,7 +606,6 @@ static void import_all(void) {
 static void export_all(void) {
     ringnav_wdt_long();
     unsigned made = 0, kept = 0, bad = 0;
-    mkdir(PEQ_SAVED, 0700); /* none saved yet: No presets found, as the list says */
     list_files(PEQ_SAVED, ".peq");
     if (!ui.count) return; /* list_files said why */
     if (!card_mounted()) {
@@ -855,17 +853,16 @@ static void e3_show(void);
 /* Return on a screen under the main one: the screen it was opened from. 0 on the main one. */
 static int step_back(void) {
     if (ui.screen == HOME) return 0;
-    if (ui.screen == PICK)
+    if (ui.screen == CONFIRM)
+        ui.screen = ui.previous;
+    else if (ui.screen == PICK)
         ui.screen = ui.pick == GAIN ? BAND : ui.pick == STEREO_WIDTH ? SAVES : HOME;
     else if (ui.screen == ADJUST)
         ui.screen = BAND;
     else if (ui.screen == NAMING)
         ui.screen = RENAMES;
     else
-        ui.screen = ui.from_simple || ui.screen == BAND || ui.screen == PRESETS ||
-                            (ui.screen == CONFIRM && ui.previous == HOME)
-                        ? HOME
-                        : PRESETS;
+        ui.screen = ui.from_simple || ui.screen == BAND || ui.screen == PRESETS ? HOME : PRESETS;
     return 1;
 }
 
@@ -1298,6 +1295,7 @@ static int screen_rows(widget_t *view, int rh, int fresh, int *offset) {
             row_dim(view, n++, tr("Rename a preset"), 0, RENAME, INTO);
             row_dim(view, n++, tr("Delete a preset"), 0, DELETE, INTO);
         }
+        if (ui.screen != IMPORTS) mkdir(PEQ_SAVED, 0700); /* none saved yet: No presets found */
         list_files(ui.screen == IMPORTS ? PEQ_IMPORT : PEQ_SAVED,
                    ui.screen == IMPORTS ? ".txt" : ".peq");
         int last = ui.count ? (ui.count - 1) / FILE_PAGE : 0;

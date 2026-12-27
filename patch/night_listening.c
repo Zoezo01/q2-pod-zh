@@ -53,11 +53,11 @@ static float listen(night_dsp *d, float *a, unsigned m, int nch, int level, doub
         t = part / (d->lift > most[level] ? NL_OFF_S : NL_DOWN_S);
     else
         t = d->heard > NL_QUIET ? part / NL_UP_S : 0;
-    d->lift += (float)((want - d->lift) * (t / (1 + t)));
+    d->lift += (want - d->lift) * (t / (1 + t));
     float cap = most[NL_LEVELS - 1];
     if (peak * cap > NL_LOUD) cap = peak < NL_LOUD ? NL_LOUD / peak : 1;
     t = part / NL_PEAK_S;
-    d->room += (float)((most[NL_LEVELS - 1] - d->room) * (t / (1 + t)));
+    d->room += (most[NL_LEVELS - 1] - d->room) * (t / (1 + t));
     if (d->room > cap) d->room = cap;
     return peak;
 }
@@ -75,10 +75,11 @@ void night_run(night_dsp *d, float *a, unsigned frames, int nch, int rate, int l
     while (step * 750 < (unsigned)rate) step *= 2; /* 64 at 44.1 and 48 kHz, 256 at 192 */
     while (frames) {
         unsigned m = frames < step ? frames : step;
-        float peak = listen(d, a, m, nch, level, (double)m / rate), g = d->gain;
+        float peak = listen(d, a, m, nch, level, (double)m / rate);
+        double g = d->gain; /* accumulating in float can slide past the peak's cap */
         int limit = peak * g > NL_LOUD;
         d->gain = d->lift < d->room ? d->lift : d->room;
-        float slide = (d->gain - g) / m;
+        double slide = (d->gain - g) / m;
         for (float *end = a + m * nch; a < end; a += nch) {
             float now = g += slide;
             if (limit) { /* by its loudest channel */

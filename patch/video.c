@@ -40,9 +40,9 @@ int bt_gain(int v) {
     return 65536 * (v < 50 ? 2 * v : 18 * v - 800) / 1000;
 }
 
-/* n samples times gain g (at most 65536, so no sample overflows). */
+/* n samples times gain g (at most 65536, so no sample overflows), to the nearest step. */
 void scale(short *s, unsigned n, int g) {
-    for (unsigned i = 0; i < n; ++i) s[i] = (short)(s[i] * g >> 16);
+    for (unsigned i = 0; i < n; ++i) s[i] = (short)((s[i] * g + 32768) >> 16);
 }
 
 /* Mono Audio: both channels mixed, or one channel in both ears. */
@@ -404,8 +404,10 @@ static int radio(int argc, char **argv) {
                     if (*x >= 'a' && *x <= 'z') *x -= 32;
                 *x = 0;
             }
-            if (meta(line, "StreamTitle", rs.title, sizeof rs.title) ||
-                meta(line, "icy-br", rs.bitrate, sizeof rs.bitrate))
+            int titled = meta(line, "StreamTitle", rs.title, sizeof rs.title);
+            if (titled && strlen(rs.title) == sizeof rs.title - 1)
+                tag_text(rs.title, sizeof rs.title - 1); /* cut: whole characters */
+            if (titled || meta(line, "icy-br", rs.bitrate, sizeof rs.bitrate))
                 radio_state(rs.at ? "playing" : "connecting");
             else if (tag_line(line, "ARTIST", rs.artist, sizeof rs.artist) ||
                      tag_line(line, "TITLE", rs.song, sizeof rs.song)) {

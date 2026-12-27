@@ -1,5 +1,52 @@
 # Changelog
 
+- **2.1.2**:
+  - Added the **Diamond Sound Engine (DSE)** for headphones and IEMs. It joins **Realistic Surround**, **Smart Width** and **Dynamics** in one chain, with a neutral room and headroom for loud songs. **Realistic Surround** plays about 4 dB quieter, so turn the volume up a little. See the [white paper](https://diamondbond.github.io/q2-pod/dse/diamond-sound-engine.pdf).
+  - **Appearance → Home Screen → Full Cover** fills the right side of Split Home with album art without changing Blur on Now Playing. The switch appears only on Split Home, in themes that support it, while **Blur** is on or the theme uses `material glass`. Each theme remembers your choice.
+  - Card themes can opt into translucent controls with `material glass`. The selection follows the wheel and the playhead pulses gently during playback. **Reduce Motion** keeps both still between steps.
+  - **Dynamics** follows fast drum rolls more closely and brings out smaller hits on loud recordings. A hit at full volume no longer lifts the sound just after it.
+  - **Dynamics** adds less punch to hits that **Smart Width** already makes louder. A cymbal crash out to one side keeps its width without getting both boosts in full.
+  - **Smart Width** no longer spreads a centred voice when **Realistic Surround** is on. It widens the recording before the room is added, so the voice sounds as it does at 100% while the instruments and ambience around it still spread out.
+  - Switching between **Crossfeed** and **Realistic Surround** with **Smart Width** on no longer causes a brief drop in volume on loud tracks.
+  - Turning on **Dynamics** or **Realistic Surround** while a song plays no longer makes a faint tick.
+  - At low volume over Bluetooth with **Control Device Volume** off, **Crossfeed**, **Realistic Surround** and **Smart Width** no longer turn down loud peaks that the volume already leaves room for.
+  - **Smart Width** leaves deep bass closer to its original width and protects loud peaks as you turn it on. Switching **Stereo Width** presets across 100% no longer makes instruments in one ear briefly louder.
+  - Seeking clears the old sound from **EQ** and **Crossfeed** and ends an active **Crossfade**. Skipping near the end of a song clears the old filters on Bluetooth too.
+  - With **Gapless** off, or when the next song is slow to load, **EQ**, **Crossfeed** and **Realistic Surround** no longer carry the last song’s sound into its start.
+  - **Realistic Surround** keeps low notes closer to the centre. Instruments panned left and right sound more evenly balanced.
+  - Bluetooth keeps the highest treble. On 48 kHz headphones, songs at 44.1 kHz (most music) lost 3 dB at 18 kHz and 9 dB at 20 kHz. Now they lose nothing at 18 kHz and 1 dB at 20 kHz.
+  - On Bluetooth with **Control Device Volume** off, and on USB DACs without their own volume control, every volume step now changes the level. Volume 1 was silent, and from 2 to 49 only every second step did anything. Quiet passages are cleaner at low volume, and 24-bit songs keep their full detail on a 24-bit USB DAC.
+  - Quiet passages stay cleaner when **EQ** or another effect changes a 16-bit song. With every effect off, 16-bit songs play exactly as before.
+  - **EQ** no longer clips loud songs. A peak that a preset pushes past full volume is turned down for a moment instead, even with a preset that only cuts or a **Preamp** set by hand. Everything else plays as before.
+  - **Auto preamp** leaves room for narrow peaks between overlapping EQ bands and near a shelf filter’s corner, even when the shelf cuts the bass or treble.
+  - Cover Flow can show only albums. To hide the grey covers after an artist’s albums (**Also Appears On…**, **Favourites** and **All Albums**) and the **Sort** cover after your rated albums, turn off **Display → Cover Flow → Show Action Covers**. It is on by default. You can still sort rated albums by holding **Play/Pause** on a cover.
+  - In the two Classic themes, **Import Playlists** is easier to find. It is now at the end of the **Playlists** list, and in the menu when you hold **Play/Pause** on a playlist’s cover. **Update Library** scans songs only, so use **Import Playlists** after you add playlist files.
+  - Card apps can now read and change **Stereo Width**, **Smart Width**, **Dynamics**, **Crossfeed** and **Realistic Surround** without changing your EQ.
+  - Compact card themes can leave a 4 px gap around album covers. The thumbnails are smoothed once when loaded, and the whole row still responds to a tap.
+  - Compact card themes can show artwork, artist, year and song count above **Play All**, with track numbers beside the songs.
+  - **Appearance → Blur** puts the playing cover’s colours behind Split Home, Now Playing and the visualizer. Turn it on to see **Popup Blur**. **Cover Flow → Blurred Background** follows the selected album separately. All three start off unless your theme enables them.
+  - Lock Screen: a blurred cover and the built-in wallpapers fade smoothly. They showed stripes that changed tint, most of all in greys.
+  - On **Now Playing** in card themes that move the progress bar, such as After, a swipe across the page no longer changes the volume while the wheel shows it. Only the volume bar and its number respond to touch. The number takes the colour of the times, so it stays readable.
+  - Going back with **Previous** to a song you set to play next no longer skips part of a shuffle.
+  - After a restart, deleting a song that you added to a playlist’s queue with **Play Next** or **Add to Queue** takes it out of the queue alone. If the playlist had the same song, it was deleted there too.
+  - With Bluetooth headphones linked but the music on a jack or USB DAC, the headphones no longer pause it when they disconnect or when you take them off.
+  - **Era → Play All** plays an album split over several disc folders once, not once for each disc. **Play All** there and on Cover Flow’s **All Albums** starts at the first song still on the card, instead of stopping at a missing one. Decades before 1900 show their full year.
+  - Deleting a song or using **Refresh Cover Flow** just after **Update Library** no longer leaves songs that you moved missing from your favourites.
+  - Lyrics files of 64 KB or more show all their lines again.
+  - Radio stations whose titles have accents show the artist and song instead of a blank line.
+  - An audiobook or other long file goes back to where it stopped even after you pick a chapter in it. It started from the beginning and lost its place.
+  - A server error at the start of a firmware or app download is tried again, instead of ending in **No update for this build**.
+  - Turning **Wi-Fi** on while it is still switching off no longer leaves it dead.
+  - Connecting USB storage while **Finish Paused Downloads** runs no longer loses the songs still to download. Choose it again afterwards.
+  - Wi-Fi Transfer: clicking a file name no longer opens a rename box that always failed.
+  - **EQ** import also lists files that end in **.TXT**. **Return** on a question goes back to the page that asked it.
+  - A resumed Ogg Vorbis song runs into the next one without a gap.
+  - A search box in a card app no longer closes when its list refreshes or when the app answers an earlier press. An app that was open when you connected USB starts again even if you reconnect the cable first. An app you deleted over USB says it isn’t on the card when you press it on Home.
+  - In Classic, holding **Play/Pause** with the wheel keyboard open no longer plays or pauses when you let go. With **Key Tone** on, the wheel also clicks when it moves from a Search list to the next tab.
+  - Card games’ menus stay readable with a grey **Custom** accent in Light Mode.
+  - With **Wheel Unlocks** on, wheel clicks just before the screen turns off no longer count towards the next unlock.
+  - If the Q2 can’t save an accent, album sort, Home Shortcut or Crossfade option, it says so and keeps your old choice.
+  - **Run Setup Again** asks to restart when you pick another built-in theme over an installed one, as **Appearance → Theme** does. It kept part of the installed theme on screen.
 - **2.1.1**:
   - **Updating from 2.0.5 or earlier?** Read the [card backup and Vault instructions](https://diamondbond.github.io/q2-pod/guide/#update) before updating. If you use Vault, install [Vault v0.5](https://github.com/js-surya/q2-vault/releases/tag/q2-v0.5) or later first to keep your saved logins.
   - **Playback**

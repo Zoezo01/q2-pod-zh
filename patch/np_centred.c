@@ -125,15 +125,36 @@ static void ground_of(const unsigned char *data, const unsigned char *o, unsigne
     nc.colour = c[0] << 16 | c[1] << 8 | c[2];
 }
 
+static void *blur __attribute__((section(".scratch")));
+
+void *playing_blur(void) { return blur; }
+
+static void background_changed(void) {
+    if (st.np_win) widget_invalidate_force(st.np_win, 0);
+    bar_background_changed();
+}
+
+void np_blur_clear(void) {
+    if (!blur) return;
+    bitmap_destroy(blur);
+    blur = 0;
+    background_changed();
+}
+
 /* np_art_load: the cover img_cover was just given, read for the ground; one that can't be read
  * leaves the theme's. Left in the image manager's cache, for img_cover's paint. */
 void np_centred_cover(void) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
-    const char *name = np_centred() && !(nc.options & NP_PLAIN) && st.np_cover
-                           ? widget_get_prop_str(st.np_cover, "image", "")
-                           : "";
+    int ground = np_centred() && !(nc.options & NP_PLAIN);
+    int background = pod_value(POD_BLUR);
+    const char *name =
+        (ground || background) && st.np_cover ? widget_get_prop_str(st.np_cover, "image", "") : "";
     nc.read = 0;
-    if (!name || !*name) return;
+    if (!name || !*name) {
+        np_blur_clear();
+        return;
+    }
+    int made = 0, had = blur != 0;
     unsigned bitmap[64]; /* bitmap_t: width @0, height @4, format @14 */
     memset(bitmap, 0, sizeof bitmap);
     if (!widget_load_image(st.np_cover, name, bitmap)) {
@@ -142,16 +163,27 @@ void np_centred_cover(void) {
         const unsigned char *data =
             format < 4 && cover_rows(w, h, stride) ? bitmap_lock_buffer_for_read(bitmap) : 0;
         if (data) {
-            ground_of(data, at[format], w, h, stride);
+            if (ground) ground_of(data, at[format], w, h, stride);
+            if (background && tk_strcmp(name, "play_defaultcover"))
+                made = cover_blur(&blur, data, at[format], w, h, stride, BLUR_PAGE);
             bitmap_unlock_buffer(bitmap);
         }
     }
-    widget_invalidate_force(nc.win, (void *)0);
+    if (!made && blur)
+        np_blur_clear();
+    else if (made || had)
+        background_changed();
+    else
+        widget_invalidate_force(st.np_win, (void *)0);
 }
 
 /* ringnav_paint_bg, after stock's: the ground under the page, and under full-screen lyrics'
  * column, which np_full makes black */
 void np_centred_paint(widget_t *w, canvas_t *canvas) {
+    if (w && w == st.np_win && blur) {
+        blur_draw(canvas, blur, 0, 320 - I(w, W_H), I(w, W_W), I(w, W_H));
+        return;
+    }
     unsigned g = w && P(canvas, CANVAS_LCD) ? np_ground() : 0;
     if (!g || (w != nc.win && !(st.np_full && st.np_slide && w == P(st.np_slide, W_PARENT))))
         return;
@@ -171,6 +203,9 @@ static void icons_set(int on) {
  */
 static int icons_fade(const void *unused) {
     unsigned n = ++nc.step;
+    if (card_theme_glass() && (pod_value(POD_REDUCE_MOTION) || !g_backlight_status ||
+                               window_manager_get_top_window(window_manager()) != nc.win))
+        n = NP_ICONS_STEPS;
     if (n == 1) nc.timer = timer_add(icons_fade, (void *)0, NP_ICONS_STEP_MS);
     if (nc.icons) widget_set_opacity(nc.icons, 255u * (NP_ICONS_STEPS - n) / NP_ICONS_STEPS);
     if (n < NP_ICONS_STEPS) return n == 1 ? 0 : 8; /* RET_REPEAT */

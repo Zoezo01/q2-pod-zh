@@ -136,6 +136,16 @@ def test_modern_s_hold_card_in_the_light_half_is_its_paper(fw, ui, st, recs, mcl
     assert canvas.row(nav[1] + 20, 60, 314) == [paper] * 254 and canvas.row(nav[1] + 43, 60, 314) == [rgba(0xd1d1d6)] * 254
 
 
+@pytest.mark.parametrize('light,line', [(0, 0x38383a), (1, 0xd1d1d6)])
+def test_flat_hold_keeps_its_header_rule_over_blur_without_covering_it(fw, st, light, line):
+    modern(fw, st, light)
+    canvas = Canvas(fw)
+    draw = fw.fn('hold_card_flat', None, C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int)
+    draw(canvas.addr, (C.c_int * 4)(40, 20, 294, 240), 44, 0, 1)
+    assert canvas.row(63, 40, 334) == [rgba(line)] * 294
+    assert len(canvas.px) == 294  # no other pixel of the blurred card was overwritten
+
+
 def test_modern_s_play_mode_choices_are_the_card_s_rows(fw, ui, st, recs, mcl):
     """Repeat's six choices, four showing: the rest a wheel away."""
     hold, nav, lst, canvas = modern_hold(fw, ui, st, recs, mcl)

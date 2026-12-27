@@ -392,25 +392,27 @@ for v,on in (('1',1),('2',0),('0',0)):
     pm,*_=settings_page('display','scroll_view_display',{'CFPOSITION':v},stock_rows=3,sub=2)
     assert position_on(pm)==on,v
 passed()
-# Hide Duplicate Albums and Hide Duplicate Songs (Cover Flow's third and second rows from its end; album_copies and
-# coverflow_cover_tracks): on by default, each saves its key, read at once; a stored value other than 0 is on.
+# Hide Duplicate Albums and Hide Duplicate Songs are on by default. Each saves its own key.
+# A stored value other than 0 is on. settings_pages checks the order of the Cover Flow rows.
 dup=lambda um,pod: um.call(address=payload_syms['pod_value'],args=(POD[pod],0,0,0),gap=0)
-for k,row,key,pod in ((3,'Hide Duplicate Albums','CFDUPALBUMS','POD_CF_DUP_ALBUMS'),(2,'Hide Duplicate Songs','CFDUPSONGS','POD_CF_DUP_SONGS')):
+for row,key,pod in (('Hide Duplicate Albums','CFDUPALBUMS','POD_CF_DUP_ALBUMS'),('Hide Duplicate Songs','CFDUPSONGS','POD_CF_DUP_SONGS')):
     um,urows,utexts,uicons,uclick=settings_page('display','scroll_view_display',stock_rows=3,sub=2)
-    assert utexts()[-k]==row and uicons[-k]=='playset_covermode',(utexts(),uicons)
-    assert dup(um,pod)==1 and uclick(len(urows)-k)==[(0,'Q2POD',key)] and dup(um,pod)==0
-    assert uclick(len(urows)-k)==[(1,'Q2POD',key)] and dup(um,pod)==1
+    k=utexts().index(row)
+    assert uicons[k]=='playset_covermode',(utexts(),uicons)
+    assert dup(um,pod)==1 and uclick(k)==[(0,'Q2POD',key)] and dup(um,pod)==0
+    assert uclick(k)==[(1,'Q2POD',key)] and dup(um,pod)==1
     for v,on in (('1',1),('2',1),('0',0)):
         um,*_=settings_page('display','scroll_view_display',{key:v},stock_rows=3,sub=2)
         assert dup(um,pod)==on,(key,v)
 passed()
-# Log Failed Artwork (Cover Flow's last row; build_art names an album whose ffmpeg was stopped in q2-crash.log): off by
+# Log Failed Artwork (build_art names an album whose ffmpeg was stopped in q2-crash.log): off by
 # default, saves CFARTLOG, read at once; a stored value other than 1 is off.
 lm,lrows,ltexts,licons,lclick=settings_page('display','scroll_view_display',stock_rows=3,sub=2)
-assert ltexts()[-1]=='Log Failed Artwork' and licons[-1]=='playset_covermode',(ltexts(),licons)
+k=ltexts().index('Log Failed Artwork')
+assert licons[k]=='playset_covermode',(ltexts(),licons)
 art_log=lambda lm: lm.call(address=payload_syms['pod_value'],args=(POD['POD_CF_ART_LOG'],0,0,0),gap=0)
-assert art_log(lm)==0 and lclick(len(lrows)-1)==[(1,'Q2POD','CFARTLOG')] and art_log(lm)==1
-assert lclick(len(lrows)-1)==[(0,'Q2POD','CFARTLOG')] and art_log(lm)==0
+assert art_log(lm)==0 and lclick(k)==[(1,'Q2POD','CFARTLOG')] and art_log(lm)==1
+assert lclick(k)==[(0,'Q2POD','CFARTLOG')] and art_log(lm)==0
 for v,on in (('1',1),('2',0),('0',0)):
     lm,*_=settings_page('display','scroll_view_display',{'CFARTLOG':v},stock_rows=3,sub=2)
     assert art_log(lm)==on,v

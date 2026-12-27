@@ -566,7 +566,8 @@ own. Under Classic, Playlists is a list of two-line rows, each
 with its art (the playlist's own picture, up to 12 megapixels, or the first four of its albums with
 art in the order its songs were added,
 [internals.md](internals.md#playlist-art)) at the row's start under Row Art, as an album's row, and
-none with it off, with no toolbar: New Playlist… and Select Playlists… head it, Select Playlists is
+none with it off, with no toolbar: New Playlist… and Select Playlists… head it, Import Playlists
+ends it, Select Playlists is
 stock's select mode with Select All, Import, Export, Delete and Done as rows, and Return leaves that
 mode ([internals.md](internals.md#classics-playlists)). Tiles narrower than half the list (Minimal's
 playlist Import/Export) get none. Those two tiles, built by stock at run time,
@@ -852,7 +853,7 @@ pixels high). The build drops the fourth, Show Navigation Bar, and restacks the 
   or not, with no idle quit ([Card games](internals.md#card-apps)). Enlarged Album Art never opens off the art page (#57): while Now Playing's slide view is on
   another page, each `ringnav_sleep` pass holds stock's countdown (`BC_IDLE`) at its full 10 s; under Classic it holds it over the rating picker too, whose Return and taps the art would take.
   Before, the window opened and closed a pass later, flashing over the lyrics every 10 s (#153).
-- **Cover Flow** has Refresh Cover Flow (clears the cached art, including playlists), Sort, Fast Navigation (`Q2POD BIGLIBRARY`, off), Position Bar (`CFPOSITION`, off), Scan Song Durations (`SCANDURATIONS`, on), Hide Duplicate Albums and Hide Duplicate Songs (`CFDUPALBUMS`, `CFDUPSONGS`, on), and Log Failed Artwork (`CFARTLOG`, off). See [Cover Flow](internals.md#coverflow).
+- **Cover Flow** has Refresh Cover Flow (clears the cached art, including playlists), Sort, Fast Navigation (`Q2POD BIGLIBRARY`, off), Position Bar (`CFPOSITION`, off), Scan Song Durations (`SCANDURATIONS`, on), Show Action Covers (`CFCARDS`, on), Hide Duplicate Albums and Hide Duplicate Songs (`CFDUPALBUMS`, `CFDUPSONGS`, on), and Log Failed Artwork (`CFARTLOG`, off). See [Cover Flow](internals.md#coverflow).
   **Artist View** (`ARTISTCF`) and **Playlist View** (`PLAYLISTCF`) are in **Playback → Library & Folders**. Both default to Cover Flow. Artists also offer Grid and List ([Artist albums](internals.md#artist-albums-in-coverflow)), and playlists offer List ([Playlists as covers](#cover-flow)).
 - Controls: Wheel Sensitivity, which opens its slider page; "Hold Return: Recent"
   (`Q2POD HOLDRETURN`, [Hold Return](#hold-return), `playset_folderjump`); a "Single Press Scrub" switch (`IPOD SCRUBSINGLE`, off; `np_key`): on Now Playing a single

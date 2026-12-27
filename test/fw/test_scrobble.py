@@ -11,7 +11,7 @@ import pytest
 from conftest import O
 
 LOG, INI, CA = '/mnt/mmc/.q2/data/scrobbler.log', '/mnt/mmc/.q2/data/scrobble.ini', '/etc/scrobble-ca.pem'
-ROOT_LOG = '/mnt/mmc/.scrobbler.log'
+ROOT_LOG, OLD_INI = '/mnt/mmc/.scrobbler.log', '/mnt/mmc/.scrobble.ini'
 HEADER = b'#AUDIOSCROBBLER/1.1\n#TZ/UTC\n#CLIENT/Q2 Pod\n'
 LB_URL, FM_URL = 'https://api.listenbrainz.org/1/submit-listens', 'https://ws.audioscrobbler.com/2.0/'
 BODY_MAX = 384 << 10
@@ -1035,6 +1035,19 @@ def test_switching_wifi_off_before_last_fm_replies_saves_the_key_without_uploadi
     link = Link(fw, {**PAIR, ('SCROBBLE', 'AUTO'): '1'})
     fw.var('g_wififlag', C.c_ubyte).value = 0  # the signal bars still show
     assert link.poll() == 0 and link.writes == SAVED and link.linked()
+
+
+@pytest.mark.parametrize('there, used', [((OLD_INI,), OLD_INI), ((OLD_INI, INI), INI), ((INI,), INI)], ids=['root', 'both', 'moved'])
+def test_the_accounts_are_read_and_saved_in_the_file_the_card_has(fw, there, used):
+    """docs/internals.md, Card layout: one whose move failed is used where it is, and the copy under .q2/ comes first."""
+    fw.var('fw_errno', C.c_int).value = 2
+    fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in there else -1)
+    link = Link(fw, PAIR)
+    read = config(fw, link.ini)
+    assert link.poll() == 0 and link.writes == [(used, 'LASTFM', 'SESSION_KEY', 'new')]
+    assert fw.fn('scrobble_ready', C.c_int, C.POINTER(C.c_int))(None) == 2
+    assert fw.fn('scrobble_auto_set', C.c_int, C.c_int)(1) == 1 and link.writes[1:] == [(used, 'SCROBBLE', 'AUTO', '1')]
+    assert fw.fn('scrobble_flag', C.c_int, C.c_char_p)(b'AUTO') == 1 and {p for p in read if p.endswith('scrobble.ini')} == {used}
 
 
 @pytest.mark.parametrize('ini, previous, usb, write, writes, linked', [

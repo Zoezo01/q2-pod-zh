@@ -24,5 +24,45 @@ Left to right     0.076013274490833
 Right to left     0.052141785621643
 Right to right    0.455354899168015
 
+On 2026-12-26 Q2 Pod changed both files. In the recording a sound
+equal in both channels reaches the left ear before the right at most
+frequencies between 100 and 500 Hz. The change takes the early, low
+part of the difference between the ears for such a sound out of the
+four paths. Left plus right at the ears stays as it was. For each file,
+in double precision, with n the frame from 0 and p the frame of the
+direct sound (19 at 44100 Hz, 20 at 48000 Hz):
+
+d = (left to left + right to left - left to right - right to right) / 4
+e = d through a second-order Butterworth low-pass at 700 Hz (bilinear
+    transform, corner prewarped), run forwards and then backwards over
+    the whole file with silence before and after it
+t = 1000 * (n - p) / rate
+w = 1 up to t = 20, 0.5 * (1 + cos(pi * (t - 20) / 20)) up to t = 40,
+    0 from there
+
+Subtract w * e from left to left and right to left. Add it to left to
+right and right to right. Store the results as little-endian IEEE
+floats. The files before this change are at
+https://github.com/DiamondBond/q2-pod/tree/123ed706f9fbb2f2e12f762fb84fa9492dfa9fc6/assets/surround
+
+On 2026-12-27 Q2 Pod adjusted reflections 2 to 80 ms after the direct
+sound in the recentered files (the Mirror edit). The fit reduces the
+difference in level between opposite pans in overlapping auditory
+bands while keeping the energy of the mid and side signals close to
+theirs in the recentered room. The direct sound and everything after
+80 ms remain unchanged.
+
+To repeat the fit from the repository root for either rate, use
+NumPy 2.5.4 and SciPy 1.18.1. These are only needed for the edit.
+Different math libraries can round the result differently.
+
+rate=44100
+git show 037358bb408f013ec58cb113dd9c5217aa6a7a96:assets/surround/surround-$rate.wav |
+    OPENBLAS_NUM_THREADS=1 python3 assets/surround/mirror.py > mirror-$rate.wav
+
+Then run all four paths through two peaking filters (the Audio EQ
+Cookbook's peakingEQ, in double precision): -1.4 dB at 3000 Hz, Q 2,
+and -1.5 dB at 8500 Hz, Q 1.2.
+
 The original audio and both conversions are available together at
 https://github.com/DiamondBond/q2-pod/tree/main/assets/surround

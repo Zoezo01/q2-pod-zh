@@ -24,7 +24,7 @@ Take the whole screen only for what the pages can't show: a game, a photo, a boo
 
 - The screen is 375 x 320 px. The status bar is the firmware's: don't draw your own.
 - Rows are 48 px high, or 64 px with a second line. The theme sets these and the text column: use the firmware's rows, not your own copies of them.
-- New screens are flat in every theme: no gloss, gradients or glass.
+- Q2 Pod's own screens stay flat in every theme: no gloss, gradients or glass. A card theme may opt into `material glass` for its controls.
 - Classic keeps its look. Don't restyle it; follow the theme the user picked.
 - Text must read on the theme's colours. Check it in Minimal, Modern, Classic and a dark theme.
 - On a full screen of your own, draw menus in the style and colours `Q2_POPUP` gives you, so they match the theme's pop-ups.

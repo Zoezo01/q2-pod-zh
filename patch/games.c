@@ -32,6 +32,9 @@ void popup_env(char *out, unsigned size) {
     int own = T->painter[PAINT_CONFIRM] & CONFIRM_CLASSIC_LIGHT && S->bar->n > 1 && S->sel->n > 1,
         band = T->painter[PAINT_SELECTION] != SEL_CARD;
     unsigned paper = ipod_light() ? S->paper : 0, ink = ipod_light() ? S->ink : 0xffffff;
+    /* a Custom fill is final, as its text is */
+    unsigned fill =
+        band && (S->flags & SCHEME_CUSTOM) ? S->tones[0] : drawn(band ? accent_tone(0) : 0xffffff);
     /* the band's stops are read only under own: a scheme without them divides by zero */
     const unsigned *c =
         own ? (const unsigned[6]){ paper,
@@ -44,7 +47,7 @@ void popup_env(char *out, unsigned size) {
                                    drawn(band ? 0x3a3a3a : 0x4a4a4a),
                                    drawn(0xffffff),
                                    drawn(band ? 0xaaaaaa : SUDO_MUTED),
-                                   drawn(band ? accent_tone(0) : 0xffffff),
+                                   fill,
                                    band && sel_text(S)
                                        ? sel_text(S)
                                        : drawn(band ? unflip(0xff) * 0x010101u : 0xffffff) };

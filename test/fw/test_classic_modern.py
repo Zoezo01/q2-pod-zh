@@ -14,6 +14,7 @@ from test_flat_pages import TimeCanvas, face, flip
 from test_nav_paint import quick_page as paint_quick_page
 import test_flat_pages as flat_pages
 import test_nav_loop as loop
+import test_setting_edit as setting
 from test_nav_loop import keys, stock_bytes  # noqa: F401 (fixtures, by name)
 import test_nav_painters as painters
 CLASSIC_MODERN = '3'
@@ -159,22 +160,22 @@ def test_set_date_s_fields_are_6_px_apart(fw, keys, number, xs):
     """Classic Modern's date.gap: the day where Classic's is, the month and the year 6 px apart; Modern keeps Classic's
     places. The selectors, the touch, are where the boxes are drawn."""
     Config(fw, THEME=number.encode())
-    top, _ = loop.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
-    cells = [top.find(n) for n in loop.DATE]
+    top, _ = setting.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
+    cells = [top.find(n) for n in setting.DATE]
     assert [w.box()[0] for w in cells] == xs
     canvas = TimeCanvas(fw)
-    loop.time_paint(fw, top, canvas)
+    setting.time_paint(fw, top, canvas)
     assert [canvas.over(w) for w in cells] and all(any(f[:2] == w.box()[:2] for f in canvas.fills) for w in cells)
 
 
 @LIGHTS
 def test_set_time_s_fields_keep_classic_s_places_and_the_flat_face(fw, keys, light):
     Config(fw, THEME=CLASSIC_MODERN.encode(), LIGHT=light.encode())
-    top, _ = loop.open_time(fw, loop.Ui(fw), twelve=True, at=(4, 2, 4, 21, 5))
+    top, _ = setting.open_time(fw, loop.Ui(fw), twelve=True, at=(4, 2, 4, 21, 5))
     top.find(b'slide_view').ints[b'value'] = 1
     top.ints[b'_edit_field'] = 3
     canvas = TimeCanvas(fw)
-    loop.time_paint(fw, top, canvas)
+    setting.time_paint(fw, top, canvas)
     assert [top.find(n).box()[0] for n in (b'tselector_hour', b'tselector_min')] == [186, 243]
     assert canvas.art == ['flat_clock_face_' + 'dl'[int(light)]] and top.find(b'btn_enter').box() == (127, 224, 121, 36)
     assert canvas.over(top.find(b'tselector_hour')) == rgba(flat_on(fw)) == rgba(0x207cde)  # Classic Blue, its preset

@@ -2,10 +2,13 @@
 from q2emu import *
 
 # Library > Ratings > Albums: the rated albums as Coverflow, most hearts first, with the rated Sort card alone
-# (Rating, Album, Artist, Year, kept); closing it brings the library's covers back, with no card.
+# (Rating, Album, Artist, Year, kept), or no card with Show Action Covers off; closing it brings the library's covers
+# back, with no card.
 m=AlbumRateMachine(); ids=[m.aid(r) for r in m.albums]
 assert ratings_albums(m)==m.top and m.toasts[-1][3]=='No rated albums yet'; passed()
 data=b''.join(struct.pack('<I',(ids[i]&~7)|h) for i,h in ((0,2),(2,5))).ljust(4*O['RATE_SLOTS'],b'\0')
+m=AlbumRateMachine(files={ALBUM_RATES:data}); m.config['CFCARDS']='0'; ratings_albums(m); m.page=m.top
+assert len(m.nodes[m.find('slide_menu')]['children'])==2; passed()
 m=AlbumRateMachine(files={ALBUM_RATES:data}); menu_page=ratings_albums(m)
 m.page=m.top; m.slide=m.find('slide_menu'); assert m.page!=menu_page and m.nodes[m.page]['name']=='coverflow_page'
 def shown(m,i): m.word(m.slide+O['SLIDE_INDEX'],i); f,ctx=m.handler(m.slide,O['EVT_VALUE_CHANGED']); m.call(address=f,args=(ctx,m.event,0,0),gap=0); return m.texts()[0]

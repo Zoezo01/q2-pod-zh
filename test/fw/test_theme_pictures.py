@@ -12,7 +12,7 @@ import pytest
 from conftest import O, block, rgba
 from test_card_theme import DST, INDEX, PICK, TRY, card, start, theme_file  # noqa: F401 (card: a fixture)
 from test_nav_loop import Clock, stock_bytes  # noqa: F401 (stock_bytes: a fixture)
-from test_nav_paint import Canvas, gradient_hook, paint_bg, rect, strings, system_bar, world  # noqa: F401 (world: a fixture)
+from test_nav_paint import Canvas, gradient_hook, paint_bg, rect, strings, style_color, system_bar, world  # noqa: F401 (world: a fixture)
 from test_nav_painters import Canvas as RowCanvas
 from test_nav_painters import Ui, g, library
 from test_nav_painters import paint_bg as paint_rows
@@ -175,7 +175,7 @@ def test_the_pictures_are_read_once_and_a_bad_one_not_again(fw, card, world):
 
 
 # The selection
-def selection(fw, card, files, theme='compact', base=None, width=375, lines=(), **config):
+def selection(fw, card, files, theme='compact', base=None, width=375, lines=(), hold=None, **config):
     """A lit list of four rows (width wide: a grid's tiles under half the list's) on a pick's start, its second
     selected and painted: (Pictures, canvas)."""
     picked(fw, card, files, theme, lines, base, **config)
@@ -187,10 +187,21 @@ def selection(fw, card, files, theme='compact', base=None, width=375, lines=(), 
     for i in range(4):
         ui.add('button', ui.add('list_item', view, (0, i * 48, width, 48)), (0, 0, width, 48), f'row{i}').clickable()
     view.props.update({'_ringnav_count': 4, '_ringnav_scope': 1, '_ringnav_index': 1})
+    if hold:
+        hold('qm_dialog', C.c_void_p).value = view.parent.addr
+        hold('paint_w', C.c_void_p).value = ui.add('label', view.children[1].children[0]).addr
     canvas = Canvas(fw)
     pics = Pictures(fw, card)
     fw.fn('navigation__paint_selection', None, C.c_void_p, C.c_void_p)(view.addr, canvas.p)
     return pics, canvas
+
+
+@pytest.mark.parametrize('tile, ink', [(True, 0xffffff), (False, 0x17181c)])
+def test_hold_ink_follows_the_selection_that_was_drawn(fw, card, st, tile, ink):
+    lines = (b'controls raised', b'color bg #111111', b'color select #121212', b'color select-text #ffffff')
+    pics, _ = selection(fw, card, {'select.png': png(12, 32)} if tile else {}, lines=lines, hold=st)
+    assert bool(pics.nine) == tile
+    assert style_color(fw, rgba(0xaaaaaa), b'text_color') == rgba(ink)
 
 
 @pytest.mark.parametrize('theme', ['compact', 'modern', 'minimal'])
@@ -420,6 +431,22 @@ def test_centred_cover_keeps_its_rounding_only_on_a_plain_ground(fw, card, st, w
     canvas = Canvas(fw)
     fw.fn('navigation__paint_cover', None, C.c_void_p, C.c_void_p)(cover, canvas.p)
     assert bool(canvas.fills) == (not square)
+
+
+@pytest.mark.parametrize('name', ['playing.png', 'backdrop.png', None])
+def test_glass_over_a_blur_fills_no_corners_when_a_picture_is_under_the_cover(fw, card, st, world, name):
+    window_paint(fw, card, st, world, {name: png(375, 320)} if name else {}, lines=(b'playing lock centred', b'material glass'),
+                 NPCENTRED=1, theme='compact', ROUNDED=1)
+    win = st('np_win', C.c_void_p).value
+    fw.fn('np_centred_open', None, C.c_void_p)(win)
+    cover = st('np_cover', C.c_void_p).value = world.add(win, 'img_cover', 'image', (83, 12, 209, 209))
+    pics = Pictures(fw, card)
+    blur = pics.create(375, 320, 375 * 4, BGRA8888, 0)
+    C.memmove(pics.pixels[blur][0], bytes((0x88, 0x44, 0x22, 0xff)) * (375 * 320), 375 * 320 * 4)
+    fw.var('np_centred__blur', C.c_void_p).value = blur
+    canvas = Canvas(fw)
+    fw.fn('navigation__paint_cover', None, C.c_void_p, C.c_void_p)(cover, canvas.p)
+    assert bool(canvas.fills) == (name is None)
 
 
 def test_fullscreen_centred_picture_and_slide_reach_the_last_row(fw, card, st, world):

@@ -16,11 +16,12 @@
 
 CARD=/mnt/mmc
 # thttpd gives a CGI PATH=/usr/local/bin:/usr/ucb:/bin:/usr/bin, so /bin and /usr/bin (busybox and
-# its applet symlinks) are present. The device busybox (v1.31.1) has NO `stat` applet (verified on the
-# stock binary under qemu — only `netstat`), so a file's size comes from `ls -ln` field 5, which the
-# ls applet fills from stat(2) WITHOUT reading the file (listing a folder of large media stays cheap),
-# and its mtime from `date -r`. `realpath` (confine's resolver) is called through busybox so the one
-# security-critical applet never depends on a PATH symlink being present.
+# its applet symlinks) are present. The Q2's busybox (1.38.0, with stock's 274 applets) has NO
+# `stat` applet (verified on stock's 1.31.1 under qemu: only `netstat`), so a file's size comes from
+# `ls -ln` field 5, which the ls applet fills from stat(2) WITHOUT reading the file (listing a
+# folder of large media stays cheap), and its mtime from `date -r`. `realpath` (confine's resolver)
+# is called through busybox so the one security-critical applet never depends on a PATH symlink
+# being present.
 realpath() { busybox realpath "$@"; }
 fsize() { set -f; set -- $(ls -lnd "$1" 2>/dev/null); set +f; sz=${5:-0}; }   # sets $sz: ls -ln field 5, split by the shell (-f: not globbed)
 

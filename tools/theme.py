@@ -639,7 +639,7 @@ def value(node, path, text, macros):
         rows = text.split()
         if not 1 <= len(rows) <= 31 or not all(re.fullmatch('#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?', r) for r in rows):
             err(node, f'{path}: expected up to 31 of #rrggbb or #rrggbbaa')
-        return tuple(int(r[1:], 16) << 8 >> 8 | 0xff000000 if len(r) == 7 else int(r[7:], 16) << 24 | int(r[1:7], 16) for r in rows)
+        return tuple(int(r[1:], 16) | 0xff000000 if len(r) == 7 else int(r[7:], 16) << 24 | int(r[1:7], 16) for r in rows)
     elif k.type == 'stops':  # "#rrggbb N, ...": 2 to 13 stops (stops_t), N rising from 0 to 100
         stops = [re.fullmatch(r'#([0-9a-fA-F]{6}) ([0-9]{1,3})', s.strip()) for s in text.split(',')]
         if not all(stops):

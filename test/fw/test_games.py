@@ -245,3 +245,11 @@ def test_a_card_game_s_q2_popup_is_unchanged(fw, theme, accent, light_mode):
     out = C.create_string_buffer(512)
     fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
     assert out.value.decode() == POPUP[theme, accent, light_mode]
+
+
+def test_a_grey_custom_accent_gives_the_chosen_row_its_own_readable_pair_in_light_mode(fw):
+    # The pick and its text are final colours, as the lists draw them; a flip would give 4d4d4d, which hides its text.
+    Config(fw, THEME=MODERN, ACCENT=O['CUSTOM_ACCENT'], LIGHT=b'1', ACCENT_R=192, ACCENT_G=192, ACCENT_B=192)
+    out = C.create_string_buffer(512)
+    fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
+    assert out.value.decode().split()[-2:] == ['c0c0c0', '171717']

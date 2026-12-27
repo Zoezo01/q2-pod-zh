@@ -906,6 +906,12 @@ def test_a_missing_lrc_is_not_utf8(fw):
     assert fw.fn('ringnav_lrc_utf8', C.c_int, C.c_char_p)(b'a.lrc') == 0
 
 
+@pytest.mark.parametrize('pad', [0, 1, 2])
+def test_a_character_cut_at_the_check_limit_leaves_a_utf8_file_utf8(fw, pad):
+    File(fw, b'[00:01.00]' + b'x' * pad + '中'.encode() * TAG_MAX)
+    assert fw.fn('ringnav_lrc_utf8', C.c_int, C.c_char_p)(b'a.lrc') == 1
+
+
 # The loader: a .lrc stock opened, or the track's tags, into stock's list and the page's next table.
 LRC = '/mnt/mmc/a.lrc'
 LIST, LOCK = 0x5157, O['MCL_LYRIC_LOCK']
@@ -994,6 +1000,26 @@ def test_a_synced_lrc_replaces_stocks_reading_of_it_under_its_lock(fw, mcl, stoc
     assert loader.events[:5] == [('lock', LOCK), ('clear', LIST), ('push', LIST), ('push', LIST), ('unlock', LOCK)]
     assert lines_of(state(fw).next) == [(1000, 'one', []), (2500, 'two words', [(2500, 0), (3100, 4)])]
     assert not fw.var('lyrics__lrc_file', C.c_void_p).value  # the copy goes with the load
+
+
+@pytest.mark.parametrize('words', [b'line', b'I <3 line'])  # a '<' that begins no word stamp
+def test_a_timed_lrc_longer_than_its_copy_keeps_stocks_reading_of_the_whole_file(fw, mcl, stock_words, words):
+    stock = [(s, b'%s %d' % (words, s)) for s in range(1, 4000)]
+    raw = b''.join(b'[%02d:%02d.00]%s %d\n' % (s // 60, s % 60, words, s) for s in range(1, 4000))
+    assert len(raw) > TAG_MAX
+    loader = Loader(fw, mcl, raw, stock)
+    assert loader.load() == 1 and loader.list == stock
+    assert not [e for e in loader.events if e[0] in ('clear', 'push')] and not state(fw).next
+
+
+def test_a_timed_lrc_longer_than_its_copy_with_word_stamps_is_read_to_the_copy(fw, mcl, stock_words):
+    stock = [(s, b'line %d' % s) for s in range(1, 4000)]
+    raw = b''.join(b'[%02d:%02d.00]<%02d:%02d.00>line %d\n' % (s // 60, s % 60, s // 60, s % 60, s)
+                   for s in range(1, 4000))
+    loader = Loader(fw, mcl, raw, stock)
+    assert loader.load() == 1 and ('clear', LIST) in loader.events
+    assert 0 < len(loader.list) < len(stock)
+    assert loader.list[:-1] == stock[:len(loader.list) - 1]  # the last one is the copy's cut, not a line
 
 
 def test_an_lrc_with_no_stamp_this_reader_knows_leaves_stocks_reading(fw, mcl, stock_words):
@@ -1372,6 +1398,17 @@ def test_the_playing_line_is_lit_as_far_as_it_is_sung(fw):
     assert lit_drawn == dim_drawn and {d[0] for d in lit_drawn} == {'one two'} and len({d[2] for d in lit_drawn}) == 1
     assert xs[:1] == [X] and xs == list(range(X, X + len(xs)))
     assert restore == (page.base, TEXT)
+
+
+def test_a_table_that_comes_after_the_rows_lights_the_playing_line_word_by_word(fw):
+    page = Page(fw, [(1, 'one two'), (4, 'three')])
+    page.rows()
+    assert page.line(1500) == 0 and {ink[1] for ink in page.paint(0)[0]} == {rgba(O['LYRIC_LIT'])}  # stock's whole seconds
+    published(fw, b'[00:02.00]another\n[00:03.00]song\n')
+    assert page.line(1500) == 0 and lines_of(state(fw).tab)[0][1] == 'one two'  # another song's: left for its own rows
+    made = C.addressof(published(fw, b'[00:01.00]<00:01.00>one <00:02.00>two\n[00:04.00]three\n').contents)
+    assert page.line(1500) == 0 and C.addressof(state(fw).tab.contents) == made and not state(fw).next
+    assert [ink[1] for ink in page.paint(0)[0]].count(rgba(O['LYRIC_DIM'])) == 1  # the word not sung yet
 
 
 def test_other_lines_are_at_rest(fw):

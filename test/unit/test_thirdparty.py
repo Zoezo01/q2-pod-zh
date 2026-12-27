@@ -534,6 +534,8 @@ int chosen(struct wpa_ssid *ssid, int key_mgmt) {
     so = tmp_path/'wpa3.so'
     subprocess.run(['clang', '-shared', '-fPIC', '-x', 'c', '-', '-o', so], input=source, text=True, check=True)
     wpa3 = ctypes.CDLL(str(so))
+    pmf = ctypes.c_int.in_dll(wpa3, 'pmf')
+    pmf.value = 0  # mutmut runs the suite twice in one process, and dlopen hands back the first run's library
 
     class Ssid(ctypes.Structure):
         _fields_ = [('key_mgmt', ctypes.c_int), ('ieee80211w', ctypes.c_int), ('passphrase', ctypes.c_char_p),
@@ -569,7 +571,7 @@ int chosen(struct wpa_ssid *ssid, int key_mgmt) {
     s = block(PSK, ieee80211w=0)  # the block's own setting stands
     assert wpa3.skipped(ctypes.byref(s), SAE, MFPR)
     assert wpa3.chosen(ctypes.byref(s), SAE) == SAE and s.ieee80211w == 0
-    ctypes.c_int.in_dll(wpa3, 'pmf').value = 2  # and so does the file's
+    pmf.value = 2  # and so does the file's
     s = block(PSK)
     assert wpa3.chosen(ctypes.byref(s), SAE) == SAE and s.ieee80211w == UNSET
 

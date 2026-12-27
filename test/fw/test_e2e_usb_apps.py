@@ -5,7 +5,9 @@ import ctypes as C
 
 import pytest
 
-from test_addon import Page, addon_poll, ap, card, scan
+from test_addon import ap, card, scan
+from test_addon_page import Page
+from test_addon_stream import addon_poll
 from test_addon_wifi import DOWN_MS, Link
 
 
