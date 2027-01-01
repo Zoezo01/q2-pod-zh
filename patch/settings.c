@@ -901,7 +901,8 @@ static const char *pod_name(int i, int v) {
         { N_("Presets") },
         { N_("Spectral Contrast") },
         { N_("Ignore Album Format Suffix") },
-        { N_("Fill Covers & Lyrics") },    };
+        { N_("Fill Covers & Lyrics") },
+    };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CROSSFEED && v && surround == SURROUND_ON) return N_("Crossfeed: Paused");
     if (i == POD_SURROUND && surround_active(st.crossfeed, v)) v = SURROUND_ON;
