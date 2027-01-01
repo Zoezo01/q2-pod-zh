@@ -1860,13 +1860,13 @@ static void sh_text(int r) {
     widget_set_text_utf8(widget_get_child(sh.row[r], 1), t);
     if (app) store_state(sh.row[r], busy || armed || waits ? -1 : sh_state(i));
     /* 中文版：没有副文字的行（检查更新还没有结果、主题行没有作者）把标题在行内上下居中；
-     * 有副文字时仍是原厂的两行布局（标题在上、说明在下）。应用行带图标与状态，由 store_state 排。 */
+     * 有副文字时仍是原厂的两行布局（标题在上、说明在下）。应用行带图标与状态，由 store_state 排。
+     */
     int blank = !t || !*t || (t[0] == ' ' && !t[1]);
     if (blank || !app) {
         const theme_t *T = theme();
-        widget_move_resize(widget_get_child(sh.row[r], 0), T->page_x,
-                           blank ? 0 : T->page_cap_y, 375 - 2 * T->page_x,
-                           blank ? page_h(64) - T->sep[0].n : T->page_cap_h);
+        widget_move_resize(widget_get_child(sh.row[r], 0), T->page_x, blank ? 0 : T->page_cap_y,
+                           375 - 2 * T->page_x, blank ? page_h(64) - T->sep[0].n : T->page_cap_h);
     }
 }
 
