@@ -463,7 +463,6 @@ System Settings	System Settings	系统设置
 Playback Settings	Playback Settings	播放设置
 EQ Presets	EQ Presets	均衡器预设
 Cycle Crossfeed	Cycle Crossfeed	切换交叉馈送
-Toggle Surround	Toggle Surround	开关环绕声
 Toggle Smart Width	Toggle Smart Width	开关智能宽度
 Cycle Dynamics	Cycle Dynamics	切换动态
 DSP Panel	DSP Panel	DSP 面板
@@ -848,7 +847,6 @@ Crossfeed: High	Crossfeed: High	交叉馈送：高
 Paused	Paused	暂停
 Output gain	Output gain	输出增益
 Crossfeed	Crossfeed	交叉馈送
-Realistic Surround	Realistic Surround	真实环绕声
 Smart Width	Smart Width	智能宽度
 Dynamics	Dynamics	动态
 Update	Update	更新
@@ -1071,9 +1069,6 @@ Layout: At a Glance	Layout: At a Glance	锁屏布局：一览
 Background: Cover Colour	Background: Cover Colour	锁屏背景：封面主色
 Background: Plain	Background: Plain	锁屏背景：纯色
 Background: Blurred Cover	Background: Blurred Cover	锁屏背景：模糊封面
-Slider: Flat	Slider: Flat	滑块：平直
-Slider: Classic	Slider: Classic	滑块：经典
-Slider: Off	Slider: Off	滑块：关闭
 Return Unlocks	Return Unlocks	返回键解锁
 Wheel Unlocks	Wheel Unlocks	转轮解锁
 Show Sample Rate	Show Sample Rate	显示采样率
@@ -1100,10 +1095,6 @@ Show Both Ends	Show Both Ends	显示标题两端
 Full Keyboard	Full Keyboard	完整键盘
 Wheel Typing	Wheel Typing	转轮输入
 Extra Layout	Extra Layout	附加布局
-Stereo Width: %d%%	Stereo Width: %d%%	立体声宽度：%d%%
-Realistic Surround: Off	Realistic Surround: Off	真实环绕声：关
-Realistic Surround: On	Realistic Surround: On	真实环绕声：开
-Realistic Surround: Paused	Realistic Surround: Paused	真实环绕声：暂停
 Smart Width: Off	Smart Width: Off	智能宽度：关
 Smart Width: On	Smart Width: On	智能宽度：开
 Dynamics: Off	Dynamics: Off	动态：关
@@ -1280,9 +1271,7 @@ Connect headphones	Connect headphones	请连接耳机
 Bypassed	Bypassed	已旁路
 Hold · %d%%	Hold · %d%%	长按 · %d%%
 Close the open slider first	Close the open slider first	请先关闭正在调整的滑块
-Crossfeed resumed	Crossfeed resumed	交叉馈送已恢复
 EQ off. Level may still be reduced	EQ off. Level may still be reduced	均衡器已关，音量仍可能被压低
-Surround	Surround	环绕声
 Hold for presets	Hold for presets	长按选择预设
 Nothing playing	Nothing playing	暂无播放内容
 Choose a complete H.264 MP4	Choose a complete H.264 MP4	请选择完整的 H.264 MP4 文件
@@ -1468,3 +1457,21 @@ Row Art	Row Art	行封面
 Classic Blue	Classic Blue	经典蓝
 Classic Modern	Classic Modern	经典现代
 Compact	Compact	紧凑
+Auto Width Bias	Auto Width Bias	自动宽度微调
+DSE	DSE	DSE
+DSE: Off	DSE: Off	DSE：关
+DSE: On	DSE: On	DSE：开
+DSE: Paused	DSE: Paused	DSE：暂停
+Dynamics: Auto	Dynamics: Auto	动态：自动
+Full range	Full range	全频段
+Hold · Bias %s	Hold · Bias %s	长按 · 微调 %s
+Presence only	Presence only	仅临场频段
+Saved	Saved	已保存
+Size active. Press to retry save	Size active. Press to retry save	容量已生效，再按一次重试保存
+Smooth Crossfade	Smooth Crossfade	平滑交叉淡化
+Spectral Contrast	Spectral Contrast	频谱对比度
+Style: Classic	Style: Classic	样式：经典
+Style: Flat	Style: Flat	样式：平直
+Style: Glass	Style: Glass	样式：玻璃
+Style: No Slider	Style: No Slider	样式：无滑块
+Toggle DSE	Toggle DSE	开关 DSE

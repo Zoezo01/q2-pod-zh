@@ -1193,9 +1193,10 @@ def test_sample_rate_moves_around_the_clock_and_clears_when_neither_side_fits(fw
         return [(text, rect) for text, rect, *_ in canvas.texts]
 
     room(20)  # the slot ends at 340, so the icons start at 320
-    assert frame() == [('44.1k', (32 + STATUS_GAP, 0, 47, 30))]
+    # 中文版：采样率右置优先（电池一侧），左侧留给播放状态词和页面名
+    assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))]
     ui.run_all('bar_repaint')
-    assert frame() == [('44.1k', (32 + STATUS_GAP, 0, 47, 30))] and not ui.due('bar_repaint')
+    assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))] and not ui.due('bar_repaint')
     ui.resize(st.bar_state, 140, 30)
     assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))]
     assert len(ui.due('bar_repaint')) == 1
@@ -1320,7 +1321,7 @@ def test_only_on_home_titles_homes_own_settings_list(fw, st, ui):
     home.sets = ui.widget(home.win, 'list_view_homeset')
     ui.shown[home.sets] = 0
     bar_title(fw, bar, home.win)
-    assert ui.text(bar.clock) == '12:00' and st.bar_titled == 0 and ui.box(bar.clock)[0] == 48
+    assert ui.text(bar.clock) == '12:00' and st.bar_titled == 0 and ui.box(bar.clock)[0] == 150  # 中文版：时钟始终居中
     ui.shown[home.sets] = 1
     bar_title(fw, bar, home.win)
     assert ui.text(bar.clock) == 'Settings' and st.bar_titled == 1 and ui.box(bar.clock)[0] == 150
@@ -1463,7 +1464,7 @@ def test_a_new_theme_restyles_the_same_title_without_writing_it_again(fw, st, ui
     sets = len(fw.calls('widget_set_text'))
     theme(fw, st, MODERN, TIMETITLE=0)
     bar_title(fw, bar, top)
-    assert ui.prop(bar.clock, b'style:normal:font_name') == b'bold' and len(ui.due('bar_repaint')) == 1
+    assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold' and len(ui.due('bar_repaint')) == 1  # 中文版：页面名 16 px 不加粗
     assert len(fw.calls('widget_set_text')) == sets
 
 

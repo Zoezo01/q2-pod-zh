@@ -612,11 +612,11 @@ def test_a_theme_pick_that_restarts_is_refused_and_setup_stays(q2):
     assert q2.flash.get('Q2POD', 'SETUP') == '0'
 
 
-@pytest.mark.parametrize('choice,key', [('Classic', b'THEME'), ('Classic', b'SETUP'), ('Deutsch', b'SETUP')])
+@pytest.mark.parametrize('choice,key', [('Classic', b'THEME'), ('Classic', b'SETUP'), ('简体中文', b'SETUP')])
 def test_a_refused_pick_or_checkpoint_stays_on_its_screen_and_retries(q2, choice, key):
-    language = choice == 'Deutsch'
+    language = choice == '简体中文'
     if language:
-        on_card(q2, de='Deutsch')
+        on_card(q2, zh_CN='简体中文')  # 中文版：只列 zh_CN 表
     lit(q2)
     reach(q2, 'Language' if language else 'Theme')
     q2.confirm = 10
@@ -632,13 +632,13 @@ def test_a_refused_pick_or_checkpoint_stays_on_its_screen_and_retries(q2, choice
     q2.tapped(choice)
     assert refused and said == ['Could not save setting'] and choice in q2.rows()
     assert not q2.fw.calls('stock_reboot_trampoline') and q2.flash.get('Q2POD', 'SETUP') == '0'
-    assert not q2.flash.get('Q2POD', 'LANG') and '/mnt/data/q2-lang-de.tsv' not in q2.flash.files
+    assert not q2.flash.get('Q2POD', 'LANG') and '/mnt/data/q2-lang-zh_CN.tsv' not in q2.flash.files
     assert q2.flash.get('IPOD', 'THEME') in (None, str(THEMES.index('Minimal')))
     q2.tap(choice)
     assert len(q2.fw.calls('stock_reboot_trampoline')) == 1
     assert q2.flash.get('Q2POD', 'SETUP') == ('3' if language else '7')
     if language:
-        assert q2.flash.get('Q2POD', 'LANG') == 'de'
+        assert q2.flash.get('Q2POD', 'LANG') == 'zh_CN'
     else:
         assert q2.flash.get('IPOD', 'THEME') == str(THEMES.index('Classic'))
 
@@ -848,12 +848,12 @@ def test_a_partial_pack_install_keeps_more_languages_for_a_retry(q2):
     add = on_card(q2)
     wifi_screen(q2, [3])
     q2.tap('More Languages…')
-    add(de='Deutsch')
+    add(zh_CN='简体中文')  # 中文版：只列 zh_CN 表
     sh = q2.fw.var('netupdate__sh', Sh)
     sh.result, sh.running = SH_CARD, 0  # card write failed after one table
     q2.run_timers()
     q2.run_timers()
-    assert q2.rows() == ['Language', 'English', 'Deutsch', 'More Languages…']
+    assert q2.rows() == ['Language', 'English', '简体中文', 'More Languages…']
     q2.tap('More Languages…')
     assert sh.job == JOB_LANG
 

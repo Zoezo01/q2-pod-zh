@@ -26,7 +26,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LANGPACK_VERSION = 4  # +1 whenever lang/zh_CN.tsv, the shell or the fonts change: 4 = 2.1.2 新增 5 条译文
+LANGPACK_VERSION = 5  # +1 whenever lang/zh_CN.tsv, the shell or the fonts change: 5 = 2.1.7 新增 18 条译文
 ASSET = f'langs-zh-{LANGPACK_VERSION}.zip'
 OLD_ROOT = '.langs/'  # q2-langs' folder on the card
 ROOT_DIR = '.pod-zh/'  # ours: repo q2-pod-zh -> id pod-zh -> .<id>/

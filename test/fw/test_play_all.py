@@ -375,7 +375,7 @@ def test_the_action_takes_the_songs_highlight_and_ink_without_moving_any_control
     assert lit(fw, view) == action and not ui.due('marq_moved')
     assert not any(lit(fw, page.view))
     turn(fw, ui, KEY_CENTER)
-    assert (lit(fw, view) == action) == (index == CLASSIC)
+    assert lit(fw, view) == action  # 中文版：物理中键按下没有按压反馈，各主题选中条都不变
     assert [w.box for w in (view, *view.children)] == boxes
     turn(fw, ui, KEY_NEXT)
     assert not any(lit(fw, view)) and style_ink(fw) == plain
