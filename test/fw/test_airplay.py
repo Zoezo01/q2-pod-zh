@@ -16,6 +16,7 @@ from test_nav_loop import hand_over
 from test_output_volume import bt_link
 from test_navigation import A_KEY, A_MAC, B_MAC, bt_device
 from test_onlinematch import More, Queue, records  # noqa: F401  Now Playing's ⋯ page, the play queue and its songs
+from test_smart_wifi import WAIT, q2  # noqa: F401  Smart Wi-Fi's radio and its wait for the link
 
 TAP, TRACK = b'/tmp/q2cast', '/tmp/q2cast.track'
 PID, BIN = b'/tmp/q2-airplay', b'/mnt/mmc/.airplay/q2-airplay'
@@ -103,6 +104,13 @@ def press(fw):
     return fw.fn('airplay__air_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
 
 
+class Air(C.Structure):
+    """airplay.c's own state, as the ⋯ page's press leaves it."""
+    _fields_ = [('t', C.c_void_p), ('look', C.c_uint), ('on', C.c_int), ('local', C.c_int), ('limit', C.c_int),
+                ('way', C.c_int), ('picked', C.c_int), ('required', C.c_int), ('spk_seq', C.c_uint), ('song', C.c_uint),
+                ('asked', C.c_int), ('checked', C.c_int)]
+
+
 # The app's file.
 def test_nothing_looks_for_the_file_until_airplay_is_used_and_then_once_a_second(fw):
     tap = Tap(fw, running=False)
@@ -167,6 +175,32 @@ def test_the_playing_song_s_tags_go_to_the_app_once_a_song(fw, mcl, records):
     mcl.pos = 2
     tap.poll()
     assert files.files[TRACK].startswith(b'path=/m/b.flac\ntitle=Three\n') and tap.t.track == 3
+
+
+def test_a_track_file_that_could_not_be_written_is_tried_again_on_the_next_pass(fw, mcl, records):
+    """A write that fails (its rename here) leaves the song unremembered and the app's count where it was: the next
+    pass writes it, and only then does the count go up."""
+    tap, files = Tap(fw), Files(fw)
+    Queue(fw, mcl, [records.song(b'/m/a.flac', title=b'One\nTwo', artist=b'Ar', album=b'Al')])
+    fw.mock('player_playtime_and_length', lambda sec, total, *_: C.memmove(total, struct.pack('<i', 200), 4) and 0)
+    files.fail_rename = True
+    tap.shown(state=CAST_CONNECTING)
+    assert TRACK not in files.files and tap.t.track == 0
+    files.fail_rename = False
+    tap.poll()
+    assert files.files[TRACK] == b'path=/m/a.flac\ntitle=One Two\nartist=Ar\nalbum=Al\nlength=200\n'
+    assert tap.t.track == 1
+
+
+def test_a_queue_position_past_the_end_writes_no_track_file(fw, mcl, records):
+    """No song is queued at the position: nothing for the app to be told, and its count stays."""
+    tap, files = Tap(fw), Files(fw)
+    Queue(fw, mcl, [records.song(b'/m/a.flac')], pos=1)  # one song, so 1 is the first past it
+    tap.shown(state=CAST_CONNECTING)
+    assert TRACK not in files.files and tap.t.track == 0
+    mcl.pos = 0
+    tap.poll()
+    assert files.files[TRACK].startswith(b'path=/m/a.flac\n') and tap.t.track == 1  # at the song: written
 
 
 def track_max():
@@ -463,6 +497,19 @@ def test_the_lyrics_follow_the_speaker_s_place_in_the_song(fw):
     assert place(fw) == (1, 0)
 
 
+@pytest.mark.parametrize('age, ms', [
+    (599999, 659295),  # the last stamp that is run on from: 629295 ms (a tick is taken as 1074/1024 ms)
+    (600000, 30000),  # a stamp this old, or older, is no place to run on from: the place as the app left it
+])
+def test_a_place_is_run_on_from_its_stamp_only_while_the_stamp_is_under_600000_ticks_old(fw, age, ms):
+    """The lyrics run the speaker's place on from the app's stamp, but not from one 600000 ticks (about ten and a half
+    minutes) old or older: that is shown as the app left it."""
+    tap = Tap(fw)
+    at = (NOW - age) % 2 ** 32  # the clock is early here: a stamp that old wraps, as its 32 bits do
+    tap.shown(state=CAST_ON, spk=20, id=7, pos_id=7, pos_ms=30000, pos_at=at, pos_run=1)
+    assert place(fw) == (1, ms)
+
+
 def test_the_lyrics_clock_is_the_speaker_s_while_one_plays(fw):
     tap, clock = Tap(fw), fw.fn('lyrics_now', C.c_int)
 
@@ -531,3 +578,12 @@ def test_the_row_opens_the_app_s_page_over_another_app_s(fw):
     assert page.ap.a[page.pg.a].id == b'foo' and press(fw) == 0
     assert shut == [page.page] and page.pg.page and not page.toasts
     assert page.ap.a[page.pg.a].id == b'airplay' and page.top.op == b'menu'
+
+
+def test_the_row_waits_for_smart_wifi_s_link_before_it_asks_for_the_app(fw, q2):
+    """With the radio off for Smart Wi-Fi the press wakes it and says it is connecting; the app is not asked for
+    yet, so its file is not looked for."""
+    air = fw.var('airplay__air', Air)
+    q2.idle()
+    assert press(fw) == 0
+    assert (q2.toasts, len(q2.timers), q2.switched) == ([WAIT], 1, ['off', 'on']) and not air.asked

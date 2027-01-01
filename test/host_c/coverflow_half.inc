@@ -137,6 +137,14 @@ static void half_art(void) {
     th_pass(0, 17);
     assert(halves(0) == made + 1);
     made = halves(0);
+    /* nor while a touch's glide still runs, past the gap a copy waits */
+    static int gliding[64];
+    *(void **)(s->raw + SLIDE_ANIMATOR) = gliding;
+    for (int i = 0; i < 7; ++i) th_pass(0, 17);
+    assert(halves(0) == made);
+    *(void **)(s->raw + SLIDE_ANIMATOR) = 0;
+    th_pass(0, 17);
+    assert(halves(0) == ++made);
     /* the copies leave the larger of 512 MB and 5% of the card free: 512 MB on an 8 GB card, 5% on
        a 64 GB one, to the block */
     unsigned edge[][2] = { { 1 << 21, 131072 }, { 1 << 24, 838861 } };

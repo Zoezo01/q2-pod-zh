@@ -1,3 +1,13 @@
+# Diamond Sound Engine™ (DSE). Copyright (c) 2026 Diamond Bond
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Additional terms under GPLv3 section 7(b) and 7(c): preserve this notice
+# and the line below in this material and in the Appropriate Legal Notices
+# displayed by works containing it. Mark changed versions as changed, and
+# do not misrepresent their origin.
+#
+# "Contains the Diamond Sound Engine (DSE) by Diamond Bond,
+# https://github.com/DiamondBond/libdse"
 """Rebuild the reflection edit from the recentered responses. See surround-notice.txt.
 
 This is an offline fit. The player and firmware builder use the finished WAVs.

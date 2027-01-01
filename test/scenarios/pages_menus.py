@@ -152,7 +152,7 @@ assert m.selected(w)==20 and len(m.rounded)>cards and m.rounded[-1]['rect'][0]==
 # Albums' list form binds no row past the showlist's end (ALBUM_ROW_BOUND): stock's on_load_data (0x4a57c8) bound the row
 # at the list's size too, which read past an album's songs while they held the showlist (the reported crash).
 def album_row_bound():
-    k=QueueMachine(page='album_page',rows=10); k.word(syms['album_modetype'],0); r=k.node('table_row')
+    k=QueueMachine(page='album_page',cls=O['CLASS_ALBUMS'],rows=10); k.word(syms['album_modetype'],0); r=k.node('table_row')
     def bind(i): k.calls=[]; k.call(address=0x4a57c8,args=(0,i,r,0),gap=0); return [c[0] for c in k.calls]
     assert bind(9)==['deque_size','widget_lookup'] and bind(10)==bind(11)==['deque_size']
 album_row_bound(); passed()
@@ -382,10 +382,12 @@ for name in LISTS: m.tap(m.row_button(name))
 assert m.marks==[1,1,1] and m.rows()[0]=='Deselect All'
 m.tap(m.row_button('Deselect All')); assert m.marks==[0,0,0] and m.rows()[0]=='Select All'; passed()
 
-# Export in select mode reaches stock's handler, marked: exportPlayList's first argument 0 and the marks kept.
+# Export in select mode reaches stock's handler, marked: exportPlayList's first argument 0 and the marks kept. The card has
+# the lists before stock goes on (ringnav_export).
 m=ClassicPlaylistMachine(); m.rebuild(); m.tap(m.row_button(EDIT)); m.stack_rows(); m.tap(m.row_button('List 1'))
 m.tap(m.row_button('Export 1 Playlist'))
 assert m.confirms and m.exports==[(0,[0,1,0])] and not m.deletes
+assert [m.text(c[1]) if c[1] else c[0] for c in m.calls if c[0] in ('exportPlayList','system@GLIBC_2.0')][-2:]==['exportPlayList','sync']
 # A dialog's close is stock's mode's end: its foreground handler rebuilds, and the rows follow.
 m.answer=0; assert m.call(address=m.REBUILD_DONE,args=(m.top,0,0,0),gap=0,clear=False)==0; m.stack_rows()
 assert m.navbar()==0 and m.rows()==[NEW,EDIT]+LISTS+[IMPORT] and m.bar()=='Playlists'
@@ -828,6 +830,33 @@ def wifi_names():
             assert m.raw(sp+0x98)==name,(key,name,m.raw(sp+0x98))
     passed()
 wifi_names()
+# Stock's whole scan read (networkGetWifiResult) over a result with rows its stack has no room for: the networks around
+# them are listed, and it returns to its caller.
+from build import WIFI_ROW_CALL
+class ScanRows(Machine):
+    def __init__(self,rows):
+        super().__init__(); self.file=[b"Selected interface 'wlan0'\n",b'bssid / frequency / signal level / flags / ssid\n',*rows]; self.found=[]; self.word(0xa3f74c,0x1000014); self.handlers[0x1000014]='rows:malloc'
+        for n in ('strcpy@GLIBC_2.0','system@GLIBC_2.0','fopen@GLIBC_2.2','fgets@GLIBC_2.0','feof@GLIBC_2.0','fclose@GLIBC_2.2','strchr@GLIBC_2.0','deque_clear','deque_size',
+                  'networkSSidRemoveDuplicate','_deque_push_back'): self.handlers[syms[n]]='rows:'+n.split('@')[0]
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,''); a,b,c=(u.reg_read(r) for r in REGS[:3])
+        if not name.startswith('rows:'): return super().hook(u,address,size,unused)
+        name=name[5:]; ret=0
+        if name=='strcpy': u.mem_write(a,self.raw(b)+b'\0'); ret=a
+        elif name=='malloc': ret=self.alloc(a)
+        elif name=='fopen': ret=0x77
+        elif name=='feof': ret=not self.file
+        elif name=='fgets' and self.file:
+            row,self.file[0]=self.file[0][:b-1],self.file[0][b-1:]; u.mem_write(a,row+b'\0'); ret=a
+            if not self.file[0]: self.file.pop(0)
+        elif name=='strchr': at=self.raw(a).find(bytes([b])); ret=a+at if at>=0 else 0
+        elif name=='_deque_push_back': self.found.append((self.raw(self.get(b)),self.raw(self.get(b+4)),signed(self.get(b+0x10)),signed(self.get(b+0x14))))
+        self.returns(ret)
+near=lambda ssid,flags=b'[WPA2-PSK-CCMP][ESS]',head=b'aa:bb:cc:dd:ee:ff\t2412\t-40\t': head+flags+b'\t'+ssid+b'\n'
+m=ScanRows([near(b'Home'),near(b'long flags',b'[WPA2-EAP+PSK+SAE-CCMP+GCMP-256]'*8),near(b'no flags',b''),near(b'Open',b'[ESS]'),b'aa:bb:cc:dd:ee:ff\t2412\n',near(b'x',head=b'aa:bb:cc:dd:ee:ff\t'+b'1'*200+b'\t-40\t'),b'y'*1200+b'\n',near(b'Caf\\xc3\\xa9')])
+assert m.call(address=syms['networkGetWifiResult'],args=(0x1234,0,0,0),gap=0)==1
+assert [f[0] for f in m.found]==[b'Home',b'long flags',b'Open',b'Caf\xc3\xa9'],m.found
+assert [f[1] for f in m.found]==[b'[WPA2-PSK-CCMP][ESS]',(b'[WPA2-EAP+PSK+SAE-CCMP+GCMP-256]'*2)[:64],b'[ESS]',b'[WPA2-PSK-CCMP][ESS]'] and {f[2:] for f in m.found}=={(2412,-40)},m.found; passed()
 m=QueueMachine(mode=2); m.run(0,steps=5); assert m.names()==['A','Row 5','B','C']
 # Screen off, the window manager does not paint: stock blanks the framebuffer but paints on. A window
 # animation still paints.

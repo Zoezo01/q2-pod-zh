@@ -215,6 +215,14 @@ HOT int texel_row(int y, int top, int step, int ah) {
 }
 
 /* Classic's flip to the tracks panel (flip_open): its frame, the panel as painted and the turn. */
+static inline int flip_enabled(void) {
+    return track_panel_theme()->painter[PAINT_PAGES] & PAGES_CLASSIC_LIGHT;
+}
+/* The canvas takes RGBA. A card palette can supply coloured paper in either mode. */
+static inline unsigned flip_paper(void) {
+    if (track_panel_theme() != theme()) return RGBA(flat_page());
+    return 0xff000000u | (ipod_light() ? scheme()->paper : 0);
+}
 #define FLIP_TICK_MS 16
 #define FLIP_H 294   /* the frame's rows, the client area's */
 #define FLIP_EYE 700 /* px; the shelf's eye can be nearer than the panel's half width */

@@ -5,8 +5,9 @@ import struct
 
 import pytest
 
+import host
 from conftest import O
-from test_card_theme import PICK, PAIR, card  # noqa: F401 (fixture)
+from test_card_theme import DST, PICK, PAIR, card, theme_file  # noqa: F401 (fixture)
 from test_theme_pictures import Pictures, png
 from test_nav_playing import CLASSIC, MINIMAL, MODERN, THEMES, Now, theme, ui, st  # noqa: F401 (fixtures)
 
@@ -19,7 +20,7 @@ GLYPHS = {'play_more': 'np_more', 'play_moredown': 'np_more_q', 'play_fav': 'np_
 
 class Page:
     """Now Playing with its three marks, stock's images on the page, opened under theme t."""
-    def __init__(self, fw, ui, mcl, st, t, light=0, images=(None, 'play_order', 'play_unfav')):
+    def __init__(self, fw, ui, mcl, st, t, light=0, images=(None, 'play_order', 'play_unfav'), nested=False):
         """More names no image, as on the Q2: stock draws it as its style's background, by its state."""
         theme(fw, st, t, light)
         self.fw, self.ui, self.opacity = fw, ui, {}
@@ -28,13 +29,14 @@ class Page:
         fw.mock('widget_get_prop_str', lambda w, key, default, *_:
                 0 if C.string_at(key) == b'image' and (w, b'image') not in ui.strs else ui.str_ptr(w, C.string_at(key), default))
         self.now = Now(fw, ui, mcl, st, opened=False)
-        self.marks = [ui.widget(self.now.win, name, 300 + 10 * i, 250, 40, 40) for i, name in enumerate(MARKS)]
+        self.parent = ui.widget(self.now.art_page, 'view_buttons', 0, 0, 375, 225) if nested else self.now.win
+        self.marks = [ui.widget(self.parent, name, 300 + 10 * i, 250, 40, 40) for i, name in enumerate(MARKS)]
         for w, image in zip(self.marks, images):
             if image:
                 ui.set_str(w, b'image', image.encode())
         assert self.now.open() == 41
 
-    def paint(self, w=None):
+    def paint(self, w=None, fill=None):
         """np_marks on w (the page): the images loaded, and where each was drawn."""
         loads, draws, self.sources = [], [], []
         def load(owner, name, bitmap, *_):
@@ -49,6 +51,8 @@ class Page:
         lcd, raw = (C.c_char * 0x200)(), (C.c_char * 0x100)()
         C.c_void_p.from_buffer(raw, O['CANVAS_LCD']).value = C.addressof(lcd)
         self.fw.fn('np_marks', None, C.c_void_p, C.c_void_p)(w or self.now.win, C.addressof(raw))
+        if fill:
+            self.fw.fn('rate_fill_paint', None, C.c_void_p, C.c_void_p)(fill, C.addressof(raw))
         return loads, draws
 
 
@@ -197,3 +201,89 @@ def test_bad_marks_sheet_leaves_minimal_s_controls_alone(fw, ui, mcl, st, card, 
     fw.fn('theme_pictures_on', None, C.c_int)(1)
     page = Page(fw, ui, mcl, st, MINIMAL)
     assert not pics.loads and not page.opacity.keys() & set(page.marks)
+
+
+SLIDE = (b'playing lock centred', b'playing icons keep', b'playing icons slide')
+
+
+@pytest.mark.parametrize('style', ['flat', 'stock', 'sheet', 'off', 'left', 'nested'])
+def test_only_pinned_centred_buttons_follow_the_art_once(fw, ui, mcl, st, card, style):
+    lines = {'off': SLIDE[:2], 'left': SLIDE[1:], 'nested': SLIDE[::2]}.get(style, SLIDE)
+    card.files[DST] = theme_file(*lines)
+    page = Page(fw, ui, mcl, st, MINIMAL if style in ('stock', 'sheet') else MODERN, nested=style == 'nested')
+    if style == 'sheet':
+        pictures = Pictures(fw, card)
+        card.files[PICK + '.marks.png'] = png(256, 32, 6)
+        fw.fn('theme_pictures_on', None, C.c_int)(1)
+        fw.fn('np_marks_page', None, C.c_void_p)(page.now.win)
+    slide = page.now.slide
+    ui.resize(slide, 375, 225)
+    sens = {}
+    fw.mock('widget_set_sensitive', lambda w, v, *_: sens.__setitem__(w, v))
+    changed = fw.fn('theme_pictures_page', None, C.c_void_p)
+    moves = style in ('flat', 'stock', 'sheet')
+    loads, draws = page.paint(page.parent)
+    if style == 'stock':
+        assert loads == ['play_more', 'play_order', 'play_unfav']
+    if style == 'sheet':
+        assert not loads and pictures.loads and [s[0] for s in page.sources] == [0, 128, 96]
+    assert draws == [(304, 254, 32, 32), (314, 254, 32, 32), (324, 254, 32, 32)]
+    for value, offset in [(0, 100), (1, -275)]:  # the same point in either direction
+        ui.ints[slide, b'value'], ui.ints[slide, b'xoffset'] = value, offset
+        dx = -100 if moves else 0
+        assert page.paint(page.parent)[1] == [(304, 254, 32, 32), (314 + dx, 254, 32, 32), (324 + dx, 254, 32, 32)]
+    ui.ints[slide, b'xoffset'] = 0
+    changed(page.now.win)
+    assert page.paint(page.parent)[1] == (draws[:1] if moves else draws)
+    assert sens == (dict.fromkeys(page.marks[1:], 0) if moves else {})
+    ui.ints[slide, b'value'] = 0
+    changed(page.now.win)
+    assert sens == (dict.fromkeys(page.marks[1:], 1) if moves else {})
+    assert page.paint(page.parent)[1] == draws
+
+
+@pytest.mark.parametrize('end', ['return', 'stock', 'flat', 'paint'])
+def test_leaving_slide_restores_only_touch_it_disabled(fw, ui, mcl, st, card, end):
+    card.files[DST] = theme_file(*SLIDE, b'page playing_page', b'hide img_playmode')
+    sens = {}
+    fw.mock('widget_set_sensitive', lambda w, v, *_: sens.__setitem__(w, v))
+    page = Page(fw, ui, mcl, st, MODERN)
+    _, mode, fav = page.marks
+    assert not ui.shown[mode] and sens[mode] == 0
+    ui.ints[page.now.slide, b'value'] = 1
+    changed = fw.fn('theme_pictures_page', None, C.c_void_p)
+    changed(page.now.win)
+    assert sens[fav] == 0
+    if end == 'return':
+        ui.ints[page.now.slide, b'value'] = 0
+        changed(page.now.win)
+    else:
+        card.files[DST] = theme_file(b'playing lock centred')
+        theme(fw, st, MODERN if end == 'flat' else MINIMAL)
+        if end != 'paint':
+            fw.fn('np_marks_page', None, C.c_void_p)(page.now.win)
+        page.paint()
+    assert sens[mode] == 0 and sens[fav] == 1
+
+
+@pytest.mark.parametrize('hearts, rows', [(1, 6), (2, 9), (3, 12), (4, 16)])
+def test_a_partial_heart_slides_once_on_the_window_outside_its_sibling_clip(fw, ui, mcl, st, card, library, hearts, rows):
+    card.files[DST] = theme_file(*SLIDE)
+    page = Page(fw, ui, mcl, st, MODERN)
+    slide = page.now.slide
+    ui.resize(slide, 375, 225)
+    fill = ui.widget(page.now.win, 'rate_fill', 320, 250, 40, 40)
+    fields = host.offsets(library.parent/'ratings.o', 'ra')
+    base = C.addressof(fw.var('ratings__ra', C.c_char))
+    C.c_void_p.from_address(base + fields['rate_fav']).value = page.marks[2]
+    C.c_void_p.from_address(base + fields['rate_fill']).value = fill
+    C.c_int.from_address(base + fields['rate_shown']).value = hearts + 1
+    for value, offset in [(0, 100), (1, -275), (0, 0), (1, 0)]:
+        ui.ints[slide, b'value'], ui.ints[slide, b'xoffset'] = value, offset
+        loads, draws = page.paint(fill=fill)
+        if value and not offset:
+            assert draws == [(304, 254, 32, 32)]
+        else:
+            x = 324 - value * 375 - offset
+            assert len(draws) == 4 and loads[-1] == 'flat_np_heart_on_d'
+            assert draws[-2:] == [(x, 254, 32, 32), (x, 254 + 27 - rows, 32, rows)]

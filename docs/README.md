@@ -14,7 +14,7 @@ Check **System settings → About → CFW. Version** on your Q2. The [release no
 | Change the sound or appearance | [EQ](https://diamondbond.github.io/q2-pod/guide/#c5) · [Bluetooth](https://diamondbond.github.io/q2-pod/guide/#bt) · [Themes](https://diamondbond.github.io/q2-pod/guide/#appearance) · [Boot logo](boot.md#from-the-card) |
 | Find something to install | [Built-in features](features.md) · [Apps and games](app-catalogue.md) · [Add an unlisted app](setup.md#4-optional-a-card-app-that-isnt-in-the-app-store) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) · [Update](../README.md#updating) · [Restore Shanling firmware](../README.md#restoring-stock-firmware) |
-| See what's inside the Q2 | [Specifications](hardware.md) · [Teardown photo](teardown.jpg) · [Battery replacement](battery.md) |
+| See what's inside the Q2 | [Specifications](hardware.md) · [Teardown photo](teardown.jpg) · [Battery replacement](battery.md) · [Centre button replacement](hardware.md#replacing-the-centre-button-switch) |
 
 ## Make something for the Q2
 

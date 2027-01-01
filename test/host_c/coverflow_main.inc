@@ -250,7 +250,7 @@ int main(void) {
     /* Its one frame (coverflow_slant) serves local Now Playing and Classic's source page: keyed by
        the cover's url and pixels, so local, source, local each show their own, drawn
        again at each change of page and not while one stays; a new size closes it. */
-    extern void coverflow_slant(void *, void *, unsigned), coverflow_slant_close(void);
+    extern void coverflow_slant(void *, void *, void *), coverflow_slant_close(void);
     {
         enum { S = 40, R = 50 };
         static unsigned seen[3][S * R];
@@ -265,7 +265,7 @@ int main(void) {
         static const int order[] = { 0, 0, 1, 0 }; /* local, again, source, local */
         int before = frames, loaded = loads; /* coverflow_slant keeps stock's copy loaded: no unload to match */
         for (int k = 0, was = locks, drew = draws; k < 4; ++k) {
-            coverflow_slant(art[order[k]], (void *)1, 255);
+            coverflow_slant(art[order[k]], (void *)1, 0);
             assert(locks == was + (k != 1) && draws == drew + 1 && frames == before + 1);
             was = locks, drew = draws;
             unsigned *into = seen[k < 2 ? 0 : k - 1];
@@ -273,7 +273,7 @@ int main(void) {
         }
         assert(memcmp(seen[0], seen[1], sizeof seen[0]) && !memcmp(seen[0], seen[2], sizeof seen[0]));
         placed(art[0], 0, 0, S + 2, R + 2);
-        coverflow_slant(art[0], (void *)1, 255);
+        coverflow_slant(art[0], (void *)1, 0);
         coverflow_slant_close();
         assert(frames == before);
         loads = loaded;

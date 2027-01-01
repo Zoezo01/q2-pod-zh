@@ -32,19 +32,10 @@ static double lift_for(double heard, int level) {
     return lift > most[level] ? most[level] : lift;
 }
 
-/* One step's level into d, m frames of a; returns its peak. A sample that isn't a number, or is
- * past any sound, goes to 0. */
-static float listen(night_dsp *d, float *a, unsigned m, int nch, int level, double part) {
-    float peak = 0;
-    double sum = 0;
-    for (float *end = a + m * nch; a < end; ++a) {
-        float x = __builtin_fabsf(*a);
-        if (!(x < 1e6f)) x = *a = 0;
-        if (x > peak) peak = x;
-        sum += (double)x * x; /* a float's would be a denormal in an EQ's tail: a MIPS FPU trap */
-    }
-    /* two channels' worth, so a surround file's silent ones don't make it quieter */
-    double now = sum / (m * (nch > 1 ? 2 : 1));
+/* One complete step sets the target for the next slide. */
+static void listen(night_dsp *d, unsigned step, int nch, int level, double part) {
+    /* Two channels' worth, so a surround file's silent ones don't make it quieter. */
+    double now = d->sum / (step * (nch > 1 ? 2 : 1));
     double t = part / (now > d->heard ? NL_ONSET_S : NL_HEAR_S);
     d->heard += (now - d->heard) * (t / (1 + t));
     if (d->heard < 1e-12) d->heard = 1e-12;
@@ -54,12 +45,11 @@ static float listen(night_dsp *d, float *a, unsigned m, int nch, int level, doub
     else
         t = d->heard > NL_QUIET ? part / NL_UP_S : 0;
     d->lift += (want - d->lift) * (t / (1 + t));
-    float cap = most[NL_LEVELS - 1];
-    if (peak * cap > NL_LOUD) cap = peak < NL_LOUD ? NL_LOUD / peak : 1;
     t = part / NL_PEAK_S;
     d->room += (most[NL_LEVELS - 1] - d->room) * (t / (1 + t));
-    if (d->room > cap) d->room = cap;
-    return peak;
+    if (d->room > d->cap) d->room = d->cap;
+    d->sum = 0;
+    d->used = 0;
 }
 
 /* One block at the level asked (0 Off, 1 Low, 2 High), from play() in peq_player.c. */
@@ -68,29 +58,47 @@ void night_run(night_dsp *d, float *a, unsigned frames, int nch, int rate, int l
     if (level < 0 || level >= NL_LEVELS) level = 0;
     if (!d->on) {
         if (!level) return; /* Off and settled: bit-exact */
-        d->heard = NL_KNEE, d->lift = d->gain = 1, d->on = 1;
-        d->room = most[NL_LEVELS - 1];
+        *d = (night_dsp){
+            .heard = NL_KNEE, .lift = 1, .gain = 1, .room = most[NL_LEVELS - 1], .on = 1
+        };
     }
     unsigned step = 8;
     while (step * 750 < (unsigned)rate) step *= 2; /* 64 at 44.1 and 48 kHz, 256 at 192 */
+    /* Reads can end in the middle of a step. Keep both the accumulator and
+     * the ramp position across calls. The peak cap still acts on this frame. */
+    if (d->used >= step) d->used = 0, d->sum = 0;
     while (frames) {
-        unsigned m = frames < step ? frames : step;
-        float peak = listen(d, a, m, nch, level, (double)m / rate);
-        double g = d->gain; /* accumulating in float can slide past the peak's cap */
-        int limit = peak * g > NL_LOUD;
-        d->gain = d->lift < d->room ? d->lift : d->room;
-        double slide = (d->gain - g) / m;
-        for (float *end = a + m * nch; a < end; a += nch) {
-            float now = g += slide;
-            if (limit) { /* by its loudest channel */
-                float top = 0;
-                for (int c = 0; c < nch; ++c)
-                    if (__builtin_fabsf(a[c]) > top) top = __builtin_fabsf(a[c]);
-                if (top * now > NL_LOUD) now = top < NL_LOUD ? NL_LOUD / top : 1;
-            }
-            for (int c = 0; c < nch; ++c) a[c] *= now;
-        }
+        if (!d->used) d->cap = most[NL_LEVELS - 1];
+        double target = d->lift < d->room ? d->lift : d->room;
+        double slope = (target - d->gain) / step;
+        unsigned m = step - d->used;
+        if (m > frames) m = frames;
         frames -= m;
+        for (float *end = a + m * nch; a < end; a += nch) {
+            float top = 0;
+            for (int c = 0; c < nch; ++c) {
+                float x = __builtin_fabsf(a[c]);
+                if (!(x < 1e6f)) x = a[c] = 0;
+                if (x > top) top = x;
+                d->sum += (double)x * x; /* A float square can trap on a fading EQ tail. */
+            }
+            if (top * d->cap > NL_LOUD) d->cap = top < NL_LOUD ? NL_LOUD / top : 1;
+            float now = d->gain + slope * ++d->used;
+            if (now > d->cap) now = d->cap;
+            if (now != 1) {
+                if (nch == 2)
+                    a[0] *= now, a[1] *= now;
+                else
+                    for (int c = 0; c < nch; ++c) a[c] *= now;
+            }
+        }
+        if (d->used == step) {
+            d->gain = target < d->cap ? target : d->cap;
+            listen(d, step, nch, level, (double)step / rate);
+            if (!level && d->gain < 1.0005f) {
+                d->on = 0;
+                return;
+            }
+        }
     }
-    if (!level && d->gain < 1.0005f) d->on = 0;
 }

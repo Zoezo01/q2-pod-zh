@@ -46,7 +46,7 @@ a.web { color: #2a7fcf; }
 .toc { page: toc; break-before: page; }
 .toc h1 { font: 600 22pt "Open Sans", sans-serif; margin: 0 0 0.3in; color: #1d1d1f; }
 .toc ol { list-style: none; margin: 0; padding: 0 0 0 0.45in; }
-.toc li { display: flex; position: relative; line-height: 1.2; font-size: 9.2pt; }
+.toc li { display: flex; position: relative; line-height: 1.15; font-size: 9.2pt; }
 .toc li .t { flex: 1; }
 .toc li .n { width: 0.4in; text-align: right; flex: none; color: #555; }
 .toc li.chap { margin-top: 0.07in; font-size: 11pt; color: #2a7fcf; break-after: avoid; }
@@ -79,6 +79,7 @@ thead { display: table-header-group; }
 th { background: #8e959b; color: #fff; text-align: left; font-weight: 600; padding: 3pt 6pt; }
 td { padding: 4.5pt 6pt; border-bottom: 0.6pt solid #b9bec2; vertical-align: top; }
 td:first-child { font-weight: 600; width: 34%; }
+table.slim td:first-child { width: 22%; }
 table.three td:first-child { width: 22%; }
 table.three td:nth-child(2) { width: 22%; }
 table.paths td:first-child { width: 30%; font-weight: 400; }
@@ -199,6 +200,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#resume-skip">Resume &amp; Skip</a><span class="n">{{p:resume-skip}}</span></li>
     <li><a class="t" href="#volume">Volume</a><span class="n">{{p:volume}}</span></li>
     <li><a class="t" href="#dsp">Recommended DSP pipeline</a><span class="n">{{p:dsp}}</span></li>
+    <li><a class="t" href="#dse">DSE</a><span class="n">{{p:dse}}</span></li>
     <li><a class="t" href="#channels">Channels</a><span class="n">{{p:channels}}</span></li>
     <li><a class="t" href="#audio-output">Audio Output</a><span class="n">{{p:audio-output}}</span></li>
     <li><a class="t" href="#usb-dac">USB modes and USB DACs</a><span class="n">{{p:usb-dac}}</span></li>
@@ -246,6 +248,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li><a class="t" href="#tags-sorting">Tags &amp; Sorting</a><span class="n">{{p:tags-sorting}}</span></li>
     <li><a class="t" href="#lock">Lock Screen</a><span class="n">{{p:lock}}</span></li>
     <li><a class="t" href="#lock-settings">Lock Screen settings</a><span class="n">{{p:lock-settings}}</span></li>
+    <li><a class="t" href="#online">What the Q2 sends, and when</a><span class="n">{{p:online}}</span></li>
 
     <li class="chap" data-n="10"><a class="t" href="#c10">Updates, Apps and Rockbox</a><span class="n">{{p:c10}}</span></li>
     <li><a class="t" href="#update">Update Q2 Pod</a><span class="n">{{p:update}}</span></li>
@@ -399,6 +402,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <li>Hold <b>Playback</b> for the EQ, or select <b>Settings → Playback → EQ</b>. For brightness select <b>Settings → System → Display → Brightness</b>, turn and push Centre.</li>
     <li><b>Output Options</b> sets the headphone jack to Line Out for an amplifier or powered speakers. <b>Touch required</b> for this tile. Line Out sets volume to maximum. Disconnect headphones before confirming the prompt. Switch back before reconnecting them.</li>
   </ul>
+  <p><b>Line Out</b> automatically bypasses <a href="#channels">Crossfeed</a> and both <a href="#dse">DSE presets</a>, <b>Studio</b> and <b>Spatial</b>. The Q2 remembers your selection for when you switch back to headphones. <b>Stereo Width</b> and <b>Dynamics</b> still work on Line Out.</p>
   </div>
   </div>
 
@@ -602,6 +606,8 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   </table>
   </div>
 
+  <p>In an album or <b>Library → Songs</b>, turn the wheel up from the first song to select <b>Play All</b>. Turn down to return to the first song. Press Centre or tap <b>Play All</b> to start playback. An album opens <a href="#np">Now Playing</a>. In <b>Songs</b> you stay on the list.</p>
+
   <div class="sec">
   <h2 id="library-search">Search</h2>
   <p>In Library, turn to <b>Search</b> and push Centre, or pull down until “Release to search” appears. From search history, push <b>Previous</b> or turn past either end to open the keyboard. If the list is empty, push Centre.</p>
@@ -633,7 +639,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
     <tbody>
       <tr><td>Browse</td><td>Turn the wheel and lift your thumb to settle on a cover. Or swipe and tap to stop a flick.</td></tr>
       <tr><td>Move a cover to the middle</td><td>Turn slowly until it is in the middle, or tap it.</td></tr>
-      <tr><td>See an album’s songs</td><td>Push Centre, or tap the middle cover. In Minimal and Modern, the line with the song length shows the song’s artist. If that tag is empty, it shows the album artist.</td></tr>
+      <tr><td>See an album’s songs</td><td>Push Centre, or tap the middle cover. Prism and Classic Modern turn the cover over to show a compact list. Press Return to close it. With Reduce Motion on, the list opens and closes immediately. In Minimal and Modern, the line with the song length shows the song’s artist. If that tag is empty, it shows the album artist.</td></tr>
       <tr><td>Move quickly</td><td>Turn quickly. The speed increases to 20 albums a second, and the Album and Artist sorts go by first letter, shown large. Turn slowly to go album by album.</td></tr>
       <tr><td>Rate, queue or add an album to favourites</td><td>Hold Play/Pause on it. You can also go to the album’s artist.</td></tr>
       <tr><td>Find a random album</td><td>Hold Play/Pause on a cover and choose <b>Random Album</b>. Another album moves to the middle without changing playback or sort order.</td></tr>
@@ -927,23 +933,25 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="eqgear">Switch headphones on the same jack</h2>
-  <p>From Q2 Pod 2.0.8, a preset can recall the EQ, output gain and <a href="#channels">stereo settings</a> together. Save one for each pair of headphones you use on the same jack.</p>
+  <p>From Q2 Pod 2.0.8, a preset can recall the EQ, output gain and settings from <a href="#dse">DSE</a> and <a href="#channels">Channels</a> together. Save one for each pair of headphones you use on the same jack.</p>
   <ol class="steps">
     <li>Open <b>Playback → EQ → Advanced</b>. Set the curve or load a file under <b>Presets</b>.</li>
     <li>Open <b>Presets → Save editor preset</b>. Tap <b>Output gain</b> or push Centre to cycle through <b>Keep current</b>, <b>Low</b> and <b>High</b>. This is the same <b>Gain</b> setting as in <a href="#volume">Playback → Volume</a> and Quick Settings. <b>Preamp</b> adjusts the curve’s level in dB separately.</li>
-    <li>Choose a <b>Crossfeed</b> level or turn on <b>Realistic Surround</b>. If you set both, the last one you turn on plays. The preset remembers which one is <b>Paused</b>.</li>
-    <li>Choose a <b>Stereo Width</b> percentage, set <b>Smart Width</b> to <b>On</b> or <b>Off</b> and choose a <b>Dynamics</b> level. Each row is independent. Choose <b>Keep current</b> to leave that setting alone when you load the preset.</li>
+    <li>Choose a <b>Crossfeed</b> level or turn on <a href="#dse">DSE</a>. If you set both, the last one you turn on plays. The EQ preset remembers which one is <b>Paused</b>.</li>
+    <li>From Q2 Pod 2.1.6, use the <b>Presets</b> row below <b>DSE</b> to save <b>Studio</b> or <b>Spatial</b> with this EQ. Choose <b>Off</b> to remove the room effect without turning DSE off. <b>Keep current</b> leaves the selection in <a href="#dse">Playback → DSE</a> unchanged.</li>
+    <li>For automatic stereo width, set <b>Smart Width</b> to <b>Auto</b>. Leave <b>Stereo Width</b> at <b>Keep current</b> to keep your manual percentage for later. To use a specific percentage, choose it under <b>Stereo Width</b> and set <b>Smart Width</b> to <b>On</b> or <b>Off</b>. Choose a <b>Dynamics</b> level.</li>
+    <li>In <b>Auto</b>, including the default for <b>Studio</b> and <b>Spatial</b>, choose <b>Auto Width Bias</b> from <b>−10</b> to <b>+10</b>. Choose <b>0</b> to restore the original sound or <b>Keep current</b> to leave the bias alone. If you save a DSE preset, the bias applies to that preset even if DSE is off or paused. Otherwise it applies to the mode playing when you recall the EQ.</li>
     <li>To make a copy, choose a free slot from <b>Save as Manual 01</b> to <b>Save as Manual 10</b>. To replace a loaded file, choose <b>Update</b> beside its name and confirm. Saving leaves playback unchanged.</li>
     <li>Press Return and select <b>Rename a preset</b>. Name each copy after the headphones you use with it.</li>
   </ol>
   <h3>When you change headphones</h3>
-  <p>For example, save <b>Headphones</b> with High gain, <a href="#channels">Realistic Surround</a>, 115% Stereo Width, <b>Smart Width</b> on and <b>Dynamics</b> on <b>Low</b>. Save <b>IEMs</b> with Low gain, Low crossfeed, Surround off, 100% width and both Smart Width and Dynamics off. <b>Lower the volume before switching.</b> High gain can sound louder at the same volume. Line Out locks gain.</p>
+  <p>For example, save <b>Headphones</b> with High gain and <b>Spatial</b>, and <b>IEMs</b> with Low gain and <b>Studio</b>. Set <b>DSE</b> to <b>On</b> for both. Studio and Spatial use <b>Smart Width Auto</b> unless you save a different mode. <b>Lower the volume before switching.</b> High gain can sound louder at the same volume. Line Out locks gain.</p>
   <ul>
     <li>In <b>Simple → Presets</b>, choose <b>IEMs.peq</b> to hear the preset and its settings immediately.</li>
     <li>In <b>Advanced → Presets</b>, load the file, then select <b>Apply changes</b>. If the preset uses High gain, the Q2 shows <b>Apply will select High gain</b> first. Turn on <b>Enabled</b> to hear the curve if Advanced EQ is off.</li>
   </ul>
   <p>The Q2 saves the curve first, then each output setting separately. If a save fails or the Q2 loses power, only some choices may have changed. Check the message at the top. If gain is still High, lower the volume. In <b>Advanced</b>, select <b>Retry preset settings</b> before editing. In <b>Simple</b>, in the DSP Panel or after a restart, choose the preset again.</p>
-  <p>To use a preset on older firmware without Smart Width or Dynamics, save a copy with both rows set to <b>Keep current</b>.</p>
+  <p>For firmware before 2.1.7, save a copy with <b>Auto Width Bias</b> set to <b>Keep current</b>. Before 2.1.6, also set <b>Presets</b> to <b>Keep current</b>. For firmware before 2.1.5, also change <b>Smart Width Auto</b> to <b>On</b> and <b>Dynamics Auto</b> to <b>Low</b>. You can also use <b>Keep current</b> for either row. For firmware without Smart Width or Dynamics, set both rows to <b>Keep current</b>.</p>
   </div>
 
   <div class="sec">
@@ -961,7 +969,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
   <p>With <b>Playback → EQ → Advanced → EQ per Output</b> on, the 3.5 mm jack, the 4.4 mm jack, USB and each Bluetooth device keep their own EQ. It is off by default.</p>
   <ul>
     <li>Play music, check the output shown on the EQ page and set its Simple or Advanced EQ. The Q2 restores that EQ when the output plays again.</li>
-    <li>Switching outputs leaves gain and the <a href="#channels">Channels</a> settings alone. To change them together, <a href="#eqgear">choose a preset</a>. Two pairs on the same jack share one output.</li>
+    <li>Switching outputs leaves gain, <a href="#dse">DSE</a> and <a href="#channels">Channels</a> settings alone. To change them together, <a href="#eqgear">choose a preset</a>. Two pairs on the same jack share one output.</li>
     <li>A new output starts with the current EQ.</li>
     <li>With the two jacks connected, the last one connected plays, with its EQ.</li>
     <li>The Q2 keeps a maximum of 32 Bluetooth devices, also when you pair a device again.</li>
@@ -979,9 +987,11 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>EQ</td><td>Adjust the sound with the <a href="#eq3">Simple</a> or <a href="#eq">Advanced</a> equaliser.</td></tr>
       <tr><td>Gapless</td><td>Plays albums without gaps. The Q2 removes encoder padding from MP3 (with a gapless tag), AAC in M4A, Opus and Vorbis. Gaps that are part of the music stay. Keep it on. It stays on while Crossfade is on: to set it off, set Crossfade off first.</td></tr>
       <tr><td>Crossfade</td><td>Fades one song into the next, 1–15 s (5 s by default). Turn fully down for Off. Centre sets it on or off. It fades only between different albums, thus albums stay gapless. On sets Gapless on, because a fade must have it. Off by default.</td></tr>
+      <tr><td>Smooth Crossfade</td><td>Appears only when Crossfade is on. Eases the start and end of each fade without changing its length. Off by default.</td></tr>
       <tr><td><a href="#resume-skip">Resume &amp; Skip</a></td><td>Choose where to resume and whether to continue into the next folder or album.</td></tr>
       <tr><td><a href="#volume">Volume</a></td><td>Set the volume limit, starting volume, gain, ReplayGain and Night Listening.</td></tr>
-      <tr><td><a href="#channels">Channels</a></td><td>Adjust balance, stereo width and dynamics, choose a headphone effect, listen in mono or swap left and right.</td></tr>
+      <tr><td><a href="#dse">DSE</a></td><td>Adjust width, dynamics and Spectral Contrast with or without a room.</td></tr>
+      <tr><td><a href="#channels">Channels</a></td><td>Adjust balance, listen in mono, set Crossfeed or Stereo Width, or swap left and right.</td></tr>
       <tr><td><a href="#audio-output">Audio Output</a></td><td>Choose how the Q2 sends sound to your headphones or another device.</td></tr>
       <tr><td><a href="#libset">Library &amp; Folders</a></td><td>Choose views, rows, tags, sorting and folder options. See Chapter 9.</td></tr>
     </tbody>
@@ -1019,37 +1029,56 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
 
   <div class="sec">
   <h2 id="dsp">Recommended DSP pipeline</h2>
-  <ol>
-    <li><b>Realistic Surround:</b> On</li>
-    <li><b>Stereo Width:</b> 115%, with <b>Smart Width</b> On</li>
-    <li><b>Dynamics:</b> Low</li>
-    <li><b>Digital filter:</b> NOS (optional, for wired headphones)</li>
+  <ol class="steps">
+    <li>Connect headphones or IEMs. Open <a href="#dse">Playback → DSE</a>, just below <b>Volume</b>.</li>
+    <li>Turn on <b>DSE</b>. In <b>Presets</b>, choose <b>Studio</b> for a focused reference sound or <b>Spatial</b> for a wider stage with more depth and ambience.</li>
+    <li>Both presets set <b>Smart Width</b> to <b>Auto</b>. Studio turns <b>Dynamics</b> and <b>Spectral Contrast</b> off. Spatial sets them to <b>Auto</b> and <b>Full range</b>. If you turn Dynamics off in Spatial, it stays off when you return.</li>
+    <li>For a more spacious sound, raise the <b>Auto Width Bias</b> slider a step at a time, up to <b>+10</b>. Return to <b>0</b> for the original sound. Studio and Spatial remember your settings separately.</li>
   </ol>
-  <p>Steps 1 to 3 are in <a href="#channels">Playback → Channels</a>. Step 4 is in <a href="#digital-filters">Playback → Audio Output → Digital Filters</a>.</p>
-  <p>You can also do steps 1 to 3 in the <a href="#sound-shortcuts">DSP Panel</a>. In <a href="#settings-controls">System settings → Controls → Shortcut Gesture</a>, choose <b>DSP Panel</b>. Then push <b>Centre + Return</b>. Hold <b>Smart Width</b> to set the width.</p>
-  <figure class="panel"><img src="../../assets/screenshots/dsp-panel.svg" alt="DSP Panel: EQ Off at the top, Smart Width On at 115% on the right, Dynamics Low at the bottom and Surround On on the left">DSP Panel with these settings</figure>
-  <p>Optionally, add an <a href="#eqgear">EQ preset</a>. If your headphones or IEMs already sound good to you, you do not need EQ.</p>
+  <p>To compare presets, assign <a href="#sound-shortcuts">DSP Panel</a> to <b>System settings → Controls → Shortcut Gesture</b>. Press and release <b>Centre + Return</b>. Tap <b>DSE</b> to switch between Studio and Spatial. Hold <b>DSE</b> to open its settings.</p>
+  <figure class="panel"><img src="../../assets/screenshots/dsp-panel.svg" alt="DSP Panel with Spatial on the left, EQ Off at the top, Smart Width Auto on the right and Dynamics Auto at the bottom">Spatial with Smart Width Auto and Dynamics Auto</figure>
+  <p>For wired headphones or IEMs, use the default <b>Low Delay Slow Roll-off</b> in <a href="#digital-filters">Playback → Audio Output → Digital Filters</a>. Add an <a href="#eqgear">EQ preset</a> if you want to adjust the sound of a particular pair.</p>
+  <p>To listen without DSE, lower the volume and switch off <a href="#dse">DSE</a>.</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="dse">DSE</h2>
+  <p>Open <b>Playback → DSE</b>. The Diamond Sound Engine gives headphones the sound of two speakers in a room. Width and dynamics also work with DSE off.</p>
+  <table class="slim">
+    <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>DSE</td><td>DSE starts <b>Off</b>. <b>Paused</b> means <a href="#channels">Crossfeed</a> is playing instead. Lower the volume before switching DSE off, as the level can rise.</td></tr>
+      <tr><td>Presets</td><td>Choose <b>Off</b> to remove the room and keep using Smart Width, Dynamics and Spectral Contrast. Leave <b>DSE</b> on. <b>Studio</b> keeps vocals close and centred with Smart Width Auto, Dynamics Off and Spectral Contrast Off. <b>Spatial</b> adds depth and ambience with Smart Width Auto, Dynamics Auto and Spectral Contrast Full range. Spatial remembers if you turn Dynamics off.</td></tr>
+      <tr><td>Stereo Width</td><td>Turn the wheel or drag from 50% to 150% in 5% steps. Try 80% for a narrower stage or 100% for the original width. Centre or Return saves the change.</td></tr>
+      <tr><td>Auto Width Bias</td><td>With Smart Width set to <b>Auto</b>, this replaces Stereo Width. Turn the wheel or drag towards <b>−10</b> for less widening or <b>+10</b> for more. Auto keeps following the music. Choose <b>0</b> for the original sound. Studio, Spatial, Presets Off and ordinary stereo each remember their own bias.</td></tr>
+      <tr><td>Smart Width</td><td><b>Auto</b> adjusts width throughout playback. At zero bias its base limit ranges from 100% to 130%. In Spatial it can reach 150% for detail at the sides around 1–4.5 kHz. <b>On</b> uses your percentage as the limit above 100%. Both modes protect the centre and ease off on nearly mono and very wide recordings. <b>Off</b> applies your percentage directly.</td></tr>
+      <tr><td>Dynamics</td><td>Cycle through <b>Off → Auto → Low → High</b>. Low brings out the start of a drum hit under a sustained note. Auto adds up to the same lift and backs off when peaks already stand out. In Spatial, Auto also softens the extra treble and reflections on sharp hits such as cymbal crashes. High gives attacks a stronger lift.</td></tr>
+      <tr><td>Spectral Contrast</td><td><b>Full range</b> adds small peaks and dips from 2.5 to 20 kHz. <b>Presence only</b> stops at 7.075 kHz. Choose <b>Off</b> for neither. You can adjust this with DSE off and hear it when you turn DSE on.</td></tr>
+    </tbody>
+  </table>
+  <p>On Q2 Pod 2.1.5, <b>Presets</b> replaces <b>Room</b>. New players start with <b>Spatial</b> selected. If you had Room set to Off, Presets stays Off.</p>
+  <p>Smart Width Auto keeps your manual percentage for when you choose On or Off. Until you save one, the manual slider shows <b>115% in Studio or Off</b> and <b>130% in Spatial</b>. A saved percentage follows you across presets and outputs.</p>
+  <p>You can change presets with DSE off or paused. You can also <a href="#eqgear">save a DSE preset with each headphone or IEM EQ</a>. Smart Width is shared with <a href="#channels">Channels</a>. Your regular Dynamics setting stays in use until DSE resumes.</p>
+  <p>Rooms work with stereo music at 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz. Playback stays at the original rate. Other rates play without the room effect.</p>
+  <div class="note"><p>Leave <b>Crossfade</b> off. Turning on or resuming DSE switches <b>Night Listening</b> and <b>Mono Audio</b> off.</p></div>
   </div>
 
   <div class="sec">
   <h2 id="channels">Channels</h2>
   <p>Open <b>Playback → Channels</b>. These controls work with Simple EQ, Advanced EQ or EQ off. For a starting point, try the <a href="#dsp">recommended DSP pipeline</a>.</p>
-  <table>
+  <table class="slim">
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td>Channel Balance</td><td>Adjust the volume of the left and right channels relative to each other.</td></tr>
       <tr><td>Mono Audio</td><td>Push Centre to cycle through <b>Off</b> (stereo), <b>Both</b> (mix), <b>Left</b> and <b>Right</b>. On a split backing track, choose the side with the piano to hear it in both ears. Swap L/R comes after this choice. DSD and AirPlay stay stereo.</td></tr>
       <tr><td>Crossfeed</td><td>Blends a little of each channel into the other. Try <b>Low</b> if an instrument plays entirely in one ear. Push Centre to cycle through Off (default), Low, Medium and High.</td></tr>
-      <tr><td>Realistic Surround</td><td>Gives headphones the sound of two speakers in a room. Push Centre to turn it on or off (default). It lowers the level by 6 dB to leave room for loud peaks, so turn the volume up a little when you compare. It works with stereo music at 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz. Playback stays at the original rate. Other rates play without the effect.</td></tr>
-      <tr><td>Stereo Width</td><td>Turn the wheel or drag the slider from 50% to 150% in steps of 5%. Start at <b>100%</b> (original). Try <b>80%</b> to bring instruments closer together or <b>115%</b> to spread them out. Push Centre or Return to save.</td></tr>
-      <tr><td>Smart Width</td><td>Push Centre to switch between <b>Off</b> (default) and <b>On</b>. Above 100% Stereo Width, Off makes the centre quieter. On keeps the centre level and widens mids and treble more than bass. Peaks that would clip are eased back in both channels. At 100% or below, both sound the same.</td></tr>
-      <tr><td>Dynamics</td><td>Push Centre to cycle through <b>Off</b> (default), <b>Low</b> and <b>High</b>. Try Low to bring out the start of a drum hit. If Smart Width already makes a hit louder, Dynamics adds less. Sustained notes return to their original level.</td></tr>
+      <tr><td>Stereo Width</td><td>Adjust <a href="#dse">Auto Width Bias</a> in Auto or Stereo Width in On and Off. A change in either menu appears in both.</td></tr>
       <tr><td>Swap L/R</td><td>Swaps the left and right channels. DSD and AirPlay do not change.</td></tr>
     </tbody>
   </table>
   <h3>Switch between headphone effects</h3>
-  <p>With Crossfeed on, turn on Realistic Surround. Crossfeed shows <b>Paused</b>. Turn Surround off to resume your previous Crossfeed level, or select the paused row to switch back. This works both ways. Stereo Width and Dynamics work with either headphone effect or on their own. You can <a href="#eqgear">save these choices with an EQ preset</a>.</p>
-  <p>Crossfeed and Realistic Surround work on the headphone jacks and Bluetooth. Stereo Width and Dynamics also work on Line Out and USB DACs. These effects need stereo music with Mono Audio off. They skip DSD, AirPlay to a speaker, internet radio and audio from apps such as Spotify.</p>
+  <p>Turning on <a href="#dse">DSE</a> pauses Crossfeed. Turn DSE off to resume Crossfeed at its previous level, or press Centre on the paused Crossfeed row. Turning on Crossfeed pauses DSE. You can <a href="#eqgear">save headphone settings with an EQ preset</a>.</p>
+  <p>Crossfeed and listening rooms work on the headphone jacks and Bluetooth. Stereo Width and Dynamics also work on Line Out and USB DACs. These effects need stereo music with Mono Audio off. They skip DSD, AirPlay to a speaker, internet radio and audio from apps such as Spotify.</p>
   </div>
 
   <div class="sec">
@@ -1077,7 +1106,7 @@ p:has(+ ul), p:has(+ ol), p:has(+ table), p:has(+ pre), .task, h2, h3, .lead { b
       <tr><td>NOS</td><td>Emulates a DAC without oversampling, with the least processing. The highest treble is quieter at 44.1 and 48 kHz.</td><td>Warm, smooth and less bright</td></tr>
     </tbody>
   </table>
-  <p>For wired headphones or IEMs, the author recommends <b>NOS</b> with <a href="#channels">Realistic Surround</a>. NOS softens the highest treble. In <a href="#channels">Channels</a>, try <b>115%</b> Stereo Width with <b>Smart Width</b> on and <b>Dynamics</b> on <b>Low</b>. Without Surround, use Shanling’s default, <b>Low Delay Slow Roll-off</b>.</p>
+  <p>We recommend Shanling’s default, <b>Low Delay Slow Roll-off</b>, with <a href="#dsp">Studio or Spatial</a> and with DSE off.</p>
   <p>The filters work on both headphone jacks and Line Out. They do not change DSD, Bluetooth, USB DACs or AirPlay.</p>
   </div>
 
@@ -1410,7 +1439,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 
   <div class="sec">
   <h2 id="system-settings">System settings</h2>
-  <p>Open <b>Wireless</b> for Wi-Fi and <a href="#bt">Bluetooth</a>. In <b>Network Services</b> you can transfer files, turn on <a href="#dlna">DLNA</a>, set up <a href="#airplay">AirPlay</a> or link a <a href="#scrobble">scrobbling account</a>.</p>
+  <p>Open <b>Wireless</b> for Wi-Fi and <a href="#bt">Bluetooth</a>. In <b>Network Services</b> you can transfer files, turn on <a href="#dlna">DLNA</a>, set up <a href="#airplay">AirPlay</a> or link a <a href="#scrobble">scrobbling account</a>. See <a href="#online">what the Q2 sends, and when</a>.</p>
   <p>Choose <a href="#display">Display</a> for brightness and screen time, or <a href="#appearance">Appearance</a> for themes and layout. <a href="#settings-controls">Controls</a> sets up the wheel and buttons. <a href="#powerset">Power</a> includes timers and charging.</p>
   <p>In <b>Date &amp; Time</b>, <b>Automatic Time Set</b> gets the time from Wi-Fi. You can also select <b>Set Time Manually</b> and <b>Time Zone Selection</b>. <b>24-Hour</b> sets the clock in the status bar and on the lock screen to 24-hour time.</p>
   <p>For a different language, install <b>Languages</b> from the <a href="#apps">App Store</a> and choose your language in <b>System settings → Language</b>. The Q2 restarts. If new menus appear in English after a firmware update, update <b>Languages</b> in the App Store and restart the Q2. Remove the app for English. Some Chinese, Japanese and Korean characters show as empty spaces until you install <b>Languages</b>.</p>
@@ -1482,7 +1511,8 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <h2 id="themes">Themes and colours</h2>
   <p><b>Switch themes.</b> Open <b>System settings → Appearance → Theme</b>. Switching between Minimal and Modern or between the two Classics takes effect immediately. Other changes restart the Q2. Tidal keeps the Minimal look.</p>
   <p><b>Card themes.</b> Themes from the <a href="#apps">App Store</a> follow the four built-ins. Choose <b>Theme</b> for the Theme Studio file when it’s active or on the card alongside an active App Store theme. If the theme sets Accent, Battery or Light Mode, the row shows <b>Theme</b>. Press it to see <b>Set by theme</b>. Resetting settings turns off a card theme. After two failed starts the Q2 returns to the built-in theme it’s based on.</p>
-  <p><b>Switch automatically.</b> Install both halves of a pair, select either and choose <b>Light Mode → Auto</b>. Try CD Noir with CD Discman or Vinyl Strobe with Vinyl Light. For a spinning disc or record, choose <b>Now Playing → Layout → Left</b>. A theme with a fixed background and no partner keeps its own colours.</p>
+  <p><b>Switch between dark and light.</b> Prism, Neo, Dial, CD Noir, Vinyl Strobe, Cupertino, Cupertino Compact, Monodeck, Liquid Disc and Core each include both modes. Install one theme and select it, then choose <b>Light Mode → Off</b> for dark, <b>On</b> for light or <b>Auto</b> for your schedule. Colours and pictures change immediately. Your accent, layout and variant stay selected. For Core, choose one of twelve colours in <b>Appearance → Variant</b>.</p>
+  <p><b>Updating a pair.</b> Install or update the single listing and restart once if the theme is in use. If you use the other half, such as CD Discman or Prism Light, select the new theme once. Older separate themes still work. For a spinning cover in Dial 4, CD Noir or Vinyl Strobe, choose <b>Now Playing → Layout → Left</b>. Liquid Disc keeps the spinning cover centred.</p>
   <p><b>Set a custom accent.</b> Open <b>Accent → Custom</b>. Turn the wheel between Hue, Strength, Hex and Apply. Press Centre to edit a value, turn to adjust it and press again to finish. In Hex, Centre moves to the next digit. You can also tap the colour strips or a digit. Apply previews the colour and shows its adjusted hex code if text needs more contrast. Choose <b>Apply</b> to save or press Return to cancel. Custom remembers your colour when you pick a preset.</p>
   </div>
 
@@ -1559,18 +1589,19 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
 
   <div class="sec">
   <h2 id="sound-shortcuts">Sound shortcuts</h2>
-  <p>In <a href="#settings-controls">System settings → Controls → Shortcut Gesture</a>, choose <b>DSP Panel</b>. Press and release <b>Centre + Return</b> to open four controls over your current screen. Tap a control or turn the wheel and press Centre. The outline follows the wheel. A short line under a control means the effect is active.</p>
-  <p>The wheel starts on <b>EQ</b> at the top. Turn clockwise for <b>Smart Width</b> on the right, <b>Dynamics</b> at the bottom and <b>Surround</b> on the left. Tap <b>EQ</b> or press Centre once to switch EQ off or back on. Hold <b>EQ</b> on the screen or hold Centre with EQ selected to open <a href="#eq3">Presets</a>. Your saved presets come first.</p>
-  <p>Hold <b>Smart Width</b> on the screen or hold Centre with it selected to change the <a href="#channels">Stereo Width</a>. Turning on Smart Width at 100% or below opens the same slider. If another slider is already open, the panel shows a reminder instead. Try 115%, press Return and tap Smart Width to compare On and Off. Tap a <b>Bypassed</b> control to see why it’s unavailable.</p>
-  <p>The panel closes after five seconds of inactivity. You can also press Return or Centre + Return, tap × or tap outside it. The preset list and width slider stay open until you finish.</p>
+  <p>In <a href="#settings-controls">System settings → Controls → Shortcut Gesture</a>, choose <b>DSP Panel</b>. Press and release <b>Centre + Return</b> to open four controls over your current screen. Tap a control or turn the wheel and press Centre. The outline follows the wheel. A control lights up while its effect is active.</p>
+  <p>The wheel starts on <b>EQ</b> at the top. Turn clockwise for <b>Smart Width</b> on the right, <b>Dynamics</b> at the bottom and <b>DSE</b> on the left. Tap <b>DSE</b> to resume your selection if DSE is off or paused. With Presets set to Off, the active tile reads <b>On</b>. Tap it for Studio. Further taps switch between Studio and Spatial. Hold <b>DSE</b> on the screen or hold Centre with DSE selected to open <a href="#dse">Playback → DSE</a>, even when the tile reads <b>Bypassed</b>. You can turn DSE off there or with <b>Toggle DSE</b>. Press Return to see your changes on the panel.</p>
+  <p>Tap <b>EQ</b> or press Centre once to switch EQ off or back on. Hold <b>EQ</b> on the screen or hold Centre with EQ selected to open <a href="#eq3">Presets</a>. Your saved presets come first.</p>
+  <p>Tap <b>Smart Width</b> to compare On or Auto with Off at your saved percentage. Hold the tile or hold Centre with it selected to adjust <a href="#channels">Stereo Width</a>. In Auto, the same hold opens <b>Auto Width Bias</b>. Choosing On at 100% or below opens the slider. Tap a <b>Bypassed</b> control to see why it’s unavailable.</p>
+  <p>The panel closes after five seconds of inactivity. You can also press Return or Centre + Return, tap × or tap outside it. The DSE settings, preset list and width slider stay open until you finish.</p>
   <p>Turning off Simple EQ keeps its level while you compare. If you see <b>EQ off. Level may still be reduced</b>, leave the volume where it is and open and close the panel again to retry.</p>
   <p>For a single action, assign one of these shortcuts instead.</p>
   <ul>
     <li><b>EQ Presets</b> opens <a href="#eq3">Simple → Presets</a>. Pick a preset to hear it immediately, including any saved output settings. You return to your screen with the preset name. Press Return to cancel.</li>
     <li><b>Cycle Crossfeed</b> steps through Off → Low → Medium → High → Off. If Crossfeed is paused, the first press restores the last level.</li>
-    <li><b>Toggle Surround</b> turns <a href="#channels">Realistic Surround</a> on or off. When one effect pauses or resumes the other, both settings appear briefly on your screen.</li>
-    <li><b>Toggle Smart Width</b> turns Smart Width on or off at your current <a href="#channels">Stereo Width</a>. Set the width above 100% to hear the difference.</li>
-    <li><b>Cycle Dynamics</b> steps through Off → Low → High → Off.</li>
+    <li><b>Toggle DSE</b> turns <a href="#dse">DSE</a> on or off without changing the selected preset. When one effect pauses or resumes the other, both settings appear briefly on your screen.</li>
+    <li><b>Toggle Smart Width</b> compares On or Auto with Off. If you switch Auto off, the shortcut brings it back until you change the manual width or restart the player. To select Auto again, go to <a href="#dse">Playback → DSE</a>.</li>
+    <li><b>Cycle Dynamics</b> steps through Off → Auto → Low → High → Off.</li>
   </ul>
   </div>
 
@@ -1642,8 +1673,9 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <h2 id="reset">Backup &amp; Reset</h2>
   <p>Under <b>System settings → Backup &amp; Reset</b>, choose <b>Run Setup Again</b> to revisit the first-run screens. Only the choices you change take effect.</p>
   <p><b>Export Settings</b> saves your display, controls, library and playback preferences to <code>Q2 Pod Settings.q2</code> at the top of the SD card. The Q2 asks before replacing a backup. Copy the file to your computer to keep another copy.</p>
-  <p>Older firmware may not import a backup made with <b>Show Both Ends</b>, a <b>Keyboard</b> option, <b>Stereo Width</b>, <b>Realistic Surround</b>, <b>Smart Width</b> or <b>Dynamics</b> in use. The Q2 tells you before it replaces a backup. To export for a player without these controls, turn them off first. <b>Extra Layout</b> counts once you have chosen one, even if it is <b>Off</b> again.</p>
-  <p><b>Import Settings</b> checks that file. Confirm to apply the preferences and restart. Volume, gain, connections, standby and charging settings stay on the player. So do <b>Shortcut</b> and <b>Pinned App</b> on Home, <b>Show Action Covers</b>, <b>Show EQ</b>, and each theme’s <b>Blur</b>, <b>Popup Blur</b>, <b>Full Cover</b> and <b>Blurred Background</b>. The backup leaves accounts, card themes, EQ files, apps and library data alone.</p>
+  <p>The backup includes <b>Smooth Crossfade</b>, your <b>DSE</b> preset and <b>Spectral Contrast</b> setting, <b>Show Action Covers</b> and each theme’s saved <b>Blur</b>, <b>Popup Blur</b>, <b>Full Cover</b> and <b>Blurred Background</b> switches. Even an all-off choice counts. Themes with no saved switches in the file keep their settings on the receiving player.</p>
+  <p>Older firmware may reject a backup that uses newer settings. The Q2 warns you before replacing a backup. Keep a copy for older players before changing these switches, <b>Show Both Ends</b>, a <b>Keyboard</b> option, <b>Stereo Width</b> or any <a href="#dse">DSE setting</a>. <b>Extra Layout</b> counts even if you switch it back to <b>Off</b>. To import a backup on a player running a version before 2.1.6, choose a <a href="#lock-settings">lock screen style</a> other than <b>Glass</b> before exporting.</p>
+  <p><b>Import Settings</b> checks the file. Confirm to apply the preferences and restart. Volume, gain, connections, standby and charging settings stay on the player, as do <b>Shortcut</b>, <b>Pinned App</b> and <b>Show EQ</b>. The backup leaves accounts, card theme files, EQ files, apps and library data alone.</p>
   <p>Below these options, <b>Reset Settings Only</b> and <b>Full Factory Reset</b> each ask for confirmation.</p>
   </div>
 
@@ -1721,13 +1753,32 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
       <tr><td>Layout</td><td>Default, or At a Glance: the clock, the date and the song on one screen.</td></tr>
       <tr><td>Clock</td><td>In Default only. Standard is the Shanling layout. Large shows the time in large type, with the date and battery.</td></tr>
       <tr><td>Background</td><td>In At a Glance only. Cover Colour (default) is one flat colour from the cover. Plain is the theme’s background. Blurred Cover is the cover, blurred.</td></tr>
-      <tr><td>Slider</td><td>In At a Glance only. Flat by default. Classic: a grey slider, with a band of light that moves across the words. Off: no slider, and the album art is larger. Use Off with Return Unlocks or Wheel Unlocks on. If both are off, the slider stays.</td></tr>
+      <tr><td>Style</td><td>In At a Glance only. <b>Flat</b> is the default. <b>Classic</b> has a grey slider with a shine across the words. From 2.1.6, <b>Glass</b> enlarges the clock and song text, shades the picture behind the clock and adds a translucent slider. <b>No Slider</b> makes room for a larger cover. Turn on Return Unlocks or Wheel Unlocks to use it. If both are off, the flat slider stays. On earlier versions this row is called Slider and No Slider is called Off.</td></tr>
         <tr><td>Return Unlocks</td><td>On by default: push Return to unlock. Off disables Return here. To unlock without touch, use At a Glance with <b>Wheel Unlocks</b> on.</td></tr>
       <tr><td>Wheel Unlocks</td><td>In At a Glance only. Off by default: the wheel changes the volume. On: turn the wheel three clicks to slide the knob.</td></tr>
     </tbody>
   </table>
   <p>At a Glance shows a large clock, the weekday and date, and the battery percent. While a song plays, it also shows the cover, the title, artist and album, the times and the position in the queue (“1 of 20”). It follows the theme’s colours and fonts, and <b>Light Mode</b>.</p>
   <p>Select a picture in the grid at the end of the page. You can use the Shanling picture, six built-in wallpapers (Aurora, Sunrise, Graphite, Tide, Ember and Black), or a maximum of 5 of your own PNG or JPG files (375 × 320 fits). Put them in a <code>lockscreenimage</code> folder at the card’s root.</p>
+  </div>
+
+  <div class="sec">
+  <h2 id="online">What the Q2 sends, and when</h2>
+  <p>If you turn Wi-Fi off, the Q2 sends nothing to the internet. With Wi-Fi on, the first three functions below work by themselves. The others wait until you select them.</p>
+  <table class="three">
+    <thead><tr><th>Function</th><th>When</th><th>What it sends, and where</th></tr></thead>
+    <tbody>
+      <tr><td><a href="#update">Update Notifications</a></td><td>By itself, after a start and then once a day, or an hour after a check that failed. On by default.</td><td>A request for the number of the newest version, to <code>github.com</code>. Nothing about you or your music.</td></tr>
+      <tr><td>Automatic Uploads</td><td>By itself, one to three hours after you listen. Off by default. <b>Smart Wi-Fi</b> can turn Wi-Fi on for it.</td><td>Your login and the artist, title, album and time of each listen, to <code>ws.audioscrobbler.com</code> (Last.fm) or <code>api.listenbrainz.org</code>. <a href="#scrobble">Link Last.fm and Upload Scrobbles</a> use them when you select them.</td></tr>
+      <tr><td>Automatic Time Set</td><td>By itself, when Wi-Fi connects. On by default.</td><td>Shanling’s function: a request for the time, to a public time server.</td></tr>
+      <tr><td><a href="#lyrics">Download Cover &amp; Lyrics, Download Album Lyrics</a></td><td>When you select it.</td><td>For lyrics, the title and artist, to <code>lrclib.net</code>. For covers, the artist and the album or title, to <code>musicbrainz.org</code>, <code>coverartarchive.org</code> and <code>itunes.apple.com</code>. Then Shanling’s search sends the title and artist to Kugou, NetEase and, if it needs more covers, Baidu.</td></tr>
+      <tr><td><a href="#apps">App Store</a>, Network update</td><td>When you open or select it.</td><td>Requests for the lists, the newest version of each app that you installed, and the downloads, to <code>github.com</code>, <code>api.github.com</code> and <code>raw.githubusercontent.com</code>.</td></tr>
+      <tr><td>Link Last.fm</td><td>When you scan its code.</td><td>Your phone opens <code>www.last.fm</code>, where you approve the Q2.</td></tr>
+    </tbody>
+  </table>
+  <p>TIDAL, radio stations and card apps connect to their own services. TIDAL can also connect when the Q2 starts, to continue its queue. Q2 Pod’s connections check the server’s certificate. Shanling’s cover search, cover downloads, TIDAL and radio stations do not. <b>Private Session</b> keeps your listens out of uploads. It does not cover a search that you start.</p>
+  <h3>What other devices can reach</h3>
+  <p><b>DLNA</b>, the <b>AirPlay</b> receiver and <b>SyncLink</b> are off by default. While one is on, a device on the same network can play music on the Q2 or control it. While <b>Wi-Fi File Transfer</b> is on, all devices on the same network can read, add and delete files on the card without a password. Use it on a network that you trust.</p>
   </div>
 </section>
 
@@ -1741,7 +1792,7 @@ ffmpeg -ss HH:MM:SS -i book.m4b -map 0:a -c copy "book part 2.m4b"</pre>
   <p><b>Before updating from 2.0.5 or earlier</b>, back up the card, including hidden files, if you might go back. Q2 Pod moves files into the hidden <code>.q2</code> folder. If you use Vault, update it to <a class="web" href="https://github.com/js-surya/q2-vault/releases/tag/q2-v0.5">v0.5</a> or later first so it recognises apps that move and keeps their saved logins.</p>
   <p>On Wi-Fi, select <b>System settings → System Update → Network update</b>. It downloads and examines the newest release, then shows an install prompt. To cancel, push the row again. While Wi-Fi is on, Home tells you one time when a new release is available (<b>Update Notifications</b>). The row then shows <b>Update to</b> and the version number.</p>
   <p>Or do the <a href="#install">install steps</a> again with the newest <code>update.tar</code>. Your settings, ratings and play counts stay. The Q2 skips a version that is installed.</p>
-  <p>After updating to 2.1.1, allow extra time for the first <b>Library → Update Library → Scan music now</b>. It reads every song again to correct Japanese names. Later scans read only new or changed songs.</p>
+  <p>After updating from 2.1.0 or earlier, allow extra time for the first <b>Library → Update Library → Scan music now</b>. It reads every song again to correct Japanese names. Later scans read only new or changed songs.</p>
   </div>
 
   <div class="sec">

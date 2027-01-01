@@ -18,6 +18,7 @@
 #define STATION_TRIES 5                      /* starts in a row without sound, then state=error */
 #define STATION_SILENT_MS 20000 /* a start without a sound heard: the output is stuck, give up */
 #define FFMPEG "/usr/bin/ffmpeg"
+#define APP_UID 1000 /* tools/build.py's: the card apps' user */
 #define DAC "/dev/shanling_dac"
 #define DAC_PCM 0xc0044d1bu  /* hciplayer sets it to 0 for each PCM track: undoes a DSD one */
 #define DAC_MUTE 0xc0044d1fu /* hciplayer sets it on pause and close, clears it on start */
@@ -114,6 +115,7 @@ int open(const char *, int, ...), close(int), read(int, void *, unsigned),
     ioctl(int, unsigned, ...);
 int fork(void), execv(const char *, const char *const *), waitpid(int, int *, int), kill(int, int);
 int dup2(int, int), pipe2(int *, int), fcntl(int, int, ...), poll(struct pollfd *, unsigned, int);
+int setgroups(unsigned, const unsigned *), setgid(unsigned), setuid(unsigned);
 int socket(int, int, int), bind(int, const void *, unsigned), recv(int, void *, unsigned, int);
 int atoi(const char *), unlink(const char *), rename(const char *, const char *),
     write(int, const void *, unsigned), usleep(unsigned), clock_gettime(int, struct timespec *),
@@ -158,11 +160,14 @@ static long long now_ms(void) {
     return (long long)t.sec * 1000 + t.nsec / 1000000;
 }
 
-/* The flag file at path mapped, or 0 while it doesn't exist. */
+/* The flag file at path mapped, or 0 while it doesn't exist or isn't whole: demo renames a whole
+ * one into place, but any app may write /tmp, and reading an empty file's page is a SIGBUS. */
 static volatile int *flag_at(const char *path) {
-    int fd = open(path, 0); /* O_RDONLY */
+    int fd = open(path, 0), value; /* O_RDONLY */
     if (fd < 0) return 0;
-    void *p = mmap(0, sizeof(int), 1, 1, fd, 0); /* PROT_READ, MAP_SHARED */
+    void *p = (void *)-1;
+    if (read(fd, &value, sizeof value) == sizeof value)
+        p = mmap(0, sizeof(int), 1, 1, fd, 0); /* PROT_READ, MAP_SHARED */
     close(fd);
     return p != (void *)-1 ? p : 0;
 }
@@ -230,12 +235,15 @@ static void move_fd(int fd, int at) {
     fcntl(at, F_SETFD, 0);
 }
 
-/* ffmpeg with args, a onto fd at_a and b (unless -1) onto at_b; its pid, -1 when fork failed. */
+/* ffmpeg with args, a onto fd at_a and b (unless -1) onto at_b; its pid, -1 when fork failed. It
+ * reads whatever a server sends and needs only the network and these fds, so it runs as APP_UID, in
+ * no group; still root, it doesn't run. */
 static int ffmpeg(const char **args, int a, int at_a, int b, int at_b) {
     int pid = fork();
     if (!pid) {
         move_fd(a, at_a);
         if (b >= 0) move_fd(b, at_b);
+        if (setgroups(0, 0) || setgid(APP_UID) || setuid(APP_UID)) _exit(126);
         execv(FFMPEG, args);
         _exit(127);
     }
@@ -245,6 +253,7 @@ static int ffmpeg(const char **args, int a, int at_a, int b, int at_b) {
 /* A datagram socket bound at path, a stale one unlinked first. */
 static int dgram_listen(const char *path) {
     int sock = socket(AF_UNIX, SOCK_DGRAM | O_CLOEXEC, 0);
+    if (sock < 0) return sock;
     struct sockaddr_un addr = { AF_UNIX, { 0 } };
     memcpy(addr.path, path, strlen(path) + 1);
     unlink(path);
@@ -457,7 +466,9 @@ static int sink(char **argv) {
     /* closed before the socket goes, which source.c takes as the device free; a quit's writer may
      * still be in it, so that one's is left to the exit */
     if (au.pcm && au.done) snd_pcm_close(au.pcm);
-    unlink(SINK_SOCK);
+    /* A successor may already have bound SINK_SOCK while waiting for the PCM. Close only
+     * our own socket. source_yield checks connect(), and the next bind removes a stale node. */
+    if (sock >= 0) close(sock);
     return !au.pcm;
 }
 

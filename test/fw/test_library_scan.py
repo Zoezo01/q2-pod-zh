@@ -348,7 +348,11 @@ def test_a_tracks_new_title_keeps_its_row(lib):
 TAGS = high_halves(6)  # a sheet's own title, album, artist, genre, composer and album artist, as TAGGED has them
 
 
-def test_an_edited_sheet_s_tracks_take_all_its_tags_the_open_last_one_too(lib):
+@pytest.mark.parametrize('column, value', [
+    ('track', 3), ('track', 0), ('cd_num', 1), ('cd_num', 0), ('name', 'Finale'), ('album', 'Live'),
+    ('songer', 'New Host'), ('style', 'Blues'), ('composer', 'Writer'), ('albumsonger', 'Band'),
+])
+def test_an_edited_sheet_s_tracks_take_all_its_tags_the_open_last_one_too(lib, column, value):
     """docs/internals.md: a CUE entry's tags are its sheet's, freshly read; the image's own stay out of it."""
     image, plain, sheet = f'{ROOT}/A/image.flac', lib.row, {}
 
@@ -365,19 +369,24 @@ def test_an_edited_sheet_s_tracks_take_all_its_tags_the_open_last_one_too(lib):
     lib.row = row
     lib.card = {image: [[0, 10, 1990, 'One'], [10, 20, 1990, 'Two'], [20, 0, 1990, 'Three']]}
     for start, name in ((0, 'One'), (10, 'Two'), (20, 'Three')):
-        sheet[start] = (start // 10 + 1, 1, name, 'Live', 'Band', 'Rock', 'Writer', 'Band')
-    kept = 'select time,id,track,cd_num,name,album,songer,style,composer,albumsonger from songtable order by id'
+        sheet[start] = [start // 10 + 1, 1, name, 'Live', 'Band', 'Rock', 'Writer', 'Band']
+    fields = ['track', 'cd_num', 'name', 'album', 'songer', 'style', 'composer', 'albumsonger']
+    kept = f"select time,id,{','.join(fields)} from songtable order by id"
     with mapped(*((at << 32, 0x8000) for at in TAGS)):
         lib.scan()
         ids = [r[:2] for r in lib.disk.execute(kept)]
-        sheet[10] = (12, 2, 'Second', "Live '90", 'Guest', 'Jazz', 'Other', 'Various')
-        sheet[20] = (13, 2, 'Last', 'Encore', 'Host', 'Folk', 'Third', 'Several')
+        sheet[10] = [12, 2, 'Second', "Live '90", 'Guest', 'Jazz', 'Other', 'Various']
+        sheet[20] = [13, 2, 'Last', 'Encore', 'Host', 'Folk', 'Third', 'Several']
         lib.card[image][1][3], lib.card[image][2][3] = 'Second', 'Last'
         lib.scan()
-        assert [r for r in lib.disk.execute(kept)][1:] == [(*ids[1], *sheet[10]), (*ids[2], *sheet[20])]
-        sheet[20] = (*sheet[20][:4], 'New Host', *sheet[20][5:])  # the open last track's artist alone
+        assert list(lib.disk.execute(kept))[1:] == [(*ids[1], *sheet[10]), (*ids[2], *sheet[20])]
+        # Change just one field on the open last track. A second edit could mask a missed field.
+        sheet[20][fields.index(column)] = value
         lib.scan()
-        assert len(lib.wrote()) == 1 and [r for r in lib.disk.execute(kept)][2] == (*ids[2], *sheet[20])
+        assert len(lib.wrote()) == 1 and not lib.read
+        assert list(lib.disk.execute(kept))[2] == (*ids[2], *sheet[20])
+        lib.scan()
+        assert not lib.wrote() and not lib.read
 
 
 def test_two_sheets_for_one_image_keep_their_rows(lib):
@@ -917,6 +926,44 @@ def dropped(lib):
     return sum(s.startswith(b'drop index') for s in lib.sqls)
 
 
+def test_a_row_without_a_path_leaves_no_stamps_for_the_next_scan(lib):
+    lib.scan()
+    unkeyed = C.create_string_buffer(0x60)
+    lib.during = lambda: lib.fw.fn('scan_known', C.c_int, C.c_void_p)(unkeyed)
+    lib.scan()
+    assert lib.rows() == sorted(lib.card) and STAMPS not in lib.files.files
+    lib.during = lambda: None
+    lib.scan()
+    assert lib.drops == 1 and lib.stamps() == len(lib.card)
+
+
+@pytest.mark.parametrize('missing', [1, 257])
+def test_a_failed_lookup_of_missing_files_discards_even_the_rows_already_seen(lib, missing):
+    lib.card = {f'{ROOT}/{i:04}.mp3': [1, 1, 'a'] for i in range(260)}
+    lib.scan()
+    original = lib.rows()
+    for path in original[:missing]:
+        del lib.card[path]
+    # Fail the second read of the song table, after its callback has marked the missing rows.
+    execute = lib.exec
+    reads = []
+
+    def read(db, sql, callback, ctx, err, *_):
+        result = execute(db, sql, callback, ctx, err)
+        if C.string_at(sql).startswith(b'select id,fileurl,time,time_end'):
+            reads.append(sql)
+            if len(reads) == 2:
+                return 1
+        return result
+
+    lib.fw.mock('sqlite3_exec', read)
+    lib.scan()
+    assert len(reads) == 2 and lib.rows() == original and not lib.wrote()
+    lib.fw.mock('sqlite3_exec', execute)
+    lib.scan()
+    assert lib.rows() == sorted(lib.card)
+
+
 @pytest.mark.parametrize('missing', [1, 256, 257])
 def test_up_to_a_batch_of_missing_files_reads_only_their_rows(lib, missing):
     lib.card = {f'{ROOT}/{i:04}.mp3': [1, 1, 'a'] for i in range(600)}
@@ -1031,9 +1078,15 @@ def test_full_scan_is_the_rows_and_one_scans_only(lib):
     Config(lib.fw)
     win = ui.window('updatemusic_page')
     view = ui.add('scroll_view', win, name='scroll_view')
-    for i in range(3):
-        ui.add('list_item', view, name=f'stock_{i}')
-    lib.fw.fn('ringnav_updatemusic', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+
+    def stock_page(window, ctx, *_):
+        assert window == win.addr and not ctx
+        for i in range(3):
+            ui.add('list_item', view, name=f'stock_{i}')
+        return 7
+
+    lib.fw.mock('stock_updatemusic_trampoline', stock_page)
+    assert lib.fw.fn('ringnav_updatemusic', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None) == 7
     assert titles(view) == ['stock_0', 'stock_1', 'stock_2', 'Full scan']
     button = button_of(view, 'Full scan')
     assert button.labels()[0].props['style'] == 's_scrlabel_white24l'  # stock's three rows' (0x545bd0)
@@ -1074,6 +1127,19 @@ def test_a_folder_scan_after_an_update_still_asks_stock(lib):
     for path in lib.card:
         lib.refresh(lib.row(path), b'songtable', 0)
     assert lib.lookups == len(lib.card)
+
+
+def test_a_cue_tag_too_long_to_quote_leaves_the_stored_row_alone(lib):
+    path = f'{ROOT}/A/disc.flac'
+    lib.card = {path: [[1, 900, 1975, 'Track']]}
+    lib.scan()
+    updates = len(lib.fw.calls('toolsUpdateDbTable'))
+    album = C.create_string_buffer(b"'" * 4096)
+    row = lib.row(path, 1, 900, 1975, 'New')
+    C.c_void_p.from_address(row + O['REC_ALBUM']).value = C.addressof(album)
+    lib.fw.mock('toolsCheckItemExist', lambda *_: 1)
+    assert lib.refresh(row, b'songtable', 0) == 1
+    assert len(lib.fw.calls('toolsUpdateDbTable')) == updates and lib.rows('name') == ['cue 1975']
 
 
 def test_a_folder_scan_takes_the_tags_of_a_song_with_an_oversized_ogg_header(lib):

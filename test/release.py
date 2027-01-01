@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Release failure paths without network access or proprietary firmware: what test/unit/test_release.py lacks, a
 failed build, a failed upload, view or download, a nested changelog entry, and a missing update.tar refused before gh."""
+from hashlib import sha256
 import json
 import pathlib
 import subprocess
@@ -32,14 +33,16 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             raise AssertionError('Accepted a failed build')
     assert not (out/'release.json').exists()
-    (out/'build/manifest.json').write_text(json.dumps(dict(version=release.TAG, update_sha256=release.sha(b'pod'))))
+    digest = sha256(b'pod').hexdigest()
+    (out/'build/manifest.json').write_text(json.dumps(dict(version=release.TAG, update_sha256=digest)))
     (out/release.ASSET).write_bytes(b'pod')
-    assets = {release.ASSET: release.sha(b'pod')}
+    assets = {release.ASSET: digest}
     for name in release.GUIDES:
         (out/name).write_bytes(name.encode())
     (out/'release-notes.md').write_text(release.release_body(release.notes(), assets))
     record = dict(tag=release.VERSION, revision='revision', source_sha256=release.source_sha256(), assets=assets,
-                  guide={name: release.sha(name.encode()) for name in release.GUIDES}, notes_sha256=release.sha((out/'release-notes.md').read_bytes()))
+                  guide={name: sha256(name.encode()).hexdigest() for name in release.GUIDES},
+                  notes_sha256=sha256((out/'release-notes.md').read_bytes()).hexdigest())
     (out/'release.json').write_text(json.dumps(record))
     # The heading, then bullets, for this version only.
     body = (out/'release-notes.md').read_text()
@@ -57,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
             command = args[4]
             if command == 'list': return '[]'
             if command == 'view' and failure != 'view':  # GitHub's record of the upload
-                return json.dumps({'assets': [{'name': 'update.tar', 'size': 3, 'digest': 'sha256:' + release.sha(b'pod')}]})
+                return json.dumps({'assets': [{'name': 'update.tar', 'size': 3, 'digest': 'sha256:' + digest}]})
             if command == failure:
                 raise subprocess.CalledProcessError(1, args)
             if command == 'download':

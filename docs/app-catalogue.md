@@ -201,9 +201,29 @@
     <td></td>
   </tr>
   <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-youtube">YouTube</a></b></td>
+    <td>Search YouTube or YouTube Music, stream audio and save songs for offline listening. Open <b>Streaming → YouTube</b>. Needs Q2 Pod 2.0 or later. No account needed. If you sign in, the app stores your Google session cookie unencrypted on the card. Signing in over Wi-Fi also sends it over plain HTTP.</td>
+    <td><a href="https://github.com/lampsonlnguyen/q2-youtube#account-optional">Account</a></td>
+  </tr>
+  <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-manga">Manga</a></b></td>
     <td>Read manga while your music plays. Turn the wheel to follow panels or pages, bookmark a spot and pick up where you left off. Open CBZ, ZIP or image folders from the card, browse MangaDex or add a catalogue and save chapters offline. Open <b>Library → Apps → Manga</b>.</td>
     <td><a href="https://github.com/DiamondBond/q2-manga#sources">Sources</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-calories">Calories</a></b></td>
+    <td>Log meals and activities in <b>Library → Apps → Calories</b>. Search foods offline or sync your diary with your own server. Sync keys are stored in plain text on the card. Removing the app deletes your diary, saved foods and settings.</td>
+    <td><a href="https://github.com/lampsonlnguyen/q2-calories#servers">Sync</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/mkitza/q2-audiobookshelf">Audiobookshelf</a></b></td>
+    <td>Open <b>Streaming → Audiobookshelf</b> to stream books from your server, sync your place or download books for offline listening. The app saves your sign-in token on the card. Removing it clears your sign-in and settings but keeps downloaded books in <code>Audiobooks/</code>.</td>
+    <td><a href="https://github.com/mkitza/q2-audiobookshelf#first-run-and-sign-in">Sign in</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/jgalvez21/q2-ytmusic">YouTube Music</a></b></td>
+    <td>Open <b>Streaming → YouTube Music</b> to shuffle your library, stream playlists and podcasts or save songs to the card. Needs Q2 Pod 2.0 or later. The app stores your Google session cookies unencrypted on the card. Signing in over Wi-Fi sends them over plain HTTP. Removing the app clears your sign-in and settings but keeps downloaded songs.</td>
+    <td><a href="https://github.com/jgalvez21/q2-ytmusic#sign-in-once">Sign in</a></td>
   </tr>
   <tr valign="top">
     <td><b><a href="https://github.com/DiamondBond/q2-langs">Languages</a></b></td>
@@ -392,6 +412,11 @@ Install these from the App Store's **Games** tab. Open Artemis from **Streaming*
     <td><b><a href="https://github.com/causeburn/q2-infernal">Infernal Rhythms</a></b></td>
     <td>Scratch demons out of haunted records. Turn the wheel to pull the demon out, stop when the record turns red and press Centre when the demon growls. Starting the game stops your music. Removing it deletes your settings and best level from the card.</td>
     <td><a href="https://github.com/causeburn/q2-infernal#how-to-play">Guide</a></td>
+  </tr>
+  <tr valign="top">
+    <td><b><a href="https://github.com/lampsonlnguyen/q2-charade">Charades</a></b></td>
+    <td>Hold the Q2 to your forehead and guess the word as friends act it out. Press Centre for a correct guess or turn the wheel to pass. The game requests root access (<code>root=1</code>) to open the buzzer, then drops it before reading files or input. Removing the game deletes your decks, scores and settings.</td>
+    <td><a href="https://github.com/lampsonlnguyen/q2-charade#play">Guide</a></td>
   </tr>
 </table>
 

@@ -549,11 +549,30 @@ def test_sync_copies_a_packs_font_in_any_language(fw, lang):
     lang.files['/mnt/mmc/.langs/lang/font.ttf'] = sfnt() + b'2'
     lang.dirs['/mnt/mmc/.langs/lang'].append('font.ttf')
     lang.files['/mnt/data/q2-font.ttf'] = sfnt() + b'1'
+    statfs_free(fw, 64 * MB)
     fw.fn('language_sync', None)()
     assert lang.files['/mnt/data/q2-font.ttf'] == sfnt() + b'2' and lang.dirs['/mnt/mmc/.langs/lang'] == ['font.ttf']
     lang.dirs['/mnt/data'] = []
     fw.fn('language_removed', None)()
     assert '/mnt/data/q2-font.ttf' not in lang.files
+
+
+def test_a_font_copy_that_would_leave_too_little_on_data_is_skipped_and_the_old_one_stays(fw, lang):
+    """The copy's 1 MB, rounded up, and FONT_ROOM_MB's 2 MB free after it: 3 MB in all. The table, a few KB, still goes."""
+    Config(fw, LANG='de')
+    lang.pack('langs', {'de': b'# Deutsch\nnew\tneu\n'})
+    lang.files['/mnt/mmc/.langs/lang/font.ttf'] = sfnt() + b'2'
+    lang.dirs['/mnt/mmc/.langs/lang'].append('font.ttf')
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt() + b'1'
+    lang.files[COPY] = b'# Deutsch\n'
+    asked: list[bytes] = []
+    statfs_free(fw, 3 * MB - 4096, asked)
+    fw.fn('language_sync', None)()
+    assert asked == [b'/mnt/data'] and lang.files['/mnt/data/q2-font.ttf'] == sfnt() + b'1'
+    assert lang.files[COPY] == b'# Deutsch\nnew\tneu\n' and '/mnt/data/q2-font.ttf.new' not in lang.files
+    statfs_free(fw, 3 * MB)
+    fw.fn('language_sync', None)()
+    assert lang.files['/mnt/data/q2-font.ttf'] == sfnt() + b'2'
 
 
 GLYPH = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint, C.c_uint, C.c_void_p)
@@ -802,9 +821,10 @@ def test_a_flash_font_that_is_cut_short_never_reaches_the_loader_and_goes(fw, la
 
 
 @pytest.mark.parametrize('line', [(256, 0), (0, -256), (800, -200)])
-def test_a_flash_font_with_a_line_of_256_units_reaches_the_loader(fw, lang, line):
+@pytest.mark.parametrize('tables', [TABLES, TABLES[:-1]], ids=['with maxp', 'without maxp'])
+def test_a_flash_font_with_a_line_of_256_units_reaches_the_loader(fw, lang, line, tables):
     made = []
-    lang.files['/mnt/data/q2-font.ttf'] = sfnt(line=line)
+    lang.files['/mnt/data/q2-font.ttf'] = sfnt(line=line, tables=tables)
     fw.mock('font_stb_create', lambda name, b, *_: made.append(name) or 0)
     stock = font([], 'stock')
     g = C.create_string_buffer(32)
@@ -1020,6 +1040,18 @@ def test_every_extra_layout_names_a_built_keyboard(fw, full):
     codes = 'ru ar be bs bg ca zh cm cs da nl dv fi fr de el hu is it ja ko lt no fa pl pt ro sk sl es sv th tr uk vi'.split()
     suffix = '_full.bin' if full else '.bin'
     assert found[:len(codes)] == [f'kb_{code}{suffix}' for code in codes]
+
+
+def test_keyboard_fonts_reports_installed_only_with_both_copies(fw, lang):
+    seen = []
+    fw.mock('navigator_to_with_context', lambda name, info, *_: seen.append(C.string_at(info + 8)))
+    check = fw.fn('keyboard_fonts', C.c_int, C.c_void_p, C.c_void_p)
+    check(None, None)
+    lang.files['/mnt/data/q2-font.ttf'] = b'font'
+    check(None, None)
+    lang.files[CJK_COPY] = b'cjk'
+    check(None, None)
+    assert seen == [b'Install Languages from the App Store'] * 2 + [b'Language fonts installed']
 
 
 @pytest.mark.parametrize('choice, asset', [(2, b'kb_ar'), (24, b'kb_fa')])

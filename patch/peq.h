@@ -26,10 +26,7 @@ typedef struct {
 #include <signal.h>
 #define child_exit _exit
 #define chapter_kill kill
-static inline void child_oom_first(void) {
-    int fd = open("/proc/self/oom_score_adj", O_WRONLY);
-    if (fd >= 0) write(fd, "1000", 4), close(fd);
-}
+static inline void media_user(void) {} /* the device's processes only */
 static inline void crash_note(const char *path, const char *file, const char *log, unsigned every,
                               unsigned *n) {
     (void)path, (void)file, (void)log, (void)every, (void)n; /* the device's crash log only */
@@ -55,8 +52,10 @@ int cf_syscall(int nr, long a, long b, long c);
  * system() as APP_UID */
 int app_card(void);
 void app_user(void);
+void app_secrets(void);
 void app_system(const char *cmd);
 void app_own(const char *path);
+void media_user(void); /* the drop of a child about to run ffmpeg */
 #ifdef canvas_set_fill_color
 /* Light Mode: every colour the payload draws passes ui_ink (theme_engine.c) on its way to these
  * stock setters, as stock's own colours pass the style and image hooks. stock_* sets a colour read
@@ -142,8 +141,7 @@ typedef struct {
     double preamp;
     peq_band bands[PEQ_BANDS];
     double balance;
-    unsigned short automatic;
-    unsigned char width_mode, dynamics;
+    unsigned char automatic, room, width_mode, dynamics;
     unsigned char output_gain, width, crossfeed, surround;
 } peq_preset;
 #define PEQ_PRESET_V2 __builtin_offsetof(peq_preset, automatic)
@@ -170,7 +168,7 @@ typedef struct {
 } eq_state;
 typedef struct {
     peq_engine current, next, pending;
-    int rate, channels, ramp, ramp_length, waiting;
+    int rate, channels, ramp, ramp_length, waiting, fade_input;
 } peq_dsp;
 
 void peq_default(peq_preset *p);
@@ -219,23 +217,56 @@ unsigned long long now_ms_on(int clock);
 #define XFADE_FILE                                                                                 \
     PEQ_ROOT "/tmp/q2xfade" /* the next fade's ms (XF_MS), under demo's count of stops (XF_STOPS)  \
                              */
-#define XF_MS 0x7fff
+#define XF_MS 0x3fff
+#define XF_SMOOTH 0x4000
 #define XF_RESUMED 0x8000 /* demo sought the playing track to its saved place itself */
 #define XF_STOPS 16
 /* Mono Audio: 0 stereo, 1 mean, 2 left, 3 right in both ears. hciplayer's filter and q2video
  * map it read-only (video.c keeps its own copy of the path). */
 #define MONO_FILE PEQ_ROOT "/tmp/q2mono"
 #define SWAP_FILE PEQ_ROOT "/tmp/q2swap"
-/* The headphone effect in bits 0..2, width ID plus one in 3..7 (zero at 100%),
- * Smart widening in bit 8 and Dynamics above it. Zero leaves the chain idle. */
+/* The headphone effect in bits 0..2, width ID plus one in 3..7 (zero at 100%, 31 for Auto),
+ * Smart widening in bit 8 and Dynamics in 9..10. Only an active room sets
+ * the room ID in 11..13 and the Spectral Contrast range in 14..15.
+ * Auto alone uses bits 16..20 for its bias. Zero keeps the original word. */
+enum { SPECTRAL_OFF, SPECTRAL_FULL, SPECTRAL_PRESENCE, SPECTRAL_MODES };
 enum {
     FEED_SURROUND = 4,
     WIDTH_SHIFT = 3,
     WIDTH_MASK = 31,
+    WIDTH_AUTO = WIDTH_MASK,
     WIDTH_SMART = 1 << 8,
     DYNAMICS_SHIFT = 9,
-    DYNAMICS_LEVELS = 3
+    DYNAMICS_AUTO = 3,
+    DYNAMICS_LEVELS,
+    ROOM_SHIFT = 11,
+    ROOM_MASK = 7,
+    CONTRAST_SHIFT = 14,
+    CONTRAST_MASK = 3,
+    BIAS_SHIFT = 16,
+    BIAS_MAX = 10,
+    BIAS_STEPS = 2 * BIAS_MAX + 1,
+    /* Keep DSEXROOM, backup slots and the player word in step. IDs 0–2
+     * belong to retired rooms and must never be reused. */
+    ROOM_SPATIAL = 3,
+    ROOM_STUDIO,
+    ROOM_DIRECT,
+    ROOM_LIMIT
 };
+/* 1..10 add points at half scale, 11..20 subtract them. */
+static inline int bias_points(int id) { return id > BIAS_MAX ? BIAS_MAX - id : id; }
+static inline int bias_id(int points) { return points < 0 ? BIAS_MAX - points : points; }
+static inline unsigned room_id(unsigned word) {
+    unsigned id = (word >> ROOM_SHIFT) & ROOM_MASK;
+    unsigned contrast = (word >> CONTRAST_SHIFT) & CONTRAST_MASK, bias = word >> BIAS_SHIFT;
+    if (bias && (bias >= BIAS_STEPS || !(word & WIDTH_SMART) ||
+                 ((word >> WIDTH_SHIFT) & WIDTH_MASK) != WIDTH_AUTO))
+        return ROOM_LIMIT;
+    if (contrast && (id < ROOM_SPATIAL || contrast >= SPECTRAL_MODES)) return ROOM_LIMIT;
+    return id;
+}
+/* The UI owns the selector, the player reports room availability for the DSP Panel. */
+enum { FEED_SETTING, FEED_UNAVAILABLE, FEED_WORDS };
 #define CROSSFEED_FILE PEQ_ROOT "/tmp/q2crossfeed"
 /* Night Listening (night_listening.c, docs/internals.md#night-listening): demo writes an int, the
  * level (0 Off, 1 Low, 2 High); hciplayer's filter maps it read-only. */
@@ -243,8 +274,9 @@ enum {
 /* AirPlay (docs/internals.md#airplay-sender): the q2-airplay card app makes CAST_FILE, a cast_tap,
  * whole under another name and renames it, and keeps it. While the app reads (want, its CAST_CLOCK,
  * less than CAST_STALE old) hciplayer's filter puts what plays into ring[seq % CAST_RING] at
- * CAST_RATE, 16-bit, then sets id, pts_ms and stamp, then seq; mute set, it also skips the EQ and
- * silences the Q2's own output. A seek or a skip (not a song running into the next) sets jump_seq,
+ * CAST_RATE, 16-bit, then sets id, pts_ms and stamp, then seq. With mute set the speaker gets
+ * the original and the Q2 stays silent, retaining local effects for held frames.
+ * A seek or a skip (not a song running into the next) sets jump_seq,
  * then bumps jumps. demo writes its part each pass and the playing song's tags to CAST_TRACK; it
  * reads the app's state and the speaker's place in the song, for the lyrics. The app (q2-airplay's
  * tap.go) mirrors this layout. */
@@ -322,6 +354,7 @@ typedef struct af_instance {
     struct af_instance *next, *prev;
     double delay, mul;
 } af_instance;
+af_data *peq_finish(af_instance *af, af_data *data, int capacity, const char *next);
 /* Linux o32 auxiliary vector, AT_HWCAP bit HWCAP_MIPS_MSA. Shared by Night Shift and
  * Realistic Surround. An older kernel or an unreadable auxv leaves SIMD off. */
 static inline int have_msa(void) {
@@ -335,9 +368,35 @@ static inline int have_msa(void) {
     return 0;
 }
 
+/* Wait through at least half a 20 Hz cycle before releasing a sample peak.
+ * Remember the next crest too, so a quieter sustained note can take over
+ * without the gain bouncing at a zero crossing. Rooms use a longer hold. */
+typedef struct {
+    float goal, recent;
+    int hold;
+} peak_window;
+static inline float window_peak(peak_window *p, float top, int duration, int frames) {
+    if (top > p->recent) p->recent = top;
+    if (top >= p->goal || p->hold <= 0) {
+        p->goal = p->recent;
+        p->recent = 0;
+        p->hold = duration;
+    } else
+        p->hold -= frames;
+    return p->goal;
+}
+
 /* One gain for all channels. Catch a sample overload immediately and release
- * over 100 ms. Ease any remaining cut out by the last frame of a mix. */
-static inline float peak_gain(float *held, float top, float release, unsigned left) {
+ * over 100 ms. Ease any remaining cut out by the last frame of a mix. A peak near
+ * a float's end would take 9 s to let go, and an infinite one never would. */
+static inline float peak_gain(float *held, float top, float release, unsigned left, float crest) {
+    if (!(top < 1e6f)) {
+        /* Bound the release history only. If the required gain itself
+         * would be subnormal, silence this frame to avoid a trap. */
+        *held = 1e6f - 1;
+        float target = 1.0f - 0x1p-23f;
+        return top <= target * 0x1p126f ? target / top : 0;
+    }
     float over = top > 1 ? top - 1 : 0;
     if (!over && !*held) return 1;
     float next = over >= *held ? over : over + (*held - over) * release;
@@ -345,6 +404,9 @@ static inline float peak_gain(float *held, float top, float release, unsigned le
         float end = *held - *held / left;
         if (end < next) next = end > over ? end : over;
     }
+    /* Follow a falling mix at its usual speed, but never release below
+     * the cut the recent bass peaks still need. */
+    if (crest - 1 > next) next = crest - 1;
     *held = next > 1e-7f ? next : 0;
     return *held ? (1.0f - 0x1p-23f) / (1 + *held) : 1;
 }
@@ -354,23 +416,23 @@ static inline float peak_gain(float *held, float top, float release, unsigned le
 typedef struct {
     int rate, to, ramp, on; /* the rate (0: never run); the level asked; frames left in a slide;
                                running */
-    double c[5], to_c[5], dc[5];  /* a0lo, b1lo, a0hi, a1hi, b1hi (the gain in a0lo, a0hi, a1hi),
-                                     now, the level's, and a step a frame */
+    double c[5], to_c[5], from_c[5]; /* a0lo, b1lo, a0hi, a1hi, b1hi, including gain */
     double lo[2], hi[2], prev[2]; /* the low-pass and high boost per channel, and the last input */
-    float peak, release, mix;     /* output envelope, release and headphone mix (0 Off to 1) */
+    float peak, release, mix, from; /* linked peak, release and current and initial wet mix */
+    peak_window peaks;
 } xfeed_dsp;
 void xfeed_reset(xfeed_dsp *d, int rate);
 /* A headphone effect returns the number of frames it processed. The last effect
  * on each frame applies one linked gain. Crossfeed under a room mix gets a null
  * output so the gain is applied only after the two paths meet. */
 typedef struct {
-    const float *dry; /* input peaks still allowed through as Smart Width slides to or from Off */
-    int smart, left;  /* target on, frames until Off */
-    float cut;        /* 1 - the gain of a software volume after the filter, 0 without one */
+    float *dry;      /* input peaks still allowed through as Smart Width slides to or from Off */
+    int smart, left; /* target on, frames until Off */
+    float cut;       /* 1 - the gain of a software volume after the filter, 0 without one */
 } stereo_output;
 unsigned xfeed_run(xfeed_dsp *d, float *audio, unsigned frames, int want, stereo_output *out);
 static inline void stereo_limit(xfeed_dsp *d, stereo_output *out, float *a, float dry, float bypass,
-                                int left) {
+                                int left, float ceiling, float preview) {
     if (out->dry)
         dry = *out->dry++;
     else if (out->smart)
@@ -380,11 +442,20 @@ static inline void stereo_limit(xfeed_dsp *d, stereo_output *out, float *a, floa
         --out->left;
     }
     float x = __builtin_fabsf(a[0]), y = __builtin_fabsf(a[1]), top = x > y ? x : y;
-    if (top <= 1 && !d->peak) return;
-    top *= 1 - out->cut, dry *= 1 - out->cut; /* full scale is what the volume leaves */
+    if (preview > top) top = preview;
+    if (top <= ceiling && !d->peak) return;
+    float scale = (1 - out->cut) / ceiling; /* account for the volume after the filter */
+    top *= scale, dry *= scale;
     /* Fade an overload already on the dry input. Catch any added by the effects at once. */
     if (dry > 1 && bypass > 0 && __builtin_isfinite(dry)) top /= 1 + (dry - 1) * bypass;
-    float gain = peak_gain(&d->peak, top, d->release, out->smart ? 0 : left);
+    if (out->smart) left = 0;
+    float crest = 0;
+    if (ceiling == 1 && !left && top < 1e6f) {
+        if (!d->peak) d->peaks = (peak_window){ 0 };
+        crest = window_peak(&d->peaks, top, d->rate / 40, 1);
+    } else
+        d->peaks = (peak_window){ 0 };
+    float gain = peak_gain(&d->peak, top, d->release, left, crest);
     a[0] *= gain, a[1] *= gain;
 }
 /* The stereo stage after the EQ and Swap L/R. Only a running Realistic Surround owns a
@@ -394,8 +465,29 @@ typedef struct {
     float mix, to, step;
 } stereo_ramp;
 typedef struct {
+    float share, average;
+} width_meter;
+typedef struct {
+    float peak, mean, recent, drop;
+} dynamics_meter;
+typedef struct {
+    float bass, band;
+} stereo_filter;
+typedef struct {
     stereo_ramp smart, dynamics;
-    float bass, band; /* Smart Width's shelf */
+    stereo_filter shelf, mid, side;
+    width_meter meter;
+    dynamics_meter crest;
+    float auto_lift; /* share of live Auto in the Dynamics slide */
+    float mid_power, side_power;
+    float ll, rr, lr; /* running stereo power outside the rooms */
+    float spread, want_spread, gap;
+    float auto_width, auto_spread, auto_want;
+    float edge, want_edge, edge_mix;
+    /* 5 ms each, at most 1920 frames at 384 kHz. */
+    unsigned short measured, silent;
+    peak_window peaks[2];
+    float reserve[2]; /* independent peak protection for plain and Smart Width */
     float peak, body; /* Dynamics' linked envelopes */
     float hit, wide;  /* highest peaks of this attack before and after Smart Width */
     int wait;         /* frames left before their fast release */
@@ -403,32 +495,86 @@ typedef struct {
 typedef struct {
     xfeed_dsp feed;
     struct surround *room;
-    int started, unavailable;
+    struct surround *incoming;
+    int selection, request;
+    unsigned contrast;
+    int hold, dip;           /* room change: frames to release, depth in frames */
+    unsigned pending_frames; /* settle the current room before switching again */
+    int started, unavailable, load_failed;
+    stereo_ramp fallback;     /* room attenuation when the renderer is unavailable */
     stereo_ramp width, cross; /* cut from this channel and signed mix from the other */
+    int shared_width;         /* plain width applies to both the room and dry input */
     stereo_history history;
-    float shelf, norm, follow, cut; /* cut: stereo_output's */
+    float shelf, norm, detector, detector_norm;
+    float follow, cut; /* cut: stereo_output's */
 } stereo_dsp;
+static inline int room_rate(int rate) {
+    while (rate > 48000 && !(rate & 1)) rate /= 2;
+    return rate == 44100 || rate == 48000 ? rate : 0;
+}
+/* A positive request identifies both the native PCM rate and the room. */
+static inline int room_key(int rate, int id) {
+    return rate * ROOM_LIMIT + (id < ROOM_SPATIAL ? ROOM_STUDIO : id);
+}
+void room_setup(stereo_dsp *d, int continuing);
+struct surround *room_request(stereo_dsp *d, int wait);
+struct surround *room_prepare(int key);
+int room_controls(stereo_dsp *d, int on, float width, int automatic, int dynamics);
+unsigned room_delay(const stereo_dsp *d, unsigned *tail);
+/* Count through the last sample at or above half a 16-bit step in either ear. */
+static inline unsigned room_audible(const float *a, unsigned frames) {
+    while (frames && __builtin_fabsf(a[2 * frames - 2]) < 0x1p-16f &&
+           __builtin_fabsf(a[2 * frames - 1]) < 0x1p-16f)
+        --frames;
+    return frames;
+}
+void room_retire(struct surround *s);
+void room_cancel(stereo_dsp *d);
+static inline void stereo_discard(stereo_dsp *d) {
+    room_cancel(d);
+    room_retire(d->incoming);
+    room_retire(d->room);
+}
 static inline int ramp_on(const stereo_ramp *r) { return r->choice || r->left; }
 void stereo_reset(stereo_dsp *d, int rate);
+void mono_run(stereo_dsp *d, float *a, unsigned frames, int setting);
 void stereo_run(stereo_dsp *d, float *a, unsigned frames, int setting);
+void width_run(stereo_dsp *d, float *a, unsigned frames);
+void stereo_shape(stereo_dsp *d, float *a, unsigned frames, const stereo_output *out);
 unsigned surround_run(stereo_dsp *d, float *a, unsigned frames, int level, stereo_output *out);
+enum { MIX_BATCH = 32, MIX_AHEAD = 4 * MIX_BATCH };
+static const float x_ceiling = .89125094f; /* -1 dBTP for a room and its crossfaded output */
+float mix_peak(const float *a, unsigned frames, int nch, int start);
+int room_preview(const stereo_dsp *d, float *a);
+float mix_advance(const float *a, unsigned frames, const float *ahead, float cut, int start,
+                  unsigned *batch);
 /* Night Listening's filter (night_listening.c): one for every instance, so a track change keeps the
  * lift. */
 #define NL_LEVELS 3 /* Off, Low, High */
 typedef struct {
     double heard;      /* the level heard, as mean square */
     double lift, room; /* even a one-frame step at 384 kHz must move the gain */
-    float gain;        /* what the last frame got */
+    float gain;        /* gain at the last complete detector step */
     int on;
+    double sum;
+    float cap;
+    unsigned used;
 } night_dsp;
 void night_run(night_dsp *d, float *audio, unsigned frames, int nch, int rate, int level);
+/* A mapped setting belongs to one negotiated track. */
+typedef struct {
+    volatile int *f;
+    unsigned wait, bytes;
+} player_setting;
 /* id: one per filter instance, for crossfade and the carried filter memory; fresh: negotiated, not
  * yet played; ending: its last block was filtered near the track's end */
 typedef struct {
     peq_dsp dsp;
     peq_preset preset;
     stereo_dsp stereo;
+    player_setting feed, mono, swap, lift, fade;
     int id, fresh, ending;
+    float *drain; /* end-of-track output when the decoder buffer is too small */
 } player_state;
 /* mp3_filter: the block going through the filters is the first since a seek, by stock's own mark.
  * No position test: WMA and old APE files move the position over half a second at a time. */
@@ -638,8 +784,7 @@ enum {
     POD_CF_CARDS,   /* Display's Show Action Covers: coverflow.h CARDS, on by default */
     POD_LOCKLAYOUT, /* the Lock Screen's Layout: 1 At a Glance (lock_glance.c), else Default */
     POD_LOCKGROUND, /* At a Glance's Background: 0 Cover Colour, 1 Plain, 2 Blurred Cover */
-    POD_LOCKSLIDER, /* At a Glance's Slider: 0 (default) Flat, 1 Classic, the grey slider and its
-                       shine, 2 Off, none while Return or the wheel unlocks */
+    POD_LOCKSLIDER, /* At a Glance's Style, stored under the original slider key */
     POD_LOCKRETURN, /* the Lock Screen's Return Unlocks: 1 (default) Return unlocks, 0 nothing */
     POD_LOCKWHEEL, /* At a Glance's Wheel Unlocks: 1 the wheel moves the knob, 0 (default) volume */
     POD_SAMPLERATE, /* Status Bar: show the audio output rate when it fits */
@@ -686,11 +831,30 @@ enum {
     POD_CF_BLUR,
     POD_POPUP_BLUR,
     POD_FULL_COVER,
+    POD_XFADE_SMOOTH,
+    POD_ROOM,
+    POD_CONTRAST,
     POD_COUNT
 };
 /* The original ten-percent choices keep their IDs in settings, backups and presets.
  * IDs 11..20 fill the gaps. Only the slider and the picker use consecutive 5% steps. */
 enum { WIDTH_NORMAL = 5, WIDTH_STEPS = 21, SURROUND_ON = 1, SURROUND_PAUSED = 2 };
+enum { SMART_OFF, SMART_ON, SMART_AUTO, SMART_MODES };
+/* A saved preset shares width_mode between Smart Width and the optional Auto bias.
+ * Old files have zero in the upper five bits (Keep current), even in Auto. */
+enum { PRESET_BIAS_SHIFT = 3 };
+static inline int preset_smart(const peq_preset *p) {
+    return p->width_mode & ((1 << PRESET_BIAS_SHIFT) - 1);
+}
+static inline int preset_bias(const peq_preset *p) { return p->width_mode >> PRESET_BIAS_SHIFT; }
+static inline int preset_auto(const peq_preset *p) {
+    int smart = preset_smart(p);
+    return smart ? smart == SMART_AUTO + 1
+                 : p->room == ROOM_STUDIO + 1 || p->room == ROOM_SPATIAL + 1;
+}
+enum { ROOM_MIX_COUNT = WIDTH_STEPS * 2 * DYNAMICS_LEVELS };
+extern const char *const room_mix_keys[ROOM_LIMIT];
+extern const char *const width_bias_keys[ROOM_LIMIT + 1];
 static inline int width_step(int id) { return id < 11 ? 2 * id : 2 * (id - 11) + 1; }
 static inline int width_id(int step) { return step / 2 + (step % 2 ? 11 : 0); }
 static inline int width_percent(int id) { return 50 + 5 * width_step(id); }
@@ -698,8 +862,13 @@ static inline int width_percent(int id) { return 50 + 5 * width_step(id); }
 static inline int surround_active(int level, int mode) {
     return mode == SURROUND_ON || (mode == SURROUND_PAUSED && !level);
 }
-void width_preview(int step);
+int width_bias(void);
+void width_preview(int id);
+void width_text(char *text, unsigned size);
+const char *width_title(void);
+int width_save(void);
 int width_editing(void); /* crossfade.c: the slider owns the width until it closes */
+void show_smooth_crossfade(int on);
 
 int pod_value(int i);
 const char *pod_key(unsigned i);
@@ -721,6 +890,7 @@ void peq_chain(void);   /* crossfade.c: peq_attach once a connect (ringnav_mode)
 int dsd_path(const char *p); /* crossfade.c: a DSD song's file, by its name */
 /* crossfade.c: Mono Audio (0) and Swap L/R (1), as set */
 int opt_on(int k);
+int mono_off(void);
 #define NS_WARM 2000 /* nightshift.c: Night Shift's temperatures, K */
 #define NS_COOL 5000
 #define NS_STEP 100
@@ -995,6 +1165,7 @@ void vol_set(int v);   /* now_playing.c: an open volume dialog's bar to v */
 void theme_pictures_page(widget_t *win); /* theme_pictures.c: Now Playing's slide paged */
 /* navigation.c: a rounded box in color, or a square one when the canvas declines to round it */
 void fill_box(canvas_t *canvas, rect_t *r, unsigned color, unsigned radius);
+void frame_box(canvas_t *canvas, const rect_t *r, unsigned color, unsigned radius);
 /* flat.c: the hold menu's card, which Cover Flow's flip panel wears under the flat look: HOLD_FOOT
  * of paper under its rows, and its ring no lower than QM_FOOT (the glass hides 38 px of the
  * screen's corners: the ring is at 39) */
@@ -1048,8 +1219,9 @@ typedef union {
     };
 } airpods_t;
 void airpods_update(airpods_t pods), headset_listen(int mode);
-int headset_headphones(void);    /* headset.c: Crossfeed's output: Bluetooth or a headphone jack */
-void crossfeed_sync(void);       /* crossfade.c: the level demo writes to CROSSFEED_FILE */
+int headset_headphones(void); /* headset.c: Crossfeed's output: Bluetooth or a headphone jack */
+void crossfeed_sync(void);    /* crossfade.c: the level demo writes to CROSSFEED_FILE */
+int room_unavailable(void);
 void night_listening_sync(void); /* and to NIGHT_LISTENING_FILE */
 /* media_owner: what holds the output; LOCAL is stock's player, Tidal's queue too */
 enum { OWNER_LOCAL = 1, OWNER_STATION = 3, OWNER_SOURCE = 4 };
@@ -1075,7 +1247,8 @@ void station_set_playing(int playing);
  * media_yield hands the output over from it */
 void source_poll(int slot, const char *id, const char *raw);
 void source_open(int slot, const char *name), source_yield(void), media_yield(void);
-int source_status(void), source_media(unsigned key);
+int source_status(void), source_media(unsigned key, int focused);
+const char *addon_source(int slot);          /* running source app in this slot, else 0 */
 int source_key(widget_t *top, unsigned key); /* its page's Centre scrub (q2app seek=1) */
 int addon_seek(int slot);                    /* addon.c: app slot's q2app says seek=1 */
 unsigned source_session(void);
@@ -1084,6 +1257,7 @@ void source_set_playing(int playing);
  * for source.c's Now Playing while it has the keys: the station as a source's status file, its art,
  * its heart (to the app's fav.log) and whether that is set */
 void station_poll(void);
+void station_card_away(void);
 int stations_play(const char *path, const char *id, const char *name);
 const char *station_now(char *raw, unsigned n, unsigned long long *at), *station_art(void);
 int station_fav(void), station_faved(void);
@@ -1141,7 +1315,7 @@ int stream_ipod(widget_t *art, widget_t *const text[4], widget_t *elapsed, widge
                 widget_t *bar, widget_t *heart);
 /* np_bar.c: Classic's times and bar fitted to a track sec long. Not in a paint. */
 void ipod_times(widget_t *elapsed, widget_t *remain, widget_t *bar, int sec);
-int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark);
+int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark, int blur);
 /* navigation.c's and clock.c's painters for Classic's info screen (lockscreen.c); colours are
  * final. */
 typedef struct {
@@ -1268,16 +1442,35 @@ const char *tr_key(const char *key);
 void language_sync(void);
 int language_pack(const char *dir);
 void language_removed(void);
+static inline const char *dse_preset_name(int room) {
+    return room == ROOM_STUDIO ? "Studio" : room == ROOM_SPATIAL ? "Spatial" : tr("Off");
+}
+static inline const char *smart_width_name(int mode) {
+    return mode == SMART_AUTO ? tr("Auto") : mode == SMART_ON ? tr("On") : tr("Off");
+}
+static inline const char *dynamics_name(int level) {
+    if (level == DYNAMICS_AUTO) return tr("Auto");
+    return level ? tr_key(level == 1 ? "gain_low" : "gain_high") : tr("Off");
+}
+/* Off, Auto, Low, High. Preserve the original numeric IDs.
+ * Presets also have Keep current (-1). */
+static inline int next_dynamics(int level, int preset) {
+    if (level == 0) return DYNAMICS_AUTO;
+    if (level == DYNAMICS_AUTO) return 1;
+    if (level == 2) return preset ? -1 : 0;
+    return level + 1;
+}
 /* An installed theme, the card's .q2/themes/<id> (theme_pick.c), for the App Store's worker: the
  * pick's copies taken again after id's install or update, and gone after id's remove, while id is
  * the pick, each answering the toast that says so (0 when id isn't the pick); a theme.txt line's
  * words (card_theme.c: "version ", the update check's). THEME_LEVEL: the theme file's lines and
  * files this firmware reads, 1 name, version and base, 2 level 2's colour lines, 3 the fonts
- * (theme_fonts.c), 4 the pictures (theme_pictures.c), 5 collections (theme_pick.c).
+ * (theme_fonts.c), 4 the pictures (theme_pictures.c), 5 collections, 6 bundled modes
+ * (theme_pick.c).
  */
-#define THEME_LEVEL 5
+#define THEME_LEVEL 6
 #define TV_MAX 16 /* variants in a collection, including its default */
-int theme_collection_ok(const char *folder);
+int theme_package_ok(const char *folder, const char *bundle);
 const char *theme_sync(const char *id);
 const char *theme_removing(const char *id);
 int card_theme_words(const char *text, const char *key, char *to, unsigned max);
@@ -1285,6 +1478,17 @@ enum { HOME_MARK_DEFAULT, HOME_MARK_DOT, HOME_MARK_CHEVRON, HOME_MARK_NONE, HOME
 int card_theme_home_mark(void);
 int card_theme_raised(void);
 int card_theme_glass(void);
+/* Compact's glass menus start 10 px below the 26 px bar. Eight whole rows end at y 292. */
+enum {
+    GLASS_MENU_TOP = 10,
+    GLASS_MENU_ROW = 32,
+    GLASS_MENU_H = 8 * GLASS_MENU_ROW,
+    GLASS_MENU_INSET = 24,
+    GLASS_MENU_TEXT = 36
+};
+static inline int compact_glass(void) {
+    return card_theme_glass() && theme()->page_row == GLASS_MENU_ROW;
+}
 /* glass.c, shared with Split Home */
 void glass_art(canvas_t *canvas, void *image, const rect_t *r, int home);
 int card_theme_menu_backdrop(void);
@@ -1297,6 +1501,8 @@ void kb_cursor(widget_t *kb); /* kb_cursor.c: a held space bar slides the cursor
 #define CARD_RESERVED                                                                              \
     "coverflow", "downpic", "q2", "sldp", "tidal", "art-file", "bt", "log", "player", "playing",   \
         "scan-file"
+/* addon.c: includes formerly allowed ids, for saved data. */
+int app_id_spelling(const char *s);
 int valid_id(const char *s); /* addon.c: a card app's id */
 #define NEEDS_MAX 4          /* the most apps a card app's q2app needs= may name */
 #define QR_RAW 1536          /* an app's status file as far as it is read (addon.c, source.c) */
@@ -1374,7 +1580,8 @@ void store_paint(widget_t *w, canvas_t *canvas);
 const char *shelf_busy(void);   /* netupdate.c: the app folder a job replaces */
 const char *shelf_moving(void); /* netupdate.c: the app folder deleted or moved into */
 void album_lyrics_stop(void);   /* onlinematch.c: Download Album Lyrics before USB storage */
-void setup_languages(void);     /* setup.c: the Language screen follows the pack's install */
+/* setup.c: the Language screen follows the pack's install. */
+void setup_languages(int failed);
 /* netupdate.c: Setup's language pack, started, and its stage while it runs */
 const char *shelf_languages(int start, char *s);
 /* netupdate.c: path's type bits (st_mode & 0170000), 0 when it is missing */
@@ -1386,6 +1593,7 @@ void shelf_settle(void);
 void netupdate_card_away(void); /* USB storage pauses the download and keeps the part */
 
 int lib_db_open(void **db, const char *pragmas); /* playlists.c: open the library database */
+int ringnav_m3u_parse(const char *path); /* playlists.c: stock's parser with a bounded path */
 /* mp3_gapless.c: MPEG tables and a Layer III frame's bytes, shared with peq_player.c's frame checks
  */
 extern const unsigned short mp3_rates[3], mp3_kbps[2][15];

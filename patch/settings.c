@@ -1,6 +1,7 @@
 /* The settings pages: their rows, Key Lock, Q2 Pod's own settings, Streaming's Configuration,
  * Display, themes, System and About. */
 #include "navigation.h"
+#include "card_sync.h"
 extern void xfade_row(widget_t *label), wheel_row(widget_t *label), resume_row(widget_t *label),
     mono_row(widget_t *label), swap_row(widget_t *label), night_row(widget_t *label),
     night_menu_row(widget_t *label), auto_row(widget_t *label, int i),
@@ -30,6 +31,7 @@ static struct {
     airpods_t airpods;
     widget_t *button_test;
     unsigned presses;
+    int sc_retry; /* 1 + the cache size installed but still waiting for its final sync */
 } sg __attribute__((section(".scratch")));
 
 /***************************************************************************************************
@@ -309,7 +311,7 @@ static int title_ends __attribute__((section(".scratch")));
 static int tidal_title __attribute__((section(".scratch")));
 /* Tags & Sorting's Disc Headings (DISCHEADINGS), on unless the key is 0: discs.c disc_head. */
 static int disc_heads __attribute__((section(".scratch")));
-/* The Lock Screen's Layout, Background, Slider, Return Unlocks and Wheel Unlocks
+/* The Lock Screen's Layout, Background, Style, Return Unlocks and Wheel Unlocks
  * (LOCKLAYOUT, LOCKGROUND, LOCKSLIDER, LOCKRETURN, LOCKWHEEL): lockscreen.c and lock_glance.c read
  * them as each lock window opens, Return Unlocks at each Return and Wheel Unlocks at each tick. */
 static int lock_rows[5] __attribute__((section(".scratch")));
@@ -317,7 +319,32 @@ static int keyboard[4] __attribute__((section(".scratch")));
 static int stereo_width __attribute__((section(".scratch")));
 static int surround __attribute__((section(".scratch")));
 static int width_mode __attribute__((section(".scratch")));
+/* A missing key takes the room default on first use. Keep a preview out of config.ini. */
+static int saved_width __attribute__((section(".scratch")));
+static int saved_smart __attribute__((section(".scratch")));
+static int resume_auto __attribute__((section(".scratch")));
 static int dynamics __attribute__((section(".scratch")));
+static int xfade_smooth __attribute__((section(".scratch")));
+static int listening_room __attribute__((section(".scratch")));
+static int saved_room __attribute__((section(".scratch")));
+static int first_dse __attribute__((section(".scratch")));
+static int contrast __attribute__((section(".scratch")));
+/* The last slot keeps ordinary Dynamics while DSE is playing. */
+static int mixes[ROOM_LIMIT + 1] __attribute__((section(".scratch")));
+static int biases[ROOM_LIMIT + 1] __attribute__((section(".scratch")));
+const char *const width_bias_keys[ROOM_LIMIT + 1] = { [ROOM_SPATIAL] = "DSEFBIAS",
+                                                      [ROOM_STUDIO] = "DSESTBIAS",
+                                                      [ROOM_DIRECT] = "DSEDIRBIAS",
+                                                      [ROOM_LIMIT] = "WIDTHBIAS" };
+/* Keep the old keys in the backup checksum, in their original order. */
+const char *const room_mix_keys[ROOM_LIMIT] = { "DSE1DSP",
+                                                "DSEXDSP",
+                                                "DSESPDSP",
+                                                [ROOM_SPATIAL] = "DSEFDSP",
+                                                [ROOM_STUDIO] = "DSESTDSP",
+                                                [ROOM_DIRECT] = "DSEDIRECT" };
+/* Test builds used DSEXROOM 5 and 6 for earlier speaker filters. */
+enum { SAVED_DIRECT = 7 };
 static const struct {
     int *value;
     const char *key;
@@ -401,10 +428,16 @@ static const struct {
              { &blur[0], 0 },
              { &blur[1], 0 },
              { &blur[2], 0 },
-             { &blur[3], 0 } };
+             { &blur[3], 0 },
+             { &xfade_smooth, "XFADESMOOTH" },
+             { &listening_room, "DSEXROOM" },
+             { &contrast, "DSECONTRAST" } };
 _Static_assert(sizeof pods / sizeof *pods == POD_COUNT, "a pods row per row");
 /* STANDBYLIMIT 3 stays 24 h. Cycle through 12 h (4) between 8 h and 24 h. */
 static const unsigned char standby_next[] = { 1, 2, 4, 0, 3 };
+/* Flat, Classic, Glass, No Slider. Keep the old settings and backups in their original order. */
+static const unsigned char style_next[] = { GLANCE_CLASSIC, GLANCE_GLASS, GLANCE_FLAT,
+                                            GLANCE_NO_SLIDER };
 const unsigned standby_hours[] = { 0, STANDBY_LIMIT_1, STANDBY_LIMIT_2, STANDBY_LIMIT_3,
                                    STANDBY_LIMIT_4 };
 _Static_assert(sizeof standby_hours / sizeof *standby_hours == sizeof standby_next,
@@ -427,16 +460,50 @@ void theme_blur_load(const char *id, const char *text) {
     blur[3] &= file_blur >> 4;
 }
 
+/* Config only. All 21 slider IDs, including a saved 115%, are explicit. */
+enum { WIDTH_BY_ROOM = WIDTH_STEPS };
+
 int pod_choices(unsigned i) {
     if (i == POD_STANDBY) return sizeof standby_next;
+    if (i == POD_LOCKSLIDER) return sizeof style_next;
     if (i == POD_CROSSFEED) return 4;
-    if (i == POD_WIDTH) return WIDTH_STEPS;
+    if (i == POD_WIDTH) return WIDTH_BY_ROOM + 1;
+    if (i == POD_WIDTH_MODE) return SMART_MODES;
     if (i == POD_SURROUND) return 3;
+    if (i == POD_CONTRAST) return SPECTRAL_MODES;
     if (i == POD_DYNAMICS) return DYNAMICS_LEVELS;
+    if (i == POD_ROOM) return SAVED_DIRECT + 1;
     if (i == POD_NIGHT_LISTENING) return NL_LEVELS;
     if (i == POD_KB_LAYOUT) return keyboard_count();
-    return i == POD_ARTIST_CF || i == POD_LOCKGROUND || i == POD_LOCKSLIDER ? 3 : 2;
+    return i == POD_ARTIST_CF || i == POD_LOCKGROUND ? 3 : 2;
 }
+static int active_room(void) {
+    return surround_active(st.crossfeed, surround) ? listening_room : ROOM_LIMIT;
+}
+
+/* All three choices fit in one config.ini value (0..167), including an explicit 100% / Off / Off.
+ */
+static int mix_value(int width, int smart, int dyn) {
+    /* The old room keys have one Smart bit. WIDTHMODE remembers Auto. */
+    return width + WIDTH_STEPS * (!!smart + 2 * dyn);
+}
+
+static int room_width(int room, int width) {
+    if (width != WIDTH_BY_ROOM) return width;
+    return width_id(((room == ROOM_SPATIAL ? 130 : 115) - 50) / 5);
+}
+
+static int remembered_mix(int room) {
+    return mixes[room] < 0 ? mix_value(room_width(room, WIDTH_BY_ROOM), 1, 1) : mixes[room];
+}
+
+/* Presets Off removes only the room. While paused, carry the selected
+ * room's Dynamics across, leaving ordinary stereo's level alone. */
+static int preset_dynamics(int room) {
+    if (room == ROOM_DIRECT) return remembered_mix(listening_room) / (2 * WIDTH_STEPS);
+    return room == ROOM_SPATIAL && remembered_mix(room) / (2 * WIDTH_STEPS) ? DYNAMICS_AUTO : 0;
+}
+
 void pod_settings(void) {
     if (st.pod_read) return;
     for (unsigned i = 0; i < sizeof pods / sizeof *pods; ++i)
@@ -447,14 +514,42 @@ void pod_settings(void) {
                             Songs start hidden. */
             *pods[i].value = config_value(
                 "Q2POD", pods[i].key, pod_choices(i),
-                i == POD_WIDTH
-                    ? WIDTH_NORMAL
+                i == POD_CONTRAST ? SPECTRAL_FULL
+                : i == POD_WIDTH || i == POD_WIDTH_MODE || i == POD_DYNAMICS || i == POD_ROOM ||
+                        i == POD_SURROUND
+                    ? -1
                     : (i == POD_KB_LAYOUT && keyboard[0]) || i == POD_ARTIST_CF ||
                           i == POD_REMIND_DAILY || i == POD_BT_RECEIVE || i == POD_LOCKRETURN ||
                           i == POD_DISC_HEADS || i == POD_BT_AUTO || i == POD_PL_CF ||
                           i == POD_SCAN_DURATIONS || i == POD_NP_ANIM || i == POD_CF_DUP_ALBUMS ||
                           i == POD_CF_DUP_SONGS || i == POD_CF_CARDS || i == POD_HIDE_FAV ||
                           i == POD_HIDE_HIRES || i == POD_HIDE_LONG);
+    for (int i = ROOM_SPATIAL; i < ROOM_LIMIT; ++i)
+        mixes[i] = config_value("Q2POD", room_mix_keys[i], ROOM_MIX_COUNT, -1);
+    for (int i = ROOM_SPATIAL; i <= ROOM_LIMIT; ++i)
+        biases[i] = config_value("Q2POD", width_bias_keys[i], BIAS_STEPS, 0);
+    /* Older players can have a Studio mix but no room key. Save the new
+     * Spatial default on first activation so a restart is unambiguous. */
+    first_dse =
+        surround < 0 && mixes[ROOM_SPATIAL] < 0 && mixes[ROOM_STUDIO] < 0 && mixes[ROOM_DIRECT] < 0;
+    if (surround < 0) surround = 0;
+    int fresh = first_dse && listening_room < 0;
+    if (fresh)
+        listening_room = ROOM_SPATIAL;
+    else if (listening_room == SAVED_DIRECT)
+        listening_room = ROOM_DIRECT;
+    else if (listening_room != ROOM_SPATIAL)
+        listening_room = ROOM_STUDIO;
+    saved_room = fresh ? -1 : listening_room;
+    saved_width = stereo_width;
+    saved_smart = width_mode;
+    if (dynamics < 0) dynamics = 0;
+    mixes[ROOM_LIMIT] = mix_value(WIDTH_NORMAL, 0, dynamics);
+    /* An older backup may have only the active room's width. Global keys always win. */
+    int room = active_room(), value = remembered_mix(room);
+    stereo_width = saved_width < 0 ? value % WIDTH_STEPS : room_width(room, saved_width);
+    if (saved_smart < 0) width_mode = value / WIDTH_STEPS % 2;
+    dynamics = value / (2 * WIDTH_STEPS);
     st.pod_read = 1;
 }
 /* A pod_rows row's value (POD_*, one with a pods entry), read once from config.ini. */
@@ -473,29 +568,169 @@ int ringnav_eq_output_toggle(void) {
     return 1;
 }
 
-/* Width's slider previews each step and writes once on close. */
-void width_preview(int step) {
-    stereo_width = step;
+int width_bias(void) { return biases[active_room()]; }
+
+const char *width_title(void) {
+    return pod_value(POD_WIDTH_MODE) == SMART_AUTO ? tr("Auto Width Bias") : tr("Stereo Width");
+}
+
+void width_text(char *text, unsigned size) {
+    if (width_mode == SMART_AUTO) {
+        int points = bias_points(width_bias());
+        tk_snprintf(text, size, points > 0 ? "+%d" : "%d", points);
+    } else
+        tk_snprintf(text, size, "%d%%", width_percent(stereo_width));
+}
+
+/* Preview each width step and write once on close. Auto keeps the manual ID intact. */
+void width_preview(int id) {
+    if (width_mode == SMART_AUTO)
+        biases[active_room()] = id;
+    else
+        stereo_width = id;
     pod_text(POD_WIDTH);
     crossfeed_sync();
 }
 
 static int save_channel(int i, int value) {
-    if (value < 0 || value == pod_value(i)) return 1;
-    if (write_int_config(value, "Q2POD", pod_key(i))) return 0;
+    int *stored = i == POD_ROOM         ? &saved_room
+                  : i == POD_WIDTH      ? &saved_width
+                  : i == POD_WIDTH_MODE ? &saved_smart
+                                        : pods[i].value;
+    if (value < 0 || value == *stored) return 1;
+    int saved = i == POD_ROOM && value == ROOM_DIRECT ? SAVED_DIRECT : value;
+    if (write_int_config(saved, "Q2POD", pod_key(i))) return 0;
+    if (i == POD_SURROUND) first_dse = 0;
+    if (i == POD_WIDTH_MODE) resume_auto = !value && width_mode == SMART_AUTO;
+    if (i == POD_WIDTH && value != WIDTH_BY_ROOM) resume_auto = 0;
+    *stored = value;
+    /* headphones resolves this marker after the room change, keeping any preview live. */
+    if (i == POD_WIDTH && value == WIDTH_BY_ROOM) return 1;
     *pods[i].value = value;
-    /* The two headphone labels depend on each other and refresh together below. */
-    if (i != POD_CROSSFEED && i != POD_SURROUND) pod_text(i);
+    if (i == POD_WIDTH_MODE) pod_text(POD_WIDTH);
+    /* Publish the room name only after its on/off and pause state is known. */
+    if (i != POD_CROSSFEED && i != POD_SURROUND && i != POD_ROOM) pod_text(i);
     return 1;
 }
 
-/* Both headphone effects remember their choices. A click on the paused one takes over.
- * Publish the pair in one word, even when only part of a preset could be saved. */
-static int headphones(int level, int mode) {
-    if (level > 0 && mode < 0 && pod_value(POD_SURROUND)) mode = SURROUND_PAUSED;
-    int ok = save_channel(POD_CROSSFEED, level) && save_channel(POD_SURROUND, mode);
+static int save_mix(int room, int value) {
+    if (mixes[room] == value) return 1;
+    if (write_int_config(value, "Q2POD", room_mix_keys[room])) return 0;
+    mixes[room] = value;
+    first_dse = 0;
+    return 1;
+}
+
+static int save_bias(int room, int id) {
+    if (write_int_config(id, "Q2POD", width_bias_keys[room])) return 0;
+    biases[room] = id;
+    return 1;
+}
+
+int width_save(void) {
+    if (width_mode == SMART_AUTO) return save_bias(active_room(), width_bias());
+    return save_channel(POD_WIDTH, stereo_width);
+}
+
+/* Preset fields use zero for Keep current. Resolve them against the destination room. */
+typedef struct {
+    int width, smart, dyn, bias;
+} mix_edit;
+
+static int headphones(int level, int mode, int room, mix_edit edit) {
+    pod_settings();
+    if (mode < 0) mode = level > 0 && surround ? SURROUND_PAUSED : surround;
+    if (level < 0) level = st.crossfeed;
+    /* An explicit choice loads its defaults even on a retry with the room already saved. */
+    int preset = room >= 0;
+    if (!preset) room = listening_room;
+    int from = active_room(), to = surround_active(level, mode) ? room : ROOM_LIMIT;
+    int speakers = preset && room != ROOM_DIRECT;
+    if (speakers && !edit.smart) edit.smart = SMART_AUTO + 1;
+    int editing = width_editing();
+    if (editing && (preset || from != to || edit.width || edit.smart == SMART_AUTO + 1 ||
+                    (edit.smart && width_mode == SMART_AUTO)))
+        return 0;
+    int width = edit.width ? edit.width - 1 : saved_width;
+    if (from != to || preset) {
+        /* An older backup may have the percentage only in its selected mix. */
+        int seed = mixes[listening_room];
+        if (width < 0) width = seed < 0 ? WIDTH_BY_ROOM : seed % WIDTH_STEPS;
+        if (!edit.smart && saved_smart < 0)
+            edit.smart =
+                (first_dse ? SMART_AUTO : remembered_mix(listening_room) / WIDTH_STEPS % 2) + 1;
+        if (from == ROOM_LIMIT) mixes[from] = mix_value(WIDTH_NORMAL, 0, dynamics);
+    }
+    /* Selecting a preset also prepares its mix while DSE is off or paused.
+     * Ordinary stereo keeps its own Dynamics level. */
+    int pending = -1;
+    if (preset || (to != ROOM_LIMIT && (from != to || edit.dyn))) {
+        /* Pack the actual slider ID so older room backups remain readable. */
+        int v = remembered_mix(room);
+        int dyn = v / (2 * WIDTH_STEPS);
+        if (preset || first_dse)
+            dyn = preset_dynamics(room);
+        else if (from != to && room != ROOM_DIRECT && dyn == 2)
+            dyn = 1;
+        if (edit.dyn && to != ROOM_LIMIT) dyn = edit.dyn - 1;
+        if (width < 0 && mixes[room] < 0) width = WIDTH_BY_ROOM;
+        int live = width < 0 ? v % WIDTH_STEPS : room_width(room, width);
+        int smart = edit.smart ? edit.smart - 1 : width_mode;
+        int packed = mix_value(live, smart, dyn);
+        /* A premature mix write can look like an older installation
+         * or an explicit width if the first activation fails. */
+        if (first_dse || (width == WIDTH_BY_ROOM && saved_width < 0))
+            pending = packed;
+        else if (!save_mix(room, packed))
+            return 0;
+    }
+    if (from == ROOM_LIMIT && to != ROOM_LIMIT) {
+        if (!mono_off() || !save_channel(POD_NIGHT_LISTENING, 0)) return 0;
+        night_listening_sync();
+    }
+    /* Disable a paused room first when switching both effects off. A partial save
+     * mustn't bring Surround back or apply a preset to the wrong mix. */
+    int set_contrast = speakers || (first_dse && to == ROOM_STUDIO);
+    int ok = (mode || save_channel(POD_SURROUND, 0)) && save_channel(POD_CROSSFEED, level) &&
+             ((!mode && !preset) || save_channel(POD_ROOM, room)) &&
+             (!mode || save_channel(POD_SURROUND, mode));
+    int save_dynamics = ok && to == ROOM_LIMIT && edit.dyn;
+    if (ok) {
+        ok = save_channel(POD_WIDTH, width);
+        if (ok && pending >= 0) ok = save_mix(room, pending);
+        ok &= save_channel(POD_WIDTH_MODE, edit.smart - 1);
+        if (set_contrast)
+            ok &= save_channel(POD_CONTRAST, room == ROOM_STUDIO ? SPECTRAL_OFF : SPECTRAL_FULL);
+        /* A named room keeps its own bias even while DSE is off or paused. */
+        int target = preset ? room : to;
+        if (ok && edit.bias && biases[target] != edit.bias - 1) {
+            ok = save_bias(target, edit.bias - 1);
+            if (ok && target == to) pod_text(POD_WIDTH);
+        }
+        if (edit.width && saved_width == width) resume_auto = 0;
+    }
+    /* A partial save can still change the active room. */
+    int now = active_room();
+    if (now != from || preset || (now != ROOM_LIMIT && edit.dyn)) {
+        int mix = remembered_mix(now);
+        dynamics = mix / (2 * WIDTH_STEPS);
+        /* Match startup if the room saved but the first WIDTHMODE write failed. */
+        if (saved_smart < 0) {
+            width_mode = mix / WIDTH_STEPS % 2;
+            pod_text(POD_WIDTH_MODE);
+        }
+        if (!editing && (saved_width == WIDTH_BY_ROOM || saved_width < 0)) {
+            stereo_width = saved_width < 0 ? mix % WIDTH_STEPS : room_width(now, saved_width);
+        }
+        pod_text(POD_WIDTH);
+        pod_text(POD_DYNAMICS);
+    }
+    /* Compare a preset's Dynamics with the restored level outside the room. */
+    if (save_dynamics) ok &= save_channel(POD_DYNAMICS, edit.dyn - 1);
+    /* Publish all changes to the player together. */
     pod_text(POD_CROSSFEED);
     pod_text(POD_SURROUND);
+    pod_text(POD_ROOM);
     crossfeed_sync();
     return ok;
 }
@@ -505,12 +740,11 @@ static int headphones(int level, int mode) {
 const char *eq_preset_output(const peq_preset *p) {
     int gain = p->output_gain - 1, level = p->crossfeed - 1;
     const char *error = 0;
-    int effects = p->width || p->width_mode || p->dynamics;
-    int channels = !save_channel(POD_WIDTH, p->width - 1);
-    channels |= !save_channel(POD_WIDTH_MODE, p->width_mode - 1);
-    channels |= !save_channel(POD_DYNAMICS, p->dynamics - 1);
+    int effects = p->room || p->width || p->width_mode || p->dynamics;
+    int channels = 0;
     if (level >= 0 || p->surround || effects) {
-        if (!headphones(level, p->surround - 1)) {
+        mix_edit edit = { p->width, preset_smart(p), p->dynamics, preset_bias(p) };
+        if (!headphones(level, p->surround - 1, p->room - 1, edit)) {
             if (effects || p->surround || pod_value(POD_SURROUND))
                 channels = 1;
             else
@@ -602,7 +836,7 @@ static const char *pod_name(int i, int v) {
         { N_("Layout: Default"), N_("Layout: At a Glance") },
         { N_("Background: Cover Colour"), N_("Background: Plain"),
           N_("Background: Blurred Cover") },
-        { N_("Slider: Flat"), N_("Slider: Classic"), N_("Slider: Off") },
+        { N_("Style: Flat"), N_("Style: Classic"), N_("Style: No Slider"), N_("Style: Glass") },
         { N_("Return Unlocks") },
         { N_("Wheel Unlocks") },
         { N_("Show Sample Rate") },
@@ -637,15 +871,17 @@ static const char *pod_name(int i, int v) {
         { N_("Full Keyboard") },
         { N_("Wheel Typing") },
         { N_("Extra Layout") },
-        { N_("Stereo Width: %d%%") },
-        { N_("Realistic Surround: Off"), N_("Realistic Surround: On"),
-          N_("Realistic Surround: Paused") },
+        { N_("Stereo Width") },
+        { N_("DSE: Off"), N_("DSE: On"), N_("DSE: Paused") },
         { N_("Smart Width: Off"), N_("Smart Width: On") },
-        { N_("Dynamics: Off"), N_("Dynamics: Low"), N_("Dynamics: High") },
+        { N_("Dynamics: Off"), N_("Dynamics: Low"), N_("Dynamics: High"), N_("Dynamics: Auto") },
         { N_("Blur") },
         { N_("Blurred Background") },
         { N_("Popup Blur") },
         { N_("Full Cover") },
+        { N_("Smooth Crossfade") },
+        { N_("Presets") },
+        { N_("Spectral Contrast") },
     };
     _Static_assert(sizeof names / sizeof *names == POD_COUNT, "a names entry per row");
     if (i == POD_CROSSFEED && v && surround == SURROUND_ON) return N_("Crossfeed: Paused");
@@ -653,13 +889,41 @@ static const char *pod_name(int i, int v) {
     return names[i][v];
 }
 
+const char *room_name(void) { return dse_preset_name(pod_value(POD_ROOM)); }
+
 void pod_text(int i) {
     if (!sg.pod_label[i]) return; /* its row has gone (setting_gone) */
     const char *name = pod_name(i, 0);
+    if (i == POD_SURROUND) {
+        const char *state = active_room() != ROOM_LIMIT ? tr("On")
+                            : surround                  ? tr("Paused")
+                                                        : tr("Off");
+        value_row(sg.pod_label[i], tr("DSE"), state, 100);
+        return;
+    }
+    if (i == POD_ROOM) {
+        value_row(sg.pod_label[i], tr(name), room_name(), 100);
+        return;
+    }
+    if (i == POD_CONTRAST) {
+        const char *range = contrast == SPECTRAL_FULL       ? tr("Full range")
+                            : contrast == SPECTRAL_PRESENCE ? tr("Presence only")
+                                                            : tr("Off");
+        value_row(sg.pod_label[i], tr(name), range, 150);
+        return;
+    }
     if (i == POD_WIDTH) {
-        char text[128];
-        tk_snprintf(text, sizeof text, tr(name), width_percent(stereo_width));
-        widget_set_text_utf8(sg.pod_label[i], text);
+        char text[16];
+        width_text(text, sizeof text);
+        value_row(sg.pod_label[i], width_title(), text, 80);
+        return;
+    }
+    if (i == POD_WIDTH_MODE) {
+        value_row(sg.pod_label[i], tr("Smart Width"), smart_width_name(width_mode), 80);
+        return;
+    }
+    if (i == POD_DYNAMICS) {
+        value_row(sg.pod_label[i], tr("Dynamics"), dynamics_name(dynamics), 80);
         return;
     }
     if (i == POD_KB_LAYOUT) {
@@ -706,19 +970,40 @@ void pod_text(int i) {
     if (i == POD_TIME24H) widget_set_tr_text(sg.pod_label[i], "timedate_24h");
 }
 
+/* The panel compares the two rooms. Presets can also leave DSE on without either. */
+int room_step(int include_direct) {
+    int room = pod_value(POD_ROOM);
+    int next = room == ROOM_STUDIO                      ? ROOM_SPATIAL
+               : room == ROOM_SPATIAL && include_direct ? ROOM_DIRECT
+                                                        : ROOM_STUDIO;
+    return headphones(-1, -1, next, (mix_edit){ 0 });
+}
+
 /* A paused Crossfeed takes its turn at the remembered level before cycling again. */
 int channel_step(int i) {
     pod_settings();
-    if (i == POD_WIDTH_MODE || i == POD_DYNAMICS) {
-        if (!save_channel(i, (pod_value(i) + 1) % pod_choices(i))) return 0;
-        crossfeed_sync();
-        return 1;
+    int level = st.crossfeed, mode = surround;
+    mix_edit edit = { 0 };
+    /* The panel and shortcut still compare the selected mode with Off in one tap. */
+    if (i == POD_WIDTH_MODE)
+        edit.smart = (width_mode ? SMART_OFF : resume_auto ? SMART_AUTO : SMART_ON) + 1;
+    else if (i == POD_DYNAMICS)
+        edit.dyn = next_dynamics(dynamics, 0) + 1;
+    else if (i == POD_ROOM)
+        return room_step(1);
+    else if (i == POD_SURROUND)
+        mode = surround_active(level, mode) ? 0 : SURROUND_ON;
+    else {
+        if (!level || mode != SURROUND_ON) level = (level + 1) % 4;
+        mode = -1;
     }
-    int level = st.crossfeed;
-    if (i == POD_SURROUND)
-        return headphones(-1, surround_active(level, surround) ? 0 : SURROUND_ON);
-    if (!level || surround != SURROUND_ON) level = (level + 1) % 4;
-    return headphones(level, -1);
+    return headphones(level, mode, -1, edit);
+}
+
+static void width_auto_notice(widget_t *top) {
+    char text[128];
+    tk_snprintf(text, sizeof text, "%s → %s: %s", tr("DSE"), tr("Smart Width"), tr("Auto"));
+    shortcut_notice(top, text);
 }
 
 void channel_shortcut(widget_t *top, int i) {
@@ -727,6 +1012,10 @@ void channel_shortcut(widget_t *top, int i) {
     int active = surround_active(st.crossfeed, surround);
     if (!channel_step(i)) {
         shortcut_notice(top, tr("Could not save setting"));
+        return;
+    }
+    if (i == POD_WIDTH_MODE && width_mode == SMART_AUTO) {
+        width_auto_notice(top);
         return;
     }
     const char *value = tr(pod_name(i, pod_value(i)));
@@ -750,6 +1039,8 @@ static void show_setting(widget_t *label, int on) {
     widget_set_sensitive(item, on);
     list_row_show(item, on);
 }
+
+void show_smooth_crossfade(int on) { show_setting(sg.pod_label[POD_XFADE_SMOOTH], on); }
 
 /* For a theme that names it, on or off. Plain Split Home already fills the pane. */
 static void show_full_cover(void) {
@@ -781,7 +1072,12 @@ int pod_click(void *ctx, event_t *event) {
             return 0;
         }
     }
-    if (i == POD_CROSSFEED || i == POD_SURROUND || i == POD_WIDTH_MODE || i == POD_DYNAMICS) {
+    if (i == POD_WIDTH_MODE) {
+        mix_edit edit = { .smart = (width_mode + 1) % SMART_MODES + 1 };
+        if (!headphones(st.crossfeed, surround, -1, edit)) goto refused;
+        return 0;
+    }
+    if (i == POD_CROSSFEED || i == POD_SURROUND || i == POD_DYNAMICS || i == POD_ROOM) {
         if (!channel_step(i)) goto refused;
         return 0;
     }
@@ -828,13 +1124,16 @@ int pod_click(void *ctx, event_t *event) {
         g_time24h_flag = v;
     } else {
         int *value = pods[i].value;
-        int next = i == POD_STANDBY ? standby_next[*value] : (*value + 1) % pod_choices(i);
+        int next = i == POD_STANDBY      ? standby_next[*value]
+                   : i == POD_LOCKSLIDER ? style_next[*value]
+                                         : (*value + 1) % pod_choices(i);
         if (pods[i].key && write_int_config(next, "Q2POD", pods[i].key)) goto refused;
         if (i >= POD_BLUR && i <= POD_FULL_COVER) {
             int mask = blur[0] | blur[1] << 1 | blur[2] << 2 | blur[3] << 3;
             if (write_int_config(mask ^ (1 << (i - POD_BLUR)), "Q2POD", blur_key)) goto refused;
         }
         *value = next;
+        if (i == POD_CONTRAST) crossfeed_sync();
         if (i == POD_PRIVATE) {
             private_listen();
             st.np_hash = 0;
@@ -1181,7 +1480,7 @@ int to_page(void *ctx, event_t *event) {
 /* Only playset_page builds stock's Playback buttons. Open it again for each group, keeping
  * each button (and its name, the stock click's index) on just one page. Stock's Volume and
  * Album Display (11) is replaced by its individual rows. */
-enum { PLAY_MAIN, PLAY_RESUME, PLAY_VOLUME, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY };
+enum { PLAY_MAIN, PLAY_RESUME, PLAY_VOLUME, PLAY_DSE, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY };
 static int playset_sub __attribute__((section(".scratch")));
 static int playset_open(void *ctx, event_t *event) {
     playset_sub = (int)(long)ctx;
@@ -1189,6 +1488,25 @@ static int playset_open(void *ctx, event_t *event) {
     playset_sub = 0;
     return 0;
 }
+void playback_dse_open(void) { playset_open((void *)PLAY_DSE, 0); }
+
+static const unsigned char dse_rows[] = { POD_SURROUND,   POD_ROOM,     POD_WIDTH,
+                                          POD_WIDTH_MODE, POD_DYNAMICS, POD_CONTRAST };
+
+/* Holding DSE on the panel can open another copy over DSE or Channels.
+ * Reclaim the original labels on return without rebuilding the list. */
+static int dse_front(void *view, event_t *event) {
+    for (unsigned k = 0; k < sizeof dse_rows; ++k) {
+        int i = dse_rows[k];
+        widget_t *label = widget_lookup(view, pod_key(i), 1);
+        if (label && label != sg.pod_label[i]) {
+            sg.pod_label[i] = label;
+            pod_text(i);
+        }
+    }
+    return 0;
+}
+
 /* The CS43131 takes its boost at power-up. Leave the running setting alone until the
  * restart, when codec_cs43131.sh loads the chosen initialisation tables. */
 static int dac_boost_click(void *ctx, event_t *event) {
@@ -1220,6 +1538,7 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     } groups[] = {
         [PLAY_RESUME] = { N_("Resume & Skip"), "playset_memplay" },
         [PLAY_VOLUME] = { N_("Volume"), "playset_maxvol" },
+        [PLAY_DSE] = { N_("DSE"), "playset_eq" },
         [PLAY_CHANNELS] = { N_("Channels"), "playset_balance" },
         [PLAY_OUTPUT] = { N_("Audio Output"), "playset_noplay" },
         [PLAY_LIBRARY] = { N_("Library & Folders"), "playset_folderjump" },
@@ -1233,7 +1552,9 @@ int ringnav_audioset(widget_t *win, void *ctx) {
     if (sub == PLAY_MAIN) {
         static const unsigned char order[] = { 1, 0, 2 }; /* Play Mode, EQ, Gapless */
         reorder(view, order, sizeof order);
-        xfade_row(list_row_into(view, "playset_gapless", xfade_open, (void *)XFADE_LENGTH));
+        widget_t *fade = list_row_into(view, "playset_gapless", xfade_open, (void *)XFADE_LENGTH);
+        pod_row(view, POD_XFADE_SMOOTH, "playset_gapless");
+        xfade_row(fade);
         xfade_gapless_row(view);
         for (int i = PLAY_RESUME; i <= PLAY_LIBRARY; ++i)
             widget_set_text_utf8(list_row_into(view, groups[i].icon, playset_open, (void *)(long)i),
@@ -1254,15 +1575,26 @@ int ringnav_audioset(widget_t *win, void *ctx) {
             "playset_bootvol");
         pod_row(view, POD_NIGHT_LISTENING, "playset_replaygain");
         reorder(view, order, sizeof order);
-    } else if (sub == PLAY_CHANNELS) {
-        mono_row(list_row(view, "playset_balance", mono_click, 0));
-        pod_row(view, POD_CROSSFEED, "playset_balance");
-        pod_row(view, POD_SURROUND, "playset_balance");
-        pod_label(list_row_into(view, "playset_balance", xfade_open, (void *)XFADE_WIDTH),
-                  POD_WIDTH);
-        pod_row(view, POD_WIDTH_MODE, "playset_balance");
-        pod_row(view, POD_DYNAMICS, "playset_replaygain");
-        swap_row(list_row(view, "playset_balance", swap_click, 0));
+    } else if (sub == PLAY_DSE || sub == PLAY_CHANNELS) {
+        int dse = sub == PLAY_DSE;
+        if (!dse) {
+            mono_row(list_row(view, "playset_balance", mono_click, 0));
+            pod_row(view, POD_CROSSFEED, "playset_balance");
+        }
+        /* Both pages open the same slider and edit the active mix. */
+        for (unsigned k = 0; k < sizeof dse_rows; ++k) {
+            int i = dse_rows[k];
+            if (!dse && i != POD_WIDTH) continue;
+            if (i == POD_WIDTH)
+                pod_label(
+                    list_row(view, dse ? 0 : "playset_balance", xfade_open, (void *)XFADE_WIDTH),
+                    i);
+            else
+                pod_row(view, i, 0);
+            widget_set_name(sg.pod_label[i], pod_key(i));
+        }
+        if (!dse) swap_row(list_row(view, "playset_balance", swap_click, 0));
+        widget_on(win, EVT_WINDOW_FOREGROUND, dse_front, view);
     } else if (sub == PLAY_OUTPUT) {
         static const unsigned char order[] = { 3, 0, 4, 1, 2 }; /* boost after Digital Filters */
         char saved[256];
@@ -1411,11 +1743,13 @@ static void setting_put(int *value, int v, const char *key) {
  * and the Left layout. */
 static int theme_preset(const theme_t *T, const theme_t *from, int live, const char *id) {
     theme_look look;
+    int bundle = id && theme_picked_bundle(id);
     int saved = theme_recall(T, id, &look);
     int buf[11];
     if (live) st.light_day = light_day(clock_now(buf));
     for (int k = 0; k < T->n_opts; ++k) {
         const option_t *o = &T->opts[k];
+        if (bundle && o->setting == SETTING_LIGHT) continue;
         const char *key = option_key(T, o->setting);
         int *v = option_slot(T, o->setting), was = *v;
         int next = saved ? look.value[o->setting] : -1;
@@ -1601,11 +1935,8 @@ int restart_asked(void) { return confirm_over(tr("Restart to apply?"), tr("Resta
  * restart went ahead, else 0. */
 int restart_confirm(int setting, int value) {
     if (shelf_hold_restart() || !restart_asked()) return 0;
-    if (setting == SETTING_THEME) {
-        theme_remember();
-        theme_unpick(); /* a built-in ends a pick */
-    }
-    restart_into(setting, value, 0);
+    if (setting == SETTING_THEME) theme_remember();
+    if (restart_into(setting, value, 0) < -1) return 0;
     ringnav_reboot();
     return 1;
 }
@@ -1614,10 +1945,19 @@ int restart_confirm(int setting, int value) {
 int restart_into(int setting, int value, const char *id) {
     const theme_t *T = theme();
     int was = *option_slot(T, setting);
-    setting_put(&was, value, option_key(T, setting));
-    int palette = setting == SETTING_THEME ? theme_preset(&themes[value], T, 0, id) : -1;
-    setup_restart();
-    return palette;
+    const char *key = option_key(T, setting);
+    if (was != value && write_int_config(value, "IPOD", key)) {
+        toast(tr("Could not save setting"));
+        return -2;
+    }
+    if (!setup_restart(0)) {
+        if (was != value) write_int_config(was, "IPOD", key);
+        toast(tr("Could not save setting"));
+        return -2;
+    }
+    if (setting != SETTING_THEME) return -1;
+    if (!id) theme_unpick(); /* a built-in ends a pick only once the save has succeeded */
+    return theme_preset(&themes[value], T, 0, id);
 }
 /* A built-in theme; a restart whenever a pick runs (theme_pick.c: its copy goes). */
 static int theme_pick(void *ctx, event_t *event) {
@@ -2122,10 +2462,25 @@ static int sc_click(void *ctx, event_t *event) {
         toast(tr("Streaming stopped"));
         return 0;
     }
-    char s[8];
-    int n = tk_snprintf(s, sizeof s, "%uM", 512u << (stream_cache() + 1) % 5);
-    mkdir(TIDAL_DIR, 0755);
-    if (!blob_io(SC_FILE, SC_FILE ".tmp", s, (unsigned)n, 1)) toast(tr("Could not save setting"));
+    int size = stream_cache(), retry = sg.sc_retry == size + 1;
+    if (!retry) {
+        char s[8];
+        size = (size + 1) % 5;
+        int n = tk_snprintf(s, sizeof s, "%uM", 512u << size);
+        mkdir(TIDAL_DIR, 0755);
+        if (!blob_io(SC_FILE, SC_FILE ".tmp", s, (unsigned)n, 1)) {
+            sg.sc_retry = 0;
+            toast(tr("Could not save setting"));
+            sc_text();
+            return 0;
+        }
+    }
+    /* The rename has already changed the live size. Retry only the sync on the next press. */
+    sg.sc_retry = sync_file(SC_FILE) ? 0 : size + 1;
+    if (sg.sc_retry)
+        toast(tr("Size active. Press to retry save"));
+    else if (retry)
+        toast(tr("Saved"));
     sc_text();
     return 0;
 }
@@ -2133,6 +2488,7 @@ static int sc_click(void *ctx, event_t *event) {
 int stream_config(void *ctx, event_t *event) {
     if (st.sc_page || !(st.sc_page = page_open("streamconf_page", page_closed, page_keyup)))
         return 0;
+    sg.sc_retry = 0;
     int n = SVC_FIXED + st.svc_n;
     widget_t *view = page_list(st.sc_page, st.sc_page, 0, tr("Configuration"), 3 + n, 48);
     st.sc_row = page_row_detail(view, 0, "", 0, sc_click), sc_text();

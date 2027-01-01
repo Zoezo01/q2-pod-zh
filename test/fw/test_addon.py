@@ -387,11 +387,28 @@ def woken(fw, manifest, owner, fork, fail=None):
     world = card(fw, a=manifest)
     world.owner[b'/mnt/mmc'] = owner
     world.dirs[b'/dev/snd'] = [b'.', b'..', *SND]
+    world.files.update(dict.fromkeys(SECRETS, b'login'))
     scan(fw)
     fw.mock('fw_fork', lambda *_: fork)
     made = syscalls(fw, fail)
     assert fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a') == 1
     return world, fw.calls(), made
+
+
+def test_a_secret_already_root_s_alone_is_not_written_again_at_a_start(fw):
+    """A chmod writes the flash even when nothing changes, so a start sets only those others can read, by any bit."""
+    mode = dict(zip(SECRETS, (0o600, 0o644, 0o640, 0o400)))
+    was = World.mode
+    fw.mock('fw_open', lambda *_: -1)
+    world = card(fw, a=b'name=A\n')
+    world.mode = lambda name: 0o100000 | mode[name] if name in mode else was(world, name)
+    world.files.update(dict.fromkeys(SECRETS, b'login'))
+    world.owner[b'/mnt/mmc'] = APP_UID
+    scan(fw)
+    fw.mock('fw_fork', lambda *_: 0)
+    made = syscalls(fw)
+    fw.fn('addon_wake', C.c_int, C.c_char_p)(b'a')
+    assert [c for c in made if c[1] in SECRETS] == [(SYS_CHMOD, f, 0o600) for f in SECRETS[1:3]]
 
 
 @pytest.mark.parametrize('manifest, owner, user', [
@@ -435,17 +452,76 @@ def test_a_runs_child_closes_demos_files_drops_root_then_runs_the_launcher_in_a_
 
 @pytest.mark.parametrize('fails', [SYS_SETGROUPS, SYS_SETGID, SYS_SETUID])
 def test_a_drop_that_doesn_t_take_ends_the_child_before_anything_runs(fw, fails):
-    """In a real fork, where child_exit (_exit) doesn't return: past a noreturn call there is no path, and gcov would
-    count one. The child's counts go with it."""
+    """A failed drop must exit the fork before any further setup or exec."""
     child = os.fork()
     if not child:
         try:
-            fw.mock('child_exit', lambda status, *_: os._exit(status))
+            fw.mock('child_exit', fw.child_exit)
             fw.mock('fw_execl', lambda *_: os._exit(99))  # the run, as root
             woken(fw, b'name=A\n', APP_UID, fork=0, fail=fails)
         finally:
             os._exit(98)  # no child_exit
     assert os.waitpid(child, 0)[1] == 126 << 8  # the next drop (97) and the exec (99) never came
+
+
+# AirPlay's receiver drops root too, on any card: it uses none, and is in group audio alone.
+AIRPLAY = b'shairport -a "Q2" -o alsa -M /tmp/dirairplay -d'
+AIRPLAY_FOLDER = (SYS_LCHOWN, b'/tmp/dirairplay', APP_UID, APP_UID)
+SND_NODES = [s for s in DROP if str(s[1]).startswith("b'/dev/snd/")]
+
+
+def airplay(fw, fork, fail=None):
+    """The receiver's start on a card of root's, fork returning fork and the syscall numbered fail failing: the calls and cf_syscall's."""
+    world = card(fw)
+    world.dirs[b'/dev/snd'] = [b'.', b'..', *SND]
+    world.files.update(dict.fromkeys(SECRETS, b'login'))
+    fw.mock('fw_fork', lambda *_: fork)
+    made = syscalls(fw, fail)
+    fw.fn('ringnav_airplay_start', None, C.c_char_p)(AIRPLAY)
+    return fw.calls(), made
+
+
+def test_airplay_s_receiver_runs_as_the_apps_user_in_group_audio_alone(fw):
+    calls, made = airplay(fw, fork=0)
+    order = [n for n, _ in calls]
+    fork, execl = order.index('fw_fork'), order.index('fw_execl')
+    assert made == [AIRPLAY_FOLDER, *DROP[:len(SECRETS)], *SND_NODES, (SYS_SETGROUPS, 1, [29]), *DROP[-2:]]
+    assert order.index('cf_syscall') < fork and order[execl - 1] == 'cf_syscall'  # its folder is its own before it starts
+    assert [args[0] for n, args in calls[fork:execl] if n == 'fw_close'] == list(range(3, 1024))
+    assert [C.string_at(p) if p else p for p in calls[execl][1][:5]] == [b'/bin/sh', b'sh', b'-c', AIRPLAY, 0]
+    assert calls[execl + 1][0] == 'child_exit' and calls[execl + 1][1][0] == 127  # its exec failed
+
+
+@pytest.mark.parametrize('fork', [4242, -1])
+def test_airplay_s_start_waits_for_the_receiver_to_leave_for_the_background(fw, fork):
+    calls, made = airplay(fw, fork)
+    assert made == [AIRPLAY_FOLDER] and 'fw_execl' not in [n for n, _ in calls]
+    assert [(a[0], a[2]) for _, a in fw.calls('fw_waitpid')] == [(4242, 0)] * (fork > 0)
+
+
+@pytest.mark.parametrize('fails', [SYS_SETGROUPS, SYS_SETGID, SYS_SETUID])
+def test_airplay_s_receiver_never_runs_as_root(fw, fails):
+    child = os.fork()
+    if not child:
+        try:
+            fw.mock('child_exit', fw.child_exit)
+            fw.mock('fw_execl', lambda *_: os._exit(99))
+            airplay(fw, fork=0, fail=fails)
+        finally:
+            os._exit(98)
+    assert os.waitpid(child, 0)[1] == 126 << 8
+
+
+@pytest.mark.parametrize('way', [0, 1, 2])
+def test_a_usb_dac_is_group_audio_s_before_airplay_s_receiver_is_sent_to_it(fw, way):
+    """Plugged in after the receiver started, it has nodes of root's. The DAC (0) and Bluetooth (1) need nothing."""
+    world = card(fw)
+    world.dirs[b'/dev/snd'] = [b'.', b'..', *SND]
+    made = syscalls(fw)
+    told: list = []
+    fw.mock('stock_airplay_output_trampoline', lambda w, *_: told.append((w, len(made))) or 1)
+    assert fw.fn('ringnav_airplay_output', C.c_int, C.c_int)(way) == 1
+    assert made == (SND_NODES if way == 2 else []) and told == [(way, len(made))]
 
 
 def shelf(fw, repo):

@@ -190,8 +190,10 @@ void flac_album_artist(const char *path, char *out) {
     void *f = fopen(path, "rb");
     unsigned char h[4];
     if (!f) return;
+    /* A file has a handful of blocks. Zeros, which a bad copy leaves, read as an empty one every 4
+     * bytes, to the file's end. */
     if (fread(h, 4, 1, f) == 1 && !memcmp(h, "fLaC", 4))
-        while (fread(h, 4, 1, f) == 1) {
+        for (int n = 0; n < 1024 && fread(h, 4, 1, f) == 1; ++n) {
             unsigned left = (unsigned)h[1] << 16 | h[2] << 8 | h[3];
             if ((h[0] & 0x7f) == 4) { /* VORBIS_COMMENT: one run, the block */
                 xiph_in o = { f, 1, left, 1, 0, 0 };

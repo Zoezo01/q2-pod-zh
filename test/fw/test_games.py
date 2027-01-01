@@ -253,3 +253,15 @@ def test_a_grey_custom_accent_gives_the_chosen_row_its_own_readable_pair_in_ligh
     out = C.create_string_buffer(512)
     fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
     assert out.value.decode().split()[-2:] == ['c0c0c0', '171717']
+
+
+@pytest.mark.parametrize('light_mode, edge', ((b'0', 'c0c0c0'), (b'1', '171717')))
+def test_a_custom_accent_flattens_classic_s_popup_band_and_edges_it_only_against_a_close_page(fw, light_mode, edge):
+    Config(fw, THEME=CLASSIC, LIGHT=light_mode, CLASSIC_LIGHT_ACCENT=O['CUSTOM_ACCENT'],
+           CLASSIC_LIGHT_ACCENT_R=192, CLASSIC_LIGHT_ACCENT_G=192, CLASSIC_LIGHT_ACCENT_B=192)
+    out = C.create_string_buffer(512)
+    fw.fn('popup_env', None, C.c_char_p, C.c_uint)(out, 512)
+    words, built_in = out.value.decode().split(), POPUP[CLASSIC, b'0', light_mode].split()
+    assert words[:5] == built_in[:5] and words[7:39] == built_in[7:39]  # the page and title strip stay
+    assert words[5:7] == ['c0c0c0', '171717']
+    assert words[39:] == ['c0c0c0'] * 31 + [edge]

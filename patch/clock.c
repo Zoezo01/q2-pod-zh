@@ -192,8 +192,7 @@ const char time_months[12][4] = {
     N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"),
     N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec")
 };
-/* The open form's selectors, by field, AM/PM's none, and its slide view: found after stock's init,
- * so a paint needs no lookup. */
+/* The open form's five selectors, optional AM/PM touch image and slide view. */
 static struct {
     widget_t *sel[6], *slide;
     int was[5]; /* each selector's index as last seen: time_changed, a drag's change */
@@ -291,7 +290,9 @@ void time_open(widget_t *win) {
         if (page && (c = widget_lookup(page, "view_back", 0))) widget_set_visible(c, 0, 0);
         if (t && page && row->n == 3) { /* AM/PM's cell takes a tap */
             c = image_create(page, row->x[2], TIME_CELL_Y, TIME_CELL_W, TIME_CELL_H);
+            tf.sel[TIME_AMPM] = c;
             widget_set_prop_str(c, "clickable", "true");
+            glass_hit(win, c);
             widget_on(c, EVT_CLICK, time_ampm, win);
         }
     }
@@ -489,9 +490,11 @@ static void time_paint_flat(widget_t *w, canvas_t *canvas) {
         int f = row->first + i;
         rect_t r = { field_x(row, i), TIME_CELL_Y, f ? TIME_CELL_W : TIME_YEAR_W, TIME_CELL_H };
         if (glass && row->sep_x && f != TIME_AMPM) r.x += 2, r.w -= 4;
-        if (glass)
-            glass_button(canvas, &r, 10, f == at ? on : rest, f == at, 0);
-        else
+        if (glass) {
+            widget_t *field = tf.sel[f];
+            glass_button(canvas, &r, 10, f == at ? on : rest, glass_state(field, f == at),
+                         glass_pressure(field, canvas, &r, glass_down(field)));
+        } else
             flat_box(canvas, &r, RGBA(f == at ? on : rest), 10);
         const char *t = cell_text(b, sizeof b, row, f, hour);
         int px = f == TIME_AMPM ? 23 : glass && !f ? 23 : 27;
@@ -503,8 +506,8 @@ static void time_paint_flat(widget_t *w, canvas_t *canvas) {
     }
     if (glass) {
         widget_t *save = field_widget(w, fields(w));
-        int down = save && !tk_strcmp(widget_get_prop_str(save, "state_for_style", ""), "pressed");
-        glass_button(canvas, &pill, 18, rest, 0, glass_pressure(save, canvas, &pill, down));
+        glass_button(canvas, &pill, 18, rest, glass_state(save, 0),
+                     glass_pressure(save, canvas, &pill, glass_down(save)));
     } else
         flat_box(canvas, &pill, RGBA(rest), 18);
     time_text(canvas, tr("Save"), &pill, CONFIRM_FLAT_PX, ink, 255);

@@ -6,6 +6,8 @@ import struct
 
 import pytest
 
+import faults
+
 from conftest import O, Deques, Files, block, libc, rgba, text, opus
 from test_tidal import Au  # tidal.c's URL queue: its generation and lyrics folder
 
@@ -1383,6 +1385,68 @@ def lit_page(fw, raw, lines):
     return page
 
 
+def test_a_tap_in_either_wrapped_row_seeks_to_the_exact_stamp_only_inside_the_view(fw):
+    line = 'a' * 40
+    page = lit_page(fw, f'[00:01.75]{line}\n[00:04.25]second\n'.encode(), [(1, line), (4, 'second')])
+    hit = fw.fn('lyrics_at', C.c_int, C.c_void_p, C.c_int, C.c_int)
+    top = field(page.label(0), 'W_Y')
+    next_top = field(page.label(1), 'W_Y')
+    assert next_top - top > SLOT
+    field(page.at, 'SCROLL_X', 15)
+    field(page.at, 'SCROLL_Y', top + 20)
+    field(page.at, 'W_H', next_top - top)
+    # Local coordinates include the scrolled distance. The first and last visible pixels cut through lines.
+    assert hit(page.at, 15, top + 20) == hit(page.at, 389, next_top - 20) == 1750
+    assert hit(page.at, 15, next_top + 19) == 4250
+    for x, y in [(14, top + 20), (390, top + 20), (15, top + 19), (15, next_top), (15, next_top + 20)]:
+        assert hit(page.at, x, y) == -1
+    page.build([(3, 'a new song')])
+    assert hit(page.at, 15, top + 20) == -1
+
+
+def test_a_tap_on_an_empty_or_untimed_line_does_not_seek(fw):
+    page = Page(fw, [(1, ''), (None, 'plain')])
+    assert page.rows()
+    hit = fw.fn('lyrics_at', C.c_int, C.c_void_p, C.c_int, C.c_int)
+    assert [hit(page.at, 12, field(page.label(i), 'W_Y') + SLOT // 2) for i in range(2)] == [-1, -1]
+
+
+class TestLyricMemory(faults.NoRoom):
+    @pytest.mark.parametrize('limit', [1, 128])
+    def test_a_failed_read_of_stamps_keeps_stocks_list_and_frees_both_tables(self, fw, mcl, stock_words, limit):
+        raw = b'[00:01.50]' + b'<00:01.50>go ' * 20
+        loader = Loader(fw, mcl, raw, [(1, b'stock')])
+
+        def load(*_):
+            result = loader.stock_load()
+            faults.arm(fw, calloc_from=limit)  # the line table too, or only the twenty word stamps
+            return result
+
+        held = faults.held(fw)
+        fw.mock('stock_lyric_trampoline', load)
+        assert loader.load() == 1 and loader.list == loader.stock and not state(fw).next
+        assert faults.held(fw) == held and faults.failed(fw) == (2 if limit == 1 else 1)
+        faults.arm(fw)
+        fw.mock('stock_lyric_trampoline', loader.stock_load)
+        assert loader.load() == 1 and state(fw).next.contents.line[0].marks == 20
+
+    def test_a_failed_table_keeps_stocks_text_and_can_be_fitted_later(self, fw):
+        page = Page(fw, [(1, 'still here')])
+        held = faults.held(fw)
+        faults.arm(fw, calloc_from=1)
+        assert not page.rows() and not page.layouts and not page.fit()
+        assert page.texts[page.label(0)][0] == ord('s') and faults.held(fw) == held
+        faults.arm(fw)
+        assert page.rows() == 1 and page.layouts and not page.texts[page.label(0)][0]
+        assert page.paint(0)[0][0][2][0][0] == 'still here'
+
+
+def test_a_zero_height_repaint_only_restores_the_clip_and_ink(fw):
+    page = lit_page(fw, b'[00:01.00]sample\n', [(1, 'sample')])
+    page.base = (0, 100, 375, 0)
+    assert page.paint(0) == ([], (page.base, TEXT))
+
+
 def test_the_playing_line_is_lit_as_far_as_it_is_sung(fw):
     page = lit_page(fw, b'[00:01.00]<00:01.00>one <00:02.00>two\n[00:04.00]three\n', [(1, 'one two'), (4, 'three')])
     assert page.line(1500) == 0
@@ -1562,3 +1626,28 @@ def test_a_card_apps_streamed_song_shows_the_lyrics_its_app_left_for_this_queue(
     record, name = loader.playing(b'https://x/b.flac', queue=queue), C.create_string_buffer(tidal_id, 32)
     struct.pack_into('<Q', record, O['REC_TIDAL_ID'], C.addressof(name))
     assert loader.load() == bool(lines) and loader.list == lines
+
+
+# toolsTimeConvert's place: the emulator compares it with stock's own on every time here that fits stock's 20 bytes.
+TIMES = [('00:00', 0), ('03:21.55', 201), ('1:02:03', 3723), ('01:02:03.999', 3723), ('59', 59), ('12.5', 12), ('', 0), ('.5', 0), (':', 0), (':07', 7), ('7:', 420),
+         ('1:2:3:4', 7384), ('99:59.99', 5999), ('ar:Artist', 0), ('00:01:02.123456789', 62), ('1a2', 1), ('0x10', 0), ('-5', 0), ('1.2:3', 60), ('01:0２.5', 60)]
+
+
+@pytest.mark.parametrize('text, seconds', TIMES)
+def test_a_time_is_read_as_stock_reads_it(fw, text, seconds):
+    assert fw.fn('ringnav_time', C.c_int, C.c_char_p)(text.encode()) == seconds
+
+
+@pytest.mark.parametrize('text, seconds', [
+    (b'2x and then a long note about how the chorus goes', 2), (b'1' * 18, 0), (b'0' * 5000 + b':01', 1), (b':' * 5000, 0),
+    (b'2147483647', FAR), (b'2147483648', 0), (b'4294967297', 0), (b'18446744073709551617', 0),
+    (b'596523:14:07', FAR), (b'596523:14:08', 0), (b'596524:00:00', 0), (b'35791395:00', 0)])
+def test_a_time_of_any_length_gives_seconds_in_range_or_zero(fw, text, seconds):
+    assert fw.fn('ringnav_time', C.c_int, C.c_char_p)(text) == seconds
+    assert not fw.calls()
+
+
+@pytest.mark.parametrize('time, at', [(b'00:01:02', 5), (b'01:02', 2), (b'0102', 0), (b'', 0)])
+def test_a_cue_time_without_a_colon_has_a_place_to_write(fw, time, at):
+    buf = C.create_string_buffer(time, 16)
+    assert fw.fn('ringnav_cue_colon', C.c_void_p, C.c_void_p, C.c_int)(C.addressof(buf), ord(':')) - C.addressof(buf) == at

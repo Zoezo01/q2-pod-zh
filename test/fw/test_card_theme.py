@@ -20,7 +20,7 @@ from test_nav_display_library import picks as picker
 from test_navigation import clock  # noqa: F401 (fixture)
 from test_nav_loop import Clock, toasts
 from test_system import Card, Mounts, logo_poll
-from test_nav_painters import mix
+from test_nav_painters import SETTING, mix
 from test_nav_paint import WHITE, Canvas, bitmaps, channels, image_add, paint_bg, px, rgb_of, strings, style_color, system_bar, world  # noqa: F401 (bitmaps, world: fixtures)
 
 SRC, DST = '/mnt/mmc/Q2Pod/theme.txt', '/mnt/data/q2pod-theme'
@@ -380,12 +380,13 @@ def test_the_second_failed_start_sets_the_theme_aside(fw, card, ct):
 
 @pytest.mark.parametrize('pick', [False, True])
 def test_a_theme_turned_off_after_failed_starts_leaves_no_blur_on(fw, card, pick):
-    lines = b'color bg #123456', b'blur on', b'coverflow blur on', b'popup blur on', b'full cover on'
+    lines = b'color bg #123456', b'blur on', b'blur dim 40', b'coverflow blur on', b'popup blur on', b'full cover on'
     theme = theme_file(b'name Slate', b'base compact', *lines) if pick else theme_file(*lines)
     keys = 'POD_BLUR', 'POD_CF_BLUR', 'POD_POPUP_BLUR', 'POD_FULL_COVER'
     card.files.update({PICK if pick else DST: theme, TRY: b'2'})
     start(fw, THEME=INDEX['compact'], **({'THEME_ID': 'slate'} if pick else {}))
     assert TRY not in card.files and [pod_value(fw, k) for k in keys] == [0, 0, 0, 0]
+    assert fw.fn('card_theme_blur_dim', C.c_int)() == -1
 
 
 def test_a_start_that_cant_keep_count_runs_without_the_theme(fw, card, ct):
@@ -682,11 +683,41 @@ def test_a_theme_can_set_the_bar_across_layouts_without_saving_either_bar_choice
 
 
 @pytest.mark.parametrize('line', [b'playing left', b'playing lock', b'playing lock  left', b'playing lock left ',
-                                  b'playing bar', b'playing bar auto', b'playing bar on '])
+                                  b'playing bar', b'playing bar auto', b'playing bar on ',
+                                  b'playing state', b'playing state auto', b'playing state off '])
 def test_a_preset_or_incomplete_lock_leaves_the_layout_alone(fw, card, line):
     card.files[DST] = theme_file(line)
     start(fw, THEME=INDEX['minimal'], NPCENTRED=1)
     assert fw.fn('np_layout', C.c_int)() == 1 and TRY not in card.files
+
+
+@pytest.mark.parametrize('lines, base, want', [
+    ((b'playing state off',), 255, 0),
+    ((b'playing state on',), 0, 255),
+    ((b'playing state off', b'playing state on'), 0, 255),
+    ((b'playing state on', b'playing state off'), 255, 0),
+    ((b'playing state off', b'playing state on '), 255, 0),
+    ((), 255, 255),
+    ((), 0, 0),
+])
+def test_playing_state_overrides_the_themes_art_glyph_opacity(fw, card, lines, base, want):
+    card.files[DST] = theme_file(*lines, nl=b'\r\n')
+    start(fw, THEME=INDEX['modern'])
+    assert fw.fn('card_theme_state_op', C.c_int, C.c_int)(base) == want
+    if lines:
+        assert card.files[TRY] == b'1' and fw.fn('card_theme_on', C.c_int)() == 1
+    else:
+        assert TRY not in card.files and fw.fn('card_theme_on', C.c_int)() == 0
+    del card.files[DST]
+    fw.fn('card_theme_load', None)()
+    assert fw.fn('card_theme_state_op', C.c_int, C.c_int)(base) == base
+
+
+@pytest.mark.parametrize('theme', ['classic-light', 'classic-modern'])
+def test_classic_ignores_playing_state(fw, card, theme):
+    card.files[DST] = theme_file(b'playing state on')
+    start(fw, THEME=INDEX[theme])
+    assert fw.fn('card_theme_state_op', C.c_int, C.c_int)(0) == 0 and TRY not in card.files
 
 
 def test_under_classic_only_the_battery_row_is_the_card_themes(fw, card):
@@ -1189,7 +1220,8 @@ def test_a_file_past_its_cap_empty_or_unreadable_refuses_the_pick_and_keeps_ever
 VARIANTS = theme_file(b'name Slate', b'base compact', b'color bg #123456', b'variant rose Rose', b'variant sky Sky Blue')
 
 
-@pytest.mark.parametrize('overlay', [b'color bg #abcdef', b'\xef\xbb\xbf' + theme_file(b'color bg #abcdef', nl=b'\r\n')])
+@pytest.mark.parametrize('overlay', [b'color bg #abcdef', theme_file(b'color bg #abcdef'),
+                                     b'\xef\xbb\xbf' + theme_file(b'color bg #abcdef', nl=b'\r\n')])
 def test_an_update_keeps_the_chosen_variant_and_falls_back_to_the_root_per_file(fw, store, overlay):
     store.files.update({THEME_DIR + 'theme.txt': VARIANTS, THEME_DIR + 'mask.png': b'shared',
                         THEME_DIR + 'bar.png': b'root', THEME_DIR + 'variants/sky/bar.png': b'blue',
@@ -1214,7 +1246,9 @@ def test_a_variant_of_a_collection_with_windows_line_ends_keeps_its_first_line(f
 
 
 @pytest.mark.parametrize('overlay', [None, b'', b'x' * 16384, b'color bg #123456\0', b'q2theme 1\ncut', b'base modern',
-                                     b'variant nested Nested', b'pair night'])
+                                     b'variant nested Nested', b'pair night',
+                                     theme_file(b'color bg #abcdef', head=b'q2theme 2'),
+                                     theme_file(b'color bg #abcdef', head=b'q2theme 10')])
 def test_an_unusable_variant_keeps_the_previous_pick(fw, picks, overlay):
     path = THEME_DIR + 'variants/rose/theme.txt'
     picks.files[THEME_DIR + 'theme.txt'] = VARIANTS
@@ -1224,6 +1258,33 @@ def test_an_unusable_variant_keeps_the_previous_pick(fw, picks, overlay):
         picks.files[path] = overlay
     assert pick_copy(fw) == -1
     assert copies(picks) == EARLIER and not staged(picks)
+
+
+@pytest.mark.parametrize('overlay, added', [(b'end\n', b''), (b'author Legend\n', b'author Legend\n')])
+def test_only_a_line_of_end_ends_a_variant(fw, picks, overlay, added):
+    picks.files.update({THEME_DIR + 'theme.txt': VARIANTS, THEME_DIR + 'variants/sky/theme.txt': overlay})
+    assert pick_copy(fw, b'sky') == INDEX['compact']
+    assert picks.files[PICK] == VARIANTS[:-4] + added + b'variant-id sky\nend\n'
+
+
+@pytest.mark.parametrize('lines, wanted, got', [
+    ([b'variant v%d Shade %d' % (i, i) for i in range(17)], b'v15', b'v15'),
+    ([b'variant v%d Shade %d' % (i, i) for i in range(17)], b'v16', b'v0'),  # sixteen at most
+    ([b'variant rose', b'variant sky Sky Blue'], b'rose', b'sky'),  # no name
+    ([b'variant rose ' + 'é'.encode() * 14, b'variant sky Sky Blue'], b'rose', b'sky')])  # a name of 28 bytes
+def test_a_variant_out_of_shape_or_past_sixteen_is_not_listed(fw, picks, lines, wanted, got):
+    root = theme_file(b'name Slate', b'base compact', *lines)
+    for text in (root, root[:-1]):  # with and without a line end after its last line
+        picks.files[THEME_DIR + 'theme.txt'] = text
+        assert pick_copy(fw, wanted) == INDEX['compact']
+        assert picks.files[PICK].endswith(b'\nvariant-id ' + got + b'\nend\n')
+
+
+@pytest.mark.parametrize('root, ok', [(VARIANTS.ljust(16384, b'\n'), 1), (VARIANTS.ljust(16385, b'\n'), 0),
+                                      (VARIANTS.replace(b'base compact\n', b''), 0)], ids=['16 KB', 'over', 'no base'])
+def test_a_package_over_16_kb_or_with_no_base_is_refused(fw, picks, root, ok):
+    picks.files.update({THEME_DIR + 'theme.txt': root, THEME_DIR + 'variants/sky': b''})  # its folder
+    assert fw.fn('theme_package_ok', C.c_int, C.c_char_p, C.c_char_p)(THEME_DIR[:-1].encode(), None) == ok
 
 
 def test_a_write_that_fails_at_the_fourth_file_keeps_every_copy_as_it_was(fw, picks):
@@ -1248,15 +1309,18 @@ def test_a_pick_wants_3_mb_free_before_any_write_and_then_copies_every_file_at_i
         unlinked: list = []
         fw.mock('fw_unlink', lambda path, *_: unlinked.append(C.string_at(path).decode()) or 0)
         assert pick_copy(fw) == -1 and copies(picks) == EARLIER
-        assert not (fw.calls('fw_fopen') or fw.calls('fw_rename')) and unlinked == [p + '.tmp' for p in COPY.values()]
+        partner = [p.replace(PICK, PAIR) for p in COPY.values() if not p.endswith('.ttf')]
+        assert not (fw.calls('fw_fopen') or fw.calls('fw_rename'))
+        assert unlinked == [p + '.tmp' for p in (*COPY.values(), *partner)]
     else:
         assert pick_copy(fw) == INDEX['compact']
         assert copies(picks) == {COPY[f]: data for f, data in full.items()} and not staged(picks)
 
 
 def test_the_tmp_files_a_cut_left_go_before_the_room_is_counted(fw, picks):
-    """They hold up to 1232 KB of /mnt/data: a pick refused for room deletes them too."""
+    """Both modes can leave staged files on /mnt/data. A pick refused for room deletes them too."""
     picks.files.update({THEME_DIR + 'theme.txt': STORE} | {COPY[f] + '.tmp': b'stale' for f in ('theme.txt', *FILES)})
+    picks.files[PAIR + '.playing.png.tmp'] = b'stale'
     statfs_free(fw, 3 * MB - 4096)
     assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
 
@@ -1334,6 +1398,182 @@ DARK = theme_file(b'name Ink', b'base compact', b'pair slate', b'color bg #12121
 INK_DIR = '/mnt/mmc/Q2Pod/themes/ink/'
 
 
+BUNDLE = theme_file(b'name Slate', b'version 4', b'base compact', b'bundle slate',
+                    b'variant plain Plain', b'variant wine Wine', b'blur on')
+MODES = {THEME_DIR + 'theme.txt': BUNDLE,
+         THEME_DIR + 'dark/theme.txt': b'color bg #121212\naccent #224488 Blue\naccent #aa3355 Wine\n',
+         THEME_DIR + 'light/theme.txt': b'color bg #f4ecd8\naccent #336699 Blue\naccent #883344 Wine\n',
+         THEME_DIR + 'variants/wine/theme.txt': b'color select #492536\ncolor select-text #ffb0bb',
+         THEME_DIR + 'regular.ttf': b'shared font', THEME_DIR + 'overlay.png': b'shared picture',
+         THEME_DIR + 'bar.png': b'fallback', THEME_DIR + 'light/bar.png': b'day',
+         THEME_DIR + 'variants/wine/bar.png': b'variant bar'}
+
+
+@pytest.mark.parametrize('listed', [False, True])
+def test_a_saved_variant_is_used_only_while_the_bundle_still_lists_it(fw, picks, scheme_at, listed):
+    picks.files.update(MODES)
+    if listed:
+        picks.files[THEME_DIR + 'variants/wine'] = b''  # its folder
+    else:
+        picks.files[THEME_DIR + 'theme.txt'] = theme_file(b'name Slate', b'base compact', b'bundle slate')
+    check = fw.fn('theme_package_ok', C.c_int, C.c_char_p, C.c_char_p)
+    folder = THEME_DIR[:-1].encode()
+    assert check(folder, b'slate') and not check(folder, None) and not check(folder, b'other')
+    Config(fw, VARIANT_slate=b'wine')
+    assert pick_copy(fw) == INDEX['compact']
+    for prefix, bar in ((PICK, b'fallback'), (PAIR, b'day')):
+        assert picks.files[prefix + '.bar.png'] == (b'variant bar' if listed else bar)
+        assert (b'variant-id wine\n' in picks.files[prefix]) == listed
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=1, VARIANT_slate='wine')
+    assert paper_ink(fw, scheme_at)[0] == 0xf4ecd8 and not fw.calls('toolsWriteConfig')
+
+
+@pytest.mark.parametrize('vid', [None, b'wine'])
+def test_a_bundle_merges_one_variant_over_both_palettes_and_shares_its_files(fw, picks, st, scheme_at, vid):
+    picks.files.update(MODES)
+    assert pick_copy(fw, vid) == INDEX['compact']
+    assert picks.files[COPY['regular.ttf']] == b'shared font' and PAIR + '.regular.ttf' not in picks.files
+    for prefix, bar in ((PICK, b'fallback'), (PAIR, b'day')):
+        assert picks.files[prefix + '.overlay.png'] == b'shared picture'
+        assert picks.files[prefix + '.bar.png'] == (b'variant bar' if vid else bar)
+        assert picks.files[prefix].endswith(b'variant-id ' + (vid or b'plain') + b'\nend\n')
+    strings(fw)
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=0, THEME_ACCENT=1)
+    assert fw.fn('theme_variant_name', C.c_char_p)() == (b'Wine' if vid else b'Plain')
+    picks.files = {p: b for p, b in picks.files.items() if not p.startswith('/mnt/mmc/')}
+    for light, paper, swatch in [(0, 0x121212, 0xaa3355), (1, 0xf4ecd8, 0x883344), (0, 0x121212, 0xaa3355)]:
+        st('light').value = light
+        fw.fn('card_theme_light', None)()
+        assert paper_ink(fw, scheme_at)[0] == paper
+        assert own(fw)[0][1] == ('Wine', swatch) and own(fw)[1] == 1
+        assert scheme(fw)[0][0] == (0x492536 if vid else swatch)
+    assert not fw.calls('stock_reboot_trampoline')
+
+
+def test_a_bundle_switches_the_text_tiles_icons_and_home_mark_without_the_card(fw, picks, st, scheme_at):
+    picks.files.update(MODES)
+    picks.files[THEME_DIR + 'dark/theme.txt'] += b'color text #edeeff\npanel tile #304050\nicon #ffcc88\nhome mark dot #ff8800\n'
+    picks.files[THEME_DIR + 'light/theme.txt'] += b'\r\ncolor text #112233\r\npanel tile #ddeeff\r\nicon #123456\r\nhome mark chevron #654321\r\n'
+    assert pick_copy(fw) == INDEX['compact']
+    picks.files = {p: b for p, b in picks.files.items() if not p.startswith('/mnt/mmc/')}
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=0)
+    for light in (0, 1, 0):
+        st('light').value = light
+        fw.fn('card_theme_light', None)()
+        assert paper_ink(fw, scheme_at)[1] == (0x112233 if light else 0xedeeff)
+        assert fw.fn('panel_color', C.c_uint, C.c_int, C.c_uint)(1, 0) == (0xddeeff if light else 0x304050)
+        assert fw.fn('card_theme_icon_tint', C.c_uint)() == (0x1123456 if light else 0x1ffcc88)
+        assert fw.fn('card_theme_home_mark_color', C.c_uint)() == (0x1654321 if light else 0x1ff8800)
+
+
+@pytest.mark.parametrize('line', [b'name Other', b'version 5', b'author Other', b'boot light', b'bundle slate',
+                                  b'variant-id plain', b'color bg #ffffff', b'color bg #000000'])
+def test_a_variant_cannot_change_a_bundles_identity_or_turn_both_modes_into_one(fw, picks, line):
+    picks.files.update(MODES)
+    picks.files[THEME_DIR + 'variants/wine/theme.txt'] += b'\n' + line
+    assert pick_copy(fw, b'wine') == -1 and copies(picks) == EARLIER and not staged(picks)
+
+
+@pytest.mark.parametrize('extra', [b'bundle slate', b'boot light', b'pair ink'])
+def test_a_bundle_has_one_declaration_and_no_separate_partner_or_boot_mode(fw, picks, extra):
+    picks.files.update(MODES)
+    picks.files[THEME_DIR + 'theme.txt'] = BUNDLE.replace(b'end\n', extra + b'\nend\n')
+    assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
+
+
+@pytest.mark.parametrize('name, bundle', [(b'slate-and-night', 1), (b'slate-and-nights', -1)])
+def test_a_bundle_id_has_at_most_15_characters(fw, name, bundle):
+    text = theme_file(b'name Slate', b'bundle ' + name)
+    assert fw.fn('theme_bundle', C.c_int, C.c_char_p, C.c_char_p)(text, name) == bundle
+
+
+@pytest.mark.parametrize('count', [16, 17])
+def test_the_last_named_accent_must_fit_in_both_modes(fw, picks, count):
+    picks.files.update(MODES)
+    for mode, paper, ink in [('dark', b'121212', b'eeeeee'), ('light', b'f4ecd8', b'222222')]:
+        choices = b''.join(b'accent #%s Tone %d\n' % (ink, i) for i in range(count))
+        picks.files[THEME_DIR + mode + '/theme.txt'] = b'color bg #' + paper + b'\naccent #' + ink + b'\n' + choices
+    if count > 16:
+        assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
+    else:
+        assert pick_copy(fw) == INDEX['compact']
+        start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=1, THEME_ACCENT=15)
+        assert own(fw)[0][15] == ('Tone 15', 0x222222) and own(fw)[1] == 15
+
+
+@pytest.mark.parametrize('target', [None, b'other', b'slate'])
+def test_only_the_matching_bundle_keeps_dark_mode_when_the_new_base_defaults_to_light(fw, picks, target):
+    start(fw, THEME=INDEX['minimal'], LIGHT=0)
+    picks.files.update(MODES)
+    assert pick_copy(fw) == INDEX['compact']
+    base = INDEX['modern' if target is None else 'compact']
+    fw.fn('restart_into', C.c_int, C.c_int, C.c_int, C.c_char_p)(SETTING['SETTING_THEME'], base, target)
+    assert dict(writes(fw))['THEME'] == base
+    assert [v for k, v in writes(fw) if k == 'LIGHT'] == ([] if target == b'slate' else [1])
+
+
+DAY = MODES[THEME_DIR + 'light/theme.txt']
+
+
+@pytest.mark.parametrize('bad', [None, b'', DAY + b'end\n', b'color bg #000000', b'color bg #ffffff\nbase modern',
+                                 DAY + b'color bg #eeeeee', DAY + b'controls raised', DAY + b'panel tile #12345',
+                                 b'color bg #ffffff\naccent #336699 Blue', DAY + b'accent #335522 Leaf',
+                                 b'color bg #ffffff\naccent #336699 Sky\naccent #883344 Wine', b'x' * 16385])
+def test_a_bad_second_mode_cannot_publish_the_first(fw, picks, bad):
+    picks.files.update(MODES | {PAIR: b'old light', PAIR + '.bar.png': b'old bar'})
+    light = THEME_DIR + 'light/theme.txt'
+    if bad is None:
+        del picks.files[light]
+    else:
+        picks.files[light] = bad
+    assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
+    assert (picks.files[PAIR], picks.files[PAIR + '.bar.png']) == (b'old light', b'old bar')
+
+
+def test_a_late_picture_failure_in_a_bundle_preserves_both_sets(fw, picks):
+    picks.files.update(MODES | {PAIR: b'old light', PAIR + '.bar.png': b'old bar'})
+    eio(fw, picks, THEME_DIR + 'light/bar.png')
+    assert pick_copy(fw) == -1 and copies(picks) == EARLIER and not staged(picks)
+    assert (picks.files[PAIR], picks.files[PAIR + '.bar.png']) == (b'old light', b'old bar')
+
+
+def test_a_failed_light_mode_publish_leaves_no_mixed_pick_and_the_next_pick_recovers(fw, picks):
+    picks.files.update(MODES | {PAIR: b'old light'})
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(b).decode() == PAIR else picks.rename(a, b))
+    assert pick_copy(fw) == -1 and PICK not in picks.files and PAIR not in picks.files
+    fw.mock('fw_rename', picks.rename)
+    assert pick_copy(fw, b'wine') == INDEX['compact'] and not staged(picks)
+    for prefix in (PICK, PAIR):
+        assert picks.files[prefix].endswith(b'variant-id wine\nend\n')
+        assert picks.files[prefix + '.bar.png'] == b'variant bar'
+
+
+def test_a_separate_half_updated_to_a_bundle_takes_both_modes_and_remembers_its_variant(fw, store, scheme_at):
+    store.files.update(MODES | {PICK: LIGHT, PAIR: DARK, INK_DIR + 'theme.txt': DARK})
+    assert fw.fn('theme_sync', C.c_char_p, C.c_char_p)(b'slate') == b'Theme saved. Restart to apply'
+    assert b'bundle slate' in store.files[PICK] and store.files[PAIR + '.bar.png'] == b'day'
+    assert store.files[INK_DIR + 'theme.txt'] == DARK
+    store.files[PICK] = store.files[PICK].replace(b'variant-id plain', b'variant-id wine')
+    saved = {}
+    fw.mock('toolsWriteConfig', lambda path, section, key, value, *_:
+            saved.__setitem__(C.string_at(key), C.string_at(value)) or 0)
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', LIGHT=1)
+    assert saved == {b'VARIANT_slate': b'wine'}
+    assert paper_ink(fw, scheme_at)[0] == 0x121212  # the light copy still belongs to Plain
+    Config(fw, VARIANT_slate=b'wine')
+    assert pick_copy(fw) == INDEX['compact'] and store.files[PICK].endswith(b'variant-id wine\nend\n')
+
+
+def test_a_retired_half_keeps_running_as_it_was_when_the_other_becomes_a_bundle(fw, store):
+    """No error for it: its copies still work together, and a new pick of it is that half alone."""
+    store.files.update(MODES | {PICK: DARK, PAIR: LIGHT, INK_DIR + 'theme.txt': DARK})
+    Config(fw, THEME_ID='ink')
+    was = dict(store.files)
+    assert fw.fn('theme_sync', C.c_char_p, C.c_char_p)(b'slate') is None and store.files == was
+    assert fw.fn('theme_pick__pick_copy', C.c_int, C.c_char_p, C.c_char_p, C.c_int)(b'ink', None, 1) == INDEX['compact']
+    assert store.files[PICK] == DARK and PAIR not in store.files
+
+
 EXTRAS = (b'list mark none', b'backdrop menus', b'switch stock', b'panel tile #98989d', b'fade 120', b'cover spin')
 NONE = (0, 0, 0, 0x777777, 0, 0)
 
@@ -1388,6 +1628,18 @@ def test_a_line_that_shows_makes_the_file_count_its_starts(fw, card, line):
     assert card.files[TRY] == b'1' and fw.fn('card_theme_on', C.c_int)() == 1
 
 
+@pytest.mark.parametrize('line, override', [(b'transitions classic', 'motion_theme'), (b'coverflow popup', 'track_panel_theme')])
+def test_a_theme_with_only_a_motion_or_track_list_override_loses_it_after_two_failed_starts(fw, card, line, override):
+    card.files[DST] = theme_file(line)
+    start(fw, THEME=INDEX['compact'])
+    base = fw.fn('theme', C.c_void_p)()
+    current = fw.fn(override, C.c_void_p)
+    assert current() != base and card.files[TRY] == b'1'
+    card.files[TRY] = b'2'
+    fw.fn('card_theme_load', None)()
+    assert current() == base and DST not in card.files and BAD in card.files
+
+
 @pytest.mark.parametrize('base, line, enabled', [
     ('compact', b'album header', True), ('compact', b'album header extra', False),
     ('compact', b'album art inset', False), ('classic-light', b'album header', False)])
@@ -1395,6 +1647,18 @@ def test_album_header_is_an_independent_compact_option(fw, card, base, line, ena
     card.files[DST] = theme_file(line, b'controls raised')
     start(fw, THEME=INDEX[base])
     assert fw.fn('card_theme_album_header', C.c_int)() == enabled
+
+
+def test_the_play_all_row_under_an_album_heading_lines_up_with_it(fw, world, card):
+    from test_nav_paint import action_view
+    card.files[DST] = theme_file(b'album header')
+    strings(fw)
+    start(fw, THEME=INDEX['compact'])
+    view, (label, play) = action_view(world, 2)
+    world.box(view, 0, 94, 375, 40)  # the album header's height
+    fw.fn('navigation__action_row', None, C.c_void_p)(view)
+    assert world.at(label)[:3] == (30, 0, 280) and world.at(play)[:3] == (0, 0, 300)
+    assert world[label].props['style:normal:font_size'] == 20
 
 
 @pytest.mark.parametrize('base, line, inset', [
@@ -1596,7 +1860,7 @@ def test_a_theme_on_minimal_has_its_pair_its_variants_and_its_updates(fw, store)
                         THEME_DIR + 'variants/sky/theme.txt': b'color bg #abcdef'})
     assert pick_copy(fw, b'sky') == 0 and store.files[PICK].endswith(b'color bg #abcdef\nvariant-id sky\nend\n')
     store.files[THEME_DIR + 'variants/sky'] = b''  # its folder
-    assert fw.fn('theme_collection_ok', C.c_int, C.c_char_p)(THEME_DIR[:-1].encode()) == 1
+    assert fw.fn('theme_package_ok', C.c_int, C.c_char_p, C.c_char_p)(THEME_DIR[:-1].encode(), None) == 1
 
 
 def test_a_pick_without_a_partner_keeps_none_of_the_last_one_s_and_leaves_light_mode(fw, store, st):
@@ -1910,6 +2174,49 @@ def test_raised_controls_are_opt_in(fw):
     raised = fw.fn('card_theme_raised', C.c_int)
     for line, on in [(b'controls raised', 1), (b'controls raised extra', 0), (b'panel modern', 0)]:
         assert parse(fw, theme_file(line)) and raised() == on
+
+
+@pytest.mark.parametrize('line, want', [
+    (b'blur dim 0', 0), (b'blur dim 35', 35), (b'blur dim 90', 90), (b'blur dim 040', 40),
+    (b'blur dim 91', -1), (b'blur dim -1', -1), (b'blur dim 35 extra', -1), (b'blur dim 35 ', -1),
+    (b'blur dim  35', -1), (b'blur dim 0040', -1), (b'blur dim x', -1), (b'blur dim', -1), (b'blur on', -1),
+    (b'blur dim ', -1), (b'blur dim -0', -1), (b'blur dim +1', -1), (b'blur dim 0\r0', -1),
+])
+def test_blur_dim_takes_zero_to_ninety(fw, line, want):
+    assert parse(fw, theme_file(line)) and fw.fn('card_theme_blur_dim', C.c_int)() == want
+
+
+@pytest.mark.parametrize('lines, dim, on', [
+    ((b'blur on', b'blur dim 40'), 40, 1),
+    ((b'blur dim 40', b'blur on'), 40, 1),
+    ((b'blur dim 40',), 40, 0),
+    ((b'blur dim 0',), 0, 0),
+    ((b'blur on', b'blur dim 40', b'blur off'), 40, 0),
+    ((b'blur on', b'blur dim 0', b'blur dim 40', b'blur dim 91', b'blur dim'), 40, 1),
+])
+def test_blur_dim_is_a_studio_setting_independent_of_the_blur_switch(fw, card, lines, dim, on):
+    card.files[DST] = theme_file(*lines, nl=b'\r\n')
+    start(fw)
+    assert pod_value(fw, 'POD_BLUR') == on
+    assert fw.fn('card_theme_blur_dim', C.c_int)() == dim
+    assert fw.fn('card_theme_on', C.c_int)() == 1 and card.files[TRY] == b'1'
+    del card.files[DST]
+    fw.fn('card_theme_load', None)()
+    assert fw.fn('card_theme_blur_dim', C.c_int)() == -1 and not fw.fn('card_theme_on', C.c_int)()
+
+
+@pytest.mark.parametrize('theme', ['classic-light', 'classic-modern'])
+def test_classic_ignores_blur_dim(fw, card, theme):
+    card.files[DST] = theme_file(b'blur dim 40')
+    start(fw, THEME=INDEX[theme])
+    assert fw.fn('card_theme_blur_dim', C.c_int)() == -1 and TRY not in card.files
+
+
+def test_a_picked_themes_blur_dim_keeps_the_saved_switches(fw, card):
+    card.files[PICK] = theme_file(b'name Slate', b'base compact', b'blur on', b'blur dim 40')
+    start(fw, THEME=INDEX['compact'], THEME_ID='slate', BLUR_4_slate=2)
+    assert not pod_value(fw, 'POD_BLUR') and pod_value(fw, 'POD_CF_BLUR')
+    assert fw.fn('card_theme_blur_dim', C.c_int)() == 40 and fw.fn('card_theme_on', C.c_int)() == 2
 
 
 # A theme's corners line: the selected row's radius and insets under Rounded Corners

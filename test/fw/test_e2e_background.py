@@ -7,24 +7,26 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import O
+from conftest import O, POD
 from test_e2e_library import ALPHA, STOPPED, music_card, q2, restart  # noqa: F401 (fixtures)
 from test_e2e_network import LATEST, NEWER, Card, Net, Reply
 from test_scrobble import HEADER, INI, LB_URL, LOG
 
 THREADS = 'scrobble__worker', 'netupdate__nc_worker'  # the upload, and the look for a newer release
+LOCAL = 'system__stall_watch', 'system__logo_sync'  # the UI loop's first passes start them; neither uses the network
 
 
 @pytest.fixture
 def online():
     """Wi-Fi for a Q2: stock's switch, with a link 5 s after the radio comes on, and what answers beyond it. radio: each
-    turn of the switch; sent: the artists and titles each upload brought ListenBrainz."""
+    turn of the switch; sent: the artists and titles each upload brought ListenBrainz; others: the threads
+    started that are neither THREADS nor LOCAL."""
     net = C.c_int.from_address(O['NET_TYPE'])  # stock's address, in conftest's map, which outlives the test
     was, net.value = net.value, 2  # the network module is up for Wi-Fi
 
     class Online:
         def __init__(self, q):
-            self.q, self.link_at, self.radio, self.sent, self.threads = q, q.ms, [], [], []
+            self.q, self.link_at, self.radio, self.sent, self.threads, self.others = q, q.ms, [], [], [], []
             fw = q.fw
             self.wifi, self.page = fw.var('g_wififlag', C.c_ubyte), 'home_page'
             self.wifi.value = fw.var('g_backlight_status', C.c_ubyte).value = 1
@@ -34,14 +36,14 @@ def online():
                 card.put(path, data)
             q.disk.files = card.files
             self.net.route(LB_URL, self.listens)
-            workers = [C.cast(getattr(fw.lib, name), C.c_void_p).value for name in THREADS]
+            workers, local = ([C.cast(getattr(fw.lib, name), C.c_void_p).value for name in known] for known in (THREADS, LOCAL))
             window, names = q.widget(0, 'window'), {}
             for name, fn in {
                     'wifi_switch': self.switch, 'get_wifisignal': lambda *_: 3 if self.up() else -1,
                     'networkGetConnectStatus': lambda *_: int(self.up()),
                     'stock_write_config_trampoline': lambda v, section, key, *_:
                         q.config.__setitem__(C.string_at(key).decode(), str(C.c_int(v).value)),
-                    'fw_pthread_create': lambda t, attr, fn, arg, *_: self.threads.append(fn) if fn in workers else None,
+                    'fw_pthread_create': lambda t, attr, fn, arg, *_: self.threads.append(fn) if fn in workers else fn in local or self.others.append(fn),
                     'window_manager_get_top_window': lambda *_: window,
                     'widget_get_prop_str': lambda w, key, default, *_: C.addressof(names.setdefault(
                         self.page, C.create_string_buffer(self.page.encode()))) if w == window else default}.items():
@@ -118,3 +120,30 @@ def test_home_tells_of_a_new_release_once_and_again_only_of_the_next(q2, restart
     assert look(q, NEWER, 'playing_page') == []
     q = restart(q)
     assert look(q, '9.9.9', 'playing_page') == [notice('9.9.9')]
+
+
+@pytest.mark.parametrize('config,private,asked', [
+    ({}, False, [LATEST] * 2),  # as it comes: the look for a newer release, at once and a day later
+    ({'REMINDDAILY': '0'}, False, []),  # Update Notifications Off
+    ({'TOKEN': 'tok'}, False, [LATEST] * 2),  # an account alone sends no listen
+    ({'TOKEN': 'tok', 'AUTO': '1'}, True, [LATEST] * 2),  # Automatic Uploads, in a Private Session
+    ({'TOKEN': 'tok', 'AUTO': '1'}, False, [LATEST, LB_URL, LATEST])])  # and out of one: the album goes up
+def test_a_q2_left_alone_for_a_day_asks_for_nothing_else(q2, online, config, private, asked):  # noqa: F811
+    """An album played, then 26 hours on Wi-Fi with no key pressed: every request Q2 Pod's code makes."""
+    files, tags = music_card()
+    for path in tags:
+        tags[path]['seconds'] = 200
+    files[INI] = b''  # there, its values in q.config
+    q = q2(files, tags, config=config)
+    wifi = online(q)
+    wifi.net.route(LATEST, Reply(302, location=LATEST.replace('latest', f'tag/{NEWER}')))
+    q.update()
+    q.albums()
+    q.open_album('First', 'Alpha')
+    if private:
+        q.fw.fn('pod_click', C.c_int, C.c_void_p, C.c_void_p)(POD['POD_PRIVATE'], None)
+    q.pick('Dawn')
+    q.play_for(3 * 200)
+    wifi.wait(26 * 60)
+    assert wifi.net.asked == asked and not wifi.others
+    assert q.status == STOPPED

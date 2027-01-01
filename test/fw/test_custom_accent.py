@@ -9,11 +9,11 @@ import host
 from conftest import Config, Files, O, rgba
 from test_card_theme import scheme
 from test_card_theme_colors import ratio
-from test_nav_display_library import (COMPACT, PICK, Prompts, ThemeCard, Ui, appearance, button_of, free, pick, picks, readings,
+from test_nav_display_library import (COMPACT, PICK, Prompts, ThemeCard, Ui, appearance, button_of, free, pick, picks, preset, readings,
                                       remember_looks, theme_of, theme_picker, theme_txt, writes)
 from test_nav_display_library import tap as tap_row
 from test_nav_paint import Canvas, bitmaps, image_add, px, strings  # noqa: F401
-from test_nav_painters import Page, text_ink
+from test_nav_painters import Page, Scheme, layout, text_ink  # noqa: F401 (fixture)
 
 INI = '/mnt/data/config.ini'
 CUSTOM = O['CUSTOM_ACCENT']
@@ -31,6 +31,7 @@ def config(values):
 
 def editor(fw, **values):
     fw.var('g_backlight_status', C.c_ubyte).value = 1
+    fw.mock('stock_systemset_trampoline', lambda *_: 0)
     ui = Ui(fw)
     page = appearance(fw, ui, **values)
     ui.click(button_of(page.view(), 'Accent'))
@@ -59,14 +60,15 @@ def turn(fw, page, *steps):
             fw.fn('setting_edit__edit_single', C.c_int, C.c_void_p)(None)
 
 
-def tap(ui, page, x, row):
+def tap(ui, page, x, row, *, release=None, abort=False):
     view = page.view()
     win = page.pages[-1]
-    y = view.box[1] + (view.box[3] - 4 * 56) // 2 + 56 * row + 28
-    for w, kind in ((view, O['EVT_POINTER_DOWN']), (win, O['EVT_POINTER_UP_BEFORE'])):
+    up = O['EVT_POINTER_ABORT' if abort else 'EVT_POINTER_UP_BEFORE']
+    for w, kind, (px, field) in ((view, O['EVT_POINTER_DOWN'], (x, row)), (win, up, release or (x, row))):
+        y = view.box[1] + (view.box[3] - 4 * 56) // 2 + 56 * field + 28
         event = C.create_string_buffer(64)
         struct.pack_into('I', event, O['EVENT_TYPE'], kind)
-        struct.pack_into('ii', event, O['EVENT_X'], x, y)
+        struct.pack_into('ii', event, O['EVENT_X'], px, y)
         (handler,) = [(fn, ctx) for addr, evt, fn, ctx in ui.handlers if addr == w.addr and evt == kind]
         C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(handler[0])(handler[1], event)
 
@@ -159,6 +161,87 @@ def test_wheel_wraps_and_touch_picks_values_digits_and_apply(fw):
     assert b'MINIMAL_ACCENT_B=15\n' in disk.files[INI]
 
 
+def test_strength_stops_at_both_ends_and_a_second_tap_steps_only_that_hex_digit(fw):
+    ui, page, _ = editor(fw, THEME=0, **saved('MINIMAL_ACCENT', 0xff0000))
+    turn(fw, page, 1, 0, 1)  # Strength, Centre, one step past full red
+    assert preview(fw)[0] == 0xff0000
+    turn(fw, page, *([-1] * 10))
+    assert preview(fw)[0] == 0xffe5e5
+    turn(fw, page, 1)
+    assert preview(fw)[0] == 0xffcccc
+    for x, rgb in [(119, 0xffcccc), (158, 0x0fcccc), (159, 0x0fcccc), (159, 0x00cccc)]:
+        tap(ui, page, x, 2)  # 119..158 pick the first digit, 159 the next
+        assert preview(fw)[0] == rgb
+    assert not writes(fw)
+
+
+def test_apply_needs_a_press_and_release_on_the_button(fw):
+    original = config({'THEME': 0})
+    disk = Files(fw, {INI: original})
+    ui, page, picker = editor(fw)
+    tap(ui, page, 120, 0)
+    tap(ui, page, 120, 3, abort=True)
+    for outside in [(11, 3), (359, 3), (120, 2), (120, 4)]:
+        tap(ui, page, 120, 3, release=outside)
+        tap(ui, page, *outside, release=(120, 3))
+    assert disk.files[INI] == original and not fw.calls('navigator_back')
+    tap(ui, page, 120, 3)
+    assert len(fw.calls('navigator_back')) == 1 and picks(picker)[0] == ('Custom', 'select') and disk.files[INI] != original
+
+
+@pytest.mark.parametrize('look, name, rgb', [(0, 'Ivory', 0xeeeeec), (1, 'Crimson', 0xe81232), (2, 'Crimson', 0xe8123f)])
+@pytest.mark.parametrize('light', [0, 1])
+def test_back_from_custom_keeps_the_preset_swatch_and_adds_a_rim_in_light_mode(fw, look, name, rgb, light):
+    """Minimal's card fill, Classic's middle stop and Modern's top tone."""
+    ui, page, picker = editor(fw, THEME=look, LIGHT=light)
+    back(ui, page)
+    row = button_of(picker, name).parent
+    row.box = (0, 0, 375, 48)
+    canvas = Canvas(fw)
+    fw.fn('accent_paint', None, C.c_void_p, C.c_void_p)(row.addr, canvas.p)
+    rim = [(rgba(0xbcbcbc), 12)] if light else []
+    assert [box[1:] for box in canvas.rounded] == rim + [(rgba(0xffffff), 11), (rgba(rgb), 9)]
+
+
+@pytest.mark.parametrize('look', range(4))
+@pytest.mark.parametrize('bad', [None, -1, 256])
+def test_an_incomplete_custom_colour_uses_the_themes_default_accent(fw, look, bad):
+    key = SLOTS[look]
+    values = saved(key, 0x123456)
+    if bad is None:
+        del values[key + '_G']
+    else:
+        values[key + '_G'] = bad
+    Config(fw, THEME=look, **values)
+    default = next(o['def'] for o in theme_of(look)['opts'] if o['setting'] == 'SETTING_ACCENT')
+    assert fw.fn('accent', C.c_int)() == default
+    assert not writes(fw)
+
+
+@pytest.mark.parametrize('light', [0, 1])
+@pytest.mark.parametrize('rgb', [None, 0x777777, 0x3a7bd5])
+def test_progress_uses_the_selection_or_the_custom_mark_for_this_half(fw, layout, light, rgb):
+    Config(fw, THEME=2, LIGHT=light, **({} if rgb is None else saved('ACCENT', rgb)))
+    current = Scheme(fw, layout)
+    band = fw.fn('progress_band', C.c_void_p)()
+    _, stops = layout
+    n = C.c_ubyte.from_address(band + stops['n']).value
+    colours = list((C.c_uint * n).from_address(band + stops['rgb']))
+    if rgb is None:
+        assert colours == current.sel
+        return
+    assert colours == [current.tones[2]] * 2
+    tone = fw.fn('accent_tone', C.c_uint, C.c_int)
+    assert tone(0) == current.tones[0]
+    for k in (2, 3):
+        if light and rgb == 0x777777:
+            # A grey mark goes through Light Mode's ink, arriving at the chosen brightness.
+            drawn = fw.fn('ui_ink', C.c_uint, C.c_uint)(rgba(tone(k)))
+            assert abs((drawn & 255) - (current.tones[k] & 255)) <= 1
+        else:
+            assert tone(k) == current.tones[k]
+
+
 @pytest.mark.parametrize('look', range(4))
 def test_each_key_restores_its_own_input_including_zero(fw, look):
     values = saved('ACCENT', 0) | saved('MINIMAL_ACCENT', 0xffffff) | saved('CLASSIC_LIGHT_ACCENT', 0xffbbdd)
@@ -185,6 +268,42 @@ def test_a_custom_accent_comes_back_with_its_theme(fw):
     assert fw.fn('accent', C.c_int)() == CUSTOM and scheme(fw)[0][0] == shown
     kept = dict(line.split('=') for line in disk.files[INI].decode().splitlines() if '=' in line)
     assert {k: kept[k] for k in mine} == {k: str(v) for k, v in saved('MINIMAL_ACCENT', mixed).items()}
+
+
+def test_a_failed_custom_accent_restore_leaves_the_colour_on_disk_intact(fw):
+    fw.mock('stock_systemset_trampoline', lambda *_: 0)
+    mine = saved('MINIMAL_ACCENT', 0x3a7bd5)
+    other = saved('MINIMAL_ACCENT', 0x112233)
+    disk = Files(fw, {INI: config(other)})
+    ui, page, _ = theme_picker(fw, **mine)
+    values = remember_looks(fw, **mine)
+    pick(ui, page, theme_of(2))
+    values.update({k.encode(): b'%d' % v for k, v in other.items()})
+    disk.fail_rename = True
+    toasts = []
+    fw.mock('navigator_to_with_context', lambda path, info, *_: toasts.append(C.string_at(info + 8)))
+    pick(ui, page, theme_of(0))
+    assert toasts == [b'Could not save setting']
+    assert disk.files == {INI: config(other)}
+
+
+@pytest.mark.parametrize('refused', [True, False])
+def test_moderns_first_pick_keeps_a_retired_accent_as_its_custom_input(fw, refused):
+    fw.mock('stock_systemset_trampoline', lambda *_: 0)
+    old = 8
+    disk = Files(fw, {INI: config({'ACCENT': old})})
+    ui, page, _ = theme_picker(fw, ACCENT=old)
+    disk.fail_rename = refused
+    modern = theme_of(2)
+    pick(ui, page, modern)
+    if refused:
+        assert disk.files == {INI: config({'ACCENT': old})}
+        assert scheme(fw)[0] == host.tools_theme.ACCENT_TONES[old]
+    else:
+        chosen = preset(modern, 'SETTING_ACCENT')
+        assert fw.fn('accent', C.c_int)() == chosen
+        for k, v in (saved('ACCENT', OLD[old]) | {'ACCENT': chosen}).items():
+            assert f'{k}={v}\n'.encode() in disk.files[INI]
 
 
 def test_a_custom_accent_is_saved_again_before_the_restart_into_its_theme(fw, st):

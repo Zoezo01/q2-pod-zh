@@ -39,9 +39,10 @@ int ringnav_cardmount(void) {
     /* Stock just checked /tmp/mmc_add and saved the result, except during USB storage.
      * On its first poll it saves 1 even before the mount, so still wait for /proc/mounts
      * before refreshing the space for About and the cover worker. */
-    if (g_usblink_status == 2 || I(CARD_STATUS, 0) != 1)
+    if (g_usblink_status == 2 || I(CARD_STATUS, 0) != 1) {
+        if (pw.card_read) station_card_away();
         pw.card_read = 0;
-    else if (!pw.card_read && card_mounted()) {
+    } else if (!pw.card_read && card_mounted()) {
         get_tfcard_memory();
         pw.card_read = 1;
     }
@@ -444,7 +445,8 @@ void reboot_save(widget_t *win) {
  * module is dead reboots at every boot, and each was a clean end: nothing on the card said why.
  * So ringnav_reboot has this leave S90play's q2-crash.log first, as a crash would, whole then
  * renamed: the date, the reason with the status, the uptime and the caller, dmesg's tail and, when
- * S90play keeps demo's stderr (/tmp/q2-demo.err), its tail, where rtk_hciattach says what failed.
+ * S90play keeps demo's stderr (/tmp/q2-demo.err), its tail, where rtk_hciattach says what failed,
+ * and as there no web address, which can hold a login.
  * The next boot moves it to the card. Restart, a factory reset, the power-off page's long press and
  * a firmware update's countdown reboot through device_reboot on purpose: nothing for them. Through
  * system(), as S90play's shell writes the log; device_reboot follows with the reboot itself. */
@@ -459,8 +461,8 @@ void reboot_record(void *caller) {
         "echo \"bluetooth abnormal: bt_initstatus %d, "
         "$(cut -d' ' -f1 /proc/uptime) s after boot, from %p\"; "
         "echo \"== dmesg\"; dmesg | tail -n 200; "
-        "[ -f /tmp/q2-demo.err ] && { echo \"== stderr\"; tail -n 60 /tmp/q2-demo.err; }; } "
-        "> /mnt/data/q2-crash.log.tmp 2>&1; "
+        "[ -f /tmp/q2-demo.err ] && { echo \"== stderr\"; tail -n 60 /tmp/q2-demo.err; }; } 2>&1 | "
+        "sed 's#://.*#://...#' > /mnt/data/q2-crash.log.tmp; "
         "mv /mnt/data/q2-crash.log.tmp /mnt/data/q2-crash.log; sync",
         status, caller);
     if (n > 0 && n < (int)sizeof cmd) system(cmd);
@@ -691,6 +693,27 @@ int ringnav_card_umount(const char *cmd) {
     pw.usb_retry = g_usblink_status == 2 && readonly && !result;
     return result;
 }
+
+/* The server and each q2cgi it starts have the card apps' rights, not root's: thttpd leaves root
+ * once it has its port. ponytail: on a card not mounted for APP_UID they stay root, or no upload
+ * could be written. */
+void ringnav_transfer_open(const char *cmd) {
+    if (app_card()) {
+        app_secrets();
+        cmd = "thttpd -C /etc/thttpd.conf -u app";
+    }
+    toolsSystemd(cmd);
+}
+
+/* Stop thttpd first so it starts no more uploads. Each q2cgi runs head with its work file on
+ * stdout. Leave other uses of head alone, including Bluetooth handover's pipe to aplay. */
+int ringnav_transfer_close(const char *cmd) {
+    int result = system(cmd);
+    system("for p in $(pidof head); do case $(readlink /proc/$p/fd/1) in " SD_ROOT
+           "/.q2upload/out.*) kill \"$p\";; esac; done");
+    return result;
+}
+
 /* User boot logo (docs/boot.md): the card's LOGO_SRC is kept as LOGO_DST, which the splash shows at
  * power-on, each time the card is mounted (boot, the end of USB storage). A 375x320 one is turned
  * upright by stock ffmpeg; anything but a 320x375 baseline JPEG is refused and LOGO_DST kept. No
@@ -766,7 +789,7 @@ static void *logo_sync(void *unused) {
             b = 0; /* landscape: ffmpeg turns it a quarter clockwise (coverflow_art.c's ff_thumb) */
         int pid = fork();
         if (!pid) {
-            child_oom_first();
+            media_user();
             execl("/usr/bin/ffmpeg", "/usr/bin/ffmpeg", "-nostdin", "-v", "quiet", "-i", src, "-vf",
                   "transpose=1", "-pix_fmt", "yuvj444p", "-q:v", "2", "-f", "mjpeg", "-y", LOGO_ROT,
                   (char *)0);
@@ -826,6 +849,7 @@ void card_prepare(void) {
 }
 void card_away(void) {
     prepared = pw.logo_mounted = pw.logo_at = 0;
+    if (g_usbmode != 1) station_card_away(); /* USB DAC keeps the card */
     scrobble_card_away();
     ratings_card_away();
     shelf_card_away();

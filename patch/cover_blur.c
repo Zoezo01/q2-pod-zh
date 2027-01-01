@@ -78,9 +78,12 @@ int cover_blur(void **out, const unsigned char *data, const unsigned char *o, un
         unsigned rgb = cover_tone((unsigned)grid[i][0] << 16 | grid[i][1] << 8 | grid[i][2]);
         for (int c = 0; c < 3; ++c) grid[i][c] = (unsigned char)(rgb >> (16 - 8 * c));
     }
+    int base = lock || popup ? -1 : card_theme_blur_dim();
     for (int j = 0; !lock && j < gh; ++j) {
         int dim = popup ? 72 : (light ? 76 : 64) + 2 * j;
-        if (glass && !light) dim = popup ? 67 : 68 + 3 * j;
+        if (glass) dim = popup ? 84 : light ? 82 + j : 76 + 2 * j;
+        if (base >= 0) dim = base + 2 * j;
+        if (dim > 100) dim = 100;
         int fade = shelf && j > 2 ? (j < 6 ? j - 2 : 4) : 0;
         for (int i = 0; i < gw; ++i)
             for (int c = 0; c < 3; ++c) {
@@ -165,6 +168,7 @@ int blur_circle(canvas_t *canvas, void *image, int x, int y, int size) {
 /* One snapshot per dialog. Never sample the previous paint of the dialog itself.
  * Nested dialogs and a tight memory budget use their normal solid fill. */
 static widget_t *owner;
+static int panel_light;
 static void *panel;
 static int panel_gone(void *ctx, event_t *event) {
     if (ctx == owner) {
@@ -183,6 +187,7 @@ void popup_capture(widget_t *w, canvas_t *canvas, const rect_t *r) {
         r->y > 320 - r->h || !widget_on(w, EVT_DESTROY, panel_gone, w))
         return;
     owner = w;
+    panel_light = ipod_light();
     static const unsigned char bgra[] = { 2, 1, 0 };
     cover_blur(&panel, (const unsigned char *)(fb + r->y * 375 + r->x), bgra, r->w, r->h, 375 * 4,
                BLUR_POPUP);
@@ -199,6 +204,9 @@ int popup_blur(widget_t *w, canvas_t *canvas, const rect_t *r, int radius) {
     }
     unsigned *b = panel;
     if (w != owner || !b || (int)b[0] != r->w || (int)b[1] != r->h) return 0;
+    /* Auto can change the ink while the popup is open. Use its new opaque paper
+     * until the next capture, without blurring the popup into itself. */
+    if (card_theme_glass() && panel_light != ipod_light()) return 0;
     rect_t src = { 0, radius, r->w, r->h - 2 * radius };
     rect_t dst = { r->x, r->y + radius, src.w, src.h };
     if (src.h) canvas_draw_image(canvas, panel, &src, &dst);

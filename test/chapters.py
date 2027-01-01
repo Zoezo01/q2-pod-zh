@@ -299,7 +299,7 @@ static int f_fseek(FILE *f, long at, int whence) {
 #define fopen f_fopen
 #define fclose f_fclose
 #define fseek f_fseek
-#define child_oom_first() (++s.oom)
+#define media_user() (++s.oom)
 #undef child_exit
 #define child_exit f_exit
 ''' + f'#include "{ROOT}/patch/chapters.c"\n' + r'''

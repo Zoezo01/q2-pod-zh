@@ -272,6 +272,8 @@ int ringnav_showface(widget_t *bar) {
     }
     /* Show Sample Rate's one read, so a new rate shows now, not at the clock's next minute */
     if (g_backlight_status && bar_rate_stale()) widget_invalidate_force(bar, (void *)0);
+    /* A still Split pane and an unchanged play icon can go a minute without a paint. */
+    if (g_backlight_status) coverflow_home_art(window_manager_get_top_window(window_manager()));
     return result;
 }
 

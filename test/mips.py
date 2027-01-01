@@ -11,7 +11,7 @@ import weakref
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from build import segments  # noqa: E402
-from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_PROT_ALL  # noqa: E402
+from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_PROT_ALL, UC_PROT_EXEC, UC_PROT_READ  # noqa: E402
 from unicorn.mips_const import (UC_CPU_MIPS32_24KF, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2,  # noqa: E402
                                 UC_MIPS_REG_A3, UC_MIPS_REG_CP0_STATUS, UC_MIPS_REG_F12, UC_MIPS_REG_PC, UC_MIPS_REG_RA,
                                 UC_MIPS_REG_SP, UC_MIPS_REG_T9, UC_MIPS_REG_V0)
@@ -27,11 +27,12 @@ def elf_loader(*images, load=0, shared=False):
     page. Mapping every segment independently rejects that valid ELF; skipping its mem_write would
     silently lose content.
     """
-    pages, loads = set(), []
+    pages, loads, code = set(), [], []
     for image in images:
+        writable = False
         if shared:
             image = memoryview(image)
-        for _, (kind, off, base, _, filesz, memsz, _, _) in segments(image):
+        for _, (kind, off, base, _, filesz, memsz, flags, _) in segments(image):
             if kind != 1 or not memsz:
                 continue
             base += load
@@ -39,6 +40,11 @@ def elf_loader(*images, load=0, shared=False):
             assert all(base + memsz <= a or a + n <= base for a, n, _ in loads), 'overlapping LOAD data'
             pages.update(range(base & ~4095, (base + memsz + 4095) & ~4095, 4096))
             loads.append((base, memsz, image[off:off + filesz]))
+            # A payload (build.py append_payload) is read-only here too. Stock's own code, before its data,
+            # isn't: demo's theme code writes it, after an mprotect that these runners don't model.
+            if writable and not flags & 2:
+                code.append((base & ~4095, (base + memsz + 4095 & ~4095) - (base & ~4095)))
+            writable = writable or bool(flags & 2)
     ranges = []
     ordered = sorted(pages)
     start = end = ordered[0]
@@ -65,6 +71,8 @@ def elf_loader(*images, load=0, shared=False):
             ptr = ctypes.addressof(ctypes.c_char.from_buffer(view))
             for address, size in ranges:
                 u.mem_map_ptr(address, size, UC_PROT_ALL, ptr + address - first)
+            for address, size in code:
+                u.mem_protect(address, size, UC_PROT_READ | UC_PROT_EXEC)
         weakref.finalize(map_copy, backing.close)
         return map_copy
 
@@ -73,6 +81,8 @@ def elf_loader(*images, load=0, shared=False):
             u.mem_map(address, size)
         for base, _, data in loads:
             u.mem_write(base, data)  # Fresh mappings already zero each segment's BSS.
+        for address, size in code:
+            u.mem_protect(address, size, UC_PROT_READ | UC_PROT_EXEC)
     return apply
 
 

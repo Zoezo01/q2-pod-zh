@@ -126,8 +126,10 @@ void slider_open(widget_t *win) {
     c = flat ? text(win, 16, 196, 343, 22) : text(win, 0, 228, 375, 32);
     widget_set_name(c, "caption");
     slider_caption(c, tr("Press Centre When Finished"));
+    /* Stock's grey lets card_theme_muted pick the current glass palette on every paint. */
+    unsigned quiet = card_theme_glass() ? 0xaaaaaa : flat_quiet[0];
     if (flat)
-        page_label(c, 16, 196, 343, 22, 17, "default", flat_quiet[0]);
+        page_label(c, 16, 196, 343, 22, 17, "default", quiet);
     else
         slider_label(c, 0, 228, 375, 32, 31, "classic-light");
     if ((c = widget_lookup(win, "label_balance", 1))) {
@@ -138,7 +140,7 @@ void slider_open(widget_t *win) {
             c = text(win, x, y, 20, 26);
             widget_set_text_utf8(c, k ? "R" : "L");
             if (flat)
-                page_label(c, x, y, 20, 26, 21, flat_face(), flat_quiet[0]);
+                page_label(c, x, y, 20, 26, 21, flat_face(), quiet);
             else
                 slider_label(c, x, y, 20, 26, 24, "classic-light");
         }
@@ -153,6 +155,7 @@ void slider_open(widget_t *win) {
     c = image_create(win, 125, 28, 125, 44);
     widget_set_name(c, "switch_hit");
     widget_set_prop_str(c, "clickable", "true");
+    glass_hit(win, c);
     widget_on(c, EVT_CLICK, slider_switch_hit, win);
 }
 /* The Off and On tray on its shadow, the recessed track, the lit cell in the scheme's selection. */

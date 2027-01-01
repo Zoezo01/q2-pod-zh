@@ -97,6 +97,28 @@ for mode,own,guests in ((0,['own.flac','ost.flac'],['duet.flac','feat.flac']),(1
 sql,mine,theirs=guest_read("Guns N' Roses",0,[dict(id=1,filename='own.flac',fileurl='/mnt/mmc/Music/G/own.flac',songer="Guns N' Roses"),
                                              dict(id=2,filename='feat.flac',fileurl='/mnt/mmc/Music/S/feat.flac',songer="Slash, Guns N' Roses")])
 assert "songer like 'Guns N'' Roses' or (songer like '%Guns N'' Roses%'" in sql and mine==['own.flac'] and theirs==['feat.flac'],(sql,mine,theirs); passed()
+# A name from SyncLink's phone, of any length, through stock's own lookups: one that fits its field reaches the query
+# whole, a longer one is no name, and either way the lookup returns to its caller with the caller's registers.
+class NameMachine(GuestMachine):
+    LOOKUPS={'getMusicBySonger':(300,1),'getMusicByAlbumArtist':(300,1),'getMusicByComposer':(300,1),'getMusicByGenre':(300,1),'getMusicByAlbum':(300,1),
+             'getMusicByAlbumAndSonger':(300,2),'getMusicByAlbumAndAlbumSonger':(300,2),'getMusicByAlbumAndComposer':(300,2),'getMusicByAlbumAndGenre':(300,2)}
+    def __init__(self):
+        super().__init__([])
+        for n in self.LOOKUPS: self.handlers.pop(syms[n],None)
+        self.handlers[syms['toolsQueryDbTable']]='name:query'
+    def hook(self,u,address,size,unused):
+        if self.handlers.get(address)=='name:query': self.sent.append(self.text(u.reg_read(UC_MIPS_REG_A1))); return self.returns(0)
+        if self.handlers.get(address)=='g:sprintf':
+            a,b,c,d=[u.reg_read(r) for r in REGS]; v=iter((c,d,self.get(u.reg_read(UC_MIPS_REG_SP)+16)))
+            u.mem_write(a,re.sub('%s',lambda _:self.text(next(v)),self.text(b)).encode()+b'\0'); return self.returns(a)
+        return super().hook(u,address,size,unused)
+def looked_up(name,args):
+    m=NameMachine()
+    m.call(address=syms[name],args=(*[m.string(a) for a in args],*[0]*(4-len(args))),gap=0)
+    [sql]=m.sent; return sql
+for name,(cap,n) in NameMachine.LOOKUPS.items():
+    for size in (1,cap-1): assert looked_up(name,['Q'*size]*n).count('Q'*size)==n; passed()
+    for size in (cap,cap+80,4000): assert 'Q' not in looked_up(name,['Q'*size]*n); passed()  # the machine's call checks the caller's registers
 # A local art job that finishes after a list rebuild must not mark the new row ready.
 # Run the worker's real completion call site, including its stack-buffer argument, then stock's
 # readiness check (used by the renderer and by the request queue to skip completed covers).

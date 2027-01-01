@@ -1530,6 +1530,30 @@ class PickMachine(ChangeMachine):
         return [e for e in self.seen if e!='resume_held']
     def picked(self,**kw): return self.at_site(self.PAGE,**kw)
 START,GO=['stock_start'],['go_back','stock_start']
+
+# Follow Centre through the Play All image's stock click and its own call site in player_start.
+class PlayAllMachine(PickMachine):
+    def hook(self,u,address,size,unused):
+        if address==syms['player_load_songlist']:
+            self.items(u.reg_read(REGS[0])).extend(self.items(self.get(syms['p_deque_showlist'])))
+            return self.returns(0,clobber=True)
+        return super().hook(u,address,size,unused)
+for album,callback in ((True,O['ALBUM_PLAY_ALL']),(False,O['SONGS_PLAY_ALL'])):
+    m=PlayAllMachine(); m.mock('check_forbid_play_no_headset')
+    if album:
+        w,_=m.page_list(20,name='albuminfo_page')
+        for k in ('g_class_type','g_local_classinfo_save'): m.word(syms[k],0xff10)
+    else: w=m.surface
+    bar=m.node('view','view_navbar_allplay'); m.nodes[m.top]['children'].append(bar); m.word(bar+O['W_PARENT'],m.top)
+    play=m.entry(bar); m.nodes[play]['type']='image'; m.nodes[bar]['children']=[m.node('hscroll_label'),play]
+    m.word(m.get(m.get(play+O['W_EMITTER']))+12,callback)
+    m.on_click=lambda target,event:m.nested(callback,m.top,event) if target==play else None
+    m.paint(w)
+    assert m.call(O['KEY_PREV'])==11 and m.confirm()==11 and m.clicks==[play]
+    assert [e for e in m.seen if e!='resume_held']==(['stock_start','np'] if album else ['stock_start'])
+    assert m.np==([('playing_page',0xff)] if album else [])
+    checks+=1
+
 for site in (PickMachine.PAGE,PickMachine.SYNC):
     m=PickMachine(); assert m.at_site(site)==[] and m.at_site(site)==[]  # the same row, twice, without asking or arming
 # Album pages stay on their page after a start: refused, they open Now Playing, class 0xff as on_backplay_click.

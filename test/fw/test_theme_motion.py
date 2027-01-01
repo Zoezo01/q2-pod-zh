@@ -128,7 +128,8 @@ def test_frames_are_drawn_over_playing_png_at_their_places(fw, card, st, world):
 
 
 @pytest.mark.hostile('theme_pictures.c:theme_pictures_words')
-@pytest.mark.parametrize('box', [b'-1 0 1 1', b'0 -1 1 1', b'0 0 0 1', b'374 0 2 1', b'0 319 1 2'])
+@pytest.mark.parametrize('box', [b'-1 0 1 1', b'0 -1 1 1', b'0 0 0 1', b'374 0 2 1', b'0 319 1 2',
+                                 b'0 0 1', b'0 0 x 1', b'0 0 1 0'])
 def test_bad_slide_box_leaves_the_picture_on_the_art_page_only(fw, card, st, world, box):
     np = Np(fw, card, st, world, (b'playing slide ' + box,), page=1)
     assert np.pics.draws == []
@@ -147,27 +148,77 @@ def test_swiping_back_brings_in_only_the_frames_on_the_sliding_picture(fw, card,
     assert np.paint() == pinned + moving + [((0, 0, 22, 22), (270, 208, 22, 22))]
 
 
-@pytest.mark.parametrize('dark', [True, False])
-def test_partial_slide_repaint_stops_when_dark_or_covered_and_can_restart(fw, card, st, world, dark):
+@pytest.mark.parametrize('x, y, moves', [(100, 50, True), (199, 149, True), (99, 50, False), (100, 49, False),
+                                         (200, 50, False), (100, 150, False)])
+def test_a_frame_moves_with_a_swipe_only_from_inside_the_slide_box(fw, card, st, world, x, y, moves):
+    lines = (b'motion cell 22', b'motion 0 loop 2 %d %d' % (x, y), b'playing slide 100 50 100 100')
+    np = Np(fw, card, st, world, lines)
+    world[np.slide].props['xoffset'] = 60
+    assert np.paint()[-1] == ((0, 0, CELL, CELL), (X0 + x - 60 * moves, Y0 + y, CELL, CELL))
+
+
+@pytest.mark.parametrize('box, parts', [
+    (b'310 210 10 10', [((0, 0, 300, 200), (37, 47, 300, 200))]),  # wholly outside: the picture stays whole
+    (b'290 190 20 20', [((0, 0, 300, 190), (37, 47, 300, 190)), ((0, 190, 290, 10), (37, 237, 290, 10)),
+                        ((290, 190, 10, 10), (267, 237, 10, 10))])])
+def test_a_slide_box_reaching_past_the_picture_is_cut_to_it(fw, card, st, world, box, parts):
+    np = Np(fw, card, st, world, (b'playing slide ' + box,))
+    world[np.slide].props['xoffset'] = 60
+    np.paint()
+    assert [(src, dst) for _, src, dst in np.pics.draws] == parts
+
+
+@pytest.mark.parametrize('away', ['dark', 'covered', 'closed'])
+def test_partial_slide_repaint_stops_when_dark_covered_or_closed_and_can_restart(fw, card, st, world, away):
     np = Np(fw, card, st, world, (b'playing slide 0 0 300 190',))
     np.canvas.clip = (0, 100, 375, 120)
     world[np.slide].props['xoffset'] = 60
     np.paint()
     timer = len(world.timers)
     assert world.timers[-1][2] == 16
-    if dark:
+    if away == 'dark':
         g(fw, 'g_backlight_status', 0)
-    else:
+    elif away == 'covered':
         world.window('localmusic_page')
+    else:
+        st('np_win', C.c_void_p).value = 0  # the page has closed
     world.invalid.clear()
     assert world.fire(timer) == 7 and not world.invalid
     g(fw, 'g_backlight_status', 1)
     world.top = np.win
+    st('np_win', C.c_void_p).value = np.win
     np.paint()
     assert len(world.timers) == timer + 1
     assert world.fire(timer + 1) == 8 and world.invalid == [(np.win, None)]
     world[np.slide].props['xoffset'] = 0
     assert world.fire(timer + 1) == 7
+
+
+@pytest.mark.parametrize('clip', [(1, 0, 374, 480), (0, 0, 374, 480)])  # cut on the left, on the right
+def test_a_repaint_cut_at_a_side_asks_for_the_window_until_the_box_is_offscreen(fw, card, st, world, clip):
+    np = Np(fw, card, st, world, (b'playing slide 0 0 300 190',))
+    np.canvas.clip = clip
+    world[np.slide].props['xoffset'] = 60
+    np.paint()
+    assert world.timers[-1][2] == 16
+    world[np.slide].props.update(value=1, xoffset=10)  # settling on the next page, the box past the left edge
+    world.invalid.clear()
+    assert world.fire(len(world.timers)) == 7 and world.invalid == [(np.win, None)]
+
+
+@pytest.mark.parametrize('keep', [False, True])
+def test_a_repaint_of_the_slide_box_band_asks_for_the_window_only_with_kept_icons(fw, card, st, world, keep):
+    lines = (b'playing lock centred', b'playing icons slide', b'playing slide 0 0 300 190')
+    np = Np(fw, card, st, world, lines + (b'playing icons keep',) * keep)
+    world.add(np.win, 'img_playmode', 'image', (300, 240, 60, 60))
+    fw.fn('np_marks_page', None, C.c_void_p)(np.win)
+    np.canvas.clip = (0, 73, 375, 190)  # the box's band on screen: whole for the picture, above the kept icons
+    world[np.slide].props['xoffset'] = 60
+    np.paint()
+    assert [t[2] for t in world.timers].count(16) == keep
+    if keep:
+        world.invalid.clear()
+        assert world.fire(len(world.timers)) == 8 and world.invalid == [(np.win, None)]
 
 
 @pytest.mark.parametrize('lines', [(), (b'motion cell 22',), (b'motion cell 22', b'motion 0 loop 12 0 0')])
@@ -202,6 +253,27 @@ def test_the_timer_starts_on_the_art_page_while_playing(fw, card, st, world, cas
         world.window('localmusic_page')
     np.paint()
     assert len(np.timers()) == (case in ('playing', 'locked centred'))
+
+
+@pytest.mark.parametrize('case', ['art', 'covered', 'lyrics', 'dark', 'animating', 'paused'])
+def test_motion_runs_under_volume_only_on_now_playing(fw, card, st, world, case):
+    np = Np(fw, card, st, world, HUBS)
+    assert np.timers()
+    if case == 'covered':
+        world.window('localmusic_page')
+    elif case == 'lyrics':
+        world[np.slide].props['value'] = 1
+    elif case == 'dark':
+        g(fw, 'g_backlight_status', 0)
+    elif case == 'animating':
+        fw.mock('window_manager_is_animating', lambda *_: 1)
+    elif case == 'paused':
+        np.player.status = PAUSED
+    world.window('volume_dialog', 'dialog')
+    world.invalid.clear()
+    assert np.fire(80) == (8 if case == 'art' else 7)
+    cells = [(np.win, (X0 + x, Y0 + 161, CELL, CELL)) for x in (118, 233)]
+    assert world.invalid == (cells if case == 'art' else [])
 
 
 @pytest.mark.parametrize('case', ['pause', 'dark', 'gone', 'page 1', 'another on top'])

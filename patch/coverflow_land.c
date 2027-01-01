@@ -390,7 +390,7 @@ static int land_tick(const void *unused) {
         land_end();
         return 0;
     }
-    int len = land.L.len, hold = theme()->cf.land_hold, ms = (int)(now - land.t0);
+    int len = land.L.len, hold = motion_theme()->cf.land_hold, ms = (int)(now - land.t0);
     if (land.ms < 0) {
         /* ponytail: Centre is dropped for up to LAND_FIRST_PAINT_MS + ms if Now Playing never
          * paints; a Now Playing that shows dark sooner would need its own end */
@@ -440,10 +440,12 @@ static int land_tick(const void *unused) {
     return 0;
 }
 
-/* Now Playing's art as the landing and the way back draw it: Left's, or Centred's (flat). */
+/* A card theme can use square artwork on Left too. Keep its actual box. */
+static int land_flat(void) { return np_layout() != NP_IPOD || !classic_pages(); }
 static int art_fits(widget_t *art, int flat) {
     int w = I(art, W_W), h = I(art, W_H);
-    return flat ? w > 0 && w == h && !card_playing_layout() : w == NP_IPOD_ART && h > w;
+    return flat ? w > 0 && w == h && (!card_playing_layout() || !classic_pages())
+                : w == NP_IPOD_ART && h > w;
 }
 
 /* The press over: the song plays. Its window must be a Now Playing other than the window on top at
@@ -462,12 +464,12 @@ static int land_open(const void *unused) {
     widget_t *win = window_manager_get_top_window(window_manager()), *art = 0;
     if (win != land.top && !tk_strcmp(widget_get_prop_str(win, "name", ""), "playing_page"))
         art = widget_lookup(win, "img_cover", 1);
-    int side = art ? I(art, W_W) : 0, flat = np_layout() != NP_IPOD;
+    int side = art ? I(art, W_W) : 0, flat = land_flat();
     if (!art || !art_fits(art, flat) || !(land.timer = timer_add(land_tick, 0, FLIP_TICK_MS))) {
         land_end();
         return 0;
     }
-    const cf_style_t *s = &theme()->cf;
+    const cf_style_t *s = &motion_theme()->cf;
     land_t L = { .from = { I(cf.page, W_X) + I(fl.panel, W_X) - I(win, W_X),
                            I(cf.page, W_Y) + I(fl.panel, W_Y) - I(win, W_Y), BACK_W, BACK_H },
                  .to = { 0, 0, side },
@@ -531,16 +533,16 @@ int land_key(unsigned key) {
  * (coverflow_home_art), over Now Playing's paper as its bars, or none on Centred, whose bars are
  * its ground; no cache file, or a "no art" one, is refused. */
 int land_start(void *t, int row, unsigned t0) {
-    const cf_style_t *s = &theme()->cf;
+    const cf_style_t *s = &motion_theme()->cf;
     unsigned kb = (CF_VIEW_W * (FLIP_H + 320) + BACK_W * BACK_H + CF_TEXELS) / 256 + MP4_SPARE_KB;
-    if (!classic_pages() || !s->land_ms || pod_value(POD_REDUCE_MOTION) || !fl.panel || fl.dir ||
+    if (!flip_enabled() || !s->land_ms || pod_value(POD_REDUCE_MOTION) || !fl.panel || fl.dir ||
         mem_available_kb() < kb || !(land.front = calloc(CF_TEXELS, 4)))
         return 0;
     /* The cache supplies the front until the player has this song's picture. */
     void *r = cf.scoped == PLAYLISTS ? t : deque_at(cf.albums, (unsigned)cf.album);
     char url[600] = "file://";
     if (r) art_path(url + 7, album_key(r), "");
-    unsigned bar = np_layout() != NP_IPOD ? CF_CLEAR : ipod_light() ? scheme()->paper & 255 : 0;
+    unsigned bar = land_flat() ? CF_CLEAR : ipod_light() ? scheme()->paper & 255 : 0;
     if (!r || !cf_decode(url, land.front, 1, bar) || !flip_alloc()) {
         land_end();
         return 0;
@@ -567,14 +569,14 @@ int land_start(void *t, int row, unsigned t0) {
 }
 
 static int back_len(void) {
-    const cf_style_t *s = &theme()->cf;
+    const cf_style_t *s = &motion_theme()->cf;
     int far = s->land_back_step * CF_REACH; /* at rest the shelf draws CF_REACH a side */
     return (s->land_back_at > far ? s->land_back_at : far) + s->land_back_ms;
 }
 
 /* Centred's ground left over the shelf's paper at the frame's ms, of 256. */
 static int back_veil(void) {
-    int at = theme()->cf.land_back_at;
+    int at = motion_theme()->cf.land_back_at;
     return !bk.flat || bk.ms >= at ? 0 : 256 * (at - bk.ms) / at;
 }
 /* The shelf's paper (0xRRGGBB) under the way back's frame. */
@@ -602,7 +604,9 @@ static void back_end(void) {
     bk.on = bk.over = 0, bk.strip = 0, bk.tex = 0;
 }
 
-static float back_ease(int at) { return land_ease((float)(bk.ms - at) / theme()->cf.land_back_ms); }
+static float back_ease(int at) {
+    return land_ease((float)(bk.ms - at) / motion_theme()->cf.land_back_ms);
+}
 /* Round to the nearest subpixel so the last moving frame meets the shelf grid. */
 static int back_at(int a, int b, float u) { return a + cf_round((float)(b - a) * u); }
 
@@ -620,7 +624,7 @@ static int back_line(float e, int *hz) {
 /* Whether the cover still reaches above the shelf's frame. */
 static int back_above(void) {
     if (!bk.strip) return 0;
-    float e = back_ease(theme()->cf.land_back_at);
+    float e = back_ease(motion_theme()->cf.land_back_at);
     int hz, y = back_line(e, &hz);
     int h = back_at(ART_SIZE * 256, bk.side * 256, 1 - e);
     return y < h * hz / 25600;
@@ -689,15 +693,15 @@ static int back_close(void *ctx, event_t *event) {
 void back_arm(void) {
     widget_t *win = window_manager_get_top_window(window_manager());
     back_end(), bk.win = 0;
-    if (!classic_pages() || !fl.panel || !win || win == cf.page ||
+    if (!flip_enabled() || !fl.panel || !win || win == cf.page ||
         tk_strcmp(widget_get_prop_str(win, "name", ""), "playing_page"))
         return;
     /* Before the window manager's open idle, leave each direction to its cover motion.
      * A playlist can land too, but has no flight back to the shelf. */
     if (land.front) widget_set_prop_str(win, "open_anim_hint", "");
-    if (!theme()->cf.land_back_ms || cf.scoped == PLAYLISTS) return;
+    if (!motion_theme()->cf.land_back_ms || cf.scoped == PLAYLISTS) return;
     widget_set_prop_str(win, "close_anim_hint", "");
-    bk.win = win, bk.flat = np_layout() != NP_IPOD;
+    bk.win = win, bk.flat = land_flat();
     widget_on(win, EVT_WINDOW_CLOSE, back_close, win);
 }
 
@@ -742,7 +746,7 @@ static void back_cover(shelf_t *f, const unsigned *tex, float e, int down) {
  * and a side cover's pose p moved outwards by what its slide has left; 0 to draw p. */
 int back_pose(shelf_t *f, int t, pose_t *p, const unsigned *tex) {
     if (!bk.on || !tex) return 0;
-    const cf_style_t *s = &theme()->cf;
+    const cf_style_t *s = &motion_theme()->cf;
     int k = (ABS(t) + CF_ONE / 2) >> 16;
     float e = back_ease(k ? s->land_back_step * k : s->land_back_at);
     if (k) {
@@ -767,7 +771,7 @@ static void back_strip(canvas_t *canvas) {
     short view_h = cfs.view_h;
     for (int y = 0; y < rows; ++y) memset(d + y * pitch, 0, CF_VIEW_W * 4);
     cfs.view_h = (short)rows; /* column's last row */
-    back_cover(&f, bk.tex, back_ease(theme()->cf.land_back_at), rows);
+    back_cover(&f, bk.tex, back_ease(motion_theme()->cf.land_back_at), rows);
     cfs.view_h = view_h;
     for (int i = 0; i < rows * pitch; ++i) {
         unsigned p = d[i], a = p >> 24, c = 0;

@@ -55,8 +55,9 @@ assert pages-set(re.findall(r'"(\w+)"',(ROOT/'patch/contexts.inc').read_text()))
 # Stock Tidal shares the native queue controls and session cancellation.
 m=HeadsetMachine(); m.word(O['MCL_TYPE'],2); m.ears(3); m.ears(1); assert not m.playing
 m.ears(3); assert m.playing; m.command(163); assert m.actions[-1]==(1,'local_next'); passed()
-# A focused streaming page owns the keys: a source's while it runs, else the owner's; Tidal's are local's.
-for owner,page,want in ((1,'sourcenp_page',[(4,O['KEY_PLAY']),(1,'pause')]),(3,'sourcenp_page',[(4,O['KEY_PLAY']),(3,O['KEY_PLAY'])]),
+# A station gets the key directly. Otherwise try the focused source before local playback.
+for owner,page,want in ((1,'sourcenp_page',[(4,O['KEY_PLAY']),(1,'pause')]),(3,'sourcenp_page',[(3,O['KEY_PLAY'])]),
+                        (4,'sourcenp_page',[(4,O['KEY_PLAY'])]),
                         (4,'tidal_downloads',[(1,'pause')]),(4,'home_page',[(4,O['KEY_PLAY'])])):
     m=HeadsetMachine(owner); m.top=m.node('window',page,[])
     m.fn('media_key',O['KEY_PLAY']); assert m.actions==want,(page,m.actions); passed()

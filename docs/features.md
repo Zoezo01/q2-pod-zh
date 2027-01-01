@@ -3,11 +3,11 @@
 <table>
   <tr valign="top">
     <td width="200"><b>Interface</b></td>
-    <td>Home in a Split, Full or Carousel layout. Menus, Now Playing (regular, or Centred: full screen on a colour from the cover), Cover Flow you can swipe and six visualizers. Quick Settings with a swipe down from the top of the screen.</td>
+    <td>Home in a Split, Full or Carousel layout. Menus, Now Playing (regular, or Centred: full screen on a colour from the cover), Cover Flow you can swipe, with only your albums if you turn off Show Action Covers, and six visualizers. Quick Settings with a swipe down from the top of the screen.</td>
   </tr>
   <tr valign="top">
     <td><b>Display</b></td>
-    <td>Minimal, Modern, Classic and Classic Modern themes, accent colours, Light Mode with an Auto schedule, Rounded Corners, Night Shift for the evening, Smart Awake, and Show Sample Rate for the output rate (44.1k, DSD64) in the status bar.</td>
+    <td>Minimal, Modern, Classic and Classic Modern themes, accent colours, Light Mode with an Auto schedule, Rounded Corners, Night Shift for the evening, Smart Awake, and Show Sample Rate for the output rate (44.1k, DSD64) in the status bar. Blur puts the playing cover’s colours behind Split Home, Now Playing and the visualizer. In themes that support it, Full Cover fills the right side of Split Home with album art. Card themes can include light and dark looks in one download, and Light Mode switches between them immediately.</td>
   </tr>
   <tr valign="top">
     <td><b>Languages</b></td>
@@ -23,7 +23,7 @@
   </tr>
   <tr valign="top">
     <td><b>Fast library scan</b></td>
-    <td>The first Scan music now after updating to 2.1.1 reads every song to correct Japanese names. Later scans read only new or changed songs. Full scan reads them all again.</td>
+    <td>The first Scan music now after updating from 2.1.0 or earlier reads every song to correct Japanese names. Later scans read only new or changed songs. Full scan reads them all again.</td>
   </tr>
   <tr valign="top">
     <td><b>Ratings</b></td>
@@ -31,15 +31,15 @@
   </tr>
   <tr valign="top">
     <td><b>Playback</b></td>
-    <td>Gapless FLAC, MP3, AAC, Opus and Ogg Vorbis, and gapless USB DAC output. Five <a href="https://diamondbond.github.io/q2-pod/guide/#digital-filters">digital filters</a> on the Q2’s DAC, including NOS emulation for PCM. Crossfade up to 15 s that follows sample-rate changes and Shuffle. Shuffle by song, album or folder. Playback speed per folder. Resume Songs, and Memory Playback that brings back the queue you left, Play Next and Add to Queue included.</td>
+    <td>Gapless FLAC, MP3, AAC, Opus and Ogg Vorbis, and gapless USB DAC output. Five <a href="https://diamondbond.github.io/q2-pod/guide/#digital-filters">digital filters</a> on the Q2’s DAC, including NOS emulation for PCM. Crossfade up to 15 s that follows sample-rate changes and Shuffle, with Smooth Crossfade to ease the start and end of each fade. Shuffle by song, album or folder. Playback speed per folder. Resume Songs, and Memory Playback that brings back the queue you left, Play Next and Add to Queue included.</td>
   </tr>
   <tr valign="top">
     <td><b>EQ</b></td>
-    <td>Simple has Low, Mid and High sliders with presets. Try the <a href="https://diamondbond.github.io/q2-pod/guide/#dsp">recommended DSP pipeline</a> for headphones or IEMs. Use the <a href="https://diamondbond.github.io/q2-pod/guide/#sound-shortcuts">DSP Panel</a> to compare effects without leaving the current screen. Hold Smart Width to adjust Stereo Width. You can <a href="https://diamondbond.github.io/q2-pod/guide/#eqgear">save output gain, Crossfeed, Realistic Surround, Stereo Width, Smart Width and Dynamics with an EQ preset</a>. Choose it in Simple → Presets to apply the curve and its saved settings together. Advanced is a parametric EQ with up to 30 bands, a live curve, Auto preamp and Balance. AutoEQ and Equalizer APO presets import from the card. Mono Audio mixes both channels or plays just the left or right in both ears. Swap L/R exchanges the channels.</td>
+    <td>Simple has Low, Mid and High sliders with presets. For headphones and IEMs, open Playback → DSE. The <a href="internals.md#realistic-surround">Diamond Sound Engine</a> starts off with Spatial selected. From 2.1.5, choose Presets → Off to use DSE without a room. Choose Studio for a focused reference sound or Spatial for more depth and ambience. Both select Smart Width Auto. Studio turns Dynamics and <a href="https://diamondbond.github.io/q2-pod/guide/#dse">Spectral Contrast</a> off. Spatial selects Dynamics Auto and Full range, and remembers if you turn Dynamics off. The Stereo Width slider in Channels keeps your manual percentage. Try the <a href="https://diamondbond.github.io/q2-pod/guide/#dsp">recommended DSP pipeline</a>. Use the <a href="https://diamondbond.github.io/q2-pod/guide/#sound-shortcuts">DSP Panel</a> to compare effects without leaving the current screen. Tap DSE to resume the selected setting or switch between Studio and Spatial. Hold DSE to open its settings. In Auto, hold Smart Width to adjust Auto Width Bias as you listen. You can <a href="https://diamondbond.github.io/q2-pod/guide/#eqgear">save output gain, Crossfeed, Realistic Surround, Stereo Width, Smart Width and Dynamics with an EQ preset</a>. Choose it in Simple → Presets to apply the curve and its saved settings together. Advanced is a parametric EQ with up to 30 bands, a live curve, Auto preamp and Balance. A limiter turns down peaks that a preset pushes past full volume. AutoEQ and Equalizer APO presets import from the card. Mono Audio mixes both channels or plays just the left or right in both ears. Swap L/R exchanges the channels.</td>
   </tr>
   <tr valign="top">
     <td><b>Lyrics and covers</b></td>
-    <td>Synced <code>.lrc</code> lyrics on Now Playing and full screen. Download Cover &amp; Lyrics from LRCLIB, the Cover Art Archive and iTunes, and Download Album Lyrics.</td>
+    <td>Synced <code>.lrc</code> lyrics on Now Playing and full screen. Download Cover &amp; Lyrics from LRCLIB, MusicBrainz, the Cover Art Archive and iTunes, then Shanling’s own cover search, and Download Album Lyrics. <a href="https://diamondbond.github.io/q2-pod/guide/#online">What the Q2 sends, and when</a> lists every service.</td>
   </tr>
   <tr valign="top">
     <td><b>Streaming</b></td>

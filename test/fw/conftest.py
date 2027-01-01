@@ -108,6 +108,7 @@ def fw(library):
     # page_list sizes its rows by its title label's fields (I(t, W_H)): a zeroed widget to read
     label = C.create_string_buffer(0x400)
     loaded.mock('hscroll_label_create', lambda *_: C.addressof(label))
+    loaded.mock('stock_eq_trampoline', lambda *_: 0)  # attaching the EQ and stereo filters
     # stock's tk_sha256_* (the Q2's own code, not here), as hashlib: one hash per context address
     sums = {}
     loaded.mock('tk_sha256_init', lambda ctx, *_: sums.__setitem__(ctx, hashlib.sha256()))
@@ -177,7 +178,9 @@ class CJson:
     """demo's cJSON over json.loads: items laid out as the Q2's (valuestring at +16)."""
     def __init__(self, w):
         self.nodes, self.keep = {}, []
-        w.mock('cJSON_Parse', self.parse)
+        parse = w.fn('ringnav_json_parse', C.c_void_p, C.c_void_p)  # onlinematch.c, in cJSON_Parse's place
+        w.mock('cJSON_Parse', lambda text, *_: parse(text) or 0)
+        w.mock('cJSON_ParseWithOpts', self.parse)
         w.mock('cJSON_GetArraySize', lambda n, *_: len(self.nodes[n]))
         w.mock('cJSON_GetArrayItem', lambda n, i, *_: self.node(self.nodes[n][i]))
         w.mock('cJSON_GetObjectItem', self.member)

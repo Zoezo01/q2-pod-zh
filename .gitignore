@@ -5,6 +5,7 @@ build/
 build-*/
 dist/*
 *.zip
+!docs/dse/studio-and-spatial.zip
 *.tar
 *.squashfs
 

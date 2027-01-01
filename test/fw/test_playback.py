@@ -1,5 +1,6 @@
 """patch/playback.c: the grouped queue's order, Play Next's list, the wheel's ticks and the queue snapshot."""
 import ctypes as C
+import errno
 import os
 import random
 import re
@@ -482,8 +483,9 @@ class TestQueueTables(faults.NoRoom):
         assert faults.failed(fw) and not player.s.active
         assert live.value == before
 
-    def test_a_restore_with_no_room_for_its_orders_leaves_the_shuffle_playing_and_can_be_tried_again(self, fw, saved):
-        """Restore Previous Queue takes its memory before it lets go of the queue playing (docs/internals.md, Queue menu)."""
+    @pytest.mark.parametrize('failure', ['no room for the orders', 'card read error'])
+    def test_a_failed_restore_leaves_the_shuffle_playing_and_can_be_tried_again(self, fw, saved, failure):
+        """Restore Previous Queue reads the old queue and reserves its memory before letting go of the current one."""
         load = lambda q, at, kind, *_: saved.ringnav_load(q, at, kind)
         state = lambda: (saved.mcl.pos, list(saved.deques[saved.handle]), saved.s.shuffle, saved.s.repeat, saved.order(), saved.cycle(),
                          saved.seen(), saved.history(), saved.pending())
@@ -491,7 +493,7 @@ class TestQueueTables(faults.NoRoom):
         fw.mock('stock_load_trampoline', saved.stock_load)
         fw.mock('stock_player_start_trampoline', load)
         back, waits = fw.fn('playback_restore_previous', C.c_int), fw.fn('playback_has_previous', C.c_int)
-        full_queue(saved)
+        rows = full_queue(saved)
         saved.sec = 21
         first = state()
         fw.fn('playback_pick_begin', None)()
@@ -502,10 +504,15 @@ class TestQueueTables(faults.NoRoom):
         told = lambda: [fw.calls(n) for n in ('mclStop', 'mclLoadPlayList', 'mclSetStartSeekTime', 'stock_player_start_trampoline')]
         second, held, before = state(), faults.held(fw), told()
 
-        faults.arm(fw, calloc_from=4 * 4096)  # the history, the largest of the tables
-        assert not back() and faults.failed(fw) == 1
+        if failure == 'card read error':
+            saved.missing(paths(rows)[1], error=errno.EIO)
+            assert not back()
+            saved.missing()
+        else:
+            faults.arm(fw, calloc_from=4 * 4096)  # the history, the largest of the tables
+            assert not back() and faults.failed(fw) == 1
+            faults.arm(fw)
         assert waits() and state() == second and faults.held(fw) == held and told() == before
-        faults.arm(fw)
         assert back() and not waits()
         assert state() == first and fw.calls('mclSetStartSeekTime')[-1][1][0] == 21
 
@@ -1708,6 +1715,20 @@ def test_remove_moves_whole_rows_once_and_pops_only_the_rejected_song(fw, player
     assert player.deques[player.handle] == queue[:-1]
 
 
+@pytest.mark.parametrize('removed', [2, 3])
+def test_remove_preserves_the_other_copy_s_played_mark_and_history(fw, player, mcl, removed):
+    player.load([player.song(b'/m/A/%d.flac' % i, b'A', track=i) for i in (1, 2, 3, 3, 4)])
+    mcl.type, mcl.pool = LIBRARY, player.deques.new()
+    assert player.set(1, REPEAT_ALL)
+    for pick in (2, 4):
+        assert fw.fn('playback_move', C.c_int, C.c_uint)(pick) == pick
+        assert player.run(1) == [pick]
+    assert player.history() == [0, 2, 4]
+    assert fw.fn('playback_queue_remove', C.c_int, C.c_uint)(removed)
+    expected = [0, 3] if removed == 2 else [0, 2, 3]
+    assert mcl.pos == 3 and player.history() == expected and player.seen() == set(expected)
+
+
 def test_queue_add_goes_to_the_end(fw, player, mcl):
     rows = player.load(player.albums(3), 0)
     mcl.lastpos = -1
@@ -2207,6 +2228,15 @@ def test_a_song_takes_the_first_sheet_of_its_own_whole_name(fw, sheets, song, fo
     it = (C.c_void_p * 7)()
     got = fw.fn('ringnav_find_cue', C.c_void_p, C.c_void_p, C.c_char_p, C.c_uint, C.c_void_p)(1, song, len(sheets), it)
     assert got == (None if found is None else C.addressof(texts[found])) and (found is None or at[0] == found)
+
+
+@pytest.mark.parametrize('name, suffix', [
+    (b'track.flac', b'.flac'), (b'.m3u8', b'.m3u8'), (b'one..mp3', b'.mp3'), (b'x.a.bc', b'a.bc'),
+    (b'file.txtx5', b'xtx5'), (b'none', b'none'), (b'a', b'89Aa'), (b'', b'789A')])
+def test_the_listing_checks_four_bytes_unless_the_last_extension_is_five(fw, name, suffix):
+    entry = C.create_string_buffer(b'0123456789A' + name)
+    at = fw.fn('ringnav_listing_suffix', C.c_void_p, C.c_void_p)(entry)
+    assert at == C.addressof(entry) + 11 + len(name) - len(suffix) and C.string_at(at) == suffix
 
 
 class PlaylistEntry(C.Structure):
@@ -2796,6 +2826,16 @@ class Saved(Player):
     def queue_file(self):
         return self.disk.files[QUEUE_FILE]
 
+    def missing(self, *lost, error=errno.ENOENT):
+        """Only these paths fail access, with the given errno. An empty list restores the card."""
+        def access(path, *_):
+            if C.string_at(path) not in lost:
+                return 0
+            self.disk.errno()[0] = error
+            return -1
+
+        self.fw.mock('fw_access', access)
+
     def cue_start(self):
         row = self.deques[self.handle][self.mcl.pos]
         return C.c_int.from_address(row + O['REC_CUE_START']).value
@@ -2884,6 +2924,29 @@ def test_a_failed_write_stays_due(saved):
     assert saved.s.save_failed == 0 and saved.s.dirty == 0 and QUEUE_FILE in saved.disk.files
 
 
+@pytest.mark.parametrize('changed', [b'', b'/m/a', b'/m/much longer.flac', b'x' * 1024])
+def test_a_path_changed_while_saving_keeps_the_previous_snapshot_until_a_retry(fw, saved, changed):
+    rows = full_queue(saved)
+    saved.checkpoint()
+    before = dict(saved.disk.files)
+    after = saved.song(changed)
+    queue = saved.deques[saved.handle]
+
+    def read(q, i, *_):
+        if q == saved.handle and i == len(queue) - 1:  # first track sized, not packed yet
+            queue[0] = after
+        return saved.deques[q][i]
+
+    fw.mock('fw_deque_at', read)
+    saved.checkpoint(32)
+    assert saved.s.save_failed and saved.s.dirty and saved.disk.files == before
+    fw.mock('fw_deque_at', lambda q, i, *_: saved.deques[q][i])
+    queue[0] = rows[0]
+    saved.save()
+    assert not saved.s.save_failed and not saved.s.dirty
+    assert snapshot(saved.queue_file())['elapsed'] == 32
+
+
 def test_a_queue_past_the_limit_drops_its_snapshot(saved):
     full_queue(saved)
     saved.s.dirty, saved.disk.files[QUEUE_FILE] = 1, b'old'
@@ -2944,7 +3007,7 @@ def test_restart_part_way_back_through_repeat_all_history(fw, saved, n):
 
 
 @pytest.mark.parametrize('gone', [0, 1, 2, 3])
-def test_a_missing_song_on_the_return_trip_is_skipped_at_restart(fw, saved, gone):
+def test_a_missing_song_on_the_return_trip_is_skipped_at_restart(saved, gone):
     rows = full_queue(saved)
     saved.s.npend = 0
     heard = [saved.mcl.pos] + saved.run(3)
@@ -2953,7 +3016,7 @@ def test_a_missing_song_on_the_return_trip_is_skipped_at_restart(fw, saved, gone
     saved.checkpoint(27)
     route = [rows[i] for i in heard]
     lost = paths([route.pop(gone)])[0]
-    fw.mock('fw_access', lambda path, *_: -1 if C.string_at(path) == lost else 0)
+    saved.missing(lost)
     assert restore(saved) >= 0 and saved.s.resume_elapsed == (27 if gone else 0)
     returned = [saved.mcl.pos] + saved.run(2)
     assert [saved.deques[saved.handle][i] for i in returned] == route
@@ -3001,7 +3064,7 @@ def test_a_large_edited_queue_that_lost_a_song_goes_on_from_its_new_place_at_the
     on the flash, whose own place would come back instead."""
     rows = large_edited_queue(fw, saved, n)
     lost = paths([rows[next(i for i in saved.up_next() if i not in (7, n))]])[0]
-    fw.mock('fw_access', lambda path, *_: -1 if C.string_at(path) == lost else 0)
+    saved.missing(lost)
     assert restore(saved) >= 0 and saved.s.n == n
     saved.run(2)
     saved.sec = 40
@@ -3088,6 +3151,18 @@ def test_home_transfers_a_large_restored_queue_one_owned_row_at_a_time(fw, playe
     assert not rows.live()
 
 
+def queue_reads(saved):
+    reads = []
+
+    def read(out, size, count, f, *_):
+        if saved.disk.open[f][0] == QUEUE_FILE:
+            reads.append(size * count)
+        return saved.disk.fread(out, size, count, f)
+
+    saved.fw.mock('fw_fread', read)
+    return reads
+
+
 def test_a_snapshot_larger_than_the_path_buffer_is_read_and_written_in_pieces(fw, saved):
     song = saved.song(b'/m/' + b'x' * 1020)
     saved.load([song] * 999, 1)
@@ -3097,7 +3172,9 @@ def test_a_snapshot_larger_than_the_path_buffer_is_read_and_written_in_pieces(fw
     saved.save()
     body = saved.queue_file()
     assert len(body) > 999 * 1036
+    reads = queue_reads(saved)
     assert restore(saved) == 1 and saved.deques[saved.handle] == [song] * 1000
+    assert len(reads) <= 7  # two header reads, two passes of two chunks each, one EOF check
     saved.disk.fail_rename = True
     queue_insert(fw, saved, [song], 0)
     saved.save()
@@ -3105,6 +3182,49 @@ def test_a_snapshot_larger_than_the_path_buffer_is_read_and_written_in_pieces(fw
     assert QUEUE_FILE + '.tmp' not in saved.disk.files
     saved.disk.files[QUEUE_FILE] = body[:-1] + b'!'
     assert restore(saved) == -7 and not saved.disk.open
+
+
+def test_a_short_read_after_rewinding_discards_the_first_batch(fw, saved):
+    song = saved.song(b'/m/' + b'x' * 1020)
+    saved.load([song] * 1000, 1)
+    saved.mcl.type, saved.s.added = LIBRARY, 1
+    saved.deques[saved.library][:] = [song]
+    saved.checkpoint()
+    data = saved.queue_file()
+
+    def rewind(f, offset, whence, *_):
+        saved.disk.files[QUEUE_FILE] = data[:-1]
+        return saved.disk.fseek(f, offset, whence)
+
+    fw.mock('fw_fseek', rewind)
+    assert restore(saved) == -7
+    assert fw.calls('stock_dbquery_trampoline') and not saved.deques[saved.out] and not saved.disk.open
+
+
+def test_an_io_error_on_the_queue_eof_check_stops_before_lookup(fw, saved):
+    full_queue(saved)
+    saved.checkpoint()
+    fw.mock('fw_ferror', lambda *_: 1)
+    assert restore(saved) == -7
+    assert not fw.calls('stock_dbquery_trampoline') and not saved.disk.open
+
+
+def test_a_streamed_snapshot_checks_the_paths_again_before_replacing_the_file(fw, saved):
+    song = saved.song(b'/m/' + b'x' * 1020)
+    other = saved.song(b'/m/' + b'y' * 1020)
+    saved.load([song] * 1000, 1)
+    saved.mcl.type, saved.s.added = LIBRARY, 1
+    saved.checkpoint()
+    before = dict(saved.disk.files)
+
+    def read(q, i, *_):
+        if q == saved.handle and i == 0 and saved.disk.open:
+            return other  # same length, different checksum
+        return saved.deques[q][i]
+
+    fw.mock('fw_deque_at', read)
+    saved.checkpoint(50)
+    assert saved.s.save_failed and saved.s.dirty and saved.disk.files == before
 
 
 def plain_snapshot(paths):
@@ -3127,6 +3247,68 @@ def test_a_snapshot_restores_only_at_a_size_the_save_keeps(saved, n):
     kept = QUEUE_FILE in saved.disk.files
     saved.disk.files[QUEUE_FILE] = plain_snapshot(paths)
     assert restore(saved) == (0 if kept else -7)
+
+
+class TestSnapshotMemory(faults.NoRoom):
+    @pytest.mark.parametrize('n', [999, 1000])
+    def test_the_small_buffer_saves_the_same_bytes_and_restores_every_row(self, fw, saved, n):
+        long = plain_song(saved, b'/m/' + b'x' * 1020, 0)
+        short = plain_song(saved, b'/m/b', 1)
+        rows = saved.load([long] * 63 + [short if i % 2 else long for i in range(63, n)], n - 2)
+        saved.mcl.type, saved.s.added = LIBRARY, 1
+        saved.checkpoint()
+        data = saved.queue_file()
+        saved.disk.files.clear()
+        held = faults.held(fw)
+        faults.arm(fw, calloc_from=84 * 1024)  # tables and a 64 KiB buffer fit
+        saved.checkpoint()
+        assert saved.queue_file() == data and not saved.s.save_failed
+        assert faults.failed(fw) == 1 and faults.held(fw) == held
+        saved.deques[saved.library][:] = [short, long]
+        reads = queue_reads(saved)
+        assert restore(saved) == n - 2 and saved.deques[saved.handle] == rows
+        assert len(reads) <= 3 + 9 + 16  # header and EOF, nine checksum chunks, at most one refill per batch
+        assert faults.failed(fw) == 2 and not saved.disk.open
+
+
+class TestResumeLookup(faults.NoRoom):
+    def test_matching_ids_need_no_table_for_missing_paths(self, fw, saved):
+        path = b'/mnt/mmc/mix.flac'
+        rows = saved.deques.new([saved.song(path)])
+        record = C.create_string_buffer(identity(path))
+        path_at = C.addressof(record) + 12
+        paths = (C.c_void_p * 2)(path_at, path_at)
+        indices = (C.c_uint * 2)(1, 1)
+        lookup = fw.fn('playback__resume_lookup', C.c_int, C.c_void_p, C.c_void_p, C.c_uint, C.c_void_p, C.c_int)
+        held = faults.held(fw)
+        fw.mock('fw_access', lambda *_: faults.arm(fw, calloc_from=1))
+        assert lookup(rows, paths, 2, indices, 1) == 1 and list(indices) == [0, 0]
+        assert not faults.failed(fw) and faults.held(fw) == held
+        assert not fw.calls('stock_dbquery_trampoline') and not fw.calls('toolsLoadDirectory')
+
+    @pytest.mark.parametrize('fail', ['lookup', 'missing', 'query', 'folders'])
+    def test_a_failed_resume_lookup_releases_its_tables_and_can_retry(self, fw, saved, fail):
+        path = b'/mnt/mmc/mix.flac'
+        song = saved.song(path)
+        saved.deques[saved.library][:] = [song]
+        rows = saved.deques.new()
+        record = C.create_string_buffer(identity(path))
+        paths = (C.c_void_p * 1)(C.addressof(record) + 12)
+        index = C.c_uint()
+        lookup = fw.fn('playback__resume_lookup', C.c_int, C.c_void_p, C.c_void_p, C.c_uint, C.c_void_p, C.c_int)
+        held = faults.held(fw)
+        if fail == 'lookup':
+            faults.arm(fw, calloc_from=1)
+        else:
+            # The card check follows the first allocation. A query is larger than the one missing path's pointer.
+            fw.mock('fw_access', lambda *_: faults.arm(fw, calloc_from=32 if fail == 'query' else 1))
+        assert lookup(rows, paths, 1, C.byref(index), fail != 'folders') == 0
+        assert faults.failed(fw) == 1 and faults.held(fw) == held
+        assert not saved.deques[rows] and not fw.calls('toolsLoadDirectory')
+        faults.arm(fw)
+        saved.missing()
+        assert lookup(rows, paths, 1, C.byref(index), 1) == 1
+        assert saved.deques[rows] == [song] and index.value == 0 and faults.held(fw) == held
 
 
 def test_a_snapshot_whose_paths_hold_quotes_restores_whole(saved):
@@ -3418,6 +3600,32 @@ def test_a_snapshot_restores_what_it_saved(saved):
 PLAYLIST = 0xff13
 
 
+@pytest.mark.parametrize('kind', [LIBRARY, PLAYLIST])
+def test_a_large_queue_that_fits_in_memory_is_sized_then_packed_once(fw, saved, kind):
+    first = saved.song(b'/m/a', disc=-1)
+    other = saved.song(b'/m/b', disc=7, cue=(12, 45))
+    C.c_int.from_address(other + O['REC_ID']).value = 31
+    rows = saved.load([first, other] * 500, 1)
+    saved.mcl.type, saved.s.added = kind, 1
+    reads = []
+
+    def read(q, i, *_):
+        if q == saved.handle:
+            reads.append(i)
+        return saved.deques[q][i]
+
+    fw.mock('fw_deque_at', read)
+    saved.checkpoint()
+    data = saved.queue_file()
+    h = snapshot(data)
+    assert h['version'] == 6 and h['ids'] == [0, 31] * 500
+    assert h['type'] == (kind | 8 << 16 if kind == PLAYLIST else kind)
+    assert h['seen'] == ([2, 0] if kind == PLAYLIST else [0, 0]) * 500
+    assert h['songs'] == [(b'/m/a', 0, 0), (b'/m/b', 12, 45)] * 500
+    assert packed(h) == data
+    assert reads == list(range(len(rows))) * 2
+
+
 def disc(record):
     return C.c_int.from_address(record + O['REC_DISC'])
 
@@ -3605,7 +3813,7 @@ def test_a_restore_keeps_the_history_previous_walks_back_along(saved, gone):
     heard, seen = [name(i) for i in saved.history()], {name(i) for i in saved.seen()}
     lost = {None: None, 'a song heard': heard[1], 'the song playing': heard[-1]}[gone]
     if lost:
-        saved.fw.mock('fw_access', lambda path, *_: -1 if C.string_at(path) == lost else 0)
+        saved.missing(lost)
     restore(saved)
     want = [p for p in heard if p != lost] + ([name(saved.mcl.pos)] if gone == 'the song playing' else [])
     assert [name(i) for i in saved.history()] == want
@@ -3689,22 +3897,38 @@ def test_the_same_song_twice_restores_twice(saved):
     assert restore(saved) == 0 and saved.deques[saved.handle] == [a, b, a]
 
 
-def test_cue_tracks_of_one_file_restore_apart(saved):
-    rows = [saved.song(b'/m/image.flac', cue=(i * 60, (i + 1) * 60)) for i in range(3)]
+def test_cue_tracks_of_one_file_restore_apart(fw, saved):
+    path = b"/m/I'm an image.flac"
+    rows = [saved.song(path, cue=(i * 60, (i + 1) * 60)) for i in range(3)]
     saved.load(rows, 2)
     saved.mcl.type = LIBRARY
     saved.deques[saved.library][:] = rows[::-1]
     assert saved.set(1, ONE_PASS) == 1
     saved.checkpoint()
+    checks, queries = [], []
+
+    def query(db, sql, *args):
+        queries.append(C.string_at(sql))
+        return saved.by_path(db, sql, *args)
+
+    fw.mock('stock_dbquery_trampoline', query)
+    fw.mock('fw_access', lambda p, *_: checks.append(C.string_at(p)) or 0)
     assert restore(saved) == 2 and saved.deques[saved.handle] == rows
+    assert checks == [path]
+    assert len(queries) == 1 and queries[0].count(b"/m/I''m an image.flac") == 1
+    saved.missing(path)
+    before = len(fw.calls('fw_access'))
+    assert restore(saved) == -7 and saved.deques[saved.out] == rows  # leave the earlier load intact
+    assert len(fw.calls('fw_access')) == before + 1
 
 
-def test_a_missing_file_drops_its_song_and_the_rest_play(saved):
+@pytest.mark.parametrize('error', [errno.ENOENT, errno.ENOTDIR])
+def test_a_missing_file_drops_its_song_and_the_rest_play(saved, error):
     rows = full_queue(saved)
     saved.checkpoint()
     pos = saved.mcl.pos
     gone = (pos + 1) % 9
-    saved.fw.mock('fw_access', lambda path, *_: b'/%02d.' % gone in C.string_at(path))
+    saved.missing(paths(rows)[gone], error=error)
     at = restore(saved)
     assert len(saved.deques[saved.handle]) == 8 and rows[gone] not in saved.deques[saved.handle]
     assert saved.deques[saved.handle][at] == rows[pos] and sorted(saved.order()) == list(range(8))
@@ -3714,7 +3938,7 @@ def test_a_lost_current_track_starts_the_next_from_the_top(saved):
     rows = full_queue(saved)
     saved.checkpoint(44)
     order, cursor, pos = saved.order(), saved.s.cursor, saved.mcl.pos
-    saved.fw.mock('fw_access', lambda path, *_: b'/%02d.' % pos in C.string_at(path))
+    saved.missing(paths(rows)[pos])
     at = restore(saved)
     assert saved.deques[saved.handle][at] == rows[order[cursor + 1]]
     assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == saved.cue_start()
@@ -3723,8 +3947,28 @@ def test_a_lost_current_track_starts_the_next_from_the_top(saved):
 def test_all_lost_is_stocks(saved):
     full_queue(saved)
     saved.checkpoint()
-    saved.fw.mock('fw_access', lambda *_: -1)
+    saved.fw.mock('fw_access', saved.disk.access)
     assert restore(saved) == -7
+
+
+@pytest.mark.parametrize('large', [False, True], ids=['current track', 'second batch'])
+def test_a_card_read_error_preserves_the_whole_queue_for_the_next_start(fw, saved, large):
+    """Even a stock fallback could replace the queue by loading another list at boot."""
+    if large:
+        large_edited_queue(fw, saved)
+    else:
+        full_queue(saved)
+    saved.checkpoint(44)
+    rows, pos = list(saved.deques[saved.handle]), saved.mcl.pos
+    before, files = traversal(saved), saved.disk.files.copy()
+    saved.missing(paths(rows)[1000 if large else pos], error=errno.EIO)
+    assert restore(saved) == -1 and not fw.calls('stock_memory_trampoline')
+    assert not saved.deques[saved.handle] and not saved.deques[saved.out]
+    saved.save()
+    assert saved.disk.files == files
+    saved.missing()
+    assert restore(saved) == pos and saved.s.resume_elapsed == 44
+    assert saved.deques[saved.handle] == rows and traversal(saved) == before
 
 
 def test_a_song_off_the_library_comes_from_its_folder(saved):
@@ -3736,6 +3980,31 @@ def test_a_song_off_the_library_comes_from_its_folder(saved):
     saved.fw.mock('toolsLoadDirectory', lambda path, *_: asked.append(C.string_at(path)) or saved.fill(folder))
     assert restore(saved) == pos
     assert rows[8] in saved.deques[saved.handle] and asked == [b'/m/C']  # /m/C/08.flac's folder
+
+
+def test_a_folder_that_did_not_open_preserves_the_whole_queue(fw, saved):
+    """A song off the library whose folder's listing fails (stock's -1) is on the card all the same: the queue waits for
+    the next start whole, as after a read error, and isn't saved over without the folder's songs."""
+    rows = full_queue(saved)
+    saved.checkpoint(44)
+    pos, files = saved.mcl.pos, saved.disk.files.copy()
+    saved.deques[saved.library][:] = rows[:8]
+    folder = saved.deques.new(rows)
+    fw.mock('toolsLoadDirectory', lambda path, *_: -1)
+    assert restore(saved) == -1 and not fw.calls('stock_memory_trampoline')
+    assert not saved.deques[saved.handle] and not saved.deques[saved.out]
+    saved.save()
+    assert saved.disk.files == files
+    fw.mock('toolsLoadDirectory', lambda path, *_: saved.fill(folder))
+    assert restore(saved) == pos and saved.deques[saved.handle] == rows and saved.s.resume_elapsed == 44
+
+
+def test_a_folder_that_opens_empty_has_lost_its_songs(fw, saved):
+    rows = full_queue(saved)
+    saved.checkpoint(44)
+    saved.deques[saved.library][:] = rows[:8]
+    fw.mock('toolsLoadDirectory', lambda path, *_: 0)
+    assert restore(saved) >= 0 and saved.deques[saved.handle] == rows[:8]
 
 
 def test_interleaved_unindexed_tracks_visit_each_folder_once(saved):
@@ -3990,12 +4259,12 @@ def test_a_checkpoint_with_its_own_sum_right_is_still_ignored_when_it_is(saved, 
 
 
 def test_a_lost_current_track_with_none_left_after_it_starts_the_queue_s_first(saved):
-    full_queue(saved)
+    rows = full_queue(saved)
     saved.checkpoint(44)
     order, cursor = saved.order(), saved.s.cursor
     lost = order[cursor:]  # the current track and every one after it in the order
     assert 0 < cursor
-    saved.fw.mock('fw_access', lambda path, *_: any(b'/%02d.' % i in C.string_at(path) for i in lost))
+    saved.missing(*paths([rows[i] for i in lost]))
     assert restore(saved) == 0 and len(saved.deques[saved.handle]) == cursor
     assert saved.fw.calls('mclSetStartSeekTime')[-1][1][0] == saved.cue_start()
 
@@ -4832,14 +5101,14 @@ def test_a_reboot_for_bluetooth_abnormal_leaves_a_crash_log(fw, tmp_path):
     caller, rest = cmd[len(head):].split('"', 1)
     assert re.fullmatch(r'[0-9a-f]+', caller)
     assert rest == ('; echo "== dmesg"; dmesg | tail -n 200; '
-                    '[ -f /tmp/q2-demo.err ] && { echo "== stderr"; tail -n 60 /tmp/q2-demo.err; }; } '
-                    '> /mnt/data/q2-crash.log.tmp 2>&1; mv /mnt/data/q2-crash.log.tmp /mnt/data/q2-crash.log; sync')
+                    '[ -f /tmp/q2-demo.err ] && { echo "== stderr"; tail -n 60 /tmp/q2-demo.err; }; } 2>&1 '
+                    '| sed \'s#://.*#://...#\' > /mnt/data/q2-crash.log.tmp; mv /mnt/data/q2-crash.log.tmp /mnt/data/q2-crash.log; sync')
     # the command under sh: dmesg a stand-in of 250 lines, the paths moved here
     bin, err, uptime, log = tmp_path/'bin', tmp_path/'q2-demo.err', tmp_path/'uptime', tmp_path/'q2-crash.log'
     bin.mkdir()
     (bin/'dmesg').write_text('#!/bin/sh\nn=0; while [ $n -lt 250 ]; do n=$((n+1)); echo "[ $n.000000] line $n"; done\n')
     (bin/'dmesg').chmod(0o755)
-    err.write_text(''.join(f'rtk {i}\n' for i in range(70)))
+    err.write_text(''.join(f'rtk {i}\n' for i in range(69)) + 'Failed to open http://h/stream?u=me&t=SECRET.\n')
     uptime.write_text('41.23 80.11\n')
     shell = cmd.replace('/mnt/data/', f'{tmp_path}/').replace('/tmp/q2-demo.err', str(err)).replace('/proc/uptime', str(uptime))
     env = dict(os.environ, PATH=f'{bin}:' + os.environ['PATH'])
@@ -4849,7 +5118,7 @@ def test_a_reboot_for_bluetooth_abnormal_leaves_a_crash_log(fw, tmp_path):
     assert f'\n== reboot\nbluetooth abnormal: bt_initstatus -102, 41.23 s after boot, from 0x{caller}\n== dmesg\n' in out
     dmesg, stderr = out.split('== dmesg\n')[1].split('== stderr\n')
     assert dmesg.splitlines() == [f'[ {n}.000000] line {n}' for n in range(51, 251)]
-    assert stderr == ''.join(f'rtk {i}\n' for i in range(10, 70)) and not (tmp_path/'q2-crash.log.tmp').exists()
+    assert stderr == ''.join(f'rtk {i}\n' for i in range(10, 69)) + 'Failed to open http://...\n' and not (tmp_path/'q2-crash.log.tmp').exists()
     err.unlink()
     subprocess.run(['sh', '-c', shell], check=True, env=env)
     assert '== stderr' not in log.read_text() and log.read_text().endswith('line 250\n')  # no stderr file: no section

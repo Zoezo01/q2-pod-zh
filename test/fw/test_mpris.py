@@ -421,6 +421,20 @@ def test_only_the_bus_s_word_on_bluez_s_name_counts(car, name, sender):
     assert car.asked == ['RegisterPlayer', 'UnregisterPlayer']
 
 
+@pytest.mark.parametrize('message', [
+    Message('call', 'org.mpris.MediaPlayer2.Player', 'Pause'),
+    Message('signal', OBJECTS, 'InterfacesAdded', args=[('s', ADAPTER)]),
+    Message('signal', OBJECTS, 'InterfacesRemoved', args=[('o', ADAPTER)]),
+    Message('signal', OBJECTS, 'InterfacesRemoved', args=[('o', ADAPTER), ('s', MEDIA)]),
+    Message('signal', OBJECTS, 'InterfacesAdded', args=[('o', ADAPTER), ('a', [('s', MEDIA)])]),
+    Message('signal', OBJECTS, 'InterfacesRemoved', args=[('o', ADAPTER), ('a', [('o', MEDIA)])]),
+], ids=['other call', 'wrong path type', 'no interfaces', 'no array', 'no dictionary', 'wrong name type'])
+def test_an_unrecognised_call_or_malformed_adapter_signal_leaves_the_player_alone(car, message):
+    car.record = record('Playing', 5000, car.ms)
+    assert car.run(lambda: car.queue.append(message)) == [shown()] * 2
+    assert message in car.made and not car.sent and car.asked == ['RegisterPlayer', 'UnregisterPlayer']
+
+
 def test_a_player_bluez_released_is_registered_again(car):
     car.record = record('Playing', 5000, car.ms)
 

@@ -7,7 +7,7 @@
 # do not misrepresent their origin.
 #
 # "Contains the Diamond Sound Engine (DSE) by Diamond Bond,
-# https://github.com/DiamondBond/q2-pod"
+# https://github.com/DiamondBond/libdse"
 """The Diamond Sound Engine in plain Python, written from the white paper beside it.
 
 This reference shares no code with the player. Its tests cover both Room inputs

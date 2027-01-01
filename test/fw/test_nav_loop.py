@@ -1331,7 +1331,7 @@ def test_open_library_search_with_the_keys_gives_just_that_keyboard_the_wheel(fw
     assert not lockout.value
     assert not fw.calls('prev_quick_click') and not fw.calls('next_quick_click')
     _, kb, _ = typing(fw, on=0, ui=ui)
-    assert keys(KEY_NEXT, 100) == STOP and keys(KEY_CENTER, 100) == STOP
+    assert keys.press(KEY_NEXT, 100) == STOP and keys(KEY_NEXT) == STOP and keys(KEY_CENTER, 100) == STOP
     assert ui.clicks[-1] == (b'abc', EVT_CLICK)
     ui.emit(kb, EVT_DESTROY)
     ui.top = win
@@ -1467,18 +1467,50 @@ def test_centre_right_after_a_tap_types_that_key_and_a_tapped_suggestion_leaves_
     assert focus.value == before
 
 
-def test_turning_forward_passes_the_live_pinyin_suggestions_and_starts_over(fw, keys):
+@pytest.mark.parametrize('inactive', ['none', 'hidden', 'empty', 'strip'])
+def test_turning_forward_passes_the_live_pinyin_suggestions_and_starts_over(fw, keys, inactive):
     ui, kb, panel = typing(fw)
     focus = fw.var('kb_focus', C.c_void_p)
     strip = kb.add(W(ui, 'candidates', 'candidates', w=100))
     live = [strip.add(W(ui, 'button', name, text=text, w=40)) for name, text in (('ni', 'ni'), ('choice', '你'))]
-    strip.add(W(ui, 'button', 'unused', text='old')).visible = 0
+    if inactive == 'hidden':
+        strip.add(W(ui, 'button', 'unused', text='old')).visible = 0
+    elif inactive == 'empty':
+        strip.add(W(ui, 'button', 'unused', text=''))
+    elif inactive == 'strip':
+        strip.visible = 0
+        live = []
     panel.children[0].name = b'chinese'
     ui.emit(panel, EVT_VALUE_CHANGED)
     round_ = [key.p for line in panel.children[0].children for key in line.children] + [w.p for w in live]
     assert focus.value == round_[0]
     for key in round_[1:] + round_[:1]:
         assert keys(KEY_NEXT, 100) == STOP and focus.value == key
+
+
+def test_wheel_typing_leaves_a_key_under_the_finger_to_the_tap(fw, keys):
+    ui, kb, panel = typing(fw)
+    focus = fw.var('kb_focus', C.c_void_p)
+    fw.mock('window_manager_get_pointer_pressed', lambda *_: 1)
+    keys(KEY_NEXT)
+    keys(KEY_CENTER)
+    assert focus.value == kb.find(b'.').p and not ui.clicks
+    fw.mock('window_manager_get_pointer_pressed', lambda *_: 0)
+    assert keys(KEY_NEXT) == STOP and focus.value == kb.find(b'abc').p
+
+
+@pytest.mark.parametrize('step, target', [(KEY_PREV, b'.'), (KEY_NEXT, b'def')])
+def test_wheel_typing_keeps_arrow_presses_out_of_the_edit_after_the_first_letter(fw, keys, step, target):
+    ui, kb, _ = typing(fw)
+    assert keys(KEY_NEXT) == STOP and keys(KEY_CENTER) == STOP and ui.clicks == [(b'abc', EVT_CLICK)]
+    focus = fw.var('kb_focus', C.c_void_p)
+    # Stock's edit treats a wheel press as Left or Right. Only the release moves the highlight.
+    assert keys.press(step) == STOP and focus.value == kb.find(b'abc').p
+    assert keys(step) == STOP and focus.value == kb.find(target).p
+    assert keys.press(KEY_CENTER) == 0 and keys(KEY_CENTER) == STOP and ui.clicks[-1] == (target, EVT_CLICK)
+    assert len(fw.calls('stock_keydown_trampoline')) == 2
+    fw.mock('stock_keydown_trampoline', lambda *_: 5)
+    assert keys.press(step) == 5
 
 
 def test_wheel_typing_scrolls_through_all_rows_and_centre_clicks_the_key(fw, keys):
@@ -1529,6 +1561,7 @@ def test_wheel_typing_reaches_only_live_pinyin_candidates_and_returns_to_the_key
 @pytest.mark.parametrize('on, name', [(0, 'kb_default_t9'), (2, 'kb_default_t9'), (1, 'other_keyboard')])
 def test_wheel_typing_needs_a_saved_opt_in_and_the_shared_keyboard(fw, keys, on, name):
     ui, kb, panel = typing(fw, on, name=name)
+    assert keys.press(KEY_NEXT) == 0
     assert keys(KEY_NEXT) == 0 and keys(KEY_CENTER) == STOP and not ui.clicks
     assert keys(KEY_RETURN) == STOP and fw.calls('input_method_request')
 
@@ -1536,10 +1569,12 @@ def test_wheel_typing_needs_a_saved_opt_in_and_the_shared_keyboard(fw, keys, on,
 def test_wheel_typing_only_while_frontmost_and_lit(fw, keys):
     ui, kb, panel = typing(fw)
     ui.window('volume_dialog', 'dialog')
+    assert keys.press(KEY_PREV) == 0
     assert keys(KEY_CENTER) == 0 and not ui.clicks
     ui.top = kb
     lit = fw.var('g_backlight_status', C.c_ubyte)
     lit.value = 0
+    assert keys.press(KEY_NEXT) == 0
     keys(KEY_NEXT)
     keys(KEY_PLAY)
     assert len(fw.calls('stock_keyup_trampoline')) == 3
@@ -1547,7 +1582,7 @@ def test_wheel_typing_only_while_frontmost_and_lit(fw, keys):
     assert keys(KEY_CENTER) == STOP and ui.clicks == [(b'.', EVT_CLICK)]
     ui.emit(kb, O['EVT_DESTROY'])
     assert not fw.var('kb_focus', C.c_void_p).value
-    assert keys(KEY_NEXT) == 0  # even if a new window reuses the old address
+    assert keys.press(KEY_NEXT) == keys(KEY_NEXT) == 0  # even if a new window reuses the old address
     assert keys(KEY_CENTER) == STOP and len(ui.clicks) == 1
 
 
@@ -2074,6 +2109,21 @@ class Input:
 
 
 @pytest.mark.parametrize('first, second', [(KEY_CENTER, KEY_RETURN), (KEY_RETURN, KEY_CENTER)])
+def test_a_lost_release_does_not_leave_the_shortcut_holding_the_next_press(fw, stock_bytes, first, second):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=14)
+    keys.ui.window('playing_page')
+    keys(DOWN, first)
+    keys(DOWN, second, 90)
+    keys(UP, first, 30)
+    assert keys.stock == [(DOWN, first), (UP, first)]
+    keys(DOWN, first, 301)
+    keys(UP, first, 50)
+    assert keys.stock == [(DOWN, first), (UP, first)] * 2
+    assert not fw.calls('on_wm_tsmove_fun')
+
+
+@pytest.mark.parametrize('first, second', [(KEY_CENTER, KEY_RETURN), (KEY_RETURN, KEY_CENTER)])
 @pytest.mark.parametrize('reverse', [False, True])
 def test_centre_return_cancels_the_hold_and_toggles_quick_settings_after_both_releases(fw, stock_bytes, first, second, reverse):
     keys = Input(fw, stock_bytes)
@@ -2128,6 +2178,26 @@ def test_centre_return_opens_the_selected_page(fw, stock_bytes, value, page):
     assert opened == [page] and not fw.calls('on_wm_tsmove_fun')
 
 
+@pytest.mark.parametrize('target', [16, 22])
+@pytest.mark.parametrize('first, second', [(KEY_RETURN, KEY_CENTER), (KEY_CENTER, KEY_RETURN)])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_holding_the_shortcut_does_not_swallow_the_next_return_hold(fw, stock_bytes, target, first, second, reverse):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=target)
+    keys(DOWN, first), keys(DOWN, second, 70)
+    for _ in range(4):
+        keys(DOWN, first, 190), keys(DOWN, second, 10)
+    a, b = (second, first) if reverse else (first, second)
+    keys(UP, a, 10), keys(UP, b, 20)
+    assert fw.calls('navigator_to')
+    keys.stock.clear()
+    keys(DOWN, KEY_RETURN, 50)
+    for _ in range(4):
+        keys(DOWN, KEY_RETURN, 200)
+    keys(UP, KEY_RETURN, 30)
+    assert keys.stock == [(DOWN, KEY_RETURN)] * 5 + [(UP, KEY_RETURN)]
+
+
 def sound_gesture(fw, stock_bytes, target, **settings):
     keys = Input(fw, stock_bytes)
     ui = keys.ui
@@ -2160,19 +2230,24 @@ def test_centre_return_cycles_crossfeed_in_place_replacing_one_nonmodal_notice(f
 
 def test_centre_return_explains_when_the_other_headphone_effect_pauses_or_resumes(fw, stock_bytes):
     ui, config, press = sound_gesture(fw, stock_bytes, 19, CROSSFEED=2)
-    assert press() == 'Realistic Surround: On\nCrossfeed: Paused'
-    assert press() == 'Realistic Surround: Off\nCrossfeed: Medium'
-    assert press() == 'Realistic Surround: On\nCrossfeed: Paused'
+    assert press() == 'DSE: On\nCrossfeed: Paused'
+    assert press() == 'DSE: Off\nCrossfeed: Medium'
+    assert press() == 'DSE: On\nCrossfeed: Paused'
     config.values[b'CENTRERETURN'] = b'18'
-    assert press() == 'Crossfeed: Medium\nRealistic Surround: Paused'
+    assert press() == 'Crossfeed: Medium\nDSE: Paused'
     assert press() == 'Crossfeed: High'
-    assert press() == 'Crossfeed: Off\nRealistic Surround: On'
-    assert press() == 'Crossfeed: Low\nRealistic Surround: Paused'
+    assert press() == 'Crossfeed: Off\nDSE: On'
+    assert press() == 'Crossfeed: Low\nDSE: Paused'
     assert len(ui.top.children) == 1
     fw.mock('write_int_config', lambda *_: -1)
     assert press() == 'Could not save setting'
     fw.mock('write_int_config', lambda *_: 0)
     assert press() == 'Crossfeed: Medium'
+
+
+def test_centre_return_names_dse_alone_while_crossfeed_is_off(fw, stock_bytes):
+    _, _, press = sound_gesture(fw, stock_bytes, 19)
+    assert [press(), press()] == ['DSE: On', 'DSE: Off']
 
 
 def test_centre_return_explains_how_to_hear_smart_at_the_default_width(fw, stock_bytes):
@@ -2189,19 +2264,20 @@ def test_centre_return_width_and_dynamics_keep_the_percentage_and_each_other(fw,
     width = 256 | (17 << 3)
     assert shared['/tmp/q2crossfeed'] == width
     config.values[b'CENTRERETURN'] = b'21'
-    for level, name in [(1, 'Low'), (2, 'High'), (0, 'Off'), (1, 'Low')]:
+    for level, name in [(3, 'Auto'), (1, 'Low'), (2, 'High'), (0, 'Off'), (3, 'Auto')]:
         assert press() == 'Dynamics: ' + name
         assert shared['/tmp/q2crossfeed'] == width | (level << 9)
     config.values[b'CENTRERETURN'] = b'20'
     assert press() == 'Smart Width: Off'
     fw.mock('write_int_config', lambda *_: -1)
     assert press() == 'Could not save setting'
-    assert shared['/tmp/q2crossfeed'] == (17 << 3) | 512
+    assert shared['/tmp/q2crossfeed'] == (17 << 3) | (3 << 9)
     assert len(ui.top.children) == 1
 
 
 @pytest.mark.parametrize('case', ['single', 'successive', 'late', 'off', 'wake', 'dark', 'locked', 'game',
-                                  'prompt', 'keyboard', 'touch', 'animating', 'changed', 'other edge', 'ghost'])
+                                  'prompt', 'keyboard', 'touch', 'animating', 'changed', 'other edge', 'ghost',
+                                  'still dark', 'power held', 'boot key', 'boot guard', 'eaten key'])
 def test_centre_return_leaves_unrelated_presses_and_protected_screens_alone(fw, stock_bytes, st, case):
     keys = Input(fw, stock_bytes)
     Config(fw, CENTRERETURN=11 if case == 'off' else 14)
@@ -2223,6 +2299,16 @@ def test_centre_return_leaves_unrelated_presses_and_protected_screens_alone(fw, 
         keys.ui.animating = 1
     if case == 'touch':
         fw.mock('window_manager_get_pointer_pressed', lambda *_: 1)
+    if case == 'still dark':  # lit, before the UI loop has seen it
+        st('dark').value = 1
+    if case == 'power held':
+        fw.var('g_power_longkey', C.c_ubyte).value = 1
+    if case == 'boot key':
+        fw.var('g_ingore_bootkey_flag', C.c_ubyte).value = 1
+    if case == 'boot guard':
+        C.memset(O['BOOT_KEY_GUARD'], 1, 1)
+    if case == 'eaten key':  # a card game ended with Centre held: the key is still the game's
+        fw.var('addon__gm', Game).eat = 2  # GAME_CENTER
     keys(DOWN, KEY_CENTER)
     if case == 'other edge':
         keys(DOWN, KEY_PLAY, 20)
@@ -2236,8 +2322,42 @@ def test_centre_return_leaves_unrelated_presses_and_protected_screens_alone(fw, 
     if case != 'successive':
         keys(UP, KEY_CENTER, 50)
     assert not fw.calls('on_wm_tsmove_fun')
-    if case == 'off':
+    if case in ('off', 'still dark', 'power held', 'boot key', 'boot guard'):
         assert keys.stock == [(DOWN, KEY_CENTER), (DOWN, KEY_RETURN), (UP, KEY_RETURN), (UP, KEY_CENTER)]
+    if case == 'eaten key':
+        assert keys.stock == [(DOWN, KEY_RETURN), (UP, KEY_RETURN)]
+
+
+@pytest.mark.parametrize('woke_ago, presses, seen', [
+    (0, [(DOWN, KEY_RETURN, 0), (UP, KEY_RETURN, 700), (DOWN, KEY_RETURN, 100), (DOWN, KEY_CENTER, 50), (UP, KEY_RETURN, 20), (UP, KEY_CENTER, 20)],
+     [(DOWN, KEY_RETURN), (UP, KEY_RETURN)]),
+    (0, [(DOWN, KEY_RETURN, 0), (DOWN, KEY_CENTER, 600), (UP, KEY_RETURN, 10), (UP, KEY_CENTER, 10)],
+     [(DOWN, KEY_RETURN), (DOWN, KEY_CENTER), (UP, KEY_RETURN), (UP, KEY_CENTER)]),
+    (300, [(DOWN, KEY_CENTER, 0), (DOWN, KEY_RETURN, 250), (UP, KEY_RETURN, 30), (UP, KEY_CENTER, 50)],
+     [(DOWN, KEY_RETURN), (UP, KEY_RETURN)]),
+    (0, [(DOWN, KEY_CENTER, 0), (DOWN, KEY_PLAY, 20), (UP, KEY_PLAY, 30), (DOWN, KEY_RETURN, 50), (UP, KEY_RETURN, 30), (UP, KEY_CENTER, 50)],
+     [(DOWN, KEY_CENTER), (DOWN, KEY_PLAY), (UP, KEY_PLAY), (DOWN, KEY_RETURN), (UP, KEY_RETURN), (UP, KEY_CENTER)]),
+], ids=['Centre on a ghost Return', 'Centre late', 'Centre woke the screen', 'Centre was a rim press'])
+def test_centre_return_needs_two_real_presses_close_together(fw, stock_bytes, st, woke_ago, presses, seen):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=14)
+    if woke_ago:
+        st('woke_at', C.c_uint).value = keys.clock.now - woke_ago
+    for kind, key, after in presses:
+        keys(kind, key, after)
+    assert keys.stock == seen and not fw.calls('on_wm_tsmove_fun')
+
+
+def test_centre_return_works_again_135_ms_after_a_held_return_is_let_go(fw, stock_bytes):
+    keys = Input(fw, stock_bytes)
+    Config(fw, CENTRERETURN=15)
+    opened = []
+    for fn in ('navigator_to', 'navigator_to_with_context'):
+        fw.mock(fn, lambda path, *_: opened.append(C.string_at(path)))
+    keys(DOWN, KEY_RETURN), keys(UP, KEY_RETURN, 700)
+    keys(DOWN, KEY_CENTER, 90), keys(DOWN, KEY_RETURN, 46)  # 135 ms after the release's stamp, which is its time | 1
+    keys(UP, KEY_RETURN, 10), keys(UP, KEY_CENTER, 50)
+    assert opened == [b'systemset/sysset_page'] and not fw.calls('on_wm_tsmove_fun')
 
 
 @pytest.mark.parametrize('age, passes', [(0, True), (O['WHEEL_FRESH_MS'] - 1, True), (O['WHEEL_FRESH_MS'], False), (-5, True)])
@@ -2302,6 +2422,63 @@ def test_a_touch_shows_the_selection_again_as_it_lifts(fw, stock_bytes, st, lit,
     for t in ui.due('untouch'):
         ui.fire(timer=t)
     assert st('touch_mode').value == (not relit)
+
+
+def test_a_touch_landing_before_the_selection_is_back_shows_it_as_it_lifts(fw, stock_bytes, st):
+    ui, _ = list_ui(fw)
+    keys = Input(fw, stock_bytes, ui)
+    hide = fw.fn('navigation__hide_outline', None)  # ringnav_touch's
+    keys(O['EVT_POINTER_FIRST'], 0), hide(), keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    assert ui.due('untouch') and st('touch_mode').value == 1
+    keys(O['EVT_POINTER_FIRST'], 0, 5), hide()
+    assert not ui.due('untouch')
+    keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    for t in ui.due('untouch'):
+        ui.fire(timer=t)
+    assert st('touch_mode').value == 0
+
+
+def warning(fw, stock_bytes):
+    """Input on a screen lit at 42; seconds(n) is stock's countdown at n and the UI pass after it,
+    panel() the levels set."""
+    keys = Input(fw, stock_bytes)
+    fw.var('g_lightness', C.c_ubyte).value = 42
+    left, poll = fw.var('fw_ctx_g_backlight_time', C.c_int), fw.fn('dim_poll', None)
+
+    def seconds(n):
+        left.value = n
+        poll()
+
+    return keys, seconds, lambda: [a[0] for _, a in fw.calls('toolSetBackLight')]
+
+
+def test_a_touch_on_a_screen_just_gone_dark_goes_to_stock(fw, stock_bytes):
+    keys, seconds, panel = warning(fw, stock_bytes)
+    seconds(2)
+    fw.var('g_backlight_status', C.c_ubyte).value = 0  # stock's timeout, before the next UI pass
+    keys(O['EVT_POINTER_FIRST'], 0), keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    assert keys.stock == [(O['EVT_POINTER_FIRST'], 0), (O['EVT_POINTER_UP_BEFORE'] - 1, 0)]
+    assert panel() == [1] and not fw.calls('reset_poweroptions_timer')
+
+
+def test_a_finger_down_before_the_warning_lifts_without_waking_the_panel(fw, stock_bytes):
+    keys, seconds, panel = warning(fw, stock_bytes)
+    seconds(10)
+    keys(O['EVT_POINTER_FIRST'], 0)
+    seconds(3)
+    keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    assert keys.stock == [(O['EVT_POINTER_FIRST'], 0), (O['EVT_POINTER_UP_BEFORE'] - 1, 0)]
+    assert panel() == [1] and not fw.calls('reset_poweroptions_timer')
+    seconds(15)  # stock's countdown starting over
+    assert panel() == [1, 43]
+
+
+def test_a_button_pressed_while_the_waking_finger_is_down_still_acts(fw, stock_bytes):
+    keys, seconds, panel = warning(fw, stock_bytes)
+    seconds(2)
+    keys(O['EVT_POINTER_FIRST'], 0), keys(DOWN, KEY_PLAY, 10), keys(UP, KEY_PLAY, 10)
+    keys(O['EVT_POINTER_UP_BEFORE'] - 1, 0, 10)
+    assert keys.stock == [(DOWN, KEY_PLAY), (UP, KEY_PLAY)] and panel() == [1, 43]
 
 
 def test_a_card_game_takes_its_keys_but_not_the_musics(fw, stock_bytes):

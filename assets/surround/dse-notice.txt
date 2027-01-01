@@ -1,0 +1,25 @@
+Diamond Sound Engine™ (DSE). Copyright (c) 2026 Diamond Bond
+SPDX-License-Identifier: GPL-3.0-only
+
+Additional terms under GPLv3 section 7(b) and 7(c): preserve this notice
+and the line below in this material and in the Appropriate Legal Notices
+displayed by works containing it. Mark changed versions as changed, and
+do not misrepresent their origin.
+
+"Contains the Diamond Sound Engine (DSE) by Diamond Bond,
+https://github.com/DiamondBond/libdse"
+
+These terms apply to the DSE code that carries this notice, including
+the Studio and Spatial renderer, Spectral Contrast, the room loader,
+the room fitting scripts and the DSE 1.0 reference implementation.
+
+For independent implementations, the suggested credit is
+"Based on the Diamond Sound Engine".
+
+Studio and Spatial use Jon Francombe's IoSR Listening Room measurements
+from the University of Surrey. CC BY 4.0 covers the measurements and the
+adapted room responses. See studio-notice.txt and spatial-notice.txt for
+the sources and changes to each room.
+
+The firmware includes the GNU GPL version 3 in /etc/q2-pod-license.txt.
+https://github.com/DiamondBond/libdse/blob/main/LICENSE

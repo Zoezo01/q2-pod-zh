@@ -9,7 +9,7 @@
  * calls (0x5c8a60, 0x5c8bd4) and gives the last one on the line. A name without an escape or a
  * quote comes out as stock's decoder gave it. */
 #include <stddef.h>
-#include "peq.h" /* hex(), a hex digit's value */
+#include "peq.h" /* hex(), a hex digit's value; libc */
 
 /* The scan's name buffer is 129 bytes: the name, the newline and a NUL. A SSID is at most 32 bytes.
  */
@@ -62,5 +62,27 @@ char *wifi_name_close(const char *from) {
     if (last) return (char *)last;
     for (p = from; *p; p++)
         if (*p == '"') return (char *)p;
+    return NULL;
+}
+
+/* networkGetWifiResult's next scan row (bssid, frequency, signal, flags and name, a tab between
+ * them), in place of its fgets into 0x100 bytes. The network in range chooses the flags' length and
+ * the name's, and stock took each column up to a tab it didn't check for: the two numbers into 16
+ * bytes, the flags into 65. So a row without its four tabs, or with a column no real one has, is
+ * left out, and the flags are cut at 64 bytes: stock looks for WPA, WEP and [ESS] in them, and
+ * wpa_supplicant writes the security first. Skip empty flags. Open networks have [ESS]. */
+char *wifi_scan_row(char *row, int size, void *f) {
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        unsigned at[4], n = 0;
+        for (unsigned i = 0; line[i] && n < 4; ++i)
+            if (line[i] == '\t') at[n++] = i;
+        if (n < 4 || at[0] > 17 || at[1] - at[0] > 16 || at[2] - at[1] > 16) continue;
+        if (at[3] == at[2] + 1) continue;
+        line[at[2]] = line[at[3]] = 0;
+        const char *flags = line + at[2] + 1;
+        snprintf(row, (unsigned)size, "%s\t%.64s\t%s", line, flags, line + at[3] + 1);
+        return row;
+    }
     return NULL;
 }

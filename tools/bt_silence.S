@@ -1,6 +1,6 @@
 /*
  * bluealsa: keep the A2DP stream going with silence through a skip (docs/internals.md#bluetooth-aac).
- * tools/build.py (bt_silence) links this at BT_SILENCE, with BUDGET defined, and jumps here from
+ * tools/build.py (bt_silence) links this at BT_SILENCE, with BUDGET and STATE defined, and jumps here from
  * io_poll_and_read_pcm (0x4145b0): s0 its result, s1 the PCM, s2 the io state (frames 0x1c,
  * poll timeout 0x30, -1 or Drain's 100), s5 samples wanted, s6 the buffer, fp -1.
  *
@@ -89,7 +89,7 @@ read:
 6:  jr    $31
     nop
 
-.align 2
+/* Two words, 0 at first, in the program's writable LOAD: this code's own isn't. */
 .globl quiet
-quiet:  .word 0
-silent: .word 0
+quiet = STATE
+silent = STATE + 4

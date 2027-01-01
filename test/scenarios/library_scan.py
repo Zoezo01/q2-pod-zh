@@ -212,6 +212,7 @@ class QuickScanMachine(FileMocks,ScanMachine):
                     self.word(r+O['REC_TYPE'],4 if f'{path}/{n}' in self.tree else 8); self.word(r+O['REC_CREATED'],777); listing.append(r)
                     if cue:
                         for at,v in zip((O['REC_CUE_START'],O['REC_CUE_END']),cue): self.word(r+at,v)
+                        for at,v in zip((O['REC_TRACK'],O['REC_DISC']),cue[3:]): self.word(r+at,v)
                         for at in (O['REC_ALBUM'],O['REC_ARTIST'],O['REC_TITLE']): self.word(r+at,self.string(cue[2]))
             return self.returns(0)
         if not name.startswith('qs:'): return super().hook(u,address,size,unused)
@@ -268,6 +269,13 @@ assert m.update()==['update','update','insert','delete'] and [p for a,p in m.rea
 assert m.rows('id')==[1,2,3,5,6] and m.rows('name')==['1 2','One',"Two's",'1 1','1 1'] and m.rows('samprate')[0]==96000
 assert m.rows('filename')==["it's.flac",'One',"Two's",'z.mp3','new.mp3']; passed()
 assert m.update()==[] and not m.reads; passed()
+# A track number alone, a disc number alone and back to an unnumbered track.
+for track,disc in ((3,0),(0,0),(0,2),(0,0)):
+    m.cues['/mnt/mmc/sub/image.flac'][0]=(0,10,'One',track,disc)
+    assert m.update()==['update'] and not m.reads
+    assert m.db.execute('select track,cd_num from songtable where id=2').fetchone()==(track,disc)
+    assert m.update()==[] and not m.reads
+passed()
 # Saved Favourites and playlist entries stay stored, in order, including spoken-only lists.
 paths=['/mnt/mmc/pOdCaStS/Show/episode.mp3','/mnt/mmc/Music/song.flac',
        '/mnt/mmc/AUDIOBOOKS/chapter.mp3','/mnt/mmc/elsewhere/BOOK.M4B',

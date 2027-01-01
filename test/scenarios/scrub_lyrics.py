@@ -809,3 +809,22 @@ m.word(m.albums[1]+O['REC_ID'],0xffffffff); m.open(); assert cf_jump(m,0,1)==(1,
 m=CoverflowMachine(albums=3); m.open(); step_ticks(m,m.slide,(0,200,8),(50,120,8))
 set_motion(m,'coverflow_step',250,2); set_motion(m,'coverflow_step_fast',170,4); set_motion(m,'step',90,1)
 step_ticks(m,m.slide,(500,250,2),(50,170,4)); passed()
+
+
+# A time's seconds (toolsTimeConvert): the payload's reads every one that fits stock's buffer as stock's does, and a longer
+# one, from an .lrc, LRCLIB or a CUE sheet, comes back to its caller with the caller's registers.
+class TimeMachine(Machine):
+    def __init__(self,patched):
+        super().__init__(patched)
+        for n in ('strcpy@GLIBC_2.0','strchr@GLIBC_2.0'): self.handlers[syms[n]]='time:'+n[:6]
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,''); a,b=(u.reg_read(r) for r in REGS[:2])
+        if name=='time:strcpy': u.mem_write(a,self.raw(b)+b'\0'); return self.returns(a)
+        if name=='time:strchr': at=self.raw(a).find(bytes([b])); return self.returns(a+at if at>=0 else 0)
+        return super().hook(u,address,size,unused)
+    def seconds(self,text): return signed(self.call(address=syms['toolsTimeConvert'],args=(self.string(text),0,0,0),gap=0))
+ours,stock=TimeMachine(True),TimeMachine(False)
+for text in ('00:00','03:21.55','1:02:03','01:02:03.999','59','12.5','','.5',':',':07','7:','1:2:3:4','99:59.99','ar:Artist','00:01:02.12345678','1a2','0x10','-5','1.2:3','5:5a5.5','9999:59'):
+    assert ours.seconds(text)==stock.seconds(text),text; passed()
+for text,expected in (('2x and then a long note about how the chorus goes'*3,2),('1'*18,0),('0'*300+':01',1),('596523:14:07',0x7fffffff),('596523:14:08',0)):
+    assert ours.seconds(text)==expected,text; passed()  # the machine's call checks the caller's registers

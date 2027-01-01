@@ -51,7 +51,7 @@ Open **System settings → Backup & Reset**.
 - **Export Settings** saves `Q2 Pod Settings.q2` at the top of the SD card. The Q2 asks before replacing it. Copy the file to your computer to keep a second backup.
 - **Import Settings** checks the file before asking you to restart. Choose **Import** to apply the saved preferences and restart, or **Cancel** to keep your settings.
 
-The file carries appearance, wheel and button preferences, library views and playback options such as Gapless, Crossfade and Resume Songs. Each player keeps its own accounts, pairing, volume, gain, EQ files, power timers, charging settings, Home shortcut and card theme files. Music, ratings, playlists and apps stay where they are.
+The file carries appearance, wheel and button preferences, library views and playback options such as Gapless, Crossfade, Smooth Crossfade, the DSE room, Spectral Contrast and Resume Songs. It also saves Show Action Covers and each theme’s Blur, Popup Blur, Full Cover and Blurred Background choices, even when all four are off. Themes with no saved choices in the backup keep their settings on the receiving player. Older firmware may reject a backup with newer settings. Each player keeps its own accounts, pairing, volume, gain, EQ files, power timers, charging settings, Home shortcut and card theme files. Music, ratings, playlists and apps stay where they are.
 
 ## 2. Optional: Spotify
 

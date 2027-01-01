@@ -49,7 +49,9 @@ jobs:
         # ASan keeps about 0.8 MB for each test's load of fw.so until its process ends: one build, a few files a process
         run: |
           python3 -c 'import pathlib, sys; sys.path.insert(0, "test/fw"); import host; host.build(pathlib.Path(sys.argv[1]), host.flags())' "$RUNNER_TEMP/fw"
-          printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$RUNNER_TEMP/fw/fw.so" LD_PRELOAD="$(cc -print-file-name=libasan.so)" xargs -P "$(nproc)" -n 4 python3 -m pytest -q
+          # Separate bases keep parallel pytest sessions from unlinking the same pytest-current symlink.
+          printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$RUNNER_TEMP/fw/fw.so" ASAN="$(cc -print-file-name=libasan.so)" \
+            xargs -P "$(nproc)" -n 4 sh -c 'LD_PRELOAD="$ASAN" exec "$0" -m pytest -q --basetemp="${Q2_FW_LIBRARY%/*}/pytest-$$" "$@"' python3
       - name: Host suites  # build: only its checks that need no ZIP or build
         run: |
           export PATH="$PWD/test/coverage:$PATH"

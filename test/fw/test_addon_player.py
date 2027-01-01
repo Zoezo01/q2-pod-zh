@@ -829,6 +829,14 @@ def test_a_remove_under_advanced_play_keeps_its_play_next(fw, mcl, records):
     assert p.ask(b'y\nremove 1\n') == b'y ok\n' and p.paths() == [A, C3, D] and p.state()['upnext'] == '2,1'
 
 
+@pytest.mark.parametrize('pick, removed', [(2, 2), (2, 3), (3, 2), (3, 3)])
+def test_a_remove_keeps_play_next_only_if_its_occurrence_survives(fw, mcl, records, pick, removed):
+    p = Player(fw, mcl, records, paths=(A, B, C3, C3, D))
+    assert p.ask(b'x\nplaynext %d\n' % pick) == b'x ok\n' and p.state()['upnext'].startswith(f'{pick},')
+    assert p.ask(b'y\nremove %d\n' % removed) == b'y ok\n' and p.paths() == [A, B, C3, D]
+    assert fw.fn('playback_successor', C.c_int, C.c_int)(0) == (1 if pick == removed else 2)
+
+
 def named(p, i):
     """The song queue index i names: None for none (-1), its number when no row is there."""
     return None if i == -1 else p.paths()[i] if 0 <= i < len(p.paths()) else i

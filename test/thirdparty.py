@@ -25,6 +25,7 @@ from build import STARTUP
 # Headless Q2 framebuffer for the packaged q2startup. Report each page flip without
 # penalising the emulated decoder for running more slowly than a physical player.
 FRAMEBUFFER = r'''
+#include <grp.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -32,6 +33,10 @@ FRAMEBUFFER = r'''
 __attribute__((constructor)) static void player_only(void) { unsetenv("LD_PRELOAD"); }
 int clock_gettime(clockid_t id, struct timespec *t) { t->tv_sec = t->tv_nsec = 0; return 0; }
 int usleep(useconds_t delay) { return 0; }
+/* the namespace has root alone: the child's change of user, answered here */
+int setgroups(size_t n, const gid_t *groups) { return n != 0; }
+int setgid(gid_t id) { return id != 1000; }
+int setuid(uid_t id) { return id != 1000; }
 int ioctl(int fd, unsigned cmd, unsigned *v) {
     switch (cmd) {
     case 0x4600: /* FBIOGET_VSCREENINFO */
@@ -155,6 +160,11 @@ def main(argv):
         root = tmp/'root'
         subprocess.run(['unsquashfs', '-q', '-no-xattrs', '-d', root, build/'rootfs.squashfs'], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The stack guard (tools/thirdparty.py ARCH). OpenSSL's two empty engines have no function with an array.
+        bare = [f for name, files in thirdparty.INSTALL.items() if name in versions for f in files
+                if not f.endswith(('/capi.so', '/padlock.so')) and
+                not any(s[0] == '__stack_chk_fail' for s in thirdparty.Elf(root/f).undefined)]
+        expect('every replacement has the stack guard', not bare, ', '.join(bare))
         (root/'usr/libexec/qemu-binfmt').mkdir(parents=True, exist_ok=True)
         (root/'usr/libexec/qemu-binfmt/mipsel-binfmt-P').touch()
         tools = tmp/'tools'

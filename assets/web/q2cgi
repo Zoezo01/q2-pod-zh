@@ -336,6 +336,7 @@ case $name in
     done
     out=$up/out.$$
     trap 'rm -f "$out" 2>/dev/null' EXIT
+    trap 'exit 1' PIPE  # thttpd may close the reply pipe before fail writes. Still run the EXIT trap.
     # The one write. The closing boundary goes to the card with the file and is held against what it
     # must be (CR, LF and NUL made visible, as $() drops trailing LFs); a short or wrong ending is a
     # refused upload, never a file with bytes missing or added. dd with no count, from /dev/null,
@@ -343,6 +344,9 @@ case $name in
     # card, so power lost after the rename can't leave its name on bytes never written. A rename within
     # the card puts the file in place, so a reader never sees a half-written file, and a failed write
     # leaves none under its name.
+    # The transfer page's close ends thttpd, which started this, and then each `head`: one that wasn't
+    # there yet doesn't start.
+    kill -0 "$PPID" 2>/dev/null || fail 503 Closed
     head -c "$rest" > "$out" || fail 507 Full          # a write error here means the card filled
     fsize "$out"; [ "$sz" = "$rest" ] || fail 400 Bad  # the client stopped short
     vis() { tr '\r\n\0' '\1\2\3'; }

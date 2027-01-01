@@ -55,8 +55,8 @@ static struct {
     widget_t *view; /* main list's scroll view */
     int content;    /* height of its shown rows only */
     int pin;        /* home.stream holds PIN_APPS, PIN_GAMES or 0 for Streaming */
-    /* CUE tracks can share the same native image. */
-    unsigned caption_pos;
+    /* Tracks can share a cover, and the player can fill in the title after advancing. */
+    unsigned caption_key;
 } home __attribute__((section(".scratch")));
 extern int ipod_home(void), ipod_home_shown(void), pinned_shown(void), shortcut_is_app(void),
     home_shortcut_open(void *, event_t *), home_pinned_open(void *, event_t *), home_lib_on(void),
@@ -164,7 +164,8 @@ void *bar_blur(widget_t *win, widget_t *playing) {
     if (!win) win = bar_page(window_manager_get_top_window(window_manager()));
     if (!win) return 0;
     if (win == playing) return playing_blur();
-    if (win == cf.page && cf.screen == COVERS && fx.blurred) return fx.blur;
+    if (win == cf.page && fx.blurred && (cf.screen == COVERS || (fl.panel && card_theme_glass())))
+        return fx.blur;
     return home_blur(win);
 }
 /* A row's image: the theme's, or in the flat look the flat family's (tools/art.py flat_pane_*), the
@@ -317,7 +318,7 @@ static void box_filter(const unsigned char *data, unsigned stride, const unsigne
     }
 }
 
-static void *slant_image(widget_t *w, const char *url, unsigned paper);
+static void *slant_image(widget_t *w, const char *url, int clear);
 
 /* The landing and the way back take their own copy in screen order by columns.
  * Left can first need its frame and a texture twice the size in each direction.
@@ -330,7 +331,7 @@ unsigned *cf_player_art(widget_t *art, int size, int flat) {
     if (mem_available_kb() < MP4_SPARE_KB + (need + 255) / 256) return 0;
     unsigned original[64], *bitmap = original; /* bitmap_t */
     if (!flat) {
-        bitmap = slant_image(art, name, scheme()->paper & 255);
+        bitmap = slant_image(art, name, 0);
         if (!bitmap) return 0;
     } else if (widget_load_image(art, name, bitmap))
         return 0;
@@ -535,9 +536,9 @@ static void home_paint(canvas_t *canvas) {
     canvas_draw_image(canvas, home.frame, r, r);
 }
 
-/* Two opaque samples, halfway, rounding up. In each byte, OR minus half the differing
+/* Two samples, halfway, rounding up. In each byte, OR minus half the differing
  * bits gives the rounded average without a carry or borrow between colours. */
-HOT unsigned average(unsigned a, unsigned b) { return (a | b) - (((a ^ b) >> 1) & 0x7f7f7fu); }
+HOT unsigned average(unsigned a, unsigned b) { return (a | b) - (((a ^ b) >> 1) & 0x7f7f7f7fu); }
 
 /* a to b by k of 256, per channel */
 HOT unsigned lerp(unsigned a, unsigned b, unsigned k) {
@@ -562,10 +563,11 @@ HOT unsigned bilerp(const unsigned *tex, int t, float u, float v) {
  * SLANT_REFLECT_A/256 fading to the paper over SLANT_REFLECT_PCT of the column's height. Into d
  * (pitch pixels a row), side wide and rows high, from tex, the cover box filtered to t x t, twice
  * the art: each pixel is two half columns of two bilinear taps, the slanted edges by coverage.
- * test/coverflow.py */
+ * CF_CLEAR blends against zero for premultiplied RGB. Its alpha is the cover's share and
+ * the reflection's share after fading. */
 void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *tex, int t,
                   unsigned paper) {
-    unsigned bg = 0xff000000u | paper * 0x010101u;
+    unsigned bg = paper == CF_CLEAR ? 0 : 0xff000000u | paper * 0x010101u;
     float near = (float)side, far = side * SLANT_FAR / 256.f;
     for (int x = 0; x < side; ++x)
         for (int half = 0; half < 2; ++half) {
@@ -585,18 +587,22 @@ void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *te
                 if (cw == 256)
                     out = cover;
                 else {
-                    unsigned mirror = bg, mw = 0;
+                    unsigned mirror = bg, mw = 0, alpha = 0;
                     a = y > bot ? y : bot, b = y + 1 < bot + fade ? y + 1 : bot + fade;
                     if (b > a) {
                         q = (b - a) / 4;
                         unsigned s = average(bilerp(tex, t, u, t - (a + q - bot) * k),
                                              bilerp(tex, t, u, t - (b - q - bot) * k));
-                        mirror = lerp(
-                            bg, s, (unsigned)(SLANT_REFLECT_A * (1 - ((a + b) / 2 - bot) / fade)));
+                        alpha = (unsigned)(SLANT_REFLECT_A * (1 - ((a + b) / 2 - bot) / fade));
+                        mirror = lerp(bg, s, alpha);
                         mw = (unsigned)((b - a) * 256);
                     }
                     const unsigned w[4] = { cw, mw, 256 - cw - mw, 0 };
                     out = mw == 256 ? mirror : tap4(cover, mirror, bg, bg, w);
+                    if (!bg) {
+                        unsigned opacity = (cw * 255 + mw * alpha + 128) >> 8;
+                        out = (out & 0xffffffu) | (opacity << 24);
+                    }
                 }
                 unsigned *px = d + y * pitch + x;
                 *px = half ? average(*px, out) : out;
@@ -604,9 +610,9 @@ void slant_render(unsigned *d, int pitch, int side, int rows, const unsigned *te
         }
 }
 
-/* Classic's art over stock's flat cover, on the page's grey paper (a byte): slant.frame, rendered
+/* Classic's art over stock's flat cover, on the page's grey paper or clear over Blur, rendered
  * again only when the cover (its url, size and 8 x 8 of its pixels: the player writes every track's
- * cover to the same file, so its name tells none apart) or the paper changes. The one frame serves
+ * cover to the same file, so its name tells none apart) or the ground changes. The one frame serves
  * local Now Playing and Classic's source page (now_playing.c stream_ipod): the
  * key says whose cover it holds, so a page coming back redraws its own. Its layout (fixed
  * while the page is open) makes the art's widget taller
@@ -624,7 +630,7 @@ void coverflow_slant_close(void) {
     memset(&slant, 0, sizeof slant);
 }
 
-static void *slant_image(widget_t *w, const char *url, unsigned paper) {
+static void *slant_image(widget_t *w, const char *url, int clear) {
     static const unsigned char at[4][4] = BITMAP_RGBA_AT;
     unsigned bitmap[64]; /* bitmap_t */
     if (!url || !*url || widget_load_image(w, url, bitmap))
@@ -636,9 +642,10 @@ static void *slant_image(widget_t *w, const char *url, unsigned paper) {
                                     : 0;
     if (!data) return 0;
     int side = I(w, W_W), rows = I(w, W_H), t = 2 * side;
+    unsigned paper = scheme()->paper & 255;
     unsigned key =
         hash_bytes(fnv(FNV_SEED, (const unsigned char *)url), (const unsigned char *)bitmap, 8) ^
-        paper;
+        paper ^ ((unsigned)clear << 8);
     for (unsigned j = 1; j < 16; j += 2)
         for (unsigned i = 1; i < 16; i += 2)
             key = hash_bytes(key, data + bh * j / 16 * stride + bw * i / 16 * 4, 4);
@@ -654,7 +661,10 @@ static void *slant_image(widget_t *w, const char *url, unsigned paper) {
             for (int i = 0; i < t * t; ++i) tex[i] = 0xff000000u | paper * 0x010101u;
         box_filter(data, stride, at[format], bw, bh, tex + (t - ah) / 2 * t + (t - aw) / 2, t, aw,
                    ah, 0, aw, paper * 0x010101u);
-        slant_render(d, (int)(bitmap_get_line_length(slant.frame) / 4), side, rows, tex, t, paper);
+        slant_render(d, (int)(bitmap_get_line_length(slant.frame) / 4), side, rows, tex, t,
+                     clear ? CF_CLEAR : paper);
+        unsigned short *flags = (unsigned short *)((char *)slant.frame + 0xc);
+        *flags = (*flags & ~(1u | BITMAP_PREMULTI)) | (clear ? BITMAP_PREMULTI : 1);
         bitmap_unlock_buffer(slant.frame);
         slant.key = key;
     }
@@ -663,14 +673,20 @@ static void *slant_image(widget_t *w, const char *url, unsigned paper) {
     return slant.key == key ? slant.frame : 0;
 }
 
-void coverflow_slant(widget_t *w, canvas_t *canvas, unsigned paper) {
+void coverflow_slant(widget_t *w, canvas_t *canvas, void *blur) {
     if (coverflow_landing()) {
         land_art(w, canvas);
         return;
     }
-    void *frame = slant_image(w, widget_get_prop_str(w, "image", (void *)0), paper);
+    void *frame = slant_image(w, widget_get_prop_str(w, "image", (void *)0), blur != 0);
     if (frame) {
         int r[4] = { 0, 0, I(w, W_W), I(w, W_H) };
+        if (blur) { /* Replace stock's flat cover with the visible part of the page. */
+            int x = I(canvas, CANVAS_X), y = I(canvas, CANVAS_Y), old[4], src[4];
+            if (!clip_within(canvas, old, src, x, y, r[2], r[3])) return;
+            int dst[4] = { src[0] - x, src[1] - y, src[2], src[3] };
+            canvas_draw_image(canvas, blur, src, dst);
+        }
         canvas_draw_image(canvas, frame, r, r);
     }
 }
@@ -1124,7 +1140,7 @@ static void cover_forget(void) {
 /* The player's cover, else the Coverflow cache of the track's album (now_tag), else the theme's
  * pane or the placeholder. The player's files belong to the track whose path it copies to
  * g_lastcover_url after writing them, so right after a track change they count only once that is
- * this track. Runs whenever a window or the status bar paints (at least once a second), for Home
+ * this track. Runs when a window or the status bar paints and on the lit status bar tick, for Home
  * in Split, and reloads only when the track, the cover it can use or its parsed tags change;
  * home_repaint then shows the new art whole. A cover that pans is kept when the player's new file
  * holds the same picture (cover_same), and until that file is written when the new track is of the
@@ -1148,20 +1164,13 @@ void coverflow_home_art(widget_t *top) {
     const char *player = cover;
     if (card_home & CARD_HOME_ART) key = card_rules_art(&cover, key); /* a card theme's turn */
     /* A blurred panel also bakes in Light Mode, even on the same paper. */
-    unsigned paper = flat_page();
-    if (blurred_cover()) {
-        paper |= 1u << (24 + ipod_light());
-        key = hash_bytes(key, (const unsigned char *)&pos, sizeof pos); /* shared CUE path */
-    }
+    unsigned paper = flat_page(), caption = 0;
+    int blur = blurred_cover();
+    if (blur) paper |= 1u << (24 + ipod_light());
+    if (blur || glass_cover())
+        caption = fnv(album ^ pos, (const unsigned char *)now_tag(r, REC_TITLE));
     int same_paper = home.paper == paper;
-    if (key == home.key && same_paper) {
-        if (pos != home.caption_pos && glass_cover() && pane_covers()) {
-            if (!home.pane_timer) rearm(&home.pane_timer, pane_after, 0);
-            if (home.pane_timer) home.caption_pos = pos;
-        }
-        return;
-    }
-    home.caption_pos = pos;
+    if (key == home.key && same_paper) goto retained;
     home.key = key;
     unsigned held = cover == player && name && *name ? album : 0;
     if (!cover && !type && home.tw && held && held == home.album && same_paper) goto retained;
@@ -1220,11 +1229,15 @@ void coverflow_home_art(widget_t *top) {
                 ? HOME_COVER_Y - (320 - ch) - (fh - HOME_COVER) / 2
                 : (ch - fh) / 2;
     widget_move_resize(home.art, HOME_SPLIT_W + (HOME_PW - fw) / 2, y, fw, fh);
+    home.caption_key = caption;
     rearm(&home.repaint, home_repaint, 0);
     return;
 retained:
     /* The title and artist can change even when we reuse the same pixels. */
-    if (home.blur) rearm(&home.pane_timer, pane_after, 0);
+    if (caption != home.caption_key && (home.blur || glass_cover()) && pane_covers()) {
+        if (!home.pane_timer) rearm(&home.pane_timer, pane_after, 0);
+        if (home.pane_timer) home.caption_key = caption;
+    }
 }
 
 /* The art paints only inside its panel and the lists only left of it, so a sliding list
@@ -1286,8 +1299,10 @@ int coverflow_home_owns(widget_t *w) {
 /* Both menus' lists span outer, their rows and tap targets inner; labels start at x and end end
  * before the row's edge (Classic: before the chevron). */
 static void home_width(widget_t *w, int outer, int inner, int x, int end, int depth) {
+    int y = I(w, W_Y);
     if (!depth) {
         int mark = card_theme_home_mark();
+        y = theme()->home_top;
         if (mark == HOME_MARK_CHEVRON || mark == HOME_MARK_NONE) {
             if (x > 18) x = 18;
             if (mark == HOME_MARK_CHEVRON && end < 22) end = 22;
@@ -1296,8 +1311,18 @@ static void home_width(widget_t *w, int outer, int inner, int x, int end, int de
         } else if (mark == HOME_MARK_DOT && x < 39) {
             x = 39;
         }
+        /* home_list already caps the list and its scroll view at eight rows. */
+        if (compact_glass()) {
+            y = GLASS_MENU_TOP;
+            if (outer == HOME_SPLIT_W) {
+                /* Keep one column across palette changes. With the label's 2 px margins,
+                 * 125 px fit from x 36, leaving 4 px before the chevron at x 165. */
+                x = GLASS_MENU_TEXT - 2;
+                end = 24;
+            } else if (x < GLASS_MENU_TEXT)
+                x = GLASS_MENU_TEXT;
+        }
     }
-    int y = depth ? I(w, W_Y) : theme()->home_top;
     if (depth == 2 && P(w, W_PARENT) == home.view) {
         y = home.content;
         if (widget_get_visible(w)) home.content += I(w, W_H);
@@ -1415,7 +1440,7 @@ static void home_swap(widget_t *from, widget_t *to, int dx) {
     home_show(from, 0); /* only the shown list takes taps */
     /* A list still sliding goes to its rest first: push_x's goal, and where no push leaves it. */
     if (I(to, W_X)) widget_move_resize(to, 0, I(to, W_Y), I(to, W_W), I(to, W_H));
-    push_x(to, dx, &theme()->motion[MOTION_SWAP]);
+    push_x(to, dx, &motion_theme()->motion[MOTION_SWAP]);
     home_show(to, 1);
     bar_title_sync(home.win); /* the bar's text follows the list at once, not at its next second */
 }

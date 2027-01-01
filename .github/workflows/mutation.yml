@@ -98,7 +98,7 @@ jobs:
     # patch/*.c, a file at a time against its own tests, in test/cmut's sandbox (docs/building.md#c).
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * 0'
     runs-on: ubuntu-24.04
-    # A runner a file: all six in turn took 27 minutes on four desktop threads on two cores, as a
+    # A runner a file: the first six in turn took 27 minutes on four desktop threads on two cores, as a
     # runner has, and a runner is slower, so one runner could pass the hour. Alone, the longest
     # took 7 to 11 minutes (docs/building.md#c).
     timeout-minutes: 60
@@ -114,6 +114,7 @@ jobs:
           - {file: lockscreen, floor: 77}
           - {file: headset, floor: 92}
           - {file: visualizer, floor: 87}
+          - {file: onlinematch, floor: 79}
     env:
       FILE: ${{ matrix.file }}
       FLOOR: ${{ matrix.floor }}

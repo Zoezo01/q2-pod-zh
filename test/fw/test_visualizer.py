@@ -358,6 +358,18 @@ def test_no_crossing_in_reach_draws_from_the_start(fw):
     assert v.wave[0][0] == pytest.approx(0.3) and v.wave[1][W - 1] == pytest.approx(0.1) and drawn_from(v, 0)
 
 
+@pytest.mark.parametrize('bad', [100, -2e5, 1e30, -1e30, math.inf, -math.inf, math.nan])
+def test_a_sample_no_song_has_is_silence_on_the_scope(fw, bad):
+    """A damaged float file's: any size, or no number. The samples beside it, a very loud song's, draw as they are."""
+    v = vz(fw)
+    for i in range(N):
+        v.pcm[i][0], v.pcm[i][1] = (99.5, bad) if i % 3 else (bad, -99.5)
+    at = first_rising(v)
+    analyze(fw, SCOPE, 44100)
+    assert list(v.wave[0]) == [99.5 if (at + i) % 3 else 0 for i in range(W)]
+    assert list(v.wave[1]) == [0 if (at + i) % 3 else -99.5 for i in range(W)]
+
+
 def first_rising(v):
     """Where the scope starts: the first frame within reach, a whole wave from the end, whose mono mix is not
     negative after one whose is; else the first frame."""

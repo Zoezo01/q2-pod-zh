@@ -24,3 +24,9 @@ def test_stock_functions_take_stock_types():
         if name.endswith('_create') or name in ('window_manager', 'widget_factory', 'image_manager', 'input_method',
                                                  'font_manager'):
             assert ret != 'void *', name
+
+
+def test_the_stack_guard_s_files_are_the_payload_s_and_the_others_have_none():
+    """A file renamed or gone would lose its guard with nothing said."""
+    assert build.GUARDED <= {*build.NAVIGATION, *peq.UI_SOURCES}
+    assert build.guard('tags.c') == ['-fstack-protector'] and build.guard('stack_guard.c') == []

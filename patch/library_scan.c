@@ -78,10 +78,16 @@ static unsigned song_stamp(void *row, const char *path, unsigned len) {
         ls.last[len] = 0;
     }
     if (I(row, REC_CUE_START) || I(row, REC_CUE_END)) {
-        static const unsigned char text[] = { REC_NAME, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24 };
+        static const unsigned char text[] = { REC_NAME,  REC_TITLE, REC_ALBUM,       REC_ARTIST,
+                                              REC_GENRE, 0x20,      REC_ALBUM_ARTIST };
         for (unsigned i = 0; i < sizeof text; ++i)
             h = fnv(h, P(row, text[i])); /* 0: an empty one */
-        h = hash_bytes(h, (unsigned char *)row + 0x30, 4);
+        /* tags_refresh writes the year, track and disc. Keep the year-only stamp when
+         * neither number is set so unnumbered tracks need no update. */
+        int track = I(row, REC_TRACK), disc = I(row, REC_DISC);
+        int numbers[] = { I(row, 0x30), track, disc };
+        h = hash_bytes(h, (const unsigned char *)numbers,
+                       track || disc ? sizeof numbers : sizeof *numbers);
     } else
         h = hash_bytes(h, (unsigned char *)stat, sizeof stat);
     return h ? h : 1;
@@ -117,10 +123,10 @@ static int song_add(song_t **s, unsigned *n, unsigned *cap, song_t song) {
 static int row_known(void *ctx, int n, char **v, char **c) {
     for (int i = 0; i < 4; ++i)
         if (!v[i]) return 1;
-    unsigned id = (unsigned)atoi(v[0]);
-    return id >> 30 || !song_add(&ls.known, &ls.n, &ls.cap,
-                                 (song_t){ .key = song_key(v[1], atoi(v[2]), atoi(v[3]), 0, 0),
-                                           .id_or_path = id });
+    unsigned id = (unsigned)library_number(v[0]);
+    if (id >> 30) return 1;
+    unsigned long long key = song_key(v[1], library_number(v[2]), library_number(v[3]), 0, 0);
+    return !song_add(&ls.known, &ls.n, &ls.cap, (song_t){ .key = key, .id_or_path = id });
 }
 #define SONG_ROWS "select id,fileurl,time,time_end from songtable"
 
@@ -308,8 +314,9 @@ static int file_seen(const song_t *songs, unsigned n, unsigned long long key, un
 static int row_gone(void *ctx, int n, char **v, char **c) {
     if (toolsGetUserStop() || !v[0] || !v[1] || !v[2] || !v[3]) return 1;
     unsigned file;
-    unsigned long long key = song_key(v[1], atoi(v[2]), atoi(v[3]), &file, 0);
-    unsigned i = song_at(ls.known, ls.n, key), id = (unsigned)atoi(v[0]), sx[64], len = ls.root_len;
+    unsigned long long key = song_key(v[1], library_number(v[2]), library_number(v[3]), &file, 0);
+    unsigned i = song_at(ls.known, ls.n, key), id = (unsigned)library_number(v[0]);
+    unsigned sx[64], len = ls.root_len;
     while (i < ls.n && ls.known[i].key == key && (ls.known[i].seen || ls.known[i].id_or_path != id))
         ++i;
     if (i == ls.n || ls.known[i].key != key) return 0;

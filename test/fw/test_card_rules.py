@@ -366,6 +366,11 @@ def test_on_the_other_set_the_rows_take_its_boxes(page, line, name, want):
     assert page(line, t=COMPACT).box(name) == want
 
 
+def test_a_lock_screen_rule_leaves_now_playing_s_row_of_that_name(page):
+    p = page(b'hide scrlabel_artist', b'page saverscreen_page', b'hide scrlabel_title')
+    assert not p.ui.shown[p.w['scrlabel_artist']] and p.ui.shown.get(p.w['scrlabel_title'], 1)
+
+
 @pytest.mark.parametrize('line, shown, box', [
     (b'hide img_cover', 0, (194, 108, 165, 22)),  # another row's rule: as the asset has it
     (b'font label_ipod_quality 20', 0, (194, 108, 165, 22)),  # a font places nothing
@@ -422,6 +427,40 @@ def test_left_bars_and_times_keep_their_boxes_across_duration_changes(fw, page, 
     assert fw.fn('np_beside', C.c_int)() == 0
 
 
+@pytest.mark.parametrize('t, box, touch, track', [
+    (MINIMAL, (33, 252, 309, 4), (232, 44), (252, 4)),  # Luminous
+    (COMPACT, (18, 235, 339, 5), (226, 23), (235, 5)),  # Carbon
+    (MODERN, (28, 238, 319, 3), (226, 28), (238, 4)),  # After, held to four pixels
+    (MODERN, (20, 228, 335, 13), (226, 17), (230, 8)),  # Marquee, just below the slide
+    (COMPACT, (89, 238, 197, 52), (238, 52), (260, 8)),  # Monodeck already has a tall target
+])
+def test_a_thin_track_keeps_room_to_seek_without_taking_the_slide(fw, page, t, box, touch, track):
+    x, y, w, h = box
+    p = page(f'move slider_play {x} {y}'.encode(), f'size slider_play {w} {h}'.encode(), t=t)
+    for scrub in (0, 1, 0):
+        fw.fn('np_fill', None, C.c_int)(scrub)
+        assert p.box('slider_play') == (x, touch[0], w, touch[1])
+        size = p.ui.ints[p.w['slider_play'], b'bar_size']
+        assert (touch[0] + (touch[1] - size) // 2, size) == track
+
+
+@pytest.mark.parametrize('line, layout, beside', [(b'volume beside', 0, 1), (b'volume beside', 1, 0),
+                                                  (b'volume beside', 2, 0), (b'volume loud', 0, 0)])
+def test_the_bar_s_size_and_volume_beside_stay_on_left(fw, page, line, layout, beside):
+    p = page(line, b'size slider_play 120 5', NPCENTRED=layout)
+    assert fw.fn('card_volume_beside', C.c_int)() == beside
+    limit = fw.fn('card_bar_limit', C.c_int, C.c_void_p)(p.w['slider_play'])
+    assert limit == (p.box('slider_play')[3] if layout else 5)
+
+
+@pytest.mark.parametrize('line, box', [(b'move slider_vol 20 100', (20, 130, 243, 4)),
+                                       (b'size slider_vol 100 20', (66, 283, 100, 4))])
+def test_the_volume_bar_takes_a_move_or_a_size_alone(fw, page, line, box):
+    page(line)
+    bar = (C.c_int * 4)(66, 283, 243, 4)  # over the progress bar, the window 30 px down
+    assert fw.fn('card_rules_vol', C.c_int, C.c_void_p, C.c_int)(bar, 30) == 1 and tuple(bar) == box
+
+
 def test_a_hidden_art_hides_its_glyph_through_np_theme(fw, page):
     """Modern shows the play-state glyph (np_state_op 255): over a hidden art it would be an orphan, and the art's tap."""
     p = page(b'hide img_cover', t=MODERN)
@@ -429,6 +468,18 @@ def test_a_hidden_art_hides_its_glyph_through_np_theme(fw, page):
     assert p.ui.shown[p.w['img_playstate']] == 0 and p.calls('widget_set_sensitive', 'img_playstate') == [0]
     fw.fn('np_theme', None)()  # a Theme change: still clear
     assert p.calls('widget_set_opacity', 'img_playstate')[-1] == 0
+
+
+@pytest.mark.parametrize('base, flag, extra, want', [
+    (COMPACT, b'playing state off', (), 0),
+    (MODERN, b'playing state off', (), 0),
+    (MINIMAL, b'playing state on', (), 255),
+    (MODERN, b'playing state on', (b'hide img_cover',), 0),
+])
+def test_playing_state_controls_glyph_opacity_without_disabling_tap(page, base, flag, extra, want):
+    p = page(flag, *extra, t=base)
+    assert p.calls('widget_set_opacity', 'img_playstate')[-1] == want
+    assert p.calls('widget_set_sensitive', 'img_playstate') == ([0] if extra else [])
 
 
 def test_the_heart_moves_before_its_fill(page):
@@ -451,6 +502,16 @@ def parents(fw, ui):
     return move
 
 
+@pytest.mark.parametrize('refused', ['remove', 'add'])
+def test_a_quality_label_that_cannot_leave_the_slide_stays_within_it(fw, page, ui, refused):
+    fw.mock('widget_remove_child', lambda *_: int(refused == 'remove'))
+    fw.mock('widget_add_child', lambda parent, *_: int(parent == ui.top))
+    p = page(b'move label_ipod_quality 5 320')
+    attempts = [a[0] for _, a in fw.calls('widget_add_child') if a[1] == p.w[QUALITY]]
+    assert attempts == ([] if refused == 'remove' else [p.win, p.w['view_album']])
+    assert p.box(QUALITY) == (5, 164, 165, 22)
+
+
 @pytest.mark.parametrize('layout, y, top', [(0, 150, 150), (0, 200, 240), (0, 320, 268), (32, 320, 298)])
 def test_left_quality_below_the_slide_keeps_its_origin_and_fits_the_window(page, parents, layout, y, top):
     p = page(f'move label_ipod_quality 5 {y}'.encode(), NPCENTRED=layout)
@@ -470,6 +531,7 @@ def test_only_a_theme_request_pins_centred_buttons_above_the_slide(fw, card, st,
     ui.resize(now.win, 375, height)
     ui.place(now.col, 0, 0, 375, height - 35)
     ui.place(now.slide, 0, 0, 375, height - 95)
+    ui.place(now.slider, 83, height - 44, 209, 44)
     parents(now.cover, now.art_page)
     quality = ui.widget(now.win, QUALITY, 20, 298, 335, 22)
     ui.shown[quality] = 0
@@ -486,7 +548,33 @@ def test_only_a_theme_request_pins_centred_buttons_above_the_slide(fw, card, st,
     assert ui.box(now.dots) == (0, min(303, height - 10), 375, 10)
     assert ui.box(now.col)[3] == min(313, height) and ui.box(now.slide)[3] == height - 95
     fw.fn('np_fill', None, C.c_int)(1)
-    assert ui.box(now.slider) == (40, 270, 180, 4) and ui.ints[now.slider, b'bar_size'] == 4
+    touch = (40, 250, 180, 44) if height == 320 else (40, 254, 180, 36)
+    assert ui.box(now.slider) == touch and ui.ints[now.slider, b'bar_size'] == 4
+
+
+@pytest.mark.parametrize('case', ['pinned', 'slide', 'offset', 'refused'])
+def test_playing_icons_slide_moves_centred_labels_inside_art_page(fw, card, st, ui, mcl, parents, case):
+    card.files[DST] = rules(b'playing lock centred', b'playing icons keep',
+                            b'playing icons slide' if case != 'pinned' else b'',
+                            b'move scrlabel_title 124 77', b'size scrlabel_title 196 30',
+                            b'move scrlabel_artist 124 109', b'size scrlabel_artist 196 18',
+                            b'move label_ipod_album 124 230', b'size label_ipod_album 196 18')
+    theme(fw, st, MINIMAL, NPCENTRED=1)
+    now = Now(fw, ui, mcl, st, opened=False)
+    ui.resize(now.win, 375, 320)
+    x, y = (5, 7) if case == 'offset' else (0, 0)
+    ui.place(now.col, x, y, 375, 225)
+    ui.place(now.slide, 0, 0, 375, 225)
+    ui.place(now.art_page, 0, 0, 100, 100)  # the asset before its first layout
+    parents(now.cover, now.art_page)
+    artist = ui.widget(now.win, 'scrlabel_artist', 0, 0, 196, 18)
+    if case == 'refused':
+        fw.mock('widget_remove_child', lambda *_: 1)
+    assert now.open() == 41
+    target = now.art_page if case in ('slide', 'offset') else now.win
+    assert ui.parent(now.title) == target and ui.box(now.title) == (124 - x, 77 - y, 196, 30)
+    assert ui.parent(artist) == target and ui.box(artist) == (124 - x, 109 - y, 196, 18)
+    assert ui.parent(now.album) == now.win and ui.box(now.album) == (124, 230, 196, 18)
 
 
 @pytest.mark.parametrize('t', [MINIMAL, MODERN], ids=['minimal', 'modern'])
@@ -595,6 +683,24 @@ def test_full_height_boxes_fit_the_open_layout(fw, card, ui, mcl, st, layout, sl
     assert now.open() == 41
     assert ui.box(now.lrc) == (24, 0, 327, lyric_h)
     assert ui.box(loc) == (24, 128, 327, slide_h - 128)
+
+
+@pytest.mark.parametrize('lines, boxes, inks', [
+    ((b'move scroll_lrc 12 7', b'move view_info 24 8'), [(12, 7, 363, 171), (12, 78, 363, 28), (24, 8, 225, 16)],
+     [0, 0]),
+    ((b'color scroll_lrc #abcdef', b'color view_info #234567'), [(0, 10, 225, 178), (0, 73, 225, 28), (75, 0, 225, 16)],
+     [0xffabcdef, 0xff234567]),
+], ids=['move', 'colour'])
+def test_lyrics_and_info_take_a_move_or_a_colour_alone(fw, card, ui, mcl, st, lines, boxes, inks):
+    card.files[DST] = rules(*lines)
+    theme(fw, st, MODERN)
+    now = Now(fw, ui, mcl, st, opened=False)
+    ui.resize(now.slide, 375, 186)
+    msg = ui.widget(now.lyric, 'label_lyricmsg', 0, 73, 225, 28)
+    album = ui.widget(ui.widget(now.slide, 'view_info', 0, 0, 100, 100), 'label_album', 75, 0, 225, 16)
+    assert now.open() == 41
+    assert [ui.box(w) for w in (now.lrc, msg, album)] == boxes
+    assert [ui.ints.get((w, b'_final'), 0) & 0xffffffff for w in (msg, album)] == inks
 
 
 @pytest.mark.parametrize('late', [False, True])
@@ -778,7 +884,7 @@ def lock(fw, card, *lines, t='minimal', **config):
     return win
 
 
-@pytest.mark.parametrize('t', ['minimal', 'modern'])
+@pytest.mark.parametrize('t', ['minimal', 'modern', 'compact'])
 def test_lock_rules_run_after_big_clock(fw, card, t):
     win = lock(fw, card, b'hide label_battery', b'move view_timeinfo 0 400', b'move img_slide -9 0', b'hide view_playinfo',
                t=t, LOCKCLOCK=1, BATTERY=1)
@@ -1102,8 +1208,9 @@ def test_homeart_keeps_positional_numbers_over_jpegs(fw, art, cr_fields):
     (picture(size=(1 << 20) + 1), False),  # over 1 MB
     (picture(marker=0xc4), False),  # no frame header: a JPEG it can't size
     (picture(0, 64), False),  # a frame with no width
+    (picture(64, 0), False),  # nor one with no height
     (PNG, False), (b'GIF89a' + bytes(40), False), (None, False),  # not a JPEG, or no file
-], ids=['caps', 'progressive', 'wide', 'tall', 'heavy', 'unsized', 'empty', 'png', 'gif', 'none'])
+], ids=['caps', 'progressive', 'wide', 'tall', 'heavy', 'unsized', 'empty', 'flat', 'png', 'gif', 'none'])
 def test_art_refuses_what_it_cant_size_or_holds_too_big(fw, art, data, shown):
     """A refused turn shows what Home shows with no homeart: the art is never decoded."""
     a = art(b'homeart 5 j', {} if data is None else {1: data})
@@ -1136,6 +1243,15 @@ def test_one_picture_over_turns_stays_loaded(fw, art):
     a = art(b'homeart 3 j', {1: picture()})
     assert [a.paint(t) for t in (0, 3000, 6000)] == [1, 1, 1]
     assert [what for what, _ in a.events if what != 'open'] == ['unload', 'load']  # coverflow_home_art's, before its load
+
+
+def test_a_picture_moved_between_turns_unloads_the_old_file(fw, art):
+    """The same number, now in .q2: the picture held is the old folder's."""
+    a = art(b'homeart 3 j', {1: picture()})
+    assert a.paint(0) == 1
+    a.events.clear()
+    a.h.card.files['/mnt/mmc/.q2/images/art01.jpg'] = a.h.card.files.pop(PICTURE % (1, 'jpg'))
+    assert a.paint(3000) == 1 and a.events == [('unload', 'art01.jpg')]
 
 
 def test_a_card_s_picture_is_no_track_s_cover(fw, mcl, art):

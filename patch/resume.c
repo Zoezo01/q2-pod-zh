@@ -160,7 +160,7 @@ void resume_checkpoint(void) {
     unsigned at, n;
     int sec, total;
     void *r = queue_now(&at, &n);
-    if (!r || listen_key(r) != st.rs_key) return;
+    if (!r || listen_key(r) != st.rs_key || I(r, REC_CUE_END) != st.rs_end) return;
     if (player_playtime_and_length(&sec, &total) >= 0 && total > 0)
         spot_save(sec);
     else if (mclGetPlayStatus() == 1)
@@ -176,16 +176,30 @@ int resume_held(void) {
     return sec >= RESUME_EDGE_S && sec < st.rs_total - RESUME_EDGE_S;
 }
 
+/* The whole file and its first CUE track share a listen_key. Only the track has an end. */
+void resume_when_playing(unsigned key, int end, int sec) {
+    st.rs_go = sec;
+    st.rs_go_key = key;
+    st.rs_go_end = end;
+    st.rs_go_at = (unsigned)time_now_ms();
+}
+
 /* A load of the file playing, from another list: back to this second once it starts over. */
 void resume_return(void) {
     int sec, total;
-    st.rs_go = player_playtime_and_length(&sec, &total) < 0 ? st.rs_sec : sec;
-    st.rs_go_key = st.rs_key;
-    st.rs_go_at = (unsigned)time_now_ms();
+    if (player_playtime_and_length(&sec, &total) < 0) sec = st.rs_sec;
+    resume_when_playing(st.rs_key, st.rs_end, sec);
 }
 
 /* A confirmed restart: a stop before it doesn't send it back to the place. */
 void resume_restart(void) { st.rs_stopped = 0; }
+
+/* The file may have changed since the place was saved. Only its own end has a margin:
+ * the last seconds before another chapter are still playable. */
+static int resume_target(int sec, int total) {
+    int limit = st.rs_end ? total : total - RESUME_EDGE_S;
+    return sec > 0 && sec < limit ? sec : 0;
+}
 
 /* Once a second from the UI loop: a long track saves its place and, when it starts playing near
  * its beginning, jumps to the saved one. A spoken CUE track saves its file's place but jumps only
@@ -211,9 +225,12 @@ void resume_poll(void) {
     }
     unsigned key = listen_key(r);                   /* a CUE image's tracks share one path */
     if (now - st.rs_go_at > 8000) st.rs_go_key = 0; /* a Resume row's chapter never came */
-    if (key != st.rs_key) {
+    if (key != st.rs_key || I(r, REC_CUE_END) != st.rs_end) {
         if (st.rs_long && !st.rs_pending) spot_save(st.rs_sec);
+        /* Even a spoken track ends a listen. Keep a private mark already on the new song. */
+        if (key != st.ls_key) st.ls_key = 0;
         st.rs_key = key;
+        st.rs_end = I(r, REC_CUE_END);
         st.rs_long = st.rs_stopped = 0;
         st.rs_settle = 1;
         return;
@@ -223,7 +240,6 @@ void resume_poll(void) {
         st.rs_spoken = spoken(P(r, REC_PATH));
         st.rs_file = fnv(FNV_SEED, P(r, REC_PATH));
         st.rs_cue = I(r, REC_CUE_START);
-        st.rs_end = I(r, REC_CUE_END);
         int book = st.rs_cue || st.rs_end; /* music CUE images are left alone */
         int min = resume_min();            /* Q2POD RESUMEMIN, 0 for Off */
         st.rs_long = book ? st.rs_spoken : (min && total >= min * 60) || st.rs_spoken;
@@ -242,16 +258,17 @@ void resume_poll(void) {
             st.rs_sec >= RESUME_EDGE_S && st.rs_sec < st.rs_total - RESUME_EDGE_S)
             st.rs_pending = st.rs_sec;
     }
-    /* A file may have been replaced at the same path. Check even while waiting for Play,
-     * as the reported length can settle after the saved place was read. */
-    if (st.rs_pending < 0 || st.rs_pending >= total - RESUME_EDGE_S) st.rs_pending = 0;
-    if (st.ch_key == key) st.rs_pending = 0;
+    /* The reported length can settle while waiting for Play. */
+    st.rs_pending = resume_target(st.rs_pending, total);
+    if (st.ch_key == key && st.ch_end == st.rs_end) st.rs_pending = 0;
     st.ch_key = 0; /* once: a later start of the file still goes to its place */
     /* A listen: half the track or LISTEN_MAX_S heard, seeks and pauses aside; a repeat starts over.
      * It scrobbles then too, or with [SCROBBLE] PERCENT once that share of it is heard (of all but
      * its last 2 s, which a poll a second apart may not see). */
     if (!st.rs_pending && !st.rs_spoken) {
-        if (key != st.ls_key || (sec < 2 && st.ls_sec > LISTEN_MIN_S)) {
+        /* A short repeat can wrap before a poll sees more than LISTEN_MIN_S. */
+        int wrap = total > LISTEN_MIN_S && st.ls_sec >= total - 2;
+        if (key != st.ls_key || (sec < 2 && (st.ls_sec > LISTEN_MIN_S || wrap))) {
             st.ls_key = key;
             st.ls_sec = sec;
             st.ls_heard = st.ls_done = st.ls_sent = 0;
@@ -276,10 +293,10 @@ void resume_poll(void) {
     }
     if (!st.rs_long) return;
     st.rs_total = total;
-    if (key == st.rs_go_key) { /* a Resume row's chapter, the playing one too, once it starts */
-        if (sec < 1 || sec >= RESUME_START_S) return; /* the old position until it does */
+    if (key == st.rs_go_key && st.rs_end == st.rs_go_end) {
+        if (sec < 1 || sec >= RESUME_START_S) return; /* the old position until it starts */
         st.rs_go_key = 0;
-        st.rs_pending = st.rs_go;
+        st.rs_pending = resume_target(st.rs_go, total);
     }
     if (st.rs_pending) {
         if (sec < 1) return; /* not playing yet: a paused boot resume waits for Play */

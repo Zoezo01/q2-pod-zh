@@ -19,9 +19,11 @@ work, root, aud = build/'hci_natural', build/'hci_natural'/'root', build/'hci_na
 STOP, NEXT = 0xb122b0, 0xb12228  # the stop flag; the preload's state
 TOUCH_NOTSUPPORT, COLD_PATH = 0x423548, 0x421a9c
 LAVF_CHECK, LAVF_PREFERRED, FREE_PRELOAD = 0x4af9b4, 0x4b038c, 0x42aa0c  # lavf's check; from the preferred one, stock's first try; the thread's free of its context
+DICT_SET, FLAC_COMMENT = 0x6eba94, 0x491dd8  # av_dict_set; back from it, in the FLAC reader's comment loop
 SECONDS, RATE = 5, 44100
 N = SECONDS * RATE
 LONG_SECONDS = 10
+OLD_READERS = 0x49f86c, 0x4a0ddc  # demux_mov.c's and demux_realaud.c's open
 LONG_N = LONG_SECONDS * RATE
 SEEKS = (('s44', 44100, 215 * 4096 + 3000, 4096), ('s1152', 44100, 765 * 1152 + 700, 1152), ('s96', 96000, 8 * 96000 + 2000, 4096),
          ('s192', 192000, 5 * 192000 + 3000, 8192))
@@ -38,14 +40,51 @@ def setup():
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'anoisesrc=d={SECONDS}:c=pink:r={RATE}:seed={seed}:a=0.4',
                         '-ac', '2', '-c:a', 'pcm_s16le', aud/f'{name}.wav'], check=True)
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', aud/f'{name}.wav', '-c:a', 'flac', aud/f'{name}.flac'], check=True)
+    def iso(tracks, frames=8, form=2, surround=0):  # an SACD image: its contents, the lists of its tracks, and frames of noise (75 a second); then a multichannel area's
+        rng, start = random.Random(8), 523
+        be, sector = lambda *v: struct.pack(f'>{len(v)}I', *v), lambda b: b.ljust(2048, b'\0')
+        def frame(at):
+            data = rng.randbytes(9408)
+            time = bytes([at // 4500, at // 75 % 60, at % 75])
+            out = sector(bytes([1 << 5 | 1 << 2, 0x90 | 2040 >> 8, 2040 & 255]) + time + data[:2040])
+            for i in range(2040, 9408, 2042):
+                part = data[i:i + 2042]
+                out += sector(bytes([1 << 5, 0x10 | len(part) >> 8, len(part) & 255]) + part)
+            return out
+        times = lambda every: b''.join(bytes([t // 4500, t // 75 % 60, t % 75, 0]) for t in every).ljust(0x3fc, b'\0')
+        master = bytearray(sector(b'SACDMTOC\1\x14'))
+        master[0x40:0x44], master[0x54:0x56] = be(520), b'\0\3'
+        if surround: master[0x48:0x4c], master[0x56:0x58] = be(start + tracks * frames * 5), b'\0\3'
+        def area(kind, channels, tracks):
+            toc = bytearray(sector(kind + b'\1\x14\0\3'))
+            toc[0x15], toc[0x20], toc[0x45] = form, channels, tracks
+            toc[0x48:0x50] = be(start, start + tracks * frames * 5 - 1)
+            places = sector(b'SACDTRL1' + be(*(start + i * frames * 5 for i in range(tracks))).ljust(0x3fc, b'\0') + be(*[frames * 5] * tracks))
+            lengths = sector(b'SACDTRL2' + times(i * frames for i in range(tracks)) + times([frames] * tracks))
+            return bytes(toc) + places + lengths
+        return (bytes(510 * 2048) + bytes(master) + sector(b'SACDText') * 8 + sector(b'SACD_Man') + area(b'TWOCHTOC', 2, tracks) +
+                b''.join(frame(i) for i in range(tracks * frames)) + (area(b'MULCHTOC', 6, surround) if surround else b''))
+    (aud/'disc.iso').write_bytes(iso(3))
+    (aud/'both.iso').write_bytes(iso(3, surround=2))
+    (aud/'tracks.iso').write_bytes(iso(40, frames=2))
+    (aud/'empty.iso').write_bytes(iso(0))
+    (aud/'cut.iso').write_bytes(iso(3)[:520 * 2048 + 1000])
+    (aud/'format.iso').write_bytes(iso(3, form=0))
     for name in 'junk.flac', 'junk.dff', 'junk.iso':
         (aud/name).write_bytes(random.Random(1).randbytes(200000))
     (aud/'empty.flac').write_bytes(b'')
+    # what libavformat refuses and MPlayer's own readers took: an MP4 whose compressed header is empty, and a RealAudio file of version 5
+    (aud/'mov.m4a').write_bytes(b'\0\0\0\x18moov\0\0\0\x10cmov' + bytes(8) + b'\0\0\0\x18mdat' + bytes(16))
+    (aud/'ra.mp3').write_bytes(b'.ra\xfd\0\5' + bytes(16))
     h = bytearray((aud/'a.flac').read_bytes()[:42])  # STREAMINFO, the last metadata block, no rate or length, no frames
     h[4] |= 0x80
     h[18:26] = bytes(8)
     (aud/'headers.flac').write_bytes(h)
     g = bytes((aud/'a.flac').read_bytes()[:42])          # the same with a good rate and length, and the last-block bit
+    # b's first second joined to a song of another rate and width
+    for name, args in ('first', ['-t', '1']), ('high', ['-ar', '96000', '-sample_fmt', 's32']):
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', aud/'b.wav', *args, '-c:a', 'flac', aud/f'{name}.flac'], check=True)
+    (aud/'joined.flac').write_bytes((aud/'first.flac').read_bytes() + (aud/'high.flac').read_bytes())
     (aud/'headers2.flac').write_bytes(g[:4] + bytes([g[4] | 0x80]) + g[5:])
     # a.flac with STREAMINFO's total samples halved: a header that understates the length
     b = bytearray((aud/'a.flac').read_bytes())
@@ -75,8 +114,19 @@ def setup():
         subprocess.run(['flac', '-s', '-f', '-o', aud/f'{name}.flac', aud/f'{name}.wav'], check=True)
     a = (aud/'b.flac').read_bytes()                  # a next FLAC with big metadata: 1 MB of padding before its frames
     (aud/'bigmeta.flac').write_bytes(a[:4] + bytes([a[4] & 0x7f]) + a[5:42] + bytes([0x81]) + (1 << 20).to_bytes(3, 'big') + bytes(1 << 20) + a[42:])
+    def comments(*sizes, maker=4, count=None):       # a.flac with one comment block: its lengths as given, 40 bytes of text
+        body = struct.pack('<I', maker) + b'test' + struct.pack('<I', len(sizes) if count is None else count) + b''.join(
+            struct.pack('<I', n) + b'TITLE='.ljust(40, b'y')[:n] for n in sizes)
+        return a[:4] + bytes([a[4] & 0x7f]) + a[5:42] + bytes([0x84]) + len(body).to_bytes(3, 'big') + body + a[42:]
+    for name, block in (('good', comments(9, 0, 12)), ('long', comments(9, 0x7ffffff0)), ('past', comments(9, 41)), ('maker', comments(9, maker=99999)),
+                        ('many', comments(9, count=1 << 31))):
+        (aud/f'comment_{name}.flac').write_bytes(block)
     (aud/'cutinfo.flac').write_bytes((aud/'a.flac').read_bytes()[:30])    # cut inside STREAMINFO
     c = (aud/'a.flac').read_bytes()
+    # a playlist with a song's name: one song beside it, no end mark; and a subtitle index, which names the file beside it
+    (aud/'hls.m4a').write_text('#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXTINF:0,\na.flac\n')
+    (aud/'idx.m4a').write_text('# VobSub index file, v7 (do not modify this line!)\nid: en, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\n')
+    (aud/'idx.sub').write_bytes(c[:4096])
     (aud/'cutblock.flac').write_bytes(c[:4] + bytes([c[4] & 0x7f]) + c[5:42])  # cut where the next metadata block's header should be
     wav('nextq', RATE, 8 * RATE, 4)
     subprocess.run(['flac', '-s', '-f', '-o', aud/'nextq.flac', aud/'nextq.wav'], check=True)
@@ -88,6 +138,24 @@ def setup():
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', aud/'a.wav' if name.startswith(('x', 'h')) else wav8, *args, aud/name], check=True)
     for name in 'x.mp3', 'h.mp3', 'x.m4a', 'x.ogg', 'x.wv', 'x.flac', 'x.wav', 'x.wma':
         (aud/f'junk{name}').write_bytes((aud/name).read_bytes() + junk)
+    uid = bytes.fromhex
+    def asf(tag, body, more=b'', channels=2, rate=RATE, align=None, kind='409e69f84d5bcf11a8fd00805f5c442b', size=None, last=b''):
+        # four packets of one payload, body. size: what the header says instead of how long the stream's data is
+        obj = lambda g, b: uid(g) + struct.pack('<Q', len(b) + 24) + b
+        form = struct.pack('<HHIIHHH', tag, channels, rate, 16000, len(body) if align is None else align, 16, len(more)) + more
+        data = [b'\x82\0\0\0\x5d' + struct.pack('<IH', 40 * i, 40) + bytes([0x81, i]) + bytes(4) + b'\x08' + struct.pack('<II', len(body), 40 * i) + body for i in range(4)]
+        head = obj('a1dcab8c47a9cf118ee400c00c205365', bytes(16) + struct.pack('<QQQQQQIIII', 0, 0, 4, 40000000, 40000000, 0, 2, len(data[0]), len(data[0]), 128000))
+        head += obj('9107dcb7b7a9cf118ee600c00c205365', uid(kind) + bytes(24) + struct.pack('<IIHI', size or len(form), 0, 1, 0) + form) + last
+        return (uid('3026b2758e66cf11a6d900aa0062ce6c') + struct.pack('<QIH', 30 + len(head), 2, 0x201) + head +
+                uid('3626b2758e66cf11a6d900aa0062ce6c') + struct.pack('<Q', 50 + len(b''.join(data))) + bytes(16) + struct.pack('<QH', 4, 0x101) + b''.join(data))
+    wma2, own = (0x161, bytes(1485), bytes(10)), struct.pack('<HI', 16, 3) + bytes(8) + struct.pack('<HH', 0x40, 0)  # WMA 2 of silence; Pro's and Lossless's own data
+    video = uid('9107dcb7b7a9cf118ee600c00c205365') + struct.pack('<Q', 78 + 51) + uid('c0ef19bc4d5bcf11a8fd00805f5c442b') + bytes(24) + struct.pack('<IIHI', 51, 0, 2, 0)
+    video += struct.pack('<IIBHIiiHH4s', 320, 240, 2, 40, 40, 320, 240, 1, 24, b'WMV1') + bytes(20)
+    first = lambda n, at, size: (n << size * 8 - at).to_bytes(size, 'big')  # a packet beginning with the at bits of n
+    for name, song in dict(plain=asf(*wma2), video=asf(*wma2, last=video), small=asf(*wma2, last=video.replace(struct.pack('<I', 51), struct.pack('<I', 4), 1)), type=asf(*wma2, size=0xffffffff), loop=asf(*wma2, kind='00' * 16, size=0xffffffb2),
+                           voice=asf(10, bytes(200), bytes(22) + sum(i % 8 << 3 * i for i in range(17)).to_bytes(24, 'little'), 1, 8000, 0),
+                           lossless=asf(0x163, first(3 << 38 | 300000, 44, 65535), own), pro=asf(0x162, first(6 << 25 | 262143, 50, 40000), own)).items():
+        (aud/f'{name}.wma').write_bytes(song)
     def frames_field(data, change):
         at = data.find(b'Xing', 0, 300)
         at = at if at >= 0 else data.find(b'Info', 0, 300)
@@ -99,6 +167,26 @@ def setup():
     id3, id1 = b'ID3\x04\0\0\0\0\x10\0' + bytes(2048), b'TAG' + bytes(125)
     (aud/'joined.mp3').write_bytes(id3 + x + id1 + id3 + x + id1)   # two tagged MP3s, joined with cat
     (aud/'junkjoined.mp3').write_bytes(x + x + junk)
+    # Ogg: a stream whose header fails, then has another codec's; and a CELT stream with a second header
+    def page(serial, flags, granule, body):
+        return b'OggS\0' + bytes([flags]) + struct.pack('<qIII', granule, serial, 0, 0) + bytes([1, len(body)]) + body
+    celt = lambda extra: b'CELT    '.ljust(36, b'\0') + struct.pack('<II', RATE, 2) + bytes(12) + struct.pack('<I', extra)
+    daala = b'\x80daala\0\0\0' + struct.pack('<IIIIIII', 64, 64, 1, 1, 25, 1, 1) + bytes([31, 0, 0, 1]) + bytes(8)
+    (aud/'speex.ogg').write_bytes(page(1, 2, 0, b'Speex   ') + page(2, 2, 0, celt(0xffffffff)) + page(3, 2, 0, celt(0)) + page(2, 0, 960, bytes(10)) +
+                                  page(3, 0, 960, bytes(9)) + page(1, 0, 0, daala))
+    def bits(*fields):  # (value, width), the low bit first
+        n = at = 0
+        for value, width in fields: n, at = n | value << at, at + width
+        return n.to_bytes((at + 7) // 8, 'little')
+    # a Vorbis stream: one codebook, a floor of two points, a residue of so many classes, one mapping and mode
+    def vorbis(classes):
+        setup = bits((0, 8), (0x564342, 24), (1, 16), (2, 24), (0, 12), (0, 4), (0, 22), (0, 6), (1, 16), (0, 7), (7, 4), (0, 6), (1, 16), (0, 24), (128, 24), (31, 24),
+                     (classes - 1, 6), (0, 8 + 4 * classes), (0, 6), (0, 20), (0, 24), (0, 6), (0, 33), (0, 8), (1, 1))
+        return (page(1, 2, 0, b'\1vorbis' + struct.pack('<IBIiiiBB', 0, 1, RATE, 0, 64000, 0, 0x88, 1)) + page(1, 0, 0, b'\3vorbis' + bytes(8) + b'\1') +
+                page(1, 0, 0, b'\5vorbis' + setup) + b''.join(page(1, 0, 128 * i, b'\2' + b'\xff' * 20) for i in range(200)))
+    (aud/'class.ogg').write_bytes(vorbis(1))
+    (aud/'classes.ogg').write_bytes(vorbis(2))
+    (aud/'celt.ogg').write_bytes(page(1, 2, 0, celt(0xffffffff)) + page(2, 2, 0, celt(0)) + page(1, 0, 960, bytes(10)) + page(2, 0, 960, celt(0)))
     def ape(n):                                                     # an APEv2 tag holding a cover
         item = struct.pack('<II', n, 2) + b'Cover Art (Front)\0cover.jpg\0' + random.Random(2).randbytes(n - 10)
         foot = lambda flags: b'APETAGEX' + struct.pack('<IIII', 2000, len(item) + 32, 1, flags) + bytes(8)
@@ -122,6 +210,16 @@ def setup():
         (aud/name).write_bytes(ck(b'FRM8', b'DSD ' + ck(b'FVER', struct.pack('>I', 0x01050000)) + ck(b'PROP', prop) +
                                   ck(b'DSD ', random.Random(4).randbytes(4096 * 2 * 690))))
     dff('rate.dff', 44100)  # a rate no DSD has: the DFF check stores the stop
+    # a DSF cut short, at a block's end and inside one; one whose data size is below 0 but for its low half; a DFF of 6 channels; a chunk leading back to itself, and in two others that say they go on past the end
+    whole = (aud/'whole.dsf').read_bytes()
+    (aud/'cut.dsf').write_bytes(whole[:92 + 8192 * 3])
+    (aud/'odd.dsf').write_bytes(whole[:92 + 8192 * 2 + 4097])
+    (aud/'below.dsf').write_bytes(whole[:84] + struct.pack('<Q', 0xffffffff0001000c) + whole[92:92 + 0x12000])
+    dff('six.dff', 2822400)
+    six = (aud/'six.dff').read_bytes()
+    (aud/'six.dff').write_bytes(six.replace(b'CHNL' + struct.pack('>QH', 10, 2) + b'SLFTSRGT', b'CHNL' + struct.pack('>QH', 10, 6) + b'SLFTSRGT'))
+    for name, outer in ('back', b''), ('prop', b'PROP' + struct.pack('>q', 1 << 40) + b'SND '), ('diin', b'DIIN' + struct.pack('>q', 1 << 40)):
+        (aud/f'{name}.dff').write_bytes(b'FRM8' + bytes(8) + b'DSD ' + outer + b'JUNK' + struct.pack('>q', -12) + bytes(100))
 
 
 class Player:
@@ -312,6 +410,26 @@ def eq_enable_no_stream():
     check(p.frames() > 0, f'EQ enable, no stream: a song then plays, {p.frames()} frames')
 
 
+def damaged(name, never=()):
+    """A damaged or impossible song ends by itself, runs none of never, and the next one plays whole."""
+    p = Player()
+    reached, said = [], bytearray()
+    for at in never: p.e.watch_fn(at, lambda e: reached.append(1))
+    p.song(name)
+    def ended():
+        said.extend(b''.join(p.e.replies))
+        p.e.replies.clear()
+        p.e.send_cmd('{player-status\\request}')
+        return b'error' in said or b'exit' in said
+    check(p.until(ended, 5) and not reached, f'{name}: ends by itself: {bytes(said[-60:])} {reached[:1]}')
+    end = len(p.pcm)
+    p.song('b.flac')
+    p.settled(SECONDS + 4)
+    check(len(p.pcm) >= end + N * 4 and bytes(p.pcm[-N * 4:]) == source('b'), f'{name}: the next song whole')
+    del p.pcm[end:]  # callers check only the first song's samples
+    return p
+
+
 def next_whole(name, frame_bytes=0):
     """A preload plays exactly the direct open's samples. A format change reopens the jack and
     adds 400 ms of silence at the new frame width."""
@@ -331,6 +449,17 @@ def next_whole(name, frame_bytes=0):
         check(got[:z] == bytes(z), f'{name}: silence before the first sample')
         got = got[z:]
     check(len(got) == len(cold) and got == cold, f'{name}: next {len(got)} bytes, directly {len(cold)}')
+
+
+def flac_comments(name, titles):
+    """A FLAC whose comment block gives lengths past its end plays whole, with the comments that are inside it."""
+    p = Player()
+    added = []
+    p.e.watch_fn(DICT_SET, lambda e: added.append(e.u.reg_read(UC_MIPS_REG_RA) == FLAC_COMMENT))
+    p.song(f'comment_{name}.flac')
+    p.settled(SECONDS + 4)
+    check(p.frames() == N and bytes(p.pcm) == source('b'), f'comment_{name}: whole, {p.frames()} of {N} frames')
+    check(sum(added) == titles, f'comment_{name}: {sum(added)} of its comments read, {titles} inside')
 
 
 def stop_in_failed_open():
@@ -491,21 +620,24 @@ def close_while_open(again):
     check(p.opened('c.flac') == 1, f"close, then c: c opened {p.opened('c.flac')}")
 
 
-def iso_no_tracks():
-    """A SACD ISO with a good TOC and no tracks (0x479030), next: the check's hooks return a TOC of our own, as making a real
-    one for this one branch isn't worth it. The stop stays clear, and it's reported at a's end."""
+def iso_tracks(name, tracks):
+    """An SACD image plays, and its reader's table of 32 tracks, just before the DSD converter's state, isn't written past."""
     p = Player()
-    toc, area = 0x6fe00000, 0x6fe00800
-    p.e.ensure(toc, 0x1000)
-    p.e.w32(toc + 0x68, area)
+    put = []
+    p.e.watch_fn(0x46c0b4, lambda e: put.append(e.u.reg_read(UC_MIPS_REG_S2) - 0xd420e0 >> 2))
+    p.song(name)
+    p.settled(SECONDS)
+    check(put == list(range(tracks)) and p.frames() > 0, f'{name}: tracks {put}, {p.frames()} frames')
+
+
+def iso_no_tracks():
+    """A SACD ISO whose area names no frame format (0x479030), next: the stop stays clear, and it's reported at a's end."""
+    p = Player()
     hit = []
     p.e.watch_fn(0x479030, lambda e: hit.append(e.cur.tid))
-    p.e.hook_fn(0x46a500, lambda e: toc)
-    p.e.hook_fn(0x46c208, lambda e: 0)
-    p.e.hook_fn(0x46a380, lambda e: 0)
     p.song('a.flac')
     p.run(1)
-    p.gapless('junk.iso')
+    p.gapless('format.iso')
     stopped = []
     p.until(lambda: stopped.append(1) if p.e.r32(STOP) and p.frames() < N else p.frames() >= N, SECONDS + 1)
     check([t for t in hit if t != 1], f'no-track ISO: the thread reached it ({hit})')
@@ -786,13 +918,29 @@ if __name__ == '__main__':
     bad_next('rate.dff', 0x47b47c)
     bad_next('big.aac', 0x480d34)
     bad_next('nostreams.wma', 0x483254)
+    iso_tracks('disc.iso', 3)
+    iso_tracks('both.iso', 3)
+    iso_tracks('tracks.iso', 32)
+    for name in 'empty.iso', 'cut.iso':
+        damaged(name)
     iso_no_tracks()
+    damaged('mov.m4a', OLD_READERS)
+    damaged('ra.mp3', OLD_READERS)
     exit_apart()
     metadata_cut()
+    for name, other in ('hls.m4a', 'a.flac'), ('idx.m4a', 'idx.sub'):
+        check(not damaged(name).opened(other), f'{name}: {other} beside it never opened')
     music_info_no_stream()
+    check(bytes(damaged('joined.flac').pcm[:RATE * 4]) == source('b')[:RATE * 4], 'joined.flac: its first song whole')
     eq_enable_no_stream()
     next_whole('x.wma', 8)  # float stereo
+    for name in 'type', 'loop', 'small', 'voice', 'lossless', 'pro':
+        damaged(f'{name}.wma')
+    plain = damaged('plain.wma').pcm
+    check(plain and plain == damaged('video.wma').pcm, 'a WMA with a video stream sounds as without it')
     next_whole('bigmeta.flac')
+    for name, titles in ('good', 2), ('long', 1), ('past', 1), ('maker', 0), ('many', 1):
+        flac_comments(name, titles)
     xfade_bad_next()
     stop_in_failed_open()
     stop_while_open()
@@ -813,7 +961,11 @@ if __name__ == '__main__':
     understated_mp3('cut.mp3')
     understated_mp3('x.mp3')
     past_the_count()
+    for name in 'speex.ogg', 'celt.ogg', 'class.ogg', 'classes.ogg':
+        damaged(name)
     dsd()
+    for name in 'cut.dsf', 'odd.dsf', 'below.dsf', 'six.dff', 'back.dff', 'prop.dff', 'diin.dff':
+        damaged(name)
     for case in SEEKS:
         seek_flac(*case)
     seek_flac('s44m', 44100, 215 * 4096 + 3000, 4096)

@@ -176,7 +176,10 @@ def build(out, extra=()):
     system |= {n for n in undefined if n.startswith(('__gcov', '__asan', '__ubsan', '__lsan'))}
     data = {f'fw_ctx_{name}': size for name, size in CONTEXT.items()} | {name: 1 for name in tools_build.GLOBALS}
     names = sorted(undefined - defined - system - set(data))
-    (out/'fw_stubs.c').write_text(stubs_source(names, data))
+    source = stubs_source(names, data)
+    if '__gcov_init' in undefined:
+        source += '#include <gcov.h>\nvoid fw_dump_coverage(void) { __gcov_dump(); }\n'
+    (out/'fw_stubs.c').write_text(source)
     stubs = out/'fw_stubs.o'
     subprocess.run(['cc', '-O1', '-fPIC', '-w', '-c', str(out/'fw_stubs.c'), '-o', str(stubs)], check=True)
     library = out/'fw.so'
@@ -237,6 +240,12 @@ class Fw:
             _ctypes.dlclose(self.lib._handle)
             del self.lib
             self.keep.clear()  # callbacks often hold the fixture that owns them
+
+    def child_exit(self, status, *_):
+        """A forked test ending inside a mock can't unload the library on its stack. Save its counts before _exit."""
+        if hasattr(self.lib, 'fw_dump_coverage'):
+            self.fn('fw_dump_coverage', None)()
+        os._exit(status)
 
     def fn(self, name, restype, *argtypes):
         """A firmware function: `name`, or `file__name` for a static."""

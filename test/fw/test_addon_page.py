@@ -1319,6 +1319,44 @@ def test_play_pause_held_on_a_row_sends_its_op_from_the_button(fw):
     assert not fw.calls('stock_keylong_trampoline')
 
 
+def test_play_pause_held_while_a_level_loads_again_or_has_failed_sends_nothing(fw):
+    """addon.c addon_hold: an action's reload keeps the rows of before, hold ops and all, under its Loading… and error
+    pages."""
+    p = answered(fw, rows=[item(1, hold=b'dl')])
+    hold = fw.fn('addon_hold', C.c_int, C.c_void_p)
+    p.click(0)
+    p.answer()  # the action's reply: the level is asked again
+    asked = p.req.id
+    assert (p.top.state, p.top.n) == (K_LOAD, 1) and hold(p.page) == 0 and p.req.id == asked
+    p.answer(status=b'error')
+    assert (p.top.state, p.top.n) == (K_ERROR, 1) and hold(p.page) == 0 and p.req.id == asked
+
+
+def test_play_pause_held_with_the_search_box_over_a_row_sends_nothing(fw):
+    p = answered(fw, rows=[SEARCH, item(1, hold=b'dl')])
+    tap_find(p)
+    asked = p.req.id
+    assert fw.fn('addon_hold', C.c_int, C.c_void_p)(p.page) == 0 and p.req.id == asked
+
+
+def test_play_pause_held_on_covers_loading_again_sends_nothing_until_their_rows_are_back(fw):
+    """addon.c addon_hold: after an action the covers stay up over the Loading… page, their centre a row of before."""
+    from test_coverflow import CLASSIC, Cf, Ui, themed
+    themed(fw, CLASSIC), Ui(fw), Deques(fw)  # stock's widgets and deques, so the covers' page opens
+    p = Page(fw)
+    fw.mock('window_create', lambda *_: block(fw, size=4096))  # a window of the covers' own
+    fw.mock('window_manager_get_top_window', lambda *_: p.page)
+    rows = [item(0, ctx=b'c', hold=b'dl'), item(1)]
+    p.answer(msg=b'covers', rows=rows)
+    covers, hold = fw.var('cf', Cf).page, fw.fn('addon_hold', C.c_int, C.c_void_p)
+    assert covers != p.page and hold(covers) == 1 and p.request().endswith(b'\tdl\tc\n')
+    p.answer()  # the action's reply: the level is asked again
+    asked = p.req.id
+    assert p.top.state == K_LOAD and hold(covers) == 0 and p.req.id == asked
+    p.answer(msg=b'covers', rows=rows)
+    assert hold(covers) == 1 and p.req.id != asked and p.request().endswith(b'\tdl\tc\n')
+
+
 # A screen row: the app's binary over the whole screen, as a card game's row runs a game.
 FOO_BIN, FOO_SOCK = b'/mnt/mmc/.foo/q2-foo', b'/tmp/q2-foo.input.sock'
 SCREEN = (b'screen', b'file%25 1.mkv', b'A film', b'23 min left', b'films%09new', b'mark')
@@ -1688,6 +1726,70 @@ def test_a_row_of_a_later_page_waits_for_its_page_not_an_equal_row_of_the_first(
     p.back()
     p.answer(msg=b'pages', cursor=b'c', rows=[item(0), item(1, b'list')])
     assert p.top.sel == 2
+
+
+def back_from_the_last_row(fw, count):
+    """A list of count pages of two rows, its last row (a list) opened and left by Back: its first page is asked for again."""
+    p = answered(fw, msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    for k in range(1, count):
+        p.answer(msg=b'pages', cursor=b'c' if k < count - 1 else b'', rows=[item(2 * k), item(2 * k + 1, b'list')])
+    p.sel = 2 * count - 1
+    p.click(p.sel)
+    p.answer(rows=[item(50)])
+    p.back()
+    return p
+
+
+def test_back_to_a_paged_list_selects_a_row_of_its_second_page_once_that_page_is_in(fw):
+    """addon.c append: the cursor waits on Loading…, then goes to the row."""
+    p = back_from_the_last_row(fw, 2)
+    sel = selects(fw)
+    p.answer(msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    assert p.top.sel == 3 and sel[-1] == 2
+    p.sel = 2  # on Loading…, as ringnav was just told
+    p.answer(rows=[item(2), item(3, b'list')])
+    assert p.top.sel == 3 and sel[-1] == 3
+
+
+def test_a_row_of_a_third_page_is_waited_for_on_the_second_page_s_loading_row(fw):
+    """addon.c append: the row is still on its way, so the level keeps it, not the Loading… the cursor is on."""
+    p = back_from_the_last_row(fw, 3)
+    p.answer(msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    p.sel = 2  # on Loading…
+    sel = selects(fw)
+    p.answer(msg=b'pages', cursor=b'c', rows=[item(2), item(3, b'list')])
+    assert p.pg.paging == 1 and p.top.sel == 5 and sel[-1] == 4  # the new Loading…
+    p.sel = 4
+    p.answer(rows=[item(4), item(5, b'list')])
+    assert p.top.sel == 5 and sel[-1] == 5
+
+
+def test_an_empty_last_page_moves_the_cursor_from_loading_to_the_last_row(fw):
+    p = answered(fw, msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    p.sel = 2  # on Loading…
+    sel = selects(fw)
+    p.answer()
+    assert p.pg.paging == 0 and p.top.n == 2 and p.top.sel == 1 and sel[-1] == 1
+
+
+def test_a_list_that_came_back_shorter_than_the_remembered_row_selects_its_last_row(fw):
+    p = back_from_the_last_row(fw, 3)  # row 5
+    p.answer(msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    p.sel = 2  # on Loading…
+    sel = selects(fw)
+    p.answer(rows=rows_of(2, 2))
+    assert p.top.n == 4 and p.top.sel == 3 and sel[-1] == 3
+
+
+def test_an_empty_page_with_a_cursor_leaves_the_cursor_where_the_next_page_s_first_row_comes(fw):
+    """addon.c append: once reached, the trailing row's place is the selection."""
+    p = answered(fw, msg=b'pages', cursor=b'c', rows=rows_of(0, 2))
+    p.sel = 2  # on Loading…
+    sel = selects(fw)
+    p.answer(msg=b'pages', cursor=b'd')
+    assert p.pg.paging == 1 and p.top.n == 2 and p.top.sel == 2
+    p.answer(rows=rows_of(2, 2))
+    assert p.top.sel == 2 and p.cell(2, 2) == b'Row 2' and sel == []  # the cursor never moved
 
 
 def test_a_window_selects_its_own_row_not_the_one_kept(fw):
@@ -2419,6 +2521,22 @@ def test_one_section_has_no_position(fw):
     assert p.pg.nsec == 1 and p.top.title == b'Only'
 
 
+@pytest.mark.parametrize('where, n', [('no sections', 0), ('one section', 1), ('a level from a section', 3), ('the search box', 3)])
+def test_a_sideways_swipe_anywhere_but_on_a_section_s_list_is_left_alone(fw, where, n):
+    """addon.c swipe: two sections or more to move between, on the first level, with no box over it."""
+    p = sections(fw, n)
+    if where == 'a level from a section':
+        p.answer(rows=[item(0, b'list')])
+        p.click(0)
+    elif where == 'the search box':
+        p.answer(rows=[SEARCH, item(0)])
+        tap_find(p)
+    before = p.pg.cur, p.req.id
+    touched = [touch(p, 'EVT_POINTER_DOWN', 200, 100), touch(p, 'EVT_POINTER_MOVE_BEFORE', 150, 100),
+               touch(p, 'EVT_POINTER_UP_BEFORE', 100, 100)]
+    assert touched == [0, 0, 0] and p.aborts == [] and p.pg.go == 0 and (p.pg.cur, p.req.id) == before
+
+
 def test_drop_frees_every_page(fw):
     p = answered(fw, msg=b'pages', cursor=b'c', rows=rows_of(0, 1))
     p.answer(rows=rows_of(1, 1))
@@ -2652,6 +2770,15 @@ def test_a_network_row_the_app_store_is_replacing_waits_for_it(fw):
 def test_an_app_keeps_its_folders_songs_out_of_the_scrobble_log(fw, manifest, path, logs):
     card(fw, foo=manifest)
     assert fw.fn('addon_scrobbles', C.c_int, C.c_char_p)(path) == logs
+
+
+def test_a_retired_app_does_not_start_logging_its_songs(fw):
+    world = card(fw, downpic=b'name=Old\nscrobble=0\n')
+    logs = fw.fn('addon_scrobbles', C.c_int, C.c_char_p)
+    assert not logs(b'/mnt/mmc/.downpic/album/song.flac')
+    assert b'/mnt/mmc/.downpic/q2app' not in world.names.values()
+    del world.files[b'/mnt/mmc/.downpic/q2app']
+    assert logs(b'/mnt/mmc/.downpic/album/song.flac')
 
 
 SYNCED = b'/mnt/mmc/Jellyfin/Broadcast/Tender Buttons/01 - Tears.flac'

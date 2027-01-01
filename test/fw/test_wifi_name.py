@@ -94,3 +94,42 @@ def test_the_closing_quote_is_looked_for_in_the_text_alone(fw):
     assert close(fw, line, start + 1) == line.index(b'"', start)
     line = b'\tssid="ab\n\0"x'
     assert close(fw, line, start + 1) is None
+
+
+HEAD, FLAGS = b'aa:bb:cc:dd:ee:ff\t2412\t-40\t', b'[WPA2-PSK-CCMP][WPS][ESS]'
+
+
+def rows(fw, text):
+    """What stock's loop gets for a scan result: each row, in stock's 0x100 bytes with nothing written past them."""
+    left, got = [text], []
+    def fgets(buf, size, f, *_):
+        line = left[0][:left[0].find(b'\n') + 1 or None][:size - 1]
+        left[0] = left[0][len(line):]
+        if line: C.memmove(buf, line + b'\0', len(line) + 1)
+        return buf if line else 0
+    fw.mock('fw_fgets', fgets)
+    read = fw.fn('wifi_scan_row', C.c_void_p, C.c_void_p, C.c_int, C.c_void_p)
+    while True:
+        buf = C.create_string_buffer(b'\x7f' * 0x140, 0x140)
+        if not read(C.addressof(buf), 0x100, 0x77): return got
+        assert buf.raw[0x100:] == b'\x7f' * 0x40
+        got.append(buf.value)
+
+
+@pytest.mark.parametrize('row', [HEAD + FLAGS + b'\tHome\n', HEAD + b'[ESS]\t\n', HEAD + b'[ESS]\t' + b'\\x00' * 32 + b'\n', HEAD + b'x' * 64 + b'\t' + b'\\xe5' * 32 + b'\n',
+                                 b'aa:bb:cc:dd:ee:ff\t5180\t-100\t[ESS]\ta\tb\n', HEAD + FLAGS + b'\tno line end'])
+def test_a_scan_row_reaches_stock_as_it_is(fw, row):
+    assert rows(fw, row) == [row]
+
+
+@pytest.mark.parametrize('row', [b'\n', b'aa:bb:cc:dd:ee:ff\n', b'aa:bb:cc:dd:ee:ff\t2412\t-40\t[ESS]\n', b'a' * 18 + b'\t2412\t-40\t[ESS]\tx\n',
+                                 b'aa:bb:cc:dd:ee:ff\t' + b'1' * 16 + b'\t-40\t[ESS]\tx\n', b'aa:bb:cc:dd:ee:ff\t2412\t' + b'1' * 16 + b'\t[ESS]\tx\n',
+                                 HEAD + b'\tunknown\n', b'a' * 900 + b'\t\t\t\tx\n', b'x' * 511 + b'\n', b'x' * 512 + b'\n'])
+def test_a_row_stock_has_no_room_for_is_left_out_and_the_next_is_read(fw, row):
+    good = HEAD + b'[ESS]\tHome\n'
+    assert rows(fw, good + row + good) == [good, good]
+
+
+def test_long_flags_are_cut_and_the_name_after_them_is_whole(fw):
+    flags, name = b'[WPA2-EAP+PSK+SAE-CCMP+GCMP-256]' * 8, b'\\xe5' * 32
+    assert rows(fw, HEAD + flags + b'\t' + name + b'\n') == [HEAD + flags[:64] + b'\t' + name + b'\n']

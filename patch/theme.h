@@ -244,6 +244,8 @@ typedef struct {
         page_det_h;
 } theme_t;
 const theme_t *theme(void);
+const theme_t *motion_theme(void);      /* transitions, wheel and list motion */
+const theme_t *track_panel_theme(void); /* Cover Flow's track list only */
 /* Classic's own pages: Quick Settings, sliders, rating, dialogs' pages, T9 and Search, Set Time,
  * message screens, the lock info screen, Cover Flow's flip; those the flat look doesn't draw where
  * it has both */

@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 import sys; sys.path.insert(0, sys.path[0] + '/../tools')  # tools/ first
-from build import FUNCTIONS, ROOT, sha
+from build import FUNCTIONS, ROOT
 from peq import LIBC
 sys.path.insert(0, str(ROOT/'test/fw'))  # the EQ structs, one copy: test/fw/test_peq.py's
 from test_peq import Band, Dsp as DSP, Engine, EqState as State, EQ_OFF, EQ_3, EQ_PEQ, Error, Preset, V2  # noqa: E402
@@ -252,6 +252,48 @@ def dsp_check(lib):
     reference = process(lib, b, tone)[10000:]
     fade = [1 - (1 - 10**(-6/20)) * min(i + 1, 960) / 960 for i in range(10000)]
     assert max(abs(x - r*f) for x, r, f in zip(after, reference, fade)) < 1e-6
+    # The same resonator follows a changing shelf. Auto gives the 12 dB back
+    # when the shelf goes. Copying the old state would overload it,
+    # while clearing it loses half the bass. Only the right input changes.
+    shelf = parse(lib, 'Filter: ON LSC Fc 400 Hz Gain 12 dB Q 0.7071\nFilter: ON PK Fc 50 Hz Gain 12 dB Q 8')
+    shelf.automatic, shelf.bands[0].enabled = 1, 3
+    flat = Preset.from_buffer_copy(shelf)
+    flat.bands[0].enabled = 0
+    cycle = [0.6*math.sin(math.tau*i/960 + ph) for i in range(960) for ph in (math.pi/2, 0)]
+    for d, preset in ((a, shelf), (b, flat)):
+        lib.peq_reset(C.byref(d), 48000, 2, C.byref(preset))
+        process(lib, d, cycle * 60, 2)
+    old = process(lib, DSP.from_buffer_copy(a), cycle, 2)
+    new = process(lib, b, cycle, 2)
+    assert lib.peq_update(C.byref(a), C.byref(flat))
+    out = process(lib, a, cycle[:960], 2)
+    assert lib.peq_update(C.byref(a), C.byref(shelf))  # queued halfway through
+    out += process(lib, a, cycle[960:] + cycle*2, 2)
+    for j, (start, end) in enumerate(((old, new), (new, old), (old, old))):
+        want = [x + (y-x)*(i//2+1)/960 for i, (x, y) in enumerate(zip(start, end))]
+        assert max(abs(x-y) for x, y in zip(out[j*1920:], want)) < 0.004
+    # Raising an already active shelf must also retain the resonator.
+    step = Preset.from_buffer_copy(shelf)
+    step.bands[0].gain = 3
+    assert lib.peq_update(C.byref(a), C.byref(step))
+    process(lib, a, cycle*4, 2)
+    assert lib.peq_update(C.byref(a), C.byref(shelf))
+    assert max(abs(x-y) for x, y in zip(process(lib, a, cycle*2, 2)[1920:], old)) < 0.004
+    # An overlapping boost and cut can hide a large internal signal.
+    # Retuning the first band must not release it into the new path.
+    for kind, hz, q, freq, first, second, revised in [
+            ('LSC', 125, 8, 87.5, 12, -12, 6),
+            ('PK', 20, 4, 20, 24, -24, 18),
+            ('PK', 50, 3, 50, 3, 24, -6)]:
+        pair = parse(lib, f'Filter: ON {kind} Fc {hz} Hz Gain {first} dB Q {q}\n'
+                          f'Filter: ON {kind} Fc {hz} Hz Gain {second} dB Q {q}')
+        pair.automatic = 1
+        lib.peq_reset(C.byref(a), 48000, 1, C.byref(pair))
+        x = [0.9*math.sin(math.tau*freq*i/48000) for i in range(26400)]
+        process(lib, a, x[:24000])
+        pair.bands[0].gain = revised
+        assert lib.peq_update(C.byref(a), C.byref(pair))
+        assert max(map(abs, process(lib, a, x[24000:]))) < 1
     # A treble cut's state in a new bass cut used to ring above full scale, even into silence.
     treble = parse(lib, 'Filter: ON PK Fc 8500 Hz Gain -8 dB Q 3')
     bass = parse(lib, 'Filter: ON PK Fc 50 Hz Gain -4 dB Q 2')
@@ -265,13 +307,13 @@ def dsp_check(lib):
         tail, old = process(lib, a, silence), process(lib, b, silence)
         assert max(abs(y - x*max(0, 1 - (i+1)/a.ramp_length))
                    for i, (y, x) in enumerate(zip(tail, old))) < 1e-6
-    # A band switched off mid-play drains its carried memory before it is skipped, then passes x through.
+    # A band switched off mid-play fades out on the old path and leaves no memory.
     p = parse(lib, 'Filter: ON PK Fc 100 Hz Gain 6 dB Q 1'); p.automatic = 2  # 0 dB picked, as below
     lib.peq_reset(C.byref(a), 48000, 1, C.byref(p))
     process(lib, a, tone[:10000])
     p.bands[0].gain = 0; assert lib.peq_update(C.byref(a), C.byref(p))
     process(lib, a, tone[:2000])
-    assert all(a.current.z[0][i][j] == 0 for i in range(30) for j in range(2)) and a.current.used == 1
+    assert all(a.current.z[0][i][j] == 0 for i in range(30) for j in range(2)) and a.current.used == 0
     assert process(lib, a, tone) == list((C.c_float * len(tone))(*tone))
     # One-channel bands and balance: left gets the band and 2 dB less, right neither.
     p = parse(lib, 'Channel: L\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 1'); p.balance, p.automatic = 2, 2
@@ -1146,9 +1188,10 @@ PLAYER = (HERE/'host_c/peq_player.inc').read_text()
 
 class Xfeed(C.Structure):  # crossfeed.c's xfeed_dsp, as peq.h lays it out
     _fields_ = [('rate', C.c_int), ('to', C.c_int), ('ramp', C.c_int), ('on', C.c_int),
-                ('c', C.c_double * 5), ('to_c', C.c_double * 5), ('dc', C.c_double * 5),
+                ('c', C.c_double * 5), ('to_c', C.c_double * 5), ('from_c', C.c_double * 5),
                 ('lo', C.c_double * 2), ('hi', C.c_double * 2), ('prev', C.c_double * 2),
-                ('peak', C.c_float), ('release', C.c_float), ('mix', C.c_float)]
+                ('peak', C.c_float), ('release', C.c_float), ('mix', C.c_float), ('start', C.c_float),
+                ('goal', C.c_float), ('recent', C.c_float), ('hold', C.c_int)]
 
 def crossfeed_check(tmp):
     """crossfeed.c (bs2b): Off is bit-exact, a settled level is bs2b's impulse response, a level change or Mono Audio's
@@ -1197,6 +1240,28 @@ def crossfeed_check(tmp):
     assert tail[1918:] == [0x80000000, 0x7fc00001] * 3 and rest(d)
     for level in (-1, 4): assert run(d, noise, level) == f32(noise)
     for rate in (7999, 384001): assert run(reset(rate), noise, 2) == f32(noise)
+    # Decay between state flushes must not produce subnormal float samples.
+    for level in (1, 2, 3):
+        tail = run(reset(48000), [.1, 0] + [0.0]*2046, level)
+        assert any(tail[2:]) and all(x == 0 or abs(x) >= 2**-126 for x in tail)
+    # The audible contribution, including the bass, reaches half at 10 ms
+    # in both directions. Interpolating a pole from zero barely got there at 20 ms.
+    for rate in (8000, 44100, 48000, 192000, 384000):
+        n = rate // 50
+        left = [.25, 0.] * n
+        wet = bs2b(2, rate, left)[1::2]
+        d = reset(rate)
+        up = run(d, left, 2)[1::2]
+        down = run(d, left, 0)[1::2]
+        for i in range(n):
+            t = (i + 1) / n
+            w = t * t * (3 - 2 * t)
+            assert abs(up[i] - wet[i] * w) < 1e-6, (rate, i)
+            assert abs(down[i] - wet[-1] * (1 - w)) < 1e-6, (rate, i)
+        # Reverse halfway from the current mix and settle on untouched stereo.
+        half = run(d, left[:n], 2)[-1]
+        back = run(d, left, 0)
+        assert abs(back[1] - half) < .0001 and back[-2:] == left[-2:]
     # a settled level is bs2b's impulse response from rest (the slide ends in 20 ms: silence first)
     for level in (1, 2, 3):
         d = reset(48000)
@@ -1254,7 +1319,8 @@ def crossfeed_check(tmp):
 
 
 class Night(C.Structure):  # night_listening.c's night_dsp, as peq.h lays it out
-    _fields_ = [('heard', C.c_double), ('lift', C.c_double), ('room', C.c_double), ('gain', C.c_float), ('on', C.c_int)]
+    _fields_ = [('heard', C.c_double), ('lift', C.c_double), ('room', C.c_double), ('gain', C.c_float), ('on', C.c_int),
+                ('sum', C.c_double), ('cap', C.c_float), ('used', C.c_uint)]
 
 def width_tail_check(tmp):
     """Smart Width's filter must not decay into denormals when a song stops: a MIPS FPU traps on each. Built apart from
@@ -1268,27 +1334,118 @@ unsigned surround_run(stereo_dsp *d, float *a, unsigned frames, int level, stere
     (void)d, (void)a, (void)frames, (void)level, (void)out;
     return 0;
 }
-int underflows(int rate, int read, float rest, int dynamics) {
+int room_controls(stereo_dsp *d, int on, float width, int automatic, int dynamics) {
+    (void)d, (void)on, (void)width, (void)automatic, (void)dynamics;
+    return 0;
+}
+void room_cancel(stereo_dsp *d) { d->request = 0; }
+float after_auto(int mode) {
+    stereo_dsp d;
+    stereo_reset(&d, 48000);
+    float a[2 * 960];
+    for (int n = 0; n < 20; ++n) {
+        for (int i = 0; i < 2 * 960; ++i) a[i] = .08f;
+        if (n == 12) a[0] = a[1] = .14f;
+        stereo_run(&d, a, 960, DYNAMICS_AUTO << DYNAMICS_SHIFT);
+    }
+    float hit[2 * 96] = { 0 };
+    hit[190] = hit[191] = .5f;
+    stereo_run(&d, hit, 96, mode << DYNAMICS_SHIFT);
+    return hit[190];
+}
+int preview_width(float *a, int frames, int at, int before, int after) {
+    stereo_dsp d;
+    stereo_reset(&d, 48000);
+    feclearexcept(FE_UNDERFLOW);
+    stereo_run(&d, a, at, WIDTH_SMART | (before << WIDTH_SHIFT));
+    stereo_run(&d, a + 2 * at, frames - at, WIDTH_SMART | (after << WIDTH_SHIFT));
+    return fetestexcept(FE_UNDERFLOW);
+}
+int underflows(int rate, int read, float rest, int dynamics, int room, int width) {
     static float a[2 * 3840];
     int bad = 0;
     stereo_dsp d;
     stereo_reset(&d, rate);
     for (int at = 0; at < 2 * rate; at += read) {
-        for (int i = 0; i < read; ++i) a[2 * i] = at + i < rate / 2 ? 0.3f * sinf(0.05f * (at + i)) : rest, a[2 * i + 1] = -0.5f * a[2 * i];
+        for (int i = 0; i < read; ++i) {
+            float t = .05f * (at + i);
+            a[2 * i] = at + i < rate / 2 ? .3f * sinf(t) : rest;
+            a[2 * i + 1] = at + i < rate / 2 ? .3f * sinf(t + 1) : -.5f * rest;
+        }
         feclearexcept(FE_UNDERFLOW);
-        stereo_run(&d, a, read, WIDTH_SMART | (11 << WIDTH_SHIFT) | (dynamics << DYNAMICS_SHIFT));
+        int flags = room ? FEED_SURROUND | (ROOM_SPATIAL << ROOM_SHIFT) : 0;
+        stereo_run(&d, a, read, flags | WIDTH_SMART | (width << WIDTH_SHIFT) | (dynamics << DYNAMICS_SHIFT));
         bad += !!fetestexcept(FE_UNDERFLOW);
     }
     return bad;
 }
 """)
     lib = compile_host(tmp, 'width_tail.so', harness, ROOT/'patch/stereo.c', ROOT/'patch/crossfeed.c', '-I', ROOT/'patch')
-    lib.underflows.argtypes = [C.c_int, C.c_int, C.c_float, C.c_int]
+    # Auto gave the soft tap full lift. A louder hit 2 ms into the 20 ms
+    # slide still needs Auto's current headroom on 90% of the mix.
+    lib.after_auto.restype = C.c_float
+    for mode, amount in enumerate((0, .2, .4, .05)):
+        assert abs(lib.after_auto(mode)-.5*(1 + .9*.05 + .1*amount)) < 1e-6
+    def image(side, hops):
+        mid = [.12*math.sin(math.tau*9*i/240) for i in range(240)]
+        return array.array('f', (m+s*side*math.sin(math.tau*5*i/240)
+                                 for i, m in enumerate(mid) for s in (1, -1))) * hops
+
+    def preview(x, at, start, end):
+        pcm = (C.c_float * len(x)).from_buffer(x)
+        assert not lib.preview_width(pcm, len(x)//2, at, start, end)
+        return x[2*at:]
+
+    # As Auto closes on a wide passage, the decaying gain and the
+    # near-zero samples at each crossing must not multiply into denormals.
+    preview(image(.054, 100) + image(.12, 400), 100*240, 31, 31)
+
+    # Smart 105% and Auto are nearly equal here. A slide must not pair
+    # the 130% ceiling with 105%'s full weight, even for one hop.
+    for start, end in ((17, 31), (31, 17)):
+        y = preview(image(.12*.58, 816), 800*240, start, end)
+        assert max(abs(l-r) for l, r in zip(y[::2], y[1::2])) < 2*.12*.58*1.06
+
+    # Sweep the side/mid ratio out and back. A wider input must not
+    # make the output collapse near the edge, even at maximum width.
+    x = image(.12*.45, 100)
+    for i in range(401):
+        x.extend(image(.12*(.90 - .45*abs(i-200)/200), 1))
+    for width in (9, 11, 31):  # 130%, 150%, Auto
+        y = preview(x[:], 100*240, width, width)
+        side = [math.sqrt(sum((l-r)**2 for l, r in zip(y[i:i+480:2], y[i+1:i+480:2]))/120)/.24
+                for i in range(0, len(y), 480)]
+        for leg in (side[:200], side[:200:-1]):
+            high = 0
+            for ratio in leg:
+                high = max(high, ratio)
+                assert high - ratio < .003, (width, high, ratio)
+
+    # A click every 5 ms can keep interrupting the next measurement.
+    preview(image(.06, 1) + array.array('f', [.05, 0.] + [0.]*478)*24, 240, 31, 31)
+
+    # One frame around a 5 ms pause must not decide whether a new
+    # hard-left note sends a large inverted copy to the right ear.
+    def entrance(gap, width):
+        x = image(.06, 100)
+        x.extend([0.] * (2*gap))
+        at = len(x)//2
+        x.extend(v for i in range(2400) for v in (.12*math.cos(math.tau*i/48), 0))
+        return preview(x, at, width, width)[1::2]
+
+    for width in (11, 31):
+        a, b = entrance(239, width), entrance(240, width)
+        assert max(abs(x-y) for x, y in zip(a, b)) < .0001
+
+    lib.underflows.argtypes = [C.c_int, C.c_int, C.c_float, C.c_int, C.c_int, C.c_int]
     for rate in (8000, 22050, 44100, 96000, 384000):
         for read in (1376, 3840):
             for rest in (0, 0.01):  # silence, and a constant offset
-                for dynamics in (0, 2):
-                    assert lib.underflows(rate, read, rest, dynamics) == 0, (rate, read, rest, dynamics)
+                for dynamics in (0, 2, 3):
+                    for room in range(1 + (rate >= 44100)):
+                        for width in (11, 31):  # 150% and Auto
+                            args = rate, read, rest, dynamics, room, width
+                            assert lib.underflows(*args) == 0, args
     print('Smart Width: no denormals when a song stops, 8-384 kHz')
 
 def night_check(tmp):
@@ -1348,6 +1505,19 @@ def night_check(tmp):
                 assert loudest(part, out) < 1e-6, (block, hit, top, loudest(part, out))
                 assert all(abs(r / 9 - l) < 1e-6 for l, r in zip(out[2 * hit::2], out[2 * hit + 1::2])), (block, hit, top)
                 assert top < 0.3 or out[2 * (hit + 128):] == part[2 * (hit + 128):], (block, hit)
+    # A short hit at the start of a step must not restore the old lift on the next frame.
+    for rate, step in ((44100, 64), (48000, 64), (192000, 256), (384000, 512)):
+        for hit in (0, 1, step // 2, step - 2):
+            part = array.array('f', [.05, -.025] * step)
+            part[2 * hit] = .8
+            out = run(Night.from_buffer_copy(quiet), part, 2, rate=rate)
+            assert out[2 * hit:] == part[2 * hit:], (rate, hit)
+    # A detector step can span reads and a gapless track boundary.
+    passage = sine(-45, 2459) + sine(-9, 2048) + noise
+    for rate in (44100, 48000, 192000):
+        reference = run(Night.from_buffer_copy(quiet), passage, 2, rate, block=1024)
+        for block in (1, 33, 511):
+            assert run(Night.from_buffer_copy(quiet), passage, 2, rate, block=block) == reference
     # one sharp peak takes the lift, and it comes back over about 0.2 s
     d = Night.from_buffer_copy(quiet)
     part = sine(-45, 48000); part[0] = part[1] = 0.2
@@ -1384,84 +1554,46 @@ def night_check(tmp):
     print('night listening: Off bit-exact, the curve, no hit lifted or pulled to one side, bad samples and silence')
 
 
-def surround_check():
-    """Both WAVs against CCConv.flac: a sound equal in both channels no longer reaches the left ear first, each speaker
-    gives the two ears together what it did, and the centre still has a room around it."""
-    folder = ROOT/'assets/surround'
-    gains = [float(g) for g in re.findall(r'0\.\d{15}', (folder/'surround-notice.txt').read_text())]
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(folder/'CCConv.flac'), '-f', 'f32le', '-'], stdout=subprocess.PIPE, check=True).stdout
-    def listen(paths, rate):
-        lean, both = {}, []
-        for band in (125, 160, 200, 250, 315, 400, 500):  # nine tones across each 1/3 octave
-            cross = 0
-            for k in range(-4, 5):
-                z, tones = cmath.exp(-2j * math.pi * band * 2 ** (k / 24) / rate), []
-                for path in paths:
-                    total = 0
-                    for v in reversed(path): total = total * z + v
-                    tones.append(total / rate)
-                ll, lr, rl, rr = tones  # speaker, ear
-                cross += (ll + rl) * (lr + rr).conjugate()
-                both += [ll + lr, rl + rr]
-            lean[band] = cmath.phase(cross) / (2 * math.pi * band) * 1e6  # us, + the left ear first
-        return lean, both
-    def balance(paths, rate):
-        # A resonator about a third octave wide. Compare the near-to-far level difference
-        # for opposite pans, independently of the bands used to fit the reflections, and the
-        # ears' difference with their sum for a centred sound: how much room is around it.
-        def power(path, pole):
-            y, energy = 0j, 0
-            for x in path:
-                y = pole * y + x
-                energy += abs(y) ** 2
-            return energy
-        errors, room = [], 0
-        apart, together = ([ll + rl + sign * (lr + rr) for ll, lr, rl, rr in zip(*paths)] for sign in (-1, 1))
-        for hz in (1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500):
-            pole = cmath.exp(2 * math.pi * hz / rate * (1j - (2 ** (1/6) - 2 ** (-1/6)) / 2))
-            ll, lr, rl, rr = (power(path, pole) for path in paths)
-            errors.append(10 * math.log10((ll / lr) / (rr / rl)))
-            room += power(apart, pole) / power(together, pole)
-        return math.sqrt(sum(e * e for e in errors) / len(errors)), room
-    source = [[v * gain for v in array.array('f', raw)[ch::4]] for ch, gain in enumerate(gains)]
-    (lean, both), (_, recorded) = listen(source, 48000), balance(source, 48000)
-    assert lean[160] > 150 and lean[315] > 200, lean  # as recorded
-    for rate in (44100, 48000):
-        data = array.array('f', (folder/f'surround-{rate}.wav').read_bytes()[56:])
-        paths = [data[ch::4] for ch in range(4)]
-        now, sums = listen(paths, rate)
-        error, room = balance(paths, rate)
-        assert error < 0.4, (rate, error)  # dB RMS, 0.89 before the reflection edit
-        assert max(map(abs, now.values())) < 60, (rate, now)
-        assert all(abs(a - b) < 0.03 * abs(b) for a, b in zip(sums, both)), rate
-        assert room > 0.8 * recorded, (rate, room / recorded)
-        assert max(data[::4]) > 3 * max(data[1::4]) and max(data[3::4]) > 3 * max(data[2::4]), rate  # each speaker loudest in its own ear
-    print('surround recording: centred bass, balanced pans, both ears together and the room')
-
+def copy_rooms(root):
+    (root/'etc').mkdir()
+    for room in ('studio', 'spatial'):
+        for suffix in ('-48000.wav', '-room-48000.wav'):
+            wav = ROOT/'assets/surround'/(room + suffix)
+            (root/'etc'/wav.name).write_bytes(wav.read_bytes())
 
 def player_check(tmp):
     """hciplayer's filter: negotiation, track changes, live updates and cleanup."""
     root = tmp/'player'
     (root/'mnt/data').mkdir(parents=True)
     (root/'tmp').mkdir()
-    (root/'etc').mkdir()
-    # JamesDSPRefreshBlob, recentred (surround-notice.txt), all four paths interleaved as little-endian
-    # floats before Q2's level trim. room_check compares the player against every one of these taps.
-    for rate, digest in ((44100, 'b09a781874690d524153a94b3496d5f4d01417aa0dfb4da0a2e95eb1d7bf7ee8'),
-                         (48000, 'a868eb7c3f8d139fea3612330dd0b57a546b2ccee1b0005a6cf4c78d90135658')):
-        wav = ROOT/'assets/surround'/f'surround-{rate}.wav'
-        data = wav.read_bytes()
-        assert sha(data[56:]) == digest, wav
-        (root/'etc'/wav.name).write_bytes(data)
+    copy_rooms(root)
     (tmp/'player_test.c').write_text(PLAYER)
     binary = tmp/'player_test'
     sources = [ROOT/'patch/peq_player.c', ROOT/'patch/peq.c', ROOT/'patch/crossfeed.c', ROOT/'patch/stereo.c',
                ROOT/'patch/surround.c', ROOT/'patch/night_listening.c', tmp/'player_test.c']
-    subprocess.run(['cc', '-m32', '-DPEQ_HOST', f'-DPEQ_ROOT="{root}"', '-Dcalloc=test_calloc',
+    # spatial_flush returns four floats in an SSE register. Enabling SSE2 as well changes
+    # GCC 13's rounding across block sizes in eq_limit_check.
+    subprocess.run(['cc', '-m32', '-msse', '-DPEQ_HOST', f'-DPEQ_ROOT="{root}"', '-Dcalloc=test_calloc',
                     '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', str(ROOT/'patch'),
                     *map(str, sources), '-Wl,--wrap=clock_gettime', '-Wl,--wrap=free', '-lm', '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
     print('PEQ player: negotiation, pass-through, the visualizer tap and its wait, live updates, track changes, carried filter memory, cleanup, crossfade and its mid-mix stop, wait and rate change, mono, the Xing seek table and TXXX bodies passed.')
+
+def room_player_check(tmp):
+    """Drive the filter and its real loader with a private copy of every room."""
+    root = tmp/'rooms'
+    (root/'mnt/data').mkdir(parents=True)
+    (root/'tmp').mkdir()
+    copy_rooms(root)
+    binary = tmp/'room_test'
+    sources = [ROOT/'patch'/name for name in ('peq_player.c', 'peq.c', 'crossfeed.c', 'stereo.c', 'night_listening.c')]
+    # Round scalar gains to float on x87 too. Otherwise an inlined multiply
+    # can keep an 80-bit gain while the Q2 and the vector path use 32 bits.
+    subprocess.run(['cc', '-m32', '-msse', '-DPEQ_HOST', f'-DPEQ_ROOT="{root}"', '-O2', '-fexcess-precision=standard',
+                    '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', ROOT/'patch',
+                    *sources, '-xc', HERE/'host_c/peq_rooms.inc', '-pthread', '-lm', '-o', binary], check=True)
+    subprocess.run([binary], check=True, timeout=30)
+    print('DSE room changes, dry fallback, failed loads, seek, gapless, Crossfade and stereo effects passed.')
 
 def visualizer_check(tmp):
     """The visualizer's analysis (patch/visualizer.c vis_bands): a sine lands in its band at full scale."""
@@ -2069,6 +2201,8 @@ def tidal_check(tmp):
 #include <string.h>
 #define TIDAL_DIR "/cache"
 #define tk_snprintf snprintf
+#define TIDAL_CAP_S 10
+static unsigned time(void *t) { return 1 + TIDAL_CAP_S; } /* the size was chosen that long ago */
 struct dirent { char d_name[16]; };
 static int fail, left, cursor, attempts, choice = 2;
 static int stream_cache(void) { return choice; } /* 512 << choice MB */
@@ -2130,8 +2264,8 @@ if __name__ == '__main__':
         eq3_check(lib, tmp)
         editor_check(lib, tmp)
         output_check(tmp)
-        surround_check()
         player_check(tmp)
+        room_player_check(tmp)
         visualizer_check(tmp)
         scrobble_check(tmp)
         video_check(tmp)

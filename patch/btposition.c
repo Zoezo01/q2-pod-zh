@@ -125,3 +125,48 @@ __attribute__((section(".tick"))) int tick(byte *session) {
         session[0x2e] &= (byte)~32u;
     return 0;
 }
+
+/* What another player says of its song (tools/build.py patch_avrcp). Of count attributes, how many
+ * lie in the room bytes that came: 8 of header, the value's length in the last two, then the value,
+ * cut to what came when the last one is longer. */
+static inline __attribute__((always_inline)) byte whole(byte *p, word room, word count) {
+    for (word n = 0; n < count; n++) {
+        if (room < 8) return (byte)n;
+        room -= 8;
+        word length = (word)p[6] << 8 | p[7];
+        if (length > room) {
+            length = room;
+            p[6] = (byte)(length >> 8);
+            p[7] = (byte)length;
+        }
+        room -= length;
+        p += 8 + length;
+    }
+    return (byte)count;
+}
+
+/* The answers to GetElementAttributes and, on the browsing channel, GetItemAttributes, before
+ * stock's own handlers (0x3ba14 and 0x3b90c), which took the count and each length as they were
+ * told. */
+__attribute__((section(".elements"))) int elements(void *link, word code, word unit, word label,
+                                                   byte *packet, word size, void *session) {
+    word entry;
+    __asm__ volatile("move %0, $25" : "=r"(entry));
+    if (code != 10) { /* rejected, or no answer: stock reads nothing */
+        if (!packet || size < 8) return 0;
+        packet[7] = whole(packet + 8, size - 8, packet[7]);
+    }
+    return ((int (*)(void *, word, word, word, byte *, word, void *))(entry - 0x140d00 + 0x3ba14))(
+        link, code, unit, label, packet, size, session);
+}
+
+__attribute__((section(".items"))) int items(void *link, byte *packet, word size, void *session) {
+    word entry;
+    __asm__ volatile("move %0, $25" : "=r"(entry));
+    if (size < 5)
+        packet = 0; /* as no answer: stock asks on the control channel */
+    else if (packet && packet[3] == 4)
+        packet[4] = whole(packet + 5, size - 5, packet[4]);
+    return ((int (*)(void *, byte *, word, void *))(entry - 0x140f00 + 0x3b90c))(link, packet, size,
+                                                                                 session);
+}

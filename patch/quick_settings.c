@@ -305,7 +305,7 @@ void quick_scrub(widget_t *w, canvas_t *canvas) {
  * page's ground, and a button or the bar at rest on a card, a step lighter in the dark half than
  * flat_rest, the pages' rest on the bare paper, so it stands off the card's grey. */
 const unsigned qs_card[2] = { 0x1c1c1e, 0xffffff };
-static const unsigned qs_rest[2] = { 0x3a3a3c, 0xe9e9ec };
+const unsigned qs_rest[2] = { 0x3a3a3c, 0xe9e9ec };
 #define QS_FLAT_W 86
 #define QS_FLAT_PX 14
 #define QS_FLAT_LINE 14 /* a line's pitch */
@@ -359,16 +359,10 @@ static void quick_page_flat(widget_t *win, canvas_t *canvas) {
     unsigned on = panel_color(QS_COL_TILE_ON, flat_on());
     rect_t buttons = { 18, 20, 339, 196 }, bar = qs_bar_card;
     if (glass) {
+        enum { RADIUS = 66 };
         rect_t panel = { 9, 16, 357, 288 };
         popup_capture(win, canvas, &panel);
-        /* the page shows only round the panel, as far in as its corners */
-        int w = I(win, W_W), top = panel.y + 21, foot = panel.y + panel.h - 21;
-        unsigned page = RGBA(flat_page());
-        bar_rect(canvas, page, 0, 0, w, top);
-        bar_rect(canvas, page, 0, top, panel.x, foot - top);
-        bar_rect(canvas, page, panel.x + panel.w, top, w - panel.x - panel.w, foot - top);
-        bar_rect(canvas, page, 0, foot, w, I(win, W_H) - foot);
-        glass_panel(win, canvas, &panel, 21);
+        glass_panel(win, canvas, &panel, RADIUS);
     } else
         bar_rect(canvas, RGBA(raised ? card : ground), 0, 0, I(win, W_W), I(win, W_H));
     if (!raised) {
@@ -382,20 +376,24 @@ static void quick_page_flat(widget_t *win, canvas_t *canvas) {
         char name[40];
         const char *image = widget_get_prop_str(icon, "image", "");
         int lit = named_in(QS_LIT, image);
-        unsigned c = lit ? on : rest;
-        const char *ink = bright_tone(c) ? "_l" : "";
+        int dim = glass && tk_str_end_with(image, "disable");
+        int state = dim ? -1 : glass ? glass_state(icon, lit) : lit;
+        unsigned c = state > 0 ? on : rest;
+        int dark_ink = glass && state > 0 ? !bright_tone(flat_over(c)) : bright_tone(c);
+        const char *ink = dark_ink ? "_l" : "";
         if (icon == quick.pressed && !glass) c = mix(c, 0, 1, 6);
         rect_t r = { I(icon, W_X), I(icon, W_Y), 54, 54 };
+        rect_t tile = { r.x - 4, r.y - 1, 62, 56 };
         if (glass) {
-            rect_t tile = { r.x - 4, r.y - 1, 62, 56 };
-            glass_button(canvas, &tile, 13, c, lit,
-                         glass_pressure(icon, canvas, &tile, icon == quick.pressed));
+            glass_tile(canvas, &tile, c, state,
+                       glass_pressure(icon, canvas, &tile, state >= 0 && icon == quick.pressed));
         } else if (raised)
-            raised_button(canvas, &(rect_t){ r.x - 4, r.y - 1, 62, 56 }, c, 13);
+            raised_button(canvas, &tile, c, 13);
         else
             round_fill(canvas, &r, c, 27);
         tk_snprintf(name, sizeof name, FLAT_ART "%s%s", image, ink);
         paint_art(win, canvas, name, r.x, r.y);
+        if (state < 0 && !dim) glass_mute(canvas, &tile, 13);
         if (label) quick_label_flat(canvas, label, r.x - (QS_FLAT_W - 54) / 2, r.y + 57);
     }
     stock_canvas_set_fill_color(canvas, fill);
@@ -555,6 +553,20 @@ static int quick_stuck(widget_t *top) {
            (unsigned)(I(g_dropdown_menu_state, 0) - 1) < 2 && !pointer_down() &&
            widget_get_prop_int(top, "timer_idex", -1) == -1;
 }
+/* Playback and System can cover the pull-down before it closes. Stock's
+ * window_manager_switch_to won't bring Now Playing past a live dialog. */
+static widget_t *quick_dialog(widget_t *wm, widget_t *top) {
+    if (!tk_strcmp(widget_get_prop_str(top, "name", ""), "statusbar_dialog")) return top;
+    return widget_lookup(wm, "statusbar_dialog", 0);
+}
+int quick_hold(widget_t *wm, widget_t *top) {
+    widget_t *qs = quick_dialog(wm, top);
+    if (!qs) return 0;
+    /* Stock can pass an already dismissed dialog still attached under a page. */
+    if (dialog_quit(qs, 0)) return qs == top;
+    st.qs_hold = (unsigned)time_now_ms();
+    return 1;
+}
 void quick_poll(void) {
     widget_t *wm = window_manager(), *top = window_manager_get_top_window(wm);
     unsigned up[12];
@@ -563,8 +575,7 @@ void quick_poll(void) {
     /* Return's hold over Quick Settings (compact_now_playing), once the dialog has gone: its own
      * idle closes it, a pass or two on. One still up QS_HOLD_MS later was no hold's to wait for. */
     if (st.qs_hold && (unsigned)time_now_ms() - st.qs_hold >= QS_HOLD_MS) st.qs_hold = 0;
-    if (st.qs_hold && top && !window_manager_is_animating(wm) &&
-        tk_strcmp(widget_get_prop_str(top, "name", ""), "statusbar_dialog")) {
+    if (st.qs_hold && top && !window_manager_is_animating(wm) && !quick_dialog(wm, top)) {
         st.qs_hold = 0;
         compact_now_playing();
     }

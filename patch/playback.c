@@ -1,6 +1,7 @@
 /* Grouped queue traversal. Indices identify occurrences, including duplicate/CUE entries.
  * Stock still owns the queue, decoder and gapless handoff. */
 #include "playback.h"
+#include "card_paths.h"
 #include "chapters.h"
 #include "offsets.inc"
 #include "peq.h"
@@ -764,16 +765,19 @@ static int rebuild(int keep) {
  * new order over the queue, as a new load gets, Play Next and the history gone. Off the UI thread
  * (headset keys, a natural change) it returns 1 and the caller takes stock's way this once; the
  * next UI pass follows. Only a size change is seen: a delete always makes one. */
-static int follow_queue(void) {
+static int follow_removal(unsigned removed) {
     if (!s.active) return 0;
     unsigned m = queue() ? deque_size(queue()) : 0, j = 0, k = 0;
     if (m == s.n) return 0;
     if (pthread_self() != ui_thread) return 1;
     leave_history();
     close_preload();
-    /* Either rebuild replaces ids. Reuse each slot as soon as its old key is consumed. */
+    /* An app names the exact occurrence, even between identical rows. For stock's
+     * unobserved deletes, match the survivors in order. Either rebuild replaces ids. */
     unsigned *map = m < s.n ? ids : 0;
-    if (map) {
+    if (map && m + 1 == s.n && removed < s.n) {
+        for (unsigned i = 0; i < s.n; ++i) map[i] = i == removed ? ~0u : j++;
+    } else if (map) {
         unsigned key = m ? rec_id(deque_at(queue(), 0)) : 0;
         for (unsigned i = 0; i < s.n; ++i) {
             if (j < m && key == map[i]) {
@@ -805,6 +809,7 @@ static int follow_queue(void) {
     s.active = rebuild(2); /* 2: an edit, the played entries stay first */
     return 0;
 }
+static int follow_queue(void) { return follow_removal(~0u); }
 int playback_option(int kind) {
     return kind == 0   ? (s.active ? s.shuffle : 0)
            : kind == 1 ? (s.active ? s.repeat : 2)
@@ -1678,12 +1683,12 @@ int playback_queue_remove(unsigned at) {
     if (back_to && (unsigned)back_to - 1 >= at)
         back_to = (unsigned)back_to - 1 == at ? 0 : back_to - 1;
     if (!s.active) {
-        if (forced > (int)at) queue_force(forced - 1);
+        if (forced >= (int)at) queue_force(forced == (int)at ? -1 : forced - 1);
         up_next_changed();
         s.dirty = QUEUE_CHANGED;
         return 1;
     }
-    follow_queue();
+    follow_removal(at);
     playback_save();
     return 1;
 }
@@ -1730,14 +1735,26 @@ _Static_assert(sizeof(snapshot) == 56 && sizeof(track_header) == 12, "queue snap
 enum {
     SNAP_PATH_MAX = 1024,
     SNAP_TRACK_MAX = sizeof(track_header) + SNAP_PATH_MAX,
-    SNAP_BATCH_MAX = SAVE_BATCH * SNAP_TRACK_MAX
+    SNAP_BATCH_MAX = SAVE_BATCH * SNAP_TRACK_MAX,
+    SNAP_STREAM_BUFFER = 64 * 1024
 };
+_Static_assert(SNAP_STREAM_BUFFER >= SNAP_TRACK_MAX, "a streamed batch must fit one track");
 
 /* The paths start after the two orders, played marks, history, pending picks and optional IDs. */
 static unsigned snapshot_base(unsigned header, unsigned n, unsigned hn, unsigned npend) {
     unsigned words = 3 * n + hn + npend;
     if (n > SAVE_BATCH) words += n;
     return header + words * sizeof(unsigned);
+}
+
+/* The tables stay in memory. If only a smaller path buffer fits, both directions can stream. */
+static unsigned char *snapshot_buffer(unsigned base, unsigned *room) {
+    unsigned char *buf = calloc(base + *room, 1);
+    if (!buf && *room > SNAP_STREAM_BUFFER) {
+        *room = SNAP_STREAM_BUFFER;
+        buf = calloc(base + *room, 1);
+    }
+    return buf;
 }
 
 /* The snapshot checksum ties a checkpoint to the queue it advances. */
@@ -1823,21 +1840,31 @@ static traversal *read_traversal(snapshot *h, unsigned *indices) {
     for (unsigned i = 0; i < h->n; ++i) indices[2 * h->n + i] = (bits[i / 8] >> (i % 8)) & 1;
     return t;
 }
-/* Write up to one batch of paths. Check the space again in case the list changed after sizing. */
-static unsigned pack_paths(unsigned char *buf, unsigned room, unsigned first, unsigned n) {
+/* Check the space again in case the list changed after sizing. */
+static unsigned pack_path(unsigned char *buf, unsigned room, void *r) {
+    const char *path = P(r, REC_PATH);
+    unsigned len = path ? strlen(path) : 0;
+    if (!len || len >= SNAP_PATH_MAX || sizeof(track_header) + len + 1 > room) return 0;
+    track_header id = { len + 1, (unsigned)I(r, REC_CUE_START), (unsigned)I(r, REC_CUE_END) };
+    memcpy(buf, &id, sizeof id);
+    memcpy(buf + sizeof id, path, id.len);
+    return sizeof id + id.len;
+}
+/* Paths too large to keep together: hash them once before writing the header and again
+ * while writing the file. Leave space for a maximum-length track between flushes. */
+static int stream_paths(unsigned char *buf, unsigned n, unsigned left, unsigned *hash, void *f) {
     unsigned used = 0;
-    for (unsigned i = first; i < n && i - first < SAVE_BATCH; ++i) {
-        void *r = deque_at(queue(), i);
-        const char *path = P(r, REC_PATH);
-        unsigned len = path ? strlen(path) : 0;
-        if (!len || len >= SNAP_PATH_MAX || sizeof(track_header) + len + 1 > room - used) return 0;
-        track_header id = { len + 1, (unsigned)I(r, REC_CUE_START), (unsigned)I(r, REC_CUE_END) };
-        memcpy(buf + used, &id, sizeof id);
-        used += sizeof id;
-        memcpy(buf + used, path, id.len);
-        used += id.len;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned len = pack_path(buf + used, SNAP_STREAM_BUFFER - used, deque_at(queue(), i));
+        if (!len || len > left) return 0;
+        left -= len;
+        used += len;
+        if (i + 1 < n && SNAP_STREAM_BUFFER - used >= SNAP_TRACK_MAX) continue;
+        *hash = hash_bytes(*hash, buf, used);
+        if (f && fwrite(buf, used, 1, f) != 1) return 0;
+        used = 0;
     }
-    return used;
+    return !left;
 }
 /* Shuffle's button holds a single Play Next outside advanced playback. Include it in the
  * same table and notice when stock has consumed it, even if the queue itself hasn't changed. */
@@ -1861,7 +1888,8 @@ typedef struct {
 } remembered;
 static remembered *previous, *leaving;
 
-/* Hash the batches in file order, then write one temporary file. */
+/* Keep paths that fit in the reader's batch buffer even for a queue over SAVE_BATCH.
+ * Pack each alongside its row id and playlist mark, then save the whole buffer once. */
 static int write_snapshot(const char *file, const char *tmp, unsigned n, unsigned type,
                           unsigned pos, int sec, remembered *back) {
     int plain = !s.active, large = n > SAVE_BATCH;
@@ -1873,15 +1901,16 @@ static int write_snapshot(const char *file, const char *tmp, unsigned n, unsigne
         const char *path = P(r, REC_PATH);
         /* Store the first playlist number plus one in type's high half. Added songs have none.
          * ponytail: older firmware rejects this type and falls back to stock resume once. */
-        if (type == PLAYLIST_QUEUE) type |= (unsigned)(I(r, REC_DISC) + 1) << 16;
+        if (type == PLAYLIST_QUEUE) type |= ((unsigned)I(r, REC_DISC) + 1) << 16;
         unsigned len = path ? strlen(path) : 0;
         if (!len || len >= SNAP_PATH_MAX) return 0;
         size += sizeof(track_header) + len + 1;
     }
-    unsigned room = size - base;
-    if (room > SNAP_BATCH_MAX) room = SNAP_BATCH_MAX;
-    unsigned char *buf = calloc(base + room, 1);
+    unsigned path_bytes = size - base;
+    unsigned room = path_bytes <= SNAP_BATCH_MAX ? path_bytes : SNAP_STREAM_BUFFER;
+    unsigned char *buf = snapshot_buffer(base, &room);
     if (!buf) return 0;
+    int whole = room == path_bytes;
     /* Picking another song in the same large list changes only our place. Keep that in
      * memory for a plain return trip so the file, including its checksum, stays identical. */
     if (back && plain && large) {
@@ -1910,55 +1939,48 @@ static int write_snapshot(const char *file, const char *tmp, unsigned n, unsigne
     /* The three tables have one word per occurrence. A plain queue keeps the zeroed
      * seen table and has no listening history. */
     unsigned *order = (unsigned *)(buf + sizeof h), *cycle = order + n, *seen = cycle + n;
+    unsigned char *batch = buf + base;
+    unsigned used = 0;
     for (unsigned i = 0; i < n; ++i) {
+        void *r = deque_at(queue(), i);
         order[i] = plain ? i : s.order[i].index;
         cycle[i] = plain ? i : s.cycle[i].index;
         if (!plain) seen[i] = s.seen[i];
         /* Bit 1: a row that isn't the playlist's own, as an added song's. ponytail: older firmware
          * rejects it as it does the type above. */
-        if (type >> 16 && (unsigned)(I(deque_at(queue(), i), REC_DISC) + 1) != type >> 16)
-            seen[i] |= 2;
-        if (large) seen[n + hn + npend + i] = (unsigned)I(deque_at(queue(), i), REC_ID);
+        if (type >> 16 && (unsigned)I(r, REC_DISC) + 1 != type >> 16) seen[i] |= 2;
+        if (large) seen[n + hn + npend + i] = (unsigned)I(r, REC_ID);
+        if (whole) {
+            unsigned len = pack_path(batch + used, path_bytes - used, r);
+            if (!len) {
+                free(buf);
+                return 0;
+            }
+            used += len;
+        }
     }
     if (hn) memcpy(seen + n, s.history, hn * sizeof *s.history);
     if (npend) memcpy(seen + n + hn, s.pend, npend * sizeof *s.pend);
-    unsigned prefix = hash_bytes(FNV_SEED, buf, base), hash = prefix;
-    unsigned char *batch = buf + base;
-    unsigned packed = base;
-    for (unsigned i = 0; i < n; i += SAVE_BATCH) {
-        unsigned len = pack_paths(batch, room, i, n);
-        if (!len) {
-            free(buf);
-            return 0;
-        }
-        hash = hash_bytes(hash, batch, len);
-        packed += len;
-    }
-    ((snapshot *)buf)->checksum = hash;
-    int ok = 0;
-    if (packed != size) {
+    unsigned prefix = hash_bytes(FNV_SEED, buf, base + used), hash = prefix;
+    if (whole ? used != path_bytes : !stream_paths(batch, n, path_bytes, &hash, 0)) {
         free(buf);
         return 0;
     }
-    if (!large)
-        ok = blob_io(file, tmp, buf, size, 1);
-    else if (back && plain && previous && previous->checksum == hash &&
-             !strcmp(previous->file, back->file) && !access(back->file, 0)) {
+    ((snapshot *)buf)->checksum = hash;
+    int ok;
+    if (large && back && plain && previous && previous->checksum == hash &&
+        !strcmp(previous->file, back->file) && !access(back->file, 0)) {
         back->draft = 0; /* keep the file, publish the new place only if the pick succeeds */
         ok = 1;
-    } else if (card_room("/mnt/data", 2 + ((size + (1u << 20) - 1) >> 20), 0)) {
-        /* Leave 2 MiB for the library and settings: stock empties config.ini before it writes it.
-         */
+    } else if (large && !card_room("/mnt/data", 2 + ((size + (1u << 20) - 1) >> 20), 0)) {
+        /* Leave 2 MiB free. Stock empties config.ini before it writes it. */
+        ok = 0;
+    } else if (whole)
+        ok = blob_io(file, tmp, buf, size, 1);
+    else {
         void *f = fopen(tmp, "wb");
-        ok = f && fwrite(buf, base, 1, f) == 1;
-        unsigned written = base;
-        for (unsigned i = 0; ok && i < n; i += SAVE_BATCH) {
-            unsigned len = pack_paths(batch, room, i, n);
-            ok = len && fwrite(batch, len, 1, f) == 1;
-            prefix = hash_bytes(prefix, batch, len);
-            written += len;
-        }
-        if (f) ok = blob_finish(file, tmp, f, ok && written == size && prefix == hash);
+        ok = f && fwrite(buf, base, 1, f) == 1 && stream_paths(batch, n, path_bytes, &prefix, f);
+        if (f) ok = blob_finish(file, tmp, f, ok && prefix == hash);
     }
     free(buf);
     if (ok) {
@@ -2152,13 +2174,26 @@ static void resume_rows(void *rows, void *all, const char **paths, unsigned n, g
     }
 }
 int directory(void *path) { return toolsLoadDirectory(path); }
-/* Map each saved occurrence to a row in all, or ~0u when it is gone. */
+/* Map each saved occurrence to a row in all, or ~0u when it is gone. A card
+ * error defers the entire restore, including any batches already read. */
+enum { RESTORE_CARD_ERROR = -2 };
 static int resume_lookup(void *all, const char **paths, unsigned n, unsigned *map, int by_id) {
     group_link *lookup = calloc(n, sizeof *lookup), *folders = 0;
     if (!lookup) return 0;
+    const char *last = 0;
+    int present = 0;
     for (unsigned i = 0; i < n; ++i) {
         map[i] = ~0u;
-        if (access(paths[i], 0)) {
+        /* Consecutive CUE tracks share one card lookup, even for a missing file. */
+        if (!last || strcmp(last, paths[i])) {
+            last = paths[i];
+            present = card_present(last);
+            if (present < 0) {
+                free(lookup);
+                return RESTORE_CARD_ERROR;
+            }
+        }
+        if (!present) {
             paths[i] = 0;
             continue;
         }
@@ -2170,29 +2205,29 @@ static int resume_lookup(void *all, const char **paths, unsigned n, unsigned *ma
     }
     resume_rows(all, all, paths, n, lookup, map);
     /* A library rebuild may have assigned a new id. Only scan for paths the fast query missed. */
-    if (by_id) {
-        const char **missing = calloc(n, sizeof *missing);
+    unsigned first = 0;
+    while (first < n && (!paths[first] || map[first] != ~0u)) ++first;
+    if (by_id && first < n) {
+        const char **missing = calloc(n - first, sizeof *missing);
         if (!missing) {
             free(lookup);
             return 0;
         }
         unsigned count = 0;
-        for (unsigned i = 0; i < n; ++i)
+        for (unsigned i = first; i < n; ++i)
             if (paths[i] && map[i] == ~0u) missing[count++] = paths[i];
-        void *rows = count ? songs_by_path(missing, count) : 0;
+        void *rows = songs_by_path(missing, count);
         free(missing);
-        if (count && !rows) {
+        if (!rows) {
             free(lookup);
             return 0;
         }
-        if (rows) {
-            resume_rows(rows, all, paths, n, lookup, map);
-            deque_destroy(rows);
-        }
+        resume_rows(rows, all, paths, n, lookup, map);
+        deque_destroy(rows);
     }
     /* A folder is visited once even when the queue interleaves folders or a CUE track
      * no longer appears in its file's listing. */
-    for (unsigned i = 0; i < n; ++i) {
+    for (unsigned i = first; i < n; ++i) {
         const char *path = paths[i];
         if (!path || map[i] != ~0u) continue;
         const char *slash = strrchr(path, '/');
@@ -2219,6 +2254,11 @@ static int resume_lookup(void *all, const char **paths, unsigned n, unsigned *ma
         void *rows = staged(directory, parent, &count);
         resume_rows(rows, all, paths, n, lookup, map);
         deque_destroy(rows);
+        if (count < 0) { /* it didn't open: its songs are there (card_present), not deleted */
+            free(folders);
+            free(lookup);
+            return RESTORE_CARD_ERROR;
+        }
     }
     free(folders);
     free(lookup);
@@ -2236,35 +2276,48 @@ static int stock_memory(void *out) {
  * fresh query for each batch. The map is global, so a removed file in an earlier batch shifts
  * every later position, including repeats of the same path or CUE track. */
 static int restore_rows(snapshot *h, int list, void *q, unsigned *map, const unsigned *seen,
-                        const unsigned *rowids, const char **paths, void *f, unsigned char *p,
-                        unsigned left) {
-    unsigned kept = 0;
+                        const unsigned *rowids, const char **paths, unsigned limit, void *f,
+                        unsigned char *p, unsigned left) {
+    if (!limit) return 0;
+    unsigned kept = 0, available = f ? 0 : left;
     unsigned char *batch = p;
-    for (unsigned first = 0; first < h->n; first += SAVE_BATCH) {
+    for (unsigned first = 0; first < h->n; first += limit) {
         unsigned count = h->n - first;
-        if (count > SAVE_BATCH) count = SAVE_BATCH;
-        if (f) p = batch;
+        if (count > limit) count = limit;
+        unsigned char *start = p;
         int by_id = 0;
         for (unsigned i = 0; i < count; ++i) {
             track_header id;
-            if (left < sizeof id || (f && fread(p, sizeof id, 1, f) != 1)) return 0;
+            if (left < sizeof id) return 0;
+            if (available < SNAP_TRACK_MAX && available < left) {
+                /* Keep this batch's paths and any partial record together. A full buffer
+                 * holds at least limit records, so this batch needs at most one refill. */
+                unsigned used = (unsigned)(p - start);
+                unsigned want = limit * SNAP_TRACK_MAX - used;
+                if (want > left) want = left;
+                memmove(batch, start, used + available);
+                for (unsigned j = 0; j < i; ++j) paths[j] -= start - batch;
+                p = batch + used;
+                if (fread(p + available, want - available, 1, f) != 1) return 0;
+                available = want;
+            }
             memcpy(&id, p, sizeof id);
             p += sizeof id;
             unsigned len = id.len;
-            if (len < 2 || len > SNAP_PATH_MAX || len > left - sizeof id ||
-                (f && fread(p, len, 1, f) != 1) || p[len - 1] ||
+            if (len < 2 || len > SNAP_PATH_MAX || len > left - sizeof id || p[len - 1] ||
                 strlen((const char *)p) != len - 1 || id.start > 0x7fffffff || id.end > 0x7fffffff)
                 return 0;
             paths[i] = (const char *)p;
             p += len;
             left -= sizeof id + len;
+            available -= sizeof id + len;
             if (rowids && (int)rowids[first + i] > 0) by_id = 1;
         }
         if (first + count == h->n && left) return 0;
         void *all = by_id ? resume_by_id(rowids + first, count) : songs_by_path(paths, count);
         if (!all) return 0;
         int ok = resume_lookup(all, paths, count, map + first, by_id);
-        for (unsigned i = first; ok && i < first + count; ++i) {
+        for (unsigned i = first; ok > 0 && i < first + count; ++i) {
             if (map[i] == ~0u) continue;
             void *r = deque_at(all, map[i]);
             if (h->type == PLAYLIST_QUEUE) I(r, REC_DISC) = seen[i] & 2 ? -1 : list;
@@ -2272,7 +2325,8 @@ static int restore_rows(snapshot *h, int list, void *q, unsigned *map, const uns
             map[i] = kept++;
         }
         deque_destroy(all);
-        if (!ok || deque_size(q) != kept) return 0;
+        if (ok <= 0) return ok;
+        if (deque_size(q) != kept) return 0;
     }
     return kept != 0;
 }
@@ -2327,21 +2381,21 @@ static int restore_snapshot(void *out, remembered *back) {
          h.size <= base + h.n * SNAP_TRACK_MAX;
     unsigned room = h.size - base;
     if (room > SNAP_BATCH_MAX) room = SNAP_BATCH_MAX;
-    unsigned char *buf = ok ? calloc(base + room, 1) : 0;
+    unsigned char *buf = ok ? snapshot_buffer(base, &room) : 0;
     if (buf) {
         if (large) ringnav_wdt_long();
         memcpy(buf, &raw, header_size);
         ((snapshot *)buf)->checksum = 0;
         ok = fread(buf + header_size, base + room - header_size, 1, f) == 1;
-        unsigned hash = hash_bytes(FNV_SEED, buf, base + room);
+        unsigned hash = ok ? hash_bytes(FNV_SEED, buf, base + room) : 0;
         for (unsigned at = base + room; ok && at < h.size; at += room) {
             unsigned len = h.size - at;
             if (len > room) len = room;
             ok = fread(buf + base, len, 1, f) == 1;
-            hash = hash_bytes(hash, buf + base, len);
+            if (ok) hash = hash_bytes(hash, buf + base, len);
         }
         unsigned char extra;
-        ok = ok && !fread(&extra, 1, 1, f) && hash == h.checksum;
+        ok = ok && !fread(&extra, 1, 1, f) && !ferror(f) && hash == h.checksum;
     } else
         ok = 0;
     if (ok && base + room < h.size)
@@ -2353,7 +2407,9 @@ static int restore_snapshot(void *out, remembered *back) {
     /* Validate the checksum and both permutations before any query. */
     unsigned *indices = buf ? (unsigned *)(buf + header_size) : 0;
     unsigned *map = ok ? calloc(h.n, sizeof *map) : 0;
-    const char **paths = ok ? calloc(large ? SAVE_BATCH : h.n, sizeof *paths) : 0;
+    /* When rereading the file each batch must fit even if every path is maximum length. */
+    unsigned limit = f ? room / SNAP_TRACK_MAX : large ? SAVE_BATCH : h.n;
+    const char **paths = ok ? calloc(limit, sizeof *paths) : 0;
     if (!map || !paths) ok = 0;
     for (unsigned i = 0; ok && i < h.n * 3 + h.hn + h.npend; ++i)
         if (i >= h.n * 2 && i < h.n * 3 ? indices[i] > (list < 0 ? 1u : 3u) : indices[i] >= h.n)
@@ -2366,13 +2422,17 @@ static int restore_snapshot(void *out, remembered *back) {
     unsigned *played = ok ? indices + h.n * 3 : 0, *pending = ok ? played + h.hn : 0;
     if (ok && !saved_place(&h, indices, h.pos, h.cursor, played, h.hn)) ok = 0;
     void *q = 0;
+    int result = -1;
     if (ok) {
         /* Home passes a new song deque (V1.39, 0x538770). Leave an already populated list
          * alone until the whole restore succeeds. */
         q = deque_size(out) ? song_list() : out;
-        ok = restore_rows(&h, list, q, map, indices + h.n * 2, large ? pending + h.npend : 0, paths,
-                          f, buf + base, h.size - base);
+        int rows = restore_rows(&h, list, q, map, indices + h.n * 2, large ? pending + h.npend : 0,
+                                paths, limit, f, buf + base, h.size - base);
+        if (rows < 0) result = rows;
+        ok = rows > 0;
     }
+    free(paths);
     if (f && fclose(f)) ok = 0;
     traversal *t =
         ok && !back && h.version == SNAP_LARGE_ADVANCED ? read_traversal(&h, indices) : 0;
@@ -2389,7 +2449,6 @@ static int restore_snapshot(void *out, remembered *back) {
         h.elapsed = back->elapsed;
         ok = h.pos < h.n;
     }
-    int result = -1;
     if (ok) {
         unsigned pos = map[h.pos], ahead = h.cursor >> 16;
         h.cursor &= 0xffff;
@@ -2476,13 +2535,14 @@ done:
     if (q && q != out) deque_destroy(q);
     if (q == out && result < 0) deque_clear(out);
     free(t);
-    free(paths);
     free(map);
     free(buf);
     return result;
 }
 int ringnav_memory(void *out) {
     int result = g_memory_play || g_carmode ? restore_snapshot(out, 0) : -1;
+    /* Loading stock's list instead would replace the saved queue at the next save. */
+    if (result == RESTORE_CARD_ERROR) return -1;
     return result >= 0 ? result : stock_memory(out);
 }
 int playback_restore_previous(void) {

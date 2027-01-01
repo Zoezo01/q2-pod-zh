@@ -37,3 +37,35 @@ int bidi_visual(const unsigned *s, unsigned n, unsigned *out) {
     bidi_deinit(bidi);
     return ok;
 }
+
+/* text_edit_layout measures the first at characters for the caret, but text_edit_paint
+ * draws the whole line in visual order. Measure up to the trailing edge of the previous
+ * character in that same shaped line (at zero, the first character's leading edge).
+ * Only the width changes. Stock still inserts, selects and deletes in logical order. */
+unsigned edit_caret_width(void *model, const unsigned *s, unsigned mask, unsigned at,
+                          canvas_t *canvas) {
+    unsigned n = mask ? 0 : wide_len(s);
+    if (at > n || !bidi_rtl(s, n)) return text_edit_width(model, s, mask, at, canvas);
+
+    unsigned *vis = calloc(n, sizeof *vis + sizeof(int) + sizeof(char));
+    if (!vis) return text_edit_width(model, s, mask, at, canvas);
+    int *pos = (int *)(vis + n);
+    signed char *level = (signed char *)(pos + n);
+    unsigned dir = 0x40; /* FRIBIDI_PAR_ON, as bidi_log2vis for auto */
+    if (fribidi_log2vis(s, n, &dir, vis, pos, 0, level)) {
+        int i = at ? (int)at - 1 : 0;
+        int rtl = level[i] & 1;
+        if (rtl) {
+            /* FriBidi keeps a letter and its combining marks together, in forward order. */
+            int step = at ? -1 : 1;
+            while ((unsigned)(i + step) < n && level[i + step] == level[i] &&
+                   pos[i + step] == pos[i] + step)
+                i += step;
+        }
+        at = (unsigned)pos[i] + (at ? !rtl : rtl);
+        s = vis;
+    }
+    unsigned width = text_edit_width(model, s, mask, at, canvas);
+    free(vis);
+    return width;
+}

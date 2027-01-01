@@ -103,7 +103,7 @@ static int covers_hold(void *list, const char *(*key)(char *, void *, unsigned))
     unsigned n = deque_size(list);
     char buf[256];
     pthread_mutex_lock((void *)aclist_mutex);
-    int same = n && deque_size(covers) == n;
+    int same = covers && n && deque_size(covers) == n;
     for (unsigned i = 0; same && i < n; ++i) {
         const char *k = key(buf, list, i) ?: P(deque_at(list, i), REC_ALBUM);
         const char *name = P(deque_at(covers, i), 4);
@@ -112,19 +112,18 @@ static int covers_hold(void *list, const char *(*key)(char *, void *, unsigned))
     pthread_mutex_unlock((void *)aclist_mutex);
     return same;
 }
-/* The Albums page's albumcoverinfo_init calls: at its init, and each time it comes back on top
- * (0x4a5cf8), when an album's songs, Now Playing or a menu leave its cover list as it was. The
- * same list, with library_gen as it was then (Refresh Cover Flow, which empties .sldp, and a scan
- * step it), keeps its ready flags, so the rows show the covers made at once rather than the
- * placeholder until the worker marks each again; the cover tasks that follow skip rows marked.
+/* Albums (0x4a5cf8) and an artist's grid both call albumcoverinfo_init on Return. Keep the
+ * ready flags for the same keys in the same order so the covers show at once. A scan or
+ * Refresh Cover Flow (which empties .sldp) steps library_gen and forces a rebuild.
  * ponytail: a cover file removed otherwise (over USB, with no scan) stays marked, its row on the
  * placeholder until another page's list replaces the cover tasks; a stat per row would see it. */
 static unsigned covers_gen __attribute__((section(".scratch")));
-int ringnav_albumcovers(void *list) {
-    if (covers_gen == library_gen && covers_hold(list, split_key)) return 0;
+static int album_covers(void *list, const char *(*key)(char *, void *, unsigned)) {
+    if (covers_gen == library_gen && covers_hold(list, key)) return 0;
     covers_gen = library_gen;
-    return rename_covers(list, split_key);
+    return rename_covers(list, key);
 }
+int ringnav_albumcovers(void *list) { return album_covers(list, split_key); }
 
 /* A job can finish after navigation rebuilt the list: its row number now belongs to another
  * album. Compare the key copied by the worker before setting either cover-ready flag. */
@@ -327,7 +326,15 @@ int ringnav_artist_art_name(char *buf, unsigned size, unsigned row, const char *
 }
 /* The artist page's albumcoverinfo_init calls. */
 int ringnav_artist_covers(void *list) {
-    return st.art_keys ? rename_covers(list, artist_key) : albumcoverinfo_init(list);
+    return st.art_keys ? album_covers(list, artist_key) : albumcoverinfo_init(list);
+}
+/* Stock creates each tile with a placeholder. Apply the ready covers before the first paint,
+ * as the artist page's timer would on the next cover notification. */
+extern int stock_artist_grid_trampoline(widget_t *win);
+int ringnav_artist_grid(widget_t *win) {
+    int result = stock_artist_grid_trampoline(win);
+    if (!result) artist_refresh_covers(win);
+    return result;
 }
 /* The album page's big cover, snprintf of classinfo +0xd (0x4a927c): its Albums row's cover task
  * name, as the thread hashed it, when that is this album's key. */
@@ -515,7 +522,7 @@ static int class_load(int cls) {
 
 int ringnav_localclass(int cls) {
     I(g_artist_type, 0) = I(artist_type, 0) == 1;
-    int n = albums_again(cls); /* library_lists.c: Albums as its last whole load left it */
+    int n = albums_again(cls); /* library_lists.c: Albums or Genres as last loaded */
     if (n) return n;
     unsigned gen = library_gen, failed = library_failed;
     int saved = library_music, stored = cls == 0xf00a || cls == 0xf008 || cls == 0xf007;
@@ -564,7 +571,8 @@ int ringnav_localclass(int cls) {
     if (cls == CLASS_ALBUMS && albums_by_date) music_nagvation_title(0xf009);
     if (cls == CLASS_ALBUMS) album_sort(list, n);
     library_music = saved;
-    if (cls == CLASS_ALBUMS) albums_made(n > 0 && failed == library_failed, gen);
+    if (cls == CLASS_ALBUMS || cls == 0xf006)
+        albums_made(cls, n > 0 && failed == library_failed, gen);
     if (n <= 0) { /* say so, not a black page; once the page that loads it is up */
         lp.empty_kind = cls - CLASS_ALBUMS;
         timer_add(empty_toast, (void *)0, 0);
@@ -593,20 +601,21 @@ int spoken(const char *path) {
            (path && tk_str_start_with(path, "/mnt/mmc/") && media_kind(path + 9));
 }
 
-/* A spoken CUE track's book: the chapter of list (r's file's, the last starting at or before the
- * saved place) to resume, its index among list's songs (*at) and the seconds into it (*off); 0
- * without a saved place. */
+/* The chapter containing the saved file second, its index among list's songs (*at) and the
+ * seconds into it (*off). A filtered list may have only the chapters before and after it. */
 void *book_place(void *list, void *r, int *at, int *off) {
     if (!list || !r || !(I(r, REC_CUE_START) || I(r, REC_CUE_END)) || !spoken(P(r, REC_PATH)))
         return 0;
-    unsigned key = fnv(FNV_SEED, P(r, REC_PATH));
-    int place = spot_at(key), j = 0;
+    const char *path = P(r, REC_PATH);
+    int place = spot_at(fnv(FNV_SEED, (const unsigned char *)path)), j = 0;
     void *best = 0;
     for (unsigned i = 0, n = deque_size(list); place && i < n; i++) {
         void *t = deque_at(list, i);
         if (I(t, REC_TYPE) != 8) continue;
-        if (fnv(FNV_SEED, P(t, REC_PATH)) == key && I(t, REC_CUE_START) <= place &&
-            (!best || I(t, REC_CUE_START) > I(best, REC_CUE_START)))
+        int start = I(t, REC_CUE_START), end = I(t, REC_CUE_END);
+        if ((start || end) && start <= place && (!end || place < end) &&
+            (!best || start > I(best, REC_CUE_START)) && P(t, REC_PATH) &&
+            !strcmp(P(t, REC_PATH), path))
             best = t, *at = j;
         j++;
     }
@@ -705,7 +714,7 @@ void ringnav_folder_top(void) {
 
 /* A folder level's list, stock's table on the open page, pushes in as a page_list level does. */
 static void folder_push(int dir) {
-    if (!theme()->motion[MOTION_INPLACE].ms) return;
+    if (!motion_theme()->motion[MOTION_INPLACE].ms) return;
     widget_t *table =
         widget_lookup(window_manager_get_top_window(window_manager()), "tableview_folder", 1);
     if (table) page_push(widget_get_child(table, 0), dir);

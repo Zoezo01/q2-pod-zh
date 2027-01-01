@@ -1,0 +1,22 @@
+DSE Spatial
+
+spatial-48000.wav contains the front pair. spatial-room-48000.wav contains
+the reflections. Each has four paths in LL, LR, RL, RR order, input first.
+
+Copyright Jon Francombe, 2017, Institute of Sound Recording, University of Surrey, UK
+Francombe, Jon, 2017: ‘IoSR Listening Room Multichannel BRIR dataset’,
+Institute of Sound Recording, University of Surrey, UK.
+DOI: https://doi.org/10.15126/surreydata.00813511
+https://github.com/IoSR-Surrey/IoSR_ListeningRoom_BRIRs
+
+The measurements and these adaptations are licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+The zero-degree head measurements are aligned and normalised. A symmetric
+front is fitted to the ear ratios of the 30-degree pair and the spectral
+detail of the centre. Centre and front reflections are combined with
+delayed side and elevated arrivals. Their spectrum, level, stereo balance
+and decay are adjusted separately from the direct sound. Spatial uses the same
+front fitting and spectral targets as Studio, with a stronger return and
+a longer decay. For centred input, the early reflections are adjusted to
+reduce narrow differences in level and phase between the ears.

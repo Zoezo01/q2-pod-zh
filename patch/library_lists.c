@@ -30,6 +30,8 @@ void *songs_by_path(const char *const *paths, unsigned n) {
     static const char tail[] = ") order by time_create desc"; /* getAllMusic(3)'s order */
     unsigned size = sizeof head + sizeof tail;
     for (unsigned i = 0; i < n; ++i) {
+        /* One entry in the IN list matches every track of a CUE image. */
+        if (i && !strcmp(paths[i - 1], paths[i])) continue;
         size += 3; /* the quotes and a comma */
         for (const char *c = paths[i]; *c; ++c) size += 1 + (*c == '\'');
     }
@@ -38,6 +40,7 @@ void *songs_by_path(const char *const *paths, unsigned n) {
     memcpy(sql, head, sizeof head - 1);
     unsigned at = sizeof head - 1;
     for (unsigned i = 0; i < n; ++i) {
+        if (i && !strcmp(paths[i - 1], paths[i])) continue;
         if (i) sql[at++] = ',';
         scan_quote(sql, size, &at, paths[i]); /* fits: tail's room follows, past its 3-byte guard */
     }
@@ -224,8 +227,8 @@ static int ids_add(unsigned id) {
  * (ratings.c's rc_row) and looked up among the table's keys (out of memory, the ids so far). */
 static int counted_row(void *ctx, int n, char **v, char **c) {
     if (n != 3 || !v[0] || !v[1]) return 0;
-    unsigned key = listen_path(v[1], v[2] ? atoi(v[2]) : 0);
-    return play_slot(ids.ix, key) == PLAYS_SLOTS ? 0 : ids_add((unsigned)atoi(v[0]));
+    unsigned key = listen_path(v[1], library_number(v[2]));
+    return play_slot(ids.ix, key) == PLAYS_SLOTS ? 0 : ids_add((unsigned)library_number(v[0]));
 }
 static int counted_query(void *unused) {
     return toolsQueryDbTable("/mnt/data/database.db", "select id,fileurl,time from songtable",
@@ -996,13 +999,18 @@ int album_view_toggle(void) {
  * deque aside goes when that page closes or another list loads, Playlists' excepted. A load during
  * a scan, or one a failed query touched, is not kept, and a writer's step of library_gen retires
  * any list kept. ponytail: the list aside is held while pages opened over the album's songs are
- * up, as much memory again (internals.md). */
+ * up, as much memory again (internals.md).
+ * Genres (0xf006) lends the showlist to a genre's albums (0xff03) and their songs (0xff12)
+ * the same way. Its rows depend on Split Genres. */
 static struct {
     void *aside;
-    widget_t *page; /* the Albums page the deque aside waits for: its EVT_DESTROY frees it */
+    widget_t *page; /* the page the deque aside waits for: its EVT_DESTROY frees it */
     unsigned gen, n, hash;
-    int order, hires; /* album_order_state and which songs the albums were made from */
+    int cls, order, hires;
 } al __attribute__((section(".scratch")));
+static int list_order(int cls) {
+    return cls == 0xf006 ? pod_value(POD_SPLIT_GENRES) : album_order_state();
+}
 static unsigned albums_hash(void *list) {
     unsigned h = FNV_SEED;
     for (unsigned i = 0, n = deque_size(list); i < n; ++i)
@@ -1015,43 +1023,98 @@ static int albums_gone(void *page, event_t *event) {
     al.aside = 0, al.page = 0;
     return 0;
 }
-int albums_again(int cls) {
+static int kept_list(int cls) {
     if (cls == 0xf00b) return 0; /* Playlists: stock fills p_deque_playlist, not the showlist */
     void **show = &P(p_deque_showlist, 0);
+    int genres = al.cls == 0xf006, detail = cls == (genres ? 0xff03 : 0xff10);
     /* a scan rereads the card's folder markers before its writer moves library_gen */
     int same = al.n && al.gen == library_gen && al.hires == hires_active &&
-               al.order == album_order_state() && !library_scanning();
-    if (al.aside) { /* the Albums list back on show (read below if stale), or gone */
-        if (same && cls == 0xff10) return 0; /* its songs again: it waits on */
-        if (cls == CLASS_ALBUMS)
+               al.order == list_order(al.cls) && !library_scanning();
+    if (al.aside) { /* the parent list back on show (read below if stale), or gone */
+        if (same && (detail || (genres && cls == 0xff12))) return 0;
+        if (cls == al.cls)
             deque_destroy(*show), *show = al.aside;
         else
             deque_destroy(al.aside);
         al.aside = 0;
     }
-    if (!same || (cls != CLASS_ALBUMS && cls != 0xff10) || deque_size(*show) != al.n ||
-        (cls == CLASS_ALBUMS && albums_hash(*show) != al.hash))
+    if (!same || (cls != al.cls && !detail) || deque_size(*show) != al.n ||
+        (cls != 0xff10 && albums_hash(*show) != al.hash))
         return 0;
-    if (cls == 0xff10) { /* the album's songs are to take the shared list: it waits for its page */
-        widget_t *page = widget_lookup(window_manager(), "album_page", 0);
+    if (detail) {
+        widget_t *page =
+            widget_lookup(window_manager(), genres ? "localclass_page" : "album_page", 0);
         if (!page) return 0; /* none to come back to: stock's load frees it */
         if (page != al.page) widget_on(al.page = page, EVT_DESTROY, albums_gone, page);
         al.aside = *show, *show = song_list();
         return 0;
     }
+    return (int)al.n;
+}
+int albums_again(int cls) {
+    int n = kept_list(cls);
+    /* Genres comes back through ringnav_class_front. An explicit reload reads it afresh. */
+    if (!n || cls == 0xf006) return 0;
     /* as stock's load leaves them: the staging deque empty, the page's title its own again */
     deque_clear(P(tools_pdeq_directory, 0));
     music_nagvation_title(albums_by_date ? 0xf009 : hires_active ? 0xf002 : cls);
-    return (int)al.n;
+    return n;
 }
 /* Kept at gen, the generation it was read from: one a writer ran across never matches again. */
-void albums_made(int whole, unsigned gen) {
+void albums_made(int cls, int whole, unsigned gen) {
     void *list = P(p_deque_showlist, 0);
     al.n = whole && !library_scanning() ? deque_size(list) : 0;
     if (al.n) {
-        al.gen = gen, al.hash = albums_hash(list), al.order = album_order_state();
+        al.cls = cls, al.gen = gen, al.hash = albums_hash(list), al.order = list_order(cls);
         al.hires = hires_active;
     }
+}
+
+/* The next page takes the showlist at init. Stock stops the old page's 500 ms timer only
+ * when the slide ends. Leave the cover and playback flags for the new page and keep the
+ * old rows intact for Return, even if the table asks for a row between timer ticks. */
+extern int stock_album_timer_trampoline(const void *info);
+int ringnav_album_timer(const void *info) {
+    if (!album_list_class(I(g_class_type, 0))) return 8; /* RET_REPEAT */
+    return stock_album_timer_trampoline(info);
+}
+extern int stock_album_bind_trampoline(void *ctx, unsigned index, widget_t *row);
+int ringnav_album_bind(void *ctx, unsigned index, widget_t *row) {
+    if (!album_list_class(I(g_class_type, 0))) return 0;
+    return stock_album_bind_trampoline(ctx, index, row);
+}
+
+/* An artist's separate grid refreshes its covers with widget_foreach. Switching tabs changes
+ * classinfo but leaves g_class_type at Songs on first open and Albums after a return. */
+extern int stock_artist_timer_trampoline(const void *info);
+int ringnav_artist_timer(const void *info) {
+    int cls = I(g_class_type, 0);
+    if (cls != 0xff07 && cls != CLASS_ARTIST_ALBUMS) return 8;
+    return stock_artist_timer_trampoline(info);
+}
+
+static int class_list_active(void) {
+    return group_list_class(I(g_class_type, 0)) && !(al.cls == 0xf006 && al.aside);
+}
+extern int stock_class_timer_trampoline(const void *info);
+int ringnav_class_timer(const void *info) {
+    if (!class_list_active()) return 8;
+    return stock_class_timer_trampoline(info);
+}
+extern int stock_class_row_trampoline(void *ctx, unsigned index, widget_t *row);
+int ringnav_class_row(void *ctx, unsigned index, widget_t *row) {
+    if (!class_list_active()) return 0;
+    if (index >= deque_size(P(p_deque_showlist, 0))) return 0;
+    return stock_class_row_trampoline(ctx, index, row);
+}
+
+/* Put Genres back before stock compares the classes (0x4b311c). It then refreshes the live
+ * table in place, keeping its scroll and selection instead of rebuilding it after the slide. */
+extern int stock_class_front_trampoline(widget_t *win, event_t *event);
+int ringnav_class_front(widget_t *win, event_t *event) {
+    if (al.cls == 0xf006 && al.aside && al.page == win && kept_list(0xf006))
+        I(g_class_type, 0) = 0xf006;
+    return stock_class_front_trampoline(win, event);
 }
 
 /* Search's rows as its last query left them (ringnav_search_foreground below). A tab's

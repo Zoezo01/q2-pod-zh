@@ -64,7 +64,7 @@ If the Q2 says **Memory is not enough** on a nearly empty 2 TB card, [try a smal
 | **Library → Search**           | Tap a key or turn the wheel and press Centre. You can also pull down in Library.         |
 | **Swipe down from the top**    | Quick Settings. Hold Play/Pause there to switch the wheel between brightness and volume. |
 
-The [user guide][guide] covers every control, EQ, Cover Flow and more tips.
+For headphones or IEMs, turn on **Playback → DSE**. From 2.1.5, choose **Presets → Off** to use DSE without a room. Choose **Studio** for a focused reference sound or **Spatial** for a wider, more immersive stage. Both use **Smart Width Auto**. Studio turns **Dynamics** and **Spectral Contrast** off. Spatial defaults to **Dynamics Auto** and **Spectral Contrast Full range**. The [user guide][guide] covers the [recommended DSP pipeline](https://diamondbond.github.io/q2-pod/guide/#dsp), EQ, Cover Flow and more tips.
 
 ## Restoring stock firmware
 
@@ -91,12 +91,17 @@ Made by others, not part of Q2 Pod: use them at your own risk.
 - **[Q2 Emulator](https://github.com/lampsonlnguyen/q2-emulation)**, by bryanmario and lampsonlnguyen: runs a Q2 Pod build on a computer. Use [Q2 Web Emulator](https://lampsonlnguyen.github.io/q2-emulation) to run the emulator on a Chromium web browser.
 - **[Q2 Studio](https://github.com/js-surya/q2-eq-studio-ios)**, by js-surya: control playback with [Deck](https://github.com/DiamondBond/q2-deck) and shape [EQ Studio](https://github.com/DiamondBond/q2-eq-studio)'s curve on your iPhone or iPad.
 - **[Q2 Theme Studio](https://tyleree.github.io/q2-themes/)**, by tyleree: make themes and EQ presets in the browser.
-- **[Q2 Sync](https://github.com/PaleoLabs/Q2-Sync)**, by PaleoLabs: sync the music files in your Mac's Music app to the Q2.
 
 <details>
 <summary><h2>License</h2></summary>
 
-Q2 Pod's code, tools, tests, documentation and artwork are under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The fonts in `assets/fonts` keep their own licences: Liberation Sans (OFL, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Sans) and TeX Gyre Heros (GUST Font License, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Classic Light, see `assets/fonts/README-classic-light.txt`). [Realistic Surround](docs/internals.md#realistic-surround) uses Joe0Bloggs’ four speaker-to-ear responses and gains from JamesDSP. The [audio files](assets/surround/surround-notice.txt) keep their [GPL version 2 licence](assets/surround/surround-license.txt). The Diamond Sound Engine™ (DSE) code in `patch/stereo.c`, `patch/surround.c` and `docs/dse/reference.py` has attribution terms under GPLv3 section 7(b) and 7(c): keep the notice at the top of each file, and show its credit line in the legal notices of a work that contains the code.
+Q2 Pod's code, tools, tests, documentation and artwork are under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The fonts in `assets/fonts` keep their own licences: Liberation Sans (OFL, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Sans) and TeX Gyre Heros (GUST Font License, shipped cut down and unhinted, with a ▶ added, and renamed Q2 Pod Classic Light, see `assets/fonts/README-classic-light.txt`). [DSE Studio](assets/surround/studio-notice.txt) and [DSE Spatial](assets/surround/spatial-notice.txt) use Jon Francombe’s IoSR Listening Room measurements from the University of Surrey under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [original room files](assets/surround/surround-notice.txt) for the white paper keep their [GPL version 2 licence](assets/surround/surround-license.txt).
+
+The [Diamond Sound Engine™ (DSE) notice](assets/surround/dse-notice.txt) covers the marked code for [Studio and Spatial](patch/studio.inc), [shared analysis](patch/spatial.inc), [Spectral Contrast](patch/contrast.inc), [stereo processing](patch/stereo.c), [room rendering](patch/surround.c) and [loading](patch/room_loader.c). It also covers the [room fitting scripts](assets/surround) and [DSE 1.0 reference](docs/dse/reference.py).
+
+Under GPLv3 sections 7(b) and 7(c), preserve the notice and credit in the code and in any Appropriate Legal Notices the work displays. Mark modified versions and identify their origin accurately.
+
+> Contains the Diamond Sound Engine (DSE) by Diamond Bond, https://github.com/DiamondBond/libdse
 
 The Shanling firmware included in release images remains Shanling's. Q2 Pod is an independent project and is not affiliated with Shanling, Apple or Google. Cover Flow, iPod, iPhone, AirPods and AirPlay are trademarks of Apple Inc. Google Cast is a trademark of Google LLC. Cover Flow in Q2 Pod is Q2 Pod's own software. It contains no software or artwork from Apple.
 

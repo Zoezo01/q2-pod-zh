@@ -308,7 +308,7 @@ under such a theme every picker does so when a tap opened it too. Another list w
 `set_row` carries an explicit `item_height`, so only the settings pages are told apart by it.
 
 System opens with Wireless, Network Services, Display and Appearance, followed by Controls, Power, Date & Time, Language (with a pack), System Update, Backup & Reset and About. Certification is in About above Credits and Tips.
-Playback opens with Play Mode, EQ, Gapless and Crossfade. Resume & Skip, Volume, Channels and Audio Output group the other controls. Library & Folders comes last, one wheel step up from Play Mode. While Crossfade is on, Gapless's switch stays on: a press on it is refused with the short message "Crossfade needs Gapless". Added binary settings
+Playback opens with Play Mode, EQ, Gapless and Crossfade. Resume & Skip, Volume, DSE, Channels and Audio Output group the other controls. Library & Folders comes last, one wheel step up from Play Mode. While Crossfade is on, Smooth Crossfade appears just below it and Gapless's switch stays on. Pressing Gapless shows "Crossfade needs Gapless". Added binary settings
 use Shanling's `switch_on` / `switch_off` images with the whole row as the tap target. Settings
 that cycle between named choices retain their value labels. Crossfade, Resume Songs and Wheel
 Sensitivity show a chevron, as do the added Library browsing rows.
@@ -381,14 +381,16 @@ settings slider and custom volume overlay retain their layouts.
 **Centre + Return** is off by default. In **System settings → Controls → Shortcut Gesture**
 you can assign one action. **DSP Panel** opens a pop-up above your current screen. Tap a
 control or turn the wheel and press Centre. The wheel starts on **EQ** at the top and moves
-clockwise to **Smart Width**, **Dynamics** and **Surround**. With EQ selected, press Centre to switch
+clockwise to **Smart Width**, **Dynamics** and **DSE**. With EQ selected, press Centre to switch
 EQ off or on. Hold Centre or touch and hold **EQ** to pick a preset. Do the same on
-**Smart Width** to set the Stereo Width. Press Return or
+**Smart Width** to adjust Auto Width Bias in Auto or Stereo Width otherwise. Tap **DSE** to resume your selection or switch between
+**Studio** and **Spatial**. If **Presets** is **Off**, the tile reads **On** while DSE is active.
+Tap it for **Studio**. Switch DSE off in **Playback → DSE**. Press Return or
 Centre + Return, tap × or tap outside to close the panel. It also closes after five idle seconds.
 
 You can also choose a single action. **EQ Presets** opens Simple's preset list. Pick one to apply it and
 return, or press Return to cancel. **Cycle Crossfeed** steps through Off, Low, Medium and High.
-**Toggle Surround** switches Realistic Surround on or off. A paused effect resumes at its previous
+**Toggle DSE** switches DSE on or off and keeps the selected preset. A paused effect resumes at its previous
 setting on the first press. **Toggle Smart Width** turns it on or off, keeping the
 Stereo Width percentage. **Cycle Dynamics** steps through Off, Low and High. The result appears briefly
 on the current page.
@@ -442,6 +444,8 @@ Under Classic (`classic_pages()`), Centre on a cover turns it over: the album's 
 The panel is 294 × 285 on paper, framed by a flat 1-pixel border just outside it, `#B4B9C0` in light and `#333333` in dark, the same on all four sides. Its 57-row header doesn't scroll: fill rows `#6d8db2` to `#8bacd0` at alpha `0xf0`, darker on top, the album in the theme's 31-pixel face, the artist in stock's regular 18 pixels at alpha `0xc0`, both white in either half, and a soft shadow over rows 55 to 62 falling on the rows. Rows are the theme's 32 pixels and 294 wide in a list from row 57, seven showing and 4 pixels of the eighth, none of its text: the title in the theme's 25-pixel face, to 282. A song's length shows right of its title, stock's `03:45` in the default face at 20 px and `#AAAAAA`, 66 pixels wide (88 from an hour), the title then ending before it; the database keeps none, so a length is one [Long Songs](internals.md#long-songs) or Scan Song Durations measured ([Song durations](internals.md#song-durations)), shown only with Scan Song Durations on, and a song without one keeps its title to 282. When every song of the panel has a length, the header's second line ends with their total, after `·` ("Artist · 42:10", a playlist's "12 songs · 42:10"); one song without, or the switch off, leaves it as it was, and an artist too long for the line's 266 pixels cuts the total with its ellipsis. The turn reads only that cache, never the card. The bar says Cover Flow; there is no caption row. Its bottom corners sit under the glass by design; no text crosses it. With no depth (no memory for the shelf's frame or the turn's), with no covers under the tracks (Go to Album), or under Minimal, Centre opens the text list as before ([internals](internals.md#coverflow-depth)).
 
 Under Classic Modern the panel is the hold menu's round card ([Classic Modern](#classic-modern)), a pixel inside the same 294 × 285 so it turns with its border: the album and artist in the half's ink on the paper, the card's line under the header and no shadow, and only whole rows, six of 32 pixels (a playlist's four of 45) over 10 pixels of paper, so its border stays clear of the glass's corners as the hold menu's does.
+
+Prism uses this same track panel and turn in both modes. Its own colours, selection and blurred shelf remain visible. Press Centre or tap the middle cover to open the list, turn the wheel to move through it and press Return to close it. Reduce Motion keeps the panel and skips both turns. Playlists over 500 songs open in the scrolling playlist view.
 
 Under Classic, picking a song on the panel turns the panel over once more and lands it on Now Playing, as an iPod nano's does: the song plays at once, and the panel, its covers fading out behind it, turns about its centre from its back round to a cover leaning like Now Playing's art (facing you, under Centred), shrinking and flying to the art's place over 600 ms, eased out with no overshoot. Now Playing fades in under it. If the player is still reading the cover, the selected row stays lit until the picture is ready. After 2 seconds it opens Now Playing without the turn. From the pick until the cover lands, Centre is ignored. A touch, a turn of the wheel or Return ends the landing at once. The wheel or Return then works as it does on Now Playing. A Return in the first moment, before Now Playing is ready, only ends the landing. Without room for it, or with no art for the song (a placeholder), Now Playing opens as under Minimal. The numbers are `coverflow.land`'s ([internals](internals.md#coverflow-depth)). Return from a Now Playing opened that way goes back to the covers, not the panel, as in the Cover Flow lab (#507): the panel is gone at once, the side covers slide in from the edges, an album's cover a tenth of a second after the one before, and after a quarter of a second the cover leaves Now Playing's art and flies to the middle, each over 600 ms, eased out. A key or a touch ends it, the covers at rest. It needs the song still on the album in the middle; a playlist's covers come back at once, and so do they after a Centred page a card theme lays out itself, which has no landing either.
 

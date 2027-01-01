@@ -466,10 +466,14 @@ int ringnav_playlist_create(void *list, const char *name) {
 /* Stock's playlist file parser (toolsParseM3u8Format), as Folders, Import Playlists, Memory
  * Playback and SyncLink open one: it copies the path into two 0x400-byte stack buffers and takes
  * its folder up to the last '/'. A path that does not fit, or
- * does not start with '/', fails as a file stock can't open does: its list emptied, -1. */
+ * does not start with '/', fails as a file stock can't open does: its list emptied, -1. So does one
+ * not named .m3u or .m3u8: SyncLink's phone names the file, and gets its lines back. */
 extern int stock_m3u_parse_trampoline(const char *path);
 int ringnav_m3u_parse(const char *path) {
-    if (path && *path == '/' && strlen(path) < 0x400) return stock_m3u_parse_trampoline(path);
+    const char *ext = path ? strrchr(path, '.') : 0;
+    if (ext && *path == '/' && strlen(path) < 0x400 &&
+        (!strcasecmp(ext, ".m3u") || !strcasecmp(ext, ".m3u8")))
+        return stock_m3u_parse_trampoline(path);
     deque_clear(P(tools_pdeq_directory, 0));
     return -1;
 }

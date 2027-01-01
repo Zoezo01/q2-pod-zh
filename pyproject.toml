@@ -2,7 +2,7 @@
 [tool.mutmut]
 source_paths = ["tools"]
 # What tools/ reads at import and in source_sha256().
-also_copy = ["patch", "assets", "docs/manual"]
+also_copy = ["patch", "assets", "docs/manual", "LICENSE"]
 pytest_add_cli_args_test_selection = ["test/unit"]
 timeout_multiplier = 10.0
 

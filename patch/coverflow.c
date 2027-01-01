@@ -275,7 +275,8 @@ static widget_t *rows_view(widget_t *parent, int y, int w, int h, int n, int ite
     widget_t *lv = list_view_create(parent, 0, y, w, rows);
     widget_set_prop_int(lv, "item_height", item_h);
     /* The theme's default list_view is a light card; stock pages paint theirs black inline. */
-    widget_set_prop_int(lv, "style:normal:bg_color", (int)0xff000000u);
+    widget_set_prop_int(lv, "style:normal:bg_color",
+                        parent == fl.panel && card_theme_glass() ? 0 : (int)0xff000000u);
     widget_set_prop_int(lv, "style:normal:border_color", 0);
     widget_t *view = scroll_view_create(lv, 0, 0, w, rows);
     widget_set_prop_int(view, "yslidable", 1);
@@ -1160,7 +1161,10 @@ static widget_t *panel_label(widget_t *parent, int x, int y, int w, int h, const
     widget_t *label = text(parent, x, y, w, h);
     widget_use_style(label, "s_scrlabel_white20l");
     widget_set_text_utf8(label, s);
-    panel_font(label, px, bold);
+    if (bold && track_panel_theme() != theme())
+        font_as(label, track_panel_theme()->font[ROLE_TITLE], px, ROLE_TITLE, 0);
+    else
+        panel_font(label, px, bold);
     return label;
 }
 
@@ -1188,6 +1192,7 @@ static void panel_fit(widget_t *title, widget_t *time, unsigned n) {
 int flip_capture(void) {
     canvas_t *c = canvas_offline_create(CF_VIEW_W, 320, LCD_BGRA8888);
     const unsigned *fb = 0;
+    int rows = 0;
     if (c) {
         canvas_offline_begin_draw(c);
         int sy = I(cf.page, W_Y);
@@ -1199,13 +1204,17 @@ int flip_capture(void) {
         void *lcd = P(c, CANVAS_LCD);
         if (I(lcd, LCD_W) == CF_VIEW_W && I(lcd, LCD_H) == 320 &&
             I(lcd, LCD_LINE_LENGTH) == CF_VIEW_W * 4 && I(lcd, LCD_FORMAT) == LCD_BGRA8888 &&
-            sy + PANEL_Y + BACK_H <= 320)
+            sy >= 0 && sy + PANEL_Y < 320 && I(cf.page, W_X) >= -PANEL_X &&
+            I(cf.page, W_X) <= CF_VIEW_W - BACK_W - PANEL_X) {
             fb = (const unsigned *)P(lcd, LCD_OFFLINE_FB);
+            rows = 320 - sy - PANEL_Y;
+        }
         if (fb) fb += (sy + PANEL_Y) * CF_VIEW_W + PANEL_X + I(cf.page, W_X);
     }
-    unsigned *o = fl.back, paper = bgra(ipod_light() ? scheme()->paper : 0);
+    unsigned *o = fl.back, paper = bgra(flip_paper());
     for (int y = 0; y < BACK_H; ++y)
-        for (int x = 0; x < BACK_W; ++x) *o++ = fb ? fb[y * CF_VIEW_W + x] | 0xff000000u : paper;
+        for (int x = 0; x < BACK_W; ++x)
+            *o++ = fb && y < rows ? fb[y * CF_VIEW_W + x] | 0xff000000u : paper;
     if (c) canvas_offline_destroy(c);
     widget_set_visible(fl.panel, 0, 0);
     return fb != 0;
@@ -1271,16 +1280,21 @@ static const char *row_time(char *buf, unsigned size, int i) {
  * over its count, and each song's artist under its title, as a playlist mixes artists. */
 static int flip_open(void *r, int n) {
     if (fl.panel) return 1; /* Centre before flip_close's timer: the panel stands */
-    if (!classic_pages() || !cf.covers || !fx.frame) return 0;
+    if (!flip_enabled() || !cf.covers || !fx.frame) return 0;
+    const theme_t *panel = track_panel_theme();
+    int card = panel->painter[PAINT_PAGES] & PAGES_FLAT;
     int still = pod_value(POD_REDUCE_MOTION);
-    if (!still && !flip_alloc()) return 0;
+    if (!still && !flip_alloc()) {
+        if (panel == theme()) return 0;
+        still = 1;
+    }
     widget_factory_t *f = widget_factory();
     fl.panel = widget_factory_create_widget(f, "view", cf.page, PANEL_X, PANEL_Y, BACK_W, BACK_H);
     fl.sheet = widget_factory_create_widget(f, "view", fl.panel, 0, 0, BACK_W, BACK_H);
     /* Font sizes are AWTK's, a face's whole height: 1.43 of its em in the theme's face. */
-    int pl = cf.scoped == PLAYLISTS, row = pl ? PANEL_TWO : theme()->page_row,
-        rows = flat_pages() ? CARD_ROWS / row * row : BACK_H - PANEL_HEAD;
-    fl.card = flat_pages() ? PANEL_HEAD - 1 + rows + HOLD_FOOT : 0;
+    int pl = cf.scoped == PLAYLISTS, row = pl ? PANEL_TWO : panel->page_row,
+        rows = card ? CARD_ROWS / row * row : BACK_H - PANEL_HEAD;
+    fl.card = card ? PANEL_HEAD - 1 + rows + HOLD_FOOT : 0;
     widget_t *view = rows_view(fl.panel, PANEL_HEAD, BACK_W, rows, n, row);
     char name[512];
     int total = 0, timed = n > 0; /* the header's total: only when every song has a length */
@@ -1397,7 +1411,7 @@ static int to_tracks(const void *unused) {
          * Minimal's and Modern's Centre, or a longer playlist (by its count, or, not read yet, by
          * the songs loaded), opens the playlist's own list over the covers, as its row on the
          * Playlists page under them does: Return comes back to them, as from an album's */
-        if (classic_pages() && playlist_songs(I(r, REC_DISC)) <= PANEL_ROWS) {
+        if (flip_enabled() && playlist_songs(I(r, REC_DISC)) <= PANEL_ROWS) {
             cf.tracks = staged(playlist_query, r, &n);
             n = music_records(cf.tracks, 0);
         }
@@ -2008,12 +2022,12 @@ int push_x(widget_t *w, int dx, const motion_t *m) {
  * null view or dir 0, when the theme keeps levels still (push_x touches nothing), or when no
  * animator could be made: the list is at x 0. */
 int page_push(widget_t *view, int dir) {
-    if (!theme()->motion[MOTION_INPLACE].ms) return 0;
+    if (!motion_theme()->motion[MOTION_INPLACE].ms) return 0;
     widget_t *w = view ? P(view, W_PARENT) : (void *)0;
     if (!w || !dir) return 0;
     /* A kept level (a folder's table) still sliding goes to its rest first. */
     if (I(w, W_X)) widget_move_resize(w, 0, I(w, W_Y), I(w, W_W), I(w, W_H));
-    return push_x(w, dir * I(w, W_W), &theme()->motion[MOTION_INPLACE]);
+    return push_x(w, dir * I(w, W_W), &motion_theme()->motion[MOTION_INPLACE]);
 }
 
 /* A library scan is running: its thread has started and not finished. Card apps (addon.c) wait for

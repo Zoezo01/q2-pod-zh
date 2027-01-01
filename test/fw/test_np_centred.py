@@ -6,7 +6,7 @@ import struct
 import pytest
 
 import test_nav_playing as NP
-from conftest import POD, O, pod_value, ui_name
+from conftest import POD, O, c_enum, pod_value, ui_name
 from test_nav_loop import Land
 from test_nav_playing import CLASSIC, MINIMAL, MODERN, RET_REPEAT, Canvas, Now, rgba, tap, theme, ui, st  # noqa: F401 (fixtures)
 
@@ -69,6 +69,20 @@ def test_the_icons_show_as_the_page_opens_then_fade_and_hide(page):
     assert page.shown() == 1 and page.opacity[page.icons] == 255 and page.fade() == 2000
     assert page.run() == [255 * (10 - n) // 10 for n in range(1, 11)]  # ten steps, 50 ms apart
     assert page.shown() == 0  # hidden: no touch
+
+
+@pytest.mark.parametrize('reason', ['motion', 'backlight', 'covered', 'visible'])
+def test_glass_skips_icon_fade_steps_when_they_cannot_be_seen(fw, ui, mcl, st, reason):
+    from test_card_theme import parse, theme_file
+    page = Page(fw, ui, mcl, st, MODERN)
+    assert parse(fw, theme_file(b'material glass'))
+    fw.fn('pod_settings', None)()
+    fw.var('settings__reduce_motion', C.c_int).value = int(reason == 'motion')
+    fw.var('g_backlight_status', C.c_ubyte).value = int(reason != 'backlight')
+    ui.top = 0 if reason == 'covered' else page.win
+    steps = page.run()
+    assert len(steps) == (10 if reason == 'visible' else 1) and steps[-1] == 0
+    assert not page.shown() and not ui.due('icons_fade')
 
 
 def test_the_fade_steps_every_50_ms(page):
@@ -419,6 +433,36 @@ def test_the_last_covers_colours_go_with_it_and_the_next_covers_come(fw, ui, mcl
         ui.set_str(page.cover, b'image', b'next')
         cover()
     assert blur()
+
+
+@pytest.mark.parametrize('was, now', [(0, 0), (0, 1), (1, 0), (1, 1)])
+def test_a_live_theme_switch_gives_the_open_page_the_new_theme_s_blur_or_none(fw, ui, mcl, st, was, now):
+    """Each theme has its own Blur word, Minimal's BLUR_0_ and Modern's BLUR_2_, its bit 0 Now Playing's."""
+    from test_coverflow import Bitmaps, rgba
+    page = Page(fw, ui, mcl, st, centred=0, BLUR_0_=was, BLUR_2_=now)
+    pixels = rgba(16, 16, lambda x, y: (180, 20, 50, 255))
+    images = Bitmaps(fw, {'cover': (16, 16, pixels)})
+    ui.set_str(page.cover, b'image', b'cover')
+    fw.fn('np_centred_cover', None)()
+    blur = fw.fn('playing_blur', C.c_void_p)
+    assert bool(blur()) == bool(was)
+    fw.fn('settings__theme_pick', C.c_int, C.c_void_p, C.c_void_p)(MODERN['index'], None)
+    assert st.theme == MODERN['index'] and bool(blur()) == bool(now)
+    assert images.loads == ['cover'] * (was + now)  # read once for each theme that blurs it, never for one that doesn't
+
+
+def test_a_press_on_light_mode_makes_the_open_page_s_blur_again_in_the_new_mode(fw, ui, mcl, st):
+    from test_coverflow import Bitmaps, rgba
+    page = Page(fw, ui, mcl, st, centred=0, BLUR_0_=1)
+    pixels = rgba(16, 16, lambda x, y: (180, 20, 50, 255))
+    images = Bitmaps(fw, {'cover': (16, 16, pixels)})
+    ui.set_str(page.cover, b'image', b'cover')
+    fw.fn('np_centred_cover', None)()
+    image = images.made[0][1]
+    dark = image[2]
+    row = c_enum('SETTING_ACCENT')['SETTING_LIGHT']
+    fw.fn('settings__setting_click', C.c_int, C.c_void_p, C.c_void_p)(row, None)  # its first press: Off to On
+    assert image[2] > dark and images.loads == ['cover', 'cover'] and len(images.made) == 1  # the same picture, written again
 
 
 def test_a_grey_cover_after_a_coloured_one_is_its_own_grey(fw, ui, page):

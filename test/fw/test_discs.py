@@ -8,6 +8,7 @@ import pytest
 
 from conftest import Config, Files, O, libc
 from test_card_theme import parse, theme_file
+from test_coverflow import Rec
 from test_nav_display_library import Rows, Ui, theme_of, default_layout, geometry, stand_in  # noqa: F401  the last three are fixtures
 from test_language import COPY, lang, lines  # noqa: F401  lang is a fixture
 
@@ -235,7 +236,8 @@ def test_the_album_page_s_layouter_ends_the_title_before_the_caption(fw, ui, st,
     assert widths[1] - widths[0] == cap.box[2] + SPACING
 
 
-@pytest.mark.parametrize('album, track, number', [(b'One', 7, '7'), (b'One', 0, '2'), (b'', 7, None)])
+@pytest.mark.parametrize('album, track, number', [(b'One', 7, '7'), (b'One', 0, '2'), (b'One', 999, '999'), (b'One', 1000, '2'),
+                                                  (b'', 7, None)])
 def test_album_numbers_share_the_hidden_artist_box_and_leave_disc_room(fw, ui, st, geometry, default_layout, album, track, number):  # noqa: F811
     rows = Rows(fw, ui, st, geometry, theme=b'4', geom='GEOM_COMPACT')
     fw.fn('theme', C.c_void_p)()
@@ -263,17 +265,16 @@ def test_album_numbers_share_the_hidden_artist_box_and_leave_disc_room(fw, ui, s
             assert title.box[0] + title.box[2] == button.children[0].box[2]
 
 
-@pytest.mark.parametrize('n, year', [(1, None), (3, 2024)])
-def test_album_header_uses_stock_art_and_moves_the_list_only_once(fw, ui, stand_in, n, year):  # noqa: F811
+@pytest.mark.parametrize('n, year, by', [(1, None, 'Band'), (3, 2024, 'Band'), (3, 2024, '')])
+def test_album_header_uses_stock_art_and_moves_the_list_only_once(fw, ui, stand_in, n, year, by):  # noqa: F811
     Config(fw, THEME=b'4')
     classinfo(fw, ALBUM)
     stand_in(O['ALBUMINFO_ROW'], struct.pack('<i', 0))
     songs = Songs(fw)
     songs.show([1] * n)
-    by = C.create_string_buffer(b'Band')
+    first = Rec('Album', artist='', album_artist=by, id=37)  # holds the artist too: cover_artist falls back to it
+    songs.recs[0] = first.raw
     fw.var('fw_ctx_artist_type', C.c_int).value = 1
-    C.c_void_p.from_buffer(songs.recs[0], O['REC_ALBUM_ARTIST']).value = C.addressof(by)
-    C.c_int.from_buffer(songs.recs[0], O['REC_ID']).value = 37
     win = ui.window('albuminfo_page', (0, 26, 375, 294))
     action = ui.add('view', win, (0, 0, 375, 32), 'view_navbar_allplay')
     listing = ui.add('list_view', win, (0, 32, 375, 262), 'list_view')
@@ -293,7 +294,7 @@ def test_album_header_uses_stock_art_and_moves_the_list_only_once(fw, ui, stand_
         assert show(win.addr, action.addr)
         assert action.box == (0, 94, 375, 32) and listing.box == (0, 126, 375, 168)
         assert win.children[2].props['image'] == (b'file:///mnt/mmc/.sldp/cover1.jpg' if year else b'default_album_big')
-        assert [w.text for w in win.children[3:]] == ['Album', 'Band', '2024 · 3 songs' if year else '1 song']
+        assert [w.text for w in win.children[3:]] == ['Album'] + ([by] if by else []) + ['2024 · 3 songs' if year else '1 song']
         assert len(fw.calls('toolsMd5String')) == 1
     assert len(fw.calls('widget_add_timer')) == (0 if year else 1)
     if not year:
@@ -455,10 +456,13 @@ def test_classic_s_panel_puts_the_caption_left_of_a_song_s_length_and_keeps_the_
             assert ui.text[time] == '3:45' and x + w == time_x - 8 and title_x == 12
 
 
-@pytest.mark.parametrize('cls, everything, album, header', [(ALBUM, 0, b'Album', True), (0xff11, 1, b'Album', False), (ALBUM, 0, b'', False)],
-                         ids=['album', "an artist's All", 'Unknown'])
-def test_the_header_comes_with_a_single_album_s_page_and_names_the_bar(fw, ui, st, stand_in, cls, everything, album, header):  # noqa: F811
-    """docs/internals.md: an artist's All list and the Unknown album keep the usual rows."""
+@pytest.mark.parametrize('cls, everything, album, where, header', [
+    (ALBUM, 0, b'Album', 'albuminfo_page', True), (0xff11, 1, b'Album', 'albuminfo_page', False),
+    (ALBUM, 0, b'', 'albuminfo_page', False), (ALBUM, 0, b'Album', 'allmusic_page', False)],
+    ids=['album', "an artist's All", 'Unknown', 'Songs after an album'])
+def test_the_header_comes_with_a_single_album_s_page_and_names_the_bar(fw, ui, st, stand_in, cls, everything, album, where, header):  # noqa: F811
+    """docs/internals.md: an artist's All list and the Unknown album keep the usual rows. Songs keeps its own row too,
+    though its saved query is still the last album's."""
     Config(fw, THEME=b'4')
     st('geom').value = fw.fn('theme_geom', C.c_int, C.c_void_p)(fw.fn('theme', C.c_void_p)())
     assert parse(fw, theme_file(b'album header'))
@@ -472,7 +476,7 @@ def test_the_header_comes_with_a_single_album_s_page_and_names_the_bar(fw, ui, s
     fw.mock('widget_load_image', lambda *_: 0)
     bar = ui.add('hscroll_label', ui.window('system_bar', (0, 0, 375, 26)), (142, 0, 91, 26))
     st('bar_title', C.c_void_p).value = bar.addr
-    playing, win = [ui.window(name, (0, 26, 375, 294)) for name in ('playing_page', 'albuminfo_page')]
+    playing, win = [ui.window(name, (0, 26, 375, 294)) for name in ('playing_page', where)]
     ui.add('hscroll_label', ui.add('view', win, (0, 0, 375, 32), 'view_navbar'), (0, 0, 300, 32)).text = 'Tracks'
     action = ui.add('view', win, (0, 0, 375, 32), 'view_navbar_allplay')
     listing = ui.add('list_view', win, (0, 32, 375, 262), 'list_view')

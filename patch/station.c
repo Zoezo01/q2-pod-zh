@@ -63,6 +63,7 @@ static int start(const char *url) {
     int pid = fork();
     if (!pid) {
         child_oom_first();
+        app_secrets(); /* q2video's ffmpeg is APP_UID's (video.c) */
         const char *dev = out ? out : "plughw:0,0", *v = out ? vol : (char *)0;
         execl(Q2VIDEO, Q2VIDEO, "-r", dev, url, v, (char *)0);
         child_exit(127);
@@ -95,6 +96,9 @@ void station_stop(void) {
     halt();
     stn.active = 0;
 }
+
+/* The stream can outlive its card. Only a new list can name an app on the next card. */
+void station_card_away(void) { *stn.id = 0; }
 
 /* The list's station i (round the ends): q2video started on the output in use, after a source
  * app lets go. */
@@ -177,16 +181,24 @@ int station_media(unsigned key) {
  * station; 0 when the card didn't take it, the heart as it was. */
 int station_fav(void) {
     if (!stn.active || !stn.list.n) return -1;
-    int on = !stn.fav[stn.at];
-    if (!addon_fav(stn.id, "item", url_of(&stn.list, stn.at), on)) return 0;
-    stn.fav[stn.at] = (unsigned char)on;
+    const char *url = url_of(&stn.list, stn.at);
+    int on = !station_faved();
+    if (!*stn.id || !addon_fav(stn.id, "item", url, on)) return 0;
+    for (int i = 0; i < stn.list.n; ++i)
+        if (!strcmp(url, url_of(&stn.list, i))) stn.fav[i] = (unsigned char)on;
     ++stn.serial;
     return 1;
 }
 
 /* The heart as the station's last tap left it, before one as its line in the list said (the app's
  * fav field; docs/internals.md#station-player). */
-int station_faved(void) { return stn.active && stn.list.n && stn.fav[stn.at]; }
+int station_faved(void) {
+    if (!stn.active || !stn.list.n) return 0;
+    const char *url = url_of(&stn.list, stn.at);
+    for (int i = 0; i < stn.list.n; ++i)
+        if (stn.fav[i] && !strcmp(url, url_of(&stn.list, i))) return 1;
+    return 0;
+}
 
 /* Now Playing (source.c) while a station has the keys: the station as a source's status file in
  * raw (n bytes), its StreamTitle as artist - song, the stream's codec and bitrate or, in codec's

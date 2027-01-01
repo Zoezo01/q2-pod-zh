@@ -75,7 +75,7 @@ static void unknown_resume(void) {
    the landed art then stays over Now Playing's own until that is this song's (np_art_ready), land_hold at most.
    The fixture's Classic has none (cf.land_ms 0); these switch on the shipped values. */
 int coverflow_landing(void), coverflow_turning(void);
-void coverflow_slant(void *, void *, unsigned), coverflow_slant_close(void);
+void coverflow_slant(void *, void *, void *), coverflow_slant_close(void);
 int cf_decode(const char *, unsigned *, int, unsigned);
 static int land_canvas[32];
 static char land_lcd[0x200];

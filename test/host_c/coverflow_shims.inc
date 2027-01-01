@@ -341,6 +341,8 @@ static theme_t shim_themes[3] = {
       .home_label_end = { HOME_MODERN_LABEL_END, HOME_MODERN_LABEL_END }, .sep = shim_none, .home_pane = shim_none, .cf = CF_STYLE0 } };
 static short stub_bar_h = 30;
 const theme_t *theme(void) { return &shim_themes[classic]; }
+const theme_t *motion_theme(void) { return theme(); }
+const theme_t *track_panel_theme(void) { return theme(); }
 static unsigned card_page; /* a coloured paper (a card theme's page), 0 the theme's grey */
 const scheme_t *scheme(void) { /* light is only asked of it in its light half */
     static scheme_t s;
@@ -349,6 +351,7 @@ const scheme_t *scheme(void) { /* light is only asked of it in its light half */
 }
 int client_h(void) { return 320 - stub_bar_h; }
 int theme_font(void *w, int role, int was) { return was; } /* the font only: no geometry */
+int font_as(void *w, int face, int px, int role, int was) { return was; }
 /* The Split pane's painters: the stops asked for, each fill in the colour last set, the count's text. */
 #define SHADOW_A(i) ((int[]){ 116, 100, 93, 86, 79, 73, 68, 62, 56, 50, 44, 39, 34, 28, 24, 19, 16, 13, 10, 8, 6, 4, 3, 2, 1 }[i])
 static int stops_calls, stops_rect[4], fills;
@@ -599,6 +602,7 @@ int stock_home_trampoline(void *win, void *ctx) { return 0; }
 static void (*during_write)(void);
 static int stock_write(void) { if (during_write) during_write(); return 0; }
 int library_update(void *a, void *b) { return stock_write(); } /* library_scan.c: test/fw/test_library_scan.py */
+int exportPlayList(int all, void *lists, void *songs) { return -2; }
 int stock_scan_folder_trampoline(void *a, void *b) { return stock_write(); }
 int stock_delete_song_trampoline(void *a, void *b) { return stock_write(); }
 void library_scope_scan(void) {} /* the marker walk: test/library_scope.py */

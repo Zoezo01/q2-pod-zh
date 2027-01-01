@@ -10,6 +10,7 @@ import pytest
 import host
 import art as tools_art  # tools/, on the path host.py set: the art's own sizes
 from conftest import NAVIGATION_SOURCE, O, Config, Deques, Files, Externpic, ask_cover, channels_low_first, in_fork, rgba, ui_name
+from test_nav_loop import keys, stock_bytes  # noqa: F401 (fixtures)
 from test_nav_painters import bright
 from test_card_theme import ct, ct_fields  # noqa: F401 (fixtures)
 
@@ -386,6 +387,24 @@ def test_status_bar_shows_a_card_app_s_icon_left_of_wifi(fw, st, ui):
     assert ui.lookup(bar.row, 'img_addon', 0) == icon and ui.shown[icon] == 0  # made once, hidden
 
 
+def test_the_app_icon_reflows_with_wifi_and_the_icons_new_width(fw, st, ui):
+    theme(fw, st)
+    bar = Bar(fw, ui)
+    card_app_icon(fw)
+    bar.sync()
+    icon = ui.lookup(bar.row, 'img_addon', 0)
+    x, _, w, h = ui.box(icon)
+    wx, wy, ww, wh = ui.box(bar.wifi)
+    sync = fw.fn('bar_addon_sync', None, C.c_int)
+    ui.place(bar.wifi, wx, wy + 2, ww, wh)
+    for width in (w, w - 2):
+        card_app_icon(fw, width)
+        before = len(fw.calls('widget_layout_children'))
+        sync(1)
+        assert ui.box(icon) == (x, wy + 2, width, h)
+        assert fw.calls('widget_layout_children')[before][1][0] == bar.row
+
+
 def card_app_icon(fw, w=16):
     """addon.c's table: an app running whose status file names a w px bar icon."""
     from test_addon import ap
@@ -422,6 +441,38 @@ def test_a_card_app_s_bar_icon_shows_only_where_the_row_has_room(fw, st, ui, t, 
     card_app_icon(fw)
     bar.sync()
     assert card_app_shown(ui, bar) == shown and st.batt_mode == kept
+
+
+@pytest.mark.parametrize('change', ['look', 'width'])
+def test_a_card_app_s_bar_icon_follows_wifi_and_reflows_the_row_only_on_change(fw, st, ui, change):
+    theme(fw, st)
+    bar = Bar(fw, ui)
+    card_app_icon(fw)
+    bar.sync()
+    icon = ui.lookup(bar.row, 'img_addon', 0)
+    ui.place(icon, 10, *ui.box(icon)[1:])  # the row laid it out left of Wi-Fi
+    x, y, w, h = ui.box(icon)
+    assert y == ui.box(bar.wifi)[1] == MINIMAL['bar_wifi_dy'] and w == 16
+
+    def layouts():
+        return sum(a[0] == bar.row for _, a in fw.calls('widget_layout_children'))
+
+    if change == 'look':
+        theme(fw, st, STATUSBAR=3)  # Classic's look on Minimal moves Wi-Fi
+        assert y != CLASSIC['bar_wifi_dy']
+        y = CLASSIC['bar_wifi_dy']
+    else:
+        w = 24
+        card_app_icon(fw, w)
+    before = layouts()
+    bar.sync()
+    assert ui.box(bar.wifi)[1] == y and ui.box(icon) == (x, y, w, h)
+    after = layouts()
+    assert after > before  # changing the look can also resize the battery
+    if change == 'width':
+        assert after == before + 1
+    bar.sync()
+    assert ui.box(icon) == (x, y, w, h) and layouts() == after
 
 
 def slot_width(ui, bar):
@@ -558,6 +609,21 @@ def test_a_new_codec_starts_over_and_the_glyph_alone_ends_the_badge(fw, st, ui):
     assert ui.due('codec_fade') == [] and opacity[-1] == 255
 
 
+def test_the_next_sync_leaves_a_fading_badge_fading(fw, st, ui):
+    theme(fw, st, BATTERY=2)
+    bar = Bar(fw, ui)
+    opacity = []
+    fw.mock('widget_set_opacity', lambda w, v, *_: opacity.append(v))
+    ui.set_str(bar.bt, b'image', b'bar_ldac')
+    bar.sync()
+    ui.run(ui.due('codec_fade')[0])  # the fade's first step: the badge dimmed, the stepping timer set
+    fading, written = ui.due('codec_fade'), opacity[:]
+    assert len(fading) == 1 and written[-1] < 255
+    bar.sync()  # the same badge: not whole again, and its fade not restarted
+    assert ui.prop(bar.bt, b'image') == b'bar_ldac' and opacity == written
+    assert slot_width(ui, bar) == BODY_W + NUB_W and ui.due('codec_fade') == fading
+
+
 def row_h(t):
     """The height of t's icon row (tools/ipod.py status_bar): Classic's is shorter than its bar."""
     g = SETS[GEOM[t['name']]]
@@ -634,6 +700,24 @@ def test_rounded_battery_fits_the_slot_and_fills_from_the_left(fw, st, ui, ct):
         assert slot_width(ui, bar) == 26
         assert any(x == 3 and w == width and c == 0xffffffff for x, y, w, h, c in canvas.rects)
         assert all(0 <= x < x + w <= 26 for x, y, w, h, c in canvas.rects)
+
+
+# Its fill: black ink in Light Mode, the charging or low colour when it is either, none at 0%, the whole body while charging.
+@pytest.mark.parametrize('light, text, icon, width, color', [(1, '50%', b'bar_battery', 9, 0),
+                                                             (0, '50%', b'bar_charge', 18, O['BATT_CHARGE_RGB']),
+                                                             (0, '10%', b'bar_lowcharge', 2, O['BATT_LOW_RGB']),
+                                                             (0, '0%', b'bar_lowcharge', 0, 0),
+                                                             (0, '0%', b'bar_charge', 18, O['BATT_CHARGE_RGB'])],
+                         ids=['light-ink', 'charging', 'low', 'empty', 'empty-charging'])
+def test_the_rounded_battery_s_fill_says_light_mode_charging_low_and_empty(fw, st, ui, ct, light, text, icon, width, color):
+    theme(fw, st, BATTERY=0, light=light)
+    ct('raised', C.c_int).value = 1
+    canvas = Paint(fw, ui, Bar(fw, ui))(text, icon)
+    # only the fill is opaque (the ring and terminal are faint); its corner rows are narrower than the whole
+    fill = [(x, x + w, c) for x, y, w, h, c in canvas.rects if c >> 24 == 0xff]
+    assert {c for _, _, c in fill} == ({rgba(color)} if width else set())
+    if width:
+        assert (min(x for x, _, _ in fill), max(end for _, end, _ in fill)) == (3, 3 + width)
 
 
 def test_percent_alone_is_the_level_and_a_percent_sign_centred_in_the_slot(fw, st, ui):
@@ -832,6 +916,15 @@ def test_percent_inside_centres_bold_digits_over_the_charge_level(fw, st, ui, li
     (nx, ny, nw, nh, nub_color), tip = canvas.rects[-2:]
     assert nx == x + w + 1 and abs(2 * ny + nh - (2 * y + h)) <= 1 and nub_color == edge
     assert nw == 1 and tip == (nx + 1, ny + 1, 1, nh - 2, edge)
+
+
+@pytest.mark.parametrize('level', [0, 100])
+def test_an_empty_or_full_battery_paints_the_digits_once(fw, st, ui, level):
+    theme(fw, st, BATTERY=3)
+    canvas = Paint(fw, ui, Bar(fw, ui))(f'{level}%')
+    (digits, body, face, _, clip), = canvas.texts
+    assert digits == str(level) and clip == body and face == (b'bold', 13)
+    assert canvas.clip == (0, 0, 375, 320)
 
 
 def test_no_lcd_paints_nothing(fw, st, ui):
@@ -1082,6 +1175,82 @@ def test_show_sample_rate_follows_a_new_rate_at_the_bars_next_tick(fw, st, ui):
     assert tick()
 
 
+def test_sample_rate_moves_around_the_clock_and_clears_when_neither_side_fits(fw, st, ui):
+    from test_bar_rate import Pcm
+    theme(fw, st, SAMPLERATE=1, TIMETITLE=1)
+    bar, pcm = Bar(fw, ui), Pcm(fw)
+    st.bar_slot = bar.slot
+    st.bar_state = ui.widget(bar.bar, 'play', 0, 0, 32, 30)
+    room = fw.fn('bar_rate_room', None, C.c_int)
+    paint = fw.fn('bar_rate_paint', None, C.c_void_p, C.c_void_p)
+    stale = fw.fn('bar_rate_stale', C.c_int)
+    assert stale()
+    pcm.rate = 96000  # paints keep the last tick's reading
+
+    def frame():
+        canvas = Canvas(fw)
+        paint(bar.bar, canvas.p)
+        return [(text, rect) for text, rect, *_ in canvas.texts]
+
+    room(20)  # the slot ends at 340, so the icons start at 320
+    assert frame() == [('44.1k', (32 + STATUS_GAP, 0, 47, 30))]
+    ui.run_all('bar_repaint')
+    assert frame() == [('44.1k', (32 + STATUS_GAP, 0, 47, 30))] and not ui.due('bar_repaint')
+    ui.resize(st.bar_state, 140, 30)
+    assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))]
+    assert len(ui.due('bar_repaint')) == 1
+    ui.run_all('bar_repaint')
+    room(100)
+    assert not frame() and len(ui.due('bar_repaint')) == 1
+    ui.run_all('bar_repaint')
+    assert not frame() and not ui.due('bar_repaint')
+    room(20)
+    assert stale() and frame() == [('96k', (320 - STATUS_GAP - 28, 0, 28, 30))]
+    pcm.rate = 0  # no open PCM with a rate
+    assert stale() and not frame()
+
+
+def test_home_sample_rate_switches_sides_with_the_split_clock(fw, st, ui):
+    from test_bar_rate import Pcm
+    theme(fw, st, SAMPLERATE=1)
+    bar, pcm = Bar(fw, ui), Pcm(fw, 176400, b'DSD_U16_LE')
+    st.bar_slot = bar.slot
+    fw.fn('bar_rate_room', None, C.c_int)(20)
+    clock_end = fw.fn('bar_clock_end', C.c_int, C.c_int)
+    paint = fw.fn('bar_rate_paint', None, C.c_void_p, C.c_void_p)
+    stale = fw.fn('bar_rate_stale', C.c_int)
+    canvas = Canvas(fw)
+    assert stale()
+    paint(bar.bar, canvas.p)
+    assert clock_end(1) == 320 - STATUS_GAP
+    paint(bar.bar, canvas.p)
+    pcm.fmt = b'FLOAT_LE'  # same rate, no longer native DSD
+    assert stale() and clock_end(0) == 0
+    paint(bar.bar, canvas.p)
+    assert [(text, rect) for text, rect, *_ in canvas.texts] == [
+        ('DSD64', (320 - STATUS_GAP - 47, 0, 47, 30)), ('DSD64', (STATUS_GAP, 0, 47, 30)),
+        ('176.4k', (320 - STATUS_GAP - 56, 0, 56, 30))]
+
+
+@pytest.mark.parametrize('title, end', [('Mix', 20 + 2 + 28), ('A very long title', 111), ('سلام', 111)])
+def test_classics_sample_rate_leaves_the_title_its_ink_or_its_whole_box(fw, st, ui, title, end):
+    from test_bar_rate import Pcm
+    theme(fw, st, CLASSIC, SAMPLERATE=1, TIMETITLE=1)
+    bar, canvas = Bar(fw, ui, title=True), Canvas(fw)
+    st.bar_slot, st.bar_title = bar.slot, bar.title
+    ui.set_text(bar.title, title)
+    Pcm(fw, 96000)
+    assert fw.fn('bar_rate_stale', C.c_int)()
+    room = fw.fn('bar_rate_room', None, C.c_int)
+    paint = fw.fn('bar_rate_paint', None, C.c_void_p, C.c_void_p)
+    room(20)
+    paint(bar.bar, canvas.p)
+    room(100)  # too little space between the clock and the icons
+    paint(bar.bar, canvas.p)
+    assert [(text, rect) for text, rect, *_ in canvas.texts] == [
+        ('96k', (320 - STATUS_GAP - 28, 0, 28, 30)), ('96k', (end + STATUS_GAP, 0, 28, 30))]
+
+
 def test_home_s_app_rows_are_looked_for_each_second_not_at_each_paint(fw, st, ui):
     """The look reads the card: the bar paints with every frame of a moving screen."""
     theme(fw, st, PINNED_APP='foo')
@@ -1140,6 +1309,30 @@ def test_default_clock_gives_way_to_the_page_title_away_from_home(fw, st, ui):
     assert st.bar_titled == 0 and ui.box(bar.clock)[0] == 48
 
 
+def test_only_on_home_titles_homes_own_settings_list(fw, st, ui):
+    from test_coverflow import Home
+    theme(fw, st)
+    bar = Bar(fw, ui)
+    ui.place(bar.idle, 50, 0, 28, 30)
+    bar.sync()
+    home = fw.var('coverflow_home__home', Home)
+    home.win = window(ui, 'home_page')
+    home.sets = ui.widget(home.win, 'list_view_homeset')
+    ui.shown[home.sets] = 0
+    bar_title(fw, bar, home.win)
+    assert ui.text(bar.clock) == '12:00' and st.bar_titled == 0 and ui.box(bar.clock)[0] == 48
+    ui.shown[home.sets] = 1
+    bar_title(fw, bar, home.win)
+    assert ui.text(bar.clock) == 'Settings' and st.bar_titled == 1 and ui.box(bar.clock)[0] == 150
+
+
+def test_only_on_home_a_page_without_a_title_still_hides_the_clock(fw, st, ui):
+    theme(fw, st)
+    bar = Bar(fw, ui)
+    bar_title(fw, bar, window(ui, 'bare_page'))
+    assert ui.text(bar.clock) == '' and st.bar_titled == 1
+
+
 def test_classics_home_clock_uses_the_titles_left_edge_only_on_home(fw, st, ui):
     theme(fw, st, CLASSIC)
     bar = Bar(fw, ui, title=True)
@@ -1183,8 +1376,9 @@ def test_with_time_in_title_on_the_clock_stays(fw, st, ui):
     assert ui.text(bar.clock) == '12:00'
 
 
+# '(' only begins stock's "(null)": it is a title of its own
 @pytest.mark.parametrize('name, navbar, want', [('playing_page', None, 'Now Playing'), ('coverflow_page', None, 'Cover Flow'),
-                                                ('display_page', 'Display', 'Display')])
+                                                ('display_page', 'Display', 'Display'), ('album_page', '(', '(')])
 def test_the_bar_names_the_page_in_front(fw, st, ui, name, navbar, want):
     theme(fw, st, TIMETITLE=0)
     bar = Bar(fw, ui)
@@ -1196,6 +1390,31 @@ def test_the_bar_names_the_page_in_front(fw, st, ui, name, navbar, want):
     sets = len(fw.calls('widget_set_text'))
     bar_title(fw, bar, top)
     assert len(fw.calls('widget_set_text')) == sets  # the same title is written once
+
+
+@pytest.mark.parametrize('children, want', [
+    ((('hscroll_label', 'Backlight'), ('hscroll_label', 'Other')), 'Backlight'),
+    ((('image', None), ('hscroll_label', 'Backlight')), '12:00'),  # only a first child that is a label counts
+    ((), '12:00')])
+def test_a_hidden_navbar_without_scrlabel_title_is_named_by_its_first_label(fw, st, ui, children, want):
+    theme(fw, st, TIMETITLE=0)
+    bar = Bar(fw, ui)
+    top = window(ui, 'backlight_page')
+    nav = ui.widget(top, 'view_navbar', 0, 0, 375, 60)
+    ui.shown[nav] = 0
+    for kind, text in children:
+        ui.widget(nav, '', 0, 0, 200, 40, kind=kind, text=text)
+    bar_title(fw, bar, top)
+    assert ui.text(bar.clock) == want and st.bar_titled == int(want != '12:00') and not ui.due('clock_due')
+
+
+def test_the_next_pages_title_replaces_the_last(fw, st, ui):
+    theme(fw, st, TIMETITLE=0)
+    bar = Bar(fw, ui)
+    bar_title(fw, bar, window(ui, 'display_page', 'Display'))
+    ui.run_all('bar_repaint')
+    bar_title(fw, bar, window(ui, 'sound_page', 'Sound'))
+    assert ui.text(bar.clock) == 'Sound' and len(ui.due('bar_repaint')) == 1 and not ui.due('clock_due')
 
 
 def test_a_card_themes_caps_bar_names_the_page_in_capitals_once(fw, st, ui):
@@ -1231,6 +1450,19 @@ def test_modern_names_the_page_in_its_bold_and_the_clock_goes_back_to_stocks_fac
     assert ui.prop(bar.clock, b'style:normal:font_name') == b'bold'
     bar_title(fw, bar, window(ui, 'games_page', 'Games', navbar_shown=1))
     assert ui.prop(bar.clock, b'style:normal:font_name') == b'default' and len(ui.due('clock_due')) == 1
+
+
+def test_a_new_theme_restyles_the_same_title_without_writing_it_again(fw, st, ui):
+    theme(fw, st, MINIMAL, TIMETITLE=0)
+    bar = Bar(fw, ui)
+    top = window(ui, 'display_page', 'Display')
+    bar_title(fw, bar, top)
+    ui.run_all('bar_repaint')
+    sets = len(fw.calls('widget_set_text'))
+    theme(fw, st, MODERN, TIMETITLE=0)
+    bar_title(fw, bar, top)
+    assert ui.prop(bar.clock, b'style:normal:font_name') == b'bold' and len(ui.due('bar_repaint')) == 1
+    assert len(fw.calls('widget_set_text')) == sets
 
 
 def test_modern_clock_loses_a_cjk_titles_bold_mark_when_the_title_goes(fw, st, ui):
@@ -1825,6 +2057,19 @@ def test_classics_times_and_bar_fit_a_long_track_off_the_paint(fw, ui, mcl, st):
     assert ui.box(now.slider)[0] == 66 and st.np_fit_timer == 0
 
 
+def test_a_length_gone_before_the_fit_runs_leaves_the_times_and_bar(fw, ui, mcl, st):
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, sec=10, total=4000)
+    boxes = [ui.box(w) for w in (now.elapsed, now.slider, now.remain)]
+    ui.ints[now.slider, b'max'] = 300
+    for _ in range(2):
+        fw.fn('np_sync', C.c_int, C.c_void_p)(now.win)
+    fit, = ui.due('np_fit_due')  # the second sync asked for no other
+    ui.ints[now.slider, b'max'] = 0
+    ui.run(fit)
+    assert [ui.box(w) for w in (now.elapsed, now.slider, now.remain)] == boxes and st.np_fit_timer == 0
+
+
 def test_times_under_the_bar_are_never_refitted(fw, ui, mcl, st):
     theme(fw, st, CLASSIC)
     now = Now(fw, ui, mcl, st, sec=10, total=4000, layout='under')
@@ -1971,7 +2216,7 @@ def test_a_second_paused_scrub_left_with_return_keeps_its_own_target(fw, ui, mcl
         now.key(KEY_NEXT)
     to = now.value()
     assert to > first
-    fw.fn('np_cancel', None)()  # Return
+    assert fw.fn('navigation__page_release', C.c_int, C.c_uint)(O['KEY_RETURN']) == STOP and not st.scrub
     assert [s[1] for s in now.seeks()] == [first, to] and now.value() == to
     assert len(ui.due('settle_poll')) == 1 and fw.calls('playing_timer_start') == []
 
@@ -2003,6 +2248,41 @@ def test_a_seek_the_player_never_reaches_gives_up_after_a_while_playing(fw, ui, 
         runs += 1
     # SETTLE_PLAY_MS of playing short of the target, then stock's timer has the bar back
     assert runs > 1 and runs * period == NAV['SETTLE_PLAY_MS'] and len(fw.calls('playing_timer_start')) == 1
+
+
+@pytest.mark.parametrize('made', [2, 3], ids=['seek while playing', 'seek while paused'])
+@pytest.mark.parametrize('change', ['another track', 'stopped'])
+def test_another_track_or_a_stop_mid_wait_hands_the_bar_back_at_once(fw, ui, mcl, st, made, change):
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, status=made)
+    scrub(now)
+    ui.now += 300
+    now.key(KEY_NEXT)
+    press(now, ui.now + 1000)
+    settle, = ui.due('settle_poll')
+    assert ui.run(settle) == RET_REPEAT and fw.calls('playing_timer_start') == []
+    if change == 'stopped':
+        now.status = 1
+    else:
+        mcl.pos = 5
+    assert ui.run(settle) == 0 and len(fw.calls('playing_timer_start')) == 1 and st.settle_timer == 0
+
+
+@pytest.mark.parametrize('off', [-2, 2], ids=['short of it', 'past it'])
+def test_a_paused_player_whose_second_moves_hands_the_bar_back_only_at_the_target(fw, ui, mcl, st, off):
+    theme(fw, st, CLASSIC)
+    now = Now(fw, ui, mcl, st, status=3)
+    scrub(now)
+    ui.now += 300
+    now.key(KEY_NEXT)
+    press(now, ui.now + 1000)
+    to = now.sec + O['SCRUB_STEP']
+    settle, = ui.due('settle_poll')
+    assert ui.run(settle) == RET_REPEAT
+    now.sec = to + off  # moved, but not to the target
+    assert ui.run(settle) == RET_REPEAT and fw.calls('playing_timer_start') == []
+    now.sec = to  # there, without Play
+    assert ui.run(settle) == 0 and len(fw.calls('playing_timer_start')) == 1 and st.settle_timer == 0
 
 
 def test_reopening_the_page_mid_wait_shows_the_target_again(fw, ui, mcl, st):
@@ -2406,6 +2686,63 @@ def test_the_reflection_fades_from_its_row_to_the_paper(fw, ui, now, st):
     assert fades == sorted(fades, reverse=True) and fades[0] < dist(band[bar - 1][4])
 
 
+@pytest.fixture(params=[0, 1], ids=['dark', 'light'])
+def blurred_classic(fw, ui, mcl, st, request):
+    from test_coverflow import Bitmaps, rgba
+    theme(fw, st, CLASSIC, light=request.param, BLUR_1_=1)
+    page = Now(fw, ui, mcl, st)
+    ui.resize(page.cover, 178, 218)
+    ui.set_str(page.cover, b'image', b'cover')
+    images = Bitmaps(fw, {'cover': (16, 16, rgba(16, 16, lambda x, y: (255, 255, 255, 255)))})
+    fw.fn('np_centred_cover', None)()
+    blur = fw.fn('playing_blur', C.c_void_p)()
+    assert blur
+    return page, images, blur
+
+
+@pytest.mark.parametrize('value', [0, 50, 200])
+def test_classic_s_bar_reflects_over_the_blur(fw, ui, blurred_classic, value):
+    now, _, _ = blurred_classic
+    canvas = Canvas(fw)
+    ui.ints[now.slider, b'value'] = value
+    scrubber(fw, now.slider, canvas)
+    bar, rows, width = CLASSIC['np_bar'], O['SCRUB_REFLECT_ROWS'], ui.box(now.slider)[2]
+    for k in range(rows):
+        strip = [(x, w, c >> 24) for x, y, w, h, c in canvas.rects if y == bar + k and w]
+        assert {a for _, _, a in strip} == {O['SCRUB_REFLECT_A'] * (rows - k) // rows}
+        assert sorted(i for x, w, _ in strip for i in range(x, x + w)) == list(range(width))
+        if value == 50:
+            assert width // 4 in {x for x, _, _ in strip}
+
+
+def test_classic_s_slanted_cover_and_reflection_leave_the_blur_visible(fw, blurred_classic, st):
+    from test_coverflow import Canvas, pixels_of
+    now, images, blur = blurred_classic
+    canvas = Canvas(fw)
+    struct.pack_into('<ii', canvas.raw, 0, 16, 48)
+    clip = (C.c_int * 4)(0, 0, 375, 320)
+    fw.mock('canvas_get_clip_rect', lambda c, out, *_: C.memmove(out, clip, 16) and 0)
+    paint = fw.fn('navigation__paint_cover', None, C.c_void_p, C.c_void_p)
+    paint(now.cover, canvas.p)
+    frame = canvas.images[-1][0]
+    flags = C.c_ushort.from_address(frame + 0xc)
+    assert flags.value & (O['BITMAP_PREMULTI'] | 1) == O['BITMAP_PREMULTI']
+    pixels = pixels_of(images, frame)
+    assert all(p == (p >> 24) * 0x01010101 for row in pixels for p in row)  # premultiplied white
+    assert pixels[0][-1] == pixels[-1][-1] == 0
+    assert pixels[89][89] == 0xffffffff
+    assert 0 < pixels[200][0] >> 24 < pixels[179][0] >> 24 < 255
+    assert canvas.images[0] == (blur, (16, 48, 178, 218), (0, 0, 178, 218))
+    struct.pack_into('<ii', canvas.raw, 0, -20, 48)  # midway through a swipe
+    paint(now.cover, canvas.p)
+    assert canvas.images[-2] == (blur, (0, 48, 158, 218), (20, 0, 158, 218))
+    assert len(fw.calls('bitmap_lock_buffer_for_write')) == 2  # the background and one frame
+    fw.fn('np_blur_clear', None)()
+    paint(now.cover, canvas.p)
+    assert flags.value & (O['BITMAP_PREMULTI'] | 1) == 1
+    assert pixels_of(images, canvas.images[-1][0])[0][-1] == (0xffffffff if st.light else 0xff000000)
+
+
 @pytest.mark.parametrize('value', [0, 100, 200])
 def test_a_scrubs_cue_is_a_diamond_at_the_fills_end_kept_in_the_bar(fw, ui, now, st, value):
     st.scrub = 1
@@ -2425,7 +2762,7 @@ def test_a_theme_without_classics_track_paints_no_bar(fw, ui, mcl, st):
     now = Now(fw, ui, mcl, st)
     canvas = Canvas(fw)
     scrubber(fw, now.slider, canvas)
-    assert fw.fn('ipod_bar', C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_int)(canvas.p, 0, 0, 100, 50, 0) == 0
+    assert fw.fn('ipod_bar', C.c_int, C.c_void_p, *[C.c_int] * 6)(canvas.p, 0, 0, 100, 50, 0, 0) == 0
     assert canvas.rects == []
 
 
@@ -2441,6 +2778,25 @@ def test_the_rows_painter_draws_its_themes_rows_and_the_fill_over_them(fw, st, l
     assert canvas.rects == [r for j in range(len(track)) for r in ((10, 5 + j, 100, 1, final(track[j])),
                                                                    (10, 5 + j, 30, 1, final(fill[j])))]
     assert canvas.fill == 0xff123456
+
+
+@pytest.mark.parametrize('light', [0, 1])
+def test_an_accent_other_than_blue_fills_classics_bars_with_its_own_band(fw, ui, mcl, st, light):
+    theme(fw, st, CLASSIC, light, CLASSIC_LIGHT_ACCENT=host.tools_theme.ACCENT_NAMES.index('tidal'))
+    now = Now(fw, ui, mcl, st)
+    canvas = Canvas(fw)
+    scrubber(fw, now.slider, canvas)
+    band = fw.fn('progress_band', C.c_void_p)()
+    row = fw.fn('stops_row', C.c_uint, C.c_void_p, C.c_int, C.c_int)
+    bar, on = CLASSIC['np_bar'], ui.box(now.slider)[2] * 50 // 200
+    played = [r[4] for r in canvas.rects if r[3] == 1 and r[0] == 0 and r[2] == on]
+    assert played[:bar] == [rgba(row(band, j, bar)) for j in range(bar)]
+    canvas = Canvas(fw)
+    track = CLASSIC[f'np_rows[{2 * light}]']
+    paint = fw.fn('paint_rows_bar', None, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_int)
+    paint(canvas.p, 10, 5, 100, len(track), 30)
+    assert canvas.rects == [r for j, c in enumerate(track) for r in (
+        (10, 5 + j, 100, 1, rgba(c & 0xffffff, c >> 24)), (10, 5 + j, 30, 1, rgba(row(band, j, len(track)))))]
 
 
 # The lyrics page (lyric_poll, every UI pass): the follow glides on the page, the wheel's raw travel nudges or
@@ -2595,6 +2951,15 @@ def test_a_scrub_s_ticks_on_the_lyrics_page_move_its_target_and_no_lyrics(fw, ui
     assert tick(KEY_NEXT) == tick(KEY_PREV) == 0 and st.scrub == 1 and st.lyric_held == 0 and lyr.settle() == home
     st.scrub = 0
     assert tick(KEY_NEXT) == 1
+
+
+@pytest.mark.parametrize('key, step', [(KEY_NEXT, 1), (KEY_PREV, -1)])
+def test_a_wheel_key_on_lyrics_moves_one_line_and_leaves_playback_alone(fw, keys, ui, mcl, st, key, step):
+    theme(fw, st, CLASSIC)
+    lyr = Lyrics(fw, ui, mcl, st, sec=35)
+    home = lyr.settle()
+    assert keys(key) == STOP
+    assert lyr.settle() == home + step * SLOT and st.lyric_held == 1 and not lyr.seeks()
 
 
 def test_a_small_turn_only_nudges_and_springs_back_still_following(fw, ui, mcl, st, wheel):
@@ -3062,7 +3427,7 @@ def clears_glass(x, y, w, h):
     return h <= 320 and not (dx > 0 and dy > 0 and dx * dx + dy * dy > r * r)
 
 
-@pytest.mark.parametrize('size', [(400, 200), (200, 400), (500, 500), (300, 299)])
+@pytest.mark.parametrize('size', [(400, 200), (200, 400), (500, 500), (300, 299), (400, 100), (100, 400)])
 def test_the_art_is_the_largest_box_of_its_covers_shape_that_clears_the_glass(fw, ui, mcl, st, size):
     theme(fw, st, CLASSIC)
     big = Big(fw, ui, mcl, st, image=b'cover.jpg', sizes={b'cover.jpg': size})
@@ -3083,13 +3448,25 @@ def test_the_art_is_the_largest_box_of_its_covers_shape_that_clears_the_glass(fw
     assert ui.invalidated(big.win) == [big.win] and st.bc_repaint == 0
 
 
-@pytest.mark.parametrize('image, sizes', [(b'default_bigcover', {}), (b'cover.jpg', {b'cover.jpg': (500, 100)}),
-                                          (b'cover.jpg', {b'cover.jpg': None})])
+@pytest.mark.parametrize('image, sizes', [(b'default_bigcover', {}), (b'', {})] + [
+    (b'cover.jpg', {b'cover.jpg': size}) for size in
+    (None, (401, 100), (100, 401), (0, 300), (300, 0), (65536, 32768), (32768, 65536))])
 def test_a_placeholder_a_cover_past_4_to_1_or_one_that_wont_load_is_square(fw, ui, mcl, st, image, sizes):
     theme(fw, st, CLASSIC)
     big = Big(fw, ui, mcl, st, image=image, sizes=sizes)
     x, y, w, h = big.fit()
     assert w == h and clears_glass(x, y, w, h)
+
+
+@pytest.mark.parametrize('missing', ['img', 'title', 'shade'])
+def test_full_screen_art_waits_for_all_three_widgets_before_resizing(fw, ui, mcl, st, missing):
+    theme(fw, st, CLASSIC)
+    big = Big(fw, ui, mcl, st, image=b'cover.jpg', sizes={b'cover.jpg': (400, 200)})
+    if missing == 'img':
+        ui.kids[big.win].remove(big.img)
+    else:
+        st.ref('bc', int(missing == 'shade')).value = None
+    assert big.fit() == (27, 0, 320, 320) and not big.canvas.loaded and not ui.due('bc_repaint')
 
 
 def test_the_box_is_fitted_once_until_the_track_or_image_changes(fw, ui, mcl, st):
@@ -3101,6 +3478,10 @@ def test_the_box_is_fitted_once_until_the_track_or_image_changes(fw, ui, mcl, st
     big.fit()
     assert len(fw.calls('fw_deque_at')) == before + 1
     assert len(big.canvas.loaded) == loads and len(fw.calls('widget_move_resize')) == moves
+    box = ui.box(big.img)
+    for width, height in [(box[2] - 1, box[3]), (box[2], box[3] - 1)]:
+        ui.resize(big.img, width, height)
+        assert big.fit() == box and len(big.canvas.loaded) == loads  # a relayout reuses the shape
     big.ui.set_str(big.img, b'image', b'other.jpg')
     big.fit()
     assert big.canvas.loaded[-1] == b'other.jpg' and ui.box(big.img)[2] == ui.box(big.img)[3]
@@ -3116,15 +3497,17 @@ def test_a_missing_image_name_restores_the_square_without_loading(fw, ui, mcl, s
     assert w == h and big.canvas.loaded == [b'cover.jpg']
 
 
-def test_the_players_file_waits_until_it_is_this_tracks_cover(fw, ui, mcl, st):
+@pytest.mark.parametrize('kind, name', [(1, b'coverpic'), (2, b'externpic'), (4, b'externpic')])
+def test_the_players_file_waits_until_it_is_this_tracks_cover(fw, ui, mcl, st, kind, name):
     theme(fw, st, CLASSIC)
-    big = Big(fw, ui, mcl, st, image=b'file:///tmp/coverpic.jpg', sizes={b'file:///tmp/coverpic.jpg': (400, 200)})
+    image = b'file:///tmp/' + name + b'.jpg'
+    big = Big(fw, ui, mcl, st, image=image, sizes={image: (400, 200)})
     x, y, w, h = big.fit()
     assert big.canvas.loaded == [] and w == h  # the last track's file: not decoded, the square
     fw.var('fw_ctx_g_lastcover_url', C.c_char * 1024).value = big.now.paths[2].value
-    fw.var('g_playcover_type', C.c_ubyte).value = 1
+    fw.var('g_playcover_type', C.c_ubyte).value = kind
     x, y, w, h = big.fit()
-    assert big.canvas.loaded == [b'file:///tmp/coverpic.jpg'] and w > h
+    assert big.canvas.loaded == [image] and w > h
 
 
 # A card app's URL queue (np_art's test): a paint between the song change and its cover's request decodes the last

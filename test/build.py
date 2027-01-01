@@ -35,8 +35,8 @@ def boot_check():
             script = script.replace(timeout, 'usleep 800000; kill -9 $p')
             assert script.count('echo 1 > /proc/sys/kernel/print-fatal-signals\n') == 1  # the PC's is left alone
             script = script.replace('/proc/sys/kernel/print-fatal-signals', f'{r}/fatal-signals')
-            assert script.count('/proc/sys/') == script.count('/proc/sys/vm/') == 1
-            script = script.replace('/proc/sys/vm/', f'{r}/vm-')
+            assert script.count('/proc/sys/') == 2 and script.count('/proc/sys/vm/') == script.count('/proc/sys/fs/') == 1
+            script = script.replace('/proc/sys/vm/', f'{r}/vm-').replace('/proc/sys/fs/', f'{r}/fs-')
             # demo's stderr file, and its cap's minute: one pass here while {r}/minute exists
             script = script.replace('/tmp/q2-demo.err', f'{r}/tmp/q2-demo.err')
             # a --dev log's own tmpfs (build.py LOG_HOOK): capfs stands in for mount, failing unless {r}/capfs-ok exists
@@ -77,7 +77,9 @@ def boot_check():
         flag, shortcuts, takeover = f'{r}{TAKEOVER_FLAG}', r/'shortcuts', r/'takeover'
         takeover.write_text('rockbox')
         # a demo that leaves q2-state (r/keep): it ended without ringnav_clean_end
-        demo = (f'echo demo >> {r}/ran; echo demo >> {r}/order; n=$(cat {shortcuts}); '
+        # and that finds links in /tmp guarded before it can start an app
+        demo = (f'[ "$(cat {r}/fs-protected_symlinks)$(cat {r}/fs-protected_hardlinks)" = 11 ] || echo unguarded >> {r}/ran; '
+                f'echo demo >> {r}/ran; echo demo >> {r}/order; n=$(cat {shortcuts}); '
                 f'[ -f {r}/keep ] && echo running > {r}/mnt/data/q2-state; '
                 f'[ "$n" -gt 0 ] && echo $((n - 1)) > {shortcuts} && cat {takeover} > {flag}; '
                 f's=$(head -n1 {r}/code); [ $(wc -l < {r}/code) -gt 1 ] && sed -i 1d {r}/code; exit $s')  # one status per run, the last repeats
@@ -94,6 +96,7 @@ def boot_check():
             else: launcher.unlink(missing_ok=True); manifest.unlink(missing_ok=True)
             (r/'ran').write_text(''); (r/'order').write_text('')
             for marker in ready: marker.write_text('left by the preceding Bluetooth helpers\n')
+            for setting in r.glob('fs-*'): setting.unlink()
             subprocess.run(['sh', '-c', script], check=True, env=dict(os.environ, PATH=f'{r}/bin:' + os.environ['PATH']))
             assert (config.read_bytes() if config.exists() else None) == saved_config
             ran = (r/'ran').read_text().split()
@@ -338,6 +341,10 @@ def boot_check():
         assert not minute.exists() and err.read_bytes() == b'x' * 524288 + noise.encode()  # at the cap: kept
         exe('release/bin/demo', demo); err.unlink(); out, cp = logged(137, False)
         assert out.endswith('== stderr\n') and err.read_text() == ''  # the shell makes the file as demo starts: an empty section says so
+        # a web address, a stream's that didn't open say, can hold a login: the log keeps none
+        exe('release/bin/demo', "echo 'Failed to open http://h/stream?u=me&t=SECRET.' >&2; " + demo); err.unlink(); out, cp = logged(137, False)
+        assert out.endswith('== stderr\nFailed to open http://...\n') and 'SECRET' in err.read_text()
+        exe('release/bin/demo', demo)
         err.unlink()
         # an OOM kill (5.10's wording) whose task dump is longer than the 200-line tail: its own lines, from all of
         # dmesg (a stand-in on PATH) go ahead of the tail
@@ -436,6 +443,25 @@ def logo_check():
         pick.write_bytes(b'q2theme 1\r\nboot dark\r\nend\r\n')
         config.write_text('[IPOD]\nTHEME_ID=night\nLIGHT=2\nLIGHTFROM=0\nLIGHTUNTIL=2359\n')
         assert at('1200') == str(dark)
+        # A standalone half can outlive its partner's move to a combined download.
+        pick.write_bytes(b'q2theme 1\r\npair day\r\ncolor bg #1C1c1E\r\nend\r\n')
+        assert at('1200') == str(dark)
+        config.write_text('[IPOD]\nTHEME_ID=night\nLIGHT=1\n')
+        assert shown() == str(dark)
+        pair = tmp/'q2pod-theme.pick.pair'
+        pair.write_text('q2theme 1\npair night\ncolor bg #fafafa\nend\n')
+        assert shown() == str(light)
+        pick.write_text('q2theme 1\nbundle night\ncolor bg #101010\nend\n')
+        pair.write_text('q2theme 1\nbundle night\ncolor bg #fafafa\nend\n')
+        assert shown() == str(light)
+        pair.unlink()
+        config.write_text('[IPOD]\nLIGHT=1\n')
+        assert shown() == str(light)  # a reset left a copy without a selected theme
+        config.write_text('[IPOD]\nTHEME_ID=day\nLIGHT=0\n')
+        pick.write_text('q2theme 1\ncolor bg #000000\ncolor bg #7d7d7d\ncolor bg #123\nend\n')
+        assert shown() == str(light)  # last well-formed background, exactly at the light threshold
+        pick.write_text('q2theme 1\ncolor bg #ffffff\nboot dark\nend\n')
+        assert shown() == str(dark)
         pick.unlink()
         config.write_text('[IPOD]\nLIGHT=0\nBACKLIGHT=1\n')
         assert shown() == str(dark)
@@ -578,7 +604,7 @@ def row_guards(path, stock, payload):
         library.extend(range(start - (68 if columns[0] else 60), release + 8, 4))
     for at in (0x50a98c, 0x50abb8):
         library.extend(range(at, at + 44, 4))  # both ways into the album row
-    rejects(build.patch_library_rows, library)
+    rejects(build.patch_library_rows, library, payload)
     # Folder view's name copy follows the loop back. Check every skipped instruction too.
     covers = []
     for size, _, field, _, _, back, _ in build.COVER_ROWS:
@@ -640,6 +666,40 @@ def library_queries(stock, demo):
         assert db.execute(count).fetchall() == [(3,)]
         assert 'Count' in [row[1] for row in db.execute('explain ' + count)]
 
+def deque_reads(module):
+    """Exercise both V1.39 and the packed library with non-contiguous blocks and every start offset."""
+    from mips import HEAP, STUBS, helpers, player, stub_calls
+    u = player(module)
+    w, _, _, _, cstr, call = helpers(u)
+    w(0x8c80c, STUBS)  # stock's strcmp
+    stub_calls(u, [STUBS], lambda _, a, b, *_args: int(cstr(a) != cstr(b)))
+    d, typ, slots = HEAP, HEAP + 0x200, HEAP + 0x400
+    blocks = [HEAP + n * 0x2000 for n in (4, 1, 5, 3, 2)]
+    w(slots, *blocks)
+    w(d + 0x100, typ)
+    def iterator(block, offset):
+        p = blocks[block]
+        return p + offset * width, p, p + 16 * width, slots + 4 * block, d, 2, 4
+    for name, width in ((b'stSongInfo', 88), (b'char', 1), (b'char*', 268), (b'char**', 4)):
+        w(typ, width)
+        u.mem_write(typ + 4, name + b'\0')
+        for first in range(17):
+            w(d + 0x114, *iterator(0, first))
+            for n in (0, 1, 16, 33, 64 - first):
+                block, offset = divmod(first + n, 16)
+                w(d + 0x130, *iterator(block, offset))
+                assert call(0x391f4, d) == n
+                if not offset and block:
+                    w(d + 0x130, *iterator(block - 1, 16))  # same end, one past the previous block
+                    assert call(0x391f4, d) == n
+                for i in range(n):
+                    block, row = divmod(first + i, 16)
+                    p = blocks[block] + row * width
+                    if name == b'char*':
+                        w(p + 0x108, p + 256)
+                        p += 256
+                    assert call(0x3ab04, d, i) == p
+
 def pressure_filter(module):
     """Two tslib readers in the same process. Stub malloc, parameter parsing and the raw sample count."""
     import struct
@@ -685,6 +745,70 @@ def pressure_filter(module):
             assert read(dev) == ((50, 0, 0) if dev == wheel else (162, 203, 0))
             assert read(dev) is None  # the remote's extra BTN_TOUCH release
             assert u.mem_read(dev+36, 4) == b'XXXX'
+
+def synclink_messages(raw, make, receive, revents, handle, state):
+    """SyncLink's server in its library, its socket stood in for (a Bluetooth LE write is an argument, and revents is 0): what a phone
+    sends in pieces of any size comes out as its messages, a length of 1 MiB or more is refused before memory is taken for it, and a
+    connection reset right after a message keeps that one before the server's own last."""
+    import struct, tempfile
+    from mips import HEAP, STUBS, helpers, player, stub_calls
+    with tempfile.NamedTemporaryFile() as library:
+        library.write(raw), library.flush()
+        listing = [line.split() for line in run('readelf', '-AW', library.name).splitlines()]
+    imports = {int(s[0], 16): s[-1].split('@')[0] for s in listing if 'UND' in s and re.fullmatch('[0-9a-f]{8}', s[0])}
+    u, left, cut, sizes, write = player(raw), [b''], [0], [0], HEAP + 0x1f00000
+    w, r, _, _, _, call = helpers(u)
+    def new(size, *_):
+        sizes.append(size)
+        return HEAP + 0x40000 * len(sizes)
+    def recv(_, p, n, *rest):
+        got, left[0] = left[0][:min(n, cut[0])], left[0][min(n, cut[0]):]
+        u.mem_write(p, got)
+        return len(got) or -1
+    def hook(node, at, *_):
+        before = r(at + 4)
+        w(node, at, before), w(before, node), w(at + 4, node)
+    def memset(p, c, n, _): u.mem_write(p, bytes([c]) * n); return p
+    def memcpy(p, q, n, _):
+        assert n <= 1 << 20, hex(n)
+        u.mem_write(p, bytes(u.mem_read(q, n)))
+        return p
+    answers = dict(_Znwj=new, _Znaj=new, recv=recv, memset=memset, memcpy=memcpy, _ZNSt8__detail15_List_node_base7_M_hookEPS0_=hook)
+    bound = {STUBS + 8 * i: answers.get(name, lambda *_: 0) for i, name in enumerate(imports.values())}
+    for place, stub in zip(imports, bound): w(place, stub)
+    stub_calls(u, bound, lambda at, *args: bound[at](*args) or 0)
+    if not revents: u.mem_write(0x83c4, struct.pack('<2I', 0x03e00008, 0))  # ble_server_run, which waits until a phone has gone, returns
+    def serve(sent, most, reset=False):
+        """The messages the server has at the end, None when it closes the connection, and the most memory it asked for at once."""
+        left[0], sizes[:], cut[0] = sent, [0], most
+        call(make, HEAP)
+        if reset:
+            if revents: u.mem_write(HEAP + revents, struct.pack('<H', 9))  # POLLIN and POLLERR in one poll
+            else: call(receive, HEAP, write, recv(0, write, most)), w(HEAP + 0x12c, 1)  # its thread, for this connection alone
+            w(HEAP + state, 15)  # connected, 16 when not
+            call(handle, HEAP)
+        while left[0] and not reset:
+            if revents: closed = call(receive, HEAP, 5)
+            else: closed = (n := recv(0, write, most)) and call(receive, HEAP, write, n)
+            if closed: return None, max(sizes)
+        kept, node = [], r(HEAP)
+        while node != HEAP and len(kept) < 4:
+            message = r(node + 8)
+            kept.append(bytes(u.mem_read(message, 12 + min(r(message + 8), 1 << 20))))
+            node = r(node)
+        return kept, max(sizes)
+    def message(body, size=None): return struct.pack('<3I', 0, 0x101, len(body) if size is None else size) + body
+    for body, pieces in (b'', (1, 5, 12, 64)), (b'x', (1, 12, 13, 64)), (bytes(range(256)) * 400, (1000, 1 << 20)):
+        for piece in pieces: assert serve(message(body) * 2, piece)[0] == [message(body)] * 2, (len(body), piece)
+    assert serve(message(b'', 0xfffff), 64) == ([], 0x10000b)
+    for size in 0x100000, 0x7fffffff, 0x80000000, 0xfffffff3, 0xfffffff4, 0xffffffff:
+        for piece in 12, 5:
+            kept, most = serve(message(b'', size) + (b'' if revents else message(b'next')), piece if revents else 12)
+            assert kept == (None if revents else [message(b'next')]) and most < 0x200, (hex(size), piece)
+    if not revents:  # a header in two writes
+        for size in 0x100000, 0xffffffff: assert serve(message(b'', size), 7) == ([], 0x18), hex(size)
+    first, last = serve(message(b''), 64, reset=True)[0]  # the server's own has a kind, 2, after a word that Bluetooth's leaves as it finds it
+    assert first == message(b'') and last[4:] == struct.pack('<2I', 2, 0)
 
 def aic_clocks(module):
     """Run the packaged aic_startup and aic_shutdown with the kernel clock calls recorded."""
@@ -802,6 +926,155 @@ def msc_remove(module):
     assert run(False, (-1, -1, 12, -1)) == [('gpio_free', 12)]  # MSC2, the card's: its power pin
     assert run(False, (1, 2, 3, 4)) == [('gpio_free', n) for n in (1, 2, 3, 4)]
 
+def airplay_machine(program, answers):
+    """The packaged AirPlay receiver, ready to run a part of: its registers and memory, and run(start, *stops), the address it came to.
+
+    answers: {a call, by its place from gp or its own address: its stand-in, given a0 to a3}.
+    """
+    from unicorn import UC_HOOK_CODE, mips_const
+    from mips import player, stub_calls, word, STACK
+    u, gp, sp = player(program), 0x432250, STACK-0x1000
+    for i, (place, answer) in enumerate(answers.items()):
+        at = place if place > 0 else 0x2800000 + 8*i
+        if place < 0:
+            word(u, gp+place, at)
+        stub_calls(u, [at], lambda _, *args, answer=answer: answer(*args))
+    def reg(name, value=None):
+        which = getattr(mips_const, 'UC_MIPS_REG_' + name)
+        return u.reg_read(which) if value is None else u.reg_write(which, value & 0xffffffff)
+    for slot in (0x10, 0x18, 0x20):  # where its functions keep gp
+        word(u, sp+slot, gp)
+    def run(start, *stops):
+        reg('GP', gp), reg('SP', sp)
+        hooks = [u.hook_add(UC_HOOK_CODE, lambda u, *_: u.emu_stop(), None, at, at) for at in stops]
+        u.emu_start(start, 0, count=200000)
+        for hook in hooks:
+            u.hook_del(hook)
+        assert reg('PC') in stops, hex(reg('PC'))
+        return reg('PC')
+    return u, reg, run
+
+def airplay_items(program):
+    """Run the packaged AirPlay receiver's loop over a sender's song information, its calls stood in for."""
+    import struct
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_S5, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+
+    text, data, message, frame, got, heap, calls = 0x400000, 0x500000, 0x501000, 0x502000, 0x510000, 0x520000, 0x5f0000
+    u = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32)
+    u.mem_map(text, 0x20000)
+    u.mem_write(text, program[:0x19850])
+    u.mem_map(data, 0x100000)
+    u.mem_write(frame+0x10, struct.pack('<I', got))  # the saved gp
+    libc = {-0x7c44: 'malloc', -0x7c88: 'strncpy', -0x7d08: 'free'}
+    for i, slot in enumerate(libc):
+        u.mem_write(got+slot, struct.pack('<I', calls+16*i))
+    names = {**{calls+16*i: name for i, name in enumerate(libc.values())}, 0x407b90: 'debug', 0x408a90: 'metadata_set'}
+    reg, kept, end, done = u.reg_read, [], [0], 0x408cb0  # metadata_write, after the loop
+    def call(cpu, address, size, ctx):
+        a0, a1, a2 = reg(UC_MIPS_REG_A0), reg(UC_MIPS_REG_A1), reg(UC_MIPS_REG_A2)
+        name, result = names[address], 0
+        if name == 'malloc':
+            result = heap if a0 <= 0x10000 else 0
+        elif name == 'strncpy':
+            assert a1+a2 <= end[0], 'read past what was sent'
+            cpu.mem_write(a0, bytes(cpu.mem_read(a1, a2)))
+            result = a0
+        elif name == 'metadata_set':
+            kept.append(bytes(cpu.mem_read(a1, 64)).split(b'\0')[0])
+        cpu.reg_write(UC_MIPS_REG_V0, result)
+        cpu.reg_write(UC_MIPS_REG_PC, reg(UC_MIPS_REG_RA))
+    for at in names:
+        u.hook_add(UC_HOOK_CODE, call, begin=at, end=at)
+    def run(*items):
+        sent = b''.join(items)
+        sent = b'mlit' + struct.pack('>I', len(sent)) + sent
+        kept.clear()
+        u.mem_write(data, sent)
+        end[0] = data + len(sent)
+        u.mem_write(message+0x84, struct.pack('<II', len(sent), data))
+        u.reg_write(UC_MIPS_REG_S5, message)
+        u.reg_write(UC_MIPS_REG_SP, frame)
+        u.emu_start(text+0x4fc0, done, count=4000)
+        assert reg(UC_MIPS_REG_PC) == done
+        return kept[:]
+    item = lambda name, value, size=None: name + struct.pack('>I', len(value) if size is None else size) + value
+    song = item(b'minm', b'Song'), item(b'asar', b'Arty')
+    assert run(*song) == [b'Song', b'Arty']
+    assert run(*song, item(b'asal', b'')) == [b'Song', b'Arty', b'']  # it ends where the information does
+    for size in (5, 1 << 24, 0x7fffffff, 0xfffffff8, 0xffffffff):
+        assert run(*song, item(b'asal', b'Last', size)) == [b'Song', b'Arty'], size
+    for n in range(1, 8):
+        assert run(*song, item(b'asal', b'')[:n]) == [b'Song', b'Arty']  # a header cut short
+    for n in range(1, 4):
+        assert run(item(b'minm', b'A'*n), song[1]) == [b'A'*n, b'Arty']  # next header unaligned
+
+def airplay_requests(stock, program):
+    """A request's lines, its length and its Apple-Challenge are read no further than what arrived, and good ones as stock reads them."""
+    from unicorn import UC_HOOK_MEM_READ
+    from mips import HEAP, STACK, word
+    text = HEAP+0x1000
+    def body(image, start, end, first, registers, sent):
+        """The lines a body is read as, after which stock's memory holds a line end, and whether the byte after it was read."""
+        found, past = [], []
+        def strncmp(line, _, n, *rest):
+            if n == first:
+                found.append(bytes(u.mem_read(line, 64)).split(b'\0')[0])
+            return 1
+        u, reg, run = airplay_machine(image, {-0x7d18: strncmp, -0x7c48: lambda *_: 0, 0x407b90: lambda *_: 0})
+        u.mem_write(text, sent + b'\nafter\n')
+        u.hook_add(UC_HOOK_MEM_READ, lambda *a: past.append(a[2]), None, text+len(sent), text+len(sent)+16)
+        for name, value in zip(registers, (text, len(sent))):
+            reg(name, value)
+        run(start, end)
+        return found, past
+    announce, parameter = (0x404638, 0x404718, 7, ('FP', 'S7')), (0x4053ac, 0x405130, 8, ('FP', 'S2'))
+    for where in announce, parameter:
+        for sent in b'v=0\r\no=x\r\na=fmtp:96 352\r\n', b'a\nb\n', b'a\rb\rc\n', b'\r\n', b'a\r\n\r\nb\n':
+            assert body(program, *where, sent) == body(stock, *where, sent) and not body(program, *where, sent)[1]
+        assert body(program, *where, b'a\r\nb\r') == ([b'a', b'b'], [])
+        assert body(program, *where, b'\r') == ([b''], [])
+    def line(image, sent):
+        """How much of a request's first line and its end is read, or None to wait for more."""
+        u, reg, run = airplay_machine(image, {})
+        u.mem_write(text, sent + b'\nafter\n')
+        past = []
+        u.hook_add(UC_HOOK_MEM_READ, lambda *a: past.append(a[2]), None, text+len(sent), text+len(sent)+16)
+        reg('S1', text), reg('S2', len(sent)), reg('S3', 1)
+        stop = run(0x406600, 0x406538, 0x40653c, 0x406648, 0x406724)
+        assert not past, (sent, past)
+        if stop >= 0x406600:
+            assert reg('A0') == reg('S5')-1
+            return reg('S5') - text
+    for sent in b'OPTIONS * RTSP/1.0\r\n', b'CSeq: 1\nmore', b'a\rb', b'\r\n', b'OPTIONS':
+        assert line(program, sent) == line(stock, sent), sent
+    header = b'OPTIONS * RTSP/1.0\r\n'
+    assert line(program, header) == len(header)
+    for n in range(len(header)):
+        assert line(program, header[:n]) is None
+    assert line(program, b'\r') is None
+    def length(image, n, room=True):
+        """Where a request with a body of n bytes goes, the memory asked for, and the buffer it then has."""
+        asked = []
+        def realloc(p, size, *_):
+            asked.append(size)
+            return room and p+16
+        _, reg, run = airplay_machine(image, {-0x7e04: realloc, 0x407af8: lambda *_: 0})
+        reg('S1', text), reg('S7', n)
+        return run(0x4066d8, 0x4068dc, 0x4065ac, 0x406600), asked, reg('S1')
+    for n in -1, 0, 512, 513, 3 << 20, (8 << 20)-1:
+        assert length(program, n) == length(stock, n), n
+    assert length(program, (8 << 20)-1) == (0x4068dc, [(8 << 20)-1], text+16)
+    assert length(program, 513, False) == length(stock, 513, False) == (0x4065ac, [513], 0)
+    for n in 8 << 20, 90000000, 0x7fffffff:
+        assert length(program, n) == (0x4065ac, [], text)
+    def challenge(n):
+        u, reg, run = airplay_machine(program, {})
+        word(u, STACK-0x1000+0x560, n & 0xffffffff)
+        reg('S5', text)
+        return run(0x405980, 0x4059cc, 0x4064fc) == 0x4059cc and reg('A2')
+    assert [challenge(n) for n in (0, 1, 16, 17, -1)] == [0, 1, 16, False, False]
+
 def dac_filter(module):
     """Run V1.39's relocated dac_set_filter with I²C transfers and msleep recorded."""
     import struct
@@ -879,6 +1152,48 @@ def dac_filter(module):
         assert u.mem_read(bss+0x62, 1)[0] == min(power, 1)
     assert run(1, 255) == 0 and writes == chips(0x90000, 0x42)
 
+def airplay_frames(stock, program):
+    """alac_decode_frame, run: a packet's own number of samples never goes past the frame, and good packets decode as stock's."""
+    import struct
+    from mips import HEAP, helpers
+    size, room = 352, 64
+    def decode(image, packet):
+        """The frame, what its size is given as, and whether anything around the decoder's buffers was written."""
+        blocks = []
+        def malloc(n, *_):
+            blocks.append(((blocks[-1][0]+blocks[-1][1]+2*room+7)//8*8 if blocks else HEAP+room, n))
+            return blocks[-1][0]
+        def calloc(n, each, *_):
+            u.mem_write(malloc(n*each), bytes(n*each))
+            return blocks[-1][0]
+        u, _, _ = airplay_machine(image, {-0x7c44: malloc, -0x7c1c: calloc})
+        w, r, _, _, _, call = helpers(u)
+        u.mem_write(HEAP, b'\xa5'*0x10000)
+        alac = call(0x40c114, 16, 2)
+        w(alac+0x2c, size), u.mem_write(alac+0x31, b'\x10')  # as player_play sets them
+        call(0x40ae38, alac)
+        out, sent, length = malloc(4*size), malloc(len(packet)+8), malloc(4)
+        u.mem_write(sent, packet.ljust(len(packet)+8, b'\0'))
+        call(0x40af7c, alac, sent, out, length)
+        clean = all(bytes(u.mem_read(at, room)) == b'\xa5'*room for p, n in blocks for at in (p-room, p+n))
+        return bytes(u.mem_read(out, 4*size)), r(length), clean
+    def packet(channels, count=None, sent=size):
+        """An uncompressed packet of a sound that climbs, with its own number of samples or without."""
+        bits = f'{channels-1:03b}' + '0'*16 + ('0' if count is None else '1') + '001' + ('' if count is None else f'{count:032b}')
+        bits += ''.join(f'{(i*7+c*1000) & 0xffff:016b}' for i in range(sent) for c in range(channels))
+        return int(bits.ljust(-len(bits) % 8 + len(bits), '0'), 2).to_bytes((len(bits)+7)//8, 'big')
+    for channels in 1, 2:
+        full = b''.join(struct.pack('<2h', i*7, i*7+1000 if channels == 2 else 0) for i in range(size))
+        # Stock writes mono into the left channel only. The reused right channel must go quiet too.
+        original = full if channels == 2 else b''.join(struct.pack('<h', i*7) + b'\xa5\xa5' for i in range(size))
+        for count in None, size:
+            assert decode(stock, packet(channels, count)) == (original, 4*size, True)
+            assert decode(program, packet(channels, count)) == (full, 4*size, True)
+        for count in 0, 1, 100, size-1:
+            assert decode(program, packet(channels, count, count)) == (full[:4*count].ljust(4*size, b'\0'), 4*size, True)
+        for count in size+1, 2*size, 4096:
+            assert decode(program, packet(channels, count, count)) == (bytes(4*size), 4*size, True), count
+
 def dac_loader(stock, installed):
     """Run S11's codec script with insmod reporting the module and its arguments."""
     import pathlib, subprocess, tempfile
@@ -898,6 +1213,267 @@ def dac_loader(stock, installed):
 
 dac_line = b'insmod codec_cs43131.ko a=1 b=2\n'  # stock's own script, in the ZIP, is asked below
 dac_loader(dac_line, dac_line.replace(*DAC_HOOK))
+
+def airplay_setup(stock, program):
+    """ANNOUNCE's format and SETUP, run: a session the receiver can't play is answered 400, any other set up as by stock."""
+    from mips import HEAP, STACK, helpers, word
+    conn, request, answer, text = (HEAP+0x1000*i for i in range(4))
+    def machine(image, more):
+        def cstr(p):
+            return bytes(u.mem_read(p, 256)).split(b'\0')[0]
+        def strstr(p, part, *_):
+            at = cstr(p).find(cstr(part))
+            return p+at if at >= 0 else 0
+        def strtol(p, end, base, _):
+            import re
+            assert p and (end, base) == (0, 10)
+            return int((re.match(rb' *-?\d+', cstr(p)) or [b'0'])[0])
+        def strsep(place, *_):
+            p = int.from_bytes(u.mem_read(place, 4), 'little')
+            if p:
+                n = len(cstr(p).split(b' ')[0])
+                word(u, place, p+n+1 if u.mem_read(p+n, 1) == b' ' else 0)
+                u.mem_write(p+n, b'\0')
+            return p
+        u, reg, run = airplay_machine(image, {
+            -0x7d20: lambda a, b, *_: cstr(a).lower() != cstr(b).lower(), -0x7be8: strstr, -0x7cf0: strtol, -0x7ba0: strsep,
+            -0x7cac: lambda p, c, *_: p+cstr(p).index(bytes([c])), -0x7d84: lambda *_: 0, -0x7d6c: lambda *_: 7, -0x7d80: lambda *_: 0,
+            -0x7cc0: lambda *_: 0, 0x404ae4: lambda *_: 0, 0x407b90: lambda *_: 0, **more})  # 0x404ae4 takes the player
+        return u, reg, run
+    def setup(image, bits, rate, transport):
+        """The answer's code and the ports the session is given."""
+        calls = []
+        u, _, _ = machine(image, {0x40857c: lambda *a: calls.append(a[1:]) or 6000, 0x40a008: lambda *a: calls.append(a[0]) or 0, 0x4049bc: lambda *_: 0})
+        w, r, _, _, _, call = helpers(u)
+        w(conn+0x28, 352, 0, bits), w(conn+0x50, rate)
+        w(answer+0x9c, 400)  # the request loop sets this before dispatch at 0x4058ec
+        w(request, 2, text, text+16), w(request+0x44, text+32, text+48)
+        for at, value in (0, b'CSeq'), (16, b'Transport'), (32, b'3'), (48, transport):
+            u.mem_write(text+at, value + b'\0')
+        call(0x404b94, conn, request, answer)
+        return r(answer+0x9c), calls
+    usual = b'RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=6001;timing_port=6002'
+    for transport in usual, b'RTP/AVP/UDP;timing_port=6002;control_port=6001', b'RTP/AVP/UDP;unicast', b'control_port=6001':
+        assert setup(program, 16, 44100, transport) == setup(stock, 16, 44100, transport)
+    good = setup(program, 16, 44100, usual)
+    assert good[0] == 200 and good[1][0][:2] == (6001, 6002) and good[1][1:] == [conn+4]
+    for bits, rate in (0, 0), (24, 44100), (16, 48000), (16, 0), (0, 44100):
+        assert setup(program, bits, rate, usual) == (400, [])
+    def numbers(image, line):
+        u, reg, run = machine(image, {})
+        u.mem_write(text, line + b'\0'), word(u, conn, text)
+        reg('S1', conn), reg('S0', answer), reg('S2', answer+48)
+        whole = run(0x4048ac, 0x4048f0, 0x40493c) == 0x4048f0
+        return whole and [int.from_bytes(u.mem_read(answer+4*i, 4), 'little') for i in range(12)]
+    line = b'96 352 0 16 40 10 14 2 255 0 0 44100'
+    assert numbers(program, line) == numbers(stock, line) == [int(n) for n in line.split()]
+    assert numbers(program, line + b' 7') == numbers(stock, line + b' 7')
+    for short in b'', b'96', b'96 352 0 16', line[:-6]:
+        assert not numbers(program, short), short
+    ended = []
+    u, _, _ = machine(program, {0x407a20: lambda *_: ended.append(1) or 0})
+    w, r, _, _, _, call = helpers(u)
+    w(0x42a89c, 1)  # a stream is open, and stays so
+    assert call(0x40857c, conn, 6001, 6002) == 0 and r(0x42a89c) == 1 and not ended
+
+def bt_call_registers():
+    """Registers a bluetoothd call stub can overwrite after returning a word in v0."""
+    from unicorn import mips_const
+    return [getattr(mips_const, 'UC_MIPS_REG_' + n) for n in 'V1 A0 A1 A2 A3 T0 T1 T2 T3 T4 T5 T6 T7 T8 T9 GP'.split()]
+
+def check_link_loss(stock, daemon):
+    """connection_lost and auto_config, run with everything they call recorded: the order, and no call once the session is gone."""
+    from unicorn import UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_T9, UC_MIPS_REG_V0
+    from mips import player, helpers
+    used = bt_call_registers()
+    import itertools
+    session, setup, sep, stream, error = (0x3000000 + i * 1024 for i in range(5))
+    def machine(image, start, end, answer=session):
+        u = player(image)
+        w, r, arg, _, _, call = helpers(u)
+        w(0x137630, 0x2800000), w(0x1379d0, 0x2800004)  # g_slist_foreach, g_free
+        calls = []
+        def stub(u, pc, size, _):
+            if start <= pc < end or pc == 0x2000000: return
+            own = u.reg_read(UC_MIPS_REG_T9) == pc  # position-independent code finds its data by it
+            calls.append((pc if own else -pc, arg(0), arg(1), arg(2)))
+            u.reg_write(UC_MIPS_REG_V0, answer)
+            u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
+            for reg in used: u.reg_write(reg, 0x5a5a5a5a)
+        u.hook_add(UC_HOOK_CODE, stub)
+        return w, r, call, calls
+    def lost(image):
+        w, r, call, calls = machine(image, 0x206a8, 0x207bc)
+        w(session + 0x20, stream)
+        call(0x206a8, session, 104)
+        assert r(session + 0x20) == 0
+        return calls
+    was, now = lost(stock), lost(daemon)
+    streams, told = (0x2800000, stream, 0x22d10, session), (0x2036c, session, 104)
+    at = was.index(streams)
+    assert was[at + 1][:3] == told and now[at][:3] == told and now[at + 1] == streams
+    assert now[:at] == was[:at] and now[at + 2:] == was[at + 2:]
+    def answered(image, *fields):
+        link, err, done, kind, has_stream, answer = fields
+        w, r, call, calls = machine(image, 0x1ac5c, 0x1adb8, answer)
+        w(setup, 0, link, 0, sep, 0, stream, err, done)
+        w(sep + 8, kind), w(sep + 0x14, has_stream)
+        return call(0x1ac5c, setup), r(setup + 0x18), calls[:]
+    for rest in itertools.product((0, error), (0, 0x2800008), (0, 1), (0, stream), (0, session)):
+        assert answered(daemon, session, *rest) == answered(stock, session, *rest), rest
+        assert answered(daemon, 0, *rest) == (0, rest[0], []), rest
+
+def check_reply_sizes(stock, daemon):
+    """sdp_extract_attr and read_by_type_cb accept the same good answers as stock and refuse impossible sizes."""
+    import struct
+    from unicorn import UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_V0
+    from mips import player, helpers
+    used = bt_call_registers()
+    answer, scratch, operation, slots = 0x3000000, 0x3001000, 0x3001400, (0x1378bc, 0x1377cc, 0x137974)  # calloc, free, syslog
+    def machine(image, stub):
+        u = player(image)
+        w, r, arg, _, _, call = helpers(u)
+        for i, slot in enumerate(slots): w(slot, 0x2800000 + 4 * i)
+        def code(u, pc, size, _):
+            result = stub(pc, arg)
+            if result is None: return
+            u.reg_write(UC_MIPS_REG_V0, result)
+            u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
+            for reg in used: u.reg_write(reg, 0x5a5a5a5a)
+        u.hook_add(UC_HOOK_CODE, code)
+        return u, r, call
+    def sdp(image, body):
+        """What an answer reads as, (type, value) with a list's elements for its value, and the bytes it took."""
+        heap = [0x3100000]
+        def stub(pc, arg):
+            if pc == 0x2800000:
+                heap[0] += 64
+                return heap[0]
+            return 0 if 0x2800000 < pc <= 0x2800008 else None
+        u, r, call = machine(image, stub)
+        u.mem_write(answer, body)
+        def tree(d):
+            out = []
+            while d:
+                kind = r(d) & 255
+                out.append((kind, tree(r(d + 8)) if 0x35 <= kind <= 0x3f else bytes(u.mem_read(d + 8, 2))))
+                d = r(d + 0x20)
+            return out
+        return tree(call(0xb63f0, answer, len(body), scratch, 0)), r(scratch)
+    number, u16 = b'\x08\x2a', b'\x09\x01\x02'
+    whole = [number, b'\x35\x00', b'\x35\x02' + number, b'\x36\x00\x05' + u16 + number, b'\x37\x00\x00\x00\x03' + u16,
+             b'\x35\x0c\x35\x03' + u16 + b'\x35\x05' + number + u16, b'\x35\x04\x3d\x02' + number]
+    for body in whole: assert sdp(daemon, body) == sdp(stock, body), body.hex()
+    assert sdp(daemon, whole[5])[0] == [(0x35, [(0x35, [(9, b'\2\1')]), (0x35, [(8, b'\x2a\0'), (9, b'\2\1')])])]
+    def list_size(image, size):
+        u, r, call = machine(image, lambda pc, arg: None)
+        u.mem_write(answer, b'\x37' + struct.pack('>I', size))
+        return call(0xb3114, answer, 5, scratch, scratch + 4), struct.unpack('<i', struct.pack('<I', r(scratch + 4)))[0]
+    for size in (0, 1, 255, 256, 0x7fff, 0x8000, 0xffff): assert list_size(daemon, size) == list_size(stock, size) == (5, size)
+    for size in (0x10000, 0x10003, 0x7fffffff, 0x80000000, 0xfffffff9, 0xffffffff): assert list_size(daemon, size) == (0, 0)
+    def gatt(image, size, length):
+        """What read_by_type_cb hands on of an answer of length bytes, entries of size: (function, its arguments)."""
+        calls = []
+        def stub(pc, arg):
+            if 0xe9504 <= pc <= 0xe9518 and image[pc:pc + 4] == struct.pack('<I', 0x00d3001b):
+                assert size >= 2  # divu executes even in the delay slot of a taken branch
+            if pc not in (0xe7e60, 0xe8e38): return None
+            calls.append((pc, *(arg(i) for i in range(4 if pc == 0xe7e60 else 3))))
+            return 0
+        u, _, call = machine(image, stub)
+        u.mem_write(answer, bytes([size]) + bytes(range(length - 1)))
+        call(0xe9464, 9, answer, length, operation)
+        return calls
+    refused = [(0xe8e38, operation, 0, 0)]
+    for size, length in ((2, 3), (4, 5), (4, 9), (7, 15), (7, 14), (21, 22), (255, 256)): assert gatt(daemon, size, length) == gatt(stock, size, length), (size, length)
+    assert gatt(daemon, 7, 15) == [(0xe7e60, 9, answer + 1, 14, 7)] + refused
+    for size in (0, 1): assert gatt(daemon, size, 2) == gatt(daemon, size, 9) == refused, size
+
+def check_codec_record(stock, daemon):
+    """store_remote_sep, run: a headphone's codec record of any length stays inside its text's 256 bytes."""
+    from unicorn import UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+    from mips import player, helpers
+    used = bt_call_registers()
+    def record(image):
+        u = player(image)
+        w, r, arg, _, cstr, call = helpers(u)
+        w(0x1379c0, 0x2800000), w(0x1378b4, 0x2800004)  # sprintf, g_key_file_set_string
+        service, stored, text = 0x3000000, [], []
+        def stub(u, pc, size, _):
+            result = {0x21510: service, 0x21500: 5, 0x21508: 1, 0x21518: 1}.get(pc)  # its codec, seid, type, delay reporting
+            if pc == 0x2800000:
+                values = [arg(2), arg(3), r(u.reg_read(UC_MIPS_REG_SP) + 16)]
+                form = cstr(arg(1)).decode().replace('hh', '')
+                out = form % tuple(v & 255 for v in values[:form.count('%')])
+                text.append((arg(0), len(out)))
+                u.mem_write(arg(0), out.encode() + b'\0')
+                result = len(out)
+            elif pc == 0x2800004:
+                stored.append((cstr(arg(2)), cstr(arg(3))))
+                result = 0
+            if result is not None:
+                u.reg_write(UC_MIPS_REG_V0, result)
+                u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
+                for reg in used: u.reg_write(reg, 0x5a5a5a5a)
+        u.hook_add(UC_HOOK_CODE, stub)
+        def run(length):
+            stored.clear(), text.clear()
+            u.mem_write(service, bytes([7, length, 0]) + bytes(range(253)))
+            call(0x16d54, 0x3000400, 0x3000800)
+            return stored[0], max(at + n + 1 for at, n in text[1:]) - text[1][0]  # after the endpoint's number, its value piece by piece
+        return run
+    was, now = record(stock), record(daemon)
+    for length in range(2, 126):
+        assert now(length) == was(length) and now(length)[1] <= 256, length
+    assert now(125)[0][1] == b'01:00:01:' + bytes(range(1, 124)).hex().encode()
+    for length in (0, 1, 126, 150, 255):  # what loading refuses, and no byte more
+        assert now(length) == ((b'05', b'01:00:01:'), 10), length
+
+def airplay_queries(stock, program):
+    """The receiver answers complete questions as stock does, using only the bytes received this time."""
+    import struct
+    from unicorn import UC_HOOK_MEM_READ
+    from mips import HEAP, STACK, word
+    packet = HEAP+0x2000
+    def answered(image, sent, previous=b''):
+        """The bytes past a short datagram can still hold the previous question."""
+        def strncmp(a, b, n, *_):
+            assert packet <= a and a+n <= packet+len(sent)
+            return bytes(u.mem_read(a, n)).split(b'\0')[0] != bytes(u.mem_read(b, n)).split(b'\0')[0]
+        u, reg, run = airplay_machine(image, {-0x7d18: strncmp, 0x407b90: lambda *_: 0})
+        u.mem_write(packet, previous.ljust(0x600, b'\0'))
+        u.mem_write(packet, sent)
+        name, server, sp = HEAP+0x100, HEAP+0x200, STACK-0x1000
+        u.mem_write(name, b'0123456789AB@Q2\0')
+        word(u, server+0xc, packet), word(u, server+0x20, name)
+        for slot in 0xb0, 0xb8, 0xc0, 0xc4:  # the pages of its texts
+            word(u, sp+slot, 0x410000)
+        reg('S0', server), reg('S7', sp+0x20), reg('V0', len(sent))
+        def check_read(u, access, address, size, *_):
+            assert packet <= address and address+size <= packet+len(sent), (address-packet, size, len(sent))
+        u.hook_add(UC_HOOK_MEM_READ, check_read, None, HEAP+0x1000, HEAP+0x100000)
+        return run(0x40e298, 0x40e104, 0x40e108, 0x40e3d8) == 0x40e3d8
+    def query(*names, flags=0, count=None):
+        ask = b''.join(b''.join(bytes([len(p)]) + p for p in n.split(b'.')) + b'\0' + struct.pack('>2H', 12, 1) for n in names)
+        return struct.pack('>6H', 0, flags, len(names) if count is None else count, 0, 0, 0) + ask
+    raop, other, mine = b'_raop._tcp.local', b'_services._dns-sd._udp.local', b'0123456789AB@Q2._raop._tcp.local'
+    packets = [query(raop), query(other), query(mine), query(other, raop), query(other, mine), query(b'printer.local', other), query(),
+               query(raop, flags=0x8400), query(b'someone else\'s Mac._raop._tcp.local'), query(*[other]*40), query(*[other]*40, raop),
+               query(other) + b'\xc0\x0c' + struct.pack('>2H', 12, 1)]
+    for sent in packets:
+        assert answered(program, sent) == answered(stock, sent), sent
+    assert [answered(program, sent) for sent in packets[:4]] == [True, False, True, True]
+    pointer = b'\xc0\x0c' + struct.pack('>2H', 12, 1)
+    for sent in query(raop), query(other, mine), query(other, count=2) + b'\x05_raop' + pointer:
+        assert answered(program, sent)
+        for n in range(len(sent)):
+            assert not answered(program, sent[:n], sent), n
+    assert answered(program, query(other, count=3) + pointer + query(raop)[12:])
+    for sent in (query(count=0xffff), query(other, count=0xffff), *(query(count=0xffff) + bytes([n])*0x5f4 for n in (1, 0x3f, 0x7f, 0x80, 0xbf, 0xff))):
+        assert not answered(program, sent)
 
 def check_avrcp(daemon):
     """The packaged handlers with one live player and a receiver."""
@@ -1012,6 +1588,92 @@ def check_avrcp(daemon):
     assert freed == [session] and not timers
 
 
+def check_replies(stock, daemon):
+    """The handlers of another player's messages, run: a whole message is handled as stock does it, any other no further than its own bytes."""
+    import struct
+    from unicorn import UC_HOOK_CODE
+    from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_T9, UC_MIPS_REG_V0
+    from mips import player, helpers
+    used = bt_call_registers()
+    import itertools
+    from mips import STACK
+    session, target, edge = 0x3000000, 0x3000400, 0x7001000  # a message ends where the memory does, so a read past it stops the run
+    def machine(image, *own):
+        """The image with all but the functions at own recorded: what each call was given, its text or its message."""
+        u = player(image)
+        w, r, arg, _, cstr, call = helpers(u)
+        w(0x1376e8, 0x2800000)  # memcpy
+        w(session + 4, target, 0, target, target), w(target, target + 0x40), w(target + 0x78, target + 0x80), w(target + 0xa8, 0x2800004)  # and a player whose volume can be set
+        u.mem_map(edge - 0x1000, 0x1000)
+        calls, start = [], [0]
+        def put(body):
+            start[0] = edge - len(body)
+            u.mem_write(start[0], body)
+            calls.clear()
+            return start[0]
+        def stub(u, pc, size, _):
+            if pc == 0x2000000 or any(a <= pc < b for a, b in own): return
+            sp = u.reg_read(UC_MIPS_REG_SP)
+            if pc == 0x2800000: u.mem_write(arg(0), bytes(u.mem_read(arg(1), arg(2))))
+            elif pc == 0x3525c: calls.append((bytes(u.mem_read(arg(3), r(sp + 16))), r(sp + 20)))  # a request, and what is to read its answer
+            elif pc == 0x34fa0: calls.append((bytes(u.mem_read(arg(1), arg(2))), arg(3)))  # one on the browsing channel
+            elif pc == 0x429c4: calls.append((cstr(arg(2)), arg(3) - start[0], r(sp + 16)))  # a song's text: what, where, how long
+            else: calls.append(pc if u.reg_read(UC_MIPS_REG_T9) == pc else -pc)
+            result = target
+            if pc == 0xeb8f0:  # g_string_new_len
+                result = target + 0x100
+                w(result, result + 0x10, arg(1)), u.mem_write(result + 0x10, bytes(u.mem_read(arg(0), arg(1))) + bytes(1))
+            elif pc == 0xeb7f0: result = 0  # strstr
+            u.reg_write(UC_MIPS_REG_V0, result)
+            u.reg_write(UC_MIPS_REG_PC, u.reg_read(UC_MIPS_REG_RA))
+            for reg in used: u.reg_write(reg, 0x5a5a5a5a)
+        u.hook_add(UC_HOOK_CODE, stub)
+        def told(handler, code, body, label=5):
+            """A message on the control channel: what its handler called, and the session after it."""
+            u.mem_write(session + 0x2e, struct.pack('<H', 0x2a5) + bytes([0]) + bytes(range(1, 15)) + bytes(32))
+            w(STACK + 16, put(body), len(body), session)
+            for reg in used: u.reg_write(reg, 0x5a5a5a5a)
+            call(handler, target, code, 9, label)
+            return calls[:], bytes(u.mem_read(session, 0x60))
+        return call, calls, put, told, w
+    was, now = (machine(image, (0x39a88, 0x39bb4), (0x3e1f0, 0x3e7d8), (0x36b0c, 0x36b84)) for image in (stock, daemon))
+    # the settings a player has, asked for by number: no more than there is room for
+    settings = lambda *ids: bytes.fromhex('0019581100') + struct.pack('>HB', 1 + len(ids), len(ids)) + bytes(ids)
+    for ids in ((), (1,), (2, 3), (1, 2, 3, 4), (0, 9, 3)): assert now[3](0x39a88, 12, settings(*ids)) == was[3](0x39a88, 12, settings(*ids)), ids
+    for ids in ((1, 2, 3, 4, 1), (4,) * 255): assert now[3](0x39a88, 12, settings(*ids)) == was[3](0x39a88, 12, settings(*ids[:4])), ids
+    # an event it tells of (15, 13), or refuses (10); a new song is asked for, with or without a browsing channel
+    readers = {0x3b90c: 0x140f00, 0x3ba14: 0x140d00}
+    for browsing, event in itertools.product((0, target), range(256)):
+        was[4](session + 0x24, browsing), now[4](session + 0x24, browsing)
+        body = bytes.fromhex('001958310000') + bytes([5, event]) + struct.pack('>I', 4000) + bytes(8)
+        for code in (15, 13, 10):
+            got = now[3](0x3e1f0, code, body)
+            if event < 14 or code == 10:
+                calls, after = was[3](0x3e1f0, code, body)
+                assert got == ([(c[0], readers.get(c[1], c[1])) if type(c) is tuple else c for c in calls], after), (event, code)
+                if (event, code) == (2, 15): assert [c[1] for c in got[0] if type(c) is tuple] == [0x140f00 if browsing else 0x140d00], got
+            else: assert got[0] == [] and got[1][0x2e:0x40] == bytes.fromhex('a50200') + bytes(range(1, 15)) + b'\0', (event, code)
+    # its song
+    own = (0x3b190, 0x3bae8), (0x140d00, 0x141400)
+    was, now = machine(stock, *own), machine(daemon, *own)
+    def song(of, browsing, body):
+        call, calls, put, told, _ = of
+        if not browsing: return told(0x140d00 if of is now else 0x3ba14, 12, body)[0]
+        call(0x140f00 if of is now else 0x3b90c, target, put(body), len(body), session)
+        return calls[:]
+    part = lambda i, text, n=None: struct.pack('>IHH', i, 106, len(text) if n is None else n) + text
+    whole = part(1, 'Žižek – 歌'.encode()) + part(2, b'artist') + part(3, b'') + part(7, b'200000')
+    for browsing in (False, True):
+        head = (lambda n, count: struct.pack('>BHBB', 0x73, n + 2, 4, count)) if browsing else (lambda n, count: bytes.fromhex('0019582001') + struct.pack('>HB', n + 1, count))
+        body = head(len(whole), 4) + whole
+        got = song(now, browsing, body)
+        assert got == song(was, browsing, body) and (b'Title', len(head(0, 0)) + 8, 15) in got, got
+        cut = song(now, browsing, head(3000, 4) + part(1, b'title') + part(2, b'art', 2000))
+        assert (b'Artist', len(head(0, 0)) + 8 + 5 + 8, 3) in cut, cut
+        song(now, browsing, head(3000, 255) + part(1, b'title'))
+        for n in range(len(body) + 1): song(now, browsing, body[:n])
+
+
 def validate_assets(directory):
     import functools, json, struct, subprocess
     from build import sha, run, fileoff, symbols, BLUEALSA, GRADIENT_LEAF, WM_PAINT_LEAF, QUEUE_LEAF, HELPER, HELPER_LIKE, BOOT, BOOT_HOOK, REMOTE, REMOTE_HOOK, LOG_HOOK, WHEEL_LOG_HOOK, S90PLAY, S11LOGO, LOGO_HOOK, LOGO_LIGHT, BLUEALSA2, BT_KEEPALIVE, BLUETOOTHD, BT_GRACE, RTC_WRITE, RTC_READ, WIFI_LPS, HOOKS, WATCHDOG, WATCHDOG_SLEEP, DROP_CACHES, STREAM_POLL_CALLS, CARD_UMOUNTS, TIDAL_URL_COPY, DARK_POLLS, WHEEL_TS_READ, PDR
@@ -1093,7 +1755,7 @@ def validate_assets(directory):
     # hciplayer's, patched, too.
     from build import zero_pdr, DAC_CODEC, patch_dac_filter, AIC, patch_aic_clocks, MSC, patch_msc_remove, PTHRES, patch_pthres
     from build import BLUEALSA_APLAY, patch_bt_receive
-    for rel in ('usr/bin/shairport', 'release/bin/libawtk.so', 'usr/lib/libasound.so.2.0.0'):
+    for rel in ('release/bin/libawtk.so', 'usr/lib/libasound.so.2.0.0'):
         old = read('stock.squashfs', rel)
         assert read('rootfs.squashfs', rel) == zero_pdr(old, rel) != old, rel
     # The rebuilt third-party components (tools/thirdparty.py, docs/third-party.md): every file it installs is the
@@ -1106,6 +1768,9 @@ def validate_assets(directory):
         assert hashlib.sha256(read('stock.squashfs', rel)).hexdigest() == record['original_sha256'], rel
     player = read('rootfs.squashfs', 'usr/bin/hciplayer')
     assert zero_pdr(player, 'hciplayer') == player
+    assert read('rootfs.squashfs', 'etc/q2-pod-license.txt') == (ROOT/'LICENSE').read_bytes()
+    for name in ('dse-notice.txt', 'studio-notice.txt', 'spatial-notice.txt'):
+        assert read('rootfs.squashfs', 'etc/' + name) == (ROOT/'assets/surround'/name).read_bytes(), name
     # Every stock UI asset with Chinese text is given in English (english_ui), the edited ones after their edit.
     ui = 'release/assets/default/raw/ui/'
     stock_listing = run('unsquashfs', '-l', directory/'stock.squashfs').splitlines()
@@ -1117,6 +1782,7 @@ def validate_assets(directory):
     # both keyboards: kb_default_t9.bin has T9_PAGES' pages alone, kb_kana.bin (a Japanese pack's) is its tree and
     # root name with the kana pages after them
     from build import KANA_UI, KEYBOARDS, T9_KANA, T9_PAGES
+    from build import DLNA, patch_dlna
     stock_keyboard = read('stock.squashfs', ui+'kb_default_t9.bin')
     for name in KEYBOARDS:
         assert read('rootfs.squashfs', ui+name) == english_ui(name, stock_keyboard), name
@@ -1128,11 +1794,12 @@ def validate_assets(directory):
     upper = next(n for n in walk(t9) if n[2].get('name') == 'upper')
     assert [n[2].get('style:normal:bg_image') for n in walk(upper) if n[2].get('name') == 'page:lower'] == ['keyboard_upper']
     patched_ui = set(UI_ASSETS)
-    assert set(changed) == {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
+    from build import CSTL, patch_deque, SYNCLINK_LIBRARIES
+    assert set(changed) == set(SYNCLINK_LIBRARIES) | {ui+p for p in patched_ui | set(STOCK_ROWS) | chinese} | {
         'release/assets/default/raw/styles/'+p for p in AUDIT['styles']} | {
-        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, AIC, MSC, PTHRES, BLUEALSA_APLAY, *WEB} | {
+        xx+n for n in SETTINGS_ICONS | QUIET_ICONS | STATUS_ICONS | ART_PLACEHOLDERS} | {'release/assets/default/raw/strings/en_US.bin', FONT, TAG_C, TAGLIB, DAC_CODEC, AIC, MSC, PTHRES, BLUEALSA_APLAY, 'usr/bin/shairport', *WEB} | {
         'usr/share/web/cgi-bin/%s.cgi' % n for n in ('create', 'delete', 'list', 'download', 'upload')} | {
-        xx+n for n in STOCK_NAMED_ICONS}
+        xx+n for n in STOCK_NAMED_ICONS} | {DLNA, CSTL}
     master = (ROOT/'assets/icons/default_album_home.png').read_bytes()
     for name, size in ART_PLACEHOLDERS.items():
         old, new = read('stock.squashfs', xx+name), read('rootfs.squashfs', xx+name)
@@ -1179,6 +1846,9 @@ def validate_assets(directory):
     assert old.count(boosted) == new.count(boosted) == 2
     assert read('rootfs.squashfs', DAC_NO_BOOST) == new.replace(boosted, quiet)
     dac_filter(new)
+    old, new = read('stock.squashfs', DLNA), read('rootfs.squashfs', DLNA)  # test/dlna_library.py runs it
+    assert changed[DLNA] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == patch_dlna(old) and len(new) == len(old)
     old, new = read('stock.squashfs', AIC), read('rootfs.squashfs', AIC)
     assert changed[AIC] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_aic_clocks(old) and len(new) == len(old)
@@ -1187,6 +1857,26 @@ def validate_assets(directory):
     assert changed[MSC] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_msc_remove(old) and len(new) == len(old)
     msc_remove(new)
+    from build import SYNCLINK_LIBRARIES, patch_synclink
+    for path, servers in zip(SYNCLINK_LIBRARIES, (((0x1f20, 0x305c, 0x9e, 0x4428, 0x170),), ((0x1b970, 0x1d67c, 0xc6, 0x1de3c, 0x160), (0x185b4, 0x1af94, 0, 0x19518, 0x114)))):
+        old, new = read('stock.squashfs', path), read('rootfs.squashfs', path)
+        assert changed[path] == dict(original_sha256=sha(old), sha256=sha(new))
+        assert new == patch_synclink(old, path) and len(new) == len(old)
+        for server in servers: synclink_messages(new, *server)
+    from build import SHAIRPORT, patch_airplay_items
+    old, new = read('stock.squashfs', SHAIRPORT), read('rootfs.squashfs', SHAIRPORT)
+    airplay_requests(old, new)
+    assert changed[SHAIRPORT] == dict(original_sha256=sha(old), sha256=sha(new))
+    airplay_frames(old, new)
+    assert new == zero_pdr(patch_airplay_items(old), SHAIRPORT) and len(new) == len(old)
+    airplay_setup(old, new)
+    airplay_items(new)
+    airplay_queries(old, new)
+    old, new = read('stock.squashfs', CSTL), read('rootfs.squashfs', CSTL)
+    assert changed[CSTL] == dict(original_sha256=sha(old), sha256=sha(new))
+    assert new == zero_pdr(patch_deque(old), CSTL) and len(new) == len(old)
+    deque_reads(old)
+    deque_reads(new)
     old, new = read('stock.squashfs', PTHRES), read('rootfs.squashfs', PTHRES)
     assert changed[PTHRES] == dict(original_sha256=sha(old), sha256=sha(new))
     assert new == patch_pthres(old) and len(new) == len(old)
@@ -1278,6 +1968,8 @@ def validate_assets(directory):
     from build import MPRIS
     publisher = read('rootfs.squashfs', MPRIS)
     assert sha(publisher) == manifest['q2mpris_sha256'] and publisher[:4] == b'\x7fELF'
+    for name in ('q2video', 'q2boot', 'q2startup', 'q2mpris', *(['q2remote'] if manifest['dev'] else [])):  # the stack guard
+        assert re.search(r' UND __stack_chk_fail\b', run('readelf', '--dyn-syms', '-W', directory/name)), name
     assert read('rootfs.squashfs', S90PLAY) == expected_start
     assert read('rootfs.squashfs', S11LOGO) == read('stock.squashfs', S11LOGO).replace(*LOGO_HOOK)  # the card's logo, if saved
     # Card apps without root (build.py APP_UID): q2mount, executable, from the mdev script and USB storage's end, and
@@ -1285,6 +1977,10 @@ def validate_assets(directory):
     from build import SD_MOUNT, SD_MOUNT_HOOK, WIFI_CONNECT, WPA_HOOK, PASSWD, PASSWD_HOOK, GROUP, GROUP_HOOK, Q2MOUNT, Q2MOUNT_SH, CARD_MOUNT_FMT, CARD_MOUNT_LINE
     assert read('rootfs.squashfs', SD_MOUNT) == read('stock.squashfs', SD_MOUNT).replace(*SD_MOUNT_HOOK)
     assert read('rootfs.squashfs', WIFI_CONNECT) == read('stock.squashfs', WIFI_CONNECT).replace(*WPA_HOOK)
+    from build import THTTPD_CONF, THTTPD_HOOK
+    conf = read('rootfs.squashfs', THTTPD_CONF)  # the transfer page's server: 16 requests at once, no log in RAM
+    assert conf == read('stock.squashfs', THTTPD_CONF).replace(*THTTPD_HOOK)
+    assert {b'cgilimit=16', b'logfile=/dev/null'} <= set(conf.split(b'\n')) and conf.count(b'logfile=') == 1
     for path, hook in ((PASSWD, PASSWD_HOOK), (GROUP, GROUP_HOOK)):  # APP_UID in audio for bluealsa's dbus policy
         assert read('rootfs.squashfs', path) == read('stock.squashfs', path).replace(*hook)
     from build import Q2WLAN, Q2WLAN_SH
@@ -1292,6 +1988,10 @@ def validate_assets(directory):
         assert read('rootfs.squashfs', path) == script
         mode = next(l for l in run('unsquashfs', '-lls', directory/'rootfs.squashfs', path).splitlines() if l.endswith('/'+path)).split()[0]
         assert mode.startswith('-rwx') and mode[9] == 'x', mode
+    # No file of the image makes its caller root: stock's busybox was the one that did
+    raised = [[l.split()[-1] for l in run('unsquashfs', '-lls', directory/image).splitlines() if 's' in l.split(' ')[0].lower()[1:]]
+              for image in ('stock.squashfs', 'rootfs.squashfs')]
+    assert raised == [['squashfs-root/bin/busybox'], []], raised
     assert demo[fileoff(demo, CARD_MOUNT_FMT):][:20] == CARD_MOUNT_LINE[1]
     assert read('rootfs.squashfs', BLUEALSA2) == read('stock.squashfs', BLUEALSA2).replace(*BT_KEEPALIVE)  # keep-alive 5 s, Receive Audio
     daemon = read('stock.squashfs', BLUETOOTHD)  # a connection the other side opens: 30 s to 1 s
@@ -1302,23 +2002,33 @@ def validate_assets(directory):
         installed = read('rootfs.squashfs', BLUETOOTHD)
         assert installed == expected and BT_GRACE[1] in installed
     check_avrcp(installed)
+    check_replies(daemon, installed)
+    check_codec_record(daemon, installed)
+    check_link_loss(daemon, installed)
+    check_reply_sizes(daemon, installed)
     old, new = read('stock.squashfs', BLUEALSA_APLAY), read('rootfs.squashfs', BLUEALSA_APLAY)
     assert new == patch_bt_receive(old)
     assert changed[BLUEALSA_APLAY] == dict(original_sha256=sha(old), sha256=sha(new))
     for card, address in ((0, 0x7879f0), (1, 0x7879cc)):  # bt_usb_output(0) for the jacks, (1) for USB
         assert demo.startswith(f'bluealsa-aplay -D plug:hw:{card} %s &\0'.encode(), fileoff(demo, address))
-    # bluealsa: the A2DP Sink default, the two DROP jumps, the silence sites, and one appended LOAD payload.
-    from build import BT_DROP, BT_DROP_HANDLER, BT_DROP_PAYLOAD, BT_SILENCE_SITES, BT_SINK_DEFAULT, patch_bluealsa
+    # Limit changes to the A2DP sink default, DROP, skip silence, pause handling and the payload.
+    from build import BT_DROP, BT_DROP_HANDLER, BT_DROP_PAYLOAD, BT_SILENCE_SITES, BT_SINK_DEFAULT, BT_SUSPEND_SITES, patch_bluealsa
     old, new = read('stock.squashfs', BLUEALSA), read('rootfs.squashfs', BLUEALSA)
-    header = segments(old)[-1][0]
-    allowed = set(range(header, header+32))
-    for address, size in ((BT_DROP, 8), (BT_DROP_HANDLER, 8), (BT_SINK_DEFAULT[0], 4), *((a, 4) for a, *_ in BT_SILENCE_SITES)):
+    # PT_NOTE's header on: the payload's two LOADs, the headers between moved up one
+    header = next(o for o, p in segments(old) if p[0] == 4)
+    allowed = set(range(header, segments(old)[-1][0]+32))
+    sites = BT_SILENCE_SITES + BT_SUSPEND_SITES
+    for address, size in ((BT_DROP, 8), (BT_DROP_HANDLER, 8), (BT_SINK_DEFAULT[0], 4), *((a, 4) for a, *_ in sites)):
         off = fileoff(old, address)
         allowed.update(range(off, off+size))
     bare = zero_pdr(old, BLUEALSA)
     assert {i for i in range(len(old)) if bare[i] != new[i]} <= allowed
     assert new == zero_pdr(patch_bluealsa(old), BLUEALSA)
-    assert segments(new)[-1][1][2] == BT_DROP_PAYLOAD
+    assert segments(new)[-2][1][2] == BT_DROP_PAYLOAD
+    # No program or library with a payload has memory that is both written and run.
+    for path in ('release/bin/demo', 'usr/bin/hciplayer', BLUEALSA, BLUEALSA_APLAY, BLUETOOTHD, TAG_C):
+        flags = [p[6] for _, p in segments(read('rootfs.squashfs', path)) if p[0] == 1]
+        assert len(flags) > 2 and not any(f & 3 == 3 for f in flags), (path, flags)
     assert manifest['bluealsa_sha256'] == sha(new)
     from bluealsa import check as check_bluetooth_drop
     check_bluetooth_drop(directory)
@@ -1381,20 +2091,66 @@ def validate_assets(directory):
     for address, word, patched in DROP_CACHES:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == word and struct.unpack_from('<I', demo, off)[0] == patched
+    # The CUE parser's search for a time's last ':' (strrchr, jalr $25) is lyrics.c's, which always finds a place.
+    from build import CUE_COLON
+    off = fileoff(stock, CUE_COLON)
+    assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_cue_colon'])
     # The stream threads' idle polls (usleep, jalr $25) park in tidal.c instead, which is the only way out of them.
     for address, name in STREAM_POLL_CALLS:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
         assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
+    # QPlay's insert and removal (bal, the place in $a0 from its delay slot) are netservice.c's, which check it against the queue.
+    from build import QPLAY_INSERT, QPLAY_REMOVE
+    for address, old, name in ((QPLAY_INSERT, 0x0411f184, 'ringnav_qplay_insert'), (QPLAY_REMOVE, 0x0411f10d, 'ringnav_qplay_remove')):
+        off = fileoff(stock, address)
+        assert struct.unpack_from('<2I', stock, off) == (old, 0x8fa4006c)
+        assert struct.unpack_from('<2I', demo, off) == (jal(payload_symbols[name]), 0x8fa4006c)
     # Standby's and USB storage's unmount of the card (system, jalr $25) is system.c's, which waits for it.
     for address in CARD_UMOUNTS:
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
         assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_card_umount'])
+    # SyncLink's replies compare the row asked for with the list's size unsigned, and make a row's texts with netservice.c's string.
+    from build import SYNCLINK_ROWS, SYNCLINK_TEXT
+    for old, sites in SYNCLINK_ROWS.items():
+        for off in (fileoff(stock, site) for site in sites):
+            assert (struct.unpack_from('<I', stock, off)[0], struct.unpack_from('<I', demo, off)[0]) == (old, old | 1)
+    hi, lo = (struct.unpack_from('<I', demo, fileoff(stock, a))[0] for a, _ in SYNCLINK_TEXT)
+    assert (hi >> 16, lo >> 16) == (0x3c02, 0x2442) and (hi << 16) + ((lo & 0xffff ^ 0x8000) - 0x8000) & 0xffffffff == payload_symbols['ringnav_text']
+    # The transfer page's close (system, jalr $25, its killall of thttpd in $a0) is system.c's, which ends its uploads too.
+    # Its open (toolsSystemd) is too, which starts thttpd as the card apps' user.
+    from build import TRANSFER_CLOSE, TRANSFER_OPEN
+    for address, name in ((TRANSFER_OPEN, 'ringnav_transfer_open'), (TRANSFER_CLOSE, 'ringnav_transfer_close')):
+        off = fileoff(stock, address)
+        assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+        assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
+    # AirPlay's receiver starts as the card apps' user, not root (bal toolsSystemd, the command in $a0).
+    from build import AIRPLAY_START
+    off = fileoff(stock, AIRPLAY_START)
+    assert struct.unpack_from('<2I', stock, off) == (0x04110000 | (0x5d3da4 - AIRPLAY_START - 4 >> 2), 0x2411ffff)
+    assert struct.unpack_from('<2I', demo, off) == (jal(payload_symbols['ringnav_airplay_start']), 0x2411ffff)
     # The stream thread's copy of a Tidal URL (strcpy, jalr $25) is tidal.c's, which bounds it.
     off = fileoff(stock, TIDAL_URL_COPY)
     assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
     assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_tidal_url'])
+    # ... and its look for the manifest's urls (cJSON_GetObjectItem, jalr $25) is too, for a manifest that is no JSON.
+    from build import TIDAL_URLS
+    off = fileoff(stock, TIDAL_URLS)
+    assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_tidal_urls'])
+    # The cover thread's copy of a task's name (strcpy, jalr $25) is coverflow_art.c's, which bounds it.
+    from build import COVER_NAME_CALL
+    off = fileoff(stock, COVER_NAME_CALL)
+    assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_cover_name'])
+    # The library lists' copy of the name looked up (strcpy, jalr $25, 16 bytes before the size) is tags.c's, which bounds it.
+    from build import QUOTE_SIZES
+    for capacity in (150, 300):
+        for off in (fileoff(stock, site - 16) for site in QUOTE_SIZES[capacity]):
+            assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+            assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[f'ringnav_name_{capacity}'])
     # Tidal's API over https alone: stock asks three addresses over http, the login token in their headers.
     from build import TIDAL_HTTP
     for address, url in TIDAL_HTTP:
@@ -1407,6 +2163,21 @@ def validate_assets(directory):
         off = fileoff(stock, address)
         assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
         assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols[name])
+    # A cover fetched by its address (curl_easy_setopt's timeout, jalr $25) is bounded in onlinematch.c.
+    from build import COVER_GET_CALL
+    off = fileoff(stock, COVER_GET_CALL)
+    assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_http_options'])
+    # The stack guard: each file that has it checks it, in the payload's own words
+    from build import GUARDED
+    from peq import UI_SOURCES
+    bare = [n for n in GUARDED if '__stack_chk_fail' not in run('readelf', '-sW', directory/(f'{n}.o' if n in UI_SOURCES else f'{n[:-2]}.o'))]
+    assert not bare and {'__stack_chk_guard', '__stack_chk_fail', 'guarded_main'} <= set(payload_symbols), bare
+    # Export Playlists' exportPlayList (jalr $25) goes through playlist_art.c, which syncs what it wrote.
+    from build import EXPORT_CALL
+    off = fileoff(stock, EXPORT_CALL)
+    assert struct.unpack_from('<I', stock, off)[0] == 0x0320f809
+    assert struct.unpack_from('<I', demo, off)[0] == jal(payload_symbols['ringnav_export'])
     # The encoder thread's ts_read call goes through ringnav_ts_read (playback.c wheel_sample).
     off = fileoff(stock, WHEEL_TS_READ[0])
     assert struct.unpack_from('<I', stock, off)[0] == WHEEL_TS_READ[1]
@@ -1417,23 +2188,43 @@ def validate_assets(directory):
     # the DSF, DFF and ISO checks' stop stores, now hooks, and the preload's publish, its failure
     # stores, moved to its exit, and the cold path's clear of the same word; the forced EOF's store, now a hook;
     # the stores of the stop on the thread's other paths, the close handlers, the preload's open;
-    # the FLAC seek's gate exit, no-sync scan and near-the-end steps, and the software mixer.
+    # the FLAC seek's gate exit, empty probe, no-sync scan and near-the-end steps, the software mixer and the network waits and retries.
+    from peq import STREAM_HOOKS, STREAM_WORDS
     from peq import MIXER_VOLUME, MIXER_WORDS, PCM16, PCM16_SCALE, VOLUME_FLOAT
-    from peq import VBR_SCAN, EQ_RATE_GATES, MQA_OFF, ID3_CALLS, PAUSE_WAIT, CMD_DONE, IDLE_WAIT, MP3_ALLOC, MP3_FILTER, MP3_CLOSE, MP3_READ, MP3_FILL, USB_BUFFER, DAC_RELEASE, PROBE_STOP, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, PRELOAD_FAIL_STORES, COLD_CLEAR, FORCED_EOF, STOP_SITES, STOP_STORES, STOP_NOPS, STOP_FILL, PRELOAD_CLOSE, FLAC_GATE, SEEK_NOSYNC, SEEK_WORDS, FLAC_META_EOF, MEDIA_INFO_NULL
+    from peq import VBR_SCAN, EQ_RATE_GATES, MQA_OFF, ID3_CALLS, PAUSE_WAIT, CMD_DONE, IDLE_WAIT, MP3_ALLOC, MP3_FILTER, MP3_CLOSE, MP3_READ, MP3_FILL, USB_BUFFER, DAC_RELEASE, PROBE_STOP, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, PRELOAD_FAIL_STORES, COLD_CLEAR, FORCED_EOF, STOP_SITES, STOP_STORES, STOP_NOPS, STOP_FILL, PRELOAD_CLOSE, FLAC_GATE, SEEK_PACKET, SEEK_NOSYNC, SEEK_WORDS, FLAC_META_EOF, MEDIA_INFO_NULL
     old, new = read('stock.squashfs', 'usr/bin/hciplayer'), read('rootfs.squashfs', 'usr/bin/hciplayer')
     off = fileoff(old, VBR_SCAN)
-    words = (*EQ_RATE_GATES, *MIXER_WORDS, VOLUME_FLOAT, PCM16_SCALE, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
-    gates = [fileoff(old, a) for a in (*(a for a, _, _ in (*words, *DAC_RELEASE, *PROBE_STOP, *STOP_SITES, *STOP_STORES, STOP_FILL, *PRELOAD_CLOSE, FORCED_EOF, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, COLD_CLEAR, FLAC_GATE, SEEK_NOSYNC)), *ID3_CALLS, MP3_ALLOC, MP3_FILTER, MP3_READ,
+    words = (*STREAM_WORDS, *EQ_RATE_GATES, *MIXER_WORDS, VOLUME_FLOAT, PCM16_SCALE, MQA_OFF, *USB_BUFFER, *PRELOAD_FAIL_STORES, *STOP_NOPS, *SEEK_WORDS, *FLAC_META_EOF, *MEDIA_INFO_NULL)
+    gates = [fileoff(old, a) for a in (*(a for a, _, _ in (*words, *STREAM_HOOKS, *DAC_RELEASE, *PROBE_STOP, *STOP_SITES, *STOP_STORES, STOP_FILL, *PRELOAD_CLOSE, FORCED_EOF, EXIT_HOLD, PRELOAD_PUBLISH, PRELOAD_FAILED, COLD_CLEAR, FLAC_GATE, SEEK_PACKET, SEEK_NOSYNC)), *ID3_CALLS, MP3_ALLOC, MP3_FILTER, MP3_READ,
                                        IDLE_WAIT[0], PAUSE_WAIT[0], CMD_DONE[0], MIXER_VOLUME[0], PCM16[0])]
     # The FLAC fast paths (tools/peq.py flac_words, on by default) patch hciplayer's sync calls and LPC/output pointers.
     from peq import flac_words
     ps = symbols(directory/'peq'/'peq.elf')
     flac = flac_words(True, ps)
     gates += [fileoff(old, a) for a, _, _ in flac]
+    # The entry's lui and addiu of main, now guarded_main's, whose object is one that has the stack guard.
+    from peq import MAIN_HI, MAIN_LO
+    gates += [fileoff(old, a) for a, _ in (MAIN_HI, MAIN_LO)]
+    hi, lo = (struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _ in (MAIN_HI, MAIN_LO))
+    assert (hi >> 16, lo >> 16) == (0x3c04, 0x2484) and (hi << 16) + ((lo & 0xffff ^ 0x8000) - 0x8000) & 0xffffffff == ps['guarded_main']
+    assert '__stack_chk_fail' in run('readelf', '-sW', directory/'peq/peq_player.c.o')
     # Lossy gapless: the window's room and the kept edit list.
     from peq import LAVF_PRIV, MOV_EDITS
     gates += [fileoff(old, a) for a, _, _ in (LAVF_PRIV, MOV_EDITS)]
     assert [struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _, _ in (LAVF_PRIV, MOV_EDITS)] == [LAVF_PRIV[2], MOV_EDITS[2]]
+    from peq import ADDRESSES, WEB_REPLIES, DECODERS_OUT, FORMATS_OUT, OLD_READERS, HLS_WEB, DSD_LENGTHS, SACD_OPEN, FLAC_COMMENTS, FLAC_JOINED, OGG_HEADERS, WMA_SIZES, PACKET_SIZES
+    from player_streams import check_streams, check_registrations, check_flac_parser, check_dsd, check_packets
+    for a, original_word, value in (*ADDRESSES, *WEB_REPLIES, *DECODERS_OUT, *FORMATS_OUT, *OLD_READERS, *HLS_WEB, *DSD_LENGTHS, *SACD_OPEN,
+                                    *FLAC_COMMENTS, *FLAC_JOINED, *OGG_HEADERS, *WMA_SIZES, *PACKET_SIZES):
+        at = fileoff(old, a)
+        gates.append(at)
+        assert struct.unpack_from('<I', old, at)[0] == original_word, hex(a)
+        assert struct.unpack_from('<I', new, at)[0] == (jal(ps[value]) if isinstance(value, str) else value), hex(a)
+    check_streams(old, new, ps)
+    check_registrations(old, new, DECODERS_OUT, FORMATS_OUT)
+    check_flac_parser(old, new)
+    check_dsd(new, ps)
+    check_packets(old, new)
     differ = [i for i in range(0x3e40, 0x485250) if old[i] != new[i]]
     assert set(differ) <= {*range(off, off+4), *(i for g in gates for i in range(g, g+4))} and not any(new[off:off+4])
     assert [struct.unpack_from('<I', new, fileoff(old, a))[0] for a, _, _ in words] == [p for _, _, p in words]
@@ -1445,8 +2236,8 @@ def validate_assets(directory):
                            (MP3_ALLOC, jal(ps['mp3_private_alloc'])),
                            (MP3_FILTER, jal(ps['mp3_filter_entry'])), (MP3_CLOSE, ps['mp3_close']),
                            (MP3_FILL, ps['mp3_fill']),
-                           *((a, jal(ps[name])) for a, _, name in DAC_RELEASE),
-                           *((a, j(ps[name])) for a, _, name in (*PROBE_STOP, STOP_FILL, *PRELOAD_CLOSE, PRELOAD_PUBLISH, FLAC_GATE, SEEK_NOSYNC)),
+                           *((a, jal(ps[name])) for a, _, name in (*STREAM_HOOKS, *DAC_RELEASE)),
+                           *((a, j(ps[name])) for a, _, name in (*PROBE_STOP, STOP_FILL, *PRELOAD_CLOSE, PRELOAD_PUBLISH, FLAC_GATE, SEEK_PACKET, SEEK_NOSYNC)),
                            *((a, jal(ps[name])) for a, _, name in (*STOP_SITES, *STOP_STORES, FORCED_EOF, EXIT_HOLD, PRELOAD_FAILED, COLD_CLEAR))):
         assert struct.unpack_from('<I', new, fileoff(old, address))[0] == value
     # Include every excluded UI screen and saved-preference defaults in byte parity checks.

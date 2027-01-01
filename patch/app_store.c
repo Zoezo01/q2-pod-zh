@@ -265,14 +265,13 @@ static void paint_icon(widget_t *w, canvas_t *canvas, int h) {
     canvas_draw_image(canvas, bitmap, &src, &dst);
 }
 
-/* An app's row: its state, a word at the row's end, after stock drew its labels. Update is in the
- * accent (Minimal: white) and the others muted; on the selected row, the row's ink (row_look). The
- * accent goes through Light Mode's flip, which keeps a colour and turns a neutral accent dark. */
+/* A dark accent can hide Update against the page. Use the app name's ink for it and keep the
+ * other states muted. On the selected row all three take the row's ink (row_look). */
 static void paint_row(widget_t *w, canvas_t *canvas, int state) {
     static const char *const words[3] = { N_("INSTALL"), N_("UPDATE"), N_("INSTALLED") };
     int h = I(w, W_H), card = theme()->painter[PAINT_SELECTION] == SEL_CARD,
         lit = st.sel_w == P(w, W_PARENT) && st.sel_row == I(w, W_Y) / h, raw = 0;
-    unsigned ink = state != 1 ? SUDO_MUTED : card ? 0xffffff : accent_tone(0);
+    unsigned ink = state == 1 ? 0xffffff : SUDO_MUTED;
     if (lit) row_look(&ink, &raw);
     if (raw) ui_ink_raw(1);
     text_at(canvas, tr(words[state]), card ? 375 - 16 : 375 - 20, h, face_px(12), rgba(ink, 255),

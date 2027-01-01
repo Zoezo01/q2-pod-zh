@@ -9,6 +9,20 @@ int library_music __attribute__((section(".scratch")));
 unsigned library_failed __attribute__((section(".scratch")));
 int library_first __attribute__((section(".scratch")));
 
+/* V1.39's eight SQLite callbacks get their numbers as text. At the first prefix
+ * whose next digit could exceed INT_MAX, leave the whole conversion to libc,
+ * as for signs, spaces and other spellings. */
+int ringnav_row_number(const char *s) {
+    if (!s) return 0;
+    unsigned n = 0;
+    for (const char *p = s; *p; ++p) {
+        unsigned digit = (unsigned)*p - '0';
+        if (digit > 9 || n >= 0x7fffffffu / 10) return atoi(s);
+        n = n * 10 + digit;
+    }
+    return (int)n;
+}
+
 /* Stock's album-artist queries (Artists, an artist's albums and songs, search) take a song without
  * an album artist by its artist, so an untagged album stays under its artist, not Unknown.
  * Coverflow's grouping (ifnull(albumsonger,'')) keeps the tag. Then restrict the Library's category

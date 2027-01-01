@@ -189,8 +189,9 @@ static int chord_gate(event_t *e) {
             return 1;
         }
         if (type == EVT_KEY_UP) {
-            st.return_up = /* return_at may run a ms late, its | 1 */
-                st.return_at && now - st.return_at + 1 >= KEY_HOLD_MS ? now | 1 : 0;
+            /* A shortcut cancelled the hold. Allow 1 ms for return_at's | 1. */
+            st.return_up =
+                !pair.down && st.return_at && now - st.return_at + 1 >= KEY_HOLD_MS ? now | 1 : 0;
             st.return_at = 0;
         } else if (!st.return_at) {
             st.return_at = now | 1; /* never 0 while held */

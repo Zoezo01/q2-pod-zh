@@ -37,6 +37,8 @@ class Card(Files):
         fw.mock('fw_closedir', lambda d, *_: self.dirs.pop(d) and 0)
         fw.mock('fw___xstat', self.stat)
         fw.mock('fw_statfs', self.statfs)
+        self.now = 1000  # past every age a test gives
+        fw.mock('fw_time', lambda *_: self.now)
         fw.mock('fw_access', lambda path, *_: 0 if C.string_at(path).decode() in self.files else -1)
         fw.mock('fw_fputs', lambda s, f, *_: self.open[f].__setitem__(2, self.open[f][2] + C.string_at(s)))
 
@@ -233,6 +235,20 @@ def test_a_skip_mid_download_drops_its_copy_and_the_next_track_downloads_after(f
     t.run()
     assert t.played == [URL, NEXT] and len(t.threads) == 1  # one download at a time: the same thread took it
     assert cdn.fetched == [URL, NEXT] and card.listing() == ['2-0.flac'] and card.files[cached('2-0.flac')] == b'b' * 3000
+
+
+def test_a_skipped_track_s_waiting_download_is_dropped_once_a_later_track_starts_from_the_card(fw):
+    card, cdn = Card(fw, {cached('3-0.flac'): b'third'}), Cdn(fw, {URL: b'a' * 4000, NEXT: b'b' * 3000})
+    t = Tidal(fw, card)
+    t.play(URL, '1')
+    def skips(i):
+        if cdn.fetched == [URL] and i == 1:
+            t.play(NEXT, '2')  # its download waits for the running thread to take it
+            t.play('https://cdn.example/c/0.flac', '3')  # on the card already: it asks for no download of its own
+    cdn.on_chunk = skips
+    t.run()
+    assert t.played == [URL, NEXT, cached('3-0.flac')] and len(t.threads) == 1 and t.td.busy == 0
+    assert cdn.fetched == [URL] and card.listing() == ['3-0.flac'] and card.files[cached('3-0.flac')] == b'third'
 
 
 def test_a_refetch_of_the_same_track_leaves_its_download_running(fw):
@@ -565,6 +581,17 @@ def test_a_song_on_the_app_s_own_server_starts_the_app_and_waits_for_it(fw, queu
 
 
 @in_fork
+def test_an_app_song_whose_worker_cannot_start_does_not_block_the_next(fw, queue, mcl):
+    w = Wake(fw, queue, mcl, running=True)
+    result = iter([EAGAIN, 0])
+    fw.mock('fw_pthread_create', lambda t, attr, fn, arg, *_: w.jobs.append((fn, arg)) or next(result))
+    w.start(0)
+    assert not fw.calls('fw_pthread_detach') and not w.played
+    w.run(w.start(1))
+    assert len(fw.calls('fw_pthread_detach')) == 1 and w.played == [b'https://x/b.flac']
+
+
+@in_fork
 def test_a_running_app_s_song_plays_at_once(fw, queue, mcl):
     w = Wake(fw, queue, mcl, running=True)
     w.run(w.start(0))
@@ -610,6 +637,14 @@ def test_something_else_started_during_the_wait_keeps_the_sound(fw, queue, mcl, 
     w.later = on[what]  # a game with audio=1 or a source app starts while the song waits
     w.run(w.start(0))
     assert w.slept == 100000 and w.played == [] and w.ran == [b'Q2_APP_DIR=/mnt/mmc/.a /bin/sh /mnt/mmc/.a/run']
+
+
+@in_fork
+def test_a_paused_source_app_leaves_the_waiting_song_to_play(fw, queue, mcl):
+    w = Wake(fw, queue, mcl, running=False, answers_at=4)
+    w.later = lambda: source(fw, playing=0)  # a source app owns the sound while the song waits, paused
+    w.run(w.start(0))
+    assert w.tries == 4 and w.slept == 3 * 100000 and w.played == [LOCAL]
 
 
 @in_fork
@@ -899,6 +934,38 @@ def test_a_row_without_a_cover_file_gets_no_picture(fw, queue):
     assert not fw.calls('toolsThumbSpecCover') and card.listing() == ['123-0 Song.flac']
 
 
+# lost: the first song's thumbnail was made, then its file went. failed: stock's thumbnailer refused the picture and the ffmpeg tried
+# next could not start, so the thumbnail in place is still an earlier album's.
+@pytest.mark.parametrize('what, stock, forks', [('lost', [1, 1], [4242, 4242]), ('failed', [0, 1], [-1, 4242, 4242])])
+def test_an_album_s_next_song_makes_the_thumbnail_again_when_there_is_none_to_keep(fw, queue, what, stock, forks):
+    cover, thumbnail = '/tmp/tidal/cover.jpg', '/tmp/.tidal_cover.jpg'  # the rows' picture, and the job's TIDAL_COVER
+    card = Card(fw, {cover: b'jpeg', thumbnail: b'earlier'})
+    Cdn(fw, {URL: b'fLaC-1', NEXT: b'fLaC-2'})
+    covers = []
+    answers, pids = iter(stock), iter(forks)
+
+    def thumb(src, dst, w, h, *_):  # stock's thumbnailer writes its output only when it takes the picture
+        covers.append(C.string_at(src))
+        ok = next(answers)
+        if ok:
+            card.files[C.string_at(dst).decode()] = b'thumb'
+        return ok
+    fw.mock('toolsThumbSpecCover', thumb)
+    ffmpeg = Ffmpeg(fw, card)
+    fw.mock('fw_fork', lambda *_: next(pids))  # a remux a song; in failed, the thumbnail's ffmpeg before them, refused
+    for tidal_id in '11', '22':
+        queue.row(tidal_id, 'Song', 'Artist', 'Album', cover)
+    t = Tidal(fw, card)
+    t.play(URL, '11')
+    t.run()
+    if what == 'lost':
+        del card.files[thumbnail]
+    t.play(NEXT, '22')
+    t.run()
+    assert covers == [cover.encode()] * 2 and card.files[thumbnail] == b'thumb'
+    assert card.listing() == ['11-0 Artist - Song.flac', '22-0 Artist - Song.flac'] and ffmpeg.waits == 2
+
+
 @pytest.mark.parametrize('rows', [[], [('5', 'Other')], [('123', None)]])
 def test_a_track_no_row_titles_is_named_by_its_key_alone_and_not_remuxed(fw, queue, rows):
     card = fetched(fw)
@@ -1040,6 +1107,30 @@ def test_the_cap_is_streaming_configurations_and_2_gb_otherwise(fw, setting, cap
     assert trim(fw, card) == names  # exactly the cap: kept
     card.files[cached('g')], card.sizes[cached('g')], card.ages[cached('g')] = b'', 1, parts + 1
     assert trim(fw, card) == names[1:] + ['g']  # a byte over: the oldest goes
+
+
+def test_a_size_the_row_steps_through_deletes_nothing(fw):
+    """Each press saves its size, 512 MB between 8 GB and 1: a song saved just then trims at the next one."""
+    card = Card(fw, {CACHE_SIZE: b'512', cached('a'): b'', cached('b'): b''})
+    card.sizes.update({cached('a'): 400 * MB, cached('b'): 400 * MB})
+    card.ages.update({cached('a'): 1, cached('b'): 2, CACHE_SIZE: card.now - 9})
+    assert trim(fw, card) == ['a', 'b']
+    card.now += 1
+    assert trim(fw, card) == ['b']
+    card.files[cached('a')], card.ages[CACHE_SIZE] = b'', card.now + 3600  # saved before the clock was set back: not just now
+    assert trim(fw, card) == ['b']
+
+
+def test_a_size_changed_just_after_stat_is_not_used_with_the_old_date(fw):
+    card = Card(fw, {CACHE_SIZE: b'8192M', cached('a'): b''})
+    card.sizes[cached('a')] = 800 * MB
+    def stat(v, path, st, *_):
+        r = card.stat(v, path, st)
+        if C.string_at(path).decode() == CACHE_SIZE:
+            card.files[CACHE_SIZE], card.ages[CACHE_SIZE] = b'512M', card.now
+        return r
+    fw.mock('fw___xstat', stat)
+    assert trim(fw, card) == ['a']
 
 
 def test_trim_goes_oldest_first_until_the_rest_fit(fw):
@@ -1941,6 +2032,12 @@ def test_a_stream_url_the_player_has_no_room_for_is_copied_as_none(fw):
         assert dst.value == (src or b'') * kept
 
 
+def test_a_manifest_that_is_no_json_has_no_urls(fw):
+    fw.mock('cJSON_GetObjectItem', lambda *_: 0x55)
+    urls = fw.fn('ringnav_tidal_urls', C.c_void_p, C.c_void_p, C.c_char_p)
+    assert urls(0x44, b'urls') == 0x55 and urls(None, b'urls') is None and len(fw.calls('cJSON_GetObjectItem')) == 1
+
+
 # Track lists, paged whole.
 
 PAGE = '/tmp/tidal_77'
@@ -1965,12 +2062,16 @@ class Lists:
         fw.mock('fw_pthread_self', lambda *_: 77)
         fw.mock(thread, self.thread)
         fw.mock(parser, self.parse)
+        fw.mock('stock_tidal_open_trampoline', self.empty)
+        fw.mock('stock_tidal_collection_trampoline', self.empty)
+        self.during = lambda offset: None  # what happens elsewhere while the request at offset is in flight
         self.hook = fw.fn(hook, C.c_int, C.c_void_p)
 
     def thread(self, arg, *_):
         assert PAGE not in self.card.files  # removed first: a failed request leaves no old page to parse again
         offset = arg if self.kind == 'favs' else self.t[2]
         self.requests.append((arg or 0, self.t[2]))
+        self.during(offset)
         if offset == self.moved:
             self.t[2] = 0
         if offset not in self.fail:
@@ -1985,8 +2086,38 @@ class Lists:
         self.t[0], self.t[1] = self.total, self.limit
         return 1
 
+    def empty(self, *_):
+        self.deques[self.handle].clear()
+        self.t[1], self.t[2] = 50, 0
+        return 0
+
     def rows(self):
         return self.deques[self.handle]
+
+    def opened(self, kind, songs):
+        """Another page of kind opened and loaded: its list emptied and its flag set to 1 as stock does, then its run,
+        on a thread of its own, of one page of songs."""
+        fw, (hook, thread, parser, flag) = self.fw, KINDS[kind]
+        opens = 'ringnav_tidal_collection' if kind == 'favs' else 'ringnav_tidal_open'
+        if kind == 'favs':
+            fw.var('fw_ctx_selection_collection', C.c_int).value = 3
+        fw.fn(opens, C.c_int if kind == 'favs' else None)()
+        fw.var(flag, C.c_ubyte).value = 1
+        page = '/tmp/tidal_78'
+        def reply(*_):
+            self.card.files[page] = b','.join(b'%d' % i for i in songs)
+            return 0
+        def parse(path, *_):
+            if C.string_at(path).decode() != page:
+                return self.parse(path)
+            self.rows().extend(songs)
+            self.t[0], self.t[1] = len(songs), 50
+            return 1
+        fw.mock('fw_pthread_self', lambda *_: 78)
+        fw.mock(thread, reply)
+        fw.mock(parser, parse)
+        assert fw.fn(hook, C.c_int, C.c_void_p)(0) == 0
+        fw.mock('fw_pthread_self', lambda *_: 77)
 
     def run(self, arg):
         assert self.hook(arg) == 0
@@ -2032,6 +2163,73 @@ def test_a_page_opened_again_mid_run_ends_it(fw):
     lists = Lists(fw, 'playlist', 200, moved=50)
     lists.run(0xab)
     assert [o for _, o in lists.requests] == [0, 50] and lists.card.files[PAGE] == EMPTY
+
+
+@pytest.mark.parametrize('kind, then', [('playlist', 'album'), ('album', 'album'), ('favs', 'favs'), ('album', 'favs')])
+@pytest.mark.parametrize('at', [0, 50])
+def test_a_list_left_loading_adds_nothing_to_the_one_opened_next(fw, kind, then, at):
+    lists = Lists(fw, kind, 200)
+    lists.during = lambda offset: offset == at and lists.opened(then, range(900, 930))
+    assert lists.hook(0) == 0
+    assert lists.rows() == list(range(900, 930)) and lists.t[2] == 0  # the second list alone
+    assert [o for _, o in lists.requests] == list(range(0, at + 1, 50))  # and no request after it
+    assert PAGE not in lists.card.files and lists.card.files['/tmp/tidal_78'] == EMPTY
+    assert fw.var(KINDS[then][3], C.c_ubyte).value == 2  # the second's own
+
+
+@pytest.mark.parametrize('kind, opens', [('playlist', 'ringnav_tidal_open'), ('favs', 'ringnav_tidal_collection')])
+def test_a_run_left_loading_does_not_tell_the_page_opened_next_that_it_is_done(fw, kind, opens):
+    lists, flag = Lists(fw, kind, 200), fw.var(KINDS[kind][3], C.c_ubyte)
+    def opened(offset):  # its thread is yet to start
+        fw.fn(opens, None)()
+        flag.value = 1
+    lists.during = opened
+    assert lists.hook(0) == 0
+    assert flag.value == 1 and lists.rows() == [] and PAGE not in lists.card.files
+
+
+def test_my_collection_is_not_left_waiting_when_an_album_takes_its_list(fw):
+    lists, flag = Lists(fw, 'favs', 200), fw.var(KINDS['favs'][3], C.c_ubyte)
+    flag.value = 1
+    lists.during = lambda offset: lists.opened('album', range(900, 930))
+    lists.run(0)  # its flag is set, as after a failed request
+    assert lists.rows() == list(range(900, 930)) and len(lists.requests) == 1
+
+
+def test_tracks_cleared_before_the_collection_thread_starts_reject_the_old_album(fw):
+    lists = Lists(fw, 'album', 120)
+    fw.var('fw_ctx_selection_collection', C.c_int).value = 3
+    lists.during = lambda offset: fw.fn('ringnav_tidal_collection', C.c_int)()
+    lists.run(0xab)
+    assert lists.rows() == [] and len(lists.requests) == 1 and PAGE not in lists.card.files
+
+
+@pytest.mark.parametrize('tab, adding', [(2, 0), (3, 1)])
+def test_another_tab_s_load_in_my_collection_leaves_an_album_s_list_loading(fw, tab, adding):
+    lists = Lists(fw, 'album', 120)
+    fw.var('fw_ctx_selection_collection', C.c_int).value = tab
+    fw.var('addplaylists_flag', C.c_ubyte).value = adding
+    lists.during = lambda offset: offset == 50 and fw.fn('ringnav_tidal_collection', C.c_int)()
+    fw.mock('stock_tidal_collection_trampoline', lambda *_: 0)  # it empties that tab's own list
+    lists.run(0xab)
+    assert lists.rows() == list(range(120))
+
+
+@pytest.mark.parametrize('opens, stock', [('ringnav_tidal_open', 'stock_tidal_open_trampoline'),
+                                          ('ringnav_tidal_collection', 'stock_tidal_collection_trampoline')])
+def test_the_list_is_emptied_only_under_the_lock_its_runs_parse_under(fw, opens, stock):
+    held, log = [], []
+    fw.mock('fw_pthread_mutex_lock', lambda m, *_: held.append(m) or 0)
+    fw.mock('fw_pthread_mutex_unlock', lambda m, *_: held.remove(m) or 0)
+    lists = Lists(fw, 'favs' if stock == 'stock_tidal_collection_trampoline' else 'album', 60)
+    fw.mock(stock, lambda *_: log.append(held[:]) or 7)
+    fw.mock(KINDS[lists.kind][2], lambda *a: log.append(held[:]) or lists.parse(*a))
+    result = fw.fn(opens, C.c_int if lists.kind == 'favs' else None)()
+    assert result == (7 if lists.kind == 'favs' else None)
+    lists.during = lambda offset: log.append(held[:])
+    lists.run(0)
+    lock = log[0]
+    assert len(lock) == 1 and log == [lock, [], lock, [], lock] and held == []  # never held over a request
 
 
 def test_a_list_stops_at_2000_tracks(fw):
