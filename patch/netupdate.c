@@ -1859,6 +1859,13 @@ static void sh_text(int r) {
     }
     widget_set_text_utf8(widget_get_child(sh.row[r], 1), t);
     if (app) store_state(sh.row[r], busy || armed || waits ? -1 : sh_state(i));
+    /* 中文版：没有副文字的行（检查更新还没有结果、主题行没有作者）把标题在行内上下居中；
+     * 有副文字时仍是原厂的两行布局（标题在上、说明在下）。 */
+    int blank = !t || !*t || (t[0] == ' ' && !t[1]);
+    widget_t *cap = widget_get_child(sh.row[r], 0);
+    const theme_t *T = theme();
+    widget_move_resize(cap, I(cap, W_X), blank ? 0 : T->page_cap_y, I(cap, W_W),
+                       blank ? I(sh.row[r], W_H) - T->sep[0].n : T->page_cap_h);
 }
 
 static void sh_rows(void), sh_keep(void);

@@ -504,7 +504,7 @@ def test_the_flat_scan_dialog_is_a_heading_a_line_and_cancel_s_pill(fw, world, s
     heading, line, btn = (named(world, win, n) for n in ('msg_heading', 'msg_line', 'btn_no'))
     assert world[heading].text and world.at(heading)[3] > world.at(line)[3] == 22
     assert world.at(btn) == (127, 248, 121, 36) and world[btn].props['style:normal:font_name'] == 'bold'
-    assert (world[heading].props['style:normal:font_name'], world[heading].props['style:normal:font_size']) == ('bold', 27)
+    assert (world[heading].props['style:normal:font_name'], world[heading].props['style:normal:font_size']) == ('bold', 16)  # 中文版：标题改默认 16 px
     canvas = msg_paint(fw, win)
     rest = rgba(0x2c2c2e)
     pill = [f for f in canvas.fills if f[4] == rest and 248 <= f[1] < 284]
