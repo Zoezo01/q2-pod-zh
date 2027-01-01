@@ -386,6 +386,8 @@ static char *get_bin(const char *url, unsigned max, volatile int *cancel, void *
     if (bad) free(b.buf), b.buf = 0;
     if (len) *len = b.buf ? b.len : 0;
     return b.buf;
+}
+
 /* A reply as demo's cJSON reads it, in place of cJSON_Parse, for stock's own callers too. It calls
  * itself for each level: one nested deeper than any these services send would run through the match
  * thread's stack. And it steps over the character after a backslash, and over a \u's four digits,
