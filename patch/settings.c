@@ -104,7 +104,7 @@ static void list_switch(widget_t *label, const char *title, int on) {
         image_set_draw_type(image, IMAGE_DRAW_CENTER);
         widget_move_resize(label, I(label, W_X), 0, x - I(label, W_X) - 8, I(button, W_H));
     }
-    widget_set_text_utf8(label, title);
+    theme_set_text(label, title);
     image_base_set_image(image, on ? "switch_on" : "switch_off");
 }
 
@@ -131,7 +131,7 @@ static void value_row(widget_t *label, const char *title, const char *value, int
         hscroll_label_set_ellipses(text, 1);
         widget_move_resize(label, I(label, W_X), 0, x - I(label, W_X), I(button, W_H));
     }
-    widget_set_text_utf8(label, title);
+    theme_set_text(label, title);
     widget_set_text_utf8(text, value);
     theme_font(text, ROLE_TITLE, FONT_ROW);
     /* 中文版：右列的值用普通文字色（主题墨色），不要跟着原厂的红色样式走成强调色 */
@@ -177,7 +177,7 @@ void switch_row(widget_t *win, widget_t *view) {
  * (Accent's name) under Accent. */
 void row_label(widget_t *label, const char *text) {
     if (!theme()->set_text) {
-        widget_set_text_utf8(label, text);
+        theme_set_text(label, text);
         return;
     }
     const char *value = text, *sep = 0;
@@ -916,7 +916,7 @@ void pod_text(int i) {
     if (i == POD_LIBRARY_FILL) {  /* 中文版：这一行显示补全进度，不是固定名字 */
         char t[64];
         library_fill_text(t, sizeof t);
-        widget_set_text_utf8(sg.pod_label[i], t);
+        theme_set_text(sg.pod_label[i], t);
         return;
     }
     const char *name = pod_name(i, 0);
@@ -957,7 +957,7 @@ void pod_text(int i) {
         return;
     }
     if (i == POD_CF_SORT) { /* the Sort card's words, as Cover Flow's page holds the row */
-        widget_set_text_utf8(sg.pod_label[i], coverflow_sort_name());
+        theme_set_text(sg.pod_label[i], coverflow_sort_name());
         return;
     }
     int v = i == POD_ARTISTS       ? I(artist_type, 0) == 1
@@ -987,7 +987,7 @@ void pod_text(int i) {
     if (toggle)
         list_toggle(sg.pod_label[i], text, v);
     else
-        widget_set_text_utf8(sg.pod_label[i], text);
+        theme_set_text(sg.pod_label[i], text);
     /* Stock's rows, so stock's translations */
     if (i == POD_KEYTONE) widget_set_tr_text(sg.pod_label[i], "system_keytone");
     if (i == POD_CARMODE) widget_set_tr_text(sg.pod_label[i], "system_carmode");
@@ -1264,7 +1264,7 @@ int library_fill_page_text(void) {
     if (!fill_win || !fill_note) return 0;
     char t[96];
     library_fill_text(t, sizeof t);
-    widget_set_text_utf8(fill_note, t);
+    theme_set_text(fill_note, t);
     return 1;
 }
 
@@ -1378,7 +1378,7 @@ static void airpods_rows(widget_t *view) {
         } else
             tk_snprintf(text, sizeof text, "AirPods · %s",
                         tr(listening_modes[sg.airpods.mode - 1]));
-        widget_set_text_utf8(label, text);
+        theme_set_text(label, text);
     }
 }
 void airpods_update(airpods_t report) {
@@ -1395,8 +1395,8 @@ void airpods_update(airpods_t report) {
 static int button_test_click(void *label, event_t *event) {
     sg.button_test = sg.button_test == label ? (void *)0 : label;
     sg.presses = 0;
-    widget_set_text_utf8(label,
-                         sg.button_test ? tr("Press a headset button") : tr("Headset Button Test"));
+    theme_set_text(label,
+                   sg.button_test ? tr("Press a headset button") : tr("Headset Button Test"));
     return 0;
 }
 
@@ -1420,7 +1420,7 @@ int headset_button_test(int code) {
                                                                 : tr("Key");
     char text[96];
     tk_snprintf(text, sizeof text, "%u · %s (%d)", ++sg.presses, name, code);
-    widget_set_text_utf8(sg.button_test, text);
+    theme_set_text(sg.button_test, text);
     return 1;
 }
 
@@ -1563,7 +1563,7 @@ static void root_text(const char *name) {
     char t[320];
     if (!sg.root_label) return; /* its row has gone (setting_gone) */
     if (name[0]) tk_snprintf(t, sizeof t, tr("Folder Root: %s"), name);
-    widget_set_text_utf8(sg.root_label, name[0] ? t : tr("Folder Root: Card"));
+    theme_set_text(sg.root_label, name[0] ? t : tr("Folder Root: Card"));
 }
 /* Centre or tap: the next root, saved; Folder opens there from its next visit. */
 static int root_click(void *ctx, event_t *event) {
@@ -1738,7 +1738,7 @@ void pinned_text(void) {
     }
     char text[192];
     tk_snprintf(text, sizeof text, tr("Pinned App: %s"), value);
-    widget_set_text_utf8(pinned_label, text);
+    theme_set_text(pinned_label, text);
 }
 static void home_visibility(void) {
     int list = st.home != 2; /* Carousel has its own cards */
@@ -1817,7 +1817,7 @@ void setting_text(int i) {
             value_row(st.setting_label[i], title, mode, 172);
         else {
             tk_snprintf(text, sizeof text, "%s: %s", title, mode);
-            widget_set_text_utf8(st.setting_label[i], text);
+            theme_set_text(st.setting_label[i], text);
         }
         return;
     }
@@ -2398,7 +2398,7 @@ static void boot_text(widget_t *label) {
     const char *name = addon_takeover_name(boot_place());
     char text[64];
     if (name) tk_snprintf(text, sizeof text, tr("Boot to: %s"), name);
-    widget_set_text_utf8(label, name ? text : tr("Boot to: Q2 Pod"));
+    theme_set_text(label, name ? text : tr("Boot to: Q2 Pod"));
 }
 /* The next app by name, Q2 Pod after the last, the card read again; none there, nothing saved */
 static int boot_click(void *label, event_t *event) {

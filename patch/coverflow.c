@@ -323,7 +323,7 @@ int page_x(void) { return theme()->page_x; }
 
 /* A page_list caption written again, and the bar's when it holds it. */
 void page_retitle(widget_t *page, widget_t *title, const char *caption) {
-    widget_set_text_utf8(title, caption);
+    theme_set_text(title, caption);
     if (!theme()->page_title_h) bar_title_sync(page);
 }
 
@@ -1492,7 +1492,7 @@ static int play_all(const void *unused) {
     if (at < deque_size(all))
         play_folder(all, (int)at, 0xf001);
     else
-        widget_set_text_utf8(cf.name, tr("Storage unavailable"));
+        theme_set_text(cf.name, tr("Storage unavailable"));
     deque_destroy(all);
     return 0;
 }

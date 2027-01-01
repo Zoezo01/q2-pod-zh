@@ -387,7 +387,7 @@ static int td_play(void *ctx, event_t *event) {
 static void td_all_text(int press) {
     char s[160]; /* tidal.c's sentence, in any language */
     tidal_all(press, s, sizeof s);
-    if (ll.td_all) widget_set_text_utf8(ll.td_all, s);
+    if (ll.td_all) theme_set_text(ll.td_all, s);
 }
 static int td_all(void *ctx, event_t *event) {
     td_all_text(1);

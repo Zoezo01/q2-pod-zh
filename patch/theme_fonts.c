@@ -103,6 +103,16 @@ int font_as(widget_t *w, int face, int px, int role, int was) {
     return answer;
 }
 
+/* 中文版：给经过 theme_font 的标签换文字后，按新文字重算主题字体。空标题建出来、稍后才填中文的
+ * 行（设置开关、流媒体配置、Setup、应用商店副标题等）靠它把空串时留下的主题字体换回常规字号与字重；
+ * theme_font 认为空串每个字符都在主题字体里，不会自行改回。没被 theme_font 管过的标签不动。 */
+void theme_set_text(widget_t *w, const char *s) {
+    if (!w) return;
+    widget_set_text_utf8(w, s);
+    int kept = widget_get_prop_int(w, "_font", -1);
+    if (kept >= 0) theme_font(w, kept >> 16, FONT_ROW);
+}
+
 /* Each label under w that theme_font gave a face finds it again for its text, in its own role. */
 static void row_faces(widget_t *w) {
     int kept = widget_get_prop_int(w, "_font", -1);

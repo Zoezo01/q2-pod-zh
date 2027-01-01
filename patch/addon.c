@@ -3589,10 +3589,6 @@ static struct {
     void *pinl; /* the PIN's caption, hidden with no PIN: a sign-in approved elsewhere has none */
 } qp __attribute__((section(".scratch")));
 
-static void set(widget_t *w, const char *s) {
-    if (text_differs(w, s)) widget_set_text_utf8(w, s);
-}
-
 /* Classic's QR page: its layout, and a label in the info role's face for the text it holds now,
  * at the label's own size.
  * ponytail: a font-only theme_font role would save the size rewrite. */
@@ -3603,6 +3599,13 @@ static widget_t *qr_face(widget_t *l, int px) {
         widget_set_prop_int(l, "style:normal:font_size", px);
     }
     return l;
+}
+/* qr_refresh's text for a label whose px is its own: the text, and qr_face's face for the text it
+ * now holds (the face for an empty label is not the one its Chinese needs). */
+static void qr_set(widget_t *w, int px, const char *s) {
+    if (!w || !text_differs(w, s)) return;
+    widget_set_text_utf8(w, s);
+    qr_face(w, px);
 }
 
 static void qr_refresh(void) {
@@ -3622,25 +3625,23 @@ static void qr_refresh(void) {
     widget_set_visible(qp.col, code, 0);
     widget_set_visible(qp.msg, !code, 0);
     if (!code) {
-        set(qp.say, !n        ? tr("Not running")
-                    : addr[0] ? tr("No code yet")
-                              : tr("Connect the Q2 to Wi-Fi"));
-        set(qp.sub, !n        ? tr("Open it again")
-                    : addr[0] ? tr("Wait a moment")
-                              : tr("Then come back here"));
+        qr_set(qp.say, 20,
+               !n        ? tr("Not running")
+               : addr[0] ? tr("No code yet")
+                         : tr("Connect the Q2 to Wi-Fi"));
+        qr_set(qp.sub, 16,
+               !n        ? tr("Open it again")
+               : addr[0] ? tr("Wait a moment")
+                         : tr("Then come back here"));
         return;
     }
     if (strlen(pin) == 6) /* 548 001 */
         memcpy(spaced, pin, 3), spaced[3] = ' ', memcpy(spaced + 4, pin + 3, 4);
-    widget_set_prop_int(qp.addr, "style:normal:font_size",
-                        qr_light()          ? 19
-                        : strlen(addr) > 17 ? 14
-                                            : 16); /* 192.168.100.200:8080 */
-    set(qp.addr, addr);
-    set(qp.pin, strlen(pin) == 6 ? spaced : pin);
+    int addr_px = qr_light() ? 19 : strlen(addr) > 17 ? 14 : 16; /* 192.168.100.200:8080 */
+    qr_set(qp.addr, addr_px, addr);
+    qr_set(qp.pin, 24, strlen(pin) == 6 ? spaced : pin);
     widget_set_visible(qp.pinl, pin[0] != 0, 0);
-    set(qp.note, note);
-    qr_face(qp.note, qr_light() ? 16 : 14);
+    qr_set(qp.note, qr_light() ? 16 : 14, note);
     widget_invalidate_force(qp.qr, 0);
 }
 
@@ -3668,6 +3669,13 @@ static int qr_closed(void *ctx, event_t *event) {
 static widget_t *qr_label(widget_t *parent, int x, int y, int w, int h, const char *style, int px,
                           unsigned color) {
     return qr_face(label(parent, x, y, w, h, style, px, color), px);
+}
+/* A fixed-word label of the page, its face for its text once that text is set. */
+static widget_t *qr_words(widget_t *parent, int x, int y, int w, int h, const char *style, int px,
+                          unsigned color, const char *s) {
+    widget_t *l = qr_label(parent, x, y, w, h, style, px, color);
+    widget_set_text_utf8(l, s);
+    return qr_face(l, px);
 }
 
 static void qr_open(const char *state, const char *title) {
@@ -3712,19 +3720,15 @@ static void qr_open(const char *state, const char *title) {
                : widget_factory_create_widget(f, "view", page, 16, 40, QR_PX, QR_PX);
     qp.col = cl ? widget_factory_create_widget(f, "view", page, 0, 0, 375, h)
                 : widget_factory_create_widget(f, "view", page, QR_COL, 40, w, QR_PX);
-    widget_set_text_utf8(
-        qr_label(qp.col, x, r[0][0], short_w, r[0][1], "s_scrlabel_white20l", r[0][2], 0xffffffffu),
-        cl ? tr("Scan with your phone's") : tr("Scan with your"));
-    widget_set_text_utf8(
-        qr_label(qp.col, x, r[1][0], short_w, r[1][1], "s_scrlabel_white20l", r[1][2], 0xffffffffu),
-        cl ? tr("camera") : tr("phone's camera"));
-    widget_set_text_utf8(
-        qr_label(qp.col, x, r[2][0], short_w, r[2][1], "s_scrlabel_white20l", r[2][2], SPOT_GREY),
-        tr("or open"));
+    qr_words(qp.col, x, r[0][0], short_w, r[0][1], "s_scrlabel_white20l", r[0][2], 0xffffffffu,
+             cl ? tr("Scan with your phone's") : tr("Scan with your"));
+    qr_words(qp.col, x, r[1][0], short_w, r[1][1], "s_scrlabel_white20l", r[1][2], 0xffffffffu,
+             cl ? tr("camera") : tr("phone's camera"));
+    qr_words(qp.col, x, r[2][0], short_w, r[2][1], "s_scrlabel_white20l", r[2][2], SPOT_GREY,
+             tr("or open"));
     qp.addr = qr_label(qp.col, x, r[3][0], w, r[3][1], "s_scrlabel_white20l", r[3][2], 0xffffffffu);
-    qp.pinl =
-        qr_label(qp.col, x, r[4][0], short_w, r[4][1], "s_scrlabel_white20l", r[4][2], SPOT_GREY);
-    widget_set_text_utf8(qp.pinl, tr("PIN"));
+    qp.pinl = qr_words(qp.col, x, r[4][0], short_w, r[4][1], "s_scrlabel_white20l", r[4][2],
+                       SPOT_GREY, tr("PIN"));
     qp.pin =
         qr_label(qp.col, x, r[5][0], short_w, r[5][1], "s_scrlabel_white20l", r[5][2], 0xffffffffu);
     qp.note = qr_label(qp.col, cl ? 24 : 0, r[6][0], cl ? 330 : w, r[6][1], "s_scrlabel_white20l",

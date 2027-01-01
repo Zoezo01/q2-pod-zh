@@ -1274,6 +1274,7 @@ void dac_take(void);                  /* output_volume.c */
 void player_off(void);                /* output_volume.c */
 /* theme_fonts.c: the theme's font for role on w, or stock's */
 int theme_font(widget_t *w, int role, int was);
+void theme_set_text(widget_t *w, const char *s); /* theme_fonts.c: 换文字并按新文字重算主题字体 */
 int font_as(widget_t *w, int face, int px, int role, int was);
 void face_states(widget_t *w, const char *face,
                  int px);           /* theme_fonts.c: the face in every label state */

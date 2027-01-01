@@ -1728,6 +1728,26 @@ def test_a_face_already_written_is_not_written_again(fw, st, ui):
     assert font(label, ROLE_TITLE, was) == was and len(fw.calls('widget_set_prop_str')) == writes
 
 
+def test_retitling_a_themed_label_takes_the_face_for_its_new_text(fw, st, ui):
+    """An empty label theme_font styled in Classic's own face (every character of none is in it), then
+    given CJK text: theme_set_text gives it the face that text needs, as a row built with it has."""
+    theme(fw, st, CLASSIC)
+    label = ui.widget(ui.wm, 'label', text='')
+    fw.fn('theme_font', C.c_int, C.c_void_p, C.c_int, C.c_int)(label, ROLE_TITLE, FONT_ROW)
+    assert label_font(ui, label) == (b'classic-light', TITLE_PX)
+    fw.fn('theme_set_text', None, C.c_void_p, C.c_char_p)(label, CJK.encode())
+    assert ui.text(label) == CJK
+    face, px = label_font(ui, label)
+    assert face == b'default' and px == round(TITLE_PX * .83)
+
+
+def test_retitling_a_label_theme_font_never_styled_leaves_its_font_alone(fw, st, ui):
+    theme(fw, st, CLASSIC)
+    label = ui.widget(ui.wm, 'label', text='')
+    fw.fn('theme_set_text', None, C.c_void_p, C.c_char_p)(label, CJK.encode())
+    assert ui.text(label) == CJK and ui.prop(label, b'style:normal:font_name') is None
+
+
 @pytest.mark.parametrize('text', [LATIN, CYRILLIC, CJK])
 def test_canvas_text_takes_the_face_and_size_a_label_would(fw, st, ui, ranges, text):
     theme(fw, st, CLASSIC)

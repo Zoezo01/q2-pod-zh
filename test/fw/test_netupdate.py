@@ -1613,6 +1613,25 @@ def test_installed_with_a_tag(fw):
     assert state(fw, b'2.1') == ST_UPDATE
 
 
+def test_a_locally_newer_language_pack_is_not_offered_an_update(fw):
+    """中文版：语言包按数值比版本，只有仓库里的比卡上新才提示更新。本地先装未发布的 v5、仓库最新
+    还是 v4 时不该提示更新（旧逻辑按 tag 是否相同判断，会反向提示装回 v4）。"""
+    apps(fw, b'Zoezo01/q2-pod-zh')
+    assert fw.var('shelf_apps', ShelfApps)[0].id == b'pod-zh'
+    Card(fw, {b'/mnt/mmc/.q2/store/apps/pod-zh.tag': b'5'})
+    assert state(fw) == ST_INSTALLED
+    assert state(fw, b'4') == ST_INSTALLED
+    assert state(fw, b'5') == ST_INSTALLED
+    assert state(fw, b'6') == ST_UPDATE
+
+
+def test_a_language_pack_update_compares_numbers_not_strings(fw):
+    apps(fw, b'Zoezo01/q2-pod-zh')
+    Card(fw, {b'/mnt/mmc/.q2/store/apps/pod-zh.tag': b'10'})
+    assert state(fw, b'9') == ST_INSTALLED
+    assert state(fw, b'11') == ST_UPDATE
+
+
 def test_a_binary_without_a_tag_is_a_manual_install(fw):
     apps(fw, b'me/foo')
     Card(fw, {b'/mnt/mmc/.foo/q2-foo': b''})

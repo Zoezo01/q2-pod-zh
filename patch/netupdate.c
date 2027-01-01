@@ -288,6 +288,25 @@ int langpack_ver(const char *asset, char *out, unsigned n) {
     return 1;
 }
 
+/* 中文版: 语言包要不要提示更新。语言包的版本是整数（LANGPACK_VERSION），按数值比；只有仓库里的
+ * 版本比卡上新才提示。上游对普通应用按 tag 是否相同判断（不同即更新），语言包改用自己的版本号后，
+ * 本地先装了还没发布的包（如 v5，仓库最新 v4）会被当成「有更新」，反向提示装回旧包。
+ * latest 为空（还没检查过）或非纯数字（少见，按「不同即远端新」）时不下结论。 */
+static int pack_digits(const char *s) {
+    for (; *s; ++s)
+        if (*s < '0' || *s > '9') return 0;
+    return 1;
+}
+static int pack_update(const char *latest, const char *have) {
+    if (!*latest || !strcmp(latest, have)) return 0;
+    if (!*have) return 1;
+    if (pack_digits(latest) && pack_digits(have)) {
+        unsigned la = (unsigned)strlen(latest), lb = (unsigned)strlen(have);
+        return la > lb || (la == lb && strcmp(latest, have) > 0);
+    }
+    return 1;
+}
+
 /* The name of the zip asset shelf_release takes (the first whose name ends in .zip and has room
  * for its bytes), from GitHub's releases/latest JSON; 0 when there is none. */
 static int release_zipname(const char *json, char *out, unsigned n) {
@@ -973,7 +992,7 @@ static void *worker(void *unused) {
 }
 
 static void show(const char *text) {
-    if (nu.label) widget_set_text_utf8(nu.label, text);
+    if (nu.label) theme_set_text(nu.label, text);
 }
 
 /* The row at rest: the newer release a check found, else its own name. */
@@ -1429,7 +1448,10 @@ static int sh_tagged(const shelf_app *a) {
     char path[96], tag[40];
     app_file(path, sizeof path, a->id, ".tag");
     state_read(path, tag, sizeof tag); /* "\n" and the tag */
-    if (tag[1] && (!*a->latest || !strcmp(tag + 1, a->latest))) return ST_INSTALLED;
+    /* 中文版：语言包只看仓库里的版本是否更新（本地装未发布的新包不该提示装回旧包）。 */
+    if (tag[1] && (langpack(a) ? !pack_update(a->latest, tag + 1)
+                               : !*a->latest || !strcmp(tag + 1, a->latest)))
+        return ST_INSTALLED;
     /* A nested removal can fail even after deleting the tag. Keep Remove available then,
      * even if a check found an update or a separate root copy would offer one. */
     snprintf(path, sizeof path, APP_REMOVING, a->id);
@@ -1857,7 +1879,7 @@ static void sh_text(int r) {
         int k = (int)(strstr(apps[i].repo, "/") - apps[i].repo);
         snprintf(s, sizeof s, "%.*s", k < 39 ? k : 39, apps[i].repo);
     }
-    widget_set_text_utf8(widget_get_child(sh.row[r], 1), t);
+    theme_set_text(widget_get_child(sh.row[r], 1), t);
     if (app) store_state(sh.row[r], busy || armed || waits ? -1 : sh_state(i));
     /* 中文版：没有副文字的行（检查更新还没有结果、主题行没有作者）把标题在行内上下居中；
      * 有副文字时仍是原厂的两行布局（标题在上、说明在下）。应用行带图标与状态，由 store_state 排。

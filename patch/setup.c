@@ -110,7 +110,7 @@ static void live(void) {
                                                        : tr("On"));
     else if (!(t = shelf_languages(0, s)))
         t = tr("More Languages…");
-    widget_set_text_utf8(su.live, t);
+    theme_set_text(su.live, t);
 }
 static int live_tick(const void *ctx) {
     live();
@@ -180,7 +180,7 @@ static void shutdown_text(void) {
     char s[96];
     tk_snprintf(s, sizeof s, "%s: %s", tr_key(shutdown_caption),
                 (unsigned)m - 1 < SHUTDOWN_TIMES ? tr_key(shutdown_names[m - 1]) : tr("Off"));
-    widget_set_text_utf8(su.shutdown, s);
+    theme_set_text(su.shutdown, s);
 }
 static int shutdown_click(void *ctx, event_t *event) {
     /* modes run 0 to 10: the unsigned read is the same value */

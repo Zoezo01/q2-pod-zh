@@ -657,7 +657,7 @@ static void al_show(void) {
     char s[96]; /* in any language */
     if (!al.label) return;
     if (!al.thread) {
-        widget_set_text_utf8(al.label, tr(AL_TITLE));
+        theme_set_text(al.label, tr(AL_TITLE));
         return;
     }
     if (al.job.cancel)
@@ -665,7 +665,7 @@ static void al_show(void) {
     else
         snprintf(s, sizeof s, tr("Downloading %d of %d"),
                  al.job.done + (al.job.done < al.job.total), al.job.total);
-    widget_set_text_utf8(al.label, s);
+    theme_set_text(al.label, s);
 }
 
 /* The worker joined, its tracks freed and, with say, its job summed up in a toast; once. */
