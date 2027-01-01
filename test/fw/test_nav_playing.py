@@ -1199,7 +1199,7 @@ def test_sample_rate_moves_around_the_clock_and_clears_when_neither_side_fits(fw
     assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))] and not ui.due('bar_repaint')
     ui.resize(st.bar_state, 140, 30)
     assert frame() == [('44.1k', (320 - STATUS_GAP - 47, 0, 47, 30))]
-    assert len(ui.due('bar_repaint')) == 1
+    assert not ui.due('bar_repaint')  # 中文版：右置后仍在同一位置，无需重绘
     ui.run_all('bar_repaint')
     room(100)
     assert not frame() and len(ui.due('bar_repaint')) == 1
@@ -1464,7 +1464,7 @@ def test_a_new_theme_restyles_the_same_title_without_writing_it_again(fw, st, ui
     sets = len(fw.calls('widget_set_text'))
     theme(fw, st, MODERN, TIMETITLE=0)
     bar_title(fw, bar, top)
-    assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold' and len(ui.due('bar_repaint')) == 1  # 中文版：页面名 16 px 不加粗
+    assert ui.prop(bar.clock, b'style:normal:font_name') != b'bold' and not ui.due('bar_repaint')  # 中文版：页面名 16 px 不加粗，两个主题字重相同无需重绘
     assert len(fw.calls('widget_set_text')) == sets
 
 
