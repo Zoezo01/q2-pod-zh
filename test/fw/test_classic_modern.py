@@ -150,7 +150,7 @@ def test_update_library_s_words_are_in_classic_s_face(fw, world, st):
     fw.mock('fw_pthread_create', lambda *_: 0)
     ui_load(fw, st, b'updatemusic_dialog', win)
     heading, btn = (world[named(world, win, n)].props for n in ('msg_heading', 'btn_no'))
-    assert (heading['style:normal:font_name'], heading['style:normal:font_size']) == ('classic-light', 27)
+    assert (heading['style:normal:font_name'], heading['style:normal:font_size']) == ('classic-light', 16)  # 中文版：标题默认 16 px
     assert (btn['style:normal:font_name'], btn['style:normal:font_size']) == ('classic-light', 21)
     assert [n for n, _ in msg_paint(fw, win).arts if n != 'widget_paint'] == ['flat_msg_note_d']
 

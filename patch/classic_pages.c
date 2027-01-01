@@ -706,7 +706,7 @@ static void *msg_count(void *unused) {
     return 0;
 }
 int msg_counting(void) { return cp.msg_counting == 1; } /* coverflow_home.c's library_counting */
-#define MSG_HEAD_PX 19 /* 中文版：classic-light 回退到 default 后 16 px，默认字号（原 29 偏大） */
+#define MSG_HEAD_PX 16 /* 中文版：消息页标题用默认字号 16 px（原 29，中文字形偏大） */
 #define MSG_HEAD_H 32  /* holds the font */
 #define MSG_LINE_PX 16
 #define MSG_FLAT_HEAD_PX 16 /* 中文版：原 27，标题改用默认字号 16 px */

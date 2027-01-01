@@ -3734,7 +3734,7 @@ def test_about_shows_stock_s_version_and_the_payload_s_after_it_without_stock_s_
     win, view = about(ui, ABOUT)
     fw.mock('stock_about_trampoline', lambda *_: 5)
     assert fw.fn('ringnav_about', C.c_int, C.c_void_p, C.c_void_p)(win, None) == 5
-    version, beta = host.tools_build.VERSION, host.tools_build.BETA
+    version, beta = host.tools_build.RELEASE_TAG, host.tools_build.BETA  # 中文版：About 显示发布点位（如 2.1.7.2）
     assert about_rows(ui, view) == [ABOUT[0], ('FW. Version', host.tools_build.STOCK_VERSION), ('CFW. Version', version + (f' beta {beta}' if beta else '')),
                                     *ABOUT[2:], ('system_prove',), ('Credits',), ('Tips',)]
     assert ui.handler(ui.kids[ui.kids[view][-3]][0], EVT_CLICK)() == 0
