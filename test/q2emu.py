@@ -155,8 +155,6 @@ class Machine:
     def __init__(self, patched=True):
         self.u=Uc(UC_ARCH_MIPS, UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN)
         _loader(patched)(self.u)
-        # Payload text is execute-only; its top page holds the scratch cell.
-        if patched: self.u.mem_protect(BASE,SCRATCH-BASE,5)
         self.u.mem_map(0x1000000,0x200000)
         self.u.mem_map(0x70000000,0x10000)
         self.next=0x1001000; self.nodes={}; self.calls=[]; self.animating=0; self.pressed=0; self.ups=[]
@@ -1595,7 +1593,8 @@ class ClassicPlaylistMachine(PlaylistMachine):
         self.mock('batch_get_selectitem','batch_set_selectitem','batch_init_selectrecord','batch_clear_selectrecord','batch_empty_selectrecord',
                   'batch_set_allselect','batch_delete_file','exportPlayList','list_selectbox_visiable','list_selectbox_value','set_allchoice_img',
                   'widget_layout','widget_set_children_layout','load_localclass_list','navbar_show_playgif','hscroll_label_set_only_focus',
-                  'getFormatString','gif_image_create','widget_add_timer','widget_set_tr_text','image_animation_play','image_animation_pause','navigator_to_with_context')
+                  'getFormatString','gif_image_create','widget_add_timer','widget_set_tr_text','image_animation_play','image_animation_pause','navigator_to_with_context',
+                  'system@GLIBC_2.0')
         self.nav=self.node('view','view_navbar',visible=0); self.nodes[self.nav]['enable']=0; self.word(self.nav+O['W_PARENT'],self.top)
         self.nodes[self.top]['children'].insert(0,self.nav)
         # Stock's page init binds Return as widget_on(win, EVT_KEY_UP, on_common_keyup, win) at 0x4b6194; the bytes and the
@@ -3287,6 +3286,8 @@ def host_render(textures,cases,style=None,paper=None,windows=False,still=False):
 static theme_t t = { .cf = { %s } };
 int client_h(void) { return 290; }
 const theme_t *theme(void) { return &t; }
+const theme_t *motion_theme(void) { return theme(); }
+int card_theme_glass(void) { return 0; }
 #include <stdio.h>
 void coverflow_render(unsigned *, int, int, const unsigned *const[7]);
 int ipod_light(void) { return %d; }
@@ -3643,7 +3644,7 @@ from ipod import imagemagick
 
 # Sub-pages of stock's display_page (navigation.h) and playset_page (settings.c).
 DISPLAY_HOME, DISPLAY_STATUS, DISPLAY_PLAYING, DISPLAY_CHARGING, DISPLAY_TAGS, DISPLAY_KEYBOARD = range(17, 23)
-PLAY_RESUME, PLAY_VOLUME, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY = range(1, 6)
+PLAY_RESUME, PLAY_VOLUME, PLAY_DSE, PLAY_CHANNELS, PLAY_OUTPUT, PLAY_LIBRARY = range(1, 7)
 
 from ipod import AUDIT, VALUE_NAMES
 
@@ -4766,7 +4767,7 @@ class ResumeMachine(QueueMachine):
         elif name=='ftell': ret=self.open[a][2]
         elif name=='fclose':
             path,mode,_,data=self.open.pop(a)
-            if mode in ('wb','ab'): self.files[path]=data
+            if mode in ('wb','ab','a+b'): self.files[path]=data
         elif name=='access': ret=0 if self.text(a) in self.files else -1
         elif name=='time': ret=self.epoch
         elif name=='rename': self.renames+=self.text(b)!=RECORD; self.files[self.text(b)]=self.files.pop(self.text(a))
@@ -5051,12 +5052,14 @@ def fnv1a(b,h=2166136261):
 
 class MonoMachine(QueueMachine):
     def __init__(self):
-        super().__init__(); self.flag=self.alloc(4); self.word(syms['g_equalizer_flag'],1)  # the filter is in
+        super().__init__(); self.flag=self.alloc(8)  # q2crossfeed holds the selection and availability
+        self.word(syms['g_equalizer_flag'],1)  # the filter is in
         for n in ('open','write','rename','mmap','close'): self.handlers[syms[n+'@GLIBC_2.0']]='mono:'+n
     def hook(self,u,address,size,unused):
         name=self.handlers.get(address,'')
         if not name.startswith('mono:'): return super().hook(u,address,size,unused)
-        self.calls.append((name,)); self.returns(self.flag if name=='mono:mmap' else 3 if name=='mono:open' else 4 if name=='mono:write' else 0)
+        self.calls.append((name,))
+        self.returns(self.flag if name=='mono:mmap' else 3 if name=='mono:open' else u.reg_read(UC_MIPS_REG_A2) if name=='mono:write' else 0)
 
 class FailedMapMachine(MonoMachine):
     def hook(self,u,address,size,unused):
@@ -5726,7 +5729,7 @@ def display(config,card=True,sub=1,cls=None,setup=None):
     view=display_page(m,sub)
     return m,view,m.nodes[view]['children']
 def row_text(m,r):  # a row's label; a Classic value row (list_value) reads "title: value"
-    b=m.nodes[m.nodes[r]['children'][0]]; t=m.nodes[b['children'][1]]['text']
+    b=m.nodes[m.nodes[r]['children'][0]]; t=m.nodes[next(row_labels(m,r))]['text']
     v=[m.nodes[k]['text'] for k in b['children'] if m.nodes[k].get('name')=='_setting_value']
     return f'{t}: {v[0]}' if v else t
 # Settings rows (docs/ipod.md#settings). The real stock builders create their rows; the build

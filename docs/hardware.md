@@ -121,3 +121,9 @@ From Shanling, in reply to owners' reports (Q2 Pod Discord, 2026-11-13):
 - [Replacing the battery](battery.md), with Shanling's tips and a step-by-step PDF.
 - [Teardown photo](teardown.jpg).
 - If a Q2 won't start, use Shanling's recovery package ([Restoring stock firmware](../README.md#restoring-stock-firmware)).
+
+### Replacing the Centre button switch
+
+Shanling specifies the [Alps SKSGACE010](https://tech.alpsalpine.com/e/products/detail/SKSGACE010/), a 3.0 × 2.7 × 1.4 mm surface-mount tactile switch. It sits in the middle of the black ring on the wheel side of the main board.
+
+In [Shanling-Frankie's three-minute video](https://drive.google.com/file/d/1Q1HrkmH_PQDooViblYKXZExzCrFHySjE/view?usp=drive_link), the round button cap comes out with the board. The technician lifts off the cap (1:09), desolders the old switch (1:19) and positions the replacement (1:39) before soldering it in place.

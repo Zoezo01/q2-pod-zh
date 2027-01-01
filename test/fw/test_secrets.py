@@ -13,7 +13,8 @@ SOCK = b'/tmp/q2-vault.sock'
 S_IFSOCK, S_IFLNK = 0o140000, 0o120000
 CALL = 'fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fread fw_fclose fw_pthread_mutex_unlock'.split()
 RETIRE = ('fw_pthread_mutex_lock fw_fopen fw_fseek fw_ftell fw_fseek fw_fopen fw_fwrite fw_fread fw_ferror fw_fflush fw_fileno fw_fsync '
-          'fw_fclose fw_fseek fw_fopen fw_fread fw_fwrite fw_fclose fw_fflush fw_fileno fw_fsync fw_fclose fw_rename '
+          'fw_fclose fw___errno_location fw_fseek fw_fopen fw_fseek fw_ftell fw_fread fw_fwrite fw_fclose '
+          'fw_fflush fw_fileno fw_fsync fw_fclose fw_rename '
           'fw_fopen fw_fileno fw_fsync fw_fclose fw_pthread_mutex_unlock '
           'fw_pthread_join').split()
 
@@ -33,6 +34,7 @@ class App:
         fw.mock('fw_connect', self.connect)
         fw.mock('fw_select', lambda *_: 1)
         fw.mock('fw_send', self.send)
+        fw.mock('spot_shut', lambda *_: 0)
         fw.mock('fw_recv', self.recv)
         fw.mock('fw_clock_gettime', self.clock)
 
@@ -214,6 +216,20 @@ def test_logins_the_app_does_not_give_back_as_put_stay_on_the_card(fw, kept):
     assert fw.var('scrobble__up', Up).ask == 0 and strip(fw) == 0 and card.files[INI] == FILE
 
 
+@pytest.mark.parametrize('put, back, ops', [(b'locked\n', lambda copy: b'ok\n' + copy, ['get', 'put']),
+                                            (b'ok\n', lambda copy: b'locked\n', ['get', 'put', 'get']),
+                                            (b'ok\n', lambda copy: b'none\n', ['get', 'put', 'get'])],
+                         ids=['refused', 'locked at the read-back', 'none at the read-back'])
+def test_a_put_the_app_does_not_confirm_leaves_the_logins_on_the_card(fw, put, back, ops):
+    """A refused put isn't read back; an accepted one counts only once the read-back answers ok."""
+    card = Card(fw, {INI: FILE, LOG: HEADER + line()})
+    ini(fw, card)
+    Net(fw)
+    vault = Unsure(fw, lambda op, copy: put if op == b'put' else b'none\n' if copy is None else back(copy))
+    assert Upload(fw).run() == (1, 1, 1) and [op for op, _ in vault.requests] == ops
+    assert fw.var('scrobble__up', Up).ask == 0 and strip(fw) == 0 and card.files[INI] == FILE
+
+
 def test_an_app_that_can_t_open_its_copy_yet_is_asked_again_and_sends_nothing(fw):
     """Any status but ok and none is no answer: the copy may well be there, so the user isn't told to type it again."""
     fw.mock('fw_usleep', lambda *_: 0)
@@ -221,6 +237,50 @@ def test_an_app_that_can_t_open_its_copy_yet_is_asked_again_and_sends_nothing(fw
     ini(fw, card)
     net, vault = Net(fw), Unsure(fw, lambda op, copy: b'locked\n')
     assert Upload(fw).run() == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert len(vault.requests) == 60 and fw.fn('scrobble_missing', C.c_int)() == 2
+
+
+class Raw(App):
+    """A secrets app that answers every request with reply's bytes as they are, no head added."""
+    def __init__(self, fw, reply):
+        super().__init__(fw)
+        self.reply = reply
+
+    def recv(self, fd, buf, n, *_):
+        if self.out is None:
+            _, op, body = self.req.split(b'\n', 2)
+            self.requests.append((op.decode(), body))
+            self.out = self.reply
+        return super().recv(fd, buf, n)
+
+
+@pytest.mark.parametrize('reply', [b'ok\n' + COPY, b'Q2VAULT/2\nok\n' + COPY, b'Q2VAULT/1\nok', b'Q2VAULT/1\nnone'],
+                         ids=['no head', 'another version', 'ok with no newline', 'none with no newline'])
+def test_a_malformed_answer_is_no_answer(fw, reply):
+    fw.mock('fw_usleep', lambda *_: 0)
+    card = Card(fw, {INI: STRIPPED, LOG: HEADER + line()})
+    ini(fw, card)
+    net, vault = Net(fw), Raw(fw, reply)
+    assert Upload(fw).run() == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert len(vault.requests) == 60 and fw.fn('scrobble_missing', C.c_int)() == 2
+
+
+def padded(size):
+    """COPY and a line that names no key, size bytes in all."""
+    return COPY + b'#' * (size - len(COPY) - 1) + b'\n'
+
+
+def test_a_copy_of_2047_bytes_is_taken(fw):
+    """SECRETS_MAX (2048) bytes hold a copy and its NUL."""
+    result, card, net, vault = run(fw, STRIPPED, copy=padded(2047))
+    assert result == (1, 1, 1) and net.forms()[-1]['sk'] == 'SK123' and net.listens()
+    assert [op for op, _ in vault.requests] == ['get', 'get', 'put', 'get'] and vault.copy == COPY  # written anew
+
+
+def test_a_copy_of_2048_bytes_is_no_answer(fw):
+    fw.mock('fw_usleep', lambda *_: 0)
+    result, card, net, vault = run(fw, STRIPPED, copy=padded(2048))
+    assert result == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
     assert len(vault.requests) == 60 and fw.fn('scrobble_missing', C.c_int)() == 2
 
 
@@ -290,6 +350,54 @@ def test_only_a_socket_root_owns_is_asked(fw, mode, uid):
     assert result[:2] == (1, -1) and not fw.calls('fw_connect')
     assert len(sleeps) == 59  # 60 tries, 15 s for an app starting, no wait after the last
     assert fw.fn('scrobble_missing', C.c_int)() == 2  # no answer
+
+
+class Refusing(App):
+    """A secrets app whose socket is there but refuses its first refusals connections."""
+    def __init__(self, fw, refusals, copy=None):
+        super().__init__(fw, copy)
+        self.refusals = refusals
+
+    def connect(self, fd, to, n, *_):
+        answer = super().connect(fd, to, n)
+        self.refusals -= 1
+        return -1 if self.refusals >= 0 else answer
+
+
+def test_a_socket_that_refuses_every_connection_is_no_answer(fw):
+    fw.mock('fw_usleep', lambda *_: 0)
+    card = Card(fw, {INI: STRIPPED, LOG: HEADER + line()})
+    ini(fw, card)
+    net, vault = Net(fw), Refusing(fw, 60, copy=COPY)
+    assert Upload(fw).run() == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert len(fw.calls('fw_connect')) == 60 and len(fw.calls('fw_usleep')) == 59 and not vault.requests
+    assert fw.fn('scrobble_missing', C.c_int)() == 2
+
+
+def test_an_app_that_refuses_the_first_connections_is_asked_until_it_answers(fw):
+    fw.mock('fw_usleep', lambda *_: 0)
+    card = Card(fw, {INI: STRIPPED, LOG: HEADER + line()})
+    ini(fw, card)
+    net, vault = Net(fw), Refusing(fw, 3, copy=COPY)
+    assert Upload(fw).run() == (1, 1, 1) and net.forms()[-1]['sk'] == 'SK123' and net.listens()
+    assert [op for op, _ in vault.requests] == ['get', 'get']  # before the upload, and after it: the same, no put
+    assert len(fw.calls('fw_connect')) == 5 and len(fw.calls('fw_usleep')) == 3
+
+
+class Cut(App):
+    """A secrets app whose answer ends in a read error where the connection's end should be."""
+    def recv(self, fd, buf, n, *_):
+        return super().recv(fd, buf, n) or -1
+
+
+def test_an_answer_cut_by_a_read_error_is_no_answer(fw):
+    """The copy came whole, but not the end of the connection: nothing of it is used."""
+    fw.mock('fw_usleep', lambda *_: 0)
+    card = Card(fw, {INI: STRIPPED, LOG: HEADER + line()})
+    ini(fw, card)
+    net, vault = Net(fw), Cut(fw, COPY)
+    assert Upload(fw).run() == (1, -1, 0) and not net.requests and card.files[LOG] == HEADER + line()
+    assert len(vault.requests) == 60 and fw.fn('scrobble_missing', C.c_int)() == 2
 
 
 # Remove.

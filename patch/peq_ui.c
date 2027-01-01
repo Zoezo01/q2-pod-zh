@@ -92,9 +92,9 @@ enum {
 };
 /* clang-format off */
 enum { BACK = 1000, APPLY, RESET, BYPASS, PER_OUTPUT, MENU, IMPORT, SAVE, ENABLE, TYPE, RAISE, LOWER, TYPED, CHANNEL, STEP,
-       YES, CANCEL, DELETE, BALANCE, PREAMP, GAIN, STEREO_WIDTH, /* pickers in picks[] order */
+       YES, CANCEL, DELETE, BALANCE, PREAMP, GAIN, STEREO_WIDTH, AUTO_BIAS, /* pickers in picks[] order */
        FREQUENCY, QUALITY, /* and these two the value menu */ KEYBOARD, STOCK, FILE_PREV, FILE_NEXT, RENAME, NAMED, IMPORT_ALL, EXPORT,
-       OUTPUT_GAIN, CROSSFEED, SURROUND, UPDATE_PRESET, RETRY_OUTPUT, WIDTH_MODE, DYNAMICS };
+       OUTPUT_GAIN, CROSSFEED, SURROUND, UPDATE_PRESET, RETRY_OUTPUT, WIDTH_MODE, DYNAMICS, DSE_PRESET };
 /* clang-format on */
 #define FILE_PAGE 128
 #define GRAPH_W (375 - 2 * PEQ_GRAPH_X)
@@ -127,11 +127,15 @@ static struct {
 } ui __attribute__((section(".scratch")));
 
 static const int steps[] = { 1, 10, 100, 1000 };
-/* Row i is first + step * i. Preamp's row 0 is Auto, Stereo Width's is Keep current. */
+/* Row i is first + step * i. Row 0 is Auto for Preamp and Keep current for both width pickers. */
 static const struct {
     double first, step;
     int rows;
-} picks[] = { { -12, 0.5, 49 }, { 12.5, -0.5, 74 }, { 24, -0.5, 97 }, { 0, 1, WIDTH_STEPS + 1 } };
+} picks[] = { { -12, 0.5, 49 },
+              { 12.5, -0.5, 74 },
+              { 24, -0.5, 97 },
+              { 0, 1, WIDTH_STEPS + 1 },
+              { 0, 1, BIAS_STEPS + 1 } };
 /* Simple, 3EQ (docs/internals.md#3eq): Low, Mid and High, -6 to +6 dB in 0.5 dB steps, on a view
  * that e3_paint draws: the switch, Presets and Reset (R) under the tabs, then a slider per band
  * over a 0 dB line. The wheel moves between the tabs and the six; Centre flips the switch, opens
@@ -440,6 +444,29 @@ static const double *autos(void) {
 static double *picked(void) {
     return (double *[]){ &ui.draft.balance, &ui.draft.preamp,
                          &ui.draft.bands[ui.band].gain }[ui.pick - BALANCE];
+}
+
+static int width_row(int pick) {
+    int choice = pick == AUTO_BIAS ? preset_bias(&ui.candidate) : ui.candidate.width;
+    if (!choice) return 0;
+    return 1 + (pick == AUTO_BIAS ? BIAS_MAX + bias_points(choice - 1) : width_step(choice - 1));
+}
+
+/* Studio and Spatial still select Auto when Smart Width cycles back to Keep current. */
+static void set_preset_width(int smart, int bias) {
+    ui.candidate.width_mode = (unsigned char)smart;
+    if (preset_auto(&ui.candidate)) ui.candidate.width_mode |= bias << PRESET_BIAS_SHIFT;
+}
+
+static void width_choice(char *text, unsigned size, int pick, int row) {
+    if (!row)
+        snprintf(text, size, "%s", tr("Keep current"));
+    else if (pick == STEREO_WIDTH)
+        snprintf(text, size, "%d%%", width_percent(width_id(row - 1)));
+    else {
+        int points = row - 1 - BIAS_MAX;
+        snprintf(text, size, points > 0 ? "+%d" : "%d", points);
+    }
 }
 
 /* The value menu's edit closed with new text: apply it if it is a number (clamped like
@@ -785,6 +812,7 @@ static void save_candidate(int replace) {
         ui.draft.output_gain = ui.candidate.output_gain;
         ui.draft.crossfeed = ui.candidate.crossfeed;
         ui.draft.surround = ui.candidate.surround;
+        ui.draft.room = ui.candidate.room;
         ui.draft.width = ui.candidate.width;
         ui.draft.width_mode = ui.candidate.width_mode;
         ui.draft.dynamics = ui.candidate.dynamics;
@@ -803,8 +831,8 @@ static const char *apply(int on) {
     if (!eq_edit(&s)) return tr("Apply failed; active EQ unchanged");
     s.peq = ui.draft;
     /* Only named presets need these choices. Older readers of the active
-     * and per-output EQ include both bytes in the Auto preamp word. */
-    s.peq.width_mode = s.peq.dynamics = 0;
+     * and per-output EQ include these bytes in the Auto preamp word. */
+    s.peq.room = s.peq.width_mode = s.peq.dynamics = 0;
     if (on) s.peq.bypass = s.hold = 0;
     if (!s.peq.bypass) s.mode = EQ_PEQ; /* the draft shows On only while PEQ plays */
     if (!eq_commit(&s)) return tr("Apply failed; active EQ unchanged");
@@ -856,7 +884,7 @@ static int step_back(void) {
     if (ui.screen == CONFIRM)
         ui.screen = ui.previous;
     else if (ui.screen == PICK)
-        ui.screen = ui.pick == GAIN ? BAND : ui.pick == STEREO_WIDTH ? SAVES : HOME;
+        ui.screen = ui.pick == GAIN ? BAND : ui.pick >= STEREO_WIDTH ? SAVES : HOME;
     else if (ui.screen == ADJUST)
         ui.screen = BAND;
     else if (ui.screen == NAMING)
@@ -905,8 +933,12 @@ static void row_chosen(int id, peq_band *b) {
         ui.channel = 0;
         ui.screen = BAND;
     } else if (ui.screen == PICK && id < picks[ui.pick - BALANCE].rows) {
-        if (ui.pick == STEREO_WIDTH) {
-            ui.candidate.width = id ? (unsigned char)(width_id(id - 1) + 1) : 0;
+        if (ui.pick >= STEREO_WIDTH) {
+            if (ui.pick == AUTO_BIAS) {
+                int bias = id ? bias_id(id - 1 - BIAS_MAX) + 1 : 0;
+                set_preset_width(preset_smart(&ui.candidate), bias);
+            } else
+                ui.candidate.width = id ? (unsigned char)(width_id(id - 1) + 1) : 0;
             ui.screen = SAVES;
             return;
         }
@@ -1018,7 +1050,7 @@ static int action(void *ctx, event_t *event) {
         ui.screen = RENAMES;
     else if (id == NAMED)
         rename_preset();
-    else if (id >= BALANCE && id <= STEREO_WIDTH) {
+    else if (id >= BALANCE && id <= AUTO_BIAS) {
         ui.pick = id;
         ui.screen = PICK;
     } else if (id == FREQUENCY || id == QUALITY) {
@@ -1038,10 +1070,18 @@ static int action(void *ctx, event_t *event) {
         ui.candidate.surround = ui.candidate.surround == SURROUND_PAUSED + 1
                                     ? SURROUND_ON + 1
                                     : (ui.candidate.surround + 1) % 3;
-    else if (id == WIDTH_MODE)
-        ui.candidate.width_mode = (ui.candidate.width_mode + 1) % 3;
+    else if (id == DSE_PRESET) {
+        int room = ui.candidate.room - 1;
+        ui.candidate.room = room == ROOM_DIRECT    ? ROOM_STUDIO + 1
+                            : room == ROOM_STUDIO  ? ROOM_SPATIAL + 1
+                            : room == ROOM_SPATIAL ? 0
+                                                   : ROOM_DIRECT + 1;
+        set_preset_width(preset_smart(&ui.candidate), preset_bias(&ui.candidate));
+    } else if (id == WIDTH_MODE)
+        set_preset_width((preset_smart(&ui.candidate) + 1) % (SMART_MODES + 1),
+                         preset_bias(&ui.candidate));
     else if (id == DYNAMICS)
-        ui.candidate.dynamics = (ui.candidate.dynamics + 1) % (DYNAMICS_LEVELS + 1);
+        ui.candidate.dynamics = (unsigned char)(next_dynamics(ui.candidate.dynamics - 1, 1) + 1);
     else if (id == UPDATE_PRESET) {
         snprintf(ui.destination, sizeof(ui.destination), PEQ_SAVED "/%s.peq", ui.name);
         save_candidate(0);
@@ -1215,10 +1255,8 @@ static int screen_rows(widget_t *view, int rh, int fresh, int *offset) {
     } else if (ui.screen == PICK) {
         for (int i = 0; i < picks[ui.pick - BALANCE].rows; ++i) {
             double v = picks[ui.pick - BALANCE].first + picks[ui.pick - BALANCE].step * i;
-            if (ui.pick == STEREO_WIDTH && !i)
-                snprintf(text, sizeof(text), "%s", tr("Keep current"));
-            else if (ui.pick == STEREO_WIDTH)
-                snprintf(text, sizeof(text), "%d%%", width_percent(width_id(i - 1)));
+            if (ui.pick >= STEREO_WIDTH)
+                width_choice(text, sizeof(text), ui.pick, i);
             else if (ui.pick == BALANCE && i == 24)
                 snprintf(text, sizeof(text), "%s", tr("Centre"));
             else if (ui.pick == BALANCE) /* L 12.0 dB to R 12.0 dB */
@@ -1249,36 +1287,34 @@ static int screen_rows(widget_t *view, int rh, int fresh, int *offset) {
         static const char *const levels[] = { N_("Crossfeed: Off"), N_("Crossfeed: Low"),
                                               N_("Crossfeed: Medium"), N_("Crossfeed: High") };
         unsigned gain = ui.candidate.output_gain, feed = ui.candidate.crossfeed;
-        unsigned room = ui.candidate.surround;
-        const char *level = feed > 1 && room == SURROUND_ON + 1 ? tr("Paused")
-                            : feed                              ? tr(levels[feed - 1])
-                                                                : tr("Keep current");
+        unsigned dse = ui.candidate.surround, room = ui.candidate.room;
+        const char *level = feed > 1 && dse == SURROUND_ON + 1 ? tr("Paused")
+                            : feed                             ? tr(levels[feed - 1])
+                                                               : tr("Keep current");
         const char *end = feed ? strstr(level, ": ") : 0;
         row_dim(view, n++, tr("Output gain"),
                 gain ? tr_key(gain == 1 ? "gain_low" : "gain_high") : tr("Keep current"),
                 OUTPUT_GAIN, 0);
         row_dim(view, n++, tr("Crossfeed"), end ? end + 2 : level, CROSSFEED, 0);
-        row_dim(view, n++, tr("Realistic Surround"),
-                !room                     ? tr("Keep current")
-                : room == 1               ? tr("Off")
-                : room == SURROUND_ON + 1 ? tr("On")
-                                          : tr("Paused"),
+        row_dim(view, n++, tr("DSE"),
+                !dse                     ? tr("Keep current")
+                : dse == 1               ? tr("Off")
+                : dse == SURROUND_ON + 1 ? tr("On")
+                                         : tr("Paused"),
                 SURROUND, 0);
-        if (ui.candidate.width)
-            snprintf(value, sizeof(value), "%d%%", width_percent(ui.candidate.width - 1));
-        row_dim(view, n++, tr("Stereo Width"), ui.candidate.width ? value : tr("Keep current"),
-                STEREO_WIDTH, INTO);
-        unsigned mode = ui.candidate.width_mode, dynamics = ui.candidate.dynamics;
+        row_dim(view, n++, tr("Presets"), room ? dse_preset_name(room - 1) : tr("Keep current"),
+                DSE_PRESET, 0);
+        width_choice(value, sizeof(value), STEREO_WIDTH, width_row(STEREO_WIDTH));
+        row_dim(view, n++, tr("Stereo Width"), value, STEREO_WIDTH, INTO);
+        unsigned mode = preset_smart(&ui.candidate), dynamics = ui.candidate.dynamics;
         row_dim(view, n++, tr("Smart Width"),
-                !mode       ? tr("Keep current")
-                : mode == 1 ? tr("Off")
-                            : tr("On"),
-                WIDTH_MODE, 0);
+                mode ? smart_width_name(mode - 1) : tr("Keep current"), WIDTH_MODE, 0);
+        if (preset_auto(&ui.candidate)) {
+            width_choice(value, sizeof(value), AUTO_BIAS, width_row(AUTO_BIAS));
+            row_dim(view, n++, tr("Auto Width Bias"), value, AUTO_BIAS, INTO);
+        }
         row_dim(view, n++, tr("Dynamics"),
-                !dynamics       ? tr("Keep current")
-                : dynamics == 1 ? tr("Off")
-                                : tr_key(dynamics == 2 ? "gain_low" : "gain_high"),
-                DYNAMICS, 0);
+                dynamics ? dynamics_name(dynamics - 1) : tr("Keep current"), DYNAMICS, 0);
         if (ui.from_file) row_dim(view, n++, tr("Update"), ui.name, UPDATE_PRESET, LONG);
         for (int i = 0; i < 10; ++i) {
             snprintf(value, sizeof(value), "Manual %02d", i + 1);
@@ -1336,6 +1372,8 @@ static void title_text(char *text, unsigned size) {
         snprintf(text, size, tr("Band %d Gain"), ui.band + 1);
     else if (ui.screen == PICK && ui.pick == STEREO_WIDTH)
         snprintf(text, size, "%s", tr("Stereo Width"));
+    else if (ui.screen == PICK && ui.pick == AUTO_BIAS)
+        snprintf(text, size, "%s", tr("Auto Width Bias"));
     else if (ui.screen == PICK)
         snprintf(text, size, "%s", ui.pick == PREAMP ? tr("Preamp") : tr("Balance"));
     else if (has_file_rows() && ui.count > FILE_PAGE)
@@ -1407,9 +1445,7 @@ static int render(const void *unused) {
     } else if (ui.screen ==
                PICK) { /* opens on the nearest row to the current value (Auto if on it), centred */
         int last = picks[ui.pick - BALANCE].rows - 1;
-        double v = ui.pick != STEREO_WIDTH ? *picked()
-                   : ui.candidate.width    ? width_step(ui.candidate.width - 1) + 1
-                                           : 0;
+        double v = ui.pick >= STEREO_WIDTH ? width_row(ui.pick) : *picked();
         double r = (v - picks[ui.pick - BALANCE].first) / picks[ui.pick - BALANCE].step + 0.5;
         selection = r < 0 ? 0 : r > last ? last : (int)r;
         if (ui.pick == PREAMP && on_auto())
@@ -1421,7 +1457,8 @@ static int render(const void *unused) {
         offset = offset < 0 ? 0 : offset > (last + 1) * rh - rows ? (last + 1) * rh - rows : offset;
         /* clang-format on */
     } else if (ui.screen == SAVES && ui.rendered == PICK) {
-        selection = 3; /* back on Stereo Width */
+        selection = ui.pick == AUTO_BIAS ? 6 : 4;
+        if ((selection + 1) * rh > rows) offset = (selection + 1) * rh - rows;
     } else if (ui.screen == CONFIRM) {
         /* Cancel, as every confirm opens: a second Centre deletes or replaces nothing */
         selection = 1;
@@ -1677,12 +1714,14 @@ static void page_load(void) {
     load(&s);
     if (ui.applied[0]) {
         /* Keep the preset's choices for Update while its curve still matches. */
+        ui.draft.room = ui.named.room;
         ui.draft.width_mode = ui.named.width_mode;
         ui.draft.dynamics = ui.named.dynamics;
         ui.named.bypass = ui.draft.bypass;
         /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): no padding in peq_preset */
         if (memcmp(&ui.draft, &ui.named, sizeof(ui.named))) {
             ui.applied[0] = 0;
+            ui.draft.room = s.peq.room;
             ui.draft.width_mode = s.peq.width_mode;
             ui.draft.dynamics = s.peq.dynamics;
         }
@@ -1696,7 +1735,7 @@ static void page_load(void) {
         ui.recall = 0;
         /* A replacement awaiting confirmation belongs to the previous draft. */
         if (ui.screen == CONFIRM && ui.previous == SAVES) ui.screen = SAVES;
-        if (ui.screen == PICK && ui.pick == STEREO_WIDTH) ui.screen = SAVES;
+        if (ui.screen == PICK && ui.pick >= STEREO_WIDTH) ui.screen = SAVES;
         if (ui.screen == SAVES) ui.candidate = ui.draft;
     }
     if (output) {

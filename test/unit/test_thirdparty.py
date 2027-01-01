@@ -135,6 +135,44 @@ class Download(io.BytesIO):
         return super().read(*args)
 
 
+def test_fetch_stops_a_download_past_its_limit(monkeypatch, cache):
+    """A mirror that never stops sending: the limit's bytes at most reach the disk, and none stay there."""
+    monkeypatch.setattr(thirdparty, 'FETCH_MAX', 3 << 20)
+    part, most = cache/'dl/pkg.tar.gz.part', []
+
+    class Endless(io.BytesIO):
+        def read(self, n=-1, /):
+            most.append(part.stat().st_size)
+            assert len(most) < 10, 'it goes on past the limit'
+            return bytes(n)
+    monkeypatch.setattr(thirdparty.urllib.request, 'urlopen', lambda url, timeout: Endless())
+    with pytest.raises(SystemExit) as e:
+        thirdparty.fetch('https://x.invalid/pkg.tar.gz', 'digest', 'pkg.tar.gz')
+    assert e.value.code == 'thirdparty: https://x.invalid/pkg.tar.gz is over 3 MB'
+    assert max(most) <= 3 << 20 and list((cache/'dl').iterdir()) == []
+
+
+def test_fetch_takes_a_download_of_exactly_its_limit(server, cache, monkeypatch):
+    files, _ = server
+    data = files['https://x.invalid/pkg.tar.gz'] = bytes(range(256)) * 4096 * 2  # two blocks
+    monkeypatch.setattr(thirdparty, 'FETCH_MAX', len(data))
+    path = thirdparty.fetch('https://x.invalid/pkg.tar.gz', hashlib.sha256(data).hexdigest(), 'pkg.tar.gz')
+    assert path.read_bytes() == data
+
+
+def test_a_download_that_breaks_off_leaves_nothing_and_the_file_already_there(monkeypatch, cache):
+    class Broken(io.BytesIO):
+        def read(self, n=-1, /):
+            if self.tell(): raise ConnectionResetError('gone')
+            return super().read(n)
+    monkeypatch.setattr(thirdparty.urllib.request, 'urlopen', lambda url, timeout: Broken(b'half'))
+    (cache/'dl').mkdir(parents=True)
+    (cache/'dl/pkg.tar.gz').write_bytes(b'old')
+    with pytest.raises(ConnectionResetError):
+        thirdparty.fetch('https://x.invalid/pkg.tar.gz', 'digest', 'pkg.tar.gz')
+    assert [p.name for p in (cache/'dl').iterdir()] == ['pkg.tar.gz'] and (cache/'dl/pkg.tar.gz').read_bytes() == b'old'
+
+
 @pytest.fixture
 def server(monkeypatch, cache):
     """urlopen's stand-in: the bytes each URL serves, and the URLs asked for."""
@@ -319,6 +357,14 @@ def test_env_with_dependencies(env, monkeypatch):
     assert v['LDFLAGS'] == ' '.join(f'-L/dep/{d}/usr/lib -Wl,-rpath-link,/dep/{d}/usr/lib' for d in ('mbedtls', 'zlib', 'openssl', 'libnl'))
     assert v['PKG_CONFIG_LIBDIR'] == ':'.join(f'/dep/{d}/usr/lib/pkgconfig' for d in ('mbedtls', 'zlib', 'openssl', 'libnl'))
     assert v['PKG_CONFIG_SYSROOT_DIR'] == ''
+
+
+def test_every_component_is_compiled_with_the_stack_guard(env, calls):
+    """By each way flags reach a compiler: CC, OpenSSL's Configure (its CFLAGS and CC are set bare) and busybox's EXTRA_CFLAGS."""
+    guard, src, stage, log = '-fstack-protector-strong', pathlib.Path('/src'), pathlib.Path('/stage'), pathlib.Path('/log')
+    assert guard in env.cc.split() and guard in env.vars['CC'].split()
+    thirdparty.build_openssl(src, stage, env, log)
+    assert guard in calls[0][0]
 
 
 def test_env_without_dependencies_hides_the_hosts_pkg_config(monkeypatch):

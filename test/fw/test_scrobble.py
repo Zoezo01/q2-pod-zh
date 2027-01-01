@@ -267,7 +267,7 @@ def test_a_listen_starts_the_log_with_its_header_once_under_the_lock(fw):
     assert card.files[LOG] == HEADER + first + second
     names = [n for n, _ in fw.calls() if n in ('fw_pthread_mutex_lock', 'fw_fopen', 'fw_fclose', 'fw_pthread_mutex_unlock')]
     assert names == ['fw_pthread_mutex_lock', 'fw_fopen', 'fw_fclose', 'fw_pthread_mutex_unlock'] * 2
-    assert {m for p, m in card.opened} == {'ab'}
+    assert {m for p, m in card.opened} == {'a+b'}
 
 
 @pytest.mark.parametrize('path', (LOG, ROOT_LOG))
@@ -321,6 +321,35 @@ def test_a_listen_the_card_takes_only_part_of_leaves_the_log_as_it_was(fw, fail)
     card.fail.clear()
     assert append(second, len(second)) == 1 and card.files[LOG] == HEADER + first + second
     assert len(fw.calls('fw_pthread_mutex_lock')) == len(fw.calls('fw_pthread_mutex_unlock')) == 2
+
+
+@pytest.mark.parametrize('cut, sent', [(1, 2), (2, 2), (20, 1)], ids=['newline', 'last tab', 'middle'])
+def test_a_listen_is_a_line_of_its_own_whatever_the_log_ended_with(fw, cut, sent):
+    """A power cut, or an editor on a computer, leaves the last line without its end: it is ended first, so the listen
+    after it is read, and one that lacked nothing else still counts."""
+    first, second = line(title='One'), line(title='Two')
+    log = HEADER + first[:-cut]
+    card = Card(fw, {LOG: log})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+    assert append(second, len(second)) == 1 and card.files[LOG] == log + b'\n' + second and not card.open
+    assert append(second, len(second)) == 1 and card.files[LOG] == log + b'\n' + second * 2  # ended once
+    result, card, net = upload(fw, log + b'\n' + second, LB_ONLY)
+    assert result == (1, 1, sent)
+
+
+def test_a_log_whose_last_line_can_t_be_ended_is_left_as_it_was(fw):
+    first, second = line(title='One'), line(title='Two')
+    card = Card(fw, {LOG: HEADER + first[:-1]})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+    for fault in f'write:{LOG}', 'close':
+        card.fail = {fault}
+        assert append(second, len(second)) == 0 and card.files[LOG] == HEADER + first[:-1], fault
+    card.fail = set()
+    fw.mock('fw_fwrite', lambda data, size, n, f, *_: card.fwrite(data, size, n, f) if size * n > 1 else 0)  # its end alone
+    assert append(second, len(second)) == 0 and card.files[LOG] == HEADER + first[:-1]
+    fw.mock('fw_fwrite', card.fwrite)
+    fw.mock('fw_fread', lambda *_: 0)  # its last byte can't be read: taken as whole, as before
+    assert append(second, len(second)) == 1 and card.files[LOG] == HEADER + first[:-1] + second
 
 
 @pytest.mark.parametrize('files', ({}, {LOG: b''}), ids=('missing', 'empty'))
@@ -768,6 +797,69 @@ def test_a_listen_logged_during_a_refused_batch_follows_it_on_retry(fw):
     assert batches[2] == batches[1] + [(1700000051, 'Latest', 'Song', 'Album')]
 
 
+@pytest.mark.parametrize('cut', [0, 4096, 'growth'])
+def test_a_mismatch_copying_unsent_bytes_leaves_both_logs_alone(fw, cut):
+    prefix, previous = HEADER + line(), line('Previous')
+    card = Card(fw, {LOG: prefix + b'a' * 4097, LOG + '.sent': previous})
+
+    def read(out, size, count, f, *_):
+        path, at, _ = card.open[f]
+        if path == LOG and at >= len(prefix):
+            if cut == 'growth' and at == len(prefix):
+                card.files[LOG] += b'b'
+            elif at - len(prefix) == cut:
+                return 0  # EOF without ferror, possibly after one full buffer
+        return card.fread(out, size, count, f)
+
+    fw.mock('fw_fread', read)
+    assert fw.fn('scrobble__retire', C.c_int, C.c_uint)(len(prefix)) == 0
+    expected = prefix + b'a' * 4097 + (b'b' if cut == 'growth' else b'')
+    assert card.files == {LOG: expected, LOG + '.sent': previous}
+    assert (LOG + '.sent', 'ab') not in card.opened and not card.open
+
+
+def test_short_reads_that_copy_the_whole_unsent_listen_still_retire_the_batch(fw):
+    first, pending = line(), line('Pending')
+    prefix = HEADER + first
+    card = Card(fw, {LOG: prefix + pending})
+
+    def read(out, size, count, f, *_):
+        if card.open[f][1] >= len(prefix):
+            count = min(count, 7)
+        return card.fread(out, size, count, f)
+
+    fw.mock('fw_fread', read)
+    assert fw.fn('scrobble__retire', C.c_int, C.c_uint)(len(prefix)) == 1
+    assert card.files == {LOG: HEADER + pending, LOG + '.sent': first}
+
+
+def test_a_listen_added_during_upload_survives_an_early_eof_and_retry(fw):
+    config(fw, LB_ONLY)
+    first, latest = line('First'), line('Latest', time='1700000001')
+    card = Card(fw, {LOG: HEADER + first})
+    append = fw.fn('scrobble_append', C.c_int, C.c_char_p, C.c_uint)
+
+    def reply(url, body):
+        if len(net.requests) == 1:
+            append(latest, len(latest))
+        return Net.ok(url, body)
+
+    def read(out, size, count, f, *_):
+        if card.open[f][:2] == [LOG, len(HEADER + first)] and card.files[LOG].endswith(latest):
+            return 0
+        return card.fread(out, size, count, f)
+
+    net, job = Net(fw, reply), Upload(fw)
+    fw.mock('fw_fread', read)
+    assert job.run() == (1, -1, 1)
+    assert card.files == {LOG: HEADER + first + latest}
+    fw.mock('fw_fread', card.fread)
+    assert job.run() == (1, 1, 2)
+    assert net.listens() == [[(1700000000, 'First', 'Song', 'Album')],
+                             [(1700000000, 'First', 'Song', 'Album'), (1700000001, 'Latest', 'Song', 'Album')]]
+    assert card.files == {LOG: HEADER, LOG + '.sent': first + latest}
+
+
 @pytest.mark.parametrize('fail', ('eof', 'close'))
 def test_a_sent_list_that_fails_midway_keeps_the_whole_log(fw, fail):
     """The log's second read stops short of what was uploaded, or .sent's last write fails: nothing is dropped."""
@@ -783,7 +875,36 @@ def test_a_sent_list_that_fails_midway_keeps_the_whole_log(fw, fail):
         return -1 if path.endswith('.sent') else 0
     fw.mock(*(('fw_fread', fread) if fail == 'eof' else ('fw_fclose', fclose)))
     assert fw.fn('scrobble__retire', C.c_int, C.c_uint)(len(log)) == 0
-    assert card.files[LOG] == log and LOG + '.tmp' not in card.files
+    assert card.files == {LOG: log}
+
+
+@pytest.mark.parametrize('fault', ['read', 'write', 'rename'])
+@pytest.mark.parametrize('previous', [None, b'', line('Already sent')])
+def test_a_failed_retirement_rolls_back_the_archive_before_retry(fw, fault, previous):
+    config(fw, LB_ONLY)
+    rows = b''.join(line(f'Artist{i}', 'T' * 80, time=str(1700000000 + i)) for i in range(45))
+    log, archive = HEADER + rows, LOG + '.sent'
+    before = {LOG: log}
+    if previous is not None:
+        before[archive] = previous
+    card = Card(fw, before)
+    Net(fw)
+    job = Upload(fw)
+
+    def read(out, size, count, f, *_):
+        if card.open[f][:2] == [LOG, 4096] and any(v[0] == archive for v in card.open.values()):
+            return 0  # the first piece has already ended partway through a listen
+        return card.fread(out, size, count, f)
+
+    if fault == 'read':
+        fw.mock('fw_fread', read)
+    else:
+        card.fail.add('rename' if fault == 'rename' else f'write+:{archive}')
+    assert job.run() == (1, -1, 45) and card.files == before and not card.open
+    fw.mock('fw_fread', card.fread)
+    card.fail.clear()
+    assert job.run() == (1, 1, 45)
+    assert card.files == {LOG: HEADER, archive: (previous or b'') + rows}
 
 
 def at_most(size):
@@ -914,7 +1035,7 @@ def test_the_log_is_replaced_only_once_both_its_files_are_on_the_card(fw, file, 
             card.fclose(f)
         return -failed
     fw.mock(call, step)
-    assert Upload(fw).run() == (1, -1, 1) and card.files[LOG] == log and LOG + '.tmp' not in card.files
+    assert Upload(fw).run() == (1, -1, 1) and card.files == {LOG: log}
 
 
 def test_the_rewrite_holds_the_lock_and_writes_the_new_log_before_sent(fw):
@@ -965,6 +1086,28 @@ def test_link_last_fm_shows_its_code_once_stock_made_it(fw, made, said):
     fw.mock('widget_set_text_utf8', lambda w, s, *_: text.__setitem__(w, C.string_at(s).decode()))
     assert fw.fn('lastfm_link__link_poll', C.c_int, C.c_void_p)(None) == 0
     assert text[79] == said and fm.token == (b'tok' if made > 0 else b'')
+
+
+@pytest.mark.parametrize('failing, answer, made', [
+    ('fw_open', -1, 0),  # the name is taken or /tmp is full: stock must not write to a file that isn't ours
+    ('fw_close', -1, 0),
+    ('widget_load_image', 1, 1),  # the PNG is written, but the page can't load it
+], ids=['not created', 'not closed', 'not loaded'])
+def test_link_last_fm_offers_retry_when_its_code_file_cannot_be_made_or_loaded(fw, failing, answer, made):
+    """The code's PNG is claimed first (an exclusive create, then closed) so stock writes only a file of ours, then
+    made and loaded. Whichever step fails, the page says so and offers Retry, and drops the request token it couldn't
+    show: Retry asks for a new one."""
+    fm = fw.var('lastfm_link__fm', Fm)
+    fm.page, fm.code, fm.status, fm.button, fm.finished, fm.api, fm.token = 77, 78, 79, 80, 1, b'key', b'tok'
+    text = {}
+    fw.mock('window_manager_get_top_window', lambda *_: 77)
+    fw.mock('fw_open', lambda *_: 5)
+    fw.mock('toolsMakeQrcode', lambda *_: 1)
+    fw.mock(failing, lambda *_: answer)
+    fw.mock('widget_set_text_utf8', lambda w, s, *_: text.__setitem__(w, C.string_at(s).decode()))
+    assert fw.fn('lastfm_link__link_poll', C.c_int, C.c_void_p)(None) == 0
+    assert (text[79], text[80], fm.token) == ('Could not display the code', 'Retry', b'')
+    assert len(fw.calls('toolsMakeQrcode')) == made
 
 
 SAVED = [(INI, 'LASTFM', 'SESSION_KEY', 'new')]
@@ -1125,6 +1268,47 @@ def test_centre_asks_only_while_lit_and_dark_goes_on_to_wake_the_screen(fw, lit)
     assert len(link.threads) == link.fm.running == lit  # Checking approval's request, lit only
 
 
+@pytest.mark.parametrize('key, answer, leaves', [(O['KEY_RETURN'], 11, 1), (O['KEY_NEXT'], 0, 0)],
+                         ids=['return', 'wheel'])
+def test_return_leaves_the_page_and_the_wheel_is_left_to_stock(fw, key, answer, leaves):
+    """With the screen on, Return's release leaves the page (11, STOP) and the wheel's goes on (0) to stock. Neither
+    asks Last.fm for anything."""
+    fw.var('g_backlight_status', C.c_ubyte).value = 1
+    link = Link(fw, PAIR, running=0, finished=0, session=b'')
+    fw.mock('navigator_back', lambda *_: 0)
+    event = (C.c_uint * 16)()
+    event[O['EVENT_KEY'] // 4] = key
+    assert fw.fn('lastfm_link__link_key', C.c_int, C.c_void_p, C.c_void_p)(None, event) == answer
+    assert len(fw.calls('navigator_back')) == leaves
+    assert not link.threads and link.fm.running == 0
+
+
+@pytest.mark.parametrize('timer, started, removed', [(5, 1, [5]), (0, 0, [])], ids=['no thread', 'no timer'])
+def test_a_request_that_cannot_start_offers_retry_and_leaves_no_timer_behind(fw, timer, started, removed):
+    """Retry or Done with no thread to ask Last.fm on (pthread_create refused) or no timer to hear its answer
+    (timer_add gave 0): the page says it failed and offers Retry, and a poll timer already added is taken off again,
+    as no answer is coming. No thread is started without a timer."""
+    link = Link(fw, PAIR, running=0, session=b'')
+    fw.mock('timer_add', lambda *_: timer)
+    fw.mock('fw_pthread_create', lambda *_: 11)  # EAGAIN
+    assert fw.fn('lastfm_link__proceed', C.c_int, C.c_void_p, C.c_void_p)(None, None) == 0
+    assert link.shown() == ('Last.fm link failed', 'Retry') and link.fm.running == 0
+    assert len(fw.calls('fw_pthread_create')) == started
+    assert [a[0] for _, a in fw.calls('timer_remove')] == removed
+
+
+@pytest.mark.parametrize('opening', [True, False], ids=['opening', 'retry'])
+def test_link_last_fm_without_a_wifi_signal_says_so_and_starts_nothing(fw, opening):
+    """Opening the page, and Retry or Done on it, need the link: with no signal the toast says to connect first, and
+    no page opens, no timer is added and no request starts."""
+    link = Link(fw, PAIR, page=None if opening else 77, running=0, session=b'')
+    fw.mock('get_wifisignal', lambda *_: 0)
+    entry = fw.fn('lastfm_link' if opening else 'lastfm_link__proceed', C.c_int, C.c_void_p, C.c_void_p)
+    assert entry(None, None) == 0
+    assert link.toasts == ['Connect to Wi-Fi first'] and link.shown() == (None, None)
+    assert not fw.calls('window_create') and not fw.calls('timer_add') and not link.threads
+
+
 @pytest.mark.parametrize('running', [1, 0])
 def test_leaving_the_page_drops_its_reply_and_its_code(fw, running):
     """The page closed while its request was out: the reply is dropped once it comes, and nothing of the link is
@@ -1142,6 +1326,7 @@ def test_leaving_the_page_drops_its_reply_and_its_code(fw, running):
 @pytest.mark.parametrize('key, valid', [
     (b'a' * 63, 1), (b'a' * 64, 0), (b'', 0), (None, 0),  # whole in the page's 64-byte token and key, NUL and all
     (b'AZaz09-_', 1),
+    (b'{key}', 0),  # a placeholder's braces left in the INI file, which are past 'z'
     *((b'ab' + c + b'cd', 0) for c in (b'&', b'=', b'?', b'#', b'%', b';', b' ', b'\n', b'"')),  # URL or INI delimiters
 ])
 def test_a_key_must_fit_whole_with_no_url_or_ini_delimiter(fw, key, valid):
@@ -1151,7 +1336,8 @@ def test_a_key_must_fit_whole_with_no_url_or_ini_delimiter(fw, key, valid):
 @pytest.mark.parametrize('ini, opened, toasts', [
     ({**PAIR, ('LASTFM', 'SESSION_KEY'): 'old'}, 1, []),
     ({}, 0, ['Check the Last.fm API key and secret']),
-], ids=['pair', 'no pair'])
+    ({('LASTFM', 'API_KEY'): 'key'}, 0, ['Check the Last.fm API key and secret']),
+], ids=['pair', 'no pair', 'key without a secret'])
 def test_opening_the_page_loads_the_api_pair_and_the_key_it_may_replace(fw, ini, opened, toasts):
     link = Link(fw, ini)
     C.memset(C.addressof(link.fm), 0, C.sizeof(Fm))
@@ -1208,6 +1394,18 @@ class Json:
         return self.item(value[key]) if isinstance(value, dict) and key in value else 0
 
 
+def test_a_link_form_must_fit_after_url_encoding_or_nothing_is_posted(fw):
+    net = Net(fw)
+    auth = fw.fn('scrobble_auth', C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_char_p, C.c_uint)
+    reply = C.create_string_buffer(256)
+    fields = b'api_key=key&method=auth.getSession&token=&api_sig=' + b'0' * 32 + b'&format=json'
+    escaped, plain = divmod(1023 - len(fields), 3)  # each + takes three bytes, %2B
+    token = b'+' * escaped + b'x' * plain
+    assert auth(b'key', b'sec', token, reply, len(reply)) and reply.value
+    assert not auth(b'key', b'sec', token + b'x', reply, len(reply)) and not reply.value
+    assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': token.decode()}]
+
+
 @pytest.mark.parametrize('token, code, reply, error, kept', [
     (b'', 200, '{"token":"abc"}', 0, ('abc', '')),  # auth.getToken: the code to show
     (b'abc', 200, '{"session":{"name":"u","key":"SK1","subscriber":0}}', 0, ('abc', 'SK1')),  # auth.getSession
@@ -1217,8 +1415,12 @@ class Json:
     (b'abc', 403, '{"error":9,"message":"Invalid session key"}', -1, ('abc', '')),  # any other: a failure
     (b'abc', 200, '{"session":{"name":"u","key":"SK1\\n[LASTFM]"}}', -1, ('abc', '')),  # no key with a delimiter
     (b'', 200, '{"token":"a&b"}', -1, ('', '')),
+    (b'', 200, '{"error":11,"token":"abc"}', -1, ('', '')),  # an error beside a code or a key: neither is kept
+    (b'abc', 200, '{"error":14,"session":{"name":"u","key":"SK1"}}', 14, ('abc', '')),
+    (b'', 200, '{"name":"u"}', -1, ('', '')),  # no code in the reply: a failure, not a link with an empty one
+    (b'abc', 200, '{"session":{"name":"u"}}', -1, ('abc', '')),  # no key in it
 ], ids=['token', 'session', 'not approved', 'expired', 'refused', 'other error', 'key with a newline',
-        'token with an ampersand'])
+        'token with an ampersand', 'error beside a token', 'error beside a key', 'no token', 'no session key'])
 def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error_code(fw, token, code, reply, error,
                                                                                       kept):
     """authorize, the page's worker, run in place: a token to show while the page has none, then the session key
@@ -1231,6 +1433,21 @@ def test_the_request_takes_only_a_well_formed_token_or_session_key_and_its_error
     assert net.forms() == [{'api_key': 'key', 'method': 'auth.getSession', 'token': 'abc'} if token else
                            {'api_key': 'key', 'method': 'auth.getToken'}]
     assert (fm.error, fm.finished) == (error, 1) and (fm.token.decode(), fm.session.decode()) == kept
+
+
+@pytest.mark.parametrize('token', [b'', b'abc'], ids=['token', 'session'])
+def test_a_reply_that_is_not_json_is_a_failed_request_with_nothing_kept(fw, token):
+    """A captive portal's or a proxy's page in Last.fm's place: stock's cJSON parses nothing, so there is no code or
+    key and no error code to act on, only the failure (-1). What the page had stays, and no member is looked up in a
+    reply that did not parse."""
+    net = Net(fw, lambda url, body: (200, '<html>Sign in</html>'))
+    fw.mock('cJSON_Parse', lambda *_: 0)  # Json's json.loads would raise on it, and a mock must not
+    fm = fw.var('lastfm_link__fm', Fm)
+    fm.api, fm.secret, fm.token = b'key', b'sec', token
+    fw.fn('lastfm_link__authorize', C.c_void_p, C.c_void_p)(None)
+    assert [f['method'] for f in net.forms()] == ['auth.getSession' if token else 'auth.getToken']
+    assert (fm.error, fm.finished, fm.token, fm.session) == (-1, 1, token, b'')
+    assert not fw.calls('cJSON_GetObjectItem')
 
 
 def test_linking_goes_from_the_code_to_the_key_one_request_at_a_time(fw):

@@ -279,6 +279,7 @@ demo	0x4d481c	0xb8	systemset_system_item_on_click	New in V1.34. System row click
 demo	0x4d5fe0	0x82c	wifimenu_rows_build	Rebuilds the Wi-Fi page list: switch row, scan results with signal icons, add network.
 demo	0x4da1c4	0x14c	testmode_test_key_play_wav	Test-key page action: in output mode 4 stops playback and closes the page, else loads /mnt/mmc and plays test1.wav.
 demo	0x4dac24	0x290	btrecv_info_labels_update	Fills label_title and label_artist from the Bluetooth receive info and lyric buffer, with the play time.
+demo	0x4df3a8	0xbc	tidal_collection_clear	My Collection's list of the tab shown (or the playlists to add to) emptied and its offset set to 0, before each load: limit 50, or 48 for the playlists.
 demo	0x4e10ac	0x36c	tidal_albuminfo_bind_widget	Tidal album page's per-widget visitor: binds the bar's buttons by name (img_return, img_home, btn_allplay, img_fav, img_search) and sizes list_view_tidalalbum.
 demo	0x4e3ea4	0x5dc	tidal_artists_rows	Builds list_view_tidalartists' rows from parseTidalAlbumsJson's result, or shows Load Failure.
 demo	0x4e6bf4	0x480	tidal_genres_rows	Builds the genres list's rows (list_view_tidalviewall in scroll_view_tidalgeners) from parseTidalGenresJson's result, or shows Load Failure.
@@ -479,6 +480,7 @@ demo	0x63cda0	0x530	btinput_thread_entry	New in V1.34. btinput_thread_run's thre
 demo	0x63fd58	0x8c4	children_layouter_default_layout	Default children layouter: lays out children by layout_w, layout_h, x_attr and y_attr in rows and columns.
 demo	0x65618c	0x2c	dialog_close_window	Event callback: closes the window of the event target parent; returns bad params when there is no target.
 demo	0x65be20	0x2b0	image_manager_load_bitmap	Looks up an image in the cache, else loads it from assets or the loader into a bitmap and adds it.
+demo	0x664870	0x16c	text_edit_width	Measures a run one character at a time, including the gap and any password mask. text_edit_layout calls it for the whole line and the prefix up to the caret.
 demo	0x676ba8	0x68	widget_dispatch_keydown	Keydown helper: runs widget_dispatch, then the vtable on_keydown, and returns 0 when it returns 3.
 demo	0x682e40	0x1f8	window_base_move_focus_on_key	Key handler for 35-keys mode: Return toggles moving_focus_mode, arrow keys move focus.
 demo	0x688144	0x360	stbtt_FindGlyphIndex	stb_truetype's, static: a character's glyph index from the face's cmap (stbtt_fontinfo: data +4, index_map +0x2c), 0 none.

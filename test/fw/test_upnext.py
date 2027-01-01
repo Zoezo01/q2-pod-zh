@@ -353,6 +353,17 @@ def test_a_hold_on_a_played_row_plays_it_next(fw, up):
     assert queue.played(2) == [names[1], names[4]]
 
 
+def test_a_hold_on_a_played_row_plays_it_next_though_no_row_follows_the_playing_one(fw, up):
+    queue, page = up
+    queue.played(len(NAMES) - 1)  # all played, Repeat Off: the playing row is the last
+    page.open()
+    names = page.names
+    assert page.playing == [len(NAMES) - 1] and len(names) == len(NAMES)
+    page.hold(1)
+    assert page.toasts == [] and page.names == [*names, names[1]] and page.selected() == (len(NAMES), len(NAMES) + 1)
+    assert queue.played(1) == [names[1]]
+
+
 @pytest.mark.parametrize('row', [0, 1])  # the playing row, the one already next
 def test_a_hold_on_the_playing_row_or_the_next_keeps_the_order(fw, up, row):
     queue, page = up
@@ -388,6 +399,21 @@ def test_a_hold_on_a_row_no_longer_listed_says_the_queue_changed(fw, up, low):
     assert page.run() == 0 and page.toasts == ['Queue changed'] and 'Late.flac' in page.names
 
 
+def test_a_hold_on_a_row_the_window_drops_before_the_move_says_the_queue_changed(fw, mcl):
+    low = Low(1 << 18)
+    queue, page = Queue(fw, mcl, low, names=[b'%03d Song.flac' % k for k in range(600)]), Page(fw)
+    queue.played(300)
+    page.open()  # 250 played rows: the next change drops the oldest, row 0
+    held, after_next = page.names[0], page.names[252]
+    page.props[C.addressof(page.view), SEL] = 0
+    assert page.un_hold() == 1
+    queue.played(1)  # the song changes in the pass before the move
+    page.follow()
+    assert page.run() == 0 and page.toasts == ['Queue changed']  # the same queue, the track no longer listed
+    assert held not in page.names and page.selected() == (250, 500) and queue.played(1) == [after_next]
+    low.close()
+
+
 def test_play_pause_held_on_a_row_moves_it_and_plays_or_pauses_nothing(fw, up):
     """docs/internals.md, un_hold: the button's own hold (ringnav_keylong) on the shuffle's list is Play Next."""
     queue, page = up
@@ -418,6 +444,17 @@ def test_the_page_follows_the_playing_track(fw, up):
     queue.played(1)
     page.follow()
     assert len(fw.calls('scroll_view_create')) == made  # the page gone: nothing taken
+
+
+def test_an_apps_remove_leaves_a_selection_past_the_new_end_on_the_last_row(fw, up):
+    _, page = up
+    page.open()
+    last = page.names[-1]
+    page.props[C.addressof(page.view), SEL] = len(NAMES) - 1  # the wheel at the end
+    assert fw.fn('playback_queue_remove', C.c_int, C.c_uint)(NAMES.index(last.encode())) == 1
+    page.follow()
+    assert len(page.rows) == len(NAMES) - 1 and last not in page.names
+    assert page.selected() == (len(NAMES) - 2, len(NAMES) - 1)
 
 
 def test_a_hold_up_next_doesn_t_take_stays_stock_s_and_moves_nothing(fw, up):
@@ -700,9 +737,12 @@ def test_a_shuffle_draw_expires_when_the_queue_reuses_its_rows(fw, mcl, low, edi
     assert held() == -1 and fw.fn('playback_peek', C.c_int, C.c_uint)(0) == -1
 
 
-@pytest.mark.parametrize('removed, want', [(2, 4), (7, 5), (5, -1)])
-def test_a_remove_keeps_the_shuffle_button_s_play_next_on_its_song(fw, mcl, low, removed, want):
+@pytest.mark.parametrize('removed, want, duplicate', [(2, 4, False), (7, 5, False), (5, -1, False), (5, -1, True)])
+def test_a_remove_keeps_the_shuffle_button_s_play_next_on_its_song(fw, mcl, low, removed, want, duplicate):
     deques, _ = stock(fw, mcl, low, pos=0)
+    if duplicate:
+        queue = deques[fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value]
+        C.memmove(queue[6], queue[5], O['REC_SIZE'])
     fw.mock('fw_deque_pop_back', lambda q, *_: deques[q].pop() and 0)
     fw.fn('queue_force', None, C.c_int)(5)
     assert fw.fn('playback_queue_remove', C.c_int, C.c_uint)(removed) == 1
@@ -726,6 +766,17 @@ def test_up_next_under_the_shuffle_button_lists_the_counted_the_playing_and_the_
     mcl.pos = 4  # the next change: one pass counts it, draws its next, then takes the rows (P4's order)
     poll()
     assert held.at == 4 and page.captions[-2:] == [MARK + name(4), name(held.index)]
+
+
+def test_the_shuffle_button_s_open_list_gains_the_next_once_a_pass_draws_it(fw, mcl, low):
+    stock(fw, mcl, low)
+    page = Page(fw)
+    mcl.pos = 6
+    page.open()
+    assert page.captions == [name(2), MARK + name(6)]  # nothing drawn ahead yet
+    fw.fn('playback_poll', None)()  # the pass draws it, the song and the queue as they were
+    held = fw.var('playback__peek', Peek)
+    assert page.captions == [name(2), MARK + name(6), name(held.index)] and page.selected() == (1, 3)
 
 
 def test_the_shuffle_button_s_list_plays_a_row_as_stock_s_page_does_and_a_hold_moves_nothing(fw, mcl, low):

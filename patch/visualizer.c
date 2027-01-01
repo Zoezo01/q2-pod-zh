@@ -14,6 +14,7 @@
 #define VIS_H 186            /* tools/ipod.py NP_SLIDE_H, the page's height, from the lyrics' top */
 #define VIS_ROWS 20          /* the Pulsar's lines, a tick each */
 #define VIS_REST_MS 1500     /* after the last sound, until all is at rest; a style's name shows as long */
+#define SCOPE_MAX 100        /* the Oscilloscope takes a sample this big as silence: a loud song peaks near 1 */
 #define CONTOUR_LINES 18     /* the contour's ridgelines */
 #define CONTOUR_STEP 10      /* px between a ridgeline's points */
 #define CONTOUR_N ((VIS_W - 1) / CONTOUR_STEP + 2) /* its points: every step and the right edge */
@@ -216,8 +217,15 @@ void vis_analyze(int style, unsigned rate, float dt, unsigned now) {
         for (int i = 1; rate && i < VIS_N - VIS_W && !at; ++i)
             if (vz.pcm[i - 1][0] + vz.pcm[i - 1][1] < 0 && vz.pcm[i][0] + vz.pcm[i][1] >= 0) at = i;
         for (int ch = 0; ch < 2; ++ch)
-            for (int i = 0; i < VIS_W; ++i)
-                vz.wave[ch][i] = rate ? vz.pcm[at + i][ch] : vz.wave[ch][i] * 0.8f;
+            for (int i = 0; i < VIS_W; ++i) {
+                /* A damaged float file's samples can be any size, or no number. Those are silence:
+                 * stock's vgcanvas would make room for a line all the way to one far off the page.
+                 */
+                float v = vz.pcm[at + i][ch];
+                vz.wave[ch][i] = !rate                            ? vz.wave[ch][i] * 0.8f
+                                 : __builtin_fabsf(v) < SCOPE_MAX ? v
+                                                                  : 0;
+            }
     }
     if (style == METERS)
         for (int ch = 0; ch < 2; ++ch) {

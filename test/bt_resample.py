@@ -500,16 +500,28 @@ for rate in (44100, 48000, 88200):
     assert abs(pitch(got, 96000) - 220) < 0.5 and abs(len(got) // 4 - 16384 * 96000 / rate) < 64, (rate, pitch(got, 96000))
 pcm = tone(44100, 16384)
 whole = play(instance(44100, 96000, ps['rs_open']), pcm)
-fresh = play(instance(44100, 96000, ps['rs_open']), pcm[8 * 4096:])
 x, y = change(pcm[:8 * 4096], pcm[8 * 4096:], 44100, 96000)  # 44.1 -> 44.1, carried
 assert x + y == whole
-old = instance(44100, 96000, ps['rs_open'])
-play(old, pcm[:8 * 4096])
-u.mem_write(ps['rs_end'], struct.pack('<q', clock[0]))
-call(r(old + 8), old)                                        # 44.1 ends; a 96 kHz file plays with no resampler
-clock[0] += 4 * 10**9
-assert play(instance(44100, 96000, ps['rs_open']), pcm[8 * 4096:]) == fresh  # and 44.1 again starts fresh
-print('Bluetooth rate change on a kept-open PCM: right pitch at 44.1, 48 and 88.2 kHz to 96 kHz; 44.1 to 96 to 44.1 starts fresh.')
+# A short native-rate track has no resampler. Its first successful write must break the carry
+# before the three-second timeout. A write that took no frames leaves adjacent audio continuous.
+silence = bytes(4096)
+for rate in (48000, 96000):
+    output(BT)
+    transport[0] = rate
+    assert ask(48000)[1] == rate
+    fresh = play(instance(44100, rate, ps['rs_open']), silence)
+    whole = play(instance(44100, rate, ps['rs_open']), pcm + silence)
+    for accepted in (0, 1024):
+        old = instance(44100, rate, ps['rs_open'])
+        first = play(old, pcm)
+        u.mem_write(ps['rs_end'], struct.pack('<q', clock[0]))
+        call(r(old + 8), old)
+        if not accepted: dev.errors.append(0)
+        assert call(ps['ao_write'], r(PCM), alloc(len(silence)), 1024) == accepted
+        clock[0] += 10**9
+        last = play(instance(44100, rate, ps['rs_open']), silence)
+        assert (last == fresh if accepted else first + last == whole), (rate, accepted)
+print('Bluetooth rate change on a kept-open PCM: pitch holds and a short native-rate track breaks the carry at 48 and 96 kHz.')
 
 # The old track's end. Stock's uninit_player (0x42e108), the descriptor's slot and stock's init around ao_*, in
 # order of the calls that matter, with a drain that takes the buffer's rest once and then fails as libasound's

@@ -242,13 +242,13 @@ static void rate_fill_sync(void) {
     widget_set_visible(ra.rate_fill, n != 0, 0);
 }
 
-/* ringnav_paint calls this for every widget after stock painted it, in the widget's own
- * coordinates. The fill (rate_bind's overlay, the heart's size and place) is the bottom n/5 of the
+/* The fill (rate_bind's overlay, the heart's size and place) is the bottom n/5 of the
  * heart's area, drawn from the image a full heart shows and centred as the heart is: play_fav, or
  * the flat look's np_heart_on as np_marks.c picks it. */
-void rate_fill_paint(widget_t *w, canvas_t *canvas) {
+static void fill_at(canvas_t *canvas, int x, int y0) {
+    widget_t *w = ra.rate_fill;
     int n = ra.rate_shown - 1;
-    if (!w || w != ra.rate_fill || n < 1 || !P(canvas, CANVAS_LCD)) return;
+    if (!w || n < 1 || !P(canvas, CANVAS_LCD)) return;
     const char *image = "play_fav";
     char name[40];
     int top = FAV_HEART_TOP;
@@ -264,8 +264,15 @@ void rate_fill_paint(widget_t *w, canvas_t *canvas) {
     static const unsigned char cut[4] = { 6, 9, 12, 16 };
     int k = cut[n - 1], y = top + FAV_HEART_ROWS - k;
     int src[4] = { 0, y, bw, k },
-        dst[4] = { (I(w, W_W) - bw) / 2, (I(w, W_H) - bh) / 2 + y, bw, k };
+        dst[4] = { x + (I(w, W_W) - bw) / 2, y0 + (I(w, W_H) - bh) / 2 + y, bw, k };
     canvas_draw_image(canvas, bitmap, src, dst);
+}
+/* A moving heart is drawn on the window. Its sibling's own clip cannot reach the shifted glyph. */
+void rate_fill_mark(widget_t *m, canvas_t *canvas, int shift) {
+    if (m == ra.rate_fav) fill_at(canvas, I(m, W_X) + shift, I(m, W_Y));
+}
+void rate_fill_paint(widget_t *w, canvas_t *canvas) {
+    if (w && w == ra.rate_fill && !np_mark_slides(ra.rate_fav)) fill_at(canvas, 0, 0);
 }
 
 static int rate_tick(const void *unused) {
@@ -827,6 +834,8 @@ static struct {
     unsigned *got[4], gots[4]; /* the card's lines as words (rc_note) */
     int mark, over, apply; /* the last line read wins (rc_lines); got over its bound; reads done */
     int changed;           /* a rating given, or My Fav changed, since the pass began */
+    int pending;           /* rc.mine names an installed copy still to sync or record */
+    unsigned read_hash;    /* bytes consumed by this pass of rc_lines */
 } rc __attribute__((section(".scratch")));
 static int rc_due __attribute__((section(".scratch")));
 static int rc_tries __attribute__((section(".scratch"))); /* passes since one ended well */
@@ -863,7 +872,7 @@ static char *rc_line(const char *kind, int hearts) {
     if (rc.cap - rc.len < RC_LINE) {
         char *out = realloc(rc.out, rc.cap + RC_GROW);
         if (!out) {
-            rc.oom = 1; /* ends the pass: a copy with rows missing must not replace the last */
+            rc_due = rc.oom = 1; /* retry the whole export, including any unmatched keys */
             return (char *)0;
         }
         rc.out = out, rc.cap += RC_GROW;
@@ -925,9 +934,9 @@ static int rc_append(unsigned **words, unsigned *n, unsigned word) {
 }
 
 static int rc_row(void *ctx, int n, char **v, char **c) {
-    rc.last = atoi(v[0]), rc.rows++;
+    rc.last = library_number(v[0]), rc.rows++;
     if (!v[1]) return 0;
-    int cue = v[2] ? atoi(v[2]) : 0, hearts;
+    int cue = library_number(v[2]), hearts;
     if (rc.table == RC_KEYS) /* My Fav's keys, for the card's lines */
         return !rc_append(&rc.fav, &rc.favs, listen_path(v[1], cue) | 7);
     if (rc.table == RC_MYFAV) { /* My Fav's: 5, whatever is kept for it */
@@ -992,17 +1001,30 @@ static int rc_read(const char *path, int *same) {
     return lines;
 }
 
+/* A pass spans many polls. Check before removing favourites, committing tables
+ * and replacing the card's copy. ponytail: only the first RC_MAX bytes count.
+ * Matching pairs and writes after a check go unseen without excluding writers. */
+static int rc_recheck(const char *path, int *same) {
+    unsigned before[2] = { rc.file[0], rc.file[1] };
+    int lines = rc_read(path, same);
+    if (lines >= 0 && !memcmp(before, rc.file, sizeof before)) return lines;
+    rc_due = 1;
+    return -1;
+}
+
+/* Record an installed copy only after FAT has synced its final name. */
+static int rc_record(const char *file) {
+    return sync_file(file) && blob_io(RC_MINE, RC_MINE ".tmp", rc.mine, sizeof rc.mine, 1);
+}
+
 /* The card's copy replaced, unless it is this one already. Once the new one is safely written, a
  * copy with more lines goes to .1, unless .1 has more still: a rating given and cleared after a
  * lost table must not take the way back. The copy on the card then is this Q2's (RC_MINE), whole
  * when it ends with RC_MARK. */
-static void rc_write(int whole) {
+static void rc_write(void) {
     const card_files *paths = card_ratings();
-    int same, lines = rc_read(paths->file, &same), now = 0;
-    if (lines < 0) {
-        rc_due = 1;
-        return;
-    }
+    int same, lines = rc_recheck(paths->file, &same), now = 0, backup = 0;
+    if (lines < 0) return;
     if (!same) {
         for (unsigned i = 0; i < rc.len; i++) now += rc.out[i] == '\n';
         /* A power cut can strand the only backup across the two directories. Don't rotate
@@ -1017,7 +1039,7 @@ static void rc_write(int whole) {
             rc_due = 1;
             return;
         }
-        int backup = lines > now && lines >= saved;
+        backup = lines > now && lines >= saved;
         /* A refused restore can leave just .1, even across a restart. Retry its sync too. */
         int stranded = !lines && card_absent(paths->file) && !card_absent(paths->backup);
         data_parent(paths);
@@ -1031,11 +1053,17 @@ static void rc_write(int whole) {
             if (backup) rename(paths->backup, paths->file);
             goto failed;
         }
-        sync_file(paths->file); /* its new name too; its data was synced before the rename */
     }
     unsigned mine[4] = { hash_bytes(FNV_SEED, (const unsigned char *)rc.out, rc.len), rc.len,
-                         rc.mine[2], (unsigned)whole };
-    if (memcmp(mine, rc.mine, sizeof mine)) blob_io(RC_MINE, RC_MINE ".tmp", mine, sizeof mine, 1);
+                         rc.mine[2], 1 };
+    if (!same || memcmp(mine, rc.mine, sizeof mine)) {
+        memcpy(rc.mine, mine, sizeof mine);
+        if (!rc_record(paths->file)) {
+            /* If this copy stays installed, never read it back over a later local edit. */
+            rc.pending = !backup || rename(paths->backup, paths->file);
+            goto failed;
+        }
+    }
     rc_tries = 0;
     return;
 failed:
@@ -1069,6 +1097,7 @@ static void rc_begin(void) {
     rc.table = RC_MYFAV, rc.last = 0;
     rc.out = calloc(rc.cap = RC_GROW, 1);
     if (!rc.out || !rc_rated(RATE_SONGS) || !rc_rated(RATE_ALBUMS) || !rc_rated(RATE_ARTISTS)) {
+        rc_due = 1;
         rc_end();
         return;
     }
@@ -1090,19 +1119,24 @@ static void rc_start(void) {
         rc_end();
         return;
     }
-    /* zeros: none kept. Not read, the card's copy would pass for another Q2's and bring back the
-     * hearts cleared since. */
-    if (!blob_load(RC_MINE, rc.mine, sizeof rc.mine, &ra.mine_fails) ||
-        rc_read(card_ratings()->file, 0) < 0) {
-        rc_due = 1;
-        rc_end();
-        return;
-    }
+    const char *file = card_ratings()->file;
+    if (rc_read(file, 0) < 0) goto retry;
+    if (rc.pending && memcmp(rc.file, rc.mine, sizeof rc.file)) rc.pending = 0;
+    /* Without this record an older copy can bring back hearts cleared since. */
+    if (rc.pending) {
+        if (!rc_record(file)) goto retry;
+        rc.pending = 0;
+    } else if (!blob_load(RC_MINE, rc.mine, sizeof rc.mine, &ra.mine_fails))
+        goto retry;
     ra.mine_fails = 0;
     if (rc.file[1] && memcmp(rc.file, rc.mine, sizeof rc.file))
         rc.table = RC_KEYS; /* My Fav's keys first, then the card's lines */
     else
         rc_begin();
+    return;
+retry:
+    rc_due = 1;
+    rc_end();
 }
 
 /* hearts kept for key in table k, in memory: the read saves each table changed once (rc_saved).
@@ -1177,7 +1211,7 @@ static int rc_fav(char *path, int cue) {
             r = x;
     }
     int in = r && pl_add_one(1, r, 0xf00a, 0) && checkFavExist(r);
-    rc.behind |= r && !in;
+    rc.behind |= n < 0 || (r && !in); /* a folder that didn't open says nothing of the song */
     deque_destroy(t);
     return 2 + in;
 }
@@ -1279,6 +1313,7 @@ static void rc_lines(void) {
         rc_end();
         return;
     }
+    if (!rc.pos) rc.read_hash = FNV_SEED;
     b[n] = 0;
     tk_snprintf(mark, sizeof mark, RC_MARK " %08x", rc.mine[0]);
     rc.mark &= !n; /* the mark only as the last line */
@@ -1286,8 +1321,12 @@ static void rc_lines(void) {
         char *s = b + at;
         unsigned len = 0;
         while (at + len < n && s[len] != '\n') len++;
-        if (at + len == n && n == RC_LINE) { /* its end is past the page */
-            if (!at) rc.skip = 1, at = n;    /* a line longer than a page: passed over to its end */
+        int partial = at + len == n && n == RC_LINE;
+        if (partial && at) break; /* read this line at the start of the next page */
+        /* Hash just the bytes consumed, including a newline, before rc_given splits them. */
+        rc.read_hash = hash_bytes(rc.read_hash, (const unsigned char *)s, len + (at + len < n));
+        if (partial) {
+            rc.skip = 1, at = n; /* a line longer than a page: passed over to its end */
             break;
         }
         s[len] = 0;
@@ -1299,13 +1338,18 @@ static void rc_lines(void) {
     }
     rc.pos += at < n ? at : n;
     if (at < n || (n == RC_LINE && rc.pos < RC_MAX)) return;
-    /* read to its end, as long as at the start: a copy that wins is read again, then My Fav's */
+    /* Both passes must have seen the same rows, even if the footer stayed the same. */
+    if (rc.pos < RC_MAX && (rc.pos != rc.file[1] || rc.read_hash != rc.file[0])) {
+        rc_due = 1;
+        rc_end();
+        return;
+    }
     /* a copy keeping under half of a long My Fav only adds (RC_BRAKE): a card from a Q2 whose
      * library was lost or rebuilt must not clear this one's; nor does one read while a rating was
      * given here (rc.changed), which this Q2's copy then carries */
     int brake = rc.favs >= RC_BRAKE && rc.gots[3] * 2 < rc.favs;
-    if (!rc.behind && !rc.over && !brake && !rc.changed && rc.pos == rc.file[1] &&
-        rc.pos < RC_MAX && rc.mine[3] && rc.mark) {
+    if (!rc.behind && !rc.over && !brake && !rc.changed && rc.pos < RC_MAX && rc.mine[3] &&
+        rc.mark) {
         rc.table = rc.apply++ ? RC_UNFAV : RC_CARD, rc.pos = 0, rc.last = 0;
         return;
     }
@@ -1341,8 +1385,11 @@ static void rc_unfav(void) {
         rc_added();
         return;
     }
-    if (!rc.last) /* the first page: the lists in order, for has_key and the tables */
+    int first = !rc.last;
+    if (first) { /* a page already read may have changed while later pages were read */
+        if (rc_recheck(card_ratings()->file, 0) < 0) return rc_end();
         for (int k = 0; k < 4; k++) qsort(rc.got[k], rc.gots[k], sizeof *rc.got[k], key_cmp);
+    }
     tk_snprintf(sql, sizeof sql, "select * from myfav where id>%d order by id limit %d", rc.last,
                 RC_PAGE);
     void *rows = staged(path_query, sql, &n);
@@ -1366,6 +1413,8 @@ static void rc_unfav(void) {
         return;
     }
     if (i < size || size == RC_PAGE) return;
+    /* Removals can span polls. Don't mark a stale copy as taken in. */
+    if (!first && rc_recheck(card_ratings()->file, 0) < 0) return rc_end();
     for (int k = 0; k < 3; k++) {
         unsigned *t = rates(k), *g = rc.got[k], m = 0;
         memset(t, 0, RATE_SLOTS * sizeof *t);
@@ -1430,13 +1479,13 @@ static void rc_page(void) {
         for (unsigned i = 0; i < rc.rated[k].n; i++) {
             unsigned word = rc.rated[k].words[i];
             rc_key(k, word, (int)(word & 7));
+            if (rc.oom) return rc_end();
         }
-    int whole = !rc.oom;
-    if (whole) rc.len += (unsigned)tk_snprintf(rc.out + rc.len, 16, RC_MARK " %08x\n", rc.mine[2]);
+    rc.len += (unsigned)tk_snprintf(rc.out + rc.len, 16, RC_MARK " %08x\n", rc.mine[2]);
     if (!card_mounted())
         rc_due = 1; /* shared over USB meanwhile */
     else
-        rc_write(whole);
+        rc_write();
     rc_end();
 }
 

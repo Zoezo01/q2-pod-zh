@@ -125,14 +125,21 @@ static int unfinished(const char *name) {
  * songs could have made room; a song further down the list already on the card but older than that
  * can go for the run's own downloads, and is saved again when the run reaches it; and each press
  * over a full cache goes one more song over the cap, which the next played song's trim takes back.
+ * A cap chosen under TIDAL_CAP_S ago waits for the next song: Streaming Configuration's row saves
+ * each size it steps through, 512 MB on the way from 8 GB to 1.
  */
+#define TIDAL_CAP_S 10
 static void trim(void) {
+    unsigned st[36];
+    /* Read first: a rename between the two checks must not pair an old date with a new size. */
     unsigned long long cap = (unsigned long long)(512u << stream_cache()) << 20;
+    if (!__xstat(3, TIDAL_DIR "/.cache-size", st) &&
+        (unsigned)time((void *)0) - st[16] < TIDAL_CAP_S)
+        return;
     for (;;) {
         unsigned long long total = 0;
         long oldest = 0;
         char victim[300] = "", path[300];
-        unsigned st[36];
         void *d = opendir(TIDAL_DIR);
         for (struct dirent *e; d && (e = readdir(d));) {
             if (e->d_name[0] == '.' || unfinished(e->d_name)) continue;
@@ -180,7 +187,7 @@ static void tag(const char *tmp, char (*tags)[TIDAL_TAG], int pic) {
     tk_snprintf(out, sizeof out, "%s.tag.tmp", tmp);
     int pid = fork();
     if (!pid) {
-        child_oom_first();
+        media_user();
         if (pic && flac)
             execl(TIDAL_FFMPEG, TIDAL_FFMPEG, "-nostdin", "-v", "quiet", "-i", tmp, "-i",
                   TIDAL_COVER, "-map", "0:a", "-map", "1:v", "-disposition:v", "attached_pic", "-c",
@@ -454,52 +461,89 @@ int ringnav_baidu_poll(unsigned us) { return sem_wait(baidu_gate); }
  * into /tmp/tidal_<thread>, which the page parses once the done flag is 2; the build drops their
  * done store, so each runs here once per page, parsed here, until the list is whole. The page then
  * parses an empty reply, so the last page isn't added twice. A page that adds nothing (a failed
- * request) or an offset moved under it (the page opened again, which resets it) ends the run; a
+ * request) or an offset moved under it ends the run; a
  * failed first page is left for the page's own parse, as stock. ponytail: TIDAL_MAX_TRACKS caps a
- * list at 40 requests, the wait before it shows; raise it if long lists load quickly enough. */
+ * list at 40 requests, the wait before it shows; raise it if long lists load quickly enough.
+ * Closing a page leaves its thread running, and every page has the one list: a run whose list was
+ * emptied, or that a newer run follows, drops its reply, and one its own page no longer waits for
+ * leaves the done flag alone. */
 #define TIDAL_MAX_TRACKS 2000
 extern int stock_tidalplaylist_trampoline(void *id);
 extern int stock_tidalalbum_trampoline(void *id);
 extern int stock_tidalfavs_trampoline(void *offset);
+extern void stock_tidal_open_trampoline(void);
+extern int stock_tidal_collection_trampoline(void);
 
-static void tidal_pages(int (*page)(void *), int (*parse)(const char *), void *arg, int offset,
-                        int by_offset) {
+static unsigned list_lock[6];         /* MIPS glibc's zeroed mutex: stTidalTracks and these */
+static unsigned list_run, list_of[2]; /* the newest run, and the newest an album's or playlist's
+                                       * page (0) and My Collection (1) wait for */
+
+/* The two that empty the list, as a page opens or loads again, before it starts its thread. */
+void ringnav_tidal_open(void) {
+    pthread_mutex_lock(list_lock);
+    list_of[0] = ++list_run;
+    stock_tidal_open_trampoline();
+    pthread_mutex_unlock(list_lock);
+}
+int ringnav_tidal_collection(void) {
+    pthread_mutex_lock(list_lock);
+    list_of[1] = 0;
+    /* Only Tracks clears the shared list (0x4df434). An album can finish after this clear
+     * but before the new worker starts. Other tabs and Add to Playlist leave its run alone. */
+    if (!addplaylists_flag && I(selection_collection, 0) == 3) ++list_run;
+    int r = stock_tidal_collection_trampoline();
+    pthread_mutex_unlock(list_lock);
+    return r;
+}
+
+static void tidal_pages(int (*page)(void *), int (*parse)(const char *), void *arg, int favs,
+                        volatile unsigned char *done) {
     int *t = (int *)stTidalTracks;
     char path[32];
     snprintf(path, sizeof path, "/tmp/tidal_%u", (unsigned)pthread_self());
+    pthread_mutex_lock(list_lock);
+    unsigned run = list_of[favs] = ++list_run;
+    int offset = favs ? (int)(long)arg : t[2];
     unsigned first = P(t, 12) ? deque_size(P(t, 12)) : 0;
     for (unsigned had = first;;) {
+        pthread_mutex_unlock(list_lock);
         unlink(path); /* a failed request must not leave the last page to parse again */
-        page(by_offset ? (void *)(long)offset : arg);
+        page(favs ? (void *)(long)offset : arg);
+        pthread_mutex_lock(list_lock);
+        if (run != list_run || run != list_of[favs]) {
+            unlink(path);
+            break;
+        }
         unsigned n = parse(path) > 0 && P(t, 12) ? deque_size(P(t, 12)) : 0;
-        if (n <= had && had == first) return;
-        if (n <= had || t[1] <= 0 || offset + t[1] >= t[0] || n >= TIDAL_MAX_TRACKS ||
-            t[2] != offset) {
+        if (n <= had && had == first) break;
+        if (n <= had || t[1] <= 0 || offset < 0 || t[0] <= offset || t[1] >= t[0] - offset ||
+            n >= TIDAL_MAX_TRACKS || t[2] != offset) {
             void *f = fopen(path, "w");
             if (f) fputs("{\"items\":[]}", f), fclose(f);
-            return;
+            break;
         }
         had = n, t[2] = offset += t[1];
     }
+    if (run == list_of[favs]) *done = 2;
+    pthread_mutex_unlock(list_lock);
 }
 
 int ringnav_tidal_playlist(void *id) {
-    tidal_pages(stock_tidalplaylist_trampoline, parseTidalPlaylistDetailJson, id,
-                I(stTidalTracks, 8), 0);
-    tidal_albuminfo_thread_run = 2;
+    tidal_pages(stock_tidalplaylist_trampoline, parseTidalPlaylistDetailJson, id, 0,
+                &tidal_albuminfo_thread_run);
     return 0;
 }
 int ringnav_tidal_album(void *id) {
-    tidal_pages(stock_tidalalbum_trampoline, parseTidalAlbumDetailJson, id, I(stTidalTracks, 8), 0);
-    tidal_albuminfo_thread_run = 2;
+    tidal_pages(stock_tidalalbum_trampoline, parseTidalAlbumDetailJson, id, 0,
+                &tidal_albuminfo_thread_run);
     return 0;
 }
 /* My Collection's Tracks: stock pages these on a touch scroll to the list's end, which the wheel
  * evidently doesn't reach (inferred from #101, not traced); after the whole list stTidalTracks'
  * offset is the last page's, so that check finds no more. */
 int ringnav_tidal_favs(void *offset) {
-    tidal_pages(stock_tidalfavs_trampoline, parseTidalColTracksJson, 0, (int)(long)offset, 1);
-    tidal_collection_thread_run = 2;
+    tidal_pages(stock_tidalfavs_trampoline, parseTidalColTracksJson, offset, 1,
+                &tidal_collection_thread_run);
     return 0;
 }
 
@@ -539,6 +583,10 @@ char *ringnav_tidal_url(char *dst, const char *src) {
     *dst = 0;
     if (src && player_len(src) < AU_PATH) memcpy(dst, src, strlen(src) + 1);
     return dst;
+}
+/* The manifest's urls, or none when it isn't JSON: stock looked in the 0 cJSON_Parse gives then. */
+void *ringnav_tidal_urls(void *manifest, const char *name) {
+    return manifest ? cJSON_GetObjectItem(manifest, name) : 0;
 }
 #define AU_ITEM 128     /* an item this long or longer is none: the song's heart stays stock's */
 #define AU_WAKE_MS 5000 /* the most a song waits for its app, started for it, to answer */

@@ -965,12 +965,16 @@ for boot,row in ((lambda k:k.config.update(THEME='0'),SET['ROW']),(lambda k:k.co
                                   (HOOKS['screensaver_rows'][0],0,lambda k:(stock_page('saverrows')(k),k.config.update(LOCKLAYOUT='1')),2)]):  # At a Glance's rows
         CONFIG.clear(); CONFIG.update(WHEELSENSITIVITY='200',RESUMEMIN='120',XFADE='1',XFADESEC='15',LIGHT='2',NPCENTRED='1',CLASSIC_NP='1')
         if builder==playset and sub==PLAY_CHANNELS: CONFIG.update(STEREOWIDTH='10',CROSSFEED='1',SURROUND='2')
+        if builder==playset and sub==PLAY_DSE: CONFIG.update(SURROUND='1',DSECONTRAST='2')
         m,view=settings(builder,default=row,sub=sub,boot=lambda k:(boot(k),k.byte(syms['g_keytone_flag'],1),
                                       builder==playset and k.word(payload_syms['playset_sub'],sub),more and more(k)))
-        if builder==playset and sub==PLAY_CHANNELS: m.word(payload_syms['peq_chained'],1)  # width is already playing
+        if builder==playset and sub in (PLAY_CHANNELS,PLAY_DSE): m.word(payload_syms['peq_chained'],1)  # width is already playing
         if rows: stock_rows(m,view,rows); assert m.call(address=builder,args=(m.top,5,0,0),gap=0,count=5_000_000)==0
         lay(m,view); assert m.nodes[view]['children'],builder
         if m.config.get('LOCKLAYOUT')=='1': assert any(m.nodes[c].get('text')=='Wheel Unlocks' for c in m.nodes),'At a Glance rows built'
+        if builder==playset and sub==PLAY_DSE:
+            contrast=m.nodes[view]['children'][5]
+            assert m.nodes[contrast]['visible'] and row_text(m,contrast)=='Spectral Contrast: Presence only'
         for r in m.nodes[view]['children']:
             b=m.nodes[r]['children'][0]; f,ctx=m.nodes[b].get('click',(0,0)); seen=[]
             while m.nodes[r].get('visible',1):  # a value row: Centre until its text comes round; a switch, a chevron or stock's row stays
@@ -1039,7 +1043,7 @@ m.click(buttons[2]); assert m.selected(view)==2
 m,view=settings(playset); lay(m,view); m.paint(view)
 m.call(O['KEY_PREV']); m.call(O['KEY_PREV'],gap=O['EDGE_PAUSE_MS'])
 library=m.nodes[m.nodes[view]['children'][-1]]['children'][0]
-assert m.selected(view)==8 and m.nodes[library]['click']==(payload_syms['playset_open'],PLAY_LIBRARY)
+assert m.selected(view)==9 and m.nodes[library]['click']==(payload_syms['playset_open'],PLAY_LIBRARY)
 assert m.confirm()==11 and m.dispatched()[0][1]==library
 m,view=settings(HOOKS['systemset_sysset_page_init'][0]); lay(m,view); m.paint(view)
 buttons=[m.nodes[r]['children'][0] for r in m.nodes[view]['children']]

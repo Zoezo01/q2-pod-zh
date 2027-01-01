@@ -82,78 +82,140 @@ static void tint(canvas_t *canvas, const rect_t *r, int radius, unsigned colour)
                  r->y + radius, r->w, r->h - 2 * radius);
 }
 
-/* A cool reflection from above the left corner, a shorter return at the foot.
- * The outer line is continuous even where the direction of the light changes. */
-static void rim(canvas_t *canvas, const rect_t *r, int radius, unsigned light) {
-    unsigned dim = light / 5;
-    for (int i = 0; i < radius; ++i) {
-        unsigned a = light - (light - dim) * (unsigned)(i * i) / (unsigned)(radius * radius);
+static unsigned opacity(unsigned c, unsigned alpha) {
+    return (c & 0xffffff) | (((c >> 24) * alpha / 255) << 24);
+}
+/* A one-pixel edge inside the face. Use the same arc coverage as the face, including
+ * the round playback controls. Reverse the two edges on contact. */
+static void bevel(canvas_t *canvas, const rect_t *r, int radius, unsigned top, unsigned side,
+                  unsigned bottom) {
+    for (int i = 0; i < radius; ++i)
         for (int x = 0; x < radius; ++x) {
             int n = (int)coverage(radius, x, i) - (int)coverage(radius - 1, x - 1, i - 1);
             if (n <= 0) continue;
-            unsigned warm = (unsigned)n * a / 255, cool = (unsigned)n * dim / 255;
             int l = r->x + x, h = r->x + r->w - 1 - x, t = r->y + i, b = r->y + r->h - 1 - i;
-            scrub_row(canvas, warm << 24 | 0xf4fbff, l, t, 1);
-            scrub_row(canvas, cool << 24 | 0xd0e4ff, h, t, 1);
-            scrub_row(canvas, cool << 24 | 0xbbd6ff, l, b, 1);
-            scrub_row(canvas, (warm * 2 / 3) << 24 | 0xd0e4ff, h, b, 1);
+            unsigned upper = opacity(x >= i ? top : side, (unsigned)n);
+            unsigned lower = opacity(x >= i ? bottom : side, (unsigned)n);
+            scrub_row(canvas, upper, l, t, 1);
+            scrub_row(canvas, upper, h, t, 1);
+            scrub_row(canvas, lower, l, b, 1);
+            scrub_row(canvas, lower, h, b, 1);
         }
+    int w = r->w - 2 * radius, h = r->h - 2 * radius;
+    if (w > 0) {
+        scrub_row(canvas, top, r->x + radius, r->y, w);
+        scrub_row(canvas, bottom, r->x + radius, r->y + r->h - 1, w);
     }
-    if (radius && r->h > 2 * radius) {
-        unsigned edge = dim << 24 | 0xffe8d0;
-        bar_rect(canvas, edge, r->x, r->y + radius, 1, r->h - 2 * radius);
-        bar_rect(canvas, edge, r->x + r->w - 1, r->y + radius, 1, r->h - 2 * radius);
-    }
-    int w = r->w - 2 * radius;
-    if (w < 1) return;
-    for (int k = 0; k < 24; ++k) {
-        int x = w * k / 24, n = w * (k + 1) / 24 - x;
-        if (!n) continue;
-        unsigned a = dim + (light - dim) * (unsigned)((24 - k) * (24 - k)) / 576;
-        scrub_row(canvas, a << 24 | 0xf4fbff, r->x + radius + x, r->y, n);
-        scrub_row(canvas, (a * 2 / 3) << 24 | 0xd0e4ff, r->x + r->w - radius - x - n,
-                  r->y + r->h - 1, n);
+    if (h > 0) {
+        unsigned edge = (side & 0xff000000) | (RGBA(side & 0xffffff) & 0xffffff);
+        bar_rect(canvas, edge, r->x, r->y + radius, 1, h);
+        bar_rect(canvas, edge, r->x + r->w - 1, r->y + radius, 1, h);
     }
 }
 
-/* pressure goes from 256 on contact to 0 on release. Only the material
- * compresses. Labels, glyphs and hit boxes keep their bounds. */
-static void button(canvas_t *canvas, const rect_t *box, int radius, unsigned rgb, int active,
-                   int pressure, int alpha) {
-    /* A single tile's press or a playhead update can repaint the parent. */
+enum { RIM_BUTTON, RIM_TILE, RIM_MARK };
+
+/* Only the face compresses. With Reduce Motion the fill and bevel respond immediately
+ * and the face stays full size. Labels, glyphs and hit boxes keep their bounds. */
+static void button(canvas_t *canvas, const rect_t *box, int radius, unsigned rgb, int state,
+                   int pressure, int alpha, int rim) {
     int old[4], clip[4];
     if (!clip_within(canvas, old, clip, I(canvas, CANVAS_X) + box->x, I(canvas, CANVAS_Y) + box->y,
                      box->w, box->h))
         return;
+    int light = ipod_light(), active = state > 0, disabled = state < 0;
+    if (disabled) pressure = 0;
     rect_t r = *box;
-    int x = (pressure * 2 + 128) >> 8, y = pressure > 64;
+    int shrink = pressure && !pod_value(POD_REDUCE_MOTION) ? pressure : 0;
+    int x = (shrink * 2 + 128) >> 8, y = shrink > 64;
     if (r.w == r.h) x = y;
     if (r.w <= 2 * x || r.h <= 2 * y) return;
     r.x += x, r.w -= 2 * x, r.y += y, r.h -= 2 * y;
     if (radius > r.h / 2) radius = r.h / 2;
     if (radius > r.w / 2) radius = r.w / 2;
-    unsigned light = ((active ? 154 : 126) + (unsigned)pressure / 3) * (unsigned)alpha >> 8;
-    unsigned opacity = (active ? 185u : 110u) * (unsigned)alpha >> 8;
-    /* Bound the brightest part of the fill under light text. The edge can
-     * carry more colour than the centre. */
-    unsigned face = active ? mix(rgb, 0, 1, 8) : mix(rgb, ipod_light() ? 0 : 0xffffff, 9, 100);
-    tint(canvas, &r, radius, opacity << 24 | face);
-    if (r.h >= 12) {
-        for (int i = 1; i <= 4; ++i) {
-            face_row(canvas, &r, radius, i, ((5 - i) * light / 18) << 24 | 0xe8f5ff);
-            face_row(canvas, &r, radius, r.h - 1 - i, ((unsigned)(5 - i) * alpha >> 6) << 24);
-        }
-        if (active) {
-            rect_t inner = { r.x + 1, r.y + 1, r.w - 2, r.h - 2 };
-            face_row(canvas, &inner, radius ? radius - 1 : 0, 0, 0x6a000000 | rgb);
-            face_row(canvas, &inner, radius ? radius - 1 : 0, inner.h - 1, 0x82000000 | rgb);
-        }
+    unsigned face = active ? card_theme_lit(rgb) : mix(rgb, light ? 0xffffff : 0x8196bd, 1, 5);
+    unsigned depth = disabled ? 148 : active ? 252 : 221;
+    unsigned shade = light && !active ? 0x586d91 : 0;
+    face = mix(face, shade, pressure, active ? 1280 : 768);
+    depth += (255 - depth) * (unsigned)pressure / 256;
+    tint(canvas, &r, radius, (depth * (unsigned)alpha >> 8) << 24 | face);
+
+    int down = pressure > 64;
+    unsigned a = (unsigned)alpha * (disabled ? 95 : 255) >> 8;
+    /* Soften the rims of Quick Settings' tiles and the DSP Panel's without fading
+     * the faces. The edge firms up under the finger. */
+    if (rim == RIM_TILE) a = a * (down ? 3 : 2) / 4;
+    unsigned top = light ? 0xa44e617f : 0x9bc4d4ed;
+    unsigned side = light ? 0xae647490 : 0x669eadc5;
+    unsigned bottom = light ? 0xe150607c : 0xac60718d;
+    if (active) top = 0x79ffffff, side = 0x4daac7ef, bottom = 0xa0101a33;
+    if (down) top = 0xb70c172c, bottom = light ? 0xb4ffffff : 0x8babbedb;
+    /* On Now Playing the two straight inner rows flatten the circles and leave a
+     * stripe under More. Carry a softer side edge all the way around instead. */
+    if (rim == RIM_MARK) {
+        unsigned edge = opacity(side, a / 2);
+        bevel(canvas, &r, radius, edge, edge, edge);
+        return;
     }
-    rim(canvas, &r, radius, light);
+    bevel(canvas, &r, radius, opacity(top, a), opacity(side, a), opacity(bottom, a));
+    if (r.h >= 12 && r.w >= 4) {
+        rect_t inner = { r.x + 1, r.y + 1, r.w - 2, r.h - 2 };
+        int rad = radius ? radius - 1 : 0;
+        unsigned highlight = light && !active ? 0xd8ffffff : 0x31ffffff;
+        unsigned shadow = light && !active ? 0x90637799 : 0xac041022;
+        if (rim == RIM_TILE) a /= 2;
+        face_row(canvas, &inner, rad, 0, opacity(down ? shadow : highlight, a));
+        face_row(canvas, &inner, rad, inner.h - 1, opacity(down ? highlight : shadow, a));
+    }
 }
-void glass_button(canvas_t *canvas, const rect_t *box, int radius, unsigned rgb, int active,
+void glass_button(canvas_t *canvas, const rect_t *box, int radius, unsigned rgb, int state,
                   int pressure) {
-    button(canvas, box, radius, rgb, active, pressure, 256);
+    button(canvas, box, radius, rgb, state, pressure, 256, RIM_BUTTON);
+}
+void glass_tile(canvas_t *canvas, const rect_t *box, unsigned rgb, int state, int pressure) {
+    button(canvas, box, 13, rgb, state, pressure, 256, RIM_TILE);
+}
+void glass_np_button(canvas_t *canvas, const rect_t *box, unsigned rgb, int state, int pressure) {
+    button(canvas, box, box->h / 2, rgb, state, pressure, 256, RIM_MARK);
+}
+int glass_state(widget_t *w, int active) {
+    return w && (!widget_get_prop_bool(w, "enable", 1) ||
+                 !tk_strcmp(widget_get_prop_str(w, "state_for_style", ""), "disable"))
+               ? -1
+               : active;
+}
+/* An empty clickable image takes the tap for a cell painted by its page. Follow
+ * that image's contact, including a release outside it, without changing the click. */
+static int hit_contact(void *hit, event_t *event) {
+    int down = I(event, EVENT_TYPE) == EVT_POINTER_DOWN;
+    if (widget_get_prop_int(hit, "_glass_down", 0) != down) {
+        widget_set_prop_int(hit, "_glass_down", down);
+        widget_invalidate_force(hit, (void *)0);
+    }
+    return 0;
+}
+void glass_hit(widget_t *win, widget_t *hit) {
+    if (!hit || !card_theme_glass()) return;
+    widget_on(hit, EVT_POINTER_DOWN, hit_contact, hit);
+    widget_on(hit, EVT_POINTER_ABORT, hit_contact, hit);
+    widget_on(win, EVT_POINTER_UP_BEFORE, hit_contact, hit);
+}
+int glass_down(widget_t *w) {
+    if (!w) return 0;
+    int down = widget_get_prop_int(w, "_glass_down", -1);
+    return down < 0 ? !tk_strcmp(widget_get_prop_str(w, "state_for_style", ""), "pressed") : down;
+}
+void glass_mute(canvas_t *canvas, const rect_t *r, int radius) {
+    unsigned saved = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
+    tint(canvas, r, radius, 0x58000000 | flat_rest[ipod_light()]);
+    stock_canvas_set_fill_color(canvas, saved);
+}
+
+static void frame(canvas_t *canvas, const rect_t *r, int radius) {
+    if (ipod_light())
+        bevel(canvas, r, radius, 0x91667a97, 0x91576888, 0xb1475671);
+    else
+        bevel(canvas, r, radius, 0x67e5efff, 0x538f9eb7, 0x52546279);
 }
 
 /* The snapshot belongs to the existing popup cache, with the same lifetime
@@ -163,13 +225,13 @@ void glass_panel(widget_t *win, canvas_t *canvas, const rect_t *r, int radius) {
         unsigned paper = panel_color(QS_COL_BG, ipod_light() ? 0xf0f1f4 : 0x191f29);
         tint(canvas, r, radius, 0xff000000 | paper);
     }
-    rim(canvas, r, radius, radius > 18 ? 64 : 91);
+    frame(canvas, r, radius);
 }
 
 /* A second pass after the hold menu's children keeps the rim unobscured. */
 void glass_frame(canvas_t *canvas, const rect_t *r, int over, int blurred) {
     if (over)
-        rim(canvas, r, 13, 101);
+        frame(canvas, r, 13);
     else if (!blurred)
         round_fill(canvas, r, panel_color(QS_COL_BG, ipod_light() ? 0xf0f1f4 : 0x191f29), 13);
 }
@@ -229,10 +291,17 @@ void glass_chevron(canvas_t *canvas, int x, int y, int selected, unsigned custom
     stock_canvas_set_fill_color(canvas, fill);
 }
 
-/* Album rows share the right edge with the transient scroll indicator.
- * Keep the space even as the indicator fades. */
-static void row_box(rect_t *r, int radius) {
-    if (radius && r->w > 300 && r->h >= 48) r->w -= 6;
+/* The wheel and a press use the same inset. Split Home only meets the left edge of the
+ * screen. A square corner needs another two pixels at the foot of the eighth row. */
+static void row_box(widget_t *view, rect_t *r, int radius) {
+    if (glass_menu(view)) {
+        int inset = GLASS_MENU_INSET + (radius < 4 ? 2 : 0);
+        if (r->x < inset) {
+            r->w -= (inset - r->x) * (I(view, W_W) == HOME_SPLIT_W ? 1 : 2);
+            r->x = inset;
+        }
+    } else if (radius && r->w > 300 && r->h >= 48)
+        r->w -= 6; /* Album rows keep room for the fading scroll indicator. */
 }
 
 /* The damage of a glide: every place between its ends. One that sets off between two rows has the
@@ -247,8 +316,8 @@ static rect_t glide_path(rect_t a, rect_t b, int moving) {
 void glass_selection(widget_t *list, canvas_t *canvas, rect_t *box, int radius, int pressed) {
     widget_t *win = window_of(list);
     rect_t r = *box;
-    row_box(&r, radius);
-    if (win && !still() && !st.touch_mode &&
+    row_box(list, &r, radius);
+    if (win && motion_theme() == theme() && !still() && !st.touch_mode &&
         win == window_manager_get_top_window(window_manager())) {
         unsigned now = time_now_ms();
         rect_t to = in_window(win, canvas, r);
@@ -264,7 +333,7 @@ void glass_selection(widget_t *list, canvas_t *canvas, rect_t *box, int radius, 
         motion.list = list, motion.win = win, motion.to = to;
         rect_t p = position(now);
         box->x += p.x - to.x, box->y += p.y - to.y;
-        r.x = box->x, r.y = box->y;
+        r.x += p.x - to.x, r.y = box->y;
     } else {
         motion.list = 0;
         motion.sliding = 0;
@@ -280,6 +349,11 @@ int glass_contact(widget_t *w) { return motion.pressed == w && card_theme_glass(
  * the highlight. A release in place hands its last rectangle to the shared timer. */
 int glass_pressure(widget_t *w, canvas_t *canvas, const rect_t *r, int down) {
     if (!w || (!down && w != motion.pressed)) return 0;
+    if (pod_value(POD_REDUCE_MOTION)) {
+        motion.pressed = 0;
+        motion.lifting = 0;
+        return down ? 256 : 0;
+    }
     widget_t *owner = window_of(w);
     if (!owner || still() || owner != window_manager_get_top_window(window_manager())) {
         motion.pressed = 0;
@@ -314,11 +388,12 @@ int glass_touch(widget_t *w, canvas_t *canvas, const rect_t *r, int radius, int 
     if ((!down && w != motion.pressed) || !P(canvas, CANVAS_LCD)) return 0;
     if (down) motion.list = 0, motion.sliding = 0;
     rect_t box = *r;
-    row_box(&box, radius);
+    row_box(P(w, W_PARENT), &box, radius);
     int pressure = glass_pressure(w, canvas, &box, down);
     if (!down && !pressure) return 0;
     unsigned fill = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
-    button(canvas, &box, radius, flat_rest[ipod_light()], 0, pressure, down ? 256 : pressure);
+    button(canvas, &box, radius, flat_rest[ipod_light()], 0, pressure, down ? 256 : pressure,
+           RIM_BUTTON);
     stock_canvas_set_fill_color(canvas, fill);
     return 1;
 }
@@ -364,7 +439,7 @@ unsigned glass_tick(widget_t *top, unsigned now) {
 void glass_track(canvas_t *canvas, const rect_t *r, int part, unsigned on) {
     int h = r->h, radius = h / 2;
     if (h <= 0 || r->w < h) return;
-    tint(canvas, r, radius, ipod_light() ? 0x45202b40 : 0x40b9c9e4);
+    tint(canvas, r, radius, ipod_light() ? 0x79202b40 : 0x66b9c9e4);
     round_row(canvas, r, radius, 0, 0x48000000);
     round_row(canvas, r, radius, h - 1, 0x35ffffff);
     if (part <= 0) return;
@@ -383,13 +458,13 @@ void glass_thumb(canvas_t *canvas, const rect_t *track, int part, unsigned on) {
     tint(canvas, &(rect_t){ r.x, r.y + 2, 26, 26 }, 13, 0x5c000000);
     tint(canvas, &r, 13, 0xc5d0dff7);
     tint(canvas, &(rect_t){ x - 12, y - 12, 24, 24 }, 12, 0xedf5f9ff);
-    rim(canvas, &r, 13, 244);
+    frame(canvas, &r, 13);
 }
 
 void glass_progress(widget_t *w, canvas_t *canvas, int part) {
     int width = I(w, W_W), height = I(w, W_H);
     if (width < 1 || height < 1) return;
-    int d = width < height ? width : height;
+    int d = card_bar_limit(w);
     int h = st.scrub ? 8 : 6;
     if (h > d) h = d;
     unsigned saved = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR);
@@ -424,7 +499,7 @@ void glass_progress(widget_t *w, canvas_t *canvas, int part) {
     }
     if (size) {
         round_fill(canvas, &head, mix(on, 0xffffff, 9, 10), size);
-        round_ring(canvas, &head, size, 0xc0ffffff);
+        round_ring(canvas, &head, size, ipod_light() ? 0xff000000u | on : 0xc0ffffff);
     }
     stock_canvas_set_fill_color(canvas, saved);
 }
@@ -459,6 +534,6 @@ void glass_art(canvas_t *canvas, void *image, const rect_t *r, int home) {
             }
         }
     if (bg) bitmap_unlock_buffer(image);
-    round_ring(canvas, r, radius, 0x21ffffff);
+    if (home) round_ring(canvas, r, radius, ipod_light() ? 0x754e6078 : 0x44ffffff);
     stock_canvas_set_fill_color(canvas, saved);
 }

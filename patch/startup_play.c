@@ -2,8 +2,9 @@
  * and drops its last column. Present each BGRA frame on the monotonic clock, panning in the
  * other framebuffer page as demo does. No MIPS sysroot: glibc 2.28 with MIPS o32 constants. */
 #define FFMPEG "/usr/bin/ffmpeg"
-#define FRAME_MS 40 /* 25 fps */
-#define W 320       /* /dev/fb0: 320 x 375, 32 bpp, red at bit 16, two pages */
+#define APP_UID 1000 /* tools/build.py's: the card apps' user */
+#define FRAME_MS 40  /* 25 fps */
+#define W 320        /* /dev/fb0: 320 x 375, 32 bpp, red at bit 16, two pages */
 #define H 375
 
 struct timespec {
@@ -17,6 +18,7 @@ int dup2(int, int), pipe2(int *, int), fcntl(int, int, ...), usleep(unsigned),
 void *mmap(void *, unsigned, int, int, int, long), *malloc(unsigned),
     *memcpy(void *, const void *, unsigned);
 int getpid(void), getppid(void), prctl(int, ...);
+int setgroups(unsigned, const unsigned *), setgid(unsigned), setuid(unsigned);
 void _exit(int) __attribute__((noreturn));
 
 #define O_RDWR 2
@@ -52,6 +54,10 @@ int main(int argc, char **argv) {
     int parent = getpid(), pid = fork();
     if (pid < 0) return 1;
     if (!pid) {
+        /* The clip is anyone's file, and ffmpeg needs only to read it and to write the pipe: it
+         * isn't root, or doesn't run. Before prctl, as the kernel forgets the death signal when the
+         * user changes. */
+        if (setgroups(0, 0) || setgid(APP_UID) || setuid(APP_UID)) _exit(126);
         /* S90play can stop us at any point, including between fork and prctl. */
         if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || getppid() != parent) _exit(1);
         const char *const args[] = { FFMPEG,

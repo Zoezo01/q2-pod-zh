@@ -272,11 +272,10 @@ void media_key(unsigned key) {
     }
     /* a focused source that isn't running leaves them to the owner */
     int f = focus();
-    if (f == 4 && source_media(key)) return;
     if (f != 3 && station_status())
         station_media(key);
-    else if (f != 3 && source_status())
-        source_media(key);
+    else if (f != 3 && (f == 4 || source_status()) && source_media(key, f == 4))
+        return;
     else if (key == KEY_PLAY)
         player_play_pause();
     else if (check_forbid_play_no_headset(0)) /* Require Output: as stock's skip keys */

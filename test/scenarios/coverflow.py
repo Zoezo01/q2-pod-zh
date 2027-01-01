@@ -87,6 +87,22 @@ for name,n in (('toolsGetTidalPictureInfo',6),('toolsGetPictureInfo',5)):
         assert m.call(address=probe,args=(src,*out[:3]),stack=out[3:],gap=0)==0 and m.forks==0,(name,path,m.forks)
         assert [p[:n] for p in m.probed]==([(src,*out)] if stock else []),(name,path,m.probed)
 passed()
+# Stock's search for a picture beside a song (toolsGetExternCover, at its own address) copies the song's file name into
+# 512 bytes of its stack: a longer one comes cut (ringnav_extern_cover). It returns, having asked for the song's folder.
+class NameMachine(ThumbMachine):
+    def __init__(self):
+        super().__init__({}); self.handlers.pop(syms['toolsGetExternCover']); self.copied=[]; self.opened=[]
+        for n in ('strcpy','opendir'): self.handlers[syms[n+'@GLIBC_2.0']]='n:'+n
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,''); a,b=[u.reg_read(r) for r in REGS[:2]]
+        if name=='n:strcpy': text=self.text(b); self.copied.append(text); u.mem_write(a,text.encode()+b'\0'); return self.returns(a,clobber=True)
+        if name=='n:opendir': self.opened.append(self.text(a)); return self.returns(0,clobber=True)
+        return super().hook(u,address,size,unused)
+for name in ('01 Song.mp3','n'*507+'.mp3','n'*508+'.mp3','n'*2000,'日'*170+'.flac'):
+    m=NameMachine(); track='/mnt/mmc/a/'+name
+    assert m.call(address=HOOKS['toolsGetExternCover'][0],args=(m.string(track),m.string('/mnt/mmc/.sldp/x0.jpg'),110,110),gap=0)==0,name[:9]
+    assert [c.encode() for c in m.copied]==[name.encode()[:511]] and m.opened==['/mnt/mmc/a'],(name[:9],m.copied,m.opened)
+passed()
 # Folder view's folder row (coverflow_folder_cover): stock asks for each song in directory order (the order
 # they were copied) until one has art; the folder's first song by name, as Folder view lists it, is tried
 # first: a regular file (or one of unknown type) with the extension of stock's, whatever its case, and no

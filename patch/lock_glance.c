@@ -15,18 +15,27 @@ enum { GROUND_COVER, GROUND_PLAIN, GROUND_BLUR }; /* Background: POD_LOCKGROUND 
 #define GL_W 375
 #define GL_H 320
 
-/* Where things go, every theme's alike: px on the screen, but cover_y and the song's lines' *_y,
- * in its card at card_y. If theme authors should ever move them, these become theme keys. */
+/* Shared positions on the screen, in px. No Slider grows the card and cover below.
+ * The cover and song lines have their y positions relative to the card. */
 static const struct {
-    short x, right, time_y, time_px, ampm_y, ampm_px, date_y, date_gap, date_px;
-    short big_y, big_px, big_ampm_y, big_ampm_px, big_day_y, big_day_px;
-    short card_y, card_h, cover_y, cover_px, text_x;
+    short x, right, card_y, card_h, cover_y, cover_px, text_x;
+    short track_y, track_h, knob_in, hold_w, hold_h, big_hold_y, big_hold_h;
+    short ampm_px, big_ampm_px;
+} G = { 36, 339, 76, 150, 8, 124, 174, 234, 48, 4, 220, 80, 44, 126, 17, 24 };
+
+/* The first row is shared by Flat, Classic and No Slider. Glass enlarges the clock,
+ * song text and knob. */
+static const struct {
+    short time_y, time_px, ampm_y, date_y, date_gap, date_px;
+    short big_y, big_px, big_ampm_y, big_day_y, big_day_px;
     short title_y, title_px, artist_y, artist_px, album_y, album_px, place_y, place_px;
-    short track_y, track_h, knob_w, knob_h, knob_in, words_px;
-    short hold_w, hold_h, big_hold_y, big_hold_h;
-} G = { 36,  339, 16, 44, 40, 17, 25, 19,  15, 50,  104, 122, 24, 168, 18, 76,  150, 8,  124,
-        174, 12,  20, 38, 16, 60, 15, 104, 14, 234, 48,  66,  40, 4,   24, 220, 80,  44, 126 };
-#define GL_TRAVEL (G.right - G.x - G.knob_w - 2 * G.knob_in) /* the knob's, px along the track */
+    short knob_w, knob_h, words_px;
+} places[] = {
+    { 16, 44, 40, 25, 19, 15, 50, 104, 122, 168, 18, 12, 20, 38, 16, 60, 15, 104, 14, 66, 40, 24 },
+    { 14, 64, 53, 23, 23, 19, 42, 122, 126, 166, 22, 11, 23, 40, 19, 64, 19, 106, 16, 72, 42, 21 }
+};
+#define LOOK places[gl.glass]
+#define GL_TRAVEL (G.right - G.x - LOOK.knob_w - 2 * G.knob_in) /* px along the track */
 #define GL_TEXT_A 209   /* the album, place and count's ink, of 255 */
 #define GL_DAY_A 220    /* ... the large clock's date's */
 #define GL_BAND_H 88    /* over a picture, the flat band behind the clock */
@@ -37,8 +46,10 @@ static const struct {
 #define GL_DONE 625     /* per mille of the knob's travel: let go past it, it unlocks */
 #define GL_WORDS_A 140  /* slide to unlock's ink, fading over the knob's first GL_WORDS_FADE px */
 #define GL_WORDS_FADE 90
-#define GL_SHINE_FROM 60 /* the shine: from this far left of the words, GL_SHINE_STEP px each */
-#define GL_SHINE_MS 50   /* GL_SHINE_MS, round a run of GL_SHINE_RUN */
+#define GL_GLASS_WORDS_A 225 /* ... Glass's */
+#define GL_SHADE_H 160       /* ... its soft shade behind the clock over a picture */
+#define GL_SHINE_FROM 60     /* the shine: from this far left of the words, GL_SHINE_STEP px each */
+#define GL_SHINE_MS 50       /* GL_SHINE_MS, round a run of GL_SHINE_RUN */
 #define GL_SHINE_STEP 7
 #define GL_SHINE_RUN 420
 #define GL_HOLD_MS 1000
@@ -47,7 +58,7 @@ static const struct {
 #define GL_OPEN_MS 16      /* the unlock, after the knob's release */
 #define GL_WHEEL_TICKS 3   /* Wheel Unlocks: the ticks forward that take the knob past GL_DONE */
 #define GL_WHEEL_REST 1000 /* ... and the knob goes back this long after a tick short of it */
-/* Slider: Off: the cover this wide, the song's card this far down in the room the slider left.
+/* No Slider uses the cover this wide, the song's card this far down in the room the slider left.
  * ponytail: starting points; tune on the device. */
 #define GL_BARE_COVER 160
 #define GL_BARE_CARD_Y 104
@@ -62,13 +73,14 @@ static struct {
     widget_t *card, *cover, *title, *artist, *album, *place, *count;
     widget_t *time, *ampm, *day, *date, *battery, *words;
     void *full; /* the built-in picture lockscreen.c rendered, 0 for none */
-    int picture, mode, minute, queue, clock, background, shiny, bare;
+    int picture, mode, minute, queue, clock, background, shiny, bare, glass;
     unsigned timer;
     /* slide to unlock: its view, the knob's px along the track, the shine's px along its run and
      * the words' width; a finger on the knob (drag, drag_dx its x less the knob's), and unlocking
      * under way (step) */
     widget_t *slider;
-    int knob, shine, words_w, drag, drag_dx, step;
+    unsigned rtl[64]; /* the short unlock prompt in visual order, empty for left-to-right text */
+    int knob, shine, words_x, words_w, drag, drag_dx, step;
     unsigned wheel_at; /* Wheel Unlocks: the last tick that moved the knob, 0 none since */
     unsigned shine_timer;
     /* the clock held with a queue turns the song's view to the picture's and back (flip): hold
@@ -84,6 +96,11 @@ static struct {
     unsigned ground, art_key;
     int sampled, resample, paper;
     void *blur;
+    /* Glass (lock_glass.c): the pill, 1 when it is of the ground now shown, the clock's
+     * shade over the picture, 0 not worked out yet, and the page's colour both were made for */
+    void *pill;
+    int pill_ok, shade;
+    unsigned page;
 } gl __attribute__((section(".scratch")));
 
 /* The picture widget goes: nothing here may match a later widget at its address. */
@@ -97,6 +114,8 @@ static int forget(void *ctx, event_t *event) {
     gl.wheel_at = 0, gl.knob = gl.drag = gl.step = gl.hold = gl.fade = gl.sampled = 0;
     if (gl.blur) bitmap_destroy(gl.blur);
     gl.blur = 0;
+    if (gl.pill) bitmap_destroy(gl.pill);
+    gl.pill = 0;
     stop_timer(&gl.timer);
     stop_timer(&gl.shine_timer);
     stop_timer(&gl.hold_timer);
@@ -108,12 +127,18 @@ static int forget(void *ctx, event_t *event) {
 static const char *face_name(int f) {
     return f == FONT_CLASSIC_LIGHT ? "classic-light" : f == FONT_BOLD ? "bold" : (const char *)0;
 }
+/* A role's face. In Glass only the title and the time keep a theme's bold. */
+static int role_face(int role) {
+    int f = theme()->font[role];
+    return gl.glass && role == ROLE_INFO && f == FONT_BOLD ? FONT_DEFAULT : f;
+}
 /* A label's face: the theme's for its role (ROLE_NP, ROLE_INFO) at px, else bold, else the system
  * font, for its text in any script (script_face); its "_glance" holds role << 8 | px. */
 static void face(widget_t *w) {
     if (!w) return;
     int v = widget_get_prop_int(w, "_glance", 0), px = v & 255;
-    lock_face(w, face_name(script_face(theme()->font[v >> 8], widget_get_text(w), -1, &px)), px);
+    int f = script_face(role_face(v >> 8), widget_get_text(w), -1, &px);
+    lock_face(w, face_name(f), px);
 }
 /* A label: its box, role's face at px, side, and the dark half's white at alpha a, which Light
  * Mode turns to the theme's own ink as on its pages (page_label: plain white, not text_ink's final
@@ -174,6 +199,22 @@ static void sample(void) {
     widget_unload_image(gl.cover, bitmap);
 }
 
+/* Measure in the face that will draw the line. Glass leaves room for AM/PM and
+ * the knob even with a wide card font or a long translation. */
+static int measure(canvas_t *canvas, int role, const unsigned *s, unsigned n, int *px, int room) {
+    const char *name = face_name(script_face(role_face(role), s, (int)n, px));
+    canvas_set_font(canvas, name, (unsigned)*px);
+    int w = n ? (int)(canvas_measure_text(canvas, s, n) + 0.5f) : 0;
+    if (gl.glass && room > 2 && w > room) {
+        *px = *px * (room - 2) / w;
+        if (*px < 8) *px = 8;
+        canvas_set_font(canvas, name, (unsigned)*px);
+        w = (int)(canvas_measure_text(canvas, s, n) + 0.5f);
+        if (w > room) w = room;
+    }
+    return w;
+}
+
 /* The time and the date where the mode has them: top left and right, or, with no song and no
  * picture, large in the middle with the date under it; none with Time show off. A digit is about
  * 0.56 of the size wide in stock's face, the colon half that; AM or PM follows the time. The
@@ -190,43 +231,52 @@ static void clock_place(void) {
     tk_snprintf(s, sizeof s, now ? "%d:%02d" : "--:--", h12 ? (hour + 11) % 12 + 1 : hour, min);
     if (gl.time) widget_set_text_utf8(gl.time, gl.clock ? s : "");
     if (gl.ampm) widget_set_text_utf8(gl.ampm, !tm || !h12 ? "" : hour < 12 ? tr("AM") : tr("PM"));
-    int big = gl.mode == GL_CLOCK, px = big ? G.big_px : G.time_px;
+    int big = gl.mode == GL_CLOCK, px = big ? LOOK.big_px : LOOK.time_px;
     int apx = big ? G.big_ampm_px : G.ampm_px, digits = (int)strlen(s) - 1;
     int tw = now ? digits * px * 56 / 100 + px * 28 / 100 : px * 2;
     int pm = h12 ? (apx * 10 + 40) / 7 : 0; /* AM or PM's room */
+    canvas_t *canvas = gl.glass && gl.time && gl.clock ? widget_get_canvas(gl.time) : (void *)0;
+    if (canvas) {
+        const unsigned *time = widget_get_text(gl.time);
+        int room = (big ? GL_W - 8 : G.right - G.x - 110) - (pm ? pm + 6 : 0);
+        int own = measure(canvas, ROLE_NP, time, wide_len(time), &px, room - 2);
+        if (own) tw = own + 2;
+    }
     const char *month = tm ? tr(time_months[tm[4] % 12]) : "";
     /* the date's order: a language puts its day first by translating "MD" as "DM" */
     int dm = *tr("MD") == 'D';
     if (big) {
         int x = (GL_W - tw - (pm ? pm + 6 : 0)) / 2;
-        put(gl.time, x - 4, G.big_y, tw + 8, px + 8, px, ROLE_NP, "center", 0xff);
-        put(gl.ampm, x + tw + 6, G.big_ampm_y, pm + 4, apx + 4, apx, ROLE_INFO, "left", 0xff);
+        put(gl.time, x - 4, LOOK.big_y, tw + 8, px + 8, px, ROLE_NP, "center", 0xff);
+        put(gl.ampm, x + tw + 6, LOOK.big_ampm_y, pm + 4, apx + 4, apx, ROLE_INFO, "left", 0xff);
         if (tm && dm)
             tk_snprintf(s, sizeof s, "%s, %d %s", tr(days[tm[6] % 7]), tm[3], month);
         else if (tm)
             tk_snprintf(s, sizeof s, "%s, %s %d", tr(days[tm[6] % 7]), month, tm[3]);
         if (gl.day) widget_set_text_utf8(gl.day, tm ? s : "");
         if (gl.date) widget_set_text_utf8(gl.date, "");
-        put(gl.day, 0, G.big_day_y, GL_W, G.big_day_px + 8, G.big_day_px, ROLE_INFO, "center",
-            GL_DAY_A);
-        put(gl.date, 0, 0, 1, 1, G.date_px, ROLE_INFO, "right", 0xff);
-        put(gl.battery, 0, G.big_day_y + G.big_day_px + 10, GL_W, G.date_px + 5, G.date_px,
-            ROLE_INFO, "center", GL_DAY_A);
+        put(gl.day, 0, LOOK.big_day_y, GL_W, LOOK.big_day_px + 8, LOOK.big_day_px, ROLE_INFO,
+            "center", GL_DAY_A);
+        put(gl.date, 0, 0, 1, 1, LOOK.date_px, ROLE_INFO, "right", 0xff);
+        put(gl.battery, 0, LOOK.big_day_y + LOOK.big_day_px + 10, GL_W, LOOK.date_px + 5,
+            LOOK.date_px, ROLE_INFO, "center", GL_DAY_A);
     } else {
-        put(gl.time, G.x, G.time_y, tw + 8, px + 8, px, ROLE_NP, "left", 0xff);
-        put(gl.ampm, G.x + tw + 6, G.ampm_y, pm + 4, apx + 5, apx, ROLE_INFO, "left", 0xff);
+        put(gl.time, G.x, LOOK.time_y, tw + 8, px + 8, px, ROLE_NP, "left", 0xff);
+        put(gl.ampm, G.x + tw + 6, LOOK.ampm_y, pm + 4, apx + 5, apx, ROLE_INFO, "left", 0xff);
         if (gl.day) widget_set_text_utf8(gl.day, tm ? tr(days[tm[6] % 7]) : "");
         if (tm && dm)
             tk_snprintf(s, sizeof s, "%d %s", tm[3], month);
         else if (tm)
             tk_snprintf(s, sizeof s, "%s %d", month, tm[3]);
         if (gl.date) widget_set_text_utf8(gl.date, tm ? s : "");
-        put(gl.day, G.right - 170, G.date_y, 170, G.date_px + 5, G.date_px, ROLE_INFO, "right",
-            0xff);
-        put(gl.date, G.right - 170, G.date_y + G.date_gap, 170, G.date_px + 5, G.date_px, ROLE_INFO,
+        int left = G.right - 170, end = G.x + tw + (pm ? pm + 6 : 0) + 8;
+        if (gl.glass && end > left) left = end;
+        put(gl.day, left, LOOK.date_y, G.right - left, LOOK.date_px + 5, LOOK.date_px, ROLE_INFO,
             "right", 0xff);
-        put(gl.battery, G.right - 170, G.date_y - G.date_gap, 170, G.date_px + 5, G.date_px,
-            ROLE_INFO, "right", GL_TEXT_A);
+        put(gl.date, left, LOOK.date_y + LOOK.date_gap, G.right - left, LOOK.date_px + 5,
+            LOOK.date_px, ROLE_INFO, "right", 0xff);
+        put(gl.battery, G.right - 170, LOOK.date_y - LOOK.date_gap, 170, LOOK.date_px + 5,
+            LOOK.date_px, ROLE_INFO, "right", GL_TEXT_A);
     }
     if (gl.battery) { /* put wrote it white: sync's lock_battery_ink looks again */
         widget_set_visible(gl.battery, ipod_battery() != 0, 0);
@@ -292,19 +342,19 @@ static void sync(int force) {
          * parsing the new song's cover, its file deleted) keeps the last ground, as the window
          * keeps the last cover; stock's new cover then sets resample */
         unsigned key = np_art_key();
-        int paper = ipod_paper();
+        int paper = ipod_light(); /* a card theme has a page in either half */
         if (gl.resample || (key && key != gl.art_key) || paper != gl.paper) {
             gl.art_key = key, gl.paper = paper, gl.resample = 0, changed = 1;
             sample();
         }
         song_lines();
     }
-    if (changed) widget_invalidate_force(gl.win, 0);
+    if (changed) gl.pill_ok = gl.shade = 0, widget_invalidate_force(gl.win, 0);
 }
 
-/* The shine that crosses slide to unlock (Slider: Classic): a step of GL_SHINE_STEP px each
- * GL_SHINE_MS while the screen is lit, the slider repainted only while a band is over the words
- * or has just left them. It stops with the screen, and glance_poll starts it again. */
+/* The shine that crosses slide to unlock (Classic and Glass): a step of GL_SHINE_STEP px
+ * each GL_SHINE_MS while the screen is lit, only the words under a band, or just left by one,
+ * repainted. It stops with the screen, and glance_poll starts it again. */
 static int shine_lit(int at) {
     int mid = at - GL_SHINE_FROM, half = shine_w[0] / 2;
     return mid + half > 0 && mid - half < gl.words_w;
@@ -317,7 +367,14 @@ static int shine(const void *info) {
     }
     int was = gl.shine;
     gl.shine = (gl.shine + GL_SHINE_STEP) % GL_SHINE_RUN;
-    if (shine_lit(was) || shine_lit(gl.shine)) widget_invalidate_force(gl.slider, 0);
+    int half = shine_w[0] / 2, l = was - GL_SHINE_FROM - half, r = gl.shine - GL_SHINE_FROM + half;
+    if (l < 0) l = 0;
+    if (r > gl.words_w || gl.shine < was) r = gl.words_w;
+    rect_t part = { gl.words_x + l, 0, r - l, G.track_h };
+    if (gl.glass && !gl.pill_ok)
+        widget_invalidate_force(gl.slider, 0); /* the glass waits for a paint of all of it */
+    else if (r > l && (shine_lit(was) || shine_lit(gl.shine)))
+        widget_invalidate_force(gl.slider, &part);
     return 8; /* RET_REPEAT */
 }
 
@@ -353,7 +410,7 @@ void glance_poll(void) {
  * shade and slide hint hide (a label of its own shows stock's percent); its song card (stock shows
  * it only with a queue) takes the screen's width under the time; the time, date, the song's other
  * lines, the slider and the flip's veil are added. Time show off (stock's init hid view_timeinfo)
- * leaves the clock out. The flip stays for the next lock. Slider: Off, with Return or the wheel
+ * leaves the clock out. The flip stays for the next lock. No Slider, with Return or the wheel
  * to unlock, hides the slider and no finger moves its knob; the song's card grows into its room,
  * the cover GL_BARE_COVER square. With neither, the flat slider shows. */
 void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
@@ -367,9 +424,10 @@ void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
         if (w) widget_set_visible(w, 0, 0);
     }
     gl.win = win, gl.img = img, gl.picture = picture, gl.full = full;
-    int style = pod_value(POD_LOCKSLIDER); /* 0 Flat, 1 Classic, 2 Off */
-    gl.background = pod_value(POD_LOCKGROUND), gl.shiny = style == 1;
-    gl.bare = style == 2 && (pod_value(POD_LOCKRETURN) || pod_value(POD_LOCKWHEEL));
+    int style = pod_value(POD_LOCKSLIDER);
+    gl.background = pod_value(POD_LOCKGROUND), gl.glass = style == GLANCE_GLASS;
+    gl.shiny = style == GLANCE_CLASSIC || gl.glass;
+    gl.bare = style == GLANCE_NO_SLIDER && (pod_value(POD_LOCKRETURN) || pod_value(POD_LOCKWHEEL));
     int grow = gl.bare ? GL_BARE_COVER - G.cover_px : 0;
     widget_on(img, EVT_DESTROY, forget, img);
     widget_t *top = P(img, W_PARENT), *card = widget_lookup(win, "view_playinfo", 1);
@@ -390,23 +448,30 @@ void glance_init(widget_t *win, widget_t *img, int picture, void *full) {
         widget_set_prop_int(gl.cover, "style:pressed:round_radius", 0);
         widget_set_prop_int(gl.cover, "style:selected:round_radius", 0);
     }
-    int tx = G.text_x + grow, tw = G.right - tx, py = G.place_y + grow;
-    /* the title and artist 6 px over their fonts, the rest 22 high (a label draws nothing in a box
-     * shorter than its font); the place and count 90 wide, at either end */
-    put(gl.title, tx, G.title_y, tw, G.title_px + 6, G.title_px, ROLE_NP, "left", 0xff);
-    put(gl.artist, tx, G.artist_y, tw, G.artist_px + 6, G.artist_px, ROLE_NP, "left", 0xff);
-    put(gl.album, tx, G.album_y, tw, 22, G.album_px, ROLE_INFO, "left", GL_TEXT_A);
-    put(gl.place, tx, py, 90, 22, G.place_px, ROLE_INFO, "left", GL_TEXT_A);
-    put(gl.count, G.right - 90, py, 90, 22, G.place_px, ROLE_INFO, "right", GL_TEXT_A);
+    int tx = G.text_x + grow, tw = G.right - tx, py = LOOK.place_y + grow;
+    /* Keep each box at least as tall as its font. Place and count sit at opposite ends. */
+    put(gl.title, tx, LOOK.title_y, tw, LOOK.title_px + 6, LOOK.title_px, ROLE_NP, "left", 0xff);
+    put(gl.artist, tx, LOOK.artist_y, tw, LOOK.artist_px + 6, LOOK.artist_px,
+        gl.glass ? ROLE_INFO : ROLE_NP, "left", 0xff);
+    put(gl.album, tx, LOOK.album_y, tw, gl.glass ? 25 : 22, LOOK.album_px, ROLE_INFO, "left",
+        GL_TEXT_A);
+    int width = gl.glass ? (tw - 3) / 2 : 90;
+    put(gl.place, tx, py, width, 22, LOOK.place_px, ROLE_INFO, "left", GL_TEXT_A);
+    put(gl.count, G.right - width, py, width, 22, LOOK.place_px, ROLE_INFO, "right", GL_TEXT_A);
     gl.time = new_label(top), gl.ampm = new_label(top), gl.day = new_label(top);
     gl.date = new_label(top), gl.battery = new_label(top);
     gl.slider = widget_factory_create_widget(widget_factory(), "view", top, G.x, G.track_y,
                                              G.right - G.x, G.track_h);
     if (gl.slider && gl.bare) widget_set_visible(gl.slider, 0, 0);
     gl.words = gl.slider ? new_label(gl.slider) : 0; /* the words' text alone: the slider draws */
+    gl.rtl[0] = 0;
     if (gl.words) {
         widget_set_text_utf8(gl.words, tr("slide to unlock"));
         widget_set_visible(gl.words, 0, 0);
+        /* Shape once on opening. The track and every band of shine draw the same text. */
+        const unsigned *s = widget_get_text(gl.words);
+        unsigned n = wide_len(s);
+        if (n < sizeof gl.rtl / sizeof *gl.rtl && bidi_visual(s, n, gl.rtl)) gl.rtl[n] = 0;
     }
     /* the flip's veil, over everything, last: it takes no touch */
     gl.veil = widget_factory_create_widget(widget_factory(), "view", top, 0, 0, GL_W, GL_H);
@@ -436,6 +501,11 @@ static void paint_picture(canvas_t *canvas) {
                                  gl.time,  gl.ampm,   gl.day,   gl.date,  gl.battery };
     int r[4] = { 0, 0, GL_W, GL_H };
     unsigned plain = flat_page();
+    if (gl.page != plain) gl.page = plain, gl.pill_ok = gl.shade = 0; /* the half turned */
+    /* stock shows its card again at each song it loads: off before it paints over another view,
+     * not at the next look */
+    if (gl.card && gl.mode != GL_SONG && widget_get_visible(gl.card))
+        widget_set_visible(gl.card, 0, 0);
     for (unsigned i = 0; i < sizeof labels / sizeof *labels; ++i) face(labels[i]);
     if (gl.mode == GL_SONG && gl.sampled && gl.background == GROUND_BLUR && gl.blur)
         canvas_draw_image(canvas, gl.blur, r, r);
@@ -450,9 +520,11 @@ static void paint_picture(canvas_t *canvas) {
         int h = GL_BAND_H;
         if (!gl.clock)
             h = gl.battery && widget_get_visible(gl.battery)
-                    ? 2 * (G.date_y - G.date_gap) + G.date_px + 5
+                    ? 2 * (LOOK.date_y - LOOK.date_gap) + LOOK.date_px + 5
                     : 0;
-        if (h)
+        if (h && gl.glass)
+            lock_shade(canvas, &gl.shade, ipod_light(), h * GL_SHADE_H / GL_BAND_H);
+        else if (h)
             box(canvas, 0, 0, GL_W, h,
                 (unsigned)(ipod_paper() ? GL_BAND_A_L : GL_BAND_A) << 24 | plain, 0);
     }
@@ -461,15 +533,19 @@ static void paint_picture(canvas_t *canvas) {
 /* The slider. Flat: its track the labels' ink at GL_TRACK_A, the knob where
  * the finger has it in the theme's "on" colour with a plain arrow, the words right of the knob's
  * rest in the ink, fading as the knob leaves. Classic, alike in every theme and either
- * half (the user's pick, the one place the flat rule is lifted): a white rim round a see-through
+ * half: a white rim round a see-through
  * black track, a grey two-tone knob with a grey arrow, the words white, and the shine: the same
- * words brighter inside its bands, the innermost brightest, on the words alone. */
+ * words brighter inside its bands, the innermost brightest, on the words alone. Glass, the larger
+ * layout: lock_glass.c's pill, its own knob, and Classic's shine on the ink. */
 static void paint_slider(canvas_t *canvas) {
-    const unsigned *words = gl.words ? widget_get_text(gl.words) : 0;
-    unsigned n = wide_len(words), ink = flip_if(ipod_light(), 0xffffffu), on = flat_on();
-    int tw = G.right - G.x, th = G.track_h, kw = G.knob_w, kh = G.knob_h;
+    const unsigned *words = gl.rtl[0] ? gl.rtl : gl.words ? widget_get_text(gl.words) : 0;
+    int pale = ipod_light();
+    unsigned n = wide_len(words), ink = flip_if(pale, 0xffffffu), on = flat_on();
+    int tw = G.right - G.x, th = G.track_h, kw = LOOK.knob_w, kh = LOOK.knob_h;
     int x = G.knob_in + gl.knob, y = (th - kh) / 2;
-    if (gl.shiny) {
+    if (gl.glass) {
+        gl.pill_ok = lock_glass(&gl.pill, canvas, tw, th, !gl.pill_ok, gl.mode == GL_PICTURE, pale);
+    } else if (gl.shiny) {
         box(canvas, 0, 0, tw, th, 51u << 24 | 0xffffffu, 11); /* its rim */
         box(canvas, 1, 1, tw - 2, th - 2, 48u << 24, 10);
         box(canvas, x, y, kw, kh, 0xff8a8a8au, 8);
@@ -482,17 +558,15 @@ static void paint_slider(canvas_t *canvas) {
         box(canvas, x, y, kw, kh, 0xff000000u | on, (unsigned)kh / 2);
     }
     int fade = gl.knob >= GL_WORDS_FADE ? 0 : 255 - gl.knob * 255 / GL_WORDS_FADE;
-    unsigned color = (unsigned)I(P(canvas, CANVAS_LCD), LCD_TEXT_COLOR),
-             c = gl.shiny ? ink : RGBA(ink) & 0xffffffu; /* the classic white is as it looks */
-    int px = G.words_px;
-    canvas_set_font(canvas, face_name(script_face(theme()->font[ROLE_INFO], words, (int)n, &px)),
-                    (unsigned)px);
-    int text = n ? (int)(canvas_measure_text(canvas, words, n) + 0.5f) : 0;
+    unsigned color = (unsigned)I(P(canvas, CANVAS_LCD), LCD_TEXT_COLOR), c = RGBA(ink) & 0xffffffu;
+    int px = LOOK.words_px;
     int room = G.knob_in + kw + 2;
+    int text = measure(canvas, ROLE_INFO, words, n, &px, tw - room - G.knob_in);
     int tx = room + (tw - room - G.knob_in - text) / 2, ty = (th - px) / 2;
-    gl.words_w = text;
+    gl.words_x = tx, gl.words_w = text;
     if (fade && n) {
-        canvas_set_text_color(canvas, (unsigned)(GL_WORDS_A * fade / 255) << 24 | c);
+        canvas_set_text_color(
+            canvas, (unsigned)((gl.glass ? GL_GLASS_WORDS_A : GL_WORDS_A) * fade / 255) << 24 | c);
         canvas_draw_text(canvas, words, n, tx, ty);
         int at = tx - GL_SHINE_FROM + gl.shine; /* the shine's middle; past the words it rests */
         for (unsigned b = 0; gl.shiny && b < sizeof shine_w; ++b) {
@@ -510,6 +584,10 @@ static void paint_slider(canvas_t *canvas) {
     }
     stock_canvas_set_text_color(canvas, color);
     int cx = x + kw / 2, cy = y + kh / 2;
+    if (gl.glass) {
+        lock_glass_knob(canvas, x, y, kw, kh);
+        return;
+    }
     if (gl.shiny) { /* a shaft and a head */
         box(canvas, cx - 14, cy - 3, 16, 6, 0xff6b6b6bu, 0);
         for (int i = 0; i < 10; ++i)
@@ -641,9 +719,9 @@ int lockscreen_touch(widget_t *wm, event_t *e, unsigned type) {
     int travel = GL_TRAVEL;
     int was = gl.knob, drag = gl.drag, hold = gl.hold;
     if (type == EVT_POINTER_FIRST) {
-        int kx = G.x + G.knob_in + gl.knob, ky = G.track_y + (G.track_h - G.knob_h) / 2;
-        gl.drag = !gl.bare && x >= kx - GL_GRAB && x < kx + G.knob_w + GL_GRAB &&
-                  y >= ky - GL_GRAB && y < ky + G.knob_h + GL_GRAB;
+        int kx = G.x + G.knob_in + gl.knob, ky = G.track_y + (G.track_h - LOOK.knob_h) / 2;
+        gl.drag = !gl.bare && x >= kx - GL_GRAB && x < kx + LOOK.knob_w + GL_GRAB &&
+                  y >= ky - GL_GRAB && y < ky + LOOK.knob_h + GL_GRAB;
         gl.drag_dx = x - kx;
         /* the clock, top left, or large in the middle with no picture */
         gl.hold = !gl.drag && gl.queue == 1 &&

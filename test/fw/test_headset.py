@@ -951,6 +951,7 @@ def test_headset_button_test_counts_commands_without_acting_on_them(fw, end):
     from test_nav_painters import MINIMAL, bluetooth_options, click, free, label_of, row, settings_page
     ui, win, view, settings, build = settings_page(fw, MINIMAL, 'bluetooth_page', 'scroll_view_bluetooth', 7)
     fw.mock('stock_btrows_trampoline', build)
+    fw.mock('stock_display_trampoline', lambda *_: 0)
     flags(fw)
     player = Player(fw)
     hs(fw).running = hs(fw).linked = 1
@@ -960,7 +961,8 @@ def test_headset_button_test_counts_commands_without_acting_on_them(fw, end):
     click(ui, item)
     assert ui.text(label_of(item)) == 'Press a headset button'
     for n, (key, name) in enumerate([(NEXT, 'Next'), (NEXT, 'Next'), (PREV, 'Previous'), (PAUSE, 'Pause'),
-                                     (PLAYPAUSE, 'Play/Pause'), (PLAYKEY, 'Play'), (STOP, 'Stop'), (99, 'Key')], 1):
+                                     (PLAYPAUSE, 'Play/Pause'), (PLAYKEY, 'Play'), (STOP, 'Stop'), (PLAYCD, 'Play'),
+                                     (PAUSECD, 'Pause'), (115, 'Volume up'), (114, 'Volume down'), (99, 'Key')], 1):
         queue(fw, key)
         poll(fw, player)
         assert ui.text(label_of(item)) == f'{n} · {name} ({key})'
@@ -987,6 +989,8 @@ def test_headset_button_test_counts_commands_without_acting_on_them(fw, end):
         hs(fw).worker_generation = hs(fw).generation
     else:
         ui.window('home_page')
+        assert not fw.fn('headset_button_test', C.c_int, C.c_int)(NEXT)
+        assert ui.text(label_of(item)) == 'Headset Button Test'
     queue(fw, NEXT)
     poll(fw, player)
     assert len(fw.calls('player_next_music')) == 1

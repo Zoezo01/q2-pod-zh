@@ -214,3 +214,17 @@ for site in AUDIO_EXTENSION_CALLS:
         m.u.hook_add(UC_HOOK_CODE,extension_return,begin=site+8,end=site+8)
         assert bool(m.call(address=site,args=(formats,suffix,0,0),gap=0))==bool(accepted)
         passed()
+
+
+# SyncLink's replies: the row a phone asks for against the list's size, at each of the 25 compares. A row of the list
+# goes on, and one before the first is past the end, as one after the last is.
+from build import SYNCLINK_ROWS
+m=Machine(); wild=Machine(patched=False)
+for old,sites in SYNCLINK_ROWS.items():
+    for site in sites:
+        for row,rows in ((0,3),(2,3),(3,3),(0,0),(0,20000),(-1,3),(-100000,3),(-2**31,3)):
+            for machine,inside in ((m,0<=row<rows),(wild,row<rows)):
+                u=machine.u
+                for reg,value in ((old>>21&31,row),(old>>16&31,rows)): u.reg_write(UC_MIPS_REG_ZERO+reg,value&0xffffffff)
+                u.emu_start(site,site+4,count=1); assert u.reg_read(UC_MIPS_REG_V0)==inside,(hex(site),row,rows)
+    passed()

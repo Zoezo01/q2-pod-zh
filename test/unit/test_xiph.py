@@ -8,6 +8,7 @@ import pathlib
 import struct
 import subprocess
 import tempfile
+import time
 
 import pytest
 
@@ -220,6 +221,33 @@ def test_flac_album_artist_as_before(lib, items, count):
         assert outs[0] == outs[1]
     finally:
         path.unlink()
+
+
+@pytest.mark.parametrize('blocks, found', [(1000, b'Past'), (1022, b'Past'), (1023, b'')])
+def test_flac_album_artist_past_many_blocks(lib, blocks, found):
+    """Its comments are looked for in the first 1,024 blocks, STREAMINFO the first. No real file has a hundred."""
+    whole = flac(b'ALBUM ARTIST=Past')
+    path = lib.dir/'many.flac'
+    path.write_bytes(whole[:42] + bytes([1, 0, 0, 3, 0, 0, 0]) * blocks + whole[42:])
+    out = C.create_string_buffer(0x100)
+    lib.flac_album_artist(str(path).encode(), out)
+    path.unlink()
+    assert out.value == found
+
+
+def test_a_flac_of_zeros_past_its_start_is_soon_given_up(lib):
+    """What a bad copy leaves: the file's length, and zeros where its data should be. Each 4 bytes read as an empty
+    block, so the walk ends at its count, not at the file's end."""
+    path = lib.dir/'zeros.flac'
+    with open(path, 'wb') as f:
+        f.write(flac()[:42])
+        f.truncate(1 << 30)
+    out = C.create_string_buffer(0x100)
+    start = time.process_time()
+    lib.flac_album_artist(str(path).encode(), out)
+    took = time.process_time() - start
+    path.unlink()
+    assert out.value == b'' and took < 1  # to the end: minutes
 
 
 def test_cut_short(lib):

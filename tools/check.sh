@@ -41,5 +41,7 @@ trap 'rm -rf "$fw"' EXIT
 host.build(pathlib.Path(sys.argv[1]), host.flags())' "$fw"
 jobs=2
 [ "${Q2_JOBS:-}" != 1 ] || jobs=1
-printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$fw/fw.so" LD_PRELOAD="$asan" xargs -P "$jobs" -n 4 "$PY" -m pytest -q
+# Separate bases keep parallel pytest sessions from unlinking the same pytest-current symlink.
+printf '%s\n' test/fw/test_*.py | Q2_FW_LIBRARY="$fw/fw.so" ASAN="$asan" \
+    xargs -P "$jobs" -n 4 sh -c 'LD_PRELOAD="$ASAN" exec "$0" -m pytest -q --basetemp="${Q2_FW_LIBRARY%/*}/pytest-$$" "$@"' "$PY"
 echo "check.sh --full: all passed ($out)"

@@ -105,7 +105,6 @@ chapters *chapters_start(const char *path, unsigned long long now) {
     }
     c->pid = fork();
     if (!c->pid) {
-        child_oom_first();
         char *const args[] = { "/usr/bin/ffmpeg", "-nostdin", "-v",         "error",  "-i",
                                (char *)path,      "-f",       "ffmetadata", "pipe:1", 0 };
         if (p[1] == 1)
@@ -114,6 +113,7 @@ chapters *chapters_start(const char *path, unsigned long long now) {
             child_exit(127);
         int err = open("/dev/null", 1);
         if (err >= 0) dup2(err, 2);
+        media_user(); /* its output is fd 1 already */
         execv(args[0], args);
         child_exit(127);
     }

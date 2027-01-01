@@ -38,6 +38,23 @@ int ringnav_dmr_poll(void) {
     return action;
 }
 
+/* QPlay's InsertTracks and RemoveTracks, sent over DLNA: stock checks the place against the queue
+ * when the request comes, but changes the queue at a later poll, one request each, when those
+ * before it may have shortened it. dmr_mainscheduling's two calls come here, on the thread that
+ * alone changes it. An insert past its end adds nothing, a removal takes the tracks still there. */
+void ringnav_qplay_insert(int start) {
+    if (start >= 0 && start <= dmrRenderQplayQueueSize())
+        dmrRenderQplayQueueInsert(start);
+    else
+        dmrRenderClearQPlayList(); /* the tracks waiting to go in */
+}
+void ringnav_qplay_remove(int start, int end) {
+    int size = dmrRenderQplayQueueSize();
+    if (start < 0) start = 0; /* as stock's */
+    if (end > size) end = size;
+    if (start < end) dmrRenderQplayQueueRemoveRange(start, end);
+}
+
 /* Automatic Uploads: [SCROBBLE] AUTO (scrobble_ui.c's scrobble_auto). The switch reads the file
  * after each write, so it shows what was saved. */
 static void auto_text(widget_t *label) {
@@ -57,6 +74,10 @@ static int auto_shown(void *label, event_t *event) {
     widget_layout(P(item, W_PARENT));
     return 0;
 }
+
+/* SyncLink's browse reply makes a C++ string of each row's name and path. The rows it is asked for
+ * can be an artist list's, which have none: those read as empty, where the constructor throws. */
+void ringnav_text(void *string, const char *text) { synclink_string(string, text ? text : ""); }
 
 /* Stock's DLNA, AirPlay and Wi-Fi File Transfer, then Link Last.fm while .scrobble.ini has
  * Last.fm's API pair or the build has Q2 Pod's own (lastfm_link.c), and Automatic Uploads.

@@ -44,7 +44,10 @@ def test_the_app_store_s_rows_say_their_state_and_its_strip_its_tabs(fw):
     assert drawn(row) == ['UPDATE'] and drawn(s.w) == ['APPS', 'GAMES'] and drawn(plain) == []
 
 
-def test_a_rating_of_1_to_4_hearts_fills_the_heart_that_far_from_its_tip(fw, library_ui, song, mcl):  # noqa: F811
+@pytest.mark.parametrize('theme, light, art, tip', [(0, 0, 'play_fav', 39), (2, 0, 'flat_np_heart_on_d', 42), (2, 1, 'flat_np_heart_on_l', 42)])
+def test_a_rating_of_1_to_4_hearts_fills_the_heart_that_far_from_its_tip(fw, library_ui, song, mcl, theme, light, art, tip):  # noqa: F811
+    Config(fw, THEME=theme, LIGHT=light)
+    fw.mock('stock_paint_trampoline', lambda *_: 0)
     fw.var('g_backlight_status', C.c_ubyte).value = 1
     heart = Heart(fw, library_ui, song, mcl)
     fill, = [w for w in library_ui.kids[heart.win] if library_ui.kind[w] == 'image_create' and w != heart.heart]
@@ -57,8 +60,8 @@ def test_a_rating_of_1_to_4_hearts_fills_the_heart_that_far_from_its_tip(fw, lib
         paint(fw, fill, canvas.p)
         drawn[hearts] = canvas.arts
     assert drawn[0] == []  # stock's empty heart alone
-    boxes = [box for hearts in (1, 2, 3, 4) for image, box in drawn[hearts] if image == 'play_fav']
-    assert len(boxes) == 4 and len({y + h for _, y, _, h in boxes}) == 1  # each from the heart's tip
+    boxes = [box for hearts in (1, 2, 3, 4) for image, box in drawn[hearts] if image == art]
+    assert len(boxes) == 4 and {y + h for _, y, _, h in boxes} == {tip}  # each from the heart's tip
     assert 0 < boxes[0][3] < boxes[1][3] < boxes[2][3] < boxes[3][3] < 21  # up to under its whole height
 
 

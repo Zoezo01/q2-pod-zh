@@ -116,7 +116,7 @@ def picture(raster, src, size, part, to, fmt=1, alpha=255, flags=0, locks=(True,
 @pytest.mark.parametrize('fmt', [1, 3])
 @pytest.mark.parametrize('alpha', [255, 0xf9, 0x80])
 @pytest.mark.parametrize('part, to', [((0, 0, 24, 20), (5, 4, 24, 20)), ((2, 3, 9, 7), (0, 0, 40, 30)), ((0, 0, 24, 20), (1, 1, 10, 6)),
-                                      ((1.5, 2.25, 8, 8), (3, 3, 13, 11))])
+                                      ((1.5, 2.25, 8, 8), (3, 3, 13, 11)), ((0, 0, 24, 20), (16, 0, 24, 30))])
 def test_a_picture_is_blended_as_stock(raster, fmt, alpha, part, to):
     size = (24, 20)
     src = pixels(raster.rnd, size[0] * size[1])
@@ -139,11 +139,33 @@ def test_a_picture_is_blended_as_stock(raster, fmt, alpha, part, to):
 
 
 @pytest.mark.parametrize('kw', [dict(alpha=8), dict(fmt=5), dict(line=98), dict(locks=(False, True)), dict(locks=(True, False)),
-                                dict(part=(20, 0, 9, 9)), dict(part=(0, -1, 9, 9)), dict(to=(35, 0, 9, 9)), dict(to=(0, 0, 0, 9))])
+                                dict(part=(20, 0, 9, 9)), dict(part=(0, 12, 9, 9)), dict(to=(35, 0, 9, 9)), dict(to=(0, 22, 9, 9)),
+                                dict(part=(-1, 0, 9, 9)), dict(part=(0, -1, 9, 9)), dict(to=(-1, 0, 9, 9)), dict(to=(0, -1, 9, 9)),
+                                dict(part=(0, 0, 0, 9)), dict(part=(0, 0, 9, 0)), dict(to=(0, 0, 0, 9)), dict(to=(0, 0, 9, 0))])
 def test_other_pictures_are_stocks(raster, kw):
     """Too faint, a 16-bit format, lines off a word, a lock that fails, a rectangle off either bitmap or empty."""
     got, page = picture(raster, bytes(24 * 20 * 4), (24, 20), **{'part': (0, 0, 9, 9), 'to': (0, 0, 9, 9)} | kw)
     assert got == STOCK and page == raster.page and [c[0] for c in raster.calls] == ['blend_rgba']
+
+
+def test_a_premultiplied_picture_leaves_the_mix_to_stocks_pixel_blend(raster):
+    src = bytes((32, 24, 16, 128)) * W
+    rect = (0, 0, W, 1)
+    got, page = picture(raster, src, (W, 1), rect, rect, fmt=3, flags=O['BITMAP_PREMULTI'])
+    assert got == 0 and page == raster.page and not raster.calls
+    assert raster.pixel == [(i, src[:4], 255, 1) for i in range(W)]
+
+
+@pytest.mark.parametrize('missing', range(4))
+def test_an_incomplete_blend_goes_to_stock_with_its_original_arguments(raster, missing):
+    fn = raster.fw.fn('ringnav_blend', C.c_int, C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_int)
+    args = [block(raster.fw, size=0x48) for _ in range(4)]
+    for bitmap in args[:2]:
+        C.c_ushort.from_address(bitmap + 0xe).value = 3
+    args[missing] = 0
+    got, page = raster.run(fn, *args, 255)
+    which = 'blend_rgba' if missing == 1 else 'blend_bgra'
+    assert got == STOCK and page == raster.page and raster.calls == [(which, *args)]
 
 
 class Cached(C.Structure):

@@ -350,11 +350,9 @@ void slider_clear(widget_t *slider) {
 }
 /* Keep even the thicker scrub inside a small slider. */
 static int track_height(int h) {
-    if (card_rules_bar_moved()) {
-        if (I(st.np_slider, W_H) < h) h = I(st.np_slider, W_H);
-        if (I(st.np_slider, W_W) < h) h = I(st.np_slider, W_W);
-    }
-    return h;
+    if (!card_rules_bar_moved()) return h;
+    int limit = card_bar_limit(st.np_slider);
+    return h < limit ? h : limit;
 }
 /* The accent's light tone (Minimal's own accent: MINIMAL_FILL) fills the progress bar in every
  * state a touch passes through; a white fill (Minimal: a thicker line) marks the scrub. */
@@ -377,14 +375,16 @@ void np_fill(int scrub) {
 }
 
 /* One part of Classic's bar, w wide at x, y: the stops' rows h high, then mirrored under them from
- * SCRUB_REFLECT_A/256 to the paper over SCRUB_REFLECT_ROWS. */
+ * SCRUB_REFLECT_A/256 to the paper over SCRUB_REFLECT_ROWS. Over Blur let the canvas blend
+ * each row with the picture under it. */
 static void bar_part(canvas_t *canvas, const stops_t *s, int x, int y, int w, int h,
-                     unsigned paper) {
+                     const scheme_t *ground) {
     paint_stops(canvas, x, y, w, h, s);
     for (int k = 0; k < SCRUB_REFLECT_ROWS; ++k) {
         int a = SCRUB_REFLECT_A * (SCRUB_REFLECT_ROWS - k) / SCRUB_REFLECT_ROWS;
-        stock_canvas_set_fill_color(canvas, RGBA(mix(paper, stops_row(s, h - 1 - k, h), a, 256)));
-        canvas_fill_rect(canvas, x, y + h + k, w, 1);
+        unsigned c = stops_row(s, h - 1 - k, h);
+        unsigned color = ground ? RGBA(mix(ground->paper, c, a, 256)) : rgba(c, (unsigned)a);
+        bar_rect(canvas, color, x, y + h + k, w, 1);
     }
 }
 
@@ -394,18 +394,22 @@ static void bar_part(canvas_t *canvas, const stops_t *s, int x, int y, int w, in
  * whatever the fill reaches, each mirrored under it. With mark, a scrub's cue on the gloss: a
  * diamond in the ink, NP_SCRUB_MARK each side of its middle row and column, at the fill's end, kept
  * inside the bar. 0 when the theme has none. The canvas's fill colour is left as it was. */
-int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark) {
+int ipod_bar(canvas_t *canvas, int x, int y, int bw, int on, int mark, int blur) {
     const theme_t *T = theme();
     const stops_t *track = &T->np_track[ipod_light()];
     if (track->n < 2) return 0;
-    unsigned saved = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR), paper = scheme()->paper,
+    unsigned saved = (unsigned)I(P(canvas, CANVAS_LCD), LCD_FILL_COLOR),
              line = track->rgb[track->n - 1];
     const stops_t side = { 2, { 0, 100 }, { line, line } };
-    bar_part(canvas, T->np_fill->n && T->schemes[accent()].label ? T->np_fill : progress_band(), x,
-             y, on, T->np_bar, paper);
-    bar_part(canvas, track, x + on, y, bw - on, T->np_bar, paper);
-    bar_part(canvas, &side, x, y, 1, T->np_bar, paper);
-    bar_part(canvas, &side, x + bw - 1, y, 1, T->np_bar, paper);
+    const scheme_t *ground = blur ? 0 : scheme();
+    /* Leave the end columns to the sides so their reflections blend only once. */
+    int edge = blur && bw > 1;
+    int split = on < edge ? edge : on > bw - edge ? bw - edge : on;
+    bar_part(canvas, T->np_fill->n && T->schemes[accent()].label ? T->np_fill : progress_band(),
+             x + edge, y, split - edge, T->np_bar, ground);
+    bar_part(canvas, track, x + split, y, bw - edge - split, T->np_bar, ground);
+    bar_part(canvas, &side, x, y, 1, T->np_bar, ground);
+    bar_part(canvas, &side, x + bw - 1, y, 1, T->np_bar, ground);
     stock_canvas_set_fill_color(canvas, RGBA(scheme()->ink));
     int end = bw - 1 - NP_SCRUB_MARK, cx = on < NP_SCRUB_MARK ? NP_SCRUB_MARK : on,
         cy = y + (T->np_bar - 1) / 2;
@@ -431,7 +435,8 @@ void paint_scrubber(widget_t *w, canvas_t *canvas) {
     if (glass)
         glass_progress(w, canvas, part);
     else
-        ipod_bar(canvas, 0, (I(w, W_H) - theme()->np_bar) / 2, bw, part, st.scrub);
+        ipod_bar(canvas, 0, (I(w, W_H) - theme()->np_bar) / 2, bw, part, st.scrub,
+                 playing_blur() != 0);
 }
 
 /* The rows painter's bar (the volume panel, a card app's progress): the track's rows, then the
@@ -479,7 +484,9 @@ void np_theme(void) {
     for (unsigned i = 0; st.np_slider && i < sizeof radius / sizeof *radius; ++i)
         widget_set_prop_int(st.np_slider, radius[i], h / 2);
     if (st.np_slider) widget_set_prop_int(st.np_slider, "bar_size", h);
-    if (glyph) widget_set_opacity(glyph, card_rules_art_hidden() ? 0 : T->np_state_op);
+    if (glyph)
+        widget_set_opacity(glyph,
+                           card_rules_art_hidden() ? 0 : card_theme_state_op(T->np_state_op));
     if (np_centred() && card_theme_glass()) {
         if (st.np_elapsed) face_states(st.np_elapsed, "default", card_rule_px(st.np_elapsed, 16));
         if (st.np_remain) face_states(st.np_remain, "default", card_rule_px(st.np_remain, 16));

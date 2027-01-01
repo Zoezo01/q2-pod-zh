@@ -47,7 +47,9 @@ CT_CC_GCC_EXTRA_CONFIG_ARRAY="--with-nan=2008 --with-fp-32=64 --with-mips-plt"
 # CT_DEBUG_GDB is not set
 '''
 TRIPLE = 'mipsel-q2-linux-gnu'
-ARCH = ['-EL', '-march=mips32r2', '-mabi=32', '-mhard-float', '-mfp64', '-mnan=2008', '-mabs=2008']
+# Stock's ABI. The stack guard: these components read what a network, a card or a song sends, and an overrun
+# of a local array then ends the program instead of returning through what it wrote (stock's glibc has it).
+ARCH = ['-EL', '-march=mips32r2', '-mabi=32', '-mhard-float', '-mfp64', '-mnan=2008', '-mabs=2008', '-fstack-protector-strong']
 # The same bytes from the same sources: no build dates (SOURCE_DATE_EPOCH, the release's own date, is
 # read by OpenSSL's buildinf.h and busybox's banner) and no build paths in debug info or __FILE__.
 # OpenSSL's and FFmpeg's version strings would name the compiler's path, so their recipes keep it out,
@@ -111,21 +113,30 @@ def sha256(path):
     return h.hexdigest()
 
 
+FETCH_MAX = 64 << 20  # bytes of one download: the largest archive is under a quarter of it
+
+
 def fetch(url, digest, name):
-    """The file at url, downloaded once into the cache and checked against digest."""
+    """The file at url, downloaded once into the cache and checked against digest. One past FETCH_MAX stops there, and
+    no part of a download that fails stays in the cache."""
     path = CACHE/'dl'/name
     if path.exists() and sha256(path) == digest:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     print(f'thirdparty: fetching {url}', file=sys.stderr)
     part = path.with_suffix(path.suffix + '.part')
-    with urllib.request.urlopen(url, timeout=600) as r, open(part, 'wb') as f:
-        shutil.copyfileobj(r, f, 1 << 20)
-    got = sha256(part)
-    if got != digest:
-        part.unlink()
-        sys.exit(f'thirdparty: {url} has SHA-256 {got}, expected {digest}')
-    part.rename(path)
+    try:
+        with urllib.request.urlopen(url, timeout=600) as r, open(part, 'wb') as f:
+            while block := r.read(1 << 20):
+                if f.tell() + len(block) > FETCH_MAX:
+                    sys.exit(f'thirdparty: {url} is over {FETCH_MAX >> 20} MB')
+                f.write(block)
+        got = sha256(part)
+        if got != digest:
+            sys.exit(f'thirdparty: {url} has SHA-256 {got}, expected {digest}')
+        part.rename(path)
+    finally:
+        part.unlink(missing_ok=True)
     return path
 
 

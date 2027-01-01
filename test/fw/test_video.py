@@ -166,6 +166,7 @@ class Run:
         self.killed: int | None = None
         self.reaped: int | None = None
         self.pipes: list[Pipe] = []
+        self.drops: list[tuple] = []  # Q2.child_drops, as it was at the exec
 
     def stop(self, now):
         """It ends now, writing nothing more (a broken pipe)."""
@@ -259,6 +260,8 @@ class Q2:
         self.in_child = False
         self.child_fds: dict[int, int] = {}
         self.child_cloexec: set[int] = set()
+        self.child_drops: list[tuple] = []  # its setgroups, setgid and setuid so far, each with its descriptors then
+        self.refuse_drop = ''  # the one of them that fails
         self.read_pipes: list[Pipe] = []
         self.busy: dict[str, int] = {}  # a PCM's open says EBUSY until ms after t0: hciplayer still holds it
         self.params_busy: dict[str, int] = {}  # bluealsa claims its PCM at set_params
@@ -288,6 +291,7 @@ class Q2:
                  'write': self.write, 'ioctl': self.ioctl, 'mmap': self.mmap,
                  'socket': self.socket, 'bind': self.bind, 'recv': self.recv, 'unlink': self.unlink,
                  'rename': self.rename, 'pipe2': self.pipe2, 'fcntl': self.fcntl, 'fork': self.fork, 'dup2': self.dup2,
+                 'setgroups': self.drop('groups'), 'setgid': self.drop('gid'), 'setuid': self.drop('uid'),
                  'execv': self.execv, '_exit': self.exit, 'kill': self.kill, 'waitpid': self.waitpid, 'poll': self.poll,
                  'usleep': self.usleep, 'clock_gettime': self.clock, 'pthread_create': self.thread,
                  'pthread_join': self.join,
@@ -394,6 +398,8 @@ class Q2:
             return -1
         self.cloexec.discard(fd)
         self.closed.append(fd)
+        if obj == 'sock':
+            self.listening = False
         if isinstance(obj, End) and obj.write:
             obj.pipe.held -= 1
         elif isinstance(obj, End):
@@ -529,6 +535,7 @@ class Q2:
         self.in_child, self.child = True, run
         self.child_fds = {fd: fd for fd in self.fds}
         self.child_cloexec = set(self.cloexec)
+        self.child_drops = []
 
     def dup2(self, old, new, *_):
         old, new = i32(old), i32(new)
@@ -542,6 +549,15 @@ class Q2:
             self.child_cloexec.discard(new)
         return new
 
+    def drop(self, name):
+        def call(first, *_):
+            if not self.in_child:
+                self.errors.append(f'q2video itself set its {name}')
+                return -1
+            self.child_drops.append((name, i32(first), dict(self.child_fds)))
+            return -1 if name == self.refuse_drop else 0
+        return call
+
     def execv(self, path, argv, *_):
         table, args = C.cast(argv, C.POINTER(C.c_char_p)), []
         while (arg := table[len(args)]) is not None:
@@ -549,9 +565,9 @@ class Q2:
         path, kept = C.string_at(path).decode(), {n: fd for n, fd in self.child_fds.items() if n not in self.child_cloexec}
         run, self.in_child, self.child = self.child, False, None
         if run is None:  # q2video itself, as a test's fork made it: no ffmpeg here
-            self.execs.append({'path': path, 'argv': args, 'fds': kept})
+            self.execs.append({'path': path, 'argv': args, 'fds': kept, 'drops': self.child_drops})
             return -1
-        run.path, run.argv, run.origins = path, args, kept
+        run.path, run.argv, run.origins, run.drops = path, args, kept, self.child_drops
         run.fds = {n: self.fds.get(fd) for n, fd in kept.items()}
         if path == '/usr/bin/ffmpeg':
             self.ffmpeg(run)
@@ -753,7 +769,7 @@ def sink(q2, device=BT, volume='h50'):
 # The build
 def test_everything_q2video_reaches_outside_itself_is_a_stub(q2video):
     types = json.loads((q2video.parent/'stubs.json').read_text())
-    effects = {'fork', 'execv', 'kill', 'unlink', 'rename', 'open', 'write', 'ioctl', 'mmap', 'socket', 'bind',
+    effects = {'fork', 'setgroups', 'setgid', 'setuid', 'execv', 'kill', 'unlink', 'rename', 'open', 'write', 'ioctl', 'mmap', 'socket', 'bind',
                'setenv', '_exit', 'snd_pcm_open', 'snd_pcm_writei', 'pthread_create'}
     assert {f'fw_{name}' for name in effects} <= set(types)
     assert not {name[3:] for name in types} & host.PURE
@@ -813,6 +829,31 @@ def test_a_child_whose_ffmpeg_won_t_start_exits_127(q2):
     report = q2.fds[child['fds'][2]]
     assert isinstance(report, End) and report.write
     assert any(isinstance(o, End) and not o.write and o.pipe is report.pipe for o in q2.fds.values())
+
+
+def test_ffmpeg_reads_the_stream_as_the_card_apps_user_in_no_group(q2):
+    """The decoder of whatever a server sends isn't root: its groups go first, its user last (after it, neither of the
+    others could change), all once its pipes are in place."""
+    uid = host.tools_build.APP_UID
+    tune(q2)
+    assert radio(q2) == 0
+    (run,) = q2.runs
+    assert [(name, to) for name, to, _ in run.drops] == [('groups', 0), ('gid', uid), ('uid', uid)]
+    assert all({n: fds[n] for n in (2, 4)} == {n: run.origins[n] for n in (2, 4)} for *_, fds in run.drops)
+
+
+def test_a_restarted_station_s_ffmpeg_drops_root_too(q2):
+    q2.stations[URL] = [Station(icy(), sound=300, end=2000), Station(icy(), sound=300)]
+    q2.press(b'q', 9000)
+    assert radio(q2) == 0
+    assert len(q2.runs) == 2 and all([d[:2] for d in run.drops] == [d[:2] for d in q2.runs[0].drops] != [] for run in q2.runs)
+
+
+@pytest.mark.parametrize('refused, made', [('groups', 1), ('gid', 2), ('uid', 3)])
+def test_an_ffmpeg_that_can_t_drop_root_doesn_t_run(q2, refused, made):
+    q2.forks, q2.refuse_drop = [0], refused  # q2video itself is ffmpeg's child
+    assert radio(q2) == 126 and q2.exits == [126] and not q2.execs
+    assert len(q2.child_drops) == made
 
 
 def test_a_stale_socket_left_by_an_earlier_run_still_takes_keys(q2):
@@ -1029,7 +1070,7 @@ def test_a_source_s_sound_reaches_alsa_at_the_soft_volume_then_drains(q2, volume
     q2.stdin(sound.tobytes())
     assert sink(q2, BT, volume) == 0
     assert q2.written == array('h', [(s * gain + 32768) >> 16 for s in sound])
-    assert [e[0] for e in q2.pcm_log[-2:]] == ['drain', 'close'] and SINK_SOCK not in q2.files  # the buffer's last 200 ms still play
+    assert [e[0] for e in q2.pcm_log[-2:]] == ['drain', 'close'] and not q2.listening  # the buffer's last 200 ms still play
 
 
 @pytest.mark.parametrize('mono, swap', [(1, 0), (0, 1), (1, 1), (2, 0), (3, 1)])
@@ -1050,6 +1091,20 @@ def test_mono_audio_turned_on_mid_stream_applies_by_the_next_hundredth_chunk(q2)
     assert sink(q2, JACK, 'h100') == 0
     cut = 200 * 512 * 2  # looked for every hundredth chunk till it appears
     assert q2.written[:cut] == sound[:cut] and q2.written[cut:] == mix(sound[cut:], 1, 0)
+
+
+@pytest.mark.parametrize('path', [MONO, SWAP])
+@pytest.mark.parametrize('data', [b'', b'\1', b'\1\0\0'])
+def test_a_flag_file_cut_short_is_never_mapped_and_a_whole_one_after_it_is(q2, path, data):
+    """Reading a page past a file's end is a SIGBUS: the sound would stop. demo's own is renamed into place whole."""
+    sound = pcm(512 * 300)
+    q2.files[path] = data
+    q2.real_writer = True
+    q2.stdin(sound.tobytes(), hook=lambda i: i == 150 and q2.files.update({path: struct.pack('<i', 1)}))
+    assert sink(q2, JACK, 'h100') == 0
+    cut = 200 * 512 * 2  # the next look
+    assert q2.written[:cut] == sound[:cut] and q2.written[cut:] == mix(sound[cut:], path == MONO, path == SWAP)
+    assert len(q2.v.calls('fw_mmap')) == 1
 
 
 def test_mono_audio_turned_off_applies_from_the_next_chunk(q2):
@@ -1074,25 +1129,44 @@ def test_a_lost_device_ends_a_source_s_sink_without_a_drain(q2):
 
 @pytest.mark.parametrize('end', [None, 600])  # the source's sound going on, or ending as the quit comes
 def test_a_quit_ends_a_source_s_sink_without_a_drain(q2, end):
+    q2.files[SINK_SOCK] = b'stale'
     q2.stdin(sound=plan(q2.t0, end=end and q2.t0 + end))
     q2.press(b'v' + bytes([40]), 200)
     q2.press(b'q', 600)
     assert sink(q2, BT, '80') == 0
-    assert q2.au.gain == curve(40) and 'drain' not in q2.events('drain') and SINK_SOCK not in q2.files
+    assert q2.au.gain == curve(40) and 'drain' not in q2.events('drain') and not q2.listening
 
 
 def test_a_source_s_sink_whose_sound_ended_closes_the_device_before_its_socket_goes(q2):
-    """source.c takes the socket going as the device being free (source_yield)."""
+    """source_yield tests whether the socket still answers, even when its node is still there."""
     q2.stdin(sound=plan(q2.t0, end=q2.t0 + 600))
     closed = []
-    q2.v.mock('fw_unlink', lambda path, *_: closed.append((C.string_at(path).decode(), q2.events('close'))) or q2.unlink(path))
+
+    def close(fd, *_):
+        if q2.fds.get(i32(fd)) == 'sock':
+            closed.append(q2.events('close'))
+        return q2.close(fd)
+
+    q2.v.mock('fw_close', close)
     assert sink(q2, BT, '80') == 0
-    assert closed == [(SINK_SOCK, []), (SINK_SOCK, ['close'])]  # a stale one at the start, then its own
+    assert closed == [['close']] and not q2.listening
+
+
+def test_a_draining_sink_leaves_the_next_sinks_control_socket_in_place(q2):
+    q2.stdin(sound=plan(q2.t0, end=q2.t0 + 600))
+
+    def drain(pcm, *_):
+        q2.files[SINK_SOCK] = b'successor'  # the next sink bound before retrying its busy PCM
+        return q2.pcm('drain')(pcm)
+
+    q2.v.mock('fw_snd_pcm_drain', drain)
+    assert sink(q2, BT, '80') == 0
+    assert q2.files[SINK_SOCK] == b'successor' and not q2.listening
 
 
 def test_a_source_s_sink_without_a_device_exits_1(q2):
     q2.busy[BT] = 60000
-    assert sink(q2, BT, '50') == 1 and not q2.threads and SINK_SOCK not in q2.files
+    assert sink(q2, BT, '50') == 1 and not q2.threads and not q2.listening
 
 
 # The sound thread on its own

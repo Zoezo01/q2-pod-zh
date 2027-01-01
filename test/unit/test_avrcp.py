@@ -10,9 +10,9 @@ import build
 from test_build import BLUETOOTHD_SHA, bluetooth_daemon, mips
 
 LOAD = 0x7700000  # bluetoothd is loaded anywhere
-STOCK = {0x37324: 'play_status', 0x351f0: 'send', 0x38c14: 'register', 0x36f38: 'attributes'}  # V1.39's own functions
+STOCK = {0x37324: 'play_status', 0x351f0: 'send', 0x38c14: 'register', 0x36f38: 'attributes', 0x3ba14: 'elements', 0x3b90c: 'items'}  # V1.39's own functions
 GOT = {0x13749c: 'timeout_add', 0x137604: 'source_remove', 0x1379d0: 'free', 0x137570: 'list_prepend', 0x1378a0: 'list_free'}
-ITEM, DISCONNECT, SUBSCRIBE, TICK, CHANGE = 0x3bf74, 0x140000, 0x140100, 0x140500, 0x140900
+ITEM, DISCONNECT, SUBSCRIBE, TICK, CHANGE, ELEMENTS, ITEMS = 0x3bf74, 0x140000, 0x140100, 0x140500, 0x140900, 0x140d00, 0x140f00
 SCRATCH = 0x2000000
 STUBS, SESSION, PLAYER, LINK, CHANNEL, PDU, DONE, STACK = (SCRATCH + 0x400 * i for i in (0, 1, 2, 3, 4, 5, 6, 60))
 LABEL, POSITION = 7, 32  # a request's transaction; EVENT_PLAYBACK_POS_CHANGED, 5, as a bit
@@ -44,7 +44,7 @@ class Receiver:
 
         def answer(address, *args):
             return getattr(self, stubs[address])(*args)
-        mips['stub_calls'](self.u, stubs, answer, 6)
+        mips['stub_calls'](self.u, stubs, answer, 7)
         self.word(SESSION + 4, LINK), self.word(SESSION + 12, PLAYER), self.word(PLAYER, PLAYER + 0x40)
         self.word(SESSION + 0x2c, POSITION)  # what it may ask for, and at 0x2e what it has
         self.word(LINK + 0x24, CHANNEL), self.mtu(672)
@@ -59,7 +59,7 @@ class Receiver:
         self.u.mem_write(reply + 7, struct.pack('>IIB', 200000, self.at, self.status))
         return 12
 
-    def send(self, link, label, code, opcode, body, length):
+    def send(self, link, label, code, opcode, body, length, *_):
         assert (link, code, opcode, length) == (LINK, 13, 9, 12)  # CHANGED, including the four position bytes
         if not self.refuse: self.sent.append((label, bytes(self.u.mem_read(body, length))))
         return -1 if self.refuse else 0
@@ -76,6 +76,8 @@ class Receiver:
     def list_prepend(self, ids, one, *_): return ids or one
     def list_free(self, ids, *_): self.lists.append(ids); return 0
     def register(self, *args): self.to_stock.append(args[:3]); return 99
+    def elements(self, *args): self.to_stock.append(args); return 99
+    def items(self, *args): self.to_stock.append(args[:4]); return 99
     def timeout_add(self, ms, fn, session, *_):
         assert (fn, session) == (LOAD + TICK, SESSION)
         self.added += 1
@@ -303,3 +305,63 @@ def test_an_attribute_that_does_not_fit_the_channel_is_left_out_whole(receiver):
     receiver.mtu(672)
     receiver.tags[TITLE] = b'T' * 495
     assert asked(receiver, request(TITLE, NUMBER)) == reply((NUMBER, b'3')) and receiver.lists == [TITLE]
+
+
+# What another player says of its song
+
+def answer(receiver, head, fields, count=None, tail=b''):
+    """The packet as stock's handler gets it, including any partial header after the last field."""
+    body = head + bytes([len(fields) if count is None else count]) + b''.join(struct.pack('>IHH', i, 106, n) + tag for i, n, tag in fields)
+    body += tail
+    receiver.u.mem_write(PDU, body + b'\x55' * 64)
+    receiver.to_stock.clear()
+    if len(head) == 7:  # the control channel's header; its size and session are on the stack
+        mips['word'](receiver.u, STACK + 16, PDU), mips['word'](receiver.u, STACK + 20, len(body)), mips['word'](receiver.u, STACK + 24, SESSION)
+        got = receiver.call(ELEMENTS, LINK, 12, 9, LABEL)
+        wanted = [(LINK, 12, 9, LABEL, PDU, len(body), SESSION)]
+    else:
+        got = receiver.call(ITEMS, LINK, PDU, len(body), SESSION)
+        wanted = [(LINK, PDU, len(body), SESSION)]
+    assert (got, receiver.to_stock) == (99, wanted)
+    assert receiver.packet(len(body) + 64)[len(body):] == b'\x55' * 64
+    return receiver.packet(len(body))
+
+
+CONTROL, BROWSING = bytes.fromhex('00195820000100'), bytes.fromhex('73010004')
+WHOLE = [(TITLE, 5, b'title'), (ARTIST, 0, b''), (LENGTH, 6, b'200000')]
+
+
+@pytest.mark.parametrize('head', [CONTROL, BROWSING], ids=['control', 'browsing'])
+def test_a_song_told_whole_is_left_as_it_came(receiver, head):
+    for fields in (WHOLE, [], WHOLE * 9, [(TITLE, 480, b'\xe6\xad\x8c' * 160)]):
+        assert answer(receiver, head, fields) == head + bytes([len(fields)]) + b''.join(struct.pack('>IHH', i, 106, n) + tag for i, n, tag in fields)
+
+
+@pytest.mark.parametrize('head', [CONTROL, BROWSING], ids=['control', 'browsing'])
+def test_a_song_is_read_no_further_than_its_message(receiver, head):
+    at = len(head)
+    assert answer(receiver, head, WHOLE, 255)[at] == 3  # more said than there are
+    cut = answer(receiver, head, [WHOLE[0], (ARTIST, 0xffff, b'art')], 9)  # the last one longer than what came
+    assert cut[at] == 2 and cut[-11:] == struct.pack('>IHH', ARTIST, 106, 3) + b'art'
+    for left in range(8):  # and one cut inside its own header
+        tail = struct.pack('>IHH', ARTIST, 106, 3)[:left]
+        assert answer(receiver, head, [WHOLE[0]], 2, tail)[at] == 1
+
+
+def test_an_answer_with_no_count_is_none(receiver):
+    receiver.u.mem_write(PDU, CONTROL + b'\1')
+    mips['word'](receiver.u, STACK + 16, PDU), mips['word'](receiver.u, STACK + 20, 7), mips['word'](receiver.u, STACK + 24, SESSION)
+    assert receiver.call(ELEMENTS, LINK, 12, 9, LABEL) == 0 and not receiver.to_stock
+    mips['word'](receiver.u, STACK + 16, 0), mips['word'](receiver.u, STACK + 20, 8)
+    assert receiver.call(ELEMENTS, LINK, 12, 9, LABEL) == 0 and not receiver.to_stock
+    mips['word'](receiver.u, STACK + 20, 0)
+    assert receiver.call(ELEMENTS, LINK, 10, 9, LABEL) == 99  # refused, or no answer in time: stock's
+    for packet, size in ((PDU, 4), (0, 0)):
+        receiver.to_stock.clear()
+        assert receiver.call(ITEMS, LINK, packet, size, SESSION) == 99 and receiver.to_stock == [(LINK, 0, size, SESSION)]
+
+
+@pytest.mark.parametrize('packet', [BROWSING[:3] + b'\x09\2', BROWSING[:3] + b'\0\xff'], ids=['no such item', 'another status'])
+def test_an_answer_that_is_an_error_is_stocks(receiver, packet):
+    receiver.u.mem_write(PDU, packet)
+    assert receiver.call(ITEMS, LINK, PDU, 5, SESSION) == 99 and receiver.packet(5) == packet

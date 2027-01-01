@@ -2,13 +2,15 @@
 from q2emu import *
 
 # Stock V1.39's buttons keep their ids. Each group reopens playset_page and leaves the next open on Playback.
-m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
-assert texts()==['Crossfade: Off','Resume & Skip','Volume','Channels','Audio Output','Library & Folders']
-assert icons==['playset_gapless','playset_memplay','playset_maxvol','playset_balance','playset_noplay','playset_folderjump']
-for i in range(1,6):
-    assert m.handler(m.nodes[rows[i]]['children'][0],O['EVT_CLICK'])==(payload_syms['playset_open'],i)
+m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',{'XFADE':'1'},stock_rows=13)
+assert texts()==['Crossfade: 5 s','Smooth Crossfade','Resume & Skip','Volume','DSE','Channels','Audio Output','Library & Folders']
+assert icons==['playset_gapless','playset_gapless','playset_memplay','playset_maxvol','playset_eq','playset_balance','playset_noplay','playset_folderjump']
+assert m.nodes[rows[1]]['visible'] and click(1)==[(1,'Q2POD','XFADESMOOTH')] and switch_image(m,rows[1])=='switch_on'
+for i in range(2,8):
+    assert m.handler(m.nodes[rows[i]]['children'][0],O['EVT_CLICK'])==(payload_syms['playset_open'],i-1)
     assert click(i)==[] and m.opened[-1]==('playset/playset_page',None) and m.get(payload_syms['playset_sub'])==0
-for sub,order in [(PLAY_RESUME,[6,13,12,14]),(PLAY_CHANNELS,[10,13,14,15,16,17,18,19]),(PLAY_OUTPUT,[8,1,13,4,5]),(PLAY_VOLUME,[13,14,0,9,15])]:
+for sub,order in [(PLAY_RESUME,[6,13,12,14]),(PLAY_DSE,list(range(13,19))),(PLAY_CHANNELS,[10,13,14,15,16]),
+                  (PLAY_OUTPUT,[8,1,13,4,5]),(PLAY_VOLUME,[13,14,0,9,15])]:
     m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13,sub=sub)
     assert [(m.entries+rows).index(c) for c in m.nodes[m.settings_view]['children']]==order
 assert texts()==['playset_maxvol','playset_bootvol','Night Listening: Off']

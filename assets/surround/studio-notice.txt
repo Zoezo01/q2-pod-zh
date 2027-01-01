@@ -1,0 +1,18 @@
+DSE Studio
+
+studio-48000.wav contains the front pair. studio-room-48000.wav contains
+the reflections. Each has four paths in LL, LR, RL, RR order, input first.
+
+Copyright Jon Francombe, 2017, Institute of Sound Recording, University of Surrey, UK
+Francombe, Jon, 2017: ‘IoSR Listening Room Multichannel BRIR dataset’,
+Institute of Sound Recording, University of Surrey, UK.
+DOI: https://doi.org/10.15126/surreydata.00813511
+https://github.com/IoSR-Surrey/IoSR_ListeningRoom_BRIRs
+
+The measurements and these adaptations are licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+Adapted from the zero-degree measurement, using the same loudspeaker
+pair as DSE Spatial. Studio changes the frequency balance, decay and
+interaural coherence of the reflections and refits the front for the
+combined response at several reflection levels.

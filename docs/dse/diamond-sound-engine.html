@@ -1,12 +1,12 @@
 <!doctype html>
-<!-- Build the PDF from this folder: weasyprint --pdf-tags diamond-sound-engine.html diamond-sound-engine.pdf (WeasyPrint 70, Lato, Noto Serif and Source Code Pro). -->
+<!-- For the PDF, stage this HTML with the five linked DSE 1.0 companion files from Table 11, using the original measure.py and timing.c at 5507f68. Run weasyprint --pdf-tags diamond-sound-engine.html diamond-sound-engine.pdf (WeasyPrint 70, Lato, Noto Serif and Source Code Pro). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Diamond Sound Engine | Technical white paper</title>
+<title>DSE 1.0 · Technical white paper</title>
 <meta name="author" content="Diamond Bond · Q2 Pod project">
 <meta name="description" content="Binaural room correction and stereo processing for portable headphone playback. A four-path reflection fit, controls and reproducible host measurements for the Shanling Q2’s DSE 1.0 processor.">
-<link rel="attachment" href="iacc.csv" title="Figure 7. Anonymised excerpt measurements and folder groups">
+<link rel="attachment" href="iacc.csv" title="Figure 8. Anonymised excerpt measurements and folder groups">
 <link rel="attachment" href="measure.py" title="Measurement and analysis script">
 <link rel="attachment" href="../../assets/surround/mirror.py" title="Offline reflection fit">
 <link rel="attachment" href="reference.py" title="Python reference and test targets">
@@ -99,8 +99,13 @@ ol.refs li::marker { font-weight: 700; color: #54545b; }
 .pans { font-size: 8.8pt; }
 .pans td, .pans th { padding: 3pt 2.8pt; }
 .pans tr:nth-last-child(-n+2) { background: #f4f7fb; }
+#dynamics, #output { break-before: auto; }
+#dynamics h2, #output h2 { margin-top: 16pt; }
 #dynamics table { margin-bottom: 6pt; }
-#dynamics pre { line-height: 1.25; margin: 4pt 0 6pt; }
+#matched-plot table { margin: 0; align-self: center; }
+#matched-plot caption { font-size: 9.5pt; }
+#pseudocode pre { font-size: 8.5pt; line-height: 1.2; padding: 4pt 10pt; margin: 4pt 0; }
+#pseudocode h3 { margin-top: 5pt; }
 .hashes td:last-child { font: 8.3pt/1.4 "Source Code Pro", monospace; white-space: nowrap; }
 .hashes td:first-child { font-size: 8.9pt; }
 .vectors { line-height: 1.2; }
@@ -114,18 +119,16 @@ ol.refs li::marker { font-weight: 700; color: #54545b; }
 <section id="summary" style="break-before: auto">
 <h1 class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="24pt" height="24pt" aria-hidden="true"><path d="M1 5.5v3M4 3v8M7 .9v12.2M10 3v8M13 5.5v3" stroke="#3d424b" stroke-width="1.7" stroke-linecap="round"/></svg>Diamond Sound Engine</h1>
 <p class="title">Binaural room correction and stereo processing<br>for portable headphone playback</p>
-<p class="meta"><b>Diamond Bond</b> · Q2 Pod project · 27 December 2026 · DSE 1.0 · <a href="https://github.com/DiamondBond/q2-pod/tree/5507f6838c56b31d8e0e32d067544f3209747066">Source code</a> · <a href="https://diamondbond.github.io/q2-pod/#dsp">Demo</a></p>
+<p class="meta"><b>Diamond Bond</b> · Q2 Pod project · 27 December 2026 · DSE 1.0 · <a href="https://github.com/DiamondBond/q2-pod/tree/5507f6838c56b31d8e0e32d067544f3209747066">Source code</a> · <a href="https://diamondbond.github.io/dse/">Demo</a></p>
 
 <h3>Abstract</h3>
 <div class="abstract">
-<p class="lead">Sound from two speakers in a room reaches both ears.<br>
-Diamond Sound Engine (DSE) in the Shanling Q2<br>
-simulates all four sound paths through IEMs or headphones.</p>
-<p>Exact symmetry removes the room’s left–right imbalance but gives identical ear signals for centred mono, as unprocessed headphones do. DSE aligns the bass, optimises early reflections and equalises the treble while retaining differences between the ears.</p>
-<p>At 48 kHz, the maximum absolute interaural lag fell from 294 to 27 µs across 100–500 Hz. <b>RMS mirror error</b> is the root mean square across bands of the difference in near-ear advantage (dB) for opposite hard pans. It fell from 1.30 to 0.52 dB across 1–12.5 kHz. Including 630 and 800 Hz gave a smaller reduction, from 1.73 to 1.36 dB.</p>
-<p>With dual-mono pink noise, interaural cross-correlation (IACC) rose from 0.778 to 0.801. At the same IACC, a partially symmetric control retained 1.26 dB of RMS mirror error across 1–12.5 kHz. All three exactly symmetric controls gave an IACC of 1.000.</p>
-<p>Smart Width adjusts stereo width before room convolution. Dynamics shares its available gain with widening to limit their combined effect on peaks.</p>
-<p>In 768 settled-setting comparisons, C and the Python reference differed by at most <span class="n">1.13 × 10<sup>−5</sup></span> of full scale. Controlled listening tests are needed to establish perceptual significance.</p>
+<p class="lead">Diamond Sound Engine (DSE) reduces unwanted left–right imbalance in simulated rooms while preserving interaural differences that exact symmetry would eliminate.</p>
+<p>DSE addresses this trade-off through low-frequency alignment, constrained optimisation of early reflections and common treble equalisation. The reflection optimiser balances a continuous range of amplitude pans while penalising changes in mid and side energy.</p>
+<p>For the evaluated room at 48 kHz, maximum absolute interaural lag fell from 294 to 27 µs across <span class="n">100–500 Hz</span>. RMS mirror error for opposite hard pans fell from 1.30 to 0.52 dB across 1–12.5 kHz, or from 1.73 to 1.36 dB when the 630 and 800 Hz bands were included.</p>
+<p>At a matched dual-mono interaural cross-correlation of 0.801, partial symmetrisation retained <b>1.26 dB of RMS mirror error</b> across 1–12.5 kHz, compared with <b>0.52 dB for DSE</b>. Exact symmetrisation eliminated mirror error while producing identical mono ear signals.</p>
+<p>DSE also provides frequency-dependent stereo widening and transient enhancement with shared gain control. Across 768 settled-setting comparisons, the C implementation and Python reference agreed within <span class="n">1.13 × 10<sup>−5</sup></span> of full scale.</p>
+<p>Controlled listening experiments are required to determine the perceptual significance of these changes.</p>
 </div>
 <div class="two headlines">
 <div><strong>294 → 27 µs</strong>Maximum absolute interaural lag<span>Centred impulse · 100–500 Hz</span></div>
@@ -135,21 +138,21 @@ simulates all four sound paths through IEMs or headphones.</p>
 <h3>Contents</h3>
 <nav class="toc" aria-label="Contents">
 <div><a href="#design"><b>01</b>Design</a><a href="#room"><b>02</b>Room</a><a href="#width"><b>03</b>Smart Width</a><a href="#dynamics"><b>04</b>Dynamics</a><a href="#output"><b>05</b>Output</a><a href="#build"><b>06</b>Implementation</a></div>
-<div><a href="#results"><b>07</b>Results and validation</a><a href="#reading"><b>08</b>Related work</a><a href="#discussion"><b>09</b>Limitations and conclusion</a><a href="#credits"><b>10</b>Credits and references</a><a href="#appendix"><b>A</b>Reproducibility</a><a href="#fit"><b>B</b>Reflection fit</a></div>
+<div><a href="#results"><b>07</b>Results and validation</a><a href="#reading"><b>08</b>Related work</a><a href="#discussion"><b>09</b>Limitations and conclusion</a><a href="#credits"><b>10</b>Credits and references</a><a href="#appendix"><b>A</b>Reproducibility</a><a href="#fit"><b>B</b>Reflection fit</a><a href="#pseudocode"><b>C</b>Playback pseudocode</a></div>
 </nav>
 </section>
 
 <section id="design">
 <h2><small>01</small>Design</h2>
-<p>Unprocessed headphones and in-ear monitors (IEMs) deliver each channel to one ear. A dual-mono recording sends both ears the same signal. With loudspeakers, a centred source can still produce different signals at the ears because the sound takes different paths through the room.</p>
-<p>How far can we reduce a room’s left–right imbalance while preserving those interaural differences? We test this trade-off by comparing one corrected room with three symmetric rooms and a fourth control matched to DSE’s mono IACC.</p>
+<p>Unprocessed headphones and in-ear monitors deliver each channel to one ear. A dual-mono recording sends both ears the same signal. In a room, sound from each loudspeaker reaches both ears by different paths. Diamond Sound Engine on the Shanling Q2 simulates all four paths.</p>
+<p>How much left–right imbalance can be removed while retaining the room’s interaural differences? We compare DSE with three exactly symmetric versions of the same room and a fourth <a href="#correlation">control matched to DSE</a> on mean interaural cross-correlation (IACC) for dual-mono pink noise.</p>
 
 <h3>Design goals</h3>
 <table>
 <caption><b>Table 1.</b> How the processing stages address different parts of the problem.</caption>
 <tr><th style="width:27%">Goal</th><th>Design choice</th></tr>
 <tr><td>Balance opposite pans</td><td>The offline fit adjusts reflections while constraining changes to mid and side energy. It leaves the first arrival alone because early sound contributes to localisation.<sup><a href="#r4">4</a></sup></td></tr>
-<tr><td>Retain ear differences</td><td>Reflections can affect externalisation, the impression of hearing a source outside the head.<sup><a href="#r5">5</a>, <a href="#r8">8</a></sup> The fit allows different left and right responses.</td></tr>
+<tr><td>Preserve interaural differences</td><td>Reflections can affect externalisation, the impression of hearing a source outside the head.<sup><a href="#r5">5</a>, <a href="#r8">8</a></sup> The fit allows different left and right responses.</td></tr>
 <tr><td>Separate timing and level</td><td>Bass alignment reduces low-frequency lag. The reflection fit targets level differences at higher frequencies. A common treble correction acts on all paths.</td></tr>
 <tr><td>Keep the room fixed</td><td>Smart Width acts on the recording’s existing stereo difference before convolution. It preserves the channel sum at that stage.</td></tr>
 </table>
@@ -223,7 +226,7 @@ simulates all four sound paths through IEMs or headphones.</p>
 
 <div class="plots">
 <h3>Timing and balance across frequency</h3>
-<p>Figure 2 shows the timing change for a centred impulse at 48 kHz. Figure 3 compares the near-ear advantages for opposite hard pans. For each pan, the advantage is the level at the nearer ear minus the level at the farther ear.</p>
+<p>Figure 2 shows the lag for a centred impulse at 48 kHz. For each hard pan, the near-ear advantage is the near ear’s level minus the far ear’s level in dB. Figure 3 shows how much this advantage differs between opposite pans. <b>RMS mirror error</b> is the root mean square of these differences across bands.</p>
 <p class="key"><i style="background:#9ba8b7"></i>Original room <i style="background:#1757ac"></i>DSE room</p>
 <div class="two">
 <figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 177" width="230pt" height="177pt" font-family="Lato, sans-serif" role="img" aria-label="For a centred impulse the largest absolute interaural lag falls from 294 to 27 microseconds.">
@@ -248,32 +251,35 @@ simulates all four sound paths through IEMs or headphones.</p>
 <text x="126" y="174" text-anchor="middle" font-size="8" fill="#454c55">Band centre (Hz)</text>
 </g>
 </svg><figcaption><b>Figure 2.</b> The largest lag shifts from the 315 Hz band to the 500 Hz band. All eight absolute lags fall.</figcaption></figure>
-<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 177" width="230pt" height="177pt" font-family="Lato, sans-serif" role="img" aria-label="The RMS mirror error for opposite hard pans falls from 1.30 to 0.52 dB. Three of twelve bands have larger errors.">
-<text x="0" y="10" font-size="9.6" font-weight="700" fill="#333841">Opposite hard pans · RMS mirror error</text>
-<text x="0" y="31" font-size="15" font-weight="700" fill="#545d69">1.30 dB</text>
-<path d="M58 26H72M68 22L72 26L68 30" fill="none" stroke="#78828d" stroke-width="1.2"/>
-<text x="80" y="31" font-size="15" font-weight="700" fill="#1757ac">0.52 dB</text>
+<figure id="mirror-bands"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 177" width="230pt" height="177pt" font-family="Lato, sans-serif" role="img" aria-label="Absolute mirror error by band for opposite hard pans. Over 630 Hz to 12.5 kHz the RMS falls from 1.73 to 1.36 dB. Shaded bands at 630 and 800 Hz have the largest residuals, 3.10 and 3.62 dB.">
+<text x="0" y="10" font-size="9.6" font-weight="700" fill="#333841">RMS mirror error · 630 Hz–12.5 kHz</text>
+<text x="0" y="31" font-size="15" font-weight="700" fill="#545d69">1.73 dB</text>
+<path d="M60 26H74M70 22L74 26L70 30" fill="none" stroke="#78828d" stroke-width="1.2"/>
+<text x="82" y="31" font-size="15" font-weight="700" fill="#1757ac">1.36 dB</text>
 <text transform="translate(7 98.5) rotate(-90)" text-anchor="middle" font-size="7.8" fill="#454c55">Absolute mirror error (dB)</text>
-<g transform="translate(12 0) scale(.948 1)">
-<path d="M13 151H229" stroke="#8c96a3" stroke-width=".65"/><text x="9" y="153.6" text-anchor="end" font-size="8" fill="#454c55">0</text>
-<path d="M13 116H229" stroke="#d9dde4" stroke-width=".65"/><text x="9" y="118.6" text-anchor="end" font-size="8" fill="#454c55">1</text>
-<path d="M13 81H229" stroke="#d9dde4" stroke-width=".65"/><text x="9" y="83.6" text-anchor="end" font-size="8" fill="#454c55">2</text>
-<path d="M13 46H229" stroke="#d9dde4" stroke-width=".65"/><text x="9" y="48.6" text-anchor="end" font-size="8" fill="#454c55">3</text>
-<rect x="15.10" y="133.85" width="6.3" height="17.15" fill="#9ba8b7"/><rect x="22.60" y="130.31" width="6.3" height="20.68" fill="#1757ac"/><text x="22.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">1</text>
-<rect x="33.10" y="78.09" width="6.3" height="72.91" fill="#9ba8b7"/><rect x="40.60" y="131.16" width="6.3" height="19.84" fill="#1757ac"/><text x="40.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">1.25</text>
-<rect x="51.10" y="62.35" width="6.3" height="88.65" fill="#9ba8b7"/><rect x="58.60" y="140.47" width="6.3" height="10.54" fill="#1757ac"/><text x="58.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">1.6</text>
-<rect x="69.10" y="133.15" width="6.3" height="17.85" fill="#9ba8b7"/><rect x="76.60" y="143.82" width="6.3" height="7.17" fill="#1757ac"/><text x="76.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">2</text>
-<rect x="87.10" y="142.25" width="6.3" height="8.75" fill="#9ba8b7"/><rect x="94.60" y="144.18" width="6.3" height="6.83" fill="#1757ac"/><text x="94.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">2.5</text>
-<rect x="105.10" y="96.30" width="6.3" height="54.70" fill="#9ba8b7"/><rect x="112.60" y="148.09" width="6.3" height="2.90" fill="#1757ac"/><text x="112.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">3.15</text>
-<rect x="123.10" y="105.32" width="6.3" height="45.68" fill="#9ba8b7"/><rect x="130.60" y="121.98" width="6.3" height="29.02" fill="#1757ac"/><text x="130.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">4</text>
-<rect x="141.10" y="135.56" width="6.3" height="15.44" fill="#9ba8b7"/><rect x="148.60" y="143.82" width="6.3" height="7.17" fill="#1757ac"/><text x="148.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">5</text>
-<rect x="159.10" y="139.94" width="6.3" height="11.06" fill="#9ba8b7"/><rect x="166.60" y="136.30" width="6.3" height="14.70" fill="#1757ac"/><text x="166.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">6.3</text>
-<rect x="177.10" y="125.06" width="6.3" height="25.93" fill="#9ba8b7"/><rect x="184.60" y="144.88" width="6.3" height="6.12" fill="#1757ac"/><text x="184.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">8</text>
-<rect x="195.10" y="140.92" width="6.3" height="10.08" fill="#9ba8b7"/><rect x="202.60" y="138.16" width="6.3" height="12.84" fill="#1757ac"/><text x="202.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">10</text>
-<rect x="213.10" y="83.17" width="6.3" height="67.83" fill="#9ba8b7"/><rect x="220.60" y="110.78" width="6.3" height="40.21" fill="#1757ac"/><text x="220.0" y="162" text-anchor="middle" font-size="7.5" fill="#454c55">12.5</text>
-<text x="121" y="174" text-anchor="middle" font-size="8" fill="#454c55">Band centre (kHz)</text>
-</g>
-</svg><figcaption><b>Figure 3.</b> Absolute mirror error by band. It falls in nine bands and rises at 1, 6.3 and 10 kHz.</figcaption></figure>
+<rect x="24" y="43" width="29.2" height="122" fill="#e6ecf4"/>
+<path d="M53.2 43V165" stroke="#78828d" stroke-width=".65" stroke-dasharray="2 2"/>
+<path d="M24 151H228.4" stroke="#8c96a3" stroke-width=".65"/><text x="20" y="153.6" text-anchor="end" font-size="8" fill="#454c55">0</text>
+<path d="M24 124.75H228.4" stroke="#d9dde4" stroke-width=".65"/><text x="20" y="127.35" text-anchor="end" font-size="8" fill="#454c55">1</text>
+<path d="M24 98.5H228.4" stroke="#d9dde4" stroke-width=".65"/><text x="20" y="101.1" text-anchor="end" font-size="8" fill="#454c55">2</text>
+<path d="M24 72.25H228.4" stroke="#d9dde4" stroke-width=".65"/><text x="20" y="74.85" text-anchor="end" font-size="8" fill="#454c55">3</text>
+<path d="M24 46H228.4" stroke="#d9dde4" stroke-width=".65"/><text x="20" y="48.6" text-anchor="end" font-size="8" fill="#454c55">4</text>
+<rect x="25.50" y="64.27" width="5.3" height="86.73" fill="#9ba8b7"/><rect x="31.80" y="69.71" width="5.3" height="81.29" fill="#1757ac"/><text x="31.3" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">0.63</text>
+<rect x="40.10" y="64.30" width="5.3" height="86.70" fill="#9ba8b7"/><rect x="46.40" y="55.92" width="5.3" height="95.08" fill="#1757ac"/><text x="45.9" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">0.8</text>
+<rect x="54.70" y="138.13" width="5.3" height="12.87" fill="#9ba8b7"/><rect x="61.00" y="135.50" width="5.3" height="15.50" fill="#1757ac"/><text x="60.5" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">1</text>
+<rect x="69.30" y="96.33" width="5.3" height="54.67" fill="#9ba8b7"/><rect x="75.60" y="136.12" width="5.3" height="14.88" fill="#1757ac"/><text x="75.1" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">1.25</text>
+<rect x="83.90" y="84.51" width="5.3" height="66.49" fill="#9ba8b7"/><rect x="90.20" y="143.10" width="5.3" height="7.90" fill="#1757ac"/><text x="89.7" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">1.6</text>
+<rect x="98.50" y="137.61" width="5.3" height="13.39" fill="#9ba8b7"/><rect x="104.80" y="145.61" width="5.3" height="5.39" fill="#1757ac"/><text x="104.3" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">2</text>
+<rect x="113.10" y="144.45" width="5.3" height="6.55" fill="#9ba8b7"/><rect x="119.40" y="145.88" width="5.3" height="5.12" fill="#1757ac"/><text x="118.9" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">2.5</text>
+<rect x="127.70" y="109.96" width="5.3" height="41.04" fill="#9ba8b7"/><rect x="134.00" y="148.82" width="5.3" height="2.18" fill="#1757ac"/><text x="133.5" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">3.15</text>
+<rect x="142.30" y="116.75" width="5.3" height="34.25" fill="#9ba8b7"/><rect x="148.60" y="129.24" width="5.3" height="21.76" fill="#1757ac"/><text x="148.1" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">4</text>
+<rect x="156.90" y="139.43" width="5.3" height="11.57" fill="#9ba8b7"/><rect x="163.20" y="145.62" width="5.3" height="5.38" fill="#1757ac"/><text x="162.7" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">5</text>
+<rect x="171.50" y="142.71" width="5.3" height="8.29" fill="#9ba8b7"/><rect x="177.80" y="139.99" width="5.3" height="11.01" fill="#1757ac"/><text x="177.3" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">6.3</text>
+<rect x="186.10" y="131.54" width="5.3" height="19.46" fill="#9ba8b7"/><rect x="192.40" y="146.41" width="5.3" height="4.59" fill="#1757ac"/><text x="191.9" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">8</text>
+<rect x="200.70" y="143.45" width="5.3" height="7.55" fill="#9ba8b7"/><rect x="207.00" y="141.36" width="5.3" height="9.64" fill="#1757ac"/><text x="206.5" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">10</text>
+<rect x="215.30" y="100.14" width="5.3" height="50.86" fill="#9ba8b7"/><rect x="221.60" y="120.83" width="5.3" height="30.17" fill="#1757ac"/><text x="221.1" y="162" text-anchor="middle" font-size="7.1" fill="#454c55">12.5</text>
+<text x="126" y="174" text-anchor="middle" font-size="8" fill="#454c55">Band centre (kHz)</text>
+</svg><figcaption><b>Figure 3.</b> Shading marks the two transition bands. Absolute error falls in ten of the fourteen bands.</figcaption></figure>
 </div>
 </div>
 
@@ -288,7 +294,7 @@ simulates all four sound paths through IEMs or headphones.</p>
 <tr><td>Fitted</td><td>5.50</td><td>−0.97</td><td>3.10</td><td>9.62</td><td>+0.14</td><td>3.62</td></tr>
 <tr class="result"><td>DSE</td><td>5.49</td><td>−0.97</td><td>3.10</td><td>9.62</td><td>+0.14</td><td>3.62</td></tr>
 </table>
-<p>Lag fell in both bands. The centre imbalance grew at 630 Hz and mirror error rose at 800 Hz. Including both bands in the <a href="#results">hard-pan comparison</a>, RMS mirror error fell from 1.73 to 1.36 dB.</p>
+<p>Lag fell in both bands, but centre imbalance grew at 630 Hz and mirror error rose at 800 Hz. Together these two bands account for <b>87.5% of the remaining squared mirror error</b> across all fourteen bands. From 1 to 12.5 kHz, <a href="#results">RMS mirror error</a> fell from 1.30 to 0.52 dB.</p>
 
 <h3>Smoothing the treble response</h3>
 <p>With path spectra <i>H</i>, summed ear power for a centred input is</p>
@@ -320,30 +326,9 @@ simulates all four sound paths through IEMs or headphones.</p>
 <path d="M16.00 90.98L18.47 90.97L19.62 90.97L21.78 90.95L23.78 90.93L25.63 90.91L28.18 90.87L29.75 90.83L31.94 90.77L33.96 90.68L35.84 90.58L38.14 90.40L40.26 90.17L42.21 89.88L44.03 89.52L46.14 88.97L48.09 88.29L50.25 87.29L52.24 86.07L54.10 84.61L56.10 82.62L58.22 79.98L60.17 77.01L62.21 73.36L64.30 69.09L66.24 64.78L68.21 60.18L70.37 55.17L72.35 50.77L74.34 46.76L76.31 43.26L78.37 40.15L80.39 37.67L82.37 35.72L84.39 34.16L86.43 32.94L88.41 32.04L90.39 31.36L92.43 30.83L94.46 30.45L96.45 30.17L98.46 29.96L100.48 29.80L102.49 29.68L104.48 29.60L106.49 29.54L108.53 29.49L110.53 29.46L112.54 29.44L114.56 29.42L116.56 29.40L118.56 29.39L120.58 29.39L122.59 29.38L124.61 29.38L126.62 29.38L128.63 29.37L130.65 29.37L132.65 29.37L134.66 29.37L136.67 29.37L138.68 29.37L140.70 29.37L142.70 29.37L144.72 29.37L146.73 29.37L148.74 29.37L150.75 29.37L152.76 29.37L154.77 29.37L156.79 29.37L158.80 29.37L160.81 29.37L162.82 29.37L164.83 29.37L166.84 29.37L168.86 29.37L170.86 29.37L172.88 29.37L174.89 29.37L176.90 29.37L178.91 29.37L180.92 29.37L182.93 29.37L184.94 29.37L186.95 29.37L188.97 29.37L190.98 29.37L192.99 29.37L195.00 29.37" fill="none" stroke="#154f97" stroke-width="1.5" stroke-linejoin="round"/><text x="199.0" y="31.9" text-anchor="start" font-size="7.8" font-weight="700" fill="#1d1d1f">150%</text>
 </svg><figcaption><b>Figure 4.</b> Measured side gain at 48 kHz before shared gain or limiting.</figcaption></figure>
 </div>
-<pre>amount = (percent - 100) / 100
-g      = pi * 166 / rate                   166 ≈ 150 * 1.5^(1/4)
-norm   = 1 / (1 + g * (sqrt(2) + g))
-band = bass = 0                            filter memory
-
-for each frame:
-    side  = (L - R) / 2
-    high  = norm * (side - bass - (sqrt(2) + g) * band)
-    bp    = band + g * high
-    band  = bp + g * high
-    bass  = bass + 2 * g * bp
-    extra = amount * (high + 2 * (sqrt(3) - sqrt(2)) * bp)
-    L += extra
-    R -= extra</pre>
-<p>Two trapezoidal integrators<sup><a href="#r10">10</a></sup> update the filter states. The band-pass output is <code>bp</code>.</p>
-
 <h3>Widening before room convolution</h3>
 <p>For an isolated mono signal with initially cleared filter states, Smart Width leaves the input to the room unchanged. The room itself creates a difference between the ears. Widening after convolution at 120% would boost the treble in that difference by 1.58 dB.</p>
-<p>After stereo material, the filter can briefly retain a side signal. In the <a href="#vectors">left impulse test</a> at 150%, the input is silent at frame 100, yet the output is (−0.00039, 0.00039).</p>
-
-<div class="note">
-<h3>Shared gain can change the mid level</h3>
-<p>At 48 kHz with Dynamics High and headphone effects off, a first frame of (0.5, 0.1) has a mid of 0.30. Gain raises it to 0.42 at 100% width and 0.389 at <span class="n">Smart Width 120%.</span> The −0.66 dB change comes from reduced lift. The limiter stays idle.</p>
-</div>
+<p>The <a href="#width-code">shelf filter</a> uses two trapezoidal integrators.<sup><a href="#r10">10</a></sup> After stereo material, their stored state can briefly sustain a side signal. In the <a href="#vectors">left impulse test</a> at 150%, a small residual remains at frame 100 even though the input is silent.</p>
 
 <h3>Standard Stereo Width</h3>
 <p>With Smart Width off or width ≤ 100%, the player uses <i>w</i> = percent / 100. Each output is a weighted sum of the channels. The absolute weights add to one, so the frame peak cannot increase.</p>
@@ -355,7 +340,7 @@ for each frame:
 <div class="two">
 <div>
 <p>Dynamics reinforces attacks. The largest boost, or <b>lift</b>, is 1.58 dB on Low and 2.92 dB on High. Figure 5 shows the response to an impulse.</p>
-<p>The peak follows the larger absolute sample in each frame. The body follows the peak more slowly. Their separation determines the lift.</p>
+<p>The peak follows the larger absolute sample in each frame. A slower envelope tracks the underlying signal level. Their separation determines the lift.</p>
 </div>
 <figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 226 114" width="226pt" height="114pt" font-family="Lato, sans-serif" role="img" aria-label="Calculated gain after one half-scale dual-mono impulse at 48 kHz, returning to zero decibels at about 25.5 ms.">
 <text x="0.0" y="9.0" text-anchor="start" font-size="9.5" font-weight="700" fill="#333841">Dynamics lift (dB)</text>
@@ -374,70 +359,37 @@ for each frame:
 <path d="M16.00 22.81L17.02 22.81L18.03 22.81L19.05 22.81L20.06 22.81L21.07 22.81L22.09 22.81L23.11 22.81L24.12 22.81L25.13 22.81L26.15 22.81L27.16 22.81L28.18 22.81L29.20 22.81L30.21 22.81L31.23 22.81L32.24 22.81L33.25 22.81L34.27 22.81L35.28 22.81L36.30 22.81L37.31 22.81L38.33 22.81L39.34 22.81L40.36 22.81L41.38 22.81L42.39 22.81L43.41 22.81L44.42 22.81L45.44 22.81L46.45 22.81L47.47 22.81L48.48 22.81L49.49 22.81L50.51 22.81L51.52 22.81L52.54 22.81L53.55 22.81L54.57 22.81L55.59 22.81L56.60 22.81L57.62 22.81L58.63 22.81L59.65 22.81L60.66 22.81L61.67 23.60L62.69 24.76L63.70 25.92L64.72 27.08L65.73 28.24L66.75 29.41L67.77 30.57L68.78 31.73L69.80 32.90L70.81 34.07L71.83 35.23L72.84 36.40L73.85 37.57L74.87 38.74L75.88 39.91L76.90 41.09L77.91 42.26L78.93 43.43L79.94 44.61L80.96 45.78L81.97 46.96L82.99 48.14L84.00 49.32L85.02 50.50L86.03 51.68L87.05 52.86L88.06 54.04L89.08 55.22L90.09 56.41L91.11 57.59L92.12 58.78L93.14 59.97L94.16 61.16L95.17 62.35L96.19 63.54L97.20 64.73L98.22 65.92L99.23 67.11L100.25 68.31L101.26 69.50L102.28 70.70L103.29 71.90L104.31 73.10L105.32 74.30L106.33 75.50L107.35 76.70L108.36 77.91L109.38 79.11L110.39 80.32L111.41 81.52L112.42 82.73L113.44 83.94L114.45 85.15L115.47 86.36L116.48 87.58L117.50 88.79L118.52 90.01L119.53 91.00L120.55 91.00L121.56 91.00L122.58 91.00L123.59 91.00L124.61 91.00L125.62 91.00L126.64 91.00L127.65 91.00L128.67 91.00L129.68 91.00L130.69 91.00L131.71 91.00L132.72 91.00L133.74 91.00L134.75 91.00L135.77 91.00L136.78 91.00L137.80 91.00L138.81 91.00L139.83 91.00L140.84 91.00L141.86 91.00L142.88 91.00L143.89 91.00L144.91 91.00L145.92 91.00L146.94 91.00L147.95 91.00L148.97 91.00L149.98 91.00L151.00 91.00L152.01 91.00L153.03 91.00L154.04 91.00L155.06 91.00L156.07 91.00L157.09 91.00L158.10 91.00L159.12 91.00L160.13 91.00L161.15 91.00L162.16 91.00L163.18 91.00L164.19 91.00L165.21 91.00L166.22 91.00L167.24 91.00L168.25 91.00L169.26 91.00L170.28 91.00L171.29 91.00L172.31 91.00L173.32 91.00L174.34 91.00L175.35 91.00L176.37 91.00L177.38 91.00L178.40 91.00L179.41 91.00L180.43 91.00L181.44 91.00L182.46 91.00L183.47 91.00L184.49 91.00L185.50 91.00L186.52 91.00L187.53 91.00L188.55 91.00L189.56 91.00L190.58 91.00L191.59 91.00L192.61 91.00L193.62 91.00L194.64 91.00L195.66 91.00L196.67 91.00L197.69 91.00L198.70 91.00L199.72 91.00L200.73 91.00L201.75 91.00L202.76 91.00L203.78 91.00L204.79 91.00L205.81 91.00L206.82 91.00L207.84 91.00L208.85 91.00L209.87 91.00L210.88 91.00L211.90 91.00L212.91 91.00L213.93 91.00L214.94 91.00L215.96 91.00L216.97 91.00L217.99 91.00L219.00 91.00" fill="none" stroke="#154f97" stroke-width="1.5" stroke-linejoin="round"/><text x="20.0" y="34.0" text-anchor="start" font-size="7.8" font-weight="700" fill="#1d1d1f">High</text>
 </svg><figcaption><b>Figure 5.</b> Calculated lift for one (0.5, 0.5) frame at 48 kHz followed by silence.</figcaption></figure>
 </div>
-<pre>k = 40 / rate        most = 0.2 (Low) or 0.4 (High)
-peak = body = hit = wait = wide = 0
-for each frame, before Smart Width:
-    top  = clamp(max(|L|, |R|), 0.001, 1)
-    fast = (wait == 0);  if not fast: wait -= 1
-    peak -= fast ? 4 * k * peak : 0.5 * k * min(peak, 0.5)
-    if top > peak: peak = top;  wait = floor(0.03 * rate)
-    body = max(body, 0.001)
-    edge = body + 0.25 * min(body, 0.5)
-    body += (fast ? 2 * k : k) * (peak - body)
-    if peak &lt;= edge: hit = 0;  lift = 0
-    else:
-        hit  = max(hit, peak)
-        lift = min(most * min(1, 2 * (peak - edge) / peak), 1 - hit)</pre>
-<p>A new peak restarts 30 ms of slow decay. Lift ends when the peak reaches the threshold. A sustained note can retrigger it. The cap <code>1 − hit</code> limits the boost to the available headroom.</p>
+<p>A new peak restarts 30 ms of slow decay. Lift ends when the peak reaches the slower envelope’s threshold. A sustained note can retrigger it. The <a href="#dynamics-code">detector</a> caps lift according to the highest peak in the attack.</p>
 
-<h3>Shared lift</h3>
-<p>Widening can raise an attack’s peak. Dynamics tracks the highest peak before and after widening and applies the remaining gain to both channels. It never reduces width to meet the target.</p>
-<pre>for each frame, after Smart Width:
-    if hit == 0: wide = 0
-    if lift > 0:
-        wide = max(wide, |L|, |R|)
-        gain = wide > hit ? max(1, hit * (1 + lift) / wide) : 1 + lift
-        L *= gain;  R *= gain</pre>
-<table class="values">
+<h3 class="newpage">Shared lift</h3>
+<p>Widening can raise an attack’s peak. Dynamics compares peaks before and after widening and applies the remaining gain equally to both channels without reducing width.</p>
+<div class="note">
+<h3>Shared gain can change the mid level</h3>
+<p>At 48 kHz with Dynamics High and headphone effects off, a first frame of (0.5, 0.1) has a mid of 0.30. Gain raises it to 0.42 at 100% width and 0.389 at <span class="n">Smart Width 120%.</span> The −0.66 dB change comes from reduced lift. The limiter stays idle.</p>
+</div>
+<table class="values compact">
 <caption><b>Table 3.</b> Energy over the first 10 ms of <a href="#signals">six bursts</a> relative to Room alone. Smart Width 120%, Dynamics Low.</caption>
 <tr><th>Burst input</th><th>Width alone</th><th>Dynamics alone</th><th>Both, full lift</th><th>Both, shared lift</th></tr>
 <tr><td>Centred mono</td><td>0.00 dB</td><td>+1.58 dB</td><td>+1.58 dB</td><td>+1.58 dB</td></tr>
 <tr><td>Right only</td><td>+0.93 dB</td><td>+1.58 dB</td><td>+2.51 dB</td><td>+1.69 dB</td></tr>
 <tr><td>Independent channels</td><td>+0.87 dB</td><td>+1.58 dB</td><td>+2.45 dB</td><td>+1.38 dB</td></tr>
 </table>
-<p>For independent bursts, widening raised peaks by 0.83–1.36 dB. With shared lift, pre-room peaks reached <span class="n">0.658–0.660</span> versus 0.660 for Dynamics alone. The peak limits lift even on quieter frames. Width added 0.87 dB of energy and lift only 0.51 dB, giving +1.38 dB. The limiter stayed idle.</p>
+<p>For independent bursts, widening raised peaks by 0.83–1.36 dB. With shared lift, pre-room peaks reached <span class="n">0.658–0.660</span> versus 0.660 for Dynamics alone. The preceding peak constrains gain on subsequent quieter frames. Width added 0.87 dB of energy and lift only 0.51 dB, giving +1.38 dB. The limiter stayed idle.</p>
 </section>
 
 <section id="output">
 <h2><small>05</small>Output</h2>
 <h3>Peak limiter</h3>
-<p>Smart Width, Room and Crossfeed can produce samples above full scale. A linked limiter reduces both channels by the same factor, preserving their instantaneous ratio. Gain reduction starts immediately. When the input falls below full scale, the held excess decays with a time constant of about 100 ms.</p>
-<pre>held = 0
-for each frame:
-    over = max(max(|L|, |R|) - 1, 0)
-    held = max(over, over + (held - over) * (1 - 10 / rate))
-    L /= 1 + held;  R /= 1 + held</pre>
-<p>The limiter follows the last active effect. It checks sample peaks. The reconstructed waveform can still exceed full scale between samples. With all DSE effects off, the stereo stage passes the input through unchanged.</p>
+<p>After the last active effect, the <a href="#limit-code">linked limiter</a> immediately reduces both channels by the same factor if either sample exceeds full scale. Below full scale, the held excess decays with a time constant of about 100 ms. The reconstructed waveform can still exceed full scale between samples. With all DSE effects off, the stereo stage passes the input through unchanged.</p>
 
 <h3>Crossfeed</h3>
-<p>Crossfeed is optional in <span class="n">DSE 1.0</span>. It uses Boris Mikhaylov’s bs2b design to mix a filtered copy of each channel into the opposite ear.<sup><a href="#r12">12</a></sup> Q2 Pod offers Crossfeed and Room as alternatives and crossfades between them when switching.</p>
-<pre>lowdb  = -5/6 * feed - 3        low  = 10^(lowdb / 20)
-highdb = feed / 6 - 3           high = 1 - 10^(highdb / 20)
-a = exp(-2 pi cut / rate)
-b = exp(-2 pi cut * 2^((lowdb - 20 log10(high)) / 12) / rate)
-
-lows  = low * (1 - a) * x + a * lows              x is L or R, last is the previous x
-highs = (1 - high * (1 - b)) * x - b * last + b * highs
-left ear  = (highs[L] + lows[R]) / (1 - high + low)
-right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
-<p>The cutoff and feed settings are 650 Hz and 9.5 dB for <b>Low</b>, 700 Hz and 6.0 dB for <b>Medium</b>, and 700 Hz and 4.5 dB for <b>High</b>. A lower feed value sends more signal to the opposite ear.</p>
+<p>Optional Crossfeed uses Boris Mikhaylov’s <a href="#feed-code">bs2b design</a> to mix a filtered copy of each channel into the opposite ear.<sup><a href="#r12">12</a></sup> Q2 Pod crossfades between Room and Crossfeed when switching. The cutoff and feed are 650 Hz and 9.5 dB for <b>Low</b>, 700 Hz and 6 dB for <b>Medium</b>, and 700 Hz and 4.5 dB for <b>High</b>. Lower feed values send more signal to the opposite ear.</p>
 
 <h3>Equalizer</h3>
-<p>Before DSE, the equalizer applies up to 30 peaking and shelving filters from the <i>Audio EQ Cookbook</i>.<sup><a href="#r9">9</a></sup> It uses 64-bit arithmetic in transposed direct form II. Auto preamp compensates for the largest boost. Curve changes take 20 ms. A separate limiter uses the same gain rule as the output limiter.</p>
+<p>Before DSE, up to 30 peaking and shelving filters<sup><a href="#r9">9</a></sup> run in 64-bit transposed direct form II. Auto preamp offsets the largest boost. Curve changes take 20 ms. A separate limiter follows the same gain rule as the output limiter.</p>
 
 <h3>Conditional 16-bit dither</h3>
-<p>At 16-bit output, the converter adds triangular dither before rounding.<sup><a href="#r13">13</a></sup> Samples already on the 16-bit grid bypass dither. Digital silence therefore remains silent.</p>
-<p>For 1,048,576 uniform input samples the RMS quantisation error was 0.500 least significant bits (LSB). This is −96.33 dB relative to full-scale peak amplitude, or −93.32 dB relative to the RMS amplitude of a full-scale sine. All 65,536 exact 16-bit levels passed through unchanged. <a href="#player-checks">Appendix A</a> gives the test conditions.</p>
+<p>The converter adds triangular dither before rounding.<sup><a href="#r13">13</a></sup> All 65,536 exact 16-bit levels, including silence, bypass dither. For uniform inputs, <a href="#player-checks">RMS error</a> was 0.50 least significant bits (LSB), or −96.3 dB relative to full-scale peak. Audibility also depends on masking by the music.<sup><a href="#r24">24</a></sup></p>
 </section>
 
 <section id="build">
@@ -462,7 +414,8 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <p>Here <i>h</i> is the two-input, two-output room operator and <i>I</i> is the identity. The nearest half-band stage passes frequencies through 20 kHz. Its transition ends at 24.1 kHz in the 44.1 kHz family and 28 kHz in the 48 kHz family. Beyond the transition the room contribution is suppressed. The delayed input remains at unity gain before limiting, apart from finite filter leakage.</p>
 
 <h3>Playback state</h3>
-<p>Live changes ramp over 20 ms. Room also fades in its input over the first 5 ms. Seeking or skipping clears filter and detector history and pending reflections. Same-rate gapless joins retain the state. Active filters clear non-finite samples and flush tiny states to zero.</p>
+<p>Live changes ramp over 20 ms. Switching to Room during playback also fades in its input over 5 ms. If Room is already selected on the first frame after reset, it starts at full gain. The <a href="#room-test">impulse tests</a> use this initial state.</p>
+<p>Seeking or skipping clears filter and detector history and pending reflections. Same-rate gapless joins retain the state. Active filters clear non-finite samples and flush tiny states to zero.</p>
 <p>The <a href="#delays">delay measurements</a> describe signal alignment. <a href="#timing">Appendix A</a> reports processing time separately.</p>
 </section>
 
@@ -479,7 +432,8 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <tr class="result"><td>3 · Treble EQ (DSE)</td><td>27</td><td>0.11</td><td>0.52</td><td>0.12</td><td>0.21</td><td>0.801</td></tr>
 </table>
 <p class="caption">Lag covers eight bands from 100 to 500 Hz. The level metrics use twelve bands from 1 to 12.5 kHz except for treble, which uses nine from 2 to 12.5 kHz. <a href="#bands">Appendix A</a> gives the band and lag estimators.</p>
-<p>Alignment lowered the midrange reference by 0.10 dB, increasing treble deviation. Equalisation brought it to 0.21 dB RMS (−0.32 to +0.35 dB). The fit left the direct sound intact. The full correction changed LL at frame 20 from 0.436 to 0.407 before playback gain.</p>
+<p>Alignment lowered the midrange reference by 0.10 dB, increasing treble deviation. Equalisation brought it to 0.21 dB RMS (−0.32 to +0.35 dB). This measures the simulated room’s response to a centred input. The headphone response is outside the measurement.</p>
+<p>The reflection optimiser left the direct arrival unchanged. The complete correction changed LL at frame 20 from 0.436 to 0.407 before playback gain.</p>
 
 <h3>Level metrics for a centred source and opposite pans</h3>
 <p>For a centred impulse, each ear receives both paths coherently. In band <i>k</i>, the ratio of summed powers gives centre ILD in dB. Each sum runs over the band’s frequency bins.</p>
@@ -499,12 +453,11 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 </table>
 <p>DSE retained at least 2.27 dB of near-ear advantage. Absolute mirror error rose at 1, 6.3 and 10 kHz.</p>
 
-<h3 class="newpage" id="correlation">Symmetry, balance and correlation</h3>
-<p>We measure interaural cross-correlation (IACC) as the mean of three peak absolute normalised correlations. We search ±1 ms in octave bands centred at 500 Hz, 1 kHz and 2 kHz. The inputs here are 20 seconds of dual-mono pink noise and a separate stereo recording, <i>Side Street</i>.</p>
-<p>With no processing, dual mono gives identical headphone signals and an IACC of 1.000. The stereo recording gives 0.878. In a dry hard pan the far channel is silent, so the near-to-far level ratio has no finite dB value.</p>
-
+<h3 class="newpage" id="correlation">Comparing rooms at matched correlation</h3>
+<p>At a mean IACC of <b>0.801</b> for dual-mono pink noise, DSE had lower RMS mirror error than partial symmetry (0.52 versus 1.26 dB) and a smaller maximum absolute lag (27 versus 273 µs).</p>
+<p>We averaged the peak absolute normalised correlations within ±1 ms in three octave bands. We used 20 s of noise and 20 s of stereo music (<i>Side Street</i>). Interpolating 6.16% towards the averaged paths matched the mean for noise alone.</p>
 <table class="values compact">
-<caption><b>Table 7.</b> Controls at 100% width. Maximum absolute lag covers 100–500 Hz (µs). RMS level metrics and mean near-ear advantages per pan cover 1–12.5 kHz (dB). IACC is unitless.</caption>
+<caption><b>Table 7.</b> Controls at 100% width. Maximum absolute lag covers 100–500 Hz (µs). RMS levels and mean near-ear advantages cover 1–12.5 kHz (dB). With a dry hard pan the far ear is silent, so the ratio is undefined.</caption>
 <tr><th>Response</th><th>Max.<br>lag</th><th>Centre<br>ILD</th><th>Mirror<br>error</th><th>Left<br>pan</th><th>Right<br>pan</th><th>Mono<br>IACC</th><th>Stereo<br>IACC</th></tr>
 <tr><td>Unprocessed</td><td>0</td><td>0.00</td><td>—</td><td>—</td><td>—</td><td>1.000</td><td>0.878</td></tr>
 <tr><td>Original</td><td>294</td><td>0.34</td><td>1.30</td><td>6.95</td><td>6.81</td><td>0.778</td><td>0.635</td></tr>
@@ -514,11 +467,47 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <tr><td>Mirror left</td><td>0</td><td>0.00</td><td>0.00</td><td>6.95</td><td>6.95</td><td>1.000</td><td>0.837</td></tr>
 <tr><td>Mirror right</td><td>0</td><td>0.00</td><td>0.00</td><td>6.81</td><td>6.81</td><td>1.000</td><td>0.794</td></tr>
 </table>
-<p>Each exact control pairs the near paths and the far paths, using their averages or copying one speaker’s paths to the other side with ears exchanged. All three cancel mirror error and retain a near-ear advantage. They also remove every ear difference for centred mono. Their differing stereo results show that the choice of paths still matters.</p>
-<p>Interpolating about 6.16% of the way from the original to the averaged paths matched DSE’s mono IACC within 10<sup>−8</sup>. This left 1.26 dB of RMS mirror error and a 273 µs maximum lag. DSE gave smaller lag and level errors at that correlation. This comparison cannot establish an optimum across other corrections or signals.</p>
+
+<figure id="matched-plot">
+<div class="two">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 128" width="230pt" height="128pt" font-family="Lato, sans-serif" role="img" aria-label="RMS mirror error against mean dual-mono IACC. At an IACC of 0.801, partial symmetry gives 1.26 dB and DSE 0.52 dB. All three exact controls coincide at 1.000 and zero dB.">
+<text x="0" y="9" font-size="9.5" font-weight="700" fill="#333841">RMS mirror error (dB)</text>
+<g font-size="7.8" fill="#454c55" text-anchor="end">
+<path d="M20 23H219M20 49H219M20 75H219" stroke="#d2d7de" stroke-width=".65" fill="none"/>
+<path d="M20 101H219" stroke="#8c96a3" stroke-width=".65"/>
+<text x="16" y="25.6">1.5</text><text x="16" y="51.6">1.0</text><text x="16" y="77.6">0.5</text><text x="16" y="103.6">0</text>
+</g>
+<g font-size="7.8" fill="#454c55" text-anchor="middle">
+<text x="20" y="112">0.75</text><text x="59.8" y="112">0.80</text><text x="99.6" y="112">0.85</text><text x="139.4" y="112">0.90</text><text x="179.2" y="112">0.95</text><text x="219" y="112">1.00</text>
+<text x="119.5" y="126" font-size="8.5">Mean IACC · dual-mono pink noise</text>
+</g>
+<path d="M60.53 35.41V101" stroke="#78828d" stroke-width=".8" stroke-dasharray="2 2" fill="none"/>
+<circle cx="42.4" cy="33.63" r="3.2" fill="#687c91"/>
+<circle cx="60.53" cy="35.41" r="3.2" fill="white" stroke="#3d424b" stroke-width="1.3"/>
+<circle cx="60.53" cy="73.98" r="3.7" fill="#1757ac"/>
+<rect x="216" y="98" width="6" height="6" fill="#3d424b"/>
+<g font-size="8.5" font-weight="700" fill="#3d424b">
+<text x="42.4" y="45" text-anchor="middle" fill="#53677d">Original</text>
+<text x="69" y="38.5">Partial symmetry</text>
+<text x="69" y="76.8" fill="#1757ac">DSE</text>
+<text x="219" y="92" text-anchor="end">All three exact controls</text>
+</g>
+</svg>
+<table class="values compact">
+<caption><b>Dual-mono IACC by octave</b></caption>
+<tr><th>Response</th><th>500 Hz</th><th>1 kHz</th><th>2 kHz</th></tr>
+<tr><td>Original</td><td>0.839</td><td>0.780</td><td>0.715</td></tr>
+<tr class="result"><td>DSE</td><td>0.908</td><td>0.777</td><td>0.717</td></tr>
+<tr><td>Partial symmetry</td><td>0.856</td><td>0.804</td><td>0.743</td></tr>
+<tr><td>Each exact control</td><td>1.000</td><td>1.000</td><td>1.000</td></tr>
+</table>
+</div>
+<figcaption><b>Figure 6.</b> The dashed line marks the matched mean. DSE has higher correlation at 500 Hz and lower correlation at 1 and 2 kHz than partial symmetry.</figcaption>
+</figure>
+<p>Averaging or mirroring the paths preserves a near-ear advantage. All three exact controls give identical ear signals for centred mono, yet their stereo IACC values differ.</p>
 
 <h3>Reflections and the late tail</h3>
-<p>A centred impulse lets us isolate time regions. We cut the responses relative to the direct peak before filtering each segment. The whole response includes the direct arrival. The <a href="#bands">gated measurements</a> use the same IACC estimator as the noise test, with a different input and duration.</p>
+<p>We <a href="#bands">gated the centred impulse response</a> before octave filtering. Only the whole response includes the direct arrival. The fit lowered early IACC from 0.568 to 0.557 and left the tail samples unchanged. Treble filtering raised late IACC by about 0.001.</p>
 <table class="values compact">
 <caption><b>Table 8.</b> Centred impulse IACC. The last column applies separately to each exact symmetry control.</caption>
 <tr><th>Window</th><th>Original</th><th>Aligned</th><th>Fitted</th><th>DSE</th><th>Partial</th><th>Exact</th></tr>
@@ -526,13 +515,12 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <tr><td>2–80 ms</td><td>0.520</td><td>0.568</td><td>0.557</td><td>0.561</td><td>0.558</td><td>1.000</td></tr>
 <tr><td>From 80 ms</td><td>0.174</td><td>0.174</td><td>0.174</td><td>0.175</td><td>0.167</td><td>1.000</td></tr>
 </table>
-<p>The fit reduced early IACC from 0.568 to 0.557 after alignment. It left the tail samples unchanged. Treble filtering acts on the full responses and shifted late IACC by about 0.001.</p>
 
 <h3 class="newpage" id="pans">Mirror error between centre and hard pan</h3>
 <p>For 21 pairs of gains (1 + <i>p</i>, 1 − <i>p</i>) and their reverses, we sum left-minus-right levels <i>I</i><sub>k</sub> in dB. The sum equals twice centre ILD at <i>p</i> = 0 and the <a href="#eq10">hard-pan error</a> at |<i>p</i>| = 1.</p>
 <div class="eq" id="eq11"><i>D</i><sub>k</sub>(<i>p</i>) = <i>I</i><sub>k</sub>(<i>p</i>) + <i>I</i><sub>k</sub>(−<i>p</i>)<span class="tag">(11)</span></div>
-<p>Figure 6 shows lower RMS mirror error at every tested position. At half pan it fell from 0.727 to 0.206 dB.</p>
-<figure id="pan-plot"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 476 138" width="476pt" height="138pt" font-family="Lato, sans-serif" role="img" aria-label="RMS mirror error at 21 pan magnitudes. DSE falls below the original at each one, including 0.206 versus 0.727 dB at half pan.">
+<p>The complete correction reduced RMS mirror error at all 21 tested pan positions (Figure 7). At half pan it fell from 0.73 to 0.21 dB.</p>
+<figure id="pan-plot"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 476 138" width="476pt" height="138pt" font-family="Lato, sans-serif" role="img" aria-label="RMS mirror error at 21 pan magnitudes. DSE falls below the original at each one, including 0.21 versus 0.73 dB at half pan.">
 <text x="9" y="56" transform="rotate(-90 9 56)" text-anchor="middle" font-size="8.8" fill="#454c55">RMS mirror error (dB)</text>
 <path d="M37 105H426" stroke="#d2d7de" stroke-width=".65"/><text x="32" y="108" text-anchor="end" font-size="8" fill="#454c55">0.0</text>
 <path d="M37 82.5H426" stroke="#d2d7de" stroke-width=".65"/><text x="32" y="85.5" text-anchor="end" font-size="8" fill="#454c55">0.3</text>
@@ -568,7 +556,7 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <circle cx="406.55" cy="11.46" r="2.0" fill="#687c91"/>
 <circle cx="426.00" cy="7.83" r="2.0" fill="#687c91"/>
 <text x="433" y="10.83" font-size="9.2" font-weight="700" fill="#687c91">Original</text>
-<text x="225" y="43.51" text-anchor="end" font-size="8.8" font-weight="700" fill="#687c91">0.727</text>
+<text x="225" y="43.51" text-anchor="end" font-size="8.8" font-weight="700" fill="#687c91">0.73</text>
 <path d="M37.00 89.15L56.45 89.20L75.90 89.35L95.35 89.59L114.80 89.88L134.25 90.18L153.70 90.44L173.15 90.57L192.60 90.51L212.05 90.17L231.50 89.54L250.95 88.58L270.40 87.28L289.85 85.60L309.30 83.47L328.75 80.82L348.20 77.66L367.65 74.20L387.10 70.84L406.55 68.04L426.00 66.03" fill="none" stroke="#1757ac" stroke-width="1.5" stroke-linejoin="round"/>
 <circle cx="37.00" cy="89.15" r="2.0" fill="#1757ac"/>
 <circle cx="56.45" cy="89.20" r="2.0" fill="#1757ac"/>
@@ -592,13 +580,13 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <circle cx="406.55" cy="68.04" r="2.0" fill="#1757ac"/>
 <circle cx="426.00" cy="66.03" r="2.0" fill="#1757ac"/>
 <text x="433" y="69.03" font-size="9.2" font-weight="700" fill="#1757ac">DSE</text>
-<text x="225" y="82.54" text-anchor="end" font-size="8.8" font-weight="700" fill="#1757ac">0.206</text>
-</svg><figcaption><b>Figure 6.</b> RMS mirror error over twelve bands (1–12.5 kHz) for each pair of pans. At half pan the louder channel has three times the amplitude of the quieter one.</figcaption></figure>
+<text x="225" y="82.54" text-anchor="end" font-size="8.8" font-weight="700" fill="#1757ac">0.21</text>
+</svg><figcaption><b>Figure 7.</b> RMS mirror error over twelve bands (1–12.5 kHz) for each pair of pans. At half pan the louder channel has three times the amplitude of the quieter one.</figcaption></figure>
 
 <h3>Variation across music excerpts</h3>
-<p>With DSE at 100%, 110% and 120% width, IACC for <i>Side Street</i> was 0.657, 0.625 and 0.590. The 100% to 120% drop was 0.0665 using unrounded values. Dual-mono noise stayed at 0.801.</p>
+<p>With DSE at 100%, 110% and 120% width, IACC for <i>Side Street</i> was 0.657, 0.625 and 0.590. Dual-mono noise stayed at 0.801.</p>
 <p>We <a href="#sampling">sampled</a> 32 distinct stereo clips from one collection, rotating through shuffled folders and tracks. Eight folders contributed three to five clips each. We used seconds 30–50 at 48 kHz with Room and width alone. EQ, Dynamics, Crossfeed, limiting and dither were off.</p>
-<p>Of 24 MP3 and eight FLAC files, 20 were at 44.1 kHz and 12 at 48 kHz. Only seven had genre tags, five soundtrack or film score and two pop. Median IACC at the three widths was 0.572, 0.540 and 0.510. Figure 7 shows the change within each recording.</p>
+<p>Of 24 MP3 and eight FLAC files, 20 were at 44.1 kHz and 12 at 48 kHz. Only seven had genre tags, five soundtrack or film score and two pop. Median IACC at the three widths was 0.572, 0.540 and 0.510. Figure 8 shows the change within each recording.</p>
 <figure id="excerpt-plot"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 476 147" width="476pt" height="147pt" font-family="Lato, sans-serif" role="img" aria-label="Paired IACC changes for 32 excerpts, sorted from minus 0.114 to plus 0.004. The median is minus 0.058.">
 <text x="9" y="67" transform="rotate(-90 9 67)" text-anchor="middle" font-size="8.8" fill="#454c55">Change in IACC</text>
 <path d="M39 18H475" stroke="#8c96a3" stroke-width=".65"/><text x="34" y="20.6" text-anchor="end" font-size="8" fill="#454c55">0</text>
@@ -646,7 +634,7 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <text x="359.19" y="130" text-anchor="middle" font-size="8" fill="#454c55">24</text>
 <text x="468.19" y="130" text-anchor="middle" font-size="8" fill="#454c55">32</text>
 <text x="257" y="144" text-anchor="middle" font-size="8.8" fill="#454c55">Excerpt rank by change in IACC</text>
-</svg><figcaption><b>Figure 7.</b> Each point shows one recording’s IACC at 120% minus its IACC at 100%. Values range from −0.114 to +0.004. The dashed line marks the median paired change.</figcaption></figure>
+</svg><figcaption><b>Figure 8.</b> Each point shows one recording’s IACC at 120% minus its IACC at 100%. Values range from −0.114 to +0.004. The dashed line marks the median paired change.</figcaption></figure>
 <p>To three decimals, IACC fell for 29 clips, held steady for two and rose for one. The paired median was −0.058 (middle half −0.070 to −0.016). The 95% bootstrap confidence interval for the median, −0.069 to −0.023, reflects variation across just eight folders.</p>
 
 <h3 class="newpage" id="validation">Engine validation</h3>
@@ -699,22 +687,24 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <p>Menzer and Faller separate direct and ambient content and match coherence to avoid imposing another room on a recording.<sup><a href="#r15">15</a></sup> He and colleagues describe a linear way to estimate primary and ambient components.<sup><a href="#r16">16</a></sup> DSE instead applies the same prepared responses to the whole mix. This avoids estimating sources during playback, but can add reverberation to material that already contains it. Widening before convolution keeps the room’s own stereo contributions out of the width control.</p>
 
 <h3>Separating the room from the playback chain</h3>
-<p>Frequency sensitivity,<sup><a href="#r14">14</a></sup> equaliser distortion,<sup><a href="#r18">18</a></sup> preferred headphone response<sup><a href="#r19">19</a></sup> and phase correction<sup><a href="#r20">20</a></sup> complicate a room comparison. Fixed headphones and EQ with binaural loudness matching<sup><a href="#r21">21</a></sup> would help isolate the room. Personalised spatial cues<sup><a href="#r22">22</a></sup> and headphone correction<sup><a href="#r23">23</a></sup> are separate variables. Likewise the dither error alone cannot tell us whether music masks it.<sup><a href="#r24">24</a></sup></p>
+<p>A fair listening comparison would keep the headphones and their EQ fixed. Listeners may prefer different headphone responses for spatial and stereo material.<sup><a href="#r19">19</a></sup> Changing EQ between trials could also introduce differences in distortion or phase.<sup><a href="#r18">18</a>, <a href="#r20">20</a></sup></p>
+<p>Because sensitivity varies with frequency,<sup><a href="#r14">14</a></sup> equal peak levels alone cannot ensure equal loudness. A binaural loudness model could guide level matching.<sup><a href="#r21">21</a></sup> Separate trials could then test the effects of personalising the spatial cues<sup><a href="#r22">22</a></sup> or the headphone correction.<sup><a href="#r23">23</a></sup></p>
 </section>
 
 <section id="discussion">
 <h2><small>09</small>Limitations and conclusion</h2>
 <h3>Limitations</h3>
-<p>We evaluated one room with unknown loudspeaker positions and one set of ear responses for all listeners. Other rooms or heads could give different results. Our <a href="#sensitivity">weight comparison</a> tests one trade-off around the selected settings. It gives no perceptual ranking.</p>
+<p>We evaluated one room with unknown loudspeaker positions and a single set of ear responses. Other rooms or heads could give different results. The <a href="#sensitivity">weight comparison</a> explores only one set of alternatives.</p>
+<p>We matched mean IACC for one noise signal. As <a href="#matched-plot">Figure 6</a> shows, individual octave bands can differ at the same mean. The match alone cannot establish equal perceived width.</p>
 <p>The 32 clips came from eight folders in one collection. Folders can share artists and recording conditions. Resampling folders cannot correct selection bias or establish how other genres will behave. The <a href="#sampling">excerpt data</a> support reanalysis of the paired results. An exact audio rerun requires the original files.</p>
 <p>Informal listening informed development. A blinded, loudness-matched test could compare dry playback, the original and corrected rooms, and the matched and exact controls. Centred speech, transient sounds, pans and stereo music would allow separate ratings of centre stability, width, externalisation, distance and preference. A second comparison could vary width and Dynamics with the room fixed.</p>
 <p>Host tests establish numerical agreement for specified inputs. Playback timing on a Shanling Q2 and behaviour under simultaneous decoding and user interaction remain unmeasured.</p>
 
 <h3>Conclusion</h3>
-<p>In the evaluated room, DSE reduced the maximum absolute interaural lag from 294 to 27 µs across <span class="n">100–500 Hz</span> at 48 kHz. Bass alignment accounted for almost all of that change.</p>
-<p>The reflection fit reduced imbalance at every tested pan. Over 1–12.5 kHz, RMS mirror error fell from 1.30 to 0.52 dB for hard pans and from 0.73 to 0.21 dB at half pan. The near ear retained at least 2.27 dB of advantage in every hard-pan band.</p>
-<p>The corrections overlapped near 700 Hz. Centre imbalance grew at 630 Hz and mirror error rose at 800 Hz. Including these two bands reduced the size of the improvement. RMS mirror error for hard pans fell from 1.73 to 1.36 dB over the wider range.</p>
-<p>For dual-mono noise, IACC rose from 0.778 to 0.801. At the same correlation, partial symmetry left 1.26 dB of RMS mirror error across 1–12.5 kHz. Exact symmetry eliminated mirror error but gave identical mono outputs (IACC 1.000). The reflection fit retained differences at the ears and left the late tail untouched.</p>
+<p>In this room, DSE reduced left–right imbalance while retaining different ear signals for centred mono. At the same mean IACC of 0.801 for dual-mono pink noise, RMS mirror error over 1–12.5 kHz was 0.52 dB for DSE and 1.26 dB for partial symmetry. Their maximum absolute lags were 27 and 273 µs respectively. Exact symmetry eliminated mirror error and gave identical mono outputs.</p>
+<p>At 48 kHz, bass alignment accounted for almost all of the reduction in maximum absolute lag from 294 to 27 µs across 100–500 Hz. The reflection optimiser changed only the early reflections, leaving the direct arrival and the tail from 80 ms onwards intact.</p>
+<p>The complete correction reduced RMS mirror error at all 21 tested pan positions. Over 1–12.5 kHz, it fell from 1.30 to 0.52 dB for hard pans and from 0.73 to 0.21 dB at half pan. The near ear retained at least 2.27 dB of advantage in every hard-pan band in that range.</p>
+<p>Centre imbalance grew at 630 Hz and mirror error rose at 800 Hz. Including these bands, RMS mirror error for hard pans fell from 1.73 to 1.36 dB. The two bands account for 87.5% of the remaining squared error.</p>
 <p>Smart Width preserved isolated dual mono. Increasing width from 100% to 120% lowered IACC for 29 of 32 stereo clips at three-decimal precision. On independent bursts, shared lift kept attack peaks close to those with Dynamics alone while allowing different energies.</p>
 <p>Across 768 settled comparisons, the C player and Python reference differed by at most <span class="n">1.13 × 10<sup>−5</sup></span> of full scale. Controlled listening tests are needed to establish whether listeners hear the balance changes or prefer the result.</p>
 </section>
@@ -722,11 +712,11 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 <section id="credits">
 <h2><small>10</small>Credits and references</h2>
 <p>The Realistic Surround responses are credited to <b>Joe0Bloggs</b>. <b>JamesDSP</b> and <b>RootlessJamesDSP</b> supplied the four paths and their gains. JamesDSP credits Joseph Young for impulse responses. Q2 Pod added alignment, the reflection fit and treble equalisation. Crossfeed uses <b>Boris Mikhaylov’s</b> bs2b design as adapted by Xin for M1+ Music.</p>
-<p>The room files carry the <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-license.txt">GNU GPL version 2</a> and a <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-notice.txt">change notice</a>. The DSE code carries the GNU GPL version 3 with additional attribution and origin terms. Its credit line reads “Contains the Diamond Sound Engine (DSE) by Diamond Bond, <a href="https://github.com/DiamondBond/q2-pod">https://github.com/DiamondBond/q2-pod</a>”.</p>
+<p>The room files carry the <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-license.txt">GNU GPL version 2</a> and a <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-notice.txt">change notice</a>. The DSE code carries the GNU GPL version 3 with additional attribution and origin terms. Its credit line reads “Contains the Diamond Sound Engine (DSE) by Diamond Bond, <a href="https://github.com/DiamondBond/libdse">https://github.com/DiamondBond/libdse</a>”.</p>
 <p>For independent implementations, the requested credit is “Based on the Diamond Sound Engine”. The DSE 1.0 designation requires all applicable <a href="#vectors">reference tests</a>, including Crossfeed Medium when present.</p>
 <div class="note">
 <h3>Suggested citation</h3>
-<p>Diamond Bond. <a href="https://diamondbond.github.io/q2-pod/dse/diamond-sound-engine.pdf"><i>Diamond Sound Engine</i> — Binaural room correction and stereo processing for portable headphone playback</a>. Q2 Pod project technical white paper, DSE 1.0, 27 December 2026.</p>
+<p>Diamond Bond. <a href="https://diamondbond.github.io/dse/reference/publications/diamond-sound-engine.pdf"><i>Diamond Sound Engine</i> — Binaural room correction and stereo processing for portable headphone playback</a>. Q2 Pod project technical white paper, DSE 1.0, 27 December 2026.</p>
 </div>
 
 <h3>References</h3>
@@ -763,7 +753,7 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 
 <section id="appendix">
 <h2><small>Appendix A</small>Reproducibility</h2>
-<p>Use <a href="https://github.com/DiamondBond/q2-pod/tree/5507f6838c56b31d8e0e32d067544f3209747066">Q2 Pod commit <code>5507f6838c56b31d8e0e32d067544f3209747066</code></a> for the player, prepared responses and experiments. The PDF embeds the five companion files listed below. Each file name also links to its source. The player and the WAVs are required separately.</p>
+<p>Use <a href="https://github.com/DiamondBond/q2-pod/tree/5507f6838c56b31d8e0e32d067544f3209747066">Q2 Pod commit <code>5507f6838c56b31d8e0e32d067544f3209747066</code></a> for the player, prepared responses and experiments. The PDF embeds the five companion files listed below. The reference and mirror scripts carry updated DSE credits. The player and the WAVs are required separately.</p>
 
 <h3 id="run">Running the measurements</h3>
 <p>Start with a full clone containing the histories of <code>main</code> and <code>gh-pages</code>. From the root of a clean working tree, run the reference tests followed by the full suite.</p>
@@ -771,6 +761,7 @@ right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
 python3 docs/dse/reference.py
 OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <p>Use <code>--quick</code> to skip the 768 comparisons and 384 startup checks. Add <code>--library DIR</code> to repeat the <a href="#sampling">local excerpt procedure</a> with another collection. The default run reanalyses the attached CSV.</p>
+<p>For <a href="#mirror-bands">Figure 3</a>, the script prints the 630 and 800 Hz results separately. Take the absolute mirror errors from those lines and the twelve values from 1 to 12.5 kHz. For <a href="#matched-plot">Figure 6</a>, record the three entries of <code>values</code> in <code>iacc</code> before the function returns their mean for each dual-mono run.</p>
 
 <h3>Inputs and companion files</h3>
 <p>The script reads the original response and demo from local Git history. If the commits are unavailable, supply the corresponding local files with <code>--original FILE</code> and <code>--demo FILE</code>. The script checks both digests before analysis.</p>
@@ -781,20 +772,19 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/72a93541884f06c1a935c144665b32db62f674d7/audio/side-street.flac">Side Street</a></td><td>6f9f926c846dc82738efbf6bfe4617e514d493ea2bf6a8d7c52a634f2b670902</td></tr>
 <tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-44100.wav">DSE 44.1 kHz</a></td><td>f4edf26a5fb2a5ebe5d26da3df3e0bad648f28ebe8a584fd9224d18cfe21cf05</td></tr>
 <tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/surround-48000.wav">DSE 48 kHz</a></td><td>88d15c2513e0dd3e899928e9b0b34b0e7a2a0197bf1d77cc0a2658af5b68b2c9</td></tr>
-<tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/measure.py">measure.py</a></td><td>b7c170de9dbaea17f2f2fefbeffff56edbb3f6e602026d38f1cf4774c352dcf0</td></tr>
-<tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/reference.py">reference.py</a></td><td>71a5a99471afc956dd84083b2488cb40bd2f4a5f09a3af4ff4d87aa95b50deae</td></tr>
-<tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/mirror.py">mirror.py</a></td><td>81745f56bed7142472639483d2e63ed9e87c992537702deb025c50582181c42a</td></tr>
-<tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/iacc.csv">iacc.csv</a></td><td>96a37d7838d8a209e111b4828b280a6eb26cfef29fdddecdaa08a084a91e32aa</td></tr>
-<tr><td><a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/timing.c">timing.c</a></td><td>612bf0834dc0d63ac19dda3d3a52104ef20d4b94be6f192a3dea07bccda660b4</td></tr>
+<tr><td><a href="https://diamondbond.github.io/dse/reference/publications/measure.py">measure.py</a></td><td>b7c170de9dbaea17f2f2fefbeffff56edbb3f6e602026d38f1cf4774c352dcf0</td></tr>
+<tr><td><a href="https://diamondbond.github.io/dse/reference/publications/reference.py">reference.py</a></td><td>434610bb07dbbd285e2f83ab1b56f5971aff1283f42ded24a91f768659e20a0f</td></tr>
+<tr><td><a href="https://diamondbond.github.io/dse/reference/publications/mirror.py">mirror.py</a></td><td>6c4499fbb88a5a1a5d1773a218f60ec080adb300eaf0a17a7aeb82e12359fb64</td></tr>
+<tr><td><a href="https://diamondbond.github.io/dse/reference/publications/iacc.csv">iacc.csv</a></td><td>96a37d7838d8a209e111b4828b280a6eb26cfef29fdddecdaa08a084a91e32aa</td></tr>
+<tr><td><a href="https://diamondbond.github.io/dse/reference/publications/timing.c">timing.c</a></td><td>612bf0834dc0d63ac19dda3d3a52104ef20d4b94be6f192a3dea07bccda660b4</td></tr>
 </table>
 
 <h3>Build and numerical conventions</h3>
 <p>Our host ran Linux x86-64, GCC 16.2.1, Python 3.14.10, NumPy 2.5.4, SciPy 1.18.1 and FFmpeg 9.0.2. The measurement script compiles the C stage with <code>-O2 -ffp-contract=off -fno-fast-math</code>. C uses 32-bit samples and 64-bit Crossfeed state. Python evaluates the same 32-bit inputs in 64-bit arithmetic.</p>
 <p>Use 48 kHz unless specified, count frames from zero and start with clear filter history. For each numbered random seed start a fresh NumPy <code>default_rng</code> (PCG64). The timing harness has a separate input generator.</p>
-<p>The <a href="https://github.com/DiamondBond/q2-pod/tree/950ae88f6e5b326e3dd4f0dbd51cd178422d52b2/docs/dse">development build <code>950ae88f</code></a> used different room responses and a gain factor of 0.7943. Applying <code>compile_player</code> and <code>matrix</code> to its C code, WAVs and Python reference gave a maximum difference of <span class="n">2.17 × 10<sup>−5</sup></span>. The original test reported <span class="n">3 × 10<sup>−5</sup></span> without specifying all inputs or compiler flags.</p>
 
 <h3 class="newpage" id="vectors">Reference tests at 48 kHz</h3>
-<p>Start from rest with settled settings, unlisted effects off and width at 100% unless specified. Five tests apply to all versions. Crossfeed Medium applies when supported. Q2 Pod uses all six tests in <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/reference.py"><code>reference.py</code></a>.</p>
+<p>Start from rest with settled settings, unlisted effects off and width at 100% unless specified. Five tests apply to all versions. Crossfeed Medium applies when supported. Q2 Pod uses all six tests in <a href="https://diamondbond.github.io/dse/reference/publications/reference.py"><code>reference.py</code></a>.</p>
 
 <h3>Width, Dynamics, limiter and Crossfeed</h3>
 <p>Test 4,800 frames. A left impulse is (0.5, 0) then silence. Prime Crossfeed with 960 silent frames before frame 0. Use absolute tolerance 2 × 10<sup>−5</sup> per unrounded sample and no relative tolerance.</p>
@@ -807,8 +797,8 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <tr><td>Limiter<br>Smart Width 120%</td><td>Both 1.5 once,<br>then both 0.5</td><td>0<br>1<br>4799</td><td>1.00000<br>0.33336<br>0.42231</td><td>1.00000<br>0.33336<br>0.42231</td></tr>
 <tr><td>Crossfeed Medium</td><td>Left impulse</td><td>0<br>1<br>10</td><td>0.40898<br>−0.00910<br>−0.00288</td><td>0.01462<br>0.01334<br>0.00585</td></tr>
 </table>
-<h3>Room impulses and full-response energies</h3>
-<p>With Room alone send (0.5, 0) then zeros for LL and LR. Reset and send (0, 0.5) then zeros for RL and RR. Sum squared samples per path over frames 0–32,767 inclusive in double precision.</p>
+<h3 id="room-test">Room impulses and full-response energies</h3>
+<p>Reset before each impulse. Select Room alone on the first call, with no silent lead-in. This starts Room at full gain without the live switch fade. At frame 0 send (0.5, 0) for LL and LR or (0, 0.5) for RL and RR, then zeros. Sum squared samples per path over frames 0–32,767 in double precision.</p>
 <table class="values targets compact">
 <caption><b>Table 13.</b> Scaled impulse samples and energy per path. The energy row is a sum of squares, without averaging.</caption>
 <tr><th>Frame</th><th>LL</th><th>LR</th><th>RL</th><th>RR</th></tr>
@@ -837,7 +827,7 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <p>The maximum absolute C–Python difference over all stereo stimulus frames was 1.12525426 × 10<sup>−5</sup>. The <a href="#vectors">reference tolerances</a> apply only to the specified tests.</p>
 
 <h3 id="startup">Crossfeed startup</h3>
-<p>C ramps over 20 ms while Python starts at the selected level. Skipping the first second, as in the development test, discards two thirds of the 1.5 s burst signal. Instead, prime both with 20 ms of silence and compare every stimulus frame. Repeat all 384 cases without silence. Filter and limiter states can differ after the ramp.</p>
+<p>Crossfeed in C ramps over 20 ms while Python starts at the selected level. Prime both with 20 ms of silence and compare every stimulus frame. Repeat all 384 cases without silence. Filter and limiter states can differ after the ramp.</p>
 <table class="values compact">
 <caption><b>Table 15.</b> Maximum absolute difference across Crossfeed cases, in units of full scale.</caption>
 <tr><th>Lead-in</th><th>Interval from audio onset</th><th>Maximum</th></tr>
@@ -852,24 +842,24 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <p>Band-pass six 300 ms stereo Gaussian bursts (seed 5) with a fourth-order Butterworth design at 3–14 kHz. Apply a 30 ms exponential decay and scale each channel of each burst to peak at 0.55. Use the right channel for mono and hard right. Detect on the original, widen to 120% and compare full and shared lift in Python through the same C room and limiter. Check shared lift against the full C chain.</p>
 <p>Sum both ears’ energy over the first 10 ms from each onset. Divide the six-burst total by that for Room alone and take 10 log<sub>10</sub> of the ratio. For independent inputs, also record each window’s largest absolute pre-room sample across both channels. The largest sample after Room and before limiting across all five variants was 0.30123.</p>
 
-<h3 class="newpage" id="bands">Room analysis · Figures 2, 3 and 6</h3>
-<p>Pad both ends with 3,000 zeros for bass filtering and remove the padding afterwards. Store each stage as float32. Rebuilding the 48 kHz response reproduced every supplied sample. For analysis, zero-pad each path to 262,144 samples. For centre frequency <i>f</i>, include FFT bins from <span class="math"><i>f</i> / 2<sup>1/6</sup></span> up to, but excluding, <span class="math"><i>f</i> × 2<sup>1/6</sup></span>. Use the centres in the plots plus 630 and 800 Hz. Sum squared magnitudes in each band for the level ratios. Use mean power for the treble comparison against 250 Hz to 2 kHz.</p>
+<h3 class="newpage" id="bands">Room analysis · Figures 2, 3 and 7</h3>
+<p>Pad both ends with 3,000 zeros for bass filtering and remove the padding afterwards. Store each stage as float32. Rebuilding the 48 kHz response reproduced every supplied sample. For analysis, zero-pad each path to 262,144 samples. For centre frequency <i>f</i>, include FFT bins from <span class="math"><i>f</i> / 2<sup>1/6</sup></span> up to, but excluding, <span class="math"><i>f</i> × 2<sup>1/6</sup></span>. Use the centres in Figures 2 and 3. Sum squared magnitudes in each band for the level ratios. Use mean power for the treble comparison against 250 Hz to 2 kHz.</p>
 <p>For the centred impulse, find the peak of the band-limited ear cross-correlation over ±48 samples. Refine the lag within ±1 ms and one sample of that peak by maximising the real part of the phase-shifted cross-spectrum sum. Figure 2 reports absolute lags.</p>
-<p>For hard pans, take 10 log<sub>10</sub> of each near-to-far energy ratio. Figure 3 shows the <a href="#results">absolute difference between pans</a> in each band. For the 61% figure, subtract final squared error from original squared error in each band. Divide the sum for 1.25 and 1.6 kHz by the sum for all twelve bands.</p>
-<p>For Figure 6, sweep |<i>p</i>| from zero to one in steps of 0.05. Mix the two speaker spectra at each ear before squaring and summing over frequency. Combine opposite signed levels by <a href="#eq11">equation (11)</a> and take the RMS across the same twelve bands as for hard pans.</p>
+<p>For hard pans, take 10 log<sub>10</sub> of each near-to-far energy ratio. Figure 3 shows the <a href="#results">absolute difference between pans</a>. Divide the sum of squared DSE errors at 630 and 800 Hz by the sum over all fourteen bands to obtain 87.5%. For the 61% figure, use the reduction in squared error at 1.25 and 1.6 kHz divided by the reduction over 1–12.5 kHz.</p>
+<p>For Figure 7, sweep |<i>p</i>| from zero to one in steps of 0.05. Mix the two speaker spectra at each ear before squaring and summing over frequency. Combine opposite signed levels by <a href="#eq11">equation (11)</a> and take the RMS across the same twelve bands from 1 to 12.5 kHz.</p>
 
 <h3>Correlation for noise, music and impulses</h3>
 <p>Use the full 20 s demo at its recorded level and 20 s of dual-mono pink noise (seed 3, 60 Hz–16 kHz, RMS 0.05). Shape Gaussian noise with amplitude proportional to 1/√<i>f</i>. Use a 1,048,576-point FFT for room convolution with Dynamics and limiting off. Analyse only the first 20 s.</p>
-<p>Filter each ear forwards and backwards with a third-order Butterworth band-pass design for each octave centred at 500 Hz, 1 kHz and 2 kHz. Use edges <i>f</i> / √2 and <i>f</i> × √2. For each band, divide the maximum absolute cross-correlation over ±1 ms by the geometric mean of the ear energies. Average the three coefficients. For 20 s inputs the correlation FFT has 2,097,152 points.</p>
+<p>Filter each ear forwards and backwards with a third-order Butterworth band-pass design for each octave centred at 500 Hz, 1 kHz and 2 kHz. Use edges <i>f</i> / √2 and <i>f</i> × √2. For each band, divide the maximum absolute cross-correlation over ±1 ms by the geometric mean of the ear energies. Record all three peaks for Figure 6 before averaging. The 20 s correlation FFT has 2,097,152 points.</p>
 <p>For gated IACC sum the two speaker paths at each ear with equal gains. Keep the whole response, frames 116–3859 (2 to &lt;80 ms after frame 20), or frames 3860–32767 (from 80 ms). Pad each segment with 3,000 zeros at each end before octave filtering. Use a correlation FFT long enough for linear correlation.</p>
 
 <h3>Symmetry controls</h3>
 <p>Write the original response as a column sequence (LL, LR, RL, RR). Average with its reversal across columns for the paired control. Use (LL, LR, LR, LL) to mirror the left speaker and (RR, RL, RL, RR) to mirror the right.</p>
-<p>Interpolate from original to averaged paths by fraction <i>α</i>. Match DSE’s mono noise IACC by Brent’s method on [0, 1] with absolute root tolerance 10<sup>−9</sup>. Check the result (<i>α</i> = 0.061632511100448) after convolution. The demo and balance scores do not enter this search.</p>
+<p>Interpolate from original to averaged paths by fraction <i>α</i>. Match DSE’s mono noise IACC by Brent’s method on [0, 1] with absolute root tolerance 10<sup>−9</sup>. Check the result (<i>α</i> = 0.061632511100448) after convolution. The means agree within 10<sup>−8</sup>. The demo and balance scores do not enter this search.</p>
 
-<h3 id="sampling">Local excerpts and uncertainty · Figure 7</h3>
+<h3 id="sampling">Local excerpts and uncertainty · Figure 8</h3>
 <p>Sort FLAC and MP3 paths of at least 1,000,000 bytes, skipping symbolic links. With seed 9, shuffle folders, then their files. Take one file per folder in rotation. Decode seconds 30–50 with FFmpeg to stereo float32 at 48 kHz. Keep the first 32 complete stereo excerpts, excluding errors, identical channels and duplicate decoded audio. Reset states at each width and use the same chain as for the demo.</p>
-<p>The <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/iacc.csv">CSV</a> gives IACC at 120% minus IACC at 100%, computed before rounding and sorted by change. For each of 50,000 bootstrap replicates (seed 10), draw eight folder IDs with replacement. Pool all paired changes from each draw, including repeats. Take the 2.5 and 97.5 percentiles of the medians. Omitting one folder at a time gave medians from −0.0605 to −0.0555.</p>
+<p>The <a href="https://diamondbond.github.io/dse/reference/publications/iacc.csv">CSV</a> gives IACC at 120% minus IACC at 100%, computed before rounding and sorted by change. For each of 50,000 bootstrap replicates (seed 10), draw eight folder IDs with replacement. Pool all paired changes from each draw, including repeats. Take the 2.5 and 97.5 percentiles of the medians. Omitting one folder at a time gave medians from −0.0605 to −0.0555.</p>
 
 <h3 class="newpage" id="player-checks">Player checks</h3>
 <p>These tests use the same C stereo stage as the comparison. Unless specified, each trial starts with cleared history, neutral width, Dynamics off, and both headphone effects off.</p>
@@ -883,7 +873,7 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 <tr><td>16-bit conversion</td><td>Run the player’s <code>dithered</code> and <code>s16</code> functions on 1,048,576 uniform samples from −0.9 to 0.9 (seed 8) with the converter noise state zeroed. Subtract the unrounded input in 16-bit steps. Check all 65,536 exact 16-bit inputs for unchanged output.</td></tr>
 </table>
 
-<p>The seeded test gave 0.49981 LSB RMS. Both this and the 0.49989 LSB development estimate round to −96.33 dB relative to full-scale peak and −93.32 dB relative to full-scale sine RMS.</p>
+<p>The seeded test gave 0.49981 LSB RMS, or −96.33 dB relative to full-scale peak and −93.32 dB relative to full-scale sine RMS.</p>
 
 <h3>High-rate Room comparison</h3>
 <p>The symmetric half-band filters in <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/patch/surround.c#L46-L86"><code>patch/surround.c</code></a> have 191 taps at 88.2 kHz or 111 at 96 kHz. The next stages have 35 and 19 taps in either family and pass to 23 kHz. Starting at zero, update the extra delay at each doubling to twice its previous value plus the new tap count plus one, in frames at the new rate.</p>
@@ -898,7 +888,7 @@ OPENBLAS_NUM_THREADS=1 python3 docs/dse/measure.py --jobs 8</pre>
 </table>
 
 <h3 class="newpage" id="timing">Processing time and headroom</h3>
-<p>The standalone <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/docs/dse/timing.c"><code>timing.c</code></a> harness calls the same <code>stereo_run</code> as the player. This run used a Linux PC with an AMD Ryzen 9 7900X. No Shanling Q2 was available. The figures below characterise this host run only.</p>
+<p>The standalone <a href="https://diamondbond.github.io/dse/reference/publications/timing.c"><code>timing.c</code></a> harness calls the same <code>stereo_run</code> as the player. This run used a Linux PC with an AMD Ryzen 9 7900X. No Shanling Q2 was available. The figures below characterise this host run only.</p>
 <h3>Host procedure</h3>
 <p>Run from the source root with the two WAVs present. The temporary directory supplies the host build’s private path to the response files.</p>
 <pre>tmp=$(mktemp -d)
@@ -930,7 +920,7 @@ cc -O2 -ffp-contract=off -fno-fast-math -DPEQ_HOST -DPEQ_ROOT="\"$tmp\"" \
 
 <section id="fit">
 <h2><small>Appendix B</small>Reflection fit</h2>
-<p>The <a href="https://github.com/DiamondBond/q2-pod/blob/5507f6838c56b31d8e0e32d067544f3209747066/assets/surround/mirror.py">offline solver</a> fits each base rate separately. Start from the bass-aligned responses. Transform the four columns to the mid–side basis at both input and output. The same transform maps an edit back to speaker–ear paths.</p>
+<p>The <a href="https://diamondbond.github.io/dse/reference/publications/mirror.py">offline solver</a> fits each base rate separately. Start from the bass-aligned responses. Transform the four columns to the mid–side basis at both input and output. The same transform maps an edit back to speaker–ear paths.</p>
 <div class="eq" id="eq13"><span class="pair"><i>m</i><sub>a</sub> = (LL + LR + RL + RR) / 2</span><span class="pair"><i>m</i><sub>b</sub> = (LL − LR + RL − RR) / 2</span><br>
 <span class="pair"><i>m</i><sub>c</sub> = (LL + LR − RL − RR) / 2</span><span class="pair"><i>m</i><sub>d</sub> = (LL − LR − RL + RR) / 2</span><span class="tag">(13)</span></div>
 <p>The first two sequences describe the response to mid input, the last two to side input. The spectra of the four sequences after adding a trial edit are <i>a</i>, <i>b</i>, <i>c</i> and <i>d</i> in <a href="#eq5">equation (5)</a>.</p>
@@ -979,7 +969,67 @@ cc -O2 -ffp-contract=off -fno-fast-math -DPEQ_HOST -DPEQ_ROOT="\"$tmp\"" \
 <tr class="result"><td>1.00</td><td>0.106</td><td>0.520</td><td>0.00120</td><td>0.00450</td><td>0.80063</td></tr>
 <tr><td>1.25</td><td>0.104</td><td>0.464</td><td>0.00138</td><td>0.00586</td><td>0.80086</td></tr>
 </table>
-<p>Greater weight reduced RMS mirror error at the cost of larger mid and side power changes. The published responses use 1.00. The sweep tests sensitivity without retuning the room.</p>
+<p>Scale 1.00 uses the weights in Table 19 that produced the DSE 1.0 room files. We keep this design point fixed so the main results describe those files. The 0.75 and 1.25 fits test sensitivity to the weights offline.</p>
+<p>Raising the scale from 1.00 to 1.25 reduced RMS mirror error from 0.520 to 0.464 dB. Absolute error fell in nine bands and rose at 1, 2.5 and 3.15 kHz. Mid and side power changed slightly more relative to the aligned room. This single-room comparison cannot establish an optimum or a listener preference.</p>
+</section>
+
+<section id="pseudocode">
+<h2><small>Appendix C</small>Playback pseudocode</h2>
+<p>Initialise all state variables to zero. Follow <a href="#design">Figure 1</a> for each frame. With Dynamics off, apply the selected width directly. Use <a href="#eq7">equation (7)</a> for standard width.</p>
+
+<h3 id="width-code">Smart Width above 100%</h3>
+<pre>amount = (percent - 100) / 100
+g      = pi * 166 / rate                   166 ≈ 150 * 1.5^(1/4)
+norm   = 1 / (1 + g * (sqrt(2) + g))
+SmartWidth(L, R):
+    side  = (L - R) / 2
+    high  = norm * (side - bass - (sqrt(2) + g) * band)
+    bp    = band + g * high
+    band  = bp + g * high
+    bass  = bass + 2 * g * bp
+    extra = amount * (high + 2 * (sqrt(3) - sqrt(2)) * bp)
+    return L + extra, R - extra</pre>
+
+<h3 id="dynamics-code">Dynamics detector and shared lift</h3>
+<pre>k = 40 / rate        most = 0.2 (Low) or 0.4 (High)
+for each frame:
+    top  = clamp(max(|L|, |R|), 0.001, 1)
+    fast = (wait == 0);  if not fast: wait -= 1
+    peak -= fast ? 4 * k * peak : 0.5 * k * min(peak, 0.5)
+    if top > peak: peak = top;  wait = floor(0.03 * rate)
+    body = max(body, 0.001)
+    edge = body + 0.25 * min(body, 0.5)
+    body += (fast ? 2 * k : k) * (peak - body)
+    if peak &lt;= edge: hit = 0;  lift = 0
+    else:
+        hit  = max(hit, peak)
+        lift = min(most * min(1, 2 * (peak - edge) / peak), 1 - hit)
+    if using standard width: apply gain 1 + lift, then equation (7); continue
+    L, R = SmartWidth(L, R)
+    if hit == 0: wide = 0
+    if lift > 0:
+        wide = max(wide, |L|, |R|)
+        gain = wide > hit ? max(1, hit * (1 + lift) / wide) : 1 + lift
+        L *= gain;  R *= gain</pre>
+
+<h3 id="feed-code">Crossfeed</h3>
+<pre>lowdb  = -5/6 * feed - 3        low  = 10^(lowdb / 20)
+highdb = feed / 6 - 3           high = 1 - 10^(highdb / 20)
+a = exp(-2 pi cut / rate)
+b = exp(-2 pi cut * 2^((lowdb - 20 log10(high)) / 12) / rate)
+for each frame:
+    for each channel x with its own lows, highs and last:
+        lows  = low * (1 - a) * x + a * lows
+        highs = (1 - high * (1 - b)) * x - b * last + b * highs
+        last  = x
+    left ear  = (highs[L] + lows[R]) / (1 - high + low)
+    right ear = (highs[R] + lows[L]) / (1 - high + low)</pre>
+
+<h3 id="limit-code">Linked limiter after the last active effect</h3>
+<pre>for each frame:
+    over = max(max(|L|, |R|) - 1, 0)
+    held = max(over, over + (held - over) * (1 - 10 / rate))
+    L /= 1 + held;  R /= 1 + held</pre>
 </section>
 </body>
 </html>

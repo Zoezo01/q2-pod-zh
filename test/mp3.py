@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native check of the actual Xing parser, including seek bounds and CRC frames, the ID3v2 TXXX decoder,
-id3_gain's walk of a tag's frames, mp3_seek's place and time, forced_eof_c's end of a song and mixer_volume's curve."""
+id3_gain's walk of a tag's frames, a FLAC's comments, mp3_seek's place and time, forced_eof_c's end of a song and mixer_volume's curve."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,7 +8,7 @@ import tempfile
 patch = Path(__file__).resolve().parents[1] / 'patch'
 source, gapless = ((patch / name).read_text() for name in ('peq_player.c', 'mp3_gapless.c'))
 def cut(*names, source=source): return ''.join(source[(s := source.index(n)):source.index('\n}\n', s) + 2] for n in names)
-parser = cut('int mp3_toc(', 'unsigned id3_txxx(')
+parser = cut('int mp3_toc(', 'unsigned id3_txxx(', 'static unsigned flac_u32(', 'unsigned flac_comments(')
 # id3_gain's world: the stream's fd reads tag[], and the stock calls (the vendor's walker, av_dict_set,
 # av_dict_free, ff_replaygain_export) only note what they are given.
 world = r'''
@@ -204,6 +204,31 @@ int main(void) {
     assert(id3_txxx(be2, sizeof be2, t, sizeof t) == 3 && !memcmp(t, "K\0002", 4));
     assert(id3_txxx(latin, sizeof latin - 1, t, 4) == 3 && !strcmp(t, "REP"));
     assert(!id3_txxx(latin, 0, t, sizeof t) && !id3_txxx((const unsigned char *)"\4x", 2, t, sizeof t));
+
+    /* flac_comments counts the comments whole in the block, at every place it can be cut. What follows the cut is zeros,
+     * which read as empty comments, so a read past the end counts too many. */
+    static const char block[] = "\5\0\0\0maker" "\5\0\0\0" "\3\0\0\0A=b" "\0\0\0\0" "\1\0\0\0C" "\2\0\0\0D=";
+    static const unsigned ends[] = {20, 24, 29, 35}; /* past each of the four: it says five */
+    unsigned char room[64];
+    for (unsigned cut = 0; cut < sizeof block; cut++) {
+        unsigned whole = 0;
+        for (unsigned i = 0; i < 4; i++) whole += cut >= ends[i];
+        memset(room, 0, sizeof room), memcpy(room, block, cut);
+        assert(flac_comments(room, room + cut) == whole);
+    }
+    /* one byte more than there is, and lengths that wrap a sum: the maker's, then the first comment's */
+    static const unsigned lengths[] = {25, 0x7ffffff0, 0xfffffff8, 0xffffffff};
+    memset(room, 0, sizeof room), room[4] = 9;
+    assert(flac_comments(room, room + 32) == 6); /* it says nine, and six empty ones fit */
+    for (unsigned i = 0; i < 4; i++) {
+        memcpy(room, lengths + i, 4);
+        assert(!flac_comments(room, room + 32));
+        memset(room, 0, 4), memcpy(room + 8, lengths + i, 4);
+        assert(!flac_comments(room, room + 36));
+        memset(room + 8, 0, 4);
+    }
+    room[8] = 24; /* all there is */
+    assert(flac_comments(room, room + 36) == 1);
 
     /* id3_gain's walk: every TXXX of a tag reaches the dictionary, in 2.3 and 2.4, past an extended header */
     static const char peak[] = "\0REPLAYGAIN_TRACK_PEAK\0" "0.988123", long_comment[200] = "\3eng";

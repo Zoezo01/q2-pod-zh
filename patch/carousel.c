@@ -97,7 +97,7 @@ void home_step(widget_t *w, int dir, unsigned now, int jump) {
     }
     coverflow_letter(w, letter, now);
     const motion_t *glide =
-        &theme()->motion[(coverflow_slide(w) ? MOTION_COVERFLOW_STEP : MOTION_STEP) + fast];
+        &motion_theme()->motion[(coverflow_slide(w) ? MOTION_COVERFLOW_STEP : MOTION_STEP) + fast];
     if (!carousel_glide(w, goal, glide->ms, glide->easing)) {
         st.home_surface = (void *)0;
         return;

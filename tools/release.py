@@ -13,7 +13,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from build import ROOT, REPO, VERSION, BETA, TAG, ZIP_SHA, DEMO_SHA, build, check, need, run, sha, source_sha256, version_ok
+from build import ROOT, REPO, VERSION, BETA, TAG, ZIP_SHA, DEMO_SHA, build, check, need, run, source_sha256, version_ok
+from thirdparty import sha256
 
 # Network Update (patch/netupdate.c) finds the asset of this name in the release, for its size and
 # digest, and fetches releases/download/<tag>/<ASSET>, so the name can't carry the version.
@@ -49,7 +50,7 @@ def validate(directory):
     check(m['input_zip_sha256'] == ZIP_SHA and m['stock_demo_sha256'] == DEMO_SHA, 'Wrong stock identity')
     # test/patch.py (below) checks the sources and the demo, stock-demo and patch.bin hashes.
     for name, key in [('rootfs.squashfs', 'rootfs_sha256'), ('update.tar', 'update_sha256')]:
-        check(sha((directory/name).read_bytes()) == m[key], f'{directory/name}: hash mismatch')
+        check(sha256(directory/name) == m[key], f'{directory/name}: hash mismatch')
     with tarfile.open(directory/'update.tar') as t:
         check(t.getnames() == ['firmware_v20.info', 'recovery-update', 'recovery-update/xImage',
                                'recovery-update/rootfs.squashfs'], 'Unexpected update members')
@@ -57,8 +58,12 @@ def validate(directory):
         check(info[:2] == ['Shanling Q2', TAG] and len(info) == 4, 'Wrong update identity')
         for line, name, key in zip(info[2:], ['recovery-update/xImage', 'recovery-update/rootfs.squashfs'],
                                   ['kernel_sha256', 'rootfs_sha256']):
-            data = need(t.extractfile(name), f'Unreadable {name}').read()
-            check(line.split() == [hashlib.md5(data).hexdigest(), name] and sha(data) == m[key], 'Update payload mismatch')
+            md5, digest = hashlib.md5(), hashlib.sha256()
+            with need(t.extractfile(name), f'Unreadable {name}') as payload:
+                while block := payload.read(1 << 20):
+                    md5.update(block)
+                    digest.update(block)
+            check(line.split() == [md5.hexdigest(), name] and digest.hexdigest() == m[key], 'Update payload mismatch')
     suites(directory)
     return {key: m[key] for key in ('payload_room', 'state_room', 'rootfs_room')}
 
@@ -69,10 +74,11 @@ def suites(directory):
     tests = (('peq',), ('build', '--build', directory), ('patch', directory),
              ('playback', directory), ('m4b', directory), ('ldac', directory),
              ('id3', directory), ('taglib_id3', directory), ('headset_io', directory), ('bluealsa', directory),
+             ('dlna_library', directory),
              ('coverflow',), ('mp3',), ('mp3_gapless',),
              ('mp3_gapless_player', directory), ('player_seam', directory), ('bt_resample', directory),
              ('xfade_player', directory), ('hci_natural', directory),
-             ('hci_ao', directory), ('hci_wait', directory),
+             ('hci_ao', directory), ('hci_wait', directory), ('hci_http', directory),
              ('remote',), ('thirdparty', directory))
     def run_suite(entry):
         test, *args = entry
@@ -82,11 +88,23 @@ def suites(directory):
     check(not failed, f'Failed: {", ".join(failed)}')
 
 
+def compare_update(first, second, message, dest=None):
+    """Compare both archives byte for byte, hashing and optionally copying the same blocks."""
+    digest = hashlib.sha256()
+    with first.open('rb') as a, second.open('rb') as b:
+        while block := a.read(1 << 20):
+            check(block == b.read(len(block)), message)
+            digest.update(block)
+            if dest is not None: dest.write(block)
+        check(not b.read(1), message)
+        return a.tell(), digest.hexdigest()
+
+
 def package(stock, out):
     check(version_ok(VERSION, BETA), f'VERSION must be three single digits (x.y.z) and BETA 0-9: {VERSION}, {BETA}')
     check(not out.exists(), 'Release output must be a fresh directory')
     text = notes()  # its changelog entry is the newest, before anything is built
-    check(not run('git', '-C', ROOT, 'status', '--porcelain', '--', 'patch', 'tools', 'assets', 'docs', 'test', 'requirements.txt').strip(),
+    check(not run('git', '-C', ROOT, 'status', '--porcelain', '--', 'patch', 'tools', 'assets', 'docs', 'test', 'LICENSE', 'requirements.txt').strip(),
           'Commit the build inputs before packaging')
     out.mkdir(parents=True)
     source = source_sha256()
@@ -95,17 +113,19 @@ def package(stock, out):
         build(stock, out/('build'+suffix), ROOT/'assets/boot-logo.jpg')
     # The byte comparison below proves the repeat build; validate the first only.
     room = validate(out/'build')
-    data = (out/'build/update.tar').read_bytes()
-    check(data == (out/'build-repeat/update.tar').read_bytes(), 'Non-reproducible update')
-    (out/ASSET).write_bytes(data)
-    checksums = {ASSET: sha(data)}
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        staged = pathlib.Path(tmp)/ASSET
+        with staged.open('wb') as dest:
+            _, digest = compare_update(out/'build/update.tar', out/'build-repeat/update.tar', 'Non-reproducible update', dest)
+        staged.replace(out/ASSET)
+    checksums = {ASSET: digest}
     subprocess.run([sys.executable, str(ROOT/'docs/manual/build.py'), str(out/GUIDES[0])], check=True)
     check(source == source_sha256() and revision == run('git', '-C', ROOT, 'rev-parse', 'HEAD').strip(),
           'Source changed during release build')
     (out/'release-notes.md').write_text(release_body(text, checksums))
     record = dict(tag=VERSION, revision=revision, source_sha256=source, assets=checksums, **room,
-                  guide={name: sha((out/name).read_bytes()) for name in GUIDES},
-                  notes_sha256=sha((out/'release-notes.md').read_bytes()))
+                  guide={name: sha256(out/name) for name in GUIDES},
+                  notes_sha256=sha256(out/'release-notes.md'))
     (out/'release.json').write_text(json.dumps(record, indent=2)+'\n')
     print(f'Validated and reproducible: {out}')
 
@@ -116,7 +136,7 @@ def landed(gh, tag, expected, out):
     with tempfile.TemporaryDirectory(prefix='q2-release-verify-') as tmp:
         run(*gh, 'download', tag, '--dir', tmp)
         for name, digest in expected.items():
-            check(sha((pathlib.Path(tmp)/name).read_bytes()) == digest, f'Remote asset mismatch: {name}')
+            check(sha256(pathlib.Path(tmp)/name) == digest, f'Remote asset mismatch: {name}')
 
 
 def upload(out, publish=False):
@@ -125,13 +145,11 @@ def upload(out, publish=False):
     check(record['tag'] == VERSION and record['source_sha256'] == source_sha256(), 'Wrong release source/tag')
     check(set(record['assets']) == {ASSET}, f'The release is {ASSET} alone')
     # package() validated this tree; the update bytes and source hash prove it is unchanged.
-    data = (out/ASSET).read_bytes()
-    digest = sha(data)
-    check(digest == record['assets'][ASSET] and data == (out/'build/update.tar').read_bytes(),
-          'Release update mismatch')
-    check(record.get('guide') == {name: sha((out/name).read_bytes()) for name in GUIDES}, 'User guide mismatch')
+    size, digest = compare_update(out/ASSET, out/'build/update.tar', 'Release update mismatch')
+    check(digest == record['assets'][ASSET], 'Release update mismatch')
+    check(record.get('guide') == {name: sha256(out/name) for name in GUIDES}, 'User guide mismatch')
     # The notes packaged from the changelog then, which the source hash doesn't cover.
-    check(sha((out/'release-notes.md').read_bytes()) == record.get('notes_sha256'),
+    check(sha256(out/'release-notes.md') == record.get('notes_sha256'),
           'Release notes mismatch, or release.json is from an older package: package again')
     gh = ['gh', '--repo', REPO, 'release']
     # Listing distinguishes an absent tag from an authentication/network failure.
@@ -150,7 +168,7 @@ def upload(out, publish=False):
     # Network Update installs from GitHub's own record of update.tar: its size and its digest.
     assets = json.loads(run(*gh, 'view', VERSION, '--json', 'assets'))['assets']
     tar = next((a for a in assets if a['name'] == ASSET), {})
-    check(tar.get('size') == len(data) and tar.get('digest') == f'sha256:{digest}',
+    check(tar.get('size') == size and tar.get('digest') == f'sha256:{digest}',
           f"GitHub's record of {ASSET} has no matching size and digest: Network Update would refuse it")
     if publish:
         # The guide's own release, a pre-release so it is never Latest, which Network Update offers.

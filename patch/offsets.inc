@@ -755,6 +755,8 @@ static inline int arc_out(int r, int y) {
     "ifnull(albumsonger,'') COLLATE NOCASE,case ifnull(albumsonger,'') when '' then rtrim(fileurl,replace(fileurl,'/','')) end"
 #define CLASS_ARTIST_ALBUMS 0xff01 /* an artist's albums (load_localclass_list 0xff11) */
 #define ALBUMINFO_ROW 0xa40760  /* the albums row localmusic_albuminfo_page_init opened (0x4a9c80) */
+#define ALBUM_PLAY_ALL 0x4a99cc /* EVT_CLICK bound by the album bar at 0x4a89a0 */
+#define SONGS_PLAY_ALL 0x4ac214 /* Songs' Play All at 0x4aa2e0, beside Sort */
 /* Static mcl queue state (mclLoadPlayList @0x5c0ac8, mclNextSong @0x5c4170). */
 #define MCL_POOL 0xa55bc8       /* deque_t * of int: unplayed shuffle indices */
 /* The playing track's lyrics (mclGetLyricSize @0x5c0e14): a deque_t * of stLyricInfo { int time;

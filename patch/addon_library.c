@@ -27,14 +27,14 @@
 
 /* only and busy are first, as test/patch.py reads them. */
 static struct {
-    const char *only; /* libup.list while importPlayList runs; else 0 */
-    int busy;         /* in library_poll: a dialog's own loop (a toast's) polls again */
-    char seq[24];     /* the request running */
-    char done[48];    /* its .done path */
+    char *only;    /* libup.list while importPlayList runs; else 0 */
+    int busy;      /* in library_poll: a dialog's own loop (a toast's) polls again */
+    char seq[24];  /* the request running */
+    char done[48]; /* its .done path */
     /* LIB_MAX + LIB_ANSWER bytes of heap, taken at the first request and kept: the request as
      * read, then its files moved to its start, each its op and its name in LIB_DIR, NUL-ended, an
      * empty one last; the answer after LIB_MAX. op: 'i' imported, 'a' an add not looked up yet,
-     * 'e' an add whose name a playlist has (left alone: an exists line). */
+     * 'e' an add whose name a playlist has (left alone: an exists line), 'f' a failed parse. */
     char *list;
     int state, scan; /* state: L_IDLE, L_WAIT (to scan), L_SCAN (scanning), L_IMPORT */
     int seen;        /* L_SCAN: its scan seen running (scan_seen) */
@@ -123,18 +123,19 @@ static const char *library_parse(char *s, char *why, unsigned size) {
     return 0;
 }
 
-/* Whether Playlists' list (p_deque_playlist) has a listed file's playlist: its name before .m3u,
- * which every listed name ends in, as stock's listing (toolsGetDirectoryM3u8) cuts the file's name
- * at its last dot. */
-static int playlist_named(const char *name) {
+/* Whether Playlists' list (p_deque_playlist) has the playlist named name's first k bytes. */
+static int playlist_titled(const char *name, unsigned k) {
     void *pl = P(p_deque_playlist, 0);
-    unsigned k = strlen(name) - 4;
     for (unsigned i = 0; pl && i < deque_size(pl); ++i) {
         const char *n = P(deque_at(pl, i), REC_NAME);
         if (n && strlen(n) == k && tk_str_start_with(name, n)) return 1;
     }
     return 0;
 }
+
+/* The same for a listed file's playlist: its name before .m3u, which every listed name ends in, as
+ * stock's listing (toolsGetDirectoryM3u8) cuts the file's name at its last dot. */
+static int playlist_named(const char *name) { return playlist_titled(name, strlen(name) - 4); }
 
 /* Each add's name looked up in Playlists' list, loaded: one a playlist has already is left alone
  * ('e'), the others imported ('i'); whether any file is left to import. */
@@ -153,7 +154,7 @@ static int library_adds(void) {
  * cap) and returns as if done. */
 static const char *library_missing(char *why, unsigned size) {
     for (const char *l = libup.list; *l; l += strlen(l) + 1) {
-        if (*l != 'i' || playlist_named(l + 1)) continue;
+        if (*l != 'f' && (*l != 'i' || playlist_named(l + 1))) continue;
         /* the name less its .m3u */
         tk_snprintf(why, size, LIB_MISSING "%.*s", (int)strlen(l + 1) - 4, l + 1);
         return why;
@@ -323,16 +324,50 @@ void library_poll(void) {
     libup.busy = 0;
 }
 
-/* Whether path is one of the files the import imports: in LIB_DIR, its name an 'i' one's. */
-static int listed(const char *path) {
+/* The request line for this file, if it is one of the imports in LIB_DIR. */
+static char *listed(const char *path) {
     if (!tk_str_start_with(path, LIB_DIR)) return 0;
-    for (const char *l = libup.only; *l; l += strlen(l) + 1)
-        if (*l == 'i' && !strcmp(l + 1, path + sizeof LIB_DIR - 1)) return 1;
+    for (char *l = libup.only; *l; l += strlen(l) + 1)
+        if (*l == 'i' && !strcmp(l + 1, path + sizeof LIB_DIR - 1)) return l;
     return 0;
 }
 static int import_row(void *r) {
     const char *path = P(r, REC_PATH);
     return path && listed(path);
+}
+
+/* Stock checks for EOF alone and ignores failures probing the encoding, converting the file
+ * and closing its streams. One parse at a time, like its single tools_pdeq_directory. */
+static int import_error;
+/* A failed open for the encoding check would otherwise fall back to GB18030. */
+void *addon_m3u_open(const char *path, const char *mode) {
+    void *f = fopen(path, mode);
+    if (!f) import_error = 1;
+    return f;
+}
+int addon_m3u_end(void *f) { return ferror(f) || feof(f); }
+void addon_m3u_close(void *f) {
+    int bad = ferror(f);
+    if (fclose(f) || bad) import_error = 1;
+}
+void addon_m3u_seek(void *f, long offset, int whence) {
+    if (fseek(f, offset, whence)) import_error = 1;
+}
+void addon_m3u_convert(const char *cmd) {
+    if (system(cmd)) import_error = 1;
+}
+
+/* importPlayList's first deque_at for each file. Parse into stock's song list before it
+ * deletes a matching playlist. A failed file skips straight to the next one. */
+void *addon_m3u_at(void *dq, unsigned at) {
+    void *r = deque_at(dq, at);
+    const char *path = r ? P(r, REC_PATH) : 0;
+    import_error = 0;
+    if (ringnav_m3u_parse(path) >= 0 && !import_error) return r;
+    /* The old playlist is still there, so finding its name cannot prove an app's import ran. */
+    char *line = libup.only && path ? listed(path) : 0;
+    if (line) *line = 'f';
+    return 0;
 }
 
 /* The confirmation has quit, so get_top_window skips it, but stock closes it on the next
@@ -348,12 +383,49 @@ static void importing(void) {
     ringnav_wm_paint(wm);
 }
 
+/* Skip a byte-order mark and blank lines. Stock takes UTF-16 in either byte order.
+ * A list deliberately saved with no songs still has its #EXTM3U header. Once we
+ * see text, keep reading for errors without decoding the rest of the file. */
+static int import_text(void *f) {
+    unsigned char b[512];
+    unsigned n = fread(b, 1, sizeof b, f), i = 0, step = 1;
+    int le = n >= 2 && b[0] == 0xff && b[1] == 0xfe;
+    if (le || (n >= 2 && b[0] == 0xfe && b[1] == 0xff))
+        i = step = 2;
+    else if (n >= 3 && !memcmp(b, "\xef\xbb\xbf", 3))
+        i = 3;
+    int text = 0;
+    for (;;) {
+        for (; !text && i + step <= n; i += step) {
+            unsigned c = b[i];
+            if (step == 2) c = le ? c | b[i + 1] << 8 : c << 8 | b[i + 1];
+            if (!c) return 0;
+            text = c > ' ';
+        }
+        if (n < sizeof b) return text && !ferror(f);
+        i = 0, n = fread(b, 1, sizeof b, f);
+    }
+}
+
+/* Keep a blank file from clearing an existing playlist. A new name may start empty. */
+static int import_safe(void *r) {
+    const char *path = r ? P(r, REC_PATH) : 0, *name = path ? strrchr(path, '/') : 0,
+               *dot = name ? strrchr(name, '.') : 0;
+    if (!dot || !playlist_titled(name + 1, (unsigned)(dot - name - 1))) return 1;
+    void *f = fopen(path, "rb");
+    if (!f) return 0;
+    int text = import_text(f);
+    return !fclose(f) && text;
+}
+
 /* M3U_DIR_CALL: importPlayList's listing of LIB_DIR's playlists; while a card app's request
  * imports, only the files it named, so the user's own exports there aren't imported again over
- * playlists edited since. Stock's own Import Playlists row gets the whole folder. */
+ * playlists edited since. Stock's own Import Playlists row gets the whole folder, but for a file
+ * that would only empty its playlist. */
 int addon_m3u_dir(const char *dir, void *dq) {
     ringnav_wdt_long(); /* the import reads every listed song's tags next, on this thread */
     if (!libup.only) importing();
     int n = toolsGetDirectoryM3u8(dir, dq);
-    return libup.only ? (int)songs_keep(dq, deque_size(dq), import_row) : n;
+    if (libup.only) return (int)songs_keep(dq, deque_size(dq), import_row);
+    return n > 0 ? (int)songs_keep(dq, (unsigned)n, import_safe) : n;
 }

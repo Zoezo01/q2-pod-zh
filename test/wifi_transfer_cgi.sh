@@ -463,6 +463,27 @@ midway /tmp/mp_w4 ----q2w4 'printf EARLIER > /mnt/mmc/Arrived.txt'
 { [ -e /tmp/midway.ran ] && ! refused && leaks '"files"' && [ "$(cat /mnt/mmc/Arrived.txt)" = UPLOADED ]; } && ok "an ordinary file made at an upload's name during it is replaced, as an upload replaces any" || bad "ordinary file made during an upload ($(status), now='$(cat /mnt/mmc/Arrived.txt 2>/dev/null)')"
 rm -rf /mnt/mmc/Arrived*
 
+echo; echo "############ THE PAGE'S CLOSE: an upload whose server has ended starts no write"
+# A shell in thttpd's place starts the upload and ends, and only then the request comes.
+mp /tmp/mp_c1 ----q2c1 /mnt/mmc/ Late.txt LATE; mkfifo /tmp/late.fifo
+env -i PATH="$DEVPATH" "${PAGE_ENV[@]}" SCRIPT_NAME=/upload REQUEST_METHOD=POST CONTENT_TYPE='multipart/form-data; boundary=----q2c1' \
+  CONTENT_LENGTH="$(stat -c %s /tmp/mp_c1)" $SH -c "$SH \"\$0\" < /tmp/late.fifo > /tmp/late.out 2>/dev/null & busybox sleep 1" "$CGI" &
+exec 7> /tmp/late.fifo; wait $!; cat /tmp/mp_c1 >&7; exec 7>&-
+for i in $(seq 100); do [ -s /tmp/late.out ] && break; sleep 0.05; done; OUT=$(cat /tmp/late.out)
+[ "$(status)" = 503 ] && [ ! -e /mnt/mmc/Late.txt ] && ! ls /mnt/mmc/.q2upload/out.* > /dev/null 2>&1 && ok "503, no file and no work file" || bad "started without its server ($(status)): $(ls -A /mnt/mmc)"
+rm -f /tmp/late.fifo /tmp/late.out
+# thttpd closed the reply pipe while the upload was a byte short. Even the failed reply must leave no work file.
+# Close the reader before ash starts. subprocess restores SIGPIPE even when the runner ignores it.
+python3 -c '
+import os, subprocess, sys
+reader, writer = os.pipe()
+os.close(reader)
+rc = subprocess.call(sys.argv[1:], stdout=writer, stderr=subprocess.DEVNULL)
+if rc != 1: sys.exit(f"expected exit 1 on a closed pipe, got {rc}")
+' env -i PATH="$DEVPATH" "${PAGE_ENV[@]}" SCRIPT_NAME=/upload REQUEST_METHOD=POST CONTENT_TYPE='multipart/form-data; boundary=----q2c1' \
+  CONTENT_LENGTH="$(($(stat -c %s /tmp/mp_c1) + 1))" $SH "$CGI" < /tmp/mp_c1 &&
+  [ ! -e /mnt/mmc/Late.txt ] && ! ls /mnt/mmc/.q2upload/out.* > /dev/null 2>&1 && ok "closed reply pipe, no work file" || bad "cleanup after the reply pipe closed"
+
 echo; echo "############ UPLOAD FLUSH: the file is on the card before it replaces another"
 # dd as on a card that answers an fsync with an error: the cut is made, the status is dd's own for that.
 # sync prints what it finds on the card, ahead of the answer if it runs ahead of it

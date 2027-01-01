@@ -675,7 +675,8 @@ def test_another_list_of_the_same_page_starts_at_its_top(fw, ui):
 
 @pytest.mark.parametrize('name, cls, kept', [
     ('localclass_page', O['CLASS_ALBUMS'], True),  # a root collection ignores the saved detail query
-    ('localclass_page', 0xff10, False), ('album_page', O['CLASS_ALBUMS'], False),
+    ('localclass_page', 0xff10, False), ('album_page', O['CLASS_ALBUMS'], True),
+    ('albuminfo_page', 0xff10, False),  # the songs do depend on the opened album
 ])
 def test_opening_an_artist_keeps_a_root_collections_row(fw, ui, name, cls, kept):
     fw.var('fw_ctx_g_class_type', C.c_int).value = cls
@@ -684,6 +685,39 @@ def test_opening_an_artist_keeps_a_root_collections_row(fw, ui, name, cls, kept)
     again = Page(ui, titles(40), name=name)
     paint(fw, again)
     assert again.selected == (25 if kept else 0)
+
+
+@pytest.mark.parametrize('name, cls, group', [
+    ('album_page', 0xff01, 0), ('album_page', 0xff02, 1), ('album_page', 0xff03, 2),
+    ('artistinfo_page', 0xff07, 0),  # Albums tab before its first Return
+])
+def test_album_position_follows_the_group_and_not_the_last_album(fw, ui, name, cls, group):
+    current = fw.var('fw_ctx_g_class_type', C.c_int)
+    info = fw.var('fw_ctx_g_local_classinfo_save', C.c_ubyte * 912)
+    tag = 0x10d + 0x100 * group
+    current.value = cls
+    C.c_int.from_buffer(info).value = 0xff01 + group
+    info[tag] = ord('A')
+    page = chosen(fw, ui, Page(ui, titles(40), name=name), 25)
+    if name == 'artistinfo_page':
+        current.value = 0xff01
+    else:  # stock leaves the songs' class and album name in the saved query
+        C.c_int.from_buffer(info).value = (0xff11, 0xff14, 0xff12)[group]
+        info[0xd] = ord('X')
+    paint(fw, page)
+    assert page.selected == 25
+    info[tag] = ord('B')
+    other = chosen(fw, ui, Page(ui, titles(40), name=name), 6)
+    assert other.selected == 6
+    info[0xa + group] = 1  # Unknown, even with the last name still there
+    unknown = Page(ui, titles(40), name=name)
+    paint(fw, unknown)
+    assert unknown.selected == 0
+    info[0xa + group] = 0
+    info[tag] = ord('A')
+    again = Page(ui, titles(40), name=name)
+    paint(fw, again)
+    assert again.selected == 25
 
 
 @pytest.mark.parametrize('name, cls', [('localclass_page', 0xf004), ('album_page', O['CLASS_ALBUMS'])])
@@ -1014,6 +1048,27 @@ class Table:
         return row
 
 
+def test_an_album_grid_under_a_sliding_page_keeps_its_own_count(fw, ui):
+    from test_nav_hold import Menu
+    fw.var('fw_ctx_album_modetype', C.c_int).value = 1
+    page = Table(fw, ui, 2, pool=2, name='album_page')
+    for row in page.pool:
+        struct.pack_into('<Q', row.block, W_EMITTER, 0)  # the tiles take taps, each on its own
+        for col in range(3):
+            ui.widget('button', row, (125 * col, 0, 125, ROW_H), click=True)
+    page.view.props.update({COUNT: 5, SEL: 4})
+    show_songs(fw, [1, 2])  # the open album's two songs
+    top = Page(ui, titles(2), name='albuminfo_page')
+    top.win.props[b'anim_hint'] = b'htranslate'
+    m = fw.var('g_menu', Menu)
+    paint(fw, page)
+    assert (m.cols, m.rows, list(m.id[:m.n])) == (3, 5, list(range(5)))
+    assert page.selected == 4
+    ui.top = page.win
+    paint(fw, page)
+    assert (m.rows, list(m.id[:m.n])) == (2, [0, 1])
+
+
 def show_songs(fw, records):
     fw.var('fw_ctx_p_deque_showlist', C.c_ulong).value = Deques(fw).new(records)
 
@@ -1055,6 +1110,94 @@ def test_songs_added_during_browsing_keep_the_row_and_centre_on_the_same_cue_tra
     key(fw, ui, KEY_CENTER, ui.now + SLOW)
     ui.fire(ui.due('confirm_center')[0])
     assert clicks.seen == [(table.holder(12 + above).at, EVT_CLICK)]
+
+
+def test_a_folder_opened_again_with_new_files_keeps_its_chosen_song(fw, ui):
+    """Files copied into a folder sort before the chosen song: opened again, the folder keeps that song chosen at the same height."""
+    from test_nav_library_pages import Songs
+    song = Songs()
+    folder(fw, '/mnt/mmc/Music')
+    live = song(name=b'Live', kind=4)  # a folder in it, listed first
+    tracks = [song(f'/mnt/mmc/Music/{i:02d}.flac'.encode()) for i in range(3, 32)]
+    show_songs(fw, [live, *tracks])
+    table = chosen(fw, ui, Table(fw, ui, 30, name='folder_page'), 12)
+    top = table.client.int(O['TABLE_TOP'])
+    assert top > 0
+    added = [song(f'/mnt/mmc/Music/{i:02d}.flac'.encode()) for i in (1, 2)]
+    show_songs(fw, [live, *added, *tracks])
+    again = Table(fw, ui, 32, name='folder_page')
+    paint(fw, again)
+    assert again.selected == 14 and again.client.int(O['TABLE_TOP']) == top + 2 * ROW_H
+    assert above_text(fw, again.view) == ['2 new above']
+
+
+def reopened_with_songs_above(fw, ui, song, row, above):
+    """Row `row` of 30 songs chosen, then the page reopened after a rescan put `above` new ones before it: the new
+    table, with the notice up."""
+    show_songs(fw, [song(b'/mnt/mmc/album.flac', cue=i * 60) for i in range(30)])
+    chosen(fw, ui, Table(fw, ui, 30), row)
+    fresh = [song(b'/mnt/mmc/album.flac', cue=i * 60) for i in range(-above, 30)]
+    show_songs(fw, fresh)
+    table = Table(fw, ui, len(fresh))
+    paint(fw, table)
+    return table
+
+
+@pytest.mark.parametrize('row, low, edge', [(12, True, 4), (2, False, VIEW_H - 36)])
+def test_the_new_above_notice_sits_on_the_edge_away_from_the_song(fw, ui, row, low, edge):
+    """A song low in the view has the notice at the top, one high in it at the bottom: the edge away from it."""
+    from test_nav_library_pages import Songs
+    song = Songs()
+    table = reopened_with_songs_above(fw, ui, song, row, 3)
+    at = ROW_H * table.selected - table.client.int(O['TABLE_TOP'])  # the song's top on screen
+    assert (at >= VIEW_H // 2) == low
+    canvas = Canvas(fw)
+    fw.fn('paint_new_above', None, C.c_void_p, C.c_void_p)(table.view.at, canvas.at)
+    (text, (x, y, w, h), _), = canvas.boxes
+    (kind, box, _, _), = canvas.rounds
+    assert text == '3 new above' and y == edge and kind == 'fill' and box == (x, y, w, h)
+
+
+def test_a_partial_list_repaint_can_miss_the_new_above_notice(fw, ui):
+    from test_nav_library_pages import Songs
+    table = reopened_with_songs_above(fw, ui, Songs(), 12, 3)
+    canvas = Canvas(fw, clip=(0, 80, 375, 40))
+    fw.fn('paint_new_above', None, C.c_void_p, C.c_void_p)(table.view.at, canvas.at)
+    assert not canvas.clips and not canvas.rounds and not canvas.boxes
+    assert above_text(fw, table.view) == ['3 new above']
+
+
+def test_the_new_above_notice_is_painted_over_its_own_list_only(fw, ui):
+    from test_nav_library_pages import Songs
+    song = Songs()
+    table = reopened_with_songs_above(fw, ui, song, 12, 3)
+    other = Page(ui, titles(10))  # another list in front
+    assert above_text(fw, other.view) == [] and above_text(fw, table.view) == ['3 new above']
+
+
+@pytest.mark.parametrize('covered', [False, True])
+def test_the_new_above_notice_repaints_away_only_while_its_list_is_showing(fw, ui, covered):
+    from test_nav_library_pages import Songs
+    song = Songs()
+    table = reopened_with_songs_above(fw, ui, song, 12, 3)
+    if covered:
+        Page(ui, titles(10))  # another list comes to the front before the notice's time is up
+    ui.invalidated.clear()
+    ui.fire(ui.due('above_expire')[0])
+    assert ui.invalidated == ([] if covered else [table.view.at])
+
+
+def test_a_reopened_table_with_no_new_songs_is_recalled_by_its_row(fw, ui):
+    """Nothing was added: the page opens as any recreated one does, gliding to the row it was left on."""
+    from test_nav_library_pages import Songs
+    song = Songs()
+    show_songs(fw, [song(b'/mnt/mmc/album.flac', cue=i * 60) for i in range(30)])
+    chosen(fw, ui, Table(fw, ui, 30), 12)
+    again = Table(fw, ui, 30)
+    scrolled = []
+    fw.mock('table_client_scroll_to', lambda w, top, *_: scrolled.append(top) or again.bind(top))
+    paint(fw, again)
+    assert again.selected == 12 and scrolled and 0 <= ROW_H * 12 - scrolled[-1] <= VIEW_H - ROW_H
 
 
 @pytest.mark.parametrize('change', ['other query', 'gone', 'mismatched count', 'touch'])
@@ -1180,6 +1323,37 @@ def test_a_tick_glides_the_carousel_one_card(fw, ui, code, way):
     assert home.started == [(way * home.stride, home.duration)] and home.duration > 0
 
 
+@pytest.mark.parametrize('index, direction', [(0, -1), (3, 1)])
+def test_an_artists_end_cover_bounces_only_once_the_glide_gets_there(fw, ui, index, direction):
+    from test_coverflow import ARTIST_ALBUMS
+    shelf = Carousel(fw, ui, n=4, index=index - direction)
+    cf(fw).slide, cf(fw).scoped = shelf.menu.at, ARTIST_ALBUMS
+    step = fw.fn('home_step', None, C.c_void_p, C.c_int, C.c_uint, C.c_int)
+    goal = -direction * shelf.stride
+    step(shelf.menu.at, direction, 100, 0)
+    shelf.live(goal // 2)
+    step(shelf.menu.at, direction, 150, 0)
+    assert len(shelf.started) == 1 and shelf.goal == goal and shelf.menu.int(SLIDE_OFFSET) == goal // 2
+    shelf.live(goal)
+    step(shelf.menu.at, direction, 200, 0)
+    assert len(shelf.started) == 2 and shelf.goal == goal
+    assert shelf.menu.int(SLIDE_OFFSET) == goal + goal // O['CF_BOUNCE']
+
+
+def test_a_fast_turn_back_past_the_first_album_goes_on_by_letters(fw, ui, st):
+    """Turned back past the first album the wheel is among the last ones, and its letters go on from there."""
+    shelf = Carousel(fw, ui, n=5, index=0)
+    c = cf(fw)
+    c.slide, c.albums, c.screen = shelf.menu.at, 0x5000, COVERS
+    deque_of(fw, [Rec(name) for name in ('Abba', 'Blur', 'Moby', 'Muse', 'Zero')])
+    step = fw.fn('home_step', None, C.c_void_p, C.c_int, C.c_uint, C.c_int)
+    step(shelf.menu.at, -1, 100, 0)  # back from the first album: on its way to Zero, the last
+    assert shelf.goal == shelf.stride and not ui.due('cf_letter_expire')
+    step(shelf.menu.at, -1, 150, 1)  # by letters now: from Zero to M's first album, Moby
+    assert shelf.goal == 3 * shelf.stride and len(shelf.blocks) == 1
+    assert st('cf_letter').value == ord('M') and ui.due('cf_letter_expire')
+
+
 def test_a_tick_before_the_glide_lands_extends_it_and_hurries(fw, ui):
     home = Carousel(fw, ui)
     key(fw, ui, KEY_NEXT)
@@ -1251,6 +1425,21 @@ def test_a_follow_glide_runs_as_long_as_coverflows_aim_says(fw, ui):
     assert easing == C.cast(fw.lib.coverflow_follow, C.c_void_p).value
 
 
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_a_fast_cover_retargeted_just_ahead_keeps_moving_without_overshooting(fw, direction):
+    aim = fw.fn('coverflow_follow_aim', C.c_int, C.c_int, C.c_int, C.c_int)
+    share = fw.fn('coverflow_follow', C.c_float, C.c_float)
+    rest = aim(direction * 11, 90, -1)
+    aim(direction * 330, 90, -1)
+    # One time constant into the long glide the cover is at peak speed.
+    ms = aim(direction * 11, 90, 90)
+    assert 0 < ms < rest
+    steps = [share(t / ms) for t in range(ms + 1)]
+    assert steps[0] == 0 and steps[-1] == 1
+    assert all(a <= b for a, b in zip(steps, steps[1:]))
+    assert 11 * (1 - steps[-2]) < .5
+
+
 def test_coverflows_letter_shows_for_its_time_then_repaints_away(fw, ui):
     page = Page(ui, titles(10), name='coverflow_page')
     letter = fw.fn('coverflow_letter', None, C.c_void_p, C.c_uint, C.c_uint)
@@ -1260,6 +1449,30 @@ def test_coverflows_letter_shows_for_its_time_then_repaints_away(fw, ui):
     ui.invalidated.clear()
     ui.fire(timer)
     assert ui.invalidated == [page.view.at]
+
+
+@pytest.mark.parametrize('year, text, width', [(0, '–', 80), (1997, '1997', 120)])
+def test_a_held_year_replaces_the_timed_letter_until_the_thumb_lifts(fw, ui, year, text, width):
+    page = Page(ui, titles(10), name='coverflow_page')
+    show = fw.fn('coverflow_letter', None, C.c_void_p, C.c_uint, C.c_uint)
+    hold = fw.fn('coverflow_letter_hold', None, C.c_void_p, C.c_uint)
+    draw = fw.fn('ringnav_paint', C.c_int, C.c_void_p, C.c_void_p)
+    fw.mock('stock_paint_trampoline', lambda *_: 0)
+    show(page.view.at, ord('B'), ui.now)
+    assert ui.due('cf_letter_expire')
+    hold(page.view.at, 0x80000000 | year)  # CF_YEAR
+    assert not ui.due('cf_letter_expire')
+    ui.now += 2 * O['LETTER_MS']
+    canvas = Canvas(fw)
+    fw.mock('canvas_measure_text', lambda c, s, n, *_: 25.0 * n)
+    draw(page.view.at, canvas.at)
+    (label, box, _), = canvas.boxes
+    assert label == text and box == ((375 - width) // 2, (VIEW_H - 80) // 2, width, 80)
+    assert canvas.fill == LCD_FILL
+    show(page.view.at, 0, ui.now)
+    canvas.boxes.clear()
+    draw(page.view.at, canvas.at)
+    assert not canvas.boxes
 
 
 def test_coverflows_letter_cleared_stops_its_timer(fw, ui):
@@ -2118,6 +2331,22 @@ def test_the_album_marquee_stops_under_another_page(fw, ui, st):
 
 
 # The selected row's title marquee.
+@pytest.mark.parametrize('missing', [None, 'emitter', 'row', 'parent'])
+def test_a_history_row_detaches_its_scrollers_from_the_list_before_stock(fw, ui, missing):
+    view = ui.widget('scroll_view', click=missing != 'emitter')
+    row = ui.widget('list_item', view)
+    labels = [ui.widget(kind, row) for kind in ('hscroll_label', 'image', 'hscroll_label')]
+    order = []
+    fw.mock('hscroll_label_cast', lambda w, *_: w if ui.by[w].kind == b'hscroll_label' else 0)
+    fw.mock('widget_off_by_tag', lambda w, tag, *_: order.append((w, C.c_uint(tag).value)))
+    fw.mock('stock_detach_parent_trampoline', lambda w, parent, *_: order.append((w, parent)) or 19)
+    detach = fw.fn('ringnav_detach_parent', C.c_int, C.c_void_p, C.c_void_p)
+    args = (0 if missing == 'row' else row.at, 0 if missing == 'parent' else view.at)
+    assert detach(*args) == 19
+    removed = [] if missing else [(view.at, C.c_uint(label.at).value) for label in labels[::2]]
+    assert order == [*removed, args]
+
+
 class Marquee:
     """Row row of page selected and painted, its title an hscroll_label of text_w px in a 300 px label."""
     def __init__(self, fw, ui, st, text_w, row=3, only_focus=1):
@@ -2166,12 +2395,23 @@ def draw_title(fw, label, text, width, ellipses=1, *, style_align=None):
     ('Symphony recorded in Paris Live', 130, 'Symphony…Live'),
     ('  夜曲 played in Paris Live    ', 70, '夜曲…Live'),
     ('abcdefghij.flac', 90, 'abcd…flac'),
+    ('abc✈\ufe0fdefghijklmnop', 90, 'abc…lmnop'),
+    ('abc👩\u200d🎤defghijklmnop', 90, 'abc…lmnop'),
+    ('ab👩\u200d🎤defghijklmnop', 90, 'ab…klmnop'),
+    ('a' * 100 + 'b' * 100, 1400, 'a' * 64 + '…' + 'b' * 64),
     ('abcde\u0301fghijklmnop', 110, 'abcd…klmnop'),
 ])
 def test_a_long_row_shows_both_ends_in_the_space_stock_allows(fw, ui, st, text, width, preview):
     AllKeysConfig(fw, TITLEENDS=1)
     m = Marquee(fw, ui, st, len(text) * 10)
     assert draw_title(fw, m.label, text, width) == (preview, 0, O['ALIGN_H_LEFT'])
+
+
+@pytest.mark.parametrize('text', ['A', '    ', '  abc  ', '    abcd    '])
+def test_a_short_title_after_trimming_keeps_its_spaces_and_alignment(fw, ui, st, text):
+    AllKeysConfig(fw, TITLEENDS=1)
+    m = Marquee(fw, ui, st, len(text) * 10)
+    assert draw_title(fw, m.label, text, 60) == (text, 1, 1)
 
 
 def test_a_preview_with_space_to_spare_uses_the_rows_alignment(fw, ui, st):
@@ -2203,6 +2443,27 @@ def test_fitting_tiny_or_unrelated_labels_keep_stocks_text_and_ellipsis(fw, ui, 
     AllKeysConfig(fw, TITLEENDS=1)
     m = Marquee(fw, ui, st, 90, only_focus=focus)
     assert draw_title(fw, m.label, 'A B C End', width) == ('A B C End', 1, 1)
+
+
+@pytest.mark.parametrize('row', [-1, 10, 4])
+def test_a_marquee_due_after_its_selection_changed_never_scrolls_the_old_row(fw, ui, st, row):
+    m = Marquee(fw, ui, st, 400)
+    st('sel_row').value = row
+    m.moved(None)
+    assert not fw.calls('hscroll_label_start') and st('marq_row', C.c_void_p).value is None
+
+
+def test_a_hidden_title_is_passed_over_for_the_visible_one(fw, ui, st):
+    m = Marquee(fw, ui, st, 400)
+    m.label.visible = False
+    button = m.label.parent
+    deep = ui.widget('view', ui.widget('view', button))
+    ui.widget('hscroll_label', deep)
+    shown = ui.widget('hscroll_label', button, (0, 0, 300, 20))
+    shown.int(O['HSCROLL_TEXT_W'], 400)
+    shown.byte(O['HSCROLL_ONLY_FOCUS'], 1)
+    m.moved(None)
+    assert [a[0] for _, a in fw.calls('hscroll_label_start')] == [shown.at]
 
 
 def test_the_selected_rows_long_title_scrolls(fw, ui, st):
@@ -2675,6 +2936,46 @@ def test_centred_now_playing_forces_the_centred_layout(fw, keys, layout):
     assert fw.fn('np_layout', C.c_int)() == layout  # NP_IPOD, NP_CENTRED
 
 
+@pytest.mark.parametrize('rounded', [0, 1])
+def test_glass_settings_scroll_by_whole_rows_and_keep_the_pill_inside_the_bezel(fw, ui, st, rounded):
+    from test_card_theme import parse, start, theme_file
+    from test_glass import GLASS, bounds, inside_bezel
+    from test_nav_paint import Canvas as Paint
+    from test_nav_painters import SETS
+    start(fw, THEME=4, ROUNDED=rounded, REDUCEMOTION=1)
+    assert parse(fw, theme_file(*GLASS))
+    st('geom').value = next(i for i, s in enumerate(SETS) if s.name == 'compact')
+    ui.top = ui.widget('window', ui.wm, (0, 26, 375, 294), name='sysset_page')
+    menu = ui.widget('list_view', ui.top, (0, 10, 375, 256))
+    menu.int(O['LIST_DEFAULT_ITEM_HEIGHT'], 32)
+    view = ui.widget('scroll_view', menu, (0, 0, 375, 256))
+    view.byte(O['VIEW_VERTICAL'], 1)
+    view.int(O['VIEW_CONTENT_H'], 11 * 32)
+    for i in range(11):
+        row = ui.widget('list_item', view, (0, 32 * i, 375, 32))
+        ui.widget('button', row, (0, 0, 375, 32), click=True)
+    canvas = Paint(fw)
+    struct.pack_into('<ii', canvas.raw, O['CANVAS_X'], *view.origin())
+    draw = fw.fn('navigation__paint_selection', None, C.c_void_p, C.c_void_p)
+    left, pad = (24, 1) if rounded else (26, 0)
+    for step, i in enumerate([*range(11), *range(9, -1, -1)]):
+        if step:
+            key(fw, ui, KEY_NEXT if step <= 10 else KEY_PREV, ui.now + SLOW)
+        canvas.fills.clear()
+        draw(view.at, canvas.p)
+        assert view.props[SEL] == i
+        first = max(0, i - 7) if step <= 10 else min(i, 3)
+        assert view.int(SCROLL_Y) == 32 * first
+        y = (i - first) * 32
+        assert bounds(canvas) == (left, y + pad, 375 - left, y + 32 - pad)
+        inside_bezel((r[:4] for r in canvas.fills), top=36)
+    button = view.children[0].children[0]
+    button.props.update({b'style': b's_btn_listitem', b'state_for_style': b'pressed'})
+    canvas.fills.clear()
+    fw.fn('navigation__pressed_pill', C.c_int, C.c_void_p, C.c_void_p)(button.parent.at, canvas.p)
+    assert bounds(canvas) == (left, pad, 375 - left, 32 - pad)
+
+
 def test_a_set_with_a_list_end_keeps_the_selected_row_above_it(fw, ui, st):
     names = host.tools_theme.GEOM_VALS
     size = fw.sizes['theme_engine__geom_vals'] // 2
@@ -2738,7 +3039,7 @@ def test_without_vgcanvas_the_letters_box_is_square(fw, ui):
 def test_a_frame_is_two_rings_rounded_where_it_can_be(fw, declines, box, rounded):
     canvas = Canvas(fw)
     canvas.declines = declines
-    fw.fn('navigation__frame_box', None, C.c_void_p, C.POINTER(Rect), C.c_uint, C.c_uint)(canvas.at, C.byref(Rect(*box)), 0xffffffff, 12)
+    fw.fn('frame_box', None, C.c_void_p, C.POINTER(Rect), C.c_uint, C.c_uint)(canvas.at, C.byref(Rect(*box)), 0xffffffff, 12)
     x, y, w, h = box
     inner = (x + 1, y + 1, w - 2, h - 2)
     if rounded:

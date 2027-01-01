@@ -12,7 +12,7 @@ import test_nav_display_library as D
 import test_nav_lists as L
 import test_nav_painters as P
 import test_visualizer as V
-from conftest import O, pod_value
+from conftest import O, high_halves, pod_value
 from test_card_theme import card  # noqa: F401 (a fixture)
 from test_lock_glance import Bitmaps, Clock as LockClock, Glance, Lcd, fronted, ground, now, poll as lock_poll, run, touch, DOWN, WALLS, AURORA  # noqa: F401
 from test_nav_lists import KEY_NEXT, KEY_PREV, Carousel, Page, chosen, key, paint, theme, titles, ui  # noqa: F401 (ui: a fixture)
@@ -82,6 +82,58 @@ def test_the_lock_screen_goes_at_once(fw, ui, index):
 
 
 # Windows
+def test_split_retries_until_the_factory_accepts_it_then_registers_only_once(fw):
+    register = fw.fn('window_split_register', None)
+    factory, results = iter((0, 42, 42)), iter((-1, 0))
+    fw.mock('window_animator_factory', lambda *_: next(factory))
+    fw.mock('window_animator_factory_register', lambda *_: next(results))
+    for attempts in (0, 1, 2, 2):
+        register()
+        assert len(fw.calls('window_animator_factory_register')) == attempts
+    assert len(fw.calls('window_animator_factory')) == 3
+    for _, (owner, name, create, *_) in fw.calls('window_animator_factory_register'):
+        assert owner == 42 and C.string_at(name) == b'split' and create == CF.address(fw, 'window_split__split_create')
+    fw.mock('window_animator_create', lambda *_: 123)
+    make = fw.fn('window_split__split_create', C.c_void_p, C.c_int, C.c_void_p)
+    for opening in (0, 1):
+        assert make(opening, None) == 123
+        assert fw.calls('window_animator_create')[-1][1][:2] == (opening, CF.address(fw, 'window_split__split_vt'))
+
+
+@pytest.mark.parametrize('width, percent, sides, middle', [
+    (375, 0, [(0, 187, 0), (187, 188, 187)], None),
+    (375, .5, [(94, 93, 0), (187, 94, 281)], (93, 188)),
+    (375, 1, [], (0, 375)),
+    (101, .5, [(51, 50, 0)], (50, 51))])
+def test_split_slides_the_two_sides_and_reveals_just_the_gap(fw, width, percent, sides, middle):
+    """Only the snapshot's source coordinates scale with the LCD ratio. Each window keeps its own rows."""
+    wa, canvas, draws = C.create_string_buffer(O['WA_SIZE']), Canvas(fw), []
+    C.c_void_p.from_buffer(wa, O['WA_CANVAS']).value = canvas.p
+    C.c_float.from_buffer(wa, O['WA_PERCENT']).value = percent
+    C.c_float.from_buffer(wa, O['WA_RATIO']).value = 1.5
+
+    def draw(lcd, image, src, dst, *_):
+        draws.append((lcd, image - C.addressof(wa), tuple((C.c_float * 4).from_address(src)),
+                      tuple((C.c_float * 4).from_address(dst))))
+    fw.mock('lcd_draw_image', draw)
+    # The two window pointers are four bytes apart. The previous one's high word is the current one's low word.
+    a, b = high_halves(2)
+    prev, curr = a << 32, b << 32 | a
+    with P.mapped((prev, 0x1000), (curr & ~0xfff, 0x2000)):
+        (C.c_int * 4).from_address(prev)[:] = [0, 30, width, 290]
+        (C.c_int * 4).from_address(curr)[:] = [0, 26, width, 294]
+        C.c_void_p.from_buffer(wa, O['WA_PREV_WIN']).value = prev
+        C.c_void_p.from_buffer(wa, O['WA_CURR_WIN']).value = curr
+        for name in ('split_halves', 'split_between'):
+            assert fw.fn('window_split__' + name, C.c_int, C.c_void_p)(wa) == 0
+    lcd = C.addressof(canvas.lcd)
+    expected = [(lcd, O['WA_PREV_IMG'], (x * 1.5, 45, w * 1.5, 435), (dest, 30, w, 290)) for x, w, dest in sides]
+    if middle:
+        x, w = middle
+        expected.append((lcd, O['WA_CURR_IMG'], (x * 1.5, 39, w * 1.5, 441), (x, 26, w, 294)))
+    assert draws == expected
+
+
 @pytest.mark.parametrize('np_anim', [0, 1])
 @pytest.mark.parametrize('index', THEMES)
 def test_windows_open_and_close_at_once(fw, ui, index, np_anim):
@@ -178,6 +230,25 @@ def test_a_carousels_tick_lands_at_once(fw, ui, code, lands):
     assert not home.started and not home.blocks and home.menu.int(O['SLIDE_OFFSET']) == 0
 
 
+@pytest.mark.parametrize('reduced', [0, 1])
+def test_a_swipe_commits_the_stock_animators_target_only_with_motion_off(fw, ui, reduced):
+    theme(fw, 1, REDUCEMOTION=reduced)
+    home = Carousel(fw, ui, index=4)
+    home.live(-30)
+    animator = home.create()
+    home.menu.ptr(O['SLIDE_ANIMATOR'], animator)
+    C.c_void_p.from_address(animator + O['ANIM_WIDGET']).value = home.menu.at
+    C.c_int.from_address(animator + O['ANIM_X_TO']).value = -home.stride
+    assert fw.fn('ringnav_slide_start', C.c_int, C.c_void_p)(animator) == 0
+    if reduced:
+        assert home.destroyed == [animator] and not home.started
+        assert home.menu.int(O['SLIDE_OFFSET']) == 0 and not home.menu.ptr(O['SLIDE_ANIMATOR'])
+        assert fw.calls('slide_menu_set_value')[-1][1][:2] == (home.menu.at, 0)
+    else:
+        assert home.started == [(-home.stride, 0)] and not home.destroyed
+        assert home.menu.int(O['SLIDE_OFFSET']) == -30 and not fw.calls('slide_menu_set_value')
+
+
 def test_a_finger_let_go_short_of_the_next_card_puts_this_one_back_and_repaints(fw, ui):
     """The index stays, so stock's setter repaints nothing."""
     theme(fw, 1, REDUCEMOTION=1)
@@ -231,13 +302,15 @@ def test_a_spinning_cover_stays_upright_and_stands_up_if_it_had_turned(fw, card,
 
 
 @pytest.mark.parametrize('lines', [HUBS, TWINKLES])
-def test_moving_pictures_rest_on_their_first_frame_with_no_timer_left(fw, card, st, world, lines):
+def test_moving_pictures_rest_on_their_first_frame_without_a_timer(fw, card, st, world, lines):
     np = Np(fw, card, st, world, lines, REDUCEMOTION=1)
     first = np.frames()
-    assert set(first.values()) == {0}
+    assert set(first.values()) == {0} and not np.timers()
+    world.window('volume_dialog', 'dialog')
     world.invalid.clear()
-    assert np.fire() == 7  # the tick a paint starts ends at once
-    assert not world.invalid and np.frames() == first
+    for _ in range(3):
+        assert np.frames() == first and not np.timers()
+    assert not world.invalid
 
 
 @pytest.mark.parametrize('lines, ms', [(HUBS, 240), (TWINKLES, 120)])
@@ -332,19 +405,20 @@ def test_a_blink_on_its_other_half_as_it_turns_on_goes_steady(fw, card, st):
 
 
 # At a Glance's lock screen
-def test_the_classic_sliders_shine_never_starts(fw, mcl, now):
+@pytest.mark.parametrize('style', ['1', '3'])
+def test_the_shine_never_starts(fw, mcl, now, style):
     def look(glance):
         lcd = Lcd(fw)
         lcd.paint(fw, glance['slider'])
         return lcd.boxes, lcd.texts
-    still = Glance(fw, mcl, queue=1, LOCKSLIDER='1', REDUCEMOTION='1')
+    still = Glance(fw, mcl, queue=1, LOCKSLIDER=style, REDUCEMOTION='1')
     for lit in (0, 1):  # the screen dark, then lit again
         fw.var('g_backlight_status', C.c_ubyte).value = lit
         lock_poll(fw)
     assert not still.timers.of(fw, 'shine')
-    grey = look(still)
+    resting = look(still)
     switch(fw, 0)
-    assert look(Glance(fw, mcl, queue=1, LOCKSLIDER='1')) == grey  # Classic's slider as ever, no band on its words
+    assert look(Glance(fw, mcl, queue=1, LOCKSLIDER=style)) == resting
 
 
 def test_the_clock_held_turns_the_view_at_once(fw, mcl, now):

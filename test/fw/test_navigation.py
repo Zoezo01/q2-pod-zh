@@ -1067,6 +1067,16 @@ def test_stock_database_fields_double_quotes_in_place(fw, heap):
             heap.free(buf)
 
 
+@pytest.mark.parametrize('cap', [150, 300])
+def test_a_name_looked_up_never_leaves_its_field(fw, heap, cap):
+    copy = fw.fn(f'ringnav_name_{cap}', None, C.c_void_p, C.c_char_p)
+    for name, kept in ((b'', True), ('周杰倫 "Jay" \'s'.encode(), True), (b'a' * (cap - 1), True), (b'a' * cap, False), (b'a' * 5000, False), (None, False)):
+        field = heap.string(b'old name', cap)  # an invalid name must clear a reused field too
+        copy(field, name)
+        assert C.string_at(field) == (name if kept else b'')
+        heap.free(field)
+
+
 def scan_quote(fw, heap, value, cap, n=0, prefix=b''):
     sql, at = heap.string(prefix, cap), C.c_uint(n)
     ok = fw.fn('scan_quote', C.c_int, C.c_void_p, C.c_uint, C.POINTER(C.c_uint), C.c_char_p)(sql, cap, C.byref(at), value)
@@ -1487,13 +1497,15 @@ def test_td_named_sorts_by_name_and_no_name_first(fw):
 def test_card_songs_newest_first(fw):
     keep = []
     deques = Deques(fw)
-    rows = [record(keep, b'/m/%d' % i, kind=8 if i < 2 else 4) for i in range(3)]
+    rows = [record(keep, b'/m/%d' % i, kind=4 if i == 2 else 8) for i in range(4)]
     fw.mock('toolsLoadDirectory', lambda *_: deques[directory(fw)].extend(rows) and 0)
     def stat(version, path, info, *_):
+        if C.string_at(path) == b'/m/3':
+            return -1  # gone between listing the directory and opening the page
         C.c_uint.from_address(info + 64).value = {b'/m/0': 5, b'/m/1': 9}[C.string_at(path)]
         return 0
     fw.mock('fw___xstat', stat)
-    out = fw.fn('library_lists__card_songs', C.c_long, C.c_char_p, C.c_int)(b'/m', 0)
+    out = fw.fn('library_lists__card_songs', C.c_void_p, C.c_char_p, C.c_int, C.c_int)(b'/m', 0, 0)
     assert deques[out] == [rows[1], rows[0]]  # a row that isn't a song is left out
 
 
@@ -1846,6 +1858,33 @@ def test_stall_identifies_only_a_dac_ioctl_and_keeps_the_stack(fw, power, nr, ar
     s.wait(STALL_MS)
     note = b'DAC %s at %d ms monotonic\n' % (op, s.now) if op else b''
     assert s.record == s.expect(STALL_MS).replace(STALL_MEMORY, note + STALL_MEMORY)
+
+
+@in_fork
+def test_the_stall_thread_sleeps_between_checks_and_counts_from_its_first_wake(fw, power):
+    s = Stall(fw, power)
+    first = s.now + STALL_POLL_MS
+    expected = s.expect(STALL_MS)
+
+    def wait(us, *_):
+        if us != STALL_POLL_MS * 1000:
+            fw.child_exit(1)
+        if s.record is not None or s.now >= first + STALL_MS:
+            fw.child_exit(0 if s.now == first + STALL_MS and s.record == expected else 2)
+        s.now += STALL_POLL_MS
+
+    fw.mock('fw_usleep', wait)
+    fw.fn('system__stall_watch', C.c_void_p, C.c_void_p)(None)
+    pytest.fail('the stall thread returned')
+
+
+def test_stall_record_skips_missing_counters_and_matches_only_at_a_line_start(fw, power):
+    s = Stall(fw, power)
+    del s.files[b'/proc/meminfo']
+    s.files[b'/proc/vmstat'] = b'thread_pgmajfault 91\npgmajfault 4\nworkingset_refault 22\n'
+    s.step()
+    s.wait(STALL_MS)
+    assert s.record == s.expect(STALL_MS).replace(STALL_MEMORY, b'pgmajfault 4\n')
 
 
 def test_stall_record_at_20_and_45_s(fw, power):
@@ -2824,6 +2863,25 @@ def test_library_query_rewrites(fw, sql, want):
     assert query.run(b'db', sql, None, 7) == 0 and query.seen == [(want, 7)]
 
 
+@pytest.mark.parametrize('term', [b"songer like 'Unfinished", b"style = 'Blues'", b"composer like 'Bach' or year=0",
+                                  b"album like 'Blue'", b"songer like 'Abba' order by id"])
+def test_unrecognised_tag_tests_keep_the_whole_clause_outside_the_music_filter(fw, term):
+    query = Query(fw)
+    fw.var('library_music', C.c_int).value = 1
+    assert query.run(b'db', b'select * from songtable where ' + term, None, 7) == 0
+    (sent, sort), = query.seen
+    assert sent.startswith(b'select * from (select * from songtable where ')
+    assert sent.endswith(b') where ' + term) and sort == 7
+
+
+def test_library_row_numbers_keep_stocks_decimal_rules(fw):
+    number = fw.fn('ringnav_row_number', C.c_int, C.c_char_p)
+    for text, value in [(None, 0), (b'', 0), (b'000007', 7), (b'0', 0), (b'\t-42', -42),
+                        (b'+8', 8), (b'12/13', 12), (b'unknown', 0), (b'-2147483648', -2147483648),
+                        (b'2147483639', 2147483639), (b'2147483647', 2147483647)]:
+        assert number(text) == value
+
+
 def test_library_query_of_no_sql_passes(fw):
     query = fw.fn('ringnav_library_query', C.c_int, C.c_char_p, C.c_void_p, C.c_void_p, C.c_int)
     query(b'db', None, None, 0)
@@ -3165,6 +3223,14 @@ def test_a_late_edge_press_leaves_centres_hold(fw, st):
     assert not fw.calls('timer_remove') and st('centre_hold', C.c_uint).value == 77
 
 
+def test_centres_repeats_keep_the_time_of_its_press(fw, st):
+    gate = Gate(fw, 'chord_gate')
+    st('centre_hold', C.c_uint).value = 77
+    gate(DOWN, KEY_CENTER), gate(DOWN, KEY_CENTER, 250), gate(DOWN, KEY_CENTER, 250)
+    gate(DOWN, KEY_PLAY, 100)  # 600 ms after Centre went down: no rim press
+    assert not fw.calls('timer_remove') and st('centre_hold', C.c_uint).value == 77 and st('centre_rim').value == 0
+
+
 def test_an_edge_press_ends_centres_click(fw, st):
     claim(O['BOOT_KEY_GUARD'])
     gate = Gate(fw, 'chord_gate')
@@ -3192,11 +3258,31 @@ def test_a_ghost_after_return_held_is_dropped_whole(fw):
     assert gate(DOWN, KEY_RETURN, 20) == 0
 
 
+def test_a_ghosts_repeats_stay_dropped_past_the_ghost_window(fw):
+    gate = Gate(fw, 'chord_gate')
+    gate(DOWN, KEY_RETURN), gate(UP, KEY_RETURN, 700), gate(DOWN, KEY_RETURN, 134)  # the ghost
+    assert gate(DOWN, KEY_RETURN, 200) == 1 and gate(DOWN, KEY_RETURN, 258) == 1 and gate(UP, KEY_RETURN, 20) == 1
+    assert gate(DOWN, KEY_RETURN, 20) == 0
+
+
+def test_a_ghost_whose_release_was_lost_drops_no_later_press(fw):
+    gate = Gate(fw, 'chord_gate')
+    gate(DOWN, KEY_RETURN), gate(UP, KEY_RETURN, 700)
+    assert gate(DOWN, KEY_RETURN, 134) == 1
+    assert gate(DOWN, KEY_RETURN, 301) == 0 and gate(UP, KEY_RETURN, 50) == 0
+
+
 @pytest.mark.parametrize('held, again', [(700, 136), (100, 10)], ids=['past_the_ghost_window', 'short_return'])
 def test_a_return_press_after_the_ghost_window_or_a_short_return_leaves_no_ghost(fw, held, again):
     gate = Gate(fw, 'chord_gate')
     gate(DOWN, KEY_RETURN), gate(UP, KEY_RETURN, held)
     assert gate(DOWN, KEY_RETURN, again) == 0  # the release is stamped now | 1
+
+
+def test_a_return_release_with_no_press_seen_is_no_hold(fw):
+    gate = Gate(fw, 'chord_gate')
+    assert gate(UP, KEY_RETURN) == 0  # its press went elsewhere
+    assert gate(DOWN, KEY_RETURN, 10) == 0
 
 
 @pytest.mark.parametrize('kind', [0x100, 0x10c])
@@ -3214,8 +3300,10 @@ def guard():
     C.memmove(address, saved, 1)
 
 
-def test_a_lit_centre_press_passes(fw, st, guard):
+@pytest.mark.parametrize('wake_double', [0, 1])
+def test_a_lit_centre_press_passes(fw, st, guard, wake_double):
     fw.var('g_backlight_status', C.c_ubyte).value = 1
+    st('wake_double').value = wake_double
     gate = Gate(fw, 'wake_gate')
     assert (gate(DOWN, KEY_CENTER), gate(UP, KEY_CENTER, 100)) == (0, 0)
 
@@ -3256,6 +3344,20 @@ def test_a_standby_resume_guard_is_consumed_by_a_press(fw, st, guard):
     gate = Gate(fw, 'wake_gate')
     gate(DOWN, KEY_CENTER)
     assert C.string_at(guard, 1) == b'\0'
+
+
+@pytest.mark.parametrize('rule', ['g_power_longkey', 'g_ingore_bootkey_flag', 'BOOT_KEY_GUARD'])
+def test_a_rim_centres_release_goes_on_to_stock_under_its_power_key_rules(fw, st, guard, rule):
+    fw.mock('stock_keyup_trampoline', lambda *_: 11)  # stock's filter drops it
+    gate = Gate(fw, 'chord_gate')
+    gate(DOWN, KEY_CENTER), gate(DOWN, KEY_PLAY, 30)
+    if rule == 'BOOT_KEY_GUARD':
+        C.memset(guard, 1, 1)
+    else:
+        fw.var(rule, C.c_ubyte).value = 1
+    assert gate(UP, KEY_CENTER, 50) == 0
+    fw.fn('ringnav', C.c_int, C.c_void_p, C.c_void_p)(None, event(UP, KEY_CENTER))
+    assert len(fw.calls('stock_keyup_trampoline')) == 1 and st('centre_rim').value == 0
 
 
 def input_event(kind, key, at):

@@ -3,7 +3,7 @@
 
 --logo swaps the boot splash JPEG (320x375); it defaults to assets/boot-logo.jpg.
 """
-import argparse, concurrent.futures, copy, hashlib, io, json, os, pathlib, re, shlex, struct, subprocess, tarfile, unicodedata, zipfile
+import argparse, concurrent.futures, copy, gc, hashlib, io, json, os, pathlib, re, shlex, shutil, struct, subprocess, tarfile, unicodedata, zipfile
 from mmap import mmap
 from typing import TypeVar
 import keyboards
@@ -12,7 +12,7 @@ ZIP_SHA = 'e70d0d16e2bfc843f563287d3554c0f746eba31f4a74751b1353b80447ff656d'
 # 中文版：也直接吃山灵官方 V1.39 的 update.tar（ZIP 里的那一份，同一底座），用 tar 自身的 SHA-256 钉住。
 TAR_SHA = '3541221e15763e872dc2a39548a134b58c30c6861d6d152b71db0dc05d06ee66'
 DEMO_SHA = '64f6ffbeb8690bda210f32c8d16204fe16bb80fe0b7c10c3926703ac7352b04a'
-VERSION = '2.1.2'  # major.minor.patch, single digits, shown as is (About and release tag)
+VERSION = '2.1.7'  # major.minor.patch, single digits, shown as is (About and release tag)
 BETA = 0  # a pre-release's beta number (1-9), 0 for the release itself
 REPO = 'Zoezo01/q2-pod-zh'  # 中文版：自己的发布仓（网络更新读它的 releases/latest，语言包也发在这里）
 # The updater's identity (firmware_v20.info and demo's version literal) must be 5 characters and
@@ -23,7 +23,7 @@ REPO = 'Zoezo01/q2-pod-zh'  # 中文版：自己的发布仓（网络更新读�
 # 中文版（外挂语言包线）：同一条上游版本线内每重新出一包，LETTER 顺次 +1（A→B→C…），刷机标记
 # TAG = V<三位版本><LETTER>，与上游 2.0.5 的 V2050 不同，两边才能互刷。发布 tag / Q2POD_TAG 用
 # RELEASE_TAG：A 是裸 VERSION，之后追加点位（B→2.0.5.2、C→2.0.5.3…），网络更新按 strcmp 比大小。
-LETTER = 'A'  # 2.1.2 线第一个包：同步上游 2.1.2（DSE、Blur、Full Cover 等）
+LETTER = 'A'  # 2.1.7 线第一个包：同步上游 2.1.7（2.1.3–2.1.7），合并我们的中文版补丁
 TAG = 'V' + VERSION.replace('.', '') + LETTER
 RELEASE_TAG = VERSION if LETTER == 'A' else f'{VERSION}.{ord(LETTER) - 64}'
 
@@ -38,11 +38,12 @@ def dev_tag(number):
     for _ in range(3): n, d = divmod(n, 36); digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'[d] + digits
     return 'V' + digits + 'i'
 BASE = 0xb00000
-SCRATCH = 0xc20000  # 1,152 KiB of payload text below it, as in patch/link.ld
+SCRATCH = 0xc30000  # 1,216 KiB of payload text below it, as in patch/link.ld
 SCRATCH_MAX = 0x40000  # the most its state may fill, 256 KB: the segment is demo's last, the heap after it
 ROOTFS_FREE_MIN = 1 << 19  # bytes of stock's rootfs size a build must leave unused, 512 KiB (docs/building.md, Free space)
 RING_STEP = 48
 HOOKS = {
+    'main': (0x4761f0, 'guarded_main', 'main'),  # the payload's stack guard gets its value (stack_guard.c)
     # USB charging is inhibited before insertion and guarded through enumeration/disconnect.
     'switch_charge_enable': (0x501e2c, 'ringnav_usb_charge', None),
     'config_init': (0x5077b0, 'ringnav_usb_config', 'usb_config'),
@@ -70,6 +71,14 @@ HOOKS = {
     'localmusic_page_init': (0x538e54, 'ringnav_localmusic', 'localmusic'),
     # Library lists: an Unknown row with no songs is dropped
     'load_localclass_list': (0x51702c, 'ringnav_localclass', 'localclass'),
+    # The page sliding out must not refresh its rows from the next page's showlist.
+    'localmusic_album_on_timer': (0x4a4570, 'ringnav_album_timer', 'album_timer'),
+    'localmusic_album_on_load_data': (0x4a57c8, 'ringnav_album_bind', 'album_bind'),
+    'localmusic_artistinfo_on_timer': (0x4b073c, 'ringnav_artist_timer', 'artist_timer'),
+    'localmusic_artistinfo_grid': (0x4ae53c, 'ringnav_artist_grid', 'artist_grid'),
+    'localmusic_localclass_on_timer': (0x4b3030, 'ringnav_class_timer', 'class_timer'),
+    'localmusic_localclass_row_bind': (0x4b3828, 'ringnav_class_row', 'class_row'),
+    'localmusic_localclass_page_on_foreground': (0x4b30b4, 'ringnav_class_front', 'class_front'),
     'toolsQueryDbTableAndSort': (0x5deef4, 'ringnav_sorted_query', 'sorted_query'),
     'library_name_cmp_pinyin': (0x5d0808, 'ringnav_name_cmp_pinyin', 'name_cmp_pinyin'),
     'library_name_cmp': (0x5d1120, 'ringnav_name_cmp', 'name_cmp'),
@@ -126,6 +135,8 @@ HOOKS = {
     # Tag reads: a FLAC's "ALBUM ARTIST" when stock's libtag finds no ALBUMARTIST
     'toolsGetMusicInfo': (0x5dcb48, 'ringnav_music_info', 'music_info'),
     'toolsFixId3ErrorCode': (0x5dc900, 'ringnav_tag_text', 'tag_text'),
+    # Lyrics', CUE sheets' and DLNA's times (lyrics.c)
+    'toolsTimeConvert': (0x5d2d54, 'ringnav_time', None),
     'tools_fix_kana_combining_marks': (0x5cbdcc, 'ringnav_kana', None),
     # Embedded art: none from stock's TagLib for an .ogg whose comment header is over OGG_TAGS_MAX (coverflow_art.c)
     'toolsGetAlbumCover': (0x5db04c, 'ringnav_album_cover', 'album_cover'),
@@ -137,8 +148,14 @@ HOOKS = {
     'toolsGetTidalPictureInfo': (0x5db260, 'ringnav_picture_info', 'picture_info'),
     # ... and its twin, toolsThumbSpecCover's, the lock screen's and others' (coverflow_art.c ringnav_picture_probe)
     'toolsGetPictureInfo': (0x5cf430, 'ringnav_picture_probe', 'picture_probe'),
+    # The picture beside a song (coverflow_art.c): a file name too long for its stack is cut
+    'toolsGetExternCover': (0x5db5f0, 'ringnav_extern_cover', 'extern_cover'),
+    # Every JSON reply (onlinematch.c): one cJSON would read or write past its end is none
+    'cJSON_Parse': (0x51a478, 'ringnav_json_parse', None),
     # AirPlay's cover, through the GOT alone (0x5bd754): a name only as the receiver writes its covers (coverflow_art.c)
     'airplaySetArtcoverInfo': (0x5bd26c, 'ringnav_airplay_art', 'airplay_art'),
+    # The output its receiver, which isn't root, is told to open: a USB DAC's nodes are its group's first (app_user.c)
+    'airplaySendOutput': (0x5bdcd8, 'ringnav_airplay_output', 'airplay_output'),
     # Power gains Charge limit; Playback gains Artists (Album Artist)
     'systemset_sysset_page_init': (0x4d4240, 'ringnav_systemset', 'systemset'),
     'systemset_reset_page_init': (0x4cf1b0, 'ringnav_reset', 'reset'),
@@ -231,6 +248,9 @@ HOOKS = {
     'tidalPlaylistDetailThd': (0x48c2f8, 'ringnav_tidal_playlist', 'tidalplaylist'),
     'tidalAlbumDetailThd': (0x48c4bc, 'ringnav_tidal_album', 'tidalalbum'),
     'tidalColTracksThd': (0x4891f4, 'ringnav_tidal_favs', 'tidalfavs'),
+    # and what empties their list, so that no thread left over adds to the next one (tidal.c)
+    'init_infodata': (0x4e2f78, 'ringnav_tidal_open', 'tidal_open'),
+    'tidal_collection_clear': (0x4df3a8, 'ringnav_tidal_collection', 'tidal_collection'),
     # Ratings (ratings.c rate_bind): Now Playing's heart, held, opens the picker
     'playing_page_init': (0x541e54, 'ringnav_playing', 'playing'),
     # Now Playing back in front after a window closed over it: a paused seek's target on the bar again, after stock's
@@ -324,7 +344,13 @@ REMOTE = 'usr/bin/q2remote'
 # each demo and ends it, its player withdrawn, before an app takes over.
 MPRIS = 'usr/bin/q2mpris'
 MPRIS_LIBS = ['lib/libc-2.28.so', 'lib/libpthread-2.28.so', 'usr/lib/libdbus-1.so.3.19.15']
+# Wi-Fi transfer's server (docs/internals.md#safe-file-manager). thttpd runs a CGI for each request, for as
+# long as the client takes, with no limit unless it is given one: past 16 at once it answers 503. Its log went to
+# /tmp, which is RAM, a line for every request until the page closes: /dev/null is thttpd's own word for no log.
+THTTPD_CONF = 'etc/thttpd.conf'
+THTTPD_HOOK = (b'\nlogfile=/var/log/thttpd.log\n', b'\nlogfile=/dev/null\ncgilimit=16\n')
 S90PLAY = 'etc/init.d/S90play'
+BUSYBOX = b'bin/busybox'
 TAKEOVER_FLAG = '/tmp/q2pod-takeover'
 # Startup Screen. The picker saves a display-ready JPEG for both a picture and a clip's first
 # frame. Both boot scripts use the same slot and skip the whole clip under Reduce Motion.
@@ -439,6 +465,10 @@ BOOT_HOOK = (b'    /release/bin/demo &\n', f'''    (
         # Every register in the kernel log when a signal ends demo or a helper (show_regs), where a fault otherwise
         # leaves its address, epc and ra alone; the crash log keeps the log's end (docs/boot.md#apps-that-take-over-the-device)
         echo 1 > /proc/sys/kernel/print-fatal-signals
+        # A card app without root can leave a link in /tmp, where root opens files by fixed names: there a link is
+        # followed only by its own user, or by all when it is root's, and no program can give a second name to a
+        # file it may not write (docs/boot.md#apps-that-take-over-the-device)
+        for v in symlinks hardlinks; do echo 1 > /proc/sys/fs/protected_$v; done
         # Card writes go out early and in small amounts, so a download doesn't hold up the playing song's reads
         # (docs/boot.md#apps-that-take-over-the-device)
         for v in dirty_background_bytes=2097152 dirty_bytes=8388608 watermark_boost_factor=0; do
@@ -483,7 +513,8 @@ BOOT_HOOK = (b'    /release/bin/demo &\n', f'''    (
                 [ -f /tmp/q2-art.log ] && {{ echo "== art"; tail -n 60 /tmp/q2-art.log; }}
                 [ -f /tmp/q2-demo.err ] && {{ echo "== stderr"; tail -n 60 /tmp/q2-demo.err; }}
                 [ -f /tmp/q2-demo.log ] && {{ echo "== q2-demo.log"; tail -n 200 /tmp/q2-demo.log; }}
-            }} > $c.tmp 2>&1; mv $c.tmp $c
+            # a stream's address can hold a login, and this goes to the card and into bug reports
+            }} 2>&1 | sed 's#://.*#://...#' > $c.tmp; mv $c.tmp $c
             sync
         fi
     ) &
@@ -525,6 +556,20 @@ BLUEALSA = 'usr/bin/bluealsa'
 # Its launcher: keep the A2DP transport open 5 s after hciplayer closes the PCM (a stop, a skip, a cold start), so
 # a track change doesn't restart the stream (true-wireless buds started one ear first).
 BLUEALSA2 = 'usr/bin/bluealsa2'
+# Sizes in another device's answers to what it offers, SDP's lists and GATT's entries: one under 0 led
+# back over the list, and one of 0 was divided by (docs/internals.md#bluetooth-service-answers).
+REPLY_SIZES = ((0xb31b4, 0x7c0318a0, 0x3065ffff),  # andi $a1, $v1, 0xffff: the first two bytes of the big-endian list size
+               (0xb31b8, 0x00231c02, 0x14a0fff4),  # bnez $a1, 0xb318c: sdp_extract_seqtype returns 0 if the list exceeds 65535
+               (0xb31bc, 0xace30000, 0x00031c02),  # srl $v1, $v1, 16
+               (0xb31c0, 0x03e00008, 0x1000000b),  # b 0xb31f0: store as for a two-byte size
+               (0xb31c4, 0x27bd0020, 0x7c0318a0),  # wsbh $v1, $v1
+               (0xe94b4, 0x00000000, 0x8f998f64),  # lw $t9, -0x709c($gp): read_by_type_cb, moved from 0xe9514
+               (0xe9504, 0x026001f4, 0x2e620002),  # teq $s3, $zero, 0x7 -> sltiu $v0, $s3, 2
+               (0xe9508, 0x00d3001b, 0x1440ffeb),  # bnez $v0, 0xe94b8: reject entries shorter than their handle before dividing
+               (0xe950c, 0x00001010, 0x24a50001),  # addiu $a1, $a1, 1 in the branch delay slot
+               (0xe9510, 0x1440ffe9, 0x00d3001b),  # divu $zero, $a2, $s3
+               (0xe9514, 0x8f998f64, 0x00001010),  # mfhi $v0
+               (0xe9518, 0x24a50001, 0x1440ffe7))  # bnez $v0, 0xe94b8
 # Bluetooth → Receive Audio off (Q2POD BTRECEIVE=0) leaves out A2DP Sink, so a device that both plays and sends
 # (an Amazon Echo) can only take the Q2's audio; read at each start, which openBluetooth runs at every Bluetooth on.
 BT_KEEPALIVE = (b'bluealsa -c LDAC', b"grep -qx BTRECEIVE=0 /mnt/data/config.ini 2>/dev/null || sink='-p a2dp-sink'\n"
@@ -533,9 +578,36 @@ BT_KEEPALIVE = (b'bluealsa -c LDAC', b"grep -qx BTRECEIVE=0 /mnt/data/config.ini
 # the other side opens. BlueZ's timeout is 1 s and stock's build has 30, so a car that leaves the stream to the Q2
 # was silent for 30 s. Back to 1, here only; see docs/internals.md, Bluetooth stream setup.
 BLUETOOTHD = 'usr/bin/bluetoothd'
+# store_remote_sep writes a headphone's codec record as text into 256 bytes on its stack: 9 characters, then two for each byte of a
+# record of up to 253. One too long is stored without its bytes, as one of none is (docs/internals.md#bluetooth-codec-records).
+CODEC_RECORD = ((0x16e18, 0x8f858038, 0x92510001),  # lw $a1, -0x7fc8($gp) -> lbu $s1, 1($s2): the record's length
+                (0x16e24, 0x24a5cc20, 0x26c5cc20),  # addiu $a1, $a1, -0x33e0 -> addiu $a1, $s6, -0x33e0
+                (0x16e28, 0x24020002, 0x2622fffd),  # addiu $v0, $zero, 0x2 -> addiu $v0, $s1, -3
+                (0x16e2c, 0x92430001, 0x2c42007b),  # lbu $v1, 0x1($s2) -> sltiu $v0, $v0, 123: 1 to 123 bytes of it
+                (0x16e30, 0x10620011, 0x10400011))  # beq $v1, $v0, 0x16e78 -> beqz $v0, 0x16e78
 # sw $v1, 0x45c($s0); li $v1, 30 or 1; ...; bal avdtp_connect_cb; sw $v1, 0x458($s0)
 BT_GRACE = tuple(bytes.fromhex(f'5c0403ae {li} 25300002 180002ae 25202002 0c82998f d4393927 b2fe1104 580403ae')
                  for li in ('1e000324', '01000324'))
+# A Bluetooth audio link that drops while it is being set up: BlueZ 5.66 went on with what had been freed (docs/internals.md#bluetooth-link-loss).
+LINK_LOSS = ((0x2071c, 0x8f85820c, 0x8f99820c),  # lw $a1, -0x7df4($gp) -> lw $t9, -0x7df4($gp): connection_lost: the pending discovery first, with its setup still there
+             (0x20720, 0x02003025, 0x02202825),  # move $a2, $s0 -> move $a1, $s1
+             (0x20724, 0x8f999210, 0x2739036c),  # lw $t9, -0x6df0($gp) -> addiu $t9, $t9, 0x36c
+             (0x20728, 0x8e040020, 0x0411ff10),  # lw $a0, 0x20($s0) -> bal 0x2036c
+             (0x2072c, 0x0320f809, 0x02002025),  # jalr $t9 -> move $a0, $s0
+             (0x20730, 0x24a52d10, 0x8fbc0018),  # addiu $a1, $a1, 0x2d10 -> lw $gp, 0x18($sp)
+             (0x20734, 0x02202825, 0x8f85820c),  # move $a1, $s1 -> lw $a1, -0x7df4($gp): then the streams, whose release frees it
+             (0x20738, 0x8fbc0018, 0x02003025),  # lw $gp, 0x18($sp) -> move $a2, $s0
+             (0x2073c, 0x02002025, 0x8f999210),  # move $a0, $s0 -> lw $t9, -0x6df0($gp)
+             (0x20740, 0x8f99820c, 0x8e040020),  # lw $t9, -0x7df4($gp) -> lw $a0, 0x20($s0)
+             (0x20744, 0x2739036c, 0x0320f809),  # addiu $t9, $t9, 0x36c -> jalr $t9
+             (0x20748, 0x0411ff08, 0x24a52d10),  # bal 0x2036c -> addiu $a1, $a1, 0x2d10
+             (0x1ac74, 0x00000000, 0x8c830004),  # nop -> lw $v1, 4($a0): auto_config, the player's answer to a stream asked for: its session,
+             (0x1ac90, 0x1040001f, 0x10600019),  # beqz $v0, 0x1ad10 -> beqz $v1, 0x1acf8: gone with the link
+             (0x1ac98, 0x8e19001c, 0x1040001d),  # lw $t9, 0x1c($s0) -> beqz $v0, 0x1ad10
+             (0x1ac9c, 0x13200006, 0x8e19001c),  # beqz $t9, 0x1acb8 -> lw $t9, 0x1c($s0)
+             (0x1aca0, 0x00000000, 0x13200005),  # nop -> beqz $t9, 0x1acb8
+             (0x1ad7c, 0x1000ffc6, 0x1000ffc7),  # b 0x1ac98 -> b 0x1ac9c
+             (0x1ada8, 0x1000ffbb, 0x1000ffbc))  # b 0x1ac98 -> b 0x1ac9c
 SCROBBLE_CA = 'etc/scrobble-ca.pem'
 # Card apps without root (patch/app_user.c, docs/internals.md#card-apps): APP_UID runs them, and the card is mounted for
 # it so they can still write it. q2mount mounts it for the mdev script (boot, a card put in, Standby's resume) and for USB
@@ -665,6 +737,7 @@ BT_PCM_CALLERS = ((0x40647c, 0x74), (0x4150bc, 0x34), (0x41744c, 0x98),
 # ran dry: tools/bt_silence.S, linked at BT_SILENCE, returns silence from Drain's timeout instead,
 # for up to BT_SILENCE_SAMPLES (interleaved: 2 s at 48 kHz stereo, 1 s at 96 kHz) after real PCM.
 BT_SILENCE, BT_SILENCE_SAMPLES = 0x450400, 192000
+BT_SILENCE_STATE = 0x460000  # its two words
 # (address, stock word, patched with: j or jal to a bt_silence.S symbol, or a word):
 # poll's timeout, poll's timeout path (its delay slot takes the moved move a1,zero), the PCM read,
 # and the signal jump table's PAUSE entry: demo pauses hciplayer before some skips, so PAUSE takes
@@ -672,6 +745,11 @@ BT_SILENCE, BT_SILENCE_SAMPLES = 0x450400, 192000
 BT_SILENCE_SITES = ((0x41463c, 0x8e460030, 'j', 'timeout'), (0x414664, 0x00002825, 'j', 'fill'),
                     (0x414668, 0x0c10c2a8, None, 0x00002825), (0x414734, 0x0c10504b, 'jal', 'read'),
                     (0x42d07c, 0x0041461c, None, 0x00414780))
+# tools/bt_suspend.S uses the same five-second keep-alive for a paused A2DP source as for a closed PCM.
+BT_SUSPEND = 0x450600
+BT_SUSPEND_SITES = ((0x40df54, 0x0c103290, 'arm'), (0x40bf78, 0x1622ffe6, 'idle'),
+                    (0x40df40, 0x0c10329b, 'wake'), (0x40df00, 0x0c1032a7, 'drain'),
+                    (0x40ce3c, 0x0c10c0e0, 'reuse'), (0x40cee0, 0x08103161, 'state_idle'))
 # platform_init's crash watchdog forks pgrep every 2 s; 10 s is still quick to reboot a dead UI.
 WATCHDOG = 'usr/bin/checkappprocess.sh'
 DAC_CODEC = 'module_driver/codec_cs43131.ko'
@@ -742,6 +820,8 @@ SHUFFLE_FILL = ((0x5c0b58, 0x0222102b, 0x00409825),  # move s3,v0
 # same arguments.
 WIFI_NAME_CALLS = ((0x5c72ac, 0x0320f809, 'wifi_name_scan'), (0x5c66ec, 0x0411fac3, 'wifi_name_scan'),
                    (0x5c8a60, 0x0320f809, 'wifi_name_close'), (0x5c8bd4, 0x0320f809, 'wifi_name_close'))
+# ... and networkGetWifiResult's fgets of a scan row, whose columns it copies to its stack at any length (jalr)
+WIFI_ROW_CALL = (0x5c716c, 0x0320f809, 'wifi_scan_row')
 # Hold Return: only on_wm_keylong_fun's final Home call (bal) changes; all stock gates and its release
 # guard precede it. It becomes jal compact_now_playing (docs/ipod.md#hold-return).
 HOLD_RETURN = (0x4f305c, 0x04111201)
@@ -952,6 +1032,14 @@ LISTING_SUFFIXES = ((0x5d8908, 0x5d8bd0, 0x5d8eb4), (0x5da668, 0x5da924, 0x5dabf
 CUE_MATCHES = ((0x5d89fc, 0x5d8edc, 0x5d9194), (0x5da760, 0x5dac1c, 0x5daed4))
 IMAGE_SUFFIX = 0x5d92b8  # Folder view reuses the suffix when the audio test misses
 M3U_DIR_CALL = 0x51c218  # importPlayList's toolsGetDirectoryM3u8 listing (card apps' own imports)
+# importPlayList: first deque_at, reload after deletion, create result, parser, song count and next file.
+M3U_IMPORT = (0x51c264, 0x51c2b4, 0x51c2f4, 0x51c354, 0x51c37c, 0x51c390)
+# toolsParseM3u8Format ignores these results. The feof in its loop must also stop on a read error.
+M3U_IO = (('fclose', 'addon_m3u_close', 0x5d9d34, 0x5d9fa0, 0x5d9e8c),
+          ('fopen', 'addon_m3u_open', 0x5d9ee8),
+          ('system', 'addon_m3u_convert', 0x5d9dd0, 0x5d9f40),
+          ('fseek', 'addon_m3u_seek', 0x5d9f70), ('feof', 'addon_m3u_end', 0x5d9e78))
+EXPORT_CALL = 0x4b5e94  # localmusic_playlist_export_on_click's exportPlayList (jalr, its last argument in the delay slot)
 M3U_NAME_CALL = 0x51bd14  # saveExternM3uFile's snprintf(path, 0x100, "%s/%s.m3u", folder, the playlist's name)
 # toolsParseM3u8Format converts a UTF-16 file (either byte order: one call) and a GB18030 one for system() with
 # sprintf(cmd, one of ICONV_FORMATS, path, "/tmp/tmploadm3u.txt"); mcl_parse_lrc_file a .lrc, out "/tmp/templyric", with
@@ -1044,6 +1132,7 @@ ROW_STRINGS = (
 # toolsReplceQuote's writers and duplicate checks pass the buffer size. The album and song
 # lists and Search pass strlen instead. Each jalr strlen becomes li v0,size, so the move a1,v0
 # in the quote call's delay slot passes the room stock cleared (first word and memset of the rest).
+# The lists' strcpy into that buffer, 16 bytes before, goes to tags.c's ringnav_name_150 or _300; Search's snprintf has a size.
 QUOTE_SIZES = {
     150: (0x50cd54,),  # getAlbumByGenre
     300: (0x50c074, 0x50c498, 0x50c8d8, 0x50d9b0, 0x50dad8, 0x50dc00, 0x50dd28, 0x50df80,
@@ -1051,6 +1140,16 @@ QUOTE_SIZES = {
           0x50e7c8, 0x50e904, 0x50ea5c, 0x50ea94),
     512: (0x50eb98, 0x50eca8, 0x50edb4, 0x50eec0, 0x50efcc),  # Search
 }
+# SyncLink's replies start at the row its phone asks for, compared with the list's size as signed: a row before the first
+# was read far outside the list. slt of the two becomes sltu, so it is past the end, and the reply has no rows.
+SYNCLINK_ROWS = {
+    0x0255102a: (0x5b3b58, 0x5b6abc, 0x5b6f18, 0x5b7374, 0x5b77d0, 0x5b7c2c, 0x5b8088, 0x5b84e4), 0x0296102a: (0x5b5530,),
+    0x0295102a: (0x5b58c8, 0x5b5d4c, 0x5b61d0, 0x5b6654), 0x0215102a: (0x5b8940, 0x5b9300, 0x5b9568, 0x5b97d0), 0x0213102a: (0x5b8ba8, 0x5b90e8),
+    0x0234102a: (0x5b8dc0, 0x5b9fa8), 0x02fe102a: (0x5ba3a4,), 0x0211102a: (0x5ba6b4, 0x5ba890), 0x0217102a: (0x5ba778,),
+}
+# responseBrowseFolder keeps its std::string constructor (0x5b14d0) in a stack slot (lw, addiu) for a row's name and path,
+# and it ends demo on none, which an artist's or an album's row has. The two words load netservice.c's ringnav_text.
+SYNCLINK_TEXT = ((0x5b5518, 0x8f82a6b8), (0x5b551c, 0x244214d0))
 # toolsGetMusicInfo's genre strcpy (dst info+0x200 at 0x5dced8, the 0x80-byte style field before
 # title at +0x280) becomes jal ringnav_genre_copy. Its delay slot still loads the joined genre into
 # a1; bounding this one copy covers both the library scan and the player's tag reads.
@@ -1061,6 +1160,8 @@ TAG_YEAR = (0x5dd020, 0x8f99f634)
 # The CUE sheet parser (the unnamed function after toolsFreeStSongInfo) ran each field through the same
 # toolsIconvConvert(field, "utf-8", "gbk"); its seven bal become jal ringnav_cue_text.
 CUE_TEXT = (0x5d72d8, 0x5d739c, 0x5d7454, 0x5d7510, 0x5d77d0, 0x5d7b8c, 0x5d7f14)
+# ... and its strrchr for the last ':' of an INDEX's time (jalr) becomes jal ringnav_cue_colon (lyrics.c)
+CUE_COLON = 0x5d8034
 # dialog_modal (0x6566cc) ends by queueing its dialog's close (0x65618c) with idle_add(close, dialog): a
 # bare pointer, so a dialog freed before that idle ran was read from freed memory. Its bal (the close in
 # its delay slot) becomes jal ringnav_dialog_close (system.c), which closes only a dialog still open.
@@ -1090,6 +1191,9 @@ COVER_ROWS = (
     (0x4f8104, 0x4f8168, 'REC_ALBUM', 0x1040001a, 0x4f8258, 0x4f826c, 0x8fbc0010),  # albumcoverinfo_init
     (0x4f82f4, 0x4f8378, 'REC_NAME', 0x14400031, 0x4f8404, 0x4f843c, 0x26100001),   # foldercoverinfo_init
 )
+# get_ablumcover_info's strcpy of a cover task's name (jalr, the name into a1 in its delay slot) becomes jal
+# ringnav_cover_name.
+COVER_NAME_CALL = 0x4f8548
 # Library Artists rows: the row bind's bal to class_icon becomes jal ringnav_class_icon, which hides the head.
 CLASS_ICON = 0x4b3954
 # Library Genres: after deque_at, pass {class, row} to album_page as Artists does to artistinfo_page.
@@ -1105,7 +1209,7 @@ GENRE_ALBUMS = ((0x4b21fc, 0x24060080, 0xafa2001c),   # sw v0,28(sp) (row), then
 COVER_PAUSE = ((0x4acfc0, 0xac430000, 0), (0x4a3aa0, 0xac430000, 0), (0x4a9d90, 0xac430000, 0))
 # Albums' list form binds a row only while its index is under the showlist's size, as the grid form does: stock's
 # on_load_data (0x4a57c8) bound one past the end (sltu $2,size,index; beqz). See docs/internals.md#albums-row-bound.
-# ponytail: stock's other table binds with that bound are left; no list of its own is swapped in under them.
+# The class page guards its rows in ringnav_class_row while a genre's albums own the showlist.
 ALBUM_ROW_BOUND = ((0x4a5818, 0x0050102b, 0x0202102b),   # sltu $2,$2,$16 -> sltu $2,$16,$2
                    (0x4a581c, 0x10400009, 0x14400009))   # beqz $2,bind -> bnez $2,bind
 # The playlist, album and favourite-tracks threads' done store (sb $3,0($2) -> nop): their hooks
@@ -1161,9 +1265,20 @@ STREAM_POLL_CALLS = ((0x480738, 'ringnav_baidu_poll'), (0x487324, 'ringnav_tidal
 # and while a computer has the card: each jalr goes to system.c's ringnav_card_umount, the command still in $a0 from
 # the delay slot.
 CARD_UMOUNTS = (0x505e5c, 0x546b48)
+# dmr_mainscheduling's bal of dmrRenderQplayQueueInsert(start) and dmrRenderQplayQueueRemoveRange(start, end), as the UI thread takes a
+# QPlay request: netservice.c's, which check the place against the queue as it is then.
+QPLAY_INSERT, QPLAY_REMOVE = 0x5155bc, 0x515594
+# switch_wifitransport's toolsSystemd("thttpd -C /etc/thttpd.conf"), as the Wi-Fi transfer page opens, and its
+# system("killall -9 thttpd") as it closes: each jalr goes to system.c's ringnav_transfer_open or _close, the command
+# still in $a0 from the delay slot.
+TRANSFER_OPEN, TRANSFER_CLOSE = 0x51d60c, 0x51d638
+# airplayStartService's toolsSystemd(shairport ...): its bal goes to app_user.c's ringnav_airplay_start, the command still in $a0.
+AIRPLAY_START = 0x5bd8d8
 # The Tidal stream thread's strcpy of the manifest's urls[0] (jalr $25, $a0 = its 1,024-byte buffer, the buffer's first
 # byte cleared in the delay slot) goes to tidal.c's ringnav_tidal_url, which leaves a URL too long for the player empty.
 TIDAL_URL_COPY = 0x487c48
+# ... and its cJSON_GetObjectItem(manifest, "urls") before that, which reads a manifest that is no JSON: tidal.c's ringnav_tidal_urls
+TIDAL_URLS = 0x487c14
 # get_onlineid3info's player_set_coverinfo(REC_COVER, REC_NAME, type) for a 0xf1 record: its jalr, the
 # REC_COVER load in its delay slot, and the stub that adds the record ($s1) for tidal.c app_coverinfo
 COVERINFO_CALL = (0x493888, 0x8e240028, 'app_coverinfo_call')
@@ -1171,6 +1286,9 @@ COVERINFO_CALL = (0x493888, 0x8e240028, 'app_coverinfo_call')
 # stands in for everywhere: these run as stock's in its scenarios). Checked against the ELF's symbols.
 APP_URL_CALLS = {'mclSetPause': 0x5c12f8, 'tidal_playurl': 0x5c0414, 'curl_stop_httpget': 0x509c18,
                  'toolsFreeStSongInfo': 0x5d6dc0, 'player_set_coverinfo': 0x5212bc}
+# curl_http_request's curl_easy_setopt(handle, CURLOPT_TIMEOUT, 5): its jalr goes to onlinematch.c's
+# ringnav_http_options, the handle still in $a0 from the delay slot.
+COVER_GET_CALL = 0x509db0
 # The jalr usleep (lw $t9,-0x4b4($gp)) of mclSyncPlayerStatus' 200 ms loop becomes jal ringnav_dark_usleep
 # (its argument set in the delay slot): at least DARK_POLL_US while ringnav_sleep finds the Q2 dark, quiet and
 # the DAC off, else stock's. parse_albumcovertask_thd's 50 ms and player_parsecover_thd's 100 ms waits become
@@ -1195,16 +1313,149 @@ COVER_PICK_CALL, COVER_PICK_FMT = 0x5215d4, (0x5215d8, 0x24c66954)
 # 0, 1), its a2 (0x530278), the bal (0x530288) and a0 in the delay slot (0x53028c).
 AIRPLAY_ART_WORDS = ((0x5bd2e8, 0x24e7f8fc), (0x5bd2f0, 0x24c68638), (0x530278, 0x24060001), (0x530288, 0x0411c40c),
                      (0x53028c, 0x26044080))
+# The AirPlay receiver's reading of a request (docs/internals.md#airplay): a line that ends in a CR looked at the byte after it, the last
+# line's too, and went on from past the end; the length a sender gives was taken whole into RAM.
+AIRPLAY_REQUESTS = ((0x405990, 0x28c20011, 0x2cc20011),  # slti $v0, $a2, 0x11 -> sltiu $v0, $a2, 0x11: an Apple-Challenge that decodes to nothing has the length -1
+                    (0x40463c, 0x10000005, 0x10000004),  # b 0x404654 -> b 0x404650: ANNOUNCE's lines
+                    (0x404650, 0x00000000, 0x2406000a),  # nop -> addiu $a2, $zero, 0xa
+                    (0x404660, 0x2406000a, 0x1445fff8),  # addiu $a2, $zero, 0xa -> bne $v0, $a1, 0x404644
+                    (0x404664, 0x1445fff7, 0x26100001),  # bne $v0, $a1, 0x404644 -> addiu $s0, $s0, 1
+                    (0x404668, 0x26100001, 0x12040003),  # addiu $s0, $s0, 0x1 -> beq $s0, $a0, 0x404678: the CR was the last byte
+                    (0x40466c, 0x80640001, 0),  # lb $a0, 0x1($v1) -> nop
+                    (0x404670, 0x2402000a, 0x80650001),  # addiu $v0, $zero, 0xa -> lb $a1, 1($v1)
+                    (0x404674, 0x10820021, 0x10a60021),  # beq $a0, $v0, 0x4046fc -> beq $a1, $a2, 0x4046fc
+                    (0x4053b0, 0x10000005, 0x10000004),  # b 0x4053c8 -> b 0x4053c4: SET_PARAMETER's lines, the same
+                    (0x4053c4, 0x00000000, 0x2405000a),  # nop -> addiu $a1, $zero, 0xa
+                    (0x4053d4, 0x2405000a, 0x1444fff8),  # addiu $a1, $zero, 0xa -> bne $v0, $a0, 0x4053b8
+                    (0x4053d8, 0x1444fff7, 0x26100001),  # bne $v0, $a0, 0x4053b8 -> addiu $s0, $s0, 1
+                    (0x4053dc, 0x26100001, 0x12060003),  # addiu $s0, $s0, 0x1 -> beq $s0, $a2, 0x4053ec
+                    (0x4053e0, 0x80640001, 0),  # lb $a0, 0x1($v1) -> nop
+                    (0x4053e4, 0x2402000a, 0x80640001),  # addiu $v0, $zero, 0xa -> lb $a0, 1($v1)
+                    (0x4053e8, 0x10820046, 0x10850046),  # beq $a0, $v0, 0x405504 -> beq $a0, $a1, 0x405504
+                    # The header scanner advances $s5 before testing the end. Both the LF and CR branches
+                    # keep the previous byte's address in $a0. Neither delay slot reads the next byte.
+                    (0x406614, 0x00000000, 0x26a4ffff),  # addiu $a0, $s5, -1
+                    (0x406628, 0x02a02025, 0x2406000a),  # li $a2, 10
+                    (0x40662c, 0x2406000a, 0x1445fff8),  # bne $v0, $a1, 0x406610
+                    (0x406630, 0x1445fff7, 0x26b50001),  # addiu $s5, $s5, 1
+                    (0x406634, 0x26b50001, 0x12a7ffc0),  # beq $s5, $a3, 0x406538
+                    (0x406638, 0x80850001, 0x26a4ffff),  # addiu $a0, $s5, -1
+                    (0x40663c, 0x2402000a, 0x80850001),  # addiu $v0, $zero, 0xa -> lb $a1, 1($a0)
+                    (0x406640, 0x10a20035, 0x10a60035),  # beq $a1, $v0, 0x406718 -> beq $a1, $a2, 0x406718
+                    (0x4066e8, 0x02202025, 0x001715c2),  # move $a0, $s1 -> srl $v0, $s7, 23: Content-Length: 8 MB and more
+                    (0x4066ec, 0x0320f809, 0x14400008),  # jalr $t9 -> bnez $v0, 0x406710: ends the connection
+                    (0x4066f0, 0x02e02825, 0x02202025),  # move $a1, $s7 -> move $a0, $s1
+                    (0x4066f4, 0x8fbc0018, 0x0320f809),  # lw $gp, 0x18($sp) -> jalr $t9
+                    (0x4066f8, 0x14400078, 0x02e02825),  # bnez $v0, 0x4068dc -> move $a1, $s7
+                    (0x4066fc, 0x00408825, 0x8fbc0018),  # move $s1, $v0 -> lw $gp, 0x18($sp)
+                    (0x406700, 0x8f848020, 0x14400076),  # lw $a0, -0x7fe0($gp) -> bnez $v0, 0x4068dc
+                    (0x406704, 0x8f9980a4, 0x00408825),  # lw $t9, -0x7f5c($gp) -> move $s1, $v0
+                    (0x406708, 0x041104fb, 0),  # bal 0x407af8 -> nop
+                    (0x40670c, 0x248454a0, 0))  # addiu $a0, $a0, 0x54a0 -> nop
 # remove_file snprintfs rm -rf "<folder>" for system(). Its jalr snprintf becomes jal ringnav_folder_rm
 # (folder_delete.c), which single-quotes the path. The delay slot, addiu $a2,$a2,0x7cd8 (the format at 0x787cd8), is pinned.
 FOLDER_RM_CALL, FOLDER_RM_FMT = 0x503af0, (0x503af4, 0x24c67cd8)
+# The AirPlay receiver's own name server walks as many questions as a packet says it has, wherever that led (docs/internals.md#airplay).
+AIRPLAY_QUERIES = (
+    # The return from recv must include the 12-byte header. $s5 leaves room for type and class.
+    (0x40e2a0, 0x1040ff99, 0x2c43000c),  # sltiu $v1, $v0, 12
+    (0x40e2a4, 0x02e01025, 0x1460ff97),  # bnez $v1, 0x40e104
+    (0x40e2ac, 0x95220000, 0x0122a821),  # addu $s5, $t1, $v0
+    (0x40e2b0, 0x1440ff95, 0x95220000),  # lhu $v0, 0($t1)
+    (0x40e2b4, 0x02e01025, 0x1440ff93),  # bnez $v0, 0x40e104
+    (0x40e2e4, 0x0000a825, 0x26b5fffc),  # addiu $s5, $s5, -4
+    # Walk the labels before matching a name. The stock five-label limit stays at 0x40e328.
+    (0x40e2f8, 0x26c268dc, 0x1000000b),  # b 0x40e328
+    (0x40e2fc, 0xafa200bc, 0x02804025),  # move $t0, $s4
+    (0x40e324, 0x0000b025, 0x1000006f),  # b 0x40e4e4
+    (0x40e32c, 0x02961021, 0x0115102b),  # sltu $v0, $t0, $s5
+    (0x40e330, 0x240500c0, 0x1040ff74),  # beqz $v0, 0x40e104
+    (0x40e338, 0x80420000, 0x91020000),  # lbu $v0, 0($t0)
+    (0x40e33c, 0x10400069, 0x1040000c),  # beqz $v0, 0x40e370
+    (0x40e340, 0x24460001, 0x25080001),  # addiu $t0, $t0, 1
+    (0x40e344, 0x304200c0, 0x2c430040),  # sltiu $v1, $v0, 64
+    (0x40e348, 0x10450072, 0x10600005),  # beqz $v1, 0x40e360
+    (0x40e34c, 0x8f9980ac, 0x2c4300c0),  # sltiu $v1, $v0, 192
+    (0x40e354, 0x02c6b021, 0x01024021),  # addu $t0, $t0, $v0
+    (0x40e358, 0x8f858020, 0x1000ff6a),  # b 0x40e104
+    (0x40e35c, 0x24040001, 0x00000000),  # nop
+    # A compression pointer needs its second byte. Reserved label forms end the search.
+    (0x40e360, 0x8f9980ac, 0x1460ff68),  # bnez $v1, 0x40e104
+    (0x40e364, 0x0411e60a, 0x0115102b),  # sltu $v0, $t0, $s5
+    (0x40e368, 0x24a568f8, 0x1040ff66),  # beqz $v0, 0x40e104
+    (0x40e36c, 0x00003025, 0x25080001),  # addiu $t0, $t0, 1
+    # Save the next position over the old debug string. Match only a literal first label.
+    (0x40e370, 0x8fbc0018, 0x92960000),  # lbu $s6, 0($s4)
+    (0x40e374, 0x24040001, 0x26c2ffff),  # addiu $v0, $s6, -1
+    (0x40e378, 0x8f9980ac, 0x2c42003f),  # sltiu $v0, $v0, 63
+    (0x40e37c, 0x0411e604, 0x10400059),  # beqz $v0, 0x40e4e4
+    (0x40e380, 0x8fa500c0, 0xafa800bc),  # sw $t0, 188($sp)
+    (0x40e384, 0x1000ff5f, 0x1000ffdf),  # b 0x40e304
+    (0x40e388, 0x8fbc0018, 0x00000000),  # nop
+    # On a miss, skip the four bytes after the name and count down the remaining questions.
+    (0x40e39c, 0x1440ffe1, 0x14400051),  # bnez $v0, 0x40e4e4
+    (0x40e4e4, 0x26c70001, 0x8fb400bc),  # lw $s4, 188($sp)
+    (0x40e4e8, 0x24e70004, 0x26940004),  # addiu $s4, $s4, 4
+    (0x40e4ec, 0x26b50001, 0x2631ffff),  # addiu $s1, $s1, -1
+    (0x40e4f0, 0x16b1ff83, 0x1620ff8d),  # bnez $s1, 0x40e328
+    (0x40e4f4, 0x0287a021, 0x02804025),  # move $t0, $s4
+)
 # The encoder thread's ts_read call (jalr $t9) becomes jal ringnav_ts_read, which makes the wheel's
 # ticks from the samples (playback.c wheel_sample).
 WHEEL_TS_READ = (0x63c9fc, 0x0320f809)
+# alac_decode_frame in the AirPlay receiver: a packet can carry its own number of samples. Stock decoded that many into buffers made for
+# one frame, and any other number than the frame's ended it (docs/internals.md#airplay).
+# player_put_packet marks the buffer ready even after a short or skipped packet. Clear the negotiated
+# frame before the channel split. The store in the branch-likely slot only runs inside the frame.
+# The first readbits call is local and uses no $t9, leaving its two setup words for the split.
+AIRPLAY_FRAMES = ((0x40af90, 0x00e06025, 0x90ab0000),  # lbu $t3, 0($a1)
+                  (0x40afc8, 0xac800004, 0x8c91002c),  # lw $s1, 44($a0)
+                  (0x40afd0, 0x8c91002c, 0x70511002),  # mul $v0, $v0, $s1
+                  (0x40afd4, 0x90ab0000, 0x000b5942),  # srl $t3, $t3, 5
+                  (0x40afdc, 0x70511002, 0x00c21821),  # addu $v1, $a2, $v0
+                  (0x40afe0, 0xac850004, 0xace20000),  # sw $v0, 0($a3)
+                  (0x40afe4, 0x000b5942, 0x2463fffc),  # addiu $v1, $v1, -4
+                  (0x40afe8, 0x116000a5, 0x0066102b),  # sltu $v0, $v1, $a2
+                  (0x40afec, 0xace20000, 0x5040fffd),  # beqzl $v0, 0x40afe4
+                  (0x40aff0, 0x24020001, 0xac600000),  # sw $zero, 0($v1)
+                  (0x40aff4, 0x15620096, 0x116000a2),  # beqz $t3, 0x40b280
+                  (0x40aff8, 0x00000000, 0xac850004),  # sw $a1, 4($a0)
+                  (0x40affc, 0x8f998020, 0x15620094),  # bne $t3, $v0, 0x40b250 ($v0 is 1 on loop exit)
+                  (0x40b000, 0x2739a6e0, 0),  # nop
+                  (0x40baa8, 0x8fc40010, 0x0222202b),  # lw $a0, 0x10($fp) -> sltu $a0, $s1, $v0: stereo: more samples than the frame has?
+                  (0x40baac, 0x00408825, 0x1480fde8),  # move $s1, $v0 -> bnez $a0, 0x40b250: then the packet is left out
+                  (0x40bab4, 0x70822002, 0x00408825),  # mul $a0, $a0, $v0 -> move $s1, $v0
+                  (0x40bab8, 0xad840000, 0),  # sw $a0, 0x0($t4) -> nop: the frame keeps its size for player_play's assert
+                  (0x40be34, 0x8fc40010, 0x0222202b),  # lw $a0, 0x10($fp) -> sltu $a0, $s1, $v0: mono, the same
+                  (0x40be38, 0x00408825, 0x1480fd05),  # move $s1, $v0 -> bnez $a0, 0x40b250
+                  (0x40be40, 0x70822002, 0x00408825),  # mul $a0, $a0, $v0 -> move $s1, $v0
+                  (0x40be48, 0xad840000, 0))  # sw $a0, 0x0($t4) -> nop
 # Smart Wi-Fi (smart_wifi.c smart_ready): networkStart and networkStop act only when initNetworkModule's
 # type, the unnamed word NET_TYPE (patch/offsets.inc), is 2: lw $v1,0x5d14($v0) off GOT page 0xa50000;
 # li $v0,2.
 NET_TYPE_READS = ((0x5c58ac, 0x8c435d14), (0x5c58b0, 0x24020002), (0x5c5bb8, 0x8c435d14), (0x5c5bbc, 0x24020002))
+# The AirPlay receiver ended itself over a session it can't play: SETUP with no ANNOUNCE before it, a second SETUP, or a format with numbers
+# missing or other than 16 bits at 44.1 kHz. It answers 400 now (docs/internals.md#airplay).
+AIRPLAY_SETUP = ((0x4048c4, 0x2406000a, 0x1040001d),  # addiu $a2, $zero, 0xa -> beqz $v0, 0x40493c: ANNOUNCE's format: a number that isn't there leaves the answer 400
+                 (0x4048cc, 0x00002825, 0x2406000a),  # move $a1, $zero -> addiu $a2, $zero, 0xa
+                 (0x4048d0, 0x8f998310, 0x00002825),  # lw $t9, -0x7cf0($gp) -> move $a1, $zero
+                 (0x4048d4, 0x0320f809, 0x8f998310),  # jalr $t9 -> lw $t9, -0x7cf0($gp)
+                 (0x4048d8, 0x00402025, 0x0320f809),  # move $a0, $v0 -> jalr $t9
+                 (0x4048dc, 0x8fbc0010, 0x00402025),  # lw $gp, 0x10($sp) -> move $a0, $v0
+                 (0x4048e0, 0xae020000, 0x8fbc0010),  # sw $v0, 0x0($s0) -> lw $gp, 0x10($sp)
+                 (0x4048e8, 0x1650fff3, 0x1650fff2),  # bne $s2, $s0, 0x4048b8 -> bne $s2, $s0, 0x4048b4
+                 (0x4048ec, 0x8f998460, 0xae02fffc),  # lw $t9, -0x7ba0($gp) -> sw $v0, -4($s0)
+                 (0x404c98, 0x00402025, 0x8e630030),  # move $a0, $v0 -> lw $v1, 0x30($s3): SETUP: the sample size
+                 (0x404c9c, 0x8f998354, 0x8e650050),  # lw $t9, -0x7cac($gp) -> lw $a1, 0x50($s3): and the rate
+                 (0x404ca4, 0x0320f809, 0x38630010),  # jalr $t9 -> xori $v1, $v1, 0x10
+                 (0x404ca8, 0x2405003d, 0x38a5ac44),  # addiu $a1, $zero, 0x3d -> xori $a1, $a1, 0xac44
+                 (0x404cac, 0x2406000a, 0x00a32825),  # addiu $a2, $zero, 0xa -> or $a1, $a1, $v1
+                 (0x404cb0, 0x8fbc0018, 0x14a00019),  # lw $gp, 0x18($sp) -> bnez $a1, 0x404d18: not 16 bits at 44100 Hz: 400
+                 (0x404cb4, 0x00002825, 0x2406000a),  # move $a1, $zero -> addiu $a2, $zero, 0xa: $a1 is 0 here
+                 (0x404cc0, 0x24440001, 0x2444000c),  # addiu $a0, $v0, 0x1 -> addiu $a0, $v0, 0xc: past timing_port=, without strchr
+                 (0x408774, 0x8f848020, 0x24030001),  # lw $a0, -0x7fe0($gp) -> addiu $v1, $zero, 1: rtp_setup with a stream open: no port, so SETUP answers 400
+                 (0x408778, 0x8f998058, 0x1000fff5),  # lw $t9, -0x7fa8($gp) -> b 0x408750
+                 (0x40877c, 0xafa600e0, 0x00008025))  # sw $a2, 0xe0($sp) -> move $s0, $zero
 # English labels renamed, as an iPod words them: Now Playing More's queue, which stock calls "Playlists"
 # (player_playlist, used nowhere else); the Library's plural categories; settings rows in title case
 # and plain words; the Lock screen help; and Baidu without its (BETA).
@@ -1313,6 +1564,11 @@ WEB = {
     ('"上传文件失败 \\"" + file.name + "\\" to \\"" + _path', '"Can\'t upload \\"" + file.name + "\\" to \\"" + data.formData.path'),
     ('"没有权限添加内容到\\""', '"Not allowed to add to \\""'), ('"新建文件夹"', '"New Folder"'),
     ('"没有权限移动内容到此目录 - \\""', '"Not allowed to move to \\""'), ('"当前已是顶级目录"', '"Already at the top folder"'),
+    # the breadcrumb: a folder's name is text there, as the listing's templates ({%=, which escapes) have it
+    ("""'<li data-path="' + subpath + '"><a style="cursor:pointer">' + components[i] + '</a></li>'""",
+     """'<li data-path="' + tmpl.encode(subpath) + '"><a style="cursor:pointer">' + tmpl.encode(components[i]) + '</a></li>'"""),
+    ("""'<li class="active">' + components[components.length - 1] + '</li>'""",
+     """'<li class="active">' + tmpl.encode(components[components.length - 1]) + '</li>'"""),
     ('//去掉后面的/', '// drop the trailing /'), ('//得到上一级目录，/结束', '// the parent folder, ending in /')],
   'usr/share/web/js/jquery.fileupload.js': [
     # q2cgi saves the multipart filename as sent. encodeURI turns spaces into literal %20 on the card.
@@ -1908,7 +2164,7 @@ def source_sha256():
     """Hash every build input, so a test run cannot silently use a stale output directory."""
     h = hashlib.sha256()
     manual = [ROOT/'docs/manual'/f for f in ('build.py', 'guide.html')]
-    for path in sorted([*(p for p in ROOT.glob('assets/**/*') if p.is_file()), *ROOT.glob('patch/*'),
+    for path in sorted([ROOT/'LICENSE', *(p for p in ROOT.glob('assets/**/*') if p.is_file()), *ROOT.glob('patch/*'),
                         *ROOT.glob('tools/*.py'), *ROOT.glob('tools/*.S'), *manual]):
         h.update(str(path.relative_to(ROOT)).encode() + b'\0')
         h.update(path.read_bytes())
@@ -1917,18 +2173,24 @@ def source_sha256():
 def dev_build():
     """The next --dev build number, past the untracked .build-number's and the one in the git directory
     every worktree of this checkout shares, so a second worktree's first build is not the first's V001i.
-    Each file is replaced whole; an empty or unreadable one (a power loss mid-write) counts as 0."""
+    Each file is replaced whole. A missing or malformed counter counts as 0. Other read errors stop the build."""
+    import fcntl
     counters = [ROOT/'.build-number']
     if (ROOT/'.git').exists():  # not an enclosing repo's, for a source archive unpacked inside one
-      try: counters.append(ROOT/run('git', '-C', ROOT, 'rev-parse', '--git-common-dir').strip()/'build-number')
-      except (OSError, subprocess.CalledProcessError): pass
+        common = run('git', '-C', ROOT, 'rev-parse', '--git-common-dir').strip()
+        counters.append(ROOT/common/'build-number')
     def read(counter):
         try: return int(counter.read_text())
-        except (OSError, ValueError): return 0
-    number = max(map(read, counters)) + 1
-    for counter in counters:
-        temp = counter.with_name(counter.name + '.tmp'); temp.write_text(f'{number}\n'); temp.replace(counter)
-    return number
+        except (FileNotFoundError, ValueError): return 0
+    # A stable sibling of the shared counter (the local one in a source archive) survives both replacements.
+    with counters[-1].with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        number = max(map(read, counters)) + 1
+        for counter in reversed(counters):
+            temp = counter.with_name(counter.name + '.tmp')
+            temp.write_text(f'{number}\n')
+            temp.replace(counter)
+        return number
 
 def j(addr): return 0x08000000 | addr >> 2  # MIPS j
 def jal(addr): return 0x0c000000 | addr >> 2  # MIPS jal
@@ -2106,9 +2368,21 @@ LOGO_HOOK = (b'   \tdisplay_logo /release/assets/default/raw/images/xx/logo.jpg\
         l=/{LOGO}
         cfg=/mnt/data/config.ini
         pick=/mnt/data/q2pod-theme.pick
+        bg=
+        if [ -f "$pick" ] && grep -q '^THEME_ID=.' "$cfg" 2>/dev/null; then
+            if grep -qx 'boot dark[[:space:]]*' "$pick"; then
+                bg=000000
+            elif [ ! -s "$pick.pair" ]; then
+                # One palette fixes the page. Match card_theme.c's background and page_half.
+                bg=$(awk '{{ sub(/\r$/, "") }}
+                    /^color bg #[0-9a-fA-F]+$/ && length($0) == 16 {{ bg=substr($0,11) }}
+                    END {{ print bg }}' "$pick")
+            fi
+        fi
         light=0
-        if [ -f "$pick" ] && grep -qx 'boot dark[[:space:]]*' "$pick" && grep -q '^THEME_ID=.' "$cfg" 2>/dev/null; then
-            light=0
+        if [ -n "$bg" ]; then
+            c=$((0x$bg))
+            light=$(( (c >> 16)*299 + ((c >> 8) & 255)*587 + (c & 255)*114 >= 125000 ))
         elif grep -qx LIGHT=1 "$cfg" 2>/dev/null; then
             light=1
         elif grep -qx LIGHT=2 "$cfg" 2>/dev/null; then
@@ -2169,8 +2443,10 @@ def patch_timezones(demo):
         struct.pack_into('<I', demo, off, new)
 
 FUNCTIONS = {
+ 'toolsSystemd': ('void', 'const char *'),
  '_create_vector': ('void *', 'const char *'),
  'vector_init': ('void', 'void *'),
+ 'exportPlayList': ('int', 'int, void *, void *'),
  '_vector_push_back': ('void', 'void *, ...'),
  'sqlite3_open': ('int', 'const char *, void **'),
  'sqlite3_close': ('int', 'void *'),
@@ -2200,6 +2476,7 @@ FUNCTIONS = {
  'label_resize_to_content': ('int', 'widget_t *, unsigned, unsigned, unsigned, unsigned'),  # Classic's toast (dialogs.c toast_paint)
  'stock_search': ('int', 'void *, event_t *'),
  'search_track_highlight_playing': ('int', 'widget_t *'),
+ 'artist_refresh_covers': ('int', 'widget_t *'),
  'get_albumcover_listsize': ('int', 'void'),  # the cover list's rows
  'local_songercover_task': ('int', 'int, int'),  # covers asked for the cover list's rows from a row on, a count
  'local_albumsmallcover_task': ('int', 'int, int'),
@@ -2233,6 +2510,7 @@ FUNCTIONS = {
  'edit_set_select': ('int', 'widget_t *, unsigned, unsigned'),
  'edit_set_cursor': ('int', 'widget_t *, unsigned'), 'edit_get_cursor': ('unsigned', 'widget_t *'),
  'text_edit_set_caret_visible': ('int', 'void *, int'),  # an edit's EDIT_MODEL
+ 'text_edit_width': ('unsigned', 'void *, const unsigned *, unsigned, unsigned, canvas_t *'),
  'widget_invalidate_force': ('int', 'widget_t *, void *'),
  'widget_animator_start': ('int', 'widget_animator_t *'),
  'widget_animator_prop_create': ('widget_animator_t *', 'widget_t *, unsigned, unsigned, int, const char *'),  # Home's Settings slide
@@ -2270,6 +2548,7 @@ FUNCTIONS = {
  'bidi_init': ('void *', 'void *, int, int, int'),
  'bidi_log2vis': ('int', 'void *, const unsigned *, unsigned'),
  'bidi_deinit': ('int', 'void *'),
+ 'fribidi_log2vis': ('int', 'const unsigned *, int, unsigned *, unsigned *, int *, int *, signed char *'),
  # A language pack's font for what no face has (script.c ringnav_font_glyph)
  'font_manager': ('font_manager_t *', 'void'),
  'font_manager_get_font': ('font_t *', 'font_manager_t *, const char *, unsigned'),  # (manager, a face's name, px): loaded once
@@ -2556,7 +2835,7 @@ FUNCTIONS = {
  'ab_x': ('int', 'int'),  # an A-B marker's x for a point (ringnav_ab_x)
  'getFormatString': ('int', 'const char *, char *, int'),  # a string's label in the language: key, out, size
  # Lyrics and cover search (onlinematch.c): demo's cJSON, a node's valuestring at +16
- 'cJSON_Parse': ('void *', 'const char *'), 'cJSON_Delete': ('void', 'void *'),
+ 'cJSON_Parse': ('void *', 'const char *'), 'cJSON_ParseWithOpts': ('void *', 'const char *, const char **, int'), 'cJSON_Delete': ('void', 'void *'),
  'cJSON_GetArraySize': ('int', 'void *'), 'cJSON_GetArrayItem': ('void *', 'void *, int'),
  'cJSON_GetObjectItem': ('void *', 'void *, const char *'),
  'online_getkeyword_info': ('void', 'char *'),  # stock's lyric keywords (0x600 bytes), copied under its lock
@@ -2571,12 +2850,26 @@ FUNCTIONS = {
  # Smart Wi-Fi (smart_wifi.c smart_poll): stock's Wi-Fi switch, a toggle of g_wififlag (its callers pass 1,
  # the background connect), the link and the queue's type
  'wifi_switch': ('int', 'int'),
+ 'synclink_string': ('void', 'void *, const char *'),
  'networkGetConnectStatus': ('int', 'void'),  # 0 no link (networkStop), above 0 connected
  'mclGetPlayType': ('int', 'void'),  # the queue's type: 2, 3, 0xf1 and 0xf2 stream (on_wm_timer_networkstatus)
  'dmrStopService': ('int', 'void'),  # netservice.c: the worker after a disconnect
+ # QPlay's queue (netservice.c ringnav_qplay_insert): its size, the waiting tracks put in at a place or dropped, a range taken out
+ 'dmrRenderQplayQueueSize': ('int', 'void'), 'dmrRenderQplayQueueInsert': ('void', 'int'), 'dmrRenderClearQPlayList': ('void', 'void'),
+ 'dmrRenderQplayQueueRemoveRange': ('void', 'int, int'),
 }
 # Local stock routines in the SHA-256-pinned V1.39 executable.
 PRIVATE_FUNCTIONS = {
+    'localmusic_album_on_timer': HOOKS['localmusic_album_on_timer'][0],
+    'localmusic_album_on_load_data': HOOKS['localmusic_album_on_load_data'][0],
+    'localmusic_artistinfo_on_timer': HOOKS['localmusic_artistinfo_on_timer'][0],
+    'localmusic_artistinfo_grid': HOOKS['localmusic_artistinfo_grid'][0],
+    'artist_refresh_covers': 0x4b05ac,
+    'localmusic_localclass_on_timer': HOOKS['localmusic_localclass_on_timer'][0],
+    'localmusic_localclass_row_bind': HOOKS['localmusic_localclass_row_bind'][0],
+    'localmusic_localclass_page_on_foreground': HOOKS['localmusic_localclass_page_on_foreground'][0],
+    'text_edit_width': 0x664870,
+    'synclink_string': 0x5b14d0,  # std::string(const char *), responseBrowseFolder's (netservice.c ringnav_text)
     'tools_fix_kana_combining_marks': HOOKS['tools_fix_kana_combining_marks'][0],
     'library_name_cmp_pinyin': 0x5d0808,
     'library_name_cmp': 0x5d1120,
@@ -2586,6 +2879,7 @@ PRIVATE_FUNCTIONS = {
     'quick_lock': HOOKS['quick_lock'][0],
     "playlist_rebuild": HOOKS['playlist_rebuild'][0],  # picker init and re-entry rebuild all rows
     "stock_search": 0x538bf4,
+    'tidal_collection_clear': HOOKS['tidal_collection_clear'][0],
     'playing_page_resume_timer': HOOKS['playing_page_resume_timer'][0],
     'search_load_results': HOOKS['search_load_results'][0],
     'search_dialog_on_foreground': HOOKS['search_dialog_on_foreground'][0],
@@ -2631,6 +2925,7 @@ PRIVATE_FUNCTIONS = {
     "jpeg_thumb": HOOKS['jpeg_thumb'][0],
 }
 GLOBALS = ['tidal_albuminfo_thread_run', 'tidal_collection_thread_run',  # 2: a Tidal list loaded
+           'addplaylists_flag',  # My Collection is choosing a playlist regardless of the selected tab
            'savestartbt', 'transposition', 'tidalfurlstart',  # a stream to start paused; 1 arms Now Playing's online tick (tidal.c app_start)
            'isFav_playing',  # Now Playing's heart on a 0xf1 track: 1 a favourite (tidal.c app_fav)
            'g_time_zone','g_playspeed_mode', 'g_time24h_flag', 'g_backlight_status', 'g_lockscreen_pageflag', 'g_testmode_flag',
@@ -2682,6 +2977,7 @@ CONTEXT_DATA = {'bt_showcoding': 4, 'bt_a2dp_direction': 4, 'g_memory_info': 347
                 # Streaming quality it will ask at, the id it copies and the mutex it copies it under
                 'tidalStreamingLevelNext': 4, 'tidalsongid': 1024, 'tidalmutex': 24,
                 'stTidalTracks': 16,  # a Tidal track list: total, limit, offset, its deque
+                'selection_collection': 4,  # My Collection's tab, 3 for Tracks
                 'g_pressdown_y': 4,  # the touch's start, the window manager's pointer-down writes it
                 'g_dropdown_menu_state': 4,  # Quick Settings: 1, 2 while it slides or follows a swipe, 3 open
                 # the lock screen's picture (SYSSET SCREENSAVERPATH) and the picker's list
@@ -2729,7 +3025,7 @@ FLAGS = ['--target=mipsel-linux-gnu','-march=mips32r2','-mabi=32','-mfp64',
          '-Wshadow','-Wimplicit-int-conversion','-Wconditional-uninitialized','-Wmissing-variable-declarations',
          '-Wvla','-Wundef']
 # navigation.c and the files split out of it (patch/navigation.h), each its own object, linked in this order.
-NAVIGATION = ['navigation.c', 'dialogs.c', 'marquee.c', 'theme_images.c', 'cover_blur.c', 'library_query.c', 'hires.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'card_layout.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'list_position.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'setup.c', 'settings_backup.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'glass.c', 'clock.c', 'queue_menu.c', 'playlist_range.c', 'np_marks.c', 'np_centred.c', 'rotate.c', 'raster.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'kb_cursor.c', 'typing.c', 'hangul.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'accent_pick.c', 'startup_pick.c', 'theme_pick.c', 'theme_memory.c', 'theme_fonts.c', 'theme_pictures.c', 'theme_motion.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'album_header.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c', 'centre_return.c', 'sound_panel.c', 'source.c', 'station.c']
+NAVIGATION = ['navigation.c', 'dialogs.c', 'marquee.c', 'theme_images.c', 'cover_blur.c', 'lock_glass.c', 'library_query.c', 'hires.c', 'theme_engine.c', 'playlists.c', 'classic_pages.c', 'home.c', 'np_bar.c', 'volume.c', 'smart_wifi.c', 'wifi_name.c', 'system.c', 'card_layout.c', 'usb_charge.c', 'tags.c', 'scrobble_ui.c', 'lastfm_link.c', 'library_lists.c', 'list_position.c', 'play_all.c', 'durations.c', 'library_scan.c', 'script.c', 'coverflow_position.c', 'ratings.c', 'scan_folders.c', 'scan_subfolder.c', 'folder_delete.c', 'battery.c', 'setup.c', 'settings_backup.c', 'np_lyrics.c', 'quick_settings.c', 'flat.c', 'glass.c', 'clock.c', 'queue_menu.c', 'playlist_range.c', 'np_marks.c', 'np_centred.c', 'rotate.c', 'raster.c', 'netservice.c', 'addon_bar.c', 'side_seek.c', 'language.c', 'kb_cursor.c', 'typing.c', 'hangul.c', 'bidi_text.c', 'card_theme.c', 'card_rules.c', 'sleep_row.c', 'shortcut_pick.c', 'accent_pick.c', 'startup_pick.c', 'theme_pick.c', 'theme_memory.c', 'theme_fonts.c', 'theme_pictures.c', 'theme_motion.c', 'name_sort.c', 'record_sort.c', 'album_sort.c', 'discs.c', 'album_header.c', 'window_split.c', 'bt_handover.c', 'bt_volume.c', 'btmeta.c', 'samplerate.c', 'albumskip.c', 'tag_split.c', 'playlist_repair.c', 'resume.c', 'row_layout.c', 'setting_edit.c', 'library_pages.c', 'settings.c', 'status_bar.c', 'now_playing.c', 'carousel.c', 'chapters_page.c', 'output_volume.c', 'ui_loop.c', 'input_gates.c', 'centre_return.c', 'sound_panel.c', 'source.c', 'station.c']
 
 def lastfm_app(out):
     """Q2 Pod's own Last.fm API pair, which scrobble.c takes for a card whose file has none, as
@@ -2757,13 +3053,23 @@ def compile_all(commands):  # pragma: no mutate block
     with concurrent.futures.ThreadPoolExecutor(int(os.getenv('Q2_JOBS', '4'))) as pool:
         list(pool.map(lambda command: run(*command), commands))
 
+# The payload's files that read what a server, an app or a song sends. Their functions that keep a char array have the
+# stack guard (docs/internals.md#stack-guard); the whole payload's would take 18 KB of its room, these take 7.5.
+GUARDED = {'addon.c', 'addon_library.c', 'addon_player.c', 'airplay.c', 'app_store.c', 'btmeta.c', 'card_rules.c', 'card_theme.c', 'chapters.c', 'coverflow_art.c',
+           'lastfm_link.c', 'lyrics.c', 'netupdate.c', 'onlinematch.c', 'playlist_repair.c', 'playlists.c', 'q2spot.c', 'scrobble.c', 'secrets.c', 'settings_backup.c',
+           'station.c', 'tag_split.c', 'tags.c', 'theme_pictures.c', 'tidal.c', 'xiph.c'}
+
+def guard(name):
+    """The payload file's flags for the stack guard, after FLAGS, which leave it off."""
+    return ['-fstack-protector'] if name in GUARDED else []
+
 def compile_payload(out):  # pragma: no mutate block
     """Compile and link the payload."""
     from peq import compile_common
     lastfm_app(out)
     extra = compile_common(out, out/'stock-demo')  # also writes the libc/libcstl imports navigation.c uses
     nav = [out/f'{name[:-2]}.o' for name in NAVIGATION]
-    compile_all(('clang', *FLAGS, '-I', out, '-c', ROOT/'patch'/name, '-o', o) for name, o in zip(NAVIGATION, nav))
+    compile_all(('clang', *FLAGS, *guard(name), '-I', out, '-c', ROOT/'patch'/name, '-o', o) for name, o in zip(NAVIGATION, nav))
     # A stock function used as a value takes its stub's address, not stock's, unless peq.py's STOCK_BY_ADDRESS names it.
     for o in [*nav, *extra]:
         for line in run('readelf','-rW',o).splitlines():
@@ -2779,14 +3085,27 @@ def compile_payload(out):  # pragma: no mutate block
         *[f'--undefined={name}' for _, name, _ in HOOKS.values()], f'--undefined={GRADIENT_LEAF[2]}', '--undefined=ringnav_lrc_open',
         '--undefined=ringnav_sort_numbers', '--undefined=ringnav_sort_copy', '--undefined=ringnav_sort_file', '--undefined=ringnav_listing_name',
         '--undefined=ringnav_listing_path', '--undefined=ringnav_listing_suffix', '--undefined=ringnav_playlist_row',
-        '--undefined=ringnav_find_cue',
+        '--undefined=ringnav_cover_name',
+        '--undefined=ringnav_cue_colon',
+        '--undefined=ringnav_find_cue', '--undefined=ringnav_row_number', '--undefined=edit_caret_width',
+        '--undefined=ringnav_name_150', '--undefined=ringnav_name_300',
+        '--undefined=addon_m3u_at', *[f'--undefined={e}' for _, e, *_ in M3U_IO],
+        '--undefined=ringnav_export',
+        '--undefined=ringnav_tidal_urls',
         f'--undefined={WM_PAINT_LEAF[2]}', f'--undefined={QUEUE_LEAF[2]}', f'--undefined={FONT_GLYPH_LEAF[2]}', '--undefined=ringnav_glyph_added', '--undefined=ringnav_audio_extension', '--undefined=ringnav_record_sort', '--undefined=start_mute', '--undefined=start_sleep', '--undefined=lock_clock_format', '--undefined=ringnav_genre_copy', '--undefined=ringnav_lyric_save', '--undefined=ringnav_lyric_drop', '--undefined=ringnav_cover_copy','--undefined=ringnav_folder_rm','--undefined=ringnav_bootmode', '--undefined=lockscreen_access','--undefined=lockscreen_dark','--undefined=ringnav_ts_read',
+        '--undefined=ringnav_text',
         '--undefined=ringnav_baidu_poll', '--undefined=ringnav_tidal_poll', '--undefined=ringnav_tidal_url', '--undefined=addon_m3u_dir', '--undefined=ringnav_m3u_name', *[f'--undefined={e}' for e in sorted({e for e, *_ in ICONV_CMD_CALLS})], '--undefined=ringnav_playlist_add', f'--undefined={COVERINFO_CALL[2]}',
+        '--undefined=ringnav_http_options',
+        '--undefined=ringnav_qplay_insert', '--undefined=ringnav_qplay_remove',
         '--undefined=coverflow_player_cover', '--undefined=coverflow_grid_cover', '--undefined=coverflow_album_cover', '--undefined=coverflow_folder_cover', '--undefined=headset_bt_init',
         '--undefined=headset_status_register', '--undefined=headset_bt_autolink', '--undefined=headset_bt_service', '--undefined=headset_bt_receive', '--undefined=headset_pair_prompt', '--undefined=headset_pair_code', '--undefined=btmeta_refresh', '--undefined=ringnav_scan_subfolder', *[f'--undefined={guard[2]}' for guard in PNG_GUARDS],
+        '--undefined=ringnav_transfer_open',
+        '--undefined=ringnav_airplay_start',
         *[f'--undefined={name}' for *_, name in WIFI_NAME_CALLS],
+        f'--undefined={WIFI_ROW_CALL[2]}',
         *nav,out/'trampoline.o',*extra,'-o',out/'patch.elf')
-    run('llvm-objcopy','-O','binary',out/'patch.elf',out/'patch.bin')
+    run('llvm-objcopy','-O','binary','-R','.data',out/'patch.elf',out/'patch.bin')
+    run('llvm-objcopy','-O','binary','-j','.data',out/'patch.elf',out/'patch.data')
     return symbols(out/'patch.elf')
 
 def check_layout(payload, ps):
@@ -2803,7 +3122,8 @@ def check_rootfs_size(size, stock_size):
                                    f'{ROOTFS_FREE_MIN - free:,} short of ROOTFS_FREE_MIN ({ROOTFS_FREE_MIN:,})')
 
 def patch_avrcp(out, daemon):
-    """V1.39 Now Playing attributes and playback position subscriptions."""
+    """V1.39 Bluetooth service replies, stream setup, Now Playing attributes and position subscriptions."""
+    from ipod import patch_word
     start, end = 0x3bf74, 0x3c260
     check(sha(daemon) == '75282531b4c8f7ad5bfaa41a50b5ed0ab0b4c0974136df13b456300f2a2da6ee',
           'Unexpected bluetoothd for GetItemAttributes')
@@ -2817,6 +3137,9 @@ def patch_avrcp(out, daemon):
     check(0 < len(code) <= end - start, 'GetItemAttributes outgrew its handler')
     data = bytearray(daemon)
     data[start:start + len(code)] = code
+    for edits, name in ((CODEC_RECORD, 'stored codec record'), (LINK_LOSS, 'link loss during setup'), (REPLY_SIZES, 'service reply size')):
+        for at, old, new in edits:
+            patch_word(data, at, old, new, name)
     def jump(pc, dest, op=0x10000000):
         return op | (((dest - pc - 4) // 4) & 0xffff)
     # Debug logging uses a3, the incoming length. Save it in the free word
@@ -2827,7 +3150,7 @@ def patch_avrcp(out, daemon):
                      jump(0x3c2a0, 0x3ec4c), 0x8fa7001c)
     obj = out/'btposition.o'
     payload = bytearray()
-    for name, start in [('disconnect', 0), ('subscribe', 0x100), ('tick', 0x500), ('change', 0x900)]:
+    for name, start in [('disconnect', 0), ('subscribe', 0x100), ('tick', 0x500), ('change', 0x900), ('elements', 0xd00), ('items', 0xf00)]:
         path = out/(name + '.bin')
         check('.rel.' + name not in run('readelf', '-rW', obj), name + ' needs relocation')
         run('llvm-objcopy', '-O', 'binary', '--only-section=.' + name, obj, path)
@@ -2853,39 +3176,67 @@ def patch_avrcp(out, daemon):
             (0x39c38, 0x8f8595b0, 0x27851be0),  # adapter: addiu a1,gp,0x1be0 for g_slist_free_full
             (0x3e930, 0x8e110000, jump(0x3e930, 0x3c260, 0x04110000)),
             (0x3e934, 0x9622002e, 0x8e110000),  # move lw s1 into delay slot
+            (0x39ac8, 0x24490009, 0x24040004),  # addiu $t1, $v0, 0x9 -> addiu $a0, $zero, 4: the settings a player says it has: four, the room on the stack
+            (0x39acc, 0x2463ffff, 0x2c690005),  # addiu $v1, $v1, -0x1 -> sltiu $t1, $v1, 5
+            (0x39ad0, 0x306300ff, 0x0089180a),  # andi $v1, $v1, 0xff -> movz $v1, $a0, $t1
+            (0x39ad4, 0x00694821, 0x24420008),  # addu $t1, $v1, $t1 -> addiu $v0, $v0, 8
+            (0x39ad8, 0x24420008, 0x00434821),  # addiu $v0, $v0, 0x8 -> addu $t1, $v0, $v1
+            (0x3e2c0, 0x10400018, 0x1040fff1),  # beqz $v0, 0x3e324 -> beqz $v0, 0x3e288: an event past the 13 a session has room for: none of ours
+            (0x3e270, 0x10920041, 0x1092003f),  # beq $a0, $s2, 0x3e378 -> beq $a0, $s2, 0x3e370
+            (0x3e370, 0x027e1821, 0x2fc2000e),  # addu $v1, $s3, $fp -> sltiu $v0, $fp, 14: and one refused
+            (0x3e374, 0x03c01025, 0x1040ffc4),  # move $v0, $fp -> beqz $v0, 0x3e288
+            (0x3e378, 0x24040001, 0x027e1821),  # addiu $a0, $zero, 0x1 -> addu $v1, $s3, $fp
+            (0x3e388, 0x00441004, 0x03c21004),  # sllv $v0, $a0, $v0 -> sllv $v0, $v0, $fp
+            (0x36b50, 0x8f828548, 0x278228e0),  # lw $v0, -0x7ab8($gp) -> addiu $v0, $gp, 0x28e0: GetElementAttributes' answer: elements
+            (0x36b5c, 0x2442ba14, 0),  # addiu $v0, $v0, -0x45ec -> nop
+            (0x3e538, 0x8f878548, 0x27872ae0),  # lw $a3, -0x7ab8($gp) -> addiu $a3, $gp, 0x2ae0: GetItemAttributes': items
+            (0x3e548, 0x24e7b90c, 0),  # addiu $a3, $a3, -0x46f4 -> nop
             (0x3d474, 0x34440106, 0x34440126),  # capability masks
             (0x3d488, 0x34422106, 0x34422126)]:
         check(struct.unpack_from('<I', data, offset)[0] == old, 'position hook mismatch')
         struct.pack_into('<I', data, offset, new)
-    append_payload(data, payload, 0x140000, len(payload), 'AVRCP position')
-    struct.pack_into('<I', data, segments(data)[-1][0] + 24, 5)
+    append_payload(data, payload, 0x140000, 'AVRCP position')
     return bytes(data)
 
 def compile_helper(out, cat, src, name, rels):
-    """Link patch/{src}.c and start.c as name against the stock rootfs's libraries rels."""
+    """Link patch/{src}.c and start.c as name against the stock rootfs's libraries rels, with the stack guard
+    (tools/thirdparty.py ARCH), whose value is ld.so's."""
     libs = []
-    for rel in rels:
+    for rel in [*rels, 'lib/ld-2.28.so']:
         libs.append(out/rel.rsplit('/', 1)[-1])
         libs[-1].write_bytes(cat(rel))
     objs = [out/f'{s}.o' for s in (src, 'start')]
     for o in objs:
         run('clang', *[f for f in FLAGS if f not in ('-mno-abicalls', '-G0')], '-mnan=2008', '-mabs=2008',
-            '-mabicalls', '-c', ROOT/'patch'/f'{o.stem}.c', '-o', o)
+            '-mabicalls', '-fstack-protector-strong', '-c', ROOT/'patch'/f'{o.stem}.c', '-o', o)
     run('ld.lld', '-m', 'elf32ltsmip', '-e', '__start', '--dynamic-linker', '/lib/ld-linux-mipsn8.so.1',
         '--image-base=0x400000', '-z', 'noexecstack', '--gc-sections', '-s', '--hash-style=sysv', '--build-id=none',
         *objs, *libs, '-o', out/name)
     return (out/name).read_bytes()
 
-def append_payload(image, payload, base, memsz, label):
-    """Map payload at base through the image's final PT_NULL header, R/W/X: payloads keep static state."""
+def append_payload(image, payload, base, label, state=None):
+    """Map payload at base through the image's final PT_NULL header, readable and executable, never writable.
+    Its static state, if any, is (address, initial bytes, size in memory): a second LOAD, writable and never
+    executable, for which PT_NOTE goes (Linux and MIPS's ld.so make no use of a program's) and the headers
+    after it move up one."""
     segs = segments(image)
     nulls = [(o,p) for o,p in segs if p[0] == 0]
     check(len(nulls) == 1 and nulls[0][0] == segs[-1][0], f'{label}: no final PT_NULL slot')
     check(all(p[2]+p[5] < base for _,p in segs if p[0] == 1), f'{label}: payload mapping overlaps')
-    off = (len(image)+65535)&~65535
-    image.extend(bytes(off-len(image)))
-    image.extend(payload)
-    struct.pack_into('<8I',image,nulls[0][0],1,off,base,base,len(payload),memsz,7,65536)
+    at, loads = nulls[0][0], [(base, payload, len(payload), 5)]
+    if state:
+        notes = [o for o,p in segs if p[0] == 4]
+        check(len(notes) == 1, f'{label}: no single PT_NOTE to replace')
+        check(base+len(payload) <= state[0] and state[0]%65536 == 0, f'{label}: state not on a 64 KB boundary past its payload')
+        image[notes[0]:at] = image[notes[0]+32:at+32]
+        at -= 32
+        loads.append((*state, 6))
+    for address, data, memsz, flags in loads:
+        off = (len(image)+65535)&~65535
+        image.extend(bytes(off-len(image)))
+        image.extend(data)
+        struct.pack_into('<8I',image,at,1,off,address,address,len(data),memsz,flags,65536)
+        at += 32
 
 TAG_C = 'usr/lib/libtag_c.so.2.0.1'
 TAG_C_SHA = 'b00f06c20b33b1238d095fcbcd9e9e04594e715b44e8a9e1a0aa9e3962e8b2b1'
@@ -2897,18 +3248,129 @@ def patch_m4b_cover(raw):
     image = bytearray(raw)
     base, site = 0x30000, 0x125ac
     payload = assemble('m4b_cover', base, f'-DBASE={base:#x}')[0]
-    append_payload(image, payload, base, len(payload), 'TagLib cover')
-    struct.pack_into('<I', image, segments(image)[-1][0] + 24, 5)  # immutable code/data
+    append_payload(image, payload, base, 'TagLib cover')
     patch_word(image, site, 0x1040004a, branch(0x10000000, site, base), 'TagLib M4A cover branch')
     return bytes(image)
 
 TAGLIB = 'usr/lib/libtag.so.2.0.1'
 TAGLIB_SHA = 'bed4f26432393acfe8d11bb089e5c03f9532c872b26863a0e7547395a7fecb84'
 
+def patch_lengths(image):
+    """TagLib's readers of a DSDIFF, a WavPack, a FLAC, a FLAC or Ogg comment and an MP4 item, 30 words. All but the FLAC's took
+    a length from the file that led back to bytes it had read: a chunk of negative size, a block whose size wraps to 0, a
+    field whose length wraps the position, a data atom under its own 16 bytes, whose rest read as all that follows. So a
+    file of a few bytes or KB never ended, or filled RAM with copies. Files with true lengths read as before."""
+    from ipod import patch_word
+    # DSDIFF::File::read, the root's loop, then DST's, PROP's and DIIN's: tell() + size is under the end. The high halves
+    # are ORed, not added, and compared unsigned, so a negative size is past any end. ponytail: in a file over 4 GB the OR
+    # can be under the sum, and a size that ends past the file is then met at the file's end instead.
+    for at, old, new in ((0x10155c, 0x00759021, 0x00759025), (0x101570, 0x00529021, 0x00529025),  # or s2,v1,s5; or s2,v0,s2
+                         (0x101ee4, 0x02c32021, 0x02c32025), (0x101eec, 0x00641821, 0x00641825),  # or a0,s6,v1; or v1,v1,a0
+                         (0x101ef0, 0x03c3202a, 0x03c3202b),                                      # sltu a0,s8,v1
+                         (0x102148, 0x02832021, 0x02832025), (0x102150, 0x00641821, 0x00641825), (0x102154, 0x03c3202a, 0x03c3202b),
+                         (0x102714, 0x02c32021, 0x02c32025), (0x10271c, 0x00641821, 0x00641825), (0x102720, 0x03c3202a, 0x03c3202b)):
+        patch_word(image, at, old, new, 'DSDIFF chunk: its size is never negative')
+    # WavPack::Properties::read: a block with no samples went on to the next before its size was checked. The check is
+    # first now, blockSize - 24 under 1 MB, which stock had 23 bytes lower: two words fewer make room for the move.
+    for at, old, new in ((0xbf014, 0x1220ffb4, 0x8fa30030),                                    # lw v1,48(sp)
+                         (0xbf01c, 0x8fa30030, 0x2464ffe8), (0xbf020, 0x2471ffe8, 0x00041d02),  # addiu a0,v1,-24; srl v1,a0,20
+                         (0xbf024, 0x3c03000f, 0x14600042), (0xbf028, 0x3463ffe9, 0x8fa30044),  # bnez v1,0xbf130; lw v1,68(sp)
+                         (0xbf02c, 0x0223182b, 0x1220ffae), (0xbf030, 0x1060003f, 0x00808825),  # beqz s1,0xbeee8; move s1,a0
+                         (0xbf034, 0x8fa30044, 0)):
+        patch_word(image, at, old, new, 'WavPack block: its size is checked first')
+    # FLAC::File::scan: Shanling's leaves the blocks from one over half the free memory unread, and the file valid. As the
+    # first block, its STREAMINFO of 34 bytes, that left read() to use a block that isn't there. Over 4 KB it is no FLAC now.
+    for at, old, new in ((0xb90a8, 0x16e0ffdc, 0x16e0ffdb), (0xb90ac, 0x8f9983cc, 0x2602ffff),  # bnez s7,0xb9018; addiu v0,s0,-1
+                         (0xb90b0, 0x1200ffdb, 0x2c421000), (0xb90b4, 0x00002825, 0x1040ffd8)):  # sltiu v0,v0,4096; beqz v0,0xb9018
+        patch_word(image, at, old, new, 'FLAC: its first block is 1 to 4096 bytes')
+    # Ogg::XiphComment::parse: the field just cut from the block is as long as its length says, or it is the last
+    patch_word(image, 0x92ebc, 0x02402025, 0x02602025, "Xiph comment: the field's own size")  # move a0,s3
+    patch_word(image, 0x92ec0, 0x0050102b, 0x0051102b, 'Xiph comment: under its length')       # sltu v0,v0,s1
+    # MP4::ItemFactory::parseData2, a data atom's text: length - 16, now 0 when that is negative. The room is the call after
+    # it, stock's second copy of the one a name atom's text goes through (0xefbf4): the arguments go to the first.
+    for at, old, new in ((0xefcd0, 0x26060010, 0x28e20000), (0xefcd4, 0x02402825, 0x0002380b),  # slti v0,a3,0; movn a3,zero,v0
+                         (0xefcd8, 0x0320f809, 0x02402825), (0xefcdc, 0x02a02025, 0x1000ffc5),  # move a1,s2; b 0xefbf4
+                         (0xefce0, 0x8fbc0010, 0x26060010)):                                    # addiu a2,s0,16
+        patch_word(image, at, old, new, 'MP4 data atom: no text under 16 bytes')
+
+# The DLNA library reads requests from the network as root, inside demo: each of these ended the UI, or wrote past a buffer
+# (docs/internals.md#dlna-requests).
+DLNA = 'usr/lib/libdmr.so'
+DLNA_SHA = 'ab84f9a9ef558917d4f277ed8608cf91d650b6a7ce114e061d4d46ae8920ef3c'
+DLNA_REQUESTS = (
+    # JSON strings (cJSON): a backslash at the end of the text is refused, and an escape without its four digits is no longer stepped over, closing quote and all
+    (0xec184, 0x00000000, 0x8fc20018),  # nop -> lw $v0, 0x18($fp)
+    (0xec188, 0x8fc20018, 0x80430000),  # lw $v0, 0x18($fp) -> lb $v1, 0x0($v0)
+    (0xec18c, 0x24420001, 0x10600010),  # addiu $v0, $v0, 0x1 -> beqz $v1, 0xec1d0: the text ends after a backslash: no string
+    (0xec190, 0xafc20018, 0x24420001),  # sw $v0, 0x18($fp) -> addiu $v0, $v0, 0x1
+    (0xec198, 0x00000000, 0xafc20018),  # nop -> sw $v0, 0x18($fp)
+    # parse_hex4 leaves $a0 pointing to the first digit. Clear it on each bad digit so a valid
+    # \u0000 still advances to the last digit, even though both cases return zero in $v0.
+    (0xebd78, 0x00000000, 0x00002025),  # move $a0, $zero
+    (0xebe80, 0x00000000, 0x00002025),  # move $a0, $zero
+    (0xebf88, 0x00000000, 0x00002025),  # move $a0, $zero
+    (0xec090, 0x00000000, 0x00002025),  # move $a0, $zero
+    (0xec348, 0x8fc20018, 0x10800002),  # beqz $a0, 0xec354
+    (0xec34c, 0x24420004, 0x24820003),  # addiu $v0, $a0, 3
+    (0xec408, 0x8fc20018, 0x10800002),  # beqz $a0, 0xec414 (second half of a surrogate pair)
+    (0xec40c, 0x24420006, 0x24820003),  # addiu $v0, $a0, 3
+    # npupnp's answer_to_connection: a request's body ends at 2,048,000 bytes, the size the library is set to, where std::string's own 1 GB was the limit
+    (0x1527f4, 0x3c023fff, 0x3c02001f),  # lui $v0, 0x3fff -> lui $v0, 0x1f
+    (0x152f3c, 0x3442ffff, 0x34424000),  # ori $v0, $v0, 0xffff -> ori $v0, $v0, 0x4000
+    (0x1538f0, 0x8f848034, 0x1000fc80),  # lw $a0, -0x7fcc($gp)   -> b 0x152af4: MHD_NO, which closes the connection
+    (0x1538f4, 0x8f99c4bc, 0x00008825),  # lw $t9, -0x3b44($gp)   -> move $s1, $zero
+    # npupnp's queryvalues_cb: an argument without a value is skipped
+    (0x154324, 0x10800069, 0x10e00069),  # beqz $a0, 0x1544cc -> beqz $a3, 0x1544cc
+    # expat: no document has a DTD, as SOAP's and DIDL-Lite's never do: the keyword DOCTYPE has a byte no XML can hold
+    (0x267994, 0x54434f44, 0x54434f01),  # ? -> .word 0x54434f01
+    # parseDmrMetaData: metadata without an item is refused as text that is no XML is, and an item without a <res> has no length
+    (0xfac3c, 0x27c200b0, 0x8fc200bc),  # addiu $v0, $fp, 0xb0 -> lw $v0, 0xbc($fp)
+    (0xfac40, 0x2442000c, 0x8fc300c0),  # addiu $v0, $v0, 0xc -> lw $v1, 0xc0($fp)
+    (0xfac44, 0x00002825, 0x1043fffa),  # move $a1, $zero -> beq $v0, $v1, 0xfac30
+    (0xfac4c, 0x8f8299cc, 0x10000004),  # lw $v0, -0x6634($gp)   -> b 0xfac60
+    (0xfb180, 0x8fc20018, 0x8fc30018),  # lw $v0, 0x18($fp) -> lw $v1, 0x18($fp)
+    (0xfb184, 0x24420088, 0x8c620088),  # addiu $v0, $v0, 0x88 -> lw $v0, 0x88($v1)
+    (0xfb188, 0x00002825, 0x8c63008c),  # move $a1, $zero -> lw $v1, 0x8c($v1)
+    (0xfb18c, 0x00402025, 0x10430075),  # move $a0, $v0 -> beq $v0, $v1, 0xfb364
+    (0xfb190, 0x8f82a5ec, 0),  # lw $v0, -0x5a14($gp)   -> nop
+    (0xfb198, 0x041114ef, 0),  # bal 0x100558 -> nop
+    # std::stoi: what strtol gives, where text without digits and a number out of range threw past every handler
+    (0xa2228, 0x14620006, 0x10000006),  # bne $v1, $v0, 0xa2244 -> b 0xa2244
+    (0xa229c, 0x10400006, 0x10000006),  # beqz $v0, 0xa22b8 -> b 0xa22b8
+    # QPlay's tracks: a field that is missing or is no text is left empty
+    (0xf10dc, 0xafc20028, 0x00402025),  # sw $v0, 0x28($fp) -> move $a0, $v0
+    (0xf10e4, 0x8fc40028, 0x10400014),  # lw $a0, 0x28($fp) -> beqz $v0, 0xf1138
+    (0xf110c, 0x8fc20058, 0x8c430010),  # lw $v0, 0x58($fp) -> lw $v1, 0x10($v0)
+    (0xf1110, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf1138
+    (0xf1168, 0x8fc2002c, 0x8c430010),  # lw $v0, 0x2c($fp) -> lw $v1, 0x10($v0)
+    (0xf116c, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf1194
+    (0xf11c4, 0x8fc20030, 0x8c430010),  # lw $v0, 0x30($fp) -> lw $v1, 0x10($v0)
+    (0xf11c8, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf11f0
+    (0xf1220, 0x8fc20034, 0x8c430010),  # lw $v0, 0x34($fp) -> lw $v1, 0x10($v0)
+    (0xf1224, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf124c
+    (0xf127c, 0x8fc20038, 0x8c430010),  # lw $v0, 0x38($fp) -> lw $v1, 0x10($v0)
+    (0xf1280, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf12a8
+    (0xf12d8, 0x8fc2003c, 0x8c430010),  # lw $v0, 0x3c($fp) -> lw $v1, 0x10($v0)
+    (0xf12dc, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf1304
+    (0xf1334, 0x8fc20040, 0x8c430010),  # lw $v0, 0x40($fp) -> lw $v1, 0x10($v0)
+    (0xf1338, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf1360
+    (0xf1390, 0x8fc20044, 0x8c430010),  # lw $v0, 0x44($fp) -> lw $v1, 0x10($v0)
+    (0xf1394, 0x8c430010, 0x10600009),  # lw $v1, 0x10($v0) -> beqz $v1, 0xf13bc
+)
+
+def patch_dlna(raw):
+    from ipod import patch_word
+    check(sha(raw) == DLNA_SHA, 'Unexpected DLNA library')
+    image = bytearray(raw)
+    for at, old, new in DLNA_REQUESTS:
+        patch_word(image, at, old, new, 'DLNA request')
+    return bytes(image)
+
 def patch_id3_frames(raw):
-    """TagLib's ID3v2 reader, three words. A zero-size frame is kept and the tag goes on past it (stock returned at
-    the frame's size check, and again at its size-zero check). A v2.2 PIC converted to APIC keeps its payload size
-    less 4, so its 10-byte v2.4 header plus that size is the 6-byte header plus payload on disk."""
+    """TagLib's tag readers, nine words. ID3v2, five: a zero-size frame is kept and the tag goes on past it (stock returned at
+    the frame's size check, and again at its size-zero check), and the frames inside a chapter aren't read. A v2.2 PIC converted to APIC keeps its payload size
+    less 4, so its 10-byte v2.4 header plus that size is the 6-byte header plus payload on disk. APEv2, four: a tag
+    over 30 MB is none, the size over which Shanling's TagLib skips an ID3v2 one, as it is read into RAM whole."""
     from ipod import patch_word
     check(sha(raw) == TAGLIB_SHA, 'Unexpected TagLib library')
     image = bytearray(raw)
@@ -2918,6 +3380,17 @@ def patch_id3_frames(raw):
     # wraps its size, and the cursor still lands on the next frame.
     # In AttachedPictureFrameV22's constructor (0x704cc): move $a1, $v0, frameSize() into the APIC's setFrameSize
     patch_word(image, 0x705d4, 0x00402825, 0x2445fffc, 'ID3v2 converted PIC: size less 4, its v2.2 header is 6 bytes')
+    # ChapterFrame's and TableOfContentsFrame's parseFields read the frames inside by the call that read them, so a chapter in
+    # a chapter in a chapter took demo's stack to its end. Their return for too few bytes left is now always taken, as
+    # nothing asks TagLib for a chapter (chapters.c has ffmpeg's): bnez v0 is b.
+    patch_word(image, 0x83ff0, 0x1440ffa3, 0x1000ffa3, 'ID3v2 chapter: no frames inside')
+    patch_word(image, 0x87550, 0x1440ff70, 0x1000ff70, 'ID3v2 table of contents: no frames inside')
+    # APE::Tag::read (0x9d344) goes on when Footer::size(), 32, is under the footer's tagSize, in $v0 here. Now when
+    # tagSize - 33 is under 30 MB, unsigned: the call's lw, jalr, delay slot and sltu make room, as 32 is a constant.
+    for at, old, new in ((0x9d440, 0x8f998f5c, 0x2442ffdf), (0x9d444, 0x0320f809, 0x3c0301e0),  # addiu v0,v0,-33; lui v1,0x1e0
+                         (0x9d448, 0x00408825, 0x0043102b), (0x9d44c, 0x0051102b, 0)):           # sltu v0,v0,v1; nop
+        patch_word(image, at, old, new, 'APEv2 tag: 30 MB at most')
+    patch_lengths(image)
     return bytes(image)
 
 def assemble(src, base, *defines):
@@ -2930,6 +3403,20 @@ def assemble(src, base, *defines):
         run('ld.lld', '-m', 'elf32ltsmip', f'-Ttext={base:#x}', '-e', f'{base:#x}', d/'s.o', '-o', d/'s.elf')
         run('llvm-objcopy', '-O', 'binary', '-j', '.text', d/'s.elf', d/'s.bin')
         return (d/'s.bin').read_bytes(), symbols(d/'s.elf')
+
+CSTL = 'usr/lib/libcstl.so.2.2.0'
+
+def patch_deque(raw):
+    """V1.39's deque_size and deque_at, each a leaf in its original slot."""
+    check(sha(raw) == '91d6c02ceb93bea8eb1a7e980668223bdb89e8eadfb19ea15fb0b0ad73ae615a',
+          'Unexpected libcstl')
+    code, syms = assemble('deque', 0x10000)
+    split = syms['deque_at'] - 0x10000
+    image = bytearray(raw)
+    for start, end, body in ((0x391f4, 0x39284, code[:split]), (0x3ab04, 0x3abbc, code[split:])):
+        check(0 < len(body) <= end-start, 'Deque patch exceeds its slot')
+        image[start:end] = body.ljust(end-start, b'\0')
+    return bytes(image)
 
 def patch_pthres(raw):
     """V1.39 tslib: keep the last point and press in each reader, so a screen tap can't release the wheel."""
@@ -2944,6 +3431,48 @@ def patch_pthres(raw):
     # read: base the three .bss accesses (0xbe0..0xbe8) on s4, the instance.
     for at, reg in ((0x86c, 21), (0x874, 23), (0x87c, 22)):
         struct.pack_into('<I', image, at, 0x26800000 | reg << 16 | ((24 - 0xbe0) & 0xffff))
+    return bytes(image)
+
+# SyncLink's servers, over Wi-Fi (libWL.so) and Bluetooth (libSL.so): a message's 12-byte header gives the length of what follows, which
+# each takes memory for before it comes. 1 MiB or more is refused now: a request holds names and numbers. A lost connection also emptied the
+# list of messages, but not the list of events that each take one from it (docs/internals.md#synclink-messages).
+SYNCLINK_LIBRARIES = {
+    'usr/lib/libWL.so': ('c0cc848ab3121904f20dca7ba25d91a7103130be45a232385bff327c8ab99d30', (
+        (0x3230, 0xba320004, 0x8e220010),  # swr $s2, 0x4($s1) -> lw $v0, 0x10($s1): recvMsgFun, a header read whole: the length of what follows it
+        (0x3234, 0x8a220013, 0x3c030010),  # lwl $v0, 0x13($s1) -> lui $v1, 0x10
+        (0x3238, 0x9a220010, 0x0043182b),  # lwr $v0, 0x10($s1) -> sltu $v1, $v0, $v1
+        (0x323c, 0x2444000c, 0x1060ffee),  # addiu $a0, $v0, 0xc -> beqz $v1, 0x31f8: 1 MiB or more: stock's end for a lost connection
+        (0x3240, 0xaa240003, 0x2444000c),  # swl $a0, 0x3($s1) -> addiu $a0, $v0, 0xc
+        (0x3390, 0x8a220013, 0x1000ffa7),  # lwl $v0, 0x13($s1) -> b 0x3230: a header that came in one read: the same check
+        (0x4588, 0x0320f809, 0))),  # jalr $t9 -> nop: handleProbufMsgEv, a lost connection: clearSockMsgList left out
+    'usr/lib/libSL.so': ('abebb75dbe7dd9da27c1b658d0bcf23f92d6949f2de791216e7da064aeff1da4', (
+        (0x19670, 0x0320f809, 0),  # jalr $t9 -> nop: BleThreadFun, a lost connection: clearSockMsgList left out
+        (0x1b040, 0xba170004, 0x8e040010),  # swr $s7, 0x4($s0) -> lw $a0, 0x10($s0): recvBleMsg, a header read whole: the length
+        (0x1b044, 0x8a040013, 0x3c020010),  # lwl $a0, 0x13($s0) -> lui $v0, 0x10
+        (0x1b04c, 0x9a040010, 0x0082102b),  # lwr $a0, 0x10($s0) -> sltu $v0, $a0, $v0
+        (0x1b050, 0x2484000c, 0x104000b0),  # addiu $a0, $a0, 0xc -> beqz $v0, 0x1b314: the message is dropped
+        (0x1b054, 0xaa040003, 0x2484000c),  # swl $a0, 0x3($s0) -> addiu $a0, $a0, 0xc
+        (0x1b1c8, 0x8a24000b, 0x3c040010),  # lwl $a0, 0xb($s1) -> lui $a0, 0x10: a header at the start of a write: its length, read once
+        (0x1b1d8, 0x9a240008, 0x9a220008),  # lwr $a0, 0x8($s1) -> lwr $v0, 0x8($s1)
+        (0x1b1dc, 0x9a220008, 0x0044202b),  # lwr $v0, 0x8($s1) -> sltu $a0, $v0, $a0
+        (0x1b1e0, 0x8f998348, 0x10800087),  # lw $t9, -0x7cb8($gp)   -> beqz $a0, 0x1b400
+        (0x1b1e4, 0x2484000c, 0x8f998348),  # addiu $a0, $a0, 0xc -> lw $t9, -0x7cb8($gp)
+        (0x1b1e8, 0xaa040003, 0x2444000c),  # swl $a0, 0x3($s0) -> addiu $a0, $v0, 0xc
+        (0x1d850, 0xba320004, 0x8e220010),  # swr $s2, 0x4($s1) -> lw $v0, 0x10($s1): recvBlueMsg, as libWL.so's
+        (0x1d854, 0x8a220013, 0x3c030010),  # lwl $v0, 0x13($s1) -> lui $v1, 0x10
+        (0x1d858, 0x9a220010, 0x0043182b),  # lwr $v0, 0x10($s1) -> sltu $v1, $v0, $v1
+        (0x1d85c, 0x2444000c, 0x1060ffee),  # addiu $a0, $v0, 0xc -> beqz $v1, 0x1d818
+        (0x1d860, 0xaa240003, 0x2444000c),  # swl $a0, 0x3($s1) -> addiu $a0, $v0, 0xc
+        (0x1d9b0, 0x8a220013, 0x1000ffa7),  # lwl $v0, 0x13($s1) -> b 0x1d850
+        (0x1e054, 0x0320f809, 0))),  # jalr $t9 -> nop: handleRfcommEventEv
+}
+def patch_synclink(raw, path):
+    from ipod import patch_word
+    digest, words = SYNCLINK_LIBRARIES[path]
+    check(sha(raw) == digest, f'Unexpected {path}')
+    image = bytearray(raw)
+    for at, old, new in words:
+        patch_word(image, at, old, new, 'SyncLink message')
     return bytes(image)
 
 def dac_no_boost(module):
@@ -2981,6 +3510,28 @@ def patch_dac_filter(raw):
     # .rel.text.unlikely: one HI16/LO16 pair against .bss and four R_MIPS_NONE.
     image[0x6a3c:0x6a6c] = struct.pack('<4I', 0x38, 0x1205, 0x40, 0x1206).ljust(48, b'\0')
     return bytes(image)
+
+SHAIRPORT = 'usr/bin/shairport'
+
+def airplay_words(raw, words, purpose):
+    """The AirPlay receiver with these instructions, (address, stock's, new), changed."""
+    from ipod import patch_word
+    image = bytearray(raw)
+    for at, old, new in words:
+        patch_word(image, at, old, new, purpose)
+    return bytes(image)
+
+def patch_airplay_items(raw):
+    """Stock's AirPlay receiver: no item of a sender's song information is longer than what was sent: tools/airplay_items.S."""
+    check(sha(raw) == '9c8a98d65fd07467f5ded4c5a9b17146cd7299ad21c1a06137c6728eb960dc89', 'Unexpected AirPlay receiver')
+    raw = airplay_words(raw, AIRPLAY_REQUESTS, 'AirPlay request')
+    start, end = 0x5010, 0x5090  # loaded at 0x400000
+    raw = airplay_words(raw, AIRPLAY_FRAMES, 'AirPlay sound packet')
+    code = assemble('airplay_items', 0x400000+start, f'-DBASE={0x400000+start:#x}')[0]
+    raw = airplay_words(raw, AIRPLAY_SETUP, 'AirPlay session')
+    check(len(code) <= end-start, 'AirPlay item patch exceeds its slot')
+    raw = airplay_words(raw, AIRPLAY_QUERIES, 'AirPlay name query')
+    return raw[:start] + code.ljust(end-start, b'\0') + raw[end:]
 
 def patch_msc_remove(raw):
     """V1.39's SD and SDIO slots: one unbound leaves the driver's list before it is freed, so it can be bound again."""
@@ -3020,7 +3571,7 @@ def patch_aic_clocks(raw):
 
 def bt_silence():
     """tools/bt_silence.S linked at BT_SILENCE: its bytes and symbols."""
-    return assemble('bt_silence', BT_SILENCE, f'-DBUDGET={BT_SILENCE_SAMPLES}')
+    return assemble('bt_silence', BT_SILENCE, f'-DBUDGET={BT_SILENCE_SAMPLES}', f'-DSTATE={BT_SILENCE_STATE:#x}')
 
 def patch_bt_receive(raw):
     """Mute the jacks over bluealsa-aplay's idle close and reopen."""
@@ -3028,15 +3579,17 @@ def patch_bt_receive(raw):
     check(sha(raw) == 'b23d32462cf3a8537ae257349b25934ace806fefb08710151b6505eeb3320b3a',
           'Unexpected bluealsa-aplay')
     image = bytearray(zero_pdr(raw, BLUEALSA_APLAY))
-    base = 0x420000
-    code, syms = assemble('bt_receive', base, f'-DSILENCE_BYTES={BT_RECEIVE_BYTES}')
-    append_payload(image, code, base, len(code) + BT_RECEIVE_BYTES, 'bluealsa-aplay')
+    base, state = 0x420000, 0x430000
+    code, syms = assemble('bt_receive', base, f'-DSILENCE_BYTES={BT_RECEIVE_BYTES}', f'-DSTATE={state:#x}')
+    # held (-1: no jack held), then the silence from the next 16 bytes on
+    append_payload(image, code, base, 'bluealsa-aplay', (state, struct.pack('<i', -1), 16 + BT_RECEIVE_BYTES))
     patch_word(image, 0x406948, jal(0x409020), jal(syms['idle']), 'Bluetooth receiver idle close')
     patch_word(image, 0x406b88, jal(0x4092d0), jal(syms['ready']), 'Bluetooth receiver PCM ready')
     return bytes(image)
 
+# Keep the AAC sender's pause offsets in both RTP fields, as in 2.1.3 (docs/internals.md).
 def patch_bluealsa(raw):
-    """The A2DP Sink left to -p, DROP's flush in the control thread, and silence through a skip."""
+    """Leave the A2DP sink to -p, flush DROP, bridge skips and suspend on a long pause."""
     from ipod import patch_word
     image = bytearray(raw)
     address, old, new = BT_SINK_DEFAULT
@@ -3050,14 +3603,19 @@ def patch_bluealsa(raw):
     drop, dsym = assemble('bt_drop', BT_DROP_PAYLOAD, f'-DCALLERS={callers}')
     check(len(drop) <= BT_SILENCE - BT_DROP_PAYLOAD, 'Bluetooth DROP payload too long')
     code, sym = bt_silence()
+    check(len(code) <= BT_SUSPEND - BT_SILENCE, 'Bluetooth silence payload too long')
+    suspend, ssym = assemble('bt_suspend', BT_SUSPEND)
     payload = drop.ljust(BT_SILENCE - BT_DROP_PAYLOAD, b'\0') + code
-    append_payload(image, payload, BT_DROP_PAYLOAD, len(payload), 'bluealsa')
+    payload = payload.ljust(BT_SUSPEND - BT_DROP_PAYLOAD, b'\0') + suspend
+    append_payload(image, payload, BT_DROP_PAYLOAD, 'bluealsa', (BT_SILENCE_STATE, bytes(8), 8))
     struct.pack_into('<2I', image, fileoff(raw, BT_DROP), j(dsym['drop']), 0)
     # Never flush the new track's FIFO from this asynchronously handled signal.
     struct.pack_into('<2I', image, fileoff(raw, BT_DROP_HANDLER), j(dsym['reset']), 0)
     for address, old, op, target in BT_SILENCE_SITES:
         new = {'j': j, 'jal': jal}[op](sym[target]) if op else target
         patch_word(image, address, old, new, 'Bluetooth silence site')
+    for address, old, target in BT_SUSPEND_SITES:
+        patch_word(image, address, old, j(ssym[target]), 'Bluetooth suspend site')
     return bytes(image)
 
 STOCK_VERSION = 'V1.39'
@@ -3552,6 +4110,34 @@ def patch_listing_strings(data, lw, syms, ps):  # pragma: no mutate block
             j(loop), gp)
     struct.pack_into(f'<{len(code)}I', data, fileoff(data, start + 8), *code)
 
+def patch_m3u_import(data, lw, ps):
+    """Parse each file before checkPlayListByName can lead to a deletion."""
+    from ipod import branch, patch_word
+    first, reload, result, parse, songs, advance = M3U_IMPORT
+    call, gp = 0x0320f809, 0x8fbc0010
+    check_words(data, first, (lw['deque_at'], 0x02802825, call, 0x02202025, gp, lw['checkPlayListByName']),
+                'playlist file lookup')
+    check_words(data, advance, (lw['load_localclass_list'], 0x3404f00b, 0x0411eb24, 0x26940001),
+                'playlist reload and next file')
+    # Pass s1 (files), s4 (index) to the checked lookup. A null row skips this file.
+    struct.pack_into('<4I', data, fileoff(data, first), 0x02802825, jal(ps['addon_m3u_at']),
+                     0x02202025, branch(0x10400000, first + 12, advance))
+    # Reloading the headers here would empty tools_pdeq_directory. Our create queries the
+    # database itself. Keep the reload after the songs, and on failure before stock's exit.
+    patch_word(data, reload, 0x0411eb5d, 0, 'keep the parsed songs through playlist creation')
+    patch_word(data, result, branch(0x16a20000, result, parse), branch(0x10000000, result, parse),
+               'check the playlist id in place of the second parse')
+    check_words(data, parse, (lw['deque_at'], 0x02802825, call, 0x02202025, gp, lw['toolsParseM3u8Format'],
+                              0x8f92a95c, call, 0x8c44000c, gp, lw['deque_size']), 'playlist parse and song count')
+    # s5 is the new id. Load s2 (the address of tools_pdeq_directory) in the delay slot.
+    struct.pack_into('<6I', data, fileoff(data, parse), branch(0x06a10000, parse, songs), 0x8f92a95c,
+                     jal(ps['ringnav_localclass']), 0x3404f00b, j(result + 8), gp)
+    for name, entry, *calls in M3U_IO:
+        for at in calls:
+            offset = {'fseek': 12, 'fopen': 16}.get(name, 4)
+            check(word(data, at - offset) == lw[name], f'playlist parser: expected {name}')
+            patch_word(data, at, call, jal(ps[entry]), f'playlist parser: check {name}')
+
 def patch_row_count(data, lw, size, body, back, slot, arg, index, saved):  # pragma: no mutate block
     """Only the destination grows. Save the source size once, then loop to the comparison."""
     from ipod import branch, patch_word
@@ -3684,10 +4270,11 @@ def patch_deque_strings(data, lw):  # pragma: no mutate block
         check(start + len(code)*4 <= resume, 'deque string copies overrun their block')
         struct.pack_into(f'<{len(code)}I', data, fileoff(data, start), *code)
 
-def patch_library_rows(data, lw):  # pragma: no mutate block
-    """Borrow SQLite's text until _deque_push_back copies the row at sp+24."""
+def patch_library_rows(data, lw, ps):  # pragma: no mutate block
+    """Borrow SQLite's text through the push and read the numbers with ringnav_row_number."""
     from ipod import branch, inc
     call, gp, store_id = 0x0320f809, 0x8fbc0010, 0xafa20018
+    number = jal(ps['ringnav_row_number'])
     first = 24 + inc('REC_NAME')
     for start, resume, release, reg, columns in ROW_STRINGS:
         song = columns[0] != 0
@@ -3703,7 +4290,7 @@ def patch_library_rows(data, lw):  # pragma: no mutate block
                      call, 0x02202025, gp, *get_id, 0x8e050004, gp)
             order = (0, 1, 3, 4, 5, 2, 6, 7)
             at = start - 4*len(setup)
-            code = [*save, 0xafbc0010, 0xafbf0084, *get_id]
+            code = [*save, 0xafbc0010, 0xafbf0084]
             unused = (4, 40, 44, 56, 84)  # including the flag's padding
         else:
             get_id = (0x8c040000 | reg << 21, lw['atoi'], call, 0xafa2004c)
@@ -3722,7 +4309,7 @@ def patch_library_rows(data, lw):  # pragma: no mutate block
                     branch(0x10400000, at - 60, at - 4), 0, 0x8cc50000 | columns[4]*4,
                     branch(0x10a00000, at - 48, at), 0x27b20018, 0x80a20000,
                     branch(0x10400000, at - 36, at), 0), 'album filter row entries')
-            code = [0x24020004, *get_id]  # type 4 in atoi's delay slot
+            code = [0x24020004, 0xafa2004c]  # type 4
             fields = {inc('REC_NAME') + 4*i for i, col in enumerate(columns) if col}
             fields.add(inc('REC_TYPE'))
             unused = [off for off in range(4, inc('REC_SIZE'), 4) if off not in fields]
@@ -3753,25 +4340,34 @@ def patch_library_rows(data, lw):  # pragma: no mutate block
             previous = col
         check(start + 4*len(copies) == resume, 'unexpected library row copy length')
         check_words(data, start, tuple(copies), 'library row copies')
-        tail = [row << 21 | 0x2825, gp]
+        # One load per distinct column. The deque still duplicates each field separately.
+        code += [number, 0x8c040000 | reg << 21, store_id]
+        code.extend(0xafa00000 | (24 + off) for off in unused)
+        for col in sorted(set(columns) - {0}):
+            code.append(0x8c080000 | reg << 21 | col*4)
+            code.extend(0xafa80000 | (first + 4*i) for i, c in enumerate(columns) if c == col)
+
+        pass_row = row << 21 | 0x2825  # move a1,row
+        tail = [pass_row, gp]
+        restore = resume + 4
         if song:
+            # Direct calls need no GOT loads or gp restores between columns. The delay
+            # slot stores the previous result, including the flag byte on the last call.
             numbers = [gp, lw['atoi'], call, 0x8e040024]
+            code += [number, 0x8e040024]
             for col, store in enumerate((0xafa20048, 0xafa20054, 0xafa20058, 0xafa20060,
                                          0xafa20064, 0xafa20068, 0xa3a2006c), 10):
-                numbers += [gp, 0x8e040000 | col*4, lw['atoi'], call, store]
+                load = 0x8e040000 | col*4
+                numbers += [gp, load, lw['atoi'], call, store]
+                code += [load, number, store]
+            restore += 4*len(numbers)
             tail = [*numbers, *tail, 0x7c420200, 0xafa2005c, 0x24020008, 0xafa2004c]
         tail += [0x8f82a95c, lw['_deque_push_back'], call, 0x8c440000, gp,
                  lw['toolsFreeStSongInfo'], call, row << 21 | 0x2025]
         check(resume + 4*len(tail) == release + 8, 'unexpected library row tail length')
         check_words(data, resume, tuple(tail), 'library row numbers, push and release')
 
-        # One load per distinct column. The deque still duplicates each field separately.
-        code.append(store_id)
-        code.extend(0xafa00000 | (24 + off) for off in unused)
-        for col in sorted(set(columns) - {0}):
-            code.append(0x8c080000 | reg << 21 | col*4)
-            code.extend(0xafa80000 | (first + 4*i) for i, c in enumerate(columns) if c == col)
-        code.insert(-1, j(resume))  # final store in the delay slot
+        code += [j(restore), pass_row]  # stock restores gp and extracts bit 8 of the bit depth
         check(at + len(code)*4 <= resume, 'library row copies overrun their block')
         struct.pack_into(f'<{len(code)}I', data, fileoff(data, at), *code)
         struct.pack_into('<II', data, fileoff(data, release - 8), j(release + 8), gp)
@@ -3819,9 +4415,41 @@ def patch_cover_rows(patched, lw):  # pragma: no mutate block
         code = (*load, 0xafa00018, 0x8c480000 | name, 0x8c490000 | path, 0xafa8001c, j(push), 0xafa90020)
         struct.pack_into(f'<{len(code)}I', patched, fileoff(patched, body), *code)
 
+def read_stock(zip_path, sq):
+    """Read the verified ZIP in one pass through its tar, streaming the rootfs to disk.
+    中文版：也直接吃山灵官方 V1.39 的 update.tar，同一底座。"""
+    raw = zip_path.read_bytes()
+    if zip_path.suffix.lower() == '.zip':
+        check(sha(raw) == ZIP_SHA, 'Unsupported ZIP: SHA-256 differs from audited original')
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        source = z.open('Q2 Firmware V1.39/update.tar')
+    else:  # 中文版：山灵官方的 update.tar（V1.39）直接作为输入
+        check(sha(raw) == TAR_SHA, 'Unsupported update.tar: SHA-256 differs from the audited V1.39')
+        z = None
+        source = io.BytesIO(raw)
+    blobs = {}
+    with source, tarfile.open(fileobj=source, mode='r|', bufsize=1 << 18) as t:
+        for m in t:
+            if not m.isfile(): continue
+            with need(t.extractfile(m), f'Unreadable {m.name}') as f:
+                if m.name == 'recovery-update/rootfs.squashfs':
+                    with sq.open('wb') as dest:
+                        shutil.copyfileobj(f, dest, 1 << 18)
+                else:
+                    blobs[m.name] = f.read()
+        meta = t.getmembers()
+    if z is not None:
+        z.close()
+    check([m.name for m in meta] == ['firmware_v20.info','recovery-update',
+          'recovery-update/xImage','recovery-update/rootfs.squashfs'], 'Unexpected package members')
+    info = blobs['firmware_v20.info'].decode().splitlines()
+    check(info[:2] == ['Shanling Q2', STOCK_VERSION], 'Wrong model/version')
+    return meta, blobs
+
 def write_update(out, meta, blobs):
     """Give the archive its installable name only after it closes and reads back on the same filesystem."""
     import tempfile
+    from thirdparty import sha256
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         staged = pathlib.Path(tmp)/'update.tar.part'
         with tarfile.open(staged, 'w', format=tarfile.GNU_FORMAT) as t:
@@ -3829,7 +4457,7 @@ def write_update(out, meta, blobs):
                 data = blobs.get(m.name)
                 if data is not None: m.size = len(data)
                 t.addfile(m, io.BytesIO(data) if data is not None else None)
-        digest = sha(staged.read_bytes())
+        digest = sha256(staged)
         staged.replace(out/'update.tar')
         return digest
 
@@ -3857,6 +4485,10 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
     load, stamp = GLYPH_ADDED
     check(word(patched, load) == lw['time_now_ms'], 'glyph_cache_add: unexpected clock')
     patch_word(patched, stamp, 0x0320f809, jal(ps['ringnav_glyph_added']), 'a cached glyph is stamped by a count')
+    # The second width in the single-line path is the caret's. The first is the whole line's.
+    caret = 0x666ba0
+    patch_word(patched, caret, branch(0x04110000, caret, PRIVATE_FUNCTIONS['text_edit_width']),
+               jal(ps['edit_caret_width']), 'text_edit_layout: caret in visual order')
     for name, words in PIXEL_LEAVES.items():
         check_words(patched, syms[name], words, f'{name}: a one-pixel blend')
     # stb_load_image: compare the channel count ($v0) with 3 ($v1) instead of the requested format ($a0).
@@ -3895,11 +4527,16 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
         patch_word(patched, *entry, 'read the queue size once when filling the shuffle pool')
     for address, old, name in WIFI_NAME_CALLS:
         patch_word(patched, address, old, jal(ps[name]), 'Wi-Fi names: escapes and quotes')
+    patch_word(patched, *WIFI_ROW_CALL[:2], jal(ps[WIFI_ROW_CALL[2]]), 'Wi-Fi scan: a row that fits')
     patch_word(patched, *HOLD_RETURN, jal(ps['compact_now_playing']),
                'long Return destination after stock input gates')
     patch_word(patched, *KEY_ABORTED, 'A press the window changed under stays ended until its release')
     patch_word(patched, *KEY_EMITTED, 'A hold released inside its own dispatch leaves no mark')
     patch_word(patched, *STANDBY_WAKE, 'Standby resume stays dark')
+    for old, sites in SYNCLINK_ROWS.items():
+        for site in sites: patch_word(patched, site, old, old | 1, "SyncLink reply: the list's own rows")
+    text = ps['ringnav_text']  # lui $v0, addiu $v0
+    for site, value in zip(SYNCLINK_TEXT, (0x3c020000 | text + 0x8000 >> 16, 0x24420000 | text & 0xffff)): patch_word(patched, *site, value, 'SyncLink reply: a row without a name')
     patch_word(patched, *LOW_BATTERY, jal(ps['ringnav_low_battery']), 'save before the final battery warning')
     patch_word(patched, *SHUTDOWN_KEEP, 0x2c430001 + inc('SHUTDOWN_TIMES'), "a saved Auto-shutdown time past stock's four stays")
     patch_word(patched, *SHUTDOWN_ROWS, 0x24020002 + inc('SHUTDOWN_TIMES'), 'the Standby page lists every Auto-shutdown time')
@@ -4006,6 +4643,7 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
                   struct.unpack_from('<3I', raw_demo, fileoff(raw_demo, site + 16)) ==
                   (lw['toolsReplceQuote'], 0x0320f809, 0x00402825), 'Expected strlen before toolsReplceQuote')
             patch_word(patched, site, 0x0320f809, 0x24020000 | capacity, 'pass room for SQL quoting')
+            if capacity < 512: patch_word(patched, site - 16, 0x0320f809, jal(ps[f'ringnav_name_{capacity}']), 'a name that fits its field')
     # t9 is this function's own address, from 0x418($sp), formed 0x1fc before; the deque is in GOT page 0xa50000
     check(struct.unpack_from('<III', raw_demo, fileoff(raw_demo, SCAN_SUBFOLDER[0] - 8)) == (0x8fb90418, 0x02602825, 0x0320f809) and
           word(raw_demo, SCAN_SUBFOLDER[0] + 4) == 0x8fa4041c and
@@ -4023,8 +4661,11 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
           'genre copy: expected strcpy import')
     patch_word(patched, *GENRE_COPY, jal(ps['ringnav_genre_copy']),
                'long genre tags stay inside the style field')
+    check(word(raw_demo, COVER_NAME_CALL - 4) == lw['strcpy'], 'cover task name: expected strcpy import')
+    patch_word(patched, COVER_NAME_CALL, 0x0320f809, jal(ps['ringnav_cover_name']), "a long cover task name stays in the thread's buffer")
     patch_word(patched, *TAG_YEAR, 0x02602825, 'year tag: TagLib file to a1')  # or a1,s3,zero
     patch_word(patched, TAG_YEAR[0] + 4, 0x0320f809, jal(ps['ringnav_tag_year']), 'year tag keeps a full date')
+    patch_word(patched, CUE_COLON, 0x0320f809, jal(ps['ringnav_cue_colon']), "a CUE time without a ':'")
     for address in CUE_TEXT:
         patch_word(patched, address, branch(0x04110000, address, syms['toolsIconvConvert']),
                    jal(ps['ringnav_cue_text']), 'CUE text read as UTF-8, GBK or Windows-1252')
@@ -4051,14 +4692,23 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
     check(word(raw_demo, syms['dmrStartService'] + 36) == 0x24020001, 'DLNA start must return 1')
     struct.pack_into('<4I', patched, fileoff(raw_demo, start), branch(0x10400000, start, idle),
                      lw['dmrStartService'], 0x0320f809, 0x02002025)
+    for site, stock, name in ((QPLAY_INSERT, 'dmrRenderQplayQueueInsert', 'ringnav_qplay_insert'), (QPLAY_REMOVE, 'dmrRenderQplayQueueRemoveRange', 'ringnav_qplay_remove')):
+        patch_word(patched, site, branch(0x04110000, site, syms[stock]), jal(ps[name]), "QPlay: a place in the queue as it is")
     patch_word(patched, lost, branch(0x04110000, lost, syms['dmrStopService']), jal(ps['dlna_disconnect']),
                'DLNA disconnect waits for the receiver on a worker')
     for address in CARD_UMOUNTS:
         patch_word(patched, address, 0x0320f809, jal(ps['ringnav_card_umount']), "the card's unmount waits for it")
+    check(word(raw_demo, TRANSFER_OPEN-4) == lw['toolsSystemd'], "transfer page: expected the server's start")
+    patch_word(patched, TRANSFER_OPEN, 0x0320f809, jal(ps['ringnav_transfer_open']), "the transfer page's server isn't root")
+    patch_word(patched, TRANSFER_CLOSE, 0x0320f809, jal(ps['ringnav_transfer_close']), "the transfer page's close ends its uploads")
+    patch_word(patched, AIRPLAY_START, branch(0x04110000, AIRPLAY_START, syms['toolsSystemd']), jal(ps['ringnav_airplay_start']), "AirPlay's receiver isn't root")
     check(word(raw_demo, COVERINFO_CALL[0] + 4) == COVERINFO_CALL[1],
           "online id3: expected the REC_COVER load in the cover call's delay slot")
     patch_word(patched, COVERINFO_CALL[0], 0x0320f809, jal(ps[COVERINFO_CALL[2]]), "a card app's cover by URL")
     patch_word(patched, TIDAL_URL_COPY, 0x0320f809, jal(ps['ringnav_tidal_url']), 'a Tidal URL too long for the player is none')
+    patch_word(patched, TIDAL_URLS, 0x0320f809, jal(ps['ringnav_tidal_urls']), 'a Tidal manifest that is no JSON has no URL')
+    check_words(raw_demo, COVER_GET_CALL - 8, (0x2405000d, lw['curl_easy_setopt']), 'cover download timeout')
+    patch_word(patched, COVER_GET_CALL, 0x0320f809, jal(ps['ringnav_http_options']), "a cover's download is bounded")
     for address, name in DARK_POLLS:
         patch_word(patched, address, 0x0320f809, jal(ps[name]), 'stock polls idle while dark')
     check(word(patched, LYRIC_SAVE_FMT[0]) == LYRIC_SAVE_FMT[1],
@@ -4120,6 +4770,9 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
     check(word(raw_demo, M3U_DIR_CALL-4) == lw['toolsGetDirectoryM3u8'],
           'playlist import: expected toolsGetDirectoryM3u8 call')
     patch_word(patched, M3U_DIR_CALL, 0x0320f809, jal(ps['addon_m3u_dir']), "card apps import only their own playlists")
+    patch_m3u_import(patched, lw, ps)
+    check(word(raw_demo, EXPORT_CALL - 0x24) == lw['exportPlayList'], 'playlist export: expected exportPlayList')
+    patch_word(patched, EXPORT_CALL, 0x0320f809, jal(ps['ringnav_export']), 'exported playlists are on the card when it says so')
     check(word(raw_demo, M3U_NAME_CALL-4) == lw['snprintf'], 'playlist export: expected the path snprintf')
     patch_word(patched, M3U_NAME_CALL, 0x0320f809, jal(ps['ringnav_m3u_name']), "an exported playlist's file name is one FAT takes")
     check(all(raw_demo.count(b'\0' + f + b'\0') == 1 for f in ICONV_FORMATS) and
@@ -4140,7 +4793,7 @@ def patch_demo(raw_demo, ps, syms, lw):  # pragma: no mutate block
     patch_deque_strings(patched, lw)
     patch_sort_digits(patched, lw, syms, ps)
     patch_pinyin(patched, lw, syms)
-    patch_library_rows(patched, lw)
+    patch_library_rows(patched, lw, ps)
     for distance, calls in RECORD_SORTS.items():
         for address in calls:
             check(word(raw_demo, address-distance) == lw['algo_sort_if'], 'record sort: expected the algo_sort_if import')
@@ -4195,23 +4848,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         dev = dev_build()
         version = dev_tag(dev)
     source = source_sha256()
-    raw = zip_path.read_bytes()
-    if zip_path.suffix.lower() == '.zip':
-        check(sha(raw) == ZIP_SHA, 'Unsupported ZIP: SHA-256 differs from audited original')
-        with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            tarbytes = z.read('Q2 Firmware V1.39/update.tar')
-    else:  # 中文版：山灵官方的 update.tar（V1.39）直接作为输入
-        check(sha(raw) == TAR_SHA, 'Unsupported update.tar: SHA-256 differs from the audited V1.39')
-        tarbytes = raw
-    with tarfile.open(fileobj=io.BytesIO(tarbytes)) as t:
-        meta = t.getmembers()
-        check([m.name for m in meta] == ['firmware_v20.info','recovery-update',
-              'recovery-update/xImage','recovery-update/rootfs.squashfs'], 'Unexpected package members')
-        blobs = {m.name:need(t.extractfile(m), f'Unreadable {m.name}').read() for m in meta if m.isfile()}
-    info = blobs['firmware_v20.info'].decode().splitlines()
-    check(info[:2] == ['Shanling Q2', STOCK_VERSION], 'Wrong model/version')
-    sq = out/'stock.squashfs'; sq.write_bytes(blobs.pop('recovery-update/rootfs.squashfs'))
-    del raw, tarbytes, t
+    sq = out/'stock.squashfs'
+    meta, blobs = read_stock(zip_path, sq)
     # Extract once. Editing an inode must not copy the entire filesystem with it, and the
     # original bytes must remain available for the manifest until all replacements are made.
     pseudo = out/'root.pseudo'
@@ -4277,6 +4915,8 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     cjk_default, cjk_pack, cjk_macro = cjk_fonts(font_letters(font_quotes(cat(FONT))), strings)
     check(time_widths(io.BytesIO(cjk_default), NP_TIMES_PX) == NP_CENT_TIME_WS, "NP_CENT_TIME_W1, _W2, _W != the times' measures")
     (out/'cjk.ttf').write_bytes(cjk_pack)
+    del cjk_pack
+    gc.collect()  # release fontTools' cycles before the compiles and the root.pseudo move
     for name in GLOBALS:
         check(re.search(rf'\b1\s+OBJECT\s+GLOBAL\s+DEFAULT\s+\d+\s+{name}$',
                         symbol_table, re.M), f'{name}: byte global size mismatch')
@@ -4303,9 +4943,9 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check_layout(payload, ps)
     check_kana(raw_demo, lw, syms)
     patched, code_changes = patch_demo(raw_demo, ps, syms, lw)
+    del raw_demo, symbol_table
     from peq import patch_player
-    raw_player = cat('usr/bin/hciplayer')
-    audio = patch_player(raw_player, out/'peq', not stock_flac)
+    audio = patch_player(cat('usr/bin/hciplayer'), out/'peq', not stock_flac)
     bluealsa = zero_pdr(patch_bluealsa(cat(BLUEALSA)), BLUEALSA)
     (out/'bluealsa').write_bytes(bluealsa)
     (out/'watchdog').write_bytes(once(cat(WATCHDOG), *WATCHDOG_SLEEP, 'Unexpected watchdog script'))
@@ -4332,7 +4972,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     check(re.search(r'\.pdr +PROGBITS +0+ +0*%x +0*%x ' % PDR, run('readelf', '-SW', demo)) and
           all(p[1]+p[4] <= PDR[0] for _,p in segments(patched) if p[0] == 1), '.pdr: not the audited section')
     patched[PDR[0]:PDR[0]+PDR[1]] = bytes(PDR[1])
-    append_payload(patched, payload, BASE, ps['__scratch_end']-BASE, 'demo')
+    append_payload(patched, payload, BASE, 'demo', (SCRATCH, (out/'patch.data').read_bytes(), ps['__scratch_end']-SCRATCH))
     (out/'demo').write_bytes(patched)
     original_inodes = pseudo_inodes(io.BytesIO(p))
     # mksquashfs takes "/" from the source dir, not the pseudo file; carry stock values over.
@@ -4354,7 +4994,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
     (out/'S11logo').write_bytes(once(cat(S11LOGO), *LOGO_HOOK, 'Unexpected S11logo_display_shell'))
     (out/'bluealsa2').write_bytes(once(cat(BLUEALSA2), *BT_KEEPALIVE, 'Unexpected bluealsa2'))
     (out/'bluetoothd').write_bytes(zero_pdr(once(patch_avrcp(out, cat(BLUETOOTHD)), BT_GRACE[0], BT_GRACE[1], 'Unexpected bluetoothd'), BLUETOOTHD))
-    for path, hook in ((SD_MOUNT, SD_MOUNT_HOOK), (WIFI_CONNECT, WPA_HOOK), (DAC_LOADER, DAC_HOOK),
+    for path, hook in ((SD_MOUNT, SD_MOUNT_HOOK), (WIFI_CONNECT, WPA_HOOK), (THTTPD_CONF, THTTPD_HOOK), (DAC_LOADER, DAC_HOOK),
                        (PASSWD, PASSWD_HOOK), (GROUP, GROUP_HOOK)):
         (out/path.rsplit('/', 1)[-1]).write_bytes(once(cat(path), *hook, f'Unexpected {path}'))
     logo_data = logo.read_bytes()
@@ -4370,7 +5010,7 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                       (S90PLAY.encode(), out/'S90play'), (S11LOGO.encode(), out/'S11logo'),
                       (BLUEALSA2.encode(), out/'bluealsa2'), (BLUETOOTHD.encode(), out/'bluetoothd'), (DEFAULT_CONFIG.encode(), out/'config.ini'),
                       (SD_MOUNT.encode(), out/'add_removesd.sh'), (WIFI_CONNECT.encode(), out/'wifi_connect.sh'),
-                      (DAC_LOADER.encode(), out/'codec_cs43131.sh'),
+                      (DAC_LOADER.encode(), out/'codec_cs43131.sh'), (THTTPD_CONF.encode(), out/'thttpd.conf'),
                       (PASSWD.encode(), out/'passwd'), (GROUP.encode(), out/'group'),
                       (LOGO.encode(), logo)):
         p = swap_inode(p, path, src)
@@ -4428,8 +5068,10 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
                                HELPER: (HELPER_LIKE, compile_helper(out, cat, 'video', 'q2video', HELPER_LIBS)),
                                MPRIS: (HELPER_LIKE, compile_helper(out, cat, 'mpris', 'q2mpris', MPRIS_LIBS)),
                                SCROBBLE_CA: ('etc/hosts', (ROOT/'assets/scrobble-ca.pem').read_bytes()),
+                               'etc/q2-pod-license.txt': ('etc/hosts', (ROOT/'LICENSE').read_bytes()),
                                **{'etc/' + n: ('etc/hosts', (ROOT/'assets/surround'/n).read_bytes()) for n in
-                                  ('surround-44100.wav', 'surround-48000.wav', 'surround-license.txt', 'surround-notice.txt')},
+                                  ('dse-notice.txt', 'spatial-48000.wav', 'spatial-room-48000.wav', 'spatial-notice.txt',
+                                   'studio-48000.wav', 'studio-room-48000.wav', 'studio-notice.txt')},
                                Q2MOUNT: ('etc/init.d/S20urandom', Q2MOUNT_SH),  # an executable script's (wifi_connect.sh's is swapped)
                                Q2WLAN: ('etc/init.d/S20urandom', Q2WLAN_SH),
                                BOOT: (HELPER_LIKE, compile_helper(out, cat, 'boot', 'q2boot', HELPER_LIBS[:1])),
@@ -4456,11 +5098,23 @@ def build(zip_path, out, logo, dev=False, repo=REPO, stock_flac=False):  # pragm
         line = need(re.search(rb'^'+re.escape(path.encode())+rb' R .+\n', p, re.M), f'Missing stock inode {path}')
         removed.append(line.group().split()[:6])
         p = p[:line.start()]+p[line.end():]
+    # Stock's one setuid root file. All that starts busybox runs as root but a card app without root (app_user.c), whose
+    # shell and applets are then no more than the app is.
+    line = need(inode(p, BUSYBOX), 'Missing busybox pseudo inode')
+    check(line[2] == b'4755', 'Unexpected busybox mode')
+    stock_row = line.group().split()[:6]
+    removed.append(stock_row)
+    added.append([*stock_row[:3], b'755', *stock_row[4:]])
+    p = p[:line.start(2)]+b'755'+p[line.end(2):]
     for path, fix, name in ((TAG_C, lambda d: zero_pdr(patch_m4b_cover(d), TAG_C), 'libtag_c.so.2.0.1'), (TAGLIB, patch_id3_frames, 'libtag.so.2.0.1'), (FONT, lambda d: cjk_default, 'default.ttf'),
                             (BLUEALSA_APLAY, patch_bt_receive, 'bluealsa-aplay'),
+                            *((p, lambda d, p=p: patch_synclink(d, p), p.rsplit('/', 1)[-1]) for p in SYNCLINK_LIBRARIES),
                             (AIC, patch_aic_clocks, 'soc_aic.ko'),
                             (MSC, patch_msc_remove, 'soc_msc.ko'),
+                            (CSTL, lambda d: zero_pdr(patch_deque(d), CSTL), 'libcstl.so.2.2.0'),
                             (PTHRES, patch_pthres, 'pthres.so'),
+                            (DLNA, patch_dlna, 'libdmr.so'),
+                            (SHAIRPORT, lambda d: zero_pdr(patch_airplay_items(d), SHAIRPORT), 'shairport'),
                             *((p, lambda d, p=p: patch_web(p, d), p.rsplit('/', 1)[-1]) for p in WEB)):
         original = cat(path)
         data = fix(original)

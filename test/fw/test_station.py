@@ -378,6 +378,21 @@ def test_q2video_starts_once_the_player_lets_go_of_the_pcm(fw):
     assert start(b'http://r.example/a') == 0  # no process
 
 
+def test_a_login_others_can_read_is_root_s_alone_before_a_station_starts(fw):
+    """Its ffmpeg, the card apps' user, reads what a server sends; stock writes a new Tidal login 644."""
+    order: list[tuple] = []
+    def stat(_, path, info, *__):
+        C.c_uint.from_address(info + 20).value = 0o100644  # st_mode
+        return -(C.string_at(path) != b'/mnt/data/tidal.conf')
+    fw.mock('fw___xstat', stat)
+    fw.mock('cf_syscall', lambda nr, path, mode, *_: order.append((nr, C.string_at(path), mode)) or 0)
+    fw.mock('fw_execl', lambda path, *_: order.append((C.string_at(path),)) or -1)
+    fw.mock('fw_fork', lambda *_: 0)  # the child's side
+    fw.mock('child_exit', lambda *_: None)
+    fw.fn('station__start', C.c_int, C.c_char_p)(b'http://r.example/a')
+    assert order == [(4015, b'/mnt/data/tidal.conf', 0o600), (Q2VIDEO,)]  # chmod
+
+
 def test_q2video_after_a_queue_s_end_starts_once_hciplayer_closes_the_pcm_it_kept(fw):
     """Stopped, stock's stop sends hciplayer nothing: mcl-orderstop closes the PCM the queue's natural end left open."""
     order = []
@@ -965,6 +980,44 @@ def test_each_station_has_its_own_heart_and_a_new_list_starts_them_empty(fw):
     u.play(listed(1))
     u.tick()
     assert hearts(u)[-1] == 'play_unfav' and fw.fn('station_faved', C.c_int)() == 0
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_two_names_for_one_url_share_a_heart_and_one_log_entry_per_tap(fw, marked):
+    body = b'#Q2STATIONS/1\nhttp://a/live\tOne\nhttp://a/live\tTwo' + (b'\t1' if marked else b'') + b'\n'
+    u = Url(fw, body)
+    assert u.poll()
+    u.tick()
+    assert hearts(u)[-1] == ('play_fav' if marked else 'play_unfav')
+    tap(u)
+    media(fw, KEY_FWD_BTN)
+    u.tick()
+    assert hearts(u)[-1] == ('play_unfav' if marked else 'play_fav')
+    tap(u)
+    assert u.world.written[FAVLOG] == b'\nitem\t%d\thttp://a/live\n\nitem\t%d\thttp://a/live\n' % (not marked, marked)
+
+
+@pytest.mark.parametrize('removed', ['usb storage', 'card pulled'])
+def test_the_station_can_play_on_but_its_heart_cannot_write_to_another_card(fw, removed):
+    u = url(fw)
+    u.world.files[b'/mnt/mmc/.a/q2app'] = b'source=1\n'
+    if removed == 'usb storage':
+        fw.fn('card_away', None)()
+    else:
+        check = fw.fn('ringnav_cardmount', C.c_int)
+        status = C.c_int.from_address(O['CARD_STATUS'])
+        u.world.files[b'/proc/mounts'] = b'/dev/mmcblk0p1 /mnt/mmc vfat rw 0 0\n'
+        status.value = 1
+        check()
+        status.value = 0
+        check()
+    u.world.files[b'/mnt/mmc/.a/q2app'] = b'source=1\nname=Another app\n'
+    tap(u)
+    assert stn(fw).active and FAVLOG not in u.world.written and u.toasts == ['Favourite not saved']
+    assert u.play(listed(1))
+    u.tick()
+    tap(u)
+    assert u.world.written[FAVLOG] == b'\nitem\t1\thttps://b.example/128.mp3\n'
 
 
 def test_a_station_the_list_marks_a_favourite_starts_with_its_heart_filled(fw):

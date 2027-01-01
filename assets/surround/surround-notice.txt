@@ -5,15 +5,15 @@ RootlessJamesDSP projects for the four signal paths and their gains.
 JamesDSP credits Joseph Young for impulse responses.
 
 These audio files retain JamesDSP Main's GNU GPL version 2 license.
-See surround-license.txt. There is no warranty.
+See surround-license.txt and surround-changes.txt. There is no warranty.
 
 Source for CCConv.flac, the unmodified 202118 bytes of CCConv in
 Main/libjamesdsp/jni/jamesdsp/jdsp/binaryBlobs.c
 https://github.com/timschneeb/JamesDSPManager/tree/1b9f89dbd4b332a07724beb41d58bc2ffcb05395/Main
 
-On 2026-12-23 Q2 Pod prepared two four-channel, float32 WAVE files
-from CCConv.flac, following jdspController.c at that revision. Decode
-the 32768 frames to float at 48000 Hz. For each rate (44100 and 48000),
+To prepare the two four-channel float32 WAVE files from CCConv.flac,
+follow jdspController.c at that revision. Decode the 32768 frames to
+float at 48000 Hz. For each rate (44100 and 48000),
 run JamesDSPOfflineResampling (src_simple, converter 0, four channels),
 including the 1:1 case. Keep ceil(32768 * rate / 48000) frames, padding
 with zero if short. Multiply each channel by its ccconv gain in double
@@ -24,11 +24,11 @@ Left to right     0.076013274490833
 Right to left     0.052141785621643
 Right to right    0.455354899168015
 
-On 2026-12-26 Q2 Pod changed both files. In the recording a sound
-equal in both channels reaches the left ear before the right at most
-frequencies between 100 and 500 Hz. The change takes the early, low
-part of the difference between the ears for such a sound out of the
-four paths. Left plus right at the ears stays as it was. For each file,
+In the recording a sound equal in both channels reaches the left ear
+before the right at most frequencies between 100 and 500 Hz.
+The centring edit removes the early low-frequency difference between
+the ears for such a sound from all four paths. Left plus right at the
+ears stays as it was. For each file,
 in double precision, with n the frame from 0 and p the frame of the
 direct sound (19 at 44100 Hz, 20 at 48000 Hz):
 
@@ -45,10 +45,10 @@ right and right to right. Store the results as little-endian IEEE
 floats. The files before this change are at
 https://github.com/DiamondBond/q2-pod/tree/123ed706f9fbb2f2e12f762fb84fa9492dfa9fc6/assets/surround
 
-On 2026-12-27 Q2 Pod adjusted reflections 2 to 80 ms after the direct
-sound in the recentered files (the Mirror edit). The fit reduces the
-difference in level between opposite pans in overlapping auditory
-bands while keeping the energy of the mid and side signals close to
+The Mirror edit adjusts reflections 2 to 80 ms after the direct
+sound in the recentered files. The fit reduces the difference in
+level between opposite pans in overlapping auditory bands while
+keeping the energy of the mid and side signals close to
 theirs in the recentered room. The direct sound and everything after
 80 ms remain unchanged.
 

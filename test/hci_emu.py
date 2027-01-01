@@ -1,8 +1,8 @@
 """Mini Linux user mode for the Q2's hciplayer on Unicorn: real ld.so, libc and libm, the real player binary, its real
 demuxers and decoders. libasound is a model (hooked exports), threads are green (switched at blocking syscalls and a
 real-time quantum), the clock is virtual, and a test drives the player through its command socket as demo does.
-libmad's long straight-line synth overflows Unicorn's translator, so its blocks are split where it's mapped."""
-import errno, os, pathlib, re, shutil, struct, subprocess, sys
+libmad's long straight-line synth overflows Unicorn's translator, and so do libdmr's constructors: their blocks are split where they're mapped."""
+import errno, functools, os, pathlib, re, shutil, struct, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from build import segments
 from unicorn import *
@@ -90,8 +90,9 @@ class PCM:
 MAD_TRAMPOLINES = 0x6ff00000
 
 
+@functools.cache
 def mad_splits(path):
-    """Unicorn's translator overflows on libmad's kilo-instruction straight-line synthesis: places to end a block, in
+    """Unicorn's translator overflows on libmad's kilo-instruction straight-line synthesis, for one: places to end a block, in
     long runs where this instruction and the next two are plain and nothing branches to the two after it."""
     branch = re.compile(r'^(b|beq|beqz|bne|bnez|bgez|bgtz|blez|bltz|bal|bgezal|bltzal|jal|jalr|jr|j|bc1t|bc1f|beql|bnel|jr\.hb|jalr\.hb|bgezl|bltzl|blezl|bgtzl|bc1tl|bc1fl)$')
     ins, targets = [], set()
@@ -215,6 +216,9 @@ class Emu:
             data = b[o:o + f]
             if fl & 1: data = self.patch_rdhwr(data)
             self.u.mem_write(base + v, data)
+            if top and not fl & 2:  # past the first: the payload's code, which the kernel maps read-only
+                a = base + v & ~(PAGE - 1)
+                self.u.mem_protect(a, (base + v + m + PAGE - 1 & ~(PAGE - 1)) - a, UC_PROT_READ | UC_PROT_EXEC)
             top = max(top, base + v + m)
         return top
 
@@ -315,10 +319,10 @@ class Emu:
                     return
 
     # ---- ALSA model installed once the libraries are loaded
-    def split_mad(self, d, base):
+    def split_mad(self, d, base, name):
         d = bytearray(d)
         self.ensure(MAD_TRAMPOLINES, 0x10000)
-        for k, o in enumerate(mad_splits(self.root/'usr/lib/libmad.so.0.2.1')):
+        for k, o in enumerate(mad_splits(self.root/'usr/lib'/name)):
             t = MAD_TRAMPOLINES + k * 12
             self.u.mem_write(t, bytes(d[o:o + 4]) + struct.pack('<I', 0x08000000 | (base + o + 8) >> 2 & 0x3ffffff) + bytes(d[o + 4:o + 8]))
             d[o:o + 8] = struct.pack('<II', 0x08000000 | t >> 2 & 0x3ffffff, 0)
@@ -624,7 +628,8 @@ class Emu:
             pth = f.get('path', b'')
             if prot & 4:
                 d = self.patch_rdhwr(d)
-                if b'libmad' in pth: d = self.split_mad(d, addr - off)
+                if b'libmad' in pth: d = self.split_mad(d, addr - off, 'libmad.so.0.2.1')
+                if b'libdmr' in pth: d = self.split_mad(d, addr - off, 'libdmr.so')
             self.u.mem_write(addr, d + bytes(size - len(d)))
             if b'libasound' in pth and prot & 4 and not hasattr(self, 'alsa'):
                 self.install_alsa(addr - off)

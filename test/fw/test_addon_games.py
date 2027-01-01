@@ -7,7 +7,7 @@ import pytest
 
 import host
 from conftest import O, Config, Game, block
-from test_addon import APP_UID, DROP, SND, ap, card, names, owned, playing_source, scan, shelf, syscalls
+from test_addon import APP_UID, DROP, SECRETS, SND, ap, card, names, owned, playing_source, scan, shelf, syscalls
 from test_addon_stream import addon_poll
 from test_headset import Hs  # each file keeps its own state's mirror
 from test_netupdate import JOB_INSTALL, Sh  # test_netupdate.py keeps netupdate.c's App Store mirror
@@ -1305,8 +1305,9 @@ def test_a_game_starts_from_a_library_or_streaming_row_too(fw, row, press):
     assert g.sent == [(SNAKE_SOCK, b'k d 218')]
 
 
-def test_the_shortcut_finds_a_game_whose_row_is_elsewhere(fw):
-    g = CardGame(fw, snake=b'name=Snake\ngame=1\nrow=library\n', tools=b'name=Tools\nrow=games\nhidden=1\n')
+@pytest.mark.parametrize('row', [b'library', b'streaming'])
+def test_the_shortcut_finds_a_game_whose_row_is_elsewhere(fw, row):
+    g = CardGame(fw, snake=b'name=Snake\ngame=1\nrow=%s\n' % row, tools=b'name=Tools\nrow=games\nhidden=1\n')
     opened = fw.fn('addon_open_app', C.c_int, C.c_char_p)
     assert opened(b'tools') == -1 and opened(b'nothere') == -1 and not g.on()  # hidden, or no such app
     assert opened(b'snake') == 0 and g.on() == g.PID
@@ -1318,6 +1319,7 @@ def test_a_games_child_drops_root_after_closing_demos_files_unless_root_1(fw, ma
     g = CardGame(fw, snake=manifest)
     g.world.owner[b'/mnt/mmc'] = owner
     g.world.dirs[b'/dev/snd'] = [b'.', b'..', *SND]
+    g.world.files.update(dict.fromkeys(SECRETS, b'login'))
     fw.mock('fw_fork', lambda *_: 0)
     made = syscalls(fw)
     g.start()

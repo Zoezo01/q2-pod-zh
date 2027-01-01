@@ -198,6 +198,45 @@ for case in ('idle','other','key','missing'):
     assert m.call(key,gap=0)==0 and m.nodes[m.edit]['focused']==1
     assert not [c for c in m.calls if c[0]=='search:close']; passed()
 
+# Run stock's single-line editor and FriBidi. A wheel press that reaches the edit is
+# Left or Right. Type the second key, then turn back to the first and type that one.
+class WheelEdit(SearchMachine):
+    def hook(self,u,address,size,unused):
+        if address in (syms['tk_alloc'],0x1000014): return self.returns(self.alloc(u.reg_read(REGS[0])))
+        return super().hook(u,address,size,unused)
+    def caret(self):
+        self.call(address=syms['text_edit_paint'],args=(self.model,self.canvas,0,0))
+        x,=[c[2] for c in self.calls if c[0]=='canvas_draw_vline']
+        return x
+
+# Caret x after each letter, then at the start of the finished text. A glyph is 10 px plus a 1 px gap.
+for text,first,last,start in [('da',11,22,0),('بت',0,0,22),('پا',0,0,22),('بَ',0,0,22),('aب',11,11,0),('ب1',0,11,22)]:
+    m=WheelEdit(); m.config['KBWHEEL']='1'
+    m.word(0xa3f74c,0x1000014); m.handlers[0x1000014]='malloc'  # FriBidi
+    m.mock('tk_calloc','tk_free',prefix='alloc:')
+    m.mock('widget_prepare_text_style','widget_get_prop','style_get_str','system_info_fix_font_name',
+           'canvas_save','canvas_restore','canvas_draw_vline','style_get_color','style_get_int','canvas_set_text_align')
+    for f in ('text_edit_set_caret_visible','text_edit_width','fribidi_log2vis','bidi_init','bidi_log2vis','bidi_deinit','bidi_type_from_name'):
+        m.handlers.pop(syms[f])
+    m.word(m.edit+O['W_ASTYLE'],m.alloc()); m.word(m.canvas+0xc,18)
+    m.word(m.edit+0x3c,16); m.word(m.edit+0x40,m.alloc(68))  # the edit's wstr
+    m.model=m.call(address=syms['text_edit_create'],args=(m.edit,1,0,0))
+    m.call(address=syms['text_edit_set_caret_visible'],args=(m.model,1,0,0))
+    line=m.node('view',children=[m.node('button',c) for c in text[::-1]])
+    m.nodes[m.top].update(name='kb_default_t9',children=[m.node('pages','panel',[m.node('view','lower',[line])])])
+    parents(m,m.top)
+    m.call(address=payload_syms['kb_cursor'],args=(m.top,0,0,0))
+    m.on_click=lambda w,e:m.nested(syms['text_edit_paste'],m.model,m.wide_string(m.nodes[w]['name']),1)
+    for n,(key,x) in enumerate(((O['KEY_NEXT'],first),(O['KEY_PREV'],last)),1):
+        if not m.call(key,address=HOOKS['on_wm_keydown_before_fun'][0],event_type=O['EVT_KEY_DOWN_BEFORE']):
+            m.call(key,address=syms['text_edit_key_down'],args=(m.model,m.event,0,0),event_type=O['EVT_KEY_DOWN'])
+        assert m.call(key)==11 and m.call(O['KEY_CENTER'])==11
+        assert m.u.mem_read(m.get(m.edit+0x40),4*n).decode('utf-32-le')==text[:n]
+        assert m.call(address=syms['text_edit_get_cursor'],args=(m.model,0,0,0))==n and m.caret()==x
+    m.call(address=syms['text_edit_set_cursor'],args=(m.model,0,0,0))
+    assert m.caret()==start
+    passed()
+
 # iPod: a confirm dialog's buttons are its rows (contexts.inc BUTTONS). The wheel moves between the
 # side-by-side buttons without scrolling anything, the bar is the button's own tile, the ends are
 # hard and Centre clicks the selected button. The Stock build leaves the dialog stock: the wheel is volume.

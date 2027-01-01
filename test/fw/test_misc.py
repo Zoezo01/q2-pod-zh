@@ -8,6 +8,7 @@ import struct
 import subprocess
 
 import pytest
+import faults
 import host
 from conftest import Card as BaseCard, Dirent, block
 from test_coverflow import exact
@@ -895,6 +896,19 @@ def test_list_files_past_a_page_grows_and_keeps_what_it_has(fw):
     assert listed(fw) == names and ui(fw).capacity == 512
 
 
+class TestPresetMemory(faults.NoRoom):
+    @pytest.mark.parametrize('page', [1, 2])
+    def test_a_failed_preset_listing_shows_no_partial_page_and_can_be_retried(self, fw, page):
+        names = [b'%04d.peq' % k for k in range(129)]
+        faults.arm(fw, calloc_from=page * 128 * 256)
+        files(fw, names)(b'/d', b'.peq')
+        assert faults.failed(fw) and listed(fw) == [] and fw.calls('fw_closedir')
+        assert ui(fw).status == b'Out of memory; cannot list presets'
+        faults.arm(fw)
+        files(fw, names[::-1])(b'/d', b'.peq')
+        assert listed(fw) == names
+
+
 def test_list_files_a_name_of_255_is_taken_and_a_longer_can_t_be(fw):
     fine = b'x' * 251 + b'.peq'
     assert len(fine) == 255
@@ -1172,8 +1186,8 @@ def test_a_preamp_pick_sticks_to_a_long_named_preset(fw):
 
 HOME, BAND, PRESETS, IMPORTS, SAVES, CONFIRM, DELETES, PICK, ADJUST, STOCKS, RENAMES, NAMING = range(12)
 ACT_BACK, ACT_APPLY, ACT_RESET, ACT_BYPASS, ACT_PER_OUTPUT, ACT_MENU, ACT_IMPORT, ACT_SAVE, ACT_ENABLE, ACT_TYPE, ACT_RAISE, ACT_LOWER, \
-    ACT_TYPED, ACT_CHANNEL, ACT_STEP, ACT_YES, ACT_CANCEL, ACT_DELETE, ACT_BALANCE, ACT_PREAMP, ACT_GAIN, ACT_WIDTH, ACT_FREQUENCY, ACT_QUALITY, \
-    ACT_KEYBOARD, ACT_STOCK, ACT_FILE_PREV, ACT_FILE_NEXT, ACT_RENAME, ACT_NAMED = range(1000, 1030)
+    ACT_TYPED, ACT_CHANNEL, ACT_STEP, ACT_YES, ACT_CANCEL, ACT_DELETE, ACT_BALANCE, ACT_PREAMP, ACT_GAIN, ACT_WIDTH, ACT_AUTO_BIAS, \
+    ACT_FREQUENCY, ACT_QUALITY, ACT_KEYBOARD, ACT_STOCK, ACT_FILE_PREV, ACT_FILE_NEXT, ACT_RENAME, ACT_NAMED = range(1000, 1031)
 
 
 def act(fw, *ids):
@@ -1302,7 +1316,8 @@ def test_preamp_s_first_row_is_auto_and_any_other_a_pick(fw):
 def test_back_steps_up_one_screen(fw):
     u = ui(fw)
     for screen, pick, want in ((BAND, 0, HOME), (PRESETS, 0, HOME), (IMPORTS, 0, PRESETS), (SAVES, 0, PRESETS), (STOCKS, 0, PRESETS), (ADJUST, 0, BAND),
-                               (PICK, ACT_GAIN, BAND), (PICK, ACT_PREAMP, HOME), (PICK, ACT_BALANCE, HOME)):
+                               (PICK, ACT_GAIN, BAND), (PICK, ACT_PREAMP, HOME), (PICK, ACT_BALANCE, HOME),
+                               (PICK, ACT_WIDTH, SAVES), (PICK, ACT_AUTO_BIAS, SAVES)):
         u.screen, u.pick = screen, pick
         act(fw, ACT_BACK)
         assert u.screen == want, screen
@@ -1742,12 +1757,23 @@ def test_a_playlist_path_the_parser_has_no_room_for_fails_as_an_unreadable_file(
     parse = fw.fn('ringnav_m3u_parse', C.c_int, C.c_void_p)
     fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value = 0x1234
     fw.mock('stock_m3u_parse_trampoline', lambda *_: 7)
-    refused = [None, block(fw), block(fw, b'x.m3u'), block(fw, b'/' + b'a' * 0x3ff)]
+    refused = [None, block(fw), block(fw, b'x.m3u'), block(fw, b'/' + b'a' * 0x3fb + b'.m3u')]
     assert [parse(p) for p in refused] == [-1] * 4 and not fw.calls('stock_m3u_parse_trampoline')
     assert [args[0] & 0xffffffff for _, args in fw.calls('fw_deque_clear')] == [0x1234] * 4
-    taken = [block(fw, p) for p in (b'/' + b'a' * 0x3fe, b'/mnt/mmc/A$AP Rocky/x.m3u', b'/mnt/mmc/`x`/"$(y)".m3u8')]
+    taken = [block(fw, p) for p in (b'/' + b'a' * 0x3fa + b'.m3u', b'/mnt/mmc/A$AP Rocky/x.m3u', b'/mnt/mmc/`x`/"$(y)".m3u8')]
     assert [parse(p) for p in taken] == [7] * 3 and len(fw.calls('fw_deque_clear')) == 4
     assert [args[0] for _, args in fw.calls('stock_m3u_parse_trampoline')] == taken
+
+
+@pytest.mark.parametrize('path, taken', [
+    ('/mnt/mmc/a.m3u', 1), ('/mnt/mmc/a.b.M3U8', 1), ('/mnt/mmc/周杰倫/歌單.M3u', 1), ('/mnt/usb/.m3u8', 1),
+    ('/mnt/data/tidal.conf', 0), ('/etc/passwd', 0), ('/mnt/mmc/a.m3u/b', 0), ('/mnt/mmc/a.m3u/../../data/tidal.conf', 0), ('/mnt/mmc/a.m3u8x', 0), ('/mnt/mmc/m3u', 0),
+    ('/mnt/mmc/a.m3', 0), ('/mnt/mmc/a.m3u ', 0)])
+def test_only_a_playlist_is_read_as_one(fw, path, taken):
+    """SyncLink's phone gets back the lines of the file it names."""
+    fw.mock('stock_m3u_parse_trampoline', lambda *_: 7)
+    assert fw.fn('ringnav_m3u_parse', C.c_int, C.c_char_p)(path.encode()) == (7 if taken else -1)
+    assert len(fw.calls('stock_m3u_parse_trampoline')) == taken and len(fw.calls('fw_deque_clear')) == 1 - taken
 
 
 @pytest.mark.hostile('playlists.c:ringnav_iconv_cmd_0x400', 'playlists.c:ringnav_iconv_cmd_0x600', 'playlists.c:ringnav_iconv_cmd_0x200')

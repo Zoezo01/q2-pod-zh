@@ -9,7 +9,8 @@
  * (card_theme_load reads the copy). "Theme" ends a pick and restarts. The App Store's worker
  * keeps the pick's copies in step with its theme (theme_sync, theme_removing).
  * Variant's rows (theme_variant_rows) pick among a collection's variants, merged over its theme.txt
- * (variant_text), and a pair's partner is copied beside the pick (CT_PAIR).
+ * (variant_text). A bundle stages its dark palette in CT_PICK and its light one in CT_PAIR,
+ * which also serves as a separate pair's optional partner.
  * ponytail: rows in readdir's order, unsorted, as the Language page's. */
 #include "card_paths.h"
 #include "navigation.h"
@@ -72,20 +73,33 @@ static void variants(struct variants *v, const char *text, const char *wanted) {
     }
 }
 
+/* A bundle names its installed folder. Distinguish a bad declaration (-1) from a plain
+ * theme (0). */
+int theme_bundle(const char *text, const char *id) {
+    char self[16];
+    const char *b = strstr(text, "\nbundle ");
+    if (!b) return 0;
+    return strstr(b + 1, "\nbundle ") || strstr(text, "\npair ") || strstr(text, "\nboot ") ||
+                   !card_theme_words(text, "bundle ", self, sizeof self) || strcmp(self, id)
+               ? -1
+               : 1;
+}
+
 /* A variant can supply just pictures, a fragment of theme.txt, or a whole q2theme file.
- * Only a missing file falls back. Keep the root's base, partner and variant list. */
-static char *variant_text(char *root, unsigned *n, const char *path, const char *id) {
-    unsigned size = 0, end = *n;
+ * Modes (half 1 or 2) require a palette. Merge the variant last, on both modes. */
+static char *variant_text(const char *root, const char *path, const char *id, int half) {
+    unsigned size = 0, end = strlen(root);
     while (root[end - 1] == '\n' || root[end - 1] == '\r') --end;
     end -= 3; /* before the checked root's final end */
     char *file = 0;
-    if (!card_absent(path) && !(file = read_all(path, CT_MAX, &size))) return 0;
+    if ((half || !card_absent(path)) && !(file = read_all(path, CT_MAX, &size))) return 0;
     const char *s = file ? file : "";
     char *out = 0;
     if ((file && !size) || strlen(s) != size) goto done;
     if (!strncmp(s, "\xef\xbb\xbf", 3)) s += 3, size -= 3;
     while (size && (s[size - 1] == '\r' || s[size - 1] == '\n')) --size;
     int footer = size >= 3 && !memcmp(s + size - 3, "end", 3) && (size == 3 || s[size - 4] == '\n');
+    if (half && footer) goto done; /* only a variant may be a whole theme */
     if (footer) size -= 3;
     if (!strncmp(s, "q2theme", 7)) {
         if (!footer || strncmp(s, "q2theme 1", 9)) goto done;
@@ -94,29 +108,69 @@ static char *variant_text(char *root, unsigned *n, const char *path, const char 
         size -= ++head;
         s += head;
     }
+    int shared = id && strstr(root, "\nbundle ");
     for (unsigned i = 0; i < size; ++i) {
         if (i && s[i - 1] != '\n') continue;
         if (!strncmp(s + i, "variant ", 8) || !strncmp(s + i, "pair ", 5) ||
-            !strncmp(s + i, "base ", 5))
+            !strncmp(s + i, "base ", 5) || !strncmp(s + i, "variant-id ", 11) ||
+            !strncmp(s + i, "bundle ", 7) ||
+            (shared && (!strncmp(s + i, "name ", 5) || !strncmp(s + i, "version ", 8) ||
+                        !strncmp(s + i, "author ", 7) || !strncmp(s + i, "boot ", 5))))
             goto done;
     }
-    unsigned total =
-        end + size + (size && s[size - 1] != '\n') + strlen(id) + sizeof "variant-id \nend\n" - 1;
+    unsigned total = end + size + (size && s[size - 1] != '\n') + sizeof "end\n" - 1;
+    if (id) total += strlen(id) + sizeof "variant-id \n" - 1;
     if (total > CT_MAX || !(out = calloc(1, total + 1))) goto done;
     memcpy(out, root, end);
     memcpy(out + end, s, size);
+    unsigned start = end;
     end += size;
     if (out[end - 1] != '\n') out[end++] = '\n';
-    tk_snprintf(out + end, total + 1 - end, "variant-id %s\nend\n", id);
-    *n = total;
+    if (half && !card_theme_palette(out + start, half)) {
+        free(out);
+        out = 0;
+    } else if (id)
+        tk_snprintf(out + end, total + 1 - end, "variant-id %s\nend\n", id);
+    else
+        memcpy(out + end, "end\n", sizeof "end\n");
 done:
     free(file);
     return out;
 }
 
-/* Check the staged collection before replacing the installed one. Only the default
- * may live entirely in the root. Use the picker's reader without changing its menu. */
-int theme_collection_ok(const char *folder) {
+static const char *const modes[] = { "", "dark", "light" };
+
+/* text[0] borrows root for a plain theme. All other copies belong to the caller. */
+static void free_views(char **text, char *root) {
+    if (text[0] != root) free(text[0]);
+    free(text[1]);
+}
+static int views(char **text, char *root, int base, const char *folder, int bundle,
+                 const char *vid) {
+    char path[128], name[CT_NAME];
+    text[0] = text[1] = 0;
+    for (int i = 0; i <= bundle; ++i) {
+        char *b = root;
+        if (bundle) {
+            tk_snprintf(path, sizeof path, "%s/%s/theme.txt", folder, modes[i + 1]);
+            b = variant_text(root, path, 0, i + 1);
+        }
+        if (b && vid) {
+            tk_snprintf(path, sizeof path, "%s/variants/%s/theme.txt", folder, vid);
+            char *merged = variant_text(b, path, vid, 0);
+            if (b != root) free(b);
+            b = merged;
+        }
+        text[i] = b;
+        if (!b || card_theme_head(b, strlen(b), name) != base) return 0;
+    }
+    return !bundle || card_theme_modes(text[0], text[1]);
+}
+
+/* Check that every look of the staged package can be picked before it replaces the installed
+ * one. Only the default variant may live entirely in the root. The packer (tools/pack.py in
+ * q2-pod-themes) holds the files to their names, sizes and number. */
+int theme_package_ok(const char *folder, const char *bundle) {
     struct variants v = { 0 };
     char path[128], name[CT_NAME];
     unsigned n = 0;
@@ -124,18 +178,17 @@ int theme_collection_ok(const char *folder) {
     char *root = read_all(path, CT_MAX, &n);
     int base = root ? card_theme_head(root, n, name) : -1;
     if (base >= 0) variants(&v, root, 0);
-    int ok = v.n >= 2;
-    for (int i = 0; ok && i < v.n; ++i) {
+    int ok =
+        base >= 0 && theme_bundle(root, bundle ? bundle : "") == !!bundle && (bundle || v.n >= 2);
+    for (int i = 0; ok && i < (v.n ? v.n : 1); ++i) {
         tk_snprintf(path, sizeof path, "%s/variants/%s", folder, v.id[i]);
         if (i && access(path, 0)) {
             ok = 0;
             break;
         }
-        tk_snprintf(path, sizeof path, "%s/variants/%s/theme.txt", folder, v.id[i]);
-        unsigned size = n;
-        char *text = variant_text(root, &size, path, v.id[i]);
-        ok = text && card_theme_head(text, size, name) == base;
-        free(text);
+        char *text[2];
+        ok = views(text, root, base, folder, !!bundle, v.n ? v.id[i] : 0);
+        free_views(text, root);
     }
     free(root);
     return ok;
@@ -146,73 +199,109 @@ static void discard(int set) {
         if (copies[k][set]) unlink(copies[k][set]);
 }
 
-/* Copy the pick (column 1) or its partner (column 2, no fonts). A file the theme hasn't takes
- * its copy away. Return its base, or -1 with every copy as it was when its theme.txt is none to
- * pick, /mnt/data would keep less than TP_KEEP_MB free, a file there is past its cap, empty or
- * can't be read or written whole, or the card is gone after the reads (the bare mount point answers
- * ENOENT, as for a file the theme hasn't). Each file is staged beside its copy first; then the old
- * pick's theme.txt goes, the others move and the new theme.txt comes last, so while CT_PICK is
- * there every other copy is its theme's.
- * ponytail: a cut among the moves leaves no pick (this start runs the base) and copies of either
- * theme, read by nothing, which the next pick replaces or removes, as it does the .tmp files a cut
- * leaves (1232 KB at most, deleted before its room check); a failed rename there loses the old
- * pick, or leaves the new one without that file. */
-static int copy_set(const char *id, const char *partner, int half, int theme, const char *wanted) {
-    int set = partner ? 2 : 1;
-    const char *dir = card_theme_dir(id);
-    char path[96], vid[16] = "", tmp[TP_FILES][64], name[CT_NAME];
-    int base = -1;
-    /* a cut's, gone before the room is counted, and never to move in for a file not there */
+static void clear_stage(int set) {
+    char tmp[64];
     for (unsigned k = 0; k < TP_FILES; ++k)
-        if (copies[k][set])
-            tk_snprintf(tmp[k], sizeof *tmp, "%s.tmp", copies[k][set]), unlink(tmp[k]);
-    /* Most sets fit in 1 MB. Check the reserve again after staging the actual files. */
-    if (!card_room("/mnt/data", 1 + TP_KEEP_MB, 0)) return -1;
-    unsigned k = 0;
-    for (; k < TP_FILES; ++k) {
-        if (!copies[k][set]) continue;
-        unsigned n = 0;
-        if (*vid)
-            tk_snprintf(path, sizeof path, "%s/%s/variants/%s/%s", dir, id, vid, copies[k][0]);
-        if (!*vid || card_absent(path)) {
-            tk_snprintf(path, sizeof path, "%s/%s/%s", dir, id, copies[k][0]);
-            if (k && card_absent(path)) continue;
+        if (copies[k][set]) {
+            tk_snprintf(tmp, sizeof tmp, "%s.tmp", copies[k][set]);
+            unlink(tmp);
         }
-        unsigned cap = k <= TP_LARGE ? CT_FILE_MAX : CT_SMALL_MAX;
-        char *b = read_all(path, k ? cap : CT_MAX, &n);
-        if (!k) {
-            base = b ? card_theme_head(b, n, name) : -1;
-            if (!partner && base >= 0) {
-                struct variants v;
-                variants(&v, b, wanted);
-                if (v.n) {
-                    tk_snprintf(vid, sizeof vid, "%s", v.id[v.on]);
-                    tk_snprintf(path, sizeof path, "%s/%s/variants/%s/theme.txt", dir, id, vid);
-                    char *merged = variant_text(b, &n, path, vid);
-                    free(b);
-                    b = merged;
-                    if (!b || card_theme_head(b, n, name) != base) base = -1;
+}
+
+/* A bundle's design choice is independent of Light Mode and of its accent. Remember
+ * the id at boot so returning to this theme restores its variant. */
+static void bundle_variant(const char *id, char *saved, const char *picked) {
+    char key[32];
+    tk_snprintf(key, sizeof key, "VARIANT_%s", id);
+    *saved = 0;
+    toolsReadConfig("/mnt/data/config.ini", "IPOD", key, saved, "");
+    if (picked && strcmp(saved, picked))
+        toolsWriteConfig("/mnt/data/config.ini", "IPOD", key, picked);
+}
+
+/* Variant pictures override a mode's, then the root supplies any shared files. */
+static int stage_set(int set, const char *folder, int mode, const char *vid, char *text) {
+    char tmp[64], path[128];
+    for (unsigned k = 0; k < TP_FILES; ++k) {
+        if (!copies[k][set]) continue;
+        char *b = text;
+        unsigned n = 0;
+        if (k) {
+            const char *file = copies[k][0];
+            if (vid) tk_snprintf(path, sizeof path, "%s/variants/%s/%s", folder, vid, file);
+            if (!vid || card_absent(path)) {
+                if (mode && copies[k][2])
+                    tk_snprintf(path, sizeof path, "%s/%s/%s", folder, modes[mode], file);
+                if (!mode || !copies[k][2] || card_absent(path)) {
+                    tk_snprintf(path, sizeof path, "%s/%s", folder, file);
+                    if (card_absent(path)) continue;
                 }
             }
-            if (partner &&
-                (base != theme || card_theme_pair(b, name) != 3 - half || strcmp(name, partner)))
-                base = -1;
-        }
-        int ok = base >= 0 && b && blob_io(tmp[k], tmp[k], b, n, 1); /* renamed onto itself */
-        free(b);
-        if (!ok) break;
+            b = read_all(path, k <= TP_LARGE ? CT_FILE_MAX : CT_SMALL_MAX, &n);
+        } else
+            n = strlen(text);
+        tk_snprintf(tmp, sizeof tmp, "%s.tmp", copies[k][set]);
+        int ok = b && blob_io(tmp, tmp, b, n, 1);
+        if (k) free(b);
+        if (!ok) return 0;
     }
-    if (k < TP_FILES || !card_mounted() || !card_room("/mnt/data", TP_KEEP_MB, 0) ||
+    return 1;
+}
+
+/* Stage both modes together while the previous pick is still intact. A separate legacy
+ * partner (set 2, no fonts) remains optional. Publish pictures first and CT_PICK last,
+ * after saving its id: a power cut among the moves leaves no pick with another's pictures. */
+static int copy_set(const char *id, const char *partner, int half, int theme, const char *wanted) {
+    int set = partner ? 2 : 1;
+    char folder[64], path[128], name[CT_NAME], *text[2] = { 0 };
+    for (int i = set; i <= 2; ++i) clear_stage(i);
+    if (!card_room("/mnt/data", 1 + TP_KEEP_MB, 0)) return -1;
+    tk_snprintf(folder, sizeof folder, "%s/%s", card_theme_dir(id), id);
+    tk_snprintf(path, sizeof path, "%s/theme.txt", folder);
+    unsigned n = 0;
+    char *root = read_all(path, CT_MAX, &n);
+    int base = root ? card_theme_head(root, n, name) : -1;
+    int bundle = base < 0 ? -1 : theme_bundle(root, id);
+    if (partner && bundle > 0) {
+        free(root);
+        return -2; /* now one download with both modes: the copy of its old half stays */
+    }
+    struct variants v;
+    const char *vid = 0;
+    if (!partner && base >= 0) {
+        char saved[256];
+        if (bundle == 1 && !wanted && strstr(root, "\nvariant ")) {
+            bundle_variant(id, saved, 0);
+            wanted = saved;
+        }
+        variants(&v, root, wanted);
+        if (v.n) vid = v.id[v.on];
+    }
+    int ok = bundle >= 0 &&
+             (!partner || (!bundle && base == theme && card_theme_pair(root, name) == 3 - half &&
+                           !strcmp(name, partner))) &&
+             views(text, root, base, folder, bundle, vid) &&
+             stage_set(set, folder, bundle, vid, text[0]) &&
+             (!bundle || stage_set(2, folder, 2, vid, text[1]));
+    free_views(text, root);
+    free(root);
+    if (!ok || !card_mounted() || !card_room("/mnt/data", TP_KEEP_MB, 0) ||
         (!card_absent(copies[0][set]) && unlink(copies[0][set]))) {
-        for (k = 0; k < TP_FILES; ++k)
-            if (copies[k][set]) unlink(tmp[k]);
+        for (int i = set; i <= 2; ++i) clear_stage(i);
         return -1;
     }
-    if (!partner) discard(2); /* no old partner beside a new pick, even after a cut */
-    for (k = TP_FILES; --k;)
-        if (copies[k][set] && rename(tmp[k], copies[k][set])) unlink(copies[k][set]);
-    /* pick_copy publishes the primary after saving its id. */
-    return partner && rename(*tmp, copies[0][set]) ? -1 : base;
+    if (!partner && !bundle) discard(2);
+    for (int i = set; i <= set + bundle; ++i)
+        for (unsigned k = TP_FILES; k-- > (i == 1);)
+            if (copies[k][i]) {
+                char tmp[64];
+                tk_snprintf(tmp, sizeof tmp, "%s.tmp", copies[k][i]);
+                if (rename(tmp, copies[k][i])) {
+                    unlink(copies[k][i]);
+                    if (!k) return -1;
+                }
+            }
+    return base;
 }
 void theme_unpick(void) {
     discard(1);
@@ -230,8 +319,8 @@ static int copy_pair(const char *id, const char *changed, int removing) {
     if (!half || !strcmp(id, other) || (changed && strcmp(changed, other))) return 0;
     if (removing)
         discard(2);
-    else if (copy_set(other, id, half, base, 0) < 0)
-        return -1;
+    else if ((base = copy_set(other, id, half, base, 0)) < 0)
+        return base == -2 ? 0 : -1;
     unlink(CT_TRY);
     return half;
 }
@@ -264,6 +353,21 @@ int theme_id(char *id) {
     *id = 0; /* stock leaves it alone when the key is missing */
     toolsReadConfig("/mnt/data/config.ini", "IPOD", "THEME_ID", id, "");
     return *id != 0;
+}
+int theme_picked_bundle(const char *id) {
+    unsigned n = 0;
+    char *b = read_all(CT_PICK, CT_MAX, &n);
+    int bundle = b && theme_bundle(b, id) == 1;
+    free(b);
+    return bundle;
+}
+int theme_boot_id(char *id, const char *text) {
+    if (!theme_id(id) || !valid_id(id)) return 0;
+    char saved[256], vid[16];
+    int bundle = theme_bundle(text, id);
+    if (bundle == 1 && card_theme_words(text, "variant-id ", vid, sizeof vid) && valid_id(vid))
+        bundle_variant(id, saved, vid);
+    return bundle >= 0;
 }
 /* The App Store's worker, after theme id's install or update: the pick's copies taken again while
  * it is the pick, or just its partner when that changed, and the toast for the next start.
@@ -341,7 +445,9 @@ static int save_pick(const char *id, const char *vid) {
         toast(tr("Could not save theme"));
         return 0;
     }
-    pick_lines(restart_into(SETTING_THEME, base, id));
+    int palette = restart_into(SETTING_THEME, base, id);
+    if (palette < -1) return 0;
+    pick_lines(palette);
     ringnav_reboot();
     return 0;
 }

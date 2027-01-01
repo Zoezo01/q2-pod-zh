@@ -46,6 +46,7 @@ YoYoGavri/q2-tunnel Home Tunnel
 bryanmario/q2-recap Recap
 causeburn/q2-pocket Pocket
 causeburn/q2-somafm SomaFM
+lampsonlnguyen/q2-youtube YouTube
 [Games]
 DiamondBond/q2-fidget Buddy
 lampsonlnguyen/q2-arcade Arcade Games
@@ -78,11 +79,15 @@ causeburn/q2-yoinktron Yoink-o-Tron 9000
 causeburn/q2-latte Latte Problems
 causeburn/q2-surfadelic Surfadelic
 causeburn/q2-infernal Infernal Rhythms
+lampsonlnguyen/q2-charade Charades
 # Languages last, behind [Apps]: firmware 1.9.0 and older, which has no language support, never reads it.
 # [Languages]: the lines after it are language packs. [Apps] stays above it for a reader that knows only [Games] and
 # [Apps]; the firmware reads any header but [Games] as apps.
 [Apps]
 DiamondBond/q2-manga Manga
+lampsonlnguyen/q2-calories Calories
+mkitza/q2-audiobookshelf Audiobookshelf
+jgalvez21/q2-ytmusic YouTube Music
 [Languages]
 # 中文版：用本仓库 Release 里的语言包（langs-zh-<版本>.zip，见 tools/langpack_zh.py），
 # 它只带简体中文一张表（我们自己的译法）。换成我们的仓库后，原版 Languages 不再列出。

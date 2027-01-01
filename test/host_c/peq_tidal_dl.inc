@@ -26,7 +26,7 @@
 #define REC_COVER 0
 #define fork() (-1) /* tag's ffmpeg: no remux here, the copy stays as downloaded */
 #define child_exit _exit
-#define child_oom_first() ((void)0)
+#define media_user() ((void)0)
 static int thumb(const char *s, const char *d, int w, int h) { return 0; }
 /* card apps' URL queues (app_urls_play, app_track): built here, not run */
 #define REC_NAME 0
@@ -56,6 +56,7 @@ static void toast(const char *text) {}
 #define tr(en) (en) /* language.c's, with no language: English */
 static void reset_poweroptions_timer(int standby, int off, int screen) {}
 static void tidal_all_show(void) {}
+static void *cJSON_GetObjectItem(void *item, const char *name) { return NULL; }
 static void *read_all(const char *path, unsigned max, unsigned *size) { *size = 0; return NULL; }
 static int blob_io(const char *path, const char *tmp, void *buf, unsigned size, int write) { return 0; }
 #define mcl_pdeqplaylist (&queue)
@@ -78,6 +79,8 @@ static unsigned time_now_ms(void) { return (unsigned)clk; }
 static void sleep_ms(unsigned ms) { usleep(ms * 1000); }
 /* stTidalTracks as on MIPS: total, limit, offset and the deque at byte 12, here rows' address. */
 static unsigned char tracks[24], tidal_albuminfo_thread_run, tidal_collection_thread_run;
+static unsigned char addplaylists_flag;
+static int selection_collection[1];
 static int rows, runs, fail_at, reopen_at;
 #define stTidalTracks tracks
 static int deque_size(void *q) { return q == &rows ? rows : 0; }
@@ -116,6 +119,8 @@ static void list(int total, int offset, int fail, int reopen) {
 static void headset_manual(void) {}
 static int card_space(const char *d) { return 1; }
 static int stream_cache(void) { return 2; }
+void stock_tidal_open_trampoline(void) {}
+int stock_tidal_collection_trampoline(void) { return 0; }
 int stock_tidal_trampoline(const char *u) { return 0; }
 int stock_tidaltrack_trampoline(void *a, void *b, void *c, void *d) { return 0; }
 static int __xstat(int v, const char *p, unsigned *st) {

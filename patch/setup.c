@@ -18,6 +18,7 @@ static struct {
     widget_t *live;     /* the Wi-Fi row's label, or More Languages…', read again each second */
     int screen;         /* the screen on show */
     int lang;           /* the Language screen's row selected as it was built */
+    int retry;          /* a failed pack can have left some tables on the card */
     int next;           /* the screen the timer shows next, or -1 to leave Setup */
     int checked;        /* the key has been read this start: Setup opens at most once */
     int alone;          /* Tips opened from System settings: Return closes it */
@@ -154,7 +155,7 @@ static int wifi_click(void *ctx, event_t *event) {
 static int lang_click(void *ctx, event_t *event) {
     int r = (int)(long)ctx == su.lang ? 0 : language_pick((int)(long)ctx - 1, 0);
     if (!r) later(su.screen + 1);
-    if (r > 0) write_int_config(SU_PLAYBACK, "Q2POD", "SETUP"), ringnav_reboot();
+    if (r > 0) ringnav_reboot();
     return 0;
 }
 /* With no link the pack cannot download: the Wi-Fi screen comes up instead, to join one. The pack's
@@ -188,8 +189,11 @@ static int shutdown_click(void *ctx, event_t *event) {
     /* Off to on asks while Charge Limit is on, as the Standby page does; the question's loop ran
      * under this click, so the mode must still be Off. */
     if (!m && st.charge_limit && (!shutdown_asked() || (signed char)g_savepower_mode)) return 0;
+    if (write_int_config(next, "SYSSET", "SAVEPOWERMODE")) {
+        toast(tr("Could not save setting"));
+        return 0;
+    }
     g_savepower_mode = (unsigned char)next;
-    write_int_config(next, "SYSSET", "SAVEPOWERMODE");
     reset_poweroptions_timer(1, 1, 0);
     shutdown_text();
     return 0;
@@ -240,7 +244,7 @@ static void lang_row(widget_t *view, int i, const char *name, int on) {
 /* English and the card's languages, the one in use selected; More Languages… with a card and no
  * language on the card yet, link or not: with no link, its press leads to the Wi-Fi screen. */
 static void screen_language(void) {
-    int n = language_offered() + 1, more = n == 1 && card_mounted();
+    int n = language_offered() + 1, more = (n == 1 || su.retry) && card_mounted();
     widget_t *view = page_list(su.page, su.page, 0, tr_key(titles[SU_LANGUAGE]), n + more, 48);
     su.lang = language_rows(view, lang_row);
     if (more) su.live = widget_get_child(page_row_detail(view, n, "", 0, more_click), 0), live();
@@ -298,23 +302,39 @@ static void screen_show(void) {
 
 /* netupdate.c: the language pack's install ended. The Language screen is built again from the next
  * pass, language_offered reading the card again. */
-void setup_languages(void) {
+void setup_languages(int failed) {
+    su.retry = failed;
     if (su.page && su.screen == SU_LANGUAGE) later(SU_LANGUAGE);
 }
 
-/* settings.c's restart_into, just before the restart (restart_confirm's or a theme's pick): on
- * Setup's Theme screen (its pick, or Appearance's over it), the next start opens Setup on Tips.
- * Elsewhere the key stays 0. */
-void setup_restart(void) {
-    if (su.page && su.screen == SU_THEME) write_int_config(SU_TIPS, "Q2POD", "SETUP");
+/* A language pick continues at Playback, a theme pick (including Appearance's over Theme)
+ * at Tips. A refused checkpoint leaves the pick on screen for another try. */
+int setup_restart(int language) {
+    if (!su.page || su.screen != (language ? SU_LANGUAGE : SU_THEME)) return 1;
+    return !write_int_config(language ? SU_PLAYBACK : SU_TIPS, "Q2POD", "SETUP");
 }
 
 /* Setup's window on screen: the page, its foreground and live timer, and the screen's rows. */
-static void page_open_at(int screen) {
+static void page_open_at(int screen, int startup) {
     su.page = page_open("setup_page", setup_closed, setup_keyup);
     if (!su.page) {
         su.alone = 0;
         return;
+    }
+    /* Consume the saved screen only once its window exists, before building its rows.
+     * Run Setup Again and Tips leave the startup and power settings alone. */
+    if (startup) {
+        if (write_int_config(SU_WELCOME, "Q2POD", "SETUP")) {
+            window_close(su.page);
+            toast(tr("Could not save setting"));
+            return;
+        }
+        if (screen == SU_WELCOME) {
+            if (write_int_config(0, "SYSSET", "STANDBYMODE"))
+                toast(tr("Could not save setting"));
+            else
+                g_standbyflag = 0;
+        }
     }
     widget_on(su.page, EVT_WINDOW_FOREGROUND, setup_front, 0);
     rearm(&su.tick, live_tick, 1000);
@@ -325,7 +345,7 @@ static void page_open_at(int screen) {
 /* Run Setup Again in Backup & Reset starts the same walkthrough without changing any preferences.
  */
 int setup_again(void *ctx, event_t *event) {
-    if (!su.page) page_open_at(SU_WELCOME);
+    if (!su.page) page_open_at(SU_WELCOME, 0);
     return 0;
 }
 
@@ -335,7 +355,7 @@ int setup_again(void *ctx, event_t *event) {
 void setup_tips(void) {
     if (su.page) return;
     su.alone = 1;
-    page_open_at(SU_TIPS);
+    page_open_at(SU_TIPS, 0);
 }
 
 /* power_poll, each UI pass: Setup opens on the first pass with Home on top and the screen lit, when
@@ -352,14 +372,5 @@ void setup_poll(void) {
     toolsReadConfig(SETUP_CONFIG, "Q2POD", "SETUP", v, "");
     su.checked = 1;
     unsigned at = (unsigned)atoi(v);
-    if (!*v || at - 1 < SU_TIPS) {
-        /* Only first run sets Auto-standby. A language or theme restart can also be part of
-         * Run Setup Again, which keeps the user's power settings. */
-        write_int_config(SU_WELCOME, "Q2POD", "SETUP");
-        if (!*v) {
-            g_standbyflag = 0;
-            write_int_config(0, "SYSSET", "STANDBYMODE");
-        }
-        page_open_at((int)at);
-    }
+    if (!*v || at - 1 < SU_TIPS) page_open_at((int)at, 1);
 }

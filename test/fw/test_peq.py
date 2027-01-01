@@ -28,7 +28,7 @@ class Engine(C.Structure):
 
 class Dsp(C.Structure):
     _fields_ = [('current', Engine), ('next', Engine), ('pending', Engine)] + \
-               [(k, C.c_int) for k in 'rate channels ramp ramp_length waiting'.split()]
+               [(k, C.c_int) for k in 'rate channels ramp ramp_length waiting fade_input'.split()]
 
 
 class Error(C.Structure):
@@ -41,7 +41,7 @@ V1_BANDS = Preset.bands.offset + 10 * C.sizeof(Band)
 
 def test_structs_are_the_saved_layout():
     assert (C.sizeof(Band), C.sizeof(Preset), V2) == (32, 992, 984)
-    assert (Preset.width_mode.offset, Preset.dynamics.offset, Preset.output_gain.offset) == (986, 987, 988)
+    assert (Preset.room.offset, Preset.width_mode.offset, Preset.dynamics.offset, Preset.output_gain.offset) == (985, 986, 987, 988)
 
 
 def api(fw):
@@ -53,8 +53,9 @@ def api(fw):
            'eq_load': (i, ptr), 'eq_save': (i, ptr), 'eq_effective': (None, ptr, ptr), 'peq_compile': (i, ptr, i, ptr),
            'peq_response': (None, ptr, i, d, ptr, ptr), 'peq_auto': (d, ptr, i), 'peq_reset': (None, ptr, i, i, ptr),
            'peq_update': (i, ptr, ptr), 'peq_process': (None, ptr, ptr, C.c_uint), 'decibels': (d, d),
-           'peq__level': (None, ptr, d, d), 'peq__peak': (d, ptr, ptr, i), 'peq__live': (i, ptr, ptr),
-           'peq__sample': (d, ptr, ptr, i, d, i), 'peq__prepare': (i, ptr, i, ptr)}
+           'peq__level': (None, ptr, d, d), 'peq__peak': (d, ptr, ptr, i), 'peq__live': (i, ptr, ptr, ptr, i),
+           'peq__sample': (d, ptr, d, i), 'peq__prepare': (i, ptr, i, ptr),
+           'peq__transfer': (None, ptr, d, d, i, ptr, ptr)}
     return SimpleNamespace(**{k.replace('peq__', ''): fw.fn(k, v[0], *v[1:]) for k, v in fns.items()})
 
 
@@ -131,10 +132,12 @@ def test_a_flat_3eq_is_all_identity(fw):
 # peq_valid
 
 GOOD = (('count', 0), ('count', 30), ('bypass', 1), ('preamp', -60), ('preamp', 24), ('balance', -12), ('balance', 12), ('automatic', 2),
-        ('width_mode', 2), ('dynamics', 3), ('output_gain', 2), ('crossfeed', 4), ('width', 11), ('width', 21), ('surround', 2))
+        ('room', 0), ('room', 4), ('room', 5), ('room', 6),
+        ('width_mode', 2), ('width_mode', 3), ('dynamics', 3), ('dynamics', 4), ('output_gain', 2), ('crossfeed', 4), ('width', 11), ('width', 21), ('surround', 2))
 BAD = (('count', -1), ('count', 31), ('bypass', 2), ('bypass', -1), ('preamp', -60.001), ('preamp', 24.001), ('preamp', math.nan),
        ('preamp', math.inf), ('balance', -12.001), ('balance', 12.001), ('balance', math.nan), ('automatic', 3), ('automatic', -1),
-       ('width_mode', 3), ('dynamics', 4), ('output_gain', 3), ('crossfeed', 5), ('width', 22), ('surround', 3), ('surround', 4))
+       ('room', 1), ('room', 2), ('room', 3), ('room', 7), ('room', 255),
+       ('width_mode', 4), ('dynamics', 5), ('output_gain', 3), ('crossfeed', 5), ('width', 22), ('surround', 3), ('surround', 4))
 BAND_GOOD = (('enabled', 0), ('enabled', 3), ('type', 2), ('frequency', 20), ('frequency', 20000), ('gain', -24), ('gain', 24), ('q', 0.1), ('q', 10))
 BAND_BAD = (('enabled', -1), ('enabled', 4), ('type', -1), ('type', 3), ('frequency', 19.99), ('frequency', 20000.1), ('frequency', math.nan),
             ('gain', -24.01), ('gain', 24.01), ('gain', -math.inf), ('q', 0.099), ('q', 10.01), ('q', math.nan))
@@ -169,12 +172,28 @@ def test_peq_valid_null_is_invalid(fw):
     assert not api(fw).peq_valid(None)
 
 
+def test_preset_width_byte_only_accepts_bias_when_the_preset_selects_auto(fw):
+    g = api(fw)
+    p = preset(g, (PK, 1000, 1, 1))
+    for p.room in (0, 4, 5, 6):
+        valid = {0, 1, 2, 3}
+        for choice in range(1, 22):
+            valid.add(3 | (choice << 3))
+            if p.room in (4, 5):  # Spatial and Studio default to Auto
+                valid.add(choice << 3)
+        for p.width_mode in range(256):
+            assert bool(g.peq_valid(r(p))) == (p.width_mode in valid), (p.room, p.width_mode)
+
+
 def oracle_valid(p):
     def within(x, lo, hi):
         return math.isfinite(x) and lo <= x <= hi
     if not 0 <= p.count <= BANDS or p.bypass not in (0, 1) or not within(p.preamp, -60, 24) or not within(p.balance, -12, 12):
         return False
-    if not 0 <= p.automatic <= 2 or p.width_mode > 2 or p.dynamics > 3 or p.output_gain > 2 or p.crossfeed > 4:
+    bias, mode = divmod(p.width_mode, 8)
+    if mode > 3 or bias > 21 or (bias and mode != 3 and not (mode == 0 and p.room in (4, 5))):
+        return False
+    if p.automatic > 2 or p.room not in (0, 4, 5, 6) or p.dynamics > 4 or p.output_gain > 2 or p.crossfeed > 4:
         return False
     if p.width > 21 or p.surround > 3 or (p.surround == 3 and p.crossfeed < 2):
         return False
@@ -349,7 +368,8 @@ def test_peak_takes_the_louder_channel(fw):
     assert db(g.peak(r(compiled(g, p)), r(p), 48000)) == pytest.approx(8, abs=1e-9)
 
 
-@pytest.mark.parametrize('rate,low,high', [(32000, 15840, 15848), (44100, 19820, 19920), (48000, 1000, 1040)])
+@pytest.mark.parametrize('rate,low,high', [(8000, 3960, 3962), (32000, 15840, 15848), (44100, 19820, 19920),
+                                          (48000, 1000, 1040), (384000, 20, 21)])
 def test_auto_finds_the_peak_between_overlapping_bands(fw, rate, low, high):
     g = api(fw)
     # At 32 kHz the left peak wins on the grid, but the right pair wins between its centres.
@@ -358,6 +378,19 @@ def test_auto_finds_the_peak_between_overlapping_bands(fw, rate, low, high):
     freqs = (low + (high - low) * i / 4000 for i in range(4001))
     peak = max(biquad(e.c[1], f, rate) * biquad(e.c[2], f, rate) for f in freqs)
     assert db(peak) > 9.2
+    assert g.peq_auto(r(p), rate) == pytest.approx(-db(peak), abs=1e-5)
+
+
+@pytest.mark.parametrize('rate', (8000, 32000))
+def test_auto_finds_both_shoulders_of_a_narrow_cut_inside_a_boost(fw, rate):
+    g = api(fw)
+    f = rate // 2 - 10
+    p = preset(g, (PK, f, -24, 8), (PK, f, 24, 1), automatic=1)
+    e = compiled(g, p, rate)
+    # Both band centres read 0 dB. The maximum sits just outside the cut.
+    freqs = (f - 5 + i / 1000 for i in range(10001))
+    peak = max(biquad(e.c[0], hz, rate) * biquad(e.c[1], hz, rate) for hz in freqs)
+    assert db(peak) > 14.5
     assert g.peq_auto(r(p), rate) == pytest.approx(-db(peak), abs=1e-5)
 
 
@@ -402,36 +435,42 @@ def test_peq_auto_of_an_invalid_preset_is_its_preamp(fw):
 
 # live and sample
 
+def live(g, e, channels=CHANNELS):
+    out, draining = (C.c_int * BANDS)(), C.c_int()
+    n = g.live(r(e), out, r(draining), channels)
+    return out, n, draining.value
+
+
 def test_live_skips_only_identity_with_no_memory(fw):
     g = api(fw)
     e = compiled(g, preset(g, (PK, 1000, 6, 1), (PK, 2000, 0, 1), (PK, 3000, 6, 1, 0), (LS, 200, 6, 1, 2)))
     assert e.used == 4
-    out = (C.c_int * BANDS)()
-    assert list(out[:g.live(r(e), out)]) == [0, 3]
+    out, n, draining = live(g, e)
+    assert list(out[:n]) == [0, 3] and not draining
     e.z[5][1][1] = 1e-20  # a band draining on a far channel still runs
-    assert list(out[:g.live(r(e), out)]) == [0, 1, 3]
+    out, n, draining = live(g, e)
+    assert list(out[:n]) == [0, 1, 3] and draining
 
 
 def test_live_skips_a_one_channel_band_past_nyquist_unless_it_has_memory(fw):
     g = api(fw)
     e = compiled(g, preset(g, (PK, 18000, 6, 1, 2)), 32000)
-    out = (C.c_int * BANDS)()
-    assert g.live(r(e), out) == 0
+    assert live(g, e)[1:] == (0, 0)
     e.z[1][0][0] = .5  # the other channel's memory from an earlier preset must still drain
-    assert g.live(r(e), out) == 1 and out[0] == 0
+    out, n, draining = live(g, e, 2)
+    assert n == 1 and out[0] == 0 and draining
+    assert not any(e.z[1][0]) and live(g, e, 2)[1:] == (0, 0)
 
 
 def test_live_with_all_bands_fills_the_list(fw):
     g = api(fw)
     e = compiled(g, preset(g, *[(PK, 1000, 1, 1)] * BANDS))
-    out = (C.c_int * BANDS)()
-    assert g.live(r(e), out) == BANDS and list(out) == list(range(BANDS))
+    out, n, draining = live(g, e)
+    assert n == BANDS and list(out) == list(range(BANDS)) and not draining
 
 
 def run_sample(g, e, xs, ch=0):
-    out = (C.c_int * BANDS)()
-    n = g.live(r(e), out)
-    return [g.sample(r(e), out, n, x, ch) for x in xs]
+    return [g.sample(r(e), x, ch) for x in xs]
 
 
 def test_sample_is_the_biquad_difference_equation(fw):
@@ -472,12 +511,10 @@ def test_sample_a_band_of_the_other_channel_passes_and_drops_its_memory(fw):
 def test_sample_a_tail_never_reaches_a_denormal(fw):
     g = api(fw)
     e = compiled(g, preset(g, (PK, 1000, 6, 1)))
-    out = (C.c_int * BANDS)()
-    n = g.live(r(e), out)
-    g.sample(r(e), out, n, 1.0, 0)
+    g.sample(r(e), 1.0, 0)
     tail = []
     for _ in range(6000):
-        tail += [g.sample(r(e), out, n, 0.0, 0), *e.z[0][0]]
+        tail += [g.sample(r(e), 0.0, 0), *e.z[0][0]]
     assert max(abs(y) for y in tail[-30:]) < 1e-30
     assert all(y == 0 or abs(y) > 1e-40 for y in tail)  # far above the 2e-308 a MIPS FPU traps on
 
@@ -599,6 +636,15 @@ def test_no_audio_or_no_frames_is_nothing(fw):
     assert list(audio) == [.5, .5]
 
 
+@pytest.mark.parametrize('peak, scale', [(1, 1), (999999, 1), (-1999998, .5)])
+def test_trimming_a_frame_silences_bad_samples_and_preserves_channel_ratios(fw, peak, scale):
+    values = (C.c_double * CHANNELS)(math.inf, math.nan, -math.inf, peak, -.75, .125, 1e-21, 0)
+    audio = (C.c_float * CHANNELS)()
+    fw.fn('peq__trim_frame', None, C.c_void_p, C.c_void_p, C.c_int)(audio, values, CHANNELS)
+    assert list(audio[:6]) == [0, 0, 0, peak * scale, -.75 * scale, .125 * scale]
+    assert audio[6] == (C.c_float(1e-21).value if scale == 1 else 0) and audio[7] == 0
+
+
 def test_eight_channels_each_keep_their_own_gain_and_the_last_is_reached(fw):
     g = api(fw)
     d = dsp(g, preset(g, preamp=-6), channels=8)
@@ -616,19 +662,22 @@ SPECIAL = (math.nan, math.inf, -math.inf, -0.0, 1e-45, -1e-40, 1.2e-38, 3.4e38)
 
 
 def by_sample(g, e, samples, channels):
-    """The block through sample() a sample at a time, on engine e, as peq_process's loop runs it: float bits."""
-    out = (C.c_int * BANDS)()
-    n = g.live(r(e), out)
+    """Run sample() in double and apply the frame's common gain before conversion to float."""
     xs = (C.c_float * len(samples))(*samples)
-    return b''.join(bytes(C.c_float(g.sample(r(e), out, n, x if math.isfinite(x) else 0.0, k % channels)))
-                    for k, x in enumerate(xs))
+    for at in range(0, len(xs), channels):
+        frame = [g.sample(r(e), x if math.isfinite(x) else 0.0, ch)
+                 for ch, x in enumerate(xs[at:at + channels])]
+        frame = [x if math.isfinite(x) else 0.0 for x in frame]
+        peak = max(map(abs, frame))
+        gain = 999999 / peak if peak > 999999 else 1
+        xs[at:at + channels] = [0.0 if gain < 1 and abs(x * gain) < 1e-20 else x * gain for x in frame]
+    return bytes(xs)
 
 
 def test_a_steady_block_is_sample_s_bits(fw):
-    """With no ramp or update waiting, each channel runs its own bands over the whole block, and stereo with every band
-    on both channels goes in runs, the two channels in step and two bands a pass: bit for bit what sample() gives a
-    sample at a time, output and filter memory, with memory carried in (the other channel's of a one-channel band
-    too), a band past Nyquist or draining, bad samples, after edits and bypass. No frames change nothing."""
+    """Pairing adjacent bands must give the same output and filter memory as sample() on every frame.
+    Include carried memory on both sides of a one-channel band, a band past Nyquist or draining,
+    bad samples, edits and bypass. No frames change nothing."""
     g, rng = api(fw), random.Random(3)
     ten = [(PK, f, gain, 1.41) for f, gain in zip((31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000),
                                                   (3, 2.5, -1, -2, 1.5, -3, 2, 4, -2.5, 3.5))]
@@ -636,6 +685,8 @@ def test_a_steady_block_is_sample_s_bits(fw):
     cases: list[tuple[list, int, int]] = [
         ([(LS, 155, 4, .707), (PK, 900, -3, .707), (HS, 5000, 5, .707)], 44100, 2), (ten, 48000, 2), (ten, 48000, 1),
         (sides, 44100, 2), (sides, 96000, 8), ([(PK, 18000, 6, 1, 3), (PK, 1000, 3, 1)], 32000, 2),  # past Nyquist
+        ([(PK, 900, 4, 1, 3), (PK, 1500, 2, 1, 2), *ten], 48000, 3),
+        ([(LS, 120, -2, .7), (PK, 700, 3, 1, 3), (PK, 900, 4, 1, 2), (HS, 5100, -3, .7)], 48000, 1),
         ([(PK, 1000, 6, 1), (PK, 3000, 0, 1), (HS, 8000, -4, .7)], 44100, 2),  # the 0 dB band drains
         ([(PK, 1000, 6, 1)], 44100, 2)]  # stereo's odd band with no pair before it
     cases += [([(rng.randrange(3), 10 ** rng.uniform(1.31, 4.3), rng.choice((0, rng.uniform(-24, 24))), rng.uniform(.1, 10),
@@ -651,7 +702,8 @@ def test_a_steady_block_is_sample_s_bits(fw):
         before = bytes(d)
         g.peq_process(r(d), (C.c_float * 1)(), 0)
         assert bytes(d) == before
-        for frames, level, edit in ((1, .5, ''), (300, 1e-3, ''), (1024, .8, ''), (77, 1e-9, ''), (4096, .5, 'gain'),
+        for frames, level, edit in ((1, .5, ''), (2, .5, ''), (3, .5, ''),
+                                    (300, 1e-3, ''), (1024, .8, ''), (77, 1e-9, ''), (4096, .5, 'gain'),
                                     (1024, 1e-6, ''), (4096, .5, 'bypass'), (300, .5, ''), (4096, .5, 'bypass'), (1024, .8, '')):
             if edit == 'gain':
                 p.bands[rng.randrange(len(bands))].gain = rng.choice((0, rng.uniform(-24, 24)))
@@ -669,7 +721,38 @@ def test_a_steady_block_is_sample_s_bits(fw):
             if steady:
                 assert bytes(audio) == want and bytes(d) == bytes(ref), (bands, rate, channels, frames)
                 compared += 1
-    assert compared == 7 * len(cases)  # every block but the three an update starts
+    assert compared == 9 * len(cases)  # every block but the three an update starts
+
+
+@pytest.mark.parametrize('channels', (1, 2, 3, 8))
+def test_a_block_crossing_two_edits_matches_sample_and_its_memory(fw, channels):
+    """Finish a split preset's slide, start a queued edit and settle within one read.
+    The second edit replaces every band, so its filters start at rest."""
+    g, rng = api(fw), random.Random(41)
+    shelf = (LS, 135, 3, .707)
+    d = dsp(g, preset(g, shelf, preamp=-3), 44100, channels)
+    split = preset(g, shelf, (PK, 340, -3, 1, 2), (PK, 820, 2, 1, 3),
+                   (PK, 2700, 2, 1), (HS, 8200, -4, .707), preamp=-5)
+    assert g.peq_update(r(d), r(split))
+    play(g, d, [.1] * (17 * channels))
+    last = preset(g, (PK, 720, 2, 2), (HS, 3200, -3, .7), preamp=-4)
+    assert g.peq_update(r(d), r(last))
+    ref = Dsp.from_buffer_copy(d)
+    end, n = d.ramp, d.ramp_length
+    frames = end + n + 65
+    audio = (C.c_float * (frames * channels))(*(rng.uniform(-.4, .4) for _ in range(frames * channels)))
+    want = type(audio)()
+    for ch in range(channels):
+        x = audio[ch::channels]
+        a = run_sample(g, ref.current, x[:end], ch)
+        b = run_sample(g, ref.next, x[:end + n], ch)
+        c = run_sample(g, ref.pending, x[end:], ch)
+        first = [a[i] + (b[i] - a[i]) * ((n - end + i + 1) / n) for i in range(end)]
+        second = [y + (z - y) * ((i + 1) / n) for i, (y, z) in enumerate(zip(b[end:], c))]
+        want[ch::channels] = first + second + c[n:]
+    g.peq_process(r(d), audio, frames)
+    assert bytes(audio) == bytes(want)
+    assert not d.ramp and not d.waiting and bytes(d.current) == bytes(ref.pending)
 
 
 def test_an_update_crossfades_linearly_over_20_ms(fw):
@@ -683,6 +766,25 @@ def test_an_update_crossfades_linearly_over_20_ms(fw):
     want = [1 + (.1 - 1) * (k + 1) / n for k in range(n)] + [.1] * 10
     assert out == pytest.approx(want, abs=1e-6)
     assert (d.ramp, d.waiting) == (0, 0) and d.current.gain[0] == pytest.approx(.1)
+
+
+@pytest.mark.parametrize('preamp', [-6, -60])
+def test_a_band_draining_during_an_edit_only_changes_the_first_two_frames(fw, preamp):
+    g = api(fw)
+    d = dsp(g, preset(g, (PK, 18000, 6, 1)), rate=32000)  # above Nyquist, now an identity
+    p = preset(g, (LS, 140, 6, .7), (PK, 1300, -4, 1), preamp=preamp)
+    assert g.peq_update(r(d), r(p))
+    clean = Dsp.from_buffer_copy(d)
+    d.current.z[0][0][:] = .25, -.125
+    samples = [.25, -.25] * (d.ramp_length + 1)
+    want = play(g, clean, samples)
+    for i, delay in enumerate(d.current.z[0][0]):
+        mix = (i + 1) / d.ramp_length
+        if preamp == -60:  # the cold stack fades its input on a smooth curve
+            mix = mix * mix * (3 - 2 * mix)
+        want[2 * i] += delay * (1 - mix)
+    assert play(g, d, samples) == pytest.approx(want, abs=1e-7)
+    assert bytes(d.current) == bytes(clean.current) and not d.ramp
 
 
 def test_an_update_across_block_boundaries_is_the_same_ramp(fw):
@@ -707,6 +809,17 @@ def test_the_latest_update_wins_and_a_crossfade_is_never_cut_short(fw):
     assert out[-1] == pytest.approx(.1, abs=1e-6)  # the first ran to its end
     out = play(g, d, [1.0] * d.ramp_length)
     assert out[-1] == pytest.approx(.01, abs=1e-6)  # the last replaced the middle one
+
+
+@pytest.mark.parametrize('channels', [0, CHANNELS + 1])
+def test_an_update_outside_the_channel_range_preserves_the_pending_preset(fw, channels):
+    g = api(fw)
+    d = dsp(g, preset(g, preamp=-6))
+    assert g.peq_update(r(d), r(preset(g, preamp=-12)))
+    d.channels = channels
+    before = bytes(d)
+    assert not g.peq_update(r(d), r(preset(g)))
+    assert bytes(d) == before
 
 
 def test_a_refused_update_changes_nothing(fw):
@@ -761,6 +874,29 @@ def test_bands_fade_in_alike_whatever_the_block(fw, before, after):
     assert gain == pytest.approx(math.sqrt(left), rel=1e-3)
 
 
+@pytest.mark.parametrize('kind', [PK, LS, HS])
+@pytest.mark.parametrize('hz', [30, 1200, 20000])
+def test_the_edit_transfer_applies_and_undoes_the_complex_band_response(fw, kind, hz):
+    g = api(fw)
+    band = compiled(g, preset(g, (kind, 1200, 6, 1.5))).c[0]
+    z = cmath.exp(1j * math.tau * hz / 48000)
+    response = (band.b0 + band.b1 / z + band.b2 / z**2) / (1 + band.a1 / z + band.a2 / z**2)
+    real, imag = C.c_double(.3), C.c_double(-.2)
+    before = complex(real.value, imag.value * z.imag)
+    for undo, expected in [(0, before * response), (1, before)]:
+        g.transfer(r(band), z.real, z.imag**2, undo, r(real), r(imag))
+        assert complex(real.value, imag.value * z.imag) == pytest.approx(expected, rel=1e-10, abs=1e-10)
+
+
+@pytest.mark.parametrize('undo', [0, 1])
+def test_a_zero_at_dc_cannot_leave_an_infinite_edit_gain(fw, undo):
+    # (1 - z^-1) in the section being undone, or in the new section's denominator.
+    band = Coeff(1, -1, 0, 0, 0) if undo else Coeff(1, 0, 0, -1, 0)
+    real, imag = C.c_double(1), C.c_double(-2)
+    api(fw).transfer(r(band), 1, 0, undo, r(real), r(imag))
+    assert (real.value, imag.value) == (0, 0)
+
+
 def test_a_preamp_edit_keeps_filter_memory_so_no_transient(fw):
     g = api(fw)
     bands = (PK, 1000, 6, 1), (LS, 200, 3, .7)
@@ -788,7 +924,7 @@ def test_from_bypass_the_new_filter_starts_with_no_memory(fw):
     assert d.ramp == d.ramp_length - 1 and d.next.z[0][0][0] == 0
 
 
-def test_a_band_dropped_from_the_end_drains_instead_of_clicking(fw):
+def test_a_dropped_band_fades_only_on_the_old_path(fw):
     g = api(fw)
     d = dsp(g, preset(g, (PK, 1000, 6, 1), (PK, 3000, 6, 1)), channels=1)
     play(g, d, [.5] * 100)
@@ -796,8 +932,23 @@ def test_a_band_dropped_from_the_end_drains_instead_of_clicking(fw):
     g.peq_update(r(d), r(preset(g, (PK, 1000, 6, 1))))
     assert d.pending.used == 1
     play(g, d, [.5])
-    assert d.next.used == 2  # kept till its memory is gone
-    assert d.next.c[1].b0 == 1 and (d.next.z[0][1][0] or d.next.z[0][1][1])
+    assert d.current.used == 2 and d.current.z[0][1][0]
+    assert d.next.used == 1 and list(d.next.z[0][1]) == [0, 0]
+
+
+@pytest.mark.parametrize('after', [(), ((LS, 200, 0, .707),), ((LS, 200, 12, .707, 0),)],
+                         ids=['removed', 'flat', 'disabled'])
+def test_a_removed_band_fades_to_the_unfiltered_signal(fw, after):
+    g = api(fw)
+    d = dsp(g, preset(g, (LS, 200, 12, .707), automatic=1), channels=1)
+    n = d.ramp_length
+    tone = [.8 * math.cos(math.tau * 40 * i / 48000) for i in range(-4800, n)]
+    play(g, d, tone[:-n])
+    old = play(g, Dsp.from_buffer_copy(d), tone[-n:])
+    assert g.peq_update(r(d), r(preset(g, *after, automatic=1)))
+    out = play(g, d, tone[-n:])
+    want = [y + (x - y) * (i + 1) / n for i, (x, y) in enumerate(zip(tone[-n:], old))]
+    assert out == pytest.approx(want, abs=1e-6)
 
 
 def test_a_band_with_no_memory_past_the_new_end_is_dropped(fw):
@@ -809,6 +960,52 @@ def test_a_band_with_no_memory_past_the_new_end_is_dropped(fw):
 
 
 # Auto in the player
+
+def test_auto_edit_respects_the_dip_beside_a_resonant_shelf(fw):
+    g = api(fw)
+    p = preset(g, (HS, 22, 6, 3), (PK, 20, 12, 3), automatic=1)
+    d = dsp(g, p, rate=8000, channels=1)
+    cycle = [.9 * math.cos(math.tau * i / 400) for i in range(400)]
+    play(g, d, cycle * 10)
+    p.bands[0].gain = 3
+    assert g.peq_update(r(d), r(p))
+    assert max(map(abs, play(g, d, cycle * 5))) < .91
+
+
+@pytest.mark.parametrize('channels', (1, 2, 8))
+def test_a_cold_stack_at_the_preamp_limit_fades_its_input(fw, channels):
+    g, rng = api(fw), random.Random(33)
+    d = dsp(g, preset(g, bypass=1), channels=channels)
+    p = preset(g, (LS, 140, 6, .7), (PK, 1300, -4, 1, 3), (HS, 7000, 2, .7), preamp=-60)
+    assert g.peq_update(r(d), r(p))
+    ref = Engine.from_buffer_copy(d.pending)
+    n = d.ramp_length
+    mix = [(i + 1) / n for i in range(n)]
+    mix = [m * (m * (3 - 2 * m)) for m in mix]
+    audio = (C.c_float * (channels * (n + 7)))(*(rng.uniform(-.6, .6) for _ in range(channels * (n + 7))))
+    want = type(audio)()
+    for ch in range(channels):
+        x = audio[ch::channels]
+        y = run_sample(g, ref, [v * m for v, m in zip(x, mix)] + x[n:], ch)
+        want[ch::channels] = [(1 - m) * v + z for v, z, m in zip(x, y, mix)] + y[n:]
+    g.peq_process(r(d), audio, 17)
+    assert d.fade_input
+    g.peq_process(r(d), C.byref(audio, 17 * channels * C.sizeof(C.c_float)), n + 7 - 17)
+    assert bytes(audio) == bytes(want) and bytes(d.current) == bytes(ref)
+
+
+def test_maximum_auto_cut_does_not_step_into_a_cold_filter_stack(fw):
+    g = api(fw)
+    p = preset(g, (LS, 3999, 12, 10), (PK, 3890, 18, .2), (LS, 3999.99, 24, .707),
+               (HS, 3501, -18, 4), (HS, 1945, 12, 10), (LS, 3950, 18, 10),
+               (PK, 3890, 12, 8), automatic=1)
+    d = dsp(g, p, rate=8000, channels=1)
+    x = [.9 * math.cos(math.tau * 3999 * i / 8000) for i in range(5333)]
+    play(g, d, x[:3555])
+    p.bands[0] = Band(1, HS, 900, 18, 8)
+    assert g.peq_update(r(d), r(p))
+    assert max(map(abs, play(g, d, x[3555:3572]) + play(g, d, x[3572:]))) < .4
+
 
 def test_auto_takes_this_rate_s_cut_and_a_picked_preamp_stands(fw):
     g = api(fw)
@@ -1226,7 +1423,7 @@ def test_the_old_preamp_word_and_channel_bytes_round_trip_without_selecting_effe
     card = Card(fw, {'/a': before})
     q = Preset()
     assert g.peq_load(b'/a', r(q))
-    assert (q.automatic, q.width_mode, q.dynamics, q.width) == (2, 0, 0, 17)
+    assert (q.automatic, q.room, q.width_mode, q.dynamics, q.width) == (2, 0, 0, 0, 17)
     assert g.peq_save(b'/b', r(q), 0) == 1 and card.files['/b'] == before
 
 

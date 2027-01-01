@@ -725,3 +725,73 @@ m.write_cap,m.close_fails=None,0; m.word(O['SCAN_THREAD'],0); m.word(O['SCAN_DON
 m=lib_machine(); m.poll(11000); assert DZPID not in m.files
 m.files[LIB]=bytearray(f'400\nimport {EXP}/Mix.m3u\n'.encode()); m.poll()
 assert m.files.get(DONE)==b'400 ok\n' and m.imports==[f'{EXP}/Mix.m3u\n'],(m.files.get(DONE),m.imports); passed()
+
+# Run both stock's importer and its parser. Even the failed files leave a song in the deque.
+# Reloading the playlist headers clears that same deque, so the good file must add its song first.
+class ImportMachine(QueueMachine):
+    def __init__(self):
+        super().__init__()
+        self.handlers.pop(syms['importPlayList'])
+        self.mock('strcpy@GLIBC_2.0')
+        # Stock's lazy-bound malloc and free while parsing song paths.
+        self.word(0xa3f74c,0x1000014); self.handlers[0x1000014]='import:malloc'
+        self.word(0xa3f8d4,0x1000010); self.handlers[0x1000010]='import:free'
+        self.mock('fopen@GLIBC_2.2','fclose@GLIBC_2.2','fread@GLIBC_2.0','feof@GLIBC_2.0','fgets@GLIBC_2.0',
+                  'ferror@GLIBC_2.0','system@GLIBC_2.0','access@GLIBC_2.0',prefix='import:')
+        self.mock('toolsCheckMount','checkPlayListByName','deletePlaylist','deleteAllMusicByPlaylist',
+                  'createPlayListItem','checkPlayListExist','getPlayListMaxId','get_songid3_info','addPlayList',
+                  prefix='import:')
+        self.handlers[payload_syms['stock_m3u_parse_trampoline']]='import:parse'
+        self.handlers[payload_syms['ringnav_localclass']]='import:reload'
+        self.word(syms['p_deque_playlist'],self.deque([]))
+        self.m3u_files=[self.song(n) for n in ('Broken','Close','Convert','Good','Clear','Full','Later')]
+        for r in self.m3u_files: self.word(r+O['REC_PATH'],self.string(self.text(self.get(r+O['REC_PATH']))+'.m3u'))
+        self.steps=[]
+    def hook(self,u,address,size,unused):
+        name=self.handlers.get(address,'')
+        if not name.startswith('import:'): return super().hook(u,address,size,unused)
+        name=name[7:].split('@')[0]; a,b=[u.reg_read(r) for r in REGS[:2]]
+        rows=self.items(self.get(syms['tools_pdeq_directory']))
+        ret=0
+        if name=='toolsCheckMount': ret=1
+        elif name=='parse':
+            self.current=self.text(a).split('/')[-1].removesuffix('.m3u'); self.steps.append(('parse',self.current))
+            self.lines=0
+            self.line=b'#EXTM3U\n' if self.current=='Clear' else b'/mnt/mmc/track.flac\n'
+            return  # run stock's parser through the patched file calls
+        elif name=='malloc': ret=self.alloc(a)
+        elif name=='fopen': ret=1
+        elif name=='fread':  # four-byte encoding probe
+            u.mem_write(a,b'\xff\xfe#\x00' if self.current=='Convert' else b'\xef\xbb\xbf'+self.line[:1])
+            ret=1
+        elif name=='system':
+            assert self.current=='Convert' and self.text(a).startswith('iconv ')
+            ret=256  # conversion wrote one line before failing
+        elif name=='fgets':
+            self.lines+=1
+            assert self.lines<=2
+            if self.lines==1:
+                u.mem_write(a,b'\xef\xbb\xbf'+self.line+b'\0'); ret=a
+        elif name=='feof': ret=self.lines==2 and self.current!='Broken'
+        elif name=='ferror': ret=self.lines==2 and self.current=='Broken'
+        elif name=='fclose': ret=-1 if self.lines and self.current=='Close' else 0
+        elif name=='checkPlayListByName': ret=-1 if self.text(a)=='Full' else 4
+        elif name in ('deletePlaylist','deleteAllMusicByPlaylist'):
+            assert a==4; self.steps.append((name,self.current))
+        elif name=='createPlayListItem':
+            assert self.text(b)==self.current; self.steps.append(('create',self.current))
+            ret=-1 if self.current=='Full' else 7
+        elif name=='addPlayList':
+            assert self.get(a+O['REC_DISC'])==7; self.steps.append(('add',self.current))
+        elif name=='reload':
+            assert a==0xf00b and len(rows)==int(self.current!='Clear'),(self.current,len(rows))
+            rows.clear(); self.steps.append(('reload',self.current))
+        self.returns(ret,clobber=True)
+
+im=ImportMachine()
+assert im.call(address=syms['importPlayList'],gap=0)==1
+assert im.steps==[(step,n) for n,steps in [('Broken','parse reload'),('Close','parse reload'),('Convert','parse reload'),
+    ('Good','parse deletePlaylist deleteAllMusicByPlaylist create add reload'),
+    ('Clear','parse deletePlaylist deleteAllMusicByPlaylist create reload'),
+    ('Full','parse create reload')] for step in steps.split()],im.steps
+passed()

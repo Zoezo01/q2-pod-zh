@@ -237,7 +237,6 @@ static int startup_save(const char *name, const char *path, const unsigned char 
     tk_snprintf(image, sizeof image, BOOT_PICK "-%c.jpg", sp.slot);
     int pid = fork();
     if (!pid) {
-        child_oom_first();
         if (data) {
             /* Only file descriptors in the child. Another thread may hold a stdio lock. */
             int fd = open(clip, 0x501, 0644); /* MIPS O_WRONLY | O_CREAT | O_EXCL */
@@ -245,6 +244,10 @@ static int startup_save(const char *name, const char *path, const unsigned char 
             if (fd >= 0 && close(fd)) ok = 0;
             if (!ok) child_exit(1);
         }
+        /* /mnt/data is root's: ffmpeg, which isn't root, writes the picture to its stdout. */
+        int out = open(image, 0x501, 0644);
+        if (out < 0 || dup2(out, 1) < 0) child_exit(1);
+        media_user();
         /* Crop first so a panorama never needs a screen-height copy at full aspect ratio.
          * image2pipe reads the one file even when its name contains a sequence pattern. */
         const char *vf = data ? "transpose=clock,format=yuvj444p,crop=320:375:0:0"
@@ -252,8 +255,8 @@ static int startup_save(const char *name, const char *path, const unsigned char 
                                 "scale=375:320,transpose=clock";
         execl("/usr/bin/ffmpeg", "/usr/bin/ffmpeg", "-nostdin", "-v", "quiet", "-xerror",
               "-threads", "1", "-noautorotate", "-f", data ? "mp4" : "image2pipe", "-i",
-              data ? clip : path, "-frames:v", "1", "-vf", vf, "-q:v", "2", "-f", "mjpeg", "-n",
-              image, (char *)0);
+              data ? clip : path, "-frames:v", "1", "-vf", vf, "-q:v", "2", "-f", "mjpeg", "pipe:1",
+              (char *)0);
         child_exit(127);
     }
     if (pid < 0) return toast(tr("Could not save startup screen")), 0;

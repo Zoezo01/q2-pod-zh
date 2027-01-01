@@ -18,9 +18,15 @@ static double seconds_since(clockid_t clock, struct timespec start) {
     return (long)(end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) * 1e-9;
 }
 
+long long now_ns(void) {
+    struct timespec t = now(CLOCK_MONOTONIC);
+    return (long long)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
 static void measure(int rate) {
     stereo_dsp dsp;
     stereo_reset(&dsp, rate);
+    dsp.room = room_prepare(room_key(rate, ROOM_CLASSIC));
     int settings = FEED_SURROUND | WIDTH_SMART | ((width_id(20) + 1) << WIDTH_SHIFT) |
                    (2 << DYNAMICS_SHIFT); /* Smart Width 150%, Dynamics High */
     float x[2 * FRAMES];

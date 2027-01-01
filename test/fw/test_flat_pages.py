@@ -13,7 +13,7 @@ from test_nav_paint import (ACCENTS, GRAPHITE, ICONS, LABELS, MODERN, PAPER, RED
                             whole, on_page, slider_scrub, slider_paint, NUMBERS, slider_page, scan_dialog, usb_page,
                             st, stock_h, theme, vol_paint, volume, world)  # noqa: F401 (fixtures, by name)
 from test_nav_painters import MINIMAL, Quick as QuickInit
-from test_card_theme import DST, LIGHT, DARK, PICK, PAIR, card, theme_file  # noqa: F401 (fixture)
+from test_card_theme import DST, LIGHT, DARK, PICK, PAIR, card, parse, theme_file  # noqa: F401 (fixture)
 from test_nav_paint import quick_page as paint_quick_page
 import test_nav_loop as loop
 import test_setting_edit as setting
@@ -512,10 +512,14 @@ def test_the_flat_scan_dialog_is_a_heading_a_line_and_cancel_s_pill(fw, world, s
     assert [n for n, _ in canvas.arts if n != 'widget_paint'] == ['flat_msg_note_d'] and len(threads) == 1
 
 
-def test_the_flat_scan_s_bar_is_thin_and_fills_to_its_part(fw, world, st, whole):
+@pytest.mark.parametrize('glass', [False, True])
+def test_the_flat_scan_s_bar_is_thin_and_fills_to_its_part(fw, world, st, whole, glass):
     whole.value = 1
     win, threads = scan_dialog(fw, world, st, 'Scanned 352', look=MODERN, ACCENT=str(TIDAL))
+    if glass:
+        assert parse(fw, theme_file(b'material glass'))
     before = msg_paint(fw, win)
+    assert any(f[4] >> 24 < 255 and 248 <= f[1] < 284 and f[2] > 60 for f in before.fills) == glass
     count(fw, threads, 704)
     assert poll(world) == 8 and world[named(world, win, 'msg_line')].text == '352 of 704 songs'
     (target, box), = world.invalid
@@ -569,12 +573,19 @@ class TimeCanvas(loop.Canvas):
         return [c for fx, fy, fw_, fh, c in self.fills if fx <= x + ww // 2 < fx + fw_ and fy <= y + h // 2 < fy + fh][-1]
 
 
+@pytest.mark.parametrize('glass', [False, True])
 @pytest.mark.parametrize('edited', range(len(setting.DATE)))
-def test_modern_paints_the_date_page_flat(fw, keys, edited):
+def test_modern_paints_the_date_page_flat(fw, keys, edited, glass):
+    fw.mock('stock_manualtime_trampoline', lambda *_: 0)
     Config(fw, THEME=b'2')
     top, _ = setting.open_time(fw, loop.Ui(fw), at=(4, 2, 4, 21, 5))
     top.ints[b'_edit_field'] = edited
     canvas = TimeCanvas(fw)
+    if glass:
+        assert parse(fw, theme_file(b'material glass'))
+        fw.mock('widget_get_prop_bool', lambda w, key, value, *_: value)
+        fw.mock('canvas_get_clip_rect', lambda c, r, *_: C.memmove(r, struct.pack('4i', 0, 0, 375, 320), 16) and 0)
+        fw.mock('canvas_fill_rect', lambda c, x, y, w, h, *_: canvas.fills.append((x, y, w, h, canvas.fill())))
     setting.time_paint(fw, top, canvas)
     cells = [top.find(n) for n in setting.DATE]
     assert [[int(t) for t in setting.in_box(canvas, w)] for w in cells] == [[w.int(SELECTOR_INDEX) + first] for w, first in zip(cells, setting.DATE.values())]

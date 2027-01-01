@@ -16,9 +16,13 @@ DUR_SONGS = 100000
 NR_SETPRIORITY, NR_IOPRIO_SET, IOPRIO_CLASS_IDLE = 4097, 4314, 3  # MIPS o32 (asm/unistd.h); linux/ioprio.h
 
 
+class Job(C.Structure):
+    _fields_ = [('path', C.c_void_p), ('tracks', C.c_uint), ('record', C.c_uint64 * 3)]
+
+
 class Ds(C.Structure):
-    _fields_ = [*((k, C.c_void_p) for k in ('blob', 'out', 'jobs')),
-                *((k, C.c_uint) for k in ('n', 'out_n', 'total', 'cap', 'writable', 'pass_', 'whole')),
+    _fields_ = [('blob', C.c_void_p), ('out', C.c_void_p), ('jobs', C.POINTER(Job)),
+                *((k, C.c_uint) for k in ('n', 'out_n', 'writable', 'njobs', 'cap', 'total', 'fresh', 'pass_', 'whole')),
                 ('thread', C.c_ulong),
                 *((k, C.c_int) for k in ('running', 'done', 'cancel', 'exited', 'due'))]
 
@@ -159,9 +163,12 @@ def test_long_songs_measures_with_the_switch_off_on_a_lowered_worker(fw, ui, son
 @pytest.mark.parametrize('sec', [225, 0])  # a file measured to no length is not opened again either
 def test_unchanged_file_is_statted_once_not_reparsed_or_rewritten(fw, tmp_path, song, sec):
     up = Update(fw, tmp_path, [b'/m/a'], cache=lengths((b'/m/a', sec)))
+    assert seconds(fw, song(b'/m/a')) == sec
+    table = up.state.blob
     up.probe.seconds[b'/m/a'] = 999
     up.measure()
     assert seconds(fw, song(b'/m/a')) == sec and up.probe.opened == [] and len(fw.calls('ringnav_statx')) == 1
+    assert up.state.blob == table  # no second table for an unchanged library
     assert not fw.calls('fw_fwrite') and up.files.files[LENGTHS] == lengths((b'/m/a', sec))
 
 
@@ -196,6 +203,24 @@ def test_duplicate_cue_paths_are_probed_once_and_jobs_own_paths(fw, ui, song):
     del ui.deques.lists[records]  # caller's snapshot can go before the worker runs
     finish(fw, probe)
     assert probe.opened == [b'/m/a'] and [seconds(fw, r) for r in (a, b)] == [900, 400]
+
+
+def test_cue_runs_keep_one_path_each_and_count_every_track(fw, tmp_path):
+    a, b = b'/m/disc.flac', b'/m/other.flac'
+    paths = [a] * 1500 + [b] * 12 + [a] * 6
+    up = Update(fw, tmp_path, paths)
+    up.scanned(), up.poll(2)
+    ds = up.state
+    assert ds.njobs == 3 and ds.cap < len(paths)
+    assert [ds.jobs[i].tracks for i in range(ds.njobs)] == [1500, 12, 6]
+    assert ds.total == len(paths) and not ds.done
+    up.probe.run()
+    assert ds.done == ds.total and sorted(up.probe.opened) == [a, b]
+    up.poll()
+    assert up.files.files[LENGTHS] == lengths((a, 225), (b, 225))
+    assert not ds.jobs and not ds.njobs and not ds.fresh
+    up.measure()
+    assert len(up.toasts) == 1  # the second pass has no missing length
 
 
 def test_one_shared_worker_and_results_published_only_after_join(fw, ui, song):
@@ -367,7 +392,8 @@ def test_a_file_over_2_gib_is_measured(fw, ui, song):
 
 
 def test_removed_files_are_pruned_after_a_complete_scan(fw, tmp_path, song):
-    up = Update(fw, tmp_path, [b'/m/a'], cache=lengths((b'/m/a', 225), (b'/m/deleted', 900)))
+    # Two tracks from one file: as many jobs as cached records, but one key is gone.
+    up = Update(fw, tmp_path, [b'/m/a', b'/m/a'], cache=lengths((b'/m/a', 225), (b'/m/deleted', 900)))
     up.measure()
     assert seconds(fw, song(b'/m/deleted')) == -1 and up.files.files[LENGTHS] == lengths((b'/m/a', 225))
 
@@ -489,6 +515,16 @@ class TestNoRoom(faults.NoRoom):
         assert not start(fw, ui, [song(b'/m/a'), song(b'/m/b')]) and not probe.threads
         assert faults.failed(fw) == failed
 
+    def test_a_pass_needs_table_space_only_for_distinct_files(self, fw, ui, song):
+        files = Files(fw)
+        a, b = sorted([b'/m/a', b'/m/b'], key=path_key)  # the duplicate precedes a file to keep
+        probe = Probe(fw, {a: 900, b: 300})
+        assert start(fw, ui, [song(a), song(a, cue=500), song(b)])
+        expected = lengths((a, 900), (b, 300))
+        faults.arm(fw, calloc_from=len(expected) + 1)
+        finish(fw, probe)
+        assert files.files[LENGTHS] == expected
+
     def test_no_room_for_a_pass_s_table_keeps_the_cache_it_had(self, fw, ui, song):
         files = Files(fw, {LENGTHS: lengths((b'/m/a', 100))})
         probe = Probe(fw, {b'/m/b': 300})
@@ -501,6 +537,9 @@ class TestNoRoom(faults.NoRoom):
         assert faults.failed(fw) == failed + 1 and busy(fw) == 0  # the table, the one block the worker asks for
         assert seconds(fw, song(b'/m/a')) == 100 and seconds(fw, song(b'/m/b')) == -1
         assert files.files[LENGTHS] == lengths((b'/m/a', 100))
+        assert start(fw, ui, [song(b'/m/a'), song(b'/m/b')])  # retry without another library scan
+        finish(fw, probe)
+        assert seconds(fw, song(b'/m/b')) == 300
 
     def test_a_pass_leaves_the_firmware_holding_its_table_alone(self, fw, ui, song):
         Files(fw, {LENGTHS: lengths((b'/m/a', 100))})
@@ -710,16 +749,19 @@ def test_a_library_over_the_cap_gets_no_pass(fw, tmp_path):
     assert not up.probe.threads and not up.state.jobs and not up.state.total and not up.toasts
 
 
-def test_long_songs_over_the_cap_starts_no_pass_and_keeps_no_jobs(fw, ui):
-    """Long Songs' own walk, as an update's: a library over DUR_SONGS starts no pass and leaves no jobs for the next
-    poll to run."""
+def test_long_songs_starts_no_pass_over_the_cap_and_grows_only_to_the_cap(fw, ui, song):
     Files(fw)
-    probe, keep = Probe(fw, {}), []
-    assert not start(fw, ui, [bare(b'/m/%06d' % i, keep) for i in range(DUR_SONGS + 1)])
+    probe = Probe(fw, {})
+    a, b = song(b'/m/a'), song(b'/m/b')
+    assert not start(fw, ui, [a] * (DUR_SONGS + 1))  # even one file counts every track
     state = fw.var('durations__ds', Ds)
     assert not state.jobs and not state.total
     fw.fn('durations_poll', None)()
     assert not probe.threads
+    assert start(fw, ui, [a, b] * (DUR_SONGS // 2))
+    assert state.njobs == state.total == state.cap == DUR_SONGS
+    fw.fn('durations_cancel', None)()
+    finish(fw, probe)
 
 
 def test_a_failed_read_drops_its_jobs(fw, tmp_path):
@@ -1073,8 +1115,8 @@ def test_the_worker_frees_each_path_once_compared(fw, ui, song):
     ds = fw.var('durations__ds', Ds)
     held = []
 
-    def stat(dirfd, path, *rest, inner=probe.stat):  # job_t: the path, then rec_t's 24 bytes
-        held.append(sum(bool(C.c_void_p.from_address(ds.jobs + i * 32).value) for i in range(3)))
+    def stat(dirfd, path, *rest, inner=probe.stat):
+        held.append(sum(bool(ds.jobs[i].path) for i in range(ds.njobs)))
         return inner(dirfd, path, *rest)
     fw.mock('ringnav_statx', stat)
     finish(fw, probe)

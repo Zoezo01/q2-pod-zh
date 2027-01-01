@@ -14,11 +14,10 @@
 #define SRC_STEP_MS 5000         /* a scrub's wheel tick, as Now Playing's */
 
 /* A source as last read. slot: its app's slot + 1, 0 none; playing: its file says so; local:
- * something else took the output since it started, so it isn't the owner; gave: the slot + 1 of
- * one told to stop or found dead, which takes the source again only once its file has said
- * anything but playing. codec holds a station's error too (station_now). */
+ * something else took the output since it started, so it isn't the owner. codec holds a
+ * station's error too (station_now). */
 typedef struct {
-    int slot, sock, playing, paused, local, gave;
+    int slot, sock, playing, paused, local;
     unsigned alive_at, duration, position, cover;
     unsigned long long at;
     char id[16], track[64], title[256], artist[256], album[256], codec[128], bitrate[16];
@@ -27,6 +26,8 @@ typedef struct {
 static src_t src __attribute__((section(".scratch"))), sta __attribute__((section(".scratch")));
 
 static unsigned outs[APPS_MAX] __attribute__((section(".scratch"))); /* each .out's hash | 1 */
+/* Each app told to stop or found dead must leave playing before it can take the output again. */
+static unsigned char gave[APPS_MAX] __attribute__((section(".scratch")));
 
 /* A source app's Now Playing, built (stream_page) and painted (stream_paint) */
 typedef struct {
@@ -41,6 +42,7 @@ static struct {
     widget_t *top, *detail, *heart;
     unsigned timer, leave, shown, length, bar_drawn, playing, art_key, art_left, faved;
     unsigned press, press_at, scrub_at;    /* scrub: Centre's double press (source_key) */
+    unsigned scrub_track;                  /* the track_key it began on */
     int slot, ipod, seek, scrub, scrub_ms; /* seek: its q2app's seek=1 */
     char name[32];
     const char *station;
@@ -50,9 +52,9 @@ static void path_of(const char *id, const char *ext, char *out, unsigned n) {
     tk_snprintf(out, n, "/tmp/q2-%s%s", id, ext);
 }
 
-static void tell(const char *c) {
+static void tell(const char *id, const char *c) {
     char path[48];
-    path_of(src.id, ".sock", path, sizeof path);
+    path_of(id, ".sock", path, sizeof path);
     dgram_send(&src.sock, path, c, 1); /* MSG_DONTWAIT: nobody reading never blocks */
 }
 
@@ -66,10 +68,16 @@ static int answers(const char *path) {
     return ok;
 }
 
+static int alive(const char *id) {
+    char path[48];
+    path_of(id, ".sock", path, sizeof path);
+    return answers(path);
+}
+
 static void drop(void) {
-    int sock = src.sock, gave = src.gave;
+    int sock = src.sock;
     memset(&src, 0, sizeof src);
-    src.sock = sock, src.gave = gave;
+    src.sock = sock;
 }
 
 /* The output for the app's q2video -s, written aside and renamed when it changes, whether it plays
@@ -106,6 +114,10 @@ static void parse(src_t *s, const char *raw) {
     s->cover = (unsigned)number(raw, "cover");
 }
 
+static int quiet(const char *state) {
+    return !strcmp(state, "paused") || !strcmp(state, "stopped") || !strcmp(state, "none");
+}
+
 /* poll_one, every ADDON_POLL_MS, for each app with source=1: raw its status file as poll_one read
  * it, 0 while it isn't running (no pid file). One that starts playing, its socket answering, is
  * the source: the one before is told to stop, and the output is taken (dac_take). While
@@ -114,10 +126,9 @@ static void parse(src_t *s, const char *raw) {
  * socket refuses (crashed, its loop still up), is probed every poll; once per SRC_ALIVE_MS would
  * need a mark per slot. */
 void source_poll(int slot, const char *id, const char *raw) {
-    int mine = src.slot == slot + 1, gave = src.gave == slot + 1;
+    int mine = src.slot == slot + 1;
     if (!raw) {
-        outs[slot] = 0;
-        if (gave) src.gave = 0;
+        outs[slot] = gave[slot] = 0;
         if (mine) drop();
         return;
     }
@@ -125,21 +136,19 @@ void source_poll(int slot, const char *id, const char *raw) {
     char state[12];
     field(raw, "state", state, sizeof state);
     int playing = !strcmp(state, "playing"), start = playing && (!mine || !src.playing);
-    if (gave && !playing) src.gave = 0;
-    if (gave && playing) return;
+    if (gave[slot] && !quiet(state)) return;
+    gave[slot] = 0;
     if (!mine && !start) return;
     unsigned now = time_now_ms();
     if (playing && (start || now - src.alive_at >= SRC_ALIVE_MS)) {
-        src.alive_at = now;
-        char sock[48];
-        path_of(id, ".sock", sock, sizeof sock);
-        if (!answers(sock)) { /* its last word before a crash: no hold, no keys */
-            if (mine) drop(), src.gave = slot + 1;
+        if (!alive(id)) { /* its last word before a crash: no hold, no keys */
+            if (mine) drop(), gave[slot] = 1;
             return;
         }
+        if (mine) src.alive_at = now;
     }
     if (!mine) {
-        if (src.playing) tell("s"), src.gave = src.slot;
+        if (src.playing && !gave[src.slot - 1]) tell(src.id, "s"), gave[src.slot - 1] = 1;
         drop();
         src.slot = slot + 1, src.alive_at = now;
         tk_snprintf(src.id, sizeof src.id, "%s", id);
@@ -159,31 +168,56 @@ void source_poll(int slot, const char *id, const char *raw) {
         src.local = 1; /* local music plays: the keys are its again */
 }
 
+/* Between polls, 1 playing, 0 quiet, -1 no complete state yet. A file being rewritten in place
+ * can be empty or end partway through the state. */
+static int playing_now(const char *id) {
+    char path[48], raw[QR_RAW], state[12];
+    path_of(id, ".state", path, sizeof path);
+    state_read(path, raw, sizeof raw);
+    field(raw, "state", state, sizeof state);
+    return !strcmp(state, "playing") ? 1 : quiet(state) ? 0 : -1;
+}
+
 /* media_yield: something else takes the output, and the keys with it, paused or playing. A playing
  * source is told to stop and given up to SRC_YIELD_MS to say so and for its sink to let the device
  * go (a paused one's sink too), once: a second take before the next poll doesn't wait. An app with
  * its own player has no such socket: it closes the device before it says paused. May run on the
  * player's thread: no widgets. */
 void source_yield(void) {
-    if (!source_status()) return;
-    src.local = 1;
-    if (src.playing)
-        tell("s");
-    else if (!answers(SINK_SOCK))
-        return;
-    char path[48], raw[QR_RAW], state[12] = "playing";
-    path_of(src.id, ".state", path, sizeof path);
+    int slot = src.slot, owner = source_status(), waiting = 0;
+    if (owner) src.local = 1;
+    /* A start since the last poll must give way too. Read just the running sources here:
+     * source_poll would stop the new player and take the DAC on the player's own thread. */
+    unsigned char pending[APPS_MAX] = { 0 };
+    for (int i = 0; i < APPS_MAX; ++i) {
+        if (gave[i]) continue;
+        const char *id;
+        if (i + 1 == slot && src.playing) {
+            if (!owner) continue;
+            id = src.id; /* tell the known owner even if its pid file just went away */
+        } else {
+            id = addon_source(i);
+            if (!id || playing_now(id) != 1 || !alive(id)) continue;
+        }
+        pending[i] = gave[i] = 1;
+        ++waiting;
+        tell(id, "s");
+    }
+    if (!waiting && (!owner || !answers(SINK_SOCK))) return;
     unsigned start = time_now_ms();
-    int slot = src.slot;
     while (time_now_ms() - start < SRC_YIELD_MS) {
         sleep_ms(20);
         if (src.slot != slot) return; /* a poll made another app the source: its start stands */
-        state_read(path, raw, sizeof raw);
-        field(raw, "state", state, sizeof state);
-        if (!strcmp(state, "playing")) continue;
-        src.playing = 0; /* it said so: playing again, even before the next poll, is a start */
+        for (int i = 0; waiting && i < APPS_MAX; ++i) {
+            if (!pending[i]) continue;
+            const char *id = addon_source(i);
+            if (gave[i] && id && playing_now(id)) continue;
+            if (i + 1 == slot && gave[i]) src.playing = 0;
+            pending[i] = gave[i] = 0;
+            --waiting;
+        }
         /* an app may say paused before its sink closes the device: hciplayer's open would fail */
-        if (!answers(SINK_SOCK)) break;
+        if (!waiting && !answers(SINK_SOCK)) break;
     }
 }
 
@@ -193,19 +227,23 @@ int source_status(void) {
 }
 unsigned source_session(void) { return fnv((unsigned)src.slot, (const unsigned char *)src.track); }
 void source_set_playing(int playing) {
-    if (source_status() && playing != src.playing) tell(playing ? "P" : "s");
+    if (source_status() && playing != src.playing) tell(src.id, playing ? "P" : "s");
 }
 
 /* media_key: Play/Pause and the side buttons, to the source while it owns them, or on its own page
  * whoever owns them but a station (station_media). */
-int source_media(unsigned key) {
+int source_media(unsigned key, int focused) {
     const char *c = key == KEY_PLAY       ? "p"
                     : key == KEY_FWD_BTN  ? "n"
                     : key == KEY_BACK_BTN ? "b"
                                           : 0;
-    if (!c || !src.slot || station_status() || (!source_status() && src.slot != ui.slot)) return 0;
-    headset_manual();
-    tell(c);
+    if (!c) return 0;
+    const char *id = focused ? addon_source(ui.slot - 1) : 0;
+    if (!id || !alive(id)) {
+        if (!source_status()) return 0;
+        id = src.id;
+    }
+    tell(id, c);
     return 1;
 }
 
@@ -220,6 +258,18 @@ static unsigned position(const src_t *s) {
     unsigned long long now = now_ms();
     unsigned p = s->position + (s->playing && now > s->at ? (unsigned)(now - s->at) : 0);
     return !s->duration || p < s->duration ? p : s->duration;
+}
+
+/* Without a track id, distinguish songs of the same title by their artist and album. */
+static unsigned track_key(const src_t *s) {
+    unsigned h = fnv((unsigned)s->slot, (const unsigned char *)s->track);
+    h = fnv(h, (const unsigned char *)s->title);
+    if (s->track[0]) return h;
+    return fnv(fnv(h, (const unsigned char *)s->artist), (const unsigned char *)s->album);
+}
+
+static int scrub_target(const src_t *s) {
+    return (s->playing || s->paused) && s->duration && track_key(s) == ui.scrub_track;
 }
 
 /* A Now Playing field's text, set only when it differs; title (the local page's first row) takes
@@ -238,6 +288,8 @@ static void refresh(void) {
     char raw[QR_RAW];
     unsigned long long at;
     if ((ui.station = station_now(raw, sizeof raw, &at))) parse(&sta, raw), sta.at = at;
+    /* its track is over: a press meant to end it is no single one (center_press) */
+    if (ui.scrub && (ui.station || !scrub_target(&src))) ui.scrub = 0, ui.press_at = time_now_ms();
     const src_t *s = shown();
     int on = ui.station || (src.slot == ui.slot && (src.playing || src.paused));
     if (text_differs(ui.top, source_name())) widget_set_text_utf8(ui.top, source_name());
@@ -302,11 +354,18 @@ static void refresh(void) {
     }
 }
 
-/* A scrub's place sent to the app as S and the ms (q2app seek=1, docs/librespot.md). */
+/* A scrub's place sent to the app as S and the ms (q2app seek=1, docs/librespot.md), unless its
+ * track is over: the app's file is read again, as the last poll can be ADDON_POLL_MS old. */
 static void scrub_commit(void) {
-    char c[16], path[48];
+    char c[16], path[48], raw[QR_RAW];
     int n = tk_snprintf(c, sizeof c, "S%d", ui.scrub_ms);
+    src_t now;
     ui.scrub = 0;
+    if (station_status()) return; /* a station may have started since the page's last tick */
+    path_of(src.id, ".state", path, sizeof path);
+    state_read(path, raw, sizeof raw);
+    now.slot = src.slot, parse(&now, raw);
+    if (!scrub_target(&now)) return;
     path_of(src.id, ".sock", path, sizeof path);
     dgram_send(&src.sock, path, c, (unsigned)n);
 }
@@ -340,7 +399,7 @@ int source_key(widget_t *top, unsigned key) {
         if (ui.scrub)
             scrub_commit();
         else
-            ui.scrub = 1, ui.scrub_ms = (int)position(&src);
+            ui.scrub = 1, ui.scrub_ms = (int)position(&src), ui.scrub_track = track_key(&src);
     } else if (ui.scrub && (key == KEY_NEXT || key == KEY_PREV)) {
         int ms = ui.scrub_ms + (key == KEY_NEXT ? SRC_STEP_MS : -SRC_STEP_MS);
         ui.scrub_ms = ms<0 ? 0 : ms>(int) src.duration ? (int)src.duration : ms;
@@ -362,7 +421,7 @@ static void stream_paint(const stream_page_t *n, widget_t *w, canvas_t *canvas, 
         int bw = ipod ? I(w, W_W) : SPOT_BAR_W, /* Classic's fitted to the track (ipod_times) */
             x = len ? (int)((ms >> 4) * (unsigned)bw / ((len >> 4) | 1)) : 0; /* 32-bit to 57 h */
         if (ipod) {
-            ipod_bar(canvas, 0, 0, bw, x, scrub);
+            ipod_bar(canvas, 0, 0, bw, x, scrub, 0);
         } else { /* Minimal's 4 px line, Modern's 8 px capsule: the view's height at most */
             int h = theme()->np_bar < SPOT_BAR_H ? theme()->np_bar : SPOT_BAR_H;
             fill_box(canvas, &(rect_t){ 0, 0, SPOT_BAR_W, h }, rgba(TRACK_COLOR, 255), h / 2);

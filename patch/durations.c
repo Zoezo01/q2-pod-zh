@@ -18,13 +18,15 @@ typedef struct {
 } rec_t;
 typedef struct {
     char *path;
+    unsigned tracks; /* consecutive tracks of this file, in the Q2's alignment gap */
     rec_t r;
 } job_t;
 static struct {
     /* the cache as read (magic, then n records sorted by key); the worker's next */
     char *blob, *out;
     job_t *jobs;
-    unsigned n, out_n, total, cap, writable;
+    unsigned n, out_n, writable;
+    unsigned njobs, cap, total, fresh; /* total counts songs, fresh means a missing length */
     unsigned pass, whole; /* library_gen + 1 of the jobs' library; of the last complete pass */
     unsigned long thread;
     int running, done, cancel, exited, due; /* due: a scan ended, set on its thread */
@@ -36,6 +38,7 @@ static unsigned long long duration_key(const char *path) {
     return h;
 }
 static rec_t *duration_find(unsigned long long key) {
+    if (!ds.n) return 0;
     rec_t *tab = (rec_t *)(ds.blob + 8);
     unsigned lo = 0, hi = ds.n;
     while (lo < hi) {
@@ -59,15 +62,18 @@ static void duration_read(void) {
     long unread = data ? 0 : file_size(DUR_FILE);
     ds.writable = unread <= 0 || unread > (long)DUR_MAX;
     if (!data) return;
-    rec_t *tab = (rec_t *)(data + 8);
-    unsigned n = size >= 8 ? (size - 8) / sizeof *tab : 0;
-    int ok = size >= 8 && !memcmp(data, DUR_MAGIC, 8) && (size - 8) % sizeof *tab == 0;
-    for (unsigned i = 0; ok && i < n; ++i)
-        ok = tab[i].sec >= 0 && (!i || tab[i - 1].key < tab[i].key);
-    if (ok)
-        ds.blob = data, ds.n = n;
-    else
+    if (size < 8 || memcmp(data, DUR_MAGIC, 8) || (size - 8) % sizeof(rec_t)) {
         free(data);
+        return;
+    }
+    rec_t *tab = (rec_t *)(data + 8);
+    unsigned n = (size - 8) / sizeof *tab;
+    for (unsigned i = 0; i < n; ++i)
+        if (tab[i].sec < 0 || (i && tab[i - 1].key >= tab[i].key)) {
+            free(data);
+            return;
+        }
+    ds.blob = data, ds.n = n;
 }
 
 int duration_seconds(void *song) {
@@ -78,6 +84,7 @@ int duration_seconds(void *song) {
     const char *path = P(song, REC_PATH);
     if (!path) return -1;
     duration_read();
+    if (!ds.n) return -1;
     rec_t *entry = duration_find(duration_key(path));
     /* ponytail: two paths sharing a 64-bit key (~1e-10 at 47k songs) share the first's length */
     return !entry ? -1 : entry->sec > start ? entry->sec - start : 0;
@@ -125,42 +132,54 @@ static int job_order(const void *a, const void *b) {
     return x->r.key != y->r.key ? (x->r.key > y->r.key) - (x->r.key < y->r.key)
                                 : strcmp(x->path, y->path);
 }
-/* The jobs are the library in its scope: the next cache is every one with a length, a job not
- * reached keeping its seed, so any pass, cancelled or complete, drops songs outside them. Saved
- * here, off the UI thread, when it differs. */
+/* Pack the records alone: an unreached job keeps its seed and its path still needs freeing.
+ * With no new measurements every record came from the cache, so only pruning can change it. */
+static void duration_table(job_t *jobs, unsigned total, int changed) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < total; ++i) {
+        rec_t *r = &jobs[i].r;
+        if (r->sec < 0 || (n && jobs[n - 1].r.key == r->key)) continue;
+        if (n != i) jobs[n].r = *r;
+        ++n;
+    }
+    if (!changed && n == ds.n) return;
+    unsigned size = 8 + n * sizeof(rec_t);
+    char *out = calloc(size, 1);
+    if (!out) {
+        ds.pass = 0; /* no new table: let Long Songs retry missing lengths */
+        return;
+    }
+    memcpy(out, DUR_MAGIC, 8);
+    rec_t *tab = (rec_t *)(out + 8);
+    for (unsigned i = 0; i < n; ++i) tab[i] = jobs[i].r;
+    if (ds.writable) blob_io(DUR_FILE, DUR_FILE ".tmp", out, size, 1);
+    ds.out = out, ds.out_n = n;
+}
 static void *duration_worker(void *unused) {
     thread_lower(1);
     job_t *jobs = ds.jobs;
-    unsigned total = ds.total, n = 0;
-    int changed = 0;
-    qsort(jobs, total, sizeof *jobs, job_order);
-    for (unsigned i = 0; i < total && !__atomic_load_n(&ds.cancel, __ATOMIC_ACQUIRE); ++i) {
-        if (i && !strcmp(jobs[i - 1].path, jobs[i].path))
+    unsigned n = ds.njobs;
+    int changed = 0, done = 0;
+    qsort(jobs, n, sizeof *jobs, job_order);
+    for (unsigned i = 0; i < n && !__atomic_load_n(&ds.cancel, __ATOMIC_ACQUIRE); ++i) {
+        if (i && !job_order(&jobs[i - 1], &jobs[i]))
             jobs[i].r = jobs[i - 1].r; /* CUE tracks of one file: measured once */
         else
             changed |= duration_probe(jobs + i);
         if (i) free(jobs[i - 1].path), jobs[i - 1].path = 0; /* compared for the last time */
-        __atomic_store_n(&ds.done, (int)i + 1, __ATOMIC_RELEASE);
+        done += (int)jobs[i].tracks;
+        __atomic_store_n(&ds.done, done, __ATOMIC_RELEASE);
     }
-    char *out = calloc(8 + total * sizeof(rec_t), 1);
-    if (out) {
-        rec_t *tab = (rec_t *)(out + 8);
-        memcpy(out, DUR_MAGIC, 8);
-        for (unsigned i = 0; i < total; ++i)
-            if (jobs[i].r.sec >= 0 && (!n || tab[n - 1].key != jobs[i].r.key)) tab[n++] = jobs[i].r;
-        if ((changed || n != ds.n) && ds.writable)
-            blob_io(DUR_FILE, DUR_FILE ".tmp", out, 8 + n * sizeof *tab, 1);
-        ds.out = out, ds.out_n = n;
-    }
+    duration_table(jobs, n, changed);
     __atomic_store_n(&ds.exited, 1, __ATOMIC_RELEASE);
     return 0;
 }
 
 static void duration_jobs_free(void) {
-    for (unsigned i = 0; i < ds.total; ++i) free(ds.jobs[i].path);
+    for (unsigned i = 0; i < ds.njobs; ++i) free(ds.jobs[i].path);
     free(ds.jobs);
     ds.jobs = 0;
-    ds.total = ds.cap = 0;
+    ds.njobs = ds.cap = ds.total = ds.fresh = 0;
 }
 /* Whether path can have a job: a whole absolute path that fits. */
 static int duration_path_ok(const char *path) {
@@ -170,25 +189,33 @@ static int duration_path_ok(const char *path) {
 static int duration_job(const char *path) {
     if (ds.total >= DUR_SONGS) return 0; /* its cache would be over DUR_MAX, refused at boot */
     if (!duration_path_ok(path)) return 1;
-    if (ds.total == ds.cap) {
+    /* CUE tracks usually arrive together. Share the owned path and cache lookup.
+     * The worker still sorts and merges tracks that were apart in the list. */
+    unsigned long long key = duration_key(path);
+    if (ds.njobs) {
+        job_t *last = ds.jobs + ds.njobs - 1;
+        if (last->r.key == key && !strcmp(last->path, path)) {
+            ++last->tracks;
+            ++ds.total;
+            return 1;
+        }
+    }
+    if (ds.njobs == ds.cap) {
         unsigned cap = ds.cap ? ds.cap * 2 : 1024;
+        if (cap > DUR_SONGS) cap = DUR_SONGS;
         job_t *grown = realloc(ds.jobs, cap * sizeof(job_t));
         if (!grown) return 0;
         ds.jobs = grown, ds.cap = cap;
     }
-    job_t *job = ds.jobs + ds.total;
-    unsigned long long key = duration_key(path);
+    job_t *job = ds.jobs + ds.njobs;
+    if (!(job->path = strdup(path))) return 0;
+    job->tracks = 1;
     rec_t *old = duration_find(key);
     job->r = old ? *old : (rec_t){ key, 0, 0, 0, -1 };
-    if (!(job->path = strdup(path))) return 0;
+    if (!old) ds.fresh = 1;
+    ++ds.njobs;
     ++ds.total;
     return 1;
-}
-/* Any job its cache has no length for: a song new to it. */
-static int duration_unknown(void) {
-    for (unsigned i = 0; i < ds.total; ++i)
-        if (ds.jobs[i].r.sec < 0) return 1;
-    return 0;
 }
 
 /* Join only an exited worker in ordinary UI passes; its table replaces the cache here. */
@@ -307,12 +334,11 @@ void durations_poll(void) {
         if (navigator_window_is_exist("updatemusic_dialog") ||
             navigator_window_is_exist("usbmode_page"))
             return;
-        int fresh = duration_unknown();
         /* ponytail: once, as the dialog goes, or never: no late pop-up. A song whose file went
          * before any pass measured it stays without a length until an update drops its row, so
          * each update shows the message; edits are measured without it. duration_run() comes
          * first: the toast's loop polls again, finding the pass running. */
-        if (duration_run() && fresh && usable() && !g_poweroff_state && !st.toasts &&
+        if (duration_run() && ds.fresh && usable() && !g_poweroff_state && !st.toasts &&
             !pointer_down())
             toast(tr("Measuring song lengths\xe2\x80\xa6"));
         return;

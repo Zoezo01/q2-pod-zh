@@ -2,8 +2,8 @@
  * low-passed and attenuated, and its own highs boosted, the sum scaled back. That is Boris
  * Mikhaylov's bs2b (libbs2b 3.1.0, MIT): its one-pole designs, level arithmetic and three settings.
  * The float-block form is M1+ Music's patch/stereo.c (MIT, Copyright (c) 2026 Xin), which this
- * follows; the state is double here, the gain is folded into the coefficients, and the coefficients
- * slide over 20 ms when the level changes, so a change or Mono Audio's switch does not click. Off
+ * follows. The state is double here, the gain is folded into the coefficients, and transitions
+ * take 20 ms when the level changes, so a change or Mono Audio's switch does not click. Off
  * is the identity (a0hi 1, the rest 0): a settled Off block is not touched.
  *
  * Built into hciplayer's payload with peq_player.c (tools/peq.py); demo writes the level, see
@@ -37,9 +37,6 @@
 #define XF_FLUSH                                                                                   \
     1e-30 /* a state under this is zeroed: a decaying tail would reach denormals,                  \
              which MIPS FPUs trap on (peq.c's biquad, 1e-18 a sample there). */
-/* ponytail: the flush is once per XF_BLOCK frames, not per sample: a tail that passes XF_FLUSH
- * inside a block can give some denormal samples, once. A per-sample flush costs eight adds a frame.
- */
 
 /* bs2b's Fc_lo (Hz) and feed level (tenths of dB) per level: Low jmeier 650 / 9.5, Medium cmoy 700
  * / 6.0, High default 700 / 4.5. */
@@ -79,28 +76,44 @@ static void flush(xfeed_dsp *d) {
     }
 }
 
-/* One stereo block at the level asked (want, 0 Off, 1 Low .. 3 High). A new level starts its slide
- * at once: the coefficients move a step a frame for rate / 50 frames and then land on the level
- * exactly. The slide to Off ends on the identity and drops the memory. Playback loop, from play()
+/* One stereo block at the level asked (want, 0 Off, 1 Low .. 3 High). Between active levels,
+ * slide the coefficients. At Off, blend the filtered output with the input instead.
+ * Sliding poles to zero would squeeze the bass change into the last few frames at high rates.
+ * The slide to Off ends on the identity and drops the memory. Playback loop, from play()
  * in peq_player.c, after the EQ, Mono Audio and Swap L/R, before crossfade() (so a held tail is
  * not crossfed a second time). */
-unsigned xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want, stereo_output *out) {
+unsigned xfeed_run(xfeed_dsp *restrict d, float *restrict a, unsigned frames, int want,
+                   stereo_output *restrict out) {
     if (!d->rate || !a) return 0;
     if (want < 0 || want > 3) want = 0;
+    int length = d->rate / XF_RAMP_HZ;
     if (want != d->to) {
         d->to = want;
-        design(d->to_c, want, d->rate);
-        d->ramp = d->rate / XF_RAMP_HZ;
-        for (int k = 0; k < 5; ++k) d->dc[k] = (d->to_c[k] - d->c[k]) / d->ramp;
+        if (want) design(d->to_c, want, d->rate);
+        if (!d->on) memcpy(d->c, d->to_c, sizeof d->c);
+        /* A fully wet room already starts us at zero gain. */
+        if (out || d->on || d->mix != 1) {
+            d->from = d->on ? d->mix : 0;
+            memcpy(d->from_c, d->c, sizeof d->c);
+            d->ramp = length;
+        }
         d->on = 1;
     }
     if (!d->on) return 0; /* Off and settled: bit-exact */
+    /* Without a Smart Width slide, only a peak above full scale or a
+     * cut still releasing needs stereo_limit to advance its state. */
+    int fixed = out && !out->dry && !out->left;
     for (unsigned i = 0; i < frames; ++i, a += 2) {
         if (!(i & (XF_BLOCK - 1))) flush(d);
         if (d->ramp) {
-            for (int k = 0; k < 5; ++k) d->c[k] += d->dc[k];
-            if (out) d->mix += (!!d->to - d->mix) / d->ramp;
-            if (!--d->ramp) {
+            if (--d->ramp) {
+                float t = 1 - (float)d->ramp / length;
+                float w = t * t * (3 - 2 * t);
+                d->mix = d->from + (!!d->to - d->from) * w;
+                if (d->to)
+                    for (int k = 0; k < 5; ++k)
+                        d->c[k] = d->from_c[k] + (d->to_c[k] - d->from_c[k]) * w;
+            } else {
                 if (!d->to) {
                     float over = d->peak;
                     xfeed_reset(d, d->rate);
@@ -108,6 +121,7 @@ unsigned xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want, stereo_out
                     return i; /* identity from this frame on */
                 }
                 memcpy(d->c, d->to_c, sizeof d->c);
+                d->mix = 1;
             }
         }
         double l = a[0], r = a[1];
@@ -118,13 +132,21 @@ unsigned xfeed_run(xfeed_dsp *d, float *a, unsigned frames, int want, stereo_out
         double hi_r = d->c[2] * r + d->c[3] * d->prev[1] + d->c[4] * d->hi[1];
         d->lo[0] = lo_l, d->lo[1] = lo_r, d->hi[0] = hi_l, d->hi[1] = hi_r;
         d->prev[0] = l, d->prev[1] = r;
-        a[0] = (float)(hi_l + lo_r);
-        a[1] = (float)(hi_r + lo_l);
+        double left = hi_l + lo_r, right = hi_r + lo_l;
+        if (d->mix != 1) {
+            left = l + (left - l) * d->mix;
+            right = r + (right - r) * d->mix;
+        }
+        /* A tail can fall below the smallest normal float between state flushes.
+         * Drop it while still in double precision, before the conversion traps. */
+        a[0] = (float)(__builtin_fabs(left) < 0x1p-126 ? 0 : left);
+        a[1] = (float)(__builtin_fabs(right) < 0x1p-126 ? 0 : right);
         if (!out) continue; /* the room limits its mix */
+        if (fixed && !d->peak && __builtin_fabsf(a[0]) <= 1 && __builtin_fabsf(a[1]) <= 1) continue;
         float dry = 0;
         if (d->ramp)
             dry = __builtin_fabs(l) > __builtin_fabs(r) ? __builtin_fabs(l) : __builtin_fabs(r);
-        stereo_limit(d, out, a, dry, 1 - d->mix, d->to ? 0 : d->ramp + 1);
+        stereo_limit(d, out, a, dry, 1 - d->mix, d->to ? 0 : d->ramp + 1, 1, 0);
     }
     return frames;
 }

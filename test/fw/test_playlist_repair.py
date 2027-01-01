@@ -3,6 +3,7 @@ SQLite. One match, or the one with its file name; never a CUE track of another s
 already has, a file that is gone, or another playlist's row; a stop before the write writes nothing, one
 during it keeps what it wrote."""
 import ctypes as C
+import errno
 import sqlite3
 
 import faults
@@ -278,12 +279,11 @@ def test_a_page_of_songs_of_one_name_is_queued_once_a_row(fw, path):
     """Not once a missing row: 999 of them and a page of 512 would be half a million paths held."""
     songs = [(i + 1, f'/mnt/mmc/New{i}/01.flac', '', '', '', 0, 0) for i in range(600)]
     build(path, songs, [(101 + i, 2, f'/mnt/mmc/Old{i}/01.flac', '', '', '', 0, 0) for i in range(999)])
-    looks, card = [], {s[1] for s in songs}
+    looks, card = [], Card(fw, files={s[1]: b'' for s in songs})
 
     def look(p, *_):
-        p = C.string_at(p).decode()
-        looks.append(p)
-        return 0 if p in card else -1
+        looks.append(card.name(p))
+        return card.access(p)
     fw.mock('fw_access', look)
     real_sqlite(fw, path)
     r = run_worker(fw, cd=2)
@@ -390,11 +390,12 @@ def test_only_a_missing_rows_twins_are_looked_for(fw, path):
     build(path, SONGS + [(14, '/mnt/mmc/U/z.flac', 'Zulu', 'Album', 'Band', 0, 0),
                          (15, '/mnt/mmc/U/y.flac', 'Yankee', 'Album', 'Band', 0, 0)],
           ROWS + [(113, 2, '/mnt/mmc/U/z.flac', 'Zulu', 'Album', 'Band', 0, 0)])
-    files, looks = {*CARD, '/mnt/mmc/U/z.flac', '/mnt/mmc/U/y.flac'}, []
+    card = Card(fw, files={p: b'' for p in (*CARD, '/mnt/mmc/U/z.flac', '/mnt/mmc/U/y.flac')})
+    looks = []
 
     def look(p, *_):
-        looks.append(C.string_at(p).decode())
-        return looks[-1] not in files
+        looks.append(card.name(p))
+        return card.access(p)
     fw.mock('fw_access', look)
     real_sqlite(fw, path)
     assert run_worker(fw, cd=2).repaired == 4
@@ -592,8 +593,7 @@ class TestNoRoom(faults.NoRoom):
         path = tmp_path / 'database.db'
         build(path)
         before = rows_of(path)
-        card = Card(fw, files={p: b'' for p in CARD})
-        fw.mock('fw_access', lambda p, *_: card.name(p) not in card.files)
+        Card(fw, files={p: b'' for p in CARD})
         real_sqlite(fw, path, each)
         held = faults.held(fw)
         faults.arm(fw, **fault)
@@ -642,12 +642,13 @@ def test_a_statement_that_fails_saves_nothing_and_says_so(fw, path, at, code):
 def test_a_stop_while_the_files_are_looked_for_looks_no_further(fw, path):
     build(path)
     before = rows_of(path)
+    card = Card(fw)
     r, looked = fw.var('playlist_repair__rp', Repair), []
 
     def look(p, *_):
-        looked.append(C.string_at(p).decode())
+        looked.append(card.name(p))
         r.cancel = 1  # Return, as the first file is looked for
-        return -1
+        return card.access(p)
     fw.mock('fw_access', look)
     real_sqlite(fw, path)
     run_worker(fw, cd=2)
@@ -656,8 +657,9 @@ def test_a_stop_while_the_files_are_looked_for_looks_no_further(fw, path):
 
 def test_a_stop_as_the_library_is_read_looks_for_no_twin_and_begins_no_write(fw, path):
     build(path)
+    card = Card(fw)
     r, looked = fw.var('playlist_repair__rp', Repair), []
-    fw.mock('fw_access', lambda p, *_: looked.append(C.string_at(p).decode()) or -1)
+    fw.mock('fw_access', lambda p, *_: looked.append(card.name(p)) or card.access(p))
     _, sqls = real_sqlite(fw, path, lambda sql: sql.startswith(LIBRARY_PAGE) and setattr(r, 'cancel', 1))
     run_worker(fw, cd=2)
     assert looked == [row[2] for row in ROWS if row[1] == 2 and row[2].startswith('/mnt/mmc/')]  # the rows' own
@@ -869,6 +871,23 @@ def test_favourites_are_repaired_and_the_playlists_left(fw, path):
     r.done = r.missing = r.repaired = 0
     run_worker(fw, cd=2)  # and a playlist's repair leaves My Fav alone
     assert rows_of(path)[101][0] == '/mnt/mmc/New/a.flac' and favs_of(path) == favs
+
+
+@pytest.mark.parametrize('unreadable', ['/mnt/mmc/Old/a.flac', '/mnt/mmc/Q/c2.flac'])
+def test_a_card_error_cannot_turn_a_favourite_into_a_missing_song_or_two_matches_into_one(fw, path, unreadable):
+    build_favs(path, [FAVS[0], (2, '/mnt/mmc/Old/c.flac', 'Gamma', 'Album', 'Band')])
+    before = favs_of(path)
+    card = Card(fw, files={p: b'' for p in CARD})
+
+    def access(p, *_):
+        if card.name(p) == unreadable:
+            card.errno()[0] = errno.EIO
+            return -1
+        return card.access(p)
+    fw.mock('fw_access', access)
+    real_sqlite(fw, path)
+    r = run_worker(fw, cd=FAV)
+    assert (r.failed, r.repaired) == (1, 0) and favs_of(path) == before
 
 
 def test_a_scans_end_repairs_favourites_once_it_is_over_and_says_nothing(fw, path):

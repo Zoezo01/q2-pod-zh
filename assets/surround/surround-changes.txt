@@ -1,0 +1,9 @@
+Q2 Pod changes to the 44100 and 48000 Hz impulse responses
+
+2026-12-23  surround  Converted CCConv.flac and applied the path gains.
+2026-12-26  surround  Centred the bass.
+2026-12-27  surround  Balanced opposite pans and equalised all four paths.
+2026-12-27  room-x    Rebuilt the reflections for DSE X.
+2026-12-28  room-x    Adjusted early reflections, decay and interaural coherence.
+2026-12-28  room-x    Matched the tone across pans and aligned the bass attacks.
+2026-12-28  room-x    Smoothed treble reflections and restored lower midrange weight.

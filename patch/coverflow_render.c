@@ -572,9 +572,10 @@ void coverflow_render(unsigned *d, int pitch, int frac, const unsigned *const *r
     /* Over black, or Light Mode's paper as the page's black flips to it, opaque, as stock copies it
      * (opaque_frame): stock's blends and Night Shift read the alpha it leaves on the screen. The
      * texels are the screen's BGRA8888 already. */
-    /* the track panel, its gap and the status bar over it are the plain page */
-    const unsigned *bg =
-        fx.blurred && !fl.panel ? (const unsigned *)bitmap_lock_buffer_for_read(fx.blur) : 0;
+    /* A glass panel keeps the shelf behind it. Classic's turn uses plain paper. */
+    const unsigned *bg = fx.blurred && (!fl.panel || card_theme_glass())
+                             ? (const unsigned *)bitmap_lock_buffer_for_read(fx.blur)
+                             : 0;
     int line = bg ? (int)bitmap_get_line_length(fx.blur) / 4 : 0;
     int bar = bg ? 320 - client_h() : 0;
     for (int y = 0; y < cfs.view_h; ++y) {
@@ -970,7 +971,8 @@ int coverflow_flip_eased(int ms, int dir) {
  * 12 bits) reaches 147 px towards the eye at any size. Each screen column is one texture column,
  * nearest, its slanted ends by row coverage. */
 void coverflow_flip_render(unsigned *d, int pitch, int e, const unsigned *const tex[3]) {
-    unsigned paper = bgra(ipod_light() ? scheme()->paper : 0);
+    unsigned paper = bgra(flip_paper());
+    int blurred = fx.blurred && card_theme_glass();
     int part = FLIP_PART * e >> 16, right = CF_CX + part;
     for (int y = 0; y < FLIP_H; ++y) {
         unsigned *o = d + y * pitch;
@@ -980,7 +982,10 @@ void coverflow_flip_render(unsigned *d, int pitch, int e, const unsigned *const 
             memcpy(o, s + part, (unsigned)from * 4);
             memcpy(o + right, s + CF_CX, (unsigned)(CF_VIEW_W - right) * 4);
         }
-        for (int x = from; x < to; ++x) o[x] = paper;
+        if (shelf && blurred)
+            memcpy(o + from, s + from, (unsigned)(to - from) * 4);
+        else
+            for (int x = from; x < to; ++x) o[x] = paper;
     }
     /* cos and sin of 180 e from the quarter's table, mirrored past 90 */
     int a = e <= CF_ONE / 2 ? e : CF_ONE - e, pos = a * 32, i = pos >> 16, f = (pos & 65535) >> 4;
@@ -1024,12 +1029,26 @@ void coverflow_flip_render(unsigned *d, int pitch, int e, const unsigned *const 
     }
 }
 
+static void shelf_blur(int c, const unsigned *tex) {
+    static const unsigned char bgra[] = { 2, 1, 0, 3 };
+    int previous = fx.blurred;
+    if (!tex || tex == FX_PLACEHOLDER)
+        fx.blurred = 0;
+    else if (fx.blurred != c + 1)
+        fx.blurred = cover_blur(&fx.blur, (const unsigned char *)tex, bgra, ART_SIZE, ART_SIZE,
+                                ART_SIZE * 4, BLUR_SHELF)
+                         ? c + 1
+                         : 0;
+    if (fx.blurred != previous) bar_background_changed();
+}
+
 /* The side covers round cf.album, in the shelf's frame, which is drawn afresh back on the shelf;
  * the cover is the ring's middle: the no-art cover when it has no texture. */
 void flip_sides(void) {
     const unsigned *wide[CF_WIDE], **ring = wide + CF_WIDE_REACH - CF_REACH;
     fx_ring(cf.album, (int)widget_count_children(cf.slide), ring);
     fl.front = ring[CF_REACH];
+    if (card_theme_glass() && pod_value(POD_CF_BLUR)) shelf_blur(cf.album, fl.front);
     ring[CF_REACH] = 0;
     unsigned *d = (unsigned *)bitmap_lock_buffer_for_write(fx.frame);
     cf_still = 1; /* the flip turns a cover at rest */
@@ -1085,10 +1104,19 @@ static void panel_paint(canvas_t *canvas, int over) {
         return;
     }
     if (!over) {
-        stock_canvas_set_fill_color(canvas, (ipod_light() ? scheme()->paper : 0) | 0xff000000u);
+        stock_canvas_set_fill_color(canvas, flip_paper());
         canvas_fill_rect(canvas, 0, 0, BACK_W, BACK_H);
+        if (fx.blurred && card_theme_glass()) {
+            int y = 320 - client_h() + PANEL_Y;
+            int src[4] = { PANEL_X, y, BACK_W, BLUR_SHELF_H - y };
+            int dst[4] = { 0, 0, BACK_W, src[3] };
+            canvas_draw_image(canvas, fx.blur, src, dst);
+        }
     }
-    hold_card_flat(canvas, &card, PANEL_HEAD - 1, over, 0);
+    /* Glass draws its border inside the box. Match the flat card's outer ring. */
+    int glass = card_theme_glass();
+    if (glass && over) card = (rect_t){ 0, 0, BACK_W, fl.card + 2 };
+    hold_card_flat(canvas, &card, PANEL_HEAD - 1 + glass, over, 0);
 }
 
 /* ringnav_paint over the panel's widgets; 1 when w was the frame's. */
@@ -1108,8 +1136,12 @@ static int flip_paint(widget_t *w, canvas_t *canvas) {
         int rs[4] = { CF_CX, 0, side, h }, rd[4] = { CF_CX + FLIP_PART, 0, side, h };
         canvas_draw_image(canvas, fx.frame, ls, ld);
         canvas_draw_image(canvas, fx.frame, rs, rd);
-        stock_canvas_set_fill_color(canvas, (ipod_light() ? scheme()->paper : 0) | 0xff000000u);
-        canvas_fill_rect(canvas, CF_CX - FLIP_PART, 0, 2 * FLIP_PART, h);
+        stock_canvas_set_fill_color(canvas, flip_paper());
+        if (fx.blurred && card_theme_glass()) {
+            int gap[4] = { CF_CX - FLIP_PART, 0, 2 * FLIP_PART, h };
+            canvas_draw_image(canvas, fx.frame, gap, gap);
+        } else
+            canvas_fill_rect(canvas, CF_CX - FLIP_PART, 0, 2 * FLIP_PART, h);
         canvas_fill_rect(canvas, 0, h, CF_VIEW_W, FLIP_H - h);
         stock_canvas_set_fill_color(canvas, fill);
         return 1;
@@ -1212,19 +1244,7 @@ void coverflow_paint(widget_t *w, canvas_t *canvas) {
         if (!d) return;
         cf_still = still;
         /* Hold the last background throughout a gesture. Only sample a settled cover. */
-        if (still && pod_value(POD_CF_BLUR)) {
-            static const unsigned char bgra[] = { 2, 1, 0, 3 };
-            int previous = fx.blurred;
-            const unsigned *tex = ring[CF_REACH];
-            if (!tex || tex == FX_PLACEHOLDER)
-                fx.blurred = 0;
-            else if (fx.blurred != c + 1)
-                fx.blurred = cover_blur(&fx.blur, (const unsigned char *)tex, bgra, ART_SIZE,
-                                        ART_SIZE, ART_SIZE * 4, BLUR_SHELF)
-                                 ? c + 1
-                                 : 0;
-            if (fx.blurred != previous) bar_background_changed();
-        }
+        if (still && pod_value(POD_CF_BLUR)) shelf_blur(c, ring[CF_REACH]);
         coverflow_render(d, (int)(bitmap_get_line_length(fx.frame) / 4), frac, ring);
         cf_still = 0;
         bitmap_unlock_buffer(fx.frame);

@@ -76,7 +76,7 @@ def test_the_eq_pages_screens_are_all_in_the_language(fw, marked):
     w.click('[Import from SD /EQ]', '2.txt')
     assert w.p.title().startswith('[Line 1]: [[')
     w.back()
-    w.click('[Save editor preset]', *('[Output gain]', '[Crossfeed]', '[Realistic Surround]', '[Smart Width]', '[Dynamics]') * 3, '[Stereo Width]')
+    w.click('[Save editor preset]', '[Presets]', *('[Output gain]', '[Crossfeed]', '[DSE]', '[Smart Width]', '[Dynamics]') * 3, '[Stereo Width]')
     w.back()
     w.click('[Save as Manual 03]')
     assert w.p.title() == '[Preset saved; active EQ unchanged]'

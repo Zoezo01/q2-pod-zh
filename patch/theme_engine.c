@@ -291,6 +291,7 @@ void light_apply(const int *tm) {
     if (playing_blur()) np_centred_cover();
     np_fill(0);
     text_inks(window_manager());
+    sound_panel_changed(); /* its labels' inks go with the half's tiles */
     image_manager_unload_all(image_manager());
     widget_invalidate_force(window_manager(), (void *)0);
 }
@@ -331,7 +332,7 @@ __attribute__((noinline)) static void settings_read(void) {
         st.shortcut = SHORTCUT_APP;
     else
         toolsReadConfig("/mnt/data/config.ini", "IPOD", "SHORTCUT_APP", id, "rockbox");
-    tk_snprintf(shortcut_id, sizeof shortcut_id, "%s", valid_id(id) ? id : "rockbox");
+    tk_snprintf(shortcut_id, sizeof shortcut_id, "%s", app_id_spelling(id) ? id : "rockbox");
     id[0] = 0;
     toolsReadConfig("/mnt/data/config.ini", "IPOD", "PINNED_APP", id, "");
     pin_read(id);
@@ -477,10 +478,10 @@ static int shortcut_target(void) {
 }
 /* Whether the Shortcut opens a card app (coverflow_home.c's pane: its pane.png, else the Games
  * icon). */
-int shortcut_is_app(void) { return shortcut_target() == SHORTCUT_APP; }
+int shortcut_is_app(void) { return shortcut_target() == SHORTCUT_APP && valid_id(shortcut_id); }
 /* Whether a Home app's binary is on the card (ringnav_showface asks once a second). */
 int shortcut_app_there(const char *id) {
-    if (!*id) return 0;
+    if (!valid_id(id)) return 0;
     char bin[64], dir[APP_DIR_SIZE];
     card_app_dir(dir, id);
     tk_snprintf(bin, sizeof bin, "%s/q2-%s", dir, id);

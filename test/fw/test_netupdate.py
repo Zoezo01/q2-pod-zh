@@ -43,6 +43,9 @@ class App(C.Structure):
                 ('keep', C.c_char_p)]
 
 
+ShelfApps = App * (SH_MAX + 1)  # the listed apps and Setup's private language pack slot
+
+
 class Sh(C.Structure):
     _fields_ = [('thread', C.c_ulong), *((n, C.c_int) for n in ('running', 'cancel', 'percent', 'stage', 'result', 'job', 'app', 'armed', 'rows', 'n')),
                 ('map', C.c_int * (SH_MAX + 2)), ('manual', C.c_int), ('need', C.c_uint), ('checked', C.c_ulonglong),
@@ -157,6 +160,7 @@ def test_q2_pods_own_repos_by_any_owner(fw):
     b'me/q2-x bad\x7fname',
     b'a' * 40 + b'/q2-x',                    # GitHub's longest owner is 39
     b'me/q2-' + b'a' * 16,                   # an id is 15 at most
+    b'me/' + b'a' * 400,                     # a repo, 79 with its owner
     b'me/q2-x ' + b'n' * 32,                 # a name, 31
     b'me/rockbox', b'me/themes',                           # another repo's "rockbox" isn't Q2 Pod's
     b'me/coverflow', b'me/q2-downpic', b'me/q2', b'me/sldp', b'me/q2-tidal',
@@ -544,7 +548,7 @@ def test_no_list_is_no_match(fw):
 
 def apps(fw, *lines):
     """The App Store's list, as shelf_sources filled it."""
-    table = (App * SH_MAX).in_dll(fw.lib, 'shelf_apps')
+    table = fw.var('shelf_apps', ShelfApps)
     n = fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(b'\n'.join(lines), table, SH_MAX)
     fw.var('shelf_n', C.c_int).value = n
     return table
@@ -634,7 +638,8 @@ def test_the_folder_a_job_is_replacing(fw):
     sh.job = JOB_CHECK
     assert busy() is None
     sh.job = JOB_LANG
-    assert busy() == b'.bar'  # the language pack's, its list in
+    sh.next[1].dir = b'.pack'
+    assert busy() == b'.pack'  # the pack's pending list, not the Store's row
     sh.app = -1  # before it
     assert busy() is None
     sh.job, sh.running, sh.app = JOB_INSTALL, 0, 1
@@ -951,7 +956,9 @@ def test_a_failed_unpack_is_a_card_error(fw):
 class Net:
     """libcurl: each transfer answered by the first of its URL's replies: (result, code, location[, body]), or a list
     of them, one a transfer and the last from then on. One carried on from a byte (RESUME_FROM) gets the body from
-    there as a 206, unless the reply's fifth is 'whole': a server that ignores the range. A body goes
+    there as a 206, unless the reply's fifth is 'whole': a server that ignores the range. A fifth of 'http' is a
+    redirect to a plain http address that has the body: curl's CURLE_UNSUPPORTED_PROTOCOL (1) where the handle
+    follows redirects to https alone. A body goes
     through the transfer's own write callback in CHUNKS pieces, its progress callback told after each and during(k)
     run then, as a UI timer might: a short write ends it as curl's CURLE_WRITE_ERROR (23), a progress callback's
     non-zero as CURLE_ABORTED_BY_CALLBACK (42). only: the URLs' start whose transfers run during."""
@@ -969,6 +976,9 @@ class Net:
                 reply = reply.pop(0) if len(reply) > 1 else reply[0]
             self.result, self.code, location, *body = reply
             self.froms.append(self.opts.get(21, 0))
+            if body[1:] == ['http'] and 10319 in self.opts and C.string_at(self.opts[10319]) == b'https':  # REDIR_PROTOCOLS_STR
+                self.code = 302
+                return 1
             if body and self.froms[-1] and body[1:] != ['whole']:
                 body, self.code = [body[0][self.froms[-1]:]], 206 if self.code == 200 else self.code
             self.location = C.create_string_buffer(location) if location else None
@@ -1046,6 +1056,7 @@ def test_a_newer_tag_is_checked_against_its_release_and_renamed_once_whole(fw):
     state, net, card = update(fw, card=slot(fw, {TAR: b'old'}))
     assert state == NU_DONE and net.urls == [LATEST, API + NEWER, ASSET]
     assert card.of('rename') == [(PART, TAR)] and card.files[TAR] == BODY and NU_JSON not in card.files
+    assert 13 not in net.opts  # no TIMEOUT, as in test_a_download_follows_redirects_to_its_file_and_verifies
 
 
 @pytest.mark.parametrize('tag', [TAG, OLDER])
@@ -1071,6 +1082,14 @@ def test_one_wrong_byte_is_never_named_update_tar(fw):
     state, _, card = update(fw, card=slot(fw, {TAR: b'old'}), asset=(0, 200, None, wrong))
     assert state == NU_BAD and card.written[PART] == wrong
     assert card.files[TAR] == b'old' and PART not in card.files and not card.of('rename')
+
+
+def test_an_update_never_follows_a_redirect_to_plain_http(fw):
+    """Not for the release's record, whose digest the tar is checked against, nor for the tar."""
+    record = tar_json()
+    for kind, said in (({'api': (0, 200, None, record, 'http')}, NU_NET), ({'asset': (0, 200, None, BODY, 'http')}, NU_NET)):
+        state, _, card = update(fw, card=slot(fw, {TAR: b'old'}), **kind)
+        assert state == said and card.files[TAR] == b'old' and not card.written.get(PART)
 
 
 @pytest.mark.parametrize('size', [len(BODY) - 1, len(BODY) + 1])
@@ -1145,6 +1164,33 @@ def test_a_part_longer_than_the_release_is_started_again(fw):
     card = slot(fw, {PART: BODY + b'more'})
     state, net, _ = update(fw, card=card)
     assert state == NU_DONE and net.froms == [0, 0, 0] and card.files[TAR] == BODY
+
+
+@pytest.mark.parametrize('held', [0, 70000])
+def test_a_tar_that_runs_past_the_release_s_size_stops_there(fw, held):
+    """No Content-Length need say so: the bytes the release has are all the card is given. One carried on may not be the
+    range asked for, so that starts again once."""
+    card = slot(fw, {TAR: b'old', PART: BODY[:held]} if held else {TAR: b'old'})
+    state, net, _ = update(fw, card=card, asset=(0, 200, None, BODY * 8), api=(0, 200, None, tar_json()))
+    assert state == NU_BAD and net.froms == ([0, 0, held, 0] if held else [0, 0, 0]) and len(card.written[PART]) <= len(BODY)
+    assert card.files[TAR] == b'old' and PART not in card.files
+
+
+@pytest.mark.parametrize('held', [0, 70000])
+@pytest.mark.parametrize('more, state', [(0, NU_DONE), (1, NU_BAD)])
+def test_the_last_byte_of_a_release_is_taken_and_no_other(fw, more, state, held):
+    card = slot(fw, {PART: BODY[:held]} if held else {})
+    got, net, _ = update(fw, card=card, asset=(0, 200, None, BODY + b'x' * more), api=(0, 200, None, tar_json()))
+    assert got == state and (card.files.get(TAR) == BODY) == (not more)
+    assert net.froms[2:] == ([held, 0] if held and more else [held])
+
+
+def test_a_release_s_record_past_a_megabyte_stops_there(fw):
+    card = slot(fw)
+    state, net, _ = update(fw, card=card, api=(0, 200, None, tar_json() + b' ' * (4 << 20)))
+    assert state == NU_NET and net.urls == [LATEST, API + NEWER] and len(card.written[NU_JSON]) <= 1 << 20
+    state, net, _ = update(fw, card=card, api=(0, 200, None, tar_json().ljust((1 << 20) - 1)))
+    assert state == NU_DONE
 
 
 def test_a_part_of_another_release_is_found_damaged_and_the_next_press_starts_again(fw):
@@ -1289,11 +1335,11 @@ def test_a_part_the_card_cant_give_back_is_a_card_error(fw):
     assert state == NU_CARD and card.files[TAR] == b'old' and PART not in card.files and not card.of('rename')
 
 
-def fetch(fw, url=b'https://x', tag_size=64, file=None, start=0):
+def fetch(fw, url=b'https://x', tag_size=64, file=None, start=0, limit=1 << 20):
     tag, code = block(fw, size=tag_size), C.c_long(0)
     xfer = (C.c_int * 2)()
-    fn = fw.fn('netupdate__fetch_on', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_uint, C.POINTER(C.c_long), C.c_void_p, C.c_long)
-    err = fn(None, url, file, tag if not file else None, 0 if file else tag_size, C.byref(code), xfer, start)
+    fn = fw.fn('netupdate__fetch_on', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_uint, C.c_long, C.POINTER(C.c_long), C.c_void_p, C.c_long)
+    err = fn(None, url, file, tag if not file else None, limit if file else tag_size, 0 if file else 30, C.byref(code), xfer, start)
     return err, C.string_at(tag), code.value
 
 
@@ -1305,9 +1351,11 @@ def test_a_header_fetch_sends_no_body_and_keeps_the_tag(fw):
 
 
 def test_a_download_follows_redirects_to_its_file_and_verifies(fw):
-    net = Net(fw, {b'https': (0, 200, None)})
-    assert fetch(fw, file=7)[0] == 0
-    assert net.opts[52] == 1 and net.opts[10001] == 7 and net.opts[64] == 1 and net.opts[81] == 2
+    net, wrote = Net(fw, {b'https': (0, 200, None, b'eight by')}), []
+    fw.mock('fw_fwrite', lambda p, size, n, f, *_: wrote.append((C.string_at(p, size * n), f)) or n)
+    assert fetch(fw, file=7, limit=8)[0] == 0 and wrote == [(b'ei', 7), (b'gh', 7), (b't ', 7), (b'by', 7)]
+    assert fetch(fw, file=7, limit=7)[0] == 23 and len(wrote) == 7  # the piece that would pass it isn't written
+    assert net.opts[52] == 1 and net.opts[64] == 1 and net.opts[81] == 2
     assert net.opts[78] == 15 and 13 not in net.opts  # no TIMEOUT: an update.tar takes as long as it takes
     assert (net.opts[19], net.opts[20]) == (1024, 30)  # LOW_SPEED_LIMIT, LOW_SPEED_TIME: one that stalls ends
 
@@ -1371,8 +1419,8 @@ class Hung:
 
 
 def head(fw, xfer):
-    fn = fw.fn('netupdate__fetch_on', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_uint, C.POINTER(C.c_long), C.c_void_p, C.c_long)
-    return fn(None, b'https://x', None, block(fw, size=64), 64, C.byref(C.c_long(0)), xfer, 0)
+    fn = fw.fn('netupdate__fetch_on', C.c_int, C.c_void_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_uint, C.c_long, C.POINTER(C.c_long), C.c_void_p, C.c_long)
+    return fn(None, b'https://x', None, block(fw, size=64), 64, 30, C.byref(C.c_long(0)), xfer, 0)
 
 
 def test_a_cancel_ends_a_header_request_that_hangs_at_once(fw):
@@ -1554,7 +1602,7 @@ def test_a_failed_download_says_why(fw):
 
 
 def state(fw, latest=b'', i=0):
-    (App * SH_MAX).in_dll(fw.lib, 'shelf_apps')[i].latest = latest
+    fw.var('shelf_apps', ShelfApps)[i].latest = latest
     return fw.fn('netupdate__sh_state', C.c_int, C.c_int)(i)
 
 
@@ -1643,7 +1691,7 @@ class Page:
 
     def checked(self, *latest, manual=0, result=SH_OK):
         """A check that found these latest tags, one an app, ended: sh_wait's toasts."""
-        self.sh.next = self.table
+        self.sh.next[:] = self.table[:SH_MAX]
         for i, tag in enumerate(latest):
             self.sh.next[i].latest = tag
         self.sh.n, self.sh.job, self.sh.manual, self.sh.result = self.fw.var('shelf_n', C.c_int).value, JOB_CHECK, manual, result
@@ -1956,7 +2004,7 @@ def test_a_check_begun_during_an_install_s_toast_ends_the_queue_its_new_list_wou
     fw.mock('navigator_to_with_context', toast)
     install_ends(p)
     assert p.sh.job == JOB_CHECK and waiting(p) == [1]  # b waits behind the check
-    p.sh.next = p.table
+    p.sh.next[:] = p.table[:SH_MAX]
     p.sh.next[1], p.sh.next[2] = p.table[2], p.table[1]  # GitHub's list has c before b now
     p.sh.n, p.sh.running, p.sh.result = 3, 0, SH_OK
     fw.fn('netupdate__sh_wait', C.c_int, C.c_void_p)(None)
@@ -2261,7 +2309,7 @@ def test_the_page_opens_on_the_cards_last_list(fw):
     fw.mock('window_create', lambda *_: 77)
     fw.mock('get_wifisignal', lambda *_: 0)
     fw.fn('shelf_open', C.c_int, C.c_void_p, C.c_void_p)(None, None)
-    assert fw.var('shelf_n', C.c_int).value == 1 and (App * SH_MAX).in_dll(fw.lib, 'shelf_apps')[0].id == b'foo'
+    assert fw.var('shelf_n', C.c_int).value == 1 and fw.var('shelf_apps', ShelfApps)[0].id == b'foo'
 
 
 def test_the_page_opens_with_wifi_and_checks(fw):
@@ -2318,8 +2366,6 @@ class Disk(Card):
             for f in [f for f in self.files if f.startswith(a + b'/')]:
                 self.files[b + f[len(a):]] = self.files.pop(f)
             return 0
-        if a in self.written and a not in self.files:
-            self.files[a] = self.written[a]
         if a not in self.files:  # ENOENT
             return -1
         self.files[b] = self.files.pop(a)
@@ -2850,6 +2896,18 @@ def test_no_check_without_wi_fi_or_while_a_press_downloads(fw):
     assert len(p.workers) == 1
 
 
+def test_a_release_check_that_cannot_start_retries_after_an_hour(fw):
+    p = Poll(fw, slot(fw))
+    fw.mock('fw_pthread_create', lambda *_: 11)
+    p.poll()
+    assert not p.nc.busy and not fw.calls('fw_pthread_detach')
+    fw.mock('fw_pthread_create', lambda t, a, fn, arg, *_: p.workers.append(fn) or 0)
+    p.poll(HOUR - NU_POLL)
+    assert not p.workers
+    p.poll()
+    assert p.nc.busy and len(p.workers) == 1
+
+
 def test_polls_are_two_seconds_apart(fw):
     p = Poll(fw, slot(fw), wifi=-1)
     p.poll()
@@ -3090,7 +3148,7 @@ def test_each_tab_lists_its_apps_by_name_whatever_the_case(fw):
     keeps its own order (the card's copy, Update All's)."""
     card = Disk(fw, {SOURCES: b'me/q2-zed zed\nme/q2-foo Foo\nme/q2-apt apt\n[Games]\nme/q2-tic Tic\nme/q2-two 2048\n'})
     s = Store(fw, card, wifi=0)
-    table = fw.var('shelf_apps', App * SH_MAX)
+    table = fw.var('shelf_apps', ShelfApps)
     names = lambda: [table[i].name.decode() for i in list(s.sh.map)[1:s.sh.rows]]
     assert s.sh.map[0] == ROW_CHECK and names() == ['apt', 'Foo', 'zed'] and table[0].name == b'zed'
     fw.fn('shelf_tab', None, C.c_int)(1)
@@ -3236,7 +3294,67 @@ def test_an_install_asks_for_the_list_then_the_release_and_its_zip(fw):
     s.online_click()
     assert s.run() == 0 and s.toasts == ['Foo is ready in Streaming'] and card.files[FOO_APP] == FOO['.foo/q2-foo']
     assert [u.split(b'/')[2] for u in net.urls] == [b'raw.githubusercontent.com', b'api.github.com', b'h']
+    assert 13 not in net.opts  # no TIMEOUT: a zip takes as long as it takes
     assert card.files[SOURCES] == b'me/q2-foo Foo\n' and s.labels() == ['Installed']  # the page's list is the check's to change
+
+
+def test_an_update_records_the_installed_release_when_the_check_found_an_older_one(fw):
+    card = Disk(fw, {FOO_APP: b'old', **installed_tags(b'foo')})
+    data = app_zip(FOO)
+    now = github('3.0', ('notes.txt', 8), ('new.zip', len(data), digest(data)), ('other.zip', 5, digest(b'other')))
+    net = store_net(fw, latest=redirect(b'2.0'), api=(0, 200, None, now), zip=(0, 200, None, data))
+    s = Store(fw, card)
+    assert s.run() == 0 and s.labels() == ['Update']
+    s.click()
+    assert s.run() == 0 and s.labels() == ['Installed']
+    assert net.urls[-1] == b'https://h/new.zip' and card.files[FOO_APP] == FOO['.foo/q2-foo']
+    assert card.files[b'/mnt/mmc/.q2/store/apps/foo.tag'] == b'3.0'
+
+
+def test_an_app_zip_that_runs_past_its_release_s_size_stops_a_megabyte_over(fw):
+    """The megabyte is for GitHub's error pages, which say more than a zip of a few KB: a 404 and a 503 of one still do."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    whole = app_zip(FOO)
+    net = store_net(fw, zip=(0, 200, None, whole + bytes(8 << 20)))
+    s = Store(fw, card, wifi=0)
+    s.online_click()
+    assert s.run() == 0 and s.toasts == ['The download is not a usable app'] and FOO_APP not in card.files
+    part = [k for k in card.written if k.endswith(b'.part')]
+    assert len(part) == 1 and len(card.written[part[0]]) <= len(whole) + (1 << 20)
+    assert not [k for k in card.files if b'staging' in k]
+    for code, said in ((404, 'No update for this build'), (503, 'GitHub is busy, try later')):
+        net.replies[b'https://h/'] = (0, code, None, b'<html>' * 50000)
+        s.online_click()
+        assert s.run() == 0 and s.toasts[-1] == said
+
+
+@pytest.mark.parametrize('level, sets', [(1, 1), (5, 17)])
+def test_a_theme_zip_stops_a_megabyte_past_what_it_may_unpack_to(fw, level, sets):
+    """Its list line gives no size, so its limits do: one theme's megabyte, or a collection's 17."""
+    s = theme_store(fw, {CHALK: theme_txt(b'1')}, listed=b'chalk  2  %d  Chalk\n' % level, zip_=bytes(sets + 9 << 20))
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == 'The download is not a usable app' and s.labels() == ['Update']
+    part, = [k for k in s.card.written if k.endswith(b'.part')]
+    assert len(s.card.written[part]) <= sets + 1 << 20 and s.card.files[CHALK] == theme_txt(b'1')
+
+
+def test_a_theme_as_large_as_one_may_be_still_installs(fw):
+    """A picture that doesn't compress, just inside the megabyte a theme may unpack to."""
+    bar = random.Random(6).randbytes((1 << 20) - 1000)
+    s = theme_store(fw, zip_=theme_zip(files={'Q2Pod/themes/chalk/theme.txt': theme_txt(), 'Q2Pod/themes/chalk/bar.png': bar}))
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == 'Chalk is ready in Appearance'
+    assert s.card.files[b'/mnt/mmc/.q2/themes/chalk/bar.png'] == bar
+
+
+def test_a_list_past_a_megabyte_stops_there_and_the_card_s_stays(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    net = store_net(fw, listed=b'me/q2-bar Bar\n' + b'#' * (4 << 20))
+    s = Store(fw, card)
+    s.click(0)  # ask for the opening check's result
+    assert s.run() == 0 and s.toasts == ["Can't reach GitHub"] and s.labels() == ['Install']
+    assert net.urls == [LIST_URL] and card.files[SOURCES] == b'me/q2-foo Foo\n'
+    assert all(len(v) <= 1 << 20 for v in card.written.values())
 
 
 def test_an_install_cancelled_while_it_asks_for_the_list_installs_nothing(fw):
@@ -3313,24 +3431,41 @@ def test_an_update_rolls_back_every_replacement_and_new_file(fw, fail):
     assert not any(b'app-old' in k or b'staging' in k for k in card.files)
 
 
-def test_a_full_card_during_backup_keeps_the_old_app(fw):
+@pytest.mark.parametrize('failure', ['open app', 'open backup', 'read', 'write', 'flush', 'sync', 'close app', 'close backup'])
+def test_an_update_keeps_the_old_app_if_its_backup_fails(fw, failure):
     card = Disk(fw, {FOO_APP: b'old executable' * 1024, b'/mnt/mmc/.foo/lib/x.so': b'old library' * 1024,
                      b'/mnt/mmc/.q2/store/apps/foo.tag': b'1.0'})
     store_net(fw)
     s = Store(fw, card)
     s.run()
     before = on_card(card)
+    backup = b'/mnt/mmc/.q2/store/foo.app-old/.foo/q2-foo'
+
     def write(buf, size, n, f, *_):
         path = card.names[f]
-        if path.endswith(b'foo.app-old/.foo/q2-foo') and card.written[path]:
+        if path == backup and card.written[path]:
             return 0
         card.written[path] += C.string_at(buf, size * n)
         return n
-    fw.mock('fw_fwrite', write)
+
+    if failure in ('open app', 'open backup'):
+        refused = FOO_APP if failure == 'open app' else backup
+        fw.mock('fw_fopen', lambda p, mode, *_: 0 if C.string_at(p) == refused else card.fopen(p, mode))
+    elif failure == 'read':
+        fw.mock('fw_ferror', lambda f, *_: int(card.names[f] == FOO_APP))
+    elif failure == 'write':
+        fw.mock('fw_fwrite', write)
+    elif failure == 'flush':
+        fw.mock('fw_fflush', lambda f, *_: -1 if card.names[f] == backup else 0)
+    elif failure == 'sync':
+        fw.mock('fw_fsync', lambda fd, *_: -1 if card.names[fd - 100] == backup else 0)
+    else:
+        refused = FOO_APP if failure == 'close app' else backup
+        fw.mock('fw_fclose', lambda f, *_: card.fclose(f) or (-1 if card.names[f] == refused else 0))
     s.click()
     s.run()
     assert s.toasts[-1] == "Can't write to the card" and s.labels() == ['Update']
-    assert on_card(card) == before
+    assert not card.moves(FOO_APP) and on_card(card) == before
 
 
 def test_a_failed_restore_keeps_the_old_library_out_of_staging(fw):
@@ -3740,6 +3875,7 @@ ROOM = 64 << 20  # left free beyond what a download or an unpack needs
     (dict(zip=(28, 200, None, b'PK partial')), "Can't reach GitHub"),
     (dict(zip=(0, 503, None, b'')), 'GitHub is busy, try later'),
     (dict(zip=(0, 429, None, b'')), 'GitHub is busy, try later'),
+    (dict(size=1), 'The download is not a usable app'),  # a valid zip with the right digest but the wrong size
     (dict(files={'INSTALL.txt': b'x', 'other/q2-foo': b'y'}), 'The download is not a usable app'),
     (dict(files={**FOO, '.foo/../x': b'up'}), 'The download is not a usable app'),
     (dict(unpack=1), "Can't write to the card"),
@@ -3769,14 +3905,25 @@ def test_a_zip_that_isnt_the_one_the_release_s_digest_names_is_never_unpacked(fw
     assert sorted(card.files) == [SOURCES, MOUNTS] and not [c for c, in card.of('system') if b'unzip' in c]
 
 
-def test_a_zip_the_card_cant_give_back_is_a_card_error(fw):
+@pytest.mark.parametrize('failure', ['write', 'close', 'read'])
+def test_an_app_zip_io_error_stops_before_unpacking(fw, failure):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
     part = f'{STAGING}/foo.part'.encode()
-    fw.mock('fw_fopen', lambda path, mode, *_: 0 if C.string_at(path) == part and b'r' in C.string_at(mode) else card.fopen(path, mode))
+    if failure == 'write':
+        fw.mock('fw_ferror', lambda f, *_: int(card.names[f] == part and f in card.writing))
+    elif failure == 'close':
+        def close(f, *_):
+            failed = card.names[f] == part and f in card.writing
+            card.fclose(f)
+            return -1 if failed else 0
+        fw.mock('fw_fclose', close)
+    else:
+        fw.mock('fw_fopen', lambda path, mode, *_: 0 if C.string_at(path) == part and b'r' in C.string_at(mode) else card.fopen(path, mode))
     store_net(fw)
     s = Store(fw, card, wifi=0)
     s.online_click()
     assert s.run() == 0 and s.toasts == ["Can't write to the card"] and sorted(card.files) == [SOURCES, MOUNTS]
+    assert not any(b'unzip' in cmd for cmd in card.commands())
 
 
 def test_a_release_whose_zip_has_no_digest_installs_as_before(fw):
@@ -4159,6 +4306,10 @@ def test_a_failed_icon_fetch_keeps_the_cards_icons(fw, listed, png):
     icon_list(sheet(seed=b'old')) + icon_list(sheet(seed=b'new'), b'me/q2-foo'),
     icon_list(sheet(seed=b'new'), b'', b'me/q2-foo'),
     b'me/q2-bar\n' + b'z' * 64,
+    b'me/q2-bar\nme/q2-foo' + sha(sheet(seed=b'new')).encode(),  # no line's end after the last repo
+    b'nobody\n' + sha(sheet(seed=b'new')).encode(),
+    icon_list(sheet(seed=b'new'), b'me/q2-bar', b'# me/q2-foo'),  # a commented-out line, so a bad owner
+    icon_list(sheet(seed=b'new'), b'me/q2-bar', b'me/q2-foo Foo'),  # a display name, so a bad repo
 ])
 def test_only_a_digest_on_its_own_last_line_can_name_a_sheet(fw, bad):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', **OLD_ICONS})
@@ -4170,7 +4321,7 @@ def test_only_a_digest_on_its_own_last_line_can_name_a_sheet(fw, bad):
     assert row_icons(s) == [None, 1] and {k: v for k, v in card.files.items() if k.startswith(ICONS)} == OLD_ICONS
 
 
-@pytest.mark.parametrize('fail', ['sync', 'backup', 'directory', 'sheet', 'restore'])
+@pytest.mark.parametrize('fail', ['open', 'write', 'flush', 'close', 'sync', 'backup', 'directory', 'sheet', 'restore'])
 def test_a_sheet_that_cannot_move_into_place_restores_the_old_list(fw, fail):
     new = sheet(seed=b'new')
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', **OLD_ICONS})
@@ -4188,7 +4339,18 @@ def test_a_sheet_that_cannot_move_into_place_restores_the_old_list(fw, fail):
             return -1
         return card.rename(a, b)
     fw.mock('fw_rename', rename)
-    if fail in ('sync', 'directory'):
+    if fail == 'open':
+        fw.mock('fw_fopen', lambda p, mode, *_: 0 if C.string_at(p) == ICONS + b'.tmp' else card.fopen(p, mode))
+    elif fail in ('write', 'flush'):
+        fw.mock('fw_ferror' if fail == 'write' else 'fw_fflush',
+                lambda f, *_: int(f in card.writing and card.names[f] == ICONS + b'.tmp'))
+    elif fail == 'close':
+        def close(f, *_):
+            failed = f in card.writing and card.names[f] == ICONS + b'.tmp'
+            card.fclose(f)
+            return -1 if failed else 0
+        fw.mock('fw_fclose', close)
+    elif fail in ('sync', 'directory'):
         path = ICONS + b'.tmp' if fail == 'sync' else b'/mnt/mmc/.q2/store'
         fw.mock('fw_fsync', lambda fd, *_: -1 if card.names[fd - 100] == path else 0)
     s = Store(fw, card)
@@ -4199,6 +4361,24 @@ def test_a_sheet_that_cannot_move_into_place_restores_the_old_list(fw, fail):
         kept[ICONS + b'.list.old'] = kept.pop(ICONS + b'.list')
     assert row_icons(s) == [None, None if fail == 'restore' else 1]
     assert {k: v for k, v in card.files.items() if k.startswith(ICONS)} == kept
+
+
+def test_a_failed_icon_list_write_reuses_the_new_sheet_at_the_next_check(fw):
+    new = sheet(seed=b'new')
+    listed = icon_list(new, b'me/q2-bar', b'me/q2-foo')
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', **installed_tags(b'foo'), **OLD_ICONS})
+    net = store_net(fw)
+    net.replies = {ICONS_URL + b'.list': (0, 200, None, listed), ICONS_URL + b'.png': (0, 200, None, new), **net.replies}
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(b) == ICONS + b'.list' else card.rename(a, b))
+    s = Store(fw, card)
+    assert s.run() == 0 and s.labels() == ['Update'] and row_icons(s)[-1] is None
+    assert {k: v for k, v in card.files.items() if k.startswith(ICONS)} == {ICONS + b'.png': new}
+    fw.mock('fw_rename', card.rename)
+    s.close()
+    s.seconds += 601
+    s.open()
+    assert s.run() == 0 and s.labels() == ['Update'] and row_icons(s)[-1] == 2
+    assert card.files[ICONS + b'.list'] == listed and net.urls.count(ICONS_URL + b'.png') == 1
 
 
 @pytest.mark.parametrize('corrupt', [False, True])
@@ -4241,7 +4421,7 @@ def test_a_tabs_badge_counts_its_own_updates(fw):
     store_net(fw)
     fw.mock('widget_factory_create_widget', lambda *_: 88)
     s = Store(fw, card, wifi=0)
-    fw.var('shelf_apps', App * SH_MAX)[1].latest = b'2.0'
+    fw.var('shelf_apps', ShelfApps)[1].latest = b'2.0'
     fw.fn('netupdate__sh_rows', None)()
     assert (s.props[(88, '_b0')], s.props[(88, '_b1')]) == (0, 1)
     card.files[b'/mnt/mmc/.foo/q2-foo'] = b''  # installed by hand: no tag, its row says Update
@@ -4270,7 +4450,7 @@ def test_update_all_counts_both_tabs_and_waits_each_update_its_turn(fw):
     store_net(fw)
     s = Store(fw, card, wifi=0)
     assert s.all_label() is None  # nothing to update: no row
-    table = fw.var('shelf_apps', App * SH_MAX)
+    table = fw.var('shelf_apps', ShelfApps)
     table[0].latest = table[2].latest = b'2.0'
     fw.fn('netupdate__sh_rows', None)()
     assert s.all_label() == '2 updates' and s.labels() == ['Update', 'Install']  # Bar's is the Games tab's
@@ -4286,7 +4466,7 @@ def test_a_running_job_writes_only_the_rows_it_changes(fw):
     card = Disk(fw, {SOURCES: b'me/q2-foo Foo\nme/q2-qux Qux\nme/q2-zed Zed\n', b'/mnt/mmc/.q2/store/apps/qux.tag': b'1.0'})
     store_net(fw)
     s = Store(fw, card, wifi=0)
-    fw.var('shelf_apps', App * SH_MAX)[1].latest = b'2.0'
+    fw.var('shelf_apps', ShelfApps)[1].latest = b'2.0'
     fw.fn('netupdate__sh_rows', None)()
     s.online_click()
     assert s.sh.job == JOB_INSTALL and s.labels() == ['Checking…', 'Update', 'Install'] and s.all_label() == '1 update'
@@ -4367,6 +4547,18 @@ def test_a_check_keeps_the_games_section_in_the_cards_list(fw):
     s = Store(fw, card)
     s.run()
     assert card.files[SOURCES] == b'me/q2-foo Foo\n[Games]\nme/q2-bar Bar\n' and s.labels() == ['Install']
+
+
+def test_a_check_keeps_the_language_section_in_the_cards_list(fw):
+    card = Disk(fw)
+    listed = b'me/q2-foo Foo\n[Languages]\nme/q2-langs Languages\nme/q2-more More\n[Games]\nme/q2-bar Bar\n'
+    store_net(fw, listed=listed)
+    s = Store(fw, card)
+    s.run()
+    assert card.files[SOURCES] == listed
+    table = (App * 4)()
+    assert fw.fn('shelf_sources', C.c_int, C.c_char_p, C.c_void_p, C.c_int)(card.files[SOURCES], table, 4) == 4
+    assert [ord(a.lang) for a in table] == [0, 1, 1, 0]
 
 
 CUSTOM = b'/mnt/mmc/.q2/custom-sources.list'
@@ -4451,7 +4643,7 @@ def test_the_language_pack_is_the_lists_entry_under_languages_installed_as_an_ap
     assert folders.index(b'/mnt/mmc/.q2') < folders.index(b'/mnt/mmc/.q2/store') < folders.index(STAGING.encode())
     assert card.files[b'/mnt/mmc/.langs/lang/de.tsv'] == b'# Deutsch\n' and card.files[b'/mnt/mmc/.q2/store/apps/langs.tag'] == b'2.0'
     assert s.net.urls.count(LIST_URL) == 1  # the list fetched once, for the entry and the install
-    table = (App * SH_MAX).in_dll(fw.lib, 'shelf_apps')
+    table = fw.var('shelf_apps', ShelfApps)
     assert [a.id for a in table[:fw.var('shelf_n', C.c_int).value]] == [b'foo', b'langs']
 
 
@@ -4478,16 +4670,58 @@ def test_the_app_store_opened_while_the_language_pack_fetches_the_list_loads_non
     assert s.run() == 0 and s.labels() == ['Install', 'Installed']  # Foo, and the language pack
 
 
-def test_an_app_waiting_on_the_app_store_while_the_language_pack_installs_waits_no_more(fw):
-    """Its index named the page's table, which the job loads again; the rows are built again too."""
+def test_the_store_does_not_queue_an_index_the_language_pack_will_replace(fw):
     card = Disk(fw, {SOURCES: b'me/q2-bar Bar\nme/q2-foo Foo\n'})
     s, stage = languages(fw, card)
     stage(1)
     s.click(1)  # Bar, index 0, which the list loaded makes Foo
-    assert s.labels() == ['Waiting…', 'Install']
+    assert s.toasts == ['Wait for the one in progress'] and s.sh.waiting == 0
+    assert s.labels() == ['Install', 'Install']
     built = len(fw.calls('list_item_create'))
     assert s.run() == 0 and s.sh.waiting == 0 and s.sh.job == 0 and not s.workers
     assert len(fw.calls('list_item_create')) > built and s.labels() == ['Install', 'Installed']
+
+
+@pytest.mark.parametrize('failed', [False, True])
+@pytest.mark.parametrize('first', [False, True], ids=['store open', 'setup first'])
+def test_the_language_pack_keeps_a_dropped_app_removable(fw, failed, first):
+    old = b'me/q2-old Old\nme/q2-foo Foo\n'
+    card = Disk(fw, {b'/mnt/mmc/.q2/store/apps/old.tag': b'1', b'/mnt/mmc/.old/q2-old': b'app'})
+    if not first:
+        card.files[SOURCES] = old
+    s, stage = languages(fw, card)
+    if first:
+        s.close()
+        card.files[SOURCES] = old
+    if failed:
+        s.free = 0
+    stage(1)
+    table = fw.var('shelf_apps', ShelfApps)
+    assert C.CFUNCTYPE(C.c_void_p, C.c_void_p)(s.workers.pop())(None) is None
+    assert table[0].id == b'old'  # the worker hasn't changed the open page's rows
+    assert s.wait() == 0 and s.sh.result == (SH_SPACE if failed else SH_OK)
+    if not first:
+        assert s.labels()[-1] == 'Installed'  # Old
+        s.close()
+    s.open()
+    assert s.run() == 0 and b'-me/q2-old Old\n' in card.files[SOURCES]
+    assert s.labels()[-1] == 'Installed'
+
+
+def test_setup_checks_the_staged_language_manifest_before_placing_any_files(fw):
+    card = Disk(fw)
+    s, stage = languages(fw, card)
+    s.net = store_net(fw, {**LANGS, '.langs/q2app': b'name=Other\n'}, listed=LANGS_LISTED)
+    stage(1)
+    assert s.run() == 0 and s.sh.result == SH_BAD and b'/mnt/mmc/.langs/q2app' not in card.files
+
+
+def test_setup_installs_just_the_language_pack_even_if_it_lists_another_app(fw):
+    card = Disk(fw)
+    s, stage = languages(fw, card)
+    s.net = store_net(fw, {**LANGS, '.langs/q2app': LANGS['.langs/q2app'] + b'needs=foo\n'}, listed=LANGS_LISTED)
+    stage(1)
+    assert s.run() == 0 and not s.workers and s.labels() == ['Install', 'Installed']
 
 
 @pytest.mark.parametrize('stage,placed', [('downloading', False), ('placing', True)])
@@ -4564,9 +4798,10 @@ def test_an_install_started_behind_the_update_s_dialog_is_waited_for_at_its_rebo
 
 
 @pytest.mark.parametrize('theme', (b'0', b'1', b'2', b'3', b'4'))  # Minimal, Classic, Modern, Classic Modern, Compact
-def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
-    from test_games import Canvas, grey, tone, words
-    Config(fw, THEME=theme)
+@pytest.mark.parametrize('light', (b'0', b'1'))
+def test_app_store_paints_a_rows_state_as_a_word(fw, theme, light):
+    from test_games import Canvas, ink, rgba, words
+    Config(fw, THEME=theme, LIGHT=light)
     props, strs = {}, {}
     fw.mock('widget_set_prop_int', lambda w, k, v, *_: props.__setitem__((w, C.string_at(k)), C.c_int(v).value) or 0)
     fw.mock('widget_get_prop_int', lambda w, k, d, *_: props.get((w, C.string_at(k)), d))
@@ -4591,16 +4826,16 @@ def test_app_store_paints_a_rows_state_as_a_word(fw, theme):
     assert texts == ['UPDATE'] and {o.kind for o in ops} == {'text'}  # the state, a word alone: no tile, no box
     # Classic's face draws smaller at a px than stock's: its sizes take its rows' step, 27 to 20
     assert {o.px for o in ops} == {16 if theme in (b'1', b'3') else 12}
-    assert words(ops)[0][1] == (0xffffffff if theme == b'0' else tone(fw, 0))  # in the accent, Minimal's in white
+    assert words(ops)[0][1] == ink(fw, WHITE)  # the same colour as the app name
     y, h = words(ops)[0][2][1::2]
     assert 2 * y + h == C.c_int.from_address(row + O['W_H']).value  # centred on the row's middle
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALL)
     ops, texts = painted(row)
-    assert texts == ['INSTALL'] and grey(words(ops)[0][1])  # the others muted
     muted = words(ops)[0][1]
+    assert texts == ['INSTALL'] and muted == ink(fw, rgba(0x8c8c8c))
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, ST_INSTALLED)
     ops, texts = painted(row)
-    assert texts == ['INSTALLED'] and words(ops)[0][1] == muted  # INSTALL's muted ink: not Update's white or accent
+    assert texts == ['INSTALLED'] and words(ops)[0][1] == muted
     fw.fn('store_state', None, C.c_void_p, C.c_int)(row, -1)
     assert painted(row)[0] == []  # busy: the second line says it
     props[row, b'_icon'] = 9
@@ -5259,7 +5494,7 @@ TH_GET = b'https://github.com/DiamondBond/q2-pod-themes/releases/download/'
 CHALK = b'/mnt/mmc/.q2/themes/chalk/theme.txt'
 PICK = b'/mnt/data/q2pod-theme.pick'
 THEME_LEVEL = int(re.findall(r'#define THEME_LEVEL (\d)', (host.ROOT/'patch/peq.h').read_text())[0])
-assert THEME_LEVEL == 5  # FORMAT.md's level 5: a collection with variant folders
+assert THEME_LEVEL == 6  # FORMAT.md's bundled dark and light modes
 LISTED_THEMES = b'# id  version  level  Name\nchalk  2  1  Chalk\nslate  1  1  Slate Night\nabove  1  %d  Above\n' % (THEME_LEVEL + 1)
 
 
@@ -5361,7 +5596,7 @@ def test_update_all_stays_off_the_themes_tab(fw):
     """Update All updates apps and games: it shows on their tabs while one offers Update, and not over the themes'
     UPDATE rows, which it leaves alone."""
     s = theme_store(fw, {CHALK: theme_txt(b'1'), b'/mnt/mmc/.q2/store/apps/foo.tag': b'1.0'})
-    fw.var('shelf_apps', App * SH_MAX)[0].latest = b'2.0'
+    fw.var('shelf_apps', ShelfApps)[0].latest = b'2.0'
     fw.fn('shelf_tab', None, C.c_int)(0)
     assert s.all_label() is not None and s.labels() == ['Update']
     fw.fn('shelf_tab', None, C.c_int)(2)
@@ -5397,6 +5632,10 @@ def test_a_check_keeps_the_themes_list_only_with_a_theme_in_it(fw, reply, kept):
     s = Store(fw, card)
     assert s.run() == 0 and s.toasts == [] and s.check_label() == 'Checked just now' and THEMES_URL in net.urls
     assert card.files[TH_LIST] == (reply[3] if kept else old) and TH_LIST + b'.tmp' not in card.files
+    saves = [e for e in card.log if e[0] in ('fsync', 'rename')]  # each list's own name synced after its rename, as FAT needs
+    for name in (SOURCES, *[TH_LIST] * kept):
+        at = saves.index(('rename', name + b'.tmp', name))
+        assert saves[at + 1] == ('fsync', name)
     fw.fn('shelf_tab', None, C.c_int)(2)
     assert theme_rows(fw, s) == (['Chalk', 'Slate Night'] if kept else ['Slate Night'])
 
@@ -5406,7 +5645,7 @@ def on_card(card):
 
 
 def test_a_theme_installs_into_its_folder_and_removes_without_a_trace(fw):
-    """An install asks for its line's zip alone (no list, no API), unpacks Q2Pod/themes/<id> only, and moves the folder
+    """An install asks for the list and its line's zip (no API), unpacks Q2Pod/themes/<id> only, and moves the folder
     into place whole; no app's .files or tag; no app folder is busy meanwhile. The picked theme's copy is taken again
     (theme_sync), a restart applying it. Removed, the folder goes, and the pick's copy with it (theme_removing); an
     app's install then says its own toast."""
@@ -5417,7 +5656,7 @@ def test_a_theme_installs_into_its_folder_and_removes_without_a_trace(fw):
     s.online_click(1)  # Chalk's Install
     assert s.sh.job == JOB_INSTALL and s.sh.app == TH_ROW and fw.fn('shelf_busy', C.c_char_p)() is None
     assert s.run() == 0 and s.toasts[-1] == 'Theme saved. Restart to apply' and s.labels() == ['Installed', 'Install']
-    assert s.net.urls == [TH_GET + b'chalk-2/chalk.zip']
+    assert s.net.urls == [THEMES_URL, TH_GET + b'chalk-2/chalk.zip']
     added = {k: v for k, v in on_card(s.card).items() if before.get(k) != v}
     assert added == {CHALK: theme_txt(), b'/mnt/mmc/.q2/themes/chalk/LICENSE.txt': b'MIT', PICK: theme_txt()}
     assert not [k for k in s.card.files if b'staging' in k]
@@ -5499,6 +5738,56 @@ def test_a_theme_update_replaces_its_folder_whole(fw):
     assert not [k for k in s.card.files if b'staging' in k]
 
 
+def test_a_theme_update_removes_the_old_font_from_card_and_flash(fw):
+    Config(fw, THEME_ID=b'chalk')
+    font = b'/mnt/mmc/.q2/themes/chalk/regular.ttf'
+    s = theme_store(fw, {CHALK: theme_txt(b'1'), font: b'old font'})
+    s.card.files[PICK] = s.card.files[CHALK]
+    assert fw.fn('theme_sync', C.c_char_p, C.c_char_p)(b'chalk') == b'Theme saved. Restart to apply'
+    assert s.card.files[PICK + b'.regular.ttf'] == b'old font'
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == 'Theme saved. Restart to apply'
+    assert s.card.files[PICK] == s.card.files[CHALK] == theme_txt()
+    assert font not in s.card.files and PICK + b'.regular.ttf' not in s.card.files
+
+
+@pytest.mark.parametrize('now, said', [((0, 200, None, b'slate  1  1  Slate Night\n'), 'No update for this build'),
+                                       ((0, 200, None, b'# chalk  2  1  Chalk\nslate  1  1  Slate\n'), 'No update for this build'),
+                                       ((0, 200, None, b'chalk  2  %d  Chalk\nslate  1  1  Slate\n' % (THEME_LEVEL + 1)), 'No update for this build'),
+                                       ((0, 200, None, b'# chalk  2  1  Chalk\n'), 'No update for this build'),
+                                       ((0, 200, None, b'chalk  2  %d  Chalk\n' % (THEME_LEVEL + 1)), 'No update for this build'),
+                                       ((7, 0, None), "Can't reach GitHub"), ((0, 404, None, b'chalk  2  1  Chalk\n'), "Can't reach GitHub")],
+                         ids=['gone', 'commented out', 'past this firmware', 'none left', 'none left for this firmware', 'no reply', 'no list'])
+@pytest.mark.parametrize('installed', [False, True])
+def test_a_theme_withdrawn_since_the_cards_list_is_not_installed(fw, now, said, installed):
+    """As an app's: the row is the card's list of days ago, and its zip is still there to be had."""
+    s = theme_store(fw, {CHALK: theme_txt(b'1')} if installed else {})
+    s.net.replies[THEMES_URL] = now
+    before = dict(s.card.files)
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == said and s.net.urls == [THEMES_URL]
+    assert s.card.files == before and s.labels()[0] == ('Update' if installed else 'Install')
+
+
+def test_a_theme_the_list_has_moved_on_from_still_installs(fw):
+    """Its line's version and name changed since: the row's own version comes, and reads Update at the next check."""
+    s = theme_store(fw)
+    s.net.replies[THEMES_URL] = (0, 200, None, b'slate  1  1  Slate Night\nchalk  3  2  Chalk Two\n')
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == 'Chalk is ready in Appearance' and s.card.files[CHALK] == theme_txt()
+    assert s.net.urls == [THEMES_URL, TH_GET + b'chalk-2/chalk.zip'] and s.labels()[0] == 'Installed'
+    s.seconds += 3600
+    s.online_click(0)  # Check for Updates
+    assert s.run() == 0 and s.labels()[0] == 'Update'
+
+
+def test_a_theme_install_cancelled_while_it_asks_for_the_list_installs_nothing(fw):
+    s = theme_store(fw)
+    s.net.during = lambda k: setattr(s.sh, 'cancel', 1)
+    s.online_click(1)
+    assert s.run() == 0 and s.net.urls == [THEMES_URL] and CHALK not in s.card.files and s.toasts[-1] == 'Download cancelled'
+
+
 def test_a_theme_takes_one_update_after_another(fw):
     """docs/internals.md: an install leaves an old folder still in staging alone, so each update clears its own."""
     s = theme_store(fw, {CHALK: theme_txt(b'1')})
@@ -5511,6 +5800,24 @@ def test_a_theme_takes_one_update_after_another(fw):
         s.online_click(1)
         assert s.run() == 0 and s.toasts[-1] == 'Chalk is ready in Appearance' and s.labels() == ['Installed']
         assert s.card.files[CHALK] == theme_txt(version) and not [k for k in s.card.files if b'theme-old' in k]
+
+
+@pytest.mark.parametrize('what', ['app zip', 'theme zip', 'app list', 'theme list'])
+def test_the_store_never_follows_a_redirect_to_plain_http(fw, what):
+    """A theme's zip has no digest and a list decides what is offered: the site's certificate is their only check."""
+    s = theme_store(fw)
+    if what.startswith('app'):
+        fw.fn('shelf_tab', None, C.c_int)(0)
+    url = {'app zip': b'https://h/', 'theme zip': TH_GET, 'app list': b'https://raw', 'theme list': THEMES_URL}[what]
+    body = {'app list': b'me/q2-evil Evil\n', 'theme list': b'evil  1  1  Evil\n'}.get(what) or s.net.replies[url][3]
+    s.net.replies[url] = (0, 200, None, body, 'http')
+    s.seconds += 3600
+    before = dict(s.card.files)
+    s.online_click(1 if what.endswith('zip') else 0)
+    s.run()
+    assert [u for u in s.net.urls if u.startswith(url)] and s.card.files == before
+    if what.endswith('zip'):
+        assert s.toasts[-1] == "Can't reach GitHub"
 
 
 def test_a_theme_of_formats_eight_files_installs(fw):
@@ -5536,7 +5843,7 @@ def test_one_download_updates_the_whole_collection_and_keeps_the_selected_varian
     s.card.files[PICK] = old[CHALK].replace(b'end\n', b'variant-id v8\nend\n')
     assert theme_rows(fw, s) == ['Chalk'] and s.labels() == ['Update']
     s.online_click(1)
-    assert s.run() == 0 and s.labels() == ['Installed'] and s.net.urls == [TH_GET + b'chalk-2/chalk.zip']
+    assert s.run() == 0 and s.labels() == ['Installed'] and s.net.urls == [THEMES_URL, TH_GET + b'chalk-2/chalk.zip']
     assert {k: v for k, v in s.card.files.items() if b'/.q2/themes/' in k} == {
         b'/mnt/mmc/.q2/' + k[6:].encode(): v for k, v in files.items()}
     assert s.card.files[PICK].endswith(b'color bg #123456\nvariant-id v8\nend\n')
@@ -5545,6 +5852,48 @@ def test_one_download_updates_the_whole_collection_and_keeps_the_selected_varian
     s.click(1)
     assert s.run() == 0 and s.labels() == ['Install']
     assert not [p for p in s.card.files if b'/.q2/themes/' in p or p.startswith(PICK)]
+
+
+@pytest.mark.parametrize('case', ['good', 'missing mode', 'wrong id', 'wrong half', 'wrong accents', 'bad variant', 'pair',
+                                  'whole theme in mode'])
+def test_a_level_six_update_checks_both_modes_before_replacing_the_old_folder(fw, case):
+    Config(fw, THEME_ID=b'chalk')
+    old = theme_txt(b'1').replace(b'end\n', b'pair ink\ncolor bg #17171a\nend\n')
+    partner = b'/mnt/mmc/.q2/themes/ink/theme.txt'
+    previous = {CHALK: old, partner: theme_txt(b'1')}
+    parts = {'theme.txt': theme_txt().replace(b'end\n', b'bundle chalk\nend\n'),
+             'dark/theme.txt': b'color bg #121212\n', 'light/theme.txt': b'color bg #ffffff\n',
+             'dark/bar.png': b'night', 'light/bar.png': b'day'}
+    if case == 'missing mode':
+        del parts['dark/theme.txt']
+    if case == 'wrong id':
+        parts['theme.txt'] = parts['theme.txt'].replace(b'bundle chalk', b'bundle other')
+    if case == 'wrong half':
+        parts['light/theme.txt'] = parts['dark/theme.txt']
+    if case == 'whole theme in mode':
+        parts['light/theme.txt'] = b'q2theme 1\ncolor bg #ffffff\nend\n'
+    if case == 'wrong accents':
+        parts['dark/theme.txt'] += b'accent #2266dd Blue\n'
+    if case == 'bad variant':
+        parts['theme.txt'] = parts['theme.txt'].replace(b'end\n', b'variant a First\nvariant b Second\nend\n')
+        parts['variants/b/theme.txt'] = b'color bg #111111\n'  # the light mode would turn dark
+    if case == 'pair':
+        parts['theme.txt'] = parts['theme.txt'].replace(b'end\n', b'pair ink\nend\n')
+    z = theme_zip(files={'Q2Pod/themes/chalk/' + k: v for k, v in parts.items()})
+    s = theme_store(fw, previous, listed=b'chalk  2  6  Chalk\n', zip_=z)
+    s.card.files[PICK] = old
+    s.online_click(1)
+    assert s.run() == 0
+    if case != 'good':
+        assert s.toasts[-1] == 'The download is not a usable app' and s.labels() == ['Update']
+        assert s.card.files[PICK] == old and all(s.card.files[p] == v for p, v in previous.items())
+        return
+    assert s.labels() == ['Installed'] and s.net.urls == [THEMES_URL, TH_GET + b'chalk-2/chalk.zip']
+    assert s.card.files[PICK + b'.bar.png'] == b'night' and s.card.files[PICK + b'.pair.bar.png'] == b'day'
+    s.click(1)
+    s.click(1)
+    assert s.run() == 0 and s.labels() == ['Install']
+    assert not any(p.startswith(PICK) for p in s.card.files) and s.card.files[partner] == previous[partner]
 
 
 @pytest.mark.parametrize('case', ['no variants', 'missing folder', 'bad overlay', 'too many files', 'too large'])
@@ -5656,8 +6005,374 @@ def test_a_theme_pressed_during_a_job_waits_its_turn_inside_the_queue(fw):
     s.sh.wait[:] = [-1] * SH_MAX
     s.click(2)  # Quill, the queue full
     assert s.sh.waiting == SH_MAX and s.toasts[-1] == 'Wait for the one in progress'
-    table = fw.var('shelf_apps', App * SH_MAX)
+    table = fw.var('shelf_apps', ShelfApps)
     table[0].latest = b'2.0'
     s.card.files[b'/mnt/mmc/.q2/store/apps/foo.tag'] = b'1.0'
     fw.fn('netupdate__sh_all', None)()  # Update All, Foo offering Update
     assert s.sh.waiting == SH_MAX and -1 in list(s.sh.wait)
+
+
+# What a press, a check or the card can meet on a job's less common ways out.
+
+@pytest.mark.parametrize('rel', [b'.foobar/x', b'.foo/', b'.foo/../../tmp/x'])
+def test_a_listed_path_that_only_looks_like_the_app_s_moves_nothing(fw, rel):
+    apps(fw, b'me/foo')
+    card = Card(fw)
+    assert move(fw, rel) == 1 and card.log == []
+
+
+def test_an_app_s_tag_in_the_store_s_folder_goes_before_an_older_one(fw):
+    apps(fw, b'me/foo')
+    Disk(fw, {b'/mnt/mmc/.q2/apps/foo.tag': b'1.0', b'/mnt/mmc/.q2/store/apps/foo.tag': b'2.0'})
+    assert state(fw, b'2.0') == ST_INSTALLED
+
+
+def test_a_remove_goes_on_past_a_listed_file_that_is_already_gone(fw):
+    apps(fw, b'x/q2-rockbox')
+    card = Disk(fw, {b'/mnt/mmc/.q2/store/apps/rockbox.files': b'.rockbox/gone\n.rockbox/there\n', b'/mnt/mmc/.rockbox/there': b'x'})
+    fw.mock('fw_unlink', lambda p, *_: 0 if card.files.pop(C.string_at(p), None) is not None else -1)
+    assert fw.fn('shelf_remove', C.c_int, C.c_int)(0) == SH_OK and not card.files
+
+
+def test_a_remove_reads_no_list_of_an_app_with_another_folder(fw):
+    """Foo's list can't be read, but it shares no folder with Rockbox: nothing of Foo's is at stake."""
+    apps(fw, b'x/q2-rockbox', b'me/q2-foo')
+    foo = b'/mnt/mmc/.q2/store/apps/foo.files'
+    card = Disk(fw, {b'/mnt/mmc/.q2/store/apps/rockbox.files': b'.rockbox/a\n', b'/mnt/mmc/.rockbox/a': b'x', foo: b'.foo/q2-foo\n'})
+    fw.mock('fw_fread', lambda buf, size, n, f, *_: 0 if card.names[f] == foo else card_fread(card, buf, size, n, f))
+    assert fw.fn('shelf_remove', C.c_int, C.c_int)(0) == SH_OK and b'/mnt/mmc/.rockbox/a' not in card.files
+
+
+def test_a_remove_passes_over_a_listed_path_too_long_to_be_one(fw):
+    apps(fw, b'x/q2-rockbox')
+    card = Card(fw, {b'/mnt/mmc/.q2/store/apps/rockbox.files': b'.rockbox/' + b'a' * 600 + b'\n.rockbox/ok\n'})
+    remove(fw, 0)
+    gone = [p for (p,) in card.of('unlink')]
+    assert b'/mnt/mmc/.rockbox/ok' in gone and not [p for p in gone if b'aaa' in p]
+
+
+def test_rockbox_goes_when_its_themes_are_not_listed(fw):
+    card = Disk(fw, {SOURCES: b'x/q2-rockbox Rockbox\n', **installed_tags(b'rockbox'), b'/mnt/mmc/.rockbox/rockbox': b'bin',
+                     b'/mnt/mmc/.q2/store/apps/rockbox.files': b'.rockbox/rockbox\n'})
+    s = Store(fw, card, wifi=0)
+    s.click()
+    s.click()
+    assert s.run() == 0 and s.toasts[-1] == 'Rockbox removed' and s.labels() == ['Install']
+
+
+def updating_foo(fw, **more):
+    """The Store with Foo installed at 1.0, 2.0 found, and a file of it there already: the Store, its card's files."""
+    card = Disk(fw, {FOO_APP: b'old executable', b'/mnt/mmc/.q2/store/apps/foo.tag': b'1.0',
+                     b'/mnt/mmc/.q2/store/apps/foo.files': b'.foo/q2-foo\n', **more.get('files', {})})
+    store_net(fw)
+    s = Store(fw, card)
+    s.run()
+    assert s.labels() == ['Update']
+    return s, on_card(card)
+
+
+def test_an_update_stops_at_a_folder_where_its_file_goes(fw):
+    s, before = updating_foo(fw, files={b'/mnt/mmc/.foo/lib/x.so/mine': b'mine'})
+    s.click()
+    s.run()
+    assert s.toasts[-1] == "Can't write to the card" and s.labels() == ['Update'] and on_card(s.card) == before
+
+
+def test_an_update_whose_old_file_list_can_t_go_back_keeps_the_backup(fw):
+    s, _ = updating_foo(fw)
+    files, backup = b'/mnt/mmc/.q2/store/apps/foo.files', b'/mnt/mmc/.q2/store/foo.app-old/foo.files'
+
+    def rename(a, b, *_):
+        if C.string_at(b) == b'/mnt/mmc/.q2/store/apps/foo.tag' or C.string_at(a) == backup:
+            return -1
+        return s.card.rename(a, b)
+    fw.mock('fw_rename', rename)
+    s.click()
+    s.run()
+    assert s.toasts[-1] == 'Check backup in .q2/store' and s.card.files[backup] == b'.foo/q2-foo\n'
+    assert s.card.files[FOO_APP] == b'old executable' and s.card.files[files] != b'.foo/q2-foo\n'
+
+
+def test_an_update_whose_backup_can_t_be_deleted_says_so(fw):
+    s, _ = updating_foo(fw)
+    s.card.system = lambda cmd: 1 if b'app-old' in cmd else s.card.shell(cmd)
+    s.click()
+    s.run()
+    assert s.toasts[-1] == 'Check backup in .q2/store' and s.card.files[FOO_APP] == FOO['.foo/q2-foo']
+    assert s.card.folder(b'/mnt/mmc/.q2/store/foo.app-old')
+
+
+@pytest.mark.parametrize('fail', ['staging', 'part'])
+def test_an_install_downloads_nothing_it_has_nowhere_to_put(fw, fail):
+    """An earlier download's leftovers that can't be cleared, or a part that can't be opened."""
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    net = store_net(fw)
+    s = Store(fw, card, wifi=0)
+    if fail == 'staging':
+        card.system = lambda cmd: 1 if cmd == b'rm -rf ' + STAGING.encode() else card.shell(cmd)
+    else:
+        fw.mock('fw_fopen', lambda p, mode, *_: 0 if C.string_at(p).endswith(b'foo.part') else card.fopen(p, mode))
+    s.online_click()
+    assert s.run() == 0 and s.toasts == ["Can't write to the card"] and s.labels() == ['Install']
+    assert not [u for u in net.urls if u.startswith(b'https://h/')] and FOO_APP not in card.files
+
+
+def test_a_language_pack_without_its_q2app_is_no_language_pack(fw):
+    card = Disk(fw)
+    s, stage = languages(fw, card)
+    s.net = store_net(fw, {k: v for k, v in LANGS.items() if k != '.langs/q2app'}, listed=LANGS_LISTED)
+    stage(1)
+    assert s.run() == 0 and s.sh.result == SH_BAD and not card.folder(b'/mnt/mmc/.langs')
+
+
+def test_rockbox_listed_under_languages_is_no_language_pack(fw):
+    card = Disk(fw)
+    s, stage = languages(fw, card, listed=b'[Languages]\nx/q2-rockbox Rockbox\n')
+    stage(1)
+    assert s.run() == 0 and s.sh.result == SH_BAD and s.net.urls == [LIST_URL]
+
+
+def test_a_dropped_app_gets_no_row_past_a_full_list(fw):
+    """128 listed and 16 of the card's own fill the table: an installed app the list dropped finds no room in it."""
+    card = Disk(fw, {SOURCES: b'me/q2-old Old\n', **installed_tags(b'old'),
+                     CUSTOM: b''.join(b'you/q2-b%d\n' % i for i in range(SH_CUSTOM_MAX))})
+    s = Store(fw, card, wifi=0)
+    store_net(fw, listed=b''.join(b'me/q2-a%d\n' % i for i in range(SH_LIST_MAX)))
+    assert check(fw) == 1 and s.sh.n == SH_MAX
+    assert b'old' not in [a.id for a in s.sh.next[:s.sh.n]]
+
+
+OLD_LIST = b'/mnt/mmc/.q2/sources.list'  # where 2.0 kept it
+
+
+def test_a_list_still_in_its_old_place_opens_the_page_and_takes_the_next_one(fw):
+    """card_prepare moves it; a card that refuses the move keeps one copy, not a second beside it."""
+    card = Disk(fw, {OLD_LIST: b'me/q2-foo Foo\n'})
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(a) == OLD_LIST else card.rename(a, b))
+    s = Store(fw, card, wifi=0)
+    assert s.labels() == ['Install'] and s.details() == ['me']
+    s.close()
+    s.wifi = 1
+    store_net(fw, listed=TWO)
+    s.open()
+    assert s.run() == 0 and len(s.labels()) == 2
+    assert card.files[OLD_LIST] == TWO and SOURCES not in card.files
+
+
+def test_a_theme_still_in_its_old_folder_updates_there(fw):
+    old = b'/mnt/mmc/Q2Pod/themes/chalk/theme.txt'
+    blocked = Disk.rename
+    s = theme_store(fw)
+    s.card.files[old] = theme_txt(b'1')
+    del s.card.log[:]
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(b).startswith(b'/mnt/mmc/.q2/themes') else blocked(s.card, a, b))
+    s.online_click(1)
+    assert s.run() == 0 and s.toasts[-1] == 'Chalk is ready in Appearance' and s.card.files[old] == theme_txt()
+    assert CHALK not in s.card.files and (b'/mnt/mmc/.q2/themes',) not in s.card.of('mkdir')
+
+
+def test_a_theme_whose_old_folder_can_t_be_thrown_away_is_in_place_and_says_so(fw):
+    s = theme_store(fw, {CHALK: theme_txt(b'1')})
+    backup = b'/mnt/mmc/.q2/store/chalk.theme-old'
+    fw.mock('fw_rename', lambda a, b, *_: -1 if C.string_at(a) == backup else s.card.rename(a, b))
+    s.online_click(1)
+    s.run()
+    assert s.toasts[-1] == 'Check backup in .q2/store' and s.card.files[CHALK] == theme_txt()
+    assert s.card.files[backup + b'/theme.txt'] == theme_txt(b'1')
+
+
+def test_a_list_of_icons_that_names_no_sheet_shows_none(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', ICONS + b'.png': sheet(), ICONS + b'.list': b'me/q2-foo\n' * 9})
+    assert row_icons(Store(fw, card, wifi=0)) == [None, None]
+
+
+@pytest.mark.parametrize('at', ['list', 'sheet'])
+def test_a_check_stopped_while_the_icons_come_in_keeps_the_card_s(fw, at):
+    """Stopped as the last of the list arrives, it asks for no sheet; as the sheet is synced, it puts none in place."""
+    new = sheet(seed=b'new')
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', **OLD_ICONS})
+    net = store_net(fw)
+    net.replies = {ICONS_URL + b'.list': (0, 200, None, icon_list(new, b'me/q2-foo')), ICONS_URL + b'.png': (0, 200, None, new), **net.replies}
+    s = Store(fw, card)
+
+    def stop(k):
+        if k == CHUNKS - 1:
+            s.sh.cancel = 1
+
+    def sync(fd, *_):
+        if card.names[fd - 100] == ICONS + b'.tmp':
+            s.sh.cancel = 1
+        return 0
+    if at == 'list':
+        net.only, net.during = ICONS_URL + b'.list', stop
+    else:
+        fw.mock('fw_fsync', sync)
+    s.run()
+    assert s.sh.job == 0 and (ICONS_URL + b'.png' in net.urls) == (at == 'sheet')
+    assert {k: v for k, v in card.files.items() if k.startswith(ICONS)} == OLD_ICONS
+
+
+def test_the_page_left_mid_download_has_no_row_to_write_to(fw):
+    row = pressed(fw)
+    assert row.wait() == RET_REPEAT and row.text[row.LABEL] == 'Checking…'
+    row.text.clear()
+    row.leave()
+    assert row.wait() == RET_REPEAT and row.text == {}
+
+
+def test_a_download_s_row_says_checking_until_its_first_percent(fw):
+    row = pressed(fw)
+    row.nu.stage = 1
+    row.wait()
+    assert row.label() == 'Checking…'
+    row.nu.percent = 1
+    row.wait()
+    assert row.label() == 'Downloading 1%'
+
+
+def test_system_update_reads_no_tag_while_the_daily_check_writes_it(fw):
+    """The check's thread owns the tag until it ends: the row keeps its own name, and a press that finds nothing
+    newer leaves the tag to the thread."""
+    slot(fw)
+    nc = fw.var('netupdate__nc', Nc)
+    nc.tag, nc.busy = NEWER, 1
+    row = pressed(fw)
+    assert row.tr[row.LABEL] == 'update_online' and not (row.label() or '').startswith('Update to')
+    Net(fw, replies(tag=TAG))
+    row.run()
+    row.wait()
+    assert row.toasts[-1] == 'Latest firmware installed' and nc.tag == NEWER
+
+
+def test_update_all_s_one_app_that_fails_says_why_and_counts_nothing(fw):
+    p = Page(fw, b'me/a')
+    p.card.files[b'/mnt/mmc/.q2/store/apps/a.tag'] = b'1.0'
+    p.checked(b'2.0')
+    del p.toasts[:]
+    p.click_all()
+    install_ends(p, SH_CARD)
+    assert p.toasts == ["Can't write to the card"] and not p.sh.job
+
+
+def test_a_theme_installing_is_not_the_app_update_all_counts(fw):
+    """sh.app is the theme's row, past sh.batch's end: an app of Update All's still waits behind it, so none is updating."""
+    s = theme_store(fw)
+    s.sh.job, s.sh.app = JOB_INSTALL, TH_ROW
+    C.memset(s.sh.icons, ALL_WAITING, SH_MAX)  # what is read past the end
+    s.sh.batch[0], s.sh.waiting, s.sh.wait[0] = ALL_WAITING, 1, 0
+    of = C.c_int()
+    assert fw.fn('netupdate__sh_updating', C.c_int, C.POINTER(C.c_int))(C.byref(of)) == -1
+
+
+def test_the_themes_waiting_while_rockbox_goes_are_not_installed_without_it(fw):
+    card = Disk(fw, {SOURCES: b'x/q2-rockbox Rockbox\nx/q2-rockbox-themes Rockbox Themes\n', **installed_tags(b'rockbox'),
+                     b'/mnt/mmc/.rockbox/rockbox': b'bin', b'/mnt/mmc/.q2/store/apps/rockbox.files': b'.rockbox/rockbox\n'})
+    s = Store(fw, card, wifi=0)
+    s.click(1)
+    s.click(1)
+    s.online_click(2)
+    assert s.labels() == ['Removing…', 'Waiting…']
+    assert s.run() == 0 and s.toasts == ['Rockbox removed']
+    assert s.sh.job == 0 and s.sh.waiting == 0 and not s.workers and s.labels() == ['Install']
+
+
+def test_a_press_during_the_toast_about_a_needed_app_goes_before_it(fw):
+    s, card = needing(fw)
+    s.run()
+
+    def toast(path, info, *_):
+        s.toasts.append(C.string_at(info + 8).decode())
+        if s.toasts[-1].startswith('Also'):
+            s.click(3)  # X, with no job running
+        return 0
+    fw.mock('navigator_to_with_context', toast)
+    s.click(1)
+    assert s.run() == 0 and s.sh.job == JOB_INSTALL and s.sh.app == 2 and s.sh.chained == 0 and len(s.workers) == 1
+
+
+def test_a_needed_app_that_can_t_start_leaves_the_next_install_the_user_s_own(fw):
+    s, card = four(fw, x=b'needs=y\n')
+    s.click(1)
+    fw.mock('fw_pthread_create', lambda *_: 11)
+    assert s.run() == 0 and s.sh.job == 0
+    assert s.toasts[-2:] == ['Also installing Vault, which Plex needs', "Can't start the download"]
+    fw.mock('fw_pthread_create', lambda t, a, fn, arg, *_: s.workers.append(fn) or 0)
+    for url in (b'https://api', b'https://h/'):
+        del s.net.replies[url][0]  # Vault's, never asked for
+    s.click(3)
+    assert s.run() == 0 and s.toasts[-1] == 'Also installing Y, which X needs'
+
+
+def test_a_press_on_an_app_being_removed_doesn_t_queue_its_install(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n', FOO_APP: b'bin', **installed_tags(b'foo')})
+    s = Store(fw, card, wifi=0)
+    s.click()
+    s.click()
+    for path in (FOO_APP, b'/mnt/mmc/.q2/store/apps/foo.tag'):
+        del card.files[path]  # as far as the worker has come
+    s.online_click()
+    assert s.toasts == ['Wait for the one in progress'] and s.sh.waiting == 0
+
+
+def test_removing_the_last_row_selects_the_one_that_is_last_now(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-a A\n-me/q2-z Z\n', **installed_tags(b'z')})
+    view = block(fw, size=0x200)
+    fw.mock('scroll_view_create', lambda *_: view)
+    s = Store(fw, card, wifi=0)
+    assert s.sh.rows == 3
+    s.click(2)
+    s.click(2)
+    s.props[(view, '_ringnav_index')] = 2  # Z's
+    assert s.run() == 0 and s.toasts[-1] == 'Z removed' and s.sh.rows == 2
+    assert s.props[(view, '_ringnav_index')] == 1
+
+
+def test_the_app_store_s_row_pressed_twice_opens_one_page(fw):
+    card = Disk(fw, {SOURCES: b'me/q2-foo Foo\n'})
+    s = Store(fw, card, wifi=0)
+    opened, built = len(fw.calls('window_create')), len(fw.calls('list_item_create'))
+    s.open()
+    assert opened == 1 and len(fw.calls('window_create')) == 1 and len(fw.calls('list_item_create')) == built
+
+
+def test_a_page_that_can_t_be_made_starts_no_check(fw):
+    s = Store(fw, Disk(fw, {SOURCES: b'me/q2-foo Foo\n'}), wifi=0)
+    s.close()
+    s.wifi = 1
+    fw.mock('window_create', lambda *_: 0)
+    s.open()
+    assert not s.sh.page and s.sh.rows == 0 and s.sh.job == 0 and not s.workers
+
+
+def test_the_page_opened_again_during_the_first_check_waits_for_its_list(fw):
+    """The check's thread reads the page's table while it has none: the list it just wrote is loaded at its end."""
+    card = Disk(fw)
+    store_net(fw)
+    s = Store(fw, card)
+    s.close()
+    card.files[SOURCES] = b'me/q2-foo Foo\n'
+    s.open()
+    assert s.sh.job == JOB_CHECK and fw.var('shelf_n', C.c_int).value == 0 and s.sh.rows == 1
+    assert s.run() == 0 and s.labels() == ['Install']
+
+
+def test_the_page_opened_again_keeps_the_themes_a_running_install_counts_by(fw):
+    s = theme_store(fw)
+    s.online_click(1)
+    s.close()
+    s.card.files[TH_LIST] = b'slate  1  1  Slate Night\n'  # another list, as a card changed meanwhile has
+    s.open()
+    assert theme_rows(fw, s) == ['Chalk', 'Slate Night'] and s.sh.app == TH_ROW and s.labels()[0] == 'Checking…'
+    assert s.run() == 0 and s.toasts[-1] == 'Chalk is ready in Appearance'
+
+
+@pytest.mark.parametrize('theme, blank', [(b'1', ' '), (b'2', '')], ids=['Classic', 'Modern'])
+def test_a_row_with_nothing_to_say_keeps_two_lines_under_classic_s_separators(fw, theme, blank):
+    Config(fw, THEME=theme)
+    lists = block(fw, size=0x200), block(fw, size=0x200)
+    C.c_void_p.from_address(lists[1] + O['W_PARENT']).value = lists[0]  # Classic moves the list down under the strip
+    fw.mock('list_view_create', lambda *_: lists[0])
+    fw.mock('scroll_view_create', lambda *_: lists[1])
+    fw.mock('list_item_create', lambda view, x, y, *_: 0x1000 + y)
+    p = Page(fw, b'me/foo')
+    assert p.text[p.sh.row[0]] == blank

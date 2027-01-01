@@ -163,6 +163,13 @@ def test_a_term_of_another_column_or_no_split_name_is_left_alone(fw, songs):
     assert widen(fw, "select * from songtable where songer=''") is None
 
 
+@pytest.mark.parametrize('term', ["'B", "''", "'B'collate nocase", "'B''", "'%B%'"])
+def test_only_a_complete_nonempty_name_starts_a_tag_lookup(fw, songs, term):
+    Config(fw, SPLITARTISTS=1)
+    assert widen(fw, "select * from songtable where songer like " + term) is None
+    assert not fw.calls('sqlite3_exec')
+
+
 def test_a_composed_where_keeps_the_other_terms(fw, songs):
     Config(fw, SPLITARTISTS=1)
     rows = titles(songs, widen(fw, "select * from songtable where album like 'X' and songer like 'B'"))

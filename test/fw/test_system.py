@@ -754,6 +754,32 @@ def test_an_upload_that_starts_writing_during_the_unmount_is_ended(fw, usb):
         assert log.count('umount /mnt/mmc') == 20 and log[-1] == 'umount -l /mnt/mmc' and 'killall -q head' not in log
 
 
+@pytest.mark.parametrize('owner, run', [(1000, b'thttpd -C /etc/thttpd.conf -u app'), (0, b'thttpd -C /etc/thttpd.conf')])
+def test_the_transfer_page_s_server_has_root_s_rights_only_on_a_card_that_needs_them(fw, owner, run):
+    """The card apps' user owns the files on a card mounted for it, so the server and its uploads run as that user."""
+    log: list[tuple[int, bytes, int] | bytes] = []
+    def stat(_, path, info, *__):
+        if C.string_at(path) == b'/mnt/mmc':
+            C.c_uint.from_address(info + 28).value = owner
+            return 0
+        C.c_uint.from_address(info + 20).value = 0o100644
+        return -(C.string_at(path) != b'/mnt/data/tidal.conf')
+    fw.mock('fw___xstat', stat)
+    fw.mock('cf_syscall', lambda nr, path, mode, *_: log.append((nr, C.string_at(path), mode)) or 0)
+    fw.mock('toolsSystemd', lambda cmd, *_: log.append(C.string_at(cmd)))
+    fw.fn('ringnav_transfer_open', None, C.c_char_p)(b'thttpd -C /etc/thttpd.conf')
+    assert log == ([(4015, b'/mnt/data/tidal.conf', 0o600)] if owner else []) + [run]
+
+
+def test_the_transfer_page_s_close_ends_its_server_then_its_uploads(fw):
+    """In that order: a server still up would start another upload for the browser's next file."""
+    log = []
+    fw.mock('fw_system', lambda cmd, *_: log.append(C.string_at(cmd)) or 256 * len(log))
+    assert fw.fn('ringnav_transfer_close', C.c_int, C.c_char_p)(b'killall -9 thttpd') == 256  # stock's own result
+    assert log == [b'killall -9 thttpd', b'for p in $(pidof head); do case $(readlink /proc/$p/fd/1) in '
+                   b'/mnt/mmc/.q2upload/out.*) kill "$p";; esac; done']
+
+
 @pytest.mark.parametrize('end', ['busy', 'mounted', 'removed', 'idle', 'writer', 'standby'])
 def test_only_a_reader_outlasting_usb_storage_needs_another_mount(fw, end):
     """A detached read-only volume refuses the usual read-write mount until its last reader closes."""

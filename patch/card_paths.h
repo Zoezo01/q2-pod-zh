@@ -21,6 +21,13 @@ static inline int card_absent(const char *path) {
     return access(path, 0) && *__errno_location() == 2;
 }
 
+/* An existing track, a missing one, or -1 when a card error leaves its status unknown. */
+static inline int card_present(const char *path) {
+    if (!access(path, 0)) return 1;
+    int e = *__errno_location();
+    return e == 2 /* ENOENT */ || e == 20 /* ENOTDIR */ ? 0 : -1;
+}
+
 static inline void card_mkdir(const char *dir) {
     mkdir(SD_POD, 0755);
     if (strcmp(dir, SD_POD)) mkdir(dir, 0755);

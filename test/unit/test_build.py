@@ -2,6 +2,8 @@
 import ctypes
 import gc
 import hashlib
+import html
+import html.parser
 import io
 from mmap import mmap
 import pathlib
@@ -11,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import zipfile
 
 import pytest
 
@@ -21,11 +24,13 @@ import theme
 
 
 def image(size=0x400000, base=0x400000, null=False):
-    """A little MIPS ELF: one LOAD segment, at base from file offset 0x1000, and a final PT_NULL slot."""
+    """A little MIPS ELF: one LOAD segment, at base from file offset 0x1000; null: a PT_NOTE and a final PT_NULL slot too."""
     data = bytearray(0x1000 + size)
     struct.pack_into('<I', data, 28, 52)
-    struct.pack_into('<HH', data, 42, 32, 2 if null else 1)
+    struct.pack_into('<HH', data, 42, 32, 3 if null else 1)
     struct.pack_into('<8I', data, 52, 1, 0x1000, base, base, size, size, 5, 0x1000)
+    if null:
+        struct.pack_into('<8I', data, 84, 4, 0x1000, base, base, 32, 32, 4, 4)
     return data
 
 
@@ -65,6 +70,48 @@ def test_dev_build_counts_across_worktrees(tmp_path, monkeypatch):
     assert tags == ['V001i', 'V002i', 'V003i']
     assert calls[1] == ('git', '-C', tmp_path/'b', 'rev-parse', '--git-common-dir')
     assert (tmp_path/'repo.git/build-number').read_text() == '3\n'
+
+
+@pytest.mark.parametrize('worktree', [True, False], ids=['worktree', 'archive'])
+def test_dev_build_holds_the_lock_from_first_read_through_last_replace(tmp_path, monkeypatch, worktree):
+    import fcntl
+    monkeypatch.setattr(build, 'ROOT', tmp_path)
+    lock = tmp_path/'.build-number.lock'
+    if worktree:
+        (tmp_path/'.git').write_text('gitdir: elsewhere\n')
+        (tmp_path/'repo.git').mkdir()
+        monkeypatch.setattr(build, 'run', lambda *_: 'repo.git\n')
+        lock = tmp_path/'repo.git/build-number.lock'
+
+    # Probe with a second open at each read and replacement, without depending on scheduling.
+    def under_lock(operation):
+        def checked(*args):
+            with lock.open('a') as other, pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return operation(*args)
+        return checked
+    for name in ('read_text', 'replace'):
+        monkeypatch.setattr(pathlib.Path, name, under_lock(getattr(pathlib.Path, name)))
+    assert build.dev_build() == 1
+    with lock.open('a') as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize('failure', ['git', 'read'])
+def test_dev_build_never_resets_an_unreachable_shared_counter(tmp_path, monkeypatch, failure):
+    (tmp_path/'.git').mkdir()
+    shared = tmp_path/'.git/build-number'
+    shared.write_text('17\n')
+    monkeypatch.setattr(build, 'ROOT', tmp_path)
+    monkeypatch.setattr(build, 'run', refuse_git if failure == 'git' else lambda *_: '.git\n')
+    read = pathlib.Path.read_text
+    def unavailable(path):
+        if path == shared: raise PermissionError
+        return read(path)
+    monkeypatch.setattr(pathlib.Path, 'read_text', unavailable)
+    with pytest.raises(subprocess.CalledProcessError if failure == 'git' else PermissionError):
+        build.dev_build()
+    assert read(shared) == '17\n' and not (tmp_path/'.build-number').exists()
 
 
 def test_dev_build_after_an_empty_counter(tmp_path, monkeypatch):
@@ -155,7 +202,7 @@ def test_pseudo_files_keeps_bytes_separate_from_inode_edits():
     metadata, files = build.pseudo_files(image)
     assert metadata == header and set(files) == {'a', 'b'}
     assert image[files['a']] == b'a\0b' and image[files['b']] == b'XY'
-    stream = io.BytesIO(image)
+    stream = io.BytesIO(b'# comment\n \n' + image)
     assert build.pseudo_inodes(stream) == [line.split()[:6] for line in header.splitlines()[:4]]
     assert stream.read() == b'a\0bXY'
     with pytest.raises(ValueError, match='Missing'):
@@ -242,15 +289,15 @@ def appendable(size=0x10001):
 def test_append_payload():
     data = appendable()
     before = bytes(data)
-    build.append_payload(data, b'\x11' * 6, 0x401001, 0x30, 'x')
-    assert struct.unpack_from('<8I', data, 52 + 64) == (1, 0x20000, 0x401001, 0x401001, 6, 0x30, 7, 0x10000)
+    build.append_payload(data, b'\x11' * 6, 0x401001, 'x')
+    assert struct.unpack_from('<8I', data, 52 + 64) == (1, 0x20000, 0x401001, 0x401001, 6, 6, 5, 0x10000)
     assert data[:52 + 64] == before[:52 + 64] and data[52 + 96:0x10001] == before[52 + 96:]
     assert data[0x10001:] == bytes(0x20000 - 0x10001) + b'\x11' * 6
 
 
 def test_append_payload_on_a_64k_boundary_pads_nothing():
     data = appendable(0x20000)
-    build.append_payload(data, b'\x22' * 4, 0x500000, 4, 'x')
+    build.append_payload(data, b'\x22' * 4, 0x500000, 'x')
     assert len(data) == 0x20004 and data[0x20000:] == b'\x22' * 4
     assert struct.unpack_from('<2I', data, 52 + 64) == (1, 0x20000)
 
@@ -258,7 +305,7 @@ def test_append_payload_on_a_64k_boundary_pads_nothing():
 @pytest.mark.parametrize('base', [0x400800, 0x401000])
 def test_append_payload_refuses_an_overlap(base):
     with pytest.raises(ValueError, match='^x: payload mapping overlaps$'):
-        build.append_payload(appendable(), b'', base, 0, 'x')
+        build.append_payload(appendable(), b'', base, 'x')
 
 
 @pytest.mark.parametrize('rows', [[(1, 0, 0x400000, 0, 0x800, 0x1000, 5, 0x1000), NULL, (2, 0x700, 0x400700, 0x400700, 0x80, 0x80, 6, 4)],
@@ -266,7 +313,37 @@ def test_append_payload_refuses_an_overlap(base):
                                   [(1, 0, 0x400000, 0, 0x800, 0x1000, 5, 0x1000)]])
 def test_append_payload_wants_one_final_null_slot(rows):
     with pytest.raises(ValueError, match='^x: no final PT_NULL slot$'):
-        build.append_payload(program(*rows), b'', 0x500000, 0, 'x')
+        build.append_payload(program(*rows), b'', 0x500000, 'x')
+
+
+LOAD, NOTE, STACK = (1, 0, 0x400000, 0, 0x800, 0x1000, 5, 0x1000), (4, 0x100, 0x400100, 0, 0x20, 0x20, 4, 4), (0x6474e551, 0, 0, 0, 0, 0, 6, 16)
+
+
+def test_append_payload_keeps_its_state_out_of_its_code():
+    """Code nothing writes, then state nothing runs: two LOADs, in address order as the kernel wants them, for the last
+    slot and PT_NOTE's; the other headers stay as they were, in their order."""
+    data = program(LOAD, NOTE, STACK, NULL, size=0x10001)
+    before = bytes(data)
+    build.append_payload(data, b'\x11' * 6, 0x500000, 'x', (0x510000, b'\x22' * 3, 0x30))
+    assert [row for _, row in build.segments(data)] == [
+        LOAD, STACK, (1, 0x20000, 0x500000, 0x500000, 6, 6, 5, 0x10000), (1, 0x30000, 0x510000, 0x510000, 3, 0x30, 6, 0x10000)]
+    assert data[:52] == before[:52] and data[52 + 128:0x10001] == before[52 + 128:]
+    assert data[0x20000:] == b'\x11' * 6 + bytes(0x10000 - 6) + b'\x22' * 3
+
+
+@pytest.mark.parametrize('rows', [[LOAD, STACK, NULL], [LOAD, NOTE, NOTE, NULL]])
+def test_append_payload_wants_one_note_to_put_its_state_in(rows):
+    with pytest.raises(ValueError, match='^x: no single PT_NOTE to replace$'):
+        build.append_payload(program(*rows), b'', 0x500000, 'x', (0x510000, b'', 4))
+
+
+@pytest.mark.parametrize('size, at, refused', [(0x10000, 0x510000, False), (0x10001, 0x510000, True), (4, 0x510800, True)])
+def test_append_payload_wants_its_state_past_the_code_on_pages_of_its_own(size, at, refused):
+    if refused:
+        with pytest.raises(ValueError, match='^x: state not on a 64 KB boundary past its payload$'):
+            build.append_payload(program(LOAD, NOTE, NULL), bytes(size), 0x500000, 'x', (at, b'', 4))
+    else:
+        build.append_payload(program(LOAD, NOTE, NULL), bytes(size), 0x500000, 'x', (at, b'', 4))
 
 
 @pytest.mark.parametrize('size,refused', [(build.SCRATCH - build.BASE - 1, False), (build.SCRATCH - build.BASE, False),
@@ -351,6 +428,22 @@ def test_filter_page_keeps_the_four_keys_and_accepts_nos_at_boot():
         0x00122940, 0x24020005, 0x2e030005, 0x24020005, 0x2c440005]
 
 
+def test_deque_reads_fit_their_two_stock_functions(monkeypatch):
+    raw = b'x' * 0x40000
+    with pytest.raises(ValueError, match='Unexpected libcstl'):
+        build.patch_deque(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: '91d6c02ceb93bea8eb1a7e980668223bdb89e8eadfb19ea15fb0b0ad73ae615a')
+    def assembled(src, base):
+        assert src == 'deque'
+        return size + at, {'deque_at': base + len(size)}
+    monkeypatch.setattr(build, 'assemble', assembled)
+    size, at = b's' * 144, b'a' * 184
+    assert build.patch_deque(raw) == raw[:0x391f4] + size + raw[0x39284:0x3ab04] + at + raw[0x3abbc:]
+    for size, at in ((b's' * 148, b'a' * 4), (b's' * 4, b'a' * 188), (b'', b'a' * 4)):
+        with pytest.raises(ValueError, match='Deque patch exceeds its slot'):
+            build.patch_deque(raw)
+
+
 def test_pressure_filter_requires_the_exact_stock_library(monkeypatch):
     raw = bytes(0x1000)
     with pytest.raises(ValueError, match='Unexpected tslib pressure filter'):
@@ -359,6 +452,23 @@ def test_pressure_filter_requires_the_exact_stock_library(monkeypatch):
     patched = build.patch_pthres(raw)
     assert len(patched) == len(raw)
     assert struct.unpack_from('<I', patched, 0x968)[0] == 0x24040024  # allocate 36 bytes per reader
+
+
+@pytest.mark.parametrize('path', build.SYNCLINK_LIBRARIES)
+def test_a_synclink_library_is_the_known_one_and_only_its_words_change(monkeypatch, path):
+    words = build.SYNCLINK_LIBRARIES[path][1]
+    raw = program((1, 0, 0, 0, 0x20000, 0x20000, 5, 0x1000), size=0x20000)
+    expected = raw.copy()
+    for at, old, new in words:
+        struct.pack_into('<I', raw, at, old), struct.pack_into('<I', expected, at, new)
+    with pytest.raises(ValueError, match=f'^Unexpected {path}$'):
+        build.patch_synclink(bytes(raw), path)
+    monkeypatch.setitem(build.SYNCLINK_LIBRARIES, path, (build.sha(raw), words))
+    assert build.patch_synclink(bytes(raw), path) == bytes(expected)
+    raw[words[-1][0]] ^= 1
+    monkeypatch.setitem(build.SYNCLINK_LIBRARIES, path, (build.sha(raw), words))
+    with pytest.raises(ValueError):
+        build.patch_synclink(bytes(raw), path)
 
 
 def test_dac_boost_off_requires_both_stock_output_levels():
@@ -386,6 +496,22 @@ def test_dac_filter_refuses_an_unknown_module_or_a_function_that_would_not_fit(m
     assert len(patched) == len(raw) and patched[0x135c:0x1360] == b'code'
     assert struct.unpack_from('<4I', patched, 0x6294) == (0x12ec, 0x1205, 0x12f0, 0x1206)
     assert struct.unpack_from('<4I', patched, 0x6a3c) == (0x38, 0x1205, 0x40, 0x1206)
+
+
+def test_airplay_items_requires_the_stock_receiver_and_fits_in_its_loop(monkeypatch):
+    raw = b'\xff' * 0x6000
+    with pytest.raises(ValueError, match='Unexpected AirPlay receiver'):
+        build.patch_airplay_items(raw)
+    monkeypatch.setattr(build, 'sha', lambda _: '9c8a98d65fd07467f5ded4c5a9b17146cd7299ad21c1a06137c6728eb960dc89')
+    monkeypatch.setattr(build, 'airplay_words', lambda raw, words, purpose: raw)
+    monkeypatch.setattr(build, 'assemble', lambda *a: (bytes(0x84), {}))
+    with pytest.raises(ValueError, match='AirPlay item patch exceeds its slot'):
+        build.patch_airplay_items(raw)
+    monkeypatch.setattr(build, 'assemble', lambda *a: (repr(a).encode().ljust(0x80), {}))
+    code = repr(('airplay_items', 0x405010, '-DBASE=0x405010')).encode().ljust(0x80)
+    assert build.patch_airplay_items(raw) == b'\xff' * 0x5010 + code + b'\xff' * (0x6000 - 0x5090)
+    monkeypatch.setattr(build, 'assemble', lambda *_: (b'code', {}))
+    assert build.patch_airplay_items(raw)[0x500f:0x5091] == b'\xffcode' + bytes(0x7c) + b'\xff'
 
 
 def test_msc_remove_requires_the_stock_module_and_fits_before_the_irq_path(monkeypatch):
@@ -508,6 +634,44 @@ def test_patch_web(path):
 def test_patch_web_index_blanks_a_framed_page():
     out = build.patch_web('usr/share/web/index.html', ''.join(old for old, _ in build.WEB['usr/share/web/index.html']).encode()).decode()
     assert '<meta charset="utf-8"><script>if(top!==self){stop();document.documentElement.remove()}</script>' in out
+
+
+NAMES = ['Music', 'R&B', 'A&amp;B', '<b>x</b>', '<img src=x>', '"Heroes" (1977)', "it's", '\'"><i>', '中文 ё 🎧', '100% &lt;']
+
+
+class Crumbs(html.parser.HTMLParser):
+    """The breadcrumb as a browser reads it: its tags, each folder's data-path, and each text."""
+    def __init__(self, text):
+        super().__init__()
+        self.tags, self.paths, self.texts = [], [], []
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append(tag)
+        self.paths += [v for k, v in attrs if k == 'data-path']
+
+    def handle_data(self, data):
+        self.texts.append(data)
+
+
+def joined(line, names):
+    """What a line of index.js that joins strings with + makes: names holds its variables' values."""
+    out = ''
+    for part in line.split(' + '):
+        encoded = re.fullmatch(r'tmpl\.encode\((.+)\)', part)  # blueimp's, which escapes < > & " and '
+        out += part[1:-1] if part[0] == "'" == part[-1] else html.escape(names[encoded[1]]) if encoded else names[part]
+    return out
+
+
+@pytest.mark.parametrize('name', NAMES)
+def test_a_folder_s_name_is_text_in_the_transfer_page_s_breadcrumb(name):
+    """Whatever a folder is called, its name shows as it is, its link holds its path, and it adds no element to the page."""
+    link, last = (new for old, new in build.WEB['usr/share/web/js/index.js'] if old.startswith("'<li ") and 'components' in old)
+    crumbs = Crumbs(joined(link, {'subpath': '/Top/', 'components[i]': 'Top'}) + joined(link, {'subpath': f'/Top/{name}/', 'components[i]': name})
+                    + joined(last, {'components[components.length - 1]': name}))
+    assert crumbs.tags == ['li', 'a', 'li', 'a', 'li']
+    assert crumbs.paths == ['/Top/', f'/Top/{name}/'] and crumbs.texts == ['Top', name, name]
 
 
 def test_patch_web_replaces_every_occurrence(monkeypatch):
@@ -1364,7 +1528,7 @@ def test_jpeg_size_refuses(data, message):
 
 def test_source_sha256_hashes_every_input_by_path(tmp_path, monkeypatch):
     monkeypatch.setattr(build, 'ROOT', tmp_path)
-    files = ['assets/icons/a.png', 'assets/b.jpg', 'patch/c.c', 'tools/d.py', 'tools/g.S',
+    files = ['LICENSE', 'assets/icons/a.png', 'assets/b.jpg', 'patch/c.c', 'tools/d.py', 'tools/g.S',
              'docs/manual/build.py', 'docs/manual/guide.html']
     for name in files:
         (tmp_path/name).parent.mkdir(parents=True, exist_ok=True)
@@ -1387,15 +1551,16 @@ def test_compile_helper(tmp_path, monkeypatch):
             (tmp_path/'helper').write_bytes(b'linked')
     monkeypatch.setattr(build, 'run', run)
     monkeypatch.setattr(build, 'FLAGS', ['-a', '-mno-abicalls', '-b', '-G0'])
-    cat = {'lib/libc.so': b'libc', 'usr/lib/libz.so': b'libz'}.__getitem__
+    cat = {'lib/libc.so': b'libc', 'usr/lib/libz.so': b'libz', 'lib/ld-2.28.so': b'loader'}.__getitem__
     assert build.compile_helper(tmp_path, cat, 'tool', 'helper', ['lib/libc.so', 'usr/lib/libz.so']) == b'linked'
     assert (tmp_path/'libc.so').read_bytes() == b'libc' and (tmp_path/'libz.so').read_bytes() == b'libz'
+    assert (tmp_path/'ld-2.28.so').read_bytes() == b'loader'  # the stack guard's value
     objs = [tmp_path/'tool.o', tmp_path/'start.o']
-    flags = ('clang', '-a', '-b', '-mnan=2008', '-mabs=2008', '-mabicalls', '-c')
+    flags = ('clang', '-a', '-b', '-mnan=2008', '-mabs=2008', '-mabicalls', '-fstack-protector-strong', '-c')
     assert commands[:2] == [(*flags, build.ROOT/'patch/tool.c', '-o', objs[0]), (*flags, build.ROOT/'patch/start.c', '-o', objs[1])]
     assert commands[2] == ('ld.lld', '-m', 'elf32ltsmip', '-e', '__start', '--dynamic-linker', '/lib/ld-linux-mipsn8.so.1',
                            '--image-base=0x400000', '-z', 'noexecstack', '--gc-sections', '-s', '--hash-style=sysv', '--build-id=none',
-                           *objs, tmp_path/'libc.so', tmp_path/'libz.so', '-o', tmp_path/'helper')
+                           *objs, tmp_path/'libc.so', tmp_path/'libz.so', tmp_path/'ld-2.28.so', '-o', tmp_path/'helper')
 
 
 def test_assemble_commands(monkeypatch):
@@ -1411,7 +1576,7 @@ def test_assemble_commands(monkeypatch):
     cc, ld, objcopy = commands
     obj, elf, binary = cc[-1], ld[-1], objcopy[-1]
     assert (obj.name, elf.name, binary.name) == ('s.o', 's.elf', 's.bin') and obj.parent == elf.parent == binary.parent
-    assert cc == ('clang', '--target=mipsel-linux-gnu', '-march=mips32r2', '-mno-abicalls', '-fno-pic', '-DBUDGET=192000', '-c',
+    assert cc == ('clang', '--target=mipsel-linux-gnu', '-march=mips32r2', '-mno-abicalls', '-fno-pic', '-DBUDGET=192000', '-DSTATE=0x460000', '-c',
                   build.ROOT/'tools/bt_silence.S', '-o', obj)
     assert ld == ('ld.lld', '-m', 'elf32ltsmip', '-Ttext=0x450400', '-e', '0x450400', obj, '-o', elf)
     assert objcopy == ('llvm-objcopy', '-O', 'binary', '-j', '.text', elf, binary)
@@ -1450,6 +1615,7 @@ def test_bt_silence():
     for name in ('timeout', 'fill', 'read'):
         assert build.BT_SILENCE <= symbols[name] < build.BT_SILENCE + len(code)
     assert symbols['timeout'] == build.BT_SILENCE  # its entry
+    assert (symbols['quiet'], symbols['silent']) == (build.BT_SILENCE_STATE, build.BT_SILENCE_STATE + 4)
 
 
 def test_bt_receive_pins_the_worker_and_only_hooks_idle_close_and_successful_open(monkeypatch):
@@ -1460,16 +1626,17 @@ def test_bt_receive_pins_the_worker_and_only_hooks_idle_close_and_successful_ope
     sites = {0x406948: (0x409020, 'idle'), 0x406b88: (0x4092d0, 'ready')}
     for site, (old, _) in sites.items():
         struct.pack_into('<I', raw, build.fileoff(raw, site), build.jal(old))
-    code, symbols = build.assemble('bt_receive', 0x420000, f'-DSILENCE_BYTES={build.BT_RECEIVE_BYTES}')
+    code, symbols = build.assemble('bt_receive', 0x420000, f'-DSILENCE_BYTES={build.BT_RECEIVE_BYTES}', '-DSTATE=0x430000')
     patched = build.patch_bt_receive(raw)
-    segment = build.segments(patched)[-1][1]
-    assert segment[2] == 0x420000 and patched.endswith(code)
-    assert segment[4:6] == (len(code), len(code) + 128 * 1024)
+    (_, segment), (_, state) = build.segments(patched)[-2:]
+    assert segment[2:] == (0x420000, 0x420000, len(code), len(code), 5, 0x10000) and patched[segment[1]:][:len(code)] == code
+    assert (symbols['held'], symbols['silence']) == (0x430000, 0x430010)
+    assert state[2:] == (0x430000, 0x430000, 4, 16 + 128 * 1024, 6, 0x10000) and patched[state[1]:] == b'\xff' * 4  # held: -1
     for site, (_, name) in sites.items():
         assert build.word(patched, site) == build.jal(symbols[name])
         struct.pack_into('<I', raw, build.fileoff(raw, site), build.jal(symbols[name]))
-    header = build.segments(raw)[-1][0]
-    raw[header:header+32] = patched[header:header+32]
+    header = build.segments(raw)[1][0]  # PT_NOTE's and the last slot
+    raw[header:header+64] = patched[header:header+64]
     assert patched[:len(raw)] == raw
 
 
@@ -1477,9 +1644,11 @@ def bluealsa():
     raw = image(0x4e000, 0x400000, null=True)
     for caller, _ in build.BT_PCM_CALLERS:
         struct.pack_into('<I', raw, build.fileoff(raw, caller - 8), 0x0c10516c)  # jal io_poll_and_read_pcm, 0x4145b0
-    for address, old, _, _ in build.BT_SILENCE_SITES:
+    for address, old, *_ in build.BT_SILENCE_SITES + build.BT_SUSPEND_SITES:
         struct.pack_into('<I', raw, build.fileoff(raw, address), old)
     struct.pack_into('<I', raw, build.fileoff(raw, build.BT_SINK_DEFAULT[0]), build.BT_SINK_DEFAULT[1])
+    struct.pack_into('<I', raw, build.fileoff(raw, 0x4176e4), 0x02203025)  # AAC: move a2,s1
+    struct.pack_into('<I', raw, build.fileoff(raw, 0x4176ec), 0x02403825)  # AAC: move a3,s2
     return bytes(raw)
 
 
@@ -1491,7 +1660,7 @@ def silence(monkeypatch):
 
 
 def payload(out):
-    _, header = build.segments(out)[-1]
+    _, header = build.segments(out)[-2]
     assert header[:3] == (1, header[1], build.BT_DROP_PAYLOAD)
     return bytes(out[header[1]:header[1] + header[4]]), header
 
@@ -1499,10 +1668,19 @@ def payload(out):
 def test_patch_bluealsa_payload(silence):
     out = build.patch_bluealsa(bluealsa())
     data, header = payload(out)
-    assert header[3] == build.BT_DROP_PAYLOAD and header[6] == 7
-    assert len(data) == build.BT_SILENCE - build.BT_DROP_PAYLOAD + 24 and data[-24:] == b'\x11' * 24
+    assert header[3] == build.BT_DROP_PAYLOAD and header[6] == 5
+    at, state = build.segments(out)[-1]
+    assert state == (1, state[1], build.BT_SILENCE_STATE, build.BT_SILENCE_STATE, 8, 8, 6, 0x10000) and out[state[1]:] == bytes(8)
+    fill = build.BT_SILENCE - build.BT_DROP_PAYLOAD
+    suspend = build.BT_SUSPEND - build.BT_DROP_PAYLOAD
+    code, symbols = build.assemble('bt_suspend', build.BT_SUSPEND)
+    assert data[fill:suspend] == (b'\x11' * 24).ljust(suspend - fill, b'\0')
+    assert data[suspend:] == code
+    for address, _, name in build.BT_SUSPEND_SITES:
+        assert build.BT_SUSPEND <= symbols[name] < build.BT_SUSPEND + len(code)
+        assert build.word(out, address) == build.j(symbols[name])
     # tools/bt_drop.S, zero-padded to BT_SILENCE: the words patch_bluealsa listed before it
-    assert build.sha(data[:-24]) == 'd01ae08d18eb2ea6bf055f2ce2337573c20262ad5c204ee5667ff7a574235886'
+    assert build.sha(data[:fill]) == 'd01ae08d18eb2ea6bf055f2ce2337573c20262ad5c204ee5667ff7a574235886'
 
 
 def test_patch_bluealsa_hooks(silence):
@@ -1511,6 +1689,9 @@ def test_patch_bluealsa_hooks(silence):
     assert struct.unpack_from('<2I', out, build.fileoff(raw, build.BT_DROP)) == (build.j(build.BT_DROP_PAYLOAD), 0)
     reset = build.BT_DROP_PAYLOAD + 21 * 4
     assert struct.unpack_from('<2I', out, build.fileoff(raw, build.BT_DROP_HANDLER)) == (build.j(reset), 0)
+    # The AAC sender passes both elapsed-time offsets to the RTP writer on resume.
+    assert build.word(out, 0x4176e4) == build.word(raw, 0x4176e4)
+    assert build.word(out, 0x4176ec) == build.word(raw, 0x4176ec)
     expected = {0x41463c: build.j(silence['timeout']), 0x414664: build.j(silence['fill']), 0x414668: 0x00002825,
                 0x414734: build.jal(silence['read']), 0x42d07c: 0x00414780}
     for address, new in expected.items():
@@ -1542,6 +1723,20 @@ def test_patch_bluealsa_refuses_a_moved_site(silence, site):
         build.patch_bluealsa(bytes(raw))
 
 
+@pytest.mark.parametrize('site', build.BT_SUSPEND_SITES)
+def test_patch_bluealsa_refuses_a_moved_suspend_site(silence, site):
+    raw = bytearray(bluealsa())
+    struct.pack_into('<I', raw, build.fileoff(raw, site[0]), 0xdead)
+    with pytest.raises(ValueError, match=r'^0x\w+: unexpected instruction \(Bluetooth suspend site\)$'):
+        build.patch_bluealsa(bytes(raw))
+
+
+def test_patch_bluealsa_silence_must_fit(silence, monkeypatch):
+    monkeypatch.setattr(build, 'BT_SUSPEND', build.BT_SILENCE + 20)
+    with pytest.raises(ValueError, match='^Bluetooth silence payload too long$'):
+        build.patch_bluealsa(bluealsa())
+
+
 def test_patch_bluealsa_payload_may_fill_its_room(silence, monkeypatch):
     words = 21 + 1 + sum(4 + (6 if offset is not None else 9) for _, offset in build.BT_PCM_CALLERS) + 2
     monkeypatch.setattr(build, 'BT_SILENCE', build.BT_DROP_PAYLOAD + words * 4)
@@ -1553,7 +1748,7 @@ def test_patch_bluealsa_payload_may_fill_its_room(silence, monkeypatch):
 
 def test_patch_bluealsa_names_itself_in_a_mapping_error(silence):
     raw = bytearray(bluealsa())
-    struct.pack_into('<H', raw, 44, 1)  # no final PT_NULL slot
+    struct.pack_into('<H', raw, 44, 2)  # no final PT_NULL slot
     with pytest.raises(ValueError, match='^bluealsa: no final PT_NULL slot$'):
         build.patch_bluealsa(bytes(raw))
 
@@ -1670,7 +1865,95 @@ def test_patch_m4b_cover_names_itself_in_a_mapping_error(monkeypatch):
         build.patch_m4b_cover(bytes(raw))
 
 
+def test_the_dlna_library_is_the_known_one_and_only_its_words_change(monkeypatch):
+    raw = program((1, 0, 0, 0, 0x268000, 0x268000, 5, 0x1000), size=0x268000)
+    expected = raw.copy()
+    for at, old, new in build.DLNA_REQUESTS:
+        struct.pack_into('<I', raw, at, old), struct.pack_into('<I', expected, at, new)
+    with pytest.raises(ValueError, match='^Unexpected DLNA library$'):
+        build.patch_dlna(bytes(raw))
+    monkeypatch.setattr(build, 'DLNA_SHA', build.sha(raw))
+    assert build.patch_dlna(bytes(raw)) == bytes(expected)
+
+
+def test_patch_id3_frames_changes_only_the_two_empty_frame_checks_the_pic_size_the_chapters_and_the_ape_tag_s(monkeypatch):
+    raw = program((1, 0x1000, 0x50000, 0x50000, 0x4f000, 0x4f000, 5, 0x1000), size=0x50000)
+    # The nine instructions in the file, at a different offset from their loaded addresses.
+    words = [(0xe2a0, 0x0040b825, 0x24570001), (0x13d0c, 0x1040005c, 0), (0x215d4, 0x00402825, 0x2445fffc),
+             (0x34ff0, 0x1440ffa3, 0x1000ffa3), (0x38550, 0x1440ff70, 0x1000ff70),
+             (0x4e440, 0x8f998f5c, 0x2442ffdf), (0x4e444, 0x0320f809, 0x3c0301e0), (0x4e448, 0x00408825, 0x0043102b), (0x4e44c, 0x0051102b, 0)]
+    expected = raw.copy()
+    for offset, old, new in words:
+        struct.pack_into('<I', raw, offset, old)
+        struct.pack_into('<I', expected, offset, new)
+    with pytest.raises(ValueError, match='^Unexpected TagLib library$'):
+        build.patch_id3_frames(bytes(raw))
+    monkeypatch.setattr(build, 'TAGLIB_SHA', build.sha(raw))
+    lengths = []
+    monkeypatch.setattr(build, 'patch_lengths', lengths.append)  # the test below
+    out = build.patch_id3_frames(bytes(raw))
+    assert isinstance(out, bytes) and out == expected == lengths[0]
+
+
+def test_patch_lengths_changes_only_its_30_words():
+    raw = program((1, 0x1000, 0x92000, 0x92000, 0x71000, 0x71000, 5, 0x1000), size=0x72000)
+    expected = raw.copy()
+    words = {  # loaded address: stock's, ours
+        0x92ebc: ('02402025 0050102b', '02602025 0051102b'),
+        0xb90a8: ('16e0ffdc 8f9983cc 1200ffdb 00002825', '16e0ffdb 2602ffff 2c421000 1040ffd8'),
+        0xbf014: ('1220ffb4', '8fa30030'),
+        0xbf01c: ('8fa30030 2471ffe8 3c03000f 3463ffe9 0223182b 1060003f 8fa30044',
+                  '2464ffe8 00041d02 14600042 8fa30044 1220ffae 00808825 00000000'),
+        0xefcd0: ('26060010 02402825 0320f809 02a02025 8fbc0010', '28e20000 0002380b 02402825 1000ffc5 26060010'),
+        0x10155c: ('00759021', '00759025'), 0x101570: ('00529021', '00529025'),
+        0x101ee4: ('02c32021', '02c32025'), 0x101eec: ('00641821 03c3202a', '00641825 03c3202b'),
+        0x102148: ('02832021', '02832025'), 0x102150: ('00641821 03c3202a', '00641825 03c3202b'),
+        0x102714: ('02c32021', '02c32025'), 0x10271c: ('00641821 03c3202a', '00641825 03c3202b'),
+    }
+    for at, (old, new) in words.items():
+        for image, text in (raw, old), (expected, new):
+            image[at-0x91000:at-0x91000+len(text.split())*4] = b''.join(int(w, 16).to_bytes(4, 'little') for w in text.split())
+    build.patch_lengths(raw)
+    assert raw == expected
+
+
 RANGES = ['#define BOLD_RANGES {0x20,0x7e}', '#define CLASSIC_LIGHT_RANGES {0x20,0x7e,0x2013,0x2014}']
+
+
+def test_playlist_import_checks_the_parser_before_deleting_a_list():
+    data = image()
+    first, reload, result, parse, songs, advance = build.M3U_IMPORT
+    lw = {name: 0x8f990000 + i * 4 for i, name in enumerate(
+        ['deque_at', 'checkPlayListByName', 'load_localclass_list', 'toolsParseM3u8Format', 'deque_size',
+         *(n for n, *_ in build.M3U_IO)])}
+    ps = {name: 0xb10000 + i * 32 for i, name in enumerate(
+        ['addon_m3u_at', 'ringnav_localclass', *(e for _, e, *_ in build.M3U_IO)])}
+
+    def put(at, *words):
+        struct.pack_into(f'<{len(words)}I', data, build.fileoff(data, at), *words)
+
+    call, gp = 0x0320f809, 0x8fbc0010
+    put(first, lw['deque_at'], 0x02802825, call, 0x02202025, gp, lw['checkPlayListByName'])
+    put(reload, 0x0411eb5d)
+    put(result, 0x16a20017)
+    put(parse, lw['deque_at'], 0x02802825, call, 0x02202025, gp, lw['toolsParseM3u8Format'],
+        0x8f92a95c, call, 0x8c44000c, gp, lw['deque_size'])
+    put(advance, lw['load_localclass_list'], 0x3404f00b, 0x0411eb24, 0x26940001)
+    for name, _, *calls in build.M3U_IO:
+        for at in calls:
+            put(at - {0x5d9f70: 12, 0x5d9ee8: 16}.get(at, 4), lw[name])
+            put(at, call)
+    moved = data.copy()
+    struct.pack_into('<I', moved, build.fileoff(moved, 0x5d9e88), lw['feof'])
+    with pytest.raises(ValueError, match='expected fclose'):
+        build.patch_m3u_import(moved, lw, ps)
+    build.patch_m3u_import(data, lw, ps)
+    assert build.word(data, first + 4) == build.jal(ps['addon_m3u_at'])
+    assert build.word(data, first + 12) == ipod.branch(0x10400000, first + 12, advance)
+    assert build.word(data, reload) == 0
+    assert build.word(data, parse) == ipod.branch(0x06a10000, parse, songs)
+    for _, entry, *calls in build.M3U_IO:
+        assert all(build.word(data, at) == build.jal(ps[entry]) for at in calls)
 
 
 def stock_h(dev=0, repo=build.REPO):
@@ -1751,6 +2034,41 @@ const unsigned long h_sizes[] = {{sizeof h_zones / sizeof *h_zones, sizeof h_cit
     assert array(ctypes.c_ushort, 'h_bold', bold) == [0x20, 0x7e]
 
 
+@pytest.mark.parametrize('fault', [None, 'members', 'model'])
+def test_read_stock_streams_the_rootfs_and_keeps_the_member_metadata(tmp_path, monkeypatch, fault):
+    info = b'Other\nV1.39\n' if fault == 'model' else b'Shanling Q2\nV1.39\n'
+    files = {'firmware_v20.info': info, 'recovery-update': None,
+             'recovery-update/xImage': b'kernel', 'recovery-update/rootfs.squashfs': b'R' * 1048577}
+    if fault == 'members': del files['recovery-update/xImage']
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode='w') as t:
+        for name, data in files.items():
+            m = tarfile.TarInfo(name)
+            m.mtime = 123456
+            if data is None: m.type = tarfile.DIRTYPE
+            else: m.size = len(data)
+            t.addfile(m, io.BytesIO(data) if data is not None else None)
+    stock, sq = tmp_path/'stock.zip', tmp_path/'stock.squashfs'
+    with zipfile.ZipFile(stock, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('Q2 Firmware V1.39/update.tar', tar.getvalue())
+    monkeypatch.setattr(build, 'ZIP_SHA', hashlib.sha256(stock.read_bytes()).hexdigest())
+    read = zipfile.ZipExtFile.read
+
+    def bounded(stream, n=-1):
+        assert 0 < n <= 1 << 20
+        return read(stream, n)
+
+    monkeypatch.setattr(zipfile.ZipExtFile, 'read', bounded)
+    if fault:
+        with pytest.raises(ValueError, match='Unexpected package members' if fault == 'members' else 'Wrong model/version'):
+            build.read_stock(stock, sq)
+        return
+    members, blobs = build.read_stock(stock, sq)
+    assert [m.name for m in members] == list(files) and all(m.mtime == 123456 for m in members)
+    assert blobs == {'firmware_v20.info': info, 'recovery-update/xImage': b'kernel'}
+    assert sq.read_bytes() == files['recovery-update/rootfs.squashfs']
+
+
 @pytest.mark.parametrize('failure', ['write', 'readback', 'rename'])
 def test_an_interrupted_update_never_gets_its_final_name(tmp_path, monkeypatch, failure):
     dest = tmp_path/'update.tar'
@@ -1769,7 +2087,7 @@ def test_an_interrupted_update_never_gets_its_final_name(tmp_path, monkeypatch, 
     blobs = {'firmware_v20.info': b'Q2\n'}
     with monkeypatch.context() as fault:
         if failure == 'readback':
-            fault.setattr(pathlib.Path, 'read_bytes', fail)
+            fault.setattr('thirdparty.sha256', fail)
         if failure == 'rename':
             fault.setattr(pathlib.Path, 'replace', fail)
         with pytest.raises(OSError, match=f'^{failure}$'):
@@ -1956,9 +2274,13 @@ BLUETOOTHD_SHA = '75282531b4c8f7ad5bfaa41a50b5ed0ab0b4c0974136df13b456300f2a2da6
 def bluetooth_daemon():
     """Stock's hook sites, with its file offsets mapped at the same offsets in memory."""
     raw = program((1, 0, 0, 0, 0x13f000, 0x13f000, 5, 0x1000), NULL, size=0x13f000)
+    for offset, word, _ in build.CODEC_RECORD + build.LINK_LOSS + build.REPLY_SIZES: struct.pack_into('<I', raw, offset, word)
     for offset, word in [(0x11f6dc, 0x38c14), (0x3d0bc, 0x24040044), (0x3d260, 0x8f9995b0),
                          (0x39c38, 0x8f8595b0), (0x3e930, 0x8e110000),
-                         (0x3e934, 0x9622002e), (0x3d474, 0x34440106), (0x3d488, 0x34422106)]:
+                         (0x3e934, 0x9622002e), (0x3d474, 0x34440106), (0x3d488, 0x34422106),
+                         (0x39ac8, 0x24490009), (0x39acc, 0x2463ffff), (0x39ad0, 0x306300ff), (0x39ad4, 0x00694821), (0x39ad8, 0x24420008),
+                         (0x3e2c0, 0x10400018), (0x3e270, 0x10920041), (0x3e370, 0x027e1821), (0x3e374, 0x03c01025), (0x3e378, 0x24040001),
+                         (0x3e388, 0x00441004), (0x36b50, 0x8f828548), (0x36b5c, 0x2442ba14), (0x3e538, 0x8f878548), (0x3e548, 0x24e7b90c)]:
         struct.pack_into('<I', raw, offset, word)
     return bytes(raw)
 
@@ -1976,7 +2298,7 @@ def test_bluetooth_player(tmp_path, monkeypatch):
     assert struct.unpack_from('<I', patched, 0x39c38)[0] == 0x27851be0  # adapter removal
     _, ph = build.segments(patched)[-1]
     assert ph[6] == 5
-    for name, addr in [('disconnect', 0x140000), ('subscribe', 0x140100), ('tick', 0x140500), ('change', 0x140900)]:
+    for name, addr in [('disconnect', 0x140000), ('subscribe', 0x140100), ('tick', 0x140500), ('change', 0x140900), ('elements', 0x140d00), ('items', 0x140f00)]:
         code = (tmp_path / (name + '.bin')).read_bytes()
         offset = ph[1] + addr - ph[2]
         assert code and patched[offset:offset + len(code)] == code

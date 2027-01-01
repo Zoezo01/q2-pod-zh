@@ -142,8 +142,8 @@ void kb_wheel_paint(widget_t *w, canvas_t *canvas) {
     unsigned fill = (unsigned)I(lcd, LCD_FILL_COLOR);
     if (card_theme_glass()) {
         rect_t r = { 0, 0, I(w, W_W), I(w, W_H) };
-        int down = !tk_strcmp(widget_get_prop_str(w, "state_for_style", ""), "pressed");
-        glass_button(canvas, &r, 8, flat_on(), 1, glass_pressure(w, canvas, &r, down));
+        glass_button(canvas, &r, 8, flat_on(), glass_state(w, 1),
+                     glass_pressure(w, canvas, &r, glass_down(w)));
         const char *icon = key_icon(w);
         if (icon) paint_art(w, canvas, icon, (r.w - 50) / 2, (r.h - 50) / 2);
     } else {

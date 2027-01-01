@@ -221,6 +221,7 @@ def test_a_charge_while_powered_off_starts_again(q2):
     lambda d: d[:4] + struct.pack('<I', ROWS + 1) + d[8:],  # more rows than it holds
     lambda d: d[:8 + 8 * 1 + 4] + struct.pack('<I', 61) + d[8 + 8 * 2:],  # a level that rose
     lambda d: d[:12] + struct.pack('<I', 101) + d[16:],  # over 100%
+    lambda d: d[:8 + 8 * 1 + 4] + struct.pack('<I', 0) + d[8 + 8 * 2:],  # a level of 0%
 ])
 def test_a_damaged_record_is_ignored_and_the_next_poll_starts_again(fw, damage):
     first = Q2(fw)
@@ -228,6 +229,8 @@ def test_a_damaged_record_is_ignored_and_the_next_poll_starts_again(fw, damage):
     first.poll(59, minutes=10)
     q2 = Q2(fw, {RECORD: damage(first.files.files[RECORD])})
     first.reboot()
+    fw.fn('battery__bh_load', None)()
+    assert q2.log() == ''  # dropped whole
     q2.poll(58, minutes=20)
     assert q2.rows() == [(NOON + 1200, 58)]
 
@@ -246,7 +249,7 @@ def test_voltage_is_optional_and_kept_with_the_drop_across_a_reboot(q2):
     assert q2.log().splitlines()[1:] == ['99% | 12:00 PM', '98% | 12:10 PM | 4156 mV', '97% | 12:30 PM | 4090 mV']
 
 
-@pytest.mark.parametrize('bad', [b'', b'0', b'410x', b'38000', b'9999', b'4100\nx'])
+@pytest.mark.parametrize('bad', [b'', b'0', b'410x', b'-410', b'4.10', b'38000', b'9999', b'4100\nx'])
 def test_bad_voltage_preserves_the_plain_log(q2, bad):
     q2.files.files[VOLTAGE] = bad
     q2.poll(90)
@@ -281,6 +284,14 @@ def test_the_log_dates_each_day_over_its_rows(fw, q2):
     assert q2.log() == '11 Nov 2026\n99% | 12:00\n98% | 13:15\n\n12 Nov 2026\n97% | 01:15\n'
     fw.var('g_time24h_flag', C.c_ubyte).value = 0
     assert q2.log().split('\n')[1:3] == ['99% | 12:00 PM', '98% | 1:15 PM']
+
+
+def test_the_log_dates_the_same_day_of_another_month_or_year(fw, q2):
+    fw.var('g_time24h_flag', C.c_ubyte).value = 1
+    q2.poll(99)
+    q2.poll(98, minutes=30 * 24 * 60)
+    q2.poll(97, minutes=365 * 24 * 60)
+    assert q2.log() == '11 Nov 2026\n99% | 12:00\n\n11 Dec 2026\n98% | 12:00\n\n11 Dec 2027\n97% | 12:00\n'
 
 
 def test_a_12_hour_clock_reads_midnight_as_12_am_and_the_morning_as_am(fw, q2):
@@ -323,11 +334,19 @@ def test_the_graph_spreads_rows_kept_while_the_clock_was_unset_once_it_is_set(fw
     assert xs(fw, q2) == [0, 150, 300, 300]
 
 
-def test_the_graph_runs_by_time_up_to_now(fw, q2):
-    q2.poll(90)
-    q2.poll(80, minutes=60)
-    q2.now += 3600 * 2
-    assert xs(fw, q2) == [0, 100, 300]
+@pytest.mark.parametrize('hours, now, expected', [
+    ((0, 1), 3, [0, 100, 300]),
+    ((0, 1), .5, [0, 300, 300]),  # the clock was put back
+    ((0, 20), 30, [0, 200, 300]),
+    ((0, 200 * 24), 400 * 24, [0, 150, 300]),  # 200 days in seconds, x 300, is past 32 bits
+    ((0,), 0, [0, 300]),  # no time passed yet: evenly by row
+])
+def test_the_graph_runs_by_time_up_to_now(fw, q2, hours, now, expected):
+    for k, hour in enumerate(hours):
+        q2.now = NOON + 3600 * hour
+        q2.poll(90 - 10 * k)
+    q2.now = NOON + int(3600 * now)
+    assert xs(fw, q2) == expected
 
 
 class Page:
@@ -617,6 +636,57 @@ def test_the_charge_poll_updates_battery_history_for_the_current_target(fw, st, 
     poll()
     assert page.captions[0] == 'Export Log' and q2.rows() == [(q2.now, 74 if interruption == 'replug' else 72)]
     assert len(page.lists) == builds + 1
+
+
+def charging(fw, q2):
+    """Battery History open while the Q2 charges."""
+    lit(fw, 1)
+    fw.mock('toolsGetChargeStatus', lambda *_: 1)
+    fw.mock('time_now_ms', lambda *_: (q2.now - NOON) * 1000)
+    page = Page(fw)
+    page.open()
+    return page
+
+
+def test_the_estimate_follows_a_change_of_the_charge_limit(fw, st, q2):
+    Config(fw, CHARGELIMIT=b'1')
+    st('charge_once').value = 1  # to full this once
+    page = charging(fw, q2)
+    for level in (70, 71, 72):
+        q2.poll(level, cable=1, minutes=1)
+    assert 'About 28 min to 100%' in page.texts.values()
+    builds = len(page.lists)
+    q2.poll(72, cable=1, minutes=1)
+    assert len(page.lists) == builds  # nothing new: the page stays
+    st('charge_once').value = 0
+    q2.poll(73, cable=1, minutes=9)  # the same 28 minutes, now to the limit
+    assert 'About 28 min to 80%' in page.texts.values() and len(page.lists) == builds + 1
+
+
+@pytest.mark.parametrize('level', [0, 101])
+def test_an_unplug_with_no_real_level_takes_the_estimate_down_and_records_nothing(fw, q2, level):
+    page = charging(fw, q2)
+    for pct in (70, 71, 72):
+        q2.poll(pct, cable=1, minutes=1)
+    assert 'About 28 min to 100%' in page.texts.values()
+    builds = len(page.lists)
+    page.texts.clear()
+    q2.poll(level)
+    assert 'Unplug to start' in page.texts.values() and len(page.lists) == builds + 1
+    assert RECORD not in q2.files.files
+    q2.poll(72)
+    assert q2.rows() == [(q2.now, 72)]
+
+
+def test_the_rows_recorded_stay_listed_under_the_estimate_while_charging(fw, q2):
+    q2.poll(50)
+    page = charging(fw, q2)
+    q2.poll(70, cable=1, minutes=1)
+    q2.poll(71, cable=1, minutes=1)
+    page.texts.clear()
+    q2.poll(72, cable=1, minutes=1)
+    assert 'About 28 min to 100%' in page.texts.values() and 'Battery History' not in page.texts.values()
+    assert page.captions == ['Export Log', '50% | 12:00 PM, 11 Nov']
 
 
 def test_a_new_row_shows_on_the_open_page_where_the_wheel_left_it(fw, q2):

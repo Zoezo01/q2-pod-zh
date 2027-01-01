@@ -29,15 +29,21 @@ static int chapter_pick(void *ctx, event_t *event) {
     unsigned i = (unsigned)(long)ctx;
     if (st.ch && st.ch->done && !st.ch->failed && i < (unsigned)st.ch->count &&
         np_track() == st.ch_track && (mclGetPlayStatus() == 2 || mclGetPlayStatus() == 3)) {
-        /* Suppress even a resume poll that has not yet settled this track. */
+        /* A new queue can have the same path at the same index on a different CUE clock. */
         unsigned at, n;
         void *r = queue_now(&at, &n);
-        st.ch_key = listen_key(r);
-        /* a settled track's place from now on, for a stop before the next poll */
-        if (st.rs_long && st.rs_key == st.ch_key) st.rs_sec = st.ch->rows[i].sec;
-        st.rs_pending = 0;
-        st.rs_go_key = 0;
-        np_seek(st.ch_track, st.ch->rows[i].sec);
+        if (r && I(r, REC_CUE_START) == st.ch_cue && I(r, REC_CUE_END) == st.ch_end) {
+            st.ch_key = listen_key(r); /* suppress even a poll that has not settled this track */
+            int sec = st.ch->rows[i].sec;
+            /* A stop before the next poll needs this second. Leave another track's pending
+             * jump alone so the change cannot save over its place. */
+            if (st.rs_long && st.rs_key == st.ch_key && st.rs_end == st.ch_end) {
+                st.rs_sec = sec;
+                st.rs_pending = 0;
+            }
+            st.rs_go_key = 0;
+            np_seek(st.ch_track, sec);
+        }
     }
     navigator_back();
     return 0;

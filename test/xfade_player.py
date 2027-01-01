@@ -4,7 +4,8 @@ the filter, as test/peq.py's crossfade_check drives the host build.
 
 A track's last seconds are held back (half of each block put out once the hold window opens) and
 mixed, equal power, under the next instance's first frames, at that track's rate; no fade asked
-plays every block whole. Last, the EQ's cost: a settled 10-band block's instructions (peq_process).
+plays every block whole. Count instructions for a rate change and for the EQ with shared bands,
+split bands and a live edit.
 Usage: test/xfade_player.py BUILD_DIR"""
 import math, pathlib, struct, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
@@ -65,7 +66,9 @@ def libc(u, address, size, _):
     elif n == 'clock_gettime': w(a(1), clock[0] // 10**9, clock[0] % 10**9)
     elif n == 'fopen': result = 0  # no saved EQ: the defaults, bypass
     elif n == 'open': result = 5 if cstr(a(0)) == b'/tmp/q2xfade' else -1
+    elif n == 'lseek64': result = 4; u.reg_write(UC_MIPS_REG_V1, 0)  # its end: demo's one int, whole
     elif n == 'mmap64': result = flag
+    elif n == 'munmap': assert (a(0), a(1)) == (flag, 4)
     elif n == 'close': pass
     elif n in ('sinf', 'cosf'): ret_f(getattr(math, n[:3])(f12s()))
     elif n in ('sin', 'cos', 'exp', 'log', 'sqrt'): ret_d(getattr(math, n)(f12()))
@@ -122,9 +125,9 @@ def skipped(af):
     """The instance freed by a press: the next flag up while it goes, as the idle loop clears it later."""
     w(NEXT_FLAG, 1), uninit(af), w(NEXT_FLAG, 0)
 
-def hold(rate, length, fade_ms, start, block_frames=1024):
+def hold(rate, length, fade_ms, start, block_frames=1024, smooth=False):
     """The outgoing track from start seconds to its end: frames put out, in order, and the held count."""
-    w(flag, fade_ms), w(LENGTH, length)
+    w(flag, fade_ms | (0x4000 if smooth else 0)), w(LENGTH, length)
     af = track(rate)
     n = out = start * rate
     window = length - 2.0 * fade_ms / 1000 - 2.0
@@ -136,19 +139,34 @@ def hold(rate, length, fade_ms, start, block_frames=1024):
     uninit(af)
     return out, n - out
 
-def mix(rate, held, out, seconds=2, block_frames=1024, step=1.0):
+def within_budget(limit, fn, *args):
+    steps = [0]
+    hook = u.hook_add(UC_HOOK_CODE, lambda *_: steps.__setitem__(0, steps[0] + 1), begin=PLAYER_BASE, end=ps['__end'] - 1)
+    try:
+        result = fn(*args)
+    finally:
+        u.hook_del(hook)
+    assert steps[0] < limit, (steps[0], limit)
+    return result
+
+def mix(rate, held, out, seconds=2, block_frames=1024, step=1.0, smooth=False, budget=0):
     """The next track's first seconds: the tail (step held frames a frame) under it, equal power, then
     alone, every frame out."""
     af = track(rate)
     w(flag, 0)  # the next fade switched off must still finish this one
     m = mixed = 0
     while m < seconds * rate:
-        k, got = block(af, block_frames, m, 0.0, rate)
+        if budget and m == block_frames:  # second block, after the kernel is built
+            k, got = within_budget(budget, block, af, block_frames, m, 0.0, rate)
+        else:
+            k, got = block(af, block_frames, m, 0.0, rate)
         assert k == block_frames, (m, k)
         for i, (c0, c1) in enumerate(got):
             if mixed < held:
                 p = (mixed + 0.5) / held * 1.5707963
-                assert abs(c1 - math.cos(p)) < 1e-4, (mixed, c1, math.cos(p))
+                want = math.cos(p)
+                if smooth: want = math.sqrt(3 * want**4 - 2 * want**6)
+                assert abs(c1 - want) < 1e-4, (mixed, c1, want)
                 # the ramp at c1's own gain (the rotated gains drift 1e-5 over a long fade), float32
                 assert abs(c0 - ((m + i) * math.sqrt(1 - c1 * c1) + (out + mixed * step) * c1)) < 1 + abs(c0) * 1e-6, (mixed, c0)
             else:
@@ -159,11 +177,12 @@ def mix(rate, held, out, seconds=2, block_frames=1024, step=1.0):
     assert mixed >= held
 
 # A 1 s fade at the end of a 10 s track: the hold opens 4 s before the end and keeps one second;
-# the next track mixes it under its start, from the ring the instances share.
-out, held = hold(48000, 10, 1000, 0)
-assert held == 48000, held
-mix(48000, held, out)
-assert not r(ps['xf']), 'the ring goes back once nothing is held'  # xf.ring, the struct's first word
+# both curves keep their length and equal power when the next track clears the flag.
+for smooth in (False, True):
+    out, held = hold(48000, 10, 1000, 0, smooth=smooth)
+    assert held == 48000, held
+    mix(48000, held, out, smooth=smooth)
+    assert not r(ps['xf']), 'the ring goes back once nothing is held'  # xf.ring, the struct's first word
 # A real song: 5 s at 44.1 kHz, the hold starting 12 s before the end of 4 minutes.
 out, held = hold(44100, 240, 5000, 225)
 assert held == 5 * 44100, held
@@ -174,7 +193,7 @@ assert held == 15 * 48000, held
 mix(48000, held, out, seconds=16, block_frames=333)
 # The next track at another rate: the 48 kHz tail plays over 44100 frames at 44.1 kHz, interpolated.
 out, held = hold(48000, 10, 1000, 0)
-mix(44100, 44100, out, step=48000 / 44100)
+mix(44100, 44100, out, step=48000 / 44100, budget=1_000_000)
 def alone(rate):
     """The next track with nothing under it: its first block whole."""
     af = track(rate)
@@ -272,10 +291,12 @@ for begin, at, then, want in ((0, 10, 5000, 5), (0, 24, 5000, 3), (0, 30, 5000, 
     else:
         w(flag, 0); af = track(44100); k, got = block(af, 1024, 0, 0.25, 44100); uninit(af)
         assert k == 1024 and got[5] == (5.0, 0.25), (begin, at, got[5])
-# A track shorter than its hold: half of it held, none of it lost.
-out, held = hold(48000, 3, 5000, 0)
-assert out + held >= 3 * 48000 and held > 48000
-mix(48000, held, out, seconds=3)
+# The last and first 1.5 s overlap on short songs. A position that keeps
+# advancing must never start a mix under the track itself.
+for seconds in (1, 2, 3):
+    out, held = hold(48000, seconds, 5000, 0, block_frames=480)
+    assert out == held == seconds * 24000
+    mix(48000, held, out, seconds=seconds)
 # The ring's cap: a 15 s fade at 192 kHz holds what fits, 3.75 s, and all of it mixes.
 out, held = hold(192000, 60, 15000, 45, block_frames=4096)
 assert held == (786432 - 65536), held
@@ -412,24 +433,59 @@ assert u.mem_read(setup, sizes[setup]) == before
 tid = 1
 assert call(r(af + 4), af, 0x10000100, DATA) == 1 and u.mem_read(setup, sizes[setup]) != before
 uninit(af)
-# The EQ: a 10-band PEQ's 1,024 stereo frames, its memory settled, go through in runs with both channels in step and
-# two bands a pass (patch/peq.c stereo) rather than a channel and a band at a time, or sample()'s tests at each.
-preset, eq = alloc(992), alloc(15720)  # a peq_preset, a peq_dsp
+# Block 2's right channel is boosted above full scale and held. Bypass finishes in block 3,
+# before the hold emits the burst in blocks 4 and 5. The limiter must still see those peaks.
+w(flag, 1000), w(LENGTH, 10)
+af = track(48000)
+setup, boost = r(af + 16), alloc(992)
+u.mem_write(boost, struct.pack('<iid', 0, 0, 6.0))
+w(boost + 984, 2)  # picked preamp
+call(ps['peq_reset'], setup, 48000, 2, boost)
+for i in range(8):
+    if i == 3:
+        w(boost + 4, 1)
+        assert call(ps['peq_update'], setup, boost)
+    k, got = block(af, 1024, 7 * 48000 + i * 1024, .8 * SCALE if i == 2 else 0, 48000)
+    assert k == 512
+    if i in (4, 5):
+        assert all(.999 * SCALE < right <= SCALE for _, right in got), i
+    else:
+        assert all(right == 0 for _, right in got), i
+skipped(af)
+# One left-only band mustn't take the other nine out of the paired stereo loop.
+eq_size = 15720
+preset, eq = alloc(992), alloc(eq_size)  # a peq_preset, a peq_dsp
 u.mem_write(preset, struct.pack('<iid', 10, 0, -6.0))
 for i, (f, gain) in enumerate(zip((31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000), (3, 2.5, -1, -2, 1.5, -3, 2, 4, -2.5, 3.5))):
     u.mem_write(preset + 16 + 32 * i, struct.pack('<iiddd', 1, 0, f, gain, 1.41))
 w(preset + 984, 2)  # automatic: the picked preamp
-call(ps['peq_reset'], eq, 44100, 2, preset)
 pcm = struct.pack('<2048f', *(0.5 * math.sin(0.031 * k) for k in range(2048)))
-for _ in range(3):
-    u.mem_write(BUF, pcm), call(ps['peq_process'], eq, BUF, 1024)
-steps = [0]
-hook = u.hook_add(UC_HOOK_CODE, lambda *_: steps.__setitem__(0, steps[0] + 1), begin=PLAYER_BASE, end=ps['__end'] - 1)
-u.mem_write(BUF, pcm), call(ps['peq_process'], eq, BUF, 1024)
-u.hook_del(hook)
-assert bytes(u.mem_read(BUF, len(pcm))) != pcm  # the EQ ran: a bypassed block would pass the budget too
-assert steps[0] < 420_000, steps[0]  # 290,616 measured (clang 23), 535,530 a channel and a band at a time: losing stereo() fails
+
+def eq_block(budget):
+    u.mem_write(BUF, pcm)
+    within_budget(budget, call, ps['peq_process'], eq, BUF, 1024)
+    got = bytes(u.mem_read(BUF, len(pcm)))
+    assert got != pcm  # a bypassed block would pass the budget too
+    return struct.unpack('<2048f', got)
+
+third = preset + 16 + 2 * 32
+def settled(scope):
+    w(third, scope)
+    call(ps['peq_reset'], eq, 44100, 2, preset)
+    for _ in range(3):
+        u.mem_write(BUF, pcm), call(ps['peq_process'], eq, BUF, 1024)
+    return eq_block(420_000)
+
+shared, split = settled(1), settled(2)
+assert shared[::2] == split[::2] and shared[1::2] != split[1::2]
+state = bytes(u.mem_read(eq, eq_size))
+unchanged = eq_block(420_000)
+u.mem_write(eq, state)
+w(third, 1)
+assert call(ps['peq_update'], eq, preset)
+edited = eq_block(840_000)  # both cascades run during the 20 ms slide
+assert edited[::2] == unchanged[::2] and edited[1::2] != unchanged[1::2]
 print('Player crossfade (MIPS build): the hold window, half-rate emission in order, the equal-power '
       'mix at the same and another rate and between mono and stereo, after a cold start, through a pause and a skip, '
       'a hold finished after the flag clears, the ring cap, a short track, DSD out, the stop, stale and mid-mix '
-      'drops and whole blocks with no fade, and the EQ\'s settled block within its instruction budget passed.')
+      'drops and whole blocks with no fade, and the EQ instruction budgets for shared bands, split bands and edits passed.')

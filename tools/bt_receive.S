@@ -100,8 +100,9 @@ done:
     addiu $sp, $sp, 24
 
 .align 2
-held: .word -1
 jack: .asciz "plug:hw:0"
 dac:  .asciz "/dev/shanling_dac"
-.align 4
-silence:                       /* zero-filled tail of the LOAD */
+
+/* In the program's writable LOAD, as this code's own isn't. */
+held = STATE                   /* the DAC's descriptor, -1 at first */
+silence = STATE + 16           /* its zero-filled tail */

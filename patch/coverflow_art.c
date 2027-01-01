@@ -87,8 +87,8 @@ long file_size(const char *path) {
     return size;
 }
 
-/* Runs that never reached ffmpeg's own exit, from any thread (counted atomically, so none is
- * lost); build_art compares before and after. */
+/* Runs that never reached ffmpeg's own exit, or whose picture the card refused to rename, from any
+ * thread (counted atomically, so none is lost); build_art compares before and after. */
 volatile unsigned ff_kills __attribute__((section(".scratch")));
 /* Child pid's wait status, -1 when there is none to reap, what it ran taken from *left: the ms its
  * request (one picture, every ffmpeg tried for it) has left. One still running when that is spent
@@ -129,13 +129,14 @@ int ff_reap(int pid, unsigned *left) {
 }
 
 /* The wait for ffmpeg's child pid, writing tmp, which is renamed onto dst on success; shared with
- * playlist_art.c's 2x2. */
+ * playlist_art.c's 2x2. A whole picture the card refuses to rename counts as a kill: the failure
+ * isn't the picture's. */
 int ff_wait(int pid, const char *tmp, const char *dst, int *exited, unsigned *left) {
-    int status = ff_reap(pid, left);
+    int status = ff_reap(pid, left), whole = !status && file_size(tmp) > 0;
+    if (whole && !rename(tmp, dst)) return *exited = 1;
     /* WIFEXITED, less execl's failure (127: out of memory, as ffmpeg is stock's); never for -1 */
-    *exited = !(status & 0x7f) && ((status >> 8) & 0xff) != 127;
+    *exited = !whole && !(status & 0x7f) && ((status >> 8) & 0xff) != 127;
     if (!*exited) __atomic_fetch_add(&ff_kills, 1, __ATOMIC_RELAXED);
-    if (!status && file_size(tmp) > 0 && !rename(tmp, dst)) return 1;
     unlink(tmp);
     return 0;
 }
@@ -146,7 +147,8 @@ int ff_wait(int pid, const char *tmp, const char *dst, int *exited, unsigned *le
  * so a picture it can't decode leaves an empty file, even on exit 0, and a killed run a partial
  * one; either is removed and dst is left alone, as stock's caches take any file for art.
  * -xerror stops at a picture's first decode error rather than demuxing the rest of the file.
- * *exited: ffmpeg ran to its own exit (no refused fork, no kill), so a failure is the picture's.
+ * *exited: ffmpeg ran to its own exit (no refused fork, no kill) and the card refused no rename, so
+ * a failure is the picture's.
  * With under a poll's 20 ms left no ffmpeg starts: a refused fork's failure, a kill's.
  * ponytail: a process per cover; a resident decoder if first builds drag. */
 static int ff_run(const char *src, const char *dst, int w, int h, int *exited, unsigned *left) {
@@ -155,7 +157,7 @@ static int ff_run(const char *src, const char *dst, int w, int h, int *exited, u
     tk_snprintf(tmp, sizeof(tmp), "%s.ff", dst);
     int pid = *left >= 20 ? fork() : -1; /* less than a poll's: spent */
     if (!pid) {
-        child_oom_first(); /* its one picture can need tens of MB (#169) */
+        media_user();
         execl(ART_FFMPEG, ART_FFMPEG, "-nostdin", "-v", "quiet", "-xerror", "-i", src, "-frames:v",
               "1", "-vf", vf, "-pix_fmt", "yuvj420p", "-q:v", "3", "-f", "mjpeg", "-y", tmp,
               (char *)0);
@@ -173,11 +175,11 @@ int ff_thumb(const char *src, const char *dst, int w, int h, unsigned *left) {
 static unsigned be16(const unsigned char *p) { return p[0] << 8 | p[1]; }
 
 #define PICTURE_PNG 1
-#define PICTURE_JPEG 0xd8 /* a JPEG whose frame header wasn't found: its size is unknown */
+#define PICTURE_UNSIZED 0xd8 /* a JPEG with no frame header found, a PNG not begun by its IHDR */
 
 /* path's picture size in *w and *h, read from its header; 0 when it isn't a picture we know, else
- * PICTURE_PNG, a JPEG's frame marker (0xc2: progressive) or PICTURE_JPEG. A PNG's size past 16 bits
- * reads as 65536. Magic bytes as toolsGetPictureInfo tells them; the JPEG's frame header, and then
+ * PICTURE_PNG, a JPEG's frame marker (0xc2: progressive) or PICTURE_UNSIZED. PNG sizes past 16 bits
+ * read as 65536. Magic bytes as toolsGetPictureInfo tells them; the JPEG's frame header, and then
  * its first scan's, are looked for in its first 64 segments, a fill byte (0xff before a marker)
  * counting as one. *one is 1 for a JPEG libjpeg decodes in one pass, in colour: a SOF0 or SOF1
  * frame of more than one component, every one of them in its first scan. The walk ends, the size
@@ -192,12 +194,14 @@ static int picture_scan(const char *path, int *w, int *h, int *one) {
     void *f = fopen(path, "rb");
     int got = f && fread(b, 1, sizeof b, f) == sizeof b, kind = 0, parts = 0;
     *one = 0;
-    if (got && b[0] == 0x89 && b[1] == 'P' && !memcmp(b + 12, "IHDR", 4)) { /* its width, height */
-        kind = PICTURE_PNG;
-        *w = be16(b + 16) ? 65536 : (int)be16(b + 18);
-        *h = be16(b + 20) ? 65536 : (int)be16(b + 22);
+    if (got && b[0] == 0x89 && b[1] == 'P') {
+        kind = memcmp(b + 12, "IHDR", 4) ? PICTURE_UNSIZED : PICTURE_PNG;
+        if (kind == PICTURE_PNG) { /* its width, height */
+            *w = be16(b + 16) ? 65536 : (int)be16(b + 18);
+            *h = be16(b + 20) ? 65536 : (int)be16(b + 22);
+        }
     } else if (got && b[0] == 0xff && b[1] == 0xd8) {
-        kind = PICTURE_JPEG;
+        kind = PICTURE_UNSIZED;
         for (long at = 2, n = 0; n < 64 && !fseek(f, at, 0) && fread(b, 1, 10, f) == 10 &&
                                  b[0] == 0xff && b[1] >= 0xc0 && (b[1] < 0xd0 || b[1] > 0xd9);
              ++n, at += b[1] == 0xff ? 1 : 2 + be16(b + 2)) {
@@ -207,7 +211,7 @@ static int picture_scan(const char *path, int *w, int *h, int *one) {
                 break;
             }
             /* the frame header, SOF0 to SOF15: SOF2 is the Huffman progressive one */
-            if (kind == PICTURE_JPEG && b[1] >> 4 == 0xc && b[1] != 0xc4 && b[1] != 0xc8 &&
+            if (kind == PICTURE_UNSIZED && b[1] >> 4 == 0xc && b[1] != 0xc4 && b[1] != 0xc8 &&
                 b[1] != 0xcc)
                 kind = b[1], *h = (int)be16(b + 5), *w = (int)be16(b + 7), parts = b[9];
         }
@@ -226,13 +230,13 @@ int picture_size(const char *path, int *w, int *h) {
  * png_read_png before its own 1024 px test), a JPEG over 1024 px but one libjpeg decodes in one
  * pass in colour (picture_scan: libjpeg keeps full-size coefficient planes of any other at any
  * scale, and toolsGetExternCover's greyscale reader, 0x5cc6bc, decodes a one-component one
- * unscaled), and a JPEG it can't size, which may be one (GHSA-w54x-mvfw-c7v3).
+ * unscaled), and a PNG or a JPEG it can't size, which may be one (GHSA-w54x-mvfw-c7v3).
  * ponytail: ffmpeg 4.2 decodes no arithmetic or hierarchical frames, so such a JPEG over 1024 px
  * shows no art; a progressive cover ffmpeg's -xerror rejects (cut short) no longer falls back to
  * stock. */
 static int big_picture(const char *path) {
     int w = 0, h = 0, one, kind = picture_scan(path, &w, &h, &one);
-    return kind == PICTURE_JPEG || (kind && !one && (w > 1024 || h > 1024));
+    return kind == PICTURE_UNSIZED || (kind && !one && (w > 1024 || h > 1024));
 }
 
 /* stock's thumbnailer, under the lock every stock caller holds, else ffmpeg within *left (ff_reap);
@@ -458,6 +462,22 @@ int ringnav_picture_info(const char *path, int *type, int *w, int *h, int *size,
 int ringnav_picture_probe(const char *path, int *type, int *w, int *h, int *size) {
     return kept_from_stock(path) ? 0 : stock_picture_probe_trampoline(path, type, w, h, size);
 }
+/* toolsGetExternCover's entry: it copies the song's file name, all after the path's last /, into
+ * 512 bytes of its stack, to look for a picture of that name. A playlist's line can give a longer
+ * one, and so can a card's 255 characters of 3 bytes. Such a name is cut to fit: its song still has
+ * the folder's cover.jpg and the like. */
+extern int stock_extern_cover_trampoline(const char *track, const char *dst, int w, int h);
+int ringnav_extern_cover(const char *track, const char *dst, int w, int h) {
+    char cut[1024];
+    const char *slash = track ? strrchr(track, '/') : 0;
+    /* Stock walks its 1024-byte copy back to a slash. Keep the actual folder or skip the search. */
+    if (!slash || (unsigned)(slash - track) >= sizeof cut - 1) return 0;
+    if (strlen(slash) > 512) {
+        tk_snprintf(cut, sizeof cut, "%.*s", (int)(slash - track) + 512, track);
+        track = cut;
+    }
+    return stock_extern_cover_trampoline(track, dst, w, h);
+}
 
 /* airplaySetArtcoverInfo's entry: stock's now_playing reader (0x5bd460) gives it each artwork=
  * line's text, which it keeps as /tmp/dirairplay/<name>, the AirPlay page's cover for the cover
@@ -473,6 +493,12 @@ void ringnav_airplay_art(const char *name) {
     if (i == 38 && (!strcmp(name + i, ".jpg") || !strcmp(name + i, ".png")))
         stock_airplay_art_trampoline(name);
 }
+
+/* COVER_NAME_CALL: get_ablumcover_info copies the name of a cover task, a folder row's or an
+ * album's, into the cover thread's 256 bytes. The next 160 are scratch the thread writes before it
+ * reads, then come its pointers. All 416 are kept, so a longer album title keeps the cached cover
+ * it is hashed into. */
+void ringnav_cover_name(char *out, const char *name) { tk_snprintf(out, 416, "%s", name); }
 
 /* Stock's three libpng routines call _setjmp and never test what it returns: the reader for an
  * embedded PNG (0x5ccf8c, under toolsGetAlbumCover), and toolsGrayPngConvRgbPng (0x5cf74c), which
@@ -587,15 +613,17 @@ void build_art(const job_t *j) {
     art_path(dst, j->key, "");
     art_path(tmp, j->key, ".tmp");
     unsigned kills = ff_kills, left = FF_WAIT_MS; /* the album's every ffmpeg, so a join's wait */
-    if (album_art(j->track, tmp, j->shared, &left) && !rename(tmp, dst)) {
-        sync_file(dst); /* its size too: an empty file is the no-art marker */
+    if (album_art(j->track, tmp, j->shared, &left)) {
+        if (rename(tmp, dst))
+            unlink(tmp); /* the picture exists: retry saving it on the next open */
+        else
+            sync_file(dst); /* its size too: an empty file is the no-art marker */
         return;
     }
     unlink(tmp);
     if (cf.cancel) return; /* stopped mid-album: no verdict, the next open retries */
-    /* No marker when an ffmpeg run meanwhile never reached its own exit (a refused fork, or killed:
-     * the kernel takes it first when memory runs out, #169; another thread's run counts too, a
-     * retry at worst) or storage is gone: the next open retries. */
+    /* Retry a refused fork, a kill (the kernel takes ffmpeg first when memory runs out, #169)
+     * or a failed rename in ff_wait. Another thread's run counts too, a retry at worst. */
     if (kills != ff_kills) {
         if (pod_value(POD_CF_ART_LOG) && !access(j->track, 0))
             crash_log("== cover flow art stopped\n", j->track);

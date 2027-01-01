@@ -16,7 +16,7 @@ class Flash:
     """The flash's files as a dict, and stock's toolsWriteConfig past its hook: it rewrites the file it is given in
     place, as stock does (a blank line or one with a NUL dropped, the key replaced or added in its section), or leaves
     it as `fault` says: ('keep', n) is a full /tmp or flash, only the first n bytes written. `during` is the flash
-    as stock's writer found it."""
+    as stock's writer found it. ('open', path, mode) is a refused fopen, ('close', path, mode) a failed fclose."""
     def __init__(self, fw, files, fault=None):
         self.files, self.fds, self.depth, self.events, self.fault = dict(files), {}, 0, [], fault
         self.during = {}
@@ -35,7 +35,7 @@ class Flash:
         fw.mock('fw_ftell', lambda f, *_: self.fds[f][1])
         fw.mock('fw_fwrite', self.append)
         fw.mock('fw_ferror', lambda f, *_: self.fault == ('read', self.fds[f][0]))
-        fw.mock('fw_fclose', lambda f, *_: self.fds.pop(f) and 0)
+        fw.mock('fw_fclose', self.close)
         fw.mock('fw_rename', self.rename)
         fw.mock('fw_unlink', lambda path, *_: self.files.pop(name(path), None) and 0)
 
@@ -87,21 +87,27 @@ class Flash:
         self.files[path] = new[:self.fault[1]] if isinstance(self.fault, tuple) and self.fault[0] == 'keep' else new
         return 0
 
-    def open(self, path, *_):
-        path = name(path)
+    def open(self, path, mode, *_):
+        path, mode = name(path), name(mode)
+        if self.fault == ('open', path, mode):
+            return 0
         if self.fault == 'open' and path.endswith('.new') or not any(
                 f == path or f.startswith(path + '/') for f in self.files):
             return 0
         handle = max(self.fds, default=4) + 1
-        self.fds[handle] = [path, 0]
+        self.fds[handle] = [path, 0, mode]
         return handle
+
+    def close(self, f, *_):
+        path, _at, mode = self.fds.pop(f)  # a failed fclose lets go of the file too
+        return -(self.fault == ('close', path, mode))
 
     def sync(self, fd, *_):
         self.events.append(('sync', self.fds[fd][0]))
         return -(self.fault == 'sync')
 
     def read(self, buf, size, count, f, *_):
-        path, at = self.fds[f]
+        path, at = self.fds[f][:2]
         data = self.files.get(path, b'')[at:at + size * count]  # a folder reads as nothing
         C.memmove(buf, data, len(data))
         self.fds[f][1] += len(data)
@@ -110,7 +116,7 @@ class Flash:
     def seek(self, f, offset, whence, *_):
         assert whence == 2
         at = len(self.files[self.fds[f][0]]) + offset
-        if at < 0:
+        if at < 0 or self.fault == 'seek' and at == self.fds[f][1]:  # back to the end, the last byte read
             return -1
         self.fds[f][1] = at
         return 0
@@ -180,10 +186,12 @@ LAST = WHOLE.rindex(b'KEY59=')  # where the file's last line starts
 
 @pytest.mark.parametrize('fault', ['copy', 'stock', 'open', 'sync', 'rename', ('keep', 0), ('keep', 4096),
                                    ('keep', LAST), ('keep', LAST + 6), ('keep', len(WHOLE) - 2),
-                                   ('read', INI), ('read', NEW)])
+                                   ('read', INI), ('read', NEW), ('open', INI, 'rb'), ('open', NEW, 'rb'),
+                                   ('close', INI, 'rb'), ('close', NEW, 'rb'), ('close', NEW, 'rb+')])
 def test_a_save_that_fails_leaves_the_file_as_it_was(fw, fault):
     """A copy that can't be made, stock's writer failing, a copy that isn't on the flash, comes out empty or is a
-    line short, is cut inside the last value, fails to read back, or a rename refused."""
+    line short, is cut inside the last value, fails to read back, or a rename refused. The same goes for a file that
+    can't be opened to compare the two, and for a close that fails."""
     assert fault != ('keep', 4096) or len(WHOLE) > 4096 + 300  # a page of it, lines short
     flash = Flash(fw, {INI: WHOLE}, fault)
     assert saved(flash) == -1
@@ -216,6 +224,16 @@ def test_a_save_drops_what_stocks_writer_does(fw, junk):
     assert flash.files == {INI: WHOLE.replace(b'BLUETOOTH=0', b'BLUETOOTH=1')}
 
 
+@pytest.mark.parametrize('section, value', [(b'S' * 254, b'1'), (b'S', b'1' * 254)])
+def test_a_section_or_entry_one_byte_too_long_cannot_replace_the_file(fw, section, value):
+    flash = Flash(fw, {INI: WHOLE})
+    assert flash.save(INI.encode(), section, b'K', value) == -1
+    assert flash.files == {INI: WHOLE} and not flash.fds and not flash.depth
+    section, value = section[:253], value[:253]
+    assert flash.save(INI.encode(), section, b'K', value) == 0
+    assert flash.files == {INI: WHOLE + b'[' + section + b']\nK=' + value + b'\n'}
+
+
 def test_a_last_line_without_its_newline_is_a_line(fw):
     """Stock's default config.ini ends "NAVHIDE=0": a copy without that line is a line short."""
     whole = b'[SYSSET]\nBLUETOOTH=0\nWHEELMODE=0\nNAVHIDE=0'
@@ -238,9 +256,10 @@ def test_a_save_after_a_last_line_without_its_newline(fw, whole, expected):
     flash = Flash(fw, {INI: whole})
     assert saved(flash) == 0 and flash.files == {INI: expected}
     assert flash.depth == 0 and not flash.fds
-    flash = Flash(fw, {INI: whole}, 'append')
-    assert saved(flash) == -1 and flash.files == {INI: whole}
-    assert flash.depth == 0 and not flash.fds
+    for fault in 'append', 'seek':
+        flash = Flash(fw, {INI: whole}, fault)
+        assert saved(flash) == -1 and flash.files == {INI: whole}, fault
+        assert flash.depth == 0 and not flash.fds
 
 
 @pytest.mark.parametrize('operation', ['fseek', 'ftell', 'fread'])
@@ -265,6 +284,28 @@ def test_a_long_line_broken_in_two_is_refused(fw):
         return 0
     fw.mock('stock_config_write_trampoline', split)
     assert saved(flash) == -1 and flash.files == {INI: whole}
+
+
+@pytest.mark.parametrize('whole, line, wrong', [
+    (b'[SYSSET]\nBLUETOOTH=0\nWHEELMODE=0\n', b'BLUETOOTH=1', b'BLUETOOTH=3'),
+    (b'[SYSSET]\nBLUETOOTH=0\nWHEELMODE=0\n', b'WHEELMODE=0', b'WHEELMODE=1'),
+    (b'[OTHER]\nA=1\n', b'[SYSSET]', b'[SYSSED]'),
+    (b'[OTHER]\nA=1\n', b'BLUETOOTH=1', b'BLUETOOTH=3'),
+], ids=['value', 'other setting', 'new section', 'value in a new section'])
+def test_a_copy_with_one_wrong_character_is_refused(fw, whole, line, wrong):
+    """The copy has all its lines, each as long as it should be, but in the file's place it would change a setting the
+    user didn't touch, or lose the one being saved."""
+    flash = Flash(fw, {INI: whole})
+    assert saved(flash) == 0 and line in flash.files[INI]
+    flash = Flash(fw, {INI: whole})
+
+    def damage(path, *args):
+        flash.stock(path, *args)
+        flash.files[NEW] = flash.files[NEW].replace(line, wrong)
+        return 0
+    fw.mock('stock_config_write_trampoline', damage)
+    assert saved(flash) == -1 and flash.files == {INI: whole}
+    assert 'rename' not in [event[0] for event in flash.events] and not flash.fds and not flash.depth
 
 
 def test_an_empty_file_takes_a_save(fw):

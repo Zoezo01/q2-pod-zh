@@ -36,6 +36,13 @@ def test_the_wheel_waits_for_a_sliding_page(fw, keys):
     assert keys(KEY_NEXT) == STOP and ui.clicks == []
 
 
+def test_the_wheel_waits_while_a_finger_is_down(fw, keys):
+    ui = Ui(fw)
+    slider_window(ui)
+    fw.mock('window_manager_get_pointer_pressed', lambda *_: 1)
+    assert keys(KEY_NEXT) == STOP and ui.clicks == []
+
+
 def test_centre_goes_back_from_a_setting_once_no_second_press_comes(fw, keys, stock_bytes):
     ui = Ui(fw)
     slider_window(ui)
@@ -69,6 +76,20 @@ def test_a_pending_centre_does_nothing_while_the_page_slides(fw, keys):
     ui.animating = 1
     ui.fire('setting_edit__edit_single')
     assert not fw.calls('navigator_back')
+
+
+@pytest.mark.parametrize('why', ['locked', 'finger'])
+def test_a_pending_centre_does_nothing_once_locked_or_under_a_finger(fw, keys, why):
+    ui = Ui(fw)
+    slider_window(ui)
+    keys(KEY_CENTER)
+    C.c_ubyte.from_address(O['KEY_LOCKOUT']).value = 8  # stock's lockout after the centre key
+    if why == 'locked':
+        fw.var('g_lockscreen_pageflag', C.c_ubyte).value = 1
+    else:
+        fw.mock('window_manager_get_pointer_pressed', lambda *_: 1)
+    ui.fire('setting_edit__edit_single')
+    assert not fw.calls('navigator_back') and C.c_ubyte.from_address(O['KEY_LOCKOUT']).value == 8
 
 
 def quick_window(ui, value=50, lo=10, hi=100, visible=1):
@@ -193,6 +214,30 @@ def test_a_side_button_drops_a_pending_centre(fw, keys):
     for timer in ui.due('setting_edit__edit_single'):
         ui.fire(timer=timer)
     assert field(top) == 1
+
+
+def accent_window(ui):
+    """A window holding the Custom accent editor, accent_editor pointing at it."""
+    top = ui.window('accent_page')
+    ui.fw.var('accent_editor', C.c_void_p).value = top.add(W(ui, 'view', 'editor')).p
+    return top
+
+
+def test_a_page_over_the_accent_editor_keeps_its_own_wheel_and_centre(fw, keys):
+    ui = Ui(fw)
+    accent_window(ui)
+    slider_window(ui)  # over it
+    assert keys(KEY_NEXT) == STOP and ui.clicks == [(b'img_add', EVT_CLICK)]
+    centre(ui, keys)
+    assert len(fw.calls('navigator_back')) == 1
+
+
+def test_a_side_button_on_the_accent_editor_is_stocks_and_leaves_a_pending_centre(fw, keys):
+    ui = Ui(fw)
+    top = accent_window(ui)
+    keys(KEY_CENTER)
+    assert keys(KEY_FWD_BTN, 10) == 0 and len(fw.calls('stock_keyup_trampoline')) == 2  # the Centre's release and this one
+    assert ui.due('setting_edit__edit_single') and field(top) == 0
 
 
 @pytest.mark.parametrize('at, page, want', [(0, 1, 3), (2, 1, 3), (4, 0, 0), (3, 1, 3), (1, 0, 1)])
@@ -451,6 +496,18 @@ def test_a_twelve_hour_drag_keeps_the_hours_half(fw, keys, classic):
     assert index(top, 'tselector_hour') == 20 and field(top) == 3
 
 
+@pytest.mark.parametrize('start, to', [(21, 14), (9, 2)])  # PM, AM
+def test_a_twelve_hour_drag_inside_its_half_stays_where_it_landed(fw, keys, classic, start, to):
+    ui = Ui(fw)
+    fw.mock('stock_manualtime_trampoline', lambda *_: 0)
+    top, _ = open_time(fw, ui, at=(4, 2, 4, start, 5))
+    hour = top.find(b'tselector_hour')
+    hour.int(SELECTOR_INDEX, to)
+    ui.emit(hour, EVT_VALUE_CHANGED)
+    assert index(top, 'tselector_hour') == to and field(top) == 3
+    assert not fw.calls('text_selector_set_selected_index')  # a write during the selector's own drag would fight the finger
+
+
 @pytest.mark.parametrize('name, to', [('tselector_day', 5), ('tselector_min', 40), ('tselector_month', 0)])
 def test_a_drag_of_another_field_leaves_the_hour(fw, keys, classic, name, to):
     ui = Ui(fw)
@@ -480,6 +537,16 @@ def test_a_swipe_alone_changes_no_field(fw, keys, classic):
     top.ints[b'_edit_field'] = 1
     ui.emit(top.find(b'slide_view'), EVT_VALUE_CHANGED)
     assert field(top) == 1
+
+
+def test_minimal_leaves_stocks_set_date_and_time_page_alone(fw):
+    Config(fw, THEME=b'0')
+    ui = Ui(fw)
+    fw.mock('stock_manualtime_trampoline', lambda *_: 7)
+    top = time_window(ui)
+    title = top.add(W(ui, 'view', 'view_navbar')).add(W(ui, 'label', 'title'))
+    assert fw.fn('ringnav_manualtime', C.c_int, C.c_void_p, C.c_void_p)(top.p, None) == 7  # what stock's init returned
+    assert ui.handlers == [] and title.utf8 is None  # no selector followed, no date for a title
 
 
 def test_the_page_closing_forgets_it(fw, keys, classic, st):

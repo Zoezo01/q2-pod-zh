@@ -86,6 +86,14 @@ def test_an_exported_playlist_s_file_name_is_one_fat_takes(fw):
         assert out.value == b'/mnt/mmc/_explaylist_data/' + file + b'.m3u'
 
 
+def test_an_export_is_on_the_card_before_it_is_said_to_be(fw):
+    log = []
+    fw.mock('exportPlayList', lambda *a: log.append(a[:3]) or -2)
+    fw.mock('fw_system', lambda cmd, *_: log.append(C.string_at(cmd)) or 0)
+    assert fw.fn('ringnav_export', C.c_int, C.c_int, C.c_void_p, C.c_void_p)(1, 0x10, 0x20) == -2  # stock's own result
+    assert log == [(1, 0x10, 0x20), b'sync']
+
+
 def test_quad(fw):
     quad = fw.fn('playlist_art__quad', C.c_uint, C.c_uint, C.c_uint)
     cells = {k: [quad(k, i) for i in range(4)] for k in (1, 2, 3, 4)}
@@ -416,6 +424,7 @@ def playlist_db(path, rows):
 
 
 def work(fw):
+    fw.mock('cf_syscall', lambda *_: -1)  # leave the worker's priority alone
     fw.fn('playlist_art__pl_worker', C.c_void_p, C.c_void_p)(None)
 
 
@@ -536,6 +545,116 @@ def test_a_picture_arriving_during_collection_and_an_existing_collage_win(fw, tm
     assert [card.files.get(p) for p in paths] == [b'', None, b'collage', b'']
 
 
+def ffmpeg(fw, end):
+    """Each ffmpeg forked runs to its own exit; end() gives its wait status."""
+    fw.mock('fw_fork', lambda *_: 1234)
+    def wait(pid, status, *_):
+        C.c_int.from_address(status).value = end()
+        return pid
+    fw.mock('fw_waitpid', wait)
+
+
+def own_picture(fw, card, w=640, h=480, title='3'):
+    """Playlist 3's own picture, a PNG whose header says w x h: its path, and its art files' name without a suffix."""
+    path = f'/mnt/mmc/_explaylist_data/{title}.png'
+    card.files[path] = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', w, h)
+    def stat(version, name, st, *_):
+        if card.name(name) != path:
+            return -1
+        words = (C.c_uint * 36).from_address(st)
+        words[5], words[12], words[16] = 0o100644, 24, 42
+        return 0
+    fw.mock('fw___xstat', stat)
+    key = fw.fn('playlist_art__picture', C.c_uint, C.c_char_p, C.c_void_p)(title.encode(), C.create_string_buffer(600))
+    return path, f'{ART}/plc_3_{key:08x}'
+
+
+@pytest.mark.parametrize('lost', ['worker', 'card'])
+def test_losing_a_card_or_stopping_mid_album_leaves_no_marker(fw, lost):
+    pl, _, card = waiting(fw, 3)
+    paths = ['/a/one.flac', '/b/two.flac', '/c/three.flac']
+    for path in paths:
+        card.files[path] = b'song'
+    batch = songs(fw, [(str(i), path) for i, path in enumerate(paths)])
+    made = []
+
+    def extract(track, dst, *_):
+        made.append(card.name(track))
+        card.files[card.name(dst)] = b'cover'
+        if len(made) == 1:
+            return 1
+        if lost == 'worker':
+            pl.cancel = 1
+        else:
+            del card.files[ART]
+        return 0
+
+    fw.mock('toolsGetAlbumCover', extract)
+    fw.mock('fw_fork', lambda *_: -1)
+    four = fw.fn('playlist_art__four', C.c_int, C.c_void_p, C.c_char_p, C.c_uint)
+    assert not four(C.byref(batch), f'{ART}/pl_3'.encode(), 0)
+    assert made == paths[:2] and not any(name.startswith(ART + '/') for name in card.files)
+
+
+@pytest.mark.parametrize('w, h', [(0, 480), (640, 0)])
+def test_a_picture_with_no_width_or_height_gives_way_to_the_2x2_without_an_ffmpeg(fw, tmp_path, w, h):
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(3, '/a')])
+    _, _, card = waiting(fw, 3)
+    _, at = own_picture(fw, card, w, h)
+    real_sqlite(fw, path)
+    ffmpeg(fw, lambda: 1 << 8)
+    work(fw)
+    key = fnv1a(b'/a\0')
+    assert not fw.calls('fw_fork')
+    assert card.files[at + '.jpg'] == card.files[f'{ART}/pl_3_{key:08x}.jpg'] == b''
+
+
+@pytest.mark.parametrize('meanwhile', ['nothing', 'gone unread', 'stopped', 'picture gone', 'folder gone'])
+def test_only_a_picture_ffmpeg_refuses_is_marked_not_one_gone_or_stopped_meanwhile(fw, tmp_path, meanwhile):
+    """An empty file keeps a picture ffmpeg refuses from being tried at every ask. A picture gone before its header
+    is read or while ffmpeg runs, the art folder gone, or a stop (here just as ffmpeg finishes the picture) says
+    nothing against it: no file of its art is left, so a later ask tries it again."""
+    path = tmp_path / 'database.db'
+    playlist_db(path, [(3, '/a')])
+    pl, _, card = waiting(fw, 3)
+    src, at = own_picture(fw, card)
+    real_sqlite(fw, path)
+    gone = {'picture gone': src, 'folder gone': ART}
+    def end():
+        if meanwhile == 'stopped':
+            pl.cancel = 1
+            card.files[at + '.tmp.jpg.ff'] = b'jpg'
+            return 0
+        if meanwhile in gone:
+            del card.files[gone[meanwhile]]
+        return 1 << 8
+    ffmpeg(fw, end)
+    fw.mock('toolsThumbSpecCover', lambda big, small, *_: card.files.__setitem__(card.name(small), b'small') or 1)
+    if meanwhile == 'gone unread':
+        del card.files[src]
+    work(fw)
+    assert len(fw.calls('fw_fork')) == (meanwhile != 'gone unread')
+    left = {name: data for name, data in card.files.items() if name.startswith(at)}
+    assert left == ({at + '.jpg': b''} if meanwhile == 'nothing' else {})
+
+
+@pytest.mark.parametrize('fails', ['thumbnail', '_s.jpg', '.jpg'])
+def test_art_whose_small_copy_or_name_fails_leaves_no_file(fw, fails):
+    """The big file's name means both sizes are there. When the small copy can't be made, or either can't take its
+    name, neither size stays on the card, nor a temporary file to take its space."""
+    at = f'{ART}/pl_3_00000001'
+    card = Card(fw, {ART: b'', at + '.tmp.jpg': b'2x2'})
+    def thumbnail(big, small, *_):
+        card.files[card.name(small)] = b'small'  # stock leaves a part of one it fails
+        return fails != 'thumbnail'
+    fw.mock('toolsThumbSpecCover', thumbnail)
+    ffmpeg(fw, lambda: 1 << 8)
+    fw.mock('fw_rename', lambda old, new, *_: -1 if card.name(new) == at + fails else card.rename(old, new))
+    publish = fw.fn('playlist_art__publish', C.c_int, C.c_char_p, C.c_void_p)
+    assert publish(at.encode(), C.byref(C.c_uint(10000))) == 0 and card.files == {ART: b''}
+
+
 def test_the_card_fills_after_the_first_job_of_a_shared_read(fw, tmp_path):
     path = tmp_path / 'database.db'
     playlist_db(path, [(0, '/a'), (1, '/b')])
@@ -547,6 +666,25 @@ def test_the_card_fills_after_the_first_job_of_a_shared_read(fw, tmp_path):
     real_sqlite(fw, path)
     work(fw)
     assert pl.cancel and pl.done == 1 and jobs[0].read and not jobs[1].read and len(card.files) == 2
+    fw.fn('playlist_art__playlist_art_poll', None)()
+    assert not fw.calls('fw_pthread_create')  # no worker again and again on a full card
+    assert (pl.total, pl.cancel) == (0, 0)  # the second job is dropped, and a later ask starts afresh
+
+
+@pytest.mark.parametrize('asked', ['playlist', 'refresh'])
+def test_an_ask_as_the_worker_ends_starts_another(fw, asked):
+    """A worker that found nothing left counts as running until the poll joins it, so an ask in between starts none.
+    The poll does, or the playlist would stay without its art, or the list without its songs, until asked again."""
+    pl = fw.var('playlist_art__pl', Pl)
+    pl.running = pl.idle = 1
+    if asked == 'playlist':
+        fw.fn('playlist_art__pl_queue', None, C.c_int, C.c_char_p, C.c_uint)(3, b'3', 2166136261)
+    else:
+        fw.fn('playlist_art_refresh', None)()
+    assert not fw.calls('fw_pthread_create')
+    fw.fn('playlist_art__playlist_art_poll', None)()
+    assert len(fw.calls('fw_pthread_join')) == len(fw.calls('fw_pthread_create')) == 1
+    assert (pl.total, pl.want_lists) == ((1, 0) if asked == 'playlist' else (0, 1))  # the ask, kept for it
 
 
 @pytest.mark.parametrize('cds, length, reads', [((0, 1), 3000, 3), ((0,), 4100, 1), ((0, 1), 4100, 3)])

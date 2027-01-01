@@ -1,5 +1,145 @@
 # Changelog
 
+- **2.1.7**:
+  - With **Smart Width** on **Auto**, use **Playback → DSE → Auto Width Bias** to narrow or widen the sound as you listen. Studio and Spatial remember separate settings. Choose **0** for the original sound.
+  - Save **Auto Width Bias** with an EQ under **Advanced → Presets → Save editor preset**. Choose **Keep current** to leave the bias alone when you recall the EQ.
+  - Browsing the library and stepping through large queues take less work per song.
+  - Scanning song lengths uses less memory for albums with several CUE tracks in one file.
+  - **Memory Playback** reads long saved queues in larger chunks at startup.
+  - **Smart Width** keeps the backing steadier under sharp hits and moving echoes. In **Spatial**, **Dynamics Auto** adds less treble to already bright hits.
+  - **Bluetooth** stays on when the connection drops just as the other device starts to play.
+  - A damaged request to **DLNA** no longer closes the player's screens.
+  - Pressing **Return** from an album's songs keeps the album names and covers in place as the list or grid slides back. The album you opened stays selected, including on an artist's page.
+  - A very long time in an **.lrc** or **CUE** file, or in lyrics found online, no longer crashes the Q2.
+  - With **Blur** on, Split Home no longer flickers when the status bar and the page use different colours.
+  - A damaged song file no longer stops the player where it says how many samples to skip.
+  - A **DSF** song cut short by a stopped copy no longer crashes the player at its end.
+  - A nearby **Wi-Fi** network with unusual settings no longer crashes the Q2 while it scans.
+  - An **SACD** image with more than 32 tracks plays its first 32, and one that ends before its contents is reported as unreadable. Both crashed the player.
+  - A damaged message to **SyncLink**, or a connection lost at the wrong moment, no longer crashes the Q2.
+  - **Export Playlists** waits for writes to finish before showing the result.
+  - The **AirPlay** receiver now runs under the card-app account with audio access.
+  - If a folder cannot be read, the Q2 keeps the saved queue and favourites on the card for another try.
+  - Songs with very long file names can use the folder's cover without interrupting playback.
+  - **SyncLink** and the Q2's playlist reader now accept only filenames ending in `.m3u` or `.m3u8`, in any letter case.
+  - Two songs joined in one **FLAC** file no longer stop the player where they meet. The first plays, then the queue goes on.
+  - An artist, album or genre name of any length from a **SyncLink** app no longer crashes the Q2.
+  - On cards mounted for apps, **Wi-Fi Transfer** now runs with the same permissions as a card app.
+  - A half-sent or oversized request from a device on your network no longer stops the **AirPlay** receiver or fills the memory.
+  - `q2-crash.log` no longer holds web addresses. An online song's address can include a login to the server it plays from.
+  - A sound packet that says it holds too many samples no longer stops the **AirPlay** receiver.
+  - Damaged song information from a device on your network no longer stops the **AirPlay** receiver.
+  - A damaged reply from an online service no longer crashes the Q2.
+  - A damaged DSDIFF, FLAC, Ogg, Opus, WavPack or M4A file no longer stops **Update Library** or restarts the Q2 each time it is scanned.
+  - **Tidal Cache** saves the size to the card before you remove it. If the new size is active but the save is unconfirmed, press again to retry.
+  - A sender with a sound format the **AirPlay** receiver can't play is refused. The receiver used to stop.
+  - Stepping **Tidal Cache** past a smaller size no longer deletes downloads when a song is saved at that moment.
+  - A damaged name query on your network no longer stops the **AirPlay** receiver.
+  - An online cover over 16 MB is not loaded. One sent over **DLNA** could fill the Q2's memory.
+  - Changing a **DLNA** queue from QQ Music while the Q2 is still working on the last change no longer crashes it.
+  - Opening a **Tidal** list while the one before it still loads no longer mixes their songs.
+  - A **SyncLink** app that asks for rows outside a list gets none. It could crash the Q2.
+  - In glass themes, **Quick Settings** leaves the page visible around its corners. **Return** and **More** on Centred Now Playing sit farther inside the bezel and keep their glass backgrounds even with custom icons.
+  - Now Playing artwork keeps moving while you adjust the volume. Centred themes can use `playing icons slide` to move the heart, play mode and track labels with the artwork.
+- **2.1.6**:
+  - Opening large song lists and updating the library use less CPU time, especially for songs without CUE sheets.
+  - Scanning song durations uses less memory. If memory runs low, opening Long Songs again retries missing lengths.
+  - Saving a large queue takes fewer passes through the list. Both saving and restoring can finish with less free memory.
+  - With **Wheel Typing**, turning to the next key keeps the text cursor in place. The cursor appears to the left of the last letter you type in Arabic or Persian.
+  - After five seconds on pause, the Q2 suspends Bluetooth audio and keeps your headphones connected. Play starts a fresh stream. Short pauses and track changes keep the stream open. AAC uses the same timing as 2.1.3.
+  - A scrobble log cut short by a power loss, or saved on a computer without its last line break, no longer costs you the next listen.
+  - Leaving **Wi-Fi Transfer** on the Q2 stops uploads still in progress.
+  - In **EQ → Advanced → Presets → Save editor preset**, save **Studio**, **Spatial** or **Presets Off** with each EQ. **Keep current** leaves the DSE preset alone. The editor and shortcut now call Realistic Surround **DSE**.
+  - Under **Lock Screen → At a Glance**, **Slider** is now **Style**. Choose **Glass** for a translucent slider, larger clock and song text, and a soft shade behind the clock over a picture. **Flat** stays the default. **Off** is now **No Slider**. Your saved choice carries over.
+  - When you switch **At a Glance** to the picture or large clock, the cover and title no longer flash over it when the song changes.
+  - **At a Glance** now shows the Arabic unlock prompt with joined letters in the correct reading order.
+- **2.1.5**:
+  - **Diamond Sound Engine (DSE)**
+    - In [**Playback → DSE**](https://diamondbond.github.io/q2-pod/guide/#dse), **Presets** replaces **Room**. Choose **Presets → Off** to use **Smart Width**, **Dynamics** and **Spectral Contrast** without a room. If you had **Room** set to **Off**, it stays off.
+    - New players start with **DSE** off and **Spatial** selected. Spatial uses **Smart Width Auto**, **Dynamics Auto** and **Spectral Contrast Full range**. **Studio** is the reference setting with **Smart Width Auto**, **Dynamics Off** and **Spectral Contrast Off**.
+    - Tap **DSE** on the **DSP Panel** to compare presets. Hold it to open settings. With **Presets** set to **Off**, the tile reads **On** while DSE is active.
+    - **Smart Width Auto** keeps vocals centred. **Dynamics Auto** brings out softer drum hits and eases off on stronger ones. Spatial adds less reverb when notes already linger.
+    - **Smart Width Auto** locks the width slider but keeps your manual setting. Turning on or resuming DSE switches off **Mono Audio** and **Night Listening**.
+    - **Studio** and **Spatial** keep closely spaced notes steadier and centred vocals more even between ears. The last reflections fade out at a natural stop, and 44.1 kHz tracks retain more treble.
+    - Selecting Studio or Spatial loads its settings and keeps your manual width. If you turn **Dynamics** off in **Spatial**, it stays off when you return. Nearby bass notes and centred harmonies produce fewer extra tones.
+    - **Dynamics Auto** keeps closely spaced bass and high notes steady while preserving the attack of repeated notes, kicks and cymbal hits.
+    - **Studio** and **Spatial** keep stereo width and attack timing more consistent between 44.1 and 48 kHz. **Crossfade** keeps the −1 dBTP target when mixing DSE tracks.
+    - **Studio** and **Spatial** produce fewer extra tones when sustained notes play on opposite sides, even with strong bass overtones or wider gaps between notes.
+    - Centred vocals and instruments keep a more even level through the midrange and treble in **Studio** and **Spatial**. Spatial also smooths the upper midrange with **Spectral Contrast** on or off.
+    - **Smart Width Auto** keeps more of the backing spread in Studio when a delayed vocal plays above it.
+    - Mono tracks keep a similar playback level to stereo tracks with DSE on.
+    - A missing or damaged DSE room file no longer makes playback jump in volume.
+  - **Playback and controls**
+    - **Bluetooth AAC** keeps audio timestamps continuous across pauses to prevent silence when you resume from your earbuds.
+    - If an online song stalls after a seek, the player stays open while it waits for data. You can still stop or skip the song.
+    - In an album or **Library → Songs**, turn the wheel up from the first song to select **Play All**.
+    - From settings opened via **Quick Settings** or the **DSP Panel**, hold **Return** to go back to Now Playing or Home.
+    - Playback buttons now control the player you have open. Switching to **AirPlay** mid-crossfade keeps both songs playing without headphone effects.
+    - Changes to EQ, **Mono Audio** and **Swap L/R** sound smoother during playback.
+    - Optimised the **EQ and DSP engine** to reduce CPU use across EQ filters and live edits, peak limiting, stereo widening, Studio and Spatial, Crossfeed, Night Listening, crossfades and AirPlay.
+    - **EQ presets** can save both Auto modes. Keep your old presets and settings backup if you plan to downgrade.
+  - **Themes, apps and fixes**
+    - Card themes can adjust how much album art shows through blurred backgrounds on Now Playing, Split Home and Cover Flow.
+    - Card themes can hide the play/pause icon over album art and still let you tap the art to control playback.
+    - Glass menus and controls fit inside the rounded corners. [Dial 4](https://github.com/DiamondBond/q2-pod-themes/releases/tag/dial-4) adds six accents and a spinning album cover.
+    - The **App Store** adds [Calories](https://github.com/lampsonlnguyen/q2-calories), [Audiobookshelf](https://github.com/mkitza/q2-audiobookshelf), [YouTube Music](https://github.com/jgalvez21/q2-ytmusic) and [Charades](https://github.com/lampsonlnguyen/q2-charade).
+    - Fixed issues with setup, language downloads, app removal, Smart Wi-Fi, missing artwork, radio favourites and scrobble uploads.
+  - **Tests**
+    - Expanded coverage for playback, the library, playlists, artwork, controls, themes, settings, apps and online services.
+- **2.1.4**:
+  - **Diamond Sound Engine (DSE)**
+    - **Realistic Surround** and **Listening Room** have moved from **Playback → Channels** to [**Playback → DSE**](https://diamondbond.github.io/q2-pod/guide/#dse), just below **Volume**. Turn on **DSE** and choose a **Room**. You can change rooms even when DSE is off or paused.
+    - Choose **Studio** (default) for a focused nearfield sound or **Spatial** for more depth and ambience. Upgrading from 2.1.3 maps both **DSE X** and **DSE 1.0** to Studio. Saved DSE Pro selections also open in Studio. DSE Field becomes Spatial. See the [Studio and Spatial measurement report](https://diamondbond.github.io/q2-pod/dse/studio-and-spatial.html).
+    - DSE starts **Off** with **Studio** and **Full range** selected. Studio and Spatial start with **Dynamics Low**. The first time you turn on DSE, it sets **Stereo Width** to **115%** and **Smart Width** to **On** unless you’ve already saved a choice for that setting. Both choices carry across rooms, Crossfeed and DSE Off. See the [recommended DSP pipeline](https://diamondbond.github.io/q2-pod/guide/#dsp).
+    - With DSE on and **Room** set to **Off**, you skip the speakers and reflections but keep 6 dB of headroom, width, dynamics and Spectral Contrast. Turning DSE off restores your usual Dynamics setting.
+    - **Channels** and **DSE** share one **Stereo Width** slider. Turn the wheel or drag to preview changes from 50% to 150% in 5% steps. If you seek during a width change, playback resumes at the selected width.
+    - In **Studio** and **Spatial**, **Smart Width** keeps the centre steady and limits extra widening in the treble.
+    - With DSE on, **Smart Width** responds faster after silence and when stereo backing joins a centred sound. It adjusts more gently during sustained passages.
+    - **Stereo Width** keeps vocals closer to their original level when there’s headroom. With DSE off, **Smart Width** adapts to the recording’s stereo separation and backs off extra widening on peaks.
+    - With **Smart Width** off, widening preserves loud peaks in the centre. With DSE off, **Smart Width** keeps the first sound after silence in its original position.
+    - **Spectral Contrast** adds small peaks and dips from 2.5 to 20 kHz with **Full range** or up to 7.075 kHz with **Presence only**. DSE remembers your choice, including **Off**.
+    - On the **DSP Panel**, tap **DSE** to resume your selection or switch between Studio and Spatial. With Room off, the tile reads **On**. Tap it for Studio. Switch DSE off in **Playback → DSE** or with **Toggle Surround**.
+    - Room changes fade through silence to prevent a burst of unprocessed audio. Switching to **Crossfeed** pauses DSE. The two effects blend directly during the switch.
+    - **DSE** uses about 104 KiB less memory at 88.2 and 96 kHz, 53 KiB less at 176.4 and 192 kHz and 3 KiB less at the other supported rates.
+  - **Playback, EQ and Bluetooth**
+    - **DSE** plays the last few milliseconds of a song when the queue ends, the next track changes sample rate or the next FLAC changes bit depth. Seeking, skipping or restarting playback clears the previous EQ cut and Night Listening boost.
+    - **Crossfade** plays short tracks in order, avoids sudden level changes with boosted EQ and filters out stray tones when sample rates change. Mono Left and Right still pick the correct side after you switch Swap L/R.
+    - Changing **Mono Audio** during **Crossfade** also switches the end of the outgoing song to Both, Left or Right.
+    - Turning off **EQ** during **Crossfade** no longer clips peaks already boosted by EQ. Removing a band in **Advanced EQ** avoids a click.
+    - **Advanced EQ** keeps loud peaks under control even when several bands boost the same frequency by the maximum amount.
+    - **Bluetooth** no longer replays a fragment of an earlier song after a short track at the headphones’ sample rate.
+    - **Bluetooth AAC** keeps packet numbers consecutive when you resume music, so a long pause no longer looks like lost audio to your headphones.
+    - If the audio format changes unexpectedly during a track, **EQ**, **Crossfeed**, **DSE** and **Crossfade** no longer replay a fragment of the earlier sound.
+  - **Library and queue**
+    - **Update Library** now picks up edits to CUE tracks even when only the track or disc number changes.
+    - Previewing the first CUE chapter of an audiobook keeps your place in the whole file. **Resume** skips a jump if the chapter is missing from the list or the book is now too short.
+    - **Ratings** keeps the previous card copy if an export runs out of memory and retries failed writes. If the card copy changes during import, the Q2 checks it again before removing favourites or saving ratings.
+    - **Most Played** and the scrobble log now count repeats of 31- and 32-second songs separately. A podcast or audiobook between two short listens to a song keeps those listens separate.
+    - When the Q2 can’t check a song on the card, **Memory Playback** keeps the saved queue for the next startup and **My Fav** leaves favourites in place.
+    - If a track appears twice in the queue, removing one copy from a card app keeps **Play Next** on the copy you picked. Removing the one you picked cancels that choice.
+    - **Import Playlists** keeps your existing playlist if the Q2 hits an error while reading or converting its replacement. Other files still import.
+  - **Settings, themes and apps**
+    - **Export Settings** now saves **Smooth Crossfade**, the DSE room and its mix settings, **Spectral Contrast**, **Show Action Covers** and each theme’s **Blur**, **Popup Blur**, **Full Cover** and **Blurred Background** choices.
+    - **Import Settings** keeps the preferences of themes missing from a backup. If you plan to go back to older firmware, keep a copy of your old backup. Older versions may reject a file with newer settings.
+    - In **Prism**, **Now Playing** shows the cover without an outline. The More, play mode and heart buttons have smoother edges.
+    - In **Classic**, **Now Playing** no longer shows solid strips around the tilted cover and under the progress bar when **Blur** is on.
+    - In **Carbon**, **Luminous 3** and other card themes with a thin progress bar, you can tap or drag just above or below the line to seek. This works with themes already on the card.
+    - **Split Home** updates the song title and artist as playback advances, even when the next song uses the same cover.
+    - When a theme sets **Light Mode**, the startup logo now matches its light or dark background. This also works with older themes installed as separate downloads.
+    - In the **App Store**, **UPDATE** now uses the same colour as the app name so it stays readable with a dark accent.
+    - The **App Store** now lists [YouTube](https://github.com/lampsonlnguyen/q2-youtube). After installing the card app, open **Streaming → YouTube** to search, stream audio or save songs for offline listening. No account is needed.
+- **2.1.3**:
+  - Turn on **Playback → Channels → Realistic Surround** to show **Listening Room**. **DSE X** is the default room, with a wider spread of reflections. Choose **DSE 1.0** for the original sound.
+  - **Prism**, **Neo**, **Dial**, **CD Noir**, **Vinyl Strobe**, **Cupertino** and **Cupertino Compact** each include both looks in one download. **Appearance → Light Mode** switches the colours and pictures immediately. Cupertino Compact’s **Wine** variant works in both modes. If you use the other half of a pair, such as **CD Discman** or **Prism Light**, choose the combined theme once.
+  - **Prism** now uses Classic Modern’s transitions and compact Cover Flow track list. Buttons show when they’re pressed, and text and controls are easier to read in Light Mode.
+  - Turn on **Playback → Crossfade** to see **Smooth Crossfade**. It eases the start and end of each fade without changing the overlap length. Off by default.
+  - If the ratings on the card change while the Q2 prepares its copy, it checks them again before saving.
+  - With **EQ** on, a damaged WAV file no longer silences the songs that play after it.
+  - If the song changes while you scrub on a streaming app’s **Now Playing**, the next song no longer jumps to the place you had reached. Starting a station also cancels the scrub.
+  - The **DSP Panel** matches Quick Settings in every theme. A control lights up while its effect is active, and an outline follows the wheel.
+  - A damaged FLAC file that is mostly zeros no longer holds up **Update Library**.
+  - **Import Playlists** keeps a playlist if its file on the card is blank or can’t be read.
+  - **Upload Scrobbles** keeps the listening log for another try if it can’t copy all the unsent listens.
 - **2.1.2**:
   - Added the **Diamond Sound Engine (DSE)** for headphones and IEMs. It joins **Realistic Surround**, **Smart Width** and **Dynamics** in one chain, with a neutral room and headroom for loud songs. **Realistic Surround** plays about 4 dB quieter, so turn the volume up a little. See the [white paper](https://diamondbond.github.io/q2-pod/dse/diamond-sound-engine.pdf).
   - **Appearance → Home Screen → Full Cover** fills the right side of Split Home with album art without changing Blur on Now Playing. The switch appears only on Split Home, in themes that support it, while **Blur** is on or the theme uses `material glass`. Each theme remembers your choice.
@@ -1474,9 +1614,9 @@
 
 - **1.2.5**: iPod: fix the remaining Library icon misalignment on Shuffle, Ratings, Most Played, Long Songs, Podcasts, Audiobooks, Photos, Books, Videos and Upload Scrobbles by matching the stock rows' compact position and height.
 
-- **1.2.4**: **Streaming → Configuration** sets the Tidal and Spotify download caches from 512 MB to 8 GB (2 GB by default; Spotify's needs q2-librespot v1.5), and **Stop Streaming Services** stops Spotify, Internet Radio and Tidal at once, so local music plays normally again. iPod: a short Return on Home first moves the selection to Now Playing; a second Return opens it. Shuffle Songs and a collection's Shuffle now play in a fixed shuffled order, so the hold menu's **Up Next** lists what follows. Coverflow, Photos and Books keep a short caption centred after a long one has scrolled. iPod: Display's **Shortcut** offers **Shuffle**, which opens the Library's Shuffle page. With the screen off, a quick double press of the centre button only wakes it instead of also opening the selected row. Podcasts and audiobooks remember a place for each of the last 512 files instead of 32. With Artists set to Album Artist, an album without an album artist tag stays under its artist instead of moving to Unknown Artist. iPod: with **Artist Albums: Coverflow**, an artist with more than one album ends with an **All albums** card that plays every album in Cover Flow order. iPod: the Library rows Q2 Pod adds (Shuffle, Ratings, Most Played, Long Songs) line their icons up with the stock rows. Spotify and Internet Radio search: Return while the keyboard is open, or OK on an empty box, goes back to the list instead of freezing the player or restarting it. **System settings → Power → Volume Guard** (off by default): with the screen off, the wheel ignores the first half turn in one direction, so a brush in a pocket or hand leaves the volume alone; keep turning and it changes as usual until the wheel rests.
+- **1.2.4**: **Streaming → Configuration** sets the Tidal and Spotify download caches from 512 MB to 8 GB (2 GB by default; Spotify's needs q2-librespot v1.5), and **Stop Streaming Services** stops Spotify, Internet Radio and Tidal at once, so local music plays normally again. iPod: a short Return on Home first moves the selection to Now Playing; a second Return opens it. Shuffle Songs and a collection's Shuffle now play in a fixed shuffled order, so the hold menu's **Up Next** lists what follows. **Memory Playback** saves the queue order for up to 999 tracks. Larger queues resume as they do on the original firmware. If the Q2 can’t rebuild the queue, it clears the old copy so it won’t return at startup. Coverflow, Photos and Books keep a short caption centred after a long one has scrolled. iPod: Display's **Shortcut** offers **Shuffle**, which opens the Library's Shuffle page. With the screen off, a quick double press of the centre button only wakes it instead of also opening the selected row. Podcasts and audiobooks remember a place for each of the last 512 files instead of 32. With Artists set to Album Artist, an album without an album artist tag stays under its artist instead of moving to Unknown Artist. **Scan specified folders** refreshes tags and CUE track details in place, even when the library is full. If the Q2 can’t read a file’s tags, it keeps the previous details. The button now reads **Scan**. The per-track **ReplayGain** option is now **Song**. iPod: with **Artist Albums: Coverflow**, an artist with more than one album ends with an **All albums** card that plays every album in Cover Flow order. iPod: the Library rows Q2 Pod adds (Shuffle, Ratings, Most Played, Long Songs) line their icons up with the stock rows. Spotify and Internet Radio search: Return while the keyboard is open, or OK on an empty box, goes back to the list instead of freezing the player or restarting it. **System settings → Power → Volume Guard** (off by default): with the screen off, the wheel ignores the first half turn in one direction, so a brush in a pocket or hand leaves the volume alone; keep turning and it changes as usual until the wheel rests.
 
-- **1.2.3**: While a shuffle is on, the Now Playing hold menu's **Up Next** lists the tracks that follow in the order they will play. Buttons Lock and the quick-settings lock tile bring back stock's **Buttons only** mode, which locks the buttons while the screen is off and leaves the wheel's volume working, alongside Everything and Volume only. Favorites shows each song by its title tag, as every other list does, instead of sometimes falling back to its file name (with its track number).
+- **1.2.3**: While a shuffle is on, the Now Playing hold menu's **Up Next** lists the tracks that follow in the order they will play. When you choose **Play Next** for several tracks, **Up Next** lists them together in playback order. Buttons Lock and the quick-settings lock tile bring back stock's **Buttons only** mode, which locks the buttons while the screen is off and leaves the wheel's volume working, alongside Everything and Volume only. Favorites shows each song by its title tag, as every other list does, instead of sometimes falling back to its file name (with its track number). Now Playing shows large, greyscale and indexed PNG covers and finds `cover.webp` and `folder.webp` beside the music. The startup logo uses URW Gothic with a centre button inside the O in POD.
 
 - **1.2.2**: Hold Play/Pause on Now Playing and choose **View Queue** to open the current queue using the wheel. Books now show a slim reading progress line below the page, adapted from [@maks112v's PR #3](https://github.com/maks112v/qpod/pull/3). **Spotify → Downloaded Tracks** and **Streaming → Tidal Downloads** replay tracks you've already played without Wi-Fi, from a 2 GB cache per service on the card; Spotify's needs q2-librespot v1.4, and signing out deletes that account's downloads. On a Spotify, Tidal or Internet Radio page, Play/Pause, Next and Previous control that service, even after the screen wakes. The status bar's play and pause icon follows Spotify, Internet Radio and Videos as it does local music. Spotify's cover updates by itself after a skip. FLAC files whose album artist is tagged **Album Artist** (as foobar2000 writes it) are now listed under that artist rather than Unknown Artist; run **Update Local Music** once to pick them up. Coverflow centres an album's tracks under its name, now in larger text.
 

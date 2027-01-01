@@ -28,6 +28,7 @@
  * card app's favdir isn't told of the new path, and 1-4 hearts and play counts, kept by the path's
  * hash, stay with the old one. */
 #include "navigation.h"
+#include "card_paths.h"
 #include "playlist_art.h"
 
 #define RP_CARD "/mnt/mmc/"
@@ -209,7 +210,11 @@ static int rp_read(void *db) {
     for (int i = 0; i < rp.n; ++i) {
         if (rp_cancelled()) return 0;
         rp_row_t *r = rp.rows + i;
-        r->missing = !strncmp(r->text, RP_CARD, sizeof RP_CARD - 1) && access(r->text, 0) != 0;
+        if (!strncmp(r->text, RP_CARD, sizeof RP_CARD - 1)) {
+            int present = card_present(r->text);
+            if (present < 0) return 0;
+            r->missing = !present;
+        }
         free(r->text), r->text = 0;
         rp.missing += r->missing;
     }
@@ -247,13 +252,16 @@ static void rp_match(const rp_hit_t *h) {
         if (same && m->same++ == 0) m->same_id = h->id, m->same_path = h->path;
     }
 }
-static void rp_flush(void) {
+static int rp_flush(void) {
     for (int k = 0; k < rp.nhits; ++k) {
         rp_hit_t *h = rp.hits + k;
-        if (!access(h->text, 0)) rp_match(h);
+        int present = card_present(h->text);
+        if (present < 0) return 0; /* skipping it could make another match look unique */
+        if (present) rp_match(h);
         free(h->text), h->text = 0;
     }
     rp.nhits = 0;
+    return 1;
 }
 
 static int rp_library_row(void *ctx, int n, char **v, char **c) {
@@ -289,7 +297,7 @@ static int rp_pages(void *db, int library, int (*row)(void *, int, char **, char
             tk_snprintf(sql, sizeof sql, RP_PLAYLIST_SQL, rp_table(), last, rp.cd, rp.cd, RP_PAGE);
         rp.page_rows = 0;
         if (sqlite3_exec(db, sql, row, 0, 0)) return 0;
-        if (library) rp_flush();
+        if (library && !rp_flush()) return 0;
         if (rp.page_rows < RP_PAGE) return 1;
         last = (unsigned)rp.page_last;
     }

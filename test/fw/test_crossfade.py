@@ -8,8 +8,9 @@ import struct
 import pytest
 
 import host
-from conftest import O, Deques, libc
+from conftest import O, POD, Deques, libc
 from test_misc import xf  # test_misc.py keeps the mirror
+from test_nav_painters import MINIMAL, click, playset, row, settings_page, switch
 
 XFADE, PRESS, MUTE, SWAP, MONO = '/tmp/q2xfade', '/tmp/q2press', '/tmp/q2mute', '/tmp/q2swap', '/tmp/q2mono'
 XF_STOPS = 16  # peq.h: the fade's ms in the low bits, the count of stops above, as the filter reads them
@@ -40,6 +41,10 @@ class Config:
         C.memmove(out, v + b'\0', len(v) + 1)
 
 
+class Feed(C.Structure):
+    _fields_ = [('value', C.c_int), ('unavailable', C.c_int)]
+
+
 class Shared:
     """The ints in tmpfs demo shares with hciplayer: made under `.tmp`, written whole, mapped and renamed
     into place. files: each renamed path's mapped cell, which reads as the file's zero until written; renamed:
@@ -54,7 +59,8 @@ class Shared:
 
     def open(self, path, *_):
         fd = 10 + len(self.made)
-        self.made[fd] = (C.string_at(path).decode(), C.c_int(0))
+        name = C.string_at(path).decode()
+        self.made[fd] = (name, Feed() if name == '/tmp/q2crossfeed.tmp' else C.c_int(0))
         return fd
 
     def rename(self, old, new, *_):
@@ -164,6 +170,36 @@ def test_another_albums_next_fades_by_the_saved_seconds_in_ms(fade):
     assert fade.fade(0) == 0  # written back to none, the file kept
 
 
+def test_smooth_only_changes_the_curve_of_an_eligible_fade(fw, mcl, low):
+    fade = Fade(fw, mcl, low, {'XFADE': 1, 'XFADESEC': 15, 'XFADESMOOTH': 1})
+    fade.load('A', 'A', 'B')
+    assert fade.fade(0) == 0 and not fade.shared.made
+    assert fade.fade(1) == 15000 | 0x4000  # XF_SMOOTH
+    fw.fn('pod_click', C.c_int, C.c_void_p, C.c_void_p)(POD['POD_XFADE_SMOOTH'], None)
+    assert fade.fade(1) == 15000
+
+
+def test_switching_crossfade_off_hides_the_curve_but_keeps_its_choice_and_counts_stops(fw, fade):
+    fade.load('A', 'B')
+    ui, win, view, settings, _ = settings_page(fw, MINIMAL, 'playset_page', 'scroll_view_playset',
+                                              XFADE=b'1', XFADESEC=b'7')
+    playset(fw, ui, view)
+    fw.fn('ringnav_audioset', C.c_int, C.c_void_p, C.c_void_p)(win.addr, None)
+    smooth = row(ui, view, 'Smooth Crossfade')
+    click(ui, smooth)
+    assert settings.written == [('XFADESMOOTH', 1)] and fade.fade() == 7000 | 0x4000
+    toggle = fw.fn('crossfade__toggle', C.c_int, C.c_void_p, C.c_void_p)
+    toggle(None, None)
+    assert not smooth.visible and fade.fade() == 0
+    fade.status = 1
+    assert fade.fade() == 1 << XF_STOPS
+    fade.status = 2
+    toggle(None, None)
+    assert smooth.visible and switch(smooth) == 'switch_on'
+    assert fade.fade() == (1 << XF_STOPS) | 7000 | 0x4000
+    assert len(fade.shared.renamed) == 1
+
+
 def test_the_fade_s_word_is_made_once_however_many_fades_follow(fade):
     """hciplayer maps the file once: made again under its name, a rename would put another inode in its place, and the
     player would read its old one. The word changes in the one file it has."""
@@ -183,10 +219,10 @@ def test_a_fade_an_earlier_demo_left_is_gone_before_the_player_can_map_it(fw, fa
     assert fade.fade(1) == 7000 and len(fade.shared.renamed) == 1  # this demo's, the one the player will map
 
 
-@pytest.mark.parametrize('path', [MONO, SWAP])
-def test_a_mono_or_swap_an_earlier_demo_left_is_gone_before_the_player_can_map_it(fw, fade, path):
-    """The player keeps the first file it maps, so an old one left Mono Audio and Swap L/R doing nothing."""
-    fade.shared.files[path] = C.c_int(0)
+@pytest.mark.parametrize('path', [MONO, SWAP, '/tmp/q2crossfeed', '/tmp/q2nightlisten'])
+def test_old_effect_settings_are_gone_before_the_player_can_map_them(fw, fade, path):
+    """The player keeps the first file it maps until the next track."""
+    fade.shared.files[path] = C.c_int(1)
     fw.fn('xfade_boot', None)()
     assert path not in fade.shared.files
 
@@ -781,6 +817,60 @@ def test_width_previews_the_wheel_and_touch_and_only_saves_on_close(fw):
     assert not page.config.written
     page.fire('page', DESTROY)
     assert page.config.written == [('STEREOWIDTH', 18)]
+
+
+@pytest.mark.parametrize('power, room, key', [
+    (1, 3, 'DSEFBIAS'), (1, 4, 'DSESTBIAS'), (1, 7, 'DSEDIRBIAS'), (0, 3, 'WIDTHBIAS'), (2, 4, 'WIDTHBIAS'),
+])
+def test_auto_bias_previews_every_step_and_saves_only_the_active_mix(fw, power, room, key):
+    from test_headset import BLUETOOTH
+    shared = Shared(fw)
+    fw.mock('mclGetOutputWay', lambda *_: BLUETOOTH)
+    page = opened(fw, 8, dict(SURROUND=power, DSEXROOM=room, CROSSFEED=2, WIDTHMODE=2, STEREOWIDTH=9, **{key: 21}))
+    assert page.text[page.title] == 'Auto Width Bias' and page.label() == '0'
+    base = (31 << 3) | 256
+    if power == 1:
+        base |= 4 | (1 << 9) | ((5 if room == 7 else room) << 11) | (1 << 14)
+    else:
+        base |= 2
+    for pos in range(-1, 22):
+        page.shows = pos
+        page.fire('slider_bootvol', CHANGING)
+        points = max(-10, min(10, pos - 10))
+        assert page.label() == (f'+{points}' if points > 0 else str(points))
+        assert shared['/tmp/q2crossfeed'] == base | ((points if points >= 0 else 10 - points) << 16)
+    assert page.key(NEXT) and page.label() == '+10' and not page.config.written
+    assert page.key(PREV) and page.label() == '+9'
+    assert fw.fn('pod_value', C.c_int, C.c_int)(POD['POD_WIDTH']) == 9
+    fw.fn('xfade_save', None)()
+    page.fire('page', DESTROY)
+    assert page.config.written == [(key, 9)]
+
+
+def test_failed_bias_save_restores_the_preview_without_changing_manual_width(fw):
+    shared = Shared(fw)
+    page = opened(fw, 8, dict(WIDTHMODE=2, WIDTHBIAS=11, STEREOWIDTH=3))
+    assert page.label() == '-1' and page.key(NEXT) and page.label() == '0'
+    auto = (31 << 3) | 256
+    assert shared['/tmp/q2crossfeed'] == auto
+    fw.mock('write_int_config', lambda *_: -1)
+    page.fire('page', DESTROY)
+    assert shared['/tmp/q2crossfeed'] == auto | (11 << 16)
+    assert fw.fn('pod_value', C.c_int, C.c_int)(POD['POD_WIDTH']) == 3
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_room_width_saves_the_shared_setting_and_rolls_back_on_error(fw, fail):
+    shared = Shared(fw)
+    page = opened(fw, 8, {'SURROUND': 1, 'DSESTDSP': 69, 'STEREOWIDTH': 17})
+    assert page.label() == '115%'
+    page.key(NEXT)
+    assert page.label() == '120%' and not page.config.written
+    if fail:
+        fw.mock('write_int_config', lambda *_: -1)
+    page.fire('page', DESTROY)
+    assert page.config.written == ([] if fail else [('STEREOWIDTH', 7)])
+    assert shared['/tmp/q2crossfeed'] == ((18 if fail else 8) << 3) | 256 | 512
 
 
 @pytest.mark.parametrize('before, mode, word', [(5, 0, 0), (18, 0, 19 << 3), (5, 1, 0), (18, 1, 256 | (19 << 3))])

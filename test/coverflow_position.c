@@ -437,6 +437,8 @@ int main(int argc, char **argv) {
     unsigned started = timer_adds;
     tick(800);
     assert(position.alpha == 255 && timer_id && invalidations == 1 && strip[1] == 278);
+    tick(833); /* nothing moved and the alpha holds: keep ticking, repaint nothing */
+    assert(position.alpha == 255 && timer_id && invalidations == 1);
     tick(1150);
     assert(position.alpha == 127);
     coverflow_position_paint(covers, canvas);

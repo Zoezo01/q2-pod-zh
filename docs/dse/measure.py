@@ -65,11 +65,26 @@ def compile_player(folder):
     (folder / 'etc').symlink_to(ROOM, target_is_directory=True)
     lib = folder / 'stereo.so'
     shim = r'''
+#include "peq.h"
+static unsigned bytes;
+static void *count_room(size_t n, size_t size) {
+    bytes = n * size;
+    return calloc(n, size);
+}
+#define calloc count_room
 #include "surround.c"
-unsigned room_bytes(void) { return sizeof(struct surround); }
+#undef calloc
+long long now_ns(void) { return 0; }
+unsigned room_bytes(void) {
+    struct surround *s = room_prepare(room_key(48000, ROOM_CLASSIC));
+    if (!s) return 0;
+    free(s);
+    return bytes;
+}
 int measure(float *x, int n, int rate, int percent, int smart, int dyn, int mode, int block) {
     stereo_dsp d;
     stereo_reset(&d, rate);
+    if (mode == FEED_SURROUND) d.room = room_prepare(room_key(rate, ROOM_CLASSIC));
     int settings = mode | (dyn << DYNAMICS_SHIFT);
     if (percent != 100) {
         settings |= (width_id((percent - 50) / 5) + 1) << WIDTH_SHIFT;
@@ -93,7 +108,7 @@ int measure(float *x, int n, int rate, int percent, int smart, int dyn, int mode
     shim += 'void convert(float *x, int n) { cs.noise = 0; while (n--) { *x = s16(*x); ++x; } }'
     subprocess.run(['cc', '-O2', '-ffp-contract=off', '-fno-fast-math', '-shared', '-fPIC',
                     '-DPEQ_HOST', f'-DPEQ_ROOT="{folder}"', '-Ipatch', 'patch/stereo.c',
-                    'patch/crossfeed.c', '-xc', '-', '-lm', '-o', lib],
+                    'patch/crossfeed.c', 'patch/room_loader.c', '-pthread', '-xc', '-', '-lm', '-o', lib],
                    input=shim, text=True, cwd=ROOT, check=True)
     return lib
 

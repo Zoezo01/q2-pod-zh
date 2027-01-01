@@ -16,6 +16,8 @@
 #define LANG_BYTES (1u << 20)              /* a table's most */
 #define LANG_FONT LANG_DATA "/q2-font.ttf" /* script.c's GLYPH_FONT, a pack's lang/font.ttf */
 #define LANG_FONT_BYTES (4u << 20)
+#define FONT_ROOM_MB                                                                               \
+    2 /* as playback.c's queue leaves: stock empties config.ini before writing it */
 #define LANG_CJK LANG_DATA "/q2-cjk.ttf" /* script.c's CJK_FONT, a pack's lang/cjk.ttf */
 #define CJK_BUF (64u << 10)              /* the copy's piece: the file is never whole in RAM */
 #define CJK_HEAD                                                                                   \
@@ -494,6 +496,12 @@ int language_pick(int i, int ask) {
         toast(tr("Could not save setting"));
         return -1;
     }
+    if (!ask && !setup_restart(1)) {
+        /* Keep the old copy until Setup has saved Playback. Undo LANG so the same pick retries. */
+        if (!toolsWriteConfig("/mnt/data/config.ini", "Q2POD", "LANG", was) && i >= 0) unlink(copy);
+        toast(tr("Could not save setting"));
+        return -1;
+    }
     if (had) unlink(old);
     return 1;
 }
@@ -547,13 +555,16 @@ static int file_in(const char *dir, void *ctx) {
 }
 
 /* The first lang folder's name (the table or the font) copied to dst when it differs; none on the
- * card changes nothing: the copy is the Q2's. */
+ * card changes nothing: the copy is the Q2's. A font is up to LANG_FONT_BYTES, so one that would
+ * leave less than FONT_ROOM_MB of /mnt/data for the settings and the library isn't copied. */
 static void refresh(lang_find_t *f, const char *dst, unsigned max) {
     unsigned a = 0;
     lang_apps(file_in, f);
     char *card = *f->file ? read_all(f->file, max, &a) : 0;
     int font = !strcmp(dst, LANG_FONT);
-    if (card && !(font && !sfnt_whole((unsigned char *)card, a)) && !file_holds(dst, card, a, max))
+    if (card && !(font && !sfnt_whole((unsigned char *)card, a)) &&
+        !file_holds(dst, card, a, max) &&
+        (!font || card_room(LANG_DATA, ((a + (1 << 20) - 1) >> 20) + FONT_ROOM_MB, 0)))
         copy_buf(dst, card, a);
     free(card);
 }

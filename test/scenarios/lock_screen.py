@@ -19,8 +19,9 @@ assert 'mono:peq_attach' not in [c[0] for c in m.calls]; passed()
 # Playback keeps the first four rows and puts Library & Folders one wheel step back from the top.
 m,rows,texts,icons,click=settings_page('audioset','scroll_view_playset',stock_rows=13)
 assert m.nodes[m.settings_view]['children']==[m.entries[i] for i in (3,2,7)]+rows; passed()
-for i in range(len(rows)):
-    button=m.nodes[rows[i]]['children'][0]
+assert not m.nodes[rows[1]]['visible'] and switch_image(m,rows[1])=='switch_off'
+for r in rows[:1]+rows[2:]:
+    button=m.nodes[r]['children'][0]
     assert m.nodes[m.nodes[button]['children'][-1]]['image']=='list_into'
 passed()
 
@@ -108,14 +109,14 @@ assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_co
 assert not [c for c in m.calls if c[0]=='stock_saverrows']; passed()  # not inside the row's own click
 m,_,_,_,_=lock_page({'LOCKLAYOUT':'1'}); row,button,label=layout_row(m,1)
 assert len(m.nodes[named(m,m.top,'scroll_view')]['children'])==10 and m.nodes[label]['text']=='Layout: At a Glance'  # no Clock
-assert [m.nodes[layout_row(m,i)[2]]['text'] for i in (2,3,4)]==['Background: Cover Colour','Slider: Flat','Return Unlocks']
+assert [m.nodes[layout_row(m,i)[2]]['text'] for i in (2,3,4)]==['Background: Cover Colour','Style: Flat','Return Unlocks']
 assert m.nodes[layout_row(m,5)[2]]['text']=='Wheel Unlocks'; passed()  # off until set: the wheel stays the volume
-# Background steps its three values, Slider its three (Q2POD LOCKSLIDER: Flat, Classic, Off)
+# Background steps its three values, Style its four (Q2POD LOCKSLIDER: Flat, Classic, Glass, No Slider)
 m,_,_,_,_=lock_page({'LOCKLAYOUT':'1'}); row,button,label=layout_row(m,2)
 for want in ('Background: Plain','Background: Blurred Cover','Background: Cover Colour'):
     m.calls=[]; f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and m.nodes[label]['text']==want
 row,button,label=layout_row(m,3)
-for value,want in ((1,'Slider: Classic'),(2,'Slider: Off'),(0,'Slider: Flat')):
+for value,want in ((1,'Style: Classic'),(3,'Style: Glass'),(2,'Style: No Slider'),(0,'Style: Flat')):
     m.calls=[]; f,ctx=m.handler(button,O['EVT_CLICK']); assert m.call(address=f,args=(ctx,m.event,0,0),gap=0)==0 and m.nodes[label]['text']==want
     assert [(c[1],m.text(c[2]),m.text(c[3])) for c in m.calls if c[0]=='write_int_config']==[(value,'Q2POD','LOCKSLIDER')]
 passed()

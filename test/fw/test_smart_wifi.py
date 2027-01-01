@@ -250,6 +250,17 @@ def test_the_radio_goes_off_after_five_idle_minutes_associated_or_not_and_unsave
     assert q2.switched == ['off']  # once, not a toggle each poll
 
 
+@pytest.mark.parametrize('station', [False, True])
+def test_an_offline_apps_now_playing_needs_the_radio_only_for_a_station(q2, station):
+    q2.idle()
+    offline_app(q2, page=True)
+    q2.fw.var('addon__ap', Ap).a[0].source = 1
+    q2.fw.var('station__stn', Stn).active = station
+    q2.ui.window('sourcenp_page')
+    q2.pass_(POLL)
+    assert q2.off() == (not station)
+
+
 def test_a_station_played_again_waits_for_the_link_of_the_radio_it_wakes(q2, fw):
     """Stopped, a station lets the radio go. Play wakes it, and q2video starts once the link is up; Play again before
     then ends the wait, and the link brings nothing."""
@@ -883,6 +894,14 @@ def test_a_card_app_s_streaming_row_is_held_for_the_link_and_its_library_row_is_
     assert (q2.toasts, len(q2.timers), q2.switched) == (([WAIT], 1, ['off', 'on']) if held else ([], 0, ['off']))
 
 
+def test_a_synclink_row_without_a_name_reads_as_an_empty_one(fw):
+    made: list = []
+    fw.mock('synclink_string', lambda string, text, *_: made.append((string, C.string_at(text))) or 0)
+    text = fw.fn('ringnav_text', None, C.c_void_p, C.c_char_p)
+    for value in ('周杰倫'.encode(), b'', None): text(0x1234, value)
+    assert made == [(0x1234, '周杰倫'.encode()), (0x1234, b''), (0x1234, b'')]
+
+
 def test_a_row_with_the_radio_as_the_user_left_it_is_not_held(q2):
     fn, runs = q2.action()
     assert q2.hold(fn, 5, None) == 0 and q2.toasts == [] and q2.timers == [] and q2.switched == []
@@ -972,6 +991,27 @@ def test_a_lost_link_stops_the_dlna_receiver_on_a_worker_and_starts_no_other_bef
     C.CFUNCTYPE(C.c_void_p, C.c_void_p)(workers[0])(None)
     assert stops == [1]
     assert poll() == 7 and len(stock) == 2 and len(workers) == 1 and stops == [1]
+
+
+@pytest.mark.parametrize('size, start, put', [(0, 0, 1), (3, 0, 1), (3, 3, 1), (3, 4, 0), (0, 100, 0), (3, -1, 0), (3, 2**31 - 1, 0)])
+def test_a_qplay_insert_past_the_queue_as_it_is_now_adds_nothing(fw, size, start, put):
+    done: list = []
+    fw.mock('dmrRenderQplayQueueSize', lambda *_: size)
+    fw.mock('dmrRenderQplayQueueInsert', lambda at, *_: done.append(at))
+    fw.mock('dmrRenderClearQPlayList', lambda *_: done.append('dropped'))
+    fw.fn('ringnav_qplay_insert', None, C.c_int)(start)
+    assert done == ([start] if put else ['dropped'])
+
+
+@pytest.mark.parametrize('size, start, end, taken', [
+    (100, 0, 100, (0, 100)), (100, 1, 200, (1, 100)), (100, 5, 6, (5, 6)), (100, -1, 3, (0, 3)), (100, 99, 100, (99, 100)),
+    (0, 0, 100, None), (3, 5, 100, None), (3, 3, 4, None), (3, 2, 1, None), (3, 2**31 - 1, -2**31, None), (0, 0, -1, None)])
+def test_a_qplay_removal_takes_the_tracks_the_queue_has_now(fw, size, start, end, taken):
+    done: list = []
+    fw.mock('dmrRenderQplayQueueSize', lambda *_: size)
+    fw.mock('dmrRenderQplayQueueRemoveRange', lambda a, b, *_: done.append((a, b)))
+    fw.fn('ringnav_qplay_remove', None, C.c_int, C.c_int)(start, end)
+    assert done == [taken] * (taken is not None)
 
 
 @pytest.mark.parametrize('page,pressed,held', [('playermore_page', 'top', 1), ('playermore_page', 'home', 0), ('playing_page', 'top', 0)])

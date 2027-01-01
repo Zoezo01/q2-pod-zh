@@ -9,6 +9,7 @@ import tarfile
 
 import pytest
 
+import build
 import release
 
 
@@ -75,9 +76,10 @@ def test_validate_runs_every_suite(tmp_path, scripts, monkeypatch):
     names = [(pathlib.Path(a[1]).name, a[2:]) for a, _ in scripts]
     s = str(d)
     assert names == [('peq.py', []), ('build.py', ['--build', s]), ('patch.py', [s]), ('playback.py', [s]), ('m4b.py', [s]),
-                     ('ldac.py', [s]), ('id3.py', [s]), ('taglib_id3.py', [s]), ('headset_io.py', [s]), ('bluealsa.py', [s]), ('coverflow.py', []),
+                     ('ldac.py', [s]), ('id3.py', [s]), ('taglib_id3.py', [s]), ('headset_io.py', [s]), ('bluealsa.py', [s]),
+                     ('dlna_library.py', [s]), ('coverflow.py', []),
                      ('mp3.py', []), ('mp3_gapless.py', []), ('mp3_gapless_player.py', [s]), ('player_seam.py', [s]), ('bt_resample.py', [s]),
-                     ('xfade_player.py', [s]), ('hci_natural.py', [s]), ('hci_ao.py', [s]), ('hci_wait.py', [s]), ('remote.py', []),
+                     ('xfade_player.py', [s]), ('hci_natural.py', [s]), ('hci_ao.py', [s]), ('hci_wait.py', [s]), ('hci_http.py', [s]), ('remote.py', []),
                      ('thirdparty.py', [s])]
     assert all(k == {} for _, k in scripts)
     assert all(a[0] == release.sys.executable and a[1] == release.ROOT/'test'/n for (a, _), (n, _) in zip(scripts, names))
@@ -87,7 +89,7 @@ def test_validate_names_the_suites_that_fail(tmp_path, scripts):
     scripts.failing = ('patch', 'remote')
     with pytest.raises(ValueError, match=r'^Failed: test/patch\.py, test/remote\.py$'):
         release.validate(built(tmp_path/'b'))
-    assert len(scripts) == 22  # all were started, and waited for, before any failure was reported
+    assert len(scripts) == 24  # all were started, and waited for, before any failure was reported
 
 
 @pytest.mark.parametrize('field,value,message', [
@@ -178,7 +180,7 @@ def test_package(repo, monkeypatch, tmp_path, capsys):
     p = Packaging(monkeypatch)
     out = tmp_path/'nested/release'
     release.package(pathlib.Path('stock.zip'), out)
-    assert p.calls[0] == ('git', '-C', repo, 'status', '--porcelain', '--', 'patch', 'tools', 'assets', 'docs', 'test', 'requirements.txt')
+    assert p.calls[0] == ('git', '-C', repo, 'status', '--porcelain', '--', 'patch', 'tools', 'assets', 'docs', 'test', 'LICENSE', 'requirements.txt')
     assert p.calls[1] == p.calls[2] == ('git', '-C', repo, 'rev-parse', 'HEAD')
     logo = repo/'assets/boot-logo.jpg'
     assert p.builds == [(pathlib.Path('stock.zip'), out/'build', logo), (pathlib.Path('stock.zip'), out/'build-repeat', logo)]
@@ -192,6 +194,17 @@ def test_package(repo, monkeypatch, tmp_path, capsys):
                           guide={name: sha(name.encode()) for name in release.GUIDES}, notes_sha256=sha(notes.encode()))
     assert (out/'release.json').read_text().endswith('}\n') and '\n  "tag"' in (out/'release.json').read_text()
     assert capsys.readouterr().out == f'Validated and reproducible: {out}\n'
+
+
+def test_every_file_the_source_hash_reads_must_be_committed(repo, monkeypatch, tmp_path):
+    """source_sha256's files are what the image is made from, the licence it carries among them: release.json's revision
+    must name a commit that has each as built."""
+    p = Packaging(monkeypatch)
+    release.package(pathlib.Path('stock.zip'), tmp_path/'release')
+    asked, read = p.calls[0][p.calls[0].index('--') + 1:], []
+    monkeypatch.setattr(pathlib.Path, 'read_bytes', lambda path: read.append(path.relative_to(build.ROOT).parts[0]) or b'')
+    build.source_sha256()
+    assert 'LICENSE' in read and set(read) <= set(asked)
 
 
 def test_package_wants_a_fresh_directory(repo, monkeypatch, tmp_path):
@@ -232,11 +245,25 @@ def test_package_ignores_blank_status(repo, monkeypatch, tmp_path):
     assert p.builds
 
 
-def test_package_wants_identical_builds(repo, monkeypatch, tmp_path):
-    p = Packaging(monkeypatch, repeat=b'other')
+@pytest.mark.parametrize('repeat', [b'other', b'ta', b'tar!', b'ta!'])
+def test_package_wants_identical_builds(repo, monkeypatch, tmp_path, repeat):
+    Packaging(monkeypatch, repeat=repeat)
     with pytest.raises(ValueError, match='^Non-reproducible update$'):
         release.package(pathlib.Path('stock.zip'), tmp_path/'out')
     assert not (tmp_path/'out/update.tar').exists()
+
+
+def test_update_comparison_checks_and_copies_the_last_partial_block(tmp_path):
+    first, second = tmp_path/'first', tmp_path/'second'
+    data = bytes(1 << 20) + b'last'
+    first.write_bytes(data)
+    second.write_bytes(data)
+    dest = io.BytesIO()
+    assert release.compare_update(first, second, 'different', dest) == (len(data), sha(data))
+    assert dest.getvalue() == data
+    second.write_bytes(data[:-1] + b'!')
+    with pytest.raises(ValueError, match='^different$'):
+        release.compare_update(first, second, 'different')
 
 
 @pytest.mark.parametrize('kwargs', [dict(sources=('a', 'b')), dict(revisions=('a', 'b'))])

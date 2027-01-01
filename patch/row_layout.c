@@ -6,12 +6,19 @@ static int settings_list(widget_t *w) {
            I(w, LIST_DEFAULT_ITEM_HEIGHT) == geom_val(V_SET_ROW);
 }
 
+/* Only these scroll views use the inset viewport. Tables and the track panel keep their own. */
+int glass_menu(widget_t *view) {
+    return view && compact_glass() &&
+           (settings_list(P(view, W_PARENT)) || coverflow_home_owns(view));
+}
+
 /* Cached pages behind Display must take the new inset before their return transition. */
 void settings_layout(widget_t *w) {
     if (!w) return;
     if (settings_list(w)) {
-        int y = theme()->set_top;
-        if (I(w, W_Y) != y) widget_move_resize(w, I(w, W_X), y, I(w, W_W), I(w, W_H));
+        int y = theme()->set_top, h = I(w, W_H);
+        if (compact_glass()) y = GLASS_MENU_TOP, h = GLASS_MENU_H;
+        if (I(w, W_Y) != y || I(w, W_H) != h) widget_move_resize(w, I(w, W_X), y, I(w, W_W), h);
         return;
     }
     for (unsigned i = 0, n = widget_count_children(w); i < n; ++i)
@@ -346,18 +353,20 @@ static void set_child(widget_t *c, int row_w, int row_h, int shift) {
         widget_move_resize(c, art_x ? art_x : SET_ICON_X, (row_h - icon) / 2, icon, icon);
         return;
     }
+    int label = !tk_strcmp(widget_get_type(c), "hscroll_label");
+    int text = label && !icon && compact_glass() ? GLASS_MENU_TEXT : SET_TEXT_X;
     int left = x >= SET_RIGHT_SIDE ? SET_STOCK_X + x + shift
                : x > SET_STOCK_ICON / 2 + 10 /* after a stock icon at x 10 */
-                   ? (!icon   ? SET_TEXT_X
+                   ? (!icon   ? text
                       : art_x ? T->art_text_x - 2
                               : SET_ICON_X + icon + SET_GAP) +
                          x - (SET_STOCK_ICON + 20)
-                   : SET_TEXT_X + x - 10;
-    if (!icon && left < SET_TEXT_X) left = SET_TEXT_X;
+                   : text + x - 10;
+    if (!icon && left < text) left = text;
     right = right >= SET_RIGHT_SIDE ? SET_STOCK_X + right + shift : right + left - x;
-    if (right > row_w - SET_TEXT_X) right = row_w - SET_TEXT_X;
+    if (right > row_w - text) right = row_w - text;
     widget_move_resize(c, left, y, right > left ? right - left : 0, h);
-    if (!tk_strcmp(widget_get_type(c), "hscroll_label")) theme_font(c, ROLE_TITLE, FONT_ROW);
+    if (label) theme_font(c, ROLE_TITLE, FONT_ROW);
 }
 
 /* The row's stock settings button (SET_STOCK_X, SET_STOCK_W), or none: a row already mapped, or one
@@ -440,7 +449,11 @@ int ipod_list_layout(void *layout, widget_t *view) {
                   ? geom_val(V_STREAM_ROW)
               : settings ? geom_val(V_SET_ROW)
                          : 0;
-    if (settings) settings_layout(list);
+    if (settings) {
+        settings_layout(list);
+        if (compact_glass() && I(view, W_H) != I(list, W_H))
+            widget_resize(view, I(view, W_W), I(list, W_H));
+    }
     unsigned n = row ? widget_count_children(view) : 0;
     for (unsigned i = 0; i < n; ++i) {
         widget_t *item = widget_get_child(view, i);

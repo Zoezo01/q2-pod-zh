@@ -12,7 +12,8 @@ import build
 from test_build import mips
 
 CALLS = ['open', 'close', 'read', 'ioctl', 'strcmp', 'fork', 'execv', 'waitpid', 'dup2', 'pipe2', 'fcntl', 'usleep',
-         'clock_gettime', 'mmap', 'malloc', 'memcpy', 'memset', 'getpid', 'getppid', 'prctl', '_exit']
+         'clock_gettime', 'mmap', 'malloc', 'memcpy', 'memset', 'getpid', 'getppid', 'prctl', '_exit',
+         'setgroups', 'setgid', 'setuid']
 ARGS, SCREEN, FRAME = mips['HEAP'], mips['HEAP'] + 0x100000, mips['HEAP'] + 0x800000
 CLIP = b'/mnt/data/startup-screen-b.mp4'
 PLAY, NEXT = 108, 106  # KEY_DOWN and KEY_RIGHT
@@ -244,7 +245,10 @@ def test_ffmpeg_ends_with_the_player_and_writes_to_the_pipe(programs):
     q2 = Screen(programs, pid=0)
     assert q2.play() == 127  # execv came back
     child = q2.log[q2.names().index('fork') + 1:]
-    assert [name for name, *_ in child] == ['prctl', 'getppid', 'dup2', 'fcntl', 'execv', '_exit']
+    # root goes first: the kernel forgets the death signal when a process's user changes
+    assert [name for name, *_ in child] == ['setgroups', 'setgid', 'setuid', 'prctl', 'getppid', 'dup2', 'fcntl', 'execv', '_exit']
+    assert child[0][1:3] == (0, 0) and child[1][1] == child[2][1] == build.APP_UID  # in no group at all
+    child = child[3:]
     assert child[0][1:3] == (1, 9)     # PR_SET_PDEATHSIG, SIGKILL
     assert child[2][1:3] == (6, 3)     # the pipe's end to write
     assert child[3][1:4] == (3, 2, 0)  # F_SETFD: kept open in ffmpeg
@@ -260,6 +264,14 @@ def test_ffmpeg_ends_with_the_player_and_writes_to_the_pipe(programs):
     assert args[args.index(b'-r') + 1] == b'%d' % (1000 // FRAME_MS)
     assert args[args.index(b'-frames:v') + 1] == b'%d' % (5000 // FRAME_MS)
     assert args[-3:] == [b'-f', b'rawvideo', b'pipe:3']
+
+
+@pytest.mark.parametrize('call', ['setgroups', 'setgid', 'setuid'])
+def test_ffmpeg_does_not_start_as_root(programs, monkeypatch, call):
+    """A clip whose decoder can't leave root isn't played: the picture stays, as for one ffmpeg can't read."""
+    monkeypatch.setattr(Screen, call, lambda *_: -1, raising=False)
+    q2 = Screen(programs, pid=0)
+    assert q2.play() == 126 and q2.log[-2][0] == call and 'execv' not in q2.names()
 
 
 def test_ffmpeg_does_not_start_once_the_player_is_gone(programs, monkeypatch):

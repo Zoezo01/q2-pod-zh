@@ -11,7 +11,7 @@ import pytest
 
 import host
 import test_nav_loop as NL  # Now Playing's update (NP_UPDATE) and the window manager's paint (Wm)
-from conftest import O, Config, Deques, Files, Rows, claim, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name
+from conftest import O, Config, Deques, Files, Game, Rows, claim, favdir_card, fnv1a, high_halves, in_fork, libc, ui_name
 from test_nav_display_library import Ple  # playlists.c's editor state
 from test_navigation import directory
 from test_coverflow import PLAYLISTS, Cf  # coverflow.c's state, and its scope for the playlists' covers
@@ -20,6 +20,8 @@ from test_playlist_art import real_sqlite
 from test_nav_loop import stock_bytes  # noqa: F401 (fixture)
 from test_nav_playing import rename_row  # noqa: F401
 from test_playlist_repair import PLAYLIST, Repair  # playlist_repair.c's state
+from test_station import stn  # station.c's state
+from test_headset import source, top_window  # a source app as the owner, and a page on top
 
 W_X, W_PARENT, W_EMITTER = O['W_X'], O['W_PARENT'], O['W_EMITTER']
 EMIT_TYPE, EMIT_NEXT = O['EMIT_TYPE'], O['EMIT_NEXT']
@@ -1148,6 +1150,31 @@ def test_a_lit_hold_of_a_side_button_is_left_to_stock(fw):
     assert [side_seek(KEY_FWD_BTN, phase) for phase in (3, 1, 2)] == [0, 0, 0] and not fw.calls('player_seek_time')
 
 
+@pytest.mark.parametrize('why', ['paused', 'station', 'source', 'tidal_album', 'sourcenp_page', 'game', 'no_position'])
+def test_a_dark_hold_with_no_local_song_to_seek_is_left_to_stock(fw, why):
+    """Local music paused, another owner of the keys, a streaming page on top, a card game with the sound, or a player
+    that can't tell the position."""
+    side_seek = dark(fw, -1 if why == 'no_position' else 60, status=3 if why == 'paused' else 2)
+    if why == 'station':
+        stn(fw).active = 1
+    elif why == 'source':
+        source(fw)
+    elif why in ('tidal_album', 'sourcenp_page'):
+        top_window(fw, why)
+    elif why == 'game':
+        gm = fw.var('addon__gm', Game)
+        gm.pid, gm.audio = 4321, 1
+    assert [side_seek(KEY_FWD_BTN, phase) for phase in (3, 1, 2)] == [0, 0, 0] and not fw.calls('player_seek_time')
+
+
+def test_a_long_press_after_a_lost_release_seeks_to_the_old_target_once(fw):
+    side_seek = dark(fw, 60)
+    assert [side_seek(KEY_FWD_BTN, phase) for phase in (3, 1)] == [1, 1]  # and the release never comes
+    dark(fw, 120)  # the song has played on since
+    assert [side_seek(KEY_FWD_BTN, phase) for phase in (3, 2, 1)] == [1, 1, 0]  # then the next press is stock's
+    assert [args[0] for _, args in fw.calls('player_seek_time')] == [65]
+
+
 STAND_IN_LOGS = []  # each stand-in's log: its code writes there at every call, until the child exits
 
 
@@ -1377,6 +1404,127 @@ def test_playlists_open_as_covers_with_no_key_saved(classic, ui, fw):
     assert ui.fn('playlists__pl_cf_open') in ui.pending()
 
 
+@pytest.mark.parametrize('add', [0, 1])
+def test_row_art_refreshes_only_its_playlist_and_skips_the_picker(classic, ui, fw, add):
+    from test_playlist_art import Card, own_picture
+    p = classic(add=add)
+    card = Card(fw)
+    fw.mock('fw___xstat', lambda *_: -1)
+    fw.mock('fw_pthread_create', lambda *_: 1)  # deliver the ready notice below
+    arts = []
+
+    def rebuild(win, *_):
+        result = p.build()
+        for i in range(len(p.names)):
+            button = p.playlist(i)
+            ui.nodes[button].name = str(i)
+            art = ui.kids(button)[0]
+            ui.nodes[art].image = 'playlist_default'
+            arts.append(art)
+        return result
+
+    fw.mock('stock_playlist_trampoline', rebuild)
+    p.ring(p.win)
+    assert all(ui.nodes[a].name == '_pl_art' and ui.nodes[a].visible == 1 - add for a in arts)
+    ready = fw.var('playlist_art_ready', C.c_void_p).value
+    if add:
+        assert not ready and not fw.calls('fw_pthread_create')
+        return
+    assert ready and len(fw.calls('fw_pthread_create')) == 1  # one refresh for the whole page
+    x, y, width, height = ui.nodes[arts[1]].rect()
+    info = ui.nodes[ui.kids(p.playlist(1))[1]].rect()
+    assert width == height == 52 and x + width <= info[0] and 2 * y + height == info[3]
+    notify = C.CFUNCTYPE(None, C.c_int)(ready)
+    for art in arts:
+        ui.nodes[art].image = 'old'
+    ui.child(p.view, 'list_item')  # a partially built row
+    _, stem = own_picture(fw, card, title='Sleep')
+    card.files[stem + '.jpg'] = b'image'  # ready too, but only Sleep's own notice should show it
+    notify(2)  # Road Trip, now without a cover
+    assert [ui.nodes[a].image for a in arts] == ['old', 'playlist_default', 'old']
+    ui.nodes[arts[0]].visible = 0
+    notify(1)
+    before = len(fw.calls('image_base_set_image'))
+    notify(3)
+    assert [a[0] for _, a in fw.calls('image_base_set_image')[before:]] == [arts[2]]
+    assert [ui.nodes[a].image for a in arts] == ['old', 'playlist_default', f'file://{stem}_s.jpg']
+    ui.close(p.win)
+    card.files.clear()
+    notify(3)
+    assert ui.nodes[arts[2]].image == f'file://{stem}_s.jpg'
+
+
+@pytest.mark.parametrize('look', [CLASSIC, MINIMAL])
+@pytest.mark.parametrize('before', ['closed', 'covered', 'out of windows'])
+def test_a_delayed_playlist_open_loses_no_list_or_animation(classic, fw, ui, st, look, before):
+    p = classic()
+    use_set(st, look)
+    Config(fw, PLAYLISTCF=1)
+    ui.nodes[p.win].props['anim_hint'] = 'slide'
+    opacity = []
+    fw.mock('widget_set_opacity', lambda w, a, *_: opacity.append((w, a)))
+    fw.mock('fw_pthread_create', lambda *_: 1)
+    fw.mock('window_create', lambda *_: 0)
+    assert p.ring(p.win) == 0x31 and ui.nodes[p.win].props['anim_hint'] == ''
+    assert opacity[-1] == (p.win, 0)
+    if before == 'closed':
+        ui.close(p.win)
+        assert not ui.due('pl_cf_open') and not fw.calls('window_create')
+        return
+    if before == 'covered':
+        ui.window('another')
+    assert ui.due('pl_cf_open') == [0]
+    assert bool(fw.calls('window_create')) == (before == 'out of windows')
+    assert ui.nodes[p.win].props['anim_hint'] == 'slide' and opacity[-1] == (p.win, 255)
+    assert list(p.deques.lists.values()) == [p.headers]
+    assert p.ring(p.win) == 0x31 and not ui.due('pl_cf_open')
+
+
+def test_the_playlist_cover_opens_without_an_entrance_and_recovers_its_close_hint(classic, ui, fw):
+    p = classic()
+    Config(fw, PLAYLISTCF=1)
+    fw.mock('fw_pthread_create', lambda *_: 1)
+    ui.nodes[p.win].props['anim_hint'] = 'slide'
+    p.ring(p.win)
+    assert ui.due('pl_cf_open') == [0]
+    cf = fw.var('cf', Cf)
+    assert cf.page == ui.top() and cf.scoped == PLAYLISTS and p.deques[cf.albums] == p.headers
+    assert ui.nodes[p.win].props['anim_hint'] == 'slide'
+    props = ui.nodes[cf.page].props
+    hint = props['anim_hint']
+    assert hint and props['open_anim_hint'] == ''
+    props['anim_hint'] = ''
+    assert ui.fire(cf.page, O['EVT_WINDOW_OPEN']) == 7
+    assert props['anim_hint'] == hint
+    ui.close(cf.page)
+    assert ui.top() == p.win and list(p.deques.lists.values()) == [p.headers]
+
+
+def test_a_set_with_toolbars_opens_as_covers_over_stocks_rows(fw, ui, recs, st, stock_globals):
+    """A set with toolbars keeps stock's rows, none of them told of art made; its page still opens as covers."""
+    use_set(st, MINIMAL)
+    p = Playlists(fw, ui, recs)
+    Config(fw)  # no PLAYLISTCF
+    ready = fw.var('playlist_art_ready', C.c_void_p)
+    ready.value = ui.fn('pl_art_ready')  # left by a page with row art
+    p.ring(p.win)
+    assert ui.fn('playlists__pl_cf_open') in ui.pending()
+    assert all(ui.handlers(p.playlist(i), EVT_CLICK) == [PLAYLIST_PICK] for i in range(len(p.names)))
+    assert not ready.value
+
+
+def test_a_toolbar_set_s_page_closed_before_its_covers_stops_the_art_builds_too(fw, ui, recs, st, stock_globals):
+    use_set(st, MINIMAL)
+    p = Playlists(fw, ui, recs)
+    Config(fw)  # no PLAYLISTCF
+    p.ring(p.win)
+    poll = ui.fn('playlist_art__pl_tick')
+    assert len(fw.calls('fw_pthread_create')) == 1 and poll in ui.pending()
+    ui.close(p.win)
+    assert ui.fn('pl_cf_open') not in ui.pending() and poll not in ui.pending()
+    assert len(fw.calls('fw_pthread_join')) == 1
+
+
 def test_an_empty_list_says_so_and_offers_import(classic, ui):
     p = classic(counts=())
     p.ring(p.win)
@@ -1416,6 +1564,31 @@ def test_a_covers_centre_opens_its_playlist_whatever_mode_a_picker_left(classic,
     fw.mock('stock_dispatch_trampoline', lambda w, e, *_: clicks.append((w, C.c_int.from_address(PLAYLIST_ADD_MODE).value)) or 0)
     fw.fn('playlist_open', None, C.c_void_p, C.c_int)(p.win, 2)  # Road Trip's cd_num
     assert clicks == [(p.playlist(1), 0)]
+
+
+@pytest.mark.parametrize('under', ['playlist_page', 'another'])
+def test_a_playlist_past_the_last_row_returns_to_its_own_list_only(classic, ui, fw, recs, under):
+    p = classic()
+    p.ring(p.win)
+    for i in range(len(p.names)):
+        ui.nodes[p.playlist(i)].name = str(i)
+    # A picker added another playlist before Gym. Sleep is now past the rows still on screen.
+    lists = fw.var('fw_ctx_p_deque_playlist', C.c_uint).value
+    p.deques[lists].insert(0, recs(title='First', disc=4))
+    if under != 'playlist_page':
+        ui.window(under)
+    covers = ui.window('coverflow_page')
+    ui.nodes[ui.wm].children = ui.stack
+    cf = fw.var('cf', Cf)
+    cf.page, cf.scoped = covers, PLAYLISTS
+    centre = fw.fn('playlist_open', None, C.c_void_p, C.c_int)
+    clicks = []
+    if under == 'playlist_page':
+        centre(p.win, 2)  # Road Trip moved to the third row, which still exists
+        clicks = [(p.playlist(2), EVT_CLICK)]
+        assert ui.dispatched == clicks and ui.top() == covers
+    centre(p.win, 3)  # Sleep has no row
+    assert ui.dispatched == clicks and ui.closed == ([covers] if under == 'playlist_page' else [])
 
 
 def test_a_covers_centre_opens_that_playlist_wherever_it_is_in_the_list(classic, ui, fw):
@@ -1631,7 +1804,7 @@ def test_leaving_the_page_otherwise_leaves_stocks_mode_alone(classic, ui, fw):
 
 
 @in_fork
-def test_return_outside_select_mode_is_stocks(classic, ui):
+def test_return_outside_select_mode_is_stocks(classic, ui, fw):
     p = classic()
     p.ring(p.win)
     log = stock_handler(PLAYLIST_KEYUP, 9)
@@ -1657,7 +1830,7 @@ def test_a_playlist_rows_tap_is_more_only_on_its_dots(classic, ui, fw, add, stat
 
 
 @in_fork
-def test_the_lit_rows_tap_opens_even_on_the_dots(classic, ui, st):
+def test_the_lit_rows_tap_opens_even_on_the_dots(classic, ui, st, fw):
     p = classic()
     p.ring(p.win)
     log = stock_handler(PLAYLIST_PICK, 0)
@@ -1974,6 +2147,31 @@ def test_an_untagged_song_has_no_go_to(hold, recs):
     assert 'Go to Album' not in rows and 'Go to Artist' not in rows and hold.title() == '1'  # the name less its type
 
 
+def test_a_card_apps_song_has_no_go_to_where_its_app_takes_none(hold, recs):
+    hold.card.files['/mnt/mmc/.foo/q2app'] = b'name=Foo\n'  # no goto=1, and the Library holds no app's song
+    hold.now_playing([recs(path='/mnt/mmc/.foo/a.flac', title='A', album='Abbey Road', artist='The Beatles')] * 2)
+    hold.hold()
+    assert hold.menu() == [row for row in PLAYING_ROWS if not row.startswith('Go to')]
+
+
+@pytest.mark.parametrize('cls', [0xff10, 0xff11])
+def test_an_albums_own_track_list_has_no_go_to_album(hold, recs, cls):
+    hold.songs_page('localclass_page', [song(recs, i) for i in range(3)], sel=1, cls=cls)
+    hold.hold()
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Add to Favourites', 'Add to Playlist', 'Go to Artist',
+                           'Start Selection']
+
+
+@pytest.mark.parametrize('shown, offered', [('Abbey Road', False), ('Revolver', True)])
+def test_go_to_album_is_left_out_where_cover_flow_shows_that_album_alone(hold, recs, ui, fw, shown, offered):
+    cf = cover_flow(fw, ui, 2)  # TRACKS
+    cf.scoped, cf.albums = 3, hold.deques.new([song(recs, 0, album=shown)])  # ALBUM_TRACKS: that album's page
+    hold.now_playing([song(recs, i) for i in range(3)])
+    hold.hold()
+    rows = hold.menu()
+    assert ('Go to Album' in rows) == offered and 'Go to Artist' in rows
+
+
 def test_now_playing_offers_a_books_chapters(hold, recs, ui):
     hold.now_playing([recs(path=f'/mnt/mmc/Music/{i}.m4b', title=f'Book {i}') for i in range(3)])
     hold.hold()
@@ -2111,6 +2309,52 @@ def test_save_queue_as_playlist(hold, recs, fw, ui, tmp_path, failure):
             assert hold.deques[hold.queue] == [a, b, a]
 
 
+@pytest.mark.parametrize('case', ['no slots', 'header error', 'metadata', 'numbers', 'not music', 'off card', 'no record'])
+def test_an_unsavable_queue_leaves_neither_a_header_nor_a_partial_playlist(hold, recs, fw, ui, tmp_path, case):
+    path = tmp_path / 'database.db'
+    with sqlite3.connect(path) as db:
+        db.execute(PLAYLIST)
+        if case == 'no slots':
+            db.executemany('insert into playlist(id,filename) values(?,?)', [(i, str(i)) for i in range(100)])
+        if case == 'header error':
+            db.execute("create trigger fail before insert on playlist when new.id<=100 "
+                       "begin select raise(abort, 'write failed'); end;")
+        before = db.execute('select * from playlist').fetchall()
+    _, sqls = real_sqlite(fw, path)
+    track = '/mnt/mmc/a.flac'
+    hold.card.files[track] = b''
+    if case in ('metadata', 'numbers'):
+        # Quoting doubles each apostrophe. In the second case the tags fit but the numeric fields do not.
+        tag = "'" * (2000 if case == 'metadata' else 1990)
+        bad = recs(path=track, title=tag, artist=tag)
+    else:
+        bad = 0 if case == 'no record' else recs(kind=7 if case == 'not music' else 8,
+                                                 path='/tmp/a.flac' if case == 'off card' else track)
+    queue = hold.deques.new([recs(path=track), bad])
+    fw.fn('playlist_save_queue', None, C.c_void_p)(queue)
+    assert sqls[-1] == b'rollback' and ui.toasts == ['Could not save playlist']
+    assert not fw.var('g_delete_flag', C.c_ubyte).value
+    with sqlite3.connect(path) as db:
+        assert db.execute('select * from playlist').fetchall() == before
+
+
+@pytest.mark.parametrize('last, saved', [(2147483645, True), (2147483646, False), (2147483648, False)])
+def test_save_queue_rolls_back_if_the_song_ids_are_exhausted(hold, recs, fw, ui, tmp_path, last, saved):
+    path = tmp_path / 'database.db'
+    with sqlite3.connect(path) as db:
+        db.execute(PLAYLIST)
+        db.execute('insert into playlist(id, cd_num) values(?, 3)', (last,))
+    real_sqlite(fw, path)
+    track = '/mnt/mmc/a.flac'
+    hold.card.files[track] = b''
+    hold.now_playing([recs(path=track)] * 2)
+    hold.choose('Save Queue as Playlist')
+    with sqlite3.connect(path) as db:
+        ids = [row[0] for row in db.execute('select id from playlist order by id')]
+    assert ids == ([0, last, last + 1, last + 2] if saved else [last])
+    assert ui.toasts == ['Saved as Queue 1' if saved else 'Could not save playlist']
+
+
 @pytest.mark.parametrize('songs, refused', [(500, None), (501, 'too many'), (2, 'scanning'), (2, 'database')])
 def test_save_queue_saves_all_of_the_queue_or_none(hold, recs, fw, ui, tmp_path, songs, refused):
     path = tmp_path / 'database.db'
@@ -2160,6 +2404,19 @@ def test_a_queue_changed_under_the_menu_is_left_alone(hold, recs, ui):
     hold.pick('Add to Queue')
     assert ui.toasts == ['Queue unchanged'] and len(hold.deques[hold.queue]) == 4
     assert hold.dialog not in ui.stack and not ui.timers  # no blink: the menu closes at once
+
+
+def test_a_playing_song_retagged_under_the_menu_leaves_the_queue_alone(hold, recs, ui, fw):
+    songs = [song(recs, i) for i in range(3)]
+    hold.now_playing(songs)
+    hold.open_menu()
+    queue_hash = fw.fn('queue_hash', C.c_uint, C.c_void_p)
+    before = queue_hash(hold.queue)
+    hold.deques[hold.queue][1] = recs(path=field(songs[1], REC_PATH), title='Another', album='Abbey Road', artist='The Beatles')
+    assert queue_hash(hold.queue) == before  # the queue's hash reads no tags: only the playing record's own differs
+    hold.pick('Add to Queue')
+    assert ui.toasts == ['Queue unchanged'] and len(hold.deques[hold.queue]) == 3
+    assert hold.dialog not in ui.stack and not ui.timers
 
 
 # Play Next and Add to Queue that worked: the chosen row blinks, dark then lit, and the menu closes; no toast. The
@@ -2365,16 +2622,26 @@ def test_random_album_ignores_a_cover_that_changed_under_the_menu(hold, recs, ui
     assert ui.top() == cf.page and not fw.calls('slide_menu_set_value')
 
 
-def test_a_cover_s_sort_lists_the_library_s_orders_and_saves_the_one_picked(hold, recs, ui, fw):
-    hold.card.files['/mnt/data/ringnav-coversort'] = (6).to_bytes(4, 'little')  # Year
+@pytest.mark.parametrize('saved, word', [(6, 'Year'), (4, 'Random')])  # Random: the last order listed
+def test_a_cover_s_sort_lists_the_library_s_orders_and_saves_the_one_picked(hold, recs, ui, fw, saved, word):
+    hold.card.files['/mnt/data/ringnav-coversort'] = saved.to_bytes(4, 'little')
     cf, rows = on_a_cover(hold, recs, ui, fw)
-    assert rows[-1] == 'Sort: Year'
-    hold.pick('Sort: Year')
-    assert hold.title() == 'Sort' and ui.rows(hold.view()) == LIBRARY_SORTS and ticked_rows(ui, hold.view()) == ['Year']
+    assert rows[-1] == f'Sort: {word}'
+    hold.pick(f'Sort: {word}')
+    assert hold.title() == 'Sort' and ui.rows(hold.view()) == LIBRARY_SORTS and ticked_rows(ui, hold.view()) == [word]
     hold.pick('Most Played')
     assert hold.dialog not in ui.stack and not ui.toasts
     assert hold.card.files['/mnt/data/ringnav-coversort'] == (3).to_bytes(4, 'little')
     assert (cf.sort, cf.held_id) == (3, 8) and ui.pending() == [ui.fn('coverflow__resorted')]  # the held cover's id
+
+
+def test_a_cover_s_sort_picked_after_the_cover_changed_saves_nothing(hold, recs, ui, fw):
+    cf, _ = on_a_cover(hold, recs, ui, fw)
+    hold.pick('Sort: Album')
+    C.c_int.from_address(cf.slide + O['SLIDE_INDEX']).value = 0  # the covers moved under the orders
+    hold.pick('Artist')
+    assert hold.dialog not in ui.stack and not ui.toasts and not ui.pending()
+    assert '/mnt/data/ringnav-coversort' not in hold.card.files and not cf.resort and not cf.held_id
 
 
 def test_the_rated_albums_covers_have_their_own_sorts(hold, recs, ui, fw):
@@ -2471,7 +2738,7 @@ def test_more_clicks_now_playings_own_more(hold, recs, ui, st):
     assert ui.dispatched == [(more, EVT_CLICK)]
 
 
-@pytest.mark.parametrize('change', ['none', 'song', 'page', 'receiver'])
+@pytest.mark.parametrize('change', ['none', 'song', 'page', 'receiver', 'stream'])
 def test_song_options_replaces_more_with_the_playing_songs_menu(hold, recs, ui, st, fw, mcl, change):
     hold.now_playing([song(recs, i) for i in range(3)])
     st('np_win', C.c_void_p).value = hold.page
@@ -2481,9 +2748,11 @@ def test_song_options_replaces_more_with_the_playing_songs_menu(hold, recs, ui, 
     fw.fn('qm_more_row', None, C.c_void_p, C.c_void_p, C.c_int)(more, view, 0)
     button = ui.kid(ui.find(view, 'Song Options'), 0)
     ui.press(0x99)  # no Play/Pause press to consume
+    if change == 'stream':
+        mcl.type = 0x2000  # already at the tap: no local queue to have a menu of
     ui.click(button)
     ui.click(button)
-    assert ui.top() == more and ui.pending() == [ui.fn('qm_open')]
+    assert ui.top() == more and ui.pending() == [ui.fn('qm_open')] * (change != 'stream')
     if change == 'song':
         mcl.pos = 0
     if change == 'page':
@@ -2629,6 +2898,14 @@ def test_a_choice_picked_is_played_and_ticked_next_time(hold, recs, ui, fw):
     assert ticked_rows(ui, hold.view()) == ['Repeat All']
 
 
+def test_a_choice_playback_refuses_says_the_queue_is_unchanged(hold, recs, ui, fw, qm):
+    hold.now_playing([song(recs, 0)] * 65537)  # one past QUEUE_LIMIT: advanced play takes none of it
+    hold.choose('Shuffle')
+    hold.pick('All Songs')
+    assert ui.toasts == ['Queue unchanged'] and fw.fn('playback_option', C.c_int, C.c_int)(0) == 0
+    assert not qm('qm_choice').value and hold.dialog not in ui.stack  # it reached playback: a stale record keeps the choice
+
+
 class Mn(C.Structure):
     """addon.c's options (mn): the rows an action's reply gave, for the hold menu."""
     _fields_ = [('n', C.c_int), ('row', C.c_int), ('title', C.c_char * 128), ('text', (C.c_char * 64) * 6),
@@ -2647,6 +2924,16 @@ def test_a_card_app_s_options_are_the_menu_s_rows_under_its_row_s_title_and_a_pi
     assert ticked_rows(ui, hold.view()) == [] and ui.nodes[hold.view()].props['_ringnav_index'] == 0
     hold.pick('Remove from Queue')
     assert hold.dialog not in ui.stack and not ui.toasts
+
+
+def test_a_card_app_s_options_do_not_take_over_a_hold_menu_opening_or_open(hold, recs, ui):
+    hold.now_playing([song(recs, i) for i in range(3)])
+    options = hold.fw.fn('qm_app', None)
+    hold.hold()
+    options()  # the menu's timer pending
+    assert ui.pending() == [ui.fn('qm_open')] and hold.menu() == PLAYING_ROWS
+    options()  # the menu up
+    assert ui.fn('qm_open') not in ui.pending()
 
 
 def test_classic_draws_the_menu_as_the_flip_panel_centred_under_the_bar(fw, ui, st, recs, mcl):
@@ -2874,6 +3161,20 @@ def held_cover(hold, recs, ui, fw, songs):
     return album
 
 
+@pytest.mark.parametrize('row', ('Play Next', 'Add to Queue'))
+def test_a_cover_queued_on_an_empty_queue_loads_its_album_unplayed_and_remembers_it(hold, recs, ui, fw, mcl, row):
+    songs = [song(recs, i, track=i + 1) for i in range(3)]
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = hold.deques.new()
+    mcl.type = 1
+    loaded: list[tuple[list[int], int, int]] = []
+    fw.mock('mclLoadPlayList', lambda q, at, cls, *_: loaded.append((list(hold.deques[q]), at, cls)))
+    held_cover(hold, recs, ui, fw, songs)
+    hold.pick(row)
+    assert loaded == [(songs, 0, 0xff10)] and not ui.toasts and not fw.calls('mclStartPlayer')
+    memory = C.addressof(fw.var('fw_ctx_g_memory_info', C.c_char))
+    assert cstr(memory + 0x611) == 'Abbey Road'  # the playing album (album_memory)
+
+
 def test_a_covers_add_to_playlist_never_selects_outside_the_record_it_sized(hold, recs, ui, fw):
     """The first hold since boot: no row was ever selected, so the menu's index and row count are both 0, and stock's
     batch_set_selectitem(0) on a record of none writes through its empty vector's NULL."""
@@ -2936,6 +3237,21 @@ def test_a_folder_range_skips_directories_and_uses_folder_tags(hold, recs, ui, f
     assert lists.calls == [(1, first, 1), (1, last, 1)]
 
 
+def test_a_range_over_most_played_s_tracks_adds_them_as_songs(hold, recs, ui, st, fw):
+    """The Library last listed a folder (g_class_type 1), whose class would read each file's tags."""
+    songs = [song(recs, i) for i in range(3)]
+    rows, _ = picker(hold, recs, ui, fw)
+    lists = Lists(hold, fw)
+    hold.songs_page('mostplayed_page', songs, showlist=False, cls=1)
+    st('mp_page', C.c_void_p).value = hold.page
+    st('mp_list', C.c_void_p).value = hold.deques.new(songs)
+    hold.choose('Start Selection')
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, 2, 3)
+    hold.choose('Add Selection to Playlist')
+    pick(ui, rows[0])
+    assert lists.calls == [(0xf001, r, 1) for r in songs]
+
+
 def test_an_overlong_range_keeps_its_start_for_a_nearer_end(hold, recs, ui, fw):
     rows, _ = picker(hold, recs, ui, fw)
     hold.songs_page('allmusic_page', [song(recs, 0)] * 501)
@@ -2951,6 +3267,27 @@ def test_an_overlong_range_keeps_its_start_for_a_nearer_end(hold, recs, ui, fw):
     assert rows and len(hold.deques[fw.fn('qm_songs', C.c_void_p)()]) == 500
 
 
+@pytest.mark.parametrize('change', ['replace', 'remove', 'folder'])
+def test_a_range_is_checked_again_when_the_open_menu_takes_it(hold, recs, ui, fw, change):
+    rows, _ = picker(hold, recs, ui, fw)
+    hold.songs_page('allmusic_page', [song(recs, i) for i in range(3)], sel=2)
+    hold.choose('Start Selection')
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, 0, 3)
+    hold.hold()
+    assert hold.menu()[0] == 'Add Selection to Playlist'
+    songs = hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value]
+    if change == 'remove':
+        songs.pop()
+    else:
+        songs[2] = recs(name='Jazz', kind=4) if change == 'folder' else song(recs, 7)
+    hold.pick('Add Selection to Playlist')
+    # A changed row count invalidates the whole menu before it can read the selection.
+    assert ui.toasts[-1] == ('Queue unchanged' if change == 'remove' else 'List changed') and not rows
+    if change != 'remove':
+        hold.hold()
+        assert hold.menu()[-1] == 'Start Selection'
+
+
 def test_a_range_can_be_cancelled_and_a_changed_first_song_drops_it(hold, recs, ui, fw):
     songs = [song(recs, i) for i in range(3)]
     hold.songs_page('allmusic_page', songs, sel=1)
@@ -2961,6 +3298,47 @@ def test_a_range_can_be_cancelled_and_a_changed_first_song_drops_it(hold, recs, 
     hold.deques[show][1] = song(recs, 7)
     hold.hold()
     assert hold.menu()[-1] == 'Start Selection'
+
+
+def test_a_shorter_folder_ending_before_the_marked_song_drops_the_range(hold, recs, ui, fw):
+    """Another folder can reuse the page and its list: one that ends before the marked song starts with no selection."""
+    C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/Music\0', 15)
+    hold.songs_page('folder_page', [song(recs, i) for i in range(3)], sel=2, cls=1)
+    hold.choose('Start Selection')
+    C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/Jazz\0', 14)
+    hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value].pop()
+    ui.kids(hold.list).pop()
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, 0, 2)
+    hold.hold()
+    assert hold.menu()[-1] == 'Start Selection'
+
+
+@pytest.mark.parametrize('moved', ['row', 'page'])
+def test_no_selection_starts_on_a_changed_row_or_under_another_window(hold, recs, ui, fw, moved):
+    hold.songs_page('allmusic_page', [song(recs, i) for i in range(3)], sel=1)
+    hold.open_menu()
+    over = ui.window('msginfo_dialog', 'dialog') if moved == 'page' else 0
+    if moved == 'row':
+        hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value][1] = song(recs, 7)
+    hold.pick('Start Selection')
+    assert hold.dialog not in ui.stack and not ui.toasts
+    ui.close(over)  # the changed row's case has none
+    hold.hold()
+    assert hold.menu()[-1] == 'Start Selection'
+
+
+def test_a_selection_is_not_added_under_another_window(hold, recs, ui, fw):
+    rows, _ = picker(hold, recs, ui, fw)
+    hold.songs_page('allmusic_page', [song(recs, i) for i in range(3)], sel=0)
+    hold.choose('Start Selection')
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, 2, 3)
+    hold.open_menu()
+    over = ui.window('msginfo_dialog', 'dialog')
+    hold.pick('Add Selection to Playlist')
+    assert not rows and ui.toasts == ['On the last song, hold Play/Pause']  # no picker came up
+    ui.close(over)
+    hold.hold()
+    assert hold.menu()[:2] == ['Add Selection to Playlist', 'Cancel Selection']  # the first song still marked
 
 
 # Every row of more than a song adds its own songs, as Play Next queues them.
@@ -3379,6 +3757,25 @@ def test_a_folders_walk_stops_past_the_most_add_to_playlist_adds(hold, recs, ui,
     assert len(read) == listed and (loaded == [900] if row == 'Play Next' else ui.toasts == ['Too many songs to add'])
 
 
+def test_a_folders_walk_takes_only_its_songs_and_folders(hold, recs, ui, fw, mcl):
+    C.memmove(C.addressof(fw.var('fw_ctx_g_folder_path', C.c_char)), b'/mnt/mmc/Music\0', 15)
+    hold.songs_page('folder_page', [recs(name='Jazz', kind=4)], sel=0)
+    first, last = song(recs, 0), song(recs, 1)
+    listing = [first, recs(name='Jazz.m3u', kind=7), last]  # 7: neither a song nor a folder
+    read, loaded = [], []
+
+    def directory(path, *_):
+        read.append(cstr(path))
+        hold.deques[fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value].extend(listing)
+        return 0
+    fw.mock('toolsLoadDirectory', directory)
+    fw.var('fw_ctx_mcl_pdeqplaylist', C.c_uint).value = hold.deques.new()
+    mcl.type = 1
+    fw.mock('mclLoadPlayList', lambda q, at, cls, *_: loaded.append(list(hold.deques[q])))
+    hold.choose('Add to Queue')
+    assert read == ['/mnt/mmc/Music/Jazz'] and loaded == [[first, last]] and not ui.toasts
+
+
 def during_the_toast(ui, act):
     """The toast's dialog runs the UI's loop until it closes: act, once, as something that loop ran."""
     go = ui.go
@@ -3433,7 +3830,7 @@ def test_an_albums_rows_add_leaves_the_kept_albums_list_as_it_was(hold, recs, ui
     held_row(hold, recs, fw, 'albums', songs)
     show = fw.var('fw_ctx_p_deque_showlist', C.c_uint).value
     fw.var('fw_ctx_tools_pdeq_directory', C.c_uint).value = hold.deques.new()  # stock's staging deque, empty
-    fw.fn('albums_made', None, C.c_int, C.c_uint)(1, fw.var('library_gen', C.c_uint).value)
+    fw.fn('albums_made', None, C.c_int, C.c_int, C.c_uint)(0xf003, 1, fw.var('library_gen', C.c_uint).value)
     was = [C.string_at(r, O['REC_SIZE']) for r in hold.deques[show]]
     load = fw.fn('ringnav_localclass', C.c_int, C.c_int)
     hold.pick('Add to Playlist')
@@ -3447,13 +3844,14 @@ def test_an_albums_rows_add_leaves_the_kept_albums_list_as_it_was(hold, recs, ui
 
 
 # The hold on a list's row.
-def test_holding_play_on_a_song_row_opens_the_songs_menu(hold, recs, ui):
-    songs = [song(recs, i) for i in range(3)]
-    hold.songs_page('allmusic_page', songs, sel=2)
+@pytest.mark.parametrize('n', [1, 3])  # one song is no range to select
+def test_holding_play_on_a_song_row_opens_the_songs_menu(hold, recs, ui, n):
+    songs = [song(recs, i) for i in range(n)]
+    hold.songs_page('allmusic_page', songs, sel=n - 1)
     assert hold.hold() == STOP
-    assert hold.menu() == ['Play Next', 'Add to Queue', 'Add to Favourites', 'Add to Playlist', 'Go to Album', 'Go to Artist',
-                           'Start Selection']
-    assert hold.title() == 'Song 2'
+    assert hold.menu() == ['Play Next', 'Add to Queue', 'Add to Favourites', 'Add to Playlist', 'Go to Album',
+                           'Go to Artist'] + ['Start Selection'] * (n > 1)
+    assert hold.title() == f'Song {n - 1}'
 
 
 def test_a_songs_play_next_on_an_empty_queue_loads_it_unplayed(hold, recs, ui, fw, mcl):
@@ -3619,6 +4017,7 @@ def hires_button(hold, page='localmusic_page', **config):
     """Stock's 11 Library buttons, restacked and hidden by the firmware."""
     fw, ui = hold.fw, hold.ui
     Config(fw, HIDEHIRES=0, **config)
+    fw.mock('stock_localmusic_trampoline', lambda *_: 0)
     hold.songs_page(page, range(11), showlist=False)
     ui.nodes[hold.list].name = 'scroll_view_localmusic'
     row = ui.kids(hold.list)[5]
@@ -3667,10 +4066,46 @@ def test_hi_res_hold_marks_the_view_and_only_a_pick_saves_it(hold, fw, ui, st, p
     assert ui.top() == hold.page
 
 
+def test_a_hi_res_hold_opens_nothing_once_its_page_has_changed(hold, ui):
+    hires_button(hold)
+    assert hold.hold() == STOP
+    ui.window('allmusic_page')  # before the menu's pass
+    assert hold.menu() is None
+
+
+def test_play_held_on_another_library_row_than_hi_res_is_stocks(hold, ui, fw):
+    button = hires_button(hold)
+    shown = [r for r in ui.kids(hold.list) if ui.nodes[r].visible]
+    above = shown.index(ui.nodes[button].parent) - 1  # the row at the top of the view
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(hold.list, above, len(shown))
+    fw.mock('stock_keylong_trampoline', lambda *_: 0x77)
+    assert hold.hold() == 0x77 and hold.menu() is None
+
+
 @pytest.mark.parametrize('config', [{}, {'HIRESVIEW': b'3'}, {'HIRESVIEW': b'bad'}])
 def test_hi_res_defaults_to_artists_and_a_failed_open_leaves_no_filter(hold, fw, ui, config):
     ui.click(hires_button(hold, **config))
     assert ui.contexts == [('localmusic/localclass_page', 0xf004)] and not fw.var('hires_active', C.c_int).value
+
+
+def test_hi_res_keeps_the_previous_view_when_a_pick_cannot_be_saved(hold, fw, ui):
+    button = hires_button(hold, HIRESVIEW=1)
+    fw.mock('write_int_config', lambda *_: -1)
+    hold.choose('Albums')
+    assert not fw.calls('write_int_config') and not ui.toasts
+    hold.choose('All Songs')
+    assert ui.toasts == ['Save failed; settings unchanged']
+    ui.click(button)
+    assert ui.contexts[-1][0] == 'localmusic/album_page'
+
+
+def test_hi_res_closes_a_page_that_cannot_clear_its_filter_on_exit(hold, fw, ui):
+    button = hires_button(hold, HIRESVIEW=2)
+    ui.routes['localmusic/allmusic_page'] = lambda ctx: ui.window('allmusic_page')
+    fw.mock('widget_on', lambda *_: 0)
+    ui.click(button)
+    assert fw.calls('window_manager_close_window_force') and ui.top() == hold.page
+    assert not fw.var('hires_active', C.c_int).value
 
 
 def pressed_shortcut(fw, ui, target, page):
@@ -3933,6 +4368,17 @@ def test_repair_playlist_picked_starts_that_playlist_s_repair(hold, recs, ui, fw
     assert fw.var('playlist_repair__rp', Repair).cd == 2 and len(fw.calls('fw_pthread_create')) == 1
 
 
+def test_repair_playlist_picked_after_the_playlists_changed_repairs_nothing(hold, recs, ui, fw, stock_globals):
+    p = Playlists(fw, ui, recs)
+    hold.card.files['/tmp/mmc_add'] = b''  # the card is in
+    p.ring(p.win)
+    fw.fn('ringnav_select', None, C.c_void_p, C.c_int, C.c_int)(p.view, 3, 5)  # Road Trip
+    hold.open_menu()
+    p.deques[fw.var('fw_ctx_p_deque_playlist', C.c_uint).value].pop(1)  # Road Trip, deleted meanwhile
+    hold.pick('Repair Playlist')
+    assert ui.toasts == ['Queue unchanged'] and not fw.calls('fw_pthread_create')
+
+
 @pytest.mark.parametrize('add, menu', [(0, ['Play Next', 'Add to Queue', 'Shuffle', 'Repair Playlist', 'More…']), (1, None)])
 def test_the_add_to_playlist_pickers_hold_is_stocks(hold, recs, ui, fw, stock_globals, add, menu):
     """The picker is playlist_page too, its rows a playlist each with its dots over the same playlists: only its
@@ -3982,9 +4428,20 @@ def test_the_ratings_albums_and_artists_rows_held_are_stocks(hold, recs, ui, fw,
     assert hold.hold() == 0x77 and ui.pending() == []
 
 
+@pytest.mark.parametrize('how', ['dark', 'animating', 'touch'])
+def test_a_ratings_row_held_dark_animating_or_touched_is_stocks(hold, recs, ui, fw, rates, how):
+    hold.songs_page('ratings_page', [song(recs, i) for i in range(6)], sel=1, showlist=False, cls=0)
+    rates('rt_menu', C.c_void_p).value = hold.page
+    {'dark': lambda: setattr(fw.var('g_backlight_status', C.c_ubyte), 'value', 0),
+     'animating': lambda: fw.mock('window_manager_is_animating', lambda *_: 1),
+     'touch': lambda: setattr(ui, 'pressed', 1)}[how]()
+    fw.mock('stock_keylong_trampoline', lambda *_: 0x77)
+    assert hold.hold() == 0x77 and not ui.timers
+
+
 # What a hold leaves stock.
 @pytest.mark.parametrize('how', ['dialog', 'timer', 'picker', 'dark', 'animating', 'touch', 'airplay', 'select mode',
-                                 'not a list', 'stream', 'no key', 'rows changed'])
+                                 'not a list', 'stream', 'no key', 'rows changed', 'empty queue'])
 def test_a_hold_that_isnt_the_menus_is_stocks(hold, recs, ui, st, qm, fw, mcl, how):
     songs = [song(recs, i) for i in range(3)]
     if how in ('not a list', 'rows changed'):
@@ -3992,7 +4449,7 @@ def test_a_hold_that_isnt_the_menus_is_stocks(hold, recs, ui, st, qm, fw, mcl, h
         if how == 'rows changed':
             hold.deques[fw.var('fw_ctx_p_deque_showlist', C.c_uint).value].append(songs[0])
     else:
-        hold.now_playing(songs)
+        hold.now_playing([] if how == 'empty queue' else songs)
     {'dialog': lambda: setattr(st('qm_dialog', C.c_void_p), 'value', 1),
      'timer': lambda: setattr(qm('qm_timer', C.c_uint), 'value', 5),
      'picker': lambda: setattr(st('qm_playlist', C.c_void_p), 'value', 1),
@@ -4609,9 +5066,67 @@ def book(recs):
     return [recs(path=BOOK, title=f'Chapter {i + 1}', cue=c, end=e) for i, (c, e) in enumerate(CHAPTERS)]
 
 
-def test_resume_on_a_books_chapter_plays_from_the_saved_place(hold, recs, ui, st, fw, mcl):
+@pytest.mark.parametrize('place', [600, 900])
+def test_resume_needs_the_chapter_that_contains_the_place(hold, recs, place):
+    first, _, last = book(recs)
+    hold.card.files[RESUME_FILE] = places_file((key_of(BOOK), place))
+    hold.songs_page('allmusic_page', [first, last, recs(path=BOOK)])
+    hold.hold()
+    assert 'Resume' not in hold.menu()
+
+
+def test_resume_waits_for_the_first_chapter_even_if_the_whole_file_is_playing(hold, recs, fw, mcl):
     chapters = book(recs)
-    hold.card.files[RESUME_FILE] = places_file((key_of(BOOK), 900))
+    p = Player(fw, mcl, hold.deques, hold.card)
+    p.play([recs(path=BOOK)])
+    p.poll(0), p.poll(1)
+    fw.fn('ringnav_place', C.c_int, C.c_char_p, C.c_int)(BOOK.encode(), 400)
+    hold.songs_page('allmusic_page', chapters)
+    hold.choose('Resume')
+    p.poll(2)  # the old queue still playing
+    assert p.seeks == []
+    p.play(chapters, total=600)
+    p.poll(0), p.poll(1)
+    assert p.seeks == [400]
+
+
+def test_a_preview_of_the_first_chapter_keeps_the_whole_books_place(player, recs):
+    player.play([recs(path=BOOK), book(recs)[0]])
+    player.poll(0), player.poll(1), player.poll(900), player.poll(910)
+    player.mcl.pos, player.total = 1, 600
+    player.poll(0), player.poll(1), player.poll(15)
+    assert player.places() == [(key_of(BOOK), 910)]
+    player.mcl.pos, player.total = 0, 3600
+    player.poll(0), player.poll(1)
+    assert player.seeks == [910]
+
+
+def test_a_checkpoint_during_the_switch_to_the_first_chapter_leaves_the_place_alone(player, recs, fw):
+    player.play([recs(path=BOOK), book(recs)[0]])
+    player.poll(0), player.poll(1), player.poll(900)
+    player.mcl.pos, player.sec, player.total = 1, 0, 600
+    fw.fn('resume_checkpoint', None)()
+    assert player.places() == [(key_of(BOOK), 900)]
+
+
+@pytest.mark.parametrize('at, offset, seeks', [(1, 499, [499]), (1, 500, []), (2, 469, [469]), (2, 470, []), (2, 501, [])])
+def test_resume_rechecks_the_chapters_length_when_it_plays(hold, recs, fw, mcl, at, offset, seeks):
+    chapters = book(recs)
+    hold.card.files[RESUME_FILE] = places_file((key_of(BOOK), CHAPTERS[at][0] + offset))
+    hold.songs_page('allmusic_page', chapters)
+    p = Player(fw, mcl, hold.deques, hold.card)
+    hold.choose('Resume')
+    p.play(chapters, at=at, total=500)
+    p.poll(90), p.poll(90), p.poll(0)  # the old time, then the new track waiting for Play
+    assert p.seeks == []
+    p.poll(1)
+    assert p.seeks == seeks
+
+
+@pytest.mark.parametrize('place, at, offset', [(600, 1, 0), (900, 1, 300), (1200, 2, 0)])
+def test_resume_on_a_books_chapter_plays_from_the_saved_place(hold, recs, ui, st, fw, mcl, place, at, offset):
+    chapters = book(recs)
+    hold.card.files[RESUME_FILE] = places_file((key_of(BOOK), place))
     hold.songs_page('allmusic_page', chapters, sel=0)
     hold.hold()
     assert hold.menu()[0] == 'Resume'
@@ -4620,13 +5135,28 @@ def test_resume_on_a_books_chapter_plays_from_the_saved_place(hold, recs, ui, st
                                                          C.c_int.from_address(ctx + 8).value, C.c_int.from_address(ctx + 12).value))
     p = Player(fw, mcl, hold.deques, hold.card)
     hold.pick('Resume')
-    assert played == [(chapters, 1, 0xf001)]  # the list's songs, from the chapter holding 900 s
-    assert (st('rs_go').value, st('rs_go_key', C.c_uint).value) == (300, key_of(BOOK, 600))
-    p.play(chapters, at=1, total=600)  # it plays: the chapter's first second seeks to the place
+    assert played == [(chapters, at, 0xf001)]
+    assert (st('rs_go').value, st('rs_go_key', C.c_uint).value) == (offset, key_of(BOOK, CHAPTERS[at][0]))
+    p.play(chapters, at=at, total=600)
     p.poll(0), p.poll(0)
     assert p.seeks == []
     p.poll(1)
-    assert p.seeks == [300]
+    assert p.seeks == ([offset] if offset else [])
+
+
+def test_resume_plays_the_lists_songs_alone_from_the_saved_chapter(hold, recs, ui, st, fw):
+    chapters = book(recs)
+    hold.card.files[RESUME_FILE] = places_file((key_of(BOOK), 900))
+    fw.var('fw_ctx_g_folder_path', C.c_char * 1024).value = BOOK.rsplit('/', 1)[0].encode()
+    hold.songs_page('folder_page', [recs(name='Extras', kind=4), *chapters], sel=1, cls=1)
+    assert hold.hold() == STOP
+    assert hold.menu()[0] == 'Resume'
+    played = []
+    ui.routes['playing_page'] = lambda ctx: played.append((list(hold.deques[C.c_void_p.from_address(ctx).value]),
+                                                         C.c_int.from_address(ctx + 8).value))
+    hold.pick('Resume')
+    assert played == [(chapters, 1)]  # the folder left out, so the place's index still names its chapter
+    assert (st('rs_go').value, st('rs_go_key', C.c_uint).value) == (300, key_of(BOOK, 600))
 
 
 def test_resume_with_its_place_gone_says_so(hold, recs, ui, st):
@@ -4639,9 +5169,9 @@ def test_resume_with_its_place_gone_says_so(hold, recs, ui, st):
     assert ui.toasts == ['Queue unchanged'] and 'playing_page' not in ui.went
 
 
-def test_a_resume_rows_chapter_that_never_came_is_forgotten(player, recs, st):
+def test_a_resume_rows_chapter_that_never_came_is_forgotten(player, recs, st, fw):
     chapters = book(recs)
-    st('rs_go_key', C.c_uint).value, st('rs_go').value, st('rs_go_at', C.c_uint).value = key_of(BOOK, 600), 300, player.now
+    fw.fn('resume_when_playing', None, C.c_uint, C.c_int, C.c_int)(key_of(BOOK, 600), 1200, 300)
     player.play(chapters, at=1, total=600)
     player.now += 8001
     player.poll(0), player.poll(0), player.poll(1)
@@ -4664,12 +5194,13 @@ def test_a_music_cue_image_is_left_alone(player, recs):
     assert player.places() == []
 
 
-def test_the_chapters_page_suppresses_a_jump(player, recs, st):
-    player.card.files[RESUME_FILE] = places_file((key_of(LONG), 700))
-    player.play([recs(path=LONG)])
-    st('ch_key', C.c_uint).value = key_of(LONG)
+@pytest.mark.parametrize('end, seeks', [(0, []), (600, [700])])
+def test_the_chapters_page_suppresses_a_jump_only_on_the_same_track(player, recs, st, end, seeks):
+    player.card.files[RESUME_FILE] = places_file((key_of(BOOK), 700))
+    player.play([recs(path=BOOK)])
+    st('ch_key', C.c_uint).value, st('ch_end').value = key_of(BOOK), end
     player.poll(0), player.poll(0), player.poll(1)
-    assert player.seeks == []
+    assert player.seeks == seeks
 
 
 def test_a_book_stopped_after_a_chapter_pick_comes_back_to_where_it_stopped(player, recs, st):
@@ -4881,11 +5412,31 @@ def test_a_private_listen_skips_most_played_and_the_log_but_a_later_repeat_count
     assert fw.var('scrobble_ui__sa', C.c_uint).value == 1
 
 
-def test_a_repeat_counts_again(player, recs):
-    player.play([recs(path='/mnt/mmc/Music/a.flac', artist='A')], total=100)
-    for s in list(range(60)) + list(range(60)):
-        player.poll(s)
+@pytest.mark.parametrize('total, last', [(100, 59), (31, 30), (31, 29), (32, 30)])
+def test_a_repeat_counts_again(player, recs, total, last):
+    player.play([recs(path='/mnt/mmc/Music/a.flac', artist='A')], total=total)
+    for _ in range(2):
+        for s in range(last + 1):
+            player.poll(s)
     assert plays(player.card.files[PLAYS_FILE]) == [(key_of('/mnt/mmc/Music/a.flac'), 2)]
+    assert player.card.files['/mnt/mmc/.q2/data/scrobbler.log'].count(b'A\t') == 2
+
+
+def test_a_podcast_between_short_plays_of_one_song_starts_a_new_listen(player, recs):
+    song = '/mnt/mmc/Music/a.flac'
+    for name in (song, '/mnt/mmc/Podcasts/ep.mp3', song):
+        player.play([recs(path=name, artist='A')], total=100)
+        for s in range(28):
+            player.poll(s)
+    assert PLAYS_FILE not in player.card.files and '/mnt/mmc/.q2/data/scrobbler.log' not in player.card.files
+
+
+def test_a_seek_to_the_start_at_30_seconds_of_a_longer_song_keeps_the_listen(player, recs):
+    player.play([recs(path='/mnt/mmc/Music/a.flac', artist='A')], total=100)
+    for s in list(range(31)) + list(range(22)):  # 29 s before the seek, then 21 s
+        player.poll(s)
+    assert plays(player.card.files[PLAYS_FILE]) == [(key_of('/mnt/mmc/Music/a.flac'), 1)]
+    assert player.card.files['/mnt/mmc/.q2/data/scrobbler.log'].count(b'A\t') == 1
 
 
 def test_scrobble_percent_sends_at_its_share(player, recs, fw):
